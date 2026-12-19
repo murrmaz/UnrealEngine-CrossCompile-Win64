@@ -8,13 +8,13 @@
 >   - Building and packaging games on non-Linux hosts is untested.
 > - DirectX 12 with Shader Model 6 only.
 >   - DirectX 11 and Shader Model 5 need a compiler that only runs on Windows.
-> - ISPC is disabled for Windows builds
->   - Some CPU-heavy code, such as Chaos Physics and Cloth solvers, uses slower C++ versions, which may affect game performance on Windows.
+> - ISPC 1.32.0 instead of Epic's 1.24.0, for both Windows and Linux x64 builds.
+>   - Epic's copy for Linux can't build for Windows. Physics and animation functions that we ran with both versions gave identical results, but Epic doesn't test Unreal with this one.
 >
 > **Setup**
 > 1. Follow Epic's [Linux steps](#linux) to clone this repository.
 > 2. Run `./Setup.sh` to download the engine's files and compiler.
-> 3. Run `./SetupWin64.sh`. It asks you to accept Microsoft's license terms, then downloads the Windows SDK and MSVC files. Those are Microsoft's files, and they aren't part of this repository.
+> 3. Run `./SetupWin64.sh`. It asks you to accept Microsoft's license terms, then downloads the Windows SDK and MSVC files. Those are Microsoft's files, and they aren't part of this repository. It also unpacks ISPC.
 > 4. Run `./GenerateProjectFiles.sh`, then `make`, to build the Unreal Editor.
 > 5. Run `Engine/Binaries/Linux/UnrealEditor` to start it.
 >

@@ -175,6 +175,9 @@
 # llvm-rc is part of this fork, not of Epic's binaries (see Engine/Build/BatchFiles/Linux/BuildLLVMRC.sh)
 !/Engine/Binaries/Linux/EpicClang/*/bin/x64/llvm-rc
 
+# Likewise ISPC, which SetupWin64.sh unpacks (see Engine/Build/BatchFiles/Linux/BuildISPC.sh)
+!/Engine/Binaries/Linux/ISPC/*/ispc.xz
+
 # Add Horde dockerfiles
 !/Engine/Source/Programs/Horde/**/Dockerfile
 

@@ -7,6 +7,7 @@
 # 1. Checks that llvm-rc, LLVM's resource compiler, works. It is part of this repository (see Engine/Build/BatchFiles/Linux/BuildLLVMRC.sh).
 # 2. Downloads the Windows SDK and the MSVC headers and libraries from Microsoft with xwin (https://github.com/Jake-Shadle/xwin).
 #    They are Microsoft software under Microsoft's license terms, so they are not part of this repository.
+# 3. Unpacks ISPC, Intel's compiler for vectorized code. It is part of this repository (see Engine/Build/BatchFiles/Linux/BuildISPC.sh).
 #
 # Everything is installed inside the engine folder. Set XWIN to the path of an xwin program to use that instead of downloading one.
 
@@ -104,6 +105,25 @@ else
 	cp -a "$WORK_DIR/sdk/." "$SDK_DIR/"
 	touch "$MARKER"
 	echo "Installed in $SDK_DIR"
+fi
+
+# --- ISPC ---
+
+ISPC_ARCHIVES=(Engine/Binaries/Linux/ISPC/*/ispc.xz)
+[ ${#ISPC_ARCHIVES[@]} -eq 1 ] || fail "expected one ispc.xz in Engine/Binaries/Linux/ISPC, but found ${#ISPC_ARCHIVES[@]}. To restore it:  git checkout -- Engine/Binaries/Linux/ISPC"
+ISPC_ARCHIVE="${ISPC_ARCHIVES[0]}"
+ISPC="${ISPC_ARCHIVE%.xz}"
+ISPC_VERSION="$(basename "$(dirname "$ISPC")")"
+if [ -f "$ISPC" ] && "$ISPC" --version > /dev/null 2>&1; then
+	echo "ISPC $ISPC_VERSION: already unpacked"
+else
+	command -v xz > /dev/null || fail "xz is needed to unpack ISPC. Install it (the package is called xz-utils or xz), then run this script again."
+	xz --decompress --stdout "$ISPC_ARCHIVE" > "$WORK_DIR/ispc" || fail "couldn't unpack $ISPC_ARCHIVE. To restore it:  git checkout -- $ISPC_ARCHIVE"
+	chmod +x "$WORK_DIR/ispc"
+	"$WORK_DIR/ispc" --version > /dev/null || fail "ISPC doesn't run on this PC."
+	mv -f "$WORK_DIR/ispc" "$ISPC"
+	touch "$ISPC_ARCHIVE" # so that targets which are already built switch to it
+	echo "ISPC $ISPC_VERSION: unpacked"
 fi
 
 if [ -n "${UE_SDKS_ROOT:-}" ] && [ -d "$UE_SDKS_ROOT/HostLinux/Win64" ]; then

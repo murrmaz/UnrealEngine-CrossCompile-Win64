@@ -105,6 +105,14 @@ namespace UnrealBuildTool
 			}
 		}
 
+		/// <inheritdoc/>
+		public override string GetISPCHostCompilerPath(UnrealTargetPlatform hostPlatform)
+		{
+			// Use the same version as Windows targets if it is set up. It is only built for x64 targets.
+			FileReference? compiler = _architecture == UnrealArch.X64 ? LinuxHostISPC.Compiler : null;
+			return compiler?.FullName ?? base.GetISPCHostCompilerPath(hostPlatform);
+		}
+
 		protected override ClangToolChainInfo GetToolChainInfo()
 		{
 			DirectoryReference? multiArchRoot = PlatformSDK.GetSDKLocation();
@@ -805,6 +813,11 @@ namespace UnrealBuildTool
 		public override void GetExternalDependencies(HashSet<FileItem> externalDependencies)
 		{
 			base.GetExternalDependencies(externalDependencies);
+			// SetupWin64.sh touches the archive when it unpacks it, so that the next build uses the compiler
+			if (LinuxHostISPC.Archive != null)
+			{
+				externalDependencies.Add(FileItem.GetItemByFileReference(LinuxHostISPC.Archive));
+			}
 			lock (_epicLibFuzzerRuntimes)
 			{
 				externalDependencies.UnionWith(_epicLibFuzzerRuntimes.Select(FileItem.GetItemByFileReference));

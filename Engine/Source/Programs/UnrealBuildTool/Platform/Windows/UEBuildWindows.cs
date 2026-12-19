@@ -1447,8 +1447,7 @@ namespace UnrealBuildTool
 				target.WindowsPlatform.bAllowRadLinker = true;
 			}
 
-			// The ISPC compiler for Linux is built without support for Windows targets
-			target.bCompileISPC = !MicrosoftPlatformSDK.IsCrossCompiling;
+			target.bCompileISPC = true;
 
 			// Without a Windows SDK a cross compiling host can still generate project files, so leave the environment unset as on other hosts
 			bool crossCompiling = MicrosoftPlatformSDK.IsCrossCompiling && TryGetWindowsSdkDir(target.WindowsPlatform.WindowsSdkVersion, Logger, out _, out _);

@@ -13,6 +13,17 @@ namespace UnrealBuildTool
 	/// </summary>
 	partial class VCToolChain : ISPCToolChain
 	{
+		/// <inheritdoc/>
+		public override string GetISPCHostCompilerPath(UnrealTargetPlatform hostPlatform)
+		{
+			if (!MicrosoftPlatformSDK.IsCrossCompiling)
+			{
+				return base.GetISPCHostCompilerPath(hostPlatform);
+			}
+			return LinuxHostISPC.Compiler?.FullName
+				?? throw new BuildException("Unable to find the ISPC compiler for Windows targets in {0}. To set it up, run \"{1}\".", LinuxHostISPC.BaseDir, MicrosoftPlatformSDK.CrossCompileSetupScript);
+		}
+
 		/// <summary>
 		/// Adds the argument which makes the compiler find Windows SDK and MSVC files whatever the case of their names, if the host needs it
 		/// </summary>
