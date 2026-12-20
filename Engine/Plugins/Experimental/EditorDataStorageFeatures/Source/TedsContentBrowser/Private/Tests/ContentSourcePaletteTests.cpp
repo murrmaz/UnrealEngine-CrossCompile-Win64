@@ -9,6 +9,9 @@
 #include "IContentBrowserSingleton.h"
 #include "Misc/AutomationTest.h"
 #include "Palettes/ContentSourcePalettes.h"
+#include "Editor/EditorFeatures.h"
+#include "Palettes/PalettePlaceMenu.h"
+#include "ToolMenus.h"
 
 namespace TedsContentBrowser::Private::Palettes::Tests
 {
@@ -193,6 +196,52 @@ void FContentSourcePaletteSpec::Define()
 		const TArray<FName> Bar = GetBarNames();
 		TestTrue(TEXT("Back"), Bar.Contains(RecentName));
 		TestTrue(TEXT("After its base source"), Bar.IndexOfByKey(RecentName) > Bar.IndexOfByKey(VerseSource));
+	});
+
+	It("lists the items of a search palette and of a picked palette for the +Add menu", [this]()
+	{
+		if (!GetBarNames().Contains(VerseSource))
+		{
+			AddInfo(TEXT("SKIPPED: needs the Verse Content Browser."));
+			return;
+		}
+		const FName SearchId = CreatePalette(VerseSource, TEXT("Lights"), { TEXT("component:light_component") }, FString(), {});
+		bool bHasMore = false;
+		const TArray<FPaletteItem> Items = GetPaletteItems(SearchId, 1000, bHasMore);
+		if (!TestTrue(TEXT("The search lists lights"), Items.Num() >= 2))
+		{
+			return;
+		}
+		TestFalse(TEXT("All of them"), bHasMore);
+		for (int32 Index = 0; Index < Items.Num(); ++Index)
+		{
+			TestFalse(TEXT("Each has a path key"), Items[Index].PathKey.IsEmpty());
+			TestFalse(TEXT("Each has a name"), Items[Index].Name.IsEmpty());
+			if (Index > 0)
+			{
+				TestTrue(TEXT("Sorted by name"), Items[Index - 1].Name.Compare(Items[Index].Name, ESearchCase::IgnoreCase) <= 0);
+			}
+		}
+		const TArray<FPaletteItem> First = GetPaletteItems(SearchId, 1, bHasMore);
+		TestEqual(TEXT("At most MaxItems"), First.Num(), 1);
+		TestTrue(TEXT("Tells there are more"), bHasMore);
+
+		const FName PickedId = CreatePalette(VerseSource, TEXT("Picked lights"), {}, FString(), { Items[1].PathKey, Items[0].PathKey });
+		const TArray<FPaletteItem> Picked = GetPaletteItems(PickedId, 1000, bHasMore);
+		if (TestEqual(TEXT("The picked items"), Picked.Num(), 2))
+		{
+			TestEqual(TEXT("In the order of the palette"), Picked[0].PathKey, Items[1].PathKey);
+			TestEqual(TEXT("Then the other"), Picked[1].PathKey, Items[0].PathKey);
+		}
+	});
+
+	It("adds the palettes to the level editor +Add menu without actor authoring", [this]()
+	{
+		UToolMenu* Menu = UToolMenus::Get()->FindMenu(TEXT("LevelEditor.LevelEditorToolBar.AddQuickMenu"));
+		const bool bHasPalettes = Menu && Menu->FindSection(TEXT("ContentSourcePalettes"));
+		const bool bHasCategories = Menu && Menu->FindSection(TEXT("CreateAllCategories"));
+		TestEqual(TEXT("The palettes section without actor authoring"), bHasPalettes, !UE::Editor::Features::IsActorAuthoringEnabled());
+		TestEqual(TEXT("The categories with actor authoring"), bHasCategories, UE::Editor::Features::IsActorAuthoringEnabled());
 	});
 }
 

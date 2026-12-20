@@ -4,7 +4,11 @@
 #include "LoreSourceControlBranchExplorerRevisionDetailsController.h"
 #include "AssetDefinition.h"
 #include "AssetDefinitionRegistry.h"
+#include "Framework/Application/SlateApplication.h"
+#include "Framework/Docking/TabManager.h"
+#include "ILoreSourceControlSlateModule.h"
 #include "LoreSourceControlBranchExplorerUtils.h"
+#include "LoreSourceControlCompareController.h"
 #include "LoreSourceControlFocus.h"
 #include "LoreSourceControlModule.h"
 #include "LoreSourceControlProvider.h"
@@ -13,6 +17,7 @@
 #include "UObject/Class.h"
 #include "UObject/TopLevelAssetPath.h"
 #include "UObject/UObjectGlobals.h"
+#include "Widgets/SWindow.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogLoreBranchExplorerRevisionDetails, Log, All);
 
@@ -61,6 +66,40 @@ void FLoreSourceControlBranchExplorerRevisionDetailsController::SyncToRevisionAn
 	if (Owner.SyncToRevision(InRevisionId))
 	{
 		Focus(InTarget, InAbsoluteFilePath);
+	}
+}
+
+void FLoreSourceControlBranchExplorerRevisionDetailsController::DiffRevisions(const FLoreBranchExplorerRevisionData& InRevision, const FString& InOtherRevisionId)
+{
+	const FString RepositoryRoot = Owner.GetRepositoryRoot();
+	if (RepositoryRoot.IsEmpty() || InRevision.Id.IsEmpty() || InOtherRevisionId.IsEmpty())
+	{
+		return;
+	}
+
+	// The other revision is shown by number when known, by id otherwise
+	const TSharedPtr<FLoreBranchExplorerRevisionData> OtherRevision = ContextCache.FindRevision(RepositoryRoot, InOtherRevisionId);
+	const FText OtherRevisionText = OtherRevision.IsValid() ? FText::AsNumber(OtherRevision->Number) : FText::FromString(InOtherRevisionId);
+
+	// The window opens straight away, and fills in as the revision data arrives
+	TSharedRef<SWindow> Window = SNew(SWindow)
+		.Title(FText::Format(NSLOCTEXT("LoreSourceControl", "CompareWindowTitle", "Changes between Revision {0} and Revision {1}"), OtherRevisionText, FText::AsNumber(InRevision.Number)))
+		.ClientSize(FVector2f(550.f, 600.f))
+		.SupportsMinimize(false)
+		[
+			ILoreSourceControlSlateModule::Get().MakeCompareWidget(
+				LoreSourceControlCompare::Make(RepositoryRoot, InRevision.Id, InOtherRevisionId)
+			).ToSharedRef()
+		];
+
+	// A child of the editor window stays on top of it, so it isn't lost behind the editor after focusing an asset
+	if (TSharedPtr<SWindow> RootWindow = FGlobalTabmanager::Get()->GetRootWindow())
+	{
+		FSlateApplication::Get().AddWindowAsNativeChild(Window, RootWindow.ToSharedRef());
+	}
+	else
+	{
+		FSlateApplication::Get().AddWindow(Window);
 	}
 }
 

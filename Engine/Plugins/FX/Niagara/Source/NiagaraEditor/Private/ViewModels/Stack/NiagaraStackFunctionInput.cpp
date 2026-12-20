@@ -191,8 +191,13 @@ void UNiagaraStackFunctionInput::Initialize(
 	if (!SourceScript.IsValid())
 		UE_LOGF(LogNiagaraEditor, Warning, "Couldn't find source script in affected scripts.");
 
-	GraphChangedHandle = UE::Niagara::AssetOperations::OnGraphChanged().AddUObject(this, &UNiagaraStackFunctionInput::OnGraphChanged);
-	UE::Niagara::AssetOperations::OnInputValueChanged().AddUObject(this, &UNiagaraStackFunctionInput::OnInputValueChanged);
+	GraphChangedGraph = OwningFunctionCallNode->GetNiagaraGraph();
+	GraphChangedHandle = UE::Niagara::AssetOperations::OnGraphChanged(*GraphChangedGraph).AddUObject(this, &UNiagaraStackFunctionInput::OnGraphChanged);
+	if (IsSystemViewModelValid())
+	{
+		InputValueChangedSystem = &GetSystemViewModel()->GetSystem();
+		UE::Niagara::AssetOperations::OnInputValueChanged(*InputValueChangedSystem).AddUObject(this, &UNiagaraStackFunctionInput::OnInputValueChanged);
+	}
 
 	InputParameterHandle = FNiagaraParameterHandle(InInputParameterHandle);
 	GenerateInputParameterHandlePath(*OwningModuleNode, *OwningFunctionCallNode, InputParameterHandlePath);
@@ -228,8 +233,14 @@ void UNiagaraStackFunctionInput::FinalizeInternal()
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE_ON_CHANNEL(UNiagaraStackFunctionInput::FinalizeInternal, NiagaraChannel);
 
-	UE::Niagara::AssetOperations::OnGraphChanged().Remove(GraphChangedHandle);
-	UE::Niagara::AssetOperations::OnInputValueChanged().RemoveAll(this);
+	if (const UNiagaraGraph* Graph = GraphChangedGraph.Get())
+	{
+		UE::Niagara::AssetOperations::OnGraphChanged(*Graph).Remove(GraphChangedHandle);
+	}
+	if (const UNiagaraSystem* System = InputValueChangedSystem.Get())
+	{
+		UE::Niagara::AssetOperations::RemoveInputValueListener(*System, *this);
+	}
 
 	if (SourceScript.IsValid())
 	{

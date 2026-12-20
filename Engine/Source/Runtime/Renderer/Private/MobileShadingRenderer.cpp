@@ -29,7 +29,7 @@
 #include "DistanceFieldAmbientOcclusion.h"
 #include "DistanceFieldLightingShared.h"
 #include "Engine/BlendableInterface.h"
-#include "Engine/Engine.h"
+#include "SceneRenderDelegates.h"
 #include "Engine/Scene.h"
 #include "Engine/SpecularProfile.h"
 #include "Engine/SubsurfaceProfile.h"
@@ -1480,7 +1480,9 @@ void FMobileSceneRenderer::Render(FRDGBuilder& GraphBuilder, const FSceneRenderU
 			Settings.EnableFeedback(false);
 		}
 
-		VirtualTextureUpdater = FVirtualTextureSystem::Get().BeginUpdate(GraphBuilder, FeatureLevel, this, Settings);
+		FVirtualTextureSystem& VirtualTextureSystem = FVirtualTextureSystem::Get();
+		VirtualTextureSystem.SyncRegistry(GraphBuilder, this, Settings);
+		VirtualTextureUpdater = VirtualTextureSystem.LaunchUpdate(GraphBuilder, FeatureLevel, Settings);
 		VirtualTextureFeedbackBegin(GraphBuilder, Views, SceneTexturesConfig.Extent);
 	}
 
@@ -1581,7 +1583,7 @@ void FMobileSceneRenderer::Render(FRDGBuilder& GraphBuilder, const FSceneRenderU
 	InstanceCullingManager.BeginDeferredCulling(GraphBuilder);
 
 	GetSceneExtensionsRenderers().PreRender(GraphBuilder);
-	GEngine->GetPreRenderDelegateEx().Broadcast(GraphBuilder);
+	UE::RenderScene::GetPreRenderDelegate().Broadcast(GraphBuilder);
 
 	FSceneTextures::InitializeViewFamily(GraphBuilder, ViewFamily, FamilySize);
 	FSceneTextures& SceneTextures = GetActiveSceneTextures();
@@ -2189,7 +2191,7 @@ void FMobileSceneRenderer::Render(FRDGBuilder& GraphBuilder, const FSceneRenderU
 		}
 	}
 
-	GEngine->GetPostRenderDelegateEx().Broadcast(GraphBuilder);
+	UE::RenderScene::GetPostRenderDelegate().Broadcast(GraphBuilder);
 	GetSceneExtensionsRenderers().PostRender(GraphBuilder);
 
 	if (bUseVirtualTexturing)

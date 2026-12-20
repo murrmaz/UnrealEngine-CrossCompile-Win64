@@ -291,4 +291,11 @@ FBoxPackResult PackUVIslandsByBounds(FUVElementLayout& Layout, double Gap, doubl
 	});
 	return Result;
 }
+
+FGuid GetUVElementLayoutPackingAlgorithmVersion()
+{
+	// Update whenever a code change in this file alters packing or rotation results
+	const FGuid LocalVersion(0x648E850F, 0x8A1540EA, 0x8B048C09, 0xAAC0430D);
+	return FGuid::Combine(LocalVersion, BoxPackingAlgorithmVersion);
+}
 } // namespace UE::Geometry

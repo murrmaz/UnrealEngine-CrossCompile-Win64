@@ -7,7 +7,6 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 
-#include "CanvasTypes.h"
 #include "Components/DirectionalLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/DirectionalLight.h"
@@ -400,9 +399,8 @@ void FSceneFrameCapture::RenderFrame()
 	View->OverridePostProcessSettings(PostProcessSettings, 1.0f);
 	View->EndFinalPostprocessSettings(InitOptions);
 
-	FCanvas Canvas(Resource, nullptr, World.GetWorld(), World.GetScene().GetShaderPlatform());
-	GetRendererModule().BeginRenderingViewFamily(&Canvas, &ViewFamily);
-	Canvas.Flush_GameThread();
+	FSceneViewFamily* ViewFamilies[] = { &ViewFamily };
+	GetRendererModule().BeginRenderingViewFamilies(ViewFamilies);
 	RestoreRenderTargetReadAccess(Resource);
 	FlushRenderingCommands();
 }

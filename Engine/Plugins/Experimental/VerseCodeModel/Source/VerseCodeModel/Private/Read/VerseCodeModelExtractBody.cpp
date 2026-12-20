@@ -458,7 +458,7 @@ private:
 			const CExprIteration& Iteration = static_cast<const CExprIteration&>(Authored);
 			return FVerseCodeModelExpr::Make<FVerseCodeModelLoopExpr>(
 				Authored.GetNodeType() == EAstNodeType::Flow_First ? EVerseCodeModelLoopForm::First : EVerseCodeModelLoopForm::For,
-				Iteration._Filters.IsValid() ? ExtractBlock(*Iteration._Filters, /*bFlattenTuples*/ true) : FVerseCodeModelExpr::Make<FVerseCodeModelBlockExpr>(FExprArray()),
+				Iteration._Filters.IsValid() ? ExtractFilters(*Iteration._Filters) : FVerseCodeModelExpr::Make<FVerseCodeModelBlockExpr>(FExprArray()),
 				ExtractOptional(Iteration._Body));
 		}
 
@@ -495,16 +495,20 @@ private:
 			}
 
 			UE::Core::FVersePath CalleeVersePath;
+			FString CalleeSignature;
 			if (Call.GetCallee()->GetNodeType() == EAstNodeType::Identifier_Function)
 			{
-				CalleeVersePath = GetVersePath(static_cast<const CExprIdentifierFunction&>(*Call.GetCallee())._Function);
+				const CFunction& CalleeFunction = static_cast<const CExprIdentifierFunction&>(*Call.GetCallee())._Function;
+				CalleeVersePath = GetVersePath(CalleeFunction);
+				CalleeSignature = GetFunctionSignature(CalleeFunction);
 			}
 
 			return FVerseCodeModelExpr::Make<FVerseCodeModelInvocationExpr>(
 				Extract(*Call.GetCallee(), nullptr),
 				ExtractElements(*Call.GetArgument()),
 				Call._CallsiteBracketStyle == CExprInvocation::EBracketingStyle::SquareBrackets ? EVerseCodeModelBracketing::Square : EVerseCodeModelBracketing::Round,
-				MoveTemp(CalleeVersePath));
+				MoveTemp(CalleeVersePath),
+				MoveTemp(CalleeSignature));
 		}
 
 		case EAstNodeType::Invoke_Comparison:
@@ -636,6 +640,50 @@ private:
 		return Result;
 	}
 
+	/** The filters of a `for` or a `first` as statements: `for (a, b)` puts its two filters in one tuple, the `for:` line form puts them directly. */
+	TSharedRef<FVerseCodeModelBlockExpr> ExtractFilters(const uLang::CExprCompoundBase& Filters)
+	{
+		FExprArray Statements;
+		for (const uLang::TSRef<uLang::CExpressionBase>& Sub : Filters.GetSubExprs())
+		{
+			if (Sub->GetNodeType() == uLang::EAstNodeType::Invoke_MakeTuple)
+			{
+				for (const uLang::TSRef<uLang::CExpressionBase>& Element : static_cast<const uLang::CExprCompoundBase&>(*Sub).GetSubExprs())
+				{
+					Statements.Add(ExtractFilter(*Element));
+				}
+			}
+			else
+			{
+				Statements.Add(ExtractFilter(*Sub));
+			}
+		}
+
+		const TSharedRef<FVerseCodeModelBlockExpr> Result = FVerseCodeModelExpr::Make<FVerseCodeModelBlockExpr>(MoveTemp(Statements));
+		FExprBuilder::SetSourceText(*Result, BlockText(*Result));
+		return Result;
+	}
+
+	/** One filter of a `for` or a `first`. A generator, `Name : Domain`, keeps what it iterates as an expression. */
+	FExprRef ExtractFilter(const uLang::CExpressionBase& Filter)
+	{
+		using namespace uLang;
+
+		const CExpressionBase& Authored = GetAuthoredExpression(Filter);
+		const Verse::Vst::Node* Vst = Authored.GetMappedVstNode();
+		if (Authored.GetNodeType() == EAstNodeType::Definition_Data && Vst != nullptr)
+		{
+			const CExprDefinition& Definition = static_cast<const CExprDefinition&>(Authored);
+			if (Definition.ValueDomain().IsValid() && !Definition.Value().IsValid())
+			{
+				FExprRef Generator = ExtractDefinition(Definition, Extract(*Definition.ValueDomain(), nullptr));
+				CaptureText(*Generator, *Vst);
+				return Generator;
+			}
+		}
+		return Extract(Filter, nullptr);
+	}
+
 	/** An argument list or an operand list: the elements of a tuple, or the one expression when it is not a tuple. */
 	FExprArray ExtractElements(const uLang::CExpressionBase& Expression)
 	{
@@ -660,7 +708,8 @@ private:
 		return Elements;
 	}
 
-	FExprRef ExtractDefinition(const uLang::CExprDefinition& Definition)
+	/** @param Domain	For a generator, what it iterates, which is where any other definition has its type. */
+	FExprRef ExtractDefinition(const uLang::CExprDefinition& Definition, FExprPtr Domain = nullptr)
 	{
 		using namespace uLang;
 
@@ -685,7 +734,7 @@ private:
 		}
 
 		FString DeclaredTypeText;
-		if (const CExpressionBase* ValueDomain = Definition.ValueDomain().Get())
+		if (const CExpressionBase* ValueDomain = Domain.IsValid() ? nullptr : Definition.ValueDomain().Get())
 		{
 			if (const Verse::Vst::Node* TypeVst = GetPrintableVst(ValueDomain->GetMappedVstNode()))
 			{
@@ -693,7 +742,7 @@ private:
 			}
 		}
 
-		return FVerseCodeModelExpr::Make<FVerseCodeModelDefinitionExpr>(Name, bIsVar, MoveTemp(DeclaredTypeText), ExtractOptional(Definition.Value()));
+		return FVerseCodeModelExpr::Make<FVerseCodeModelDefinitionExpr>(Name, bIsVar, MoveTemp(DeclaredTypeText), ExtractOptional(Definition.Value()), MoveTemp(Domain));
 	}
 
 	FExprRef ExtractArchetype(const uLang::CExprArchetypeInstantiation& Instantiation)
@@ -1086,6 +1135,42 @@ private:
 		}
 	}
 
+	/** The filters of a `for` or a `first` as statements. */
+	TSharedRef<FVerseCodeModelBlockExpr> ExtractFilters(const Verse::Vst::Node& ClauseVst)
+	{
+		FExprArray Statements;
+		AppendFilters(ClauseVst, Statements);
+
+		const TSharedRef<FVerseCodeModelBlockExpr> Result = FVerseCodeModelExpr::Make<FVerseCodeModelBlockExpr>(MoveTemp(Statements));
+		FExprBuilder::SetSourceText(*Result, BlockText(*Result));
+		return Result;
+	}
+
+	/** AppendElements for filters. A generator, `Name : Domain`, keeps what it iterates as an expression. */
+	void AppendFilters(const Verse::Vst::Node& ListVst, FExprArray& OutFilters)
+	{
+		using namespace Verse::Vst;
+
+		for (const TNodeRef<Node>& Child : ListVst.GetChildren())
+		{
+			if (Child->GetElementType() == NodeType::Commas || Child->GetElementType() == NodeType::Parens)
+			{
+				AppendFilters(*Child, OutFilters);
+			}
+			else if (Child->GetElementType() == NodeType::TypeSpec && Child->GetChildCount() == 2 && Child->GetChildren()[0]->GetElementType() == NodeType::Identifier)
+			{
+				FExprRef Generator = FVerseCodeModelExpr::Make<FVerseCodeModelDefinitionExpr>(
+					FName(*ToFString(Child->GetChildren()[0]->As<Identifier>().GetSourceText())), /*bIsVar*/ false, FString(), nullptr, ExtractValue(*Child->GetChildren()[1]).ToSharedPtr());
+				CaptureText(*Generator, *Child);
+				OutFilters.Add(MoveTemp(Generator));
+			}
+			else
+			{
+				OutFilters.Add(ExtractValue(*Child));
+			}
+		}
+	}
+
 	FExprRef ExtractIf(const Verse::Vst::Node& IfVst)
 	{
 		using namespace Verse::Vst;
@@ -1152,7 +1237,7 @@ private:
 		{
 			return FVerseCodeModelExpr::Make<FVerseCodeModelLoopExpr>(
 				Name == TEXT("first") ? EVerseCodeModelLoopForm::First : EVerseCodeModelLoopForm::For,
-				ClauseNum > 0 ? ExtractClause(*MacroVst.GetClause(0), /*bFlattenCommas*/ true) : FVerseCodeModelExpr::Make<FVerseCodeModelBlockExpr>(FExprArray()),
+				ClauseNum > 0 ? ExtractFilters(*MacroVst.GetClause(0)) : FVerseCodeModelExpr::Make<FVerseCodeModelBlockExpr>(FExprArray()),
 				ClauseNum > 1 ? Extract(*MacroVst.GetClause(1)).ToSharedPtr() : nullptr);
 		}
 		if (Name == TEXT("let"))

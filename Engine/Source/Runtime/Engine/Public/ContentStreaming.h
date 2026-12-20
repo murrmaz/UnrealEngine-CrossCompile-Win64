@@ -13,6 +13,7 @@
 #include "RenderAssetUpdate.h"
 #include "RenderedTextureStats.h"
 #include "Serialization/BulkData.h"
+#include "Streaming/RenderAssetStreamer.h"
 #include "UObject/ObjectKey.h"
 #include "UObject/WeakObjectPtr.h"
 
@@ -423,15 +424,8 @@ protected:
 /**
  * Interface to add functions specifically related to texture/mesh streaming
  */
-struct IRenderAssetStreamingManager : public IStreamingManager
+struct IRenderAssetStreamingManager : public IStreamingManager, public IRenderAssetStreamer
 {
-	/**
-	* Updates streaming for an individual texture/mesh, taking into account all view infos.
-	*
-	* @param RenderAsset		Texture or mesh to update
-	*/
-	virtual void UpdateIndividualRenderAsset(UStreamableRenderAsset* RenderAsset) = 0;
-
 	/** Stream in non-resident mips for an asset ASAP. Returns true if streaming request will be successful. */
 	virtual bool FastForceFullyResident(UStreamableRenderAsset* RenderAsset) = 0;
 
@@ -447,15 +441,6 @@ struct IRenderAssetStreamingManager : public IStreamingManager
 	*	@return						- Whether it succeeded or not
 	**/
 	virtual bool StreamOutRenderAssetData(int64 RequiredMemorySize) = 0;
-
-	/** Adds a new texture/mesh to the streaming manager. */
-	virtual void AddStreamingRenderAsset(UStreamableRenderAsset* RenderAsset) = 0;
-
-	/** Removes a texture/mesh from the streaming manager. */
-	virtual void RemoveStreamingRenderAsset(UStreamableRenderAsset* RenderAsset) = 0;
-
-	/** Check whether all runtime-allowed LODs have been loaded. */
-	virtual bool IsFullyStreamedIn(UStreamableRenderAsset* RenderAsset) = 0;
 
 	/**
 	 * Try to register an asset as protected from stream-out. Succeeds only if the asset
@@ -507,12 +492,7 @@ struct IRenderAssetStreamingManager : public IStreamingManager
 	ENGINE_API void PauseTextureStreaming(bool bInShouldPause);
 	//END: APIs for backward compatibility
 
-	/** Notify the streamer that the mounted state of a file needs to be re-evaluated. */
-	virtual void MarkMountedStateDirty(FIoFilenameHash FilenameHash) = 0;
-
 	virtual void AddRenderedTextureStats(TMap<FString, FRenderedTextureStats>& InOutRenderedTextureAssets) = 0;
-
-	virtual void OnRenderAssetUpdateAbandoned(UStreamableRenderAsset* OwningRenderAsset, TRefCountPtr<FRenderAssetUpdate>& RenderAssetUpdate) = 0;
 
 	/* Schedules file recache */
 	virtual void InvalidateFileCache() = 0;

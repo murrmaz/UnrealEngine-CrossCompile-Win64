@@ -149,15 +149,6 @@ namespace PCGBakeMeshTerrainSectionMesh
 
 			if (ACompiledSection* Compiled = Cast<ACompiledSection>(Actor))
 			{
-#if WITH_EDITOR
-				if (Compiled->IsPlaceholder())
-				{
-					UE_LOGF(LogPCGMegaMeshInterop, Verbose, "Compiled section '%ls' is still a placeholder; deferring until built.", *Actor->GetName());
-					Context->PauseUntilNextFrame();
-					return { .bComplete = false };
-				}
-#endif // WITH_EDITOR
-
 				CollectNonNullMeshes(Compiled->GetStaticMeshes());
 			}
 #if WITH_EDITOR

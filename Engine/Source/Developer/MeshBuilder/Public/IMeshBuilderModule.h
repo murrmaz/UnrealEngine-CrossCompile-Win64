@@ -9,12 +9,16 @@
 #include "Interfaces/ITargetPlatform.h"
 #include "Interfaces/ITargetPlatformManagerModule.h"
 
-#include "Engine/StaticMesh.h"
-#include "Engine/SkeletalMesh.h"
 #include "Editor/IEditorMeshBuilderProvider.h"
 
-struct FStaticMeshSection;
+class FSkeletalMeshRenderData;
+class FStaticMeshRenderData;
 class FStaticMeshSectionArray;
+class USkeletalMesh;
+class USkinnedAsset;
+struct FSkeletalMeshBuildParameters;
+struct FStaticMeshBuildParameters;
+struct FStaticMeshSection;
 
 class IMeshBuilderModule : public IModuleInterface
 {

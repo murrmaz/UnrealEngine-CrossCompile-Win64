@@ -68,7 +68,7 @@ private:
 	 */
 	FControlRigObjectSelection ObjectSelection; // TODO: Extract this to UE::ControlRigEditor namespace and deprecate the global one.
 
-	/** @return Whether any blended occured. */
+	/** @return Whether any blended occurred. */
 	bool DoBlend(float InNormalizedValue);
 	bool BlendObjectSelection(const TSharedPtr<ISequencer>& SequencerPin, float InScaledBlendValue);
 	/** Variant of BlendObjectSelection for channels whose scrub frame lies outside their keyed range. Only used for blend functions that opt in via SupportsExtrapolation. */
@@ -268,7 +268,6 @@ bool TControlRigTweenModel<BlendFunction>::BlendObjectSelection(const TSharedPtr
 {
 	using namespace UE::TweeningUtilsEditor;
 	
-	const FFrameTime FrameTime = SequencerPin->GetLocalTime().Time;
 	const FFrameRate TickResolution = SequencerPin->GetFocusedTickResolution();
 	
 	bool bDidBlend = false;
@@ -317,13 +316,13 @@ bool TControlRigTweenModel<BlendFunction>::BlendObjectSelection(const TSharedPtr
 				using namespace UE::MovieScene;
 				if (ObjectChannels.KeyBounds[Index].FloatChannel)
 				{
-					const EMovieSceneKeyInterpolation KeyInterpolation = GetInterpolationMode(ObjectChannels.KeyBounds[Index].FloatChannel, FrameTime.GetFrame(), SequencerPin->GetKeyInterpolation());
-					AddKeyToChannel(ObjectChannels.KeyBounds[Index].FloatChannel, FrameTime.GetFrame(), (float)NewValue, KeyInterpolation);
+					const EMovieSceneKeyInterpolation KeyInterpolation = GetInterpolationMode(ObjectChannels.KeyBounds[Index].FloatChannel, KB.CurrentFrame, SequencerPin->GetKeyInterpolation());
+					AddKeyToChannel(ObjectChannels.KeyBounds[Index].FloatChannel, KB.CurrentFrame, (float)NewValue, KeyInterpolation);
 				}
 				else if (ObjectChannels.KeyBounds[Index].DoubleChannel)
 				{
-					const EMovieSceneKeyInterpolation KeyInterpolation = GetInterpolationMode(ObjectChannels.KeyBounds[Index].DoubleChannel, FrameTime.GetFrame(), SequencerPin->GetKeyInterpolation());
-					AddKeyToChannel(ObjectChannels.KeyBounds[Index].DoubleChannel, FrameTime.GetFrame(), NewValue, KeyInterpolation);
+					const EMovieSceneKeyInterpolation KeyInterpolation = GetInterpolationMode(ObjectChannels.KeyBounds[Index].DoubleChannel, KB.CurrentFrame, SequencerPin->GetKeyInterpolation());
+					AddKeyToChannel(ObjectChannels.KeyBounds[Index].DoubleChannel, KB.CurrentFrame, NewValue, KeyInterpolation);
 				}
 				bDidBlend = true;
 			}
@@ -355,7 +354,8 @@ bool TControlRigTweenModel<BlendFunction>::BlendObjectSelectionExtrapolation(con
 				continue;
 			}
 
-			const double CurrentTime = TickResolution.AsSeconds(FrameTime);
+			// Channels set up at the current frame keep its sub-frame time; ones set up at another frame use that frame.
+			const double CurrentTime = TickResolution.AsSeconds(KB.CurrentFrame == FrameTime.GetFrame() ? FrameTime : FFrameTime(KB.CurrentFrame));
 			const double CurrentValue = KB.CurrentValue;
 			const FVector2d Current{ CurrentTime, CurrentValue };
 
@@ -388,13 +388,13 @@ bool TControlRigTweenModel<BlendFunction>::BlendObjectSelectionExtrapolation(con
 			using namespace UE::MovieScene;
 			if (KB.FloatChannel)
 			{
-				const EMovieSceneKeyInterpolation KeyInterpolation = GetInterpolationMode(KB.FloatChannel, FrameTime.GetFrame(), SequencerPin->GetKeyInterpolation());
-				AddKeyToChannel(KB.FloatChannel, FrameTime.GetFrame(), (float)NewValue, KeyInterpolation);
+				const EMovieSceneKeyInterpolation KeyInterpolation = GetInterpolationMode(KB.FloatChannel, KB.CurrentFrame, SequencerPin->GetKeyInterpolation());
+				AddKeyToChannel(KB.FloatChannel, KB.CurrentFrame, (float)NewValue, KeyInterpolation);
 			}
 			else if (KB.DoubleChannel)
 			{
-				const EMovieSceneKeyInterpolation KeyInterpolation = GetInterpolationMode(KB.DoubleChannel, FrameTime.GetFrame(), SequencerPin->GetKeyInterpolation());
-				AddKeyToChannel(KB.DoubleChannel, FrameTime.GetFrame(), NewValue, KeyInterpolation);
+				const EMovieSceneKeyInterpolation KeyInterpolation = GetInterpolationMode(KB.DoubleChannel, KB.CurrentFrame, SequencerPin->GetKeyInterpolation());
+				AddKeyToChannel(KB.DoubleChannel, KB.CurrentFrame, NewValue, KeyInterpolation);
 			}
 			bDidBlend = true;
 		}

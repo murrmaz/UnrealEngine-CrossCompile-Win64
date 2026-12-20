@@ -69,7 +69,6 @@ public:
 		return OnRevisionDetailsChangedDelegate;
 	}
 
-	// Dummy files are never on disk, so there is nothing to focus
 	virtual bool IsFocusable(ELoreBranchExplorerFocusTarget InTarget, const FString& InAbsoluteFilePath) const override
 	{
 		return false;
@@ -80,6 +79,10 @@ public:
 	}
 
 	virtual void SyncToRevisionAndFocus(const FString& InRevisionId, ELoreBranchExplorerFocusTarget InTarget, const FString& InAbsoluteFilePath) override
+	{
+	}
+
+	virtual void DiffRevisions(const FLoreBranchExplorerRevisionData& InRevision, const FString& InOtherRevisionId) override
 	{
 	}
 

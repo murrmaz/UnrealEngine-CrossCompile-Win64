@@ -10,6 +10,7 @@ namespace uba
 	constexpr u8 ImageSizeofShortName = 8; // IMAGE_SIZEOF_SHORT_NAME
 	constexpr u16 ImageSymClassExternal = 0x0002; // IMAGE_SYM_CLASS_EXTERNAL
 	constexpr u16 ImageSymClassStatic = 0x0003; // IMAGE_SYM_CLASS_STATIC
+	constexpr u16 ImageSymClassWeakExternal = 0x0069; // IMAGE_SYM_CLASS_WEAK_EXTERNAL
 	constexpr u32 ImageSymUndefined = 0; // IMAGE_SYM_UNDEFINED
 
 	constexpr u32 ImageScnCntCode = 0x00000020; // IMAGE_SCN_CNT_CODE
@@ -336,7 +337,7 @@ namespace uba
 			auto& symbol = symbols[i];
 			i += symbol.NumberOfAuxSymbols;
 
-			if (symbol.StorageClass != ImageSymClassExternal && symbol.StorageClass != ImageSymClassStatic)
+			if (symbol.StorageClass != ImageSymClassExternal && symbol.StorageClass != ImageSymClassStatic && symbol.StorageClass != ImageSymClassWeakExternal)
 				continue;
 
 			// Skip COMDAT section definition symbols — these are section headers, not real code/data symbols.
@@ -374,7 +375,15 @@ namespace uba
 			}
 			else
 			{
-				UBA_ASSERT(symbol.StorageClass == ImageSymClassExternal);
+				// MSVC Arm64EC code that takes the address of a function defined elsewhere references it only through two weak externals that default to each other
+				if (symbol.StorageClass == ImageSymClassWeakExternal)
+				{
+					u32 defaultIndex = *(u32*)(&symbol + 1); // IMAGE_AUX_SYMBOL.Sym.TagIndex
+					if (symbols[defaultIndex].SectionNumber != ImageSymUndefined) // Alias of a symbol defined here
+						continue;
+				}
+				else
+					UBA_ASSERT(symbol.StorageClass == ImageSymClassExternal);
 				symbolName.ToString(symbolString);
 				if (isArm64EC)
 					DemangleArm64EC(symbolString);

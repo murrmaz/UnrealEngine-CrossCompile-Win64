@@ -2,6 +2,7 @@
 // Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
 
 #include "SLevelEditor.h"
+#include "Editor/EditorFeatures.h"
 #include "DataDrivenShaderPlatformInfo.h"
 #include "Components/StaticMeshComponent.h"
 #include "Framework/MultiBox/MultiBoxExtender.h"
@@ -197,7 +198,8 @@ void SLevelEditor::BindCommands()
 
 	LevelEditorCommands->MapAction(
 		Actions.OpenPlaceActors,
-		FExecuteAction::CreateStatic( &FLevelEditorActionCallbacks::OpenPlaceActors) );
+		FExecuteAction::CreateStatic( &FLevelEditorActionCallbacks::OpenPlaceActors),
+		FCanExecuteAction::CreateStatic( &UE::Editor::Features::IsActorAuthoringEnabled ) );
 
 	LevelEditorCommands->MapAction(
 		Actions.OpenContentBrowser,
@@ -1570,6 +1572,7 @@ TSharedRef<SWidget> SLevelEditor::RestoreContentArea( const TSharedRef<SDockTab>
 				.SetIcon( DetailsIcon );
 		}
 
+		if (UE::Editor::Features::IsActorAuthoringEnabled())
 		{
 			const FSlateIcon ToolsIcon(FAppStyle::GetAppStyleSetName(), "LevelEditor.Tabs.PlacementBrowser");
 			LevelEditorTabManager->RegisterTabSpawner(LevelEditorTabIds::PlacementBrowser, FOnSpawnTab::CreateSP(this, &SLevelEditor::SpawnLevelEditorTab, LevelEditorTabIds::PlacementBrowser, FString()))

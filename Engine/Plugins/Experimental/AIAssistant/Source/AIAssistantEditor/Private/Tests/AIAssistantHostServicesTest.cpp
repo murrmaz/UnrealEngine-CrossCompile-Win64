@@ -778,7 +778,7 @@ void FAIAssistantHostServicesTest::Define()
 			TArray<FString> ChangedLinks;
 			const TArray<UE::ToolsetRegistry::FDelegateHandleRaii> Subscriptions = HostServices.SubscribeToAssetInfoChanges(
 				[&ChangedLinks](const TArray<FString>& Links) { ChangedLinks.Append(Links); });
-			const TCHAR* const Class = TEXT("/Script/Engine.Material");
+			const FString Class = UMaterial::StaticClass()->GetClassPathName().ToString();
 			const TSharedRef<FPathPermissionList>& VisibleClasses =
 				FModuleManager::LoadModuleChecked<FAssetToolsModule>("AssetTools").Get().GetAssetClassPathPermissionList(EAssetClassAction::ViewAsset);
 			const FName PermissionOwner(TEXT("AIAssistantHostServicesTest"));

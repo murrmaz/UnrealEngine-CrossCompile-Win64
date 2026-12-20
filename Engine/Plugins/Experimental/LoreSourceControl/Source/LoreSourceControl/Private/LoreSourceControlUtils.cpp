@@ -554,7 +554,7 @@ FString FindConflictFileRoot(const FString& InPath)
 	FString PathToRepositoryRoot = FindRepositoryRoot(InPath, DataDir);
 	if (!PathToRepositoryRoot.IsEmpty())
 	{
-		return FPaths::ProjectSavedDir() / TEXT("Lore") / FString::Printf(TEXT("%u"), GetTypeHash(PathToRepositoryRoot)) / TEXT("conflicts");
+		return FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("Lore") / FString::Printf(TEXT("%u"), GetTypeHash(PathToRepositoryRoot)) / TEXT("conflicts"));
 	}
 	return FString();
 }
@@ -718,6 +718,43 @@ FString GetConflictMetadataPathMine(const FString& InPath)
 FString GetConflictMetadataPathTheirs(const FString& InPath)
 {
 	return GetConflictMetadataPath(InPath, TEXT("theirs"));
+}
+
+FString GetRevisionPath(const FString& InPath, const FString& InRevisionId, const TCHAR* InKind /* files / metadata / thumbnails */)
+{
+	FString DataDir;
+	FString PathToRepositoryRoot = FindRepositoryRoot(InPath, DataDir);
+	if (!PathToRepositoryRoot.IsEmpty())
+	{
+		const FString PathToRevisionRoot = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("Lore") / FString::Printf(TEXT("%u"), GetTypeHash(PathToRepositoryRoot)) / TEXT("revisions") / InRevisionId / InKind);
+
+		PathToRepositoryRoot += TEXT("/");
+
+		FString PathRelative = *InPath;
+		if (FPaths::MakePathRelativeTo(PathRelative, *PathToRepositoryRoot))
+		{
+			FString Result = FPaths::Combine(PathToRevisionRoot, PathRelative);
+			FPaths::NormalizeFilename(Result);
+
+			return Result;
+		}
+	}
+	return FString();
+}
+
+FString GetRevisionFilePath(const FString& InPath, const FString& InRevisionId)
+{
+	return GetRevisionPath(InPath, InRevisionId, TEXT("files"));
+}
+
+FString GetRevisionMetadataPath(const FString& InPath, const FString& InRevisionId)
+{
+	return FPaths::ChangeExtension(GetRevisionPath(InPath, InRevisionId, TEXT("metadata")), TEXT(".json"));
+}
+
+FString GetRevisionThumbnailPath(const FString& InPath, const FString& InRevisionId)
+{
+	return FPaths::ChangeExtension(GetRevisionPath(InPath, InRevisionId, TEXT("thumbnails")), TEXT(".png"));
 }
 
 bool UpdateRepositoryRootCache(const FString& InPath)

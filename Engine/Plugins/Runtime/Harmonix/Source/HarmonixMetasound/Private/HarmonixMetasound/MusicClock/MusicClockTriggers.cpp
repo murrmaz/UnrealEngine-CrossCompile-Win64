@@ -448,6 +448,9 @@ bool FMusicClockTriggers::AdvanceSubdivisionGrid(FSubdivisionTriggerBatch& Batch
 				const TOptional<FMusicTimestamp> NextPulse = MusicSubdivisionGrid::NextGridPositionAfter(Maps, Batch.Interval, *Batch.NextPulse);
 				if (!NextPulse)
 				{
+					// The grid is gone, as without a bar map. A later update lines up again once there is one, rather than
+					// catching up from here.
+					Batch.NextPulse.Reset();
 					break;
 				}
 				bHit = true;

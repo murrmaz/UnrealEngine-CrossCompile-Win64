@@ -32,7 +32,10 @@ struct FGaussianParams
 	}
 };
 
-UCLASS(DisplayName = "Gaussian", CollapseCategories)
+UCLASS(DisplayName = "Gaussian", CollapseCategories, meta = (
+	CurveEditorLabel = "Gaussian",
+	CurveEditorDescription = "Smooths the curve by replacing each key's value with a Gaussian-weighted average of the values of its neighboring keys. A wider kernel smooths more.")
+	)
 class UCurveEditorGaussianFilter : public UCurveEditorFilterBase
 {
 	GENERATED_BODY()

@@ -9,7 +9,7 @@
 #include "Math/Float16.h"
 #include "Algo/BinarySearch.h"
 #include "TriangleUtil.h"
-#include "EngineLogs.h"
+#include "RenderAssetsLogs.h"
 
 /*
  * Cloth data block, one per cluster with cloth vertices, in the page's ClothData section (dword aligned):

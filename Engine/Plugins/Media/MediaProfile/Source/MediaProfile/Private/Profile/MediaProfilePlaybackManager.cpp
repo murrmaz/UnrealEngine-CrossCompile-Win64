@@ -20,9 +20,11 @@
 #include "Misc/ConfigCacheIni.h"
 #include "Modules/ModuleManager.h"
 #include "Profile/MediaProfile.h"
+#include "RHIGlobals.h"
 #include "Slate/SceneViewport.h"
 
 #if WITH_EDITOR
+#include "Editor.h"
 #include "Editor/EditorEngineDelegates.h"
 #include "EditorViewportClient.h"
 #include "Framework/Application/SlateApplication.h"
@@ -139,6 +141,17 @@ namespace MediaProfilePlaybackManager
 			constexpr bool bCheckMissingOverride = false;
 			RemoveRealtimeOverride(RealtimeOverrideName, bCheckMissingOverride);
 			AddRealtimeOverride(true, RealtimeOverrideName);
+
+			LockToCamera(bInIsPIE);
+		}
+
+		/** Makes the viewport look through a camera, and through its counterpart in the other world as a play session starts and ends. */
+		void SetCamera(AActor* InCamera)
+		{
+			// A play-world actor goes with its play session, so its editor-world counterpart is kept when it has one.
+			AActor* EditorCamera = InCamera != nullptr && InCamera->GetOutermost()->HasAnyPackageFlags(PKG_PlayInEditor) ? EditorUtilities::GetEditorWorldCounterpartActor(InCamera) : nullptr;
+			Camera = EditorCamera != nullptr ? EditorCamera : InCamera;
+			LockToCamera(GEditor->PlayWorld != nullptr);
 		}
 
 		void AutoSetPIE()
@@ -160,7 +173,31 @@ namespace MediaProfilePlaybackManager
 		}
 
 	private:
+		void LockToCamera(bool bInIsPIE)
+		{
+			AActor* Actor = Camera.Get();
+			if (Actor == nullptr)
+			{
+				return;
+			}
+
+			const bool bIsPIEActor = Actor->GetOutermost()->HasAnyPackageFlags(PKG_PlayInEditor);
+			if (bIsPIEActor != bInIsPIE)
+			{
+				AActor* Counterpart = bInIsPIE ? EditorUtilities::GetSimWorldCounterpartActor(Actor) : EditorUtilities::GetEditorWorldCounterpartActor(Actor);
+				if (Counterpart != nullptr)
+				{
+					Actor = Counterpart;
+				}
+			}
+
+			SetActorLock(Actor);
+		}
+
 		EViewModeIndex ViewModeIndex;
+
+		/** The camera given by SetCamera */
+		TWeakObjectPtr<AActor> Camera;
 	};
 #endif
 
@@ -1564,40 +1601,38 @@ void UMediaProfilePlaybackManager::CloseOutputFromIndex(int32 InMediaOutputIndex
 	UMediaCapture* MediaCapture = MediaOutputCaptures[InMediaOutputIndex];
 
 	constexpr bool bAllowPendingFrameToBeProcessed = false;
-	MediaCapture->StopCapture_Callback(bAllowPendingFrameToBeProcessed, FSimpleDelegate::CreateUObject(this, &UMediaProfilePlaybackManager::PostStopCapture, InMediaOutputIndex, InArgs));
+	MediaCapture->StopCapture_Callback(bAllowPendingFrameToBeProcessed, FSimpleDelegate::CreateUObject(this, &UMediaProfilePlaybackManager::PostStopCapture, TWeakObjectPtr<UMediaCapture>(MediaCapture), TWeakObjectPtr<UMediaOutput>(MediaOutput), InArgs));
 }
 
-void UMediaProfilePlaybackManager::PostStopCapture(int32 InMediaOutputIndex, FCloseOutputArgs InArgs)
+void UMediaProfilePlaybackManager::PostStopCapture(TWeakObjectPtr<UMediaCapture> InMediaCapture, TWeakObjectPtr<UMediaOutput> InMediaOutput, FCloseOutputArgs InArgs)
 {
-	UMediaProfile* MediaProfile = GetOwningMediaProfile();
-	if (!MediaProfile)
+	// A capture can take a while to stop, and the media outputs can be moved or removed meanwhile: its index is looked up again.
+	UMediaCapture* MediaCapture = InMediaCapture.Get();
+	const int32* FoundMediaOutputIndex = MediaCapture ? MediaOutputCaptures.FindKey(MediaCapture) : nullptr;
+	if (FoundMediaOutputIndex == nullptr)
 	{
 		return;
 	}
 
-	UMediaOutput* MediaOutput = MediaProfile->GetMediaOutput(InMediaOutputIndex);
-	if (!IsValid(MediaOutput))
-	{
-		return;
-	}
-
-	if (!MediaOutputCaptures.Contains(InMediaOutputIndex))
-	{
-		return;
-	}
-
-	UMediaCapture* MediaCapture = MediaOutputCaptures[InMediaOutputIndex];
+	const int32 MediaOutputIndex = *FoundMediaOutputIndex;
+	UMediaOutput* MediaOutput = InMediaOutput.Get();
 
 	if (InArgs.bDestroyCaptureObjects)
 	{
-		CleanUpCaptureResources(MediaOutput);
+		if (MediaOutput)
+		{
+			CleanUpCaptureResources(MediaOutput);
+		}
 
 		MediaCapture->OnStateChangedNative.RemoveAll(this);
-		MediaOutputCaptures.Remove(InMediaOutputIndex);
+		MediaOutputCaptures.Remove(MediaOutputIndex);
 	}
 
 #if WITH_EDITOR
-	MediaOutput->OnOutputModified().RemoveAll(this);
+	if (MediaOutput)
+	{
+		MediaOutput->OnOutputModified().RemoveAll(this);
+	}
 #endif
 
 	InArgs.Callback.ExecuteIfBound();
@@ -1613,6 +1648,232 @@ void UMediaProfilePlaybackManager::CloseOutput(UMediaOutput* InMediaOutput, cons
 	
 	int32 MediaOutputIndex = MediaProfile->FindMediaOutputIndex(InMediaOutput);
 	CloseOutputFromIndex(MediaOutputIndex, InArgs);
+}
+
+namespace MediaProfilePlaybackManager
+{
+	/**
+	 * Raises a script error with the reasons when the capture of a media output did not start.
+	 * @return InMediaCapture when it is preparing or capturing, null otherwise
+	 */
+	UMediaCapture* RaiseUnlessStarted(UMediaCapture* InMediaCapture, const UMediaOutput& InMediaOutput)
+	{
+		TArray<FString> Reasons;
+		if (InMediaCapture != nullptr)
+		{
+			const EMediaCaptureState State = InMediaCapture->GetState();
+			if (State == EMediaCaptureState::Preparing || State == EMediaCaptureState::Capturing)
+			{
+				return InMediaCapture;
+			}
+
+			for (const FMediaErrorInfo& Error : InMediaCapture->GetCaptureErrors())
+			{
+				Reasons.Add(Error.Message);
+			}
+		}
+		else
+		{
+			FString FailureReason;
+			if (!InMediaOutput.Validate(FailureReason))
+			{
+				Reasons.Add(MoveTemp(FailureReason));
+			}
+		}
+
+		UKismetSystemLibrary::RaiseScriptError(FString::Printf(TEXT("The capture of media output %s could not start.\n%s"), *InMediaOutput.GetName(),
+			Reasons.IsEmpty() ? TEXT("No reason was given.") : *FString::Join(Reasons, TEXT("\n"))));
+		return nullptr;
+	}
+}
+
+UMediaCapture* UMediaProfilePlaybackManager::OpenActiveViewportOutputForScript(UMediaOutput* InMediaOutput, const FMediaCaptureOptions& InCaptureOptions)
+{
+	using namespace MediaProfilePlaybackManager;
+
+	const int32 MediaOutputIndex = FindMediaOutputIndexToOpenForScript(InMediaOutput);
+	if (MediaOutputIndex == INDEX_NONE)
+	{
+		return nullptr;
+	}
+
+	if (!IsActiveViewportCaptureAllowed())
+	{
+		UKismetSystemLibrary::RaiseScriptError(TEXT("Captures of the active viewport are turned off for media profiles (bAllowActiveViewportCapture in the MediaProfile section of the engine configuration)."));
+		return nullptr;
+	}
+
+	if (!GetActiveViewportFromIndex(MediaOutputIndex).IsValid())
+	{
+		UKismetSystemLibrary::RaiseScriptError(TEXT("There is no active viewport to capture."));
+		return nullptr;
+	}
+
+	return RaiseUnlessStarted(OpenActiveViewportOutputFromIndex(MediaOutputIndex, InCaptureOptions), *InMediaOutput);
+}
+
+#if WITH_EDITOR
+UMediaCapture* UMediaProfilePlaybackManager::OpenCameraViewportOutputForScript(UMediaOutput* InMediaOutput, AActor* InCamera, const FMediaCaptureOptions& InCaptureOptions)
+{
+	using namespace MediaProfilePlaybackManager;
+
+	const int32 MediaOutputIndex = FindMediaOutputIndexToOpenForScript(InMediaOutput);
+	if (MediaOutputIndex == INDEX_NONE)
+	{
+		return nullptr;
+	}
+
+	if (InCamera == nullptr)
+	{
+		UKismetSystemLibrary::RaiseScriptError(TEXT("No camera was given."));
+		return nullptr;
+	}
+
+	IMediaProfileModule& MediaProfileModule = FModuleManager::GetModuleChecked<IMediaProfileModule>("MediaProfile");
+	if (!IsManagedViewportCaptureAllowed() || !MediaProfileModule.CanCaptureWithLevelEditorViewportClients())
+	{
+		UKismetSystemLibrary::RaiseScriptError(TEXT("No viewport can be made for the capture: the level editor is not ready, or such captures are turned off for media profiles (bAllowManagedViewportCapture in the MediaProfile section of the engine configuration)."));
+		return nullptr;
+	}
+
+	FIntPoint ViewportSize = InMediaOutput->GetRequestedSize();
+	if (ViewportSize == UMediaOutput::RequestCaptureSourceSize)
+	{
+		ViewportSize = FIntPoint(1920, 1080);
+	}
+
+	// Checked before the viewport is made: a viewport of a size the renderer cannot make asserts.
+	const int32 MaxViewportSize = static_cast<int32>(GetMax2DTextureDimension());
+	FString FailureReason;
+	if (!InMediaOutput->Validate(FailureReason) || ViewportSize.X <= 0 || ViewportSize.Y <= 0 || ViewportSize.X > MaxViewportSize || ViewportSize.Y > MaxViewportSize)
+	{
+		if (FailureReason.IsEmpty())
+		{
+			FailureReason = FString::Printf(TEXT("A viewport of %d by %d cannot be made."), ViewportSize.X, ViewportSize.Y);
+		}
+		UKismetSystemLibrary::RaiseScriptError(FString::Printf(TEXT("The capture of media output %s could not start.\n%s"), *InMediaOutput->GetName(), *FailureReason));
+		return nullptr;
+	}
+
+	// No consumer: the viewport goes with the capture when the output is closed.
+	GetOrCreateManagedViewportFromIndex(MediaOutputIndex, VMI_Lit);
+	const TSharedPtr<FManagedViewport>* ManagedViewport = ManagedOutputViewports.FindByPredicate([InMediaOutput](const TSharedPtr<FManagedViewport>& InManagedViewport)
+	{
+		return InManagedViewport->MediaOutput == InMediaOutput;
+	});
+	if (ManagedViewport == nullptr || !(*ManagedViewport)->Viewport.IsValid())
+	{
+		UKismetSystemLibrary::RaiseScriptError(FString::Printf(TEXT("No viewport could be made for media output %s."), *InMediaOutput->GetName()));
+		return nullptr;
+	}
+
+	const TSharedPtr<SViewport> ViewportWidget = (*ManagedViewport)->ViewportWidget;
+	const bool bIsInWindow = ViewportWidget.IsValid() && FSlateApplication::Get().FindWidgetWindow(ViewportWidget.ToSharedRef()).IsValid();
+	if (InCaptureOptions.CapturePhase == EMediaCapturePhase::BackBufferReady && !bIsInWindow)
+	{
+		CleanUpCaptureResources(InMediaOutput);
+		UKismetSystemLibrary::RaiseScriptError(FString::Printf(TEXT("The capture of media output %s could not start.\nNo window shows the viewport made for it, so it has no back buffer to capture. Use another capture phase."), *InMediaOutput->GetName()));
+		return nullptr;
+	}
+
+	// The viewport client is the editor one whenever CanCaptureWithLevelEditorViewportClients says so.
+	StaticCastSharedPtr<FMediaCaptureEditorViewportClient>((*ManagedViewport)->ViewportClient)->SetCamera(InCamera);
+
+	FSceneViewport& Viewport = *(*ManagedViewport)->Viewport;
+	Viewport.SetFixedViewportSize(ViewportSize.X, ViewportSize.Y);
+	if (Viewport.GetSizeXY() != ViewportSize)
+	{
+		// A viewport that nothing displays is in no window, and the call above only resizes one that is.
+		Viewport.UpdateViewportRHI(false, ViewportSize.X, ViewportSize.Y, EWindowMode::Windowed, PF_Unknown);
+	}
+
+	UMediaCapture* MediaCapture = OpenManagedViewportOutputFromIndex(MediaOutputIndex, InCaptureOptions);
+	if (MediaCapture == nullptr)
+	{
+		// With no capture, closing the output would not let go of the viewport made above.
+		CleanUpCaptureResources(InMediaOutput);
+	}
+
+	return RaiseUnlessStarted(MediaCapture, *InMediaOutput);
+}
+#endif
+
+UMediaCapture* UMediaProfilePlaybackManager::OpenRenderTargetOutputForScript(UMediaOutput* InMediaOutput, UTextureRenderTarget2D* InRenderTarget, const FMediaCaptureOptions& InCaptureOptions)
+{
+	const int32 MediaOutputIndex = FindMediaOutputIndexToOpenForScript(InMediaOutput);
+	if (MediaOutputIndex == INDEX_NONE)
+	{
+		return nullptr;
+	}
+
+	if (InRenderTarget == nullptr)
+	{
+		UKismetSystemLibrary::RaiseScriptError(TEXT("No render target was given."));
+		return nullptr;
+	}
+
+	return MediaProfilePlaybackManager::RaiseUnlessStarted(OpenRenderTargetOutputFromIndex(MediaOutputIndex, InRenderTarget, InCaptureOptions), *InMediaOutput);
+}
+
+UMediaCapture* UMediaProfilePlaybackManager::OpenMediaTextureOutputForScript(UMediaOutput* InMediaOutput, UMediaTexture* InMediaTexture, const FMediaCaptureOptions& InCaptureOptions, const FMediaCaptureTransform& InTransform)
+{
+	const int32 MediaOutputIndex = FindMediaOutputIndexToOpenForScript(InMediaOutput);
+	if (MediaOutputIndex == INDEX_NONE)
+	{
+		return nullptr;
+	}
+
+	if (InMediaTexture == nullptr)
+	{
+		UKismetSystemLibrary::RaiseScriptError(TEXT("No media texture was given."));
+		return nullptr;
+	}
+
+	return MediaProfilePlaybackManager::RaiseUnlessStarted(OpenMediaTextureOutputFromIndex(MediaOutputIndex, InMediaTexture, InCaptureOptions, InTransform), *InMediaOutput);
+}
+
+void UMediaProfilePlaybackManager::CloseOutputForScript(UMediaOutput* InMediaOutput)
+{
+	const int32 MediaOutputIndex = FindMediaOutputIndexForScript(InMediaOutput);
+	if (MediaOutputIndex != INDEX_NONE)
+	{
+		CloseOutputFromIndex(MediaOutputIndex);
+	}
+}
+
+bool UMediaProfilePlaybackManager::IsOutputCapturingForScript(UMediaOutput* InMediaOutput) const
+{
+	const int32 MediaOutputIndex = FindMediaOutputIndexForScript(InMediaOutput);
+	return MediaOutputIndex != INDEX_NONE && IsOutputCapturingFromIndex(MediaOutputIndex);
+}
+
+UMediaCapture* UMediaProfilePlaybackManager::GetOutputCaptureForScript(UMediaOutput* InMediaOutput) const
+{
+	const int32 MediaOutputIndex = FindMediaOutputIndexForScript(InMediaOutput);
+	return MediaOutputIndex != INDEX_NONE ? MediaOutputCaptures.FindRef(MediaOutputIndex).Get() : nullptr;
+}
+
+int32 UMediaProfilePlaybackManager::FindMediaOutputIndexForScript(UMediaOutput* InMediaOutput) const
+{
+	const UMediaProfile* MediaProfile = GetOwningMediaProfile();
+	// A profile can have empty slots, which a null media output would match.
+	const int32 MediaOutputIndex = MediaProfile && InMediaOutput ? MediaProfile->FindMediaOutputIndex(InMediaOutput) : INDEX_NONE;
+	if (MediaOutputIndex == INDEX_NONE)
+	{
+		UKismetSystemLibrary::RaiseScriptError(FString::Printf(TEXT("%s is not a media output of media profile %s."), *GetNameSafe(InMediaOutput), *GetNameSafe(MediaProfile)));
+	}
+	return MediaOutputIndex;
+}
+
+int32 UMediaProfilePlaybackManager::FindMediaOutputIndexToOpenForScript(UMediaOutput* InMediaOutput) const
+{
+	const int32 MediaOutputIndex = FindMediaOutputIndexForScript(InMediaOutput);
+	if (MediaOutputIndex != INDEX_NONE && IsOutputCapturingFromIndex(MediaOutputIndex))
+	{
+		UKismetSystemLibrary::RaiseScriptError(FString::Printf(TEXT("Media output %s is already being captured. Close it before starting another capture of it."), *InMediaOutput->GetName()));
+		return INDEX_NONE;
+	}
+	return MediaOutputIndex;
 }
 
 UMediaPlayer* UMediaProfilePlaybackManager::FindOrCreateMediaPlayerForIndex(int32 InMediaSourceIndex)
@@ -1798,43 +2059,53 @@ void UMediaProfilePlaybackManager::ChangeMediaOutputIndex(int32 InOriginalMediaO
 		return;
 	}
 
-	// First, remove the existing media player from the list of media players and shift all slots below it up one
-	UMediaCapture* MediaCapture = nullptr;
-	if (InOriginalMediaOutputIndex != INDEX_NONE)
+	// As ChangeMediaSourceIndex does for the media players, the map is rebuilt rather than shifted in place.
+	UMediaCapture* MediaCapture = InOriginalMediaOutputIndex != INDEX_NONE ? MediaOutputCaptures.FindRef(InOriginalMediaOutputIndex).Get() : nullptr;
+
+	TMap<int32, TObjectPtr<UMediaCapture>> ShiftedMediaOutputCaptures;
+	for (const TPair<int32, TObjectPtr<UMediaCapture>>& Pair : MediaOutputCaptures)
 	{
-		MediaCapture = MediaOutputCaptures.Contains(InOriginalMediaOutputIndex) ? MediaOutputCaptures[InOriginalMediaOutputIndex].Get() : nullptr;
-		int32 LastIndex = INDEX_NONE;
-		for (int32 Index = InOriginalMediaOutputIndex + 1; Index < MediaProfile->NumMediaOutputs(); ++Index)
+		if (Pair.Key == InOriginalMediaOutputIndex)
 		{
-			if (MediaOutputCaptures.Contains(Index))
-			{
-				MediaOutputCaptures.Add(Index - 1, MediaOutputCaptures[Index]);
-				LastIndex = Index;
-			}
+			continue;
 		}
 
-		if (LastIndex != INDEX_NONE)
+		int32 Index = Pair.Key;
+		if (InOriginalMediaOutputIndex != INDEX_NONE && Index > InOriginalMediaOutputIndex)
 		{
-			MediaOutputCaptures.Remove(LastIndex);
+			--Index;
 		}
+		if (InNewMediaOutputIndex != INDEX_NONE && Index >= InNewMediaOutputIndex)
+		{
+			++Index;
+		}
+		ShiftedMediaOutputCaptures.Add(Index, Pair.Value);
 	}
 
-	// Second, insert the media player back into the list, shifting all slots at or below that index down one
 	if (InNewMediaOutputIndex != INDEX_NONE)
 	{
-		for (int32 Index = MediaProfile->NumMediaOutputs() - 1; Index >= InNewMediaOutputIndex; --Index)
-		{
-			if (MediaOutputCaptures.Contains(Index))
-			{
-				MediaOutputCaptures.Add(Index + 1, MediaOutputCaptures[Index]);
-			}
-		}
-
 		if (MediaCapture)
 		{
-			MediaOutputCaptures.Add(InNewMediaOutputIndex, MediaCapture);
+			ShiftedMediaOutputCaptures.Add(InNewMediaOutputIndex, MediaCapture);
 		}
 	}
+	else if (MediaCapture)
+	{
+		// The media output was removed, and the map no longer holds its capture for CloseOutputFromIndex to close
+		MediaCapture->OnStateChangedNative.RemoveAll(this);
+		MediaCapture->StopCapture(false);
+		CapturesWithError.Remove(MediaCapture);
+
+		if (UMediaOutput* MediaOutput = MediaProfile->GetMediaOutput(InOriginalMediaOutputIndex))
+		{
+			CleanUpCaptureResources(MediaOutput);
+#if WITH_EDITOR
+			MediaOutput->OnOutputModified().RemoveAll(this);
+#endif
+		}
+	}
+
+	MediaOutputCaptures = MoveTemp(ShiftedMediaOutputCaptures);
 }
 
 void UMediaProfilePlaybackManager::OnCaptureStateChanged(UMediaCapture* InMediaCapture)

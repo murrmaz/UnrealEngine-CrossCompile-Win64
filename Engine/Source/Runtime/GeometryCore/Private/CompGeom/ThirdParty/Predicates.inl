@@ -1352,6 +1352,21 @@ REAL estimate(int elen, const REAL *e)
   return Q;
 }
 
+// @UE BEGIN
+// Sets x + y = a - b exactly, where x is the rounded difference.
+void two_diff(REAL a, REAL b, REAL *x, REAL *y)
+{
+  INEXACT REAL diff;
+  INEXACT REAL bvirt;
+  REAL avirt, bround, around;
+  REAL tail;
+
+  Two_Diff(a, b, diff, tail);
+  *x = diff;
+  *y = tail;
+}
+// @UE END
+
 /*****************************************************************************/
 /*                                                                           */
 /*  orient2dfast()   Approximate 2D orientation test.  Nonrobust.            */

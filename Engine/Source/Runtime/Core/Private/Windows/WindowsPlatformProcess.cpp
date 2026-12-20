@@ -14,6 +14,7 @@
 #include "HAL/PlatformAffinity.h"
 #include "HAL/PlatformMisc.h"
 #include "HAL/FileManager.h"
+#include "HAL/IConsoleManager.h"
 #include "HAL/ThreadManager.h"
 #include "HAL/UnrealMemory.h"
 #include "Internationalization/Internationalization.h"
@@ -2134,6 +2135,16 @@ bool FWindowsPlatformProcess::ResolveNetworkPath( FString InUNCPath, FString& Ou
 	return false;
 }
 
+static std::atomic<bool> GHighResolutionSleep = true;
+static TAutoConsoleVariable<bool> CVarHighResolutionSleep(
+	TEXT("Windows.HighResolutionSleep"),
+	true,
+	TEXT("Use high resolution waitable timers. When disabled, use Sleep() rounded up to whole milliseconds."),
+	FConsoleVariableDelegate::CreateLambda([](IConsoleVariable* CVar)
+	{
+		GHighResolutionSleep.store(CVar->GetBool(), std::memory_order_relaxed);
+	}));
+
 void FWindowsPlatformProcess::Sleep( float Seconds )
 {
 	SCOPE_CYCLE_COUNTER( STAT_Sleep );
@@ -2143,15 +2154,45 @@ void FWindowsPlatformProcess::Sleep( float Seconds )
 
 void FWindowsPlatformProcess::SleepNoStats(float Seconds)
 {
-	uint32 Milliseconds = (uint32)(Seconds * 1000.0);
-	if (Milliseconds == 0)
+	if (Seconds <= 0.f)
 	{
 		::SwitchToThread();
+		return;
 	}
-	else
+
+	if (GHighResolutionSleep.load(std::memory_order_relaxed))
 	{
-		::Sleep(Milliseconds);
+		// Sleep() wakes on the system timer tick, which Windows 11 can coarsen to about 15.6 ms for minimized or occluded windows.
+		// A high resolution waitable timer is not tied to the tick. Windows before 10 version 1803 has none.
+		struct FSleepTimer
+		{
+			HANDLE Handle = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+
+			~FSleepTimer()
+			{
+				if (Handle)
+				{
+					CloseHandle(Handle);
+				}
+			}
+		};
+		thread_local FSleepTimer Timer;
+
+		if (Timer.Handle)
+		{
+			LARGE_INTEGER DueTime;
+			DueTime.QuadPart = -FMath::CeilToInt64(double(Seconds) * 1e7);  // Relative, in 100 ns units.
+			if (SetWaitableTimer(Timer.Handle, &DueTime, 0, nullptr, nullptr, false))
+			{
+				WaitForSingleObject(Timer.Handle, INFINITE);
+				return;
+			}
+		}
 	}
+
+	// Round up from the float's lower rounding boundary so .001f still requests 1 ms.
+	const float Below = FMath::AsFloat(FMath::AsUInt(Seconds) - 1u);
+	::Sleep((uint32)FMath::CeilToDouble((double(Seconds) + double(Below)) * 500.));
 }
 
 void FWindowsPlatformProcess::SleepInfinite()

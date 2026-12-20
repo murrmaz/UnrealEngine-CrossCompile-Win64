@@ -32,6 +32,12 @@ struct FStaticMaterial
 
 	UE_API friend FArchive& operator<<(FArchive& Ar, FStaticMaterial& Elem);
 
+	/**
+	 * Serializes the materials in the same format as operator<< on the array. bEditorOnlyFields says whether the stream
+	 * holds the editor-only fields of each material: on load it must match what was saved.
+	 */
+	UE_API static void SerializeArray(FArchive& Ar, TArray<FStaticMaterial>& Materials, bool bEditorOnlyFields);
+
 	UE_API friend bool operator==(const FStaticMaterial& LHS, const FStaticMaterial& RHS);
 	UE_API friend bool operator==(const FStaticMaterial& LHS, const UMaterialInterface& RHS);
 	UE_API friend bool operator==(const UMaterialInterface& LHS, const FStaticMaterial& RHS);

@@ -122,6 +122,10 @@ void FMeshData::SummarizeUVRegion()
 	
 	for (int32_t VertexIndex : VertexIndicesItr())
 	{
+		if (!HasTriangle(VertexIndex))
+		{
+			continue;
+		}
 		UVRegion.Min = FVector2f::Min(UVRegion.Min, GetChannelUV(VertexIndex));
 		UVRegion.Max = FVector2f::Max(UVRegion.Max, GetChannelUV(VertexIndex));
 	}

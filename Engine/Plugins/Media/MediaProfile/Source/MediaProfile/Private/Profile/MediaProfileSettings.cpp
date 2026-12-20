@@ -60,6 +60,9 @@ void UMediaProfileSettings::SetMediaSourceProxy(const TArray<UProxyMediaSource*>
 
 void UMediaProfileSettings::FillDefaultMediaSourceProxies(int32 NumSources, bool bSilent)
 {
+	// There are no more default proxies, and a list of sources written by a script can be longer.
+	NumSources = FMath::Min(NumSources, UMediaProfile::MaxNumMediaItems);
+
 	MediaSourceProxy.Reset(NumSources);
 	for (int32 Index = 1; Index <= NumSources; ++Index)
 	{
@@ -89,6 +92,9 @@ void UMediaProfileSettings::SetMediaOutputProxy(const TArray<UProxyMediaOutput*>
 
 void UMediaProfileSettings::FillDefaultMediaOutputProxies(int32 NumOutputs, bool bSilent)
 {
+	// There are no more default proxies, and a list of outputs written by a script can be longer.
+	NumOutputs = FMath::Min(NumOutputs, UMediaProfile::MaxNumMediaItems);
+
 	MediaOutputProxy.Reset(NumOutputs);
 	for (int32 Index = 1; Index <= NumOutputs; ++Index)
 	{

@@ -16,11 +16,6 @@
 #include "VirtualTextureChunkManager.h"
 #include "VT/VirtualTextureBuiltData.h"
 
-DECLARE_DWORD_COUNTER_STAT(TEXT("Num DDC tile requests"), STAT_VTP_NumDDCRequests, STATGROUP_VTP);
-DECLARE_DWORD_COUNTER_STAT(TEXT("Num DDC tile batches"), STAT_VTP_NumDDCBatches, STATGROUP_VTP);
-DECLARE_DWORD_COUNTER_STAT(TEXT("Num DDC tile requests failed"), STAT_VTP_NumDDCRequestsFailed, STATGROUP_VTP);
-DECLARE_DWORD_COUNTER_STAT(TEXT("DDC KB requested"), STAT_VTP_DDCKBRequested, STATGROUP_VTP);
-DECLARE_DWORD_COUNTER_STAT(TEXT("DDC KB decompressed"), STAT_VTP_DDCKBDecompressed, STATGROUP_VTP);
 
 static bool GVirtualTextureStreamTilesFromDDC = false;
 static FAutoConsoleVariableRef CVarVirtualTextureStreamTilesFromDDC(
@@ -253,17 +248,10 @@ void FVirtualTextureChunkDDCStreamer::IssueRequests(
 			}
 		}
 
-		// Carry the sub kilobyte remainder between batches.
-		RequestedBytesRemainder += BytesRequested;
-		DecompressedBytesRemainder += BlocksTouched * BlockSize;
-
-		INC_DWORD_STAT(STAT_VTP_NumDDCBatches);
-		INC_DWORD_STAT_BY(STAT_VTP_NumDDCRequests, InRequests.Num());
-		INC_DWORD_STAT_BY(STAT_VTP_DDCKBRequested, uint32(RequestedBytesRemainder / 1024));
-		INC_DWORD_STAT_BY(STAT_VTP_DDCKBDecompressed, uint32(DecompressedBytesRemainder / 1024));
-
-		RequestedBytesRemainder %= 1024;
-		DecompressedBytesRemainder %= 1024;
+		VT_PAGING_STAT_ADD(NumDDCBatches, 1);
+		VT_PAGING_STAT_ADD(NumDDCRequests, InRequests.Num());
+		VT_PAGING_STAT_ADD(DDCBytesRequested, BytesRequested);
+		VT_PAGING_STAT_ADD(DDCBytesDecompressed, BlocksTouched * BlockSize);
 	}
 
 	FRequestOwner& Owner = (InPriority == EVTRequestPagePriority::High) ? *HighPriorityRequestOwner : *RequestOwner;
@@ -279,7 +267,7 @@ void FVirtualTextureChunkDDCStreamer::IssueRequests(
 				return;
 			}
 
-			INC_DWORD_STAT(STAT_VTP_NumDDCRequestsFailed);
+			VT_PAGING_STAT_ADD(NumDDCRequestsFailed, 1);
 			UE_LOGF(LogVirtualTexturing, Warning, "DDC request failed for '%ls'.", *Response.Name);
 			Stream->CompleteWithFailure();
 		});

@@ -414,12 +414,19 @@ void FStaticMeshLODResources::Serialize(FArchive& Ar, UObject* Owner, int32 Inde
 	const uint8 ClassDataStripFlags = Params.ClassDataStripFlags;
 	FStripDataFlags StripFlags(Ar, ClassDataStripFlags);
 
-	Ar << Sections;
+	// Editor-only fields follow the stream's own strip flags: a package saved with editor-only properties kept but editor
+	// data stripped (an automatic optional package of a cook) has none, and is loaded unfiltered.
+	bool bEditorOnlyFields = false;
+#if WITH_EDITORONLY_DATA
+	bEditorOnlyFields = !Ar.IsFilterEditorOnly() && !StripFlags.IsEditorDataStripped();
+#endif
+
+	SerializeStaticMeshSections(Ar, Sections, bEditorOnlyFields);
 	Ar << SourceMeshBounds;
 	Ar << MaxDeviation;
 
 #if WITH_EDITORONLY_DATA
-	if ((!Ar.IsCooking() && !Ar.IsFilterEditorOnly()) || (Ar.IsCooking() && Ar.CookingTarget()->HasEditorOnlyData()))
+	if (bEditorOnlyFields)
 	{
 		check(Params.EditorData);
 		Ar << Params.EditorData->WedgeMap;

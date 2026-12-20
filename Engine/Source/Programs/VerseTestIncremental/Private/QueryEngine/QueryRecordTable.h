@@ -8,7 +8,6 @@
 #include "QueryEngine/QuerySession.h"
 
 #include "Containers/ChunkedArray.h"
-#include "Containers/Map.h"
 #include "HAL/Platform.h"
 
 // The execution record of every query of a session. A record keeps its index and its address.
@@ -39,5 +38,5 @@ private:
 	// Only the list of chunks grows
 	TChunkedArray<FExecutionRecord, 1 << 20> Records;
 
-	TMap<FQueryHash, FQueryIndex> Indices;
+	TQueryHashIndexMap<FQueryIndex> Indices;
 };

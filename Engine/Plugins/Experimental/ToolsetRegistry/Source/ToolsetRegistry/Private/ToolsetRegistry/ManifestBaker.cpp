@@ -21,6 +21,7 @@
 #include "ToolsetRegistry/FunctionLibraryToolset.h"
 #include "ToolsetRegistry/JsonSchema.h"
 #include "ToolsetRegistry/Module.h"
+#include "ToolsetRegistry/ReferenceConverter.h"
 #include "ToolsetRegistry/ToolAccessMode.h"
 #include "ToolsetRegistry/ToolsetDefinition.h"
 #include "ToolsetRegistry/ToolsetJson.h"
@@ -255,9 +256,7 @@ namespace
 				continue;
 			}
 			const FString Default = Function->GetMetaData(*DefaultKey);
-			if (Default.IsEmpty() ||
-				Default.Equals(TEXT("None"), ESearchCase::IgnoreCase) ||
-				Default.Equals(TEXT("null"), ESearchCase::IgnoreCase))
+			if (FToolsetReferenceConverter::IsNullReferenceDefault(Param, Default))
 			{
 				OutEntry.NullableParams.Add(Param->GetFName());
 			}

@@ -88,6 +88,37 @@ enum class EMediaPlayerTrack : uint8
 };
 
 
+/** States of the media samples a player loads, as it reports them in its cache. */
+UENUM(meta = (PythonType))
+enum class EMediaPlayerCacheState : uint8
+{
+	/** Scheduled to be loaded. */
+	Pending,
+
+	/** Being loaded. */
+	Loading,
+
+	/** Finished loading. */
+	Loaded
+};
+
+
+/** A range of media time, ex: samples a player has loaded. */
+USTRUCT(meta = (PythonType))
+struct FMediaPlayerTimeRange
+{
+	GENERATED_BODY()
+
+	/** Start of the range. */
+	UPROPERTY(meta = (PythonReadOnly))
+	FTimespan Start;
+
+	/** End of the range. */
+	UPROPERTY(meta = (PythonReadOnly))
+	FTimespan End;
+};
+
+
 /**
  * Blueprint usable enum of EMediaTimeRangeType
  */
@@ -1451,6 +1482,25 @@ public:
 	 */
 	UFUNCTION(meta = (PythonCallable), Category = "Media|MediaPlayer")
 	MEDIAASSETS_API TArray<FMediaPlaybackInfoSection> GetPlaybackInfo() const;
+
+	/**
+	 * Get the time ranges of the samples in a cache state, ex: the frames an image sequence player has loaded. A player
+	 * reports the samples of one track, usually the video track.
+	 * Raises a script error if no media is open, or if the player does not report InState (see GetSupportedCacheStates).
+	 *
+	 * @param InState The cache state to query.
+	 * @return The ranges in increasing time order, merged where they touch; empty if no sample is in that state.
+	 */
+	UFUNCTION(meta = (PythonCallable), Category = "Media|MediaPlayer")
+	MEDIAASSETS_API TArray<FMediaPlayerTimeRange> GetCacheTimeRanges(EMediaPlayerCacheState InState) const;
+
+	/**
+	 * Get the cache states the player reports for the open media; empty if it reports none. The answer can change while the
+	 * media plays, ex: some players report nothing until a track is selected or samples are queued.
+	 * Raises a script error if no media is open.
+	 */
+	UFUNCTION(meta = (PythonCallable), Category = "Media|MediaPlayer")
+	MEDIAASSETS_API TArray<EMediaPlayerCacheState> GetSupportedCacheStates() const;
 
 	/**
 	 * Get meta data contained in the current stream

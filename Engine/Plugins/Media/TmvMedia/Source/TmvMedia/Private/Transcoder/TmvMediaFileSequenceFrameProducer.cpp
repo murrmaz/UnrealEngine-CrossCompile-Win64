@@ -10,17 +10,19 @@
 #include "HAL/PlatformFileManager.h"
 #include "IImageWrapperModule.h"
 #include "ImageUtils.h"
+#include "MediaHelpers.h"
 #include "MediaSource.h"
+#include "MediaSourceInspector.h"
 #include "Misc/Paths.h"
 #include "Modules/ModuleManager.h"
 #include "Templates/Function.h"
 #include "TmvMediaLog.h"
 #include "Transcoder/TmvMediaFrameConverter.h"
 #include "Transcoder/TmvMediaFrameMips.h"
-#include "Transcoder/TmvMediaSourceProbe.h"
 #include "Transcoder/TmvMediaTranscodeJob.h"
 #include "Transcoder/TmvMediaTranscodeMemoryBudget.h"
 #include "Utils/TmvMediaPathUtils.h"
+#include "Utils/TmvMediaTimeUtils.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(TmvMediaFileSequenceFrameProducer)
 
@@ -47,6 +49,23 @@ static FAutoConsoleVariableRef CVarTmvTranscodeFileSequenceBytesPerFrameScale(
 	TEXT("source image still alive during ChangeFormat, and the encoder's output buffer. Default 3.0, ")
 	TEXT("measured against peak working set on a 16K sequence."),
 	ECVF_Default);
+
+namespace UE::TmvMedia::Private
+{
+	/** How long the media player may take to open the input before the Frame Rate setting is used. */
+	constexpr double FrameRateProbeTimeoutSeconds = 30.0;
+
+	void LogInspectionErrors(const FMediaSourceInspector& InInspector, const FString& InPath)
+	{
+		TArray<FString> Messages;
+		for (const FMediaErrorInfo& Error : InInspector.GetErrors())
+		{
+			Messages.Add(MediaUtils::RedactURLSubstrings(Error.Message));
+		}
+		UE_LOGF(LogTmvMedia, Warning, "FileSequenceFrameProducer: could not open \"%ls\" to read its frame rate: %ls", *InPath,
+			*FString::Join(Messages, TEXT(" ")));
+	}
+}
 
 namespace UE::TmvMedia
 {
@@ -191,14 +210,27 @@ bool UTmvMediaFileSequenceFrameProducer::Start(UTmvMediaTranscodeJob* InParentJo
 		UMediaSource* MediaSource = InParentJob->Settings.InputSource == ETmvMediaTranscodeInputSource::File
 			? UMediaSource::SpawnMediaSourceForString(ProbePath, this)
 			: InParentJob->Settings.InputMediaSource.LoadSynchronous();
-		SourceProbe = NewObject<UTmvMediaSourceProbe>(this);
-		if (!SourceProbe->Open(MediaSource))
+		SourceInspector = MakeShared<FMediaSourceInspector>();
+		if (!SourceInspector->Open(MediaSource, NAME_None, UE::TmvMedia::Private::FrameRateProbeTimeoutSeconds, EMediaSourceInspectorWait::VideoFrameRate))
 		{
-			SourceProbe = nullptr;
+			// Refused because earlier players are still opening: the Frame Rate setting could time the frames wrong.
+			const TArray<FMediaErrorInfo>& Errors = SourceInspector->GetErrors();
+			const FMediaErrorInfo* Denied = Errors.FindByPredicate([](const FMediaErrorInfo& InError) { return InError.Code == EMediaErrorCode::OpenDenied; });
+			if (Denied != nullptr)
+			{
+				const FText Message = FText::Format(LOCTEXT("FrameRateProbeDenied", "Could not read the frame rate of \"{0}\": {1}"),
+					FText::FromString(ProbePath), FText::FromString(Denied->Message));
+				UE_LOGF(LogTmvMedia, Error, "FileSequenceFrameProducer: %ls", *Message.ToString());
+				UTmvMediaTranscodeJob::SafeReportError(InParentJob, Message);
+				SourceInspector.Reset();
+				return false;
+			}
+			UE::TmvMedia::Private::LogInspectionErrors(*SourceInspector, ProbePath);
+			SourceInspector.Reset();
 		}
 	}
 
-	if (!SourceProbe)
+	if (!SourceInspector)
 	{
 		StartReading(InParentJob);
 	}
@@ -209,10 +241,15 @@ void UTmvMediaFileSequenceFrameProducer::Tick(UTmvMediaTranscodeJob* InParentJob
 {
 	Super::Tick(InParentJob, InTime);
 
-	if (SourceProbe && SourceProbe->Tick(InTime.DeltaTime))
+	if (SourceInspector && SourceInspector->Tick())
 	{
-		FrameRate = SourceProbe->GetFrameRate().Get(FFrameRate(0, 0));
-		SourceProbe = nullptr;
+		if (!SourceInspector->HasSucceeded())
+		{
+			UE::TmvMedia::Private::LogInspectionErrors(*SourceInspector, InputMediaPath);
+		}
+		const FMediaSourceVideoFormat* VideoFormat = SourceInspector->HasSucceeded() ? SourceInspector->GetInfo().GetPlayedVideoFormat() : nullptr;
+		FrameRate = (VideoFormat != nullptr && VideoFormat->FrameRate > 0.0f) ? UE::TmvMedia::TimeUtils::GetFrameRate(VideoFormat->FrameRate) : FFrameRate(0, 0);
+		SourceInspector.Reset();
 		StartReading(InParentJob);
 	}
 
@@ -251,11 +288,7 @@ void UTmvMediaFileSequenceFrameProducer::StartReading(UTmvMediaTranscodeJob* InP
 
 void UTmvMediaFileSequenceFrameProducer::RequestStop(UTmvMediaTranscodeJob* InParentJob)
 {
-	if (SourceProbe)
-	{
-		SourceProbe->Close();
-		SourceProbe = nullptr;
-	}
+	SourceInspector.Reset();
 
 	if (ReadingTask.IsValid() && !ReadingTask.IsReady())
 	{

@@ -6,6 +6,7 @@
 #include "VerseAssetUtils.h"
 #include "VerseContextMenu.h"
 #include "VerseFilterMenu.h"
+#include "VerseNewFileMenu.h"
 #include "VersePathKinds.h"
 #include "VerseReadOnlyDomains.h"
 #include "VerseSyntax.h"
@@ -1021,6 +1022,11 @@ bool FVerseContentSource::FillItemContextMenu(FMenuBuilder& MenuBuilder, TConstA
 	UE::Editor::DataStorage::ICoreProvider* CurrentStorage =
 		UE::Editor::DataStorage::GetMutableDataStorageFeature<UE::Editor::DataStorage::ICoreProvider>(UE::Editor::DataStorage::StorageFeatureName);
 	return CurrentStorage && VerseContentBrowser::FillContextMenu(MenuBuilder, *CurrentStorage, SelectedRows);
+}
+
+FName FVerseContentSource::GetAddNewMenuName() const
+{
+	return VerseContentBrowser::RegisterAddNewMenu();
 }
 
 bool FVerseContentSource::GetDragAssetData(UE::Editor::DataStorage::RowHandle Row, FAssetData& OutAssetData) const

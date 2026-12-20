@@ -10,6 +10,9 @@
 // CQTest
 #include "CQTest.h"
 
+// RewindDebuggerInterface
+#include "IRewindDebugger.h"
+
 // RewindDebuggerToolset
 #include "RewindDebuggerToolset.h"
 
@@ -28,7 +31,7 @@ TEST_CLASS(RewindDebuggerToolsetTest, "AIAssistant.Toolsets.RewindDebuggerToolse
 		ASSERT_THAT(IsTrue(Result.Contains(TEXT("\"AnalysisComplete\""))));
 		ASSERT_THAT(IsTrue(Result.Contains(TEXT("\"SessionDuration\""))));
 		ASSERT_THAT(IsTrue(Result.Contains(TEXT("\"SessionName\""))));
-		ASSERT_THAT(IsTrue(Result.Contains(TEXT("\"RecordingStartTraceTime\""))));
+		ASSERT_THAT(IsTrue(Result.Contains(TEXT("\"ScrubTraceTime\""))));
 		ASSERT_THAT(IsTrue(Result.Contains(TEXT("\"PendingAnalysisMessageCount\""))));
 	}
 
@@ -158,6 +161,7 @@ TEST_CLASS(RewindDebuggerToolsetTest, "AIAssistant.Toolsets.RewindDebuggerToolse
 	{
 		const FString Result = URewindDebuggerToolset::OpenTraceFile(TEXT(""));
 		ASSERT_THAT(IsTrue(Result.Contains(TEXT("\"Error\""))));
+		ASSERT_THAT(IsTrue(Result.Contains(TEXT("FilePath must be an absolute path to a .utrace file."))));
 		ASSERT_THAT(IsFalse(Result.Contains(TEXT("\"Opened\""))));
 	}
 
@@ -165,22 +169,33 @@ TEST_CLASS(RewindDebuggerToolsetTest, "AIAssistant.Toolsets.RewindDebuggerToolse
 	{
 		const FString Result = URewindDebuggerToolset::OpenTraceFile(TEXT("Recordings/Missing.utrace"));
 		ASSERT_THAT(IsTrue(Result.Contains(TEXT("\"Error\""))));
+		ASSERT_THAT(IsTrue(Result.Contains(TEXT("FilePath must be an absolute path to a .utrace file."))));
+		ASSERT_THAT(IsFalse(Result.Contains(TEXT("\"Opened\""))));
+	}
+
+	TEST_METHOD(OpenTraceFile_DriveWithoutRoot_ReturnsError)
+	{
+		const FString Result = URewindDebuggerToolset::OpenTraceFile(TEXT("C:Missing.utrace"));
+		ASSERT_THAT(IsTrue(Result.Contains(TEXT("\"Error\""))));
+		ASSERT_THAT(IsTrue(Result.Contains(TEXT("FilePath must be an absolute path to a .utrace file."))));
 		ASSERT_THAT(IsFalse(Result.Contains(TEXT("\"Opened\""))));
 	}
 
 	TEST_METHOD(OpenTraceFile_WrongExtension_ReturnsError)
 	{
-		const FString Path = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir(), TEXT("RewindDebuggerToolsetTestMissing.txt"));
+		const FString Path = FPaths::ConvertRelativePathToFull(FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("RewindDebuggerToolsetTestMissing.txt")));
 		const FString Result = URewindDebuggerToolset::OpenTraceFile(Path);
 		ASSERT_THAT(IsTrue(Result.Contains(TEXT("\"Error\""))));
+		ASSERT_THAT(IsTrue(Result.Contains(TEXT("FilePath must be an absolute path to a .utrace file."))));
 		ASSERT_THAT(IsFalse(Result.Contains(TEXT("\"Opened\""))));
 	}
 
 	TEST_METHOD(OpenTraceFile_MissingFile_ReturnsError)
 	{
-		const FString Path = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir(), TEXT("RewindDebuggerToolsetTestMissing.utrace"));
+		const FString Path = FPaths::ConvertRelativePathToFull(FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("RewindDebuggerToolsetTestMissing.utrace")));
 		const FString Result = URewindDebuggerToolset::OpenTraceFile(Path);
 		ASSERT_THAT(IsTrue(Result.Contains(TEXT("\"Error\""))));
+		ASSERT_THAT(IsTrue(Result.Contains(TEXT("File not found"))));
 		ASSERT_THAT(IsFalse(Result.Contains(TEXT("\"Opened\""))));
 	}
 
@@ -188,13 +203,19 @@ TEST_CLASS(RewindDebuggerToolsetTest, "AIAssistant.Toolsets.RewindDebuggerToolse
 
 	TEST_METHOD(CloseTrace_NothingToClose_ReturnsError)
 	{
-		// CloseTrace clears a loaded session, so it is only called when none is loaded and no recording data is held.
-		const FString SessionInfo = URewindDebuggerToolset::GetSessionInfo();
-		ASSERT_THAT(IsTrue(SessionInfo.Contains(TEXT("\"IsActive\": false"))));
-		ASSERT_THAT(IsTrue(SessionInfo.Contains(TEXT("\"RecordingDuration\": 0,"))));
+		// CloseTrace clears a loaded session and the debugger's tracks, so it is only called when the debugger holds nothing:
+		// CanClearAnalysis is false, there is no analysis session and the recording duration is zero. In any other editor
+		// state the case is not run, so it never clears a user's data.
+		const IRewindDebugger* Debugger = IRewindDebugger::Instance();
+		if (!Debugger || Debugger->CanClearAnalysis() || Debugger->GetAnalysisSession() || Debugger->GetRecordingDuration() > 0.0)
+		{
+			AddInfo(TEXT("Not run: this editor has no Rewind Debugger, or it holds data that CloseTrace would clear."));
+			return;
+		}
 
 		const FString Result = URewindDebuggerToolset::CloseTrace();
 		ASSERT_THAT(IsTrue(Result.Contains(TEXT("\"Error\""))));
+		ASSERT_THAT(IsTrue(Result.Contains(TEXT("Nothing to close"))));
 		ASSERT_THAT(IsFalse(Result.Contains(TEXT("\"Closed\""))));
 	}
 

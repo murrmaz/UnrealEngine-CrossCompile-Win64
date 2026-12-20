@@ -201,6 +201,12 @@ private:
 	UClass* GetAssetClass() const override;
 	void SetAssetValue(TObjectPtr<UObject> Asset, UE::Dataflow::FContext& Context) const override;
 	void Evaluate(UE::Dataflow::FContext& Context) const override;
+
+	// FDataflowNode
+#if WITH_EDITOR
+	/** Open the physics asset editor on the asset this terminal writes to */
+	virtual void OnDoubleClicked(UE::Dataflow::FContext* Context) const override;
+#endif
 	////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 };
 

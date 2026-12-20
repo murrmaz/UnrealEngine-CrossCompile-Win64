@@ -1429,7 +1429,7 @@ static FRHISamplerState* ResolveMaterialSamplerState(FRHISamplerState* TextureSa
 
 void FUniformExpressionSet::FillUniformBuffer(const FMaterialRenderContext& MaterialRenderContext, const FUniformExpressionCache& UniformExpressionCache, const FRHIUniformBufferLayout* UniformBufferLayout, uint8* TempBuffer, int TempBufferSize) const
 {
-	FillUniformBuffer(MaterialRenderContext, UniformExpressionCache.AllocatedVTs, UniformBufferLayout, TempBuffer, TempBufferSize);
+	FillUniformBuffer(MaterialRenderContext, UniformExpressionCache.AllocatedVTs, UniformBufferLayout, TempBuffer, TempBufferSize, UniformExpressionCache.VTAllocationFallbacks);
 }
 
 void FUniformExpressionSet::CompactUniformBuffer(uint8* DestBuffer, int32 DestBufferSize, const uint8* SrcBuffer, int32 SrcBufferSize, const FCompactUniformExpressionSet& CompactUniforms)
@@ -1526,7 +1526,7 @@ static void CopyValueToUniformBuffer(const UE::Shader::FValue& Value, float* Pre
 	}
 }
 
-void FUniformExpressionSet::FillUniformBuffer(const FMaterialRenderContext& MaterialRenderContext, TConstArrayView<IAllocatedVirtualTexture*> AllocatedVTs, const FRHIUniformBufferLayout* UniformBufferLayout, uint8* TempBuffer, int TempBufferSize) const
+void FUniformExpressionSet::FillUniformBuffer(const FMaterialRenderContext& MaterialRenderContext, TConstArrayView<IAllocatedVirtualTexture*> AllocatedVTs, const FRHIUniformBufferLayout* UniformBufferLayout, uint8* TempBuffer, int TempBufferSize, TConstArrayView<FVTAllocationFallback> InVTAllocationFallbacks) const
 {
 	using namespace UE::Shader;
 	check(IsInParallelRenderingThread());
@@ -1637,6 +1637,11 @@ void FUniformExpressionSet::FillUniformBuffer(const FMaterialRenderContext& Mate
 					if (AllocatedVT)
 					{
 						AllocatedVT->GetPackedUniform(VTPackedUniform, StackAndLayerIndex.LayerIndex);
+					}
+					else if (InVTAllocationFallbacks.IsValidIndex(StackAndLayerIndex.StackIndex))
+					{
+						// The stack is waiting to be allocated. The page table uniform stays zero, which makes the shader return this color.
+						VTPackedUniform->X = InVTAllocationFallbacks[StackAndLayerIndex.StackIndex].PackedLayerColor[StackAndLayerIndex.LayerIndex];
 					}
 					bFoundTexture = true;
 				}

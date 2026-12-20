@@ -42,24 +42,28 @@
 		{
 			"Name": "NVCodecs",
 			"Enabled": true,
+			"Optional": true,
 			"PlatformAllowList": [ "Win64", "Linux" ],
 			"TargetConfigurationDenyList": [ "Shipping" ]
 		},
 		{
 			"Name": "AMFCodecs",
 			"Enabled": true,
+			"Optional": true,
 			"PlatformAllowList": [ "Win64" ],
 			"TargetConfigurationDenyList": [ "Shipping" ]
 		},
 		{
 			"Name": "VTCodecs",
 			"Enabled": true,
+			"Optional": true,
 			"PlatformAllowList": [ "Mac", "IOS" ],
 			"TargetConfigurationDenyList": [ "Shipping" ]
 		},
 		{
 			"Name": "WMFCodecs",
 			"Enabled": true,
+			"Optional": true,
 			"PlatformAllowList": [ "Win64" ],
 			"TargetConfigurationDenyList": [ "Shipping" ]
 		},

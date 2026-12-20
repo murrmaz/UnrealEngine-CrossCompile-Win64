@@ -623,6 +623,75 @@ bool FVerseCodeModelBodyOpaqueTest::RunTest(const FString& Parameters)
 }
 
 // -----------------------------------------------------------------------------------------------------
+// A call of an overloaded name records the overload the build chose: the path and the signature together find the
+// function the call runs.
+// -----------------------------------------------------------------------------------------------------
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVerseCodeModelBodyExtractOverloadedCalleeTest, "System.VerseCodeModel.Body.Extract.OverloadedCallee", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FVerseCodeModelBodyExtractOverloadedCalleeTest::RunTest(const FString& Parameters)
+{
+	using namespace VerseCodeModelBodyTestsPrivate;
+
+	const FTestScope Scope(TEXT(R"(
+		vcm_overloads<public> := class:
+		    Pick<public>(A:int):int = A
+		    Pick<public>(A:float):float = A
+		    Keep<public>():int = 0
+		    Use<public>():int =
+		        Pick(1)
+		        Pick(2.0)
+		        Keep()
+	)"));
+	if (!Scope.ReportCompiled(*this))
+	{
+		return false;
+	}
+
+	const FVerseCodeModel& CodeModel = Scope.GetCodeModel();
+	const TSharedPtr<const FVerseCodeModelBlockExpr> Body = FindBody(*this, Scope, TEXT("vcm_overloads"), TEXT("Use")).Pin();
+	if (!Body.IsValid())
+	{
+		return false;
+	}
+
+	const auto TestCallee = [this, &CodeModel, &Body](int32 StatementIndex, const TCHAR* CalleePath, const TCHAR* Signature, const TCHAR* ReturnTypeText)
+	{
+		const FVerseCodeModelInvocationExpr* Call = Statement<FVerseCodeModelInvocationExpr>(*this, *Body, StatementIndex, TEXT("Use"));
+		if (Call == nullptr)
+		{
+			return;
+		}
+
+		TestEqual(TEXT("The callee's path"), Call->GetCalleeVersePath(), FTestScope::MakeTestVersePath(CalleePath));
+		TestEqual(TEXT("The callee's signature"), Call->GetCalleeSignature(), FString(Signature));
+		const TSharedPtr<const FVerseCodeModelFunction> Callee = CodeModel.FindFunction(Call->GetCalleeVersePath(), Call->GetCalleeSignature()).Pin();
+		if (TestNotNull(TEXT("The path and the signature find the callee"), Callee.Get()))
+		{
+			TestEqual(TEXT("The callee is the overload the call runs"), Callee->GetReturnTypeText(), FString(ReturnTypeText));
+		}
+
+		const TSharedRef<FVerseCodeModelExpr> CallClone = Call->Clone();
+		const FVerseCodeModelInvocationExpr* ClonedCall = CastNode<FVerseCodeModelInvocationExpr>(&CallClone.Get());
+		TestTrue(TEXT("A clone names the same overload"), ClonedCall != nullptr && ClonedCall->GetCalleeSignature() == Call->GetCalleeSignature());
+	};
+	TestCallee(0, TEXT("vcm_overloads/Pick"), TEXT("(:int)"), TEXT("int"));
+	TestCallee(1, TEXT("vcm_overloads/Pick"), TEXT("(:float)"), TEXT("float"));
+	TestCallee(2, TEXT("vcm_overloads/Keep"), TEXT("()"), TEXT("int"));
+
+	// A body read from text has had no build to choose an overload.
+	const TSharedPtr<FVerseCodeModelClass> Class = Scope.FindSubjectClass(*this, TEXT("vcm_overloads"));
+	const TSharedPtr<FVerseCodeModelFunction> Use = Class.IsValid() ? Class->GetMutableFunction(TEXT("Use")).Pin() : nullptr;
+	if (TestNotNull(TEXT("Use is declared"), Use.Get()) && TestTrue(TEXT("Rewrites the body"), Use->SetBodyText(TEXT("Pick(3)"))))
+	{
+		const TSharedPtr<const FVerseCodeModelBlockExpr> Reread = Use->GetBody().Pin();
+		const FVerseCodeModelInvocationExpr* Call = Reread.IsValid() ? Statement<FVerseCodeModelInvocationExpr>(*this, *Reread, 0, TEXT("Use, reread")) : nullptr;
+		TestTrue(TEXT("The call names no overload"), Call != nullptr && !Call->GetCalleeVersePath().IsValid() && Call->GetCalleeSignature().IsEmpty());
+	}
+
+	return true;
+}
+
+// -----------------------------------------------------------------------------------------------------
 // A class with every covered construct regenerates to the same text as the source: the body tree changes nothing
 // about what a save writes.
 // -----------------------------------------------------------------------------------------------------

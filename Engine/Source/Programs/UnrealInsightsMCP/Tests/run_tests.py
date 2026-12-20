@@ -44,6 +44,7 @@ TESTS = [
     ("test_log_rotation.py", "quick", ""),
     ("test_performance.py", "quick", ""),
     ("test_synthetic_traces.py", "quick", ""),
+    ("test_object_references.py", "quick", ""),
     ("test_argument_types.py", "quick", ""),
     ("test_cli_fatal_error.py", "quick", ""),
     ("test_orphan.py", "quick", "Windows"),

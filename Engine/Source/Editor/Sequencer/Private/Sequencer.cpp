@@ -161,6 +161,7 @@
 #include "Engine/Blueprint.h"
 #include "MovieSceneSequenceEditor.h"
 #include "Kismet2/KismetEditorUtilities.h"
+#include "KeyPickwalk/SequencerKeyPickwalk.h"
 #include "ISerializedRecorder.h"
 #include "Features/IModularFeatures.h"
 #include "SequencerContextMenus.h"
@@ -5144,6 +5145,7 @@ void FSequencer::ResetPerMovieSceneData()
 
 	//@todo Sequencer - We may want to preserve selections when moving between movie scenes
 	ViewModel->GetSelection()->Empty();
+	KeyPickwalk.Reset();
 
 	// This will reinitialize all extensions to rebuild the view-model hierarchy
 	UMovieSceneSequence* CurrentSequence = GetFocusedMovieSceneSequence();
@@ -5173,6 +5175,7 @@ void FSequencer::RefreshUI()
 	using namespace UE::Sequencer;
 
 	ViewModel->GetSelection()->Empty();
+	KeyPickwalk.Reset();
 
 	UMovieSceneSequence* FocusedSequence = GetFocusedMovieSceneSequence();
 	FMovieSceneSequenceID SequenceID = GetFocusedTemplateID();
@@ -5997,6 +6000,23 @@ FReply FSequencer::JumpToNextKey()
 	}
 
 	return FReply::Handled();
+}
+
+void FSequencer::PickwalkToKey(UE::Sequencer::EKeyPickwalkDirection Direction)
+{
+	if (!KeyPickwalk)
+	{
+		KeyPickwalk = MakeUnique<UE::Sequencer::FSequencerKeyPickwalk>(SharedThis(this));
+	}
+
+	const TOptional<FFrameNumber> NewTime = KeyPickwalk->Step(GetLocalTime().Time, Direction);
+	if (NewTime.IsSet())
+	{
+		SetPlaybackStatus(EMovieScenePlayerStatus::Stepping);
+		ScrollIntoView(NewTime.GetValue() / GetFocusedTickResolution());
+		SetLocalTimeDirectly(NewTime.GetValue());
+		KeyPickwalk->SetLandedPlayhead(GetLocalTime().Time);
+	}
 }
 
 ESequencerLoopMode FSequencer::GetLoopMode() const
@@ -12561,6 +12581,14 @@ void FSequencer::BindCommands()
 	SequencerCommandBindings->MapAction(
 		Commands.StepToPreviousKey,
 		FExecuteAction::CreateLambda([this] { JumpToPreviousKey(); }));
+
+	SequencerCommandBindings->MapAction(
+		Commands.PickwalkToNextKey,
+		FExecuteAction::CreateSP(this, &FSequencer::PickwalkToKey, UE::Sequencer::EKeyPickwalkDirection::Next));
+
+	SequencerCommandBindings->MapAction(
+		Commands.PickwalkToPreviousKey,
+		FExecuteAction::CreateSP(this, &FSequencer::PickwalkToKey, UE::Sequencer::EKeyPickwalkDirection::Previous));
 
 	SequencerCommandBindings->MapAction(
 		Commands.StepForwardViewport,

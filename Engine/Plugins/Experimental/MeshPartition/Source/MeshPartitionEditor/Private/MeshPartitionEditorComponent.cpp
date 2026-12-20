@@ -1424,6 +1424,8 @@ void UMeshPartitionEditorComponent::InvalidateConflictingPreviewSectionBuildCont
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(UMeshPartitionEditorComponent::InvalidateConflictingPreviewSectionBuildContexts);
 
+	const AMeshPartition* MeshPartition = Cast<const AMeshPartition>(GetOwner());
+
 	// Iterate through pending build contexts.
 	for (FPreviewSectionBuildContext& PendingPreviewSectionBuildContext : PreviewSectionBuildContexts)
 	{
@@ -1443,26 +1445,34 @@ void UMeshPartitionEditorComponent::InvalidateConflictingPreviewSectionBuildCont
 		for (MeshPartition::FBuildTaskHandle& TaskHandle : PendingPreviewSectionBuildContext.BuildTasks)
 		{
 			const UE::MeshPartition::FModifierGroup& TaskGroup = TaskHandle.GetTask()->GetGroup();
-			bool bHasTaskBeenCancelled = false;
+			// Deleted or unloaded bases are never gathered, build must be stale if it lost one
+			bool bHasTaskBeenCancelled = TaskGroup.HasUnresolvedBase();
 
-			TaskGroup.ForEachBase([&TaskHandle, &InOutModifiers, &bHasTaskBeenCancelled](MeshPartition::UModifierComponent* BaseModifier)
+			if (bHasTaskBeenCancelled)
 			{
-				// Disabled bases are never gathered, build must be stale if it contains one
-				if (ensure(BaseModifier != nullptr) && ((InOutModifiers.Find(BaseModifier) != nullptr) || BaseModifier->IsDisabled()))
+				TaskHandle.Cancel();
+			}
+			else
+			{
+				TaskGroup.ForEachBase([&TaskHandle, &InOutModifiers, &bHasTaskBeenCancelled](MeshPartition::UModifierComponent* BaseModifier)
 				{
-					TaskHandle.Cancel();
-					bHasTaskBeenCancelled = true;
-					return false;
-				}
+					// Disabled bases are never gathered, build must be stale if it contains one
+					if (ensure(BaseModifier != nullptr) && ((InOutModifiers.Find(BaseModifier) != nullptr) || BaseModifier->IsDisabled()))
+					{
+						TaskHandle.Cancel();
+						bHasTaskBeenCancelled = true;
+						return false;
+					}
 
-				return true;
-			});
+					return true;
+				});
+			}
 
 			if (bHasTaskBeenCancelled)
 			{
 				GroupRegistry.RevertStagedGroup(MeshPartition::FModifierGroupRegistry::GetGroupRegistryKey(TaskGroup));
 
-				TaskGroup.ForAllModifiers([&InOutModifiers, &PendingPreviewSectionBuildContext](MeshPartition::UModifierComponent* Modifier)
+				TaskGroup.ForAllModifiers([&InOutModifiers, &PendingPreviewSectionBuildContext, MeshPartition](MeshPartition::UModifierComponent* Modifier)
 				{
 					if (ensure(Modifier != nullptr))
 					{
@@ -1470,7 +1480,7 @@ void UMeshPartitionEditorComponent::InvalidateConflictingPreviewSectionBuildCont
 						//  registration check is also necessary because when undoing modifier placement, the modifier is not actually
 						//  killed, so the pointer would be valid and we would end up processing a modifier that is not actually in the
 						// world.
-						if (Modifier->IsRegistered() && !Modifier->IsDisabled())
+						if (Modifier->IsRegistered() && !Modifier->IsDisabled() && (Modifier->GetAffectedMeshPartition() == MeshPartition))
 						{
 							InOutModifiers.Add(Modifier);
 						}
@@ -1681,7 +1691,7 @@ void UMeshPartitionEditorComponent::FinalizePreviewSectionBuilds()
 					}
 
 					return true;
-				});
+				}, true /*bSkipInvalidModifiers; a deleted base has nothing left to rebuild*/);
 
 				ensureMsgf(bAllBaseFound, TEXT("UMeshPartitionEditorComponent: some bases were not taken into account when invalidating a pending preview section build. This will most likely result in a corrupt preview section."));
 				continue;

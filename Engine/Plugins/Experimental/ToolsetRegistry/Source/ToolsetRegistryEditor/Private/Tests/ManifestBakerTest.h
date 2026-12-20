@@ -6,6 +6,7 @@
 #include "CoreMinimal.h"
 
 #include "ToolsetRegistry/ToolsetDefinition.h"
+#include "UObject/SoftObjectPath.h"
 
 #include "ManifestBakerTest.generated.h"
 
@@ -42,6 +43,20 @@ public:
 	static FString ToolWithNullableRef(UObject* MaybeNull = nullptr)
 	{
 		return MaybeNull ? MaybeNull->GetName() : FString();
+	}
+
+	/** Tool with an object path and a class path param that explicitly default to a null path. */
+	UFUNCTION(meta = (AICallable), Category = Fake)
+	static FString ToolWithNullablePaths(const FSoftObjectPath& MaybeNullPath = FSoftObjectPath(), const FSoftClassPath& MaybeNullClassPath = FSoftClassPath())
+	{
+		return MaybeNullPath.ToString() + MaybeNullClassPath.ToString();
+	}
+
+	/** Tool with an object path and a class path param that have no default. */
+	UFUNCTION(meta = (AICallable), Category = Fake)
+	static FString ToolWithRequiredPaths(const FSoftObjectPath& RequiredPath, const FSoftClassPath& RequiredClassPath)
+	{
+		return RequiredPath.ToString() + RequiredClassPath.ToString();
 	}
 
 	/** Tool tagged AIRuntimeCallable; must be registered in cooked builds too. */

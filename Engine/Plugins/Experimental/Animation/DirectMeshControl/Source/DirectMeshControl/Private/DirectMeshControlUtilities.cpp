@@ -132,6 +132,13 @@ const FGroupSubMeshes& GetSubMeshes(USkeletalMesh* InSkeletalMesh, const FName L
 
 	return Subsystem->GenerationManager ? Subsystem->GenerationManager->GetSubMeshes(InSkeletalMesh, LayerName) : Dummy;
 }
+
+USkeletalMesh* GetSkinnedSubMesh(const USkeletalMesh* InSubMesh, USkeletalMesh*& OutSourceMesh)
+{
+	OutSourceMesh = nullptr;
+	UDMCMeshGenerationSubsystem* Subsystem = UDMCMeshGenerationSubsystem::Get();
+	return Subsystem && Subsystem->GenerationManager ? Subsystem->GenerationManager->GetSkinnedSubMesh(InSubMesh, OutSourceMesh) : nullptr;
+}
 	
 }
 
@@ -459,8 +466,155 @@ void FGroupSubMeshes::Rebuild(USkeletalMesh* InSkeletalMesh, const FDynamicMesh3
 	}
 }
 
+void FGroupSubMeshes::RebuildSkinned(USkeletalMesh* InSkeletalMesh, const FDynamicMesh3* Mesh, const FName LayerName)
+{
+	ResetSkinned();
+	bSkinnedBuilt = true;
+
+	UDMCMeshGenerationSubsystem* Subsystem = UDMCMeshGenerationSubsystem::Get();
+	const FDynamicMeshTriangleLabelAttribute* SelectionLayer = Mesh ? FindTriangleLabelLayerByName(*Mesh, LayerName) : nullptr;
+	USkeleton* SourceSkeleton = InSkeletalMesh ? InSkeletalMesh->GetSkeleton() : nullptr;
+	UMaterial* Material = GetMaterial();
+	if (!Subsystem || !SelectionLayer || !SourceSkeleton || !Material || SubSkeletalMeshes.IsEmpty())
+	{
+		return;
+	}
+
+	const FTriangleReadOnlyLabelAdapter Adapter(Mesh, SelectionLayer);
+	TMap<int32, TArray<int32>> PolyGroupToTri;
+	for (const int32 TriIndex : Mesh->TriangleIndicesItr())
+	{
+		PolyGroupToTri.FindOrAdd(Adapter.GetGroup(TriIndex)).Add(TriIndex);
+	}
+
+	TArray<int32> GroupIDs;
+	for (const TPair<int32, int32>& GroupAndSubMesh : GroupIdToSubMesh)
+	{
+		if (PolyGroupToTri.Contains(GroupAndSubMesh.Key) && SubSkeletalMeshes.IsValidIndex(GroupAndSubMesh.Value))
+		{
+			GroupIDs.Add(GroupAndSubMesh.Key);
+		}
+	}
+	const int32 NumGroups = GroupIDs.Num();
+	if (NumGroups == 0)
+	{
+		return;
+	}
+
+	const FReferenceSkeleton& RefSkeleton = InSkeletalMesh->GetRefSkeleton();
+	const TArray<FSkeletalMaterial> Materials({Material});
+
+	FStaticToSkeletalMeshConverter::FInitializationParams Parameters;
+	Parameters.Materials = Materials;
+	Parameters.bRecomputeNormals = false;
+	Parameters.bRecomputeTangents = false;
+	Parameters.bCacheOptimize = true;
+	Parameters.bBuildImportedModel = false;
+
+	// no need for useless logs
+	LOG_SCOPE_VERBOSITY_OVERRIDE(LogSkeletalMesh, ELogVerbosity::Warning);
+
+	// one frame for the sub-mesh descriptions, one per skeletal mesh and one for the build
+	FScopedSlowTask SlowTask(static_cast<float>(NumGroups + 2),
+		NSLOCTEXT("DirectMeshControl", "DirectMeshControl_RebuildSkinned", "Generating Direct Mesh Control ghosts..."));
+	SlowTask.MakeDialogDelayed(1.f);
+
+	SlowTask.EnterProgressFrame();
+	TArray<FMeshDescription> SubMeshDescriptions;
+	SubMeshDescriptions.SetNum(NumGroups);
+	ParallelFor(NumGroups, [Mesh, &PolyGroupToTri, &GroupIDs, &SubMeshDescriptions, &RefSkeleton](const int32 GroupIndex)
+	{
+		FMeshDescription& MeshDescription = SubMeshDescriptions[GroupIndex];
+		FDynamicSubmesh3 SubMesh(Mesh, PolyGroupToTri.FindChecked(GroupIDs[GroupIndex]));
+
+		FSkeletalMeshAttributes Attributes(MeshDescription);
+		Attributes.Register();
+		FConversionToMeshDescriptionOptions ConverterOptions;
+		ConverterOptions.bSetPolyGroups = false;
+		ConverterOptions.MaxValidMaterialID = 0;
+		FDynamicMeshToMeshDescription Converter(ConverterOptions);
+		Converter.Convert(&SubMesh.GetSubmesh(), MeshDescription);
+
+		// bones of the source reference skeleton, which the copied skin weights index
+		Attributes.Bones().Reset();
+		const TArray<FMeshBoneInfo>& BoneInfos = RefSkeleton.GetRawRefBoneInfo();
+		const TArray<FTransform>& BonePoses = RefSkeleton.GetRawRefBonePose();
+		for (int32 BoneIndex = 0; BoneIndex < BoneInfos.Num(); ++BoneIndex)
+		{
+			const FBoneID BoneID = Attributes.CreateBone();
+			Attributes.GetBoneNames().Set(BoneID, BoneInfos[BoneIndex].Name);
+			Attributes.GetBoneParentIndices().Set(BoneID, BoneInfos[BoneIndex].ParentIndex);
+			Attributes.GetBonePoses().Set(BoneID, BonePoses[BoneIndex]);
+		}
+	});
+
+	SkinnedSubSkeletalMeshes.SetNum(SubSkeletalMeshes.Num());
+	TArray<USkinnedAsset*> MeshesToFinalize;
+	MeshesToFinalize.Reserve(NumGroups);
+	for (int32 GroupIndex = 0; GroupIndex < NumGroups; ++GroupIndex)
+	{
+		SlowTask.EnterProgressFrame();
+		const int32 GroupID = GroupIDs[GroupIndex];
+
+		const FString Name = FString::Printf(TEXT("%s_%s_%d_Skinned"), *InSkeletalMesh->GetName(), *LayerName.ToString(), GroupID);
+		const FName UniqueName = MakeUniqueObjectName(Subsystem->GenerationManager, USkeletalMesh::StaticClass(), *Name);
+
+		USkeletalMesh* SkinnedSubMesh = NewObject<USkeletalMesh>(Subsystem->GenerationManager, UniqueName, RF_NoFlags);
+		bool bInitialized = false;
+		{
+			// increment the PostEditChangeStackCounter to batch-build the render data ourselves
+			constexpr bool bNoPostEditChange = false, bNoReregister = false;
+			FScopedSkeletalMeshPostEditChange Dummy(SkinnedSubMesh, bNoPostEditChange, bNoReregister);
+
+			TArray<FMeshDescription> MeshDescriptions;
+			MeshDescriptions.Add(MoveTemp(SubMeshDescriptions[GroupIndex]));
+			bInitialized = FStaticToSkeletalMeshConverter::InitializeSkeletalMeshFromMeshDescriptions(
+				SkinnedSubMesh,
+				MoveTemp(MeshDescriptions),
+				RefSkeleton,
+				Parameters);
+		}
+		if (!bInitialized)
+		{
+			SkinnedSubMesh->MarkAsGarbage();
+			continue;
+		}
+		SkinnedSubMesh->SetSkeleton(SourceSkeleton);
+
+		SkinnedSubSkeletalMeshes[GroupIdToSubMesh.FindChecked(GroupID)] = SkinnedSubMesh;
+		MeshesToFinalize.Add(SkinnedSubMesh);
+	}
+
+	// batch-build the render data
+	SlowTask.EnterProgressFrame();
+	if (!MeshesToFinalize.IsEmpty())
+	{
+		for (USkinnedAsset* SkinnedAsset : MeshesToFinalize)
+		{
+			CastChecked<USkeletalMesh>(SkinnedAsset)->Build();
+		}
+		FSkinnedAssetCompilingManager::Get().FinishCompilation(MeshesToFinalize);
+	}
+}
+
+void FGroupSubMeshes::ResetSkinned()
+{
+	for (TObjectPtr<USkeletalMesh>& SkinnedSubMesh : SkinnedSubSkeletalMeshes)
+	{
+		if (SkinnedSubMesh.Get())
+		{
+			SkinnedSubMesh->Rename(nullptr, GetTransientPackage(), REN_DoNotDirty | REN_DontCreateRedirectors | REN_NonTransactional);
+			SkinnedSubMesh->MarkAsGarbage();
+			SkinnedSubMesh = nullptr;
+		}
+	}
+	SkinnedSubSkeletalMeshes.Reset();
+	bSkinnedBuilt = false;
+}
+
 void FGroupSubMeshes::Reset()
 {
+	ResetSkinned();
 	for (TObjectPtr<USkeletalMesh>& WeakSubMesh: SubSkeletalMeshes)
 	{
 		if (WeakSubMesh.Get())
@@ -478,6 +632,16 @@ void FGroupSubMeshes::Reset()
 const TArray<TObjectPtr<USkeletalMesh>>& FGroupSubMeshes::GetSubSkeletalMeshes() const
 {
 	return SubSkeletalMeshes;
+}
+
+const TArray<TObjectPtr<USkeletalMesh>>& FGroupSubMeshes::GetSkinnedSubSkeletalMeshes() const
+{
+	return SkinnedSubSkeletalMeshes;
+}
+
+bool FGroupSubMeshes::HasBuiltSkinned() const
+{
+	return bSkinnedBuilt;
 }
 	
 const TMap<int32, int32>& FGroupSubMeshes::GetGroupIdToSubMesh() const

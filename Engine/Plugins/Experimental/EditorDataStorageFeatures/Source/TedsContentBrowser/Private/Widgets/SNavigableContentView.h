@@ -10,6 +10,7 @@
 #include "Containers/Ticker.h"
 #include "Containers/UnrealString.h"
 #include "ContentSources/Columns/ContentSourcesColumns.h"
+#include "ContentSources/ContentSourceAddNewMenuContext.h"
 #include "ContentSources/IContentSource.h"
 #include "DataStorage/Handles.h"
 #include "DataStorage/Queries/Description.h"
@@ -22,6 +23,7 @@
 #include "Layout/Visibility.h"
 #include "Misc/Optional.h"
 #include "Palettes/ContentSourcePalettes.h"
+#include "Widgets/ContentSourceRowTree.h"
 #include "Styling/SlateColor.h"
 #include "Templates/Function.h"
 #include "Templates/SharedPointer.h"
@@ -39,6 +41,7 @@ class SBox;
 class SSplitter;
 class SWidget;
 class UScriptStruct;
+class UToolMenu;
 enum class EThumbnailSize : uint8;
 
 namespace UE::Editor::DataStorage
@@ -57,15 +60,6 @@ namespace UE::Editor::DataStorage
 
 namespace TedsContentBrowser::Private
 {
-	/** The kind of row which SNavigableContentView::FindChildRowByName returns */
-	enum class EChildRowKind : uint8
-	{
-		Folder,
-		Item,
-		// A folder, else an item, for the last name of a path, which names a folder and an item of the same name alike
-		FolderFirst,
-	};
-
 	class FAllLevelQueryResultsNode;
 	class FChangedRowsNode;
 	class FContentSourceSearch;
@@ -352,6 +346,13 @@ public:
 
 	bool IsNavigableRow(UE::Editor::DataStorage::RowHandle Row) const;
 
+	// Shows a row with a name box first in the view, as the old Content Browser names a new asset. A valid name calls Request.Create,
+	// Escape or a click elsewhere with an invalid name cancels. Replaces the pending new item, which a change of folder also cancels
+	void BeginNewItem(UE::Editor::ContentBrowser::FNewItemRequest Request);
+
+	// The row of the pending new item, else InvalidRowHandle
+	UE::Editor::DataStorage::RowHandle GetNewItemRow() const;
+
 	// Returns the name of Row, from the searchers of NameColumn
 	FString GetItemName(UE::Editor::DataStorage::RowHandle Row) const;
 
@@ -430,9 +431,23 @@ public:
 	// Moves the favorite DroppedRow above TargetRow, or below it when bBelow is true, and saves the new order of the favorites
 	void MoveFavorite(UE::Editor::DataStorage::RowHandle DroppedRow, UE::Editor::DataStorage::RowHandle TargetRow, bool bBelow);
 
-	// Returns the right-click menu of SelectedRows: the entries of IContentSource::FillItemContextMenu, then Add to Favorites or Remove
-	// from Favorites. Null for a menu with no entry
+	// Returns the right-click menu of SelectedRows: the entries of FillItemEntries, then, for one folder, its Add menu. With no selected
+	// row, the menu of MakeAddNewMenu. Null for a menu with no entry
 	TSharedPtr<SWidget> MakeItemContextMenu(TConstArrayView<UE::Editor::DataStorage::RowHandle> SelectedRows) const;
+
+	// Adds the entries of IContentSource::FillItemContextMenu, then Add to Favorites or Remove from Favorites and the palette entries.
+	// Returns true if it added an entry
+	bool FillItemEntries(FMenuBuilder& MenuBuilder, TConstArrayView<UE::Editor::DataStorage::RowHandle> SelectedRows) const;
+
+	// Returns the widget of GenerateAddNewMenu for the current folders. Null for a menu with no entry
+	TSharedPtr<SWidget> MakeAddNewMenu() const;
+
+	// Returns the Add menu of the content source (IContentSource::GetAddNewMenuName) for Folders. Its new items open in the first of
+	// Folders, which the view browses to first. Null when the menu is not registered or has no entry
+	UToolMenu* GenerateAddNewMenu(TArray<UE::Editor::DataStorage::RowHandle> Folders) const;
+
+	// Removes the row of the pending new item, which then creates nothing. Shows the rows again when bUpdatesRows is true
+	void RemoveNewItemRow(bool bUpdatesRows);
 
 	// Returns the rows selected in the table viewer, in no order
 	TArray<UE::Editor::DataStorage::RowHandle> GetSelectedRows() const;
@@ -511,11 +526,8 @@ private:
 	// Finds the searchers of the cell constructor of each column in CellWidgetPurpose, and the sorter of NameColumn
 	void FindColumnSearchersAndNameSorter();
 
-	// Returns the text of the first of Searchers which gives one for Row
-	static FString ReadCellText(
-		const UE::Editor::DataStorage::ICoreProvider& Storage,
-		TConstArrayView<TSharedPtr<const UE::Editor::DataStorage::FColumnSearcherInterface>> Searchers,
-		UE::Editor::DataStorage::RowHandle Row);
+	// The navigation tree of the rows, for a view with a hierarchy
+	TedsContentBrowser::Private::FContentSourceRowTree GetRowTree() const;
 
 	// Returns true for a row which the search of all the levels below the current folders lists: no FHideRowFromUITag on the row, and
 	// only folders with no FHideRowFromUITag between it and the deepest current folder above it
@@ -938,6 +950,12 @@ private:
 	TArray<UE::Editor::DataStorage::RowHandle> PendingSelectedRows;
 
 	FTSTicker::FDelegateHandle PendingSelectionTicker;
+
+	// The row of BeginNewItem, first in ShownRows while it lives
+	UE::Editor::DataStorage::RowHandle NewItemRow = UE::Editor::DataStorage::InvalidRowHandle;
+
+	// The path key of the current folder of NewItemRow, which keeps the row when a refresh replaces the folder row
+	FString NewItemFolderKey;
 
 	// The rows of GetFavoriteRows and of GetFavoriteEntryRows
 	TArray<UE::Editor::DataStorage::RowHandle> FavoriteRows;

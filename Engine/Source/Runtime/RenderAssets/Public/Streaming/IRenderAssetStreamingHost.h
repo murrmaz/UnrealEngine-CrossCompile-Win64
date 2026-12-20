@@ -3,28 +3,24 @@
 
 #pragma once
 
-#include "Serialization/BulkData.h"
 #include "Streaming/SimpleStreamableAssetManagerHandle.h"
-#include "Templates/RefCounting.h"
 
-class FRenderAssetUpdate;
 class UStreamableRenderAsset;
 enum class EStreamableRenderAssetType : uint8;
 
-/** What streams UStreamableRenderAssets. Registered with UStreamableRenderAsset::SetStreamingHost. */
+/**
+ * The calls UStreamableRenderAsset makes into the Engine module, which RenderAssets cannot depend on, other than
+ * the calls to the streaming manager itself: those go through IRenderAssetStreamer.
+ * Engine implements this and registers it with UStreamableRenderAsset::SetStreamingHost. Unlike the streamer,
+ * which is set only while a streaming manager exists, the host stays registered once set.
+ */
 class IRenderAssetStreamingHost
 {
 public:
 	virtual bool IsStreamingEnabled(EStreamableRenderAssetType Type) = 0;
-	virtual void Link(UStreamableRenderAsset* Asset) = 0;
-	virtual void Unlink(UStreamableRenderAsset* Asset) = 0;
-	virtual bool IsFullyStreamedIn(UStreamableRenderAsset* Asset) = 0;
-	virtual void Update(UStreamableRenderAsset* Asset) = 0;
-	virtual void OnUpdateAbandoned(UStreamableRenderAsset* Asset, TRefCountPtr<FRenderAssetUpdate>& Update) = 0;
 	virtual void Untrack(UStreamableRenderAsset* Asset) = 0;
 	virtual FSSAMAssetHandle AllocateHandle() = 0;
 	virtual void ReleaseHandle(FSSAMAssetHandle Handle) = 0;
-	virtual void MarkMountedStateDirty(FIoFilenameHash FilenameHash) = 0;
 	/** Whether the simple streamable asset manager, not the level-based streamer, decides what streams. */
 	virtual bool IsSimpleStreamableAssetManagerEnabled() = 0;
 	/** Streams Asset in fully at once, skipping the streamer's usual update budget. */

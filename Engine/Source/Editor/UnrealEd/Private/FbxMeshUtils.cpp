@@ -35,6 +35,7 @@
 #include "Misc/Paths.h"
 #include "Rendering/SkeletalMeshModel.h"
 #include "SkinWeightsUtilities.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshEngineData.h"
 #include "StaticMeshOperations.h"
 #include "StaticMeshResources.h"
@@ -81,7 +82,7 @@ namespace FbxMeshUtils
 			else
 			{
 				// Use the lod 0 to set the import settings
-				const FStaticMeshSourceModel& SourceModel = BaseStaticMesh->GetSourceModel(0);
+				const FStaticMeshSourceModel& SourceModel = BaseStaticMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(0);
 				ImportOptions->NormalGenerationMethod = SourceModel.BuildSettings.bUseMikkTSpace ? EFBXNormalGenerationMethod::MikkTSpace : EFBXNormalGenerationMethod::BuiltIn;
 				ImportOptions->bComputeWeightedNormals = SourceModel.BuildSettings.bComputeWeightedNormals;
 				ImportOptions->DistanceFieldResolutionScale = SourceModel.BuildSettings.DistanceFieldResolutionScale;
@@ -104,7 +105,7 @@ namespace FbxMeshUtils
 
 		bool CopyHighResMeshDescription(UStaticMesh* SrcStaticMesh, UStaticMesh* BaseStaticMesh)
 		{
-			if (!SrcStaticMesh || !SrcStaticMesh->IsSourceModelValid(0))
+			if (!SrcStaticMesh || !SrcStaticMesh->GetPartial<FStaticMeshEditorData>().IsSourceModelValid(0))
 			{
 				return false;
 			}
@@ -112,20 +113,21 @@ namespace FbxMeshUtils
 			{
 				BaseStaticMesh->Modify();
 
-				FMeshDescription* HiResMeshDescription = BaseStaticMesh->GetHiResMeshDescription();
+				FStaticMeshEditorData& BaseEditorData = BaseStaticMesh->GetPartial<FStaticMeshEditorData>();
+				FMeshDescription* HiResMeshDescription = BaseEditorData.GetHiResMeshDescription();
 				if (HiResMeshDescription == nullptr)
 				{
-					HiResMeshDescription = BaseStaticMesh->CreateHiResMeshDescription();
+					HiResMeshDescription = BaseEditorData.CreateHiResMeshDescription();
 				}
 
 				check(HiResMeshDescription);
 
-				BaseStaticMesh->ModifyHiResMeshDescription();
+				BaseEditorData.ModifyHiResMeshDescription();
 
-				FMeshDescription* TempLOD0MeshDescription = SrcStaticMesh->GetMeshDescription(0);
+				FMeshDescription* TempLOD0MeshDescription = SrcStaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0);
 				check(TempLOD0MeshDescription);
 
-				if (FMeshDescription* BaseMeshDescription = BaseStaticMesh->GetMeshDescription(0))
+				if (FMeshDescription* BaseMeshDescription = BaseEditorData.GetMeshDescription(0))
 				{
 					FString MaterialNameConflictMsg = TEXT("[Asset ") + BaseStaticMesh->GetPathName() + TEXT("] Nanite hi - res import have some material name that differ from the LOD 0 material name.Your nanite hi - res should use the same material names the LOD 0 use to ensure we can remap the section in the same order.");
 					FString MaterialCountConflictMsg = TEXT("[Asset ") + BaseStaticMesh->GetPathName() + TEXT("] Nanite hi-res import dont have the same material count then LOD 0. Your nanite hi-res should have equal number of material.");
@@ -134,7 +136,7 @@ namespace FbxMeshUtils
 
 				*HiResMeshDescription = MoveTemp(*TempLOD0MeshDescription);
 
-				BaseStaticMesh->CommitHiResMeshDescription();
+				BaseEditorData.CommitHiResMeshDescription();
 
 				BaseStaticMesh->PostEditChange();
 				BaseStaticMesh->MarkPackageDirty();
@@ -342,9 +344,9 @@ namespace FbxMeshUtils
 					NotificationInfo.Text = FText::Format(LOCTEXT("LODImportSuccessful", "Mesh for LOD {0} imported successfully!"), FText::AsNumber(LODLevel));
 					NotificationInfo.ExpireDuration = 5.0f;
 					FSlateNotificationManager::Get().AddNotification(NotificationInfo);
-					if (BaseStaticMesh->IsSourceModelValid(LODLevel))
+					if (FStaticMeshEditorData& EditorData = BaseStaticMesh->GetPartial<FStaticMeshEditorData>(); EditorData.IsSourceModelValid(LODLevel))
 					{
-						FStaticMeshSourceModel& SourceModel = BaseStaticMesh->GetSourceModel(LODLevel);
+						FStaticMeshSourceModel& SourceModel = EditorData.GetSourceModel(LODLevel);
 						SourceModel.SourceImportFilename = UAssetImportData::SanitizeImportFilename(Filename, nullptr);
 						SourceModel.bImportWithBaseMesh = false;
 					}
@@ -381,7 +383,7 @@ namespace FbxMeshUtils
 		if (bInterchangeCanImportSourceData)
 		{
 			UStaticMesh* TempStaticMesh = NewObject<UStaticMesh>(GetTransientPackage(), NAME_None, RF_Transient | RF_Public | RF_Standalone);
-			TempStaticMesh->AddSourceModel();
+			TempStaticMesh->GetPartial<FStaticMeshEditorData>().AddSourceModel();
 			//Set the asset import data to pass the correct import options
 			TempStaticMesh->GetPartial<FStaticMeshEngineData>().SetAssetImportData(BaseStaticMesh->GetPartial<FStaticMeshEngineData>().GetAssetImportData());
 			//Call interchange mesh utilities to import custom LOD
@@ -393,7 +395,7 @@ namespace FbxMeshUtils
 						// Copy high res mesh from temporary static mesh to targeted one
 						if (bResult && Private::CopyHighResMeshDescription(TempStaticMesh, BaseStaticMesh))
 						{
-							FStaticMeshSourceModel& SourceModel = BaseStaticMesh->GetHiResSourceModel();
+							FStaticMeshSourceModel& SourceModel = BaseStaticMesh->GetPartial<FStaticMeshEditorData>().GetHiResSourceModel();
 							SourceModel.SourceImportFilename = UAssetImportData::SanitizeImportFilename(Filename, nullptr);
 							SourceModel.bImportWithBaseMesh = false;
 
@@ -490,7 +492,7 @@ namespace FbxMeshUtils
 					NotificationInfo.ExpireDuration = 5.0f;
 					FSlateNotificationManager::Get().AddNotification(NotificationInfo);
 
-					FStaticMeshSourceModel& SourceModel = BaseStaticMesh->GetHiResSourceModel();
+					FStaticMeshSourceModel& SourceModel = BaseStaticMesh->GetPartial<FStaticMeshEditorData>().GetHiResSourceModel();
 					SourceModel.SourceImportFilename = UAssetImportData::SanitizeImportFilename(Filename, nullptr);
 					SourceModel.bImportWithBaseMesh = false;
 
@@ -985,15 +987,16 @@ namespace FbxMeshUtils
 		}
 		else if (StaticMesh)
 		{
-			if (LODLevel > StaticMesh->GetNumSourceModels())
+			const FStaticMeshEditorData& EditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
+			if (LODLevel > EditorData.GetNumSourceModels())
 			{
 				bInvalidLodIndex = true;
 			}
 			else
 			{
-				if (!bReimportWithNewFile && StaticMesh->IsSourceModelValid(LODLevel))
+				if (!bReimportWithNewFile && EditorData.IsSourceModelValid(LODLevel))
 				{
-					const FStaticMeshSourceModel& SourceModel = StaticMesh->GetSourceModel(LODLevel);
+					const FStaticMeshSourceModel& SourceModel = EditorData.GetSourceModel(LODLevel);
 					FilenameToImport = SourceModel.SourceImportFilename.IsEmpty() ?
 						SourceModel.SourceImportFilename :
 						UAssetImportData::ResolveImportFilename(SourceModel.SourceImportFilename, nullptr);
@@ -1087,7 +1090,7 @@ namespace FbxMeshUtils
 		}
 		else if (StaticMesh)
 		{
-			if (LODLevel >= 0 && LODLevel <= StaticMesh->GetNumSourceModels())
+			if (LODLevel >= 0 && LODLevel <= StaticMesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels())
 			{
 				SelectedInterchangeAssetImportData = Cast<UInterchangeAssetImportData>(StaticMesh->GetPartial<FStaticMeshEngineData>().GetAssetImportData());
 			}
@@ -1191,7 +1194,7 @@ namespace FbxMeshUtils
 
 		FString FilenameToImport("");
 
-		const FStaticMeshSourceModel& SourceModel = StaticMesh->GetHiResSourceModel();
+		const FStaticMeshSourceModel& SourceModel = StaticMesh->GetPartial<FStaticMeshEditorData>().GetHiResSourceModel();
 		FilenameToImport = SourceModel.SourceImportFilename.IsEmpty() ?
 			SourceModel.SourceImportFilename :
 			UAssetImportData::ResolveImportFilename(SourceModel.SourceImportFilename, nullptr);
@@ -1249,18 +1252,19 @@ namespace FbxMeshUtils
 
 	bool RemoveStaticMeshHiRes(UStaticMesh* StaticMesh)
 	{
-		if (!StaticMesh || !StaticMesh->IsHiResMeshDescriptionValid())
+		if (!StaticMesh || !StaticMesh->GetPartial<FStaticMeshEditorData>().IsHiResMeshDescriptionValid())
 		{
 			return false;
 		}
 
 		StaticMesh->Modify();
 
-		StaticMesh->ModifyHiResMeshDescription();
-		StaticMesh->ClearHiResMeshDescription();
-		StaticMesh->CommitHiResMeshDescription();
+		FStaticMeshEditorData& EditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
+		EditorData.ModifyHiResMeshDescription();
+		EditorData.ClearHiResMeshDescription();
+		EditorData.CommitHiResMeshDescription();
 
-		StaticMesh->GetHiResSourceModel().SourceImportFilename.Empty();
+		EditorData.GetHiResSourceModel().SourceImportFilename.Empty();
 
 		StaticMesh->PostEditChange();
 		return true;

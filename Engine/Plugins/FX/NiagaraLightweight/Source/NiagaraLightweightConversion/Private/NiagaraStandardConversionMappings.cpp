@@ -466,7 +466,8 @@ namespace NiagaraStandardConversion::Mappings
 			}
 			else
 			{
-				G.SetVector(*N, TEXT("Origin Offset"), S.PointOrigin);
+				if (S.PointOrigin.IsConstant()) { G.SetVector(*N, TEXT("Origin Offset"), S.PointOrigin.Min); }
+				else { Errors.Add(TEXT("Point origin requires a constant to map to the stock origin offset.")); }
 				G.SetEnum(*N, TEXT("Origin Offset Coordinate Space"), Space(S.CoordinateSpace, Errors));
 				Fields.Append({ TEXT("PointVelocityDistribution"), TEXT("PointVelocityScale"), TEXT("PointOrigin") });
 			}

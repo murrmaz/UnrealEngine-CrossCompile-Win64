@@ -6,6 +6,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "Animation/SkeletalMeshActor.h"
+#include "AnimationGhostingSettings.h"
 #include "Blueprint/BlueprintExceptionInfo.h"
 #include "Channels/MovieSceneDoubleChannel.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -21,6 +22,8 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshActor.h"
 #include "Engine/World.h"
+#include "Ghosts/SequencerGhostOptions.h"
+#include "Ghosts/SequencerGhostPins.h"
 #include "ISequencer.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "LevelEditorSequencerIntegration.h"
@@ -32,6 +35,7 @@
 #include "Misc/ScopeExit.h"
 #include "MovieScene.h"
 #include "MovieSceneBindingProxy.h"
+#include "MovieSceneMarkedFrame.h"
 #include "Rigs/RigHierarchy.h"
 #include "Sections/MovieScene3DTransformSection.h"
 #include "Sequencer/MovieSceneControlRigParameterTrack.h"
@@ -336,7 +340,8 @@ bool FSequencerAnimToolsLibrarySurfaceTest::RunTest(const FString& Parameters)
 
 	static const TSet<FName> ReadNames = {
 		"AreMotionTrailsVisible", "GetMotionTrailSettings", "GetPinnedMotionTrails", "IsTimePosingActive", "GetTimePosingRange", "GetTimePosingWeight",
-		"GetTimePosingSettings", "IsEditPivotToolActive" };
+		"GetTimePosingSettings", "IsEditPivotToolActive", "AreGhostsVisible", "GetGhostSettings", "GetPinnedGhosts", "GetGhostFrames",
+		"GetGhostCustomFrames" };
 
 	int32 ToolCount = 0;
 	int32 ReadCount = 0;
@@ -356,7 +361,7 @@ bool FSequencerAnimToolsLibrarySurfaceTest::RunTest(const FString& Parameters)
 		TestEqual(FString::Printf(TEXT("%s access mode"), *Name), Function->GetMetaData(TEXT("AIAccessMode")), bRead ? FString(TEXT("Read")) : FString(TEXT("Write")));
 	}
 	TestEqual(TEXT("Every read tool exists"), ReadCount, ReadNames.Num());
-	TestEqual(TEXT("AI tool count"), ToolCount, 29);
+	TestEqual(TEXT("AI tool count"), ToolCount, 44);
 	return true;
 }
 
@@ -370,6 +375,8 @@ bool FSequencerAnimToolsLibraryErrorsTest::RunTest(const FString& Parameters)
 
 	FScopedConfigRestore RestoreTrailOptions(UMotionTrailToolOptions::GetTrailOptions());
 	FScopedConfigRestore RestoreTimePosingSettings(GetMutableDefault<UTimePosingSettings>());
+	FScopedConfigRestore RestoreGhostOptions(USequencerGhostToolOptions::GetGhostOptions());
+	FScopedConfigRestore RestoreGhostRenderSettings(UAnimationGhostingSettings::Get());
 
 	const double KeySizeBefore = UMotionTrailToolOptions::GetTrailOptions()->KeySize;
 	const struct
@@ -403,6 +410,21 @@ bool FSequencerAnimToolsLibraryErrorsTest::RunTest(const FString& Parameters)
 				Settings.FalloffWidth = 0.0;
 				USequencerAnimToolsEditorLibrary::SetTimePosingSettings(Settings);
 			}, TEXT("FalloffWidth must be a finite value of 0.01 or more") },
+		{ TEXT("PinActorGhosts: null sequence"), []() { USequencerAnimToolsEditorLibrary::PinActorGhosts(nullptr, nullptr); }, TEXT("The level sequence is null") },
+		{ TEXT("GetGhostFrames: null sequence"), []() { USequencerAnimToolsEditorLibrary::GetGhostFrames(nullptr); }, TEXT("The level sequence is null") },
+		{ TEXT("UnpinGhost: unknown id"), []() { USequencerAnimToolsEditorLibrary::UnpinGhost(FGuid::NewGuid()); }, TEXT("No pinned ghost has id") },
+		{ TEXT("SetGhostSettings: CustomFrameStep below 1"), []()
+			{
+				FSequencerGhostSettings Settings = USequencerAnimToolsEditorLibrary::GetGhostSettings();
+				Settings.CustomFrameStep = 0;
+				USequencerAnimToolsEditorLibrary::SetGhostSettings(Settings);
+			}, TEXT("CustomFrameStep must be 1 or more") },
+		{ TEXT("SetGhostSettings: opacity above 1"), []()
+			{
+				FSequencerGhostSettings Settings = USequencerAnimToolsEditorLibrary::GetGhostSettings();
+				Settings.FillOpacity = 1.5;
+				USequencerAnimToolsEditorLibrary::SetGhostSettings(Settings);
+			}, TEXT("FillOpacity must be from 0 to 1") },
 	};
 	for (const auto& Case : Cases)
 	{
@@ -512,6 +534,233 @@ bool FSequencerAnimToolsLibraryMotionTrailsTest::RunTest(const FString& Paramete
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSequencerAnimToolsLibraryGhostsTest,
+	"AI.SequencerAnimTools.Ghosts",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FSequencerAnimToolsLibraryGhostsTest::RunTest(const FString& Parameters)
+{
+	using namespace UE::SequencerAnimTools::Tests;
+
+	FScopedConfigRestore RestoreGhostOptions(USequencerGhostToolOptions::GetGhostOptions());
+	FScopedConfigRestore RestoreGhostRenderSettings(UAnimationGhostingSettings::Get());
+	FSequencerAnimToolsFixture Fixture;
+	if (!Fixture.CheckValid(*this, /*bNeedControlRig*/ true))
+	{
+		return false;
+	}
+	ULevelSequence* Sequence = Fixture.Sequence.Get();
+	const TSharedPtr<ISequencer> Sequencer = ULevelSequenceEditorBlueprintLibrary::GetCurrentSequencer();
+	if (!TestTrue(TEXT("The sequence has a Sequencer"), Sequencer.IsValid()))
+	{
+		return false;
+	}
+	const bool bGhostsWereVisible = USequencerAnimToolsEditorLibrary::AreGhostsVisible();
+	TArray<FGuid> GhostIds;
+	ON_SCOPE_EXIT
+	{
+		for (const FGuid& GhostId : GhostIds)
+		{
+			if (USequencerGhostToolOptions::GetGhostOptions()->GetIndexFromGuid(GhostId) != INDEX_NONE)
+			{
+				USequencerAnimToolsEditorLibrary::UnpinGhost(GhostId);
+			}
+		}
+		if (!bGhostsWereVisible)
+		{
+			USequencerAnimToolsEditorLibrary::SetGhostsVisible(false);
+		}
+	};
+
+	if (!bGhostsWereVisible)
+	{
+		const TArray<FString> HiddenErrors = CaptureScriptErrors([&Fixture, Sequence]()
+		{
+			USequencerAnimToolsEditorLibrary::PinActorGhosts(Sequence, Fixture.Cube.Get());
+		});
+		TestTrue(TEXT("Pinning with ghosts hidden raises"), HasError(HiddenErrors, TEXT("Ghosts are hidden")));
+	}
+
+	const UMovieScene* MovieScene = Sequence->GetMovieScene();
+	const auto ToTick = [MovieScene](int32 InDisplayFrame)
+	{
+		return FFrameRate::TransformTime(FFrameTime(InDisplayFrame), MovieScene->GetDisplayRate(), MovieScene->GetTickResolution()).RoundToFrame();
+	};
+	const auto IsPinned = [](const FGuid& InGhostId)
+	{
+		return USequencerAnimToolsEditorLibrary::GetPinnedGhosts().ContainsByPredicate(
+			[&InGhostId](const FSequencerPinnedGhost& Entry) { return Entry.GhostId == InGhostId; });
+	};
+	const auto TestGhostFrames = [this, Sequence](const TCHAR* InLabel, const TArray<int32>& InExpected)
+	{
+		TArray<int32> Frames;
+		for (const FFrameNumber& Frame : USequencerAnimToolsEditorLibrary::GetGhostFrames(Sequence))
+		{
+			Frames.Add(Frame.Value);
+		}
+		if (!TestTrue(InLabel, Frames == InExpected))
+		{
+			AddInfo(FString::Printf(TEXT("%s: got %s"), InLabel, *FString::JoinBy(Frames, TEXT(", "), [](int32 Frame) { return FString::FromInt(Frame); })));
+		}
+	};
+
+	const TArray<FString> Errors = CaptureScriptErrors([this, &Fixture, Sequence, &Sequencer, &GhostIds, &ToTick, &IsPinned, &TestGhostFrames]()
+	{
+		FSequencerGhostSettings Settings = USequencerAnimToolsEditorLibrary::GetGhostSettings();
+		Settings.bShowGhostsOnSelection = false;
+		Settings.bShowGhostedObject = true;
+		Settings.bShowOutline = true;
+		Settings.GhostTiming = EGhostTiming::FrameStep;
+		Settings.CustomFrameStep = 1;
+		Settings.FramesBefore = 2;
+		Settings.FramesAfter = 3;
+		Settings.MaxNumGhosts = 30;
+		Settings.ColorMode = EGhostColorMode::Default;
+		USequencerAnimToolsEditorLibrary::SetGhostSettings(Settings);
+
+		USequencerAnimToolsEditorLibrary::SetGhostsVisible(true);
+		TestTrue(TEXT("Ghosts are visible"), USequencerAnimToolsEditorLibrary::AreGhostsVisible());
+		Sequencer->SetLocalTime(FFrameTime(ToTick(20)));
+
+		// Cube: pin, pin again, frames per timing mode.
+		const TArray<FGuid> CubeGhosts = USequencerAnimToolsEditorLibrary::PinActorGhosts(Sequence, Fixture.Cube.Get());
+		GhostIds.Append(CubeGhosts);
+		if (!TestEqual(TEXT("The cube has one ghost"), CubeGhosts.Num(), 1))
+		{
+			return;
+		}
+		TestTrue(TEXT("The cube ghost is pinned"), IsPinned(CubeGhosts[0]));
+		TestTrue(TEXT("Pinning the cube again returns the same ghost"), USequencerAnimToolsEditorLibrary::PinActorGhosts(Sequence, Fixture.Cube.Get()) == CubeGhosts);
+
+		TestGhostFrames(TEXT("Frame step ghost frames"), { 18, 19, 21, 22, 23 });
+		TestEqual(TEXT("Ghost frames in ticks"), USequencerAnimToolsEditorLibrary::GetGhostFrames(Sequence, EMovieSceneTimeUnit::TickResolution).Num(), 5);
+
+		Settings.GhostTiming = EGhostTiming::OnKeys;
+		Settings.FramesBefore = 10;
+		Settings.FramesAfter = 20;
+		USequencerAnimToolsEditorLibrary::SetGhostSettings(Settings);
+		TestGhostFrames(TEXT("Key ghost frames ignore the range"), { 0, 15, 25, 35, 50 });
+
+		// The maximum keeps the frames nearest the current time.
+		Settings.MaxNumGhosts = 2;
+		USequencerAnimToolsEditorLibrary::SetGhostSettings(Settings);
+		TestGhostFrames(TEXT("Key ghost frames up to the maximum"), { 15, 25 });
+		Settings.MaxNumGhosts = 30;
+		USequencerAnimToolsEditorLibrary::SetGhostSettings(Settings);
+
+		Sequence->GetMovieScene()->Modify();
+		Sequence->GetMovieScene()->AddMarkedFrame(FMovieSceneMarkedFrame(ToTick(30)));
+		Settings.GhostTiming = EGhostTiming::OnMarks;
+		USequencerAnimToolsEditorLibrary::SetGhostSettings(Settings);
+		TestGhostFrames(TEXT("Mark ghost frames"), { 30 });
+
+		// Custom frames: the list is sorted, and the frame at the current time gets no ghost.
+		USequencerAnimToolsEditorLibrary::SetGhostCustomFrames({ 33, 19, 20, 19 });
+		TestTrue(TEXT("Custom frames are sorted without duplicates"), USequencerAnimToolsEditorLibrary::GetGhostCustomFrames() == TArray<int32>({ 19, 20, 33 }));
+		TestEqual(TEXT("Setting custom frames switches the timing"), USequencerAnimToolsEditorLibrary::GetGhostSettings().GhostTiming, EGhostTiming::CustomFrames);
+		TestGhostFrames(TEXT("Custom ghost frames"), { 19, 33 });
+
+		// A pin that keeps its settings is a new ghost, and keeps its custom frames when the settings change.
+		const TArray<FGuid> KeptCubeGhosts = USequencerAnimToolsEditorLibrary::PinActorGhosts(Sequence, Fixture.Cube.Get(), /*bKeepCurrentSettings*/ true);
+		GhostIds.Append(KeptCubeGhosts);
+		TestTrue(TEXT("The kept cube ghost is a new ghost"), KeptCubeGhosts.Num() == 1 && KeptCubeGhosts[0] != CubeGhosts[0] && IsPinned(KeptCubeGhosts[0]));
+		const TArray<FSequencerPinnedGhost> PinnedGhosts = USequencerAnimToolsEditorLibrary::GetPinnedGhosts();
+		const FSequencerPinnedGhost* KeptEntry = PinnedGhosts.FindByPredicate(
+			[&KeptCubeGhosts](const FSequencerPinnedGhost& Entry) { return KeptCubeGhosts.Contains(Entry.GhostId); });
+		const bool bKeptEntryHasSettings = KeptEntry != nullptr && KeptEntry->bKeepsSettings && KeptEntry->Settings.GhostTiming == EGhostTiming::CustomFrames;
+		TestTrue(TEXT("The kept cube ghost reports its settings"), bKeptEntryHasSettings);
+		Settings = USequencerAnimToolsEditorLibrary::GetGhostSettings();
+		Settings.GhostTiming = EGhostTiming::OnMarks;
+		USequencerAnimToolsEditorLibrary::SetGhostSettings(Settings);
+		TestGhostFrames(TEXT("Mark and kept custom ghost frames"), { 19, 30, 33 });
+		for (const FGuid& KeptCubeGhost : KeptCubeGhosts)
+		{
+			USequencerAnimToolsEditorLibrary::UnpinGhost(KeptCubeGhost);
+		}
+		TestGhostFrames(TEXT("Mark ghost frames after unpinning the kept ghost"), { 30 });
+
+		// Control and skeletal mesh ghosts.
+		const FGuid ControlGhost = USequencerAnimToolsEditorLibrary::PinControlRigGhost(Sequence, Fixture.ControlRig, Fixture.ControlName);
+		GhostIds.Add(ControlGhost);
+		TestTrue(TEXT("The control ghost is pinned"), ControlGhost.IsValid() && IsPinned(ControlGhost));
+		TestFalse(TEXT("Pinning a control ghost leaves the control unselected"), Fixture.ControlRig->IsControlSelected(Fixture.ControlName));
+
+		const TArray<FGuid> SkeletalGhosts = USequencerAnimToolsEditorLibrary::PinActorGhosts(Sequence, Fixture.SkeletalActor.Get());
+		GhostIds.Append(SkeletalGhosts);
+		TestTrue(TEXT("The skeletal actor ghost is pinned"), SkeletalGhosts.Num() == 1 && IsPinned(SkeletalGhosts[0]));
+
+		// Unpin one, then the rest.
+		USequencerAnimToolsEditorLibrary::UnpinGhost(CubeGhosts[0]);
+		TestFalse(TEXT("The cube ghost is unpinned"), IsPinned(CubeGhosts[0]));
+		TestTrue(TEXT("The control ghost stays pinned"), IsPinned(ControlGhost));
+		for (const FSequencerPinnedGhost& PinnedGhost : USequencerAnimToolsEditorLibrary::GetPinnedGhosts())
+		{
+			USequencerAnimToolsEditorLibrary::UnpinGhost(PinnedGhost.GhostId);
+		}
+		TestEqual(TEXT("Nothing is pinned"), USequencerAnimToolsEditorLibrary::GetPinnedGhosts().Num(), 0);
+		TestGhostFrames(TEXT("Nothing has ghost frames"), {});
+
+		// A skeletal ghost that keeps its pose stays at the frames it was pinned at when the time moves.
+		Settings = USequencerAnimToolsEditorLibrary::GetGhostSettings();
+		Settings.GhostTiming = EGhostTiming::FrameStep;
+		Settings.FramesBefore = 1;
+		Settings.FramesAfter = 1;
+		USequencerAnimToolsEditorLibrary::SetGhostSettings(Settings);
+		const TArray<FGuid> KeptPoseGhosts = USequencerAnimToolsEditorLibrary::PinActorGhosts(Sequence, Fixture.SkeletalActor.Get(), /*bKeepCurrentSettings*/ false, /*bKeepCurrentPose*/ true);
+		GhostIds.Append(KeptPoseGhosts);
+		TestTrue(TEXT("The kept pose ghost is pinned"), KeptPoseGhosts.Num() == 1 && IsPinned(KeptPoseGhosts[0]));
+		const TArray<FSequencerPinnedGhost> KeptPoseEntries = USequencerAnimToolsEditorLibrary::GetPinnedGhosts();
+		const FSequencerPinnedGhost* KeptPoseEntry = KeptPoseEntries.FindByPredicate(
+			[&KeptPoseGhosts](const FSequencerPinnedGhost& Entry) { return KeptPoseGhosts.Contains(Entry.GhostId); });
+		TestTrue(TEXT("The kept pose ghost reports its pose and settings"), KeptPoseEntry != nullptr && KeptPoseEntry->bKeepsPose && KeptPoseEntry->bKeepsSettings);
+		TestGhostFrames(TEXT("Kept pose ghost frames"), { 19, 21 });
+		Sequencer->SetLocalTime(FFrameTime(ToTick(30)));
+		TestGhostFrames(TEXT("Kept pose ghost frames stay when the time moves"), { 19, 21 });
+		Sequencer->SetLocalTime(FFrameTime(ToTick(20)));
+		for (const FGuid& KeptPoseGhost : KeptPoseGhosts)
+		{
+			USequencerAnimToolsEditorLibrary::UnpinGhost(KeptPoseGhost);
+		}
+
+		// Supplied poses draw at their frames, and changing them in place moves the ghosts.
+		USkeletalMeshComponent* SkeletalComponent = Fixture.SkeletalActor->GetSkeletalMeshComponent();
+		const USkeletalMesh* SkeletalMesh = SkeletalComponent ? SkeletalComponent->GetSkeletalMeshAsset() : nullptr;
+		const FGuid SkeletalBinding = Sequencer->GetHandleToObject(Fixture.SkeletalActor.Get(), /*bCreateHandleIfMissing*/ false);
+		if (!SkeletalComponent || !SkeletalMesh || !TestTrue(TEXT("The skeletal actor is bound"), SkeletalBinding.IsValid()))
+		{
+			return;
+		}
+		FSequencerGhostPose RefPose;
+		RefPose.BoneSpaceTransforms = MakeShared<const TArray<FTransform>>(SkeletalMesh->GetRefSkeleton().GetRefBonePose());
+		RefPose.ComponentTransform = SkeletalComponent->GetComponentTransform();
+		const TSharedRef<FSequencerGhostPoses> SuppliedPoses = MakeShared<FSequencerGhostPoses>();
+		SuppliedPoses->Poses.Add(ToTick(5), RefPose);
+		SuppliedPoses->Poses.Add(ToTick(40), RefPose);
+		const TSharedRef<const FSequencerGhostSettings> SuppliedSettings = MakeShared<const FSequencerGhostSettings>(USequencerAnimToolsEditorLibrary::GetGhostSettings());
+		TestTrue(TEXT("Supplied poses pin"), UE::SequencerAnimTools::Ghosts::PinSkeletalMeshGhost(*Sequencer, *SkeletalComponent, SkeletalBinding, SuppliedSettings, SuppliedPoses));
+		TestTrue(TEXT("The supplied pose pin is found by its settings"), UE::SequencerAnimTools::Ghosts::IsPinnedWithSettings(SuppliedSettings));
+		TestGhostFrames(TEXT("Supplied pose ghost frames"), { 5, 40 });
+		SuppliedPoses->Poses.Remove(ToTick(5));
+		SuppliedPoses->Poses.Add(ToTick(10), RefPose);
+		UE::SequencerAnimTools::Ghosts::RefreshPinnedGhosts();
+		TestGhostFrames(TEXT("Supplied pose ghost frames after changing them in place"), { 10, 40 });
+		UE::SequencerAnimTools::Ghosts::UnpinGhostsWithSettings(SuppliedSettings);
+		TestFalse(TEXT("The supplied pose pin is unpinned"), UE::SequencerAnimTools::Ghosts::IsPinnedWithSettings(SuppliedSettings));
+		TestGhostFrames(TEXT("Nothing has ghost frames after unpinning the supplied poses"), {});
+	});
+	if (!TestEqual(TEXT("Ghost calls raise nothing"), Errors.Num(), 0))
+	{
+		AddInfo(FString::Join(Errors, TEXT(" | ")));
+	}
+
+	const TArray<FString> MissingControlErrors = CaptureScriptErrors([&Fixture, Sequence]()
+	{
+		USequencerAnimToolsEditorLibrary::PinControlRigGhost(Sequence, Fixture.ControlRig, TEXT("NoSuchControl"));
+	});
+	TestTrue(TEXT("Pinning a missing control raises"), HasError(MissingControlErrors, TEXT("does not exist on the Control Rig")));
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSequencerAnimToolsLibrarySettingsTest,
 	"AI.SequencerAnimTools.Settings",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
@@ -522,6 +771,8 @@ bool FSequencerAnimToolsLibrarySettingsTest::RunTest(const FString& Parameters)
 
 	FScopedConfigRestore RestoreTrailOptions(UMotionTrailToolOptions::GetTrailOptions());
 	FScopedConfigRestore RestoreTimePosingSettings(GetMutableDefault<UTimePosingSettings>());
+	FScopedConfigRestore RestoreGhostOptions(USequencerGhostToolOptions::GetGhostOptions());
+	FScopedConfigRestore RestoreGhostRenderSettings(UAnimationGhostingSettings::Get());
 
 	const TArray<FString> Errors = CaptureScriptErrors([this]()
 	{
@@ -549,6 +800,28 @@ bool FSequencerAnimToolsLibrarySettingsTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("LinkMode is set"), Settings->LinkMode == ETimePosingLinkMode::Fixed);
 		TestTrue(TEXT("Falloff is set"), Settings->Falloff == ETimePosingFalloff::Linear);
 		TestTrue(TEXT("bSetKeyOnBoundaries is set"), Settings->bSetKeyOnBoundaries);
+
+		FSequencerGhostSettings GhostSettings = USequencerAnimToolsEditorLibrary::GetGhostSettings();
+		GhostSettings.FramesBefore = 9;
+		GhostSettings.GhostTiming = EGhostTiming::OnKeys;
+		GhostSettings.FillOpacity = 0.3;
+		GhostSettings.PreColor = FLinearColor::Blue;
+		GhostSettings.bShowOutline = false;
+		GhostSettings.bAllowGhostPosing = false;
+		GhostSettings.bScreenSpaceExpand = true;
+		GhostSettings.ScreenSpaceExpandPixels = 25;
+		USequencerAnimToolsEditorLibrary::SetGhostSettings(GhostSettings);
+		const USequencerGhostToolOptions* GhostOptions = USequencerGhostToolOptions::GetGhostOptions();
+		const UAnimationGhostingSettings* GhostRenderSettings = UAnimationGhostingSettings::Get();
+		TestEqual(TEXT("Ghost FramesBefore is set"), GhostOptions->GhostFramesBefore, 9);
+		TestTrue(TEXT("GhostTiming is set"), GhostOptions->GhostTiming == EGhostTiming::OnKeys);
+		TestEqual(TEXT("FillOpacity is set"), GhostRenderSettings->FillOpacity, 0.3f);
+		TestTrue(TEXT("Ghost PreColor is set"), GhostRenderSettings->PreColor == FLinearColor::Blue);
+		TestFalse(TEXT("bShowOutline is set"), GhostRenderSettings->bShowOutline);
+		TestFalse(TEXT("bAllowGhostPosing is set"), GhostOptions->bAllowGhostPosing);
+		TestTrue(TEXT("bScreenSpaceExpand is set"), GhostOptions->bScreenSpaceExpand);
+		TestEqual(TEXT("ScreenSpaceExpandPixels is set"), GhostOptions->ScreenSpaceExpandPixels, 25);
+		TestEqual(TEXT("The ghost settings read back"), USequencerAnimToolsEditorLibrary::GetGhostSettings().FramesBefore, 9);
 	});
 	if (!TestEqual(TEXT("Settings calls raise nothing"), Errors.Num(), 0))
 	{

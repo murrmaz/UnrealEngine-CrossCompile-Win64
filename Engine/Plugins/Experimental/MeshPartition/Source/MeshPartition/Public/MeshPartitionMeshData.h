@@ -177,6 +177,26 @@ public:
 	}
 	
 	MESHPARTITION_API int AppendVertex(const FVector3d& InPosition);
+
+	/** Appends a copy of a vertex, with its normal, UVs and weights. @return ID of the copy */
+	int AppendVertexCopy(int InVertexID)
+	{
+		checkSlow(IsVertex(InVertexID));
+		// AppendVertex can reallocate Vertices
+		const FVector3d Position = Vertices[InVertexID];
+		const int CopyID = AppendVertex(Position);
+		Normals[CopyID] = Normals[InVertexID];
+		ChannelUVs[CopyID] = ChannelUVs[InVertexID];
+		for (TArray<FVector2f>& UVChannel : SourceUVChannels)
+		{
+			UVChannel[CopyID] = UVChannel[InVertexID];
+		}
+		for (TPair<FName, TArray<float>>& Channel : WeightLayers)
+		{
+			Channel.Value[CopyID] = Channel.Value[InVertexID];
+		}
+		return CopyID;
+	}
 	
 	inline void RemoveVertex(int InVertexID)
 	{
@@ -253,6 +273,23 @@ public:
 	}
 	
 	MESHPARTITION_API int AppendTriangle(const Geometry::FIndex3i& InTriangle);
+
+	/** Changes a triangle's vertices, keeping its ID and base ID. Doesn't remove vertices left without triangles. */
+	void SetTriangle(int InTriangleID, const Geometry::FIndex3i& InTriangle)
+	{
+		checkSlow(IsTriangle(InTriangleID));
+		Geometry::FIndex3i& Triangle = Triangles[InTriangleID];
+		for (int Index = 0; Index < 3; ++Index)
+		{
+			--VertexRefCount[Triangle[Index]];
+		}
+		for (int Index = 0; Index < 3; ++Index)
+		{
+			checkSlow(IsVertex(InTriangle[Index]));
+			++VertexRefCount[InTriangle[Index]];
+		}
+		Triangle = InTriangle;
+	}
 
 	void RemoveTriangle(int TriangleID, bool bRemoveUnusedVertices)
 	{

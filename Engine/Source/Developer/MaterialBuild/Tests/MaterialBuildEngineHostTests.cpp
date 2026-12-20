@@ -8,6 +8,7 @@
 
 #include "Engine/Texture2D.h"
 #include "Engine/TextureCube.h"
+#include "Engine/VolumeTexture.h"
 #include "Materials/IMaterialBuildEngineHost.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialAggregate.h"
@@ -21,6 +22,7 @@
 #include "Materials/MaterialExpressionTextureSampleParameter2D.h"
 #include "Materials/MaterialExpressionTextureSampleParameterCube.h"
 #include "Materials/MaterialExpressionTextureSampleParameterSubUV.h"
+#include "Materials/MaterialExpressionTextureSampleParameterVolume.h"
 #include "Materials/MaterialInstanceConstant.h"
 #include "Materials/MaterialProperty.h"
 #include "Materials/MaterialUpdateScope.h"
@@ -190,10 +192,13 @@ TEST_CASE("MaterialBuild::EngineHost::TextureExpressionsStartWithTheHostTexture"
 	CHECK(NewObject<UMaterialExpressionTextureSampleParameter2D>(GetTransientPackage())->Texture == nullptr);
 	CHECK(GetEngineHost().GetMaterialExpressionDefaultTexture(EMaterialExpressionDefaultTexture::Texture2D) == nullptr);
 	CHECK(GetEngineHost().GetMaterialExpressionDefaultTexture(EMaterialExpressionDefaultTexture::TextureCube) == nullptr);
+	CHECK(GetEngineHost().GetMaterialExpressionDefaultTexture(EMaterialExpressionDefaultTexture::VolumeTexture) == nullptr);
+	CHECK(NewObject<UMaterialExpressionTextureSampleParameterVolume>(GetTransientPackage())->Texture == nullptr);
 
 	FRecordingHost Recording;
 	Recording.ExpressionDefaultTexture2D = NewObject<UTexture2D>(GetTransientPackage());
 	Recording.ExpressionDefaultTextureCube = NewObject<UTextureCube>(GetTransientPackage());
+	Recording.ExpressionDefaultVolumeTexture = NewObject<UVolumeTexture>(GetTransientPackage());
 	SetEngineHost(&Recording);
 	ON_SCOPE_EXIT { SetEngineHost(nullptr); };
 
@@ -203,7 +208,8 @@ TEST_CASE("MaterialBuild::EngineHost::TextureExpressionsStartWithTheHostTexture"
 		INFO(Class->GetName());
 		Recording.ExpressionDefaultTextureKinds.Reset();
 		UMaterialExpressionTextureBase* Expression = NewObject<UMaterialExpressionTextureBase>(GetTransientPackage(), Class);
-		UTexture* Expected = ExpectedKind == EKind::TextureCube ? Recording.ExpressionDefaultTextureCube : Recording.ExpressionDefaultTexture2D;
+		UTexture* Expected = ExpectedKind == EKind::VolumeTexture ? Recording.ExpressionDefaultVolumeTexture :
+			ExpectedKind == EKind::TextureCube ? Recording.ExpressionDefaultTextureCube : Recording.ExpressionDefaultTexture2D;
 		CHECK(Expression->Texture == Expected);
 		CHECK(Recording.ExpressionDefaultTextureKinds.Contains(ExpectedKind));
 	};
@@ -213,6 +219,7 @@ TEST_CASE("MaterialBuild::EngineHost::TextureExpressionsStartWithTheHostTexture"
 	CheckStartTexture(UMaterialExpressionTextureObject::StaticClass(), EKind::Texture2D);
 	CheckStartTexture(UMaterialExpressionTextureObjectParameter::StaticClass(), EKind::Texture2D);
 	CheckStartTexture(UMaterialExpressionTextureSampleParameterCube::StaticClass(), EKind::TextureCube);
+	CheckStartTexture(UMaterialExpressionTextureSampleParameterVolume::StaticClass(), EKind::VolumeTexture);
 }
 
 } // namespace UE::MaterialBuild::Tests

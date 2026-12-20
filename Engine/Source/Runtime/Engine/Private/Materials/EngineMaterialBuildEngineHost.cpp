@@ -11,6 +11,7 @@
 #include "Engine/Texture.h"
 #include "Engine/Texture2D.h"
 #include "Engine/TextureCube.h"
+#include "Engine/VolumeTexture.h"
 #include "EngineModule.h"
 #include "Framework/Notifications/NotificationManager.h"
 #include "MaterialCache/MaterialCacheMaterial.h"
@@ -264,6 +265,11 @@ public:
 	{
 		// FObjectFinder may only run while an object is being constructed, so call this only from constructors. Each static
 		// loads its texture once, on the first call.
+		if (Kind == EMaterialExpressionDefaultTexture::VolumeTexture)
+		{
+			static ConstructorHelpers::FObjectFinder<UVolumeTexture> DefaultVolumeTexture(TEXT("/Engine/EngineResources/DefaultVolumeTexture"));
+			return DefaultVolumeTexture.Object;
+		}
 		if (Kind == EMaterialExpressionDefaultTexture::TextureCube)
 		{
 			static ConstructorHelpers::FObjectFinder<UTextureCube> DefaultTextureCube(TEXT("/Engine/EngineResources/DefaultTextureCube"));

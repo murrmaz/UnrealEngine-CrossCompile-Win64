@@ -3,21 +3,79 @@
 
 #include "DirectMeshControlRigModule.h"
 
+#include "Components/SkeletalMeshComponent.h"
 #include "ControlRigGizmoLibrary.h"
 #include "DirectMeshControlComponent.h"
 #include "DirectMeshControlProxyWrapper.h"
+#include "DirectMeshControlUtilities.h"
+#include "Engine/Engine.h"
 #include "Engine/SkeletalMesh.h"
+#include "GameFramework/Actor.h"
+#include "GhostMeshProvider.h"
+#include "UObject/UObjectGlobals.h"
 
 #define LOCTEXT_NAMESPACE "FDirectMeshControlRigModule"
 
+namespace UE::DMC
+{
+	/** The bound component, or a skeletal mesh component of its actor or attached to it, that uses InSkeletalMesh. */
+	static USkeletalMeshComponent* FindComponentUsingMesh(USkeletalMeshComponent* InBoundComponent, const USkeletalMesh* InSkeletalMesh)
+	{
+		if (!InBoundComponent || !InSkeletalMesh)
+		{
+			return nullptr;
+		}
+		if (InBoundComponent->GetSkeletalMeshAsset() == InSkeletalMesh)
+		{
+			return InBoundComponent;
+		}
+
+		if (const AActor* Owner = InBoundComponent->GetOwner())
+		{
+			const TInlineComponentArray<USkeletalMeshComponent*> OwnedComponents(Owner);
+			for (USkeletalMeshComponent* OwnedComponent : OwnedComponents)
+			{
+				if (OwnedComponent->GetSkeletalMeshAsset() == InSkeletalMesh)
+				{
+					return OwnedComponent;
+				}
+			}
+		}
+
+		TArray<USceneComponent*> AttachedComponents;
+		InBoundComponent->GetChildrenComponents(/*bIncludeAllDescendants*/ true, AttachedComponents);
+		for (USceneComponent* AttachedComponent : AttachedComponents)
+		{
+			USkeletalMeshComponent* AttachedSkeletalMeshComponent = Cast<USkeletalMeshComponent>(AttachedComponent);
+			if (AttachedSkeletalMeshComponent && AttachedSkeletalMeshComponent->GetSkeletalMeshAsset() == InSkeletalMesh)
+			{
+				return AttachedSkeletalMeshComponent;
+			}
+		}
+		return nullptr;
+	}
+}
+
 void FDirectMeshControlRigModule::StartupModule()
 {
-	FCoreDelegates::GetOnPostEngineInit().AddRaw(this, &FDirectMeshControlRigModule::OnPostEngineInit);
+	if (GEngine && GEngine->IsInitialized())
+	{
+		OnPostEngineInit();
+	}
+	else
+	{
+		FCoreDelegates::GetOnPostEngineInit().AddRaw(this, &FDirectMeshControlRigModule::OnPostEngineInit);
+	}
 }
 
 void FDirectMeshControlRigModule::ShutdownModule()
 {
 	FCoreDelegates::GetOnPostEngineInit().RemoveAll(this);
+
+	if (UObjectInitialized())
+	{
+		UE::AnimationGhosting::FGhostMeshProviderRegistry::Get().UnregisterProvider(UDirectMeshControlProxy::StaticClass());
+	}
 }
 
 void FDirectMeshControlRigModule::OnPostEngineInit() const
@@ -47,6 +105,23 @@ void FDirectMeshControlRigModule::OnPostEngineInit() const
 				return true;
 			}
 			return false;
+		});
+
+	// ghosts draw a DMC control as its skinned polygroup sub-mesh, posed by the component the group was split from
+	UE::AnimationGhosting::FGhostMeshProviderRegistry::Get().RegisterProvider(UDirectMeshControlProxy::StaticClass(),
+		[](UObject* InProxy, USkeletalMeshComponent* InBoundComponent, UE::AnimationGhosting::FGhostMeshSource& OutSource)
+		{
+			const USkeletalMesh* SubMesh = InProxy ? InProxy->GetTypedOuter<USkeletalMesh>() : nullptr;
+			USkeletalMesh* SourceMesh = nullptr;
+			USkeletalMesh* SkinnedSubMesh = SubMesh ? UE::DMC::GetSkinnedSubMesh(SubMesh, SourceMesh) : nullptr;
+			USkeletalMeshComponent* SourceComponent = UE::DMC::FindComponentUsingMesh(InBoundComponent, SourceMesh);
+			if (!SkinnedSubMesh || !SourceComponent)
+			{
+				return false;
+			}
+			OutSource.SkeletalMesh = SkinnedSubMesh;
+			OutSource.SourceComponent = SourceComponent;
+			return true;
 		});
 }
 

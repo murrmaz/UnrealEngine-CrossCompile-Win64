@@ -55,6 +55,7 @@ private:
 	TSharedRef<ITableRow> OnGenerateRow(TSharedPtr<FLoreBranchExplorerRevisionData> InItem, const TSharedRef<STableViewBase>& InOwnerTable);
 	void OnListViewScrolled(double InScrollOffset);
 	void OnSelectionChanged(TSharedPtr<FLoreBranchExplorerRevisionData> InItem, ESelectInfo::Type InSelectInfo);
+	TSharedPtr<SWidget> OnContextMenuOpening();
 
 	/** Gets the revision synced on the shown branch, returns false when the user is not on it */
 	bool GetSyncedRevision(FString& OutRevisionId) const;

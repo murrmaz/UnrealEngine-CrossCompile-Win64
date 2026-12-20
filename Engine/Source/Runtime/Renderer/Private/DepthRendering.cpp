@@ -37,7 +37,7 @@
 #include "DebugProbeRendering.h"
 #include "RenderCore.h"
 #include "SimpleMeshDrawCommandPass.h"
-#include "UnrealEngine.h"
+#include "CachedSystemScalabilityCVars.h"
 #include "DepthCopy.h"
 #include "PSOPrecacheSettings.h"
 #include "VelocityRendering.h"

@@ -14,6 +14,7 @@ public class DirectMeshControlRig : ModuleRules
 			{
 				"DirectMeshControl",
 				"AnimationCore",
+				"AnimationGhosting",
 				"ControlRig",
 				"ComputeFramework",
 				"Core",

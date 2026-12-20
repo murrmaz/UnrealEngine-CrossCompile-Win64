@@ -7,7 +7,7 @@
 #include "LerpVert.h"
 #include "AdaptiveTessellator.h"
 #include "Math/Bounds.h"
-#include "Engine/EngineTypes.h"
+#include "Engine/MeshNaniteSettings.h"
 #include "Engine/Texture2D.h"
 #include "ImageCoreUtils.h"
 #include "RenderCooker/TextureBuildData.h"

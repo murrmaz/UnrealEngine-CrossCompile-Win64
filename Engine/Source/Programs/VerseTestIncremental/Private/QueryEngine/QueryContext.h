@@ -173,6 +173,9 @@ public:
 	 */
 	virtual bool FindOpenedHandle(const FQueryHash& Identity, const FDataItemType* ReaderType, bool bReadsContent, FDataItemRead& OutRead) = 0;
 
+	/** The value the query read of the handle's content as this type before. Null if it did not, or the handle is empty. */
+	virtual void* FindOpenedObject(const FQueryHash& Identity, const FDataItemType* ReaderType) = 0;
+
 	/** See IQuerySession::FinalizeDataItem. */
 	virtual void FinalizeHandle(const FQueryHash& Identity, TArray64<uint8>&& Saved, const FDataItemType* Type) = 0;
 	virtual void FinalizeHandleBytes(const FQueryHash& Identity, TArray64<uint8>&& Bytes) = 0;

@@ -163,17 +163,6 @@ bool UPCGMeshTerrainTileAnalysisDataProvider::PerformPreExecuteReadbacks_GameThr
 
 	if (!bHasLayout)
 	{
-#if WITH_EDITOR
-		// Placeholder sections have no mesh or channel metrics yet. Wait for them here, since the output data descriptions are sized from the layout right after this phase.
-		for (const int32 InputIndex : InputIndices)
-		{
-			if (const ACompiledSection* Compiled = Cast<ACompiledSection>(GetSectionActor(InputIndex)); Compiled && Compiled->IsPlaceholder())
-			{
-				return false;
-			}
-		}
-#endif
-
 		Layout = PCGMeshTerrainSampler::ComputeSamplerLayout(InBinding, Kernel, /*bLogErrors=*/true);
 		Sources.SetNum(Layout.Sections.Num());
 		bHasLayout = true;

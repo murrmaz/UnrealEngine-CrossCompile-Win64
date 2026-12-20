@@ -31,6 +31,9 @@
 #include "Stateless/NiagaraStatelessEmitter.h"
 #include "Stateless/NiagaraStatelessEmitterTemplate.h"
 #include "ViewModels/NiagaraScratchPadUtilities.h"
+#include "ViewModels/NiagaraScratchPadScriptViewModel.h"
+#include "ViewModels/NiagaraScratchPadViewModel.h"
+#include "ViewModels/NiagaraSystemViewModel.h"
 
 #define LOCTEXT_NAMESPACE "NiagaraSystemAssetOperations"
 
@@ -188,10 +191,42 @@ namespace Private
  */
 void FinishEmitterListChange(UNiagaraSystem& System)
 {
+	RepairOverviewGraph(System);
+	OnPostEmitterListChange().Broadcast(System);
+}
+
+void RepairOverviewGraph(UNiagaraSystem& System)
+{
 	FNiagaraStackGraphUtilities::RebuildEmitterNodes(System);
 	UNiagaraSystemEditorData* SystemEditorData = CastChecked<UNiagaraSystemEditorData>(System.GetEditorData(), ECastCheckedType::NullChecked);
 	SystemEditorData->SynchronizeOverviewGraphWithSystem(System);
-	OnPostEmitterListChange().Broadcast(System);
+}
+
+bool HasUnappliedScratchPadChanges(UNiagaraSystem& System)
+{
+	TArray<TSharedPtr<FNiagaraSystemViewModel>> ViewModels;
+	TNiagaraViewModelManager<UNiagaraSystem, FNiagaraSystemViewModel>::GetAllViewModelsForObject(&System, ViewModels);
+	return ViewModels.ContainsByPredicate([](const TSharedPtr<FNiagaraSystemViewModel>& ViewModel)
+	{
+		// Asked of each script, as the scratch pad's aggregate is cached and some graph edits do not clear it.
+		return ViewModel.IsValid() && ViewModel->GetScriptScratchPadViewModel() != nullptr && ViewModel->GetScriptScratchPadViewModel()->GetScriptViewModels().ContainsByPredicate([](const TSharedRef<FNiagaraScratchPadScriptViewModel>& ScriptViewModel)
+		{
+			return ScriptViewModel->HasUnappliedChanges();
+		});
+	});
+}
+
+void ApplyScratchPadChanges(UNiagaraSystem& System)
+{
+	TArray<TSharedPtr<FNiagaraSystemViewModel>> ViewModels;
+	TNiagaraViewModelManager<UNiagaraSystem, FNiagaraSystemViewModel>::GetAllViewModelsForObject(&System, ViewModels);
+	for (const TSharedPtr<FNiagaraSystemViewModel>& ViewModel : ViewModels)
+	{
+		if (ViewModel.IsValid() && ViewModel->GetScriptScratchPadViewModel() != nullptr)
+		{
+			ViewModel->GetScriptScratchPadViewModel()->ApplyScratchPadChanges();
+		}
+	}
 }
 
 FOnEmitterRenamed& OnEmitterRenamed()

@@ -73,6 +73,11 @@ void FLoreSourceControlSlateModule::UnregisterTabSpawner()
 #endif // #if !UE_BUILD_SHIPPING
 }
 
+TSharedPtr<SWidget> FLoreSourceControlSlateModule::MakeCompareWidget(const TSharedPtr<ILoreSourceControlCompareController>& Controller)
+{
+	return MakeLoreSourceControlCompare(Controller);
+}
+
 TSharedPtr<SWidget> FLoreSourceControlSlateModule::MakeConflictResolutionWidget(const TSharedPtr<ILoreSourceControlConflictResolutionController>& Controller)
 {
 	return MakeLoreSourceControlConflictResolution(Controller);

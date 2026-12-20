@@ -6,6 +6,7 @@
 #include "CoreTypes.h"
 #include "Concepts/DerivedFrom.h"
 #include "Containers/Array.h"
+#include "Containers/ArrayView.h"
 #include "Containers/ChunkedArray.h"
 #include "Containers/Set.h"
 #include "Delegates/Delegate.h"
@@ -594,6 +595,39 @@ public:
 	 */
 	UE_API bool ContinuationIsEmpty(const FUpdateConnector& FromConnector);
 
+	/**
+	 * Declares, for the graph dump only, that Node is drawn after PrecedingNode: DumpGraphs writes a dashed edge between
+	 * them that ranks Node below PrecedingNode, across graphs. No effect on execution. The declaration lapses when
+	 * either node is unregistered.
+	 *
+	 * @param Node The node drawn below
+	 * @param PrecedingNode The node drawn above
+	 */
+	UE_API void DeclareDrawnAfter(const FUpdateConnector& Node, const FUpdateConnector& PrecedingNode);
+
+	/**
+	 * Declares, for the graph dump only, the window Name running from Begin to End: DumpGraphs boxes the nodes ordered
+	 * after Begin and before End under that name, nesting windows by containment. No effect on execution. The declaration
+	 * lapses when either node is unregistered.
+	 *
+	 * @param Name The window name, the box label; a sub phase named after its composite is labeled by what its name adds
+	 * @param Begin The window's first node
+	 * @param End The window's last node
+	 */
+	UE_API void DeclareWindow(FName Name, const FUpdateConnector& Begin, const FUpdateConnector& End);
+
+	/**
+	 * Declares, for the graph dump only, one box named Name holding the graphs of Nodes, together with the graphs their
+	 * links run and the graphs signaling into or out of them; the labels inside drop the name as a suffix. Each declaration
+	 * is its own box, so two worlds of one name are two boxes. No effect on execution. The declaration lapses when any of
+	 * the nodes is unregistered.
+	 *
+	 * @param Name The box name, e.g. the world name
+	 * @param Detail Shown after the name in parentheses when not empty, e.g. the world kind
+	 * @param Nodes One node of each graph the box starts from, e.g. a world's chain head and its EndFrame
+	 */
+	UE_API void DeclareGroup(FName Name, const FString& Detail, TConstArrayView<FUpdateConnectorWeak> Nodes);
+
 	/** Returns total memory used for tracking purposes */
 	UE_API SIZE_T GetAllocatedSize() const;
 
@@ -689,6 +723,29 @@ private:
 	// pending signals
 	TArray<FUpdateConnectorWeak> SignaledConnectors;
 
+	// Dump-only declarations (see DeclareDrawnAfter, DeclareWindow and DeclareGroup); entries whose node is gone are dropped at declare and dump time
+	struct FDrawnAfterEdge
+	{
+		FUpdateConnectorWeak Node;
+		FUpdateConnectorWeak PrecedingNode;
+	};
+	struct FDeclaredWindow
+	{
+		FName Name;
+		FUpdateConnectorWeak Begin;
+		FUpdateConnectorWeak End;
+	};
+	struct FDeclaredGroup
+	{
+		FName Name;
+		FString Detail;
+		TArray<FUpdateConnectorWeak> Nodes;
+	};
+	TArray<FDrawnAfterEdge> DrawnAfterEdges;
+	TArray<FDeclaredWindow> DeclaredWindows;
+	TArray<FDeclaredGroup> DeclaredGroups;
+	void DropLapsedDumpDeclarations();
+
 	// Monotonic count of Signal() events; each event stamps every node it reaches (see
 	// FUpdateNodeBase::SignalSerial). Pre-incremented per event: stamps start at 1, so a node's
 	// 0 always reads as "never signaled".
@@ -731,7 +788,6 @@ private:
 	bool bFlushingSignaledGraphs = false;
 	bool bIncrementalInsert = true;		// set from EntityFrameWork.Execution.IncrementalNodeInserts at construction; false forces legacy full rebuild
 	bool bIncrementalRemove = true;		// set from EntityFrameWork.Execution.IncrementalNodeRemovals at construction; false forces full rebuild on every removal
-	bool bIsRebuildingGraph = false;	// true while ReOrderNodesAndBreakCycles is running; graph dumps fall back to a flat node listing
 
 #if UE_ENABLE_EXECUTIONMANAGER_CAPTURE
 	FExecutionCaptureRecorder* CaptureRecorder = nullptr;

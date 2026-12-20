@@ -73,7 +73,7 @@ bool FMaterialParameterCurveAtlasPositionIndependentOfAtlasLoadStateTest::RunTes
 	UCurveLinearColor* SecondCurve = NewObject<UCurveLinearColor>(Package, TEXT("SecondCurve"), RF_Public | RF_Standalone);
 	UCurveLinearColorAtlas* Atlas = NewObject<UCurveLinearColorAtlas>(Package, TEXT("Atlas"), RF_Public | RF_Standalone);
 	Atlas->GetPartial<FCurveAtlasEditorData>().TextureSize = 2;
-	Atlas->GradientCurves = { FirstCurve, SecondCurve };
+	Atlas->GetGradientCurves() = { FirstCurve, SecondCurve };
 	Atlas->GetPartial<FCurveAtlasEditorData>().UpdateTextures();
 
 	const auto ReleasePackage = [](UPackage* PackageToRelease)

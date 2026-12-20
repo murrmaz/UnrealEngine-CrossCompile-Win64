@@ -47,6 +47,7 @@ enum class EMaterialExpressionDefaultTexture : uint8
 {
 	Texture2D,
 	TextureCube,
+	VolumeTexture,
 };
 
 /**
@@ -140,7 +141,7 @@ public:
 
 	/**
 	 * The texture a new texture expression of kind Kind starts with, on its class default object and on every new object:
-	 * the engine's default 2D or cube texture. Saved expressions only write a texture that differs from it, so it must stay
+	 * the engine's default 2D, cube or volume texture. Saved expressions only write a texture that differs from it, so it must stay
 	 * the same texture for content to load the same, with or without Engine. Engine's host loads it, so call it from
 	 * expression constructors only. Without Engine it is null until LoadMaterialExpressionDefaultTextures runs.
 	 */

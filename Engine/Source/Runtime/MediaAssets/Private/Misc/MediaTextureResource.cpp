@@ -18,6 +18,7 @@
 #include "MediaDelegates.h"
 #include "MediaSampleSource.h"
 #include "MediaShaders.h"
+#include "MediaTextureFrameResult.h"
 #include "PipelineStateCache.h"
 #include "PixelFormat.h"
 #include "RenderCaptureInterface.h"
@@ -623,6 +624,7 @@ void FMediaTextureResource::Render(const FRenderParams& Params)
 
 			bool ConvertOrCopyNeeded = false;
 			bool bWasConvertedToTarget = false;
+			bool bConverterFailed = false;
 
 			if (Sample->GetOutputDim().GetMin() <= 0)
 			{
@@ -663,20 +665,35 @@ void FMediaTextureResource::Render(const FRenderParams& Params)
 							// ...followed by the built in conversion code as needed...
 							ConvertOrCopyNeeded = true;
 						}
+						else
+						{
+							bConverterFailed = true;
+						}
 					}
 					else
 					{
 						// Conversion is fully handled by converter
 
+						const FRHITexture* PreviousTarget = RenderTargetTextureRHI.GetReference();
 						CreateIntermediateRenderTarget(RHICmdList, Sample->GetOutputDim(), MediaTextureResourceHelpers::GetConvertedPixelFormat(Sample, bForceHighPrecisionOutput_RenderThread), MediaTextureResourceHelpers::RequiresSrgbTexture(Sample), Params.ClearColor, Hints.NumMips, bNeedsUAVTexture, Sample->GetIntermediateTargetCreateFlagsHint());
-						Converter->Convert(RHICmdList, RenderTargetTextureRHI, Hints);
+						if (!Converter->Convert(RHICmdList, RenderTargetTextureRHI, Hints))
+						{
+							bConverterFailed = true;
+							if (RenderTargetTextureRHI.GetReference() != PreviousTarget)
+							{
+								// A recreated target no longer holds the previous frame.
+								ShownSampleTime.Reset();
+								ShownSampleTimecode.Reset();
+							}
+						}
 					}
 				}
 				else
 				{
 					// The converter will create its own output texture for us to use
 					FTextureRHIRef OutTexture;
-					if (Converter->Convert(RHICmdList, OutTexture, Hints))
+					bConverterFailed = !Converter->Convert(RHICmdList, OutTexture, Hints);
+					if (!bConverterFailed)
 					{
 						// As the converter created the texture, we might need to convert it even more to make it fit our needs. Check...
 						if (RequiresConversion(OutTexture, Sample->GetOutputDim(), TargetNumMips))
@@ -832,6 +849,18 @@ void FMediaTextureResource::Render(const FRenderParams& Params)
 				}
 
 				SET_FLOAT_STAT(STAT_MediaUtils_TextureSampleTime, Sample->GetTime().Time.GetTotalMilliseconds());
+
+				// After a failed conversion the previous frame is still shown, unless its target was recreated.
+				if (Cleared)
+				{
+					ShownSampleTime.Reset();
+					ShownSampleTimecode.Reset();
+				}
+				else if (!bConverterFailed)
+				{
+					ShownSampleTime = Sample->GetTime();
+					ShownSampleTimecode = Sample->GetTimecode();
+				}
 
 				// Notify extensions the media texture has been updated with a new sample.
 				FMediaDelegates::OnSampleRendered_RenderThread.Broadcast(this, Sample);
@@ -1019,6 +1048,67 @@ void FMediaTextureResource::JustInTimeRender()
 }
 
 
+bool FMediaTextureResource::ReadShownFrame(FRHICommandListImmediate& RHICmdList, FMediaTextureFrame& OutFrame, FString& OutError)
+{
+	check(IsInRenderingThread());
+
+	if (bUsesImageExternal && !bEnableGenMips)
+	{
+		OutError = TEXT("it shows its frames through a platform external texture, which cannot be read.");
+		return false;
+	}
+
+	FRHITexture* Texture = TextureRHI.GetReference();
+	if (!ShownSampleTime.IsSet() || Texture == nullptr)
+	{
+		OutError = TEXT("it shows no media sample.");
+		return false;
+	}
+
+	const FRHITextureDesc& Desc = Texture->GetDesc();
+	if (!Desc.IsTexture2D() || Desc.IsTextureArray())
+	{
+		OutError = TEXT("its texture is not a 2D texture and cannot be read.");
+		return false;
+	}
+
+	// The RHIs read back through a byte array indexed with int32.
+	const FIntPoint Size = Desc.Extent;
+	if (int64(Size.X) * Size.Y * int64(sizeof(FLinearColor)) > MAX_int32)
+	{
+		OutError = FString::Printf(TEXT("its %dx%d frame is too large to read."), Size.X, Size.Y);
+		return false;
+	}
+
+	// Drawing into a float target decodes sRGB as sampling does, and reads back the same on every RHI.
+	TRefCountPtr<IPooledRenderTarget> ReadTarget;
+	{
+		FRDGBuilder GraphBuilder(RHICmdList);
+		FRDGTextureRef Input = GraphBuilder.RegisterExternalTexture(CreateRenderTarget(Texture, TEXT("MediaTextureReadFrame.Input")));
+		FRDGTextureRef Output = GraphBuilder.CreateTexture(
+			FRDGTextureDesc::Create2D(Size, PF_A32B32G32R32F, FClearValueBinding::None, TexCreate_RenderTargetable | TexCreate_ShaderResource),
+			TEXT("MediaTextureReadFrame.Output"));
+		AddDrawTexturePass(GraphBuilder, GetGlobalShaderMap(GetShaderPlatform()), Input, Output, FRDGDrawTextureInfo());
+		GraphBuilder.QueueTextureExtraction(Output, &ReadTarget, ERHIAccess::CopySrc);
+		GraphBuilder.Execute();
+	}
+
+	RHICmdList.ReadSurfaceData(ReadTarget->GetRHI(), FIntRect(FIntPoint::ZeroValue, Size), OutFrame.Pixels, FReadSurfaceDataFlags(RCM_MinMax));
+	if (OutFrame.Pixels.Num() != Size.X * Size.Y)
+	{
+		OutError = TEXT("the graphics device could not read its frame back.");
+		OutFrame.Pixels.Reset();
+		return false;
+	}
+
+	OutFrame.Size = Size;
+	OutFrame.Time = ShownSampleTime->Time;
+	OutFrame.bHasTimecode = ShownSampleTimecode.IsSet();
+	OutFrame.Timecode = ShownSampleTimecode.Get(FTimecode());
+	return true;
+}
+
+
 void FMediaTextureResource::ClearTexture(FRHICommandListImmediate& RHICmdList, const FLinearColor& ClearColor, bool SrgbOutput)
 {
 	// create output render target if we don't have one yet
@@ -1039,6 +1129,8 @@ void FMediaTextureResource::ClearTexture(FRHICommandListImmediate& RHICmdList, c
 	}
 
 	Cleared = true;
+	ShownSampleTime.Reset();
+	ShownSampleTimecode.Reset();
 }
 
 

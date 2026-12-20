@@ -136,6 +136,11 @@ public:
 	virtual bool EditVerseFile(const FString& InFilePath, const int32 InLine = 0, const int32 InCharacter = 0) const = 0;
 
 	/**
+	 * Open verse files in the VSCode editor for a 2 way diff
+	 */
+	virtual bool DiffVerseFilesInVSCode(const FString& InFilePathA, const FString& InFilePathB) const = 0;
+
+	/**
 	 * Open a verse file in the VSCode editor for a 3 way merge
 	 */
 	virtual bool MergeVerseFileInVSCode(const FString& InFilePath, const FString& InBasePath, const FString& InMinePath, const FString& InTheirsPath) const = 0;

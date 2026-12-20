@@ -4,6 +4,7 @@
 #include "ThumbnailRendering/ThumbnailRenderer.h"
 #include "ShowFlags/PostProcessShowFlags.h"
 
+#include "CanvasTypes.h"
 #include "RendererInterface.h"
 #include "EngineModule.h"
 #include "SceneView.h"

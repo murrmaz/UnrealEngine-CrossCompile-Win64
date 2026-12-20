@@ -132,6 +132,11 @@ public:
 	UE_API virtual void BuildPlaceholderCompiledSection(MeshPartition::ACompiledSection* CompiledSection) override;
 
 	/**
+	* @return True while placeholder compiled sections are queued or being built.
+	*/
+	UE_API bool IsBuildingPlaceholderCompiledSections() const;
+
+	/**
 	* @return The current total number of preview sections being built for all MegaMeshes.
 	*/
 	UE_API uint32 GetTotalPreviewSectionBuildNumber() const;

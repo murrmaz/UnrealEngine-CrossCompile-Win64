@@ -41,6 +41,7 @@
 #include "PropertyHandle.h"
 #include "SEnumCombo.h"
 #include "SlotBase.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshResources.h"
 #include "Styling/AppStyle.h"
 #include "Templates/Casts.h"
@@ -91,7 +92,7 @@ FFbxImportUIDetails::FFbxImportUIDetails()
 	CachedDetailBuilder = nullptr;
 
 	LODGroupNames.Reset();
-	UStaticMesh::GetLODGroups(LODGroupNames);
+	FStaticMeshEditorData::GetLODGroups(LODGroupNames);
 	for (int32 GroupIndex = 0; GroupIndex < LODGroupNames.Num(); ++GroupIndex)
 	{
 		LODGroupOptions.Add(MakeShareable(new FString(LODGroupNames[GroupIndex].GetPlainNameString())));

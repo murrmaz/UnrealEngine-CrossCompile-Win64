@@ -60,8 +60,9 @@ public:
 	FNiagaraDistributionRangeFloat PointVelocityDistribution = FNiagaraDistributionRangeFloat(100.0f);
 	UPROPERTY(EditAnywhere, Category = "Parameters", meta = (DisplayName = "Point Velocity Scale", DisableRangeDistribution, EditConditionHides, EditCondition = "VelocityType == ENSM_VelocityType::FromPoint"))
 	FNiagaraDistributionRangeFloat PointVelocityScale = FNiagaraDistributionRangeFloat(1.0f);
-	UPROPERTY(EditAnywhere, Category = "Parameters", meta = (EditConditionHides, EditCondition = "VelocityType == ENSM_VelocityType::FromPoint"))
-	FVector3f PointOrigin = FVector3f::ZeroVector;
+	// The point particles move away from. A constant is in Coordinate Space; a bound position is a world position.
+	UPROPERTY(EditAnywhere, Category = "Parameters", meta = (EditConditionHides, EditCondition = "VelocityType == ENSM_VelocityType::FromPoint", DisableRangeDistribution, DisableUniformDistribution))
+	FNiagaraDistributionRangePosition PointOrigin = FNiagaraDistributionRangePosition(FVector3f::ZeroVector);
 
 	UPROPERTY(EditAnywhere, Category = "Parameters", meta = (EditCondition = "VelocityType == ENSM_VelocityType::InCone"))
 	bool bSpeedFalloffFromConeAxisEnabled = false;

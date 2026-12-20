@@ -1868,7 +1868,7 @@ bool FMaterialPropertyHelpers::OnShouldSetCurveAsset(const FAssetData& AssetData
 		return false;
 	}
 
-	for (UCurveLinearColor* GradientCurve : Atlas->GradientCurves)
+	for (UCurveLinearColor* GradientCurve : Atlas->GetGradientCurves())
 	{
 		if (!GradientCurve || !GradientCurve->GetOutermost())
 		{
@@ -1897,7 +1897,7 @@ void FMaterialPropertyHelpers::SetPositionFromCurveAsset(const FAssetData& Asset
 	{
 		return;
 	}
-	int32 Index = Atlas->GradientCurves.Find(Curve);
+	int32 Index = Atlas->GetGradientCurves().Find(Curve);
 	if (Index == INDEX_NONE)
 	{
 		return;

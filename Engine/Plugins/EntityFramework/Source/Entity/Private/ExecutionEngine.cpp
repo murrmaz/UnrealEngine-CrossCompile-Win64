@@ -5,6 +5,7 @@
 #include "Engine/World.h"
 #include "ExecutionPhase.h"
 #include "HAL/IConsoleManager.h"
+#include "UObject/Package.h"
 #include "VerseExecution.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(ExecutionEngine)
@@ -17,6 +18,49 @@ namespace
 		bFlushPhysicsTransformsOnQuery,
 		TEXT("If true, a physics query first pushes the frame's pending entity moves onto their bodies, so it sees them in the same frame. "
 			 "If false, queries see the poses pushed at the last PrePhysicsTransformUpdated window, as before the flush existed."));
+}
+
+namespace UE::Entity::Private
+{
+	// The world kind shown after the world name on its dump box: the world type, or for a Game or PIE world its net mode,
+	// which the editor derives from the play settings before any net driver exists. A packaged client's world is created
+	// before its net driver is attached and reads Standalone here.
+	FString WorldKindForDump(const UWorld& World)
+	{
+		switch (World.WorldType)
+		{
+			case EWorldType::Editor:
+				return TEXT("Editor");
+			case EWorldType::EditorPreview:
+				return TEXT("Editor preview");
+			case EWorldType::GamePreview:
+				return TEXT("Game preview");
+			case EWorldType::GameRPC:
+				return TEXT("Game RPC");
+			case EWorldType::Inactive:
+				return TEXT("Inactive");
+			default:
+				break;
+		}
+
+		FString NetMode;
+		switch (World.GetNetMode())
+		{
+			case NM_DedicatedServer:
+				NetMode = TEXT("Server");
+				break;
+			case NM_ListenServer:
+				NetMode = TEXT("Listen server");
+				break;
+			case NM_Client:
+				NetMode = TEXT("Client");
+				break;
+			default:
+				NetMode = TEXT("Standalone");
+				break;
+		}
+		return World.WorldType == EWorldType::PIE ? FString::Printf(TEXT("PIE %d %s"), World.GetOutermost()->GetPIEInstanceID(), *NetMode) : NetMode;
+	}
 }
 
 FWorldExecutionPhase::FWorldExecutionPhase()
@@ -113,6 +157,10 @@ void UWorldExecutionSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	PostPhysics.Initialize(Level, TG_PostPhysics, TEXT("PostPhysicsPhase_") + WorldName, EndPhysics.ExecutionPhase);
 	// The EndFrame update can be triggered at any time in the frame (e.g. worlds ticked outside of BeginFrame/EndFrame): its stand alone graph can be entered at any time.
 	EndFrame = FStandAloneCompositeExecutionPhase::Create(FName(TEXT("EndFrame") + WorldName));
+	// Dump only: EndFrame is drawn after PostPhysics, the window it follows in practice; nothing orders the two graphs
+	FExecutionManager::Get().DeclareDrawnAfter(EndFrame->GetBegin(), PostPhysics.ExecutionPhase->GetEnd());
+	// Dump only: the world's graphs are boxed under the world name and kind, the labels inside dropping the name; one box per world
+	FExecutionManager::Get().DeclareGroup(FName(*WorldName), UE::Entity::Private::WorldKindForDump(GetWorldRef()), { PrePhysics.ExecutionPhase->GetBegin(), EndFrame->GetBegin() });
 
 	// Stand-alone graph computing the transform hierarchy; only signal dependencies may cross into it.
 	// Linked twice a frame: at the entry of the TransformUpdated window (consumers read the finalized transforms before the sim)

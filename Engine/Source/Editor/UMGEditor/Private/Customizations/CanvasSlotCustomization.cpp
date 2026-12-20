@@ -4,7 +4,9 @@
 #include "Customizations/CanvasSlotCustomization.h"
 
 #include "Animation/CurveSequence.h"
+#include "AssetScriptingUtils.h"
 #include "Components/CanvasPanelSlot.h"
+#include "Components/Widget.h"
 #include "Containers/Array.h"
 #include "Containers/UnrealString.h"
 #include "Delegates/Delegate.h"
@@ -20,6 +22,7 @@
 #include "Input/Reply.h"
 #include "InputCoreTypes.h"
 #include "Internationalization/Internationalization.h"
+#include "ISequencer.h"
 #include "Layout/Children.h"
 #include "Layout/Margin.h"
 #include "Math/Color.h"
@@ -35,6 +38,9 @@
 #include "Types/SlateStructs.h"
 #include "Types/WidgetActiveTimerDelegate.h"
 #include "UObject/NameTypes.h"
+#include "WidgetBlueprint.h"
+#include "WidgetBlueprintEditor.h"
+#include "WidgetBlueprintEditorSubsystem.h"
 #include "Widgets/DeclarativeSyntaxSupport.h"
 #include "Widgets/Images/SImage.h"
 #include "Widgets/Input/SButton.h"
@@ -63,6 +69,7 @@ class SAnchorPreviewWidget : public SCompoundWidget
 public:
 
 	SLATE_BEGIN_ARGS(SAnchorPreviewWidget) {}
+		SLATE_ARGUMENT(TWeakPtr<FWidgetBlueprintEditor>, Editor)
 	SLATE_END_ARGS()
 
 	void Construct(const FArguments& InArgs, 
@@ -72,6 +79,7 @@ public:
 		FText LabelText,
 		FAnchors Anchors)
 	{
+		Editor = InArgs._Editor;
 		bIsHovered = false;
 		ResizeCurve = FCurveSequence(0, 0.40f);
 
@@ -182,30 +190,47 @@ private:
 	{
 		FScopedTransaction Transaction(LOCTEXT("ChangeAnchors", "Changed Anchors"));
 
+		const FModifierKeysState ModifierKeys = FSlateApplication::Get().GetModifierKeys();
+		const TSharedPtr<FWidgetBlueprintEditor> PinnedEditor = Editor.Pin();
+		UWidgetBlueprintEditorSubsystem* Subsystem = UWidgetBlueprintEditorSubsystem::Get();
+		const TArray<UWidget*> TemplateWidgets = PinnedEditor && Subsystem
+			? GetTemplateWidgetsForSubsystem(*PinnedEditor, *AnchorsHandle, ModifierKeys.IsControlDown())
+			: TArray<UWidget*>();
+		if (!TemplateWidgets.IsEmpty())
 		{
-			const FString Value = FString::Printf(TEXT("(Minimum=(X=%f,Y=%f),Maximum=(X=%f,Y=%f))"), Anchors.Minimum.X, Anchors.Minimum.Y, Anchors.Maximum.X, Anchors.Maximum.Y);
-			AnchorsHandle->SetValueFromFormattedString(Value);
-		}
-
-		// If shift is down, update the alignment/pivot point to match the anchor position.
-		if ( FSlateApplication::Get().GetModifierKeys().IsShiftDown() )
-		{
-			const FString Value = FString::Printf(TEXT("(X=%f,Y=%f)"), Anchors.IsStretchedHorizontal() ? 0.0f : Anchors.Minimum.X, Anchors.IsStretchedVertical() ? 0.0f : Anchors.Minimum.Y);
-			AlignmentHandle->SetValueFromFormattedString(Value);
-		}
-
-		// If control is down, update position to be reset to 0 in the directions where it's appropriate.
-		if ( FSlateApplication::Get().GetModifierKeys().IsControlDown() )
-		{
-			TArray<void*> RawOffsetData;
-			OffsetsHandle->AccessRawData(RawOffsetData);
-			const FMargin* Offsets = RawOffsetData.Num() > 0 ? reinterpret_cast<const FMargin*>( RawOffsetData[0] ) : nullptr;
-
-			// The raw data can be empty or null when the edited objects are no longer valid.
-			if ( Offsets != nullptr )
+			for (UWidget* TemplateWidget : TemplateWidgets)
 			{
-				const FString Value = FString::Printf(TEXT("(Left=%f,Top=%f,Right=%f,Bottom=%f)"), 0.0f, 0.0f, Anchors.IsStretchedHorizontal() ? 0.0f : Offsets->Right, Anchors.IsStretchedVertical() ? 0.0f : Offsets->Bottom);
-				OffsetsHandle->SetValueFromFormattedString(Value);
+				Subsystem->SetCanvasSlotAnchors(PinnedEditor->GetWidgetBlueprintObj(), TemplateWidget, Anchors,
+					/*bPreservePosition=*/true, ModifierKeys.IsControlDown(), ModifierKeys.IsShiftDown());
+			}
+		}
+		else
+		{
+			AnchorsHandle->SetValueFromFormattedString(FString::Printf(TEXT("(Minimum=(X=%f,Y=%f),Maximum=(X=%f,Y=%f))"),
+				Anchors.Minimum.X, Anchors.Minimum.Y, Anchors.Maximum.X, Anchors.Maximum.Y));
+
+			FAnchorData PresetLayout;
+			PresetLayout.Anchors = Anchors;
+			if ( ModifierKeys.IsShiftDown() )
+			{
+				const FVector2D Alignment = UWidgetBlueprintEditorSubsystem::ApplyAnchorPresetOptions(PresetLayout, false, true).Alignment;
+				AlignmentHandle->SetValueFromFormattedString(FString::Printf(TEXT("(X=%f,Y=%f)"), Alignment.X, Alignment.Y));
+			}
+
+			if ( ModifierKeys.IsControlDown() )
+			{
+				TArray<void*> RawOffsetData;
+				OffsetsHandle->AccessRawData(RawOffsetData);
+				const FMargin* Offsets = RawOffsetData.Num() > 0 ? reinterpret_cast<const FMargin*>( RawOffsetData[0] ) : nullptr;
+
+				// The raw data can be empty or null when the edited objects are no longer valid.
+				if ( Offsets != nullptr )
+				{
+					PresetLayout.Offsets = *Offsets;
+					const FMargin NewOffsets = UWidgetBlueprintEditorSubsystem::ApplyAnchorPresetOptions(PresetLayout, true, false).Offsets;
+					OffsetsHandle->SetValueFromFormattedString(FString::Printf(TEXT("(Left=%f,Top=%f,Right=%f,Bottom=%f)"),
+						NewOffsets.Left, NewOffsets.Top, NewOffsets.Right, NewOffsets.Bottom));
+				}
 			}
 		}
 
@@ -215,7 +240,53 @@ private:
 		return FReply::Handled();
 	}
 
+	/** Returns the template widgets of the edited slots when SetCanvasSlotAnchors matches the property edit, otherwise none. */
+	static TArray<UWidget*> GetTemplateWidgetsForSubsystem(FWidgetBlueprintEditor& BlueprintEditor, const IPropertyHandle& AnchorsHandle,
+		bool bResetPosition)
+	{
+		// SetCanvasSlotAnchors refuses a blueprint that scripts may not edit, such as a read-only one, which the property edit still changes.
+		const UWidgetBlueprint* WidgetBlueprint = BlueprintEditor.GetWidgetBlueprintObj();
+		if (!WidgetBlueprint
+			|| AssetScriptingUtils::GetAssetAccess(*WidgetBlueprint, /*bRequireWritable=*/true) != AssetScriptingUtils::EAssetAccess::Allowed)
+		{
+			return {};
+		}
+
+		// While the Sequencer auto-keys, the property edit changes only the preview so it can be keyed.
+		const TSharedPtr<ISequencer>& Sequencer = BlueprintEditor.GetSequencer();
+		if (!Sequencer || Sequencer->GetAutoChangeMode() != EAutoChangeMode::None)
+		{
+			return {};
+		}
+
+		TArray<UObject*> PreviewSlots;
+		AnchorsHandle.GetOuterObjects(PreviewSlots);
+		// The property edit gives every edited slot the first slot's reset offsets.
+		if (bResetPosition && PreviewSlots.Num() > 1)
+		{
+			return {};
+		}
+
+		// Resolved before the first change, since a change may refresh the preview.
+		TArray<UWidget*> TemplateWidgets;
+		for (UObject* PreviewObject : PreviewSlots)
+		{
+			UCanvasPanelSlot* PreviewSlot = Cast<UCanvasPanelSlot>(PreviewObject);
+			UWidget* TemplateWidget = PreviewSlot ? BlueprintEditor.GetReferenceFromPreview(PreviewSlot->Content).GetTemplate() : nullptr;
+			const UCanvasPanelSlot* TemplateSlot = TemplateWidget ? Cast<UCanvasPanelSlot>(TemplateWidget->Slot) : nullptr;
+			// The property edit keeps the preview's position, and on a canvas that was never painted it rebases against a zero size.
+			if (!TemplateSlot || PreviewSlot->GetLayout() != TemplateSlot->GetLayout()
+				|| !UWidgetBlueprintEditorSubsystem::IsCanvasSlotPainted(*PreviewSlot))
+			{
+				return {};
+			}
+			TemplateWidgets.Add(TemplateWidget);
+		}
+		return TemplateWidgets;
+	}
+
 private:
+	TWeakPtr<FWidgetBlueprintEditor> Editor;
 	FCurveSequence ResizeCurve;
 	TWeakPtr<FActiveTimerHandle> ActiveTimerHandle;
 	bool bIsHovered;
@@ -409,49 +480,49 @@ void FCanvasSlotCustomization::CustomizeAnchors(TSharedPtr<IPropertyHandle> Prop
 								// Top Row
 								+ SUniformGridPanel::Slot(0, 0)
 								[
-									SNew(SAnchorPreviewWidget, AnchorsHandle, AlignmentHandle, OffsetsHandle, LOCTEXT("TopLeft", "Top/Left"), FAnchors(0, 0, 0, 0))
+									SNew(SAnchorPreviewWidget, AnchorsHandle, AlignmentHandle, OffsetsHandle, LOCTEXT("TopLeft", "Top/Left"), FAnchors(0, 0, 0, 0)).Editor(Editor)
 								]
 
 								+ SUniformGridPanel::Slot(1, 0)
 								[
-									SNew(SAnchorPreviewWidget, AnchorsHandle, AlignmentHandle, OffsetsHandle, LOCTEXT("TopCenter", "Top/Center"), FAnchors(0.5, 0, 0.5, 0))
+									SNew(SAnchorPreviewWidget, AnchorsHandle, AlignmentHandle, OffsetsHandle, LOCTEXT("TopCenter", "Top/Center"), FAnchors(0.5, 0, 0.5, 0)).Editor(Editor)
 								]
 
 								+ SUniformGridPanel::Slot(2, 0)
 								[
-									SNew(SAnchorPreviewWidget, AnchorsHandle, AlignmentHandle, OffsetsHandle, LOCTEXT("TopRight", "Top/Right"), FAnchors(1, 0, 1, 0))
+									SNew(SAnchorPreviewWidget, AnchorsHandle, AlignmentHandle, OffsetsHandle, LOCTEXT("TopRight", "Top/Right"), FAnchors(1, 0, 1, 0)).Editor(Editor)
 								]
 
 								// Center Row
 								+ SUniformGridPanel::Slot(0, 1)
 								[
-									SNew(SAnchorPreviewWidget, AnchorsHandle, AlignmentHandle, OffsetsHandle, LOCTEXT("CenterLeft", "Center/Left"), FAnchors(0, 0.5, 0, 0.5))
+									SNew(SAnchorPreviewWidget, AnchorsHandle, AlignmentHandle, OffsetsHandle, LOCTEXT("CenterLeft", "Center/Left"), FAnchors(0, 0.5, 0, 0.5)).Editor(Editor)
 								]
 
 								+ SUniformGridPanel::Slot(1, 1)
 								[
-									SNew(SAnchorPreviewWidget, AnchorsHandle, AlignmentHandle, OffsetsHandle, LOCTEXT("CenterCenter", "Center/Center"), FAnchors(0.5, 0.5, 0.5, 0.5))
+									SNew(SAnchorPreviewWidget, AnchorsHandle, AlignmentHandle, OffsetsHandle, LOCTEXT("CenterCenter", "Center/Center"), FAnchors(0.5, 0.5, 0.5, 0.5)).Editor(Editor)
 								]
 
 								+ SUniformGridPanel::Slot(2, 1)
 								[
-									SNew(SAnchorPreviewWidget, AnchorsHandle, AlignmentHandle, OffsetsHandle, LOCTEXT("CenterRight", "Center/Right"), FAnchors(1, 0.5, 1, 0.5))
+									SNew(SAnchorPreviewWidget, AnchorsHandle, AlignmentHandle, OffsetsHandle, LOCTEXT("CenterRight", "Center/Right"), FAnchors(1, 0.5, 1, 0.5)).Editor(Editor)
 								]
 
 								// Bottom Row
 								+ SUniformGridPanel::Slot(0, 2)
 								[
-									SNew(SAnchorPreviewWidget, AnchorsHandle, AlignmentHandle, OffsetsHandle, LOCTEXT("BottomLeft", "Bottom/Left"), FAnchors(0, 1, 0, 1))
+									SNew(SAnchorPreviewWidget, AnchorsHandle, AlignmentHandle, OffsetsHandle, LOCTEXT("BottomLeft", "Bottom/Left"), FAnchors(0, 1, 0, 1)).Editor(Editor)
 								]
 
 								+ SUniformGridPanel::Slot(1, 2)
 								[
-									SNew(SAnchorPreviewWidget, AnchorsHandle, AlignmentHandle, OffsetsHandle, LOCTEXT("BottomCenter", "Bottom/Center"), FAnchors(0.5, 1, 0.5, 1))
+									SNew(SAnchorPreviewWidget, AnchorsHandle, AlignmentHandle, OffsetsHandle, LOCTEXT("BottomCenter", "Bottom/Center"), FAnchors(0.5, 1, 0.5, 1)).Editor(Editor)
 								]
 
 								+ SUniformGridPanel::Slot(2, 2)
 								[
-									SNew(SAnchorPreviewWidget, AnchorsHandle, AlignmentHandle, OffsetsHandle, LOCTEXT("BottomRight", "Bottom/Right"), FAnchors(1, 1, 1, 1))
+									SNew(SAnchorPreviewWidget, AnchorsHandle, AlignmentHandle, OffsetsHandle, LOCTEXT("BottomRight", "Bottom/Right"), FAnchors(1, 1, 1, 1)).Editor(Editor)
 								]
 							]
 
@@ -463,17 +534,17 @@ void FCanvasSlotCustomization::CustomizeAnchors(TSharedPtr<IPropertyHandle> Prop
 
 								+ SUniformGridPanel::Slot(0, 0)
 								[
-									SNew(SAnchorPreviewWidget, AnchorsHandle, AlignmentHandle, OffsetsHandle, LOCTEXT("TopFill", "Top/Fill"), FAnchors(0, 0, 1, 0))
+									SNew(SAnchorPreviewWidget, AnchorsHandle, AlignmentHandle, OffsetsHandle, LOCTEXT("TopFill", "Top/Fill"), FAnchors(0, 0, 1, 0)).Editor(Editor)
 								]
 
 								+ SUniformGridPanel::Slot(0, 1)
 								[
-									SNew(SAnchorPreviewWidget, AnchorsHandle, AlignmentHandle, OffsetsHandle, LOCTEXT("CenterFill", "Center/Fill"), FAnchors(0, 0.5f, 1, 0.5f))
+									SNew(SAnchorPreviewWidget, AnchorsHandle, AlignmentHandle, OffsetsHandle, LOCTEXT("CenterFill", "Center/Fill"), FAnchors(0, 0.5f, 1, 0.5f)).Editor(Editor)
 								]
 
 								+ SUniformGridPanel::Slot(0, 2)
 								[
-									SNew(SAnchorPreviewWidget, AnchorsHandle, AlignmentHandle, OffsetsHandle, LOCTEXT("BottomFill", "Bottom/Fill"), FAnchors(0, 1, 1, 1))
+									SNew(SAnchorPreviewWidget, AnchorsHandle, AlignmentHandle, OffsetsHandle, LOCTEXT("BottomFill", "Bottom/Fill"), FAnchors(0, 1, 1, 1)).Editor(Editor)
 								]
 							]
 						]
@@ -488,26 +559,26 @@ void FCanvasSlotCustomization::CustomizeAnchors(TSharedPtr<IPropertyHandle> Prop
 							+ SHorizontalBox::Slot()
 							.AutoWidth()
 							[
-								SNew(SAnchorPreviewWidget, AnchorsHandle, AlignmentHandle, OffsetsHandle, LOCTEXT("FillLeft", "Fill/Left"), FAnchors(0, 0, 0, 1))
+								SNew(SAnchorPreviewWidget, AnchorsHandle, AlignmentHandle, OffsetsHandle, LOCTEXT("FillLeft", "Fill/Left"), FAnchors(0, 0, 0, 1)).Editor(Editor)
 							]
 
 							+ SHorizontalBox::Slot()
 							.AutoWidth()
 							[
-								SNew(SAnchorPreviewWidget, AnchorsHandle, AlignmentHandle, OffsetsHandle, LOCTEXT("FillCenter", "Fill/Center"), FAnchors(0.5, 0, 0.5, 1))
+								SNew(SAnchorPreviewWidget, AnchorsHandle, AlignmentHandle, OffsetsHandle, LOCTEXT("FillCenter", "Fill/Center"), FAnchors(0.5, 0, 0.5, 1)).Editor(Editor)
 							]
 
 							+ SHorizontalBox::Slot()
 							.AutoWidth()
 							[
-								SNew(SAnchorPreviewWidget, AnchorsHandle, AlignmentHandle, OffsetsHandle, LOCTEXT("FillRight", "Fill/Right"), FAnchors(1, 0, 1, 1))
+								SNew(SAnchorPreviewWidget, AnchorsHandle, AlignmentHandle, OffsetsHandle, LOCTEXT("FillRight", "Fill/Right"), FAnchors(1, 0, 1, 1)).Editor(Editor)
 							]
 
 							+ SHorizontalBox::Slot()
 							.AutoWidth()
 							.Padding(FillDividePadding, 0, 0, 0)
 							[
-								SNew(SAnchorPreviewWidget, AnchorsHandle, AlignmentHandle, OffsetsHandle, LOCTEXT("FillFill", "Fill/Fill"), FAnchors(0, 0, 1, 1))
+								SNew(SAnchorPreviewWidget, AnchorsHandle, AlignmentHandle, OffsetsHandle, LOCTEXT("FillFill", "Fill/Fill"), FAnchors(0, 0, 1, 1)).Editor(Editor)
 							]
 						]
 

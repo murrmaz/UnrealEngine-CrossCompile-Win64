@@ -28,6 +28,12 @@ namespace UE::ToolsetRegistry
 		virtual FToolsetJsonImportResult JsonDataToProperty(
 			const TSharedPtr<FJsonValue>& JsonValue, TNotNull<FProperty*> Property,
 			void* OutValue, const FToolsetJsonImportContext& Context)  override;
+
+		/// Whether DefaultString, the default value of a parameter as its function declares it, is a null
+		/// reference: empty, "None" or "null" for a parameter of any type, and for an FSoftObjectPath or
+		/// FSoftClassPath parameter any text its own import reads as a null path, so that no spelling of
+		/// one is assumed.
+		static bool IsNullReferenceDefault(TNotNull<const FProperty*> Property, const FString& DefaultString);
 	};
 }
 

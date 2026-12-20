@@ -787,6 +787,7 @@ FStreamingManagerCollection::~FStreamingManagerCollection()
 	AudioStreamingManager = nullptr;
 
 	RemoveStreamingManager(RenderAssetStreamingManager);
+	UStreamableRenderAsset::SetStreamer(nullptr);
 	delete RenderAssetStreamingManager;
 	RenderAssetStreamingManager = nullptr;
 
@@ -1261,6 +1262,7 @@ void FStreamingManagerCollection::AddOrRemoveTextureStreamingManagerIfNeeded(boo
 			// Create the streaming manager and add the default streamers.
 			RenderAssetStreamingManager = new FRenderAssetStreamingManager();
 			AddStreamingManager( RenderAssetStreamingManager );		
+			UStreamableRenderAsset::SetStreamer(RenderAssetStreamingManager);
 				
 			// TODO : Register all levels
 
@@ -1304,6 +1306,7 @@ void FStreamingManagerCollection::AddOrRemoveTextureStreamingManagerIfNeeded(boo
 			UnhashUnreachableObjects(false);
 
 			RemoveStreamingManager(RenderAssetStreamingManager);
+			UStreamableRenderAsset::SetStreamer(nullptr);
 			delete RenderAssetStreamingManager;
 			RenderAssetStreamingManager = nullptr;
 		}

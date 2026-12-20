@@ -125,7 +125,7 @@ void UE::MaterialInstance::UpdateAtlasPositionScalars(TArray<FScalarParameterVal
 				Curve->ConditionalPostLoad();
 				Atlas->ConditionalPostLoad();
 				int32 Index = INDEX_NONE;
-				if (Atlas->GetCurveIndex(Curve, Index))
+				if (Atlas->GetEditorCurveIndex(Curve, Index))
 				{
 					ScalarParam.ParameterValue = (float)Index;
 				}
@@ -1179,6 +1179,9 @@ void UMaterialInstance::SwapLayerParameterIndices(int32 OriginalIndex, int32 New
 {
 	if (OriginalIndex != NewIndex)
 	{
+		// The pending caches of this instance and of the instances derived from it read the parameters written below.
+		UE::Materials::GetMaterialBuildHost().AsyncCache_CancelForEdit(*this);
+
 		FStaticParameterSetEditorOnlyData* EditorOnlyStaticParameters = UE::Materials::GetMaterialEditorOnlyDataHost().GetMaterialInstanceStaticParameters(*this);
 		SwapLayerParameterIndicesArray(ScalarParameterValues, OriginalIndex, NewIndex);
 		SwapLayerParameterIndicesArray(VectorParameterValues, OriginalIndex, NewIndex);
@@ -1201,6 +1204,9 @@ void UMaterialInstance::SwapLayerParameterIndices(int32 OriginalIndex, int32 New
 
 void UMaterialInstance::RemoveLayerParameterIndex(int32 Index)
 {
+	// The pending caches of this instance and of the instances derived from it read the parameters written below.
+	UE::Materials::GetMaterialBuildHost().AsyncCache_CancelForEdit(*this);
+
 	FStaticParameterSetEditorOnlyData* EditorOnlyStaticParameters = UE::Materials::GetMaterialEditorOnlyDataHost().GetMaterialInstanceStaticParameters(*this);
 	RemoveLayerParameterIndicesArray(ScalarParameterValues, Index);
 	RemoveLayerParameterIndicesArray(VectorParameterValues, Index);
@@ -3130,6 +3136,16 @@ void UMaterialInstance::ForceRecompileForRendering(EMaterialShaderPrecompileMode
 
 void UMaterialInstance::InitStaticPermutation(EMaterialShaderPrecompileMode PrecompileMode)
 {
+#if WITH_EDITOR
+	// The pending caches of the instances derived from this one read the overrides and base properties written below.
+	UE::Materials::GetMaterialBuildHost().AsyncCache_CancelForEdit(*this);
+#endif
+
+	InitStaticPermutationInternal(PrecompileMode);
+}
+
+void UMaterialInstance::InitStaticPermutationInternal(EMaterialShaderPrecompileMode PrecompileMode)
+{
 	TRACE_CPUPROFILER_EVENT_SCOPE(UMaterialInstance::InitStaticPermutation);
 
 #if WITH_EDITOR
@@ -4435,7 +4451,9 @@ void UMaterialInstance::PostLoad()
 
 		const bool bSkipCompilationOnPostLoad = !UE::Materials::GetMaterialBuildHost().IsMaterialMapDDCEnabled();
 
-		// Make sure static parameters are up to date and shaders are cached for the current platform
+		// Make sure static parameters are up to date and shaders are cached for the current platform. Without the cancellation
+		// InitStaticPermutation starts with, which looks at every pending cache: an instance derived from this one post-loads it
+		// first, so none has a cache pending yet.
 		if (bSkipCompilationOnPostLoad)
 		{
 #if WITH_EDITOR
@@ -4445,11 +4463,11 @@ void UMaterialInstance::PostLoad()
 				UE::Materials::GetMaterialBuildHost().AsyncCache_LeaveAllowPendingScope(bAllowPendingActive);
 			};
 #endif
-			InitStaticPermutation(EMaterialShaderPrecompileMode::None);
+			InitStaticPermutationInternal(EMaterialShaderPrecompileMode::None);
 		}
 		else
 		{
-			InitStaticPermutation();
+			InitStaticPermutationInternal(EMaterialShaderPrecompileMode::Default);
 		}
 	}
 
@@ -5384,7 +5402,7 @@ void UMaterialInstance::SetScalarParameterValueInternal(const FMaterialParameter
 		UCurveLinearColorAtlas* Atlas = Cast<UCurveLinearColorAtlas>(AtlasData.Atlas.Get());
 		UCurveLinearColor* Curve = Cast<UCurveLinearColor>(AtlasData.Curve.Get());
 		int32 Index = INDEX_NONE;
-		if (Atlas && Curve && Atlas->GetCurveIndex(Curve, Index))
+		if (Atlas && Curve && Atlas->GetEditorCurveIndex(Curve, Index))
 		{
 			ValueToSet = (float)Index;
 		}
@@ -6535,42 +6553,162 @@ void UMaterialInstance::EndAllowCachingStaticParameterValues()
 }
 #endif // WITH_EDITOR
 
-// ExistingIndexByName is scratch owned by the caller so the whole chain walk shares one allocation.
-template<typename ParameterType>
-static void MergeParameterOverrides(TArray<ParameterType>& ParameterValues, const TArray<ParameterType>& SourceParameterValues, TMap<FName, int32>& ExistingIndexByName)
+using FUniformLayerRemap = TArray<int32, TInlineAllocator<16>>;
+using FUniformLayerRemaps = TArray<FUniformLayerRemap, TInlineAllocator<4>>;
+
+// Invert the child's links, dropping layers that are no longer present in either cached stack.
+static FUniformLayerRemap GetParentUniformLayerRemap(const UMaterialInstance& Child, const FUniformLayerRemap& ChildRemap)
+{
+	FUniformLayerRemap ParentRemap;
+	if (Child.Parent && !ChildRemap.IsEmpty())
+	{
+		const UMaterialInstance* ParentInstance = Cast<UMaterialInstance>(Child.Parent);
+		const int32 NumParentLayers = ParentInstance
+			? ParentInstance->GetCachedInstanceData().ParentLayerIndexRemap.Num()
+			: Child.Parent->GetCachedExpressionData().MaterialLayers.Layers.Num();
+		ParentRemap.Init(INDEX_NONE, NumParentLayers);
+		const TArray<int32>& Links = Child.GetCachedInstanceData().ParentLayerIndexRemap;
+		for (int32 Index = 0; Index < Links.Num(); ++Index)
+		{
+			if (ParentRemap.IsValidIndex(Links[Index]) && ChildRemap.IsValidIndex(Index))
+			{
+				ParentRemap[Links[Index]] = ChildRemap[Index];
+			}
+		}
+	}
+	return ParentRemap;
+}
+
+static bool IsCompleteUniformLayerRemap(const FUniformLayerRemap& Map, int32 NumLayers)
+{
+	if (NumLayers <= 0 || Map.Num() != NumLayers || Map[0] != 0)
+	{
+		return false;
+	}
+	FUniformLayerRemap Seen;
+	Seen.Init(0, NumLayers);
+	for (int32 Layer : Map)
+	{
+		if (!Seen.IsValidIndex(Layer) || Seen[Layer])
+		{
+			return false;
+		}
+		Seen[Layer] = 1;
+	}
+	return true;
+}
+
+// Follow the destination's inherited layers up to the nearest shared ancestor, then back down
+// to the source. Layer slot numbers alone do not identify a layer across different stacks.
+static bool TryBuildUniformLayerRemaps(const UMaterialInstance& Destination, TArrayView<UMaterialInterface* const> Hierarchy,
+	FUniformLayerRemaps& OutRemaps)
+{
+	const int32 NumLayers = Destination.GetCachedInstanceData().ParentLayerIndexRemap.Num();
+	if (!NumLayers || Hierarchy.Num() < 2 || !Hierarchy.Last()->IsA<UMaterial>() || Hierarchy.IndexOfByKey(&Destination) != INDEX_NONE)
+	{
+		return false;
+	}
+
+	FUniformLayerRemap Remap;
+	for (int32 Layer = 0; Layer < NumLayers; ++Layer)
+	{
+		Remap.Add(Layer);
+	}
+	FMaterialInheritanceChain DestinationChain;
+	Destination.GetMaterialInheritanceChain(DestinationChain);
+	int32 CommonIndex = INDEX_NONE;
+	for (const UMaterialInstance* Instance : DestinationChain.MaterialInstances)
+	{
+		CommonIndex = Hierarchy.IndexOfByKey(Instance);
+		if (CommonIndex != INDEX_NONE)
+		{
+			break;
+		}
+		Remap = GetParentUniformLayerRemap(*Instance, Remap);
+		if (!IsCompleteUniformLayerRemap(Remap, NumLayers))
+		{
+			return false;
+		}
+	}
+	if (CommonIndex == INDEX_NONE)
+	{
+		return false;
+	}
+	for (int32 Index = CommonIndex - 1; Index >= 0; --Index)
+	{
+		const auto& Links = CastChecked<UMaterialInstance>(Hierarchy[Index])->GetCachedInstanceData().ParentLayerIndexRemap;
+		FUniformLayerRemap ChildRemap;
+		for (int32 ParentIndex : Links)
+		{
+			ChildRemap.Add(Remap.IsValidIndex(ParentIndex) ? Remap[ParentIndex] : INDEX_NONE);
+		}
+		Remap = MoveTemp(ChildRemap);
+		if (!IsCompleteUniformLayerRemap(Remap, NumLayers))
+		{
+			return false;
+		}
+	}
+
+	// Walk back up through the source so an ancestor cannot reintroduce a layer the source removed.
+	OutRemaps.SetNum(Hierarchy.Num() - 1);
+	OutRemaps[0] = MoveTemp(Remap);
+	for (int32 Index = 1; Index < OutRemaps.Num(); ++Index)
+	{
+		OutRemaps[Index] = GetParentUniformLayerRemap(*CastChecked<UMaterialInstance>(Hierarchy[Index - 1]), OutRemaps[Index - 1]);
+		if (!IsCompleteUniformLayerRemap(OutRemaps[Index], NumLayers))
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+template<typename ParameterType, typename KeyType>
+static void MergeParameterOverrides(TArray<ParameterType>& ParameterValues, const TArray<ParameterType>& SourceParameterValues,
+	TMap<KeyType, int32>& ExistingIndices, const FUniformLayerRemap* Remap)
 {
 	if (SourceParameterValues.IsEmpty())
 	{
 		return;
 	}
 
-	// Index the destination by name so the merge is O(N + M). Instances overriding thousands of
-	// parameters otherwise make a single copy cost multiple frames.
-	ExistingIndexByName.Reset();
-	ExistingIndexByName.Reserve(ParameterValues.Num() + SourceParameterValues.Num());
+	const auto GetKey = [](const FMaterialParameterInfo& Info) -> KeyType
+	{
+		if constexpr (std::is_same_v<KeyType, FName>)
+		{
+			return Info.Name;
+		}
+		else
+		{
+			return Info;
+		}
+	};
+	ExistingIndices.Reset();
+	ExistingIndices.Reserve(ParameterValues.Num() + SourceParameterValues.Num());
 	for (int32 Index = 0; Index < ParameterValues.Num(); ++Index)
 	{
-		const FName ExistingName = ParameterValues[Index].ParameterInfo.Name;
-		if (!ExistingIndexByName.Contains(ExistingName))
-		{
-			ExistingIndexByName.Add(ExistingName, Index);
-		}
+		ExistingIndices.FindOrAdd(GetKey(ParameterValues[Index].ParameterInfo), Index);
 	}
 
 	for (const ParameterType& SourceParameter : SourceParameterValues)
 	{
-		const FName SourceName = SourceParameter.ParameterInfo.Name;
+		FMaterialParameterInfo Info = SourceParameter.ParameterInfo;
+		if constexpr (std::is_same_v<KeyType, FMaterialParameterInfo>)
+		{
+			verify(SourceParameter.ParameterInfo.RemapLayerIndex(*Remap, Info));
+		}
 
 		// If the parameter already exists, override it
-		if (const int32* ExistingIndex = ExistingIndexByName.Find(SourceName))
+		const KeyType Key = GetKey(Info);
+		if (const int32* ExistingIndex = ExistingIndices.Find(Key))
 		{
 			ParameterValues[*ExistingIndex].ParameterValue = SourceParameter.ParameterValue;
 		}
 		else
 		{
 			// Instance has introduced a new parameter via static param set
-			ExistingIndexByName.Add(SourceName, ParameterValues.Num());
-			ParameterValues.Add(SourceParameter);
+			ExistingIndices.Add(Key, ParameterValues.Num());
+			ParameterValues.Add_GetRef(SourceParameter).ParameterInfo = Info;
 		}
 	}
 }
@@ -6608,9 +6746,50 @@ void UMaterialInstance::CopyMaterialUniformParametersInternal(UMaterialInterface
 			}
 		}
 
+		FUniformLayerRemaps LayerRemaps;
+		bool bUseLinkedOverrides = TryBuildUniformLayerRemaps(*this, Hierarchy, LayerRemaps);
+		// Decide once for the entire copy. A late invalid key must not leave a partly remapped result.
+		for (int32 Index = 0; bUseLinkedOverrides && Index < LayerRemaps.Num(); ++Index)
+		{
+			const int32 NumLayers = LayerRemaps[Index].Num();
+			const auto ValidKeys = [NumLayers](const auto& Values)
+			{
+				for (const auto& Value : Values)
+				{
+					const FMaterialParameterInfo& Info = Value.ParameterInfo;
+					switch (Info.Association)
+					{
+					case EMaterialParameterAssociation::GlobalParameter:
+						if (Info.Index != INDEX_NONE) { return false; }
+						break;
+					case EMaterialParameterAssociation::LayerParameter:
+						if (Info.Index < 0 || Info.Index >= NumLayers) { return false; }
+						break;
+					case EMaterialParameterAssociation::BlendParameter:
+						if (Info.Index < 0 || Info.Index >= NumLayers - 1) { return false; }
+						break;
+					default:
+						return false;
+					}
+				}
+				return true;
+			};
+			const UMaterialInstance* Instance = CastChecked<UMaterialInstance>(Hierarchy[Index]);
+			bUseLinkedOverrides = ValidKeys(Instance->ScalarParameterValues)
+				&& ValidKeys(Instance->VectorParameterValues)
+				&& ValidKeys(Instance->DoubleVectorParameterValues)
+				&& ValidKeys(Instance->TextureParameterValues)
+				&& ValidKeys(Instance->RuntimeVirtualTextureParameterValues)
+				&& ValidKeys(Instance->SparseVolumeTextureParameterValues)
+				&& ValidKeys(Instance->ToonProfileParameterValues)
+				&& ValidKeys(Instance->MaterialCacheFieldParameterValues)
+				&& ValidKeys(Instance->ParameterCollectionParameterValues);
+		}
+
 		// Walk chain from material base overriding discovered values. Worst case
 		// here is a long instance chain with every value overridden on every level
-		TMap<FName, int32> ExistingIndexByName;
+		TMap<FMaterialParameterInfo, int32> ExistingIndices;
+		TMap<FName, int32> ExistingNames;
 		for (int Index = Hierarchy.Num() - 1; Index >= 0; --Index)
 		{
 			UMaterialInterface* Interface = Hierarchy[Index];
@@ -6618,15 +6797,26 @@ void UMaterialInstance::CopyMaterialUniformParametersInternal(UMaterialInterface
 			// For instances override existing data
 			if (UMaterialInstance* AsInstance = Cast<UMaterialInstance>(Interface))
 			{
-				MergeParameterOverrides(ScalarParameterValues, AsInstance->ScalarParameterValues, ExistingIndexByName);
-				MergeParameterOverrides(VectorParameterValues, AsInstance->VectorParameterValues, ExistingIndexByName);
-				MergeParameterOverrides(DoubleVectorParameterValues, AsInstance->DoubleVectorParameterValues, ExistingIndexByName);
-				MergeParameterOverrides(TextureParameterValues, AsInstance->TextureParameterValues, ExistingIndexByName);
-				MergeParameterOverrides(RuntimeVirtualTextureParameterValues, AsInstance->RuntimeVirtualTextureParameterValues, ExistingIndexByName);
-				MergeParameterOverrides(SparseVolumeTextureParameterValues, AsInstance->SparseVolumeTextureParameterValues, ExistingIndexByName);
-				MergeParameterOverrides(ToonProfileParameterValues, AsInstance->ToonProfileParameterValues, ExistingIndexByName);
-				MergeParameterOverrides(MaterialCacheFieldParameterValues, AsInstance->MaterialCacheFieldParameterValues, ExistingIndexByName);
-				MergeParameterOverrides(ParameterCollectionParameterValues, AsInstance->ParameterCollectionParameterValues, ExistingIndexByName);
+				const auto Merge = [&](auto& Values, const auto& Overrides)
+				{
+					if (bUseLinkedOverrides)
+					{
+						MergeParameterOverrides(Values, Overrides, ExistingIndices, &LayerRemaps[Index]);
+					}
+					else
+					{
+						MergeParameterOverrides(Values, Overrides, ExistingNames, nullptr);
+					}
+				};
+				Merge(ScalarParameterValues, AsInstance->ScalarParameterValues);
+				Merge(VectorParameterValues, AsInstance->VectorParameterValues);
+				Merge(DoubleVectorParameterValues, AsInstance->DoubleVectorParameterValues);
+				Merge(TextureParameterValues, AsInstance->TextureParameterValues);
+				Merge(RuntimeVirtualTextureParameterValues, AsInstance->RuntimeVirtualTextureParameterValues);
+				Merge(SparseVolumeTextureParameterValues, AsInstance->SparseVolumeTextureParameterValues);
+				Merge(ToonProfileParameterValues, AsInstance->ToonProfileParameterValues);
+				Merge(MaterialCacheFieldParameterValues, AsInstance->MaterialCacheFieldParameterValues);
+				Merge(ParameterCollectionParameterValues, AsInstance->ParameterCollectionParameterValues);
 				// Fonts and TextureCollections are intentionally not copied here
 			}
 			else if (UMaterial* AsMaterial = Cast<UMaterial>(Interface))
@@ -6650,9 +6840,11 @@ void UMaterialInstance::CopyMaterialUniformParametersInternal(UMaterialInterface
 
 				if (MaterialResource)
 				{
-					// Numeric
+					// The base is visited before any instance. Preserve historical default seeding
+					// and use the same name lookup for every override if any default is scoped.
 					for (const FMaterialNumericParameterInfo& Parameter : MaterialResource->GetUniformNumericParameterExpressions())
 					{
+						bUseLinkedOverrides &= Parameter.ParameterInfo.Association == EMaterialParameterAssociation::GlobalParameter;
 						const UE::Shader::FValue DefaultValue = MaterialResource->GetUniforms().GetDefaultParameterValue(Parameter.ParameterType, Parameter.DefaultValueOffset);
 						const FMaterialParameterMetadata Meta(Parameter.ParameterType, DefaultValue);
 						AddParameterValueInternal(Parameter.ParameterInfo.GetName(), Meta);
@@ -6663,6 +6855,7 @@ void UMaterialInstance::CopyMaterialUniformParametersInternal(UMaterialInterface
 					{
 						for (const FMaterialTextureParameterInfo& Parameter : MaterialResource->GetUniformTextureExpressions((EMaterialTextureParameterType)TypeIndex))
 						{
+							bUseLinkedOverrides &= Parameter.ParameterInfo.Association == EMaterialParameterAssociation::GlobalParameter;
 							if (!Parameter.ParameterInfo.Name.IsNone())
 							{
 								FTextureParameterValue* ParameterValue = new(TextureParameterValues) FTextureParameterValue;

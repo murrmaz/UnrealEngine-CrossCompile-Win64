@@ -3806,17 +3806,15 @@ FText FDataflowEditorToolkit::GetToolkitName() const
 {
 	if (const TObjectPtr<UDataflowBaseContent>& EditorContent = GetEditorContent())
 	{
-		if(EditorContent->GetDataflowOwner())
+		if (const UObject* DataflowOwner = EditorContent->GetDataflowOwner())
 		{
-			// If we have an asset userdata type it is potentially a wrapper around a dataflow asset.
-			// In this case, check for an underlying asset and prefer to use the asset name rather
-			// than the name of the wrapper for the tab label
-			const UAssetUserData* AsUserData = Cast<UAssetUserData>(EditorContent->GetDataflowOwner());
-
-			if(!AsUserData || !EditorContent->GetDataflowAsset())
+			// a Dataflow attachment is asset user data living inside the asset it edits (physics asset, skeletal mesh...)
+			// so we show the name of that asset, like the editor of an asset owning its Dataflow does
+			if (DataflowOwner->IsA<UAssetUserData>() && DataflowOwner->GetOuter())
 			{
-				return  GetLabelForObject(EditorContent->GetDataflowOwner());
+				return GetLabelForObject(DataflowOwner->GetOuter());
 			}
+			return GetLabelForObject(DataflowOwner);
 		}
 
 		if (EditorContent->GetDataflowAsset())

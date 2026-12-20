@@ -5,72 +5,19 @@
 #include "LoreSourceControlProvider.h"
 #include "LoreSourceControlModule.h"
 #include "LoreSourceControlSchema.h"
+#include "LoreSourceControlRevisionUtils.h"
 #include "LoreSourceControlUtils.h"
 #include "LoreSourceControlCached.h"
 #include "SourceControlWindows.h"
 #include "SourceControlHelpers.h"
 #include "SourceControlOperations.h"
 #include "ISourceControlModule.h"
-#include "AssetToolsModule.h"
 #include "FileHelpers.h"
-#include "DiffUtils.h"
 #include "Async/ParallelFor.h"
 #include "Dialogs/Dialogs.h"
 #include "HAL/PlatformFileManager.h"
-#include "HAL/FileManager.h"
-#include "Misc/FileHelper.h"
-
-DEFINE_LOG_CATEGORY_STATIC(LogLoreConflictResolution, Log, All);
 
 #define LOCTEXT_NAMESPACE "LoreSourceControlConflictResolutionController"
-
-static UObject* GetAssetObject(const FString& InOriginalFile, const FString& InConflictFile, const FString& InRevisionId)
-{
-	IFileManager::Get().MakeDirectory(*FPaths::DiffDir(), true);
-
-	const FString FileId = FPaths::MakeValidFileName(InRevisionId);
-	const FString FileTemp = FPaths::ConvertRelativePathToFull(
-		FString::Printf(TEXT("%stemp-%s-%s"), *FPaths::DiffDir(), *FileId, *FPaths::GetCleanFilename(InOriginalFile))
-	);
-
-	if (!FPaths::FileExists(FileTemp))
-	{
-		if (!FPlatformFileManager::Get().GetPlatformFile().CopyFile(*FileTemp, *InConflictFile))
-		{
-			return nullptr;
-		}
-	}
-
-	const FPackagePath PathOriginal = FPackagePath::FromLocalPath(InOriginalFile);
-	const FPackagePath PathTemp = FPackagePath::FromLocalPath(FileTemp);
-
-	if (UPackage* Package = DiffUtils::LoadPackageForDiff(PathTemp, PathOriginal))
-	{
-		const FString AssetName = FPaths::GetBaseFilename(InOriginalFile);
-		if (UObject* Asset = FindObject<UObject>(Package, *AssetName))
-		{
-			return Asset;
-		}
-		else
-		{
-			return Package->FindAssetInPackage();
-		}
-	}
-
-	return nullptr;
-}
-
-static UObject* GetAssetObjectMine(const FString& InFile, const FString& InRevisionId)
-{
-	const FString FileConflict = LoreSourceControlUtils::GetConflictFilePathMine(InFile);
-	return GetAssetObject(InFile, FileConflict, InRevisionId);
-}
-
-static UObject* GetAssetObjectTheirs(const FString& InFile, const FString& InRevisionId)
-{
-	const FString FileConflict = LoreSourceControlUtils::GetConflictFilePathTheirs(InFile);
-	return GetAssetObject(InFile, FileConflict, InRevisionId);
-}
 
 class FLoreSourceControlConflictResolutionController : public ILoreSourceControlConflictResolutionController
 {
@@ -140,6 +87,11 @@ public:
 		}
 	}
 
+	// The revision data is gathered along with the conflicts
+	virtual void Request(const FString& File) override
+	{
+	}
+
 	virtual void Refresh() override
 	{
 		check(IsInGameThread());
@@ -186,8 +138,8 @@ public:
 					Data = MakeShared<FLoreSourceControlConflictData>();
 					Data->FileName = LoreState->GetFilename();
 
-					GatherStateData(Data, LoreState);
 					GatherRevisionData(Data);
+					GatherStateData(Data, LoreState);
 					GatherMergeableData(Data, LoreState);
 				}
 			}
@@ -383,31 +335,15 @@ public:
 	{
 		if (TSharedPtr<FLoreSourceControlConflictData>* ConflictData = Conflicts.Find(File))
 		{
-			const FLoreSourceControlConflictData::FRevision& MineData = (*ConflictData)->Mine;
-			const FLoreSourceControlConflictData::FRevision& TheirsData = (*ConflictData)->Theirs;
-
-			UObject* AssetMine = GetAssetObjectMine(File, MineData.RevisionId);
-			UObject* AssetTheirs = GetAssetObjectTheirs(File, TheirsData.RevisionId);
-
-			if (AssetMine != nullptr && AssetTheirs != nullptr)
-			{
-				FRevisionInfo RevisionInfoMine;
-				RevisionInfoMine.Revision = MineData.RevisionId;
-				RevisionInfoMine.Changelist = StaticCast<int32>(MineData.RevisionSequence);
-				RevisionInfoMine.Date = MineData.DateModified;
-
-				FRevisionInfo RevisionInfoTheirs;
-				RevisionInfoTheirs.Revision = TheirsData.RevisionId;
-				RevisionInfoTheirs.Changelist = StaticCast<int32>(TheirsData.RevisionSequence);
-				RevisionInfoTheirs.Date = TheirsData.DateModified;
-
-				IAssetTools& ToolsModule = FModuleManager::LoadModuleChecked<FAssetToolsModule>("AssetTools").Get();
-				ToolsModule.Get().DiffAssets(AssetMine, AssetTheirs, RevisionInfoMine, RevisionInfoTheirs);
-
-				return true;
-			}
+			return LoreSourceControlRevisionUtils::Diff(File, (*ConflictData)->Revisions);
 		}
 
+		return false;
+	}
+
+	// Conflicts are merged in Visual Studio Code rather than diffed
+	virtual bool DiffVisualStudioCode(const FString& File) override
+	{
 		return false;
 	}
 
@@ -459,7 +395,8 @@ public:
 	{
 		if (LoreSourceControlUtils::CanPromptUser())
 		{
-			const FString ConflictingBranchName = Conflicts.Num() > 0 ? Conflicts.FindArbitraryElement()->Value->Theirs.RevisionBranchName : FString();
+			const FLoreSourceControlConflictData::FRevision* TheirsData = Conflicts.Num() > 0 ? Conflicts.FindArbitraryElement()->Value->Revisions.FindByPredicate([](const FLoreSourceControlConflictData::FRevision& Revision) { return !Revision.bYours; }) : nullptr;
+			const FString ConflictingBranchName = TheirsData != nullptr ? TheirsData->RevisionBranchName : FString();
 
 			const FText Branch = FText::FromString(ConflictingBranchName);
 			const FText Title = LOCTEXT("Confirm_Title", "Resolve Conflicts");
@@ -592,23 +529,41 @@ private:
 	{
 		const FString& Filename = OutData->FileName;
 
+		FLoreSourceControlConflictData::FRevision& MineData = OutData->Revisions.AddDefaulted_GetRef();
 		const FString ConflictFilePathMine = LoreSourceControlUtils::GetConflictFilePathMine(Filename);
 		const FString ConflictMetadataPathMine = LoreSourceControlUtils::GetConflictMetadataPathMine(Filename);
 		const FString ConflictThumbnailPathMine = LoreSourceControlUtils::GetConflictThumbnailPathMine(Filename);
-		GatherRevisionData(OutData->Mine, ConflictMetadataPathMine, ConflictThumbnailPathMine);
+		LoreSourceControlRevisionUtils::ExtractRevisionData(MineData, ConflictMetadataPathMine, ConflictThumbnailPathMine);
+		MineData.RevisionFileName = ConflictFilePathMine;
+		MineData.UserId = LoreSourceControlCached::GetUserId();
+		MineData.UserName = LoreSourceControlCached::GetUserName();
+		MineData.bYours = true;
 
+		FLoreSourceControlConflictData::FRevision& TheirsData = OutData->Revisions.AddDefaulted_GetRef();
+		const FString ConflictFilePathTheirs = LoreSourceControlUtils::GetConflictFilePathTheirs(Filename);
 		const FString ConflictMetadataPathTheirs = LoreSourceControlUtils::GetConflictMetadataPathTheirs(Filename);
 		const FString ConflictThumbnailPathTheirs = LoreSourceControlUtils::GetConflictThumbnailPathTheirs(Filename);
-		GatherRevisionData(OutData->Theirs, ConflictMetadataPathTheirs, ConflictThumbnailPathTheirs);
-		
-		// Hardcode the 'mine' version to current user to indicate it's the local set of changes.
-		OutData->Mine.UserId = LoreSourceControlCached::GetUserId();
-		OutData->Mine.UserName = LoreSourceControlCached::GetUserName();
+		LoreSourceControlRevisionUtils::ExtractRevisionData(TheirsData, ConflictMetadataPathTheirs, ConflictThumbnailPathTheirs);
+		TheirsData.RevisionFileName = ConflictFilePathTheirs;
+		TheirsData.bYours = false;
 	}
 
-	/** Populates the FLoreSourceControlConflictData::ResolveState field */
+	/** Populates the FLoreSourceControlConflictData::ConflictState and ResolveState fields, and the FRevision::bOnDisk flags */
 	void GatherStateData(TSharedPtr<FLoreSourceControlConflictData>& OutData, const FLoreSourceControlStateRef& InState)
 	{
+		switch (InState->ConflictState)
+		{
+		case ELoreConflictState::None:
+			OutData->ConflictState = EConflictState::None;
+			break;
+		case ELoreConflictState::Conflict:
+			OutData->ConflictState = EConflictState::Conflict;
+			break;
+		case ELoreConflictState::Resolved:
+			OutData->ConflictState = EConflictState::Resolved;
+			break;
+		}
+
 		switch (InState->ResolveState)
 		{
 		case ELoreResolveState::None:
@@ -629,6 +584,19 @@ private:
 		case ELoreResolveState::AutoMerge:
 			OutData->ResolveState = EConflictResolveState::AutoMerge;
 			break;
+		}
+
+		// Until the conflict is resolved, your revision is the one on disk.
+		for (FLoreSourceControlConflictData::FRevision& Revision : OutData->Revisions)
+		{
+			if (Revision.bYours)
+			{
+				Revision.bOnDisk = OutData->ResolveState == EConflictResolveState::Mine || OutData->ResolveState == EConflictResolveState::None;
+			}
+			else
+			{
+				Revision.bOnDisk = OutData->ResolveState == EConflictResolveState::Theirs;
+			}
 		}
 	}
 
@@ -654,63 +622,6 @@ private:
 		{
 			OutData->bMergeable = false;
 		}
-	}
-
-	/** Populates either the Mine or Theirs revision fields */
-	bool GatherRevisionData(FLoreSourceControlConflictData::FRevision& OutData, const FString& InPathMetadata, const FString& InPathThumbnail)
-	{
-		IPlatformFile& PlatformFile = FPlatformFileManager::Get().GetPlatformFile();
-
-		bool bThumbnailExists = PlatformFile.FileExists(*InPathThumbnail);
-		if (bThumbnailExists)
-		{
-			OutData.ThumbFileName = InPathThumbnail;
-		}
-
-		bool bMetadataExists = PlatformFile.FileExists(*InPathMetadata);
-		if (bMetadataExists)
-		{
-			// Not using streaming Json here, but the files are very small so should not be noticeable.
-
-			FString JsonText;
-
-			if (!FFileHelper::LoadFileToString(JsonText, *InPathMetadata))
-			{
-				UE_LOGF(LogLoreConflictResolution, Warning, "Could not read metadata file: %ls.", *InPathMetadata);
-				return false;
-			}
-
-			FLoreSourceControlMetadata Metadata;
-			if (!Metadata.FromJson(JsonText))
-			{
-				UE_LOGF(LogLoreConflictResolution, Warning, "Could not parse metadata file: %ls.", *InPathMetadata);
-				return false;
-			}
-
-			OutData.UserName = Metadata.Extended.User.DisplayName;
-			OutData.UserId = Metadata.Extended.User.Id;
-			OutData.AssetName = Metadata.AssetName;
-			OutData.AssetClass = Metadata.AssetClass;
-			OutData.AssetColor = (Metadata.AssetColor.IsEmpty())
-				? FColor::Transparent
-				: FColor::FromHex(Metadata.AssetColor);
-			OutData.RevisionId = Metadata.Extended.SnapshotId;
-			OutData.RevisionSequence = Metadata.Extended.SnapshotSequence;
-			OutData.RevisionDescription = Metadata.Extended.SnapshotDescription;
-			OutData.RevisionBranchId = Metadata.Extended.BranchId;
-			OutData.RevisionBranchName = Metadata.Extended.BranchName;
-			OutData.DateModified = Metadata.Extended.CreatedAt;
-			OutData.Size = Metadata.Extended.FileSize;
-			OutData.bDeleted = Metadata.Extended.bDeleted;
-
-			OutData.Tags.Reserve(Metadata.Tags.Num());
-			for (const FLoreSourceControlMetadata::FTag& Tag : Metadata.Tags)
-			{
-				OutData.Tags.Add(Tag.Name, Tag.Value);
-			}
-		}
-		
-		return true;
 	}
 
 private:

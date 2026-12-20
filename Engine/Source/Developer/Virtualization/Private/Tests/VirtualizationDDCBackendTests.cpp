@@ -5,7 +5,11 @@
 
 #include "Async/Async.h"
 #include "Compression/CompressedBuffer.h"
+#include "DerivedDataCache.h"
 #include "DerivedDataCacheInterface.h"
+#include "DerivedDataCacheKey.h"
+#include "DerivedDataRequestOwner.h"
+#include "DerivedDataValue.h"
 #include "IVirtualizationBackend.h"
 #include "Memory/SharedBuffer.h"
 #include "Misc/AutomationTest.h"
@@ -63,6 +67,43 @@ bool IsInGlobalCache(const FCompressedBuffer& Payload)
 	return AsBase(GlobalBackend).DoesPayloadExist(Payload.GetRawHash());
 }
 
+/**
+ * Returns true if the global cache stores a value when it may only use its local stores.
+ * Build machines can run with no local store (UE-LocalDataCachePath=None), and then a push through the global cache
+ * with RemoteStorage=False has nowhere to go. The value is put directly, so that a broken push in FDDCBackend still fails the tests.
+ */
+bool CanStoreInGlobalLocalCache()
+{
+	const FCompressedBuffer Payload = MakeUniquePayload();
+
+	UE::DerivedData::FCacheKey Key;
+	Key.Bucket = UE::DerivedData::FCacheBucket(TEXTVIEW("VATest"));
+	Key.Hash = Payload.GetRawHash();
+
+	bool bStored = false;
+	UE::DerivedData::FRequestOwner Owner(UE::DerivedData::EPriority::Blocking);
+	UE::DerivedData::GetCache().PutValue({ {{TEXT("VirtualizationDDCBackendTests")}, Key, UE::DerivedData::FValue(Payload), UE::DerivedData::ECachePolicy::Local} }, Owner,
+		[&bStored](UE::DerivedData::FCachePutValueResponse&& Response)
+		{
+			bStored = Response.Status == UE::DerivedData::EStatus::Ok;
+		});
+	Owner.Wait();
+
+	return bStored;
+}
+
+/** Returns true if the test can push payloads through the global cache, and says why not when it cannot. */
+bool CanPushToGlobalCache(FAutomationTestBase& Test)
+{
+	if (CanStoreInGlobalLocalCache())
+	{
+		return true;
+	}
+
+	Test.AddInfo(TEXT("Skipped the push checks through the global cache because none of its local stores accepts a put."));
+	return false;
+}
+
 /** Returns true, and says why, when -VADDCGraph= is already on the command line. It would override every graph the test sets. */
 bool IsGraphSetOnCommandLine(FAutomationTestBase& Test)
 {
@@ -110,10 +151,13 @@ bool FDDCBackendGraphNotSetTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Initialize"), AsBase(Backend).Initialize(GlobalLocalOnlyEntry));
 	TestFalse(TEXT("No dedicated cache without Graph="), Backend.HasDedicatedCache());
 
-	const FCompressedBuffer Payload = MakeUniquePayload();
-	TestTrue(TEXT("Push"), PushPayload(Backend, Payload));
-	TestTrue(TEXT("Payload is in the global cache"), IsInGlobalCache(Payload));
-	TestTrue(TEXT("Pull"), PullPayload(Backend, Payload));
+	if (CanPushToGlobalCache(*this))
+	{
+		const FCompressedBuffer Payload = MakeUniquePayload();
+		TestTrue(TEXT("Push"), PushPayload(Backend, Payload));
+		TestTrue(TEXT("Payload is in the global cache"), IsInGlobalCache(Payload));
+		TestTrue(TEXT("Pull"), PullPayload(Backend, Payload));
+	}
 	return true;
 }
 
@@ -133,6 +177,8 @@ bool FDDCBackendGraphSharedTest::RunTest(const FString& Parameters)
 		return true;
 	}
 
+	const bool bCanPushToGlobalCache = CanPushToGlobalCache(*this);
+
 	for (const FString& GraphName : { GlobalGraphName, GlobalGraphName.ToLower(), GlobalGraphName.ToUpper() })
 	{
 		FDDCBackend Backend(TEXT("Project"), TEXT("VATest"), TEXT("VATest"));
@@ -140,9 +186,12 @@ bool FDDCBackendGraphSharedTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("Initialize"), AsBase(Backend).Initialize(Entry));
 		TestFalse(*FString::Printf(TEXT("Graph=%s shares the global cache"), *GraphName), Backend.HasDedicatedCache());
 
-		const FCompressedBuffer Payload = MakeUniquePayload();
-		TestTrue(TEXT("Push"), PushPayload(Backend, Payload));
-		TestTrue(TEXT("Payload is in the global cache"), IsInGlobalCache(Payload));
+		if (bCanPushToGlobalCache)
+		{
+			const FCompressedBuffer Payload = MakeUniquePayload();
+			TestTrue(TEXT("Push"), PushPayload(Backend, Payload));
+			TestTrue(TEXT("Payload is in the global cache"), IsInGlobalCache(Payload));
+		}
 	}
 	return true;
 }
@@ -186,9 +235,12 @@ bool FDDCBackendGraphFallbackTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("Initialize does not fail for an unknown graph"), AsBase(Backend).Initialize(Entry));
 		TestFalse(TEXT("Unknown graph falls back to the global cache"), Backend.HasDedicatedCache());
 
-		const FCompressedBuffer Payload = MakeUniquePayload();
-		TestTrue(TEXT("Push"), PushPayload(Backend, Payload));
-		TestTrue(TEXT("Payload is in the global cache"), IsInGlobalCache(Payload));
+		if (CanPushToGlobalCache(*this))
+		{
+			const FCompressedBuffer Payload = MakeUniquePayload();
+			TestTrue(TEXT("Push"), PushPayload(Backend, Payload));
+			TestTrue(TEXT("Payload is in the global cache"), IsInGlobalCache(Payload));
+		}
 	}
 
 	{
@@ -310,9 +362,12 @@ bool FDDCBackendGraphReuseGlobalTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("Initialize"), AsBase(Backend).Initialize(Entry));
 		TestFalse(TEXT("Global graph in ReuseGlobalGraphs shares the global cache"), Backend.HasDedicatedCache());
 
-		const FCompressedBuffer Payload = MakeUniquePayload();
-		TestTrue(TEXT("Push"), PushPayload(Backend, Payload));
-		TestTrue(TEXT("Payload is in the global cache"), IsInGlobalCache(Payload));
+		if (CanPushToGlobalCache(*this))
+		{
+			const FCompressedBuffer Payload = MakeUniquePayload();
+			TestTrue(TEXT("Push"), PushPayload(Backend, Payload));
+			TestTrue(TEXT("Payload is in the global cache"), IsInGlobalCache(Payload));
+		}
 	}
 
 	{

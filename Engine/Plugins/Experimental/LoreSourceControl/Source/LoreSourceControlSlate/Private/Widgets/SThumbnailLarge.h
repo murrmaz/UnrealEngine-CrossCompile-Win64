@@ -16,7 +16,7 @@ class SButton;
 class SThumbnailLarge : public SCompoundWidget
 {
 public:
-	SLATE_BEGIN_ARGS(SThumbnailLarge) : _IsYou(false), _IsDeleted(false), _IsChecked(false) {}
+	SLATE_BEGIN_ARGS(SThumbnailLarge) : _IsYou(false), _IsDeleted(false), _IsChecked(false), _IsVisibleCheckBox(true) {}
 
 		SLATE_ARGUMENT(FString, UserId)
 		SLATE_ARGUMENT(FString, UserName)
@@ -32,6 +32,7 @@ public:
 		SLATE_ATTRIBUTE(bool, IsEnabledFocusViewport)
 		SLATE_ATTRIBUTE(bool, IsEnabledFocusContentBrowser)
 		SLATE_ATTRIBUTE(bool, IsEnabledFocusReferenceViewer)
+		SLATE_ATTRIBUTE(bool, IsVisibleCheckBox)
 		SLATE_ATTRIBUTE(bool, IsVisibleDiff)
 		SLATE_ATTRIBUTE(bool, IsVisibleFocusViewport)
 		SLATE_ATTRIBUTE(bool, IsVisibleFocusContentBrowser)

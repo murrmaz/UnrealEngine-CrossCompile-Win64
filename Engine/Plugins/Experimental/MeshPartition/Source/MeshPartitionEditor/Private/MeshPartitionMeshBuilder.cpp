@@ -947,7 +947,10 @@ FBuildTaskHandle::FBuildTaskHandle(const TSharedPtr<MeshPartition::FBuildTask>& 
 
 FBuildTaskHandle::~FBuildTaskHandle()
 {
-	Release(Task, bIsCancelled);
+	if (!bIsCancelled)
+	{
+		Release(Task, false);
+	}
 }
 
 FBuildTaskHandle::FBuildTaskHandle(FBuildTaskHandle&& InHandle)
@@ -955,17 +958,17 @@ FBuildTaskHandle::FBuildTaskHandle(FBuildTaskHandle&& InHandle)
 	Task = InHandle.Task;
 	bIsCancelled = InHandle.bIsCancelled;
 	InHandle.Task = nullptr;
-	bIsCancelled = false;
+	InHandle.bIsCancelled = false;
 }
 
 FBuildTaskHandle::FBuildTaskHandle(const FBuildTaskHandle& InHandle)
 {
 	Task = InHandle.Task;
-	if(Task)
+	bIsCancelled = InHandle.bIsCancelled;
+	if (Task && !bIsCancelled)
 	{
 		Task->Handles++;
 	}
-	bIsCancelled = InHandle.bIsCancelled;
 }
 
 FBuildTaskHandle& FBuildTaskHandle::operator=(const FBuildTaskHandle& InHandle)
@@ -974,13 +977,16 @@ FBuildTaskHandle& FBuildTaskHandle::operator=(const FBuildTaskHandle& InHandle)
 	TSharedPtr<MeshPartition::FBuildTask> PreviousTask = Task;
 
 	Task = InHandle.Task;
-	if (Task)
+	bIsCancelled = InHandle.bIsCancelled;
+	if (Task && !bIsCancelled)
 	{
 		Task->Handles++;
 	}
-	bIsCancelled = InHandle.bIsCancelled;
 
-	Release(PreviousTask, bWasCancelled);
+	if (!bWasCancelled)
+	{
+		Release(PreviousTask, false);
+	}
 
 	return *this;
 }
@@ -993,9 +999,12 @@ FBuildTaskHandle& FBuildTaskHandle::operator=(FBuildTaskHandle&& InHandle)
 	Task = InHandle.Task;
 	bIsCancelled = InHandle.bIsCancelled;
 	InHandle.Task = nullptr;
-	bIsCancelled = false;
+	InHandle.bIsCancelled = false;
 
-	Release(PreviousTask, bWasCancelled);
+	if (!bWasCancelled)
+	{
+		Release(PreviousTask, false);
+	}
 
 	return *this;
 }
@@ -1029,8 +1038,11 @@ bool FBuildTaskHandle::IsCompleted() const
 
 void FBuildTaskHandle::Cancel()
 {
-	bIsCancelled = true;
-	Release(Task, bIsCancelled);
+	if (!bIsCancelled)
+	{
+		bIsCancelled = true;
+		Release(Task, true);
+	}
 }
 
 MeshPartition::FBuildTaskHandle FBuildTask::CreateHandle()

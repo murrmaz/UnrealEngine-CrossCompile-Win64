@@ -183,6 +183,11 @@ static struct FEngineMaterialHost final : IMaterialHost
 		return GetRendererModule().AllocateVirtualTexture(RHICmdList, Desc);
 	}
 
+	virtual IAllocatedVirtualTexture* TryAllocateVirtualTexture(FRHICommandListBase& InRHICmdList, FAllocatedVTDescription const& InDesc, FVTAllocationFallback& OutFallback) override
+	{
+		return GetRendererModule().TryAllocateVirtualTexture(InRHICmdList, InDesc, OutFallback);
+	}
+
 	virtual void DestroyVirtualTexture(IAllocatedVirtualTexture* AllocatedVT) override
 	{
 		GetRendererModule().DestroyVirtualTexture(AllocatedVT);
@@ -196,6 +201,11 @@ static struct FEngineMaterialHost final : IMaterialHost
 	virtual uint32 RemoveAllVirtualTextureProducerDestroyedCallbacks(const void* Baton) override
 	{
 		return GetRendererModule().RemoveAllVirtualTextureProducerDestroyedCallbacks(Baton);
+	}
+
+	virtual void AddVirtualTextureDeferredAllocationCallback(FVTDeferredAllocationFunction* InFunction, void* InBaton) override
+	{
+		GetRendererModule().AddVirtualTextureDeferredAllocationCallback(InFunction, InBaton);
 	}
 
 	virtual void InvalidatePathTracedOutputForMaterialParameter() override

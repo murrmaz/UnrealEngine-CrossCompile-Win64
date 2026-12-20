@@ -48,6 +48,11 @@ namespace MusicSubdivisionGrid
 
 	TOptional<FMusicTimestamp> NextGridPositionAfter(const ISongMapEvaluator& Maps, const FMusicTimeInterval& Interval, const FMusicTimestamp& GridPosition)
 	{
+		if (Maps.BarMapIsEmpty() || !Interval.IsValid())
+		{
+			return {};
+		}
+
 		const FMusicTimestamp Next = Maps.IncrementTimestampByInterval(GridPosition, Interval);
 		if (Maps.MusicTimestampToTick(Next) <= Maps.MusicTimestampToTick(GridPosition))
 		{

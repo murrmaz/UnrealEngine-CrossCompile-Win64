@@ -20,6 +20,11 @@ public:
 		// Required to guarantee that SSL shuts down after the network cache stores.
 		// Without this, waiting for active cache requests on shutdown can crash when accessing SSL.
 		ModuleManager.LoadModuleChecked("SSL");
+
+		// Required to guarantee that Zen starts up before the first cache store uses it and shuts down after
+		// the network cache stores. Linking to Zen does not start it, and without this the Zen cache store can
+		// send requests after Zen has shut down its HTTP client.
+		ModuleManager.LoadModuleChecked("Zen");
 	}
 };
 

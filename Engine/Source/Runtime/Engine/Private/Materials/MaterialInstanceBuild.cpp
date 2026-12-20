@@ -775,6 +775,10 @@ struct FMaterialInstanceBuildAccess
 
 	static void UpdateParameterNames(UMaterialInstance& Instance)
 	{
+		// The pending caches of this instance and of the instances derived from it read the parameter names and layer
+		// indices written below.
+		FMaterialAsyncCacheTracker::Get().CancelForEdit(Instance);
+
 		bool bDirty = Instance.UpdateParameters();
 		if (bDirty)
 		{
@@ -1524,6 +1528,8 @@ void FMaterialInstanceEngineExtension::ForceRecompileForRendering(EMaterialShade
 	UMaterialInstance& Instance = GetOwner();
 	FMaterialAsyncCacheTracker::FResourceCacheScope ResourceCacheScope(Instance);
 	FMaterialAsyncCacheTracker::Get().PrepareForResourceCache(Instance);
+	// The pending caches of the instances derived from this one read the cached data replaced below.
+	FMaterialAsyncCacheTracker::Get().CancelForEdit(Instance);
 	CancelPendingStaticPermutationCachesBuild(Instance.StaticPermutationMaterialResources);
 	Instance.UpdateCachedData();
 	Instance.CacheResourceShadersForRendering(CompileMode);

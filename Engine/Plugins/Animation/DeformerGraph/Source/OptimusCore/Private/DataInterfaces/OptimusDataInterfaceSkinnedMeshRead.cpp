@@ -314,15 +314,15 @@ void FOptimusSkinnedMeshReadDataProviderProxy::GatherDispatchData(FDispatchData 
 	// A kernel that deforms the mesh in place writes the buffer it reads. One pass can't have a buffer both as SRV and UAV,
 	// so the kernel reads a copy of what the earlier kernels and graphs wrote.
 	const EMeshDeformerOutputBuffer KernelOutputs = FOptimusSkinnedMeshTrackingExtension::GetDispatchingKernelOutputs(SceneInterface, ComponentId);
-	if (bIsDeformedPositionReadable && EnumHasAnyFlags(KernelOutputs, EMeshDeformerOutputBuffer::SkinnedMeshPosition))
+	if (bIsDeformedPositionReadable && DeformedPositionBufferSRV && EnumHasAnyFlags(KernelOutputs, EMeshDeformerOutputBuffer::SkinnedMeshPosition))
 	{
 		ReadPositionBufferSRV = CreateSnapshotSRV(DeformedPositionBufferSRV);
 	}
-	if (bIsDeformedTangentReadable && EnumHasAnyFlags(KernelOutputs, EMeshDeformerOutputBuffer::SkinnedMeshTangents))
+	if (bIsDeformedTangentReadable && DeformedTangentBufferSRV && EnumHasAnyFlags(KernelOutputs, EMeshDeformerOutputBuffer::SkinnedMeshTangents))
 	{
 		ReadTangentBufferSRV = CreateSnapshotSRV(DeformedTangentBufferSRV);
 	}
-	if (bIsDeformedColorReadable && EnumHasAnyFlags(KernelOutputs, EMeshDeformerOutputBuffer::SkinnedMeshVertexColor))
+	if (bIsDeformedColorReadable && DeformedColorBufferSRV && EnumHasAnyFlags(KernelOutputs, EMeshDeformerOutputBuffer::SkinnedMeshVertexColor))
 	{
 		ReadColorBufferSRV = CreateSnapshotSRV(DeformedColorBufferSRV);
 	}

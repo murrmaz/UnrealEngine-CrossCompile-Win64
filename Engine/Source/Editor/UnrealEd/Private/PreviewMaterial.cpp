@@ -1038,6 +1038,8 @@ void UMaterialEditorInstanceConstant::CopyToSourceInstance(const bool bForceStat
 		// editor instance's PostEditChangeProperty, only the descendants need refreshing here.
 		if (!bIsFunctionPreviewMaterial && static_cast<bool>(SourceInstance->bFinal) != static_cast<bool>(bFinal))
 		{
+			// The pending caches of the instance and of the instances derived from it read the final flag.
+			CancelPendingMaterialCachesForEdit(*SourceInstance);
 			SourceInstance->bFinal = bFinal;
 			SourceInstance->GetPartial<FMaterialInstanceBuildData>().RefreshDescendantsAfterFinalChange();
 		}

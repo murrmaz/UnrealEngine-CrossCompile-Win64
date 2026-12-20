@@ -434,9 +434,17 @@ void FModifierGroup::ForAllModifiers(TFunctionRef<bool(MeshPartition::UModifierC
 	ForEachModifier_Internal(AllModifierPtrs(), InFunc, bSkipInvalidModifiers);
 }
 
-void FModifierGroup::ForEachBase(TFunctionRef<bool(MeshPartition::UModifierComponent*)> InFunc) const
+void FModifierGroup::ForEachBase(TFunctionRef<bool(MeshPartition::UModifierComponent*)> InFunc, bool bSkipInvalidModifiers) const
 {
-	ForEachModifier_Internal(BasePtrs(), InFunc);
+	ForEachModifier_Internal(BasePtrs(), InFunc, bSkipInvalidModifiers);
+}
+
+bool FModifierGroup::HasUnresolvedBase() const
+{
+	return Algo::AnyOf(BasePtrs(), [](const TSoftObjectPtr<MeshPartition::UModifierComponent>& BasePtr)
+	{
+		return BasePtr.Get() == nullptr;
+	});
 }
 
 void FModifierGroup::ForEachModifier(TFunctionRef<bool(MeshPartition::UModifierComponent*)> InFunc) const

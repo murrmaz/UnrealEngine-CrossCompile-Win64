@@ -452,11 +452,6 @@ bool UWorldPartitionMeshPartitionBuilder::BuildMeshPartition(const AMeshPartitio
 		Settings.bRecomputeTangents = false;
 		Settings.FilterBoundsMode = MeshPartition::EFilterBoundsMode::InclusiveCut;
 		Settings.TexcoordGenerationOptions = FChannelCollectionUVLayoutOptions::GetFromDefinition(MeshPartitionDefinition);
-		// If builder is using the FastBoxProject channel UV option (intended for preview only), automatically switch it to a better method for compiled sections
-		if (Settings.TexcoordGenerationOptions->UVLayoutMethod == EChannelCollectionUVLayoutMethod::FastBoxProject)
-		{
-			Settings.TexcoordGenerationOptions->UVLayoutMethod = EChannelCollectionUVLayoutMethod::ReferenceBoxProject;
-		}
 		if (BuildVariant.bBuildChannelResources)
 		{
 			// Compiled sections are saved to disk, so the rendered channel texels must be read back into the texture Source.

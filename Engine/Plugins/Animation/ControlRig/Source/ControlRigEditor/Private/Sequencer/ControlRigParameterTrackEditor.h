@@ -188,6 +188,9 @@ public:
 	//function to set keys on controls
 	void SetKeysOnControls(const TMap<UControlRig*, TArray<FRigElementKey>>& Controls, EMovieSceneTransformChannel Channel);
 
+	/** Keys controls, and the controls they drive, at the frames they are selected at (FControlRigSelectionTimes), with their channel values at those frames. */
+	void SetKeysOnControlsAtSelectionTimes(const TMap<UControlRig*, TArray<FRigElementKey>>& Controls, EMovieSceneTransformChannel Channel);
+
 	/** Bake Inversion of Additive Control Rig to Rest Pose*/
 	void BakeInvertedPose(UControlRig* InControlRig, UMovieSceneControlRigParameterTrack* Track);
 	
@@ -197,6 +200,9 @@ public:
 private:
 
 	void ProcessKeyOperation(UObject* ObjectToKey, UMovieSceneControlRigParameterTrack* Track, TArrayView<const UE::Sequencer::FKeySectionOperation> SectionsToKey, ISequencer& InSequencer, FFrameNumber KeyTime, TArray<UE::Sequencer::FAddKeyResult>* OutResults);
+
+	/** Keys the key areas of controls selected at other frames at those frames, and returns the operations left to key at the current time. */
+	TArray<UE::Sequencer::FKeySectionOperation> AddKeysAtSelectionTimes(TArrayView<const UE::Sequencer::FKeySectionOperation> SectionsToKey, ISequencer& InSequencer, TArray<UE::Sequencer::FAddKeyResult>* OutResults);
 	/** Returns the rig's current control values, with the controls in ControlNamesToRecompose recomposed into Section's space at KeyTime. */
 	UE::MovieScene::FControlRigParameterValues GetRecomposedControlValues(UMovieSceneControlRigParameterTrack* Track, UMovieSceneControlRigParameterSection* Section, FFrameNumber KeyTime, const TSet<FName>& ControlNamesToRecompose);
 

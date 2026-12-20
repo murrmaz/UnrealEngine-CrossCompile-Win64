@@ -147,6 +147,7 @@ bool FPCGAddVerseStaticMeshComponentElement::ExecuteInternal(FPCGContext* Contex
 				if (verse::entity* Entity = UE::SceneGraphAPI::ConstructEntity(TargetEntity, verse::entity::StaticClass()))
 				{
 					PCGEntityHelpers::ApplyReplicationSetting(Context->ExecutionSource.Get(), *World, *Entity);
+					PCGEntityHelpers::ApplyTransientSetting(Context->ExecutionSource.Get(), *Entity);
 
 					if (ManagedEntities)
 					{

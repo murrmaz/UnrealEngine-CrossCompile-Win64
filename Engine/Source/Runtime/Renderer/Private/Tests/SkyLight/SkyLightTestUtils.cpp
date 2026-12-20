@@ -7,7 +7,6 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 
-#include "CanvasTypes.h"
 #include "Components/DirectionalLightComponent.h"
 #include "Components/SkyAtmosphereComponent.h"
 #include "Components/SkyLightComponent.h"
@@ -384,9 +383,8 @@ void FSkyLightTestWorld::RenderFrame(const FRenderFrameOptions& Options)
 	View->OverridePostProcessSettings(Settings, 1.0f);
 	View->EndFinalPostprocessSettings(InitOptions);
 
-	FCanvas Canvas(Resource, nullptr, World.Get(), Scene->GetShaderPlatform());
-	GetRendererModule().BeginRenderingViewFamily(&Canvas, &ViewFamily);
-	Canvas.Flush_GameThread();
+	FSceneViewFamily* ViewFamilies[] = { &ViewFamily };
+	GetRendererModule().BeginRenderingViewFamilies(ViewFamilies);
 	UE::Renderer::Tests::RestoreRenderTargetReadAccess(Resource);
 	FlushRenderingCommands();
 }

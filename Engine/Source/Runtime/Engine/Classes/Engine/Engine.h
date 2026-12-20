@@ -24,6 +24,7 @@
 #include "Containers/Ticker.h"
 #include "DynamicRenderScaling.h"
 #include "Misc/StatusLog.h"
+#include "SceneRenderDelegates.h"
 
 #include <atomic>
 #include <type_traits>
@@ -707,11 +708,6 @@ DECLARE_DELEGATE(FEndStreamingPauseDelegate);
 enum class EFrameHitchType : uint8;
 
 DECLARE_MULTICAST_DELEGATE_TwoParams(FEngineHitchDetectedDelegate, EFrameHitchType /*HitchType*/, float /*HitchDurationInSeconds*/);
-
-DECLARE_MULTICAST_DELEGATE(FPreRenderDelegate);
-DECLARE_MULTICAST_DELEGATE_OneParam(FPreRenderDelegateEx, class FRDGBuilder&);
-DECLARE_MULTICAST_DELEGATE(FPostRenderDelegate);
-DECLARE_MULTICAST_DELEGATE_OneParam(FPostRenderDelegateEx, class FRDGBuilder&);
 
 DECLARE_DELEGATE_RetVal_ThreeParams(EBrowseReturnVal::Type, FBrowseURL, FWorldContext& WorldContext, FURL URL, FString& Error);
 DECLARE_DELEGATE_TwoParams(FPendingLevelUpdate, FWorldContext& Context, float DeltaSeconds);
@@ -1829,21 +1825,8 @@ public:
 	ENGINE_API void RegisterEndStreamingPauseRenderingDelegate( FEndStreamingPauseDelegate* InDelegate );
 	FEndStreamingPauseDelegate* EndStreamingPauseDelegate;
 
-private:
-	/** Delegate called just prior to rendering. */
-	FPreRenderDelegate PreRenderDelegate;
-	FPreRenderDelegateEx PreRenderDelegateEx;
-	/** Delegate called just after to rendering. */
-	FPostRenderDelegate PostRenderDelegate;
-	FPostRenderDelegateEx PostRenderDelegateEx;
-
-public:
-	UE_DEPRECATED(5.0, "Please use GetPreRenderDelegateEx().")
-	FPreRenderDelegate& GetPreRenderDelegate() { return PreRenderDelegate; }
-	FPreRenderDelegateEx& GetPreRenderDelegateEx() { return PreRenderDelegateEx; }
-	UE_DEPRECATED(5.0, "Please use GetPostRenderDelegateEx().")
-	FPostRenderDelegate& GetPostRenderDelegate() { return PostRenderDelegate; }
-	FPostRenderDelegateEx& GetPostRenderDelegateEx() { return PostRenderDelegateEx; }
+	FPreRenderDelegateEx& GetPreRenderDelegateEx() { return UE::RenderScene::GetPreRenderDelegate(); }
+	FPostRenderDelegateEx& GetPostRenderDelegateEx() { return UE::RenderScene::GetPostRenderDelegate(); }
 
 	/** 
 	 * Error message event relating to server travel failures 

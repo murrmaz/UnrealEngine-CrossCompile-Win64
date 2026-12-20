@@ -9,6 +9,7 @@
 #include "GeomFitUtils.h"
 #include "MeshDescription.h"
 #include "PhysicsEngine/BodySetup.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshEngineData.h"
 #include "StaticMeshResources.h"
 #include "Templates/UniquePtr.h"
@@ -46,8 +47,9 @@ namespace UE::GeomFitUtils::Tests
 	// Unbuilt LOD 0 mesh description holding the corners of a 100 unit cube around the origin, IDs 0 to 7, each used by a triangle
 	static FMeshDescription* AddCubeMeshDescription(UStaticMesh* StaticMesh)
 	{
-		StaticMesh->AddSourceModel();
-		FMeshDescription* MeshDescription = StaticMesh->CreateMeshDescription(0);
+		FStaticMeshEditorData& EditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
+		EditorData.AddSourceModel();
+		FMeshDescription* MeshDescription = EditorData.CreateMeshDescription(0);
 		if (MeshDescription)
 		{
 			TVertexAttributesRef<FVector3f> VertexPositions = MeshDescription->GetVertexPositions();
@@ -94,7 +96,7 @@ bool FGeomFitUtilsMeshWithoutSourceModelTest::RunTest(const FString& Parameters)
 	using namespace UE::GeomFitUtils::Tests;
 
 	UStaticMesh* StaticMesh = NewTransientStaticMesh();
-	UTEST_NULL(TEXT("A new static mesh has no LOD 0 mesh description"), StaticMesh->GetMeshDescription(0));
+	UTEST_NULL(TEXT("A new static mesh has no LOD 0 mesh description"), StaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0));
 	UTEST_NULL(TEXT("A new static mesh has no render data"), StaticMesh->GetRenderData());
 
 	TestGeneratorsCreateNothing(*this, StaticMesh);
@@ -108,9 +110,10 @@ bool FGeomFitUtilsMeshWithFailedBuildTest::RunTest(const FString& Parameters)
 
 	// A source model without data and render data without LODs, what a build without a valid mesh description leaves
 	UStaticMesh* StaticMesh = NewTransientStaticMesh();
-	StaticMesh->SetNumSourceModels(1);
+	FStaticMeshEditorData& EditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
+	EditorData.SetNumSourceModels(1);
 	StaticMesh->SetRenderData(MakeUnique<FStaticMeshRenderData>());
-	UTEST_NULL(TEXT("No LOD 0 mesh description"), StaticMesh->GetMeshDescription(0));
+	UTEST_NULL(TEXT("No LOD 0 mesh description"), EditorData.GetMeshDescription(0));
 	UTEST_NOT_NULL(TEXT("Render data"), StaticMesh->GetRenderData());
 	UTEST_EQUAL(TEXT("Render data without LODs"), StaticMesh->GetRenderData()->LODResources.Num(), 0);
 

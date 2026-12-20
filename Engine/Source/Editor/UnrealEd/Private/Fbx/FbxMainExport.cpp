@@ -74,6 +74,7 @@
 #include "INodeAndChannelMappings.h"
 
 #include "StaticMeshAttributes.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshEngineData.h"
 #include "StaticMeshOperations.h"
 
@@ -5557,8 +5558,9 @@ FbxNode* FFbxExporter::ExportStaticMeshToFbx(const UStaticMesh* StaticMesh, int3
 
 		int32 LodIndex = ExportLOD == INDEX_NONE ? 0 : ExportLOD;
 		bool bExportSourceMesh = GetExportOptions()->bExportSourceMesh && !GetExportOptions()->LevelOfDetail && !GetExportOptions()->Collision;
-		const bool bUseNaniteData = LodIndex == 0 && StaticMesh->IsNaniteEnabled() && StaticMesh->IsHiResMeshDescriptionValid();
-		const bool bUseLodData = !bUseNaniteData && StaticMesh->IsMeshDescriptionValid(LodIndex);
+		const FStaticMeshEditorData& EditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
+		const bool bUseNaniteData = LodIndex == 0 && StaticMesh->IsNaniteEnabled() && EditorData.IsHiResMeshDescriptionValid();
+		const bool bUseLodData = !bUseNaniteData && EditorData.IsMeshDescriptionValid(LodIndex);
 		bExportSourceMesh &= (bUseNaniteData || bUseLodData);
 
 		if (bExportSourceMesh)
@@ -5566,7 +5568,7 @@ FbxNode* FFbxExporter::ExportStaticMeshToFbx(const UStaticMesh* StaticMesh, int3
 			if (bUseNaniteData)
 			{
 				//Export the nanite mesh description
-				if (!ExportStaticMeshFromMeshDescription(Mesh, StaticMesh, StaticMesh->GetHiResMeshDescription(), FbxActor, LightmapUVChannel, MaterialOrderOverride, OverrideMaterials, MaterialBakingMeshData))
+				if (!ExportStaticMeshFromMeshDescription(Mesh, StaticMesh, EditorData.GetHiResMeshDescription(), FbxActor, LightmapUVChannel, MaterialOrderOverride, OverrideMaterials, MaterialBakingMeshData))
 				{
 					return nullptr;
 				}
@@ -5575,7 +5577,7 @@ FbxNode* FFbxExporter::ExportStaticMeshToFbx(const UStaticMesh* StaticMesh, int3
 			{
 				ensure(bUseLodData);
 				//Export the lod mesh description
-				if(!ExportStaticMeshFromMeshDescription(Mesh, StaticMesh, StaticMesh->GetMeshDescription(LodIndex), FbxActor, LightmapUVChannel, MaterialOrderOverride, OverrideMaterials, MaterialBakingMeshData))
+				if(!ExportStaticMeshFromMeshDescription(Mesh, StaticMesh, EditorData.GetMeshDescription(LodIndex), FbxActor, LightmapUVChannel, MaterialOrderOverride, OverrideMaterials, MaterialBakingMeshData))
 				{
 					return nullptr;
 				}

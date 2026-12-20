@@ -1,0 +1,15 @@
+{
+	"Title": "Verse Struct",
+	"Description": "Create a new verse struct.",
+	"IsComponent": false,
+	"SortPriority": 11,
+	"Replacements": [
+		{
+			"Title": "Struct Name",
+			"Token": "new_struct_template"
+		}
+	],
+	"RequiredEntitlements": [ 
+		"VKCreateUGCEpicDeveloper" 
+	]
+}

@@ -9,10 +9,12 @@
 #include "IMediaModule.h"
 #include "IMediaPlayer.h"
 #include "IMediaTextureSample.h"
+#include "Kismet/KismetSystemLibrary.h"
 #include "Materials/MaterialInterface.h"
 #include "MediaAssetsPrivate.h"
 #include "MediaPlayer.h"
 #include "MediaPlayerFacade.h"
+#include "MediaTextureFrameResult.h"
 #include "Misc/MediaTextureResource.h"
 #include "Modules/ModuleManager.h"
 #include "ObjectCacheContext.h"
@@ -20,6 +22,7 @@
 #include "RenderUtils.h"
 #include "RenderingThread.h"
 #include "UObject/GarbageCollection.h"
+#include "UObject/StrongObjectPtr.h"
 #include "UObject/WeakObjectPtrTemplates.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(MediaTexture)
@@ -152,6 +155,35 @@ void UMediaTexture::SetMediaPlayer(UMediaPlayer* NewMediaPlayer, TSharedPtr<FMed
 	UpdatePlayerAndQueue(MoveTemp(InSampleQueue));
 	UpdateClockSinkBinding();
 }
+
+UMediaTextureFrameResult* UMediaTexture::ReadFrameAsync()
+{
+	FMediaTextureResource* MediaResource = static_cast<FMediaTextureResource*>(GetResource());
+	if (MediaResource == nullptr)
+	{
+		UKismetSystemLibrary::RaiseScriptError(FString::Printf(TEXT("Media texture %s has no render resource."), *GetPathName()));
+		return nullptr;
+	}
+
+	UMediaTextureFrameResult* Result = NewObject<UMediaTextureFrameResult>();
+	ENQUEUE_RENDER_COMMAND(MediaTextureReadFrame)(
+		[MediaResource, StrongResult = TStrongObjectPtr<UMediaTextureFrameResult>(Result), TexturePath = GetPathName()](FRHICommandListImmediate& RHICmdList)
+		{
+			FMediaTextureFrame Frame;
+			FString Error;
+			if (MediaResource->ReadShownFrame(RHICmdList, Frame, Error))
+			{
+				StrongResult->SetValue(MoveTemp(Frame));
+			}
+			else
+			{
+				StrongResult->SetError(FString::Printf(TEXT("Media texture %s: %s"), *TexturePath, *Error));
+			}
+		});
+
+	return Result;
+}
+
 
 void UMediaTexture::CacheNextAvailableSampleTime(FTimespan InNextSampleTime)
 {

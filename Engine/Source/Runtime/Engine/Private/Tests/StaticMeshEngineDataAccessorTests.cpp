@@ -11,12 +11,100 @@
 #include "UObject/Package.h"
 #include "UObject/UObjectIterator.h"
 
+#if WITH_EDITOR
+#include "DistanceFieldAtlas.h"
+#include "MeshCardBuild.h"
+#include "Misc/ScopeExit.h"
+#include "StaticMeshDescription.h"
+#endif
+
 #if WITH_EDITORONLY_DATA
 #include "EditorFramework/AssetImportData.h"
 #include "EditorFramework/ThumbnailInfo.h"
 #endif
 
 #if WITH_DEV_AUTOMATION_TESTS
+
+#if WITH_EDITOR
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStaticMeshBuildCancelsReadersTest, "System.Engine.StaticMesh.BuildCancelsReaders",
+	EAutomationTestFlags::EngineFilter | EAutomationTestFlags::EditorContext)
+
+bool FStaticMeshBuildCancelsReadersTest::RunTest(const FString& Parameters)
+{
+	UTEST_NOT_NULL(TEXT("Distance field queue"), GDistanceFieldAsyncQueue);
+	UTEST_NOT_NULL(TEXT("Mesh card queue"), GCardRepresentationAsyncQueue);
+
+	UStaticMesh* Mesh = NewObject<UStaticMesh>();
+	const FName Slot(TEXT("TestMaterialSlot"));
+	Mesh->GetStaticMaterials().Add(FStaticMaterial(nullptr, Slot, Slot));
+	UStaticMeshDescription* Cube = UStaticMesh::CreateStaticMeshDescription();
+	const FPolygonGroupID Group = Cube->CreatePolygonGroup();
+	Cube->SetPolygonGroupMaterialSlotName(Group, Slot);
+	FPolygonID Faces[6];
+	Cube->CreateCube(FVector::ZeroVector, FVector(50.0), Group, Faces[0], Faces[1], Faces[2], Faces[3], Faces[4], Faces[5]);
+
+	// Both queues defer work while the source has a compilation task. Keep a completed task
+	// attached so the readers stay pending until canceled, regardless of worker timing.
+	UStaticMesh* Source = NewObject<UStaticMesh>();
+	Source->AsyncTask = MakeUnique<FStaticMeshAsyncBuildTask>(Source, TUniquePtr<FStaticMeshBuildContext>());
+	Source->AsyncTask->StartSynchronousTask();
+	ON_SCOPE_EXIT
+	{
+		GDistanceFieldAsyncQueue->CancelBuild(Source);
+		GCardRepresentationAsyncQueue->CancelBuild(Source);
+		Source->AsyncTask.Reset();
+	};
+	UTEST_TRUE(TEXT("The source keeps readers pending"), Source->IsCompiling());
+	FAsyncDistanceFieldTask* DistanceField = new FAsyncDistanceFieldTask();
+	DistanceField->StaticMesh = Mesh;
+	DistanceField->GenerateSource = Source;
+	GDistanceFieldAsyncQueue->AddTask(DistanceField);
+	FAsyncCardRepresentationTask* Card = new FAsyncCardRepresentationTask();
+	Card->StaticMesh = Mesh;
+	Card->GenerateSource = Source;
+	Card->GeneratedCardRepresentation = nullptr;
+	GCardRepresentationAsyncQueue->AddTask(Card);
+	UTEST_EQUAL(TEXT("Distance field queued"), GDistanceFieldAsyncQueue->GetNumOutstandingTasks(Source), 1);
+	UTEST_EQUAL(TEXT("Mesh card queued"), GCardRepresentationAsyncQueue->GetNumOutstandingTasks(Source), 1);
+
+	UStaticMesh::FBuildMeshDescriptionsParams Params;
+	Params.bMarkPackageDirty = false;
+	Params.bFastBuild = true;
+	UTEST_TRUE(TEXT("Build from a description"), Mesh->BuildFromMeshDescriptions({ &Cube->GetMeshDescription() }, Params));
+	UTEST_EQUAL(TEXT("Distance field reader canceled"), GDistanceFieldAsyncQueue->GetNumOutstandingTasks(Source), 0);
+	UTEST_EQUAL(TEXT("Mesh card reader canceled"), GCardRepresentationAsyncQueue->GetNumOutstandingTasks(Source), 0);
+	return true;
+}
+#endif
+
+// Exercise the partial independently of the editor build, which creates these objects before async post load.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStaticMeshPostLoadWithoutEditorBuildTest, "System.Engine.StaticMesh.PostLoadWithoutEditorBuild",
+	EAutomationTestFlags::EngineFilter | EAutomationTestFlags::EditorContext)
+
+bool FStaticMeshPostLoadWithoutEditorBuildTest::RunTest(const FString& Parameters)
+{
+	UStaticMesh* Mesh = NewObject<UStaticMesh>(GetTransientPackage(), NAME_None, RF_Transient);
+	FStaticMeshEngineData& Data = Mesh->GetPartial<FStaticMeshEngineData>();
+	UTEST_TRUE(TEXT("A new mesh has navigation data"), (bool)Mesh->bHasNavigationData);
+	UTEST_NULL(TEXT("A new mesh has no body setup"), Data.GetBodySetup());
+	Data.PostLoad();
+	UBodySetup* BodySetup = Data.GetBodySetup();
+	UNavCollisionBase* NavCollision = Data.GetNavCollision();
+	UTEST_NOT_NULL(TEXT("No editor build: body setup"), BodySetup);
+	UTEST_TRUE(TEXT("No editor build: BlockAll profile"), BodySetup->DefaultInstance.GetCollisionProfileName() == UCollisionProfile::BlockAll_ProfileName);
+	UTEST_NOT_NULL(TEXT("No editor build: navigation collision"), NavCollision);
+	Data.PostLoad();
+	UTEST_TRUE(TEXT("Loaded again: the body setup stays"), Data.GetBodySetup() == BodySetup);
+	UTEST_TRUE(TEXT("Loaded again: the navigation collision stays"), Data.GetNavCollision() == NavCollision);
+
+	UStaticMesh* NoNavigation = NewObject<UStaticMesh>(GetTransientPackage(), NAME_None, RF_Transient);
+	NoNavigation->bHasNavigationData = false;
+	FStaticMeshEngineData& WithoutNav = NoNavigation->GetPartial<FStaticMeshEngineData>();
+	WithoutNav.PostLoad();
+	UTEST_NOT_NULL(TEXT("No navigation data: body setup"), WithoutNav.GetBodySetup());
+	UTEST_NULL(TEXT("No navigation data: no navigation collision"), WithoutNav.GetNavCollision());
+	return true;
+}
 
 // FStaticMeshEngineData and IStaticMeshExtension read and write the same light map settings.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStaticMeshEngineDataAccessorsTest, "System.Engine.StaticMesh.EngineDataAccessors",

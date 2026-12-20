@@ -3,9 +3,10 @@
 
 #pragma once
 
-#include "StaticMeshResources.h"
+#include "Components.h"
 #include "Rendering/NaniteResources.h"
 #include "Math/Bounds.h"
+#include "Math/WeightedRandomSampler.h"
 #include "MeshSimplify.h"
 #include "TriangleUtil.h"
 #include "SGGX.h"

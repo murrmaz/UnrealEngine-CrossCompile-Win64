@@ -38,15 +38,12 @@ namespace UE::SceneGraphMass::EditorPresentation
 
 	/**
 	 * Publishes one render kind's editor visualization state as a const shared fragment.
-	 * Adds the fragment on the first publish and swaps the value on later ones; same-value publishes are absorbed.
-	 */
-	void PublishVisualizationState(TNotNull<verse::entity*> Entity, FInstancedStruct&& State);
-
-	/**
-	 * Publishes the visualization state, then raises SignalName once the entity is in the scene.
+	 * Adds the fragment on the first publish and swaps the value on later ones; same-value publishes are absorbed where the write runs
+	 * (including at command flush when deferred while Mass is processing), raising no signal.
+	 * Raises SignalName once the entity is in the scene when the fragment was added or changed (pass NoSignalOnChange to raise nothing).
 	 * Before scene entry the entity has no Mass state to signal, and its creation consumes the fragment as just published.
 	 */
-	void RepublishVisualizationState(TNotNull<verse::entity*> Entity, FInstancedStruct&& State, FName SignalName);
+	void PublishVisualizationState(TNotNull<verse::entity*> Entity, FInstancedStruct&& State, FName SignalName);
 }
 
 #endif // WITH_EDITOR

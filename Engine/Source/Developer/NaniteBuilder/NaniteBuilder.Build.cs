@@ -19,6 +19,8 @@ namespace UnrealBuildTool.Rules
 					"GeometryCore",
 					"ImageCore",
 					"MeshBuild", // FNaniteMeshDataStats (Encode/NaniteEncode.cpp)
+					"RenderAssets", // FMeshBuildVertexData (Components.h), FMeshNaniteSettings, FNaniteAssemblyNode, LogStaticMesh (RenderAssetsLogs.h)
+					"RenderCooker", // FTextureBuildData, to read the source image of a displacement map (NaniteDisplace.cpp)
 					"RenderCore",
 					"NaniteUtilities",
 					"QuadricMeshReduction"

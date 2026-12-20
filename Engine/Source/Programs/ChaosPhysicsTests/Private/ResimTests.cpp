@@ -2984,18 +2984,15 @@ namespace
 		  * velocity kick on frame 8, so the merged solve diverges from its history and EndCoalescedStep must write the merged frames
 		  * 8..10 on the line from frame 7 to frame 11.
 		  *
-		  * DISABLED: it fails because of a pre-existing coalescing bug, not because of the coalesced frame history.
-		  * FPBDRigidsSolver::ProcessSkippedFramePushData_Internal processes only the callbacks and SimCommands of a merged frame. It
-		  * does not call ProcessSinglePushedData_Internal, so the dirty proxy data of frames 7..9 is dropped in the resim. The sphere
-		  * registered on frame 7 then resims at its spawn pose with V = 0, also with p.Resim.WriteCoalescedFrameHistory 0. Without
-		  * coalescing it moves to Y = 1000 as expected. Game-thread changes to existing particles on merged frames (e.g. SetV) are
-		  * probably lost the same way. Enable this test again with the fix: process the dirty proxy data of each merged frame, after the
-		  * callbacks and before the SimCommands, as ProcessPushedData_Internal does. */
-		DISABLED_TEST_CASE("Resim - ResimCoalescing_WriteCoalescedFrameHistoryParticleInitializedOnGroupStart", "[Chaos][Resim][unit]")
+		  * With p.Resim.ProcessSkippedFrameProxyData 0 the skipped frames 7..9 drop their dirty proxy data in the resim, and the sphere
+		  * resims at its spawn pose with V = 0. */
+		TEST_CASE("Resim - ResimCoalescing_WriteCoalescedFrameHistoryParticleInitializedOnGroupStart", "[Chaos][Resim][unit]")
 		{
 			ResimConsistencyTest::FResimScenarioSettings Settings;
 			Settings.bCoalescing = true;
-			Settings.CVars = { { TEXT("p.Resim.WriteCoalescedFrameHistory"), TEXT("1") } };
+			Settings.CVars = {
+				{ TEXT("p.Resim.WriteCoalescedFrameHistory"), TEXT("1") },
+				{ TEXT("p.Resim.ProcessSkippedFrameProxyData"), TEXT("1") } };
 			TSharedRef<FSingleParticlePhysicsProxy*> LateSphere = MakeShared<FSingleParticlePhysicsProxy*>(nullptr);
 			Settings.GameThreadInputs = [LateSphere](const TArray<FSingleParticlePhysicsProxy*>& Proxies, int32 Frame)
 			{
@@ -3036,6 +3033,369 @@ namespace
 				INFO("History position at frame " << TargetsGroupStart + Index << ": " << HistoryX[Index].ToString());
 				CHECK((FVec3::Dist(HistoryX[Index], FMath::Lerp(StartX, EndX, FReal(Index) / NumIntervals))) < (UE_KINDA_SMALL_NUMBER));
 			}
+		}
+
+		constexpr FReal KinematicSphereZ = 100;
+		/** A merged frame of the group 7..10, after its first frame. */
+		constexpr int32 ObjectStateChangeFrame = TargetsGroupStart + 1;
+
+		/** A sphere with gravity that stays Kinematic until the game thread sets it to Dynamic. */
+		void AddKinematicSphere(FPBDRigidsSolver& Solver, TArray<FSingleParticlePhysicsProxy*>& OutProxies)
+		{
+			OutProxies.Add(ResimConsistencyTest::AddSphere(Solver, FVec3(0, 0, KinematicSphereZ), EObjectStateType::Kinematic, FVec3(0), /*bGravity=*/true));
+		}
+
+		/** The game thread sets a Kinematic sphere to Dynamic on frame 8, a merged frame of the group 7..10. The resim must replay the change:
+		  * the sphere ends Dynamic and falling, and the history after frame 8 holds Dynamic, or a later rewind restores Kinematic. With
+		  * p.Resim.ProcessSkippedFrameProxyData 0 the change is dropped and the sphere stays Kinematic. */
+		TEST_CASE("Resim - ResimCoalescing_ProcessSkippedFrameProxyDataObjectStateChange", "[Chaos][Resim][unit]")
+		{
+			for (int32 ProcessProxyData = 0; ProcessProxyData < 2; ++ProcessProxyData)
+			{
+				for (int32 WriteHistory = 0; WriteHistory < 2; ++WriteHistory)
+				{
+					INFO("ProcessSkippedFrameProxyData " << ProcessProxyData << ", WriteCoalescedFrameHistory " << WriteHistory);
+					ResimConsistencyTest::FResimScenarioSettings Settings;
+					Settings.bCoalescing = true;
+					Settings.Gravity = FVec3(0, 0, -980);
+					Settings.CVars = {
+						{ TEXT("p.Resim.WriteCoalescedFrameHistory"), WriteHistory ? TEXT("1") : TEXT("0") },
+						{ TEXT("p.Resim.ProcessSkippedFrameProxyData"), ProcessProxyData ? TEXT("1") : TEXT("0") } };
+					Settings.GameThreadInputs = [](const TArray<FSingleParticlePhysicsProxy*>& Proxies, int32 Frame)
+					{
+						if (Frame == ObjectStateChangeFrame)
+						{
+							Proxies[0]->GetGameThreadAPI().SetObjectState(EObjectStateType::Dynamic);
+						}
+					};
+					TArray<EObjectStateType> HistoryStates;
+					Settings.AfterResim = [&HistoryStates, NumForwardSteps = Settings.NumForwardSteps](FPBDRigidsSolver& Solver, const TArray<FSingleParticlePhysicsProxy*>& Proxies)
+					{
+						for (int32 Frame = ObjectStateChangeFrame + 1; Frame < NumForwardSteps; ++Frame)
+						{
+							HistoryStates.Add(Solver.GetRewindData()->GetPastStateAtFrame(*Proxies[0]->GetHandle_LowLevel(), Frame, FFrameAndPhase::PrePushData).ObjectState());
+						}
+					};
+					FResimScenarioResult Result;
+					REQUIRE((ResimConsistencyTest::RunResimScenario(Settings, AddKinematicSphere, nullptr, Result)));
+					RequireGroup7To10(Result);
+					{
+						INFO("The forward run must make the sphere Dynamic and let it fall, or the test proves nothing");
+						REQUIRE((static_cast<int32>(Result.HeadStates[0].ObjectState)) == (static_cast<int32>(EObjectStateType::Dynamic)));
+						REQUIRE((Result.HeadStates[0].X.Z) < (KinematicSphereZ - 1));
+					}
+
+					const FBodyState& EndState = Result.ResimEndStates.FindChecked(Result.ResimSteps.Last())[0];
+					if (!ProcessProxyData)
+					{
+						INFO("With the CVar at 0 the merged frame must drop the change, or the test does not reach the bug");
+						CHECK((static_cast<int32>(EndState.ObjectState)) == (static_cast<int32>(EObjectStateType::Kinematic)));
+						continue;
+					}
+
+					{
+						INFO("The sphere must end the resim Dynamic and falling");
+						CHECK((static_cast<int32>(EndState.ObjectState)) == (static_cast<int32>(EObjectStateType::Dynamic)));
+						CHECK((EndState.X.Z) < (KinematicSphereZ - 1));
+					}
+					for (int32 Index = 0; Index < HistoryStates.Num(); ++Index)
+					{
+						INFO("History object state at frame " << ObjectStateChangeFrame + 1 + Index);
+						CHECK((static_cast<int32>(HistoryStates[Index])) == (static_cast<int32>(EObjectStateType::Dynamic)));
+					}
+				}
+			}
+		}
+
+		/** A merged frame and the last frame of the group 7..10. */
+		constexpr int32 DynamicsMergedFrame = TargetsGroupStart + 1;
+		constexpr int32 DynamicsTargetFrame = TargetsGroupEnd;
+		/** Unit mass and inertia with Dt 1, so a force, torque or impulse is the velocity change of one frame. */
+		const FVec3 GameThreadForce(0, 10, 0);
+		const FVec3 GameThreadLinearImpulse(0, 0, 30);
+		const FVec3 GameThreadTorque(0, 0, 4);
+		const FVec3 GameThreadAngularImpulse(2, 0, 0);
+		const FVec3 GameThreadV(0, 20, 0);
+		const FVec3 DynamicsSphereV(50, 0, 0);
+
+		/** A sphere without gravity or drag, moving along X, so the game thread dynamics are the only change of its velocity. */
+		void AddDynamicsSphere(FPBDRigidsSolver& Solver, TArray<FSingleParticlePhysicsProxy*>& OutProxies)
+		{
+			FSingleParticlePhysicsProxy* Proxy = ResimConsistencyTest::AddSphere(Solver, FVec3(0, 0, 100), EObjectStateType::Dynamic, DynamicsSphereV);
+			FRigidBodyHandle_External& Particle = Proxy->GetGameThreadAPI();
+			Particle.SetM(1);
+			Particle.SetInvM(1);
+			Particle.SetI(TVec3<FRealSingle>(1));
+			Particle.SetInvI(TVec3<FRealSingle>(1));
+			Particle.SetLinearEtherDrag(0);
+			Particle.SetAngularEtherDrag(0);
+			OutProxies.Add(Proxy);
+		}
+
+		using FDynamicsInputsFunc = TFunction<void(FRigidBodyHandle_External& Sphere, int32 Frame)>;
+
+		struct FCoalescedDynamicsCase
+		{
+			const char* Name;
+			/** False when the dynamics of the last frame that sets them already give the velocity change of the group. */
+			bool bLastFrameDynamicsWrong;
+			FDynamicsInputsFunc Inputs;
+		};
+
+		struct FDynamicsRunSettings
+		{
+			bool bSumDynamics = true;
+			bool bProcessProxyData = true;
+			bool bOptimizedRewindData = true;
+		};
+
+		struct FDynamicsHistory
+		{
+			/** PostPushData history of each frame of the group 7..10. */
+			TArray<FVec3> Acceleration;
+			TArray<FVec3> LinearImpulse;
+			/** PostCallbacks history of the last frame of the group. */
+			FVec3 TargetPostCallbacksAcceleration = FVec3(0);
+			FVec3 TargetPostCallbacksLinearImpulse = FVec3(0);
+		};
+
+		[[nodiscard]] bool RunCoalescedDynamicsScenario(
+			const FDynamicsInputsFunc& Inputs,
+			const FDynamicsRunSettings& Run,
+			FResimScenarioResult& Out,
+			FDynamicsHistory* OutHistory = nullptr)
+		{
+			ResimConsistencyTest::FResimScenarioSettings Settings;
+			Settings.bCoalescing = true;
+			Settings.bOptimizedRewindData = Run.bOptimizedRewindData;
+			Settings.CVars = {
+				{ TEXT("p.Resim.SumCoalescedDynamics"), Run.bSumDynamics ? TEXT("1") : TEXT("0") },
+				{ TEXT("p.Resim.ProcessSkippedFrameProxyData"), Run.bProcessProxyData ? TEXT("1") : TEXT("0") } };
+			Settings.GameThreadInputs = [&Inputs](const TArray<FSingleParticlePhysicsProxy*>& Proxies, int32 Frame)
+			{
+				Inputs(Proxies[0]->GetGameThreadAPI(), Frame);
+			};
+			Settings.AfterResim = [OutHistory](FPBDRigidsSolver& Solver, const TArray<FSingleParticlePhysicsProxy*>& Proxies)
+			{
+				if (!OutHistory)
+				{
+					return;
+				}
+				for (int32 Frame = TargetsGroupStart; Frame <= TargetsGroupEnd; ++Frame)
+				{
+					const FGeometryParticleState State = Solver.GetRewindData()->GetPastStateAtFrame(*Proxies[0]->GetHandle_LowLevel(), Frame, FFrameAndPhase::PostPushData);
+					OutHistory->Acceleration.Add(State.Acceleration());
+					OutHistory->LinearImpulse.Add(State.LinearImpulseVelocity());
+				}
+				const FGeometryParticleState TargetState = Solver.GetRewindData()->GetPastStateAtFrame(*Proxies[0]->GetHandle_LowLevel(), DynamicsTargetFrame,
+					FFrameAndPhase::PostCallbacks);
+				OutHistory->TargetPostCallbacksAcceleration = TargetState.Acceleration();
+				OutHistory->TargetPostCallbacksLinearImpulse = TargetState.LinearImpulseVelocity();
+			};
+			return ResimConsistencyTest::RunResimScenario(Settings, AddDynamicsSphere, nullptr, Out);
+		}
+
+		const FBodyState& GetResimEndState(const FResimScenarioResult& Result)
+		{
+			return Result.ResimEndStates.FindChecked(Result.ResimSteps.Last())[0];
+		}
+
+		/** The game thread forces, torques and impulses of the frames merged into a coalesced step must give the velocity change of the frames
+		  * they were set on: the resim must end with the velocities of the forward run. A velocity set on a frame replaces what the dynamics of
+		  * the frames before it added. With p.Resim.SumCoalescedDynamics 0 the dynamics of the last frame that sets them apply to the whole
+		  * step, so a force set on one frame acts on every frame of the group and an earlier impulse is lost. */
+		TEST_CASE("Resim - ResimCoalescing_SumCoalescedDynamics", "[Chaos][Resim][unit]")
+		{
+			const FCoalescedDynamicsCase Cases[] = {
+				{ "force on every frame, impulse on a merged frame", true, [](FRigidBodyHandle_External& Sphere, int32 Frame)
+					{
+						Sphere.AddForce(GameThreadForce);
+						if (Frame == DynamicsMergedFrame)
+						{
+							Sphere.SetLinearImpulse(GameThreadLinearImpulse, /*bIsVelocity=*/true);
+						}
+					} },
+				{ "force on one merged frame", true, [](FRigidBodyHandle_External& Sphere, int32 Frame)
+					{
+						if (Frame == DynamicsMergedFrame)
+						{
+							Sphere.AddForce(GameThreadForce);
+						}
+					} },
+				{ "force on the last frame of the group", true, [](FRigidBodyHandle_External& Sphere, int32 Frame)
+					{
+						if (Frame == DynamicsTargetFrame)
+						{
+							Sphere.AddForce(GameThreadForce);
+						}
+					} },
+				{ "same force on every frame", false, [](FRigidBodyHandle_External& Sphere, int32 Frame)
+					{
+						Sphere.AddForce(GameThreadForce);
+					} },
+				{ "torque on a merged frame, angular impulse on the next frame", true, [](FRigidBodyHandle_External& Sphere, int32 Frame)
+					{
+						if (Frame == DynamicsMergedFrame)
+						{
+							Sphere.AddTorque(GameThreadTorque);
+						}
+						else if (Frame == DynamicsMergedFrame + 1)
+						{
+							Sphere.SetAngularImpulse(GameThreadAngularImpulse, /*bIsVelocity=*/true);
+						}
+					} },
+				{ "impulse on a merged frame, velocity set on the next frame", true, [](FRigidBodyHandle_External& Sphere, int32 Frame)
+					{
+						if (Frame == DynamicsMergedFrame)
+						{
+							Sphere.SetLinearImpulse(GameThreadLinearImpulse, /*bIsVelocity=*/true);
+						}
+						else if (Frame == DynamicsMergedFrame + 1)
+						{
+							Sphere.SetV(GameThreadV);
+						}
+					} },
+				{ "force on every frame, velocity set on a merged frame", true, [](FRigidBodyHandle_External& Sphere, int32 Frame)
+					{
+						Sphere.AddForce(GameThreadForce);
+						if (Frame == DynamicsMergedFrame + 1)
+						{
+							Sphere.SetV(GameThreadV);
+						}
+					} },
+				{ "impulse on a merged frame, velocity set on the last frame of the group", true, [](FRigidBodyHandle_External& Sphere, int32 Frame)
+					{
+						if (Frame == DynamicsMergedFrame)
+						{
+							Sphere.SetLinearImpulse(GameThreadLinearImpulse, /*bIsVelocity=*/true);
+						}
+						else if (Frame == DynamicsTargetFrame)
+						{
+							Sphere.SetV(GameThreadV);
+						}
+					} },
+			};
+
+			for (const FCoalescedDynamicsCase& Case : Cases)
+			{
+				for (int32 Optimized = 0; Optimized < 2; ++Optimized)
+				{
+					for (int32 SumDynamics = 0; SumDynamics < 2; ++SumDynamics)
+					{
+						INFO(Case.Name << ", SumCoalescedDynamics " << SumDynamics << ", RewindDataOptimization " << Optimized);
+						FDynamicsRunSettings Run;
+						Run.bSumDynamics = SumDynamics == 1;
+						Run.bOptimizedRewindData = Optimized == 1;
+						FResimScenarioResult Result;
+						REQUIRE((RunCoalescedDynamicsScenario(Case.Inputs, Run, Result)));
+						RequireGroup7To10(Result);
+						const FBodyState& Head = Result.HeadStates[0];
+						{
+							INFO("The forward run must change the velocity, or the test proves nothing");
+							REQUIRE((FVec3::Dist(Head.V, DynamicsSphereV) + Head.W.Size()) > (1.0));
+						}
+
+						const FBodyState& End = GetResimEndState(Result);
+						const FReal VelocityError = FVec3::Dist(Head.V, End.V) + FVec3::Dist(Head.W, End.W);
+						INFO("Head V " << Head.V.ToString() << " W " << Head.W.ToString() << ", resim end V " << End.V.ToString() << " W " << End.W.ToString());
+						if (SumDynamics == 1 || !Case.bLastFrameDynamicsWrong)
+						{
+							CHECK((VelocityError) < (1.e-3));
+						}
+						else
+						{
+							INFO("With the CVar at 0 the resim must miss the forward velocity, or the case does not reach the error");
+							CHECK((VelocityError) > (1.0));
+						}
+					}
+				}
+			}
+		}
+
+		/** The PostPushData history must be the same with the sum on and off. Without RewindData optimization it holds the values the game
+		  * thread pushed on each frame, and the PostCallbacks history of the last frame of the group records the sum, with the impulse of a
+		  * merged frame. The optimized history caches one phase per frame and returns no pushed dynamics. */
+		TEST_CASE("Resim - ResimCoalescing_SumCoalescedDynamicsHistory", "[Chaos][Resim][unit]")
+		{
+			const FDynamicsInputsFunc Inputs = [](FRigidBodyHandle_External& Sphere, int32 Frame)
+			{
+				Sphere.AddForce(GameThreadForce);
+				if (Frame == DynamicsMergedFrame)
+				{
+					Sphere.SetLinearImpulse(GameThreadLinearImpulse, /*bIsVelocity=*/true);
+				}
+			};
+			constexpr int32 NumGroupFrames = TargetsGroupEnd - TargetsGroupStart + 1;
+			for (int32 Optimized = 0; Optimized < 2; ++Optimized)
+			{
+				FDynamicsHistory History[2];
+				for (int32 SumDynamics = 0; SumDynamics < 2; ++SumDynamics)
+				{
+					INFO("RewindDataOptimization " << Optimized << ", SumCoalescedDynamics " << SumDynamics);
+					FDynamicsRunSettings Run;
+					Run.bSumDynamics = SumDynamics == 1;
+					Run.bOptimizedRewindData = Optimized == 1;
+					FResimScenarioResult Result;
+					REQUIRE((RunCoalescedDynamicsScenario(Inputs, Run, Result, &History[SumDynamics])));
+					RequireGroup7To10(Result);
+					REQUIRE((History[SumDynamics].Acceleration.Num()) == (NumGroupFrames));
+					REQUIRE((History[SumDynamics].LinearImpulse.Num()) == (NumGroupFrames));
+				}
+
+				for (int32 Index = 0; Index < NumGroupFrames; ++Index)
+				{
+					const int32 Frame = TargetsGroupStart + Index;
+					INFO("RewindDataOptimization " << Optimized << ", history at frame " << Frame << " with the sum on: acceleration "
+						<< History[1].Acceleration[Index].ToString() << ", impulse " << History[1].LinearImpulse[Index].ToString());
+					CHECK((FVec3::Dist(History[0].Acceleration[Index], History[1].Acceleration[Index])) < (UE_KINDA_SMALL_NUMBER));
+					CHECK((FVec3::Dist(History[0].LinearImpulse[Index], History[1].LinearImpulse[Index])) < (UE_KINDA_SMALL_NUMBER));
+					if (Optimized == 0)
+					{
+						CHECK((FVec3::Dist(History[1].Acceleration[Index], GameThreadForce)) < (UE_KINDA_SMALL_NUMBER));
+						CHECK((FVec3::Dist(History[1].LinearImpulse[Index], Frame == DynamicsMergedFrame ? GameThreadLinearImpulse : FVec3(0))) < (UE_KINDA_SMALL_NUMBER));
+					}
+				}
+
+				if (Optimized == 0)
+				{
+					for (int32 SumDynamics = 0; SumDynamics < 2; ++SumDynamics)
+					{
+						// The acceleration proves that the record exists: a frame with no record reads as zero.
+						INFO("PostCallbacks history at frame " << DynamicsTargetFrame << ", SumCoalescedDynamics " << SumDynamics << ": acceleration "
+							<< History[SumDynamics].TargetPostCallbacksAcceleration.ToString() << ", impulse " << History[SumDynamics].TargetPostCallbacksLinearImpulse.ToString());
+						CHECK((FVec3::Dist(History[SumDynamics].TargetPostCallbacksAcceleration, GameThreadForce)) < (UE_KINDA_SMALL_NUMBER));
+						CHECK((FVec3::Dist(History[SumDynamics].TargetPostCallbacksLinearImpulse, SumDynamics == 1 ? GameThreadLinearImpulse : FVec3(0))) < (UE_KINDA_SMALL_NUMBER));
+					}
+				}
+			}
+		}
+
+		/** Without the dynamics of the merged frames, the sum would scale the accelerations of the last frame down: with
+		  * p.Resim.ProcessSkippedFrameProxyData 0 the sum must stay off. */
+		TEST_CASE("Resim - ResimCoalescing_SumCoalescedDynamicsNeedsSkippedFrameProxyData", "[Chaos][Resim][unit]")
+		{
+			const FDynamicsInputsFunc Inputs = [](FRigidBodyHandle_External& Sphere, int32 Frame)
+			{
+				Sphere.AddForce(GameThreadForce);
+				if (Frame == DynamicsMergedFrame)
+				{
+					Sphere.SetLinearImpulse(GameThreadLinearImpulse, /*bIsVelocity=*/true);
+				}
+			};
+			FDynamicsRunSettings Run;
+			Run.bProcessProxyData = false;
+			Run.bSumDynamics = false;
+			FResimScenarioResult SumOff;
+			REQUIRE((RunCoalescedDynamicsScenario(Inputs, Run, SumOff)));
+			Run.bSumDynamics = true;
+			FResimScenarioResult SumOn;
+			REQUIRE((RunCoalescedDynamicsScenario(Inputs, Run, SumOn)));
+			RequireGroup7To10(SumOff);
+			RequireGroup7To10(SumOn);
+			const FBodyState& EndOff = GetResimEndState(SumOff);
+			const FBodyState& EndOn = GetResimEndState(SumOn);
+			INFO("Resim end V with the sum off " << EndOff.V.ToString() << ", with the sum on " << EndOn.V.ToString());
+			CHECK((FVec3::Dist(EndOff.V, EndOn.V)) < (UE_KINDA_SMALL_NUMBER));
 		}
 	}
 

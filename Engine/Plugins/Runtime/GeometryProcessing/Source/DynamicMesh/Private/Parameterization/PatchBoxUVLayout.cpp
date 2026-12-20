@@ -654,7 +654,12 @@ namespace PatchBoxUVLayoutLocals
 
 } // namespace PatchBoxUVLayoutLocals
 
-const FGuid PatchBoxUVLayoutAlgorithmVersion(0x19E14193, 0x446D4C08, 0xBEA7AE9D, 0x2A5ED129);
+FGuid GetPatchBoxUVLayoutAlgorithmVersion()
+{
+	// Update whenever a code change in this file alters layout results
+	const FGuid LocalVersion(0x19E14193, 0x446D4C08, 0xBEA7AE9D, 0x2A5ED129);
+	return FGuid::Combine(LocalVersion, GetUVOverlapRepairAlgorithmVersion());
+}
 
 void ComputePatchBoxUVLayout(TConstArrayView<FIndex3i> Triangles, TConstArrayView<FVector3d> Positions, const FPatchBoxUVLayoutSettings& Settings, FUVElementLayout& Out, FPatchBoxUVLayoutStats* OutStats)
 {

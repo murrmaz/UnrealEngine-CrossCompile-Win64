@@ -4,6 +4,7 @@
 #include "ContentBrowserItemWidgets.h"
 
 #include "ContentBrowserItemWidgetFactory.h"
+#include "ContentBrowserNewItem.h"
 #include "ContentSources/Columns/ContentSourcesColumns.h"
 #include "Elements/Columns/TypedElementHiearchyColumns.h"
 #include "Elements/Columns/TypedElementLabelColumns.h"
@@ -291,16 +292,25 @@ namespace UE::Editor::ContentBrowser
 							DataStorage::FGenericMetaDataView(ThumbnailOptions)));
 				})
 			];
-		const TSharedRef<STextBlock> Text = SNew(STextBlock)
-			.Text(MoveTemp(Name))
-			.OverflowPolicy(ETextOverflowPolicy::Ellipsis);
-		// The search text, as the name of SAssetListItem
-		Text->SetHighlightText(DataStorage::TableViewerUtils::GetHighlightTextAttribute(Storage, WidgetRow));
+		TSharedPtr<SWidget> NameWidget;
+		if (const FContentBrowserNewItemColumn* NewItem = Storage->GetColumn<FContentBrowserNewItemColumn>(TargetRow); NewItem && NewItem->Item)
+		{
+			NameWidget = TedsContentBrowser::Private::MakeNewItemNameWidget(NewItem->Item.ToSharedRef());
+		}
+		else
+		{
+			const TSharedRef<STextBlock> Text = SNew(STextBlock)
+				.Text(MoveTemp(Name))
+				.OverflowPolicy(ETextOverflowPolicy::Ellipsis);
+			// The search text, as the name of SAssetListItem
+			Text->SetHighlightText(DataStorage::TableViewerUtils::GetHighlightTextAttribute(Storage, WidgetRow));
+			NameWidget = Text;
+		}
 		Cell->AddSlot()
 			.FillWidth(1.f)
 			.VAlign(VAlign_Center)
 			[
-				Text
+				NameWidget.ToSharedRef()
 			];
 		return Cell;
 	}
@@ -340,14 +350,27 @@ namespace UE::Editor::ContentBrowser
 			return LeftScratch.bIsNavigable ? -1 : 1;
 		}
 
-		// Rows without a text sort last
-		if (LeftScratch.Text.IsEmpty() != RightScratch.Text.IsEmpty())
+		// A new item, whose columns the content source does not read, sorts by its default name. Only a row without a text reads a column
+		auto GetText = [&Storage](DataStorage::RowHandle Row, const FContentBrowserSortScratch& Scratch) -> FStringView
 		{
-			return LeftScratch.Text.IsEmpty() ? 1 : -1;
+			if (Scratch.Text.IsEmpty() && Storage.HasColumns<FContentBrowserNewItemColumn>(Row))
+			{
+				const FTypedElementLabelColumn* Label = Storage.GetColumn<FTypedElementLabelColumn>(Row);
+				return Label ? FStringView(Label->Label) : FStringView();
+			}
+			return Scratch.Text;
+		};
+		const FStringView LeftText = GetText(Left, LeftScratch);
+		const FStringView RightText = GetText(Right, RightScratch);
+
+		// Rows without a text sort last
+		if (LeftText.IsEmpty() != RightText.IsEmpty())
+		{
+			return LeftText.IsEmpty() ? 1 : -1;
 		}
 
 		// The compare of the names in FAssetViewSortManager, which ignores the case and puts "Item2" before "Item10"
-		return UE::ComparisonUtility::CompareWithNumericSuffix(LeftScratch.Text, RightScratch.Text);
+		return UE::ComparisonUtility::CompareWithNumericSuffix(LeftText, RightText);
 	}
 }
 

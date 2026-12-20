@@ -1512,6 +1512,9 @@ private:
 	/** Second half of CacheResourceShadersForRendering, finishes caching whichever current static permutation resources were begun, recaches uniform expressions and initializes resources. */
 	UE_API void FinishCacheResourceShadersForRendering();
 
+	/** InitStaticPermutation without the cancellation of the pending caches of the instances derived from this one. */
+	void InitStaticPermutationInternal(EMaterialShaderPrecompileMode PrecompileMode);
+
 protected:
 
 	/** Caches shader maps for an array of material resources. */

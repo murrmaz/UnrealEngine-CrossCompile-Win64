@@ -6,8 +6,12 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 
+#include "Animation/SkeletalMeshActor.h"
 #include "ControlRigSequencerEditorLibrary.h"
+#include "Engine/World.h"
 #include "HAL/FileManager.h"
+#include "IControlRigObjectBinding.h"
+#include "ISequencer.h"
 #include "LevelSequenceEditorBlueprintLibrary.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/Paths.h"
@@ -244,6 +248,57 @@ bool FControlRigEditorSequencerSelectionSetsRoundTripTest::RunTest(const FString
 			TestEqual(TEXT("No sets remain"), Sets->SelectionSets.Num(), 0);
 			TestFalse(TEXT("Nothing left to delete"), Sets->DeleteAllSetItems());
 		}).IsEmpty());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FControlRigEditorSequencerSelectionSetsReboundActorTest,
+	"AI.ControlRigEditorSequencer.SelectionSets.ReboundActorKeepsLastSelection",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FControlRigEditorSequencerSelectionSetsReboundActorTest::RunTest(const FString& Parameters)
+{
+	using namespace UE::ControlRigEditor::Tests;
+
+	FControlRigSequenceFixture Fixture;
+	if (!TestTrue(TEXT("Fixture is valid"), Fixture.IsValid()))
+	{
+		return false;
+	}
+	UAIESelectionSets* Sets = UControlRigSequencerEditorLibrary::GetSelectionSets(true);
+	TSharedPtr<ISequencer> Sequencer = ULevelSequenceEditorBlueprintLibrary::GetCurrentSequencer();
+	const TSharedPtr<IControlRigObjectBinding> ObjectBinding = Fixture.ControlRig->GetObjectBinding();
+	TestNotNull(TEXT("Selection sets"), Sets);
+	TestTrue(TEXT("Sequencer is open"), Sequencer.IsValid());
+	TestTrue(TEXT("Control Rig has an object binding"), ObjectBinding.IsValid());
+	if (!Sets || !Sequencer || !ObjectBinding)
+	{
+		return false;
+	}
+
+	Fixture.ControlRig->SelectControl(Fixture.ControlName, true);
+	const FGuid Guid = Sets->CreateSetItemFromSelection();
+	// The Selection Sets panel queries the active sets on every selection change, which records the rig's actor as the last one selected.
+	TestTrue(TEXT("Set is active while its control is selected"), Sets->GetActiveSelectionSets().Contains(Guid));
+	Fixture.ControlRig->ClearControlSelection();
+
+	// Reopening a level binds the rig to a new actor object with the same label.
+	ASkeletalMeshActor* ReopenedActor = Fixture.World->SpawnActor<ASkeletalMeshActor>();
+	TestNotNull(TEXT("Reopened actor"), ReopenedActor);
+	if (!ReopenedActor)
+	{
+		return false;
+	}
+	ON_SCOPE_EXIT
+	{
+		Fixture.World->DestroyActor(ReopenedActor);
+	};
+	ReopenedActor->SetActorLabel(Fixture.Actor->GetActorLabel());
+	ObjectBinding->BindToObject(ReopenedActor->GetSkeletalMeshComponent());
+	Sets->SequencerBindingsAdded(Sequencer);
+
+	TestTrue(TEXT("Set is still listed with nothing selected"), Sets->GetActiveSelectionSets().Contains(Guid));
+	TestTrue(TEXT("Selecting the set matches the rig on the new actor"), Sets->SelectItem(Guid, false, false, false));
+	TestTrue(TEXT("Selecting the set selects its control"), Fixture.ControlRig->IsControlSelected(Fixture.ControlName));
 	return true;
 }
 

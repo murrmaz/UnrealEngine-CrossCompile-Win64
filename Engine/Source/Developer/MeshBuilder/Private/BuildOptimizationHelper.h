@@ -6,7 +6,7 @@
 #include "CoreTypes.h"
 #include "Components.h"
 #include "IndexBufferOptimization.h"
-#include "StaticMeshResources.h"
+#include "StaticMeshSection.h"
 
 class BuildOptimizationHelper
 {

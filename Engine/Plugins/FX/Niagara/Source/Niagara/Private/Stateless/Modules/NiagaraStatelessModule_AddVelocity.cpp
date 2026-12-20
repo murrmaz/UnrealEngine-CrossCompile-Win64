@@ -26,10 +26,11 @@ void UNiagaraStatelessModule_AddVelocity::BuildEmitterData(const FNiagaraStatele
 		ensureMsgf(PhysicsBuildData.bPointVelocity == false, TEXT("Only a single point force is supported at the moment."));
 
 		PhysicsBuildData.bPointVelocity = true;
-		PhysicsBuildData.PointCoordinateSpace = CoordinateSpace;
+		// A bound position arrives as a world position, whatever space the constant is authored in
+		PhysicsBuildData.PointCoordinateSpace = PointOrigin.IsConstant() ? CoordinateSpace : ENiagaraCoordinateSpace::World;
 		PhysicsBuildData.PointVelocityRange = BuildContext.ConvertDistributionToRange(PointVelocityDistribution, 0.0f);
 		PhysicsBuildData.PointVelocityScale = BuildContext.ConvertDistributionToRange(PointVelocityScale, 1.0f);
-		PhysicsBuildData.PointOrigin = PointOrigin;
+		PhysicsBuildData.PointOrigin = BuildContext.ConvertDistributionToRange(PointOrigin, FVector3f::ZeroVector);
 	}
 	else if (VelocityType == ENSM_VelocityType::InCone)
 	{
@@ -124,6 +125,12 @@ void UNiagaraStatelessModule_AddVelocity::DrawDebug(const FNiagaraStatelessDrawD
 
 	case ENSM_VelocityType::FromPoint:
 	{
+		if (PointOrigin.IsBinding() || PointOrigin.IsExpression())
+		{
+			return;
+		}
+		const FVector3f LocalPointOrigin = PointOrigin.CalculateRange().Min;
+
 		const FNiagaraStatelessRangeFloat PointVelocityScaleRange = PointVelocityScale.CalculateRange();
 		FNiagaraStatelessRangeFloat PointVelocityRange = PointVelocityDistribution.CalculateRange(0.0f);
 		PointVelocityRange.Min *= PointVelocityScaleRange.Min;
@@ -131,11 +138,11 @@ void UNiagaraStatelessModule_AddVelocity::DrawDebug(const FNiagaraStatelessDrawD
 
 		if (!FMath::IsNearlyEqual(PointVelocityRange.Min, 0.0f))
 			{
-				DrawDebugContext.DrawSphere(DrawDebugContext.TransformPosition(PointOrigin), PointVelocityRange.Min);
+				DrawDebugContext.DrawSphere(DrawDebugContext.TransformPosition(LocalPointOrigin), PointVelocityRange.Min);
 			}
 			if (!FMath::IsNearlyEqual(PointVelocityRange.Min, PointVelocityRange.Max))
 			{
-				DrawDebugContext.DrawSphere(DrawDebugContext.TransformPosition(PointOrigin), PointVelocityRange.Max);
+				DrawDebugContext.DrawSphere(DrawDebugContext.TransformPosition(LocalPointOrigin), PointVelocityRange.Max);
 			}
 			break;
 		}

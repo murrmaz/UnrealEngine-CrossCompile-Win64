@@ -26,7 +26,7 @@
 #include "UObject/Package.h"
 #include "UObject/StrongObjectPtr.h"
 
-RENDERASSETS_API void FillMaterialUniformBuffer(const FMaterialRenderContext& Context, const FMaterialUniformTable& UniformTable, TConstArrayView<IAllocatedVirtualTexture*> AllocatedVTs, FMaterialUniformBuffer& Buffer);
+RENDERASSETS_API void FillMaterialUniformBuffer(const FMaterialRenderContext& Context, const FMaterialUniformTable& UniformTable, TConstArrayView<IAllocatedVirtualTexture*> AllocatedVTs, TConstArrayView<FVTAllocationFallback> InVTAllocationFallbacks, FMaterialUniformBuffer& Buffer);
 
 namespace MaterialUniformTableTests
 {
@@ -67,7 +67,7 @@ namespace MaterialUniformTableTests
 				UniformTable.PreshaderData.bQuantizePreshaderToHalf = bQuantizeToHalf;
 				FMemMark Mark(FMemStack::Get());
 				FMaterialUniformBuffer Buffer(FMemStack::Get(), *ShaderMap->GetUniformBufferLayout(), UniformTable.NumPrimitiveFloat4s, UniformTable.PreshaderData.Preshader2TemporarySize);
-				FillMaterialUniformBuffer(FMaterialRenderContext(Proxy, *Material, false), UniformTable, {}, Buffer);
+				FillMaterialUniformBuffer(FMaterialRenderContext(Proxy, *Material, false), UniformTable, {}, {}, Buffer);
 				*Words = Buffer.GetPrimitiveWords();
 			});
 		FlushRenderingCommands();

@@ -189,6 +189,17 @@ namespace Gauntlet
 		[AutoParam]
 		public bool UseIOSDeployForCopy { get; protected set; }
 
+		/// <summary>
+		/// Opts this device into Megazord network-sharing for its whole connected lifetime. Only the install
+		/// step needs it (the client launches and installs content over it before the device is handed off to
+		/// later tests), so it's passed in just for that step's invocation rather than left on by default -
+		/// the bridge it creates is otherwise still live during later RPC-driven tests on this device, and the
+		/// client can self-report that unreachable bridge address over /updateip, breaking RPC for the rest of
+		/// those tests.
+		/// </summary>
+		[AutoParam]
+		public bool EnableNetworkSharingForInstall { get; protected set; }
+
 		protected Dictionary<EIntendedBaseCopyDirectory, string> LocalDirectoryMappings { get; set; } = new();
 
 		private bool IsDefaultDevice = false;
@@ -337,12 +348,16 @@ namespace Gauntlet
 			//
 			// Guarded by the same AssignedDevice check as Dispose()'s disable call, under the same lock, so a
 			// delayed/slow enable here can't complete after a concurrent Dispose() of a superseded instance for
-			// this UUID has already disabled sharing.
-			lock (DeviceStateLock)
+			// this UUID has already disabled sharing. Only enabled at all when EnableNetworkSharingForInstall
+			// is passed in - see that property's comment for why.
+			if (EnableNetworkSharingForInstall)
 			{
-				if (ConnectedDevices.TryGetValue(UUID, out ConnectedDevice Device) && Device.AssignedDevice == this)
+				lock (DeviceStateLock)
 				{
-					DeviceFarmProvider?.EnableNetworkSharing(UUID);
+					if (ConnectedDevices.TryGetValue(UUID, out ConnectedDevice Device) && Device.AssignedDevice == this)
+					{
+						DeviceFarmProvider?.EnableNetworkSharing(UUID);
+					}
 				}
 			}
 		}
@@ -635,11 +650,14 @@ namespace Gauntlet
 				// Same ownership guard as the constructor's enable call: a reconnect racing a concurrent
 				// Dispose() of a superseded instance for this UUID shouldn't re-enable sharing after that
 				// Dispose() has already disabled it.
-				lock (DeviceStateLock)
+				if (EnableNetworkSharingForInstall)
 				{
-					if (ConnectedDevices.TryGetValue(UUID, out ConnectedDevice Device) && Device.AssignedDevice == this)
+					lock (DeviceStateLock)
 					{
-						DeviceFarmProvider?.EnableNetworkSharing(UUID);
+						if (ConnectedDevices.TryGetValue(UUID, out ConnectedDevice Device) && Device.AssignedDevice == this)
+						{
+							DeviceFarmProvider?.EnableNetworkSharing(UUID);
+						}
 					}
 				}
 			}

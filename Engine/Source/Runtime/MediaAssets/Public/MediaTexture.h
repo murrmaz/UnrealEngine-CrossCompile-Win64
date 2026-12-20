@@ -23,6 +23,7 @@ class FMediaTextureClockSink;
 class FMediaTextureResource;
 class IMediaTextureSample;
 class UMediaPlayer;
+class UMediaTextureFrameResult;
 
 UENUM()
 enum MediaTextureOrientation : int
@@ -161,6 +162,16 @@ public:
 	 * @see GetMediaPlayer
 	 */
 	MEDIAASSETS_API void SetMediaPlayer(UMediaPlayer* NewMediaPlayer, TSharedPtr<FMediaTextureSampleQueue> InSampleQueue);
+
+	/**
+	 * Read back the frame the texture shows, with the time and timecode of the media sample it comes from.
+	 * Raises a script error if the texture has no render resource.
+	 *
+	 * @return Completes with the frame. Fails if the texture shows no media sample, e.g. before the first sample is rendered or
+	 *   after the texture is cleared, or if its frame cannot be read back. Null when a script error is raised.
+	 */
+	UFUNCTION(meta = (PythonCallable), Category = "Media|MediaTexture")
+	UMediaTextureFrameResult* ReadFrameAsync();
 	
 	/**
 	 * Creates a new resource for the texture, and updates any cached references to the resource.

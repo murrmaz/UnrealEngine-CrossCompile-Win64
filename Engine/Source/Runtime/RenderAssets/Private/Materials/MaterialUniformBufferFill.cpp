@@ -43,6 +43,7 @@ public:
 	void WriteTextureSize(uint32 Offset, int32 NumComponents, const UTexture* Texture, const USparseVolumeTexture* SparseVolumeTexture, bool bTexelSize);
 	void WriteRuntimeVirtualTextureUniform(uint32 Offset, int32 NumComponents, bool bDouble, const URuntimeVirtualTexture* Texture, int32 VectorIndex);
 	void WriteVirtualTextureUniform(uint32 Offset, const IAllocatedVirtualTexture* AllocatedVT, int32 LayerIndex);
+	void WriteVirtualTextureFallbackUniform(uint32 Offset, uint32 InFallbackColor);
 	void WriteVirtualTexturePageTableUniform(uint32 Offset, const IAllocatedVirtualTexture* AllocatedVT, int32 VectorIndex);
 	void WriteSparseVolumeTextureUniform(uint32 Offset, const USparseVolumeTexture* Texture, int32 VectorIndex);
 	void WriteVirtualTextureCollectionUniform(uint32 Offset, const UTextureCollection* Collection, int32 VectorIndex);
@@ -187,6 +188,14 @@ void FMaterialUniformBufferWriter::WriteVirtualTextureUniform(uint32 Offset, con
 	{
 		AllocatedVT->GetPackedUniform(&Uniform, LayerIndex);
 	}
+	Buffer.WriteWords(Offset, &Uniform, 4);
+}
+
+void FMaterialUniformBufferWriter::WriteVirtualTextureFallbackUniform(uint32 Offset, uint32 InFallbackColor)
+{
+	// The page table uniform stays zero, which makes the shader return this color.
+	FUintVector4 Uniform(ForceInitToZero);
+	Uniform.X = InFallbackColor;
 	Buffer.WriteWords(Offset, &Uniform, 4);
 }
 
@@ -465,6 +474,7 @@ const UTexture* ResolveTexture(const FMaterialRenderContext& Context, EMaterialT
 struct FVirtualTextureBinding
 {
 	const IAllocatedVirtualTexture* AllocatedVT = nullptr;
+	int32 StackIndex = INDEX_NONE;
 	int32 LayerIndex = 0;
 
 	// The texture is a streaming one or a runtime one.
@@ -487,6 +497,7 @@ FVirtualTextureBinding ResolveVirtualTexture(const FMaterialRenderContext& Conte
 			if (LayerIndex != INDEX_NONE)
 			{
 				Binding.AllocatedVT = AllocatedVTs.IsValidIndex(StackIndex) ? AllocatedVTs[StackIndex] : nullptr;
+				Binding.StackIndex = StackIndex;
 				Binding.LayerIndex = LayerIndex;
 				break;
 			}
@@ -505,7 +516,7 @@ FVirtualTextureBinding ResolveVirtualTexture(const FMaterialRenderContext& Conte
 
 } // namespace
 
-RENDERASSETS_API void FillMaterialUniformBuffer(const FMaterialRenderContext& Context, const FMaterialUniformTable& UniformTable, TConstArrayView<IAllocatedVirtualTexture*> AllocatedVTs, FMaterialUniformBuffer& Buffer)
+RENDERASSETS_API void FillMaterialUniformBuffer(const FMaterialRenderContext& Context, const FMaterialUniformTable& UniformTable, TConstArrayView<IAllocatedVirtualTexture*> AllocatedVTs, TConstArrayView<FVTAllocationFallback> InVTAllocationFallbacks, FMaterialUniformBuffer& Buffer)
 {
 	check(IsInParallelRenderingThread());
 	check(AllocatedVTs.Num() == UniformTable.VTStacks.Num());
@@ -585,7 +596,15 @@ RENDERASSETS_API void FillMaterialUniformBuffer(const FMaterialRenderContext& Co
 			case EMaterialUniformValue::VirtualTexture:
 			{
 				const FVirtualTextureBinding Binding = ResolveVirtualTexture(Context, UniformTable, AllocatedVTs, SourceIndex);
-				Writer.WriteVirtualTextureUniform(Offset, Binding.AllocatedVT, Binding.LayerIndex);
+				if (Binding.AllocatedVT == nullptr && InVTAllocationFallbacks.IsValidIndex(Binding.StackIndex))
+				{
+					// The stack is waiting to be allocated, it has a fallback color for each of its layers.
+					Writer.WriteVirtualTextureFallbackUniform(Offset, InVTAllocationFallbacks[Binding.StackIndex].PackedLayerColor[Binding.LayerIndex]);
+				}
+				else
+				{
+					Writer.WriteVirtualTextureUniform(Offset, Binding.AllocatedVT, Binding.LayerIndex);
+				}
 				break;
 			}
 

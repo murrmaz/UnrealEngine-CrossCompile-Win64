@@ -531,6 +531,9 @@ protected:
 	/** Called from the editor when a blueprint object replacement has occurred */
 	UE_API void OnObjectsReplaced(const TMap<UObject*, UObject*>& OldToNewInstanceMap);
 
+	/** Updates the shape actor of a control whose selection times changed. */
+	UE_API void OnControlSelectionTimesChanged(const UControlRig* InControlRig, FName InControlName);
+
 	/** Copy control visibility from the source rig (and its modules if necessary) to the target rig */ 
 	UE_API void CopyControlsVisibility(const UControlRig* SourceRig, UControlRig* TargetRig);
 
@@ -748,6 +751,7 @@ private:
 
 	// world clean up handlers
 	FDelegateHandle OnWorldCleanupHandle;
+	FDelegateHandle OnControlSelectionTimesChangedHandle;
 	UE_API void OnWorldCleanup(UWorld* World, bool bSessionEnded, bool bCleanupResources);
 	UWorld* WorldPtr = nullptr;
 

@@ -73,7 +73,9 @@ void ULevelInstanceAdapter::ForEachModifierInLevelInstance(TFunctionRef<void(Mes
 	{
 		const ULevelInstanceSubsystem* LevelInstanceSubsystem = GetWorld()->GetSubsystem<ULevelInstanceSubsystem>();
 
-		if (ensure(LevelInstanceSubsystem != nullptr && !LevelInstanceSubsystem->IsEditingLevelInstance(LevelInstance)))
+		// While the level instance is in any edit mode, its level holds the actors being edited, not instanced copies.
+		// Don't touch them.
+		if ((LevelInstanceSubsystem != nullptr) && !LevelInstance->IsInAnyEditMode())
 		{
 			LevelInstanceSubsystem->ForEachActorInLevelInstance(LevelInstance, [InOp](AActor* SubActor)
 			{
@@ -103,7 +105,7 @@ void ULevelInstanceAdapter::OnLevelAdded(ULevel* InLevel, UWorld* InWorld)
 		return;
 	}
 
-	if (LevelInstance->IsEditing())
+	if (LevelInstance->IsInAnyEditMode())
 	{
 		OwnedModifiers.Reset();
 		return;
@@ -191,10 +193,6 @@ void ULevelInstanceAdapter::FixupModifiersInLevelInstance()
 	}
 
 	OwnedModifiers.Reset();
-
-	const ULevelInstanceSubsystem* LevelInstanceSubsystem = GetWorld()->GetSubsystem<ULevelInstanceSubsystem>();
-	check(LevelInstanceSubsystem);
-	check(LevelInstanceSubsystem->IsLoaded(LevelInstance));
 
 	ForEachModifierInLevelInstance([this](MeshPartition::UModifierComponent* Modifier)
 		{

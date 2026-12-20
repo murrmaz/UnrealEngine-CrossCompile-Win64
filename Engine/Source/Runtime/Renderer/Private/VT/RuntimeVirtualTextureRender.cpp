@@ -31,10 +31,12 @@
 #include "VT/RuntimeVirtualTextureSceneExtension.h"
 #include "VT/RuntimeVirtualTextureSceneProxy.h"
 #include "VT/VirtualTextureSystem.h"
+#include "ProfilingDebugging/CountersTrace.h"
 
 CSV_DECLARE_CATEGORY_EXTERN(VirtualTexturing);
 
-DECLARE_DWORD_COUNTER_STAT(TEXT("Num pages rendered"), STAT_RenderedPages, STATGROUP_VirtualTexturing);
+/** Running total of runtime virtual texture pages rendered. */
+TRACE_DECLARE_INT_COUNTER(VTRuntimePagesRendered, TEXT("VirtualTexturing/RuntimeVirtualTexture/PagesRendered"));
 
 namespace RuntimeVirtualTexture
 {
@@ -2205,7 +2207,7 @@ namespace RuntimeVirtualTexture
 	void RenderPage(FRDGBuilder& GraphBuilder, FBatchRenderContext const& BatchRenderContext, int32 PageIndex)
 	{
 		CSV_CUSTOM_STAT(VirtualTexturing, RenderedPages, 1, ECsvCustomStatOp::Accumulate);
-		INC_DWORD_STAT_BY(STAT_RenderedPages, 1);
+		TRACE_COUNTER_INCREMENT(VTRuntimePagesRendered);
 
 		FRenderGraphSetup const& GraphSetup = BatchRenderContext.GraphSetup;
 		FRenderPageBatchDesc const& BatchDesc = BatchRenderContext.BatchDesc;

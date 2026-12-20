@@ -25,6 +25,13 @@
 #include "AnimationUtils.h"
 #include "ChaosVDRuntimeModule.h"
 #include "UObject/Package.h"
+#include "Dataflow/DataflowContextObject.h"
+
+#if WITH_EDITOR
+#include "Editor.h"
+#include "PhysicsAssetEditorModule.h"
+#include "Subsystems/AssetEditorSubsystem.h"
+#endif
 
 #define LOCTEXT_NAMESPACE "PhysicsAssetDataflowNodes"
 
@@ -82,6 +89,35 @@ void FDataflowPhysicsAssetTerminalNode::Evaluate(UE::Dataflow::FContext& Context
 	// Evaluates the graph without writing the asset, so errors are reported even when SetAssetValue is not called
 	GetValue(Context, &State);
 }
+
+#if WITH_EDITOR
+void FDataflowPhysicsAssetTerminalNode::OnDoubleClicked(UE::Dataflow::FContext* Context) const
+{
+	// same target as SetAssetValue, but we read the property rather than evaluating a connected input on a click
+	UPhysicsAsset* Target = PhysicsAsset;
+	if (!Target && Context)
+	{
+		if (const UE::Dataflow::FEngineContext* EngineContext = Context->AsType<UE::Dataflow::FEngineContext>())
+		{
+			Target = Cast<UPhysicsAsset>(EngineContext->GetBoundAsset());
+		}
+	}
+	if (!Target)
+	{
+		return;
+	}
+
+	// a physics asset with a Dataflow opens in the Dataflow editor, so going through the asset editor subsystem would bring us back here
+	// instead we focus the physics asset editor if it is already open, and create it directly otherwise
+	UAssetEditorSubsystem* AssetEditorSubsystem = GEditor ? GEditor->GetEditorSubsystem<UAssetEditorSubsystem>() : nullptr;
+	if (AssetEditorSubsystem && AssetEditorSubsystem->FindEditorForAsset(Target, /*bFocusIfOpen*/true))
+	{
+		return;
+	}
+	IPhysicsAssetEditorModule& PhysicsAssetEditorModule = FModuleManager::LoadModuleChecked<IPhysicsAssetEditorModule>("PhysicsAssetEditor");
+	PhysicsAssetEditorModule.CreatePhysicsAssetEditor(EToolkitMode::Standalone, nullptr, Target);
+}
+#endif
 
 void UE::Dataflow::RegisterPhysicsAssetTerminalNode()
 {

@@ -6,6 +6,7 @@
 #include "ActorForWorldTransforms.h"
 #include "MovieSceneBinding.h"
 #include "Misc/Guid.h"
+#include "Templates/Function.h"
 
 #include "Channels/MovieSceneFloatChannel.h"
 #include "Channels/MovieSceneBoolChannel.h"
@@ -281,6 +282,11 @@ struct FEvalHelpers
 	//The main evaluation function to use a sparse set of times and caclculate their world transforms for a set of sequencer actors/control rigs.
 	static UE_API bool CalculateWorldTransforms(UWorld* World, ISequencer* Sequencer, const FFrameTimeByIndex& FrameTimeByIndex,
 		const TArray<int32>& Indices, TArray<FActorAndWorldTransforms>& Actors, TMap<UControlRig*, FControlRigAndWorldTransforms>& ControlRigs);
+
+	//Same as above, calling OnFrameEvaluated(Index) after each frame index is evaluated, while the world is still posed at that frame.
+	static UE_API bool CalculateWorldTransforms(UWorld* World, ISequencer* Sequencer, const FFrameTimeByIndex& FrameTimeByIndex,
+		const TArray<int32>& Indices, TArray<FActorAndWorldTransforms>& Actors, TMap<UControlRig*, FControlRigAndWorldTransforms>& ControlRigs,
+		TFunctionRef<void(int32 /*Index*/)> OnFrameEvaluated);
 
 	//Evaluate sequencer for the relevant tracks, making sure depencencies such as constraints and control rigs also tick
 	static UE_API bool EvaluateSequencer(UWorld* World, ISequencer* Sequencer, const TSet<const UMovieSceneTrack*>& RelevantTracks);

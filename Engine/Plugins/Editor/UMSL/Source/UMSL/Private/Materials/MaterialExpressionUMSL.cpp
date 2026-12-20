@@ -271,7 +271,7 @@ static FGuid GetParameterId(const FParameter& Parameter)
 static int32 GetCurveAtlasRow(const FParameter& Parameter)
 {
 	int32 Row = 0;
-	if (Parameter.Atlas && Parameter.Curve && !Parameter.Atlas->GetCurveIndex(Parameter.Curve, Row))
+	if (Parameter.Atlas && Parameter.Curve && !Parameter.Atlas->GetEditorCurveIndex(Parameter.Curve, Row))
 	{
 		Row = 0;
 	}
@@ -900,7 +900,7 @@ static FString ValidateParameter(const UMaterialExpressionUMSL& Expression, cons
 			}
 		}
 	}
-	if (Parameter.Type == EParameterType::CurveAtlasRow && Parameter.Atlas && Parameter.Curve && !Parameter.Atlas->GradientCurves.Contains(Parameter.Curve))
+	if (Parameter.Type == EParameterType::CurveAtlasRow && Parameter.Atlas && Parameter.Curve && !Parameter.Atlas->GetGradientCurves().Contains(Parameter.Curve))
 	{
 		return FString::Printf(TEXT("Curve '%s' of parameter '%s' is not in atlas '%s'."), *Parameter.Curve->GetName(), *Name, *Parameter.Atlas->GetName());
 	}

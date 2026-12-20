@@ -448,7 +448,11 @@ public:
 	// @param bSkipInvalidModifiers If true, silently skip null modifiers. (Otherwise, we will still skip them but will trigger an ensure)
 	void ForAllModifiers(TFunctionRef<bool(MeshPartition::UModifierComponent*)> InFunc, bool bSkipInvalidModifiers = false) const;
 
-	void ForEachBase(TFunctionRef<bool(MeshPartition::UModifierComponent*)> InFunc) const;
+	// @param bSkipInvalidModifiers If true, silently skip null bases. (Otherwise, we will still skip them but will trigger an ensure)
+	void ForEachBase(TFunctionRef<bool(MeshPartition::UModifierComponent*)> InFunc, bool bSkipInvalidModifiers = false) const;
+
+	/** @return true if any base of the group no longer resolves, because it was deleted or unloaded. */
+	bool HasUnresolvedBase() const;
 
 	void ForEachModifier(TFunctionRef<bool(MeshPartition::UModifierComponent*)> InFunc) const;
 

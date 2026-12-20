@@ -49,8 +49,6 @@
 #include "Materials/MaterialExpressionChannelMaskParameter.h"
 #include "Materials/MaterialExpressionClamp.h"
 #include "Materials/MaterialExpressionClip.h"
-#include "Materials/MaterialExpressionCollectionParameter.h"
-#include "Materials/MaterialExpressionCollectionTransform.h"
 #include "Materials/MaterialExpressionColorRamp.h"
 #include "Materials/MaterialExpressionComponentMask.h"
 #include "Materials/MaterialExpressionConstant2Vector.h"
@@ -112,7 +110,6 @@
 #include "Materials/MaterialExpressionOneMinus.h"
 #include "Materials/MaterialExpressionPanner.h"
 #include "Materials/MaterialExpressionParameter.h"
-#include "Materials/MaterialExpressionParticleSubUV.h"
 #include "Materials/MaterialExpressionPixelDepth.h"
 #include "Materials/MaterialExpressionPixelNormalWS.h"
 #include "Materials/MaterialExpressionPower.h"
@@ -139,19 +136,14 @@
 #include "Materials/MaterialExpressionSubtract.h"
 #include "Materials/MaterialExpressionTangent.h"
 #include "Materials/MaterialExpressionTemporalSobol.h"
-#include "Materials/MaterialExpressionTextureCollection.h"
-#include "Materials/MaterialExpressionTextureCollectionParameter.h"
 #include "Materials/MaterialExpressionTextureCoordinate.h"
 #include "Materials/MaterialExpressionTextureObject.h"
-#include "Materials/MaterialExpressionTextureObjectFromCollection.h"
 #include "Materials/MaterialExpressionTextureObjectParameter.h"
 #include "Materials/MaterialExpressionTextureProperty.h"
 #include "Materials/MaterialExpressionTextureSample.h"
 #include "Materials/MaterialExpressionTextureSampleParameter.h"
-#include "Materials/MaterialExpressionTextureSampleParameter2DArray.h"
 #include "Materials/MaterialExpressionTextureSampleParameterCube.h"
 #include "Materials/MaterialExpressionTextureSampleParameterSubUV.h"
-#include "Materials/MaterialExpressionTextureSampleParameterVolume.h"
 #include "Materials/MaterialExpressionTime.h"
 #include "Materials/MaterialExpressionTransform.h"
 #include "Materials/MaterialExpressionTransformPosition.h"
@@ -571,72 +563,6 @@ static FValueRef SceneTextureExpressionTexCoords(FMaterialEmitter& Em, FValueRef
 	return MaterialTranslation::EmitSceneTextureUV(Em, SceneTextureInput, UV, DefaultOffset != nullptr, bClamped);
 }
 
-// Inherits from UMaterialExpressionTextureSample, but uses different particle specific UVs, and optionally supports blending two different texture samples.
-void UMaterialExpressionParticleSubUV::Build(FMaterialEmitter& Em)
-{
-	EMaterialSamplerType ReadSamplerType;
-	FValueRef TextureValue = BuildTextureValue(Em, ReadSamplerType);
-	UE_MIR_CHECK(Em, TextureValue);
-	if (!TextureValue)
-	{
-		return;
-	}
-
-	MaterialTranslation::BuildParticleSubUV(Em, this, TextureValue, ReadSamplerType, bBlend, {});
-}
-
-void UMaterialExpressionTextureSampleParameter2DArray::Build(FMaterialEmitter& Em)
-{
-	BuildTextureSampleParameterWithCoordinatesInput(Em);
-}
-
-void UMaterialExpressionTextureSampleParameterVolume::Build(FMaterialEmitter& Em)
-{
-	BuildTextureSampleParameterWithCoordinatesInput(Em);
-}
-
-// Shared output emission for UMaterialExpressionTextureCollection and UMaterialExpressionTextureCollectionParameter.
-// Output 0 is the collection value, output 1 is its runtime element count.
-static void EmitTextureCollectionOutputs(FMaterialEmitter& Em, FValueRef CollectionValue)
-{
-	Em.Output(0, CollectionValue);
-	Em.Output(1, Em.TextureCollectionCount(CollectionValue));
-}
-
-void UMaterialExpressionTextureCollection::Build(FMaterialEmitter& Em)
-{
-	EmitTextureCollectionOutputs(Em, Em.TextureCollectionUniform(NAME_None, TextureCollection));
-}
-
-void UMaterialExpressionTextureCollectionParameter::Build(FMaterialEmitter& Em)
-{
-	EmitTextureCollectionOutputs(Em, BuildParameterValue(Em, this));
-}
-
-// Maps the front-end ETextureCollectionMemberType to the MIR FType expected by Em.TextureFromCollection.
-// Keeps the enum confined to the material-graph adapter layer; MIR speaks only in FType.
-static MIR::FType MIRTypeForCollectionMember(ETextureCollectionMemberType MemberType)
-{
-	switch (MemberType)
-	{
-		case ETextureCollectionMemberType::Texture2D:        return MIR::FType::MakeTexture2D();
-		case ETextureCollectionMemberType::TextureCube:      return MIR::FType::MakeTextureCube();
-		case ETextureCollectionMemberType::Texture2DArray:   return MIR::FType::MakeTexture2DArray();
-		case ETextureCollectionMemberType::TextureCubeArray: return MIR::FType::MakeTextureCubeArray();
-		case ETextureCollectionMemberType::TextureVolume:    return MIR::FType::MakeTexture3D();
-	}
-	checkNoEntry();
-	return MIR::FType::MakeTexture2D();
-}
-
-void UMaterialExpressionTextureObjectFromCollection::Build(FMaterialEmitter& Em)
-{
-	FValueRef CollectionValue = Em.InputDefault(&TextureCollection, [&Em, this] { return Em.TextureCollectionUniform(NAME_None, TextureCollectionObject); });
-	FValueRef IndexValue = Em.InputDefaultInt(&CollectionIndex, ConstCollectionIndex);
-
-	Em.Output(0, Em.TextureFromCollection(CollectionValue, IndexValue, MIRTypeForCollectionMember(TextureType)));
-}
-
 void UMaterialExpressionTextureProperty::Build(FMaterialEmitter& Em)
 {
 	MIR::FValueRef TextureValue = Em.Input(&TextureObject);
@@ -705,7 +631,7 @@ void UMaterialExpressionCurveAtlasRowParameter::Build(FMaterialEmitter& Em)
 	{
 		Slot = Em.CustomPrimitiveDataFloat1(PrimitiveDataIndex, this);
 	}
-	else if (Curve && Atlas->GetCurveIndex(Curve, CurveIndex))
+	else if (Curve && Atlas->GetEditorCurveIndex(Curve, CurveIndex))
 	{
 		// Retrieve the curve index directly from the atlas rather than relying on the scalar parameter defaults
 		Slot = Em.NamedPrimitiveUniform(ParameterName, Em.ConstantFloat((float)CurveIndex));
@@ -1956,159 +1882,6 @@ void UMaterialExpressionAggregate::Build(FMaterialEmitter& Em)
 	{
 		Em.Output(i + 1, Em.Subscript(Prototype, Entries[i].AttributeIndex));
 	}
-}
-
-// Returns null on success, otherwise the error value for the caller to flow.
-static FValueRef GetExpressionCollectionParameter(FMaterialEmitter& Em, UMaterialParameterCollection* Collection, FName ParameterName, const FGuid& ParameterId, int32& OutParamIndex, int32& OutComponentIndex)
-{
-	if (!Collection)
-	{
-		return Em.Errorf(TEXT("CollectionParameter has invalid Collection!"));
-	}
-
-	Collection->GetParameterIndex(ParameterId, OutParamIndex, OutComponentIndex);
-	if (OutParamIndex == INDEX_NONE)
-	{
-		return Em.Errorf(TEXT("CollectionParameter has invalid parameter %s"), *ParameterName.ToString());
-	}
-
-	return {};
-}
-
-void UMaterialExpressionCollectionParameter::Build(FMaterialEmitter& Em)
-{
-	int32 ParameterIndex = INDEX_NONE;
-	int32 ComponentIndex = INDEX_NONE;
-	UE_MIR_CHECK(Em, GetExpressionCollectionParameter(Em, Collection, ParameterName, ParameterId, ParameterIndex, ComponentIndex));
-
-	Em.Output(0, Em.ParameterCollectionMember(Collection, ParameterId));
-}
-
-void UMaterialExpressionCollectionTransform::Build(FMaterialEmitter& Em)
-{
-	int32 ParameterIndex = INDEX_NONE;
-	int32 ComponentIndex = INDEX_NONE;
-	UE_MIR_CHECK(Em, GetExpressionCollectionParameter(Em, Collection, ParameterName, ParameterId, ParameterIndex, ComponentIndex));
-
-	if (ComponentIndex != INDEX_NONE)
-	{
-		UE_MIR_ERROR(Em, TEXT("CollectionTransform parameter %s is scalar, vectors are required"), *ParameterName.ToString());
-	}
-
-	FValueRef Value = Em.CheckIsPrimitive(Em.Input(&Input));
-
-	UE_MIR_CHECK(Em, Value);
-
-	// Compatibility mode: a connected input with no value gives no value.
-	if (!Value)
-	{
-		return;
-	}
-
-	if (!Value->Type.IsAnyFloat() || Value->Type.GetPrimitive().NumRows != 1 || Value->Type.GetPrimitive().NumColumns < 3)
-	{
-		UE_MIR_ERROR(Em, TEXT("CollectionTransform requires float3 vector input"));
-	}
-
-	int32 NumVectors = 0;
-	if (TransformType == EParameterCollectionTransformType::Position || TransformType == EParameterCollectionTransformType::Projection)
-	{
-		if (ParameterIndex + 4 > Collection->GetTotalVectorStorage())
-		{
-			UE_MIR_ERROR(Em, TEXT("CollectionTransform parameter %s requires 4 vectors for Position or Projection matrix"), *ParameterName.ToString());
-		}
-		NumVectors = 4;
-	}
-	else if (TransformType == EParameterCollectionTransformType::Vector)
-	{
-		if (ParameterIndex + 3 > Collection->GetTotalVectorStorage())
-		{
-			UE_MIR_ERROR(Em, TEXT("CollectionTransform parameter %s requires 3 vectors for Vector matrix"), *ParameterName.ToString());
-		}
-		NumVectors = 3;
-	}
-	else
-	{
-		check(TransformType == EParameterCollectionTransformType::LocalToWorld || TransformType == EParameterCollectionTransformType::WorldToLocal);
-		if (ParameterIndex + 5 > Collection->GetTotalVectorStorage())
-		{
-			UE_MIR_ERROR(Em, TEXT("CollectionTransform parameter %s requires 5 vectors for LWC Matrix"), *ParameterName.ToString());
-		}
-		NumVectors = 5;
-	}
-
-	TArray<FValueRef, TFixedAllocator<5>> CollectionParameters;
-
-	for (int32 i = 0; i < NumVectors; i++)
-	{
-		CollectionParameters.Add(Em.ParameterCollectionVector(Collection, ParameterIndex + i));
-	}
-
-	MIR::FValueRef Result;
-
-	// Matrix transforms cobbled together from primitive ops (rather than using mul or LWCMultiply), so analytic derivatives are supported for free
-	if (TransformType == EParameterCollectionTransformType::Vector)
-	{
-		// Treat input as a direction vector (w = 0)
-		Value = Em.Cast(Value, MIR::FType::MakeFloatVector(3));
-
-		Result =        Em.Multiply(Em.Subscript(Value, 0), Em.Swizzle(CollectionParameters[0], MIR::FSwizzleMask::XYZ()));
-		Result = Em.Add(Em.Multiply(Em.Subscript(Value, 1), Em.Swizzle(CollectionParameters[1], MIR::FSwizzleMask::XYZ())), Result);
-		Result = Em.Add(Em.Multiply(Em.Subscript(Value, 2), Em.Swizzle(CollectionParameters[2], MIR::FSwizzleMask::XYZ())), Result);
-	}
-	else if (TransformType == EParameterCollectionTransformType::Projection)
-	{
-		// Optimized to save many ALU for a standard perspective or orthographic projection matrix, where most of the elements of the matrix are zero.
-		Result = Em.Vector4(
-			Em.Multiply(Em.Subscript(Value, 0), Em.Subscript(CollectionParameters[0], 0)),														// Value.x * Matrix._00
-			Em.Multiply(Em.Subscript(Value, 1), Em.Subscript(CollectionParameters[1], 1)),														// Value.y * Matrix._11
-			Em.Add(Em.Multiply(Em.Subscript(Value, 2), Em.Subscript(CollectionParameters[2], 2)), Em.Subscript(CollectionParameters[3], 2)),	// Value.z * Matrix._22 + Matrix._32
-			Em.Add(Em.Multiply(Em.Subscript(Value, 2), Em.Subscript(CollectionParameters[2], 3)), Em.Subscript(CollectionParameters[3], 3)));	// Value.z * Matrix._23 + Matrix._33
-	}
-	else
-	{
-		// Position, LocalToWorld, WorldToLocal
-		if (TransformType == EParameterCollectionTransformType::WorldToLocal)
-		{
-			// Pre subtract tile value, to convert this to float (LWC inverse matrices have their tile negated, so adding means we are subtracting the tile value).
-			// The tile value only applies to XYZ -- if the input Value has a fourth component, the Add operation will pad the tile argument with zero if needed.
-			Value = Em.Add(Em.CastToScalarKind(Value, MIR::EScalarKind::Double), Em.LWCTile(Em.Swizzle(CollectionParameters[4], MIR::FSwizzleMask::XYZ())));
-		}
-
-		Value = Em.CastToFloatKind(Value);
-
-		// If a 3-element vector is provided as input, we want to generate a 3-element vector as output.  Swizzle the collection parameters to achieve this.
-		if (Value->Type.GetPrimitive().NumColumns == 3)
-		{
-			for (int32 i = 0; i < 4; i++)
-			{
-				CollectionParameters[i] = Em.Swizzle(CollectionParameters[i], MIR::FSwizzleMask::XYZ());
-			}
-		}
-
-		Result =        Em.Multiply(Em.Subscript(Value, 0), CollectionParameters[0]);
-		Result = Em.Add(Em.Multiply(Em.Subscript(Value, 1), CollectionParameters[1]), Result);
-		Result = Em.Add(Em.Multiply(Em.Subscript(Value, 2), CollectionParameters[2]), Result);
-
-		if (Value->Type.GetPrimitive().NumColumns == 3)
-		{
-			// Treat input as a translation vector (w = 1)
-			Result = Em.Add(CollectionParameters[3], Result);
-		}
-		else
-		{
-			// Treat input as a homogenous vector (w = user specified)
-			Result = Em.Add(Em.Multiply(Em.Subscript(Value, 3), CollectionParameters[3]), Result);
-		}
-
-		if (TransformType == EParameterCollectionTransformType::LocalToWorld)
-		{
-			// Post add tile value, to convert this to LWC
-			Result = Em.Add(Em.CastToScalarKind(Result, MIR::EScalarKind::Double), Em.LWCTile(Em.Swizzle(CollectionParameters[4], MIR::FSwizzleMask::XYZ())));
-		}
-	}
-
-	Em.Output(0, Result);
 }
 
 void UMaterialExpressionDistanceFieldApproxAO::Build(FMaterialEmitter& Em)

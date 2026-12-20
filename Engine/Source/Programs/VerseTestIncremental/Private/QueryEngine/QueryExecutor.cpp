@@ -13,30 +13,33 @@
 
 struct FExecutingQuery
 {
-	FExecutingQuery(const FExecutionRecord& InRecord, IQuerySession& Session, const FQueryRegistration& InRegistration, FFiberPool& FiberPool)
-		: Record(InRecord)
-		, Registration(InRegistration)
-		, Context(Session, InRecord.Request.Identity, InRegistration)
-		, Fiber(FiberPool, [this]() { Run(); })
+	explicit FExecutingQuery(IQuerySession& Session)
+		: Context(Session)
+		, Fiber([this]() { Run(); })
 	{
+	}
+
+	void Reset(const FExecutionRecord& InRecord, const FQueryRegistration& InRegistration)
+	{
+		Record = &InRecord;
+		Registration = &InRegistration;
+		Context.Reset(InRecord.Request.Identity, InRegistration);
 	}
 
 	void Run()
 	{
-		const FQueryRequest& Request = Record.Request;
-		Registration.Invoke(Registration.Function, Context, MakeHandleIdentity(Request.Identity, 0), MakeMemoryView(Request.Arguments));
+		const FQueryRequest& Request = Record->Request;
+		Registration->Invoke(Registration->Function, Context, MakeHandleIdentity(Request.Identity, 0), MakeMemoryView(Request.Arguments));
 	}
 
-	const FExecutionRecord& Record;
+	// Of the query it runs, or ran last
+	const FExecutionRecord* Record = nullptr;
 
-	const FQueryRegistration& Registration;
+	const FQueryRegistration* Registration = nullptr;
 
 	FQueryContext Context;
 
 	FFiber Fiber;
-
-	// Where it is in FQueryExecutor::Executions
-	int32 ExecutionIndex = INDEX_NONE;
 
 	// The one after it in the list it is in
 	FExecutingQuery* Next = nullptr;
@@ -51,12 +54,22 @@ FQueryExecutor::~FQueryExecutor() = default;
 
 void FQueryExecutor::Start(const FExecutionRecord& Record, const FQueryRegistration& Registration)
 {
-	const int32 ExecutionIndex = Executions.Add(MakeUnique<FExecutingQuery>(Record, Session, Registration, FiberPool));
-	FExecutingQuery& Executing = *Executions[ExecutionIndex];
-	Executing.ExecutionIndex = ExecutionIndex;
+	FExecutingQuery* Reused = nullptr;
+	if (Idle.IsEmpty())
+	{
+		Reused = Executions.Add_GetRef(MakeUnique<FExecutingQuery>(Session)).Get();
+	}
+	else
+	{
+		Reused = &Idle.RemoveFirst();
+		Reused->Fiber.Restart();
+	}
+
+	FExecutingQuery& Executing = *Reused;
+	Executing.Reset(Record, Registration);
 
 	QueryTrace::Start(QueryTrace::GetExecutionId(Record.Request.Identity), Registration.Name);
-	Ready.Add(Executing);
+	Ready.AddFirst(Executing);
 }
 
 FHandleIndex FQueryExecutor::ResolveForwards(FHandleIndex Handle) const
@@ -87,10 +100,10 @@ void FQueryExecutor::NotifyHandleBound(FHandleIndex Handle)
 
 	for (const FExecutingQuery* Executing = Woken.Head; Executing != nullptr; Executing = Executing->Next)
 	{
-		QueryTrace::Wake(QueryTrace::GetExecutionId(Executing->Record.Request.Identity));
+		QueryTrace::Wake(QueryTrace::GetExecutionId(Executing->Record->Request.Identity));
 		--NumWaiting;
 	}
-	Ready.Append(MoveTemp(Woken));
+	Ready.Prepend(MoveTemp(Woken));
 }
 
 FQueryRunOutcome FQueryExecutor::RunNextQuery()
@@ -99,11 +112,11 @@ FQueryRunOutcome FQueryExecutor::RunNextQuery()
 	FQueryContext& Context = Executing.Context;
 
 	FQueryRunOutcome Outcome;
-	Outcome.Query = Executing.Record.Index;
+	Outcome.Query = Executing.Record->Index;
 
 	Context.WaitingOnHandle = FHandleIndex();
 
-	const uint64 TraceId = QueryTrace::GetExecutionId(Executing.Record.Request.Identity);
+	const uint64 TraceId = QueryTrace::GetExecutionId(Executing.Record->Request.Identity);
 	QueryTrace::Resume(TraceId);
 	{
 		TGuardValue<IQueryContext*> CurrentContextGuard(GCurrentQueryContext, &Context);
@@ -115,16 +128,10 @@ FQueryRunOutcome FQueryExecutor::RunNextQuery()
 	{
 		QueryTrace::End(TraceId);
 
-		Outcome.CreatedHandles = MoveTemp(Context.CreatedHandles);
-		Outcome.OpenedHandles = MoveTemp(Context.OpenedHandles);
+		Outcome.CreatedHandles = Context.CreatedHandles;
+		Outcome.OpenedHandles = Context.OpenedHandles;
 
-		// The last one takes its place
-		const int32 ExecutionIndex = Executing.ExecutionIndex;
-		Executions.RemoveAtSwap(ExecutionIndex);
-		if (ExecutionIndex < Executions.Num())
-		{
-			Executions[ExecutionIndex]->ExecutionIndex = ExecutionIndex;
-		}
+		Idle.AddFirst(Executing);
 		return Outcome;
 	}
 

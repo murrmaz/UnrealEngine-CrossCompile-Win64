@@ -7,7 +7,6 @@
 
 #include "SceneCore.h"
 #include "SceneInterface.h"
-#include "PrimitiveDrawingUtils.h"
 #include "Misc/ConfigCacheIni.h"
 #include "DepthRendering.h"
 #include "SceneHitProxyRendering.h"

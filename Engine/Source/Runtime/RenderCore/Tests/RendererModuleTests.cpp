@@ -4,14 +4,8 @@
 #if WITH_LOW_LEVEL_TESTS
 
 #include "RendererInterface.h"
+#include "RendererModuleAccess.h"
 #include "TestHarness.h"
-
-#define UE_API RENDERCORE_API
-namespace UE::RenderCore::Private
-{
-	UE_API IRendererModule* GetOrCreateRendererModule();
-}
-#undef UE_API
 
 namespace UE::RenderCore::RendererModuleTests
 {

@@ -8,7 +8,9 @@
 #include "Curves/CurveLinearColor.h"
 #include "Curves/CurveLinearColorAtlas.h"
 #include "CurveAtlasToolset.h"
+#include "Editor.h"
 #include "ReadOnlyAssetTestHelpers.h"
+#include "ScopedTransaction.h"
 #include "ToolsetRegistry/Tests/TestAssetSandbox.h"
 #include "ToolsetRegistry/ToolCallExceptionHandler.h"
 
@@ -38,7 +40,7 @@ namespace CurveAtlasToolsetTest
 			{
 				if (UCurveLinearColorAtlas* Live = Atlas.Get())
 				{
-					Live->GradientCurves.Reset();
+					Live->GetGradientCurves().Reset();
 				}
 			}
 		}
@@ -361,6 +363,27 @@ void FCurveAtlasToolsetSpec::Define()
 			}
 		});
 
+		It(TEXT("restores the previous gradients when a set is undone"), [this]()
+		{
+			FCurveAssetSandbox Sandbox;
+			UCurveLinearColorAtlas* Atlas = Sandbox.CreateAtlas();
+			UCurveLinearColor* First = Sandbox.CreateRamp();
+			UCurveLinearColor* Second = Sandbox.CreateRamp();
+			UCurveAtlasToolset::SetGradients(Atlas, { First });
+			{
+				FScopedTransaction Transaction(FText::FromString(TEXT("CurveAtlasToolsetSpec")));
+				UCurveAtlasToolset::SetGradients(Atlas, { Second, First });
+			}
+
+			GEditor->UndoTransaction(/*bCanRedo=*/false);
+
+			const TArray<UCurveLinearColor*> Gradients = UCurveAtlasToolset::GetGradients(Atlas);
+			if (TestEqual(TEXT("One row after undo"), Gradients.Num(), 1))
+			{
+				TestTrue(TEXT("First gradient is row 0 again"), Gradients[0] == First);
+			}
+		});
+
 		It(TEXT("clears the atlas when given no gradients"), [this]()
 		{
 			FCurveAssetSandbox Sandbox;
@@ -487,6 +510,20 @@ void FCurveAtlasToolsetSpec::Define()
 				UCurveAtlasToolset::RemoveGradient(Atlas, nullptr);
 			});
 			TestTrue(TEXT("Null gradient raises"), Error.Contains(TEXT("Gradient must not be null")));
+		});
+
+		It(TEXT("raises for the atlas class default, which holds no gradients"), [this]()
+		{
+			FCurveAssetSandbox Sandbox;
+			UCurveLinearColorAtlas* Default = GetMutableDefault<UCurveLinearColorAtlas>();
+			UCurveLinearColor* Ramp = Sandbox.CreateRamp();
+			const TCHAR* Expected = TEXT("has no gradients");
+
+			TestTrue(TEXT("GetGradients raises"), CaptureError([&]() { UCurveAtlasToolset::GetGradients(Default); }).Contains(Expected));
+			TestTrue(TEXT("SetGradients raises"), CaptureError([&]() { UCurveAtlasToolset::SetGradients(Default, { Ramp }); }).Contains(Expected));
+			TestTrue(TEXT("AddGradient raises"), CaptureError([&]() { UCurveAtlasToolset::AddGradient(Default, Ramp); }).Contains(Expected));
+			TestTrue(TEXT("RemoveGradient raises"), CaptureError([&]() { UCurveAtlasToolset::RemoveGradient(Default, Ramp); }).Contains(Expected));
+			TestNull(TEXT("The class default still has no editor-only data"), Default->EditorOnlyData.Get());
 		});
 	});
 

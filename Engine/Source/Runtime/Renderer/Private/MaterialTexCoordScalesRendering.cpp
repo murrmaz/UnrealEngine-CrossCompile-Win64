@@ -5,7 +5,7 @@
 
 #if WITH_DEBUG_VIEW_MODES
 
-#include "CanvasRender.h"
+#include "CanvasRenderContext.h"
 #include "DebugViewModeHelpers.h"
 #include "MeshPassProcessor.inl"
 #include "RenderBroker.h"

@@ -28,6 +28,7 @@
 #include "StaticMeshAttributes.h"
 #include "StaticMeshBuild/StaticMeshBuildEvents.h"
 #include "StaticMeshComponentLODInfo.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshEngineData.h"
 #include "StaticMeshOperations.h"
 #include "MeshMergeModule.h"
@@ -62,7 +63,7 @@ namespace InternalEditorMeshLibrary
 	bool GenerateConvexCollision(UStaticMesh* StaticMesh, uint32 HullCount, int32 MaxHullVerts, uint32 HullPrecision)
 	{
 		// Check we have a valid StaticMesh
-		if (!StaticMesh || !StaticMesh->IsMeshDescriptionValid(0))
+		if (!StaticMesh || !StaticMesh->GetPartial<FStaticMeshEditorData>().IsMeshDescriptionValid(0))
 		{
 			return false;
 		}
@@ -144,13 +145,14 @@ namespace InternalEditorMeshLibrary
 			return false;
 		}
 
-		if (!StaticMesh->IsMeshDescriptionValid(LODIndex))
+		const FStaticMeshEditorData& EditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
+		if (!EditorData.IsMeshDescriptionValid(LODIndex))
 		{
 			UE_LOGF(LogStaticMeshEditorSubsystem, Error, "No mesh description for LOD %d.", LODIndex);
 			return false;
 		}
 
-		int32 NumUVChannels = StaticMesh->GetNumUVChannels(LODIndex);
+		int32 NumUVChannels = EditorData.GetNumUVChannels(LODIndex);
 		if (UVChannelIndex < 0 || UVChannelIndex >= NumUVChannels)
 		{
 			UE_LOGF(LogStaticMeshEditorSubsystem, Error, "The given UV channel index %d is out of bounds.", UVChannelIndex);
@@ -382,7 +384,8 @@ int32 UStaticMeshEditorSubsystem::SetLodsWithNotification(UStaticMesh* StaticMes
 	}
 
 	// If LOD 0 does not exist, warn and return
-	if (StaticMesh->GetNumSourceModels() == 0)
+	FStaticMeshEditorData& EditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
+	if (EditorData.GetNumSourceModels() == 0)
 	{
 		UE_LOGF(LogStaticMeshEditorSubsystem, Error, "SetLODs: This StaticMesh does not have LOD 0.");
 		return -1;
@@ -409,28 +412,28 @@ int32 UStaticMeshEditorSubsystem::SetLodsWithNotification(UStaticMesh* StaticMes
 	}
 
 	// Resize array of LODs to only keep LOD 0
-	StaticMesh->SetNumSourceModels(1);
+	EditorData.SetNumSourceModels(1);
 
 	// Set up LOD 0
-	StaticMesh->GetSourceModel(0).ReductionSettings.PercentTriangles = ReductionOptions.ReductionSettings[0].PercentTriangles;
-	StaticMesh->GetSourceModel(0).ScreenSize = ReductionOptions.ReductionSettings[0].ScreenSize;
+	EditorData.GetSourceModel(0).ReductionSettings.PercentTriangles = ReductionOptions.ReductionSettings[0].PercentTriangles;
+	EditorData.GetSourceModel(0).ScreenSize = ReductionOptions.ReductionSettings[0].ScreenSize;
 
 	int32 LODIndex = 1;
 	for (; LODIndex < ReductionOptions.ReductionSettings.Num(); ++LODIndex)
 	{
 		// Create new SourceModel for new LOD
-		FStaticMeshSourceModel& SrcModel = StaticMesh->AddSourceModel();
+		FStaticMeshSourceModel& SrcModel = EditorData.AddSourceModel();
 
 		// Copy settings from previous LOD
-		SrcModel.BuildSettings = StaticMesh->GetSourceModel(LODIndex - 1).BuildSettings;
-		SrcModel.ReductionSettings = StaticMesh->GetSourceModel(LODIndex - 1).ReductionSettings;
+		SrcModel.BuildSettings = EditorData.GetSourceModel(LODIndex - 1).BuildSettings;
+		SrcModel.ReductionSettings = EditorData.GetSourceModel(LODIndex - 1).ReductionSettings;
 
 		// Modify reduction settings based on user's requirements
 		SrcModel.ReductionSettings.PercentTriangles = ReductionOptions.ReductionSettings[LODIndex].PercentTriangles;
 		SrcModel.ScreenSize = ReductionOptions.ReductionSettings[LODIndex].ScreenSize;
 
 		// Stop when reaching maximum of supported LODs
-		if (StaticMesh->GetNumSourceModels() == MAX_STATIC_MESH_LODS)
+		if (EditorData.GetNumSourceModels() == MAX_STATIC_MESH_LODS)
 		{
 			break;
 		}
@@ -469,13 +472,14 @@ void UStaticMeshEditorSubsystem::GetLodReductionSettings(const UStaticMesh* Stat
 	}
 
 	// If LOD 0 does not exist, warn and return
-	if (LodIndex < 0 || StaticMesh->GetNumSourceModels() <= LodIndex)
+	const FStaticMeshEditorData& EditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
+	if (LodIndex < 0 || EditorData.GetNumSourceModels() <= LodIndex)
 	{
 		UE_LOGF(LogStaticMeshEditorSubsystem, Error, "GetLodReductionSettings: Invalid LOD index.");
 		return;
 	}
 
-	const FStaticMeshSourceModel& LODModel = StaticMesh->GetSourceModel(LodIndex);
+	const FStaticMeshSourceModel& LODModel = EditorData.GetSourceModel(LodIndex);
 
 	// Copy over the reduction settings
 	OutReductionOptions = LODModel.ReductionSettings;
@@ -497,7 +501,8 @@ void UStaticMeshEditorSubsystem::SetLodReductionSettings(UStaticMesh* StaticMesh
 	}
 
 	// If LOD 0 does not exist, warn and return
-	if (LodIndex < 0 || StaticMesh->GetNumSourceModels() <= LodIndex)
+	FStaticMeshEditorData& EditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
+	if (LodIndex < 0 || EditorData.GetNumSourceModels() <= LodIndex)
 	{
 		UE_LOGF(LogStaticMeshEditorSubsystem, Error, "SetLodReductionSettings: Invalid LOD index.");
 		return;
@@ -514,7 +519,7 @@ void UStaticMeshEditorSubsystem::SetLodReductionSettings(UStaticMesh* StaticMesh
 
 	StaticMesh->Modify();
 
-	FStaticMeshSourceModel& LODModel = StaticMesh->GetSourceModel(LodIndex);
+	FStaticMeshSourceModel& LODModel = EditorData.GetSourceModel(LodIndex);
 
 	// Copy over the reduction settings
 	LODModel.ReductionSettings = ReductionOptions;
@@ -545,13 +550,14 @@ void UStaticMeshEditorSubsystem::GetLodBuildSettings(const UStaticMesh* StaticMe
 	}
 
 	// If LOD 0 does not exist, warn and return
-	if (LodIndex < 0 || StaticMesh->GetNumSourceModels() <= LodIndex)
+	const FStaticMeshEditorData& EditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
+	if (LodIndex < 0 || EditorData.GetNumSourceModels() <= LodIndex)
 	{
 		UE_LOGF(LogStaticMeshEditorSubsystem, Error, "GetLodBuildSettings: Invalid LOD index.");
 		return;
 	}
 
-	const FStaticMeshSourceModel& LODModel = StaticMesh->GetSourceModel(LodIndex);
+	const FStaticMeshSourceModel& LODModel = EditorData.GetSourceModel(LodIndex);
 
 	// Copy over the reduction settings
 	OutBuildOptions = LODModel.BuildSettings;
@@ -573,7 +579,8 @@ void UStaticMeshEditorSubsystem::SetLodBuildSettings(UStaticMesh* StaticMesh, co
 	}
 
 	// If LOD 0 does not exist, warn and return
-	if (LodIndex < 0 || StaticMesh->GetNumSourceModels() <= LodIndex)
+	FStaticMeshEditorData& EditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
+	if (LodIndex < 0 || EditorData.GetNumSourceModels() <= LodIndex)
 	{
 		UE_LOGF(LogStaticMeshEditorSubsystem, Error, "SetLodBuildSettings: Invalid LOD index.");
 		return;
@@ -590,7 +597,7 @@ void UStaticMeshEditorSubsystem::SetLodBuildSettings(UStaticMesh* StaticMesh, co
 
 	StaticMesh->Modify();
 
-	FStaticMeshSourceModel& LODModel = StaticMesh->GetSourceModel(LodIndex);
+	FStaticMeshSourceModel& LODModel = EditorData.GetSourceModel(LodIndex);
 
 	// Copy over the build settings
 	LODModel.BuildSettings = BuildOptions;
@@ -625,7 +632,7 @@ bool UStaticMeshEditorSubsystem::SetLODGroup(UStaticMesh* StaticMesh, FName LODG
 	}
 
 	TArray<FName> LODGroups;
-	UStaticMesh::GetLODGroups(LODGroups);
+	FStaticMeshEditorData::GetLODGroups(LODGroups);
 	
 	if(LODGroups.Contains(LODGroup))
 	{
@@ -640,7 +647,7 @@ bool UStaticMeshEditorSubsystem::SetLODGroup(UStaticMesh* StaticMesh, FName LODG
 			bStaticMeshIsEdited = true;
 		}
 		
-		StaticMesh->SetLODGroup(LODGroup, bRebuildImmediately);
+		StaticMesh->GetPartial<FStaticMeshEditorData>().SetLODGroup(LODGroup, bRebuildImmediately);
 
 		GWarn->EndSlowTask();
 
@@ -668,7 +675,8 @@ int32 UStaticMeshEditorSubsystem::ImportLOD(UStaticMesh* BaseStaticMesh, const i
 	}
 
 	// Make sure the LODIndex we want to add the LOD is valid
-	if (BaseStaticMesh->GetNumSourceModels() < LODIndex)
+	const FStaticMeshEditorData& EditorData = BaseStaticMesh->GetPartial<FStaticMeshEditorData>();
+	if (EditorData.GetNumSourceModels() < LODIndex)
 	{
 		UE_LOGF(LogStaticMeshEditorSubsystem, Error, "StaticMesh ImportLOD: Invalid LODIndex, the LOD index cannot be greater the the number of LOD, static mesh cannot have hole in the LOD array.");
 		return INDEX_NONE;
@@ -678,9 +686,9 @@ int32 UStaticMeshEditorSubsystem::ImportLOD(UStaticMesh* BaseStaticMesh, const i
 	const bool bSourceFileExists = FPaths::FileExists(ResolveFilename);
 	if (!bSourceFileExists)
 	{
-		if (BaseStaticMesh->IsSourceModelValid(LODIndex))
+		if (EditorData.IsSourceModelValid(LODIndex))
 		{
-			const FStaticMeshSourceModel& SourceModel = BaseStaticMesh->GetSourceModel(LODIndex);
+			const FStaticMeshSourceModel& SourceModel = EditorData.GetSourceModel(LODIndex);
 			ResolveFilename = SourceModel.SourceImportFilename.IsEmpty() ?
 				SourceModel.SourceImportFilename :
 				UAssetImportData::ResolveImportFilename(SourceModel.SourceImportFilename, nullptr);
@@ -723,17 +731,18 @@ bool UStaticMeshEditorSubsystem::ReimportAllCustomLODs(UStaticMesh* StaticMesh)
 
 	bool bResult = true;
 	int32 LODNumber = StaticMesh->GetNumLODs();
+	const FStaticMeshEditorData& EditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
 	//Iterate the static mesh LODs, start at index 1
 	for (int32 LODIndex = 1; LODIndex < LODNumber; ++LODIndex)
 	{
-		const FStaticMeshSourceModel& SourceModel = StaticMesh->GetSourceModel(LODIndex);
+		const FStaticMeshSourceModel& SourceModel = EditorData.GetSourceModel(LODIndex);
 		//Skip LOD import in the same file as the base mesh, they are already re-import
 		if (SourceModel.bImportWithBaseMesh)
 		{
 			continue;
 		}
 
-		bool bHasBeenSimplified = !StaticMesh->IsMeshDescriptionValid(LODIndex) || StaticMesh->IsReductionActive(LODIndex);
+		bool bHasBeenSimplified = !EditorData.IsMeshDescriptionValid(LODIndex) || EditorData.IsReductionActive(LODIndex);
 		if (bHasBeenSimplified)
 		{
 			continue;
@@ -770,7 +779,9 @@ int32 UStaticMeshEditorSubsystem::SetLodFromStaticMesh(UStaticMesh* DestinationS
 		return -1;
 	}
 
-	if (!SourceStaticMesh->IsSourceModelValid(SourceLodIndex))
+	const FStaticMeshEditorData& SourceEditorData = SourceStaticMesh->GetPartial<FStaticMeshEditorData>();
+	FStaticMeshEditorData& DestinationEditorData = DestinationStaticMesh->GetPartial<FStaticMeshEditorData>();
+	if (!SourceEditorData.IsSourceModelValid(SourceLodIndex))
 	{
 		UE_LOGF(LogStaticMeshEditorSubsystem, Error, "SetLodFromStaticMesh: SourceLodIndex is invalid.");
 		return -1;
@@ -787,44 +798,44 @@ int32 UStaticMeshEditorSubsystem::SetLodFromStaticMesh(UStaticMesh* DestinationS
 
 	DestinationStaticMesh->Modify();
 
-	if (DestinationStaticMesh->GetNumSourceModels() < DestinationLodIndex + 1)
+	if (DestinationEditorData.GetNumSourceModels() < DestinationLodIndex + 1)
 	{
 		// Add one LOD
-		DestinationStaticMesh->AddSourceModel();
+		DestinationEditorData.AddSourceModel();
 
-		DestinationLodIndex = DestinationStaticMesh->GetNumSourceModels() - 1;
+		DestinationLodIndex = DestinationEditorData.GetNumSourceModels() - 1;
 
 		// The newly added SourceModel won't have a MeshDescription so create it explicitly
-		DestinationStaticMesh->CreateMeshDescription(DestinationLodIndex);
+		DestinationEditorData.CreateMeshDescription(DestinationLodIndex);
 	}
 
 	// Transfers the build settings and the reduction settings.
-	const FStaticMeshSourceModel& SourceMeshSourceModel = SourceStaticMesh->GetSourceModel(SourceLodIndex);
-	FStaticMeshSourceModel& DestinationMeshSourceModel = DestinationStaticMesh->GetSourceModel(DestinationLodIndex);
+	const FStaticMeshSourceModel& SourceMeshSourceModel = SourceEditorData.GetSourceModel(SourceLodIndex);
+	FStaticMeshSourceModel& DestinationMeshSourceModel = DestinationEditorData.GetSourceModel(DestinationLodIndex);
 	DestinationMeshSourceModel.BuildSettings = SourceMeshSourceModel.BuildSettings;
 	DestinationMeshSourceModel.ReductionSettings = SourceMeshSourceModel.ReductionSettings;
 	// Base the reduction on the new lod
 	DestinationMeshSourceModel.ReductionSettings.BaseLODModel = DestinationLodIndex;
 
-	bool bDoesSourceLodUseReduction = SourceStaticMesh->IsReductionActive(SourceLodIndex);
+	bool bDoesSourceLodUseReduction = SourceEditorData.IsReductionActive(SourceLodIndex);
 
 
 	int32 BaseSourceLodIndex = bDoesSourceLodUseReduction ? SourceMeshSourceModel.ReductionSettings.BaseLODModel : SourceLodIndex;
 	bool bIsReductionSettingAproximated = false;
 
 	// Find the original mesh description for this LOD
-	while (!SourceStaticMesh->IsMeshDescriptionValid(BaseSourceLodIndex))
+	while (!SourceEditorData.IsMeshDescriptionValid(BaseSourceLodIndex))
 	{
-		if (!SourceStaticMesh->IsSourceModelValid(BaseSourceLodIndex))
+		if (!SourceEditorData.IsSourceModelValid(BaseSourceLodIndex))
 		{
 			UE_LOGF(LogStaticMeshEditorSubsystem, Error, "SetLodFromStaticMesh: The SourceStaticMesh is in a invalid state.");
 			return -1;
 		}
 
-		const FMeshReductionSettings& PossibleSourceMeshReductionSetting = SourceStaticMesh->GetSourceModel(BaseSourceLodIndex).ReductionSettings;
+		const FMeshReductionSettings& PossibleSourceMeshReductionSetting = SourceEditorData.GetSourceModel(BaseSourceLodIndex).ReductionSettings;
 		DestinationMeshSourceModel.ReductionSettings.PercentTriangles *= PossibleSourceMeshReductionSetting.PercentTriangles;
 		DestinationMeshSourceModel.ReductionSettings.PercentVertices *= PossibleSourceMeshReductionSetting.PercentVertices;
-		BaseSourceLodIndex = SourceStaticMesh->GetSourceModel(BaseSourceLodIndex).ReductionSettings.BaseLODModel;
+		BaseSourceLodIndex = SourceEditorData.GetSourceModel(BaseSourceLodIndex).ReductionSettings.BaseLODModel;
 
 		bIsReductionSettingAproximated = true;
 	}
@@ -843,10 +854,10 @@ int32 UStaticMeshEditorSubsystem::SetLodFromStaticMesh(UStaticMesh* DestinationS
 	}
 
 	// Copy the source import file.
-	DestinationMeshSourceModel.SourceImportFilename = SourceStaticMesh->GetSourceModel(BaseSourceLodIndex).SourceImportFilename;
+	DestinationMeshSourceModel.SourceImportFilename = SourceEditorData.GetSourceModel(BaseSourceLodIndex).SourceImportFilename;
 
 	// Copy the mesh description
-	const FMeshDescription* SourceMeshDescription = SourceStaticMesh->GetMeshDescription(BaseSourceLodIndex);
+	const FMeshDescription* SourceMeshDescription = SourceEditorData.GetMeshDescription(BaseSourceLodIndex);
 	if (SourceMeshDescription == nullptr)
 	{
 		UE_LOGF(LogStaticMeshEditorSubsystem, Error, "SetLodFromStaticMesh: The SourceStaticMesh %ls has no mesh description for LOD %d.",
@@ -861,7 +872,7 @@ int32 UStaticMeshEditorSubsystem::SetLodFromStaticMesh(UStaticMesh* DestinationS
 	{
 		// Create (or reset) the destination's description rather than fetch it: LODs made by
 		// reduction have none yet, and an existing one is overwritten anyway
-		FMeshDescription* DestinationMeshDescription = DestinationStaticMesh->CreateMeshDescription(DestinationLodIndex);
+		FMeshDescription* DestinationMeshDescription = DestinationEditorData.CreateMeshDescription(DestinationLodIndex);
 		if (!ensureMsgf(DestinationMeshDescription != nullptr, TEXT("SetLodFromStaticMesh: could not create a mesh description for %s LOD %d"),
 			*DestinationStaticMesh->GetName(), DestinationLodIndex))
 		{
@@ -870,7 +881,7 @@ int32 UStaticMeshEditorSubsystem::SetLodFromStaticMesh(UStaticMesh* DestinationS
 			return -1;
 		}
 		*DestinationMeshDescription = *SourceMeshDescription;
-		DestinationStaticMesh->CommitMeshDescription(DestinationLodIndex);
+		DestinationEditorData.CommitMeshDescription(DestinationLodIndex);
 	}
 
 	// Assign materials for the destination LOD
@@ -981,7 +992,7 @@ int32 UStaticMeshEditorSubsystem::GetLodCount(const UStaticMesh* StaticMesh)
 	}
 
 
-	return StaticMesh->GetNumSourceModels();
+	return StaticMesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels();
 }
 
 bool UStaticMeshEditorSubsystem::RemoveLods(UStaticMesh* StaticMesh)
@@ -1001,7 +1012,8 @@ bool UStaticMeshEditorSubsystem::RemoveLods(UStaticMesh* StaticMesh)
 
 
 	// No main LOD, skip
-	if (StaticMesh->GetNumSourceModels() == 0)
+	FStaticMeshEditorData& EditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
+	if (EditorData.GetNumSourceModels() == 0)
 	{
 		UE_LOGF(LogStaticMeshEditorSubsystem, Error, "RemoveLODs: This StaticMesh does not have LOD 0.");
 		return false;
@@ -1018,7 +1030,7 @@ bool UStaticMeshEditorSubsystem::RemoveLods(UStaticMesh* StaticMesh)
 
 	// Reduce array of source models to 1
 	StaticMesh->Modify();
-	StaticMesh->SetNumSourceModels(1);
+	EditorData.SetNumSourceModels(1);
 
 	// Request re-building of mesh with new LODs
 	StaticMesh->PostEditChange();
@@ -1089,11 +1101,12 @@ bool UStaticMeshEditorSubsystem::SetLodScreenSizes(UStaticMesh* StaticMesh, cons
 	}
 
 	// GetSourceModel(i) below is unchecked, so this must hold for every index the loop below touches.
-	if (StaticMesh->GetNumSourceModels() < StaticMesh->GetNumLODs())
+	FStaticMeshEditorData& EditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
+	if (EditorData.GetNumSourceModels() < StaticMesh->GetNumLODs())
 	{
 		UE_LOGF(LogStaticMeshEditorSubsystem, Error,
 			"SetLodScreenSizes: %ls has no editable LOD source data resident (built LODs: %d, editable source models: %d).",
-			*StaticMesh->GetName(), StaticMesh->GetNumLODs(), StaticMesh->GetNumSourceModels());
+			*StaticMesh->GetName(), StaticMesh->GetNumLODs(), EditorData.GetNumSourceModels());
 		return false;
 	}
 
@@ -1143,7 +1156,7 @@ bool UStaticMeshEditorSubsystem::SetLodScreenSizes(UStaticMesh* StaticMesh, cons
 		}
 
 		RenderData->ScreenSize[i].Default = ScreenSizeForLOD;
-		StaticMesh->GetSourceModel(i).ScreenSize = ScreenSizeForLOD;
+		EditorData.GetSourceModel(i).ScreenSize = ScreenSizeForLOD;
 
 		LastScreenSize = ScreenSizeForLOD;
 	}
@@ -1163,7 +1176,7 @@ bool UStaticMeshEditorSubsystem::ImportNaniteHiResMesh(UStaticMesh* StaticMesh, 
 		UE_LOGF(LogStaticMeshEditorSubsystem, Error, "ImportNaniteHiResMesh: The StaticMesh is null.");
 		return false;
 	}
-	FStaticMeshSourceModel& HiResModel = StaticMesh->GetHiResSourceModel();
+	FStaticMeshSourceModel& HiResModel = StaticMesh->GetPartial<FStaticMeshEditorData>().GetHiResSourceModel();
 	FString ResolveFilename = SourceFilename;
 	if (ResolveFilename.IsEmpty())
 	{
@@ -1238,7 +1251,7 @@ FString UStaticMeshEditorSubsystem::GetNaniteSourceFilename(const UStaticMesh* S
 		UE_LOGF(LogStaticMeshEditorSubsystem, Error, "GetNaniteSourceFilename: The StaticMesh is null.");
 		return ResolveFilename;
 	}
-	const FStaticMeshSourceModel& HiResModel = StaticMesh->GetHiResSourceModel();
+	const FStaticMeshSourceModel& HiResModel = StaticMesh->GetPartial<FStaticMeshEditorData>().GetHiResSourceModel();
 	ResolveFilename = HiResModel.SourceImportFilename;
 	bool bSourceFileExists = FPaths::FileExists(ResolveFilename);
 	if (!bSourceFileExists)
@@ -1265,7 +1278,8 @@ bool UStaticMeshEditorSubsystem::UpdateNaniteSourceFilename(UStaticMesh* StaticM
 			ResolveFilename :
 			UAssetImportData::ResolveImportFilename(ResolveFilename, nullptr);
 	}
-	if (!StaticMesh->GetHiResSourceModel().SourceImportFilename.Equals(ResolveFilename))
+	FStaticMeshEditorData& EditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
+	if (!EditorData.GetHiResSourceModel().SourceImportFilename.Equals(ResolveFilename))
 	{
 		if (ResolveFilename.IsEmpty())
 		{
@@ -1275,7 +1289,7 @@ bool UStaticMeshEditorSubsystem::UpdateNaniteSourceFilename(UStaticMesh* StaticM
 		else if(FPaths::FileExists(ResolveFilename))
 		{
 			//We have a valid path, update it and re-import the nanite mesh
-			StaticMesh->GetHiResSourceModel().SourceImportFilename = ResolveFilename;
+			EditorData.GetHiResSourceModel().SourceImportFilename = ResolveFilename;
 			ImportNaniteHiResMesh(StaticMesh, ResolveFilename, false);
 			bResult = true;
 		}
@@ -1614,7 +1628,7 @@ bool UStaticMeshEditorSubsystem::BulkSetConvexDecompositionCollisionsWithNotific
 	}
 
 	TArray<UStaticMesh*> StaticMeshes(InStaticMeshes);
-	StaticMeshes.RemoveAll([](const UStaticMesh* StaticMesh) { return StaticMesh == nullptr || !StaticMesh->IsMeshDescriptionValid(0); });
+	StaticMeshes.RemoveAll([](const UStaticMesh* StaticMesh) { return StaticMesh == nullptr || !StaticMesh->GetPartial<FStaticMeshEditorData>().IsMeshDescriptionValid(0); });
 
 	if (StaticMeshes.Num() == 0)
 	{
@@ -2051,9 +2065,10 @@ bool UStaticMeshEditorSubsystem::HasVertexColors(const UStaticMesh* StaticMesh)
 		return false;
 	}
 
-	for (int32 LodIndex = 0; LodIndex < StaticMesh->GetNumSourceModels(); ++LodIndex)
+	const FStaticMeshEditorData& EditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
+	for (int32 LodIndex = 0; LodIndex < EditorData.GetNumSourceModels(); ++LodIndex)
 	{
-		const FMeshDescription* MeshDescription = StaticMesh->GetMeshDescription(LodIndex);
+		const FMeshDescription* MeshDescription = EditorData.GetMeshDescription(LodIndex);
 		FStaticMeshConstAttributes Attributes(*MeshDescription);
 		TVertexInstanceAttributesConstRef<FVector4f> VertexInstanceColors = Attributes.GetVertexInstanceColors();
 		if (!VertexInstanceColors.IsValid())
@@ -2115,11 +2130,12 @@ bool UStaticMeshEditorSubsystem::SetGenerateLightmapUVs(UStaticMesh* StaticMesh,
 	}
 
 	bool AnySettingsToChange = false;
-	for (int32 LodIndex = 0; LodIndex < StaticMesh->GetNumSourceModels(); ++LodIndex)
+	FStaticMeshEditorData& EditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
+	for (int32 LodIndex = 0; LodIndex < EditorData.GetNumSourceModels(); ++LodIndex)
 	{
-		FStaticMeshSourceModel& SourceModel = StaticMesh->GetSourceModel(LodIndex);
+		FStaticMeshSourceModel& SourceModel = EditorData.GetSourceModel(LodIndex);
 		//Make sure LOD is not a reduction before considering its BuildSettings
-		if (StaticMesh->IsMeshDescriptionValid(LodIndex))
+		if (EditorData.IsMeshDescriptionValid(LodIndex))
 		{
 			AnySettingsToChange = (SourceModel.BuildSettings.bGenerateLightmapUVs != bGenerateLightmapUVs);
 
@@ -2133,9 +2149,9 @@ bool UStaticMeshEditorSubsystem::SetGenerateLightmapUVs(UStaticMesh* StaticMesh,
 	if (AnySettingsToChange)
 	{
 		StaticMesh->Modify();
-		for (int32 LodIndex = 0; LodIndex < StaticMesh->GetNumSourceModels(); LodIndex++)
+		for (int32 LodIndex = 0; LodIndex < EditorData.GetNumSourceModels(); LodIndex++)
 		{
-			StaticMesh->GetSourceModel(LodIndex).BuildSettings.bGenerateLightmapUVs = bGenerateLightmapUVs;
+			EditorData.GetSourceModel(LodIndex).BuildSettings.bGenerateLightmapUVs = bGenerateLightmapUVs;
 		}
 
 		StaticMesh->Build();
@@ -2223,7 +2239,7 @@ int32 UStaticMeshEditorSubsystem::GetNumUVChannels(const UStaticMesh* StaticMesh
 		return 0;
 	}
 
-	return StaticMesh->GetNumUVChannels(LODIndex);
+	return StaticMesh->GetPartial<FStaticMeshEditorData>().GetNumUVChannels(LODIndex);
 }
 
 bool UStaticMeshEditorSubsystem::AddUVChannel(UStaticMesh* StaticMesh, int32 LODIndex)
@@ -2247,13 +2263,14 @@ bool UStaticMeshEditorSubsystem::AddUVChannel(UStaticMesh* StaticMesh, int32 LOD
 		return false;
 	}
 
-	if (StaticMesh->GetNumUVChannels(LODIndex) >= MAX_MESH_TEXTURE_COORDS_MD)
+	FStaticMeshEditorData& EditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
+	if (EditorData.GetNumUVChannels(LODIndex) >= MAX_MESH_TEXTURE_COORDS_MD)
 	{
 		UE_LOGF(LogStaticMeshEditorSubsystem, Error, "AddUVChannel: Cannot add UV channel. Maximum number of UV channels reached (%d).", MAX_MESH_TEXTURE_COORDS_MD);
 		return false;
 	}
 
-	return StaticMesh->AddUVChannel(LODIndex);
+	return EditorData.AddUVChannel(LODIndex);
 }
 
 bool UStaticMeshEditorSubsystem::InsertUVChannel(UStaticMesh* StaticMesh, int32 LODIndex, int32 UVChannelIndex)
@@ -2277,7 +2294,8 @@ bool UStaticMeshEditorSubsystem::InsertUVChannel(UStaticMesh* StaticMesh, int32 
 		return false;
 	}
 
-	int32 NumUVChannels = StaticMesh->GetNumUVChannels(LODIndex);
+	FStaticMeshEditorData& EditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
+	int32 NumUVChannels = EditorData.GetNumUVChannels(LODIndex);
 	if (UVChannelIndex < 0 || UVChannelIndex > NumUVChannels)
 	{
 		UE_LOGF(LogStaticMeshEditorSubsystem, Error, "InsertUVChannel: Cannot insert UV channel. Given UV channel index %d is out of bounds.", UVChannelIndex);
@@ -2290,7 +2308,7 @@ bool UStaticMeshEditorSubsystem::InsertUVChannel(UStaticMesh* StaticMesh, int32 
 		return false;
 	}
 
-	return StaticMesh->InsertUVChannel(LODIndex, UVChannelIndex);
+	return EditorData.InsertUVChannel(LODIndex, UVChannelIndex);
 }
 
 bool UStaticMeshEditorSubsystem::RemoveUVChannel(UStaticMesh* StaticMesh, int32 LODIndex, int32 UVChannelIndex)
@@ -2314,7 +2332,8 @@ bool UStaticMeshEditorSubsystem::RemoveUVChannel(UStaticMesh* StaticMesh, int32 
 		return false;
 	}
 
-	int32 NumUVChannels = StaticMesh->GetNumUVChannels(LODIndex);
+	FStaticMeshEditorData& EditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
+	int32 NumUVChannels = EditorData.GetNumUVChannels(LODIndex);
 	if (NumUVChannels == 1)
 	{
 		UE_LOGF(LogStaticMeshEditorSubsystem, Error, "RemoveUVChannel: Cannot remove UV channel. There must be at least one channel.");
@@ -2327,7 +2346,7 @@ bool UStaticMeshEditorSubsystem::RemoveUVChannel(UStaticMesh* StaticMesh, int32 
 		return false;
 	}
 
-	return StaticMesh->RemoveUVChannel(LODIndex, UVChannelIndex);
+	return EditorData.RemoveUVChannel(LODIndex, UVChannelIndex);
 }
 
 bool UStaticMeshEditorSubsystem::GeneratePlanarUVChannel(UStaticMesh* StaticMesh, int32 LODIndex, int32 UVChannelIndex, const FVector& Position, const FRotator& Orientation, const FVector2D& Tiling)
@@ -2344,14 +2363,15 @@ bool UStaticMeshEditorSubsystem::GeneratePlanarUVChannel(UStaticMesh* StaticMesh
 		return false;
 	}
 
-	FMeshDescription* MeshDescription = StaticMesh->GetMeshDescription(LODIndex);
+	FStaticMeshEditorData& EditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
+	FMeshDescription* MeshDescription = EditorData.GetMeshDescription(LODIndex);
 
 	FUVMapParameters UVParameters(Position, Orientation.Quaternion(), StaticMesh->GetBoundingBox().GetSize(), FVector::OneVector, Tiling);
 
 	TMap<FVertexInstanceID, FVector2D> TexCoords;
 	FStaticMeshOperations::GeneratePlanarUV(*MeshDescription, UVParameters, TexCoords);
 
-	return StaticMesh->SetUVChannel(LODIndex, UVChannelIndex, TexCoords);
+	return EditorData.SetUVChannel(LODIndex, UVChannelIndex, TexCoords);
 }
 
 bool UStaticMeshEditorSubsystem::GenerateCylindricalUVChannel(UStaticMesh* StaticMesh, int32 LODIndex, int32 UVChannelIndex, const FVector& Position, const FRotator& Orientation, const FVector2D& Tiling)
@@ -2368,14 +2388,15 @@ bool UStaticMeshEditorSubsystem::GenerateCylindricalUVChannel(UStaticMesh* Stati
 		return false;
 	}
 
-	FMeshDescription* MeshDescription = StaticMesh->GetMeshDescription(LODIndex);
+	FStaticMeshEditorData& EditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
+	FMeshDescription* MeshDescription = EditorData.GetMeshDescription(LODIndex);
 
 	FUVMapParameters UVParameters(Position, Orientation.Quaternion(), StaticMesh->GetBoundingBox().GetSize(), FVector::OneVector, Tiling);
 
 	TMap<FVertexInstanceID, FVector2D> TexCoords;
 	FStaticMeshOperations::GenerateCylindricalUV(*MeshDescription, UVParameters, TexCoords);
 
-	return StaticMesh->SetUVChannel(LODIndex, UVChannelIndex, TexCoords);
+	return EditorData.SetUVChannel(LODIndex, UVChannelIndex, TexCoords);
 }
 
 bool UStaticMeshEditorSubsystem::GenerateBoxUVChannel(UStaticMesh* StaticMesh, int32 LODIndex, int32 UVChannelIndex, const FVector& Position, const FRotator& Orientation, const FVector& Size)
@@ -2392,14 +2413,15 @@ bool UStaticMeshEditorSubsystem::GenerateBoxUVChannel(UStaticMesh* StaticMesh, i
 		return false;
 	}
 
-	FMeshDescription* MeshDescription = StaticMesh->GetMeshDescription(LODIndex);
+	FStaticMeshEditorData& EditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
+	FMeshDescription* MeshDescription = EditorData.GetMeshDescription(LODIndex);
 
 	FUVMapParameters UVParameters(Position, Orientation.Quaternion(), Size, FVector::OneVector, FVector2D::UnitVector);
 
 	TMap<FVertexInstanceID, FVector2D> TexCoords;
 	FStaticMeshOperations::GenerateBoxUV(*MeshDescription, UVParameters, TexCoords);
 
-	return StaticMesh->SetUVChannel(LODIndex, UVChannelIndex, TexCoords);
+	return EditorData.SetUVChannel(LODIndex, UVChannelIndex, TexCoords);
 }
 
 void UStaticMeshEditorSubsystem::ReplaceMeshComponentsMaterials(const TArray<UMeshComponent*>& MeshComponents, UMaterialInterface* MaterialToBeReplaced, UMaterialInterface* NewMaterial)

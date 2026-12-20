@@ -358,7 +358,7 @@ namespace Harmonix::Midi::Ops::Tests
 		FPulseGenerator PulseGenerator;
 		TArray<int32> PulseTicks;
 
-		// Two and a half seconds at 120 bpm, which loops the two and a half beat loop more than once.
+		// Twelve seconds at 100 blocks a second, which loops the two and a half beat loop many times at 120 bpm.
 		constexpr int32 NumBlocks = 1200;
 		for (int32 BlockIndex = 0; BlockIndex < NumBlocks; ++BlockIndex)
 		{
@@ -410,6 +410,419 @@ namespace Harmonix::Midi::Ops::Tests
 
 		UTEST_TRUE("The grid pulses before the loop", NumPulsesOn > 0);
 		UTEST_EQUAL("Every pulse on ends, though the loop never reaches the grid", NumPulsesOff, NumPulsesOn);
+		return true;
+	}
+
+	IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+		FPulseGeneratorSeekWithoutIntervalTest,
+		"Harmonix.Midi.Ops.PulseGenerator.SeekWithoutInterval",
+		EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+	bool FPulseGeneratorSeekWithoutIntervalTest::RunTest(const FString&)
+	{
+		Metasound::FOperatorSettings OperatorSettings{ 48000, 100 };
+		HarmonixMetasound::FMidiClock Clock{ OperatorSettings };
+		Clock.AttachToSongMapEvaluator(MakeShared<FSongMaps>(120.0f, 4, 4));
+		Clock.SeekTo(0, 0, 0);
+		Clock.SetTransportState(0, HarmonixMetasound::EMusicPlayerTransportState::Playing);
+
+		FPulseGenerator PulseGenerator;
+		PulseGenerator.SetInterval({ EMidiClockSubdivisionQuantization::None, EMidiClockSubdivisionQuantization::Beat, 1, 0 });
+		TArray<int32> PulseTicks;
+		bool bPlaying = true;
+		auto ProcessBlocks = [&Clock, &PulseGenerator, &PulseTicks, &OperatorSettings, &bPlaying](const int32 NumBlocks)
+		{
+			for (int32 BlockIndex = 0; BlockIndex < NumBlocks; ++BlockIndex)
+			{
+				if (bPlaying)
+				{
+					Clock.Advance(0, OperatorSettings.GetNumFramesPerBlock());
+				}
+				PulseGenerator.Process(Clock,
+					[&PulseTicks](const FPulseGenerator::FPulseInfo& Pulse) { PulseTicks.Add(Pulse.Tick); },
+					[](const FPulseGenerator::FPulseInfo&) {});
+				Clock.PrepareBlock();
+			}
+		};
+		ProcessBlocks(10);
+
+		// Pause and seek halfway into the first beat of bar 5 while there's no grid, then give it one before playing on.
+		const int32 BeatTicks = Clock.GetSongMapEvaluator().GetTicksPerQuarterNote();
+		const int32 SeekTick = BeatTicks * 33 / 2;
+		Clock.SetTransportState(0, HarmonixMetasound::EMusicPlayerTransportState::Paused);
+		Clock.SeekTo(0, SeekTick, SeekTick);
+		bPlaying = false;
+		ProcessBlocks(10);
+		PulseGenerator.SetInterval({ EMidiClockSubdivisionQuantization::Beat, EMidiClockSubdivisionQuantization::Beat, 1, 0 });
+		ProcessBlocks(10);
+		Clock.SetTransportState(0, HarmonixMetasound::EMusicPlayerTransportState::Playing);
+		bPlaying = true;
+
+		// Half a second at 100 blocks a second, a beat at 120 bpm.
+		ProcessBlocks(50);
+
+		UTEST_TRUE("The grid pulses after playing on", PulseTicks.Num() > 0);
+		UTEST_TRUE("The first pulse is the next beat after the seek, not every beat from the song start", FMath::Abs(PulseTicks[0] - BeatTicks * 17) <= 1);
+		return true;
+	}
+
+	IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+		FPulseGeneratorLostGridEndsPulseTest,
+		"Harmonix.Midi.Ops.PulseGenerator.LostGridEndsPulse",
+		EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+	bool FPulseGeneratorLostGridEndsPulseTest::RunTest(const FString&)
+	{
+		Metasound::FOperatorSettings OperatorSettings{ 48000, 100 };
+		HarmonixMetasound::FMidiClock Clock{ OperatorSettings };
+		Clock.AttachToSongMapEvaluator(MakeShared<FSongMaps>(120.0f, 4, 4));
+		Clock.SeekTo(0, 0, 0);
+		Clock.SetTransportState(0, HarmonixMetasound::EMusicPlayerTransportState::Playing);
+
+		FPulseGenerator PulseGenerator;
+		int32 NumPulsesOn = 0;
+		int32 NumPulsesOff = 0;
+		int32 LastPulseOffTick = INDEX_NONE;
+		auto ProcessBlocks = [&Clock, &PulseGenerator, &NumPulsesOn, &NumPulsesOff, &LastPulseOffTick, &OperatorSettings](const int32 NumBlocks)
+		{
+			for (int32 BlockIndex = 0; BlockIndex < NumBlocks; ++BlockIndex)
+			{
+				Clock.Advance(0, OperatorSettings.GetNumFramesPerBlock());
+				PulseGenerator.Process(Clock,
+					[&NumPulsesOn](const FPulseGenerator::FPulseInfo&) { ++NumPulsesOn; },
+					[&NumPulsesOff, &LastPulseOffTick](const FPulseGenerator::FPulseInfo& Pulse)
+					{
+						++NumPulsesOff;
+						LastPulseOffTick = Pulse.Tick;
+					});
+				Clock.PrepareBlock();
+			}
+		};
+
+		// A fifth of a second at 100 blocks a second, into the first pulse, which sounds until the next beat at half a second.
+		ProcessBlocks(20);
+		UTEST_TRUE("A pulse is sounding", NumPulsesOn > NumPulsesOff);
+
+		// Seeking realigns to a grid that is gone without a bar map.
+		const TSharedPtr<FSongMaps> MapsWithoutBars = MakeShared<FSongMaps>(120.0f, 4, 4);
+		MapsWithoutBars->EmptyBarMap();
+		Clock.AttachToSongMapEvaluator(MapsWithoutBars, false);
+		const int32 SeekTick = Clock.GetSongMapEvaluator().GetTicksPerQuarterNote() * 2;
+		Clock.SeekTo(0, SeekTick, SeekTick);
+		const int32 NumPulsesOnBeforeSeek = NumPulsesOn;
+		ProcessBlocks(100);
+
+		UTEST_EQUAL("The sounding pulse ends, though there's no grid to pulse on", NumPulsesOff, NumPulsesOn);
+		UTEST_EQUAL("The sounding pulse ends where the clock seeks to", LastPulseOffTick, SeekTick);
+		UTEST_EQUAL("No pulse starts without a grid", NumPulsesOn, NumPulsesOnBeforeSeek);
+		return true;
+	}
+
+	IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+		FPulseGeneratorNoBarMapTest,
+		"Harmonix.Midi.Ops.PulseGenerator.NoBarMap",
+		EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+	bool FPulseGeneratorNoBarMapTest::RunTest(const FString&)
+	{
+		Metasound::FOperatorSettings OperatorSettings{ 48000, 100 };
+		HarmonixMetasound::FMidiClock Clock{ OperatorSettings };
+		Clock.AttachToSongMapEvaluator(MakeShared<FSongMaps>(120.0f, 4, 4));
+		Clock.SeekTo(0, 0, 0);
+		Clock.SetTransportState(0, HarmonixMetasound::EMusicPlayerTransportState::Playing);
+
+		FPulseGenerator PulseGenerator;
+		TArray<int32> PulseTicks;
+		int32 NumPulsesOff = 0;
+		auto ProcessBlocks = [&Clock, &PulseGenerator, &PulseTicks, &NumPulsesOff, &OperatorSettings](const int32 NumBlocks)
+		{
+			for (int32 BlockIndex = 0; BlockIndex < NumBlocks; ++BlockIndex)
+			{
+				Clock.Advance(0, OperatorSettings.GetNumFramesPerBlock());
+				PulseGenerator.Process(Clock,
+					[&PulseTicks](const FPulseGenerator::FPulseInfo& Pulse) { PulseTicks.Add(Pulse.Tick); },
+					[&NumPulsesOff](const FPulseGenerator::FPulseInfo&) { ++NumPulsesOff; });
+				Clock.PrepareBlock();
+			}
+		};
+
+		// A fifth of a second at 100 blocks a second, into the first pulse.
+		ProcessBlocks(20);
+		UTEST_EQUAL("The first beat pulses", PulseTicks.Num(), 1);
+
+		// The same meter without a bar map, which changes no time signature and so realigns nothing. A second takes the clock past two beats.
+		const TSharedPtr<FSongMaps> MapsWithoutBars = MakeShared<FSongMaps>(120.0f, 4, 4);
+		MapsWithoutBars->EmptyBarMap();
+		Clock.AttachToSongMapEvaluator(MapsWithoutBars, false);
+		ProcessBlocks(100);
+		UTEST_EQUAL("No beat pulses without a bar map", PulseTicks.Num(), 1);
+		UTEST_EQUAL("The sounding pulse ends", NumPulsesOff, 1);
+
+		Clock.AttachToSongMapEvaluator(MakeShared<FSongMaps>(120.0f, 4, 4), false);
+		ProcessBlocks(100);
+		const int32 BeatTicks = Clock.GetSongMapEvaluator().GetTicksPerQuarterNote();
+		UTEST_TRUE("The grid pulses again with a bar map", PulseTicks.Num() > 1);
+		UTEST_TRUE("The first pulse back is the next beat, not the beats missed without a bar map", FMath::Abs(PulseTicks[1] - BeatTicks * 3) <= 1);
+		return true;
+	}
+
+	IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+		FPulseGeneratorNoIntervalAcrossLoopTest,
+		"Harmonix.Midi.Ops.PulseGenerator.NoIntervalAcrossLoop",
+		EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+	bool FPulseGeneratorNoIntervalAcrossLoopTest::RunTest(const FString&)
+	{
+		Metasound::FOperatorSettings OperatorSettings{ 48000, 100 };
+		HarmonixMetasound::FMidiClock Clock{ OperatorSettings };
+		Clock.AttachToSongMapEvaluator(MakeShared<FSongMaps>(120.0f, 4, 4));
+		const int32 BeatTicks = Clock.GetSongMapEvaluator().GetTicksPerQuarterNote();
+		Clock.SetupPersistentLoop(0, BeatTicks * 2);
+		Clock.SeekTo(0, 0, 0);
+		Clock.SetTransportState(0, HarmonixMetasound::EMusicPlayerTransportState::Playing);
+
+		FPulseGenerator PulseGenerator;
+		TArray<int32> PulseTicks;
+		auto ProcessBlocks = [&Clock, &PulseGenerator, &PulseTicks, &OperatorSettings](const int32 NumBlocks)
+		{
+			for (int32 BlockIndex = 0; BlockIndex < NumBlocks; ++BlockIndex)
+			{
+				Clock.Advance(0, OperatorSettings.GetNumFramesPerBlock());
+				PulseGenerator.Process(Clock,
+					[&PulseTicks](const FPulseGenerator::FPulseInfo& Pulse) { PulseTicks.Add(Pulse.Tick); },
+					[](const FPulseGenerator::FPulseInfo&) {});
+				Clock.PrepareBlock();
+			}
+		};
+
+		// A fifth of a second at 100 blocks a second, into the first pulse.
+		ProcessBlocks(20);
+		UTEST_EQUAL("The first beat pulses", PulseTicks.Num(), 1);
+
+		// The two beat loop wraps after a second, while there's no grid to line up.
+		PulseGenerator.SetInterval({ EMidiClockSubdivisionQuantization::None, EMidiClockSubdivisionQuantization::Beat, 1, 0 });
+		ProcessBlocks(100);
+
+		PulseGenerator.SetInterval({ EMidiClockSubdivisionQuantization::Beat, EMidiClockSubdivisionQuantization::Beat, 1, 0 });
+		Clock.SeekTo(0, 0, 0);
+		ProcessBlocks(1);
+		UTEST_EQUAL("The beat the clock seeks to pulses", PulseTicks.Num(), 2);
+		UTEST_EQUAL("The pulse is on the beat sought to", PulseTicks.Last(), 0);
+		return true;
+	}
+
+	IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+		FPulseGeneratorNoIntervalForAWhileTest,
+		"Harmonix.Midi.Ops.PulseGenerator.NoIntervalForAWhile",
+		EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+	bool FPulseGeneratorNoIntervalForAWhileTest::RunTest(const FString&)
+	{
+		Metasound::FOperatorSettings OperatorSettings{ 48000, 100 };
+		HarmonixMetasound::FMidiClock Clock{ OperatorSettings };
+		Clock.AttachToSongMapEvaluator(MakeShared<FSongMaps>(120.0f, 4, 4));
+		Clock.SeekTo(0, 0, 0);
+		Clock.SetTransportState(0, HarmonixMetasound::EMusicPlayerTransportState::Playing);
+
+		FPulseGenerator PulseGenerator;
+		TArray<int32> PulseTicks;
+		auto ProcessBlocks = [&Clock, &PulseGenerator, &PulseTicks, &OperatorSettings](const int32 NumBlocks)
+		{
+			for (int32 BlockIndex = 0; BlockIndex < NumBlocks; ++BlockIndex)
+			{
+				Clock.Advance(0, OperatorSettings.GetNumFramesPerBlock());
+				PulseGenerator.Process(Clock,
+					[&PulseTicks](const FPulseGenerator::FPulseInfo& Pulse) { PulseTicks.Add(Pulse.Tick); },
+					[](const FPulseGenerator::FPulseInfo&) {});
+				Clock.PrepareBlock();
+			}
+		};
+
+		// A fifth of a second at 100 blocks a second, into the first pulse.
+		ProcessBlocks(20);
+		UTEST_EQUAL("The first beat pulses", PulseTicks.Num(), 1);
+
+		// Three seconds, six beats, without a grid and without a seek or loop, ending at 3.2 seconds.
+		PulseGenerator.SetInterval({ EMidiClockSubdivisionQuantization::None, EMidiClockSubdivisionQuantization::Beat, 1, 0 });
+		ProcessBlocks(300);
+		UTEST_EQUAL("No beat pulses without an interval", PulseTicks.Num(), 1);
+
+		// To 3.8 seconds, past the beat at 3.5.
+		PulseGenerator.SetInterval({ EMidiClockSubdivisionQuantization::Beat, EMidiClockSubdivisionQuantization::Beat, 1, 0 });
+		ProcessBlocks(60);
+		const int32 BeatTicks = Clock.GetSongMapEvaluator().GetTicksPerQuarterNote();
+		UTEST_EQUAL("Only the next beat pulses, not the beats missed without an interval", PulseTicks.Num(), 2);
+		UTEST_TRUE("The pulse is on the next beat", FMath::Abs(PulseTicks.Last() - BeatTicks * 7) <= 1);
+		return true;
+	}
+
+	IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+		FPulseGeneratorIntervalChangeTest,
+		"Harmonix.Midi.Ops.PulseGenerator.IntervalChange",
+		EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+	bool FPulseGeneratorIntervalChangeTest::RunTest(const FString&)
+	{
+		Metasound::FOperatorSettings OperatorSettings{ 48000, 100 };
+		HarmonixMetasound::FMidiClock Clock{ OperatorSettings };
+		Clock.AttachToSongMapEvaluator(MakeShared<FSongMaps>(120.0f, 4, 4));
+		Clock.SeekTo(0, 0, 0);
+		Clock.SetTransportState(0, HarmonixMetasound::EMusicPlayerTransportState::Playing);
+
+		FPulseGenerator PulseGenerator;
+		TArray<int32> PulseTicks;
+		auto ProcessBlocks = [&Clock, &PulseGenerator, &PulseTicks, &OperatorSettings](const int32 NumBlocks)
+		{
+			for (int32 BlockIndex = 0; BlockIndex < NumBlocks; ++BlockIndex)
+			{
+				Clock.Advance(0, OperatorSettings.GetNumFramesPerBlock());
+				PulseGenerator.Process(Clock,
+					[&PulseTicks](const FPulseGenerator::FPulseInfo& Pulse) { PulseTicks.Add(Pulse.Tick); },
+					[](const FPulseGenerator::FPulseInfo&) {});
+				Clock.PrepareBlock();
+			}
+		};
+
+		// A fifth of a second at 100 blocks a second, into the first beat, with the next pulse waiting on beat 2.
+		ProcessBlocks(20);
+		UTEST_EQUAL("The first beat pulses", PulseTicks.Num(), 1);
+
+		// To 2.7 seconds, past bar 2 at 2 seconds.
+		PulseGenerator.SetInterval({ EMidiClockSubdivisionQuantization::Bar, EMidiClockSubdivisionQuantization::Beat, 1, 0 });
+		ProcessBlocks(250);
+		const int32 BarTicks = Clock.GetSongMapEvaluator().GetTicksPerQuarterNote() * 4;
+		UTEST_EQUAL("Only bar 2 pulses", PulseTicks.Num(), 2);
+		UTEST_TRUE("The pulse is on bar 2, on the song's bar grid rather than a bar on from beat 2", FMath::Abs(PulseTicks.Last() - BarTicks) <= 1);
+		return true;
+	}
+
+	IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+		FPulseGeneratorIntervalChangeKeepsPulseTest,
+		"Harmonix.Midi.Ops.PulseGenerator.IntervalChangeKeepsPulse",
+		EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+	bool FPulseGeneratorIntervalChangeKeepsPulseTest::RunTest(const FString&)
+	{
+		Metasound::FOperatorSettings OperatorSettings{ 48000, 100 };
+		HarmonixMetasound::FMidiClock Clock{ OperatorSettings };
+		Clock.AttachToSongMapEvaluator(MakeShared<FSongMaps>(120.0f, 4, 4));
+		Clock.SeekTo(0, 0, 0);
+		Clock.SetTransportState(0, HarmonixMetasound::EMusicPlayerTransportState::Playing);
+
+		FPulseGenerator PulseGenerator;
+		TArray<int32> PulseOnTicks;
+		TArray<int32> PulseOffTicks;
+		auto ProcessBlocks = [&Clock, &PulseGenerator, &PulseOnTicks, &PulseOffTicks, &OperatorSettings](const int32 NumBlocks)
+		{
+			for (int32 BlockIndex = 0; BlockIndex < NumBlocks; ++BlockIndex)
+			{
+				Clock.Advance(0, OperatorSettings.GetNumFramesPerBlock());
+				PulseGenerator.Process(Clock,
+					[&PulseOnTicks](const FPulseGenerator::FPulseInfo& Pulse) { PulseOnTicks.Add(Pulse.Tick); },
+					[&PulseOffTicks](const FPulseGenerator::FPulseInfo& Pulse) { PulseOffTicks.Add(Pulse.Tick); });
+				Clock.PrepareBlock();
+			}
+		};
+
+		// A fifth of a second at 100 blocks a second, into the first beat's pulse, which would sound until beat 2.
+		ProcessBlocks(20);
+		UTEST_EQUAL("The first beat pulses", PulseOnTicks.Num(), 1);
+		UTEST_EQUAL("The first beat's pulse is sounding", PulseOffTicks.Num(), 0);
+
+		// To 0.3 seconds, past the first eighth note on the new grid at a quarter of a second.
+		PulseGenerator.SetInterval({ EMidiClockSubdivisionQuantization::EighthNote, EMidiClockSubdivisionQuantization::Beat, 1, 0 });
+		ProcessBlocks(10);
+		const int32 EighthNoteTicks = Clock.GetSongMapEvaluator().GetTicksPerQuarterNote() / 2;
+		UTEST_EQUAL("The sounding pulse ends", PulseOffTicks.Num(), 1);
+		UTEST_EQUAL("The sounding pulse ends where the new grid's first pulse starts, not where the interval changed", PulseOffTicks[0], EighthNoteTicks);
+		UTEST_EQUAL("The new grid pulses", PulseOnTicks.Num(), 2);
+		UTEST_EQUAL("The new grid's first pulse is on the eighth note", PulseOnTicks[1], EighthNoteTicks);
+		return true;
+	}
+
+	IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+		FPulseGeneratorMapChangeEndsPulseTest,
+		"Harmonix.Midi.Ops.PulseGenerator.MapChangeEndsPulse",
+		EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+	bool FPulseGeneratorMapChangeEndsPulseTest::RunTest(const FString&)
+	{
+		Metasound::FOperatorSettings OperatorSettings{ 48000, 100 };
+		HarmonixMetasound::FMidiClock Clock{ OperatorSettings };
+		Clock.AttachToSongMapEvaluator(MakeShared<FSongMaps>(120.0f, 4, 4));
+		Clock.SeekTo(0, 0, 0);
+		Clock.SetTransportState(0, HarmonixMetasound::EMusicPlayerTransportState::Playing);
+
+		FPulseGenerator PulseGenerator;
+		PulseGenerator.SetInterval({ EMidiClockSubdivisionQuantization::Bar, EMidiClockSubdivisionQuantization::Beat, 1, 0 });
+		PulseGenerator.SetDutyCycle(0.95f);
+		int32 NumPulsesOn = 0;
+		int32 NumPulsesOff = 0;
+		bool bPulseStartedWhileSounding = false;
+		auto ProcessBlocks = [&Clock, &PulseGenerator, &NumPulsesOn, &NumPulsesOff, &bPulseStartedWhileSounding, &OperatorSettings](const int32 NumBlocks)
+		{
+			for (int32 BlockIndex = 0; BlockIndex < NumBlocks; ++BlockIndex)
+			{
+				Clock.Advance(0, OperatorSettings.GetNumFramesPerBlock());
+				PulseGenerator.Process(Clock,
+					[&NumPulsesOn, &NumPulsesOff, &bPulseStartedWhileSounding](const FPulseGenerator::FPulseInfo&)
+					{
+						bPulseStartedWhileSounding |= NumPulsesOn > NumPulsesOff;
+						++NumPulsesOn;
+					},
+					[&NumPulsesOff](const FPulseGenerator::FPulseInfo&) { ++NumPulsesOff; });
+				Clock.PrepareBlock();
+			}
+		};
+
+		// To beat 3.1, at 1.55 seconds, into the first bar's pulse, which would sound until beat 3.8.
+		ProcessBlocks(155);
+		UTEST_EQUAL("The first bar pulses", NumPulsesOn, 1);
+		UTEST_EQUAL("The first bar's pulse is sounding", NumPulsesOff, 0);
+
+		// Bar 1 becomes 3/4, so bar 2 moves back to beat 3. The clock stays in 4/4, so there's no meter change to line up on.
+		const TSharedPtr<FSongMaps> ShorterFirstBar = MakeShared<FSongMaps>(120.0f, 3, 4);
+		ShorterFirstBar->AddTimeSignatureAtBarIncludingCountIn(1, 4, 4);
+		Clock.AttachToSongMapEvaluator(ShorterFirstBar, false);
+		ProcessBlocks(100);
+
+		UTEST_TRUE("Bar 2 pulses", NumPulsesOn > 1);
+		UTEST_FALSE("No pulse starts while another is sounding", bPulseStartedWhileSounding);
+		return true;
+	}
+
+	IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+		FPulseGeneratorNoIntervalEndsPulseTest,
+		"Harmonix.Midi.Ops.PulseGenerator.NoIntervalEndsPulse",
+		EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+	bool FPulseGeneratorNoIntervalEndsPulseTest::RunTest(const FString&)
+	{
+		Metasound::FOperatorSettings OperatorSettings{ 48000, 100 };
+		HarmonixMetasound::FMidiClock Clock{ OperatorSettings };
+		Clock.AttachToSongMapEvaluator(MakeShared<FSongMaps>(120.0f, 4, 4));
+		Clock.SeekTo(0, 0, 0);
+		Clock.SetTransportState(0, HarmonixMetasound::EMusicPlayerTransportState::Playing);
+
+		FPulseGenerator PulseGenerator;
+		PulseGenerator.SetDutyCycle(0.5f);
+		int32 NumPulsesOn = 0;
+		TArray<int32> PulseOffTicks;
+		auto ProcessBlocks = [&Clock, &PulseGenerator, &NumPulsesOn, &PulseOffTicks, &OperatorSettings](const int32 NumBlocks)
+		{
+			for (int32 BlockIndex = 0; BlockIndex < NumBlocks; ++BlockIndex)
+			{
+				Clock.Advance(0, OperatorSettings.GetNumFramesPerBlock());
+				PulseGenerator.Process(Clock,
+					[&NumPulsesOn](const FPulseGenerator::FPulseInfo&) { ++NumPulsesOn; },
+					[&PulseOffTicks](const FPulseGenerator::FPulseInfo& Pulse) { PulseOffTicks.Add(Pulse.Tick); });
+				Clock.PrepareBlock();
+			}
+		};
+
+		// A tenth of a second at 100 blocks a second, into the first beat's pulse, which sounds for half the beat.
+		ProcessBlocks(10);
+		UTEST_EQUAL("The first beat pulses", NumPulsesOn, 1);
+		UTEST_EQUAL("The first beat's pulse is sounding", PulseOffTicks.Num(), 0);
+
+		// To 0.4 seconds, past the pulse's end at a quarter of a second.
+		PulseGenerator.SetInterval({ EMidiClockSubdivisionQuantization::None, EMidiClockSubdivisionQuantization::Beat, 1, 0 });
+		ProcessBlocks(30);
+		const int32 HalfBeatTicks = Clock.GetSongMapEvaluator().GetTicksPerQuarterNote() / 2;
+		UTEST_EQUAL("The sounding pulse ends without an interval", PulseOffTicks.Num(), 1);
+		UTEST_EQUAL("The sounding pulse ends on time", PulseOffTicks[0], HalfBeatTicks);
+		UTEST_EQUAL("No pulse starts without an interval", NumPulsesOn, 1);
 		return true;
 	}
 

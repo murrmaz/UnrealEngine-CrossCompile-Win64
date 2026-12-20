@@ -282,6 +282,7 @@
 #include "TextureReferenceResolver.h"
 #include "UDIMUtilities.h"
 #include "FileHelpers.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshEngineData.h"
 #include "StaticMeshOperations.h"
 #include "UObject/OverridableManager.h"
@@ -5936,17 +5937,18 @@ EReimportResult::Type UReimportFbxStaticMeshFactory::Reimport( UObject* Obj )
 
 				FFbxImporter->ImportStaticMeshGlobalSockets(Mesh);
 
-				if (Mesh->IsHiResMeshDescriptionValid())
+				FStaticMeshEditorData& EditorData = Mesh->GetPartial<FStaticMeshEditorData>();
+				if (EditorData.IsHiResMeshDescriptionValid())
 				{
-					FMeshDescription* HiresMeshDescription = Mesh->GetHiResMeshDescription();
-					FMeshDescription* Lod0MeshDescription = Mesh->GetMeshDescription(0);
+					FMeshDescription* HiresMeshDescription = EditorData.GetHiResMeshDescription();
+					FMeshDescription* Lod0MeshDescription = EditorData.GetMeshDescription(0);
 					if (HiresMeshDescription && Lod0MeshDescription)
 					{
-						Mesh->ModifyHiResMeshDescription();
+						EditorData.ModifyHiResMeshDescription();
 						FString MaterialNameConflictMsg = TEXT("[Asset ") + Mesh->GetPathName() + TEXT("] Nanite hi - res import have some material name that differ from the LOD 0 material name.Your nanite hi - res should use the same material names the LOD 0 use to ensure we can remap the section in the same order.");
 						FString MaterialCountConflictMsg = TEXT("[Asset ") + Mesh->GetPathName() + TEXT("] Nanite hi-res import dont have the same material count then LOD 0. Your nanite hi-res should have equal number of material.");
 						FStaticMeshOperations::ReorderMeshDescriptionPolygonGroups(*Lod0MeshDescription, *HiresMeshDescription, MaterialNameConflictMsg, MaterialCountConflictMsg);
-						Mesh->CommitHiResMeshDescription();
+						EditorData.CommitHiResMeshDescription();
 					}
 				}
 			}

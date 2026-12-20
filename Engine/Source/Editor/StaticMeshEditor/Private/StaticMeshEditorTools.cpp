@@ -28,6 +28,7 @@
 #include "StaticMeshResources.h"
 #include "StaticMeshEditorSubsystem.h"
 #include "StaticMeshEditor.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshEngineData.h"
 #include "StaticMeshLODGroup.h"
 #include "PropertyCustomizationHelpers.h"
@@ -3567,7 +3568,7 @@ FLevelOfDetailSettingsLayout::FLevelOfDetailSettingsLayout( FStaticMeshEditor& I
 	: StaticMeshEditor( InStaticMeshEditor )
 {
 	LODGroupNames.Reset();
-	UStaticMesh::GetLODGroups(LODGroupNames);
+	FStaticMeshEditorData::GetLODGroups(LODGroupNames);
 	for (int32 GroupIndex = 0; GroupIndex < LODGroupNames.Num(); ++GroupIndex)
 	{
 		LODGroupOptions.Add(MakeShareable(new FString(LODGroupNames[GroupIndex].GetPlainNameString())));
@@ -3859,7 +3860,7 @@ FReply FLevelOfDetailSettingsLayout::OnRemoveLOD(int32 LODIndex)
 				FScopedTransaction Transaction( TEXT(""), TransactionDescription, StaticMesh );
 
 				StaticMesh->Modify();
-				StaticMesh->RemoveSourceModel(LODIndex);
+				StaticMesh->GetPartial<FStaticMeshEditorData>().RemoveSourceModel(LODIndex);
 				--LODCount;
 				StaticMesh->PostEditChange();
 
@@ -3898,6 +3899,7 @@ void FLevelOfDetailSettingsLayout::AddLODLevelCategories( IDetailLayoutBuilder& 
 			CurrentLodIndex = StaticMeshEditor.GetStaticMeshComponent()->ForcedLodModel;
 		}
 		LodCategories.Empty(StaticMeshLODCount);
+		const FStaticMeshEditorData& EditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
 
 		FString LODControllerCategoryName = FString(TEXT("LODCustomMode"));
 		FText LODControllerString = LOCTEXT("LODCustomModeCategoryName", "LOD Picker");
@@ -3961,18 +3963,18 @@ void FLevelOfDetailSettingsLayout::AddLODLevelCategories( IDetailLayoutBuilder& 
 
 			if (IsAutoMeshReductionAvailable())
 			{
-				ReductionSettingsWidgets[LODIndex] = MakeShareable( new FMeshReductionSettingsLayout(AsShared(), LODIndex, StaticMesh->IsMeshDescriptionValid(LODIndex)));
+				ReductionSettingsWidgets[LODIndex] = MakeShareable( new FMeshReductionSettingsLayout(AsShared(), LODIndex, EditorData.IsMeshDescriptionValid(LODIndex)));
 			}
 
-			if (LODIndex < StaticMesh->GetNumSourceModels())
+			if (LODIndex < EditorData.GetNumSourceModels())
 			{
-				const FStaticMeshSourceModel& SrcModel = StaticMesh->GetSourceModel(LODIndex);
+				const FStaticMeshSourceModel& SrcModel = EditorData.GetSourceModel(LODIndex);
 				if (ReductionSettingsWidgets[LODIndex].IsValid())
 				{
 					ReductionSettingsWidgets[LODIndex]->UpdateSettings(SrcModel.ReductionSettings);
 				}
 
-				if (StaticMesh->IsMeshDescriptionValid(LODIndex))
+				if (EditorData.IsMeshDescriptionValid(LODIndex))
 				{
 					BuildSettingsWidgets[LODIndex] = MakeShareable( new FMeshBuildSettingsLayout( AsShared(), LODIndex ) );
 					BuildSettingsWidgets[LODIndex]->UpdateSettings(SrcModel.BuildSettings);
@@ -4001,7 +4003,7 @@ void FLevelOfDetailSettingsLayout::AddLODLevelCategories( IDetailLayoutBuilder& 
 			CategoryName.AppendInt( LODIndex );
 
 			FText LODLevelString = FText::FromString(FString(TEXT("LOD ")) + FString::FromInt(LODIndex) );
-			bool bHasBeenSimplified = !StaticMesh->IsMeshDescriptionValid(LODIndex) || StaticMesh->IsReductionActive(LODIndex);
+			bool bHasBeenSimplified = !EditorData.IsMeshDescriptionValid(LODIndex) || EditorData.IsReductionActive(LODIndex);
 			FText GeneratedString = FText::FromString(bHasBeenSimplified ? TEXT("[generated]") : TEXT(""));
 
 			IDetailCategoryBuilder& LODCategory = DetailBuilder.EditCategory( *CategoryName, LODLevelString, ECategoryPriority::Important );
@@ -4087,7 +4089,7 @@ void FLevelOfDetailSettingsLayout::AddLODLevelCategories( IDetailLayoutBuilder& 
 
 			LODCategory.AddCustomBuilder(MakeShared<FPerPlatformPropertyCustomNodeBuilder>(MoveTemp(Args)));
 
-			if(LODIndex > 0 && StaticMesh->IsMeshDescriptionValid(LODIndex))
+			if(LODIndex > 0 && EditorData.IsMeshDescriptionValid(LODIndex))
 			{
 				FString FileTypeFilter = TEXT("All files (*.*)|*.*");
 				LODCategory.AddCustomRow(( LOCTEXT("SourceImporFilenameRow", "SourceImportFilename")))
@@ -4200,28 +4202,29 @@ FLevelOfDetailSettingsLayout::~FLevelOfDetailSettingsLayout()
 
 FString FLevelOfDetailSettingsLayout::GetSourceImportFilename(int32 LODIndex) const
 {
-	UStaticMesh* Mesh = StaticMeshEditor.GetStaticMesh();
-	if (!Mesh->IsSourceModelValid(LODIndex) || Mesh->GetSourceModel(LODIndex).SourceImportFilename.IsEmpty())
+	const FStaticMeshEditorData& EditorData = StaticMeshEditor.GetStaticMesh()->GetPartial<FStaticMeshEditorData>();
+	if (!EditorData.IsSourceModelValid(LODIndex) || EditorData.GetSourceModel(LODIndex).SourceImportFilename.IsEmpty())
 	{
 		return FString(TEXT(""));
 	}
-	return UAssetImportData::ResolveImportFilename(Mesh->GetSourceModel(LODIndex).SourceImportFilename, nullptr);
+	return UAssetImportData::ResolveImportFilename(EditorData.GetSourceModel(LODIndex).SourceImportFilename, nullptr);
 }
 
 void FLevelOfDetailSettingsLayout::SetSourceImportFilename(const FString& SourceFileName, int32 LODIndex) const
 {
 	UStaticMesh* Mesh = StaticMeshEditor.GetStaticMesh();
-	if (!Mesh->IsSourceModelValid(LODIndex))
+	FStaticMeshEditorData& EditorData = Mesh->GetPartial<FStaticMeshEditorData>();
+	if (!EditorData.IsSourceModelValid(LODIndex))
 	{
 		return;
 	}
 	if (SourceFileName.IsEmpty())
 	{
-		Mesh->GetSourceModel(LODIndex).SourceImportFilename = SourceFileName;
+		EditorData.GetSourceModel(LODIndex).SourceImportFilename = SourceFileName;
 	}
 	else
 	{
-		Mesh->GetSourceModel(LODIndex).SourceImportFilename = UAssetImportData::SanitizeImportFilename(SourceFileName, nullptr);
+		EditorData.GetSourceModel(LODIndex).SourceImportFilename = UAssetImportData::SanitizeImportFilename(SourceFileName, nullptr);
 	}
 	Mesh->Modify();
 }
@@ -4256,10 +4259,10 @@ float FLevelOfDetailSettingsLayout::GetLODScreenSize(FName PlatformGroupName, in
 		}
 
 	}
-	else if(Mesh->IsSourceModelValid(LODIndex))
+	else if (const FStaticMeshEditorData& EditorData = Mesh->GetPartial<FStaticMeshEditorData>(); EditorData.IsSourceModelValid(LODIndex))
 	{
-		ScreenSize = Mesh->GetSourceModel(LODIndex).ScreenSize.Default;
-		const float* PlatformScreenSize = Mesh->GetSourceModel(LODIndex).ScreenSize.PerPlatform.Find(PlatformGroupName);
+		ScreenSize = EditorData.GetSourceModel(LODIndex).ScreenSize.Default;
+		const float* PlatformScreenSize = EditorData.GetSourceModel(LODIndex).ScreenSize.PerPlatform.Find(PlatformGroupName);
 		if (PlatformScreenSize != nullptr)
 		{
 			ScreenSize = *PlatformScreenSize;
@@ -4311,11 +4314,12 @@ bool FLevelOfDetailSettingsLayout::AddLODScreenSizePlatformOverride(FName Platfo
 	UStaticMesh* StaticMesh = StaticMeshEditor.GetStaticMesh();
 	if (LODScreenSizes[LODIndex].PerPlatform.Find(PlatformGroupName) == nullptr)
 	{
-		if(!StaticMesh->GetAutoComputeLODScreenSize() && StaticMesh->IsSourceModelValid(LODIndex))
+		FStaticMeshEditorData& EditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
+		if(!StaticMesh->GetAutoComputeLODScreenSize() && EditorData.IsSourceModelValid(LODIndex))
 		{
 			StaticMesh->Modify();
-			float Value = StaticMesh->GetSourceModel(LODIndex).ScreenSize.Default;
-			StaticMesh->GetSourceModel(LODIndex).ScreenSize.PerPlatform.Add(PlatformGroupName, Value);
+			float Value = EditorData.GetSourceModel(LODIndex).ScreenSize.Default;
+			EditorData.GetSourceModel(LODIndex).ScreenSize.PerPlatform.Add(PlatformGroupName, Value);
 			OnLODScreenSizeChanged(Value, PlatformGroupName, LODIndex);
 			return true;
 		}
@@ -4327,12 +4331,13 @@ bool FLevelOfDetailSettingsLayout::RemoveLODScreenSizePlatformOverride(FName Pla
 {
 	FScopedTransaction Transaction(LOCTEXT("RemoveLODScreenSizePlatformOverride", "Remove LOD Screen Size Platform Override"));
 	UStaticMesh* StaticMesh = StaticMeshEditor.GetStaticMesh();
-	if (!StaticMesh->GetAutoComputeLODScreenSize() && StaticMesh->IsSourceModelValid(LODIndex))
+	FStaticMeshEditorData& EditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
+	if (!StaticMesh->GetAutoComputeLODScreenSize() && EditorData.IsSourceModelValid(LODIndex))
 	{
 		StaticMesh->Modify();
-		if (StaticMesh->GetSourceModel(LODIndex).ScreenSize.PerPlatform.Remove(PlatformGroupName) != 0)
+		if (EditorData.GetSourceModel(LODIndex).ScreenSize.PerPlatform.Remove(PlatformGroupName) != 0)
 		{
-			OnLODScreenSizeChanged(StaticMesh->GetSourceModel(LODIndex).ScreenSize.Default, PlatformGroupName, LODIndex);
+			OnLODScreenSizeChanged(EditorData.GetSourceModel(LODIndex).ScreenSize.Default, PlatformGroupName, LODIndex);
 			return true;
 		}
 	}
@@ -4345,10 +4350,11 @@ void FLevelOfDetailSettingsLayout::OnLODScreenSizeChanged( float NewValue, FName
 	UStaticMesh* StaticMesh = StaticMeshEditor.GetStaticMesh();
 	if (!StaticMesh->GetAutoComputeLODScreenSize())
 	{
+		FStaticMeshEditorData& EditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
 		// First propagate any changes from the source models to our local scratch.
-		for (int32 i = 0; i < StaticMesh->GetNumSourceModels(); ++i)
+		for (int32 i = 0; i < EditorData.GetNumSourceModels(); ++i)
 		{
-			LODScreenSizes[i] = StaticMesh->GetSourceModel(i).ScreenSize;
+			LODScreenSizes[i] = EditorData.GetSourceModel(i).ScreenSize;
 		}
 
 		// Update Display factors for further LODs
@@ -4378,9 +4384,9 @@ void FLevelOfDetailSettingsLayout::OnLODScreenSizeChanged( float NewValue, FName
 		// Push changes immediately.
 		for (int32 i = 0; i < MAX_STATIC_MESH_LODS; ++i)
 		{
-			if (StaticMesh->IsSourceModelValid(i))
+			if (EditorData.IsSourceModelValid(i))
 			{
-				StaticMesh->GetSourceModel(i).ScreenSize = LODScreenSizes[i];
+				EditorData.GetSourceModel(i).ScreenSize = LODScreenSizes[i];
 			}
 			if (StaticMesh->GetRenderData()
 				&& StaticMesh->GetRenderData()->LODResources.IsValidIndex(i))
@@ -4439,6 +4445,7 @@ void FLevelOfDetailSettingsLayout::OnLODGroupChanged(TSharedPtr<FString> NewValu
 	check(StaticMesh);
 	int32 GroupIndex = LODGroupOptions.Find(NewValue);
 	FName NewGroup = LODGroupNames[GroupIndex];
+	FStaticMeshEditorData& EditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
 	if (StaticMesh->GetLODGroup() != NewGroup)
 	{
 		if (NewGroup != NAME_None)
@@ -4449,9 +4456,9 @@ void FLevelOfDetailSettingsLayout::OnLODGroupChanged(TSharedPtr<FString> NewValu
 			);
 			if (DialogResult == EAppReturnType::Yes)
 			{
-				StaticMesh->SetLODGroup(NewGroup);
+				EditorData.SetLODGroup(NewGroup);
 				// update the internal count
-				LODCount = StaticMesh->GetNumSourceModels();
+				LODCount = EditorData.GetNumSourceModels();
 				StaticMeshEditor.RefreshTool();
 			}
 			else
@@ -4465,7 +4472,7 @@ void FLevelOfDetailSettingsLayout::OnLODGroupChanged(TSharedPtr<FString> NewValu
 		else
 		{
 			//Setting to none just change the LODGroup to None, the LOD count will not change
-			StaticMesh->SetLODGroup(NewGroup);
+			EditorData.SetLODGroup(NewGroup);
 			StaticMeshEditor.RefreshTool();
 		}
 	}
@@ -4491,13 +4498,14 @@ void FLevelOfDetailSettingsLayout::OnAutoLODChanged(ECheckBoxState NewState)
 	StaticMesh->SetAutoComputeLODScreenSize((NewState == ECheckBoxState::Checked) ? true : false);
 	if (!StaticMesh->GetAutoComputeLODScreenSize())
 	{
-		if (StaticMesh->GetNumSourceModels() > 0)
+		FStaticMeshEditorData& EditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
+		if (EditorData.GetNumSourceModels() > 0)
 		{
-			StaticMesh->GetSourceModel(0).ScreenSize.Default = 1.0f;
+			EditorData.GetSourceModel(0).ScreenSize.Default = 1.0f;
 		}
-		for (int32 LODIndex = 1; LODIndex < StaticMesh->GetNumSourceModels(); ++LODIndex)
+		for (int32 LODIndex = 1; LODIndex < EditorData.GetNumSourceModels(); ++LODIndex)
 		{
-			StaticMesh->GetSourceModel(LODIndex).ScreenSize.Default = StaticMesh->GetRenderData()->ScreenSize[LODIndex].Default;
+			EditorData.GetSourceModel(LODIndex).ScreenSize.Default = StaticMesh->GetRenderData()->ScreenSize[LODIndex].Default;
 		}
 	}
 	StaticMesh->PostEditChange();
@@ -4511,8 +4519,9 @@ void FLevelOfDetailSettingsLayout::OnImportLOD(TSharedPtr<FString> NewValue, ESe
 	{
 		UStaticMesh* StaticMesh = StaticMeshEditor.GetStaticMesh();
 		check(StaticMesh);
+		FStaticMeshEditorData& EditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
 
-		if (StaticMesh->GetLODGroup() != NAME_None && StaticMesh->IsSourceModelValid(LODIndex))
+		if (StaticMesh->GetLODGroup() != NAME_None && EditorData.IsSourceModelValid(LODIndex))
 		{
 			// Cache derived data for the running platform.
 			ITargetPlatformManagerModule& TargetPlatformManager = GetTargetPlatformManagerRef();
@@ -4534,7 +4543,7 @@ void FLevelOfDetailSettingsLayout::OnImportLOD(TSharedPtr<FString> NewValue, ESe
 					return;
 				}
 				//Clear the LODGroup
-				StaticMesh->SetLODGroup(NAME_None, false);
+				EditorData.SetLODGroup(NAME_None, false);
 				//Make sure the importdata point on LOD Group None
 				UFbxStaticMeshImportData* ImportData = Cast<UFbxStaticMeshImportData>(StaticMesh->GetPartial<FStaticMeshEngineData>().GetAssetImportData());
 				if (ImportData != nullptr)
@@ -4546,15 +4555,16 @@ void FLevelOfDetailSettingsLayout::OnImportLOD(TSharedPtr<FString> NewValue, ESe
 
 		//Are we a new imported LOD, we want to set some value for new imported LOD.
 		//This boolean prevent changing the value when the LOD is reimport
-		bool bImportCustomLOD = (LODIndex >= StaticMesh->GetNumSourceModels());
+		bool bImportCustomLOD = (LODIndex >= EditorData.GetNumSourceModels());
 
 		FbxMeshUtils::ImportMeshLODDialog(StaticMesh, LODIndex).Then([this, StaticMesh, bImportCustomLOD, LODIndex](TFuture<bool> FutureResult)
 			{
 				bool bResult = FutureResult.Get();
-				if (bImportCustomLOD && bResult && StaticMesh->IsSourceModelValid(LODIndex))
+				FStaticMeshEditorData& ImportedEditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
+				if (bImportCustomLOD && bResult && ImportedEditorData.IsSourceModelValid(LODIndex))
 				{
 					//Custom LOD should reduce base on them self when they get imported.
-					StaticMesh->GetSourceModel(LODIndex).ReductionSettings.BaseLODModel = LODIndex;
+					ImportedEditorData.GetSourceModel(LODIndex).ReductionSettings.BaseLODModel = LODIndex;
 				}
 
 				StaticMesh->PostEditChange();
@@ -4569,14 +4579,15 @@ bool FLevelOfDetailSettingsLayout::IsApplyNeeded() const
 	UStaticMesh* StaticMesh = StaticMeshEditor.GetStaticMesh();
 	check(StaticMesh);
 
-	if (StaticMesh->GetNumSourceModels() != LODCount)
+	const FStaticMeshEditorData& EditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
+	if (EditorData.GetNumSourceModels() != LODCount)
 	{
 		return true;
 	}
 
 	for (int32 LODIndex = 0; LODIndex < LODCount; ++LODIndex)
 	{
-		FStaticMeshSourceModel& SrcModel = StaticMesh->GetSourceModel(LODIndex);
+		const FStaticMeshSourceModel& SrcModel = EditorData.GetSourceModel(LODIndex);
 		if (BuildSettingsWidgets[LODIndex].IsValid()
 			&& SrcModel.BuildSettings != BuildSettingsWidgets[LODIndex]->GetSettings())
 		{
@@ -4612,11 +4623,12 @@ void FLevelOfDetailSettingsLayout::ApplyChanges()
 	FlushRenderingCommands();
 
 	StaticMesh->Modify();
-	StaticMesh->SetNumSourceModels(LODCount);
+	FStaticMeshEditorData& EditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
+	EditorData.SetNumSourceModels(LODCount);
 
 	for (int32 LODIndex = 0; LODIndex < LODCount; ++LODIndex)
 	{
-		FStaticMeshSourceModel& SrcModel = StaticMesh->GetSourceModel(LODIndex);
+		FStaticMeshSourceModel& SrcModel = EditorData.GetSourceModel(LODIndex);
 		if (BuildSettingsWidgets[LODIndex].IsValid())
 		{
 			SrcModel.BuildSettings = BuildSettingsWidgets[LODIndex]->GetSettings();
@@ -4633,7 +4645,7 @@ void FLevelOfDetailSettingsLayout::ApplyChanges()
 		else
 		{
 			SrcModel.ScreenSize = LODScreenSizes[LODIndex];
-			FStaticMeshSourceModel& PrevModel = StaticMesh->GetSourceModel(LODIndex-1);
+			FStaticMeshSourceModel& PrevModel = EditorData.GetSourceModel(LODIndex-1);
 			if(SrcModel.ScreenSize.Default >= PrevModel.ScreenSize.Default)
 			{
 				const float DefaultScreenSizeDifference = 0.01f;

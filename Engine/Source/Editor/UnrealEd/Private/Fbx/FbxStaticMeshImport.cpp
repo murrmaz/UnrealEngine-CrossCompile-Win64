@@ -41,6 +41,7 @@
 #include "Misc/ScopedSlowTask.h"
 #include "PhysicsEngine/BodySetup.h"
 #include "StaticMeshAttributes.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshEngineData.h"
 
 #define LOCTEXT_NAMESPACE "FbxStaticMeshImport"
@@ -379,11 +380,12 @@ bool UnFbx::FFbxImporter::BuildStaticMeshFromGeometry(FbxNode* Node, UStaticMesh
 	FFbxScopedOperation ScopedImportOperation(this);
 
 	//Only cancel the operation if we are creating a new asset, as we don't support existing asset restoration yet.
-	check(StaticMesh->IsSourceModelValid(LODIndex));
+	FStaticMeshEditorData& EditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
+	check(EditorData.IsSourceModelValid(LODIndex));
 	FbxMesh* Mesh = Node->GetMesh();
 	FString FbxNodeName = UTF8_TO_TCHAR(Node->GetName());
-	
-	FMeshDescription* MeshDescription = StaticMesh->GetMeshDescription(LODIndex);
+
+	FMeshDescription* MeshDescription = EditorData.GetMeshDescription(LODIndex);
 	//The mesh description should have been created before calling BuildStaticMeshFromGeometry
 	check(MeshDescription);
 	FStaticMeshAttributes Attributes(*MeshDescription);
@@ -1347,9 +1349,9 @@ UStaticMesh* UnFbx::FFbxImporter::ReimportSceneStaticMesh(uint64 FbxNodeUniqueId
 						{
 							//For LOD we don't pass the ExistMeshDataPtr
 							ImportStaticMeshAsSingle(Mesh->GetOutermost(), AllNodeInLod, *Mesh->GetName(), RF_Public | RF_Standalone, TemplateImportData, FirstBaseMesh, LODIndex, nullptr);
-							if (FirstBaseMesh->IsSourceModelValid(LODIndex))
+							if (FStaticMeshEditorData& EditorData = FirstBaseMesh->GetPartial<FStaticMeshEditorData>(); EditorData.IsSourceModelValid(LODIndex))
 							{
-								FirstBaseMesh->GetSourceModel(LODIndex).bImportWithBaseMesh = true;
+								EditorData.GetSourceModel(LODIndex).bImportWithBaseMesh = true;
 							}
 						}
 					}
@@ -1406,15 +1408,16 @@ UStaticMesh* UnFbx::FFbxImporter::ReimportSceneStaticMesh(uint64 FbxNodeUniqueId
 void UnFbx::FFbxImporter::AddStaticMeshSourceModelGeneratedLOD(UStaticMesh* StaticMesh, int32 LODIndex)
 {
 	//Add a Lod generated model
-	while (StaticMesh->GetNumSourceModels() <= LODIndex)
+	FStaticMeshEditorData& EditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
+	while (EditorData.GetNumSourceModels() <= LODIndex)
 	{
-		StaticMesh->AddSourceModel();
+		EditorData.AddSourceModel();
 	}
 
-	FStaticMeshSourceModel& ThisSourceModel = StaticMesh->GetSourceModel(LODIndex);
-	if (LODIndex - 1 > 0 && StaticMesh->IsReductionActive(LODIndex - 1))
+	FStaticMeshSourceModel& ThisSourceModel = EditorData.GetSourceModel(LODIndex);
+	if (LODIndex - 1 > 0 && EditorData.IsReductionActive(LODIndex - 1))
 	{
-		const FStaticMeshSourceModel& PrevSourceModel = StaticMesh->GetSourceModel(LODIndex - 1);
+		const FStaticMeshSourceModel& PrevSourceModel = EditorData.GetSourceModel(LODIndex - 1);
 		if (PrevSourceModel.ReductionSettings.PercentTriangles < 1.0f)
 		{
 			ThisSourceModel.ReductionSettings.PercentTriangles = PrevSourceModel.ReductionSettings.PercentTriangles * 0.5f;
@@ -1581,9 +1584,9 @@ UStaticMesh* UnFbx::FFbxImporter::ReimportStaticMesh(UStaticMesh* Mesh, UFbxStat
 			{
 				ImportStaticMeshAsSingle(Mesh->GetOuter(), LODMeshesArray, *Mesh->GetName(), RF_Public | RF_Standalone, TemplateImportData, NewMesh, LODIndex, nullptr);
 				ReimportLodList.Add(LODIndex);
-				if (NewMesh && NewMesh->IsSourceModelValid(LODIndex))
+				if (NewMesh && NewMesh->GetPartial<FStaticMeshEditorData>().IsSourceModelValid(LODIndex))
 				{
-					NewMesh->GetSourceModel(LODIndex).bImportWithBaseMesh = true;
+					NewMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(LODIndex).bImportWithBaseMesh = true;
 				}
 			}
 		}
@@ -1636,9 +1639,9 @@ UStaticMesh* UnFbx::FFbxImporter::ReimportStaticMesh(UStaticMesh* Mesh, UFbxStat
 							//For LOD we don't pass the ExistMeshDataPtr
 							ImportStaticMeshAsSingle(Mesh->GetOuter(), AllNodeInLod, *Mesh->GetName(), RF_Public | RF_Standalone, TemplateImportData, NewMesh, LODIndex, nullptr);
 							ReimportLodList.Add(LODIndex);
-							if (NewMesh->IsSourceModelValid(LODIndex))
+							if (FStaticMeshEditorData& EditorData = NewMesh->GetPartial<FStaticMeshEditorData>(); EditorData.IsSourceModelValid(LODIndex))
 							{
-								NewMesh->GetSourceModel(LODIndex).bImportWithBaseMesh = true;
+								EditorData.GetSourceModel(LODIndex).bImportWithBaseMesh = true;
 							}
 						}
 					}
@@ -1831,30 +1834,31 @@ UStaticMesh* UnFbx::FFbxImporter::ImportStaticMeshAsSingle(UObject* InParent, TA
 		CreatedObjects.Add(StaticMesh);
 	}
 
-	if (StaticMesh->GetNumSourceModels() < LODIndex+1)
+	FStaticMeshEditorData& EditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
+	if (EditorData.GetNumSourceModels() < LODIndex+1)
 	{
-		// Add one LOD 
-		StaticMesh->AddSourceModel();
-		
-		if (StaticMesh->GetNumSourceModels() < LODIndex+1)
+		// Add one LOD
+		EditorData.AddSourceModel();
+
+		if (EditorData.GetNumSourceModels() < LODIndex+1)
 		{
-			LODIndex = StaticMesh->GetNumSourceModels() - 1;
+			LODIndex = EditorData.GetNumSourceModels() - 1;
 		}
 	}
 
-	FMeshDescription* MeshDescription = StaticMesh->GetMeshDescription(LODIndex);
+	FMeshDescription* MeshDescription = EditorData.GetMeshDescription(LODIndex);
 	if (MeshDescription == nullptr)
 	{
-		MeshDescription = StaticMesh->CreateMeshDescription(LODIndex);
+		MeshDescription = EditorData.CreateMeshDescription(LODIndex);
 		check(MeshDescription != nullptr);
 
 		UStaticMesh::FCommitMeshDescriptionParams Params;
 		Params.bUseHashAsGuid = true;
-		StaticMesh->CommitMeshDescription(LODIndex, Params);
+		EditorData.CommitMeshDescription(LODIndex, Params);
 
 		//Make sure an imported mesh do not get reduce if there was no mesh data before reimport.
 		//In this case we have a generated LOD convert to a custom LOD
-		FStaticMeshSourceModel& SrcModel = StaticMesh->GetSourceModel(LODIndex);
+		FStaticMeshSourceModel& SrcModel = EditorData.GetSourceModel(LODIndex);
 		SrcModel.ResetReductionSetting();
 	}
 	else if (InStaticMesh != NULL && LODIndex > 0)
@@ -2019,7 +2023,7 @@ UStaticMesh* UnFbx::FFbxImporter::ImportStaticMeshAsSingle(UObject* InParent, TA
 		//Set the original mesh description to be able to do non destructive reduce
 		UStaticMesh::FCommitMeshDescriptionParams Params;
 		Params.bUseHashAsGuid = true;
-		StaticMesh->CommitMeshDescription(LODIndex, Params);
+		EditorData.CommitMeshDescription(LODIndex, Params);
 
 		// Setup default LOD settings based on the selected LOD group.
 		if (LODIndex == 0)
@@ -2028,13 +2032,13 @@ UStaticMesh* UnFbx::FFbxImporter::ImportStaticMeshAsSingle(UObject* InParent, TA
 			check(CurrentPlatform);
 			const FStaticMeshLODGroup& LODGroup = CurrentPlatform->GetStaticMeshLODSettings().GetLODGroup(ImportOptions->StaticMeshLODGroup);
 			int32 NumLODs = LODGroup.GetDefaultNumLODs();
-			while (StaticMesh->GetNumSourceModels() < NumLODs)
+			while (EditorData.GetNumSourceModels() < NumLODs)
 			{
-				StaticMesh->AddSourceModel();
+				EditorData.AddSourceModel();
 			}
 			for (int32 ModelLODIndex = 0; ModelLODIndex < NumLODs; ++ModelLODIndex)
 			{
-				StaticMesh->GetSourceModel(ModelLODIndex).ReductionSettings = LODGroup.GetDefaultSettings(ModelLODIndex);
+				EditorData.GetSourceModel(ModelLODIndex).ReductionSettings = LODGroup.GetDefaultSettings(ModelLODIndex);
 			}
 			StaticMesh->GetPartial<FStaticMeshEngineData>().SetLightMapResolution(LODGroup.GetDefaultLightMapResolution());
 
@@ -2057,7 +2061,7 @@ UStaticMesh* UnFbx::FFbxImporter::ImportStaticMeshAsSingle(UObject* InParent, TA
 		}
 
 		// @todo This overrides restored values currently but we need to be able to import over the existing settings if the user chose to do so.
-		FStaticMeshSourceModel& SrcModel = StaticMesh->GetSourceModel(LODIndex);
+		FStaticMeshSourceModel& SrcModel = EditorData.GetSourceModel(LODIndex);
 		SrcModel.BuildSettings.bRemoveDegenerates = ImportOptions->bRemoveDegenerates;
 		SrcModel.BuildSettings.bBuildReversedIndexBuffer = ImportOptions->bBuildReversedIndexBuffer;
 		SrcModel.BuildSettings.bRecomputeNormals = ImportOptions->NormalImportMethod == FBXNIM_ComputeNormals;
@@ -2397,7 +2401,7 @@ void UnFbx::FFbxImporter::PostImportStaticMesh(UStaticMesh* StaticMesh, TArray<F
 				LODCount = MAX_STATIC_MESH_LODS;
 			}
 
-			StaticMesh->SetNumSourceModels(LODCount);
+			StaticMesh->GetPartial<FStaticMeshEditorData>().SetNumSourceModels(LODCount);
 		}
 	}
 
@@ -2415,9 +2419,10 @@ void UnFbx::FFbxImporter::PostImportStaticMesh(UStaticMesh* StaticMesh, TArray<F
 	{
 		StaticMesh->SetAutoComputeLODScreenSize(false);
 
-		for (int32 LodIndex = 0; LodIndex < StaticMesh->GetNumSourceModels(); ++LodIndex)
+		FStaticMeshEditorData& BuiltEditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
+		for (int32 LodIndex = 0; LodIndex < BuiltEditorData.GetNumSourceModels(); ++LodIndex)
 		{
-			FStaticMeshSourceModel& StaticMeshSourceModel = StaticMesh->GetSourceModel(LodIndex);
+			FStaticMeshSourceModel& StaticMeshSourceModel = BuiltEditorData.GetSourceModel(LodIndex);
 			StaticMeshSourceModel.ScreenSize = ImportOptions->LodDistances.IsValidIndex(LodIndex) ? ImportOptions->LodDistances[LodIndex] : 0.0f;
 		}
 	}

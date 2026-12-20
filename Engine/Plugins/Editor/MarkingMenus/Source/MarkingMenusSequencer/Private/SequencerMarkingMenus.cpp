@@ -3,15 +3,14 @@
 
 #include "SequencerMarkingMenus.h"
 
+#include "Containers/Array.h"
 #include "Containers/ArrayView.h"
 #include "CurveEditorCommands.h"
+#include "CurveEditorFilterCommands.h"
 #include "Delegates/Delegate.h"
 #include "Filters/CurveEditorEulerFilter.h"
-#include "Filters/CurveEditorFilterBase.h"
-#include "Filters/PromotedFilterContainer.h"
 #include "Framework/Commands/UIAction.h"
 #include "Framework/Commands/UICommandInfo.h"
-#include "ICurveEditorModule.h"
 #include "Internationalization/Internationalization.h"
 #include "Internationalization/Text.h"
 #include "MarkingMenusSequencerBlendSliders.h"
@@ -26,6 +25,9 @@
 #include "ToolMenus.h"
 #include "ToolMenuSection.h"
 #include "TweeningUtilsCommands.h"
+#include "UObject/Class.h"
+#include "UObject/TopLevelAssetPath.h"
+#include "UObject/UObjectGlobals.h"
 
 #define LOCTEXT_NAMESPACE "SequencerMarkingMenus"
 
@@ -57,6 +59,26 @@ namespace UE::MarkingMenus::SequencerMenus::Private::Menus
 
 		/** Null when Curve Editor commands are not registered. */
 		TSharedPtr<FUICommandInfo> CurveEditorCommand;
+	};
+
+	struct FFilterSlot
+	{
+		EMarkingMenuSlot Slot;
+
+		/** By path: most filter classes are not exported, and the Fourier Transform filter is in the CurveEditorTools plugin. */
+		const TCHAR* ClassPath;
+	};
+
+	/** The slots of the Curve Editor Filters menu. NW stays free. */
+	static constexpr FFilterSlot CurveEditorFilterSlots[] =
+	{
+		{ EMarkingMenuSlot::N, TEXT("/Script/CurveEditor.CurveEditorReduceFilter") }, // Simplify
+		{ EMarkingMenuSlot::NE, TEXT("/Script/CurveEditor.CurveEditorSmartReduceFilter") },
+		{ EMarkingMenuSlot::E, TEXT("/Script/CurveEditor.CurveEditorGaussianFilter") },
+		{ EMarkingMenuSlot::SE, TEXT("/Script/CurveEditorTools.CurveEditorFFTFilter") },
+		{ EMarkingMenuSlot::S, TEXT("/Script/CurveEditor.CurveEditorSmartSnapFilter") },
+		{ EMarkingMenuSlot::SW, TEXT("/Script/CurveEditor.CurveEditorBakeFilter") },
+		{ EMarkingMenuSlot::W, TEXT("/Script/CurveEditor.CurveEditorEulerFilter") },
 	};
 
 	static void SequencerMenus_AddInterpolationSlot(UToolMenu& InMenu, const FInterpolationSlot& InSlot)
@@ -154,17 +176,21 @@ namespace UE::MarkingMenus::SequencerMenus
 
 		if (UToolMenu* MainMenu = SequencerMenus_RegisterMenu(CurveEditorMainMenuName.Resolve()))
 		{
-			// N opens the Blend Sliders menu and E the shared Key Interpolation menu; the module registers both as the entries' targets.
-			// NE, SW and SE stay free.
+			// N opens the Blend Sliders menu, E the shared Key Interpolation menu and SE the Filters menu; the module registers
+			// all three as the entries' targets. NE and SW stay free.
 			AddBlendSlidersSubMenuEntry(MainMenu->AddSection(::LexToString(EMarkingMenuSlot::N)));
 			MainMenu->AddSection(::LexToString(EMarkingMenuSlot::E)).AddSubMenu(
 				CurveEditorTangentsEntryName.Resolve(),
 				LOCTEXT("CurveEditorTangentsLabel", "Tangents"),
 				LOCTEXT("CurveEditorTangentsTooltip", "Opens the Key Interpolation marking menu"),
 				FNewToolMenuChoice(FNewToolMenuDelegate()));
+			MainMenu->AddSection(::LexToString(EMarkingMenuSlot::SE)).AddSubMenu(
+				CurveEditorFiltersEntryName.Resolve(),
+				LOCTEXT("CurveEditorFiltersLabel", "Filters"),
+				LOCTEXT("CurveEditorFiltersTooltip", "Opens the Curve Editor Filters marking menu"),
+				FNewToolMenuChoice(FNewToolMenuDelegate()));
 
-			// The Euler filter is promoted by the Curve Editor, so it has no static command.
-			if (const TSharedPtr<FUICommandInfo> EulerCommand = FindEulerFilterCommand())
+			if (const TSharedPtr<FUICommandInfo> EulerCommand = FindCurveEditorFilterCommand(UCurveEditorEulerFilter::StaticClass()))
 			{
 				MainMenu->AddSection(::LexToString(EMarkingMenuSlot::NW)).AddMenuEntry(TEXT("EulerFilter"), EulerCommand, LOCTEXT("CurveEditorEulerFilterLabel", "Euler Filter"));
 			}
@@ -178,6 +204,34 @@ namespace UE::MarkingMenus::SequencerMenus
 			SequencerMenus_AddSlotCommands(*MainMenu, SlotCommands);
 
 			MainMenu->AddSection(::LexToString(EMarkingMenuSlot::Overflow)).AddMenuEntry(Commands.BakeCurve);
+		}
+
+		if (UToolMenu* FiltersMenu = SequencerMenus_RegisterMenu(CurveEditorFiltersMenuName.Resolve()))
+		{
+			TArray<const UClass*> SlottedClasses;
+			for (const FFilterSlot& FilterSlot : CurveEditorFilterSlots)
+			{
+				const UClass* FilterClass = FindObject<UClass>(FTopLevelAssetPath(FilterSlot.ClassPath));
+				if (const TSharedPtr<FUICommandInfo> Command = FindCurveEditorFilterCommand(FilterClass))
+				{
+					FiltersMenu->AddSection(::LexToString(FilterSlot.Slot)).AddMenuEntry(Command);
+					SlottedClasses.Add(FilterClass);
+				}
+			}
+
+			// A filter from another plugin or a project has no slot of its own.
+			FToolMenuSection& OverflowSection = FiltersMenu->AddSection(::LexToString(EMarkingMenuSlot::Overflow));
+			for (const UClass* FilterClass : GetCurveEditorFilterClasses())
+			{
+				if (SlottedClasses.Contains(FilterClass))
+				{
+					continue;
+				}
+				if (const TSharedPtr<FUICommandInfo> Command = FindCurveEditorFilterCommand(FilterClass))
+				{
+					OverflowSection.AddMenuEntry(Command);
+				}
+			}
 		}
 	}
 
@@ -244,23 +298,6 @@ namespace UE::MarkingMenus::SequencerMenus
 			FNewToolMenuChoice(FNewToolMenuDelegate()),
 			FToolUIActionChoice(Action),
 			EUserInterfaceActionType::Button);
-	}
-
-	TSharedPtr<FUICommandInfo> FindEulerFilterCommand()
-	{
-		TSharedPtr<FUICommandInfo> EulerCommand;
-		const TSharedPtr<UE::CurveEditor::FPromotedFilterContainer> PromotedFilters = ICurveEditorModule::Get().GetGlobalToolbarPromotedFilters();
-		if (PromotedFilters.IsValid())
-		{
-			PromotedFilters->ForEachFilter([&EulerCommand](UCurveEditorFilterBase& InFilter, const TSharedRef<FUICommandInfo>& InCommand)
-			{
-				if (InFilter.IsA<UCurveEditorEulerFilter>())
-				{
-					EulerCommand = InCommand;
-				}
-			});
-		}
-		return EulerCommand;
 	}
 }
 

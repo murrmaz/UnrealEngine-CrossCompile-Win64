@@ -10,10 +10,13 @@
 #include "Engine/StaticMeshMinLODSettings.h"
 #include "Engine/StaticMeshSourceData.h"
 #include "EngineLogs.h"
+#include "Framework/Docking/TabManager.h"
+#include "Framework/Notifications/NotificationManager.h"
 #include "Logging/MessageLog.h"
 #include "Logging/TokenizedMessage.h"
 #include "MaterialSlotNames.h"
 #include "MeshBudgetProjectSettings.h"
+#include "Misc/ConfigCacheIni.h"
 #include "Misc/DataDrivenPlatformInfoRegistry.h"
 #include "Misc/UObjectToken.h"
 #include "Modules/ModuleManager.h"
@@ -21,6 +24,7 @@
 #include "PhysicsEngine/BodySetup.h"
 #include "PlatformInfo.h"
 #include "RawMesh.h"
+#include "RHI.h"
 #include "StaticMeshBuild/StaticMeshDerivedDataKey.h"
 #include "StaticMeshEngineData.h"
 #include "StaticMeshResources.h"
@@ -28,9 +32,131 @@
 #include "UObject/ObjectVersion.h"
 #include "UObject/Package.h"
 #include "UObject/ReleaseObjectVersion.h"
+#include "UObject/StrongObjectPtr.h"
+#include "Widgets/Notifications/SNotificationList.h"
 
 // Same namespace as when this code lived in StaticMesh.cpp, so the localization keys of the load messages don't change.
 #define LOCTEXT_NAMESPACE "StaticMesh"
+
+void FStaticMeshBuildEvents::CheckForMissingShaderModels()
+{
+#if PLATFORM_WINDOWS || PLATFORM_LINUX
+	static bool bWarnedAboutMissingShaderModel = false;
+	if (GIsEditor && GetOwner().IsNaniteEnabled() && !bWarnedAboutMissingShaderModel)
+	{
+		auto CopySM6Format = [](const TCHAR* ShaderFormatName, const TArray<FString>& SrcArray, TArray<FString>& DstArray)
+		{
+			if (SrcArray.Contains(ShaderFormatName))
+			{
+				DstArray.AddUnique(ShaderFormatName);
+			}
+		};
+
+		TArray<FString> D3D11TargetedShaderFormats;
+		TArray<FString> D3D12TargetedShaderFormats;
+		TArray<FString> WindowsVulkanTargetedShaderFormats;
+		TArray<FString> WindowsTargetedRHIs;
+		TArray<FString> LinuxVulkanTargetedShaderFormats;
+		TArray<FString> LinuxTargetedRHIs;
+
+#if PLATFORM_WINDOWS
+		// Gather all Windows shader format settings
+		{
+			GConfig->GetArray(TEXT("/Script/WindowsTargetPlatform.WindowsTargetSettings"), TEXT("TargetedRHIs"), WindowsTargetedRHIs, GEngineIni);
+
+			// If using Vulkan in Windows, warn about Vulkan settings
+			if (IsVulkanPlatform(GMaxRHIShaderPlatform))
+			{
+				GConfig->GetArray(TEXT("/Script/WindowsTargetPlatform.WindowsTargetSettings"), TEXT("VulkanTargetedShaderFormats"), WindowsVulkanTargetedShaderFormats, GEngineIni);
+				CopySM6Format(TEXT("SF_VULKAN_SM6"), WindowsTargetedRHIs, WindowsVulkanTargetedShaderFormats);
+			}
+			else
+			{
+				GConfig->GetArray(TEXT("/Script/WindowsTargetPlatform.WindowsTargetSettings"), TEXT("D3D11TargetedShaderFormats"), D3D11TargetedShaderFormats, GEngineIni);
+				GConfig->GetArray(TEXT("/Script/WindowsTargetPlatform.WindowsTargetSettings"), TEXT("D3D12TargetedShaderFormats"), D3D12TargetedShaderFormats, GEngineIni);
+				CopySM6Format(TEXT("PCD3D_SM6"), WindowsTargetedRHIs, D3D12TargetedShaderFormats);
+			}
+		}
+#elif PLATFORM_LINUX
+		// Gather all Linux shader format settings
+		GConfig->GetArray(TEXT("/Script/LinuxTargetPlatform.LinuxTargetSettings"), TEXT("VulkanTargetedShaderFormats"), LinuxVulkanTargetedShaderFormats, GEngineIni);
+		GConfig->GetArray(TEXT("/Script/LinuxTargetPlatform.LinuxTargetSettings"), TEXT("TargetedRHIs"), LinuxTargetedRHIs, GEngineIni);
+		CopySM6Format(TEXT("SF_VULKAN_SM6_LINUX"), LinuxTargetedRHIs, LinuxVulkanTargetedShaderFormats);
+		// still accept legacy Linux shader format name while migrating
+		if (LinuxTargetedRHIs.Contains("SF_VULKAN_SM6"))
+		{
+			LinuxVulkanTargetedShaderFormats.AddUnique("SF_VULKAN_SM6_LINUX");
+		}
+#elif PLATFORM_MAC
+		// TODO: Gather all Mac shader format settings
+#endif
+
+		const bool bProjectUsesD3D = (D3D11TargetedShaderFormats.Num() + D3D12TargetedShaderFormats.Num()) > 0;
+		const bool bProjectMissingD3DSM6 = (bProjectUsesD3D && !D3D12TargetedShaderFormats.Contains(TEXT("PCD3D_SM6")));
+
+		const bool bProjectUsesWindowsVulkan = (WindowsVulkanTargetedShaderFormats.Num() > 0);
+		const bool bProjectMissingWindowsVulkanSM6 = (bProjectUsesWindowsVulkan && !WindowsVulkanTargetedShaderFormats.Contains(TEXT("SF_VULKAN_SM6")));
+
+		const bool bProjectUsesLinuxVulkan = (LinuxTargetedRHIs.Num() > 0) || (LinuxVulkanTargetedShaderFormats.Num() > 0);
+		const bool bProjectMissingLinuxVulkanSM6 = (bProjectUsesLinuxVulkan && !LinuxVulkanTargetedShaderFormats.Contains(TEXT("SF_VULKAN_SM6_LINUX")));
+
+		if (bProjectMissingD3DSM6 || bProjectMissingWindowsVulkanSM6 || bProjectMissingLinuxVulkanSM6)
+		{
+			bWarnedAboutMissingShaderModel = true;
+
+			auto DismissNotification = [This = TStrongObjectPtr(&GetOwner())]
+			{
+				if (UStaticMesh* Mesh = This.Get())
+				{
+					FStaticMeshBuildEvents& Events = Mesh->GetPartial<FStaticMeshBuildEvents>();
+					if (TSharedPtr<SNotificationItem> NotificationPin = Events.ShaderModelNotificationPtr.Pin())
+					{
+						NotificationPin->SetCompletionState(SNotificationItem::CS_None);
+						NotificationPin->ExpireAndFadeout();
+						Events.ShaderModelNotificationPtr.Reset();
+					}
+				}
+			};
+
+			auto OpenProjectSettings = []()
+			{
+				FGlobalTabmanager::Get()->TryInvokeTab(FName("ProjectSettings"));
+			};
+
+			FNotificationInfo Info(LOCTEXT("NeedProjectSettings", "Missing Project Settings!"));
+			Info.bFireAndForget = false;
+			Info.FadeOutDuration = 0.0f;
+			Info.ExpireDuration = 0.0f;
+			Info.WidthOverride = FOptionalSize();
+
+			Info.ButtonDetails.Add(FNotificationButtonInfo(
+				LOCTEXT("GuidelineDismiss", "Dismiss"),
+				LOCTEXT("GuidelineDismissTT", "Dismiss this notification."),
+				FSimpleDelegate::CreateLambda(DismissNotification),
+				SNotificationItem::CS_None));
+
+			Info.Text = LOCTEXT("NeedProjectSettings", "Missing Project Settings!");
+			Info.HyperlinkText = LOCTEXT("ProjectSettingsHyperlinkText", "Open Project Settings");
+			Info.Hyperlink = FSimpleDelegate::CreateLambda(OpenProjectSettings);
+
+			if (bProjectMissingD3DSM6)
+			{
+				Info.SubText = LOCTEXT("NaniteNeedsSM6Setting", "Shader Model 6 (SM6) is required to use Nanite assets. Please enable this in:\n  Project Settings -> Platforms -> Windows -> D3D12 Targeted Shader Formats\nNanite assets will not display properly until this is enabled.");
+			}
+			else if (bProjectMissingWindowsVulkanSM6)
+			{
+				Info.SubText = LOCTEXT("NaniteNeedsSM6VulkanSM6WindowsSetting", "Shader Model 6 (SM6) is required to use Nanite assets. Please enable this in:\n  Project Settings -> Platforms -> Windows -> Vulkan Targeted Shader Formats\nNanite assets will not display properly in Vulkan on Windows until this is enabled.");
+			}
+			else if (bProjectMissingLinuxVulkanSM6)
+			{
+				Info.SubText = LOCTEXT("NaniteNeedsSM6VulkanSM6LinuxSetting", "Shader Model 6 (SM6) is required to use Nanite assets. Please enable this in:\n  Project Settings -> Platforms -> Linux -> Targeted RHIs\nNanite assets will not display properly in Vulkan on Linux until this is enabled.");
+			}
+
+			ShaderModelNotificationPtr = FSlateNotificationManager::Get().AddNotification(Info);
+		}
+	}
+#endif // PLATFORM_WINDOWS || PLATFORM_LINUX
+}
 
 void FStaticMeshBuildEvents::BeginPostLoad(FStaticMeshPostLoadContext& Context)
 {
@@ -40,7 +166,7 @@ void FStaticMeshBuildEvents::BeginPostLoad(FStaticMeshPostLoadContext& Context)
 	// before trying to access it from multiple threads
 	GetStaticMeshDerivedDataVersion();
 
-	Mesh.CheckForMissingShaderModels();
+	CheckForMissingShaderModels();
 
 	// Lock all properties that should not be modified/accessed during async post-load
 	Mesh.AcquireAsyncProperty();
@@ -75,7 +201,7 @@ void FStaticMeshBuildEvents::BeginPostLoad(FStaticMeshPostLoadContext& Context)
 		}
 	}
 
-	Context.bIsCookedForEditor = Mesh.GetOutermost()->bIsCookedForEditor;
+	Context.bIsCookedForEditor = Mesh.IsLoadedFromCookedPackage();
 	if (!Context.bIsCookedForEditor)
 	{
 		// Needs to happen before 'CacheDerivedData'
@@ -151,7 +277,7 @@ void FStaticMeshBuildEvents::BeginPostLoad(FStaticMeshPostLoadContext& Context)
 		}
 	}
 
-	Context.bIsCookedForEditor = Mesh.GetOutermost()->bIsCookedForEditor;
+	Context.bIsCookedForEditor = Mesh.IsLoadedFromCookedPackage();
 	Context.bNeedsMaterialFixup = UE::StaticMesh::Private::GStaticMeshesThatNeedMaterialFixup.Get(&Mesh);
 
 	// The async post load uses them, and they can only be created on the game thread

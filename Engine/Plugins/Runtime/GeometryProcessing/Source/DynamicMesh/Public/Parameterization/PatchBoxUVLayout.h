@@ -49,8 +49,8 @@ struct FPatchBoxUVLayoutStats
  */
 UE_API void ComputePatchBoxUVLayout(TConstArrayView<FIndex3i> Triangles, TConstArrayView<FVector3d> Positions, const FPatchBoxUVLayoutSettings& Settings, FUVElementLayout& Out, FPatchBoxUVLayoutStats* OutStats = nullptr);
 
-/** Updated whenever a code change alters ComputePatchBoxUVLayout's results. Use it to invalidate cached results. */
-UE_API extern const FGuid PatchBoxUVLayoutAlgorithmVersion;
+/** @return A version GUID, changed whenever a code change alters ComputePatchBoxUVLayout results */
+UE_API FGuid GetPatchBoxUVLayoutAlgorithmVersion();
 
 } // namespace UE::Geometry
 

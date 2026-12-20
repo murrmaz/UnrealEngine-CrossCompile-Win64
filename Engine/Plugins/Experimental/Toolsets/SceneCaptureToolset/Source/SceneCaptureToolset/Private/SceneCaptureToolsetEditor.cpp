@@ -16,7 +16,9 @@
 #include "GameFramework/DefaultPhysicsVolume.h"
 #include "GameFramework/Info.h"
 #include "ImageCore.h"
+#include "ImageUtils.h"
 #include "Misc/ScopeExit.h"
+#include "SceneCaptureAsync.h"
 #include "SceneCaptureFramebuffer.h"
 
 #include "CoreGlobals.h"
@@ -25,6 +27,7 @@
 #include "Kismet/KismetSystemLibrary.h"
 #include "LevelEditorViewport.h"
 #include "Math/RotationMatrix.h"
+#include "RHICommandList.h"
 #include "Recording/EditorViewportRegistry.h"
 #include "SceneCaptureRecordingTypes.h"
 #include "SEditorViewport.h"
@@ -42,13 +45,14 @@ TArray<FSceneCaptureEditorViewport> USceneCaptureToolset::ListEditorViewports()
 	return UE::SceneCaptureToolset::Recording::ListEditorViewports();
 }
 
-FSceneCaptureCameraInfo USceneCaptureToolset::GetActiveEditorView(const FGuid& ViewportId)
+namespace
+{
+TValueOrError<FSceneCaptureCameraInfo, FString> ResolveActiveEditorView(const FGuid& ViewportId)
 {
 	FSceneCaptureCameraInfo Result;
 	if (!GIsEditor || IsRunningCommandlet())
 	{
-		UKismetSystemLibrary::RaiseScriptError(TEXT("GetActiveEditorView: no active editor level viewport is available."));
-		return Result;
+		return MakeError(FString(TEXT("no active editor level viewport is available.")));
 	}
 	FLevelEditorViewportClient* Client = GCurrentLevelEditingViewportClient;
 	FString ViewName = TEXT("Active editor level viewport");
@@ -58,15 +62,13 @@ FSceneCaptureCameraInfo USceneCaptureToolset::GetActiveEditorView(const FGuid& V
 		FString ResolveError;
 		if (!UE::SceneCaptureToolset::Recording::ResolveEditorViewport(ViewportId, Resolved, ResolveError))
 		{
-			UKismetSystemLibrary::RaiseScriptError(FString::Printf(TEXT("GetActiveEditorView: %s"), *ResolveError));
-			return Result;
+			return MakeError(MoveTemp(ResolveError));
 		}
 		const TSharedPtr<FEditorViewportClient> ResolvedClient = Resolved.Widget->GetViewportClient();
 		if (!ResolvedClient || !ResolvedClient->IsLevelEditorClient())
 		{
-			UKismetSystemLibrary::RaiseScriptError(FString::Printf(TEXT("GetActiveEditorView: %s is not a level viewport, and Capture renders only Editor, PIE and Game worlds. Use CaptureEditorViewport to capture it."),
+			return MakeError(FString::Printf(TEXT("%s is not a level viewport, and Capture renders only Editor, PIE and Game worlds. Use CaptureEditorViewport to capture it."),
 				*Resolved.DisplayName));
-			return Result;
 		}
 		Client = static_cast<FLevelEditorViewportClient*>(ResolvedClient.Get());
 		ViewName = MoveTemp(Resolved.DisplayName);
@@ -74,14 +76,12 @@ FSceneCaptureCameraInfo USceneCaptureToolset::GetActiveEditorView(const FGuid& V
 	if (!Client || !Client->Viewport
 		|| !Client->GetWorld() || !Client->GetWorld()->Scene)
 	{
-		UKismetSystemLibrary::RaiseScriptError(TEXT("GetActiveEditorView: no active editor level viewport is available."));
-		return Result;
+		return MakeError(FString(TEXT("no active editor level viewport is available.")));
 	}
 	const FIntPoint Size = Client->Viewport->GetSizeXY();
 	if (Size.X <= 0 || Size.Y <= 0)
 	{
-		UKismetSystemLibrary::RaiseScriptError(TEXT("GetActiveEditorView: the active viewport has zero size."));
-		return Result;
+		return MakeError(FString(TEXT("the active viewport has zero size.")));
 	}
 
 	// CalcSceneView accounts for actor locks, aspect constraints, view modifiers and axis-aligned ortho views.
@@ -91,8 +91,7 @@ FSceneCaptureCameraInfo USceneCaptureToolset::GetActiveEditorView(const FGuid& V
 	const FSceneView* View = Client->CalcSceneView(&ViewFamily);
 	if (!View)
 	{
-		UKismetSystemLibrary::RaiseScriptError(TEXT("GetActiveEditorView: failed to resolve the viewport projection."));
-		return Result;
+		return MakeError(FString(TEXT("failed to resolve the viewport projection.")));
 	}
 	const FMatrix& Projection = View->ProjectionMatrixUnadjustedForRHI;
 	const int32 OffsetRow = View->IsPerspectiveProjection() ? 2 : 3;
@@ -100,8 +99,7 @@ FSceneCaptureCameraInfo USceneCaptureToolset::GetActiveEditorView(const FGuid& V
 		|| Projection.M[0][0] <= 0.0 || Projection.M[1][1] <= 0.0
 		|| !FMath::IsNearlyZero(Projection.M[OffsetRow][0]) || !FMath::IsNearlyZero(Projection.M[OffsetRow][1]))
 	{
-		UKismetSystemLibrary::RaiseScriptError(TEXT("GetActiveEditorView: asymmetric or degenerate viewport projections cannot be represented by FSceneCaptureCamera."));
-		return Result;
+		return MakeError(FString(TEXT("asymmetric or degenerate viewport projections cannot be represented by FSceneCaptureCamera.")));
 	}
 
 	Result.World = Client->GetWorld();
@@ -123,30 +121,38 @@ FSceneCaptureCameraInfo USceneCaptureToolset::GetActiveEditorView(const FGuid& V
 	{
 		if (!FMath::IsFinite(Projection.M[2][2]) || Projection.M[2][2] >= 0.0)
 		{
-			UKismetSystemLibrary::RaiseScriptError(TEXT("GetActiveEditorView: the orthographic viewport has invalid clipping planes."));
-			return {};
+			return MakeError(FString(TEXT("the orthographic viewport has invalid clipping planes.")));
 		}
 		Result.Camera.ProjectionMode = ECameraProjectionMode::Orthographic;
 		Result.Camera.OrthoWidth = static_cast<float>(2.0 / Projection.M[0][0]);
 		const double NearPlane = FSceneViewProjectionData::GetNearPlaneFromProjectionMatrix(Projection);
 		Result.Camera.OrthographicClipPlanes = FVector2D(NearPlane, NearPlane - 1.0 / Projection.M[2][2]);
 	}
-	return Result;
+	return MakeValue(MoveTemp(Result));
+}
 }
 
-FSceneCaptureResult USceneCaptureToolset::CaptureActiveEditorView(const FString& Mode, const FSceneCaptureOptions& Options)
+FSceneCaptureCameraInfo USceneCaptureToolset::GetActiveEditorView(const FGuid& ViewportId)
 {
-	const FSceneCaptureCameraInfo View = GetActiveEditorView();
-	if (!View.World)
+	TValueOrError<FSceneCaptureCameraInfo, FString> View = ResolveActiveEditorView(ViewportId);
+	if (View.HasError())
 	{
+		UKismetSystemLibrary::RaiseScriptError(FString::Printf(TEXT("GetActiveEditorView: %s"), *View.GetError()));
 		return {};
 	}
-	FSceneCaptureResult Result = Capture(View.World, View.Camera, Mode, Options);
-	if (!Result.Image.Data.IsEmpty())
+	return View.StealValue();
+}
+
+UToolCallAsyncResultSceneCapture* USceneCaptureToolset::CaptureActiveEditorView(const FString& Mode, const FSceneCaptureOptions& Options)
+{
+	const TValueOrError<FSceneCaptureCameraInfo, FString> View = ResolveActiveEditorView(FGuid());
+	if (View.HasError())
 	{
-		Result.Metadata.ViewSource = View.Name;
+		UToolCallAsyncResultSceneCapture* const AsyncResult = NewObject<UToolCallAsyncResultSceneCapture>();
+		AsyncResult->SetError(FString::Printf(TEXT("CaptureActiveEditorView: %s Use ListEditorViewports and CaptureEditorViewport to capture a specific viewport."), *View.GetError()));
+		return AsyncResult;
 	}
-	return Result;
+	return CaptureInternal(View.GetValue().World, View.GetValue().Camera, Mode, Options, View.GetValue().Name);
 }
 
 namespace
@@ -249,58 +255,65 @@ namespace
 		return false;
 	}
 
-}
+	// A viewport capture on its way back from the GPU: everything the worker needs to finish it, with no UObject or viewport state.
+	struct FEditorViewportCapture
+	{
+		// Everything but the image.
+		FSceneCaptureResult Result;
+		TFuture<FImageUtils::FReadbackResult> Read;
+		bool bHDR = false;
+		EDisplayOutputFormat OutputFormat = EDisplayOutputFormat::SDR_sRGB;
 
-FSceneCaptureResult USceneCaptureToolset::CaptureEditorViewport(
-	TOptional<FTransform> CaptureTransform,
-	TOptional<FViewportAnnotationConfig> Annotations,
-	bool bShowUI,
-	const FGuid& ViewportId)
+		// Draws the annotations onto the pixels on the worker, from what the game thread computed. Unset for a plain capture.
+		TUniqueFunction<void(UE::ToolsetRegistry::BitmapAnnotation::FBitmapCanvas&)> DrawOverlay;
+	};
+
+	// Redraws the viewport and starts reading its framebuffer back, with everything the capture needs from the game thread, or says why it cannot.
+	TValueOrError<FEditorViewportCapture, FString> BeginEditorViewportCapture(
+		TOptional<FTransform> CaptureTransform,
+		TOptional<FViewportAnnotationConfig> Annotations,
+		bool bShowUI,
+		const FGuid& ViewportId)
 {
 	using namespace UE::ToolsetRegistry::BitmapAnnotation;
 
-	FSceneCaptureResult Out;
-
 	if (CaptureTransform.IsSet() && !CaptureTransform->IsValid())
 	{
-		UKismetSystemLibrary::RaiseScriptError(TEXT("CaptureEditorViewport: CaptureTransform must be finite with a normalized rotation."));
-		return {};
+		return MakeError(FString(TEXT("CaptureEditorViewport: CaptureTransform must be finite with a normalized rotation.")));
 	}
+
+	FEditorViewportCapture Capture;
+	FSceneCaptureResult& Out = Capture.Result;
 
 	// --- 1. Find the viewport and capture its framebuffer -----------------------------------
 	// Capture it as presented, including its camera locks and post-processing.
 	if (!GIsEditor || IsRunningCommandlet())
 	{
-		UKismetSystemLibrary::RaiseScriptError(TEXT("CaptureEditorViewport: no editor viewport is available."));
-		return Out;
+		return MakeError(FString(TEXT("CaptureEditorViewport: no editor viewport is available.")));
 	}
 	UE::SceneCaptureToolset::Recording::FResolvedEditorViewport Resolved;
 	FString ResolveError;
 	if (!UE::SceneCaptureToolset::Recording::ResolveEditorViewport(ViewportId, Resolved, ResolveError))
 	{
-		UKismetSystemLibrary::RaiseScriptError(FString::Printf(TEXT("CaptureEditorViewport: %s"), *ResolveError));
-		return Out;
+		return MakeError(FString::Printf(TEXT("CaptureEditorViewport: %s"), *ResolveError));
 	}
 	if (!Resolved.bIsShown)
 	{
-		UKismetSystemLibrary::RaiseScriptError(FString::Printf(TEXT("CaptureEditorViewport: the viewport %s is in a background tab or a hidden or minimized window. Ask the user to bring it to the front; ListEditorViewports reports bIsVisible."),
+		return MakeError(FString::Printf(TEXT("CaptureEditorViewport: the viewport %s is in a background tab or a hidden or minimized window. Ask the user to bring it to the front; ListEditorViewports reports bIsVisible."),
 			*Resolved.DisplayName));
-		return Out;
 	}
 	const TSharedPtr<FEditorViewportClient> ViewportClientPtr = Resolved.Widget->GetViewportClient();
 	FEditorViewportClient* ViewportClient = ViewportClientPtr.Get();
 	if (!ViewportClient || !ViewportClient->Viewport || !ViewportClient->GetScene())
 	{
-		UKismetSystemLibrary::RaiseScriptError(FString::Printf(TEXT("CaptureEditorViewport: the viewport %s has no scene to capture."), *Resolved.DisplayName));
-		return Out;
+		return MakeError(FString::Printf(TEXT("CaptureEditorViewport: the viewport %s has no scene to capture."), *Resolved.DisplayName));
 	}
 
 	FViewport* Viewport = ViewportClient->Viewport;
 	const FIntPoint Size = Viewport->GetSizeXY();
 	if (Size.X <= 0 || Size.Y <= 0)
 	{
-		UKismetSystemLibrary::RaiseScriptError(TEXT("Viewport has zero size."));
-		return Out;
+		return MakeError(FString(TEXT("Viewport has zero size.")));
 	}
 
 	// Save the viewport state we may modify (camera pose + UI show flags). We use the
@@ -395,43 +408,24 @@ FSceneCaptureResult USceneCaptureToolset::CaptureEditorViewport(
 	ViewObserver->bArmed = false;
 	if (!ViewObserver->CapturedView.IsSet())
 	{
-		UKismetSystemLibrary::RaiseScriptError(TEXT("CaptureEditorViewport: the redraw did not produce a single camera view."));
-		return {};
+		return MakeError(FString(TEXT("CaptureEditorViewport: the redraw did not produce a single camera view.")));
 	}
 	const FRenderedViewportView& CaptureView = ViewObserver->CapturedView.GetValue();
 
-	TArray<FColor> Bitmap;
-	const bool bHDR = Viewport->GetSceneHDREnabled();
-	bool bRead = false;
-	if (bHDR)
+	Capture.bHDR = Viewport->GetSceneHDREnabled();
+	if (Capture.bHDR)
 	{
-		const EDisplayOutputFormat OutputFormat = Viewport->GetDisplayOutputFormat();
-		if (!UE::SceneCaptureToolset::IsSupportedHDRFramebufferFormat(OutputFormat))
+		Capture.OutputFormat = Viewport->GetDisplayOutputFormat();
+		if (!UE::SceneCaptureToolset::IsSupportedHDRFramebufferFormat(Capture.OutputFormat))
 		{
-			UKismetSystemLibrary::RaiseScriptError(TEXT("CaptureEditorViewport: unsupported HDR output encoding."));
-			return {};
+			return MakeError(FString(TEXT("CaptureEditorViewport: unsupported HDR output encoding.")));
 		}
-		TArray<FLinearColor> HDRPixels;
-		bRead = GetViewportScreenShotHDR(Viewport, HDRPixels)
-			&& UE::SceneCaptureToolset::ConvertHDRFramebufferToSDR(HDRPixels, Size, OutputFormat, Bitmap);
-		if (bRead)
-		{
-			Out.Warnings.Add(TEXT("HDR framebuffer converted to 8-bit sRGB; out-of-range channels are clipped."));
-		}
-	}
-	else
-	{
-		bRead = GetViewportScreenShot(Viewport, Bitmap);
-	}
-	if (!bRead || static_cast<int64>(Size.X) * Size.Y != Bitmap.Num())
-	{
-		UKismetSystemLibrary::RaiseScriptError(TEXT("Failed to capture viewport framebuffer."));
-		return {};
+		Out.Warnings.Add(TEXT("HDR framebuffer converted to 8-bit sRGB; out-of-range channels are clipped."));
 	}
 
-	// GetViewportScreenShot returns pixels with varying alpha; force opaque so the PNG output
-	// is a normal RGB image rather than something with transparent holes.
-	constexpr bool bForceOpaque = true;
+	// The framebuffer is read back behind the draw just enqueued, with no flush: the game thread goes on, and a worker finishes the image.
+	// This resolves the texture as FRenderTarget::ReadPixels does, at the same point in the render commands.
+	Capture.Read = FImageUtils::GetTextureImageAsync([Viewport]() -> FRHITexture* { return Viewport->GetShaderResourceTexture().GetReference(); }, EGammaSpace::Linear);
 
 	FSceneCaptureCamera RenderedCamera;
 	RenderedCamera.Location = CaptureView.Origin;
@@ -443,8 +437,7 @@ FSceneCaptureResult USceneCaptureToolset::CaptureEditorViewport(
 	if (!FMath::IsFinite(HorizontalScale) || HorizontalScale <= 0.0
 		|| (!CaptureView.bPerspective && (!FMath::IsFinite(Projection.M[2][2]) || Projection.M[2][2] >= 0.0)))
 	{
-		UKismetSystemLibrary::RaiseScriptError(TEXT("CaptureEditorViewport: invalid rendered camera projection."));
-		return {};
+		return MakeError(FString(TEXT("CaptureEditorViewport: invalid rendered camera projection.")));
 	}
 	if (CaptureView.bPerspective)
 	{
@@ -485,7 +478,7 @@ FSceneCaptureResult USceneCaptureToolset::CaptureEditorViewport(
 		Out.Metadata.World.World = World;
 		Out.Metadata.World.WorldType = World->WorldType;
 		Out.Metadata.World.MapPath = World->GetPackage()->GetName();
-		for (const FSceneCaptureWorldInfo& Info : ListWorlds())
+		for (const FSceneCaptureWorldInfo& Info : USceneCaptureToolset::ListWorlds())
 		{
 			if (Info.World == World)
 			{
@@ -503,15 +496,10 @@ FSceneCaptureResult USceneCaptureToolset::CaptureEditorViewport(
 	}
 	Out.Image.Label = Resolved.DisplayName;
 
-	// Plain capture: skip annotation overlay, encode the framebuffer as-is, and return.
+	// Plain capture: no annotation overlay; the worker encodes the framebuffer as it is.
 	if (!Annotations.IsSet())
 	{
-		if (!Out.Image.SetFromImageView(FImageView(Bitmap.GetData(), Size.X, Size.Y), bForceOpaque))
-		{
-			UKismetSystemLibrary::RaiseScriptError(TEXT("Failed to encode viewport screenshot."));
-			return {};
-		}
-		return Out;
+		return MakeValue(MoveTemp(Capture));
 	}
 
 	const FViewportAnnotationConfig& Config = Annotations.GetValue();
@@ -520,20 +508,9 @@ FSceneCaptureResult USceneCaptureToolset::CaptureEditorViewport(
 	Out.Annotations->Grid.ExtentCm = Config.GridExtent;
 	Out.Annotations->Grid.Height = Config.GridHeight;
 
-	// Wrap the framebuffer in a canvas so drawing primitives don't need to re-thread
-	// Bitmap + Size through every call.
-	FBitmapCanvas Canvas(Bitmap, Size);
-
 	const FMatrix ViewProj = CaptureView.WorldToClip;
 	const FVector CamLoc = RenderedCamera.Location;
-
-	// --- 3. Draw the multi-LOD 3D grid ------------------------------------------------------
-	// GridSpacing <= 0 disables the grid entirely.
-	if (Config.GridSpacing > 0.f)
-	{
-		DrawWorldGrid(Canvas, ViewProj, CamLoc, RenderedCamera.Rotation.Vector(),
-			Config.GridSpacing, Config.GridExtent, Config.GridHeight, Config.MaxLabelDistance);
-	}
+	TArray<FActorLabelCandidate> Candidates;
 
 	// --- 4. Collect labeled actors and lay out their text ----------------------------------
 	// MaxLabelDistance <= 0 disables actor labels entirely.
@@ -646,7 +623,6 @@ FSceneCaptureResult USceneCaptureToolset::CaptureEditorViewport(
 			}
 
 			// Build candidate list for the rendering pass and emit public output entries.
-			TArray<FActorLabelCandidate> Candidates;
 			Candidates.Reserve(Entries.Num());
 			Out.Annotations->LabeledActors.Reserve(Entries.Num());
 
@@ -669,18 +645,75 @@ FSceneCaptureResult USceneCaptureToolset::CaptureEditorViewport(
 				Out.Annotations->LabeledActors.Add(MoveTemp(OutLabel));
 			}
 
-			DrawActorLabels(Canvas, Candidates);
 		}
 	}
 
-	// --- 5. Encode result -------------------------------------------------------------------
-	if (!Out.Image.SetFromImageView(FImageView(Bitmap.GetData(), Size.X, Size.Y), bForceOpaque))
+	Capture.DrawOverlay = [Config = Config, ViewProj, CamLoc, CamDir = RenderedCamera.Rotation.Vector(), Candidates = MoveTemp(Candidates)]
+		(UE::ToolsetRegistry::BitmapAnnotation::FBitmapCanvas& Canvas)
 	{
-		UKismetSystemLibrary::RaiseScriptError(TEXT("Failed to encode annotated viewport screenshot."));
-		return {};
-	}
+		// GridSpacing <= 0 disables the grid entirely.
+		if (Config.GridSpacing > 0.f)
+		{
+			DrawWorldGrid(Canvas, ViewProj, CamLoc, CamDir, Config.GridSpacing, Config.GridExtent, Config.GridHeight, Config.MaxLabelDistance);
+		}
+		DrawActorLabels(Canvas, Candidates);
+	};
+	return MakeValue(MoveTemp(Capture));
+}
 
-	return Out;
+}
+
+UToolCallAsyncResultSceneCapture* USceneCaptureToolset::CaptureEditorViewport(
+	TOptional<FTransform> CaptureTransform,
+	TOptional<FViewportAnnotationConfig> Annotations,
+	bool bShowUI,
+	const FGuid& ViewportId)
+{
+	UToolCallAsyncResultSceneCapture* const AsyncResult = NewObject<UToolCallAsyncResultSceneCapture>();
+
+	TValueOrError<FEditorViewportCapture, FString> Begun = BeginEditorViewportCapture(CaptureTransform, Annotations, bShowUI, ViewportId);
+	if (Begun.HasError())
+	{
+		AsyncResult->SetError(Begun.StealError());
+		return AsyncResult;
+	}
+	FEditorViewportCapture Capture = Begun.StealValue();
+
+	TFuture<FImageUtils::FReadbackResult> Read = MoveTemp(Capture.Read);
+	// Taken before the closure below moves Capture: argument evaluation order is unspecified.
+	const TWeakObjectPtr<UWorld> CaptureWorld = UE::SceneCaptureToolset::TakeWorld(Capture.Result.Metadata);
+	UE::SceneCaptureToolset::CompleteWhenRead(AsyncResult, CaptureWorld, MoveTemp(Read), nullptr,
+		[Capture = MoveTemp(Capture)](FImageUtils::FReadbackResult&& Framebuffer) mutable -> UE::SceneCaptureToolset::FCaptureOrError
+	{
+		const FIntPoint Size(Capture.Result.Width, Capture.Result.Height);
+		if (!Framebuffer.HasValue())
+		{
+			return MakeError(FString::Printf(TEXT("CaptureEditorViewport: the viewport framebuffer could not be read back: %s"), *Framebuffer.GetError()));
+		}
+		if (FIntPoint(Framebuffer.GetValue().Image.SizeX, Framebuffer.GetValue().Image.SizeY) != Size)
+		{
+			return MakeError(FString::Printf(TEXT("CaptureEditorViewport: read back a %dx%d image for a %dx%d viewport."),
+				Framebuffer.GetValue().Image.SizeX, Framebuffer.GetValue().Image.SizeY, Size.X, Size.Y));
+		}
+		TValueOrError<TArray<FColor>, FString> Converted = UE::SceneCaptureToolset::ConvertFramebufferToSDR(Framebuffer.GetValue().Image, Capture.bHDR, Capture.OutputFormat);
+		if (Converted.HasError())
+		{
+			return MakeError(FString::Printf(TEXT("CaptureEditorViewport: failed to convert the viewport framebuffer to sRGB: %s"), *Converted.GetError()));
+		}
+		TArray<FColor> Bitmap = Converted.StealValue();
+		if (Capture.DrawOverlay)
+		{
+			UE::ToolsetRegistry::BitmapAnnotation::FBitmapCanvas Canvas(Bitmap, Size);
+			Capture.DrawOverlay(Canvas);
+		}
+		// The framebuffer's alpha varies; force opaque so the PNG is a normal RGB image rather than something with transparent holes.
+		if (!Capture.Result.Image.SetFromImageView(FImageView(Bitmap.GetData(), Size.X, Size.Y), /*bForceOpaque=*/true))
+		{
+			return MakeError(FString(TEXT("CaptureEditorViewport: failed to encode the viewport screenshot.")));
+		}
+		return MakeValue(MoveTemp(Capture.Result));
+	});
+	return AsyncResult;
 }
 
 

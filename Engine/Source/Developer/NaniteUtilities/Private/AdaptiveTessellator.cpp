@@ -12,8 +12,8 @@
 #include "Async/ParallelFor.h"
 #include "Templates/Greater.h"
 
-#include "EngineLogs.h"
 #include "HAL/IConsoleManager.h"
+#include "RenderAssetsLogs.h"
 #include <fstream>
 
 namespace Nanite

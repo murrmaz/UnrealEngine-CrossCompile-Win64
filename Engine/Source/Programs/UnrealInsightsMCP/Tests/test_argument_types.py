@@ -17,7 +17,7 @@ GUID = '"11111111-2222-3333-4444-555555555555"'
 # Values of their types for the required arguments, so that a call fails on the argument under test only.
 REQUIRED_VALUES = {
     "file_path": '"no_such_trace.utrace"', "instance_id": GUID, "destination": '"file"', "label": '"x"', "name": '"x"',
-    "counter_name": '"x"', "function_name": '"x"', "time_a": "0", "time_b": "1",
+    "counter_name": '"x"', "function_name": '"x"', "object": '"x"', "output_path": '"no_such_export.csv"', "time_a": "0", "time_b": "1",
     "range_a_start": "0", "range_a_end": "0", "range_b_start": "0", "range_b_end": "0", "pass": '["x"]',
 }
 # Arguments a tool needs beyond its schema's required list: one of two names, or one that another value makes required.

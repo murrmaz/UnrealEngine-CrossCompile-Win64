@@ -8,6 +8,9 @@
 #include "ContentStreaming.h"
 #include "VirtualTextureUploadCache.h"
 #include "VirtualTextureTranscodeCache.h"
+#include "ProfilingDebugging/CountersTrace.h"
+
+#include <atomic>
 
 class FUploadingVirtualTexture;
 struct FVTRequestPageResult;
@@ -17,21 +20,37 @@ struct FVTProduceTargetLayer;
 
 DECLARE_STATS_GROUP(TEXT("Virtual Texturing Paging"), STATGROUP_VTP, STATCAT_Advanced);
 
-DECLARE_CYCLE_STAT(TEXT("RequestTile"), STAT_VTP_RequestTile, STATGROUP_VTP);
-DECLARE_CYCLE_STAT(TEXT("ProduceTile"), STAT_VTP_ProduceTile, STATGROUP_VTP);
-DECLARE_CYCLE_STAT(TEXT("StageTile"), STAT_VTP_StageTile, STATGROUP_VTP);
-
-DECLARE_CYCLE_STAT(TEXT("stage upload"), STAT_VTP_StageUpload, STATGROUP_VTP);
-DECLARE_CYCLE_STAT(TEXT("flush upload"), STAT_VTP_FlushUpload, STATGROUP_VTP);
-DECLARE_CYCLE_STAT(TEXT("VT DDC Cache probing"), STAT_VTP_MakeChunkAvailable, STATGROUP_VTP);
-
-DECLARE_DWORD_ACCUMULATOR_STAT(TEXT("Num generates"), STAT_VTP_NumGenerate, STATGROUP_VTP);
-DECLARE_DWORD_ACCUMULATOR_STAT(TEXT("Num transcodes"), STAT_VTP_NumTranscode, STATGROUP_VTP);
-DECLARE_DWORD_COUNTER_STAT(TEXT("Num transcodes dropped"), STAT_VTP_NumTranscodeDropped, STATGROUP_VTP);
-DECLARE_DWORD_COUNTER_STAT(TEXT("Num transcodes retired"), STAT_VTP_NumTranscodeRetired, STATGROUP_VTP);
-DECLARE_DWORD_COUNTER_STAT(TEXT("Num transcodes discarded (failed decode)"), STAT_VTP_NumTranscodeDiscarded, STATGROUP_VTP);
-DECLARE_DWORD_COUNTER_STAT(TEXT("Num Intraframe upload flushes"), STAT_VTP_NumIntraFrameFlush, STATGROUP_VTP);
-DECLARE_DWORD_COUNTER_STAT(TEXT("Num uploads"), STAT_VTP_NumUploads, STATGROUP_VTP);
+#if COUNTERSTRACE_ENABLED
+/**
+ * Paging events, counted where they happen on any thread while the counters are traced. The streaming manager emits them once per render
+ * frame as the Unreal Insights counters VirtualTexturing/Paging/..., and resets them.
+ */
+struct FVirtualTexturePagingStats
+{
+	std::atomic<int64> NumUploads = 0;
+	std::atomic<int64> NumReadsInBackoff = 0;
+	std::atomic<int64> NumTranscodesDropped = 0;
+	std::atomic<int64> NumTranscodesDiscarded = 0;
+	std::atomic<int64> NumTranscodesRetired = 0;
+	std::atomic<int64> NumDDCBatches = 0;
+	std::atomic<int64> NumDDCRequests = 0;
+	std::atomic<int64> NumDDCRequestsFailed = 0;
+	std::atomic<int64> DDCBytesRequested = 0;
+	std::atomic<int64> DDCBytesDecompressed = 0;
+	std::atomic<int64> IOBytesRequested = 0;
+};
+extern FVirtualTexturePagingStats GVirtualTexturePagingStats;
+#define VT_PAGING_STAT_ADD(Name, Value) \
+	do \
+	{ \
+		if (UE_TRACE_CHANNELEXPR_IS_ENABLED(CountersChannel)) \
+		{ \
+			GVirtualTexturePagingStats.Name.fetch_add((int64)(Value), std::memory_order_relaxed); \
+		} \
+	} while (false)
+#else
+#define VT_PAGING_STAT_ADD(Name, Value)
+#endif
 
 struct FVirtualTextureChunkStreamingManager final  : public IStreamingManager
 {

@@ -28,18 +28,12 @@ FQueryIndex FQueryRecordTable::FindChecked(const FQueryHash& QueryIdentity) cons
 void FQueryRecordTable::AddMemoryStats(FQueryMemoryStats& Stats) const
 {
 	Stats.NumRecords += static_cast<uint64>(Records.Num()) - 1;
-	Stats.RecordBytes += static_cast<uint64>(Records.Num()) * sizeof(FExecutionRecord) + Indices.GetAllocatedSize();
+	Stats.RecordBytes += static_cast<uint64>(Records.Num()) * sizeof(FExecutionRecord) + GetAllocatedSize(Indices);
 
 	for (int32 Index = 1; Index < Records.Num(); ++Index)
 	{
 		const FExecutionRecord& Record = Records[Index];
-		const FQueryResult& Result = Record.Result;
-
-		Stats.RecordArgumentBytes += Record.Request.Arguments.GetAllocatedSize() + Record.Request.InputHandleDependencies.GetAllocatedSize() + Record.InputHandles.GetAllocatedSize();
-
-		Stats.RecordCreatedBytes += Record.CreatedHandles.GetAllocatedSize();
-		Stats.RecordCreatedBytes += Result.HandleContentHashes.GetAllocatedSize() + Result.HandleForwards.GetAllocatedSize();
-		Stats.RecordCreatedBytes += Result.MetadataContentHashes.GetAllocatedSize() + Result.MetadataForwards.GetAllocatedSize();
+		Stats.RecordArgumentBytes += Record.Request.Arguments.GetAllocatedSize() + Record.InputHandles.GetAllocatedSize();
 	}
 }
 
@@ -48,7 +42,7 @@ FQueryIndex FQueryRecordTable::Add(FQueryRequest&& Request)
 	check(!Request.Identity.IsZero() && !Indices.Contains(Request.Identity));
 
 	const FQueryIndex Index{static_cast<uint32>(Records.Add())};
-	Indices.Add(Request.Identity, Index);
+	Indices.Insert(Request.Identity, Index);
 	FExecutionRecord& Record = (*this)[Index];
 	Record.Index = Index;
 	Record.Request = MoveTemp(Request);

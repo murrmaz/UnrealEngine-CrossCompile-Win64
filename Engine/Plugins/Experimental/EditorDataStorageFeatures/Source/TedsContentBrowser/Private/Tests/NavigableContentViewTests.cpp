@@ -9,6 +9,7 @@
 #include "Containers/Array.h"
 #include "ContentBrowserItemWidgets.h"
 #include "ContentSources/Columns/ContentSourcesColumns.h"
+#include "ContentSources/ContentSourceAddNewMenuContext.h"
 #include "ContentSources/IContentSource.h"
 #include "DataStorage/Features.h"
 #include "DataStorage/MapKey.h"
@@ -33,6 +34,8 @@
 #include "TedsQueryStackInterfaces.h"
 #include "TedsRowArrayNode.h"
 #include "TedsRowSortNode.h"
+#include "ToolMenu.h"
+#include "ToolMenus.h"
 #include "Columns/SlateDelegateColumns.h"
 #include "NavigableContentViewTestWidgets.h"
 #include "Palettes/ContentSourcePalettes.h"
@@ -40,6 +43,7 @@
 #include "QueryStack/RowSearchNode.h"
 #include "Settings/ContentBrowserSettings.h"
 #include "Widgets/ContentBrowserItemWidgetFactory.h"
+#include "Widgets/ContentBrowserNewItem.h"
 #include "Widgets/Input/SCheckBox.h"
 #include "Widgets/Layout/SSplitter.h"
 #include "Widgets/NavigationTreeRowWidget.h"
@@ -74,6 +78,15 @@ namespace TedsContentBrowser::Tests
 		explicit FFixtureContentSource(const ICoreProvider& InStorage)
 			: Storage(InStorage)
 		{
+		}
+
+		virtual ~FFixtureContentSource() override
+		{
+			UToolMenus* ToolMenus = UToolMenus::TryGet();
+			if (!AddNewMenuName.IsNone() && ToolMenus)
+			{
+				ToolMenus->RemoveMenu(AddNewMenuName);
+			}
 		}
 
 		virtual FName GetName() override
@@ -180,6 +193,46 @@ namespace TedsContentBrowser::Tests
 			return true;
 		}
 
+		// A menu of its own, registered on first use, which records its context in AddNewMenu
+		virtual FName GetAddNewMenuName() const override
+		{
+			if (AddNewMenuName.IsNone())
+			{
+				static int32 NextMenuId = 0;
+				AddNewMenuName = FName(*FString::Printf(TEXT("TedsContentBrowser.Tests.AddNewMenu%d"), NextMenuId++));
+				UToolMenu* Menu = UToolMenus::Get()->RegisterMenu(AddNewMenuName);
+				Menu->AddDynamicSection("New", FNewToolMenuDelegate::CreateLambda([State = AddNewMenu](UToolMenu* InMenu)
+				{
+					const UContentSourceAddNewMenuContext* Context = InMenu->FindContext<UContentSourceAddNewMenuContext>();
+					State->Folders = Context ? Context->CurrentFolders : TArray<RowHandle>();
+					State->BeginNewItem = Context ? Context->BeginNewItem : nullptr;
+					++State->NumMenus;
+					if (State->bAddsEntry)
+					{
+						InMenu->AddSection("New").AddMenuEntry("New", FText::FromString(TEXT("New")), FText::GetEmpty(), FSlateIcon(), FUIAction());
+					}
+				}));
+			}
+			return AddNewMenuName;
+		}
+
+		// What the Add menu records, shared with the menu
+		struct FAddNewMenuState
+		{
+			// The current folders of the last Add menu
+			TArray<RowHandle> Folders;
+
+			// The BeginNewItem of the context of the last Add menu
+			TFunction<void(UE::Editor::ContentBrowser::FNewItemRequest Request)> BeginNewItem;
+
+			// The number of Add menus generated
+			int32 NumMenus = 0;
+
+			// True if the Add menu adds an entry
+			bool bAddsEntry = false;
+		};
+		const TSharedRef<FAddNewMenuState> AddNewMenu = MakeShared<FAddNewMenuState>();
+
 		// The rows of each double-click
 		TArray<RowHandle> DoubleClickedRows;
 
@@ -190,6 +243,7 @@ namespace TedsContentBrowser::Tests
 		bool bFillsContextMenu = false;
 
 	private:
+		mutable FName AddNewMenuName;
 		const ICoreProvider& Storage;
 	};
 
@@ -3671,6 +3725,119 @@ void FNavigableContentViewSpec::Define()
 			TestEqual(TEXT("The content source gets the selected rows"), ContentSource->MenuRows, TArray<RowHandle>({ Fruits }));
 			ContentSource->bFillsContextMenu = true;
 			TestTrue(TEXT("A menu with the entries of the content source"), View->MakeItemContextMenu({ Apple }).IsValid());
+		});
+
+		It("ShowsTheAddMenuOfTheCurrentFoldersWhenNothingIsSelected", [this]()
+		{
+			const RowHandle Apple = Fixture->AddItem(TEXT("Apple"), Fixture->Root);
+			const TSharedRef<TedsContentBrowser::Tests::FFixtureContentSource> ContentSource = MakeShared<TedsContentBrowser::Tests::FFixtureContentSource>(*Storage);
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView(EAssetViewType::Column, NAME_None, ContentSource);
+			UpdateShownRows(*View);
+			ContentSource->bFillsContextMenu = true;
+
+			TestFalse(TEXT("No menu while the content source adds nothing"), View->MakeItemContextMenu({}).IsValid());
+			TestEqual(TEXT("The content source gets the current folders"), ContentSource->AddNewMenu->Folders, View->GetCurrentFolders());
+			TestTrue(TEXT("Not the item menu"), ContentSource->MenuRows.IsEmpty());
+
+			ContentSource->AddNewMenu->bAddsEntry = true;
+			TestTrue(TEXT("The Add menu of the content source"), View->MakeItemContextMenu({}).IsValid());
+			TestTrue(TEXT("MakeAddNewMenu, which the Add button opens, gives it too"), View->MakeAddNewMenu().IsValid());
+
+			const int32 NumAddNewMenus = ContentSource->AddNewMenu->NumMenus;
+			View->MakeItemContextMenu({ Apple });
+			TestEqual(TEXT("A selection shows the item menu, not the Add menu"), ContentSource->AddNewMenu->NumMenus, NumAddNewMenus);
+		});
+
+		It("ShowsANewItemInNameOrderUntilItIsNamedOrCancelled", [this]()
+		{
+			using UE::Editor::ContentBrowser::FNewItemRequest;
+			const RowHandle Apple = Fixture->AddItem(TEXT("Apple"), Fixture->Root);
+			const RowHandle Fruits = Fixture->AddFolder(TEXT("Fruits"), Fixture->Root);
+			const RowHandle Banana = Fixture->AddItem(TEXT("Banana"), Fruits);
+			const RowHandle Zucchini = Fixture->AddItem(TEXT("Zucchini"), Fruits);
+			const TSharedRef<TedsContentBrowser::Tests::FFixtureContentSource> ContentSource = MakeShared<TedsContentBrowser::Tests::FFixtureContentSource>(*Storage);
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView(EAssetViewType::Column, NAME_None, ContentSource);
+			UpdateShownRows(*View);
+			ContentSource->AddNewMenu->bAddsEntry = true;
+
+			TestTrue(TEXT("One folder has its Add menu"), View->MakeItemContextMenu({ Fruits }).IsValid());
+			TestEqual(TEXT("For that folder"), ContentSource->AddNewMenu->Folders, TArray<RowHandle>({ Fruits }));
+			const int32 NumAddNewMenus = ContentSource->AddNewMenu->NumMenus;
+			View->MakeItemContextMenu({ Fruits, Apple });
+			TestEqual(TEXT("Not two rows"), ContentSource->AddNewMenu->NumMenus, NumAddNewMenus);
+
+			const TSharedRef<TArray<FString>> CreatedNames = MakeShared<TArray<FString>>();
+			auto MakeRequest = [CreatedNames]()
+			{
+				FNewItemRequest Request;
+				Request.DefaultName = TEXT("new_item");
+				Request.VerifyName = [](const FString& Name, FText& OutError)
+				{
+					OutError = Name == TEXT("bad") ? FText::FromString(TEXT("Bad")) : FText::GetEmpty();
+					return OutError.IsEmpty();
+				};
+				Request.Create = [CreatedNames](const FString& Name)
+				{
+					CreatedNames->Add(Name);
+				};
+				return Request;
+			};
+			auto GetItem = [this](RowHandle Row)
+			{
+				const FContentBrowserNewItemColumn* Column = Storage->GetColumn<FContentBrowserNewItemColumn>(Row);
+				return Column ? Column->Item : TSharedPtr<TedsContentBrowser::Private::FNewItem>();
+			};
+
+			// The entries of the folder menu begin the item in that folder
+			if (!TestTrue(TEXT("The menu can begin a new item"), (bool)ContentSource->AddNewMenu->BeginNewItem))
+			{
+				return;
+			}
+			ContentSource->AddNewMenu->BeginNewItem(MakeRequest());
+			TestEqual(TEXT("The view goes into the folder"), GetCurrentRow(*View), Fruits);
+			const RowHandle NewRow = View->GetNewItemRow();
+			if (!TestTrue(TEXT("A new item row"), Storage->IsRowAvailable(NewRow)))
+			{
+				return;
+			}
+			UpdateShownRows(*View);
+			TestEqual(TEXT("Shown where its default name sorts, among the rows of the folder"), GetShownRows(*View), TArray<RowHandle>({ Banana, NewRow, Zucchini }));
+			TestFalse(TEXT("With no menu"), View->MakeItemContextMenu({ NewRow }).IsValid());
+			TestEqual(TEXT("Labelled with the default name"), FContentBrowserItemLabelWidgetConstructor::ReadLabel(*Storage, NewRow), FString(TEXT("new_item")));
+
+			const TSharedPtr<TedsContentBrowser::Private::FNewItem> Item = GetItem(NewRow);
+			if (!TestTrue(TEXT("The row holds the item"), Item.IsValid()))
+			{
+				return;
+			}
+			FText Error;
+			TestFalse(TEXT("The content source checks the name"), Item->Verify(TEXT("bad"), Error));
+			Item->Finish(TEXT("apple_pie"));
+			Item->Finish(TEXT("twice"));
+			TestEqual(TEXT("A name creates the item once"), *CreatedNames, TArray<FString>({ TEXT("apple_pie") }));
+			TestEqual(TEXT("And removes the row"), View->GetNewItemRow(), InvalidRowHandle);
+			UpdateShownRows(*View);
+			TestFalse(TEXT("Which the view no longer shows"), GetShownRows(*View).Contains(NewRow));
+
+			View->BeginNewItem(MakeRequest());
+			const TSharedPtr<TedsContentBrowser::Private::FNewItem> CancelledItem = GetItem(View->GetNewItemRow());
+			TestTrue(TEXT("Another item"), CancelledItem.IsValid());
+			if (CancelledItem)
+			{
+				CancelledItem->Abandon();
+			}
+			TestEqual(TEXT("A cancel removes the row"), View->GetNewItemRow(), InvalidRowHandle);
+
+			View->BeginNewItem(MakeRequest());
+			const TSharedPtr<TedsContentBrowser::Private::FNewItem> MovedItem = GetItem(View->GetNewItemRow());
+			TestTrue(TEXT("A third item"), MovedItem.IsValid());
+			View->NavigateToPath(TEXT("/"));
+			TestEqual(TEXT("A change of folder removes the row"), View->GetNewItemRow(), InvalidRowHandle);
+			if (MovedItem)
+			{
+				MovedItem->Finish(TEXT("late"));
+			}
+			TestEqual(TEXT("Which then creates nothing"), *CreatedNames, TArray<FString>({ TEXT("apple_pie") }));
 		});
 	});
 }

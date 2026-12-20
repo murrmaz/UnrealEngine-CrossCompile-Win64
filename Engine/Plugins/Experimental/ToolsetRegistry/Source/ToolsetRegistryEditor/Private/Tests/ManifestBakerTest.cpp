@@ -309,6 +309,36 @@ void FManifestBakerSpec::Define()
 				});
 			});
 
+			Describe(TEXT("ToolWithNullablePaths"), [this]()
+			{
+				It(TEXT("marks object path and class path params that default to a null path as nullable"), [this]()
+				{
+					if (FToolsetToolManifestEntry* Tool = FindToolOrError(
+						*this, Manifest.Get(), FName("ToolWithNullablePaths")))
+					{
+						TestTrue(TEXT("MaybeNullPath in NullableParams"),
+							Tool->NullableParams.Contains(FName("MaybeNullPath")));
+						TestTrue(TEXT("MaybeNullClassPath in NullableParams"),
+							Tool->NullableParams.Contains(FName("MaybeNullClassPath")));
+					}
+				});
+			});
+
+			Describe(TEXT("ToolWithRequiredPaths"), [this]()
+			{
+				It(TEXT("does not mark object path and class path params with no default as nullable"), [this]()
+				{
+					if (FToolsetToolManifestEntry* Tool = FindToolOrError(
+						*this, Manifest.Get(), FName("ToolWithRequiredPaths")))
+					{
+						TestFalse(TEXT("RequiredPath in NullableParams"),
+							Tool->NullableParams.Contains(FName("RequiredPath")));
+						TestFalse(TEXT("RequiredClassPath in NullableParams"),
+							Tool->NullableParams.Contains(FName("RequiredClassPath")));
+					}
+				});
+			});
+
 			Describe(TEXT("ToolWithWorldContext"), [this]()
 			{
 				It(TEXT("captures the WorldContext name override"), [this]()

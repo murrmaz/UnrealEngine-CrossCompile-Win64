@@ -68,14 +68,18 @@ public:
 	 * IsStartingRecording: a local recording start is still connecting.
 	 * IsRecording, CanStartRecording, CanStopRecording, CanOpenTrace: the current recording state and available actions.
 	 * @return JSON object: {"IsActive", "ScrubTime", "RecordingDuration", "TraceRangeStart", "TraceRangeEnd", "AnalysisComplete", "SessionDuration",
-	 *         "SessionName", "RecordingStartTraceTime", "PendingAnalysisMessageCount", "IsAvailable", "IsAnalysisComplete", "IsRecording",
+	 *         "SessionName", "ScrubTraceTime", "PendingAnalysisMessageCount", "IsAvailable", "IsAnalysisComplete", "IsRecording",
 	 *         "IsStartingRecording", "CanStartRecording", "CanStopRecording", "CanOpenTrace"}
 	 *         ScrubTime and RecordingDuration are recording time (seconds since the recording started; SetScrubTime / CenterView's axis).
 	 *         TraceRangeStart / TraceRangeEnd are trace time (seconds since trace capture start) of the visible view range only, not
-	 *         of the recording. RecordingStartTraceTime is the trace time of recording time 0 (the first recorded frame's trace time
-	 *         minus its recording time), or 0.0 when no session is loaded or no frame has been recorded yet.
-	 *         TraceTime ~= RecordingStartTraceTime + RecordingTime only while the world ran unpaused at time dilation 1, because
-	 *         recording time accumulates the world's tick delta; for a Visual Logger row (RewindDebuggerVLogToolset's ListVisualLogEntries) use its exact "RecordingTime".
+	 *         of the recording. ScrubTraceTime is the trace time of the recorded frame the scrub cursor is on. It is 0.0 when no
+	 *         session is loaded, and when the Rewind Debugger's trace time is not known to be the cursor's frame in the loaded
+	 *         recording: the trace time is not the time of a recorded frame, or ScrubTime is 0.0 and the trace time is not that
+	 *         of the frame a cursor at 0.0 rests on (the second recorded frame, or the first when only one is recorded). Both
+	 *         are the state right after another recording was opened and before the cursor is placed in it, and the first is
+	 *         also the state before the first frame is recorded.
+	 *         Pass a window around a non-zero ScrubTraceTime to RewindDebuggerVLogToolset's ListVisualLogEntries to read what
+	 *         was logged at the cursor.
 	 *         PendingAnalysisMessageCount is the number of messages the trace analysis has reported and nobody has read yet
 	 *         (0.0 when no session is loaded). It counts every severity (error, warning and info alike) and the messages' text
 	 *         and severity are not read, because reading them would drain them. A file that is not a trace stream reports an
@@ -114,6 +118,7 @@ public:
 	 * Poll GetSessionInfo until AnalysisComplete is true before trusting counts; earlier queries return the rows
 	 * analysed so far. Refused while a local recording is in progress.
 	 * Opening the file that is already open re-analyses it from the start.
+	 * A file that does not exist, is empty or cannot be opened for reading is refused before the current session is touched.
 	 * @return JSON object: {"Opened": true, "SessionName", "FileSizeBytes"} or {"Error": "..."} */
 	UFUNCTION(meta = (AICallable, PythonCallable, AIAccessMode = "Write"), Category = "RewindDebuggerToolset")
 	static REWINDDEBUGGERTOOLSET_API FString OpenTraceFile(const FString& FilePath);

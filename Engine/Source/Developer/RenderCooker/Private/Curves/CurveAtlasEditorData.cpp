@@ -6,6 +6,7 @@
 #if WITH_EDITORONLY_DATA
 #include "Curves/CurveLinearColor.h"
 #include "RenderCooker/TextureBuildData.h"
+#include "UObject/Package.h"
 #endif
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(CurveAtlasEditorData)
@@ -63,12 +64,13 @@ void FCurveAtlasEditorData::OnPropertyChanged(FPropertyChangedEvent& PropertyCha
 			UpdateTextures();
 			bRequiresNotifyMaterials = true;
 		}
-		else if (PropertyName == GET_MEMBER_NAME_CHECKED(UCurveLinearColorAtlas, GradientCurves))
+		// The editor-only data forwards edits of its curves here
+		else if (PropertyName == GET_MEMBER_NAME_CHECKED(UCurveLinearColorAtlasEditorOnlyData, GradientCurves))
 		{
 			// note: any old curves that were removed do not get their OnUpdateCurve delegate removed! (it still will notify me)
 			//	but when we get a notification from them, we will then remove their OnUpdateCurve delegate
 
-			for (UCurveLinearColor* Curve : Atlas.GradientCurves)
+			for (UCurveLinearColor* Curve : Atlas.GetGradientCurves())
 			{
 				if (Curve != nullptr)
 				{
@@ -196,7 +198,13 @@ void FCurveAtlasEditorData::RestoreCachedColorAdjustments()
 
 void FCurveAtlasEditorData::BindCurvesAndUpdateTextures()
 {
-	for (UCurveLinearColor* Curve : GetOwner().GradientCurves)
+	// A cooked atlas keeps its cooked rows: it has curves only if its optional segment loaded, and baking without them would replace the rows with one white row
+	if (GetOwner().GetPackage()->HasAnyPackageFlags(PKG_Cooked))
+	{
+		return;
+	}
+
+	for (UCurveLinearColor* Curve : GetOwner().GetGradientCurves())
 	{
 		if (Curve != nullptr)
 		{
@@ -258,7 +266,7 @@ void FCurveAtlasEditorData::OnCurveUpdated(UCurveBase* Curve, EPropertyChangeTyp
 	UCurveLinearColorAtlas& Atlas = GetOwner();
 	UCurveLinearColor* Gradient = CastChecked<UCurveLinearColor>(Curve);
 
-	int32 SlotIndex = Atlas.GradientCurves.Find(Gradient);
+	int32 SlotIndex = Atlas.GetGradientCurves().Find(Gradient);
 
 	if ( SlotIndex == INDEX_NONE )
 	{
@@ -285,7 +293,7 @@ void FCurveAtlasEditorData::UpdateTextures()
 	check( TextureSize > 1 );
 
 	// TextureHeight set automatically from NumCurves
-	uint32 NumCurves = Atlas.GradientCurves.Num();
+	uint32 NumCurves = Atlas.GetGradientCurves().Num();
 	uint32 TextureHeight = FMath::Max<uint32>(NumCurves,1);
 
 	Atlas.PreEditChange(nullptr);
@@ -305,7 +313,7 @@ void FCurveAtlasEditorData::UpdateTextures()
 
 	for (uint32 i = 0; i < NumCurves; ++i)
 	{
-		RenderGradient(SrcDataArrayView, Atlas.GradientCurves[i], i*TextureSize, TextureSize, bDisableAllAdjustments);
+		RenderGradient(SrcDataArrayView, Atlas.GetGradientCurves()[i], i*TextureSize, TextureSize, bDisableAllAdjustments);
 	}
 
 	FFloat16Color White16 = FLinearColor::White;

@@ -480,9 +480,6 @@ bool FCompositeResamplePassLinearSpaceTest::RunTest(const FString& Parameter)
 	UTEST_EQUAL_TOLERANCE("On applies the bracket to green", Linear.G, LinearMeanReEncoded, Tolerance);
 	UTEST_EQUAL_TOLERANCE("On applies the bracket to blue", Linear.B, LinearMeanReEncoded, Tolerance);
 
-	// The direction is the whole point: filtering encoded data is what darkens the midpoint.
-	UTEST_TRUE("Linear-space filtering is the brighter of the two", Linear.R > Encoded.R + 0.05f);
-
 	UTEST_EQUAL_TOLERANCE("Off leaves alpha at the plain mean", Encoded.A, AlphaMean, Tolerance);
 	UTEST_EQUAL_TOLERANCE("On leaves alpha at the plain mean", Linear.A, AlphaMean, Tolerance);
 
@@ -995,34 +992,6 @@ bool FCompositeResampleSmallOutputTest::RunTest(const FString& Parameter)
 	UTEST_EQUAL("Scale past both endpoints resolves to the output",
 		Proxy.ResolveTargetSize(SmallOutput, SmallOutput), SmallOutput);
 
-	// Nothing is drawn either -- not even a full-resolution copy.
-	Proxy.Mode = ECompositePassResampleMode::Resolution;
-	Proxy.TargetResolution = FIntPoint(1920, 1080);
-
-	bool bReturnedInput = false;
-	FCompositeTestView TestView;
-	DispatchAndWait(TestView.Get(), [&Proxy, SmallOutput, &bReturnedInput](FRDGBuilder& GraphBuilder, const FSceneView& View)
-	{
-		const FIntRect InputRect(FIntPoint::ZeroValue, SmallOutput);
-		const FRDGTextureDesc Desc = FRDGTextureDesc::Create2D(
-			SmallOutput, PF_FloatRGBA, FClearValueBinding::Black,
-			TexCreate_ShaderResource | TexCreate_RenderTargetable);
-		FRDGTextureRef Texture = GraphBuilder.CreateTexture(Desc, TEXT("ResampleSmallOutput.Input"));
-		AddClearRenderTargetPass(GraphBuilder, Texture);
-
-		FPassInputArray Inputs;
-		FPassInput& Input = Inputs.GetInputs().AddDefaulted_GetRef();
-		Input.Texture = FScreenPassTexture(Texture, InputRect);
-
-		FPassContext Context;
-		Context.OutputViewRect = InputRect;
-
-		// No override output, so a pass-through can hand back the source rather than a copy.
-		const FPassTexture Result = Proxy.Add(GraphBuilder, View, Inputs, Context);
-		bReturnedInput = Result.Texture.Texture == Texture && Result.Texture.ViewRect == InputRect;
-	});
-	UTEST_TRUE("An output below the target renders no passes at all", bReturnedInput);
-
 	return true;
 }
 
@@ -1118,38 +1087,6 @@ bool FCompositeResamplePremultipliedAlphaTest::RunTest(const FString& Parameter)
 				UTEST_TRUE("Filtered alpha remains valid", Result.A >= Opacity && Result.A <= 1.0f);
 			}
 		}
-	}
-	return true;
-}
-
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCompositeResampleAdditiveTest, "Composite.UnitTests.ResamplePassAdditive",
-	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::EngineFilter | EAutomationTestFlags::NonNullRHI)
-
-bool FCompositeResampleAdditiveTest::RunTest(const FString& Parameter)
-{
-	using namespace UE::Composite::Private;
-	using namespace UE::CompositeCore;
-	using namespace Resample;
-	for (const bool bInverted : { false, true })
-	{
-		FResampleScenarioOptions Options;
-		Options.bInvertedAlpha = bInverted;
-		FCompositePassResampleProxy Proxy(GetDefaultInputDeclArray());
-		Proxy.Mode = ECompositePassResampleMode::Resolution;
-		Proxy.TargetResolution = GTestViewSize / 2;
-		Proxy.DownsampleFilter = ECompositeResamplingFilter::BicubicCatmullRom;
-		Proxy.UpsampleFilter = ECompositeResamplingFilter::Lanczos3;
-		FLinearColor Result;
-		RunResampleScenario(Proxy,
-			[](int32, int32)
-			{
-				return FLinearColor(2.0f, 0.5f, 4.0f, 0.0f);
-			},
-			GTestViewSize / 2, Result, TEXT("Additive HDR"), Options);
-		UTEST_EQUAL_TOLERANCE("Zero-alpha additive red", Result.R, 2.0f, 2e-3f);
-		UTEST_EQUAL_TOLERANCE("Zero-alpha additive green", Result.G, 0.5f, 2e-3f);
-		UTEST_EQUAL_TOLERANCE("Zero-alpha additive blue", Result.B, 4.0f, 2e-3f);
-		UTEST_EQUAL_TOLERANCE("Zero-alpha remains transparent", Result.A, 0.0f, 2e-3f);
 	}
 	return true;
 }

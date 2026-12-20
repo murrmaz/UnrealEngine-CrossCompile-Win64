@@ -20,6 +20,7 @@
 #include "Materials/MaterialFunctionMaterialLayerInstance.h"
 #include "Materials/MaterialInstanceBuildData.h"
 #include "Materials/MaterialInstanceConstant.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Misc/DataValidation.h"
 #include "Misc/OutputDevice.h"
 #include "Misc/OutputDeviceRedirector.h"
@@ -340,6 +341,118 @@ bool FMaterialFinalPermutingOverridesClassifiedTest::RunTest(const FString& Para
 	TestEqual(TEXT("CopyPermutingOverrides copies the usage flag overrides"), CopiedUsageOverrides.bOverride_UsageFlags, UsageOverrides.bOverride_UsageFlags);
 	UsageOverrides.ClearPermutingOverrides();
 	TestEqual(TEXT("ClearPermutingOverrides clears the usage flag overrides"), UsageOverrides.bOverride_UsageFlags, 0u);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMaterialCopyLayeredUniformsTest,
+	"Engine.Materials.LayerStack.CopyUniformParameters",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMaterialCopyLayeredUniformsTest::RunTest(const FString& Parameters)
+{
+	FGuid SwitchGuid;
+	TStrongObjectPtr<UMaterialFunctionMaterialLayer> Layer = CreateLayerWithStaticSwitch(SwitchGuid);
+	TStrongObjectPtr<UMaterialFunctionMaterialLayer> OtherLayer = CreateLayerWithStaticSwitch(SwitchGuid);
+	TStrongObjectPtr<UMaterial> Material = CreateMaterial();
+	TStrongObjectPtr<UMaterialInstanceConstant> Parent = CreateInstance(Material.Get(), false);
+	FMaterialLayersFunctions Stack;
+	Stack.AddDefaultBackgroundLayer();
+	Stack.Layers[0] = Layer.Get();
+	Stack.Layers[Stack.AppendBlendedLayer()] = Layer.Get();
+	Stack.Layers[Stack.AppendBlendedLayer()] = Layer.Get();
+	Stack.Layers[Stack.AppendBlendedLayer()] = OtherLayer.Get();
+	Parent->GetPartial<FMaterialInstanceBuildData>().SetMaterialLayers(Stack);
+	Parent->UpdateCachedData();
+
+	// A three-cycle distinguishes the child-to-parent map from its inverse.
+	TStrongObjectPtr<UMaterialInstanceConstant> Child = CreateInstance(Parent.Get(), false);
+	for (EMaterialLayerLinkState& State : Stack.EditorOnly.LayerLinkStates)
+	{
+		State = EMaterialLayerLinkState::LinkedToParent;
+	}
+	Stack.MoveBlendedLayer(2, 3);
+	Stack.MoveBlendedLayer(1, 2);
+	Child->GetPartial<FMaterialInstanceBuildData>().SetMaterialLayers(Stack);
+	Child->UpdateCachedData();
+	const TArray<int32> ExpectedRemap = { 0, 3, 1, 2 };
+	if (!TestTrue(TEXT("Child links to the reordered parent layers"), Child->GetCachedInstanceData().ParentLayerIndexRemap == ExpectedRemap))
+	{
+		return false;
+	}
+
+	const auto LayerKey = [](int32 Index) { return FMaterialParameterInfo(TEXT("Weight"), EMaterialParameterAssociation::LayerParameter, Index); };
+	const auto BlendKey = [](int32 Index) { return FMaterialParameterInfo(TEXT("Weight"), EMaterialParameterAssociation::BlendParameter, Index); };
+	const FMaterialParameterInfo Global(TEXT("Weight"));
+	FMaterialInstanceConstantBuildData& Overrides = Parent->GetPartial<FMaterialInstanceConstantBuildData>();
+	Overrides.SetScalarParameterValueEditorOnly(Global, 1.0f);
+	Overrides.SetScalarParameterValueEditorOnly(LayerKey(1), 11.0f);
+	Overrides.SetScalarParameterValueEditorOnly(LayerKey(2), 12.0f);
+	Overrides.SetScalarParameterValueEditorOnly(LayerKey(3), 13.0f);
+	Overrides.SetScalarParameterValueEditorOnly(BlendKey(0), 20.0f);
+	Overrides.SetScalarParameterValueEditorOnly(BlendKey(2), 22.0f);
+	Child->GetPartial<FMaterialInstanceConstantBuildData>().SetScalarParameterValueEditorOnly(LayerKey(1), 99.0f);
+
+	TStrongObjectPtr<UMaterialInstanceDynamic> Target(UMaterialInstanceDynamic::Create(Child.Get(), GetTransientPackage()));
+	Target->CopyMaterialUniformParameters(Child.Get());
+	TestEqual(TEXT("Exactly one override per identity"), Target->ScalarParameterValues.Num(), 6);
+	const auto CheckScalar = [this, &Target](const FMaterialParameterInfo& Key, float Expected)
+	{
+		const FScalarParameterValue* Value = Target->ScalarParameterValues.FindByPredicate(
+			[&Key](const FScalarParameterValue& Candidate) { return Candidate.ParameterInfo == Key; });
+		if (TestNotNull(Key.ToString(), Value))
+		{
+			TestEqual(Key.ToString(), Value->ParameterValue, Expected);
+		}
+	};
+	CheckScalar(Global, 1.0f);
+	CheckScalar(LayerKey(1), 99.0f);
+	CheckScalar(LayerKey(2), 11.0f);
+	CheckScalar(LayerKey(3), 12.0f);
+	CheckScalar(BlendKey(0), 22.0f);
+	CheckScalar(BlendKey(1), 20.0f);
+
+	// Copy back into the original order. The child override belongs to parent layer 3.
+	Target.Reset(UMaterialInstanceDynamic::Create(Parent.Get(), GetTransientPackage()));
+	Target->CopyMaterialUniformParameters(Child.Get());
+	TestEqual(TEXT("Original stack keeps all linked overrides"), Target->ScalarParameterValues.Num(), 6);
+	CheckScalar(Global, 1.0f);
+	CheckScalar(LayerKey(1), 11.0f);
+	CheckScalar(LayerKey(2), 12.0f);
+	CheckScalar(LayerKey(3), 99.0f);
+	CheckScalar(BlendKey(0), 20.0f);
+	CheckScalar(BlendKey(2), 22.0f);
+
+	// Matching slots on an unrelated material are not evidence of shared layer identity.
+	TStrongObjectPtr<UMaterial> OtherMaterial = CreateMaterial();
+	TStrongObjectPtr<UMaterialInstanceConstant> Unrelated = CreateInstance(OtherMaterial.Get(), false);
+	FMaterialLayersFunctions OtherStack;
+	OtherStack.AddDefaultBackgroundLayer();
+	OtherStack.Layers[0] = OtherLayer.Get();
+	for (int32 Index = 0; Index < 3; ++Index)
+	{
+		OtherStack.Layers[OtherStack.AppendBlendedLayer()] = Layer.Get();
+	}
+	Unrelated->GetPartial<FMaterialInstanceBuildData>().SetMaterialLayers(OtherStack);
+	Unrelated->UpdateCachedData();
+	Target.Reset(UMaterialInstanceDynamic::Create(Unrelated.Get(), GetTransientPackage()));
+	Target->CopyMaterialUniformParameters(Child.Get());
+	TestEqual(TEXT("Unrelated stacks preserve historical name lookup"), Target->ScalarParameterValues.Num(), 1);
+	CheckScalar(Global, 99.0f);
+
+	// One missing link invalidates the whole copy, even with a shared instance.
+	TStrongObjectPtr<UMaterialInstanceConstant> Sibling = CreateInstance(Parent.Get(), false);
+	Stack.EditorOnly.LayerLinkStates[1] = EMaterialLayerLinkState::UnlinkedFromParent;
+	Sibling->GetPartial<FMaterialInstanceBuildData>().SetMaterialLayers(Stack);
+	Sibling->UpdateCachedData();
+	const TArray<int32>& PartialMap = Sibling->GetCachedInstanceData().ParentLayerIndexRemap;
+	if (!TestTrue(TEXT("Sibling has a missing link"), PartialMap.Num() == 4 && PartialMap[1] == INDEX_NONE))
+	{
+		return false;
+	}
+	Target.Reset(UMaterialInstanceDynamic::Create(Sibling.Get(), GetTransientPackage()));
+	Target->CopyMaterialUniformParameters(Child.Get());
+	TestEqual(TEXT("Partial links preserve historical name lookup"), Target->ScalarParameterValues.Num(), 1);
+	CheckScalar(Global, 99.0f);
 	return true;
 }
 

@@ -5,7 +5,6 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 
-#include "CanvasTypes.h"
 #include "CapsuleShadowRendering.h"
 #include "DataDrivenShaderPlatformInfo.h"
 #include "DistanceField/DistanceFieldSceneExtension.h"
@@ -98,9 +97,8 @@ namespace UE::Renderer::WorldlessSceneTests
 		View->OverridePostProcessSettings(PostProcessSettings, 1.0f);
 		View->EndFinalPostprocessSettings(InitOptions);
 
-		FCanvas Canvas(Target, nullptr, nullptr, Scene.GetShaderPlatform());
-		GetRendererModule().BeginRenderingViewFamily(&Canvas, &ViewFamily);
-		Canvas.Flush_GameThread();
+		FSceneViewFamily* ViewFamilies[] = { &ViewFamily };
+		GetRendererModule().BeginRenderingViewFamilies(ViewFamilies);
 		Tests::RestoreRenderTargetReadAccess(Target);
 		FlushRenderingCommands();
 	}

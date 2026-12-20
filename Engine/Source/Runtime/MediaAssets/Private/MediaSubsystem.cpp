@@ -5,6 +5,7 @@
 
 #include "CanvasItem.h"
 #include "CanvasTypes.h"
+#include "CoreGlobals.h"
 #include "Engine/Engine.h"
 #include "Engine/Font.h"
 #include "GameFramework/Actor.h"
@@ -13,6 +14,8 @@
 #include "IMediaOptions.h"
 #include "IMediaPlayerFactory.h"
 #include "Kismet/KismetSystemLibrary.h"
+#include "Math/UnrealMathUtility.h"
+#include "MediaAssetsPrivate.h"
 #include "MediaHelpers.h"
 #include "MediaPlayer.h"
 #include "MediaPlayerPlaybackInfo.h"
@@ -461,6 +464,7 @@ namespace UE::MediaAssets::Private
 void UMediaSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 {
 	Super::Initialize(Collection);
+	bIsDeinitializing = false;
 
 #if !UE_BUILD_SHIPPING
 	// Engine subsystems initialize before the engine adds its own stats.
@@ -492,6 +496,9 @@ void UMediaSubsystem::RegisterStatMediaPlayers()
 
 void UMediaSubsystem::Deinitialize()
 {
+	bIsDeinitializing = true;
+	CancelInspections();
+
 #if !UE_BUILD_SHIPPING
 	FCoreDelegates::GetOnPostEngineInit().Remove(PostEngineInitHandle);
 	PostEngineInitHandle.Reset();
@@ -592,6 +599,119 @@ FMediaPlayerProbeResult UMediaSubsystem::ProbeSource(const UMediaSource* MediaSo
 	}
 
 	return Probe(*MediaModule, MediaSource->GetUrl(), MediaSource);
+}
+
+
+UMediaSourceInspectionResult* UMediaSubsystem::InspectSourceAsync(UMediaSource* MediaSource, FName PlayerName, float TimeoutSeconds)
+{
+	using namespace UE::MediaAssets::Private;
+
+	if (!MediaSource)
+	{
+		UKismetSystemLibrary::RaiseScriptError(TEXT("MediaSource is null."));
+		return nullptr;
+	}
+	if (!(TimeoutSeconds > 0.0f) || !FMath::IsFinite(TimeoutSeconds))
+	{
+		UKismetSystemLibrary::RaiseScriptError(FString::Printf(TEXT("TimeoutSeconds must be positive and finite, not %f."), TimeoutSeconds));
+		return nullptr;
+	}
+	// Cancelling the inspections at shutdown completes results and runs script callbacks, which must not start new ones.
+	if (bIsDeinitializing || IsEngineExitRequested())
+	{
+		UKismetSystemLibrary::RaiseScriptError(TEXT("The media subsystem is shutting down."));
+		return nullptr;
+	}
+
+	UMediaSourceInspectionResult* Result = NewObject<UMediaSourceInspectionResult>();
+	TUniquePtr<FMediaSourceInspector> Inspector = MakeUnique<FMediaSourceInspector>();
+	if (!Inspector->Open(MediaSource, PlayerName, static_cast<double>(TimeoutSeconds)))
+	{
+		Result->Errors = Inspector->GetErrors();
+		Result->SetError(FormatErrors(Result->Errors));
+		return Result;
+	}
+
+	PendingInspections.Add({ MoveTemp(Inspector), TStrongObjectPtr<UMediaSourceInspectionResult>(Result) });
+	if (!InspectionTickerHandle.IsValid())
+	{
+		InspectionTickerHandle = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateUObject(this, &UMediaSubsystem::TickInspections));
+	}
+	return Result;
+}
+
+
+bool UMediaSubsystem::TickInspections(float InDeltaTime)
+{
+	using namespace UE::MediaAssets::Private;
+
+	// Completing a result runs script callbacks, which may start other inspections: the finished ones are taken out first.
+	TArray<FPendingInspection> Finished;
+	for (int32 Index = 0; Index < PendingInspections.Num();)
+	{
+		FPendingInspection& Pending = PendingInspections[Index];
+		if (Pending.Result->IsCanceled())
+		{
+			Pending.Inspector->Close();
+			Finished.Add(MoveTemp(Pending));
+			PendingInspections.RemoveAt(Index);
+		}
+		else if (Pending.Inspector->Tick())
+		{
+			Finished.Add(MoveTemp(Pending));
+			PendingInspections.RemoveAt(Index);
+		}
+		else
+		{
+			++Index;
+		}
+	}
+
+	for (const FPendingInspection& Done : Finished)
+	{
+		if (!Done.Inspector->IsDone())
+		{
+			Done.Result->SetError(TEXT("The inspection was canceled."));
+		}
+		else if (Done.Inspector->HasSucceeded())
+		{
+			Done.Result->SetValue(Done.Inspector->GetInfo());
+		}
+		else
+		{
+			Done.Result->Errors = Done.Inspector->GetErrors();
+			Done.Result->SetError(FormatErrors(Done.Result->Errors));
+		}
+	}
+
+	if (PendingInspections.IsEmpty())
+	{
+		InspectionTickerHandle.Reset();
+		return false;
+	}
+	return true;
+}
+
+
+void UMediaSubsystem::CancelInspections()
+{
+	if (InspectionTickerHandle.IsValid())
+	{
+		FTSTicker::GetCoreTicker().RemoveTicker(InspectionTickerHandle);
+		InspectionTickerHandle.Reset();
+	}
+
+	// Taken out first: completing a result runs script callbacks.
+	TArray<FPendingInspection> Unfinished = MoveTemp(PendingInspections);
+	PendingInspections.Reset();
+	for (const FPendingInspection& Pending : Unfinished)
+	{
+		Pending.Inspector->Close();
+	}
+	for (const FPendingInspection& Pending : Unfinished)
+	{
+		Pending.Result->SetError(TEXT("The media subsystem was shut down before the inspection was done."));
+	}
 }
 
 #undef LOCTEXT_NAMESPACE

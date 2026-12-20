@@ -1418,8 +1418,9 @@ static void AnalyzeInaccessibleIdentifier(IQueryContext& Context, const FTypeExp
 	}
 
 	// As CScope::GetScopePath with its default separator, and the name of the module the scope is in
+	const uLang::CUTF8String ScopePathWithSlashes = GetScopePath(Scope.Scope);
 	uLang::CUTF8StringBuilder ScopePath;
-	for (const char* Char = GetScopePath(Scope.Scope).AsCString(); *Char != 0; ++Char)
+	for (const char* Char = ScopePathWithSlashes.AsCString(); *Char != 0; ++Char)
 	{
 		if (*Char != '/')
 		{

@@ -6,6 +6,8 @@
 #include "Channels/MovieSceneChannel.h"
 #include "Curves/KeyHandle.h"
 #include "CurveEditor.h"
+#include "Framework/Commands/UIAction.h"
+#include "Framework/Commands/UICommandList.h"
 #include "ISequencer.h"
 #include "MVVM/CurveEditorExtension.h"
 #include "MVVM/Selection/Selection.h"
@@ -16,8 +18,10 @@
 #include "MovieSceneTimeHelpers.h"
 #include "ScopedTransaction.h"
 #include "TimePosing/CurveEditor/CurveEditorTimePosingToolExtension.h"
+#include "TimePosing/TimePosingCommands.h"
 #include "TimePosing/TimePosingData.h"
 #include "TimePosing/TimePosingSettings.h"
+#include "TimePosing/TimePosingToggle.h"
 #include "TimePosing/TimePosingTool.h"
 
 namespace UE::AIE::TimePosing
@@ -158,6 +162,21 @@ namespace UE::AIE::TimePosing
 	void FTimePosingSequencerExtension::OnCreated(TSharedRef<::UE::Sequencer::FViewModel> InOwner)
 	{
 		WeakOwnerModel = InOwner->CastThisShared<::UE::Sequencer::FSequencerEditorViewModel>();
+
+		// A marking menu over the Sequencer panel only looks commands up in this list. The Curve Editor
+		// binds the same toggle in FCurveEditorTimePosingToolExtension::BindCommands.
+		const TSharedPtr<ISequencer> Sequencer = GetSequencer();
+		const TSharedPtr<FUICommandList> CommandBindings = Sequencer ? Sequencer->GetCommandBindings(ESequencerCommandBindings::Sequencer) : nullptr;
+		if (CommandBindings)
+		{
+			CommandBindings->MapAction(
+				FTimePosingCommands::Get().ActivateTimePosingTool,
+				FExecuteAction::CreateStatic(&ToggleActiveSequencerTimePosing),
+				FCanExecuteAction::CreateStatic(&CanToggleActiveSequencerTimePosing),
+				FIsActionChecked::CreateStatic(&IsActiveSequencerTimePosingActive));
+
+			MapLinkModeActions(*CommandBindings);
+		}
 	}
 
 	FTimePosingSequencerExtension* FTimePosingSequencerExtension::FindActive(const TSharedPtr<ISequencer>& InSequencer)

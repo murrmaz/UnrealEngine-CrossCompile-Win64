@@ -374,6 +374,21 @@ public:
 	UE_API virtual void Reset();
 
 	/**
+	 * Applies the media profile again, for scripts: its media sources and outputs to the media proxies, then its timecode
+	 * provider and custom time step to the engine. A change to the timecode provider or the custom time step of the
+	 * current media profile only reaches the engine once it is applied.
+	 * Nothing is told that the current media profile changed: what already plays a media proxy, a Media Bundle for example,
+	 * keeps playing the media it opened.
+	 * In the editor, outside a play session, the project's media proxies first take the media profile's numbers of media
+	 * sources and media outputs, as when it is made the current media profile.
+	 * A script error is raised if the media profile is not the current media profile, if it has more media sources or
+	 * media outputs than MaxNumMediaItems, or if it still does not have as many as there are media proxies, since applying
+	 * it would resize it.
+	 */
+	UFUNCTION(meta = (PythonCallable, ScriptName = "Apply"), Category = "Media Profile")
+	UE_API void ApplyForScript();
+
+	/**
 	 * Update the number of sources and outputs to the number to proxies.
 	 */
 	UE_API void FixNumSourcesAndOutputs();

@@ -88,4 +88,10 @@ struct TIsContiguousContainer<FStaticMeshSectionArray> : TIsContiguousContainer<
 {
 };
 
+/**
+ * Serializes the sections in the same format as operator<< on the array. bEditorOnlyFields says whether the stream holds
+ * the editor-only fields of each section: on load it must match what was saved.
+ */
+UE_API void SerializeStaticMeshSections(FArchive& Ar, FStaticMeshSectionArray& Sections, bool bEditorOnlyFields);
+
 #undef UE_API

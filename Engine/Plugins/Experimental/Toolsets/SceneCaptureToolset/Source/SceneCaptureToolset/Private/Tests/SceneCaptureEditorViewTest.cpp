@@ -2,6 +2,7 @@
 // Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
 
 #include "SceneCaptureToolset.h"
+#include "SceneCaptureAsyncTestUtils.h"
 #include "ShowFlags/EditorShowFlags.h"
 
 #if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
@@ -48,9 +49,9 @@ bool FSceneCaptureEditorToolCatalogTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("EditorCapture_InUnifiedToolset"), Schema.Contains(TEXT("SceneCaptureToolset.SceneCaptureToolset.CaptureActiveEditorView")));
 	TestTrue(TEXT("EditorFramebuffer_InUnifiedToolset"), Schema.Contains(TEXT("SceneCaptureToolset.SceneCaptureToolset.CaptureEditorViewport")));
 	const UFunction* EditorCapture = USceneCaptureToolset::StaticClass()->FindFunctionByName(TEXT("CaptureEditorViewport"));
-	TestTrue(TEXT("EditorFramebuffer_ReturnsCommonResult"), EditorCapture && EditorCapture->GetReturnProperty()
-		&& EditorCapture->GetReturnProperty()->IsA<FStructProperty>()
-		&& CastFieldChecked<FStructProperty>(EditorCapture->GetReturnProperty())->Struct == FSceneCaptureResult::StaticStruct());
+	TestTrue(TEXT("EditorFramebuffer_ReturnsAsyncCommonResult"), EditorCapture && EditorCapture->GetReturnProperty()
+		&& EditorCapture->GetReturnProperty()->IsA<FObjectProperty>()
+		&& CastFieldChecked<FObjectProperty>(EditorCapture->GetReturnProperty())->PropertyClass == UToolCallAsyncResultSceneCapture::StaticClass());
 	TestFalse(TEXT("SeparateEditorToolset_NotAdvertised"), Schema.Contains(TEXT("SceneCaptureEditorToolset")));
 	// A default is what lets a tool call leave ViewportId out.
 	for (const TCHAR* ViewportIdTool : { TEXT("CaptureEditorViewport"), TEXT("GetActiveEditorView") })
@@ -281,24 +282,32 @@ void FSceneCaptureEditorViewSpec::Define()
 		const FVector Location = Client->GetViewLocation();
 		const FRotator Rotation = Client->GetViewRotation();
 		const EViewModeIndex ViewMode = Client->GetViewMode();
-		const FSceneCaptureResult Result = USceneCaptureToolset::CaptureActiveEditorView(TEXT("Unlit"), Options);
-		TestFalse(TEXT("LiveSceneCapture_Image"), Result.Image.Data.IsEmpty());
-		TestTrue(TEXT("LiveSceneCapture_Offscreen"), Result.Metadata.Path == ESceneCapturePath::Offscreen);
-		TestEqual(TEXT("LiveSceneCapture_Source"), Result.Metadata.ViewSource, FString(TEXT("Active editor level viewport")));
-		TestEqual(TEXT("LiveSceneCapture_PositionPreserved"), Client->GetViewLocation(), Location);
-		TestTrue(TEXT("LiveSceneCapture_RotationPreserved"), Client->GetViewRotation().Equals(Rotation));
-		TestTrue(TEXT("LiveSceneCapture_ViewModePreserved"), Client->GetViewMode() == ViewMode);
-		if (TestTrue(TEXT("LiveSceneCapture_CameraMetadata"), Result.Metadata.Camera.IsSet()))
-		{
-			TestEqual(TEXT("LiveSceneCapture_ResolvedPosition"), Result.Metadata.Camera->Location, Location);
-		}
+		SceneCaptureTestUtils::AwaitCaptureThen(USceneCaptureToolset::CaptureActiveEditorView(TEXT("Unlit"), Options),
+			[this, Options, Location, Rotation, ViewMode](SceneCaptureTestUtils::FCaptureOutcome&& Outcome)
+			{
+				const FSceneCaptureResult& Result = Outcome.Result;
+				TestFalse(TEXT("LiveSceneCapture_Image"), Result.Image.Data.IsEmpty());
+				TestTrue(TEXT("LiveSceneCapture_Offscreen"), Result.Metadata.Path == ESceneCapturePath::Offscreen);
+				TestEqual(TEXT("LiveSceneCapture_Source"), Result.Metadata.ViewSource, FString(TEXT("Active editor level viewport")));
+				TestEqual(TEXT("LiveSceneCapture_PositionPreserved"), Client->GetViewLocation(), Location);
+				TestTrue(TEXT("LiveSceneCapture_RotationPreserved"), Client->GetViewRotation().Equals(Rotation));
+				TestTrue(TEXT("LiveSceneCapture_ViewModePreserved"), Client->GetViewMode() == ViewMode);
+				if (TestTrue(TEXT("LiveSceneCapture_CameraMetadata"), Result.Metadata.Camera.IsSet()))
+				{
+					TestEqual(TEXT("LiveSceneCapture_ResolvedPosition"), Result.Metadata.Camera->Location, Location);
+				}
 
-		Client->SetViewLocation(Location + FVector(100.0, 0.0, 0.0));
-		const FSceneCaptureResult Moved = USceneCaptureToolset::CaptureActiveEditorView(TEXT("Unlit"), Options);
-		if (TestTrue(TEXT("LiveSceneCapture_MovedCameraMetadata"), Moved.Metadata.Camera.IsSet()))
-		{
-			TestEqual(TEXT("LiveSceneCapture_FollowsMovement"), Moved.Metadata.Camera->Location, Client->GetViewLocation());
-		}
+				Client->SetViewLocation(Location + FVector(100.0, 0.0, 0.0));
+				SceneCaptureTestUtils::AwaitCaptureThen(USceneCaptureToolset::CaptureActiveEditorView(TEXT("Unlit"), Options),
+					[this](SceneCaptureTestUtils::FCaptureOutcome&& MovedOutcome)
+					{
+						const FSceneCaptureResult& Moved = MovedOutcome.Result;
+						if (TestTrue(TEXT("LiveSceneCapture_MovedCameraMetadata"), Moved.Metadata.Camera.IsSet()))
+						{
+							TestEqual(TEXT("LiveSceneCapture_FollowsMovement"), Moved.Metadata.Camera->Location, Client->GetViewLocation());
+						}
+					});
+			});
 	});
 
 	LatentIt(TEXT("RejectsOffCentreOrthographicCamera"), [this](const FDoneDelegate& Done)
@@ -372,14 +381,18 @@ void FSceneCaptureEditorViewSpec::Define()
 	It(TEXT("CaptureErrorsWithoutActiveViewport"), [this]()
 	{
 		TGuardValue<FLevelEditorViewportClient*> NoViewport(GCurrentLevelEditingViewportClient, nullptr);
+		// Fails validation before rendering, so the result is already complete.
+		// Async tools report failures through the result and never raise a script error.
 		UE::ToolsetRegistry::FToolCallExceptionHandler Handler;
-		FSceneCaptureResult Result;
-		Handler.CaptureErrorsIn([&Result]()
+		SceneCaptureTestUtils::FCaptureOutcome Outcome;
+		Handler.CaptureErrorsIn([&Outcome]()
 		{
-			Result = USceneCaptureToolset::CaptureActiveEditorView(TEXT("Unlit"), FSceneCaptureOptions{});
+			Outcome = SceneCaptureTestUtils::ReadCapture(
+				USceneCaptureToolset::CaptureActiveEditorView(TEXT("Unlit"), FSceneCaptureOptions{}));
 		});
-		TestFalse(TEXT("NoViewport_CaptureError"), Handler.GetException().IsEmpty());
-		TestTrue(TEXT("NoViewport_NoImage"), Result.Image.Data.IsEmpty());
+		TestTrue(TEXT("NoViewport_NoRaise"), Handler.GetException().IsEmpty());
+		TestFalse(TEXT("NoViewport_CaptureError"), Outcome.Error.IsEmpty());
+		TestTrue(TEXT("NoViewport_NoImage"), Outcome.Result.Image.Data.IsEmpty());
 	});
 
 	It(TEXT("ErrorsOutsideEditorSession"), [this]()
@@ -431,12 +444,17 @@ void FSceneCaptureEditorFramebufferSpec::Define()
 		}
 
 		const FVector ActorLocation(1000.0, 0.0, 0.0);
-		TArray<AActor*> Actors;
+		// The actors must outlive the capture, so the final continuation destroys them. Until it is queued, this does.
+		const TSharedRef<TArray<AActor*>> Actors = MakeShared<TArray<AActor*>>();
+		bool bCleanupDeferred = false;
 		ON_SCOPE_EXIT
 		{
-			for (AActor* Actor : Actors)
+			if (!bCleanupDeferred)
 			{
-				Actor->Destroy();
+				for (AActor* Actor : *Actors)
+				{
+					Actor->Destroy();
+				}
 			}
 		};
 		for (UClass* ActorClass : { AStaticMeshActor::StaticClass(), ASphereReflectionCapture::StaticClass(),
@@ -447,7 +465,7 @@ void FSceneCaptureEditorFramebufferSpec::Define()
 			{
 				return;
 			}
-			Actors.Add(Actor);
+			Actors->Add(Actor);
 			TestFalse(TEXT("ReflectionLabels_ActorNotTransient"), Actor->HasAnyFlags(RF_Transient));
 			TestFalse(TEXT("ReflectionLabels_ActorNotHidden"), Actor->IsHiddenEd());
 			TestEqual(TEXT("ReflectionLabels_ActorAtVisiblePosition"), Actor->GetActorLocation(), ActorLocation);
@@ -457,31 +475,42 @@ void FSceneCaptureEditorFramebufferSpec::Define()
 		Config.GridSpacing = 0.0f;
 		Config.MaxLabelDistance = 2000.0f;
 		Config.MaxLabels = 4;
-		const FSceneCaptureResult Result = USceneCaptureToolset::CaptureEditorViewport(FTransform::Identity, Config);
-		TestFalse(TEXT("ReflectionLabels_HasImage"), Result.Image.Data.IsEmpty());
-		if (!TestTrue(TEXT("ReflectionLabels_HasAnnotations"), Result.Annotations.IsSet()))
-		{
-			return;
-		}
-		const TArray<FViewportLabel>& Labels = Result.Annotations->LabeledActors;
-		for (AActor* Actor : Actors)
-		{
-			const bool bLabeled = Labels.ContainsByPredicate([Actor](const FViewportLabel& Label)
+		bCleanupDeferred = true;
+		SceneCaptureTestUtils::AwaitCaptureThen(USceneCaptureToolset::CaptureEditorViewport(FTransform::Identity, Config),
+			[this, Actors](SceneCaptureTestUtils::FCaptureOutcome&& Outcome)
 			{
-				return Label.Name == Actor->GetName();
+				ON_SCOPE_EXIT
+				{
+					for (AActor* Actor : *Actors)
+					{
+						Actor->Destroy();
+					}
+				};
+				const FSceneCaptureResult& Result = Outcome.Result;
+				TestFalse(TEXT("ReflectionLabels_HasImage"), Result.Image.Data.IsEmpty());
+				if (!TestTrue(TEXT("ReflectionLabels_HasAnnotations"), Result.Annotations.IsSet()))
+				{
+					return;
+				}
+				const TArray<FViewportLabel>& Labels = Result.Annotations->LabeledActors;
+				for (AActor* Actor : *Actors)
+				{
+					const bool bLabeled = Labels.ContainsByPredicate([Actor](const FViewportLabel& Label)
+					{
+						return Label.Name == Actor->GetName();
+					});
+					TestEqual(*FString::Printf(TEXT("ReflectionLabels_%s"), *Actor->GetClass()->GetName()),
+						bLabeled, Actor->IsA<AStaticMeshActor>());
+				}
 			});
-			TestEqual(*FString::Printf(TEXT("ReflectionLabels_%s"), *Actor->GetClass()->GetName()),
-				bLabeled, Actor->IsA<AStaticMeshActor>());
-		}
 	});
 
-	LatentIt(TEXT("LockedCameraPoseAndModifiersMatchTheRenderedFrame"), [this](const FDoneDelegate& Done)
+	It(TEXT("LockedCameraPoseAndModifiersMatchTheRenderedFrame"), [this]()
 	{
 		FLevelEditorViewportClient* Client = GCurrentLevelEditingViewportClient;
 		if (GIsBuildMachine || !FApp::CanEverRender() || !Client || !Client->Viewport)
 		{
 			AddInfo(TEXT("Skipped: requires an interactive level viewport."));
-			Done.Execute();
 			return;
 		}
 		FActorSpawnParameters SpawnParameters;
@@ -489,7 +518,6 @@ void FSceneCaptureEditorFramebufferSpec::Define()
 		ACameraActor* Camera = Client->GetWorld()->SpawnActor<ACameraActor>(SpawnParameters);
 		if (!TestNotNull(TEXT("LockedCapture_CameraCreated"), Camera))
 		{
-			Done.Execute();
 			return;
 		}
 		const FLevelViewportActorLock SavedLock = Client->GetActorLock();
@@ -525,16 +553,17 @@ void FSceneCaptureEditorFramebufferSpec::Define()
 		Client->bLockedCameraView = true;
 		Client->SetActorLock(Camera);
 		const double StartTime = FPlatformTime::Seconds();
-		CameraReadyHandle = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([this, Done, Client, Camera, StartTime](float)
+		// Actor-lock resolution waits for deferred TEDS registration. The captures queue latent commands, which run
+		// right after this one, so this has to be a latent command too and not a ticker callback.
+		FAutomationTestFramework::Get().EnqueueLatentCommand(MakeShared<FFunctionLatentCommand>([this, Client, Camera, StartTime]() -> bool
 		{
 			if (!Client->GetActorLock().HasValidLockedElement() && FPlatformTime::Seconds() - StartTime < 5.0)
 			{
-				return true;
+				return false;
 			}
 			if (!TestTrue(TEXT("LockedCapture_LockReady"), Client->GetActorLock().HasValidLockedElement()))
 			{
-				Done.Execute();
-				return false;
+				return true;
 			}
 			const FTransform ActorTransform = Camera->GetActorTransform();
 			const FVector RequestedLocation(1234.5, -678.9, 250.0);
@@ -548,6 +577,14 @@ void FSceneCaptureEditorFramebufferSpec::Define()
 			});
 			ON_SCOPE_EXIT { Client->ViewModifiers.Remove(Modifier); };
 			TGuardValue<bool> ApplyModifiers(Client->bShouldApplyViewModifiers, true);
+			// Every capture is submitted before any is checked, which can pass the readback memory limit on a large viewport.
+			IConsoleVariable* const MaxReadbackMB = IConsoleManager::Get().FindConsoleVariable(TEXT("r.RenderTargetReadback.MaxMemoryMB"));
+			const int32 SavedMaxReadbackMB = MaxReadbackMB ? MaxReadbackMB->GetInt() : 0;
+			if (MaxReadbackMB)
+			{
+				MaxReadbackMB->Set(8192, ECVF_SetByCode);
+			}
+			// Each capture takes its pixels when the tool is called, so the state changes between them do not reach the ones before.
 			for (bool bAnnotated : { false, true })
 			{
 				Client->UpdateViewForLockedActor();
@@ -562,19 +599,26 @@ void FSceneCaptureEditorFramebufferSpec::Define()
 					Config.MaxLabelDistance = 0.0f;
 					Annotations = Config;
 				}
-				const FSceneCaptureResult Result = USceneCaptureToolset::CaptureEditorViewport(
+				UToolCallAsyncResultSceneCapture* const Async = USceneCaptureToolset::CaptureEditorViewport(
 					FTransform(RequestedRotation, RequestedLocation), Annotations);
-				TestFalse(TEXT("LockedCapture_Image"), Result.Image.Data.IsEmpty());
-				TestTrue(TEXT("LockedCapture_ObservedCamera"), Result.Metadata.Camera.IsSet());
-				TestEqual(TEXT("LockedCapture_ImageCamera"), Result.Image.CameraPosition.Get(FVector::ZeroVector), Result.Metadata.Camera.Get(FSceneCaptureCamera()).Location);
-				TestEqual(TEXT("LockedCapture_ModifiersEvaluatedOnce"), ModifierCalls, 1);
-				TestTrue(TEXT("LockedCapture_RenderedFOV"), FMath::IsNearlyEqual(Result.Metadata.Camera.Get(FSceneCaptureCamera()).FOV, 67.0f, 0.001f));
-				TestTrue(TEXT("LockedCapture_RenderedLocation"), Result.Metadata.Camera.Get(FSceneCaptureCamera()).Location.Equals(RequestedLocation + FVector(0.0, 0.0, 12.0), 0.001));
-				TestTrue(TEXT("LockedCapture_RenderedRotation"), Result.Metadata.Camera.Get(FSceneCaptureCamera()).Rotation.Equals(RequestedRotation, 0.001));
+				// The modifiers run inside the call above; frames that pass while waiting for the image would add to the count.
+				const int32 ModifierCallsDuringCapture = ModifierCalls;
 				TestEqual(TEXT("LockedCapture_LocationRestored"), Client->GetViewLocation(), BeforeLocation);
 				TestTrue(TEXT("LockedCapture_RotationRestored"), Client->GetViewRotation().Equals(BeforeRotation));
 				TestTrue(TEXT("LockedCapture_ActorUnchanged"), Camera->GetActorTransform().Equals(ActorTransform));
 				TestTrue(TEXT("LockedCapture_LockPreserved"), Client->GetActorLock().GetLockedActor() == Camera);
+				SceneCaptureTestUtils::AwaitCaptureThen(Async,
+					[this, ModifierCallsDuringCapture, RequestedLocation, RequestedRotation](SceneCaptureTestUtils::FCaptureOutcome&& Outcome)
+					{
+						const FSceneCaptureResult& Result = Outcome.Result;
+						TestFalse(TEXT("LockedCapture_Image"), Result.Image.Data.IsEmpty());
+						TestTrue(TEXT("LockedCapture_ObservedCamera"), Result.Metadata.Camera.IsSet());
+						TestEqual(TEXT("LockedCapture_ImageCamera"), Result.Image.CameraPosition.Get(FVector::ZeroVector), Result.Metadata.Camera.Get(FSceneCaptureCamera()).Location);
+						TestEqual(TEXT("LockedCapture_ModifiersEvaluatedOnce"), ModifierCallsDuringCapture, 1);
+						TestTrue(TEXT("LockedCapture_RenderedFOV"), FMath::IsNearlyEqual(Result.Metadata.Camera.Get(FSceneCaptureCamera()).FOV, 67.0f, 0.001f));
+						TestTrue(TEXT("LockedCapture_RenderedLocation"), Result.Metadata.Camera.Get(FSceneCaptureCamera()).Location.Equals(RequestedLocation + FVector(0.0, 0.0, 12.0), 0.001));
+						TestTrue(TEXT("LockedCapture_RenderedRotation"), Result.Metadata.Camera.Get(FSceneCaptureCamera()).Rotation.Equals(RequestedRotation, 0.001));
+					});
 			}
 
 			const auto ProjectionModifier = FSceneViewExtensions::NewExtension<FViewportProjectionOffset>(Client->Viewport);
@@ -598,25 +642,38 @@ void FSceneCaptureEditorFramebufferSpec::Define()
 							Config.MaxLabelDistance = 0.0f;
 							Annotations = Config;
 						}
-						const FSceneCaptureResult Result = USceneCaptureToolset::CaptureEditorViewport({}, Annotations);
-						TestFalse(TEXT("AsymmetricCapture_Image"), Result.Image.Data.IsEmpty());
-						TestTrue(TEXT("AsymmetricCapture_Dimensions"), Result.Width > 0 && Result.Height > 0);
-						TestFalse(TEXT("AsymmetricCapture_NoCameraSnapshot"), Result.Metadata.Camera.IsSet());
-						TestFalse(TEXT("AsymmetricCapture_NoImageFOV"), Result.Image.FOVDegrees.IsSet());
-						TestTrue(TEXT("AsymmetricCapture_PoseAvailable"), Result.Image.CameraPosition.IsSet() && Result.Image.CameraRotation.IsSet());
-						TestTrue(TEXT("AsymmetricCapture_Warning"), Result.Warnings.ContainsByPredicate([](const FString& Warning)
-						{
-							return Warning.Contains(TEXT("asymmetric viewport projection"));
-						}));
-						TestEqual(TEXT("AsymmetricCapture_Annotations"), Result.Annotations.IsSet(), bAnnotated);
+						UToolCallAsyncResultSceneCapture* const Async = USceneCaptureToolset::CaptureEditorViewport({}, Annotations);
 						TestEqual(TEXT("AsymmetricCapture_LocationRestored"), Client->GetViewLocation(), BeforeLocation);
 						TestTrue(TEXT("AsymmetricCapture_RotationRestored"), Client->GetViewRotation().Equals(BeforeRotation));
 						TestTrue(TEXT("AsymmetricCapture_ActorUnchanged"), Camera->GetActorTransform().Equals(ActorTransform));
+						SceneCaptureTestUtils::AwaitCaptureThen(Async,
+							[this, bAnnotated](SceneCaptureTestUtils::FCaptureOutcome&& Outcome)
+							{
+								const FSceneCaptureResult& Result = Outcome.Result;
+								TestFalse(FString::Printf(TEXT("AsymmetricCapture_Image: '%s'"), *Outcome.Error), Result.Image.Data.IsEmpty());
+								TestTrue(TEXT("AsymmetricCapture_Dimensions"), Result.Width > 0 && Result.Height > 0);
+								TestFalse(TEXT("AsymmetricCapture_NoCameraSnapshot"), Result.Metadata.Camera.IsSet());
+								TestFalse(TEXT("AsymmetricCapture_NoImageFOV"), Result.Image.FOVDegrees.IsSet());
+								TestTrue(TEXT("AsymmetricCapture_PoseAvailable"), Result.Image.CameraPosition.IsSet() && Result.Image.CameraRotation.IsSet());
+								TestTrue(TEXT("AsymmetricCapture_Warning"), Result.Warnings.ContainsByPredicate([](const FString& Warning)
+								{
+									return Warning.Contains(TEXT("asymmetric viewport projection"));
+								}));
+								TestEqual(TEXT("AsymmetricCapture_Annotations"), Result.Annotations.IsSet(), bAnnotated);
+							});
 					}
 				}
 			}
-			Done.Execute();
-			return false;
+			// Queued after the checks the captures queued.
+			if (MaxReadbackMB)
+			{
+				FAutomationTestFramework::Get().EnqueueLatentCommand(MakeShared<FFunctionLatentCommand>([MaxReadbackMB, SavedMaxReadbackMB]()
+				{
+					MaxReadbackMB->Set(SavedMaxReadbackMB, ECVF_SetByCode);
+					return true;
+				}));
+			}
+			return true;
 		}));
 	});
 	It(TEXT("CaptureEditorViewport returns a PNG with no annotations when no config is provided"), [this]()
@@ -629,34 +686,36 @@ void FSceneCaptureEditorFramebufferSpec::Define()
 			return;
 		}
 
-		FSceneCaptureResult Result = USceneCaptureToolset::CaptureEditorViewport({}, {});
+		SceneCaptureTestUtils::AwaitCaptureThen(USceneCaptureToolset::CaptureEditorViewport({}, {}),
+			[this](SceneCaptureTestUtils::FCaptureOutcome&& Outcome)
+			{
+				const FSceneCaptureResult& Result = Outcome.Result;
 
-		TestFalse("Has image data", Result.Image.Data.IsEmpty());
-		TestEqual("MIME type", Result.Image.MimeType, FString(TEXT("image/png")));
-		TestTrue("Camera FOV matches projection type", GCurrentLevelEditingViewportClient->IsPerspective()
-			? Result.Metadata.Camera.Get(FSceneCaptureCamera()).FOV > 0.f
-			: Result.Metadata.Camera.Get(FSceneCaptureCamera()).ProjectionMode == ECameraProjectionMode::Orthographic);
-		TestFalse("No annotation payload", Result.Annotations.IsSet());
-		TestTrue("Observed camera available", Result.Metadata.Camera.IsSet());
-		TestEqual("Reported output width", Result.Width, GCurrentLevelEditingViewportClient->Viewport->GetSizeXY().X);
-		TestEqual("Reported output height", Result.Height, GCurrentLevelEditingViewportClient->Viewport->GetSizeXY().Y);
-		TestTrue("Editor viewport provenance", Result.Metadata.Path == ESceneCapturePath::EditorViewport);
-		TestTrue("View rectangle minimum", Result.Metadata.ViewRectMin.X >= 0 && Result.Metadata.ViewRectMin.Y >= 0);
-		TestTrue("View rectangle within source", Result.Metadata.ViewRectMax.X <= Result.Width
-			&& Result.Metadata.ViewRectMax.Y <= Result.Height);
-		TestEqual("Source dimensions", Result.Metadata.SourceDimensions, FIntPoint(Result.Width, Result.Height));
+				TestFalse("Has image data", Result.Image.Data.IsEmpty());
+				TestEqual("MIME type", Result.Image.MimeType, FString(TEXT("image/png")));
+				TestTrue("Camera FOV matches projection type", GCurrentLevelEditingViewportClient->IsPerspective()
+					? Result.Metadata.Camera.Get(FSceneCaptureCamera()).FOV > 0.f
+					: Result.Metadata.Camera.Get(FSceneCaptureCamera()).ProjectionMode == ECameraProjectionMode::Orthographic);
+				TestFalse("No annotation payload", Result.Annotations.IsSet());
+				TestTrue("Observed camera available", Result.Metadata.Camera.IsSet());
+				TestEqual("Reported output width", Result.Width, GCurrentLevelEditingViewportClient->Viewport->GetSizeXY().X);
+				TestEqual("Reported output height", Result.Height, GCurrentLevelEditingViewportClient->Viewport->GetSizeXY().Y);
+				TestTrue("Editor viewport provenance", Result.Metadata.Path == ESceneCapturePath::EditorViewport);
+				TestTrue("View rectangle minimum", Result.Metadata.ViewRectMin.X >= 0 && Result.Metadata.ViewRectMin.Y >= 0);
+				TestTrue("View rectangle within source", Result.Metadata.ViewRectMax.X <= Result.Width
+					&& Result.Metadata.ViewRectMax.Y <= Result.Height);
+				TestEqual("Source dimensions", Result.Metadata.SourceDimensions, FIntPoint(Result.Width, Result.Height));
+			});
 	});
 
 	It(TEXT("RejectsInvalidCameraTransformBeforeDraw"), [this]()
 	{
 		const FTransform InvalidPose(FQuat(0.0, 0.0, 0.0, 0.0), FVector::ZeroVector);
-		UE::ToolsetRegistry::FToolCallExceptionHandler Handler;
-		FSceneCaptureResult Result;
-		Handler.CaptureErrorsIn([&]()
-		{
-			Result = USceneCaptureToolset::CaptureEditorViewport(InvalidPose, {});
-		});
-		TestTrue(TEXT("InvalidPose_PreciseError"), Handler.GetException().Contains(TEXT("CaptureTransform must be finite with a normalized rotation")));
+		// Fails validation before rendering, so the result is already complete.
+		const SceneCaptureTestUtils::FCaptureOutcome Outcome = SceneCaptureTestUtils::ReadCapture(
+			USceneCaptureToolset::CaptureEditorViewport(InvalidPose, {}, false, FGuid()));
+		const FSceneCaptureResult& Result = Outcome.Result;
+		TestTrue(TEXT("InvalidPose_PreciseError"), Outcome.Error.Contains(TEXT("CaptureTransform must be finite with a normalized rotation")));
 		TestTrue(TEXT("InvalidPose_DefaultResult"), Result.Image.Data.IsEmpty() && Result.Width == 0);
 	});
 
@@ -676,16 +735,19 @@ void FSceneCaptureEditorFramebufferSpec::Define()
 		Config.GridHeight = 0.f;
 		Config.MaxLabelDistance = 5000.f;
 
-		FSceneCaptureResult Result = USceneCaptureToolset::CaptureEditorViewport({}, Config);
+		SceneCaptureTestUtils::AwaitCaptureThen(USceneCaptureToolset::CaptureEditorViewport({}, Config),
+			[this](SceneCaptureTestUtils::FCaptureOutcome&& Outcome)
+			{
+				const FSceneCaptureResult& Result = Outcome.Result;
 
-		TestFalse("Has image data", Result.Image.Data.IsEmpty());
-		TestEqual("MIME type", Result.Image.MimeType, FString(TEXT("image/png")));
-		TestTrue("Annotation payload available", Result.Annotations.IsSet());
-		// Grid parameters are echoed back unchanged.
-		TestEqual("Grid spacing echoed", Result.Annotations.Get(FViewportAnnotations()).Grid.SpacingCm, 500.f);
-		TestEqual("Grid extent echoed", Result.Annotations.Get(FViewportAnnotations()).Grid.ExtentCm, 5000.f);
-		TestEqual("Grid Height echoed", Result.Annotations.Get(FViewportAnnotations()).Grid.Height, 0.f);
-
+				TestFalse("Has image data", Result.Image.Data.IsEmpty());
+				TestEqual("MIME type", Result.Image.MimeType, FString(TEXT("image/png")));
+				TestTrue("Annotation payload available", Result.Annotations.IsSet());
+				// Grid parameters are echoed back unchanged.
+				TestEqual("Grid spacing echoed", Result.Annotations.Get(FViewportAnnotations()).Grid.SpacingCm, 500.f);
+				TestEqual("Grid extent echoed", Result.Annotations.Get(FViewportAnnotations()).Grid.ExtentCm, 5000.f);
+				TestEqual("Grid Height echoed", Result.Annotations.Get(FViewportAnnotations()).Grid.Height, 0.f);
+			});
 	});
 
 	It(TEXT("CaptureEditorViewport with CaptureTransform reflects the requested pose and restores the viewport camera"), [this]()
@@ -710,9 +772,16 @@ void FSceneCaptureEditorFramebufferSpec::Define()
 		const FVector RequestedLocation(1234.5f, -678.9f, 250.f);
 		const FRotator RequestedRotation(-15.f, 45.f, 0.f);
 
-		FScopedWidgetModeRestore WidgetModeRestore;
-		TSharedPtr<FLevelEditorViewportClient> LinkedClient = MakeShared<FLevelEditorViewportClient>(nullptr);
-		FSceneCaptureTestViewport LinkedViewport;
+		// The test body returns before the capture completes, so the linked viewport lives until the continuation has run.
+		struct FLinkedState
+		{
+			FScopedWidgetModeRestore WidgetModeRestore;
+			TSharedPtr<FLevelEditorViewportClient> LinkedClient = MakeShared<FLevelEditorViewportClient>(nullptr);
+			FSceneCaptureTestViewport LinkedViewport;
+		};
+		const TSharedRef<FLinkedState> State = MakeShared<FLinkedState>();
+		const TSharedPtr<FLevelEditorViewportClient>& LinkedClient = State->LinkedClient;
+		FSceneCaptureTestViewport& LinkedViewport = State->LinkedViewport;
 		LinkedViewport.SetViewportClient(LinkedClient);
 		LinkedClient->Viewport = &LinkedViewport;
 		LinkedClient->SetViewportType(LVT_Perspective);
@@ -725,53 +794,55 @@ void FSceneCaptureEditorFramebufferSpec::Define()
 		const bool bSavedLODViewLocking = Settings->bUseLODViewLocking;
 		Settings->bUseLODViewLocking = true;
 		LinkedViewport.InvalidationCount = 0;
-		ON_SCOPE_EXIT
-		{
-			Settings->bUseLODViewLocking = bSavedLODViewLocking;
-			LinkedClient->Viewport = nullptr;
-		};
 
-		FSceneCaptureResult Result = USceneCaptureToolset::CaptureEditorViewport(
-			FTransform(RequestedRotation, RequestedLocation), {});
+		UToolCallAsyncResultSceneCapture* Async = USceneCaptureToolset::CaptureEditorViewport(FTransform(RequestedRotation, RequestedLocation), {});
+
+		// The draw and the camera restore happen inside the call. Check them now, before a later editor tick
+		// (LOD view locking makes linked viewports follow the live one) can move the cameras again.
 		TestEqual(TEXT("LinkedViewport_LocationRestored"), LinkedClient->GetViewLocation(), LinkedLocation);
 		TestTrue(TEXT("LinkedViewport_RotationRestored"), LinkedClient->GetViewRotation().Equals(LinkedRotation));
 		TestEqual(TEXT("LinkedViewport_ZoomRestored"), LinkedClient->GetOrthoZoom(), LinkedZoom);
 		TestGreaterThan(TEXT("LinkedViewport_RedrawRequestedAfterRestore"), LinkedViewport.InvalidationCount, 0);
-
-		// The captured image reports the requested pose, not the original viewport pose.
-		TestFalse("Has image data", Result.Image.Data.IsEmpty());
-		TestTrue("CameraLocation reflects requested pose", Result.Metadata.Camera.Get(FSceneCaptureCamera()).Location.Equals(RequestedLocation, 0.001));
-		TestTrue("CameraRotation reflects requested pose", Result.Metadata.Camera.Get(FSceneCaptureCamera()).Rotation.Equals(RequestedRotation, 0.001));
-
-		// The live viewport camera is restored on the way out.
 		TestEqual("Live ViewLocation restored", GCurrentLevelEditingViewportClient->GetViewLocation(), OriginalLocation);
 		const FRotator RestoredRotation = GCurrentLevelEditingViewportClient->GetViewRotation();
 		TestEqual("Live ViewRotation pitch restored", RestoredRotation.Pitch, OriginalRotation.Pitch);
 		TestEqual("Live ViewRotation yaw restored", RestoredRotation.Yaw, OriginalRotation.Yaw);
+		// Only the call needed linked viewports to follow the live one; leave the setting as found while the readback is pending.
+		Settings->bUseLODViewLocking = bSavedLODViewLocking;
+
+		SceneCaptureTestUtils::AwaitCaptureThen(Async,
+			[this, State, RequestedLocation, RequestedRotation](SceneCaptureTestUtils::FCaptureOutcome&& Outcome)
+			{
+				ON_SCOPE_EXIT
+				{
+					State->LinkedClient->Viewport = nullptr;
+				};
+				const FSceneCaptureResult& Result = Outcome.Result;
+
+				// The captured image reports the requested pose, not the original viewport pose.
+				TestFalse("Has image data", Result.Image.Data.IsEmpty());
+				TestTrue("CameraLocation reflects requested pose", Result.Metadata.Camera.Get(FSceneCaptureCamera()).Location.Equals(RequestedLocation, 0.001));
+				TestTrue("CameraRotation reflects requested pose", Result.Metadata.Camera.Get(FSceneCaptureCamera()).Rotation.Equals(RequestedRotation, 0.001));
+			});
 	});
 
 
 	It(TEXT("ErrorsForUnknownViewport"), [this]()
 	{
-		UE::ToolsetRegistry::FToolCallExceptionHandler Handler;
-		FSceneCaptureResult Result;
-		Handler.CaptureErrorsIn([&Result]()
-		{
-			Result = USceneCaptureToolset::CaptureEditorViewport({}, {}, false, FGuid::NewGuid());
-		});
-		TestFalse(TEXT("NoViewport_Error"), Handler.GetException().IsEmpty());
-		TestTrue(TEXT("NoViewport_NoImage"), Result.Image.Data.IsEmpty());
+		// Fails validation before rendering, so the result is already complete.
+		const SceneCaptureTestUtils::FCaptureOutcome Outcome = SceneCaptureTestUtils::ReadCapture(
+			USceneCaptureToolset::CaptureEditorViewport({}, {}, false, FGuid::NewGuid()));
+		TestFalse(TEXT("NoViewport_Error"), Outcome.Error.IsEmpty());
+		TestTrue(TEXT("NoViewport_NoImage"), Outcome.Result.Image.Data.IsEmpty());
 	});
 
 	It(TEXT("ErrorsOutsideEditorSession"), [this]()
 	{
 		TGuardValue<bool> NotEditor(GIsEditor, false);
-		UE::ToolsetRegistry::FToolCallExceptionHandler Handler;
-		Handler.CaptureErrorsIn([]()
-		{
-			USceneCaptureToolset::CaptureEditorViewport({}, {});
-		});
-		TestFalse(TEXT("NonEditor_Error"), Handler.GetException().IsEmpty());
+		// Fails validation before rendering, so the result is already complete.
+		const SceneCaptureTestUtils::FCaptureOutcome Outcome = SceneCaptureTestUtils::ReadCapture(
+			USceneCaptureToolset::CaptureEditorViewport({}, {}, false, FGuid()));
+		TestFalse(TEXT("NonEditor_Error"), Outcome.Error.IsEmpty());
 	});
 
 	It(TEXT("EncodesFreshSDRFramebufferAndRestoresShowFlags"), [this]()
@@ -787,46 +858,58 @@ void FSceneCaptureEditorFramebufferSpec::Define()
 		const FRotator SavedRotation = Client->GetViewRotation();
 		// Only renderer submission counts: recalculating metadata cannot satisfy freshness.
 		const auto DrawCounter = FSceneViewExtensions::NewExtension<FViewportDrawCounter>(Client->Viewport);
-		const FSceneCaptureResult Result = USceneCaptureToolset::CaptureEditorViewport({}, {}, true);
+		UToolCallAsyncResultSceneCapture* const Async = USceneCaptureToolset::CaptureEditorViewport({}, {}, true);
+		// The draw happens inside the call and the readback was enqueued behind it, so count the draws and read the expected pixels now:
+		// the editor can redraw the viewport on any frame the wait below takes.
 		DrawCounter->bActive = false;
 		TestEqual(TEXT("Framebuffer_FreshDrawSubmitted"), DrawCounter->DrawCount, 1);
 		TArray<FColor> Expected;
-		if (!TestTrue(TEXT("Framebuffer_Readable"), GetViewportScreenShot(Client->Viewport, Expected)))
-		{
-			return;
-		}
-		TArray<uint8> PNG;
-		if (!TestTrue(TEXT("PNG_Base64Decoded"), FBase64::Decode(Result.Image.Data, PNG)))
-		{
-			return;
-		}
-		IImageWrapperModule& Images = FModuleManager::LoadModuleChecked<IImageWrapperModule>(TEXT("ImageWrapper"));
-		TSharedPtr<IImageWrapper> Wrapper = Images.CreateImageWrapper(EImageFormat::PNG);
-		TArray64<uint8> Actual;
-		if (!TestTrue(TEXT("PNG_Decoded"), Wrapper->SetCompressed(PNG.GetData(), PNG.Num())
-			&& Wrapper->GetRaw(ERGBFormat::BGRA, 8, Actual)))
-		{
-			return;
-		}
-		TestEqual(TEXT("Framebuffer_Width"), Wrapper->GetWidth(), static_cast<int64>(Client->Viewport->GetSizeXY().X));
-		TestEqual(TEXT("Framebuffer_ReportedWidth"), Result.Width, Client->Viewport->GetSizeXY().X);
-		TestEqual(TEXT("Framebuffer_Height"), Wrapper->GetHeight(), static_cast<int64>(Client->Viewport->GetSizeXY().Y));
-		TestEqual(TEXT("Framebuffer_ReportedHeight"), Result.Height, Client->Viewport->GetSizeXY().Y);
-		if (TestEqual(TEXT("Framebuffer_ByteCount"), Actual.Num(), static_cast<int64>(Expected.Num()) * static_cast<int64>(sizeof(FColor))))
-		{
-			for (FColor& Pixel : Expected)
+		const bool bExpectedReadable = TestTrue(TEXT("Framebuffer_Readable"), GetViewportScreenShot(Client->Viewport, Expected));
+		SceneCaptureTestUtils::AwaitCaptureThen(Async,
+			[this, Client, SavedFlags, SavedLocation, SavedRotation, bExpectedReadable, Expected = MoveTemp(Expected)](SceneCaptureTestUtils::FCaptureOutcome&& Outcome) mutable
 			{
-				Pixel.A = 255;
-			}
-			TestTrue(TEXT("Framebuffer_PixelsMatch"), FMemory::Memcmp(Actual.GetData(), Expected.GetData(), Actual.Num()) == 0);
-		}
-		const FSceneCaptureResult WithoutUI = USceneCaptureToolset::CaptureEditorViewport({}, {}, false);
-		TestFalse(TEXT("CaptureWithoutUI_Succeeds"), WithoutUI.Image.Data.IsEmpty());
-		TestEqual(TEXT("Flags_ModeWidgetsRestored"), bool(Client->EngineShowFlags.As<FEditorShowFlags>().ModeWidgets), bool(SavedFlags.As<FEditorShowFlags>().ModeWidgets));
-		TestEqual(TEXT("Flags_SelectionRestored"), bool(Client->EngineShowFlags.As<FEditorShowFlags>().Selection), bool(SavedFlags.As<FEditorShowFlags>().Selection));
-		TestEqual(TEXT("Flags_OutlineRestored"), bool(Client->EngineShowFlags.As<FEditorShowFlags>().SelectionOutline), bool(SavedFlags.As<FEditorShowFlags>().SelectionOutline));
-		TestEqual(TEXT("Camera_LocationUnchanged"), Client->GetViewLocation(), SavedLocation);
-		TestTrue(TEXT("Camera_RotationUnchanged"), Client->GetViewRotation().Equals(SavedRotation));
+				const FSceneCaptureResult& Result = Outcome.Result;
+				if (!bExpectedReadable)
+				{
+					return;
+				}
+				TArray<uint8> PNG;
+				if (!TestTrue(TEXT("PNG_Base64Decoded"), FBase64::Decode(Result.Image.Data, PNG)))
+				{
+					return;
+				}
+				IImageWrapperModule& Images = FModuleManager::LoadModuleChecked<IImageWrapperModule>(TEXT("ImageWrapper"));
+				TSharedPtr<IImageWrapper> Wrapper = Images.CreateImageWrapper(EImageFormat::PNG);
+				TArray64<uint8> Actual;
+				if (!TestTrue(TEXT("PNG_Decoded"), Wrapper->SetCompressed(PNG.GetData(), PNG.Num())
+					&& Wrapper->GetRaw(ERGBFormat::BGRA, 8, Actual)))
+				{
+					return;
+				}
+				TestEqual(TEXT("Framebuffer_Width"), Wrapper->GetWidth(), static_cast<int64>(Client->Viewport->GetSizeXY().X));
+				TestEqual(TEXT("Framebuffer_ReportedWidth"), Result.Width, Client->Viewport->GetSizeXY().X);
+				TestEqual(TEXT("Framebuffer_Height"), Wrapper->GetHeight(), static_cast<int64>(Client->Viewport->GetSizeXY().Y));
+				TestEqual(TEXT("Framebuffer_ReportedHeight"), Result.Height, Client->Viewport->GetSizeXY().Y);
+				if (TestEqual(TEXT("Framebuffer_ByteCount"), Actual.Num(), static_cast<int64>(Expected.Num()) * static_cast<int64>(sizeof(FColor))))
+				{
+					for (FColor& Pixel : Expected)
+					{
+						Pixel.A = 255;
+					}
+					TestTrue(TEXT("Framebuffer_PixelsMatch"), FMemory::Memcmp(Actual.GetData(), Expected.GetData(), Actual.Num()) == 0);
+				}
+				SceneCaptureTestUtils::AwaitCaptureThen(USceneCaptureToolset::CaptureEditorViewport({}, {}, false),
+					[this, Client, SavedFlags, SavedLocation, SavedRotation](SceneCaptureTestUtils::FCaptureOutcome&& WithoutUIOutcome)
+					{
+						const FSceneCaptureResult& WithoutUI = WithoutUIOutcome.Result;
+						TestFalse(TEXT("CaptureWithoutUI_Succeeds"), WithoutUI.Image.Data.IsEmpty());
+						TestEqual(TEXT("Flags_ModeWidgetsRestored"), bool(Client->EngineShowFlags.As<FEditorShowFlags>().ModeWidgets), bool(SavedFlags.As<FEditorShowFlags>().ModeWidgets));
+						TestEqual(TEXT("Flags_SelectionRestored"), bool(Client->EngineShowFlags.As<FEditorShowFlags>().Selection), bool(SavedFlags.As<FEditorShowFlags>().Selection));
+						TestEqual(TEXT("Flags_OutlineRestored"), bool(Client->EngineShowFlags.As<FEditorShowFlags>().SelectionOutline), bool(SavedFlags.As<FEditorShowFlags>().SelectionOutline));
+						TestEqual(TEXT("Camera_LocationUnchanged"), Client->GetViewLocation(), SavedLocation);
+						TestTrue(TEXT("Camera_RotationUnchanged"), Client->GetViewRotation().Equals(SavedRotation));
+					});
+			});
 	});
 }
 

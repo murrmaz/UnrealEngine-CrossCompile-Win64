@@ -495,9 +495,18 @@ namespace Chaos
 		void MarshalDirtyProxiesToPushData_External(FPushPhysicsData& PushData, const FReal DynamicsWeight);
 
 		/** Process callback lifecycle (add/remove) and SimCommands from a skipped frame's PushData.
-		 *  Skips dirty proxy processing and input assignment. Used during adaptive resim coalescing.
+		 *  Also processes dirty proxies (p.Resim.ProcessSkippedFrameProxyData). Skips input assignment. Used during adaptive resim coalescing.
 		 *  Caller must set MTime to the correct value for the skipped frame before calling. */
 		void ProcessSkippedFramePushData_Internal(FPushPhysicsData& PushData, int32 SkippedFrame);
+
+		/** Sum the game thread dynamics pushed on the frames of a coalesced resim step (p.Resim.SumCoalescedDynamics). Call Begin before the
+		 *  push data of the first frame and End after the step. */
+		void BeginCoalescedDynamics_Internal(int32 NumFrames);
+		void EndCoalescedDynamics_Internal();
+
+		/** Per particle sum of the game thread dynamics of the current coalesced resim step: accelerations averaged over the frames, impulses added. A pushed velocity restarts it. */
+		TMap<const IPhysicsProxyBase*, FParticleDynamics> CoalescedDynamicsSum;
+		int32 CoalescedStepNumFrames = 1;
 
 		CHAOS_API virtual void ConditionalApplyRewind_Internal() override;
 

@@ -7,8 +7,8 @@
 
 #include "Stats/Stats.h"
 #include "DataDrivenShaderPlatformInfo.h"
-#include "Engine/Engine.h"
 #include "HAL/IConsoleManager.h"
+#include "ISceneViewHost.h"
 #include "RHI.h"
 #include "RenderResource.h"
 #include "ShaderParameters.h"
@@ -152,7 +152,7 @@ void FVolumetricLightmapSceneExtension::RenderVisualization(
 			FVector3f DiffuseColorValue(.18f, .18f, .18f);
 			if (!ViewFamily.EngineShowFlags.As<FPrimitiveShowFlags>().Materials)
 			{
-				DiffuseColorValue = FVector3f(GEngine->LightingOnlyBrightness);
+				DiffuseColorValue = FVector3f(ISceneViewHost::Get().GetLightingOnlyBrightness());
 			}
 			PassParameters->Common.DiffuseColor = DiffuseColorValue;
 		}

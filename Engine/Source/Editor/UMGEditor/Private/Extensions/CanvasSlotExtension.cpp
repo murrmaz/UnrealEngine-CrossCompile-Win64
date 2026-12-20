@@ -22,6 +22,7 @@
 #include "Components/CanvasPanel.h"
 #include "IUMGDesigner.h"
 #include "ObjectEditorUtils.h"
+#include "WidgetBlueprintEditorSubsystem.h"
 
 #define LOCTEXT_NAMESPACE "UMG"
 
@@ -493,16 +494,7 @@ FReply FCanvasSlotExtension::HandleAnchorDragging(const FGeometry& Geometry, con
 						}
 					}
 
-					// Rebase the layout and restore the old value after calculating the new final layout
-					// result.
-					{
-						PreviewCanvasSlot->SaveBaseLayout();
-						PreviewCanvasSlot->SetLayout(LayoutData);
-						PreviewCanvasSlot->RebaseLayout();
-
-						LayoutData = PreviewCanvasSlot->GetLayout();
-						PreviewCanvasSlot->SetLayout(OldLayoutData);
-					}
+					LayoutData = UWidgetBlueprintEditorSubsystem::RebaseCanvasSlotLayout(*PreviewCanvasSlot, OldLayoutData, LayoutData);
 
 					// If control is pressed reset all positional offset information
 					if ( FSlateApplication::Get().GetModifierKeys().IsControlDown() )
@@ -512,7 +504,7 @@ FReply FCanvasSlotExtension::HandleAnchorDragging(const FGeometry& Geometry, con
 						switch ( AnchorType )
 						{
 							case EAnchorWidget::Center:
-								NewOffsets = FMargin(0, 0, LayoutData.Anchors.IsStretchedHorizontal() ? 0 : LayoutData.Offsets.Right, LayoutData.Anchors.IsStretchedVertical() ? 0 : LayoutData.Offsets.Bottom);
+								NewOffsets = UWidgetBlueprintEditorSubsystem::ApplyAnchorPresetOptions(LayoutData, true, false).Offsets;
 								break;
 							case EAnchorWidget::Left:
 								NewOffsets.Left = 0;

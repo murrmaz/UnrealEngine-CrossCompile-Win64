@@ -5,7 +5,6 @@
 
 #include "AI/Navigation/NavCollisionBase.h"
 #include "DistanceFieldAtlas.h"
-#include "Engine/IStaticMeshBuildHost.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshSourceData.h"
 #include "EngineLogs.h"
@@ -22,6 +21,9 @@
 #include "Components/ComponentInterfaces.h"
 #include "Cooker/CookDependency.h"
 #include "Editor/IEditorMeshBuilderProvider.h"
+#include "Engine/StaticMeshEditorExtension.h"
+#include "Framework/Docking/TabManager.h"
+#include "Framework/Notifications/NotificationManager.h"
 #include "IMeshReductionManagerModule.h"
 #include "Interfaces/ITargetPlatform.h"
 #include "Interfaces/ITargetPlatformManagerModule.h"
@@ -32,10 +34,15 @@
 #include "Misc/ScopedSlowTask.h"
 #include "ObjectCacheContext.h"
 #include "RenderingThread.h"
+#include "ScopedTransaction.h"
 #include "Serialization/MemoryHasher.h"
+#include "StaticMeshBuild/IStaticMeshBuildHost.h"
 #include "StaticMeshBuild/StaticMeshDerivedDataKey.h"
 #include "StaticMeshCompiler.h"
+#include "StaticMeshEngineRenderData.h"
 #include "StaticMeshLODGroup.h"
+#include "Styling/AppStyle.h"
+#include "Widgets/Notifications/SNotificationList.h"
 #endif // WITH_EDITOR
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(StaticMeshBuildEvents)
@@ -214,8 +221,8 @@ void FStaticMeshBuildEvents::BatchBuild(const TArray<UStaticMesh*>& InStaticMesh
 		auto LaunchAsyncBuild =
 			[BuildParameters](UStaticMesh* StaticMesh)
 			{
-				// Only launch async compile if errors are not required
-				if (BuildParameters.OutErrors == nullptr && FStaticMeshCompilingManager::Get().IsAsyncCompilationAllowed(StaticMesh))
+				// Without a host, property access cannot wait for a background build.
+				if (BuildParameters.OutErrors == nullptr && IStaticMeshBuildHost::IsRegistered() && FStaticMeshCompilingManager::Get().IsAsyncCompilationAllowed(StaticMesh))
 				{
 					AutoRTFM::UnreachableIfClosed("#jira SOL-10005 - Can't start async compilation within a transaction");
 					const int64 BuildRequiredMemory = StaticMesh->GetBuildRequiredMemoryEstimate();
@@ -647,6 +654,16 @@ bool FStaticMeshBuildEvents::ComputeDeterministicLightingGuid()
 	return true;
 }
 
+void FStaticMeshBuildEvents::ResolveSectionInfo(FStaticMeshRenderData& RenderData)
+{
+	UE::StaticMesh::FRenderDataEngine::ResolveSectionInfo(RenderData, &GetOwner());
+}
+
+bool FStaticMeshBuildEvents::HasNaniteFallbackMesh(const FStaticMeshRenderData& RenderData, EShaderPlatform ShaderPlatform) const
+{
+	return UE::StaticMesh::FRenderDataEngine::HasNaniteFallbackMesh(RenderData, ShaderPlatform, FindBuildData(RenderData));
+}
+
 void FStaticMeshBuildEvents::OnNaniteAssemblyReferenceBuilt()
 {
 	UStaticMesh& Mesh = GetOwner();
@@ -844,7 +861,7 @@ void FStaticMeshBuildEvents::PostEditChangeProperty(FPropertyChangedEvent& Prope
 
 	if (PropertyName == UStaticMesh::GetNaniteSettingsMemberName())
 	{
-		Mesh.CheckForMissingShaderModels();
+		CheckForMissingShaderModels();
 
 		if (Mesh.GetNaniteSettings().bEnabled)
 		{
@@ -913,66 +930,174 @@ void FStaticMeshBuildEvents::AppendToClassSchema(FAppendToClassSchemaContext& Co
 	AppendDistanceFieldConstantsToClassSchema(Context);
 }
 
+#undef LOCTEXT_NAMESPACE
+#define LOCTEXT_NAMESPACE "StaticMesh"
+
+static void ShowNaniteAssembliesDisabledWarningNotification()
+{
+	static std::atomic<bool> bSuppressNotification = false;
+	if (bSuppressNotification.load())
+	{
+		return;
+	}
+
+	if (!IsInGameThread())
+	{
+		// Show the notification on the game thread only
+		AsyncTask(ENamedThreads::GameThread, ShowNaniteAssembliesDisabledWarningNotification);
+		return;
+	}
+
+	static const FText NaniteAssembliesWarningText = LOCTEXT("NaniteAssembliesDisabledWarning",
+		"A Nanite Assembly asset was encountered while Nanite Assemblies are currently disabled. It may not appear as expected. "
+		"Enable Nanite Foliage in Project Settings to enable support for Nanite Assemblies.");
+	static const FText DontShowAgainMessageText = LOCTEXT("NaniteAssembliesEnabledWarningDoNotShow", "Don't show this again");
+	static const FText DismissButtonText = LOCTEXT("NaniteAssembliesEnabledWarningDismiss", "Dismiss");
+	static TWeakPtr<SNotificationItem> CurrentNotification;
+
+	if (CurrentNotification.IsValid())
+	{
+		return;
+	}
+
+	FNotificationInfo Info(NaniteAssembliesWarningText);
+	Info.Image = FAppStyle::GetBrush("Icons.WarningWithColor");
+	Info.bFireAndForget = false;
+	Info.CheckBoxText = DontShowAgainMessageText;
+	Info.CheckBoxState = ECheckBoxState::Unchecked;
+	Info.CheckBoxStateChanged = FOnCheckStateChanged::CreateLambda(
+		[&](ECheckBoxState CheckboxValue)
+		{
+			bSuppressNotification.store(CheckboxValue == ECheckBoxState::Checked);
+		}
+	);
+	Info.HyperlinkText = LOCTEXT("ProjectSettingsHyperlinkText", "Open Project Settings");
+	Info.Hyperlink = FSimpleDelegate::CreateLambda(
+		[]()
+		{
+			FGlobalTabmanager::Get()->TryInvokeTab(FName("ProjectSettings"));
+		}
+	);
+	Info.ButtonDetails.Emplace(
+		DismissButtonText,
+		FText::GetEmpty(),
+		FSimpleDelegate::CreateLambda(
+			[&]()
+			{
+				if (TSharedPtr<SNotificationItem> Notification = CurrentNotification.Pin())
+				{
+					Notification->ExpireAndFadeout();
+					CurrentNotification.Reset();
+				}
+			}
+		),
+		SNotificationItem::CS_None
+	);
+	CurrentNotification = FSlateNotificationManager::Get().AddNotification(Info);
+}
+
 namespace UE::StaticMesh::Private
 {
-	/** Engine's editor build of static meshes: forwards each step to the mesh's FStaticMeshBuildEvents. */
-	static struct FStaticMeshBuildHost final : IStaticMeshBuildHost
+	struct FStaticMeshBuildHost final : IStaticMeshBuildHost
 	{
 		FStaticMeshBuildHost()
 		{
-			UStaticMesh::SetBuildHost(this);
+			IStaticMeshBuildHost::Set(this);
 		}
 
 		~FStaticMeshBuildHost()
 		{
-			UStaticMesh::SetBuildHost(nullptr);
+			IStaticMeshBuildHost::Set(nullptr);
 		}
 
-		virtual void BeginPostLoad(UStaticMesh& Mesh, FStaticMeshPostLoadContext& Context) override
+		virtual void FinishCompilation(UStaticMesh& Mesh, bool bIncludeDependentMeshes) override
 		{
-			Mesh.GetPartial<FStaticMeshBuildEvents>().BeginPostLoad(Context);
+			FStaticMeshCompilingManager::FFinishCompilationOptions Options;
+			Options.bIncludeDependentMeshes = bIncludeDependentMeshes;
+			FStaticMeshCompilingManager::Get().FinishCompilation({ &Mesh }, Options);
 		}
 
-		virtual bool ExecutePostLoad(UStaticMesh& Mesh, FStaticMeshPostLoadContext& Context) override
+		virtual void MarkAsCanceled(UE::Tasks::FCancellationToken& Token) override
 		{
-			return Mesh.GetPartial<FStaticMeshBuildEvents>().ExecutePostLoad(Context);
+			if (FStaticMeshCompilingManager::Get().IsAsyncCompilationCancelable())
+			{
+				Token.Cancel();
+			}
 		}
 
-		virtual void FinishExecutePostLoad(UStaticMesh& Mesh, FStaticMeshPostLoadContext& Context) override
+		virtual bool TryStartAsyncPostLoad(UStaticMesh& Mesh, TUniquePtr<FStaticMeshPostLoadContext>& Context) override
 		{
-			Mesh.GetPartial<FStaticMeshBuildEvents>().FinishExecutePostLoad(Context);
+			FStaticMeshCompilingManager& Manager = FStaticMeshCompilingManager::Get();
+			if (!Manager.IsAsyncCompilationAllowed(&Mesh))
+			{
+				return false;
+			}
+
+			AutoRTFM::UnreachableIfClosed("#jira SOL-10005 - Can't start async compilation within a transaction");
+			FModuleManager::Get().LoadModuleChecked<IMeshUtilities>(TEXT("MeshUtilities"));
+
+			// Load the mesh builder module in order to cache data for the running platform.
+			ITargetPlatformManagerModule& TargetPlatformManager = GetTargetPlatformManagerRef();
+			ITargetPlatform* RunningPlatform = TargetPlatformManager.GetRunningTargetPlatform();
+			check(RunningPlatform);
+			IEditorMeshBuilderProvider* MeshBuilderProvider = GetEditorMeshBuilderProvider();
+			MeshBuilderProvider->LoadForPlatform(RunningPlatform);
+
+			// Additionally, load the mesh builder modules for any other platforms we care about.
+			const TArray<ITargetPlatform*>& TargetPlatforms = TargetPlatformManager.GetActiveTargetPlatforms();
+			for (ITargetPlatform* Platform : TargetPlatforms)
+			{
+				if (Platform != RunningPlatform)
+				{
+					MeshBuilderProvider->LoadForPlatform(Platform);
+				}
+			}
+
+			FQueuedThreadPool* StaticMeshThreadPool = Manager.GetThreadPool();
+			EQueuedWorkPriority BasePriority = Manager.GetBasePriority(&Mesh);
+
+			// An async build cannot stall waiting for the render data of the collision mesh.
+			if (Mesh.ComplexCollisionMesh && Mesh.ComplexCollisionMesh->IsCompiling())
+			{
+				Manager.FinishCompilation({ Mesh.ComplexCollisionMesh });
+			}
+
+			Mesh.AsyncTask = MakeUnique<FStaticMeshAsyncBuildTask>(&Mesh, MoveTemp(Context));
+			if (!Mesh.HasAnyDependenciesCompiling())
+			{
+				const IStaticMeshEditorExtension* Extension = Cast<IStaticMeshEditorExtension>(&Mesh);
+				const int64 RequiredMemory = Extension ? Extension->GetBuildRequiredMemoryEstimate() : -1;
+				Mesh.AsyncTask->StartBackgroundTask(StaticMeshThreadPool, BasePriority, EQueuedWorkFlags::DoNotRunInsideBusyWait, RequiredMemory, TEXT("StaticMesh"));
+			}
+
+			if (Mesh.IsNaniteAssembly())
+			{
+				Manager.AddStaticMeshesWithDependencies({ &Mesh });
+			}
+			else
+			{
+				Manager.AddStaticMeshes({ &Mesh });
+			}
+			return true;
 		}
 
-		virtual void BeginBuildFromMeshDescriptions(UStaticMesh& Mesh) override
+		virtual void ShowNaniteAssembliesDisabledWarning() override
 		{
-			Mesh.GetPartial<FStaticMeshBuildEvents>().BeginBuildFromMeshDescriptions();
+			ShowNaniteAssembliesDisabledWarningNotification();
 		}
 
-		virtual void ResetRunningRenderDataBuildData(UStaticMesh& Mesh) override
+		virtual TUniquePtr<ITransaction> BeginTransaction(const FText& Description) override
 		{
-			Mesh.GetPartial<FStaticMeshBuildEvents>().ResetRunningRenderDataBuildData();
+			struct FTransactionScope final : ITransaction
+			{
+				explicit FTransactionScope(const FText& Text) : Transaction(Text) {}
+				FScopedTransaction Transaction;
+			};
+			return MakeUnique<FTransactionScope>(Description);
 		}
+	};
 
-		virtual void GetCachedPlatformRenderDataResourceSizeEx(const UStaticMesh& Mesh, FResourceSizeEx& CumulativeResourceSize) override
-		{
-			Mesh.GetPartial<FStaticMeshBuildEvents>().GetCachedPlatformRenderDataResourceSizeEx(CumulativeResourceSize);
-		}
-
-		virtual const FStaticMeshRenderDataBuildData* FindBuildData(const UStaticMesh& Mesh, const FStaticMeshRenderData& RenderData) override
-		{
-			return Mesh.GetPartial<FStaticMeshBuildEvents>().FindBuildData(RenderData);
-		}
-
-		virtual FStaticMeshRenderData& GetPlatformStaticMeshRenderData(UStaticMesh& Mesh, const ITargetPlatform* Platform) override
-		{
-			return Mesh.GetPartial<FStaticMeshBuildEvents>().GetPlatformStaticMeshRenderData(Platform);
-		}
-
-		virtual void OnNaniteAssemblyReferenceBuilt(UStaticMesh& Mesh) override
-		{
-			Mesh.GetPartial<FStaticMeshBuildEvents>().OnNaniteAssemblyReferenceBuilt();
-		}
-	} GStaticMeshBuildHost;
+	static FStaticMeshBuildHost GStaticMeshBuildHost;
 }
 
 #undef LOCTEXT_NAMESPACE

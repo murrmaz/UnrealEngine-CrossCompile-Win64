@@ -4,6 +4,7 @@
 #pragma once
 
 #include "QueryEngine/QueryArguments.h"
+#include "QueryEngine/QueryCreatedIndex.h"
 #include "QueryEngine/QueryHandle.h"
 #include "QueryEngine/QueryHandleIndex.h"
 #include "QueryEngine/QueryIndex.h"
@@ -12,6 +13,7 @@
 
 #include "Containers/Array.h"
 #include "Containers/ArrayView.h"
+#include "Containers/ContainerAllocationPolicies.h"
 #include "Containers/UnrealString.h"
 #include "HAL/Platform.h"
 #include "Memory/MemoryView.h"
@@ -19,6 +21,7 @@
 #include "Templates/Tuple.h"
 #include "Templates/UnrealTemplate.h"
 
+#include <tuple>
 #include <type_traits>
 
 class IQueryContext;
@@ -66,7 +69,6 @@ struct FQueryRequest
 {
 	FQueryHash BaseIdentity; // corresponds to FQueryRegistration::BaseIdentity
 	FQueryHash Identity; // Hash of the BaseIdentity and its input argument values
-	TArray<FQueryHash> InputHandleDependencies; // Handles passed as direct arguments, except lazy and null ones. Must all be finalized before the query can start
 	TArray64<uint8> Arguments; // The input arguments, packed (TQueryArgumentPacker)
 };
 
@@ -81,10 +83,6 @@ struct FOpenedHandle
 
 struct FQueryResult
 {
-	TArray<FQueryHash> HandleContentHashes; // Of each of FExecutionRecord::CreatedHandles. Zero for a forwarded one.
-	TArray<FHandleIndex> HandleForwards; // Handle each was forwarded to. Not valid if it was finalized.
-	TArray<FQueryHash> MetadataContentHashes; // As HandleContentHashes, of the metadata of each handle. Zero for none.
-	TArray<FHandleIndex> MetadataForwards; // As HandleForwards, of the metadata of each handle
 	FOpenedIndex FirstOpened; // The first of the handles the query opened, in the FOpenedHandleTable of the session. The others follow it.
 	uint32 NumOpened = 0;
 	FQueryHash ReuseResult; // FQueryRegistration::GetReuseResult when the query ran
@@ -106,14 +104,16 @@ struct FExecutionRecord
 	// The handle the query's output is read from
 	FHandleIndex OutputHandle;
 
-	// What FQueryRequest::InputHandleDependencies had, which is emptied
+	// Handles passed as direct arguments, except lazy and null ones. All are finalized before the query starts.
 	TArray<FHandleIndex> InputHandles;
 
 	FQueryRequest Request;
 	FQueryResult Result;
 
-	// Handles the last run made, its output first. Kept when the result is not.
-	TArray<FHandleIndex> CreatedHandles;
+	// The first of the handles the last run made, in the FCreatedHandleTable of the session: its output. The others follow it.
+	// Kept when the result is not. What each was bound to is the result's.
+	FCreatedIndex FirstCreated;
+	uint32 NumCreated = 0;
 
 	// Where the session goes on from when it next looks at the query: those before it need no more looking at.
 	// Of a queued query, the index of the first of its inputs that may not be finalized.
@@ -166,19 +166,8 @@ public:
 
 		FQueryRegistration& Registration = FindQueryRegistrationByAddress(reinterpret_cast<UPTRINT>(Function));
 
-		FQueryRequest Query;
-		Query.BaseIdentity = Registration.BaseIdentity;
-
-		FQueryArgumentWriter Writer(Query.Arguments);
-		(PackArgument<std::decay_t<TInputs>>(Query, Writer, Forward<TArgs>(Args)), ...);
-
-		FQueryHashBuilder IdentityBuilder;
-		IdentityBuilder.Update(Query.BaseIdentity);
-		IdentityBuilder.Update(Query.Arguments.GetData(), static_cast<uint64>(Query.Arguments.Num()));
-		Query.Identity = IdentityBuilder.Finalize();
-
 		std::decay_t<TOutput> OutHandle;
-		OutHandle.Identity = FindOrAddQuery(Registration, MoveTemp(Query));
+		OutHandle.Identity = RequestWithInputs<std::decay_t<TInputs>...>(Registration, ToInput<std::decay_t<TInputs>>(Forward<TArgs>(Args))...);
 		return ToReadHandle(OutHandle);
 	}
 
@@ -306,34 +295,60 @@ protected:
 	 * has none. A request that finds a query asked for before, and not invalidated since, is counted.
 	 * Returns the identity of the handle its output is read from.
 	 */
-	virtual FQueryHash FindOrAddQuery(FQueryRegistration& Registration, FQueryRequest&& Query) = 0;
+	virtual FQueryHash FindOrAddQuery(FQueryRegistration& Registration, const FQueryHash& Identity, FMemoryView Arguments, TConstArrayView<FQueryHash> InputHandles) = 0;
 
 private:
-	// Writes the argument of an input of type TInput, from where the caller has it
+	using FQueryInputHandles = TArray<FQueryHash, TInlineAllocator<8>>;
+
+	// The argument of an input of type TInput, from where the caller has it. One of another type is converted, as
+	// passing it to the query would.
 	template <typename TInput, typename TArg>
-	static void PackArgument(FQueryRequest& Query, FQueryArgumentWriter& Writer, TArg&& Argument)
+	static decltype(auto) ToInput(TArg&& Argument)
 	{
 		if constexpr (std::is_same_v<std::decay_t<TArg>, TInput>)
 		{
-			NoteInputHandle(Query, Argument);
-			TQueryArgumentPacker<TInput>::Pack(Writer, Argument);
+			return static_cast<const TInput&>(Argument);
 		}
 		else
 		{
-			// Of another type: converted, as passing it to the query would
-			PackArgument<TInput>(Query, Writer, TInput(Forward<TArg>(Argument)));
+			return TInput(Forward<TArg>(Argument));
 		}
+	}
+
+	// Lays the arguments out, which gives the size of the request's bytes, then writes them there once.
+	// The identity is the hash of those bytes.
+	template <typename... TInputs>
+	FQueryHash RequestWithInputs(FQueryRegistration& Registration, const TInputs&... Arguments)
+	{
+		FQueryInputHandles InputHandles;
+		(NoteInputHandle(InputHandles, Arguments), ...);
+
+		const std::tuple<TQueryArgumentLayout<TInputs>...> Layouts(Arguments...);
+
+		const uint64 ArgumentsOffset = sizeof(FQueryHash::ByteArray);
+		uint64 Size = ArgumentsOffset;
+		std::apply([&](const auto&... Layout) { ((Size = Layout.GetEnd(Size)), ...); }, Layouts);
+
+		FQueryRequestBytes Bytes(Size);
+		FMemory::Memcpy(Bytes.GetData(), Registration.BaseIdentity.GetBytes(), ArgumentsOffset);
+
+		uint64 Offset = ArgumentsOffset;
+		std::apply([&](const auto&... Layout) { ((Offset = Layout.Write(Bytes.GetData(), Offset)), ...); }, Layouts);
+		check(Offset == Size);
+
+		const FQueryHash Identity = FQueryHash::HashBuffer(Bytes.GetData(), Size);
+		return FindOrAddQuery(Registration, Identity, FMemoryView(Bytes.GetData() + ArgumentsOffset, Size - ArgumentsOffset), InputHandles);
 	}
 
 	// A handle passed directly as an argument must be filled in before the query runs, unless it is lazy or null.
 	template <typename TArgument>
-	static void NoteInputHandle(FQueryRequest& Query, const TArgument& Argument)
+	static void NoteInputHandle(FQueryInputHandles& InputHandles, const TArgument& Argument)
 	{
 		if constexpr (std::is_base_of_v<TQueryHandleUntyped, TArgument> && !TIsLazyQueryHandle<TArgument>)
 		{
 			if (!Argument.Identity.IsZero())
 			{
-				Query.InputHandleDependencies.Add(Argument.Identity);
+				InputHandles.Add(Argument.Identity);
 			}
 		}
 	}

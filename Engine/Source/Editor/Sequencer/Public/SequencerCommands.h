@@ -90,6 +90,12 @@ public:
 	/** Step to previous key */
 	TSharedPtr< FUICommandInfo > StepToPreviousKey;
 
+	/** Pickwalk to the next key */
+	TSharedPtr< FUICommandInfo > PickwalkToNextKey;
+
+	/** Pickwalk to the previous key */
+	TSharedPtr< FUICommandInfo > PickwalkToPreviousKey;
+
 	/** Step to next shot */
 	TSharedPtr< FUICommandInfo > StepToNextShot;
 

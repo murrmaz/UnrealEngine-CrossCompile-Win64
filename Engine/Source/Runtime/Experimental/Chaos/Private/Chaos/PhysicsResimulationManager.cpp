@@ -1353,7 +1353,7 @@ namespace Chaos
 								}
 #endif
 
-								// Handle skipped frames: process callback lifecycle and SimCommands, advance counters.
+								// Handle skipped frames: process callback lifecycle, dirty proxies and SimCommands, advance counters.
 								// Solver.MTime is temporarily advanced per skipped frame so callbacks see the correct Solver.GetSolverTime(),
 								// then restored so AdvanceSolver can advance by the full coalesced dt without double-counting.
 								const FReal SavedSolverTime = Solver.GetSolverTime();
@@ -1367,6 +1367,10 @@ namespace Chaos
 								// its entry point: they are applied before the push data and SimCommands of the merged frames, as in a normal frame.
 								const bool bWriteCoalescedFrameHistory = ActualMultiplier > 1 && bTargetStepHasPushData
 									&& Solver.MRewindData->WritesCoalescedFrameHistory();
+								if (ActualMultiplier > 1)
+								{
+									Solver.BeginCoalescedDynamics_Internal(ActualMultiplier);
+								}
 								for (int32 Skip = Step; Skip < TargetStep; ++Skip)
 								{
 									FPushPhysicsData* SkippedPD = ((LastStep - Skip) < RecordedPushData.Num()) ? RecordedPushData[LastStep - Skip] : nullptr;
@@ -1580,6 +1584,10 @@ namespace Chaos
 									bFirst = false;
 								}
 
+								if (ActualMultiplier > 1)
+								{
+									Solver.EndCoalescedDynamics_Internal();
+								}
 								Step = TargetStep + 1;
 								StepsDone++;
 							}

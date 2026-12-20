@@ -3,12 +3,17 @@
 
 #include "SequencerAnimToolsEditorLibrary.h"
 
+#include "AnimationGhostingSettings.h"
 #include "Channels/MovieSceneDoubleChannel.h"
 #include "Components/SceneComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "ControlRig.h"
 #include "ControlRigSequencerEditorLibrary.h"
 #include "GameFramework/Actor.h"
+#include "Ghosts/SequencerGhostManager.h"
+#include "Ghosts/SequencerGhostOptions.h"
+#include "Ghosts/SequencerGhostPins.h"
+#include "Ghosts/SequencerGhostTracker.h"
 #include "InteractiveToolManager.h"
 #include "Internationalization/Internationalization.h"
 #include "ISequencer.h"
@@ -17,6 +22,7 @@
 #include "Logging/LogMacros.h"
 #include "Math/UnrealMathUtility.h"
 #include "Misc/FrameRate.h"
+#include "Modules/ModuleManager.h"
 #include "MotionTrailTool.h"
 #include "MovieScene.h"
 #include "Rigs/RigHierarchy.h"
@@ -25,6 +31,7 @@
 #include "Sequencer/MovieSceneControlRigParameterTrack.h"
 #include "Sequencer/MovieSceneTransformTrail.h"
 #include "Sequencer/SequencerTrailHierarchy.h"
+#include "SequencerAnimToolsModule.h"
 #include "SequencerScriptingAccess.h"
 #include "TimePosing/Sequencer/TimePosingSequencerExtension.h"
 #include "TimePosing/TimePosingData.h"
@@ -292,6 +299,42 @@ namespace UE::SequencerAnimTools::LibraryScripting
 			return FString::Printf(TEXT("The Transform section of actor '%s' has no location, rotation and scale channels"), *InActor.GetActorLabel());
 		}
 		return FString();
+	}
+
+	/** Returns the ghost manager while ghosts are shown; raises and returns null when they are hidden. */
+	static FSequencerGhostManager* RequireGhostManager(const TCHAR* InFunctionName)
+	{
+		const FSequencerAnimToolsModule* Module = FModuleManager::GetModulePtr<FSequencerAnimToolsModule>(TEXT("SequencerAnimTools"));
+		FSequencerGhostManager* Manager = Module ? Module->GetGhostManager() : nullptr;
+		if (!Manager || !Manager->IsActive())
+		{
+			RaiseError(InFunctionName, TEXT("Ghosts are hidden; call SetGhostsVisible(True) first"));
+			return nullptr;
+		}
+		return Manager;
+	}
+
+	/** The current ghost settings for a pin that keeps them, or null for a pin that follows the current settings. */
+	static TSharedPtr<const FSequencerGhostSettings> MakeKeptGhostSettings(bool bKeepCurrentSettings)
+	{
+		return bKeepCurrentSettings ? MakeShared<const FSequencerGhostSettings>(USequencerGhostToolOptions::GetCurrentSettings()) : TSharedPtr<const FSequencerGhostSettings>();
+	}
+
+	/** Returns the ghost tracker of the Sequencer focused on the sequence; raises and returns null when there is none. */
+	static FSequencerGhostTracker* RequireGhostTracker(ULevelSequence* InLevelSequence, const TCHAR* InFunctionName, TSharedPtr<ISequencer>& OutSequencer)
+	{
+		OutSequencer = RequireFocusedSequencer(InLevelSequence, InFunctionName);
+		FSequencerGhostManager* Manager = OutSequencer.IsValid() ? RequireGhostManager(InFunctionName) : nullptr;
+		if (!Manager)
+		{
+			return nullptr;
+		}
+		FSequencerGhostTracker* Tracker = Manager->FindTrackerForSequencer(OutSequencer.Get());
+		if (!Tracker)
+		{
+			RaiseError(InFunctionName, TEXT("Ghosts are not running for this Sequencer; call SetGhostsVisible(True) again"));
+		}
+		return Tracker;
 	}
 }
 
@@ -693,6 +736,275 @@ void USequencerAnimToolsEditorLibrary::ClearMotionTrailOffset(FGuid TrailId)
 	{
 		UMotionTrailToolOptions::GetTrailOptions()->SetHasOffset(Index, false);
 	}
+}
+
+void USequencerAnimToolsEditorLibrary::SetGhostsVisible(bool bVisible)
+{
+	using namespace UE::SequencerAnimTools::LibraryScripting;
+	static const TCHAR* FunctionName = TEXT("SetGhostsVisible");
+
+	if (bVisible && FLevelEditorSequencerIntegration::Get().GetSequencers().IsEmpty())
+	{
+		RaiseError(FunctionName, TEXT("No level sequence is open in Sequencer"));
+		return;
+	}
+
+	const bool bShown = UE::SequencerAnimTools::Ghosts::SetGhostsVisible(bVisible);
+	if (!bVisible)
+	{
+		return;
+	}
+
+	USequencerGhostToolOptions* Options = USequencerGhostToolOptions::GetGhostOptions();
+	if (!bShown)
+	{
+		RaiseError(FunctionName, TEXT("Ghosts could not start in the level editor"));
+	}
+	else if (Options->GetNumPinned() == 0)
+	{
+		Options->PinSelection();
+	}
+}
+
+bool USequencerAnimToolsEditorLibrary::AreGhostsVisible()
+{
+	using namespace UE::SequencerAnimTools;
+	const FSequencerAnimToolsModule* Module = FModuleManager::GetModulePtr<FSequencerAnimToolsModule>(TEXT("SequencerAnimTools"));
+	const FSequencerGhostManager* Manager = Module ? Module->GetGhostManager() : nullptr;
+	return Manager && Manager->IsActive();
+}
+
+FSequencerGhostSettings USequencerAnimToolsEditorLibrary::GetGhostSettings()
+{
+	return USequencerGhostToolOptions::GetCurrentSettings();
+}
+
+void USequencerAnimToolsEditorLibrary::SetGhostCustomFrames(const TArray<int32>& Frames)
+{
+	USequencerGhostToolOptions* Options = USequencerGhostToolOptions::GetGhostOptions();
+	Options->SetCustomFrames(Frames);
+	Options->SetGhostTiming(EGhostTiming::CustomFrames);
+}
+
+TArray<int32> USequencerAnimToolsEditorLibrary::GetGhostCustomFrames()
+{
+	return USequencerGhostToolOptions::GetGhostOptions()->CustomFrames;
+}
+
+void USequencerAnimToolsEditorLibrary::SetGhostSettings(const FSequencerGhostSettings& InSettings)
+{
+	using namespace UE::SequencerAnimTools::LibraryScripting;
+	static const TCHAR* FunctionName = TEXT("SetGhostSettings");
+
+	if (InSettings.FramesBefore < 0 || InSettings.FramesAfter < 0)
+	{
+		RaiseError(FunctionName, TEXT("FramesBefore and FramesAfter must be 0 or more"));
+		return;
+	}
+	if (InSettings.CustomFrameStep < 1)
+	{
+		RaiseError(FunctionName, TEXT("CustomFrameStep must be 1 or more"));
+		return;
+	}
+	if (InSettings.MaxNumGhosts < 1)
+	{
+		RaiseError(FunctionName, TEXT("MaxNumGhosts must be 1 or more"));
+		return;
+	}
+	if (InSettings.ScreenSpaceExpandPixels < 0)
+	{
+		RaiseError(FunctionName, TEXT("ScreenSpaceExpandPixels must be 0 or more"));
+		return;
+	}
+	if (!FMath::IsFinite(InSettings.OutlineWidth) || InSettings.OutlineWidth < 0.0 || InSettings.OutlineWidth > 100.0)
+	{
+		RaiseError(FunctionName, TEXT("OutlineWidth must be from 0 to 100"));
+		return;
+	}
+	const TPair<const TCHAR*, double> Opacities[] = {
+		{ TEXT("StartingOpacity"), InSettings.StartingOpacity }, { TEXT("EndOpacity"), InSettings.EndOpacity }, { TEXT("FillOpacity"), InSettings.FillOpacity } };
+	for (const TPair<const TCHAR*, double>& Opacity : Opacities)
+	{
+		if (!FMath::IsFinite(Opacity.Value) || Opacity.Value < 0.0 || Opacity.Value > 1.0)
+		{
+			RaiseError(FunctionName, FString::Printf(TEXT("%s must be from 0 to 1"), Opacity.Key));
+			return;
+		}
+	}
+
+	USequencerGhostToolOptions::ApplySettings(InSettings);
+}
+
+void USequencerAnimToolsEditorLibrary::ResetGhostSettings()
+{
+	USequencerGhostToolOptions::ResetSettingsToDefaults();
+}
+
+TArray<FGuid> USequencerAnimToolsEditorLibrary::PinActorGhosts(ULevelSequence* LevelSequence, AActor* Actor, bool bKeepCurrentSettings, bool bKeepCurrentPose)
+{
+	using namespace UE::SequencerAnimTools;
+	using namespace UE::SequencerAnimTools::LibraryScripting;
+	static const TCHAR* FunctionName = TEXT("PinActorGhosts");
+
+	TSharedPtr<ISequencer> Sequencer;
+	FSequencerGhostTracker* Tracker = RequireGhostTracker(LevelSequence, FunctionName, Sequencer);
+	if (!Tracker || !UE::SequencerScripting::CheckObjectAccessForScripting(Actor, false, TEXT("The actor is null")) || !Actor || !LevelSequence)
+	{
+		return TArray<FGuid>();
+	}
+
+	const FGuid BindingGuid = Sequencer->GetHandleToObject(Actor, /*bCreateHandleIfMissing*/ false);
+	if (!BindingGuid.IsValid())
+	{
+		RaiseError(FunctionName, FString::Printf(TEXT("Actor '%s' is not bound in the sequence"), *Actor->GetActorLabel()));
+		return TArray<FGuid>();
+	}
+
+	UMovieScene3DTransformTrack* TransformTrack = LevelSequence->GetMovieScene()->FindTrack<UMovieScene3DTransformTrack>(BindingGuid);
+	const TArray<FGuid> GhostIds = Tracker->PinActor(Actor, TransformTrack, BindingGuid, MakeKeptGhostSettings(bKeepCurrentSettings || bKeepCurrentPose));
+	if (bKeepCurrentPose)
+	{
+		const int32 NumWithoutPoses = Tracker->KeepCurrentPoses(GhostIds);
+		if (NumWithoutPoses > 0)
+		{
+			RaiseError(FunctionName, FString::Printf(
+				TEXT("%d ghost(s) of actor '%s' have no ghost frame to keep a pose at; they are pinned with the current settings only"),
+				NumWithoutPoses, *Actor->GetActorLabel()));
+		}
+	}
+	if (GhostIds.IsEmpty())
+	{
+		RaiseError(FunctionName, FString::Printf(
+			TEXT("Actor '%s' has nothing to ghost: it needs a static mesh component and a Transform track, or a visible skeletal mesh component"),
+			*Actor->GetActorLabel()));
+	}
+	return GhostIds;
+}
+
+FGuid USequencerAnimToolsEditorLibrary::PinControlRigGhost(ULevelSequence* LevelSequence, UControlRig* ControlRig, FName ControlName, bool bKeepCurrentSettings)
+{
+	using namespace UE::SequencerAnimTools;
+	using namespace UE::SequencerAnimTools::LibraryScripting;
+	static const TCHAR* FunctionName = TEXT("PinControlRigGhost");
+
+	TSharedPtr<ISequencer> Sequencer;
+	FSequencerGhostTracker* Tracker = RequireGhostTracker(LevelSequence, FunctionName, Sequencer);
+	if (!Tracker || !UE::SequencerScripting::CheckObjectAccessForScripting(ControlRig, false, TEXT("The Control Rig is null")) || !ControlRig || !LevelSequence)
+	{
+		return FGuid();
+	}
+
+	if (!ControlRig->FindControl(ControlName))
+	{
+		RaiseError(FunctionName, FString::Printf(TEXT("Control '%s' does not exist on the Control Rig"), *ControlName.ToString()));
+		return FGuid();
+	}
+
+	FGuid BindingGuid;
+	UMovieSceneControlRigParameterTrack* ControlRigTrack = FindControlRigTrack(*LevelSequence->GetMovieScene(), ControlRig, BindingGuid);
+	if (!ControlRigTrack)
+	{
+		RaiseError(FunctionName, TEXT("The Control Rig has no track in the sequence"));
+		return FGuid();
+	}
+
+	const FGuid GhostId = Tracker->PinControl(ControlRig, ControlName, ControlRigTrack, MakeKeptGhostSettings(bKeepCurrentSettings));
+	if (!GhostId.IsValid())
+	{
+		RaiseError(FunctionName, FString::Printf(TEXT("Control '%s' has no ghost: its shape is hidden"), *ControlName.ToString()));
+	}
+	return GhostId;
+}
+
+void USequencerAnimToolsEditorLibrary::PinSelectedGhosts(bool bKeepCurrentSettings, bool bKeepCurrentPose)
+{
+	using namespace UE::SequencerAnimTools::LibraryScripting;
+	if (RequireGhostManager(TEXT("PinSelectedGhosts")))
+	{
+		USequencerGhostToolOptions* Options = USequencerGhostToolOptions::GetGhostOptions();
+		if (bKeepCurrentPose)
+		{
+			Options->PinSelectionWithCurrentPose();
+		}
+		else if (bKeepCurrentSettings)
+		{
+			Options->PinSelectionWithCurrentSettings();
+		}
+		else
+		{
+			Options->PinSelection();
+		}
+	}
+}
+
+TArray<FSequencerPinnedGhost> USequencerAnimToolsEditorLibrary::GetPinnedGhosts()
+{
+	TArray<FSequencerPinnedGhost> PinnedGhosts;
+	USequencerGhostToolOptions* Options = USequencerGhostToolOptions::GetGhostOptions();
+	for (int32 Index = 0; Index < Options->GetNumPinned(); ++Index)
+	{
+		if (const USequencerGhostToolOptions::FPinnedGhost* PinnedGhost = Options->GetPinnedGhost(Index))
+		{
+			FSequencerPinnedGhost& Entry = PinnedGhosts.AddDefaulted_GetRef();
+			Entry.GhostId = PinnedGhost->GhostGuid;
+			Entry.Name = PinnedGhost->Name.ToString();
+			Entry.bKeepsSettings = PinnedGhost->KeptSettings.IsValid();
+			Entry.bKeepsPose = PinnedGhost->KeptPoses.IsValid();
+			Entry.Settings = PinnedGhost->KeptSettings.IsValid() ? *PinnedGhost->KeptSettings : USequencerGhostToolOptions::GetCurrentSettings();
+		}
+	}
+	return PinnedGhosts;
+}
+
+void USequencerAnimToolsEditorLibrary::UnpinGhost(FGuid GhostId)
+{
+	using namespace UE::SequencerAnimTools::LibraryScripting;
+	USequencerGhostToolOptions* Options = USequencerGhostToolOptions::GetGhostOptions();
+	const int32 Index = Options->GetIndexFromGuid(GhostId);
+	if (Index == INDEX_NONE)
+	{
+		RaiseError(TEXT("UnpinGhost"), FString::Printf(TEXT("No pinned ghost has id %s; ghost ids change when ghosts are rebuilt, so read them with GetPinnedGhosts"),
+			*GhostId.ToString()));
+		return;
+	}
+	Options->DeletePinned(Index);
+}
+
+void USequencerAnimToolsEditorLibrary::UnpinSelectedGhosts()
+{
+	using namespace UE::SequencerAnimTools::LibraryScripting;
+	if (RequireGhostManager(TEXT("UnpinSelectedGhosts")))
+	{
+		USequencerGhostToolOptions::GetGhostOptions()->UnPinSelection();
+	}
+}
+
+void USequencerAnimToolsEditorLibrary::UnpinAllGhosts()
+{
+	USequencerGhostToolOptions::GetGhostOptions()->DeleteAllPinned();
+}
+
+TArray<FFrameNumber> USequencerAnimToolsEditorLibrary::GetGhostFrames(ULevelSequence* LevelSequence, EMovieSceneTimeUnit TimeUnit)
+{
+	using namespace UE::SequencerAnimTools;
+	using namespace UE::SequencerAnimTools::LibraryScripting;
+
+	TSharedPtr<ISequencer> Sequencer;
+	FSequencerGhostTracker* Tracker = RequireGhostTracker(LevelSequence, TEXT("GetGhostFrames"), Sequencer);
+	if (!Tracker || !LevelSequence)
+	{
+		return TArray<FFrameNumber>();
+	}
+
+	// Brings the ghosts up to date with pins and settings changed since the last editor tick.
+	Tracker->UpdateIfDirty();
+
+	TArray<FFrameNumber> Frames = Tracker->GetGhostFrames();
+	for (FFrameNumber& Frame : Frames)
+	{
+		Frame = FromTickFrame(*LevelSequence->GetMovieScene(), Frame, TimeUnit);
+	}
+	return Frames;
 }
 
 void USequencerAnimToolsEditorLibrary::SetTimePosingActive(ULevelSequence* LevelSequence, bool bActive)

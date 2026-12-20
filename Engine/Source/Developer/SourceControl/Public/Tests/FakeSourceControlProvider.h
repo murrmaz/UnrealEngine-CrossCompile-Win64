@@ -240,7 +240,7 @@ namespace UE::SourceControl::Testing
 		/// Configures the state returned for a given local file path. Pass the value
 		/// returned by USourceControlHelpers::PackageFilename(AssetPath) so it matches
 		/// the lookup key used by the code under test.
-		void SetStateFor(const FString& LocalFilePath, FFakeSourceControlStateData InState);
+		SOURCECONTROL_API void SetStateFor(const FString& LocalFilePath, FFakeSourceControlStateData InState);
 
 		/// When true, Execute() returns Failed for async dispatch without firing the
 		/// completion delegate. Mirrors a provider rejecting the request synchronously

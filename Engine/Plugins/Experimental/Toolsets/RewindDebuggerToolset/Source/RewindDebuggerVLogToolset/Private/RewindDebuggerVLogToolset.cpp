@@ -262,18 +262,15 @@ struct FVisualLogQueryRow
 	TOptional<double> RecordingTime;
 };
 
-// WorldTime is the world's UWorld::TimeSeconds when the row was logged; when the logging object has no world, it is the
-// Visual Logger's own time stamp for the entry (FVisualLogger::GetTimeStampForObject), which is not recording time
-// (FVisualLogEntry::WorldTimeStamp). RecordingTime is
-// the world's elapsed recording time when the row was logged (FVisualLogEntry::TimeStamp, set by the Visual Logger provider),
-// the time the Visual Logger track plots the row at.
+// WorldTime is FVisualLogEntry::WorldTimeStamp: UWorld::TimeSeconds when the row was logged; when the logging object has no
+// world, it is the Visual Logger's own time stamp for the entry (FVisualLogger::GetTimeStampForObject), which is not
+// recording time. RecordingTime is left unset here; ListVisualLogEntries sets it from the recorded frames.
 static FVisualLogQueryRow MakeVisualLogQueryRow(const FVisualLogRowRef& Ref)
 {
 	FVisualLogQueryRow Row;
 	Row.TraceTime = Ref.TraceTime;
 	Row.WorldTime = Ref.Entry->WorldTimeStamp;
 	Row.OwnerObjectId = Ref.OwnerObjectId;
-	Row.RecordingTime = Ref.Entry->TimeStamp;
 
 	if (Ref.bShape)
 	{
@@ -294,33 +291,95 @@ static FVisualLogQueryRow MakeVisualLogQueryRow(const FVisualLogRowRef& Ref)
 	return Row;
 }
 
-// The first frame of the recording and how many frames it holds, from the GameplayProvider's recording timeline.
-struct FRecordingFirstFrame
+// A JSON number for a finite value and a JSON null otherwise: the JSON writer prints a NaN or an infinity as a token that a
+// strict parser rejects, which would make the whole answer unreadable.
+static TSharedPtr<FJsonValue> MakeFiniteNumberValue(const double Value)
 {
-	double ProfileTime = 0.0;
-	double ElapsedTime = 0.0;
-	uint64 FrameCount = 0;
-};
-
-// Takes the GameplayProvider read lock for the duration of the call only, so it is safe to call whenever no other provider
-// lock is held. Unset until a frame has been recorded.
-static TOptional<FRecordingFirstFrame> ReadRecordingFirstFrame(const TraceServices::IAnalysisSession& Session)
-{
-	TOptional<FRecordingFirstFrame> Result;
-	if (const IGameplayProvider* GameplayProvider = Session.ReadProvider<IGameplayProvider>(IGameplayProvider::ProviderName))
+	if (FMath::IsFinite(Value))
 	{
-		TraceServices::FProviderReadScopeLock GameplayReadScope(*GameplayProvider);
-		const IGameplayProvider::RecordingInfoTimeline* Recording = GameplayProvider->GetRecordingInfo(RewindDebuggerRecordingIndex);
-		if (Recording && Recording->GetEventCount() > 0)
-		{
-			const FRecordingInfoMessage& FirstFrame = Recording->GetEvent(0);
-			FRecordingFirstFrame& Value = Result.Emplace();
-			Value.ProfileTime = FirstFrame.ProfileTime;
-			Value.ElapsedTime = FirstFrame.ElapsedTime;
-			Value.FrameCount = Recording->GetEventCount();
-		}
+		return MakeShared<FJsonValueNumber>(Value);
 	}
-	return Result;
+	return MakeShared<FJsonValueNull>();
+}
+
+// Sets RecordingTime on each row to the recording time (ElapsedTime) of the last recorded frame at or before the row's
+// TraceTime. FVisualLogEntry::TimeStamp is not used: it is the elapsed time of the logging object's own world, which is on a
+// different clock from the recorded frames when that world is not the one whose frames the recording keeps. A row stays
+// unset when no recorded frame is at or before it, and, in a recording of more than one frame, when that frame is at or before
+// the first frame's ElapsedTime: FRewindDebugger::GetScrubTimeInformation selects the second frame for any such time, so the
+// scrub cursor cannot rest there. A row also stays unset when its frame lies before the last stretch of the timeline, counted
+// back from the newest frame, over which ElapsedTime never decreases, or when its ElapsedTime is not greater than that of every
+// frame before the stretch: FRewindDebugger::GetScrubTimeInformation searches the frames by ElapsedTime as one rising
+// sequence, so a frame before the stretch whose ElapsedTime is at or above the asked time diverts the search to another
+// frame. Takes the GameplayProvider read lock for the duration of the call only, so it is safe to call whenever no other
+// provider lock is held. With no rows it does nothing and takes no lock.
+static void SetRowRecordingTimes(const TraceServices::IAnalysisSession& Session, TArray<FVisualLogQueryRow>& Rows)
+{
+	if (Rows.IsEmpty())
+	{
+		return;
+	}
+
+	const IGameplayProvider* GameplayProvider = Session.ReadProvider<IGameplayProvider>(IGameplayProvider::ProviderName);
+	if (!GameplayProvider)
+	{
+		return;
+	}
+
+	TraceServices::FProviderReadScopeLock GameplayReadScope(*GameplayProvider);
+	const IGameplayProvider::RecordingInfoTimeline* Recording = GameplayProvider->GetRecordingInfo(RewindDebuggerRecordingIndex);
+	if (!Recording || Recording->GetEventCount() == 0)
+	{
+		return;
+	}
+
+	const uint64 EventCount = Recording->GetEventCount();
+
+	// Index of the first frame of the last stretch, counted back from the newest frame, over which ElapsedTime never decreases.
+	uint64 RisingStretchStart = EventCount - 1;
+	while (RisingStretchStart > 0 && Recording->GetEvent(RisingStretchStart - 1).ElapsedTime <= Recording->GetEvent(RisingStretchStart).ElapsedTime)
+	{
+		--RisingStretchStart;
+	}
+
+	// The highest ElapsedTime among the frames before the stretch, or the first frame's when the stretch starts at the first
+	// frame. A row's frame must exceed it to keep its time.
+	double ElapsedTimeFloor = Recording->GetEvent(0).ElapsedTime;
+	for (uint64 FrameIndex = 1; FrameIndex < RisingStretchStart; ++FrameIndex)
+	{
+		ElapsedTimeFloor = FMath::Max(ElapsedTimeFloor, Recording->GetEvent(FrameIndex).ElapsedTime);
+	}
+
+	for (FVisualLogQueryRow& Row : Rows)
+	{
+		// ProfileTime never decreases with the event index, so the events at or before the row form a prefix. Find its end.
+		uint64 Low = 0;
+		uint64 High = EventCount;
+		while (Low < High)
+		{
+			const uint64 Middle = Low + (High - Low) / 2;
+			if (Recording->GetEvent(Middle).ProfileTime <= Row.TraceTime)
+			{
+				Low = Middle + 1;
+			}
+			else
+			{
+				High = Middle;
+			}
+		}
+
+		if (Low == 0 || Low - 1 < RisingStretchStart)
+		{
+			continue;
+		}
+
+		const double FrameElapsedTime = Recording->GetEvent(Low - 1).ElapsedTime;
+		if (EventCount > 1 && FrameElapsedTime <= ElapsedTimeFloor)
+		{
+			continue;
+		}
+		Row.RecordingTime = FrameElapsedTime;
+	}
 }
 
 static TSharedRef<FJsonObject> MakeVisualLogRowJson(const FVisualLogQueryRow& Row)
@@ -343,9 +402,9 @@ static TSharedRef<FJsonObject> MakeVisualLogRowJson(const FVisualLogQueryRow& Ro
 		for (const FVector& Point : Shape.Points)
 		{
 			TArray<TSharedPtr<FJsonValue>> Coordinates;
-			Coordinates.Add(MakeShared<FJsonValueNumber>(Point.X));
-			Coordinates.Add(MakeShared<FJsonValueNumber>(Point.Y));
-			Coordinates.Add(MakeShared<FJsonValueNumber>(Point.Z));
+			Coordinates.Add(MakeFiniteNumberValue(Point.X));
+			Coordinates.Add(MakeFiniteNumberValue(Point.Y));
+			Coordinates.Add(MakeFiniteNumberValue(Point.Z));
 			PointArray.Add(MakeShared<FJsonValueArray>(MoveTemp(Coordinates)));
 		}
 
@@ -364,7 +423,7 @@ static TSharedRef<FJsonObject> MakeVisualLogRowJson(const FVisualLogQueryRow& Ro
 				MatrixColumns.Reserve(4);
 				for (int32 ColumnIndex = 0; ColumnIndex < 4; ++ColumnIndex)
 				{
-					MatrixColumns.Add(MakeShared<FJsonValueNumber>(Shape.TransformationMatrix.M[RowIndex][ColumnIndex]));
+					MatrixColumns.Add(MakeFiniteNumberValue(Shape.TransformationMatrix.M[RowIndex][ColumnIndex]));
 				}
 				MatrixRows.Add(MakeShared<FJsonValueArray>(MoveTemp(MatrixColumns)));
 			}
@@ -563,21 +622,8 @@ FString URewindDebuggerVLogToolset::ListVisualLogEntries(
 		}
 	}
 
-	// FRewindDebugger::GetScrubTimeInformation selects the second recorded frame for any time at or before the first recorded
-	// frame's ElapsedTime, so a RecordingTime in that range does not name the row's own frame and is left out. A recording of
-	// one frame has no second frame to select, so its rows keep RecordingTime. The first frame is read after the Visual
-	// Logger lock is released: the two provider locks are never held together.
-	const TOptional<FRecordingFirstFrame> FirstFrame = ReadRecordingFirstFrame(*Session);
-	if (FirstFrame.IsSet() && FirstFrame->FrameCount > 1)
-	{
-		for (FVisualLogQueryRow& Row : PageRows)
-		{
-			if (Row.RecordingTime.IsSet() && Row.RecordingTime.GetValue() <= FirstFrame->ElapsedTime)
-			{
-				Row.RecordingTime.Reset();
-			}
-		}
-	}
+	// Runs after the Visual Logger lock is released: the two provider locks are never held together.
+	SetRowRecordingTimes(*Session, PageRows);
 
 	TArray<TSharedPtr<FJsonValue>> OwnerArray;
 	for (const uint64 OwnerId : OwnerObjectIds)

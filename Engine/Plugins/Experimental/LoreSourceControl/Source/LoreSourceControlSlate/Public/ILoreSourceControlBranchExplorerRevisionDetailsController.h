@@ -35,4 +35,7 @@ public:
 	virtual void Focus(ELoreBranchExplorerFocusTarget InTarget, const FString& InAbsoluteFilePath) = 0;
 	/** Syncs the inspected repository to the given revision, then focuses the file only if the sync succeeded */
 	virtual void SyncToRevisionAndFocus(const FString& InRevisionId, ELoreBranchExplorerFocusTarget InTarget, const FString& InAbsoluteFilePath) = 0;
+
+	/** Shows the files changed by the given revision, compared to the given other revision */
+	virtual void DiffRevisions(const FLoreBranchExplorerRevisionData& InRevision, const FString& InOtherRevisionId) = 0;
 };

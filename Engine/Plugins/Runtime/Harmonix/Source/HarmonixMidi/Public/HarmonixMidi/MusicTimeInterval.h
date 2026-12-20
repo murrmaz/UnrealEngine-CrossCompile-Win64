@@ -61,7 +61,7 @@ namespace MusicSubdivisionGrid
 	 */
 	UE_API TOptional<FMusicTimestamp> FirstGridPositionAtOrAfter(const ISongMapEvaluator& Maps, const FMusicTimeInterval& Interval, int32 Tick);
 
-	/** The grid position an interval on from GridPosition, or unset if the interval has no length there. */
+	/** The grid position an interval on from GridPosition, or unset without a bar map, for an interval that isn't valid, or if the interval has no length there. */
 	UE_API TOptional<FMusicTimestamp> NextGridPositionAfter(const ISongMapEvaluator& Maps, const FMusicTimeInterval& Interval, const FMusicTimestamp& GridPosition);
 }
 

@@ -10,7 +10,7 @@
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(StaticMaterial)
 
-FArchive& operator<<(FArchive& Ar, FStaticMaterial& Elem)
+static void SerializeStaticMaterial(FArchive& Ar, FStaticMaterial& Elem, bool bEditorOnlyFields)
 {
 	Ar.UsingCustomVersion(FFortniteMainBranchObjectVersion::GUID);
 	Ar.UsingCustomVersion(FRenderingObjectVersion::GUID);
@@ -19,7 +19,7 @@ FArchive& operator<<(FArchive& Ar, FStaticMaterial& Elem)
 
 	Ar << Elem.MaterialSlotName;
 #if WITH_EDITORONLY_DATA
-	if((!Ar.IsCooking() && !Ar.IsFilterEditorOnly()) || (Ar.IsCooking() && Ar.CookingTarget()->HasEditorOnlyData()))
+	if (bEditorOnlyFields)
 	{
 		Ar << Elem.ImportedMaterialSlotName;
 	}
@@ -38,7 +38,39 @@ FArchive& operator<<(FArchive& Ar, FStaticMaterial& Elem)
 	{
 		Elem.OverlayMaterialInterface = nullptr;
 	}
+}
+
+FArchive& operator<<(FArchive& Ar, FStaticMaterial& Elem)
+{
+	bool bEditorOnlyFields = false;
+#if WITH_EDITORONLY_DATA
+	bEditorOnlyFields = (!Ar.IsCooking() && !Ar.IsFilterEditorOnly()) || (Ar.IsCooking() && Ar.CookingTarget()->HasEditorOnlyData());
+#endif
+	SerializeStaticMaterial(Ar, Elem, bEditorOnlyFields);
 	return Ar;
+}
+
+void FStaticMaterial::SerializeArray(FArchive& Ar, TArray<FStaticMaterial>& Materials, bool bEditorOnlyFields)
+{
+	Materials.CountBytes(Ar);
+
+	int32 Num = Materials.Num();
+	Ar << Num;
+	if (Ar.IsLoading())
+	{
+		if (Num < 0)
+		{
+			Ar.SetError();
+			return;
+		}
+		Materials.Empty(Num);
+		Materials.AddDefaulted(Num);
+	}
+
+	for (FStaticMaterial& Material : Materials)
+	{
+		SerializeStaticMaterial(Ar, Material, bEditorOnlyFields);
+	}
 }
 
 FStaticMaterial::FStaticMaterial()

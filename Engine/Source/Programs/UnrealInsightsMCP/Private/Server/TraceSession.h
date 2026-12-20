@@ -10,6 +10,7 @@
 #include "Containers/UnrealString.h"
 #include "Misc/EnumClassFlags.h"
 #include "Misc/Optional.h"
+#include "Templates/Function.h"
 #include "Templates/SharedPointer.h"
 #include "Templates/Tuple.h"
 #include "TraceServices/AnalysisService.h"
@@ -239,7 +240,7 @@ struct FFrameStats
 	int32 HitchCount = 0;
 };
 
-namespace TraceServices { class IAnalysisSession; }
+namespace TraceServices { class IAnalysisSession; class IObjectSnapshot; }
 
 enum class EMemoryTimelineMetric
 {
@@ -1160,6 +1161,12 @@ public:
 	 * @param NameFilter   Case-sensitive substring match on the object name or package path.
 	 */
 	TArray<FObjectInstance> GetObjectInstances(int32 TopN, const FString& SortBy, const FString& ClassFilter, const FString& NameFilter) const;
+
+	/**
+	 * Runs Callback on the trace's last object snapshot under the object provider's read lock. Returns false when the
+	 * trace was opened without objects or has no snapshot.
+	 */
+	bool ReadLastObjectSnapshot(TFunctionRef<void(const TraceServices::IObjectSnapshot&)> Callback) const;
 
 	/**
 	 * The metrics of each object snapshot, captured during LoadTrace: the metrics collection traced with the snapshot

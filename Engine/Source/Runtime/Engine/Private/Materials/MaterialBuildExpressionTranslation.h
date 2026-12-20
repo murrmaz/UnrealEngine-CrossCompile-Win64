@@ -30,6 +30,8 @@
 #include "Materials/MaterialExpressionClamp.h"
 #include "Materials/MaterialExpressionClearCoatNormalCustomOutput.h"
 #include "Materials/MaterialExpressionClip.h"
+#include "Materials/MaterialExpressionCollectionParameter.h"
+#include "Materials/MaterialExpressionCollectionTransform.h"
 #include "Materials/MaterialExpressionComponentMask.h"
 #include "Materials/MaterialExpressionConstant.h"
 #include "Materials/MaterialExpressionConstant2Vector.h"
@@ -89,6 +91,7 @@
 #include "Materials/MaterialExpressionOneMinus.h"
 #include "Materials/MaterialExpressionOutlineLerp.h"
 #include "Materials/MaterialExpressionPanner.h"
+#include "Materials/MaterialExpressionParticleSubUV.h"
 #include "Materials/MaterialExpressionParticleSubUVProperties.h"
 #include "Materials/MaterialExpressionPathTracingBufferTexture.h"
 #include "Materials/MaterialExpressionPathTracingQualitySwitch.h"
@@ -138,12 +141,18 @@
 #include "Materials/MaterialExpressionTangent.h"
 #include "Materials/MaterialExpressionTangentOutput.h"
 #include "Materials/MaterialExpressionTemporalResponsivenessOutput.h"
+#include "Materials/MaterialExpressionTextureCollection.h"
+#include "Materials/MaterialExpressionTextureCollectionParameter.h"
 #include "Materials/MaterialExpressionTextureCoordinate.h"
 #include "Materials/MaterialExpressionTextureObject.h"
+#include "Materials/MaterialExpressionTextureObjectFromCollection.h"
 #include "Materials/MaterialExpressionTextureObjectParameter.h"
 #include "Materials/MaterialExpressionTextureSampleParameter.h"
+#include "Materials/MaterialExpressionTextureSampleParameter2DArray.h"
 #include "Materials/MaterialExpressionTextureSampleParameterCube.h"
+#include "Materials/MaterialExpressionTextureSampleParameterCubeArray.h"
 #include "Materials/MaterialExpressionTextureSampleParameterSubUV.h"
+#include "Materials/MaterialExpressionTextureSampleParameterVolume.h"
 #include "Materials/MaterialExpressionTextureSampleTranslation.h"
 #include "Materials/MaterialExpressionThinTranslucentMaterialOutput.h"
 #include "Materials/MaterialExpressionTime.h"
@@ -1157,6 +1166,14 @@ struct FMaterialExpressionSphericalParticleOpacityTranslation : public FMaterial
 	virtual int32 Compile(FMaterialCompiler* Compiler, int32 OutputIndex) override;
 };
 
+UPARTIAL(UMaterialExpressionParticleSubUV)
+struct FMaterialExpressionParticleSubUVTranslation : public FMaterialExpressionTextureSampleTranslation
+{
+	GENERATED_BODY()
+
+	virtual int32 Compile(FMaterialCompiler* Compiler, int32 OutputIndex) override;
+};
+
 UPARTIAL(UMaterialExpressionParticleSubUVProperties)
 struct FMaterialExpressionParticleSubUVPropertiesTranslation : public FMaterialExpressionExternalCodeBaseTranslation
 {
@@ -1239,6 +1256,46 @@ struct FMaterialExpressionParticleSizeTranslation : public FMaterialExpressionEx
 
 UPARTIAL(UMaterialExpressionParticleSpriteRotation)
 struct FMaterialExpressionParticleSpriteRotationTranslation : public FMaterialExpressionExternalCodeBaseTranslation
+{
+	GENERATED_BODY()
+
+	virtual int32 Compile(FMaterialCompiler* Compiler, int32 OutputIndex) override;
+};
+
+UPARTIAL(UMaterialExpressionCollectionParameter)
+struct FMaterialExpressionCollectionParameterTranslation : public FMaterialExpressionTranslation
+{
+	GENERATED_BODY()
+
+	virtual int32 Compile(FMaterialCompiler* Compiler, int32 OutputIndex) override;
+};
+
+UPARTIAL(UMaterialExpressionCollectionTransform)
+struct FMaterialExpressionCollectionTransformTranslation : public FMaterialExpressionTranslation
+{
+	GENERATED_BODY()
+
+	virtual int32 Compile(FMaterialCompiler* Compiler, int32 OutputIndex) override;
+};
+
+UPARTIAL(UMaterialExpressionTextureCollection)
+struct FMaterialExpressionTextureCollectionTranslation : public FMaterialExpressionTranslation
+{
+	GENERATED_BODY()
+
+	virtual int32 Compile(FMaterialCompiler* Compiler, int32 OutputIndex) override;
+};
+
+UPARTIAL(UMaterialExpressionTextureCollectionParameter)
+struct FMaterialExpressionTextureCollectionParameterTranslation : public FMaterialExpressionTextureCollectionTranslation
+{
+	GENERATED_BODY()
+
+	virtual int32 Compile(FMaterialCompiler* Compiler, int32 OutputIndex) override;
+};
+
+UPARTIAL(UMaterialExpressionTextureObjectFromCollection)
+struct FMaterialExpressionTextureObjectFromCollectionTranslation : public FMaterialExpressionTranslation
 {
 	GENERATED_BODY()
 
@@ -1702,8 +1759,32 @@ struct FMaterialExpressionTextureSampleParameterCubeTranslation : public FMateri
 	virtual int32 Compile(FMaterialCompiler* Compiler, int32 OutputIndex) override;
 };
 
+UPARTIAL(UMaterialExpressionTextureSampleParameter2DArray)
+struct FMaterialExpressionTextureSampleParameter2DArrayTranslation : public FMaterialExpressionTextureSampleParameterTranslation
+{
+	GENERATED_BODY()
+
+	virtual int32 Compile(FMaterialCompiler* Compiler, int32 OutputIndex) override;
+};
+
+UPARTIAL(UMaterialExpressionTextureSampleParameterCubeArray)
+struct FMaterialExpressionTextureSampleParameterCubeArrayTranslation : public FMaterialExpressionTextureSampleParameterTranslation
+{
+	GENERATED_BODY()
+
+	virtual int32 Compile(FMaterialCompiler* Compiler, int32 OutputIndex) override;
+};
+
 UPARTIAL(UMaterialExpressionTextureSampleParameterSubUV)
 struct FMaterialExpressionTextureSampleParameterSubUVTranslation : public FMaterialExpressionTextureSampleParameterTranslation
+{
+	GENERATED_BODY()
+
+	virtual int32 Compile(FMaterialCompiler* Compiler, int32 OutputIndex) override;
+};
+
+UPARTIAL(UMaterialExpressionTextureSampleParameterVolume)
+struct FMaterialExpressionTextureSampleParameterVolumeTranslation : public FMaterialExpressionTextureSampleParameterTranslation
 {
 	GENERATED_BODY()
 

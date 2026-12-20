@@ -5,6 +5,8 @@
 
 #include "CoreTypes.h"
 
+UE_DEPRECATED_HEADER(6.0, "Only the removed legacy mesh paint tools used MeshVertexPaintingTool.h.")
+
 #include "Engine/HitResult.h"
 #include "MeshPaintingToolsetTypes.h"
 #include "MeshPaintToolTypes.h"

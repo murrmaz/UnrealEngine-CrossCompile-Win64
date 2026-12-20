@@ -21,6 +21,7 @@
 #include "Components/StaticMeshComponent.h"
 #include "Delegates/IDelegateInstance.h"
 #include "EditMode/ControlRigEditModeToolkit.h"
+#include "EditMode/ControlRigSelectionTimes.h"
 #include "Toolkits/ToolkitManager.h"
 #include "EditMode/SControlRigEditModeTools.h"
 #include "ControlRig.h"
@@ -138,6 +139,27 @@ namespace UE::ControlRigEditMode::Private
 
 		return nullptr;
 	}
+
+	// Removes the controls that are selected at other times than the current time.
+	static void RemoveControlsSelectedAtOtherTimes(const UControlRig* InControlRig, TArray<FRigElementKey>& InOutKeys)
+	{
+		InOutKeys.RemoveAll([InControlRig](const FRigElementKey& InKey)
+		{
+			return InKey.Type == ERigElementType::Control && UE::ControlRigEditor::FControlRigSelectionTimes::Get().HasTimes(InControlRig, InKey.Name);
+		});
+	}
+
+	// Selects controls at the current time instead of at other times.
+	static void ClearSelectionTimes(const TMap<TWeakObjectPtr<UControlRig>, TArray<FRigElementKey>>& InControls)
+	{
+		for (const TPair<TWeakObjectPtr<UControlRig>, TArray<FRigElementKey>>& RigControls : InControls)
+		{
+			for (const FRigElementKey& ControlKey : RigControls.Value)
+			{
+				UE::ControlRigEditor::FControlRigSelectionTimes::Get().SetTimes(RigControls.Key.Get(), ControlKey.Name, TConstArrayView<FFrameNumber>());
+			}
+		}
+	}
 }
 
 using namespace UE::ControlRigEditMode;
@@ -238,6 +260,8 @@ FControlRigEditMode::FControlRigEditMode()
 #if WITH_EDITOR
 	FCoreUObjectDelegates::OnObjectsReplaced.AddRaw(this, &FControlRigEditMode::OnObjectsReplaced);
 #endif
+
+	OnControlSelectionTimesChangedHandle = UE::ControlRigEditor::FControlRigSelectionTimes::Get().OnChanged().AddRaw(this, &FControlRigEditMode::OnControlSelectionTimesChanged);
 }
 
 FControlRigEditMode::~FControlRigEditMode()
@@ -247,6 +271,8 @@ FControlRigEditMode::~FControlRigEditMode()
 	DestroyShapesActors(nullptr);
 	FWorldDelegates::OnWorldCleanup.Remove(OnWorldCleanupHandle);
 	OnWorldCleanupHandle.Reset();
+	UE::ControlRigEditor::FControlRigSelectionTimes::Get().OnChanged().Remove(OnControlSelectionTimesChangedHandle);
+	OnControlSelectionTimesChangedHandle.Reset();
 	OnControlRigAddedOrRemovedDelegate.Clear();
 	OnControlRigSelectedDelegate.Clear();
 	OnControlRigVisibilityChangedDelegate.Clear();
@@ -744,7 +770,7 @@ void FControlRigEditMode::Tick(FEditorViewportClient* ViewportClient, float Delt
 					if (SelectedKey.Type == ERigElementType::Control)
 					{
 						AControlRigShapeActor* ShapeActor = GetControlShapeFromControlName(ControlRig,SelectedKey.Name);
-						if (ShapeActor)
+						if (ShapeActor && !UE::ControlRigEditor::FControlRigSelectionTimes::Get().HasTimes(ControlRig, SelectedKey.Name))
 						{
 							ShapeActor->SetSelected(true);
 						}
@@ -780,7 +806,7 @@ void FControlRigEditMode::Tick(FEditorViewportClient* ViewportClient, float Delt
 				if (SelectedKey.Type == ERigElementType::Control)
 				{
 					AControlRigShapeActor* ShapeActor = GetControlShapeFromControlName(ControlRig, SelectedKey.Name);
-					if (ShapeActor && !ShapeActor->IsSelected())
+					if (ShapeActor && !ShapeActor->IsSelected() && !UE::ControlRigEditor::FControlRigSelectionTimes::Get().HasTimes(ControlRig, SelectedKey.Name))
 					{
 						ShapeActor->SetSelected(true);
 					}
@@ -1489,6 +1515,7 @@ bool FControlRigEditMode::HandleBeginTransform(const FEditorViewportClient* InVi
 				{
 					//todo need to add multiple
 					TArray<FRigElementKey> SelectedRigElements = GetSelectedRigElements(ControlRig);
+					Private::RemoveControlsSelectedAtOtherTimes(ControlRig, SelectedRigElements);
 					TUniquePtr<FControlRigInteractionScope> InteractionScope = MakeUnique<FControlRigInteractionScope>(
 						ControlRig, SelectedRigElements, static_cast<EControlRigInteractionType>(InteractionType)
 						);
@@ -1828,6 +1855,10 @@ bool FControlRigEditMode::HandleClick(FEditorViewportClient* InViewportClient, H
 					const bool bInteractionScopePresent = InteractionScopes.Remove(ShapeActor->ControlRig.Get()) > 0;
 					
 					const FName& ControlName = ShapeActor->ControlName;
+
+					// Clicking the live shape selects the control at the current time again.
+					UE::ControlRigEditor::FControlRigSelectionTimes::Get().SetTimes(ShapeActor->ControlRig.Get(), ControlName, TConstArrayView<FFrameNumber>());
+
 					if (Click.IsShiftDown()) //guess we just select
 					{
 						SetRigElementSelection(ShapeActor->ControlRig.Get(),ERigElementType::Control, ControlName, true);
@@ -1866,8 +1897,10 @@ bool FControlRigEditMode::HandleClick(FEditorViewportClient* InViewportClient, H
 					if (bInteractionScopePresent)
 					{
 						UControlRig* Rig = ShapeActor->ControlRig.Get();
+						TArray<FRigElementKey> SelectedRigElements = GetSelectedRigElements(Rig);
+						Private::RemoveControlsSelectedAtOtherTimes(Rig, SelectedRigElements);
 						TUniquePtr<FControlRigInteractionScope> InteractionScope = MakeUnique<FControlRigInteractionScope>(
-							Rig, GetSelectedRigElements(ShapeActor->ControlRig.Get()), static_cast<EControlRigInteractionType>(InteractionType)
+							Rig, MoveTemp(SelectedRigElements), static_cast<EControlRigInteractionType>(InteractionType)
 							);
 						InteractionScopes.Add(Rig, MoveTemp(InteractionScope));
 
@@ -1914,6 +1947,9 @@ bool FControlRigEditMode::HandleClick(FEditorViewportClient* InViewportClient, H
 										{
 											FScopedTransaction ScopedTransaction(LOCTEXT("SelectControlTransaction", "Select Control"), !AreEditingControlRigDirectly() && !GIsTransacting);
 
+											// Clicking the control's bone selects the control at the current time again.
+											UE::ControlRigEditor::FControlRigSelectionTimes::Get().SetTimes(ControlRig, ControlName, TConstArrayView<FFrameNumber>());
+
 											if (Click.IsShiftDown()) //guess we just select
 											{
 												SetRigElementSelection(ControlRig,ERigElementType::Control, ControlName, true);
@@ -1945,6 +1981,9 @@ bool FControlRigEditMode::HandleClick(FEditorViewportClient* InViewportClient, H
 		if (FKBoneProxy->ControlRig->FindControl(ControlName))
 		{
 			FScopedTransaction ScopedTransaction(LOCTEXT("SelectControlTransaction", "Select Control"), !AreEditingControlRigDirectly() && !GIsTransacting);
+
+			// Clicking the control's bone selects the control at the current time again.
+			UE::ControlRigEditor::FControlRigSelectionTimes::Get().SetTimes(FKBoneProxy->ControlRig, ControlName, TConstArrayView<FFrameNumber>());
 
 			if (Click.IsShiftDown()) //guess we just select
 			{
@@ -2303,6 +2342,11 @@ bool FControlRigEditMode::BoxSelect(FBox& InBox, bool InSelect)
 	bool bSomethingSelected = !ControlsToSelect.IsEmpty();
 	if (bSomethingSelected)
 	{
+		// Controls picked by the marquee are selected at the current time.
+		if (InSelect)
+		{
+			Private::ClearSelectionTimes(ControlsToSelect);
+		}
 		SetRigElementsSelectionInternal(ControlsToSelect, InSelect);
 	}
 
@@ -2431,6 +2475,11 @@ bool FControlRigEditMode::FrustumSelect(const FConvexVolume& InFrustum, FEditorV
 	bool bSomethingSelected = !ControlsToSelect.IsEmpty();
 	if (bSomethingSelected)
 	{
+		// Controls picked by the marquee are selected at the current time.
+		if (InSelect)
+		{
+			Private::ClearSelectionTimes(ControlsToSelect);
+		}
 		SetRigElementsSelectionInternal(ControlsToSelect, InSelect);
 	}
 
@@ -3606,6 +3655,32 @@ void FControlRigEditMode::UpdatePivotTransformsIfNeeded(UControlRig* InControlRi
 	else if (AreRigElementSelectedAndMovable(InControlRig))
 	{
 		ComputePivotFromElements(InControlRig, InOutTransform);
+	}
+}
+
+void FControlRigEditMode::OnControlSelectionTimesChanged(const UControlRig* InControlRig, FName InControlName)
+{
+	for (const TWeakObjectPtr<UControlRig>& RuntimeRigPtr : RuntimeControlRigs)
+	{
+		UControlRig* ControlRig = RuntimeRigPtr.Get();
+		if (!ControlRig || ControlRig != InControlRig)
+		{
+			continue;
+		}
+
+		const URigHierarchy* Hierarchy = ControlRig->GetHierarchy();
+		AControlRigShapeActor* ShapeActor = GetControlShapeFromControlName(ControlRig, InControlName);
+		if (Hierarchy && ShapeActor)
+		{
+			const bool bSelectedAtCurrentTime = Hierarchy->IsSelected(FRigElementKey(InControlName, ERigElementType::Control))
+				&& !UE::ControlRigEditor::FControlRigSelectionTimes::Get().HasTimes(ControlRig, InControlName);
+			if (ShapeActor->IsSelected() != bSelectedAtCurrentTime)
+			{
+				ShapeActor->SetSelected(bSelectedAtCurrentTime);
+				HandleSelectionChanged();
+			}
+		}
+		break;
 	}
 }
 
@@ -5542,7 +5617,7 @@ void FControlRigEditMode::CreateShapeActors(UControlRig* InControlRig)
 			//not drawn in game or in game view.
 			NewShapeActor->SetActorHiddenInGame(true);
 
-			NewShapeActor->SetSelected(Hierarchy->IsSelected(ControlKey));
+			NewShapeActor->SetSelected(Hierarchy->IsSelected(ControlKey) && !UE::ControlRigEditor::FControlRigSelectionTimes::Get().HasTimes(InControlRig, ControlKey.Name));
 
 			NewShapeActors.Add(NewShapeActor);
 			ShapeDefinitions.Add(ShapeDef);
@@ -5731,9 +5806,10 @@ bool FControlRigEditMode::AreRigElementSelectedAndMovable(UControlRig* InControl
 			return false;
 		}
 			
-		return Hierarchy->HasAnythingSelectedByPredicate([Hierarchy](const FRigElementKey& InSelectedKey)
+		return Hierarchy->HasAnythingSelectedByPredicate([Hierarchy, InControlRig](const FRigElementKey& InSelectedKey)
 		{
-			return UE::Private::IsControlSelectedAndTransformable(Hierarchy, InSelectedKey);
+			return UE::Private::IsControlSelectedAndTransformable(Hierarchy, InSelectedKey)
+				&& !UE::ControlRigEditor::FControlRigSelectionTimes::Get().HasTimes(InControlRig, InSelectedKey.Name);
 		});
 	}
 
@@ -5944,10 +6020,11 @@ void FControlRigEditMode::OnHierarchyModified(ERigHierarchyNotification InNotif,
 					if (Key.Type == ERigElementType::Control)
 					{
 						FScopedTransaction ScopedTransaction(LOCTEXT("SelectControlTransaction", "Select Control"), !AreEditingControlRigDirectly() && !GIsTransacting);
+						// A control selected at other times does not select its live shape.
 						AControlRigShapeActor* ShapeActor = GetControlShapeFromControlName(ControlRig,Key.Name);
 						if (ShapeActor)
 						{
-							ShapeActor->SetSelected(bSelected);
+							ShapeActor->SetSelected(bSelected && !UE::ControlRigEditor::FControlRigSelectionTimes::Get().HasTimes(ControlRig, Key.Name));
 						}
 
 						const FRigControlElement* ControlElement = ControlRig->GetHierarchy()->Find<FRigControlElement>(Key);

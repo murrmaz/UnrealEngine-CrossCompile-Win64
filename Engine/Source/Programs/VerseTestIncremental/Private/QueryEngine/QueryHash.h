@@ -7,6 +7,8 @@
 #include "HAL/Platform.h"
 #include "Hash/xxhash.h"
 
+#include "uLang/Common/Containers/Map.h"
+
 /**
  * The hash of the query engine: the identity of a query or a handle, and the hash of content, a schema or a version.
  * Not cryptographic. Its bytes are in the order of the machine.
@@ -32,6 +34,27 @@ struct FQueryHash
 };
 
 static_assert(sizeof(FQueryHash) == sizeof(FQueryHash::ByteArray) && alignof(FQueryHash) == alignof(uint64));
+
+// A table's map from the hash of an entry to where the entry is
+template <typename TIndex>
+using TQueryHashIndexMap = uLang::TMap<FQueryHash, TIndex>;
+
+// What a TQueryHashIndexMap of Num entries has allocated, as uLang::THashTable grows: by doubling, at most 7/8 full
+template <typename TIndex>
+uint64 GetAllocatedSize(const TQueryHashIndexMap<TIndex>& Map)
+{
+	struct FEntry
+	{
+		uint32 Hash;
+		uLang::TKeyValuePair<FQueryHash, TIndex> KeyValue;
+	};
+	uint64 NumEntries = Map.Num() == 0 ? 0 : 4;
+	while (static_cast<uint64>(Map.Num()) * 8 >= NumEntries * 7 && NumEntries != 0)
+	{
+		NumEntries *= 2;
+	}
+	return NumEntries * sizeof(FEntry);
+}
 
 /** The hash as 32 hex digits. */
 FString LexToString(const FQueryHash& Hash);

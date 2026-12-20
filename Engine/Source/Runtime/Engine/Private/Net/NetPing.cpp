@@ -2,10 +2,15 @@
 // Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
 
 #include "Net/NetPing.h"
+#include "Algo/AllOf.h"
 #include "HostPort.h"
 #include "Net/AddressSelection.h"
 #include "Stats/Stats.h"
 #include "Icmp.h"
+#include "IPAddress.h"
+#include "SocketSubsystem.h"
+#include "SocketTypes.h"
+#include "String/ParseTokens.h"
 #include "Net/DataChannel.h"
 #include "Stats/StatsTrace.h"
 
@@ -1043,6 +1048,86 @@ void FNetPing::HandleNetPingControlMessage(UNetConnection* Connection, ENetPingC
 			}
 		}
 	}
+}
+
+/** Returns whether a ping address list entry is a port alone, empty, or an address of the given address family. */
+static bool IsPingAddressForFamily(FStringView Entry, AddressSelection::EAddressFamily Family)
+{
+	if (Entry.IsEmpty())
+	{
+		return true;
+	}
+
+	const TOptional<FHostPort> Parsed = ParseHostPort(Entry, 0);
+	if (!Parsed.IsSet())
+	{
+		return false;
+	}
+
+	if (Parsed->Host.IsEmpty())
+	{
+		return true;
+	}
+
+	// Parse only text that can be an IP address. GetAddressFromString() logs a warning for other text.
+	const bool bCanBeAddress = Parsed->Host.Contains(TEXT(":")) ||
+		Algo::AllOf(Parsed->Host, [](TCHAR Char) { return FChar::IsDigit(Char) || Char == TEXT('.'); });
+	ISocketSubsystem* SocketSubsystem = ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM);
+	if (!bCanBeAddress || SocketSubsystem == nullptr)
+	{
+		return false;
+	}
+
+	const TSharedPtr<FInternetAddr> Address = SocketSubsystem->GetAddressFromString(Parsed->Host);
+	return Address.IsValid() && AddressSelection::FamilyOf(*Address) == Family;
+}
+
+FString ChooseClientPingAddress(FStringView AddressList, TOptional<AddressSelection::EAddressFamily> ClientFamily, int32 GamePort)
+{
+	TArray<FStringView, TInlineAllocator<4>> Entries;
+	UE::String::ParseTokens(AddressList, TEXT(','), [&Entries](FStringView Entry) { Entries.Add(Entry.TrimStartAndEnd()); });
+
+	FStringView Chosen = Entries.IsEmpty() ? FStringView() : Entries[0];
+	for (const FStringView Entry : Entries)
+	{
+		if (!ClientFamily.IsSet() || IsPingAddressForFamily(Entry, *ClientFamily))
+		{
+			Chosen = Entry;
+			break;
+		}
+	}
+
+	if (Chosen.IsEmpty())
+	{
+		return GamePort > 0 ? FString::Printf(TEXT(":%d"), GamePort) : FString();
+	}
+
+	return FString(Chosen);
+}
+
+FString ChooseClientPingAddress(FStringView AddressList, UNetConnection& Connection)
+{
+	// Connections that are not over IP have no address family to match.
+	TOptional<AddressSelection::EAddressFamily> ClientFamily;
+	if (const TSharedPtr<const FInternetAddr> RemoteAddr = Connection.GetRemoteAddr(); RemoteAddr.IsValid())
+	{
+		const FName Protocol = RemoteAddr->GetProtocolType();
+		if (Protocol == FNetworkProtocolTypes::IPv4 || Protocol == FNetworkProtocolTypes::IPv6)
+		{
+			ClientFamily = AddressSelection::FamilyOf(*RemoteAddr);
+		}
+	}
+
+	int32 GamePort = 0;
+	if (Connection.Driver != nullptr)
+	{
+		if (const TSharedPtr<const FInternetAddr> LocalAddr = Connection.Driver->GetLocalAddr(); LocalAddr.IsValid())
+		{
+			GamePort = LocalAddr->GetPort();
+		}
+	}
+
+	return ChooseClientPingAddress(AddressList, ClientFamily, GamePort);
 }
 
 void FNetPing::ServerSetPingAddress(EPingType PingType, FString PingAddress, ENetPingTargetEndpoint TargetEndpoint /*= ENetPingTargetEndpoint::DefaultEndpoint*/)

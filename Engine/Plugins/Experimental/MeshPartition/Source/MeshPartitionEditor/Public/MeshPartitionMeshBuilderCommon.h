@@ -150,7 +150,7 @@ struct FBuilderSettings
 * 
 * This class is used so that multiple build requests can share the same Task.
 *
-* Handle can be cancelled if it is the only handle left.
+* Cancelling a handle cancels the task only when no uncancelled handle to it remains.
 * 
 * Handles have a shared pointer on their build task so that the underlying cache can be cleared without breaking in-flight tasks.
 */
@@ -180,6 +180,7 @@ private:
 	TSharedPtr<MeshPartition::FBuildTask> Task;
 
 	// This can be true without the underlying task being effectively cancelled if it has other existing handles.
+	// A cancelled handle doesn't count toward the task's Handles.
 	bool bIsCancelled = false;
 };
 

@@ -5,6 +5,7 @@
 
 #include "Containers/StringConv.h"
 #include "GenericPlatform/GenericPlatformMisc.h"
+#include "HAL/PlatformFile.h"
 #include "HAL/PlatformProcess.h"
 #include "IMediaIOCoreModule.h"
 #include "IMediaModule.h"
@@ -22,6 +23,8 @@
 
 #if PLATFORM_LINUX
 #include <dlfcn.h>
+#elif PLATFORM_WINDOWS
+#include "Windows/WindowsHWrapper.h"
 #endif
 
 DEFINE_LOG_CATEGORY(LogNDIMedia);
@@ -41,6 +44,10 @@ namespace UE::NDIMedia::Private
 	 *
 	 * Only Unix needs this. FWindowsPlatformProcess::GetDllHandle already logs a failure at Log verbosity and
 	 * FMacPlatformProcess::GetDllHandle does not log at all.
+	 *
+	 * The handle counts one reference to the library, which FNDIMediaRuntimeLibrary releases. Windows looks up a
+	 * library that is already loaded for that: FWindowsPlatformProcess::GetDllHandle returns one loaded from the
+	 * same path without counting a reference.
 	 */
 	void* LoadRuntimeLibrary(const FString& InLibraryPath, FString& OutFailureReason)
 	{
@@ -66,6 +73,17 @@ namespace UE::NDIMedia::Private
 
 		return Handle;
 #else
+#if PLATFORM_WINDOWS
+		// The same test and the same path as GetDllHandle, so that it never finds a loaded library this missed.
+		if (IPlatformFile::GetPlatformPhysical().FileExists(*InLibraryPath))
+		{
+			HMODULE Module = nullptr;
+			if (::GetModuleHandleExW(0, *FPaths::ConvertRelativePathToFull(InLibraryPath), &Module))
+			{
+				return Module;
+			}
+		}
+#endif
 		return FPlatformProcess::GetDllHandle(*InLibraryPath);
 #endif
 	}

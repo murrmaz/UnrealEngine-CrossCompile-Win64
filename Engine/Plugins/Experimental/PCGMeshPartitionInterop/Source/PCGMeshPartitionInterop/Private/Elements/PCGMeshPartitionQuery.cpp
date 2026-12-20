@@ -356,6 +356,17 @@ bool FPCGMeshPartitionQueryElement::ExecuteInternal(FPCGContext* InContext) cons
 		{
 			if (QueryParams.QueryType == MeshPartition::EPCGQueryType::Final)
 			{
+#if WITH_EDITOR
+				// Sections built for play in editor have no PCG data until their build finishes, and would be left out of the query. Check again next frame.
+				const UMeshPartitionEditorSubsystem* EditorSubsystem = UMeshPartitionEditorSubsystem::Get();
+				if (EditorSubsystem && EditorSubsystem->IsBuildingPlaceholderCompiledSections())
+				{
+					UE_LOGF(LogPCGMegaMeshInterop, Verbose, "Compiled sections are still being built for play in editor; deferring.");
+					Context->PauseUntilNextFrame();
+					return false;
+				}
+#endif // WITH_EDITOR
+
 				ActorSelector.ActorSelectionClass = MeshPartition::ACompiledSection::StaticClass();
 
 				TArray<AActor*> FoundCompiledSections = PCGActorSelector::FindActors(ActorSelector, ExecutionSource, BoundsCheck, SelfIgnoreCheck);

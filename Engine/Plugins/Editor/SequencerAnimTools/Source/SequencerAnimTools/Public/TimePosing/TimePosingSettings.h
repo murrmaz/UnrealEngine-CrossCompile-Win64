@@ -84,8 +84,8 @@ public:
 	 * Color of the two falloff gradients (FarLeft to MiddleLeft, MiddleRight to FarRight) and of
 	 * the four anchor bars. Read on every paint.
 	 *
-	 * The alpha is ignored - each gradient fades from fully transparent at its outer edge to the
-	 * renderer's own opacity at the full-weight boundary.
+	 * The alpha is ignored - each gradient fades from the renderer's faint opacity at its outer edge
+	 * to its full opacity at the full-weight boundary.
 	 */
 	UPROPERTY(config, EditAnywhere, Category="Time Posing", meta=(HideAlphaChannel))
 	FLinearColor FalloffColor = UE::AIE::TimePosing::DefaultFalloffColor;

@@ -39,6 +39,14 @@ public:
 	 * @return Reference to the up-to-date cached FGroupSubMeshes.
 	 */
 	UE_API const FGroupSubMeshes& GetSubMeshes(USkeletalMesh* InSkeletalMesh, const FName LayerName);
+
+	/**
+	 * Returns the skinned counterpart of a cached sub-mesh, building the skinned sub-meshes of its source on first use.
+	 * @param InSubMesh      One of the cached sub skeletal meshes.
+	 * @param OutSourceMesh  The skeletal mesh the sub-mesh was split from.
+	 * @return The skinned sub-mesh, or nullptr if InSubMesh is not cached or the skinned mesh could not be built.
+	 */
+	UE_API USkeletalMesh* GetSkinnedSubMesh(const USkeletalMesh* InSubMesh, USkeletalMesh*& OutSourceMesh);
 	
 protected:
 	/** The set of cached entries keyed by (SkeletalMesh, LayerName). */

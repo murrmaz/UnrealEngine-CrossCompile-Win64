@@ -11,7 +11,8 @@ namespace UnrealBuildTool.Rules
 				new string[]
 				{
 					"Core",
-					"Engine"
+					"Engine",
+					"MediaIOCore"
 				});
 				
 			
@@ -21,7 +22,7 @@ namespace UnrealBuildTool.Rules
 					"AsyncFunctionResult",
 					"CoreUObject",
 					"MediaAssets",
-					"MediaIOCore"
+					"RHI"
 				});
 			
 			if (Target.bBuildEditor == true)

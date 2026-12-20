@@ -26,6 +26,7 @@
 #include "Data/PCGMeshPartitionSelectionKey.h"
 #include "Helpers/PCGDynamicTrackingHelpers.h"
 #include "MeshPartitionEditorComponent.h"
+#include "MeshPartitionEditorSubsystem.h"
 #include "MeshPartitionPreviewSection.h"
 #endif
 
@@ -288,6 +289,17 @@ bool FPCGGetMeshTerrainSectionElement::ExecuteInternal(FPCGContext* InContext) c
 
 	if (World && World->IsGameWorld())
 	{
+#if WITH_EDITOR
+		// Sections built for play in editor have no meshes until their build finishes, and would be skipped by the bounds test. Check again next frame.
+		const UMeshPartitionEditorSubsystem* EditorSubsystem = UMeshPartitionEditorSubsystem::Get();
+		if (EditorSubsystem && EditorSubsystem->IsBuildingPlaceholderCompiledSections())
+		{
+			UE_LOGF(LogPCGMegaMeshInterop, Verbose, "Compiled sections are still being built for play in editor; deferring.");
+			InContext->PauseUntilNextFrame();
+			return false;
+		}
+#endif // WITH_EDITOR
+
 		// Runtime path: enumerate ACompiledSection actors directly.
 		FPCGActorSelectorSettings CompiledSectionSelector;
 		CompiledSectionSelector.ActorFilter = EPCGActorFilter::AllWorldActors;

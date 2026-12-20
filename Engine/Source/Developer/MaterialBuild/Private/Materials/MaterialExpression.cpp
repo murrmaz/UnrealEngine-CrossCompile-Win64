@@ -745,6 +745,15 @@ void UMaterialExpression::GetConnectorToolTip(int32 InputIndex, int32 OutputInde
 	}
 }
 
+void UMaterialExpression::PreEditChange(FProperty* PropertyAboutToChange)
+{
+	// On every call: an undo or a direct call reaches the tracker only through the notification of a modified object, which is
+	// sent once per object per frame.
+	UE::Materials::GetMaterialBuildHost().AsyncCache_CancelForEdit(*this);
+
+	Super::PreEditChange(PropertyAboutToChange);
+}
+
 bool UMaterialExpression::Modify( bool bAlwaysMarkDirty/*=true*/ )
 {
 	bNeedToUpdatePreview = true;

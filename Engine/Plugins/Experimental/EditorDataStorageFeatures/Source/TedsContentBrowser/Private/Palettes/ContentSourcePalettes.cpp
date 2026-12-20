@@ -2,6 +2,7 @@
 // Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
 
 #include "ContentSourcePalettes.h"
+#include "PalettePlaceMenu.h"
 
 #include "ContentSources/ContentSourcesBarMenuContext.h"
 #include "Framework/Application/SlateApplication.h"
@@ -636,17 +637,8 @@ namespace TedsContentBrowser::Private::Palettes
 
 	FText FPaletteContentSource::GetDisplayName()
 	{
-		switch (Kind)
-		{
-		case EPaletteKind::Recent:
-			return LOCTEXT("RecentPalette", "Recent");
-		default:
-		{
-			const FContentSourcePalette* Palette = Local::FindPalette(PaletteId);
-			const FText Name = Palette ? FText::FromString(Palette->DisplayName) : FText::FromName(PaletteId);
-			return FindUnsavedSearch(PaletteId) ? FText::Format(LOCTEXT("UnsavedPaletteName", "{0}*"), Name) : Name;
-		}
-		}
+		const FText Name = GetPaletteName(PaletteId);
+		return Kind == EPaletteKind::Custom && FindUnsavedSearch(PaletteId) ? FText::Format(LOCTEXT("UnsavedPaletteName", "{0}*"), Name) : Name;
 	}
 
 	FSlateIcon FPaletteContentSource::GetIcon()
@@ -724,6 +716,7 @@ namespace TedsContentBrowser::Private::Palettes
 			Local::SyncRegistrations();
 		});
 		Local::ExtendBarMenu();
+		RegisterPlaceMenu();
 		Local::SyncRegistrations();
 	}
 
@@ -752,11 +745,24 @@ namespace TedsContentBrowser::Private::Palettes
 				Menu->RemoveSection("Palettes");
 			}
 		}
+		UnregisterPlaceMenu();
 	}
 
 	FName GetContentSourceName(FName PaletteId)
 	{
 		return FName(Local::NamePrefix + PaletteId.ToString());
+	}
+
+	FText GetPaletteName(FName PaletteId)
+	{
+		FName BaseSource;
+		EPaletteKind Kind = EPaletteKind::Recent;
+		if (Local::ParseBuiltInId(PaletteId, BaseSource, Kind) && Kind == EPaletteKind::Recent)
+		{
+			return LOCTEXT("RecentPalette", "Recent");
+		}
+		const FContentSourcePalette* Palette = Local::FindPalette(PaletteId);
+		return Palette ? FText::FromString(Palette->DisplayName) : FText::FromName(PaletteId);
 	}
 
 	TOptional<FPaletteContents> GetContents(FName PaletteId)
@@ -1164,58 +1170,67 @@ namespace TedsContentBrowser::Private::Palettes
 
 namespace TedsContentBrowser::Private
 {
-	TSharedRef<FContentSourceDragDropOp> FContentSourceDragDropOp::New(TArray<FAssetData> Assets, FName BaseSource, TArray<FString> PathKeys)
+	FScopedAssetRows::FScopedAssetRows(TConstArrayView<FAssetData> Assets)
 	{
 		using namespace UE::Editor::DataStorage;
 
-		TSharedRef<FContentSourceDragDropOp> Operation = MakeShared<FContentSourceDragDropOp>();
-		Operation->BaseSource = BaseSource;
-		Operation->PathKeys = MoveTemp(PathKeys);
-		// The drop operations of the viewports read the dragged asset from its TEDS asset row, which a class has not
-		if (ICoreProvider* Storage = GetMutableDataStorageFeature<ICoreProvider>(StorageFeatureName))
+		ICoreProvider* Storage = GetMutableDataStorageFeature<ICoreProvider>(StorageFeatureName);
+		if (!Storage)
 		{
-			static const FName TableName(TEXT("ContentSourceDrag_ClassAssetTable"));
-			for (const FAssetData& Asset : Assets)
-			{
-				const FSoftObjectPath Path = Asset.GetSoftObjectPath();
-				if (Storage->LookupMappedRow(UE::Editor::AssetData::MappingDomain, FMapKeyView(FMapKey(Path))) != InvalidRowHandle)
-				{
-					continue;
-				}
-				TableHandle Table = Storage->FindTable(TableName);
-				if (Table == InvalidTableHandle)
-				{
-					Table = Storage->RegisterTable<FAssetDataColumn_Experimental, FAssetClassColumn>(TableName);
-				}
-				const RowHandle Row = Storage->AddRow(Table);
-				Storage->AddColumn(Row, FAssetDataColumn_Experimental{ .AssetData = Asset });
-				Storage->AddColumn(Row, FAssetClassColumn{ .ClassPath = Asset.AssetClassPath });
-				Storage->MapRow(UE::Editor::AssetData::MappingDomain, FMapKey(Path), Row);
-				Operation->AddedAssetRows.Emplace(Path, Row);
-			}
+			return;
 		}
-		Operation->Init(MoveTemp(Assets), TArray<FString>(), TScriptInterface<IAssetFactoryInterface>());
-		Operation->Construct();
-		return Operation;
+		static const FName TableName(TEXT("ContentSourceDrag_ClassAssetTable"));
+		for (const FAssetData& Asset : Assets)
+		{
+			const FSoftObjectPath Path = Asset.GetSoftObjectPath();
+			if (Storage->LookupMappedRow(UE::Editor::AssetData::MappingDomain, FMapKeyView(FMapKey(Path))) != InvalidRowHandle)
+			{
+				continue;
+			}
+			TableHandle Table = Storage->FindTable(TableName);
+			if (Table == InvalidTableHandle)
+			{
+				Table = Storage->RegisterTable<FAssetDataColumn_Experimental, FAssetClassColumn>(TableName);
+			}
+			const RowHandle Row = Storage->AddRow(Table);
+			Storage->AddColumn(Row, FAssetDataColumn_Experimental{ .AssetData = Asset });
+			Storage->AddColumn(Row, FAssetClassColumn{ .ClassPath = Asset.AssetClassPath });
+			Storage->MapRow(UE::Editor::AssetData::MappingDomain, FMapKey(Path), Row);
+			AddedRows.Emplace(Path, Row);
+		}
 	}
 
-	FContentSourceDragDropOp::~FContentSourceDragDropOp()
+	FScopedAssetRows::~FScopedAssetRows()
 	{
 		using namespace UE::Editor::DataStorage;
 
-		ICoreProvider* Storage = AddedAssetRows.IsEmpty() ? nullptr : GetMutableDataStorageFeature<ICoreProvider>(StorageFeatureName);
+		ICoreProvider* Storage = AddedRows.IsEmpty() ? nullptr : GetMutableDataStorageFeature<ICoreProvider>(StorageFeatureName);
 		if (!Storage)
 		{
 			return;
 		}
 		TArray<RowHandle> Rows;
-		for (const TPair<FSoftObjectPath, RowHandle>& Added : AddedAssetRows)
+		for (const TPair<FSoftObjectPath, RowHandle>& Added : AddedRows)
 		{
 			Storage->RemoveRowMapping(UE::Editor::AssetData::MappingDomain, FMapKeyView(FMapKey(Added.Key)));
 			Rows.Add(Added.Value);
 		}
 		Storage->BatchRemoveRows(Rows);
 	}
+
+	TSharedRef<FContentSourceDragDropOp> FContentSourceDragDropOp::New(TArray<FAssetData> Assets, FName BaseSource, TArray<FString> PathKeys)
+	{
+		TSharedRef<FContentSourceDragDropOp> Operation = MakeShared<FContentSourceDragDropOp>();
+		Operation->BaseSource = BaseSource;
+		Operation->PathKeys = MoveTemp(PathKeys);
+		// The drop operations of the viewports read the dragged asset from its TEDS asset row, which a class has not
+		Operation->AddedAssetRows = MakeUnique<FScopedAssetRows>(Assets);
+		Operation->Init(MoveTemp(Assets), TArray<FString>(), TScriptInterface<IAssetFactoryInterface>());
+		Operation->Construct();
+		return Operation;
+	}
+
+	FContentSourceDragDropOp::~FContentSourceDragDropOp() = default;
 
 	void FContentSourceDragDropOp::OnDrop(bool bDropWasHandled, const FPointerEvent& MouseEvent)
 	{

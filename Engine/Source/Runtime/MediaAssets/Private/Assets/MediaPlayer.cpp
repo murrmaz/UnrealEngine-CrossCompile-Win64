@@ -7,6 +7,7 @@
 #include "AsyncFunctionResult/AsyncFunctionResultVoid.h"
 #include "Containers/Ticker.h"
 #include "Engine/Engine.h"
+#include "IMediaCache.h"
 #include "IMediaClock.h"
 #include "IMediaControls.h"
 #include "IMediaEventSink.h"
@@ -19,6 +20,7 @@
 #include "Kismet/KismetSystemLibrary.h"
 #include "LatentActions.h"
 #include "Math/Range.h"
+#include "Math/RangeSet.h"
 #include "MediaClockBinding.h"
 #include "MediaHelpers.h"
 #include "MediaPlayerFacade.h"
@@ -57,7 +59,6 @@ FLazyName UMediaPlayer::MediaInfoNameAudioDecoderProvider(TEXT("AudioDecoderProv
 
 namespace UE::MediaAssets::Private
 {
-	/** One line per error, each with the name of the player that reported it. URLs are redacted, as the text can reach the log. */
 	FString FormatErrors(TConstArrayView<FMediaErrorInfo> InErrors)
 	{
 		TArray<FString> Lines;
@@ -762,6 +763,84 @@ TArray<FMediaPlaybackInfoSection> UMediaPlayer::GetPlaybackInfo() const
 	TArray<FMediaPlaybackInfoSection> Sections;
 	PlayerFacade->GetPlaybackInfo(Sections);
 	return Sections;
+}
+
+
+namespace UE::MediaAssets::Private
+{
+	EMediaCacheState ToMediaCacheState(EMediaPlayerCacheState InState)
+	{
+		switch (InState)
+		{
+		case EMediaPlayerCacheState::Pending:
+			return EMediaCacheState::Pending;
+		case EMediaPlayerCacheState::Loading:
+			return EMediaCacheState::Loading;
+		case EMediaPlayerCacheState::Loaded:
+		default:
+			return EMediaCacheState::Loaded;
+		}
+	}
+}
+
+
+TArray<FMediaPlayerTimeRange> UMediaPlayer::GetCacheTimeRanges(EMediaPlayerCacheState InState) const
+{
+	const TSharedPtr<IMediaPlayer, ESPMode::ThreadSafe> NativePlayer = PlayerFacade.IsValid() ? PlayerFacade->GetPlayer() : nullptr;
+	if (!NativePlayer.IsValid() || GetUrl().IsEmpty())
+	{
+		UKismetSystemLibrary::RaiseScriptError(FString::Printf(TEXT("Media player %s has no media open."), *GetPathName()));
+		return TArray<FMediaPlayerTimeRange>();
+	}
+
+	TRangeSet<FTimespan> RangeSet;
+	if (!NativePlayer->GetCache().QueryCacheState(UE::MediaAssets::Private::ToMediaCacheState(InState), RangeSet))
+	{
+		UKismetSystemLibrary::RaiseScriptError(FString::Printf(TEXT("%s does not report the %s cache state (media player %s)."),
+			*GetPlayerName().ToString(), *StaticEnum<EMediaPlayerCacheState>()->GetNameStringByValue(static_cast<int64>(InState)), *GetPathName()));
+		return TArray<FMediaPlayerTimeRange>();
+	}
+
+	TArray<TRange<FTimespan>> Ranges;
+	RangeSet.GetRanges(Ranges);
+
+	TArray<FMediaPlayerTimeRange> Result;
+	Result.Reserve(Ranges.Num());
+	for (const TRange<FTimespan>& Range : Ranges)
+	{
+		if (Range.IsEmpty())
+		{
+			continue;
+		}
+
+		FMediaPlayerTimeRange& TimeRange = Result.AddDefaulted_GetRef();
+		TimeRange.Start = Range.HasLowerBound() ? Range.GetLowerBoundValue() : FTimespan::MinValue();
+		TimeRange.End = Range.HasUpperBound() ? Range.GetUpperBoundValue() : FTimespan::MaxValue();
+	}
+	Result.Sort([](const FMediaPlayerTimeRange& A, const FMediaPlayerTimeRange& B) { return A.Start < B.Start; });
+	return Result;
+}
+
+
+TArray<EMediaPlayerCacheState> UMediaPlayer::GetSupportedCacheStates() const
+{
+	const TSharedPtr<IMediaPlayer, ESPMode::ThreadSafe> NativePlayer = PlayerFacade.IsValid() ? PlayerFacade->GetPlayer() : nullptr;
+	if (!NativePlayer.IsValid() || GetUrl().IsEmpty())
+	{
+		UKismetSystemLibrary::RaiseScriptError(FString::Printf(TEXT("Media player %s has no media open."), *GetPathName()));
+		return TArray<EMediaPlayerCacheState>();
+	}
+
+	TArray<EMediaPlayerCacheState> States;
+	for (EMediaPlayerCacheState State : { EMediaPlayerCacheState::Pending, EMediaPlayerCacheState::Loading, EMediaPlayerCacheState::Loaded })
+	{
+		TRangeSet<FTimespan> Ignored;
+		if (NativePlayer->GetCache().QueryCacheState(UE::MediaAssets::Private::ToMediaCacheState(State), Ignored))
+		{
+			States.Add(State);
+		}
+	}
+	return States;
 }
 
 

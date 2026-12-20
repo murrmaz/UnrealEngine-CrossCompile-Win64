@@ -34,6 +34,8 @@ void FSequencerCommands::RegisterCommands()
 	UI_COMMAND( JumpBackward, "Jump Backward", "Jump the timeline backward a user defined number of frames/times", EUserInterfaceActionType::Button, FInputChord(EModifierKey::Shift, EKeys::Left) );
 	UI_COMMAND( StepToNextKey, "Step to Next Key (Viewport)", "Step to the next key in all viewports and sequencer", EUserInterfaceActionType::Button, FInputChord(EKeys::Period) );
 	UI_COMMAND( StepToPreviousKey, "Step to Previous Key (Viewport)", "Step to the previous key in all viewports and sequencer", EUserInterfaceActionType::Button, FInputChord(EKeys::Comma) );
+	UI_COMMAND( PickwalkToNextKey, "Pickwalk to Next Key", "Move the playhead to the next key on the curves of the selected keys and select the keys there. With no keys selected, walk the curves shown in the Curve Editor.", EUserInterfaceActionType::Button, FInputChord() );
+	UI_COMMAND( PickwalkToPreviousKey, "Pickwalk to Previous Key", "Move the playhead to the previous key on the curves of the selected keys and select the keys there. With no keys selected, walk the curves shown in the Curve Editor.", EUserInterfaceActionType::Button, FInputChord() );
 	UI_COMMAND( StepToNextShot, "Step to Next Shot", "Step to the next shot", EUserInterfaceActionType::Button, FInputChord(EModifierKey::Shift, EKeys::Period) );
 	UI_COMMAND( StepToPreviousShot, "Step to Previous Shot", "Step to the previous shot", EUserInterfaceActionType::Button, FInputChord(EModifierKey::Shift, EKeys::Comma) );
 	UI_COMMAND( SetStartPlaybackRange, "Set Start Playback Range", "Set the start playback range", EUserInterfaceActionType::Button, FInputChord(EKeys::LeftBracket) );

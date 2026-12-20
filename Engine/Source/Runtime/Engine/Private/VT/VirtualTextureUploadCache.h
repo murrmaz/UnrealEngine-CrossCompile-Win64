@@ -191,6 +191,11 @@ public:
 	/** Returns true if underlying allocator within the budget set by r.VT.MaxUploadMemory.  */
 	uint32 IsInMemoryBudget() const;
 
+	/** Staging memory allocated now, and tiles waiting for upload or release, for the pipeline stats. */
+	uint64 GetAllocatedBytes() const { return TileAllocator.TotalAllocatedBytes(); }
+	int32 GetNumPendingUpload() const { return PendingUpload.Num(); }
+	int32 GetNumPendingRelease() const { return PendingRelease.Num(); }
+
 private:
 	/** Get a pool for a format and tile size. */
 	int32 GetOrCreatePoolIndex(EPixelFormat InFormat, uint32 InTileSize);

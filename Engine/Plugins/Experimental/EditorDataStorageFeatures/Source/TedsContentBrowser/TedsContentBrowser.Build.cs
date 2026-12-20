@@ -42,10 +42,12 @@ public class TedsContentBrowser : ModuleRules
 		            "EditorFramework",
 		            "EditorViewport",
 		            "InputCore",
+		            "LevelEditor",
 					"TedsAlerts",
 		            "TedsAssetData",
 		            "ToolMenus",
 		            "ToolWidgets",
+		            "TedsOperations",
 		            "TedsQueryStack",
 		            "TypedElementRuntime",
 		            "UnrealEd"

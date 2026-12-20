@@ -23,7 +23,6 @@
 #include "DynamicRHI.h"
 #include "DynamicRenderScaling.h"
 #include "Engine/Scene.h"
-#include "Engine/World.h"
 #include "Experimental/ConcurrentLinearAllocator.h"
 #include "ExtensibleUniformBuffer.h"
 #include "FrontLayerTranslucency.h"

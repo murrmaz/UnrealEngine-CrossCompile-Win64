@@ -24,7 +24,6 @@
 #include "Async/TaskGraphInterfaces.h"
 #include "BatchedElements.h"
 #include "BlueNoise.h"
-#include "CanvasTypes.h"
 #include "CommonRenderResources.h"
 #include "ComponentRecreateRenderStateContext.h"
 #include "Components/ReflectionCaptureComponent.h"
@@ -5596,15 +5595,9 @@ void FRendererModule::CreateAndInitSingleView(FRHICommandListImmediate& RHICmdLi
 
 extern CORE_API bool GRenderThreadPollingOn;
 
-void FRendererModule::BeginRenderingViewFamily(FCanvas* Canvas, FSceneViewFamily* ViewFamily)
-{
-	BeginRenderingViewFamilies(Canvas, MakeArrayView({ ViewFamily }));
-}
-
-void FRendererModule::BeginRenderingViewFamilies(FCanvas* Canvas, TConstArrayView<FSceneViewFamily*> ViewFamilies)
+void FRendererModule::BeginRenderingViewFamilies(TConstArrayView<FSceneViewFamily*> ViewFamilies, FHitProxyConsumer* HitProxyConsumer, TFunctionRef<void()> FlushCanvas)
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(BeginRenderingViewFamily);
-	check(Canvas);
 	for (FSceneViewFamily* ViewFamily : ViewFamilies)
 	{
 		check(ViewFamily);
@@ -5647,8 +5640,7 @@ void FRendererModule::BeginRenderingViewFamilies(FCanvas* Canvas, TConstArrayVie
 
 	UE::RenderCommandPipe::FSyncScope SyncScope;
 
-	// Flush the canvas first.
-	Canvas->Flush_GameThread();
+	FlushCanvas();
 
 	if (Scene)
 	{
@@ -5724,13 +5716,13 @@ void FRendererModule::BeginRenderingViewFamilies(FCanvas* Canvas, TConstArrayVie
 		FSceneRenderBuilder SceneRenderBuilder(Scene);
 
 		// Update deferred scene captures before creating the main view scene renderers, so custom render passes are available during scene renderer construction
-		bool bShowHitProxies = (Canvas->GetHitProxyConsumer() != nullptr);
+		bool bShowHitProxies = (HitProxyConsumer != nullptr);
 		if (!bShowHitProxies)
 		{
 			SceneCaptureUpdateDeferredCapturesInternal(Scene, ViewFamilies, SceneRenderBuilder);
 		}
 
-		TArray<FViewFamilyRenderInputs*, FConcurrentLinearArrayAllocator> RenderInputs = SceneRenderBuilder.CreateLinkedRenderInputs(ViewFamilies, Canvas->GetHitProxyConsumer());
+		TArray<FViewFamilyRenderInputs*, FConcurrentLinearArrayAllocator> RenderInputs = SceneRenderBuilder.CreateLinkedRenderInputs(ViewFamilies, HitProxyConsumer);
 		SetupDebugViewModes(RenderInputs);
 
 		// Flush if the current show flags can't be merged with the current set renderers already added.
@@ -6036,6 +6028,11 @@ IAllocatedVirtualTexture* FRendererModule::AllocateVirtualTexture(FRHICommandLis
 	return FVirtualTextureSystem::Get().AllocateVirtualTexture(RHICmdList, Desc);
 }
 
+IAllocatedVirtualTexture* FRendererModule::TryAllocateVirtualTexture(FRHICommandListBase& InRHICmdList, FAllocatedVTDescription const& InDesc, FVTAllocationFallback& OutFallback)
+{
+	return FVirtualTextureSystem::Get().TryAllocateVirtualTexture(InRHICmdList, InDesc, OutFallback);
+}
+
 void FRendererModule::DestroyVirtualTexture(IAllocatedVirtualTexture* AllocatedVT)
 {
 	FVirtualTextureSystem::Get().DestroyVirtualTexture(AllocatedVT);
@@ -6074,6 +6071,11 @@ void FRendererModule::AddVirtualTextureProducerDestroyedCallback(const FVirtualT
 uint32 FRendererModule::RemoveAllVirtualTextureProducerDestroyedCallbacks(const void* Baton)
 {
 	return FVirtualTextureSystem::Get().RemoveAllProducerDestroyedCallbacks(Baton);
+}
+
+void FRendererModule::AddVirtualTextureDeferredAllocationCallback(FVTDeferredAllocationFunction* InFunction, void* InBaton)
+{
+	FVirtualTextureSystem::Get().AddDeferredAllocationCallback(InFunction, InBaton);
 }
 
 void FRendererModule::RequestVirtualTextureTiles(const FVector2D& InScreenSpaceSize, int32 InMipLevel)

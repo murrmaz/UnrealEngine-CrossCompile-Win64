@@ -660,14 +660,20 @@ namespace UE::MeshPaintingGpu
 			Worlds.Add(GEditor->GetEditorWorldContext().World());
 		}
 
-		const FBoxSphereBounds WorldBounds(Bounds);
 		LastRuntimeVirtualTextureUpdate.WorldBounds = Bounds;
 		LastRuntimeVirtualTextureUpdate.Components.Reset();
 		for (TObjectIterator<URuntimeVirtualTextureComponent> It(RF_ClassDefaultObject, EInternalObjectFlags::Garbage); It; ++It)
 		{
 			if (Worlds.Contains(It->GetWorld()))
 			{
-				It->Invalidate(WorldBounds, EVTInvalidatePriority::High);
+				// The scene proxy dirties the square around the bounding sphere of the bounds, projected along the volume's Z axis.
+				FBox VolumeBounds = Bounds;
+				if (FMath::Abs(It->GetComponentTransform().GetUnitAxis(EAxis::Z).Z) > 1.0 - UE_KINDA_SMALL_NUMBER)
+				{
+					VolumeBounds.Min.Z = It->Bounds.Origin.Z;
+					VolumeBounds.Max.Z = It->Bounds.Origin.Z;
+				}
+				It->Invalidate(FBoxSphereBounds(VolumeBounds), EVTInvalidatePriority::High);
 				LastRuntimeVirtualTextureUpdate.Components.Add(*It);
 			}
 		}

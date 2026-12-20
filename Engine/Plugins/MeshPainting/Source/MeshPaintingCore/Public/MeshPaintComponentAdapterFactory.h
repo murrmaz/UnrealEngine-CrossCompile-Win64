@@ -5,6 +5,8 @@
 
 #include "Templates/SharedPointer.h"
 
+#define UE_API MESHPAINTINGCORE_API
+
 class IMeshPaintComponentAdapter;
 class UMeshComponent;
 class FReferenceCollector;
@@ -21,3 +23,18 @@ public:
 	virtual void CleanupGlobals() = 0;
 	virtual ~IMeshPaintComponentAdapterFactory() = default;
 };
+
+namespace UE::MeshPaintingCore
+{
+	/**
+	 * Adds a factory that builds adapters for the mesh components it supports. A later registration is tried first, so a
+	 * factory for a more specialized component type wins over the built-in ones. Unregister it before the owning module unloads.
+	 */
+	UE_API void RegisterAdapterFactory(TSharedRef<IMeshPaintComponentAdapterFactory> InFactory);
+	UE_API void UnregisterAdapterFactory(TSharedRef<IMeshPaintComponentAdapterFactory> const& InFactory);
+
+	/** Returns an adapter from the first registered factory that supports the component, or null when none does. */
+	[[nodiscard]] UE_API TSharedPtr<IMeshPaintComponentAdapter> CreateAdapterForMesh(UMeshComponent* InComponent, int32 InPaintingMeshLODIndex);
+}
+
+#undef UE_API

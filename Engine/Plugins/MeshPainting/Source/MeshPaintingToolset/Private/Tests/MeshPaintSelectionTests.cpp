@@ -7,7 +7,6 @@
 #include "Engine/StaticMeshActor.h"
 #include "Engine/World.h"
 #include "IMeshPaintComponentAdapter.h"
-#include "MeshPaintAdapterFactory.h"
 #include "MeshPaintComponentAdapterFactory.h"
 #include "MeshPaintHelpers.h"
 #include "MeshPaintStaticMeshAdapter.h"
@@ -263,13 +262,12 @@ bool FMeshPaintSelectionBalancedHooksTest::RunTest(const FString& Parameters)
 	}
 
 	Tests::FHookState State;
-	TArray<TSharedPtr<IMeshPaintComponentAdapterFactory>>& Factories = FMeshPaintComponentAdapterFactory::FactoryList;
-	const TSharedPtr<IMeshPaintComponentAdapterFactory> Factory = MakeShared<Tests::FHookCountingAdapterFactory>(State);
-	Factories.Insert(Factory, 0);
+	const TSharedRef<IMeshPaintComponentAdapterFactory> Factory = MakeShared<Tests::FHookCountingAdapterFactory>(State);
+	UE::MeshPaintingCore::RegisterAdapterFactory(Factory);
 	Scene.Component->ComponentTags.Add(Tests::FHookCountingAdapterFactory::HookTestTag);
 	ON_SCOPE_EXIT
 	{
-		Factories.Remove(Factory);
+		UE::MeshPaintingCore::UnregisterAdapterFactory(Factory);
 		Scene.Component->ComponentTags.Remove(Tests::FHookCountingAdapterFactory::HookTestTag);
 		Scene.Component->SetForcedLodModel(0);
 	};
@@ -313,6 +311,8 @@ bool FMeshPaintSelectionBalancedHooksTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+// The subsystem is deprecated, this covers it until it is removed.
+PRAGMA_DISABLE_DEPRECATION_WARNINGS
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMeshPaintSelectionSubsystemWithoutSelectionTest, "Editor.MeshPainting.Toolset.Selection.SubsystemWithoutSelection", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
 bool FMeshPaintSelectionSubsystemWithoutSelectionTest::RunTest(const FString& Parameters)
@@ -344,5 +344,6 @@ bool FMeshPaintSelectionSubsystemWithoutSelectionTest::RunTest(const FString& Pa
 	TestFalse(TEXT("No vertex paint support without a selection"), Subsystem->GetSelectionSupportsVertexPaint());
 	return true;
 }
+PRAGMA_ENABLE_DEPRECATION_WARNINGS
 
 #endif

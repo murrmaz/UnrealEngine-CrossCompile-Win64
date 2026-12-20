@@ -26,6 +26,7 @@
 #include "MetasoundEditorModule.h"
 #include "MetasoundEditorNodeClassList.h"
 #include "MetasoundEditorNodeClassSearch.h"
+#include "MetasoundEditorScriptErrors.h"
 #include "MetasoundEditorSettings.h"
 #include "MetasoundEnum.h"
 #include "MetasoundFactory.h"
@@ -352,48 +353,52 @@ UMetasoundGeneratorHandle* UMetaSoundEditorSubsystem::GetPreviewMetaSoundGenerat
 	return Handle;
 }
 
+namespace Metasound::Editor::SubsystemPrivate
+{
+	static TValueOrError<void, FString> PreviewMetaSoundInEditor(UMetaSoundSource* MetaSound, double StartTime)
+	{
+		using namespace UE::Audio::EditorScripting;
+
+		if (!MetaSound)
+		{
+			return MakeError(TEXT("MetaSound must not be None"));
+		}
+
+		if (!FMath::IsFinite(StartTime) || StartTime < 0.0 || StartTime > TNumericLimits<float>::Max())
+		{
+			return MakeError(FString::Printf(TEXT("StartTime must be zero or more, got %g"), StartTime));
+		}
+
+		TValueOrError<void, FString> AccessCheck = UE::Audio::MetaSoundEditorScripting::CheckReadAccess(*MetaSound);
+		if (AccessCheck.HasError())
+		{
+			return AccessCheck;
+		}
+
+		// Without the interface the generator ignores StartTime and plays from the start.
+		if (StartTime > 0.0 && !MetaSound->IsInterfaceDeclared(Metasound::Frontend::SourceStartTimeInterface::GetVersion()))
+		{
+			return MakeError(FString::Printf(TEXT("'%s' doesn't implement the Start Time interface, so it can only play from the start"), *ToDisplayPath(MetaSound)));
+		}
+
+		const TSharedPtr<FEditor> Editor = FGraphBuilder::GetEditorForMetasound(*MetaSound);
+		if (!Editor.IsValid())
+		{
+			return MakeError(FString::Printf(TEXT("'%s' has no open MetaSound editor; open one with AssetEditorSubsystem first"), *ToDisplayPath(MetaSound)));
+		}
+
+		if (!Editor->Play(static_cast<float>(StartTime)))
+		{
+			const TCHAR* Reason = Editor->HasGraphErrors() ? TEXT("has graph errors; fix them in its editor first") : TEXT("couldn't start playing in its editor");
+			return MakeError(FString::Printf(TEXT("'%s' %s"), *ToDisplayPath(MetaSound), Reason));
+		}
+		return MakeValue();
+	}
+}
+
 void UMetaSoundEditorSubsystem::PreviewMetaSoundInEditor(UMetaSoundSource* MetaSound, double StartTime)
 {
-	using namespace Metasound::Editor;
-	using namespace UE::Audio::EditorScripting;
-
-	const TCHAR* FunctionName = TEXT("PreviewMetaSoundInEditor");
-	if (!MetaSound)
-	{
-		RaiseError(FunctionName, TEXT("MetaSound must not be None"));
-		return;
-	}
-
-	if (!FMath::IsFinite(StartTime) || StartTime < 0.0 || StartTime > TNumericLimits<float>::Max())
-	{
-		RaiseError(FunctionName, FString::Printf(TEXT("StartTime must be zero or more, got %g"), StartTime));
-		return;
-	}
-
-	if (!CheckCanReadAsset(FunctionName, MetaSound))
-	{
-		return;
-	}
-
-	// Without the interface the generator ignores StartTime and plays from the start.
-	if (StartTime > 0.0 && !MetaSound->IsInterfaceDeclared(Metasound::Frontend::SourceStartTimeInterface::GetVersion()))
-	{
-		RaiseError(FunctionName, FString::Printf(TEXT("'%s' doesn't implement the Start Time interface, so it can only play from the start"), *ToDisplayPath(MetaSound)));
-		return;
-	}
-
-	const TSharedPtr<FEditor> Editor = FGraphBuilder::GetEditorForMetasound(*MetaSound);
-	if (!Editor.IsValid())
-	{
-		RaiseError(FunctionName, FString::Printf(TEXT("'%s' has no open MetaSound editor; open one with AssetEditorSubsystem first"), *ToDisplayPath(MetaSound)));
-		return;
-	}
-
-	if (!Editor->Play(static_cast<float>(StartTime)))
-	{
-		const TCHAR* Reason = Editor->HasGraphErrors() ? TEXT("has graph errors; fix them in its editor first") : TEXT("couldn't start playing in its editor");
-		RaiseError(FunctionName, FString::Printf(TEXT("'%s' %s"), *ToDisplayPath(MetaSound), Reason));
-	}
+	UE::Audio::MetaSoundEditorScripting::ValueOrRaise(TEXT("PreviewMetaSoundInEditor"), Metasound::Editor::SubsystemPrivate::PreviewMetaSoundInEditor(MetaSound, StartTime));
 }
 
 UMetaSoundEditorSubsystem& UMetaSoundEditorSubsystem::GetChecked()
@@ -1013,29 +1018,33 @@ namespace Metasound::Editor::SubsystemPrivate
 	PRAGMA_ENABLE_EXPERIMENTAL_WARNINGS
 }
 
+namespace Metasound::Editor::SubsystemPrivate
+{
+	static TValueOrError<FMetaSoundNodeClassPins, FString> DescribeNodeClass(const FMetasoundFrontendClassName& ClassName)
+	{
+		if (IsRestrictedMode())
+		{
+			return MakeError(RestrictedModeError);
+		}
+
+		const TOptional<FMetasoundFrontendClass> Match = UMetaSoundEditorSubsystem::GetConstChecked().FindOrRegisterHighestClass(ClassName);
+		// A gated class reads as unknown, so scripts can't find it this way either.
+		if (!Match.IsSet() || !Metasound::Frontend::IsNodeClassOffered(Match->Metadata.GetAccessFlags()))
+		{
+			return MakeError(FString::Printf(
+				TEXT("No registered MetaSound class '%s.%s.%s'. FindNodeClasses lists the class names."),
+				*NodeClass::SegmentName(ClassName.Namespace), *NodeClass::SegmentName(ClassName.Name),
+				*NodeClass::SegmentName(ClassName.Variant)));
+		}
+		FMetaSoundNodeClassPins Pins(Match->GetDefaultInterface());
+		AddAllowedTypeNames(*Match, Pins);
+		return MakeValue(MoveTemp(Pins));
+	}
+}
+
 FMetaSoundNodeClassPins UMetaSoundEditorSubsystem::DescribeNodeClass(const FMetasoundFrontendClassName& ClassName)
 {
-	using namespace Metasound::Editor;
-
-	if (SubsystemPrivate::IsRestrictedMode())
-	{
-		UE::Audio::EditorScripting::RaiseError(TEXT("DescribeNodeClass"), SubsystemPrivate::RestrictedModeError);
-		return FMetaSoundNodeClassPins();
-	}
-
-	const TOptional<FMetasoundFrontendClass> Match = GetConstChecked().FindOrRegisterHighestClass(ClassName);
-	// A gated class reads as unknown, so scripts can't find it this way either.
-	if (!Match.IsSet() || !Metasound::Frontend::IsNodeClassOffered(Match->Metadata.GetAccessFlags()))
-	{
-		UE::Audio::EditorScripting::RaiseError(TEXT("DescribeNodeClass"), FString::Printf(
-			TEXT("No registered MetaSound class '%s.%s.%s'. FindNodeClasses lists the class names."),
-			*NodeClass::SegmentName(ClassName.Namespace), *NodeClass::SegmentName(ClassName.Name),
-			*NodeClass::SegmentName(ClassName.Variant)));
-		return FMetaSoundNodeClassPins();
-	}
-	FMetaSoundNodeClassPins Pins(Match->GetDefaultInterface());
-	SubsystemPrivate::AddAllowedTypeNames(*Match, Pins);
-	return Pins;
+	return UE::Audio::MetaSoundEditorScripting::ValueOrRaise(TEXT("DescribeNodeClass"), Metasound::Editor::SubsystemPrivate::DescribeNodeClass(ClassName));
 }
 
 namespace Metasound::Editor::SubsystemPrivate
@@ -1088,21 +1097,26 @@ TArray<FMetaSoundDataTypeInfo> UMetaSoundEditorSubsystem::GetGraphMemberDataType
 	return Results;
 }
 
+namespace Metasound::Editor::SubsystemPrivate
+{
+	static TValueOrError<FMetaSoundDataTypeInfo, FString> GetDataTypeInfo(FName DataTypeName)
+	{
+		const Frontend::IDataTypeRegistry& Registry = Frontend::IDataTypeRegistry::Get();
+		// FindDataTypeRegistryEntry logs an error on a miss; an unknown name is a script mistake.
+		const Frontend::IDataTypeRegistryEntry* Entry = Registry.IsRegistered(DataTypeName) ? Registry.FindDataTypeRegistryEntry(DataTypeName) : nullptr;
+		if (!Entry || Entry->GetDataTypeInfo().bIsVariable)
+		{
+			return MakeError(FString::Printf(
+				TEXT("No registered MetaSound data type '%s'. Call GetGraphMemberDataTypes to list the names."),
+				*DataTypeName.ToString()));
+		}
+		return MakeValue(MakeDataTypeInfo(Registry, Entry->GetDataTypeInfo()));
+	}
+}
+
 FMetaSoundDataTypeInfo UMetaSoundEditorSubsystem::GetDataTypeInfo(FName DataTypeName)
 {
-	using namespace Metasound::Frontend;
-
-	const IDataTypeRegistry& Registry = IDataTypeRegistry::Get();
-	// FindDataTypeRegistryEntry logs an error on a miss; an unknown name is a script mistake.
-	const IDataTypeRegistryEntry* Entry = Registry.IsRegistered(DataTypeName) ? Registry.FindDataTypeRegistryEntry(DataTypeName) : nullptr;
-	if (!Entry || Entry->GetDataTypeInfo().bIsVariable)
-	{
-		UE::Audio::EditorScripting::RaiseError(TEXT("GetDataTypeInfo"), FString::Printf(
-			TEXT("No registered MetaSound data type '%s'. Call GetGraphMemberDataTypes to list the names."),
-			*DataTypeName.ToString()));
-		return FMetaSoundDataTypeInfo();
-	}
-	return Metasound::Editor::SubsystemPrivate::MakeDataTypeInfo(Registry, Entry->GetDataTypeInfo());
+	return UE::Audio::MetaSoundEditorScripting::ValueOrRaise(TEXT("GetDataTypeInfo"), Metasound::Editor::SubsystemPrivate::GetDataTypeInfo(DataTypeName));
 }
 
 TArray<FMetasoundFrontendVersion> UMetaSoundEditorSubsystem::GetAllInterfaces()
@@ -1112,31 +1126,38 @@ TArray<FMetasoundFrontendVersion> UMetaSoundEditorSubsystem::GetAllInterfaces()
 	return Versions;
 }
 
+namespace Metasound::Editor::SubsystemPrivate
+{
+	static TValueOrError<FMetaSoundInterfaceInfo, FString> GetInterfaceInfo(FName InterfaceName)
+	{
+		FMetasoundFrontendInterface Interface;
+		if (!Frontend::ISearchEngine::Get().FindInterfaceWithHighestVersion(InterfaceName, Interface))
+		{
+			return MakeError(FString::Printf(
+				TEXT("No registered MetaSound interface '%s'. Call GetAllInterfaces to list the names."), *InterfaceName.ToString()));
+		}
+
+		FMetaSoundInterfaceInfo Info;
+		Info.Version = Interface.Metadata.Version;
+		Info.Description = Interface.Metadata.Description.ToString();
+		for (const FMetasoundFrontendInterfaceUClassOptions& Options : Interface.Metadata.UClassOptions)
+		{
+			FMetaSoundInterfaceClassOptions& ClassOptions = Info.UClassOptions.AddDefaulted_GetRef();
+			ClassOptions.ClassPath = Options.ClassPath.ToString();
+			ClassOptions.bIsModifiable = Options.bIsModifiable;
+			ClassOptions.bIsDefault = Options.bIsDefault;
+		}
+
+		FMetaSoundNodeClassPins Pins(Interface);
+		Info.Inputs = MoveTemp(Pins.Inputs);
+		Info.Outputs = MoveTemp(Pins.Outputs);
+		return MakeValue(MoveTemp(Info));
+	}
+}
+
 FMetaSoundInterfaceInfo UMetaSoundEditorSubsystem::GetInterfaceInfo(FName InterfaceName)
 {
-	FMetasoundFrontendInterface Interface;
-	if (!Metasound::Frontend::ISearchEngine::Get().FindInterfaceWithHighestVersion(InterfaceName, Interface))
-	{
-		UE::Audio::EditorScripting::RaiseError(TEXT("GetInterfaceInfo"), FString::Printf(
-			TEXT("No registered MetaSound interface '%s'. Call GetAllInterfaces to list the names."), *InterfaceName.ToString()));
-		return FMetaSoundInterfaceInfo();
-	}
-
-	FMetaSoundInterfaceInfo Info;
-	Info.Version = Interface.Metadata.Version;
-	Info.Description = Interface.Metadata.Description.ToString();
-	for (const FMetasoundFrontendInterfaceUClassOptions& Options : Interface.Metadata.UClassOptions)
-	{
-		FMetaSoundInterfaceClassOptions& ClassOptions = Info.UClassOptions.AddDefaulted_GetRef();
-		ClassOptions.ClassPath = Options.ClassPath.ToString();
-		ClassOptions.bIsModifiable = Options.bIsModifiable;
-		ClassOptions.bIsDefault = Options.bIsDefault;
-	}
-
-	FMetaSoundNodeClassPins Pins(Interface);
-	Info.Inputs = MoveTemp(Pins.Inputs);
-	Info.Outputs = MoveTemp(Pins.Outputs);
-	return Info;
+	return UE::Audio::MetaSoundEditorScripting::ValueOrRaise(TEXT("GetInterfaceInfo"), Metasound::Editor::SubsystemPrivate::GetInterfaceInfo(InterfaceName));
 }
 
 #undef LOCTEXT_NAMESPACE // "MetaSoundEditor"

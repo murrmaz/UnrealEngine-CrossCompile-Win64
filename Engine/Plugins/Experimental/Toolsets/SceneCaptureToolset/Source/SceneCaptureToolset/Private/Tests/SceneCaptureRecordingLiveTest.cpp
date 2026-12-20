@@ -5,9 +5,12 @@
 
 #if WITH_DEV_AUTOMATION_TESTS && WITH_EDITOR && WITH_SCENECAPTURE_REALTIME_RECORDER
 
+#include "CanvasTypes.h"
 #include "Containers/Ticker.h"
+#include "Debug/DebugDrawService.h"
 #include "Editor.h"
 #include "Editor/EditorEngine.h"
+#include "Engine/Canvas.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
@@ -37,6 +40,7 @@
 #include "Recording/SceneCaptureRecorder.h"
 #include "SceneCaptureRecordingTypes.h"
 #include "SceneCaptureToolset.h"
+#include "SceneCaptureAsyncTestUtils.h"
 #include "SEditorViewport.h"
 #include "Slate/SceneViewport.h"
 #include "Subsystems/AssetEditorSubsystem.h"
@@ -397,6 +401,22 @@ BEGIN_DEFINE_SPEC(FSceneCaptureRecordingLiveSpec, "AIAssistant.Toolsets.SceneCap
 		}, MoveTemp(Then), Done);
 	}
 
+	/**
+	 * Polls until Async completes, then runs Then with what it completed with. This spec's LatentIt steps are driven by the core ticker,
+	 * so the wait polls there like WaitUntil: a latent automation command queued from a tick would sit behind the step awaiting Done.
+	 */
+	void WaitForCapture(UToolCallAsyncResultSceneCapture* Async, TFunction<void(SceneCaptureTestUtils::FCaptureOutcome&&)> Then, const FDoneDelegate& Done)
+	{
+		const TSharedRef<TStrongObjectPtr<UToolCallAsyncResultSceneCapture>> Held = MakeShared<TStrongObjectPtr<UToolCallAsyncResultSceneCapture>>(Async);
+		WaitUntil(TEXT("the capture to complete"), [Held]()
+		{
+			return !Held->IsValid() || (*Held)->bIsComplete;
+		}, [Held, Then = MoveTemp(Then)]()
+		{
+			Then(SceneCaptureTestUtils::ReadCapture(Held->Get()));
+		}, Done);
+	}
+
 	/** Starts a recording that must succeed. Returns false, having failed the test, if it does not. */
 	bool StartRecording(const FSceneCaptureRecordingOptions& Options)
 	{
@@ -754,19 +774,60 @@ void FSceneCaptureRecordingLiveSpec::Define()
 			// Ending PIE right after it starts cancels the network service registration, which logs an error
 			WaitSeconds(2.0, [this, Done, RedBlock]()
 			{
-				const FSceneCaptureResult Capture = USceneCaptureToolset::CaptureGameViewport(GEditor->PlayWorld);
-				GEditor->PlayWorld->GetGameViewport()->RemoveViewportWidgetContent(RedBlock);
-
-				TArray<uint8> Png;
-				FImage Image;
-				if (TestTrue(TEXT("Capture decodes"),
-					FBase64::Decode(Capture.Image.Data, Png) && FImageUtils::DecompressImage(Png.GetData(), Png.Num(), Image)))
+				WaitForCapture(USceneCaptureToolset::CaptureGameViewport(GEditor->PlayWorld), [this, Done, RedBlock](SceneCaptureTestUtils::FCaptureOutcome&& Outcome)
 				{
-					const FColor Center = Image.AsBGRA8()[Image.SizeY / 2 * Image.SizeX + Image.SizeX / 2];
-					TestTrue(FString::Printf(TEXT("Center pixel %s is the red block"), *Center.ToString()),
-						Center.R > 200 && Center.G < 50 && Center.B < 50);
-				}
-				Done.Execute();
+					const FSceneCaptureResult& Capture = Outcome.Result;
+					GEditor->PlayWorld->GetGameViewport()->RemoveViewportWidgetContent(RedBlock);
+
+					TArray<uint8> Png;
+					FImage Image;
+					if (TestTrue(TEXT("Capture decodes"),
+						FBase64::Decode(Capture.Image.Data, Png) && FImageUtils::DecompressImage(Png.GetData(), Png.Num(), Image)))
+					{
+						const FColor Center = Image.AsBGRA8()[Image.SizeY / 2 * Image.SizeX + Image.SizeX / 2];
+						TestTrue(FString::Printf(TEXT("Center pixel %s is the red block"), *Center.ToString()),
+							Center.R > 200 && Center.G < 50 && Center.B < 50);
+					}
+					Done.Execute();
+				}, Done);
+			}, Done);
+		}, Done);
+	});
+
+	LatentIt(TEXT("CaptureGameViewportIncludesTheDebugCanvas"), FTimespan::FromSeconds(300.0), [this](const FDoneDelegate& Done)
+	{
+		if (!bLive)
+		{
+			Done.Execute();
+			return;
+		}
+		StartPIE([this, Done]()
+		{
+			// A red tile over the whole viewport, drawn on the debug canvas the way showdebug and stat text are
+			const FDebugDrawerHandle DebugDrawHandle = UDebugDrawService::Register(TEXT("Game"), FDebugDrawDelegate::CreateLambda(
+				[] AUTORTFM_ENABLE (UCanvas* Canvas, APlayerController*)
+				{
+					Canvas->Canvas->DrawTile(0.0, 0.0, Canvas->ClipX, Canvas->ClipY, 0.f, 0.f, 1.f, 1.f, FLinearColor::Red);
+				}));
+			WaitSeconds(2.0, [this, Done, DebugDrawHandle]()
+			{
+				// PIE reads the window before CaptureGameViewport returns, so the tile can go now
+				UToolCallAsyncResultSceneCapture* const Async = USceneCaptureToolset::CaptureGameViewport(GEditor->PlayWorld);
+				UDebugDrawService::Unregister(DebugDrawHandle);
+				WaitForCapture(Async, [this, Done](SceneCaptureTestUtils::FCaptureOutcome&& Outcome)
+				{
+					const FSceneCaptureResult& Capture = Outcome.Result;
+					TArray<uint8> Png;
+					FImage Image;
+					if (TestTrue(TEXT("Capture decodes"),
+						FBase64::Decode(Capture.Image.Data, Png) && FImageUtils::DecompressImage(Png.GetData(), Png.Num(), Image)))
+					{
+						const FColor Center = Image.AsBGRA8()[Image.SizeY / 2 * Image.SizeX + Image.SizeX / 2];
+						TestTrue(FString::Printf(TEXT("Center pixel %s is the red debug tile"), *Center.ToString()),
+							Center.R > 200 && Center.G < 50 && Center.B < 50);
+					}
+					Done.Execute();
+				}, Done);
 			}, Done);
 		}, Done);
 	});
@@ -791,13 +852,16 @@ void FSceneCaptureRecordingLiveSpec::Define()
 				}
 				const EVisibility Visibility = ViewportWidget->GetVisibility();
 				ViewportWidget->SetVisibility(EVisibility::Collapsed);
-				const FSceneCaptureResult Capture = USceneCaptureToolset::CaptureGameViewport(GEditor->PlayWorld);
-				ViewportWidget->SetVisibility(Visibility);
+				WaitForCapture(USceneCaptureToolset::CaptureGameViewport(GEditor->PlayWorld), [this, Done, ViewportWidget, Visibility](SceneCaptureTestUtils::FCaptureOutcome&& Outcome)
+				{
+					ViewportWidget->SetVisibility(Visibility);
 
-				TestFalse(TEXT("Capture has an image"), Capture.Image.Data.IsEmpty());
-				TestTrue(TEXT("Capture warns that the UI is left out"), Capture.Warnings.ContainsByPredicate(
-					[](const FString& Warning) { return Warning.Contains(TEXT("could not be captured")); }));
-				Done.Execute();
+					const FSceneCaptureResult& Capture = Outcome.Result;
+					TestFalse(TEXT("Capture has an image"), Capture.Image.Data.IsEmpty());
+					TestTrue(TEXT("Capture warns that the UI is left out"), Capture.Warnings.ContainsByPredicate(
+						[](const FString& Warning) { return Warning.Contains(TEXT("could not be captured")); }));
+					Done.Execute();
+				}, Done);
 			}, Done);
 		}, Done);
 	});
@@ -1521,12 +1585,29 @@ void FSceneCaptureRecordingLiveSpec::Define()
 		}
 		OpenCubeEditor([this, Done](const FSceneCaptureEditorViewport& Cube)
 		{
-			const FSceneCaptureResult ById = USceneCaptureToolset::CaptureEditorViewport({}, {}, false, Cube.ViewportId);
-			TestFalse(TEXT("Capturing the cube editor by id returns an image"), ById.Image.Data.IsEmpty());
-			TestEqual(TEXT("The capture names the cube editor"), ById.Metadata.ViewSource, Cube.DisplayName);
-			TestEqual(TEXT("The capture is the cube editor's size"), FIntPoint(ById.Width, ById.Height), Cube.Size);
-			TestTrue(TEXT("The capture is marked as an editor viewport readback"), ById.Metadata.Path == ESceneCapturePath::EditorViewport);
-			TestFalse(TEXT("The cube editor's preview world is not reported as capturable"), ById.Metadata.World.bCanCapture);
+			// The captures are checked as they complete, and the step is done once all of them have been.
+			const TSharedRef<int32> Pending = MakeShared<int32>(0);
+			// A timeout in any of the waits finishes the step, once.
+			const TSharedRef<bool> bFinished = MakeShared<bool>(false);
+			const FDoneDelegate DoneOnce = FDoneDelegate::CreateLambda([Done, bFinished]()
+			{
+				if (!*bFinished)
+				{
+					*bFinished = true;
+					Done.Execute();
+				}
+			});
+			++*Pending;
+			WaitForCapture(USceneCaptureToolset::CaptureEditorViewport({}, {}, false, Cube.ViewportId), [this, Cube, Pending](SceneCaptureTestUtils::FCaptureOutcome&& ByIdOutcome)
+			{
+				const FSceneCaptureResult& ById = ByIdOutcome.Result;
+				TestFalse(TEXT("Capturing the cube editor by id returns an image"), ById.Image.Data.IsEmpty());
+				TestEqual(TEXT("The capture names the cube editor"), ById.Metadata.ViewSource, Cube.DisplayName);
+				TestEqual(TEXT("The capture is the cube editor's size"), FIntPoint(ById.Width, ById.Height), Cube.Size);
+				TestTrue(TEXT("The capture is marked as an editor viewport readback"), ById.Metadata.Path == ESceneCapturePath::EditorViewport);
+				TestFalse(TEXT("The cube editor's preview world is not reported as capturable"), ById.Metadata.World.bCanCapture);
+				--*Pending;
+			}, DoneOnce);
 
 			const TSharedPtr<SEditorViewport> CubeWidget = SceneCaptureRecording::FindEditorViewportForTesting(Cube.ViewportId);
 			const TSharedPtr<FSceneViewport> CubeSceneViewport = CubeWidget ? CubeWidget->GetSceneViewport() : nullptr;
@@ -1534,10 +1615,7 @@ void FSceneCaptureRecordingLiveSpec::Define()
 			if (TestTrue(TEXT("The cube editor's SViewport is found"), CubeViewportWidget.IsValid()))
 			{
 				FSlateApplication::Get().SetUserFocus(0, CubeViewportWidget, EFocusCause::Mouse);
-				const FSceneCaptureResult Default = USceneCaptureToolset::CaptureEditorViewport({}, {});
-				TestTrue(FString::Printf(TEXT("With no ViewportId, the level viewport is captured rather than the focused cube editor: '%s'"), *Default.Metadata.ViewSource),
-					Default.Metadata.ViewSource != Cube.DisplayName && Default.Metadata.ViewSource.StartsWith(TEXT("Level Viewport")));
-				TestTrue(TEXT("The level viewport's world is reported as capturable"), Default.Metadata.World.bCanCapture);
+				// The viewport the default capture resolves to is the one active when it is requested, not when it completes.
 				FString SnapshotViewportName;
 				for (const FSceneCaptureEditorViewport& Viewport : USceneCaptureToolset::ListEditorViewports())
 				{
@@ -1547,7 +1625,16 @@ void FSceneCaptureRecordingLiveSpec::Define()
 						SnapshotViewportName = Viewport.DisplayName;
 					}
 				}
-				TestEqual(TEXT("With no ViewportId, the capture is of the viewport GetActiveEditorView snapshots"), Default.Metadata.ViewSource, SnapshotViewportName);
+				++*Pending;
+				WaitForCapture(USceneCaptureToolset::CaptureEditorViewport({}, {}), [this, Cube, SnapshotViewportName, Pending](SceneCaptureTestUtils::FCaptureOutcome&& DefaultOutcome)
+				{
+					const FSceneCaptureResult& Default = DefaultOutcome.Result;
+					TestTrue(FString::Printf(TEXT("With no ViewportId, the level viewport is captured rather than the focused cube editor: '%s'"), *Default.Metadata.ViewSource),
+						Default.Metadata.ViewSource != Cube.DisplayName && Default.Metadata.ViewSource.StartsWith(TEXT("Level Viewport")));
+					TestTrue(TEXT("The level viewport's world is reported as capturable"), Default.Metadata.World.bCanCapture);
+					TestEqual(TEXT("With no ViewportId, the capture is of the viewport GetActiveEditorView snapshots"), Default.Metadata.ViewSource, SnapshotViewportName);
+					--*Pending;
+				}, DoneOnce);
 			}
 
 			{
@@ -1574,22 +1661,25 @@ void FSceneCaptureRecordingLiveSpec::Define()
 			}
 
 			{
-				UE::ToolsetRegistry::FToolCallExceptionHandler Handler;
-				FSceneCaptureResult Unknown;
 				const FGuid UnknownId = FGuid::NewGuid();
-				Handler.CaptureErrorsIn([&Unknown, &UnknownId]()
-				{
-					Unknown = USceneCaptureToolset::CaptureEditorViewport({}, {}, false, UnknownId);
-				});
-				TestTrue(FString::Printf(TEXT("An unknown ViewportId is an error naming it: '%s'"), *Handler.GetException()),
-					Handler.GetException().Contains(UnknownId.ToString(EGuidFormats::DigitsWithHyphens)));
-				TestTrue(TEXT("An unknown ViewportId captures nothing"), Unknown.Image.Data.IsEmpty());
+				// An unknown id fails validation, so the result is complete as soon as the tool returns.
+				const SceneCaptureTestUtils::FCaptureOutcome Unknown = SceneCaptureTestUtils::ReadCapture(USceneCaptureToolset::CaptureEditorViewport({}, {}, false, UnknownId));
+				TestTrue(FString::Printf(TEXT("An unknown ViewportId is an error naming it: '%s'"), *Unknown.Error),
+					Unknown.Error.Contains(UnknownId.ToString(EGuidFormats::DigitsWithHyphens)));
+				TestTrue(TEXT("An unknown ViewportId captures nothing"), Unknown.Result.Image.Data.IsEmpty());
 			}
-			Done.Execute();
+			WaitUntil(TEXT("the captures to be checked"), [Pending]()
+			{
+				return *Pending == 0;
+			}, [DoneOnce]()
+			{
+				DoneOnce.Execute();
+			}, DoneOnce);
 		}, Done);
 	});
 
-	LatentIt(TEXT("ScreenshotRefusesHiddenViewport"), FTimespan::FromSeconds(180.0), [this](const FDoneDelegate& Done)
+	LatentIt(TEXT("ScreenshotRefusesHiddenViewport"),
+ FTimespan::FromSeconds(180.0), [this](const FDoneDelegate& Done)
 	{
 		if (!bLive)
 		{
@@ -1607,15 +1697,11 @@ void FSceneCaptureRecordingLiveSpec::Define()
 			}
 			HiddenWindow = CubeWindow;
 			CubeWindow->HideWindow();
-			UE::ToolsetRegistry::FToolCallExceptionHandler Handler;
-			FSceneCaptureResult Hidden;
-			Handler.CaptureErrorsIn([&Hidden, &Cube]()
-			{
-				Hidden = USceneCaptureToolset::CaptureEditorViewport({}, {}, false, Cube.ViewportId);
-			});
-			TestTrue(FString::Printf(TEXT("A hidden viewport is an error: '%s'"), *Handler.GetException()),
-				Handler.GetException().Contains(TEXT("is in a background tab or a hidden or minimized window")));
-			TestTrue(TEXT("A hidden viewport captures nothing"), Hidden.Image.Data.IsEmpty());
+			// A hidden viewport fails validation, so the result is complete as soon as the tool returns.
+			const SceneCaptureTestUtils::FCaptureOutcome Hidden = SceneCaptureTestUtils::ReadCapture(USceneCaptureToolset::CaptureEditorViewport({}, {}, false, Cube.ViewportId));
+			TestTrue(FString::Printf(TEXT("A hidden viewport is an error: '%s'"), *Hidden.Error),
+				Hidden.Error.Contains(TEXT("is in a background tab or a hidden or minimized window")));
+			TestTrue(TEXT("A hidden viewport captures nothing"), Hidden.Result.Image.Data.IsEmpty());
 			Done.Execute();
 		}, Done);
 	});

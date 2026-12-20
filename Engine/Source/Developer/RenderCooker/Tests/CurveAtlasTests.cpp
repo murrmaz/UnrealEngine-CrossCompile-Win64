@@ -82,6 +82,25 @@ static void ReleasePackage(UPackage& Package)
 		});
 }
 
+TEST_CASE("RenderCooker::A curve atlas declares the editor-only data it constructs on load", "[RenderCooker][Textures]")
+{
+	// Atlases saved before the curves moved create the editor-only data on load, so the cook must know the atlas constructs it
+	TArray<FTopLevelAssetPath> ConstructClasses;
+	UCurveLinearColorAtlas::StaticClass()->CallDeclareConstructClasses(ConstructClasses);
+	CHECK(ConstructClasses.Contains(FTopLevelAssetPath(UCurveLinearColorAtlasEditorOnlyData::StaticClass())));
+}
+
+TEST_CASE("RenderCooker::A curve atlas class default finds no curves", "[RenderCooker][Textures]")
+{
+	// Class defaults have no editor-only data, so lookups on them find nothing instead of asserting
+	const UCurveLinearColorAtlas* Default = GetDefault<UCurveLinearColorAtlas>();
+	const UCurveLinearColor* Curve = GetDefault<UCurveLinearColor>();
+	int32 Index = 0;
+	CHECK_FALSE(Default->GetEditorCurveIndex(Curve, Index));
+	CHECK(Index == INDEX_NONE);
+	CHECK(Default->GetGradientCurves().IsEmpty());
+}
+
 TEST_CASE("RenderCooker::A curve atlas bakes its curves, follows their edits and bakes again on load", "[RenderCooker][Textures]")
 {
 	const FString RootDir = FPaths::ProjectIntermediateDir() / TEXT("CurveAtlasTests") / FGuid::NewGuid().ToString();
@@ -116,19 +135,29 @@ TEST_CASE("RenderCooker::A curve atlas bakes its curves, follows their edits and
 
 	// The texture build host passes an edit of the atlas to its editor data, which bakes one texture-width row per curve
 	EditorData.TextureSize = 4;
-	Atlas->GradientCurves = { Red, Blue };
-	NotifyPropertyChanged(*Atlas, GET_MEMBER_NAME_CHECKED(UCurveLinearColorAtlas, GradientCurves));
+	Atlas->GetGradientCurves() = { Red, Blue };
+	NotifyPropertyChanged(*Atlas->EditorOnlyData, GET_MEMBER_NAME_CHECKED(UCurveLinearColorAtlasEditorOnlyData, GradientCurves));
 	CHECK(FIntPoint(BuildData.Source.GetSizeX(), BuildData.Source.GetSizeY()) == FIntPoint(4, 2));
 	CHECK(RowHasColor(*Atlas, 0, FLinearColor::Red));
 	CHECK(RowHasColor(*Atlas, 1, FLinearColor::Blue));
 
 	int32 Index = INDEX_NONE;
 	float Position = -1.0f;
+	CHECK(Atlas->GetEditorCurveIndex(Blue, Index));
+	CHECK(Index == 1);
+	CHECK(Atlas->GetEditorCurvePosition(Blue, Position));
+	CHECK(Position == 1.0f);
+	UCurveLinearColor* Other = NewObject<UCurveLinearColor>();
+	CHECK(!Atlas->GetEditorCurveIndex(Other, Index));
+	CHECK(Index == INDEX_NONE);
+	CHECK(!Atlas->GetEditorCurvePosition(Other, Position));
+	CHECK(Position == 0.0f);
+
+	// The runtime lookups use the curves when they're loaded
 	CHECK(Atlas->GetCurveIndex(Blue, Index));
 	CHECK(Index == 1);
 	CHECK(Atlas->GetCurvePosition(Blue, Position));
 	CHECK(Position == 1.0f);
-	UCurveLinearColor* Other = NewObject<UCurveLinearColor>();
 	CHECK(!Atlas->GetCurvePosition(Other, Position));
 	CHECK(Position == 0.0f);
 
@@ -151,11 +180,11 @@ TEST_CASE("RenderCooker::A curve atlas bakes its curves, follows their edits and
 	CHECK(Atlas->CanEditChange(AdjustBrightnessProperty));
 
 	// A curve removed from the atlas stops notifying it
-	Atlas->GradientCurves = { Blue };
+	Atlas->GetGradientCurves() = { Blue };
 	Red->OnUpdateCurve.Broadcast(Red, EPropertyChangeType::ValueSet);
 	CHECK(!Red->OnUpdateCurve.IsBoundToObject(Atlas));
-	Atlas->GradientCurves = { Red, Blue };
-	NotifyPropertyChanged(*Atlas, GET_MEMBER_NAME_CHECKED(UCurveLinearColorAtlas, GradientCurves));
+	Atlas->GetGradientCurves() = { Red, Blue };
+	NotifyPropertyChanged(*Atlas->EditorOnlyData, GET_MEMBER_NAME_CHECKED(UCurveLinearColorAtlasEditorOnlyData, GradientCurves));
 
 	EditorData.bDisableAllAdjustments = true;
 	NotifyPropertyChanged(*Atlas, GET_MEMBER_NAME_CHECKED(FCurveAtlasEditorData, bDisableAllAdjustments));
@@ -182,15 +211,43 @@ TEST_CASE("RenderCooker::A curve atlas bakes its curves, follows their edits and
 	CHECK(Loaded->GetPartial<FCurveAtlasEditorData>().bDisableAllAdjustments);
 	CHECK(Loaded->GetPartial<FCurveAtlasEditorData>().TextureSize == 4);
 	CHECK(Loaded->GetPartial<FTextureBuildData>().Source.GetSizeX() == 4);
-	REQUIRE(Loaded->GradientCurves.Num() == 2);
+	REQUIRE(Loaded->GetGradientCurves().Num() == 2);
 	CHECK(RowHasColor(*Loaded, 0, FLinearColor::Green));
 	CHECK(RowHasColor(*Loaded, 1, FLinearColor::Black));
 
 	// A loaded atlas follows the edits of its curves
-	UCurveLinearColor* LoadedBlue = Loaded->GradientCurves[1];
+	UCurveLinearColor* LoadedBlue = Loaded->GetGradientCurves()[1];
 	SetConstantColor(*LoadedBlue, FLinearColor::White);
 	LoadedBlue->OnUpdateCurve.Broadcast(LoadedBlue, EPropertyChangeType::ValueSet);
 	CHECK(RowHasColor(*Loaded, 1, FLinearColor::White));
+
+	// Without its curves, as in a cooked game, the atlas finds a curve's row by the path name it saved
+	{
+		TArray<TObjectPtr<UCurveLinearColor>> LoadedCurves = MoveTemp(Loaded->GetGradientCurves());
+		Loaded->GetGradientCurves().Reset();
+		ON_SCOPE_EXIT
+		{
+			Loaded->GetGradientCurves() = MoveTemp(LoadedCurves);
+		};
+		CHECK(Loaded->GetCurveIndex(LoadedBlue, Index));
+		CHECK(Index == 1);
+		CHECK(Loaded->GetCurvePosition(LoadedBlue, Position));
+		CHECK(Position == 1.0f);
+		CHECK(!Loaded->GetCurvePosition(NewObject<UCurveLinearColor>(), Position));
+		CHECK(Position == 0.0f);
+		CHECK(!Loaded->GetCurveIndex(nullptr, Index));
+		CHECK(Index == INDEX_NONE);
+	}
+
+	// A cooked atlas keeps its rows on load: its curves are editor-only data, so a bake would have nothing to draw
+	SetConstantColor(*LoadedBlue, FLinearColor::Red);
+	UPackage* LoadedPackage = Loaded->GetPackage();
+	LoadedPackage->SetPackageFlags(PKG_Cooked);
+	Loaded->GetPartial<FCurveAtlasEditorData>().BindCurvesAndUpdateTextures();
+	LoadedPackage->ClearPackageFlags(PKG_Cooked);
+	CHECK(RowHasColor(*Loaded, 1, FLinearColor::White));
+	Loaded->GetPartial<FCurveAtlasEditorData>().BindCurvesAndUpdateTextures();
+	CHECK(RowHasColor(*Loaded, 1, FLinearColor::Red));
 
 	// A row samples its curve evenly from time 0 at the first texel to time 1 at the last one. It uses the curve's own color
 	// adjustments, unless the atlas disables all adjustments. A new curve ramps from black at time 0 to white at time 1
@@ -199,8 +256,8 @@ TEST_CASE("RenderCooker::A curve atlas bakes its curves, follows their edits and
 	UCurveLinearColorAtlas* RampAtlas = NewObject<UCurveLinearColorAtlas>();
 	FCurveAtlasEditorData& RampEditorData = RampAtlas->GetPartial<FCurveAtlasEditorData>();
 	RampEditorData.TextureSize = 4;
-	RampAtlas->GradientCurves = { Ramp };
-	NotifyPropertyChanged(*RampAtlas, GET_MEMBER_NAME_CHECKED(UCurveLinearColorAtlas, GradientCurves));
+	RampAtlas->GetGradientCurves() = { Ramp };
+	NotifyPropertyChanged(*RampAtlas->EditorOnlyData, GET_MEMBER_NAME_CHECKED(UCurveLinearColorAtlasEditorOnlyData, GradientCurves));
 	REQUIRE(RampAtlas->GetPartial<FTextureBuildData>().Source.GetSizeX() == 4);
 	CHECK(TexelColor(*RampAtlas, 0, 0).Equals(FLinearColor::Black, 0.01f));
 	CHECK(TexelColor(*RampAtlas, 0, 1).Equals(FLinearColor(1.0f / 6.0f, 1.0f / 6.0f, 1.0f / 6.0f, 1.0f), 0.01f));

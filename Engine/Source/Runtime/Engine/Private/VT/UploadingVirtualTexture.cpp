@@ -16,8 +16,6 @@ DECLARE_MEMORY_STAT(TEXT("Total Header Size"), STAT_TotalHeaderSize, STATGROUP_V
 DECLARE_DWORD_ACCUMULATOR_STAT(TEXT("Total Disk Size (MB)"), STAT_TotalDiskSize, STATGROUP_VirtualTextureMemory);
 DECLARE_DWORD_ACCUMULATOR_STAT(TEXT("Num Tile Headers"), STAT_NumTileHeaders, STATGROUP_VirtualTextureMemory);
 DECLARE_DWORD_ACCUMULATOR_STAT(TEXT("Num Codecs"), STAT_NumCodecs, STATGROUP_VirtualTextureMemory);
-DECLARE_FLOAT_COUNTER_STAT(TEXT("IO Requests Completed (MB)"), STAT_IORequestsComplete, STATGROUP_VirtualTexturing);
-DECLARE_DWORD_COUNTER_STAT(TEXT("Num reads in backoff"), STAT_VTP_NumReadsInBackoff, STATGROUP_VTP);
 
 static TAutoConsoleVariable<int32> CVarVTCodecAgeThreshold(
 	TEXT("r.VT.CodecAgeThreshold"),
@@ -318,7 +316,7 @@ IVirtualTextureFinalizer* FUploadingVirtualTexture::ProducePageData(FRHICommandL
 	uint64 RequestHandle,
 	const FVTProduceTargetLayer* TargetLayers)
 {
-	INC_DWORD_STAT(STAT_VTP_NumUploads);
+	VT_PAGING_STAT_ADD(NumUploads, 1);
 
 	const uint32 SkipBorderSize = (Flags & EVTProducePageFlags::SkipPageBorders) != EVTProducePageFlags::None ? Data->TileBorderSize : 0;
 	return StreamingManager->ProduceTile(RHICmdList, SkipBorderSize, Data->GetNumLayers(), LayerMask, RequestHandle, TargetLayers);
@@ -535,7 +533,7 @@ FVTDataAndStatus FUploadingVirtualTexture::ReadData(FGraphEventArray& OutComplet
 
 	if (IsRangeInBackoff(ChunkIndex, Offset, Size))
 	{
-		INC_DWORD_STAT(STAT_VTP_NumReadsInBackoff);
+		VT_PAGING_STAT_ADD(NumReadsInBackoff, 1);
 		// Saturated rather than Invalid: the tile stays requested and is retried once the backoff expires.
 		return EVTRequestPageStatus::Saturated;
 	}
@@ -585,7 +583,7 @@ FVTDataAndStatus FUploadingVirtualTexture::ReadData(FGraphEventArray& OutComplet
 		// Else it should be VT data that is injected into the DDC (and stream from VT DDC cache)
 		else
 		{
-			SCOPE_CYCLE_COUNTER(STAT_VTP_MakeChunkAvailable);
+			TRACE_CPUPROFILER_EVENT_SCOPE(VirtualTexture_MakeChunkAvailable);
 			check(Chunk.DerivedDataKey.IsEmpty() == false);
 			FString ChunkFileNameDDC;
 
@@ -660,8 +658,7 @@ FVTDataAndStatus FUploadingVirtualTexture::ReadData(FGraphEventArray& OutComplet
 		return EVTRequestPageStatus::Saturated;
 	}
 
-	const float SizeMB = (float)Size / (float)(1024 * 1024);
-	INC_FLOAT_STAT_BY(STAT_IORequestsComplete, SizeMB);
+	VT_PAGING_STAT_ADD(IOBytesRequested, Size);
 	
 	return FVTDataAndStatus(EVTRequestPageStatus::Pending, ReadData);
 }

@@ -13,7 +13,6 @@
 #include "Misc/AutomationTest.h"
 #include "Misc/Optional.h"
 #include "RenderGraphBuilder.h"
-#include "Rendering/RenderCommandPipes.h"
 #include "RenderingThread.h"
 #include "RenderUtils.h"
 #include "RHI.h"

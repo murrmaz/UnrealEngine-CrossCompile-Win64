@@ -304,7 +304,8 @@ void FPlacementModeModule::StartupModule()
 		)
 	);
 
-	if (FSlateApplication::IsInitialized())
+	// The categories in the level editor +Add menu
+	if (FSlateApplication::IsInitialized() && UE::Editor::Features::IsActorAuthoringEnabled())
 	{
 		// Given a Category Name, this will add a section and all the placeable items in that section directly into the menu
 		auto GenerateQuickCreateSection = [this](const FName& SectionName, UToolMenu* InMenu, int MaxItems = 20)
@@ -379,11 +380,7 @@ void FPlacementModeModule::StartupModule()
 		
 		UToolMenu* ContentMenu = UToolMenus::Get()->ExtendMenu("LevelEditor.LevelEditorToolBar.AddQuickMenu");
 		FName CreateSectionName = TEXT("PMQCreateMenu");
-		// Without actor authoring this menu places only entities.
-		const TAttribute<FText> CreateSectionDisplayName = TAttribute<FText>::CreateLambda([]()
-		{
-			return UE::Editor::Features::IsActorAuthoringEnabled() ? LOCTEXT("PMQCreateMenu", "Place Actors") : LOCTEXT("PMQCreateMenuEntities", "Place");
-		});
+		const TAttribute<FText> CreateSectionDisplayName = LOCTEXT("PMQCreateMenu", "Place Actors");
 
 		// Basic is a dynamic entry so that category denies and item restrictions registered after startup still apply to it
 		const FName BasicName = FBuiltInPlacementCategories::Basic();

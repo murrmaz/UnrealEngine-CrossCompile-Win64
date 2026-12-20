@@ -770,7 +770,7 @@ void FGenerationTools::FixLODRequiredBones(const int32 NumLODs
 		// Remap our skeleton bone index into the compact pose bone index we output for
 		const FCompactPoseBoneIndex CompactBoneIndex = BoneContainer.GetCompactPoseIndexFromSkeletonPoseIndex(SkeletonBoneIndex);
 
-		if (ensure(CompactBoneIndex.IsValid()))	// We expect the skeleton bone to map to a valid compact pose bone
+		if (CompactBoneIndex.IsValid())
 		{
 			TargetPose.LocalTransformsView[LODBoneIndex] = SourcePose.Pose[CompactBoneIndex];
 		}
@@ -807,7 +807,7 @@ void FGenerationTools::FixLODRequiredBones(const int32 NumLODs
 		// Remap our skeleton bone index into the compact pose bone index we output for
 		const FCompactPoseBoneIndex CompactBoneIndex = BoneContainer.GetCompactPoseIndexFromSkeletonPoseIndex(SkeletonBoneIndex);
 
-		if (ensure(CompactBoneIndex.IsValid()))	// We expect the skeleton bone to map to a valid compact pose bone
+		if (CompactBoneIndex.IsValid())
 		{
 			TargetPose.Pose[CompactBoneIndex] = SourcePose.LocalTransformsView[LODBoneIndex];
 		}

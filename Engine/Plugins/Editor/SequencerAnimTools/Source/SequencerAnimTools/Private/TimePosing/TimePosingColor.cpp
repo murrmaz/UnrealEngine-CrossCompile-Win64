@@ -8,6 +8,7 @@
 #include "Styling/StyleColors.h"
 #include "TimePosing/Sequencer/TimePosingSequencerExtension.h"
 #include "TimePosing/TimePosingData.h"
+#include "TimePosing/TimePosingRendering.h"
 #include "TimePosing/TimePosingSettings.h"
 #include "TimePosing/TimePosingTool.h"
 
@@ -34,7 +35,8 @@ namespace UE::AIE::TimePosing
 		// Falloff blends from the timeline background (theme Panel color: Sequencer, curve editor, simple view) like the timeline band.
 		const FLinearColor BackgroundColor = FStyleColors::Panel.GetSpecifiedColor();
 		const bool bInCenter = InFrame >= InData.MiddleLeft && InFrame <= InData.MiddleRight;
-		FLinearColor Color = bInCenter ? CenterColor : FMath::Lerp(BackgroundColor, FalloffColor, static_cast<float>(*Weight));
+		const float FalloffAlpha = FMath::Lerp(GetBandOpacityOffset(), 1.0f, static_cast<float>(*Weight));
+		FLinearColor Color = bInCenter ? CenterColor : FMath::Lerp(BackgroundColor, FalloffColor, FalloffAlpha);
 		Color.A = InNormalColor.A;
 		return Color;
 	}
@@ -51,6 +53,7 @@ namespace UE::AIE::TimePosing
 		Hash = HashCombine(Hash, GetTypeHash(Data->MiddleRight));
 		Hash = HashCombine(Hash, GetTypeHash(Data->FarRight));
 		Hash = HashCombine(Hash, GetTypeHash(FStyleColors::Panel.GetSpecifiedColor()));
+		Hash = HashCombine(Hash, GetTypeHash(GetBandOpacityOffset()));
 		if (const UTimePosingSettings* Settings = GetDefault<UTimePosingSettings>())
 		{
 			Hash = HashCombine(Hash, GetTypeHash(Settings->CenterColor));

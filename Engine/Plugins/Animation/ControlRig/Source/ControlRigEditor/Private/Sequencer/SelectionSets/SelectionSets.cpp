@@ -277,6 +277,7 @@ void FActorsWithSelectionSets::SetUpFromSequencer(TSharedPtr<ISequencer>& Sequen
 	//used to seee if we have any left overs
 	TArray<TWeakObjectPtr<AActor>> CurrentSet;
 	ActorsWithSet.GenerateKeyArray(CurrentSet);
+	const TSet<TWeakObjectPtr<AActor>> PreviousActors(CurrentSet);
 
 	
 	if (ULevelSequence* LevelSequence = Cast<ULevelSequence>(Sequencer->GetFocusedMovieSceneSequence()))
@@ -381,6 +382,11 @@ void FActorsWithSelectionSets::SetUpFromSequencer(TSharedPtr<ISequencer>& Sequen
 					if ((Object != Pair.Key) && (Set->Name.EqualTo(Pair.Value.Name)))
 					{
 						Pair.Value.SetSelected(Set->GetSelected());
+						// With nothing selected the panel still lists this actor's sets from LastActiveSelectionSetsSet, so they must still act on its replacement
+						if (!PreviousActors.Contains(Pair.Key))
+						{
+							Pair.Value.bWasSelectedInViewport = Set->bWasSelectedInViewport;
+						}
 						Pair.Value.Color = Set->Color;
 					}
 				}

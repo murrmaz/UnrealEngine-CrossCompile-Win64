@@ -25,6 +25,7 @@ public class SettingsEditor : ModuleRules
                 "CoreUObject",
 				"DesktopPlatform",
 				"DeveloperSettings",
+				"EditorSubsystem",
 				"EditorWidgets",
 				"Engine",
                 "InputCore",

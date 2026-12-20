@@ -14,13 +14,6 @@
 #include "StaticMeshResources.h"
 
 #if WITH_EDITOR
-#include "Misc/ScopedSlowTask.h"
-#include "StaticMeshBuild/StaticMeshBuildEvents.h"
-#endif // #if WITH_EDITOR
-
-#define LOCTEXT_NAMESPACE "StaticMeshEditor"
-
-#if WITH_EDITOR
 bool UStaticMesh::CanBuild() const
 {
 	if (IsTemplate())
@@ -51,68 +44,6 @@ bool UStaticMesh::CanBuild() const
 
 	return true;
 }
-#endif // #if WITH_EDITOR
-
-void UStaticMesh::Build(const FBuildParameters& BuildParameters)
-{
-#if WITH_EDITOR
-	FFormatNamedArguments Args;
-	Args.Add(TEXT("Path"), FText::FromString(GetPathName()));
-	const FText StatusUpdate = FText::Format(LOCTEXT("BeginStaticMeshBuildingTask", "({Path}) Building"), Args);
-	FScopedSlowTask StaticMeshBuildingSlowTask(1, StatusUpdate);
-	if (!BuildParameters.bInSilent)
-	{
-		StaticMeshBuildingSlowTask.MakeDialogDelayed(1.0f);
-	}
-	StaticMeshBuildingSlowTask.EnterProgressFrame(1);
-#endif // #if WITH_EDITOR
-
-	BatchBuild({ this }, BuildParameters, nullptr);
-}
-
-void UStaticMesh::BatchBuild(const TArray<UStaticMesh*>& InStaticMeshes, const FBuildParameters& BuildParameters, TFunction<bool(UStaticMesh*)> InProgressCallback)
-{
-#if WITH_EDITOR
-	// The batch build covers a set of meshes, not one, so it runs on the partial of the class default object.
-	GetMutableDefault<UStaticMesh>()->GetPartial<FStaticMeshBuildEvents>().BatchBuild(InStaticMeshes, BuildParameters, MoveTemp(InProgressCallback));
-#else
-	UE_LOGF(LogStaticMesh, Fatal, "UStaticMesh::Build should not be called on non-editor builds.");
-#endif
-}
-
-void UStaticMesh::Build(bool bInSilent, TArray<FText>* OutErrors)
-{
-	FBuildParameters BuildParameters;
-	BuildParameters.bInSilent = bInSilent;
-	BuildParameters.OutErrors = OutErrors;
-	Build(BuildParameters);
-}
-
-void UStaticMesh::BatchBuild(const TArray<UStaticMesh*>& InStaticMeshes, bool bInSilent, TFunction<bool(UStaticMesh*)> InProgressCallback, TArray<FText>* OutErrors)
-{
-	FBuildParameters BuildParameters;
-	BuildParameters.bInSilent = bInSilent;
-	BuildParameters.OutErrors = OutErrors;
-	BatchBuild(InStaticMeshes, BuildParameters, InProgressCallback);
-}
-
-#if WITH_EDITOR
-
-void UStaticMesh::BeginBuildInternal(FStaticMeshBuildContext* Context)
-{
-	GetPartial<FStaticMeshBuildEvents>().BeginBuild(Context);
-}
-
-bool UStaticMesh::ExecuteBuildInternal(const FBuildParameters& BuildParameters)
-{
-	return GetPartial<FStaticMeshBuildEvents>().ExecuteBuild(BuildParameters);
-}
-
-void UStaticMesh::FinishBuildInternal(const TArray<IStaticMeshComponent*>& InAffectedComponents, bool bHasRenderDataChanged, bool bShouldComputeExtendedBounds)
-{
-	GetPartial<FStaticMeshBuildEvents>().FinishBuild(InAffectedComponents, bHasRenderDataChanged, bShouldComputeExtendedBounds);
-}
-
 #endif // #if WITH_EDITOR
 
 /*------------------------------------------------------------------------------
@@ -457,5 +388,3 @@ void UStaticMesh::FixupZeroTriangleSections()
 }
 
 #endif // #if WITH_EDITOR
-
-#undef LOCTEXT_NAMESPACE

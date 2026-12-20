@@ -14,79 +14,68 @@
 
 class UAnimSequenceTransformProviderDataInstance;
 class UInstancedStaticMeshComponent;
-class UMaterialInterface;
 class UStaticMesh;
 struct FMassEntityManager;
 
-/** 
- * This component handles all the static mesh instances for a MassRepresentationProcessor and is an actor component off a MassVisualizer actor.
- * Meant to be created at runtime and owned by an MassVisualizer actor. Will ensure if placed on a different type of actor. 
+/**
+ * Actor component on AMassVisualizer hosting actor-bound instanced skinned mesh components.
+ * AMassVisualizer itself serves as the attachment owner for legacy Mass-owned ISMCs.
  */
 UCLASS(MinimalAPI)
 class UMassVisualizationComponent : public UActorComponent
 {
 	GENERATED_BODY()
 public:
-
-	/** 
-	 * Get the index of the visual type, will add a new one if does not exist
-	 * @param Desc is the information for the visual that will be instantiated later via AddVisualInstance()
-	 * @return The index of the visual type 
-	 */
+	UE_DEPRECATED(6.0, "Static mesh visualization has moved to UMassRepresentationSubsystem. "
+		"Use UMassRepresentationSubsystem::FindOrAddStaticMeshDesc instead. This function no longer does anything.")
 	MASSREPRESENTATION_API FStaticMeshInstanceVisualizationDescHandle FindOrAddVisualDesc(const FStaticMeshInstanceVisualizationDesc& Desc);
 
-	/** 
-	 * Creates a dedicated visual type described by host Desc and ties ISMComponent to it.
-	 * @note this is a helper function for a common "single ISMComponent" case. Calls AddVisualDescWithISMComponents under the hood.
-	 * @return The index of the visual type 
-	 */
-	MASSREPRESENTATION_API FStaticMeshInstanceVisualizationDescHandle AddVisualDescWithISMComponent(const FStaticMeshInstanceVisualizationDesc& Desc, UInstancedStaticMeshComponent& ISMComponent);
+	UE_DEPRECATED(6.0, "Static mesh visualization has moved to UMassRepresentationSubsystem. "
+		"Use UMassRepresentationSubsystem::AddVisualDescWithISMComponent instead. This function no longer does anything.")
+	MASSREPRESENTATION_API FStaticMeshInstanceVisualizationDescHandle AddVisualDescWithISMComponent(
+		const FStaticMeshInstanceVisualizationDesc& Desc, UInstancedStaticMeshComponent& ISMComponent);
 
-	/**
-	 * Creates a dedicated visual type described by host Desc and ties given ISMComponents to it.
-	 * @return The index of the visual type
-	 */
-	MASSREPRESENTATION_API FStaticMeshInstanceVisualizationDescHandle AddVisualDescWithISMComponents(const FStaticMeshInstanceVisualizationDesc& Desc, TArrayView<TObjectPtr<UInstancedStaticMeshComponent>> ISMComponents);
+	UE_DEPRECATED(6.0, "Static mesh visualization has moved to UMassRepresentationSubsystem. "
+		"Use UMassRepresentationSubsystem::AddVisualDescWithISMComponents instead. This function no longer does anything.")
+	MASSREPRESENTATION_API FStaticMeshInstanceVisualizationDescHandle AddVisualDescWithISMComponents(
+		const FStaticMeshInstanceVisualizationDesc& Desc, TArrayView<TObjectPtr<UInstancedStaticMeshComponent>> ISMComponents);
 
-	/**
-	 * Fetches FMassISMCSharedData indicated by DescriptionIndex, or nullptr if it's not a valid index
-	 */
-	MASSREPRESENTATION_API const FMassISMCSharedData* GetISMCSharedDataForDescriptionIndex(const int32 DescriptionIndex) const;
+	UE_DEPRECATED(6.0, "Static mesh visualization has moved to UMassRepresentationSubsystem. "
+		"Use UMassRepresentationSubsystem::GetISMCSharedDataForDescriptionIndex instead. This function no longer does anything.")
+	MASSREPRESENTATION_API const FMassISMCSharedData* GetISMCSharedDataForDescriptionIndex(int32 DescriptionIndex) const;
 
-	/**
-	 * Fetches FMassISMCSharedData indicated by an ISMC, or nullptr if the ISMC is not represented by any shared data.
-	 */
+	UE_DEPRECATED(6.0, "Static mesh visualization has moved to UMassRepresentationSubsystem. "
+		"Use UMassRepresentationSubsystem::GetISMCSharedDataForInstancedStaticMesh instead. This function no longer does anything.")
 	MASSREPRESENTATION_API const FMassISMCSharedData* GetISMCSharedDataForInstancedStaticMesh(const UInstancedStaticMeshComponent* ISMC) const;
 
-	/**
-	 * Visits each in-game visible static-mesh visual owned by this component across ISMC and MassEngine dynamic ISM backends.
-	 * Invokes Callback with the mesh and live instance count, including 0-instance renderers.
-	 * Holds UE_MT_SCOPED_READ_ACCESS on InstancedStaticMeshInfosDetector (checked where ENABLE_MT_DETECTOR is enabled)
-	 * and iterates ISMCSharedData by index, so Callback must not call mutating visual-desc APIs on this component.
-	 */
+	UE_DEPRECATED(6.0, "Static mesh visualization has moved to UMassRepresentationSubsystem. "
+		"Use UMassRepresentationSubsystem::ForEachVisibleStaticMeshVisual instead. This function no longer does anything.")
 	MASSREPRESENTATION_API void ForEachVisibleStaticMeshVisual(TFunctionRef<void(const UStaticMesh&, int32)> Callback) const;
 
-	/** Returns whether this component latched the MassEngine dynamic ISM backend on initialization. */
+	UE_DEPRECATED(6.0, "Static mesh visualization has moved to UMassRepresentationSubsystem. "
+		"Use UMassRepresentationSubsystem::UsesMassEngineISM instead.")
 	bool UsesMassEngineISM() const
 	{
-		return bUseMassEngineISM;
+		return UE::Mass::Representation::ShouldUseMassEngineISM();
 	}
 
-	/**
-	 * Removes all data associated with a given VisualizationIndex. Note that this is safe to do only if there are no
-	 * entities relying on this index. No entity data patching will take place.
-	 */
-	MASSREPRESENTATION_API void RemoveVisualDesc(const FStaticMeshInstanceVisualizationDescHandle VisualizationHandle);
+	UE_DEPRECATED(6.0, "Static mesh visualization has moved to UMassRepresentationSubsystem. "
+		"Use UMassRepresentationSubsystem::RemoveVisualDesc instead. This function no longer does anything.")
+	MASSREPRESENTATION_API void RemoveVisualDesc(FStaticMeshInstanceVisualizationDescHandle VisualizationHandle);
 
-	/** Get the array of all visual instance informations */
+	UE_DEPRECATED(6.0, "Static mesh visualization has moved to UMassRepresentationSubsystem. "
+		"Use UMassRepresentationSubsystem::GetMutableInstancedStaticMeshInfos instead.")
 	FMassInstancedStaticMeshInfoArrayView GetMutableVisualInfos()
 	{
-		FMassInstancedStaticMeshInfoArrayView View = MAKE_MASS_INSTANCED_STATIC_MESH_INFO_ARRAY_VIEW(MakeArrayView(InstancedStaticMeshInfos), InstancedStaticMeshInfosDetector);
+		PRAGMA_DISABLE_DEPRECATION_WARNINGS
+		FMassInstancedStaticMeshInfoArrayView View = MAKE_MASS_INSTANCED_STATIC_MESH_INFO_ARRAY_VIEW(
+			MakeArrayView(InstancedStaticMeshInfos), InstancedStaticMeshInfosDetector);
+		PRAGMA_ENABLE_DEPRECATION_WARNINGS
 		return MoveTemp(View);
 	}
 
-	/** Destroy all visual instances */
- 	MASSREPRESENTATION_API void ClearAllVisualInstances();
+	/** Destroy all skinned-mesh visual instances hosted by this component. */
+	MASSREPRESENTATION_API void ClearAllVisualInstances();
 
 	/** Increments on every ClearAllVisualInstances, so code holding desc handles can tell they were freed. */
 	uint32 GetClearAllCount() const
@@ -94,122 +83,71 @@ public:
 		return ClearAllCount;
 	}
 
-	/** Dirty render state on all static mesh components */
- 	MASSREPRESENTATION_API void DirtyVisuals();
+	/** Dirty render state on all skinned mesh components hosted by this component. */
+	MASSREPRESENTATION_API void DirtyVisuals();
 
-	/** Signal the beginning of the static mesh instance changes, used to prepare the batching update of the static mesh instance transforms*/
+	/** Signal the beginning of skinned mesh instance changes, constructing pending components. */
 	MASSREPRESENTATION_API void BeginVisualChanges();
 
-	/** Signal the end of the static mesh instance changes, used to batch apply the transforms on the static mesh instances*/
+	/** Signal the end of skinned mesh instance changes, batch-applying transforms and animation state. */
 	MASSREPRESENTATION_API void EndVisualChanges();
 
 protected:
-	/**
-	 * Process all removed IDs in FMassISMCSharedData and apply to the ISM component.
-	 */
+	UE_DEPRECATED(6.0, "Static mesh visualization has moved to UMassRepresentationSubsystem. "
+		"Subclass UMassRepresentationSubsystem to use its protected ProcessRemoves instead. This function no longer does anything.")
 	MASSREPRESENTATION_API void ProcessRemoves(UInstancedStaticMeshComponent& ISMComponent, FMassISMCSharedData& SharedData, bool bUpdateNavigation = true);
-	
-	/** 
-	 * Applies changes accumulated in SharedData while manually updating the Instance ID mapping. This approach is done in preparation 
-	 * to upcoming ISM changes to keep the mapping management more secure (by making mapping private and fully component-owned).
-	 */
+
+	UE_DEPRECATED(6.0, "Static mesh visualization has moved to UMassRepresentationSubsystem. "
+		"Subclass UMassRepresentationSubsystem to use its protected HandleChangesWithExternalIDTracking instead. This function no longer does anything.")
 	MASSREPRESENTATION_API void HandleChangesWithExternalIDTracking(UInstancedStaticMeshComponent& ISMComponent, FMassISMCSharedData& SharedData);
 
-	/** Applies accumulated add/remove deltas on a MassEngine DynamicManagedGroup entity without a UInstancedStaticMeshComponent. */
+	UE_DEPRECATED(6.0, "Static mesh visualization has moved to UMassRepresentationSubsystem. "
+		"Subclass UMassRepresentationSubsystem to use its protected HandleMassEngineChangesWithExternalIDTracking instead. This function no longer does anything.")
 	MASSREPRESENTATION_API bool HandleMassEngineChangesWithExternalIDTracking(FMassEntityManager& EntityManager, FMassISMCSharedData& SharedData);
 
-	/** Resolves the world's FMassEntityManager when available. */
+	UE_DEPRECATED(6.0, "Static mesh visualization has moved to UMassRepresentationSubsystem. "
+		"Retrieve UMassEntitySubsystem from GetWorld() instead.")
 	MASSREPRESENTATION_API FMassEntityManager* GetMassEntityManager() const;
 
-	/** Recreate all the static mesh components from the InstancedStaticMeshInfos */
+	UE_DEPRECATED(6.0, "Static mesh visualization has moved to UMassRepresentationSubsystem. "
+		"Subclass UMassRepresentationSubsystem to use its protected ConstructStaticMeshComponents instead. This function no longer does anything.")
 	MASSREPRESENTATION_API void ConstructStaticMeshComponents();
 
 	/** Overridden to make sure this component is only added to a MassVisualizer actor */
 	MASSREPRESENTATION_API virtual void PostInitProperties() override;
 
-	/**
-	 * Creates LODSignificance ranges for all the meshes indicated by Info
-	 * @param ForcedStaticMeshRefKeys if not empty will be used when adding individual FMassStaticMeshInstanceVisualizationMeshDesc
-	 *	instances to LOD significance ranges.
-	 */	
+	UE_DEPRECATED(6.0, "Static mesh visualization has moved to UMassRepresentationSubsystem. "
+		"Subclass UMassRepresentationSubsystem to use its protected BuildLODSignificanceForInfo instead. This function no longer does anything.")
 	MASSREPRESENTATION_API void BuildLODSignificanceForInfo(FMassInstancedStaticMeshInfo& Info
 		, TConstArrayView<FISMCSharedDataKey> StaticMeshRefKeys);
 
-	/** Either adds an element to InstancedStaticMeshInfos or reuses an existing entry based on InstancedStaticMeshInfosFreeIndices*/
+	UE_DEPRECATED(6.0, "Static mesh visualization has moved to UMassRepresentationSubsystem. "
+		"Subclass UMassRepresentationSubsystem to use its protected AddInstancedStaticMeshInfo instead. This function no longer does anything.")
 	MASSREPRESENTATION_API FStaticMeshInstanceVisualizationDescHandle AddInstancedStaticMeshInfo(const FStaticMeshInstanceVisualizationDesc& Desc);
 
-	/** The information of all the instanced static meshes. Make sure to use AddInstancedStaticMeshInfo to add elements to it */
+	UE_DEPRECATED(6.0, "Static mesh visualization has moved to UMassRepresentationSubsystem. "
+		"Use UMassRepresentationSubsystem::GetMutableInstancedStaticMeshInfos (or protected InstancedStaticMeshInfos from a subsystem subclass) instead.")
 	UPROPERTY(Transient)
 	TArray<FMassInstancedStaticMeshInfo> InstancedStaticMeshInfos;
+
+	/** Guards the deprecated InstancedStaticMeshInfos, kept for subclass compatibility. */
 	UE_MT_DECLARE_RW_ACCESS_DETECTOR(InstancedStaticMeshInfosDetector);
 
-	/** Indices to InstancedStaticMeshInfos that have been released and can be reused */
+	UE_DEPRECATED(6.0, "Static mesh visualization has moved to UMassRepresentationSubsystem. "
+		"Subclass UMassRepresentationSubsystem to access its protected InstancedStaticMeshInfosFreeIndices instead.")
 	TArray<FStaticMeshInstanceVisualizationDescHandle> InstancedStaticMeshInfosFreeIndices;
 
-	/** Mapping from ISMComponent (indicated by FISMCSharedDataKey) to corresponding VisualDescHandle */
+	UE_DEPRECATED(6.0, "Static mesh visualization has moved to UMassRepresentationSubsystem. "
+		"Subclass UMassRepresentationSubsystem to access its protected ISMComponentMap instead.")
 	TMap<FISMCSharedDataKey, FStaticMeshInstanceVisualizationDescHandle> ISMComponentMap;
 
+	UE_DEPRECATED(6.0, "Static mesh visualization has moved to UMassRepresentationSubsystem. "
+		"Use UMassRepresentationSubsystem::GetISMCSharedDataForDescriptionIndex or GetISMCSharedDataForInstancedStaticMesh "
+		"(or protected ISMCSharedData from a subsystem subclass) instead.")
 	FMassISMCSharedDataMap ISMCSharedData;
 
-private:
-	/**
-	 * Collision-free key for MeshDescToISMCMap matching all backend-relevant mesh fields
-	 * while ignoring LOD ranges so meshes share renderers across LODs.
-	 */
-	struct FMeshDescBackendKey
-	{
-		TObjectKey<UStaticMesh> Mesh;
-		TArray<TObjectKey<UMaterialInterface>> MaterialOverrides;
-		TObjectKey<UClass> ISMComponentClass;
-		FTransform LocalTransform = FTransform::Identity;
-		TEnumAsByte<EComponentMobility::Type> Mobility = EComponentMobility::Movable;
-		bool bCastShadows = false;
-		bool bRequiresExternalInstanceIDTracking = false;
-
-		FMeshDescBackendKey() = default;
-		FMeshDescBackendKey(const FMassStaticMeshInstanceVisualizationMeshDesc& MeshDesc, bool bUseMassEngine);
-
-		bool operator==(const FMeshDescBackendKey& Other) const
-		{
-			return Mesh == Other.Mesh
-				&& MaterialOverrides == Other.MaterialOverrides
-				&& ISMComponentClass == Other.ISMComponentClass
-				&& bCastShadows == Other.bCastShadows
-				&& bRequiresExternalInstanceIDTracking == Other.bRequiresExternalInstanceIDTracking
-				&& Mobility == Other.Mobility
-				&& LocalTransform.GetTranslation() == Other.LocalTransform.GetTranslation()
-				&& LocalTransform.GetScale3D() == Other.LocalTransform.GetScale3D()
-				&& LocalTransform.GetRotation() == Other.LocalTransform.GetRotation();
-		}
-
-		friend uint32 GetTypeHash(const FMeshDescBackendKey& Key)
-		{
-			uint32 Hash = GetTypeHash(Key.Mesh);
-			Hash = HashCombine(GetTypeHash(Key.bCastShadows), Hash);
-			Hash = HashCombine(GetTypeHash(Key.bRequiresExternalInstanceIDTracking), Hash);
-			Hash = HashCombine(GetTypeHash(Key.Mobility.GetValue()), Hash);
-			Hash = HashCombine(GetTypeHash(Key.LocalTransform), Hash);
-			Hash = HashCombine(GetTypeHash(Key.ISMComponentClass), Hash);
-			for (const TObjectKey<UMaterialInterface>& MaterialOverride : Key.MaterialOverrides)
-			{
-				Hash = HashCombine(GetTypeHash(MaterialOverride), Hash);
-			}
-			return Hash;
-		}
-	};
-
-	/**
-	 * Mapping FMeshDescBackendKey to FMassISMCSharedData entries for all FMassStaticMeshInstanceVisualizationMeshDesc
-	 * that did not come with an external ISMC explicitly provided. Used only for initialization.
-	 * Note that FMassStaticMeshInstanceVisualizationMeshDesc added via AddVisualDescWithISMComponents never enter this map.
-	 */
-	TMap<FMeshDescBackendKey, FISMCSharedDataKey> MeshDescToISMCMap;
-
-	/** Latched value of mass.representation.UseMassEngineISM captured at component init so mid-session toggles cannot mix backends. */
-	bool bUseMassEngineISM = false;
-
-protected:
-	/** Indices to InstancedStaticMeshInfos that need their SMComponent constructed */
+	UE_DEPRECATED(6.0, "Static mesh visualization has moved to UMassRepresentationSubsystem. "
+		"Subclass UMassRepresentationSubsystem to access its protected InstancedSMComponentsRequiringConstructing instead.")
 	TArray<FStaticMeshInstanceVisualizationDescHandle> InstancedSMComponentsRequiringConstructing;
 
 public:

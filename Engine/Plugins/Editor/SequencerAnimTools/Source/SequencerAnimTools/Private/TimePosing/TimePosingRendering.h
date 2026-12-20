@@ -23,10 +23,13 @@ namespace UE::AIE::TimePosing
 	/**
 	 * View-agnostic band paint, at InCtx.LayerId: the two falloff gradients (FarLeft-MiddleLeft and
 	 * MiddleRight-FarRight), following the falloff curve exactly, and the solid full-weight band
-	 * between the middles. Opacity comes from the TimePosing.BandOpacity CVar.
+	 * between the middles. Opacity comes from the TimePosing.BandOpacity and TimePosing.BandOpacityOffset CVars.
 	 */
 	void PaintBand(const FTimePosingPaintContext& InCtx, const UTimePosingData& InData);
 
 	/** View-agnostic anchor paint, at InCtx.LayerId: four vertical bars; the dragged one is highlighted when InOptionalTool is set. */
 	void PaintAnchors(const FTimePosingPaintContext& InCtx, const UTimePosingData& InData, const FTimePosingTool* InOptionalTool);
+
+	/** The TimePosing.BandOpacityOffset CVar, clamped to 0-1. */
+	float GetBandOpacityOffset();
 }

@@ -13,6 +13,8 @@
 #include "Delegates/Delegate.h"
 #include "Misc/Optional.h"
 #include "Templates/SharedPointer.h"
+#include "Templates/UniquePtr.h"
+#include "Templates/UnrealTemplate.h"
 #include "UObject/NameTypes.h"
 #include "UObject/Object.h"
 #include "UObject/ObjectMacros.h"
@@ -173,6 +175,9 @@ namespace TedsContentBrowser::Private::Palettes
 	/** Returns what the palette lists now, or unset for an unknown palette */
 	TOptional<FPaletteContents> GetContents(FName PaletteId);
 
+	/** Returns the saved name of a palette */
+	FText GetPaletteName(FName PaletteId);
+
 	/** Broadcasts the id of a palette after what it lists changes */
 	DECLARE_MULTICAST_DELEGATE_OneParam(FOnPaletteContentsChanged, FName /*PaletteId*/);
 	FOnPaletteContentsChanged& OnPaletteContentsChanged();
@@ -239,6 +244,18 @@ namespace TedsContentBrowser::Private::Palettes
 
 namespace TedsContentBrowser::Private
 {
+	/** TEDS asset rows for assets which have none, such as classes, which the drop operations read their asset from. Removed with this */
+	class FScopedAssetRows final : public FNoncopyable
+	{
+	public:
+		FScopedAssetRows() = default;
+		explicit FScopedAssetRows(TConstArrayView<FAssetData> Assets);
+		~FScopedAssetRows();
+
+	private:
+		TArray<TPair<FSoftObjectPath, UE::Editor::DataStorage::RowHandle>> AddedRows;
+	};
+
 	/** A drag of items out of a content source view. A drop which a target takes puts the items in the Recent palette */
 	class FContentSourceDragDropOp final : public FAssetDragDropOp
 	{
@@ -255,6 +272,6 @@ namespace TedsContentBrowser::Private
 		FName BaseSource;
 		TArray<FString> PathKeys;
 		// The asset rows added for the drag, for a class with no asset row, which the drop operations of the viewports read
-		TArray<TPair<FSoftObjectPath, UE::Editor::DataStorage::RowHandle>> AddedAssetRows;
+		TUniquePtr<FScopedAssetRows> AddedAssetRows;
 	};
 }

@@ -16,6 +16,9 @@ void Shutdown();
 /** Executes work on a worker thread once the prerequisites have completed. */
 UE::Tasks::FTask Execute(const TCHAR* InDebugName, TUniqueFunction<void()>&& InWork, TConstArrayView<UE::Tasks::FTask> InPrerequisites = {});
 
+/** Executes work on a worker thread that nothing waits for, until ProcessDetachedUntilIdle is called. */
+void ExecuteDetached(const TCHAR* InDebugName, TUniqueFunction<void()>&& InWork);
+
 /** Executes work on a worker thread and waits for it to complete. */
 void ExecuteAndWait(const TCHAR* InDebugName, TUniqueFunction<void()>&& InWork);
 
@@ -27,5 +30,8 @@ void ExecuteOnGameThreadAndWait(const TCHAR* InDebugName, TUniqueFunction<void()
 
 /** Runs pending game thread work. Must be called from the game thread, at a point where it's safe to run the work. */
 void ProcessGameThreadUntilIdle();
+
+/** Waits for all work started by ExecuteDetached. Must be called while the module can still be used off the game thread. */
+void ProcessDetachedUntilIdle();
 
 }

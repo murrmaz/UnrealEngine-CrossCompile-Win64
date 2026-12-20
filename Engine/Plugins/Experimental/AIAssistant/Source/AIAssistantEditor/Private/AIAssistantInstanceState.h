@@ -98,12 +98,15 @@ namespace UE::AIAssistant
 		 * @param HiddenContext Additional context not displayed to the user.
 		 * @param bKeepSelection Whether to request that the page keep its selected
 		 *        conversation. Requires a nonempty InConversationId.
+		 * @param HostSurface Name of the host feature that sends the message. Empty
+		 *        for none.
 		 */
 		TStrongObjectPtr<UAsyncFunctionResultString> SendTextMessage(
 			const FString& InConversationId,
 			const FString& Message,
 			const FString& HiddenContext,
-			bool bKeepSelection = false);
+			bool bKeepSelection = false,
+			const FString& HostSurface = FString());
 
 		/**
 		 * Create a new conversation and resolve with its canonical id. Pass the
@@ -229,4 +232,11 @@ namespace UE::AIAssistant
 
 		friend class FSendAndReplySession;
 	};
+
+	/**
+	 * Use State for UAIAssistantInstance conversation calls without opening the panel or rebinding
+	 * the singleton. Get and GetWithoutOpeningPanel still return the singleton.
+	 * Call it on the game thread. The override lasts until the caller passes nullptr or State expires.
+	 */
+	void SetInstanceStateForTesting(const TSharedPtr<FAIAssistantInstanceState>& State);
 }

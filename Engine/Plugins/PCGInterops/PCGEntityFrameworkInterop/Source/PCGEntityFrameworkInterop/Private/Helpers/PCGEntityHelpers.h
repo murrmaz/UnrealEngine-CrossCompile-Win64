@@ -33,10 +33,14 @@ namespace PCGEntityHelpers
 	/**
 	 * Adds entities constructed under ParentEntity to it, and returns the ones it accepted. In an editor world they get
 	 * their external packages and overrides recorded (AddConstructedEntities); a game world's generated entities have neither.
-	 * Each entity is kept local first when its output must not replicate (ApplyReplicationSetting).
+	 * Each entity is kept local first when its output must not replicate (ApplyReplicationSetting),
+	 * and made transient first when the execution source's output is not saved (ApplyTransientSetting).
 	 */
 	TArray<TNonNullPtr<verse::entity>> AddConstructedEntitiesForWorld(const IPCGGraphExecutionSource* InExecutionSource, const UWorld& World, TNotNull<verse::entity*> ParentEntity, TConstArrayView<TNonNullPtr<verse::entity>> Entities);
 
 	/** In a game world, keeps a new generated entity from replicating on a client or when the execution source's output must not replicate. Call before the entity is in the scene. */
 	void ApplyReplicationSetting(const IPCGGraphExecutionSource* InExecutionSource, const UWorld& World, verse::entity& InEntity);
+
+	/** Makes a new generated entity transient when the execution source's output is not saved. Call before the entity is in the scene. */
+	void ApplyTransientSetting(const IPCGGraphExecutionSource* InExecutionSource, verse::entity& InEntity);
 }

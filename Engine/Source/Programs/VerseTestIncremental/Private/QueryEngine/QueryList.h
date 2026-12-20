@@ -28,6 +28,35 @@ struct TQueryList
 		Tail = &Element;
 	}
 
+	void AddFirst(ElementType& Element)
+	{
+		Element.Next = Head;
+		Head = &Element;
+		if (Tail == nullptr)
+		{
+			Tail = &Element;
+		}
+	}
+
+	// Moves the elements of Other to the front, in their order
+	void Prepend(TQueryList&& Other)
+	{
+		if (Other.Head == nullptr)
+		{
+			return;
+		}
+
+		Other.Tail->Next = Head;
+		Head = Other.Head;
+		if (Tail == nullptr)
+		{
+			Tail = Other.Tail;
+		}
+
+		Other.Head = nullptr;
+		Other.Tail = nullptr;
+	}
+
 	// Moves the elements of Other to the end, in their order
 	void Append(TQueryList&& Other)
 	{

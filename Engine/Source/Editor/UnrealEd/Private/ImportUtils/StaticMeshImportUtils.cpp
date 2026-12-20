@@ -29,6 +29,7 @@
 #include "PhysicsEngine/ConvexElem.h"
 #include "PhysicsEngine/SphereElem.h"
 #include "PhysicsEngine/SphylElem.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshEngineData.h"
 #include "StaticMeshLODGroup.h"
 #include "UObject/MetaData.h"
@@ -640,8 +641,9 @@ TSharedPtr<FExistingStaticMeshData> StaticMeshImportUtils::SaveExistingStaticMes
 
 	FMeshSectionInfoMap OldSectionInfoMap = ExistingMesh->GetSectionInfoMap();
 
-	bool bIsReimportCustomLODOverGeneratedLOD = ExistingMesh->IsSourceModelValid(LodIndex) &&
-		(ExistingMesh->GetSourceModel(LodIndex).IsRawMeshEmpty() || (ExistingMesh->IsReductionActive(LodIndex) && ExistingMesh->GetSourceModel(LodIndex).ReductionSettings.BaseLODModel != LodIndex));
+	FStaticMeshEditorData& ExistingEditorData = ExistingMesh->GetPartial<FStaticMeshEditorData>();
+	bool bIsReimportCustomLODOverGeneratedLOD = ExistingEditorData.IsSourceModelValid(LodIndex) &&
+		(ExistingEditorData.GetSourceModel(LodIndex).IsRawMeshEmpty() || (ExistingEditorData.IsReductionActive(LodIndex) && ExistingEditorData.GetSourceModel(LodIndex).ReductionSettings.BaseLODModel != LodIndex));
 
 	//We need to reset some data in case we import a custom LOD over a generated LOD
 	if (bIsReimportCustomLODOverGeneratedLOD)
@@ -662,7 +664,7 @@ TSharedPtr<FExistingStaticMeshData> StaticMeshImportUtils::SaveExistingStaticMes
 		}
 	}
 
-	ExistingMeshDataPtr->ExistingLODData.AddZeroed(ExistingMesh->GetNumSourceModels());
+	ExistingMeshDataPtr->ExistingLODData.AddZeroed(ExistingEditorData.GetNumSourceModels());
 
 	// refresh material and section info map here
 	// we have to make sure it only contains valid item
@@ -690,14 +692,14 @@ TSharedPtr<FExistingStaticMeshData> StaticMeshImportUtils::SaveExistingStaticMes
 	ExistingMeshDataPtr->ExistingNaniteSettings = ExistingMesh->GetNaniteSettings();
 
 	//Nanite Save the source model
-	const FStaticMeshSourceModel& HiResSourceModel = ExistingMesh->GetHiResSourceModel();
+	const FStaticMeshSourceModel& HiResSourceModel = ExistingEditorData.GetHiResSourceModel();
 	ExistingMeshDataPtr->HiResSourceData.ExistingBuildSettings = HiResSourceModel.BuildSettings;
 	ExistingMeshDataPtr->HiResSourceData.ExistingReductionSettings = HiResSourceModel.ReductionSettings;
 	ExistingMeshDataPtr->HiResSourceData.ExistingScreenSize = HiResSourceModel.ScreenSize;
 	ExistingMeshDataPtr->HiResSourceData.ExistingSourceImportFilename = HiResSourceModel.SourceImportFilename;
 		
 	//Nanite Save the hi res mesh description
-	if(const FMeshDescription* HiResMeshDescription = ExistingMesh->GetHiResMeshDescription())
+	if(const FMeshDescription* HiResMeshDescription = ExistingEditorData.GetHiResMeshDescription())
 	{
 		ExistingMeshDataPtr->HiResSourceData.ExistingMeshDescription = MakeUnique<FMeshDescription>(*HiResMeshDescription);
 	}
@@ -708,7 +710,7 @@ TSharedPtr<FExistingStaticMeshData> StaticMeshImportUtils::SaveExistingStaticMes
 
 
 	int32 TotalMaterialIndex = ExistingMeshDataPtr->ExistingMaterials.Num();
-	for (int32 SourceModelIndex = 0; SourceModelIndex < ExistingMesh->GetNumSourceModels(); SourceModelIndex++)
+	for (int32 SourceModelIndex = 0; SourceModelIndex < ExistingEditorData.GetNumSourceModels(); SourceModelIndex++)
 	{
 		//If the last import was exceeding the maximum number of LOD the source model will contain more LOD so just break the loop
 		if (SourceModelIndex >= ExistingMesh->GetRenderData()->LODResources.Num())
@@ -748,7 +750,7 @@ TSharedPtr<FExistingStaticMeshData> StaticMeshImportUtils::SaveExistingStaticMes
 			}
 		}
 
-		const FStaticMeshSourceModel& SourceModel = ExistingMesh->GetSourceModel(SourceModelIndex);
+		const FStaticMeshSourceModel& SourceModel = ExistingEditorData.GetSourceModel(SourceModelIndex);
 		FExistingLODMeshData& ExistingLODData = ExistingMeshDataPtr->ExistingLODData[SourceModelIndex];
 		ExistingLODData.ExistingBuildSettings = SourceModel.BuildSettings;
 		ExistingLODData.ExistingReductionSettings = SourceModel.ReductionSettings;
@@ -766,7 +768,7 @@ TSharedPtr<FExistingStaticMeshData> StaticMeshImportUtils::SaveExistingStaticMes
 		ExistingLODData.ExistingScreenSize = SourceModel.ScreenSize;
 		ExistingLODData.ExistingSourceImportFilename = SourceModel.SourceImportFilename;
 
-		const FMeshDescription* MeshDescription = ExistingMesh->GetMeshDescription(SourceModelIndex);
+		const FMeshDescription* MeshDescription = ExistingEditorData.GetMeshDescription(SourceModelIndex);
 		if (MeshDescription)
 		{
 			ExistingLODData.ExistingMeshDescription = MakeUnique<FMeshDescription>(*MeshDescription);
@@ -872,16 +874,17 @@ void StaticMeshImportUtils::RestoreExistingMeshSettings(const FExistingStaticMes
 	{
 		return;
 	}
-	NewMesh->SetLODGroup(ExistingMesh->LODGroup);
+	FStaticMeshEditorData& EditorData = NewMesh->GetPartial<FStaticMeshEditorData>();
+	EditorData.SetLODGroup(ExistingMesh->LODGroup);
 	NewMesh->SetMinLOD(ExistingMesh->MinLOD);
 	NewMesh->SetQualityLevelMinLOD(ExistingMesh->QualityLevelMinLOD);
 	int32 ExistingNumLods = ExistingMesh->ExistingLODData.Num();
-	int32 CurrentNumLods = NewMesh->GetNumSourceModels();
+	int32 CurrentNumLods = EditorData.GetNumSourceModels();
 	if (LODIndex == INDEX_NONE)
 	{
 		if (CurrentNumLods > ExistingNumLods)
 		{
-			NewMesh->SetNumSourceModels(ExistingNumLods);
+			EditorData.SetNumSourceModels(ExistingNumLods);
 		}
 		//Create only the LOD Group we need, extra LOD will be put back when calling RestoreExistingMeshData later in the re import process
 		if (NewMesh->GetLODGroup() != NAME_None)
@@ -894,15 +897,15 @@ void StaticMeshImportUtils::RestoreExistingMeshSettings(const FExistingStaticMes
 
 		for (int32 i = 0; i < ExistingNumLods; i++)
 		{
-			if (NewMesh->GetNumSourceModels() <= i)
+			if (EditorData.GetNumSourceModels() <= i)
 			{
-				NewMesh->AddSourceModel();
+				EditorData.AddSourceModel();
 			}
-			FMeshDescription* LODMeshDescription = NewMesh->GetMeshDescription(i);
+			FMeshDescription* LODMeshDescription = EditorData.GetMeshDescription(i);
 			bool bSwapFromGeneratedToImported = !ExistingMesh->ExistingLODData[i].ExistingMeshDescription.IsValid() && (LODMeshDescription && LODMeshDescription->Polygons().Num() > 0);
 			bool bWasReduced = IsReductionActive(ExistingMesh->ExistingLODData[i]);
 
-			FStaticMeshSourceModel& SourceModel = NewMesh->GetSourceModel(i);
+			FStaticMeshSourceModel& SourceModel = EditorData.GetSourceModel(i);
 			if (!bSwapFromGeneratedToImported && bWasReduced)
 			{
 				SourceModel.ReductionSettings = ExistingMesh->ExistingLODData[i].ExistingReductionSettings;
@@ -917,11 +920,11 @@ void StaticMeshImportUtils::RestoreExistingMeshSettings(const FExistingStaticMes
 		//Just set the old configuration for the desired LODIndex
 		if(LODIndex >= 0 && LODIndex < CurrentNumLods && LODIndex < ExistingNumLods)
 		{
-			FMeshDescription* LODMeshDescription = NewMesh->GetMeshDescription(LODIndex);
+			FMeshDescription* LODMeshDescription = EditorData.GetMeshDescription(LODIndex);
 			bool bSwapFromGeneratedToImported = !ExistingMesh->ExistingLODData[LODIndex].ExistingMeshDescription.IsValid() && (LODMeshDescription && LODMeshDescription->Polygons().Num() > 0);
 			bool bWasReduced = IsReductionActive(ExistingMesh->ExistingLODData[LODIndex]);
 
-			FStaticMeshSourceModel& SourceModel = NewMesh->GetSourceModel(LODIndex);
+			FStaticMeshSourceModel& SourceModel = EditorData.GetSourceModel(LODIndex);
 			if (!bSwapFromGeneratedToImported && bWasReduced)
 			{
 				SourceModel.ReductionSettings = ExistingMesh->ExistingLODData[LODIndex].ExistingReductionSettings;
@@ -1130,12 +1133,13 @@ void StaticMeshImportUtils::RestoreExistingMeshData(const TSharedPtr<const FExis
 		//Copy the re ordered materials (this ensure the material array do not change when we re-import)
 		NewMesh->SetStaticMaterials(MaterialOrdered);
 	}
-	int32 NumCommonLODs = FMath::Min<int32>(ExistingMeshDataPtr->ExistingLODData.Num(), NewMesh->GetNumSourceModels());
+	FStaticMeshEditorData& EditorData = NewMesh->GetPartial<FStaticMeshEditorData>();
+	int32 NumCommonLODs = FMath::Min<int32>(ExistingMeshDataPtr->ExistingLODData.Num(), EditorData.GetNumSourceModels());
 	for(int32 i=0; i<NumCommonLODs; i++)
 	{
-		FStaticMeshSourceModel& SourceModel = NewMesh->GetSourceModel(i);
+		FStaticMeshSourceModel& SourceModel = EditorData.GetSourceModel(i);
 		SourceModel.BuildSettings = ExistingMeshDataPtr->ExistingLODData[i].ExistingBuildSettings;
-		FMeshDescription* LODMeshDescription = NewMesh->GetMeshDescription(i);
+		FMeshDescription* LODMeshDescription = EditorData.GetMeshDescription(i);
 		//Restore the reduction settings only if the existing data was a using reduction. Because we can set some value if we reimport from existing rawmesh to auto generated.
 		bool bSwapFromGeneratedToImported = !ExistingMeshDataPtr->ExistingLODData[i].ExistingMeshDescription.IsValid() && (LODMeshDescription && LODMeshDescription->Polygons().Num() > 0);
 		bool bWasReduced = IsReductionActive(ExistingMeshDataPtr->ExistingLODData[i]);
@@ -1149,11 +1153,11 @@ void StaticMeshImportUtils::RestoreExistingMeshData(const TSharedPtr<const FExis
 
 	for(int32 i=NumCommonLODs; i < ExistingMeshDataPtr->ExistingLODData.Num(); ++i)
 	{
-		FStaticMeshSourceModel& SrcModel = NewMesh->AddSourceModel();
+		FStaticMeshSourceModel& SrcModel = EditorData.AddSourceModel();
 		if (ExistingMeshDataPtr->ExistingLODData[i].ExistingMeshDescription.IsValid())
 		{
-			FMeshDescription* MeshDescription = NewMesh->CreateMeshDescription(i, MoveTemp(*ExistingMeshDataPtr->ExistingLODData[i].ExistingMeshDescription));
-			NewMesh->CommitMeshDescription(i);
+			FMeshDescription* MeshDescription = EditorData.CreateMeshDescription(i, MoveTemp(*ExistingMeshDataPtr->ExistingLODData[i].ExistingMeshDescription));
+			EditorData.CommitMeshDescription(i);
 		}
 		SrcModel.BuildSettings = ExistingMeshDataPtr->ExistingLODData[i].ExistingBuildSettings;
 		SrcModel.ReductionSettings = ExistingMeshDataPtr->ExistingLODData[i].ExistingReductionSettings;
@@ -1165,7 +1169,7 @@ void StaticMeshImportUtils::RestoreExistingMeshData(const TSharedPtr<const FExis
 	if (ExistingMeshDataPtr->ExistingSectionInfoMap.Map.Num() > 0)
 	{
 		//Build the mesh we need the render data and the existing section info map build before restoring the data
-		if (NewMesh->GetRenderData()->LODResources.Num() < NewMesh->GetNumSourceModels())
+		if (NewMesh->GetRenderData()->LODResources.Num() < EditorData.GetNumSourceModels())
 		{
 			NewMesh->Build();
 		}
@@ -1179,7 +1183,7 @@ void StaticMeshImportUtils::RestoreExistingMeshData(const TSharedPtr<const FExis
 
 			
 			//When re-importing the asset, do not touch the LOD that was imported from file, the material array is keep intact so the section should still be valid.
-			bool NoRemapForThisLOD = LodLevel == INDEX_NONE && i != 0 && !NewMesh->GetSourceModel(i).bImportWithBaseMesh && !NewMesh->IsReductionActive(i);
+			bool NoRemapForThisLOD = LodLevel == INDEX_NONE && i != 0 && !EditorData.GetSourceModel(i).bImportWithBaseMesh && !EditorData.IsReductionActive(i);
 
 			FStaticMeshLODResources& LOD = NewMesh->GetRenderData()->LODResources[i];
 			
@@ -1368,7 +1372,7 @@ void StaticMeshImportUtils::RestoreExistingMeshData(const TSharedPtr<const FExis
 	NewMesh->SetNaniteSettings(ExistingMeshDataPtr->ExistingNaniteSettings);
 
 	//Nanite Save the source model
-	FStaticMeshSourceModel& HiResSourceModel = NewMesh->GetHiResSourceModel();
+	FStaticMeshSourceModel& HiResSourceModel = EditorData.GetHiResSourceModel();
 	HiResSourceModel.BuildSettings = ExistingMeshDataPtr->HiResSourceData.ExistingBuildSettings;
 	HiResSourceModel.ReductionSettings = ExistingMeshDataPtr->HiResSourceData.ExistingReductionSettings;
 	HiResSourceModel.ScreenSize = ExistingMeshDataPtr->HiResSourceData.ExistingScreenSize;
@@ -1377,15 +1381,15 @@ void StaticMeshImportUtils::RestoreExistingMeshData(const TSharedPtr<const FExis
 	//Nanite Restore the hires mesh description
 	if (ExistingMeshDataPtr->HiResSourceData.ExistingMeshDescription.IsValid())
 	{
-		FMeshDescription* HiResMeshDescription = NewMesh->GetHiResMeshDescription();
+		FMeshDescription* HiResMeshDescription = EditorData.GetHiResMeshDescription();
 		if (HiResMeshDescription == nullptr)
 		{
-			HiResMeshDescription = NewMesh->CreateHiResMeshDescription();
+			HiResMeshDescription = EditorData.CreateHiResMeshDescription();
 		}
 		check(HiResMeshDescription);
-		NewMesh->ModifyHiResMeshDescription();
+		EditorData.ModifyHiResMeshDescription();
 		*HiResMeshDescription = MoveTemp(*ExistingMeshDataPtr->HiResSourceData.ExistingMeshDescription);
-		NewMesh->CommitHiResMeshDescription();
+		EditorData.CommitHiResMeshDescription();
 	}
 
 	/*

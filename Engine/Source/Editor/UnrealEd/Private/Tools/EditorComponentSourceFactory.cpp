@@ -7,6 +7,7 @@
 #include "Components/PrimitiveComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "StaticMeshAttributes.h"
+#include "StaticMeshEditorData.h"
 #include "ComponentReregisterContext.h"
 #include "PhysicsEngine/BodySetup.h"
 #include "Widgets/Notifications/SNotificationList.h"
@@ -34,13 +35,14 @@ FStaticMeshComponentTarget::FStaticMeshComponentTarget(UPrimitiveComponent* Comp
 		UStaticMesh* StaticMeshAsset = StaticMeshComponent->GetStaticMesh();
 		if (ensure(StaticMeshAsset != nullptr))
 		{
+			const FStaticMeshEditorData& EditorData = StaticMeshAsset->GetPartial<FStaticMeshEditorData>();
 			if (EditingLODIn == EMeshLODIdentifier::MaxQuality)
 			{
-				EditingLOD = StaticMeshAsset->IsHiResMeshDescriptionValid() ? EMeshLODIdentifier::HiResSource : EMeshLODIdentifier::LOD0;
+				EditingLOD = EditorData.IsHiResMeshDescriptionValid() ? EMeshLODIdentifier::HiResSource : EMeshLODIdentifier::LOD0;
 			}
 			else if (EditingLODIn == EMeshLODIdentifier::HiResSource)
 			{
-				EditingLOD = StaticMeshAsset->IsHiResMeshDescriptionValid() ? EMeshLODIdentifier::HiResSource : EMeshLODIdentifier::LOD0;
+				EditingLOD = EditorData.IsHiResMeshDescriptionValid() ? EMeshLODIdentifier::HiResSource : EMeshLODIdentifier::LOD0;
 				if (EditingLOD != EMeshLODIdentifier::HiResSource)
 				{
 					DisplayCriticalWarningMessage(FString(TEXT("HiRes Source selected but not available - Falling Back to LOD0")));
@@ -49,7 +51,7 @@ FStaticMeshComponentTarget::FStaticMeshComponentTarget(UPrimitiveComponent* Comp
 			else
 			{
 				int32 WantLOD = (int)EditingLODIn;
-				int32 MaxExistingLOD = StaticMeshAsset->GetNumSourceModels() - 1;
+				int32 MaxExistingLOD = EditorData.GetNumSourceModels() - 1;
 				if (WantLOD > MaxExistingLOD)
 				{
 					DisplayCriticalWarningMessage(FString::Printf(TEXT("LOD%d Requested but not available - Falling Back to LOD%d"), WantLOD, MaxExistingLOD));
@@ -80,14 +82,15 @@ bool FStaticMeshComponentTarget::IsValid() const
 		return false;
 	}
 
+	const FStaticMeshEditorData& EditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
 	if (EditingLOD == EMeshLODIdentifier::HiResSource)
 	{
-		if (StaticMesh->IsHiResMeshDescriptionValid() == false)
+		if (EditorData.IsHiResMeshDescriptionValid() == false)
 		{
 			return false;
 		}
 	}
-	else if ( (int32)EditingLOD >= StaticMesh->GetNumSourceModels() )
+	else if ( (int32)EditingLOD >= EditorData.GetNumSourceModels() )
 	{
 		return false;
 	}
@@ -99,9 +102,9 @@ FMeshDescription* FStaticMeshComponentTarget::GetMesh()
 {
 	if (ensure(IsValid()))
 	{
-		UStaticMesh* StaticMesh = Cast<UStaticMeshComponent>(Component)->GetStaticMesh();
+		const FStaticMeshEditorData& EditorData = Cast<UStaticMeshComponent>(Component)->GetStaticMesh()->GetPartial<FStaticMeshEditorData>();
 		return (EditingLOD == EMeshLODIdentifier::HiResSource) ?
-			StaticMesh->GetHiResMeshDescription() : StaticMesh->GetMeshDescription((int32)EditingLOD);
+			EditorData.GetHiResMeshDescription() : EditorData.GetMeshDescription((int32)EditingLOD);
 	}
 	return nullptr;
 }
@@ -229,13 +232,14 @@ void FStaticMeshComponentTarget::CommitMesh( const FCommitter& Committer )
 	StaticMesh->SetFlags(RF_Transactional);
 
 	verify(StaticMesh->Modify());
+	FStaticMeshEditorData& EditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
 	if (EditingLOD == EMeshLODIdentifier::HiResSource)
 	{
-		verify(StaticMesh->ModifyHiResMeshDescription());
+		verify(EditorData.ModifyHiResMeshDescription());
 	}
 	else
 	{
-		verify(StaticMesh->ModifyMeshDescription((int32)EditingLOD));
+		verify(EditorData.ModifyMeshDescription((int32)EditingLOD));
 	}
 
 	FCommitParams CommitParams;
@@ -245,11 +249,11 @@ void FStaticMeshComponentTarget::CommitMesh( const FCommitter& Committer )
 
 	if (EditingLOD == EMeshLODIdentifier::HiResSource)
 	{
-		StaticMesh->CommitHiResMeshDescription();
+		EditorData.CommitHiResMeshDescription();
 	}
 	else
 	{
-		StaticMesh->CommitMeshDescription( (int32)EditingLOD );
+		EditorData.CommitMeshDescription( (int32)EditingLOD );
 	}
 
 	StaticMesh->PostEditChange();
@@ -268,7 +272,7 @@ bool FStaticMeshComponentTargetFactory::CanBuild(UActorComponent* Component)
 		UStaticMesh* StaticMesh = StaticMeshComponent->GetStaticMesh();
 		if (StaticMesh)
 		{
-			return (StaticMesh->GetNumSourceModels() > 0);
+			return (StaticMesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels() > 0);
 		}
 	}
 	return false;
@@ -279,7 +283,7 @@ TUniquePtr<FPrimitiveComponentTarget> FStaticMeshComponentTargetFactory::Build(U
 	UStaticMeshComponent* StaticMeshComponent = Cast<UStaticMeshComponent>(Component);
 	if (StaticMeshComponent != nullptr 
 		&& StaticMeshComponent->GetStaticMesh() != nullptr 
-		&& StaticMeshComponent->GetStaticMesh()->GetNumSourceModels() > 0)
+		&& StaticMeshComponent->GetStaticMesh()->GetPartial<FStaticMeshEditorData>().GetNumSourceModels() > 0)
 	{
 		return MakeUnique<FStaticMeshComponentTarget>(Component, CurrentEditingLOD);
 	}

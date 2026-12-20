@@ -16,7 +16,7 @@
 #include "Containers/StaticArray.h"
 #include "DataDrivenShaderPlatformInfo.h"
 #include "DeferredShadingRenderer.h"
-#include "Engine/Engine.h"
+#include "SceneRenderDelegates.h"
 #include "Engine/EngineTypes.h"
 #include "Experimental/ConcurrentLinearAllocator.h"
 #include "FXSystem.h"
@@ -673,7 +673,7 @@ void FMobileSceneRenderer::RenderHitProxies(FRDGBuilder& GraphBuilder, const FSc
 	GetSceneExtensionsRenderers().UpdateSceneUniformBuffer(GraphBuilder, GetSceneUniforms());
 
 	GetSceneExtensionsRenderers().PreRender(GraphBuilder);
-	GEngine->GetPreRenderDelegateEx().Broadcast(GraphBuilder);
+	UE::RenderScene::GetPreRenderDelegate().Broadcast(GraphBuilder);
 
 	if (FXSystem && Views.IsValidIndex(0))
 	{
@@ -693,7 +693,7 @@ void FMobileSceneRenderer::RenderHitProxies(FRDGBuilder& GraphBuilder, const FSc
 	TArray<Nanite::FRasterResults, TInlineAllocator<2>> NaniteRasterResults;
 	::DoRenderHitProxies(GraphBuilder, this, HitProxyTexture, HitProxyDepthTexture, NaniteRasterResults, InstanceCullingManager);
 
-	GEngine->GetPostRenderDelegateEx().Broadcast(GraphBuilder);
+	UE::RenderScene::GetPostRenderDelegate().Broadcast(GraphBuilder);
 	GetSceneExtensionsRenderers().PostRender(GraphBuilder);
 
 #endif
@@ -772,7 +772,7 @@ void FDeferredShadingSceneRenderer::RenderHitProxies(FRDGBuilder& GraphBuilder, 
 	}
 
 	GetSceneExtensionsRenderers().PreRender(GraphBuilder);
-	GEngine->GetPreRenderDelegateEx().Broadcast(GraphBuilder);
+	UE::RenderScene::GetPreRenderDelegate().Broadcast(GraphBuilder);
 
 	// Notify the FX system that the scene is about to be rendered.
 	// TODO: These should probably be moved to scene extensions
@@ -858,7 +858,7 @@ void FDeferredShadingSceneRenderer::RenderHitProxies(FRDGBuilder& GraphBuilder, 
 
 	ShaderPrint::EndViews(Views);
 
-	GEngine->GetPostRenderDelegateEx().Broadcast(GraphBuilder);
+	UE::RenderScene::GetPostRenderDelegate().Broadcast(GraphBuilder);
 	GetSceneExtensionsRenderers().PostRender(GraphBuilder);
 #endif
 

@@ -17,6 +17,10 @@
 	"EnabledByDefault": true,
 	"Plugins": [
 		{
+			"Name": "AnimationGhosting",
+			"Enabled": true
+		},
+		{
 			"Name": "ControlRig",
 			"Enabled": true
 		},

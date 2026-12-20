@@ -381,7 +381,7 @@ void FVirtualTextureUploadCache::Finalize(FRDGBuilder& GraphBuilder)
 		{
 			SCOPED_GPU_MASK(RHICmdList, FRHIGPUMask::All());
 			SCOPED_DRAW_EVENT(RHICmdList, FVirtualTextureUploadCache_Finalize);
-			SCOPE_CYCLE_COUNTER(STAT_VTP_FlushUpload)
+			TRACE_CPUPROFILER_EVENT_SCOPE(VirtualTexture_FlushUpload)
 
 			// These are already in the correct state from RDG, so disable the automatic RHI transitions.
 			FRHICommandListScopedAllowExtraTransitions ScopedExtraTransitions(RHICmdList, false);
@@ -429,7 +429,7 @@ void FVirtualTextureUploadCache::ReleaseRHI()
 
 FVTUploadTileHandle FVirtualTextureUploadCache::PrepareTileForUpload(FRHICommandListBase& RHICmdList, FVTUploadTileBuffer& OutBuffer, EPixelFormat InFormat, uint32 InTileSize)
 {
-	SCOPE_CYCLE_COUNTER(STAT_VTP_StageTile)
+	TRACE_CPUPROFILER_EVENT_SCOPE(VirtualTexture_StageTile)
 
 	uint32 TileHandle = TileAllocator.Allocate(RHICmdList, UploadType, InFormat, InTileSize);
 	OutBuffer = TileAllocator.GetBufferFromHandle(TileHandle);

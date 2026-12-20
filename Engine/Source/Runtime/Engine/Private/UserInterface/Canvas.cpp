@@ -609,19 +609,6 @@ bool FCanvasBatchedElementRenderItem::Render_GameThread(const FCanvas* Canvas, F
 	return bDirty;
 }
 
-FCanvasRenderContext::FCanvasRenderContext(FRDGBuilder& InGraphBuilder, const FRenderTarget* InRenderTarget, FIntRect InViewportRect, FIntRect InScissorRect, bool bScaledToRenderTarget, int16 InSliceIndex)
-	: GraphBuilder(InGraphBuilder)
-	, RenderTarget(InRenderTarget->GetRenderTargetTexture(InGraphBuilder))
-	, ViewportRect(InViewportRect)
-	, ScissorRect(InScissorRect)
-	, SliceIndex(InSliceIndex)
-{
-	if (ViewportRect.Area() <= 0 || bScaledToRenderTarget)
-	{
-		ViewportRect = FIntRect(FIntPoint::ZeroValue, RenderTarget->Desc.Extent);
-	}
-}
-
 FCanvasRenderBatch::~FCanvasRenderBatch()
 {
 	if (RenderCommands.IsEmpty() && ReleaseCommands.IsEmpty())

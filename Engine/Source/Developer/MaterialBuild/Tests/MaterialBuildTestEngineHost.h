@@ -38,6 +38,7 @@ public:
 	// What GetMaterialExpressionDefaultTexture returns for each kind, and the kinds it was asked for.
 	UTexture* ExpressionDefaultTexture2D = nullptr;
 	UTexture* ExpressionDefaultTextureCube = nullptr;
+	UTexture* ExpressionDefaultVolumeTexture = nullptr;
 	TArray<EMaterialExpressionDefaultTexture> ExpressionDefaultTextureKinds;
 
 	// What the legacy translations return, how many ran, and whether the last one was asked for the new HLSL generator.
@@ -109,6 +110,10 @@ public:
 	virtual UTexture* GetMaterialExpressionDefaultTexture(EMaterialExpressionDefaultTexture Kind) override
 	{
 		ExpressionDefaultTextureKinds.Add(Kind);
+		if (Kind == EMaterialExpressionDefaultTexture::VolumeTexture)
+		{
+			return ExpressionDefaultVolumeTexture;
+		}
 		return Kind == EMaterialExpressionDefaultTexture::TextureCube ? ExpressionDefaultTextureCube : ExpressionDefaultTexture2D;
 	}
 	virtual void LoadMaterialExpressionDefaultTextures() override {}

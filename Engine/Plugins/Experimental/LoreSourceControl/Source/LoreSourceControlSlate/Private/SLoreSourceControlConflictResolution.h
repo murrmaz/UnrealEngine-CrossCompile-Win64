@@ -6,6 +6,7 @@
 #include "CoreMinimal.h"
 #include "Widgets/SWidget.h"
 
+class ILoreSourceControlCompareController;
 class ILoreSourceControlConflictResolutionController;
 
 /** 
@@ -13,3 +14,9 @@ class ILoreSourceControlConflictResolutionController;
  * @return a new LoreSlate Conflict Resolution widget
  */
 TSharedRef<SWidget> MakeLoreSourceControlConflictResolution(const TSharedPtr<ILoreSourceControlConflictResolutionController>& Controller);
+
+/** 
+ * @param Controller	An input/output interface for the widget.
+ * @return a new LoreSlate widget comparing the revisions of a set of files
+ */
+TSharedRef<SWidget> MakeLoreSourceControlCompare(const TSharedPtr<ILoreSourceControlCompareController>& Controller);

@@ -3,10 +3,6 @@
 
 #pragma once
 
-#include "Templates/SharedPointer.h"
-
-class FUICommandInfo;
-
 namespace UE::MarkingMenus::SequencerMenus
 {
 	/**
@@ -17,9 +13,11 @@ namespace UE::MarkingMenus::SequencerMenus
 	void RegisterSequencerMarkingMenus();
 
 	/**
-	 * Registers the CurveEditorMainMenuName menu, whose Blend Sliders and Tangents submenu entries open BlendSlidersMenuName and
-	 * InterpolationMenuName once the module registers them as the entries' targets.
-	 * Call from a UToolMenus startup callback, inside an FToolMenuOwnerScoped for OwnerName, after FCurveEditorCommands is registered.
+	 * Registers the CurveEditorMainMenuName menu, whose Blend Sliders, Tangents and Filters submenu entries open BlendSlidersMenuName,
+	 * InterpolationMenuName and CurveEditorFiltersMenuName once the module registers them as the entries' targets, and the
+	 * CurveEditorFiltersMenuName menu: the engine's filters in fixed slots and any other filter in Overflow.
+	 * Call from a UToolMenus startup callback, inside an FToolMenuOwnerScoped for OwnerName, after FCurveEditorCommands is registered
+	 * and FCurveEditorFilterCommands is created.
 	 */
 	void RegisterSequencerCurveEditorMarkingMenus();
 
@@ -28,7 +26,4 @@ namespace UE::MarkingMenus::SequencerMenus
 	 * Call from a UToolMenus startup callback, inside an FToolMenuOwnerScoped for OwnerName, after FTweeningUtilsCommands is registered.
 	 */
 	void RegisterBlendSlidersMarkingMenu();
-
-	/** The promoted Euler filter's command, or null when the Curve Editor has not promoted one. */
-	TSharedPtr<FUICommandInfo> FindEulerFilterCommand();
 }

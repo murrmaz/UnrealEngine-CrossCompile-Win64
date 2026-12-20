@@ -80,10 +80,6 @@ private:
 
 	/** Frame the pending requests were gathered on, used to bound how long a request sits in the batch. */
 	uint32 PendingRequestFrame = 0u;
-
-	/** Sub kilobyte remainders carried between batches, so the KB stats do not lose a fraction of a kilobyte per batch. */
-	uint64 RequestedBytesRemainder = 0;
-	uint64 DecompressedBytesRemainder = 0;
 };
 
 /** Global streamer instance. Created on first use. */

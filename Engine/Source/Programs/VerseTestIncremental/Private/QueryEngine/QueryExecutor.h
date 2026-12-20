@@ -10,6 +10,7 @@
 #include "QueryEngine/QuerySession.h"
 
 #include "Containers/Array.h"
+#include "Containers/ArrayView.h"
 #include "Containers/Map.h"
 #include "HAL/Platform.h"
 #include "Templates/UniquePtr.h"
@@ -26,11 +27,11 @@ struct FQueryRunOutcome
 	// False if the query suspended on a handle
 	bool bFinished = false;
 
-	// Of a query that finished: the handles it made, in order, its output first
-	TArray<FQueryHash> CreatedHandles;
+	// Of a query that finished: the handles it made, in order, its output first. In its execution, until the next query starts.
+	TConstArrayView<FQueryHash> CreatedHandles;
 
-	// Of a query that finished: the handles it read, each once, in the order it first read them
-	TArray<FOpenedHandle> OpenedHandles;
+	// Of a query that finished: the handles it read, each once, in the order it first read them. In its execution, until the next query starts.
+	TArrayView<FOpenedHandle> OpenedHandles;
 };
 
 /**
@@ -46,7 +47,7 @@ public:
 	FQueryExecutor(const FQueryExecutor&) = delete;
 	FQueryExecutor& operator=(const FQueryExecutor&) = delete;
 
-	// Makes the execution of the record's query, ready for its first turn
+	// Readies an execution for the first turn of the record's query
 	void Start(const FExecutionRecord& Record, const FQueryRegistration& Registration);
 
 	// The handle was finalized or forwarded. The queries that wait on it are ready for a turn, unless it was forwarded
@@ -55,7 +56,7 @@ public:
 
 	bool HasReadyQuery() const { return !Ready.IsEmpty(); }
 
-	// Gives a turn to the query that has been ready the longest. The execution of a query that finished is destroyed.
+	// Gives a turn to the query at the front of the ready ones. The execution of a query that finished is idle after.
 	FQueryRunOutcome RunNextQuery();
 
 	int32 GetNumWaitingQueries() const { return NumWaiting; }
@@ -66,12 +67,13 @@ private:
 
 	IQuerySession& Session;
 
-	// Before the executions that run on its fibers, so that it outlives them
-	FFiberPool FiberPool;
-
-	// Each query that started and has not finished
+	// Every execution: those of the queries that started and have not finished, and the idle ones
 	TArray<TUniquePtr<FExecutingQuery>> Executions;
 
+	// Those of queries that finished. The next query that starts takes the one that finished last, with its fiber and context.
+	TQueryList<FExecutingQuery> Idle;
+
+	// Run from the front, depth first: a query that just started, or was just woken, is next
 	TQueryList<FExecutingQuery> Ready;
 
 	// By a pending handle that no forward leaves: the queries suspended until it is bound

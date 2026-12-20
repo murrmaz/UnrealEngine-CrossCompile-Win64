@@ -159,6 +159,9 @@ static constexpr uint32 GFunctionSignatureAnalysisVersion = 84;
 // 9 - a parametric union with a variant of the union itself, `r(t)` in `r(t:type) := union{..}`, has its return types
 static constexpr uint32 GFunctionSignatureQueryVersion = 9;
 
+// 1 - initial version
+static constexpr uint32 GFunctionUsedInBodyVersion = 1;
+
 // From the reserved symbols of the legacy compiler, and as GenerateUnnamedParamName and CIntrinsicSymbols::Initialize of it
 static FFunctionSignatureWords MakeFunctionSignatureWords()
 {
@@ -246,6 +249,8 @@ void AddFunctionSignatureAnalysis(FQueryRegistration& Registration)
 static void RegisterFunctionSignatureQueries(IQuerySession& Session)
 {
 	AddTypeExpressionAnalysis(Session.RegisterQuery(&FunctionSignatureQuery, "FunctionSignatureQuery").AddVersion(GFunctionSignatureQueryVersion));
+	AddTypeExpressionAnalysis(Session.RegisterQuery(&BodyNameEdgesQuery, "BodyNameEdgesQuery").AddVersion(GFunctionUsedInBodyVersion));
+	AddTypeExpressionAnalysis(Session.RegisterQuery(&FunctionUsedInBodyQuery, "FunctionUsedInBodyQuery").AddVersion(GFunctionUsedInBodyVersion));
 }
 static const FQueryRegistrar GFunctionSignatureQueriesRegistrar(&RegisterFunctionSignatureQueries);
 
@@ -1768,122 +1773,8 @@ struct FSignatureAnalysis
 		{
 			return true;
 		}
-
-		// The definitions run: declarations of the modules of the project, which have the members of `module{..}` bodies too
-		const TArray<TQueryHandle<FModuleMembers>> Modules = GetProjectModuleMembers(Context, Project);
-		TArray<TQueryHandle<FDefinition>> Definitions;
-		Definitions.Add(Declaration);
-
-		const auto AddDefinitions = [&Definitions](const TArray<TQueryHandle<FModuleMembers>>& InModules, const uLang::CUTF8String& Name)
-		{
-			for (const TQueryHandle<FModuleMembers>& Module : InModules)
-			{
-				if (const FModuleMember* ModuleMember = FindMember(*Module.Get(), Name))
-				{
-					for (const TQueryHandle<FDefinition>& Definition : ModuleMember->Declarations)
-					{
-						Definitions.AddUnique(Definition);
-					}
-				}
-			}
-		};
-		for (const uLang::CUTF8String& Operator : Words.ImplicitOperators)
-		{
-			AddDefinitions(Modules, Operator);
-		}
-
-		for (int32 DefinitionIndex = 0; DefinitionIndex < Definitions.Num(); ++DefinitionIndex)
-		{
-			const TQueryHandle<FDefinition> Definition = Definitions[DefinitionIndex];
-			if (Definition.Get()->Kind == EDeclarationKind::Module)
-			{
-				// The name of a module runs no definition: its members are found by their own names
-				continue;
-			}
-
-			// A top-level member has the list of its names. A member of a `module{..}` body has the identifiers under it:
-			// its top-level member's list has those of every other member of the body.
-			const SAstNodeRef& Node = Definition.Get()->Node;
-			TArray<uLang::CUTF8String> Names;
-			EClassDefinitionKind ClassKind = EClassDefinitionKind::Class;
-			const bool bPlainType = bTypeBody && Definition.Get()->Kind == EDeclarationKind::TypeDefinition && Node.Get()->GetNodeType() == VerseInc::EAstNodeType::Definition;
-			const bool bClassFunction = bTypeBody && State.TypeVariables.Num() == 0 && Definition.Get()->Kind == EDeclarationKind::Function && Definition != Declaration
-				&& Node.Get()->GetNodeType() == VerseInc::EAstNodeType::Definition && !static_cast<const VerseInc::CExprDefinition&>(*Node.Get()).ValueDomain();
-			const VerseInc::CExprMacroCall* ClassMacro = bPlainType || bClassFunction ? GetClassMacroCall(Context, *Definition.Get(), ClassKind) : nullptr;
-			const VerseInc::CExprMacroCall* PlainUnionMacro = bPlainType && ClassMacro == nullptr ? GetUnionMacroCall(Context, *Definition.Get()) : nullptr;
-			if (ClassMacro != nullptr || PlainUnionMacro != nullptr)
-			{
-				AddIdentifierNames(*static_cast<const VerseInc::CExprDefinition&>(*Node.Get()).Element(), Names);
-				AddIdentifierNames(ClassMacro != nullptr ? *ClassMacro->Name() : *PlainUnionMacro->Name(), Names);
-				if (ClassMacro != nullptr && ClassMacro->Clauses().Num() > 1)
-				{
-					for (const uLang::TSRef<VerseInc::CExpressionBase>& SuperType : ClassMacro->Clauses()[0].Exprs())
-					{
-						AddIdentifierNames(*SuperType, Names);
-					}
-				}
-			}
-			else if (Node.Get() == Node.Member.Get()->Ast.Root.Get())
-			{
-				for (const uLang::CUTF8String& Name : Node.Member.Get()->Names.Get()->Texts)
-				{
-					Names.Add(Name);
-				}
-			}
-			else
-			{
-				AddIdentifierNames(*Node.Get(), Names);
-			}
-
-			// The name of a variant of the union that is the body of a function is a definition its body's task makes, and
-			// no use: it is followed only where it is written elsewhere in the function too
-			if (const VerseInc::CExprMacroCall* UnionMacro = Definition.Get()->Kind == EDeclarationKind::Function ? GetUnionMacroCall(Context, *Definition.Get()) : nullptr)
-			{
-				for (const uLang::TSRef<VerseInc::CExpressionBase>& Variant : UnionMacro->Clauses()[0].Exprs())
-				{
-					const VerseInc::CExpressionBase* Element = Variant->GetNodeType() == VerseInc::EAstNodeType::Definition
-						? static_cast<const VerseInc::CExprDefinition&>(*Variant).Element().Get()
-						: nullptr;
-					if (Element != nullptr && Element->GetNodeType() == VerseInc::EAstNodeType::Identifier_Unresolved)
-					{
-						const uLang::CUTF8String VariantName(static_cast<const VerseInc::CExprIdentifierUnresolved&>(*Element)._Symbol.GetText());
-						if (CountIdentifiers(*Node.Get(), VariantName) == 1)
-						{
-							Names.Remove(VariantName);
-						}
-					}
-				}
-			}
-			TArray<TQueryHandle<FModuleMembers>> ModulesInScope;
-			const TArray<TQueryHandle<FModuleMembers>>& NameModules = GetModulesInScope(Context, Modules, *Definition.Get(), Names, ModulesInScope) ? ModulesInScope : Modules;
-			for (const uLang::CUTF8String& Name : Names)
-			{
-				if (Name == FunctionName)
-				{
-					// In the function's own definition it is the one identifier counted above, and the calls of the other
-					// functions of the name, which each such call runs
-					const VerseInc::CExpressionBase* NamingNode = Node.Get();
-					const int32 NumOtherCalls = bNoParameter && NamingNode != nullptr ? CountCallsWithArguments(*NamingNode, FunctionName) : 0;
-					if (Definition != Declaration && (NamingNode == nullptr || CountIdentifiers(*NamingNode, FunctionName) != NumOtherCalls))
-					{
-						return true;
-					}
-					if (NumOtherCalls > 0)
-					{
-						AddDefinitions(NameModules, FunctionName);
-					}
-					continue;
-				}
-
-				// As ResolveDefinition of the name, and of the names AnalyzeIdentifier makes of a field's
-				AddDefinitions(NameModules, Name);
-				for (const uLang::CUTF8String& Prefix : Words.FieldOperatorPrefixes)
-				{
-					AddDefinitions(NameModules, uLang::CUTF8String("%s%s%s", Prefix.AsCString(), Name.AsCString(), Words.FieldOperatorSuffix.AsCString()));
-				}
-			}
-		}
-		return false;
+		check(Declaration.Get()->Node.Get() == &DefinitionAst);
+		return Context.Execute(FunctionUsedInBodyQuery, Project, Declaration, FunctionName, bTypeBody, bNoParameter, State.TypeVariables.Num() == 0).Get()->bMayBeUsed;
 	}
 
 	// As AnalyzeClass for the class that is the body of a function with no return type, or AnalyzeMacroCall_Union for the union
@@ -2543,6 +2434,174 @@ struct FSignatureAnalysis
 	}
 };
 } // namespace
+
+void BodyNameEdgesQuery(IQueryContext& Context, TOutputHandle<FBodyNameEdges> OutHandle, TQueryHandle<FDesugaredProject> Project, TQueryHandle<FDefinition> Definition, bool bTypeBody, bool bClassFunctions)
+{
+	const FFunctionSignatureWords& Words = *Context.GetQueryData<FFunctionSignatureWords>();
+	const FDefinition& Declaration = *Definition.Get();
+	FBodyNameEdges Result;
+	if (Declaration.Kind == EDeclarationKind::Module)
+	{
+		// The name of a module runs no definition: its members are found by their own names
+		OutHandle.Finalize(MoveTemp(Result));
+		return;
+	}
+
+	// A top-level member has the list of its names. A member of a `module{..}` body has the identifiers under it:
+	// its top-level member's list has those of every other member of the body.
+	const SAstNodeRef& Node = Declaration.Node;
+	TArray<uLang::CUTF8String> Names;
+	EClassDefinitionKind ClassKind = EClassDefinitionKind::Class;
+	const bool bPlainType = bTypeBody && Declaration.Kind == EDeclarationKind::TypeDefinition && Node.Get()->GetNodeType() == VerseInc::EAstNodeType::Definition;
+	const bool bClassFunction = bClassFunctions && Declaration.Kind == EDeclarationKind::Function
+		&& Node.Get()->GetNodeType() == VerseInc::EAstNodeType::Definition && !static_cast<const VerseInc::CExprDefinition&>(*Node.Get()).ValueDomain();
+	const VerseInc::CExprMacroCall* ClassMacro = bPlainType || bClassFunction ? GetClassMacroCall(Context, Declaration, ClassKind) : nullptr;
+	const VerseInc::CExprMacroCall* PlainUnionMacro = bPlainType && ClassMacro == nullptr ? GetUnionMacroCall(Context, Declaration) : nullptr;
+	if (ClassMacro != nullptr || PlainUnionMacro != nullptr)
+	{
+		AddIdentifierNames(*static_cast<const VerseInc::CExprDefinition&>(*Node.Get()).Element(), Names);
+		AddIdentifierNames(ClassMacro != nullptr ? *ClassMacro->Name() : *PlainUnionMacro->Name(), Names);
+		if (ClassMacro != nullptr && ClassMacro->Clauses().Num() > 1)
+		{
+			for (const uLang::TSRef<VerseInc::CExpressionBase>& SuperType : ClassMacro->Clauses()[0].Exprs())
+			{
+				AddIdentifierNames(*SuperType, Names);
+			}
+		}
+	}
+	else if (Node.Get() == Node.Member.Get()->Ast.Root.Get())
+	{
+		for (const uLang::CUTF8String& Name : Node.Member.Get()->Names.Get()->Texts)
+		{
+			Names.Add(Name);
+		}
+	}
+	else
+	{
+		AddIdentifierNames(*Node.Get(), Names);
+	}
+
+	// The name of a variant of the union that is the body of a function is a definition its body's task makes, and
+	// no use: it is followed only where it is written elsewhere in the function too
+	if (const VerseInc::CExprMacroCall* UnionMacro = Declaration.Kind == EDeclarationKind::Function ? GetUnionMacroCall(Context, Declaration) : nullptr)
+	{
+		for (const uLang::TSRef<VerseInc::CExpressionBase>& Variant : UnionMacro->Clauses()[0].Exprs())
+		{
+			const VerseInc::CExpressionBase* Element = Variant->GetNodeType() == VerseInc::EAstNodeType::Definition
+				? static_cast<const VerseInc::CExprDefinition&>(*Variant).Element().Get()
+				: nullptr;
+			if (Element != nullptr && Element->GetNodeType() == VerseInc::EAstNodeType::Identifier_Unresolved)
+			{
+				const uLang::CUTF8String VariantName(static_cast<const VerseInc::CExprIdentifierUnresolved&>(*Element)._Symbol.GetText());
+				if (CountIdentifiers(*Node.Get(), VariantName) == 1)
+				{
+					Names.Remove(VariantName);
+				}
+			}
+		}
+	}
+
+	const TArray<TQueryHandle<FModuleMembers>> ProjectModules = GetProjectModuleMembers(Context, Project);
+	TArray<TQueryHandle<FModuleMembers>> ModulesInScope;
+	const TArray<TQueryHandle<FModuleMembers>>& NameModules = GetModulesInScope(Context, ProjectModules, Declaration, Names, ModulesInScope) ? ModulesInScope : ProjectModules;
+	const auto AddDefinitionsOfName = [&NameModules, &Result](const uLang::CUTF8String& Name)
+	{
+		for (const TQueryHandle<FModuleMembers>& Module : NameModules)
+		{
+			if (const FModuleMember* ModuleMember = FindMember(*Module.Get(), Name))
+			{
+				for (const TQueryHandle<FDefinition>& MemberDeclaration : ModuleMember->Declarations)
+				{
+					Result.Definitions.Add(MemberDeclaration);
+				}
+			}
+		}
+	};
+	for (const uLang::CUTF8String& Name : Names)
+	{
+		// As ResolveDefinition of the name, and of the names AnalyzeIdentifier makes of a field's
+		Result.Names.Add(FOffsetString(Name));
+		AddDefinitionsOfName(Name);
+		Result.Ends.Add(Result.Definitions.Num());
+		for (const FOffsetString& Prefix : Words.FieldOperatorPrefixes)
+		{
+			AddDefinitionsOfName(uLang::CUTF8String("%s%s%s", Prefix.AsCString(), Name.AsCString(), Words.FieldOperatorSuffix.AsCString()));
+		}
+		Result.Ends.Add(Result.Definitions.Num());
+	}
+	OutHandle.Finalize(MoveTemp(Result));
+}
+
+// What the body's analysis runs is the body and, through RunDefinitionTask, the definitions that an identifier in what is run
+// means. So this follows every name of the body to every definition that has it in a module the name may mean a member
+// of (GetModulesInScope): no fewer than are run.
+// TODO: the functions the legacy compiler calls through CSemanticProgram, not by a name (_MapRemoveKey, _ComparableEqualOp)
+// TODO: one finder with the walk of the class of a parametric type in ProjectTypeDependenciesQuery (AddClassTypeNames)
+// Where Function has no type variable, the function of a class is followed to its signature and its super types alone: a
+// use of Function in a member of that class is of the one function, in the ring of the class's body or not.
+void FunctionUsedInBodyQuery(IQueryContext& Context, TOutputHandle<FFunctionUsedInBody> OutHandle, TQueryHandle<FDesugaredProject> Project, TQueryHandle<FDefinition> Function,
+	uLang::CUTF8String FunctionName, bool bTypeBody, bool bNoParameter, bool bNoTypeVariable)
+{
+	const FFunctionSignatureWords& Words = *Context.GetQueryData<FFunctionSignatureWords>();
+	TArray<TQueryHandle<FDefinition>> Definitions;
+	TSet<FQueryHash> Added;
+	const auto AddDefinition = [&Definitions, &Added](const TQueryHandle<FDefinition>& Definition)
+	{
+		bool bAlreadyAdded = false;
+		Added.Add(Definition.Identity, &bAlreadyAdded);
+		if (!bAlreadyAdded)
+		{
+			Definitions.Add(Definition);
+		}
+	};
+	AddDefinition(Function);
+	for (const TQueryHandle<FModuleMembers>& Module : GetProjectModuleMembers(Context, Project))
+	{
+		for (const FOffsetString& Operator : Words.ImplicitOperators)
+		{
+			if (const FModuleMember* ModuleMember = FindMember(*Module.Get(), Operator))
+			{
+				for (const TQueryHandle<FDefinition>& Declaration : ModuleMember->Declarations)
+				{
+					AddDefinition(Declaration);
+				}
+			}
+		}
+	}
+
+	FFunctionUsedInBody Result;
+	const FUtf8StringView FunctionNameView(reinterpret_cast<const UTF8CHAR*>(FunctionName.AsCString()), FunctionName.ByteLen());
+	for (int32 DefinitionIndex = 0; DefinitionIndex < Definitions.Num() && !Result.bMayBeUsed; ++DefinitionIndex)
+	{
+		const TQueryHandle<FDefinition> Definition = Definitions[DefinitionIndex];
+		const bool bOwn = Definition == Function;
+		const FBodyNameEdges& Edges = *Context.Execute(BodyNameEdgesQuery, Project, Definition, bTypeBody, bTypeBody && bNoTypeVariable && !bOwn).Get();
+		int32 Begin = 0;
+		for (int32 NameIndex = 0; NameIndex < Edges.Names.Num(); ++NameIndex)
+		{
+			int32 End = Edges.Ends[2 * NameIndex + 1];
+			if (Edges.Names[NameIndex].ToView() == FunctionNameView)
+			{
+				// In the function's own definition it is the one identifier counted by the caller, and the calls of the other
+				// functions of the name, which each such call runs
+				const VerseInc::CExpressionBase* NamingNode = Definition.Get()->Node.Get();
+				const int32 NumOtherCalls = bNoParameter && NamingNode != nullptr ? CountCallsWithArguments(*NamingNode, FunctionName) : 0;
+				if (!bOwn && (NamingNode == nullptr || CountIdentifiers(*NamingNode, FunctionName) != NumOtherCalls))
+				{
+					Result.bMayBeUsed = true;
+					break;
+				}
+				End = NumOtherCalls > 0 ? Edges.Ends[2 * NameIndex] : Begin;
+			}
+			for (int32 Index = Begin; Index < End; ++Index)
+			{
+				AddDefinition(Edges.Definitions[Index]);
+			}
+			Begin = Edges.Ends[2 * NameIndex + 1];
+		}
+	}
+	OutHandle.Finalize(MoveTemp(Result));
+}
 
 bool IsMarkedAsConstructor(IQueryContext& Context, const VerseInc::CExprIdentifierUnresolved& FunctionName)
 {

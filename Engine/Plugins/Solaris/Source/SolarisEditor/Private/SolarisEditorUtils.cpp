@@ -121,6 +121,47 @@ TArray<FString> FSolarisEditorUtils::FindVerseTemplateFiles()
 	return VerseFilePaths;
 }
 
+TArray<FVerseTemplateItem> FSolarisEditorUtils::GetAvailableVerseTemplates(bool bComponentsOnly)
+{
+	ISolarisEditorModule& SolarisEditorModule = ISolarisEditorModule::Get();
+	const TSet<FString> ValidPermissionRoles = SolarisEditorModule.GetValidPermissionRoles();
+	const bool bShouldEnforcePermissionRoleChecks = SolarisEditorModule.GetVKRestrictiveModeEnabled();
+
+	TArray<FVerseTemplateItem> Templates;
+	for (FString& TemplateFilePath : FindVerseTemplateFiles())
+	{
+		FVerseTemplateDescriptor Descriptor;
+		if (!Descriptor.ReadFromFile(*(TemplateFilePath + TEXT(".json"))))
+		{
+			Descriptor.Title = FPaths::GetBaseFilename(TemplateFilePath);
+			Descriptor.Description = TemplateFilePath;
+		}
+
+		if (bShouldEnforcePermissionRoleChecks && !Descriptor.RequiredEntitlements.IsEmpty())
+		{
+			const bool bHasValidEntitlement = Descriptor.RequiredEntitlements.ContainsByPredicate([&ValidPermissionRoles](const FString& Entitlement)
+			{
+				return ValidPermissionRoles.Contains(Entitlement);
+			});
+			if (!bHasValidEntitlement)
+			{
+				continue;
+			}
+		}
+
+		if (!bComponentsOnly || Descriptor.IsComponent)
+		{
+			Templates.Add({ .TemplateFilePath = MoveTemp(TemplateFilePath), .Descriptor = MoveTemp(Descriptor) });
+		}
+	}
+
+	Templates.StableSort([](const FVerseTemplateItem& A, const FVerseTemplateItem& B)
+	{
+		return A.Descriptor.SortPriority < B.Descriptor.SortPriority;
+	});
+	return Templates;
+}
+
 bool FSolarisEditorUtils::ShouldShowEpicDeveloperModeForCurrentProject()
 {
 	const TSharedPtr<ISolIdeSourceProject>& SourceProject = ISolarisLoadCompilerModule::Get().GetSourceProject();

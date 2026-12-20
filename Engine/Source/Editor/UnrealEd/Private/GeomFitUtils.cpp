@@ -23,6 +23,7 @@
 #include "Engine/StaticMesh.h"
 #include "MeshDescription.h"
 #include "StaticMeshAttributes.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshEngineData.h"
 #include "Settings/EditorExperimentalSettings.h"
 #include "CompGeom/FitKDOP3.h"
@@ -84,7 +85,7 @@ int32 GenerateKDopAsSimpleCollision(UStaticMesh* StaticMesh, const TArray<FVecto
 			return FVector{ RenderData->LODResources[0].VertexBuffers.PositionVertexBuffer.VertexPosition(VertIdx) };
 		};
 	}
-	else if(const FMeshDescription* MeshDescription = StaticMesh->GetMeshDescription(0))
+	else if(const FMeshDescription* MeshDescription = StaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0))
 	{		
 		// Live vertices only (IDs can have holes), in the body setup's build scale
 		const FVector BuildScale = (FVector)bs->BuildScale3D;
@@ -140,7 +141,7 @@ int32 GenerateKDopAsSimpleCollision(UStaticMesh* StaticMesh, const TArray<FVecto
 // LOD 0 mesh description for fitting simple collision, or null with an error logged
 static const FMeshDescription* GetMeshDescriptionForSimpleCollision(UStaticMesh* StaticMesh, const TCHAR* ShapeName)
 {
-	const FMeshDescription* MeshDescription = StaticMesh->GetMeshDescription(0);
+	const FMeshDescription* MeshDescription = StaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0);
 	if (MeshDescription == nullptr)
 	{
 		UE_LOGF(LogStaticMesh, Error, "Couldn't find a valid MeshDescription for LOD 0 of %ls, no %ls collision generated",
@@ -154,7 +155,7 @@ static const FMeshDescription* GetMeshDescriptionForSimpleCollision(UStaticMesh*
 void ComputeBoundingBox(UStaticMesh* StaticMesh, FVector& Center, FVector& Extents)
 {
 	// Calculate bounding Box.
-	const FMeshDescription* MeshDescription = StaticMesh->GetMeshDescription(0);
+	const FMeshDescription* MeshDescription = StaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0);
 	FBox BoundingBox = MeshDescription ? MeshDescription->ComputeBoundingBox() : FBox(ForceInit);
 	BoundingBox.GetCenterAndExtents(Center, Extents);
 }

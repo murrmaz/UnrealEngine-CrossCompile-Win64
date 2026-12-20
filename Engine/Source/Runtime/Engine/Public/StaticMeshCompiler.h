@@ -42,7 +42,7 @@ public:
 	/**
 	 * Returns true if the cancelation feature is currently activated.
 	 */
-	ENGINE_API bool IsAsyncCompilationCancelable() const;
+	AUTORTFM_ENABLE ENGINE_API bool IsAsyncCompilationCancelable() const;
 
 	/** 
 	 * Returns the number of outstanding texture compilations.

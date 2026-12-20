@@ -10,7 +10,6 @@
 #include "Engine/StaticMeshActor.h"
 #include "MassLODSubsystem.h"
 #include "MassRepresentationFragments.h"
-#include "MassVisualizationComponent.h"
 #include "Mass/EntityManager.h"
 #include "Mass/EntityView.h"
 #include "Mass/Executor.h"
@@ -167,14 +166,14 @@ bool FInstancedActorsInjectedLODTest::RunTest(const FString& Parameters)
 		++GFrameCounter;
 		World->TimeSeconds += 0.1;
 		LODSubsystem->GetSynchronizedViewers();
-		UMassVisualizationComponent* Visualization = World->GetSubsystem<UInstancedActorsRepresentationSubsystem>()->GetVisualizationComponent();
-		Visualization->BeginVisualChanges();
+		UInstancedActorsRepresentationSubsystem* Representation = World->GetSubsystem<UInstancedActorsRepresentationSubsystem>();
+		Representation->BeginVisualChanges();
 		for (const auto& Processor : Processors)
 		{
 			UE::Mass::FProcessingContext ProcessingContext(EntityManager);
 			UE::Mass::Executor::Run(*Processor, ProcessingContext);
 		}
-		Visualization->EndVisualChanges();
+		Representation->EndVisualChanges();
 	};
 	auto CountISMs = [&]
 	{

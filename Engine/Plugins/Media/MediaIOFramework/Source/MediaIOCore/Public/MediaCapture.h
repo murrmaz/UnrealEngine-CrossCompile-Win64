@@ -273,7 +273,7 @@ private:
 #endif
 };
 
-UENUM()
+UENUM(meta = (PythonType))
 enum class EMediaCaptureRotation : uint8
 {
 	None UMETA(DisplayName = "0°"),
@@ -282,7 +282,7 @@ enum class EMediaCaptureRotation : uint8
 	CW180 UMETA(DisplayName = "180°")
 };
 
-USTRUCT()
+USTRUCT(meta = (PythonType))
 struct FMediaCaptureTransform
 {
 	GENERATED_BODY()

@@ -14,11 +14,12 @@ namespace UE::Editor::DataStorage { class ICoreProvider; }
 
 namespace VerseContentBrowser
 {
-	/** A Verse package: the Verse path of its root module, and whether the user can edit its code */
+	/** A Verse package: the Verse path of its root module, whether the user can edit its code, and the folder of its root module */
 	struct FVersePackagePath
 	{
 		FString VersePath;
 		bool bIsReadOnly = false;
+		FString DirPath;
 	};
 
 	/**

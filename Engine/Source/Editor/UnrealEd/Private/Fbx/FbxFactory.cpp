@@ -40,6 +40,7 @@
 #include "ObjectTools.h"
 #include "PackageTools.h"
 #include "PhysicsEngine/PhysicsAsset.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshResources.h"
 #include "UObject/UnrealType.h"
 
@@ -586,9 +587,9 @@ UObject* UFbxFactory::FactoryCreateFile
 								if (ImportedStaticMesh)
 								{
 									check(ImportedStaticMesh == NewStaticMesh);
-									if (NewStaticMesh && NewStaticMesh->IsSourceModelValid(LODIndex))
+									if (NewStaticMesh && NewStaticMesh->GetPartial<FStaticMeshEditorData>().IsSourceModelValid(LODIndex))
 									{
-										NewStaticMesh->GetSourceModel(LODIndex).bImportWithBaseMesh = true;
+										NewStaticMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(LODIndex).bImportWithBaseMesh = true;
 									}
 								}
 								else
@@ -1043,19 +1044,20 @@ UObject* UFbxFactory::RecursiveImportNode(UnFbx::FFbxImporter* FbxImporter, void
 					if (AllNodeInLod[0]->GetMesh() == nullptr)
 					{
 						UStaticMesh* NewStaticMesh = Cast<UStaticMesh>(CreatedObject);
+						FStaticMeshEditorData& EditorData = NewStaticMesh->GetPartial<FStaticMeshEditorData>();
 						//Add a Lod generated model
-						while (NewStaticMesh->GetNumSourceModels() <= LODIndex)
+						while (EditorData.GetNumSourceModels() <= LODIndex)
 						{
-							NewStaticMesh->AddSourceModel();
+							EditorData.AddSourceModel();
 						}
-						
+
 						ImportANode(FbxImporter, TmpVoidArray, InParent, InName, Flags, SlowTask, CreatedObject, LODIndex);
 
-						FStaticMeshSourceModel& ThisSourceModel = NewStaticMesh->GetSourceModel(LODIndex);
+						FStaticMeshSourceModel& ThisSourceModel = EditorData.GetSourceModel(LODIndex);
 
-						if (LODIndex - 1 > 0 && NewStaticMesh->IsReductionActive(LODIndex - 1))
+						if (LODIndex - 1 > 0 && EditorData.IsReductionActive(LODIndex - 1))
 						{
-							const FStaticMeshSourceModel& PrevSourceModel = NewStaticMesh->GetSourceModel(LODIndex - 1);
+							const FStaticMeshSourceModel& PrevSourceModel = EditorData.GetSourceModel(LODIndex - 1);
 
 							//Do not add the LODGroup bias here, since the bias will be apply during the build
 							if (PrevSourceModel.ReductionSettings.PercentTriangles < 1.0f)
@@ -1081,9 +1083,10 @@ UObject* UFbxFactory::RecursiveImportNode(UnFbx::FFbxImporter* FbxImporter, void
 						}
 						ImportANode(FbxImporter, TmpVoidArray, InParent, InName, Flags, SlowTask, CreatedObject, LODIndex);
 						UStaticMesh* NewStaticMesh = Cast<UStaticMesh>(CreatedObject);
-						if(NewStaticMesh->IsSourceModelValid(LODIndex))
+						FStaticMeshEditorData& EditorData = NewStaticMesh->GetPartial<FStaticMeshEditorData>();
+						if(EditorData.IsSourceModelValid(LODIndex))
 						{
-							NewStaticMesh->GetSourceModel(LODIndex).bImportWithBaseMesh = true;
+							EditorData.GetSourceModel(LODIndex).bImportWithBaseMesh = true;
 						}
 					}
 					

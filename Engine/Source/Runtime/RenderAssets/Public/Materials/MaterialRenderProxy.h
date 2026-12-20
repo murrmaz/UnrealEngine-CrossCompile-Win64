@@ -12,6 +12,7 @@
 #include "Tasks/Task.h"
 #include "Engine/BlendableInterface.h"
 #include "Materials/MaterialProfileType.h"
+#include "VirtualTexturingFwd.h"
 
 #include <atomic>
 
@@ -62,12 +63,17 @@ struct FUniformExpressionCache
 	TArray<IAllocatedVirtualTexture*> AllocatedVTs;
 	/** Allocated virtual textures that will need destroying during a call to ResetAllocatedVTs() */
 	TArray<IAllocatedVirtualTexture*> OwnedAllocatedVTs;
+	/** Fallback uniform values for the entries of AllocatedVTs that are null because allocation is deferred to a safe point in the frame. */
+	TArray<FVTAllocationFallback> VTAllocationFallbacks;
 	/** Packed handles of the virtual texture producers this cache has destroyed callbacks registered for. */
 	TArray<uint32> WatchedVirtualTextureProducers;
 	/** Ids of parameter collections needed for rendering. */
 	TArray<FGuid> ParameterCollections;
 	/** Shader map that was used to cache uniform expressions on this material. This is used for debugging, verifying correct behavior and checking if the cache is up to date. */
 	const FMaterialShaderMap* CachedUniformExpressionShaderMap = nullptr;
+
+	/** Defined where FVTAllocationFallback is complete, this header only has its forward declaration. */
+	UE_API FUniformExpressionCache();
 
 	/** Destructor. */
 	UE_API ~FUniformExpressionCache();

@@ -4,44 +4,28 @@
 #include "QueryEngine/Fiber.h"
 
 #include "Misc/AssertionMacros.h"
-#include "Templates/UniquePtr.h"
 #include "Templates/UnrealTemplate.h"
 #include "Windows/WindowsHWrapper.h"
 
 static thread_local FFiber* GCurrentFiber = nullptr;
 
-FOsFiber::~FOsFiber()
-{
-	::DeleteFiber(Handle);
-}
-
-FFiber::FFiber(FFiberPool& InPool, TUniqueFunction<void()>&& InBody)
+FFiber::FFiber(TUniqueFunction<void()>&& InBody)
 	: Body(MoveTemp(InBody))
-	, Pool(InPool)
 {
-	if (Pool.Idle.IsEmpty())
-	{
-		OsFiber = MakeUnique<FOsFiber>();
-		OsFiber->Handle = ::CreateFiber(0, &FFiber::FiberMain, OsFiber.Get());
-		check(OsFiber->Handle);
-	}
-	else
-	{
-		OsFiber = Pool.Idle.Pop(EAllowShrinking::No);
-	}
-	OsFiber->Owner = this;
+	Handle = ::CreateFiber(0, &FFiber::FiberMain, this);
+	check(Handle);
 }
 
 FFiber::~FFiber()
 {
 	check(GCurrentFiber != this);
+	::DeleteFiber(Handle);
+}
 
-	// The stack of one that did not finish is in the middle of its body: that OS fiber is deleted
-	if (bFinished)
-	{
-		OsFiber->Owner = nullptr;
-		Pool.Idle.Add(MoveTemp(OsFiber));
-	}
+void FFiber::Restart()
+{
+	check(bFinished);
+	bFinished = false;
 }
 
 void FFiber::Resume()
@@ -57,7 +41,7 @@ void FFiber::Resume()
 	PreviousFiber = GCurrentFiber;
 	GCurrentFiber = this;
 
-	::SwitchToFiber(OsFiber->Handle);
+	::SwitchToFiber(Handle);
 }
 
 void FFiber::Suspend()
@@ -71,12 +55,11 @@ void FFiber::Suspend()
 
 void FFiber::FiberMain(void* Parameter)
 {
-	FOsFiber* OsFiber = static_cast<FOsFiber*>(Parameter);
+	FFiber* Fiber = static_cast<FFiber*>(Parameter);
 
-	// Returning from here would exit the thread. It is resumed after it finished for the next fiber that owns it.
+	// Returning from here would exit the thread. One that finished is resumed after Restart.
 	for (;;)
 	{
-		FFiber* Fiber = OsFiber->Owner;
 		Fiber->Body();
 		Fiber->bFinished = true;
 		Suspend();

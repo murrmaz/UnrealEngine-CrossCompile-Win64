@@ -34,9 +34,6 @@ extern FUObjectAnnotationSparseBool GStaticMeshesThatNeedMaterialFixup;
 /** Returns the version string that every static mesh derived data key starts with. */
 const FString& GetStaticMeshDerivedDataVersion();
 
-/** Shows the editor notification that a Nanite assembly was found while Nanite assemblies are disabled. */
-void ShowNaniteAssembliesDisabledWarningNotification();
-
 namespace StaticMeshDerivedDataTimings
 {
 	/** Cycles spent fetching static mesh render data from the derived data cache. */

@@ -16,7 +16,7 @@ UINT8, UINT16, UINT32, UINT64 = 0, 1, 2, 3
 INT8, INT16, INT32, INT64 = 16, 17, 18, 19
 FLOAT32, FLOAT64 = 66, 67
 # An array is its element type with the Array bit (128); event() takes its value as packed bytes.
-UINT8_ARRAY, UINT32_ARRAY = 128, 130
+UINT8_ARRAY, UINT16_ARRAY, UINT32_ARRAY = 128, 129, 130
 ANSI_STRING, WIDE_STRING = 136, 137
 BOOL = UINT8
 

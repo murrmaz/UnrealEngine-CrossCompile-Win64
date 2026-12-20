@@ -41,6 +41,8 @@
 #include "DynamicMesh/DynamicMeshTriangleAttribute.h"
 #include "MeshAdapter/MeshBoundaries.h"
 #include "Parameterization/DynamicMeshUVEditor.h"
+#include "Parameterization/PatchBoxUVLayout.h"
+#include "Parameterization/UVElementLayoutPacking.h"
 
 #include "Util/SizedDisjointSet.h"
 
@@ -227,6 +229,12 @@ PRAGMA_DISABLE_EXPERIMENTAL_WARNINGS
 		AppendHash(Hasher, JOULE::ConfigToText(FJOULEConfig::Default));
 	}
 PRAGMA_ENABLE_EXPERIMENTAL_WARNINGS
+
+	if (InOptions.UVLayoutMethod == EChannelCollectionUVLayoutMethod::FastBoxProject)
+	{
+		AppendHashPODType(Hasher, Geometry::GetPatchBoxUVLayoutAlgorithmVersion());
+		AppendHashPODType(Hasher, Geometry::GetUVElementLayoutPackingAlgorithmVersion());
+	}
 }
 
 FChannelCollectionUVLayoutOptions FChannelCollectionUVLayoutOptions::GetDefaults()

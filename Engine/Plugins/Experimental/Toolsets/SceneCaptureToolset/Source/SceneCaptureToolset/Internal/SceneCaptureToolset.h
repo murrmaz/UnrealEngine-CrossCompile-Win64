@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "AsyncFunctionResult/AsyncFunctionResult.h"
 #include "Camera/CameraTypes.h"
 #include "Containers/Array.h"
 #include "Containers/EnumAsByte.h"
@@ -13,7 +14,9 @@
 #include "Math/IntPoint.h"
 #include "Math/Rotator.h"
 #include "Math/Transform.h"
+#include "Templates/SharedPointer.h"
 #include "Templates/SubclassOf.h"
+#include "Templates/ValueOrError.h"
 #include "Math/Vector.h"
 #include "Math/Vector2D.h"
 #include "Misc/Optional.h"
@@ -322,7 +325,7 @@ struct FSceneCaptureOptions
 
 	/**
 	 * Sub-mode for VisualizeNanite, VisualizeVirtualShadowMap, VisualizeSubstrate or VisualizeMegaLights.
-	 * Empty selects the default listed by DescribeMode. Invalid names raise a script error.
+	 * Empty selects the default listed by DescribeMode. Invalid names fail the capture.
 	 * Ignored with a warning for other modes.
 	 */
 	UPROPERTY(EditAnywhere, Category = "SceneCaptureToolset")
@@ -396,8 +399,7 @@ struct FSceneCaptureMetadata
 };
 
 /**
- * Captured image and metadata. Failed tool calls raise a script error and return
- * a default result with empty Image.Data.
+ * Captured image and metadata.
  */
 USTRUCT()
 struct FSceneCaptureResult
@@ -428,6 +430,22 @@ struct FSceneCaptureResult
 	TArray<FString> Warnings;
 };
 
+/** The result of a capture tool. */
+UCLASS(MinimalAPI)
+class UToolCallAsyncResultSceneCapture : public UAsyncFunctionResult
+{
+	GENERATED_BODY()
+
+public:
+	bool SetValue(FSceneCaptureResult&& InValue)
+	{
+		return MaybeBroadcastSuccessfulCompletion(MoveTemp(InValue), Value);
+	}
+
+	UPROPERTY()
+	FSceneCaptureResult Value;
+};
+
 /**
  * Captures what a world or viewport shows, as video or still images: records the Game/PIE viewport or any editor
  * viewport to an MP4, takes viewport screenshots, and renders offscreen diagnostic views of a world.
@@ -441,7 +459,7 @@ public:
 	/**
 	 * Renders offscreen from the given world and camera using the specified mode.
 	 * Use ListModes for names available in this build and session; DescribeMode supplies interpretation
-	 * and sub-modes. Unknown or unavailable modes raise a script error. Mode names are case-sensitive.
+	 * and sub-modes. Mode names are case-sensitive.
 	 *
 	 * Availability does not validate scene content or every pass prerequisite.
 	 * Uses world post-process volumes without camera-specific post-process overrides.
@@ -454,10 +472,10 @@ public:
 	 * @param Camera   Snapshot from ListViews or a caller-constructed view.
 	 * @param Mode     Which mode to capture; use ListModes to enumerate valid values.
 	 * @param Options  Resolution and diagnostic options. Supply all schema-required fields.
-	 * @return Image, actual dimensions, request metadata and adjustment warnings. Empty Image.Data on failure.
+	 * @return Image, actual dimensions, request metadata and adjustment warnings.
 	 */
 	UFUNCTION(meta = (AIRuntimeCallable, AIAccessMode = "Read"), Category = "SceneCaptureToolset")
-	static SCENECAPTURETOOLSET_API FSceneCaptureResult Capture(
+	static SCENECAPTURETOOLSET_API UToolCallAsyncResultSceneCapture* Capture(
 		UWorld* World,
 		const FSceneCaptureCamera& Camera,
 		const FString& Mode,
@@ -465,7 +483,8 @@ public:
 
 	/**
 	 * Captures the current Game or PIE viewport as Slate draws it, with UMG and any other UI over the viewport, such as the recording border.
-	 * In PIE it redraws the window that holds the viewport; if that fails, the image shows the scene only, with a warning.
+	 * In PIE it redraws the viewport, including its debug canvas (showdebug, stat text), and the window that holds it.
+	 * If the window redraw fails, the image shows the scene only, without UI or debug text, with a warning.
 	 * Metadata records the world and request time, not the originating GPU frame, camera, mode or internal resolution.
 	 * Use this function for PIE gameplay captures instead of CaptureEditorViewport.
 	 * Output is an opaque 8-bit PNG, not a raw or HDR buffer export.
@@ -474,15 +493,13 @@ public:
 	 * A warning identifies this conversion.
 	 * Other HDR output encodings are rejected.
 	 *
-	 * Raises a script error if the host cannot render, or if no initialized, readable Game/PIE framebuffer is available.
-	 *
 	 * @param World          An optional PIE or Game world from ListWorlds. Unset resolves world automatically.
 	 * @param MaxResolution  Longest edge of the returned image, in pixels. Larger viewports are scaled down to fit, keeping their aspect ratio.
 	 *                       Must be greater than zero, and is capped by the toolset's configured maximum resolution (reported in Warnings).
-	 * @return Image, dimensions and readback metadata. Empty Image.Data on failure.
+	 * @return Image, dimensions and readback metadata.
 	 */
 	UFUNCTION(meta = (AIRuntimeCallable, AIAccessMode = "Read"), Category = "SceneCaptureToolset")
-	static SCENECAPTURETOOLSET_API FSceneCaptureResult CaptureGameViewport(UWorld* World = nullptr, int32 MaxResolution = 1024);
+	static SCENECAPTURETOOLSET_API UToolCallAsyncResultSceneCapture* CaptureGameViewport(UWorld* World = nullptr, int32 MaxResolution = 1024);
 
 	/**
 	 * Lists canonical names of modes that can capture in this build and session. Aliases are not listed separately.
@@ -569,17 +586,16 @@ public:
 	 * During possessed PIE, this captures the editor world. Use CaptureGameViewport for PIE gameplay captures.
 	 * Restores camera and show flags on return; temporal history may advance or be affected by camera overrides.
 	 * Asymmetric projections return the image with a warning and no camera snapshot or image FOV.
-	 * Raises a script error for an unavailable/unreadable viewport or unsupported HDR encoding.
 	 *
 	 * @param CaptureTransform  Optional temporary view pose. Axis-aligned orthographic views retain their fixed orientation.
 	 * @param Annotations       Optional world grid and actor labels, with matching metadata.
 	 * @param bShowUI           False suppresses transform widgets and selection overlays; true preserves current flags.
 	 * @param ViewportId        Optional id from ListEditorViewports. Unset captures the active level viewport.
-	 * @return Image, dimensions, observed camera, annotation metadata and warnings. Empty Image.Data on failure.
+	 * @return Image, dimensions, observed camera, annotation metadata and warnings.
 	 *         Opaque PNG; PQ/scRGB HDR is converted to sRGB8 with out-of-range channels clipped.
 	 */
 	UFUNCTION(meta = (AICallable, AIAccessMode = "Read"), Category = "SceneCaptureToolset")
-	static SCENECAPTURETOOLSET_API FSceneCaptureResult CaptureEditorViewport(
+	static SCENECAPTURETOOLSET_API UToolCallAsyncResultSceneCapture* CaptureEditorViewport(
 		TOptional<FTransform> CaptureTransform,
 		TOptional<FViewportAnnotationConfig> Annotations,
 		bool bShowUI = false,
@@ -602,27 +618,28 @@ public:
 	 * Mode, Options, output format and rendering limits are the same as Capture.
 	 * Does not reproduce the viewport's temporal history, editor overlays or camera-specific post-processing.
 	 * This is not a viewport screenshot. Use DescribeMode for diagnostic guidance.
-	 * Raises a script error if no active editor level viewport is available.
 	 */
 	UFUNCTION(meta = (AICallable, AIAccessMode = "Read"), Category = "SceneCaptureToolset")
-	static SCENECAPTURETOOLSET_API FSceneCaptureResult CaptureActiveEditorView(const FString& Mode, const FSceneCaptureOptions& Options);
+	static SCENECAPTURETOOLSET_API UToolCallAsyncResultSceneCapture* CaptureActiveEditorView(const FString& Mode, const FSceneCaptureOptions& Options);
 #endif
 
 private:
-	/** Returns BGRA pixels and effective dimensions, or empty pixels after a script error. */
-	static TArray<FColor> CaptureModePixels(
+	struct FPendingCapture;
+	struct FGameViewportRead;
+
+	/** Capture, naming the view it was taken from in the metadata when ViewSource is not empty. */
+	static UToolCallAsyncResultSceneCapture* CaptureInternal(UWorld* World, const FSceneCaptureCamera& Camera, const FString& Mode, const FSceneCaptureOptions& Options, const FString& ViewSource);
+
+	/** Held by pointer: the view state it owns must not be copied or moved. */
+	using FPendingCaptureRef = TSharedRef<FPendingCapture, ESPMode::ThreadSafe>;
+
+	/** Renders the capture into a new target, with its size, metadata and warnings, or says why it cannot. The target is read back by the caller. */
+	static TValueOrError<FPendingCaptureRef, FString> RenderCaptureMode(
 		UWorld* World,
 		const FSceneCaptureCamera& Camera,
 		const FString& Mode,
-		const FSceneCaptureOptions& Options,
-		FIntPoint& OutSize,
-		FSceneCaptureMetadata& OutMetadata,
-		TArray<FString>& OutWarnings);
+		const FSceneCaptureOptions& Options);
 
-	/** Returns framebuffer pixels scaled down to fit MaxResolution, and their size, or empty pixels after a script error. */
-	static TArray<FColor> CaptureGameViewportPixels(
-		UWorld* World,
-		int32 MaxResolution,
-		FIntPoint& OutSize,
-		TArray<FString>& OutWarnings);
+	/** Starts reading the game viewport framebuffer back, and says how to treat it, or says why it cannot. */
+	static TValueOrError<FGameViewportRead, FString> BeginGameViewportRead(UWorld* World, int32 MaxResolution);
 };

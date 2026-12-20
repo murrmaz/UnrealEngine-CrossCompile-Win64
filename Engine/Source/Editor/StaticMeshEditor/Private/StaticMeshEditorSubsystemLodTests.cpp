@@ -10,6 +10,7 @@
 #include "MeshDescription.h"
 #include "Misc/AutomationTest.h"
 #include "StaticMeshAttributes.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshEditorSubsystem.h"
 #include "Editor.h"
 
@@ -25,9 +26,10 @@ namespace UE::StaticMeshEditorTests::SetLodFromStaticMeshTestLocals
 UStaticMesh* MakeTriangleMesh(int32 SectionMaterialIndex)
 {
 	UStaticMesh* const Mesh = NewObject<UStaticMesh>(GetTransientPackage(), NAME_None, RF_Transient);
-	Mesh->AddSourceModel();
+	FStaticMeshEditorData& EditorData = Mesh->GetPartial<FStaticMeshEditorData>();
+	EditorData.AddSourceModel();
 
-	FMeshDescription* const MeshDescription = Mesh->CreateMeshDescription(0);
+	FMeshDescription* const MeshDescription = EditorData.CreateMeshDescription(0);
 	FStaticMeshAttributes Attributes(*MeshDescription);
 	Attributes.Register();
 
@@ -46,7 +48,7 @@ UStaticMesh* MakeTriangleMesh(int32 SectionMaterialIndex)
 		MeshDescription->CreateVertexInstance(Vertex2) };
 	MeshDescription->CreatePolygon(PolygonGroup, Instances);
 
-	Mesh->CommitMeshDescription(0);
+	EditorData.CommitMeshDescription(0);
 
 	Mesh->GetStaticMaterials().Add(FStaticMaterial(UMaterial::GetDefaultMaterial(MD_Surface)));
 	Mesh->GetSectionInfoMap().Set(0, 0, FMeshSectionInfo(SectionMaterialIndex));
@@ -70,15 +72,16 @@ bool FSetLodFromStaticMeshReductionLodTest::RunTest(const FString& Parameters)
 
 	// A reduction-only LOD: a source model with reduction settings and no mesh description,
 	// as set_lods / an LOD count / an LOD group produce
-	DestinationMesh->AddSourceModel();
-	DestinationMesh->GetSourceModel(1).ReductionSettings.PercentTriangles = 0.5f;
+	FStaticMeshEditorData& DestinationEditorData = DestinationMesh->GetPartial<FStaticMeshEditorData>();
+	DestinationEditorData.AddSourceModel();
+	DestinationEditorData.GetSourceModel(1).ReductionSettings.PercentTriangles = 0.5f;
 
 	UStaticMeshEditorSubsystem* const Subsystem = GEditor->GetEditorSubsystem<UStaticMeshEditorSubsystem>();
 	const int32 Result = Subsystem->SetLodFromStaticMesh(DestinationMesh, 1, SourceMesh, 0, true);
 
 	UTEST_EQUAL("The source LOD was copied into the reduction-made destination LOD", Result, 1);
-	UTEST_TRUE("The destination LOD has a mesh description", DestinationMesh->IsMeshDescriptionValid(1));
-	UTEST_EQUAL("The destination LOD carries the source geometry", DestinationMesh->GetMeshDescription(1)->Triangles().Num(), 1);
+	UTEST_TRUE("The destination LOD has a mesh description", DestinationEditorData.IsMeshDescriptionValid(1));
+	UTEST_EQUAL("The destination LOD carries the source geometry", DestinationEditorData.GetMeshDescription(1)->Triangles().Num(), 1);
 
 	return true;
 }
@@ -105,7 +108,7 @@ bool FSetLodFromStaticMeshStaleMaterialSlotTest::RunTest(const FString& Paramete
 	const int32 Result = Subsystem->SetLodFromStaticMesh(DestinationMesh, 1, SourceMesh, 0, true);
 
 	UTEST_EQUAL("The copy succeeds with the stale section skipped", Result, 1);
-	UTEST_TRUE("The destination LOD has a mesh description", DestinationMesh->IsMeshDescriptionValid(1));
+	UTEST_TRUE("The destination LOD has a mesh description", DestinationMesh->GetPartial<FStaticMeshEditorData>().IsMeshDescriptionValid(1));
 	UTEST_FALSE("The skipped section's old destination mapping was dropped", DestinationMesh->GetSectionInfoMap().IsValidSection(1, 0));
 
 	return true;
@@ -156,8 +159,9 @@ bool FSetLodFromStaticMeshSameMeshSameLodTest::RunTest(const FString& Parameters
 	const int32 Result = Subsystem->SetLodFromStaticMesh(Mesh, 0, Mesh, 0, true);
 
 	UTEST_EQUAL("The self-copy succeeds", Result, 0);
-	UTEST_TRUE("The LOD still has a mesh description", Mesh->IsMeshDescriptionValid(0));
-	UTEST_EQUAL("The LOD keeps its geometry", Mesh->GetMeshDescription(0)->Triangles().Num(), 1);
+	const FStaticMeshEditorData& EditorData = Mesh->GetPartial<FStaticMeshEditorData>();
+	UTEST_TRUE("The LOD still has a mesh description", EditorData.IsMeshDescriptionValid(0));
+	UTEST_EQUAL("The LOD keeps its geometry", EditorData.GetMeshDescription(0)->Triangles().Num(), 1);
 
 	return true;
 }

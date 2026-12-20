@@ -38,6 +38,18 @@ namespace CurveAtlasToolsetPrivate
 		Gradient->OnCurveChanged(Gradient->GetCurves());
 	}
 
+	/** Raises a script error and returns false for an atlas without editor-only data, such as a class default or archetype. */
+	bool RequireGradientData(UCurveLinearColorAtlas* Atlas)
+	{
+		if (!Atlas->EditorOnlyData)
+		{
+			UKismetSystemLibrary::RaiseScriptError(FString::Printf(
+				TEXT("Atlas \"%s\" has no gradients; class defaults and archetypes hold none."), *Atlas->GetName()));
+			return false;
+		}
+		return true;
+	}
+
 	/**
 	 * True when a key's shape is fully determined by its time, value and interpolation mode, so a
 	 * stop can represent it without discarding authored tangents. Linear and constant keys ignore
@@ -108,10 +120,14 @@ TArray<UCurveLinearColor*> UCurveAtlasToolset::GetGradients(UCurveLinearColorAtl
 		UKismetSystemLibrary::RaiseScriptError(TEXT("Atlas must not be null."));
 		return {};
 	}
+	if (!CurveAtlasToolsetPrivate::RequireGradientData(Atlas))
+	{
+		return {};
+	}
 
 	TArray<UCurveLinearColor*> Gradients;
-	Gradients.Reserve(Atlas->GradientCurves.Num());
-	for (const TObjectPtr<UCurveLinearColor>& Gradient : Atlas->GradientCurves)
+	Gradients.Reserve(Atlas->GetGradientCurves().Num());
+	for (const TObjectPtr<UCurveLinearColor>& Gradient : Atlas->GetGradientCurves())
 	{
 		Gradients.Add(Gradient);
 	}
@@ -124,6 +140,10 @@ void UCurveAtlasToolset::SetGradients(
 	if (!Atlas)
 	{
 		UKismetSystemLibrary::RaiseScriptError(TEXT("Atlas must not be null."));
+		return;
+	}
+	if (!CurveAtlasToolsetPrivate::RequireGradientData(Atlas))
+	{
 		return;
 	}
 
@@ -155,18 +175,20 @@ void UCurveAtlasToolset::SetGradients(
 	}
 
 	Atlas->Modify();
-	Atlas->GradientCurves.Reset(Gradients.Num());
+	Atlas->EditorOnlyData->Modify();
+	TArray<TObjectPtr<UCurveLinearColor>>& GradientCurves = Atlas->GetGradientCurves();
+	GradientCurves.Reset(Gradients.Num());
 	for (UCurveLinearColor* Gradient : Gradients)
 	{
-		Atlas->GradientCurves.Add(Gradient);
+		GradientCurves.Add(Gradient);
 	}
 
 	// Route the change through PostEditChangeProperty so the atlas re-hooks its curve-update
 	// delegates and rebuilds its texture exactly as an edit in the details panel would.
-	FProperty* Property = UCurveLinearColorAtlas::StaticClass()->FindPropertyByName(
-		GET_MEMBER_NAME_CHECKED(UCurveLinearColorAtlas, GradientCurves));
+	FProperty* Property = UCurveLinearColorAtlasEditorOnlyData::StaticClass()->FindPropertyByName(
+		GET_MEMBER_NAME_CHECKED(UCurveLinearColorAtlasEditorOnlyData, GradientCurves));
 	FPropertyChangedEvent PropertyChangedEvent(Property, EPropertyChangeType::ValueSet);
-	Atlas->PostEditChangeProperty(PropertyChangedEvent);
+	Atlas->EditorOnlyData->PostEditChangeProperty(PropertyChangedEvent);
 }
 
 void UCurveAtlasToolset::AddGradient(UCurveLinearColorAtlas* Atlas, UCurveLinearColor* Gradient)
@@ -179,6 +201,11 @@ void UCurveAtlasToolset::AddGradient(UCurveLinearColorAtlas* Atlas, UCurveLinear
 	if (!Gradient)
 	{
 		UKismetSystemLibrary::RaiseScriptError(TEXT("Gradient must not be null."));
+		return;
+	}
+
+	if (!CurveAtlasToolsetPrivate::RequireGradientData(Atlas))
+	{
 		return;
 	}
 
@@ -205,6 +232,11 @@ void UCurveAtlasToolset::RemoveGradient(UCurveLinearColorAtlas* Atlas, UCurveLin
 	if (!Gradient)
 	{
 		UKismetSystemLibrary::RaiseScriptError(TEXT("Gradient must not be null."));
+		return;
+	}
+
+	if (!CurveAtlasToolsetPrivate::RequireGradientData(Atlas))
+	{
 		return;
 	}
 

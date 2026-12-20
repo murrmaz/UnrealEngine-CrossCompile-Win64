@@ -26,6 +26,13 @@ namespace ShewchukExactPredicates
 	double incircle(const double* pa, const double* pb, const double* pc, const double* pd);
 	double inspherefast(const double* pa, const double* pb, const double* pc, const double* pd, const double* pe);
 	double insphere(const double* pa, const double* pb, const double* pc, const double* pd, const double* pe);
+
+	// Expansion arithmetic. Input lengths must be at least 1.
+	int fast_expansion_sum_zeroelim(int elen, const double* e, int flen, const double* f, double* h);
+	int scale_expansion_zeroelim(int elen, const double* e, double b, double* h);
+	int compress(int elen, const double* e, double* h);
+	double estimate(int elen, const double* e);
+	void two_diff(double a, double b, double* x, double* y);
 } // namespace ExactPredicates
 
 namespace ShewchukExactPredicatesFloat

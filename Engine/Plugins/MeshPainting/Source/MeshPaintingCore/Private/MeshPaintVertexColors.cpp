@@ -12,7 +12,7 @@
 #include "Engine/StaticMesh.h"
 #include "IMeshPaintComponentAdapter.h"
 #include "Math/GenericOctree.h"
-#include "MeshPaintAdapterFactory.h"
+#include "MeshPaintComponentAdapterFactory.h"
 #include "MeshPaintInstanceVertexColors.h"
 #include "MeshPaintSkeletalMeshPropagation.h"
 #include "Rendering/ColorVertexBuffer.h"
@@ -614,7 +614,7 @@ namespace UE::MeshPaintingCore
 		InOutComponent.StaticMeshDerivedDataKey = Mesh->GetPartial<FStaticMeshBuildEvents>().GetRenderDataDerivedDataKey();
 
 		// The other LODs take LOD 0's colors through the nearest vertex remap, which also covers vertices LOD 0 doesn't have.
-		if (const TSharedPtr<IMeshPaintComponentAdapter> Adapter = FMeshPaintComponentAdapterFactory::CreateAdapterForMesh(&InOutComponent, 0))
+		if (const TSharedPtr<IMeshPaintComponentAdapter> Adapter = UE::MeshPaintingCore::CreateAdapterForMesh(&InOutComponent, 0))
 		{
 			ApplyVertexColorsToAllLODs(*Adapter, &InOutComponent);
 		}

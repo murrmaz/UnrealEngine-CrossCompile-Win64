@@ -34,7 +34,8 @@ namespace VerseContentBrowser
 			const bool bIsAPI = Scope == EVersePackageScope::PublicAPI || Scope == EVersePackageScope::InternalAPI;
 			Packages.Add({
 				.VersePath = Package.Settings.VersePath,
-				.bIsReadOnly = Package.Settings.VerseRole != EVersePackageRole::Source || bIsAPI });
+				.bIsReadOnly = Package.Settings.VerseRole != EVersePackageRole::Source || bIsAPI,
+				.DirPath = Package.DirPath });
 		}
 #endif
 		return Packages;

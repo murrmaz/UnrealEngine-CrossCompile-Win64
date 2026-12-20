@@ -524,4 +524,13 @@ private:
 	TWeakObjectPtr<UAnimLayers> WeakAnimLayers;
 };
 
+namespace UE::AIE
+{
+	/**
+	 * Adjustment blend layer values at the interior BaseSamples, which run from a layer key to the next one inclusive.
+	 * The layer change is spent by each step's share of the base's absolute motion. Empty when the base does not move.
+	 */
+	void ComputeAdjustmentBlendValues(TConstArrayView<double> BaseSamples, double StartValue, double EndValue, TArray<double>& OutValues);
+}
+
 

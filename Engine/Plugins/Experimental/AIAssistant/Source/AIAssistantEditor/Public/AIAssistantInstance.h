@@ -131,11 +131,18 @@ public:
 	 * open opens in the main window's panel drawer, or as a standalone tab
 	 * when that window has none.
 	 *
+	 * IMPORTANT: Fortnite calls this function by reflection, from
+	 * ValkyrieGameCreationSubsystem.cpp. Do not rename the function or its
+	 * parameters without updating that caller.
+	 *
 	 * @param InConversationId Existing conversation ID to continue; empty to
 	 *        start a new conversation.
 	 * @param Message The user-visible prompt text to send.
 	 * @param HiddenContext Additional context appended to the message but not
 	 *        displayed to the user.
+	 * @param HostSurface Name of the host feature that sends the message, such
+	 *        as a planning chat, so the assistant's page can tell which feature
+	 *        a host message came from. Empty for none.
 	 * @return Async result resolving with the canonical conversation ID the
 	 *         message was bound to, or an error string on failure.
 	 */
@@ -143,7 +150,8 @@ public:
 	static UE_API UAsyncFunctionResultString* SendTextMessageWithoutInvokingPanel(
 		const FString& InConversationId,
 		const FString& Message,
-		const FString& HiddenContext);
+		const FString& HiddenContext,
+		const FString& HostSurface = FString(TEXT("")));
 
 	/**
 	 * Send a text message to an existing conversation without opening or

@@ -56,7 +56,7 @@ bool IsSameRequestId(const FJsonValue& A, const FJsonValue& B);
  * arguments or their results change. The proxy and the daemon compare build ids instead
  * (McpHost::ComputeBuildId), which change with every build.
  */
-inline constexpr const TCHAR* McpServerVersion = TEXT("1.8.7");
+inline constexpr const TCHAR* McpServerVersion = TEXT("1.9.0");
 
 /** The MCP protocol version the server implements. */
 inline constexpr const TCHAR* McpProtocolVersion = TEXT("2025-06-18");

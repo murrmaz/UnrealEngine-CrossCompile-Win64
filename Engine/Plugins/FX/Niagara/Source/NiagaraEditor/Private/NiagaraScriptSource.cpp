@@ -218,7 +218,7 @@ void UNiagaraScriptSource::PostLoad()
 		NodeGraph->ConditionalPostLoad();
 
 		// Hook up event handlers so the on changed handler can be called correctly.
-		UE::Niagara::AssetOperations::OnGraphChanged().AddUObject(this, &UNiagaraScriptSource::OnGraphChanged);
+		UE::Niagara::AssetOperations::OnGraphChanged(*NodeGraph).AddUObject(this, &UNiagaraScriptSource::OnGraphChanged);
 		NodeGraph->OnDataInterfaceChanged().AddUObject(this, &UNiagaraScriptSource::OnGraphDataInterfaceChanged);
 	}
 }

@@ -38,6 +38,7 @@
 #include "StaticMeshEditorTools.h"
 #include "StaticMeshEditorActions.h"
 
+#include "StaticMeshEditorData.h"
 #include "StaticMeshEngineData.h"
 #include "StaticMeshResources.h"
 #include "BusyCursor.h"
@@ -2028,15 +2029,16 @@ void FStaticMeshEditor::HandleReimportAllMesh(const FReimportParameters Reimport
 			, ReimportParameters.bWithDialog))
 		{
 			//Reimport all custom LODs
+			const FStaticMeshEditorData& EditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
 			for (int32 LodIndex = 1; LodIndex < StaticMesh->GetNumLODs(); ++LodIndex)
 			{
 				//Skip LOD import in the same file as the base mesh, they are already re-import
-				if (StaticMesh->GetSourceModel(LodIndex).bImportWithBaseMesh)
+				if (EditorData.GetSourceModel(LodIndex).bImportWithBaseMesh)
 				{
 					continue;
 				}
 
-				bool bHasBeenSimplified = !StaticMesh->IsMeshDescriptionValid(LodIndex) || StaticMesh->IsReductionActive(LodIndex);
+				bool bHasBeenSimplified = !EditorData.IsMeshDescriptionValid(LodIndex) || EditorData.IsReductionActive(LodIndex);
 				if (!bHasBeenSimplified)
 				{
 					FbxMeshUtils::ImportMeshLODDialog(StaticMesh, LodIndex);
@@ -3078,7 +3080,7 @@ bool FStaticMeshEditor::CanRemoveUVChannel()
 	// Can remove UV channel if there's one that is currently being selected and displayed, 
 	// and the current LOD has more than one UV channel
 	return GetStaticMeshViewport()->GetViewportClient().IsDrawUVOverlayChecked() && 
-		StaticMesh->GetNumUVChannels(GetCurrentLODIndex()) > 1;
+		StaticMesh->GetPartial<FStaticMeshEditorData>().GetNumUVChannels(GetCurrentLODIndex()) > 1;
 }
 
 void FStaticMeshEditor::ToggleShowNormals()
@@ -3464,7 +3466,8 @@ void FStaticMeshEditor::RemoveCurrentUVChannel()
 	FText RemoveUVChannelText = FText::Format(LOCTEXT("ConfirmRemoveUVChannel", "Please confirm removal of UV Channel {0} from LOD {1} of {2}?"), UVChannelIndex, LODIndex, FText::FromString(StaticMesh->GetName()));
 	if (FMessageDialog::Open(EAppMsgType::YesNo, RemoveUVChannelText) == EAppReturnType::Yes)
 	{
-		FMeshBuildSettings& LODBuildSettings = StaticMesh->GetSourceModel(LODIndex).BuildSettings;
+		FStaticMeshEditorData& EditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
+		FMeshBuildSettings& LODBuildSettings = EditorData.GetSourceModel(LODIndex).BuildSettings;
 
 		if (LODBuildSettings.bGenerateLightmapUVs)
 		{
@@ -3486,7 +3489,7 @@ void FStaticMeshEditor::RemoveCurrentUVChannel()
 		}
 
 		const FScopedTransaction Transaction(LOCTEXT("RemoveUVChannel", "Remove UV Channel"));
-		if (StaticMesh->RemoveUVChannel(LODIndex, UVChannelIndex))
+		if (EditorData.RemoveUVChannel(LODIndex, UVChannelIndex))
 		{
 			RefreshTool();
 		}

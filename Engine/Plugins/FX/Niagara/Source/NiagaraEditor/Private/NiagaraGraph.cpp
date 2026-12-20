@@ -270,7 +270,7 @@ void UNiagaraGraph::NotifyGraphChanged(const FEdGraphEditAction& InAction)
 		Super::NotifyGraphChanged(InAction);
 	}
 
-	UE::Niagara::AssetOperations::OnGraphChanged().Broadcast(*this, InAction);
+	UE::Niagara::AssetOperations::BroadcastGraphChanged(*this, InAction);
 }
 
 void UNiagaraGraph::NotifyGraphChanged()
@@ -278,7 +278,7 @@ void UNiagaraGraph::NotifyGraphChanged()
 	Super::NotifyGraphChanged();
 	InvalidateCachedParameterData();
 	InvalidateNumericCache();
-	UE::Niagara::AssetOperations::OnGraphChanged().Broadcast(*this, FEdGraphEditAction());
+	UE::Niagara::AssetOperations::BroadcastGraphChanged(*this, FEdGraphEditAction());
 }
 
 void UNiagaraGraph::PostLoad_LWCFixup(int32 NiagaraVersion)
@@ -1751,6 +1751,7 @@ void UNiagaraGraph::BeginDestroy()
 {
 	Super::BeginDestroy();
 	ReleaseCompilationCopy();
+	UE::Niagara::AssetOperations::ReleaseGraphListeners(*this);
 }
 
 class UNiagaraScriptSource* UNiagaraGraph::GetSource() const

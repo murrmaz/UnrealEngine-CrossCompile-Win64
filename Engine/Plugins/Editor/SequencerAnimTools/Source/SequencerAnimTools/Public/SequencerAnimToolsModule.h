@@ -19,6 +19,7 @@ namespace UE
 namespace SequencerAnimTools
 {
 
+class FSequencerGhostManager;
 
 
 class FSequencerAnimToolsModule : public IModuleInterface
@@ -28,6 +29,9 @@ public:
 	/** IModuleInterface implementation */
 	virtual void StartupModule() override;
 	virtual void ShutdownModule() override;
+
+	/** The Toggle Ghosts manager, or null while the module is shut down. */
+	FSequencerGhostManager* GetGhostManager() const { return GhostManager.Get(); }
 
 private:
 	TSharedPtr<FUICommandList> CommandBindings;
@@ -57,9 +61,14 @@ private:
 	 */
 	void RegisterTimePosingMenus();
 
+	/** ToolMenus startup callback that adds the Ghosts entry to the level viewport's Transform toolbar. */
+	void RegisterGhostMenus();
+
 	//delegates
 	void OnMotionTralOptionChanged(FName PropertyName);
 
+	/** Toggle Ghosts feature lifecycle (tracker creation, evaluation ticking). */
+	TUniquePtr<FSequencerGhostManager> GhostManager;
 };
 
 } // namespace SequencerAnimTools

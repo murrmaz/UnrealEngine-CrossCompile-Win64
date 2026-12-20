@@ -11,7 +11,6 @@
 #include "Engine/Texture2D.h"
 #include "IMeshPaintComponentAdapter.h"
 #include "InteractiveTool.h"
-#include "MeshPaintAdapterFactory.h"
 #include "MeshPaintMeshQueries.h"
 #include "MeshPaintSelection.h"
 #include "MeshPaintTextureWeights.h"
@@ -35,19 +34,19 @@
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(MeshPaintHelpers)
 
+// Every member is deprecated until the subsystem is removed.
+PRAGMA_DISABLE_DEPRECATION_WARNINGS
+
 UMeshPaintingSubsystem::UMeshPaintingSubsystem()
 	: bNeedsRecache(true)
 {
 }
 
-PRAGMA_DISABLE_DEPRECATION_WARNINGS
 bool UMeshPaintingSubsystem::HasPaintableMesh(UActorComponent* Component)
 {
 	return Cast<UMeshComponent>(Component) != nullptr;
 }
-PRAGMA_ENABLE_DEPRECATION_WARNINGS
 
-PRAGMA_DISABLE_DEPRECATION_WARNINGS
 void UMeshPaintingSubsystem::RemoveInstanceVertexColors(UObject* Obj)
 {
 	// Currently only static mesh component supports per instance vertex colors so only need to retrieve those and remove colors
@@ -65,7 +64,6 @@ void UMeshPaintingSubsystem::RemoveInstanceVertexColors(UObject* Obj)
 		}
 	}
 }
-PRAGMA_ENABLE_DEPRECATION_WARNINGS
 
 void UMeshPaintingSubsystem::RemoveComponentInstanceVertexColors(UStaticMeshComponent* StaticMeshComponent)
 {
@@ -75,7 +73,6 @@ void UMeshPaintingSubsystem::RemoveComponentInstanceVertexColors(UStaticMeshComp
 	}
 }
 
-PRAGMA_DISABLE_DEPRECATION_WARNINGS
 UTexture* UMeshPaintingSubsystem::CreateMeshPaintTexture(UObject* Outer,  uint32 TextureSize)
 {
 	const uint32 AlignedTextureSize = MeshPaintVirtualTexture::GetAlignedTextureSize(TextureSize);
@@ -87,7 +84,6 @@ UTexture* UMeshPaintingSubsystem::CreateMeshPaintTexture(UObject* Outer,  uint32
 
 	return NewTexture;
 }
-PRAGMA_ENABLE_DEPRECATION_WARNINGS
 
 void UMeshPaintingSubsystem::CreateComponentMeshPaintTexture(UStaticMeshComponent* StaticMeshComponent)
 {
@@ -166,7 +162,6 @@ void UMeshPaintingSubsystem::SetInstanceColorDataForLOD(UStaticMeshComponent* Me
 	UE::MeshPaintingCore::FillInstanceColorDataForLOD(*MeshComponent, LODIndex, FillColor, MaskColor);
 }
 
-PRAGMA_DISABLE_DEPRECATION_WARNINGS
 void UMeshPaintingSubsystem::FillStaticMeshVertexColors(UStaticMeshComponent* MeshComponent, int32 LODIndex, const FColor FillColor, const FColor MaskColor)
 {
 	UStaticMesh* Mesh = MeshComponent->GetStaticMesh();
@@ -189,9 +184,7 @@ void UMeshPaintingSubsystem::FillStaticMeshVertexColors(UStaticMeshComponent* Me
 		}
 	}
 }
-PRAGMA_ENABLE_DEPRECATION_WARNINGS
 
-PRAGMA_DISABLE_DEPRECATION_WARNINGS
 void UMeshPaintingSubsystem::FillSkeletalMeshVertexColors(USkeletalMeshComponent* MeshComponent, int32 LODIndex, const FColor FillColor, const FColor MaskColor)
 {
 	TUniquePtr< FSkinnedMeshComponentRecreateRenderStateContext > RecreateRenderStateContext;
@@ -226,9 +219,7 @@ void UMeshPaintingSubsystem::FillSkeletalMeshVertexColors(USkeletalMeshComponent
 		}
 	}
 }
-PRAGMA_ENABLE_DEPRECATION_WARNINGS
 
-PRAGMA_DISABLE_DEPRECATION_WARNINGS
 void UMeshPaintingSubsystem::SetColorDataForLOD(USkeletalMesh* SkeletalMesh, int32 LODIndex, const FColor FillColor, const FColor MaskColor )
 {
 	checkf(SkeletalMesh != nullptr, TEXT("Invalid Skeletal Mesh Ptr"));
@@ -271,7 +262,6 @@ void UMeshPaintingSubsystem::SetColorDataForLOD(USkeletalMesh* SkeletalMesh, int
 		SkeletalMesh->GetLODInfo(LODIndex)->bHasPerLODVertexColors = true;
 	}
 }
-PRAGMA_ENABLE_DEPRECATION_WARNINGS
 
 void UMeshPaintingSubsystem::ApplyFillWithMask(FColor& InOutColor, const FColor& MaskColor, const FColor& FillColor)
 {
@@ -328,12 +318,10 @@ FColor UMeshPaintingSubsystem::PickVertexColorFromTextureData(const uint8* MipDa
 	return UE::MeshPaintingCore::PickVertexColorFromTextureData(MipData, UVCoordinate, *Texture, ColorMask);
 }
 
-PRAGMA_DISABLE_DEPRECATION_WARNINGS
 void UMeshPaintingSubsystem::ApplyVertexColorsToAllLODs(IMeshPaintComponentAdapter& GeometryInfo, USkeletalMeshComponent* SkeletalMeshComponent)
 {
 	UE::MeshPaintingCore::ApplyVertexColorsToAllLODs(GeometryInfo, SkeletalMeshComponent);
 }
-PRAGMA_ENABLE_DEPRECATION_WARNINGS
 
 TSharedPtr<IMeshPaintComponentAdapter> UMeshPaintingSubsystem::GetAdapterForComponent(const UMeshComponent* InComponent) const
 {
@@ -410,7 +398,6 @@ void UMeshPaintingSubsystem::Refresh()
 	bNeedsRecache = true;
 }
 
-PRAGMA_DISABLE_DEPRECATION_WARNINGS
 bool UMeshPaintingSubsystem::FindHitResult(const FRay Ray, FHitResult& BestTraceResult)
 {
 	const FVector& Origin = Ray.Origin;
@@ -444,7 +431,6 @@ bool UMeshPaintingSubsystem::FindHitResult(const FRay Ray, FHitResult& BestTrace
 	}
 	return BestTraceResult.Distance != FLT_MAX;
 }
-PRAGMA_ENABLE_DEPRECATION_WARNINGS
 
 void UMeshPaintingSubsystem::UpdatePaintSupportState()
 {
@@ -518,7 +504,6 @@ void UMeshPaintingSubsystem::CacheSelectionData(const int32 PaintLODIndex, const
 	}
 }
 
-PRAGMA_DISABLE_DEPRECATION_WARNINGS
 FIntPoint UMeshPaintingSubsystem::GetMinMaxUVChannelsToPaint() const
 {
 	// For multiple selection take the value from the component with fewest UV channels.
@@ -535,4 +520,5 @@ FIntPoint UMeshPaintingSubsystem::GetMinMaxUVChannelsToPaint() const
 	MaxNumUVs = MaxNumUVs == INDEX_NONE ? 0 : MaxNumUVs;
 	return FIntPoint(MinNumUVs, MaxNumUVs);
 }
+
 PRAGMA_ENABLE_DEPRECATION_WARNINGS

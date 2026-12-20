@@ -4,6 +4,7 @@
 #include "ZenServerHttp.h"
 
 #include "ZenBackendUtils.h"
+#include "ZenCurl.h"
 #include "ZenSerialization.h"
 
 #if PLATFORM_MICROSOFT
@@ -66,6 +67,7 @@ namespace UE::Zen {
 		, Domain(InEndpoint.GetURL())
 		, Endpoint(InEndpoint)
 	{
+		Private::InitializeCurl();
 		Curl = curl_easy_init();
 		Reset();
 	}

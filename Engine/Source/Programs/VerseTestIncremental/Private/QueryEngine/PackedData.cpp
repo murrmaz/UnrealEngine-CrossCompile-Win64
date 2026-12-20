@@ -8,122 +8,90 @@
 #include "Containers/Map.h"
 #include "HAL/UnrealMemory.h"
 
-// Memory from FMemory::Malloc is aligned to this
-static constexpr uint32 GMaxPackedAlignment = 16;
-
-// A run of values of one type that is copied as it is
-struct FPackedBlock
+static uint64 GetBlockSize(const FPackedBlock& Block)
 {
-	const uint8* Source = nullptr;
-	const FPackedType* Type = nullptr;
-	uint64 Count = 0;
-	uint64 PackedOffset = 0;
+	return Block.Count * Block.Type->Size;
+}
 
-	uint64 GetSize() const { return Count * Type->Size; }
-};
-
-struct FDataPacker
+FDataPacker::FDataPacker(const void* Root, const FPackedType& RootType, uint64 Count)
 {
-	TArray<FPackedBlock> Blocks;
+	AddBlock(static_cast<const uint8*>(Root), RootType, Count);
 
-	// Indices into Blocks, by Source
-	TArray<int32> BlocksBySource;
-
-	// Of the blocks so far
-	uint64 PackedSize = 0;
-
-	// The block goes after the blocks so far
-	void AddBlock(const uint8* Source, const FPackedType& Type, uint64 Count)
+	// A scan adds what the block's values own as blocks
+	for (int32 NumScanned = 0; NumScanned < Blocks.Num(); ++NumScanned)
 	{
-		check(Type.Alignment <= GMaxPackedAlignment);
-		const uint64 PackedOffset = Align(PackedSize, static_cast<uint64>(Type.Alignment));
-		Blocks.Add(FPackedBlock{Source, &Type, Count, PackedOffset});
-		PackedSize = PackedOffset + Count * Type.Size;
-	}
-
-	// Adds what the block's values own as blocks
-	void Scan(int32 BlockIndex)
-	{
-		const FPackedBlock Block = Blocks[BlockIndex];
+		const FPackedBlock Block = Blocks[NumScanned];
 		if (Block.Type->Scan != nullptr)
 		{
 			Block.Type->Scan(FPackedDataScan{*this}, Block.Source, Block.Count);
 		}
 	}
 
-	void SortBlocksBySource()
+	BlocksBySource.Reserve(Blocks.Num());
+	for (int32 Index = 0; Index < Blocks.Num(); ++Index)
 	{
-		BlocksBySource.Reset(Blocks.Num());
-		for (int32 Index = 0; Index < Blocks.Num(); ++Index)
+		BlocksBySource.Add(Index);
+	}
+	Algo::Sort(BlocksBySource, [this](int32 A, int32 B) { return Blocks[A].Source < Blocks[B].Source; });
+
+	for (int32 Index = 1; Index < BlocksBySource.Num(); ++Index)
+	{
+		const FPackedBlock& Before = Blocks[BlocksBySource[Index - 1]];
+		checkf(Before.Source + GetBlockSize(Before) <= Blocks[BlocksBySource[Index]].Source, TEXT("Two blocks of packed data share memory: two owners of one value."));
+	}
+}
+
+void FDataPacker::AddBlock(const uint8* Source, const FPackedType& Type, uint64 Count)
+{
+	check(Type.Alignment <= GMaxPackedAlignment);
+	const uint64 PackedOffset = Align(PackedSize, static_cast<uint64>(Type.Alignment));
+	Blocks.Add(FPackedBlock{Source, &Type, Count, PackedOffset});
+	PackedSize = PackedOffset + Count * Type.Size;
+}
+
+const FPackedBlock* FDataPacker::FindBlock(const uint8* Address) const
+{
+	const int32 After = Algo::UpperBoundBy(BlocksBySource, Address, [this](int32 Index) { return Blocks[Index].Source; });
+	if (After == 0)
+	{
+		return nullptr;
+	}
+	const FPackedBlock& Block = Blocks[BlocksBySource[After - 1]];
+	return Address < Block.Source + GetBlockSize(Block) ? &Block : nullptr;
+}
+
+uint64 FDataPacker::GetPackedOffset(const uint8* Address) const
+{
+	const FPackedBlock* Block = FindBlock(Address);
+	check(Block != nullptr);
+	return Block->PackedOffset + static_cast<uint64>(Address - Block->Source);
+}
+
+void FDataPacker::Write(uint8* Packed) const
+{
+	check(IsAligned(Packed, GMaxPackedAlignment) || PackedSize < GMaxPackedAlignment);
+
+	// Zeroed, so the bytes between blocks are
+	FMemory::Memzero(Packed, PackedSize);
+
+	for (const FPackedBlock& Block : Blocks)
+	{
+		FMemory::Memcpy(Packed + Block.PackedOffset, Block.Source, GetBlockSize(Block));
+		if (Block.Type->ZeroPadding != nullptr)
 		{
-			BlocksBySource.Add(Index);
+			Block.Type->ZeroPadding(Packed + Block.PackedOffset, Block.Count);
 		}
-		Algo::Sort(BlocksBySource, [this](int32 A, int32 B) { return Blocks[A].Source < Blocks[B].Source; });
 	}
 
-	// The block that has the address, null if none does. Needs SortBlocksBySource.
-	const FPackedBlock* FindBlock(const uint8* Address) const
+	const FPackedDataFix Fix{*this, Packed};
+	for (const FPackedBlock& Block : Blocks)
 	{
-		const int32 After = Algo::UpperBoundBy(BlocksBySource, Address, [this](int32 Index) { return Blocks[Index].Source; });
-		if (After == 0)
+		if (Block.Type->Fix != nullptr)
 		{
-			return nullptr;
+			Block.Type->Fix(Fix, Block.Source, Packed + Block.PackedOffset, Block.Count);
 		}
-		const FPackedBlock& Block = Blocks[BlocksBySource[After - 1]];
-		return Address < Block.Source + Block.GetSize() ? &Block : nullptr;
 	}
-
-	uint64 GetPackedOffset(const uint8* Address) const
-	{
-		const FPackedBlock* Block = FindBlock(Address);
-		check(Block != nullptr);
-		return Block->PackedOffset + static_cast<uint64>(Address - Block->Source);
-	}
-
-	TArray64<uint8> Pack(const void* Root, const FPackedType& RootType, uint64 Count)
-	{
-		AddBlock(static_cast<const uint8*>(Root), RootType, Count);
-
-		// A scan adds blocks
-		for (int32 NumScanned = 0; NumScanned < Blocks.Num(); ++NumScanned)
-		{
-			Scan(NumScanned);
-		}
-
-		SortBlocksBySource();
-		for (int32 Index = 1; Index < BlocksBySource.Num(); ++Index)
-		{
-			const FPackedBlock& Before = Blocks[BlocksBySource[Index - 1]];
-			checkf(Before.Source + Before.GetSize() <= Blocks[BlocksBySource[Index]].Source, TEXT("Two blocks of packed data share memory: two owners of one value."));
-		}
-
-		// Zeroed, so the bytes between blocks are
-		TArray64<uint8> Packed;
-		Packed.SetNumZeroed(static_cast<int64>(PackedSize));
-		uint8* PackedData = Packed.GetData();
-		check(IsAligned(PackedData, GMaxPackedAlignment) || PackedSize < GMaxPackedAlignment);
-
-		for (const FPackedBlock& Block : Blocks)
-		{
-			FMemory::Memcpy(PackedData + Block.PackedOffset, Block.Source, Block.GetSize());
-			if (Block.Type->ZeroPadding != nullptr)
-			{
-				Block.Type->ZeroPadding(PackedData + Block.PackedOffset, Block.Count);
-			}
-		}
-
-		const FPackedDataFix Fix{*this, PackedData};
-		for (const FPackedBlock& Block : Blocks)
-		{
-			if (Block.Type->Fix != nullptr)
-			{
-				Block.Type->Fix(Fix, Block.Source, PackedData + Block.PackedOffset, Block.Count);
-			}
-		}
-
-		return Packed;
-	}
-};
+}
 
 void FPackedDataScan::AddArray(const FOffsetArrayHeader& Array, const FPackedType& ItemType) const
 {
@@ -174,7 +142,12 @@ void FPackedDataFix::FixRef(const FOffsetPtrBits& Source, FOffsetPtrBits& Packed
 
 TArray64<uint8> PackDataUntyped(const void* Root, const FPackedType& Type, uint64 Count)
 {
-	return FDataPacker().Pack(Root, Type, Count);
+	const FDataPacker Packer(Root, Type, Count);
+
+	TArray64<uint8> Packed;
+	Packed.SetNumUninitialized(static_cast<int64>(Packer.GetPackedSize()));
+	Packer.Write(Packed.GetData());
+	return Packed;
 }
 
 FQueryHash HashPackedSchemaUntyped(const FQueryHash& NessSchemaHash, const FPackedType& Type)

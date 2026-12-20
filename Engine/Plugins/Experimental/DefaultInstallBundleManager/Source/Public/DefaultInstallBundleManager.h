@@ -633,6 +633,8 @@ protected:
 	UE_API FInstallBundleSourceType GetBundleSourceFallback(FInstallBundleSourceType Type) const;
 
 	UE_API EInstallBundleSourceUpdateBundleInfoResult OnUpdateBundleInfoFromSource(TSharedRef<IInstallBundleSource> Source, FInstallBundleSourceUpdateBundleInfoResult Result);
+	/** Whether applying SourceBundleInfo from SourceType would leave BundleInfo as it is, apart from relevance and access time */
+	UE_API bool IsBundleInfoUnchangedBySource(FName BundleName, const FBundleInfo& BundleInfo, FInstallBundleSourceType SourceType, const FInstallBundleSourceUpdateBundleInfo& SourceBundleInfo) const;
 	UE_API void OnBundleLostRelevanceForSource(TSharedRef<IInstallBundleSource> Source, TSet<FName> BundleNames);
 
 	UE_API void StartClientPatchCheck();

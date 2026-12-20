@@ -39,8 +39,23 @@ struct FGroupSubMeshes
 	 */
 	UE_API void Rebuild(USkeletalMesh* InSkeletalMesh, const UE::Geometry::FDynamicMesh3* Mesh, const FName LayerName);
 	
+	/**
+	 * Builds one skinned skeletal mesh per polygroup, with the source reference skeleton and skin weights, so each group can be
+	 * posed away from the source component. Entries match GetSubSkeletalMeshes(); a group that fails to build is null.
+	 * @param InSkeletalMesh  Source skeletal mesh supplying the skeleton.
+	 * @param Mesh            Dynamic mesh with the triangle label layer and the source skin weights.
+	 * @param LayerName       Name of the triangle label layer that stores polygroup IDs.
+	 */
+	UE_API void RebuildSkinned(USkeletalMesh* InSkeletalMesh, const UE::Geometry::FDynamicMesh3* Mesh, const FName LayerName);
+
 	/** Marks all sub-meshes as garbage and clears the mesh and index-map arrays. */
 	UE_API void Reset();
+
+	/** Returns the skinned sub skeletal meshes, empty until RebuildSkinned() has run. */
+	UE_API const TArray<TObjectPtr<USkeletalMesh>>& GetSkinnedSubSkeletalMeshes() const;
+
+	/** Returns true once RebuildSkinned() has run for the current sub-meshes. */
+	UE_API bool HasBuiltSkinned() const;
 
 	/** Returns the array of generated sub skeletal meshes. */
 	UE_API const TArray<TObjectPtr<USkeletalMesh>>& GetSubSkeletalMeshes() const;
@@ -64,6 +79,16 @@ private:
 	/** Group labels. */
 	UPROPERTY()
 	TArray<FName> GroupsLabels;
+
+	/** Skinned sub skeletal meshes, one entry per SubSkeletalMeshes entry. */
+	UPROPERTY()
+	TArray<TObjectPtr<USkeletalMesh>> SkinnedSubSkeletalMeshes;
+
+	/** True once RebuildSkinned() has run for the current sub-meshes. */
+	bool bSkinnedBuilt = false;
+
+	/** Marks the skinned sub-meshes as garbage and clears them. */
+	void ResetSkinned();
 };
 
 /**
@@ -130,6 +155,14 @@ namespace UE::DMC
 	 * @return Reference to the cached (or freshly built) group sub-meshes.
 	 */
 	UE_API const FGroupSubMeshes& GetSubMeshes(USkeletalMesh* InSkeletalMesh, const FName LayerName);
+
+	/**
+	 * Returns the skinned counterpart of a sub-mesh returned by GetSubMeshes(), building the skinned sub-meshes of its source on first use.
+	 * @param InSubMesh      One of the sub skeletal meshes of a (mesh, layer) pair.
+	 * @param OutSourceMesh  The skeletal mesh the sub-mesh was split from.
+	 * @return The skinned sub-mesh, or nullptr if InSubMesh is unknown or the skinned mesh could not be built.
+	 */
+	UE_API USkeletalMesh* GetSkinnedSubMesh(const USkeletalMesh* InSubMesh, USkeletalMesh*& OutSourceMesh);
 	
 	/** Returns the vertex attribute name used to map sub-mesh vertices back to the source mesh. */
 	UE_API const FName& GetSubToSourceAttrName();

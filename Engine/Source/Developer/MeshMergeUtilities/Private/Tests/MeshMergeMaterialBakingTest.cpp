@@ -11,6 +11,7 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/Texture2D.h"
 #include "IMeshMergeUtilities.h"
+#include "MaterialOptions.h"
 #include "Materials/MaterialBuildData.h"
 #include "MaterialUtilities.h"
 #include "Materials/Material.h"
@@ -31,6 +32,7 @@
 #include "Materials/MaterialExpressionSubtract.h"
 #include "Materials/MaterialExpressionTransform.h"
 #include "Materials/MaterialExpressionVertexNormalWS.h"
+#include "Materials/MaterialExpressionWorldPosition.h"
 #include "Materials/MaterialInstanceConstant.h"
 #include "MeshDescription.h"
 #include "MeshMerge/MeshMergingSettings.h"
@@ -38,6 +40,7 @@
 #include "Misc/ScopeExit.h"
 #include "Modules/ModuleManager.h"
 #include "StaticMeshAttributes.h"
+#include "StaticMeshComponentAdapter.h"
 #include "UObject/Package.h"
 #include "UObject/StrongObjectPtr.h"
 
@@ -301,6 +304,145 @@ namespace UE::MeshMergeUtilities::Tests
 	FString MakeCaseName(const FUVLayoutCase& UVLayoutCase, const TCHAR* Name)
 	{
 		return FString::Printf(TEXT("%s, %s"), Name, UVLayoutCase.Name);
+	}
+
+	/** Component adapter that stores baked materials and textures in the transient package. */
+	class FTransientStaticMeshComponentAdapter : public FStaticMeshComponentAdapter
+	{
+	public:
+		explicit FTransientStaticMeshComponentAdapter(UStaticMeshComponent* InStaticMeshComponent) : FStaticMeshComponentAdapter(InStaticMeshComponent) {}
+
+		virtual UPackage* GetOuter() const override
+		{
+			return GetTransientPackage();
+		}
+	};
+
+	/**
+	 * Bakes Component's material via BakeMaterialsForComponent and samples the baked base color at each triangle centroid
+	 * using the UV channel selected on the resulting proxy material.
+	 */
+	bool BakeComponentAndSample(FAutomationTestBase& Test, UStaticMeshComponent* Component, const TCHAR* CaseName, bool bUseSpecificUVIndex, int32 SpecificUVIndex, int32& OutSelectedUVChannel, TArray<FSurfaceSample>& OutSamples)
+	{
+		if (Component->GetStaticMesh() == nullptr)
+		{
+			Test.AddError(FString::Printf(TEXT("%s: the engine cube mesh could not be loaded"), CaseName));
+			return false;
+		}
+
+		TStrongObjectPtr<UMaterialOptions> MaterialOptions(NewObject<UMaterialOptions>(GetTransientPackage()));
+		MaterialOptions->TextureSize = FIntPoint(BakeSize, BakeSize);
+		MaterialOptions->bUseMeshData = true;
+		MaterialOptions->bUseSpecificUVIndex = bUseSpecificUVIndex;
+		MaterialOptions->TextureCoordinateIndex = SpecificUVIndex;
+		MaterialOptions->Properties = { FPropertyEntry(MP_BaseColor) };
+		MaterialOptions->LODIndices = { 0 };
+
+		TStrongObjectPtr<UAssetBakeOptions> AssetOptions(NewObject<UAssetBakeOptions>(GetTransientPackage()));
+		TStrongObjectPtr<UMaterialMergeOptions> MergeOptions(NewObject<UMaterialMergeOptions>(GetTransientPackage()));
+
+		TArray<TWeakObjectPtr<UObject>> Objects = { MergeOptions.Get(), AssetOptions.Get(), MaterialOptions.Get() };
+		FTransientStaticMeshComponentAdapter Adapter(Component);
+		const IMeshMergeUtilities& MeshMergeUtilities = FModuleManager::Get().LoadModuleChecked<IMeshMergeModule>("MeshMergeUtilities").GetUtilities();
+		MeshMergeUtilities.BakeMaterialsForComponent(Objects, &Adapter);
+
+		UMaterialInstanceConstant* BakedMaterial = Cast<UMaterialInstanceConstant>(Component->GetMaterial(0));
+		if (BakedMaterial == nullptr)
+		{
+			Test.AddError(FString::Printf(TEXT("%s: BakeMaterialsForComponent did not assign a baked material"), CaseName));
+			return false;
+		}
+
+		OutSelectedUVChannel = 0;
+		bool bUseCustomUV = false;
+		FGuid ParameterGuid;
+		if (BakedMaterial->GetStaticSwitchParameterValue(FMaterialParameterInfo(TEXT("UseCustomUV")), bUseCustomUV, ParameterGuid, /*bOveriddenOnly=*/ true) && bUseCustomUV)
+		{
+			for (int32 UVIndex = 1; UVIndex <= 6; ++UVIndex)
+			{
+				bool bUseThisUV = false;
+				const FName SwitchName(*(TEXT("UseUV") + FString::FromInt(UVIndex)));
+				if (BakedMaterial->GetStaticSwitchParameterValue(FMaterialParameterInfo(SwitchName), bUseThisUV, ParameterGuid, /*bOveriddenOnly=*/ true) && bUseThisUV)
+				{
+					OutSelectedUVChannel = UVIndex;
+					break;
+				}
+			}
+		}
+
+		const FString TextureParameterName = FMaterialUtilities::GetFlattenMaterialTextureName(EFlattenMaterialProperties::Diffuse, BakedMaterial);
+		const FString ConstantParameterName = TextureParameterName.LeftChop(FCString::Strlen(TEXT("Texture"))) + TEXT("Const");
+
+		FIntPoint BaseColorSize(1, 1);
+		TArray<FLinearColor> BaseColorTexels;
+		UTexture* BaseColorTexture = nullptr;
+		if (BakedMaterial->GetTextureParameterValue(FName(*TextureParameterName), BaseColorTexture, /*bOveriddenOnly=*/ true) && BaseColorTexture != nullptr)
+		{
+			TArray64<uint8> MipData;
+			if (BaseColorTexture->GetPartial<FTextureBuildData>().Source.GetFormat() != TSF_BGRA8 || !BaseColorTexture->GetPartial<FTextureBuildData>().Source.GetMipData(MipData, 0))
+			{
+				Test.AddError(FString::Printf(TEXT("%s: the baked base color texture could not be read"), CaseName));
+				return false;
+			}
+
+			BaseColorSize = FIntPoint(BaseColorTexture->GetPartial<FTextureBuildData>().Source.GetSizeX(), BaseColorTexture->GetPartial<FTextureBuildData>().Source.GetSizeY());
+			BaseColorTexels.Reserve(BaseColorSize.X * BaseColorSize.Y);
+			for (int64 ByteIndex = 0; ByteIndex + 3 < MipData.Num(); ByteIndex += 4)
+			{
+				const FColor Texel(MipData[ByteIndex + 2], MipData[ByteIndex + 1], MipData[ByteIndex], MipData[ByteIndex + 3]);
+				BaseColorTexels.Add(BaseColorTexture->SRGB ? FLinearColor(Texel) : Texel.ReinterpretAsLinear());
+			}
+		}
+		else
+		{
+			FLinearColor BaseColorConstant = FLinearColor::Black;
+			BakedMaterial->GetVectorParameterValue(FName(*ConstantParameterName), BaseColorConstant, /*bOveriddenOnly=*/ true);
+			BaseColorTexels.Add(BaseColorConstant);
+		}
+
+		FMeshDescription WorldMesh;
+		FStaticMeshAttributes(WorldMesh).Register();
+		MeshMergeUtilities.RetrieveMeshDescription(Component, 0, WorldMesh, false);
+
+		FStaticMeshConstAttributes Attributes(WorldMesh);
+		TVertexAttributesConstRef<FVector3f> VertexPositions = Attributes.GetVertexPositions();
+		TVertexInstanceAttributesConstRef<FVector2f> VertexInstanceUVs = Attributes.GetVertexInstanceUVs();
+		TVertexInstanceAttributesConstRef<FVector3f> VertexInstanceNormals = Attributes.GetVertexInstanceNormals();
+		TVertexInstanceAttributesConstRef<FVector3f> VertexInstanceTangents = Attributes.GetVertexInstanceTangents();
+		TVertexInstanceAttributesConstRef<float> VertexInstanceBinormalSigns = Attributes.GetVertexInstanceBinormalSigns();
+
+		OutSamples.Reset();
+		for (const FTriangleID TriangleID : WorldMesh.Triangles().GetElementIDs())
+		{
+			TArrayView<const FVertexInstanceID> Corners = WorldMesh.GetTriangleVertexInstances(TriangleID);
+
+			FVector CentroidPosition = FVector::ZeroVector;
+			FVector2f CentroidUV = FVector2f::ZeroVector;
+			for (const FVertexInstanceID Corner : Corners)
+			{
+				CentroidPosition += FVector(VertexPositions[WorldMesh.GetVertexInstanceVertex(Corner)]) / 3.0;
+				CentroidUV += VertexInstanceUVs.Get(Corner, OutSelectedUVChannel) / 3.0f;
+			}
+
+			const int32 TexelX = FMath::Clamp(FMath::FloorToInt32(CentroidUV.X * BaseColorSize.X), 0, BaseColorSize.X - 1);
+			const int32 TexelY = FMath::Clamp(FMath::FloorToInt32(CentroidUV.Y * BaseColorSize.Y), 0, BaseColorSize.Y - 1);
+
+			const FVector3f Normal = VertexInstanceNormals[Corners[0]];
+			const FVector3f Tangent = VertexInstanceTangents[Corners[0]];
+
+			FSurfaceSample& Sample = OutSamples.AddDefaulted_GetRef();
+			Sample.Position = CentroidPosition;
+			Sample.Normal = FVector(Normal);
+			Sample.Binormal = FVector(FVector3f::CrossProduct(Normal, Tangent) * VertexInstanceBinormalSigns[Corners[0]]);
+			Sample.BakedColor = BaseColorTexels[TexelY * BaseColorSize.X + TexelX];
+		}
+
+		if (OutSamples.IsEmpty())
+		{
+			Test.AddError(FString::Printf(TEXT("%s: the source mesh has no triangles"), CaseName));
+			return false;
+		}
+		return true;
 	}
 }
 
@@ -583,6 +725,133 @@ bool FMeshMergeMaterialBakingObjectDataTest::RunTest(const FString& Parameters)
 					TestSample(*this, CaseName, Sample, bIsNearInstance ? ObjectDataCase.ExpectedNearColor : ObjectDataCase.ExpectedFarColor);
 				}
 			}
+		}
+	}
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMeshMergeMaterialBakingComponentUVChannelTest,
+	"MeshMerge.MaterialBaking.ComponentUVChannel",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter | EAutomationTestFlags::NonNullRHI)
+
+bool FMeshMergeMaterialBakingComponentUVChannelTest::RunTest(const FString& Parameters)
+{
+	using namespace UE::MeshMergeUtilities::Tests;
+
+	// The engine cube has overlapping UV0 across all 6 faces and non-overlapping lightmap UVs in UV1.
+	const FTransform ComponentTransform(FRotator(0.0, 20.0, 0.0), FVector(200.0, 300.0, 150.0), FVector(1.0, 1.0, 2.0));
+
+	// World Position mapped to [0, 1] around the component's world bounds (100x100x200 centered at (200, 300, 150))
+	TStrongObjectPtr<UMaterial> WorldPositionMaterial = CreateBaseColorMaterial([](UMaterial* InMaterial)
+	{
+		UMaterialExpressionConstant3Vector* Origin = AddExpression<UMaterialExpressionConstant3Vector>(InMaterial);
+		Origin->Constant = FLinearColor(100.0f, 200.0f, 50.0f);
+
+		UMaterialExpressionSubtract* Subtract = AddExpression<UMaterialExpressionSubtract>(InMaterial);
+		Subtract->A.Connect(0, AddExpression<UMaterialExpressionWorldPosition>(InMaterial));
+		Subtract->B.Connect(0, Origin);
+
+		UMaterialExpressionDivide* Divide = AddExpression<UMaterialExpressionDivide>(InMaterial);
+		Divide->A.Connect(0, Subtract);
+		Divide->ConstB = 200.0f;
+		return Divide;
+	});
+
+	// Local Position only (no ObjectLocalBounds or WorldPosition) mapped from [-50, 50] to [0, 1]
+	TStrongObjectPtr<UMaterial> LocalPositionOnlyMaterial = CreateBaseColorMaterial([](UMaterial* InMaterial)
+	{
+		UMaterialExpressionAdd* Add = AddExpression<UMaterialExpressionAdd>(InMaterial);
+		Add->A.Connect(0, AddExpression<UMaterialExpressionLocalPosition>(InMaterial));
+		Add->ConstB = 50.0f;
+
+		UMaterialExpressionDivide* Divide = AddExpression<UMaterialExpressionDivide>(InMaterial);
+		Divide->A.Connect(0, Add);
+		Divide->ConstB = 100.0f;
+		return Divide;
+	});
+
+	// World-space vertex normal mapped to [0, 1]
+	TStrongObjectPtr<UMaterial> VertexNormalMaterial = CreateBaseColorMaterial([](UMaterial* InMaterial)
+	{
+		return AddUnitVectorToColor(InMaterial, AddExpression<UMaterialExpressionVertexNormalWS>(InMaterial));
+	});
+
+	// Constant material that does not read per-vertex data
+	TStrongObjectPtr<UMaterial> ConstantMaterial = CreateBaseColorMaterial([](UMaterial* InMaterial)
+	{
+		UMaterialExpressionConstant3Vector* Color = AddExpression<UMaterialExpressionConstant3Vector>(InMaterial);
+		Color->Constant = FLinearColor(0.25f, 0.5f, 0.75f);
+		return Color;
+	});
+
+	{
+		const TStrongObjectPtr<UStaticMeshComponent> Component = CreateCubeComponent(ComponentTransform, WorldPositionMaterial.Get());
+		int32 SelectedUV = -1;
+		TArray<FSurfaceSample> Samples;
+		if (BakeComponentAndSample(*this, Component.Get(), TEXT("world position"), false, 0, SelectedUV, Samples))
+		{
+			TestEqual(TEXT("world position selects lightmap UV1"), SelectedUV, 1);
+			for (const FSurfaceSample& Sample : Samples)
+			{
+				const FVector Normalized = (Sample.Position - FVector(100.0, 200.0, 50.0)) / 200.0;
+				TestSample(*this, TEXT("world position"), Sample, FLinearColor((float)Normalized.X, (float)Normalized.Y, (float)Normalized.Z));
+			}
+		}
+	}
+
+	{
+		const TStrongObjectPtr<UStaticMeshComponent> Component = CreateCubeComponent(ComponentTransform, LocalPositionOnlyMaterial.Get());
+		int32 SelectedUV = -1;
+		TArray<FSurfaceSample> Samples;
+		if (BakeComponentAndSample(*this, Component.Get(), TEXT("local position only"), false, 0, SelectedUV, Samples))
+		{
+			TestEqual(TEXT("local position only selects lightmap UV1"), SelectedUV, 1);
+			for (const FSurfaceSample& Sample : Samples)
+			{
+				const FVector Local = ComponentTransform.InverseTransformPosition(Sample.Position);
+				const FVector Normalized = (Local + FVector(50.0)) / 100.0;
+				TestSample(*this, TEXT("local position only"), Sample, FLinearColor((float)Normalized.X, (float)Normalized.Y, (float)Normalized.Z));
+			}
+		}
+	}
+
+	{
+		const TStrongObjectPtr<UStaticMeshComponent> Component = CreateCubeComponent(ComponentTransform, VertexNormalMaterial.Get());
+		int32 SelectedUV = -1;
+		TArray<FSurfaceSample> Samples;
+		if (BakeComponentAndSample(*this, Component.Get(), TEXT("vertex normal"), false, 0, SelectedUV, Samples))
+		{
+			TestEqual(TEXT("vertex normal selects lightmap UV1"), SelectedUV, 1);
+			for (const FSurfaceSample& Sample : Samples)
+			{
+				TestSample(*this, TEXT("vertex normal"), Sample, UnitVectorToColor(Sample.Normal));
+			}
+		}
+	}
+
+	{
+		const TStrongObjectPtr<UStaticMeshComponent> Component = CreateCubeComponent(ComponentTransform, ConstantMaterial.Get());
+		int32 SelectedUV = -1;
+		TArray<FSurfaceSample> Samples;
+		if (BakeComponentAndSample(*this, Component.Get(), TEXT("constant material"), false, 0, SelectedUV, Samples))
+		{
+			TestEqual(TEXT("constant material keeps UV0"), SelectedUV, 0);
+			for (const FSurfaceSample& Sample : Samples)
+			{
+				TestSample(*this, TEXT("constant material"), Sample, FLinearColor(0.25f, 0.5f, 0.75f));
+			}
+		}
+	}
+
+	{
+		const TStrongObjectPtr<UStaticMeshComponent> Component = CreateCubeComponent(ComponentTransform, WorldPositionMaterial.Get());
+		int32 SelectedUV = -1;
+		TArray<FSurfaceSample> Samples;
+		if (BakeComponentAndSample(*this, Component.Get(), TEXT("explicit UV0"), true, 0, SelectedUV, Samples))
+		{
+			TestEqual(TEXT("explicit bUseSpecificUVIndex keeps UV0"), SelectedUV, 0);
 		}
 	}
 

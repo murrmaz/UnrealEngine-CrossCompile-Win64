@@ -50,7 +50,8 @@ static constexpr uint32 GScopeDefinitionsQueryVersion = 15;
 // 4 - takes a qualifier: for `(local:)` the walk ends with the outermost function around the scope
 // 5 - takes a context package, which each step of the walk gets
 // 6 - what a definition of a scope further in constrains is not found, and what the definitions found constrain is in the output
-static constexpr uint32 GResolveDefinitionQueryVersion = 6;
+// 7 - walks the scopes around its own itself: no query per scope, and none for the definitions of each
+static constexpr uint32 GResolveDefinitionQueryVersion = 7;
 
 // 1 - initial version
 // 2 - takes the scope, and reads ResolveDefinitionQuery
@@ -519,8 +520,8 @@ static TArray<TQueryHandle<FDefinition>> FindTypeMemberDefinitions(IQueryContext
 	return Result.Definitions.ToArray();
 }
 
-void ScopeDefinitionsQuery(IQueryContext& Context, TOutputHandle<FResolvedDefinitions> OutHandle, TQueryHandle<FScope> ScopeHandle, uLang::CUTF8String Name, FQualifier Qualifier,
-	TQueryHandle<FDesugaredPackage> ContextPackage)
+static FResolvedDefinitions ScopeDefinitionsOf(IQueryContext& Context, const TQueryHandle<FScope>& ScopeHandle, const uLang::CUTF8String& Name, const FQualifier& Qualifier,
+	const TQueryHandle<FDesugaredPackage>& ContextPackage)
 {
 	const FScope& Scope = *ScopeHandle.Get();
 	const bool bReadsProject = !Qualifier.IsUnspecified() || !ContextPackage.Identity.IsZero() || Scope.Kind == EScopeKind::Class;
@@ -591,11 +592,17 @@ void ScopeDefinitionsQuery(IQueryContext& Context, TOutputHandle<FResolvedDefini
 		}
 	}
 
-	OutHandle.Finalize(MoveTemp(Result));
+	return Result;
 }
 
-void ResolveDefinitionQuery(IQueryContext& Context, TOutputHandle<FResolvedDefinitions> OutHandle, TQueryHandle<FScope> ScopeHandle, uLang::CUTF8String Name, FQualifier Qualifier,
+void ScopeDefinitionsQuery(IQueryContext& Context, TOutputHandle<FResolvedDefinitions> OutHandle, TQueryHandle<FScope> ScopeHandle, uLang::CUTF8String Name, FQualifier Qualifier,
 	TQueryHandle<FDesugaredPackage> ContextPackage)
+{
+	OutHandle.Finalize(ScopeDefinitionsOf(Context, ScopeHandle, Name, Qualifier, ContextPackage));
+}
+
+static FResolvedDefinitions ResolveDefinitionsOf(IQueryContext& Context, const TQueryHandle<FScope>& ScopeHandle, const uLang::CUTF8String& Name, const FQualifier& Qualifier,
+	const TQueryHandle<FDesugaredPackage>& ContextPackage)
 {
 	const FScope& Scope = *ScopeHandle.Get();
 
@@ -616,63 +623,45 @@ void ResolveDefinitionQuery(IQueryContext& Context, TOutputHandle<FResolvedDefin
 	// TODO: the second walk, of the instances each scope uses, which `(local:)` does not make (Scope.cpp:565-594): `using` of
 	// an instance
 
-	// A scope that is no logical scope and uses none has nothing of its own, as a snippet with no `using`
-	TQueryHandle<FResolvedDefinitions> Step;
-	if (IsLogicalScope(Scope) || (!Qualifier.IsLocal() && !Scope.UsingScopes.Identity.IsZero() && Scope.UsingScopes.Get()->Modules.Num() > 0))
+	const bool bHasStep = IsLogicalScope(Scope) || (!Qualifier.IsLocal() && !Scope.UsingScopes.Identity.IsZero() && Scope.UsingScopes.Get()->Modules.Num() > 0);
+	FResolvedDefinitions Result;
+	if (bHasStep)
 	{
-		Step = Context.Execute(ScopeDefinitionsQuery, ScopeHandle, Name, Qualifier, ContextPackage);
+		Result = ScopeDefinitionsOf(Context, ScopeHandle, Name, Qualifier, ContextPackage);
+	}
+	if (Scope.Parent.Identity.IsZero() || Scope.Parent == LimitingScope)
+	{
+		return Result;
+	}
+	if (Result.Definitions.Num() == 0)
+	{
+		return ResolveDefinitionsOf(Context, Scope.Parent, Name, Qualifier, ContextPackage);
 	}
 
-	// A handle is tested by its identity: asking whether it is empty would open it
-	TQueryHandle<FResolvedDefinitions> Outer;
-	if (!Scope.Parent.Identity.IsZero() && !(Scope.Parent == LimitingScope))
-	{
-		Outer = Context.Execute(ResolveDefinitionQuery, Scope.Parent, Name, Qualifier, ContextPackage);
-	}
-
-	if (Outer.Identity.IsZero())
-	{
-		if (Step.Identity.IsZero())
-		{
-			OutHandle.Finalize(FResolvedDefinitions());
-		}
-		else
-		{
-			OutHandle.FinalizeForward(Step);
-		}
-		return;
-	}
-
-	// The result of the scopes around this one is not opened when this one has nothing
-	if (Step.Identity.IsZero() || Step.Get()->Definitions.Num() == 0)
-	{
-		OutHandle.FinalizeForward(Outer);
-		return;
-	}
-
-	// As the visit set: a definition is found once, where the walk comes to its scope first, and not where one found before
-	// constrains it
-	FResolvedDefinitions Result = *Step.Get();
+	const FResolvedDefinitions Outer = ResolveDefinitionsOf(Context, Scope.Parent, Name, Qualifier, ContextPackage);
 	const int32 NumStepDefinitions = Result.Definitions.Num();
-	for (const TQueryHandle<FDefinition>& Definition : Outer.Get()->Definitions)
+	for (const TQueryHandle<FDefinition>& Definition : Outer.Definitions)
 	{
 		if (!Result.Constrained.Contains(Definition))
 		{
 			Result.Definitions.AddUnique(Definition);
 		}
 	}
-
 	if (Result.Definitions.Num() == NumStepDefinitions)
 	{
-		OutHandle.FinalizeForward(Step);
-		return;
+		return Result;
 	}
-	for (const TQueryHandle<FDefinition>& Constrained : Outer.Get()->Constrained)
+	for (const TQueryHandle<FDefinition>& Constrained : Outer.Constrained)
 	{
 		Result.Constrained.AddUnique(Constrained);
 	}
+	return Result;
+}
 
-	OutHandle.Finalize(MoveTemp(Result));
+void ResolveDefinitionQuery(IQueryContext& Context, TOutputHandle<FResolvedDefinitions> OutHandle, TQueryHandle<FScope> ScopeHandle, uLang::CUTF8String Name, FQualifier Qualifier,
+	TQueryHandle<FDesugaredPackage> ContextPackage)
+{
+	OutHandle.Finalize(ResolveDefinitionsOf(Context, ScopeHandle, Name, Qualifier, ContextPackage));
 }
 
 const char* ToString(EResolvedKind Kind)

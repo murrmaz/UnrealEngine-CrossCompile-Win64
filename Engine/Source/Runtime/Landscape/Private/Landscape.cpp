@@ -781,6 +781,12 @@ void ULandscapeComponent::CheckGenerateMobilePlatformData(bool bIsCooking, const
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(ULandscapeComponent::CheckGenerateMobilePlatformData);
 
+	// A cooked component has no weightmap sources to generate mobile data from: it keeps the mobile data it was cooked with
+	if (UE::Landscape::Private::IsCookedForEditor(*this))
+	{
+		return;
+	}
+
 	// Regenerate platform data only when it's missing or there is a valid hash-mismatch.
 	FBufferArchive ComponentStateAr;
 	SerializeStateHashes(ComponentStateAr);
@@ -2506,8 +2512,30 @@ ULandscapeHeightmapTextureEdgeFixup* ULandscapeComponent::InstallOrUpdateTexture
 }
 
 #if WITH_EDITOR
+bool UE::Landscape::Private::IsCookedForEditor(const UObject& InObject)
+{
+	const UPackage* Package = InObject.GetOutermost();
+	if (Package->bIsCookedForEditor || Package->HasAnyPackageFlags(PKG_Cooked))
+	{
+		return true;
+	}
+
+	const ALandscapeProxy* Proxy = Cast<const ALandscapeProxy>(&InObject);
+	if (Proxy == nullptr)
+	{
+		Proxy = InObject.GetTypedOuter<ALandscapeProxy>();
+	}
+	return (Proxy != nullptr) && Proxy->IsLoadedFromCookedPackage();
+}
+
 void ALandscapeProxy::InstallOrUpdateTextureUserDatas(const ITargetPlatform* TargetPlatform)
 {
+	// A cooked proxy has no texture source to compress or snapshot: it keeps the texture user data it was cooked with
+	if (UE::Landscape::Private::IsCookedForEditor(*this))
+	{
+		return;
+	}
+
 	const static auto GetHeightmapCompressionSettings = [](const ITargetPlatform* InTargetPlatform)->UE::Landscape::FHeightmapCompressionSettings
 	{
 		const static auto GetPlatformCVarValue = [](IConsoleVariable& InCVar, FName InIniPlatformName)->int32
@@ -4514,6 +4542,15 @@ void ALandscapeProxy::Serialize(FArchive& Ar)
 	Ar.UsingCustomVersion(FFortniteMainBranchObjectVersion::GUID);
 
 #if WITH_EDITORONLY_DATA
+	if (Ar.IsLoading() && Ar.IsPersistent())
+	{
+		const UPackage* Package = GetOutermost();
+		if (Package->bIsCookedForEditor || Package->HasAnyPackageFlags(PKG_Cooked))
+		{
+			bLoadedFromCookedPackage = true;
+		}
+	}
+
 	if (Ar.IsLoading() && Ar.CustomVer(FLandscapeCustomVersion::GUID) < FLandscapeCustomVersion::MigrateOldPropertiesToNewRenderingProperties)
 	{
 PRAGMA_DISABLE_DEPRECATION_WARNINGS

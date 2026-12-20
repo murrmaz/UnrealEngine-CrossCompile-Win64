@@ -1,7 +1,6 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 // Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
 
-#include "MeshPaintAdapterFactory.h"
 #include "MeshPaintComponentAdapterFactory.h"
 #include "MeshPaintGeometryCollectionAdapter.h"
 #include "MeshPaintingCoreTypes.h"
@@ -24,19 +23,19 @@ class FMeshPaintingCoreModule : public IModuleInterface
 public:
 	virtual void StartupModule() override
 	{
-		// Factories are tried in registration order and the first one that builds an adapter wins, so register the most
-		// specialized first. Spline meshes are static mesh components, so the spline factory must come before the static one.
-		RegisterAdapterFactory(MakeShared<FMeshPaintSplineMeshComponentAdapterFactory>());
-		RegisterAdapterFactory(MakeShared<FMeshPaintStaticMeshComponentAdapterFactory>());
-		RegisterAdapterFactory(MakeShared<FMeshPaintSkeletalMeshComponentAdapterFactory>());
+		// A later registration is tried first, so register the most specialized last. Spline meshes are static mesh components,
+		// so the spline factory must come after the static one.
 		RegisterAdapterFactory(MakeShared<FMeshPaintGeometryCollectionComponentAdapterFactory>());
+		RegisterAdapterFactory(MakeShared<FMeshPaintSkeletalMeshComponentAdapterFactory>());
+		RegisterAdapterFactory(MakeShared<FMeshPaintStaticMeshComponentAdapterFactory>());
+		RegisterAdapterFactory(MakeShared<FMeshPaintSplineMeshComponentAdapterFactory>());
 	}
 
 	virtual void ShutdownModule() override
 	{
 		for (TSharedRef<IMeshPaintComponentAdapterFactory> const& Factory : RegisteredFactories)
 		{
-			FMeshPaintComponentAdapterFactory::FactoryList.Remove(Factory);
+			UE::MeshPaintingCore::UnregisterAdapterFactory(Factory);
 		}
 		RegisteredFactories.Reset();
 	}
@@ -44,7 +43,7 @@ public:
 private:
 	void RegisterAdapterFactory(TSharedRef<IMeshPaintComponentAdapterFactory> InFactory)
 	{
-		FMeshPaintComponentAdapterFactory::FactoryList.Add(InFactory);
+		UE::MeshPaintingCore::RegisterAdapterFactory(InFactory);
 		RegisteredFactories.Add(MoveTemp(InFactory));
 	}
 

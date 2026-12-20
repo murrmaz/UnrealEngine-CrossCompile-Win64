@@ -17,6 +17,7 @@
 #include "MediaSource.h"
 #include "Misc/PackageName.h"
 #include "Profile/IMediaProfileManager.h"
+#include "Profile/MediaProfileManager.h"
 #include "Profile/MediaProfilePlaybackManager.h"
 
 #if WITH_EDITOR
@@ -905,6 +906,60 @@ void UMediaProfile::Apply()
 	ApplyCustomTimeStep();
 
 	SendAnalytics();
+}
+
+void UMediaProfile::ApplyForScript()
+{
+	IMediaProfileManager& Manager = IMediaProfileManager::Get();
+	if (Manager.GetCurrentMediaProfile() != this)
+	{
+		UKismetSystemLibrary::RaiseScriptError(FString::Printf(TEXT("Media profile %s is not the current media profile, so it cannot be applied again."), *GetName()));
+		return;
+	}
+
+	// Checked before the proxies change, so that a media profile that is refused stays as it was applied.
+	if (MediaSources.Num() > MaxNumMediaItems || MediaOutputs.Num() > MaxNumMediaItems)
+	{
+		UKismetSystemLibrary::RaiseScriptError(FString::Printf(TEXT("Media profile %s has %d media sources and %d media outputs, and can have %d of each at most."),
+			*GetName(), MediaSources.Num(), MediaOutputs.Num(), MaxNumMediaItems));
+		return;
+	}
+
+	const TArray<UProxyMediaSource*> PreviousSourceProxies = Manager.GetAllMediaSourceProxy();
+	const TArray<UProxyMediaOutput*> PreviousOutputProxies = Manager.GetAllMediaOutputProxy();
+
+#if WITH_EDITOR
+	// The manager of this module is the only one there is.
+	static_cast<FMediaProfileManager&>(Manager).MatchMediaProxiesToMediaProfile(*this);
+#endif
+
+	const int32 NumSourceProxies = Manager.GetAllMediaSourceProxy().Num();
+	const int32 NumOutputProxies = Manager.GetAllMediaOutputProxy().Num();
+	if (NumSourceProxies != MediaSources.Num() || NumOutputProxies != MediaOutputs.Num())
+	{
+		UKismetSystemLibrary::RaiseScriptError(FString::Printf(
+			TEXT("Media profile %s has %d media sources and %d media outputs for %d and %d media proxies, so applying it would resize it."),
+			*GetName(), MediaSources.Num(), MediaOutputs.Num(), NumSourceProxies, NumOutputProxies));
+		return;
+	}
+
+	// Apply only binds the proxies the manager lists now, and the matching can have dropped some.
+	for (UProxyMediaSource* Proxy : PreviousSourceProxies)
+	{
+		if (Proxy)
+		{
+			Proxy->SetDynamicMediaSource(nullptr);
+		}
+	}
+	for (UProxyMediaOutput* Proxy : PreviousOutputProxies)
+	{
+		if (Proxy)
+		{
+			Proxy->SetDynamicMediaOutput(nullptr);
+		}
+	}
+
+	Apply();
 }
 
 

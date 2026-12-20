@@ -7,7 +7,7 @@ status_remark: 'experimental MassGameplay plugin; the skinned-mesh (ISKM)/animat
 
 ## Purpose
 
-A LOD pass scores each entity's significance and a representation pass realizes the chosen `EMassRepresentationType` (HighRes/LowRes actor, `StaticMeshInstance`, `SkinnedMeshInstance`, `None`), selected per LOD via `FMassRepresentationParameters::LODRepresentation[EMassLOD::Max]`. `UMassRepresentationSubsystem` owns the shared visual resources (template actors, ISM/ISKM descriptors) keyed across all entities; a transient `AMassVisualizer` + `UMassVisualizationComponent` host the instanced components. The actor side is mediated through `MassActors`/`UMassActorSpawnerSubsystem`.
+A LOD pass scores each entity's significance and a representation pass realizes the chosen `EMassRepresentationType` (HighRes/LowRes actor, `StaticMeshInstance`, `SkinnedMeshInstance`, `None`), selected per LOD via `FMassRepresentationParameters::LODRepresentation[EMassLOD::Max]`. `UMassRepresentationSubsystem` owns the shared visual resources (template actors, static-mesh descriptors, and static-mesh instance batching across MassEngine dynamic ISM groups and ISMCs); a transient `AMassVisualizer` + `UMassVisualizationComponent` is spawned lazily only when actor-hosted components (ISKM or legacy Mass-owned ISMCs) are needed, or eagerly when a subclass overrides `ShouldSpawnVisualizerOnInitialize()`. The actor side is mediated through `MassActors`/`UMassActorSpawnerSubsystem`.
 
 ## Status
 
@@ -15,10 +15,10 @@ A LOD pass scores each entity's significance and a representation pass realizes 
 
 ## Usage Notes
 
-- Consumers configure entities via a visualization trait on `UMassEntityConfigAsset`; the subsystem/component API is for systems supplying their own ISM/ISKM components.
+- Consumers configure entities via a visualization trait on `UMassEntityConfigAsset`; the subsystem static-mesh API (`AddVisualDescWithISMComponent(s)`) is for systems supplying their own ISM components.
 - Visualization fragments are client-only by default; set `bAllowServerSideVisualization` only when the server genuinely needs visual state.
 - `UMassRepresentationSubsystem`, `UMassVisualizationComponent`, and `FMassRepresentationSubsystemSharedFragment` are game-thread-only (shared-fragment `GameThreadOnly` + access detectors). Do not touch them from worker-thread processor code.
-- Instanced-mesh writes only land between `UMassVisualizationComponent::BeginVisualChanges()`/`EndVisualChanges()`, through the `FMassLODSignificanceRange::AddBatched*` helpers, and only inside processor execution holding the subsystem ReadWrite. Do not push instance updates to ISMCs directly.
+- Instanced-mesh writes only land between `UMassRepresentationSubsystem::BeginVisualChanges()`/`EndVisualChanges()` (or `UMassVisualizationComponent::BeginVisualChanges()`/`EndVisualChanges()` for ISKM-only callers), through the `FMassLODSignificanceRange::AddBatched*` helpers, and only inside processor execution holding the subsystem ReadWrite. Do not push instance updates to ISMCs directly.
 - To stall an actor handoff while assets stream, override `UMassRepresentationActorManagement::IsActorReadyForRepresentation`; the mesh stays visible while it returns false, bounded by `ai.massrepresentation.MaxActorVisualReadinessWaitFrames` (force-enable + warning past the cap). Dedicated-server overrides must short-circuit to true (render signals never fire server-side).
 - Processors that depend on `CurrentRepresentation` being finalized must `ExecuteAfter` the `Representation.VisualizationProcessing` group (`UE::Mass::ProcessorGroupNames`), not the broad `Representation` group.
 
@@ -29,7 +29,7 @@ A LOD pass scores each entity's significance and a representation pass realizes 
 ## Dependencies
 
 - Depends on `Engine`, `RenderCore`, and `RHI` because it constructs and drives `UInstancedStaticMeshComponent`/`UInstancedSkinnedMeshComponent` at runtime; it is not usable in rendering-free cook/tool contexts.
-- `AIModule` is public but used only to unregister emptied ISM/ISKM components from the navigation system; do not grow it into a general navigation dependency.
+- `AIModule` is listed as a public module dependency in `MassRepresentation.Build.cs`; avoid growing new AIModule/navigation coupling here.
 - `EditorFramework`/`UnrealEd` are private and `bBuildEditor`-only (trait validation, `PostEditChangeProperty`); keep editor-only code behind `WITH_EDITOR` rather than splitting a sibling module.
 
 ## Adding new code
@@ -41,7 +41,7 @@ A LOD pass scores each entity's significance and a representation pass realizes 
 
 ## Deviations
 
-- `FMassISMCSharedData`/`FMassISMCSharedDataMap` are plain C++ (not USTRUCT) with hand-rolled free-list maps and dirty-bit iterators holding raw component pointers. Reason: per-frame instance-batching scratch buffers rebuilt each frame; UObject reflection/GC would add cost they do not need (lifetime is managed explicitly by `UMassVisualizationComponent`).
+- `FMassISMCSharedData`/`FMassISMCSharedDataMap` are plain C++ (not USTRUCT) with hand-rolled free-list maps and dirty-bit iterators holding raw component pointers. Reason: per-frame instance-batching scratch buffers rebuilt each frame; UObject reflection/GC would add cost they do not need (lifetime is managed explicitly by `UMassRepresentationSubsystem`).
 - `FStaticMeshInstanceVisualizationDescHandle` is `alignas(2)` and `static_assert`ed to be exactly `uint16`-sized, trading recycled-handle safety (no serial number) for fragment size; the omission is flagged in a `@todo`.
 - `FMassRepresentationParameters::Identical` compares a `Memcmp`-able prefix (bounded by an `offsetof`) plus bitfields by hand. Reason: bitfield padding can hold garbage; the prefix boundary must be maintained when reordering properties.
 

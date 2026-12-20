@@ -278,7 +278,7 @@ void UNiagaraStatelessModule_SolveVelocitiesAndForces::SetShaderParameters(const
 	Parameters->SolveVelocitiesAndForces_PointVelocityEnabled = PhysicsData.bPointVelocity ? 1 : 0;
 	{
 		SetShaderParameterContext.ConvertRangeToScaleBias(PhysicsData.PointVelocityRange, Parameters->SolveVelocitiesAndForces_PointVelocityScale, Parameters->SolveVelocitiesAndForces_PointVelocityBias);
-		Parameters->SolveVelocitiesAndForces_PointOrigin = SpaceTransforms.TransformPosition(PhysicsData.PointCoordinateSpace, PhysicsData.PointOrigin);
+		Parameters->SolveVelocitiesAndForces_PointOrigin = SetShaderParameterContext.TransformPositionRangeToValue(PhysicsData.PointOrigin, PhysicsData.PointCoordinateSpace);
 
 		const float PointVelocityScale = SetShaderParameterContext.ConvertRangeToValue(PhysicsData.PointVelocityScale);
 		Parameters->SolveVelocitiesAndForces_PointVelocityScale *= PointVelocityScale;

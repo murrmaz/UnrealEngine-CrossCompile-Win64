@@ -15,6 +15,8 @@
 #include "Modules/ModuleManager.h"
 #include "MotionTrailTool.h"
 #include "Tools/MotionTrailOptions.h"
+#include "Ghosts/GhostMenuHelpers.h"
+#include "Ghosts/SequencerGhostManager.h"
 
 
 #include "ToolMenus.h"
@@ -95,7 +97,10 @@ void FSequencerAnimToolsModule::StartupModule()
 
 	EditorLibraryToolsetRegistration.Emplace(USequencerAnimToolsEditorLibrary::StaticClass());
 
-
+	// Toggle Ghosts: lifecycle manager plus the viewport toolbar entry next to Motion Paths.
+	GhostManager = MakeUnique<FSequencerGhostManager>();
+	UToolMenus::RegisterStartupCallback(FSimpleMulticastDelegate::FDelegate::CreateRaw(
+		this, &FSequencerAnimToolsModule::RegisterGhostMenus));
 
 	// Time Posing: register commands, the per-Sequencer MVVM extension, the curve editor adapter,
 	// and the viewport toolbar entry.
@@ -133,6 +138,11 @@ void FSequencerAnimToolsModule::RegisterTimePosingMenus()
 	::UE::AIE::TimePosing::ViewportMenu::RegisterTimePosingToolbarEntry();
 }
 
+void FSequencerAnimToolsModule::RegisterGhostMenus()
+{
+	GhostMenu::RegisterGhostsToolbarEntry();
+}
+
 void FSequencerAnimToolsModule::ShutdownModule()
 {
 	/* can't do this for some reason the object is already dead (but not nullptr so can't check)
@@ -146,14 +156,14 @@ void FSequencerAnimToolsModule::ShutdownModule()
 	FMotionTrailCommands::Unregister();
 	EditorLibraryToolsetRegistration.Reset();
 
-
-
-
 	// Time Posing teardown - reverse of StartupModule. Withdraw the startup callback first: when the
 	// module unloads before OnPostEngineInit it is still queued in UToolMenus, holding a pointer into
-	// a module that is about to go away.
+	// a module that is about to go away. This also withdraws the Ghosts menu callback.
 	UToolMenus::UnRegisterStartupCallback(this);
 	::UE::AIE::TimePosing::ViewportMenu::UnregisterTimePosingToolbarEntry();
+
+	GhostManager.Reset();
+	GhostMenu::UnregisterGhostsToolbarEntry();
 
 	if (ICurveEditorModule* CurveEditorModule = FModuleManager::GetModulePtr<ICurveEditorModule>(TEXT("CurveEditor")))
 	{

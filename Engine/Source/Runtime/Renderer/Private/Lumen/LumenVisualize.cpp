@@ -26,7 +26,7 @@
 #include "Lumen/LumenSceneRenderer.h"
 #include "DynamicPrimitiveDrawing.h"
 #include "ScreenDebugCanvas.h"
-#include "UnrealEngine.h"
+#include "Engine/Engine.h"
 #include "Lumen/LumenShowFlags.h"
 
 // Must be in sync with VISUALIZE_MODE_* in LumenVisualize.h

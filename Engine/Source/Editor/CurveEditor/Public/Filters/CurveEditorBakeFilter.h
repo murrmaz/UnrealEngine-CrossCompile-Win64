@@ -33,7 +33,10 @@ struct FCurveEditorBakeFilterRange
 	FFrameNumber Max = FFrameNumber(10);
 };
 
-UCLASS(MinimalAPI, DisplayName="Bake")
+UCLASS(MinimalAPI, DisplayName="Bake", meta = (
+	CurveEditorLabel = "Bake",
+	CurveEditorDescription = "Adds a key at every bake interval between the first and last keys it operates on, or across the custom range when Custom Range Override is enabled.")
+	)
 class UCurveEditorBakeFilter : public UCurveEditorFilterBase
 {
 	GENERATED_BODY()

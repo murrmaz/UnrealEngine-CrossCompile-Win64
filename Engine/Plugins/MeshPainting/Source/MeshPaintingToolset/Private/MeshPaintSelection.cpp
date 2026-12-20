@@ -12,7 +12,8 @@
 #include "IMeshPaintComponentAdapter.h"
 #include "InteractiveToolManager.h"
 #include "Materials/MaterialInterface.h"
-#include "MeshPaintAdapterFactory.h"
+#include "MeshPaintAdapterRegistry.h"
+#include "MeshPaintComponentAdapterFactory.h"
 #include "MeshPaintStrokeUtils.h"
 #include "MeshPaintVertexColors.h"
 #include "MeshPaintingToolsetTypes.h"
@@ -195,7 +196,7 @@ namespace UE::MeshPaintingToolset
 			if (!MeshAdapter.IsValid() || !MeshAdapter->IsValid())
 			{
 				// Always a fresh adapter, as the session cache may hold a failure or an adapter that just went invalid.
-				MeshAdapter = FMeshPaintComponentAdapterFactory::CreateAdapterForMesh(MeshComponent, 0);
+				MeshAdapter = UE::MeshPaintingCore::CreateAdapterForMesh(MeshComponent, 0);
 				if (MeshAdapter)
 				{
 					AddAdapter(MeshComponent, MeshAdapter);
@@ -343,7 +344,7 @@ namespace UE::MeshPaintingToolset
 	{
 		RemoveAddedAdapters();
 		Adapters.Empty();
-		FMeshPaintComponentAdapterFactory::CleanupGlobals();
+		UE::MeshPaintingCore::CleanupAdapterGlobals();
 		Session.InvalidateGeometry();
 	}
 

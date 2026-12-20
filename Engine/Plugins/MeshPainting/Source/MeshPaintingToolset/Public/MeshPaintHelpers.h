@@ -88,28 +88,26 @@ enum class ETexturePaintWeightIndex : uint8
 };
 
 /**
- * Kept for backwards compatibility. Every member forwards to the plugin's topic files, the selection members to the open
- * mesh paint mode's selection (they do nothing, or return nothing, while the mode is closed).
+ * Deprecated in 6.0, kept for backwards compatibility until it is removed. Every member forwards to the plugin's topic
+ * files, the selection members to the open mesh paint mode's selection (they do nothing, or return nothing, while the mode
+ * is closed).
  */
 UCLASS(MinimalAPI)
-class UMeshPaintingSubsystem : public UEngineSubsystem
+class UE_DEPRECATED(6.0, "UMeshPaintingSubsystem will be removed, the mesh paint helpers are no longer public. UE::MeshPaintingCore::SetInstanceVertexColors in MeshPaintInstanceVertexColors.h sets instance vertex colors.") UMeshPaintingSubsystem : public UEngineSubsystem
 {
 	GENERATED_BODY()
 
 public:
 	UE_API UMeshPaintingSubsystem();
 
-	UE_DEPRECATED(6.0, "Only the removed legacy mesh paint tools used this.")
 	UE_API bool HasPaintableMesh(UActorComponent* Component);
 	/** Removes vertex colors associated with the object */
-	UE_DEPRECATED(6.0, "Only the removed legacy mesh paint tools used this.")
 	UE_API void RemoveInstanceVertexColors(UObject* Obj);
 
 	/** Removes vertex colors associated with the mesh component */
 	UE_API void RemoveComponentInstanceVertexColors(UStaticMeshComponent* StaticMeshComponent);
 
 	/** Creates and returns a mesh paint texture that isn't attached to a mesh component */
-	UE_DEPRECATED(6.0, "Only the removed legacy mesh paint tools used this.")
 	UE_API UTexture* CreateMeshPaintTexture(UObject* Outer, uint32 TextureSize);
 	/** Creates mesh paint texture associated with the mesh component */
 	UE_API void CreateComponentMeshPaintTexture(UStaticMeshComponent* StaticMeshComponent);
@@ -146,13 +144,10 @@ public:
 	UE_API void SetInstanceColorDataForLOD(UStaticMeshComponent* MeshComponent, int32 LODIndex, const FColor FillColor, const FColor MaskColor);
 	
 	/** Fills all vertex colors for all LODs found in the given mesh component with Fill Color */
-	UE_DEPRECATED(6.0, "Only the removed legacy mesh paint tools used this.")
 	UE_API void FillStaticMeshVertexColors(UStaticMeshComponent* MeshComponent, int32 LODIndex, const FColor FillColor, const FColor MaskColor);
-	UE_DEPRECATED(6.0, "Only the removed legacy mesh paint tools used this.")
 	UE_API void FillSkeletalMeshVertexColors(USkeletalMeshComponent* MeshComponent, int32 LODIndex, const FColor FillColor, const FColor MaskColor);
 	
 	/** Sets all vertex colors for a specific LOD level in the SkeletalMesh to FillColor */
-	UE_DEPRECATED(6.0, "Only the removed legacy mesh paint tools used this.")
 	UE_API void SetColorDataForLOD(USkeletalMesh* SkeletalMesh, int32 LODIndex, const FColor FillColor, const FColor MaskColor);
 
 	UE_API void ApplyFillWithMask(FColor& InOutColor, const FColor& MaskColor, const FColor& FillColor);
@@ -160,7 +155,6 @@ public:
 	/** Forces the component to render LOD level at LODIndex instead of the view-based LOD level ( X = 0 means do not force the LOD, X > 0 means force the lod to X - 1 ) */
 	UE_API void ForceRenderMeshLOD(UMeshComponent* Component, int32 LODIndex);
 
-	UE_DEPRECATED(5.7, "No longer supported. Will be a no-op.")
 	UE_API void ClearMeshTextureOverrides(const IMeshPaintComponentAdapter& GeometryInfo, UMeshComponent* InMeshComponent);
 
 	/** Applies vertex color painting found on LOD 0 to all lower LODs. */
@@ -170,7 +164,6 @@ public:
 	UE_API void ApplyVertexColorsToAllLODs(IMeshPaintComponentAdapter& GeometryInfo, UStaticMeshComponent* StaticMeshComponent);
 
 	/** Applies the vertex colors found in LOD level 0 to all contained LOD levels in the SkeletalMeshComponent */
-	UE_DEPRECATED(6.0, "Only the removed legacy mesh paint tools used this.")
 	UE_API void ApplyVertexColorsToAllLODs(IMeshPaintComponentAdapter& GeometryInfo, USkeletalMeshComponent* SkeletalMeshComponent);
 
 	/** Returns the number of Mesh LODs for the given MeshComponent */
@@ -200,7 +193,6 @@ public:
 
 	UE_API TArray<UMeshComponent*> GetSelectedMeshComponents() const;
 	UE_API void AddSelectedMeshComponents(const TArray<UMeshComponent*>& InComponents);
-	UE_DEPRECATED(6.0, "Only the removed legacy mesh paint tools used this.")
 	UE_API bool FindHitResult(const FRay Ray, FHitResult& BestTraceResult);
 	UE_API void ClearSelectedMeshComponents();
 	UE_API TArray<UMeshComponent*> GetPaintableMeshComponents() const;
@@ -209,11 +201,9 @@ public:
 	UE_API TArray<FPerComponentVertexColorData> GetCopiedColorsByComponent() const;
 	UE_API void SetCopiedColorsByComponent(TArray<FPerComponentVertexColorData>& InCopiedColors);
 	UE_API void CacheSelectionData(const int32 PaintLODIndex, const int32 UVChannel);
-	UE_DEPRECATED(6.0, "Only the removed legacy mesh paint tools used this.")
 	UE_API FIntPoint GetMinMaxUVChannelsToPaint() const;
 	UE_API void ResetState();
 	UE_API void Refresh();
-	UE_DEPRECATED(6.0, "Only the removed legacy mesh paint tools used this.")
 	UE_API bool SelectionContainsPerLODColors() const;
 	UE_API void ClearSelectionLODColors();
 	UE_API void UpdatePaintSupportState();

@@ -21,22 +21,36 @@
 #include <tuple>
 #include <type_traits>
 
-// Writes the arguments of a request, one after the other
-class FQueryArgumentWriter
+// The bytes of a request: the base identity of its query, then its arguments. Aligned for packed data, and on the
+// stack unless they are many. Made once the size is known.
+class FQueryRequestBytes
 {
 public:
-	explicit FQueryArgumentWriter(TArray64<uint8>& InBytes);
+	explicit FQueryRequestBytes(uint64 InSize);
+	~FQueryRequestBytes();
 
-	void Write(const void* Data, uint64 Size);
+	FQueryRequestBytes(const FQueryRequestBytes&) = delete;
+	FQueryRequestBytes& operator=(const FQueryRequestBytes&) = delete;
 
-	// The size, then the bytes
-	void WriteSized(const void* Data, uint64 Size);
+	uint8* GetData() { return Data; }
+	uint64 GetSize() const { return Size; }
 
 private:
-	TArray64<uint8>& Bytes;
+	alignas(GMaxPackedAlignment) uint8 Inline[256];
+	uint8* Data = nullptr;
+	uint64 Size = 0;
 };
 
-// Reads what FQueryArgumentWriter wrote, in the same order
+// The bytes of an argument that has its size before it. Each takes where the argument starts in the bytes of its
+// request, and gives where it ends.
+uint64 GetSizedArgumentEnd(uint64 Offset, uint64 Size);
+uint64 WriteSizedArgument(uint8* Bytes, uint64 Offset, const void* Data, uint64 Size);
+
+// As a sized argument, with zeroes before the size so that the packed bytes are aligned to GMaxPackedAlignment
+uint64 GetPackedArgumentEnd(uint64 Offset, uint64 PackedSize);
+uint64 WritePackedArgument(uint8* Bytes, uint64 Offset, const FDataPacker& Packer);
+
+// Reads the arguments of a request, in the order they were written
 class FQueryArgumentReader
 {
 public:
@@ -44,53 +58,71 @@ public:
 
 	void Read(void* OutData, uint64 Size);
 
-	// The bytes of WriteSized
+	// The bytes of a sized argument
 	FMemoryView ReadSized();
+
+	// The bytes of a packed argument
+	FMemoryView ReadPacked();
 
 	bool IsAtEnd() const { return Remaining.IsEmpty(); }
 
 private:
+	uint64 NumBytes = 0;
 	FMemoryView Remaining;
 };
 
 // How an argument of a type is written and read. Each has a fixed size or its size before it, so that two lists of
 // arguments of the same types have the same bytes only if every argument does.
-// A struct is saved by itself, as a handle saves it: packed if its type is, see CUsesPackedSerializer, else its Ness blob.
+// A request writes an argument in two steps: its layout gives where it ends, and with that the size of the request's
+// bytes, then it is written into them. A struct is laid out by itself, packed, as a handle saves it.
+template <typename T>
+struct TQueryArgumentLayout
+{
+	static_assert(CUsesPackedSerializer<T>, "A struct that is a query argument uses the packed serializer: see CUsesPackedSerializer.");
+
+	explicit TQueryArgumentLayout(const T& Value)
+		: Packer(&Value, GetPackedType<T>(), 1)
+	{
+	}
+
+	uint64 GetEnd(uint64 Offset) const { return GetPackedArgumentEnd(Offset, Packer.GetPackedSize()); }
+	uint64 Write(uint8* Bytes, uint64 Offset) const { return WritePackedArgument(Bytes, Offset, Packer); }
+
+	FDataPacker Packer;
+};
+
+// How an argument of a type is read. A packed struct is not loaded into a value: it is read in place, see TLoadedQueryArgument.
 template <typename T>
 struct TQueryArgumentPacker
 {
-	static void Pack(FQueryArgumentWriter& Writer, const T& Value)
-	{
-		if constexpr (CUsesPackedSerializer<T>)
-		{
-			const TArray64<uint8> Packed = PackData(Value);
-			Writer.WriteSized(Packed.GetData(), static_cast<uint64>(Packed.Num()));
-		}
-		else
-		{
-			const TArray64<uint8> Blob = SaveNessBlob(Value);
-			Writer.WriteSized(Blob.GetData(), static_cast<uint64>(Blob.Num()));
-		}
-	}
-
-	static void Unpack(FQueryArgumentReader& Reader, T& OutValue)
-	{
-		static_assert(!CUsesPackedSerializer<T>, "A packed argument is not loaded into a value: it is read in place, see TLoadedQueryArgument.");
-		const bool bLoaded = LoadNessBlob(Reader.ReadSized(), OutValue);
-		check(bLoaded);
-	}
+	static_assert(CUsesPackedSerializer<T>, "A struct that is a query argument uses the packed serializer: see CUsesPackedSerializer.");
 };
 
 // A number or an enum is its bytes
 template <typename T>
 	requires (std::is_arithmetic_v<T> || std::is_enum_v<T>)
-struct TQueryArgumentPacker<T>
+struct TQueryArgumentLayout<T>
 {
-	static void Pack(FQueryArgumentWriter& Writer, const T& Value)
+	explicit TQueryArgumentLayout(const T& InValue)
+		: Value(InValue)
 	{
-		Writer.Write(&Value, sizeof(T));
 	}
 
+	uint64 GetEnd(uint64 Offset) const { return Offset + sizeof(T); }
+
+	uint64 Write(uint8* Bytes, uint64 Offset) const
+	{
+		FMemory::Memcpy(Bytes + Offset, &Value, sizeof(T));
+		return Offset + sizeof(T);
+	}
+
+	T Value;
+};
+
+template <typename T>
+	requires (std::is_arithmetic_v<T> || std::is_enum_v<T>)
+struct TQueryArgumentPacker<T>
+{
 	static void Unpack(FQueryArgumentReader& Reader, T& OutValue)
 	{
 		Reader.Read(&OutValue, sizeof(T));
@@ -100,23 +132,52 @@ struct TQueryArgumentPacker<T>
 // A handle is its identity
 template <typename T>
 	requires std::is_base_of_v<TQueryHandleUntyped, T>
-struct TQueryArgumentPacker<T>
+struct TQueryArgumentLayout<T>
 {
-	static void Pack(FQueryArgumentWriter& Writer, const T& Value)
+	explicit TQueryArgumentLayout(const T& Handle)
+		: Identity(Handle.Identity)
 	{
-		Writer.Write(Value.Identity.GetBytes(), sizeof(FQueryHash::ByteArray));
 	}
 
+	uint64 GetEnd(uint64 Offset) const { return Offset + sizeof(FQueryHash::ByteArray); }
+
+	uint64 Write(uint8* Bytes, uint64 Offset) const
+	{
+		FMemory::Memcpy(Bytes + Offset, Identity.GetBytes(), sizeof(FQueryHash::ByteArray));
+		return Offset + sizeof(FQueryHash::ByteArray);
+	}
+
+	FQueryHash Identity;
+};
+
+template <typename T>
+	requires std::is_base_of_v<TQueryHandleUntyped, T>
+struct TQueryArgumentPacker<T>
+{
 	static void Unpack(FQueryArgumentReader& Reader, T& OutValue)
 	{
 		Reader.Read(OutValue.Identity.GetBytes(), sizeof(FQueryHash::ByteArray));
 	}
 };
 
+// A string is its bytes, sized
+template <>
+struct TQueryArgumentLayout<uLang::CUTF8String>
+{
+	explicit TQueryArgumentLayout(const uLang::CUTF8String& InValue)
+		: Value(InValue)
+	{
+	}
+
+	uint64 GetEnd(uint64 Offset) const { return GetSizedArgumentEnd(Offset, static_cast<uint64>(Value.ByteLen())); }
+	uint64 Write(uint8* Bytes, uint64 Offset) const { return WriteSizedArgument(Bytes, Offset, Value.AsCString(), static_cast<uint64>(Value.ByteLen())); }
+
+	const uLang::CUTF8String& Value;
+};
+
 template <>
 struct TQueryArgumentPacker<uLang::CUTF8String>
 {
-	static void Pack(FQueryArgumentWriter& Writer, const uLang::CUTF8String& Value);
 	static void Unpack(FQueryArgumentReader& Reader, uLang::CUTF8String& OutValue);
 };
 
@@ -134,19 +195,27 @@ struct TLoadedQueryArgument
 	T Value{};
 };
 
-// A packed argument is read in place. The bytes are a copy, as the arguments of a request are not aligned.
+// A packed argument is read in place, in the bytes of its request
 template <CUsesPackedSerializer T>
 struct TLoadedQueryArgument<T>
 {
 	void Unpack(FQueryArgumentReader& Reader)
 	{
-		const FMemoryView Packed = Reader.ReadSized();
-		Bytes = TArray64<uint8>(static_cast<const uint8*>(Packed.GetData()), static_cast<int64>(Packed.GetSize()));
+		FMemoryView Packed = Reader.ReadPacked();
+		if (!IsAligned(Packed.GetData(), GMaxPackedAlignment))
+		{
+			AlignedCopy = TArray64<uint8>(static_cast<const uint8*>(Packed.GetData()), static_cast<int64>(Packed.GetSize()));
+			Packed = MakeMemoryView(AlignedCopy);
+		}
+		Value = ViewPackedData<T>(Packed);
 	}
 
-	const T& Get() const { return *ViewPackedData<T>(MakeMemoryView(Bytes)); }
+	const T& Get() const { return *Value; }
 
-	TArray64<uint8> Bytes;
+	const T* Value = nullptr;
+
+	// Of a request whose bytes are too few to have been allocated aligned
+	TArray64<uint8> AlignedCopy;
 };
 
 // The arguments of a request, read into the input types of its query

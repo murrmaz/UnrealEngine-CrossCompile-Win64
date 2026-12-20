@@ -118,6 +118,12 @@ public:
 		return Tasks[LIST_FREE].NextIndex == LIST_FREE && Tasks.Num() > MaxTaskIndex;
 	}
 
+	/** Tasks submitted and not yet acquired or retired, for the pipeline stats. */
+	int32 GetNumLiveTasks() const
+	{
+		return NumLiveTasks;
+	}
+
 private:
 	/** Task links are stored as uint16. */
 	static constexpr int32 MaxTaskIndex = 0xffff;
@@ -175,4 +181,5 @@ private:
 	TArray<FTaskEntry> Tasks;
 	TFlatHashMap<FFlatHashMapKey64, uint32, FFlatHashMapKey64Funcs> TaskLookup;
 	FHashTable ProducerToTaskIndex;
+	int32 NumLiveTasks = 0;
 };

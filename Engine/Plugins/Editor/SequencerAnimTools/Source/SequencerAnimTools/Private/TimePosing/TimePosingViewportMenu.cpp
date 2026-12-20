@@ -353,21 +353,6 @@ namespace UE::AIE::TimePosing::ViewportMenu::Private
 		return GLevelEditorModeTools().IsModeActive(FControlRigEditMode::ModeName);
 	}
 
-	bool IsLinkMode(ETimePosingLinkMode InLinkMode)
-	{
-		const UTimePosingSettings* Settings = GetDefault<UTimePosingSettings>();
-		return Settings != nullptr && Settings->LinkMode == InLinkMode;
-	}
-
-	void SetLinkMode(ETimePosingLinkMode InLinkMode)
-	{
-		if (UTimePosingSettings* Settings = GetMutableDefault<UTimePosingSettings>())
-		{
-			Settings->LinkMode = InLinkMode;
-			NotifyPropertyChanged(Settings, GET_MEMBER_NAME_CHECKED(UTimePosingSettings, LinkMode), EPropertyChangeType::ValueSet);
-		}
-	}
-
 	void BindCommands()
 	{
 		if (TimePosingCommandList.IsValid())
@@ -390,20 +375,7 @@ namespace UE::AIE::TimePosing::ViewportMenu::Private
 			FCanExecuteAction(),
 			FIsActionChecked::CreateStatic(&IsActiveSequencerTimePosingActive));
 
-		const TPair<TSharedPtr<FUICommandInfo>, ETimePosingLinkMode> LinkModeCommands[] =
-		{
-			{ Commands.LinkToCurrentFrame, ETimePosingLinkMode::CurrentFrame },
-			{ Commands.LinkAroundRange,    ETimePosingLinkMode::AroundRange },
-			{ Commands.KeepRangeFixed,     ETimePosingLinkMode::Fixed },
-		};
-		for (const TPair<TSharedPtr<FUICommandInfo>, ETimePosingLinkMode>& LinkModeCommand : LinkModeCommands)
-		{
-			TimePosingCommandList->MapAction(
-				LinkModeCommand.Key,
-				FExecuteAction::CreateStatic(&SetLinkMode, LinkModeCommand.Value),
-				FCanExecuteAction(),
-				FIsActionChecked::CreateStatic(&IsLinkMode, LinkModeCommand.Value));
-		}
+		MapLinkModeActions(*TimePosingCommandList);
 
 		// A chord only reaches us if our list sits in the parent chain of whichever list handles the
 		// key event; SLevelEditor searches the global action list, so appending there covers the

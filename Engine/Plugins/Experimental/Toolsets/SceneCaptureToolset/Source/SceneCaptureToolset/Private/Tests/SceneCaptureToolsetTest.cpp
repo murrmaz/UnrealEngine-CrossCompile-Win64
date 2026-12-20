@@ -2,6 +2,7 @@
 // Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
 
 #include "SceneCaptureToolset.h"
+#include "SceneCaptureAsyncTestUtils.h"
 
 #include "CoreTypes.h"
 #include "Misc/AutomationTest.h"
@@ -192,20 +193,27 @@ void FSceneCaptureToolsetSpec::Define()
 {
 	Describe(TEXT("NativeErrorReporting"), [this]()
 	{
-		It(TEXT("LogsValidationErrorsWithoutScriptFrame"), [this]()
+		It(TEXT("ReportsValidationErrorsWithoutScriptFrame"), [this]()
 		{
 			if (!TestNull(TEXT("NativeErrors_NoScriptFrame"), FFrame::GetThreadLocalTopStackFrame()))
 			{
 				return;
 			}
 
-			AddExpectedError(TEXT("Capture: the given world"), EAutomationExpectedErrorFlags::Contains, 1);
-			const FSceneCaptureResult Capture = USceneCaptureToolset::Capture(nullptr, MakeDefaultCamera(), TEXT("Lit"), FSceneCaptureOptions{});
+			// Async tools report failures in their result; nothing is logged or raised.
+			const SceneCaptureTestUtils::FCaptureOutcome CaptureOutcome = SceneCaptureTestUtils::ReadCapture(
+				USceneCaptureToolset::Capture(nullptr, MakeDefaultCamera(), TEXT("Lit"), FSceneCaptureOptions{}));
+			const FSceneCaptureResult& Capture = CaptureOutcome.Result;
+			const FString& CaptureError = CaptureOutcome.Error;
 			TestTrue(TEXT("NativeErrors_CaptureHasNoImage"), Capture.Image.Data.IsEmpty());
+			TestTrue(TEXT("NativeErrors_CaptureErrorInResult"), CaptureError.Contains(TEXT("Capture: the given world")));
 
-			AddExpectedError(TEXT("CaptureGameViewport: the given world"), EAutomationExpectedErrorFlags::Contains, 1);
-			const FSceneCaptureResult Viewport = USceneCaptureToolset::CaptureGameViewport(nullptr);
+			const SceneCaptureTestUtils::FCaptureOutcome ViewportOutcome = SceneCaptureTestUtils::ReadCapture(
+				USceneCaptureToolset::CaptureGameViewport(nullptr));
+			const FSceneCaptureResult& Viewport = ViewportOutcome.Result;
+			const FString& ViewportError = ViewportOutcome.Error;
 			TestTrue(TEXT("NativeErrors_ViewportHasNoImage"), Viewport.Image.Data.IsEmpty());
+			TestTrue(TEXT("NativeErrors_ViewportErrorInResult"), ViewportError.Contains(TEXT("CaptureGameViewport: the given world")));
 
 			AddExpectedError(TEXT("ListViews: the given world"), EAutomationExpectedErrorFlags::Contains, 1);
 			TestTrue(TEXT("NativeErrors_ListViewsIsEmpty"), USceneCaptureToolset::ListViews(nullptr).IsEmpty());
@@ -292,16 +300,15 @@ void FSceneCaptureToolsetSpec::Define()
 				{
 					TestTrue(Mode.Key + TEXT("_MaterialReason"), Details.Mode.UnavailableReason.Contains(TEXT("material")));
 					FScopedSceneCaptureTestWorld World;
-					UE::ToolsetRegistry::FToolCallExceptionHandler Handler;
-					FSceneCaptureResult Result;
 					FSceneCaptureOptions Options;
 					Options.Width = 32;
 					Options.Height = 32;
-					Handler.CaptureErrorsIn([&World, &Mode, &Result, &Options]()
-					{
-						Result = USceneCaptureToolset::Capture(World.GetWorld(), MakeDefaultCamera(), Mode.Key, Options);
-					});
-					TestFalse(Mode.Key + TEXT("_MissingMaterialRejected"), Handler.GetException().IsEmpty());
+					// An unavailable mode is rejected before rendering, so the result is already complete.
+					const SceneCaptureTestUtils::FCaptureOutcome Outcome = SceneCaptureTestUtils::ReadCapture(
+						USceneCaptureToolset::Capture(World.GetWorld(), MakeDefaultCamera(), Mode.Key, Options));
+					const FSceneCaptureResult& Result = Outcome.Result;
+					const FString& Error = Outcome.Error;
+					TestFalse(Mode.Key + TEXT("_MissingMaterialRejected"), Error.IsEmpty());
 					TestTrue(Mode.Key + TEXT("_MissingMaterialNoImage"), Result.Image.Data.IsEmpty());
 				}
 			}
@@ -319,25 +326,18 @@ void FSceneCaptureToolsetSpec::Define()
 				FSceneCaptureCamera Camera = MakeDefaultCamera();
 				Camera.ProjectionMode = ECameraProjectionMode::Orthographic;
 				Camera.OrthographicClipPlanes = Planes;
-				UE::ToolsetRegistry::FToolCallExceptionHandler Handler;
-				FSceneCaptureResult Result;
 				// A null world keeps the unfixed path out of rendering; camera validation must reject first.
-				Handler.CaptureErrorsIn([&Result, &Camera]()
-				{
-					Result = USceneCaptureToolset::Capture(nullptr, Camera, TEXT("Unlit"), FSceneCaptureOptions{});
-				});
-				TestTrue(TEXT("OrthoInterval_CameraError"), Handler.GetException().Contains(TEXT("invalid camera")));
-				TestTrue(TEXT("OrthoInterval_NoImage"), Result.Image.Data.IsEmpty());
+				const SceneCaptureTestUtils::FCaptureOutcome Outcome = SceneCaptureTestUtils::ReadCapture(
+					USceneCaptureToolset::Capture(nullptr, Camera, TEXT("Unlit"), FSceneCaptureOptions{}));
+				TestTrue(TEXT("OrthoInterval_CameraError"), Outcome.Error.Contains(TEXT("invalid camera")));
+				TestTrue(TEXT("OrthoInterval_NoImage"), Outcome.Result.Image.Data.IsEmpty());
 			}
 			FSceneCaptureCamera ValidCamera = MakeDefaultCamera();
 			ValidCamera.ProjectionMode = ECameraProjectionMode::Orthographic;
 			ValidCamera.OrthographicClipPlanes = FVector2D(-100.0, 1000.0);
-			UE::ToolsetRegistry::FToolCallExceptionHandler Handler;
-			Handler.CaptureErrorsIn([&ValidCamera]()
-			{
-				USceneCaptureToolset::Capture(nullptr, ValidCamera, TEXT("Unlit"), FSceneCaptureOptions{});
-			});
-			TestTrue(TEXT("OrthoInterval_ValidPlanesReachWorldValidation"), Handler.GetException().Contains(TEXT("given world")));
+			const SceneCaptureTestUtils::FCaptureOutcome ValidOutcome = SceneCaptureTestUtils::ReadCapture(
+				USceneCaptureToolset::Capture(nullptr, ValidCamera, TEXT("Unlit"), FSceneCaptureOptions{}));
+			TestTrue(TEXT("OrthoInterval_ValidPlanesReachWorldValidation"), ValidOutcome.Error.Contains(TEXT("given world")));
 		});
 	});
 
@@ -922,7 +922,6 @@ void FSceneCaptureToolsetSpec::Define()
 		{
 			return;
 		}
-		ON_SCOPE_EXIT { CameraActor->Destroy(); };
 
 		FMinimalViewInfo ViewInfo;
 		CameraActor->CalcCamera(0.f, ViewInfo);
@@ -932,9 +931,15 @@ void FSceneCaptureToolsetSpec::Define()
 		Cam.ProjectionMode = ViewInfo.ProjectionMode;
 		Cam.FOV            = ViewInfo.FOV > 0.f ? ViewInfo.FOV : 90.f;
 
-		FSceneCaptureResult Result = USceneCaptureToolset::Capture(World, Cam, TEXT("BaseColor"), FSceneCaptureOptions{});
-		TestFalse("Image data non-empty", Result.Image.Data.IsEmpty());
-		TestEqual("MIME type", Result.Image.MimeType, FString(TEXT("image/png")));
+		SceneCaptureTestUtils::AwaitCaptureThen(
+			USceneCaptureToolset::Capture(World, Cam, TEXT("BaseColor"), FSceneCaptureOptions{}),
+			[this, CameraActor](SceneCaptureTestUtils::FCaptureOutcome&& Outcome)
+			{
+				const FSceneCaptureResult& Result = Outcome.Result;
+				TestFalse("Image data non-empty", Result.Image.Data.IsEmpty());
+				TestEqual("MIME type", Result.Image.MimeType, FString(TEXT("image/png")));
+				CameraActor->Destroy();
+			});
 	});
 
 	It(TEXT("FSceneCaptureOptionsDefaultedYieldsSquareCapture"), [this]()
@@ -952,15 +957,20 @@ void FSceneCaptureToolsetSpec::Define()
 			return;
 		}
 
-		FSceneCaptureResult Result = USceneCaptureToolset::Capture(
-			World, MakeDefaultCamera(), TEXT("BaseColor"), FSceneCaptureOptions{});
-		TestFalse("Image data non-empty", Result.Image.Data.IsEmpty());
+		SceneCaptureTestUtils::AwaitCaptureThen(
+			USceneCaptureToolset::Capture(World, MakeDefaultCamera(), TEXT("BaseColor"), FSceneCaptureOptions{}),
+			[this](SceneCaptureTestUtils::FCaptureOutcome&& Outcome)
+			{
+				const FSceneCaptureResult& Result = Outcome.Result;
+				TestTrue("No error", Outcome.Error.IsEmpty());
+				TestFalse("Image data non-empty", Result.Image.Data.IsEmpty());
 
-		const FIntPoint Dims = DecodePngDimensions(Result.Image.Data);
-		TestEqual("Width is 1024", Dims.X, 1024);
-		TestEqual("Height is 1024", Dims.Y, 1024);
-		TestEqual("Result.Width is 1024", Result.Width, 1024);
-		TestEqual("Result.Height is 1024", Result.Height, 1024);
+				const FIntPoint Dims = DecodePngDimensions(Result.Image.Data);
+				TestEqual("Width is 1024", Dims.X, 1024);
+				TestEqual("Height is 1024", Dims.Y, 1024);
+				TestEqual("Result.Width is 1024", Result.Width, 1024);
+				TestEqual("Result.Height is 1024", Result.Height, 1024);
+			});
 	});
 
 	It(TEXT("CaptureHonoursRequestedDimensions"), [this]()
@@ -982,15 +992,19 @@ void FSceneCaptureToolsetSpec::Define()
 		Opts.Width  = 800;
 		Opts.Height = 600;
 
-		FSceneCaptureResult Result = USceneCaptureToolset::Capture(
-			World, MakeDefaultCamera(), TEXT("BaseColor"), Opts);
-		TestFalse("Image data non-empty", Result.Image.Data.IsEmpty());
+		SceneCaptureTestUtils::AwaitCaptureThen(
+			USceneCaptureToolset::Capture(World, MakeDefaultCamera(), TEXT("BaseColor"), Opts),
+			[this](SceneCaptureTestUtils::FCaptureOutcome&& Outcome)
+			{
+				const FSceneCaptureResult& Result = Outcome.Result;
+				TestFalse("Image data non-empty", Result.Image.Data.IsEmpty());
 
-		const FIntPoint Dims = DecodePngDimensions(Result.Image.Data);
-		TestEqual("Width is 800", Dims.X, 800);
-		TestEqual("Height is 600", Dims.Y, 600);
-		TestEqual("Result.Width is 800", Result.Width, 800);
-		TestEqual("Result.Height is 600", Result.Height, 600);
+				const FIntPoint Dims = DecodePngDimensions(Result.Image.Data);
+				TestEqual("Width is 800", Dims.X, 800);
+				TestEqual("Height is 600", Dims.Y, 600);
+				TestEqual("Result.Width is 800", Result.Width, 800);
+				TestEqual("Result.Height is 600", Result.Height, 600);
+			});
 	});
 
 	It(TEXT("CaptureClampsOverCapDimensionsAndSucceeds"), [this]()
@@ -1012,22 +1026,51 @@ void FSceneCaptureToolsetSpec::Define()
 		Opts.Width  = 99999;
 		Opts.Height = 99999;
 
-		FSceneCaptureResult Result = USceneCaptureToolset::Capture(
-			World, MakeDefaultCamera(), TEXT("BaseColor"), Opts);
-		TestFalse("Image data non-empty (over-cap is clamped, not rejected)", Result.Image.Data.IsEmpty());
+		SceneCaptureTestUtils::AwaitCaptureThen(
+			USceneCaptureToolset::Capture(World, MakeDefaultCamera(), TEXT("BaseColor"), Opts),
+			[this](SceneCaptureTestUtils::FCaptureOutcome&& Outcome)
+			{
+				const FSceneCaptureResult& Result = Outcome.Result;
+				TestFalse("Image data non-empty (over-cap is clamped, not rejected)", Result.Image.Data.IsEmpty());
 
-		// Use the configured limit rather than assuming the default.
-		IConsoleVariable* MaxResCVar = IConsoleManager::Get().FindConsoleVariable(TEXT("r.SceneCaptureToolset.MaxResolution"));
-		if (!TestNotNull("r.SceneCaptureToolset.MaxResolution is registered", MaxResCVar))
+				// Use the configured limit rather than assuming the default.
+				IConsoleVariable* MaxResCVar = IConsoleManager::Get().FindConsoleVariable(TEXT("r.SceneCaptureToolset.MaxResolution"));
+				if (!TestNotNull("r.SceneCaptureToolset.MaxResolution is registered", MaxResCVar))
+				{
+					return;
+				}
+
+				const int32 ExpectedDim = FMath::Max(1, MaxResCVar->GetInt());
+				const FIntPoint Dims = DecodePngDimensions(Result.Image.Data);
+				TestEqual("Width clamped to MaxResolution", Dims.X, ExpectedDim);
+				TestEqual("Height clamped to MaxResolution", Dims.Y, ExpectedDim);
+				TestEqual("Result.Width clamped to MaxResolution", Result.Width, ExpectedDim);
+			});
+	});
+
+	It(TEXT("CaptureFailsTheAsyncResultOnInvalidInput"), [this]()
+	{
+		const TArray<FSceneCaptureWorldInfo> Worlds = USceneCaptureToolset::ListWorlds();
+		if (!TestTrue("World available", Worlds.Num() > 0))
 		{
 			return;
 		}
-
-		const int32 ExpectedDim = FMath::Max(1, MaxResCVar->GetInt());
-		const FIntPoint Dims = DecodePngDimensions(Result.Image.Data);
-		TestEqual("Width clamped to MaxResolution", Dims.X, ExpectedDim);
-		TestEqual("Height clamped to MaxResolution", Dims.Y, ExpectedDim);
-		TestEqual("Result.Width clamped to MaxResolution", Result.Width, ExpectedDim);
+		FSceneCaptureOptions Opts;
+		Opts.Width = 0;
+		UE::ToolsetRegistry::FToolCallExceptionHandler Handler;
+		UToolCallAsyncResultSceneCapture* Async = nullptr;
+		Handler.CaptureErrorsIn([&]()
+		{
+			Async = USceneCaptureToolset::Capture(Worlds[0].World, MakeDefaultCamera(), TEXT("BaseColor"), Opts);
+		});
+		// Validation fails before anything is read back, so the result is already complete, with the error in it and none raised on the call.
+		if (TestNotNull("Async result", Async))
+		{
+			TestTrue("Complete at once", Async->bIsComplete);
+			TestTrue("Error names the problem", Async->Error.Contains(TEXT("Width and Height")));
+			TestTrue("Image empty", Async->Value.Image.Data.IsEmpty());
+		}
+		TestTrue("No script error raised on the call", Handler.GetException().IsEmpty());
 	});
 
 	It(TEXT("CaptureErrorsOnNonPositiveDimensions"), [this]()
@@ -1042,27 +1085,19 @@ void FSceneCaptureToolsetSpec::Define()
 		{
 			FSceneCaptureOptions Opts;
 			Opts.Width = 0;
-			UE::ToolsetRegistry::FToolCallExceptionHandler Handler;
-			FSceneCaptureResult Result;
-			Handler.CaptureErrorsIn([&]()
-			{
-				Result = USceneCaptureToolset::Capture(World, MakeDefaultCamera(), TEXT("BaseColor"), Opts);
-			});
-			TestFalse("Script error raised (Width=0)", Handler.GetException().IsEmpty());
-			TestTrue("Image data empty (Width=0)", Result.Image.Data.IsEmpty());
+			const SceneCaptureTestUtils::FCaptureOutcome Outcome = SceneCaptureTestUtils::ReadCapture(
+				USceneCaptureToolset::Capture(World, MakeDefaultCamera(), TEXT("BaseColor"), Opts));
+			TestFalse("Capture error reported (Width=0)", Outcome.Error.IsEmpty());
+			TestTrue("Image data empty (Width=0)", Outcome.Result.Image.Data.IsEmpty());
 		}
 
 		{
 			FSceneCaptureOptions Opts;
 			Opts.Height = -10;
-			UE::ToolsetRegistry::FToolCallExceptionHandler Handler;
-			FSceneCaptureResult Result;
-			Handler.CaptureErrorsIn([&]()
-			{
-				Result = USceneCaptureToolset::Capture(World, MakeDefaultCamera(), TEXT("BaseColor"), Opts);
-			});
-			TestFalse("Script error raised (Height=-10)", Handler.GetException().IsEmpty());
-			TestTrue("Image data empty (Height=-10)", Result.Image.Data.IsEmpty());
+			const SceneCaptureTestUtils::FCaptureOutcome Outcome = SceneCaptureTestUtils::ReadCapture(
+				USceneCaptureToolset::Capture(World, MakeDefaultCamera(), TEXT("BaseColor"), Opts));
+			TestFalse("Capture error reported (Height=-10)", Outcome.Error.IsEmpty());
+			TestTrue("Image data empty (Height=-10)", Outcome.Result.Image.Data.IsEmpty());
 		}
 	});
 
@@ -1077,14 +1112,10 @@ void FSceneCaptureToolsetSpec::Define()
 		FSceneCaptureOptions Opts;
 		Opts.ScreenPercentage = 0.f;
 
-		UE::ToolsetRegistry::FToolCallExceptionHandler Handler;
-		FSceneCaptureResult Result;
-		Handler.CaptureErrorsIn([&]()
-		{
-			Result = USceneCaptureToolset::Capture(Worlds[0].World, MakeDefaultCamera(), TEXT("BaseColor"), Opts);
-		});
-		TestFalse("Script error raised", Handler.GetException().IsEmpty());
-		TestTrue("Image data empty", Result.Image.Data.IsEmpty());
+		const SceneCaptureTestUtils::FCaptureOutcome Outcome = SceneCaptureTestUtils::ReadCapture(
+			USceneCaptureToolset::Capture(Worlds[0].World, MakeDefaultCamera(), TEXT("BaseColor"), Opts));
+		TestFalse("Capture error reported", Outcome.Error.IsEmpty());
+		TestTrue("Image data empty", Outcome.Result.Image.Data.IsEmpty());
 	});
 
 	// Non-finite fractions must fail validation before reaching the screen-percentage driver.
@@ -1106,14 +1137,10 @@ void FSceneCaptureToolsetSpec::Define()
 			FSceneCaptureOptions Opts;
 			Opts.ScreenPercentage = Bad;
 
-			UE::ToolsetRegistry::FToolCallExceptionHandler Handler;
-			FSceneCaptureResult Result;
-			Handler.CaptureErrorsIn([&]()
-			{
-				Result = USceneCaptureToolset::Capture(Worlds[0].World, MakeDefaultCamera(), TEXT("BaseColor"), Opts);
-			});
-			TestFalse("Script error raised for non-finite ScreenPercentage", Handler.GetException().IsEmpty());
-			TestTrue("Image data empty for non-finite ScreenPercentage", Result.Image.Data.IsEmpty());
+			const SceneCaptureTestUtils::FCaptureOutcome Outcome = SceneCaptureTestUtils::ReadCapture(
+				USceneCaptureToolset::Capture(Worlds[0].World, MakeDefaultCamera(), TEXT("BaseColor"), Opts));
+			TestFalse("Capture error reported for non-finite ScreenPercentage", Outcome.Error.IsEmpty());
+			TestTrue("Image data empty for non-finite ScreenPercentage", Outcome.Result.Image.Data.IsEmpty());
 		}
 	});
 
@@ -1168,37 +1195,53 @@ void FSceneCaptureToolsetSpec::Define()
 			FSceneCaptureOptions Options;
 			Options.Width = 128;
 			Options.Height = 128;
-			const FSceneCaptureResult Original = USceneCaptureToolset::Capture(World, Camera, TEXT("Unlit"), Options);
-			TestFalse(TEXT("NewMaterial_OriginalCaptureSucceeded"), Original.Image.Data.IsEmpty());
+			SceneCaptureTestUtils::AwaitCaptureThen(
+				USceneCaptureToolset::Capture(World, Camera, TEXT("Unlit"), Options),
+				[this, World, Camera, Options](SceneCaptureTestUtils::FCaptureOutcome&& OriginalOutcome)
+				{
+					const FSceneCaptureResult Original = MoveTemp(OriginalOutcome.Result);
+					TestFalse(TEXT("NewMaterial_OriginalCaptureSucceeded"), Original.Image.Data.IsEmpty());
 
-			UMaterial* Material = NewObject<UMaterial>();
-			Material->SetShadingModel(MSM_Unlit);
-			UMaterialExpressionConstant3Vector* Color = NewObject<UMaterialExpressionConstant3Vector>(Material);
-			Color->Constant = FLinearColor(0.11f, 0.73f, 0.29f);
-			Material->GetPartial<FMaterialBuildData>().GetExpressionCollection().AddExpression(Color);
-			Material->GetEditorOnlyData()->EmissiveColor.Connect(0, Color);
-			Material->PostEditChange();
+					// Held strongly: nothing else references the material across the frames the captures take.
+					TStrongObjectPtr<UMaterial> Material(NewObject<UMaterial>());
+					Material->SetShadingModel(MSM_Unlit);
+					UMaterialExpressionConstant3Vector* Color = NewObject<UMaterialExpressionConstant3Vector>(Material.Get());
+					Color->Constant = FLinearColor(0.11f, 0.73f, 0.29f);
+					Material->GetPartial<FMaterialBuildData>().GetExpressionCollection().AddExpression(Color);
+					Material->GetEditorOnlyData()->EmissiveColor.Connect(0, Color);
+					Material->PostEditChange();
 
-			AStaticMeshActor* NewActor = World->SpawnActor<AStaticMeshActor>();
-			if (!TestNotNull(TEXT("NewMaterial_ActorCreated"), NewActor))
-			{
-				return;
-			}
-			NewActor->SetMobility(EComponentMobility::Movable);
-			NewActor->SetActorRotation(TestMeshActor->GetActorRotation());
-			UStaticMeshComponent* Component = NewActor->GetStaticMeshComponent();
-			Component->bDisallowNanite = true;
-			Component->SetStaticMesh(TestMeshActor->GetStaticMeshComponent()->GetStaticMesh());
-			Component->SetMaterial(0, Material);
-			TestMeshActor->SetActorHiddenInGame(true);
+					AStaticMeshActor* NewActor = World->SpawnActor<AStaticMeshActor>();
+					if (!TestNotNull(TEXT("NewMaterial_ActorCreated"), NewActor))
+					{
+						return;
+					}
+					NewActor->SetMobility(EComponentMobility::Movable);
+					NewActor->SetActorRotation(TestMeshActor->GetActorRotation());
+					UStaticMeshComponent* Component = NewActor->GetStaticMeshComponent();
+					Component->bDisallowNanite = true;
+					Component->SetStaticMesh(TestMeshActor->GetStaticMeshComponent()->GetStaticMesh());
+					Component->SetMaterial(0, Material.Get());
+					TestMeshActor->SetActorHiddenInGame(true);
 
-			const FSceneCaptureResult First = USceneCaptureToolset::Capture(World, Camera, TEXT("Unlit"), Options);
-			Material->EnsureIsComplete();
-			const FSceneCaptureResult Reference = USceneCaptureToolset::Capture(World, Camera, TEXT("Unlit"), Options);
-			TestFalse(TEXT("NewMaterial_FirstCaptureSucceeded"), First.Image.Data.IsEmpty());
-			TestFalse(TEXT("NewMaterial_ReferenceCaptureSucceeded"), Reference.Image.Data.IsEmpty());
-			TestNotEqual(TEXT("NewMaterial_ChangesImage"), Original.Image.Data, Reference.Image.Data);
-			TestTrue(TEXT("NewMaterial_FirstCaptureMatchesCompiledMaterial"), First.Image.Data == Reference.Image.Data);
+					SceneCaptureTestUtils::AwaitCaptureThen(
+						USceneCaptureToolset::Capture(World, Camera, TEXT("Unlit"), Options),
+						[this, World, Camera, Options, Material, Original](SceneCaptureTestUtils::FCaptureOutcome&& FirstOutcome)
+						{
+							const FSceneCaptureResult First = MoveTemp(FirstOutcome.Result);
+							Material->EnsureIsComplete();
+							SceneCaptureTestUtils::AwaitCaptureThen(
+								USceneCaptureToolset::Capture(World, Camera, TEXT("Unlit"), Options),
+								[this, Original, First](SceneCaptureTestUtils::FCaptureOutcome&& ReferenceOutcome)
+								{
+									const FSceneCaptureResult& Reference = ReferenceOutcome.Result;
+									TestFalse(TEXT("NewMaterial_FirstCaptureSucceeded"), First.Image.Data.IsEmpty());
+									TestFalse(TEXT("NewMaterial_ReferenceCaptureSucceeded"), Reference.Image.Data.IsEmpty());
+									TestNotEqual(TEXT("NewMaterial_ChangesImage"), Original.Image.Data, Reference.Image.Data);
+									TestTrue(TEXT("NewMaterial_FirstCaptureMatchesCompiledMaterial"), First.Image.Data == Reference.Image.Data);
+								});
+						});
+				});
 		});
 #endif
 
@@ -1215,13 +1258,24 @@ void FSceneCaptureToolsetSpec::Define()
 			LowOptions.ScreenPercentage = 0.25f;
 
 			const FSceneCaptureCamera Camera = MakeDefaultCamera();
-			const FSceneCaptureResult High = USceneCaptureToolset::Capture(TestWorld->GetWorld(), Camera, TEXT("Unlit"), HighOptions);
-			const FSceneCaptureResult Low = USceneCaptureToolset::Capture(TestWorld->GetWorld(), Camera, TEXT("Unlit"), LowOptions);
-			TestFalse(TEXT("ScreenPercentage_FullResolutionImage"), High.Image.Data.IsEmpty());
-			TestFalse(TEXT("ScreenPercentage_LowResolutionImage"), Low.Image.Data.IsEmpty());
-			TestEqual(TEXT("ScreenPercentage_FullResolutionDimensions"), DecodePngDimensions(High.Image.Data), FIntPoint(256, 192));
-			TestEqual(TEXT("ScreenPercentage_LowResolutionDimensions"), DecodePngDimensions(Low.Image.Data), FIntPoint(256, 192));
-			TestNotEqual(TEXT("ScreenPercentage_ImageContentChanges"), High.Image.Data, Low.Image.Data);
+			UWorld* World = TestWorld->GetWorld();
+			SceneCaptureTestUtils::AwaitCaptureThen(
+				USceneCaptureToolset::Capture(World, Camera, TEXT("Unlit"), HighOptions),
+				[this, World, Camera, LowOptions](SceneCaptureTestUtils::FCaptureOutcome&& HighOutcome)
+				{
+					const FSceneCaptureResult High = MoveTemp(HighOutcome.Result);
+					SceneCaptureTestUtils::AwaitCaptureThen(
+						USceneCaptureToolset::Capture(World, Camera, TEXT("Unlit"), LowOptions),
+						[this, High](SceneCaptureTestUtils::FCaptureOutcome&& LowOutcome)
+						{
+							const FSceneCaptureResult& Low = LowOutcome.Result;
+							TestFalse(TEXT("ScreenPercentage_FullResolutionImage"), High.Image.Data.IsEmpty());
+							TestFalse(TEXT("ScreenPercentage_LowResolutionImage"), Low.Image.Data.IsEmpty());
+							TestEqual(TEXT("ScreenPercentage_FullResolutionDimensions"), DecodePngDimensions(High.Image.Data), FIntPoint(256, 192));
+							TestEqual(TEXT("ScreenPercentage_LowResolutionDimensions"), DecodePngDimensions(Low.Image.Data), FIntPoint(256, 192));
+							TestNotEqual(TEXT("ScreenPercentage_ImageContentChanges"), High.Image.Data, Low.Image.Data);
+						});
+				});
 		});
 
 		It(TEXT("VSMFalseColorPassesBindSamplingData"), [this]()
@@ -1230,8 +1284,9 @@ void FSceneCaptureToolsetSpec::Define()
 			{
 				return;
 			}
-			FScopedCVar<int32> EnableVSM(TEXT("r.Shadow.Virtual.Enable"), 1);
-			FScopedCVar<int32> DisableRayTracedShadows(TEXT("r.RayTracing.Shadows"), 0);
+			// Held by the continuations: the cvars must stay set until the last capture completes.
+			const TSharedRef<FScopedCVar<int32>> EnableVSM = MakeShared<FScopedCVar<int32>>(TEXT("r.Shadow.Virtual.Enable"), 1);
+			const TSharedRef<FScopedCVar<int32>> DisableRayTracedShadows = MakeShared<FScopedCVar<int32>>(TEXT("r.RayTracing.Shadows"), 0);
 			if (!UseVirtualShadowMaps(GMaxRHIShaderPlatform))
 			{
 				AddInfo(TEXT("Skipped: VSM is unsupported on this shader platform."));
@@ -1254,15 +1309,28 @@ void FSceneCaptureToolsetSpec::Define()
 			Options.Width = 512;
 			Options.Height = 384;
 			const FSceneCaptureCamera Camera = MakeDefaultCamera();
-			const FSceneCaptureResult Lit = USceneCaptureToolset::Capture(TestWorld->GetWorld(), Camera, TEXT("Lit"), Options);
-			TestFalse(TEXT("VSM_LitCaptureSucceeded"), Lit.Image.Data.IsEmpty());
+			UWorld* World = TestWorld->GetWorld();
+			// Submitted together and checked in order. The scoped cvars stay set until the last check runs.
+			const TSharedRef<FSceneCaptureResult> Lit = MakeShared<FSceneCaptureResult>();
+			SceneCaptureTestUtils::AwaitCaptureThen(
+				USceneCaptureToolset::Capture(World, Camera, TEXT("Lit"), Options),
+				[this, Lit](SceneCaptureTestUtils::FCaptureOutcome&& LitOutcome)
+				{
+					*Lit = MoveTemp(LitOutcome.Result);
+					TestFalse(TEXT("VSM_LitCaptureSucceeded"), Lit->Image.Data.IsEmpty());
+				});
 			for (const FString& SubMode : { FString(TEXT("Overview")), FString(TEXT("cache")) })
 			{
 				Options.VisualizationSubMode = SubMode;
-				const FSceneCaptureResult Debug = USceneCaptureToolset::Capture(TestWorld->GetWorld(), Camera, TEXT("VisualizeVirtualShadowMap"), Options);
-				TestFalse(SubMode + TEXT("_ImageProduced"), Debug.Image.Data.IsEmpty());
-				TestEqual(SubMode + TEXT("_Dimensions"), DecodePngDimensions(Debug.Image.Data), FIntPoint(512, 384));
-				TestNotEqual(SubMode + TEXT("_DiagnosticNotLitFallback"), Debug.Image.Data, Lit.Image.Data);
+				SceneCaptureTestUtils::AwaitCaptureThen(
+					USceneCaptureToolset::Capture(World, Camera, TEXT("VisualizeVirtualShadowMap"), Options),
+					[this, SubMode, Lit, EnableVSM, DisableRayTracedShadows](SceneCaptureTestUtils::FCaptureOutcome&& DebugOutcome)
+					{
+						const FSceneCaptureResult& Debug = DebugOutcome.Result;
+						TestFalse(SubMode + TEXT("_ImageProduced"), Debug.Image.Data.IsEmpty());
+						TestEqual(SubMode + TEXT("_Dimensions"), DecodePngDimensions(Debug.Image.Data), FIntPoint(512, 384));
+						TestNotEqual(SubMode + TEXT("_DiagnosticNotLitFallback"), Debug.Image.Data, Lit->Image.Data);
+					});
 			}
 		});
 
@@ -1272,10 +1340,11 @@ void FSceneCaptureToolsetSpec::Define()
 			{
 				return;
 			}
-			FScopedCVar<bool> AllowNearPlaneCorrection(TEXT("r.Ortho.AllowNearPlaneCorrection"), true);
-			FScopedCVar<bool> AutoPlanes(TEXT("r.Ortho.AutoPlanes"), true);
-			FScopedCVar<float> NearClipPlane(TEXT("r.Ortho.DefaultUpdateNearClipPlane"), 0.0f);
-			FScopedCVar<float> PlaneShift(TEXT("r.Ortho.AutoPlanes.ShiftPlanes"), 0.0f);
+			// Held by the continuations: the cvars must stay set until the last capture completes.
+			const TSharedRef<FScopedCVar<bool>> AllowNearPlaneCorrection = MakeShared<FScopedCVar<bool>>(TEXT("r.Ortho.AllowNearPlaneCorrection"), true);
+			const TSharedRef<FScopedCVar<bool>> AutoPlanes = MakeShared<FScopedCVar<bool>>(TEXT("r.Ortho.AutoPlanes"), true);
+			const TSharedRef<FScopedCVar<float>> NearClipPlane = MakeShared<FScopedCVar<float>>(TEXT("r.Ortho.DefaultUpdateNearClipPlane"), 0.0f);
+			const TSharedRef<FScopedCVar<float>> PlaneShift = MakeShared<FScopedCVar<float>>(TEXT("r.Ortho.AutoPlanes.ShiftPlanes"), 0.0f);
 			FSceneCaptureCamera Camera;
 			Camera.Location = FVector(100.0, 200.0, 300.0);
 			Camera.Rotation = FRotator(0.0, 37.0, 0.0);
@@ -1288,15 +1357,26 @@ void FSceneCaptureToolsetSpec::Define()
 			Options.Width = 256;
 			Options.Height = 256;
 			TestMeshActor->GetStaticMeshComponent()->SetVisibility(false);
-			const FSceneCaptureResult Hidden = USceneCaptureToolset::Capture(TestWorld->GetWorld(), Camera, TEXT("Unlit"), Options);
-			TestMeshActor->GetStaticMeshComponent()->SetVisibility(true);
-			const FSceneCaptureResult Visible = USceneCaptureToolset::Capture(TestWorld->GetWorld(), Camera, TEXT("Unlit"), Options);
-			TestFalse(TEXT("Orthographic_HiddenCaptureSucceeded"), Hidden.Image.Data.IsEmpty());
-			TestFalse(TEXT("Orthographic_VisibleCaptureSucceeded"), Visible.Image.Data.IsEmpty());
-			TestEqual(TEXT("Orthographic_Dimensions"), DecodePngDimensions(Visible.Image.Data), FIntPoint(256, 256));
-			TestNotEqual(TEXT("Orthographic_GeometryWithinNearPlaneVisible"), Visible.Image.Data, Hidden.Image.Data);
-			TestTrue(TEXT("Orthographic_MetadataHasCamera"), Visible.Metadata.Camera.IsSet());
-			TestFalse(TEXT("Orthographic_NoPerspectiveFOVMetadata"), Visible.Image.FOVDegrees.IsSet());
+			UWorld* World = TestWorld->GetWorld();
+			SceneCaptureTestUtils::AwaitCaptureThen(
+				USceneCaptureToolset::Capture(World, Camera, TEXT("Unlit"), Options),
+				[this, World, Camera, Options, AllowNearPlaneCorrection, AutoPlanes, NearClipPlane, PlaneShift](SceneCaptureTestUtils::FCaptureOutcome&& HiddenOutcome)
+				{
+					const FSceneCaptureResult Hidden = MoveTemp(HiddenOutcome.Result);
+					TestMeshActor->GetStaticMeshComponent()->SetVisibility(true);
+					SceneCaptureTestUtils::AwaitCaptureThen(
+						USceneCaptureToolset::Capture(World, Camera, TEXT("Unlit"), Options),
+						[this, Hidden, AllowNearPlaneCorrection, AutoPlanes, NearClipPlane, PlaneShift](SceneCaptureTestUtils::FCaptureOutcome&& VisibleOutcome)
+						{
+							const FSceneCaptureResult& Visible = VisibleOutcome.Result;
+							TestFalse(TEXT("Orthographic_HiddenCaptureSucceeded"), Hidden.Image.Data.IsEmpty());
+							TestFalse(TEXT("Orthographic_VisibleCaptureSucceeded"), Visible.Image.Data.IsEmpty());
+							TestEqual(TEXT("Orthographic_Dimensions"), DecodePngDimensions(Visible.Image.Data), FIntPoint(256, 256));
+							TestNotEqual(TEXT("Orthographic_GeometryWithinNearPlaneVisible"), Visible.Image.Data, Hidden.Image.Data);
+							TestTrue(TEXT("Orthographic_MetadataHasCamera"), Visible.Metadata.Camera.IsSet());
+							TestFalse(TEXT("Orthographic_NoPerspectiveFOVMetadata"), Visible.Image.FOVDegrees.IsSet());
+						});
+				});
 		});
 
 		It(TEXT("ReportsEffectiveSettingsAndImageProvenance"), [this]()
@@ -1305,39 +1385,46 @@ void FSceneCaptureToolsetSpec::Define()
 			{
 				return;
 			}
-			FScopedCVar<int32> MaxResolution(TEXT("r.SceneCaptureToolset.MaxResolution"), 64);
+			// Held by the continuation: the cvar must stay set until the capture completes.
+			const TSharedRef<FScopedCVar<int32>> MaxResolution = MakeShared<FScopedCVar<int32>>(TEXT("r.SceneCaptureToolset.MaxResolution"), 64);
 			FSceneCaptureOptions Options;
 			Options.Width = 80;
 			Options.Height = 48;
 			Options.ScreenPercentage = 2.0f;
 			Options.VisualizationSubMode = TEXT("IgnoredOnUnlit");
 			const FSceneCaptureCamera Camera = MakeDefaultCamera();
-			const FSceneCaptureResult Result = USceneCaptureToolset::Capture(TestWorld->GetWorld(), Camera, TEXT("Unlit"), Options);
-			TestFalse(TEXT("Metadata_ImageSucceeded"), Result.Image.Data.IsEmpty());
-			TestEqual(TEXT("Metadata_ClampedWidth"), Result.Width, 64);
-			TestEqual(TEXT("Metadata_Height"), Result.Height, 48);
-			TestTrue(TEXT("Metadata_OffscreenPath"), Result.Metadata.Path == ESceneCapturePath::Offscreen);
-			TestEqual(TEXT("Metadata_World"), Result.Metadata.World.World.Get(), TestWorld->GetWorld());
-			TestEqual(TEXT("Metadata_Mode"), Result.Metadata.Mode, FString(TEXT("Unlit")));
-			TestTrue(TEXT("Metadata_NoResolvedSubMode"), Result.Metadata.VisualizationSubMode.IsEmpty());
-			TestTrue(TEXT("Metadata_ScreenPercentagePresent"), Result.Metadata.ScreenPercentage.IsSet());
-			TestEqual(TEXT("Metadata_ClampedScreenPercentage"), Result.Metadata.ScreenPercentage.Get(0.0f), 1.0f);
-			TestTrue(TEXT("Metadata_CameraPresent"), Result.Metadata.Camera.IsSet());
-			TestEqual(TEXT("Metadata_ImagePosition"), Result.Image.CameraPosition.Get(FVector::ZeroVector), Camera.Location);
-			TestEqual(TEXT("Metadata_ImageFOV"), Result.Image.FOVDegrees.Get(0.0f), Camera.FOV);
-			TestEqual(TEXT("Metadata_ImageLabel"), Result.Image.Label.Get(FString()), FString(TEXT("Unlit")));
-			TestTrue(TEXT("Metadata_DimensionWarning"), Result.Warnings.ContainsByPredicate([](const FString& Warning)
-			{
-				return Warning.Contains(TEXT("dimensions clamped"));
-			}));
-			TestTrue(TEXT("Metadata_ResolutionWarning"), Result.Warnings.ContainsByPredicate([](const FString& Warning)
-			{
-				return Warning.Contains(TEXT("ScreenPercentage clamped"));
-			}));
-			TestTrue(TEXT("Metadata_IgnoredSubModeWarning"), Result.Warnings.ContainsByPredicate([](const FString& Warning)
-			{
-				return Warning.Contains(TEXT("ignored"));
-			}));
+			UWorld* World = TestWorld->GetWorld();
+			SceneCaptureTestUtils::AwaitCaptureThen(
+				USceneCaptureToolset::Capture(World, Camera, TEXT("Unlit"), Options),
+				[this, World, Camera, MaxResolution](SceneCaptureTestUtils::FCaptureOutcome&& Outcome)
+				{
+					const FSceneCaptureResult& Result = Outcome.Result;
+					TestFalse(TEXT("Metadata_ImageSucceeded"), Result.Image.Data.IsEmpty());
+					TestEqual(TEXT("Metadata_ClampedWidth"), Result.Width, 64);
+					TestEqual(TEXT("Metadata_Height"), Result.Height, 48);
+					TestTrue(TEXT("Metadata_OffscreenPath"), Result.Metadata.Path == ESceneCapturePath::Offscreen);
+					TestEqual(TEXT("Metadata_World"), Result.Metadata.World.World.Get(), World);
+					TestEqual(TEXT("Metadata_Mode"), Result.Metadata.Mode, FString(TEXT("Unlit")));
+					TestTrue(TEXT("Metadata_NoResolvedSubMode"), Result.Metadata.VisualizationSubMode.IsEmpty());
+					TestTrue(TEXT("Metadata_ScreenPercentagePresent"), Result.Metadata.ScreenPercentage.IsSet());
+					TestEqual(TEXT("Metadata_ClampedScreenPercentage"), Result.Metadata.ScreenPercentage.Get(0.0f), 1.0f);
+					TestTrue(TEXT("Metadata_CameraPresent"), Result.Metadata.Camera.IsSet());
+					TestEqual(TEXT("Metadata_ImagePosition"), Result.Image.CameraPosition.Get(FVector::ZeroVector), Camera.Location);
+					TestEqual(TEXT("Metadata_ImageFOV"), Result.Image.FOVDegrees.Get(0.0f), Camera.FOV);
+					TestEqual(TEXT("Metadata_ImageLabel"), Result.Image.Label.Get(FString()), FString(TEXT("Unlit")));
+					TestTrue(TEXT("Metadata_DimensionWarning"), Result.Warnings.ContainsByPredicate([](const FString& Warning)
+					{
+						return Warning.Contains(TEXT("dimensions clamped"));
+					}));
+					TestTrue(TEXT("Metadata_ResolutionWarning"), Result.Warnings.ContainsByPredicate([](const FString& Warning)
+					{
+						return Warning.Contains(TEXT("ScreenPercentage clamped"));
+					}));
+					TestTrue(TEXT("Metadata_IgnoredSubModeWarning"), Result.Warnings.ContainsByPredicate([](const FString& Warning)
+					{
+						return Warning.Contains(TEXT("ignored"));
+					}));
+				});
 		});
 
 		It(TEXT("ReportsCanonicalModeAndDefaultSubMode"), [this]()
@@ -1350,16 +1437,26 @@ void FSceneCaptureToolsetSpec::Define()
 			Options.Width = 64;
 			Options.Height = 64;
 			const FSceneCaptureModeDetails Details = USceneCaptureToolset::DescribeMode(TEXT("VisualizeNanite"));
-			const FSceneCaptureResult Result = USceneCaptureToolset::Capture(TestWorld->GetWorld(), MakeDefaultCamera(), TEXT("VisualizeNanite"), Options);
-			TestFalse(TEXT("DefaultSubMode_CaptureSucceeded"), Result.Image.Data.IsEmpty());
-			TestEqual(TEXT("DefaultSubMode_ResolvedAsDescribed"), Result.Metadata.VisualizationSubMode, Details.DefaultSubMode);
-			TestEqual(TEXT("DefaultSubMode_ImageLabel"), Result.Image.Label.Get(FString()), TEXT("VisualizeNanite/") + Details.DefaultSubMode);
+			UWorld* World = TestWorld->GetWorld();
+			SceneCaptureTestUtils::AwaitCaptureThen(
+				USceneCaptureToolset::Capture(World, MakeDefaultCamera(), TEXT("VisualizeNanite"), Options),
+				[this, World, Options, Details](SceneCaptureTestUtils::FCaptureOutcome&& Outcome)
+				{
+					const FSceneCaptureResult& Result = Outcome.Result;
+					TestFalse(TEXT("DefaultSubMode_CaptureSucceeded"), Result.Image.Data.IsEmpty());
+					TestEqual(TEXT("DefaultSubMode_ResolvedAsDescribed"), Result.Metadata.VisualizationSubMode, Details.DefaultSubMode);
+					TestEqual(TEXT("DefaultSubMode_ImageLabel"), Result.Image.Label.Get(FString()), TEXT("VisualizeNanite/") + Details.DefaultSubMode);
 
-			if (IsModeAvailable(TEXT("Normal")))
-			{
-				const FSceneCaptureResult AliasResult = USceneCaptureToolset::Capture(TestWorld->GetWorld(), MakeDefaultCamera(), TEXT("WorldNormal"), Options);
-				TestEqual(TEXT("Alias_CanonicalMetadata"), AliasResult.Metadata.Mode, FString(TEXT("Normal")));
-			}
+					if (IsModeAvailable(TEXT("Normal")))
+					{
+						SceneCaptureTestUtils::AwaitCaptureThen(
+							USceneCaptureToolset::Capture(World, MakeDefaultCamera(), TEXT("WorldNormal"), Options),
+							[this](SceneCaptureTestUtils::FCaptureOutcome&& AliasOutcome)
+							{
+								TestEqual(TEXT("Alias_CanonicalMetadata"), AliasOutcome.Result.Metadata.Mode, FString(TEXT("Normal")));
+							});
+					}
+				});
 		});
 	});
 
@@ -1384,13 +1481,22 @@ void FSceneCaptureToolsetSpec::Define()
 		FSceneCaptureOptions OptsOne;
 		OptsOne.ScreenPercentage = 1.0f;
 
-		FSceneCaptureResult ResultOver = USceneCaptureToolset::Capture(
-			World, MakeDefaultCamera(), TEXT("BaseColor"), OptsOver);
-		FSceneCaptureResult ResultOne = USceneCaptureToolset::Capture(
-			World, MakeDefaultCamera(), TEXT("BaseColor"), OptsOne);
-
-		TestFalse("Over-1 SP produced an image (clamped, not rejected)", ResultOver.Image.Data.IsEmpty());
-		TestEqual("Data matches SP=1.0 (clamp is transparent)", ResultOver.Image.Data, ResultOne.Image.Data);
+		// Both draws are submitted in this frame, so they see the same live editor world. Both are awaited at once, so neither is left unreferenced.
+		const TSharedRef<FSceneCaptureResult> ResultOver = MakeShared<FSceneCaptureResult>();
+		SceneCaptureTestUtils::AwaitCaptureThen(
+			USceneCaptureToolset::Capture(World, MakeDefaultCamera(), TEXT("BaseColor"), OptsOver),
+			[ResultOver](SceneCaptureTestUtils::FCaptureOutcome&& Outcome)
+			{
+				*ResultOver = MoveTemp(Outcome.Result);
+			});
+		SceneCaptureTestUtils::AwaitCaptureThen(
+			USceneCaptureToolset::Capture(World, MakeDefaultCamera(), TEXT("BaseColor"), OptsOne),
+			[this, ResultOver](SceneCaptureTestUtils::FCaptureOutcome&& OneOutcome)
+			{
+				const FSceneCaptureResult& ResultOne = OneOutcome.Result;
+				TestFalse("Over-1 SP produced an image (clamped, not rejected)", ResultOver->Image.Data.IsEmpty());
+				TestEqual("Data matches SP=1.0 (clamp is transparent)", ResultOver->Image.Data, ResultOne.Image.Data);
+			});
 	});
 
 	It(TEXT("PortraitCapturePreservesHorizontalFov"), [this]()
@@ -1414,14 +1520,6 @@ void FSceneCaptureToolsetSpec::Define()
 			return;
 		}
 		AStaticMeshActor* MeshActor = World->SpawnActor<AStaticMeshActor>(AStaticMeshActor::StaticClass());
-		ON_SCOPE_EXIT
-		{
-			CameraActor->Destroy();
-			if (MeshActor)
-			{
-				MeshActor->Destroy();
-			}
-		};
 
 		CameraActor->SetActorLocationAndRotation(FVector(-200.f, 0.f, 0.f), FRotator::ZeroRotator);
 		if (MeshActor)
@@ -1445,25 +1543,47 @@ void FSceneCaptureToolsetSpec::Define()
 		SquareOpts.Width  = 400;
 		SquareOpts.Height = 400;
 
-		FSceneCaptureResult Portrait = USceneCaptureToolset::Capture(World, Cam, TEXT("BaseColor"), PortraitOpts);
-		FSceneCaptureResult Square   = USceneCaptureToolset::Capture(World, Cam, TEXT("BaseColor"), SquareOpts);
+		SceneCaptureTestUtils::AwaitCaptureThen(
+			USceneCaptureToolset::Capture(World, Cam, TEXT("BaseColor"), PortraitOpts),
+			[this, World, Cam, SquareOpts, CameraActor, MeshActor](SceneCaptureTestUtils::FCaptureOutcome&& PortraitOutcome)
+			{
+				const FSceneCaptureResult Portrait = MoveTemp(PortraitOutcome.Result);
+				SceneCaptureTestUtils::AwaitCaptureThen(
+					USceneCaptureToolset::Capture(World, Cam, TEXT("BaseColor"), SquareOpts),
+					[this, Portrait, CameraActor, MeshActor](SceneCaptureTestUtils::FCaptureOutcome&& SquareOutcome)
+					{
+						const FSceneCaptureResult& Square = SquareOutcome.Result;
+						TestFalse("Portrait Data non-empty", Portrait.Image.Data.IsEmpty());
+						// A failed square capture is empty, which would differ from the portrait without proving anything.
+						if (!TestFalse("Square Data non-empty", Square.Image.Data.IsEmpty()))
+						{
+							CameraActor->Destroy();
+							if (MeshActor)
+							{
+								MeshActor->Destroy();
+							}
+							return;
+						}
+						TestEqual("Portrait dimensions", DecodePngDimensions(Portrait.Image.Data), FIntPoint(400, 800));
+						TestEqual("Square dimensions", DecodePngDimensions(Square.Image.Data), FIntPoint(400, 400));
+						// Different dimensions imply different PNGs; this assertion does not verify horizontal framing.
+						TestFalse("Portrait differs from square", Portrait.Image.Data == Square.Image.Data);
 
-		TestFalse("Portrait Data non-empty", Portrait.Image.Data.IsEmpty());
-		// Different dimensions imply different PNGs; this assertion does not verify horizontal framing.
-		TestFalse("Portrait differs from square", Portrait.Image.Data == Square.Image.Data);
+						CameraActor->Destroy();
+						if (MeshActor)
+						{
+							MeshActor->Destroy();
+						}
+					});
+			});
 	});
 
 	It(TEXT("CaptureErrorsOnUnusableWorld"), [this]()
 	{
-		UE::ToolsetRegistry::FToolCallExceptionHandler Handler;
-		FSceneCaptureResult Result;
-		Handler.CaptureErrorsIn([&]()
-		{
-			Result = USceneCaptureToolset::Capture(
-				nullptr, MakeDefaultCamera(), TEXT("BaseColor"), FSceneCaptureOptions{});
-		});
-		TestFalse("Script error raised", Handler.GetException().IsEmpty());
-		TestTrue("Image data empty", Result.Image.Data.IsEmpty());
+		const SceneCaptureTestUtils::FCaptureOutcome Outcome = SceneCaptureTestUtils::ReadCapture(
+			USceneCaptureToolset::Capture(nullptr, MakeDefaultCamera(), TEXT("BaseColor"), FSceneCaptureOptions{}));
+		TestFalse("Capture error reported", Outcome.Error.IsEmpty());
+		TestTrue("Image data empty", Outcome.Result.Image.Data.IsEmpty());
 	});
 
 	It(TEXT("PromotedModesListedUnderViewmodes"), [this]()
@@ -1519,14 +1639,6 @@ void FSceneCaptureToolsetSpec::Define()
 			return;
 		}
 		AStaticMeshActor* MeshActor = World->SpawnActor<AStaticMeshActor>(AStaticMeshActor::StaticClass());
-		ON_SCOPE_EXIT
-		{
-			CameraActor->Destroy();
-			if (MeshActor)
-			{
-				MeshActor->Destroy();
-			}
-		};
 
 		CameraActor->SetActorLocationAndRotation(FVector(-200.f, 0.f, 0.f), FRotator::ZeroRotator);
 		if (MeshActor)
@@ -1542,19 +1654,36 @@ void FSceneCaptureToolsetSpec::Define()
 		Cam.ProjectionMode = ViewInfo.ProjectionMode;
 		Cam.FOV            = ViewInfo.FOV > 0.f ? ViewInfo.FOV : 90.f;
 
-		TArray<FSceneCaptureMode> AllModes = USceneCaptureToolset::ListModes();
-		for (const FSceneCaptureMode& Mode : AllModes)
+		// Captured in batches, each queued as a latent command: every capture holds a render target and a readback until it is checked.
+		// The checks a batch queues run before the next batch.
+		const TArray<FSceneCaptureMode> Modes = USceneCaptureToolset::ListModes();
+		constexpr int32 BatchSize = 4;
+		for (int32 First = 0; First < Modes.Num(); First += BatchSize)
 		{
-			UE::ToolsetRegistry::FToolCallExceptionHandler Handler;
-			FSceneCaptureResult Result;
-			Handler.CaptureErrorsIn([&]()
+			FAutomationTestFramework::Get().EnqueueLatentCommand(MakeShared<FFunctionLatentCommand>([this, World, Cam, Modes, First]()
 			{
-				Result = USceneCaptureToolset::Capture(World, Cam, Mode.Name, FSceneCaptureOptions{});
-			});
-
-			TestTrue(FString::Printf(TEXT("'%s' no script error"), *Mode.Name), Handler.GetException().IsEmpty());
-			TestFalse(FString::Printf(TEXT("'%s' data non-empty"), *Mode.Name), Result.Image.Data.IsEmpty());
+				for (int32 Index = First; Index < FMath::Min(First + BatchSize, Modes.Num()); ++Index)
+				{
+					SceneCaptureTestUtils::AwaitCaptureThen(
+						USceneCaptureToolset::Capture(World, Cam, Modes[Index].Name, FSceneCaptureOptions{}),
+						[this, ModeName = Modes[Index].Name](SceneCaptureTestUtils::FCaptureOutcome&& Outcome)
+						{
+							TestTrue(FString::Printf(TEXT("'%s' no capture error"), *ModeName), Outcome.Error.IsEmpty());
+							TestFalse(FString::Printf(TEXT("'%s' data non-empty"), *ModeName), Outcome.Result.Image.Data.IsEmpty());
+						});
+				}
+				return true;
+			}));
 		}
+		FAutomationTestFramework::Get().EnqueueLatentCommand(MakeShared<FFunctionLatentCommand>([CameraActor, MeshActor]()
+		{
+			CameraActor->Destroy();
+			if (MeshActor)
+			{
+				MeshActor->Destroy();
+			}
+			return true;
+		}));
 	});
 
 	It(TEXT("CaptureUsesSetFromImageView"), [this]()
@@ -1576,13 +1705,17 @@ void FSceneCaptureToolsetSpec::Define()
 		Opts.Width  = 512;
 		Opts.Height = 256;
 
-		FSceneCaptureResult Result = USceneCaptureToolset::Capture(
-			World, MakeDefaultCamera(), TEXT("BaseColor"), Opts);
-		TestFalse("Image data non-empty", Result.Image.Data.IsEmpty());
+		SceneCaptureTestUtils::AwaitCaptureThen(
+			USceneCaptureToolset::Capture(World, MakeDefaultCamera(), TEXT("BaseColor"), Opts),
+			[this](SceneCaptureTestUtils::FCaptureOutcome&& Outcome)
+			{
+				const FSceneCaptureResult& Result = Outcome.Result;
+				TestFalse("Image data non-empty", Result.Image.Data.IsEmpty());
 
-		const FIntPoint Dims = DecodePngDimensions(Result.Image.Data);
-		TestEqual("Decoded width matches requested", Dims.X, 512);
-		TestEqual("Decoded height matches requested", Dims.Y, 256);
+				const FIntPoint Dims = DecodePngDimensions(Result.Image.Data);
+				TestEqual("Decoded width matches requested", Dims.X, 512);
+				TestEqual("Decoded height matches requested", Dims.Y, 256);
+			});
 	});
 
 	It(TEXT("CaptureGameViewportCompletesWithImageWhenViewportPresent"), [this]()
@@ -1610,48 +1743,64 @@ void FSceneCaptureToolsetSpec::Define()
 		}
 
 		// Pin the configured maximum above every request below, so only the requested MaxResolution limits the size.
-		FScopedCVar<int32> ConfiguredMaxResolutionCVar(TEXT("r.SceneCaptureToolset.MaxResolution"), 4096);
-		FSceneCaptureResult Result = USceneCaptureToolset::CaptureGameViewport(GameWorld);
-		if (!TestFalse("Image data non-empty", Result.Image.Data.IsEmpty()))
-		{
-			return;
-		}
-		TestTrue("Default longest edge is at most 1024", FMath::Max(Result.Width, Result.Height) <= 1024);
-		TestEqual("Decoded size matches reported size", DecodePngDimensions(Result.Image.Data), FIntPoint(Result.Width, Result.Height));
-
-		// A smaller MaxResolution scales the viewport down further, keeping its aspect ratio.
-		const int32 MaxResolution = 64;
-		const FSceneCaptureResult Scaled = USceneCaptureToolset::CaptureGameViewport(GameWorld, MaxResolution);
-		if (!TestFalse("Scaled image data non-empty", Scaled.Image.Data.IsEmpty()))
-		{
-			return;
-		}
-		const int32 LongestEdge = FMath::Max(Result.Width, Result.Height);
-		const int32 ScaledLongestEdge = FMath::Max(Scaled.Width, Scaled.Height);
-		TestEqual("Longest edge is MaxResolution", ScaledLongestEdge, FMath::Min(MaxResolution, LongestEdge));
-		// Each side is rounded to a whole pixel, so allow one pixel of difference from the exact scale.
-		const double Scale = static_cast<double>(ScaledLongestEdge) / LongestEdge;
-		TestTrue("Aspect ratio kept", FMath::Abs(Scaled.Width - Result.Width * Scale) <= 1.0 && FMath::Abs(Scaled.Height - Result.Height * Scale) <= 1.0);
-		TestEqual("Decoded scaled size matches reported size", DecodePngDimensions(Scaled.Image.Data), FIntPoint(Scaled.Width, Scaled.Height));
-		const auto HasClampWarning = [](const FSceneCaptureResult& Capture)
-		{
-			return Capture.Warnings.ContainsByPredicate([](const FString& Warning)
+		// Held by the continuations: the cvars must stay set until the last capture completes.
+		const TSharedRef<FScopedCVar<int32>> ConfiguredMaxResolutionCVar = MakeShared<FScopedCVar<int32>>(TEXT("r.SceneCaptureToolset.MaxResolution"), 4096);
+		SceneCaptureTestUtils::AwaitCaptureThen(
+			USceneCaptureToolset::CaptureGameViewport(GameWorld),
+			[this, GameWorld, ConfiguredMaxResolutionCVar](SceneCaptureTestUtils::FCaptureOutcome&& DefaultOutcome)
 			{
-				return Warning.Contains(TEXT("MaxResolution clamped"));
-			});
-		};
-		TestFalse("Requested scale-down is not a warning", HasClampWarning(Scaled));
+				const FSceneCaptureResult Result = MoveTemp(DefaultOutcome.Result);
+				if (!TestFalse("Image data non-empty", Result.Image.Data.IsEmpty()))
+				{
+					return;
+				}
+				TestTrue("Default longest edge is at most 1024", FMath::Max(Result.Width, Result.Height) <= 1024);
+				TestEqual("Decoded size matches reported size", DecodePngDimensions(Result.Image.Data), FIntPoint(Result.Width, Result.Height));
 
-		// A configured maximum below the requested MaxResolution wins, and is reported.
-		const int32 ConfiguredMaxResolution = MaxResolution / 2;
-		FScopedCVar<int32> LoweredMaxResolutionCVar(TEXT("r.SceneCaptureToolset.MaxResolution"), ConfiguredMaxResolution, TEXT("LoweredMaxResolution"));
-		const FSceneCaptureResult Capped = USceneCaptureToolset::CaptureGameViewport(GameWorld, MaxResolution);
-		if (!TestFalse("Capped image data non-empty", Capped.Image.Data.IsEmpty()))
-		{
-			return;
-		}
-		TestEqual("Longest edge is the configured maximum", FMath::Max(Capped.Width, Capped.Height), FMath::Min(ConfiguredMaxResolution, LongestEdge));
-		TestEqual("Configured cap is a warning", HasClampWarning(Capped), LongestEdge > ConfiguredMaxResolution);
+				// A smaller MaxResolution scales the viewport down further, keeping its aspect ratio.
+				const int32 MaxResolution = 64;
+				SceneCaptureTestUtils::AwaitCaptureThen(
+					USceneCaptureToolset::CaptureGameViewport(GameWorld, MaxResolution),
+					[this, GameWorld, ConfiguredMaxResolutionCVar, Result, MaxResolution](SceneCaptureTestUtils::FCaptureOutcome&& ScaledOutcome)
+					{
+						const FSceneCaptureResult& Scaled = ScaledOutcome.Result;
+						if (!TestFalse("Scaled image data non-empty", Scaled.Image.Data.IsEmpty()))
+						{
+							return;
+						}
+						const int32 LongestEdge = FMath::Max(Result.Width, Result.Height);
+						const int32 ScaledLongestEdge = FMath::Max(Scaled.Width, Scaled.Height);
+						TestEqual("Longest edge is MaxResolution", ScaledLongestEdge, FMath::Min(MaxResolution, LongestEdge));
+						// Each side is rounded to a whole pixel, so allow one pixel of difference from the exact scale.
+						const double Scale = static_cast<double>(ScaledLongestEdge) / LongestEdge;
+						TestTrue("Aspect ratio kept", FMath::Abs(Scaled.Width - Result.Width * Scale) <= 1.0 && FMath::Abs(Scaled.Height - Result.Height * Scale) <= 1.0);
+						TestEqual("Decoded scaled size matches reported size", DecodePngDimensions(Scaled.Image.Data), FIntPoint(Scaled.Width, Scaled.Height));
+						const auto HasClampWarning = [](const FSceneCaptureResult& Capture)
+						{
+							return Capture.Warnings.ContainsByPredicate([](const FString& Warning)
+							{
+								return Warning.Contains(TEXT("MaxResolution clamped"));
+							});
+						};
+						TestFalse("Requested scale-down is not a warning", HasClampWarning(Scaled));
+
+						// A configured maximum below the requested MaxResolution wins, and is reported.
+						const int32 ConfiguredMaxResolution = MaxResolution / 2;
+						const TSharedRef<FScopedCVar<int32>> LoweredMaxResolutionCVar = MakeShared<FScopedCVar<int32>>(TEXT("r.SceneCaptureToolset.MaxResolution"), ConfiguredMaxResolution, TEXT("LoweredMaxResolution"));
+						SceneCaptureTestUtils::AwaitCaptureThen(
+							USceneCaptureToolset::CaptureGameViewport(GameWorld, MaxResolution),
+							[this, ConfiguredMaxResolutionCVar, LoweredMaxResolutionCVar, ConfiguredMaxResolution, LongestEdge, HasClampWarning](SceneCaptureTestUtils::FCaptureOutcome&& CappedOutcome)
+							{
+								const FSceneCaptureResult& Capped = CappedOutcome.Result;
+								if (!TestFalse("Capped image data non-empty", Capped.Image.Data.IsEmpty()))
+								{
+									return;
+								}
+								TestEqual("Longest edge is the configured maximum", FMath::Max(Capped.Width, Capped.Height), FMath::Min(ConfiguredMaxResolution, LongestEdge));
+								TestEqual("Configured cap is a warning", HasClampWarning(Capped), LongestEdge > ConfiguredMaxResolution);
+							});
+					});
+			});
 	});
 
 	It(TEXT("CaptureGameViewportErrorsOnNonPositiveMaxResolution"), [this]()
@@ -1666,15 +1815,11 @@ void FSceneCaptureToolsetSpec::Define()
 
 		for (const int32 MaxResolution : { 0, -1 })
 		{
-			UE::ToolsetRegistry::FToolCallExceptionHandler Handler;
-			FSceneCaptureResult Result;
-			Handler.CaptureErrorsIn([&Result, World, MaxResolution]()
-			{
-				Result = USceneCaptureToolset::CaptureGameViewport(World, MaxResolution);
-			});
+			const SceneCaptureTestUtils::FCaptureOutcome Outcome = SceneCaptureTestUtils::ReadCapture(
+				USceneCaptureToolset::CaptureGameViewport(World, MaxResolution));
 			TestTrue(FString::Printf(TEXT("MaxResolution %d is rejected"), MaxResolution),
-				Handler.GetException().Contains(TEXT("MaxResolution must be greater than zero")));
-			TestTrue(FString::Printf(TEXT("MaxResolution %d returns no image"), MaxResolution), Result.Image.Data.IsEmpty());
+				Outcome.Error.Contains(TEXT("MaxResolution must be greater than zero")));
+			TestTrue(FString::Printf(TEXT("MaxResolution %d returns no image"), MaxResolution), Outcome.Result.Image.Data.IsEmpty());
 		}
 	});
 
@@ -1683,14 +1828,13 @@ void FSceneCaptureToolsetSpec::Define()
 
 		UWorld* World = FindEditorWorld();
 
-		UE::ToolsetRegistry::FToolCallExceptionHandler Handler;
-		FSceneCaptureResult Result;
-		Handler.CaptureErrorsIn([&]()
-		{
-			Result = USceneCaptureToolset::CaptureGameViewport(World);
-		});
-		TestFalse("Script error raised", Handler.GetException().IsEmpty());
-		TestTrue("Image data empty", Result.Image.Data.IsEmpty());
+		SceneCaptureTestUtils::AwaitCaptureThen(
+			USceneCaptureToolset::CaptureGameViewport(World),
+			[this](SceneCaptureTestUtils::FCaptureOutcome&& Outcome)
+			{
+				TestFalse("Capture error reported", Outcome.Error.IsEmpty());
+				TestTrue("Image data empty", Outcome.Result.Image.Data.IsEmpty());
+			});
 	});
 
 	It(TEXT("GBufferChannelsAliasEngineBufferVis"), [this]()
@@ -1713,15 +1857,26 @@ void FSceneCaptureToolsetSpec::Define()
 			{ TEXT("Normal"), TEXT("WorldNormal") },
 		};
 
-		FSceneCaptureCamera Cam = MakeDefaultCamera();
+		const FSceneCaptureCamera Cam = MakeDefaultCamera();
 		for (const TPair<FString, FString>& Alias : Aliases)
 		{
-			FSceneCaptureResult ViaAlias = USceneCaptureToolset::Capture(World, Cam, Alias.Key, FSceneCaptureOptions{});
-			FSceneCaptureResult ViaKey   = USceneCaptureToolset::Capture(World, Cam, Alias.Value, FSceneCaptureOptions{});
-			TestFalse(FString::Printf(TEXT("%s produced an image"), *Alias.Key), ViaAlias.Image.Data.IsEmpty());
-			TestTrue(
-				FString::Printf(TEXT("%s matches engine key %s"), *Alias.Key, *Alias.Value),
-				ViaAlias.Image.Data == ViaKey.Image.Data);
+			// Both are submitted before either is awaited.
+			const TSharedRef<FSceneCaptureResult> ViaAlias = MakeShared<FSceneCaptureResult>();
+			SceneCaptureTestUtils::AwaitCaptureThen(
+				USceneCaptureToolset::Capture(World, Cam, Alias.Key, FSceneCaptureOptions{}),
+				[ViaAlias](SceneCaptureTestUtils::FCaptureOutcome&& AliasOutcome)
+				{
+					*ViaAlias = MoveTemp(AliasOutcome.Result);
+				});
+			SceneCaptureTestUtils::AwaitCaptureThen(
+				USceneCaptureToolset::Capture(World, Cam, Alias.Value, FSceneCaptureOptions{}),
+				[this, Alias, ViaAlias](SceneCaptureTestUtils::FCaptureOutcome&& KeyOutcome)
+				{
+					TestFalse(FString::Printf(TEXT("%s produced an image"), *Alias.Key), ViaAlias->Image.Data.IsEmpty());
+					TestTrue(
+						FString::Printf(TEXT("%s matches engine key %s"), *Alias.Key, *Alias.Value),
+						ViaAlias->Image.Data == KeyOutcome.Result.Image.Data);
+				});
 		}
 	});
 
@@ -1808,27 +1963,17 @@ void FSceneCaptureToolsetSpec::Define()
 		}
 
 		{
-			UE::ToolsetRegistry::FToolCallExceptionHandler Handler;
-			FSceneCaptureResult Result;
-			Handler.CaptureErrorsIn([&]()
-			{
-				Result = USceneCaptureToolset::Capture(
-					Worlds[0].World, MakeDefaultCamera(), TEXT("__not_a_mode__"), FSceneCaptureOptions{});
-			});
-			TestFalse("Script error raised for unknown mode", Handler.GetException().IsEmpty());
-			TestTrue("Data empty for unknown mode", Result.Image.Data.IsEmpty());
+			const SceneCaptureTestUtils::FCaptureOutcome Outcome = SceneCaptureTestUtils::ReadCapture(
+				USceneCaptureToolset::Capture(Worlds[0].World, MakeDefaultCamera(), TEXT("__not_a_mode__"), FSceneCaptureOptions{}));
+			TestFalse("Capture error reported for unknown mode", Outcome.Error.IsEmpty());
+			TestTrue("Data empty for unknown mode", Outcome.Result.Image.Data.IsEmpty());
 		}
 
 		{
-			UE::ToolsetRegistry::FToolCallExceptionHandler Handler;
-			FSceneCaptureResult Result;
-			Handler.CaptureErrorsIn([&]()
-			{
-				Result = USceneCaptureToolset::Capture(
-					Worlds[0].World, MakeDefaultCamera(), TEXT("unlit"), FSceneCaptureOptions{});
-			});
-			TestFalse("Script error raised for wrong-case name", Handler.GetException().IsEmpty());
-			TestTrue("Data empty for wrong-case name", Result.Image.Data.IsEmpty());
+			const SceneCaptureTestUtils::FCaptureOutcome Outcome = SceneCaptureTestUtils::ReadCapture(
+				USceneCaptureToolset::Capture(Worlds[0].World, MakeDefaultCamera(), TEXT("unlit"), FSceneCaptureOptions{}));
+			TestFalse("Capture error reported for wrong-case name", Outcome.Error.IsEmpty());
+			TestTrue("Data empty for wrong-case name", Outcome.Result.Image.Data.IsEmpty());
 		}
 	});
 
@@ -1844,14 +1989,10 @@ void FSceneCaptureToolsetSpec::Define()
 		BadCam.ProjectionMode = ECameraProjectionMode::Perspective;
 		BadCam.FOV = 0.f;
 
-		UE::ToolsetRegistry::FToolCallExceptionHandler Handler;
-		FSceneCaptureResult Result;
-		Handler.CaptureErrorsIn([&]()
-		{
-			Result = USceneCaptureToolset::Capture(
-				Worlds[0].World, BadCam, TEXT("BaseColor"), FSceneCaptureOptions{});
-		});
-		TestFalse("Script error raised for invalid camera", Handler.GetException().IsEmpty());
+		const SceneCaptureTestUtils::FCaptureOutcome Outcome = SceneCaptureTestUtils::ReadCapture(
+			USceneCaptureToolset::Capture(Worlds[0].World, BadCam, TEXT("BaseColor"), FSceneCaptureOptions{}));
+		const FSceneCaptureResult& Result = Outcome.Result;
+		TestFalse("Capture error reported for invalid camera", Outcome.Error.IsEmpty());
 		TestTrue("Data empty for invalid camera", Result.Image.Data.IsEmpty());
 		TestTrue(TEXT("FailedSceneCapture_NoProvenance"), Result.Metadata.Path == ESceneCapturePath::Unknown);
 		TestFalse(TEXT("FailedSceneCapture_NoImageLabel"), Result.Image.Label.IsSet());
@@ -1861,21 +2002,15 @@ void FSceneCaptureToolsetSpec::Define()
 	{
 		FSceneCaptureCamera Camera = MakeDefaultCamera();
 		Camera.PerspectiveNearClipPlane = -1.0f;
-		UE::ToolsetRegistry::FToolCallExceptionHandler PerspectiveHandler;
-		PerspectiveHandler.CaptureErrorsIn([&Camera]()
-		{
-			USceneCaptureToolset::Capture(nullptr, Camera, TEXT("Lit"), FSceneCaptureOptions{});
-		});
-		TestTrue(TEXT("NegativeNearPlane_RejectedBeforeWorld"), PerspectiveHandler.GetException().Contains(TEXT("invalid camera")));
+		const SceneCaptureTestUtils::FCaptureOutcome PerspectiveOutcome = SceneCaptureTestUtils::ReadCapture(
+			USceneCaptureToolset::Capture(nullptr, Camera, TEXT("Lit"), FSceneCaptureOptions{}));
+		TestTrue(TEXT("NegativeNearPlane_RejectedBeforeWorld"), PerspectiveOutcome.Error.Contains(TEXT("invalid camera")));
 
 		Camera.ProjectionMode = ECameraProjectionMode::Orthographic;
 		Camera.OrthographicClipPlanes = FVector2D(100.0, 50.0);
-		UE::ToolsetRegistry::FToolCallExceptionHandler OrthoHandler;
-		OrthoHandler.CaptureErrorsIn([&Camera]()
-		{
-			USceneCaptureToolset::Capture(nullptr, Camera, TEXT("Lit"), FSceneCaptureOptions{});
-		});
-		TestTrue(TEXT("ReversedOrthoPlanes_RejectedBeforeWorld"), OrthoHandler.GetException().Contains(TEXT("invalid camera")));
+		const SceneCaptureTestUtils::FCaptureOutcome OrthoOutcome = SceneCaptureTestUtils::ReadCapture(
+			USceneCaptureToolset::Capture(nullptr, Camera, TEXT("Lit"), FSceneCaptureOptions{}));
+		TestTrue(TEXT("ReversedOrthoPlanes_RejectedBeforeWorld"), OrthoOutcome.Error.Contains(TEXT("invalid camera")));
 	});
 
 	It(TEXT("VisualizeSubModeSetsNamedMode"), [this]()
@@ -1905,24 +2040,26 @@ void FSceneCaptureToolsetSpec::Define()
 		FSceneCaptureOptions SubModeOpts;
 		SubModeOpts.VisualizationSubMode = TEXT("Triangles");
 
-		UE::ToolsetRegistry::FToolCallExceptionHandler HandlerDefault;
-		FSceneCaptureResult Default;
-		HandlerDefault.CaptureErrorsIn([&]()
-		{
-			Default = USceneCaptureToolset::Capture(World, Cam, TEXT("VisualizeNanite"), DefaultOpts);
-		});
-		UE::ToolsetRegistry::FToolCallExceptionHandler HandlerSubMode;
-		FSceneCaptureResult SubMode;
-		HandlerSubMode.CaptureErrorsIn([&]()
-		{
-			SubMode = USceneCaptureToolset::Capture(World, Cam, TEXT("VisualizeNanite"), SubModeOpts);
-		});
-		TestTrue("Default no script error", HandlerDefault.GetException().IsEmpty());
-		TestTrue("SubMode no script error", HandlerSubMode.GetException().IsEmpty());
-		TestFalse("Default data non-empty", Default.Image.Data.IsEmpty());
-		TestFalse("SubMode data non-empty", SubMode.Image.Data.IsEmpty());
+		SceneCaptureTestUtils::AwaitCaptureThen(
+			USceneCaptureToolset::Capture(World, Cam, TEXT("VisualizeNanite"), DefaultOpts),
+			[this, World, Cam, SubModeOpts](SceneCaptureTestUtils::FCaptureOutcome&& DefaultOutcome)
+			{
+				const FSceneCaptureResult Default = MoveTemp(DefaultOutcome.Result);
+				const FString DefaultError = MoveTemp(DefaultOutcome.Error);
+				SceneCaptureTestUtils::AwaitCaptureThen(
+					USceneCaptureToolset::Capture(World, Cam, TEXT("VisualizeNanite"), SubModeOpts),
+					[this, Default, DefaultError](SceneCaptureTestUtils::FCaptureOutcome&& SubModeOutcome)
+					{
+						const FSceneCaptureResult& SubMode = SubModeOutcome.Result;
+						const FString& SubModeError = SubModeOutcome.Error;
+						TestTrue("Default no script error", DefaultError.IsEmpty());
+						TestTrue("SubMode no script error", SubModeError.IsEmpty());
+						TestFalse("Default data non-empty", Default.Image.Data.IsEmpty());
+						TestFalse("SubMode data non-empty", SubMode.Image.Data.IsEmpty());
 
-		// Checks sub-mode acceptance, not rendering differences between sub-modes.
+						// Checks sub-mode acceptance, not rendering differences between sub-modes.
+					});
+			});
 	});
 
 	It(TEXT("InvalidVisualizationSubModeErrors"), [this]()
@@ -1943,15 +2080,10 @@ void FSceneCaptureToolsetSpec::Define()
 		FSceneCaptureOptions BadOpts;
 		BadOpts.VisualizationSubMode = TEXT("__not_a_valid_submode_name__");
 
-		UE::ToolsetRegistry::FToolCallExceptionHandler Handler;
-		FSceneCaptureResult Result;
-		Handler.CaptureErrorsIn([&]()
-		{
-			Result = USceneCaptureToolset::Capture(
-				Worlds[0].World, MakeDefaultCamera(), TEXT("VisualizeNanite"), BadOpts);
-		});
-		TestFalse("Script error raised for invalid sub-mode", Handler.GetException().IsEmpty());
-		TestTrue("Data empty for invalid sub-mode", Result.Image.Data.IsEmpty());
+		const SceneCaptureTestUtils::FCaptureOutcome Outcome = SceneCaptureTestUtils::ReadCapture(
+			USceneCaptureToolset::Capture(Worlds[0].World, MakeDefaultCamera(), TEXT("VisualizeNanite"), BadOpts));
+		TestFalse("Capture error reported for invalid sub-mode", Outcome.Error.IsEmpty());
+		TestTrue("Data empty for invalid sub-mode", Outcome.Result.Image.Data.IsEmpty());
 	});
 
 	It(TEXT("AvailabilityHonestForBuildConfig"), [this]()
@@ -2084,15 +2216,14 @@ void FSceneCaptureToolsetSpec::Define()
 			FScopedSceneCaptureTestWorld World;
 			for (const FString& Name : { FString(TEXT("SceneDepthWorldUnits")), FString(TEXT("CustomDepthWorldUnits")) })
 			{
-				UE::ToolsetRegistry::FToolCallExceptionHandler Handler;
-				FSceneCaptureResult Result;
-				Handler.CaptureErrorsIn([&Result, &World, &Name]()
-				{
-					Result = USceneCaptureToolset::Capture(World.GetWorld(), MakeDefaultCamera(), Name, FSceneCaptureOptions{});
-				});
-				TestTrue(Name + TEXT("_CaptureRejected"), Handler.GetException().Contains(TEXT("encodes scene units")));
-				TestTrue(Name + TEXT("_ExplainsOutputRequirement"), Handler.GetException().Contains(TEXT("floating-point output")));
-				TestTrue(Name + TEXT("_SuggestsDiscovery"), Handler.GetException().Contains(TEXT("ListModes")));
+				// Rejected before rendering, so the result is already complete.
+				const SceneCaptureTestUtils::FCaptureOutcome Outcome = SceneCaptureTestUtils::ReadCapture(
+					USceneCaptureToolset::Capture(World.GetWorld(), MakeDefaultCamera(), Name, FSceneCaptureOptions{}));
+				const FSceneCaptureResult& Result = Outcome.Result;
+				const FString& Error = Outcome.Error;
+				TestTrue(Name + TEXT("_CaptureRejected"), Error.Contains(TEXT("encodes scene units")));
+				TestTrue(Name + TEXT("_ExplainsOutputRequirement"), Error.Contains(TEXT("floating-point output")));
+				TestTrue(Name + TEXT("_SuggestsDiscovery"), Error.Contains(TEXT("ListModes")));
 				TestTrue(Name + TEXT("_NoImage"), Result.Image.Data.IsEmpty());
 			}
 		});
@@ -2106,14 +2237,54 @@ void FSceneCaptureToolsetSpec::Define()
 			return;
 		}
 		FScopedSceneCaptureTestWorld World(EWorldType::Game);
-		UE::ToolsetRegistry::FToolCallExceptionHandler Handler;
-		FSceneCaptureResult Result;
-		Handler.CaptureErrorsIn([&Result, &World]()
-		{
-			Result = USceneCaptureToolset::Capture(World.GetWorld(), MakeDefaultCamera(), TEXT("StationaryLightOverlap"), FSceneCaptureOptions{});
-		});
-		TestTrue(TEXT("StationaryOverlap_EditorSceneRequired"), Handler.GetException().Contains(TEXT("requires an editor scene")));
+		const SceneCaptureTestUtils::FCaptureOutcome Outcome = SceneCaptureTestUtils::ReadCapture(
+			USceneCaptureToolset::Capture(World.GetWorld(), MakeDefaultCamera(), TEXT("StationaryLightOverlap"), FSceneCaptureOptions{}));
+		const FSceneCaptureResult& Result = Outcome.Result;
+		const FString& Error = Outcome.Error;
+		TestTrue(TEXT("StationaryOverlap_EditorSceneRequired"), Error.Contains(TEXT("requires an editor scene")));
 		TestTrue(TEXT("StationaryOverlap_NoImage"), Result.Image.Data.IsEmpty());
+	});
+
+	It(TEXT("DistanceFieldDiagnosticsRejectMissingShaders"), [this]()
+	{
+		const FScopedCVar<int32> DisableDistanceFields(TEXT("r.GenerateMeshDistanceFields"), 0);
+		const TCHAR* const ModeNames[] =
+		{
+			TEXT("VisualizeMeshDistanceFields"),
+			TEXT("VisualizeDistanceFieldAO"),
+			TEXT("VisualizeGlobalDistanceField"),
+		};
+
+		for (const TCHAR* ModeName : ModeNames)
+		{
+			const FString Name(ModeName);
+			const FSceneCaptureModeDetails Details = USceneCaptureToolset::DescribeMode(Name);
+			TestFalse(Name + TEXT("_Unavailable"), Details.Mode.bAvailable);
+			TestTrue(Name + TEXT("_ActionableReason"), Details.Mode.UnavailableReason.Contains(TEXT("r.GenerateMeshDistanceFields")));
+			TestFalse(Name + TEXT("_OmittedFromAvailableModes"), IsModeAvailable(Name));
+		}
+
+		if (!FApp::CanEverRender())
+		{
+			AddInfo(TEXT("Skipped capture rejection: rendering unavailable."));
+			return;
+		}
+
+		FScopedSceneCaptureTestWorld World;
+		if (!TestNotNull(TEXT("DistanceFieldDiagnostics_WorldCreated"), World.GetWorld()))
+		{
+			return;
+		}
+
+		for (const TCHAR* ModeName : ModeNames)
+		{
+			const FString Name(ModeName);
+			const FSceneCaptureModeDetails Details = USceneCaptureToolset::DescribeMode(Name);
+			const SceneCaptureTestUtils::FCaptureOutcome Outcome = SceneCaptureTestUtils::ReadCapture(
+				USceneCaptureToolset::Capture(World.GetWorld(), MakeDefaultCamera(), Name, FSceneCaptureOptions{}));
+			TestEqual(Name + TEXT("_SameCaptureError"), Outcome.Error, Details.Mode.UnavailableReason);
+			TestTrue(Name + TEXT("_NoImage"), Outcome.Result.Image.Data.IsEmpty());
+		}
 	});
 
 	It(TEXT("SSRUnavailableWithoutViewState"), [this]()
@@ -2129,13 +2300,11 @@ void FSceneCaptureToolsetSpec::Define()
 		{
 			return;
 		}
-		UE::ToolsetRegistry::FToolCallExceptionHandler Handler;
-		FSceneCaptureResult Result;
-		Handler.CaptureErrorsIn([&Result, &World]()
-		{
-			Result = USceneCaptureToolset::Capture(World.GetWorld(), MakeDefaultCamera(), TEXT("VisualizeSSR"), FSceneCaptureOptions{});
-		});
-		TestTrue(TEXT("SSR_ExplainsMissingViewState"), Handler.GetException().Contains(TEXT("requires view state")));
+		const SceneCaptureTestUtils::FCaptureOutcome Outcome = SceneCaptureTestUtils::ReadCapture(
+			USceneCaptureToolset::Capture(World.GetWorld(), MakeDefaultCamera(), TEXT("VisualizeSSR"), FSceneCaptureOptions{}));
+		const FSceneCaptureResult& Result = Outcome.Result;
+		const FString& Error = Outcome.Error;
+		TestTrue(TEXT("SSR_ExplainsMissingViewState"), Error.Contains(TEXT("requires view state")));
 		TestTrue(TEXT("SSR_NoImage"), Result.Image.Data.IsEmpty());
 	});
 
@@ -2153,13 +2322,11 @@ void FSceneCaptureToolsetSpec::Define()
 		{
 			return;
 		}
-		UE::ToolsetRegistry::FToolCallExceptionHandler Handler;
-		FSceneCaptureResult Result;
-		Handler.CaptureErrorsIn([&Result, &World]()
-		{
-			Result = USceneCaptureToolset::Capture(World.GetWorld(), MakeDefaultCamera(), TEXT("VisualizeSubstrate"), FSceneCaptureOptions{});
-		});
-		TestTrue(TEXT("Substrate_ExplainsUnavailableMode"), Handler.GetException().Contains(TEXT("Substrate")));
+		const SceneCaptureTestUtils::FCaptureOutcome Outcome = SceneCaptureTestUtils::ReadCapture(
+			USceneCaptureToolset::Capture(World.GetWorld(), MakeDefaultCamera(), TEXT("VisualizeSubstrate"), FSceneCaptureOptions{}));
+		const FSceneCaptureResult& Result = Outcome.Result;
+		const FString& Error = Outcome.Error;
+		TestTrue(TEXT("Substrate_ExplainsUnavailableMode"), Error.Contains(TEXT("Substrate")));
 		TestTrue(TEXT("Substrate_NoImage"), Result.Image.Data.IsEmpty());
 	});
 
@@ -2209,13 +2376,12 @@ void FSceneCaptureToolsetSpec::Define()
 				continue;
 			}
 
-			UE::ToolsetRegistry::FToolCallExceptionHandler Handler;
-			FSceneCaptureResult Result;
-			Handler.CaptureErrorsIn([&]()
-			{
-				Result = USceneCaptureToolset::Capture(World, MakeDefaultCamera(), Mode.Name, FSceneCaptureOptions{});
-			});
-			TestFalse(FString::Printf(TEXT("'%s' script error raised (unavailable must error)"), *Mode.Name), Handler.GetException().IsEmpty());
+			// Rejected before rendering, so the result is already complete.
+			const SceneCaptureTestUtils::FCaptureOutcome Outcome = SceneCaptureTestUtils::ReadCapture(
+				USceneCaptureToolset::Capture(World, MakeDefaultCamera(), Mode.Name, FSceneCaptureOptions{}));
+			const FSceneCaptureResult& Result = Outcome.Result;
+			const FString& Error = Outcome.Error;
+			TestFalse(FString::Printf(TEXT("'%s' script error raised (unavailable must error)"), *Mode.Name), Error.IsEmpty());
 			TestTrue(FString::Printf(TEXT("'%s' data empty (unavailable must not return image)"), *Mode.Name), Result.Image.Data.IsEmpty());
 		}
 	});
@@ -2247,13 +2413,11 @@ void FSceneCaptureToolsetSpec::Define()
 			TArray<FSceneCaptureWorldInfo> Worlds = USceneCaptureToolset::ListWorlds();
 			if (Worlds.Num() > 0)
 			{
-				UE::ToolsetRegistry::FToolCallExceptionHandler Handler;
-				FSceneCaptureResult Result;
-				Handler.CaptureErrorsIn([&]()
-				{
-					Result = USceneCaptureToolset::Capture(Worlds[0].World, MakeDefaultCamera(), Name, FSceneCaptureOptions{});
-				});
-				TestFalse(FString::Printf(TEXT("'%s' script error raised"), *Name), Handler.GetException().IsEmpty());
+				const SceneCaptureTestUtils::FCaptureOutcome Outcome = SceneCaptureTestUtils::ReadCapture(
+					USceneCaptureToolset::Capture(Worlds[0].World, MakeDefaultCamera(), Name, FSceneCaptureOptions{}));
+				const FSceneCaptureResult& Result = Outcome.Result;
+				const FString& Error = Outcome.Error;
+				TestFalse(FString::Printf(TEXT("'%s' script error raised"), *Name), Error.IsEmpty());
 				TestTrue(FString::Printf(TEXT("'%s' data empty"), *Name), Result.Image.Data.IsEmpty());
 			}
 		}

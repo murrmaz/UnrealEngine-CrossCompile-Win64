@@ -14,6 +14,7 @@
 #include "Spatial/SpatialInterfaces.h"
 #include "Distance/DistTriangle3Triangle3.h"
 #include "Async/ParallelFor.h"
+#include "Algo/Partition.h"
 
 
 namespace MeshIntersection
@@ -74,6 +75,7 @@ class TMeshAABBTree3 : public IMeshSpatial
 
 public:
 	using MeshType = TriangleMeshType;
+	// Returns the axis, 0 to 2, on which to split a set of triangles at tree depth Depth. Box is the bounds of the triangles' centroids.
 	using GetSplitAxisFunc = TUniqueFunction<int(int Depth, const FAxisAlignedBox3d& Box)>;
 
 private:
@@ -82,7 +84,7 @@ private:
 	int TopDownLeafMaxTriCount = 3;
 
 	// Minimum triangle count of a tree split that runs in parallel. Also the minimum batch size of the parallel centroid pass.
-	static constexpr int32 ParallelBuildMinTriangles = 2048;
+	static constexpr int32 ParallelBuildMinTriangles = 1024;
 	// Build steps at this depth and deeper run serially. Bounds the nesting of parallel splits on unbalanced trees.
 	static constexpr int32 ParallelBuildMaxDepth = 32;
 
@@ -221,6 +223,7 @@ public:
 	}
 
 	// Build can call GetSplitAxisIn from several threads at once.
+	// If the axis it returns has no centroid spread, Build splits on the widest axis instead.
 	void SetBuildOptions(int32 MaxBoxTriCount, GetSplitAxisFunc&& GetSplitAxisIn = MakeDefaultSplitAxisFunc())
 	{
 		TopDownLeafMaxTriCount = MaxBoxTriCount;
@@ -1545,38 +1548,30 @@ private:
 	}
 
 
+	// A triangle and its centroid
+	struct FBuildTriangle
+	{
+		FVector3d Center;
+		int32 TID;
+	};
+
 	void BuildTopDown(TArray<int>& Triangles)
 	{
-		// build list of valid Triangles & Centers. We skip any
-		// Triangles that have infinite/garbage vertices...
-		TArray<FVector3d> Centers;
-		Centers.SetNumUninitialized(Triangles.Num());
-		ParallelFor(TEXT("MeshAABBTree3 Centroids"), Triangles.Num(), ParallelBuildMinTriangles, [this, &Triangles, &Centers](int32 Index)
+		TArray<FBuildTriangle> BuildTris;
+		BuildTris.SetNumUninitialized(Triangles.Num());
+		ParallelFor(TEXT("MeshAABBTree3 Centroids"), Triangles.Num(), ParallelBuildMinTriangles, [this, &Triangles, &BuildTris](int32 Index)
 		{
-			Centers[Index] = TMeshQueries<TriangleMeshType>::GetTriCentroid(*Mesh, Triangles[Index]);
+			BuildTris[Index] = { TMeshQueries<TriangleMeshType>::GetTriCentroid(*Mesh, Triangles[Index]), Triangles[Index] };
 		});
 
-		// Remove triangles with non-finite centroids, keeping the order of the rest
-		int32 NumValid = 0;
-		for (int32 Index = 0; Index < Triangles.Num(); ++Index)
+		// Skip triangles with infinite/garbage vertices
+		BuildTris.RemoveAll([](const FBuildTriangle& Tri)
 		{
-			const double d2 = Centers[Index].SquaredLength();
-			if (!FMathd::IsNaN(d2) && FMathd::IsFinite(d2))
-			{
-				Triangles[NumValid] = Triangles[Index];
-				Centers[NumValid] = Centers[Index];
-				++NumValid;
-			}
-		}
-		Triangles.SetNum(NumValid);
-		Centers.SetNum(NumValid);
+			const double d2 = Tri.Center.SquaredLength();
+			return FMathd::IsNaN(d2) || !FMathd::IsFinite(d2);
+		});
+		const int32 NumTriangles = BuildTris.Num();
 
-		BuildTopDown(Triangles, Centers, Triangles.Num());
-	}
-
-
-	void BuildTopDown(TArray<int>& Triangles, TArray<FVector3d>& Centers, int32 NumTriangles)
-	{
 		FAxisAlignedBox3d RootBox;
 		if (NumTriangles < ParallelBuildMinTriangles)
 		{
@@ -1585,7 +1580,7 @@ private:
 			const int32 LeafTriCount = FMath::Max(TopDownLeafMaxTriCount, 1);
 			Nodes.Reset(FMath::Min(NumTriangles, 2 * (NumTriangles / LeafTriCount)) + 1);
 			Nodes.AddZeroed();
-			SplitTriSetMidpoint(Triangles, Centers, 0, NumTriangles, 0, TopDownLeafMaxTriCount, 0, 0, INDEX_NONE, RootBox);
+			SplitTriSetMidpoint(BuildTris, 0, NumTriangles, 0, TopDownLeafMaxTriCount, 0, 0, INDEX_NONE, RootBox);
 			Nodes.Shrink();
 		}
 		else
@@ -1593,11 +1588,16 @@ private:
 			// The tree's internal nodes take at most NumTriangles - 1 slots, starting at slot 1
 			Nodes.SetNumUninitialized(NumTriangles);
 			FMemory::Memzero(Nodes[0]);
-			SplitTriSetMidpoint(Triangles, Centers, 0, NumTriangles, 0, TopDownLeafMaxTriCount, 0, 0, 1, RootBox);
+			SplitTriSetMidpoint(BuildTris, 0, NumTriangles, 0, TopDownLeafMaxTriCount, 0, 0, 1, RootBox);
 			CompactNodes();
 		}
 
-		// SplitTriSetMidpoint partitions Triangles in place. A leaf's range is final once the leaf is created.
+		// SplitTriSetMidpoint leaves BuildTris in depth-first leaf order, and leaf ranges index into it
+		Triangles.SetNum(NumTriangles);
+		for (int32 Index = 0; Index < NumTriangles; ++Index)
+		{
+			Triangles[Index] = BuildTris[Index].TID;
+		}
 		TriangleIDs = MoveTemp(Triangles);
 		TriangleIDs.Shrink();
 		RootIndex = 0;
@@ -1606,67 +1606,45 @@ private:
 
 	// NodeSlot is the slot for the node of an internal range, or INDEX_NONE to append nodes in creation order
 	void SplitTriSetMidpoint(
-		TArray<int>& Triangles,
-		TArray<FVector3d>& Centers,
+		TArray<FBuildTriangle>& BuildTris,
 		int IStart, int ICount, int Depth, int MinTriCount,
 		int32 ParentNode, int32 Slot, int32 NodeSlot, FAxisAlignedBox3d& Box)
 	{
-		Box = (Triangles.Num() > 0) ?
+		Box = (BuildTris.Num() > 0) ?
 			FAxisAlignedBox3d::Empty() : FAxisAlignedBox3d(FVector3d::Zero(), 0.0);
 
 		if (ICount <= MinTriCount)
 		{
 			for (int i = 0; i < ICount; ++i)
 			{
-				Box.Contain(TMeshQueries<TriangleMeshType>::GetTriBounds(*Mesh, Triangles[IStart + i]));
+				Box.Contain(TMeshQueries<TriangleMeshType>::GetTriBounds(*Mesh, BuildTris[IStart + i].TID));
 			}
 			SetChildBox(ParentNode, Slot, Box, IStart, ICount);
 			return;
 		}
 
-		//compute interval along an axis and find midpoint
-		int axis = GetSplitAxis(Depth, Box);
-		FInterval1d interval = FInterval1d::Empty();
+		FAxisAlignedBox3d CenterBounds = FAxisAlignedBox3d::Empty();
 		for (int i = 0; i < ICount; ++i)
 		{
-			interval.Contain(Centers[IStart + i][axis]);
+			CenterBounds.Contain(BuildTris[IStart + i].Center);
 		}
+
+		//compute interval along an axis and find midpoint
+		int axis = GetSplitAxis(Depth, CenterBounds);
+		if (CenterBounds.Max[axis] - CenterBounds.Min[axis] <= FMathd::ZeroTolerance)
+		{
+			axis = MaxElementIndex(CenterBounds.Diagonal());
+		}
+		FInterval1d interval(CenterBounds.Min[axis], CenterBounds.Max[axis]);
 		double midpoint = interval.Center();
 
 		int n0, n1;
 		if (interval.Length() > FMathd::ZeroTolerance)
 		{
-			// we have to re-sort the Centers & Triangles lists so that Centers < midpoint
-			// are first, so that we can recurse on the two subsets. We walk in from each side,
-			// until we find two out-of-order locations, then we swap them.
-			int l = 0;
-			int r = ICount - 1;
-			while (l < r)
+			n0 = Algo::Partition(BuildTris.GetData() + IStart, ICount, [axis, midpoint](const FBuildTriangle& Tri)
 			{
-				// Float rounding can collapse midpoint onto an extremum, in which case
-				// every value matches one of the conditions; the scans must be bounded.
-				while (l < ICount && Centers[IStart + l][axis] <= midpoint)
-				{
-					l++;
-				}
-				while (r >= 0 && Centers[IStart + r][axis] > midpoint)
-				{
-					r--;
-				}
-				if (l >= r)
-				{
-					break; //done!
-						   //swap
-				}
-				FVector3d tmpc = Centers[IStart + l];
-				Centers[IStart + l] = Centers[IStart + r];
-				Centers[IStart + r] = tmpc;
-				int tmpt = Triangles[IStart + l];
-				Triangles[IStart + l] = Triangles[IStart + r];
-				Triangles[IStart + r] = tmpt;
-			}
-
-			n0 = l;
+				return Tri.Center[axis] <= midpoint;
+			});
 			n1 = ICount - n0;
 			if (n0 == 0 || n0 == ICount)
 			{
@@ -1688,8 +1666,8 @@ private:
 		if (NodeSlot == INDEX_NONE)
 		{
 			const int32 NodeIndex = Nodes.AddUninitialized();
-			SplitTriSetMidpoint(Triangles, Centers, IStart, n0, Depth + 1, MinTriCount, NodeIndex, 0, INDEX_NONE, Box);
-			SplitTriSetMidpoint(Triangles, Centers, IStart + n0, n1, Depth + 1, MinTriCount, NodeIndex, 1, INDEX_NONE, box1);
+			SplitTriSetMidpoint(BuildTris, IStart, n0, Depth + 1, MinTriCount, NodeIndex, 0, INDEX_NONE, Box);
+			SplitTriSetMidpoint(BuildTris, IStart + n0, n1, Depth + 1, MinTriCount, NodeIndex, 1, INDEX_NONE, box1);
 			Box.Contain(box1);
 			SetChildBox(ParentNode, Slot, Box, NodeIndex, INDEX_NONE);
 			return;
@@ -1698,22 +1676,22 @@ private:
 		// A subtree over N triangles has at most N - 1 internal nodes. The left subtree's nodes start at NodeSlot + 1, the right's at NodeSlot + n0.
 		if (ICount >= ParallelBuildMinTriangles && Depth < ParallelBuildMaxDepth)
 		{
-			ParallelFor(2, [this, &Triangles, &Centers, &Box, &box1, IStart, n0, n1, Depth, MinTriCount, NodeSlot](int32 Child)
+			ParallelFor(2, [this, &BuildTris, &Box, &box1, IStart, n0, n1, Depth, MinTriCount, NodeSlot](int32 Child)
 			{
 				if (Child == 0)
 				{
-					SplitTriSetMidpoint(Triangles, Centers, IStart, n0, Depth + 1, MinTriCount, NodeSlot, 0, NodeSlot + 1, Box);
+					SplitTriSetMidpoint(BuildTris, IStart, n0, Depth + 1, MinTriCount, NodeSlot, 0, NodeSlot + 1, Box);
 				}
 				else
 				{
-					SplitTriSetMidpoint(Triangles, Centers, IStart + n0, n1, Depth + 1, MinTriCount, NodeSlot, 1, NodeSlot + n0, box1);
+					SplitTriSetMidpoint(BuildTris, IStart + n0, n1, Depth + 1, MinTriCount, NodeSlot, 1, NodeSlot + n0, box1);
 				}
 			});
 		}
 		else
 		{
-			SplitTriSetMidpoint(Triangles, Centers, IStart, n0, Depth + 1, MinTriCount, NodeSlot, 0, NodeSlot + 1, Box);
-			SplitTriSetMidpoint(Triangles, Centers, IStart + n0, n1, Depth + 1, MinTriCount, NodeSlot, 1, NodeSlot + n0, box1);
+			SplitTriSetMidpoint(BuildTris, IStart, n0, Depth + 1, MinTriCount, NodeSlot, 0, NodeSlot + 1, Box);
+			SplitTriSetMidpoint(BuildTris, IStart + n0, n1, Depth + 1, MinTriCount, NodeSlot, 1, NodeSlot + n0, box1);
 		}
 		Box.Contain(box1);
 

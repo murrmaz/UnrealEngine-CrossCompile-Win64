@@ -5,6 +5,7 @@
 
 #include "Containers/Array.h"
 #include "Containers/UnrealString.h"
+#include "Ghosts/SequencerGhostOptions.h"
 #include "Kismet/BlueprintFunctionLibrary.h"
 #include "Math/Color.h"
 #include "Math/Transform.h"
@@ -207,12 +208,40 @@ struct FSequencerTimePosingSettings
 	FLinearColor FalloffColor = UE::AIE::TimePosing::DefaultFalloffColor;
 };
 
+/** A pinned ghost. */
+USTRUCT(BlueprintType)
+struct FSequencerPinnedGhost
+{
+	GENERATED_BODY()
+
+	/** Identifies the ghost in the other ghost functions until ghosts are rebuilt (hidden, or a Sequencer opens or closes). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Ghosts")
+	FGuid GhostId;
+
+	/** The actor label, "Label.Component" for a skeletal mesh, or the control name. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Ghosts")
+	FString Name;
+
+	/** Whether the ghost keeps the settings it was pinned with instead of following the current ghost settings. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Ghosts")
+	bool bKeepsSettings = false;
+
+	/** The settings the ghost draws with: the ones it keeps, or the current ghost settings. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Ghosts")
+	FSequencerGhostSettings Settings;
+
+	/** Whether the ghost draws the skeletal mesh poses it was pinned with instead of evaluating the sequence. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Ghosts")
+	bool bKeepsPose = false;
+};
+
 /**
- * Scripting for the Sequencer animation tools: motion trails, Time Posing and the Edit Pivot tool. Python: unreal.SequencerAnimToolsLibrary.
+ * Scripting for the Sequencer animation tools: motion trails, ghosts, Time Posing and the Edit Pivot tool. Python: unreal.SequencerAnimToolsLibrary.
  * Every function raises a script error with the reason when it cannot do what was asked.
  * Functions that take a LevelSequence need it open and focused in the level editor's Sequencer.
  * Motion trail pin, space and offset functions need trails visible (SetMotionTrailsVisible); trail ids change whenever trails are
  * rebuilt (hidden and shown again, or a Sequencer opens or closes), so read them again with GetPinnedMotionTrails.
+ * Ghost pin functions need ghosts visible (SetGhostsVisible); ghost ids change the same way, so read them again with GetPinnedGhosts.
  * Frame parameters are display-rate frames unless TimeUnit is TickResolution.
  */
 UCLASS(MinimalAPI, meta = (Transient, ScriptName = "SequencerAnimToolsLibrary"))
@@ -335,6 +364,113 @@ public:
 	 */
 	UFUNCTION(meta = (PythonCallable, AICallable, AIAccessMode = "Write"))
 	static UE_API void ClearMotionTrailOffset(FGuid TrailId);
+
+	/**
+	 * Show or hide ghosts, as the viewport "Ghosts" button does. Ghosts run alongside motion trails. Showing ghosts with nothing
+	 * pinned pins the current selection. Raises when no level sequence is open in Sequencer.
+	 * @param bVisible Whether ghosts are shown
+	 */
+	UFUNCTION(meta = (PythonCallable, AICallable, AIAccessMode = "Write"))
+	static UE_API void SetGhostsVisible(bool bVisible);
+
+	/** @return Whether ghosts are shown */
+	UFUNCTION(meta = (PythonCallable, AICallable, AIAccessMode = "Read"))
+	static UE_API bool AreGhostsVisible();
+
+	/** @return The ghost settings */
+	UFUNCTION(meta = (PythonCallable, AICallable, AIAccessMode = "Read"))
+	static UE_API FSequencerGhostSettings GetGhostSettings();
+
+	/**
+	 * Set the ghost settings and save them to the editor preferences. The struct holds every field, so read it with GetGhostSettings,
+	 * change what you need and pass it back. Raises for a negative frame count, a CustomFrameStep or MaxNumGhosts below 1, an OutlineWidth
+	 * outside 0 to 100, or an opacity outside 0 to 1; nothing is changed then.
+	 * @param InSettings The settings
+	 */
+	UFUNCTION(meta = (PythonCallable, AICallable, AIAccessMode = "Write"))
+	static UE_API void SetGhostSettings(const FSequencerGhostSettings& InSettings);
+
+	/** Set every ghost setting back to its default and save them, as "Reset Settings to Defaults" in the Ghosts menu does. Pins, ghost visibility and Auto Enable Custom Stencil are kept. */
+	UFUNCTION(meta = (PythonCallable, AICallable, AIAccessMode = "Write"))
+	static UE_API void ResetGhostSettings();
+
+	/**
+	 * Draw ghosts on a list of frames: sets the custom frames and switches GhostTiming to CustomFrames. The frames are saved to the
+	 * editor preferences, sorted and without duplicates. Custom frames get ghosts wherever the current time is, up to MaxNumGhosts;
+	 * the frame at the current time and frames outside the playback range get none.
+	 * @param Frames The frames, in display rate frames of the focused sequence
+	 */
+	UFUNCTION(meta = (PythonCallable, AICallable, AIAccessMode = "Write"))
+	static UE_API void SetGhostCustomFrames(const TArray<int32>& Frames);
+
+	/** @return The custom frames, in display rate frames; used when GhostTiming is CustomFrames */
+	UFUNCTION(meta = (PythonCallable, AICallable, AIAccessMode = "Read"))
+	static UE_API TArray<int32> GetGhostCustomFrames();
+
+	/**
+	 * Pin an actor's ghosts without selecting the actor: one ghost per static mesh component, which needs the actor's Transform
+	 * track, or one per visible skeletal mesh component when the actor has no static mesh. Raises when ghosts are hidden, the actor
+	 * is not bound in the sequence, or it has nothing to ghost.
+	 * @param LevelSequence The level sequence focused in Sequencer
+	 * @param Actor The actor
+	 * @param bKeepCurrentSettings Pin new ghosts that keep the current ghost settings (time, color mode, ghost posing, show,
+	 *        original materials and colors) whatever the settings are changed to later; an actor can have several such ghosts
+	 * @param bKeepCurrentPose Also keep the current settings, and skeletal mesh ghosts keep their current poses at their ghost frames,
+	 *        so they stay at those frames and poses when the time or the animation changes. Raises when a skeletal mesh ghost has
+	 *        no ghost frame to keep a pose at; that ghost is still pinned with the current settings
+	 * @return The ghost ids
+	 */
+	UFUNCTION(meta = (PythonCallable, AICallable, AIAccessMode = "Write"))
+	static UE_API TArray<FGuid> PinActorGhosts(ULevelSequence* LevelSequence, AActor* Actor, bool bKeepCurrentSettings = false, bool bKeepCurrentPose = false);
+
+	/**
+	 * Pin the ghost of a Control Rig control's shape without selecting the control. Raises when ghosts are hidden, the rig has no
+	 * track in the sequence, or the control is missing or hidden.
+	 * @param LevelSequence The level sequence focused in Sequencer
+	 * @param ControlRig The Control Rig
+	 * @param ControlName The control
+	 * @param bKeepCurrentSettings Pin a new ghost that keeps the current ghost settings whatever they are changed to later;
+	 *        a control can have several such ghosts
+	 * @return The ghost id
+	 */
+	UFUNCTION(meta = (PythonCallable, AICallable, AIAccessMode = "Write"))
+	static UE_API FGuid PinControlRigGhost(ULevelSequence* LevelSequence, UControlRig* ControlRig, FName ControlName, bool bKeepCurrentSettings = false);
+
+	/**
+	 * Pin the ghosts of the selected actors and controls, as Shift-clicking Ghosts does. Raises when ghosts are hidden.
+	 * @param bKeepCurrentSettings Pin new ghosts that keep the current ghost settings, as "Pin Selected With Current Settings" does
+	 * @param bKeepCurrentPose Also keep the current settings, and skeletal mesh ghosts keep their current poses, as "Pin Selected With Current Pose" does
+	 */
+	UFUNCTION(meta = (PythonCallable, AICallable, AIAccessMode = "Write"))
+	static UE_API void PinSelectedGhosts(bool bKeepCurrentSettings = false, bool bKeepCurrentPose = false);
+
+	/** @return The pinned ghosts */
+	UFUNCTION(meta = (PythonCallable, AICallable, AIAccessMode = "Read"))
+	static UE_API TArray<FSequencerPinnedGhost> GetPinnedGhosts();
+
+	/**
+	 * Unpin a ghost; it stays drawn while its actor or control is selected and bShowGhostsOnSelection is on, unless it keeps settings. Raises when the ghost is not pinned.
+	 * @param GhostId The ghost id, from a pin function or GetPinnedGhosts
+	 */
+	UFUNCTION(meta = (PythonCallable, AICallable, AIAccessMode = "Write"))
+	static UE_API void UnpinGhost(FGuid GhostId);
+
+	/** Unpin the pinned ghosts of the selected actors and controls, as Alt-clicking Ghosts does. Raises when ghosts are hidden. */
+	UFUNCTION(meta = (PythonCallable, AICallable, AIAccessMode = "Write"))
+	static UE_API void UnpinSelectedGhosts();
+
+	/** Unpin every ghost, including the pins remembered while ghosts are hidden. */
+	UFUNCTION(meta = (PythonCallable, AICallable, AIAccessMode = "Write"))
+	static UE_API void UnpinAllGhosts();
+
+	/**
+	 * Get the frames that have a ghost drawn for a sequence, in order. Empty when nothing is pinned or selected. Raises when ghosts are hidden.
+	 * @param LevelSequence The level sequence focused in Sequencer
+	 * @param TimeUnit Unit for the returned frames
+	 * @return The ghost frames
+	 */
+	UFUNCTION(meta = (PythonCallable, AICallable, AIAccessMode = "Read"))
+	static UE_API TArray<FFrameNumber> GetGhostFrames(ULevelSequence* LevelSequence, EMovieSceneTimeUnit TimeUnit = EMovieSceneTimeUnit::DisplayRate);
 
 	/**
 	 * Turn Time Posing on or off for a sequence. Turning it on places the window by LinkMode: around the current time, around the

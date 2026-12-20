@@ -1,0 +1,15 @@
+{
+	"Title": "Verse Interface",
+	"Description": "Create a new verse interface.",
+	"IsComponent": false,
+	"SortPriority": 12,
+	"Replacements": [
+		{
+			"Title": "Interface Name",
+			"Token": "new_interface_template"
+		}
+	],
+	"RequiredEntitlements": [ 
+		"VKCreateUGCEpicDeveloper" 
+	]
+}

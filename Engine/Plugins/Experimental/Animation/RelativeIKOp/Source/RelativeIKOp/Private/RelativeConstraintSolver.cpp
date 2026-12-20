@@ -1155,7 +1155,7 @@ double TimeStepScale(const double DeltaTime)
 
 double DampedPushOutGain(const double PropDampingWithPushOut, const double DeltaTime)
 {
-	// IntersectDelta is only 0.25 added into damping posit for smoothness
+	// Push-out is only 0.25 stored per 30 fps frame, for smoothness
 	return (PropDampingWithPushOut > 0.0) ? TimeStepGain(0.25 * PropDampingWithPushOut, DeltaTime) : 0.0;
 }
 
@@ -1164,9 +1164,7 @@ void UpdateConstraintNodeDeltas(
 	const TArray<FRelativeConstraintSolveResult>& SolveDeltas,
 	const TArray<FVector>& IntersectDeltas,
 	const TArray<FNodeFloorResult>& NodeFloorResults,
-	const double InvSourceScale,
-	const double SolveWithPushOutDamping,
-	const double DeltaTime)
+	const double InvSourceScale)
 {
 	TArray<FNodeTargetDeltaData>& OutDeltaData = SolverContext.DeltaData;
 	
@@ -1212,8 +1210,6 @@ void UpdateConstraintNodeDeltas(
 		OutDeltaData[NodeIdx].AnchorLocation = FMath::Lerp(TargetBoneLoc, AnchorExrapPos, Alpha);
 	}
 	
-	const double PushOutGain = DampedPushOutGain(SolveWithPushOutDamping, DeltaTime);
-	
 	// Update target accumulators/intersect delta
 	for (int32 TargetIdx = 0; TargetIdx < NumTargets; ++TargetIdx)
 	{
@@ -1230,14 +1226,7 @@ void UpdateConstraintNodeDeltas(
 			// Damping needs fast accumulation to handle proportion diffs
 			// TODO: Find a generalization/better way to estimate fixed offsets for proportion differences
 			const FVector AccumWeight = (NodeFrameData[TargetNodeIdx].bIsDamped) ? FVector::OneVector : BlendWeight;
-			if (SolveWithPushOutDamping>0.0 && NodeFrameData[TargetNodeIdx].bIsDamped)
-			{
-				OutDeltaData[TargetNodeIdx].AccumDeltaPos += AccumWeight * (PosDelta + PushOutGain * OutDeltaData[TargetNodeIdx].PrevIntersectDelta);
-			}
-			else
-			{
-				OutDeltaData[TargetNodeIdx].AccumDeltaPos += AccumWeight * PosDelta;
-			}
+			OutDeltaData[TargetNodeIdx].AccumDeltaPos += AccumWeight * PosDelta;
 			OutDeltaData[TargetNodeIdx].AccumDeltaScale += ScaleDelta;
 		}
 	}

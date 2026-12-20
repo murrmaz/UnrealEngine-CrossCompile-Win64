@@ -38,6 +38,7 @@
 #include "UObject/UObjectAnnotation.h"
 #include "UObject/UObjectIterator.h"
 #include "DataDrivenShaderPlatformInfo.h"
+#include "Modules/ModuleManager.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(ReflectionCaptureComponent)
 
@@ -989,11 +990,15 @@ void UReflectionCaptureComponent::PostEditChangeProperty(FPropertyChangedEvent& 
 
 void UReflectionCaptureComponent::BeginDestroy()
 {
-	for (TSet<FSceneInterface*>::TConstIterator SceneIt(GetRendererModule().GetAllocatedScenes()); SceneIt; ++SceneIt)
+	// Only the renderer tracks scenes in GetAllocatedScenes, so a process without it, such as a dedicated server, has none to update.
+	if (FModuleManager::Get().IsModuleLoaded(TEXT("Renderer")))
 	{
-		FSceneInterface* Scene = *SceneIt;
-		Scene->ReleaseReflectionCubemap(this);
-		Scene->RemoveBakedReflectionCaptureUpdate(this);
+		for (TSet<FSceneInterface*>::TConstIterator SceneIt(GetRendererModule().GetAllocatedScenes()); SceneIt; ++SceneIt)
+		{
+			FSceneInterface* Scene = *SceneIt;
+			Scene->ReleaseReflectionCubemap(this);
+			Scene->RemoveBakedReflectionCaptureUpdate(this);
+		}
 	}
 
 	if (EncodedHDRCubemapTexture)

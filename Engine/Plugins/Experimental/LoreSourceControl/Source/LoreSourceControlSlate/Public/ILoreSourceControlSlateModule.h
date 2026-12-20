@@ -9,6 +9,7 @@
 
 class FWorkspaceItem;
 
+class ILoreSourceControlCompareController;
 class ILoreSourceControlConflictResolutionController;
 class ILoreSourceControlBranchHistoryController;
 class ILoreSourceControlBranchExplorerController;
@@ -23,6 +24,9 @@ public:
 
 	/** Unregisters the tab spawner for the widget reflector. */
 	virtual void UnregisterTabSpawner() = 0;
+
+	/** Creates the compare widget */
+	virtual TSharedPtr<SWidget> MakeCompareWidget(const TSharedPtr<ILoreSourceControlCompareController>& Controller) = 0;
 
 	/** Creates the conflict resolution widget */
 	virtual TSharedPtr<SWidget> MakeConflictResolutionWidget(const TSharedPtr<ILoreSourceControlConflictResolutionController>& Controller) = 0;

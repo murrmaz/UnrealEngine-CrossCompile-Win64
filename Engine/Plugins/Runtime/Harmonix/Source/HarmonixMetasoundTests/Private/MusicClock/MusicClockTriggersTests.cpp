@@ -622,6 +622,32 @@ namespace HarmonixMetasound::MusicClock::TriggersTests
 		return true;
 	}
 
+	IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMusicClockTriggersNoBarMapTest, "Harmonix.Metasound.MusicClock.Triggers.Subdivision.NoBarMap", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+	bool FMusicClockTriggersNoBarMapTest::RunTest(const FString&)
+	{
+		FTriggerTestClock Clock;
+		int32 Count = 0;
+		const bool bRepeating = true;
+		Clock.Triggers.AddSubdivisionTrigger(MakeBeatInterval(), bRepeating, Clock.MakeCounter(Count));
+
+		Clock.MoveTo(Clock.TickInBeat(0));
+		Clock.MoveTo(Clock.TickInBeat(1));
+		UTEST_EQUAL("Beat 1 fires", Count, 1);
+
+		Clock.Maps.EmptyBarMap();
+		Clock.MoveTo(Clock.TickInBeat(2));
+		Clock.MoveTo(Clock.TickInBeat(3));
+		UTEST_EQUAL("No beat fires without a bar map", Count, 1);
+
+		Clock.Maps.AddTimeSignatureAtBarIncludingCountIn(0, 4, 4);
+		Clock.MoveTo(Clock.TickInBeat(3, 0.75f));
+		UTEST_EQUAL("Getting the bar map back fires nothing for the beats missed without it", Count, 1);
+
+		Clock.MoveTo(Clock.TickInBeat(4));
+		UTEST_EQUAL("The grid fires again on the next beat", Count, 2);
+		return true;
+	}
+
 	IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMusicClockTriggersRejectsInvalidIntervalTest, "Harmonix.Metasound.MusicClock.Triggers.Subdivision.RejectsInvalidInterval", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 	bool FMusicClockTriggersRejectsInvalidIntervalTest::RunTest(const FString&)
 	{

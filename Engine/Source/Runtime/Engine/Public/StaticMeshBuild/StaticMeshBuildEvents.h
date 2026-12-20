@@ -7,6 +7,7 @@
 #include "Containers/Set.h"
 #include "Containers/UnrealString.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/StaticMeshBuildEditorEvents.h"
 #include "StaticMeshResources.h"
 #include "Templates/Function.h"
 #include "Templates/UniquePtr.h"
@@ -60,9 +61,6 @@ struct FStaticMeshRenderDataBuildData
 	/** Copies the data that has to persist when the render data is cached again for the same platform: the key, the platforms and the attempt count. Exported for EditorTests. */
 	UE_API void CopyCacheRetryData(const FStaticMeshRenderDataBuildData& Other);
 
-	/** Registers the Nanite resources of the render data with the streaming manager, with the derived data cache key and hash of their streaming pages. */
-	void InitNaniteResources(Nanite::FResources& Resources, const UObject* Owner) const;
-
 	/**
 	 * Returns whether the editor reports a fallback mesh for a platform that doesn't build fallback meshes: the mesh's fallback
 	 * setting when the render data was cached through the derived data cache, otherwise bDerivedDataHasFallbackMesh, the
@@ -86,16 +84,17 @@ struct FStaticMeshPlatformRenderData
  *
  * UStaticMesh's editor functions forward here through UE::CoreUObject::Partials: PreEditChange, PostEditChangeProperty,
  * IsReadyForFinishDestroy, the cooked platform data functions and AppendToClassSchema. PostInitProperties is called after the
- * owner's. The UStaticMesh functions that need the build in the middle of their own work, such as the post load steps, reach
- * it through IStaticMeshBuildHost, which Engine registers with UStaticMesh::SetBuildHost.
+ * owner's. The mesh reaches the build in the middle of its own work through IStaticMeshBuildEditorEvents.
  *
  * It also holds the build data of the owner's running render data and the render data cached for cook platforms. Both belong
  * to the running render data they were made with: UStaticMesh::SetRenderData drops them before it replaces it.
  */
 UPARTIAL(UStaticMesh)
-struct FStaticMeshBuildEvents
+struct FStaticMeshBuildEvents : public IStaticMeshBuildEditorEvents
 {
 	GENERATED_BODY()
+
+	virtual ~FStaticMeshBuildEvents() = default;
 
 	/** On the class default object, loads the modules and initializes the statics of the derived data key on the game thread, before other threads use them. */
 	void PostInitProperties();
@@ -123,16 +122,25 @@ struct FStaticMeshBuildEvents
 	 * Builds the render data of the meshes that can be built, asynchronously where the compiling manager allows it.
 	 * UStaticMesh::BatchBuild calls this on the class default object, since it builds a set of meshes rather than one.
 	 */
-	void BatchBuild(const TArray<UStaticMesh*>& InStaticMeshes, const UStaticMesh::FBuildParameters& BuildParameters, TFunction<bool(UStaticMesh*)> InProgressCallback);
+	virtual void BatchBuild(const TArray<UStaticMesh*>& InStaticMeshes, const UStaticMesh::FBuildParameters& BuildParameters, TFunction<bool(UStaticMesh*)> InProgressCallback) override;
 
 	/** First step of building the owner, on the game thread: prepares the collision and releases the render resources. Context is null for a build that isn't async. */
-	void BeginBuild(FStaticMeshBuildContext* Context);
+	virtual void BeginBuild(FStaticMeshBuildContext* Context) override;
 
 	/** Builds the owner's render data, collision and navigation data. Returns whether the render data changed. */
-	bool ExecuteBuild(const UStaticMesh::FBuildParameters& BuildParameters);
+	virtual bool ExecuteBuild(const UStaticMesh::FBuildParameters& BuildParameters) override;
 
 	/** Last step of building the owner, on the game thread: creates the render resources and updates the components that use it. */
-	void FinishBuild(const TArray<IStaticMeshComponent*>& InAffectedComponents, bool bHasRenderDataChanged, bool bShouldComputeExtendedBounds);
+	virtual void FinishBuild(const TArray<IStaticMeshComponent*>& InAffectedComponents, bool bHasRenderDataChanged, bool bShouldComputeExtendedBounds) override;
+
+	/** The key and raw hash the Nanite streaming pages of a render data the owner holds were cached under; false for any other render data. */
+	virtual bool GetNaniteStreamingDDCKey(const FStaticMeshRenderData& RenderData, UE::DerivedData::FCacheKeyProxy& OutKey, FIoHash& OutRawHash) const override;
+
+	/**
+	 * Records whether the cook platform uses ray tracing and keeps mesh cards, which decide what the owner's cooked data
+	 * keeps, so incremental cooks recook it when they change.
+	 */
+	virtual void RecordPlatformCookDependencies(UE::Cook::FCookEventContext& CookContext) override;
 
 	/**
 	 * Returns the render data of the owner for the target platform: the running render data when its key matches, otherwise one
@@ -140,6 +148,7 @@ struct FStaticMeshBuildEvents
 	 * keeps it when it isn't there yet.
 	 */
 	FStaticMeshRenderData& GetPlatformStaticMeshRenderData(const ITargetPlatform* Platform);
+	virtual FStaticMeshRenderData* BuildPlatformRenderData(const ITargetPlatform* Platform) override { return &GetPlatformStaticMeshRenderData(Platform); }
 
 	/** Drops the Nanite bulk data of the owner's render data for the platform, unless the cook commandlet runs and the platforms may share it. */
 	void ClearCachedCookedPlatformData(const ITargetPlatform* TargetPlatform);
@@ -167,28 +176,30 @@ struct FStaticMeshBuildEvents
 	UE_API bool ComputeDeterministicLightingGuid();
 
 	/** Rebuilds the owner when it has no render data for its current key; called when a mesh it references as a Nanite assembly part was built. */
-	void OnNaniteAssemblyReferenceBuilt();
+	virtual void OnNaniteAssemblyReferenceBuilt() override;
+	virtual void ResolveSectionInfo(FStaticMeshRenderData& RenderData) override;
+	virtual bool HasNaniteFallbackMesh(const FStaticMeshRenderData& RenderData, EShaderPlatform ShaderPlatform) const override;
 
 	/**
 	 * First step of the owner's post load, on the game thread: locks the async properties, applies the legacy build setting fixes, caches
 	 * what the async post load needs in the context and creates the body setup and navigation collision the async post load uses.
 	 */
-	void BeginPostLoad(FStaticMeshPostLoadContext& Context);
+	virtual void BeginPostLoad(FStaticMeshPostLoadContext& Context) override;
 
 	/** First step of the owner's BuildFromMeshDescriptions: cancels the distance field and mesh card builds, which read the render data it replaces. */
-	void BeginBuildFromMeshDescriptions();
+	virtual void BeginBuildFromMeshDescriptions() override;
 
 	/** Async step of the owner's post load: caches the render data, compacts the materials and fixes the min LOD values. Returns false when the work was canceled, in which case the rest of the post load must be skipped. */
-	bool ExecutePostLoad(FStaticMeshPostLoadContext& Context);
+	virtual bool ExecutePostLoad(FStaticMeshPostLoadContext& Context) override;
 
 	/** Last editor-only part of the async post load: fixes the bounds and the LOD conversions, rebuilds the section info map, caches the other platforms' render data and releases the async properties. */
-	void FinishExecutePostLoad(FStaticMeshPostLoadContext& Context);
+	virtual void FinishExecutePostLoad(FStaticMeshPostLoadContext& Context) override;
 
 	/**
 	 * Returns the build data of a render data the owner holds: its running render data or one cached for a cook platform.
 	 * Null for any other render data.
 	 */
-	UE_API const FStaticMeshRenderDataBuildData* FindBuildData(const FStaticMeshRenderData& RenderData) const;
+	UE_API virtual const FStaticMeshRenderDataBuildData* FindBuildData(const FStaticMeshRenderData& RenderData) const override;
 
 	/** Returns the derived data key of the owner's running render data; empty when it wasn't cached through the derived data cache. */
 	UE_API const FString& GetRenderDataDerivedDataKey() const;
@@ -203,7 +214,7 @@ struct FStaticMeshBuildEvents
 	UE_API void ForEachCachedPlatformRenderData(TFunctionRef<void(FStaticMeshRenderData&)> Visitor);
 
 	/** Adds the size of the render data cached for cook platforms other than the running one. */
-	void GetCachedPlatformRenderDataResourceSizeEx(FResourceSizeEx& CumulativeResourceSize) const;
+	virtual void GetCachedPlatformRenderDataResourceSizeEx(FResourceSizeEx& CumulativeResourceSize) const override;
 
 	/**
 	 * Drops the build data of the running render data and the render data cached for cook platforms. UStaticMesh::SetRenderData
@@ -211,9 +222,12 @@ struct FStaticMeshBuildEvents
 	 * canceled and before the render data is freed, since the Nanite build data may be loading streaming pages into the
 	 * running render data.
 	 */
-	void ResetRunningRenderDataBuildData();
+	virtual void ResetRunningRenderDataBuildData() override;
 
 private:
+	void CheckForMissingShaderModels();
+	TWeakPtr<class SNotificationItem> ShaderModelNotificationPtr;
+
 	/** Returns the build data of a render data the owner holds; null for any other render data. */
 	FStaticMeshRenderDataBuildData* FindBuildDataForWrite(const FStaticMeshRenderData& RenderData);
 

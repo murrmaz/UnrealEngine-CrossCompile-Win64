@@ -68,6 +68,74 @@ public:
 	GEOMETRYCORE_API static void CollapseDegenerateEdges(FDynamicMesh3& Mesh, TSet<int32>& InOutEdges, bool bRemoveAllDegenerateFromInputSet = false,
 		double DegenerateEdgeLenTol = UE_DOUBLE_SMALL_NUMBER, TSet<int>* TriangleSelection = nullptr);
 
+	/** Callbacks and counts of CollapseDegenerateTriangles. */
+	struct FDegenerateTriangleCollapse
+	{
+		/// Optional Callbacks:
+		
+		/**
+		 * Called for each split of a degenerate triangle's long edge, before the new vertex is collapsed into the opposite vertex.
+		 * That collapse removes the new vertex, the degenerate triangle and one of the triangles added by the split, and does not call ProcessCollapse.
+		 */
+		TUniqueFunction<void(const DynamicMeshInfo::FEdgeSplitInfo&)> ProcessSplit;
+		/** Called for each collapse of a short edge */
+		TUniqueFunction<void(const DynamicMeshInfo::FEdgeCollapseInfo&)> ProcessCollapse;
+		/**
+		 * Returns the other vertices that must stay at the same position as a vertex. Set when the mesh has separate vertices at
+		 * one position that should stay together, for example along an unwelded seam. With these vertices in a map:
+		 *   Collapse.GetCoincidentVertices = [&CoincidentWith](int32 VertexID, TArray<int32, TInlineAllocator<4>>& CoincidentOut) { CoincidentOut.Append(CoincidentWith[VertexID]); };
+		 * Coincident vertices move together. None of them moves if any is outside the Vertices passed to CollapseDegenerateTriangles.
+		 * After a collapse, the vertices returned for the removed vertex must also be returned for the kept vertex. Update them in ProcessCollapse.
+		 */
+		TUniqueFunction<void(int32 VertexID, TArray<int32, TInlineAllocator<4>>& CoincidentOut)> GetCoincidentVertices;
+		/** Called with the two vertices of a long edge and the opposite vertex merged into it. The edge is replaced by the two edges from its ends to that vertex. */
+		TUniqueFunction<void(FIndex2i, int32)> ProcessLongEdgeReplaced;
+		
+		/// Results:
+		
+		/** Short edges collapsed */
+		int32 NumCollapsed = 0;
+		/** Long edges that had the opposite vertex merged into them. Includes degenerate triangles deleted on an open border. */
+		int32 NumMergedIntoEdge = 0;
+		/** Degenerate triangles left because neither end of their short edge may move */
+		int32 NumLeftBetweenFixedVertices = 0;
+		/** Degenerate triangles left because the merge would take a vertex off an open border, delete a triangle with two edges on an open border, or collapse the edge at the end of an attribute seam */
+		int32 NumLeftOnBorderOrSeam = 0;
+		/** Degenerate triangles left because the merge would flip a triangle beside them */
+		int32 NumLeftWouldFlip = 0;
+		/** Degenerate triangles left because the merge would make a degenerate triangle across their long edge */
+		int32 NumLeftDegenerateNeighbor = 0;
+		/** Degenerate triangles left because the edge collapse, edge split or triangle removal failed on the mesh */
+		int32 NumLeftMeshRefused = 0;
+
+		int32 NumLeft() const
+		{
+			return NumLeftBetweenFixedVertices + NumLeftOnBorderOrSeam + NumLeftWouldFlip + NumLeftDegenerateNeighbor + NumLeftMeshRefused;
+		}
+	};
+
+	/**
+	 * Collapses degenerate triangles around the given vertices without opening holes. Moves only those vertices.
+	 * A triangle is degenerate when its height over its longest edge is less than Tolerance.
+	 *
+	 * A degenerate triangle is removed in one of these ways:
+	 *  - If an end of the long edge is within Tolerance of the opposite vertex, the short edge between them is collapsed.
+	 *  - Otherwise, if the long edge is the triangle's only edge on an open border, the triangle is deleted.
+	 *  - Otherwise the long edge is split and the new vertex is collapsed into the opposite vertex. No vertex moves.
+	 *
+	 * A degenerate triangle is left, and counted in Collapse, if removing it would:
+	 *  - move a vertex outside Vertices, or a vertex that must stay coincident with one outside Vertices (FDegenerateTriangleCollapse::GetCoincidentVertices)
+	 *  - take a vertex off an open border, delete a triangle with two edges on an open border, or collapse the edge at the end of an attribute seam
+	 *  - flip a triangle beside it, or make a degenerate triangle across its long edge
+	 * It is also left if the edge collapse, edge split or triangle removal fails on the mesh.
+	 *
+	 * @param Mesh Mesh to repair
+	 * @param Vertices Only these vertices may move. Triangles with a vertex in this set are checked, and triangles whose vertex in the set a collapse removed.
+	 * @param Tolerance Height below which a triangle is degenerate. Nothing is removed unless it is positive.
+	 * @param Collapse Optional callbacks, and the counts of what was done
+	 */
+	GEOMETRYCORE_API static void CollapseDegenerateTriangles(FDynamicMesh3& Mesh, const TSet<int32>& Vertices, double Tolerance, FDegenerateTriangleCollapse& Collapse);
+
 
 	//
 	// The below helper functions are used by SimplifyAlongEdges, but also the similar customized versions of the same algorithm in FMeshBoolean and FMeshSelfUnion as well

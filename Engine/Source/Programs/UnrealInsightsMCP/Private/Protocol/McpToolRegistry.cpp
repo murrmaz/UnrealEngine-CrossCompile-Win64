@@ -5,6 +5,7 @@
 #include "LiveTrace.h"
 
 #include "McpTools.h"
+#include "ObjectReferenceTools.h"
 #include "TraceExport.h"
 #include "TraceSession.h"
 
@@ -161,6 +162,50 @@ namespace
 	bool IsTraceMagic(uint32 Magic)
 	{
 		return Magic == MagicTRCE || Magic == MagicTRC2 || Magic == MagicEarly;
+	}
+
+	/**
+	 * Opens an export's output file, emptied, refusing a trace file there, which the export would overwrite: the loaded
+	 * trace under any spelling of its path included. The file is opened for reading too and not truncated, and its first
+	 * word is read through that handle: the check sees the file the export writes, whatever path or link names it, and
+	 * only a file that is no trace is emptied. A file that cannot be read is refused, as it could be a trace. The errors
+	 * are invalid params naming ArgName; the export writes through OutFile, so the validated file is the one used.
+	 */
+	TOptional<FMcpToolResult> OpenExportOutputFile(const FString& Path, const TCHAR* ArgName, TUniquePtr<IFileHandle>& OutFile)
+	{
+		// A NUL would end the name that the file system sees before the one given here.
+		for (const TCHAR Char : Path)
+		{
+			if (Char < TEXT(' ') || Char == TEXT('\x7F'))
+			{
+				return FMcpToolResult::MakeProtocolError(-32602, FString::Printf(TEXT("Invalid params: %s must not contain control characters"), ArgName));
+			}
+		}
+		TUniquePtr<IFileHandle> File(IPlatformFile::GetPlatformPhysical().OpenWrite(*Path, /*bAppend*/ true, /*bAllowRead*/ true));
+		if (!File.IsValid())
+		{
+			return FMcpToolResult::MakeProtocolError(-32602, FString::Printf(TEXT("Invalid params: %s cannot be created or written: %s"), ArgName, *Path));
+		}
+		uint32 Magic = 0;
+		if (File->Size() >= static_cast<int64>(sizeof(Magic)))
+		{
+			if (!File->Seek(0) || !File->Read(reinterpret_cast<uint8*>(&Magic), sizeof(Magic)))
+			{
+				return FMcpToolResult::MakeProtocolError(-32602,
+					FString::Printf(TEXT("Invalid params: %s cannot be read, so it could be a trace file, which the export would overwrite: %s"), ArgName, *Path));
+			}
+			if (IsTraceMagic(Magic))
+			{
+				return FMcpToolResult::MakeProtocolError(-32602,
+					FString::Printf(TEXT("Invalid params: %s is a trace file, which the export would overwrite: %s"), ArgName, *Path));
+			}
+		}
+		if (!File->Truncate(0) || !File->Seek(0))
+		{
+			return FMcpToolResult::MakeProtocolError(-32602, FString::Printf(TEXT("Invalid params: %s cannot be created or written: %s"), ArgName, *Path));
+		}
+		OutFile = MoveTemp(File);
+		return TOptional<FMcpToolResult>();
 	}
 
 	/**
@@ -2680,37 +2725,12 @@ void FMcpToolRegistry::PopulateTools()
 						TEXT("TraceExport-"), bCsvMode ? TEXT(".csv") : TEXT(".jsonl"));
 				}
 
-				// An unwritable path is invalid-params detected BEFORE the child is spawned;
-				// the open handle is handed to the tool so the validated file is the one used.
-				// The export writes JSON lines or CSV over output_path, so a trace file there would be lost, the loaded
-				// trace under any spelling of its path included (the child would then read an empty file). The file is
-				// opened for reading too and not truncated, and its first word is read through that handle: the check
-				// sees the file the export writes, whatever path or link names it, and only a file that is no trace is
-				// emptied. A file that cannot be read is refused by the open, as it could be a trace.
-				TUniquePtr<IFileHandle> OutputFile(IPlatformFile::GetPlatformPhysical().OpenWrite(*OutputPath, /*bAppend*/ true, /*bAllowRead*/ true));
-				if (!OutputFile.IsValid())
+				// An unwritable path is invalid-params detected BEFORE the child is spawned. A trace file at output_path would
+				// be lost, the loaded one included (the child would then read an empty file).
+				TUniquePtr<IFileHandle> OutputFile;
+				if (TOptional<FMcpToolResult> Error = OpenExportOutputFile(OutputPath, TEXT("output_path"), OutputFile))
 				{
-					return FMcpToolResult::MakeProtocolError(-32602,
-						FString::Printf(TEXT("Invalid params: output_path cannot be created or written: %s"), *OutputPath));
-				}
-				uint32 Magic = 0;
-				if (OutputFile->Size() >= static_cast<int64>(sizeof(Magic)))
-				{
-					if (!OutputFile->Seek(0) || !OutputFile->Read(reinterpret_cast<uint8*>(&Magic), sizeof(Magic)))
-					{
-						return FMcpToolResult::MakeProtocolError(-32602,
-							FString::Printf(TEXT("Invalid params: output_path cannot be read, so it could be a trace file, which the export would overwrite: %s"), *OutputPath));
-					}
-					if (IsTraceMagic(Magic))
-					{
-						return FMcpToolResult::MakeProtocolError(-32602,
-							FString::Printf(TEXT("Invalid params: output_path is a trace file, which the export would overwrite: %s"), *OutputPath));
-					}
-				}
-				if (!OutputFile->Truncate(0) || !OutputFile->Seek(0))
-				{
-					return FMcpToolResult::MakeProtocolError(-32602,
-						FString::Printf(TEXT("Invalid params: output_path cannot be created or written: %s"), *OutputPath));
+					return MoveTemp(*Error);
 				}
 
 				bool bIsError = false;
@@ -3311,6 +3331,157 @@ void FMcpToolRegistry::PopulateTools()
 
 				bool bIsError = false;
 				const FString ResultText = McpTools::TraceObjectInstances(*Context.Session, TopN, SortBy, ClassFilter, NameFilter, bIsError);
+				return FMcpToolResult::MakeResult(ResultText, bIsError);
+			});
+	}
+
+	{
+		TSharedRef<FJsonObject> Props = MakeShared<FJsonObject>();
+		Props->SetObjectField(TEXT("owner_prefix"), MakeStringProp(TEXT("Mount of the island's packages, e.g. /d6fd974d-ac37-4e30-a695-2acc28f39e54/. With it, the result splits the reachable objects into the island's content, what only that content holds, and what is held anyway.")));
+		Props->SetObjectField(TEXT("top_n"), MakeIntegerProp(TEXT("Entries per top list (default 15).")));
+		Props->SetObjectField(TEXT("include_owned"), MakeBoolProp(TEXT("Also count as content the actors whose Owner or Instigator chain reaches the content, such as what its devices spawn (default true, as Object Insights does).")));
+		Props->SetObjectField(TEXT("include_external"), MakeBoolProp(TEXT("Include FGCObjects (engine systems that hold objects, such as the asset manager's streaming) in top_retaining_all (default true).")));
+		Register(
+			"trace_object_liveness",
+			TEXT("What keeps the last snapshot's objects alive, from the references traced with it (obj.TraceSnapshot refs, or Include References in the editor). Reports the roots (root set, refcounts, objects being loaded, FGCObjects), permanent objects (never freed), objects garbage collection would free now (unreachable_pending_gc), and, with owner_prefix, the island's content (assets under the mount, its placed actors, objects of classes it defines), held_only_by_content (objects nothing else holds, freed with the content) and held_anyway; content_rule_resolved is false when no package is under the prefix. Sizes are exclusive estimates, so buckets add up without double counting. top_retaining_* rank by retained size: what would be freed if only that object went away (dominator tree; clusters count as one). Requires trace_open with include_objects=true."),
+			MakeSchema(Props),
+			EMcpToolAccessMode::Read,
+			ToolsetObjects,
+			[](FMcpToolContext& Context, const TSharedRef<FJsonObject>& Args) -> FMcpToolResult
+			{
+				FToolArgs Reader(Args);
+				FString OwnerPrefix;
+				Reader.String(TEXT("owner_prefix"), OwnerPrefix);
+				int32 TopN = 15;
+				Reader.Int(TEXT("top_n"), TopN);
+				bool bIncludeOwned = true;
+				Reader.Bool(TEXT("include_owned"), bIncludeOwned);
+				bool bIncludeExternal = true;
+				Reader.Bool(TEXT("include_external"), bIncludeExternal);
+				if (Reader.HasError())
+				{
+					return Reader.Error();
+				}
+				if (Context.Session == nullptr)
+				{
+					return NoTraceLoaded(Context);
+				}
+				bool bIsError = false;
+				const FString ResultText = McpTools::TraceObjectLiveness(*Context.Session, OwnerPrefix, TopN, bIncludeOwned, bIncludeExternal, bIsError);
+				return FMcpToolResult::MakeResult(ResultText, bIsError);
+			});
+	}
+
+	{
+		TSharedRef<FJsonObject> Props = MakeShared<FJsonObject>();
+		Props->SetObjectField(TEXT("object"), MakeStringProp(TEXT("Object name (case-insensitive, e.g. SM_Crate) or full path (/Game/Props/SM_Crate.SM_Crate). Up to 5 matches are reported.")));
+		Props->SetObjectField(TEXT("top_n"), MakeIntegerProp(TEXT("Referencers and references listed per match (default 20).")));
+		Register(
+			"trace_object_references",
+			TEXT("Why an object is in memory: its referencers and references with the member holding each one (or AddReferencedObjects, Class, Outer), its retained size (freed if only it went away; a cluster's total is on its root, which cluster_root names for the cluster's other objects, and they show 0), and a shortest chain from a root. Needs a snapshot with references (obj.TraceSnapshot refs, or Include References in the editor). Requires trace_open with include_objects=true."),
+			MakeSchema(Props, RequiredList({ TEXT("object") })),
+			EMcpToolAccessMode::Read,
+			ToolsetObjects,
+			[](FMcpToolContext& Context, const TSharedRef<FJsonObject>& Args) -> FMcpToolResult
+			{
+				FToolArgs Reader(Args);
+				FString ObjectQuery;
+				Reader.String(TEXT("object"), ObjectQuery);
+				int32 TopN = 20;
+				Reader.Int(TEXT("top_n"), TopN);
+				if (Reader.HasError())
+				{
+					return Reader.Error();
+				}
+				if (Context.Session == nullptr)
+				{
+					return NoTraceLoaded(Context);
+				}
+				bool bIsError = false;
+				const FString ResultText = McpTools::TraceObjectReferences(*Context.Session, ObjectQuery, TopN, bIsError);
+				return FMcpToolResult::MakeResult(ResultText, bIsError);
+			});
+	}
+
+	{
+		TSharedRef<FJsonObject> Props = MakeShared<FJsonObject>();
+		Props->SetObjectField(TEXT("path_filter"), MakeStringProp(TEXT("Case-sensitive substring of the object path to remove, e.g. a package path or an actor name. Separate several with | to remove objects matching any of them.")));
+		Props->SetObjectField(TEXT("class_filter"), MakeStringProp(TEXT("Case-sensitive substring of the class name to remove.")));
+		Props->SetObjectField(TEXT("include_owned"), MakeBoolProp(TEXT("Also remove the actors whose Owner or Instigator chain reaches the selection, as removing a spawner device removes what it spawned (default true, as Object Insights does).")));
+		Props->SetObjectField(TEXT("include_inners"), MakeBoolProp(TEXT("Also remove the objects outered to the selected ones, as deleting an actor or asset does (default true).")));
+		Props->SetObjectField(TEXT("top_n"), MakeIntegerProp(TEXT("Entries per top list (default 15).")));
+		Register(
+			"trace_object_whatif",
+			TEXT("Memory that would be freed if the selected objects went away: everything that is reachable now and not reachable once they are gone, as garbage collection decides it from the snapshot's traced references. Selects objects whose path contains path_filter and whose class contains class_filter. Use it to predict what deleting a set of actors (e.g. every SM_Bush actor) or an asset would save; a shared asset is freed only when every holder is selected. still_loaded lists what the removed objects use that stays loaded, and what keeps each. referencers_skipped and references_to_untraced_objects count the references the trace left out: above 0, freed can include objects that one of them keeps loaded. Needs a snapshot with references (obj.TraceSnapshot refs, or Include References in the editor). Requires trace_open with include_objects=true."),
+			MakeSchema(Props),
+			EMcpToolAccessMode::Read,
+			ToolsetObjects,
+			[](FMcpToolContext& Context, const TSharedRef<FJsonObject>& Args) -> FMcpToolResult
+			{
+				FToolArgs Reader(Args);
+				FString PathFilter;
+				Reader.String(TEXT("path_filter"), PathFilter);
+				FString ClassFilter;
+				Reader.String(TEXT("class_filter"), ClassFilter);
+				bool bIncludeInners = true;
+				Reader.Bool(TEXT("include_inners"), bIncludeInners);
+				bool bIncludeOwned = true;
+				Reader.Bool(TEXT("include_owned"), bIncludeOwned);
+				int32 TopN = 15;
+				Reader.Int(TEXT("top_n"), TopN);
+				if (Reader.HasError())
+				{
+					return Reader.Error();
+				}
+				if (Context.Session == nullptr)
+				{
+					return NoTraceLoaded(Context);
+				}
+				bool bIsError = false;
+				const FString ResultText = McpTools::TraceObjectWhatIf(*Context.Session, PathFilter, ClassFilter,
+					(bIncludeInners ? TraceServices::EObjectWhatIfFlags::IncludeInners : TraceServices::EObjectWhatIfFlags::None) | (bIncludeOwned ? TraceServices::EObjectWhatIfFlags::IncludeOwned : TraceServices::EObjectWhatIfFlags::None),
+					TopN, bIsError);
+				return FMcpToolResult::MakeResult(ResultText, bIsError);
+			});
+	}
+
+	{
+		TSharedRef<FJsonObject> Props = MakeShared<FJsonObject>();
+		Props->SetObjectField(TEXT("output_path"), MakeStringProp(TEXT("CSV file to write.")));
+		Props->SetObjectField(TEXT("owner_prefix"), MakeStringProp(TEXT("Mount of the island's packages, for the content and liveness columns (optional).")));
+		Register(
+			"trace_object_export",
+			TEXT("Writes one CSV row per object of the last snapshot: id, full path, class, outer id, package, exclusive and inclusive sizes, permanent, actor and content flags, and, for a snapshot with references, liveness (permanent, unreachable, content, held_only_by_content, held) and retained sizes (a cluster's total on its root, 0 on its other objects). Path, class and package are quoted, with quotes doubled. Use it to join snapshots by path, for example an island against an empty island. Overwrites output_path, except a trace file. Requires trace_open with include_objects=true."),
+			MakeSchema(Props, RequiredList({ TEXT("output_path") })),
+			EMcpToolAccessMode::Execute,
+			ToolsetObjects,
+			[](FMcpToolContext& Context, const TSharedRef<FJsonObject>& Args) -> FMcpToolResult
+			{
+				FToolArgs Reader(Args);
+				FString OutputPath;
+				Reader.String(TEXT("output_path"), OutputPath);
+				FString OwnerPrefix;
+				Reader.String(TEXT("owner_prefix"), OwnerPrefix);
+				if (Reader.HasError())
+				{
+					return Reader.Error();
+				}
+				if (Context.Session == nullptr || !Context.Session->IsLoaded())
+				{
+					return NoTraceLoaded(Context);
+				}
+				FString ExportError;
+				if (!McpTools::CanTraceObjectExport(*Context.Session, ExportError))
+				{
+					return FMcpToolResult::MakeResult(ExportError, true);
+				}
+				TUniquePtr<IFileHandle> OutputFile;
+				if (TOptional<FMcpToolResult> Error = OpenExportOutputFile(OutputPath, TEXT("output_path"), OutputFile))
+				{
+					return MoveTemp(*Error);
+				}
+				bool bIsError = false;
+				const FString ResultText = McpTools::TraceObjectExport(*Context.Session, OutputPath, MoveTemp(OutputFile), OwnerPrefix, bIsError);
 				return FMcpToolResult::MakeResult(ResultText, bIsError);
 			});
 	}

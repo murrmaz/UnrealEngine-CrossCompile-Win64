@@ -6,11 +6,15 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 
+#include "AssetOperations/NiagaraSystemAssetOperations.h"
 #include "Editor.h"
 #include "Editor/TransBuffer.h"
 #include "Internationalization/Text.h"
+#include "Misc/ScopeExit.h"
 #include "NiagaraEditorTestUtilities.h"
 #include "NiagaraEmitter.h"
+#include "NiagaraEmitterHandle.h"
+#include "NiagaraExternalSystemEditorUtilities.h"
 #include "NiagaraGraph.h"
 #include "NiagaraNodeAssignment.h"
 #include "NiagaraNodeFunctionCall.h"
@@ -25,6 +29,7 @@
 #include "ViewModels/Stack/NiagaraStackGraphUtilities.h"
 #include "ViewModels/Stack/NiagaraStackModuleItem.h"
 #include "ViewModels/Stack/NiagaraStackScriptItemGroup.h"
+#include "ViewModels/Stack/NiagaraStackStatelessEmitterGroup.h"
 #include "ViewModels/Stack/NiagaraStackViewModel.h"
 #include "ViewModels/Stack/INiagaraStackItemGroupAddUtilities.h"
 
@@ -139,6 +144,54 @@ void FNiagaraStackViewModelSpec::Define()
 		Modules.Reset();
 		(*EmitterSpawnGroup)->GetUnfilteredChildrenOfType(Modules);
 		TestEqual(TEXT("The editor add action updates the group without a forced refresh"), Modules.Num(), 3);
+	});
+
+	It("Builds the stack of a stateless emitter whose standard emitter was stripped", [this]()
+	{
+		// Cooking strips the standard emitter from stateless handles, which used to leave the stack root without its handle view model.
+		TStrongObjectPtr<UNiagaraSystem> System(FNiagaraEditorTestUtilities::CreateTestSystemForEmitter(FNiagaraEditorTestUtilities::CreateEmptyTestEmitter()));
+		const FGuid StatelessId = UE::Niagara::AssetOperations::AddStatelessEmitter(*System, NAME_None, false, true);
+		const FGuid PrunedId = UE::Niagara::AssetOperations::AddStatelessEmitter(*System, NAME_None, false, true);
+		FNiagaraEmitterHandle* StatelessHandle = System->GetEmitterHandles().FindByPredicate([StatelessId](const FNiagaraEmitterHandle& Handle) { return Handle.GetId() == StatelessId; });
+		FNiagaraEmitterHandle* PrunedHandle = System->GetEmitterHandles().FindByPredicate([PrunedId](const FNiagaraEmitterHandle& Handle) { return Handle.GetId() == PrunedId; });
+		if (!TestNotNull(TEXT("The stateless emitter was added"), StatelessHandle) || !TestNotNull(TEXT("The pruned stateless emitter was added"), PrunedHandle))
+		{
+			return;
+		}
+		StatelessHandle->SetInstance(FVersionedNiagaraEmitter());
+		// Cooking can also prune the stateless emitter of a disabled or platform-excluded handle.
+		PrunedHandle->SetInstance(FVersionedNiagaraEmitter());
+		PrunedHandle->SetStatelessEmitter(nullptr);
+
+		FNiagaraSystemViewModelOptions Options;
+		Options.bCanAutoCompile = false;
+		Options.bCanSimulate = false;
+		Options.bCompileForEdit = false;
+		Options.bIsForDataProcessingOnly = true;
+		TSharedRef<FNiagaraSystemViewModel> StrippedViewModel = MakeShared<FNiagaraSystemViewModel>();
+		StrippedViewModel->Initialize(*System, Options);
+		ON_SCOPE_EXIT
+		{
+			StrippedViewModel->GetSystem().KillAllActiveCompilations();
+			StrippedViewModel->Cleanup();
+		};
+
+		TSharedPtr<FNiagaraEmitterHandleViewModel> StatelessViewModel = StrippedViewModel->GetEmitterHandleViewModelById(StatelessId);
+		if (!TestTrue(TEXT("The stateless emitter has a handle view model"), StatelessViewModel.IsValid()))
+		{
+			return;
+		}
+		TArray<UNiagaraStackStatelessEmitterGroup*> StatelessGroups;
+		StatelessViewModel->GetEmitterStackViewModel()->GetRootEntry()->GetUnfilteredChildrenOfType(StatelessGroups);
+		TestEqual(TEXT("The stripped stateless emitter shows the stateless stack"), StatelessGroups.Num(), 1);
+		TSharedPtr<FNiagaraEmitterHandleViewModel> PrunedViewModel = StrippedViewModel->GetEmitterHandleViewModelById(PrunedId);
+		TestTrue(TEXT("The pruned stateless emitter has a handle view model"), PrunedViewModel.IsValid());
+
+		FNiagaraExt_SystemSummary Summary;
+		FNiagaraExternalEditContext Context(System.Get());
+		UNiagaraExternalEditUtilities::GetSystemSummary(System.Get(), Summary, Context);
+		TestEqual(TEXT("The summary reports no errors"), Context.Errors.Num(), 0);
+		TestEqual(TEXT("The summary lists every emitter"), Summary.Emitters.Num(), 3);
 	});
 }
 

@@ -31,12 +31,35 @@
 
 #define LOCTEXT_NAMESPACE "UNiagaraToolset_System"
 
-#if WITH_DEV_AUTOMATION_TESTS
 namespace UE::NiagaraToolsets::Private
 {
+#if WITH_DEV_AUTOMATION_TESTS
 	bool GForceRenderingBringUpForTest = false;
-}
 #endif
+
+	// The fix is applied by now, so the result must carry a value: an error would invite a retry that applies it twice.
+	void ResolveAppliedStackIssueFix(UNiagaraToolset_AsyncApplyStackIssueFixResult& Result, FNiagaraExt_ApplyStackIssueFixResult&& ApplyResult, UNiagaraSystem* PostFixSystem, const FString& PostFixWaitError)
+	{
+		FNiagaraToolset_ApplyStackIssueFixResult Composite;
+		Composite.ApplyResult = MoveTemp(ApplyResult);
+		if (!PostFixWaitError.IsEmpty())
+		{
+			Composite.PostFixIssuesError = PostFixWaitError;
+		}
+		else
+		{
+			FNiagaraExternalEditContext Context(PostFixSystem);
+			UNiagaraExternalEditUtilities::GetStackIssues(PostFixSystem, Composite.PostFixIssues, Context);
+			TArray<FString> Errors;
+			for (const FText& Error : Context.Errors)
+			{
+				Errors.Add(Error.ToString());
+			}
+			Composite.PostFixIssuesError = FString::Join(Errors, TEXT("\n"));
+		}
+		Result.SetValue(Composite);
+	}
+}
 
 static float NiagaraToolsetCompileWaitTimeoutSeconds = 120.0f;
 static FAutoConsoleVariableRef CVarNiagaraToolsetCompileWaitTimeoutSeconds(
@@ -759,27 +782,7 @@ UNiagaraToolset_AsyncApplyStackIssueFixResult* UNiagaraToolset_System::ApplyStac
 			RunWhenCompileComplete(LiveSystem,
 				[StrongResult = MoveTemp(StrongResult), ApplyResult = MoveTemp(ApplyResult)](UNiagaraSystem* PostFixSystem, const FString& PostError) mutable
 				{
-					if (!PostError.IsEmpty())
-					{
-						StrongResult->SetError(PostError);
-						return;
-					}
-
-					FNiagaraToolset_ApplyStackIssueFixResult Composite;
-					Composite.ApplyResult = MoveTemp(ApplyResult);
-
-					FString IssuesErrorText;
-					CollectStackIssuesForAsync(PostFixSystem, Composite.PostFixIssues, IssuesErrorText);
-
-					if (!IssuesErrorText.IsEmpty())
-					{
-						// Fix itself ran (Composite.ApplyResult.bApplied is true) but the post-fix
-						// collection failed. Surface the error so the tool call sees why.
-						StrongResult->SetError(IssuesErrorText);
-						return;
-					}
-
-					StrongResult->SetValue(Composite);
+					UE::NiagaraToolsets::Private::ResolveAppliedStackIssueFix(*StrongResult, MoveTemp(ApplyResult), PostFixSystem, PostError);
 				});
 		});
 

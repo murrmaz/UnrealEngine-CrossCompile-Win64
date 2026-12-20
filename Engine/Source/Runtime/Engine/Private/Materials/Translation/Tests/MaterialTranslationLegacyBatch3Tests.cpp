@@ -15,6 +15,8 @@
 #include "Materials/MaterialExpressionBounds.h"
 #include "Materials/MaterialExpressionCameraPositionWS.h"
 #include "Materials/MaterialExpressionCloudLayer.h"
+#include "Materials/MaterialExpressionCollectionParameter.h"
+#include "Materials/MaterialExpressionCollectionTransform.h"
 #include "Materials/MaterialExpressionComponentMask.h"
 #include "Materials/MaterialExpressionConstant.h"
 #include "Materials/MaterialExpressionConstant2Vector.h"
@@ -77,12 +79,15 @@
 #include "Materials/MaterialExpressionSkyAtmosphereViewLuminance.h"
 #include "Materials/MaterialExpressionSkyLightEnvMapSample.h"
 #include "Materials/MaterialExpressionSphericalParticleOpacity.h"
+#include "Materials/MaterialExpressionTextureSampleParameter2DArray.h"
+#include "Materials/MaterialExpressionTextureSampleParameterCubeArray.h"
 #include "Materials/MaterialExpressionTwoSidedSign.h"
 #include "Materials/MaterialExpressionUserSceneTexture.h"
 #include "Materials/MaterialExpressionViewProperty.h"
 #include "Materials/MaterialExpressionViewSize.h"
 #include "Materials/MaterialExpressionVolumetricAdvancedMaterialInput.h"
 #include "Materials/MaterialExpressionWorldPosition.h"
+#include "Materials/MaterialParameterCollection.h"
 #include "Materials/Translation/MaterialTranslator.h"
 #include "MaterialShared.h"
 #include "Misc/ScopeExit.h"
@@ -1063,6 +1068,108 @@ bool FMaterialTranslationLegacyBatch3ParticleTest::RunTest(const FString& Parame
 		Position->OriginType = EPositionOrigin::CameraRelative;
 		return Position;
 	}, 0, TEXT("Parameters.Particle.TranslatedWorldPositionAndSize.xyz.r"));
+
+	return true;
+}
+
+// The legacy translator runs the Compile of the collection and texture array expressions, which moved to translation partials.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMaterialTranslationLegacyBatch3CollectionTest,
+	"System.Engine.Materials.Translation.Legacy.Batch3CollectionExpressions",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FMaterialTranslationLegacyBatch3CollectionTest::RunTest(const FString& Parameters)
+{
+	using namespace MaterialTranslationLegacyBatch3Tests;
+
+	const TStrongObjectPtr<UMaterialParameterCollection> Collection(NewObject<UMaterialParameterCollection>(GetTransientPackage(), NAME_None, RF_Transient));
+	FCollectionScalarParameter& Scalar = Collection->ScalarParameters.AddDefaulted_GetRef();
+	Scalar.ParameterName = TEXT("Wetness");
+	Scalar.DefaultValue = 0.5f;
+	Scalar.Id = FGuid::NewGuid();
+	for (int32 Row = 0; Row < 4; ++Row)
+	{
+		FCollectionVectorParameter& Vector = Collection->VectorParameters.AddDefaulted_GetRef();
+		Vector.ParameterName = *FString::Printf(TEXT("Row%d"), Row);
+		Vector.Id = FGuid::NewGuid();
+	}
+
+	const auto HasError = [](const TArray<FString>& Errors, const TCHAR* Text)
+	{
+		return Errors.ContainsByPredicate([Text](const FString& Error) { return Error.Contains(Text); });
+	};
+
+	// A collection parameter reads the collection uniform buffer.
+	{
+		const TStrongObjectPtr<UMaterial> Material = NewLegacyMaterial();
+		UMaterialExpressionCollectionParameter* Parameter = AddExpression<UMaterialExpressionCollectionParameter>(*Material);
+		Parameter->Collection = Collection.Get();
+		Parameter->ParameterName = Scalar.ParameterName;
+		Parameter->ParameterId = Scalar.Id;
+		Material->GetEditorOnlyData()->Roughness.Connect(0, Parameter);
+		const FString Source = TranslateLegacy(*this, *Material);
+		// The transient collection has no uniform buffer struct, so the source does not name it: the compile succeeding is what is pinned.
+		TestFalse(TEXT("A scalar collection parameter translates"), Source.IsEmpty());
+	}
+
+	// A collection parameter without a collection fails the compile.
+	{
+		const TStrongObjectPtr<UMaterial> Material = NewLegacyMaterial();
+		UMaterialExpressionCollectionParameter* Parameter = AddExpression<UMaterialExpressionCollectionParameter>(*Material);
+		Material->GetEditorOnlyData()->Roughness.Connect(0, Parameter);
+		TArray<FString> Errors;
+		TranslateLegacy(*this, *Material, &Errors);
+		TestTrue(TEXT("A collection parameter without a collection reports it"), HasError(Errors, TEXT("CollectionParameter has invalid Collection!")));
+	}
+
+	// A collection transform needs an input and a collection.
+	{
+		const TStrongObjectPtr<UMaterial> Material = NewLegacyMaterial();
+		UMaterialExpressionCollectionTransform* Transform = AddExpression<UMaterialExpressionCollectionTransform>(*Material);
+		Material->GetEditorOnlyData()->Roughness.Connect(0, AddComponent(*Material, Transform, 0));
+		TArray<FString> Errors;
+		TranslateLegacy(*this, *Material, &Errors);
+		TestTrue(TEXT("A collection transform without an input reports it"), HasError(Errors, TEXT("CollectionTransform missing input")));
+	}
+	{
+		const TStrongObjectPtr<UMaterial> Material = NewLegacyMaterial();
+		UMaterialExpressionCollectionTransform* Transform = AddExpression<UMaterialExpressionCollectionTransform>(*Material);
+		Transform->Input.Connect(0, AddExpression<UMaterialExpressionConstant3Vector>(*Material));
+		Material->GetEditorOnlyData()->Roughness.Connect(0, AddComponent(*Material, Transform, 0));
+		TArray<FString> Errors;
+		TranslateLegacy(*this, *Material, &Errors);
+		TestTrue(TEXT("A collection transform without a collection reports it"), HasError(Errors, TEXT("CollectionTransform has invalid Collection!")));
+	}
+
+	// A collection transform of a vector reads the first row of the collection.
+	{
+		const TStrongObjectPtr<UMaterial> Material = NewLegacyMaterial();
+		UMaterialExpressionCollectionTransform* Transform = AddExpression<UMaterialExpressionCollectionTransform>(*Material);
+		Transform->Input.Connect(0, AddExpression<UMaterialExpressionConstant3Vector>(*Material));
+		Transform->Collection = Collection.Get();
+		Transform->ParameterName = TEXT("Row0");
+		Transform->ParameterId = Collection->VectorParameters[0].Id;
+		Transform->TransformType = EParameterCollectionTransformType::Vector;
+		Material->GetEditorOnlyData()->Roughness.Connect(0, AddComponent(*Material, Transform, 0));
+		const FString Source = TranslateLegacy(*this, *Material);
+		TestFalse(TEXT("A collection transform translates"), Source.IsEmpty());
+	}
+
+	// The texture array samples need their coordinates.
+	{
+		const TStrongObjectPtr<UMaterial> Material = NewLegacyMaterial();
+		UMaterialExpressionTextureSampleParameter2DArray* Sample = AddExpression<UMaterialExpressionTextureSampleParameter2DArray>(*Material);
+		Material->GetEditorOnlyData()->Roughness.Connect(0, AddComponent(*Material, Sample, 0));
+		TArray<FString> Errors;
+		TranslateLegacy(*this, *Material, &Errors);
+		TestTrue(TEXT("A 2D array sample without coordinates reports it"), HasError(Errors, TEXT("2D array sample needs UVW input")));
+	}
+	{
+		const TStrongObjectPtr<UMaterial> Material = NewLegacyMaterial();
+		UMaterialExpressionTextureSampleParameterCubeArray* Sample = AddExpression<UMaterialExpressionTextureSampleParameterCubeArray>(*Material);
+		Material->GetEditorOnlyData()->Roughness.Connect(0, AddComponent(*Material, Sample, 0));
+		TArray<FString> Errors;
+		TranslateLegacy(*this, *Material, &Errors);
+		TestTrue(TEXT("A cube array sample without coordinates reports it"), HasError(Errors, TEXT("Cube Array sample needs UV input")));
+	}
 
 	return true;
 }

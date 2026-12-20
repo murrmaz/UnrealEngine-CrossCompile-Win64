@@ -1600,4 +1600,10 @@ int32 RecomputeUVsOfSelfOverlappingIslands(FDynamicMesh3& Mesh, FDynamicMeshUVOv
 	return NumRelaidOut;
 }
 
+FGuid GetUVOverlapRepairAlgorithmVersion()
+{
+	// Update whenever a code change in this file alters split results
+	return FGuid(0x8384EBAE, 0x20D14CD0, 0xB8185994, 0x5B27852C);
+}
+
 } // namespace UE::Geometry

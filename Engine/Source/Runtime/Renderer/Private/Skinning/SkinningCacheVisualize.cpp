@@ -16,7 +16,7 @@
 #include "ScreenDebugCanvas.h"
 #include "ScreenPass.h"
 #include "SystemTextures.h"
-#include "UnrealEngine.h"
+#include "Engine/Engine.h"
 #include "GPUSkinCacheVisualizationData.h"
 #include "ShowFlags/VisualizeShowFlags.h"
 

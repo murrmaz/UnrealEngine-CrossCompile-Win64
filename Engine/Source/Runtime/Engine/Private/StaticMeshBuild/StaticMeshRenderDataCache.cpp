@@ -27,6 +27,7 @@
 #include "Editor/IEditorMeshBuilderProvider.h"
 #include "Interfaces/ITargetPlatform.h"
 #include "Serialization/CompactBinary.h"
+#include "StaticMeshBuild/IStaticMeshBuildHost.h"
 #include "StaticMeshBuild/StaticMeshBuildEvents.h"
 #include "StaticMeshBuildParameters.h"
 #include "StaticMeshDescriptionCache.h"
@@ -198,6 +199,12 @@ UE_TRACE_EVENT_BEGIN(Cpu, StaticMeshCache, NoSync)
 UE_TRACE_EVENT_FIELD(UE::Trace::WideString, KeySuffix)
 UE_TRACE_EVENT_END()
 
+bool UStaticMesh::IsLoadedFromCookedPackage() const
+{
+	const UPackage* Package = GetOutermost();
+	return bLoadedCookedRenderData || Package->bIsCookedForEditor || Package->HasAnyPackageFlags(PKG_Cooked);
+}
+
 void UStaticMesh::ApplyBuildOutputs(const FStaticMeshBuildOutputs& BuildOutputs)
 {
 	if (BuildOutputs.bSectionInfoMapModified)
@@ -212,7 +219,7 @@ void UStaticMesh::ApplyBuildOutputs(const FStaticMeshBuildOutputs& BuildOutputs)
 bool UE::StaticMesh::Private::CacheRenderDataBuild(FStaticMeshRenderData& RenderData, FStaticMeshRenderDataBuildData& BuildData, const ITargetPlatform* TargetPlatform, UStaticMesh* Owner, const FStaticMeshLODSettings& LODSettings)
 {
 	UE_LOG_CONTEXT("StaticMesh", FSoftObjectPath(Owner));
-	if (Owner->GetOutermost()->bIsCookedForEditor)
+	if (Owner->IsLoadedFromCookedPackage())
 	{
 		// Don't cache for cooked packages
 		return false;
@@ -221,7 +228,7 @@ bool UE::StaticMesh::Private::CacheRenderDataBuild(FStaticMeshRenderData& Render
 	if (Owner->IsNaniteAssembly() && !NaniteAssembliesSupported())
 	{
 		// Pop up a notification to warn the user about assembly support
-		ShowNaniteAssembliesDisabledWarningNotification();
+		IStaticMeshBuildHost::Get().ShowNaniteAssembliesDisabledWarning();
 	}
 
 	check(RenderData.NaniteData.IsValid());

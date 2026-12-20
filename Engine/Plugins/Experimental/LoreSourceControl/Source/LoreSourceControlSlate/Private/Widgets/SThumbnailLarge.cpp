@@ -90,6 +90,7 @@ void SThumbnailLarge::Construct(const SThumbnailLarge::FArguments& InArgs)
 		[
 			SNew(SCheckBox)
 			.Style(FCoreStyle::Get(), "RadioButton")
+			.Visibility_Lambda([IsVisible = InArgs._IsVisibleCheckBox]() { return IsVisible.Get() ? EVisibility::Visible : EVisibility::Hidden; })
 			.OnCheckStateChanged(InArgs._OnCheckStateChanged)
 			.IsChecked_Lambda([this]() { return IsChecked.Get() ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
 		]
@@ -275,7 +276,7 @@ void SThumbnailLarge::Construct(const SThumbnailLarge::FArguments& InArgs)
 				[
 					SAssignNew(DiffButton, SButton)
 					.ButtonStyle(&FocusButtonStyle)
-					.ToolTipText(LOCTEXT("Button_Diff_ToolTip", "See changes between the conflicting versions of this asset."))
+					.ToolTipText(LOCTEXT("Button_Diff_ToolTip", "See changes between the versions of this asset."))
 					.OnClicked(InArgs._OnClickedDiff)
 					.IsEnabled(InArgs._IsEnabledDiff)
 					.IsFocusable(false)

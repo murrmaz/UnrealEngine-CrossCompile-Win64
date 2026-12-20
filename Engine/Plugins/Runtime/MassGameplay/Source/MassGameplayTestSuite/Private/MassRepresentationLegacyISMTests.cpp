@@ -152,8 +152,7 @@ bool FMassRepresentationMeshDescBackendKeyTest::RunTest(const FString& Parameter
 
 	UMassRepresentationSubsystem* RepSubsystem = TestWorld.World->GetSubsystem<UMassRepresentationSubsystem>();
 	UTEST_NOT_NULL(TEXT("UMassRepresentationSubsystem"), RepSubsystem);
-	UMassVisualizationComponent* VisComp = RepSubsystem->GetVisualizationComponent();
-	UTEST_NOT_NULL(TEXT("UMassVisualizationComponent"), VisComp);
+	UTEST_NULL(TEXT("No visualizer before legacy ISMC construction"), RepSubsystem->GetVisualizationComponent());
 
 	const FStaticMeshInstanceVisualizationDescHandle DenseHandle = RepSubsystem->FindOrAddStaticMeshDesc(DenseDesc);
 	const FStaticMeshInstanceVisualizationDescHandle ExternalHandle = RepSubsystem->FindOrAddStaticMeshDesc(ExternalTrackedDesc);
@@ -188,7 +187,8 @@ bool FMassRepresentationMeshDescBackendKeyTest::RunTest(const FString& Parameter
 	const FStaticMeshInstanceVisualizationDescHandle LOD1Handle = RepSubsystem->FindOrAddStaticMeshDesc(LOD1Desc);
 	UTEST_NOT_EQUAL(TEXT("LOD0Handle != LOD1Handle"), LOD0Handle.ToIndex(), LOD1Handle.ToIndex());
 
-	VisComp->BeginVisualChanges();
+	RepSubsystem->BeginVisualChanges();
+	UTEST_NOT_NULL(TEXT("Visualizer lazily spawned for legacy ISMCs"), RepSubsystem->GetVisualizationComponent());
 
 	FISMCSharedDataKey DenseKey;
 	FISMCSharedDataKey ExternalKey;
@@ -218,17 +218,17 @@ bool FMassRepresentationMeshDescBackendKeyTest::RunTest(const FString& Parameter
 	UTEST_TRUE(TEXT("Dense vs Subclass do not share ISMC"), DenseKey != SubclassKey);
 	UTEST_TRUE(TEXT("Equivalent canonicalized transforms share one ISMC across LODs"), LOD0Key == LOD1Key);
 
-	VisComp->EndVisualChanges();
+	RepSubsystem->EndVisualChanges();
 
 	// 3. Removing one descriptor sharing a canonicalized ISMC keeps its shared data registered until the last referencing descriptor is removed.
 	UInstancedStaticMeshComponent* SharedLODISMC = LOD0Key.ResolveObjectPtrEvenIfGarbage();
 	UTEST_NOT_NULL(TEXT("SharedLODISMC"), SharedLODISMC);
 	RepSubsystem->RemoveVisualDesc(LOD0Handle);
 	UTEST_NOT_NULL(TEXT("Shared ISMC data remains alive while LOD1Handle still references it")
-		, VisComp->GetISMCSharedDataForInstancedStaticMesh(SharedLODISMC));
+		, RepSubsystem->GetISMCSharedDataForInstancedStaticMesh(SharedLODISMC));
 	RepSubsystem->RemoveVisualDesc(LOD1Handle);
 	UTEST_NULL(TEXT("Shared ISMC data removed once last referencing descriptor is removed")
-		, VisComp->GetISMCSharedDataForInstancedStaticMesh(SharedLODISMC));
+		, RepSubsystem->GetISMCSharedDataForInstancedStaticMesh(SharedLODISMC));
 	return true;
 }
 
@@ -256,8 +256,6 @@ bool FMassRepresentationExternalIDCustomDataStrideTest::RunTest(const FString& P
 
 	UMassRepresentationSubsystem* RepSubsystem = TestWorld.World->GetSubsystem<UMassRepresentationSubsystem>();
 	UTEST_NOT_NULL(TEXT("UMassRepresentationSubsystem"), RepSubsystem);
-	UMassVisualizationComponent* VisComp = RepSubsystem->GetVisualizationComponent();
-	UTEST_NOT_NULL(TEXT("UMassVisualizationComponent"), VisComp);
 
 	const FStaticMeshInstanceVisualizationDesc Desc =
 		MakeSingleMeshDesc(CubeMesh, UInstancedStaticMeshComponent::StaticClass(), /*bRequiresExternalInstanceIDTracking=*/true);
@@ -273,7 +271,7 @@ bool FMassRepresentationExternalIDCustomDataStrideTest::RunTest(const FString& P
 	const TArray<float> FloatsC = { 9.0f, 10.0f, 11.0f, 12.0f };
 
 	// Frame 1: add EntityA and EntityB with 4 custom floats each.
-	VisComp->BeginVisualChanges();
+	RepSubsystem->BeginVisualChanges();
 	{
 		FMassInstancedStaticMeshInfoArrayView Infos = RepSubsystem->GetMutableInstancedStaticMeshInfos();
 		FMassLODSignificanceRange* Range = Infos[DescHandle.ToIndex()].GetLODSignificanceRange(0.5f);
@@ -283,10 +281,10 @@ bool FMassRepresentationExternalIDCustomDataStrideTest::RunTest(const FString& P
 		Range->AddInstance(EntityB, FTransform(FVector(200.0, 0.0, 0.0)));
 		Range->AddBatchedCustomDataFloats(FloatsB, {});
 	}
-	VisComp->EndVisualChanges();
+	RepSubsystem->EndVisualChanges();
 
 	// Frame 2: re-submit duplicate EntityA (index 0) + new EntityC (index 1), forcing swap-remove of index 0 with stride 4.
-	VisComp->BeginVisualChanges();
+	RepSubsystem->BeginVisualChanges();
 	FISMCSharedDataKey SharedKey;
 	{
 		FMassInstancedStaticMeshInfoArrayView Infos = RepSubsystem->GetMutableInstancedStaticMeshInfos();
@@ -299,7 +297,7 @@ bool FMassRepresentationExternalIDCustomDataStrideTest::RunTest(const FString& P
 		Range->AddInstance(EntityC, FTransform(FVector(300.0, 0.0, 0.0)));
 		Range->AddBatchedCustomDataFloats(FloatsC, {});
 	}
-	VisComp->EndVisualChanges();
+	RepSubsystem->EndVisualChanges();
 
 	UInstancedStaticMeshComponent* ISMC = SharedKey.ResolveObjectPtrEvenIfGarbage();
 	UTEST_NOT_NULL(TEXT("ISMC"), ISMC);
@@ -340,8 +338,6 @@ bool FMassRepresentationSubInstanceIndexBatchingTest::RunTest(const FString& Par
 
 	UMassRepresentationSubsystem* RepSubsystem = TestWorld.World->GetSubsystem<UMassRepresentationSubsystem>();
 	UTEST_NOT_NULL(TEXT("UMassRepresentationSubsystem"), RepSubsystem);
-	UMassVisualizationComponent* VisComp = RepSubsystem->GetVisualizationComponent();
-	UTEST_NOT_NULL(TEXT("UMassVisualizationComponent"), VisComp);
 
 	const FStaticMeshInstanceVisualizationDesc Desc =
 		MakeSingleMeshDesc(CubeMesh, UInstancedStaticMeshComponent::StaticClass(), /*bRequiresExternalInstanceIDTracking=*/false);
@@ -356,7 +352,7 @@ bool FMassRepresentationSubInstanceIndexBatchingTest::RunTest(const FString& Par
 	const FTransform TOther(FVector(40.0, 0.0, 0.0));
 
 	// Frame 1: submit 3 sub-instances (0, 1, 2) for Entity and 1 non-zero sub-instance (1) for EntityOther.
-	VisComp->BeginVisualChanges();
+	RepSubsystem->BeginVisualChanges();
 	FISMCSharedDataKey SharedKey;
 	{
 		FMassInstancedStaticMeshInfoArrayView Infos = RepSubsystem->GetMutableInstancedStaticMeshInfos();
@@ -370,14 +366,14 @@ bool FMassRepresentationSubInstanceIndexBatchingTest::RunTest(const FString& Par
 		Info.AddBatchedTransform(Entity, T2, T2, 0.5f, -1.0f, 2u);
 		Info.AddBatchedTransform(EntityOther, TOther, TOther, 0.5f, -1.0f, 1u);
 	}
-	VisComp->EndVisualChanges();
+	RepSubsystem->EndVisualChanges();
 
 	UInstancedStaticMeshComponent* ISMC = SharedKey.ResolveObjectPtrEvenIfGarbage();
 	UTEST_NOT_NULL(TEXT("ISMC"), ISMC);
 	UTEST_EQUAL(TEXT("Frame 1 renders 4 sub-instances"), ISMC->GetInstanceCount(), 4);
 
 	// Frame 2: omit Entity SubInstanceIndex 1 -> auto-pruned from SubInstanceToPrimitiveIdMap.
-	VisComp->BeginVisualChanges();
+	RepSubsystem->BeginVisualChanges();
 	{
 		FMassInstancedStaticMeshInfoArrayView Infos = RepSubsystem->GetMutableInstancedStaticMeshInfos();
 		FMassInstancedStaticMeshInfo& Info = Infos[DescHandle.ToIndex()];
@@ -385,7 +381,7 @@ bool FMassRepresentationSubInstanceIndexBatchingTest::RunTest(const FString& Par
 		Info.AddBatchedTransform(Entity, T2, T2, 0.5f, -1.0f, 2u);
 		Info.AddBatchedTransform(EntityOther, TOther, TOther, 0.5f, -1.0f, 1u);
 	}
-	VisComp->EndVisualChanges();
+	RepSubsystem->EndVisualChanges();
 
 	UTEST_EQUAL(TEXT("Frame 2 prunes omitted sub-instance to 3"), ISMC->GetInstanceCount(), 3);
 	bool bFoundT0 = false;
@@ -434,7 +430,7 @@ bool FMassRepresentationSubInstanceIndexBatchingTest::RunTest(const FString& Par
 			FInstancedStaticMeshDelegates::OnInstanceIndexUpdated.Remove(DelegateHandle);
 		};
 
-		VisComp->BeginVisualChanges();
+		RepSubsystem->BeginVisualChanges();
 		{
 			FMassInstancedStaticMeshInfoArrayView Infos = RepSubsystem->GetMutableInstancedStaticMeshInfos();
 			FMassInstancedStaticMeshInfo& Info = Infos[DescHandle.ToIndex()];
@@ -443,7 +439,7 @@ bool FMassRepresentationSubInstanceIndexBatchingTest::RunTest(const FString& Par
 			Info.AddBatchedTransform(Entity, T2, T2, 0.5f, -1.0f, 2u);
 			Info.AddBatchedTransform(EntityOther, TOther, TOther, 0.5f, -1.0f, 1u);
 		}
-		VisComp->EndVisualChanges();
+		RepSubsystem->EndVisualChanges();
 	}
 
 	UTEST_EQUAL(TEXT("Frame 3 ProcessRemoves removed both Entity sub-instances only"), RemovedEvents, 2);
@@ -451,14 +447,14 @@ bool FMassRepresentationSubInstanceIndexBatchingTest::RunTest(const FString& Par
 	UTEST_EQUAL(TEXT("Frame 3 retains 3 total instances"), ISMC->GetInstanceCount(), 3);
 
 	// Frame 4: explicit RemoveInstance clears all remaining sub-instances.
-	VisComp->BeginVisualChanges();
+	RepSubsystem->BeginVisualChanges();
 	{
 		FMassInstancedStaticMeshInfoArrayView Infos = RepSubsystem->GetMutableInstancedStaticMeshInfos();
 		FMassInstancedStaticMeshInfo& Info = Infos[DescHandle.ToIndex()];
 		Info.RemoveInstance(Entity, 0.5f);
 		Info.RemoveInstance(EntityOther, 0.5f);
 	}
-	VisComp->EndVisualChanges();
+	RepSubsystem->EndVisualChanges();
 
 	UTEST_EQUAL(TEXT("Frame 4 RemoveInstance removes all sub-instances"), ISMC->GetInstanceCount(), 0);
 	return true;

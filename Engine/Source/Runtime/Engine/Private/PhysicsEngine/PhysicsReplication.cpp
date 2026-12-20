@@ -1924,7 +1924,7 @@ void FPhysicsReplicationAsync::UpdateAsyncTarget(const FPhysicsRepAsyncInputData
 
 				// Stamp the particle (and any cluster-union children) so AccumulateErrorIfNecessary skips error
 				// accumulation if a resim window ever covers this teleport frame. Don't create RewindData here.
-				if (Chaos::FRewindData* RewindData = RigidsSolver ? RigidsSolver->GetRewindData() : nullptr)
+				if (Chaos::FRewindData* RewindData = RigidsSolver->GetRewindData())
 				{
 					const int32 LocalFrameOfTeleport = UE::NetworkPhysicsUtils::ServerToLocalFrame(Input.ServerFrame, NetworkPhysicsTickOffset);
 

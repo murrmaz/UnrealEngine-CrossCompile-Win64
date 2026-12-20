@@ -88,7 +88,9 @@ namespace UE::CurveEditor
 		if (CommandPin && Editor && ensure(InFilter))
 		{
 			const FScopedTransaction Transaction(FText::Format(LOCTEXT("ApplyFmt", "Apply {0}"), CommandPin->GetLabel()));
-			FilterUtils::ApplyFilter(Editor.ToSharedRef(), *InFilter);	
+			// Sets frame-based filters such as Bake to this editor's display rate and tick resolution
+			InFilter->InitializeFilter(Editor.ToSharedRef());
+			FilterUtils::ApplyFilter(Editor.ToSharedRef(), *InFilter);
 		}
 	}
 

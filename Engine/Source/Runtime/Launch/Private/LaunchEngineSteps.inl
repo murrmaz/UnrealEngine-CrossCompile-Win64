@@ -208,6 +208,17 @@ static void CreateSlateApplication(UE::MainLoop::FContext& Context)
 			FPlatformSplash::Show();
 		}
 
+#if WITH_EDITOR
+		// -game runs use the cooked game's default. It is set at constructor priority so config and the command line can still override it.
+		if (Mode.bIsRegularClient)
+		{
+			if (IConsoleVariable* CVar = IConsoleManager::Get().FindConsoleVariable(TEXT("Slate.EnableGlobalInvalidation")))
+			{
+				CVar->Set(true, ECVF_SetByConstructor);
+			}
+		}
+#endif
+
 		{
 			// Init platform application
 			SCOPED_BOOT_TIMING("FSlateApplication::Create()");

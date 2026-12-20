@@ -9,17 +9,24 @@
 #include "Containers/Array.h"
 #include "Delegates/IDelegateInstance.h"
 #include "Editor.h"
+#include "Engine/Engine.h"
+#include "Engine/SystemTimeTimecodeProvider.h"
 #include "FileMediaOutput.h"
 #include "FileMediaSource.h"
+#include "MediaAssets/ProxyMediaSource.h"
 #include "MediaOutput.h"
 #include "MediaPlayer.h"
 #include "MediaSource.h"
+#include "Misc/PackageName.h"
 #include "Misc/ScopeExit.h"
+#include "Profile/IMediaProfileManager.h"
 #include "Profile/MediaProfile.h"
 #include "Profile/MediaProfilePlaybackManager.h"
+#include "Profile/MediaProfileSettings.h"
 #include "Templates/Function.h"
 #include "UObject/Package.h"
 #include "UObject/StrongObjectPtr.h"
+#include "UObject/UnrealType.h"
 
 namespace UE::MediaProfile::Tests
 {
@@ -29,6 +36,18 @@ namespace UE::MediaProfile::Tests
 		FScopedScriptExceptionCapture Capture;
 		FScopedScriptExceptionCapture::CallWithinScriptContext(MoveTemp(InCall));
 		return Capture.GetCapturedMessage();
+	}
+
+	/** Sets the timecode provider a media profile applies, as a script does through its properties. */
+	void SetTimecodeProvider(UMediaProfile& InProfile, UTimecodeProvider* InTimecodeProvider)
+	{
+		const FBoolProperty* OverrideProperty = FindFProperty<FBoolProperty>(UMediaProfile::StaticClass(), TEXT("bOverrideTimecodeProvider"));
+		const FObjectProperty* ProviderProperty = FindFProperty<FObjectProperty>(UMediaProfile::StaticClass(), TEXT("TimecodeProvider"));
+		if (OverrideProperty != nullptr && ProviderProperty != nullptr)
+		{
+			OverrideProperty->SetPropertyValue_InContainer(&InProfile, InTimecodeProvider != nullptr);
+			ProviderProperty->SetObjectPropertyValue_InContainer(&InProfile, InTimecodeProvider);
+		}
 	}
 }
 
@@ -346,6 +365,152 @@ bool FMediaProfileScriptListsTest::RunTest(const FString& Parameters)
 	}
 	RaisedErrors = CaptureRaisedErrors([&Profile]() { Profile->AddMediaOutputWithUndo(nullptr); });
 	TestTrue(TEXT("Adding an output to a full profile raises"), RaisedErrors.Contains(TEXT("the most it can have")));
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMediaProfileMakeCurrentTest, "Plugins.MediaProfile.MakeCurrent", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMediaProfileMakeCurrentTest::RunTest(const FString& Parameters)
+{
+	// The default media proxies are content of the MediaFrameworkUtilities plugin, and a play session keeps the project's proxies.
+	if (!FPackageName::MountPointExists(TEXT("/MediaFrameworkUtilities/")) || GEditor == nullptr || GEditor->IsPlaySessionInProgress())
+	{
+		AddInfo(TEXT("Skipped: the MediaFrameworkUtilities plugin is not enabled, or a play session is in progress."));
+		return true;
+	}
+
+	IMediaProfileManager& Manager = IMediaProfileManager::Get();
+	UMediaProfileSettings* Settings = GetMutableDefault<UMediaProfileSettings>();
+	const TStrongObjectPtr<UMediaProfile> PreviousProfile(Manager.GetCurrentMediaProfile());
+	ON_SCOPE_EXIT
+	{
+		Manager.SetCurrentMediaProfile(nullptr);
+		// The test changes the proxies in memory only, so the project's file still has the ones to put back.
+		Settings->ReloadConfig();
+		Manager.SetCurrentMediaProfile(PreviousProfile.Get());
+	};
+
+	Manager.SetCurrentMediaProfile(nullptr);
+	constexpr bool bSilent = true;
+	Settings->FillDefaultMediaSourceProxies(1, bSilent);
+	Settings->FillDefaultMediaOutputProxies(1, bSilent);
+
+	const TStrongObjectPtr<UMediaProfile> LargerProfile(NewObject<UMediaProfile>());
+	for (int32 Index = 0; Index < 3; ++Index)
+	{
+		LargerProfile->AddMediaSource(NewObject<UFileMediaSource>(LargerProfile.Get()));
+	}
+	for (int32 Index = 0; Index < 2; ++Index)
+	{
+		LargerProfile->AddMediaOutput(NewObject<UFileMediaOutput>(LargerProfile.Get()));
+	}
+
+	Manager.SetCurrentMediaProfile(LargerProfile.Get());
+	TestTrue(TEXT("The profile is the current one"), Manager.GetCurrentMediaProfile() == LargerProfile.Get());
+	TestEqual(TEXT("A profile with more sources than the project had proxies keeps them"), LargerProfile->NumMediaSources(), 3);
+	TestEqual(TEXT("And its outputs"), LargerProfile->NumMediaOutputs(), 2);
+	TestEqual(TEXT("The source proxies took the profile's number"), Manager.GetAllMediaSourceProxy().Num(), 3);
+	TestEqual(TEXT("The output proxies took the profile's number"), Manager.GetAllMediaOutputProxy().Num(), 2);
+	TestEqual(TEXT("The settings hold the same source proxies"), Settings->LoadMediaSourceProxies().Num(), 3);
+	TestEqual(TEXT("The settings hold the same output proxies"), Settings->LoadMediaOutputProxies().Num(), 2);
+
+	const TStrongObjectPtr<UMediaProfile> EmptyProfile(NewObject<UMediaProfile>());
+	Manager.SetCurrentMediaProfile(EmptyProfile.Get());
+	TestEqual(TEXT("A profile with fewer sources than the project had proxies gets no empty slot"), EmptyProfile->NumMediaSources(), 0);
+	TestEqual(TEXT("Nor for outputs"), EmptyProfile->NumMediaOutputs(), 0);
+	TestEqual(TEXT("The source proxies followed"), Manager.GetAllMediaSourceProxy().Num(), 0);
+	TestEqual(TEXT("The output proxies followed"), Manager.GetAllMediaOutputProxy().Num(), 0);
+	TestEqual(TEXT("The profile that was the current one keeps its sources"), LargerProfile->NumMediaSources(), 3);
+	TestEqual(TEXT("The profile that was the current one keeps its outputs"), LargerProfile->NumMediaOutputs(), 2);
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMediaProfileScriptApplyTest, "Plugins.MediaProfile.ScriptApply", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMediaProfileScriptApplyTest::RunTest(const FString& Parameters)
+{
+	using namespace UE::MediaProfile::Tests;
+
+	// Making a media profile current gives the project the default media proxies, which are content of the MediaFrameworkUtilities plugin.
+	if (!FPackageName::MountPointExists(TEXT("/MediaFrameworkUtilities/")) || GEditor == nullptr || GEditor->IsPlaySessionInProgress())
+	{
+		AddInfo(TEXT("Skipped: the MediaFrameworkUtilities plugin is not enabled, or a play session is in progress."));
+		return true;
+	}
+
+	// A raised script error is also logged.
+	AddExpectedErrorPlain(TEXT("is not the current media profile"), EAutomationExpectedErrorFlags::Contains, 1);
+	AddExpectedErrorPlain(TEXT("of each at most"), EAutomationExpectedErrorFlags::Contains, 1);
+
+	IMediaProfileManager& Manager = IMediaProfileManager::Get();
+	UMediaProfileSettings* Settings = GetMutableDefault<UMediaProfileSettings>();
+	const TStrongObjectPtr<UMediaProfile> PreviousProfile(Manager.GetCurrentMediaProfile());
+	ON_SCOPE_EXIT
+	{
+		Manager.SetCurrentMediaProfile(nullptr);
+		// The test changes the proxies in memory only, so the project's file still has the ones to put back.
+		Settings->ReloadConfig();
+		Manager.SetCurrentMediaProfile(PreviousProfile.Get());
+	};
+
+	Manager.SetCurrentMediaProfile(nullptr);
+
+	const TStrongObjectPtr<UMediaProfile> Profile(NewObject<UMediaProfile>());
+	UFileMediaSource* Source = NewObject<UFileMediaSource>(Profile.Get());
+	Profile->AddMediaSource(Source);
+	USystemTimeTimecodeProvider* Provider = NewObject<USystemTimeTimecodeProvider>(Profile.Get());
+
+	FString RaisedErrors = CaptureRaisedErrors([&Profile]() { Profile->ApplyForScript(); });
+	TestTrue(TEXT("Applying a profile that is not the current one raises"), RaisedErrors.Contains(TEXT("is not the current media profile")));
+
+	Manager.SetCurrentMediaProfile(Profile.Get());
+	UTimecodeProvider* const EngineProvider = GEngine->GetTimecodeProvider();
+
+	SetTimecodeProvider(*Profile, Provider);
+	TestTrue(TEXT("A timecode provider set on the current profile does not reach the engine by itself"), GEngine->GetTimecodeProvider() == EngineProvider);
+	RaisedErrors = CaptureRaisedErrors([&Profile]() { Profile->ApplyForScript(); });
+	TestTrue(TEXT("Applying the current profile raises nothing"), RaisedErrors.IsEmpty());
+	TestTrue(TEXT("Applying the current profile gives the engine its timecode provider"), GEngine->GetTimecodeProvider() == Provider);
+
+	const TArray<UProxyMediaSource*> SourceProxies = Manager.GetAllMediaSourceProxy();
+	TestTrue(TEXT("The source proxy still leads to the profile's source"), SourceProxies.Num() == 1 && SourceProxies[0] != nullptr && SourceProxies[0]->GetMediaSource() == Source);
+
+	SetTimecodeProvider(*Profile, nullptr);
+	RaisedErrors = CaptureRaisedErrors([&Profile]() { Profile->ApplyForScript(); });
+	TestTrue(TEXT("Applying the profile without its timecode provider raises nothing"), RaisedErrors.IsEmpty());
+	TestTrue(TEXT("and gives the engine back the timecode provider it had"), GEngine->GetTimecodeProvider() == EngineProvider);
+
+	// Added without the proxies following, as a write of the profile's list of sources does.
+	Profile->AddMediaSource(NewObject<UFileMediaSource>(Profile.Get()));
+	RaisedErrors = CaptureRaisedErrors([&Profile]() { Profile->ApplyForScript(); });
+	TestTrue(TEXT("Applying a profile with more sources than there are proxies raises nothing"), RaisedErrors.IsEmpty());
+	TestEqual(TEXT("It keeps its sources"), Profile->NumMediaSources(), 2);
+	TestEqual(TEXT("The source proxies took its number"), Manager.GetAllMediaSourceProxy().Num(), 2);
+
+	// A removal leaves the manager with the proxies it had.
+	const TArray<UProxyMediaSource*> TwoSourceProxies = Manager.GetAllMediaSourceProxy();
+	Profile->RemoveMediaSource(1);
+	RaisedErrors = CaptureRaisedErrors([&Profile]() { Profile->ApplyForScript(); });
+	TestTrue(TEXT("Applying a profile after a source was removed raises nothing"), RaisedErrors.IsEmpty());
+	TestEqual(TEXT("It has one source less"), Profile->NumMediaSources(), 1);
+	TestEqual(TEXT("The source proxies followed"), Manager.GetAllMediaSourceProxy().Num(), 1);
+	TestTrue(TEXT("The proxy that is no longer used leads to no source"), TwoSourceProxies.Num() == 2 && TwoSourceProxies[1] != nullptr && TwoSourceProxies[1]->GetMediaSource() == nullptr);
+
+	// A list longer than a profile can have, which only a write of the list makes. There are no default proxies for it.
+	while (Profile->NumMediaSources() <= UMediaProfile::MaxNumMediaItems)
+	{
+		Profile->AddMediaSource(NewObject<UFileMediaSource>(Profile.Get()));
+	}
+	RaisedErrors = CaptureRaisedErrors([&Profile]() { Profile->ApplyForScript(); });
+	TestTrue(TEXT("Applying a profile with more sources than a profile can have raises"), RaisedErrors.Contains(TEXT("of each at most")));
+	TestEqual(TEXT("It keeps its sources"), Profile->NumMediaSources(), UMediaProfile::MaxNumMediaItems + 1);
+	TestEqual(TEXT("and the source proxies are the ones it was applied with"), Manager.GetAllMediaSourceProxy().Num(), 1);
+
+	Manager.SetCurrentMediaProfile(nullptr);
+	Manager.SetCurrentMediaProfile(Profile.Get());
+	TestEqual(TEXT("Made current, it is cut to the most a profile can have"), Profile->NumMediaSources(), UMediaProfile::MaxNumMediaItems);
 
 	return true;
 }

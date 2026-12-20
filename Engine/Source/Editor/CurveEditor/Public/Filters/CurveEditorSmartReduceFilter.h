@@ -47,7 +47,10 @@ struct FSmartReduceParams
 	}
 };
 
-UCLASS(DisplayName = "Smart Reduce", CollapseCategories)
+UCLASS(DisplayName = "Smart Reduce", CollapseCategories, meta = (
+	CurveEditorLabel = "Smart Reduce",
+	CurveEditorDescription = "Removes keys by finding where the curve changes velocity, then keeping only the keys needed to stay within the tolerance, a percentage of the curve's value range.")
+	)
 class UCurveEditorSmartReduceFilter : public UCurveEditorFilterBase
 {
 	GENERATED_BODY()

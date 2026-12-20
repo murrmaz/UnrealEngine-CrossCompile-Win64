@@ -74,21 +74,28 @@ public:
 	 *         "OwnerObjectId", "Kind" ("Text" or "Shape"), "Category", "Verbosity", "Text" (the line, or the shape's
 	 *         description); shape rows add "Shape": {"Type", "Points": [[x, y, z], ...]} plus "Radius" or "Thickness"
 	 *         for shape types that store one; Box and WireBox shapes also add "TransformationMatrix" (the shape's matrix as
-	 *         four rows of four numbers). "TraceTime" is trace time (seconds since trace capture start; the axis of
+	 *         four rows of four numbers). A coordinate or matrix value that is not a finite number is written as null.
+	 *         "TraceTime" is trace time (seconds since trace capture start; the axis of
 	 *         StartTraceTime / EndTraceTime here). "WorldTime" is the Visual Logger entry's world time stamp: the world's
 	 *         time in seconds (UWorld::TimeSeconds) when the logging object has a world; when it has no world, the Visual
 	 *         Logger's own time stamp for the entry (FVisualLogger::GetTimeStampForObject), which is not recording time.
-	 *         "RecordingTime", last in the row, is the recording time the row was logged at (seconds since the recording
-	 *         started; RewindDebuggerToolset's SetScrubTime / CenterView's axis), the time the Visual Logger track plots
-	 *         the row at.
-	 *         RecordingTime is absent when it is at or before the first recorded frame's time and the recording holds more
-	 *         than one frame: the scrub cursor cannot rest there, because RewindDebuggerToolset's SetScrubTime selects the second recorded frame for
-	 *         any such time. Otherwise RewindDebuggerToolset's SetScrubTime(RecordingTime) selects the recorded frame nearest that time (read from
-	 *         FRewindDebugger::GetScrubTimeInformation). "Points" holds each shape type's raw Visual Logger encoding for its
-	 *         "Type", not always world positions: boxes are local-space min/max corners (apply their TransformationMatrix to place
-	 *         them), and cones, cylinders, circles, capsules, coordinate systems and meshes pack parameters or indices into
-	 *         Points. An Arrow row has no size field: its head size is stored by the Visual Logger but not emitted. Each
-	 *         type's layout is set by its FVisualLogEntry::Add* function. */
+	 *         "RecordingTime", last in the row, is the recording time (seconds since the recording started;
+	 *         RewindDebuggerToolset's SetScrubTime / CenterView's axis) of the last recorded frame at or before the row's
+	 *         TraceTime, so RewindDebuggerToolset's SetScrubTime(RecordingTime) shows the frame the row was traced in.
+	 *         RecordingTime is absent when no recorded frame is at or before the row, and when that frame's time is at or
+	 *         before the first recorded frame's time in a recording of more than one frame: the scrub cursor cannot rest
+	 *         there, because RewindDebuggerToolset's SetScrubTime selects the second recorded frame for any such time. It is
+	 *         also absent when that frame is from before the last stretch of the recording over which recording time never
+	 *         decreases, or when its recording time is not greater than that of every frame before that stretch, because
+	 *         SetScrubTime searches the frames by recording time as one rising sequence and resolves such a time to another
+	 *         frame.
+	 *         The Rewind Debugger's Visual Logger track draws a row at the logging world's own elapsed time, so for a row
+	 *         logged by another world than the one whose frames the recording keeps (a dedicated-server world next to a
+	 *         client world), the track's marker can sit away from this time. "Points" holds each shape type's raw Visual
+	 *         Logger encoding for its "Type", not always world positions: boxes are local-space min/max corners (apply their
+	 *         TransformationMatrix to place them), and cones, cylinders, circles, capsules, coordinate systems and meshes pack
+	 *         parameters or indices into Points. An Arrow row has no size field: its head size is stored by the Visual Logger
+	 *         but not emitted. Each type's layout is set by its FVisualLogEntry::Add* function. */
 	UFUNCTION(meta = (AICallable, AIAccessMode = "Read"), Category = "RewindDebuggerVLogToolset")
 	static REWINDDEBUGGERVLOGTOOLSET_API FString ListVisualLogEntries(
 		int64 ObjectId,

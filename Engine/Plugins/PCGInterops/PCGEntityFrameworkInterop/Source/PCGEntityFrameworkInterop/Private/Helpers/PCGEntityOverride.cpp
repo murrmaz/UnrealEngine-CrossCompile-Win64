@@ -71,7 +71,11 @@ namespace PCGEntityHelpers
 		{
 			for (const TNonNullPtr<verse::entity>& Entity : Entities)
 			{
-				UE::EntityOverrideHelpers::CreateExternalObjectPackage(ParentEntity, Entity, /*bCanDirty=*/true);
+				// A transient entity is not saved, so it gets no package of its own.
+				if (!Entity->HasAnyFlags(RF_Transient))
+				{
+					UE::EntityOverrideHelpers::CreateExternalObjectPackage(ParentEntity, Entity, /*bCanDirty=*/true);
+				}
 			}
 		}
 

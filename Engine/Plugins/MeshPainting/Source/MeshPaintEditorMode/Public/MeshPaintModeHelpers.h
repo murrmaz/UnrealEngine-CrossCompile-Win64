@@ -40,9 +40,9 @@ enum class EMeshPaintActiveMode : uint8
 
 enum class EMeshPaintDataColorViewMode : uint8;
 
-/** Kept for backwards compatibility. Every member forwards to the plugin's topic files. */
+/** Deprecated in 6.0, kept for backwards compatibility until it is removed. Every member forwards to the plugin's topic files. */
 UCLASS(MinimalAPI)
-class UMeshPaintModeSubsystem : public UEditorSubsystem
+class UE_DEPRECATED(6.0, "UMeshPaintModeSubsystem will be removed, the mesh paint mode helpers are no longer public.") UMeshPaintModeSubsystem : public UEditorSubsystem
 {
 	GENERATED_BODY()
 
@@ -50,7 +50,6 @@ public:
 	/** Forces the Viewport Client to render using the given Viewport Color ViewMode, showing what the active paint tool paints. A null tool shows vertex colors. */
 	UE_API void SetViewportColorMode(EMeshPaintDataColorViewMode InColorViewMode, FEditorViewportClient* InViewportClient, UInteractiveTool const* InActiveTool);
 
-	UE_DEPRECATED(6.0, "The active tool decides what the viewport shows, use the overload without EMeshPaintActiveMode.")
 	UE_API void SetViewportColorMode(EMeshPaintActiveMode ActiveMode, EMeshPaintDataColorViewMode ColorViewMode, FEditorViewportClient* ViewportClient, UInteractiveTool const* ActiveTool);
 
 	/** Sets whether or not the viewport should be real time rendered */
@@ -98,7 +97,6 @@ public:
 	UE_API bool CanFixTextureColors(const TArray<UMeshComponent*>& Components);
 	UE_API void FixTextureColors(const TArray<UMeshComponent*>& Components);
 
-	UE_DEPRECATED(6.0, "Only the removed legacy paint tools used this. The paint tools swap their own colors.")
 	UE_API void SwapColors();
 };
 

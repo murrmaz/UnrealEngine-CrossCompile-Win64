@@ -11,7 +11,6 @@
 #include "Engine/EngineTypes.h"
 #include "Misc/Guid.h"
 #include "MaterialShared.h"
-#include "Materials/MaterialExpressionCollectionTransform.h"
 #include "Materials/MaterialExpressionKey.h"
 #include "Materials/MaterialExpressionSpeedTree.h"
 #include "Materials/MaterialExpressionTextureProperty.h"
@@ -34,6 +33,7 @@ class UMaterialExpressionMaterialFunctionCall;
 
 // Declared in MaterialBuild, which only editor builds have
 enum class EVirtualTextureUnpackType;
+enum class EParameterCollectionTransformType : uint8;
 
 /** Function specific compiler state. */
 class FMaterialFunctionCompileState

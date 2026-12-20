@@ -11,7 +11,7 @@ class UMeshComponent;
 class IMeshPaintComponentAdapterFactory;
 class FReferenceCollector;
 
-class FMeshPaintComponentAdapterFactory
+class UE_DEPRECATED(6.0, "Use UE::MeshPaintingCore::RegisterAdapterFactory, UnregisterAdapterFactory and CreateAdapterForMesh in MeshPaintComponentAdapterFactory.h.") FMeshPaintComponentAdapterFactory
 {
 public:
 	static UE_API TArray<TSharedPtr<IMeshPaintComponentAdapterFactory>> FactoryList;

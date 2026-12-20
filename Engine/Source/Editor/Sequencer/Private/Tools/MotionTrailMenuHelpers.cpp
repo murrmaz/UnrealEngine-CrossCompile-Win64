@@ -457,6 +457,24 @@ FToolMenuEntry CreateTrailColor(UMotionTrailToolOptions* Settings, FName Propert
 
 // CreatePropertyWidget and CreateProperty templates are in the header.
 
+// Turns on the category's toolbar toggle and the trails.
+void ShowTrailCategory(UMotionTrailToolOptions* Settings, ETrailCategory Category)
+{
+	FTrailCategoryRegistry::SetCategoryVisible(Category, true);
+	if (!Settings->bShowTrails)
+	{
+		Settings->bShowTrails = true;
+		FPropertyChangedEvent ShowTrailEvent(UMotionTrailToolOptions::StaticClass()->FindPropertyByName(GET_MEMBER_NAME_CHECKED(UMotionTrailToolOptions, bShowTrails)));
+		Settings->PostEditChangeProperty(ShowTrailEvent);
+	}
+
+	// The toggle goes back off when the trails could not be shown.
+	if (!Settings->bShowTrails)
+	{
+		FTrailCategoryRegistry::SetCategoryVisible(Category, false);
+	}
+}
+
 void CreatePinnedSubMenu(UToolMenu* InSubMenu, UMotionTrailToolOptions* Settings, ETrailCategory Category)
 {
 	FToolMenuSection& PinnedSection = InSubMenu->AddSection("PinnedSection", LOCTEXT("PinnedSection", "Pinned"));
@@ -464,12 +482,7 @@ void CreatePinnedSubMenu(UToolMenu* InSubMenu, UMotionTrailToolOptions* Settings
 	FUIAction PinSelectedAction(
 		FExecuteAction::CreateLambda([Settings, Category]()
 			{
-				if (Settings->bShowTrails == false)
-				{
-					Settings->bShowTrails = true;
-					FPropertyChangedEvent ShowTrailEvent(UMotionTrailToolOptions::StaticClass()->FindPropertyByName(GET_MEMBER_NAME_CHECKED(UMotionTrailToolOptions, bShowTrails)));
-					Settings->PostEditChangeProperty(ShowTrailEvent);
-				}
+				ShowTrailCategory(Settings, Category);
 				Settings->PinSelection(Category);
 			}
 		),
@@ -489,7 +502,7 @@ void CreatePinnedSubMenu(UToolMenu* InSubMenu, UMotionTrailToolOptions* Settings
 	PinnedSection.AddEntry(PinSelected);
 
 	FUIAction SelectSocketAction(
-		FExecuteAction::CreateLambda([Settings]()
+		FExecuteAction::CreateLambda([Settings, Category]()
 			{
 				// FIXME temp approach for selecting the parent
 				FSlateApplication::Get().DismissAllMenus();
@@ -503,7 +516,7 @@ void CreatePinnedSubMenu(UToolMenu* InSubMenu, UMotionTrailToolOptions* Settings
 							UActorComponent* Component = InActor->GetComponentByClass(USkeletalMeshComponent::StaticClass());
 							return Component != nullptr;
 						}),
-					FOnActorSelected::CreateLambda([Settings](AActor* InActor)
+					FOnActorSelected::CreateLambda([Settings, Category](AActor* InActor)
 						{
 							FLevelEditorModule& LevelEditorModule = FModuleManager::GetModuleChecked<FLevelEditorModule>("LevelEditor");
 							TSharedPtr< ILevelEditor > LevelEditor = LevelEditorModule.GetFirstLevelEditor();
@@ -513,14 +526,9 @@ void CreatePinnedSubMenu(UToolMenu* InSubMenu, UMotionTrailToolOptions* Settings
 								TSharedPtr<SWidget> MenuWidget =
 									SNew(SSocketChooserPopup)
 									.SceneComponent(Component)
-									.OnSocketChosen_Lambda([Settings, Component](FName InSocketName) mutable
+									.OnSocketChosen_Lambda([Settings, Component, Category](FName InSocketName) mutable
 										{
-											if (Settings->bShowTrails == false)
-											{
-												Settings->bShowTrails = true;
-												FPropertyChangedEvent ShowTrailEvent(UMotionTrailToolOptions::StaticClass()->FindPropertyByName(GET_MEMBER_NAME_CHECKED(UMotionTrailToolOptions, bShowTrails)));
-												Settings->PostEditChangeProperty(ShowTrailEvent);
-											}
+											ShowTrailCategory(Settings, Category);
 											Settings->PinComponent(Component, InSocketName);
 										}
 									);

@@ -806,7 +806,7 @@ TSharedRef<SWidget> SMaterialExpressionUMSLParameters::MakeParameterCard(const F
 				{
 					Edited.Atlas = Cast<UCurveLinearColorAtlas>(Object);
 					// A curve not in the new atlas wouldn't select a row of it.
-					if (Edited.Atlas && Edited.Curve && !Edited.Atlas->GradientCurves.Contains(Edited.Curve))
+					if (Edited.Atlas && Edited.Curve && !Edited.Atlas->GetGradientCurves().Contains(Edited.Curve))
 					{
 						Edited.Curve = nullptr;
 					}
@@ -820,7 +820,7 @@ TSharedRef<SWidget> SMaterialExpressionUMSLParameters::MakeParameterCard(const F
 					// Only the curves of the atlas can be chosen.
 					const TSharedPtr<SMaterialExpressionUMSLParameters> This = WeakThis.Pin();
 					const FParameter* Edited = This ? This->FindParameter(Name) : nullptr;
-					return !Edited || !Edited->Atlas || !Edited->Atlas->GradientCurves.ContainsByPredicate([&AssetData](const TObjectPtr<UCurveLinearColor>& Curve)
+					return !Edited || !Edited->Atlas || !Edited->Atlas->GetGradientCurves().ContainsByPredicate([&AssetData](const TObjectPtr<UCurveLinearColor>& Curve)
 					{
 						return Curve && FSoftObjectPath(Curve) == AssetData.GetSoftObjectPath();
 					});
@@ -1216,7 +1216,7 @@ TSharedRef<SWidget> SMaterialExpressionUMSLParameters::MakeDefaultValueWidget(FN
 				{
 					const FParameter* Edited = FindParameter(Name);
 					int32 Row = INDEX_NONE;
-					if (Edited && Edited->Atlas && Edited->Curve && Edited->Atlas->GetCurveIndex(Edited->Curve, Row))
+					if (Edited && Edited->Atlas && Edited->Curve && Edited->Atlas->GetEditorCurveIndex(Edited->Curve, Row))
 					{
 						return FText::Format(LOCTEXT("CurveRow", "Row {0} of the atlas"), Row);
 					}

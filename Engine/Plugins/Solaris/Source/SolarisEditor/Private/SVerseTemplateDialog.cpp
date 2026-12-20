@@ -40,18 +40,6 @@ namespace VerseTemplateDialog
 	}
 }
 
-struct FVerseTemplateItem
-{
-	FString TemplateFilePath;
-
-	FVerseTemplateDescriptor Descriptor;
-
-	FVerseTemplateItem(FString&& InTemplateFilePath, FVerseTemplateDescriptor&& InDescriptor)
-		: TemplateFilePath(InTemplateFilePath)
-		, Descriptor(MoveTemp(InDescriptor))
-	{}
-};
-
 void SVerseTemplateDialog::Construct(const FArguments& InArgs)
 {
 	ParentWindow = InArgs._ParentWindow;
@@ -293,51 +281,10 @@ bool SVerseTemplateDialog::Show(const FText& Title, const FVerseTemplateDialogOp
 void SVerseTemplateDialog::GenerateTemplateItems(bool bComponentsOnly)
 {
 	TemplateItems.Reset();
-
-	ISolarisEditorModule& SolarisEditorModule = ISolarisEditorModule::Get();
-	const TSet<FString> ValidPermissionRoles = SolarisEditorModule.GetValidPermissionRoles();
-	const bool bShouldEnforcePermissionRoleChecks = SolarisEditorModule.GetVKRestrictiveModeEnabled();
-
-	for (FString& TemplateFilePath : FSolarisEditorUtils::FindVerseTemplateFiles())
+	for (FVerseTemplateItem& Template : FSolarisEditorUtils::GetAvailableVerseTemplates(bComponentsOnly))
 	{
-		FVerseTemplateDescriptor Descriptor;
-		if (!Descriptor.ReadFromFile(*(TemplateFilePath + TEXT(".json"))))
-		{
-			Descriptor.Title = FPaths::GetBaseFilename(TemplateFilePath);
-			Descriptor.Description = TemplateFilePath;
-		}
-
-		if (bShouldEnforcePermissionRoleChecks)
-		{ 
-			if (!Descriptor.RequiredEntitlements.IsEmpty())
-			{
-				bool bHasValidEntitlement = false;
-				for (const FString& Entitlement : Descriptor.RequiredEntitlements)
-				{
-					if (ValidPermissionRoles.Contains(Entitlement))
-					{
-						bHasValidEntitlement = true;
-						break;
-					}
-				}
-
-				if (!bHasValidEntitlement)
-				{ 
-					continue;
-				}
-			}
-		}
-
-		if (!bComponentsOnly || Descriptor.IsComponent)
-		{
-			TemplateItems.Add(MakeShareable(new FVerseTemplateItem(MoveTemp(TemplateFilePath), MoveTemp(Descriptor))));
-		}
+		TemplateItems.Add(MakeShared<FVerseTemplateItem>(MoveTemp(Template)));
 	}
-
-	TemplateItems.Sort([](const TSharedPtr<FVerseTemplateItem>& A, const TSharedPtr<FVerseTemplateItem>& B)
-	{
-		return A->Descriptor.SortPriority < B->Descriptor.SortPriority;
-	});
 }
 
 TSharedRef<ITableRow> SVerseTemplateDialog::MakeTemplateItemRow(TSharedPtr<FVerseTemplateItem> TemplateItem, const TSharedRef<STableViewBase>& OwnerTable)

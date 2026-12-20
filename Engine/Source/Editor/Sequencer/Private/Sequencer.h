@@ -111,7 +111,9 @@ namespace UE
 		class FSequenceModel;
 		class FSequencerEditorViewModel;
 		class FSequencerEditorViewModelImpl;
+		class FSequencerKeyPickwalk;
 		class FSequencerSelection;
+		enum class EKeyPickwalkDirection : uint8;
 		class FViewModel;
 		class SSequencerWrapperWidget;
 		struct FViewModelTypeID;
@@ -623,6 +625,12 @@ public:
 	FReply SetPlaybackStart();
 	FReply JumpToPreviousKey();
 	FReply JumpToNextKey();
+
+	/**
+	 * Moves the playhead to the next or previous key on the curves of the selected keys, and selects the keys there.
+	 * With nothing selected, walks the curves the Curve Editor shows.
+	 */
+	void PickwalkToKey(UE::Sequencer::EKeyPickwalkDirection Direction);
 
 private:
 
@@ -1454,6 +1462,9 @@ public:
 	/** Calls InCallback for each key a simplified-view key drag moves */
 	virtual void ForEachSimpleViewMovingKey(TFunctionRef<void(UMovieSceneSection*, FMovieSceneChannel*, FKeyHandle)> InCallback) const override;
 
+	/** The simplified view's timeline, which exists whether or not the sequencer is in the simplified view; null when the host doesn't support it */
+	TSharedPtr<UE::Sequencer::SimpleView::FSimpleViewTimeline> GetSimpleViewTimeline() const;
+
 	/** Toggles the enabled state of the Sequencer simplified view */
 	void ToggleSimpleView();
 
@@ -1519,8 +1530,6 @@ private:
 	void ToggleTrackSelectionDeactive();
 	void ToggleTrackSelectionMute();
 	void ToggleTrackSelectionSolo();
-
-	TSharedPtr<UE::Sequencer::SimpleView::FSimpleViewTimeline> GetSimpleViewTimeline() const;
 
 	/** Settings object for this sequencer */
 	TObjectPtr<USequencerSettings> Settings;
@@ -1864,6 +1873,9 @@ private:
 
 	/** Transient collection of keys that is used for jumping between keys contained within the current selection */
 	TUniquePtr<FSequencerKeyCollection> SelectedKeyCollection;
+
+	/** The curves and position of the current key pickwalk, created on the first pickwalk */
+	TUniquePtr<UE::Sequencer::FSequencerKeyPickwalk> KeyPickwalk;
 
 	TSharedPtr<UE::MovieScene::FInitialValueCache> InitialValueCache;
 

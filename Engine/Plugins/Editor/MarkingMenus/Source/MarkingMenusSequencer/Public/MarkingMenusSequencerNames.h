@@ -33,7 +33,7 @@ namespace UE::MarkingMenus::SequencerMenus
 	/** Context provider that matches the Curve Editor panel of the level editor's Sequencer under the cursor. */
 	inline const FLazyName CurveEditorProviderName(TEXT("SequencerCurveEditor"));
 
-	/** ToolMenus name of the main Curve Editor marking menu (Euler filter, Blend Sliders and Tangents submenus, fit and smart snap; bake in Overflow). Extend it to add entries. */
+	/** ToolMenus name of the main Curve Editor marking menu (Euler filter, Blend Sliders, Tangents and Filters submenus, fit and smart snap; bake in Overflow). Extend it to add entries. */
 	inline const FLazyName CurveEditorMainMenuName(TEXT("MarkingMenus.SequencerCurveEditor.Main"));
 
 	/** Trigger that opens the main Curve Editor marking menu: the Play key, held over the Curve Editor. */
@@ -59,6 +59,24 @@ namespace UE::MarkingMenus::SequencerMenus
 
 	/** Binding context of FTweeningUtilsCommands, suggested to the customization panel for the Blend Sliders menu. */
 	inline const FLazyName TweeningCommandContextName(TEXT("TweeningUtils"));
+
+	/** ToolMenus name of the Curve Editor Filters marking menu: a command for every Curve Editor filter, which applies the filter at once. Extend it to add entries. */
+	inline const FLazyName CurveEditorFiltersMenuName(TEXT("MarkingMenus.SequencerCurveEditor.Filters"));
+
+	/** Entry of the main Curve Editor menu that opens the Curve Editor Filters menu (CurveEditorFiltersMenuName). */
+	inline const FLazyName CurveEditorFiltersEntryName(TEXT("Filters"));
+
+	/** Trigger that opens the Curve Editor Filters marking menu over the Curve Editor. It has no key of its own: the user assigns one. */
+	inline const FLazyName CurveEditorFiltersTriggerName(TEXT("SequencerCurveEditor.Filters"));
+
+	/**
+	 * Binding context of this module's commands for the Curve Editor filters that the Curve Editor does not promote itself.
+	 * Suggested to the customization panel for the Curve Editor Main and Filters menus.
+	 */
+	inline const FLazyName CurveEditorFilterCommandContextName(TEXT("MarkingMenusCurveEditorFilters"));
+
+	/** Binding context of the filters the Curve Editor promotes itself (the Euler filter), suggested with CurveEditorFilterCommandContextName. */
+	inline const FLazyName CurveEditorPromotedFilterCommandContextName(TEXT("ToolbarPromotedCurveEditorFilters"));
 
 	/** Entry that the level editor's Cameras marking menu shows in place of Bookmarks while the level sequence has a camera cut track. It toggles the viewport's lock to the camera cuts. */
 	inline const FLazyName CamerasCameraCutsEntryName(TEXT("CameraCuts"));

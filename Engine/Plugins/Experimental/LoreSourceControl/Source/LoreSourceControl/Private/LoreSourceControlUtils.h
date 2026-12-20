@@ -183,6 +183,16 @@ FString GetConflictMetadataPathMine(const FString& InPath);
 FString GetConflictMetadataPathTheirs(const FString& InPath);
 
 /**
+ * Returns the path where to store the given revision of the given file, its metadata or its thumbnail.
+ * @param InPath An absolute path.
+ * @returns an empty string if the path is not part of a Lore repository
+ *          the returned file path does not necessarily exist!
+ */
+FString GetRevisionFilePath(const FString& InPath, const FString& InRevisionId);
+FString GetRevisionMetadataPath(const FString& InPath, const FString& InRevisionId);
+FString GetRevisionThumbnailPath(const FString& InPath, const FString& InRevisionId);
+
+/**
  * Finds out if the given directory is part of a Skein/Lore repository
  *
  * @param	InPath				The directory to check

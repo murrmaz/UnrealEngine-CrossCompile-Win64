@@ -4,6 +4,7 @@
 #include "Materials/MaterialParameterCollection.h"
 
 #include "HAL/IConsoleManager.h"
+#include "Materials/IMaterialBuildHost.h"
 #include "Materials/IParameterCollectionHost.h"
 #include "Misc/App.h"
 #include "RenderAssetsLogs.h"
@@ -102,6 +103,10 @@ int32 PreviousTotalVectorStorage = 0;
 
 void UMaterialParameterCollection::PreEditChange(FProperty* PropertyThatWillChange)
 {
+	// On every call: an undo or a direct call reaches the tracker only through the notification of a modified object, which is
+	// sent once per object per frame.
+	UE::Materials::GetMaterialBuildHost().AsyncCache_CancelForEdit(*this);
+
 	Super::PreEditChange(PropertyThatWillChange);
 
 	PreviousTotalVectorStorage = GetTotalVectorStorage();

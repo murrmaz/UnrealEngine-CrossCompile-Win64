@@ -7,6 +7,7 @@
 #include "Channels/MovieSceneDoubleChannel.h"
 #include "Channels/MovieSceneFloatChannel.h"
 #include "EditMode/ControlRigEditMode.h"
+#include "EditMode/ControlRigSelectionTimes.h"
 #include "ISequencer.h"
 #include "MovieScene.h"
 #include "Sequencer/MovieSceneControlRigParameterSection.h"
@@ -50,7 +51,7 @@ bool FControlRigObjectSelection::Setup(const TArray<UControlRig*>& SelectedContr
 		for (UMovieSceneSection* MovieSection : Track->GetAllSections())
 		{
 			UMovieSceneControlRigParameterSection* Section = Cast<UMovieSceneControlRigParameterSection>(MovieSection);
-			if (Section && Section->IsActive() && Section->GetRange().Contains(CurrentTime.Time.GetFrame()) && !HandledSections.Contains(Section))
+			if (Section && Section->IsActive() && !HandledSections.Contains(Section))
 			{
 				HandledSections.Add(Section);				
 				UControlRig* ControlRig = Track->GetControlRig();
@@ -109,33 +110,48 @@ bool FControlRigObjectSelection::Setup(const TArray<UControlRig*>& SelectedContr
 							}
 						}();
 					
-						int32 BoundIndex = 0;
-						int32 NumValidChannels = 0;
-						int32 NumExtrapChannels = 0;
-						ObjectChannels.KeyBounds.SetNum(NumChannels);
-						for (int32 ChannelIdx = pChannelIndex->ChannelIndex; ChannelIdx < (pChannelIndex->ChannelIndex + NumChannels); ++ChannelIdx)
+						// A control selected at other frames is blended at those frames instead of the current time.
+						const FFrameNumber CurrentFrame = CurrentTime.Time.GetFrame();
+						const TConstArrayView<FFrameNumber> SelectionFrames = FControlRigSelectionTimes::Get().GetTimes(ControlRig, ControlElement->GetFName());
+						const TConstArrayView<FFrameNumber> BlendFrames = SelectionFrames.IsEmpty() ? TConstArrayView<FFrameNumber>(&CurrentFrame, 1) : SelectionFrames;
+						for (const FFrameNumber& BlendFrame : BlendFrames)
 						{
-							FMovieSceneFloatChannel* Channel = Channels[ChannelIdx];
-							SetupChannel(CurrentTime.Time.GetFrame(), KeyTimes, Handles, Channel, nullptr,
-							ObjectChannels.KeyBounds[BoundIndex]);
-							if (ObjectChannels.KeyBounds[BoundIndex].bValid)
+							// Only the sections that hold the frame are blended at it.
+							if (!Section->GetRange().Contains(BlendFrame))
 							{
-								++NumValidChannels;
+								continue;
 							}
-							if (ObjectChannels.KeyBounds[BoundIndex].bExtrapolatable)
+
+							int32 BoundIndex = 0;
+							int32 NumValidChannels = 0;
+							int32 NumExtrapChannels = 0;
+							ObjectChannels.KeyBounds.Reset();
+							ObjectChannels.KeyBounds.SetNum(NumChannels);
+							for (int32 ChannelIdx = pChannelIndex->ChannelIndex; ChannelIdx < (pChannelIndex->ChannelIndex + NumChannels); ++ChannelIdx)
 							{
-								++NumExtrapChannels;
+								FMovieSceneFloatChannel* Channel = Channels[ChannelIdx];
+								SetupChannel(BlendFrame, KeyTimes, Handles, Channel, nullptr,
+								ObjectChannels.KeyBounds[BoundIndex]);
+								if (ObjectChannels.KeyBounds[BoundIndex].bValid)
+								{
+									++NumValidChannels;
+								}
+								if (ObjectChannels.KeyBounds[BoundIndex].bExtrapolatable)
+								{
+									++NumExtrapChannels;
+								}
+								++BoundIndex;
 							}
-							++BoundIndex;
+							if (NumValidChannels > 0)
+							{
+								ChannelsArray.Add(ObjectChannels);
+							}
+							if (NumExtrapChannels > 0)
+							{
+								ExtrapolationChannelsArray.Add(ObjectChannels);
+							}
 						}
-						if (NumValidChannels > 0)
-						{
-							ChannelsArray.Add(ObjectChannels);
-						}
-						if (NumExtrapChannels > 0)
-						{
-							ExtrapolationChannelsArray.Add(ObjectChannels);
-						}
+
 					}
 				}
 			}

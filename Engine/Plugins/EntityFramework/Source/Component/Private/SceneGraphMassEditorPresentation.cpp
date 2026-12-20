@@ -29,24 +29,15 @@ namespace UE::SceneGraphMass::EditorPresentation
 		UE::SceneGraphAPI::Mass::AddFragmentInstance(Entity, FConstStructView::Make(TypeElementFragment));
 	}
 
-	void PublishVisualizationState(const TNotNull<verse::entity*> Entity, FInstancedStruct&& State)
+	void PublishVisualizationState(const TNotNull<verse::entity*> Entity, FInstancedStruct&& State, const FName SignalName)
 	{
-		// Swap adds the fragment on the first publish
-		// and replaces the value in a single archetype/chunk change on later updates.
-		// Same-value calls are absorbed inside SwapConstFragmentToShare.
-		UE::SceneGraphAPI::Mass::SwapConstFragmentToShare(Entity, MoveTemp(State));
-	}
-
-	void RepublishVisualizationState(const TNotNull<verse::entity*> Entity, FInstancedStruct&& State, const FName SignalName)
-	{
-		PublishVisualizationState(Entity, MoveTemp(State));
-
-		// Before scene entry the entity has no Mass state to signal,
-		// and its creation consumes the fragment as just published.
-		if (Entity->IsInScene())
-		{
-			UE::SceneGraphAPI::Mass::Signal(Entity, SignalName);
-		}
+		// Swap adds the fragment on the first publish and replaces the value in a single archetype/chunk change on later updates.
+		// Before scene entry the entity has no Mass state to signal, and its creation consumes the fragment as just published.
+		// SwapConstFragmentToShare absorbs same-value writes where the write runs (at command flush when deferred),
+		// so SignalName is raised only when the fragment is added or its value actually changed.
+		const FName EffectiveSignal = Entity->IsInScene() ? SignalName : FName(UE::SceneGraphAPI::Mass::NoSignalOnChange);
+		UE::SceneGraphAPI::Mass::SwapConstFragmentToShare(Entity, MoveTemp(State)
+			, UE::SceneGraphAPI::Mass::IgnoreChangedResult, EMassSharedFragmentSwapNotification::NotifyObservers, EffectiveSignal);
 	}
 }
 

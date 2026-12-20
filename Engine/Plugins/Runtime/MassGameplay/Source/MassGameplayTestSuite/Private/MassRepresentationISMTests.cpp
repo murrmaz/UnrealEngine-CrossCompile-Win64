@@ -8,8 +8,10 @@
 #include "Components/HierarchicalInstancedStaticMeshComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/Engine.h"
+#include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "HAL/IConsoleManager.h"
 #include "InstancedStaticMeshSceneProxyDesc.h"
 #include "InstanceDataSceneProxy.h"
@@ -18,6 +20,7 @@
 #include "MassEntitySubsystem.h"
 #include "MassRepresentationSubsystem.h"
 #include "MassRepresentationTypes.h"
+#include "MassSkinnedMeshRepresentationTypes.h"
 #include "MassVisualizationComponent.h"
 #include "MassVisualizer.h"
 #include "Mesh/MassEngineDynamicISMGroupUtils.h"
@@ -27,6 +30,7 @@
 #include "Misc/App.h"
 #include "PrimitiveSceneProxy.h"
 #include "RenderingThread.h"
+#include "WorldPartition/HLOD/HLODInstancedStaticMeshComponent.h"
 
 namespace MassRepresentationISMTests
 {
@@ -85,7 +89,6 @@ struct FScopedMassRepresentationTestWorld
 	UMassEntitySubsystem* EntitySubsystem = nullptr;
 	UMassRepresentationSubsystem* RepSubsystem = nullptr;
 	UMassEndOfFrameSubsystem* EndOfFrameSubsystem = nullptr;
-	UMassVisualizationComponent* VisComp = nullptr;
 
 	bool Initialize(FAutomationTestBase& Test)
 	{
@@ -110,16 +113,15 @@ struct FScopedMassRepresentationTestWorld
 		EntitySubsystem = World->GetSubsystem<UMassEntitySubsystem>();
 		RepSubsystem = World->GetSubsystem<UMassRepresentationSubsystem>();
 		EndOfFrameSubsystem = World->GetSubsystem<UMassEndOfFrameSubsystem>();
-		VisComp = RepSubsystem != nullptr ? RepSubsystem->GetVisualizationComponent() : nullptr;
-		if (EntitySubsystem == nullptr || RepSubsystem == nullptr || EndOfFrameSubsystem == nullptr || VisComp == nullptr)
+		if (EntitySubsystem == nullptr || RepSubsystem == nullptr || EndOfFrameSubsystem == nullptr)
 		{
-			Test.AddError(TEXT("Failed to resolve Mass representation test subsystems or UMassVisualizationComponent"));
+			Test.AddError(TEXT("Failed to resolve Mass representation test subsystems"));
 			return false;
 		}
 		return true;
 	}
 
-	~FScopedMassRepresentationTestWorld()
+	void DestroyNow()
 	{
 		if (World != nullptr)
 		{
@@ -130,7 +132,15 @@ struct FScopedMassRepresentationTestWorld
 			}
 			World->DestroyWorld(false);
 			World = nullptr;
+			EntitySubsystem = nullptr;
+			RepSubsystem = nullptr;
+			EndOfFrameSubsystem = nullptr;
 		}
+	}
+
+	~FScopedMassRepresentationTestWorld()
+	{
+		DestroyNow();
 	}
 };
 
@@ -148,6 +158,38 @@ static int32 CountOwnedISMComponents(const AActor* Visualizer)
 	TArray<UInstancedStaticMeshComponent*> Components;
 	Visualizer->GetComponents<UInstancedStaticMeshComponent>(Components);
 	return Components.Num();
+}
+
+static int32 CountVisualizerActors(UWorld* const World, const UMassRepresentationSubsystem* const TargetSubsystem)
+{
+	if (World == nullptr)
+	{
+		return 0;
+	}
+	TSet<const AActor*> OtherSubsystemsVisualizers;
+	World->ForEachSubsystem<UMassRepresentationSubsystem>(
+		[&OtherSubsystemsVisualizers, TargetSubsystem](const UMassRepresentationSubsystem* const Subsystem)
+	{
+		if (Subsystem != nullptr && Subsystem != TargetSubsystem)
+		{
+			if (const UMassVisualizationComponent* const OtherVisComp = Subsystem->GetVisualizationComponent())
+			{
+				if (const AActor* const Owner = OtherVisComp->GetOwner())
+				{
+					OtherSubsystemsVisualizers.Add(Owner);
+				}
+			}
+		}
+	});
+	int32 Count = 0;
+	for (TActorIterator<AMassVisualizer> It(World); It; ++It)
+	{
+		if (IsValid(*It) && !OtherSubsystemsVisualizers.Contains(*It))
+		{
+			++Count;
+		}
+	}
+	return Count;
 }
 
 } // namespace MassRepresentationISMTests
@@ -181,7 +223,8 @@ bool FMassRepresentationMovableMassEngineISMTest::RunTest(const FString& Paramet
 	UMassEntitySubsystem* EntitySubsystem = TestWorld.EntitySubsystem;
 	UMassRepresentationSubsystem* RepSubsystem = TestWorld.RepSubsystem;
 	UMassEndOfFrameSubsystem* EndOfFrameSubsystem = TestWorld.EndOfFrameSubsystem;
-	UMassVisualizationComponent* VisComp = TestWorld.VisComp;
+	UTEST_NULL(TEXT("No visualization component spawned for MassEngine-only world"), RepSubsystem->GetVisualizationComponent());
+	UTEST_EQUAL(TEXT("Zero AMassVisualizer actors spawned"), CountVisualizerActors(TestWorld.World, RepSubsystem), 0);
 
 	// Register a 2-mesh LOD desc mirroring CitySample Crowd (near [0, 2.1), far [2.1, 4.0)) with null ISMComponentClass.
 	FStaticMeshInstanceVisualizationDesc Desc;
@@ -200,8 +243,9 @@ bool FMassRepresentationMovableMassEngineISMTest::RunTest(const FString& Paramet
 	const FStaticMeshInstanceVisualizationDescHandle DescHandle = RepSubsystem->FindOrAddStaticMeshDesc(Desc);
 	UTEST_TRUE(TEXT("Desc registered without ISMComponentClass when UseMassEngineISM is on"), DescHandle.IsValid());
 
-	VisComp->BeginVisualChanges();
-	UTEST_EQUAL(TEXT("Zero UInstancedStaticMeshComponents created on AMassVisualizer"), CountOwnedISMComponents(VisComp->GetOwner()), 0);
+	RepSubsystem->BeginVisualChanges();
+	UTEST_NULL(TEXT("No visualization component spawned after MassEngine BeginVisualChanges"), RepSubsystem->GetVisualizationComponent());
+	UTEST_EQUAL(TEXT("Zero AMassVisualizer actors after MassEngine BeginVisualChanges"), CountVisualizerActors(TestWorld.World, RepSubsystem), 0);
 
 	FMassEntityManager& EntityManager = EntitySubsystem->GetMutableEntityManager();
 	FMassEntityHandle NearGroupEntity;
@@ -229,7 +273,7 @@ bool FMassRepresentationMovableMassEngineISMTest::RunTest(const FString& Paramet
 		Info.AddBatchedCustomData(PlaybackData, 0.5f, -1.0f, 3);
 		Info.WriteCustomDataFloatsAtStartIndex(0, MakeArrayView(ColorFloats, 3), 0.5f, 8, 5);
 
-		VisComp->EndVisualChanges();
+		RepSubsystem->EndVisualChanges();
 		EndOfFrameSubsystem->SendEndOfFrameUpdates();
 		FlushRenderingCommands();
 
@@ -255,8 +299,8 @@ bool FMassRepresentationMovableMassEngineISMTest::RunTest(const FString& Paramet
 		}
 
 		// Next frame with 0 batched entities transitions N -> 0 without destroying the group entity.
-		VisComp->BeginVisualChanges();
-		VisComp->EndVisualChanges();
+		RepSubsystem->BeginVisualChanges();
+		RepSubsystem->EndVisualChanges();
 		EndOfFrameSubsystem->SendEndOfFrameUpdates();
 		FlushRenderingCommands();
 
@@ -265,9 +309,9 @@ bool FMassRepresentationMovableMassEngineISMTest::RunTest(const FString& Paramet
 		UTEST_NOT_NULL(TEXT("Near group fragment after 0-instance frame"), NearISM);
 		UTEST_EQUAL(TEXT("NumLiveInstances dropped to 0"), NearISM->NumLiveInstances, 0);
 
-		VisComp->BeginVisualChanges();
+		RepSubsystem->BeginVisualChanges();
 		Info.AddBatchedTransform(EntityA, CurA, PrevA, 0.5f);
-		VisComp->EndVisualChanges();
+		RepSubsystem->EndVisualChanges();
 		EndOfFrameSubsystem->SendEndOfFrameUpdates();
 		FlushRenderingCommands();
 
@@ -277,9 +321,9 @@ bool FMassRepresentationMovableMassEngineISMTest::RunTest(const FString& Paramet
 	}
 
 	// Invalidate render state then drop to 0 before recreate: must gate out proxy creation instead of attaching stale DataProxy.
-	VisComp->DirtyVisuals();
-	VisComp->BeginVisualChanges();
-	VisComp->EndVisualChanges();
+	RepSubsystem->DirtyStaticMeshInstances();
+	RepSubsystem->BeginVisualChanges();
+	RepSubsystem->EndVisualChanges();
 	EndOfFrameSubsystem->SendEndOfFrameUpdates();
 	FlushRenderingCommands();
 
@@ -289,15 +333,15 @@ bool FMassRepresentationMovableMassEngineISMTest::RunTest(const FString& Paramet
 			EntityManager.GetFragmentDataPtr<FMassPrimitiveRenderStateFragment>(NearGroupEntity);
 		UTEST_NOT_NULL(TEXT("Near group render state fragment after dirty+empty"), RenderState);
 		UTEST_TRUE(TEXT("Near group has render state helper after dirty+empty"), RenderState->HasRenderStateHelper());
-		UTEST_FALSE(TEXT("Empty group after DirtyVisuals stays gated out"), RenderState->GetRenderStateHelper().IsRenderStateCreated());
+		UTEST_FALSE(TEXT("Empty group after DirtyStaticMeshInstances stays gated out"), RenderState->GetRenderStateHelper().IsRenderStateCreated());
 	}
 
 	{
 		FMassInstancedStaticMeshInfoArrayView ISMInfos = RepSubsystem->GetMutableInstancedStaticMeshInfos();
 		FMassInstancedStaticMeshInfo& Info = ISMInfos[DescHandle.ToIndex()];
-		VisComp->BeginVisualChanges();
+		RepSubsystem->BeginVisualChanges();
 		Info.AddBatchedTransform(FMassEntityHandle(1, 1), FTransform(FVector(100.0, 0.0, 0.0)), FTransform(FVector(90.0, 0.0, 0.0)), 0.5f);
-		VisComp->EndVisualChanges();
+		RepSubsystem->EndVisualChanges();
 	}
 	EndOfFrameSubsystem->SendEndOfFrameUpdates();
 	FlushRenderingCommands();
@@ -346,9 +390,8 @@ bool FMassRepresentationStationaryAndExternalISMCTest::RunTest(const FString& Pa
 	UMassEntitySubsystem* EntitySubsystem = TestWorld.EntitySubsystem;
 	UMassRepresentationSubsystem* RepSubsystem = TestWorld.RepSubsystem;
 	UMassEndOfFrameSubsystem* EndOfFrameSubsystem = TestWorld.EndOfFrameSubsystem;
-	UMassVisualizationComponent* VisComp = TestWorld.VisComp;
 
-	// Stationary Mass-owned desc (bRequiresExternalInstanceIDTracking = true) -> DynamicManagedGroup, 0 ISMCs created.
+	// Stationary Mass-owned desc (bRequiresExternalInstanceIDTracking = true) -> DynamicManagedGroup, 0 AMassVisualizers created.
 	FStaticMeshInstanceVisualizationDesc StationaryDesc;
 	FMassStaticMeshInstanceVisualizationMeshDesc& MeshDesc = StationaryDesc.Meshes.AddDefaulted_GetRef();
 	MeshDesc.Mesh = CubeMesh;
@@ -361,8 +404,9 @@ bool FMassRepresentationStationaryAndExternalISMCTest::RunTest(const FString& Pa
 	const FStaticMeshInstanceVisualizationDescHandle StationaryHandle = RepSubsystem->FindOrAddStaticMeshDesc(StationaryDesc);
 	UTEST_TRUE(TEXT("Stationary desc registered"), StationaryHandle.IsValid());
 
-	VisComp->BeginVisualChanges();
-	UTEST_EQUAL(TEXT("Zero ISMCs created for stationary MassEngine desc"), CountOwnedISMComponents(VisComp->GetOwner()), 0);
+	RepSubsystem->BeginVisualChanges();
+	UTEST_NULL(TEXT("No visualization component for stationary MassEngine desc"), RepSubsystem->GetVisualizationComponent());
+	UTEST_EQUAL(TEXT("Zero AMassVisualizer actors for stationary MassEngine desc"), CountVisualizerActors(TestWorld.World, RepSubsystem), 0);
 
 	FMassEntityManager& EntityManager = EntitySubsystem->GetMutableEntityManager();
 	FMassEntityHandle GroupEntity;
@@ -385,7 +429,7 @@ bool FMassRepresentationStationaryAndExternalISMCTest::RunTest(const FString& Pa
 		Range->AddInstance(EntityB, FTransform(FVector(20.0, 0.0, 0.0)));
 		Range->AddBatchedCustomDataFloats(StationaryDesc.CustomDataFloats, {});
 
-		VisComp->EndVisualChanges();
+		RepSubsystem->EndVisualChanges();
 		EndOfFrameSubsystem->SendEndOfFrameUpdates();
 		FlushRenderingCommands();
 
@@ -393,9 +437,9 @@ bool FMassRepresentationStationaryAndExternalISMCTest::RunTest(const FString& Pa
 		UTEST_TRUE(TEXT("Stationary visual info after add"), UE::MassEngine::Mesh::TryGetISMGroupVisualInfo(EntityManager, GroupEntity, VisualInfo));
 		UTEST_EQUAL(TEXT("2 stationary instances live"), VisualInfo.NumLiveInstances, 2);
 
-		VisComp->BeginVisualChanges();
+		RepSubsystem->BeginVisualChanges();
 		StationaryInfo.RemoveInstance(EntityA, 0.0f);
-		VisComp->EndVisualChanges();
+		RepSubsystem->EndVisualChanges();
 		EndOfFrameSubsystem->SendEndOfFrameUpdates();
 		FlushRenderingCommands();
 
@@ -404,17 +448,21 @@ bool FMassRepresentationStationaryAndExternalISMCTest::RunTest(const FString& Pa
 		UTEST_EQUAL(TEXT("1 stationary instance left after removal"), VisualInfo.NumLiveInstances, 1);
 	}
 
-	// Verify external-ISMC registration (InstancedActors path) still coexists when UseMassEngineISM is on.
-	UInstancedStaticMeshComponent* ExternalISMC = NewObject<UInstancedStaticMeshComponent>(VisComp->GetOwner());
+	// Verify external-ISMC registration (InstancedActors path) still coexists when UseMassEngineISM is on without spawning AMassVisualizer.
+	AActor* ExternalOwner = TestWorld.World->SpawnActor<AActor>();
+	UTEST_NOT_NULL(TEXT("Transient external ISMC owner actor"), ExternalOwner);
+	UInstancedStaticMeshComponent* ExternalISMC = NewObject<UInstancedStaticMeshComponent>(ExternalOwner);
 	ExternalISMC->SetStaticMesh(CubeMesh);
 	ExternalISMC->RegisterComponent();
 	const FStaticMeshInstanceVisualizationDescHandle ExternalHandle = RepSubsystem->AddVisualDescWithISMComponent(StationaryDesc, *ExternalISMC);
 	UTEST_TRUE(TEXT("External ISMC desc registered alongside MassEngine desc"), ExternalHandle.IsValid());
 	UTEST_NOT_NULL(TEXT("GetISMCSharedDataForInstancedStaticMesh resolves external ISMC")
 		, RepSubsystem->GetISMCSharedDataForInstancedStaticMesh(ExternalISMC));
+	UTEST_NULL(TEXT("External ISMC does not spawn AMassVisualizer"), RepSubsystem->GetVisualizationComponent());
 
 	RepSubsystem->RemoveVisualDesc(ExternalHandle);
 	ExternalISMC->DestroyComponent();
+	ExternalOwner->Destroy();
 	RepSubsystem->RemoveVisualDesc(StationaryHandle);
 	EndOfFrameSubsystem->SendEndOfFrameUpdates();
 	return true;
@@ -445,10 +493,10 @@ bool FMassRepresentationForEachVisibleStaticMeshVisualTest::RunTest(const FStrin
 		int32 Renderers = 0;
 		int32 Instances = 0;
 	};
-	auto GatherCounts = [](const UMassVisualizationComponent& Comp) -> TMap<const UStaticMesh*, FMeshVisualCount>
+	auto GatherCounts = [](const UMassRepresentationSubsystem& Subsystem) -> TMap<const UStaticMesh*, FMeshVisualCount>
 	{
 		TMap<const UStaticMesh*, FMeshVisualCount> Counts;
-		Comp.ForEachVisibleStaticMeshVisual([&Counts](const UStaticMesh& Mesh, const int32 InstanceCount)
+		Subsystem.ForEachVisibleStaticMeshVisual([&Counts](const UStaticMesh& Mesh, const int32 InstanceCount)
 		{
 			FMeshVisualCount& Entry = Counts.FindOrAdd(&Mesh);
 			++Entry.Renderers;
@@ -468,7 +516,6 @@ bool FMassRepresentationForEachVisibleStaticMeshVisualTest::RunTest(const FStrin
 		}
 
 		UMassRepresentationSubsystem* RepSubsystem = TestWorldISMC.RepSubsystem;
-		UMassVisualizationComponent* VisComp = TestWorldISMC.VisComp;
 
 		FStaticMeshInstanceVisualizationDesc Desc;
 		FMassStaticMeshInstanceVisualizationMeshDesc& MeshDesc = Desc.Meshes.AddDefaulted_GetRef();
@@ -480,7 +527,7 @@ bool FMassRepresentationForEachVisibleStaticMeshVisualTest::RunTest(const FStrin
 		const FStaticMeshInstanceVisualizationDescHandle DescHandle = RepSubsystem->FindOrAddStaticMeshDesc(Desc);
 		UTEST_TRUE(TEXT("ISMC phase desc registered"), DescHandle.IsValid());
 
-		VisComp->BeginVisualChanges();
+		RepSubsystem->BeginVisualChanges();
 		UInstancedStaticMeshComponent* OwnedISMC = nullptr;
 		{
 			FMassInstancedStaticMeshInfoArrayView ISMInfos = RepSubsystem->GetMutableInstancedStaticMeshInfos();
@@ -492,45 +539,45 @@ bool FMassRepresentationForEachVisibleStaticMeshVisualTest::RunTest(const FStrin
 			UTEST_FALSE(TEXT("ISMC phase LOD range has static mesh refs"), Range->StaticMeshRefs.IsEmpty());
 			OwnedISMC = Range->StaticMeshRefs[0].ResolveObjectPtrEvenIfGarbage();
 		}
-		VisComp->EndVisualChanges();
+		RepSubsystem->EndVisualChanges();
 
 		UTEST_NOT_NULL(TEXT("ISMC phase created component"), OwnedISMC);
 
-		TMap<const UStaticMesh*, FMeshVisualCount> Counts = GatherCounts(*VisComp);
+		TMap<const UStaticMesh*, FMeshVisualCount> Counts = GatherCounts(*RepSubsystem);
 		UTEST_EQUAL(TEXT("ISMC phase mesh count"), Counts.Num(), 1);
 		UTEST_EQUAL(TEXT("ISMC phase cube renderers"), Counts.FindRef(CubeMesh).Renderers, 1);
 		UTEST_EQUAL(TEXT("ISMC phase cube instances"), Counts.FindRef(CubeMesh).Instances, 2);
 
 		// Empty frame preserves 0-instance renderer callback.
-		VisComp->BeginVisualChanges();
-		VisComp->EndVisualChanges();
-		Counts = GatherCounts(*VisComp);
+		RepSubsystem->BeginVisualChanges();
+		RepSubsystem->EndVisualChanges();
+		Counts = GatherCounts(*RepSubsystem);
 		UTEST_EQUAL(TEXT("ISMC phase 0-instance cube renderers"), Counts.FindRef(CubeMesh).Renderers, 1);
 		UTEST_EQUAL(TEXT("ISMC phase 0-instance cube instances"), Counts.FindRef(CubeMesh).Instances, 0);
 
 		// Repopulate 1 instance and verify visibility/registration filters.
-		VisComp->BeginVisualChanges();
+		RepSubsystem->BeginVisualChanges();
 		{
 			FMassInstancedStaticMeshInfoArrayView ISMInfos = RepSubsystem->GetMutableInstancedStaticMeshInfos();
 			ISMInfos[DescHandle.ToIndex()].AddBatchedTransform(FMassEntityHandle(1, 1)
 				, FTransform(FVector(100.0, 0.0, 0.0)), FTransform(FVector(100.0, 0.0, 0.0)), 0.5f);
 		}
-		VisComp->EndVisualChanges();
+		RepSubsystem->EndVisualChanges();
 
 		OwnedISMC->SetVisibility(false);
-		UTEST_EQUAL(TEXT("Invisible ISMC skipped"), GatherCounts(*VisComp).Num(), 0);
+		UTEST_EQUAL(TEXT("Invisible ISMC skipped"), GatherCounts(*RepSubsystem).Num(), 0);
 		OwnedISMC->SetVisibility(true);
-		UTEST_EQUAL(TEXT("Restored visible ISMC reported"), GatherCounts(*VisComp).FindRef(CubeMesh).Instances, 1);
+		UTEST_EQUAL(TEXT("Restored visible ISMC reported"), GatherCounts(*RepSubsystem).FindRef(CubeMesh).Instances, 1);
 
 		OwnedISMC->SetHiddenInGame(true);
-		UTEST_EQUAL(TEXT("HiddenInGame ISMC skipped"), GatherCounts(*VisComp).Num(), 0);
+		UTEST_EQUAL(TEXT("HiddenInGame ISMC skipped"), GatherCounts(*RepSubsystem).Num(), 0);
 		OwnedISMC->SetHiddenInGame(false);
-		UTEST_EQUAL(TEXT("Restored non-hidden ISMC reported"), GatherCounts(*VisComp).FindRef(CubeMesh).Instances, 1);
+		UTEST_EQUAL(TEXT("Restored non-hidden ISMC reported"), GatherCounts(*RepSubsystem).FindRef(CubeMesh).Instances, 1);
 
 		OwnedISMC->UnregisterComponent();
-		UTEST_EQUAL(TEXT("Unregistered ISMC skipped"), GatherCounts(*VisComp).Num(), 0);
+		UTEST_EQUAL(TEXT("Unregistered ISMC skipped"), GatherCounts(*RepSubsystem).Num(), 0);
 		OwnedISMC->RegisterComponent();
-		UTEST_EQUAL(TEXT("Re-registered ISMC reported"), GatherCounts(*VisComp).FindRef(CubeMesh).Instances, 1);
+		UTEST_EQUAL(TEXT("Re-registered ISMC reported"), GatherCounts(*RepSubsystem).FindRef(CubeMesh).Instances, 1);
 
 		RepSubsystem->RemoveVisualDesc(DescHandle);
 	}
@@ -548,7 +595,6 @@ bool FMassRepresentationForEachVisibleStaticMeshVisualTest::RunTest(const FStrin
 		UMassEntitySubsystem* EntitySubsystem = TestWorldMassEngine.EntitySubsystem;
 		UMassRepresentationSubsystem* RepSubsystem = TestWorldMassEngine.RepSubsystem;
 		UMassEndOfFrameSubsystem* EndOfFrameSubsystem = TestWorldMassEngine.EndOfFrameSubsystem;
-		UMassVisualizationComponent* VisComp = TestWorldMassEngine.VisComp;
 
 		FStaticMeshInstanceVisualizationDesc DenseDesc;
 		FMassStaticMeshInstanceVisualizationMeshDesc& DenseMeshDesc = DenseDesc.Meshes.AddDefaulted_GetRef();
@@ -569,7 +615,9 @@ bool FMassRepresentationForEachVisibleStaticMeshVisualTest::RunTest(const FStrin
 		const FStaticMeshInstanceVisualizationDescHandle ManagedHandle = RepSubsystem->FindOrAddStaticMeshDesc(ManagedDesc);
 		UTEST_TRUE(TEXT("Managed desc registered"), ManagedHandle.IsValid());
 
-		UInstancedStaticMeshComponent* ExternalISMC = NewObject<UInstancedStaticMeshComponent>(VisComp->GetOwner());
+		AActor* ExternalOwner = TestWorldMassEngine.World->SpawnActor<AActor>();
+		UTEST_NOT_NULL(TEXT("External ISMC owner actor"), ExternalOwner);
+		UInstancedStaticMeshComponent* ExternalISMC = NewObject<UInstancedStaticMeshComponent>(ExternalOwner);
 		ExternalISMC->SetStaticMesh(SphereMesh);
 		ExternalISMC->RegisterComponent();
 		FStaticMeshInstanceVisualizationDesc ExternalDesc;
@@ -582,7 +630,8 @@ bool FMassRepresentationForEachVisibleStaticMeshVisualTest::RunTest(const FStrin
 		const FStaticMeshInstanceVisualizationDescHandle ExternalHandle = RepSubsystem->AddVisualDescWithISMComponent(ExternalDesc, *ExternalISMC);
 		UTEST_TRUE(TEXT("External ISMC desc registered"), ExternalHandle.IsValid());
 
-		VisComp->BeginVisualChanges();
+		RepSubsystem->BeginVisualChanges();
+		UTEST_NULL(TEXT("Coexistence phase spawns no visualization component"), RepSubsystem->GetVisualizationComponent());
 		FMassEntityHandle CubeGroupEntity;
 		{
 			FMassInstancedStaticMeshInfoArrayView ISMInfos = RepSubsystem->GetMutableInstancedStaticMeshInfos();
@@ -607,11 +656,11 @@ bool FMassRepresentationForEachVisibleStaticMeshVisualTest::RunTest(const FStrin
 			UTEST_NOT_NULL(TEXT("External ISMC LOD range"), ExternalRange);
 			ExternalRange->AddInstance(FMassEntityHandle(20, 1), FTransform(FVector(50.0, 0.0, 0.0)));
 		}
-		VisComp->EndVisualChanges();
+		RepSubsystem->EndVisualChanges();
 		EndOfFrameSubsystem->SendEndOfFrameUpdates();
 		FlushRenderingCommands();
 
-		TMap<const UStaticMesh*, FMeshVisualCount> Counts = GatherCounts(*VisComp);
+		TMap<const UStaticMesh*, FMeshVisualCount> Counts = GatherCounts(*RepSubsystem);
 		UTEST_EQUAL(TEXT("Coexistence mesh count"), Counts.Num(), 3);
 		UTEST_EQUAL(TEXT("Dense Cube renderers"), Counts.FindRef(CubeMesh).Renderers, 1);
 		UTEST_EQUAL(TEXT("Dense Cube instances"), Counts.FindRef(CubeMesh).Instances, 2);
@@ -621,12 +670,12 @@ bool FMassRepresentationForEachVisibleStaticMeshVisualTest::RunTest(const FStrin
 		UTEST_EQUAL(TEXT("External Sphere instances"), Counts.FindRef(SphereMesh).Instances, 1);
 
 		// Empty frame drops Dense Cube to 0 while preserving renderer callback and keeping Cylinder + Sphere intact.
-		VisComp->BeginVisualChanges();
-		VisComp->EndVisualChanges();
+		RepSubsystem->BeginVisualChanges();
+		RepSubsystem->EndVisualChanges();
 		EndOfFrameSubsystem->SendEndOfFrameUpdates();
 		FlushRenderingCommands();
 
-		Counts = GatherCounts(*VisComp);
+		Counts = GatherCounts(*RepSubsystem);
 		UTEST_EQUAL(TEXT("0-instance coexistence mesh count"), Counts.Num(), 3);
 		UTEST_EQUAL(TEXT("0-instance Dense Cube renderers"), Counts.FindRef(CubeMesh).Renderers, 1);
 		UTEST_EQUAL(TEXT("0-instance Dense Cube instances"), Counts.FindRef(CubeMesh).Instances, 0);
@@ -634,13 +683,13 @@ bool FMassRepresentationForEachVisibleStaticMeshVisualTest::RunTest(const FStrin
 		UTEST_EQUAL(TEXT("External Sphere unchanged"), Counts.FindRef(SphereMesh).Instances, 1);
 
 		// Repopulate Cube with 1 instance so visibility filtering runs on a live group.
-		VisComp->BeginVisualChanges();
+		RepSubsystem->BeginVisualChanges();
 		{
 			FMassInstancedStaticMeshInfoArrayView ISMInfos = RepSubsystem->GetMutableInstancedStaticMeshInfos();
 			ISMInfos[DenseHandle.ToIndex()].AddBatchedTransform(FMassEntityHandle(1, 1)
 				, FTransform(FVector(100.0, 0.0, 0.0)), FTransform(FVector(100.0, 0.0, 0.0)), 0.5f);
 		}
-		VisComp->EndVisualChanges();
+		RepSubsystem->EndVisualChanges();
 		EndOfFrameSubsystem->SendEndOfFrameUpdates();
 		FlushRenderingCommands();
 
@@ -650,13 +699,13 @@ bool FMassRepresentationForEachVisibleStaticMeshVisualTest::RunTest(const FStrin
 		FMassRenderPrimitiveFragment* RenderPrimitive = EntityManager.GetFragmentDataPtr<FMassRenderPrimitiveFragment>(CubeGroupEntity);
 		UTEST_NOT_NULL(TEXT("Cube group FMassRenderPrimitiveFragment"), RenderPrimitive);
 		RenderPrimitive->bIsVisible = false;
-		Counts = GatherCounts(*VisComp);
+		Counts = GatherCounts(*RepSubsystem);
 		UTEST_FALSE(TEXT("Invisible MassEngine group skipped"), Counts.Contains(CubeMesh));
 		UTEST_EQUAL(TEXT("Cylinder still reported when Cube invisible"), Counts.FindRef(CylinderMesh).Instances, 3);
 		UTEST_EQUAL(TEXT("Sphere still reported when Cube invisible"), Counts.FindRef(SphereMesh).Instances, 1);
 
 		RenderPrimitive->bIsVisible = true;
-		Counts = GatherCounts(*VisComp);
+		Counts = GatherCounts(*RepSubsystem);
 		UTEST_EQUAL(TEXT("Restored visible MassEngine group reported"), Counts.FindRef(CubeMesh).Instances, 1);
 
 		// FMassVisualizationMeshFragment::HiddenInGame = true via const-shared-fragment swap skips Cube group.
@@ -669,23 +718,24 @@ bool FMassRepresentationForEachVisibleStaticMeshVisualTest::RunTest(const FStrin
 		UTEST_TRUE(TEXT("Swapped HiddenInGame=true const shared fragment")
 			, EntityManager.SwapConstSharedFragmentForEntity(CubeGroupEntity, EntityManager.GetOrCreateConstSharedFragment(HiddenVisMesh)));
 
-		Counts = GatherCounts(*VisComp);
+		Counts = GatherCounts(*RepSubsystem);
 		UTEST_FALSE(TEXT("HiddenInGame MassEngine group skipped"), Counts.Contains(CubeMesh));
 		UTEST_EQUAL(TEXT("Cylinder still reported when Cube hidden in game"), Counts.FindRef(CylinderMesh).Instances, 3);
 		UTEST_EQUAL(TEXT("Sphere still reported when Cube hidden in game"), Counts.FindRef(SphereMesh).Instances, 1);
 
 		UTEST_TRUE(TEXT("Restored HiddenInGame=false const shared fragment")
 			, EntityManager.SwapConstSharedFragmentForEntity(CubeGroupEntity, EntityManager.GetOrCreateConstSharedFragment(RestoredVisMesh)));
-		Counts = GatherCounts(*VisComp);
+		Counts = GatherCounts(*RepSubsystem);
 		UTEST_EQUAL(TEXT("Restored non-hidden MassEngine group reported"), Counts.FindRef(CubeMesh).Instances, 1);
 
 		RepSubsystem->RemoveVisualDesc(ExternalHandle);
 		ExternalISMC->DestroyComponent();
+		ExternalOwner->Destroy();
 		RepSubsystem->RemoveVisualDesc(DenseHandle);
 		RepSubsystem->RemoveVisualDesc(ManagedHandle);
 		EndOfFrameSubsystem->SendEndOfFrameUpdates();
 
-		UTEST_EQUAL(TEXT("All visuals removed -> zero callbacks"), GatherCounts(*VisComp).Num(), 0);
+		UTEST_EQUAL(TEXT("All visuals removed -> zero callbacks"), GatherCounts(*RepSubsystem).Num(), 0);
 	}
 
 	return true;
@@ -721,7 +771,6 @@ bool FMassRepresentationSubInstanceBatchingParityTest::RunTest(const FString& Pa
 		}
 
 		UMassRepresentationSubsystem* RepSubsystem = TestWorldISMC.RepSubsystem;
-		UMassVisualizationComponent* VisComp = TestWorldISMC.VisComp;
 
 		FStaticMeshInstanceVisualizationDesc Desc;
 		FMassStaticMeshInstanceVisualizationMeshDesc& MeshDesc = Desc.Meshes.AddDefaulted_GetRef();
@@ -733,7 +782,7 @@ bool FMassRepresentationSubInstanceBatchingParityTest::RunTest(const FString& Pa
 		const FStaticMeshInstanceVisualizationDescHandle DescHandle = RepSubsystem->FindOrAddStaticMeshDesc(Desc);
 		UTEST_TRUE(TEXT("ISMC phase desc registered"), DescHandle.IsValid());
 
-		VisComp->BeginVisualChanges();
+		RepSubsystem->BeginVisualChanges();
 		UInstancedStaticMeshComponent* OwnedISMC = nullptr;
 		{
 			FMassInstancedStaticMeshInfoArrayView ISMInfos = RepSubsystem->GetMutableInstancedStaticMeshInfos();
@@ -753,7 +802,7 @@ bool FMassRepresentationSubInstanceBatchingParityTest::RunTest(const FString& Pa
 				Info.AddBatchedCustomData(CustomVal, 0.5f);
 			}
 		}
-		VisComp->EndVisualChanges();
+		RepSubsystem->EndVisualChanges();
 
 		UTEST_EQUAL(TEXT("ISMC renders all 4 sub-instances for EntityA"), OwnedISMC->GetInstanceCount(), 4);
 		UTEST_EQUAL(TEXT("ISMC custom data float count"), OwnedISMC->NumCustomDataFloats, 1);
@@ -795,7 +844,7 @@ bool FMassRepresentationSubInstanceBatchingParityTest::RunTest(const FString& Pa
 		}
 
 		// Frame 2: Update all 4 lights + submit a same-frame duplicate of (EntityA, 1) (legacy-only dedup).
-		VisComp->BeginVisualChanges();
+		RepSubsystem->BeginVisualChanges();
 		{
 			FMassInstancedStaticMeshInfoArrayView ISMInfos = RepSubsystem->GetMutableInstancedStaticMeshInfos();
 			FMassInstancedStaticMeshInfo& Info = ISMInfos[DescHandle.ToIndex()];
@@ -811,7 +860,7 @@ bool FMassRepresentationSubInstanceBatchingParityTest::RunTest(const FString& Pa
 			Info.AddBatchedTransform(EntityA, DupT, DupT, 0.5f, -1.0f, 1u);
 			Info.AddBatchedCustomData(DupCustomVal, 0.5f);
 		}
-		VisComp->EndVisualChanges();
+		RepSubsystem->EndVisualChanges();
 
 		if (!VerifyISMCTransformsAndCustomData({ 500.0, 600.0, 700.0, 800.0 }, { 20.0f, 21.0f, 22.0f, 23.0f }
 			, TEXT("Frame 2 ISMC updated 4 sub-instances + same-frame dup dedup")))
@@ -820,7 +869,7 @@ bool FMassRepresentationSubInstanceBatchingParityTest::RunTest(const FString& Pa
 		}
 
 		// Frame 3: Partial removal (omit SubIndex 2).
-		VisComp->BeginVisualChanges();
+		RepSubsystem->BeginVisualChanges();
 		{
 			FMassInstancedStaticMeshInfoArrayView ISMInfos = RepSubsystem->GetMutableInstancedStaticMeshInfos();
 			FMassInstancedStaticMeshInfo& Info = ISMInfos[DescHandle.ToIndex()];
@@ -832,7 +881,7 @@ bool FMassRepresentationSubInstanceBatchingParityTest::RunTest(const FString& Pa
 				Info.AddBatchedCustomData(CustomVal, 0.5f);
 			}
 		}
-		VisComp->EndVisualChanges();
+		RepSubsystem->EndVisualChanges();
 
 		if (!VerifyISMCTransformsAndCustomData({ 500.0, 600.0, 800.0 }, { 30.0f, 31.0f, 33.0f }, TEXT("Frame 3 ISMC partial removal (3 left)")))
 		{
@@ -840,7 +889,7 @@ bool FMassRepresentationSubInstanceBatchingParityTest::RunTest(const FString& Pa
 		}
 
 		// Frame 4: Transition >0 -> 0-only (only EntityB with default SubIndex 0) must purge EntityA's SubInstanceToPrimitiveIdMap entries.
-		VisComp->BeginVisualChanges();
+		RepSubsystem->BeginVisualChanges();
 		{
 			FMassInstancedStaticMeshInfoArrayView ISMInfos = RepSubsystem->GetMutableInstancedStaticMeshInfos();
 			FMassInstancedStaticMeshInfo& Info = ISMInfos[DescHandle.ToIndex()];
@@ -849,7 +898,7 @@ bool FMassRepresentationSubInstanceBatchingParityTest::RunTest(const FString& Pa
 			Info.AddBatchedTransform(EntityB, TB, TB, 0.5f);
 			Info.AddBatchedCustomData(CustomB, 0.5f);
 		}
-		VisComp->EndVisualChanges();
+		RepSubsystem->EndVisualChanges();
 
 		if (!VerifyISMCTransformsAndCustomData({ 1200.0 }, { 40.0f }, TEXT("Frame 4 ISMC >0 -> 0-only transition")))
 		{
@@ -857,7 +906,7 @@ bool FMassRepresentationSubInstanceBatchingParityTest::RunTest(const FString& Pa
 		}
 
 		// Frame 5: Transition 0-only -> >0 (only EntityA SubIndex 1 at slot 0), then add EntityB SubIndex 0 at slot 1.
-		VisComp->BeginVisualChanges();
+		RepSubsystem->BeginVisualChanges();
 		{
 			FMassInstancedStaticMeshInfoArrayView ISMInfos = RepSubsystem->GetMutableInstancedStaticMeshInfos();
 			FMassInstancedStaticMeshInfo& Info = ISMInfos[DescHandle.ToIndex()];
@@ -866,10 +915,10 @@ bool FMassRepresentationSubInstanceBatchingParityTest::RunTest(const FString& Pa
 			Info.AddBatchedTransform(EntityA, TA1, TA1, 0.5f, -1.0f, 1u);
 			Info.AddBatchedCustomData(CustomA1, 0.5f);
 		}
-		VisComp->EndVisualChanges();
+		RepSubsystem->EndVisualChanges();
 		UTEST_EQUAL(TEXT("Frame 5a ISMC 0-only -> >0 count"), OwnedISMC->GetInstanceCount(), 1);
 
-		VisComp->BeginVisualChanges();
+		RepSubsystem->BeginVisualChanges();
 		{
 			FMassInstancedStaticMeshInfoArrayView ISMInfos = RepSubsystem->GetMutableInstancedStaticMeshInfos();
 			FMassInstancedStaticMeshInfo& Info = ISMInfos[DescHandle.ToIndex()];
@@ -883,13 +932,13 @@ bool FMassRepresentationSubInstanceBatchingParityTest::RunTest(const FString& Pa
 			Info.AddBatchedTransform(EntityB, TB, TB, 0.5f);
 			Info.AddBatchedCustomData(CustomB, 0.5f);
 		}
-		VisComp->EndVisualChanges();
+		RepSubsystem->EndVisualChanges();
 		UTEST_EQUAL(TEXT("Frame 5b ISMC count"), OwnedISMC->GetInstanceCount(), 2);
 
 		// Frame 6: Explicit Info.RemoveInstance(EntityA) while re-adding (EntityA, 1) and keeping (EntityB, 0).
 		// ProcessRemoves clears (EntityA, 1) from SubInstanceToPrimitiveIdMap and swap-moves EntityB into slot 0.
 		// Deferred add then appends (EntityA, 1) at slot 1.
-		VisComp->BeginVisualChanges();
+		RepSubsystem->BeginVisualChanges();
 		{
 			FMassInstancedStaticMeshInfoArrayView ISMInfos = RepSubsystem->GetMutableInstancedStaticMeshInfos();
 			FMassInstancedStaticMeshInfo& Info = ISMInfos[DescHandle.ToIndex()];
@@ -903,7 +952,7 @@ bool FMassRepresentationSubInstanceBatchingParityTest::RunTest(const FString& Pa
 			Info.AddBatchedTransform(EntityB, TB, TB, 0.5f);
 			Info.AddBatchedCustomData(CustomB, 0.5f);
 		}
-		VisComp->EndVisualChanges();
+		RepSubsystem->EndVisualChanges();
 		UTEST_EQUAL(TEXT("Frame 6 ISMC count after RemoveInstance + re-add"), OwnedISMC->GetInstanceCount(), 2);
 		{
 			FTransform Slot0Transform;
@@ -915,14 +964,14 @@ bool FMassRepresentationSubInstanceBatchingParityTest::RunTest(const FString& Pa
 		}
 
 		// Explicit RemoveInstance with empty batch leaves 0 instances (both maps cleared).
-		VisComp->BeginVisualChanges();
+		RepSubsystem->BeginVisualChanges();
 		{
 			FMassInstancedStaticMeshInfoArrayView ISMInfos = RepSubsystem->GetMutableInstancedStaticMeshInfos();
 			FMassInstancedStaticMeshInfo& Info = ISMInfos[DescHandle.ToIndex()];
 			Info.RemoveInstance(EntityA, 0.5f);
 			Info.RemoveInstance(EntityB, 0.5f);
 		}
-		VisComp->EndVisualChanges();
+		RepSubsystem->EndVisualChanges();
 		UTEST_EQUAL(TEXT("Frame 7 ISMC count after full RemoveInstance"), OwnedISMC->GetInstanceCount(), 0);
 
 		RepSubsystem->RemoveVisualDesc(DescHandle);
@@ -941,7 +990,6 @@ bool FMassRepresentationSubInstanceBatchingParityTest::RunTest(const FString& Pa
 		UMassEntitySubsystem* EntitySubsystem = TestWorldMassEngine.EntitySubsystem;
 		UMassRepresentationSubsystem* RepSubsystem = TestWorldMassEngine.RepSubsystem;
 		UMassEndOfFrameSubsystem* EndOfFrameSubsystem = TestWorldMassEngine.EndOfFrameSubsystem;
-		UMassVisualizationComponent* VisComp = TestWorldMassEngine.VisComp;
 
 		FStaticMeshInstanceVisualizationDesc Desc;
 		FMassStaticMeshInstanceVisualizationMeshDesc& MeshDesc = Desc.Meshes.AddDefaulted_GetRef();
@@ -953,8 +1001,9 @@ bool FMassRepresentationSubInstanceBatchingParityTest::RunTest(const FString& Pa
 		const FStaticMeshInstanceVisualizationDescHandle DescHandle = RepSubsystem->FindOrAddStaticMeshDesc(Desc);
 		UTEST_TRUE(TEXT("MassEngine phase desc registered"), DescHandle.IsValid());
 
-		VisComp->BeginVisualChanges();
-		UTEST_EQUAL(TEXT("Zero ISMCs created in MassEngine phase"), CountOwnedISMComponents(VisComp->GetOwner()), 0);
+		RepSubsystem->BeginVisualChanges();
+		UTEST_NULL(TEXT("No visualization component in MassEngine phase"), RepSubsystem->GetVisualizationComponent());
+		UTEST_EQUAL(TEXT("Zero AMassVisualizer actors in MassEngine phase"), CountVisualizerActors(TestWorldMassEngine.World, RepSubsystem), 0);
 
 		FMassEntityHandle GroupEntity;
 		{
@@ -995,7 +1044,7 @@ bool FMassRepresentationSubInstanceBatchingParityTest::RunTest(const FString& Pa
 				, SharedData->GetStaticMeshInstanceCustomFloats()[Index], 10.0f + static_cast<float>(Index));
 		}
 
-		VisComp->EndVisualChanges();
+		RepSubsystem->EndVisualChanges();
 
 		FMassEntityManager& EntityManager = EntitySubsystem->GetMutableEntityManager();
 		UE::MassEngine::Mesh::FMassISMGroupVisualInfo PreEOFInfo;
@@ -1034,7 +1083,7 @@ bool FMassRepresentationSubInstanceBatchingParityTest::RunTest(const FString& Pa
 		}
 
 		// Update frame with 3 sub-instances (partial removal) and verify live proxy updates cleanly.
-		VisComp->BeginVisualChanges();
+		RepSubsystem->BeginVisualChanges();
 		{
 			FMassInstancedStaticMeshInfoArrayView ISMInfos = RepSubsystem->GetMutableInstancedStaticMeshInfos();
 			FMassInstancedStaticMeshInfo& Info = ISMInfos[DescHandle.ToIndex()];
@@ -1046,7 +1095,7 @@ bool FMassRepresentationSubInstanceBatchingParityTest::RunTest(const FString& Pa
 				Info.AddBatchedCustomData(CustomVal, 0.5f);
 			}
 		}
-		VisComp->EndVisualChanges();
+		RepSubsystem->EndVisualChanges();
 		EndOfFrameSubsystem->SendEndOfFrameUpdates();
 		FlushRenderingCommands();
 
@@ -1102,7 +1151,7 @@ bool FMassRepresentationCustomISMComponentClassFallbackAndLatchTest::RunTest(con
 	UTEST_NOT_NULL(TEXT("Engine sphere mesh"), SphereMesh);
 
 	UMassRepresentationSubsystem* RepSubsystem = TestWorld.RepSubsystem;
-	UMassVisualizationComponent* VisComp = TestWorld.VisComp;
+	UTEST_NULL(TEXT("No visualizer before custom fallback construction"), RepSubsystem->GetVisualizationComponent());
 
 	// Standard UInstancedStaticMeshComponent routes through MassEngine;
 	// custom subclass (UHierarchicalInstancedStaticMeshComponent) falls back to ISMC.
@@ -1126,7 +1175,7 @@ bool FMassRepresentationCustomISMComponentClassFallbackAndLatchTest::RunTest(con
 	UTEST_TRUE(TEXT("Custom ISMC subclass desc handle valid"), CustomHandle.IsValid());
 	UTEST_NOT_EQUAL(TEXT("Standard and custom class descs do not alias"), StandardHandle, CustomHandle);
 
-	// Toggle CVar off mid-session: latched component must remain on MassEngine without corrupting pending or new descs.
+	// Toggle CVar off mid-session: latched subsystem must remain on MassEngine without corrupting pending or new descs.
 	ScopedCVar.Set(false);
 
 	FStaticMeshInstanceVisualizationDesc LateNullClassDesc;
@@ -1138,10 +1187,12 @@ bool FMassRepresentationCustomISMComponentClassFallbackAndLatchTest::RunTest(con
 	const FStaticMeshInstanceVisualizationDescHandle LateHandle = RepSubsystem->FindOrAddStaticMeshDesc(LateNullClassDesc);
 	UTEST_TRUE(TEXT("Latched MassEngine subsystem validates null ISMComponentClass after CVar toggled off")
 		, RepSubsystem->IsStaticMeshDescValid(LateNullClassDesc));
-	UTEST_TRUE(TEXT("Latched MassEngine component still accepts null ISMComponentClass after CVar toggled off"), LateHandle.IsValid());
+	UTEST_TRUE(TEXT("Latched MassEngine subsystem still accepts null ISMComponentClass after CVar toggled off"), LateHandle.IsValid());
 
-	VisComp->BeginVisualChanges();
+	RepSubsystem->BeginVisualChanges();
 
+	UMassVisualizationComponent* VisComp = RepSubsystem->GetVisualizationComponent();
+	UTEST_NOT_NULL(TEXT("Visualizer lazily spawned for custom HISM fallback"), VisComp);
 	UTEST_EQUAL(TEXT("Exactly 1 ISMC created (only for custom HISM subclass)"), CountOwnedISMComponents(VisComp->GetOwner()), 1);
 	{
 		FMassInstancedStaticMeshInfoArrayView ISMInfos = RepSubsystem->GetMutableInstancedStaticMeshInfos();
@@ -1195,7 +1246,6 @@ bool FMassRepresentationPartiallyValidMultiMeshDescTest::RunTest(const FString& 
 	UTEST_NOT_NULL(TEXT("Engine cube mesh"), CubeMesh);
 
 	UMassRepresentationSubsystem* RepSubsystem = TestWorld.RepSubsystem;
-	UMassVisualizationComponent* VisComp = TestWorld.VisComp;
 	FMassEntityManager& EntityManager = TestWorld.EntitySubsystem->GetMutableEntityManager();
 
 	// Multi-mesh desc where entry 0 is valid and entry 1 has Mesh == nullptr (still valid via IsValidForBackend).
@@ -1216,7 +1266,7 @@ bool FMassRepresentationPartiallyValidMultiMeshDescTest::RunTest(const FString& 
 	UTEST_TRUE(TEXT("Partially valid multi-mesh desc registered"), DescHandle.IsValid());
 
 	AddExpectedMessagePlain(TEXT("skipping mesh entry with null StaticMesh"), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 1);
-	VisComp->BeginVisualChanges();
+	RepSubsystem->BeginVisualChanges();
 
 	FMassEntityHandle GroupEntity;
 	{
@@ -1235,7 +1285,7 @@ bool FMassRepresentationPartiallyValidMultiMeshDescTest::RunTest(const FString& 
 
 		Info.AddBatchedTransform(FMassEntityHandle(1, 1), FTransform(FVector(100.0, 0.0, 0.0)), FTransform(FVector(100.0, 0.0, 0.0)), 0.5f);
 	}
-	VisComp->EndVisualChanges();
+	RepSubsystem->EndVisualChanges();
 	TestWorld.EndOfFrameSubsystem->SendEndOfFrameUpdates();
 	FlushRenderingCommands();
 
@@ -1274,7 +1324,6 @@ bool FMassRepresentationExternallyDestroyedGroupTest::RunTest(const FString& Par
 	UTEST_NOT_NULL(TEXT("Cube mesh"), CubeMesh);
 
 	UMassRepresentationSubsystem* RepSubsystem = TestWorld.RepSubsystem;
-	UMassVisualizationComponent* VisComp = TestWorld.VisComp;
 	FMassEntityManager& EntityManager = TestWorld.EntitySubsystem->GetMutableEntityManager();
 
 	auto MakeCubeDesc = [CubeMesh](const float MinLOD, const float MaxLOD)
@@ -1291,7 +1340,7 @@ bool FMassRepresentationExternallyDestroyedGroupTest::RunTest(const FString& Par
 	const FStaticMeshInstanceVisualizationDescHandle Handle1 = RepSubsystem->FindOrAddStaticMeshDesc(MakeCubeDesc(0.0f, 2.0f));
 	UTEST_TRUE(TEXT("Handle1 valid"), Handle1.IsValid());
 
-	VisComp->BeginVisualChanges();
+	RepSubsystem->BeginVisualChanges();
 	FMassEntityHandle GroupEntity1;
 	{
 		FMassInstancedStaticMeshInfoArrayView ISMInfos = RepSubsystem->GetMutableInstancedStaticMeshInfos();
@@ -1303,7 +1352,7 @@ bool FMassRepresentationExternallyDestroyedGroupTest::RunTest(const FString& Par
 		ISMInfos[Handle1.ToIndex()].AddBatchedTransform(FMassEntityHandle(1, 1)
 			, FTransform(FVector(100.0, 0.0, 0.0)), FTransform(FVector(100.0, 0.0, 0.0)), 0.5f);
 	}
-	VisComp->EndVisualChanges();
+	RepSubsystem->EndVisualChanges();
 	UTEST_TRUE(TEXT("GroupEntity1 valid"), EntityManager.IsEntityValid(GroupEntity1));
 
 	// Externally destroy GroupEntity1 and submit two frames of updates; expect exactly one warning.
@@ -1313,20 +1362,20 @@ bool FMassRepresentationExternallyDestroyedGroupTest::RunTest(const FString& Par
 	AddExpectedMessagePlain(TEXT("dropping dense updates for mesh"), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 1);
 	for (int32 FrameIndex = 0; FrameIndex < 2; ++FrameIndex)
 	{
-		VisComp->BeginVisualChanges();
+		RepSubsystem->BeginVisualChanges();
 		{
 			FMassInstancedStaticMeshInfoArrayView ISMInfos = RepSubsystem->GetMutableInstancedStaticMeshInfos();
 			ISMInfos[Handle1.ToIndex()].AddBatchedTransform(FMassEntityHandle(1, 1)
 				, FTransform(FVector(200.0, 0.0, 0.0)), FTransform(FVector(100.0, 0.0, 0.0)), 0.5f);
 		}
-		VisComp->EndVisualChanges();
+		RepSubsystem->EndVisualChanges();
 	}
 
 	// Register a later desc with identical backend key (different LOD range); must bind to a fresh live group instead of dead GroupEntity1.
 	const FStaticMeshInstanceVisualizationDescHandle Handle2 = RepSubsystem->FindOrAddStaticMeshDesc(MakeCubeDesc(2.0f, 4.0f));
 	UTEST_TRUE(TEXT("Handle2 valid"), Handle2.IsValid());
 
-	VisComp->BeginVisualChanges();
+	RepSubsystem->BeginVisualChanges();
 	FMassEntityHandle GroupEntity2;
 	{
 		FMassInstancedStaticMeshInfoArrayView ISMInfos = RepSubsystem->GetMutableInstancedStaticMeshInfos();
@@ -1338,7 +1387,7 @@ bool FMassRepresentationExternallyDestroyedGroupTest::RunTest(const FString& Par
 		ISMInfos[Handle2.ToIndex()].AddBatchedTransform(FMassEntityHandle(2, 1)
 			, FTransform(FVector(300.0, 0.0, 0.0)), FTransform(FVector(300.0, 0.0, 0.0)), 2.5f);
 	}
-	VisComp->EndVisualChanges();
+	RepSubsystem->EndVisualChanges();
 	TestWorld.EndOfFrameSubsystem->SendEndOfFrameUpdates();
 	FlushRenderingCommands();
 
@@ -1386,12 +1435,11 @@ bool FMassRepresentationDefaultUseMassEngineISMTest::RunTest(const FString& Para
 	}
 
 	UMassRepresentationSubsystem* RepSubsystem = TestWorld.RepSubsystem;
-	UMassVisualizationComponent* VisComp = TestWorld.VisComp;
-	UTEST_EQUAL(TEXT("UMassVisualizationComponent latches active UseMassEngineISM state")
-		, VisComp->UsesMassEngineISM()
+	UTEST_EQUAL(TEXT("UMassRepresentationSubsystem latches active UseMassEngineISM state")
+		, RepSubsystem->UsesMassEngineISM()
 		, UE::Mass::Representation::ShouldUseMassEngineISM());
 
-	if (VisComp->UsesMassEngineISM())
+	if (RepSubsystem->UsesMassEngineISM())
 	{
 		UStaticMesh* CubeMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
 		UTEST_NOT_NULL(TEXT("Engine cube mesh"), CubeMesh);
@@ -1406,14 +1454,440 @@ bool FMassRepresentationDefaultUseMassEngineISMTest::RunTest(const FString& Para
 		const FStaticMeshInstanceVisualizationDescHandle DescHandle = RepSubsystem->FindOrAddStaticMeshDesc(Desc);
 		UTEST_TRUE(TEXT("Default MassEngine backend registers null-ISMComponentClass desc"), DescHandle.IsValid());
 
-		VisComp->BeginVisualChanges();
-		UTEST_EQUAL(TEXT("Default MassEngine backend creates zero ISMCs"), CountOwnedISMComponents(VisComp->GetOwner()), 0);
-		VisComp->EndVisualChanges();
+		RepSubsystem->BeginVisualChanges();
+		UTEST_NULL(TEXT("Default MassEngine backend spawns no visualization component"), RepSubsystem->GetVisualizationComponent());
+		UTEST_EQUAL(TEXT("Default MassEngine backend spawns zero AMassVisualizer actors"), CountVisualizerActors(TestWorld.World, RepSubsystem), 0);
+		RepSubsystem->EndVisualChanges();
 
 		RepSubsystem->RemoveVisualDesc(DescHandle);
 		TestWorld.EndOfFrameSubsystem->SendEndOfFrameUpdates();
 	}
 
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMassRepresentationZeroVisualizersAcrossMassEngineAndTeardownTest
+	, "System.Mass.Representation.MassEngineISM.ZeroVisualizersAcrossMassEngineExternalISMCAndTeardown"
+	, EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+bool FMassRepresentationZeroVisualizersAcrossMassEngineAndTeardownTest::RunTest(const FString& Parameters)
+{
+	using namespace MassRepresentationISMTests;
+
+	FScopedUseMassEngineISMCVar ScopedCVar;
+	if (!ScopedCVar.Initialize(*this))
+	{
+		return false;
+	}
+	ScopedCVar.Set(true);
+
+	UStaticMesh* CubeMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+	UStaticMesh* SphereMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+	UTEST_NOT_NULL(TEXT("Cube mesh"), CubeMesh);
+	UTEST_NOT_NULL(TEXT("Sphere mesh"), SphereMesh);
+
+	FScopedMassRepresentationTestWorld TestWorld;
+	if (!TestWorld.Initialize(*this))
+	{
+		return false;
+	}
+
+	UMassRepresentationSubsystem* RepSubsystem = TestWorld.RepSubsystem;
+	FMassEntityManager& EntityManager = TestWorld.EntitySubsystem->GetMutableEntityManager();
+
+	UTEST_NULL(TEXT("No visualization component after world init"), RepSubsystem->GetVisualizationComponent());
+	UTEST_EQUAL(TEXT("Zero AMassVisualizer actors after world init"), CountVisualizerActors(TestWorld.World, RepSubsystem), 0);
+
+	FStaticMeshInstanceVisualizationDesc MassEngineDesc;
+	FMassStaticMeshInstanceVisualizationMeshDesc& MassEngineMesh = MassEngineDesc.Meshes.AddDefaulted_GetRef();
+	MassEngineMesh.Mesh = CubeMesh;
+	MassEngineMesh.ISMComponentClass = nullptr;
+	MassEngineMesh.MinLODSignificance = 0.0f;
+	MassEngineMesh.MaxLODSignificance = 4.0f;
+	const FStaticMeshInstanceVisualizationDescHandle MassEngineHandle = RepSubsystem->FindOrAddStaticMeshDesc(MassEngineDesc);
+	UTEST_TRUE(TEXT("MassEngine desc registered"), MassEngineHandle.IsValid());
+
+	AActor* ExternalOwner = TestWorld.World->SpawnActor<AActor>();
+	UTEST_NOT_NULL(TEXT("Transient external owner actor"), ExternalOwner);
+	UInstancedStaticMeshComponent* ExternalISMC = NewObject<UInstancedStaticMeshComponent>(ExternalOwner);
+	ExternalISMC->SetStaticMesh(SphereMesh);
+	ExternalISMC->RegisterComponent();
+
+	FStaticMeshInstanceVisualizationDesc ExternalDesc;
+	FMassStaticMeshInstanceVisualizationMeshDesc& ExternalMesh = ExternalDesc.Meshes.AddDefaulted_GetRef();
+	ExternalMesh.Mesh = SphereMesh;
+	ExternalMesh.bRequiresExternalInstanceIDTracking = true;
+	ExternalMesh.MinLODSignificance = 0.0f;
+	ExternalMesh.MaxLODSignificance = 4.0f;
+	const FStaticMeshInstanceVisualizationDescHandle ExternalHandle = RepSubsystem->AddVisualDescWithISMComponent(ExternalDesc, *ExternalISMC);
+	UTEST_TRUE(TEXT("External ISMC desc registered"), ExternalHandle.IsValid());
+
+	RepSubsystem->BeginVisualChanges();
+	UTEST_NULL(TEXT("No visualization component after MassEngine + external ISMC BeginVisualChanges"), RepSubsystem->GetVisualizationComponent());
+	UTEST_EQUAL(TEXT("Zero AMassVisualizer actors after BeginVisualChanges"), CountVisualizerActors(TestWorld.World, RepSubsystem), 0);
+
+	FMassEntityHandle GroupEntity;
+	{
+		FMassInstancedStaticMeshInfoArrayView Infos = RepSubsystem->GetMutableInstancedStaticMeshInfos();
+		const FMassLODSignificanceRange* MassEngineRange = Infos[MassEngineHandle.ToIndex()].GetLODSignificanceRange(0.5f);
+		UTEST_NOT_NULL(TEXT("MassEngine range"), MassEngineRange);
+		UTEST_FALSE(TEXT("MassEngine range refs"), MassEngineRange->StaticMeshRefs.IsEmpty());
+		GroupEntity = MassEngineRange->StaticMeshRefs[0].GetMassEntity();
+		Infos[MassEngineHandle.ToIndex()].AddBatchedTransform(FMassEntityHandle(1, 1)
+			, FTransform(FVector(100.0, 0.0, 0.0)), FTransform(FVector(100.0, 0.0, 0.0)), 0.5f);
+
+		FMassLODSignificanceRange* ExternalRange = Infos[ExternalHandle.ToIndex()].GetLODSignificanceRange(0.5f);
+		UTEST_NOT_NULL(TEXT("External range"), ExternalRange);
+		ExternalRange->AddInstance(FMassEntityHandle(2, 1), FTransform(FVector(200.0, 0.0, 0.0)));
+	}
+	RepSubsystem->EndVisualChanges();
+	TestWorld.EndOfFrameSubsystem->SendEndOfFrameUpdates();
+
+	UTEST_TRUE(TEXT("MassEngine group entity active"), EntityManager.IsEntityActive(GroupEntity));
+	UTEST_EQUAL(TEXT("External ISMC has 1 instance"), ExternalISMC->GetInstanceCount(), 1);
+	UTEST_EQUAL(TEXT("Still zero AMassVisualizer actors"), CountVisualizerActors(TestWorld.World, RepSubsystem), 0);
+
+	// OnWorldCleanup(bCleanupResources=true) clears subsystem static-mesh state and destroys MassEngine groups without destroying external ISMCs.
+	const TWeakObjectPtr<UInstancedStaticMeshComponent> WeakExternalISMC(ExternalISMC);
+	FWorldDelegates::OnWorldCleanup.Broadcast(TestWorld.World, /*bSessionEnded=*/true, /*bCleanupResources=*/true);
+	UTEST_FALSE(TEXT("MassEngine group destroyed by OnWorldCleanup"), EntityManager.IsEntityValid(GroupEntity));
+	UTEST_TRUE(TEXT("External ISMC was not destroyed by subsystem teardown"), WeakExternalISMC.IsValid() && WeakExternalISMC->IsRegistered());
+	UTEST_EQUAL(TEXT("Mass-tracked instances removed from external ISMC on teardown"), ExternalISMC->GetInstanceCount(), 0);
+	UTEST_EQUAL(TEXT("Zero AMassVisualizer actors during teardown"), CountVisualizerActors(TestWorld.World, RepSubsystem), 0);
+
+	// Post-cleanup RemoveVisualDesc returns cleanly without tripping an ensure.
+	RepSubsystem->RemoveVisualDesc(MassEngineHandle);
+	RepSubsystem->RemoveVisualDesc(ExternalHandle);
+
+	ExternalISMC->DestroyComponent();
+	ExternalOwner->Destroy();
+	TestWorld.DestroyNow();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMassRepresentationLazyLegacyVisualizerAndEndPlayScrubTest
+	, "System.Mass.Representation.MassEngineISM.LazyLegacyISMCVisualizerAndEndPlayScrubPreservesMassEngineAndExternal"
+	, EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+bool FMassRepresentationLazyLegacyVisualizerAndEndPlayScrubTest::RunTest(const FString& Parameters)
+{
+	using namespace MassRepresentationISMTests;
+
+	FScopedUseMassEngineISMCVar ScopedCVar;
+	if (!ScopedCVar.Initialize(*this))
+	{
+		return false;
+	}
+	ScopedCVar.Set(true);
+
+	UStaticMesh* CubeMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+	UStaticMesh* SphereMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+	UStaticMesh* CylinderMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
+	UTEST_NOT_NULL(TEXT("Cube mesh"), CubeMesh);
+	UTEST_NOT_NULL(TEXT("Sphere mesh"), SphereMesh);
+	UTEST_NOT_NULL(TEXT("Cylinder mesh"), CylinderMesh);
+
+	FScopedMassRepresentationTestWorld TestWorld;
+	if (!TestWorld.Initialize(*this))
+	{
+		return false;
+	}
+
+	UMassRepresentationSubsystem* RepSubsystem = TestWorld.RepSubsystem;
+	FMassEntityManager& EntityManager = TestWorld.EntitySubsystem->GetMutableEntityManager();
+
+	// 1. MassEngine desc.
+	FStaticMeshInstanceVisualizationDesc MassEngineDesc;
+	FMassStaticMeshInstanceVisualizationMeshDesc& MassEngineMesh = MassEngineDesc.Meshes.AddDefaulted_GetRef();
+	MassEngineMesh.Mesh = CubeMesh;
+	MassEngineMesh.ISMComponentClass = nullptr;
+	MassEngineMesh.MinLODSignificance = 0.0f;
+	MassEngineMesh.MaxLODSignificance = 4.0f;
+	const FStaticMeshInstanceVisualizationDescHandle MassEngineHandle = RepSubsystem->FindOrAddStaticMeshDesc(MassEngineDesc);
+	UTEST_TRUE(TEXT("MassEngine handle valid"), MassEngineHandle.IsValid());
+
+	// 2. External ISMC desc owned by a transient test actor.
+	AActor* ExternalOwner = TestWorld.World->SpawnActor<AActor>();
+	UTEST_NOT_NULL(TEXT("External owner actor"), ExternalOwner);
+	UInstancedStaticMeshComponent* ExternalISMC = NewObject<UInstancedStaticMeshComponent>(ExternalOwner);
+	ExternalISMC->SetStaticMesh(SphereMesh);
+	ExternalISMC->RegisterComponent();
+
+	FStaticMeshInstanceVisualizationDesc ExternalDesc;
+	FMassStaticMeshInstanceVisualizationMeshDesc& ExternalMesh = ExternalDesc.Meshes.AddDefaulted_GetRef();
+	ExternalMesh.Mesh = SphereMesh;
+	ExternalMesh.bRequiresExternalInstanceIDTracking = true;
+	ExternalMesh.MinLODSignificance = 0.0f;
+	ExternalMesh.MaxLODSignificance = 4.0f;
+	const FStaticMeshInstanceVisualizationDescHandle ExternalHandle = RepSubsystem->AddVisualDescWithISMComponent(ExternalDesc, *ExternalISMC);
+	UTEST_TRUE(TEXT("External handle valid"), ExternalHandle.IsValid());
+
+	// 3. Two custom-subclass descs sharing one visualizer-owned legacy ISMC across two LOD ranges.
+	FStaticMeshInstanceVisualizationDesc LegacyLOD0Desc;
+	FMassStaticMeshInstanceVisualizationMeshDesc& LegacyLOD0Mesh = LegacyLOD0Desc.Meshes.AddDefaulted_GetRef();
+	LegacyLOD0Mesh.Mesh = CylinderMesh;
+	LegacyLOD0Mesh.ISMComponentClass = UHLODInstancedStaticMeshComponent::StaticClass();
+	LegacyLOD0Mesh.MinLODSignificance = 0.0f;
+	LegacyLOD0Mesh.MaxLODSignificance = 2.0f;
+
+	FStaticMeshInstanceVisualizationDesc LegacyLOD1Desc;
+	FMassStaticMeshInstanceVisualizationMeshDesc& LegacyLOD1Mesh = LegacyLOD1Desc.Meshes.AddDefaulted_GetRef();
+	LegacyLOD1Mesh.Mesh = CylinderMesh;
+	LegacyLOD1Mesh.ISMComponentClass = UHLODInstancedStaticMeshComponent::StaticClass();
+	LegacyLOD1Mesh.MinLODSignificance = 2.0f;
+	LegacyLOD1Mesh.MaxLODSignificance = 4.0f;
+
+	const FStaticMeshInstanceVisualizationDescHandle LegacyHandle0 = RepSubsystem->FindOrAddStaticMeshDesc(LegacyLOD0Desc);
+	const FStaticMeshInstanceVisualizationDescHandle LegacyHandle1 = RepSubsystem->FindOrAddStaticMeshDesc(LegacyLOD1Desc);
+	UTEST_TRUE(TEXT("LegacyHandle0 valid"), LegacyHandle0.IsValid());
+	UTEST_TRUE(TEXT("LegacyHandle1 valid"), LegacyHandle1.IsValid());
+
+	// 4. Mixed-backend descriptor combining a visualizer-owned legacy ISMC and a MassEngine mesh.
+	FStaticMeshInstanceVisualizationDesc MixedDesc;
+	FMassStaticMeshInstanceVisualizationMeshDesc& MixedLegacyMesh = MixedDesc.Meshes.AddDefaulted_GetRef();
+	MixedLegacyMesh.Mesh = CylinderMesh;
+	MixedLegacyMesh.ISMComponentClass = UHLODInstancedStaticMeshComponent::StaticClass();
+	MixedLegacyMesh.MinLODSignificance = 0.0f;
+	MixedLegacyMesh.MaxLODSignificance = 1.5f;
+	FMassStaticMeshInstanceVisualizationMeshDesc& MixedMassEngineMesh = MixedDesc.Meshes.AddDefaulted_GetRef();
+	MixedMassEngineMesh.Mesh = SphereMesh;
+	MixedMassEngineMesh.ISMComponentClass = nullptr;
+	MixedMassEngineMesh.MinLODSignificance = 1.5f;
+	MixedMassEngineMesh.MaxLODSignificance = 4.0f;
+	const FStaticMeshInstanceVisualizationDescHandle MixedHandle = RepSubsystem->FindOrAddStaticMeshDesc(MixedDesc);
+	UTEST_TRUE(TEXT("MixedHandle valid"), MixedHandle.IsValid());
+
+	// Visualizer is not spawned until BeginVisualChanges constructs the legacy ISMC.
+	UTEST_NULL(TEXT("No visualization component before BeginVisualChanges"), RepSubsystem->GetVisualizationComponent());
+	UTEST_EQUAL(TEXT("Zero AMassVisualizer actors before BeginVisualChanges"), CountVisualizerActors(TestWorld.World, RepSubsystem), 0);
+
+	RepSubsystem->BeginVisualChanges();
+
+	UMassVisualizationComponent* VisComp = RepSubsystem->GetVisualizationComponent();
+	UTEST_NOT_NULL(TEXT("Visualizer lazily spawned for legacy ISMC"), VisComp);
+	UTEST_EQUAL(TEXT("Exactly 1 AMassVisualizer actor spawned"), CountVisualizerActors(TestWorld.World, RepSubsystem), 1);
+	AActor* VisualizerActor = VisComp->GetOwner();
+	UTEST_NOT_NULL(TEXT("Visualizer actor owner"), VisualizerActor);
+	UTEST_EQUAL(TEXT("Exactly 1 shared legacy ISMC owned by visualizer"), CountOwnedISMComponents(VisualizerActor), 1);
+
+	FMassEntityHandle MassEngineGroupEntity;
+	FMassEntityHandle MixedMassEngineGroupEntity;
+	UInstancedStaticMeshComponent* SharedLegacyISMC = nullptr;
+	{
+		FMassInstancedStaticMeshInfoArrayView Infos = RepSubsystem->GetMutableInstancedStaticMeshInfos();
+		const FMassLODSignificanceRange* MassEngineRange = Infos[MassEngineHandle.ToIndex()].GetLODSignificanceRange(0.5f);
+		UTEST_NOT_NULL(TEXT("MassEngine range"), MassEngineRange);
+		MassEngineGroupEntity = MassEngineRange->StaticMeshRefs[0].GetMassEntity();
+
+		const FMassLODSignificanceRange* MixedMassEngineRange = Infos[MixedHandle.ToIndex()].GetLODSignificanceRange(2.5f);
+		UTEST_NOT_NULL(TEXT("Mixed MassEngine range"), MixedMassEngineRange);
+		UTEST_FALSE(TEXT("Mixed MassEngine range has refs"), MixedMassEngineRange->StaticMeshRefs.IsEmpty());
+		MixedMassEngineGroupEntity = MixedMassEngineRange->StaticMeshRefs[0].GetMassEntity();
+		UTEST_TRUE(TEXT("Mixed MassEngine group entity valid"), EntityManager.IsEntityActive(MixedMassEngineGroupEntity));
+
+		const FMassLODSignificanceRange* LegacyRange0 = Infos[LegacyHandle0.ToIndex()].GetLODSignificanceRange(0.5f);
+		const FMassLODSignificanceRange* LegacyRange1 = Infos[LegacyHandle1.ToIndex()].GetLODSignificanceRange(2.5f);
+		UTEST_NOT_NULL(TEXT("LegacyRange0"), LegacyRange0);
+		UTEST_NOT_NULL(TEXT("LegacyRange1"), LegacyRange1);
+		UTEST_TRUE(TEXT("Both legacy descs share one ISMC key"), LegacyRange0->StaticMeshRefs[0] == LegacyRange1->StaticMeshRefs[0]);
+		SharedLegacyISMC = LegacyRange0->StaticMeshRefs[0].ResolveObjectPtrEvenIfGarbage();
+		UTEST_NOT_NULL(TEXT("SharedLegacyISMC resolved"), SharedLegacyISMC);
+
+		Infos[MassEngineHandle.ToIndex()].AddBatchedTransform(FMassEntityHandle(1, 1)
+			, FTransform(FVector(100.0, 0.0, 0.0)), FTransform(FVector(100.0, 0.0, 0.0)), 0.5f);
+		Infos[ExternalHandle.ToIndex()].GetLODSignificanceRange(0.5f)->AddInstance(FMassEntityHandle(2, 1), FTransform(FVector(200.0, 0.0, 0.0)));
+		Infos[LegacyHandle0.ToIndex()].AddBatchedTransform(FMassEntityHandle(3, 1)
+			, FTransform(FVector(300.0, 0.0, 0.0)), FTransform(FVector(300.0, 0.0, 0.0)), 0.5f);
+	}
+	RepSubsystem->EndVisualChanges();
+	TestWorld.EndOfFrameSubsystem->SendEndOfFrameUpdates();
+
+	UTEST_EQUAL(TEXT("External ISMC rendered 1 instance"), ExternalISMC->GetInstanceCount(), 1);
+	UTEST_EQUAL(TEXT("SharedLegacyISMC rendered 1 instance"), SharedLegacyISMC->GetInstanceCount(), 1);
+
+	// Destroy AMassVisualizer mid-game: must scrub both shared legacy descs without respawning visualizer,
+	// while keeping MassEngine group and external ISMC live and updatable.
+	UTEST_TRUE(TEXT("Destroy AMassVisualizer mid-game"), VisualizerActor->Destroy());
+	UTEST_NULL(TEXT("Visualizer does not respawn on non-eager subsystem"), RepSubsystem->GetVisualizationComponent());
+	UTEST_EQUAL(TEXT("Zero AMassVisualizer actors after Destroy"), CountVisualizerActors(TestWorld.World, RepSubsystem), 0);
+	UTEST_NULL(TEXT("SharedLegacyISMC scrubbed from shared data map"), RepSubsystem->GetISMCSharedDataForInstancedStaticMesh(SharedLegacyISMC));
+	UTEST_NOT_NULL(TEXT("External ISMC preserved in shared data map"), RepSubsystem->GetISMCSharedDataForInstancedStaticMesh(ExternalISMC));
+	UTEST_TRUE(TEXT("MassEngine group entity survived visualizer Destroy"), EntityManager.IsEntityActive(MassEngineGroupEntity));
+	UTEST_TRUE(TEXT("Mixed descriptor MassEngine group survived visualizer Destroy"), EntityManager.IsEntityActive(MixedMassEngineGroupEntity));
+
+	{
+		FMassInstancedStaticMeshInfoArrayView Infos = RepSubsystem->GetMutableInstancedStaticMeshInfos();
+		UTEST_FALSE(TEXT("LegacyHandle0 info scrubbed"), Infos[LegacyHandle0.ToIndex()].IsValid());
+		UTEST_FALSE(TEXT("LegacyHandle1 info scrubbed"), Infos[LegacyHandle1.ToIndex()].IsValid());
+		UTEST_TRUE(TEXT("Mixed descriptor remains valid for its surviving MassEngine range"), Infos[MixedHandle.ToIndex()].IsValid());
+		const FMassLODSignificanceRange* ScrubbedLegacyRange = Infos[MixedHandle.ToIndex()].GetLODSignificanceRange(0.5f);
+		UTEST_NOT_NULL(TEXT("Mixed descriptor keeps scrubbed LOD range slot for PrevLODSignificance lookups"), ScrubbedLegacyRange);
+		UTEST_FALSE(TEXT("Mixed descriptor scrubbed LOD range keeps placeholder slot"), ScrubbedLegacyRange->StaticMeshRefs.IsEmpty());
+		UTEST_FALSE(TEXT("Mixed descriptor scrubbed LOD range placeholder key is invalid"), ScrubbedLegacyRange->StaticMeshRefs[0].IsValid());
+		UTEST_NOT_NULL(TEXT("Mixed descriptor MassEngine LOD range preserved"), Infos[MixedHandle.ToIndex()].GetLODSignificanceRange(2.5f));
+		UTEST_TRUE(TEXT("MassEngine info remains valid"), Infos[MassEngineHandle.ToIndex()].IsValid());
+		UTEST_TRUE(TEXT("External ISMC info remains valid"), Infos[ExternalHandle.ToIndex()].IsValid());
+	}
+
+	// Subsequent frames continue updating MassEngine and external ISMC cleanly with zero visualizers,
+	// including non-default PrevLODSignificance transitions across the scrubbed range without tripping an ensure.
+	RepSubsystem->BeginVisualChanges();
+	{
+		FMassInstancedStaticMeshInfoArrayView Infos = RepSubsystem->GetMutableInstancedStaticMeshInfos();
+		Infos[MassEngineHandle.ToIndex()].AddBatchedTransform(FMassEntityHandle(1, 1)
+			, FTransform(FVector(150.0, 0.0, 0.0)), FTransform(FVector(100.0, 0.0, 0.0)), 0.5f);
+		Infos[MassEngineHandle.ToIndex()].AddBatchedTransform(FMassEntityHandle(4, 1)
+			, FTransform(FVector(250.0, 0.0, 0.0)), FTransform(FVector(250.0, 0.0, 0.0)), 0.5f);
+		Infos[MixedHandle.ToIndex()].AddBatchedTransform(FMassEntityHandle(6, 1)
+			, FTransform(FVector(450.0, 0.0, 0.0)), FTransform(FVector(450.0, 0.0, 0.0)), 2.5f, /*PrevLODSignificance=*/0.5f);
+		Infos[ExternalHandle.ToIndex()].GetLODSignificanceRange(0.5f)->AddInstance(FMassEntityHandle(5, 1), FTransform(FVector(350.0, 0.0, 0.0)));
+	}
+	RepSubsystem->EndVisualChanges();
+	TestWorld.EndOfFrameSubsystem->SendEndOfFrameUpdates();
+
+	UE::MassEngine::Mesh::FMassISMGroupVisualInfo VisualInfo;
+	UTEST_TRUE(TEXT("MassEngine group visual info after visualizer Destroy")
+		, UE::MassEngine::Mesh::TryGetISMGroupVisualInfo(EntityManager, MassEngineGroupEntity, VisualInfo));
+	UTEST_EQUAL(TEXT("MassEngine group updated to 2 live instances after visualizer Destroy"), VisualInfo.NumLiveInstances, 2);
+	UE::MassEngine::Mesh::FMassISMGroupVisualInfo MixedVisualInfo;
+	UTEST_TRUE(TEXT("Mixed MassEngine group visual info after visualizer Destroy")
+		, UE::MassEngine::Mesh::TryGetISMGroupVisualInfo(EntityManager, MixedMassEngineGroupEntity, MixedVisualInfo));
+	UTEST_EQUAL(TEXT("Mixed MassEngine group updated to 1 live instance after visualizer Destroy"), MixedVisualInfo.NumLiveInstances, 1);
+	UTEST_EQUAL(TEXT("External ISMC updated to 2 instances after visualizer Destroy"), ExternalISMC->GetInstanceCount(), 2);
+
+	// Re-registering the mixed descriptor allocates a fresh handle that reconstructs the legacy ISMC while sharing the live MassEngine group.
+	const FStaticMeshInstanceVisualizationDescHandle ReRegisteredMixedHandle = RepSubsystem->FindOrAddStaticMeshDesc(MixedDesc);
+	UTEST_TRUE(TEXT("Re-registered mixed handle valid"), ReRegisteredMixedHandle.IsValid());
+	UTEST_TRUE(TEXT("Re-registered mixed handle allocates fresh descriptor instead of partially scrubbed slot")
+		, ReRegisteredMixedHandle != MixedHandle);
+	RepSubsystem->BeginVisualChanges();
+	UTEST_NOT_NULL(TEXT("Visualizer lazily respawned for re-registered mixed descriptor"), RepSubsystem->GetVisualizationComponent());
+	{
+		FMassInstancedStaticMeshInfoArrayView Infos = RepSubsystem->GetMutableInstancedStaticMeshInfos();
+		const FMassLODSignificanceRange* NewLegacyRange = Infos[ReRegisteredMixedHandle.ToIndex()].GetLODSignificanceRange(0.5f);
+		const FMassLODSignificanceRange* NewMassEngineRange = Infos[ReRegisteredMixedHandle.ToIndex()].GetLODSignificanceRange(2.5f);
+		UTEST_NOT_NULL(TEXT("Re-registered mixed legacy range exists"), NewLegacyRange);
+		UTEST_TRUE(TEXT("Re-registered mixed legacy key is valid"), !NewLegacyRange->StaticMeshRefs.IsEmpty() && NewLegacyRange->StaticMeshRefs[0].IsValid());
+		UTEST_NOT_NULL(TEXT("Re-registered mixed MassEngine range exists"), NewMassEngineRange);
+		UTEST_TRUE(TEXT("Re-registered mixed descriptor shares existing MassEngine group")
+			, !NewMassEngineRange->StaticMeshRefs.IsEmpty() && NewMassEngineRange->StaticMeshRefs[0].GetMassEntity() == MixedMassEngineGroupEntity);
+	}
+	RepSubsystem->EndVisualChanges();
+
+	// Scrubbed legacy handles can be removed cleanly without tripping an ensure.
+	RepSubsystem->RemoveVisualDesc(ReRegisteredMixedHandle);
+	RepSubsystem->RemoveVisualDesc(LegacyHandle0);
+	RepSubsystem->RemoveVisualDesc(LegacyHandle1);
+	RepSubsystem->RemoveVisualDesc(MixedHandle);
+	RepSubsystem->RemoveVisualDesc(ExternalHandle);
+	RepSubsystem->RemoveVisualDesc(MassEngineHandle);
+	ExternalISMC->DestroyComponent();
+	ExternalOwner->Destroy();
+	TestWorld.EndOfFrameSubsystem->SendEndOfFrameUpdates();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMassRepresentationLazyISKMSpawnPreservesStaticMeshTest
+	, "System.Mass.Representation.MassEngineISM.LazyISKMSpawnPreservesStaticMeshUpdates"
+	, EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+bool FMassRepresentationLazyISKMSpawnPreservesStaticMeshTest::RunTest(const FString& Parameters)
+{
+	using namespace MassRepresentationISMTests;
+
+	FScopedUseMassEngineISMCVar ScopedCVar;
+	if (!ScopedCVar.Initialize(*this))
+	{
+		return false;
+	}
+	ScopedCVar.Set(true);
+
+	UStaticMesh* CubeMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+	UTEST_NOT_NULL(TEXT("Cube mesh"), CubeMesh);
+
+	FScopedMassRepresentationTestWorld TestWorld;
+	if (!TestWorld.Initialize(*this))
+	{
+		return false;
+	}
+
+	UMassRepresentationSubsystem* RepSubsystem = TestWorld.RepSubsystem;
+	FMassEntityManager& EntityManager = TestWorld.EntitySubsystem->GetMutableEntityManager();
+
+	// Register and drive a MassEngine static-mesh desc with zero visualizers.
+	FStaticMeshInstanceVisualizationDesc StaticDesc;
+	FMassStaticMeshInstanceVisualizationMeshDesc& StaticMeshDesc = StaticDesc.Meshes.AddDefaulted_GetRef();
+	StaticMeshDesc.Mesh = CubeMesh;
+	StaticMeshDesc.ISMComponentClass = nullptr;
+	StaticMeshDesc.MinLODSignificance = 0.0f;
+	StaticMeshDesc.MaxLODSignificance = 4.0f;
+	const FStaticMeshInstanceVisualizationDescHandle StaticHandle = RepSubsystem->FindOrAddStaticMeshDesc(StaticDesc);
+	UTEST_TRUE(TEXT("Static mesh desc registered"), StaticHandle.IsValid());
+
+	RepSubsystem->BeginVisualChanges();
+	UTEST_NULL(TEXT("No visualizer before ISKM registration"), RepSubsystem->GetVisualizationComponent());
+	UTEST_EQUAL(TEXT("Zero AMassVisualizer actors before ISKM registration"), CountVisualizerActors(TestWorld.World, RepSubsystem), 0);
+
+	FMassEntityHandle GroupEntity;
+	{
+		FMassInstancedStaticMeshInfoArrayView Infos = RepSubsystem->GetMutableInstancedStaticMeshInfos();
+		const FMassLODSignificanceRange* Range = Infos[StaticHandle.ToIndex()].GetLODSignificanceRange(0.5f);
+		UTEST_NOT_NULL(TEXT("Static mesh LOD range exists"), Range);
+		UTEST_FALSE(TEXT("Static mesh LOD range has refs"), Range->StaticMeshRefs.IsEmpty());
+		GroupEntity = Range->StaticMeshRefs[0].GetMassEntity();
+		Infos[StaticHandle.ToIndex()].AddBatchedTransform(FMassEntityHandle(1, 1)
+			, FTransform(FVector(100.0, 0.0, 0.0)), FTransform(FVector(100.0, 0.0, 0.0)), 0.5f);
+	}
+	RepSubsystem->EndVisualChanges();
+	TestWorld.EndOfFrameSubsystem->SendEndOfFrameUpdates();
+
+	// Lazily spawn AMassVisualizer by registering an ISKM desc.
+	USkeletalMesh* TransientSkelMesh = NewObject<USkeletalMesh>(GetTransientPackage());
+	UTEST_NOT_NULL(TEXT("Transient skeletal mesh"), TransientSkelMesh);
+	FSkinnedMeshInstanceVisualizationDesc SkinnedDesc;
+	FMassSkinnedMeshInstanceVisualizationMeshDesc& SkinnedMeshDesc = SkinnedDesc.Meshes.AddDefaulted_GetRef();
+	SkinnedMeshDesc.Asset = TransientSkelMesh;
+	const FSkinnedMeshInstanceVisualizationDescHandle SkinnedHandle = RepSubsystem->FindOrAddSkinnedMeshVisualizationDesc(SkinnedDesc);
+	UTEST_TRUE(TEXT("ISKM desc lazily spawned visualizer and returned valid handle"), SkinnedHandle.IsValid());
+	UTEST_NOT_NULL(TEXT("VisualizationComponent exists after ISKM registration"), RepSubsystem->GetVisualizationComponent());
+	UTEST_EQUAL(TEXT("Exactly 1 AMassVisualizer actor after ISKM registration"), CountVisualizerActors(TestWorld.World, RepSubsystem), 1);
+
+	// Static-mesh batching continues working alongside ISKM.
+	RepSubsystem->BeginVisualChanges();
+	{
+		FMassInstancedStaticMeshInfoArrayView Infos = RepSubsystem->GetMutableInstancedStaticMeshInfos();
+		Infos[StaticHandle.ToIndex()].AddBatchedTransform(FMassEntityHandle(1, 1)
+			, FTransform(FVector(120.0, 0.0, 0.0)), FTransform(FVector(100.0, 0.0, 0.0)), 0.5f);
+		Infos[StaticHandle.ToIndex()].AddBatchedTransform(FMassEntityHandle(2, 1)
+			, FTransform(FVector(220.0, 0.0, 0.0)), FTransform(FVector(220.0, 0.0, 0.0)), 0.5f);
+	}
+	RepSubsystem->EndVisualChanges();
+	TestWorld.EndOfFrameSubsystem->SendEndOfFrameUpdates();
+
+	UE::MassEngine::Mesh::FMassISMGroupVisualInfo VisualInfo;
+	UTEST_TRUE(TEXT("MassEngine group visual info alongside ISKM")
+		, UE::MassEngine::Mesh::TryGetISMGroupVisualInfo(EntityManager, GroupEntity, VisualInfo));
+	UTEST_EQUAL(TEXT("MassEngine group has 2 instances alongside ISKM"), VisualInfo.NumLiveInstances, 2);
+
+	// Destroying the ISKM visualizer leaves static-mesh updates intact.
+	AActor* VisualizerActor = RepSubsystem->GetVisualizationComponent()->GetOwner();
+	UTEST_NOT_NULL(TEXT("ISKM visualizer actor"), VisualizerActor);
+	UTEST_TRUE(TEXT("Destroy ISKM visualizer actor"), VisualizerActor->Destroy());
+	UTEST_NULL(TEXT("VisualizationComponent cleared after visualizer Destroy"), RepSubsystem->GetVisualizationComponent());
+	UTEST_TRUE(TEXT("MassEngine group entity survives ISKM visualizer Destroy"), EntityManager.IsEntityActive(GroupEntity));
+
+	RepSubsystem->BeginVisualChanges();
+	{
+		FMassInstancedStaticMeshInfoArrayView Infos = RepSubsystem->GetMutableInstancedStaticMeshInfos();
+		Infos[StaticHandle.ToIndex()].AddBatchedTransform(FMassEntityHandle(1, 1)
+			, FTransform(FVector(140.0, 0.0, 0.0)), FTransform(FVector(120.0, 0.0, 0.0)), 0.5f);
+	}
+	RepSubsystem->EndVisualChanges();
+	TestWorld.EndOfFrameSubsystem->SendEndOfFrameUpdates();
+
+	UTEST_TRUE(TEXT("MassEngine group visual info after ISKM visualizer Destroy")
+		, UE::MassEngine::Mesh::TryGetISMGroupVisualInfo(EntityManager, GroupEntity, VisualInfo));
+	UTEST_EQUAL(TEXT("MassEngine group updated to 1 instance after ISKM visualizer Destroy"), VisualInfo.NumLiveInstances, 1);
+
+	RepSubsystem->RemoveVisualDesc(StaticHandle);
+	TestWorld.EndOfFrameSubsystem->SendEndOfFrameUpdates();
 	return true;
 }
 

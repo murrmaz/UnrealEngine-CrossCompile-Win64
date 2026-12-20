@@ -13,6 +13,7 @@
 #if WITH_EDITOR
 #include "Engine/Texture2D.h"
 #include "Engine/TextureCube.h"
+#include "Engine/VolumeTexture.h"
 #include "MaterialShared.h"
 #include "Materials/MaterialExpressionMaterialFunctionCall.h"
 #include "Materials/MaterialExpressionTextureBase.h"
@@ -60,6 +61,10 @@ public:
 	// Null until LoadMaterialExpressionDefaultTextures runs: the class default objects are built before content can load.
 	virtual UTexture* GetMaterialExpressionDefaultTexture(EMaterialExpressionDefaultTexture Kind) override
 	{
+		if (Kind == EMaterialExpressionDefaultTexture::VolumeTexture)
+		{
+			return DefaultVolumeTexture;
+		}
 		if (Kind == EMaterialExpressionDefaultTexture::TextureCube)
 		{
 			return DefaultTextureCube;
@@ -69,12 +74,13 @@ public:
 
 	virtual void LoadMaterialExpressionDefaultTextures() override
 	{
-		if (DefaultTexture2D && DefaultTextureCube)
+		if (DefaultTexture2D && DefaultTextureCube && DefaultVolumeTexture)
 		{
 			return;
 		}
 		LoadRooted(DefaultTexture2D, TEXT("/Engine/EngineResources/DefaultTexture.DefaultTexture"));
 		LoadRooted(DefaultTextureCube, TEXT("/Engine/EngineResources/DefaultTextureCube.DefaultTextureCube"));
+		LoadRooted(DefaultVolumeTexture, TEXT("/Engine/EngineResources/DefaultVolumeTexture.DefaultVolumeTexture"));
 
 		// The class default objects get the texture a new expression's constructor sets, as with Engine, so that saves leave
 		// out the same textures. This covers the classes registered by now. A class registered later, or whose default object
@@ -154,6 +160,7 @@ private:
 	// Rooted, so the garbage collector keeps them.
 	UTexture2D* DefaultTexture2D = nullptr;
 	UTextureCube* DefaultTextureCube = nullptr;
+	UVolumeTexture* DefaultVolumeTexture = nullptr;
 };
 
 // Constant-initialized, so a host installed during another module's static initialization is kept.

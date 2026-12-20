@@ -24,9 +24,21 @@ namespace UE::AIE::TimePosing::Private
 		GBandOpacity,
 		TEXT("Opacity of the Time Posing band on the timelines: the full-weight band, and the falloff at full weight (scaled by the weight). Default 0.75."));
 
+	static float GBandOpacityOffset = 0.1f;
+	static FAutoConsoleVariableRef CVarBandOpacityOffset(
+		TEXT("TimePosing.BandOpacityOffset"),
+		GBandOpacityOffset,
+		TEXT("Added to the Time Posing band opacity everywhere inside the window, so the falloff is 0.1 to 0.85 instead of 0 to 0.75 by default. Also the least the falloff color shows on Time Posing colored ghosts and motion trails. Default 0.1."));
+
 	static float GetBandOpacity()
 	{
 		return FMath::Clamp(GBandOpacity, 0.0f, 1.0f);
+	}
+
+	/** Band opacity at InWeight (0-1): weight x band opacity + opacity offset, at most 1. */
+	static float GetBandOpacityAtWeight(double InWeight)
+	{
+		return FMath::Min(1.0f, static_cast<float>(InWeight) * GetBandOpacity() + GetBandOpacityOffset());
 	}
 
 	static void DrawAnchorBar(
@@ -54,7 +66,10 @@ namespace UE::AIE::TimePosing::Private
 			BarColor);
 	}
 
-	/** Falloff color with alpha = falloff weight x band opacity, sampled along the band so curved falloffs match ComputeWeight. */
+	/**
+	 * Falloff color with alpha = falloff weight x band opacity + opacity offset, sampled along the band so curved falloffs
+	 * and an alpha that reaches 1 before the middle anchor match ComputeWeight.
+	 */
 	static void DrawFalloffGradient(
 		const FTimePosingPaintContext& InCtx,
 		double LeftX,
@@ -73,8 +88,8 @@ namespace UE::AIE::TimePosing::Private
 
 		const UTimePosingSettings* Settings = GetDefault<UTimePosingSettings>();
 		const bool bLinear = !Settings || Settings->Falloff == ETimePosingFalloff::Linear;
-		const int32 NumStops = bLinear ? 2 : CurvedFalloffStops;
-		const float Opacity = GetBandOpacity();
+		const bool bAlphaSaturates = GetBandOpacity() + GetBandOpacityOffset() > 1.0f;
+		const int32 NumStops = (bLinear && !bAlphaSaturates) ? 2 : CurvedFalloffStops;
 
 		TArray<FSlateGradientStop> Stops;
 		Stops.Reserve(NumStops);
@@ -83,7 +98,7 @@ namespace UE::AIE::TimePosing::Private
 			// Alpha runs 0 at the far anchor to 1 at the middle anchor.
 			const double T = static_cast<double>(StopIndex) / static_cast<double>(NumStops - 1);
 			const double Weight = UTimePosingData::EvaluateFalloff(bAscending ? T : 1.0 - T);
-			Stops.Add(FSlateGradientStop(FVector2f(static_cast<float>(Size.X * T), 0.0f), InCtx.FalloffColor.CopyWithNewOpacity(static_cast<float>(Weight) * Opacity)));
+			Stops.Add(FSlateGradientStop(FVector2f(static_cast<float>(Size.X * T), 0.0f), InCtx.FalloffColor.CopyWithNewOpacity(GetBandOpacityAtWeight(Weight))));
 		}
 
 		FSlateDrawElement::MakeGradient(
@@ -116,12 +131,17 @@ namespace UE::AIE::TimePosing::Private
 			FillGeometry.ToPaintGeometry(),
 			FAppStyle::GetBrush(TEXT("WhiteBrush")),
 			InCtx.DrawEffects,
-			InCtx.CenterColor.CopyWithNewOpacity(GetBandOpacity()));
+			InCtx.CenterColor.CopyWithNewOpacity(GetBandOpacityAtWeight(1.0)));
 	}
 }
 
 namespace UE::AIE::TimePosing
 {
+	float GetBandOpacityOffset()
+	{
+		return FMath::Clamp(Private::GBandOpacityOffset, 0.0f, 1.0f);
+	}
+
 	FTimePosingPaintContext MakePaintContext(
 		const FGeometry& InGeometry,
 		FSlateWindowElementList& OutDrawElements,

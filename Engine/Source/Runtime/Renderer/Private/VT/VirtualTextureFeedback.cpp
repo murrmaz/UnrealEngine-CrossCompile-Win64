@@ -3,6 +3,7 @@
 
 #include "VT/VirtualTextureFeedback.h"
 
+#include "ProfilingDebugging/CountersTrace.h"
 #include "RenderGraphBuilder.h"
 #include "RenderGraphUtils.h"
 #include "VirtualTexturing.h"
@@ -14,11 +15,12 @@ static FAutoConsoleVariableRef CVarVirtualTextureFeedbackLatency(
 	TEXT("How much latency to allow in the GPU feedback pipeline before we start mapping multiple buffers to catch up."),
 	ECVF_RenderThreadSafe);
 
-DECLARE_DWORD_COUNTER_STAT(TEXT("Num Feedback Pending"), STAT_VirtualTexture_PendingFeedback, STATGROUP_VirtualTexturing);
-DECLARE_DWORD_COUNTER_STAT(TEXT("Num Feedback Writes"), STAT_VirtualTexture_WriteFeedback, STATGROUP_VirtualTexturing);
-DECLARE_DWORD_COUNTER_STAT(TEXT("Num Feedback Reads"), STAT_VirtualTexture_ReadFeedback, STATGROUP_VirtualTexturing);
-DECLARE_DWORD_COUNTER_STAT(TEXT("Num Feedback Lost Buffers"), STAT_VirtualTexture_LostFeedback, STATGROUP_VirtualTexturing);
-DECLARE_DWORD_COUNTER_STAT(TEXT("Num Feedback Lost Pages"), STAT_VirtualTexture_ReadFeedbackLostPage, STATGROUP_VirtualTexturing);
+TRACE_DECLARE_INT_COUNTER(VTFeedbackPending, TEXT("VirtualTexturing/Feedback/Pending"));
+TRACE_DECLARE_INT_COUNTER(VTFeedbackBuffersRead, TEXT("VirtualTexturing/Feedback/BuffersRead"));
+TRACE_DECLARE_INT_COUNTER(VTFeedbackPagesRead, TEXT("VirtualTexturing/Feedback/PagesRead"));
+TRACE_DECLARE_INT_COUNTER(VTFeedbackPagesLost, TEXT("VirtualTexturing/Feedback/PagesLost"));
+/** Running total of feedback buffers dropped because no transfer slot was free. */
+TRACE_DECLARE_INT_COUNTER(VTFeedbackLostBuffers, TEXT("VirtualTexturing/Feedback/LostBuffers"));
 
 /** Container for GPU fences. */
 class FFeedbackGPUFencePool
@@ -107,12 +109,10 @@ FVirtualTextureFeedback::FTransfer FVirtualTextureFeedback::ReserveTransfer(FRHI
 		return Transfer;
 	}
 
-	INC_DWORD_STAT(STAT_VirtualTexture_WriteFeedback);
-
 	// Drop the new transfer when the ring is full: the pending transfers' passes may not have recorded yet, so their fences and staging buffers must stay alive.
 	if (NumPending >= MaxTransfers)
 	{
-		INC_DWORD_STAT(STAT_VirtualTexture_LostFeedback);
+		TRACE_COUNTER_INCREMENT(VTFeedbackLostBuffers);
 		return Transfer;
 	}
 
@@ -230,9 +230,10 @@ static void FeedbackCopyAndInterleave(FUintPoint* RESTRICT InDest, uint32 const*
 
 FVirtualTextureFeedback::FMapResult FVirtualTextureFeedback::Map(FRHICommandListImmediate& RHICmdList, int32 MaxTransfersToMap)
 {
-	QUICK_SCOPE_CYCLE_COUNTER(STAT_VirtualTextureFeedback_Map);
+	TRACE_CPUPROFILER_EVENT_SCOPE(FVirtualTextureFeedback::Map);
 
 	FVirtualTextureFeedback::FMapResult MapResult;
+	uint32 NumPagesLost = 0u;
 
 	// Calculate number and size of available results.
 	int32 NumResults = 0;
@@ -273,7 +274,7 @@ FVirtualTextureFeedback::FMapResult FVirtualTextureFeedback::Map(FRHICommandList
 				MapResult.Data += 1;
 				MapResult.Size = FMath::Min(BufferWriteCount, FeedbackItemDesc.BufferSize - 1);
 
-				INC_DWORD_STAT_BY(STAT_VirtualTexture_ReadFeedbackLostPage, BufferWriteCount - MapResult.Size);
+				NumPagesLost += BufferWriteCount - MapResult.Size;
 			}
 
 			// Store index so that we can unlock staging buffer when we call Unmap().
@@ -310,14 +311,12 @@ FVirtualTextureFeedback::FMapResult FVirtualTextureFeedback::Map(FRHICommandList
 					FeedbackCopyAndInterleave(MapResult.Data + MapResult.Size, Data, BufferSize, FeedbackItemDesc.bPageAndCount);
 					MapResult.Size += BufferSize;
 
-					INC_DWORD_STAT_BY(STAT_VirtualTexture_ReadFeedbackLostPage, BufferWriteCount - BufferSize);
+					NumPagesLost += BufferWriteCount - BufferSize;
 				}
 
 				RHICmdList.UnlockStagingBuffer(StagingBuffer);
 			}
 		}
-
-		INC_DWORD_STAT_BY(STAT_VirtualTexture_ReadFeedback, NumResults);
 
 		check(MapResult.Size <= TotalReadSize)
 
@@ -326,13 +325,17 @@ FVirtualTextureFeedback::FMapResult FVirtualTextureFeedback::Map(FRHICommandList
 		ReadIndex = (ReadIndex + NumResults) % MaxTransfers;
 	}
 
+	TRACE_COUNTER_SET_ALWAYS(VTFeedbackBuffersRead, NumResults);
+	TRACE_COUNTER_SET_ALWAYS(VTFeedbackPagesRead, MapResult.Size);
+	TRACE_COUNTER_SET_ALWAYS(VTFeedbackPagesLost, NumPagesLost);
+
 	return MapResult;
 }
 
 FVirtualTextureFeedback::FMapResult FVirtualTextureFeedback::Map(FRHICommandListImmediate& RHICmdList)
 {
 	// Note that this stat for pending could vary over the frame, particularly if we Map() more than once.
-	SET_DWORD_STAT(STAT_VirtualTexture_PendingFeedback, NumPending);
+	TRACE_COUNTER_SET_ALWAYS(VTFeedbackPending, NumPending);
 
 	// Allow some slack in the pipeline before we start mapping more than one buffer.
 	// Otherwise we can get into an oscillating pattern of mapping 2 buffers, then 0 buffers, then 2 again etc.

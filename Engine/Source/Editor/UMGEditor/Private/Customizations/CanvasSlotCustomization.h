@@ -3,15 +3,13 @@
 
 #pragma once
 
-#include "Engine/Blueprint.h"
 #include "IPropertyTypeCustomization.h"
 #include "Internationalization/Text.h"
 #include "Misc/Attribute.h"
-#include "Templates/Casts.h"
 #include "Templates/SharedPointer.h"
 #include "Types/SlateEnums.h"
-#include "WidgetBlueprint.h"
 
+class FWidgetBlueprintEditor;
 class IDetailChildrenBuilder;
 class IDetailPropertyRow;
 class IPropertyHandle;
@@ -20,13 +18,13 @@ class FCanvasSlotCustomization : public IPropertyTypeCustomization
 {
 public:
 	/** Makes a new instance of this detail layout class for a specific detail view requesting it */
-	static TSharedRef<class IPropertyTypeCustomization> MakeInstance(UBlueprint* Blueprint)
+	static TSharedRef<class IPropertyTypeCustomization> MakeInstance(TSharedRef<FWidgetBlueprintEditor> InEditor)
 	{
-		return MakeShareable(new FCanvasSlotCustomization(Blueprint));
+		return MakeShareable(new FCanvasSlotCustomization(InEditor));
 	}
 
-	FCanvasSlotCustomization(UBlueprint* InBlueprint)
-		: Blueprint(Cast<UWidgetBlueprint>(InBlueprint))
+	FCanvasSlotCustomization(TSharedRef<FWidgetBlueprintEditor> InEditor)
+		: Editor(InEditor)
 	{
 	}
 	
@@ -47,6 +45,6 @@ private:
 	static FText GetOffsetLabel(TSharedPtr<IPropertyHandle> AnchorStructureHandle, EOrientation Orientation, FText NonStretchingLabel, FText StretchingLabel);
 
 private:
-	UWidgetBlueprint* Blueprint;
-	
+	TWeakPtr<FWidgetBlueprintEditor> Editor;
+
 };

@@ -704,6 +704,9 @@ private:
 	double PendingBodyFloorPushoutMag = 0.0;
 	FVector PendingBodyFloorDelta = FVector::ZeroVector;
 
+	// Set when target glue cluster holds a damped prop while PropDampingWithPushOut > 0
+	TBitArray<> DampedPropClusterTargets;
+
 	// Static pin bone data (contains data from initialize for applying pin modes)
 	TArray<FRelativePinBoneData> PinBoneData;
 	

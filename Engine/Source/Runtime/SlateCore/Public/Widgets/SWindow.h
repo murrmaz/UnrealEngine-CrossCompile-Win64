@@ -1027,6 +1027,7 @@ public:
 	 */
 	inline void SetViewportSizeDrivenByWindow(bool bDrivenByWindow)
 	{
+		const FVector2f OldViewportSize = GetViewportSize();
 		if (bDrivenByWindow)
 		{
 			ViewportSize = FVector2f::ZeroVector;
@@ -1034,6 +1035,10 @@ public:
 		else
 		{
 			ViewportSize = Size;
+		}
+		if (GetViewportSize() != OldViewportSize)
+		{
+			InvalidateRootLayout();
 		}
 	}
 	
@@ -1058,7 +1063,11 @@ public:
 	 */
 	inline void SetIndependentViewportSize(const FVector2f& VP) 
 	{
-		ViewportSize = VP;
+		if (ViewportSize != VP)
+		{
+			ViewportSize = VP;
+			InvalidateRootLayout();
+		}
 	}
 
 	void SetViewport(TSharedRef<ISlateViewport> ViewportRef)

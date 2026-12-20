@@ -8,6 +8,7 @@
 #include "DynamicMesh/DynamicMeshAttributeSet.h"
 #include "HAL/Platform.h"
 #include "Math/UnrealMathUtility.h"
+#include "Misc/Guid.h"
 #include "VectorTypes.h"
 
 #define UE_API DYNAMICMESH_API
@@ -128,6 +129,9 @@ UE_API int32 SplitSelfOverlappingUVIslands(FDynamicMesh3& Mesh, FDynamicMeshUVOv
  * @return Number of islands split, or INDEX_NONE if the layout or SampleSpacing is invalid and the layout was left unchanged
  */
 UE_API int32 SplitSelfOverlappingUVIslands(FUVElementLayout& Layout, TConstArrayView<FVector3d> VertexPositions, double SampleSpacing, int32 GrowRings = -1);
+
+/** @return A version GUID, changed whenever a code change alters SplitSelfOverlappingUVIslands results */
+UE_API FGuid GetUVOverlapRepairAlgorithmVersion();
 
 /**
  * Locally replaces the UVs of self-overlapping islands with patch-based UVs, for the whole island or a region around each overlap.

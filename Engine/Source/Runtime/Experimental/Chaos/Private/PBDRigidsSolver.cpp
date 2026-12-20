@@ -528,6 +528,9 @@ namespace PhysicsReplicationCVars
 
 		int32 DebugLogAdaptiveCoalescing = 0;
 		static FAutoConsoleVariableRef CVarResimDebugLogAdaptiveCoalescing(TEXT("p.Resim.DebugLogAdaptiveCoalescing"), DebugLogAdaptiveCoalescing, TEXT("When 1 = print log when coalescing is performed, when 2 print log each resim. Else don't print log."));
+
+		bool bSumCoalescedDynamics = true;
+		static FAutoConsoleVariableRef CVarResimSumCoalescedDynamics(TEXT("p.Resim.SumCoalescedDynamics"), bSumCoalescedDynamics, TEXT("When a coalesced resim step merges frames, sum the game thread dynamics of single particle bodies over its frames: accelerations are averaged over the frames and impulses are added, so the step gives the velocity change of the frames it merges. A velocity set on a frame restarts the sum. If false, the dynamics of the last frame that sets them apply to the whole step. Needs p.Resim.ProcessSkippedFrameProxyData."));
 	}
 }
 
@@ -2012,6 +2015,35 @@ PRAGMA_ENABLE_DEPRECATION_WARNINGS
 					RewindData->PushGTDirtyData(*Manager, DataIdx, Dirty, ShapeDirtyData);
 				}
 				Proxy->PushToPhysicsState(*Manager, DataIdx, Dirty, ShapeDirtyData, ExternalDt);
+
+				// In a coalesced resim step, replace the dynamics of this frame with the sum over the frames of the step. Without RewindData
+				// optimization, the PostPushData history keeps the pushed value, and if the last frame pushes dynamics, PostCallbacks records the sum.
+				if (CoalescedStepNumFrames > 1)
+				{
+					const FParticleDynamics* Pushed = Dirty.PropertyData.FindDynamics(*Manager, DataIdx);
+					const bool bPushedVelocities = Dirty.PropertyData.FindVelocities(*Manager, DataIdx) != nullptr;
+					if (Pushed || bPushedVelocities)
+					{
+						if (FPBDRigidParticleHandle* Rigid = Proxy->GetHandle_LowLevel()->CastToRigidParticle())
+						{
+							FParticleDynamics& Sum = CoalescedDynamicsSum.FindOrAdd(Proxy, FParticleDynamics::ZeroValue());
+							// A pushed velocity replaces what the dynamics of the earlier frames of the step added to the velocity.
+							if (bPushedVelocities)
+							{
+								Sum = FParticleDynamics::ZeroValue();
+							}
+							if (Pushed)
+							{
+								const FReal AccelerationWeight = FReal(1) / FReal(CoalescedStepNumFrames);
+								Sum.SetAcceleration(Sum.Acceleration() + Pushed->Acceleration() * AccelerationWeight);
+								Sum.SetAngularAcceleration(Sum.AngularAcceleration() + Pushed->AngularAcceleration() * AccelerationWeight);
+								Sum.SetLinearImpulseVelocity(Sum.LinearImpulseVelocity() + Pushed->LinearImpulseVelocity());
+								Sum.SetAngularImpulseVelocity(Sum.AngularImpulseVelocity() + Pushed->AngularImpulseVelocity());
+							}
+							Rigid->SetDynamics(Sum);
+						}
+					}
+				}
 			}
 			else
 			{
@@ -2471,6 +2503,12 @@ PRAGMA_ENABLE_DEPRECATION_WARNINGS
 		}
 	}
 
+	namespace ResimSkippedFrameCVars
+	{
+		bool bProcessSkippedFrameProxyData = true;
+		static FAutoConsoleVariableRef CVarResimProcessSkippedFrameProxyData(TEXT("p.Resim.ProcessSkippedFrameProxyData"), bProcessSkippedFrameProxyData, TEXT("When a coalesced resim step merges frames, process the dirty proxy data of the merged frames (particles, joints, geometry collections and cluster unions registered or changed by the game thread on those frames). If false, that data is dropped and, for example, a particle registered on a merged frame resims at its spawn pose."));
+	}
+
 	void FPBDRigidsSolver::ProcessSkippedFramePushData_Internal(FPushPhysicsData& PushData, int32 SkippedFrame)
 	{
 		// Process callback additions to keep callback lists consistent
@@ -2577,6 +2615,14 @@ PRAGMA_ENABLE_DEPRECATION_WARNINGS
 			RemovePendingDelete(PhysicsObjectUnregistrationWatchers);
 		}
 
+		// Process the dirty proxies of the skipped frame between the callbacks and the SimCommands, as ProcessPushedData_Internal does.
+		// The state is not cached first: the particles still hold the pose of the first frame of the group.
+		if (ResimSkippedFrameCVars::bProcessSkippedFrameProxyData)
+		{
+			MarshallingManager.SetConsumerData_Internal(&PushData);
+			ProcessSinglePushedData_Internal(PushData);
+		}
+
 		// Execute SimCommands for the skipped frame
 		{
 			for (FSimCallbackCommandObject*& SimCallbackObject : PushData.SimCommands)
@@ -2603,6 +2649,21 @@ PRAGMA_ENABLE_DEPRECATION_WARNINGS
 				SimCallbackObject->PostInitialize_Internal();
 			}
 		}
+	}
+
+	void FPBDRigidsSolver::BeginCoalescedDynamics_Internal(int32 NumFrames)
+	{
+		// Without the dynamics of the merged frames, the sum would scale the accelerations of the target frame down.
+		if (PhysicsReplicationCVars::ResimulationCVars::bSumCoalescedDynamics && ResimSkippedFrameCVars::bProcessSkippedFrameProxyData)
+		{
+			CoalescedStepNumFrames = NumFrames;
+		}
+	}
+
+	void FPBDRigidsSolver::EndCoalescedDynamics_Internal()
+	{
+		CoalescedDynamicsSum.Reset();
+		CoalescedStepNumFrames = 1;
 	}
 
 	void FPBDRigidsSolver::ConditionalApplyRewind_Internal()

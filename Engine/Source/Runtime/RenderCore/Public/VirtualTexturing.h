@@ -141,6 +141,13 @@ struct FAllocatedVTDescription
 	}
 };
 
+/** The fallback colors that fill a material's uniforms for a virtual texture stack that could not be allocated yet. See IRendererModule::TryAllocateVirtualTexture. */
+struct FVTAllocationFallback
+{
+	/** One FColor::DWColor per texture layer, as packed in the layer uniform of an allocated virtual texture. */
+	uint32 PackedLayerColor[VIRTUALTEXTURE_SPACE_MAXLAYERS] = {};
+};
+
 struct FVTProducerDescription
 {
 	RENDERCORE_API FVTProducerDescription();

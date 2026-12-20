@@ -32,7 +32,7 @@ FHandleIndex FHandleTable::FindChecked(const FQueryHash& Identity) const
 
 uint64 FHandleTable::GetAllocatedSize() const
 {
-	return static_cast<uint64>(Entries.Num()) * sizeof(FHandleEntry) + Indices.GetAllocatedSize();
+	return static_cast<uint64>(Entries.Num()) * sizeof(FHandleEntry) + ::GetAllocatedSize(Indices);
 }
 
 FHandleIndex FHandleTable::Add(const FQueryHash& Identity, FQueryIndex ProducingQuery)
@@ -45,7 +45,7 @@ FHandleIndex FHandleTable::Add(const FQueryHash& Identity, FQueryIndex Producing
 	FHandleEntry& Entry = Entries[static_cast<int32>(Index.Value)];
 	Entry.Identity = Identity;
 	Entry.ProducingQuery = ProducingQuery;
-	Indices.Add(Identity, Index);
+	Indices.Insert(Identity, Index);
 	return Index;
 }
 
@@ -63,7 +63,7 @@ FHandleEntry& FHandleTable::AddMetadataEntry(FHandleIndex MetadataIndex)
 	Entry.ProducingQuery = Handle.ProducingQuery;
 	Entry.State = Handle.State;
 	Entry.bDemanded = Handle.bMetadataDemanded;
-	Indices.Add(Entry.Identity, Slot);
+	Indices.Insert(Entry.Identity, Slot);
 
 	Handle.bHasMetadataEntry = true;
 	Handle.bMetadataDemanded = false;
@@ -93,5 +93,7 @@ const FHandleEntry& FHandleTable::GetMetadataEntry(FHandleIndex MetadataIndex) c
 {
 	const FHandleEntry& Handle = Entries[static_cast<int32>(MetadataIndex.GetHandle().Value)];
 	checkf(Handle.bHasMetadataEntry, TEXT("The metadata of handle %s has no entry."), *LexToString(Handle.Identity));
-	return Entries[static_cast<int32>(Indices.FindChecked(MakeMetadataIdentity(Handle.Identity)).Value)];
+	const FHandleIndex* Slot = Indices.Find(MakeMetadataIdentity(Handle.Identity));
+	check(Slot != nullptr);
+	return Entries[static_cast<int32>(Slot->Value)];
 }

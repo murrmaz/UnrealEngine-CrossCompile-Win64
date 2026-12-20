@@ -491,6 +491,52 @@ bool FControlRigEditorSequencerAnimLayerAdjustmentBlendTest::RunTest(const FStri
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FControlRigEditorSequencerAnimLayerAdjustmentBlendSharesTest,
+	"AI.ControlRigEditorSequencer.AnimLayerAdjustmentBlendShares",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FControlRigEditorSequencerAnimLayerAdjustmentBlendSharesTest::RunTest(const FString& Parameters)
+{
+	using UE::AIE::ComputeAdjustmentBlendValues;
+	const auto ExpectValues = [this](const TCHAR* InWhat, const TArray<double>& InActual, const TArray<double>& InExpected)
+	{
+		if (!TestEqual(FString::Printf(TEXT("%s: number of values"), InWhat), InActual.Num(), InExpected.Num()))
+		{
+			return;
+		}
+		for (int32 Index = 0; Index < InExpected.Num(); ++Index)
+		{
+			TestEqual(FString::Printf(TEXT("%s: value %d"), InWhat, Index), InActual[Index], InExpected[Index], 1.e-6);
+		}
+	};
+
+	// One output array for every call, so a call cannot read what an earlier one left behind.
+	TArray<double> Values;
+
+	// A base that rises and comes back counts its motion both ways, so the layer is half way at the turn.
+	ComputeAdjustmentBlendValues(TArray<double>{ 0.0, 10.0, 0.0 }, 0.0, 30.0, Values);
+	ExpectValues(TEXT("Up and back"), Values, { 15.0 });
+
+	// The layer holds where the base holds, and motion in the last step counts.
+	ComputeAdjustmentBlendValues(TArray<double>{ 0.0, 5.0, 5.0, 10.0 }, 0.0, 20.0, Values);
+	ExpectValues(TEXT("Hold"), Values, { 10.0, 10.0 });
+	ComputeAdjustmentBlendValues(TArray<double>{ 0.0, 0.0, 0.0, 10.0 }, 4.0, -6.0, Values);
+	ExpectValues(TEXT("Motion only in the last step"), Values, { 4.0, 4.0 });
+
+	// A short interval after a long one.
+	ComputeAdjustmentBlendValues(TArray<double>{ 0.0, 1.0, 2.0, 3.0, 4.0, 5.0 }, 0.0, 10.0, Values);
+	ExpectValues(TEXT("Long interval"), Values, { 2.0, 4.0, 6.0, 8.0 });
+	ComputeAdjustmentBlendValues(TArray<double>{ 0.0, 2.0, 4.0 }, 10.0, 20.0, Values);
+	ExpectValues(TEXT("Short interval after a long one"), Values, { 15.0 });
+
+	// A still base, or an interval with no samples between its keys, adds no keys.
+	ComputeAdjustmentBlendValues(TArray<double>{ 3.0, 3.0, 3.0 }, 0.0, 10.0, Values);
+	ExpectValues(TEXT("Still base"), Values, {});
+	ComputeAdjustmentBlendValues(TArray<double>{ 0.0, 10.0 }, 0.0, 10.0, Values);
+	ExpectValues(TEXT("No samples between the keys"), Values, {});
+	return true;
+}
+
 namespace UE::ControlRigEditor::Tests::AnimLayerMerge
 {
 	/** Frames 0 to 30, every frame. */

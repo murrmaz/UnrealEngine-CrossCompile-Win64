@@ -7,10 +7,13 @@
 #include "RenderingThread.h"
 #include "RenderUtils.h"
 #include "Streaming/IRenderAssetStreamingHost.h"
+#include "Streaming/RenderAssetStreamer.h"
 #include "AutoRTFM.h"
 #include "Misc/App.h"
 #include "UObject/Package.h"
 #include "UObject/UnrealType.h"
+
+#include <atomic>
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(StreamableRenderAsset)
 
@@ -31,16 +34,39 @@ namespace StreamableRenderAsset
 
 static IRenderAssetStreamingHost* GRenderAssetStreamingHost;
 
+// Unlike the host, this changes during the life of the process: it is null before the streaming manager is created and
+// after it is destroyed. Set on the game thread. Read on the game thread, and by MarkMountedStateDirty on other threads.
+static std::atomic<IRenderAssetStreamer*> GRenderAssetStreamer;
+
+// Returns the streamer if streaming is enabled for Type, otherwise null.
+// Asks the host before it reads the streamer: the host's answer creates the streaming manager on first use, and that
+// sets the streamer. Reading the streamer first would miss an asset that links before anything else created the manager.
+static IRenderAssetStreamer* GetStreamerIfEnabled(EStreamableRenderAssetType Type)
+{
+	if (GRenderAssetStreamingHost && GRenderAssetStreamingHost->IsStreamingEnabled(Type))
+	{
+		return GRenderAssetStreamer.load();
+	}
+	return nullptr;
+}
+
 void UStreamableRenderAsset::SetStreamingHost(IRenderAssetStreamingHost* Host)
 {
 	GRenderAssetStreamingHost = Host;
 }
 
+void UStreamableRenderAsset::SetStreamer(IRenderAssetStreamer* Streamer)
+{
+	GRenderAssetStreamer = Streamer;
+}
+
 void UStreamableRenderAsset::MarkMountedStateDirty(FIoFilenameHash FilenameHash)
 {
-	if (GRenderAssetStreamingHost)
+	// Not on the game thread. Nothing here keeps the streamer alive during the call: whoever destroys the streamer has
+	// to stop the mount and unmount notifications that lead here first.
+	if (IRenderAssetStreamer* Streamer = GRenderAssetStreamer.load())
 	{
-		GRenderAssetStreamingHost->MarkMountedStateDirty(FilenameHash);
+		Streamer->MarkMountedStateDirty(FilenameHash);
 	}
 }
 
@@ -433,11 +459,12 @@ void UStreamableRenderAsset::LinkStreaming()
 {
 	// Note that this must be called after InitResource() otherwise IsStreamable will always be false.
 	EStreamableRenderAssetType RenderAssetType = GetRenderAssetType();
-	if (!IsTemplate() && RenderResourceSupportsStreaming() && GRenderAssetStreamingHost && GRenderAssetStreamingHost->IsStreamingEnabled(RenderAssetType))
+	IRenderAssetStreamer* Streamer = !IsTemplate() && RenderResourceSupportsStreaming() ? GetStreamerIfEnabled(RenderAssetType) : nullptr;
+	if (Streamer)
 	{
 		if (StreamingIndex == INDEX_NONE)
 		{
-			GRenderAssetStreamingHost->Link(this);
+			Streamer->AddStreamingRenderAsset(this);
 		}
 	}
 	else
@@ -450,7 +477,7 @@ void UStreamableRenderAsset::UnlinkStreaming()
 {
 	if (StreamingIndex != INDEX_NONE)
 	{
-		GRenderAssetStreamingHost->Unlink(this);
+		GRenderAssetStreamer.load()->RemoveStreamingRenderAsset(this);
 
 		// Reset the timer effect from SetForceMipLevelsToBeResident()
 		ForceMipLevelsToBeResidentTimestamp = 0;
@@ -479,18 +506,22 @@ bool UStreamableRenderAsset::IsFullyStreamedIn()
 	UPackage* Package = GetOutermost();
 	if (Package
 		&& Package->bIsCookedForEditor
-		&& CachedSRRState.NumNonOptionalLODs < CachedSRRState.MaxNumLODs
-		&& GRenderAssetStreamingHost && GRenderAssetStreamingHost->IsStreamingEnabled(EStreamableRenderAssetType::None))
+		&& CachedSRRState.NumNonOptionalLODs < CachedSRRState.MaxNumLODs)
 	{
-		return GRenderAssetStreamingHost->IsFullyStreamedIn(this);
+		if (IRenderAssetStreamer* Streamer = GetStreamerIfEnabled(EStreamableRenderAssetType::None))
+		{
+			return Streamer->IsFullyStreamedIn(this);
+		}
 	}
 #else
 	// In a non-editor build, use IRenderAssetStreamingManager::IsFullyStreamedIn if r.Streaming.UseStreamableManagerIsFullyStreamedIn is true.
 	// This will ensure that a forcing a texture to fully stream in will always allow this test to be valid, excluding optional mips.
-	if (GUseStreamableManagerIsFullyStreamedIn
-		&& GRenderAssetStreamingHost && GRenderAssetStreamingHost->IsStreamingEnabled(EStreamableRenderAssetType::None))
+	if (GUseStreamableManagerIsFullyStreamedIn)
 	{
-		return GRenderAssetStreamingHost->IsFullyStreamedIn(this);
+		if (IRenderAssetStreamer* Streamer = GetStreamerIfEnabled(EStreamableRenderAssetType::None))
+		{
+			return Streamer->IsFullyStreamedIn(this);
+		}
 	}
 #endif
 
@@ -538,7 +569,7 @@ void UStreamableRenderAsset::WaitForStreaming(ETickStreamingFlags Flags)
 	if (IsStreamable())
 	{
 		// Update the streamer state for this asset and execute new requests if needed. For example force loading to all LODs.
-		GRenderAssetStreamingHost->Update(this);
+		GRenderAssetStreamer.load()->UpdateIndividualRenderAsset(this);
 		// Wait for any action to complete.
 		WaitForPendingInitOrStreaming(Flags);
 	}
@@ -594,9 +625,10 @@ bool UStreamableRenderAsset::IsReadyForFinishDestroy()
 	if (PendingUpdate)
 	{
 		bool bCanBeReleased = false;
-		if (GEnableAssetUpdateAbandons && GRenderAssetStreamingHost && PendingUpdate->CanAbandon())
+		IRenderAssetStreamer* Streamer = GRenderAssetStreamer.load();
+		if (GEnableAssetUpdateAbandons && Streamer && PendingUpdate->CanAbandon())
 		{
-			GRenderAssetStreamingHost->OnUpdateAbandoned(this, PendingUpdate);
+			Streamer->OnRenderAssetUpdateAbandoned(this, PendingUpdate);
 			bCanBeReleased = true;
 		}
 		else if(FRenderAssetUpdateHelper::TickRenderAssetUpdateForGarbageCollection(PendingUpdate))

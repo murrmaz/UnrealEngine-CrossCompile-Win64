@@ -30,9 +30,11 @@ Four editor modules. Put new code in the lowest module that can hold it.
 
 ## Compatibility subsystems
 
-`UMeshPaintingSubsystem` (MeshPaintHelpers.h) and `UMeshPaintModeSubsystem` (MeshPaintModeHelpers.h) are kept for
-backwards compatibility only. Each member forwards to the files above, the selection members to the open
-mode's selection. Don't add to them and don't call them from the plugin.
+`UMeshPaintingSubsystem` (MeshPaintHelpers.h), `UMeshPaintModeSubsystem` (MeshPaintModeHelpers.h) and
+`FMeshPaintComponentAdapterFactory` (MeshPaintAdapterFactory.h) are deprecated in 6.0 and kept for backwards
+compatibility only. Each subsystem member forwards to the files above, the selection members to the open mode's
+selection. Don't add to them and don't call them from the plugin. Adapter factories register through
+MeshPaintingCore/Public/MeshPaintComponentAdapterFactory.h.
 
 ## Next: ISM per-instance painting
 

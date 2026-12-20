@@ -767,11 +767,6 @@ bool FSeparateWorldBuilder::LaunchCompiledSectionBuild(FPendingSectionBuild& InO
 		BuilderSettings.bAllowDDCRead = true;			// Should builds with these settings be allowed to use the DDC cache to avoid processing.
 		BuilderSettings.bAllowDDCWrite = true;			// Should builds produced with these settings be allowed to store their results in DDC.
 		BuilderSettings.TexcoordGenerationOptions = FChannelCollectionUVLayoutOptions::GetFromDefinition(Definition);
-		// If builder is using the FastBoxProject channel UV option (intended for preview only), automatically switch it to a better method for compiled sections
-		if (BuilderSettings.TexcoordGenerationOptions->UVLayoutMethod == EChannelCollectionUVLayoutMethod::FastBoxProject)
-		{
-			BuilderSettings.TexcoordGenerationOptions->UVLayoutMethod = EChannelCollectionUVLayoutMethod::ReferenceBoxProject;
-		}
 
 		if (BuildVariant.bBuildChannelResources)
 		{
@@ -996,6 +991,11 @@ void FSeparateWorldBuilder::ClearRequests()
 			MeshPartitionSeparateWorldBuilderLocals::ReleaseFinalizeBlocker(LaunchedBuild.HeldLevelStreaming);
 		}
 	}
+}
+
+bool FSeparateWorldBuilder::HasPendingBuilds() const
+{
+	return !CompiledSectionsToBuild.IsEmpty() || !BuildBatches.IsEmpty();
 }
 
 } // namespace UE::MeshPartition

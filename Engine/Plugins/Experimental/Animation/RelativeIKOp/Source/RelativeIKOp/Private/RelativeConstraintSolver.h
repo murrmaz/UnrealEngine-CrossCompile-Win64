@@ -51,16 +51,14 @@ double TimeStepGain(double RefFPSGain, double DeltaTime);
 // Linear scale a per-frame limit relative to 30fps reference
 double TimeStepScale(double DeltaTime);
 
-// Share of a damped prop's intersect push-out added to its accumulator this frame (0.25 * PropDampingWithPushOut per 30 fps frame)
+// Share of a damped prop's push-out added to its stored push-out (AccumPushOutPos) this frame (0.25 * PropDampingWithPushOut per 30 fps frame)
 double DampedPushOutGain(double PropDampingWithPushOut, double DeltaTime);
 
 // Update per-node delta history (source velocity + accumulated pos/scale deltas) for next frame.
-// Writes SolverContext.DeltaData. Damped accumulators also take DampedPushOutGain(SolveWithPushOutDamping) of the intersect push-out.
+// Writes SolverContext.DeltaData. Accumulators take solve deltas only (a damped prop's push-out is kept in AccumPushOutPos).
 void UpdateConstraintNodeDeltas(
 	  FRelativeConstraintsContext& SolverContext,
 	  const TArray<FRelativeConstraintSolveResult>& SolveDeltas,
 	  const TArray<FVector>& IntersectDeltas,
 	  const TArray<FNodeFloorResult>& NodeFloorResults,
-	  const double InvSourceScale,
-	  const double SolveWithPushOutDamping,
-	  const double DeltaTime);
+	  const double InvSourceScale);

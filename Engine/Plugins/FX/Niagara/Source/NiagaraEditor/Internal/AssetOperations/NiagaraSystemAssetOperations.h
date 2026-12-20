@@ -29,7 +29,7 @@ namespace UE::Niagara::AssetOperations
 	DECLARE_MULTICAST_DELEGATE_OneParam(FOnPostEmitterListChange, UNiagaraSystem&);
 
 	/** Broadcasts before a handle array edit so listeners can release pointers and indices into the array. */
-	FOnPreEmitterListChange& OnPreEmitterListChange();
+	UE_API FOnPreEmitterListChange& OnPreEmitterListChange();
 
 	/**
 	 * Broadcasts after a handle is added or removed, before the operation's transaction scope ends.
@@ -44,7 +44,16 @@ namespace UE::Niagara::AssetOperations
 	 * OnPostEmitterListChange. Every operation below calls it; a caller changing several handles suppresses it per change
 	 * and calls this once when the batch is done.
 	 */
-	void FinishEmitterListChange(UNiagaraSystem& System);
+	UE_API void FinishEmitterListChange(UNiagaraSystem& System);
+
+	/** The overview graph repair of FinishEmitterListChange, for a caller whose own PostEditChange refreshes the editors in place of OnPostEmitterListChange. */
+	UE_API void RepairOverviewGraph(UNiagaraSystem& System);
+
+	/** Whether an open editor of the system has scratch pad edits it has not applied, which an edit replacing the scratch pad scripts drops. */
+	UE_API bool HasUnappliedScratchPadChanges(UNiagaraSystem& System);
+
+	/** Applies the scratch pad edits of the system's open editors. */
+	UE_API void ApplyScratchPadChanges(UNiagaraSystem& System);
 
 	/** Broadcasts after the native rename setter runs, before the operation's transaction scope ends. */
 	FOnEmitterRenamed& OnEmitterRenamed();

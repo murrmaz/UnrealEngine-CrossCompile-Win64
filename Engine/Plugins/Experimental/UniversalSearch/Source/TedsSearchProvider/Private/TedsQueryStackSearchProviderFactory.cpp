@@ -14,8 +14,8 @@
 #include "Elements/Interfaces/TypedElementDataStorageInterface.h"
 #include "AssetRegistry/IAssetRegistry.h"
 #include "Editor.h"
+#include "Editor/EditorFeatures.h"
 #include "Engine/World.h"
-#include "HAL/IConsoleManager.h"
 #include "Interfaces/IPluginManager.h"
 #include "Misc/CoreDelegates.h"
 #include "TedsAssetDataColumns.h"
@@ -39,13 +39,6 @@ namespace UE::UniversalSearch::Private
 	{
 		const FTypedElementWorldColumn* WorldColumn = Storage.GetColumn<FTypedElementWorldColumn>(Row);
 		return WorldColumn ? WorldColumn->World.Get() : nullptr;
-	}
-
-	/** Editor.UE6, set by -ue6. It doesn't exist until the UE6 editor profile registers it. */
-	static bool IsUE6()
-	{
-		const IConsoleVariable* CVar = IConsoleManager::Get().FindConsoleVariable(TEXT("Editor.UE6"));
-		return CVar && CVar->GetBool();
 	}
 
 	static const UClass* GetPrefabClass()
@@ -330,13 +323,13 @@ void UTedsQueryStackSearchProviderFactory::GetGroups(TArray<UE::UniversalSearch:
 	using namespace UE::UniversalSearch;
 
 	static const FName EntityEditorStyle(TEXT("EntityEditorStyle"));
-	const bool bIsUE6 = UE::UniversalSearch::Private::IsUE6();
+	const bool bActors = UE::Editor::Features::IsActorAuthoringEnabled();
 	Groups.Add(FGroupDescription
 		{
 			.Id = ActorsEntitiesGroupName,
-			.Name = bIsUE6 ? INVTEXT("Entities") : INVTEXT("Actors & Entities"),
-			.IconName = FName(bIsUE6 ? TEXT("Icons.Entity") : TEXT("ClassIcon.Actor")),
-			.IconStyleSetName = bIsUE6 ? EntityEditorStyle : NAME_None
+			.Name = bActors ? INVTEXT("Actors & Entities") : INVTEXT("Entities"),
+			.IconName = FName(bActors ? TEXT("ClassIcon.Actor") : TEXT("Icons.Entity")),
+			.IconStyleSetName = bActors ? NAME_None : EntityEditorStyle
 		});
 	Groups.Add(FGroupDescription
 		{
@@ -435,7 +428,7 @@ void UTedsQueryStackSearchProviderFactory::SyncGroups()
 	using namespace UE::UniversalSearch::Private;
 	const ICoreProvider& Storage = *SearchNodeStorage;
 	const UScriptStruct* ActorTableTag = Storage.GetTableInfo(UE::Editor::DataStorage::ActorCompatibility::StandardActorTableName).IdTag;
-	const bool bListActors = !IsUE6();
+	const bool bListActors = UE::Editor::Features::IsActorAuthoringEnabled();
 	TMap<const UWorld*, bool> OpenWorlds;
 	const RelationTypeHandle SubClass = Storage.FindRelationType(TEXT("VersePathSubClass"));
 	auto HasAssetTag = [&Storage](RowHandle TypeInfoRow) { return TypeInfoRow != InvalidRowHandle && Storage.HasColumns<FVerseAssetTag>(TypeInfoRow); };
@@ -473,7 +466,7 @@ void UTedsQueryStackSearchProviderFactory::SyncGroups()
 			{
 			case EPartitionRows::ActorsEntities:
 			{
-				// Actors from the level, or none in UE6. Entities from any open editor: the level and prefab editors.
+				// Actors from the level, unless actor authoring is off. Entities from any open editor: the level and prefab editors.
 				const UWorld* World = GetRowWorld(Storage, Row);
 				if (ActorTableTag && Storage.HasColumns(Row, TConstArrayView<const UScriptStruct*>(&ActorTableTag, 1)))
 				{

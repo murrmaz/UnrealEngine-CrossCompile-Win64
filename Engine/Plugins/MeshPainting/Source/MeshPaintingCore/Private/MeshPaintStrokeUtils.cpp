@@ -7,7 +7,7 @@
 #include "Editor.h"
 #include "Engine/Texture.h"
 #include "IMeshPaintComponentAdapter.h"
-#include "MeshPaintAdapterFactory.h"
+#include "MeshPaintComponentAdapterFactory.h"
 
 #if WITH_EDITORONLY_DATA
 #include "RenderCooker/TextureBuildData.h"
@@ -39,7 +39,7 @@ namespace UE::MeshPaintingCore::Private
 			return *Found;
 		}
 
-		TSharedPtr<IMeshPaintComponentAdapter> Adapter = FMeshPaintComponentAdapterFactory::CreateAdapterForMesh(InComponent, InLODIndex);
+		TSharedPtr<IMeshPaintComponentAdapter> Adapter = UE::MeshPaintingCore::CreateAdapterForMesh(InComponent, InLODIndex);
 		if (Adapter.IsValid() && !Adapter->IsValid())
 		{
 			Adapter.Reset();

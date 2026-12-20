@@ -13,6 +13,8 @@
 #include "Containers/Ticker.h"
 #include "CoreGlobals.h"
 #include "Editor.h"
+#include "Engine/Engine.h"
+#include "Engine/GameViewportClient.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Framework/Application/SlateUser.h"
 #include "GenericPlatform/GenericPlatformInputDeviceMapper.h"
@@ -25,9 +27,12 @@
 #include "Layout/WidgetPath.h"
 #include "Logging/StructuredLog.h"
 #include "Misc/App.h"
+#include "Slate/SceneViewport.h"
 #include "Subsystems/SubsystemCollection.h"
 #include "ToolsetRegistry/ToolsetRegistrySubsystem.h"
 #include "ToolsetRegistry/UToolsetRegistry.h"
+#include "UnrealClient.h"
+#include "UnrealEngine.h"
 #include "Widgets/Input/SCheckBox.h"
 #include "Widgets/SWindow.h"
 #include "Widgets/Text/STextBlock.h"
@@ -1057,6 +1062,16 @@ FToolsetImage USlateInspectorToolset::Screenshot(const FString& Ref)
 			*WidgetDescription, *Ref, *Window->GetTitle().ToString(),
 			WidgetSize.X, WidgetSize.Y, WidgetOffset.X, WidgetOffset.Y, WindowSize.X, WindowSize.Y));
 		return Result;
+	}
+
+	// Slate empties a viewport's debug canvas (showdebug, stat text) when it draws it, so redraw game viewports in this window first
+	for (const FWorldContext& Context : GEngine->GetWorldContexts())
+	{
+		if (Context.GameViewport && Context.GameViewport->Viewport && Window == Context.GameViewport->GetWindow())
+		{
+			FScopedConditionalWorldSwitcher WorldSwitcher(Context.World());
+			Context.GameViewport->Viewport->DrawAndSubmit();
+		}
 	}
 
 	constexpr bool bForceOpaque = true;

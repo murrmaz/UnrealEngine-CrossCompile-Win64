@@ -20,7 +20,8 @@ public class NaniteUtilities : ModuleRules
 			{
 				"ImageCore",
 				"DesktopWidgets",
-				"GeometryCore"
+				"GeometryCore",
+				"RenderAssets", // LogStaticMesh (RenderAssetsLogs.h)
 			}
 		);
 	}

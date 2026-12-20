@@ -4797,7 +4797,7 @@ bool FPakPlatformFile::IsFilenameAllowedOutsidePakFiles(const FString& InFilenam
 	const TCHAR* IniFileExtension = TEXT("");
 #endif
 
-	bool bIsIniFile = InFilename.EndsWith(IniFileExtension);
+	const bool bIsIniFile = InFilename.EndsWith(IniFileExtension);
 #if DISABLE_NONUFS_INI_WHEN_COOKED
 	bool bSkipIniFile = bIsIniFile && !InFilename.EndsWith(GameUserSettingsIniFilename);
 	if (FPlatformProperties::RequiresCookedData() && bSkipIniFile)
@@ -4834,6 +4834,36 @@ bool FPakPlatformFile::IsFilenameAllowedOutsidePakFiles(const FString& InFilenam
 		}
 	}
 #endif
+
+// NOTE: ideally this check is #if UE_TITLE_FILE_DEV_LOCAL_FILES_ENABLED
+// recommend moving that define (currently located in OnlineHotfixManager.cpp) to a common location for use here
+#if !UE_BUILD_SHIPPING
+	if (bIsIniFile && !bAllowed)
+	{
+		FString TitleFileLocalPath;
+		if (FParse::Value(FCommandLine::Get(), TEXT("TitleFileLocalPath="), TitleFileLocalPath))
+		{
+			if (InFilename.StartsWith(TitleFileLocalPath))
+			{
+				bAllowed = true;
+			}
+		}
+
+		if (!bAllowed)
+		{
+			// -HotfixLocalPath is an alias of -TitleFileLocalPath
+			FString HotfixLocalPath;
+			if (FParse::Value(FCommandLine::Get(), TEXT("HotfixLocalPath="), HotfixLocalPath))
+			{
+				if (InFilename.StartsWith(HotfixLocalPath))
+				{
+					bAllowed = true;
+				}
+			}
+		}
+	}
+#endif
+
 
 	FFilenameSecurityDelegate& FilenameSecurityDelegate = GetFilenameSecurityDelegate();
 	if (bAllowed)

@@ -812,6 +812,34 @@ The analysis of data no capture has, from traces the script writes with `trace_w
   either side split at the midpoint, the lines' times split the same way, and the time between two samples of a function
   that no sample covers is its own
 
+### `test_object_references.py`
+
+**Tier:** quick<br>
+**Platforms:** all<br>
+**Needs:** the executable only
+
+The trace-objects reference tools on a snapshot traced with references, from a trace the script writes with
+`trace_writer.py`, shaped like a small UEFN island (a level with placed and spawned actors, project and Fortnite assets,
+a Verse object, an FGCObject):
+
+- Without references, `trace_object_liveness`, `trace_object_references` and `trace_object_whatif` say how to take a
+  snapshot with them
+- `trace_object_liveness` without `owner_prefix` reports reachability only: the permanent pool, the garbage pending GC,
+  and the reachable objects
+- With the island's mount: content (owner chains add the spawned guard by default), held only by content and held
+  anyway, with their object counts and bytes; `include_owned` false leaves the guard out; an unknown mount reports
+  `content_rule_resolved` false and stays reachability only
+- `top_retaining_all` includes the FGCObject, and `include_external` false leaves it out
+- `trace_object_references`: the device references the mesh through its labelled member, the chain from the root set
+  goes world, level, device, mesh, and the mesh retains its own bytes; a cluster member names its root in
+  `cluster_root` and retains 0, and the root retains the whole cluster
+- `trace_object_whatif`: removing the device frees what only it holds and the guard it spawned; without
+  `include_owned`, the guard stays; `still_loaded` names the mesh the player pawn shares; `include_inners` false
+  leaves the guard's component out; the result reports the summary's skipped referencers and untraced references
+- `trace_object_export`: one row per object, with the spawned guard as a content actor, the Fortnite mesh held only by
+  content and the garbage unreachable; a name with a quote and a comma stays one field; it refuses to overwrite a
+  trace file, and refuses a path with a NUL without emptying the file before it
+
 ### `test_argument_types.py`
 
 **Tier:** quick<br>

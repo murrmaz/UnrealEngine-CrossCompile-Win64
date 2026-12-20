@@ -339,7 +339,7 @@ void UNiagaraStatelessModule_SolveVelocitiesAndForcesWithCollision::SetShaderPar
 	Parameters->SolveWithCollision_PointVelocityEnabled = PhysicsData.bPointVelocity ? 1 : 0;
 	{
 		SetShaderParameterContext.ConvertRangeToScaleBias(PhysicsData.PointVelocityRange, Parameters->SolveWithCollision_PointVelocityScale, Parameters->SolveWithCollision_PointVelocityBias);
-		Parameters->SolveWithCollision_PointOrigin = SetShaderParameterContext.TransformPositionRangeToValue(FNiagaraStatelessRangeVector3(PhysicsData.PointOrigin), PhysicsData.PointCoordinateSpace);
+		Parameters->SolveWithCollision_PointOrigin = SetShaderParameterContext.TransformPositionRangeToValue(PhysicsData.PointOrigin, PhysicsData.PointCoordinateSpace);
 
 		const float PointVelocityScale = SetShaderParameterContext.ConvertRangeToValue(PhysicsData.PointVelocityScale);
 		Parameters->SolveWithCollision_PointVelocityScale *= PointVelocityScale;

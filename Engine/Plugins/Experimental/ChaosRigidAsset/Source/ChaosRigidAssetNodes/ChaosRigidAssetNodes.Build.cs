@@ -38,8 +38,11 @@ public class ChaosRigidAssetNodes : ModuleRules
 		{
 			PrivateIncludePathModuleNames.AddRange([
 				"AssetTools",
-				"UnrealEd",
+				"PhysicsAssetEditor",
 			]);
+
+			// the terminal node opens the physics asset editor on double click
+			PrivateDependencyModuleNames.Add("UnrealEd");
 		}
 
 		bAllowUETypesInNamespaces = true;

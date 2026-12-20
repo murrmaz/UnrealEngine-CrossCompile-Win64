@@ -355,6 +355,7 @@ class UMaterialExpression : public UObject
 	UE_API virtual void PostLoad() override;
 	UE_API virtual void PostDuplicate(bool bDuplicateForPIE) override;
 #if WITH_EDITOR
+	UE_API virtual void PreEditChange(FProperty* PropertyAboutToChange) override;
 	UE_API virtual void PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent) override;
 	UE_API virtual void PostEditImport() override;
 	UE_API virtual bool CanEditChange( const FProperty* InProperty ) const override;

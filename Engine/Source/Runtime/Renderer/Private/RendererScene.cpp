@@ -598,12 +598,12 @@ int32 FScene::GetMaxPersistentPrimitiveIndex() const
  */
 FORCEINLINE static void VerifyProperPIEScene(UObject* Component, UWorld* World)
 {
-	if (!Component)
+	if (!Component || !World)
 	{
 		return;
 	}
 
-	checkfSlow(Component->GetOuter() == GetTransientPackage() || 
+	checkfSlow(Component->GetOuter() == GetTransientPackage() ||
 		(FPackageName::GetLongPackageAssetName(Component->GetOutermostObject()->GetPackage()->GetName()).StartsWith(PLAYWORLD_PACKAGE_PREFIX) == 
 		FPackageName::GetLongPackageAssetName(World->GetPackage()->GetName()).StartsWith(PLAYWORLD_PACKAGE_PREFIX)),
 		TEXT("The component %s was added to the wrong world's scene (due to PIE). The callstack should tell you why"), 

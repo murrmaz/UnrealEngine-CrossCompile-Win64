@@ -103,6 +103,7 @@ FExprView MakeView(const FVerseCodeModelExpr& Expr)
 		View.Attributes.Add(ShapeAttributes::Name, Definition->GetName().ToString());
 		View.Attributes.Add(ShapeAttributes::IsVar, Definition->IsVar() ? TEXT("true") : TEXT("false"));
 		View.Attributes.Add(ShapeAttributes::DeclaredType, Definition->GetDeclaredTypeText());
+		View.Slots.Add(MakeSingleSlot(Slots::Type, Definition->GetDomain().Pin()));
 		View.Slots.Add(MakeSingleSlot(Slots::Value, Definition->GetValue().Pin()));
 	}
 	else if (const FVerseCodeModelAssignmentExpr* Assignment = CastNode<FVerseCodeModelAssignmentExpr>(&Expr))

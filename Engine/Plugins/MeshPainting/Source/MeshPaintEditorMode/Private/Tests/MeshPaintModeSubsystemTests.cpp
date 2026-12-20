@@ -14,7 +14,9 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 
-// The TechArtTools path: the compatibility subsystems copy and paste vertex colors with no mesh paint mode open.
+// The compatibility subsystems copy and paste vertex colors with no mesh paint mode open. They are deprecated, this covers
+// them until they are removed.
+PRAGMA_DISABLE_DEPRECATION_WARNINGS
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMeshPaintModeSubsystemWithoutModeTest, "Editor.MeshPainting.EditorMode.Subsystem.PasteWithoutMode", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
 bool FMeshPaintModeSubsystemWithoutModeTest::RunTest(const FString& Parameters)
@@ -65,5 +67,6 @@ bool FMeshPaintModeSubsystemWithoutModeTest::RunTest(const FString& Parameters)
 	World->GetOutermost()->SetDirtyFlag(bLevelWasDirty);
 	return true;
 }
+PRAGMA_ENABLE_DEPRECATION_WARNINGS
 
 #endif

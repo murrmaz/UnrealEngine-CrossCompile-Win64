@@ -11,7 +11,6 @@
 #include "QueryEngine/QuerySession.h"
 
 #include "Containers/ChunkedArray.h"
-#include "Containers/Map.h"
 #include "HAL/Platform.h"
 
 struct FHandleEntry
@@ -96,5 +95,5 @@ private:
 	const FHandleEntry& GetMetadataEntry(FHandleIndex MetadataIndex) const;
 
 	// By identity, where the entry is in Entries. That is the index of a handle, and not that of metadata.
-	TMap<FQueryHash, FHandleIndex> Indices;
+	TQueryHashIndexMap<FHandleIndex> Indices;
 };

@@ -5956,11 +5956,12 @@ private:
 			return A.Counters.NumRun != B.Counters.NumRun ? A.Counters.NumRun > B.Counters.NumRun : A.Counters.NumRevalidated > B.Counters.NumRevalidated;
 		});
 
-		UE_LOGF(LogVerseTestIncremental, Display, "     Run   Checked  Reused finished  Reused in progress  Query");
+		UE_LOGF(LogVerseTestIncremental, Display, "     Run   Checked  Reused finished  Reused in progress  Handles read  Handles made  Query");
 		for (const FNamedQueryCounters& Query : Queries)
 		{
-			UE_LOGF(LogVerseTestIncremental, Display, "%8llu  %8llu  %15llu  %18llu  %hs",
-				Query.Counters.NumRun, Query.Counters.NumRevalidated, Query.Counters.NumReusedFinished, Query.Counters.NumReusedInProgress, Query.Name);
+			UE_LOGF(LogVerseTestIncremental, Display, "%8llu  %8llu  %15llu  %18llu  %12llu  %12llu  %hs",
+				Query.Counters.NumRun, Query.Counters.NumRevalidated, Query.Counters.NumReusedFinished, Query.Counters.NumReusedInProgress, Query.Counters.NumOpened,
+				Query.Counters.NumCreated, Query.Name);
 		}
 	}
 
@@ -6214,8 +6215,8 @@ private:
 	TArray<uLang::CUTF8String> SemaPartsPaths;
 };
 
-// The command line the trace is started from. Each run writes a file of its own: the start time is added to the
-// name. Without -tracefile or -tracehost the file is <project>_<start time>.utrace in the directory
+// The command line the trace is started from: with the VerseQuery channel unless -trace= names the channels. Each run
+// writes a file of its own: the start time is added to the name. Without -tracefile or -tracehost the file is <project>_<start time>.utrace in the directory
 // VerseQueryTraceView lists.
 static FString MakeTraceCommandLine()
 {
@@ -6244,18 +6245,24 @@ static FString MakeTraceCommandLine()
 		CommandLine += FString::Printf(TEXT(" -tracefile=\"%s\""), *FPaths::Combine(Directory, Name + TEXT(".utrace")));
 	}
 
+	FString Channels;
+	if (!FParse::Value(*CommandLine, TEXT("-trace="), Channels, false))
+	{
+		CommandLine += TEXT(" -trace=VerseQuery");
+	}
+
 	CommandLine += TEXT(" -tracefiletimestamps");
 	return CommandLine;
 }
 
 static void PrintUsage()
 {
-	UE_LOGF(LogVerseTestIncremental, Display, "Usage: VerseTestIncremental [project] [-run=\"command;command;...\"] [-dialect=BPVerse] [-trace=VerseQuery]");
+	UE_LOGF(LogVerseTestIncremental, Display, "Usage: VerseTestIncremental [project] [-run=\"command;command;...\"] [-dialect=BPVerse] [-notrace]");
 	UE_LOGF(LogVerseTestIncremental, Display, "");
 	UE_LOGF(LogVerseTestIncremental, Display, "With -dialect=BPVerse, every package is compiled as BPVerse.");
 	UE_LOGF(LogVerseTestIncremental, Display, "With -run, the commands are executed in order and the program exits. Without it, commands are read from");
 	UE_LOGF(LogVerseTestIncremental, Display, "standard input until `exit`.");
-	UE_LOGF(LogVerseTestIncremental, Display, "With -trace=VerseQuery, the executions of the queries are traced to a file for VerseQueryTraceView.");
+	UE_LOGF(LogVerseTestIncremental, Display, "The executions of the queries are traced to a file for VerseQueryTraceView. With -notrace, they are not.");
 }
 
 AUTORTFM_DISABLE int main(int ArgC, char* ArgV[])
@@ -6281,12 +6288,16 @@ AUTORTFM_DISABLE int main(int ArgC, char* ArgV[])
 		}
 	};
 
-	// -trace=VerseQuery writes the query engine's events for VerseQueryTraceView
-	FString TraceChannels;
-	const bool bTrace = FParse::Value(FCommandLine::Get(), TEXT("-trace="), TraceChannels, false);
+	// The query engine's events are written for VerseQueryTraceView unless -notrace is given
+	const bool bTrace = !FParse::Param(FCommandLine::Get(), TEXT("notrace"));
 	if (bTrace)
 	{
 		FTraceAuxiliary::Initialize(*MakeTraceCommandLine());
+	}
+	else
+	{
+		// Every channel is on until trace is initialized, and its events are then written for nothing
+		UE::Trace::FChannel::ToggleAll(false);
 	}
 	ON_SCOPE_EXIT
 	{
@@ -6303,7 +6314,15 @@ AUTORTFM_DISABLE int main(int ArgC, char* ArgV[])
 		}
 	};
 
-	uLang::SSystemParams SystemParams = {ULANG_API_VERSION, &malloc, &realloc, &free, &uLang::DefaultAssertHandler, &uLang::DefaultLogMessage};
+	// The engine's allocator, as the engine gives the compiler
+	uLang::SSystemParams SystemParams = {
+		ULANG_API_VERSION,
+		[](size_t NumBytes) -> void* { return FMemory::Malloc(NumBytes); },
+		[](void* Memory, size_t NumBytes) -> void* { return FMemory::Realloc(Memory, NumBytes); },
+		&FMemory::Free,
+		&uLang::DefaultAssertHandler,
+		&uLang::DefaultLogMessage,
+	};
 	uLang::Initialize(SystemParams);
 
 	VerseLegacy::CommandLine::Init(ArgC, ArgV);

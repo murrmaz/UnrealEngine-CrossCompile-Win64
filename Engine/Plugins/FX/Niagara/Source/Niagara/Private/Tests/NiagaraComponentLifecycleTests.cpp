@@ -21,6 +21,7 @@
 #include "SceneInterface.h"
 #include "GameFramework/Actor.h"
 #include "GameFramework/WorldSettings.h"
+#include "NiagaraCommon.h"
 #include "NiagaraComponent.h"
 #include "NiagaraComponentPool.h"
 #include "NiagaraComputeExecutionContext.h"
@@ -554,6 +555,89 @@ void FNiagaraComponentLifecycleSpec::Define()
 			TestTrue(TEXT("ReinitializeSystem keeps the component active"), Component->IsActive());
 			TestTrue(TEXT("ReinitializeSystem replaces the system instance"), Instance != nullptr && Instance->GetId() != IdBeforeReinit);
 			TestTrue(TEXT("ReinitializeSystem starts the new instance at age 0"), Instance != nullptr && FMath::IsNearlyZero(Instance->GetAge()));
+
+			TestWorld.Destroy(false);
+		});
+	});
+
+	Describe("Reactivation with tick passes", [this]()
+	{
+		// Catches: completion releasing the simulation so every activation rebuilds the emitters, and a reused instance that
+		// keeps emitters a reinit replaced while it was inactive.
+		It("reuses the emitters of a completed instance on Activate, and rebuilds them after a reinit while inactive", [this]()
+		{
+			if (!Template.IsValid())
+			{
+				return;
+			}
+			FNiagaraScopedConsoleVariable UseTickPasses(TEXT("fx.Niagara.WorldManager.UseTickPasses"), TEXT("1"));
+			FNiagaraRuntimeTestWorld TestWorld(EWorldType::Game);
+			const FNiagaraWorldManager* WorldManager = TestWorld.GetWorldManager();
+			if (!TestTrue(TEXT("Fixture: the world manager uses tick passes"), WorldManager != nullptr && WorldManager->UseTickPasses()))
+			{
+				return;
+			}
+
+			for (const bool bForceSolo : { false, true })
+			{
+				const TCHAR* const ModeName = bForceSolo ? TEXT("Solo") : TEXT("Shared");
+				UNiagaraComponent* Component = SpawnInactive(TestWorld.GetWorld(), Template.Get());
+				if (!TestNotNull(TEXT("Fixture: the component is created"), Component))
+				{
+					return;
+				}
+				Component->SetForceSolo(bForceSolo);
+				if (!TestTrue(TEXT("Fixture: activation completes before sampling"), ActivateReady(Component)))
+				{
+					return;
+				}
+				if (!TestTrue(TEXT("Fixture: the burst completes"), TickUntil(TestWorld, [Component]() { return Component->IsComplete(); }) != INDEX_NONE))
+				{
+					return;
+				}
+				FNiagaraSystemInstance* Instance = GetInstance(Component);
+				if (Instance == nullptr || Instance->GetEmitters().Num() == 0)
+				{
+					AddError(TEXT("Fixture: the completed instance has emitters"));
+					return;
+				}
+				if (!TestEqual(*FString::Printf(TEXT("Fixture: %s instance runs in the requested mode"), ModeName), Instance->IsSolo(), bForceSolo))
+				{
+					return;
+				}
+				const FNiagaraSystemInstanceID IdBeforeActivate = Instance->GetId();
+				const TWeakPtr<FNiagaraEmitterInstance, ESPMode::ThreadSafe> EmitterBeforeActivate = Instance->GetEmitters()[0];
+
+				Component->Activate(true);
+				Instance = GetInstance(Component);
+				TestTrue(*FString::Printf(TEXT("%s: reactivating keeps the system instance"), ModeName), Instance != nullptr && Instance->GetId() == IdBeforeActivate);
+				TestTrue(*FString::Printf(TEXT("%s: reactivating a completed instance reuses its emitters"), ModeName), Instance != nullptr && Instance->GetEmitters().Num() > 0 && EmitterBeforeActivate.Pin().Get() == &Instance->GetEmitters()[0].Get());
+				TestTrue(*FString::Printf(TEXT("%s: the reactivated instance runs"), ModeName), Component->IsActive() && Instance != nullptr && !Instance->IsComplete() && Instance->GetSystemSimulation().IsValid());
+				if (!TestTrue(*FString::Printf(TEXT("%s: the reactivated burst completes again"), ModeName), TickUntil(TestWorld, [Component]() { return Component->IsComplete(); }) != INDEX_NONE))
+				{
+					return;
+				}
+
+				Instance = GetInstance(Component);
+				if (Instance == nullptr || Instance->GetEmitters().Num() == 0)
+				{
+					AddError(TEXT("Fixture: the completed instance still has emitters"));
+					return;
+				}
+				const TWeakPtr<FNiagaraEmitterInstance, ESPMode::ThreadSafe> EmitterBeforeReinit = Instance->GetEmitters()[0];
+				{
+					FNiagaraSystemUpdateContext UpdateContext;
+					UpdateContext.AddComponents(/*bReInit*/ true, [Component](UNiagaraComponent* Candidate) { return Candidate == Component; });
+				}
+
+				Component->Activate(true);
+				Instance = GetInstance(Component);
+				TestTrue(*FString::Printf(TEXT("%s: activating after a reinit rebuilds the emitters"), ModeName), Instance != nullptr && Instance->GetEmitters().Num() > 0 && EmitterBeforeReinit.Pin().Get() != &Instance->GetEmitters()[0].Get());
+				TestTrue(*FString::Printf(TEXT("%s: the rebuilt instance runs"), ModeName), Component->IsActive() && Instance != nullptr && !Instance->IsComplete());
+				TestTrue(*FString::Printf(TEXT("%s: the rebuilt instance ages"), ModeName), TickUntil(TestWorld, [Component]() { FNiagaraSystemInstance* RebuiltInstance = GetInstance(Component); return RebuiltInstance != nullptr && RebuiltInstance->GetAge() > 0.0f; }) != INDEX_NONE);
+
+				Component->DeactivateImmediate();
+			}
 
 			TestWorld.Destroy(false);
 		});

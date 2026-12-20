@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "Delegates/IDelegateInstance.h"
 #include "GameFramework/Actor.h"
 #include "Misc/MTAccessDetector.h"
 #include "MassRepresentationTypes.h"
@@ -12,10 +13,12 @@
 #include "Mass/ExternalSubsystemTraits.h"
 #include "MassSystem.h"
 #include "Templates/Function.h"
+#include "UObject/ObjectKey.h"
 #include "MassRepresentationSubsystem.generated.h"
 
 class UMassVisualizationComponent;
 class AMassVisualizer;
+class UMaterialInterface;
 class UStaticMesh;
 struct FStaticMeshInstanceVisualizationDesc;
 struct FMassInstancedStaticMeshInfo;
@@ -68,13 +71,17 @@ public:
 	 */
 	MASSREPRESENTATION_API const FMassISMCSharedData* GetISMCSharedDataForInstancedStaticMesh(const UInstancedStaticMeshComponent* ISMC) const;
 
+	/** Returns whether this subsystem latched the MassEngine dynamic ISM backend on initialization. */
+	bool UsesMassEngineISM() const
+	{
+		return bUseMassEngineISM;
+	}
+
 	/**
-	 * Visits each in-game visible static-mesh visual owned by this subsystem's visualization component
-	 * across ISMC and MassEngine dynamic ISM backends.
+	 * Visits each in-game visible static-mesh visual managed by this subsystem across ISMC and MassEngine dynamic ISM backends.
 	 * Invokes Callback with the mesh and live instance count, including 0-instance renderers.
-	 * Delegates to the visualization component, which holds UE_MT_SCOPED_READ_ACCESS on its InstancedStaticMeshInfosDetector
-	 * (checked where ENABLE_MT_DETECTOR is enabled) and iterates ISMCSharedData by index, so Callback must not call mutating
-	 * visual-desc APIs on this subsystem or its visualization component.
+	 * Holds UE_MT_SCOPED_READ_ACCESS on InstancedStaticMeshInfosDetector (checked where ENABLE_MT_DETECTOR is enabled)
+	 * and iterates ISMCSharedData by index, so Callback must not call mutating visual-desc APIs on this subsystem.
 	 */
 	MASSREPRESENTATION_API void ForEachVisibleStaticMeshVisual(TFunctionRef<void(const UStaticMesh&, int32)> Callback) const;
 
@@ -91,6 +98,12 @@ public:
 
 	/** Mark render state of the static mesh instances dirty */
 	MASSREPRESENTATION_API void DirtyStaticMeshInstances();
+
+	/** Prepares batched static-mesh and skinned-mesh visualization updates for the current frame. */
+	MASSREPRESENTATION_API void BeginVisualChanges();
+
+	/** Applies batched static-mesh and skinned-mesh visualization updates for the current frame. */
+	MASSREPRESENTATION_API void EndVisualChanges();
 
 	/** 
 	 * Store the template actor uniquely and return an index to it 
@@ -185,10 +198,38 @@ protected:
 	MASSREPRESENTATION_API virtual void Deinitialize() override;
 	// USubsystem END
 
+	/** Override to return true when a subsystem requires AMassVisualizer to exist immediately on Initialize. */
+	virtual bool ShouldSpawnVisualizerOnInitialize() const
+	{
+		return false;
+	}
+
 	MASSREPRESENTATION_API bool SpawnVisualizer(TNotNull<UWorld*> World);
 
 	/** Needed for batching the update of static mesh transform */
-	MASSREPRESENTATION_API void OnProcessingPhaseStarted(const float DeltaSeconds, const EMassProcessingPhase Phase) const;
+	MASSREPRESENTATION_API void OnProcessingPhaseStarted(float DeltaSeconds, EMassProcessingPhase Phase);
+
+	/** Process all removed IDs in FMassISMCSharedData and apply to the ISM component. */
+	MASSREPRESENTATION_API void ProcessRemoves(UInstancedStaticMeshComponent& ISMComponent, FMassISMCSharedData& SharedData, bool bUpdateNavigation = true);
+
+	/** Applies changes accumulated in SharedData while manually updating the Instance ID mapping. */
+	MASSREPRESENTATION_API void HandleChangesWithExternalIDTracking(UInstancedStaticMeshComponent& ISMComponent, FMassISMCSharedData& SharedData);
+
+	/** Applies accumulated add/remove deltas on a MassEngine DynamicManagedGroup entity without a UInstancedStaticMeshComponent. */
+	MASSREPRESENTATION_API bool HandleMassEngineChangesWithExternalIDTracking(FMassEntityManager& EntityManager, FMassISMCSharedData& SharedData);
+
+	/** Constructs pending static-mesh backends for registered descriptors. */
+	MASSREPRESENTATION_API void ConstructStaticMeshComponents();
+
+	/**
+	 * Creates LODSignificance ranges for all the meshes indicated by Info.
+	 * @param StaticMeshRefKeys if not empty, used when adding individual mesh entries to LOD significance ranges.
+	 */
+	MASSREPRESENTATION_API void BuildLODSignificanceForInfo(FMassInstancedStaticMeshInfo& Info
+		, TConstArrayView<FISMCSharedDataKey> StaticMeshRefKeys);
+
+	/** Either adds an element to InstancedStaticMeshInfos or reuses a freed slot from InstancedStaticMeshInfosFreeIndices. */
+	MASSREPRESENTATION_API FStaticMeshInstanceVisualizationDescHandle AddInstancedStaticMeshInfo(const FStaticMeshInstanceVisualizationDesc& Desc);
 
 	MASSREPRESENTATION_API void OnMassAgentComponentEntityAssociated(const UMassAgentComponent& AgentComponent);
 	MASSREPRESENTATION_API void OnMassAgentComponentEntityDetaching(const UMassAgentComponent& AgentComponent);
@@ -285,6 +326,22 @@ protected:
 	/** Keeping track of all the mass agent this subsystem is responsible for spawning actors */
 	TMap<FMassEntityHandle, int32> HandledMassAgents;
 
+	/** The information of all the instanced static meshes. Use AddInstancedStaticMeshInfo to add elements. */
+	UPROPERTY(Transient)
+	TArray<FMassInstancedStaticMeshInfo> InstancedStaticMeshInfos;
+	UE_MT_DECLARE_RW_ACCESS_DETECTOR(InstancedStaticMeshInfosDetector);
+
+	/** Indices into InstancedStaticMeshInfos that have been released and can be reused. */
+	TArray<FStaticMeshInstanceVisualizationDescHandle> InstancedStaticMeshInfosFreeIndices;
+
+	/** Mapping from ISMComponent or MassEngine group key to corresponding VisualDescHandle. */
+	TMap<FISMCSharedDataKey, FStaticMeshInstanceVisualizationDescHandle> ISMComponentMap;
+
+	FMassISMCSharedDataMap ISMCSharedData;
+
+	/** Handles in InstancedStaticMeshInfos whose static-mesh backend entries still need construction. */
+	TArray<FStaticMeshInstanceVisualizationDescHandle> InstancedSMComponentsRequiringConstructing;
+
 	//-----------------------------------------------------------------------------
 	// DEPRECATED
 	//-----------------------------------------------------------------------------
@@ -297,13 +354,80 @@ public:
 	}
 
 private:
+	/**
+	 * Collision-free key for MeshDescToISMCMap matching all backend-relevant mesh fields
+	 * while ignoring LOD ranges so meshes share renderers across LODs.
+	 */
+	struct FMeshDescBackendKey
+	{
+		TObjectKey<UStaticMesh> Mesh;
+		TArray<TObjectKey<UMaterialInterface>> MaterialOverrides;
+		TObjectKey<UClass> ISMComponentClass;
+		FTransform LocalTransform = FTransform::Identity;
+		TEnumAsByte<EComponentMobility::Type> Mobility = EComponentMobility::Movable;
+		bool bCastShadows = false;
+		bool bRequiresExternalInstanceIDTracking = false;
+
+		FMeshDescBackendKey() = default;
+		FMeshDescBackendKey(const FMassStaticMeshInstanceVisualizationMeshDesc& MeshDesc, bool bUseMassEngine);
+
+		bool operator==(const FMeshDescBackendKey& Other) const
+		{
+			return Mesh == Other.Mesh
+				&& MaterialOverrides == Other.MaterialOverrides
+				&& ISMComponentClass == Other.ISMComponentClass
+				&& bCastShadows == Other.bCastShadows
+				&& bRequiresExternalInstanceIDTracking == Other.bRequiresExternalInstanceIDTracking
+				&& Mobility == Other.Mobility
+				&& LocalTransform.GetTranslation() == Other.LocalTransform.GetTranslation()
+				&& LocalTransform.GetScale3D() == Other.LocalTransform.GetScale3D()
+				&& LocalTransform.GetRotation() == Other.LocalTransform.GetRotation();
+		}
+
+		friend uint32 GetTypeHash(const FMeshDescBackendKey& Key)
+		{
+			uint32 Hash = GetTypeHash(Key.Mesh);
+			Hash = HashCombine(GetTypeHash(Key.bCastShadows), Hash);
+			Hash = HashCombine(GetTypeHash(Key.bRequiresExternalInstanceIDTracking), Hash);
+			Hash = HashCombine(GetTypeHash(Key.Mobility.GetValue()), Hash);
+			Hash = HashCombine(GetTypeHash(Key.LocalTransform), Hash);
+			Hash = HashCombine(GetTypeHash(Key.ISMComponentClass), Hash);
+			for (const TObjectKey<UMaterialInterface>& MaterialOverride : Key.MaterialOverrides)
+			{
+				Hash = HashCombine(GetTypeHash(MaterialOverride), Hash);
+			}
+			return Hash;
+		}
+	};
+
+	FMassEntityManager* GetLiveMassEntityManager() const;
+	void ClearAllStaticMeshVisualInstances();
+	void ScrubVisualizerOwnedStaticMeshComponents(FObjectKey VisualizerActorKey
+		, TArray<TWeakObjectPtr<UInstancedStaticMeshComponent>>& OutOwnedISMCsToDestroy);
+	void OnWorldCleanup(UWorld* World, bool bSessionEnded, bool bCleanupResources);
+
 	UFUNCTION()
-	MASSREPRESENTATION_API void HandleVisualizerEndPlay(AActor* Actor, const EEndPlayReason::Type EndPlayReason);
+	MASSREPRESENTATION_API void HandleVisualizerEndPlay(AActor* Actor, EEndPlayReason::Type EndPlayReason);
 
-	/** Used for default return value from GetMutableInstancedStaticMeshInfos */
-	UE_MT_DECLARE_RW_ACCESS_DETECTOR(InstancedStaticMeshInfosDetector);
+	UFUNCTION()
+	MASSREPRESENTATION_API void HandleVisualizerDestroyed(AActor* Actor);
 
-	/** Used for default return value from GetMutableInstancedSkinedMeshInfos */
+	/**
+	 * Mapping FMeshDescBackendKey to FMassISMCSharedData entries for all FMassStaticMeshInstanceVisualizationMeshDesc
+	 * that did not come with an external ISMC explicitly provided.
+	 * Used only for initialization.
+	 * Entries added via AddVisualDescWithISMComponents never enter this map.
+	 */
+	TMap<FMeshDescBackendKey, FISMCSharedDataKey> MeshDescToISMCMap;
+
+	FDelegateHandle OnWorldCleanupHandle;
+
+	/** Latched value of mass.representation.UseMassEngineISM captured at subsystem initialization. */
+	bool bUseMassEngineISM = false;
+
+	bool bStaticMeshVisualsClearedForTeardown = false;
+
+	/** Used for default return value from GetMutableInstancedSkinnedMeshInfos. */
 	UE_MT_DECLARE_RW_ACCESS_DETECTOR(InstancedSkinnedMeshInfosDetector);
 };
 

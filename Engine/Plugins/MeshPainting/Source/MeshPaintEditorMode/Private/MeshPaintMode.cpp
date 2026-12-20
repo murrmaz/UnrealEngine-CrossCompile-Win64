@@ -23,7 +23,6 @@
 #include "ScopedTransaction.h"
 #include "StaticMeshResources.h"
 #include "PackageTools.h"
-#include "MeshPaintAdapterFactory.h"
 #include "MeshPaintMeshQueries.h"
 #include "MeshPaintModeHelpers.h"
 #include "MeshPaintSelection.h"

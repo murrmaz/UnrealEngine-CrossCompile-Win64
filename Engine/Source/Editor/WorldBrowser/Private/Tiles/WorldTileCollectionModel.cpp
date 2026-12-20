@@ -30,6 +30,7 @@
 #include "MeshUtilities.h"
 
 #include "StaticMeshAttributes.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshEngineData.h"
 #include "Materials/Material.h"
 #include "MaterialUtilities.h"
@@ -2177,7 +2178,7 @@ bool FWorldTileCollectionModel::GenerateLODLevels(FLevelModelList InLevelList, i
 				StaticMesh->GetPartial<FStaticMeshEngineData>().SetLightMapResolution(64);
 				StaticMesh->GetPartial<FStaticMeshEngineData>().SetLightMapCoordinateIndex(1);
 
-				FStaticMeshSourceModel& SrcModel = StaticMesh->AddSourceModel();
+				FStaticMeshSourceModel& SrcModel = StaticMesh->GetPartial<FStaticMeshEditorData>().AddSourceModel();
 				/*Don't allow the engine to recalculate normals*/
 				SrcModel.BuildSettings.bRecomputeNormals = false;
 				SrcModel.BuildSettings.bRecomputeTangents = false;
@@ -2191,7 +2192,8 @@ bool FWorldTileCollectionModel::GenerateLODLevels(FLevelModelList InLevelList, i
 				//Set the Imported version before calling the build
 				StaticMesh->SetImportVersion(EImportStaticMeshVersion::LastVersion);
 			}
-			FMeshDescription* LandscapeRawMesh = StaticMesh->CreateMeshDescription(0);
+			FStaticMeshEditorData& EditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
+			FMeshDescription* LandscapeRawMesh = EditorData.CreateMeshDescription(0);
 			FStaticMeshAttributes Attributes(*LandscapeRawMesh);
 		
 			ALandscapeProxy::FRawMeshExportParams ExportParams;
@@ -2206,7 +2208,7 @@ bool FWorldTileCollectionModel::GenerateLODLevels(FLevelModelList InLevelList, i
 
 			//Commit raw mesh and build the staticmesh
 			{
-				StaticMesh->CommitMeshDescription(0);
+				EditorData.CommitMeshDescription(0);
 				StaticMesh->Build();
 				StaticMesh->PostEditChange();
 			}

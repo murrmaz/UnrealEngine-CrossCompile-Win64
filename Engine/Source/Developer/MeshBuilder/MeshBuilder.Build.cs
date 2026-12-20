@@ -37,6 +37,7 @@ namespace UnrealBuildTool.Rules
 					"SkeletalMeshUtilitiesCommon",
 					"MeshBuilderCommon",
 					"DerivedDataCache",
+					"RenderAssets", // FStaticMeshRenderData, FStaticMeshLODResources, FStaticMeshSection, FMeshReductionSettings
 				}
 			);
 

@@ -15,6 +15,7 @@
 #include "Camera/CameraTypes.h"
 #include "Camera/PlayerCameraManager.h"
 #include "CanvasTypes.h"
+#include "SceneCaptureAsync.h"
 #include "SceneCaptureErrors.h"
 #include "SceneCaptureFramebuffer.h"
 #include "SceneCapturePlayerViewReader.h"
@@ -38,6 +39,7 @@
 #include "HAL/IConsoleManager.h"
 #include "HAL/PlatformProperties.h"
 #include "ImageCore.h"
+#include "ImageUtils.h"
 #include "LegacyScreenPercentageDriver.h"
 #include "Logging/LogMacros.h"
 #include "Materials/Material.h"
@@ -54,6 +56,7 @@
 #include "RenderUtils.h"
 #include "RHIShaderPlatform.h"
 #include "SceneInterface.h"
+#include "SceneManagement.h"
 #include "SceneView.h"
 #include "SceneViewExtension.h"
 #include "SceneViewStateReference.h"
@@ -66,6 +69,7 @@
 #include "ToolsetCore/WorldContextResolver.h"
 #include "ToolsetRegistry/ToolsetImage.h"
 #include "UnrealClient.h"
+#include "UnrealEngine.h"
 #include "UObject/Package.h"
 #include "UObject/Stack.h"
 #include "UObject/WeakObjectPtrTemplates.h"
@@ -242,6 +246,7 @@ namespace
 		// Requires the color-grading view extension and SM6 sub-views.
 		ColorGrading,
 		LightingProbes,
+		DistanceFields,
 	};
 
 	// Static modes, including selected buffer-visualization targets. Other targets are enumerated from the registry.
@@ -307,9 +312,9 @@ namespace
 		{ TEXT("VisualizeSSR"),                 TEXT("Screen Space Reflections"),         ESceneCaptureModeGroup::ViewModes, EDispatchKind::SfgVisualize, EModeGate::ViewState },
 		{ TEXT("VisualizeSSS"),                 TEXT("Subsurface Scattering (SS)"),       ESceneCaptureModeGroup::ViewModes, EDispatchKind::SfgVisualize, EModeGate::ShowFlagDefined },
 		{ TEXT("VisualizeShadingModels"),       TEXT("Shading Models"),                   ESceneCaptureModeGroup::ViewModes, EDispatchKind::SfgVisualize, EModeGate::ShowFlagDefined },
-		{ TEXT("VisualizeMeshDistanceFields"),  TEXT("Mesh Distance Fields"),             ESceneCaptureModeGroup::ViewModes, EDispatchKind::SfgVisualize, EModeGate::ShowFlagDefined },
-		{ TEXT("VisualizeDistanceFieldAO"),     TEXT("Distance Field Ambient Occlusion"), ESceneCaptureModeGroup::ViewModes, EDispatchKind::SfgVisualize, EModeGate::ShowFlagDefined },
-		{ TEXT("VisualizeGlobalDistanceField"), TEXT("Global Distance Field"),            ESceneCaptureModeGroup::ViewModes, EDispatchKind::SfgVisualize, EModeGate::ShowFlagDefined },
+		{ TEXT("VisualizeMeshDistanceFields"),  TEXT("Mesh Distance Fields"),             ESceneCaptureModeGroup::ViewModes, EDispatchKind::SfgVisualize, EModeGate::DistanceFields },
+		{ TEXT("VisualizeDistanceFieldAO"),     TEXT("Distance Field Ambient Occlusion"), ESceneCaptureModeGroup::ViewModes, EDispatchKind::SfgVisualize, EModeGate::DistanceFields },
+		{ TEXT("VisualizeGlobalDistanceField"), TEXT("Global Distance Field"),            ESceneCaptureModeGroup::ViewModes, EDispatchKind::SfgVisualize, EModeGate::DistanceFields },
 		{ TEXT("VisualizeLightingOnProbes"),    TEXT("Debug Lighting on Probes"),         ESceneCaptureModeGroup::ViewModes, EDispatchKind::SfgVisualize, EModeGate::LightingProbes },
 		{ TEXT("PreviewShadowsIndicator"),      TEXT("Preview Shadows Indicator"),        ESceneCaptureModeGroup::ViewModes, EDispatchKind::SfgVisualize, EModeGate::ShowFlagDefined },
 		{ TEXT("PrecomputedVisibilityCells"),   TEXT("Precomputed Visibility Cells"),     ESceneCaptureModeGroup::ViewModes, EDispatchKind::SfgVisualize, EModeGate::ShowFlagDefined },
@@ -532,6 +537,19 @@ namespace
 			}
 			return GetUnavailableShowFlagReason(Row);
 #endif
+
+		case EModeGate::DistanceFields:
+		{
+			// The compositor skips the diagnostic if the endpoint cannot produce a texture.
+			const EShaderPlatform ShaderPlatform = World && World->Scene ? World->Scene->GetShaderPlatform() : GMaxRHIShaderPlatform;
+			if (!ShouldCompileDistanceFieldAOShaders(ShaderPlatform))
+			{
+				return FString::Printf(
+					TEXT("Capture: mode '%s' requires distance-field AO shaders. Enable mesh distance fields (r.GenerateMeshDistanceFields) and use a shader platform that supports distance-field AO."),
+					Row.Name);
+			}
+			return GetUnavailableShowFlagReason(Row);
+		}
 		}
 
 		return Row.Kind == EDispatchKind::BufferVis
@@ -1259,35 +1277,44 @@ void UE::SceneCaptureToolset::SetPlayerViewReader(FPlayerViewReader InReader)
 	GPlayerViewReaderOverride = InReader;
 }
 
-TArray<FColor> USceneCaptureToolset::CaptureModePixels(
+struct USceneCaptureToolset::FPendingCapture
+{
+	// The target the capture was rendered into, and the view state that rendered it: both stay alive until the readback lands.
+	TStrongObjectPtr<UTextureRenderTarget2D> RenderTarget;
+	FSceneViewStateReference ViewState;
+	// For a buffer mode, the request whose response tells whether the buffer was drawn.
+	TSharedPtr<const UE::Renderer::Requests::FRequest> BufferRequest;
+
+	// What the capture will report once the image is read back.
+	FIntPoint Size = FIntPoint::ZeroValue;
+	FSceneCaptureMetadata Metadata;
+	TArray<FString> Warnings;
+};
+
+TValueOrError<USceneCaptureToolset::FPendingCaptureRef, FString> USceneCaptureToolset::RenderCaptureMode(
 	UWorld* World,
 	const FSceneCaptureCamera& Camera,
 	const FString& Mode,
-	const FSceneCaptureOptions& Options,
-	FIntPoint& OutSize,
-	FSceneCaptureMetadata& OutMetadata,
-	TArray<FString>& OutWarnings)
+	const FSceneCaptureOptions& Options)
 {
 	using namespace UE;
+	const FPendingCaptureRef Pending = MakeShared<FPendingCapture, ESPMode::ThreadSafe>();
 
 	if (Options.Width <= 0 || Options.Height <= 0)
 	{
-		RaiseCaptureError(TEXT("Capture: Width and Height must both be greater than zero."));
-		return {};
+		return MakeError(FString(TEXT("Capture: Width and Height must both be greater than zero.")));
 	}
 
 	// Reject non-finite fractions before they reach the screen-percentage driver.
 	if (!FMath::IsFinite(Options.ScreenPercentage) || Options.ScreenPercentage <= 0.f)
 	{
-		RaiseCaptureError(TEXT("Capture: ScreenPercentage must be a finite value greater than zero."));
-		return {};
+		return MakeError(FString(TEXT("Capture: ScreenPercentage must be a finite value greater than zero.")));
 	}
 
 	const int32 WarmupFrames = Options.WarmupFrames.Get(0);
 	if (WarmupFrames < 0 || WarmupFrames > 64)
 	{
-		RaiseCaptureError(TEXT("Capture: WarmupFrames must be between 0 and 64."));
-		return {};
+		return MakeError(FString(TEXT("Capture: WarmupFrames must be between 0 and 64.")));
 	}
 
 	const int32 MaxRes = GetMaxResolution();
@@ -1313,28 +1340,24 @@ TArray<FColor> USceneCaptureToolset::CaptureModePixels(
 		|| AreOrthographicClipPlanesValid(Camera.OrthographicClipPlanes.GetValue());
 	if (!bCameraValid || !bPerspectiveClipValid || !bOrthoClipValid)
 	{
-		RaiseCaptureError(TEXT("Capture: invalid camera settings. Use finite location/rotation and lens values, perspective 0 < FOV < 180, or orthographic OrthoWidth > 0. Optional perspective near clip must be positive; orthographic far clip must exceed near clip with a finite representable float span and reciprocal."));
-		return {};
+		return MakeError(FString(TEXT("Capture: invalid camera settings. Use finite location/rotation and lens values, perspective 0 < FOV < 180, or orthographic OrthoWidth > 0. Optional perspective near clip must be positive; orthographic far clip must exceed near clip with a finite representable float span and reciprocal.")));
 	}
 
 	if (!World || !IsUsableWorld(World) || !World->Scene)
 	{
-		RaiseCaptureError(TEXT("Capture: the given world is not a live renderable Editor, PIE, or Game world. Use a world from ListWorlds."));
-		return {};
+		return MakeError(FString(TEXT("Capture: the given world is not a live renderable Editor, PIE, or Game world. Use a world from ListWorlds.")));
 	}
 
 	if (!FApp::CanEverRender())
 	{
-		RaiseCaptureError(TEXT("Capture: rendering is not available in this configuration (headless/non-renderable host)."));
-		return {};
+		return MakeError(FString(TEXT("Capture: rendering is not available in this configuration (headless/non-renderable host).")));
 	}
 
 	if (!IsSupportedBufferVisualizationTarget(Mode))
 	{
-		RaiseCaptureError(FString::Printf(
+		return MakeError(FString::Printf(
 			TEXT("Capture: mode '%s' encodes scene units and requires floating-point output or an explicit visualization mapping, ")
 			TEXT("which PNG capture does not provide. Call ListModes to enumerate supported modes."), *Mode));
-		return {};
 	}
 
 	const FModeRow* Row = FindModeRow(Mode);
@@ -1346,8 +1369,7 @@ TArray<FColor> USceneCaptureToolset::CaptureModePixels(
 		const FString UnavailableReason = GetModeUnavailableReason(*Row, World);
 		if (!UnavailableReason.IsEmpty())
 		{
-			RaiseCaptureError(UnavailableReason);
-			return {};
+			return MakeError(UnavailableReason);
 		}
 
 		Resolved.Kind               = Row->Kind;
@@ -1372,8 +1394,7 @@ TArray<FColor> USceneCaptureToolset::CaptureModePixels(
 			Resolved.VisualizerModeName = ResolveVisualizerSubMode(Row->VisualizerRegistry, Options.VisualizationSubMode, SubModeError);
 			if (Resolved.VisualizerModeName.IsNone())
 			{
-				RaiseCaptureError(SubModeError);
-				return {};
+				return MakeError(SubModeError);
 			}
 			break;
 		}
@@ -1408,24 +1429,19 @@ TArray<FColor> USceneCaptureToolset::CaptureModePixels(
 		{
 			if (AllowDebugViewmodes())
 			{
-				RaiseCaptureError(FString::Printf(
+				return MakeError(FString::Printf(
 					TEXT("Capture: unrecognized mode '%s'. Call ListModes to enumerate valid names."),
 					*Mode));
 			}
-			else
-			{
-				// Debug view modes being disabled empties the entire registry.
-				RaiseCaptureError(FString::Printf(
-					TEXT("Capture: mode '%s' needs the debug-viewmode rendering pipeline, which this configuration disables."),
-					*Mode));
-			}
-			return {};
+			// Debug view modes being disabled empties the entire registry.
+			return MakeError(FString::Printf(
+				TEXT("Capture: mode '%s' needs the debug-viewmode rendering pipeline, which this configuration disables."),
+				*Mode));
 		}
 		const FString MaterialError = GetUnavailableBufferMaterialReason(Mode, Resolved.BufferTargetName);
 		if (!MaterialError.IsEmpty())
 		{
-			RaiseCaptureError(MaterialError);
-			return {};
+			return MakeError(MaterialError);
 		}
 	}
 
@@ -1448,6 +1464,7 @@ TArray<FColor> USceneCaptureToolset::CaptureModePixels(
 
 	UTextureRenderTarget2D* RenderTarget = NewObject<UTextureRenderTarget2D>(
 		GetTransientPackage(), NAME_None, RF_Transient);
+	Pending->RenderTarget.Reset(RenderTarget);
 	// The tonemapper and buffer-visualization passes encode display colour themselves.
 	// Use a linear target to avoid a second hardware sRGB encode; TargetGamma supplies the engine display gamma.
 	RenderTarget->TargetGamma = GEngine->GetDisplayGamma();
@@ -1457,135 +1474,103 @@ TArray<FColor> USceneCaptureToolset::CaptureModePixels(
 	FTextureRenderTargetResource* Resource = RenderTarget->GameThread_GetRenderTargetResource();
 	if (!Resource)
 	{
-		RaiseCaptureError(TEXT("Capture: failed to obtain render target resource."));
-		return {};
+		return MakeError(FString(TEXT("Capture: failed to obtain render target resource.")));
 	}
 
-	OutMetadata.Path = ESceneCapturePath::Offscreen;
-	OutMetadata.World = MakeWorldInfo(World);
-	OutMetadata.Camera = Camera;
-	OutMetadata.ViewSource = TEXT("Explicit camera snapshot");
-	OutMetadata.Mode = Row ? FString(Row->Name) : Resolved.BufferTargetName.ToString();
-	OutMetadata.VisualizationSubMode = Resolved.VisualizerModeName.IsNone() ? FString() : Resolved.VisualizerModeName.ToString();
-	OutMetadata.ScreenPercentage = ClampedSP;
-	OutMetadata.RequestFrameNumber = static_cast<int64>(GFrameCounter);
-	OutMetadata.WorldTimeSeconds = World->GetTimeSeconds();
+	Pending->Metadata.Path = ESceneCapturePath::Offscreen;
+	Pending->Metadata.World = MakeWorldInfo(World);
+	Pending->Metadata.Camera = Camera;
+	Pending->Metadata.ViewSource = TEXT("Explicit camera snapshot");
+	Pending->Metadata.Mode = Row ? FString(Row->Name) : Resolved.BufferTargetName.ToString();
+	Pending->Metadata.VisualizationSubMode = Resolved.VisualizerModeName.IsNone() ? FString() : Resolved.VisualizerModeName.ToString();
+	Pending->Metadata.ScreenPercentage = ClampedSP;
+	Pending->Metadata.RequestFrameNumber = static_cast<int64>(GFrameCounter);
+	Pending->Metadata.WorldTimeSeconds = World->GetTimeSeconds();
 	if (Dims.X != Options.Width || Dims.Y != Options.Height)
 	{
-		OutWarnings.Add(FString::Printf(TEXT("Output dimensions clamped from %dx%d to %dx%d."), Options.Width, Options.Height, Dims.X, Dims.Y));
+		Pending->Warnings.Add(FString::Printf(TEXT("Output dimensions clamped from %dx%d to %dx%d."), Options.Width, Options.Height, Dims.X, Dims.Y));
 	}
 	if (ClampedSP != Options.ScreenPercentage)
 	{
-		OutWarnings.Add(FString::Printf(TEXT("ScreenPercentage clamped from %g to %g."), Options.ScreenPercentage, ClampedSP));
+		Pending->Warnings.Add(FString::Printf(TEXT("ScreenPercentage clamped from %g to %g."), Options.ScreenPercentage, ClampedSP));
 	}
 	if (Resolved.Kind != EDispatchKind::VisualizeMode && !Options.VisualizationSubMode.IsEmpty())
 	{
-		OutWarnings.Add(TEXT("VisualizationSubMode was ignored because this mode has no registry sub-modes."));
+		Pending->Warnings.Add(TEXT("VisualizationSubMode was ignored because this mode has no registry sub-modes."));
 	}
 	// Exposure metering requires view state. Keep it through readback, with no history shared between calls.
-	FSceneViewStateReference ViewState;
-	FSceneViewStateInterface* State = ViewState.GetForWorld(World);
-	TSharedPtr<const Renderer::Requests::FRequest> BufferRequest;
+	FSceneViewStateInterface* State = Pending->ViewState.GetForWorld(World);
 	for (int32 FrameIndex = 0; FrameIndex <= WarmupFrames; ++FrameIndex)
 	{
-		if (!RenderViewFamilyOffscreen(World, Camera, Resolved, ClampedSP, *Resource, Dims, State, /*bCameraCut=*/FrameIndex == 0, BufferRequest))
+		if (!RenderViewFamilyOffscreen(World, Camera, Resolved, ClampedSP, *Resource, Dims, State, /*bCameraCut=*/FrameIndex == 0, Pending->BufferRequest))
 		{
-			RaiseCaptureError(FString::Printf(
+			return MakeError(FString::Printf(
 				TEXT("Capture: mode '%s' is drawn with on-screen debug, which ShowFlag.OnScreenDebug forces off."),
-				*OutMetadata.Mode));
-			return {};
+				*Pending->Metadata.Mode));
 		}
 	}
 
-	TArray<FColor> Pixels;
-	if (!Resource->ReadPixels(Pixels))
-	{
-		RaiseCaptureError(TEXT("Capture: ReadPixels failed."));
-		return {};
-	}
-
-	// ReadPixels flushed the render, which queued its response.
-	if (BufferRequest)
-	{
-		const Renderer::Requests::FResponseHandle Response = BufferRequest->DequeueResponse();
-		if (!Response || Renderer::Requests::IsError(Response->ResultCode))
-		{
-			RaiseCaptureError(FString::Printf(TEXT("Capture: buffer '%s' was not rendered: %s"),
-				*OutMetadata.Mode, Response ? *Response->Reason.ToString() : TEXT("no response")));
-			return {};
-		}
-	}
-
-	if (Pixels.Num() != Dims.X * Dims.Y)
-	{
-		RaiseCaptureError(FString::Printf(
-			TEXT("Capture: read %d pixels for a %dx%d capture; expected %d."),
-			Pixels.Num(), Dims.X, Dims.Y, Dims.X * Dims.Y));
-		return {};
-	}
-
-	// Force alpha opaque; buffer-vis material output leaves alpha undefined.
-	for (FColor& Pixel : Pixels)
-	{
-		Pixel.A = 255;
-	}
-
-	OutSize = Dims;
-	return Pixels;
+	Pending->Size = Dims;
+	return MakeValue(Pending);
 }
 
-TArray<FColor> USceneCaptureToolset::CaptureGameViewportPixels(
-	UWorld* World,
-	int32 MaxResolution,
-	FIntPoint& OutSize,
-	TArray<FString>& OutWarnings)
+// A game viewport framebuffer on its way back from the GPU, and how to read it.
+struct USceneCaptureToolset::FGameViewportRead
 {
+	TFuture<FImageUtils::FReadbackResult> Future;
+	bool bHDR = false;
+	EDisplayOutputFormat OutputFormat = EDisplayOutputFormat::SDR_sRGB;
+	TArray<FString> Warnings;
+};
+TValueOrError<USceneCaptureToolset::FGameViewportRead, FString> USceneCaptureToolset::BeginGameViewportRead(UWorld* World, int32 MaxResolution)
+{
+	FGameViewportRead Read;
 	if (!World || !IsUsableWorld(World))
 	{
-		RaiseCaptureError(TEXT("CaptureGameViewport: the given world is not a live Editor, PIE, or Game world. Use a world from ListWorlds."));
-		return {};
+		return MakeError(FString(TEXT("CaptureGameViewport: the given world is not a live Editor, PIE, or Game world. Use a world from ListWorlds.")));
 	}
 	if (MaxResolution <= 0)
 	{
-		RaiseCaptureError(TEXT("CaptureGameViewport: MaxResolution must be greater than zero."));
-		return {};
+		return MakeError(FString(TEXT("CaptureGameViewport: MaxResolution must be greater than zero.")));
 	}
 	// The null renderer and null RHI return zero-filled pixels, which would read back as a black capture
 	if (!FApp::CanEverRender())
 	{
-		RaiseCaptureError(TEXT("CaptureGameViewport: rendering is not available in this configuration (headless/non-renderable host)."));
-		return {};
+		return MakeError(FString(TEXT("CaptureGameViewport: rendering is not available in this configuration (headless/non-renderable host).")));
 	}
 
 	UGameViewportClient* ViewportClient = World->GetGameViewport();
 	if (!ViewportClient)
 	{
-		RaiseCaptureError(
+		return MakeError(
 			TEXT("CaptureGameViewport: no Game/PIE viewport available for the given world. "
 				 "Start a PIE session or run in Game mode before calling this function."));
-		return {};
 	}
 
 	FSceneViewport* SceneViewport = ViewportClient->GetGameViewport();
 	if (!SceneViewport)
 	{
-		RaiseCaptureError(TEXT("CaptureGameViewport: GetGameViewport returned null; the viewport is not yet initialized."));
-		return {};
+		return MakeError(FString(TEXT("CaptureGameViewport: GetGameViewport returned null; the viewport is not yet initialized.")));
 	}
 
 	const FIntPoint ViewportSize = SceneViewport->GetSizeXY();
 	if (ViewportSize.X <= 0 || ViewportSize.Y <= 0)
 	{
-		RaiseCaptureError(TEXT("CaptureGameViewport: the viewport has no drawable area yet."));
-		return {};
+		return MakeError(FString(TEXT("CaptureGameViewport: the viewport has no drawable area yet.")));
 	}
 	const bool bHDR = SceneViewport->GetSceneHDREnabled();
 	const EDisplayOutputFormat OutputFormat = SceneViewport->GetDisplayOutputFormat();
 	if (bHDR && !UE::SceneCaptureToolset::IsSupportedHDRFramebufferFormat(OutputFormat))
 	{
-		RaiseCaptureError(TEXT("CaptureGameViewport: unsupported HDR output encoding. Use a PQ/scRGB display output or an offscreen capture."));
-		return {};
+		return MakeError(FString(TEXT("CaptureGameViewport: unsupported HDR output encoding. Use a PQ/scRGB display output or an offscreen capture.")));
 	}
+	Read.bHDR = bHDR;
+	Read.OutputFormat = OutputFormat;
+	if (bHDR)
+	{
+		Read.Warnings.Add(TEXT("HDR framebuffer converted to 8-bit sRGB using engine image conversion; out-of-range channels are clipped."));
+	}
+
 	const bool bSeparateRenderTarget = static_cast<const ISlateViewport*>(SceneViewport)->UseSeparateRenderTarget();
 	ISlateViewportProvider* ViewportProvider = nullptr;
 	if (!bSeparateRenderTarget && FSlateApplication::IsInitialized())
@@ -1596,152 +1581,150 @@ TArray<FColor> USceneCaptureToolset::CaptureGameViewportPixels(
 			ViewportProvider = FSlateApplication::Get().GetRenderer()->GetViewportProvider(*Window);
 		}
 	}
-	TArray<FColor> Pixels;
-	TArray<FLinearColor> HDRPixels;
-	FIntPoint CaptureSize = ViewportSize;
-	// PIE renders the scene to its own target and Slate draws UMG over it only in the window, so redraw the viewport widget with its UI
-	const TSharedPtr<SViewport> ViewportWidget = ViewportClient->GetGameViewportWidget();
+
+	// PIE renders the scene to its own target and Slate draws UMG over it only in the window, so redraw the viewport widget with its UI.
+	// Slate does that read itself, blocking: this is the one case that still does.
 	if (bSeparateRenderTarget)
 	{
+		const TSharedPtr<SViewport> ViewportWidget = ViewportClient->GetGameViewportWidget();
+		TArray<FColor> Pixels;
+		TArray<FLinearColor> HDRPixels;
+		// Slate empties the debug canvas (showdebug, stat text) when it draws it, so refill it with a viewport draw first, as `shot showui` does
+		{
+			FScopedConditionalWorldSwitcher WorldSwitcher(World);
+			SceneViewport->DrawAndSubmit();
+		}
 		FIntVector ScreenshotSize = FIntVector::ZeroValue;
 		const bool bScreenshotTaken = ViewportWidget && FSlateApplication::IsInitialized()
 			&& (bHDR
 				? FSlateApplication::Get().TakeHDRScreenshot(ViewportWidget.ToSharedRef(), HDRPixels, ScreenshotSize)
 				: FSlateApplication::Get().TakeScreenshot(ViewportWidget.ToSharedRef(), Pixels, ScreenshotSize));
-		if (bScreenshotTaken)
+		const int64 NumPixels = static_cast<int64>(ScreenshotSize.X) * ScreenshotSize.Y;
+		if (bScreenshotTaken && NumPixels > 0 && NumPixels == (bHDR ? HDRPixels.Num() : Pixels.Num()))
 		{
-			CaptureSize = FIntPoint(ScreenshotSize.X, ScreenshotSize.Y);
-		}
-		else
-		{
-			Pixels.Reset();
-			HDRPixels.Reset();
-			OutWarnings.Add(TEXT("The UI drawn over the viewport could not be captured; the image shows the scene only."));
-		}
-	}
-	if (Pixels.IsEmpty() && HDRPixels.IsEmpty())
-	{
-		// Non-buffered game viewports release their cached texture at EndRenderFrame.
-		// Resolve the Slate-owned backbuffer on the render thread instead of reading that cache.
-		ENQUEUE_RENDER_COMMAND(ReadCaptureGameViewport)(
-			[SceneViewport, ViewportProvider, ViewportSize, bHDR, &Pixels, &HDRPixels](FRHICommandListImmediate& RHICmdList)
+			FImage Taken;
+			if (bHDR)
 			{
-				FRHITexture* Texture = ViewportProvider
-					? ViewportProvider->GetBackBufferResource()
-					: SceneViewport->GetShaderResourceTexture().GetReference();
-				if (!Texture || Texture->GetDesc().NumSamples != 1
-					|| Texture->GetSizeX() < static_cast<uint32>(ViewportSize.X) || Texture->GetSizeY() < static_cast<uint32>(ViewportSize.Y))
-				{
-					return;
-				}
-				if (bHDR)
-				{
-					RHICmdList.ReadSurfaceData(Texture, FIntRect(FIntPoint::ZeroValue, ViewportSize), HDRPixels, FReadSurfaceDataFlags(RCM_MinMax));
-				}
-				else
-				{
-					RHICmdList.ReadSurfaceData(Texture, FIntRect(FIntPoint::ZeroValue, ViewportSize), Pixels, FReadSurfaceDataFlags());
-				}
-			});
-		FlushRenderingCommands();
-	}
-	if (bHDR && !HDRPixels.IsEmpty())
-	{
-		if (!UE::SceneCaptureToolset::ConvertHDRFramebufferToSDR(HDRPixels, CaptureSize, OutputFormat, Pixels))
-		{
-			RaiseCaptureError(TEXT("CaptureGameViewport: failed to convert HDR framebuffer pixels to sRGB."));
-			return {};
+				Taken.Init(ScreenshotSize.X, ScreenshotSize.Y, ERawImageFormat::RGBA32F, EGammaSpace::Linear);
+				FMemory::Memcpy(Taken.RawData.GetData(), HDRPixels.GetData(), HDRPixels.Num() * sizeof(FLinearColor));
+			}
+			else
+			{
+				Taken.Init(ScreenshotSize.X, ScreenshotSize.Y, ERawImageFormat::BGRA8, EGammaSpace::Linear);
+				FMemory::Memcpy(Taken.RawData.GetData(), Pixels.GetData(), Pixels.Num() * sizeof(FColor));
+			}
+			Read.Future = MakeFulfilledPromise<FImageUtils::FReadbackResult>(MakeValue(FImageUtils::FLeasedImage{MoveTemp(Taken)})).GetFuture();
+			return MakeValue(MoveTemp(Read));
 		}
-		OutWarnings.Add(TEXT("HDR framebuffer converted to 8-bit sRGB using engine image conversion; out-of-range channels are clipped."));
-	}
-	if (Pixels.IsEmpty())
-	{
-		RaiseCaptureError(TEXT("CaptureGameViewport: no initialized single-sample framebuffer is available for readback."));
-		return {};
+		Read.Warnings.Add(TEXT("The UI drawn over the viewport could not be captured; the image shows the scene only."));
 	}
 
-	if (Pixels.Num() != CaptureSize.X * CaptureSize.Y)
+	// Non-buffered game viewports release their cached texture at EndRenderFrame.
+	// Resolve the Slate-owned backbuffer on the render thread instead of reading that cache.
+	// The viewport outlives the command: its destructor flushes the render thread.
+	const auto ResolveTexture = [SceneViewport, ViewportProvider, ViewportSize]() -> FRHITexture*
 	{
-		RaiseCaptureError(FString::Printf(
-			TEXT("CaptureGameViewport: read %d pixels for a %dx%d viewport; expected %d."),
-			Pixels.Num(), CaptureSize.X, CaptureSize.Y, CaptureSize.X * CaptureSize.Y));
-		return {};
-	}
-
-	// Framebuffer alpha is not meaningful in the captured PNG.
-	for (FColor& Pixel : Pixels)
-	{
-		Pixel.A = 255;
-	}
-
-	// Scale down as needed
-	const int32 MaxRes = FMath::Min(MaxResolution, GetMaxResolution());
-	const int32 LongestEdge = FMath::Max(CaptureSize.X, CaptureSize.Y);
-	if (LongestEdge > MaxRes)
-	{
-		const double Scale = static_cast<double>(MaxRes) / LongestEdge;
-		const FIntPoint ScaledSize(
-			FMath::Max(1, FMath::RoundToInt32(CaptureSize.X * Scale)),
-			FMath::Max(1, FMath::RoundToInt32(CaptureSize.Y * Scale)));
-		TArray<FColor> ScaledPixels;
-		ScaledPixels.SetNumUninitialized(ScaledSize.X * ScaledSize.Y);
-		FImageCore::ResizeImage(
-			FImageView(Pixels.GetData(), CaptureSize.X, CaptureSize.Y),
-			FImageView(ScaledPixels.GetData(), ScaledSize.X, ScaledSize.Y));
-		// Scaling to the caller's own MaxResolution is what they asked for; only report the configured cap overriding it.
-		if (MaxResolution > MaxRes)
+		FRHITexture* Texture = ViewportProvider
+			? ViewportProvider->GetBackBufferResource()
+			: SceneViewport->GetShaderResourceTexture().GetReference();
+		if (!Texture || Texture->GetSizeX() < static_cast<uint32>(ViewportSize.X) || Texture->GetSizeY() < static_cast<uint32>(ViewportSize.Y))
 		{
-			OutWarnings.Add(FString::Printf(TEXT("MaxResolution clamped from %d to %d."), MaxResolution, MaxRes));
+			return nullptr;
 		}
-		OutSize = ScaledSize;
-		return ScaledPixels;
-	}
+		return Texture;
+	};
 
-	OutSize = CaptureSize;
-	return Pixels;
+	// The read is enqueued behind the frame's draws, and the game thread goes on.
+	Read.Future = FImageUtils::GetTextureImageAsync(ResolveTexture, EGammaSpace::Linear, FIntRect(FIntPoint::ZeroValue, ViewportSize),
+		ViewportProvider ? ERHIAccess::Present : ERHIAccess::SRVMask);
+	return MakeValue(MoveTemp(Read));
 }
 
-FSceneCaptureResult USceneCaptureToolset::Capture(
+UToolCallAsyncResultSceneCapture* USceneCaptureToolset::Capture(
 	UWorld* World,
 	const FSceneCaptureCamera& Camera,
 	const FString& Mode,
 	const FSceneCaptureOptions& Options)
 {
-	FSceneCaptureResult Result;
-
-	FIntPoint Size;
-	FSceneCaptureMetadata Metadata;
-	TArray<FString> Warnings;
-	const TArray<FColor> Pixels = CaptureModePixels(World, Camera, Mode, Options, Size, Metadata, Warnings);
-	if (Pixels.IsEmpty())
-	{
-		return Result;
-	}
-
-	if (!Result.Image.SetFromImageView(FImageView(Pixels.GetData(), Size.X, Size.Y), /*bForceOpaque=*/true))
-	{
-		RaiseCaptureError(TEXT("Capture: failed to encode render target pixels as PNG."));
-		return FSceneCaptureResult{};
-	}
-
-	Result.Width      = Size.X;
-	Result.Height     = Size.Y;
-	Result.Metadata = MoveTemp(Metadata);
-	Result.Warnings = MoveTemp(Warnings);
-	Result.Image.CameraPosition = Camera.Location;
-	Result.Image.CameraRotation = Camera.Rotation;
-	if (Camera.ProjectionMode == ECameraProjectionMode::Perspective)
-	{
-		Result.Image.FOVDegrees = Camera.FOV;
-	}
-	Result.Image.Label = Result.Metadata.VisualizationSubMode.IsEmpty()
-		? Result.Metadata.Mode : Result.Metadata.Mode + TEXT("/") + Result.Metadata.VisualizationSubMode;
-	return Result;
+	return CaptureInternal(World, Camera, Mode, Options, FString());
 }
 
-FSceneCaptureResult USceneCaptureToolset::CaptureGameViewport(UWorld* World, int32 MaxResolution)
+UToolCallAsyncResultSceneCapture* USceneCaptureToolset::CaptureInternal(
+	UWorld* World,
+	const FSceneCaptureCamera& Camera,
+	const FString& Mode,
+	const FSceneCaptureOptions& Options,
+	const FString& ViewSource)
 {
-	FSceneCaptureResult Result;
+	UToolCallAsyncResultSceneCapture* const AsyncResult = NewObject<UToolCallAsyncResultSceneCapture>();
+
+	TValueOrError<FPendingCaptureRef, FString> Rendered = RenderCaptureMode(World, Camera, Mode, Options);
+	if (Rendered.HasError())
+	{
+		AsyncResult->SetError(Rendered.StealError());
+		return AsyncResult;
+	}
+	const FPendingCaptureRef Pending = Rendered.StealValue();
+	const FIntPoint Size = Pending->Size;
+	FSceneCaptureMetadata Metadata = MoveTemp(Pending->Metadata);
+	TArray<FString> Warnings = MoveTemp(Pending->Warnings);
+	if (!ViewSource.IsEmpty())
+	{
+		Metadata.ViewSource = ViewSource;
+	}
+
+	// The image is read back behind the draws just enqueued, with no flush. The target and view state outlive the read.
+	TFuture<FImageUtils::FReadbackResult> Read = FImageUtils::GetRenderTargetImageAsync(Pending->RenderTarget.Get());
+	// Taken before the closure below moves Metadata: argument evaluation order is unspecified.
+	const TWeakObjectPtr<UWorld> CaptureWorld = UE::SceneCaptureToolset::TakeWorld(Metadata);
+	UE::SceneCaptureToolset::CompleteWhenRead(AsyncResult, CaptureWorld, MoveTemp(Read), Pending,
+		[Size, Camera, BufferRequest = Pending->BufferRequest, Metadata = MoveTemp(Metadata), Warnings = MoveTemp(Warnings)](FImageUtils::FReadbackResult&& Image) mutable
+		-> UE::SceneCaptureToolset::FCaptureOrError
+	{
+		if (!Image.HasValue())
+		{
+			return MakeError(FString::Printf(TEXT("Capture: the render target could not be read back: %s"), *Image.GetError()));
+		}
+		// The read-back waited for the render, which queued its response.
+		if (BufferRequest)
+		{
+			const UE::Renderer::Requests::FResponseHandle Response = BufferRequest->DequeueResponse();
+			if (!Response || UE::Renderer::Requests::IsError(Response->ResultCode))
+			{
+				return MakeError(FString::Printf(TEXT("Capture: buffer '%s' was not rendered: %s"),
+					*Metadata.Mode, Response ? *Response->Reason.ToString() : TEXT("no response")));
+			}
+		}
+		if (Image.GetValue().Image.SizeX != Size.X || Image.GetValue().Image.SizeY != Size.Y)
+		{
+			return MakeError(FString::Printf(TEXT("Capture: read back a %dx%d image for a %dx%d capture."),
+				Image.GetValue().Image.SizeX, Image.GetValue().Image.SizeY, Size.X, Size.Y));
+		}
+		FSceneCaptureResult Result;
+		if (!Result.Image.SetFromImageView(FImageView(Image.GetValue().Image), /*bForceOpaque=*/true))
+		{
+			return MakeError(FString(TEXT("Capture: failed to encode render target pixels as PNG.")));
+		}
+		Result.Width = Size.X;
+		Result.Height = Size.Y;
+		Result.Metadata = MoveTemp(Metadata);
+		Result.Warnings = MoveTemp(Warnings);
+		Result.Image.CameraPosition = Camera.Location;
+		Result.Image.CameraRotation = Camera.Rotation;
+		if (Camera.ProjectionMode == ECameraProjectionMode::Perspective)
+		{
+			Result.Image.FOVDegrees = Camera.FOV;
+		}
+		Result.Image.Label = Result.Metadata.VisualizationSubMode.IsEmpty()
+			? Result.Metadata.Mode : Result.Metadata.Mode + TEXT("/") + Result.Metadata.VisualizationSubMode;
+		return MakeValue(MoveTemp(Result));
+	});
+	return AsyncResult;
+}
+
+UToolCallAsyncResultSceneCapture* USceneCaptureToolset::CaptureGameViewport(UWorld* World, int32 MaxResolution)
+{
+	UToolCallAsyncResultSceneCapture* const AsyncResult = NewObject<UToolCallAsyncResultSceneCapture>();
 
 	if (!World)
 	{
@@ -1750,29 +1733,62 @@ FSceneCaptureResult USceneCaptureToolset::CaptureGameViewport(UWorld* World, int
 
 	const int64 RequestFrame = static_cast<int64>(GFrameCounter);
 	const double WorldTime = World && IsUsableWorld(World) ? World->GetTimeSeconds() : 0.0;
-	FIntPoint Size;
-	TArray<FString> Warnings;
-	const TArray<FColor> Pixels = CaptureGameViewportPixels(World, MaxResolution, Size, Warnings);
-	if (Pixels.IsEmpty())
+	TValueOrError<FGameViewportRead, FString> Begun = BeginGameViewportRead(World, MaxResolution);
+	if (Begun.HasError())
 	{
-		return Result;
+		AsyncResult->SetError(Begun.StealError());
+		return AsyncResult;
 	}
+	FGameViewportRead Read = Begun.StealValue();
+	TArray<FString> Warnings = MoveTemp(Read.Warnings);
 
-	if (!Result.Image.SetFromImageView(FImageView(Pixels.GetData(), Size.X, Size.Y), /*bForceOpaque=*/true))
-	{
-		RaiseCaptureError(TEXT("CaptureGameViewport: failed to encode viewport pixels as PNG."));
-		return FSceneCaptureResult{};
-	}
-
-	Result.Width  = Size.X;
-	Result.Height = Size.Y;
+	FSceneCaptureResult Result;
 	Result.Image.Label = TEXT("GameViewport");
 	Result.Metadata.Path = ESceneCapturePath::GameViewport;
 	Result.Metadata.World = MakeWorldInfo(World);
 	Result.Metadata.RequestFrameNumber = RequestFrame;
 	Result.Metadata.WorldTimeSeconds = WorldTime;
-	Result.Warnings = MoveTemp(Warnings);
-	return Result;
+
+	const int32 MaxRes = FMath::Min(MaxResolution, GetMaxResolution());
+
+	// Taken before the closure below moves Result: argument evaluation order is unspecified.
+	const TWeakObjectPtr<UWorld> CaptureWorld = UE::SceneCaptureToolset::TakeWorld(Result.Metadata);
+	UE::SceneCaptureToolset::CompleteWhenRead(AsyncResult, CaptureWorld, MoveTemp(Read.Future), nullptr,
+		[Result = MoveTemp(Result), Warnings = MoveTemp(Warnings), bHDR = Read.bHDR, OutputFormat = Read.OutputFormat, MaxRes, MaxResolution]
+		(FImageUtils::FReadbackResult&& Framebuffer) mutable -> UE::SceneCaptureToolset::FCaptureOrError
+	{
+		if (!Framebuffer.HasValue())
+		{
+			return MakeError(FString::Printf(TEXT("CaptureGameViewport: the viewport framebuffer could not be read back: %s"), *Framebuffer.GetError()));
+		}
+		const FImage& Image = Framebuffer.GetValue().Image;
+		TValueOrError<TArray<FColor>, FString> Converted = UE::SceneCaptureToolset::ConvertFramebufferToSDR(Image, bHDR, OutputFormat);
+		if (Converted.HasError())
+		{
+			return MakeError(FString::Printf(TEXT("CaptureGameViewport: failed to convert the viewport framebuffer to sRGB: %s"), *Converted.GetError()));
+		}
+		TArray<FColor> Pixels = Converted.StealValue();
+		FIntPoint Size(Image.SizeX, Image.SizeY);
+		// Framebuffer alpha is not meaningful in the captured PNG. Set before scaling, so it cannot take part in it.
+		for (FColor& Pixel : Pixels)
+		{
+			Pixel.A = 255;
+		}
+		if (UE::SceneCaptureToolset::ScaleDownToFit(Pixels, Size, MaxRes) && MaxResolution > MaxRes)
+		{
+			// Scaling to the caller's own MaxResolution is what they asked for; only report the configured cap overriding it.
+			Warnings.Add(FString::Printf(TEXT("MaxResolution clamped from %d to %d."), MaxResolution, MaxRes));
+		}
+		if (!Result.Image.SetFromImageView(FImageView(Pixels.GetData(), Size.X, Size.Y), /*bForceOpaque=*/true))
+		{
+			return MakeError(FString(TEXT("CaptureGameViewport: failed to encode viewport pixels as PNG.")));
+		}
+		Result.Width = Size.X;
+		Result.Height = Size.Y;
+		Result.Warnings = MoveTemp(Warnings);
+		return MakeValue(MoveTemp(Result));
+	});
+	return AsyncResult;
 }
 
 TArray<FSceneCaptureMode> USceneCaptureToolset::ListModes(bool bIncludeUnavailable)

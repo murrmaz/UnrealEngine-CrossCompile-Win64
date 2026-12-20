@@ -6,6 +6,7 @@
 #include "BoxTypes.h"
 #include "Containers/Array.h"
 #include "CoreTypes.h"
+#include "Misc/Guid.h"
 #include "Parameterization/BoxPacking.h"
 
 #define UE_API DYNAMICMESH_API
@@ -34,6 +35,9 @@ UE_API void RotateUVIslandsToMinAreaBoxes(FUVElementLayout& Layout);
  * @return The domain's side, and the scale of the islands and the gap in it
  */
 UE_API FBoxPackResult PackUVIslandsByBounds(FUVElementLayout& Layout, double Gap, double MaxSide = 0.0, bool bNestInEmptySpace = true, bool bTryMinAreaRotation = false);
+
+/** @return A version GUID, changed whenever a code change alters PackUVIslandsByBounds or RotateUVIslandsToMinAreaBoxes results */
+UE_API FGuid GetUVElementLayoutPackingAlgorithmVersion();
 } // namespace UE::Geometry
 
 #undef UE_API

@@ -129,6 +129,9 @@ void TExecutionPhase<HeadType>::InitializePhase(FName InName, const FExecutionPh
 	EndPhaseDeps.RunAfter.Add(BeginConnector);
 	EndConnector = FExecutionManager::Get().RegisterSyncNode(FName(InName.ToString() + "_End"), false, EndPhaseDeps);
 
+	// Dump only: the window is boxed under the phase name
+	FExecutionManager::Get().DeclareWindow(InName, BeginConnector, EndConnector);
+
 	// @ec-todo!!! higher level validation before we try creating the connectors
 }
 

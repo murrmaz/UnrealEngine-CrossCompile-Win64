@@ -3,6 +3,7 @@
 
 #include "MassRepresentationSubsystem.h"
 #include "AutoRTFM.h"
+#include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/World.h"
 #include "MassActorSpawnerSubsystem.h"
 #include "MassActorSubsystem.h"
@@ -17,6 +18,7 @@
 #include "MassRepresentationFragments.h"
 #include "MassRepresentationActorManagement.h"
 #include "Mass/EntityView.h"
+#include "VisualLogger/VisualLogger.h"
 #include "WorldPartition/WorldPartitionSubsystem.h"
 #include "WorldPartition/WorldPartitionRuntimeCell.h"
 #include "Mass/EntityUtils.h"
@@ -27,118 +29,18 @@
 // Register the FMassSystem wrapper so Mass processor subsystem requirements resolve to it.
 UE_DEFINE_MASS_SUBSYSTEM_WRAPPER(UMassRepresentationSubsystem, FMassSystem_MassRepresentationSubsystem);
 
-
-FStaticMeshInstanceVisualizationDescHandle UMassRepresentationSubsystem::FindOrAddStaticMeshDesc(const FStaticMeshInstanceVisualizationDesc& Desc)
-{
-	if (UMassVisualizationComponent* VisComp = GetVisualizationComponent(); LIKELY(VisComp != nullptr))
-	{
-		return VisComp->FindOrAddVisualDesc(Desc);
-	}
-
-	return FStaticMeshInstanceVisualizationDescHandle();
-}
-
-FStaticMeshInstanceVisualizationDescHandle UMassRepresentationSubsystem::AddVisualDescWithISMComponent(const FStaticMeshInstanceVisualizationDesc& Desc, UInstancedStaticMeshComponent& ISMComponent)
-{
-	if (UMassVisualizationComponent* VisComp = GetVisualizationComponent(); LIKELY(VisComp != nullptr))
-	{
-		return VisComp->AddVisualDescWithISMComponent(Desc, ISMComponent);
-	}
-
-	return FStaticMeshInstanceVisualizationDescHandle();
-}
-
-FStaticMeshInstanceVisualizationDescHandle UMassRepresentationSubsystem::AddVisualDescWithISMComponents(const FStaticMeshInstanceVisualizationDesc& Desc, TArrayView<TObjectPtr<UInstancedStaticMeshComponent>> ISMComponents)
-{
-	if (UMassVisualizationComponent* VisComp = GetVisualizationComponent(); LIKELY(VisComp != nullptr))
-	{
-		return VisComp->AddVisualDescWithISMComponents(Desc, ISMComponents);
-	}
-
-	return FStaticMeshInstanceVisualizationDescHandle();
-}
-
-const FMassISMCSharedData* UMassRepresentationSubsystem::GetISMCSharedDataForDescriptionIndex(const int32 DescriptionIndex) const
-{
-	if (UMassVisualizationComponent* VisComp = GetVisualizationComponent(); LIKELY(VisComp != nullptr))
-	{
-		return VisComp->GetISMCSharedDataForDescriptionIndex(DescriptionIndex);
-	}
-
-	return nullptr;
-}
-
-const FMassISMCSharedData* UMassRepresentationSubsystem::GetISMCSharedDataForInstancedStaticMesh(const UInstancedStaticMeshComponent* ISMC) const
-{
-	if (UMassVisualizationComponent* VisComp = GetVisualizationComponent(); LIKELY(VisComp != nullptr))
-	{
-		return VisComp->GetISMCSharedDataForInstancedStaticMesh(ISMC);
-	}
-	return nullptr;
-}
-
-bool UMassRepresentationSubsystem::IsStaticMeshDescValid(const FStaticMeshInstanceVisualizationDesc& Desc) const
-{
-	if (const UMassVisualizationComponent* VisComp = GetVisualizationComponent())
-	{
-		return Desc.IsValidForBackend(VisComp->UsesMassEngineISM());
-	}
-	return Desc.IsValid();
-}
-
-void UMassRepresentationSubsystem::ForEachVisibleStaticMeshVisual(const TFunctionRef<void(const UStaticMesh&, int32)> Callback) const
-{
-	if (const UMassVisualizationComponent* VisComp = GetVisualizationComponent(); LIKELY(VisComp != nullptr))
-	{
-		VisComp->ForEachVisibleStaticMeshVisual(Callback);
-	}
-}
-
-void UMassRepresentationSubsystem::RemoveVisualDesc(const FStaticMeshInstanceVisualizationDescHandle VisualizationHandle)
-{
-	if (UMassVisualizationComponent* VisComp = GetVisualizationComponent(); LIKELY(VisComp != nullptr))
-	{
-		VisComp->RemoveVisualDesc(VisualizationHandle);
-	}
-}
-
-FMassInstancedStaticMeshInfoArrayView UMassRepresentationSubsystem::GetMutableInstancedStaticMeshInfos()
-{
-	if (UMassVisualizationComponent* VisComp = GetVisualizationComponent(); LIKELY(VisComp != nullptr))
-	{
-		FMassInstancedStaticMeshInfoArrayView View = VisComp->GetMutableVisualInfos();
-		return MoveTemp(View);
-	}
-
-	// This can happen if the visualizer actor is destroyed prematurely.
-	// It can also happen during world teardown if this is called after actors are destroyed.
-	// This is not hit during normal execution, but we still need a default return value.
-	FMassInstancedStaticMeshInfoArrayView EmptyView = MAKE_MASS_INSTANCED_STATIC_MESH_INFO_ARRAY_VIEW(MakeArrayView<FMassInstancedStaticMeshInfo>(nullptr, 0), InstancedStaticMeshInfosDetector);
-	return MoveTemp(EmptyView);
-}
-
 FMassInstancedSkinnedMeshInfoArrayView UMassRepresentationSubsystem::GetMutableInstancedSkinnedMeshInfos()
 {
-	if (UMassVisualizationComponent* VisComp = GetVisualizationComponent(); LIKELY(VisComp != nullptr))
+	if (UMassVisualizationComponent* VisComp = GetVisualizationComponent())
 	{
 		FMassInstancedSkinnedMeshInfoArrayView View = VisComp->GetMutableInstanceVisualInfos();
 		return MoveTemp(View);
 	}
 
-	// This can happen if the visualizer actor is destroyed prematurely.
-	// It can also happen during world teardown if this is called after actors are destroyed.
-	// This is not hit during normal execution, but we still need a default return value.
+	// AMassVisualizer is spawned lazily on ISKM registration or in ConstructStaticMeshComponents for legacy
+	// Mass-owned ISMCs, so this is normally null in static-mesh-only worlds as well as during teardown.
 	FMassInstancedSkinnedMeshInfoArrayView EmptyView = MAKE_MASS_INSTANCED_SKINNED_MESH_INFO_ARRAY_VIEW(MakeArrayView<FMassInstancedSkinnedMeshInfo>(nullptr, 0), InstancedSkinnedMeshInfosDetector);
 	return MoveTemp(EmptyView);
-}
-
-void UMassRepresentationSubsystem::DirtyStaticMeshInstances()
-{
-	if (UMassVisualizationComponent* VisComp = GetVisualizationComponent(); LIKELY(VisComp != nullptr))
-	{
-		VisComp->DirtyVisuals();
-		return;
-	}
 }
 
 int16 UMassRepresentationSubsystem::FindOrAddTemplateActor(const TSubclassOf<AActor>& ActorClass)
@@ -314,8 +216,9 @@ void UMassRepresentationSubsystem::ReleaseAllResources()
 		TemplateActors.Reset();
 	}
 
-	// Release all static meshes resources
-	if (UMassVisualizationComponent* VisComp = GetVisualizationComponent(); LIKELY(VisComp != nullptr))
+	ClearAllStaticMeshVisualInstances();
+
+	if (UMassVisualizationComponent* VisComp = GetVisualizationComponent())
 	{
 		VisComp->ClearAllVisualInstances();
 	}
@@ -456,6 +359,9 @@ void UMassRepresentationSubsystem::Initialize(FSubsystemCollectionBase& Collecti
 	Collection.InitializeDependency(UMassAgentSubsystem::StaticClass());
 	Super::Initialize(Collection);
 
+	bUseMassEngineISM = UE::Mass::Representation::ShouldUseMassEngineISM();
+	bStaticMeshVisualsClearedForTeardown = false;
+
 	if (UWorld* World = GetWorld())
 	{
 		EntityManager = UE::Mass::Utils::GetEntityManagerChecked(*World).AsShared();
@@ -463,12 +369,16 @@ void UMassRepresentationSubsystem::Initialize(FSubsystemCollectionBase& Collecti
 		ActorSpawnerSubsystem = World->GetSubsystem<UMassActorSpawnerSubsystem>();
 		WorldPartitionSubsystem = World->GetSubsystem<UWorldPartitionSubsystem>();
 
-		if (SpawnVisualizer(World))
+		UMassSimulationSubsystem* SimSystem = World->GetSubsystem<UMassSimulationSubsystem>();
+		check(SimSystem);
+		SimSystem->GetOnProcessingPhaseStarted(EMassProcessingPhase::PrePhysics).AddUObject(this, &UMassRepresentationSubsystem::OnProcessingPhaseStarted, EMassProcessingPhase::PrePhysics);
+		SimSystem->GetOnProcessingPhaseFinished(EMassProcessingPhase::PostPhysics).AddUObject(this, &UMassRepresentationSubsystem::OnProcessingPhaseStarted, EMassProcessingPhase::PostPhysics);
+
+		OnWorldCleanupHandle = FWorldDelegates::OnWorldCleanup.AddUObject(this, &UMassRepresentationSubsystem::OnWorldCleanup);
+
+		if (ShouldSpawnVisualizerOnInitialize())
 		{
-			UMassSimulationSubsystem* SimSystem = World->GetSubsystem<UMassSimulationSubsystem>();
-			check(SimSystem);
-			SimSystem->GetOnProcessingPhaseStarted(EMassProcessingPhase::PrePhysics).AddUObject(this, &UMassRepresentationSubsystem::OnProcessingPhaseStarted, EMassProcessingPhase::PrePhysics);
-			SimSystem->GetOnProcessingPhaseFinished(EMassProcessingPhase::PostPhysics).AddUObject(this, &UMassRepresentationSubsystem::OnProcessingPhaseStarted, EMassProcessingPhase::PostPhysics);
+			SpawnVisualizer(World);
 		}
 
 		UMassAgentSubsystem* AgentSystem = World->GetSubsystem<UMassAgentSubsystem>();
@@ -485,6 +395,12 @@ void UMassRepresentationSubsystem::Initialize(FSubsystemCollectionBase& Collecti
 
 void UMassRepresentationSubsystem::Deinitialize()
 {
+	if (OnWorldCleanupHandle.IsValid())
+	{
+		FWorldDelegates::OnWorldCleanup.Remove(OnWorldCleanupHandle);
+		OnWorldCleanupHandle.Reset();
+	}
+
 	if (const UWorld* World = GetWorld())
 	{
 		if (UMassSimulationSubsystem* SimSystem = World->GetSubsystem<UMassSimulationSubsystem>())
@@ -499,11 +415,13 @@ void UMassRepresentationSubsystem::Deinitialize()
 			AgentSystem->GetOnMassAgentComponentEntityDetaching().RemoveAll(this);
 		}
 	}
+
+	bStaticMeshVisualsClearedForTeardown = true;
+	ClearAllStaticMeshVisualInstances();
+
 	EntityManager.Reset();
 
-	// Safety net: release visualization data held by the MassVisualizationComponent.
-	// HandleVisualizerEndPlay is the primary cleanup path, but if EndPlay hasn't fired
-	// yet (e.g. subsystem deinit order), clear here to release TObjectPtr refs.
+	// Release actor-hosted ISKM data if HandleVisualizerEndPlay has not fired yet.
 	if (UMassVisualizationComponent* VisComp = GetVisualizationComponent())
 	{
 		VisComp->ClearAllVisualInstances();
@@ -512,47 +430,82 @@ void UMassRepresentationSubsystem::Deinitialize()
 	Super::Deinitialize();
 }
 
+void UMassRepresentationSubsystem::OnWorldCleanup(UWorld* World, const bool /*bSessionEnded*/, const bool bCleanupResources)
+{
+	if (World != GetWorld() || !bCleanupResources)
+	{
+		return;
+	}
+
+	bStaticMeshVisualsClearedForTeardown = true;
+	AutoRTFM::OnCommit([WeakThis = TWeakObjectPtr<UMassRepresentationSubsystem>(this)]()
+	{
+		if (UMassRepresentationSubsystem* StrongThis = WeakThis.Get())
+		{
+			StrongThis->ClearAllStaticMeshVisualInstances();
+		}
+	});
+}
+
+void UMassRepresentationSubsystem::HandleVisualizerDestroyed(AActor* Actor)
+{
+	HandleVisualizerEndPlay(Actor, EEndPlayReason::Destroyed);
+}
+
 void UMassRepresentationSubsystem::HandleVisualizerEndPlay(AActor* Actor, const EEndPlayReason::Type EndPlayReason)
 {
-	// Release all visualization data before nulling the pointer. EndPlay fires before
-	// subsystem Deinitialize and before the Game Feature Action's HandleWorldCleanup,
-	// so if we don't clear here, the strong TObjectPtr references in InstancedSkinnedMeshInfos
-	// will persist and prevent Game Feature Plugin-owned assets from being garbage collected.
-	if (UMassVisualizationComponent* VisComp = GetVisualizationComponent())
+	PRAGMA_DISABLE_DEPRECATION_WARNINGS
+	const AMassVisualizer* TrackedVisualizer = Visualizer.Get(/*bEvenIfPendingKill=*/true);
+	PRAGMA_ENABLE_DEPRECATION_WARNINGS
+	if (TrackedVisualizer == nullptr || (Actor != nullptr && TrackedVisualizer != Actor))
 	{
-		// Both references to the component are dropped below, so nothing can read the cleared
-		// state before the transaction ends and an abort has no visible effect to undo. Clearing
-		// on commit keeps the ISMC teardown this performs out of the transaction.
-		AutoRTFM::OnCommit([WeakVisComp = TWeakObjectPtr(VisComp)]
-		{
-			if (UMassVisualizationComponent* VisCompToClear = WeakVisComp.Get())
-			{
-				VisCompToClear->ClearAllVisualInstances();
-			}
-		});
+		return;
 	}
+
+	const FObjectKey VisualizerActorKey(Actor != nullptr ? Actor : TrackedVisualizer);
+	UMassVisualizationComponent* VisComp = GetVisualizationComponent();
 
 	PRAGMA_DISABLE_DEPRECATION_WARNINGS
 	Visualizer = nullptr;
 	VisualizationComponent = nullptr;
 	PRAGMA_ENABLE_DEPRECATION_WARNINGS
 
-	if (UWorld* World = GetWorld())
+	// Defer scrubbing, component teardown, and eager respawn to commit so plain atomic access detectors
+	// and component destruction stay out of closed AutoRTFM transactions.
+	AutoRTFM::OnCommit([WeakThis = TWeakObjectPtr<UMassRepresentationSubsystem>(this)
+		, WeakVisComp = TWeakObjectPtr<UMassVisualizationComponent>(VisComp)
+		, VisualizerActorKey]()
 	{
-		// Attempt to create a new visualizer in the case that the old one was destroyed prematurely.
-		// Note: We have just called ClearAllVisualInstances on the existing Visualization component,
-		// The new Component will not have the existing visual instances and so the 
-		// callers must re-register their visualization descs after a visualizer re-spawn.
-		if (!SpawnVisualizer(World))
+		if (UMassVisualizationComponent* VisCompToClear = WeakVisComp.Get())
 		{
-			// visualizer could not be created, so try to unregister phase delegates
-			if (UMassSimulationSubsystem* SimSystem = World->GetSubsystem<UMassSimulationSubsystem>())
+			VisCompToClear->ClearAllVisualInstances();
+		}
+
+		UMassRepresentationSubsystem* StrongThis = WeakThis.Get();
+		if (StrongThis == nullptr)
+		{
+			return;
+		}
+
+		TArray<TWeakObjectPtr<UInstancedStaticMeshComponent>> OwnedISMCsToDestroy;
+		StrongThis->ScrubVisualizerOwnedStaticMeshComponents(VisualizerActorKey, OwnedISMCsToDestroy);
+		for (const TWeakObjectPtr<UInstancedStaticMeshComponent>& WeakISMC : OwnedISMCsToDestroy)
+		{
+			if (UInstancedStaticMeshComponent* ISMC = WeakISMC.Get())
 			{
-				SimSystem->GetOnProcessingPhaseStarted(EMassProcessingPhase::PrePhysics).RemoveAll(this);
-				SimSystem->GetOnProcessingPhaseFinished(EMassProcessingPhase::PostPhysics).RemoveAll(this);
+				ISMC->ClearInstances();
+				ISMC->DestroyComponent();
 			}
 		}
-	}
+
+		if (StrongThis->ShouldSpawnVisualizerOnInitialize() && StrongThis->GetVisualizer() == nullptr)
+		{
+			if (UWorld* World = StrongThis->GetWorld())
+			{
+				StrongThis->SpawnVisualizer(World);
+			}
+		}
+	});
 }
 
 bool UMassRepresentationSubsystem::SpawnVisualizer(TNotNull<UWorld*> World)
@@ -566,12 +519,18 @@ bool UMassRepresentationSubsystem::SpawnVisualizer(TNotNull<UWorld*> World)
 	{
 		PRAGMA_DISABLE_DEPRECATION_WARNINGS
 		FActorSpawnParameters SpawnInfo;
+		SpawnInfo.OverrideLevel = World->PersistentLevel;
 		SpawnInfo.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 		// The helper actor is only once per world so we can allow it to spawn during construction script.
 		SpawnInfo.bAllowDuringConstructionScript = true;
-		Visualizer = World->SpawnActor<AMassVisualizer>(SpawnInfo);
-		check(Visualizer.Get());
+		AMassVisualizer* SpawnedVisualizer = World->SpawnActor<AMassVisualizer>(SpawnInfo);
+		if (SpawnedVisualizer == nullptr)
+		{
+			return false;
+		}
+		Visualizer = SpawnedVisualizer;
 		Visualizer->OnEndPlay.AddUniqueDynamic(this, &UMassRepresentationSubsystem::HandleVisualizerEndPlay);
+		Visualizer->OnDestroyed.AddUniqueDynamic(this, &UMassRepresentationSubsystem::HandleVisualizerDestroyed);
 		VisualizationComponent = &Visualizer->GetVisualizationComponent();
 
 #if WITH_EDITOR
@@ -582,22 +541,19 @@ bool UMassRepresentationSubsystem::SpawnVisualizer(TNotNull<UWorld*> World)
 	return true;
 }
 
-void UMassRepresentationSubsystem::OnProcessingPhaseStarted(const float /*DeltaSeconds*/, const EMassProcessingPhase Phase) const
+void UMassRepresentationSubsystem::OnProcessingPhaseStarted(const float /*DeltaSeconds*/, const EMassProcessingPhase Phase)
 {
-	if (UMassVisualizationComponent* VisComp = GetVisualizationComponent(); LIKELY(VisComp != nullptr))
+	switch (Phase)
 	{
-		switch (Phase)
-		{
-		case EMassProcessingPhase::PrePhysics:
-			VisComp->BeginVisualChanges();
-			break;
-		case EMassProcessingPhase::PostPhysics:/* Currently this is the end of phases signal */
-			VisComp->EndVisualChanges();
-			break;
-		default:
-			check(false); // Need to handle this case
-			break;
-		}
+	case EMassProcessingPhase::PrePhysics:
+		BeginVisualChanges();
+		break;
+	case EMassProcessingPhase::PostPhysics:/* Currently this is the end of phases signal */
+		EndVisualChanges();
+		break;
+	default:
+		check(false); // Need to handle this case
+		break;
 	}
 }
 
@@ -674,7 +630,17 @@ void UMassRepresentationSubsystem::UnpinSkinnedMeshVisualizationDesc(const FSkin
 
 FSkinnedMeshInstanceVisualizationDescHandle UMassRepresentationSubsystem::FindOrAddSkinnedMeshVisualizationDesc(const FSkinnedMeshInstanceVisualizationDesc& Desc)
 {
-	if (UMassVisualizationComponent* VisComp = GetVisualizationComponent(); LIKELY(VisComp != nullptr))
+	UMassVisualizationComponent* VisComp = GetVisualizationComponent();
+	if (VisComp == nullptr)
+	{
+		if (UWorld* World = GetWorld())
+		{
+			SpawnVisualizer(World);
+			VisComp = GetVisualizationComponent();
+		}
+	}
+
+	if (LIKELY(VisComp != nullptr))
 	{
 		return VisComp->FindOrAddSkinnedMeshInstanceVisualDesc(Desc);
 	}

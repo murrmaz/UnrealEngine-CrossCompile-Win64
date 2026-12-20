@@ -35,6 +35,9 @@ struct FSeparateWorldBuilder
 	// Clears all pending compiled section builds requests and cancels in-flight builds.
 	void ClearRequests();
 
+	// Returns true while compiled section builds are queued or in flight.
+	bool HasPendingBuilds() const;
+
 private:
 	// RAII guard for the BuilderWorld lifecycle. Constructs the BuilderWorld + package
 	// on entry and tears them down on exit.

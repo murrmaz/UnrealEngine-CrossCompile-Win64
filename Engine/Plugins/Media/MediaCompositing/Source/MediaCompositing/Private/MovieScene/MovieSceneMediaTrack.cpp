@@ -5,15 +5,14 @@
 
 #include "AsyncFunctionResult/AsyncFunctionResultFloat.h"
 #include "Containers/Ticker.h"
-#include "HAL/PlatformTime.h"
 #include "Math/NumericLimits.h"
 #include "Math/UnrealMathUtility.h"
 #include "IMediaClock.h"
 #include "IMediaClockSink.h"
 #include "IMediaModule.h"
-#include "MediaPlayer.h"
-#include "MediaPlaylist.h"
+#include "MediaErrorInfo.h"
 #include "MediaSource.h"
+#include "MediaSourceInspector.h"
 #include "Modules/ModuleManager.h"
 #include "MovieScene.h"
 #include "MovieSceneMediaSection.h"
@@ -391,6 +390,12 @@ void UMovieSceneMediaTrack::UpdateSectionTextureIndices()
 
 #if WITH_EDITOR
 
+namespace UE::MovieSceneMediaTrack::Private
+{
+	/** How long a scripted request waits for the media to open. */
+	constexpr double ScriptedDurationTimeoutSeconds = 60.0;
+}
+
 bool UMovieSceneMediaTrack::StartGetDuration(UMediaSource* MediaSource, UMovieSceneSection* Section, UAsyncFunctionResultFloat* Result)
 {
 	if (Section == nullptr || !IsSectionInMovieScene(*Section))
@@ -398,19 +403,10 @@ bool UMovieSceneMediaTrack::StartGetDuration(UMediaSource* MediaSource, UMovieSc
 		return false;
 	}
 
-	// Create media player.
-	TStrongObjectPtr<UMediaPlayer> MediaPlayer = TStrongObjectPtr<UMediaPlayer>(
-		NewObject<UMediaPlayer>(GetTransientPackage(),
-			MakeUniqueObjectName(GetTransientPackage(),
-				UMediaPlayer::StaticClass())));
-
-	// Open the media.
-	MediaPlayer->PlayOnOpen = false;
-	FMediaPlayerOptions PlayerOptions;
-	PlayerOptions.SetAllAsOptional();
-	PlayerOptions.InternalCustomOptions.Emplace(MediaPlayerOptionValues::ParseTimecodeInfo(), FVariant());
-	
-	const bool bIsOpening = MediaPlayer->OpenSourceWithOptions(MediaSource, PlayerOptions);
+	// Only a script waits on the result; the editor keeps waiting as long as the track lives.
+	const TSharedRef<FMediaSourceInspector> Inspector = MakeShared<FMediaSourceInspector>();
+	const TOptional<double> TimeoutSeconds = Result != nullptr ? UE::MovieSceneMediaTrack::Private::ScriptedDurationTimeoutSeconds : TOptional<double>();
+	const bool bIsOpening = Inspector->Open(MediaSource, NAME_None, TimeoutSeconds, EMediaSourceInspectorWait::Duration);
 	if (bIsOpening)
 	{
 		// An earlier probe for this section must not overwrite the size this one sets.
@@ -423,7 +419,7 @@ bool UMovieSceneMediaTrack::StartGetDuration(UMediaSource* MediaSource, UMovieSc
 			}
 		}
 
-		NewSections.Add({ MediaPlayer, Section, TStrongObjectPtr<UAsyncFunctionResultFloat>(Result) });
+		NewSections.Add({ Inspector, Section, TStrongObjectPtr<UAsyncFunctionResultFloat>(Result) });
 	}
 
 	// Start the clock sink so we can tick.
@@ -440,27 +436,6 @@ bool UMovieSceneMediaTrack::StartGetDuration(UMediaSource* MediaSource, UMovieSc
 	return bIsOpening;
 }
 
-namespace UE::MovieSceneMediaTrack::Private
-{
-	/** How long a scripted request waits for the media to report a duration. */
-	constexpr double ScriptedDurationTimeoutSeconds = 60.0;
-
-	/** How long a player may report that it is closed before its open is considered failed. */
-	constexpr double OpenGraceSeconds = 5.0;
-
-	FString GetTimecodeStringFromMediaPlayer(const UMediaPlayer* InMediaPlayer)
-	{
-		if (UMediaPlaylist* Playlist = InMediaPlayer->GetPlaylist())
-		{
-			if (const UMediaSource* MediaSource = Playlist->Get(InMediaPlayer->GetPlaylistIndex()))
-			{
-				return MediaSource->GetMediaOption(UMediaPlayer::MediaInfoNameStartTimecodeValue.Resolve(), FString());
-			}
-		}
-		return FString();
-	}
-}
-
 bool UMovieSceneMediaTrack::IsSectionInMovieScene(const UMovieSceneSection& Section) const
 {
 	const UMovieScene* MovieScene = GetTypedOuter<UMovieScene>();
@@ -472,7 +447,6 @@ bool UMovieSceneMediaTrack::IsSectionInMovieScene(const UMovieSceneSection& Sect
 
 bool UMovieSceneMediaTrack::GetDuration(FPendingDuration& Pending)
 {
-	const TStrongObjectPtr<UMediaPlayer>& MediaPlayer = Pending.MediaPlayer;
 	TWeakObjectPtr<UMovieSceneSection>& NewSection = Pending.Section;
 
 	if (!Pending.Error.IsEmpty())
@@ -480,15 +454,6 @@ bool UMovieSceneMediaTrack::GetDuration(FPendingDuration& Pending)
 		return true;
 	}
 
-	// Count from the first check rather than the request, so a game thread blocked after the request does not use up the player's time.
-	const double CurrentTimeSeconds = FPlatformTime::Seconds();
-	if (Pending.FirstCheckTimeSeconds < 0.0)
-	{
-		Pending.FirstCheckTimeSeconds = CurrentTimeSeconds;
-	}
-	const double PendingTimeSeconds = CurrentTimeSeconds - Pending.FirstCheckTimeSeconds;
-
-	// Only a script waits on the result; the editor keeps waiting as long as the track lives.
 	if (const UAsyncFunctionResultFloat* Result = Pending.Result.Get())
 	{
 		if (Result->IsCanceled())
@@ -496,32 +461,7 @@ bool UMovieSceneMediaTrack::GetDuration(FPendingDuration& Pending)
 			Pending.Error = TEXT("Canceled before the media duration was known.");
 			return true;
 		}
-		if (PendingTimeSeconds > UE::MovieSceneMediaTrack::Private::ScriptedDurationTimeoutSeconds)
-		{
-			Pending.Error = FString::Printf(TEXT("The media '%s' did not report a duration within %.0f seconds."),
-				MediaPlayer.IsValid() ? *MediaPlayer->GetUrl() : TEXT(""), UE::MovieSceneMediaTrack::Private::ScriptedDurationTimeoutSeconds);
-			return true;
-		}
 	}
-
-	// Check everything is ok.
-	if ((MediaPlayer.IsValid() == false) || (MediaPlayer->HasError()))
-	{
-		Pending.Error = FString::Printf(TEXT("The media '%s' failed before reporting a duration."), MediaPlayer.IsValid() ? *MediaPlayer->GetUrl() : TEXT(""));
-		return true;
-	}
-
-	if (MediaPlayer->IsClosed())
-	{
-		// Some players like Electra report that they are closed for a few frames after the open call.
-		if (!Pending.bHasPlayerOpened && (PendingTimeSeconds < UE::MovieSceneMediaTrack::Private::OpenGraceSeconds))
-		{
-			return false;
-		}
-		Pending.Error = FString::Printf(TEXT("The media '%s' closed before reporting a duration."), *MediaPlayer->GetUrl());
-		return true;
-	}
-	Pending.bHasPlayerOpened = true;
 
 	if ((NewSection.IsValid() == false) || (IsSectionInMovieScene(*NewSection) == false) || (NewSection->HasStartFrame() == false))
 	{
@@ -529,21 +469,39 @@ bool UMovieSceneMediaTrack::GetDuration(FPendingDuration& Pending)
 		return true;
 	}
 
-	// Get the duration.
-	const FTimespan Duration = MediaPlayer->GetDuration();
-	if (Duration == 0)
+	FMediaSourceInspector& Inspector = *Pending.Inspector;
+	if (!Inspector.Tick())
 	{
 		return false;
 	}
 
-	// Once it is non zero, then set the length of the section, if it fits (live streams report an unbounded duration).
+	if (!Inspector.HasSucceeded())
+	{
+		TArray<FString> Reasons;
+		for (const FMediaErrorInfo& Error : Inspector.GetErrors())
+		{
+			Reasons.Add(Error.Message);
+		}
+		const FString Url = Inspector.GetErrors().IsEmpty() ? FString() : Inspector.GetErrors()[0].Url;
+		Pending.Error = FString::Printf(TEXT("The media '%s' failed before reporting a duration: %s"), *Url, *FString::Join(Reasons, TEXT(" ")));
+		return true;
+	}
+
+	// Set the length of the section, if it fits (live streams report an unbounded duration).
+	const FMediaSourceInfo& Info = Inspector.GetInfo();
+	const FTimespan Duration = Info.Duration;
+	if (Duration.IsZero())
+	{
+		Pending.Error = FString::Printf(TEXT("The media '%s' did not report a duration in time."), *Info.Url);
+		return true;
+	}
 	const FFrameRate TickResolution = GetTypedOuter<UMovieScene>()->GetTickResolution();
 	const FFrameNumber StartFrame = NewSection->GetInclusiveStartFrame();
 	const double DurationFrames = (Duration.GetTotalSeconds() * TickResolution.Numerator) / TickResolution.Denominator;
 	const double EndFrameValue = FMath::FloorToDouble(static_cast<double>(StartFrame.Value) + DurationFrames);
 	if ((Duration < FTimespan::Zero()) || (Duration == FTimespan::MaxValue()) || (EndFrameValue > static_cast<double>(TNumericLimits<int32>::Max())))
 	{
-		Pending.Error = FString::Printf(TEXT("The media '%s' has no finite duration that fits in the sequence."), *MediaPlayer->GetUrl());
+		Pending.Error = FString::Printf(TEXT("The media '%s' has no finite duration that fits in the sequence."), *Info.Url);
 		return true;
 	}
 	const FFrameNumber EndFrame(static_cast<int32>(EndFrameValue));
@@ -554,17 +512,9 @@ bool UMovieSceneMediaTrack::GetDuration(FPendingDuration& Pending)
 		return true;
 	}
 
-	// Timecode from the source. Either player's meta data or media source.
-	using namespace UE::MovieSceneMediaTrack::Private;
-	const FVariant Value = MediaPlayer->GetMediaInfo(UMediaPlayer::MediaInfoNameStartTimecodeValue.Resolve());
-	const FString TimecodeString = Value.IsEmpty() ? GetTimecodeStringFromMediaPlayer(MediaPlayer.Get()) : Value.GetValue<FString>();  
-	if (!TimecodeString.IsEmpty())
+	if (Info.bHasStartTimecode)
 	{
-		const TOptional<FTimecode> Timecode = FTimecode::ParseTimecode(*TimecodeString);
-		if (Timecode.IsSet())
-		{
-			NewSection->TimecodeSource = FMovieSceneTimecodeSource(Timecode.GetValue());
-		}
+		NewSection->TimecodeSource = FMovieSceneTimecodeSource(Info.StartTimecode);
 	}
 
 	Pending.DurationSeconds = Duration.GetTotalSeconds();

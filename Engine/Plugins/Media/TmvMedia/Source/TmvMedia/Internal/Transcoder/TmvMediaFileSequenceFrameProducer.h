@@ -9,12 +9,13 @@
 #include "Containers/UnrealString.h"
 #include "HAL/CriticalSection.h"
 #include "Misc/FrameRate.h"
+#include "Templates/SharedPointer.h"
 #include "Transcoder/TmvMediaFrameProducer.h"
 
 #include "TmvMediaFileSequenceFrameProducer.generated.h"
 
+class FMediaSourceInspector;
 class IImageWrapperModule;
-class UTmvMediaSourceProbe;
 
 /**
  * Transcoding Frame Producer Stage implementation for image file sequence using ImageCore.
@@ -69,8 +70,7 @@ private:
 	std::atomic<uint64> MeasuredMip0Bytes = 0;
 
 	/** Reads the frame rate a media player plays the input at, before the files are read. */
-	UPROPERTY()
-	TObjectPtr<UTmvMediaSourceProbe> SourceProbe;
+	TSharedPtr<FMediaSourceInspector> SourceInspector;
 
 	/** The input path, resolved when the run starts (on the main thread). */
 	FString InputMediaPath;

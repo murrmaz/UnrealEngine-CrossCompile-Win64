@@ -14,4 +14,13 @@ namespace UE::Niagara::AssetOperations
 
 	/** Published by Niagara graph notifications; listeners filter against their current graphs. */
 	FOnGraphChanged& OnGraphChanged();
+
+	/** Published by one graph's notifications after OnGraphChanged, so the many listeners that each follow one graph only hear about that graph. */
+	FOnGraphChanged& OnGraphChanged(const UNiagaraGraph& Graph);
+
+	/** Publishes a graph's change to OnGraphChanged and then to the graph's own listeners. */
+	void BroadcastGraphChanged(const UNiagaraGraph& Graph, const FEdGraphEditAction& Action);
+
+	/** Drops a destroyed graph's own listeners. */
+	void ReleaseGraphListeners(const UNiagaraGraph& Graph);
 }

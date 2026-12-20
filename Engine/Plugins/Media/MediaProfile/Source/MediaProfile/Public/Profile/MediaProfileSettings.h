@@ -87,13 +87,13 @@ public:
 	/** Set the media proxies used by the engine. */
 	UE_API void SetMediaSourceProxy(const TArray<UProxyMediaSource*>& Proxies);
 
-	/** Fills the list of proxy sources with the default proxy assets stored in the media framework plugin */
+	/** Fills the list of proxy sources with the default proxy assets stored in the media framework plugin, UMediaProfile::MaxNumMediaItems at most */
 	UE_API void FillDefaultMediaSourceProxies(int32 NumSources, bool bSilent = false);
 	
 	/** Set the media proxies used by the engine. */
 	UE_API void SetMediaOutputProxy(const TArray<UProxyMediaOutput*>& Proxies);
 
-	/** Fills the list of proxy outputs with the default proxy assets stored in the media framework plugin */
+	/** Fills the list of proxy outputs with the default proxy assets stored in the media framework plugin, UMediaProfile::MaxNumMediaItems at most */
 	UE_API void FillDefaultMediaOutputProxies(int32 NumOutputs, bool bSilent = false);
 	
 	UE_API virtual void PostEditChangeProperty(struct FPropertyChangedEvent& PropertyChangedEvent) override;

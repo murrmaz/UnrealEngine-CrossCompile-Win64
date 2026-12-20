@@ -148,6 +148,11 @@ protected:
 	UE_API virtual void Deinitialize() override;
 	// USubsystem END
 
+	virtual bool ShouldSpawnVisualizerOnInitialize() const override
+	{
+		return true;
+	}
+
 	void OnProcessingPhaseStarted(const float DeltaSeconds, const EMassProcessingPhase Phase);
 
 private:

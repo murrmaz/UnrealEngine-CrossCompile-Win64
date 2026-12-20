@@ -4,6 +4,9 @@
 
 #include "Operations/LocalPlanarSimplify.h"
 
+#include "Algo/StableSort.h"
+#include "Containers/ArrayView.h"
+
 #include "DynamicMesh/DynamicMeshAttributeSet.h"
 #include "DynamicMesh/DynamicMesh3.h"
 
@@ -577,6 +580,314 @@ void FLocalPlanarSimplify::CollapseDegenerateEdges(FDynamicMesh3& Mesh, TSet<int
 		for (int32 EID : ToRemove)
 		{
 			InOutEdges.Remove(EID);
+		}
+	}
+}
+
+void FLocalPlanarSimplify::CollapseDegenerateTriangles(FDynamicMesh3& Mesh, const TSet<int32>& Vertices, double Tolerance, FDegenerateTriangleCollapse& Collapse)
+{
+	if (!(Tolerance > 0))
+	{
+		return;
+	}
+	// Vertices that can't be moved. (Added when a collapse merges with a fixed vertex.)
+	TSet<int32> Pinned;
+	// Triangles with vertices outside the set that still must be collapse candidates. (Added when a collapse keeps a vertex outside the set.)
+	TArray<int32> TrianglesOutsideSet;
+	// Returns whether a vertex and all of its coincident vertices are in Vertices and not pinned
+	auto MayMove = [&Mesh, &Vertices, &Pinned, &Collapse](int32 VID)
+	{
+		if (!Vertices.Contains(VID) || Pinned.Contains(VID))
+		{
+			return false;
+		}
+		if (Collapse.GetCoincidentVertices)
+		{
+			TArray<int32, TInlineAllocator<4>> Coincident;
+			Collapse.GetCoincidentVertices(VID, Coincident);
+			for (int32 Other : Coincident)
+			{
+				if (Mesh.IsVertex(Other) && (!Vertices.Contains(Other) || Pinned.Contains(Other)))
+				{
+					return false;
+				}
+			}
+		}
+		return true;
+	};
+	// Returns whether collapsing the edge may remove the vertex. A border vertex may be removed only along a border edge.
+	auto MayRemoveAlong = [&Mesh](int32 VID, int32 EID)
+	{
+		return !(Mesh.IsBoundaryVertex(VID) && !Mesh.IsBoundaryEdge(EID));
+	};
+	// Returns whether removing the vertex along the edge would alter an attribute seam.
+	// True for a seam vertex if the edge is not a seam edge or the vertex is a seam intersection.
+	auto WouldAlterSeam = [&Mesh](int32 VID, int32 EID)
+	{
+		return Mesh.HasAttributes() && Mesh.Attributes()->IsSeamVertex(VID, false)
+			&& (!Mesh.Attributes()->IsSeamEdge(EID) || Mesh.Attributes()->IsSeamIntersectionVertex(VID));
+	};
+	// Returns whether a triangle's height over its longest edge is less than Tolerance. Also true if a position is not finite.
+	auto IsDegenerate = [&Mesh, Tolerance](FIndex3i Tri)
+	{
+		// Sort by ID to get the same result for any corner order
+		Tri.Sort();
+		const FVector3d PA = Mesh.GetVertex(Tri.A), PB = Mesh.GetVertex(Tri.B), PC = Mesh.GetVertex(Tri.C);
+		const double Longest = FMath::Max3(Distance(PA, PB), Distance(PB, PC), Distance(PC, PA));
+		const double DoubleArea = (PB - PA).Cross(PC - PA).Length();
+		return !FMath::IsFinite(Longest) || !FMath::IsFinite(DoubleArea) || !(Longest > 0) || DoubleArea / Longest < Tolerance;
+	};
+	// Returns whether vertex L is ordered before vertex R. Compares positions, then IDs.
+	auto IsBefore = [&Mesh](int32 L, int32 R)
+	{
+		const FVector3d PL = Mesh.GetVertex(L), PR = Mesh.GetVertex(R);
+		return PL.X != PR.X ? PL.X < PR.X : (PL.Y != PR.Y ? PL.Y < PR.Y : (PL.Z != PR.Z ? PL.Z < PR.Z : L < R));
+	};
+	// Returns whether moving Moved, MergedA and MergedB to NewPos flips or flattens a triangle of Moved.
+	// Skips triangles that contain both merged vertices and triangles that are degenerate before the move.
+	auto WouldFlip = [&Mesh, Tolerance](int32 Moved, const FVector3d& NewPos, int32 MergedA, int32 MergedB)
+	{
+		for (int32 TID : Mesh.VtxTrianglesItr(Moved))
+		{
+			const FIndex3i Tri = Mesh.GetTriangle(TID);
+			if (Tri.Contains(MergedA) && Tri.Contains(MergedB))
+			{
+				continue;
+			}
+			FVector3d Before[3], After[3];
+			for (int32 J = 0; J < 3; ++J)
+			{
+				Before[J] = Mesh.GetVertex(Tri[J]);
+				After[J] = (Tri[J] == Moved || Tri[J] == MergedA || Tri[J] == MergedB) ? NewPos : Before[J];
+			}
+			const double LongestBefore = FMath::Max3(Distance(Before[0], Before[1]), Distance(Before[1], Before[2]), Distance(Before[2], Before[0]));
+			const FVector3d NormalBefore = (Before[1] - Before[0]).Cross(Before[2] - Before[0]);
+			// Skip a triangle that ends up with two corners at one position. It has no normal to compare.
+			if (After[0] == After[1] || After[1] == After[2] || After[2] == After[0])
+			{
+				continue;
+			}
+			if (NormalBefore.Length() >= Tolerance * LongestBefore && NormalBefore.Dot((After[1] - After[0]).Cross(After[2] - After[0])) <= 0)
+			{
+				return true;
+			}
+		}
+		return false;
+	};
+	// Collapses the short edge between two vertices.
+	// Returns nullptr on success, otherwise the NumLeft counter of Collapse for the reason the edge was left.
+	auto TryMergeVertices = [&Mesh, &Vertices, &Collapse, &Pinned, &TrianglesOutsideSet, &MayMove, &MayRemoveAlong, &WouldAlterSeam, &IsBefore, &WouldFlip](int32 VertexA, int32 VertexB) -> int32*
+	{
+		const int32 EID = Mesh.FindEdge(VertexA, VertexB);
+		const bool bMayMoveA = MayMove(VertexA), bMayMoveB = MayMove(VertexB);
+		// Two vertices at the same position can be merged even if neither may move, provided one of them is in Vertices
+		const bool bNothingMoves = (Vertices.Contains(VertexA) || Vertices.Contains(VertexB)) && Mesh.GetVertex(VertexA) == Mesh.GetVertex(VertexB);
+		if (EID == FDynamicMesh3::InvalidID || (!bMayMoveA && !bMayMoveB && !bNothingMoves))
+		{
+			return &Collapse.NumLeftBetweenFixedVertices;
+		}
+		const bool bMayRemoveA = MayRemoveAlong(VertexA, EID), bMayRemoveB = MayRemoveAlong(VertexB, EID);
+		const bool bAltersSeamA = WouldAlterSeam(VertexA, EID), bAltersSeamB = WouldAlterSeam(VertexB, EID);
+		// Leave an edge at the end of a seam
+		if ((!bMayRemoveA && !bMayRemoveB) || (Mesh.HasAttributes() && Mesh.Attributes()->IsSeamEndEdge(EID)))
+		{
+			return &Collapse.NumLeftOnBorderOrSeam;
+		}
+		// Pick the vertex to remove. Prefer one that may be removed along this edge, then one whose removal does not alter a seam,
+		// then one that may move, then the later one in IsBefore order.
+		const bool bRemoveA = bMayRemoveA != bMayRemoveB ? bMayRemoveA
+			: (bAltersSeamA != bAltersSeamB ? bAltersSeamB : (bMayMoveA != bMayMoveB ? bMayMoveA : IsBefore(VertexB, VertexA)));
+		const int32 Remove = bRemoveA ? VertexA : VertexB, Keep = bRemoveA ? VertexB : VertexA;
+		// Merge at the removed vertex's position if only the kept vertex may move. Otherwise merge at the kept vertex's position.
+		const bool bAtRemovedPosition = bRemoveA ? (!bMayMoveA && bMayMoveB) : (!bMayMoveB && bMayMoveA);
+		const FVector3d MergedPos = Mesh.GetVertex(bAtRemovedPosition ? Remove : Keep);
+		// The vertex that moves to MergedPos, and the coincident vertices that move with it
+		const int32 Moved = bAtRemovedPosition ? Keep : Remove;
+		TArray<int32, TInlineAllocator<4>> Coincident;
+		if (Collapse.GetCoincidentVertices && (bMayMoveA || bMayMoveB))
+		{
+			Collapse.GetCoincidentVertices(Moved, Coincident);
+			Coincident.RemoveAll([&Mesh, Keep, Remove](int32 Other) { return Other == Keep || Other == Remove || !Mesh.IsVertex(Other); });
+		}
+		bool bFlips = WouldFlip(Remove, MergedPos, Keep, Remove) || (bAtRemovedPosition && WouldFlip(Keep, MergedPos, Keep, Remove));
+		for (int32 Other : Coincident)
+		{
+			bFlips = bFlips || WouldFlip(Other, MergedPos, INDEX_NONE, INDEX_NONE);
+		}
+		if (bFlips)
+		{
+			return &Collapse.NumLeftWouldFlip;
+		}
+		TArray<int32, TInlineAllocator<16>> RemovedVertexTriangles;
+		if (!Vertices.Contains(Keep))
+		{
+			for (int32 TID : Mesh.VtxTrianglesItr(Remove))
+			{
+				RemovedVertexTriangles.Add(TID);
+			}
+		}
+		DynamicMeshInfo::FEdgeCollapseInfo CollapseInfo;
+		if (Mesh.CollapseEdge(Keep, Remove, bAtRemovedPosition ? 1.0 : 0.0, CollapseInfo) != EMeshResult::Ok)
+		{
+			return &Collapse.NumLeftMeshRefused;
+		}
+		TrianglesOutsideSet.Append(RemovedVertexTriangles);
+		for (int32 Other : Coincident)
+		{
+			Mesh.SetVertex(Other, MergedPos);
+		}
+		if (!bMayMoveA || !bMayMoveB)
+		{
+			Pinned.Add(Keep);
+			Pinned.Append(Coincident);
+		}
+		if (Collapse.ProcessCollapse)
+		{
+			Collapse.ProcessCollapse(CollapseInfo);
+		}
+		Collapse.NumCollapsed++;
+		return nullptr;
+	};
+
+	// Merges the vertex opposite the long edge (Start, End) of degenerate triangle TID into that edge.
+	// Returns nullptr on success, otherwise the NumLeft counter of Collapse for the reason the triangle was left.
+	auto TryMergeIntoEdge = [&Mesh, &Collapse, &IsDegenerate](int32 TID, int32 OppositeVID, int32 Start, int32 End) -> int32*
+	{
+		const int32 LongEID = Mesh.FindEdge(Start, End);
+		const FIndex2i LongEdgeT = Mesh.GetEdgeT(LongEID);
+		if (LongEdgeT.B == FDynamicMesh3::InvalidID)
+		{
+			// The long edge is on an open border. Remove the triangle, unless another of its edges is on the border too.
+			if (Mesh.IsBoundaryEdge(Mesh.FindEdge(Start, OppositeVID)) || Mesh.IsBoundaryEdge(Mesh.FindEdge(OppositeVID, End)))
+			{
+				return &Collapse.NumLeftOnBorderOrSeam;
+			}
+			if (Mesh.RemoveTriangle(TID, false, true) != EMeshResult::Ok)
+			{
+				return &Collapse.NumLeftMeshRefused;
+			}
+			if (Collapse.ProcessLongEdgeReplaced)
+			{
+				Collapse.ProcessLongEdgeReplaced(FIndex2i(Start, End), OppositeVID);
+			}
+			Collapse.NumMergedIntoEdge++;
+			return nullptr;
+		}
+		const int32 AcrossTID = LongEdgeT.A == TID ? LongEdgeT.B : LongEdgeT.A;
+		const int32 AcrossVID = IndexUtil::FindTriOtherVtx(Start, End, Mesh.GetTriangle(AcrossTID));
+		// The merge adds an edge from OppositeVID to AcrossVID. Leave the triangle if that edge exists.
+		if (AcrossVID == OppositeVID || Mesh.FindEdge(OppositeVID, AcrossVID) != FDynamicMesh3::InvalidID)
+		{
+			return &Collapse.NumLeftMeshRefused;
+		}
+		// Don't merge a border vertex into an interior edge, unless both of the triangle's other edges are border edges
+		if (Mesh.IsBoundaryVertex(OppositeVID) && !(Mesh.IsBoundaryEdge(Mesh.FindEdge(Start, OppositeVID)) && Mesh.IsBoundaryEdge(Mesh.FindEdge(OppositeVID, End))))
+		{
+			return &Collapse.NumLeftOnBorderOrSeam;
+		}
+		// Leave the triangle if the split would cut the triangle across the long edge into a degenerate triangle.
+		// Each merge into an edge must lower the number of degenerate triangles, or the passes may not end.
+		if (IsDegenerate(FIndex3i(Start, OppositeVID, AcrossVID)) || IsDegenerate(FIndex3i(End, OppositeVID, AcrossVID)))
+		{
+			return &Collapse.NumLeftDegenerateNeighbor;
+		}
+		const FIndex2i LongEdgeV = Mesh.GetEdgeV(LongEID);
+		const FVector3d OppositePos = Mesh.GetVertex(OppositeVID);
+		const FVector3d StartPos = Mesh.GetVertex(LongEdgeV.A), EndPos = Mesh.GetVertex(LongEdgeV.B);
+		const double SplitT = FMath::Clamp((OppositePos - StartPos).Dot(EndPos - StartPos) / DistanceSquared(StartPos, EndPos), 0.0, 1.0);
+		DynamicMeshInfo::FEdgeSplitInfo SplitInfo;
+		if (Mesh.SplitEdge(LongEID, SplitInfo, SplitT) != EMeshResult::Ok)
+		{
+			return &Collapse.NumLeftMeshRefused;
+		}
+		if (Collapse.ProcessSplit)
+		{
+			Collapse.ProcessSplit(SplitInfo);
+		}
+		DynamicMeshInfo::FEdgeCollapseInfo CollapseInfo;
+		if (Mesh.CollapseEdge(OppositeVID, SplitInfo.NewVertex, 0.0, CollapseInfo) != EMeshResult::Ok)
+		{
+			return &Collapse.NumLeftMeshRefused;
+		}
+		if (Collapse.ProcessLongEdgeReplaced)
+		{
+			Collapse.ProcessLongEdgeReplaced(FIndex2i(Start, End), OppositeVID);
+		}
+		Collapse.NumMergedIntoEdge++;
+		return nullptr;
+	};
+
+	// Run passes over the candidate triangles until a pass removes none.
+	// Each collapse lowers the vertex count and each merge into an edge lowers the degenerate triangle count.
+	TArray<int32> Candidates;
+	for (;;)
+	{
+		Candidates.Reset();
+		for (int32 VID : Vertices)
+		{
+			if (Mesh.IsVertex(VID))
+			{
+				for (int32 TID : Mesh.VtxTrianglesItr(VID))
+				{
+					Candidates.Add(TID);
+				}
+			}
+		}
+		Candidates.Append(TrianglesOutsideSet);
+		Candidates.Sort();
+		int32 NumRemovedInPass = 0;
+		Collapse.NumLeftBetweenFixedVertices = Collapse.NumLeftOnBorderOrSeam = Collapse.NumLeftWouldFlip = Collapse.NumLeftDegenerateNeighbor = Collapse.NumLeftMeshRefused = 0;
+		int32 LastTID = INDEX_NONE;
+		for (int32 TID : Candidates)
+		{
+			if (TID == LastTID || !Mesh.IsTriangle(TID))
+			{
+				continue;
+			}
+			LastTID = TID;
+			const FIndex3i Tri = Mesh.GetTriangle(TID);
+			const FVector3d Positions[3] = { Mesh.GetVertex(Tri.A), Mesh.GetVertex(Tri.B), Mesh.GetVertex(Tri.C) };
+			const double Lengths[3] = { Distance(Positions[0], Positions[1]), Distance(Positions[1], Positions[2]), Distance(Positions[2], Positions[0]) };
+			const int32 Longest = Lengths[0] >= Lengths[1] ? (Lengths[0] >= Lengths[2] ? 0 : 2) : (Lengths[1] >= Lengths[2] ? 1 : 2);
+			if (!FMath::IsFinite(Lengths[0] + Lengths[1] + Lengths[2]) || !IsDegenerate(Tri))
+			{
+				continue;
+			}
+			const int32 Start = Tri[Longest], End = Tri[(Longest + 1) % 3], OppositeVID = Tri[(Longest + 2) % 3];
+			const double ToStart = Lengths[(Longest + 2) % 3], ToEnd = Lengths[(Longest + 1) % 3];
+			int32* LeftCount = nullptr;
+			if (FMath::Min(ToStart, ToEnd) < Tolerance)
+			{
+				// Try the triangle's edges shorter than Tolerance, shortest first, until one collapses
+				int32 Order[3] = { 0, 1, 2 };
+				Algo::StableSort(MakeArrayView(Order), [&Lengths](int32 L, int32 R) { return Lengths[L] < Lengths[R]; });
+				for (int32 EdgeIdx : Order)
+				{
+					if (Lengths[EdgeIdx] >= Tolerance)
+					{
+						break;
+					}
+					int32* const EdgeLeftCount = TryMergeVertices(Tri[EdgeIdx], Tri[(EdgeIdx + 1) % 3]);
+					LeftCount = EdgeLeftCount == nullptr ? nullptr : (LeftCount != nullptr ? LeftCount : EdgeLeftCount);
+					if (EdgeLeftCount == nullptr)
+					{
+						break;
+					}
+				}
+			}
+			else
+			{
+				LeftCount = TryMergeIntoEdge(TID, OppositeVID, Start, End);
+			}
+			if (LeftCount != nullptr)
+			{
+				(*LeftCount)++;
+			}
+			NumRemovedInPass += LeftCount == nullptr ? 1 : 0;
+		}
+		if (NumRemovedInPass == 0)
+		{
+			break;
 		}
 	}
 }

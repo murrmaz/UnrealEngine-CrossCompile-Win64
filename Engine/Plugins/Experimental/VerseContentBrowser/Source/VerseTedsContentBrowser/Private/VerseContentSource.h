@@ -51,6 +51,8 @@ public:
 	virtual void OnContentSourceDisabled() override;
 	virtual bool OnItemDoubleClicked(UE::Editor::DataStorage::RowHandle Row) override;
 	virtual bool FillItemContextMenu(FMenuBuilder& MenuBuilder, TConstArrayView<UE::Editor::DataStorage::RowHandle> SelectedRows) override;
+	/** VerseContentBrowser.AddNewMenu, with the Create entries of the Verse script templates */
+	virtual FName GetAddNewMenuName() const override;
 	/** The Verse asset of the row, else the loaded class of a class row */
 	virtual bool GetDragAssetData(UE::Editor::DataStorage::RowHandle Row, FAssetData& OutAssetData) const override;
 	/** The Verse module of the folder, from the Verse path of its plugin */

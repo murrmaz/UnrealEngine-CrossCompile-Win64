@@ -6,6 +6,14 @@
 #include "CoreMinimal.h"
 #include "Delegates/Delegate.h"
 
+/** The conflict state for the asset */
+enum class EConflictState : uint8
+{
+	None,
+	Conflict,
+	Resolved
+};
+
 /** The resolve state for the asset */
 enum class EConflictResolveState : uint8
 {
@@ -33,6 +41,9 @@ struct FLoreSourceControlConflictData
 
 	struct FRevision
 	{
+		/** The absolute filename of this revision's copy of the file */
+		FString RevisionFileName;
+
 		/** The absolute filename of the thumbnail of the file in conflict */
 		FString ThumbFileName;
 
@@ -70,11 +81,15 @@ struct FLoreSourceControlConflictData
 
 		/** The flags */
 		bool bDeleted = false;
+		bool bYours = false;
+		bool bOnDisk = false;
 	};
 
-	/** The revision information */
-	FRevision Mine;
-	FRevision Theirs;
+	/** The revision information, one entry per displayed column */
+	TArray<FRevision> Revisions;
+
+	/** The current ConflictState */
+	EConflictState ConflictState = EConflictState::None;
 
 	/** The current ResolveState */
 	EConflictResolveState ResolveState = EConflictResolveState::None;
@@ -85,14 +100,16 @@ struct FLoreSourceControlConflictData
 	/** Helper functions */
 	const FString& GetAssetName() const
 	{
-		if (Mine.bDeleted)
+		for (const FRevision& Revision : Revisions)
 		{
-			return Theirs.AssetName;
+			if (!Revision.bDeleted)
+			{
+				return Revision.AssetName;
+			}
 		}
-		else
-		{
-			return Mine.AssetName;
-		}
+
+		static const FString EmptyName;
+		return EmptyName;
 	}
 };
 
@@ -100,25 +117,24 @@ DECLARE_MULTICAST_DELEGATE_OneParam(FLoreSourceControlConflictsChanged, const TA
 
 DECLARE_DELEGATE_OneParam(FLoreSourceControlConflictsOperationCompleted, EConflictOperationResult);
 
-class ILoreSourceControlConflictResolutionController : public TSharedFromThis<ILoreSourceControlConflictResolutionController>
+/** Shows the revisions of a set of files side by side */
+class ILoreSourceControlCompareController : public TSharedFromThis<ILoreSourceControlCompareController>
 {
 public:
-	virtual ~ILoreSourceControlConflictResolutionController() = default;
+	virtual ~ILoreSourceControlCompareController() = default;
 
 public:
-	/** Requests the current list of conflicts. */
+	/** Requests the current list of files. */
 	virtual void Refresh() = 0;
 
-	/** Requests that conflicts be resolved in their current state. */
-	virtual void Confirm(const FLoreSourceControlConflictsOperationCompleted& InOperationCompleteDelegate = FLoreSourceControlConflictsOperationCompleted()) = 0;
-
-	/** Requests that the given files are resolved with the given versions. */
-	/** Note: this is a blocking operation! */
-	/** Note: this can trigger a world reload! */
-	virtual bool Resolve(const TArray<FString>& InFilesMine, const TArray<FString>& InFilesTheirs, bool bInteractive = true) = 0;
+	/** Requests the revision data (metadata, thumbnails) of the given file, if it is not available yet */
+	virtual void Request(const FString& File) = 0;
 
 	/** Diffs the given file using the diff utils */
 	virtual bool Diff(const FString& File) = 0;
+
+	/** Diffs the given file in Visual Studio Code */
+	virtual bool DiffVisualStudioCode(const FString& File) = 0;
 
 	/** Focuses the given file in the view port */
 	virtual bool FocusViewport(const FString& File) = 0;
@@ -132,20 +148,11 @@ public:
 	/** Focuses the given file in Visual Studio Code. */
 	virtual bool FocusVisualStudioCode(const FString& File) = 0;
 
-	/** Merges the given file in Visual Studio Code's 3-way merge view. */
-	virtual bool MergeVisualStudioCode(const FString& File) = 0;
-
-	/** Shows the modal asking for confirmation of the 'Resolve Conflicts' action. */
-	virtual bool ShowConfirmModal() = 0;
-
 	/** Flags */
 	virtual bool IsDiffable(const FString& File) = 0;
 	virtual bool IsFocusableInViewport(const FString& File) = 0;
 	virtual bool IsFocusableInContentBrowser(const FString& File) = 0;
 	virtual bool IsFocusableInReferenceViewer(const FString& File) = 0;
-
-	/** Getters */
-	virtual int32 GetNumConflictsUpcoming() = 0;
 
 public:
 	/** Register a listener */
@@ -153,4 +160,26 @@ public:
 
 	/** Unregister a listener */
 	virtual void UnregisterSourceControlConflictsChanged(FDelegateHandle Handle) = 0;
+};
+
+/** Shows the files in conflict side by side, and resolves them */
+class ILoreSourceControlConflictResolutionController : public ILoreSourceControlCompareController
+{
+public:
+	/** Requests that conflicts be resolved in their current state. */
+	virtual void Confirm(const FLoreSourceControlConflictsOperationCompleted& InOperationCompleteDelegate = FLoreSourceControlConflictsOperationCompleted()) = 0;
+
+	/** Requests that the given files are resolved with the given versions. */
+	/** Note: this is a blocking operation! */
+	/** Note: this can trigger a world reload! */
+	virtual bool Resolve(const TArray<FString>& InFilesMine, const TArray<FString>& InFilesTheirs, bool bInteractive = true) = 0;
+
+	/** Merges the given file in Visual Studio Code's 3-way merge view. */
+	virtual bool MergeVisualStudioCode(const FString& File) = 0;
+
+	/** Shows the modal asking for confirmation of the 'Resolve Conflicts' action. */
+	virtual bool ShowConfirmModal() = 0;
+
+	/** Getters */
+	virtual int32 GetNumConflictsUpcoming() = 0;
 };

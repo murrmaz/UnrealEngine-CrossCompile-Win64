@@ -14,7 +14,9 @@ namespace UnrealBuildTool.Rules
 					"CoreUObject",
 					"CQTest",
 					"Engine",
+					"RewindDebuggerInterface",
 					"RewindDebuggerVLogToolset",
+					"TraceServices",
 				}
 			);
 		}

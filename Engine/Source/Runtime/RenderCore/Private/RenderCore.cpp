@@ -19,6 +19,7 @@
 #include "RenderCounters.h"
 #include "RenderingThread.h"
 #include "RendererInterface.h"
+#include "RendererModuleAccess.h"
 #include "SceneData.h"
 #include "VirtualTexturing.h"
 
@@ -1313,24 +1314,27 @@ IRendererModule* SetRendererModule(IRendererModule* RendererModule)
 	return GRendererModule.exchange(RendererModule, std::memory_order_acq_rel);
 }
 
-#define UE_API RENDERCORE_API
 namespace UE::RenderCore::Private
 {
-	// The low-level tests run in a separate executable and compare opaque module pointers.
-	UE_API IRendererModule* GetOrCreateRendererModule()
+	IRendererModule* GetOrCreateRendererModule()
 	{
 		if (IRendererModule* RegisteredModule = GRendererModule.load(std::memory_order_acquire))
 		{
 			return RegisteredModule;
 		}
 		const FCreateRendererFunc CreateRendererFunc = GCreateRendererFunc.load(std::memory_order_acquire);
-		checkf(CreateRendererFunc, TEXT("No renderer module is set, and no function to create one is set."));
+		if (!CreateRendererFunc)
+		{
+			UE_LOGF(LogRendererCore, Fatal, "No renderer module is set, and no function to create one is set.");
+		}
 		IRendererModule* RendererModule = CreateRendererFunc();
-		checkf(RendererModule, TEXT("The function to create the renderer module returned null."));
+		if (!RendererModule)
+		{
+			UE_LOGF(LogRendererCore, Fatal, "The function to create the renderer module returned null.");
+		}
 		return RendererModule;
 	}
 }
-#undef UE_API
 
 IRendererModule& GetRendererModule()
 {

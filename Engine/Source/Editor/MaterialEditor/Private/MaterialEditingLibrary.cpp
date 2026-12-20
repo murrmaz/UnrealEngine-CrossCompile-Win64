@@ -2267,6 +2267,9 @@ bool UMaterialEditingLibrary::SetMaterialInstanceParameterOverride(UMaterialInst
 	{
 		bool bRemoved = false;
 
+		// The pending caches of the instance and of the instances derived from it read the arrays written below.
+		CancelPendingMaterialCachesForEdit(*Instance);
+
 		// Disabling override: remove the parameter from the appropriate array.
 		auto RemoveParameterByInfo = [&ParamInfo](auto& ParameterArray) -> bool
 		{

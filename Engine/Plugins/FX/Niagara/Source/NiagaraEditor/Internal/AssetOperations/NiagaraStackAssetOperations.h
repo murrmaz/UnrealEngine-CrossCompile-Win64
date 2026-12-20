@@ -72,6 +72,12 @@ namespace UE::Niagara::AssetOperations
 	 */
 	FOnInputValueChanged& OnInputValueChanged();
 
+	/** Broadcasts after OnInputValueChanged for inputs of one system, so the many listeners that each show one input only hear about their system. */
+	FOnInputValueChanged& OnInputValueChanged(const UNiagaraSystem& System);
+
+	/** Removes a listener's bindings from OnInputValueChanged(System), and the system's delegate once nothing listens. */
+	void RemoveInputValueListener(const UNiagaraSystem& System, const UObject& Listener);
+
 	/** The system's own stacks: spawn, then update. */
 	UE_API TArray<FNiagaraStackHandle> GetSystemStacks(const UNiagaraSystem& System);
 
@@ -345,6 +351,9 @@ namespace UE::Niagara::AssetOperations
 	 * nothing changed, when CanResetInput is false.
 	 */
 	UE_API bool ResetInput(UNiagaraSystem& System, const FNiagaraScriptCallInputHandle& Input, bool bShouldTransact = true);
+
+	/** ResetInput for each input, with the defaults read together. A call's static switches are reset first, since the branch they select decides its other inputs' defaults. True when any input changed. */
+	UE_API bool ResetInputs(UNiagaraSystem& System, TConstArrayView<FNiagaraScriptCallInputHandle> Inputs, bool bShouldTransact = true);
 
 	/**
 	 * Whether ResetInputToBase would change an input of a module in an inherited emitter: the module is in a stack the parent's merges into, and

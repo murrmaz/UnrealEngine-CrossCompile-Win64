@@ -623,6 +623,12 @@ private:
 	/** A handle for removing the graph changed delegate. */
 	FDelegateHandle GraphChangedHandle;
 
+	/** The graph whose changed delegate the handle is on. */
+	TWeakObjectPtr<const UNiagaraGraph> GraphChangedGraph;
+
+	/** The system whose input value changed delegate this listens to. */
+	TWeakObjectPtr<const UNiagaraSystem> InputValueChangedSystem;
+
 	/** A handle for removing the changed delegate for the rapid iteration parameters for the script
 	   that owns the function that owns this input. */
 	FDelegateHandle RapidIterationParametersChangedHandle;

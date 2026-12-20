@@ -13,7 +13,9 @@
 #include "Math/NumericLimits.h"
 #include "Misc/Optional.h"
 #include "Misc/Paths.h"
+#include "Misc/PathViews.h"
 #include "Modules/ModuleManager.h"
+#include "Templates/UniquePtr.h"
 
 // Editor
 #include "Editor.h"
@@ -117,41 +119,8 @@ static FString SerializeJsonArray(const TArray<TSharedPtr<FJsonValue>>& JsonArra
 	return Output;
 }
 
-// The recording whose frames SetScrubTime moves between: FRewindDebugger's RecordingIndex is never changed from 0
-// (a FRewindDebugger member).
-static constexpr uint32 RewindDebuggerRecordingIndex = 0;
-
 // The only file extension OpenTraceFile accepts, matching the filter of the Rewind Debugger's own Load dialog.
 static const TCHAR* const TraceFileExtension = TEXT(".utrace");
-
-// The first frame of the recording and how many frames it holds, from the GameplayProvider's recording timeline.
-struct FRecordingFirstFrame
-{
-	double ProfileTime = 0.0;
-	double ElapsedTime = 0.0;
-	uint64 FrameCount = 0;
-};
-
-// Takes the GameplayProvider read lock for the duration of the call only, so it is safe to call whenever no other provider
-// lock is held. Unset until a frame has been recorded.
-static TOptional<FRecordingFirstFrame> ReadRecordingFirstFrame(const TraceServices::IAnalysisSession& Session)
-{
-	TOptional<FRecordingFirstFrame> Result;
-	if (const IGameplayProvider* GameplayProvider = Session.ReadProvider<IGameplayProvider>(IGameplayProvider::ProviderName))
-	{
-		TraceServices::FProviderReadScopeLock GameplayReadScope(*GameplayProvider);
-		const IGameplayProvider::RecordingInfoTimeline* Recording = GameplayProvider->GetRecordingInfo(RewindDebuggerRecordingIndex);
-		if (Recording && Recording->GetEventCount() > 0)
-		{
-			const FRecordingInfoMessage& FirstFrame = Recording->GetEvent(0);
-			FRecordingFirstFrame& Value = Result.Emplace();
-			Value.ProfileTime = FirstFrame.ProfileTime;
-			Value.ElapsedTime = FirstFrame.ElapsedTime;
-			Value.FrameCount = Recording->GetEventCount();
-		}
-	}
-	return Result;
-}
 
 // GetSessionInfo always returns every field; this writes the values for "no session".
 static void SetInactiveSessionInfoFields(FJsonObject& Root)
@@ -164,8 +133,64 @@ static void SetInactiveSessionInfoFields(FJsonObject& Root)
 	Root.SetBoolField(TEXT("AnalysisComplete"), false);
 	Root.SetNumberField(TEXT("SessionDuration"), 0.0);
 	Root.SetStringField(TEXT("SessionName"), FString());
-	Root.SetNumberField(TEXT("RecordingStartTraceTime"), 0.0);
+	Root.SetNumberField(TEXT("ScrubTraceTime"), 0.0);
 	Root.SetNumberField(TEXT("PendingAnalysisMessageCount"), 0.0);
+}
+
+// The recording whose frames the Rewind Debugger's scrub cursor moves between: FRewindDebugger's RecordingIndex is always 0.
+static constexpr uint32 RewindDebuggerRecordingIndex = 0;
+
+// True when TraceTime is the trace time (ProfileTime) of a frame of the session's recording that the scrub cursor can be on.
+// The Rewind Debugger sets its scrub trace time from the ProfileTime of one frame, and can still hold a value set in an
+// earlier session after another session takes its place, so the value must match a frame of the current recording exactly.
+// A session change sets the cursor's recording time (ScrubRecordingTime) to exactly 0.0, and that time leaves 0.0 only when
+// the cursor is placed on a frame of the current recording. A cursor placed at 0.0 rests on the second frame, or on the
+// first in a one-frame recording. So when ScrubRecordingTime is 0.0, a match with any other frame is a value left from an
+// earlier session. The frames are ordered by ProfileTime.
+// Takes the GameplayProvider read lock for the duration of the call only.
+static bool IsScrubCursorTraceTime(const TraceServices::IAnalysisSession& Session, const double TraceTime, const double ScrubRecordingTime)
+{
+	const IGameplayProvider* GameplayProvider = Session.ReadProvider<IGameplayProvider>(IGameplayProvider::ProviderName);
+	if (!GameplayProvider)
+	{
+		return false;
+	}
+
+	TraceServices::FProviderReadScopeLock GameplayReadScope(*GameplayProvider);
+	const IGameplayProvider::RecordingInfoTimeline* Recording = GameplayProvider->GetRecordingInfo(RewindDebuggerRecordingIndex);
+	if (!Recording)
+	{
+		return false;
+	}
+
+	// Find the first frame whose ProfileTime is not below TraceTime.
+	uint64 Low = 0;
+	uint64 High = Recording->GetEventCount();
+	while (Low < High)
+	{
+		const uint64 Middle = Low + (High - Low) / 2;
+		if (Recording->GetEvent(Middle).ProfileTime < TraceTime)
+		{
+			Low = Middle + 1;
+		}
+		else
+		{
+			High = Middle;
+		}
+	}
+
+	if (Low >= Recording->GetEventCount() || Recording->GetEvent(Low).ProfileTime != TraceTime)
+	{
+		return false;
+	}
+
+	// A cursor placed at recording time 0.0 rests on the second frame, or on the first in a one-frame recording.
+	if (ScrubRecordingTime == 0.0)
+	{
+		return Low == FMath::Min<uint64>(1, Recording->GetEventCount() - 1);
+	}
+
+	return true;
 }
 
 static FString SerializeError(const FString& Error)
@@ -302,10 +327,10 @@ static TSharedRef<FJsonObject> MakeSessionInfo(EReportAnalysisError ReportAnalys
 		Root->SetStringField(TEXT("SessionName"), FString(Session->GetName()));
 	}
 
-	// Recording time is the world's accumulated tick delta since the recording started (FObjectTrace), so the first recorded
-	// frame's trace time minus its recording time is the trace time of recording time 0. Stays 0.0 until a frame is recorded.
-	const TOptional<FRecordingFirstFrame> FirstFrame = ReadRecordingFirstFrame(*Session);
-	Root->SetNumberField(TEXT("RecordingStartTraceTime"), FirstFrame.IsSet() ? FirstFrame->ProfileTime - FirstFrame->ElapsedTime : 0.0);
+	// The session read scope above is closed, so the provider read lock taken here is never held with it.
+	const double CurrentTraceTime = Debugger->CurrentTraceTime();
+	const bool bTraceTimeIsCursorFrame = IsScrubCursorTraceTime(*Session, CurrentTraceTime, Debugger->GetScrubTime());
+	Root->SetNumberField(TEXT("ScrubTraceTime"), bTraceTimeIsCursorFrame ? CurrentTraceTime : 0.0);
 
 	// The count is read without a session lock, before ReadTraceAnalysisError below drains the messages.
 	Root->SetNumberField(TEXT("PendingAnalysisMessageCount"), static_cast<double>(Session->GetNumPendingMessages()));
@@ -461,22 +486,15 @@ FString URewindDebuggerToolset::OpenTraceFile(const FString& FilePath)
 {
 	TSharedRef<FJsonObject> Root = MakeShared<FJsonObject>();
 
-	IRewindDebugger* Debugger = IRewindDebugger::Instance();
-	if (!Debugger)
-	{
-		UE_LOGF(LogRewindDebuggerToolset, Log, "OpenTraceFile: no IRewindDebugger instance");
-		Root->SetStringField(TEXT("Error"), TEXT("Rewind Debugger is not available."));
-		return SerializeJsonObject(Root);
-	}
-
 	// LoadTraceFile names the new session after the exact path string it is given, so the same normalised string is used
 	// for the checks, the open and the session-name compare below.
 	FString NormalizedPath = FilePath;
 	FPaths::NormalizeFilename(NormalizedPath);
 
-	// Every check runs before the open: OpenTrace closes the current session before it knows whether the
-	// file loads, and reports nothing when it does not.
-	if (NormalizedPath.IsEmpty() || FPaths::IsRelative(NormalizedPath) || !NormalizedPath.EndsWith(TraceFileExtension, ESearchCase::IgnoreCase))
+	// Every check runs before the open: OpenTrace closes the current session before it knows whether the file loads,
+	// and a file that fails to load leaves the session closed. The checks on the path and the file need no debugger,
+	// so they run first. A drive specifier without a root ("C:" or "C:file") is not absolute, but FPaths::IsRelative treats it as rooted.
+	if (NormalizedPath.IsEmpty() || FPaths::IsRelative(NormalizedPath) || FPathViews::IsDriveSpecifierWithoutRoot(NormalizedPath) || !NormalizedPath.EndsWith(TraceFileExtension, ESearchCase::IgnoreCase))
 	{
 		UE_LOGF(LogRewindDebuggerToolset, Log, "OpenTraceFile: not an absolute .utrace path '%ls'", *NormalizedPath);
 		Root->SetStringField(TEXT("Error"), TEXT("FilePath must be an absolute path to a .utrace file."));
@@ -501,6 +519,26 @@ FString URewindDebuggerToolset::OpenTraceFile(const FString& FilePath)
 		return SerializeJsonObject(Root);
 	}
 
+	// OpenTrace closes the current session before the load, so a file that exists but cannot be read would close it for
+	// nothing. The file is opened the way FTraceSessionsManager::LoadTraceFile opens it, and the handle is released at once.
+	constexpr bool bAllowWrite = false;
+	TUniquePtr<IFileHandle> ReadHandle(IPlatformFile::GetPlatformPhysical().OpenRead(*NormalizedPath, bAllowWrite));
+	if (!ReadHandle)
+	{
+		UE_LOGF(LogRewindDebuggerToolset, Log, "OpenTraceFile: file cannot be opened for reading '%ls'", *NormalizedPath);
+		Root->SetStringField(TEXT("Error"), FString::Printf(TEXT("File cannot be opened for reading: %s"), *NormalizedPath));
+		return SerializeJsonObject(Root);
+	}
+	ReadHandle.Reset();
+
+	IRewindDebugger* Debugger = IRewindDebugger::Instance();
+	if (!Debugger)
+	{
+		UE_LOGF(LogRewindDebuggerToolset, Log, "OpenTraceFile: no IRewindDebugger instance");
+		Root->SetStringField(TEXT("Error"), TEXT("Rewind Debugger is not available."));
+		return SerializeJsonObject(Root);
+	}
+
 	if (!Debugger->CanOpenTrace())
 	{
 		UE_LOGF(LogRewindDebuggerToolset, Log, "OpenTraceFile: refused while a local recording is in progress");
@@ -510,8 +548,8 @@ FString URewindDebuggerToolset::OpenTraceFile(const FString& FilePath)
 
 	Debugger->OpenTrace(NormalizedPath);
 
-	// IRewindDebugger::OpenTrace does not report whether the file loaded, so success is read back from the selected
-	// session: it must now be the one named after this file.
+	// Success is read back from the selected session: it must now be the one named after this file, which is also the
+	// SessionName this function returns.
 	const TraceServices::IAnalysisSession* Session = Debugger->GetAnalysisSession();
 	FString SessionName;
 	if (Session)

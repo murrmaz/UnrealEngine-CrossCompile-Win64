@@ -654,7 +654,7 @@ void UNiagaraStackScriptItemGroup::Initialize(
 	//-TODO:Stateless: Do we need stateless support here?
 	if (ScriptGraph.IsValid())
 	{
-		OnGraphChangedHandle = UE::Niagara::AssetOperations::OnGraphChanged().AddUObject(this, &UNiagaraStackScriptItemGroup::OnScriptGraphChanged);
+		OnGraphChangedHandle = UE::Niagara::AssetOperations::OnGraphChanged(*ScriptGraph).AddUObject(this, &UNiagaraStackScriptItemGroup::OnScriptGraphChanged);
 		UE::Niagara::AssetOperations::OnModuleAdded().AddUObject(this, &UNiagaraStackScriptItemGroup::OnModuleAdded);
 		UE::Niagara::AssetOperations::OnModuleMoved().AddUObject(this, &UNiagaraStackScriptItemGroup::OnModuleMoved);
 	}
@@ -701,7 +701,10 @@ void UNiagaraStackScriptItemGroup::FinalizeInternal()
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE_ON_CHANNEL(UNiagaraStackScriptItemGroup::FinalizeInternal, NiagaraChannel);
 
-	UE::Niagara::AssetOperations::OnGraphChanged().Remove(OnGraphChangedHandle);
+	if (const UNiagaraGraph* Graph = ScriptGraph.Get())
+	{
+		UE::Niagara::AssetOperations::OnGraphChanged(*Graph).Remove(OnGraphChangedHandle);
+	}
 	UE::Niagara::AssetOperations::OnModuleAdded().RemoveAll(this);
 	UE::Niagara::AssetOperations::OnModuleMoved().RemoveAll(this);
 	if (AddUtilities.IsValid())

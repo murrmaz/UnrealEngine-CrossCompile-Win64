@@ -187,6 +187,15 @@ void UMaterialFunctionInterface::PostEditChangeProperty(FPropertyChangedEvent& P
 	Super::PostEditChangeProperty(PropertyChangedEvent);
 }
 
+void UMaterialFunctionInterface::PreEditChange(FProperty* PropertyAboutToChange)
+{
+	// On every call: an undo or a direct call reaches the tracker only through the notification of a modified object, which is
+	// sent once per object per frame.
+	UE::Materials::GetMaterialBuildHost().AsyncCache_CancelForEdit(*this);
+
+	Super::PreEditChange(PropertyAboutToChange);
+}
+
 bool UMaterialFunctionInterface::Modify(bool bAlwaysMarkDirty)
 {
 	// The expression collection lives on the editor-only data, so it must be recorded for undo along with the function.

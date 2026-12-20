@@ -33,6 +33,7 @@
 #include "Editor.h"
 #include "PreviewProfileController.h"
 #include "StaticMeshEditor.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshEditorViewportToolbarSections.h"
 #include "ToolMenus.h"
 #include "ViewportToolbar/UnrealEdViewportToolbar.h"
@@ -843,10 +844,10 @@ float SStaticMeshEditorViewport::GetScreenPercentageForLOD(int LODIndex)
 				}
 
 			}
-			else if (Mesh->IsSourceModelValid(LODIndex))
+			else if (const FStaticMeshEditorData& EditorData = Mesh->GetPartial<FStaticMeshEditorData>(); EditorData.IsSourceModelValid(LODIndex))
 			{
-				ScreenSize = Mesh->GetSourceModel(LODIndex).ScreenSize.Default;
-				const float* PlatformScreenSize = Mesh->GetSourceModel(LODIndex).ScreenSize.PerPlatform.Find(PlatformGroupName);
+				ScreenSize = EditorData.GetSourceModel(LODIndex).ScreenSize.Default;
+				const float* PlatformScreenSize = EditorData.GetSourceModel(LODIndex).ScreenSize.PerPlatform.Find(PlatformGroupName);
 				if (PlatformScreenSize != nullptr)
 				{
 					ScreenSize = *PlatformScreenSize;

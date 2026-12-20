@@ -4,8 +4,9 @@
 #include "NaniteBuilder.h"
 #include "Modules/ModuleManager.h"
 #include "Components.h"
-#include "StaticMeshResources.h"
+#include "Engine/MeshNaniteSettings.h"
 #include "Rendering/NaniteResources.h"
+#include "RenderUtils.h"
 #include "Nanite/NaniteMeshDataStats.h"
 #include "Hash/CityHash.h"
 #include "Cluster.h"
@@ -19,7 +20,6 @@
 #include "UObject/DevObjectVersion.h"
 #include "Compression/OodleDataCompressionUtil.h"
 #include "Serialization/MemoryWriter.h"
-#include "Engine/StaticMesh.h"
 
 #if WITH_MIKKTSPACE
 #include "mikktspace.h"

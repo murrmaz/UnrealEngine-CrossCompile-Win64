@@ -1,18 +1,24 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 // Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
 
+#include "Algo/Count.h"
 #include "AssetCompilingManager.h"
 #include "Components/StaticMeshComponent.h"
+#include "Cooker/CookDependency.h"
+#include "Cooker/CookEvents.h"
 #include "CoreMinimal.h"
+#include "DerivedDataCacheKey.h"
+#include "DerivedDataCacheKeyProxy.h"
 #include "DistanceFieldAtlas.h"
 #include "Editor.h"
 #include "Editor/IEditorMeshBuilderProvider.h"
 #include "Engine/Engine.h"
-#include "Engine/IStaticMeshBuildHost.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshActor.h"
+#include "Engine/StaticMeshBuildEditorEvents.h"
 #include "Engine/StaticMeshSocket.h"
 #include "Engine/StaticMeshSocketFunctions.h"
+#include "Engine/StaticMeshSourceData.h"
 #include "Hash/Blake3.h"
 #include "Interfaces/ITargetPlatform.h"
 #include "Interfaces/ITargetPlatformManagerModule.h"
@@ -25,12 +31,14 @@
 #include "Misc/App.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/ConfigCacheIni.h"
+#include "Misc/ScopedCVar.h"
 #include "Misc/ScopeExit.h"
 #include "Modules/ModuleManager.h"
 #include "NaniteBuilder.h"
 #include "PhysicsEngine/BodySetup.h"
 #include "PreviewScene.h"
 #include "ScopedTransaction.h"
+#include "StaticMeshBuild/IStaticMeshBuildHost.h"
 #include "StaticMeshBuild/StaticMeshBuildEvents.h"
 #include "StaticMeshBuildParameters.h"
 #include "StaticMeshCompiler.h"
@@ -38,9 +46,11 @@
 #include "StaticMeshEngineData.h"
 #include "StaticMeshEngineRenderData.h"
 #include "StaticMeshLODGroup.h"
+#include "StaticMeshNaniteBuildData.h"
 #include "StaticMeshResources.h"
 #include "UObject/AssetRegistryTagsContext.h"
 #include "UObject/DevObjectVersion.h"
+#include "UObject/ObjectSaveContext.h"
 #include "UObject/Package.h"
 
 #include <atomic>
@@ -310,7 +320,7 @@ bool FStaticMeshClassSchemaIsStableTest::RunTest(const FString& Parameters)
 	const auto AppendCode = [&AppendConstants](FAppendToClassSchemaContext& Context)
 	{
 		AppendConstants(Context);
-		// Mirrors StaticMeshCardRepresentationForCookVersion in StaticMesh.cpp; a bump there fails this test, like the version pins below.
+		// Mirrors StaticMeshCardRepresentationForCookVersion in StaticMeshBuildEditorEvents.h; a bump there fails this test, like the version pins below.
 		const int32 CardRepresentationForCookVersion = 1;
 		Context.Update(&CardRepresentationForCookVersion, sizeof(CardRepresentationForCookVersion));
 	};
@@ -1038,104 +1048,63 @@ bool FStaticMeshPostInitPropertiesTest::RunTest(const FString& Parameters)
 namespace UE::Private::StaticMeshBuildEventsTest
 {
 
-// Registers itself as the static mesh build host while it lives, counts the calls UStaticMesh makes on it for one mesh and
-// forwards every call to the host that was registered before it.
+// Counts the handoff to the shared compiler independently of the per-mesh build steps.
 struct FRecordingBuildHost final : IStaticMeshBuildHost
 {
 	IStaticMeshBuildHost& Inner;
-	const UStaticMesh* Watched = nullptr;
-	std::atomic<int32> NumBeginPostLoad = 0;
-	std::atomic<int32> NumExecutePostLoad = 0;
-	std::atomic<int32> NumFinishExecutePostLoad = 0;
-	std::atomic<int32> NumBeginBuildFromMeshDescriptions = 0;
-	std::atomic<int32> NumResetRunningRenderDataBuildData = 0;
-	std::atomic<int32> NumGetCachedPlatformRenderDataResourceSizeEx = 0;
-	std::atomic<int32> NumFindBuildData = 0;
-	std::atomic<int32> NumGetPlatformStaticMeshRenderData = 0;
+	const UStaticMesh* Watched;
+	std::atomic<int32> NumPostLoads = 0;
+	std::atomic<int32> NumTransactions = 0;
 
 	explicit FRecordingBuildHost(const UStaticMesh* InWatched)
-		: Inner(UStaticMesh::GetBuildHost())
+		: Inner(IStaticMeshBuildHost::Get())
 		, Watched(InWatched)
 	{
-		// No async post load or build may be calling the host while it changes.
 		FAssetCompilingManager::Get().FinishAllCompilation();
-		UStaticMesh::SetBuildHost(this);
+		IStaticMeshBuildHost::Set(this);
 	}
 
 	~FRecordingBuildHost()
 	{
 		FAssetCompilingManager::Get().FinishAllCompilation();
-		UStaticMesh::SetBuildHost(&Inner);
+		IStaticMeshBuildHost::Set(&Inner);
 	}
 
-	void Count(const UStaticMesh& Mesh, std::atomic<int32>& Counter)
+	virtual bool TryStartAsyncPostLoad(UStaticMesh& Mesh, TUniquePtr<FStaticMeshPostLoadContext>& Context) override
 	{
 		if (&Mesh == Watched)
 		{
-			++Counter;
+			++NumPostLoads;
 		}
+		return Inner.TryStartAsyncPostLoad(Mesh, Context);
 	}
 
-	virtual void BeginPostLoad(UStaticMesh& Mesh, FStaticMeshPostLoadContext& Context) override
+	virtual void FinishCompilation(UStaticMesh& Mesh, bool bIncludeDependentMeshes) override
 	{
-		Count(Mesh, NumBeginPostLoad);
-		Inner.BeginPostLoad(Mesh, Context);
+		Inner.FinishCompilation(Mesh, bIncludeDependentMeshes);
 	}
 
-	virtual bool ExecutePostLoad(UStaticMesh& Mesh, FStaticMeshPostLoadContext& Context) override
+	virtual void MarkAsCanceled(UE::Tasks::FCancellationToken& Token) override
 	{
-		Count(Mesh, NumExecutePostLoad);
-		return Inner.ExecutePostLoad(Mesh, Context);
+		Inner.MarkAsCanceled(Token);
 	}
 
-	virtual void FinishExecutePostLoad(UStaticMesh& Mesh, FStaticMeshPostLoadContext& Context) override
+	virtual void ShowNaniteAssembliesDisabledWarning() override
 	{
-		Count(Mesh, NumFinishExecutePostLoad);
-		Inner.FinishExecutePostLoad(Mesh, Context);
+		Inner.ShowNaniteAssembliesDisabledWarning();
 	}
 
-	virtual void BeginBuildFromMeshDescriptions(UStaticMesh& Mesh) override
+	virtual TUniquePtr<ITransaction> BeginTransaction(const FText& Description) override
 	{
-		Count(Mesh, NumBeginBuildFromMeshDescriptions);
-		Inner.BeginBuildFromMeshDescriptions(Mesh);
-	}
-
-	virtual void ResetRunningRenderDataBuildData(UStaticMesh& Mesh) override
-	{
-		Count(Mesh, NumResetRunningRenderDataBuildData);
-		Inner.ResetRunningRenderDataBuildData(Mesh);
-	}
-
-	virtual void GetCachedPlatformRenderDataResourceSizeEx(const UStaticMesh& Mesh, FResourceSizeEx& CumulativeResourceSize) override
-	{
-		Count(Mesh, NumGetCachedPlatformRenderDataResourceSizeEx);
-		Inner.GetCachedPlatformRenderDataResourceSizeEx(Mesh, CumulativeResourceSize);
-	}
-
-	virtual const FStaticMeshRenderDataBuildData* FindBuildData(const UStaticMesh& Mesh, const FStaticMeshRenderData& RenderData) override
-	{
-		Count(Mesh, NumFindBuildData);
-		return Inner.FindBuildData(Mesh, RenderData);
-	}
-
-	virtual FStaticMeshRenderData& GetPlatformStaticMeshRenderData(UStaticMesh& Mesh, const ITargetPlatform* Platform) override
-	{
-		Count(Mesh, NumGetPlatformStaticMeshRenderData);
-		return Inner.GetPlatformStaticMeshRenderData(Mesh, Platform);
-	}
-
-	virtual void OnNaniteAssemblyReferenceBuilt(UStaticMesh& Mesh) override
-	{
-		Inner.OnNaniteAssemblyReferenceBuilt(Mesh);
+		++NumTransactions;
+		return Inner.BeginTransaction(Description);
 	}
 };
 
 } // namespace UE::Private::StaticMeshBuildEventsTest
 
 /**
- * The UStaticMesh functions that need the editor build in the middle of their own work call the registered build host, once
- * each, with the mesh: the three post load steps, SetRenderData, GetResourceSizeEx, HasNaniteFallbackMesh,
- * GetPlatformStaticMeshRenderData and BuildFromMeshDescriptions. Engine registers its host at startup, and a host registered later takes its place.
+ * Replacing the global services leaves the per-mesh build and its cached data attached to the mesh.
  */
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStaticMeshBuildHostCallsTest, "Editor.Meshes.StaticMesh.BuildHostCalls", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
@@ -1144,70 +1113,73 @@ bool FStaticMeshBuildHostCallsTest::RunTest(const FString& Parameters)
 	using namespace UE::Private::StaticMeshBuildEventsTest;
 
 	UStaticMesh* StaticMesh = CreateCubeMesh();
-	// Nanite, so that HasNaniteFallbackMesh has Nanite data to ask about.
-	StaticMesh->GetNaniteSettings().bEnabled = true;
+	const FString NaniteKey = GetFreshBuildKey([](UStaticMesh& Mesh) { Mesh.GetNaniteSettings().bEnabled = true; });
+	UTEST_FALSE(TEXT("A fresh Nanite mesh builds"), NaniteKey.IsEmpty());
 	TArray<FText> Errors;
 	StaticMesh->Build(/*bInSilent*/ true, &Errors);
 	UTEST_TRUE(TEXT("Render data was built"), HasBuiltRenderData(StaticMesh));
-	const FString Key = GetRenderDataKey(StaticMesh);
+	UTEST_NOT_EQUAL(TEXT("The mesh starts without the Nanite key"), GetRenderDataKey(StaticMesh), NaniteKey);
+	StaticMesh->GetNaniteSettings().bEnabled = true;
 
 	FRecordingBuildHost Host(StaticMesh);
-	UTEST_TRUE(TEXT("The registered host is the one GetBuildHost returns"), &UStaticMesh::GetBuildHost() == &Host);
+	UTEST_TRUE(TEXT("The service host is installed"), &IStaticMeshBuildHost::Get() == &Host);
+	IStaticMeshBuildEditorEvents& Events = IStaticMeshBuildEditorEvents::Get(StaticMesh);
+	UTEST_TRUE(TEXT("The mesh dispatches to its own partial"), &Events == &StaticMesh->GetPartial<FStaticMeshBuildEvents>());
+	const UStaticMesh* ConstMesh = StaticMesh;
+	UTEST_TRUE(TEXT("Const access uses the same partial"), &IStaticMeshBuildEditorEvents::Get(ConstMesh) == &Events);
+	UTEST_TRUE(TEXT("Two meshes have different build state"), &Events != &IStaticMeshBuildEditorEvents::Get(CreateCubeMesh()));
 
 	StaticMesh->SetFlags(RF_NeedPostLoad);
 	StaticMesh->ConditionalPostLoad();
-	FStaticMeshCompilingManager::Get().FinishCompilation({ StaticMesh });
-	UTEST_EQUAL(TEXT("PostLoad: one BeginPostLoad"), Host.NumBeginPostLoad.load(), 1);
-	UTEST_EQUAL(TEXT("PostLoad: one ExecutePostLoad"), Host.NumExecutePostLoad.load(), 1);
-	UTEST_EQUAL(TEXT("PostLoad: one FinishExecutePostLoad"), Host.NumFinishExecutePostLoad.load(), 1);
-	UTEST_TRUE(TEXT("PostLoad: the host's steps left the mesh built"), HasBuiltRenderData(StaticMesh));
-	UTEST_EQUAL(TEXT("PostLoad: same key"), GetRenderDataKey(StaticMesh), Key);
+	IStaticMeshBuildHost::Get().FinishCompilation(*StaticMesh);
+	UTEST_EQUAL(TEXT("PostLoad attempts to start async work once"), Host.NumPostLoads.load(), 1);
+	UTEST_FALSE(TEXT("No outstanding compilation"), StaticMesh->IsCompiling());
+	UTEST_TRUE(TEXT("PostLoad left the mesh built"), HasBuiltRenderData(StaticMesh));
+	UTEST_EQUAL(TEXT("PostLoad rebuilt the stale render data"), GetRenderDataKey(StaticMesh), NaniteKey);
 
 	UTEST_TRUE(TEXT("The mesh has Nanite data"), StaticMesh->HasValidNaniteData());
-	const int32 NumFindBuildDataBefore = Host.NumFindBuildData.load();
+	UTEST_NOT_NULL(TEXT("The partial owns the running build data"), Events.FindBuildData(*StaticMesh->GetRenderData()));
 	const bool bHasFallback = StaticMesh->HasNaniteFallbackMesh(GMaxRHIShaderPlatform);
-	UTEST_EQUAL(TEXT("HasNaniteFallbackMesh: one FindBuildData"), Host.NumFindBuildData.load(), NumFindBuildDataBefore + 1);
 	UTEST_EQUAL(TEXT("HasNaniteFallbackMesh: the answer of the render data with its build data"), bHasFallback,
 		UE::StaticMesh::FRenderDataEngine::HasNaniteFallbackMesh(*StaticMesh->GetRenderData(), GMaxRHIShaderPlatform, StaticMesh->GetPartial<FStaticMeshBuildEvents>().FindBuildData(*StaticMesh->GetRenderData())));
 
-	const int32 NumResourceSizeBefore = Host.NumGetCachedPlatformRenderDataResourceSizeEx.load();
-	StaticMesh->GetResourceSizeBytes(EResourceSizeMode::EstimatedTotal);
-	UTEST_EQUAL(TEXT("GetResourceSizeEx: one GetCachedPlatformRenderDataResourceSizeEx"), Host.NumGetCachedPlatformRenderDataResourceSizeEx.load(), NumResourceSizeBefore + 1);
-
 	const ITargetPlatform* RunningPlatform = GetTargetPlatformManagerRef().GetRunningTargetPlatform();
-	const int32 NumPlatformRenderDataBefore = Host.NumGetPlatformStaticMeshRenderData.load();
 	FStaticMeshRenderData& RunningRenderData = UStaticMesh::GetPlatformStaticMeshRenderData(StaticMesh, RunningPlatform);
-	UTEST_EQUAL(TEXT("GetPlatformStaticMeshRenderData: one call"), Host.NumGetPlatformStaticMeshRenderData.load(), NumPlatformRenderDataBefore + 1);
 	UTEST_TRUE(TEXT("GetPlatformStaticMeshRenderData: the render data has LODs"), RunningRenderData.LODResources.Num() > 0);
 	UTEST_TRUE(TEXT("GetPlatformStaticMeshRenderData: a second request returns the same render data"), &UStaticMesh::GetPlatformStaticMeshRenderData(StaticMesh, RunningPlatform) == &RunningRenderData);
+
+	StaticMesh->SetMaterial(INDEX_NONE, nullptr);
+	UTEST_EQUAL(TEXT("Invalid slot opens no transaction"), Host.NumTransactions.load(), 0);
+	StaticMesh->SetMaterial(0, StaticMesh->GetStaticMaterials()[0].MaterialInterface);
+	UTEST_EQUAL(TEXT("Valid material edit opens one transaction"), Host.NumTransactions.load(), 1);
+	Host.FinishCompilation(*StaticMesh, true);
 
 	// SetRenderData drops the build data before it replaces the render data, so the old render data's build data is gone.
 	FinishDistanceFieldAndMeshCardWork(StaticMesh);
 	StaticMesh->ReleaseResources();
 	FlushRenderingCommands();
-	const int32 NumResetBefore = Host.NumResetRunningRenderDataBuildData.load();
 	StaticMesh->SetRenderData(MakeUnique<FStaticMeshRenderData>());
-	UTEST_EQUAL(TEXT("SetRenderData: one ResetRunningRenderDataBuildData"), Host.NumResetRunningRenderDataBuildData.load(), NumResetBefore + 1);
 	UTEST_TRUE(TEXT("SetRenderData: the build data was dropped"), GetRenderDataKey(StaticMesh).IsEmpty());
 
-	// BuildFromMeshDescriptions lets the host cancel the async work on the render data it replaces, once, before it builds.
+	// Rebuilding from a description must not reuse the old render data.
 	const FMeshDescription* SourceDescription = StaticMesh->GetMeshDescription(0);
 	UTEST_NOT_NULL(TEXT("The mesh has a mesh description"), SourceDescription);
 	const FMeshDescription Description = *SourceDescription;
 	UStaticMesh::FBuildMeshDescriptionsParams Params;
 	Params.bMarkPackageDirty = false;
 	Params.bFastBuild = true;
-	const int32 NumBeginBuildBefore = Host.NumBeginBuildFromMeshDescriptions.load();
 	UTEST_TRUE(TEXT("BuildFromMeshDescriptions: the mesh builds"), StaticMesh->BuildFromMeshDescriptions({ &Description }, Params));
-	UTEST_EQUAL(TEXT("BuildFromMeshDescriptions: one BeginBuildFromMeshDescriptions"), Host.NumBeginBuildFromMeshDescriptions.load(), NumBeginBuildBefore + 1);
+	// Fast builds supply the geometry directly, without creating an editor DDC key.
+	UTEST_NOT_NULL(TEXT("The description supplied new render data"), StaticMesh->GetRenderData());
+	UTEST_EQUAL(TEXT("One description supplied one LOD"), StaticMesh->GetRenderData()->LODResources.Num(), 1);
+	UTEST_TRUE(TEXT("The new LOD contains vertices"), StaticMesh->GetRenderData()->LODResources[0].GetNumVertices() > 0);
+	UTEST_TRUE(TEXT("Fast build never reuses the old key"), GetRenderDataKey(StaticMesh).IsEmpty());
 
 	return true;
 }
 
 /**
- * The default build host, which UStaticMesh uses when SetBuildHost is given null: it keeps no build data, lets the post
- * load run without the build steps and returns the running render data for every platform. Registering Engine's host again
- * brings the build data back.
+ * Absence of the editor services and absence of the build partial are independent.
  */
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStaticMeshDefaultBuildHostTest, "Editor.Meshes.StaticMesh.DefaultBuildHost", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
@@ -1221,38 +1193,235 @@ bool FStaticMeshDefaultBuildHostTest::RunTest(const FString& Parameters)
 	StaticMesh->Build(/*bInSilent*/ true, &Errors);
 	UTEST_TRUE(TEXT("Render data was built"), HasBuiltRenderData(StaticMesh));
 
-	IStaticMeshBuildHost& EngineHost = UStaticMesh::GetBuildHost();
-	UTEST_NOT_NULL(TEXT("Engine's host has build data for the running render data"), EngineHost.FindBuildData(*StaticMesh, *StaticMesh->GetRenderData()));
-
-	// No async post load or build may be calling the host while it changes.
+	IStaticMeshBuildHost& EngineHost = IStaticMeshBuildHost::Get();
+	IStaticMeshBuildEditorEvents& Events = IStaticMeshBuildEditorEvents::Get(StaticMesh);
+	FStaticMeshRenderData& Data = *StaticMesh->GetRenderData();
+	const FStaticMeshRenderDataBuildData* BuildData = Events.FindBuildData(Data);
+	UTEST_NOT_NULL(TEXT("The mesh has build data"), BuildData);
 	FAssetCompilingManager::Get().FinishAllCompilation();
-	UStaticMesh::SetBuildHost(nullptr);
-	ON_SCOPE_EXIT{ UStaticMesh::SetBuildHost(&EngineHost); };
-	IStaticMeshBuildHost& DefaultHost = UStaticMesh::GetBuildHost();
-	UTEST_TRUE(TEXT("Null restores a host other than Engine's"), &DefaultHost != &EngineHost);
-	UTEST_NULL(TEXT("The default host has no build data"), DefaultHost.FindBuildData(*StaticMesh, *StaticMesh->GetRenderData()));
-	UTEST_TRUE(TEXT("The default host gives every platform the running render data"),
-		&UStaticMesh::GetPlatformStaticMeshRenderData(StaticMesh, GetTargetPlatformManagerRef().GetRunningTargetPlatform()) == StaticMesh->GetRenderData());
+	IStaticMeshBuildHost::Set(nullptr);
+	ON_SCOPE_EXIT
+	{
+		FAssetCompilingManager::Get().FinishAllCompilation();
+		IStaticMeshBuildHost::Set(&EngineHost);
+	};
+	IStaticMeshBuildHost& DefaultHost = IStaticMeshBuildHost::Get();
+	UTEST_TRUE(TEXT("Null restores the default host"), &DefaultHost != &EngineHost);
+	UTEST_TRUE(TEXT("Removing the host leaves the build partial intact"), Events.FindBuildData(Data) == BuildData);
+	TUniquePtr<FStaticMeshPostLoadContext> Context = MakeUnique<FStaticMeshPostLoadContext>();
+	UTEST_FALSE(TEXT("No compiler starts without a host"), DefaultHost.TryStartAsyncPostLoad(*StaticMesh, Context));
+	UTEST_TRUE(TEXT("Synchronous post load retains its context"), Context.IsValid());
+	DefaultHost.MarkAsCanceled(Context->CancellationToken);
+	UTEST_FALSE(TEXT("No compiler to cancel"), Context->CancellationToken.IsCanceled());
+	DefaultHost.FinishCompilation(*StaticMesh);
+	DefaultHost.ShowNaniteAssembliesDisabledWarning();
+	UTEST_FALSE(TEXT("No editor transaction"), DefaultHost.BeginTransaction(FText::GetEmpty()).IsValid());
+	UStaticMesh* WithoutHost = CreateCubeMesh();
+	WithoutHost->Build(/*bInSilent*/ true);
+	UTEST_FALSE(TEXT("Build without an error array must still finish synchronously without a host"), WithoutHost->IsCompiling());
+	UTEST_TRUE(TEXT("Build completed without a host"), HasBuiltRenderData(WithoutHost));
+
+	// Without an owner, no build partial is available even in the editor.
+	IStaticMeshBuildEditorEvents& Defaults = IStaticMeshBuildEditorEvents::Get(static_cast<UStaticMesh*>(nullptr));
+	UTEST_NULL(TEXT("No build data without the partial"), Defaults.FindBuildData(Data));
+	UTEST_NULL(TEXT("Use the running render data"), Defaults.BuildPlatformRenderData(GetTargetPlatformManagerRef().GetRunningTargetPlatform()));
 	UTEST_TRUE(TEXT("The mesh has Nanite data"), StaticMesh->HasValidNaniteData());
-	UTEST_EQUAL(TEXT("HasNaniteFallbackMesh asks the render data without build data"), StaticMesh->HasNaniteFallbackMesh(GMaxRHIShaderPlatform),
-		UE::StaticMesh::FRenderDataEngine::HasNaniteFallbackMesh(*StaticMesh->GetRenderData(), GMaxRHIShaderPlatform, nullptr));
+	UTEST_EQUAL(TEXT("No build data to emulate a fallback from"), Defaults.HasNaniteFallbackMesh(Data, GMaxRHIShaderPlatform),
+		UE::StaticMesh::FRenderDataEngine::HasNaniteFallbackMesh(Data, GMaxRHIShaderPlatform, nullptr));
+	Defaults.BeginPostLoad(*Context);
+	UTEST_TRUE(TEXT("The default partial never cancels post load"), Defaults.ExecutePostLoad(*Context));
+	Defaults.FinishExecutePostLoad(*Context);
+	Defaults.BeginBuildFromMeshDescriptions();
+	UTEST_TRUE(TEXT("The default build leaves the render data"), HasBuiltRenderData(StaticMesh));
 
-	FStaticMeshPostLoadContext Context;
-	DefaultHost.BeginPostLoad(*StaticMesh, Context);
-	UTEST_TRUE(TEXT("The default host never cancels the post load"), DefaultHost.ExecutePostLoad(*StaticMesh, Context));
-	DefaultHost.FinishExecutePostLoad(*StaticMesh, Context);
-	DefaultHost.BeginBuildFromMeshDescriptions(*StaticMesh);
-	UTEST_TRUE(TEXT("The default host's build start leaves the render data"), HasBuiltRenderData(StaticMesh));
-
-	UStaticMesh::SetBuildHost(&EngineHost);
-	UTEST_TRUE(TEXT("Registering Engine's host again makes it current"), &UStaticMesh::GetBuildHost() == &EngineHost);
-	UTEST_NOT_NULL(TEXT("Engine's host still has the build data"), EngineHost.FindBuildData(*StaticMesh, *StaticMesh->GetRenderData()));
-
+	IStaticMeshBuildHost::Set(&EngineHost);
+	UTEST_TRUE(TEXT("Restores the registered host"), &IStaticMeshBuildHost::Get() == &EngineHost);
+	EngineHost.MarkAsCanceled(Context->CancellationToken);
+	UTEST_EQUAL(TEXT("Cancellation follows the compiling manager"), Context->CancellationToken.IsCanceled(), FStaticMeshCompilingManager::Get().IsAsyncCompilationCancelable());
 	return true;
 }
 
 /**
- * The rebuild that a Nanite assembly runs when one of its part meshes was built, through the build host: the mesh is not
+ * UStaticMesh's build entry points and the Nanite streaming key reach the build partial through IStaticMeshBuildEditorEvents, and
+ * the interface's defaults, which a mesh without the partial gets, build nothing and give no key.
+ */
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStaticMeshBuildDispatchTest, "Editor.Meshes.StaticMesh.BuildDispatch", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FStaticMeshBuildDispatchTest::RunTest(const FString& Parameters)
+{
+	using namespace UE::Private::StaticMeshBuildEventsTest;
+
+	UStaticMesh* StaticMesh = CreateCubeMesh();
+	StaticMesh->GetNaniteSettings().bEnabled = true;
+	TArray<FText> Errors;
+	StaticMesh->Build(/*bInSilent*/ true, &Errors);
+	UTEST_TRUE(TEXT("Render data was built"), HasBuiltRenderData(StaticMesh));
+	UTEST_TRUE(TEXT("The mesh has Nanite data"), StaticMesh->HasValidNaniteData());
+
+	// The partial gives the key and raw hash its build data holds for the render data.
+	const IStaticMeshBuildEditorEvents& Events = IStaticMeshBuildEditorEvents::Get(StaticMesh);
+	UTEST_TRUE(TEXT("The mesh dispatches to its build partial"), &Events == &StaticMesh->GetPartial<FStaticMeshBuildEvents>());
+	const FStaticMeshRenderData& RenderData = *StaticMesh->GetRenderData();
+	const FStaticMeshRenderDataBuildData* BuildData = Events.FindBuildData(RenderData);
+	UTEST_NOT_NULL(TEXT("The render data has build data"), BuildData);
+	// A build that keeps its streaming data in the mesh leaves the key empty, so set what caching the streaming data
+	// through the derived data cache writes into the build data, and check that the getter gives exactly that.
+	FStaticMeshNaniteEditorData& EditorData = const_cast<FStaticMeshRenderDataBuildData*>(BuildData)->NaniteBuildData->EditorData;
+	const FIoHash TestRawHash = FIoHash::HashBuffer("BuildDispatchTest", 17);
+	const UE::DerivedData::FCacheKey TestKey{ UE::DerivedData::FCacheBucket(TEXT("BuildDispatchTest")), TestRawHash };
+	EditorData.DDCKey = UE::DerivedData::FCacheKeyProxy(TestKey);
+	EditorData.DDCRawHash = TestRawHash;
+	UE::DerivedData::FCacheKeyProxy Key;
+	FIoHash RawHash;
+	UTEST_TRUE(TEXT("The partial has a streaming key for its render data"), Events.GetNaniteStreamingDDCKey(RenderData, Key, RawHash));
+	UTEST_TRUE(TEXT("The key is the one of the build data"), *Key.AsCacheKey() == TestKey);
+	UTEST_EQUAL(TEXT("The raw hash is the one of the build data"), RawHash, TestRawHash);
+
+	// A render data the mesh doesn't hold has no key.
+	FStaticMeshRenderData OtherRenderData;
+	UE::DerivedData::FCacheKeyProxy OtherKey;
+	FIoHash OtherRawHash;
+	UTEST_FALSE(TEXT("No key for a render data the mesh doesn't hold"), Events.GetNaniteStreamingDDCKey(OtherRenderData, OtherKey, OtherRawHash));
+
+	// The defaults: no key, and a build that builds nothing and leaves the render data.
+	IStaticMeshBuildEditorEvents& Defaults = IStaticMeshBuildEditorEvents::Get(static_cast<UStaticMesh*>(nullptr));
+	UTEST_FALSE(TEXT("The defaults have no streaming key"), Defaults.GetNaniteStreamingDDCKey(RenderData, OtherKey, OtherRawHash));
+	Defaults.BeginBuild(nullptr);
+	UTEST_FALSE(TEXT("The default build doesn't change the render data"), Defaults.ExecuteBuild(UStaticMesh::FBuildParameters()));
+	Defaults.FinishBuild({}, /*bHasRenderDataChanged*/ false, /*bShouldComputeExtendedBounds*/ true);
+	UTEST_TRUE(TEXT("The default steps leave the render data"), HasBuiltRenderData(StaticMesh));
+
+	UStaticMesh* Unbuilt = CreateCubeMesh();
+	FBuildNotificationCounter Counter;
+	Counter.Watch(Unbuilt);
+	int32 NumReported = 0;
+	Defaults.BatchBuild({}, UStaticMesh::FBuildParameters(), [&NumReported](UStaticMesh*) { ++NumReported; return true; });
+	AddExpectedMessage(TEXT("This target has no static mesh build: 1 static meshes were not built."), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 1, /*IsRegex*/ false);
+	Defaults.BatchBuild({ Unbuilt }, UStaticMesh::FBuildParameters(), [&NumReported](UStaticMesh*) { ++NumReported; return true; });
+	UTEST_EQUAL(TEXT("The default batch reports no mesh"), NumReported, 0);
+	UTEST_EQUAL(TEXT("The default batch starts no build"), Counter.NumPreBuild, 0);
+	UTEST_FALSE(TEXT("The default batch builds nothing"), HasBuiltRenderData(Unbuilt));
+	return true;
+}
+
+/**
+ * A cook's PlatformCookDependencies event on a static mesh records, through its build partial, the two platform settings its
+ * cooked data depends on: ray tracing support and card representation, each as a function dependency with its version and
+ * the platform name. A save that isn't a cook and the interface's defaults record nothing.
+ */
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStaticMeshCookDependenciesTest, "Editor.Meshes.StaticMesh.CookDependencies", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FStaticMeshCookDependenciesTest::RunTest(const FString& Parameters)
+{
+	using namespace UE::Private::StaticMeshBuildEventsTest;
+
+	const ITargetPlatform* TargetPlatform = GetTargetPlatformManagerRef().GetRunningTargetPlatform();
+	UTEST_NOT_NULL(TEXT("The running target platform"), TargetPlatform);
+	UStaticMesh* StaticMesh = CreateCubeMesh();
+
+	FObjectSaveContextData SaveContextData;
+	SaveContextData.TargetPlatform = TargetPlatform;
+	UE::Cook::FCookEventContext CookContext(SaveContextData);
+	StaticMesh->OnCookEvent(UE::Cook::ECookEvent::PlatformCookDependencies, CookContext);
+	const TArray<UE::Cook::FCookDependency>* LoadDependencies = SaveContextData.BuildResultDependencies.Find(UE::Cook::BuildResult::NAME_Load);
+	UTEST_NOT_NULL(TEXT("The cook event records load dependencies"), LoadDependencies);
+
+	const auto FindFunction = [LoadDependencies](const TCHAR* Name) -> const UE::Cook::FCookDependency*
+	{
+		return LoadDependencies->FindByPredicate([Name](const UE::Cook::FCookDependency& Each) { return Each.GetFunctionName() == FName(Name); });
+	};
+	for (const TCHAR* Name : { TEXT("HashStaticMeshRayTracingSupportForCook"), TEXT("HashStaticMeshCardRepresentationForCook") })
+	{
+		const UE::Cook::FCookDependency* Dependency = FindFunction(Name);
+		UTEST_NOT_NULL(*FString::Printf(TEXT("%s is recorded"), Name), Dependency);
+		FCbFieldViewIterator Args = Dependency->GetFunctionArgs();
+		UTEST_EQUAL(*FString::Printf(TEXT("%s records version 1"), Name), (Args++).AsInt32(), 1);
+		UTEST_EQUAL(*FString::Printf(TEXT("%s records the platform"), Name), FString((Args++).AsString()), TargetPlatform->PlatformName());
+	}
+	const int32 NumFunctions = Algo::CountIf(*LoadDependencies, [](const UE::Cook::FCookDependency& Each) { return Each.GetType() == UE::Cook::ECookDependency::Function; });
+	UTEST_EQUAL(TEXT("Only the two platform settings are recorded as functions"), NumFunctions, 2);
+
+	FObjectSaveContextData NotCookingData;
+	UE::Cook::FCookEventContext NotCookingContext(NotCookingData);
+	StaticMesh->OnCookEvent(UE::Cook::ECookEvent::PlatformCookDependencies, NotCookingContext);
+	UTEST_TRUE(TEXT("A save that isn't a cook records nothing"), NotCookingData.BuildResultDependencies.IsEmpty());
+
+	FObjectSaveContextData DefaultsData;
+	DefaultsData.TargetPlatform = TargetPlatform;
+	UE::Cook::FCookEventContext DefaultsContext(DefaultsData);
+	IStaticMeshBuildEditorEvents::Get(static_cast<UStaticMesh*>(nullptr)).RecordPlatformCookDependencies(DefaultsContext);
+	UTEST_TRUE(TEXT("The defaults record nothing"), DefaultsData.BuildResultDependencies.IsEmpty());
+	return true;
+}
+
+/**
+ * UStaticMesh::BatchBuild hands the whole input to the class default object's build partial, which builds each eligible mesh
+ * once, through that mesh's own partial: nulls, the class default object and repeated meshes don't build again, with the
+ * threaded batch and without it.
+ */
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStaticMeshBatchBuildOwnersTest, "Editor.Meshes.StaticMesh.BatchBuildOwners", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FStaticMeshBatchBuildOwnersTest::RunTest(const FString& Parameters)
+{
+	using namespace UE::Private::StaticMeshBuildEventsTest;
+
+	TArray<FText> Errors;
+	TArray<UStaticMesh*> Reported;
+	auto Record = [&Reported](UStaticMesh* Mesh) { Reported.Add(Mesh); return true; };
+	UStaticMesh::BatchBuild({}, /*bInSilent*/ true, Record, &Errors);
+	UStaticMesh::BatchBuild({ nullptr, nullptr }, /*bInSilent*/ true, Record, &Errors);
+	UTEST_EQUAL(TEXT("Empty and null batches report no mesh"), Reported.Num(), 0);
+	UTEST_EQUAL(TEXT("Empty and null batches add no errors"), Errors.Num(), 0);
+
+	for (const int32 DisableThreadedBuild : { 1, 0 })
+	{
+		const FScopedCVar<int32> BuildMode(TEXT("r.StaticMesh.DisableThreadedBuild"), DisableThreadedBuild);
+		UStaticMesh* A = CreateCubeMesh();
+		UStaticMesh* B = CreateCubeMesh();
+		FBuildNotificationCounter CounterA;
+		FBuildNotificationCounter CounterB;
+		CounterA.Watch(A);
+		CounterB.Watch(B);
+
+		// Requesting errors keeps the builds off the compiling manager.
+		Reported.Reset();
+		UStaticMesh::BatchBuild({ nullptr, GetMutableDefault<UStaticMesh>(), A, nullptr, B, A }, /*bInSilent*/ true, Record, &Errors);
+		const FString Mode = DisableThreadedBuild ? TEXT("Serial") : TEXT("Threaded");
+		UTEST_EQUAL(*(Mode + TEXT(": one report per eligible mesh")), Reported.Num(), 2);
+		UTEST_TRUE(*(Mode + TEXT(": both meshes are reported")), Reported.Contains(A) && Reported.Contains(B));
+		UTEST_TRUE(*(Mode + TEXT(": both meshes are built")), HasBuiltRenderData(A) && HasBuiltRenderData(B));
+		UTEST_EQUAL(*(Mode + TEXT(": the repeated mesh begins once")), CounterA.NumPreBuild, 1);
+		UTEST_EQUAL(*(Mode + TEXT(": the repeated mesh finishes once")), CounterA.NumPostBuild, 1);
+		UTEST_EQUAL(*(Mode + TEXT(": the other mesh begins once")), CounterB.NumPreBuild, 1);
+		UTEST_EQUAL(*(Mode + TEXT(": the other mesh finishes once")), CounterB.NumPostBuild, 1);
+		UTEST_FALSE(*(Mode + TEXT(": no mesh is left compiling")), A->IsCompiling() || B->IsCompiling());
+		UTEST_FALSE(TEXT("The class default object is not built"), HasBuiltRenderData(GetMutableDefault<UStaticMesh>()));
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStaticMeshBuildUVShiftTest, "Editor.Meshes.StaticMesh.BuildUVShift", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FStaticMeshBuildUVShiftTest::RunTest(const FString& Parameters)
+{
+	UStaticMesh* Mesh = UE::Private::StaticMeshBuildEventsTest::CreateCubeMesh();
+	Mesh->GetSourceModel(0).BuildSettings.bGenerateLightmapUVs = false;
+	FStaticMeshEngineData& Data = Mesh->GetPartial<FStaticMeshEngineData>();
+	Data.SetLightMapCoordinateIndex(0);
+	UTEST_TRUE(TEXT("Add a spare channel"), Mesh->AddUVChannel(0));
+	UTEST_TRUE(TEXT("Insert above the index"), Mesh->InsertUVChannel(0, 1));
+	UTEST_EQUAL(TEXT("Insertion above the index leaves it alone"), Data.GetLightMapCoordinateIndex(), 0);
+	UTEST_TRUE(TEXT("Insert at the index"), Mesh->InsertUVChannel(0, 0));
+	UTEST_EQUAL(TEXT("Insertion at the index moves it up"), Data.GetLightMapCoordinateIndex(), 1);
+	UTEST_TRUE(TEXT("Remove at the index"), Mesh->RemoveUVChannel(0, 1));
+	UTEST_EQUAL(TEXT("Removal at the index leaves it alone"), Data.GetLightMapCoordinateIndex(), 1);
+	UTEST_TRUE(TEXT("Remove below the index"), Mesh->RemoveUVChannel(0, 0));
+	UTEST_EQUAL(TEXT("Removal below the index moves it down"), Data.GetLightMapCoordinateIndex(), 0);
+	return true;
+}
+
+/**
+ * The rebuild that a Nanite assembly runs when one of its part meshes was built, through its partial: the mesh is not
  * rebuilt while its render data has its current key, and is rebuilt, once, when a setting that is part of its key changed.
  */
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStaticMeshAssemblyReferenceBuiltTest, "Editor.Meshes.StaticMesh.AssemblyReferenceBuilt", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -1273,12 +1442,12 @@ bool FStaticMeshAssemblyReferenceBuiltTest::RunTest(const FString& Parameters)
 	FBuildNotificationCounter Counter;
 	Counter.Watch(StaticMesh);
 
-	UStaticMesh::GetBuildHost().OnNaniteAssemblyReferenceBuilt(*StaticMesh);
+	IStaticMeshBuildEditorEvents::Get(StaticMesh).OnNaniteAssemblyReferenceBuilt();
 	FStaticMeshCompilingManager::Get().FinishCompilation({ StaticMesh });
 	UTEST_EQUAL(TEXT("Current key: no rebuild"), Counter.NumPreBuild, 0);
 
 	StaticMesh->GetNaniteSettings().bEnabled = true;
-	UStaticMesh::GetBuildHost().OnNaniteAssemblyReferenceBuilt(*StaticMesh);
+	IStaticMeshBuildEditorEvents::Get(StaticMesh).OnNaniteAssemblyReferenceBuilt();
 	FStaticMeshCompilingManager::Get().FinishCompilation({ StaticMesh });
 	UTEST_EQUAL(TEXT("Stale key: one rebuild"), Counter.NumPreBuild, 1);
 	UTEST_EQUAL(TEXT("Stale key: one post-build notification"), Counter.NumPostBuild, 1);

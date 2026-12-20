@@ -206,8 +206,6 @@ $ bEnableMeshEditor (Boolean): Whether to enable the mesh editor.
 
 $ bUseVerseBPVM (Boolean): Whether to use the BPVM to run Verse.
 
-$ bUseVerseVMLayout (Boolean): Whether to use the Verse VM's layout (FVRestValueProperty/VRestValue) for reflected UClass/UStruct fields. Defaults to true when bUseVerseBPVM is false; always false when bUseVerseBPVM is true.
-
 $ bUseAutoRTFMCompiler (Boolean): Whether to use the AutoRTFM Clang compiler.
 
 $ bForceNoAutoRTFMCompiler (Boolean): Whether to use force AutoRTFM Clang compiler off.

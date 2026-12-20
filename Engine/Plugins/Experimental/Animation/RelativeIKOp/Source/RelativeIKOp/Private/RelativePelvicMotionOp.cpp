@@ -385,7 +385,7 @@ void FIKRetargetRelativePelvicMotionOp::Run(
 		}
 		
 		// Update delta accumulators for next frame
-		UpdateConstraintNodeDeltas(SolverContext, SolveDeltas, {}, FloorResults, 1.0, 1.0, InDeltaTime);
+		UpdateConstraintNodeDeltas(SolverContext, SolveDeltas, {}, FloorResults, 1.0);
 	}
 
 #if WITH_EDITOR
@@ -1035,7 +1035,7 @@ void FIKRetargetRelativePelvicMotionOp::SetupNodeDeltaData(const FRelativeBodyGr
 			NodeDeltaData[NodeIdx].AnchorLocation = FVector::ZeroVector;
 			// NOTE: unused but should still probably initialize
 			NodeDeltaData[NodeIdx].AccumDeltaPos = FVector::ZeroVector;
-			NodeDeltaData[NodeIdx].PushOutGoalOffset = FVector::ZeroVector;
+			NodeDeltaData[NodeIdx].AccumPushOutPos = FVector::ZeroVector;
 			NodeDeltaData[NodeIdx].AccumDeltaScale = 0.0;
 		}
 		

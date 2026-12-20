@@ -3146,6 +3146,11 @@ void TickEngineAndSubmitRenderFrame(UEngine& Engine, float DeltaSeconds, bool bI
 	UE::RenderFrame::SubmitRenderFrame(Frame.Finish());
 }
 
+static TAutoConsoleVariable<bool> CVarFrameWaitSleepAndPause(
+	TEXT("t.FrameWait.SleepAndPause"),
+	false,
+	TEXT("Sleep for shorter waits, stopping 2 ms short, then yield to ready threads and issue a CPU pause on each remaining iteration."));
+
 void UEngine::UpdateTimeAndHandleMaxTickRate()
 {
 #if UE_TASK_TIMING_ENABLE
@@ -3322,6 +3327,8 @@ void UEngine::UpdateTimeAndHandleMaxTickRate()
 					// Moved if newer frame pacer results arrive during the sleep.
 					uint64 WaitEndCycles = StartCycles + WantedWaitCycles;
 
+					const bool bSleepAndPause = CVarFrameWaitSleepAndPause.GetValueOnGameThread();
+
 					while (true)
 					{
 					#if UE_TASK_TIMING_ENABLE
@@ -3350,15 +3357,15 @@ void UEngine::UpdateTimeAndHandleMaxTickRate()
 
 						const double RemainingWaitTime = double(RemainingWaitCycles) * FPlatformTime::GetSecondsPerCycle64();
 
-						// Sleep for waits over 5 ms, stopping 2 ms short so the rest is spun and the frame starts on time.
+						// Sleep for waits over 5 ms, or over 2 ms with SleepAndPause, stopping 2 ms short so the rest is spun and the frame starts on time.
 						const double CoarseWait = 5 / 1000.0;
 						const double Reserve = 2 / 1000.0;
 
-						if (RemainingWaitTime > CoarseWait)
+						if (RemainingWaitTime > (bSleepAndPause ? Reserve : CoarseWait))
 						{
 							if (GIsEditor && ShouldThrottleCPUUsage())
 							{
-								FPlatformProcess::SleepNoStats(float(CoarseWait));
+								FPlatformProcess::SleepNoStats(float(bSleepAndPause ? FMath::Min(RemainingWaitTime - Reserve, CoarseWait) : CoarseWait));
 
 								// For improved handling of drag and drop, continue to pump messages while throttled down.
 								// Message handlers can run Verse.
@@ -3386,6 +3393,12 @@ void UEngine::UpdateTimeAndHandleMaxTickRate()
 						{
 							// Give up timeslice for remainder of wait time.
 							FPlatformProcess::SleepNoStats(0);
+						}
+
+						if (bSleepAndPause)
+						{
+							// Pause in case we are spinning.
+							FPlatformProcess::Yield();
 						}
 					}
 				}

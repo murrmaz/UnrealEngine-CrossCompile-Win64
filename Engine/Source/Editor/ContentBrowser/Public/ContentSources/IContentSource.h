@@ -222,6 +222,14 @@ namespace UE::Editor::ContentBrowser
 			return false;
 		}
 
+		// The name of the tool menu which creates content: the menu of the Add button of the view, of a right-click in the empty view, and
+		// the Create entries of the menu of a single folder. Its context holds a UContentSourceAddNewMenuContext. The view shows the Add
+		// button only for a registered menu. None for no Add menu
+		UE_INTERNAL virtual FName GetAddNewMenuName() const
+		{
+			return NAME_None;
+		}
+
 		// Gives the asset which a drag of Row out of the view carries, such as into a viewport. Returns false to use the asset data
 		// column of the row, if it has one
 		UE_INTERNAL virtual bool GetDragAssetData(DataStorage::RowHandle Row, FAssetData& OutAssetData) const

@@ -76,6 +76,7 @@
 #include "WidgetBlueprintEditor.h"
 #include "WidgetBlueprintEditorUtils.h"
 #include "WidgetObjectTextFactory.h"
+#include "Widgets/Layout/SConstraintCanvas.h"
 #include "K2Node_BaseMCDelegate.h"
 #include "K2Node_CallFunction.h"
 #include "K2Node_CallParentFunction.h"
@@ -5886,6 +5887,193 @@ bool UWidgetBlueprintEditorSubsystem::MoveUIComponent(UWidgetBlueprint* WidgetBl
 		return false;
 	}
 	return true;
+}
+
+// ============================================================================
+// Canvas Slot
+// ============================================================================
+
+bool UWidgetBlueprintEditorSubsystem::IsCanvasSlotPainted(UCanvasPanelSlot& Slot)
+{
+	const UCanvasPanel* Canvas = Cast<UCanvasPanel>(Slot.Parent);
+	if (!Canvas)
+	{
+		return false;
+	}
+	const TSharedPtr<SConstraintCanvas> CanvasWidget = Canvas->GetCanvasWidget();
+	FGeometry SlotGeometry;
+	return CanvasWidget && !CanvasWidget->GetCachedGeometry().GetLocalSize().IsNearlyZero() && Canvas->GetGeometryForSlot(&Slot, SlotGeometry);
+}
+
+FAnchorData UWidgetBlueprintEditorSubsystem::RebaseCanvasSlotLayout(UCanvasPanelSlot& Slot, const FAnchorData& OldLayout,
+	const FAnchorData& NewLayout)
+{
+	const FAnchorData SlotLayout = Slot.GetLayout();
+	Slot.SetLayout(OldLayout);
+	Slot.SaveBaseLayout();
+	Slot.SetLayout(NewLayout);
+	Slot.RebaseLayout();
+	const FAnchorData RebasedLayout = Slot.GetLayout();
+	Slot.SetLayout(SlotLayout);
+	return RebasedLayout;
+}
+
+FAnchorData UWidgetBlueprintEditorSubsystem::ApplyAnchorPresetOptions(const FAnchorData& Layout, bool bResetPosition, bool bMatchAlignment)
+{
+	FAnchorData Result = Layout;
+	if (bResetPosition)
+	{
+		Result.Offsets = FMargin(0.0f, 0.0f,
+			Layout.Anchors.IsStretchedHorizontal() ? 0.0f : Layout.Offsets.Right,
+			Layout.Anchors.IsStretchedVertical() ? 0.0f : Layout.Offsets.Bottom);
+	}
+
+	if (bMatchAlignment)
+	{
+		Result.Alignment = FVector2D(
+			Layout.Anchors.IsStretchedHorizontal() ? 0.0 : Layout.Anchors.Minimum.X,
+			Layout.Anchors.IsStretchedVertical() ? 0.0 : Layout.Anchors.Minimum.Y);
+	}
+	return Result;
+}
+
+FAnchorData UWidgetBlueprintEditorSubsystem::SetCanvasSlotAnchors(UWidgetBlueprint* WidgetBlueprint, UWidget* Widget, const FAnchors& Anchors,
+	bool bPreservePosition, bool bResetPosition, bool bMatchAlignment)
+{
+	if (!WidgetBlueprint)
+	{
+		UKismetSystemLibrary::RaiseScriptError(TEXT("SetCanvasSlotAnchors: WidgetBlueprint is required."));
+		return FAnchorData();
+	}
+
+	if (!Widget)
+	{
+		UKismetSystemLibrary::RaiseScriptError(TEXT("SetCanvasSlotAnchors: Widget is required."));
+		return FAnchorData();
+	}
+
+	switch (AssetScriptingUtils::GetAssetAccess(*WidgetBlueprint, /*bRequireWritable=*/true))
+	{
+	case AssetScriptingUtils::EAssetAccess::Allowed:
+		break;
+	case AssetScriptingUtils::EAssetAccess::PathNotAllowed:
+	case AssetScriptingUtils::EAssetAccess::NotVisible:
+		UKismetSystemLibrary::RaiseScriptError(FString::Printf(
+			TEXT("SetCanvasSlotAnchors: No widget blueprint '%s'."), *AssetScriptingUtils::ConvertToVirtualPath(*WidgetBlueprint)));
+		return FAnchorData();
+	case AssetScriptingUtils::EAssetAccess::ReadOnly:
+		UKismetSystemLibrary::RaiseScriptError(FString::Printf(
+			TEXT("SetCanvasSlotAnchors: '%s' is read-only in this editor."), *WidgetBlueprint->GetName()));
+		return FAnchorData();
+	}
+
+	if (!WidgetBlueprint->WidgetTree || WidgetBlueprint->WidgetTree->FindWidget(Widget->GetFName()) != Widget)
+	{
+		UKismetSystemLibrary::RaiseScriptError(FString::Printf(
+			TEXT("SetCanvasSlotAnchors: '%s' is not in the widget tree of '%s'."), *Widget->GetName(), *WidgetBlueprint->GetName()));
+		return FAnchorData();
+	}
+
+	UCanvasPanelSlot* TemplateSlot = Cast<UCanvasPanelSlot>(Widget->Slot);
+	if (!TemplateSlot)
+	{
+		UKismetSystemLibrary::RaiseScriptError(FString::Printf(
+			TEXT("SetCanvasSlotAnchors: '%s' is not in a Canvas Panel, so it has no anchors. Its slot is %s."),
+			*Widget->GetName(), Widget->Slot ? *Widget->Slot->GetClass()->GetName() : TEXT("none")));
+		return FAnchorData();
+	}
+
+	const auto IsAnchorValue = [](double Value)
+	{
+		return FMath::IsWithinInclusive(Value, 0.0, 1.0);
+	};
+	if (!IsAnchorValue(Anchors.Minimum.X) || !IsAnchorValue(Anchors.Minimum.Y)
+		|| !IsAnchorValue(Anchors.Maximum.X) || !IsAnchorValue(Anchors.Maximum.Y)
+		|| Anchors.Minimum.X > Anchors.Maximum.X || Anchors.Minimum.Y > Anchors.Maximum.Y)
+	{
+		UKismetSystemLibrary::RaiseScriptError(FString::Printf(
+			TEXT("SetCanvasSlotAnchors: Anchors must be between 0 and 1 with Minimum not greater than Maximum, ")
+			TEXT("got Minimum (%g, %g) and Maximum (%g, %g)."),
+			Anchors.Minimum.X, Anchors.Minimum.Y, Anchors.Maximum.X, Anchors.Maximum.Y));
+		return FAnchorData();
+	}
+
+	FWidgetBlueprintEditor* BlueprintEditor = Private::GetWidgetBlueprintEditorIfOpen(WidgetBlueprint);
+	const UWidget* PreviewWidget = Private::GetPreviewWidgetFromTemplate(BlueprintEditor, Widget);
+	UCanvasPanelSlot* PreviewSlot = PreviewWidget ? Cast<UCanvasPanelSlot>(PreviewWidget->Slot) : nullptr;
+
+	const FAnchorData OldLayout = TemplateSlot->GetLayout();
+	FAnchorData NewLayout = OldLayout;
+	NewLayout.Anchors = Anchors;
+	if (bPreservePosition)
+	{
+		// A preview that was never painted falls back to a drawn instance, which has the same size.
+		TOptional<FAnchorData> RebasedLayout;
+		if (PreviewSlot && IsCanvasSlotPainted(*PreviewSlot))
+		{
+			RebasedLayout = RebaseCanvasSlotLayout(*PreviewSlot, OldLayout, NewLayout);
+		}
+		else
+		{
+			if (!WidgetBlueprint->GeneratedClass)
+			{
+				UKismetSystemLibrary::RaiseScriptError(FString::Printf(
+					TEXT("SetCanvasSlotAnchors: '%s' has no generated class. Compile it first."), *WidgetBlueprint->GetName()));
+				return FAnchorData();
+			}
+
+			if (!FSlateApplication::IsInitialized() || !FApp::CanEverRender())
+			{
+				UKismetSystemLibrary::RaiseScriptError(
+					TEXT("SetCanvasSlotAnchors: Keeping the position lays the widget out, which is unavailable in a commandlet or with -nullrhi. ")
+					TEXT("Pass bPreservePosition false."));
+				return FAnchorData();
+			}
+
+			UUserWidget* LayoutInstance = Private::CreateUserWidgetForImage(WidgetBlueprint);
+			ON_SCOPE_EXIT
+			{
+				FWidgetBlueprintEditorUtils::DestroyUserWidget(LayoutInstance);
+			};
+			// Keeps the instance's Slate widgets, and their painted geometry, alive after the draw's window releases them.
+			const TSharedRef<SWidget> LayoutInstanceContent = LayoutInstance->TakeWidget();
+			UTextureRenderTarget2D* RenderTarget2D = NewObject<UTextureRenderTarget2D>();
+			const UWidget* InstanceWidget = FWidgetBlueprintEditorUtils::DrawSWidgetInRenderTarget(LayoutInstance, RenderTarget2D).IsSet()
+				? LayoutInstance->GetWidgetFromName(Widget->GetFName())
+				: nullptr;
+			UCanvasPanelSlot* InstanceSlot = InstanceWidget ? Cast<UCanvasPanelSlot>(InstanceWidget->Slot) : nullptr;
+			if (InstanceSlot && IsCanvasSlotPainted(*InstanceSlot))
+			{
+				RebasedLayout = RebaseCanvasSlotLayout(*InstanceSlot, OldLayout, NewLayout);
+			}
+		}
+
+		if (!RebasedLayout.IsSet())
+		{
+			UKismetSystemLibrary::RaiseScriptError(FString::Printf(
+				TEXT("SetCanvasSlotAnchors: The Canvas Panel of '%s' could not be laid out at the designer's preview size, ")
+				TEXT("so its position cannot be kept. Check that the panel is not hidden in the designer, open the blueprint in the widget editor, ")
+				TEXT("or pass bPreservePosition false."),
+				*Widget->GetName()));
+			return FAnchorData();
+		}
+		NewLayout = RebasedLayout.GetValue();
+	}
+	NewLayout = ApplyAnchorPresetOptions(NewLayout, bResetPosition, bMatchAlignment);
+
+	const FScopedTransaction Transaction(LOCTEXT("ChangeAnchors", "Changed Anchors"));
+
+	// Modify records only transactional objects; the Details panel's migration sets the flag too.
+	TemplateSlot->SetFlags(RF_Transactional);
+	TemplateSlot->Modify();
+	// SetLayout broadcasts no property change, which an auto-keying or auto-tracking Sequencer would record; undo rebuilds the preview.
+	TemplateSlot->SetLayout(NewLayout);
+	if (PreviewSlot)
+	{
+		PreviewSlot->SetLayout(NewLayout);
+	}
+	FBlueprintEditorUtils::MarkBlueprintAsModified(WidgetBlueprint);
+	return NewLayout;
 }
 
 // ============================================================================

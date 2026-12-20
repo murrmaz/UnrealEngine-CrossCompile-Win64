@@ -400,7 +400,10 @@ private:
 	TSharedPtr<FVerseCodeModelExpr> Result;
 };
 
-/** `Name := Value`, `Name:type = Value`, `var Name:type = Value`, or a declaration without a value. */
+/**
+ * `Name := Value`, `Name:type = Value`, `var Name:type = Value`, or a declaration without a value.
+ * A filter of a `for` or a `first` that gives a name each value of what it iterates, `Name : Domain`, is a generator.
+ */
 class FVerseCodeModelDefinitionExpr : public FVerseCodeModelExpr
 {
 public:
@@ -408,7 +411,8 @@ public:
 
 	static bool CoverKind(EVerseCodeModelNodeKind InTestedKind) { return InTestedKind == StaticKind; }
 
-	UE_API FVerseCodeModelDefinitionExpr(FPrivateToken, FName InName, bool bInIsVar, FString InDeclaredTypeText, TSharedPtr<FVerseCodeModelExpr> InValue);
+	/** @param InDomain	What a generator iterates. It takes the place of the declared type, so InDeclaredTypeText is empty with it. */
+	UE_API FVerseCodeModelDefinitionExpr(FPrivateToken, FName InName, bool bInIsVar, FString InDeclaredTypeText, TSharedPtr<FVerseCodeModelExpr> InValue, TSharedPtr<FVerseCodeModelExpr> InDomain = nullptr);
 
 	UE_API virtual ~FVerseCodeModelDefinitionExpr() override;
 
@@ -422,9 +426,10 @@ public:
 
 	UE_API bool SetIsVar(bool bInIsVar);
 
-	/** The type as the declaration spells it; empty for `Name := Value`. */
+	/** The type as the declaration spells it; empty for `Name := Value` and for a generator. */
 	const FString& GetDeclaredTypeText() const { return DeclaredTypeText; }
 
+	/** Refused for a generator unless TypeText is empty, since the generator's domain takes the place of its type. */
 	UE_API bool SetDeclaredTypeText(const FString& TypeText);
 
 	TWeakPtr<const FVerseCodeModelExpr> GetValue() const { return Value; }
@@ -433,6 +438,9 @@ public:
 
 	/** Null leaves a declaration without a value, which takes a declared type. */
 	UE_API bool SetValue(TSharedPtr<FVerseCodeModelExpr> InValue);
+
+	/** What a generator iterates: `array{1, 2}` in `for (Item : array{1, 2})`. Null for any other definition. */
+	TWeakPtr<const FVerseCodeModelExpr> GetDomain() const { return Domain; }
 
 	UE_API virtual TSharedRef<FVerseCodeModelExpr> Clone() const override;
 
@@ -457,6 +465,8 @@ private:
 	FString DeclaredTypeText;
 
 	TSharedPtr<FVerseCodeModelExpr> Value;
+
+	TSharedPtr<FVerseCodeModelExpr> Domain;
 };
 
 /** `set Target = Value`, `set Target += Value`. One node whatever the analyser desugars a compound assignment into. */
@@ -528,7 +538,7 @@ public:
 
 	static bool CoverKind(EVerseCodeModelNodeKind InTestedKind) { return InTestedKind == StaticKind; }
 
-	UE_API FVerseCodeModelInvocationExpr(FPrivateToken, TSharedRef<FVerseCodeModelExpr> InCallee, TArray<TSharedRef<FVerseCodeModelExpr>> InArguments, EVerseCodeModelBracketing InBracketing, UE::Core::FVersePath InCalleeVersePath = UE::Core::FVersePath());
+	UE_API FVerseCodeModelInvocationExpr(FPrivateToken, TSharedRef<FVerseCodeModelExpr> InCallee, TArray<TSharedRef<FVerseCodeModelExpr>> InArguments, EVerseCodeModelBracketing InBracketing, UE::Core::FVersePath InCalleeVersePath = UE::Core::FVersePath(), FString InCalleeSignature = FString());
 
 	UE_API virtual ~FVerseCodeModelInvocationExpr() override;
 
@@ -561,6 +571,13 @@ public:
 	/** The function the callee resolved to at the last build; empty for an unresolved call, an operator, a node made in memory, a tree read from text, or a callee changed since. */
 	UE_API UE::Core::FVersePath GetCalleeVersePath() const;
 
+	/**
+	 * The overload of the function at GetCalleeVersePath that the last build chose, as FVerseCodeModelFunction::GetSignature spells it.
+	 * FVerseCodeModel::FindFunction takes the two, and gives null for a function the model does not hold.
+	 * Empty wherever GetCalleeVersePath is empty.
+	 */
+	UE_API FString GetCalleeSignature() const;
+
 	UE_API virtual TSharedRef<FVerseCodeModelExpr> Clone() const override;
 
 	UE_API virtual bool ReplaceChildExpression(const FVerseCodeModelExpr& Child, TSharedRef<FVerseCodeModelExpr> Replacement) override;
@@ -585,6 +602,9 @@ private:
 	EVerseCodeModelBracketing Bracketing = EVerseCodeModelBracketing::Round;
 
 	UE::Core::FVersePath CalleeVersePath;
+
+	/** Read only with CalleeVersePath: SetCallee clears the path alone. */
+	FString CalleeSignature;
 };
 
 /** `type_name{Name := Value, Other := W}` inside a body. */

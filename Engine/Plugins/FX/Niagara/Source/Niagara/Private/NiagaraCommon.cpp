@@ -592,6 +592,9 @@ void FNiagaraSystemUpdateContext::AddInternal(UNiagaraComponent* Comp, bool bReI
 	}
 	else if (bReInit)
 	{
+		// An inactive instance keeps its emitters on reactivation unless the revision moves, even after releasing its simulation
+		SystemsToIncrementRevision.Add(Comp->GetAsset());
+
 		// Inactive components that have references to the simulations we're about to destroy need to clear them out in case they get reactivated.
 		// Otherwise, they will hold reference and bind or remain bound to a system simulation that has been abandoned by the world manager
 		if (FNiagaraSystemInstanceControllerConstPtr SystemInstanceController = Comp->GetSystemInstanceController())

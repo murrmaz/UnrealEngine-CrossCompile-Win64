@@ -392,12 +392,17 @@ namespace UE::AIAssistant
 		// When true, add the message without selecting its target conversation.
 		// Requires `conversationId` and a page that supports `keepSelection`.
 		TOptional<bool> KeepSelection;
+		// Name of the host feature that sends this message, such as a planning chat, so the
+		// page can tell which feature a host message came from. A page that does not read
+		// the option ignores it.
+		TOptional<FString> HostSurface;
 
 		BEGIN_JSON_SERIALIZER
 			JSON_SERIALIZE_OPTIONAL_OBJECT_SERIALIZABLE("conversationId", ConversationId);
 			JSON_SERIALIZE_OBJECT_SERIALIZABLE("message", Message);
 			JSON_SERIALIZE_OPTIONAL("newConversation", NewConversation);
 			JSON_SERIALIZE_OPTIONAL("keepSelection", KeepSelection);
+			JSON_SERIALIZE_OPTIONAL("hostSurface", HostSurface);
 		END_JSON_SERIALIZER
 	};
 

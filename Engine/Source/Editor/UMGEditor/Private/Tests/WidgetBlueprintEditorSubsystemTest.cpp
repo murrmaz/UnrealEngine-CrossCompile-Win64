@@ -13,6 +13,7 @@
 #include "Animation/MovieSceneWidgetMaterialTrack.h"
 #include "Animation/WidgetAnimation.h"
 #include "AssetRegistry/AssetData.h"
+#include "AssetScriptingUtils.h"
 #include "Blueprint/UserWidget.h"
 #include "Blueprint/WidgetTree.h"
 #include "BlueprintEditorLibrary.h"
@@ -45,6 +46,8 @@
 #include "HAL/PlatformTime.h"
 #include "HAL/FileManager.h"
 #include "HAL/PlatformApplicationMisc.h"
+#include "IAssetTools.h"
+#include "ISequencer.h"
 #include "ImageCore.h"
 #include "ImageUtils.h"
 #include "Engine/Texture2D.h"
@@ -67,6 +70,8 @@
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
 #include "ObjectTools.h"
+#include "Misc/NamePermissionList.h"
+#include "Misc/PackageName.h"
 #include "Misc/ITransaction.h"
 #include "Misc/ScopeExit.h"
 #include "Preferences/UnrealEdOptions.h"
@@ -5651,6 +5656,483 @@ void FUMGDesignerEditorSubsystemSpec_NavigationSimulation::Define()
 		Call.Param<UWidgetBlueprint*>(TEXT("WidgetBlueprint")) = Blueprint;
 		TestEqual(TEXT("Error"), Call.CallAndCaptureErrors(),
 			FString::Printf(TEXT("SimulateNavigation: '%s' has no generated class. Compile it first."), *Blueprint->GetName()));
+	});
+}
+
+// ============================================================================
+// WidgetBlueprint.EditorSubsystem.CanvasSlotAnchors
+// ============================================================================
+
+namespace UE::UMGEditor::Tests::CanvasSlotAnchorsPrivate
+{
+	inline FAnchorData MakeLayout(const FMargin& Offsets, const FAnchors& Anchors, const FVector2D& Alignment = FVector2D::ZeroVector)
+	{
+		FAnchorData Layout;
+		Layout.Offsets = Offsets;
+		Layout.Anchors = Anchors;
+		Layout.Alignment = Alignment;
+		return Layout;
+	}
+
+	/** The start layout of the fixture's "Img". */
+	inline FAnchorData StartLayout()
+	{
+		return MakeLayout(FMargin(300.0f, 200.0f, 100.0f, 30.0f), FAnchors(0.0f));
+	}
+
+	/** Every value rounded to two decimals, so a mismatch shows the whole layout; adding 0 turns -0 into 0. */
+	inline FString Describe(const FAnchorData& Layout)
+	{
+		const auto Round = [](double Value)
+		{
+			return FMath::RoundToDouble(Value * 100.0) / 100.0 + 0.0;
+		};
+		return FString::Printf(TEXT("Offsets(%.2f, %.2f, %.2f, %.2f) Anchors(%.2f, %.2f, %.2f, %.2f) Alignment(%.2f, %.2f)"),
+			Round(Layout.Offsets.Left), Round(Layout.Offsets.Top), Round(Layout.Offsets.Right), Round(Layout.Offsets.Bottom),
+			Round(Layout.Anchors.Minimum.X), Round(Layout.Anchors.Minimum.Y), Round(Layout.Anchors.Maximum.X), Round(Layout.Anchors.Maximum.Y),
+			Round(Layout.Alignment.X), Round(Layout.Alignment.Y));
+	}
+
+	/** A compiled blueprint at a 1000x500 custom design size, so a kept position has exact numbers. */
+	inline UWidgetBlueprint* CreateBlueprint(const TCHAR* Prefix)
+	{
+		UWidgetBlueprint* Blueprint = OpTest::CreateBlueprint(Prefix, UCanvasPanel::StaticClass());
+		UWidget* Root = Blueprint ? Blueprint->WidgetTree->RootWidget.Get() : nullptr;
+		UWidget* Image = Root ? OpTest::AddNamed(Blueprint, UImage::StaticClass(), TEXT("Img"), Root) : nullptr;
+		UWidget* Box = Image ? OpTest::AddNamed(Blueprint, UVerticalBox::StaticClass(), TEXT("Box"), Root) : nullptr;
+		if (!Box || !OpTest::AddNamed(Blueprint, UTextBlock::StaticClass(), TEXT("Txt"), Box))
+		{
+			return nullptr;
+		}
+
+		CastChecked<UCanvasPanelSlot>(Image->Slot)->SetLayout(StartLayout());
+		UUMGDesignerEditorSubsystem::Get()->SetDesignSizeMode(Blueprint, EDesignPreviewSizeMode::Custom);
+		UUMGDesignerEditorSubsystem::Get()->SetDesignTimeSize(Blueprint, FVector2D(1000.0, 500.0));
+		UBlueprintEditorLibrary::CompileBlueprint(Blueprint);
+		return Blueprint;
+	}
+
+	inline UCanvasPanelSlot* FindImageSlot(UWidgetBlueprint* Blueprint)
+	{
+		return Cast<UCanvasPanelSlot>(OpTest::Find(Blueprint, TEXT("Img"))->Slot);
+	}
+
+	inline UCanvasPanelSlot* FindPreviewImageSlot(FWidgetBlueprintEditor& Editor)
+	{
+		const UWidget* PreviewImage = Editor.GetPreview() ? Editor.GetPreview()->GetWidgetFromName(FName(TEXT("Img"))) : nullptr;
+		return PreviewImage ? Cast<UCanvasPanelSlot>(PreviewImage->Slot) : nullptr;
+	}
+
+	inline FWidgetBlueprintEditor* FindEditor(UWidgetBlueprint* Blueprint)
+	{
+		return static_cast<FWidgetBlueprintEditor*>(GEditor->GetEditorSubsystem<UAssetEditorSubsystem>()->FindEditorForAsset(Blueprint, false));
+	}
+
+	/** Calls SetCanvasSlotAnchors through a script frame, like Python, and returns the script errors it raised. */
+	inline FString CallAndCaptureErrors(UWidgetBlueprint* Blueprint, UWidget* Widget, const FAnchors& Anchors, bool bPreservePosition,
+		FAnchorData* OutLayout = nullptr)
+	{
+		FScriptCall Call(UWidgetBlueprintEditorSubsystem::Get(), TEXT("SetCanvasSlotAnchors"));
+		Call.Param<UWidgetBlueprint*>(TEXT("WidgetBlueprint")) = Blueprint;
+		Call.Param<UWidget*>(TEXT("Widget")) = Widget;
+		Call.Param<FAnchors>(TEXT("Anchors")) = Anchors;
+		Call.Param<bool>(TEXT("bPreservePosition")) = bPreservePosition;
+		const FString Errors = Call.CallAndCaptureErrors();
+		if (OutLayout)
+		{
+			*OutLayout = Call.Param<FAnchorData>(TEXT("ReturnValue"));
+		}
+		return Errors;
+	}
+}
+
+namespace CanvasAnchorsTest = UE::UMGEditor::Tests::CanvasSlotAnchorsPrivate;
+
+BEGIN_DEFINE_SPEC(FWidgetBlueprintEditorSubsystemSpec_CanvasSlotAnchors,
+	"Editor.UMG.WidgetBlueprint.EditorSubsystem.CanvasSlotAnchors", UE::UMGEditor::Tests::Flags | EAutomationTestFlags::NonNullRHI)
+END_DEFINE_SPEC(FWidgetBlueprintEditorSubsystemSpec_CanvasSlotAnchors)
+
+void FWidgetBlueprintEditorSubsystemSpec_CanvasSlotAnchors::Define()
+{
+	BeforeAll([this]()
+	{
+		UE::UMGEditor::Tests::RegisterTestMountPoint();
+	});
+
+	AfterAll([this]()
+	{
+		UE::UMGEditor::Tests::UnregisterTestMountPoint();
+	});
+
+	// The undo history would otherwise keep the test blueprints alive.
+	AfterEach([this]()
+	{
+		OpTest::ResetUndo();
+	});
+
+	It("Sets the anchors and keeps the offsets without bPreservePosition, as one undo step", [this]()
+	{
+		UWidgetBlueprint* Blueprint = CanvasAnchorsTest::CreateBlueprint(TEXT("AnchorsKeepOffsets"));
+		if (!TestNotNull(TEXT("Blueprint"), Blueprint))
+		{
+			return;
+		}
+
+		UCanvasPanelSlot* ImageSlot = CanvasAnchorsTest::FindImageSlot(Blueprint);
+		Blueprint->GetPackage()->SetDirtyFlag(false);
+		OpTest::ResetUndo();
+		const OpTest::FUndoProbe Probe;
+
+		const FAnchorData Returned = UWidgetBlueprintEditorSubsystem::Get()->SetCanvasSlotAnchors(
+			Blueprint, OpTest::Find(Blueprint, TEXT("Img")), FAnchors(0.5f), /*bPreservePosition=*/false);
+		const FString Expected = CanvasAnchorsTest::Describe(CanvasAnchorsTest::MakeLayout(FMargin(300.0f, 200.0f, 100.0f, 30.0f), FAnchors(0.5f)));
+		TestEqual(TEXT("Returned layout"), CanvasAnchorsTest::Describe(Returned), Expected);
+		TestEqual(TEXT("Template layout"), CanvasAnchorsTest::Describe(ImageSlot->GetLayout()), Expected);
+		TestEqual(TEXT("Undo entries"), Probe.NewEntries(), 1);
+		TestTrue(TEXT("Package dirty"), Blueprint->GetPackage()->IsDirty());
+
+		TestTrue(TEXT("Undo"), GEditor->UndoTransaction());
+		TestEqual(TEXT("Undo restores the layout"), CanvasAnchorsTest::Describe(ImageSlot->GetLayout()),
+			CanvasAnchorsTest::Describe(CanvasAnchorsTest::StartLayout()));
+	});
+
+	It("Moves the widget onto its anchors with bResetPosition and sets the alignment with bMatchAlignment", [this]()
+	{
+		UWidgetBlueprint* Blueprint = CanvasAnchorsTest::CreateBlueprint(TEXT("AnchorsCtrlShift"));
+		if (!TestNotNull(TEXT("Blueprint"), Blueprint))
+		{
+			return;
+		}
+
+		UWidget* Image = OpTest::Find(Blueprint, TEXT("Img"));
+		UCanvasPanelSlot* ImageSlot = CanvasAnchorsTest::FindImageSlot(Blueprint);
+		const auto SetFromStart = [Blueprint, Image, ImageSlot](const FAnchors& Anchors, bool bResetPosition, bool bMatchAlignment)
+		{
+			ImageSlot->SetLayout(CanvasAnchorsTest::StartLayout());
+			return CanvasAnchorsTest::Describe(UWidgetBlueprintEditorSubsystem::Get()->SetCanvasSlotAnchors(
+				Blueprint, Image, Anchors, /*bPreservePosition=*/false, bResetPosition, bMatchAlignment));
+		};
+
+		TestEqual(TEXT("Point anchors keep Right and Bottom"), SetFromStart(FAnchors(1.0f), true, false),
+			CanvasAnchorsTest::Describe(CanvasAnchorsTest::MakeLayout(FMargin(0.0f, 0.0f, 100.0f, 30.0f), FAnchors(1.0f))));
+		TestEqual(TEXT("Fill anchors zero every margin"), SetFromStart(FAnchors(0.0f, 0.0f, 1.0f, 1.0f), true, false),
+			CanvasAnchorsTest::Describe(CanvasAnchorsTest::MakeLayout(FMargin(0.0f), FAnchors(0.0f, 0.0f, 1.0f, 1.0f))));
+		TestEqual(TEXT("Horizontal fill keeps Bottom"), SetFromStart(FAnchors(0.0f, 0.5f, 1.0f, 0.5f), true, false),
+			CanvasAnchorsTest::Describe(CanvasAnchorsTest::MakeLayout(FMargin(0.0f, 0.0f, 0.0f, 30.0f), FAnchors(0.0f, 0.5f, 1.0f, 0.5f))));
+		TestEqual(TEXT("Alignment follows point anchors"), SetFromStart(FAnchors(1.0f, 0.5f), false, true),
+			CanvasAnchorsTest::Describe(CanvasAnchorsTest::MakeLayout(
+				FMargin(300.0f, 200.0f, 100.0f, 30.0f), FAnchors(1.0f, 0.5f), FVector2D(1.0, 0.5))));
+		TestEqual(TEXT("Alignment is 0 on a stretched axis"), SetFromStart(FAnchors(0.0f, 1.0f, 1.0f, 1.0f), false, true),
+			CanvasAnchorsTest::Describe(CanvasAnchorsTest::MakeLayout(
+				FMargin(300.0f, 200.0f, 100.0f, 30.0f), FAnchors(0.0f, 1.0f, 1.0f, 1.0f), FVector2D(0.0, 1.0))));
+	});
+
+	It("Keeps the position with the blueprint closed by laying out a design-time instance at the design size", [this]()
+	{
+		UWidgetBlueprint* Blueprint = CanvasAnchorsTest::CreateBlueprint(TEXT("AnchorsClosed"));
+		if (!TestNotNull(TEXT("Blueprint"), Blueprint))
+		{
+			return;
+		}
+
+		UWidget* Image = OpTest::Find(Blueprint, TEXT("Img"));
+		UCanvasPanelSlot* ImageSlot = CanvasAnchorsTest::FindImageSlot(Blueprint);
+		UWidgetBlueprintEditorSubsystem* Subsystem = UWidgetBlueprintEditorSubsystem::Get();
+
+		TestEqual(TEXT("Center"), CanvasAnchorsTest::Describe(Subsystem->SetCanvasSlotAnchors(Blueprint, Image, FAnchors(0.5f))),
+			CanvasAnchorsTest::Describe(CanvasAnchorsTest::MakeLayout(FMargin(-200.0f, -50.0f, 100.0f, 30.0f), FAnchors(0.5f))));
+		TestEqual(TEXT("Template holds the center layout"), CanvasAnchorsTest::Describe(ImageSlot->GetLayout()),
+			CanvasAnchorsTest::Describe(CanvasAnchorsTest::MakeLayout(FMargin(-200.0f, -50.0f, 100.0f, 30.0f), FAnchors(0.5f))));
+		TestEqual(TEXT("Fill"), CanvasAnchorsTest::Describe(Subsystem->SetCanvasSlotAnchors(Blueprint, Image, FAnchors(0.0f, 0.0f, 1.0f, 1.0f))),
+			CanvasAnchorsTest::Describe(CanvasAnchorsTest::MakeLayout(
+				FMargin(300.0f, 200.0f, 600.0f, 270.0f), FAnchors(0.0f, 0.0f, 1.0f, 1.0f))));
+		TestEqual(TEXT("Back to the top left"), CanvasAnchorsTest::Describe(Subsystem->SetCanvasSlotAnchors(Blueprint, Image, FAnchors(0.0f))),
+			CanvasAnchorsTest::Describe(CanvasAnchorsTest::StartLayout()));
+		TestEqual(TEXT("Ctrl moves onto the anchors and keeps the size"),
+			CanvasAnchorsTest::Describe(Subsystem->SetCanvasSlotAnchors(Blueprint, Image, FAnchors(0.5f), true, /*bResetPosition=*/true)),
+			CanvasAnchorsTest::Describe(CanvasAnchorsTest::MakeLayout(FMargin(0.0f, 0.0f, 100.0f, 30.0f), FAnchors(0.5f))));
+
+		ImageSlot->SetLayout(CanvasAnchorsTest::StartLayout());
+		TestEqual(TEXT("Shift keeps the position for the old alignment, then sets the alignment"),
+			CanvasAnchorsTest::Describe(Subsystem->SetCanvasSlotAnchors(Blueprint, Image, FAnchors(1.0f), true, false, /*bMatchAlignment=*/true)),
+			CanvasAnchorsTest::Describe(CanvasAnchorsTest::MakeLayout(
+				FMargin(-700.0f, -300.0f, 100.0f, 30.0f), FAnchors(1.0f), FVector2D(1.0, 1.0))));
+		TestNull(TEXT("No widget editor was opened"), CanvasAnchorsTest::FindEditor(Blueprint));
+	});
+
+	It("Keeps the position on the frame the widget editor opens, before the designer lays out its preview", [this]()
+	{
+		UWidgetBlueprint* Blueprint = CanvasAnchorsTest::CreateBlueprint(TEXT("AnchorsJustOpened"));
+		if (!TestNotNull(TEXT("Blueprint"), Blueprint))
+		{
+			return;
+		}
+
+		GEditor->GetEditorSubsystem<UAssetEditorSubsystem>()->OpenEditorForAsset(Blueprint);
+		ON_SCOPE_EXIT
+		{
+			GEditor->GetEditorSubsystem<UAssetEditorSubsystem>()->CloseAllEditorsForAsset(Blueprint);
+		};
+		FWidgetBlueprintEditor* Editor = CanvasAnchorsTest::FindEditor(Blueprint);
+		if (!TestNotNull(TEXT("Editor"), Editor))
+		{
+			return;
+		}
+		if (DesignerTest::IsPreviewLaidOut(*Editor))
+		{
+			AddInfo(TEXT("The designer laid out its preview while opening, so this case ran on the designer's layout."));
+		}
+
+		const FString Expected = CanvasAnchorsTest::Describe(CanvasAnchorsTest::MakeLayout(FMargin(-200.0f, -50.0f, 100.0f, 30.0f), FAnchors(0.5f)));
+		TestEqual(TEXT("Center"),
+			CanvasAnchorsTest::Describe(UWidgetBlueprintEditorSubsystem::Get()->SetCanvasSlotAnchors(
+				Blueprint, OpTest::Find(Blueprint, TEXT("Img")), FAnchors(0.5f))),
+			Expected);
+		if (const UCanvasPanelSlot* PreviewSlot = CanvasAnchorsTest::FindPreviewImageSlot(*Editor))
+		{
+			TestEqual(TEXT("Preview holds the new layout"), CanvasAnchorsTest::Describe(PreviewSlot->GetLayout()), Expected);
+		}
+	});
+
+	LatentIt("Keeps the position in the open designer and updates its preview", [this](const FDoneDelegate& Done)
+	{
+		UWidgetBlueprint* Blueprint = CanvasAnchorsTest::CreateBlueprint(TEXT("AnchorsOpen"));
+		if (!TestNotNull(TEXT("Blueprint"), Blueprint))
+		{
+			Done.Execute();
+			return;
+		}
+
+		DesignerTest::OpenAndWaitUntil(Blueprint, &DesignerTest::IsPreviewLaidOut, [this, Blueprint, Done]()
+		{
+			ON_SCOPE_EXIT
+			{
+				GEditor->GetEditorSubsystem<UAssetEditorSubsystem>()->CloseAllEditorsForAsset(Blueprint);
+				Done.Execute();
+			};
+			FWidgetBlueprintEditor* Editor = CanvasAnchorsTest::FindEditor(Blueprint);
+			if (!TestNotNull(TEXT("Editor"), Editor) || !TestTrue(TEXT("Preview laid out"), DesignerTest::IsPreviewLaidOut(*Editor)))
+			{
+				return;
+			}
+
+			UWidget* Image = OpTest::Find(Blueprint, TEXT("Img"));
+			UCanvasPanelSlot* ImageSlot = CanvasAnchorsTest::FindImageSlot(Blueprint);
+			const UCanvasPanelSlot* PreviewSlot = CanvasAnchorsTest::FindPreviewImageSlot(*Editor);
+			if (!TestNotNull(TEXT("Preview slot"), PreviewSlot))
+			{
+				return;
+			}
+			UWidgetBlueprintEditorSubsystem* Subsystem = UWidgetBlueprintEditorSubsystem::Get();
+
+			const FString Center = CanvasAnchorsTest::Describe(
+				CanvasAnchorsTest::MakeLayout(FMargin(-200.0f, -50.0f, 100.0f, 30.0f), FAnchors(0.5f)));
+			TestEqual(TEXT("Center"), CanvasAnchorsTest::Describe(Subsystem->SetCanvasSlotAnchors(Blueprint, Image, FAnchors(0.5f))), Center);
+			TestEqual(TEXT("Template holds the center layout"), CanvasAnchorsTest::Describe(ImageSlot->GetLayout()), Center);
+			TestEqual(TEXT("Preview holds the center layout"), CanvasAnchorsTest::Describe(PreviewSlot->GetLayout()), Center);
+			TestEqual(TEXT("Fill"), CanvasAnchorsTest::Describe(Subsystem->SetCanvasSlotAnchors(Blueprint, Image, FAnchors(0.0f, 0.0f, 1.0f, 1.0f))),
+				CanvasAnchorsTest::Describe(CanvasAnchorsTest::MakeLayout(
+					FMargin(300.0f, 200.0f, 600.0f, 270.0f), FAnchors(0.0f, 0.0f, 1.0f, 1.0f))));
+			TestEqual(TEXT("Back to the top left"), CanvasAnchorsTest::Describe(Subsystem->SetCanvasSlotAnchors(Blueprint, Image, FAnchors(0.0f))),
+				CanvasAnchorsTest::Describe(CanvasAnchorsTest::StartLayout()));
+		});
+	});
+
+	LatentIt("Rebases the layout of a painted slot and leaves the slot's layout as it was", [this](const FDoneDelegate& Done)
+	{
+		UWidgetBlueprint* Blueprint = CanvasAnchorsTest::CreateBlueprint(TEXT("AnchorsRebaseSlot"));
+		if (!TestNotNull(TEXT("Blueprint"), Blueprint))
+		{
+			Done.Execute();
+			return;
+		}
+
+		DesignerTest::OpenAndWaitUntil(Blueprint, &DesignerTest::IsPreviewLaidOut, [this, Blueprint, Done]()
+		{
+			ON_SCOPE_EXIT
+			{
+				GEditor->GetEditorSubsystem<UAssetEditorSubsystem>()->CloseAllEditorsForAsset(Blueprint);
+				Done.Execute();
+			};
+			FWidgetBlueprintEditor* Editor = CanvasAnchorsTest::FindEditor(Blueprint);
+			UCanvasPanelSlot* PreviewSlot = Editor ? CanvasAnchorsTest::FindPreviewImageSlot(*Editor) : nullptr;
+			if (!TestNotNull(TEXT("Preview slot"), PreviewSlot))
+			{
+				return;
+			}
+
+			TestTrue(TEXT("Preview slot painted"), UWidgetBlueprintEditorSubsystem::IsCanvasSlotPainted(*PreviewSlot));
+			TestFalse(TEXT("Template slot painted"),
+				UWidgetBlueprintEditorSubsystem::IsCanvasSlotPainted(*CanvasAnchorsTest::FindImageSlot(Blueprint)));
+
+			const FAnchorData Start = CanvasAnchorsTest::StartLayout();
+			FAnchorData Centered = Start;
+			Centered.Anchors = FAnchors(0.5f);
+			TestEqual(TEXT("Rebased layout"),
+				CanvasAnchorsTest::Describe(UWidgetBlueprintEditorSubsystem::RebaseCanvasSlotLayout(*PreviewSlot, Start, Centered)),
+				CanvasAnchorsTest::Describe(CanvasAnchorsTest::MakeLayout(FMargin(-200.0f, -50.0f, 100.0f, 30.0f), FAnchors(0.5f))));
+			TestEqual(TEXT("Preview slot layout"), CanvasAnchorsTest::Describe(PreviewSlot->GetLayout()), CanvasAnchorsTest::Describe(Start));
+		});
+	});
+
+	LatentIt("Adds no animation tracks or keys and changes the blueprint while the Sequencer records changes", [this](const FDoneDelegate& Done)
+	{
+		UWidgetBlueprint* Blueprint = CanvasAnchorsTest::CreateBlueprint(TEXT("AnchorsAutoKey"));
+		UWidgetAnimation* Animation = Blueprint ? AnimationListTest::AddAnimation(Blueprint, TEXT("Slide")) : nullptr;
+		if (!TestNotNull(TEXT("Animation"), Animation))
+		{
+			Done.Execute();
+			return;
+		}
+
+		DesignerTest::OpenAndWaitUntil(Blueprint, &DesignerTest::IsPreviewLaidOut, [this, Blueprint, Animation, Done]()
+		{
+			ON_SCOPE_EXIT
+			{
+				GEditor->GetEditorSubsystem<UAssetEditorSubsystem>()->CloseAllEditorsForAsset(Blueprint);
+				Done.Execute();
+			};
+			FWidgetBlueprintEditor* Editor = CanvasAnchorsTest::FindEditor(Blueprint);
+			const TSharedPtr<ISequencer> Sequencer = Editor ? Editor->GetSequencer() : TSharedPtr<ISequencer>();
+			if (!TestNotNull(TEXT("Editor"), Editor) || !TestTrue(TEXT("Sequencer"), Sequencer.IsValid()))
+			{
+				return;
+			}
+
+			// All adds tracks as well as keys, so a change the Sequencer could record would bind the widget.
+			Editor->ChangeViewedAnimation(*Animation);
+			const EAutoChangeMode SavedMode = Sequencer->GetAutoChangeMode();
+			Sequencer->SetAutoChangeMode(EAutoChangeMode::All);
+			ON_SCOPE_EXIT
+			{
+				Sequencer->SetAutoChangeMode(SavedMode);
+			};
+
+			const FAnchorData Returned = UWidgetBlueprintEditorSubsystem::Get()->SetCanvasSlotAnchors(
+				Blueprint, OpTest::Find(Blueprint, TEXT("Img")), FAnchors(0.5f), true, /*bResetPosition=*/true, /*bMatchAlignment=*/true);
+			const FString Expected = CanvasAnchorsTest::Describe(
+				CanvasAnchorsTest::MakeLayout(FMargin(0.0f, 0.0f, 100.0f, 30.0f), FAnchors(0.5f), FVector2D(0.5, 0.5)));
+			TestEqual(TEXT("Returned layout"), CanvasAnchorsTest::Describe(Returned), Expected);
+			TestEqual(TEXT("Template layout"), CanvasAnchorsTest::Describe(CanvasAnchorsTest::FindImageSlot(Blueprint)->GetLayout()), Expected);
+			TestEqual(TEXT("Animation bindings"), Animation->GetBindings().Num(), 0);
+			TestEqual(TEXT("Animation possessables"), Animation->GetMovieScene()->GetPossessableCount(), 0);
+		});
+	});
+
+	It("Raises a script error and changes nothing for a missing, foreign or slotless widget, or invalid anchors", [this]()
+	{
+		UWidgetBlueprint* Blueprint = CanvasAnchorsTest::CreateBlueprint(TEXT("AnchorsBadArgs"));
+		UWidgetBlueprint* Other = CanvasAnchorsTest::CreateBlueprint(TEXT("AnchorsOther"));
+		if (!TestNotNull(TEXT("Blueprint"), Blueprint) || !TestNotNull(TEXT("Other"), Other))
+		{
+			return;
+		}
+
+		UWidget* Image = OpTest::Find(Blueprint, TEXT("Img"));
+		UWidget* Root = Blueprint->WidgetTree->RootWidget;
+		const FString Start = CanvasAnchorsTest::Describe(CanvasAnchorsTest::StartLayout());
+		OpTest::ResetUndo();
+		const OpTest::FUndoProbe Probe;
+
+		TestEqual(TEXT("Null blueprint"), CanvasAnchorsTest::CallAndCaptureErrors(nullptr, Image, FAnchors(0.5f), false),
+			FString(TEXT("SetCanvasSlotAnchors: WidgetBlueprint is required.")));
+		TestEqual(TEXT("Null widget"), CanvasAnchorsTest::CallAndCaptureErrors(Blueprint, nullptr, FAnchors(0.5f), false),
+			FString(TEXT("SetCanvasSlotAnchors: Widget is required.")));
+		TestEqual(TEXT("Widget of another blueprint"),
+			CanvasAnchorsTest::CallAndCaptureErrors(Blueprint, OpTest::Find(Other, TEXT("Img")), FAnchors(0.5f), false),
+			FString::Printf(TEXT("SetCanvasSlotAnchors: 'Img' is not in the widget tree of '%s'."), *Blueprint->GetName()));
+		TestEqual(TEXT("Root widget"), CanvasAnchorsTest::CallAndCaptureErrors(Blueprint, Root, FAnchors(0.5f), false),
+			FString::Printf(TEXT("SetCanvasSlotAnchors: '%s' is not in a Canvas Panel, so it has no anchors. Its slot is none."), *Root->GetName()));
+		TestEqual(TEXT("Widget in a vertical box"),
+			CanvasAnchorsTest::CallAndCaptureErrors(Blueprint, OpTest::Find(Blueprint, TEXT("Txt")), FAnchors(0.5f), false),
+			FString(TEXT("SetCanvasSlotAnchors: 'Txt' is not in a Canvas Panel, so it has no anchors. Its slot is VerticalBoxSlot.")));
+		TestEqual(TEXT("Minimum above Maximum"), CanvasAnchorsTest::CallAndCaptureErrors(Blueprint, Image, FAnchors(1.0f, 1.0f, 0.0f, 0.0f), false),
+			FString(TEXT("SetCanvasSlotAnchors: Anchors must be between 0 and 1 with Minimum not greater than Maximum, ")
+				TEXT("got Minimum (1, 1) and Maximum (0, 0).")));
+		TestEqual(TEXT("Above 1"), CanvasAnchorsTest::CallAndCaptureErrors(Blueprint, Image, FAnchors(0.0f, 0.0f, 1.5f, 1.0f), false),
+			FString(TEXT("SetCanvasSlotAnchors: Anchors must be between 0 and 1 with Minimum not greater than Maximum, ")
+				TEXT("got Minimum (0, 0) and Maximum (1.5, 1).")));
+		const FAnchors NotANumber(std::numeric_limits<float>::quiet_NaN(), 0.0f, 1.0f, 1.0f);
+		TestTrue(TEXT("Not a number"), CanvasAnchorsTest::CallAndCaptureErrors(Blueprint, Image, NotANumber, false)
+			.StartsWith(TEXT("SetCanvasSlotAnchors: Anchors must be between 0 and 1 with Minimum not greater than Maximum")));
+
+		TestEqual(TEXT("Layout unchanged"), CanvasAnchorsTest::Describe(CanvasAnchorsTest::FindImageSlot(Blueprint)->GetLayout()), Start);
+		TestEqual(TEXT("Undo entries"), Probe.NewEntries(), 0);
+	});
+
+	It("Raises a script error and changes nothing for a blueprint the user cannot see or edit", [this]()
+	{
+		UWidgetBlueprint* Blueprint = CanvasAnchorsTest::CreateBlueprint(TEXT("AnchorsAccess"));
+		if (!TestNotNull(TEXT("Blueprint"), Blueprint))
+		{
+			return;
+		}
+
+		UWidget* Image = OpTest::Find(Blueprint, TEXT("Img"));
+		const FName Owner(TEXT("CanvasSlotAnchorsSpec"));
+		const FString Folder = FPackageName::GetLongPackagePath(Blueprint->GetPackage()->GetName());
+		IAssetTools& AssetTools = IAssetTools::Get();
+		ON_SCOPE_EXIT
+		{
+			AssetTools.GetWritableFolderPermissionList()->UnregisterOwner(Owner);
+			AssetTools.GetFolderPermissionList()->UnregisterOwner(Owner);
+		};
+
+		AssetTools.GetWritableFolderPermissionList()->AddDenyListItem(Owner, Folder);
+		TestEqual(TEXT("Read-only"), CanvasAnchorsTest::CallAndCaptureErrors(Blueprint, Image, FAnchors(0.5f), false),
+			FString::Printf(TEXT("SetCanvasSlotAnchors: '%s' is read-only in this editor."), *Blueprint->GetName()));
+
+		AssetTools.GetFolderPermissionList()->AddDenyListItem(Owner, Folder);
+		TestEqual(TEXT("Hidden"), CanvasAnchorsTest::CallAndCaptureErrors(Blueprint, Image, FAnchors(0.5f), false),
+			FString::Printf(TEXT("SetCanvasSlotAnchors: No widget blueprint '%s'."), *AssetScriptingUtils::ConvertToVirtualPath(*Blueprint)));
+
+		TestEqual(TEXT("Layout unchanged"), CanvasAnchorsTest::Describe(CanvasAnchorsTest::FindImageSlot(Blueprint)->GetLayout()),
+			CanvasAnchorsTest::Describe(CanvasAnchorsTest::StartLayout()));
+	});
+
+	It("Raises a script error when the position cannot be kept", [this]()
+	{
+		UWidgetBlueprint* Blueprint = CanvasAnchorsTest::CreateBlueprint(TEXT("AnchorsNoLayout"));
+		if (!TestNotNull(TEXT("Blueprint"), Blueprint))
+		{
+			return;
+		}
+
+		// The design-time layout ignores a widget's Visibility and only collapses what is hidden in the designer.
+		UWidget* Image = OpTest::Find(Blueprint, TEXT("Img"));
+		UWidget* Root = Blueprint->WidgetTree->RootWidget;
+		UUMGDesignerEditorSubsystem::Get()->SetWidgetHiddenInDesigner(Blueprint, Root, true);
+		TestEqual(TEXT("Canvas hidden in the designer"), CanvasAnchorsTest::CallAndCaptureErrors(Blueprint, Image, FAnchors(0.5f), true),
+			FString(TEXT("SetCanvasSlotAnchors: The Canvas Panel of 'Img' could not be laid out at the designer's preview size, ")
+				TEXT("so its position cannot be kept. Check that the panel is not hidden in the designer, open the blueprint in the widget editor, ")
+				TEXT("or pass bPreservePosition false.")));
+		UUMGDesignerEditorSubsystem::Get()->SetWidgetHiddenInDesigner(Blueprint, Root, false);
+
+		UClass* GeneratedClass = Blueprint->GeneratedClass;
+		Blueprint->GeneratedClass = nullptr;
+		ON_SCOPE_EXIT
+		{
+			Blueprint->GeneratedClass = GeneratedClass;
+		};
+		TestEqual(TEXT("No generated class"), CanvasAnchorsTest::CallAndCaptureErrors(Blueprint, Image, FAnchors(0.5f), true),
+			FString::Printf(TEXT("SetCanvasSlotAnchors: '%s' has no generated class. Compile it first."), *Blueprint->GetName()));
+		TestEqual(TEXT("Layout unchanged"), CanvasAnchorsTest::Describe(CanvasAnchorsTest::FindImageSlot(Blueprint)->GetLayout()),
+			CanvasAnchorsTest::Describe(CanvasAnchorsTest::StartLayout()));
+	});
+
+	It("Raises no script error on a valid call and returns the new layout", [this]()
+	{
+		UWidgetBlueprint* Blueprint = CanvasAnchorsTest::CreateBlueprint(TEXT("AnchorsScriptOk"));
+		if (!TestNotNull(TEXT("Blueprint"), Blueprint))
+		{
+			return;
+		}
+
+		FAnchorData Returned;
+		UWidget* Image = OpTest::Find(Blueprint, TEXT("Img"));
+		TestEqual(TEXT("Errors"), CanvasAnchorsTest::CallAndCaptureErrors(Blueprint, Image, FAnchors(0.5f), true, &Returned), FString());
+		TestEqual(TEXT("Returned layout"), CanvasAnchorsTest::Describe(Returned),
+			CanvasAnchorsTest::Describe(CanvasAnchorsTest::MakeLayout(FMargin(-200.0f, -50.0f, 100.0f, 30.0f), FAnchors(0.5f))));
 	});
 }
 

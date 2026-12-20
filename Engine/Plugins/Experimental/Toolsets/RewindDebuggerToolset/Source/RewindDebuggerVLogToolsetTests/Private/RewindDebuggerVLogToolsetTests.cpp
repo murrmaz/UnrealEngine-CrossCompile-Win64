@@ -7,6 +7,9 @@
 // CQTest
 #include "CQTest.h"
 
+// RewindDebuggerInterface
+#include "IRewindDebugger.h"
+
 // RewindDebuggerVLogToolset
 #include "RewindDebuggerVLogToolset.h"
 
@@ -58,8 +61,17 @@ TEST_CLASS(RewindDebuggerVLogToolsetTest, "AIAssistant.Toolsets.RewindDebuggerVL
 
 	TEST_METHOD(ListVisualLogEntries_NoSession_ReturnsError)
 	{
+		// The "no session" error only appears when a Rewind Debugger exists and has no analysis session.
+		const IRewindDebugger* Debugger = IRewindDebugger::Instance();
+		if (!Debugger || Debugger->GetAnalysisSession())
+		{
+			AddInfo(TEXT("Not run: this editor has no Rewind Debugger, or it holds an analysis session."));
+			return;
+		}
+
 		const FString Result = URewindDebuggerVLogToolset::ListVisualLogEntries(0, 0.0, 1.0, TEXT(""), false, TEXT(""), false, 100, 0);
 		ASSERT_THAT(IsTrue(Result.Contains(TEXT("\"Error\""))));
+		ASSERT_THAT(IsTrue(Result.Contains(TEXT("No active analysis session."))));
 		ASSERT_THAT(IsFalse(Result.Contains(TEXT("\"Rows\""))));
 	}
 };

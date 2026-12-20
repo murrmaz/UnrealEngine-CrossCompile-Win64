@@ -1694,7 +1694,7 @@ bool FMaterialUMSLExpressionParametersTest::RunTest(const FString& Parameters)
 	TStrongObjectPtr<UCurveLinearColorAtlas> Atlas(NewObject<UCurveLinearColorAtlas>(GetTransientPackage(), NAME_None, RF_Transient));
 	UCurveLinearColor* FirstCurve = NewObject<UCurveLinearColor>(Atlas.Get());
 	UCurveLinearColor* SecondCurve = NewObject<UCurveLinearColor>(Atlas.Get());
-	Atlas->GradientCurves = { FirstCurve, SecondCurve };
+	Atlas->GetGradientCurves() = { FirstCurve, SecondCurve };
 
 	FUMSLMaterial M;
 	UMaterialExpressionUMSL* UMSL = M.UMSL;

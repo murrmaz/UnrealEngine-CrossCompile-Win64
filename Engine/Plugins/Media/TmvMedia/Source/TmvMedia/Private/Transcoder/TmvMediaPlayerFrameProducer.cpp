@@ -82,8 +82,7 @@ namespace UE::TmvMedia::Private
 	public:
 		virtual bool Enqueue(const TSharedRef<IMediaTextureSample, ESPMode::ThreadSafe>& InSample) override
 		{
-			// Same test as the media texture's for a sample it can't display.
-			const bool bHasPixels = InSample->GetMediaTextureSampleConverter() || InSample->IsExternalImage() || InSample->GetTexture() || InSample->GetBuffer();
+			const bool bHasPixels = HasPixels(*InSample);
 			FScopeLock Lock(&CriticalSection);
 			LastDelivered.Time = InSample->GetTime().Time;
 			LastDelivered.Duration = InSample->GetDuration();

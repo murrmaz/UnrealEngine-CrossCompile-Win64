@@ -22,17 +22,18 @@
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(MeshPaintModeHelpers)
 
+// Every member is deprecated until the subsystem is removed.
+PRAGMA_DISABLE_DEPRECATION_WARNINGS
+
 void UMeshPaintModeSubsystem::SetViewportColorMode(EMeshPaintDataColorViewMode InColorViewMode, FEditorViewportClient* InViewportClient, UInteractiveTool const* InActiveTool)
 {
 	UE::MeshPaintEditorMode::SetViewportColorMode(InColorViewMode, InViewportClient, InActiveTool);
 }
 
-PRAGMA_DISABLE_DEPRECATION_WARNINGS
 void UMeshPaintModeSubsystem::SetViewportColorMode(EMeshPaintActiveMode ActiveMode, EMeshPaintDataColorViewMode ColorViewMode, FEditorViewportClient* ViewportClient, UInteractiveTool const* ActiveTool)
 {
 	SetViewportColorMode(ColorViewMode, ViewportClient, ActiveTool);
 }
-PRAGMA_ENABLE_DEPRECATION_WARNINGS
 
 void UMeshPaintModeSubsystem::SetRealtimeViewport(FEditorViewportClient* ViewportClient, bool bRealtime)
 {
@@ -167,7 +168,6 @@ void UMeshPaintModeSubsystem::FixTextureColors(const TArray<UMeshComponent*>& Co
 	UE::MeshPaintingCore::FixTextureColors(Components);
 }
 
-PRAGMA_DISABLE_DEPRECATION_WARNINGS
 void UMeshPaintModeSubsystem::SwapColors()
 {
 	UMeshPaintMode* MeshPaintMode = UMeshPaintMode::GetMeshPaintMode();
@@ -177,9 +177,10 @@ void UMeshPaintModeSubsystem::SwapColors()
 		StrokeTool->SwapColors();
 	}
 }
-PRAGMA_ENABLE_DEPRECATION_WARNINGS
 
 void UMeshPaintModeSubsystem::SaveMeshPaintTextureToSharedAsset(UStaticMeshComponent* StaticMeshComponent)
 {
 	UE::MeshPaintEditorMode::SaveMeshPaintTextureToSharedAsset(StaticMeshComponent);
 }
+
+PRAGMA_ENABLE_DEPRECATION_WARNINGS

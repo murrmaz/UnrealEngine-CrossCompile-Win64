@@ -11,11 +11,18 @@
 #include "RendererInterface.h"
 #include "Templates/UniquePtr.h"
 #include "VT/VirtualTextureProducer.h"
+#include "VT/VirtualTextureUpdateBudget.h"
+#include "VT/VirtualTextureUpdateSettings.h"
 #include "VT/TexturePageLocks.h"
 #include "VirtualTexturing.h"
 #include "VT/VirtualTextureFeedback.h"
 #include "Tasks/Task.h"
 #include "Async/RecursiveMutex.h"
+#include "Stats/Stats.h"
+
+#include <atomic>
+
+DECLARE_MEMORY_STAT_POOL_EXTERN(TEXT("Total Pagetable Memory"), STAT_TotalPagetableMemory, STATGROUP_VirtualTextureMemory, FPlatformMemory::MCR_GPU, );
 
 class FAdaptiveVirtualTexture;
 class FAllocatedVirtualTexture;
@@ -31,74 +38,16 @@ struct FScreenPassRenderTarget;
 struct FVTSpaceDescription;
 struct FVTPhysicalSpaceDescription;
 union FPhysicalSpaceIDAndAddress;
-struct FFeedbackAnalysisParameters;
-struct FAddRequestedTilesParameters;
-struct FGatherRequestsParameters;
 struct FPageUpdateBuffer;
 class ISceneRenderer;
 class FViewFamilyInfo;
 
-struct FVirtualTextureUpdateSettings
+namespace UE::VirtualTextureUpdate
 {
-	FVirtualTextureUpdateSettings();
-	FVirtualTextureUpdateSettings(FViewFamilyInfo const& ViewFamily);
+	struct FUpdateContext;
+}
 
-	/** Force settings so that throttling page uploads is effectively disabled. */
-	FVirtualTextureUpdateSettings& EnableThrottling(bool bEnable)
-	{
-		if (!bEnable)
-		{
-			bSyncProduceAllTiles = true;
-			MaxRVTPageUploads = 99999;
-			MaxSVTPageUploads = 99999;
-			MaxPagesProduced = 99999;
-			MaxGatherTime = 0.0f;
-			MaxSubmitTime = 0.0f;
-			MinSubmitAsyncEarlyOutTime = 0.0f;
-		}
-		return *this;
-	}
-
-	/** Force virtual texture updates to be done synchronously. */
-	FVirtualTextureUpdateSettings& EnableAsyncTasks(bool bEnable = true)
-	{
-		bEnableAsyncTasks = bEnable;
-		return *this;
-	}
-
-	/** Do not perform any updates related to read backs. */
-	FVirtualTextureUpdateSettings& EnablePageRequests(bool bEnable = true)
-	{
-		bEnablePageRequests = bEnable;
-		return *this;
-	}
-
-	/** Optionally disable feedback. */
-	FVirtualTextureUpdateSettings& EnableFeedback(bool bEnable = true)
-	{
-		bEnableFeedback = bEnable;
-		bEnableFeedbackProduce = bEnable;
-		return *this;
-	}
-
-	bool bEnablePageRequests = true;
-	bool bEnableFeedback = true;
-	bool bEnableFeedbackProduce = true;
-	bool bEnablePlayback = true;
-	bool bForceContinuousUpdate = false;
-	bool bSyncProduceAllTiles = false;
-	bool bSyncProduceLockedTiles = false;
-	bool bEnableAsyncTasks = true;
-	int32 MaxRVTPageUploads = 0;
-	int32 MaxSVTPageUploads = 0;
-	int32 MaxPagesProduced = 0;
-	int32 MaxContinuousUpdates = 0;
-	float MaxGatherTime = 0.0f;
-	float MaxSubmitTime = 0.0f;
-	float MinSubmitAsyncEarlyOutTime = 0.0f;
-	FIntPoint PlaybackViewSize = FIntPoint(0, 0);
-};
-
+/** The state of one update, from FVirtualTextureSystem::LaunchUpdate to FVirtualTextureSystem::EndUpdate. */
 class FVirtualTextureUpdater
 {
 public:
@@ -107,7 +56,6 @@ public:
 		return AsyncTask;
 	}
 
-private:
 	FVirtualTextureUpdateSettings Settings;
 	FConcurrentLinearBulkObjectAllocator Allocator;
 	FUniqueRequestList* MergedRequestList = nullptr;
@@ -115,10 +63,21 @@ private:
 	UE::Tasks::FTask AsyncTask;
 	ERHIFeatureLevel::Type FeatureLevel = ERHIFeatureLevel::Num;
 	bool bAsyncTaskAllowed = false;
+	/** Pages that may still be produced this update, for runtime generated and for streaming pages. */
 	int32 PageUploadBudgetRVT = 0;
 	int32 PageUploadBudgetSVT = 0;
-
-	friend FVirtualTextureSystem;
+	/** Set while the render thread waits for the task, which then drops the work it can leave for a later frame. It is only a hint, so relaxed ordering is enough. */
+	std::atomic<bool> bEarlyOutRequested = false;
+	int32 GeneratedPageBudget = 0;
+	double LaunchSeconds = 0.0;
+	double WindowEndSeconds = 0.0;
+	double GatherEndSeconds = 0.0;
+	double WindowSeconds = 0.0;
+	double TaskEndSeconds = 0.0;
+	double IntervalSeconds = 0.0;
+	bool bIntervalSampled = false;
+	/** Set by the update task when its gather deadline had passed before the first page, read after the wait. */
+	bool bGatherCutAtStart = false;
 };
 
 class FVirtualTextureSystem
@@ -132,19 +91,36 @@ public:
 	uint32 GetFrame() const { return Frame; }
 
 	/**
-	 * Runs BeginUpdate to FinalizeRequests at once. It does not call CallPendingCallbacks: a caller that enables page requests
+	 * The phases of the update, all called on the render thread. A scene renderer calls them in this order:
+	 * CallPendingCallbacks, SyncRegistry, LaunchUpdate, WaitForTasks, EndUpdate, FinalizeRequests.
+	 * Update() runs SyncRegistry to FinalizeRequests at once. It does not call CallPendingCallbacks: a caller that enables page requests
 	 * calls it first, at a point where no task reads material uniform expression caches.
 	 */
 	void Update(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Type FeatureLevel, ISceneRenderer* SceneRenderer, const FVirtualTextureUpdateSettings& Settings);
 
 	/**
-	 * Fires the producer destroyed callbacks, which invalidate material uniform expression caches.
+	 * Fires the producer destroyed callbacks and the deferred allocation callbacks, which invalidate and evaluate material uniform expression caches.
 	 * Called in FSceneRenderer::OnRenderBegin before the scene update, never while the mesh draw command caching task can run.
 	 */
 	void CallPendingCallbacks();
 
-	TUniquePtr<FVirtualTextureUpdater> BeginUpdate(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Type FeatureLevel, ISceneRenderer* SceneRenderer, const FVirtualTextureUpdateSettings& Settings);
+	/**
+	 * Applies the pending changes to allocated virtual textures, spaces and physical pools: adaptive virtual texture
+	 * reallocation, cache flushes, and the destruction of anything queued for release.
+	 * Nothing may change these from LaunchUpdate until the task is waited for, since the update reads them from a task without a lock.
+	 */
+	void SyncRegistry(FRDGBuilder& GraphBuilder, ISceneRenderer* InSceneRenderer, FVirtualTextureUpdateSettings const& InSettings);
+
+	/**
+	 * Starts the task that gathers page requests from feedback and produces pages for them.
+	 * Returns null if there is nothing to update, which the later phases accept.
+	 */
+	TUniquePtr<FVirtualTextureUpdater> LaunchUpdate(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Type InFeatureLevel, FVirtualTextureUpdateSettings const& InSettings);
+
+	/** Waits for the task from LaunchUpdate only if virtual texture allocation requires the task to be complete. */
 	void WaitForTasks(FVirtualTextureUpdater* Updater);
+
+	/** Produces pages for the requests made during the frame, and consumes the updater. */
 	void EndUpdate(FRDGBuilder& GraphBuilder, TUniquePtr<FVirtualTextureUpdater>&& Updater, ERHIFeatureLevel::Type FeatureLevel);
 
 	void FinalizeRequests(FRDGBuilder& GraphBuilder, ISceneRenderer* SceneRenderer);
@@ -152,6 +128,8 @@ public:
 	void ReleasePendingResources();
 
 	IAllocatedVirtualTexture* AllocateVirtualTexture(FRHICommandListBase& RHICmdList, const FAllocatedVTDescription& Desc);
+	/** Same as AllocateVirtualTexture, but legal while the update is running. In that case a new allocation will be deferred */
+	IAllocatedVirtualTexture* TryAllocateVirtualTexture(FRHICommandListBase& InRHICmdList, FAllocatedVTDescription const& InDesc, FVTAllocationFallback& OutFallback);
 	void DestroyVirtualTexture(IAllocatedVirtualTexture* AllocatedVT);
 
 	FVirtualTextureProducerHandle RegisterProducer(FRHICommandListBase& RHICmdList, const FVTProducerDescription& InDesc, IVirtualTexture* InProducer);
@@ -159,6 +137,8 @@ public:
 	bool TryReleaseProducer(const FVirtualTextureProducerHandle& Handle);
 	void AddProducerDestroyedCallback(const FVirtualTextureProducerHandle& Handle, FVTProducerDestroyedFunction* Function, void* Baton);
 	uint32 RemoveAllProducerDestroyedCallbacks(const void* Baton);
+	/** Registers a function that CallPendingCallbacks calls once, at the start of the next scene render. RemoveAllProducerDestroyedCallbacks removes it too. */
+	void AddDeferredAllocationCallback(FVTDeferredAllocationFunction* InFunction, void* InBaton);
 
 	IAdaptiveVirtualTexture* AllocateAdaptiveVirtualTexture(FRHICommandListBase& RHICmdList, const FAdaptiveVTDescription& AdaptiveVTDesc, const FAllocatedVTDescription& AllocatedVTDesc);
 	void DestroyAdaptiveVirtualTexture(IAdaptiveVirtualTexture* AdaptiveVT);
@@ -206,15 +186,39 @@ public:
 	 */
 	uint8 GetFinestSampledMipInLastNFrames(const FAllocatedVirtualTexture* AllocatedVT, uint32 FrameWindow) const;
 
+	/** Maps resident tiles to newly allocated virtual textures. Any that still have locked tiles to load are tried again next frame. Called by the update. */
+	void MapNewAllocatedVTs();
+
+#if WITH_EDITOR
+	/** Copies the pages to the recording buffer, if a recording is active. Called by the update. */
+	void RecordFeedbackPages(FUniquePageList const* InUniquePageList)
+	{
+		if (PageRequestRecordHandle != ~0ull)
+		{
+			RecordPageRequests(InUniquePageList, PageRequestRecordBuffer);
+		}
+	}
+#else
+	void RecordFeedbackPages(FUniquePageList const* InUniquePageList) {}
+#endif
+
+	/** AllocatedVTs that share a persistent hash. The hash isn't unique. */
+	using FPersistentVTBucket = TArray<IAllocatedVirtualTexture*, TInlineAllocator<2>>;
+
+	/** A streaming load request that came back pending, kept so its page is produced once the data is ready, without waiting for another request. */
+	struct FPendingProduceTile
+	{
+		FVirtualTextureLocalTileRequest Request;
+		uint8 GroupMask = 0u;
+		uint32 FrameRequested = 0u;
+	};
+	
 #if !UE_BUILD_SHIPPING
 	/** Draws the residency graphs over Output when the view's show flag and r.VT.Residency.Show ask for them. */
 	void AddResidencyHudPass(FRDGBuilder& GraphBuilder, const FSceneView& View, const FScreenPassRenderTarget& Output);
 #endif // !UE_BUILD_SHIPPING
 
 private:
-	friend class FFeedbackAnalysisTask;
-	friend class FAddRequestedTilesTask;
-	friend class FGatherRequestsTask;
 	friend class FAllocatedVirtualTexture;
 	friend class FAdaptiveVirtualTexture;
 	friend class FVirtualTextureProducer;
@@ -241,7 +245,14 @@ private:
 	void UnlockTile(const FVirtualTextureLocalTile& Tile, const FVirtualTextureProducer* Producer);
 	void ForceUnlockAllTiles(const FVirtualTextureProducerHandle& ProducerHandle, const FVirtualTextureProducer* Producer);
 
-	void BeginUpdate(FRDGBuilder& GraphBuilder, FVirtualTextureUpdater* Updater);
+	/** Maps the feedback and starts the gather and the production of pages, as a task if the updater allows it. Sets bUpdating. */
+	void LaunchUpdateTask(FRDGBuilder& GraphBuilder, FVirtualTextureUpdater* Updater);
+	/** Records the time from the launch to now as the interval the render thread left the task, once per update and only for the update that drives the budget. */
+	void SampleUpdateInterval(FVirtualTextureUpdater& InOutUpdater);
+	/** Waits for the update task, asking it to drop the rest of its submit work early (FVirtualTextureUpdateSettings::MinSubmitAsyncEarlyOutTime). */
+	void WaitForUpdateTask(FVirtualTextureUpdater& InUpdater);
+	/** Evicts every unlocked page from the physical pools. */
+	void FlushPhysicalCaches();
 
 	void AllocateResources(FRDGBuilder& GraphBuilder);
 	void DestroyPendingVirtualTextures(bool bForceDestroyAll);
@@ -251,31 +262,8 @@ private:
 	void RequestTilesInternal(const IAllocatedVirtualTexture* AllocatedVT, int32 InMipLevel);
 	void RequestTilesInternal(const IAllocatedVirtualTexture* AllocatedVT, const FVector2D& InScreenSpaceSize, int32 InMipLevel);
 
-	int32 SubmitRequestsFromLocalTileRequests(FConcurrentLinearBulkObjectAllocator& Allocator, FRHICommandList& RHICmdList, TSet<FVirtualTextureLocalTileRequest>& OutDeferredTileRequests, const TSet<FVirtualTextureLocalTileRequest>& LocalTileRequests, EVTProducePageFlags Flags, ERHIFeatureLevel::Type FeatureLevel, uint32 MaxRequestsToProduce);
-	TArrayView<FVTLocalTilePriorityAndIndex> SortLocalTileRequests(FConcurrentLinearBulkObjectAllocator& Allocator, const TConstArrayView<FVirtualTextureLocalTileRequest>& InLocalTileRequests);
-
-	void GatherFeedbackRequests(FConcurrentLinearBulkObjectAllocator& Allocator, const FVirtualTextureUpdateSettings& Settings, const FVirtualTextureFeedback::FMapResult& FeedbackResult, FUniqueRequestList* MergedRequestList);
-	void GatherLockedTileRequests(FUniqueRequestList* MergedRequestList);
-	void GatherPackedTileRequests(FConcurrentLinearBulkObjectAllocator& Allocator, const FVirtualTextureUpdateSettings& Settings, FUniqueRequestList* MergedRequestList);
-
-	enum class EUpdatePhase
-	{
-		Begin,
-		End
-	};
-
-	void SubmitThrottledRequests(FRHICommandList& RHICmdList, FVirtualTextureUpdater* Updater, EUpdatePhase UpdatePhase);
-	void SubmitRequests(FRHICommandList& RHICmdList, ERHIFeatureLevel::Type FeatureLevel, FConcurrentLinearBulkObjectAllocator& Allocator, FVirtualTextureUpdateSettings const& Settings, FUniqueRequestList* RequestList);
-
-	void GatherRequests(FUniqueRequestList* MergedRequestList, const FUniquePageList* UniquePageList, uint32 FrameRequested, FConcurrentLinearBulkObjectAllocator& Allocator, FVirtualTextureUpdateSettings const& Settings);
-
-	void AddPageUpdate(uint32 PhysicalSpaceID, uint16 pAddress, uint8 vLevelOffset, uint32 CurrentFrame);
-
-	void FeedbackAnalysisTask(const FFeedbackAnalysisParameters& Parameters);
-	void AddRequestedTilesTask(const FAddRequestedTilesParameters& Parameters);
-	void GatherRequestsTask(const FGatherRequestsParameters& Parameters);
-
-	void GetContinuousUpdatesToProduce(FUniqueRequestList const* RequestList, int32 MaxTilesToProduce, int32 MaxContinuousUpdates);
+	/** Collects what the update reads and writes. Valid until the next change to what is allocated. */
+	UE::VirtualTextureUpdate::FUpdateContext MakeUpdateContext();
 
 	void UpdateResidencyTracking() const;
 	void GrowPhysicalPools() const;
@@ -298,13 +286,30 @@ private:
 	TArray<FVirtualTexturePhysicalSpace*> PhysicalSpaces;
 	FVirtualTextureProducerCollection Producers;
 
+	struct FDeferredAllocation
+	{
+		FVTDeferredAllocationFunction* Function = nullptr;
+		void* Baton = nullptr;
+	};
+	/** The callers of TryAllocateVirtualTexture that were given a fallback, to be called back by CallPendingCallbacks. Guarded by Mutex. */
+	TArray<FDeferredAllocation> DeferredAllocations;
+	/** The callbacks CallPendingCallbacks is calling. RemoveAllProducerDestroyedCallbacks clears the baton of the entries not called yet. Guarded by Mutex. */
+	TArray<FDeferredAllocation> DispatchingDeferredAllocations;
+	/** The descriptions TryAllocateVirtualTexture gave a fallback for, allocated by CallPendingCallbacks. Guarded by Mutex. */
+	TSet<FAllocatedVTDescription> DeferredAllocationDescriptions;
+
+	IAllocatedVirtualTexture* AllocateVirtualTextureInternal(FRHICommandListBase& InRHICmdList, FAllocatedVTDescription const& InDesc, FVTAllocationFallback* OutFallback);
+	/** Allocates and releases each description in DeferredAllocationDescriptions, so that a request for it during the next update finds it. Called with Mutex held. */
+	void AllocateDeferredDescriptions();
+	/** Calls the callbacks in DeferredAllocations. Called with Mutex held. */
+	void CallDeferredAllocationCallbacks();
+
 	TArray<IAllocatedVirtualTexture*> PendingDeleteAllocatedVTs;
 
 	TMap<FAllocatedVTDescription, FAllocatedVirtualTexture*> AllocatedVTs;
 	TArray<IAllocatedVirtualTexture*> AllocatedVTsToMap;
 
-	/** AllocatedVTs by persistent hash. The hash isn't unique, so each entry holds every AllocatedVT that shares it. */
-	using FPersistentVTBucket = TArray<IAllocatedVirtualTexture*, TInlineAllocator<2>>;
+	/** AllocatedVTs by persistent hash. */
 	TMap<uint32, FPersistentVTBucket> PersistentVTMap;
 
 	bool bUpdating = false;
@@ -330,12 +335,19 @@ private:
 
 	TArray<FVirtualTextureLocalTile> TilesToLock;
 	TArray<FVirtualTextureLocalTile> TilesToLockForNextFrame;
+	/** Streaming tiles waiting for their data, keyed by FVirtualTextureLocalTile::PackedValue. Only touched by the update. */
+	TMap<uint64, FPendingProduceTile> PendingProduceTiles;
 	FTexturePageLocks TileLocks;
 
-	TSet<FVirtualTextureLocalTileRequest> ContinuousUpdateTilesToProduce;  
+	TSet<FVirtualTextureLocalTileRequest> ContinuousUpdateTilesToProduce;
 	TSet<FVirtualTextureLocalTileRequest> MappedTilesToProduce; 
 	TSet<FVirtualTextureLocalTileRequest> TransientCollectedTilesToProduce; 
 	TArray<IVirtualTextureFinalizer*> Finalizers;
+
+	UE::VirtualTextureUpdate::FUpdateBudgetState UpdateBudgetState;
+	/** Updates in a row whose gather was cut before the first page, and whether that was reported. */
+	uint32 NumUpdatesGatherCutAtStart = 0u;
+	bool bReportedGatherCutAtStart = false;
 
 #if WITH_EDITOR
 	uint64 PageRequestRecordHandle;

@@ -3,6 +3,7 @@
 
 #if WITH_LOW_LEVEL_TESTS
 
+#include "HAL/PlatformProperties.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInstanceSupport.h"
@@ -57,6 +58,54 @@ TEST_CASE("RenderAssets::MaterialInstanceDynamic::ScalarParameters", "[RenderAss
 
 	Instance->ClearParameterValues();
 	CHECK(Instance->ScalarParameterValues.IsEmpty());
+}
+
+TEST_CASE("RenderAssets::MaterialInstanceDynamic::CopyUniformParameterIdentity", "[RenderAssets][MaterialInstance][MaterialInstanceDynamic]")
+{
+	FMaterialInstanceDynamicFixture Fixture;
+	UMaterialInstanceDynamic* Source = Fixture.Instance.Get();
+	TStrongObjectPtr<UMaterialInstanceDynamic> Target(UMaterialInstanceDynamic::Create(Fixture.Parent.Get(), GetTransientPackage()));
+	REQUIRE(Source);
+	REQUIRE(Target.Get());
+
+	const FMaterialParameterInfo Global(TEXT("Weight"));
+	const FMaterialParameterInfo LayerA(TEXT("Weight"), EMaterialParameterAssociation::LayerParameter, 1);
+	const FMaterialParameterInfo LayerB(TEXT("Weight"), EMaterialParameterAssociation::LayerParameter, 2);
+	const FMaterialParameterInfo Blend(TEXT("Weight"), EMaterialParameterAssociation::BlendParameter, 1);
+	Source->SetScalarParameterValueByInfo(Global, 1.0f);
+	Source->SetScalarParameterValueByInfo(LayerA, 2.0f);
+	Source->SetScalarParameterValueByInfo(LayerB, 3.0f);
+	Source->SetScalarParameterValueByInfo(Blend, 4.0f);
+	REQUIRE(Source->ScalarParameterValues.Num() == 4);
+	Target->SetScalarParameterValue(TEXT("Stale"), 5.0f);
+
+	// No stack. Preserve the first key and last value in source order.
+	auto CheckCopy = [&](float Expected)
+	{
+		Target->CopyMaterialUniformParameters(Source);
+		if (FPlatformProperties::IsServerOnly())
+		{
+			CHECK(Target->ScalarParameterValues.IsEmpty());
+			return;
+		}
+		REQUIRE(Target->ScalarParameterValues.Num() == 1);
+		CHECK(Target->ScalarParameterValues[0].ParameterInfo == Global);
+		CHECK(Target->ScalarParameterValues[0].ParameterValue == Expected);
+	};
+	CheckCopy(4.0f);
+	Source->SetScalarParameterValueByInfo(Blend, 6.0f);
+	CheckCopy(6.0f);
+
+	// A new name keeps the source key, even when no stack can map its layer.
+	const FMaterialParameterInfo Unique(TEXT("Unique"), EMaterialParameterAssociation::LayerParameter, 2);
+	Source->SetScalarParameterValueByInfo(Unique, 7.0f);
+	Target->CopyMaterialUniformParameters(Source);
+	if (!FPlatformProperties::IsServerOnly())
+	{
+		REQUIRE(Target->ScalarParameterValues.Num() == 2);
+		CHECK(Target->ScalarParameterValues[1].ParameterInfo == Unique);
+		CHECK(Target->ScalarParameterValues[1].ParameterValue == 7.0f);
+	}
 }
 
 // A small game sets a handful of scalars on one instance every frame.

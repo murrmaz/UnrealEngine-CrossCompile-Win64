@@ -159,7 +159,7 @@ namespace NiagaraStateless
 		FNiagaraStatelessRangeFloat		PointVelocityRange = FNiagaraStatelessRangeFloat(0.0f);
 		FNiagaraStatelessRangeFloat		PointVelocityScale = FNiagaraStatelessRangeFloat(1.0f);
 		float							PointVelocityMax = 0.0f;
-		FVector3f						PointOrigin = FVector3f::ZeroVector;
+		FNiagaraStatelessRangeVector3	PointOrigin = FNiagaraStatelessRangeVector3(FVector3f::ZeroVector);
 
 		bool							bNoiseEnabled = false;
 		float							NoiseStrength = 0.0f;

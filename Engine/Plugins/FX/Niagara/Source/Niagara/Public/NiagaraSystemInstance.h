@@ -606,6 +606,9 @@ private:
 	/** Builds the emitter simulations. */
 	NIAGARA_API void InitEmitters();
 
+	/** A new solo simulation, or the world manager's shared one for this instance's tick group. */
+	TSharedPtr<FNiagaraSystemSimulation, ESPMode::ThreadSafe> FindOrCreateSystemSimulation(bool bInSolo) const;
+
 	/** Resets the System, emitter simulations, and renderers to initial conditions. */
 	NIAGARA_API void ReInitInternal();
 	/** Resets for restart, assumes no change in emitter setup */

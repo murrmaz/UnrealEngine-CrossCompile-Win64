@@ -523,19 +523,7 @@ void FNiagaraSystemInstance::SetSolo(bool bInSolo)
 	// We only need to transfer the instance into a new simulation if this one is within a simulation
 	if ( SystemSimulation.IsValid() )
 	{
-		if (bInSolo)
-		{
-			TSharedPtr<FNiagaraSystemSimulation, ESPMode::ThreadSafe> NewSoloSim = MakeShared<FNiagaraSystemSimulation, ESPMode::ThreadSafe>();
-			NewSoloSim->Init(System, World, true, TG_MAX, FNiagaraParameterCollectionResolver(Cast<UNiagaraComponent>(GetAttachComponent()), System, World));
-			NewSoloSim->TransferInstance(this);
-		}
-		else
-		{
-			const ETickingGroup TickGroup = CalculateTickGroup();
-			TSharedPtr<FNiagaraSystemSimulation, ESPMode::ThreadSafe> NewSim = GetWorldManager()->GetSystemSimulation(TickGroup, System);
-
-			NewSim->TransferInstance(this);
-		}
+		FindOrCreateSystemSimulation(bInSolo)->TransferInstance(this);
 	}
 
 	bSolo = bInSolo;
@@ -860,6 +848,12 @@ void FNiagaraSystemInstance::Reset(EResetMode Mode)
 
 	SetPaused(false);
 
+	// Completing with tick passes releases the simulation, but the emitters stay valid until the system changes
+	if (!SystemSimulation.IsValid() && IsComplete() && !IsDisabled() && !IsBuiltAgainstStaleSystem() && IsReadyToRun() && System->IsValid())
+	{
+		SystemSimulation = FindOrCreateSystemSimulation(bSolo);
+	}
+
 	if (SystemSimulation.IsValid())
 	{
 		SystemSimulation->RemoveInstance(this);
@@ -1148,6 +1142,19 @@ bool FNiagaraSystemInstance::IsReadyToRun() const
 	return true;
 }
 
+TSharedPtr<FNiagaraSystemSimulation, ESPMode::ThreadSafe> FNiagaraSystemInstance::FindOrCreateSystemSimulation(bool bInSolo) const
+{
+	if (bInSolo)
+	{
+		TSharedPtr<FNiagaraSystemSimulation, ESPMode::ThreadSafe> SoloSimulation = MakeShared<FNiagaraSystemSimulation, ESPMode::ThreadSafe>();
+		SoloSimulation->Init(System, World, true, TG_MAX, FNiagaraParameterCollectionResolver(Cast<UNiagaraComponent>(GetAttachComponent()), System, World));
+		return SoloSimulation;
+	}
+
+	const ETickingGroup TickGroup = CalculateTickGroup();
+	return GetWorldManager()->GetSystemSimulation(TickGroup, System);
+}
+
 void FNiagaraSystemInstance::ReInitInternal()
 {
 	check(SystemInstanceIndex == INDEX_NONE);
@@ -1199,18 +1206,9 @@ void FNiagaraSystemInstance::ReInitInternal()
 		return;
 	}
 
-	if (bSolo)
+	if (!bSolo || !SystemSimulation.IsValid())
 	{
-		if (!SystemSimulation.IsValid())
-		{
-			SystemSimulation = MakeShared<FNiagaraSystemSimulation, ESPMode::ThreadSafe>();
-			SystemSimulation->Init(System, World, true, TG_MAX, FNiagaraParameterCollectionResolver(Cast<UNiagaraComponent>(GetAttachComponent()), System, World));
-		}
-	}
-	else
-	{
-		const ETickingGroup TickGroup = CalculateTickGroup();
-		SystemSimulation = GetWorldManager()->GetSystemSimulation(TickGroup, System);
+		SystemSimulation = FindOrCreateSystemSimulation(bSolo);
 	}
 
 	SystemRevisionAtBuild = System->GetInstanceRevision();

@@ -1,0 +1,70 @@
+// Copyright Epic Games, Inc. All Rights Reserved.
+// Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
+
+#pragma once
+
+// Round to the nearest value a 16-bit float holds. Call it on the wave state before every write to the half float
+// grid: the write itself truncates, and truncation in each stage of each step steadily drains energy from free waves.
+float2 EWaveRoundToHalf(float2 Value)
+{
+	const uint2 Bits = asuint(Value);
+	return asfloat((Bits + 0xfffu + ((Bits >> 13u) & 1u)) & 0xffffe000u);
+}
+
+float EWaveOccupancy(float Distance, float Band)
+{
+	return 1.0 - smoothstep(-Band, Band, Distance);
+}
+
+// Pressure head in cm. MaxHead limits unresolved animation and teleport impulses.
+float EWaveDynamicHead(float SpeedSquared, float Coefficient, float MaxHead)
+{
+	const float Gravity = 980.0;
+	return min(MaxHead, Coefficient * SpeedSquared / (2.0 * Gravity));
+}
+
+// Accumulate pressure where a moving surface cuts a vertical water column.
+// For D = integral H(-d) dz, -grad D = integral H'(-d) n.xy dz.
+// Project velocity at each sample before integrating. Different bones can move
+// in opposite directions in one column. Vertical motion already changes D.
+float EWavePressure(float Distance, float2 Normal, float2 RelativeVelocity, float Band, float DepthFraction, float Coefficient, float MaxHead)
+{
+	float X = Distance / Band;
+	// The derivative of smoothstep, normalized to unit peak over the pressure band.
+	float Weight = DepthFraction * saturate(1.0 - X * X);
+	float Approach = max(0.0, dot(Normal, RelativeVelocity));
+	return Weight * EWaveDynamicHead(Approach * Approach, Coefficient, MaxHead);
+}
+
+// Integrate the underside of the contact with the derivative of EWaveOccupancy.
+// One downward normal factor projects the surface onto the water plane. The
+// other weights the downward deflection. A flat bottom has zero approach.
+float EWavePlaningHead(float Gap, float3 Normal, float2 RelativeVelocity, float Band, float SampleDepth, float Coefficient, float MaxHead)
+{
+	const float X = Gap / Band;
+	const float SurfaceWeight = 0.75 * SampleDepth / Band * saturate(1.0 - X * X);
+	const float Down = max(0.0, -Normal.z);
+	const float Approach = max(0.0, dot(Normal.xy, RelativeVelocity));
+	const float Deflection = Approach * max(0.0, length(RelativeVelocity) - Approach) * Down;
+	return SurfaceWeight * Down * EWaveDynamicHead(Deflection, Coefficient, MaxHead);
+}
+
+// Limit the extra head smoothly to twice the occupied depth. A grazing
+// contact loses support continuously as it leaves the water.
+float EWaveCombinePressure(float Pressure, float Planing, float Strength, float Depth, float MaxHead)
+{
+	if (Strength <= 0.0 || Depth <= 0.0)
+	{
+		return Pressure;
+	}
+	const float Extra = Strength * Planing;
+	const float Limit = 2.0 * Depth;
+	const float Bounded = Extra * Limit * rsqrt(max(Extra * Extra + Limit * Limit, 1e-8));
+	return min(MaxHead, Pressure + Bounded);
+}
+
+// Rotate V by the quaternion Q.
+float3 EWaveRotate(float4 Q, float3 V)
+{
+	return V + 2.0 * cross(Q.xyz, cross(Q.xyz, V) + Q.w * V);
+}

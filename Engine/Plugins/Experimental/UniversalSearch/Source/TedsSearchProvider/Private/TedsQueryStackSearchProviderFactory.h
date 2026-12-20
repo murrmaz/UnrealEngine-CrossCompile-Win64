@@ -43,7 +43,7 @@ private:
 	void SearchVerseFunctions(FStringView Text);
 	void RemoveVerseFunctionRows();
 
-	/** Entities, and actors unless Editor.UE6 is on. */
+	/** Entities, and actors when actor authoring is enabled. */
 	FName ActorsEntitiesGroupName = TEXT("UniSearch::ActorsEntities");
 	FName PrefabsGroupName = TEXT("UniSearch::Prefabs");
 	/** Verse types backed by an asset, then assets without a Verse type. */

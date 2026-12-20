@@ -10,6 +10,7 @@
 #include "HarmonixMidi/MusicTimeInterval.h"
 
 #include "HarmonixMidi/MidiVoiceId.h"
+#include "Misc/Optional.h"
 
 #define UE_API HARMONIXMETASOUND_API
 
@@ -62,33 +63,15 @@ namespace Harmonix::Midi::Ops
 		// pulse width as a percentage of the current interval
 		float DutyCycle = 1.0f;
 
-		struct FPulse
-		{
-			enum class EType 
-			{
-				Off = 0,
-				On = 1,
-			};
-			
-			FMusicTimestamp Timestamp;
-			EType Type = EType::On;
+		// Without a pending pulse on, the grid lines up again where the clock next advances.
+		TOptional<FMusicTimestamp> NextPulseOn;
 
-			static FPulse On(const FMusicTimestamp& Timestamp)
-			{
-				return FPulse{ Timestamp, EType::On };
-			}
-
-			static FPulse Off(const FMusicTimestamp& Timestamp)
-			{
-				return FPulse{ Timestamp, EType::Off };
-			}
-		};
-
-		TArray<FPulse> NextPulses;
+		// The end of the sounding pulse, or NextPulseOn if that comes first.
+		TOptional<FMusicTimestamp> NextPulseOff;
 
 	private:
-		// Moves a pending pulse on to the grid's first pulse at or after Tick and a pending pulse off to Tick, or clears
-		// them when there is no grid.
+		// Lines the grid up at Tick: a pending pulse off moves to Tick, and the pending pulse on becomes the grid's first
+		// pulse at or after Tick, or there is none when there is no grid.
 		void AlignSubdivisionGrid(const ISongMapEvaluator& SongMaps, int32 Tick);
 	};
 	

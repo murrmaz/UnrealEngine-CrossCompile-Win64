@@ -208,7 +208,8 @@ bool UNiagaraStackRendererItem::IsExcludedFromScalability() const
 bool UNiagaraStackRendererItem::IsOwningEmitterExcludedFromScalability() const
 {
 	// TODO - Stateless - RenderersOwner refactor
-	return GetEmitterViewModel().IsValid() ? !GetEmitterViewModel()->GetEmitter().GetEmitterData()->IsAllowedByScalability() : false;
+	const FVersionedNiagaraEmitterData* EmitterData = GetEmitterViewModel().IsValid() ? GetEmitterViewModel()->GetEmitter().GetEmitterData() : nullptr;
+	return EmitterData != nullptr && !EmitterData->IsAllowedByScalability();
 }
 
 UNiagaraRendererProperties* UNiagaraStackRendererItem::GetRendererProperties()
@@ -445,7 +446,10 @@ void UNiagaraStackRendererItem::SetIsEnabledInternal(bool bInIsEnabled)
 
 	if (GetEmitterViewModel().IsValid())
 	{
-		GetSystemViewModel()->GetEmitterHandleViewModelForEmitter(GetEmitterViewModel()->GetEmitter()).Get()->GetEmitterStackViewModel()->RequestValidationUpdate();
+		if (TSharedPtr<FNiagaraEmitterHandleViewModel> EmitterHandleViewModel = GetSystemViewModel()->GetEmitterHandleViewModelForEmitter(GetEmitterViewModel()->GetEmitter()))
+		{
+			EmitterHandleViewModel->GetEmitterStackViewModel()->RequestValidationUpdate();
+		}
 	}
 }
 
@@ -572,7 +576,7 @@ void UNiagaraStackRendererItem::RefreshIssues(TArray<FStackIssue>& NewIssues)
 		NewIssues.Add(MissingAttributeError);
 	}
 
-	if (RendererProperties->GetIsEnabled() && !RendererProperties->IsSimTargetSupported(EmitterData->SimTarget))
+	if (EmitterData != nullptr && RendererProperties->GetIsEnabled() && !RendererProperties->IsSimTargetSupported(EmitterData->SimTarget))
 	{
 		const ENiagaraSimTarget SimTargets[] = {ENiagaraSimTarget::CPUSim, ENiagaraSimTarget::GPUComputeSim};
 
@@ -620,8 +624,11 @@ void UNiagaraStackRendererItem::RefreshIssues(TArray<FStackIssue>& NewIssues)
 		TArray<FNiagaraRendererFeedback> Warnings;
 		TArray<FNiagaraRendererFeedback> Infos;
 
-		// Query feedback from the renderer
-		RendererProperties->GetRendererFeedback(GetEmitterViewModel()->GetEmitter(), Errors, Warnings, Infos);
+		// Renderer feedback reads the standard emitter's data, which cooking strips from stateless emitters.
+		if (EmitterData != nullptr)
+		{
+			RendererProperties->GetRendererFeedback(GetEmitterViewModel()->GetEmitter(), Errors, Warnings, Infos);
+		}
 
 		// Query feedback from the material validation system
 		UMaterialEditorValidationSubsystem* MaterialValidationSubsystem = GEditor ? GEditor->GetEditorSubsystem<UMaterialEditorValidationSubsystem>() : nullptr;
@@ -676,7 +683,10 @@ void UNiagaraStackRendererItem::RendererChanged()
 
 		if (GetEmitterViewModel().IsValid())
 		{
-			GetSystemViewModel()->GetEmitterHandleViewModelForEmitter(GetEmitterViewModel()->GetEmitter()).Get()->GetEmitterStackViewModel()->RequestValidationUpdate();
+			if (TSharedPtr<FNiagaraEmitterHandleViewModel> EmitterHandleViewModel = GetSystemViewModel()->GetEmitterHandleViewModelForEmitter(GetEmitterViewModel()->GetEmitter()))
+			{
+				EmitterHandleViewModel->GetEmitterStackViewModel()->RequestValidationUpdate();
+			}
 		}
 	}
 }

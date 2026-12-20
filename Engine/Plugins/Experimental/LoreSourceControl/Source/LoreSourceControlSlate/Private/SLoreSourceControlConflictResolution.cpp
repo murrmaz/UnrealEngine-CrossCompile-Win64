@@ -35,16 +35,21 @@ namespace SLoreSourceControlConflictResolutionWidgetDefs
 {
 	const FName ColumnID_ExpandLabel("Expand");
 	const FName ColumnID_AssetLabel("Asset");
-	const FName ColumnID_MineTheirsLabel("MineTheirs");
+	const FName ColumnID_RevisionsLabel("Revisions");
 
 	const FName ColumnID_Key("Key");
-	const FName ColumnID_Mine("Mine");
-	const FName ColumnID_Theirs("Theirs");
+	const FName ColumnID_Revision("Revision");
 
 	const int32 Property_MaxLength = 384;
 	const float Property_ItemHeight = 21.f;
 
 	const float SparseRow_ItemHeight = 57.f;
+
+	/** The property list column for the revision at the given index */
+	inline FName GetColumnIDRevision(int32 Index)
+	{
+		return FName(ColumnID_Revision, Index + 1);
+	}
 }
 
 /** Forward declarations */
@@ -57,28 +62,27 @@ DECLARE_DELEGATE_TwoParams(FOnResolveStateChanged, const TSharedPtr<FLoreSourceC
 
 DECLARE_DELEGATE_OneParam(FOnItemAction, const TSharedPtr<FLoreSourceControlConflictData>&);
 
-/** Helper: Struct for holding 'key' / 'mine' / 'theirs' info */
-struct FKeyMineTheirs
+/** Helper: Struct for holding a 'key' and one value per revision */
+struct FKeyValues
 {
 	FText Key;
-	FText Mine;
-	FText Theirs;
+	TArray<FText> Values;
 
 	bool bAutoWordWrap = false;
 };
 
-bool operator < (const TSharedPtr<FKeyMineTheirs>& A, const TSharedPtr<FKeyMineTheirs>& B)
+bool operator < (const TSharedPtr<FKeyValues>& A, const TSharedPtr<FKeyValues>& B)
 {
 	return A->Key.CompareTo(B->Key) < 0;
 }
 
-/** Widget: ListRow for key / mine theirs list view */
-class SLoreSourceControlConflictResolutionPropertyListRow : public SMultiColumnTableRow<TSharedPtr<FKeyMineTheirs>>
+/** Widget: ListRow for key / values list view */
+class SLoreSourceControlConflictResolutionPropertyListRow : public SMultiColumnTableRow<TSharedPtr<FKeyValues>>
 {
 public:
 	SLATE_BEGIN_ARGS(SLoreSourceControlConflictResolutionPropertyListRow) {}
 
-		SLATE_ARGUMENT(TSharedPtr<FKeyMineTheirs>, Item)
+		SLATE_ARGUMENT(TSharedPtr<FKeyValues>, Item)
 
 	SLATE_END_ARGS()
 
@@ -90,7 +94,7 @@ public:
 		const FSuperRowType::FArguments Args = FSuperRowType::FArguments()
 			.Style(FAppStyle::Get(), "TableView.AlternatingRow");
 
-		SMultiColumnTableRow<TSharedPtr<FKeyMineTheirs>>::Construct(Args, InOwnerTableView);
+		SMultiColumnTableRow<TSharedPtr<FKeyValues>>::Construct(Args, InOwnerTableView);
 	}
 
 	virtual TSharedRef<SWidget> GenerateWidgetForColumn(const FName& ColumnName) override
@@ -113,56 +117,54 @@ public:
 					]
 				];
 		}
-		if (ColumnName == SLoreSourceControlConflictResolutionWidgetDefs::ColumnID_Mine)
+		for (int32 Index = 0; Index < Item->Values.Num(); ++Index)
 		{
+			if (ColumnName != SLoreSourceControlConflictResolutionWidgetDefs::GetColumnIDRevision(Index))
+			{
+				continue;
+			}
+
 			int32 MaxLength = SLoreSourceControlConflictResolutionWidgetDefs::Property_MaxLength;
 
-			FString Text = Item->Mine.ToString();
+			FString Text = Item->Values[Index].ToString();
 			if (Text.Len() > MaxLength)
 			{
 				Text = Text.Left(MaxLength - 3) + TEXT("...");
 			}
 
-			ItemContentWidget = SNew(SHorizontalBox)
-				+ SHorizontalBox::Slot()
-				.AutoWidth()
-				.Padding(FMargin(2.f))
+			TSharedRef<SBox> Cell = SNew(SBox)
+				.VAlign(VAlign_Center)
 				[
-					SNew(SBox)
-					.HeightOverride(SLoreSourceControlConflictResolutionWidgetDefs::Property_ItemHeight)
-					.VAlign(VAlign_Center)
-					[
-						SNew(STextBlock)
-						.Text(FText::FromString(Text))
-						.ToolTipText(Item->Mine)
-						.AutoWrapText(Item->bAutoWordWrap)
-					]
+					SNew(STextBlock)
+					.Text(FText::FromString(Text))
+					.ToolTipText(Item->Values[Index])
+					.AutoWrapText(Item->bAutoWordWrap)
 				];
-		}
-		if (ColumnName == SLoreSourceControlConflictResolutionWidgetDefs::ColumnID_Theirs)
-		{
-			int32 MaxLength = SLoreSourceControlConflictResolutionWidgetDefs::Property_MaxLength;
 
-			FString Text = Item->Theirs.ToString();
-			if (Text.Len() > MaxLength)
+			// The last column fills the remaining width and grows with wrapped text, the others have a fixed height.
+			if (Index == Item->Values.Num() - 1)
 			{
-				Text = Text.Left(MaxLength - 3) + TEXT("...");
-			}
+				Cell->SetMinDesiredHeight(SLoreSourceControlConflictResolutionWidgetDefs::Property_ItemHeight);
 
-			ItemContentWidget = SNew(SHorizontalBox)
-				+ SHorizontalBox::Slot()
-				.Padding(FMargin(2.f))
-				[
-					SNew(SBox)
-					.MinDesiredHeight(SLoreSourceControlConflictResolutionWidgetDefs::Property_ItemHeight)
-					.VAlign(VAlign_Center)
+				ItemContentWidget = SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot()
+					.Padding(FMargin(2.f))
 					[
-						SNew(STextBlock)
-						.Text(FText::FromString(Text))
-						.ToolTipText(Item->Theirs)
-						.AutoWrapText(Item->bAutoWordWrap)
-					]
-				];
+						Cell
+					];
+			}
+			else
+			{
+				Cell->SetHeightOverride(SLoreSourceControlConflictResolutionWidgetDefs::Property_ItemHeight);
+
+				ItemContentWidget = SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot()
+					.AutoWidth()
+					.Padding(FMargin(2.f))
+					[
+						Cell
+					];
+			}
 		}
 
 		return ItemContentWidget.ToSharedRef();
@@ -170,7 +172,7 @@ public:
 
 private:
 	/** The item associated with this row. */
-	TSharedPtr<FKeyMineTheirs> Item;
+	TSharedPtr<FKeyValues> Item;
 };
 
 /** Widget: ListRow for main list view */
@@ -180,7 +182,8 @@ public:
 	SLATE_BEGIN_ARGS(SLoreSourceControlConflictResolutionListRow) {}
 
 		SLATE_ARGUMENT(TSharedPtr<SLoreSourceControlConflictResolutionWidget>, ConflictWidget)
-		SLATE_ARGUMENT(TSharedPtr<ILoreSourceControlConflictResolutionController>, Controller);
+		SLATE_ARGUMENT(TSharedPtr<ILoreSourceControlCompareController>, CompareController);
+		SLATE_ARGUMENT(TSharedPtr<ILoreSourceControlConflictResolutionController>, ConflictController);
 		SLATE_ARGUMENT(TSharedPtr<FLoreSourceControlConflictData>, Item)
 		SLATE_ATTRIBUTE(bool, IsVisibleSeperator)
 		SLATE_ATTRIBUTE(EConflictResolveState, ResolveState)
@@ -199,7 +202,8 @@ public:
 	{
 		ConflictWidget = InArgs._ConflictWidget;
 		ListWidget = InOwnerTableView;
-		Controller = InArgs._Controller;
+		CompareController = InArgs._CompareController;
+		ConflictController = InArgs._ConflictController;
 		Item = InArgs._Item;
 		ResolveState = InArgs._ResolveState;
 		OnResolveStateChanged = InArgs._OnResolveStateChanged;
@@ -304,92 +308,91 @@ public:
 		ExpandableButtonStyle.SetHovered(FSlateNoResource());
 		ExpandableButtonStyle.SetPressed(FSlateNoResource());
 	#endif
+
+		// Read-only rows can't be selected, so they don't highlight
+		if (!IsInteractive())
+		{
+			ExpandableButtonStyle.SetHovered(ExpandableButtonStyle.Normal);
+			ExpandableButtonStyle.SetPressed(ExpandableButtonStyle.Normal);
+			ExpandableButtonStyle.SetPressedPadding(ExpandableButtonStyle.NormalPadding);
+			ExpandableButtonStyle.SetHoveredForeground(ExpandableButtonStyle.NormalForeground);
+			ExpandableButtonStyle.SetPressedForeground(ExpandableButtonStyle.NormalForeground);
+		}
 	}
 
 	/** Generates rows to display in the 'Summary' expandable area. */
 	void GenerateSummaryData()
 	{
-		SummaryData.Add(MakeShared<FKeyMineTheirs>(FKeyMineTheirs{
-			LOCTEXT("Summary_Size", "Size"),
-			Item->Mine.bDeleted == false ? FText::AsMemory(Item->Mine.Size) : FText::GetEmpty(),
-			Item->Theirs.bDeleted == false ? FText::AsMemory(Item->Theirs.Size) : FText::GetEmpty(),
-		}));
-		SummaryData.Add(MakeShared<FKeyMineTheirs>(FKeyMineTheirs{
-			LOCTEXT("Summary_Date", "Date"),
-			Item->Mine.bDeleted == false ? FText::AsDateTime(Item->Mine.DateModified) : FText::GetEmpty(),
-			Item->Theirs.bDeleted == false ? FText::AsDateTime(Item->Theirs.DateModified) : FText::GetEmpty()
-		}));
-		SummaryData.Add(MakeShared<FKeyMineTheirs>(FKeyMineTheirs{
-			LOCTEXT("Summary_SnapshotID", "Revision ID"),
-			Item->Mine.RevisionId != FString() ? FText::FromString(FString::Printf(TEXT("%llu"), Item->Mine.RevisionSequence)) : FText::GetEmpty(),
-			Item->Theirs.RevisionId != FString() ? FText::FromString(FString::Printf(TEXT("%llu"), Item->Theirs.RevisionSequence)) : FText::GetEmpty()
-		}));
-		SummaryData.Add(MakeShared<FKeyMineTheirs>(FKeyMineTheirs{
-			LOCTEXT("Summary_SnapshotDescription", "Description"),
-			FText::FromString(Item->Mine.RevisionDescription),
-			FText::FromString(Item->Theirs.RevisionDescription),
-			/*bAutoWordWrap=*/true
-		}));
+		using FRevision = FLoreSourceControlConflictData::FRevision;
+
+		const auto AddSummaryRow = [this](const FText& Key, TFunctionRef<FText(const FRevision&)> GetValue, bool bAutoWordWrap)
+		{
+			TSharedRef<FKeyValues> Row = MakeShared<FKeyValues>();
+			Row->Key = Key;
+			Row->bAutoWordWrap = bAutoWordWrap;
+			for (const FRevision& Revision : Item->Revisions)
+			{
+				Row->Values.Add(GetValue(Revision));
+			}
+			SummaryData.Add(Row);
+		};
+
+		AddSummaryRow(LOCTEXT("Summary_Size", "Size"), [](const FRevision& Revision)
+		{
+			return Revision.bDeleted == false ? FText::AsMemory(Revision.Size) : FText::GetEmpty();
+		}, false);
+		AddSummaryRow(LOCTEXT("Summary_Date", "Date"), [](const FRevision& Revision)
+		{
+			return Revision.bDeleted == false ? FText::AsDateTime(Revision.DateModified) : FText::GetEmpty();
+		}, false);
+		AddSummaryRow(LOCTEXT("Summary_SnapshotID", "Revision ID"), [](const FRevision& Revision)
+		{
+			return Revision.RevisionId != FString() ? FText::FromString(FString::Printf(TEXT("%llu"), Revision.RevisionSequence)) : FText::GetEmpty();
+		}, false);
+		AddSummaryRow(LOCTEXT("Summary_SnapshotDescription", "Description"), [](const FRevision& Revision)
+		{
+			return FText::FromString(Revision.RevisionDescription);
+		}, /*bAutoWordWrap=*/true);
 	}
 
 	/** Generates rows to display in the 'Modified' expandable area. */
 	void GenerateModifiedData()
 	{
-		// If 'Mine' or 'Theirs' is deleted, there is no point in displaying tag differences.
-		if (Item->Mine.bDeleted || Item->Theirs.bDeleted)
+		using FRevision = FLoreSourceControlConflictData::FRevision;
+
+		// If any revision is deleted, there is no point in displaying tag differences.
+		if (Item->Revisions.IsEmpty() || Item->Revisions.ContainsByPredicate([](const FRevision& Revision) { return Revision.bDeleted; }))
 		{
 			return;
 		}
 
-		// Tag contained in 'Mine', but missing from 'Theirs'.
-		for (const TPair<FString, FString>& Entry : Item->Mine.Tags)
+		TSet<FString> Keys;
+		for (const FRevision& Revision : Item->Revisions)
 		{
-			const FString& Key = Entry.Key;
-			const FString& Mine = Entry.Value;
-
-			if (!Item->Theirs.Tags.Contains(Key))
+			for (const TPair<FString, FString>& Entry : Revision.Tags)
 			{
-				ModifiedData.Add(MakeShared<FKeyMineTheirs>(FKeyMineTheirs{
-					FText::FromString(Key),
-					FText::FromString(Mine),
-					FText::GetEmpty()
-				}));
+				Keys.Add(Entry.Key);
 			}
 		}
 
-		// Tag contained in 'Theirs', but missing from 'Mine'.
-		for (const TPair<FString, FString>& Entry : Item->Theirs.Tags)
+		for (const FString& Key : Keys)
 		{
-			const FString& Key = Entry.Key;
-			const FString& Theirs = Entry.Value;
+			// Tag missing from at least one revision.
+			const bool bMissing = Item->Revisions.ContainsByPredicate([&Key](const FRevision& Revision) { return !Revision.Tags.Contains(Key); });
 
-			if (!Item->Mine.Tags.Contains(Key))
+			// Tag contained in all revisions but different.
+			const bool bDifferent = !bMissing && Item->Revisions.ContainsByPredicate([this, &Key](const FRevision& Revision) { return Revision.Tags[Key] != Item->Revisions[0].Tags[Key]; });
+
+			if (bMissing || bDifferent)
 			{
-				ModifiedData.Add(MakeShared<FKeyMineTheirs>(FKeyMineTheirs{
-					FText::FromString(Key),
-					FText::GetEmpty(),
-					FText::FromString(Theirs),
-				}));
-			}
-		}
-
-		// Tag contained in both but different.
-		for (const TPair<FString, FString>& Entry : Item->Mine.Tags)
-		{
-			const FString& Key = Entry.Key;
-			const FString& Mine = Entry.Value;
-
-			if (const FString* TheirsPtr = Item->Theirs.Tags.Find(Key))
-			{
-				FString Theirs = *TheirsPtr;
-				if (Mine != Theirs)
+				TSharedRef<FKeyValues> Row = MakeShared<FKeyValues>();
+				Row->Key = FText::FromString(Key);
+				for (const FRevision& Revision : Item->Revisions)
 				{
-					ModifiedData.Add(MakeShared<FKeyMineTheirs>(FKeyMineTheirs{
-						FText::FromString(Key),
-						FText::FromString(Mine),
-						FText::FromString(Theirs)
-					}));
+					const FString* Value = Revision.Tags.Find(Key);
+					Row->Values.Add(Value ? FText::FromString(*Value) : FText::GetEmpty());
 				}
+				ModifiedData.Add(Row);
 			}
 		}
 
@@ -496,6 +499,121 @@ public:
 			return UserId.Replace(TEXT("-"), TEXT(""));
 		};
 
+		const auto GetUserNameText = [](const FLoreSourceControlConflictData::FRevision& Revision)
+		{
+			return FText::FromString(Revision.bYours ? FString::Printf(TEXT("(%s) %s"), *LOCTEXT("You", "You").ToString(), *Revision.UserName) : Revision.UserName);
+		};
+
+		const int32 NumRevisions = Item->Revisions.Num();
+
+		// The key column plus one column per revision share the width equally.
+		const float PropertyColumnFillWidth = 1.f / float(NumRevisions + 1);
+
+		const auto MakePropertyHeaderRow = [this, NumRevisions, PropertyColumnFillWidth]()
+		{
+			TSharedRef<SHeaderRow> HeaderRow = SNew(SHeaderRow)
+				.Visibility(EVisibility::Collapsed)
+				+ SHeaderRow::Column(SLoreSourceControlConflictResolutionWidgetDefs::ColumnID_Key)
+				.DefaultLabel(FText())
+				.FillWidth(PropertyColumnFillWidth);
+
+			for (int32 Index = 0; Index < NumRevisions; ++Index)
+			{
+				HeaderRow->AddColumn(
+					SHeaderRow::Column(SLoreSourceControlConflictResolutionWidgetDefs::GetColumnIDRevision(Index))
+					.DefaultLabel(FText::FromString(Item->Revisions[Index].UserName))
+					.FillWidth(PropertyColumnFillWidth)
+				);
+			}
+
+			return HeaderRow;
+		};
+
+		TSharedRef<SHorizontalBox> ThumbnailsBox = SNew(SHorizontalBox);
+
+		TSharedRef<SHorizontalBox> SummaryHeaderBox = SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot()
+			.FillWidth(PropertyColumnFillWidth)
+			[
+				SNew(SBox)
+				.HeightOverride(SLoreSourceControlConflictResolutionWidgetDefs::Property_ItemHeight)
+				.VAlign(VAlign_Center)
+				[
+					SNew(STextBlock)
+					.Text(LOCTEXT("ExpandableArea_Summary", "Summary"))
+					.Font(FCoreStyle::GetDefaultFontStyle("Bold", 8))
+				]
+			];
+
+		for (int32 Index = 0; Index < NumRevisions; ++Index)
+		{
+			const FLoreSourceControlConflictData::FRevision& Revision = Item->Revisions[Index];
+
+			ThumbnailsBox->AddSlot()
+				.AutoWidth()
+				.HAlign(HAlign_Left)
+				.Padding(Index > 0 ? 4.f : 0.f, 0.f, Index < NumRevisions - 1 ? 4.f : 0.f, 0.f)
+				[
+					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot()
+					.FillWidth(1.f)
+					[
+						SNew(SButton)
+						.ContentPadding(FMargin(0.f, 0.f, 2.f, 2.f))
+						.ButtonStyle(&ExpandableButtonStyle)
+						.OnClicked(this, &SLoreSourceControlConflictResolutionListRow::OnClickedRevision, Index)
+						.ToolTipText(GetSelectButtonToolTip(Index))
+						.Visibility(this, &SLoreSourceControlConflictResolutionListRow::GetVisibilitySelectButton, Index)
+						[
+							SNew(SBorder)
+							.Padding(4.f)
+							.BorderImage(FAppStyle::GetBrush("WhiteBrush"))
+							.BorderBackgroundColor(this, &SLoreSourceControlConflictResolutionListRow::GetBackgroundColorExpanded, Index)
+							[
+								SNew(SThumbnailLarge)
+								.UserId(NormalizeUserId(Revision.UserId))
+								.UserName(Revision.UserName)
+								.AssetClass(Revision.AssetClass)
+								.AssetColor(GetAssetColor(Index))
+								.ThumbnailPath(Revision.ThumbFileName)
+								.DateModified(Revision.DateModified)
+								.IsYou(Revision.bYours)
+								.IsDeleted(Revision.bDeleted)
+								.IsLoaded(this, &SLoreSourceControlConflictResolutionListRow::IsLoaded, Index)
+								.IsChecked(this, &SLoreSourceControlConflictResolutionListRow::IsCheckedCheckBoxState, Index)
+								.IsEnabledDiff(this, &SLoreSourceControlConflictResolutionListRow::IsEnabledDiff, Index)
+								.IsEnabledFocusViewport(this, &SLoreSourceControlConflictResolutionListRow::IsEnabledFocusViewport, Index)
+								.IsEnabledFocusContentBrowser(this, &SLoreSourceControlConflictResolutionListRow::IsEnabledFocusContentBrowser, Index)
+								.IsEnabledFocusReferenceViewer(this, &SLoreSourceControlConflictResolutionListRow::IsEnabledFocusReferenceViewer, Index)
+								.IsVisibleCheckBox(this, &SLoreSourceControlConflictResolutionListRow::IsInteractive)
+								.IsVisibleDiff(this, &SLoreSourceControlConflictResolutionListRow::IsVisibleActions, Index)
+								.IsVisibleFocusViewport(this, &SLoreSourceControlConflictResolutionListRow::IsVisibleActions, Index)
+								.IsVisibleFocusContentBrowser(this, &SLoreSourceControlConflictResolutionListRow::IsVisibleActions, Index)
+								.IsVisibleFocusReferenceViewer(this, &SLoreSourceControlConflictResolutionListRow::IsVisibleActions, Index)
+								.OnClickedDiff(this, &SLoreSourceControlConflictResolutionListRow::OnClickedDiff)
+								.OnClickedFocusViewport(this, &SLoreSourceControlConflictResolutionListRow::OnClickedFocusViewport)
+								.OnClickedFocusContentBrowser(this, &SLoreSourceControlConflictResolutionListRow::OnClickedFocusContentBrowser)
+								.OnClickedFocusReferenceViewer(this, &SLoreSourceControlConflictResolutionListRow::OnClickedFocusReferenceViewer)
+								.OnCheckStateChanged(this, &SLoreSourceControlConflictResolutionListRow::OnCheckBoxStateChanged, Index)
+							]
+						]
+					]
+				];
+
+			SummaryHeaderBox->AddSlot()
+				.FillWidth(PropertyColumnFillWidth)
+				[
+					SNew(SBox)
+					.HeightOverride(SLoreSourceControlConflictResolutionWidgetDefs::Property_ItemHeight)
+					.VAlign(VAlign_Center)
+					[
+						SNew(STextBlock)
+						.Text(GetUserNameText(Revision))
+						.Font(FCoreStyle::GetDefaultFontStyle("Bold", 8))
+					]
+				];
+		}
+
 		ExpandedRow->ClearChildren();
 		const TIndirectArray<SHeaderRow::FColumn>& Columns = InColumnHeaders->GetColumns();
 		const int32 NumColumns = Columns.Num();
@@ -513,7 +631,7 @@ public:
 
 		// Remaining column spans over 
 		//   ColumnID_AssetLabel
-		//   ColumnID_MineTheirsLabel
+		//   ColumnID_RevisionsLabel
 		ExpandedRow->AddSlot()
 			.FillWidth(1.f)
 			[
@@ -522,103 +640,7 @@ public:
 				.AutoHeight()
 				.Padding(0.f, 0.f, 0.f, 8.f)
 				[
-					SNew(SHorizontalBox)
-					+ SHorizontalBox::Slot()
-					.AutoWidth()
-					.HAlign(HAlign_Left)
-					.Padding(0.f, 0.f, 4.f, 0.f)
-					[
-						SNew(SHorizontalBox)
-						+ SHorizontalBox::Slot()
-						.FillWidth(1.f)
-						[
-							SNew(SButton)
-							.ContentPadding(FMargin(0.f, 0.f, 2.f, 2.f))
-							.ButtonStyle(&ExpandableButtonStyle)
-							.OnClicked(this, &SLoreSourceControlConflictResolutionListRow::OnClickedMine)
-							.ToolTipText(LOCTEXT("ToolTip_Mine", "Keep current version."))
-							[
-								SNew(SBorder)
-								.Padding(4.f)
-								.BorderImage(FAppStyle::GetBrush("WhiteBrush"))
-								.BorderBackgroundColor(this, &SLoreSourceControlConflictResolutionListRow::GetMineBackgroundColorExpanded)
-								[
-									SNew(SThumbnailLarge)
-									.UserId(NormalizeUserId(Item->Mine.UserId))
-									.UserName(Item->Mine.UserName)
-									.AssetClass(Item->Mine.AssetClass)
-									.AssetColor(GetMineAssetColor())
-									.ThumbnailPath(Item->Mine.ThumbFileName)
-									.DateModified(Item->Mine.DateModified)
-									.IsYou(true)
-									.IsDeleted(Item->Mine.bDeleted)
-									.IsLoaded(this, &SLoreSourceControlConflictResolutionListRow::IsLoadedMine)
-									.IsChecked(this, &SLoreSourceControlConflictResolutionListRow::IsCheckedMineCheckBoxState)
-									.IsEnabledDiff(this, &SLoreSourceControlConflictResolutionListRow::IsEnabledMineDiff)
-									.IsEnabledFocusViewport(this, &SLoreSourceControlConflictResolutionListRow::IsEnabledMineFocusViewport)
-									.IsEnabledFocusContentBrowser(this, &SLoreSourceControlConflictResolutionListRow::IsEnabledMineFocusContentBrowser)
-									.IsEnabledFocusReferenceViewer(this, &SLoreSourceControlConflictResolutionListRow::IsEnabledMineFocusReferenceViewer)
-									.IsVisibleDiff(this, &SLoreSourceControlConflictResolutionListRow::IsCheckedMineCheckBoxState)
-									.IsVisibleFocusViewport(this, &SLoreSourceControlConflictResolutionListRow::IsCheckedMineCheckBoxState)
-									.IsVisibleFocusContentBrowser(this, &SLoreSourceControlConflictResolutionListRow::IsCheckedMineCheckBoxState)
-									.IsVisibleFocusReferenceViewer(this, &SLoreSourceControlConflictResolutionListRow::IsCheckedMineCheckBoxState)
-									.OnClickedDiff(this, &SLoreSourceControlConflictResolutionListRow::OnClickedDiff)
-									.OnClickedFocusViewport(this, &SLoreSourceControlConflictResolutionListRow::OnClickedFocusViewport)
-									.OnClickedFocusContentBrowser(this, &SLoreSourceControlConflictResolutionListRow::OnClickedFocusContentBrowser)
-									.OnClickedFocusReferenceViewer(this, &SLoreSourceControlConflictResolutionListRow::OnClickedFocusReferenceViewer)
-									.OnCheckStateChanged(this, &SLoreSourceControlConflictResolutionListRow::OnMineCheckBoxStateChanged)
-								]
-							]
-						]
-					]
-					+ SHorizontalBox::Slot()
-					.AutoWidth()
-					.HAlign(HAlign_Left)
-					.Padding(4.f, 0.f, 0.f, 0.f)
-					[
-						SNew(SHorizontalBox)
-						+ SHorizontalBox::Slot()
-						.FillWidth(1.f)
-						[
-							SNew(SButton)
-							.ContentPadding(FMargin(0.f, 0.f, 2.f, 2.f))
-							.ButtonStyle(&ExpandableButtonStyle)
-							.OnClicked(this, &SLoreSourceControlConflictResolutionListRow::OnClickedTheirs)
-							.ToolTipText(LOCTEXT("ToolTip_Theirs", "Keep incoming version (just merged or synced)."))
-							[
-								SNew(SBorder)
-								.Padding(4.f)
-								.BorderImage(FAppStyle::GetBrush("WhiteBrush"))
-								.BorderBackgroundColor(this, &SLoreSourceControlConflictResolutionListRow::GetTheirsBackgroundColorExpanded)
-								[
-									SNew(SThumbnailLarge)
-									.UserId(NormalizeUserId(Item->Theirs.UserId))
-									.UserName(Item->Theirs.UserName)
-									.AssetClass(Item->Theirs.AssetClass)
-									.AssetColor(GetTheirsAssetColor())
-									.ThumbnailPath(Item->Theirs.ThumbFileName)
-									.DateModified(Item->Theirs.DateModified)
-									.IsYou(false)
-									.IsDeleted(Item->Theirs.bDeleted)
-									.IsLoaded(this, &SLoreSourceControlConflictResolutionListRow::IsLoadedTheirs)
-									.IsChecked(this, &SLoreSourceControlConflictResolutionListRow::IsCheckedTheirsCheckBoxState)
-									.IsEnabledDiff(this, &SLoreSourceControlConflictResolutionListRow::IsEnabledTheirsDiff)
-									.IsEnabledFocusViewport(this, &SLoreSourceControlConflictResolutionListRow::IsEnabledTheirsFocusViewport)
-									.IsEnabledFocusContentBrowser(this, &SLoreSourceControlConflictResolutionListRow::IsEnabledTheirsFocusContentBrowser)
-									.IsEnabledFocusReferenceViewer(this, &SLoreSourceControlConflictResolutionListRow::IsEnabledTheirsFocusReferenceViewer)
-									.IsVisibleDiff(this, &SLoreSourceControlConflictResolutionListRow::IsCheckedTheirsCheckBoxState)
-									.IsVisibleFocusViewport(this, &SLoreSourceControlConflictResolutionListRow::IsCheckedTheirsCheckBoxState)
-									.IsVisibleFocusContentBrowser(this, &SLoreSourceControlConflictResolutionListRow::IsCheckedTheirsCheckBoxState)
-									.IsVisibleFocusReferenceViewer(this, &SLoreSourceControlConflictResolutionListRow::IsCheckedTheirsCheckBoxState)
-									.OnClickedDiff(this, &SLoreSourceControlConflictResolutionListRow::OnClickedDiff)
-									.OnClickedFocusViewport(this, &SLoreSourceControlConflictResolutionListRow::OnClickedFocusViewport)
-									.OnClickedFocusContentBrowser(this, &SLoreSourceControlConflictResolutionListRow::OnClickedFocusContentBrowser)
-									.OnClickedFocusReferenceViewer(this, &SLoreSourceControlConflictResolutionListRow::OnClickedFocusReferenceViewer)
-									.OnCheckStateChanged(this, &SLoreSourceControlConflictResolutionListRow::OnTheirsCheckBoxStateChanged)
-								]
-							]
-						]
-					]
+					ThumbnailsBox
 				]
 				+ SVerticalBox::Slot()
 				.AutoHeight()
@@ -631,66 +653,19 @@ public:
 					.OnAreaExpansionChanged(this, &SLoreSourceControlConflictResolutionListRow::OnAreaExpansionChanged)
 					.HeaderContent()
 					[
-						SNew(SHorizontalBox)
-						+ SHorizontalBox::Slot()
-						.FillWidth(0.33f)
-						[
-							SNew(SBox)
-							.HeightOverride(SLoreSourceControlConflictResolutionWidgetDefs::Property_ItemHeight)
-							.VAlign(VAlign_Center)
-							[
-								SNew(STextBlock)
-								.Text(LOCTEXT("ExpandableArea_Summary", "Summary"))
-								.Font(FCoreStyle::GetDefaultFontStyle("Bold", 8))
-							]
-						]
-						+ SHorizontalBox::Slot()
-						.FillWidth(0.33f)
-						[
-							SNew(SBox)
-							.HeightOverride(SLoreSourceControlConflictResolutionWidgetDefs::Property_ItemHeight)
-							.VAlign(VAlign_Center)
-							[
-								SNew(STextBlock)
-								.Text(FText::FromString(FString::Printf(TEXT("(%s) %s"), *LOCTEXT("You", "You").ToString(), *Item->Mine.UserName)))
-								.Font(FCoreStyle::GetDefaultFontStyle("Bold", 8))
-							]
-						]
-						+ SHorizontalBox::Slot()
-						.FillWidth(0.33f)
-						[
-							SNew(SBox)
-							.HeightOverride(SLoreSourceControlConflictResolutionWidgetDefs::Property_ItemHeight)
-							.VAlign(VAlign_Center)
-							[
-								SNew(STextBlock)
-								.Text(FText::FromString(Item->Theirs.UserName))
-								.Font(FCoreStyle::GetDefaultFontStyle("Bold", 8))
-							]
-						]
+						SummaryHeaderBox
 					]
 					.BodyContent()
 					[
 						SNew(SBox)
 						.Padding(0.f, 0.f, 0.f, 0.f)
 						[
-							SNew(SListView<TSharedPtr<FKeyMineTheirs>>)
+							SNew(SListView<TSharedPtr<FKeyValues>>)
 							.ListItemsSource(&SummaryData)
 							.OnGenerateRow(this, &SLoreSourceControlConflictResolutionListRow::GenerateRowForSummaryList)
 							.SelectionMode(ESelectionMode::None)
 							.ScrollbarVisibility(EVisibility::Collapsed)
-							.HeaderRow(SNew(SHeaderRow)
-								.Visibility(EVisibility::Collapsed)
-								+ SHeaderRow::Column(SLoreSourceControlConflictResolutionWidgetDefs::ColumnID_Key)
-								.DefaultLabel(FText())
-								.FillWidth(0.33f)
-								+ SHeaderRow::Column(SLoreSourceControlConflictResolutionWidgetDefs::ColumnID_Mine)
-								.DefaultLabel(FText::FromString(Item->Mine.UserName))
-								.FillWidth(0.33f)
-								+ SHeaderRow::Column(SLoreSourceControlConflictResolutionWidgetDefs::ColumnID_Theirs)
-								.DefaultLabel(FText::FromString(Item->Theirs.UserName))
-								.FillWidth(0.33f)
-							)
+							.HeaderRow(MakePropertyHeaderRow())
 						]
 					]
 				]
@@ -724,23 +699,12 @@ public:
 						SNew(SBox)
 						.Padding(0.f, 0.f, 0.f, 0.f)
 						[
-							SNew(SListView<TSharedPtr<FKeyMineTheirs>>)
+							SNew(SListView<TSharedPtr<FKeyValues>>)
 							.ListItemsSource(&ModifiedData)
 							.OnGenerateRow(this, &SLoreSourceControlConflictResolutionListRow::GenerateRowForModifiedList)
 							.SelectionMode(ESelectionMode::None)
 							.ScrollbarVisibility(EVisibility::Collapsed)
-							.HeaderRow(SNew(SHeaderRow)
-								.Visibility(EVisibility::Collapsed)
-								+ SHeaderRow::Column(SLoreSourceControlConflictResolutionWidgetDefs::ColumnID_Key)
-								.DefaultLabel(FText())
-								.FillWidth(0.33f)
-								+ SHeaderRow::Column(SLoreSourceControlConflictResolutionWidgetDefs::ColumnID_Mine)
-								.DefaultLabel(FText::FromString(Item->Mine.UserName))
-								.FillWidth(0.33f)
-								+ SHeaderRow::Column(SLoreSourceControlConflictResolutionWidgetDefs::ColumnID_Theirs)
-								.DefaultLabel(FText::FromString(Item->Theirs.UserName))
-								.FillWidth(0.33f)
-							)
+							.HeaderRow(MakePropertyHeaderRow())
 						]
 					]
 				]
@@ -813,7 +777,7 @@ public:
 					]
 				];
 		}
-		else if (ColumnName == SLoreSourceControlConflictResolutionWidgetDefs::ColumnID_MineTheirsLabel)
+		else if (ColumnName == SLoreSourceControlConflictResolutionWidgetDefs::ColumnID_RevisionsLabel)
 		{
 			if (Item->bMergeable)
 			{
@@ -858,108 +822,86 @@ public:
 			{
 				static FSlateRoundedBoxBrush ButtonBrush(FStyleColors::White, 4.f);
 
-				// When NOT mergeable, show 'Mine' / 'Theirs' buttons.
+				// When NOT mergeable, show one select button per revision.
+				TSharedRef<SHorizontalBox> SelectButtonsBox = SNew(SHorizontalBox);
+				SelectButtons.SetNum(Item->Revisions.Num());
+
+				for (int32 Index = 0; Index < Item->Revisions.Num(); ++Index)
+				{
+					const FLoreSourceControlConflictData::FRevision& Revision = Item->Revisions[Index];
+
+					TSharedRef<SWidget> CheckBoxColumn = SNew(SImage)
+						.Image(this, &SLoreSourceControlConflictResolutionListRow::GetCheckBoxImage, Index)
+						.Visibility(this, &SLoreSourceControlConflictResolutionListRow::GetVisibilityCheckBox, Index);
+
+					// Another user's revision shows their avatar below the check box, when resolving.
+					if (!Revision.bYours && IsInteractive())
+					{
+						CheckBoxColumn = SNew(SVerticalBox)
+							+ SVerticalBox::Slot()
+							.AutoHeight()
+							.VAlign(VAlign_Top)
+							[
+								CheckBoxColumn
+							]
+							+ SVerticalBox::Slot()
+							.VAlign(VAlign_Bottom)
+							.Padding(0.f, 0.f, 0.f, 2.f)
+							[
+								SNew(SAvatar)
+								.Identifier(NormalizeUserId(Revision.UserId))
+								.Description(Revision.UserName)
+								.ToolTipText(FText::FromString(Revision.UserName))
+							];
+					}
+
+					SelectButtonsBox->AddSlot()
+						.AutoWidth()
+						.Padding(2.f)
+						[
+							SAssignNew(SelectButtons[Index], SButton)
+							.ContentPadding(0.f)
+							.ButtonStyle(&FAppStyle::Get().GetWidgetStyle<FButtonStyle>(IsInteractive() ? "SimpleButton" : "NoBorder"))
+							.OnClicked(this, &SLoreSourceControlConflictResolutionListRow::OnClickedRevision, Index)
+							.ToolTipText(GetSelectButtonToolTip(Index))
+							.Visibility_Lambda([this, Index]() { return IsItemExpanded() ? EVisibility::Collapsed : GetVisibilitySelectButton(Index); })
+							[
+								SNew(SBorder)
+								.BorderImage(&ButtonBrush)
+								.BorderBackgroundColor(this, &SLoreSourceControlConflictResolutionListRow::GetBackgroundColorSparse, Index)
+								.Padding(4.f, 2.f)
+								[
+									SNew(SHorizontalBox)
+									+ SHorizontalBox::Slot()
+									.AutoWidth()
+									.HAlign(HAlign_Center)
+									.VAlign(Revision.bYours ? VAlign_Top : VAlign_Fill)
+									.Padding(0.f, 0.f, 2.f, 0.f)
+									[
+										CheckBoxColumn
+									]
+									+ SHorizontalBox::Slot()
+									.AutoWidth()
+									.VAlign(VAlign_Center)
+									[
+										SNew(SThumbnailSmall)
+										.AssetClass(Revision.AssetClass)
+										.AssetColor(GetAssetColor(Index))
+										.ThumbnailPath(Revision.ThumbFileName)
+										.IsDeleted(Revision.bDeleted)
+										.IsChecked(this, &SLoreSourceControlConflictResolutionListRow::IsCheckedCheckBoxState, Index)
+									]
+								]
+							]
+						];
+				}
+
 				ItemContentWidget = SNew(SHorizontalBox)
 					+ SHorizontalBox::Slot()
 					.FillWidth(1.f)
 					.HAlign(HAlign_Center)
 					[
-						SNew(SHorizontalBox)
-						+ SHorizontalBox::Slot()
-						.AutoWidth()
-						.Padding(2.f)
-						[
-							SAssignNew(MineButton, SButton)
-							.ContentPadding(0.f)
-							.ButtonStyle(&FAppStyle::Get().GetWidgetStyle<FButtonStyle>("SimpleButton"))
-							.OnClicked(this, &SLoreSourceControlConflictResolutionListRow::OnClickedMine)
-							.ToolTipText(LOCTEXT("ToolTip_Mine", "Keep current version."))
-							.Visibility_Lambda([this]() { return IsItemExpanded() ? EVisibility::Collapsed : EVisibility::Visible; })
-							[
-								SNew(SBorder)
-								.BorderImage(&ButtonBrush)
-								.BorderBackgroundColor(this, &SLoreSourceControlConflictResolutionListRow::GetMineBackgroundColorSparse)
-								.Padding(4.f, 2.f)
-								[
-									SNew(SHorizontalBox)
-									+ SHorizontalBox::Slot()
-									.AutoWidth()
-									.HAlign(HAlign_Center)
-									.VAlign(VAlign_Top)
-									.Padding(0.f, 0.f, 2.f, 0.f)
-									[
-										SNew(SImage)
-										.Image(this, &SLoreSourceControlConflictResolutionListRow::GetMineCheckBoxImage)
-									]
-									+ SHorizontalBox::Slot()
-									.AutoWidth()
-									.VAlign(VAlign_Center)
-									[
-										SNew(SThumbnailSmall)
-										.AssetClass(Item->Mine.AssetClass)
-										.AssetColor(GetMineAssetColor())
-										.ThumbnailPath(Item->Mine.ThumbFileName)
-										.IsDeleted(Item->Mine.bDeleted)
-										.IsChecked(this, &SLoreSourceControlConflictResolutionListRow::IsCheckedMineCheckBoxState)
-									]
-								]
-							]
-						]
-						+ SHorizontalBox::Slot()
-						.AutoWidth()
-						.Padding(2.f)
-						[
-							SAssignNew(TheirsButton, SButton)
-							.ContentPadding(0.f)
-							.ButtonStyle(&FAppStyle::Get().GetWidgetStyle<FButtonStyle>("SimpleButton"))
-							.OnClicked(this, &SLoreSourceControlConflictResolutionListRow::OnClickedTheirs)
-							.ToolTipText(LOCTEXT("ToolTip_Theirs", "Keep incoming version (just merged or synced)."))
-							.Visibility_Lambda([this]() { return IsItemExpanded() ? EVisibility::Collapsed : EVisibility::Visible; })
-							[
-								SNew(SBorder)
-								.BorderImage(&ButtonBrush)
-								.BorderBackgroundColor(this, &SLoreSourceControlConflictResolutionListRow::GetTheirsBackgroundColorSparse)
-								.Padding(4.f, 2.f)
-								[
-									SNew(SHorizontalBox)
-									+ SHorizontalBox::Slot()
-									.AutoWidth()
-									.HAlign(HAlign_Center)
-									.VAlign(VAlign_Fill)
-									.Padding(0.f, 0.f, 2.f, 0.f)
-									[
-										SNew(SVerticalBox)
-										+ SVerticalBox::Slot()
-										.AutoHeight()
-										.VAlign(VAlign_Top)
-										[
-											SNew(SImage)
-											.Image(this, &SLoreSourceControlConflictResolutionListRow::GetTheirsCheckBoxImage)
-										]
-										+ SVerticalBox::Slot()
-										.VAlign(VAlign_Bottom)
-										.Padding(0.f, 0.f, 0.f, 2.f)
-										[
-											SNew(SAvatar)
-											.Identifier(NormalizeUserId(Item->Theirs.UserId))
-											.Description(Item->Theirs.UserName)
-											.ToolTipText(FText::FromString(Item->Theirs.UserName))
-										]
-									]
-									+ SHorizontalBox::Slot()
-									.AutoWidth()
-									.VAlign(VAlign_Center)
-									[
-										SNew(SThumbnailSmall)
-										.AssetClass(Item->Theirs.AssetClass)
-										.AssetColor(GetTheirsAssetColor())
-										.ThumbnailPath(Item->Theirs.ThumbFileName)
-										.IsDeleted(Item->Theirs.bDeleted)
-										.IsChecked(this, &SLoreSourceControlConflictResolutionListRow::IsCheckedTheirsCheckBoxState)
-									]
-								]
-							]
-						]
+						SelectButtonsBox
 					];
 			}
 		}
@@ -967,7 +909,7 @@ public:
 		return ItemContentWidget.ToSharedRef();
 	}
 
-	TSharedRef<ITableRow> GenerateRowForSummaryList(TSharedPtr<FKeyMineTheirs> InItem, const TSharedRef<STableViewBase>& OwnerTable)
+	TSharedRef<ITableRow> GenerateRowForSummaryList(TSharedPtr<FKeyValues> InItem, const TSharedRef<STableViewBase>& OwnerTable)
 	{
 		TSharedRef<ITableRow> Row =
 			SNew(SLoreSourceControlConflictResolutionPropertyListRow, OwnerTable)
@@ -976,7 +918,7 @@ public:
 		return Row;
 	}
 
-	TSharedRef<ITableRow> GenerateRowForModifiedList(TSharedPtr<FKeyMineTheirs> InItem, const TSharedRef<STableViewBase>& OwnerTable)
+	TSharedRef<ITableRow> GenerateRowForModifiedList(TSharedPtr<FKeyValues> InItem, const TSharedRef<STableViewBase>& OwnerTable)
 	{
 		TSharedRef<ITableRow> Row =
 			SNew(SLoreSourceControlConflictResolutionPropertyListRow, OwnerTable)
@@ -987,7 +929,7 @@ public:
 
 	virtual void ToggleExpansion() override
 	{
-		if (!Item->bMergeable)
+		if (IsVisibleExpanderArrow())
 		{
 			bExpanded = !bExpanded;
 		}
@@ -1009,64 +951,63 @@ public:
 	}
 
 public:
-	bool IsLoadedMine() const
+	EVisibility GetVisibilitySelectButton(int32 Index) const
 	{
-		return Item->ResolveState == EConflictResolveState::Mine || Item->ResolveState == EConflictResolveState::None;
+		// Read-only rows keep their children (focus buttons, tooltips) hit-testable, but the select button itself is not.
+		return IsInteractive() ? EVisibility::Visible : EVisibility::SelfHitTestInvisible;
+	}
+
+	EVisibility GetVisibilityCheckBox(int32 Index) const
+	{
+		return IsInteractive() ? EVisibility::Visible : EVisibility::Hidden;
 	}
 	
-	bool IsLoadedTheirs() const
+	bool IsInteractive() const
 	{
-		return Item->ResolveState == EConflictResolveState::Theirs;
+		return Item->ConflictState != EConflictState::None;
 	}
 
-	bool IsCheckedMineCheckBoxState() const
+	bool IsVisibleActions(int32 Index) const
 	{
-		return ResolveState.Get() == EConflictResolveState::Mine;
+		if (IsInteractive())
+		{
+			return IsCheckedCheckBoxState(Index);
+		}
+
+		// Without any revision on disk, as when comparing revisions, the actions are shown on the last revision
+		const bool bAnyLoaded = Item->Revisions.ContainsByPredicate([](const FLoreSourceControlConflictData::FRevision& Revision) { return Revision.bOnDisk; });
+		return bAnyLoaded ? IsLoaded(Index) : Index == Item->Revisions.Num() - 1;
 	}
 
-	bool IsCheckedTheirsCheckBoxState() const
+	bool IsLoaded(int32 Index) const
 	{
-		return ResolveState.Get() == EConflictResolveState::Theirs;
+		return Item->Revisions[Index].bOnDisk;
 	}
 
-	bool IsEnabledMineDiff() const
+	bool IsCheckedCheckBoxState(int32 Index) const
 	{
-		return IsCheckedMineCheckBoxState() && Controller->IsDiffable(Item->FileName) && !Item->Mine.bDeleted && !Item->Theirs.bDeleted;
+		return ResolveState.Get() == (Item->Revisions[Index].bYours ? EConflictResolveState::Mine : EConflictResolveState::Theirs);
 	}
 
-	bool IsEnabledMineFocusViewport() const
+	bool IsEnabledDiff(int32 Index) const
 	{
-		return IsCheckedMineCheckBoxState() && Controller->IsFocusableInViewport(Item->FileName) && !Item->Mine.bDeleted;
+		const bool bAnyDeleted = Item->Revisions.ContainsByPredicate([](const FLoreSourceControlConflictData::FRevision& Revision) { return Revision.bDeleted; });
+		return IsVisibleActions(Index) && CompareController->IsDiffable(Item->FileName) && !bAnyDeleted;
+	}
+
+	bool IsEnabledFocusViewport(int32 Index) const
+	{
+		return IsVisibleActions(Index) && CompareController->IsFocusableInViewport(Item->FileName) && !Item->Revisions[Index].bDeleted;
 	}
 	
-	bool IsEnabledMineFocusContentBrowser() const
+	bool IsEnabledFocusContentBrowser(int32 Index) const
 	{
-		return IsCheckedMineCheckBoxState() && Controller->IsFocusableInContentBrowser(Item->FileName) && !Item->Mine.bDeleted;
+		return IsVisibleActions(Index) && CompareController->IsFocusableInContentBrowser(Item->FileName) && !Item->Revisions[Index].bDeleted;
 	}
 	
-	bool IsEnabledMineFocusReferenceViewer() const
+	bool IsEnabledFocusReferenceViewer(int32 Index) const
 	{
-		return IsCheckedMineCheckBoxState() && Controller->IsFocusableInReferenceViewer(Item->FileName) && !Item->Mine.bDeleted;
-	}
-
-	bool IsEnabledTheirsDiff() const
-	{
-		return IsCheckedTheirsCheckBoxState() && Controller->IsDiffable(Item->FileName) && !Item->Theirs.bDeleted && !Item->Mine.bDeleted;
-	}
-	
-	bool IsEnabledTheirsFocusViewport() const
-	{
-		return IsCheckedTheirsCheckBoxState() && Controller->IsFocusableInViewport(Item->FileName) && !Item->Theirs.bDeleted;
-	}
-
-	bool IsEnabledTheirsFocusContentBrowser() const
-	{
-		return IsCheckedTheirsCheckBoxState() && Controller->IsFocusableInContentBrowser(Item->FileName) && !Item->Theirs.bDeleted;
-	}
-
-	bool IsEnabledTheirsFocusReferenceViewer() const
-	{
-		return IsCheckedTheirsCheckBoxState() && Controller->IsFocusableInReferenceViewer(Item->FileName) && !Item->Theirs.bDeleted;
+		return IsVisibleActions(Index) && CompareController->IsFocusableInReferenceViewer(Item->FileName) && !Item->Revisions[Index].bDeleted;
 	}
 
 	bool IsVisibleExpanderArrow() const
@@ -1082,7 +1023,14 @@ public:
 		}
 		else
 		{
-			return IsCheckedMineCheckBoxState() || IsCheckedTheirsCheckBoxState();
+			for (int32 Index = 0; Index < Item->Revisions.Num(); ++Index)
+			{
+				if (IsCheckedCheckBoxState(Index))
+				{
+					return true;
+				}
+			}
+			return false;
 		}
 	}
 
@@ -1091,25 +1039,18 @@ public:
 		return (ResolveState.Get() != EConflictResolveState::None);
 	}
 
-	void OnMineCheckBoxStateChanged(ECheckBoxState InCheckBoxState)
+	void OnCheckBoxStateChanged(ECheckBoxState InCheckBoxState, int32 Index)
 	{
-		if (InCheckBoxState == ECheckBoxState::Checked)
+		if (!IsInteractive())
 		{
-			BroadcastResolveState(EConflictResolveState::Mine);
+			return;
 		}
-		else if (IsCheckedMineCheckBoxState())
-		{
-			BroadcastResolveState(EConflictResolveState::None);
-		}
-	}
 
-	void OnTheirsCheckBoxStateChanged(ECheckBoxState InCheckBoxState)
-	{
 		if (InCheckBoxState == ECheckBoxState::Checked)
 		{
-			BroadcastResolveState(EConflictResolveState::Theirs);
+			BroadcastResolveState(Item->Revisions[Index].bYours ? EConflictResolveState::Mine : EConflictResolveState::Theirs);
 		}
-		else if (IsCheckedTheirsCheckBoxState())
+		else if (IsCheckedCheckBoxState(Index))
 		{
 			BroadcastResolveState(EConflictResolveState::None);
 		}
@@ -1121,15 +1062,9 @@ public:
 		ModifiedArea->SetVisibility(bIsExpanded && !ModifiedData.IsEmpty() ? EVisibility::Visible : EVisibility::Collapsed);
 	}
 
-	FReply OnClickedMine()
+	FReply OnClickedRevision(int32 Index)
 	{
-		OnMineCheckBoxStateChanged(ECheckBoxState::Checked);
-		return FReply::Handled();
-	}
-
-	FReply OnClickedTheirs()
-	{
-		OnTheirsCheckBoxStateChanged(ECheckBoxState::Checked);
+		OnCheckBoxStateChanged(ECheckBoxState::Checked, Index);
 		return FReply::Handled();
 	}
 
@@ -1159,58 +1094,75 @@ public:
 
 	FReply OnClickedVSCode()
 	{
+		if (Item->bMergeable && !IsInteractive())
+		{
+			CompareController->DiffVisualStudioCode(Item->FileName);
+			return FReply::Handled();
+		}
+
 		if (Item->bMergeable)
 		{
 			if (ResolveState.Get() == EConflictResolveState::Merge)
 			{
-				Controller->FocusVisualStudioCode(Item->FileName);
+				CompareController->FocusVisualStudioCode(Item->FileName);
 				return FReply::Handled();
 			}
 			if (ResolveState.Get() == EConflictResolveState::AutoMerge)
 			{
-				Controller->FocusVisualStudioCode(Item->FileName);
+				CompareController->FocusVisualStudioCode(Item->FileName);
 				return FReply::Handled();
 			}
 
-			Controller->MergeVisualStudioCode(Item->FileName);
+			if (ConflictController)
+			{
+				ConflictController->MergeVisualStudioCode(Item->FileName);
+			}
 			return FReply::Handled();
 		}
 
 		return FReply::Handled();
 	}
 
-	FSlateColor GetMineAssetColor() const
+	FText GetSelectButtonToolTip(int32 Index) const
 	{
-		return Item->Mine.bDeleted ? FLinearColor::Transparent : Item->Mine.AssetColor;
+		if (!IsInteractive())
+		{
+			return FText::GetEmpty();
+		}
+
+		if (Item->Revisions[Index].bYours)
+		{
+			return LOCTEXT("ToolTip_Mine", "Keep current version.");
+		}
+		else
+		{
+			return LOCTEXT("ToolTip_Theirs", "Keep incoming version (just merged or synced).");
+		}
 	}
 
-	FSlateColor GetTheirsAssetColor() const
+	FSlateColor GetAssetColor(int32 Index) const
 	{
-		return Item->Theirs.bDeleted ? FLinearColor::Transparent : Item->Theirs.AssetColor;
-	}
-	
-	FSlateColor GetMineBackgroundColorSparse() const
-	{
-		return IsCheckedMineCheckBoxState() ? FLinearColor::FromSRGBColor(FColor::FromHex("#263443")) : FStyleColors::Transparent;
+		const FLoreSourceControlConflictData::FRevision& Revision = Item->Revisions[Index];
+		return Revision.bDeleted ? FLinearColor::Transparent : Revision.AssetColor;
 	}
 
-	FSlateColor GetTheirsBackgroundColorSparse() const
+	FSlateColor GetBackgroundColorSparse(int32 Index) const
 	{
-		return IsCheckedTheirsCheckBoxState() ? FLinearColor::FromSRGBColor(FColor::FromHex("#263443")) : FStyleColors::Transparent;
+		return IsCheckedCheckBoxState(Index) ? FLinearColor::FromSRGBColor(FColor::FromHex("#263443")) : FStyleColors::Transparent;
 	}
 
-	FSlateColor GetMineBackgroundColorExpanded() const
+	FSlateColor GetBackgroundColorExpanded(int32 Index) const
 	{
-		return IsCheckedMineCheckBoxState() ? FLinearColor::FromSRGBColor(FColor::FromHex("#263443")) : FStyleColors::Panel;
-	}
-
-	FSlateColor GetTheirsBackgroundColorExpanded() const
-	{
-		return IsCheckedTheirsCheckBoxState() ? FLinearColor::FromSRGBColor(FColor::FromHex("#263443")) : FStyleColors::Panel;
+		return IsCheckedCheckBoxState(Index) ? FLinearColor::FromSRGBColor(FColor::FromHex("#263443")) : FStyleColors::Panel;
 	}
 
 	FText GetMergeableText() const
 	{
+		if (Item->bMergeable && !IsInteractive())
+		{
+			return LOCTEXT("Mergeable_CompareVSCode", "Compare in VS Code");
+		}
+
 		if (Item->bMergeable)
 		{
 			if (ResolveState.Get() == EConflictResolveState::Merge)
@@ -1230,6 +1182,11 @@ public:
 
 	FText GetMergeableToolTip() const
 	{
+		if (Item->bMergeable && !IsInteractive())
+		{
+			return LOCTEXT("Mergeable_CompareVSCode_ToolTip", "Click here to compare the revisions in your source code editor.");
+		}
+
 		if (Item->bMergeable)
 		{
 			if (ResolveState.Get() == EConflictResolveState::Merge)
@@ -1289,7 +1246,14 @@ public:
 
 	const FSlateBrush* GetVerseImage() const
 	{
-		return FAppStyle::Get().GetBrush("Icons.C++");
+		if (const ISlateStyle* SolarisEditorStyle = FSlateStyleRegistry::FindSlateStyle("SolarisEditorStyle"))
+		{
+			return SolarisEditorStyle->GetBrush("SolarisEditor.VerseIcon");
+		}
+		else
+		{
+			return FAppStyle::Get().GetBrush("Icons.C++");
+		}
 	}
 
 	const FSlateBrush* GetMergeableImage() const
@@ -1318,47 +1282,13 @@ public:
 		return FAppStyle::Get().GetBrush("Icons.CircleArrowUp");
 	}
 
-	const FSlateBrush* GetMineCheckBoxImage() const
+	const FSlateBrush* GetCheckBoxImage(int32 Index) const
 	{
 		const FCheckBoxStyle& AppStyle_RadioButton = FAppStyle::GetWidgetStyle<FCheckBoxStyle>("RadioButton");
 
-		bool bChecked = IsCheckedMineCheckBoxState();
-		bool bPressed = MineButton->IsPressed();
-		bool bHovered = MineButton->IsHovered();
-
-		if (bChecked)
-		{
-			if (bPressed)
-			{
-				return &AppStyle_RadioButton.CheckedPressedImage;
-			}
-			if (bHovered)
-			{
-				return &AppStyle_RadioButton.CheckedHoveredImage;
-			}
-			return &AppStyle_RadioButton.CheckedImage;
-		}
-		else
-		{
-			if (bPressed)
-			{
-				return &AppStyle_RadioButton.UncheckedPressedImage;
-			}
-			if (bHovered)
-			{
-				return &AppStyle_RadioButton.UncheckedHoveredImage;
-			}
-			return &AppStyle_RadioButton.UncheckedImage;
-		}
-	}
-
-	const FSlateBrush* GetTheirsCheckBoxImage() const
-	{
-		const FCheckBoxStyle& AppStyle_RadioButton = FAppStyle::GetWidgetStyle<FCheckBoxStyle>("RadioButton");
-
-		bool bChecked = IsCheckedTheirsCheckBoxState();
-		bool bPressed = TheirsButton->IsPressed();
-		bool bHovered = TheirsButton->IsHovered();
+		bool bChecked = IsCheckedCheckBoxState(Index);
+		bool bPressed = SelectButtons[Index]->IsPressed();
+		bool bHovered = SelectButtons[Index]->IsHovered();
 
 		if (bChecked)
 		{
@@ -1401,7 +1331,10 @@ private:
 	TWeakPtr<STableViewBase> ListWidget;
 
 	/** The controller that drives the widget. */
-	TSharedPtr<ILoreSourceControlConflictResolutionController> Controller;
+	TSharedPtr<ILoreSourceControlCompareController> CompareController;
+
+	/** The same controller, when the widget resolves conflicts */
+	TSharedPtr<ILoreSourceControlConflictResolutionController> ConflictController;
 
 	/** The item associated with this row. */
 	TSharedPtr<FLoreSourceControlConflictData> Item;
@@ -1423,17 +1356,14 @@ private:
 	TSharedPtr<SExpandableArea> SummaryArea;
 	TSharedPtr<SExpandableArea> ModifiedArea;
 
-	/** The 'mine' button */
-	TSharedPtr<SButton> MineButton;
-
-	/** The 'theirs' button */
-	TSharedPtr<SButton> TheirsButton;
+	/** The select button of each revision */
+	TArray<TSharedPtr<SButton>> SelectButtons;
 
 	/** The 'summary' data */
-	TArray<TSharedPtr<FKeyMineTheirs>> SummaryData;
+	TArray<TSharedPtr<FKeyValues>> SummaryData;
 
 	/** The 'modified' data */
-	TArray<TSharedPtr<FKeyMineTheirs>> ModifiedData;
+	TArray<TSharedPtr<FKeyValues>> ModifiedData;
 
 	/** The ResolveState */
 	TAttribute<EConflictResolveState> ResolveState;
@@ -1455,7 +1385,8 @@ public:
 	SLATE_BEGIN_ARGS(SLoreSourceControlConflictResolutionWidget) { }
 
 		SLATE_ARGUMENT(TSharedPtr<SWindow>, Window);
-		SLATE_ARGUMENT(TSharedPtr<ILoreSourceControlConflictResolutionController>, Controller);
+		SLATE_ARGUMENT(TSharedPtr<ILoreSourceControlCompareController>, CompareController);
+		SLATE_ARGUMENT(TSharedPtr<ILoreSourceControlConflictResolutionController>, ConflictController);
 
 	SLATE_END_ARGS()
 
@@ -1470,8 +1401,9 @@ public:
 		bPendingRefresh = false;
 		bPendingConfirm = false;
 
-		Controller = InArgs._Controller;
-		ConflictsChangedDelegate = Controller->RegisterSourceControlConflictsChanged(
+		CompareController = InArgs._CompareController;
+		ConflictController = InArgs._ConflictController;
+		ConflictsChangedDelegate = CompareController->RegisterSourceControlConflictsChanged(
 			FLoreSourceControlConflictsChanged::FDelegate::CreateSP(this, &SLoreSourceControlConflictResolutionWidget::OnSourceControlConflictsChanged)
 		);
 
@@ -1517,7 +1449,7 @@ public:
 	{
 		if (!IsEngineExitRequested())
 		{
-			Controller->UnregisterSourceControlConflictsChanged(ConflictsChangedDelegate);
+			CompareController->UnregisterSourceControlConflictsChanged(ConflictsChangedDelegate);
 			ConflictsChangedDelegate.Reset();
 		}
 	}
@@ -1609,7 +1541,7 @@ private:
 				.VAlign(VAlign_Center)
 				[
 					SNew(STextBlock)
-					.Text(LOCTEXT("NoConflicts", "Well done! There are no conflicts!"))
+					.Text(LOCTEXT("NoConflicts", "Nothing to see here..."))
 				]
 			];
 	}
@@ -1667,6 +1599,7 @@ private:
 	#endif
 
 		return SNew(SHorizontalBox)
+			.Visibility(this, &SLoreSourceControlConflictResolutionWidget::GetConflictControlsVisibility)
 			+ SHorizontalBox::Slot()
 			.Padding(4.f, 4.f)
 			[
@@ -1691,19 +1624,19 @@ private:
 						SNew(SButton)
 						.Text(LOCTEXT("Header_AllMine", "All Current"))
 						.ToolTipText_Lambda([this]() {
-							uint64 RevisionNumberTheirs = (Items.Num() > 0) ? Items[0]->Theirs.RevisionSequence : 0;
-							if (RevisionNumberTheirs > 0)
+							if (const FLoreSourceControlConflictData::FRevision* IncomingRevision = FindIncomingRevision())
 							{
-								const FString BranchName = Items[0]->Theirs.RevisionBranchName;
-								return FText::Format(
-									LOCTEXT("Header_AllMine_ToolTip", "The changes in revision {0} on '{1}' will be ignored in favor of your local conflicting changes."),
-									{ RevisionNumberTheirs, FText::FromString(BranchName)}
-								);
+								const uint64 RevisionNumberIncoming = IncomingRevision->RevisionSequence;
+								if (RevisionNumberIncoming > 0)
+								{
+									const FString BranchName = IncomingRevision->RevisionBranchName;
+									return FText::Format(
+										LOCTEXT("Header_AllMine_ToolTip", "The changes in revision {0} on '{1}' will be ignored in favor of your local conflicting changes."),
+										{ RevisionNumberIncoming, FText::FromString(BranchName)}
+									);
+								}
 							}
-							else
-							{
-								return FText::GetEmpty();
-							}
+							return FText::GetEmpty();
 						})
 						.OnClicked(this, &SLoreSourceControlConflictResolutionWidget::OnClickedAllMine)
 						.IsEnabled(this, &SLoreSourceControlConflictResolutionWidget::IsEnabledAllMine)
@@ -1716,19 +1649,19 @@ private:
 						SNew(SButton)
 							.Text(LOCTEXT("Header_AllTheirs", "All Incoming"))
 							.ToolTipText_Lambda([this]() {
-								uint64 RevisionNumberTheirs = (Items.Num() > 0) ? Items[0]->Theirs.RevisionSequence : 0;
-								if (RevisionNumberTheirs > 0)
+								if (const FLoreSourceControlConflictData::FRevision* IncomingRevision = FindIncomingRevision())
 								{
-									const FString BranchName = Items[0]->Theirs.RevisionBranchName;
-									return FText::Format(
-										LOCTEXT("Header_AllTheirs_ToolTip", "The changes in revision {0} on '{1}' will overwrite your local conflicting changes."),
-										{ RevisionNumberTheirs, FText::FromString(BranchName) }
-									);
+									const uint64 RevisionNumberIncoming = IncomingRevision->RevisionSequence;
+									if (RevisionNumberIncoming > 0)
+									{
+										const FString BranchName = IncomingRevision->RevisionBranchName;
+										return FText::Format(
+											LOCTEXT("Header_AllTheirs_ToolTip", "The changes in revision {0} on '{1}' will overwrite your local conflicting changes."),
+											{ RevisionNumberIncoming, FText::FromString(BranchName) }
+										);
+									}
 								}
-								else
-								{
-									return FText::GetEmpty();
-								}
+								return FText::GetEmpty();
 							})
 						.OnClicked(this, &SLoreSourceControlConflictResolutionWidget::OnClickedAllTheirs)
 						.IsEnabled(this, &SLoreSourceControlConflictResolutionWidget::IsEnabledAllTheirs)
@@ -1772,8 +1705,8 @@ private:
 		);
 
 		ListViewHeaderRow->AddColumn(
-			SHeaderRow::Column(SLoreSourceControlConflictResolutionWidgetDefs::ColumnID_MineTheirsLabel)
-			.DefaultLabel(LOCTEXT("ColumnLabel_MineTheirs", "Mine / Theirs"))
+			SHeaderRow::Column(SLoreSourceControlConflictResolutionWidgetDefs::ColumnID_RevisionsLabel)
+			.DefaultLabel(ConflictController ? LOCTEXT("ColumnLabel_MineTheirs", "Mine / Theirs") : LOCTEXT("ColumnLabel_OtherSelected", "Other / Selected"))
 			.FixedWidth(215)
 			.HAlignCell(HAlign_Right)
 		);
@@ -1809,6 +1742,7 @@ private:
 		return SNew(SBorder)
 			.BorderImage(FAppStyle::GetBrush("WhiteBrush"))
 			.BorderBackgroundColor(FStyleColors::Panel)
+			.Visibility(this, &SLoreSourceControlConflictResolutionWidget::GetConflictControlsVisibility)
 			[
 				SNew(SHorizontalBox)
 				+ SHorizontalBox::Slot()
@@ -1857,28 +1791,28 @@ public:
 
 	void OnDiff(const TSharedPtr<FLoreSourceControlConflictData>& InItem)
 	{
-		Controller->Diff(InItem->FileName);
+		CompareController->Diff(InItem->FileName);
 	}
 
 	void OnFocusViewport(const TSharedPtr<FLoreSourceControlConflictData>& InItem)
 	{
 		ApplySelectionsIfChanged(InItem);
 
-		Controller->FocusViewport(InItem->FileName);
+		CompareController->FocusViewport(InItem->FileName);
 	}
 
 	void OnFocusContentBrowser(const TSharedPtr<FLoreSourceControlConflictData>& InItem)
 	{
 		ApplySelectionsIfChanged(InItem);
 
-		Controller->FocusContentBrowser(InItem->FileName);
+		CompareController->FocusContentBrowser(InItem->FileName);
 	}
 
 	void OnFocusReferenceViewer(const TSharedPtr<FLoreSourceControlConflictData>& InItem)
 	{
 		ApplySelectionsIfChanged(InItem);
 
-		Controller->FocusReferenceViewer(InItem->FileName);
+		CompareController->FocusReferenceViewer(InItem->FileName);
 	}
 
 private:
@@ -1886,7 +1820,7 @@ private:
 
 	FText GetHeaderBarText() const
 	{
-		const FText& RevisionText = GetRevisionTextTheirsExtended();
+		const FText& RevisionText = GetRevisionTextIncomingExtended();
 		return FText::Format(LOCTEXT("Header_Bar_Text", "Conflicts with {0}"), RevisionText);
 	}
 
@@ -1898,8 +1832,8 @@ private:
 
 	FText GetResolveConflictsText() const
 	{
-		int32 NumConflicted = GetNumConflicted();
-		return FText::Format(LOCTEXT("Button_ResolveConflicts", "Resolve {0}|plural(one=Conflict,other=Conflicts)"), NumConflicted);
+		int32 NumInConflict = GetNumInConflict();
+		return FText::Format(LOCTEXT("Button_ResolveConflicts", "Resolve {0}|plural(one=Conflict,other=Conflicts)"), NumInConflict);
 	}
 
 	FText GetResolveConflictsToolTip() const
@@ -1917,11 +1851,17 @@ private:
 		return LOCTEXT("Button_ReloadLevel_ToolTip", "Reloads the level to apply your selection(s) in the viewport.");
 	}
 
-	FText GetRevisionTextTheirs() const
+	/** The incoming revision of the conflicts, which all come from the same merge or sync */
+	const FLoreSourceControlConflictData::FRevision* FindIncomingRevision() const
 	{
-		if (Items.Num() > 0)
+		return (Items.Num() > 0) ? Items[0]->Revisions.FindByPredicate([](const FLoreSourceControlConflictData::FRevision& Revision) { return !Revision.bYours; }) : nullptr;
+	}
+
+	FText GetRevisionTextIncoming() const
+	{
+		if (const FLoreSourceControlConflictData::FRevision* IncomingRevision = FindIncomingRevision())
 		{
-			uint64 RevisionNumber = Items[0]->Theirs.RevisionSequence;
+			uint64 RevisionNumber = IncomingRevision->RevisionSequence;
 			if (RevisionNumber != 0)
 			{
 				return FText::Format(LOCTEXT("Revision_Text", "{0}"), RevisionNumber);
@@ -1930,14 +1870,14 @@ private:
 		return FText::FromString(TEXT("?"));
 	}
 
-	FText GetRevisionTextTheirsExtended() const
+	FText GetRevisionTextIncomingExtended() const
 	{
-		if (Items.Num() > 0)
+		if (const FLoreSourceControlConflictData::FRevision* IncomingRevision = FindIncomingRevision())
 		{
-			const uint64 RevisionNumber = Items[0]->Theirs.RevisionSequence;
+			const uint64 RevisionNumber = IncomingRevision->RevisionSequence;
 			if (RevisionNumber != 0)
 			{
-				const FString BranchName = Items[0]->Theirs.RevisionBranchName;
+				const FString BranchName = IncomingRevision->RevisionBranchName;
 				return FText::Format(LOCTEXT("Revision_Text_Extended", "{0}@{1}"), { FText::FromString(BranchName), RevisionNumber });
 			}
 		}
@@ -1958,7 +1898,7 @@ private:
 	EVisibility GetConflictsUpcomingViewVisibility() const
 	{
 		int32 NumConflicted = GetNumConflicted();
-		int32 NumUpcoming = Controller->GetNumConflictsUpcoming();
+		int32 NumUpcoming = ConflictController ? ConflictController->GetNumConflictsUpcoming() : 0;
 		return (NumConflicted <= 0) && (NumUpcoming > 0) && !bPendingRefresh && !bPendingConfirm && IsAvailableLoreSourceControl()
 			? EVisibility::Visible
 			: EVisibility::Collapsed;
@@ -1967,7 +1907,7 @@ private:
 	EVisibility GetNoConflictsViewVisibility() const
 	{
 		int32 NumConflicted = GetNumConflicted();
-		int32 NumUpcoming = Controller->GetNumConflictsUpcoming();
+		int32 NumUpcoming = ConflictController ? ConflictController->GetNumConflictsUpcoming() : 0;
 		return (NumConflicted <= 0) && (NumUpcoming <= 0) && !bPendingRefresh && !bPendingConfirm && IsAvailableLoreSourceControl()
 			? EVisibility::Visible
 			: EVisibility::Collapsed;
@@ -1987,6 +1927,15 @@ private:
 			: EVisibility::Collapsed;
 	}
 
+	/** The header and footer bars are hidden when every item is read-only */
+	EVisibility GetConflictControlsVisibility() const
+	{
+		const bool bAnyInConflict = Items.ContainsByPredicate([](const TSharedPtr<FLoreSourceControlConflictData>& Item) { return Item->ConflictState != EConflictState::None; });
+		return bAnyInConflict
+			? EVisibility::Visible
+			: EVisibility::Collapsed;
+	}
+
 private:
 	/** Property accessors */
 
@@ -1995,9 +1944,24 @@ private:
 		return Items.Num();
 	}
 
+	int32 GetNumInConflict() const
+	{
+		int32 NumInConflict = 0;
+
+		for (const TSharedPtr<FLoreSourceControlConflictData>& Item : Items)
+		{
+			if (ConflictStates[Item->FileName] != EConflictState::None)
+			{
+				++NumInConflict;
+			}
+		}
+
+		return NumInConflict;
+	}
+
 	int32 GetNumRemaining() const
 	{
-		return GetNumConflicted() - GetNumResolved();
+		return GetNumInConflict() - GetNumResolved();
 	}
 
 	int32 GetNumMergeable() const
@@ -2022,7 +1986,8 @@ private:
 		for (const TSharedPtr<FLoreSourceControlConflictData>& Item : Items)
 		{
 			EConflictResolveState ResolveState = Selections[Item->FileName];
-			if (ResolveState != EConflictResolveState::None)
+			const bool bInConflict = ConflictStates[Item->FileName] != EConflictState::None;
+			if (ResolveState != EConflictResolveState::None && bInConflict)
 			{
 				++NumResolved;
 			}
@@ -2041,7 +2006,8 @@ private:
 			if (ResolveState == EConflictResolveState::Mine || ResolveState == EConflictResolveState::Theirs)
 			{
 				const bool bMergeable = Mergeable[Item->FileName];
-				if (!bMergeable)
+				const bool bInConflict = ConflictStates[Item->FileName] != EConflictState::None;
+				if (!bMergeable && bInConflict)
 				{
 					++NumSelected;
 				}
@@ -2126,6 +2092,7 @@ private:
 			for (TSharedPtr<FLoreSourceControlConflictData>& Item : Items)
 			{
 				Mergeable.Add(Item->FileName, Item->bMergeable);
+				ConflictStates.Add(Item->FileName, Item->ConflictState);
 
 				if (Item->bMergeable)
 				{
@@ -2145,6 +2112,7 @@ private:
 		else
 		{
 			Mergeable.Empty();
+			ConflictStates.Empty();
 			Selections.Empty();
 		}
 
@@ -2158,7 +2126,8 @@ private:
 		TSharedRef<ITableRow> Row =
 			SNew(SLoreSourceControlConflictResolutionListRow, OwnerTable)
 			.ConflictWidget(SharedThis(this))
-			.Controller(Controller)
+			.CompareController(CompareController)
+			.ConflictController(ConflictController)
 			.Item(InItem)
 			.IsVisibleSeperator_Lambda(
 				[this, InItem]()
@@ -2185,20 +2154,28 @@ private:
 				}
 			);
 
+		// Rows ask for their data only once shown, as a large list is mostly never scrolled to
+		CompareController->Request(InItem->FileName);
+
 		return Row;
 	}
 
 	FReply OnClickedResolveConflicts()
 	{
+		if (!ConflictController)
+		{
+			return FReply::Handled();
+		}
+
 		bool bConfirmNeeded = (GetNumTheirs() > 0);
-		if (!bConfirmNeeded || Controller->ShowConfirmModal())
+		if (!bConfirmNeeded || ConflictController->ShowConfirmModal())
 		{
 			TArray<FString> Changes;
 			if (ApplySelections(Changes, false))
 			{
 				bPendingConfirm = true;
 
-				Controller->Confirm(
+				ConflictController->Confirm(
 					FLoreSourceControlConflictsOperationCompleted::CreateSP(this, &SLoreSourceControlConflictResolutionWidget::OnCompleteResolveConflicts)
 				);
 			}
@@ -2220,7 +2197,8 @@ private:
 		for (TPair<FString, EConflictResolveState>& Pair : Selections)
 		{
 			const bool bMergeable = Mergeable[Pair.Key];
-			if (!bMergeable) // 'All Mine' doesn't apply to mergeable files.
+			const bool bInConflict = ConflictStates[Pair.Key] != EConflictState::None;
+			if (!bMergeable && bInConflict) // 'All Mine' doesn't apply to mergeable or read-only files.
 			{
 				Pair.Value = EConflictResolveState::Mine;
 			}
@@ -2234,7 +2212,8 @@ private:
 		for (TPair<FString, EConflictResolveState>& Pair : Selections)
 		{
 			const bool bMergeable = Mergeable[Pair.Key];
-			if (!bMergeable) // 'All Theirs' doesn't apply to mergeable files.
+			const bool bInConflict = ConflictStates[Pair.Key] != EConflictState::None;
+			if (!bMergeable && bInConflict) // 'All Theirs' doesn't apply to mergeable or read-only files.
 			{
 				Pair.Value = EConflictResolveState::Theirs;
 			}
@@ -2248,7 +2227,8 @@ private:
 		for (TPair<FString, EConflictResolveState>& Pair : Selections)
 		{
 			const bool bMergeable = Mergeable[Pair.Key];
-			if (!bMergeable) // 'Clear' doesn't apply to mergeable files.
+			const bool bInConflict = ConflictStates[Pair.Key] != EConflictState::None;
+			if (!bMergeable && bInConflict) // 'Clear' doesn't apply to mergeable or read-only files.
 			{
 				Pair.Value = EConflictResolveState::None;
 			}
@@ -2264,7 +2244,7 @@ private:
 	{
 		if (Result == EConflictOperationResult::Succeeded)
 		{
-			Controller->Refresh();
+			CompareController->Refresh();
 		}
 
 		bPendingConfirm = false;
@@ -2275,9 +2255,9 @@ private:
 
 	bool IsEnabledResolveConflicts() const
 	{
-		int32 NumConflicted = GetNumConflicted();
+		int32 NumInConflict = GetNumInConflict();
 		int32 NumResolved = GetNumResolved();
-		return (NumConflicted == NumResolved);
+		return (NumInConflict == NumResolved);
 	}
 
 	bool IsEnabledReloadLevel() const
@@ -2329,7 +2309,7 @@ private:
 		{
 			bPendingRefresh = true;
 
-			Controller->Refresh();
+			CompareController->Refresh();
 		}
 	}
 
@@ -2449,7 +2429,7 @@ private:
 			}
 		}
 
-		if (Controller->Resolve(ResolveMine, ResolveTheirs, bInteractive))
+		if (ConflictController && ConflictController->Resolve(ResolveMine, ResolveTheirs, bInteractive))
 		{
 			OutChanges.Append(ResolveMine);
 			OutChanges.Append(ResolveTheirs);
@@ -2462,7 +2442,10 @@ private:
 private:
 
 	/** The input/output controller */
-	TSharedPtr<ILoreSourceControlConflictResolutionController> Controller;
+	TSharedPtr<ILoreSourceControlCompareController> CompareController;
+
+	/** The same controller, when the widget resolves conflicts */
+	TSharedPtr<ILoreSourceControlConflictResolutionController> ConflictController;
 
 	/** The objects to display in the List View */
 	TArray<TSharedPtr<FLoreSourceControlConflictData>> Items;
@@ -2475,6 +2458,9 @@ private:
 
 	/** The Mergeable flag for each object in the List View */
 	TMap<FString, bool> Mergeable;
+
+	/** The ConflictState for each object in the List View */
+	TMap<FString, EConflictState> ConflictStates;
 
 	/** ListBox for displaying conflicting items */
 	TSharedPtr<SExpandableListView<TSharedPtr<FLoreSourceControlConflictData>>> ListView;
@@ -2497,7 +2483,15 @@ private:
 TSharedRef<SWidget> MakeLoreSourceControlConflictResolution(const TSharedPtr<ILoreSourceControlConflictResolutionController>& Controller)
 {
 	return SNew(SLoreSourceControlConflictResolutionWidget)
-		.Controller(Controller);
+		.CompareController(Controller)
+		.ConflictController(Controller);
+}
+
+/** Factory method */
+TSharedRef<SWidget> MakeLoreSourceControlCompare(const TSharedPtr<ILoreSourceControlCompareController>& Controller)
+{
+	return SNew(SLoreSourceControlConflictResolutionWidget)
+		.CompareController(Controller);
 }
 
 #undef LOCTEXT_NAMESPACE

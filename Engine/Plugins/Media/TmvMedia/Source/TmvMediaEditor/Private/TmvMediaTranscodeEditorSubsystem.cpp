@@ -12,7 +12,9 @@
 #include "HAL/FileManager.h"
 #include "IAssetTools.h"
 #include "Kismet/KismetSystemLibrary.h"
+#include "MediaErrorInfo.h"
 #include "MediaSource.h"
+#include "MediaSourceInspector.h"
 #include "Misc/App.h"
 #include "Misc/NamePermissionList.h"
 #include "Misc/PackageName.h"
@@ -20,7 +22,6 @@
 #include "Templates/UniquePtr.h"
 #include "Transcoder/ITmvMediaTranscodeJobManager.h"
 #include "Transcoder/ITmvMediaTranscodeJobRunner.h"
-#include "Transcoder/TmvMediaSourceProbe.h"
 #include "Transcoder/TmvMediaTranscodeJob.h"
 #include "Transcoder/TmvMediaTranscodeMuxer.h"
 #include "Transcoder/TmvMediaTranscodeSerialization.h"
@@ -29,6 +30,7 @@
 #include "UObject/Package.h"
 #include "UObject/StrongObjectPtr.h"
 #include "Utils/TmvMediaMessageContext.h"
+#include "Utils/TmvMediaTimeUtils.h"
 #include "Widgets/TmvMediaEditorTranscodeUtils.h"
 #include "Widgets/TmvMediaTranscodeNotification.h"
 #include "Widgets/TmvMediaTranscodeTaskMakeMediaSource.h"
@@ -37,6 +39,20 @@
 
 namespace UE::TmvMediaEditor::TranscodeSubsystem::Private
 {
+	/** How long the media player may take to open a source whose frame rate is probed. */
+	constexpr double FrameRateProbeTimeoutSeconds = 30.0;
+
+	/** Why the inspection of a probed source failed, one error per line. */
+	FString FormatOpenErrors(const FMediaSourceInspector& InInspector)
+	{
+		TArray<FString> Lines;
+		for (const FMediaErrorInfo& Error : InInspector.GetErrors())
+		{
+			Lines.Add(Error.PlayerName.IsNone() ? Error.Message : FString::Printf(TEXT("%s: %s"), *Error.PlayerName.ToString(), *Error.Message));
+		}
+		return FString::Join(Lines, TEXT("\n"));
+	}
+
 	FTmvMediaTranscodeJobInfo MakeJobInfo(const UTmvMediaTranscodeJob& InJob)
 	{
 		FTmvMediaTranscodeJobInfo Info;
@@ -423,16 +439,15 @@ UTmvMediaFrameRateProbeResult* UTmvMediaTranscodeEditorSubsystem::ProbeFrameRate
 	}
 
 	UTmvMediaFrameRateProbeResult* Result = NewObject<UTmvMediaFrameRateProbeResult>(this);
-	UTmvMediaSourceProbe* Probe = NewObject<UTmvMediaSourceProbe>(this);
-	if (!Probe->Open(MediaSource, PlayerName))
+	const TSharedRef<FMediaSourceInspector> Inspector = MakeShared<FMediaSourceInspector>();
+	if (!Inspector->Open(MediaSource, PlayerName, UE::TmvMediaEditor::TranscodeSubsystem::Private::FrameRateProbeTimeoutSeconds,
+		EMediaSourceInspectorWait::VideoFrameRate))
 	{
-		Result->SetError(PlayerName.IsNone()
-			? FString::Printf(TEXT("No media player could open '%s'."), *MediaSource->GetUrl())
-			: FString::Printf(TEXT("The %s player could not open '%s'."), *PlayerName.ToString(), *MediaSource->GetUrl()));
+		Result->SetError(UE::TmvMediaEditor::TranscodeSubsystem::Private::FormatOpenErrors(*Inspector));
 		return Result;
 	}
 
-	PendingProbes.Add(Probe, Result);
+	PendingProbes.Add({ Inspector, TStrongObjectPtr<UTmvMediaFrameRateProbeResult>(Result) });
 	if (!ProbeTickerHandle.IsValid())
 	{
 		ProbeTickerHandle = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateUObject(this, &UTmvMediaTranscodeEditorSubsystem::TickProbes));
@@ -444,38 +459,39 @@ bool UTmvMediaTranscodeEditorSubsystem::TickProbes(float InDeltaTime)
 {
 	// Completing a result runs script callbacks, which may start other probes or collect garbage: the finished probes
 	// are read and taken out first, and their results kept alive until they are completed.
-	struct FFinishedProbe
+	TArray<FPendingProbe> FinishedProbes;
+	for (int32 Index = 0; Index < PendingProbes.Num();)
 	{
-		TStrongObjectPtr<UTmvMediaFrameRateProbeResult> Result;
-		TOptional<FFrameRate> FrameRate;
-		FName PlayerName;
-	};
-	TArray<FFinishedProbe> FinishedProbes;
-	for (auto It = PendingProbes.CreateIterator(); It; ++It)
-	{
-		if (!It->Key || It->Key->Tick(InDeltaTime))
+		if (PendingProbes[Index].Inspector->Tick())
 		{
-			if (It->Value)
-			{
-				FinishedProbes.Add({ TStrongObjectPtr<UTmvMediaFrameRateProbeResult>(It->Value.Get()),
-					It->Key ? It->Key->GetFrameRate() : TOptional<FFrameRate>(), It->Key ? It->Key->GetPlayerName() : NAME_None });
-			}
-			It.RemoveCurrent();
-		}
-	}
-
-	for (const FFinishedProbe& Finished : FinishedProbes)
-	{
-		Finished.Result->PlayerName = Finished.PlayerName;
-		if (Finished.FrameRate.IsSet())
-		{
-			Finished.Result->SetValue(Finished.FrameRate.GetValue());
+			FinishedProbes.Add(MoveTemp(PendingProbes[Index]));
+			PendingProbes.RemoveAt(Index);
 		}
 		else
 		{
-			Finished.Result->SetError(Finished.PlayerName.IsNone()
-				? FString(TEXT("No media player opened the media source (the LogMediaUtils log says why)."))
-				: FString::Printf(TEXT("The %s player reported no frame rate for the media source."), *Finished.PlayerName.ToString()));
+			++Index;
+		}
+	}
+
+	for (const FPendingProbe& Finished : FinishedProbes)
+	{
+		const FMediaSourceInspector& Inspector = *Finished.Inspector;
+		if (!Inspector.HasSucceeded())
+		{
+			Finished.Result->PlayerName = Inspector.GetErrors().IsEmpty() ? NAME_None : Inspector.GetErrors()[0].PlayerName;
+			Finished.Result->SetError(UE::TmvMediaEditor::TranscodeSubsystem::Private::FormatOpenErrors(Inspector));
+			continue;
+		}
+		const FMediaSourceInfo& Info = Inspector.GetInfo();
+		Finished.Result->PlayerName = Info.PlayerName;
+		const FMediaSourceVideoFormat* VideoFormat = Info.GetPlayedVideoFormat();
+		if (VideoFormat != nullptr && VideoFormat->FrameRate > 0.0f)
+		{
+			Finished.Result->SetValue(UE::TmvMedia::TimeUtils::GetFrameRate(VideoFormat->FrameRate));
+		}
+		else
+		{
+			Finished.Result->SetError(FString::Printf(TEXT("The %s player reported no frame rate for the media source."), *Info.PlayerName.ToString()));
 		}
 	}
 
@@ -496,22 +512,15 @@ void UTmvMediaTranscodeEditorSubsystem::CancelProbes()
 	}
 
 	// The probes are closed and their results kept alive first: completing a result runs script callbacks.
-	TArray<TStrongObjectPtr<UTmvMediaFrameRateProbeResult>> UnfinishedResults;
-	for (const TPair<TObjectPtr<UTmvMediaSourceProbe>, TObjectPtr<UTmvMediaFrameRateProbeResult>>& Unfinished : PendingProbes)
-	{
-		if (Unfinished.Key)
-		{
-			Unfinished.Key->Close();
-		}
-		if (Unfinished.Value)
-		{
-			UnfinishedResults.Emplace(Unfinished.Value.Get());
-		}
-	}
+	TArray<FPendingProbe> UnfinishedProbes = MoveTemp(PendingProbes);
 	PendingProbes.Reset();
-	for (const TStrongObjectPtr<UTmvMediaFrameRateProbeResult>& Result : UnfinishedResults)
+	for (const FPendingProbe& Unfinished : UnfinishedProbes)
 	{
-		Result->SetError(TEXT("The transcode subsystem was shut down before the frame rate was known."));
+		Unfinished.Inspector->Close();
+	}
+	for (const FPendingProbe& Unfinished : UnfinishedProbes)
+	{
+		Unfinished.Result->SetError(TEXT("The transcode subsystem was shut down before the frame rate was known."));
 	}
 }
 

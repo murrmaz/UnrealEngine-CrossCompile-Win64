@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "QueryEngine/QueryCreatedTable.h"
 #include "QueryEngine/QueryExecutor.h"
 #include "QueryEngine/QueryHandleIdentity.h"
 #include "QueryEngine/QueryHandleTable.h"
@@ -61,7 +62,7 @@ protected:
 	virtual FQueryRegistration& AddQueryRegistration(TUniquePtr<FQueryRegistration>&& Registration) override;
 	virtual FQueryRegistration* ReinitializeQueryRegistration(UPTRINT Function, const ANSICHAR* Name) override;
 	virtual FQueryRegistration& FindQueryRegistrationByAddress(UPTRINT Function) override;
-	virtual FQueryHash FindOrAddQuery(FQueryRegistration& Registration, FQueryRequest&& Query) override;
+	virtual FQueryHash FindOrAddQuery(FQueryRegistration& Registration, const FQueryHash& Identity, FMemoryView Arguments, TConstArrayView<FQueryHash> InputHandles) override;
 
 private:
 	// Calls the function of every FQueryRegistrar, then finalizes every registration. Can be called again.
@@ -80,6 +81,10 @@ private:
 
 	// Queues the query to run, and demands its input handles.
 	void QueueToRun(FExecutionRecord& Record);
+
+	// Puts what a finished run came back with into the query's record: the handles it made with what they are bound to,
+	// and the handles it opened. The handles of its last run that it did not make again are orphaned.
+	void FinishQuery(FQueryRunOutcome& Outcome);
 
 	// Moves each of RecordsToAdvance as far as it can go, until there is none
 	void AdvanceRecords();
@@ -106,7 +111,7 @@ private:
 
 	// Pending to orphaned, for each of OldHandles that is not in NewHandles, and its metadata.
 	// Asserts that no queued or checked query waits on one: what led it there should have run again first.
-	void OrphanHandles(const TArray<FHandleIndex>& OldHandles, const TArray<FHandleIndex>& NewHandles);
+	void OrphanHandles(TConstArrayView<FHandleIndex> OldHandles, TConstArrayView<FHandleIndex> NewHandles);
 
 	// The entry at the end of the forwarding chain. Asserts that none on the way is orphaned.
 	// bOutForwarded: the handle is not that entry
@@ -152,6 +157,7 @@ private:
 	TArray<FExecutionRecord*> ExternalRecords;
 	FHandleTable Handles;
 	FOpenedHandleTable OpenedHandles;
+	FCreatedHandleTable CreatedHandles;
 	TMap<FQueryHash, TArray64<uint8>> Contents;
 
 	// Counts the calls of BeginSession

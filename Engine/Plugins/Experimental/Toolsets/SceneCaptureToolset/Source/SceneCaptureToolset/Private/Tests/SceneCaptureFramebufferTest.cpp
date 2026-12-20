@@ -61,6 +61,51 @@ void FSceneCaptureFramebufferSpec::Define()
 		}
 	});
 
+	It(TEXT("EncodesLinearHalfFloatSDRFramebuffersAsSRGB"), [this]()
+	{
+		FImage Framebuffer;
+		Framebuffer.Init(1, 1, ERawImageFormat::RGBA16F, EGammaSpace::Linear);
+		Framebuffer.AsRGBA16F()[0] = FFloat16Color(FLinearColor(0.18f, 0.5f, 1.0f, 1.0f));
+		const TValueOrError<TArray<FColor>, FString> Output = UE::SceneCaptureToolset::ConvertFramebufferToSDR(Framebuffer, /*bHDR=*/false, EDisplayOutputFormat::SDR_sRGB);
+		if (TestTrue(*FString::Printf(TEXT("Half_Converted: %s"), Output.HasError() ? *Output.GetError() : TEXT("")), Output.HasValue()))
+		{
+			TestEqual(TEXT("Half_StandardSRGBQuantization"), Output.GetValue()[0], FColor(118, 188, 255, 255));
+		}
+	});
+
+	It(TEXT("KeepsDisplayValuesOfOtherSDRFramebufferFormats"), [this]()
+	{
+		FImage Framebuffer;
+		Framebuffer.Init(1, 1, ERawImageFormat::RGBA32F, EGammaSpace::Linear);
+		Framebuffer.AsRGBA32F()[0] = FLinearColor(0.18f, 0.5f, 1.0f, 1.0f);
+		const TValueOrError<TArray<FColor>, FString> Output = UE::SceneCaptureToolset::ConvertFramebufferToSDR(Framebuffer, /*bHDR=*/false, EDisplayOutputFormat::SDR_sRGB);
+		if (TestTrue(*FString::Printf(TEXT("Display_Converted: %s"), Output.HasError() ? *Output.GetError() : TEXT("")), Output.HasValue()))
+		{
+			TestEqual(TEXT("Display_Unchanged"), Output.GetValue()[0], FColor(46, 128, 255, 255));
+		}
+	});
+
+	It(TEXT("ScalesDownToFitTheLongestEdgeKeepingAspect"), [this]()
+	{
+		TArray<FColor> Pixels;
+		Pixels.Init(FColor(10, 20, 30, 255), 8 * 4);
+		FIntPoint Size(8, 4);
+		TestTrue(TEXT("Scale_Scaled"), UE::SceneCaptureToolset::ScaleDownToFit(Pixels, Size, 4));
+		TestEqual(TEXT("Scale_Size"), Size, FIntPoint(4, 2));
+		TestEqual(TEXT("Scale_PixelCount"), Pixels.Num(), 4 * 2);
+
+		TestFalse(TEXT("Fit_NotScaled"), UE::SceneCaptureToolset::ScaleDownToFit(Pixels, Size, 4));
+		TestEqual(TEXT("Fit_SizeUnchanged"), Size, FIntPoint(4, 2));
+		TestEqual(TEXT("Fit_PixelCountUnchanged"), Pixels.Num(), 4 * 2);
+
+		// A very thin image keeps at least one pixel on its short edge.
+		TArray<FColor> Thin;
+		Thin.Init(FColor::White, 100 * 1);
+		FIntPoint ThinSize(100, 1);
+		TestTrue(TEXT("Thin_Scaled"), UE::SceneCaptureToolset::ScaleDownToFit(Thin, ThinSize, 10));
+		TestEqual(TEXT("Thin_Size"), ThinSize, FIntPoint(10, 1));
+	});
+
 	It(TEXT("DecodesPQUsingScreenshotLuminanceUnits"), [this]()
 	{
 		for (EDisplayOutputFormat Format : { EDisplayOutputFormat::HDR_ST2084, EDisplayOutputFormat::HDR_ACES_2000nit_ST2084_DEPRECATED })

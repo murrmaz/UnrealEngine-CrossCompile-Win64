@@ -7,6 +7,8 @@
 #include "Math/Color.h"
 #include "MediaSampleSource.h"
 #include "Misc/Guid.h"
+#include "Misc/Optional.h"
+#include "Misc/Timecode.h"
 #include "Templates/RefCounting.h"
 #include "Templates/SharedPointer.h"
 #include "TextureResource.h"
@@ -18,6 +20,7 @@
 
 class IMediaTextureSample;
 class UMediaTexture;
+struct FMediaTextureFrame;
 struct FPriorSamples;
 
 enum class EMediaTextureOutputProtection;
@@ -118,6 +121,15 @@ public:
 	/** Render the texture using the cached FRenderParams. Call from render thread only. */
 	void JustInTimeRender();
 
+	/**
+	 * Read back the frame the texture shows. Render thread only.
+	 *
+	 * @param OutFrame The frame read.
+	 * @param OutError Why the frame could not be read.
+	 * @return False if the texture shows no media sample or its frame cannot be read back.
+	 */
+	bool ReadShownFrame(FRHICommandListImmediate& RHICmdList, FMediaTextureFrame& OutFrame, FString& OutError);
+
 public:
 
 	//~ FRenderTarget interface
@@ -216,6 +228,12 @@ private:
 
 	/** Whether the texture has been cleared. */
 	bool Cleared;
+
+	/** Time of the media sample the texture shows; unset while it shows none. Render thread only. */
+	TOptional<FMediaTimeStamp> ShownSampleTime;
+
+	/** Timecode of the media sample the texture shows. Render thread only. */
+	TOptional<FTimecode> ShownSampleTimecode;
 
 	/** Tracks the current clear color. */
 	FLinearColor CurrentClearColor;

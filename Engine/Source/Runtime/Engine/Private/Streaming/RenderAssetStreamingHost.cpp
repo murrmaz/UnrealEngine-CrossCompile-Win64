@@ -4,7 +4,6 @@
 #include "Streaming/IRenderAssetStreamingHost.h"
 #include "ContentStreaming.h"
 #include "Engine/StreamableRenderAsset.h"
-#include "RenderAssetUpdate.h"
 #include "Streaming/SimpleStreamableAssetManager.h"
 #include "Streaming/StreamingManagerTexture.h"
 
@@ -23,31 +22,6 @@ static struct FEngineRenderAssetStreamingHost final : IRenderAssetStreamingHost
 		return IStreamingManager::Get().IsRenderAssetStreamingEnabled(Type);
 	}
 
-	virtual void Link(UStreamableRenderAsset* Asset) override
-	{
-		IStreamingManager::Get().GetRenderAssetStreamingManager().AddStreamingRenderAsset(Asset);
-	}
-
-	virtual void Unlink(UStreamableRenderAsset* Asset) override
-	{
-		IStreamingManager::Get().GetRenderAssetStreamingManager().RemoveStreamingRenderAsset(Asset);
-	}
-
-	virtual bool IsFullyStreamedIn(UStreamableRenderAsset* Asset) override
-	{
-		return IStreamingManager::Get().GetRenderAssetStreamingManager().IsFullyStreamedIn(Asset);
-	}
-
-	virtual void Update(UStreamableRenderAsset* Asset) override
-	{
-		IStreamingManager::Get().GetRenderAssetStreamingManager().UpdateIndividualRenderAsset(Asset);
-	}
-
-	virtual void OnUpdateAbandoned(UStreamableRenderAsset* Asset, TRefCountPtr<FRenderAssetUpdate>& Update) override
-	{
-		IStreamingManager::Get().GetRenderAssetStreamingManager().OnRenderAssetUpdateAbandoned(Asset, Update);
-	}
-
 	virtual void Untrack(UStreamableRenderAsset* Asset) override
 	{
 		TrackRenderAssetEvent(nullptr, Asset, false, nullptr);
@@ -64,11 +38,6 @@ static struct FEngineRenderAssetStreamingHost final : IRenderAssetStreamingHost
 		{
 			FSimpleStreamableAssetManager::QueueRegisteredAssetHandleRelease(Handle);
 		}
-	}
-
-	virtual void MarkMountedStateDirty(FIoFilenameHash FilenameHash) override
-	{
-		IStreamingManager::Get().GetRenderAssetStreamingManager().MarkMountedStateDirty(FilenameHash);
 	}
 
 	virtual bool IsSimpleStreamableAssetManagerEnabled() override

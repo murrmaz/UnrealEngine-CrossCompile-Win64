@@ -19,8 +19,9 @@ namespace UE::AIE::TimePosing
 
 	/**
 	 * Time Posing display color at InFrame (focused local ticks): the Center color in the full-weight band,
-	 * and the timeline background (theme Panel color) blended toward the Falloff color by the exact weight
-	 * in the falloff bands. Keeps InNormalColor's alpha. Unset outside the window.
+	 * and the timeline background (theme Panel color) blended toward the Falloff color by the weight in the
+	 * falloff bands, starting from the TimePosing.BandOpacityOffset CVar at zero weight. Keeps InNormalColor's
+	 * alpha. Unset outside the window.
 	 */
 	SEQUENCERANIMTOOLS_API TOptional<FLinearColor> GetTimePosingColor(const UTimePosingData& InData, FFrameNumber InFrame, const FLinearColor& InNormalColor);
 

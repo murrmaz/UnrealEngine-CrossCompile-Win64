@@ -174,6 +174,12 @@ uint32 ComputeGrassMapGenerationHash(const ULandscapeComponent* Component, UMate
 
 	// we only include material and texture hashes in editor (there is no automatic detection of changes in non-editor builds)
 #if WITH_EDITOR
+	// A cooked component has no texture sources to detect changes from: its grass data is final, so it is never outdated
+	if (UE::Landscape::Private::IsCookedForEditor(*Component))
+	{
+		return Component->GrassData->GenerationHash;
+	}
+
 	// Take into account any material state change : (excluding texture state)
 	Hash = FCrc::TypeCrc32(Material->ComputeAllStateCRC(), Hash);
 

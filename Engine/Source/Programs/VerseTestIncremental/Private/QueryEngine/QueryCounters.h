@@ -12,15 +12,19 @@ struct FQueryCounters
 	uint64 NumRevalidated = 0;
 	uint64 NumReusedFinished = 0;
 	uint64 NumReusedInProgress = 0;
+	uint64 NumOpened = 0; // Handles the runs read, each once per run
+	uint64 NumCreated = 0; // Handles the runs made, their outputs among them
 
 	FQueryCounters operator+(const FQueryCounters& Other) const
 	{
-		return FQueryCounters{NumRun + Other.NumRun, NumRevalidated + Other.NumRevalidated, NumReusedFinished + Other.NumReusedFinished, NumReusedInProgress + Other.NumReusedInProgress};
+		return FQueryCounters{NumRun + Other.NumRun, NumRevalidated + Other.NumRevalidated, NumReusedFinished + Other.NumReusedFinished, NumReusedInProgress + Other.NumReusedInProgress,
+			NumOpened + Other.NumOpened, NumCreated + Other.NumCreated};
 	}
 
 	FQueryCounters operator-(const FQueryCounters& Other) const
 	{
-		return FQueryCounters{NumRun - Other.NumRun, NumRevalidated - Other.NumRevalidated, NumReusedFinished - Other.NumReusedFinished, NumReusedInProgress - Other.NumReusedInProgress};
+		return FQueryCounters{NumRun - Other.NumRun, NumRevalidated - Other.NumRevalidated, NumReusedFinished - Other.NumReusedFinished, NumReusedInProgress - Other.NumReusedInProgress,
+			NumOpened - Other.NumOpened, NumCreated - Other.NumCreated};
 	}
 };
 

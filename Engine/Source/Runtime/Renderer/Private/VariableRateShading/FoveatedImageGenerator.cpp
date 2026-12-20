@@ -13,7 +13,7 @@
 #include "IEyeTracker.h"
 #include "IHeadMountedDisplay.h"
 #include "SceneRendering.h"
-#include "UnrealEngine.h"
+#include "Engine/Engine.h"
 
 /* CVar values used to control generator behavior */
 

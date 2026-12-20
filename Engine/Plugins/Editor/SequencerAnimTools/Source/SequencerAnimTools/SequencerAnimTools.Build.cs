@@ -28,6 +28,7 @@ public class SequencerAnimTools: ModuleRules
 		PrivateDependencyModuleNames.AddRange(
 			new string[]
 			{
+				"AnimationGhosting",
 				"AppFramework",
 				"CoreUObject",
 				"Constraints",

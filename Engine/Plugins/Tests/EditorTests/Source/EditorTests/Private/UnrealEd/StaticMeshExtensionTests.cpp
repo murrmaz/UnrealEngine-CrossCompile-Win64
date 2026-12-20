@@ -3,17 +3,15 @@
 
 #include "AI/Navigation/NavCollisionBase.h"
 #include "AI/NavigationSystemBase.h"
-#include "AssetCompilingManager.h"
 #include "Components/StaticMeshComponent.h"
 #include "CoreMinimal.h"
 #include "DistanceFieldAtlas.h"
 #include "EditorFramework/AssetImportData.h"
 #include "Engine/CollisionProfile.h"
-#include "Engine/IStaticMeshBuildHost.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/StaticMeshBuildEditorEvents.h"
 #include "Engine/StaticMeshExtension.h"
 #include "Engine/StaticMeshRenderResources.h"
-#include "HAL/IConsoleManager.h"
 #include "HAL/PlatformProcess.h"
 #include "Interfaces/ITargetPlatform.h"
 #include "Interfaces/ITargetPlatformManagerModule.h"
@@ -463,64 +461,14 @@ bool FStaticMeshExtensionNavCollisionTest::RunTest(const FString& Parameters)
 }
 
 /**
- * The post load creates the body setup of a mesh that has none, and the navigation collision of a mesh with navigation data: the editor
- * build's first step does it before the async step that reads them, and without the editor build or an async step, as in a game, the
- * mesh's partial post load does.
+ * Editor post load creates the collision objects before the async step that reads them.
+ * System.Engine.StaticMesh.PostLoadWithoutEditorBuild covers the game path in Engine.
  */
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStaticMeshExtensionPostLoadTest, "Editor.Meshes.StaticMesh.Extension.PostLoad", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
 bool FStaticMeshExtensionPostLoadTest::RunTest(const FString& Parameters)
 {
 	using namespace UE::Private::StaticMeshExtensionTest;
-
-	auto PostLoad = [](UStaticMesh* StaticMesh)
-	{
-		StaticMesh->SetFlags(RF_NeedPostLoad);
-		StaticMesh->ConditionalPostLoad();
-		FStaticMeshCompilingManager::Get().FinishCompilation({ StaticMesh });
-	};
-
-	// Without the editor build, as in a game: the mesh's partial post load creates the objects
-	{
-		// A game's post load runs on the game thread, with no async step
-		IConsoleVariable* AsyncCompilation = IConsoleManager::Get().FindConsoleVariable(TEXT("Editor.AsyncStaticMeshCompilation"));
-		UTEST_NOT_NULL(TEXT("The async static mesh compilation setting"), AsyncCompilation);
-		const int32 AsyncCompilationBefore = AsyncCompilation->GetInt();
-
-		IStaticMeshBuildHost& EngineHost = UStaticMesh::GetBuildHost();
-		// No async post load or build may be calling the host while it changes.
-		FAssetCompilingManager::Get().FinishAllCompilation();
-		UStaticMesh::SetBuildHost(nullptr);
-		AsyncCompilation->Set(0, ECVF_SetByCode);
-		ON_SCOPE_EXIT
-		{
-			AsyncCompilation->Set(AsyncCompilationBefore, ECVF_SetByCode);
-			FAssetCompilingManager::Get().FinishAllCompilation();
-			UStaticMesh::SetBuildHost(&EngineHost);
-		};
-
-		UTEST_FALSE(TEXT("No async static mesh compilation"), FStaticMeshCompilingManager::Get().IsAsyncStaticMeshCompilationEnabled());
-
-		UStaticMesh* StaticMesh = CreateMesh();
-		UTEST_TRUE(TEXT("A new mesh has navigation data"), (bool)StaticMesh->bHasNavigationData);
-		UTEST_NULL(TEXT("A new mesh has no body setup"), StaticMesh->GetPartial<FStaticMeshEngineData>().GetBodySetup());
-		PostLoad(StaticMesh);
-		UTEST_NOT_NULL(TEXT("No editor build: body setup"), StaticMesh->GetPartial<FStaticMeshEngineData>().GetBodySetup());
-		UTEST_TRUE(TEXT("No editor build: BlockAll profile"), StaticMesh->GetPartial<FStaticMeshEngineData>().GetBodySetup()->DefaultInstance.GetCollisionProfileName() == UCollisionProfile::BlockAll_ProfileName);
-		UTEST_NOT_NULL(TEXT("No editor build: navigation collision"), StaticMesh->GetPartial<FStaticMeshEngineData>().GetNavCollision());
-
-		UBodySetup* BodySetup = StaticMesh->GetPartial<FStaticMeshEngineData>().GetBodySetup();
-		UNavCollisionBase* NavCollision = StaticMesh->GetPartial<FStaticMeshEngineData>().GetNavCollision();
-		PostLoad(StaticMesh);
-		UTEST_TRUE(TEXT("No editor build, loaded again: the body setup stays"), StaticMesh->GetPartial<FStaticMeshEngineData>().GetBodySetup() == BodySetup);
-		UTEST_TRUE(TEXT("No editor build, loaded again: the navigation collision stays"), StaticMesh->GetPartial<FStaticMeshEngineData>().GetNavCollision() == NavCollision);
-
-		UStaticMesh* NoNavigation = CreateMesh();
-		NoNavigation->bHasNavigationData = false;
-		PostLoad(NoNavigation);
-		UTEST_NOT_NULL(TEXT("No navigation data: body setup"), NoNavigation->GetPartial<FStaticMeshEngineData>().GetBodySetup());
-		UTEST_NULL(TEXT("No navigation data: no navigation collision"), NoNavigation->GetPartial<FStaticMeshEngineData>().GetNavCollision());
-	}
 
 	// With the editor build, which reads them in its async step: its first step creates them
 	{
@@ -877,11 +825,11 @@ bool FStaticMeshRenderResourcesTest::RunTest(const FString& Parameters)
 		UTEST_EQUAL(TEXT("Serialize: same LOD count"), Loaded.LODResources.Num(), RenderData->LODResources.Num());
 	}
 
-	// FRenderDataEngine::ResolveSectionInfo, which the cook's post load calls directly
+	// Resolve section info through the editor interface used in the cook's post load.
 	UTEST_TRUE(TEXT("The render data has a LOD"), RenderData->LODResources.Num() > 0);
 	const float ScreenSize = RenderData->ScreenSize[0].Default;
 	RenderData->ScreenSize[0].Default = -1.0f;
-	UE::StaticMesh::FRenderDataEngine::ResolveSectionInfo(*RenderData, StaticMesh);
+	IStaticMeshBuildEditorEvents::Get(StaticMesh).ResolveSectionInfo(*RenderData);
 	UTEST_EQUAL(TEXT("ResolveSectionInfo: the first LOD's screen size is set again"), RenderData->ScreenSize[0].Default, ScreenSize);
 
 	// Release and init

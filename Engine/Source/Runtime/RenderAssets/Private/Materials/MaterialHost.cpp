@@ -54,9 +54,11 @@ static struct FDefaultMaterialHost final : IMaterialHost
 	virtual void OnAllMaterialRenderStateInvalidated() override {}
 
 	virtual IAllocatedVirtualTexture* AllocateVirtualTexture(FRHICommandListBase&, const FAllocatedVTDescription&) override { return nullptr; }
+	virtual IAllocatedVirtualTexture* TryAllocateVirtualTexture(FRHICommandListBase&, FAllocatedVTDescription const&, FVTAllocationFallback&) override { return nullptr; }
 	virtual void DestroyVirtualTexture(IAllocatedVirtualTexture*) override {}
 	virtual void AddVirtualTextureProducerDestroyedCallback(const FVirtualTextureProducerHandle&, FVTProducerDestroyedFunction*, void*) override {}
 	virtual uint32 RemoveAllVirtualTextureProducerDestroyedCallbacks(const void*) override { return 0; }
+	virtual void AddVirtualTextureDeferredAllocationCallback(FVTDeferredAllocationFunction*, void*) override {}
 	virtual void InvalidatePathTracedOutputForMaterialParameter() override {}
 	virtual void NotifyMaterialFallbackProxiesMaterialized(TConstArrayView<const UMaterialInterface*>, bool) override {}
 

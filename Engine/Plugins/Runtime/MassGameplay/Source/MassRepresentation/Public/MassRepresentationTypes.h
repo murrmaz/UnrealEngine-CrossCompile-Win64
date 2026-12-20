@@ -3,12 +3,14 @@
 
 #pragma once
 
+#include "MassLogging.h"
 #include "MassLODTypes.h"
 #include "Mass/EntityHandle.h"
 #include "Engine/DataTable.h"
 #include "Misc/MTAccessDetector.h"
 #include "InstanceDataTypes.h"
 #include "Experimental/Containers/RobinHoodHashTable.h"
+#include "Stats/Stats.h"
 #include "UObject/ObjectKey.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Math/MathFwd.h"
@@ -19,9 +21,14 @@
 class UMaterialInterface;
 class UStaticMesh;
 struct FMassLODSignificanceRange;
-class UMassVisualizationComponent;
+class UMassRepresentationSubsystem;
 
 DECLARE_LOG_CATEGORY_EXTERN(LogMassRepresentation, Log, All);
+
+DECLARE_DWORD_COUNTER_STAT_EXTERN(TEXT("VisualizationComp Instances Removed")
+	, STAT_Mass_VisualizationComponent_InstancesRemovedNum, STATGROUP_Mass, MASSREPRESENTATION_API);
+DECLARE_DWORD_COUNTER_STAT_EXTERN(TEXT("VisualizationComp Instances Added")
+	, STAT_Mass_VisualizationComponent_InstancesAddedNum, STATGROUP_Mass, MASSREPRESENTATION_API);
 
 namespace UE::Mass::ProcessorGroupNames
 {
@@ -123,6 +130,9 @@ namespace UE::Mass::Representation
 
 	/** True when Mass-owned static-mesh visualization renders through MassEngine dynamic ISM groups instead of UInstancedStaticMeshComponent. */
 	UE_API bool ShouldUseMassEngineISM();
+
+	/** Resets per-frame visualization instance add/remove counters once per GFrameNumber. */
+	UE_API void ResetVisualizationInstanceStatsIfNeeded();
 }
 
 enum class EMassActorEnabledType : uint8
@@ -432,7 +442,7 @@ PRAGMA_ENABLE_DEPRECATION_WARNINGS
 
 protected:
 	friend FMassLODSignificanceRange;
-	friend UMassVisualizationComponent;
+	friend UMassRepresentationSubsystem;
 
 	FTransform LocalTransform = FTransform::Identity;
 
@@ -453,11 +463,11 @@ protected:
 	TWeakObjectPtr<const UStaticMesh> GroupStaticMesh;
 	int32 ISMComponentReferencesCount = 0;
 
-	/** 
-	 * When set to true will result in MassVisualizationComponent manually perform Instance ID-related operations 
-	 * instead of relying on ISMComponent's internal ID operations. 
-	 * @note this mechanism has been added in preparation of changes to ISM component to change access to its internal 
-	 *	instance ID logic. WIP as of Jun 17th 2023 
+	/**
+	 * When set to true, UMassRepresentationSubsystem manually performs Instance ID-related operations
+	 * instead of relying on ISMComponent's internal ID operations.
+	 * @note this mechanism has been added in preparation of changes to ISM component to change access to its internal
+	 *	instance ID logic. WIP as of Jun 17th 2023
 	 */
 	uint8 bRequiresExternalInstanceIDTracking : 1;
 
@@ -512,7 +522,7 @@ protected:
  * 
  * Use FDirtyIterator to iterate over just the data that needs processing. 
  * 
- * @see UMassVisualizationComponent::EndVisualChanges for iteration
+ * @see UMassRepresentationSubsystem::EndVisualChanges for iteration
  * @see FMassLODSignificanceRange methods for performing dirtying operations
  */
 struct FMassISMCSharedDataMap
@@ -704,7 +714,7 @@ public:
 		const size_t StructSizeInFloats = StructSize / sizeof(float);
 		for (int i = 0; i < StaticMeshRefs.Num(); i++)
 		{
-			if (ExcludeStaticMeshRefs.Contains(StaticMeshRefs[i]))
+			if (!StaticMeshRefs[i].IsValid() || ExcludeStaticMeshRefs.Contains(StaticMeshRefs[i]))
 			{
 				continue;
 			}
@@ -885,7 +895,7 @@ protected:
 	UPROPERTY(VisibleAnywhere, Category = "Mass/Debug")
 	TArray<FMassLODSignificanceRange> LODSignificanceRanges;
 
-	friend class UMassVisualizationComponent;
+	friend class UMassRepresentationSubsystem;
 };
 
 #if ENABLE_MT_DETECTOR

@@ -35,6 +35,7 @@
 #include "MeshDescription.h"
 #include "MeshMergeModule.h"
 #include "ObjectTools.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshOperations.h"
 #include "UnrealEdGlobals.h"
 
@@ -926,7 +927,8 @@ void FHierarchicalLODBuilder::BuildMeshesForLODActors(bool bForceAll)
 								continue;
 							}
 
-							FMeshDescription* SMDesc = StaticMesh->GetMeshDescription(0);
+							FStaticMeshEditorData& EditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
+							FMeshDescription* SMDesc = EditorData.GetMeshDescription(0);
 
 							if (LODLevelSettings.SimplificationMethod != EHierarchicalSimplificationMethod::Merge)
 							{
@@ -956,7 +958,7 @@ void FHierarchicalLODBuilder::BuildMeshesForLODActors(bool bForceAll)
 								}
 							}
 
-							StaticMesh->CommitMeshDescription(0);
+							EditorData.CommitMeshDescription(0);
 							StaticMesh->PostEditChange();
 
 							// Update key since positions have changed

@@ -18,6 +18,7 @@ public:
 	virtual void RegisterTabSpawner(const TSharedPtr<FWorkspaceItem>& WorkspaceGroup) override;
 	virtual void UnregisterTabSpawner() override;
 
+	virtual TSharedPtr<SWidget> MakeCompareWidget(const TSharedPtr<ILoreSourceControlCompareController>& Controller) override;
 	virtual TSharedPtr<SWidget> MakeConflictResolutionWidget(const TSharedPtr<ILoreSourceControlConflictResolutionController>& Controller) override;
 	virtual TSharedPtr<SWidget> MakeBranchHistoryWidget(const TSharedPtr<ILoreSourceControlBranchHistoryController>& Controller) override;
 	virtual TSharedPtr<SWidget> MakeBranchExplorerWidget(const TSharedPtr<ILoreSourceControlBranchExplorerController>& Controller, bool bIsDrawer = false) override;

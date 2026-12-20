@@ -552,7 +552,7 @@ namespace NiagaraLightweightConversion
 				if (ReadFloatInput(Reader, VelocityNode, TEXT("Velocity Speed"), Module.PointVelocityDistribution)) { ++N; }
 				else { Warnings.Add(TEXT("Add Velocity.Velocity Speed: unsupported input graph; random/bound data was not collapsed to a constant.")); }
 				// Origin is linked to SimulationPosition; Origin Offset -> PointOrigin.
-				if (TOptional<FVector3f> O = Reader.ReadVec3(TEXT("Origin Offset"))) { Module.PointOrigin = *O; ++N; }
+				if (TOptional<FVector3f> O = Reader.ReadVec3(TEXT("Origin Offset"))) { Module.PointOrigin.InitConstant(*O); ++N; }
 				break;
 			}
 			case ENSM_VelocityType::InCone:

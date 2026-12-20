@@ -9,9 +9,11 @@
 #include "Containers/ArrayView.h"
 #include "Containers/UnrealString.h"
 #include "CurveEditorCommands.h"
+#include "CurveEditorFilterCommands.h"
 #include "Engine/Engine.h"
 #include "Engine/EngineTypes.h"
 #include "Engine/World.h"
+#include "Filters/CurveEditorEulerFilter.h"
 #include "Framework/Commands/InputBindingManager.h"
 #include "Framework/Commands/UIAction.h"
 #include "Framework/Commands/UICommandInfo.h"
@@ -50,6 +52,7 @@
 #include "UObject/NameTypes.h"
 #include "UObject/Package.h"
 #include "UObject/StrongObjectPtr.h"
+#include "UObject/TopLevelAssetPath.h"
 #include "UObject/UObjectGlobals.h"
 #include "TweeningUtilsCommands.h"
 #include "UObject/WeakObjectPtrTemplates.h"
@@ -754,7 +757,7 @@ bool FMarkingMenusSequencerCurveEditorMenusResolveTest::RunTest(const FString& P
 	const FCurveEditorCommands& Commands = FCurveEditorCommands::Get();
 
 	// The real panel can not be built here, so a stub list stands in for its command list.
-	const TSharedPtr<FUICommandInfo> EulerCommand = FindEulerFilterCommand();
+	const TSharedPtr<FUICommandInfo> EulerCommand = FindCurveEditorFilterCommand(UCurveEditorEulerFilter::StaticClass());
 	const bool bHasBlendSliders = UE::TweeningUtilsEditor::FTweeningUtilsCommands::IsRegistered();
 	if (!bHasBlendSliders)
 	{
@@ -860,17 +863,29 @@ bool FMarkingMenusSequencerCurveEditorMenusResolveTest::RunTest(const FString& P
 		}
 		else
 		{
-			AddError(TEXT("NW is empty although the Euler filter is promoted."));
+			AddError(TEXT("NW is empty although the Euler filter has a command."));
 		}
 	}
 	else
 	{
-		AddWarning(TEXT("The Euler filter is not promoted, so its NW entry was not checked"));
+		AddError(TEXT("The Euler filter has no command."));
+	}
+
+	const FMarkingMenuItem* FiltersItem = MainLayout.GetSlotItem(EMarkingMenuSlot::SE);
+	if (FiltersItem != nullptr)
+	{
+		TestEqual(TEXT("SE entry"), FiltersItem->EntryName, CurveEditorFiltersEntryName.Resolve());
+		TestEqual(TEXT("SE label"), FiltersItem->Label.ToString(), FString(TEXT("Filters")));
+		TestTrue(TEXT("SE is a submenu"), FiltersItem->bIsSubMenu);
+		TestEqual(TEXT("SE opens the Curve Editor Filters menu"), FiltersItem->SubMenuName, CurveEditorFiltersMenuName.Resolve());
+	}
+	else
+	{
+		AddError(TEXT("SE is empty."));
 	}
 
 	TestNull(TEXT("Curve Editor Main NE is empty"), MainLayout.GetSlotItem(EMarkingMenuSlot::NE));
 	TestNull(TEXT("Curve Editor Main SW is empty"), MainLayout.GetSlotItem(EMarkingMenuSlot::SW));
-	TestNull(TEXT("Curve Editor Main SE is empty"), MainLayout.GetSlotItem(EMarkingMenuSlot::SE));
 	if (MainLayout.Overflow.Num() == 1)
 	{
 		TestEqual(TEXT("Overflow holds Bake Curve"), MainLayout.Overflow[0].EntryName, Commands.BakeCurve.IsValid() ? Commands.BakeCurve->GetCommandName() : FName());
@@ -904,6 +919,77 @@ bool FMarkingMenusSequencerCurveEditorMenusResolveTest::RunTest(const FString& P
 		{
 			AddError(TEXT("N is missing when no tween command is mapped; it should be present and greyed."));
 		}
+	}
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMarkingMenusSequencerCurveEditorFiltersMenuResolvesTest, "Editor.MarkingMenus.Sequencer.CurveEditorFiltersMenuResolves", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FMarkingMenusSequencerCurveEditorFiltersMenuResolvesTest::RunTest(const FString& Parameters)
+{
+	if (!FCurveEditorCommands::IsRegistered())
+	{
+		AddWarning(TEXT("Requires Curve Editor commands, which are not registered without rendering"));
+		return true;
+	}
+
+	using namespace UE::MarkingMenus::SequencerMenus;
+	using namespace UE::MarkingMenus::SequencerMenus::Tests::Provider;
+
+	struct FExpectedFilterSlot
+	{
+		EMarkingMenuSlot Slot;
+		const TCHAR* ClassPath;
+	};
+	const FExpectedFilterSlot ExpectedFilterSlots[] =
+	{
+		{ EMarkingMenuSlot::N, TEXT("/Script/CurveEditor.CurveEditorReduceFilter") },
+		{ EMarkingMenuSlot::NE, TEXT("/Script/CurveEditor.CurveEditorSmartReduceFilter") },
+		{ EMarkingMenuSlot::E, TEXT("/Script/CurveEditor.CurveEditorGaussianFilter") },
+		{ EMarkingMenuSlot::SE, TEXT("/Script/CurveEditorTools.CurveEditorFFTFilter") },
+		{ EMarkingMenuSlot::S, TEXT("/Script/CurveEditor.CurveEditorSmartSnapFilter") },
+		{ EMarkingMenuSlot::SW, TEXT("/Script/CurveEditor.CurveEditorBakeFilter") },
+		{ EMarkingMenuSlot::W, TEXT("/Script/CurveEditor.CurveEditorEulerFilter") },
+	};
+
+	// A stub list stands in for a Curve Editor's, which maps every filter command.
+	const TSharedRef<FUICommandList> StubList = MakeShared<FUICommandList>();
+	TArray<FExpectedSlot> ExpectedSlots;
+	for (const FExpectedFilterSlot& ExpectedFilterSlot : ExpectedFilterSlots)
+	{
+		const UClass* FilterClass = FindObject<UClass>(FTopLevelAssetPath(ExpectedFilterSlot.ClassPath));
+		if (FilterClass == nullptr)
+		{
+			// The Fourier Transform filter's CurveEditorTools plugin can be turned off.
+			AddWarning(FString::Printf(TEXT("%ls is not loaded, so its slot was not checked"), ExpectedFilterSlot.ClassPath));
+			continue;
+		}
+
+		const TSharedPtr<FUICommandInfo> Command = FindCurveEditorFilterCommand(FilterClass);
+		if (Command.IsValid())
+		{
+			StubList->MapAction(Command, FExecuteAction::CreateLambda([]() {}));
+		}
+		ExpectedSlots.Add({ ExpectedFilterSlot.Slot, Command });
+	}
+
+	FToolMenuContext Context;
+	Context.AppendCommandList(StubList);
+	UToolMenu* Menu = UToolMenus::Get()->GenerateMenu(CurveEditorFiltersMenuName.Resolve(), Context);
+	if (Menu == nullptr)
+	{
+		AddError(TEXT("Could not generate the Curve Editor Filters menu."));
+		return false;
+	}
+
+	const FMarkingMenuLayout Layout = UE::MarkingMenus::ResolveLayout(*Menu);
+	SequencerProviderTest_ExpectSlots(*this, Layout, ExpectedSlots);
+	TestNull(TEXT("Curve Editor Filters NW is empty"), Layout.GetSlotItem(EMarkingMenuSlot::NW));
+
+	const FMarkingMenuItem* SimplifyItem = Layout.GetSlotItem(EMarkingMenuSlot::N);
+	if (SimplifyItem != nullptr)
+	{
+		TestEqual(TEXT("N label"), SimplifyItem->Label.ToString(), FString(TEXT("Simplify")));
 	}
 
 	return true;
@@ -951,6 +1037,21 @@ bool FMarkingMenusSequencerCurveEditorTriggersUseTogglePlayChordTest::RunTest(co
 		TestTrue(TEXT("Tangents button is the right mouse button"), TangentsTrigger->MouseButton == EKeys::RightMouseButton);
 		TestTrue(TEXT("Tangents tap passes through"), TangentsTrigger->TapBehavior == EMarkingMenuTapBehavior::PassThrough);
 		TestEqual(TEXT("Tangents display name"), TangentsTrigger->DisplayName.ToString(), FString(TEXT("Curve Editor Tangents")));
+	}
+
+	const FMarkingMenuTrigger* FiltersTrigger = Triggers.FindByPredicate([](const FMarkingMenuTrigger& InTrigger)
+	{
+		return InTrigger.Name == CurveEditorFiltersTriggerName.Resolve();
+	});
+	TestNotNull(TEXT("Curve Editor filters trigger"), FiltersTrigger);
+	if (FiltersTrigger != nullptr)
+	{
+		TestEqual(TEXT("Filters provider"), FiltersTrigger->ProviderName, CurveEditorProviderName.Resolve());
+		TestEqual(TEXT("Filters menu"), FiltersTrigger->MenuName, CurveEditorFiltersMenuName.Resolve());
+		TestTrue(TEXT("Filters has no command"), !FiltersTrigger->Command.IsValid());
+		TestTrue(TEXT("Filters has no key"), FiltersTrigger->MouseButton == EKeys::Invalid);
+		TestTrue(TEXT("Filters tap passes through"), FiltersTrigger->TapBehavior == EMarkingMenuTapBehavior::PassThrough);
+		TestEqual(TEXT("Filters display name"), FiltersTrigger->DisplayName.ToString(), FString(TEXT("Curve Editor Filters")));
 	}
 
 	// The trigger is registered only while the tween commands are.

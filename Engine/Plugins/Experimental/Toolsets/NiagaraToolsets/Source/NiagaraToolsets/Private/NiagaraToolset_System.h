@@ -52,6 +52,10 @@ struct FNiagaraToolset_ApplyStackIssueFixResult
 	/** Stack-issue state observed after the fix's compile completed. */
 	UPROPERTY(BlueprintReadOnly, Category = "NiagaraToolset")
 	FNiagaraExt_StackIssues PostFixIssues;
+
+	/** Why PostFixIssues could not be collected; empty when they were. The fix is applied either way, so do not apply it again: call GetStackIssues instead. */
+	UPROPERTY(BlueprintReadOnly, Category = "NiagaraToolset")
+	FString PostFixIssuesError;
 };
 
 UCLASS(BlueprintType)
@@ -602,7 +606,9 @@ public:
 	 * @param System  The Niagara System to apply the fix to.
 	 * @param IssueId IssueId from a prior FNiagaraExt_StackIssue.
 	 * @param FixId   FixId from a prior FNiagaraExt_StackIssueFix.
-	 * @return Async result carrying the fix outcome and a post-fix stack-issues snapshot.
+	 * @return Async result carrying the fix outcome and a post-fix stack-issues snapshot. It errors only
+	 *         when the fix was not applied; once applied, a failure to wait or collect the post-fix issues
+	 *         is reported in PostFixIssuesError instead.
 	 */
 	UFUNCTION(meta = (AICallable, AIAccessMode = "Write"), Category = "Status")
 	static UNiagaraToolset_AsyncApplyStackIssueFixResult* ApplyStackIssueFix(UNiagaraSystem* System, FString IssueId, FString FixId);

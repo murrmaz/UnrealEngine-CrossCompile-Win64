@@ -39,6 +39,9 @@ DECLARE_EVENT(ILoreSourceControlModule, FLoreBranchListChangedEvent);
 /** Delegate used to check if a version to sync is compatible */
 DECLARE_DELEGATE_RetVal_OneParam(bool, FLoreVersionCompatible, const FString& /*CompatibilityVersion*/);
 
+/** Delegate used to present a two-way diff of two revisions of a file to the user */
+DECLARE_DELEGATE_RetVal_ThreeParams(bool, FLoreDiffFile, const FString& /*File*/, const FString& /*PathA*/, const FString& /*PathB*/);
+
 /** Delegate used to present a three-way merge of a conflicted file to the user */
 DECLARE_DELEGATE_RetVal_FourParams(bool, FLoreMergeFile, const FString& /*File*/, const FString& /*BasePath*/, const FString& /*MinePath*/, const FString& /*TheirsPath*/);
 
@@ -108,6 +111,9 @@ public:
 
 	/** Checks if a version is compatible */
 	virtual FLoreVersionCompatible& OnVersionCompatible() = 0;
+
+	/** Diffs two revisions of a file; diffing is unavailable when unbound */
+	virtual FLoreDiffFile& OnDiffFile() = 0;
 
 	/** Merges a conflicted file; merging is unavailable when unbound */
 	virtual FLoreMergeFile& OnMergeFile() = 0;

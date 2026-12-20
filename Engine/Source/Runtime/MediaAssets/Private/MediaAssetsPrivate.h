@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include "Containers/ArrayView.h"
+#include "Containers/UnrealString.h"
 #include "Logging/LogMacros.h"
 #include "Stats/Stats.h"
 #include "Templates/SharedPointer.h"
@@ -16,6 +18,14 @@ namespace UE::MediaAssets::Private
 	TSharedPtr<IMediaClock, ESPMode::ThreadSafe> ResolveClock(const UMediaPlayer* InPlayer);
 }
 
+struct FMediaErrorInfo;
+
 
 /** Declares a log category for this module. */
 DECLARE_LOG_CATEGORY_EXTERN(LogMediaAssets, Log, All);
+
+namespace UE::MediaAssets::Private
+{
+	/** One line per error, each with the name of the player that reported it. URLs are redacted, as the text can reach the log. */
+	FString FormatErrors(TConstArrayView<FMediaErrorInfo> InErrors);
+}

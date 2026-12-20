@@ -258,6 +258,13 @@ namespace AIE
 	bool FEvalHelpers::CalculateWorldTransforms(UWorld* World, ISequencer* Sequencer, const UE::AIE::FFrameTimeByIndex& FrameTimeByIndex,
 		const TArray<int32>& Indices, TArray<UE::AIE::FActorAndWorldTransforms>& Actors, TMap<UControlRig*, UE::AIE::FControlRigAndWorldTransforms>& ControlRigs)
 	{
+		return CalculateWorldTransforms(World, Sequencer, FrameTimeByIndex, Indices, Actors, ControlRigs, [](int32) {});
+	}
+
+	bool FEvalHelpers::CalculateWorldTransforms(UWorld* World, ISequencer* Sequencer, const UE::AIE::FFrameTimeByIndex& FrameTimeByIndex,
+		const TArray<int32>& Indices, TArray<UE::AIE::FActorAndWorldTransforms>& Actors, TMap<UControlRig*, UE::AIE::FControlRigAndWorldTransforms>& ControlRigs,
+		TFunctionRef<void(int32)> OnFrameEvaluated)
+	{
 		if (World == nullptr || Sequencer == nullptr || Sequencer->GetFocusedMovieSceneSequence() == nullptr
 			|| Sequencer->GetFocusedMovieSceneSequence()->GetMovieScene() == nullptr)
 		{
@@ -372,6 +379,8 @@ namespace AIE
 					}
 				}
 			}
+
+			OnFrameEvaluated(Index);
 		}
 		return true;
 	}

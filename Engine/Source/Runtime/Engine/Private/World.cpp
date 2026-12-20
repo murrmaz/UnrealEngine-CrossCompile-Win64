@@ -7320,13 +7320,24 @@ void UWorld::WelcomePlayer(UNetConnection* Connection)
 		FNetControlMessage<NMT_NetPing>::Send(Connection, MessageType, MessageStr);
 	}
 
-	if (FParse::Value(FCommandLine::Get(), TEXT("ClientNetPingUDPAddress="), ClientNetPingUDPAddress) && ClientNetPingUDPAddress.Len() > 0)
+	// Read the whole value. It is a comma-separated list of ping addresses, and FParse::Value() stops at a comma by default.
+	if (FParse::Value(FCommandLine::Get(), TEXT("ClientNetPingUDPAddress="), ClientNetPingUDPAddress, false))
 	{
-		const uint32 PingType = static_cast<uint32>(EPingType::UDPQoS);
-		ENetPingControlMessage MessageType = ENetPingControlMessage::SetPingAddress;
-		FString MessageStr = FString::Printf(TEXT("%i=%s"), PingType, ToCStr(ClientNetPingUDPAddress));
+		// Treat a value that starts with a dash as empty. FParse::Value() reads the next argument when the value is empty and unquoted.
+		if (ClientNetPingUDPAddress.StartsWith(TEXT("-")))
+		{
+			ClientNetPingUDPAddress.Reset();
+		}
 
-		FNetControlMessage<NMT_NetPing>::Send(Connection, MessageType, MessageStr);
+		const FString PingAddress = UE::Net::ChooseClientPingAddress(ClientNetPingUDPAddress, *Connection);
+		if (!PingAddress.IsEmpty())
+		{
+			const uint32 PingType = static_cast<uint32>(EPingType::UDPQoS);
+			ENetPingControlMessage MessageType = ENetPingControlMessage::SetPingAddress;
+			FString MessageStr = FString::Printf(TEXT("%i=%s"), PingType, ToCStr(PingAddress));
+
+			FNetControlMessage<NMT_NetPing>::Send(Connection, MessageType, MessageStr);
+		}
 	}
 
 	// Send the accelerated QoS ping endpoint as an alternate address. The client will activate it

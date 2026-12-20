@@ -7,7 +7,8 @@
 #include "Containers/IndirectArray.h"
 #include "Modules/ModuleInterface.h"
 #include "Modules/ModuleManager.h"
-#include "StaticMeshResources.h"
+#include "Components.h"
+#include "Engine/NaniteAssemblyData.h"
 #include "Rendering/NaniteResources.h"
 #include "Math/Bounds.h"
 

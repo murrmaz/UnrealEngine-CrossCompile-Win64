@@ -33,6 +33,7 @@ public class TedsSearchProvider : ModuleRules
 				new string[]
 				{
 					"AssetRegistry",
+					"EditorFramework",
 					"Projects",
 					"TedsActorCompatibility",
 					"TedsAssetData",

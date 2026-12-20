@@ -623,7 +623,7 @@ public:
 	bool bHasEpicDeveloperPermission = false;
 
 	// Whether bVKRestrictiveMode is enabled, and things like user permission checks should be enforced
-	bool bVKRestrictiveModeEnabled = true;
+	bool bVKRestrictiveModeEnabled = false;
 
 	FAutoConsoleCommand ForceLinkCommand;
 
@@ -2430,6 +2430,7 @@ private:
 	virtual void SetHasEpicDeveloperPermission(const bool bHasPermission) override;
 	virtual bool GetHasEpicDeveloperPermission() const override;
 	virtual bool EditVerseFile(const FString& InFilePath, const int32 InLine = 0, const int32 InCharacter = 0) const override;
+	virtual bool DiffVerseFilesInVSCode(const FString& InFilePathA, const FString& InFilePathB) const override;
 	virtual bool MergeVerseFileInVSCode(const FString& InFilePath, const FString& InBasePath, const FString& InMinePath, const FString& InTheirsPath) const override;
 	virtual bool OpenCurrentVSCodeWorkspace() const override;
 	virtual TSharedRef<SDockTab> OpenVisualVerseTab(const TSharedPtr<SWindow> OwnerWindow, bool &bSuccess, uLang::EVersaTilesIdeLayout InDisplayType) override;
@@ -3256,6 +3257,53 @@ bool FSolarisEditorModule::SetPreferredVerseEditor(const FName EditorId)
 	UVerseEditorSettings::SetPreferredVerseEditor(EditorId);
 	bWarnedMissingPreferredVerseEditor = false;
 	return true;
+}
+
+bool FSolarisEditorModule::DiffVerseFilesInVSCode(const FString& InFilePathA, const FString& InFilePathB) const
+{
+	TArray<FString> InputFiles = { InFilePathA, InFilePathB };
+
+	for (const FString& InputFile : InputFiles)
+	{
+		if (!USolEditorSanitizationSettings::IsPathValid(InputFile))
+		{
+			UE_LOGF(LogSolarisEditor, Log, "File path '%ls' did not pass sanitization check.", *InputFile);
+			return false;
+		}
+		if (!FPaths::FileExists(InputFile))
+		{
+			UE_LOGF(LogSolarisEditor, Log, "File path '%ls' did not exist.", *InputFile);
+			return false;
+		}
+	}
+
+	// Make sure we have a current project before we launch VSCode
+	if (bGeneratedProjectFilesStale
+		|| !FPaths::FileExists(FULangConversionUtils::ULangStrToFString(GetProjectFilePath()))
+		|| !FPaths::FileExists(SolarisEditor->VSCodeWorkspaceFilePath))
+	{
+		SolarisEditor->GenerateProjectFiles();
+		bGeneratedProjectFilesStale = false;
+	}
+
+	FString PlatformFilePathA = InFilePathA;
+	FString PlatformFilePathB = InFilePathB;
+	FPaths::MakePlatformFilename(PlatformFilePathA);
+	FPaths::MakePlatformFilename(PlatformFilePathB);
+
+	// Try launching VSCode and nav to the specified workspace and line
+	FString Arguments = FString::Printf(TEXT("--disable-workspace-trust --diff \"%s\" \"%s\""), *PlatformFilePathA, *PlatformFilePathB);
+	if (SolarisEditor->VSCodeWorkspaceFilePath.Len() > 0)
+	{
+		Arguments.InsertAt(0, FString::Printf(TEXT("\"%s\" "), *SolarisEditor->VSCodeWorkspaceFilePath));
+	}
+
+	if (OpenVSCodeWithArguments({ Arguments }))
+	{
+		return true;
+	}
+
+	return false;
 }
 
 bool FSolarisEditorModule::MergeVerseFileInVSCode(const FString& InFilePath, const FString& InBasePath, const FString& InMinePath, const FString& InTheirsPath) const

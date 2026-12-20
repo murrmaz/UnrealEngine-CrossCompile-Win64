@@ -20,6 +20,11 @@
 			"Name": "DataflowSkeletonNodes",
 			"Type": "UncookedOnly",
 			"LoadingPhase": "PostEngineInit"
+		},
+		{
+			"Name": "DataflowSkeletonNodesEditor",
+			"Type": "Editor",
+			"LoadingPhase": "Default"
 		}
 	],
 	"Plugins": [

@@ -311,10 +311,11 @@ struct FNodeTargetDeltaData
 	// TODO: It would be more convenient if we returned/used deltas for intersect pushout
 	// Intersect delta use for intersection push smoothing/dead-blending
 	FVector PrevIntersectDelta = FVector::ZeroVector;
-	// Push-out carried by non-prop bodies glued to a damped prop (PropDampingWithPushOut); added to the target before the solve
-	FVector PushOutGoalOffset = FVector::ZeroVector;
 
-	// Integrated delta over position (for maintaining global deltas and damping)
+	// Separate pushout accumulator for damped props
+	FVector AccumPushOutPos = FVector::ZeroVector;
+
+	// Integrated delta over position (for maintaining global deltas and damping): solve deltas only
 	FVector AccumDeltaPos = FVector::ZeroVector;
 	
 	// Integrated delta over attach scales (accumulated scale diff from base)

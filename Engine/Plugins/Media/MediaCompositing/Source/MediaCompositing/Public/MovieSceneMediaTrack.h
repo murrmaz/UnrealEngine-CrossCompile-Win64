@@ -6,6 +6,7 @@
 #include "Containers/UnrealString.h"
 #include "Misc/Guid.h"
 #include "MovieSceneNameableTrack.h"
+#include "Templates/SharedPointer.h"
 #include "UObject/ObjectMacros.h"
 #include "UObject/StrongObjectPtr.h"
 #include "Compilation/IMovieSceneTrackTemplateProducer.h"
@@ -14,9 +15,9 @@
 
 #define UE_API MEDIACOMPOSITING_API
 
+class FMediaSourceInspector;
 class FMovieSceneMediaTrackClockSink;
 class UAsyncFunctionResultFloat;
-class UMediaPlayer;
 class UMediaSource;
 class UMovieSceneMediaSection;
 struct FMovieSceneObjectBindingID;
@@ -120,21 +121,18 @@ private:
 
 #if WITH_EDITORONLY_DATA
 
-	/** A player we are trying to get the duration from, for the corresponding section. */
+	/** Media we are trying to get the duration of, for the corresponding section. */
 	struct FPendingDuration
 	{
-		TStrongObjectPtr<UMediaPlayer> MediaPlayer;
+		TSharedPtr<FMediaSourceInspector> Inspector;
 		TWeakObjectPtr<UMovieSceneSection> Section;
 		TStrongObjectPtr<UAsyncFunctionResultFloat> Result;
-		/** When the duration was first checked, or negative before that. */
-		double FirstCheckTimeSeconds = -1.0;
-		bool bHasPlayerOpened = false;
 		/** Set once done: the duration, or why none was set. */
 		double DurationSeconds = 0.0;
 		FString Error;
 	};
 
-	/** Players we are trying to get durations from, for the corresponding sections. */
+	/** Media we are trying to get durations of, for the corresponding sections. */
 	TArray<FPendingDuration> NewSections;
 	/** Our media clock sink. */
 	TSharedPtr<FMovieSceneMediaTrackClockSink, ESPMode::ThreadSafe> ClockSink;
@@ -151,8 +149,8 @@ private:
 	/**
 	 * Call this after StartGetDuration to try and get the duration of the media.
 	 *
-	 * @param Pending			Player that is opening the media, and the section to set to the media duration.
-	 * @return True if it is done and the player can be removed, with Pending's duration or error set.
+	 * @param Pending			The media being opened, and the section to set to the media duration.
+	 * @return True if it is done and Pending can be removed, with Pending's duration or error set.
 	 */
 	UE_API bool GetDuration(FPendingDuration& Pending);
 #endif // WITH_EDITOR

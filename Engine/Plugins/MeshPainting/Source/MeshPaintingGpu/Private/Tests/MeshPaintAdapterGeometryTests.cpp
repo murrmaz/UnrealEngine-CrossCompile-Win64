@@ -11,7 +11,7 @@
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
 #include "IMeshPaintComponentAdapter.h"
-#include "MeshPaintAdapterFactory.h"
+#include "MeshPaintComponentAdapterFactory.h"
 #include "MeshPaintCore.h"
 #include "MeshPaintGpuUtils.h"
 #include "MeshPaintSession.h"
@@ -443,7 +443,7 @@ bool FMeshPaintAdapterGeometrySubstituteTest::RunTest(const FString& Parameters)
 	{
 		return false;
 	}
-	const TSharedPtr<IMeshPaintComponentAdapter> SplineAdapter = FMeshPaintComponentAdapterFactory::CreateAdapterForMesh(SplineScene.Component, 0);
+	const TSharedPtr<IMeshPaintComponentAdapter> SplineAdapter = UE::MeshPaintingCore::CreateAdapterForMesh(SplineScene.Component, 0);
 	if (!TestTrue(TEXT("The spline adapter is made"), SplineAdapter.IsValid()))
 	{
 		return false;

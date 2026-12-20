@@ -3,7 +3,7 @@
 
 #include "ComplexityVisualization.h"
 #include "DebugViewModeVisualizationInternal.h"
-#include "UnrealEngine.h"
+#include "Engine/Engine.h"
 #include "RenderGraphUtils.h"
 #include "SceneRendering.h"
 #include "ScreenDebugCanvas.h"

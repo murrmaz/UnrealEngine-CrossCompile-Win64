@@ -17,7 +17,10 @@ class UObject;
 struct FCurveModelID;
 struct FKeyHandleSet;
 
-UCLASS(DisplayName="Simplify")
+UCLASS(DisplayName="Simplify", meta = (
+	CurveEditorLabel = "Simplify",
+	CurveEditorDescription = "Removes every key whose removal changes the curve by less than the tolerance.")
+	)
 class UCurveEditorReduceFilter : public UCurveEditorFilterBase
 {
 	GENERATED_BODY()

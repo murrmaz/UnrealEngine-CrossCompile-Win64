@@ -8,8 +8,14 @@
 #include "MediaAssets/ProxyMediaOutput.h"
 #include "MediaAssets/ProxyMediaSource.h"
 #include "Misc/App.h"
+#include "Misc/PackageName.h"
 #include "Profile/MediaProfile.h"
 #include "Profile/MediaProfileSettings.h"
+
+#if WITH_EDITOR
+#include "CoreGlobals.h"
+#include "Editor.h"
+#endif
 
 
 IMediaProfileManager& IMediaProfileManager::Get()
@@ -89,6 +95,9 @@ void FMediaProfileManager::SetCurrentMediaProfile(UMediaProfile* InMediaProfile)
 
 		if (InMediaProfile)
 		{
+#if WITH_EDITOR
+			MatchMediaProxiesToMediaProfile(*InMediaProfile);
+#endif
 			InMediaProfile->Apply();
 		}
 
@@ -114,6 +123,30 @@ void FMediaProfileManager::OnMediaProxiesChanged()
 	{
 		CurrentMediaProfile->Reset();
 		CurrentMediaProfile->Apply();
+	}
+}
+
+void FMediaProfileManager::MatchMediaProxiesToMediaProfile(const UMediaProfile& InMediaProfile)
+{
+	const bool bIsEditing = GIsEditor && !IsRunningCommandlet() && GEditor != nullptr && !GEditor->IsPlaySessionInProgress();
+	// The default proxies are content of the MediaFrameworkUtilities plugin.
+	if (!bIsEditing || !FPackageName::MountPointExists(TEXT("/MediaFrameworkUtilities/")))
+	{
+		return;
+	}
+
+	UMediaProfileSettings* Settings = GetMutableDefault<UMediaProfileSettings>();
+	// Silent: the notification would apply the previous media profile again.
+	constexpr bool bSilent = true;
+	if (MediaSourceProxies.Num() != InMediaProfile.NumMediaSources())
+	{
+		Settings->FillDefaultMediaSourceProxies(InMediaProfile.NumMediaSources(), bSilent);
+		MediaSourceProxies = ObjectPtrWrap(Settings->LoadMediaSourceProxies());
+	}
+	if (MediaOutputProxies.Num() != InMediaProfile.NumMediaOutputs())
+	{
+		Settings->FillDefaultMediaOutputProxies(InMediaProfile.NumMediaOutputs(), bSilent);
+		MediaOutputProxies = ObjectPtrWrap(Settings->LoadMediaOutputProxies());
 	}
 }
 #endif

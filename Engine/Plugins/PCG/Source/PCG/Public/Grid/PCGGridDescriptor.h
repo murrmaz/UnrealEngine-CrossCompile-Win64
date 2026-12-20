@@ -133,7 +133,7 @@ struct FPCGGridCellDescriptor
 	UPROPERTY(VisibleAnywhere, Category = Debug)
 	FIntVector GridCoords = FIntVector::ZeroValue;
 
-	bool operator==(const FPCGGridCellDescriptor& InOther) const;
-	friend uint32 GetTypeHash(const FPCGGridCellDescriptor& In);
+	PCG_API bool operator==(const FPCGGridCellDescriptor& InOther) const;
+	friend PCG_API uint32 GetTypeHash(const FPCGGridCellDescriptor& In);
 };
 

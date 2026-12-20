@@ -6,6 +6,7 @@
 #include "UObject/Object.h"
 #include "Engine/EngineBaseTypes.h"
 #include "Engine/TimerHandle.h"
+#include "MediaCapture.h"
 #include "Tickable.h"
 #include "UObject/ObjectKey.h"
 #include "UObject/SoftObjectPtr.h"
@@ -18,6 +19,7 @@
 enum class EMediaCaptureState : uint8;
 struct FMediaCaptureOptions;
 struct FMediaCaptureTransform;
+class AActor;
 class FSceneViewport;
 class FViewportClient;
 class UAsyncFunctionResult;
@@ -431,6 +433,85 @@ public:
 	 * @param InArgs Arguments that control what happens when the output is stopped.
 	 */
 	UE_API void CloseOutput(UMediaOutput* InMediaOutput, const FCloseOutputArgs& InArgs = FCloseOutputArgs());
+
+	/**
+	 * Starts a capture of the active viewport for the specified media output, for scripts: the viewport of a play session
+	 * if there is one, otherwise the active level editor viewport.
+	 * A script error is raised if the media output is not in the media profile or is already being captured, and if the
+	 * capture cannot start, with the reasons the capture gives.
+	 * @param InMediaOutput The media output in the media profile
+	 * @param InCaptureOptions The capture options to capture with
+	 * @return The media capture, preparing or capturing. Null when a script error is raised.
+	 */
+	UFUNCTION(meta = (PythonCallable, ScriptName = "OpenActiveViewportOutput"), Category = "Media Profile")
+	UE_API UMediaCapture* OpenActiveViewportOutputForScript(UMediaOutput* InMediaOutput, const FMediaCaptureOptions& InCaptureOptions);
+
+#if WITH_EDITOR
+	/**
+	 * Starts a capture of a viewport made for the specified media output, for scripts. The viewport looks through the
+	 * given camera, or through its counterpart in the play world during a play session, and has the size the media
+	 * output asks for, or 1920 by 1080 when the output takes the size of what it captures. It goes when the output is
+	 * closed.
+	 * Raises as OpenActiveViewportOutputForScript does, if no camera is given, and for the BackBufferReady capture phase
+	 * when no window shows the viewport.
+	 * @param InMediaOutput The media output in the media profile
+	 * @param InCamera The actor the viewport looks through
+	 * @param InCaptureOptions The capture options to capture with
+	 * @return The media capture, preparing or capturing. Null when a script error is raised.
+	 */
+	UFUNCTION(meta = (PythonCallable, ScriptName = "OpenCameraViewportOutput"), Category = "Media Profile")
+	UE_API UMediaCapture* OpenCameraViewportOutputForScript(UMediaOutput* InMediaOutput, AActor* InCamera, const FMediaCaptureOptions& InCaptureOptions);
+#endif
+
+	/**
+	 * Starts a capture of a render target for the specified media output, for scripts.
+	 * Raises as OpenActiveViewportOutputForScript does, and if no render target is given.
+	 * @param InMediaOutput The media output in the media profile
+	 * @param InRenderTarget The render target to capture
+	 * @param InCaptureOptions The capture options to capture with
+	 * @return The media capture, preparing or capturing. Null when a script error is raised.
+	 */
+	UFUNCTION(meta = (PythonCallable, ScriptName = "OpenRenderTargetOutput"), Category = "Media Profile")
+	UE_API UMediaCapture* OpenRenderTargetOutputForScript(UMediaOutput* InMediaOutput, UTextureRenderTarget2D* InRenderTarget, const FMediaCaptureOptions& InCaptureOptions);
+
+	/**
+	 * Starts a capture of a media texture for the specified media output, for scripts. A media source of the profile that
+	 * plays in the media texture is not opened by this.
+	 * Raises as OpenActiveViewportOutputForScript does, and if no media texture is given.
+	 * @param InMediaOutput The media output in the media profile
+	 * @param InMediaTexture The media texture to capture
+	 * @param InCaptureOptions The capture options to capture with
+	 * @param InTransform The transform to apply to the media texture on output
+	 * @return The media capture, preparing or capturing. Null when a script error is raised.
+	 */
+	UFUNCTION(meta = (PythonCallable, ScriptName = "OpenMediaTextureOutput"), Category = "Media Profile")
+	UE_API UMediaCapture* OpenMediaTextureOutputForScript(UMediaOutput* InMediaOutput, UMediaTexture* InMediaTexture, const FMediaCaptureOptions& InCaptureOptions, const FMediaCaptureTransform& InTransform);
+
+	/**
+	 * Closes the capture of the specified media output, for scripts, whoever started it. Does nothing if it has none.
+	 * A script error is raised if the media output is not in the media profile.
+	 * @param InMediaOutput The media output in the media profile
+	 */
+	UFUNCTION(meta = (PythonCallable, ScriptName = "CloseOutput"), Category = "Media Profile")
+	UE_API void CloseOutputForScript(UMediaOutput* InMediaOutput);
+
+	/**
+	 * Gets whether the specified media output is being captured, for scripts, whoever started the capture.
+	 * A script error is raised if the media output is not in the media profile.
+	 * @param InMediaOutput The media output in the media profile
+	 */
+	UFUNCTION(meta = (PythonCallable, ScriptName = "IsOutputCapturing"), Category = "Media Profile")
+	UE_API bool IsOutputCapturingForScript(UMediaOutput* InMediaOutput) const;
+
+	/**
+	 * Gets the media capture of the specified media output, for scripts. It is kept after it failed or stopped by itself,
+	 * so that its state and its errors can be read, until the output is closed.
+	 * A script error is raised if the media output is not in the media profile.
+	 * @param InMediaOutput The media output in the media profile
+	 * @return The media capture, or null if the media output was never captured or was closed
+	 */
+	UFUNCTION(meta = (PythonCallable, ScriptName = "GetOutputCapture"), Category = "Media Profile")
+	UE_API UMediaCapture* GetOutputCaptureForScript(UMediaOutput* InMediaOutput) const;
 	
 private:
 	/**
@@ -452,6 +533,12 @@ private:
 
 	/** Gets the index of a media source in the media profile, and raises a script error if it is not in it. */
 	int32 FindMediaSourceIndexForScript(UMediaSource* InMediaSource) const;
+
+	/** Gets the index of a media output in the media profile, and raises a script error if it is not in it. */
+	int32 FindMediaOutputIndexForScript(UMediaOutput* InMediaOutput) const;
+
+	/** As FindMediaOutputIndexForScript, and raises a script error if the media output is being captured. */
+	int32 FindMediaOutputIndexToOpenForScript(UMediaOutput* InMediaOutput) const;
 
 	/** Raised when an OpenSourceAsync call completes. A media source that failed to open is not in use by scripts. */
 	UFUNCTION()
@@ -495,7 +582,7 @@ private:
 	UE_API void CleanUpCaptureResources(UMediaOutput* InMediaOutput);
 	
 	/** Handles cleaning up resources and invoking the post StopCapture callback. */
-	UE_API void PostStopCapture(int32 InMediaOutputIndex, FCloseOutputArgs InArgs);
+	UE_API void PostStopCapture(TWeakObjectPtr<UMediaCapture> InMediaCapture, TWeakObjectPtr<UMediaOutput> InMediaOutput, FCloseOutputArgs InArgs);
 	
 #if WITH_EDITOR
 	/** Raised when a PIE session has started */

@@ -5,8 +5,11 @@
 
 #if WITH_DEV_AUTOMATION_TESTS && WITH_EDITOR
 
+#include "AssetRegistry/AssetData.h"
 #include "Engine/Engine.h"
+#include "Engine/Texture2D.h"
 #include "Engine/TextureCube.h"
+#include "Engine/TextureRenderTargetVolume.h"
 #include "Engine/VolumeTexture.h"
 #include "HAL/IConsoleManager.h"
 #include "MaterialShared.h"
@@ -14,6 +17,7 @@
 #include "Materials/MaterialExpressionAdd.h"
 #include "Materials/MaterialExpressionAntialiasedTextureMask.h"
 #include "Materials/MaterialExpressionConstant3Vector.h"
+#include "Materials/MaterialExpressionParticleSubUV.h"
 #include "Materials/MaterialExpressionTextureObject.h"
 #include "Materials/MaterialExpressionTextureObjectParameter.h"
 #include "Materials/MaterialExpressionTextureSample.h"
@@ -87,7 +91,13 @@ bool FMaterialTranslationTextureParameterTypesTest::RunTest(const FString& Param
 
 	UMaterialExpressionTextureSampleParameterVolume* VolumeSample = AddExpression<UMaterialExpressionTextureSampleParameterVolume>(*Material);
 	VolumeSample->ParameterName = TEXT("Density");
-	VolumeSample->Texture = Volume;
+	UTEST_TRUE(TEXT("Volume parameter starts with the default volume"), VolumeSample->Texture == Volume);
+	VolumeSample->Texture = nullptr;
+	VolumeSample->SetDefaultTexture();
+	UTEST_TRUE(TEXT("Reset restores the default volume"), VolumeSample->Texture == Volume);
+	UTEST_TRUE(TEXT("Volume texture assets are accepted"), VolumeSample->IsAllowedTextureAsset(FAssetData(Volume)));
+	UTEST_TRUE(TEXT("Volume render target assets are accepted"), VolumeSample->IsAllowedTextureAsset(FAssetData(NewObject<UTextureRenderTargetVolume>())));
+	UTEST_FALSE(TEXT("Cube assets are rejected"), VolumeSample->IsAllowedTextureAsset(FAssetData(Cube)));
 	VolumeSample->AutoSetSampleType();
 	VolumeSample->Coordinates.Connect(0, AddExpression<UMaterialExpressionConstant3Vector>(*Material));
 
@@ -180,6 +190,54 @@ bool FMaterialTranslationTextureNodesTest::RunTest(const FString& Parameters)
 
 	const FCase Cases[] =
 	{
+		{ TEXT("ParticleSubUV"), [](UMaterial& Material)
+			{
+				auto* Sample = AddExpression<UMaterialExpressionParticleSubUV>(Material);
+				Sample->Texture = GEngine->DefaultTexture;
+				Sample->AutoSetSampleType();
+				Material.GetEditorOnlyData()->BaseColor.Connect(0, Sample);
+			}, nullptr, nullptr },
+		{ TEXT("ParticleSubUVObject"), [](UMaterial& Material)
+			{
+				auto* Sample = AddExpression<UMaterialExpressionParticleSubUV>(Material);
+				Sample->Texture = nullptr;
+				Sample->SamplerType = SAMPLERTYPE_Normal;
+				Sample->bBlend = false;
+				Sample->TextureObject.Connect(0, AddExpression<UMaterialExpressionTextureObject>(Material));
+				Material.GetEditorOnlyData()->BaseColor.Connect(0, Sample);
+			}, nullptr, nullptr },
+		{ TEXT("ParticleSubUVParameter"), [](UMaterial& Material)
+			{
+				auto* Sample = AddExpression<UMaterialExpressionParticleSubUV>(Material);
+				auto* Parameter = AddExpression<UMaterialExpressionTextureObjectParameter>(Material);
+				Parameter->ParameterName = TEXT("Atlas");
+				Sample->Texture = nullptr;
+				Sample->SamplerType = SAMPLERTYPE_Normal;
+				Sample->TextureObject.Connect(0, Parameter);
+				Material.GetEditorOnlyData()->BaseColor.Connect(0, Sample);
+			}, nullptr, nullptr },
+		{ TEXT("ParticleSubUVWithoutTexture"), [](UMaterial& Material)
+			{
+				auto* Sample = AddExpression<UMaterialExpressionParticleSubUV>(Material);
+				Sample->Texture = nullptr;
+				Material.GetEditorOnlyData()->BaseColor.Connect(0, Sample);
+			}, TEXT("Missing ParticleSubUV input texture"), TEXT("No texture specified for this expression.") },
+		{ TEXT("VolumeWithoutCoordinates"), [](UMaterial& Material)
+			{
+				auto* Volume = AddExpression<UMaterialExpressionTextureSampleParameterVolume>(Material);
+				Volume->ParameterName = TEXT("Density");
+				Material.GetEditorOnlyData()->BaseColor.Connect(0, Volume);
+			}, TEXT("Volume sample needs UVW input"), TEXT("Missing 'Coordinates' input value.") },
+		{ TEXT("VolumeWithCoordinates"), [](UMaterial& Material)
+			{
+				auto* Volume = AddExpression<UMaterialExpressionTextureSampleParameterVolume>(Material);
+				Volume->ParameterName = TEXT("Density");
+				Volume->AutoSetSampleType();
+				auto* Coordinates = AddExpression<UMaterialExpressionConstant3Vector>(Material);
+				Coordinates->Constant = FLinearColor(0.125f, 0.375f, 0.75f);
+				Volume->Coordinates.Connect(0, Coordinates);
+				Material.GetEditorOnlyData()->BaseColor.Connect(0, Volume);
+			}, nullptr, nullptr },
 		{ TEXT("SubUV"), [](UMaterial& Material)
 			{
 				UMaterialExpressionTextureSampleParameterSubUV* SubUV = AddExpression<UMaterialExpressionTextureSampleParameterSubUV>(Material);

@@ -25,6 +25,7 @@
 
 class FCanvas;
 class FCanvasRenderContext;
+class FHitProxyConsumer;
 class FMaterial;
 class FSceneInterface;
 class FSceneView;
@@ -184,9 +185,14 @@ class IRendererModule : public IModuleInterface
 public:
 
 	/** Call from the game thread to send a message to the rendering thread to being rendering this view family. */
-	virtual void BeginRenderingViewFamily(FCanvas* Canvas, FSceneViewFamily* ViewFamily) = 0;
-	
-	/** Call from the render thread to create and initalize a new FViewInfo with the specified options, and add it to the specified view family. */
+	// A template to not need the canvas type in this header
+	template <typename CanvasType>
+	void BeginRenderingViewFamily(CanvasType* Canvas, FSceneViewFamily* ViewFamily)
+	{
+		BeginRenderingViewFamilies(Canvas, MakeArrayView({ ViewFamily }));
+	}
+
+	/** Call from the render thread to create and initialize a new FViewInfo with the specified options, and add it to the specified view family. */
 	virtual void CreateAndInitSingleView(FRHICommandListImmediate& RHICmdList, class FSceneViewFamily* ViewFamily, const struct FSceneViewInitOptions* ViewInitOptions) = 0;
 
 	/**
@@ -331,6 +337,8 @@ public:
 
 	virtual IAllocatedVirtualTexture* AllocateVirtualTexture(FRHICommandListBase& RHICmdList, const FAllocatedVTDescription& Desc) = 0;
 	UE_API IAllocatedVirtualTexture* AllocateVirtualTexture(const FAllocatedVTDescription& Desc);
+	/** Like AllocateVirtualTexture, but returns null where a new allocation must be deferred. OutFallback will hold the values needed immediate creation of a temporary fallback. */
+	virtual IAllocatedVirtualTexture* TryAllocateVirtualTexture(FRHICommandListBase& InRHICmdList, FAllocatedVTDescription const& InDesc, FVTAllocationFallback& OutFallback) = 0;
 
 	virtual void DestroyVirtualTexture(IAllocatedVirtualTexture* AllocatedVT) = 0;
 
@@ -344,6 +352,8 @@ public:
 	virtual void ReleaseVirtualTextureProducer(const FVirtualTextureProducerHandle& Handle) = 0;
 	virtual void AddVirtualTextureProducerDestroyedCallback(const FVirtualTextureProducerHandle& Handle, FVTProducerDestroyedFunction* Function, void* Baton) = 0;
 	virtual uint32 RemoveAllVirtualTextureProducerDestroyedCallbacks(const void* Baton) = 0;
+	/** Registers a function to call to handle the deferred virtual texture allocation. RemoveAllVirtualTextureProducerDestroyedCallbacks removes it too. */
+	virtual void AddVirtualTextureDeferredAllocationCallback(FVTDeferredAllocationFunction* InFunction, void* InBaton) = 0;
 	virtual void ReleaseVirtualTexturePendingResources() = 0;
 
 	virtual IVirtualTexture* FindProducer(const FVirtualTextureProducerHandle& Handle) = 0;
@@ -419,7 +429,19 @@ public:
 	virtual void InvalidatePathTracedOutput(PathTracing::EInvalidateReason InvalidateReason = PathTracing::EInvalidateReason::Uncategorized) = 0;
 
 	/** Experimental:  Render multiple view families in a single scene render call.  All families must reference the same FScene.  Scene Capture not yet supported. */
-	virtual void BeginRenderingViewFamilies(FCanvas* Canvas, TConstArrayView<FSceneViewFamily*> ViewFamilies) = 0;
+	template <typename CanvasType>
+	void BeginRenderingViewFamilies(CanvasType* Canvas, TConstArrayView<FSceneViewFamily*> ViewFamilies)
+	{
+		checkf(Canvas, TEXT("BeginRenderingViewFamilies was called with a null canvas. Call the overload that takes no canvas instead."));
+		BeginRenderingViewFamilies(ViewFamilies, Canvas->GetHitProxyConsumer(), [Canvas] { Canvas->Flush_GameThread(); });
+	}
+
+	/**
+	 * Call from the game thread to render view families that share one scene.
+	 * Pass a hit proxy consumer when the families render hit proxies (their HitProxies show flag is set).
+	 * FlushCanvas runs once the scene's render proxies are up to date and before the families are queued.
+	 */
+	virtual void BeginRenderingViewFamilies(TConstArrayView<FSceneViewFamily*> ViewFamilies, FHitProxyConsumer* HitProxyConsumer = nullptr, TFunctionRef<void()> FlushCanvas = [] {}) = 0;
 
 	/** Resets the scene texture extent history. Call this method after rendering with very large render
 	 *  targets. The next scene render will create them at the requested size.

@@ -33,6 +33,8 @@ public:
 	virtual ~FAllocatedVirtualTexture();
 
 	inline uint32 GetFrameAllocated() const { return FrameAllocated; }
+	/** True until the locked root pages are mapped. No other pages are mapped before then. */
+	inline bool IsWaitingToMap() const { return bIsWaitingToMap; }
 
 	void AssignVirtualAddress(uint32 vAddress);
 

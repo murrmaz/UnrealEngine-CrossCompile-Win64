@@ -88,6 +88,63 @@ const FGroupSubMeshes& UDMCMeshGenerationManager::GetSubMeshes(USkeletalMesh* In
 	return Data.GroupSubMeshes;
 }
 
+USkeletalMesh* UDMCMeshGenerationManager::GetSkinnedSubMesh(const USkeletalMesh* InSubMesh, USkeletalMesh*& OutSourceMesh)
+{
+	OutSourceMesh = nullptr;
+
+	for (FSubSkeletalMeshData& Data : SubSkeletalMeshes)
+	{
+		const int32 SubMeshIndex = Data.GroupSubMeshes.GetSubSkeletalMeshes().IndexOfByPredicate([InSubMesh](const TObjectPtr<USkeletalMesh>& SubMesh)
+		{
+			return SubMesh.Get() == InSubMesh;
+		});
+		if (SubMeshIndex == INDEX_NONE)
+		{
+			continue;
+		}
+
+		constexpr int32 LOD = 0;
+		USkeletalMesh* SourceMesh = Data.SkeletalMesh.Get();
+		const FMeshDescription* MeshDescription = SourceMesh ? SourceMesh->GetMeshDescription(LOD) : nullptr;
+		if (!MeshDescription)
+		{
+			return nullptr;
+		}
+
+		if (!Data.GroupSubMeshes.HasBuiltSkinned())
+		{
+			// no skinned sub-meshes while the cached sub-meshes are out of date with the source mesh
+			if (Data.Hash != GetDDCHash(SourceMesh))
+			{
+				return nullptr;
+			}
+
+			FDynamicMesh3 Mesh;
+			FMeshDescriptionToDynamicMesh Converter;
+			Converter.bTransformVertexColorsLinearToSRGB = false;
+			Converter.bVIDsFromNonManifoldMeshDescriptionAttr = true;
+			constexpr bool bWantTangents = false;
+			Converter.Convert(MeshDescription, Mesh, bWantTangents);
+
+			// the skin weights are kept, their bone indices refer to the source reference skeleton
+			if (FDynamicMeshAttributeSet* Attributes = Mesh.Attributes())
+			{
+				Attributes->DisableMaterialID();
+				Attributes->DisableBones();
+				Attributes->RemoveAllMorphTargetAttributes();
+			}
+
+			Data.GroupSubMeshes.RebuildSkinned(SourceMesh, &Mesh, Data.LayerName);
+		}
+
+		const TArray<TObjectPtr<USkeletalMesh>>& SkinnedSubMeshes = Data.GroupSubMeshes.GetSkinnedSubSkeletalMeshes();
+		OutSourceMesh = SourceMesh;
+		return SkinnedSubMeshes.IsValidIndex(SubMeshIndex) ? SkinnedSubMeshes[SubMeshIndex].Get() : nullptr;
+	}
+
+	return nullptr;
+}
+
 bool UDMCMeshGenerationSubsystem::bIsShuttingDown = false;
 
 UDMCMeshGenerationSubsystem* UDMCMeshGenerationSubsystem::Get()

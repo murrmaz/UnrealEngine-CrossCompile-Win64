@@ -207,14 +207,10 @@ void FMeshEntityComponentImpl_Mass::OnVisualPropertyChanged()
 
 #if WITH_EDITOR
 		// The editor hides an invisible mesh through bHiddenInEditor, so that flag follows Visible.
-		// A mesh that entered the world unpublished has no editor fragment yet, so it publishes one with the stored state.
-		const FMassEditorVisualizationFragment EditorFragment = BuildEditorVisualizationFragment();
-		const FMassEntityView EditorView = UE::SceneGraphAPI::Mass::GetEntityView(Entity);
-		const FMassEditorVisualizationFragment* LiveEditorFragment = EditorView.IsValid() ? EditorView.GetConstSharedFragmentDataPtr<FMassEditorVisualizationFragment>() : nullptr;
-		if (!LiveEditorFragment || LiveEditorFragment->bHiddenInEditor != EditorFragment.bHiddenInEditor)
-		{
-			UpdateEditorVisualizationMeshFragment(UE::Mass::Signals::MeshVisualPropertyChanged);
-		}
+		// A mesh that entered the world hidden has no editor fragment yet, so this publishes one with the stored state.
+		// SwapConstFragmentToShare runs the compare and signal where the write executes (at command flush when deferred while Mass is processing),
+		// comparing against the value queued writes leave rather than a stale live read, and absorbing same-value updates without signalling.
+		UpdateEditorVisualizationMeshFragment(UE::Mass::Signals::MeshVisualPropertyChanged);
 #endif // WITH_EDITOR
 	}
 	else
@@ -453,19 +449,22 @@ FMassEditorVisualizationFragment FMeshEntityComponentImpl_Mass::BuildEditorVisua
 
 void FMeshEntityComponentImpl_Mass::SetupEditorVisualizationMeshFragment(const TNotNull<verse::entity*> Entity) const
 {
-	UE::SceneGraphMass::EditorPresentation::PublishVisualizationState(Entity, FInstancedStruct::Make(BuildEditorVisualizationFragment()));
+	UE::SceneGraphMass::EditorPresentation::PublishVisualizationState(Entity
+		, FInstancedStruct::Make(BuildEditorVisualizationFragment()), UE::SceneGraphAPI::Mass::NoSignalOnChange);
 }
 
 void FMeshEntityComponentImpl_Mass::UpdateEditorVisualizationMeshFragment(const FName SignalName) const
 {
-	// Outside the world RemoveFromWorld stripped the fragment, and AddToWorld publishes it from the current flags.
+	// Outside the world RemoveFromWorld stripped the fragment; AddToWorld (or OnVisualPropertyChanged when a hidden mesh
+	// becomes visualizable) publishes it from the current flags.
 	if (!IsAddedToWorld())
 	{
 		return;
 	}
 
 	verse::entity* Entity = GetMeshComponentChecked()->GetEntity();
-	UE::SceneGraphMass::EditorPresentation::RepublishVisualizationState(Entity, FInstancedStruct::Make(BuildEditorVisualizationFragment()), SignalName);
+	UE::SceneGraphMass::EditorPresentation::PublishVisualizationState(Entity
+		, FInstancedStruct::Make(BuildEditorVisualizationFragment()), SignalName);
 }
 
 void FMeshEntityComponentImpl_Mass::SetOverlayColor(FColor InOverlayColor)

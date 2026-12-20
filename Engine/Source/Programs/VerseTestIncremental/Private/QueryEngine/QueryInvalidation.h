@@ -12,6 +12,7 @@
 
 struct FDataItemType;
 struct FExecutionRecord;
+class FCreatedHandleTable;
 class FHandleTable;
 class FOpenedHandleTable;
 class FQueryRecordTable;
@@ -32,4 +33,4 @@ void DropQueryResult(FExecutionRecord& Record, FHandleTable& Handles, FOpenedHan
  * unless bCheckEveryQuery: pass it when a ReuseResult or a schema hash may not be what a result was made with.
  * With VerseIncremental.PedanticInvalidation, asserts that the states are those a check of every query gives.
  */
-void InvalidateQueries(FQueryRecordTable& ExecutionRecords, FHandleTable& Handles, FOpenedHandleTable& OpenedHandles, TConstArrayView<FQueryHash> ChangedExternalQueries, bool bCheckEveryQuery);
+void InvalidateQueries(FQueryRecordTable& ExecutionRecords, FHandleTable& Handles, FOpenedHandleTable& OpenedHandles, const FCreatedHandleTable& CreatedHandles, TConstArrayView<FQueryHash> ChangedExternalQueries, bool bCheckEveryQuery);

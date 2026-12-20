@@ -260,7 +260,7 @@ void FIKRetargetRelativeIKOp::Run(
 	for (int32 NodeIdx=0; NodeIdx < NodeFrameData.Num(); ++NodeIdx)
 	{
 		NodeDeltaData[NodeIdx].AccumDeltaPos = SourceRootDelta.RotateVector(NodeDeltaData[NodeIdx].AccumDeltaPos);
-		NodeDeltaData[NodeIdx].PushOutGoalOffset = SourceRootDelta.RotateVector(NodeDeltaData[NodeIdx].PushOutGoalOffset);
+		NodeDeltaData[NodeIdx].AccumPushOutPos = SourceRootDelta.RotateVector(NodeDeltaData[NodeIdx].AccumPushOutPos);
 		NodeDeltaData[NodeIdx].PrevIntersectDelta = SourceRootDelta.RotateVector(NodeDeltaData[NodeIdx].PrevIntersectDelta);
 	}
 	
@@ -275,19 +275,6 @@ void FIKRetargetRelativeIKOp::Run(
 
 	// Setup pinned prop bones in target using pin bone settings
 	PreupdatePins(TargetPoseOverlay, InProcessor, InSourceGlobalPose, SourceRootRefDelta);
-	
-	// Push-out carried by bodies glued to damped props (see IntersectPushOut)
-	if (!Settings.bDryRun)
-	{
-		for (int32 TargetIdx = 0; TargetIdx < NodeTargetContainer.NumTargets(); ++TargetIdx)
-		{
-			const int32 NodeIdx = NodeTargetContainer.GetNodeIndex(TargetIdx);
-			if (!NodeDeltaData[NodeIdx].PushOutGoalOffset.IsZero())
-			{
-				TargetPoseOverlay.OverlayTransform(NodeFrameData[NodeIdx].TargetSkelIndex).AddToTranslation(NodeDeltaData[NodeIdx].PushOutGoalOffset);
-			}
-		}
-	}
 	
 	// TODO: Potentially enable/re-write this to solve from prev goal positions
 	// PreupdateTargetOverlayTransforms(TargetPoseOverlay, IKGoals);
@@ -423,8 +410,8 @@ void FIKRetargetRelativeIKOp::Run(
 	// Update pose overlay from (solved) deltas
 	ApplyConstraintDeltas(SolverContext, SolveDeltas, TargetLocs);
 	
+	DampedPropClusterTargets.Reset();
 	TArray<FVector> IntersectDeltas;
-	bool bRanIntersectPushOut = false;
 	if (Settings.bEnableIntersectPushOut)
 	{
 		// Setup dead-blend for the intersection
@@ -443,13 +430,15 @@ void FIKRetargetRelativeIKOp::Run(
 		{
 			// Apply pushout (stores in pose overlay)
 			IntersectPushOut(GraphData, FloorResults, TargetPoseOverlay, InProcessor, InSourceGlobalPose, InDeltaTime);
-			bRanIntersectPushOut = true;
 		}
 		
 		if (!Settings.bDryRun || !Settings.bDebugDraw)
 		{
-			// IntersectBlendRate is the share blended per 30 fps frame
+			// IntersectBlendRate is the share blended per 30 fps frame; glue clusters holding a damped prop blend slower, so they follow
+			// the prop's stored push-out smoothly
+			const double DampedPropClusterBlendRate = 0.1;
 			const double BlendAlpha = TimeStepGain(Settings.IntersectBlendRate, InDeltaTime);
+			const double DampedPropClusterBlendAlpha = TimeStepGain(DampedPropClusterBlendRate, InDeltaTime);
 			// Set up intersect deltas and dead-blend
 			IntersectDeltas.Reset(NodeTargetContainer.NumTargets());
 			for (int32 TargetIdx=0; TargetIdx < NodeTargetContainer.NumTargets(); ++TargetIdx)
@@ -466,7 +455,8 @@ void FIKRetargetRelativeIKOp::Run(
 			
 				// TODO: Dynamic blend alpha
 				// const FVector IntersectDelta = TargetLoc - SolvePos;
-				const FVector BlendTarget = FMath::Lerp(IntersectPred, TargetLoc, BlendAlpha);
+				const bool bInDampedPropCluster = DampedPropClusterTargets.IsValidIndex(TargetIdx) && DampedPropClusterTargets[TargetIdx];
+				const FVector BlendTarget = FMath::Lerp(IntersectPred, TargetLoc, bInDampedPropCluster ? DampedPropClusterBlendAlpha : BlendAlpha);
 				TargetTfm.SetLocation(BlendTarget);
 			
 				IntersectDeltas.Add(BlendTarget - SolvePos);
@@ -474,13 +464,26 @@ void FIKRetargetRelativeIKOp::Run(
 		}
 	}
 	
-	// IntersectPushOut updates the carried push-out; without push-out it decays
-	if (!bRanIntersectPushOut)
+	// A damped prop's stored push-out decays while IntersectPushOut doesn't update it (prop not damped, push-out off,
+	// PropDampingWithPushOut 0, or the prop isn't a target this frame, e.g. hidden), so it doesn't come back at full size later
 	{
-		const double PushOutDecay = 1.0 - TimeStepGain(Settings.IntersectBlendRate, InDeltaTime);
-		for (FNodeTargetDeltaData& DeltaData : NodeDeltaData)
+		TBitArray<> DampedNodeUpdated(false, NodeDeltaData.Num());
+		for (int32 TargetIdx = 0; TargetIdx < NodeTargetContainer.NumTargets(); ++TargetIdx)
 		{
-			DeltaData.PushOutGoalOffset *= PushOutDecay;
+			if (DampedPropClusterTargets.IsValidIndex(TargetIdx) && DampedPropClusterTargets[TargetIdx])
+			{
+				const int32 NodeTargetIdx = NodeTargetContainer.GetNodeIndex(TargetIdx);
+				DampedNodeUpdated[NodeTargetIdx] = true;
+			}
+		}
+
+		const double PushOutDecay = 1.0 - TimeStepGain(Settings.IntersectBlendRate, InDeltaTime);
+		for (int32 NodeIdx = 0; NodeIdx < NodeDeltaData.Num(); ++NodeIdx)
+		{
+			if (!DampedNodeUpdated[NodeIdx])
+			{
+				NodeDeltaData[NodeIdx].AccumPushOutPos *= PushOutDecay;
+			}
 		}
 	}
 	
@@ -506,7 +509,7 @@ void FIKRetargetRelativeIKOp::Run(
 		// Update delta accumulators for next frame
 		// TODO: Handle invsourcescell better since it's used in so many places now
 		const double InvSourceScale = (Settings.bIgnoreSourceScale) ? 1.0 / SourceScale : 1.0;
-		UpdateConstraintNodeDeltas(SolverContext, SolveDeltas, IntersectDeltas, FloorResults, InvSourceScale, Settings.PropDampingWithPushOut, InDeltaTime);
+		UpdateConstraintNodeDeltas(SolverContext, SolveDeltas, IntersectDeltas, FloorResults, InvSourceScale);
 		
 		// Mark damping initialized after first solve/apply
 		if (Settings.bSolveWithPropDamping && !bPropDampingInitialized)
@@ -1571,7 +1574,7 @@ void FIKRetargetRelativeIKOp::SetupNodeDeltaData(const FRelativeBodyGraphData& G
 			NodeDeltaData[NodeIdx].PrevIntersectDelta = FVector::ZeroVector;
 
 			NodeDeltaData[NodeIdx].AccumDeltaPos = FVector::ZeroVector;
-			NodeDeltaData[NodeIdx].PushOutGoalOffset = FVector::ZeroVector;
+			NodeDeltaData[NodeIdx].AccumPushOutPos = FVector::ZeroVector;
 			NodeDeltaData[NodeIdx].AccumDeltaScale = 0.0;
 		}
 		
@@ -1850,6 +1853,65 @@ void FIKRetargetRelativeIKOp::IntersectPushOut(const FRelativeBodyGraphData& Gra
 		}
 	}
 	
+	// Damped props' stored push-out (AccumPushOutPos) offsets this frame's push-out: the prop takes its own, the rest of its glue cluster
+	// the cluster's stored push-out (mean over its damped props) scaled by glue alpha
+	auto IsDampedProp = [this](int32 TargetIdx)
+	{
+		const int32 NodeIdx = NodeTargetContainer.GetNodeIndex(TargetIdx);
+		return NodeFrameData[NodeIdx].bIsDamped && NodeFrameData[NodeIdx].bAccumulateDelta;
+	};
+	
+	TArray<FVector> StoredPushOutOffsets;
+	StoredPushOutOffsets.Init(FVector::ZeroVector, NodeTargetContainer.NumTargets());
+	for (const TArray<int32>& GluedTargets : GluedBodies)
+	{
+		FVector SumStored = FVector::ZeroVector;
+		int32 NumStored = 0;
+		for (int32 GlueTargetIdx : GluedTargets)
+		{
+			if (IsDampedProp(GlueTargetIdx))
+			{
+				const int32 GlueTargetNodeIdx = NodeTargetContainer.GetNodeIndex(GlueTargetIdx);
+				SumStored += NodeDeltaData[GlueTargetNodeIdx].AccumPushOutPos;
+				++NumStored;
+			}
+		}
+		if (NumStored == 0)
+		{
+			continue;
+		}
+		const FVector ClusterStored = SumStored / NumStored;
+		for (int32 GlueTargetIdx : GluedTargets)
+		{
+			// Other accumulating (prop) pins keep their own accumulator: only non-prop bodies take the cluster's stored push-out
+			const int32 GlueTargetNodeIdx = NodeTargetContainer.GetNodeIndex(GlueTargetIdx);
+			StoredPushOutOffsets[GlueTargetIdx] = IsDampedProp(GlueTargetIdx)
+				? NodeDeltaData[GlueTargetNodeIdx].AccumPushOutPos
+				: (NodeFrameData[GlueTargetNodeIdx].bAccumulateDelta ? FVector::ZeroVector : TargetAlphas[GlueTargetIdx] * ClusterStored);
+		}
+	}
+	
+	// Clusters holding a damped prop while its push-out is being stored get the slower intersect dead-blend (see Run)
+	DampedPropClusterTargets.Init(false, NodeTargetContainer.NumTargets());
+	if (Settings.PropDampingWithPushOut > 0.0)
+	{
+		for (const TArray<int32>& GluedTargets : GluedBodies)
+		{
+			const bool bHoldsDampedProp = GluedTargets.ContainsByPredicate([this](int32 GlueTargetIdx)
+				{
+					const int32 GlueTargetNodeIdx = NodeTargetContainer.GetNodeIndex(GlueTargetIdx);
+					return NodeFrameData[GlueTargetNodeIdx].bIsDamped;
+				});
+			if (bHoldsDampedProp)
+			{
+				for (int32 GlueTargetIdx : GluedTargets)
+				{
+					DampedPropClusterTargets[GlueTargetIdx] = true;
+				}
+			}
+		}
+	}
+	
 	const TArray<FRelativeBodyEdgeNodeData>& GraphEdgeNodes = GraphData.EdgeNodes;
 	
 	FTransform FloorTfm;
@@ -1926,7 +1988,7 @@ void FIKRetargetRelativeIKOp::IntersectPushOut(const FRelativeBodyGraphData& Gra
 				const FVector StartDelta = FMath::Lerp(TargetDelta, GlueDelta, GlueAlpha);
 				
 				// Reduce "starting point" for this intersect by glue alpha-blend
-				const FVector TargetBoneLoc = TargetBonePose.GetLocation() + StartDelta;
+				const FVector TargetBoneLoc = TargetBonePose.GetLocation() + StartDelta + StoredPushOutOffsets[GlueTargetIdx];
 				const FTransform CollisionProxyTfm = FTransform(TargetBonePose.GetRotation(), TargetBoneLoc, TargetBonePose.GetScale3D());
 				
 				FVector UpdateDelta = FVector::ZeroVector;
@@ -2180,64 +2242,70 @@ void FIKRetargetRelativeIKOp::IntersectPushOut(const FRelativeBodyGraphData& Gra
 	PendingBodyFloorPushoutMag = AdjustBodyFloorDelta.Length();
 	
 	bool bSetGoals = !Settings.bDebugDraw || !Settings.bDryRun;
-	// Non-prop bodies glued to a damped prop add glue alpha times the push-out the prop's accumulator takes this frame, so they keep up
-	// with the push-out the prop stores
-	TBitArray<> GluedToDampedProp(false, NodeDeltaData.Num());
-	const bool bFollowPropPushOut = bSetGoals && Settings.PropDampingWithPushOut > 0.0;
-	const double PushOutGain = DampedPushOutGain(Settings.PropDampingWithPushOut, DeltaTime);
-	const double IntersectBlendAlpha = TimeStepGain(Settings.IntersectBlendRate, DeltaTime);
 	if (bSetGoals)
 	{
 		for (int32 GlueBodyIdx=0; GlueBodyIdx<GluedBodies.Num(); ++GlueBodyIdx)
 		{
 			const TArray<int32>& GluedTargets = GluedBodies[GlueBodyIdx];
 			const FVector& GlueDelta = GluedBodyDelta[GlueBodyIdx];
-			
-			// The prop's accumulator takes its dead-blended intersect delta (see Run): only this push-out moves the prop after the solve
-			FVector PropPushOut = FVector::ZeroVector;
-			bool bGluedToDampedProp = false;
-			if (bFollowPropPushOut)
-			{
-				for (int32 TargetIdx : GluedTargets)
-				{
-					const int32 NodeIdx = NodeTargetContainer.GetNodeIndex(TargetIdx);
-					if (NodeFrameData[NodeIdx].bIsDamped && NodeFrameData[NodeIdx].bAccumulateDelta)
-					{
-						const FVector PropUpdateDelta = FMath::Lerp(TargetBodyDeltas[TargetIdx], GlueDelta, TargetAlphas[TargetIdx]) * Settings.IntersectOffsetScale;
-						PropPushOut = PushOutGain * FMath::Lerp(NodeDeltaData[NodeIdx].PrevIntersectDelta, PropUpdateDelta, IntersectBlendAlpha);
-						bGluedToDampedProp = true;
-						break;
-					}
-				}
-			}
-			
 			for (int32 TargetIdx : GluedTargets)
 			{
 				const double GlueAlpha = TargetAlphas[TargetIdx];
 				const FVector& TargetDelta = TargetBodyDeltas[TargetIdx];
-				const FVector UpdateDelta = FMath::Lerp(TargetDelta, GlueDelta, GlueAlpha) * Settings.IntersectOffsetScale;
+				const FVector UpdateDelta = FMath::Lerp(TargetDelta, GlueDelta, GlueAlpha) * Settings.IntersectOffsetScale + StoredPushOutOffsets[TargetIdx];
 				
 				int32 NodeIdx = NodeTargetContainer.GetNodeIndex(TargetIdx);
 				int32 TargetSkelIdx = NodeFrameData[NodeIdx].TargetSkelIndex;
 				
 				OutPoseOverlay.OverlayTransform(TargetSkelIdx).AddToTranslation(UpdateDelta);
-				
-				if (bGluedToDampedProp && !NodeFrameData[NodeIdx].bAccumulateDelta)
-				{
-					NodeDeltaData[NodeIdx].PushOutGoalOffset += GlueAlpha * PropPushOut;
-					GluedToDampedProp[NodeIdx] = true;
-				}
 			}
 		}
-	}
-
-	// Reduce pushout offset every frame (for body goals)
-	const double PushOutDecay = 1.0 - TimeStepGain(Settings.IntersectBlendRate, DeltaTime);
-	for (int32 NodeIdx = 0; NodeIdx < NodeDeltaData.Num(); ++NodeIdx)
-	{
-		if (!GluedToDampedProp[NodeIdx])
+		
+		// Damped props store part of this frame's push-out (0.25 * PropDampingWithPushOut per 30 fps frame, for smoothness)
+		if (Settings.PropDampingWithPushOut > 0.0)
 		{
-			NodeDeltaData[NodeIdx].PushOutGoalOffset *= PushOutDecay;
+			const double StoreGain = DampedPushOutGain(Settings.PropDampingWithPushOut, DeltaTime);
+			const double IntersectBlendAlpha = TimeStepGain(Settings.IntersectBlendRate, DeltaTime);
+			for (int32 GlueBodyIdx = 0; GlueBodyIdx < GluedBodies.Num(); ++GlueBodyIdx)
+			{
+				const TArray<int32>& GluedTargets = GluedBodies[GlueBodyIdx];
+				for (int32 PropTargetIdx : GluedTargets)
+				{
+					if (!IsDampedProp(PropTargetIdx))
+					{
+						continue;
+					}
+					
+					// Store weight w: glue alpha of the pushed cluster members, weighted by how hard each is pushed (this prop counts 1).
+					// The store adds p + (w - 1) * S (p = this frame's push-out on top of the stored S), so it settles where the cluster's
+					// push without the stored offset is relieved, instead of running away on a push the prop can't relieve (a glued
+					// hand pushed out of the body). w = 1 (S held) when nothing is pushed.
+					double PushSum = 0.0;
+					double AlphaPushSum = 0.0;
+					for (int32 TargetIdx : GluedTargets)
+					{
+						const double Push = (TargetBodyDeltas[TargetIdx] * Settings.IntersectOffsetScale).Length();
+						if (Push > 0.0)
+						{
+							// Other prop pins keep their own accumulator and don't follow the store: their push isn't relieved by it
+							const int32 NodeIdx = NodeTargetContainer.GetNodeIndex(TargetIdx);
+							const double FollowAlpha = (TargetIdx == PropTargetIdx) ? 1.0 : (NodeFrameData[NodeIdx].bAccumulateDelta ? 0.0 : TargetAlphas[TargetIdx]);
+							PushSum += Push;
+							AlphaPushSum += Push * FollowAlpha;
+						}
+					}
+					const double StoreW = (PushSum > 0.01) ? AlphaPushSum / PushSum : 1.0;
+					
+					// Fed by the dead-blended residual push-out, like the intersect dead blend: last frame's intersect delta minus the stored
+					// offset (approximately the one it carried), blended toward this frame's push-out. A raw feed would latch one-frame push spikes into the store.
+					const int32 PropNodeIdx = NodeTargetContainer.GetNodeIndex(PropTargetIdx);
+					FNodeTargetDeltaData& PropDeltaData = NodeDeltaData[PropNodeIdx];
+					FVector& Stored = PropDeltaData.AccumPushOutPos;
+					const FVector PushOut = FMath::Lerp(TargetBodyDeltas[PropTargetIdx], GluedBodyDelta[GlueBodyIdx], TargetAlphas[PropTargetIdx]) * Settings.IntersectOffsetScale;
+					const FVector Feed = FMath::Lerp(PropDeltaData.PrevIntersectDelta - Stored, PushOut, IntersectBlendAlpha);
+					Stored += StoreGain * (Feed + (StoreW - 1.0) * Stored);
+				}
+			}
 		}
 	}
 }

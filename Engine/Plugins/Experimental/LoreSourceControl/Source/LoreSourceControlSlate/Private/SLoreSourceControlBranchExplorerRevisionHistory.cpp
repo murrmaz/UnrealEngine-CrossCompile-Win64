@@ -8,7 +8,9 @@
 #include "Containers/StringView.h"
 #include "Math/Color.h"
 #include "Math/UnrealMathUtility.h"
+#include "Framework/MultiBox/MultiBoxBuilder.h"
 #include "ILoreSourceControlBranchExplorerController.h"
+#include "ILoreSourceControlBranchExplorerRevisionDetailsController.h"
 #include "LoreSourceControlStyle.h"
 #include "Misc/DateTime.h"
 #include "Misc/Timespan.h"
@@ -527,6 +529,7 @@ void SLoreSourceControlBranchExplorerRevisionHistory::Construct(const FArguments
 					.OnGenerateRow(this, &SLoreSourceControlBranchExplorerRevisionHistory::OnGenerateRow)
 					.OnListViewScrolled(this, &SLoreSourceControlBranchExplorerRevisionHistory::OnListViewScrolled)
 					.OnSelectionChanged(this, &SLoreSourceControlBranchExplorerRevisionHistory::OnSelectionChanged)
+					.OnContextMenuOpening(this, &SLoreSourceControlBranchExplorerRevisionHistory::OnContextMenuOpening)
 					.SelectionMode(ESelectionMode::Single)
 					.HeaderRow
 					(
@@ -1009,6 +1012,41 @@ void SLoreSourceControlBranchExplorerRevisionHistory::OnSelectionChanged(TShared
 	{
 		Controller->SelectRevision(GetBranchId(), InItem->Id);
 	}
+}
+
+TSharedPtr<SWidget> SLoreSourceControlBranchExplorerRevisionHistory::OnContextMenuOpening()
+{
+	if (ListView->GetNumItemsSelected() != 1)
+	{
+		return nullptr;
+	}
+
+	const TSharedPtr<FLoreBranchExplorerRevisionData> Revision = ListView->GetSelectedItems()[0];
+
+	FMenuBuilder MenuBuilder(/*bInShouldCloseWindowAfterMenuSelection=*/true, nullptr);
+
+	MenuBuilder.AddMenuEntry(
+		NSLOCTEXT("SourceControl.HistoryWindow.Menu", "DiffAgainstPrev", "Diff Against Previous Revision"),
+		NSLOCTEXT("SourceControl.HistoryWindow.Menu", "DiffAgainstPrevTooltip", "See changes between this revision and the previous one."),
+		FSlateIcon(FAppStyle::GetAppStyleSetName(), "SourceControl.Actions.Diff"),
+		FUIAction(
+			FExecuteAction::CreateSPLambda(this, [this, Revision]()
+			{
+				Controller->GetRevisionDetailsController()->DiffRevisions(*Revision, Revision->ParentIdSelf);
+			}),
+			FCanExecuteAction::CreateSPLambda(this, [this, Revision]()
+			{
+				const TSharedPtr<FLoreBranchExplorerRevisionData> Details = Controller->GetRevisionDetailsController()->FindRevision(GetBranchId(), Revision->Id);
+
+				const bool bNoParent = Revision->ParentIdSelf.IsEmpty();
+				const bool bNoChanges = Details.IsValid() && Details->Files.IsSet() && Details->Files->IsEmpty();
+
+				return !bNoParent && !bNoChanges;
+			})
+		)
+	);
+
+	return MenuBuilder.MakeWidget();
 }
 
 void SLoreSourceControlBranchExplorerRevisionHistory::OnListViewScrolled(double InScrollOffset)

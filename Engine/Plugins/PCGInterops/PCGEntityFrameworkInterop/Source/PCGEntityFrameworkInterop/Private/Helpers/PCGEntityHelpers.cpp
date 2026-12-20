@@ -138,6 +138,7 @@ namespace PCGEntityHelpers
 		for (const TNonNullPtr<verse::entity>& Entity : Entities)
 		{
 			ApplyReplicationSetting(InExecutionSource, World, *Entity);
+			ApplyTransientSetting(InExecutionSource, *Entity);
 		}
 
 #if WITH_EDITOR
@@ -175,6 +176,14 @@ PRAGMA_ENABLE_EXPERIMENTAL_WARNINGS
 			{
 				ReplicationComponent->SetReplicationEnabled(false);
 			}
+		}
+	}
+
+	void ApplyTransientSetting(const IPCGGraphExecutionSource* InExecutionSource, verse::entity& InEntity)
+	{
+		if (InExecutionSource && InExecutionSource->GetExecutionState().IsInPreviewMode())
+		{
+			InEntity.SetFlags(RF_Transient);
 		}
 	}
 }

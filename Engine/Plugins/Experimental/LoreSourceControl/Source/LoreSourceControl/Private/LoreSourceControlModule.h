@@ -43,6 +43,7 @@ public:
 	virtual void RequestBranchExplorerDockedPanelFocus() override;
 	virtual FLoreConfigurationSettingChangedEvent& OnConfigurationSettingChanged() override;
 	virtual FLoreVersionCompatible& OnVersionCompatible() override;
+	virtual FLoreDiffFile& OnDiffFile() override;
 	virtual FLoreMergeFile& OnMergeFile() override;
 	virtual FLoreNewSnapshotEvent& OnNewSnapshot() override;
 
@@ -238,6 +239,7 @@ private:
 	/** The event delegates */
 	FLoreConfigurationSettingChangedEvent ConfigurationSettingChangedDelegate;
 	FLoreVersionCompatible VersionCompatibleDelegate;
+	FLoreDiffFile DiffFileDelegate;
 	FLoreMergeFile MergeFileDelegate;
 	FLoreNewSnapshotEvent NewSnapshotDelegate;
 

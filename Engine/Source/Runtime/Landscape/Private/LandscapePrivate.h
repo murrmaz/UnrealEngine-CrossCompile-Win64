@@ -13,6 +13,19 @@ LANDSCAPE_API DECLARE_LOG_CATEGORY_EXTERN(LogGrass, Log, All);
 
 #define GRASS_DEBUG_LOG(...) UE_LOGF(LogGrass, Verbose, __VA_ARGS__)
 
+#if WITH_EDITOR
+namespace UE::Landscape::Private
+{
+	/**
+	 * Whether the object comes from a cooked package: one cooked for the editor, or an automatic optional package of a cook, which is
+	 * cooked without being cooked for the editor. Also true for a landscape proxy loaded from a cooked package, and for the objects it
+	 * outers, after the proxy is moved into another package (e.g. by a cook package splitter).
+	 * Cooked landscape data has no source to rebuild collision or textures from, and can't be edited.
+	 */
+	bool IsCookedForEditor(const UObject& InObject);
+}
+#endif // WITH_EDITOR
+
 /**
  * Landscape stats
  */

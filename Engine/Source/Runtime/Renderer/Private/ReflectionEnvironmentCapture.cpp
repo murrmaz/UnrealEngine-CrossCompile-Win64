@@ -1143,7 +1143,7 @@ void FReflectionEnvironmentSceneExtension::UpdateReflectionCaptures(bool bInside
 
 	// Continuous-update mode: mark this world's visible captures dirty each frame so they re-enqueue for upload/recapture.
 	const int32 UpdateEveryFrameMode = CVarReflectionCaptureUpdateEveryFrame.GetValueOnGameThread();
-	if (UpdateEveryFrameMode)
+	if (UpdateEveryFrameMode && Scene.World)
 	{
 		UWorld* World = Scene.World;
 
@@ -2425,7 +2425,7 @@ void FReflectionEnvironmentSceneExtension::AllocateReflectionCaptures(const TArr
 
 			if (RuntimeCaptureToUpdate || RuntimeFastRenderSet.Num() > 0)
 			{
-				if (!ReflectionSceneData.RuntimeCaptureActor.IsValid())
+				if (!ReflectionSceneData.RuntimeCaptureActor.IsValid() && Scene.World)
 				{
 					FVector Location(0, 0, 0);
 					FRotator Rotation(0, 0, 0);

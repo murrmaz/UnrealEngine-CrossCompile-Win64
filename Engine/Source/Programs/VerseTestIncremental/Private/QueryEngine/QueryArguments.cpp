@@ -3,26 +3,64 @@
 #include "QueryEngine/QueryArguments.h"
 
 #include "HAL/UnrealMemory.h"
+#include "Templates/AlignmentTemplates.h"
 #include "uLang/Common/Text/UTF8StringView.h"
 
-FQueryArgumentWriter::FQueryArgumentWriter(TArray64<uint8>& InBytes)
-	: Bytes(InBytes)
+// The base identity before the arguments leaves them aligned as they are in the record of the query, which has the arguments only
+static_assert(sizeof(FQueryHash::ByteArray) % GMaxPackedAlignment == 0);
+
+FQueryRequestBytes::FQueryRequestBytes(uint64 InSize)
+	: Size(InSize)
 {
+	Data = Size <= sizeof(Inline) ? Inline : static_cast<uint8*>(FMemory::Malloc(Size, GMaxPackedAlignment));
 }
 
-void FQueryArgumentWriter::Write(const void* Data, uint64 Size)
+FQueryRequestBytes::~FQueryRequestBytes()
 {
-	Bytes.Append(static_cast<const uint8*>(Data), static_cast<int64>(Size));
+	if (Data != Inline)
+	{
+		FMemory::Free(Data);
+	}
 }
 
-void FQueryArgumentWriter::WriteSized(const void* Data, uint64 Size)
+uint64 GetSizedArgumentEnd(uint64 Offset, uint64 Size)
 {
-	Write(&Size, sizeof(Size));
-	Write(Data, Size);
+	return Offset + sizeof(uint64) + Size;
+}
+
+uint64 WriteSizedArgument(uint8* Bytes, uint64 Offset, const void* Data, uint64 Size)
+{
+	FMemory::Memcpy(Bytes + Offset, &Size, sizeof(uint64));
+	FMemory::Memcpy(Bytes + Offset + sizeof(uint64), Data, Size);
+	return GetSizedArgumentEnd(Offset, Size);
+}
+
+// Where the packed bytes of an argument that starts at Offset are
+static uint64 GetPackedArgumentData(uint64 Offset)
+{
+	return Align(Offset + sizeof(uint64), static_cast<uint64>(GMaxPackedAlignment));
+}
+
+uint64 GetPackedArgumentEnd(uint64 Offset, uint64 PackedSize)
+{
+	return GetPackedArgumentData(Offset) + PackedSize;
+}
+
+uint64 WritePackedArgument(uint8* Bytes, uint64 Offset, const FDataPacker& Packer)
+{
+	const uint64 PackedSize = Packer.GetPackedSize();
+	const uint64 DataOffset = GetPackedArgumentData(Offset);
+	const uint64 SizeOffset = DataOffset - sizeof(uint64);
+
+	FMemory::Memzero(Bytes + Offset, SizeOffset - Offset);
+	FMemory::Memcpy(Bytes + SizeOffset, &PackedSize, sizeof(uint64));
+	Packer.Write(Bytes + DataOffset);
+	return DataOffset + PackedSize;
 }
 
 FQueryArgumentReader::FQueryArgumentReader(FMemoryView InBytes)
-	: Remaining(InBytes)
+	: NumBytes(InBytes.GetSize())
+	, Remaining(InBytes)
 {
 }
 
@@ -44,9 +82,13 @@ FMemoryView FQueryArgumentReader::ReadSized()
 	return Sized;
 }
 
-void TQueryArgumentPacker<uLang::CUTF8String>::Pack(FQueryArgumentWriter& Writer, const uLang::CUTF8String& Value)
+FMemoryView FQueryArgumentReader::ReadPacked()
 {
-	Writer.WriteSized(Value.AsCString(), static_cast<uint64>(Value.ByteLen()));
+	const uint64 Offset = NumBytes - Remaining.GetSize();
+	const uint64 SizeOffset = GetPackedArgumentData(Offset) - sizeof(uint64);
+	check(Remaining.GetSize() >= SizeOffset - Offset);
+	Remaining += SizeOffset - Offset;
+	return ReadSized();
 }
 
 void TQueryArgumentPacker<uLang::CUTF8String>::Unpack(FQueryArgumentReader& Reader, uLang::CUTF8String& OutValue)

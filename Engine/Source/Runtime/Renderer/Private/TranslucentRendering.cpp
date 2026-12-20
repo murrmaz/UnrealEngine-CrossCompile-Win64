@@ -18,7 +18,6 @@
 #include "DynamicRenderScaling.h"
 #include "DynamicResolutionState.h"
 #include "Engine/EngineTypes.h"
-#include "EngineModule.h"
 #include "FrontLayerTranslucency.h"
 #include "GlobalShader.h"
 #include "HairStrands/HairStrandsComposition.h"

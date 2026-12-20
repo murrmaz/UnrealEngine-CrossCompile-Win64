@@ -25,6 +25,7 @@ LandscapeEdit.cpp: Landscape editing
 #include "LandscapeModule.h"
 #include "LandscapeLayerInfoObject.h"
 #include "MaterialDomain.h"
+#include "MaterialShared.h"
 #include "Materials/Material.h"
 #if WITH_EDITORONLY_DATA
 #include "Materials/MaterialBuildData.h"
@@ -1193,6 +1194,12 @@ TArray<UTexture*> ULandscapeComponent::RepairInvalidTextures()
 	TArray<UTexture*> InvalidTextures;
 	for (UTexture* Texture : AllTextures)
 	{
+		// A cook doesn't save texture source data, so a cooked texture has nothing to check or repair
+		if (UE::Landscape::Private::IsCookedForEditor(*Texture))
+		{
+			continue;
+		}
+
 		Texture->ConditionalPostLoad();
 		if (!IsValidLandscapeTextureSourceData(*Texture))
 		{
@@ -2951,7 +2958,7 @@ bool ULandscapeInfo::SupportsLandscapeEditing() const
 	bool bSupportsEditing = true;
 	ForEachLandscapeProxy([&bSupportsEditing](ALandscapeProxy* Proxy)
 	{
-		if(Proxy->GetOutermost()->bIsCookedForEditor)
+		if (UE::Landscape::Private::IsCookedForEditor(*Proxy))
 		{
 			bSupportsEditing = false;
 			return false;
@@ -6255,6 +6262,8 @@ void ALandscapeProxy::PostEditChangeProperty(FPropertyChangedEvent& PropertyChan
 			for (const auto& MICPair : MaterialInstanceConstantMap)
 			{
 				UMaterialInstanceConstant* MaterialInstance = MICPair.Value;
+				// The pending caches of the instance read the override written below.
+				CancelPendingMaterialCachesForEdit(*MaterialInstance);
 				MaterialInstance->BasePropertyOverrides.bOverride_BlendMode = false;
 				MaterialInstance->GetPartial<FMaterialInstanceConstantBuildData>().SetParentEditorOnly(nullptr);
 				MaterialUpdateContext.AddMaterialInstance(MaterialInstance);

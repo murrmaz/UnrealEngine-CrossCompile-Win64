@@ -2759,6 +2759,19 @@ void FDefaultInstallBundleManager::TickPruneBundleInfo()
 		if (bIsRequested)
 		{	continue; }
 
+		// Cache evictions release content straight from the source rather than through ContentReleaseRequests
+		for (const FBundleSourceRelevance& SourceRelevance : BundleInfo.ContributingSources)
+		{
+			if (PendingCacheEvictions.Contains(MakeTuple(SourceRelevance.SourceType, BundleName)))
+			{
+				bIsRequested = true;
+				break;
+			}
+		}
+
+		if (bIsRequested)
+		{	continue; }
+
 		for (const FBundleSourceRelevance& SourceRelevance : BundleInfo.ContributingSources)
 		{
 			BundleSources.FindChecked(SourceRelevance.SourceType)->OnBundleInfoPruned(BundleName);
@@ -3224,6 +3237,7 @@ EInstallBundleSourceUpdateBundleInfoResult FDefaultInstallBundleManager::OnUpdat
 
 	TSet<FName> ExistingBundles;
 	ExistingBundles.Reserve(UpdateInfo.SourceBundleInfoMap.Num());
+	TSet<FName> UnchangedMountedBundles;
 	for (const TPair<FName, FInstallBundleSourceUpdateBundleInfo>& UpdateInfoPair : UpdateInfo.SourceBundleInfoMap)
 	{
 		const FInstallBundleSourceUpdateBundleInfo& SourceBundleInfo = UpdateInfoPair.Value;
@@ -3232,7 +3246,14 @@ EInstallBundleSourceUpdateBundleInfoResult FDefaultInstallBundleManager::OnUpdat
 		{
 			if (GetBundleStatus(*BundleInfo) == EBundleState::Mounted)
 			{
-				return EInstallBundleSourceUpdateBundleInfoResult::AlreadyMounted;
+				// A mounted bundle's info can't change, but its source can register the same info again, for example when
+				// the bundle becomes relevant to the source again
+				if (!IsBundleInfoUnchangedBySource(UpdateInfoPair.Key, *BundleInfo, SourceType, SourceBundleInfo))
+				{
+					return EInstallBundleSourceUpdateBundleInfoResult::AlreadyMounted;
+				}
+
+				UnchangedMountedBundles.Add(UpdateInfoPair.Key);
 			}
 			else
 			{
@@ -3294,6 +3315,23 @@ EInstallBundleSourceUpdateBundleInfoResult FDefaultInstallBundleManager::OnUpdat
 		FInstallBundleSourceUpdateBundleInfo& SourceBundleInfo = UpdateInfoPair.Value;
 
 		FBundleInfo& BundleInfo = BundleInfoMap.FindOrAdd(UpdateInfoPair.Key);
+
+		if (FBundleSourceRelevance* SourceRelevance = Algo::FindBy(BundleInfo.ContributingSources, SourceType, &FBundleSourceRelevance::SourceType))
+		{
+			SourceRelevance->bIsRelevant = true;
+		}
+		else
+		{
+			BundleInfo.ContributingSources.Add(FBundleSourceRelevance{ SourceType, true });
+		}
+
+		// Since the bundle is now relevant make sure its not in the prune list
+		BundlesInfosToPrune.Remove(UpdateInfoPair.Key);
+
+		if (UnchangedMountedBundles.Contains(UpdateInfoPair.Key))
+		{
+			continue;
+		}
 
 		bool bIsNewBundle = false;
 		if (BundleInfo.BundleNameString.IsEmpty())
@@ -3376,21 +3414,55 @@ EInstallBundleSourceUpdateBundleInfoResult FDefaultInstallBundleManager::OnUpdat
 				}
 			}
 		}
-
-		if (FBundleSourceRelevance* SourceRelevance = Algo::FindBy(BundleInfo.ContributingSources, SourceType, &FBundleSourceRelevance::SourceType))
-		{
-			SourceRelevance->bIsRelevant = true;
-		}
-		else
-		{
-			BundleInfo.ContributingSources.Add(FBundleSourceRelevance{ SourceType, true });
-		}
-
-		// Since the bundle is now relevant make sure its not in the prune list
-		BundlesInfosToPrune.Remove(UpdateInfoPair.Key);
 	}
 
 	return EInstallBundleSourceUpdateBundleInfoResult::OK;
+}
+
+bool FDefaultInstallBundleManager::IsBundleInfoUnchangedBySource(FName BundleName, const FBundleInfo& BundleInfo, FInstallBundleSourceType SourceType, const FInstallBundleSourceUpdateBundleInfo& SourceBundleInfo) const
+{
+	if (!Algo::FindBy(BundleInfo.ContributingSources, SourceType, &FBundleSourceRelevance::SourceType))
+	{
+		return false;
+	}
+
+	TOptional<FInstallBundleCacheBundleInfo> CacheInfo;
+	if (const FName* CacheName = BundleSourceCaches.Find(SourceType))
+	{
+		CacheInfo = BundleCaches.FindChecked(*CacheName)->GetBundleInfo(SourceType, BundleName);
+	}
+
+	if (CacheInfo.IsSet() != SourceBundleInfo.bIsCached)
+	{
+		return false;
+	}
+
+	if (CacheInfo && (CacheInfo->FullInstallSize != SourceBundleInfo.FullInstallSize || CacheInfo->InstallOverheadSize != SourceBundleInfo.InstallOverheadSize))
+	{
+		return false;
+	}
+
+	if (SourceBundleInfo.Priority < BundleInfo.Priority)
+	{
+		return false;
+	}
+
+	if (SourceBundleInfo.bContainsIoStoreOnDemandToc && !BundleInfo.bContainsIoStoreOnDemandTocs)
+	{
+		return false;
+	}
+
+	if (SourceBundleInfo.BundleContentState == EInstallBundleInstallState::NotInstalled)
+	{
+		return false;
+	}
+
+	if (SourceBundleInfo.BundleContentState != EInstallBundleInstallState::UpToDate && !BundleInfo.Prereqs.Contains(EBundlePrereqs::RequiresLatestClient))
+	{
+		return false;
+	}
+
+	return true;
 }
 
 void FDefaultInstallBundleManager::OnBundleLostRelevanceForSource(TSharedRef<IInstallBundleSource> Source, TSet<FName> BundleNames)

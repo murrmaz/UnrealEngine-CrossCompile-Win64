@@ -756,6 +756,36 @@ TArray<FObjectInstance> FInsightsTraceSession::GetObjectInstances(
 	return Results;
 }
 
+bool FInsightsTraceSession::ReadLastObjectSnapshot(TFunctionRef<void(const TraceServices::IObjectSnapshot&)> Callback) const
+{
+	if (!bObjectsModeEnabled || !AnalysisSession.IsValid())
+	{
+		return false;
+	}
+
+	TraceServices::FAnalysisSessionReadScope SessionReadScope(*AnalysisSession);
+	const TraceServices::IObjectProvider* ObjectProvider = TraceServices::ReadObjectProvider(*AnalysisSession);
+	if (!ObjectProvider)
+	{
+		return false;
+	}
+
+	ObjectProvider->BeginRead();
+	const TraceServices::IObjectSnapshot* LastSnapshot = nullptr;
+	ObjectProvider->EnumerateSnapshots(
+		[&LastSnapshot](const TraceServices::IObjectSnapshot& Snapshot)
+		{
+			LastSnapshot = &Snapshot;
+			return true;
+		});
+	if (LastSnapshot)
+	{
+		Callback(*LastSnapshot);
+	}
+	ObjectProvider->EndRead();
+	return LastSnapshot != nullptr;
+}
+
 TArray<FTimerAggregation> FInsightsTraceSession::GetTimerAggregations(
 	int32 TopN,
 	const FString& SortBy,

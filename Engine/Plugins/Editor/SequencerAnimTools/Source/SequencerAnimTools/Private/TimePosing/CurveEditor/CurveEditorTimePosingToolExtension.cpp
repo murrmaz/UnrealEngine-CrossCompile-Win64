@@ -366,6 +366,9 @@ namespace UE::AIE::TimePosing
 			FCanExecuteAction::CreateStatic(&CanToggleActiveSequencerTimePosing),
 			FIsActionChecked::CreateStatic(&IsActiveSequencerTimePosingActive));
 
+		// The level viewport's list, which also maps these, is not searched over the Curve Editor.
+		MapLinkModeActions(*CommandBindings);
+
 		// Phase 2d - proactive sync. If the user toggled Time Posing ON while this curve editor
 		// was closed, the per-Sequencer extension is already active but our curve editor isn't
 		// showing us as the current tool yet. BindCommands runs once during curve editor panel

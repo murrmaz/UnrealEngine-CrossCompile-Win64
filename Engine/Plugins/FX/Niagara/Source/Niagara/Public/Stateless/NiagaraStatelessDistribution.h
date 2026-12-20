@@ -334,6 +334,19 @@ struct FNiagaraDistributionRangeVector3 : public FNiagaraDistributionBase
 };
 
 USTRUCT()
+struct FNiagaraDistributionRangePosition : public FNiagaraDistributionRangeVector3
+{
+	GENERATED_BODY()
+
+	FNiagaraDistributionRangePosition() = default;
+	explicit FNiagaraDistributionRangePosition(const FVector3f& ConstantValue) { InitConstant(ConstantValue); }
+
+#if WITH_EDITORONLY_DATA
+	virtual FNiagaraTypeDefinition GetBindingTypeDef() const override { return FNiagaraTypeDefinition::GetPositionDef(); }
+#endif
+};
+
+USTRUCT()
 struct FNiagaraDistributionRangeVector4 : public FNiagaraDistributionBase
 {
 	GENERATED_BODY()
@@ -635,6 +648,15 @@ struct TStructOpsTypeTraits<FNiagaraDistributionRangeVector2> : public TStructOp
 
 template<>
 struct TStructOpsTypeTraits<FNiagaraDistributionRangeVector3> : public TStructOpsTypeTraitsBase2<FNiagaraDistributionRangeVector3>
+{
+	enum
+	{
+		WithStructuredSerializeFromMismatchedTag = true,
+	};
+};
+
+template<>
+struct TStructOpsTypeTraits<FNiagaraDistributionRangePosition> : public TStructOpsTypeTraitsBase2<FNiagaraDistributionRangePosition>
 {
 	enum
 	{

@@ -14,6 +14,7 @@
 #include "LoreSourceControlChangelist.h"
 #include "LoreSourceControlMarkers.h"
 #include "LoreSourceControlRevision.h"
+#include "LoreSourceControlRevisionUtils.h"
 #include "LoreSourceControlMetadata.h"
 #include "LoreSourceControlCommand.h"
 #include "LoreSourceControlModule.h"
@@ -538,210 +539,6 @@ static void ExtractMergeFiledataMergeable(const FString& InRepositoryRoot, const
 
 
 
-static void ExtractMergeFiledataMine(const FString& InRepositoryRoot, const TArray<FString>& InFiles, const FString& InRevisionMine, TArray<FString>& OutMessages, TArray<FString>& OutWarnings, TArray<FString>& OutErrors)
-{
-	UE_LOGF(LogSourceControl, Verbose, "Extracting <mine> filedata using %ls.", *InRevisionMine);
-
-	IPlatformFile& PlatformFile = FPlatformFileManager::Get().GetPlatformFile();
-
-	const int32 NumFiles = InFiles.Num();
-	TArray<TArray<FString>> PerFileMessages;
-	TArray<TArray<FString>> PerFileWarnings;
-	TArray<TArray<FString>> PerFileErrors;
-	PerFileMessages.SetNum(NumFiles);
-	PerFileWarnings.SetNum(NumFiles);
-	PerFileErrors.SetNum(NumFiles);
-
-	ParallelFor(NumFiles,
-		[&InRepositoryRoot, &InFiles, &InRevisionMine, &PlatformFile, &PerFileMessages, &PerFileWarnings, &PerFileErrors] (int32 Index)
-		{
-			const FString MineFileDst = LoreSourceControlUtils::GetConflictFilePathMine(InFiles[Index]);
-			if (!FPaths::FileExists(MineFileDst))
-			{
-				PlatformFile.CreateDirectoryTree(*FPaths::GetPath(MineFileDst));
-				LoreSourceControlAPI::RunFileWriteByPath(InRepositoryRoot, InRevisionMine, InFiles[Index], MineFileDst, PerFileMessages[Index], PerFileWarnings[Index], PerFileErrors[Index]);
-			}
-		}
-	);
-
-	for (int32 Index = 0; Index < NumFiles; ++Index)
-	{
-		OutMessages.Append(MoveTemp(PerFileMessages[Index]));
-		OutWarnings.Append(MoveTemp(PerFileWarnings[Index]));
-		OutErrors.Append(MoveTemp(PerFileErrors[Index]));
-	}
-}
-
-
-
-static void ExtractMergeFiledataTheirs(const FString& InRepositoryRoot, const TArray<FString>& InFiles, const FString& InRevisionTheirs, TArray<FString>& OutMessages, TArray<FString>& OutWarnings, TArray<FString>& OutErrors)
-{
-	UE_LOGF(LogSourceControl, Verbose, "Extracting <theirs> filedata using %ls.", *InRevisionTheirs);
-
-	IPlatformFile& PlatformFile = FPlatformFileManager::Get().GetPlatformFile();
-
-	const int32 NumFiles = InFiles.Num();
-	TArray<TArray<FString>> PerFileMessages;
-	TArray<TArray<FString>> PerFileWarnings;
-	TArray<TArray<FString>> PerFileErrors;
-	PerFileMessages.SetNum(NumFiles);
-	PerFileWarnings.SetNum(NumFiles);
-	PerFileErrors.SetNum(NumFiles);
-
-	ParallelFor(NumFiles,
-		[&InRepositoryRoot, &InFiles, &InRevisionTheirs, &PlatformFile, &PerFileMessages, &PerFileWarnings, &PerFileErrors] (int32 Index)
-		{
-			const FString TheirsFileDst = LoreSourceControlUtils::GetConflictFilePathTheirs(InFiles[Index]);
-			if (!FPaths::FileExists(TheirsFileDst))
-			{
-				PlatformFile.CreateDirectoryTree(*FPaths::GetPath(TheirsFileDst));
-				LoreSourceControlAPI::RunFileWriteByPath(InRepositoryRoot, InRevisionTheirs, InFiles[Index], TheirsFileDst, PerFileMessages[Index], PerFileWarnings[Index], PerFileErrors[Index]);
-			}
-		}
-	);
-
-	for (int32 Index = 0; Index < NumFiles; ++Index)
-	{
-		OutMessages.Append(MoveTemp(PerFileMessages[Index]));
-		OutWarnings.Append(MoveTemp(PerFileWarnings[Index]));
-		OutErrors.Append(MoveTemp(PerFileErrors[Index]));
-	}
-}
-
-
-
-template <typename FuncA, typename FuncB>
-static void ExtractMergeMetadata(const FString& InRepositoryRoot, const TArray<FString>& InFiles, const FString& InRevision, FuncA InFuncJsonPath, FuncB InFuncThumbnailPath, TArray<FString>& OutMessages, TArray<FString>& OutWarnings, TArray<FString>& OutErrors)
-{
-	FLoreSourceControlSnapshotPtr Revision;
-	if (LoreSourceControlAPI::RunRevisionInfo(InRepositoryRoot, InRevision, TArray<FString>(), OutMessages, OutWarnings, OutErrors, Revision))
-	{
-		const FString BranchName = LoreSourceControlCached::GetBranchNameFromRevision(InRepositoryRoot, Revision->Id, /*bUpdateCache*/true);
-
-		IPlatformFile& PlatformFile = FPlatformFileManager::Get().GetPlatformFile();
-
-		const int32 NumFiles = InFiles.Num();
-		TArray<TArray<FString>> PerFileMessages;
-		TArray<TArray<FString>> PerFileWarnings;
-		TArray<TArray<FString>> PerFileErrors;
-		PerFileMessages.SetNum(NumFiles);
-		PerFileWarnings.SetNum(NumFiles);
-		PerFileErrors.SetNum(NumFiles);
-
-		ParallelFor(NumFiles,
-			[&InRepositoryRoot, &InFiles, &Revision, &BranchName, &InFuncJsonPath, &InFuncThumbnailPath, &PlatformFile, &PerFileMessages, &PerFileWarnings, &PerFileErrors] (int32 Index)
-			{
-				const FString& FileName = InFiles[Index];
-
-				const FString MetaJsonFile = InFuncJsonPath(FileName);
-				const FString ThumbnailFile = InFuncThumbnailPath(FileName);
-
-				const bool bMetaJsonExists = FPaths::FileExists(MetaJsonFile);
-				const bool bThumbnailExists = FPaths::FileExists(ThumbnailFile);
-				if (!bMetaJsonExists || !bThumbnailExists)
-				{
-					FString AssetName;
-					FString AssetClass;
-					FString MetaJsonAddress;
-					FString ThumbnailAddress;
-					if (LoreSourceControlAPI::RunFileMetadataGet(InRepositoryRoot, Revision->Id, FileName, TArray<FString>(), PerFileMessages[Index], PerFileWarnings[Index], PerFileErrors[Index], AssetName, AssetClass, MetaJsonAddress, ThumbnailAddress))
-					{
-						// Build metadata.
-						FLoreSourceControlMetadata Metadata;
-						Metadata.Extended.SnapshotDescription = Revision->Message;
-						Metadata.Extended.SnapshotId = Revision->Id;
-						Metadata.Extended.SnapshotSequence = Revision->Sequence;
-						Metadata.Extended.CreatedAt = Revision->CreatedAt;
-						Metadata.Extended.User.Id = Revision->CreatedById;
-						Metadata.Extended.User.DisplayName = Revision->CreatedBy;
-						Metadata.Extended.FileSize = 0;
-						Metadata.Extended.bDeleted = false;
-						Metadata.Extended.BranchId = Revision->BranchId;
-						Metadata.Extended.BranchName = BranchName;
-
-						// Read the metadata json if it's available.
-						if (!MetaJsonAddress.IsEmpty())
-						{
-							PlatformFile.CreateDirectoryTree(*FPaths::GetPath(MetaJsonFile));
-							if (LoreSourceControlAPI::RunFileWriteByAddress(InRepositoryRoot, MetaJsonAddress, MetaJsonFile, PerFileMessages[Index], PerFileWarnings[Index], PerFileErrors[Index]))
-							{
-								FString JsonText;
-								if (FFileHelper::LoadFileToString(JsonText, *MetaJsonFile))
-								{
-									Metadata.FromJson(JsonText);
-								}
-							}
-						}
-
-						// Update the metadata with asset information.
-						TArray<TSharedRef<FLoreSourceControlRevision, ESPMode::ThreadSafe>> Revisions;
-						if (LoreSourceControlAPI::RunFileHistory(InRepositoryRoot, Revision->Id, FileName, 1, MAX_uint32, PerFileMessages[Index], PerFileWarnings[Index], PerFileErrors[Index], Revisions) && !Revisions.IsEmpty())
-						{
-							Metadata.Extended.FileSize = Revisions[0]->GetFileSize();
-							Metadata.Extended.bDeleted = Revisions[0]->GetAction() == TEXT("delete");
-						}
-
-						// Write the metadata to disk.
-						FFileHelper::SaveStringToFile(Metadata.ToJson(), *MetaJsonFile);
-
-						// The thumbnail.
-						if (!ThumbnailAddress.IsEmpty())
-						{
-							PlatformFile.CreateDirectoryTree(*FPaths::GetPath(ThumbnailFile));
-							LoreSourceControlAPI::RunFileWriteByAddress(InRepositoryRoot, ThumbnailAddress, ThumbnailFile, PerFileMessages[Index], PerFileWarnings[Index], PerFileErrors[Index]);
-						}
-					}
-				}
-			}
-		);
-
-		for (int32 Index = 0; Index < NumFiles; ++Index)
-		{
-			OutMessages.Append(MoveTemp(PerFileMessages[Index]));
-			OutWarnings.Append(MoveTemp(PerFileWarnings[Index]));
-			OutErrors.Append(MoveTemp(PerFileErrors[Index]));
-		}
-	}
-}
-
-
-
-static void ExtractMergeMetadataMine(const FString& InRepositoryRoot, const TArray<FString>& InFiles, const FString& InRevisionMine, TArray<FString>& OutMessages, TArray<FString>& OutWarnings, TArray<FString>& OutErrors)
-{
-	auto FuncJsonPath =
-		[](const FString& InFile)
-		{
-			return LoreSourceControlUtils::GetConflictMetadataPathMine(InFile);
-		};
-	auto FuncThumbnailPath =
-		[](const FString& InFile)
-		{
-			return LoreSourceControlUtils::GetConflictThumbnailPathMine(InFile);
-		};
-
-	ExtractMergeMetadata(InRepositoryRoot, InFiles, InRevisionMine, FuncJsonPath, FuncThumbnailPath, OutMessages, OutWarnings, OutErrors);
-}
-
-
-
-static void ExtractMergeMetadataTheirs(const FString& InRepositoryRoot, const TArray<FString>& InFiles, const FString& InRevisionTheirs, TArray<FString>& OutMessages, TArray<FString>& OutWarnings, TArray<FString>& OutErrors)
-{
-	auto FuncJsonPath =
-		[](const FString& InFile)
-		{
-			return LoreSourceControlUtils::GetConflictMetadataPathTheirs(InFile);
-		};
-	auto FuncThumbnailPath =
-		[](const FString& InFile)
-		{
-			return LoreSourceControlUtils::GetConflictThumbnailPathTheirs(InFile);
-		};
-
-	ExtractMergeMetadata(InRepositoryRoot, InFiles, InRevisionTheirs, FuncJsonPath, FuncThumbnailPath, OutMessages, OutWarnings, OutErrors);
-}
-
-
-
 static bool ExtractMergeConflictData(const FString& InRepositoryRoot, const TArray<FLoreSourceControlState>& InStates, TArray<FString>& OutMessages, TArray<FString>& OutWarnings, TArray<FString>& OutErrors)
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(ExtractMergeConflictData);
@@ -771,17 +568,17 @@ static bool ExtractMergeConflictData(const FString& InRepositoryRoot, const TArr
 			{
 				ExtractMergeFiledataMergeable(InRepositoryRoot, MergeableFiles, RevisionIdMine, RevisionIdTheirs, OutMessages, OutWarnings, OutErrors);
 
-				ExtractMergeMetadataMine(InRepositoryRoot, MergeableFiles, RevisionIdMine, OutMessages, OutWarnings, OutErrors);
-				ExtractMergeMetadataTheirs(InRepositoryRoot, MergeableFiles, RevisionIdTheirs, OutMessages, OutWarnings, OutErrors);
+				LoreSourceControlRevisionUtils::ExtractMetadata(InRepositoryRoot, MergeableFiles, RevisionIdMine, LoreSourceControlUtils::GetConflictMetadataPathMine, LoreSourceControlUtils::GetConflictThumbnailPathMine, OutMessages, OutWarnings, OutErrors);
+				LoreSourceControlRevisionUtils::ExtractMetadata(InRepositoryRoot, MergeableFiles, RevisionIdTheirs, LoreSourceControlUtils::GetConflictMetadataPathTheirs, LoreSourceControlUtils::GetConflictThumbnailPathTheirs, OutMessages, OutWarnings, OutErrors);
 			}
 			
 			if (BinaryFiles.Num() > 0)
 			{
-				ExtractMergeFiledataMine(InRepositoryRoot, BinaryFiles, RevisionIdMine, OutMessages, OutWarnings, OutErrors);
-				ExtractMergeFiledataTheirs(InRepositoryRoot, BinaryFiles, RevisionIdTheirs, OutMessages, OutWarnings, OutErrors);
+				LoreSourceControlRevisionUtils::ExtractFiledata(InRepositoryRoot, BinaryFiles, RevisionIdMine, LoreSourceControlUtils::GetConflictFilePathMine, OutMessages, OutWarnings, OutErrors);
+				LoreSourceControlRevisionUtils::ExtractFiledata(InRepositoryRoot, BinaryFiles, RevisionIdTheirs, LoreSourceControlUtils::GetConflictFilePathTheirs, OutMessages, OutWarnings, OutErrors);
 
-				ExtractMergeMetadataMine(InRepositoryRoot, BinaryFiles, RevisionIdMine, OutMessages, OutWarnings, OutErrors);
-				ExtractMergeMetadataTheirs(InRepositoryRoot, BinaryFiles, RevisionIdTheirs, OutMessages, OutWarnings, OutErrors);
+				LoreSourceControlRevisionUtils::ExtractMetadata(InRepositoryRoot, BinaryFiles, RevisionIdMine, LoreSourceControlUtils::GetConflictMetadataPathMine, LoreSourceControlUtils::GetConflictThumbnailPathMine, OutMessages, OutWarnings, OutErrors);
+				LoreSourceControlRevisionUtils::ExtractMetadata(InRepositoryRoot, BinaryFiles, RevisionIdTheirs, LoreSourceControlUtils::GetConflictMetadataPathTheirs, LoreSourceControlUtils::GetConflictThumbnailPathTheirs, OutMessages, OutWarnings, OutErrors);
 			}
 		}
 		

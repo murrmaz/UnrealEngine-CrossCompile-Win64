@@ -78,7 +78,8 @@
 
 #include "SceneViewExtension.h"
 #include "RenderCore.h"
-#include "UnrealEngine.h"
+#include "CachedSystemScalabilityCVars.h"
+#include "Engine/Engine.h"
 #include "VT/VirtualTextureSystem.h"
 #include "NaniteSceneProxy.h"
 #include "Nanite/NaniteMaterialsSceneExtension.h"

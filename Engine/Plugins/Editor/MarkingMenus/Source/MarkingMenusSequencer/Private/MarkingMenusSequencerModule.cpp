@@ -3,6 +3,7 @@
 
 #include "CoreTypes.h"
 #include "CurveEditorCommands.h"
+#include "CurveEditorFilterCommands.h"
 #include "Delegates/Delegate.h"
 #include "IMarkingMenusModule.h"
 #include "ISequencer.h"
@@ -20,6 +21,7 @@
 #include "SequencerMarkingMenuProvider.h"
 #include "SequencerMarkingMenus.h"
 #include "Templates/SharedPointer.h"
+#include "Templates/UniquePtr.h"
 #include "ToolMenuOwner.h"
 #include "ToolMenus.h"
 #include "TweeningUtilsCommands.h"
@@ -63,6 +65,7 @@ public:
 		{
 			IMarkingMenusModule::Get().UnregisterOwner(Owner);
 		}
+		CurveEditorFilterCommands.Reset();
 
 		if (ISequencerModule* SequencerModule = FModuleManager::GetModulePtr<ISequencerModule>("Sequencer"))
 		{
@@ -137,13 +140,17 @@ private:
 			return;
 		}
 
+		// The Filters menu's entries are these commands.
+		CurveEditorFilterCommands = MakeUnique<FCurveEditorFilterCommands>();
 		RegisterSequencerCurveEditorMarkingMenus();
 		MarkingMenusModule.RegisterSubMenuTarget(CurveEditorMainMenuName, CurveEditorTangentsEntryName, InterpolationMenuName, Owner);
+		MarkingMenusModule.RegisterSubMenuTarget(CurveEditorMainMenuName, CurveEditorFiltersEntryName, CurveEditorFiltersMenuName, Owner);
 		MarkingMenusModule.RegisterContextProvider(CurveEditorProviderName, CurveEditorProvider.ToSharedRef(), 0, Owner);
 
 		// Same chords as the Sequencer triggers; the Curve Editor provider matches only over its panel.
 		MarkingMenusModule.RegisterTrigger({ CurveEditorMainTriggerName, CurveEditorProviderName, CurveEditorMainMenuName, SequencerCommands.TogglePlay, EKeys::Invalid, EMarkingMenuTapBehavior::PassThrough, LOCTEXT("CurveEditorMainTriggerName", "Curve Editor") }, Owner);
 		MarkingMenusModule.RegisterTrigger({ CurveEditorTangentsTriggerName, CurveEditorProviderName, InterpolationMenuName, SequencerCommands.TogglePlay, EKeys::RightMouseButton, EMarkingMenuTapBehavior::PassThrough, LOCTEXT("CurveEditorTangentsTriggerName", "Curve Editor Tangents") }, Owner);
+		MarkingMenusModule.RegisterTrigger({ CurveEditorFiltersTriggerName, CurveEditorProviderName, CurveEditorFiltersMenuName, nullptr, EKeys::Invalid, EMarkingMenuTapBehavior::PassThrough, LOCTEXT("CurveEditorFiltersTriggerName", "Curve Editor Filters") }, Owner);
 
 		// Without the tween commands the main menu has no Blend Sliders entry, so there is nothing to target or trigger.
 		if (bHasBlendSliders)
@@ -156,12 +163,18 @@ private:
 
 		MarkingMenusModule.RegisterSuggestedCommandContext(CurveEditorMainMenuName, CurveEditorCommandContextName, Owner);
 		MarkingMenusModule.RegisterSuggestedCommandContext(CurveEditorMainMenuName, CommandContextName, Owner);
+		MarkingMenusModule.RegisterSuggestedCommandContext(CurveEditorMainMenuName, CurveEditorFilterCommandContextName, Owner);
+		MarkingMenusModule.RegisterSuggestedCommandContext(CurveEditorMainMenuName, CurveEditorPromotedFilterCommandContextName, Owner);
+		MarkingMenusModule.RegisterSuggestedCommandContext(CurveEditorFiltersMenuName, CurveEditorFilterCommandContextName, Owner);
+		MarkingMenusModule.RegisterSuggestedCommandContext(CurveEditorFiltersMenuName, CurveEditorPromotedFilterCommandContextName, Owner);
+		MarkingMenusModule.RegisterSuggestedCommandContext(CurveEditorFiltersMenuName, CurveEditorCommandContextName, Owner);
 		// The shared interpolation menu already suggests the Sequencer context; over the Curve Editor it runs Curve Editor commands.
 		MarkingMenusModule.RegisterSuggestedCommandContext(InterpolationMenuName, CurveEditorCommandContextName, Owner);
 	}
 
 	TSharedPtr<FSequencerMarkingMenuProvider> Provider;
 	TSharedPtr<FSequencerCurveEditorMarkingMenuProvider> CurveEditorProvider;
+	TUniquePtr<UE::MarkingMenus::SequencerMenus::FCurveEditorFilterCommands> CurveEditorFilterCommands;
 	FDelegateHandle SequencerCreatedHandle;
 	FDelegateHandle LevelViewportMenuContextHandle;
 };

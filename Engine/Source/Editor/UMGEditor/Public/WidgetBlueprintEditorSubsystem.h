@@ -5,6 +5,7 @@
 
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
+#include "Components/CanvasPanelSlot.h"
 #include "Components/PanelSlot.h"
 #include "Components/PanelWidget.h"
 #include "Components/Widget.h"
@@ -28,6 +29,7 @@
 
 class UWidgetBlueprint;
 class UPanelWidget;
+class UCanvasPanelSlot;
 class UWidgetAnimation;
 class UMovieScene2DTransformSection;
 class UMovieSceneWidgetMaterialTrack;
@@ -687,6 +689,15 @@ public:
 
 	static UE_API void MoveContentToNamedSlot(UWidgetBlueprint* WidgetBlueprint, INamedSlotInterface* NamedSlotHost, FName SlotName, UWidget* Content);
 
+	/** Returns whether Slot's canvas painted the slot's widget at a nonzero canvas size, which RebaseCanvasSlotLayout needs. */
+	static UE_API bool IsCanvasSlotPainted(UCanvasPanelSlot& Slot);
+
+	/** Returns NewLayout with the offsets RebaseLayout computes to keep the widget where OldLayout painted it; Slot keeps its layout. */
+	static UE_API FAnchorData RebaseCanvasSlotLayout(UCanvasPanelSlot& Slot, const FAnchorData& OldLayout, const FAnchorData& NewLayout);
+
+	/** Returns Layout with the bResetPosition (Ctrl) and bMatchAlignment (Shift) changes that SetCanvasSlotAnchors describes. */
+	static UE_API FAnchorData ApplyAnchorPresetOptions(const FAnchorData& Layout, bool bResetPosition, bool bMatchAlignment);
+
 	// ---- C++ overloads that report a failure through OutErrorMessage instead of a script error ----
 
 	static UE_API bool MoveWidget(UWidgetBlueprint* WidgetBlueprint, UWidget* Widget, UPanelWidget* NewParent, int32 ChildIndex, FText& OutErrorMessage);
@@ -1253,6 +1264,22 @@ public:
 	 */
 	UFUNCTION(meta = (PythonCallable, AICallable, AIAccessMode = "Write"), Category = "UMG|Modification")
 	UE_API bool ReplaceWidgetWithChild(UWidgetBlueprint* WidgetBlueprint, UWidget* WidgetToReplace);
+
+	// ---- Canvas Slot ----
+
+	/**
+	 * Sets the anchors of a widget in a Canvas Panel like the Details panel's Anchors presets, as one undo step without animation keys.
+	 * @param WidgetBlueprint The widget blueprint to modify, e.g. "/Game/UI/WBP_Menu.WBP_Menu".
+	 * @param Widget A widget of WidgetBlueprint's tree whose parent is a Canvas Panel.
+	 * @param Anchors Minimum and Maximum between 0 and 1, Minimum not greater than Maximum on either axis.
+	 * @param bPreservePosition True to keep the widget's position and size; with the designer closed, this needs an editor that renders.
+	 * @param bResetPosition True to move the widget onto its anchors, like Ctrl: Left and Top become 0, Right and Bottom 0 on stretched axes.
+	 * @param bMatchAlignment True to set the alignment to the anchors' minimum, 0 on stretched axes, like Shift; the widget can move.
+	 * @return The slot's new layout.
+	 */
+	UFUNCTION(meta = (PythonCallable, AICallable, AIAccessMode = "Write"), Category = "UMG|Modification")
+	UE_API FAnchorData SetCanvasSlotAnchors(UWidgetBlueprint* WidgetBlueprint, UWidget* Widget, const FAnchors& Anchors,
+		bool bPreservePosition = true, bool bResetPosition = false, bool bMatchAlignment = false);
 
 	// ---- Palette ----
 

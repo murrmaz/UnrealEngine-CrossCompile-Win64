@@ -7,6 +7,7 @@
 #include "ProfilingDebugging/CsvProfiler.h"
 #include "Misc/HashBuilder.h"
 #include "Containers/BitArray.h"
+#include "Templates/Function.h"
 #include "Templates/NonNullPointer.h"
 #include "Algo/RemoveIf.h"
 #include "HAL/FileManager.h"
@@ -48,6 +49,13 @@ static FAutoConsoleVariableRef CVarDumpExecutionGraphsOnCycleDetection(
 	TEXT("EntityFrameWork.Execution.DumpGraphsOnCycleDetection"),
 	GDumpExecutionGraphsOnCycleDetection,
 	TEXT("Force a dump of the execution graph when a cycle is detected during it's update."),
+	ECVF_Default);
+
+static int32 GDumpExecutionGraphsEmbedLinkedGraphs = 1;
+static FAutoConsoleVariableRef CVarDumpExecutionGraphsEmbedLinkedGraphs(
+	TEXT("EntityFrameWork.Execution.DumpGraphs.EmbedLinkedGraphs"),
+	GDumpExecutionGraphsEmbedLinkedGraphs,
+	TEXT("Dump a stand alone graph nested at the graph link that runs it (1) or as its own top level graph (0)."),
 	ECVF_Default);
 
 static int32 GDumpExecutionState = 0;
@@ -3191,8 +3199,6 @@ void FExecutionManager::ReOrderNodesAndBreakCycles()
 	{
 		bool bDumpGraphs = false;
 
-		TGuardValue GuardRebuildingGraph(bIsRebuildingGraph, true);
-
 		// @todo-ec : Since we're doing SCC detection now, it's probably possible to skip this traversal
 		AssignSubGraphs();
 
@@ -4078,6 +4084,42 @@ bool FExecutionManager::ContinuationIsEmpty(const FUpdateConnector& FromConnecto
 	return false;
 }
 
+void FExecutionManager::DeclareDrawnAfter(const FUpdateConnector& Node, const FUpdateConnector& PrecedingNode)
+{
+	checkf(Node.UpdateNode && PrecedingNode.UpdateNode, TEXT("Expecting two registered connectors to declare a dump ordering"));
+
+	DropLapsedDumpDeclarations();
+	DrawnAfterEdges.Add(FDrawnAfterEdge{ Node, PrecedingNode });
+}
+
+void FExecutionManager::DeclareWindow(FName Name, const FUpdateConnector& Begin, const FUpdateConnector& End)
+{
+	checkf(Begin.UpdateNode && End.UpdateNode, TEXT("Expecting two registered connectors to declare a dump window"));
+
+	DropLapsedDumpDeclarations();
+	DeclaredWindows.Add(FDeclaredWindow{ Name, Begin, End });
+}
+
+void FExecutionManager::DeclareGroup(FName Name, const FString& Detail, TConstArrayView<FUpdateConnectorWeak> Nodes)
+{
+	checkf(!Nodes.IsEmpty(), TEXT("Expecting at least one connector to declare a dump group"));
+	for (const FUpdateConnectorWeak& Node : Nodes)
+	{
+		checkf(Node.UpdateNode, TEXT("Expecting registered connectors to declare a dump group"));
+	}
+
+	DropLapsedDumpDeclarations();
+	DeclaredGroups.Add(FDeclaredGroup{ Name, Detail, TArray<FUpdateConnectorWeak>(Nodes) });
+}
+
+void FExecutionManager::DropLapsedDumpDeclarations()
+{
+	// A released (and possibly recycled) node is no longer live for the connector that named it
+	DrawnAfterEdges.RemoveAllSwap([](const FDrawnAfterEdge& Edge) { return !Edge.Node.IsActive() || !Edge.PrecedingNode.IsActive(); });
+	DeclaredWindows.RemoveAllSwap([](const FDeclaredWindow& Window) { return !Window.Begin.IsActive() || !Window.End.IsActive(); });
+	DeclaredGroups.RemoveAllSwap([](const FDeclaredGroup& Group) { return Group.Nodes.ContainsByPredicate([](const FUpdateConnectorWeak& Node) { return !Node.IsActive(); }); });
+}
+
 SIZE_T FExecutionManager::GetAllocatedSize() const
 {
 	SIZE_T AllocatedSize = sizeof(FExecutionManager) +
@@ -4094,11 +4136,19 @@ SIZE_T FExecutionManager::GetAllocatedSize() const
 		UpdateNodes.GetAllocatedSize() +
 		SyncNodes.GetAllocatedSize() +
 		ContinuationNodes.GetAllocatedSize() +
-		GraphLinkNodes.GetAllocatedSize();
+		GraphLinkNodes.GetAllocatedSize() +
+		DrawnAfterEdges.GetAllocatedSize() +
+		DeclaredWindows.GetAllocatedSize() +
+		DeclaredGroups.GetAllocatedSize();
 
 	for (const TUniquePtr<FExecutionSubGraph>& Graph : SubGraphs)
 	{
 		AllocatedSize += (sizeof(FExecutionSubGraph) + Graph->Nodes.GetAllocatedSize() + Graph->UpdateNodeList.GetAllocatedSize() + Graph->SignaledNode.GetAllocatedSize() + Graph->GatedNode.GetAllocatedSize());
+	}
+
+	for (const FDeclaredGroup& Group : DeclaredGroups)
+	{
+		AllocatedSize += Group.Detail.GetAllocatedSize() + Group.Nodes.GetAllocatedSize();
 	}
 
 	FExecutionManager* MutableThis = const_cast<FExecutionManager*>(this);
@@ -4273,7 +4323,142 @@ void FExecutionManager::DumpGraphs()
 	GraphFile->Logf(TEXT("    compound = true;"));
 	GraphFile->Logf(TEXT("    newrank = true;"));
 
-	auto DumpNode = [&GraphFile](FUpdateNodeBase* Node)
+	DropLapsedDumpDeclarations();
+
+	// A declared window (see DeclareWindow) with both ends placed in one graph: its nodes are the forward reach from Begin
+	// meeting the backward reach from End, so a node is in the window when the window's ends order it. Windows nest by
+	// containment and each node is written in its innermost window's cluster.
+	struct FWindow
+	{
+		FString Name;
+		FString Label;
+		FUpdateNodeBase* Begin = nullptr;
+		FUpdateNodeBase* End = nullptr;
+		FExecutionSubGraph* Graph = nullptr;
+		TSet<FUpdateNodeBase*> Nodes;
+		int32 Parent = INDEX_NONE;
+		TArray<int32> Children;
+	};
+	TArray<FWindow> Windows;
+	TMap<FUpdateNodeBase*, int32> WindowOfNode;
+
+	auto Reach = [](FUpdateNodeBase* From, FExecutionSubGraph* Graph, bool bForward) -> TSet<FUpdateNodeBase*>
+	{
+		TSet<FUpdateNodeBase*> Reached;
+		TArray<FUpdateNodeBase*> Pending;
+		Pending.Push(From);
+		while (!Pending.IsEmpty())
+		{
+			FUpdateNodeBase* Node = Pending.Pop();
+			if (Node->SubGraph != Graph || Reached.Contains(Node))
+			{
+				continue;
+			}
+			Reached.Add(Node);
+			for (FUpdateNodeBase* Next : bForward ? Node->Dependencies.RunBefore : Node->Dependencies.RunAfter)
+			{
+				Pending.Push(Next);
+			}
+		}
+		return Reached;
+	};
+
+	for (const FDeclaredWindow& Declared : DeclaredWindows)
+	{
+		FUpdateNodeBase* Begin = Declared.Begin.UpdateNode;
+		FUpdateNodeBase* End = Declared.End.UpdateNode;
+		if (!Begin->SubGraph || Begin->SubGraph->bStaging || Begin->SubGraph != End->SubGraph)
+		{
+			continue;
+		}
+		FWindow& Window = Windows.Emplace_GetRef();
+		Window.Name = Declared.Name.ToString();
+		Window.Label = Window.Name;
+		Window.Begin = Begin;
+		Window.End = End;
+		Window.Graph = Begin->SubGraph;
+		const TSet<FUpdateNodeBase*> AfterBegin = Reach(Begin, Window.Graph, /*bForward*/ true);
+		Window.Nodes = Reach(End, Window.Graph, /*bForward*/ false).Intersect(AfterBegin);
+	}
+
+	// The enclosing window is the smallest one holding both ends; a composite holds its sub phases this way
+	for (int32 Index = 0; Index < Windows.Num(); ++Index)
+	{
+		FWindow& Window = Windows[Index];
+		for (int32 OuterIndex = 0; OuterIndex < Windows.Num(); ++OuterIndex)
+		{
+			const FWindow& Outer = Windows[OuterIndex];
+			if (OuterIndex == Index || Outer.Graph != Window.Graph || Outer.Nodes.Num() <= Window.Nodes.Num()
+				|| !Outer.Nodes.Contains(Window.Begin) || !Outer.Nodes.Contains(Window.End))
+			{
+				continue;
+			}
+			if (Window.Parent == INDEX_NONE || Outer.Nodes.Num() < Windows[Window.Parent].Nodes.Num())
+			{
+				Window.Parent = OuterIndex;
+			}
+		}
+	}
+	for (int32 Index = 0; Index < Windows.Num(); ++Index)
+	{
+		FWindow& Window = Windows[Index];
+		if (Window.Parent != INDEX_NONE)
+		{
+			Windows[Window.Parent].Children.Add(Index);
+			// A sub phase is labeled by what its name adds to the composite's; Pre carries the composite's name as is
+			const FString& ParentName = Windows[Window.Parent].Name;
+			if (Window.Name == ParentName)
+			{
+				Window.Label = TEXT("Pre");
+			}
+			else if (Window.Name.StartsWith(ParentName + TEXT("_")))
+			{
+				Window.Label = Window.Name.RightChop(ParentName.Len() + 1);
+			}
+		}
+		for (FUpdateNodeBase* Node : Window.Nodes)
+		{
+			const int32* Innermost = WindowOfNode.Find(Node);
+			if (!Innermost || Windows[*Innermost].Nodes.Num() > Window.Nodes.Num())
+			{
+				WindowOfNode.Add(Node, Index);
+			}
+		}
+	}
+
+	// Every live link embeds its own copy of the stand alone graph it runs, so a copy's node ids carry an embedding
+	// suffix. Cross edges into or out of a linked graph, signals and declared orderings, are drawn once against its
+	// first copy; a graph no link reaches is written at the top level with no suffix.
+	TMap<FExecutionSubGraph*, FString> FirstSuffixOfGraph;
+	TArray<TPair<FExecutionSubGraph*, FString>> Renderings;
+	int32 NextEmbedding = 0;
+	int32 NextClusterIndex = 0;
+
+	auto NodeId = [](FUpdateNodeBase* Node, const FString& Suffix)
+	{
+		return FString::Printf(TEXT("node%p%s"), Node, *Suffix);
+	};
+	auto CanonicalId = [&NodeId, &FirstSuffixOfGraph](FUpdateNodeBase* Node)
+	{
+		const FString* Suffix = Node->SubGraph ? FirstSuffixOfGraph.Find(Node->SubGraph) : nullptr;
+		return NodeId(Node, Suffix ? *Suffix : FString());
+	};
+
+	// Labels written inside a group box drop the group name as a suffix, with its separating underscore (see DeclareGroup)
+	FString CurrentGroupName;
+	auto StripGroupName = [&CurrentGroupName](FString& Label)
+	{
+		if (!CurrentGroupName.IsEmpty() && Label.Len() > CurrentGroupName.Len() && Label.EndsWith(CurrentGroupName))
+		{
+			Label.LeftChopInline(CurrentGroupName.Len());
+			if (Label.EndsWith(TEXT("_")))
+			{
+				Label.LeftChopInline(1);
+			}
+		}
+	};
+
+	auto DumpNode = [&GraphFile, &Windows, &WindowOfNode, &NodeId, &StripGroupName](FUpdateNodeBase* Node, const FString& Suffix)
 	{
 		const TCHAR* Shape = TEXT("box");
 		FString Name = Node->GetName();
@@ -4308,52 +4493,388 @@ void FExecutionManager::DumpGraphs()
 			}
 			case FUpdateNodeBase::Continuation:
 			{
-				FContinuationNode* ContinuationNode = (FContinuationNode*)Node;
 				Shape = TEXT("octagon");
-				Name += " " + ContinuationNode->Name.ToString();
+				// The node name already is the continuation name, unless node names are compiled out
+				const FString ContinuationName = ((FContinuationNode*)Node)->Name.ToString();
+				if (Name != ContinuationName)
+				{
+					Name += " " + ContinuationName;
+				}
 				break;
 			}
 			case FUpdateNodeBase::GraphLink:
 			{
-				FGraphLinkNode* LinkNode = (FGraphLinkNode*)Node;
 				Shape = TEXT("doubleoctagon");
-				Name += " " + LinkNode->Name.ToString();
+				const FString LinkName = ((FGraphLinkNode*)Node)->Name.ToString();
+				if (Name != LinkName)
+				{
+					Name += " " + LinkName;
+				}
 				break;
 			}
 		}
 
-		GraphFile->Logf(TEXT("        node%p [label=\"%s\", shape=%s]"), Node, *Name, Shape);
-	};
-
-	auto DumpEdges = [&GraphFile](FUpdateNodeBase* Node)
-	{
-		for (FUpdateNodeBase* DependantNode : Node->Dependencies.RunBefore)
+		// Inside a box the window name is the box label: a node drops it, and a continuation named after its window is its Begin
+		if (const int32* WindowIndex = WindowOfNode.Find(Node))
 		{
-			GraphFile->Logf(TEXT("    node%p -> node%p"), Node, DependantNode);
+			const FString& WindowName = Windows[*WindowIndex].Name;
+			if (Name == WindowName)
+			{
+				Name = TEXT("Begin");
+			}
+			else if (Name.StartsWith(WindowName + TEXT("_")))
+			{
+				Name.RightChopInline(WindowName.Len() + 1);
+			}
 		}
+
+		StripGroupName(Name);
+		GraphFile->Logf(TEXT("        %s [label=\"%s\", shape=%s]"), *NodeId(Node, Suffix), *Name, Shape);
 	};
 
-	if (bIsRebuildingGraph)
+	// The stand alone continuation a live graph link runs; null for every other node, and for every
+	// node when linked graphs are not embedded
+	auto LinkedContinuationOf = [](FUpdateNodeBase* Node) -> FUpdateNodeBase*
 	{
-		// Mid-rebuild: dump the flat node list rather than relying on subgraph clustering.
-		ForAllNodes([&](FUpdateNodeBase& Node) { DumpNode(&Node); });
-		ForAllNodes([&](FUpdateNodeBase& Node) { DumpEdges(&Node); });
+		if (!GDumpExecutionGraphsEmbedLinkedGraphs || Node->Type != FUpdateNodeBase::GraphLink)
+		{
+			return nullptr;
+		}
+		const FUpdateConnectorWeak& LinkedContinuation = static_cast<FGraphLinkNode*>(Node)->LinkedContinuation;
+		return (LinkedContinuation.UpdateNode && LinkedContinuation.IsActive()) ? LinkedContinuation.UpdateNode : nullptr;
+	};
+
+	// Graphs a live link runs: written as copies inside their links rather than at the top level
+	TSet<FExecutionSubGraph*> LinkedGraphs;
+	for (const TUniquePtr<FExecutionSubGraph>& Graph : SubGraphs)
+	{
+		for (FUpdateNodeBase* Node : Graph->UpdateNodeList)
+		{
+			FUpdateNodeBase* Continuation = LinkedContinuationOf(Node);
+			if (Continuation && Continuation->SubGraph && !Continuation->SubGraph->bStaging)
+			{
+				LinkedGraphs.Add(Continuation->SubGraph);
+			}
+		}
 	}
-	else
+
+	// Declared groups (see DeclareGroup), one box per declaration: the graphs holding its nodes, then, through the graphs
+	// touching them by a link or a signal edge either way round, everything hanging off them, to a fixpoint
+	// A group's name is dropped from the labels inside its box; its label adds the declared detail in parentheses
+	struct FGroup
 	{
+		FString Name;
+		FString Label;
+	};
+	TArray<FGroup> Groups;
+	TMap<FExecutionSubGraph*, int32> GroupOfGraph;
+	if (!DeclaredGroups.IsEmpty())
+	{
+		TMultiMap<FExecutionSubGraph*, FExecutionSubGraph*> Neighbours;
+		auto Touch = [&Neighbours](FExecutionSubGraph* A, FExecutionSubGraph* B)
+		{
+			if (A && B && A != B && !A->bStaging && !B->bStaging)
+			{
+				Neighbours.AddUnique(A, B);
+				Neighbours.AddUnique(B, A);
+			}
+		};
 		for (const TUniquePtr<FExecutionSubGraph>& Graph : SubGraphs)
 		{
-			GraphFile->Logf(TEXT("    subgraph"));
-			GraphFile->Logf(TEXT("    {"));
 			for (FUpdateNodeBase* Node : Graph->UpdateNodeList)
-				DumpNode(Node);
+			{
+				for (FUpdateNodeBase* SignalTarget : Node->Dependencies.Signaling)
+				{
+					Touch(Graph.Get(), SignalTarget->SubGraph);
+				}
+				if (FUpdateNodeBase* Continuation = LinkedContinuationOf(Node))
+				{
+					Touch(Graph.Get(), Continuation->SubGraph);
+				}
+			}
+		}
+		for (const FDeclaredGroup& Declared : DeclaredGroups)
+		{
+			const FString Name = Declared.Name.ToString();
+			const int32 Group = Groups.Add(FGroup{ Name, Declared.Detail.IsEmpty() ? Name : FString::Printf(TEXT("%s (%s)"), *Name, *Declared.Detail) });
+			TArray<FExecutionSubGraph*> Pending;
+			for (const FUpdateConnectorWeak& Node : Declared.Nodes)
+			{
+				FExecutionSubGraph* Seed = Node.UpdateNode->SubGraph;
+				if (Seed && !Seed->bStaging)
+				{
+					Pending.Push(Seed);
+				}
+			}
+			while (!Pending.IsEmpty())
+			{
+				FExecutionSubGraph* Graph = Pending.Pop();
+				if (GroupOfGraph.Contains(Graph))
+				{
+					continue;
+				}
+				GroupOfGraph.Add(Graph, Group);
+				TArray<FExecutionSubGraph*> Touching;
+				Neighbours.MultiFind(Graph, Touching);
+				Pending.Append(Touching);
+			}
+		}
+	}
+
+	TFunction<void(FExecutionSubGraph&, const FString&)> DumpGraphBody;
+	TFunction<void(int32, const FString&)> DumpWindow;
+	TArray<FExecutionSubGraph*> EmbeddingStack;
+	struct FFallbackLinkEdge
+	{
+		FUpdateNodeBase* Link;
+		FString Suffix;
+		FUpdateNodeBase* Continuation;
+	};
+	TArray<FFallbackLinkEdge> FallbackLinkEdges;
+	// An embedded link's copy stands in for the link node: its box takes the node's place, and the node's ordering edges
+	// leave from the copy's End and arrive at its Begin, clipped at the box. Keyed by the link node and its rendering's suffix.
+	struct FEmbeddedLink
+	{
+		FString BeginId;
+		FString EndId;
+		int32 ClusterIndex = INDEX_NONE;
+	};
+	TMap<TPair<FUpdateNodeBase*, FString>, FEmbeddedLink> EmbeddedLinks;
+
+	// Writes a node. A live link is replaced by its own copy of the graph it runs, standing in the node's place: the box of
+	// the one window spanning the graph when it has one, a wrapper labeled after the continuation otherwise (see
+	// EmbeddedLinks). A link back into a graph being embedded up this chain stays a node with a dashed edge to that
+	// graph's first copy.
+	auto DumpNodeAndLinkedGraph = [&](FUpdateNodeBase* Node, const FString& Suffix)
+	{
+		FUpdateNodeBase* Continuation = LinkedContinuationOf(Node);
+		FExecutionSubGraph* Linked = Continuation ? Continuation->SubGraph : nullptr;
+		if (!Linked || Linked->bStaging || EmbeddingStack.Contains(Linked))
+		{
+			DumpNode(Node, Suffix);
+			if (Linked && !Linked->bStaging)
+			{
+				FallbackLinkEdges.Add(FFallbackLinkEdge{ Node, Suffix, Continuation });
+			}
+			return;
+		}
+
+		const FString CopySuffix = FString::Printf(TEXT("_%d"), ++NextEmbedding);
+		if (!FirstSuffixOfGraph.Contains(Linked))
+		{
+			FirstSuffixOfGraph.Add(Linked, CopySuffix);
+		}
+		Renderings.Emplace(Linked, CopySuffix);
+		EmbeddingStack.Push(Linked);
+
+		int32 SpanningWindow = INDEX_NONE;
+		for (int32 Index = 0; Index < Windows.Num() && SpanningWindow == INDEX_NONE; ++Index)
+		{
+			if (Windows[Index].Graph == Linked && Windows[Index].Parent == INDEX_NONE && Windows[Index].Nodes.Num() == Linked->UpdateNodeList.Num())
+			{
+				SpanningWindow = Index;
+			}
+		}
+
+		// The box written next takes the next cluster index; the map entry is added after the recursion, which may grow the map
+		FEmbeddedLink Embedded;
+		Embedded.ClusterIndex = NextClusterIndex;
+		if (SpanningWindow != INDEX_NONE)
+		{
+			Embedded.BeginId = NodeId(Windows[SpanningWindow].Begin, CopySuffix);
+			Embedded.EndId = NodeId(Windows[SpanningWindow].End, CopySuffix);
+			DumpWindow(SpanningWindow, CopySuffix);
+		}
+		else
+		{
+			Embedded.BeginId = NodeId(Continuation, CopySuffix);
+			Embedded.EndId = NodeId(Linked->UpdateNodeList.Last(), CopySuffix);
+			FString WrapperLabel = Continuation->GetName();
+			StripGroupName(WrapperLabel);
+			GraphFile->Logf(TEXT("    subgraph cluster_%d"), NextClusterIndex++);
+			GraphFile->Logf(TEXT("    {"));
+			GraphFile->Logf(TEXT("        label=\"%s\""), *WrapperLabel);
+			DumpGraphBody(*Linked, CopySuffix);
 			GraphFile->Logf(TEXT("    }"));
 		}
+		EmbeddedLinks.Add(TPair<FUpdateNodeBase*, FString>(Node, Suffix), Embedded);
 
+		EmbeddingStack.Pop();
+	};
+
+	// Writes a window as a cluster: its own nodes, and its child windows where their Begin falls in the run order
+	DumpWindow = [&](int32 WindowIndex, const FString& Suffix)
+	{
+		const FWindow& Window = Windows[WindowIndex];
+		FString Label = Window.Label;
+		StripGroupName(Label);
+		GraphFile->Logf(TEXT("    subgraph cluster_%d"), NextClusterIndex++);
+		GraphFile->Logf(TEXT("    {"));
+		GraphFile->Logf(TEXT("        label=\"%s\""), *Label);
+		for (FUpdateNodeBase* Node : Window.Graph->UpdateNodeList)
+		{
+			if (!Window.Nodes.Contains(Node))
+			{
+				continue;
+			}
+			if (WindowOfNode[Node] == WindowIndex)
+			{
+				DumpNodeAndLinkedGraph(Node, Suffix);
+				continue;
+			}
+			for (int32 Child : Window.Children)
+			{
+				if (Windows[Child].Begin == Node)
+				{
+					DumpWindow(Child, Suffix);
+				}
+			}
+		}
+		GraphFile->Logf(TEXT("    }"));
+	};
+
+	// Writes a graph's nodes: free nodes as they are, top-level windows as clusters where their Begin falls in the run order
+	DumpGraphBody = [&](FExecutionSubGraph& Graph, const FString& Suffix)
+	{
+		for (FUpdateNodeBase* Node : Graph.UpdateNodeList)
+		{
+			if (const int32* Innermost = WindowOfNode.Find(Node))
+			{
+				int32 Top = *Innermost;
+				while (Windows[Top].Parent != INDEX_NONE)
+				{
+					Top = Windows[Top].Parent;
+				}
+				if (Windows[Top].Begin == Node)
+				{
+					DumpWindow(Top, Suffix);
+				}
+				continue;
+			}
+			DumpNodeAndLinkedGraph(Node, Suffix);
+		}
+	};
+
+	auto DumpTopLevelGraph = [&](FExecutionSubGraph& Graph)
+	{
+		Renderings.Emplace(&Graph, FString());
+		GraphFile->Logf(TEXT("    subgraph"));
+		GraphFile->Logf(TEXT("    {"));
+		DumpGraphBody(Graph, FString());
+		GraphFile->Logf(TEXT("    }"));
+	};
+
+	// The ordering edges of one rendering of a graph; the signal edges, which cross graphs, only from its first rendering.
+	// An embedded link's edges leave from its copy's End and arrive at its Begin, clipped at the copy's box.
+	auto DumpGraphEdges = [&](FExecutionSubGraph& Graph, const FString& Suffix, bool bFirstRendering)
+	{
+		for (FUpdateNodeBase* Node : Graph.UpdateNodeList)
+		{
+			const FEmbeddedLink* Source = EmbeddedLinks.Find(TPair<FUpdateNodeBase*, FString>(Node, Suffix));
+			const FString SourceId = Source ? Source->EndId : NodeId(Node, Suffix);
+			for (FUpdateNodeBase* DependantNode : Node->Dependencies.RunBefore)
+			{
+				// A dependent awaiting placement is in no graph yet and was not written
+				if (DependantNode->SubGraph != &Graph)
+				{
+					continue;
+				}
+				const FEmbeddedLink* Target = EmbeddedLinks.Find(TPair<FUpdateNodeBase*, FString>(DependantNode, Suffix));
+				const FString TargetId = Target ? Target->BeginId : NodeId(DependantNode, Suffix);
+				FString Attributes;
+				if (Source)
+				{
+					Attributes = FString::Printf(TEXT("ltail=cluster_%d"), Source->ClusterIndex);
+				}
+				if (Target)
+				{
+					Attributes += FString::Printf(TEXT("%slhead=cluster_%d"), Attributes.IsEmpty() ? TEXT("") : TEXT(", "), Target->ClusterIndex);
+				}
+				if (Attributes.IsEmpty())
+				{
+					GraphFile->Logf(TEXT("    %s -> %s"), *SourceId, *TargetId);
+				}
+				else
+				{
+					GraphFile->Logf(TEXT("    %s -> %s [%s]"), *SourceId, *TargetId, *Attributes);
+				}
+			}
+			if (bFirstRendering)
+			{
+				// Signal propagation is not an ordering edge: dotted, and kept out of the ranking
+				for (FUpdateNodeBase* SignalTarget : Node->Dependencies.Signaling)
+				{
+					GraphFile->Logf(TEXT("    %s -> %s [style=dotted, arrowhead=open, constraint=false]"), *SourceId, *CanonicalId(SignalTarget));
+				}
+			}
+		}
+	};
+
+	// Group boxes first, each holding its graphs with the group name dropped from the labels inside, then the rest
+	for (int32 Group = 0; Group < Groups.Num(); ++Group)
+	{
+		TArray<FExecutionSubGraph*> Members;
 		for (const TUniquePtr<FExecutionSubGraph>& Graph : SubGraphs)
 		{
-			for (FUpdateNodeBase* Node : Graph->UpdateNodeList)
-				DumpEdges(Node);
+			const int32* GraphGroup = GroupOfGraph.Find(Graph.Get());
+			if (GraphGroup && *GraphGroup == Group && !LinkedGraphs.Contains(Graph.Get()))
+			{
+				Members.Add(Graph.Get());
+			}
+		}
+		if (Members.IsEmpty())
+		{
+			// Its graphs were taken by an earlier declaration, or are not placed yet
+			continue;
+		}
+		CurrentGroupName = Groups[Group].Name;
+		GraphFile->Logf(TEXT("    subgraph cluster_%d"), NextClusterIndex++);
+		GraphFile->Logf(TEXT("    {"));
+		GraphFile->Logf(TEXT("        label=\"%s\""), *Groups[Group].Label);
+		for (FExecutionSubGraph* Graph : Members)
+		{
+			DumpTopLevelGraph(*Graph);
+		}
+		GraphFile->Logf(TEXT("    }"));
+	}
+	CurrentGroupName.Reset();
+
+	for (const TUniquePtr<FExecutionSubGraph>& Graph : SubGraphs)
+	{
+		if (!LinkedGraphs.Contains(Graph.Get()) && !GroupOfGraph.Contains(Graph.Get()))
+		{
+			DumpTopLevelGraph(*Graph);
+		}
+	}
+
+	// Linked graphs no top level graph reaches (linked only from each other) are still written
+	for (const TUniquePtr<FExecutionSubGraph>& Graph : SubGraphs)
+	{
+		if (LinkedGraphs.Contains(Graph.Get()) && !FirstSuffixOfGraph.Contains(Graph.Get()))
+		{
+			DumpTopLevelGraph(*Graph);
+		}
+	}
+
+	TSet<FExecutionSubGraph*> GraphsWithEdges;
+	for (const TPair<FExecutionSubGraph*, FString>& Rendering : Renderings)
+	{
+		DumpGraphEdges(*Rendering.Key, Rendering.Value, /*bFirstRendering*/ !GraphsWithEdges.Contains(Rendering.Key));
+		GraphsWithEdges.Add(Rendering.Key);
+	}
+	for (const FFallbackLinkEdge& Fallback : FallbackLinkEdges)
+	{
+		GraphFile->Logf(TEXT("    %s -> %s [style=dashed]"), *NodeId(Fallback.Link, Fallback.Suffix), *CanonicalId(Fallback.Continuation));
+	}
+
+	// Declared dump-only orderings (see DeclareDrawnAfter): dashed and gray, ranked like an ordering edge, across graphs.
+	// Only placed nodes were written above, so a pair naming a staging node waits for the next dump.
+	auto IsWritten = [](const FUpdateNodeBase* Node) { return Node->SubGraph && !Node->SubGraph->bStaging; };
+	for (const FDrawnAfterEdge& Edge : DrawnAfterEdges)
+	{
+		if (IsWritten(Edge.Node.UpdateNode) && IsWritten(Edge.PrecedingNode.UpdateNode))
+		{
+			GraphFile->Logf(TEXT("    %s -> %s [style=dashed, color=gray50, arrowhead=onormal]"), *CanonicalId(Edge.PrecedingNode.UpdateNode), *CanonicalId(Edge.Node.UpdateNode));
 		}
 	}
 
@@ -4361,7 +4882,6 @@ void FExecutionManager::DumpGraphs()
 
 	GraphFile->Close();
 	delete GraphFile;
-
 }
 
 void FExecutionManager::DumpState()

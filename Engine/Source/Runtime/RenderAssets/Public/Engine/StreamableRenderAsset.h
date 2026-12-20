@@ -17,6 +17,7 @@
 #define UE_API RENDERASSETS_API
 
 class IPrimitiveComponent;
+class IRenderAssetStreamer;
 class IRenderAssetStreamingHost;
 
 #define STREAMABLERENDERASSET_NODEFAULT(FuncName) LowLevelFatalError(TEXT("UStreamableRenderAsset::%s has no default implementation"), TEXT(#FuncName))
@@ -297,6 +298,9 @@ public:
 
 	/** Plugs in what streams the assets. Without a host no asset is streamed. */
 	UE_API static void SetStreamingHost(IRenderAssetStreamingHost* Host);
+
+	/** Sets what streams the assets: null when there is no streaming manager. Unlike the host, it changes during the life of the process. */
+	UE_API static void SetStreamer(IRenderAssetStreamer* Streamer);
 
 	/** Makes the streamer probe again which optional mips of the file are mounted. */
 	UE_API static void MarkMountedStateDirty(FIoFilenameHash FilenameHash);

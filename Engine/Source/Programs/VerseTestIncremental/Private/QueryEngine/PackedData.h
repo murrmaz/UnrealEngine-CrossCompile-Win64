@@ -14,6 +14,7 @@
 #include "QueryEngine/QueryHash.h"
 
 #include "Containers/Array.h"
+#include "Containers/ContainerAllocationPolicies.h"
 #include "HAL/Platform.h"
 #include "Memory/MemoryView.h"
 #include "Misc/AssertionMacros.h"
@@ -144,8 +145,11 @@ struct TBindNessMember<TOffsetRef<TTarget>>
 
 NESS_REFLECT_STRUCT(, FOffsetString, void, Text);
 
-struct FDataPacker;
+class FDataPacker;
 struct FPackedType;
+
+/** Memory from FMemory::Malloc is aligned to this, and so is packed data that is read where it is */
+inline constexpr uint32 GMaxPackedAlignment = 16;
 
 /** A type that is no struct of ours and is packed when it is a value by itself: its bytes are the value. */
 template <typename T>
@@ -422,6 +426,50 @@ const FPackedType& GetPackedType()
 {
 	return TPackedType<T>;
 }
+
+/** A run of values of one type that is copied as it is */
+struct FPackedBlock
+{
+	const uint8* Source = nullptr;
+	const FPackedType* Type = nullptr;
+	uint64 Count = 0;
+	uint64 PackedOffset = 0;
+};
+
+/**
+ * Packs values in two steps. Making it lays out the values and what they reach, which gives the size.
+ * Write then puts the packed bytes where the caller has room for them.
+ */
+class FDataPacker
+{
+public:
+	FDataPacker(const void* Root, const FPackedType& RootType, uint64 Count);
+
+	FDataPacker(const FDataPacker&) = delete;
+	FDataPacker& operator=(const FDataPacker&) = delete;
+
+	uint64 GetPackedSize() const { return PackedSize; }
+
+	// Writes the GetPackedSize() bytes. Packed must be aligned to GMaxPackedAlignment, unless they are fewer than that.
+	void Write(uint8* Packed) const;
+
+	// The block goes after the blocks so far
+	void AddBlock(const uint8* Source, const FPackedType& Type, uint64 Count);
+
+	// The block that has the address, null if none does
+	const FPackedBlock* FindBlock(const uint8* Address) const;
+
+	uint64 GetPackedOffset(const uint8* Address) const;
+
+private:
+	TArray<FPackedBlock, TInlineAllocator<8>> Blocks;
+
+	// Indices into Blocks, by Source
+	TArray<int32, TInlineAllocator<8>> BlocksBySource;
+
+	// Of the blocks so far
+	uint64 PackedSize = 0;
+};
 
 /**
  * The Count values at Root and what they reach, packed. The first bytes are the values themselves.

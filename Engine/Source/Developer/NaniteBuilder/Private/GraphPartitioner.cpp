@@ -4,8 +4,8 @@
 #include "GraphPartitioner.h"
 #include "Async/Async.h"
 #include "Async/LocalWorkQueue.h"
-#include "EngineLogs.h"
 #include "HAL/PlatformMemory.h"
+#include "RenderAssetsLogs.h"
 
 FGraphPartitioner::FGraphPartitioner( uint32 InNumElements, int32 InMinPartitionSize, int32 InMaxPartitionSize )
 	: NumElements( InNumElements )

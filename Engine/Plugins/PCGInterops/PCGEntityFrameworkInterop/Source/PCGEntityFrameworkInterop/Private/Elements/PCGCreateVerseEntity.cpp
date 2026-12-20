@@ -105,6 +105,7 @@ bool FPCGCreateVerseEntityElement::ExecuteInternal(FPCGContext* Context) const
 	}
 
 	PCGEntityHelpers::ApplyReplicationSetting(Context->ExecutionSource.Get(), *World, *Entity);
+	PCGEntityHelpers::ApplyTransientSetting(Context->ExecutionSource.Get(), *Entity);
 
 	// Assign transform component
 	{

@@ -24,7 +24,10 @@ enum class ECurveEditorFFTFilterType : uint8
 	Highpass
 };
 
-UCLASS(DisplayName="Fourier Transform (FFT)")
+UCLASS(DisplayName="Fourier Transform (FFT)", meta = (
+	CurveEditorLabel = "Fourier Transform (FFT)",
+	CurveEditorDescription = "Filters out the curve's high or low frequencies. A low-pass filter smooths out noise; a high-pass filter keeps only the fine detail.")
+	)
 class UCurveEditorFFTFilter : public UCurveEditorFilterBase
 {
 	GENERATED_BODY()

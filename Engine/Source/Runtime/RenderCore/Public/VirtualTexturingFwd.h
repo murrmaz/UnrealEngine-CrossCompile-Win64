@@ -22,5 +22,8 @@ union FVirtualTextureProducerHandle;
 struct FVTProducerDescription;
 class IVirtualTexture;
 struct FVTProducerDescription;
+struct FVTAllocationFallback;
 
 typedef void (FVTProducerDestroyedFunction)(const FVirtualTextureProducerHandle& InHandle, void* Baton);
+
+typedef void (FVTDeferredAllocationFunction)(void* Baton);

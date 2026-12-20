@@ -88,8 +88,8 @@ struct FCurveAtlasEditorData
 	/** Renders every gradient curve into its row of the texture source. */
 	UE_API void UpdateTextures();
 
-	/** Bakes the texture source from the curves and follows their edits. The texture build host calls it when the atlas loads, before the texture reads its source and caches its platform data. */
-	void BindCurvesAndUpdateTextures();
+	/** Bakes the texture source from the curves and follows their edits, unless the atlas is cooked. The texture build host calls it when the atlas loads, before the texture reads its source and caches its platform data. */
+	UE_API void BindCurvesAndUpdateTextures();
 
 	/**
 	 * Called by the texture build host after the texture's own build data. While bDisableAllAdjustments is set, the color

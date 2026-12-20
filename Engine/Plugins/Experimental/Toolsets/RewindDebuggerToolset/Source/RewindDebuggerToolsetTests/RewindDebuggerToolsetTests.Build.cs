@@ -20,6 +20,7 @@ namespace UnrealBuildTool.Rules
 					"RewindDebuggerToolset",
 					"Slate",
 					"TraceLog",
+					"TraceServices",
 				}
 			);
 		}

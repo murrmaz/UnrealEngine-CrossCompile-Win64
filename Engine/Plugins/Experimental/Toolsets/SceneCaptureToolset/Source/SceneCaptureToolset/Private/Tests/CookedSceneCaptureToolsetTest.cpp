@@ -2,6 +2,7 @@
 // Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
 
 #include "SceneCaptureToolset.h"
+#include "SceneCaptureAsyncTestUtils.h"
 
 #include "Camera/CameraActor.h"
 #include "Engine/World.h"
@@ -135,33 +136,37 @@ void FCookedSceneCaptureToolsetSpec::Define()
 		FSceneCaptureOptions Options;
 		Options.Width = 320;
 		Options.Height = 240;
-		int32 CapturedCount = 0;
+		const TSharedRef<int32> CapturedCount = MakeShared<int32>(0);
 		for (const FSceneCaptureMode& Mode : USceneCaptureToolset::ListModes(true))
 		{
 			const FSceneCaptureModeDetails Details = USceneCaptureToolset::DescribeMode(Mode.Name);
 			TestFalse(Mode.Name + TEXT("_Description"), Details.Description.IsEmpty());
-			UE::ToolsetRegistry::FToolCallExceptionHandler Handler;
-			FSceneCaptureResult Result;
-			Handler.CaptureErrorsIn([this, &Result, &Mode, &Options]()
-			{
-				Result = USceneCaptureToolset::Capture(World, Camera, Mode.Name, Options);
-			});
-			if (Mode.bAvailable)
-			{
-				++CapturedCount;
-				TestTrue(Mode.Name + TEXT("_NoError"), Handler.GetException().IsEmpty());
-				TestEqual(Mode.Name + TEXT("_PngSize"), GetCookedCapturePngSize(Result), FIntPoint(320, 240));
-				TestEqual(Mode.Name + TEXT("_World"), Result.Metadata.World.World.Get(), World);
-				TestEqual(Mode.Name + TEXT("_Mode"), Result.Metadata.Mode, Mode.Name);
-				TestEqual(Mode.Name + TEXT("_DefaultSubMode"), Result.Metadata.VisualizationSubMode, Details.DefaultSubMode);
-			}
-			else
-			{
-				TestEqual(Mode.Name + TEXT("_AdvertisedError"), Handler.GetException(), Mode.UnavailableReason);
-				TestTrue(Mode.Name + TEXT("_NoImage"), Result.Image.Data.IsEmpty());
-			}
+			SceneCaptureTestUtils::AwaitCaptureThen(USceneCaptureToolset::Capture(World, Camera, Mode.Name, Options),
+				[this, Mode, Details, CapturedCount](SceneCaptureTestUtils::FCaptureOutcome&& Outcome)
+				{
+					const FSceneCaptureResult& Result = Outcome.Result;
+					const FString& Error = Outcome.Error;
+					if (Mode.bAvailable)
+					{
+						++*CapturedCount;
+						TestTrue(Mode.Name + TEXT("_NoError"), Error.IsEmpty());
+						TestEqual(Mode.Name + TEXT("_PngSize"), GetCookedCapturePngSize(Result), FIntPoint(320, 240));
+						TestEqual(Mode.Name + TEXT("_World"), Result.Metadata.World.World.Get(), World);
+						TestEqual(Mode.Name + TEXT("_Mode"), Result.Metadata.Mode, Mode.Name);
+						TestEqual(Mode.Name + TEXT("_DefaultSubMode"), Result.Metadata.VisualizationSubMode, Details.DefaultSubMode);
+					}
+					else
+					{
+						TestEqual(Mode.Name + TEXT("_AdvertisedError"), Error, Mode.UnavailableReason);
+						TestTrue(Mode.Name + TEXT("_NoImage"), Result.Image.Data.IsEmpty());
+					}
+				});
 		}
-		TestTrue(TEXT("RenderedModesRatherThanOnlyRejections"), CapturedCount > 0);
+		FAutomationTestFramework::Get().EnqueueLatentCommand(MakeShared<FFunctionLatentCommand>([this, CapturedCount]()
+		{
+			TestTrue(TEXT("RenderedModesRatherThanOnlyRejections"), *CapturedCount > 0);
+			return true;
+		}));
 	});
 
 	It(TEXT("DoesNotAdvertiseEditorSceneDiagnostics"), [this]()
@@ -173,14 +178,10 @@ void FCookedSceneCaptureToolsetSpec::Define()
 		const FSceneCaptureModeDetails Details = USceneCaptureToolset::DescribeMode(TEXT("StationaryLightOverlap"));
 		TestFalse(TEXT("StationaryOverlapUnavailable"), Details.Mode.bAvailable);
 		TestTrue(TEXT("EditorSceneReason"), Details.Mode.UnavailableReason.Contains(TEXT("requires an editor scene")));
-		UE::ToolsetRegistry::FToolCallExceptionHandler Handler;
-		FSceneCaptureResult Result;
-		Handler.CaptureErrorsIn([this, &Result]()
-		{
-			Result = USceneCaptureToolset::Capture(World, Camera, TEXT("StationaryLightOverlap"), FSceneCaptureOptions{});
-		});
-		TestEqual(TEXT("AdvertisedRejection"), Handler.GetException(), Details.Mode.UnavailableReason);
-		TestTrue(TEXT("NoMisleadingImage"), Result.Image.Data.IsEmpty());
+		const SceneCaptureTestUtils::FCaptureOutcome Outcome = SceneCaptureTestUtils::ReadCapture(
+			USceneCaptureToolset::Capture(World, Camera, TEXT("StationaryLightOverlap"), FSceneCaptureOptions{}));
+		TestEqual(TEXT("AdvertisedRejection"), Outcome.Error, Details.Mode.UnavailableReason);
+		TestTrue(TEXT("NoMisleadingImage"), Outcome.Result.Image.Data.IsEmpty());
 	});
 
 	It(TEXT("RejectsLightingProbesWithoutEditorData"), [this]()
@@ -192,14 +193,10 @@ void FCookedSceneCaptureToolsetSpec::Define()
 		const FSceneCaptureModeDetails Details = USceneCaptureToolset::DescribeMode(TEXT("VisualizeLightingOnProbes"));
 		TestFalse(TEXT("ProbesUnavailableInCookedClient"), Details.Mode.bAvailable);
 		TestTrue(TEXT("ProbesEditorDataReason"), Details.Mode.UnavailableReason.Contains(TEXT("editor-only renderer data")));
-		UE::ToolsetRegistry::FToolCallExceptionHandler Handler;
-		FSceneCaptureResult Result;
-		Handler.CaptureErrorsIn([this, &Result]()
-		{
-			Result = USceneCaptureToolset::Capture(World, Camera, TEXT("VisualizeLightingOnProbes"), FSceneCaptureOptions{});
-		});
-		TestEqual(TEXT("ProbesAdvertisedRejection"), Handler.GetException(), Details.Mode.UnavailableReason);
-		TestTrue(TEXT("ProbesNoMisleadingImage"), Result.Image.Data.IsEmpty());
+		const SceneCaptureTestUtils::FCaptureOutcome Outcome = SceneCaptureTestUtils::ReadCapture(
+			USceneCaptureToolset::Capture(World, Camera, TEXT("VisualizeLightingOnProbes"), FSceneCaptureOptions{}));
+		TestEqual(TEXT("ProbesAdvertisedRejection"), Outcome.Error, Details.Mode.UnavailableReason);
+		TestTrue(TEXT("ProbesNoMisleadingImage"), Outcome.Result.Image.Data.IsEmpty());
 	});
 
 	It(TEXT("DoesNotAdvertiseEditorSessionDiagnostics"), [this]()
@@ -214,14 +211,10 @@ void FCookedSceneCaptureToolsetSpec::Define()
 			const FSceneCaptureModeDetails Details = USceneCaptureToolset::DescribeMode(Name);
 			TestFalse(Name + TEXT("_Unavailable"), Details.Mode.bAvailable);
 			TestTrue(Name + TEXT("_EditorSessionReason"), Details.Mode.UnavailableReason.Contains(TEXT("requires an editor session")));
-			UE::ToolsetRegistry::FToolCallExceptionHandler Handler;
-			FSceneCaptureResult Result;
-			Handler.CaptureErrorsIn([this, &Result, &Name]()
-			{
-				Result = USceneCaptureToolset::Capture(World, Camera, Name, FSceneCaptureOptions{});
-			});
-			TestEqual(Name + TEXT("_AdvertisedRejection"), Handler.GetException(), Details.Mode.UnavailableReason);
-			TestTrue(Name + TEXT("_NoMisleadingImage"), Result.Image.Data.IsEmpty());
+			const SceneCaptureTestUtils::FCaptureOutcome Outcome = SceneCaptureTestUtils::ReadCapture(
+				USceneCaptureToolset::Capture(World, Camera, Name, FSceneCaptureOptions{}));
+			TestEqual(Name + TEXT("_AdvertisedRejection"), Outcome.Error, Details.Mode.UnavailableReason);
+			TestTrue(Name + TEXT("_NoMisleadingImage"), Outcome.Result.Image.Data.IsEmpty());
 		}
 	});
 
@@ -235,14 +228,10 @@ void FCookedSceneCaptureToolsetSpec::Define()
 		{
 			const FSceneCaptureModeDetails Details = USceneCaptureToolset::DescribeMode(Name);
 			TestFalse(Name + TEXT("_Unavailable"), Details.Mode.bAvailable);
-			UE::ToolsetRegistry::FToolCallExceptionHandler Handler;
-			FSceneCaptureResult Result;
-			Handler.CaptureErrorsIn([this, &Result, &Name]()
-			{
-				Result = USceneCaptureToolset::Capture(World, Camera, Name, FSceneCaptureOptions{});
-			});
-			TestEqual(Name + TEXT("_AdvertisedRejection"), Handler.GetException(), Details.Mode.UnavailableReason);
-			TestTrue(Name + TEXT("_NoMisleadingImage"), Result.Image.Data.IsEmpty());
+			const SceneCaptureTestUtils::FCaptureOutcome Outcome = SceneCaptureTestUtils::ReadCapture(
+				USceneCaptureToolset::Capture(World, Camera, Name, FSceneCaptureOptions{}));
+			TestEqual(Name + TEXT("_AdvertisedRejection"), Outcome.Error, Details.Mode.UnavailableReason);
+			TestTrue(Name + TEXT("_NoMisleadingImage"), Outcome.Result.Image.Data.IsEmpty());
 		}
 	});
 
@@ -252,33 +241,41 @@ void FCookedSceneCaptureToolsetSpec::Define()
 		{
 			return;
 		}
-		const FSceneCaptureResult Result = USceneCaptureToolset::CaptureGameViewport(World);
-		if (!TestTrue(TEXT("ViewportNonEmpty"), Result.Width > 0 && Result.Height > 0))
+		SceneCaptureTestUtils::AwaitCaptureThen(USceneCaptureToolset::CaptureGameViewport(World), [this](SceneCaptureTestUtils::FCaptureOutcome&& FullOutcome)
 		{
-			return;
-		}
-		TestEqual(TEXT("ViewportPngSize"), GetCookedCapturePngSize(Result), FIntPoint(Result.Width, Result.Height));
-		TestEqual(TEXT("ViewportProvenance"), Result.Metadata.Path, ESceneCapturePath::GameViewport);
-		TestEqual(TEXT("ViewportWorld"), Result.Metadata.World.World.Get(), World);
-		TestFalse(TEXT("NoInventedCamera"), Result.Metadata.Camera.IsSet());
-		TestFalse(TEXT("NoInventedImageCameraPosition"), Result.Image.CameraPosition.IsSet());
-		TestFalse(TEXT("NoInventedImageCameraRotation"), Result.Image.CameraRotation.IsSet());
-		TestFalse(TEXT("NoInventedImageFOV"), Result.Image.FOVDegrees.IsSet());
-		TestFalse(TEXT("NoAnnotationsForPassiveReadback"), Result.Annotations.IsSet());
-		TestFalse(TEXT("NoInventedResolutionFraction"), Result.Metadata.ScreenPercentage.IsSet());
-		TestTrue(TEXT("NoInventedMode"), Result.Metadata.Mode.IsEmpty());
+			const FSceneCaptureResult Result = MoveTemp(FullOutcome.Result);
+			if (!TestTrue(TEXT("ViewportNonEmpty"), Result.Width > 0 && Result.Height > 0))
+			{
+				return;
+			}
+			TestEqual(TEXT("ViewportPngSize"), GetCookedCapturePngSize(Result), FIntPoint(Result.Width, Result.Height));
+			TestEqual(TEXT("ViewportProvenance"), Result.Metadata.Path, ESceneCapturePath::GameViewport);
+			TestEqual(TEXT("ViewportWorld"), Result.Metadata.World.World.Get(), World);
+			TestFalse(TEXT("NoInventedCamera"), Result.Metadata.Camera.IsSet());
+			TestFalse(TEXT("NoInventedImageCameraPosition"), Result.Image.CameraPosition.IsSet());
+			TestFalse(TEXT("NoInventedImageCameraRotation"), Result.Image.CameraRotation.IsSet());
+			TestFalse(TEXT("NoInventedImageFOV"), Result.Image.FOVDegrees.IsSet());
+			TestFalse(TEXT("NoAnnotationsForPassiveReadback"), Result.Annotations.IsSet());
+			TestFalse(TEXT("NoInventedResolutionFraction"), Result.Metadata.ScreenPercentage.IsSet());
+			TestTrue(TEXT("NoInventedMode"), Result.Metadata.Mode.IsEmpty());
 
-		const int32 MaxResolution = 256;
-		const FSceneCaptureResult Scaled = USceneCaptureToolset::CaptureGameViewport(World, MaxResolution);
-		TestTrue(TEXT("ScaledViewportFitsMaxResolution"), Scaled.Width > 0 && Scaled.Height > 0 && FMath::Max(Scaled.Width, Scaled.Height) <= MaxResolution);
-		TestEqual(TEXT("ScaledViewportPngSize"), GetCookedCapturePngSize(Scaled), FIntPoint(Scaled.Width, Scaled.Height));
-		// Each side is rounded to a whole pixel, so allow one pixel of difference from the exact scale.
-		const double Scale = static_cast<double>(FMath::Max(Scaled.Width, Scaled.Height)) / FMath::Max(Result.Width, Result.Height);
-		TestTrue(TEXT("ScaledViewportKeepsAspectRatio"),
-			FMath::Abs(Scaled.Width - Result.Width * Scale) <= 1.0 && FMath::Abs(Scaled.Height - Result.Height * Scale) <= 1.0);
+			const int32 MaxResolution = 256;
+			SceneCaptureTestUtils::AwaitCaptureThen(USceneCaptureToolset::CaptureGameViewport(World, MaxResolution), [this, Result, MaxResolution](SceneCaptureTestUtils::FCaptureOutcome&& ScaledOutcome)
+			{
+				const FSceneCaptureResult& Scaled = ScaledOutcome.Result;
+				TestTrue(TEXT("ScaledViewportFitsMaxResolution"), Scaled.Width > 0 && Scaled.Height > 0 && FMath::Max(Scaled.Width, Scaled.Height) <= MaxResolution);
+				TestEqual(TEXT("ScaledViewportPngSize"), GetCookedCapturePngSize(Scaled), FIntPoint(Scaled.Width, Scaled.Height));
+				// Each side is rounded to a whole pixel, so allow one pixel of difference from the exact scale.
+				const double Scale = static_cast<double>(FMath::Max(Scaled.Width, Scaled.Height)) / FMath::Max(Result.Width, Result.Height);
+				TestTrue(TEXT("ScaledViewportKeepsAspectRatio"),
+					FMath::Abs(Scaled.Width - Result.Width * Scale) <= 1.0 && FMath::Abs(Scaled.Height - Result.Height * Scale) <= 1.0);
 
-		const FSceneCaptureResult Resolved = USceneCaptureToolset::CaptureGameViewport();
-		TestEqual(TEXT("UnsetWorldResolvesGameWorld"), Resolved.Metadata.World.World.Get(), World);
+				SceneCaptureTestUtils::AwaitCaptureThen(USceneCaptureToolset::CaptureGameViewport(nullptr), [this](SceneCaptureTestUtils::FCaptureOutcome&& ResolvedOutcome)
+				{
+					TestEqual(TEXT("UnsetWorldResolvesGameWorld"), ResolvedOutcome.Result.Metadata.World.World.Get(), World);
+				});
+			});
+		});
 	});
 
 	It(TEXT("KeepsAliasesAndResolutionWarnings"), [this]()
@@ -291,14 +288,17 @@ void FCookedSceneCaptureToolsetSpec::Define()
 		Options.Width = 128;
 		Options.Height = 96;
 		Options.ScreenPercentage = 2.0f;
-		const FSceneCaptureResult Result = USceneCaptureToolset::Capture(World, Camera, TEXT("Unlit"), Options);
-		TestEqual(TEXT("PngSize"), GetCookedCapturePngSize(Result), FIntPoint(128, 96));
-		TestEqual(TEXT("ClampedFraction"), Result.Metadata.ScreenPercentage.Get(0.0f), 1.0f);
-		TestTrue(TEXT("AdjustmentReported"), Result.Warnings.ContainsByPredicate([](const FString& Warning)
+		SceneCaptureTestUtils::AwaitCaptureThen(USceneCaptureToolset::Capture(World, Camera, TEXT("Unlit"), Options), [this](SceneCaptureTestUtils::FCaptureOutcome&& Outcome)
 		{
-			return Warning.Contains(TEXT("ScreenPercentage clamped"));
-		}));
-		TestEqual(TEXT("NormalAlias"), USceneCaptureToolset::DescribeMode(TEXT("WorldNormal")).Mode.Name, FString(TEXT("Normal")));
+			const FSceneCaptureResult& Result = Outcome.Result;
+			TestEqual(TEXT("PngSize"), GetCookedCapturePngSize(Result), FIntPoint(128, 96));
+			TestEqual(TEXT("ClampedFraction"), Result.Metadata.ScreenPercentage.Get(0.0f), 1.0f);
+			TestTrue(TEXT("AdjustmentReported"), Result.Warnings.ContainsByPredicate([](const FString& Warning)
+			{
+				return Warning.Contains(TEXT("ScreenPercentage clamped"));
+			}));
+			TestEqual(TEXT("NormalAlias"), USceneCaptureToolset::DescribeMode(TEXT("WorldNormal")).Mode.Name, FString(TEXT("Normal")));
+		});
 	});
 
 	It(TEXT("RejectsHiddenAndUnknownModesWithoutImages"), [this]()
@@ -315,14 +315,11 @@ void FCookedSceneCaptureToolsetSpec::Define()
 			{
 				return Mode.Name.Equals(Name, ESearchCase::CaseSensitive);
 			}));
-			UE::ToolsetRegistry::FToolCallExceptionHandler Handler;
-			FSceneCaptureResult Result;
-			Handler.CaptureErrorsIn([this, &Result, &Name]()
-			{
-				Result = USceneCaptureToolset::Capture(World, Camera, Name, FSceneCaptureOptions{});
-			});
-			TestFalse(Name + TEXT("_Rejected"), Handler.GetException().IsEmpty());
-			TestTrue(Name + TEXT("_NoImage"), Result.Image.Data.IsEmpty());
+			// Hidden and unknown modes fail validation, so the result is complete as soon as the tool returns.
+			const SceneCaptureTestUtils::FCaptureOutcome Outcome = SceneCaptureTestUtils::ReadCapture(
+				USceneCaptureToolset::Capture(World, Camera, Name, FSceneCaptureOptions{}));
+			TestFalse(Name + TEXT("_Rejected"), Outcome.Error.IsEmpty());
+			TestTrue(Name + TEXT("_NoImage"), Outcome.Result.Image.Data.IsEmpty());
 		}
 	});
 
@@ -334,14 +331,11 @@ void FCookedSceneCaptureToolsetSpec::Define()
 		}
 		FSceneCaptureOptions Options;
 		Options.Width = 0;
-		UE::ToolsetRegistry::FToolCallExceptionHandler Handler;
-		FSceneCaptureResult Result;
-		Handler.CaptureErrorsIn([this, &Result, &Options]()
-		{
-			Result = USceneCaptureToolset::Capture(World, Camera, TEXT("Lit"), Options);
-		});
-		TestFalse(TEXT("DimensionsRejected"), Handler.GetException().IsEmpty());
-		TestTrue(TEXT("NoImage"), Result.Image.Data.IsEmpty());
+		// Invalid dimensions fail validation, so the result is complete as soon as the tool returns.
+		const SceneCaptureTestUtils::FCaptureOutcome Outcome = SceneCaptureTestUtils::ReadCapture(
+			USceneCaptureToolset::Capture(World, Camera, TEXT("Lit"), Options));
+		TestFalse(TEXT("DimensionsRejected"), Outcome.Error.IsEmpty());
+		TestTrue(TEXT("NoImage"), Outcome.Result.Image.Data.IsEmpty());
 	});
 }
 

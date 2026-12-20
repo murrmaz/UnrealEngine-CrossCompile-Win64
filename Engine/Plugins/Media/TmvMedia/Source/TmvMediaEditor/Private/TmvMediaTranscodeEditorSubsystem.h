@@ -12,14 +12,16 @@
 #include "EditorSubsystem.h"
 #include "Misc/FrameRate.h"
 #include "Misc/Guid.h"
+#include "Templates/SharedPointer.h"
 #include "Transcoder/TmvMediaTranscodeList.h"
 #include "UObject/ObjectMacros.h"
 #include "UObject/ObjectPtr.h"
+#include "UObject/StrongObjectPtr.h"
 
 #include "TmvMediaTranscodeEditorSubsystem.generated.h"
 
+class FMediaSourceInspector;
 class UMediaSource;
-class UTmvMediaSourceProbe;
 class UTmvMediaTranscodeJob;
 
 /** Where a transcode job is in its life. */
@@ -184,9 +186,15 @@ private:
 
 	FDelegateHandle RunnerJobFinishedHandle;
 
-	/** Probes started from script that have not finished, with their results. */
-	UPROPERTY(Transient)
-	TMap<TObjectPtr<UTmvMediaSourceProbe>, TObjectPtr<UTmvMediaFrameRateProbeResult>> PendingProbes;
+	/** A probe started from script, with its result. */
+	struct FPendingProbe
+	{
+		TSharedPtr<FMediaSourceInspector> Inspector;
+		TStrongObjectPtr<UTmvMediaFrameRateProbeResult> Result;
+	};
+
+	/** Probes started from script that have not finished. */
+	TArray<FPendingProbe> PendingProbes;
 
 	FTSTicker::FDelegateHandle ProbeTickerHandle;
 };

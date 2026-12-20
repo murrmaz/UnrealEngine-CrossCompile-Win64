@@ -1552,8 +1552,10 @@ void FElectraPlayer::HandlePlayerEventBufferingStart(Electra::Metrics::EBufferin
 {
 	PlayerState.Status = PlayerState.Status | EMediaStatus::Buffering;
 
-	// Seeks not made through the facade require it to drop its last displayed frame.
-	if (BufferingReason == Electra::Metrics::EBufferingReason::Seeking)
+	// Seeks not made through the facade, which synchronized playback makes, require it to drop its last displayed frame.
+	// A seek made through the facade is flushed there. Asked again once it holds the frame of the new position, a paused
+	// facade that blocks on that frame would wait for one that was already delivered.
+	if (BufferingReason == Electra::Metrics::EBufferingReason::Seeking && GetSyncPlaybackState() != EMediaSyncPlaybackState::Inactive)
 	{
 		SendMediaSinkEvent(EMediaEvent::Internal_RequestVideoSampleRefresh);
 	}
@@ -1626,8 +1628,8 @@ void FElectraPlayer::HandlePlayerEventBufferingEnd(Electra::Metrics::EBufferingR
 	//       To avoid this we keep the state as buffering until the pre-rolling phase has also completed.
 	//PlayerState.Status = PlayerState.Status & ~EMediaStatus::Buffering;
 
-	// Seeks not made through the facade require it to drop its last displayed frame.
-	if (BufferingReason == Electra::Metrics::EBufferingReason::Seeking)
+	// Seeks not made through the facade require it to drop its last displayed frame, see HandlePlayerEventBufferingStart().
+	if (BufferingReason == Electra::Metrics::EBufferingReason::Seeking && GetSyncPlaybackState() != EMediaSyncPlaybackState::Inactive)
 	{
 		SendMediaSinkEvent(EMediaEvent::Internal_RequestVideoSampleRefresh);
 	}

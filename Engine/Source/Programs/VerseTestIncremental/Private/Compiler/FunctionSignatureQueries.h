@@ -225,6 +225,39 @@ bool MakeBodyFunctionState(IQueryContext& Context, const TQueryHandle<FDesugared
 // a parametric type reads no member of its class, struct, interface or union.
 void FunctionSignatureQuery(IQueryContext& Context, TOutputHandle<FFunctionSignature> OutHandle, TQueryHandle<FDesugaredProject> Project, TQueryHandle<FDefinition> Definition);
 
+struct FBodyNameEdges
+{
+	static constexpr bool bUsesPackedSerializer = true;
+
+	TOffsetArray<FOffsetString> Names;
+
+	// Two of each name: where in Definitions those of the name end, then those of the functions a field of the name may mean
+	TOffsetArray<int32> Ends;
+
+	TOffsetArray<TQueryHandle<FDefinition>> Definitions;
+};
+NESS_REFLECT_STRUCT(, FBodyNameEdges, void, Names, Ends, Definitions);
+
+// The names that the analysis of Definition reads, and for each the definitions of the name in the modules it may mean a
+// member of. bTypeBody: Definition is come to from a body that is a type expression, where a class, struct, interface or
+// union that is no parametric type is followed to its super types alone. bClassFunctions: and so is a function with no
+// return type whose body is one. A module has no name.
+void BodyNameEdgesQuery(IQueryContext& Context, TOutputHandle<FBodyNameEdges> OutHandle, TQueryHandle<FDesugaredProject> Project, TQueryHandle<FDefinition> Definition, bool bTypeBody, bool bClassFunctions);
+
+struct FFunctionUsedInBody
+{
+	static constexpr bool bUsesPackedSerializer = true;
+
+	bool bMayBeUsed = false;
+};
+NESS_REFLECT_STRUCT(, FFunctionUsedInBody, void, bMayBeUsed);
+
+// Whether a use of Function, whose own definition names it once, may be analyzed while its body is: one of the definitions
+// that what the body names leads to names it. bNoParameter: a call of the name with an argument is of another function.
+// bNoTypeVariable: Function has no type variable.
+void FunctionUsedInBodyQuery(IQueryContext& Context, TOutputHandle<FFunctionUsedInBody> OutHandle, TQueryHandle<FDesugaredProject> Project, TQueryHandle<FDefinition> Function,
+	uLang::CUTF8String FunctionName, bool bTypeBody, bool bNoParameter, bool bNoTypeVariable);
+
 // As CClass::AsNameCString: the name of Class, the definition of a class, struct or interface of Project, and of the class
 // of a parametric type, whose definition is the function's, "c(t)". False of a parametric type whose signature is not handled.
 bool GetClassName(IQueryContext& Context, const TQueryHandle<FDesugaredProject>& Project, const TQueryHandle<FDefinition>& Class, uLang::CUTF8String& OutName);

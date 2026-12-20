@@ -5,6 +5,9 @@
 
 #if WITH_EDITOR
 
+#include "Cooker/CookDependency.h"
+#include "Cooker/CookDependencyContext.h"
+#include "Cooker/CookEvents.h"
 #include "DistanceFieldAtlas.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshSourceData.h"
@@ -17,6 +20,8 @@
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "Rendering/NaniteResources.h"
 #include "RenderingThread.h"
+#include "Serialization/CompactBinary.h"
+#include "Serialization/CompactBinaryWriter.h"
 #include "StaticMeshBuild/StaticMeshDerivedDataKey.h"
 #include "StaticMeshEngineRenderData.h"
 #include "StaticMeshLODGroup.h"
@@ -34,7 +39,7 @@ FStaticMeshRenderData& FStaticMeshBuildEvents::GetPlatformStaticMeshRenderData(c
 	const FStaticMeshLODSettings& PlatformLODSettings = Platform->GetStaticMeshLODSettings();
 	FString PlatformDerivedDataKey = UE::StaticMesh::Private::BuildStaticMeshDerivedDataKey(
 		UE::StaticMesh::Private::BuildStaticMeshDerivedDataKeySuffix(Platform, Mesh, PlatformLODSettings.GetLODGroup(Mesh->GetLODGroup())));
-	if (Mesh->GetOutermost()->bIsCookedForEditor)
+	if (Mesh->IsLoadedFromCookedPackage())
 	{
 		return *Mesh->GetRenderData();
 	}
@@ -330,9 +335,95 @@ FStaticMeshRenderDataBuildData::~FStaticMeshRenderDataBuildData() = default;
 FStaticMeshRenderDataBuildData::FStaticMeshRenderDataBuildData(FStaticMeshRenderDataBuildData&&) = default;
 FStaticMeshRenderDataBuildData& FStaticMeshRenderDataBuildData::operator=(FStaticMeshRenderDataBuildData&&) = default;
 
-void FStaticMeshRenderDataBuildData::InitNaniteResources(Nanite::FResources& Resources, const UObject* Owner) const
+namespace UE::StaticMesh::Private
 {
-	Nanite::InitResources(Resources, Owner, NaniteBuildData->EditorData.DDCKey, NaniteBuildData->EditorData.DDCRawHash);
+
+constexpr int32 StaticMeshRayTracingSupportForCookVersion = 1;
+
+void HashStaticMeshRayTracingSupportForCook(FCbFieldViewIterator Args, UE::Cook::FCookDependencyContext& Context)
+{
+	FCbFieldViewIterator ArgField(Args);
+	const int32 Version = (ArgField++).AsInt32();
+	if (Version != StaticMeshRayTracingSupportForCookVersion)
+	{
+		Context.LogError(FString::Printf(TEXT("Unsupported version %d."), Version));
+		return;
+	}
+	const FString PlatformName((ArgField++).AsString());
+	const ITargetPlatform* TargetPlatform = GetTargetPlatformManagerRef().FindTargetPlatform(PlatformName);
+	if (!TargetPlatform)
+	{
+		Context.LogError(FString::Printf(TEXT("Target platform %s is not available."), *PlatformName));
+		return;
+	}
+	const bool bUsesRayTracing = UStaticMesh::DoesTargetPlatformUseRayTracing(TargetPlatform);
+	Context.Update(&bUsesRayTracing, sizeof(bUsesRayTracing));
+}
+
+UE_COOK_DEPENDENCY_FUNCTION(HashStaticMeshRayTracingSupportForCook, HashStaticMeshRayTracingSupportForCook);
+
+void RecordStaticMeshRayTracingSupportForCook(UE::Cook::FCookEventContext& CookContext)
+{
+	// Cooked static mesh data keeps or strips its ray tracing data based on the target platform's ray tracing
+	// settings, and the reads of those settings are excluded from automatic config-access tracking (see
+	// UStaticMesh::DoesTargetPlatformUseRayTracing), so record the dependency explicitly for the platform being
+	// cooked.
+	FCbWriter Writer;
+	Writer << StaticMeshRayTracingSupportForCookVersion;
+	Writer << CookContext.GetTargetPlatform()->PlatformName();
+	CookContext.AddLoadBuildDependency(UE::Cook::FCookDependency::Function(
+		UE_COOK_DEPENDENCY_FUNCTION_CALL(HashStaticMeshRayTracingSupportForCook), Writer.Save()));
+}
+
+void HashStaticMeshCardRepresentationForCook(FCbFieldViewIterator Args, UE::Cook::FCookDependencyContext& Context)
+{
+	FCbFieldViewIterator ArgField(Args);
+	const int32 Version = (ArgField++).AsInt32();
+	if (Version != StaticMeshCardRepresentationForCookVersion)
+	{
+		Context.LogError(FString::Printf(TEXT("Unsupported version %d."), Version));
+		return;
+	}
+	const FString PlatformName((ArgField++).AsString());
+	const ITargetPlatform* TargetPlatform = GetTargetPlatformManagerRef().FindTargetPlatform(PlatformName);
+	if (!TargetPlatform)
+	{
+		Context.LogError(FString::Printf(TEXT("Target platform %s is not available."), *PlatformName));
+		return;
+	}
+	const bool bKeepsCards = FRenderDataEngine::KeepsCardRepresentationData(TargetPlatform);
+	Context.Update(&bKeepsCards, sizeof(bKeepsCards));
+}
+
+UE_COOK_DEPENDENCY_FUNCTION(HashStaticMeshCardRepresentationForCook, HashStaticMeshCardRepresentationForCook);
+
+void RecordStaticMeshCardRepresentationForCook(UE::Cook::FCookEventContext& CookContext)
+{
+	// Whether cooked meshes keep their cards, so incremental cooks recook them when that changes.
+	FCbWriter Writer;
+	Writer << StaticMeshCardRepresentationForCookVersion;
+	Writer << CookContext.GetTargetPlatform()->PlatformName();
+	CookContext.AddLoadBuildDependency(UE::Cook::FCookDependency::Function(
+		UE_COOK_DEPENDENCY_FUNCTION_CALL(HashStaticMeshCardRepresentationForCook), Writer.Save()));
+}
+
+} // namespace UE::StaticMesh::Private
+
+void FStaticMeshBuildEvents::RecordPlatformCookDependencies(UE::Cook::FCookEventContext& CookContext)
+{
+	UE::StaticMesh::Private::RecordStaticMeshRayTracingSupportForCook(CookContext);
+	UE::StaticMesh::Private::RecordStaticMeshCardRepresentationForCook(CookContext);
+}
+
+bool FStaticMeshBuildEvents::GetNaniteStreamingDDCKey(const FStaticMeshRenderData& RenderData, UE::DerivedData::FCacheKeyProxy& OutKey, FIoHash& OutRawHash) const
+{
+	if (const FStaticMeshRenderDataBuildData* BuildData = FindBuildData(RenderData))
+	{
+		OutKey = BuildData->NaniteBuildData->EditorData.DDCKey;
+		OutRawHash = BuildData->NaniteBuildData->EditorData.DDCRawHash;
+		return true;
+	}
+	return false;
 }
 
 bool FStaticMeshRenderDataBuildData::EmulatesNaniteFallbackMesh(bool bDerivedDataHasFallbackMesh) const

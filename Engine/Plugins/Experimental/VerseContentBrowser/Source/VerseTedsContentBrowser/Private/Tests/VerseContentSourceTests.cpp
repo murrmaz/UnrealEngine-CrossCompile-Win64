@@ -9,12 +9,14 @@
 #include "VerseContentSource.h"
 #include "VerseContextMenu.h"
 #include "VerseContentBrowserClassOpener.h"
+#include "VerseNewFileMenu.h"
 #include "VerseReadOnlyDomains.h"
 
 #include "Algo/Count.h"
 #include "Containers/Array.h"
 #include "Containers/UnrealString.h"
 #include "ContentSources/Columns/ContentSourcesColumns.h"
+#include "ContentSources/ContentSourceAddNewMenuContext.h"
 #include "ContentSources/IContentSource.h"
 #include "DataStorage/Features.h"
 #include "Elements/Columns/TedsTypeInfoColumns.h"
@@ -32,6 +34,8 @@
 #include "TedsVersePathAccess.h"
 #include "TedsVersePathRegistry.h"
 #include "Styling/SlateIconFinder.h"
+#include "ToolMenu.h"
+#include "ToolMenus.h"
 #include "UObject/UObjectIterator.h"
 #include "VerseFields/VerseFieldsAPI.h"
 #include "VerseTileWidget.h"
@@ -188,6 +192,114 @@ BEGIN_DEFINE_SPEC(FVerseContentSourceSpec, "VEI.VerseContentBrowser.ContentSourc
 		return Names;
 	}
 
+	/** Returns whether the entry named Name of the menu of MenuBuilder can run. False when there is no such entry */
+	static bool CanRunMenuEntry(FMenuBuilder& MenuBuilder, FName Name)
+	{
+		for (const TSharedRef<const FMultiBlock>& Block : MenuBuilder.GetMultiBox()->GetBlocks())
+		{
+			if (Block->GetType() == EMultiBlockType::MenuEntry && Block->GetExtensionHook() == Name)
+			{
+				return Block->GetDirectActions().CanExecute();
+			}
+		}
+		return false;
+	}
+
+	/** Runs the entry named Name of the menu of MenuBuilder. Returns false when there is no such entry */
+	static bool RunMenuEntry(FMenuBuilder& MenuBuilder, FName Name)
+	{
+		for (const TSharedRef<const FMultiBlock>& Block : MenuBuilder.GetMultiBox()->GetBlocks())
+		{
+			if (Block->GetType() == EMultiBlockType::MenuEntry && Block->GetExtensionHook() == Name)
+			{
+				return Block->GetDirectActions().Execute();
+			}
+		}
+		return false;
+	}
+
+	/** Returns the names of the entries of a generated tool menu, in their order. Empty for a null menu */
+	static TArray<FName> ReadMenuEntryNames(const UToolMenu* Menu)
+	{
+		TArray<FName> Names;
+		for (const FToolMenuSection& Section : Menu ? Menu->Sections : TArray<FToolMenuSection>())
+		{
+			for (const FToolMenuEntry& Entry : Section.Blocks)
+			{
+				Names.Add(Entry.Name);
+			}
+		}
+		return Names;
+	}
+
+	/** Returns the block of the entry named Name of a generated tool menu, as its widget shows it, or null */
+	static TSharedPtr<const FMultiBlock> FindMenuEntryBlock(UToolMenu* Menu, FName Name)
+	{
+		if (!Menu)
+		{
+			return nullptr;
+		}
+		const TSharedRef<SWidget> Widget = UToolMenus::Get()->GenerateWidget(Menu);
+		if (Widget->GetType() != FName(TEXT("SMultiBoxWidget")))
+		{
+			return nullptr;
+		}
+		for (const TSharedRef<const FMultiBlock>& Block : StaticCastSharedRef<SMultiBoxWidget>(Widget)->GetMultiBox()->GetBlocks())
+		{
+			if (Block->GetType() == EMultiBlockType::MenuEntry && Block->GetExtensionHook() == Name)
+			{
+				return Block;
+			}
+		}
+		return nullptr;
+	}
+
+	/** Returns whether the entry named Name of a generated tool menu can run. False when there is no such entry */
+	static bool CanRunMenuEntry(UToolMenu* Menu, FName Name)
+	{
+		const TSharedPtr<const FMultiBlock> Block = FindMenuEntryBlock(Menu, Name);
+		return Block && Block->GetDirectActions().CanExecute();
+	}
+
+	/** Runs the entry named Name of a generated tool menu. Returns false when there is no such entry */
+	static bool RunMenuEntry(UToolMenu* Menu, FName Name)
+	{
+		const TSharedPtr<const FMultiBlock> Block = FindMenuEntryBlock(Menu, Name);
+		return Block && Block->GetDirectActions().Execute();
+	}
+
+	/**
+	 * Lists a class and a struct template, and one editable package at the test domain whose folders all exist. The module has a
+	 * new_class.verse file
+	 */
+	void SetTestNewVerseFileSources(bool bFoldersExist)
+	{
+		VerseContentBrowser::FNewVerseFileSources Sources;
+		FVerseTemplateItem ClassTemplate{ .TemplateFilePath = TEXT("C:/Templates/ClassTemplate.verse") };
+		ClassTemplate.Descriptor.Replacements.Add({ .Title = TEXT("Class Name"), .Token = TEXT("new_class_template") });
+		Sources.Templates.Add(MoveTemp(ClassTemplate));
+		Sources.Templates.Add({ .TemplateFilePath = TEXT("C:/Templates/StructTemplate.verse") });
+		Sources.Packages.Add({ .VersePath = Domain, .bIsReadOnly = false, .DirPath = TEXT("C:/Project/Content") });
+		Sources.DirectoryExists = [bFoldersExist](const FString&) { return bFoldersExist; };
+		Sources.FileExists = [](const FString& FilePath) { return FilePath.EndsWith(TEXT("/Mod/new_class.verse")); };
+		Sources.LoadText = [](const FString&) { return FString(TEXT("new_class_template := class:")); };
+		VerseContentBrowser::SetNewVerseFileSourcesForTesting(MoveTemp(Sources));
+	}
+
+	/** The Add menu of the content source for Folders, as the view generates it, whose new items go in NewItemRequests */
+	UToolMenu* GenerateAddNewMenu(TArray<UE::Editor::DataStorage::RowHandle> Folders)
+	{
+		UContentSourceAddNewMenuContext* Context = NewObject<UContentSourceAddNewMenuContext>();
+		Context->CurrentFolders = MoveTemp(Folders);
+		Context->BeginNewItem = [Requests = NewItemRequests](UE::Editor::ContentBrowser::FNewItemRequest Request)
+		{
+			Requests->Add(MoveTemp(Request));
+		};
+		return UToolMenus::Get()->GenerateMenu(ContentSource->GetAddNewMenuName(), FToolMenuContext(Context));
+	}
+
+	TSharedRef<TArray<UE::Editor::ContentBrowser::FNewItemRequest>> NewItemRequests = MakeShared<TArray<UE::Editor::ContentBrowser::FNewItemRequest>>();
+
 	/** Returns the asset data of a texture of the engine, which no test loads */
 	static FAssetData MakeEngineTextureAssetData()
 	{
@@ -215,10 +327,14 @@ void FVerseContentSourceSpec::Define()
 		// As SContentSource does before it makes the view
 		ContentSource->OnContentSourceEnabled();
 		ContentSource->GetAssetViewInitParams(InitParams);
+		// No template from the disk, so the menus don't depend on the plugins of the editor
+		VerseContentBrowser::SetNewVerseFileSourcesForTesting(VerseContentBrowser::FNewVerseFileSources{});
+		NewItemRequests->Reset();
 	});
 
 	AfterEach([this]()
 	{
+		VerseContentBrowser::SetNewVerseFileSourcesForTesting({});
 		// Released first, so its observers do not see the rows removed below
 		ContentSource.Reset();
 		for (const RowHandle Row : StagedDataRows)
@@ -623,6 +739,165 @@ void FVerseContentSourceSpec::Define()
 			FMenuBuilder MenuBuilder(/*bInShouldCloseWindowAfterMenuSelection=*/ true, /*InCommandList=*/ nullptr);
 			TestTrue(TEXT("A menu for a module and a field with an asset"), ContentSource->FillItemContextMenu(MenuBuilder, { ModuleRow, FieldRow }));
 			TestEqual(TEXT("Open and Copy Verse Path"), ReadMenuEntryNames(MenuBuilder), TArray<FName>{ TEXT("Open"), TEXT("CopyVersePath") });
+		});
+
+		It("LeavesTheTemplatesOfAFolderToTheAddMenu", [this]()
+		{
+			SetTestNewVerseFileSources(/*bFoldersExist=*/ true);
+			const RowHandle DomainRow = AddRow(EVersePathKind::Domain, TEXT(""), GetVersePathRootRow(*Storage).GetValueOr(FTedsRowHandle{}));
+			const RowHandle ModuleRow = AddRow(EVersePathKind::Module, TEXT("/Mod"), DomainRow);
+
+			// The view adds the Add menu of one selected folder
+			FMenuBuilder ModuleMenu(/*bInShouldCloseWindowAfterMenuSelection=*/ true, /*InCommandList=*/ nullptr);
+			ContentSource->FillItemContextMenu(ModuleMenu, { ModuleRow });
+			TestEqual(TEXT("Copy Verse Path only"), ReadMenuEntryNames(ModuleMenu), TArray<FName>{ TEXT("CopyVersePath") });
+		});
+
+		It("DisablesTheTemplatesOfAModuleWithNoFolder", [this]()
+		{
+			SetTestNewVerseFileSources(/*bFoldersExist=*/ false);
+			const RowHandle DomainRow = AddRow(EVersePathKind::Domain, TEXT(""), GetVersePathRootRow(*Storage).GetValueOr(FTedsRowHandle{}));
+			const RowHandle ModuleRow = AddRow(EVersePathKind::Module, TEXT("/Mod"), DomainRow);
+
+			UToolMenu* Menu = GenerateAddNewMenu({ ModuleRow });
+			TestTrue(TEXT("The entry shows"), ReadMenuEntryNames(Menu).Contains(TEXT("ClassTemplate")));
+			TestFalse(TEXT("But can't run"), CanRunMenuEntry(Menu, TEXT("ClassTemplate")));
+		});
+
+		It("BeginsANewItemNamedFromTheTemplate", [this]()
+		{
+			SetTestNewVerseFileSources(/*bFoldersExist=*/ true);
+			const RowHandle DomainRow = AddRow(EVersePathKind::Domain, TEXT(""), GetVersePathRootRow(*Storage).GetValueOr(FTedsRowHandle{}));
+			const RowHandle ModuleRow = AddRow(EVersePathKind::Module, TEXT("/Mod"), DomainRow);
+
+			TestTrue(TEXT("The entry runs"), RunMenuEntry(GenerateAddNewMenu({ ModuleRow }), TEXT("ClassTemplate")));
+			if (!TestEqual(TEXT("One new item"), NewItemRequests->Num(), 1))
+			{
+				return;
+			}
+			const UE::Editor::ContentBrowser::FNewItemRequest& Request = (*NewItemRequests)[0];
+			TestEqualSensitive(TEXT("Named from the token, past the file of the module"), Request.DefaultName, FString(TEXT("new_class1")));
+			TestTrue(TEXT("With an icon"), Request.Icon.IsSet());
+			if (!TestTrue(TEXT("It checks names"), (bool)Request.VerifyName))
+			{
+				return;
+			}
+			FText Error;
+			TestTrue(TEXT("A free name is valid"), Request.VerifyName(TEXT("my_class"), Error));
+			TestFalse(TEXT("The name of a file of the module is not"), Request.VerifyName(TEXT("new_class"), Error));
+			TestFalse(TEXT("With an error"), Error.IsEmpty());
+			TestTrue(TEXT("And it creates"), (bool)Request.Create);
+		});
+
+		It("FillsTheAddMenuForTheCurrentFolder", [this]()
+		{
+			const RowHandle RootRow = GetVersePathRootRow(*Storage).GetValueOr(FTedsRowHandle{});
+			const RowHandle DomainRow = AddRow(EVersePathKind::Domain, TEXT(""), RootRow);
+			const RowHandle ModuleRow = AddRow(EVersePathKind::Module, TEXT("/Mod"), DomainRow);
+
+			TestEqual(TEXT("VerseContentBrowser.AddNewMenu"), ContentSource->GetAddNewMenuName(), FName(TEXT("VerseContentBrowser.AddNewMenu")));
+			TestTrue(TEXT("Registered"), UToolMenus::Get()->IsMenuRegistered(ContentSource->GetAddNewMenuName()));
+			TestTrue(TEXT("No entry without a template"), ReadMenuEntryNames(GenerateAddNewMenu({ ModuleRow })).IsEmpty());
+
+			SetTestNewVerseFileSources(/*bFoldersExist=*/ true);
+			UToolMenu* ModuleMenu = GenerateAddNewMenu({ ModuleRow, DomainRow });
+			TestEqual(TEXT("One entry per template"), ReadMenuEntryNames(ModuleMenu), TArray<FName>{ TEXT("ClassTemplate"), TEXT("StructTemplate") });
+			TestTrue(TEXT("In the Create section"), ModuleMenu && ModuleMenu->FindSection(TEXT("ContentBrowserNewAsset")) != nullptr);
+			TestTrue(TEXT("The current folder, first, has a folder"), CanRunMenuEntry(ModuleMenu, TEXT("ClassTemplate")));
+
+			// Only the folder of the module exists, so the entries run only when the menu targets the module, not its domain
+			SetTestNewVerseFileSources(/*bFoldersExist=*/ true);
+			VerseContentBrowser::FNewVerseFileSources ModuleOnly = VerseContentBrowser::GatherNewVerseFileSources();
+			ModuleOnly.DirectoryExists = [](const FString& Directory) { return Directory.EndsWith(TEXT("/Mod")); };
+			VerseContentBrowser::SetNewVerseFileSourcesForTesting(MoveTemp(ModuleOnly));
+			TestTrue(TEXT("The menu targets the first current folder"), CanRunMenuEntry(GenerateAddNewMenu({ ModuleRow, DomainRow }), TEXT("ClassTemplate")));
+			UToolMenu* DomainFirstMenu = GenerateAddNewMenu({ DomainRow, ModuleRow });
+			TestTrue(TEXT("The entry shows for the domain"), ReadMenuEntryNames(DomainFirstMenu).Contains(TEXT("ClassTemplate")));
+			TestFalse(TEXT("Not the other current folders"), CanRunMenuEntry(DomainFirstMenu, TEXT("ClassTemplate")));
+
+			SetTestNewVerseFileSources(/*bFoldersExist=*/ true);
+			UToolMenu* RootMenu = GenerateAddNewMenu({ RootRow });
+			TestTrue(TEXT("With the template entries"), ReadMenuEntryNames(RootMenu).Contains(TEXT("ClassTemplate")));
+			TestFalse(TEXT("Which can't run, as the root is no module"), CanRunMenuEntry(RootMenu, TEXT("ClassTemplate")));
+		});
+	});
+
+	Describe("NewVerseFile", [this]()
+	{
+		It("ResolvesTheFolderOfAModuleFromItsDeepestEditablePackage", [this]()
+		{
+			using VerseContentBrowser::FVersePackagePath;
+			using VerseContentBrowser::ResolveNewVerseFileTarget;
+			const TArray<FVersePackagePath> Packages({
+				FVersePackagePath{ .VersePath = Domain, .bIsReadOnly = false, .DirPath = TEXT("C:/Project/Content") },
+				FVersePackagePath{ .VersePath = Domain + TEXT("/Lib/"), .bIsReadOnly = false, .DirPath = TEXT("C:/Lib/Content") },
+				FVersePackagePath{ .VersePath = Domain + TEXT("/Api"), .bIsReadOnly = true, .DirPath = TEXT("C:/Api/Content") },
+				FVersePackagePath{ .VersePath = Domain + TEXT("x"), .bIsReadOnly = false, .DirPath = TEXT("C:/Other/Content") } });
+			auto Exists = [](const FString&) { return true; };
+
+			TestEqualSensitive(TEXT("The package's own module"), ResolveNewVerseFileTarget(Domain, Packages, Exists).Directory, FString(TEXT("C:/Project/Content")));
+			TestEqualSensitive(TEXT("A module below, by its folders"), ResolveNewVerseFileTarget(Domain + TEXT("/A/B"), Packages, Exists).Directory,
+				FString(TEXT("C:/Project/Content/A/B")));
+			TestEqualSensitive(TEXT("The deepest package, whose path ends with a slash"), ResolveNewVerseFileTarget(Domain + TEXT("/Lib/Util"), Packages, Exists).Directory,
+				FString(TEXT("C:/Lib/Content/Util")));
+			TestEqualSensitive(TEXT("A domain in another case, as Verse paths ignore it"), ResolveNewVerseFileTarget(Domain.ToUpper() + TEXT("/Lib/Util"), Packages, Exists).Directory,
+				FString(TEXT("C:/Lib/Content/Util")));
+			TestEqualSensitive(TEXT("A module in another case is another module"), ResolveNewVerseFileTarget(Domain + TEXT("/lib/Util"), Packages, Exists).Directory,
+				FString(TEXT("C:/Project/Content/lib/Util")));
+
+			const VerseContentBrowser::FNewVerseFileTarget ReadOnly = ResolveNewVerseFileTarget(Domain + TEXT("/Api/Mod"), Packages, Exists);
+			TestTrue(TEXT("No folder in a read-only package"), ReadOnly.Directory.IsEmpty() && !ReadOnly.Reason.IsEmpty());
+			TestTrue(TEXT("No package above a domain"), ResolveNewVerseFileTarget(TEXT("/"), Packages, Exists).Directory.IsEmpty());
+			TestTrue(TEXT("Only the package of another domain which starts with the same letters"),
+				ResolveNewVerseFileTarget(Domain + TEXT("y/Mod"), Packages, Exists).Directory.IsEmpty());
+
+			const VerseContentBrowser::FNewVerseFileTarget InFile = ResolveNewVerseFileTarget(Domain + TEXT("/A/inner"), Packages,
+				[](const FString& Directory) { return !Directory.EndsWith(TEXT("inner")); });
+			TestTrue(TEXT("No folder for a module which a file defines"), InFile.Directory.IsEmpty() && !InFile.Reason.IsEmpty());
+		});
+
+		It("NamesAndFillsANewFile", [this]()
+		{
+			using namespace VerseContentBrowser;
+			FVerseTemplateItem Template{ .TemplateFilePath = TEXT("C:/Templates/StructTemplate.verse") };
+			Template.Descriptor.Replacements.Add({ .Title = TEXT("Struct Name"), .Token = TEXT("new_struct_template") });
+			Template.Descriptor.Replacements.Add({ .Title = TEXT("Other"), .Token = TEXT("other_token") });
+			auto NoneTaken = [](const FString&) { return false; };
+			TestEqualSensitive(TEXT("The token without _template"), MakeNewVerseFileDefaultName(Template, NoneTaken), FString(TEXT("new_struct")));
+			TestEqualSensitive(TEXT("A number past the taken names"), MakeNewVerseFileDefaultName(Template,
+				[](const FString& Name) { return Name == TEXT("new_struct") || Name == TEXT("new_struct1"); }), FString(TEXT("new_struct2")));
+			TestEqualSensitive(TEXT("The file name with no replacement"), MakeNewVerseFileDefaultName(FVerseTemplateItem{ .TemplateFilePath = TEXT("C:/T/Thing.verse") }, NoneTaken),
+				FString(TEXT("Thing")));
+
+			FText Error;
+			TestTrue(TEXT("An identifier"), VerifyNewVerseFileName(TEXT("_my_struct2"), NoneTaken, Error));
+			TestFalse(TEXT("Not empty"), VerifyNewVerseFileName(TEXT(""), NoneTaken, Error));
+			TestFalse(TEXT("Not a digit first"), VerifyNewVerseFileName(TEXT("2d"), NoneTaken, Error));
+			TestFalse(TEXT("No space"), VerifyNewVerseFileName(TEXT("my struct"), NoneTaken, Error));
+			TestFalse(TEXT("No letter out of ASCII"), VerifyNewVerseFileName(TEXT("caf\u00e9"), NoneTaken, Error));
+
+			TestEqualSensitive(TEXT("Only the first token is replaced"),
+				FillVerseTemplate(TEXT("new_struct_template := struct:\n    X:other_token\nnew_struct_template"), Template.Descriptor, TEXT("point")),
+				FString(TEXT("point := struct:\n    X:other_token\npoint")));
+			TestEqualSensitive(TEXT("Without the copyright and EULA lines of the engine's templates"),
+				FillVerseTemplate(TEXT("# Copyright Epic Games, Inc. All Rights Reserved.\r\n# Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt.\r\n\r\n# Mine\r\nnew_struct_template := struct:"),
+					Template.Descriptor, TEXT("point")),
+				FString(TEXT("# Mine\r\npoint := struct:")));
+			TestEqualSensitive(TEXT("Only at the start of the file"),
+				FillVerseTemplate(TEXT("new_struct_template := struct:\n# Copyright Epic Games, Inc. All Rights Reserved.\n"), Template.Descriptor, TEXT("point")),
+				FString(TEXT("point := struct:\n# Copyright Epic Games, Inc. All Rights Reserved.\n")));
+		});
+
+		It("ListsOnlyTheTemplatesOfTheEngineWhichNameNoFortnitePath", [this]()
+		{
+			using VerseContentBrowser::IsGenericVerseTemplate;
+			const TCHAR* EngineDir = TEXT("C:/UE/Engine/");
+			TestTrue(TEXT("An engine template"), IsGenericVerseTemplate(TEXT("C:/UE/Engine/Plugins/Solaris/ScriptTemplates/ClassTemplate.verse"),
+				TEXT("using { /Verse.org/Simulation }"), EngineDir));
+			TestFalse(TEXT("A Fortnite template"), IsGenericVerseTemplate(TEXT("C:/UE/FortniteGame/Plugins/VerseDevices/ScriptTemplates/DeviceTemplate.verse"),
+				TEXT("using { /Verse.org/Simulation }"), EngineDir));
+			TestFalse(TEXT("An engine template which uses a Fortnite module"), IsGenericVerseTemplate(TEXT("C:/UE/Engine/Plugins/X/ScriptTemplates/T.verse"),
+				TEXT("using { /fortnite.com/Devices }"), EngineDir));
 		});
 	});
 

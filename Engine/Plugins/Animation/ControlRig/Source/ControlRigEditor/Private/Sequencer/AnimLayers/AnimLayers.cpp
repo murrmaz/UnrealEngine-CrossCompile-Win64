@@ -4601,48 +4601,60 @@ void GetFrames(ChannelType* Channel, TSet<FFrameNumber>& OutKeyTimes)
 	}
 }
 
+// Samples the channel every Interval from StartTime, always ending with a sample at EndTime.
 template<typename ChannelType>
-void  EvaluateCurveOverRange(ChannelType* Channel, const FFrameNumber& StartTime, const FFrameNumber& EndTime,
-	const FFrameNumber& Interval, TArray<TPair<FFrameNumber, double>>& OutKeys)
+void EvaluateCurveOverRange(ChannelType* Channel, const FFrameNumber& StartTime, const FFrameNumber& EndTime,
+	FFrameNumber Interval, TArray<FFrameNumber>& OutTimes, TArray<double>& OutValues)
 {
 	using CurveValueType = typename ChannelType::CurveValueType;
-	CurveValueType Value;
-	FFrameNumber CurrentTime = StartTime;
-	OutKeys.SetNum(0);
-	while (CurrentTime < EndTime)
+	OutTimes.Reset();
+	OutValues.Reset();
+	if (Interval.Value <= 0)
 	{
-		Channel->Evaluate(CurrentTime, Value);
+		Interval = EndTime - StartTime;
+	}
+	FFrameNumber CurrentTime = StartTime;
+	while (true)
+	{
+		const FFrameNumber SampleTime = CurrentTime < EndTime ? CurrentTime : EndTime;
+		CurveValueType Value{};
+		Channel->Evaluate(SampleTime, Value);
+		OutTimes.Add(SampleTime);
+		OutValues.Add((double)Value);
+		if (SampleTime >= EndTime || Interval.Value <= 0)
+		{
+			break;
+		}
 		CurrentTime += Interval;
-		TPair<FFrameNumber, double> OutValue;
-		OutValue.Key = CurrentTime;
-		OutValue.Value = (double) Value;
-		OutKeys.Add(OutValue);
 	}
 }
 
-void GetPercentageOfChange(const TArray<TPair<FFrameNumber, double>>& InKeys, TArray<double>& ValueDifferences,
-TArray<TPair<FFrameNumber, double>>& PercentageDifferences)
+void ComputeAdjustmentBlendValues(TConstArrayView<double> BaseSamples, double StartValue, double EndValue, TArray<double>& OutValues)
 {
-	ValueDifferences.SetNum(InKeys.Num());
-	for (int32 Index = 0; Index < InKeys.Num() -1 ; ++Index)
+	OutValues.Reset();
+	const int32 NumSamples = BaseSamples.Num();
+	if (NumSamples < 3)
 	{
-		const double ValueDifference = InKeys[Index + 1].Value - InKeys[Index].Value;
-		ValueDifferences[Index] = ValueDifference;
+		return;
 	}
-	const double TotalChange = Algo::Accumulate(ValueDifferences, 0.);
-	if (FMath::IsNearlyZero(TotalChange) == false)
+
+	double TotalMotion = 0.0;
+	for (int32 Index = 1; Index < NumSamples; ++Index)
 	{
-		const double TotalChangePercentage = (100.0 / TotalChange);
-		PercentageDifferences.SetNum(InKeys.Num());
-		for (int32 Index = 0; Index < InKeys.Num(); ++Index)
-		{
-			PercentageDifferences[Index].Key = InKeys[Index].Key;
-			PercentageDifferences[Index].Value = TotalChangePercentage * ValueDifferences[Index];
-		}
+		TotalMotion += FMath::Abs(BaseSamples[Index] - BaseSamples[Index - 1]);
 	}
-	else
+	if (FMath::IsNearlyZero(TotalMotion))
 	{
-		PercentageDifferences.SetNum(0);
+		return;
+	}
+
+	const double LayerChange = EndValue - StartValue;
+	double Motion = 0.0;
+	OutValues.Reserve(NumSamples - 2);
+	for (int32 Index = 1; Index < NumSamples - 1; ++Index)
+	{
+		Motion += FMath::Abs(BaseSamples[Index] - BaseSamples[Index - 1]);
+		OutValues.Add(StartValue + LayerChange * (Motion / TotalMotion));
 	}
 }
 
@@ -4663,31 +4675,23 @@ void AdjustmentBlend(UMovieSceneSection* Section, TArrayView<ChannelType*>& Base
 	EMovieSceneKeyInterpolation DefaultInterpolation = InSequencer->GetKeyInterpolation();
 
 	TArray<FKeyInterval> KeyIntervals;
-	TArray <TPair<FFrameNumber, double>> Keys;
-	TArray<double> ValueDifferences;
-	TArray<TPair<FFrameNumber, double>> PercentageDifferences;
+	TArray<FFrameNumber> SampleTimes;
+	TArray<double> BaseSamples;
+	TArray<double> LayerValues;
 	for (int32 Index = 0; Index < BaseChannels.Num(); ++Index)
 	{
 		ChannelType* BaseChannel = BaseChannels[Index];
 		ChannelType* LayerChannel = LayerChannels[Index];
-		KeyIntervals.SetNum(0);
-		Keys.SetNum(0);
 		GetPairs(LayerChannel, KeyIntervals);
-		for (FKeyInterval& KeyInterval : KeyIntervals)
+		for (const FKeyInterval& KeyInterval : KeyIntervals)
 		{
-			EvaluateCurveOverRange(BaseChannel, KeyInterval.StartFrame, KeyInterval.EndFrame,
-				Interval, Keys);
-			GetPercentageOfChange(Keys, ValueDifferences, PercentageDifferences);
-			const double TotalPoseLayerChange = FMath::Abs(KeyInterval.EndValue - KeyInterval.StartValue);
-			double PreviousValue = KeyInterval.StartValue;
-			for (TPair<FFrameNumber, double>& TimeValue : PercentageDifferences)
+			EvaluateCurveOverRange(BaseChannel, KeyInterval.StartFrame, KeyInterval.EndFrame, Interval, SampleTimes, BaseSamples);
+			ComputeAdjustmentBlendValues(BaseSamples, KeyInterval.StartValue, KeyInterval.EndValue, LayerValues);
+			// LayerValues holds the interior samples, so the layer's own keys at both ends stay unchanged.
+			for (int32 ValueIndex = 0; ValueIndex < LayerValues.Num(); ++ValueIndex)
 			{
-				const double ValueDelta = (TotalPoseLayerChange / 100.0) * TimeValue.Value;
-				const double CurrentValue = (KeyInterval.EndValue > KeyInterval.StartValue) ?
-					PreviousValue + ValueDelta : PreviousValue - ValueDelta;
-				ValueType ValueTypeValue(CurrentValue);
-				AddKeyToChannel(LayerChannel, TimeValue.Key, ValueTypeValue, DefaultInterpolation);
-				PreviousValue = CurrentValue;
+				ValueType ValueTypeValue(LayerValues[ValueIndex]);
+				AddKeyToChannel(LayerChannel, SampleTimes[ValueIndex + 1], ValueTypeValue, DefaultInterpolation);
 			}
 		}
 	}

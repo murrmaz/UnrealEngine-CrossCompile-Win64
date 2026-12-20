@@ -17,16 +17,20 @@
 #include "FileHelpers.h"
 #include "HAL/IConsoleManager.h"
 #include "HitProxies.h"
+#include "InstancedStaticMeshSceneProxyDesc.h"
 #include "Light/MassEngineLightFragments.h"
 #include "LightEntityComponent.h"
+#include "Mass/EntityManager.h"
 #include "Mass/EntityView.h"
 #include "Mesh/MassEngineMeshFragments.h"
 #include "Mesh/MassPrimitiveRenderStateHelper.h"
 #include "MeshEntityComponent.h"
+#include "MeshEntityComponentBaseImpl.h"
 #include "Misc/App.h"
 #include "Misc/Optional.h"
 #include "Misc/ScopeExit.h"
 #include "Misc/PackageName.h"
+#include "PrimitiveSceneProxyDesc.h"
 #include "RectLightEntityComponent.h"
 #include "SceneGraphMassCVarNames.h"
 #include "SceneGraphTestFixtures.h"
@@ -234,6 +238,154 @@ namespace SceneGraphMassEditorTests
 			bCreated = false;
 		}
 		return bCreated;
+	}
+
+	/** The three per-entity mesh render-state processors and a helper to run them in pipeline order. */
+	struct FMeshRenderStateProcessors
+	{
+		UMassProcessor* Setup = nullptr;
+		UMassProcessor* DirtyUpdate = nullptr;
+		UMassProcessor* Create = nullptr;
+
+		/** Creates all three processors against Fixture; returns false after reporting if any fails. */
+		bool Initialize(FAutomationTestBase& Test, FSceneGraphGameWorldFixture& Fixture)
+		{
+			Setup = CreateProcessorByPath(Test, Fixture, TEXT("/Script/MassEngine.MassSetupRenderStateProcessor"));
+			DirtyUpdate = CreateProcessorByPath(Test, Fixture, TEXT("/Script/MassEngine.MassRenderStateDirtyUpdateProcessor")
+				, Fixture.WorldWrapper.GetTestWorld());
+			Create = CreateProcessorByPath(Test, Fixture, TEXT("/Script/MassEngine.MassCreateRenderStateProcessor"));
+			return Setup != nullptr && DirtyUpdate != nullptr && Create != nullptr;
+		}
+
+		/** Runs the setup, dirty-update, and create passes in order. */
+		void RunAll(FSceneGraphGameWorldFixture& Fixture) const
+		{
+			RunProcessor(Fixture, Setup);
+			RunProcessor(Fixture, DirtyUpdate);
+			RunProcessor(Fixture, Create);
+		}
+	};
+
+	/**
+	 * Resolves the AutoISM group's FMassRenderISMFragment linked from InstanceView.
+	 * Reports a test error and returns nullptr when the instance has no valid link or group fragment.
+	 */
+	static const FMassRenderISMFragment* ResolveLinkedISMFragment(FAutomationTestBase& Test
+		, const FMassEntityManager& EntityManager, const FMassEntityView& InstanceView, const TCHAR* Context)
+	{
+		const FMassRenderISMLinkFragment* LinkFragment = InstanceView.GetConstSharedFragmentDataPtr<FMassRenderISMLinkFragment>();
+		if (!LinkFragment)
+		{
+			Test.AddError(FString::Printf(TEXT("%s: has ISM link fragment"), Context));
+			return nullptr;
+		}
+		if (!EntityManager.IsEntityValid(LinkFragment->LinkedEntityHandle))
+		{
+			Test.AddError(FString::Printf(TEXT("%s: linked ISM group entity is valid"), Context));
+			return nullptr;
+		}
+		const FMassEntityView GroupView(EntityManager, LinkFragment->LinkedEntityHandle);
+		const FMassRenderISMFragment* ISMFragment = GroupView.GetFragmentDataPtr<FMassRenderISMFragment>();
+		if (!ISMFragment)
+		{
+			Test.AddError(FString::Printf(TEXT("%s: ISM group has render ISM fragment"), Context));
+			return nullptr;
+		}
+		return ISMFragment;
+	}
+
+	/** Expected editor visualization fragment and scene proxy descriptor fields for a Mass mesh. */
+	struct FExpectedEditorVisualizationState
+	{
+		bool bSelected = false;
+		bool bHiddenInEditor = false;
+		bool bLevelInstanceEditing = false;
+		FColor OverlayColor = FColor(ForceInitToZero);
+	};
+
+	/**
+	 * Verifies that EntityView carries an FMassEditorVisualizationFragment matching Expected.
+	 * Returns false after reporting the first mismatch.
+	 */
+	static bool VerifyEditorVisualizationFragment(FAutomationTestBase& Test, const FMassEntityView& EntityView
+		, const FExpectedEditorVisualizationState& Expected, const TCHAR* Context)
+	{
+		if (!Test.TestTrue(FString::Printf(TEXT("%s: Mass entity is valid"), Context), EntityView.IsValid()))
+		{
+			return false;
+		}
+		const FMassEditorVisualizationFragment* EditorFragment = EntityView.GetConstSharedFragmentDataPtr<FMassEditorVisualizationFragment>();
+		if (!EditorFragment)
+		{
+			Test.AddError(FString::Printf(TEXT("%s: editor visualization fragment is published"), Context));
+			return false;
+		}
+		if (!Test.TestEqual(FString::Printf(TEXT("%s: fragment bShouldRenderSelected matches"), Context)
+			, static_cast<bool>(EditorFragment->bShouldRenderSelected), Expected.bSelected))
+		{
+			return false;
+		}
+		if (!Test.TestEqual(FString::Printf(TEXT("%s: fragment bHiddenInEditor matches"), Context)
+			, static_cast<bool>(EditorFragment->bHiddenInEditor), Expected.bHiddenInEditor))
+		{
+			return false;
+		}
+		if (!Test.TestEqual(FString::Printf(TEXT("%s: fragment bLevelInstanceEditingState matches"), Context)
+			, static_cast<bool>(EditorFragment->bLevelInstanceEditingState), Expected.bLevelInstanceEditing))
+		{
+			return false;
+		}
+		if (!Test.TestEqual(FString::Printf(TEXT("%s: fragment OverlayColor matches"), Context)
+			, EditorFragment->OverlayColor, Expected.OverlayColor))
+		{
+			return false;
+		}
+		return true;
+	}
+
+	/**
+	 * Verifies that a scene proxy descriptor's editor visualization fields match Expected.
+	 * Returns false after reporting the first mismatch.
+	 */
+	static bool VerifySceneProxyDescEditorState(FAutomationTestBase& Test, const FPrimitiveSceneProxyDesc* ProxyDesc
+		, const FExpectedEditorVisualizationState& Expected, const TCHAR* Context)
+	{
+		if (!ProxyDesc)
+		{
+			Test.AddError(FString::Printf(TEXT("%s: scene proxy desc exists"), Context));
+			return false;
+		}
+		if (!Test.TestEqual(FString::Printf(TEXT("%s: proxy desc bShouldRenderSelected matches"), Context)
+			, static_cast<bool>(ProxyDesc->bShouldRenderSelected), Expected.bSelected))
+		{
+			return false;
+		}
+		if (!Test.TestEqual(FString::Printf(TEXT("%s: proxy desc bSelected matches"), Context)
+			, static_cast<bool>(ProxyDesc->bSelected), Expected.bSelected))
+		{
+			return false;
+		}
+		if (!Test.TestEqual(FString::Printf(TEXT("%s: proxy desc bIsVisibleEditor matches"), Context)
+			, static_cast<bool>(ProxyDesc->bIsVisibleEditor), !Expected.bHiddenInEditor))
+		{
+			return false;
+		}
+		if (!Test.TestEqual(FString::Printf(TEXT("%s: proxy desc bLevelInstanceEditingState matches"), Context)
+			, static_cast<bool>(ProxyDesc->bLevelInstanceEditingState), Expected.bLevelInstanceEditing))
+		{
+			return false;
+		}
+		if (!Test.TestEqual(FString::Printf(TEXT("%s: proxy desc OverlayColor matches"), Context)
+			, ProxyDesc->OverlayColor, Expected.OverlayColor))
+		{
+			return false;
+		}
+		if (!Test.TestEqual(FString::Printf(TEXT("%s: proxy desc bWantsEditorEffects matches overlay alpha"), Context)
+			, static_cast<bool>(ProxyDesc->bWantsEditorEffects), Expected.OverlayColor.A != 0))
+		{
+			return false;
+		}
+		return true;
 	}
 } // namespace SceneGraphMassEditorTests
 
@@ -458,6 +610,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSceneGraphMassEditorHiddenMeshTypedElementTest
 bool FSceneGraphMassEditorHiddenMeshTypedElementTest::RunTest(const FString& Parameters)
 {
 	using namespace SceneGraphTestFixtures;
+	using namespace SceneGraphMassEditorTests;
 
 	const FScopedBoolCVar EnableMassRendering{UE::SceneGraphConfig::MassRenderingEnabledCVarName, true};
 	const FScopedBoolCVar DisableAutoISM{UE::SceneGraphConfig::MassAutoISMRenderingEnabledCVarName, false};
@@ -467,21 +620,11 @@ bool FSceneGraphMassEditorHiddenMeshTypedElementTest::RunTest(const FString& Par
 		return false;
 	}
 
-	UMassProcessor* SetupProcessor = CreateProcessorByPath(*this, Fixture, TEXT("/Script/MassEngine.MassSetupRenderStateProcessor"));
-	UMassProcessor* DirtyUpdateProcessor = CreateProcessorByPath(*this, Fixture, TEXT("/Script/MassEngine.MassRenderStateDirtyUpdateProcessor")
-		, Fixture.WorldWrapper.GetTestWorld());
-	UMassProcessor* CreateProcessor = CreateProcessorByPath(*this, Fixture, TEXT("/Script/MassEngine.MassCreateRenderStateProcessor"));
-	if (!SetupProcessor || !DirtyUpdateProcessor || !CreateProcessor)
+	FMeshRenderStateProcessors RenderStateProcessors;
+	if (!RenderStateProcessors.Initialize(*this, Fixture))
 	{
 		return false;
 	}
-
-	const auto RunRenderStatePasses = [&Fixture, SetupProcessor, DirtyUpdateProcessor, CreateProcessor]()
-	{
-		RunProcessor(Fixture, SetupProcessor);
-		RunProcessor(Fixture, DirtyUpdateProcessor);
-		RunProcessor(Fixture, CreateProcessor);
-	};
 
 	const auto GetHelper = [](const TNotNull<verse::entity*> Entity) -> FMassPrimitiveRenderStateHelper*
 	{
@@ -548,7 +691,7 @@ bool FSceneGraphMassEditorHiddenMeshTypedElementTest::RunTest(const FString& Par
 		}
 
 		MeshComponent->SetIsVisible(Eaccessor{}, true);
-		RunRenderStatePasses();
+		RenderStateProcessors.RunAll(Fixture);
 		if (!CheckTypedElementAndHitProxy(Child, TEXT("Hidden mesh turned visible")))
 		{
 			return false;
@@ -568,7 +711,7 @@ bool FSceneGraphMassEditorHiddenMeshTypedElementTest::RunTest(const FString& Par
 		}
 
 		MeshComponent->SetIsVisible(Eaccessor{}, true);
-		RunRenderStatePasses();
+		RenderStateProcessors.RunAll(Fixture);
 		if (!CheckTypedElementAndHitProxy(Child, TEXT("Hidden mesh shown again")))
 		{
 			return false;
@@ -588,7 +731,7 @@ bool FSceneGraphMassEditorHiddenMeshTypedElementTest::RunTest(const FString& Par
 		ShadowMesh->SetCastHiddenShadow(true);
 		ShadowMesh->SetHiddenInGame(true);
 		UTEST_TRUE(TEXT("Hidden-shadow mesh: adding entity to scene succeeds"), Fixture.RootEntity->AddEntitiesNative({ ShadowChild }));
-		RunRenderStatePasses();
+		RenderStateProcessors.RunAll(Fixture);
 
 		{
 			const FMassEntityView HiddenView = UE::SceneGraphAPI::Mass::GetEntityView(ShadowChild);
@@ -616,8 +759,8 @@ bool FSceneGraphMassEditorHiddenMeshTypedElementTest::RunTest(const FString& Par
 		}
 
 		ShadowMesh->SetIsVisible(Eaccessor{}, true);
-		RunProcessor(Fixture, SetupProcessor);
-		RunProcessor(Fixture, DirtyUpdateProcessor);
+		RunProcessor(Fixture, RenderStateProcessors.Setup);
+		RunProcessor(Fixture, RenderStateProcessors.DirtyUpdate);
 		{
 			const FMassEntityView DirtyView = UE::SceneGraphAPI::Mass::GetEntityView(ShadowChild);
 			const FMassEditorVisualizationFragment* EditorFragment = DirtyView.GetConstSharedFragmentDataPtr<FMassEditorVisualizationFragment>();
@@ -638,7 +781,7 @@ bool FSceneGraphMassEditorHiddenMeshTypedElementTest::RunTest(const FString& Par
 			}
 		}
 
-		RunProcessor(Fixture, CreateProcessor);
+		RunProcessor(Fixture, RenderStateProcessors.Create);
 		if (FApp::CanEverRender())
 		{
 			FMassPrimitiveRenderStateHelper* Helper = GetHelper(ShadowChild);
@@ -683,19 +826,520 @@ bool FSceneGraphMassEditorHiddenMeshTypedElementTest::RunTest(const FString& Par
 		const FMassEntityView VisibleView = UE::SceneGraphAPI::Mass::GetEntityView(ISMChild);
 		UTEST_TRUE(TEXT("AutoISM hidden mesh turned visible: becomes an ISM candidate"), VisibleView.HasTag<FMassRenderISMCandidateTag>());
 		const FMassRenderISMInstanceFragment* InstanceFragment = VisibleView.GetFragmentDataPtr<FMassRenderISMInstanceFragment>();
-		const FMassRenderISMLinkFragment* LinkFragment = VisibleView.GetConstSharedFragmentDataPtr<FMassRenderISMLinkFragment>();
 		UTEST_NOT_NULL(TEXT("AutoISM hidden mesh turned visible: has ISM instance fragment"), InstanceFragment);
-		UTEST_NOT_NULL(TEXT("AutoISM hidden mesh turned visible: has ISM link fragment"), LinkFragment);
-		const FMassRenderISMFragment& ISMFragment = FMassEntityView(*Fixture.EntityManager, LinkFragment->LinkedEntityHandle)
-			.GetFragmentData<FMassRenderISMFragment>();
+		const FMassRenderISMFragment* ISMFragment = ResolveLinkedISMFragment(*this, *Fixture.EntityManager, VisibleView
+			, TEXT("AutoISM hidden mesh turned visible"));
+		if (!ISMFragment)
+		{
+			return false;
+		}
 		UTEST_TRUE(TEXT("AutoISM hidden mesh turned visible: ISM group has a hit proxy slot for the instance")
-			, ISMFragment.PerInstanceHitProxy.IsValidIndex(InstanceFragment->HitProxyIndex));
-		const HHitProxy* PerInstanceHitProxy = ISMFragment.PerInstanceHitProxy[InstanceFragment->HitProxyIndex].GetReference();
+			, ISMFragment->PerInstanceHitProxy.IsValidIndex(InstanceFragment->HitProxyIndex));
+		const HHitProxy* PerInstanceHitProxy = ISMFragment->PerInstanceHitProxy[InstanceFragment->HitProxyIndex].GetReference();
 		UTEST_NOT_NULL(TEXT("AutoISM hidden mesh turned visible: ISM group owns a per-instance hit proxy"), PerInstanceHitProxy);
 		const FTypedElementHandle EntityElement = UE::EntityTypedElementSupport::AcquireTypedElementHandle(ISMChild, /*bAllowCreate*/false);
 		UTEST_TRUE(TEXT("AutoISM hidden mesh turned visible: entity element exists"), EntityElement.IsSet());
 		UTEST_TRUE(TEXT("AutoISM hidden mesh turned visible: per-instance hit proxy resolves entity element")
 			, PerInstanceHitProxy->GetElementHandle() == EntityElement);
+	}
+
+	UTEST_TRUE(TEXT("Destroying the world succeeds"), Fixture.WorldWrapper.DestroyTestWorld(false));
+	return true;
+}
+
+// Editor visualization state (selection, level-instance editing state, overlay color) set on a hidden Mass mesh
+// survives world entry, remove/re-add while hidden, and deferred Mass processing when the mesh is later shown.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSceneGraphMassEditorHiddenMeshVisualizationStateTest
+	, "System.Engine.SceneGraph.Mass.Editor.HiddenMeshPreservesEditorVisualizationStateWhenShown", SceneGraphTestFixtures::EditorWorldTestFlags)
+bool FSceneGraphMassEditorHiddenMeshVisualizationStateTest::RunTest(const FString& Parameters)
+{
+	using namespace SceneGraphTestFixtures;
+	using namespace SceneGraphMassEditorTests;
+
+	const FScopedBoolCVar EnableMassRendering{UE::SceneGraphConfig::MassRenderingEnabledCVarName, true};
+	const FScopedBoolCVar DisableAutoISM{UE::SceneGraphConfig::MassAutoISMRenderingEnabledCVarName, false};
+	FSceneGraphGameWorldFixture Fixture;
+	if (!Fixture.Initialize(*this, EWorldType::Editor))
+	{
+		return false;
+	}
+
+	FMeshRenderStateProcessors RenderStateProcessors;
+	if (!RenderStateProcessors.Initialize(*this, Fixture))
+	{
+		return false;
+	}
+
+	// Verifies a per-entity mesh's FMassEditorVisualizationFragment and FStaticMeshSceneProxyDesc match Expected
+	// (including explicit bHiddenInEditor / bIsVisibleEditor state) after the render-state passes have run.
+	const auto VerifyEditorStateAndProxyDesc = [this](const TNotNull<verse::entity*> Entity
+		, const FExpectedEditorVisualizationState& Expected
+		, const TCHAR* Context) -> bool
+	{
+		const FMassEntityView View = UE::SceneGraphAPI::Mass::GetEntityView(Entity);
+		if (!VerifyEditorVisualizationFragment(*this, View, Expected, Context))
+		{
+			return false;
+		}
+		const FMassRenderStaticMeshFragment* RenderMeshFragment = View.GetFragmentDataPtr<FMassRenderStaticMeshFragment>();
+		UTEST_NOT_NULL(FString::Printf(TEXT("%s: render static mesh fragment exists"), Context), RenderMeshFragment);
+		return VerifySceneProxyDescEditorState(*this, RenderMeshFragment->StaticMeshSceneProxyDesc.Get(), Expected, Context);
+	};
+
+	// Verifies an AutoISM instance's FMassEditorVisualizationFragment and its linked group's FInstancedStaticMeshSceneProxyDesc
+	// match Expected (including explicit editor visibility) after the ISM batching pass has run.
+	const auto VerifyISMEditorStateAndProxyDesc = [this, &Fixture](const TNotNull<verse::entity*> Entity
+		, const FExpectedEditorVisualizationState& Expected
+		, const TCHAR* Context) -> bool
+	{
+		const FMassEntityView View = UE::SceneGraphAPI::Mass::GetEntityView(Entity);
+		if (!VerifyEditorVisualizationFragment(*this, View, Expected, Context))
+		{
+			return false;
+		}
+		UTEST_TRUE(FString::Printf(TEXT("%s: entity is an ISM candidate"), Context), View.HasTag<FMassRenderISMCandidateTag>());
+		const FMassRenderISMFragment* ISMFragment = ResolveLinkedISMFragment(*this, *Fixture.EntityManager, View, Context);
+		if (!ISMFragment)
+		{
+			return false;
+		}
+		return VerifySceneProxyDescEditorState(*this, ISMFragment->InstancedStaticMeshSceneProxyDesc.Get(), Expected, Context);
+	};
+
+	// Case 1: hidden mesh enters the world with bRenderAsSelected already set, then becomes visible.
+	{
+		verse::entity* Child = nullptr;
+		verse::mesh_component* MeshComponent = Fixture.CreateDetachedMeshChild(*this, Child);
+		if (!MeshComponent)
+		{
+			return false;
+		}
+		MeshComponent->SetIsVisible(Eaccessor{}, false);
+		MeshComponent->Disable();
+		UTEST_TRUE(TEXT("Case 1: adding disabled hidden mesh to scene succeeds"), Fixture.RootEntity->AddEntitiesNative({ Child }));
+
+		// Set while initialized but not added to world, so AddToWorld runs with bRenderAsSelected already true.
+		MeshComponent->SetRenderAsSelected(true);
+		MeshComponent->Enable();
+		MeshComponent->SetIsVisible(Eaccessor{}, true);
+		RenderStateProcessors.RunAll(Fixture);
+
+		const FExpectedEditorVisualizationState Expected{ .bSelected = true };
+		if (!VerifyEditorStateAndProxyDesc(Child, Expected, TEXT("Hidden world entry with selection then shown")))
+		{
+			return false;
+		}
+	}
+
+	// Case 2: hidden mesh enters the world with LevelInstanceEditingState and OverlayColor already set, then becomes visible.
+	{
+		verse::entity* Child = nullptr;
+		verse::mesh_component* MeshComponent = Fixture.CreateDetachedMeshChild(*this, Child);
+		if (!MeshComponent)
+		{
+			return false;
+		}
+		MeshComponent->SetIsVisible(Eaccessor{}, false);
+		MeshComponent->Disable();
+		UTEST_TRUE(TEXT("Case 2: adding disabled hidden mesh to scene succeeds"), Fixture.RootEntity->AddEntitiesNative({ Child }));
+
+		const FColor TestOverlayColor(12, 34, 56, 200);
+		MeshComponent->SetLevelInstanceEditingState(true);
+		FMeshEntityComponentBaseImpl* BaseImpl = MeshComponent->GetImplementationAs<FMeshEntityComponentBaseImpl>();
+		UTEST_NOT_NULL(TEXT("Case 2: mesh component has a base impl"), BaseImpl);
+		BaseImpl->SetOverlayColor(TestOverlayColor);
+		MeshComponent->Enable();
+		MeshComponent->SetIsVisible(Eaccessor{}, true);
+		RenderStateProcessors.RunAll(Fixture);
+
+		const FExpectedEditorVisualizationState Expected{ .bLevelInstanceEditing = true, .OverlayColor = TestOverlayColor };
+		if (!VerifyEditorStateAndProxyDesc(Child, Expected, TEXT("Hidden world entry with level-instance state and overlay then shown")))
+		{
+			return false;
+		}
+	}
+
+	// Case 3: selected while hidden, then removed and re-added while still hidden, then shown.
+	{
+		verse::entity* Child = nullptr;
+		verse::mesh_component* MeshComponent = Fixture.CreateDetachedMeshChild(*this, Child);
+		if (!MeshComponent)
+		{
+			return false;
+		}
+		MeshComponent->SetIsVisible(Eaccessor{}, false);
+		UTEST_TRUE(TEXT("Case 3: adding hidden mesh to scene succeeds"), Fixture.RootEntity->AddEntitiesNative({ Child }));
+
+		MeshComponent->SetRenderAsSelected(true);
+		MeshComponent->SetLevelInstanceEditingState(true);
+
+		UTEST_TRUE(TEXT("Case 3: removing hidden mesh from scene succeeds"), Child->RemoveFromParentNative());
+		UTEST_TRUE(TEXT("Case 3: re-adding hidden mesh to scene succeeds"), Fixture.RootEntity->AddEntitiesNative({ Child }));
+
+		MeshComponent->SetIsVisible(Eaccessor{}, true);
+		RenderStateProcessors.RunAll(Fixture);
+
+		const FExpectedEditorVisualizationState Expected{ .bSelected = true, .bLevelInstanceEditing = true };
+		if (!VerifyEditorStateAndProxyDesc(Child, Expected, TEXT("Selected while hidden, removed and re-added hidden, then shown")))
+		{
+			return false;
+		}
+	}
+
+	// Case 4: visible mesh hidden, then mutated (selection, level-instance editing state, overlay color, SetHiddenInEditor)
+	// and shown within one Mass processing window, covering both per-entity and AutoISM paths.
+	{
+		const FScopedBoolCVar EnableDeferral{TEXT("SceneGraph.Mass.DeferWhileProcessing"), true};
+		const FColor TestOverlayColor(12, 34, 56, 200);
+
+		// Case 4a: per-entity path (AutoISM off).
+		{
+			verse::entity* Child = nullptr;
+			verse::mesh_component* MeshComponent = Fixture.CreateDetachedMeshChild(*this, Child);
+			if (!MeshComponent)
+			{
+				return false;
+			}
+			UTEST_TRUE(TEXT("Case 4a: adding visible mesh to scene succeeds"), Fixture.RootEntity->AddEntitiesNative({ Child }));
+			RenderStateProcessors.RunAll(Fixture);
+
+			FMeshEntityComponentBaseImpl* BaseImpl = MeshComponent->GetImplementationAs<FMeshEntityComponentBaseImpl>();
+			UTEST_NOT_NULL(TEXT("Case 4a: mesh component has a base impl"), BaseImpl);
+
+			// Hide and flush: visualization fragment is stripped while the stale FMassEditorVisualizationFragment stays with bHiddenInEditor=false.
+			MeshComponent->SetIsVisible(Eaccessor{}, false);
+			Fixture.EntityManager->FlushCommands();
+
+			const FExpectedEditorVisualizationState InitialState{};
+			{
+				const FMassEntityView HiddenView = UE::SceneGraphAPI::Mass::GetEntityView(Child);
+				UTEST_NULL(TEXT("Case 4a pre-scope: visualization fragment stripped after hide")
+					, HiddenView.GetConstSharedFragmentDataPtr<FMassVisualizationMeshFragment>());
+				if (!VerifyEditorVisualizationFragment(*this, HiddenView, InitialState
+					, TEXT("Case 4a pre-scope: stale editor fragment keeps bHiddenInEditor=false")))
+				{
+					return false;
+				}
+			}
+
+			{
+				const FMassEntityManager::FScopedProcessing ProcessingScope = Fixture.EntityManager->NewProcessingScope();
+				MeshComponent->SetRenderAsSelected(true);
+				MeshComponent->SetLevelInstanceEditingState(true);
+				BaseImpl->SetOverlayColor(TestOverlayColor);
+				MeshComponent->SetIsVisible(Eaccessor{}, true);
+			}
+
+			// Verify writes stayed deferred until FlushCommands.
+			{
+				const FMassEntityView PendingView = UE::SceneGraphAPI::Mass::GetEntityView(Child);
+				UTEST_NULL(TEXT("Case 4a pre-flush: visualization fragment write is still pending")
+					, PendingView.GetConstSharedFragmentDataPtr<FMassVisualizationMeshFragment>());
+				if (!VerifyEditorVisualizationFragment(*this, PendingView, InitialState
+					, TEXT("Case 4a pre-flush: deferred editor visualization writes are still pending")))
+				{
+					return false;
+				}
+			}
+
+			Fixture.EntityManager->FlushCommands();
+			RenderStateProcessors.RunAll(Fixture);
+
+			const FExpectedEditorVisualizationState ExpectedShown
+			{
+				.bSelected = true,
+				.bHiddenInEditor = false,
+				.bLevelInstanceEditing = true,
+				.OverlayColor = TestOverlayColor,
+			};
+			if (!VerifyEditorStateAndProxyDesc(Child, ExpectedShown
+				, TEXT("Case 4a: hidden per-entity mesh mutated and shown during Mass processing")))
+			{
+				return false;
+			}
+
+			// Deferred SetHiddenInEditor(true) + show keeps the mesh hidden in editor on flush.
+			MeshComponent->SetIsVisible(Eaccessor{}, false);
+			Fixture.EntityManager->FlushCommands();
+			{
+				const FMassEntityView HiddenView = UE::SceneGraphAPI::Mass::GetEntityView(Child);
+				UTEST_NULL(TEXT("Case 4a SetHiddenInEditor(true) pre-scope: visualization fragment stripped")
+					, HiddenView.GetConstSharedFragmentDataPtr<FMassVisualizationMeshFragment>());
+				if (!VerifyEditorVisualizationFragment(*this, HiddenView, ExpectedShown
+					, TEXT("Case 4a SetHiddenInEditor(true) pre-scope: stale fragment keeps bHiddenInEditor=false")))
+				{
+					return false;
+				}
+			}
+
+			{
+				const FMassEntityManager::FScopedProcessing ProcessingScope = Fixture.EntityManager->NewProcessingScope();
+				BaseImpl->SetHiddenInEditor(true);
+				MeshComponent->SetIsVisible(Eaccessor{}, true);
+			}
+			{
+				const FMassEntityView PendingView = UE::SceneGraphAPI::Mass::GetEntityView(Child);
+				UTEST_NULL(TEXT("Case 4a SetHiddenInEditor(true) pre-flush: visualization fragment still pending")
+					, PendingView.GetConstSharedFragmentDataPtr<FMassVisualizationMeshFragment>());
+				if (!VerifyEditorVisualizationFragment(*this, PendingView, ExpectedShown
+					, TEXT("Case 4a SetHiddenInEditor(true) pre-flush: writes still pending")))
+				{
+					return false;
+				}
+			}
+
+			Fixture.EntityManager->FlushCommands();
+			RenderStateProcessors.RunAll(Fixture);
+
+			FExpectedEditorVisualizationState ExpectedEditorHidden = ExpectedShown;
+			ExpectedEditorHidden.bHiddenInEditor = true;
+			if (!VerifyEditorStateAndProxyDesc(Child, ExpectedEditorHidden
+				, TEXT("Case 4a: deferred SetHiddenInEditor(true) and show")))
+			{
+				return false;
+			}
+
+			// Deferred SetHiddenInEditor(false) + show restores editor visibility on flush.
+			MeshComponent->SetIsVisible(Eaccessor{}, false);
+			Fixture.EntityManager->FlushCommands();
+			{
+				const FMassEntityView HiddenView = UE::SceneGraphAPI::Mass::GetEntityView(Child);
+				UTEST_NULL(TEXT("Case 4a SetHiddenInEditor(false) pre-scope: visualization fragment stripped")
+					, HiddenView.GetConstSharedFragmentDataPtr<FMassVisualizationMeshFragment>());
+				if (!VerifyEditorVisualizationFragment(*this, HiddenView, ExpectedEditorHidden
+					, TEXT("Case 4a SetHiddenInEditor(false) pre-scope: fragment holds bHiddenInEditor=true")))
+				{
+					return false;
+				}
+			}
+
+			{
+				const FMassEntityManager::FScopedProcessing ProcessingScope = Fixture.EntityManager->NewProcessingScope();
+				BaseImpl->SetHiddenInEditor(false);
+				MeshComponent->SetIsVisible(Eaccessor{}, true);
+			}
+			{
+				const FMassEntityView PendingView = UE::SceneGraphAPI::Mass::GetEntityView(Child);
+				UTEST_NULL(TEXT("Case 4a SetHiddenInEditor(false) pre-flush: visualization fragment still pending")
+					, PendingView.GetConstSharedFragmentDataPtr<FMassVisualizationMeshFragment>());
+				if (!VerifyEditorVisualizationFragment(*this, PendingView, ExpectedEditorHidden
+					, TEXT("Case 4a SetHiddenInEditor(false) pre-flush: writes still pending")))
+				{
+					return false;
+				}
+			}
+
+			Fixture.EntityManager->FlushCommands();
+			RenderStateProcessors.RunAll(Fixture);
+
+			if (!VerifyEditorStateAndProxyDesc(Child, ExpectedShown
+				, TEXT("Case 4a: deferred SetHiddenInEditor(false) and show")))
+			{
+				return false;
+			}
+		}
+
+		// Case 4b: AutoISM path (AutoISM on).
+		{
+			const FScopedBoolCVar EnableAutoISM{UE::SceneGraphConfig::MassAutoISMRenderingEnabledCVarName, true};
+			UMassProcessor* BatchingProcessor = CreateProcessorByPath(*this, Fixture
+				, TEXT("/Script/MassEngine.MassInstantiateStaticMeshAndCreateISMRenderStateProcessor"));
+			if (!BatchingProcessor)
+			{
+				return false;
+			}
+
+			verse::entity* ISMChild = nullptr;
+			verse::mesh_component* ISMMesh = Fixture.CreateDetachedMeshChild(*this, ISMChild);
+			if (!ISMMesh)
+			{
+				return false;
+			}
+			UTEST_TRUE(TEXT("Case 4b: adding visible AutoISM mesh to scene succeeds"), Fixture.RootEntity->AddEntitiesNative({ ISMChild }));
+			RunProcessor(Fixture, BatchingProcessor);
+
+			const FExpectedEditorVisualizationState InitialState{};
+			if (!VerifyISMEditorStateAndProxyDesc(ISMChild, InitialState, TEXT("Case 4b: initial batched AutoISM mesh")))
+			{
+				return false;
+			}
+
+			FMeshEntityComponentBaseImpl* ISMBaseImpl = ISMMesh->GetImplementationAs<FMeshEntityComponentBaseImpl>();
+			UTEST_NOT_NULL(TEXT("Case 4b: AutoISM mesh component has a base impl"), ISMBaseImpl);
+
+			ISMMesh->SetIsVisible(Eaccessor{}, false);
+			Fixture.EntityManager->FlushCommands();
+			{
+				const FMassEntityView HiddenView = UE::SceneGraphAPI::Mass::GetEntityView(ISMChild);
+				UTEST_NULL(TEXT("Case 4b pre-scope: visualization fragment stripped after hide")
+					, HiddenView.GetConstSharedFragmentDataPtr<FMassVisualizationMeshFragment>());
+				UTEST_FALSE(TEXT("Case 4b pre-scope: ISM candidate tag removed after hide")
+					, HiddenView.HasTag<FMassRenderISMCandidateTag>());
+				if (!VerifyEditorVisualizationFragment(*this, HiddenView, InitialState
+					, TEXT("Case 4b pre-scope: stale editor fragment keeps bHiddenInEditor=false")))
+				{
+					return false;
+				}
+			}
+
+			{
+				const FMassEntityManager::FScopedProcessing ProcessingScope = Fixture.EntityManager->NewProcessingScope();
+				ISMMesh->SetRenderAsSelected(true);
+				ISMMesh->SetLevelInstanceEditingState(true);
+				ISMBaseImpl->SetOverlayColor(TestOverlayColor);
+				ISMMesh->SetIsVisible(Eaccessor{}, true);
+			}
+			{
+				const FMassEntityView PendingView = UE::SceneGraphAPI::Mass::GetEntityView(ISMChild);
+				UTEST_NULL(TEXT("Case 4b pre-flush: visualization fragment write is still pending")
+					, PendingView.GetConstSharedFragmentDataPtr<FMassVisualizationMeshFragment>());
+				UTEST_FALSE(TEXT("Case 4b pre-flush: ISM candidate tag add is still pending")
+					, PendingView.HasTag<FMassRenderISMCandidateTag>());
+				if (!VerifyEditorVisualizationFragment(*this, PendingView, InitialState
+					, TEXT("Case 4b pre-flush: deferred editor visualization writes are still pending")))
+				{
+					return false;
+				}
+			}
+
+			Fixture.EntityManager->FlushCommands();
+			RunProcessor(Fixture, BatchingProcessor);
+
+			const FExpectedEditorVisualizationState ExpectedShown
+			{
+				.bSelected = true,
+				.bHiddenInEditor = false,
+				.bLevelInstanceEditing = true,
+				.OverlayColor = TestOverlayColor,
+			};
+			if (!VerifyISMEditorStateAndProxyDesc(ISMChild, ExpectedShown
+				, TEXT("Case 4b: hidden AutoISM mesh mutated and shown during Mass processing")))
+			{
+				return false;
+			}
+
+			// Deferred SetHiddenInEditor(true) + show updates the ISM group desc to editor-hidden.
+			ISMMesh->SetIsVisible(Eaccessor{}, false);
+			Fixture.EntityManager->FlushCommands();
+			{
+				const FMassEntityView HiddenView = UE::SceneGraphAPI::Mass::GetEntityView(ISMChild);
+				UTEST_NULL(TEXT("Case 4b SetHiddenInEditor(true) pre-scope: visualization fragment stripped")
+					, HiddenView.GetConstSharedFragmentDataPtr<FMassVisualizationMeshFragment>());
+				UTEST_FALSE(TEXT("Case 4b SetHiddenInEditor(true) pre-scope: ISM candidate tag removed")
+					, HiddenView.HasTag<FMassRenderISMCandidateTag>());
+				if (!VerifyEditorVisualizationFragment(*this, HiddenView, ExpectedShown
+					, TEXT("Case 4b SetHiddenInEditor(true) pre-scope: stale fragment keeps bHiddenInEditor=false")))
+				{
+					return false;
+				}
+			}
+
+			{
+				const FMassEntityManager::FScopedProcessing ProcessingScope = Fixture.EntityManager->NewProcessingScope();
+				ISMBaseImpl->SetHiddenInEditor(true);
+				ISMMesh->SetIsVisible(Eaccessor{}, true);
+			}
+			{
+				const FMassEntityView PendingView = UE::SceneGraphAPI::Mass::GetEntityView(ISMChild);
+				UTEST_NULL(TEXT("Case 4b SetHiddenInEditor(true) pre-flush: visualization fragment still pending")
+					, PendingView.GetConstSharedFragmentDataPtr<FMassVisualizationMeshFragment>());
+				UTEST_FALSE(TEXT("Case 4b SetHiddenInEditor(true) pre-flush: ISM candidate tag still pending")
+					, PendingView.HasTag<FMassRenderISMCandidateTag>());
+				if (!VerifyEditorVisualizationFragment(*this, PendingView, ExpectedShown
+					, TEXT("Case 4b SetHiddenInEditor(true) pre-flush: writes still pending")))
+				{
+					return false;
+				}
+			}
+
+			Fixture.EntityManager->FlushCommands();
+			RunProcessor(Fixture, BatchingProcessor);
+
+			FExpectedEditorVisualizationState ExpectedEditorHidden = ExpectedShown;
+			ExpectedEditorHidden.bHiddenInEditor = true;
+			if (!VerifyISMEditorStateAndProxyDesc(ISMChild, ExpectedEditorHidden
+				, TEXT("Case 4b: deferred SetHiddenInEditor(true) and show on AutoISM")))
+			{
+				return false;
+			}
+
+			// Deferred SetHiddenInEditor(false) + show restores the ISM group desc to editor-visible.
+			ISMMesh->SetIsVisible(Eaccessor{}, false);
+			Fixture.EntityManager->FlushCommands();
+			{
+				const FMassEntityView HiddenView = UE::SceneGraphAPI::Mass::GetEntityView(ISMChild);
+				UTEST_NULL(TEXT("Case 4b SetHiddenInEditor(false) pre-scope: visualization fragment stripped")
+					, HiddenView.GetConstSharedFragmentDataPtr<FMassVisualizationMeshFragment>());
+				UTEST_FALSE(TEXT("Case 4b SetHiddenInEditor(false) pre-scope: ISM candidate tag removed")
+					, HiddenView.HasTag<FMassRenderISMCandidateTag>());
+				if (!VerifyEditorVisualizationFragment(*this, HiddenView, ExpectedEditorHidden
+					, TEXT("Case 4b SetHiddenInEditor(false) pre-scope: fragment holds bHiddenInEditor=true")))
+				{
+					return false;
+				}
+			}
+
+			{
+				const FMassEntityManager::FScopedProcessing ProcessingScope = Fixture.EntityManager->NewProcessingScope();
+				ISMBaseImpl->SetHiddenInEditor(false);
+				ISMMesh->SetIsVisible(Eaccessor{}, true);
+			}
+			{
+				const FMassEntityView PendingView = UE::SceneGraphAPI::Mass::GetEntityView(ISMChild);
+				UTEST_NULL(TEXT("Case 4b SetHiddenInEditor(false) pre-flush: visualization fragment still pending")
+					, PendingView.GetConstSharedFragmentDataPtr<FMassVisualizationMeshFragment>());
+				UTEST_FALSE(TEXT("Case 4b SetHiddenInEditor(false) pre-flush: ISM candidate tag still pending")
+					, PendingView.HasTag<FMassRenderISMCandidateTag>());
+				if (!VerifyEditorVisualizationFragment(*this, PendingView, ExpectedEditorHidden
+					, TEXT("Case 4b SetHiddenInEditor(false) pre-flush: writes still pending")))
+				{
+					return false;
+				}
+			}
+
+			Fixture.EntityManager->FlushCommands();
+			RunProcessor(Fixture, BatchingProcessor);
+
+			if (!VerifyISMEditorStateAndProxyDesc(ISMChild, ExpectedShown
+				, TEXT("Case 4b: deferred SetHiddenInEditor(false) and show on AutoISM")))
+			{
+				return false;
+			}
+		}
+	}
+
+	// Case 5: AutoISM hidden mesh selected while hidden, removed and re-added while hidden, then shown.
+	{
+		const FScopedBoolCVar EnableAutoISM{UE::SceneGraphConfig::MassAutoISMRenderingEnabledCVarName, true};
+		UMassProcessor* BatchingProcessor = CreateProcessorByPath(*this, Fixture
+			, TEXT("/Script/MassEngine.MassInstantiateStaticMeshAndCreateISMRenderStateProcessor"));
+		if (!BatchingProcessor)
+		{
+			return false;
+		}
+
+		verse::entity* ISMChild = nullptr;
+		verse::mesh_component* ISMMesh = Fixture.CreateDetachedMeshChild(*this, ISMChild);
+		if (!ISMMesh)
+		{
+			return false;
+		}
+		ISMMesh->SetIsVisible(Eaccessor{}, false);
+		UTEST_TRUE(TEXT("Case 5: adding AutoISM hidden mesh to scene succeeds"), Fixture.RootEntity->AddEntitiesNative({ ISMChild }));
+
+		ISMMesh->SetRenderAsSelected(true);
+		UTEST_TRUE(TEXT("Case 5: removing AutoISM hidden mesh succeeds"), ISMChild->RemoveFromParentNative());
+		UTEST_TRUE(TEXT("Case 5: re-adding AutoISM hidden mesh succeeds"), Fixture.RootEntity->AddEntitiesNative({ ISMChild }));
+
+		ISMMesh->SetIsVisible(Eaccessor{}, true);
+		RunProcessor(Fixture, BatchingProcessor);
+
+		const FExpectedEditorVisualizationState Expected{ .bSelected = true };
+		if (!VerifyISMEditorStateAndProxyDesc(ISMChild, Expected
+			, TEXT("Case 5: AutoISM mesh selected while hidden, removed and re-added hidden, then shown")))
+		{
+			return false;
+		}
 	}
 
 	UTEST_TRUE(TEXT("Destroying the world succeeds"), Fixture.WorldWrapper.DestroyTestWorld(false));

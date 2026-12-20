@@ -3,6 +3,7 @@
 
 #include "VirtualTextureChunkManager.h"
 
+#include "ProfilingDebugging/CountersTrace.h"
 #include "RHI.h"
 #include "RHICommandList.h"
 #include "RenderUtils.h"
@@ -25,6 +26,26 @@ static FAutoConsoleVariableRef CVarVirtualTextureRetryFailedTileReads(
 	TEXT("When disabled, a failed tile is uploaded as an error colour and never retried."),
 	ECVF_RenderThreadSafe
 );
+
+TRACE_DECLARE_FLOAT_COUNTER(VTPipelineUploadMemoryMB, TEXT("VirtualTexturing/Pipeline/UploadMemoryMB"));
+TRACE_DECLARE_INT_COUNTER(VTPipelinePendingUpload, TEXT("VirtualTexturing/Pipeline/PendingUpload"));
+TRACE_DECLARE_INT_COUNTER(VTPipelinePendingRelease, TEXT("VirtualTexturing/Pipeline/PendingRelease"));
+TRACE_DECLARE_INT_COUNTER(VTPipelineTranscodeTasks, TEXT("VirtualTexturing/Pipeline/TranscodeTasks"));
+TRACE_DECLARE_INT_COUNTER(VTPagingUploads, TEXT("VirtualTexturing/Paging/Uploads"));
+TRACE_DECLARE_INT_COUNTER(VTPagingReadsInBackoff, TEXT("VirtualTexturing/Paging/ReadsInBackoff"));
+TRACE_DECLARE_INT_COUNTER(VTPagingTranscodesDropped, TEXT("VirtualTexturing/Paging/TranscodesDropped"));
+TRACE_DECLARE_INT_COUNTER(VTPagingTranscodesDiscarded, TEXT("VirtualTexturing/Paging/TranscodesDiscarded"));
+TRACE_DECLARE_INT_COUNTER(VTPagingTranscodesRetired, TEXT("VirtualTexturing/Paging/TranscodesRetired"));
+TRACE_DECLARE_INT_COUNTER(VTPagingDDCBatches, TEXT("VirtualTexturing/Paging/DDCBatches"));
+TRACE_DECLARE_INT_COUNTER(VTPagingDDCRequests, TEXT("VirtualTexturing/Paging/DDCRequests"));
+TRACE_DECLARE_INT_COUNTER(VTPagingDDCRequestsFailed, TEXT("VirtualTexturing/Paging/DDCRequestsFailed"));
+TRACE_DECLARE_FLOAT_COUNTER(VTPagingDDCRequestedKB, TEXT("VirtualTexturing/Paging/DDCRequestedKB"));
+TRACE_DECLARE_FLOAT_COUNTER(VTPagingDDCDecompressedKB, TEXT("VirtualTexturing/Paging/DDCDecompressedKB"));
+TRACE_DECLARE_FLOAT_COUNTER(VTPagingIORequestedMB, TEXT("VirtualTexturing/Paging/IORequestedMB"));
+
+#if COUNTERSTRACE_ENABLED
+FVirtualTexturePagingStats GVirtualTexturePagingStats;
+#endif
 
 FVirtualTextureChunkStreamingManager::FVirtualTextureChunkStreamingManager()
 {
@@ -61,6 +82,32 @@ void FVirtualTextureChunkStreamingManager::UpdateResourceStreaming(float DeltaTi
 				StreamingManager->TranscodeCache.RetireOldTasks(RHICmdList, StreamingManager->UploadCache);
 				StreamingManager->UploadCache.UpdateFreeList(RHICmdList);
 
+				TRACE_COUNTER_SET_ALWAYS(VTPipelineUploadMemoryMB, (double)StreamingManager->UploadCache.GetAllocatedBytes() / (1024.0 * 1024.0));
+				TRACE_COUNTER_SET_ALWAYS(VTPipelinePendingUpload, StreamingManager->UploadCache.GetNumPendingUpload());
+				TRACE_COUNTER_SET_ALWAYS(VTPipelinePendingRelease, StreamingManager->UploadCache.GetNumPendingRelease());
+				TRACE_COUNTER_SET_ALWAYS(VTPipelineTranscodeTasks, StreamingManager->TranscodeCache.GetNumLiveTasks());
+
+#if COUNTERSTRACE_ENABLED
+				// The streaming update can run several times in a frame, the counts are emitted once per render frame.
+				static uint32 LastPagingStatsFrame = ~0u;
+				if (LastPagingStatsFrame != GFrameNumberRenderThread)
+				{
+					LastPagingStatsFrame = GFrameNumberRenderThread;
+					FVirtualTexturePagingStats& Paging = GVirtualTexturePagingStats;
+					TRACE_COUNTER_SET_ALWAYS(VTPagingUploads, Paging.NumUploads.exchange(0, std::memory_order_relaxed));
+					TRACE_COUNTER_SET_ALWAYS(VTPagingReadsInBackoff, Paging.NumReadsInBackoff.exchange(0, std::memory_order_relaxed));
+					TRACE_COUNTER_SET_ALWAYS(VTPagingTranscodesDropped, Paging.NumTranscodesDropped.exchange(0, std::memory_order_relaxed));
+					TRACE_COUNTER_SET_ALWAYS(VTPagingTranscodesDiscarded, Paging.NumTranscodesDiscarded.exchange(0, std::memory_order_relaxed));
+					TRACE_COUNTER_SET_ALWAYS(VTPagingTranscodesRetired, Paging.NumTranscodesRetired.exchange(0, std::memory_order_relaxed));
+					TRACE_COUNTER_SET_ALWAYS(VTPagingDDCBatches, Paging.NumDDCBatches.exchange(0, std::memory_order_relaxed));
+					TRACE_COUNTER_SET_ALWAYS(VTPagingDDCRequests, Paging.NumDDCRequests.exchange(0, std::memory_order_relaxed));
+					TRACE_COUNTER_SET_ALWAYS(VTPagingDDCRequestsFailed, Paging.NumDDCRequestsFailed.exchange(0, std::memory_order_relaxed));
+					TRACE_COUNTER_SET_ALWAYS(VTPagingDDCRequestedKB, (double)Paging.DDCBytesRequested.exchange(0, std::memory_order_relaxed) / 1024.0);
+					TRACE_COUNTER_SET_ALWAYS(VTPagingDDCDecompressedKB, (double)Paging.DDCBytesDecompressed.exchange(0, std::memory_order_relaxed) / 1024.0);
+					TRACE_COUNTER_SET_ALWAYS(VTPagingIORequestedMB, (double)Paging.IOBytesRequested.exchange(0, std::memory_order_relaxed) / (1024.0 * 1024.0));
+				}
+#endif
+
 				FVirtualTextureCodec::RetireOldCodecs();
 			});
 	}
@@ -96,7 +143,7 @@ static void GetTileByteRange(FVirtualTextureBuiltData const* VTData, uint8 vLeve
 
 FVTRequestPageResult FVirtualTextureChunkStreamingManager::RequestTile(FRHICommandListBase& RHICmdList, FUploadingVirtualTexture* VTexture, const FVirtualTextureProducerHandle& ProducerHandle, uint8 LayerMask, uint8 vLevel, uint32 vAddress, EVTRequestPagePriority Priority)
 {
-	SCOPE_CYCLE_COUNTER(STAT_VTP_RequestTile);
+	TRACE_CPUPROFILER_EVENT_SCOPE(VirtualTexture_RequestTile);
 
 #if WITH_EDITOR
 	// Requests gathered on an earlier frame have waited long enough, send them before adding to the batch.
@@ -123,7 +170,7 @@ FVTRequestPageResult FVirtualTextureChunkStreamingManager::RequestTile(FRHIComma
 		if (GVirtualTextureRetryFailedTileReads && TranscodeTaskResult.bDecodeFailed)
 		{
 			// Discard the unusable result rather than uploading it, so the tile gets requested again instead of being left cached in a bad state.
-			INC_DWORD_STAT(STAT_VTP_NumTranscodeDiscarded);
+			VT_PAGING_STAT_ADD(NumTranscodesDiscarded, 1);
 			TranscodeCache.RetireTask(RHICmdList, UploadCache, TranscodeTaskResult.Handle);
 
 			uint32 TileDataOffset = 0u;
@@ -148,7 +195,7 @@ FVTRequestPageResult FVirtualTextureChunkStreamingManager::RequestTile(FRHIComma
 	// In extreme scenarios with no other throttling, the transcode cache can be completely saturated.
 	if (TranscodeCache.IsFull())
 	{
-		INC_DWORD_STAT(STAT_VTP_NumTranscodeDropped);
+		VT_PAGING_STAT_ADD(NumTranscodesDropped, 1);
 		return EVTRequestPageStatus::Saturated;
 	}
 
@@ -156,7 +203,7 @@ FVTRequestPageResult FVirtualTextureChunkStreamingManager::RequestTile(FRHIComma
 	// Never throttle high priority requests
 	if (!UploadCache.IsInMemoryBudget() && Priority != EVTRequestPagePriority::High)
 	{
-		INC_DWORD_STAT(STAT_VTP_NumTranscodeDropped);
+		VT_PAGING_STAT_ADD(NumTranscodesDropped, 1);
 		return EVTRequestPageStatus::Saturated;
 	}
 
@@ -194,7 +241,7 @@ FVTRequestPageResult FVirtualTextureChunkStreamingManager::RequestTile(FRHIComma
 
 IVirtualTextureFinalizer* FVirtualTextureChunkStreamingManager::ProduceTile(FRHICommandListBase& RHICmdList, uint32 SkipBorderSize, uint8 NumLayers, uint8 LayerMask, uint64 RequestHandle, const FVTProduceTargetLayer* TargetLayers)
 {
-	SCOPE_CYCLE_COUNTER(STAT_VTP_ProduceTile);
+	TRACE_CPUPROFILER_EVENT_SCOPE(VirtualTexture_ProduceTile);
 
 	const FVTUploadTileHandle* StageTileHandles = TranscodeCache.AcquireTaskResult(FVTTranscodeTileHandle(RequestHandle));
 	for (uint32 LayerIndex = 0u; LayerIndex < NumLayers; ++LayerIndex)

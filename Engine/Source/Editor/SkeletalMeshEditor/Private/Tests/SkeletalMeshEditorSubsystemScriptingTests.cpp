@@ -39,6 +39,7 @@
 #include "SkeletalMeshEditorSubsystem.h"
 #include "SkeletalMeshTypes.h"
 #include "SkinnedAssetCompiler.h"
+#include "StaticMeshEditorData.h"
 #include "StaticToSkeletalMeshConverter.h"
 #include "Subsystems/AssetEditorSubsystem.h"
 #include "Subsystems/EditorAssetSubsystem.h"
@@ -336,7 +337,7 @@ bool FSkeletalMeshEditorScriptingConvertToStaticMeshTest::RunTest(const FString&
 		return false;
 	}
 	TestEqual(TEXT("ConvertActorsToStaticMesh returns the virtual path of the new asset, as the other scripting functions do"), Path, AssetScriptingUtils::ConvertToVirtualPath(StaticMesh->GetPathName()));
-	TestEqual(TEXT("The static mesh keeps the LODs"), StaticMesh->GetNumSourceModels(), 1);
+	TestEqual(TEXT("The static mesh keeps the LODs"), StaticMesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels(), 1);
 	TestEqual(TEXT("The static mesh keeps the material slots"), StaticMesh->GetStaticMaterials().Num(), 2);
 	const FBox Box = StaticMesh->GetBoundingBox();
 	TestTrue(FString::Printf(TEXT("The static mesh has the shape of the skeletal mesh (box %s)"), *Box.ToString()),

@@ -15,6 +15,7 @@
 #include "EditorFramework/ThumbnailInfo.h"
 #include "Engine/StaticMesh.h"
 #include "StaticMeshAttributes.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshEngineData.h"
 #include "Engine/StaticMeshSocket.h"
 #include "Engine/Polys.h"
@@ -58,9 +59,10 @@ UStaticMesh* CreateStaticMesh(FMeshDescription& RawMesh,TArray<FStaticMaterial>&
 	auto StaticMesh = NewObject<UStaticMesh>(InOuter, InName, RF_Public | RF_Standalone);
 
 	// Add one LOD for the base mesh
-	StaticMesh->AddSourceModel();
-	FMeshDescription* MeshDescription = StaticMesh->CreateMeshDescription(0, RawMesh);
-	StaticMesh->CommitMeshDescription(0);
+	FStaticMeshEditorData& EditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
+	EditorData.AddSourceModel();
+	FMeshDescription* MeshDescription = EditorData.CreateMeshDescription(0, RawMesh);
+	EditorData.CommitMeshDescription(0);
 	StaticMesh->SetStaticMaterials(Materials);
 
 	int32 NumSections = StaticMesh->GetStaticMaterials().Num();
@@ -274,16 +276,17 @@ UStaticMesh* CreateStaticMeshFromBrush(UObject* Outer, FName Name, ABrush* Brush
 	UStaticMesh* StaticMesh = NewObject<UStaticMesh>(Outer, Name, RF_Public | RF_Standalone);
 
 	// Add one LOD for the base mesh
-	StaticMesh->AddSourceModel();
-	const int32 LodIndex = StaticMesh->GetNumSourceModels() - 1;
-	FMeshDescription* MeshDescription = StaticMesh->CreateMeshDescription(LodIndex);
+	FStaticMeshEditorData& EditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
+	EditorData.AddSourceModel();
+	const int32 LodIndex = EditorData.GetNumSourceModels() - 1;
+	FMeshDescription* MeshDescription = EditorData.CreateMeshDescription(LodIndex);
 
 	// Fill out the mesh description and materials from the brush geometry
 	TArray<FStaticMaterial> Materials;
 	GetBrushMesh(Brush, Model, *MeshDescription, Materials);
 
 	// Commit mesh description and materials list to static mesh
-	StaticMesh->CommitMeshDescription(LodIndex);
+	EditorData.CommitMeshDescription(LodIndex);
 	StaticMesh->SetStaticMaterials(Materials);
 
 	// Set up the SectionInfoMap to enable collision

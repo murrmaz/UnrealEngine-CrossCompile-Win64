@@ -3581,6 +3581,16 @@ namespace MaterialAsyncCacheRecoveryTests
 		UsageOfChild,
 		/** The recache of the base material after an edit of a texture it reads. */
 		TextureRecache,
+		/** The parent instance is recompiled. */
+		ParentRecompile,
+		/** The parent instance's static permutation is initialized again. */
+		ParentStaticPermutation,
+		/** A swap of two layers is run on the parent instance, which has none. */
+		ParentLayerSwap,
+		/** The removal of a layer is run on the parent instance, which has none. */
+		ParentLayerRemove,
+		/** The parent instance's parameter names are brought up to date with its base material. */
+		ParentParameterNames,
 	};
 
 	static const TCHAR* LexToString(EUnnotifiedEdit Edit)
@@ -3590,6 +3600,11 @@ namespace MaterialAsyncCacheRecoveryTests
 		case EUnnotifiedEdit::UsageOfBase: return TEXT("asked of the base");
 		case EUnnotifiedEdit::UsageOfChild: return TEXT("asked of the child");
 		case EUnnotifiedEdit::TextureRecache: return TEXT("texture recache");
+		case EUnnotifiedEdit::ParentRecompile: return TEXT("parent recompile");
+		case EUnnotifiedEdit::ParentStaticPermutation: return TEXT("parent static permutation");
+		case EUnnotifiedEdit::ParentLayerSwap: return TEXT("parent layer swap");
+		case EUnnotifiedEdit::ParentLayerRemove: return TEXT("parent layer remove");
+		case EUnnotifiedEdit::ParentParameterNames: return TEXT("parent parameter names");
 		}
 		return TEXT("unknown");
 	}
@@ -3599,7 +3614,8 @@ namespace MaterialAsyncCacheRecoveryTests
 // no PreEditChange, whether it is asked of the base or of an instance. The recache after an edit of a texture the material reads renews
 // the state id the same way. A child instance with its own static permutation whose cache is pending after load was begun under the
 // base's old state id, so the tracker must be told of the change and the child must not be finished as that attempt: no stale attempt
-// is rejected, and the child ends with a shader map.
+// is rejected, and the child ends with a shader map. The writes on the parent instance (a recompile, its static permutation, its layer
+// indices, its parameter names) notify nothing either, and the child reads what they write: each ends the child's pending cache.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMaterialAsyncCacheUnnotifiedEditTest,
 	"System.Engine.Materials.AsyncCacheRecovery.UnnotifiedEditWhilePending",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -3656,17 +3672,35 @@ bool FMaterialAsyncCacheUnnotifiedEditTest::RunTest(const FString& Parameters)
 		const FGuid OldBaseStateId = Base.Material->StateId;
 		const uint64 OldEditGeneration = Tracker.GetEditGeneration();
 
-		if (Edit == EUnnotifiedEdit::TextureRecache)
+		switch (Edit)
 		{
-			Base.Material->GetPartial<FMaterialBuildData>().UpdateMaterialShaderCacheAndTextureReferences();
-			TestTrue(FString::Printf(TEXT("%s: the base's state id is renewed"), VariantName), Base.Material->StateId != OldBaseStateId);
-		}
-		else
+		case EUnnotifiedEdit::UsageOfBase:
+		case EUnnotifiedEdit::UsageOfChild:
 		{
-			const bool bThroughChild = Edit == EUnnotifiedEdit::UsageOfChild;
-			UMaterialInterface& Asked = bThroughChild ? static_cast<UMaterialInterface&>(*Child) : static_cast<UMaterialInterface&>(*Base.Material);
+			UMaterialInterface& Asked = Edit == EUnnotifiedEdit::UsageOfChild ? static_cast<UMaterialInterface&>(*Child) : static_cast<UMaterialInterface&>(*Base.Material);
 			const bool bUsable = Asked.CheckMaterialUsage(MATUSAGE_SkeletalMesh);
 			TestTrue(FString::Printf(TEXT("%s: the material can be used with the mesh type"), VariantName), bUsable);
+			break;
+		}
+		case EUnnotifiedEdit::TextureRecache:
+			Base.Material->GetPartial<FMaterialBuildData>().UpdateMaterialShaderCacheAndTextureReferences();
+			TestTrue(FString::Printf(TEXT("%s: the base's state id is renewed"), VariantName), Base.Material->StateId != OldBaseStateId);
+			break;
+		case EUnnotifiedEdit::ParentRecompile:
+			Parent->ForceRecompileForRendering(EMaterialShaderPrecompileMode::None);
+			break;
+		case EUnnotifiedEdit::ParentStaticPermutation:
+			Parent->InitStaticPermutation(EMaterialShaderPrecompileMode::None);
+			break;
+		case EUnnotifiedEdit::ParentLayerSwap:
+			Parent->SwapLayerParameterIndices(1, 2);
+			break;
+		case EUnnotifiedEdit::ParentLayerRemove:
+			Parent->RemoveLayerParameterIndex(0);
+			break;
+		case EUnnotifiedEdit::ParentParameterNames:
+			Parent->GetPartial<FMaterialInstanceBuildData>().UpdateParameterNames();
+			break;
 		}
 
 		TestTrue(FString::Printf(TEXT("%s: the tracker is told of the change"), VariantName), Tracker.GetEditGeneration() != OldEditGeneration);
@@ -3685,13 +3719,12 @@ bool FMaterialAsyncCacheUnnotifiedEditTest::RunTest(const FString& Parameters)
 		}
 
 		FMaterialResource* ResourceAfter = Child->GetMaterialResource(ShaderPlatform);
-		AddInfo(FString::Printf(TEXT("%s: after the change, the child's resource is %s."), VariantName,
-			ResourceAfter && Tracker.IsPending(*ResourceAfter) ? TEXT("pending") : TEXT("not pending")));
+		TestFalse(FString::Printf(TEXT("%s: the change ends the child's pending cache"), VariantName), ResourceAfter && Tracker.IsPending(*ResourceAfter));
 
-		if (Edit == EUnnotifiedEdit::TextureRecache)
+		if (Edit != EUnnotifiedEdit::UsageOfBase && Edit != EUnnotifiedEdit::UsageOfChild)
 		{
-			// The recache leaves the instances to the update scope its caller opens afterwards. A getter that needs the child
-			// before then finishes it.
+			// Only the usage flag caches the child again itself. The others leave it to their caller's update scope or to the
+			// tracker; a getter that needs the child before then finishes it.
 			Tracker.FinishPendingFor(*Child);
 		}
 
@@ -3706,7 +3739,9 @@ bool FMaterialAsyncCacheUnnotifiedEditTest::RunTest(const FString& Parameters)
 
 	// The return values only report fatal fixture failures; non-fatal checks are recorded on the test.
 	bool bAllRan = true;
-	for (const EUnnotifiedEdit Edit : { EUnnotifiedEdit::UsageOfBase, EUnnotifiedEdit::UsageOfChild, EUnnotifiedEdit::TextureRecache })
+	for (const EUnnotifiedEdit Edit : { EUnnotifiedEdit::UsageOfBase, EUnnotifiedEdit::UsageOfChild, EUnnotifiedEdit::TextureRecache,
+		EUnnotifiedEdit::ParentRecompile, EUnnotifiedEdit::ParentStaticPermutation, EUnnotifiedEdit::ParentLayerSwap,
+		EUnnotifiedEdit::ParentLayerRemove, EUnnotifiedEdit::ParentParameterNames })
 	{
 		bAllRan &= RunVariant(Edit);
 	}
@@ -3764,6 +3799,10 @@ namespace MaterialAsyncCacheRecoveryTests
 		ParameterDefault,
 		/** The function instance editor writes the instance that the instance the material uses is derived from. */
 		InstanceFinal,
+		/** The function is about to change a second time in one frame, as on an undo that follows an edit. */
+		FunctionPreEditTwice,
+		/** An expression of the function is about to change a second time in one frame. */
+		ExpressionPreEditTwice,
 	};
 
 	static const TCHAR* LexToString(EFunctionEdit Edit)
@@ -3773,6 +3812,8 @@ namespace MaterialAsyncCacheRecoveryTests
 		case EFunctionEdit::Overwrite: return TEXT("overwrite");
 		case EFunctionEdit::ParameterDefault: return TEXT("parameter default");
 		case EFunctionEdit::InstanceFinal: return TEXT("instance final");
+		case EFunctionEdit::FunctionPreEditTwice: return TEXT("function pre-edit twice");
+		case EFunctionEdit::ExpressionPreEditTwice: return TEXT("expression pre-edit twice");
 		}
 		return TEXT("unknown");
 	}
@@ -3786,8 +3827,10 @@ namespace MaterialAsyncCacheRecoveryTests
 // - The function instance editor writes the original instance and enforces the final rule on the instances derived from it. One
 //   cancellation on the edited instance reaches a material that uses a derived instance: the caches of a material list the whole parent
 //   chain of a function instance it calls.
-// In each case the material's cache is no longer pending when the asset is written, no stale attempt is rejected, and the material ends
-// with a shader map. The steps here are those of FMaterialEditor::UpdateOriginalMaterial,
+// - A function or one of its expressions that is about to change, on an undo for one, cancels on every such notification: the
+//   notification of a modified object is only sent once per object per frame, and an earlier one in the frame used it up.
+// In each case the material's cache is no longer pending when the asset is written or once it is notified, no stale attempt is rejected,
+// and the material ends with a shader map. The steps of the first three cases are those of FMaterialEditor::UpdateOriginalMaterial,
 // UMaterialEditorPreviewParameters::ApplySourceFunctionChanges, UMaterialEditorInstanceConstant::ApplySourceFunctionChanges and
 // UMaterialEditingLibrary::UpdateMaterialFunction, without the editor.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMaterialAsyncCacheFunctionApplyTest,
@@ -3841,6 +3884,29 @@ bool FMaterialAsyncCacheFunctionApplyTest::RunTest(const FString& Parameters)
 		{
 			CleanUpTrackedMaterial(*Material);
 		};
+
+		// The object the pre-edit cases notify: the function, or its parameter expression.
+		UObject* PreEdited = nullptr;
+		if (Edit == EFunctionEdit::FunctionPreEditTwice)
+		{
+			PreEdited = Function.Get();
+		}
+		else if (Edit == EFunctionEdit::ExpressionPreEditTwice)
+		{
+			for (UMaterialExpression* Expression : Function->GetExpressions())
+			{
+				if (Expression->IsA<UMaterialExpressionScalarParameter>())
+				{
+					PreEdited = Expression;
+				}
+			}
+			UTEST_NOT_NULL(TEXT("The function has its parameter expression"), PreEdited);
+		}
+		if (PreEdited)
+		{
+			// The first notification of the frame, before anything is pending.
+			PreEdited->PreEditChange(nullptr);
+		}
 
 		FString SkipReason;
 		if (!CanLeaveCachePending(*Material, SkipReason))
@@ -3915,6 +3981,14 @@ bool FMaterialAsyncCacheFunctionApplyTest::RunTest(const FString& Parameters)
 			Updated = Instance.Get();
 			break;
 		}
+		case EFunctionEdit::FunctionPreEditTwice:
+		case EFunctionEdit::ExpressionPreEditTwice:
+		{
+			PreEdited->PreEditChange(nullptr);
+			TestFalse(FString::Printf(TEXT("%s: the second notification ends the material's pending cache"), VariantName), Tracker.IsPending(*Resource));
+			Updated = Function.Get();
+			break;
+		}
 		}
 
 		{
@@ -3948,6 +4022,8 @@ bool FMaterialAsyncCacheFunctionApplyTest::RunTest(const FString& Parameters)
 	bool bAllRan = RunVariant(EFunctionEdit::Overwrite);
 	bAllRan &= RunVariant(EFunctionEdit::ParameterDefault);
 	bAllRan &= RunVariant(EFunctionEdit::InstanceFinal);
+	bAllRan &= RunVariant(EFunctionEdit::FunctionPreEditTwice);
+	bAllRan &= RunVariant(EFunctionEdit::ExpressionPreEditTwice);
 	return bAllRan;
 }
 

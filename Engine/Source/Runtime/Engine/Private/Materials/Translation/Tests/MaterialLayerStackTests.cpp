@@ -29,12 +29,17 @@
 #include "Materials/MaterialFunctionBuildData.h"
 #include "Materials/MaterialFunctionInstance.h"
 #include "Materials/MaterialFunctionInterface.h"
+#include "Materials/MaterialInstanceConstant.h"
+#include "Materials/MaterialInstanceConstantBuildData.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialLayerSignature.h"
 #include "Materials/MaterialLayersFunctions.h"
 #include "Materials/Translation/MaterialTranslator.h"
+#include "Misc/App.h"
 #include "Misc/CString.h"
 #include "Misc/Optional.h"
 #include "RHIShaderPlatform.h"
+#include "ShaderCompilerCore.h"
 #include "StaticParameterSet.h"
 #include "UObject/Package.h"
 #include "UObject/StrongObjectPtr.h"
@@ -1651,6 +1656,60 @@ bool FMaterialLayerStackNoCallExpressionsTest::RunTest(const FString& Parameters
 	}
 	TestFalse(TEXT("The stack translates"), Source.IsEmpty());
 	TestEqual(TEXT("Function call expressions created by the translation"), NumCallsCreated, 0);
+	return !HasAnyErrors();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMaterialLayerStackCopyDefaultsTest,
+	"Engine.Materials.LayerStack.CopyUniformParametersDefaults",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMaterialLayerStackCopyDefaultsTest::RunTest(const FString& Parameters)
+{
+	using namespace MaterialLayerStackTests;
+	if (!FApp::CanEverRender() || !AllowShaderCompiling())
+	{
+		AddInfo(TEXT("Compiled layer defaults require a rendering RHI and shader compilation."));
+		return true;
+	}
+
+	const FName Name(TEXT("LayerRoughness"));
+	const TStrongObjectPtr<UMaterialFunction> Layer = CreateParameterLayer(Name, 0.5f);
+	const TStrongObjectPtr<UMaterial> Material = CreateLayeredMaterial(MakeStack({ Layer.Get() }, {}), true);
+	Material->PostEditChange();
+	Material->FinishPendingShaderMaps();
+	const FMaterialResource* Resource = Material->GetMaterialResource(GMaxRHIShaderPlatform);
+	UTEST_NOT_NULL(TEXT("Compiled material resource"), Resource);
+	bool bHasLayerDefault = false;
+	for (const FMaterialNumericParameterInfo& Parameter : Resource->GetUniformNumericParameterExpressions())
+	{
+		bHasLayerDefault |= Parameter.ParameterInfo.GetName() == Name
+			&& Parameter.ParameterInfo.Association == EMaterialParameterAssociation::LayerParameter;
+	}
+	UTEST_TRUE(TEXT("The compiled uniform is scoped to a layer"), bHasLayerDefault);
+
+	TStrongObjectPtr<UMaterialInstanceConstant> Source(NewObject<UMaterialInstanceConstant>(GetTransientPackage(), NAME_None, RF_Transient));
+	Source->Parent = Material.Get();
+	Source->UpdateCachedData();
+	TStrongObjectPtr<UMaterialInstanceDynamic> Target(UMaterialInstanceDynamic::Create(Source.Get(), GetTransientPackage()));
+	UTEST_EQUAL(TEXT("The target has a complete link"), Target->GetCachedInstanceData().ParentLayerIndexRemap.Num(), 1);
+	UTEST_EQUAL(TEXT("Background is linked"), Target->GetCachedInstanceData().ParentLayerIndexRemap[0], 0);
+	const FMaterialParameterInfo Global(Name);
+	const FMaterialParameterInfo Scoped(Name, EMaterialParameterAssociation::LayerParameter, 0);
+	const auto CheckCopy = [this, &Source, &Target, &Global, &Scoped](float Expected)
+	{
+		Target->CopyMaterialUniformParameters(Source.Get());
+		const FScalarParameterValue* Value = Target->ScalarParameterValues.FindByPredicate(
+			[&Global](const FScalarParameterValue& Candidate) { return Candidate.ParameterInfo == Global; });
+		if (TestNotNull(TEXT("Layer default is still seeded by name"), Value))
+		{
+			TestEqual(TEXT("Historical default or last override"), Value->ParameterValue, Expected);
+		}
+		TestFalse(TEXT("No extra scoped override"), Target->ScalarParameterValues.ContainsByPredicate(
+			[&Scoped](const FScalarParameterValue& Candidate) { return Candidate.ParameterInfo == Scoped; }));
+	};
+	CheckCopy(0.5f);
+	Source->GetPartial<FMaterialInstanceConstantBuildData>().SetScalarParameterValueEditorOnly(Scoped, 0.75f);
+	CheckCopy(0.75f);
 	return !HasAnyErrors();
 }
 

@@ -19,6 +19,7 @@
 #include "Materials/MaterialExpressionTextureSample.h"
 #include "Materials/MaterialExpressionTextureSampleParameter2D.h"
 #include "Materials/MaterialExpressionTextureSampleParameterCube.h"
+#include "Materials/MaterialExpressionTextureSampleParameterVolume.h"
 #include "Materials/Translation/MaterialTranslator.h"
 #include "Misc/OutputDevice.h"
 #include "Misc/ScopeLock.h"
@@ -147,17 +148,23 @@ TEST_CASE("RenderCooker::MaterialTextureCook::A texture expression saved with th
 	IMaterialBuildEngineHost& EngineHost = UE::MaterialBuild::GetEngineHost();
 	UTexture* const DefaultTexture2D = EngineHost.GetMaterialExpressionDefaultTexture(EMaterialExpressionDefaultTexture::Texture2D);
 	UTexture* const DefaultTextureCube = EngineHost.GetMaterialExpressionDefaultTexture(EMaterialExpressionDefaultTexture::TextureCube);
+	UTexture* const DefaultVolumeTexture = EngineHost.GetMaterialExpressionDefaultTexture(EMaterialExpressionDefaultTexture::VolumeTexture);
 	REQUIRE(DefaultTexture2D);
 	REQUIRE(DefaultTextureCube);
+	REQUIRE(DefaultVolumeTexture);
+	CHECK(DefaultVolumeTexture->GetPathName() == TEXT("/Engine/EngineResources/DefaultVolumeTexture.DefaultVolumeTexture"));
 
 	// The class default objects were built before the step ran, and it gave them the texture, as Engine does.
 	CHECK(GetDefault<UMaterialExpressionTextureSampleParameter2D>()->Texture == DefaultTexture2D);
 	CHECK(GetDefault<UMaterialExpressionTextureSampleParameterCube>()->Texture == DefaultTextureCube);
+	CHECK(GetDefault<UMaterialExpressionTextureSampleParameterVolume>()->Texture == DefaultVolumeTexture);
 
 	// Every texture expression class default object holds what a new expression starts with, and a second call changes nothing.
 	EngineHost.LoadMaterialExpressionDefaultTextures();
 	CHECK(EngineHost.GetMaterialExpressionDefaultTexture(EMaterialExpressionDefaultTexture::Texture2D) == DefaultTexture2D);
 	CHECK(EngineHost.GetMaterialExpressionDefaultTexture(EMaterialExpressionDefaultTexture::TextureCube) == DefaultTextureCube);
+	CHECK(EngineHost.GetMaterialExpressionDefaultTexture(EMaterialExpressionDefaultTexture::VolumeTexture) == DefaultVolumeTexture);
+	CHECK(GetDefault<UMaterialExpressionTextureSampleParameterVolume>()->Texture == DefaultVolumeTexture);
 	TArray<UClass*> TextureClasses;
 	GetDerivedClasses(UMaterialExpressionTextureBase::StaticClass(), TextureClasses);
 	int32 NumWithDefaultTexture = 0;

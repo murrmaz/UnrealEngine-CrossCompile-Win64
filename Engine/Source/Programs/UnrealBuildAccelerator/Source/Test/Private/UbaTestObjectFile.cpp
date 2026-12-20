@@ -76,12 +76,13 @@ namespace uba
 		#pragma pack(pop)
 		static_assert(sizeof(TestCoffSymbol) == 18);
 
-		// Symbols and an export directive as Clang writes them for the same source in an x64 and an Arm64EC object
+		// Symbols and an export directive as the compilers write them for the same source in an x64 and an Arm64EC object.
+		// "?Addr@@YAXXZ" is a function defined elsewhere whose address MSVC takes.
 		Vector<u8> MakeArm64ECSymbolObj(u16 machine)
 		{
 			constexpr u8 External = 2; // IMAGE_SYM_CLASS_EXTERNAL
 			constexpr u8 WeakExternal = 105; // IMAGE_SYM_CLASS_WEAK_EXTERNAL
-			struct Symbol { const char* name; u16 section; u8 storageClass; u8 auxCount; };
+			struct Symbol { const char* name; u16 section; u8 storageClass; u8 auxCount; u32 weakDefault = 0; }; // weakDefault is a symbol table index
 			const Symbol symbols[] =
 			{
 				{ "#CFunc", 1, External, 0 },
@@ -90,7 +91,9 @@ namespace uba
 				{ "#__local", 1, External, 0 },
 				{ "#Callee", 0, External, 0 },
 				{ "__imp_?Ext@@YAXXZ", 0, External, 0 },
-				{ "CFunc", 0, WeakExternal, 1 },
+				{ "CFunc", 0, WeakExternal, 1, 0 },
+				{ "?Addr@@$$hYAXXZ", 0, WeakExternal, 1, 10 },
+				{ "?Addr@@YAXXZ", 0, WeakExternal, 1, 8 },
 			};
 			const char directives[] = "   /EXPORT:#CFunc,EXPORTAS,CFunc";
 
@@ -140,7 +143,9 @@ namespace uba
 				coffSymbol.storageClass = symbol.storageClass;
 				coffSymbol.auxCount = symbol.auxCount;
 				WriteTest(data, symbolOffset, coffSymbol);
-				symbolOffset += (1 + symbol.auxCount) * sizeof(TestCoffSymbol); // Weak external aux record stays zeroed
+				if (symbol.storageClass == WeakExternal)
+					WriteTest(data, symbolOffset + sizeof(TestCoffSymbol), symbol.weakDefault); // IMAGE_AUX_SYMBOL.Sym.TagIndex
+				symbolOffset += (1 + symbol.auxCount) * sizeof(TestCoffSymbol);
 				u32 nameLen = u32(strlen(symbol.name)) + 1;
 				memcpy(data.data() + stringTableOffset + nameOffset, symbol.name, nameLen);
 				nameOffset += nameLen;
@@ -305,9 +310,10 @@ namespace uba
 			return false;
 
 		const UnorderedSymbols& imports = objectFile->GetImports();
-		CHECK_TRUE(imports.size() == 2);
+		CHECK_TRUE(imports.size() == 3);
 		CHECK_TRUE(imports.find("Callee") != imports.end());
 		CHECK_TRUE(imports.find("__imp_?Ext@@YAXXZ") != imports.end());
+		CHECK_TRUE(imports.find("?Addr@@YAXXZ") != imports.end());
 		return true;
 	}
 
@@ -335,9 +341,11 @@ namespace uba
 			return false;
 
 		const UnorderedSymbols& imports = objectFile->GetImports();
-		CHECK_TRUE(imports.size() == 2);
+		CHECK_TRUE(imports.size() == 4);
 		CHECK_TRUE(imports.find("#Callee") != imports.end());
 		CHECK_TRUE(imports.find("__imp_?Ext@@YAXXZ") != imports.end());
+		CHECK_TRUE(imports.find("?Addr@@$$hYAXXZ") != imports.end());
+		CHECK_TRUE(imports.find("?Addr@@YAXXZ") != imports.end());
 		return true;
 	}
 

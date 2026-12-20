@@ -32,6 +32,7 @@ public:
 	virtual bool IsFocusable(ELoreBranchExplorerFocusTarget InTarget, const FString& InAbsoluteFilePath) const override;
 	virtual void Focus(ELoreBranchExplorerFocusTarget InTarget, const FString& InAbsoluteFilePath) override;
 	virtual void SyncToRevisionAndFocus(const FString& InRevisionId, ELoreBranchExplorerFocusTarget InTarget, const FString& InAbsoluteFilePath) override;
+	virtual void DiffRevisions(const FLoreBranchExplorerRevisionData& InRevision, const FString& InOtherRevisionId) override;
 	//~ End ILoreSourceControlBranchExplorerRevisionDetailsController interface
 
 	/** Drops the responses of the requests in flight */

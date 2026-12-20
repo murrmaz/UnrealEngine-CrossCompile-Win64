@@ -4,6 +4,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Net/AddressSelectionTypes.h"
 #include "Net/Core/Analytics/NetStatsUtils.h"
 #include "GameFramework/PlayerState.h"
 
@@ -121,6 +122,20 @@ static bool IsValidPingType(EPingType PingType)
 
 	return FMath::IsPowerOfTwo(PingTypeVal) && PingTypeVal <= static_cast<uint32>(EPingType::Max);
 }
+
+/**
+ * Chooses the UDP ping address that a server sends to a client, from a comma-separated list of:
+ * - A port alone (":22222"). The client pings the server address it connected to, on that port.
+ * - An empty entry. The client pings the server address it connected to, on GamePort.
+ * - An IPv4 or IPv6 address with an optional port ("192.0.2.1:22222", "[2001:db8::1]:22222"), for clients connected over that address family.
+ * Returns the first entry that is a port alone, empty, or an address of ClientFamily. Returns the first entry when the list has none of
+ * those, or when ClientFamily is unset. Returns an empty string when it chooses an empty entry and GamePort is not positive.
+ */
+[[nodiscard]] ENGINE_API FString ChooseClientPingAddress(
+	FStringView AddressList, TOptional<AddressSelection::EAddressFamily> ClientFamily, int32 GamePort);
+
+/** Chooses the UDP ping address for the client of a connection, by the connection's address family and the port that its net driver listens on. */
+[[nodiscard]] FString ChooseClientPingAddress(FStringView AddressList, UNetConnection& Connection);
 
 namespace Private
 {

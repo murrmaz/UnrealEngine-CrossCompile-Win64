@@ -222,6 +222,11 @@ void UMeshPartitionEditorSubsystem::BuildPlaceholderCompiledSection(MeshPartitio
 	SeparateWorldBuilder.RequestCompiledSectionBuild(CompiledSection);
 }
 
+bool UMeshPartitionEditorSubsystem::IsBuildingPlaceholderCompiledSections() const
+{
+	return SeparateWorldBuilder.HasPendingBuilds();
+}
+
 void UMeshPartitionEditorSubsystem::OnPreFinalizeRuntimeLevel(UWorldPartitionLevelStreamingDynamic& InLevelStreaming, ULevel& InRuntimeLevel)
 {
 	// Called once the cell's actors are loaded, before its runtime level is finalized: a finalize blocker added here keeps the

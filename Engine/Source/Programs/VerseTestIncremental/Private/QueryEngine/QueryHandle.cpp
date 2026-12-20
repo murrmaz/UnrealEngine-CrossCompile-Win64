@@ -174,6 +174,15 @@ const void* TQueryHandleUntyped::GetUntyped(const FDataItemType* ReaderType) con
 		return nullptr;
 	}
 
+	// Most reads are of a handle the query read before
+	if (IQueryContext* Context = GCurrentQueryContext)
+	{
+		if (void* Object = Context->FindOpenedObject(Identity, ReaderType))
+		{
+			return Object;
+		}
+	}
+
 	return WaitUntilFinalized(*this, true, ReaderType).Object;
 }
 

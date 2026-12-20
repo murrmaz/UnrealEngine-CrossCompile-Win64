@@ -124,6 +124,70 @@ TEST_CASE("RenderAssets::StaticMeshLODResources::An inline LOD in the editor's f
 }
 #endif
 
+TEST_CASE("RenderAssets::StaticMeshLODResources::Sections serialize with or without their editor-only fields", "[RenderAssets][StaticMeshLODResources]")
+{
+	FStaticMeshSectionArray Sections;
+	for (int32 SectionIndex = 0; SectionIndex < 2; ++SectionIndex)
+	{
+		FStaticMeshSection& Section = Sections.AddDefaulted_GetRef();
+		Section.MaterialIndex = SectionIndex;
+		Section.FirstIndex = 3 * SectionIndex;
+		Section.NumTriangles = 1;
+		Section.MaxVertexIndex = 2;
+	}
+
+	SECTION("Without editor-only fields the bytes are those of a filtered archive")
+	{
+		TArray<uint8> Expected;
+		{
+			FMemoryWriter Writer(Expected, /*bIsPersistent=*/ true);
+			Writer.SetFilterEditorOnly(true);
+			Writer << Sections;
+		}
+		TArray<uint8> Bytes;
+		{
+			FMemoryWriter Writer(Bytes, /*bIsPersistent=*/ true);
+			SerializeStaticMeshSections(Writer, Sections, /*bEditorOnlyFields=*/ false);
+		}
+		CHECK(Bytes == Expected);
+
+		// An automatic optional package of a cook is loaded unfiltered but holds no editor-only fields
+		FStaticMeshSectionArray Loaded;
+		FMemoryReader Reader(Bytes, /*bIsPersistent=*/ true);
+		Reader.SetFilterEditorOnly(false);
+		SerializeStaticMeshSections(Reader, Loaded, /*bEditorOnlyFields=*/ false);
+		REQUIRE(!Reader.IsError());
+		CHECK(Reader.AtEnd());
+		REQUIRE(Loaded.Num() == 2);
+		CHECK(Loaded[1].MaterialIndex == 1);
+		CHECK(Loaded[1].FirstIndex == 3);
+	}
+
+#if WITH_EDITORONLY_DATA
+	SECTION("With editor-only fields the bytes are those of an unfiltered archive")
+	{
+		TArray<uint8> Expected;
+		{
+			FMemoryWriter Writer(Expected, /*bIsPersistent=*/ true);
+			Writer << Sections;
+		}
+		TArray<uint8> Bytes;
+		{
+			FMemoryWriter Writer(Bytes, /*bIsPersistent=*/ true);
+			SerializeStaticMeshSections(Writer, Sections, /*bEditorOnlyFields=*/ true);
+		}
+		CHECK(Bytes == Expected);
+
+		FStaticMeshSectionArray Loaded;
+		FMemoryReader Reader(Bytes, /*bIsPersistent=*/ true);
+		SerializeStaticMeshSections(Reader, Loaded, /*bEditorOnlyFields=*/ true);
+		REQUIRE(!Reader.IsError());
+		CHECK(Reader.AtEnd());
+		CHECK(Loaded.Num() == 2);
+	}
+#endif
+}
+
 } // namespace UE::RenderAssets::Tests
 
 #endif // WITH_LOW_LEVEL_TESTS

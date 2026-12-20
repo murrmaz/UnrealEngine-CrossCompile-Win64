@@ -13,8 +13,8 @@ namespace UE::MeshPartition
 UENUM()
 enum class EChannelCollectionUVLayoutMethod : uint8
 {
-	// A fast box-projection heuristic. May produce visible artifacts.
-	FastBoxProject			= 1		UMETA(Hidden),
+	// Box projection chosen per patch of connected triangles. Merges small patches into neighbors and splits self-overlapping islands.
+	FastBoxProject			= 1		UMETA(DisplayName = "Fast Box Project"),
 	// A reference box-projection implementation.
 	ReferenceBoxProject		= 2,
 	// Volumetric UVs, volume encoded or solved as a jointly optimized lattice embedding. Experimental.

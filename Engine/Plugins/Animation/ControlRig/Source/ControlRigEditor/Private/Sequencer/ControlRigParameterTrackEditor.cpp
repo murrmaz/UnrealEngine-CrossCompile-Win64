@@ -108,6 +108,7 @@
 #include "Editor/UnrealEdEngine.h"
 #include "Toolkits/IToolkitHost.h"
 #include "EditMode/ControlRigEditModeSettings.h"
+#include "EditMode/ControlRigSelectionTimes.h"
 #include "ControlRigSpaceChannelEditors.h"
 #include "Transform/TransformConstraint.h"
 #include "Transform/TransformConstraintUtil.h"
@@ -2972,9 +2973,280 @@ void FControlRigParameterTrackEditor::OnAddTransformKeysForSelectedObjects(EMovi
 	{
 		return;
 	}
-	FScopedTransaction KeyTransaction(LOCTEXT("SetKeysOnControls", "Set Keys On Controls"), !GIsTransacting);
-	SetKeysOnControls(SelectedControls, Channel);
 
+	// Controls selected at other frames are keyed at those frames, the rest at the current time.
+	const UE::ControlRigEditor::FControlRigSelectionTimes& SelectionTimes = UE::ControlRigEditor::FControlRigSelectionTimes::Get();
+	TMap<UControlRig*, TArray<FRigElementKey>> ControlsAtCurrentTime;
+	TMap<UControlRig*, TArray<FRigElementKey>> ControlsAtSelectionTimes;
+	for (const TPair<UControlRig*, TArray<FRigElementKey>>& Selection : SelectedControls)
+	{
+		for (const FRigElementKey& ControlKey : Selection.Value)
+		{
+			const bool bHasTimes = SelectionTimes.HasTimes(Selection.Key, ControlKey.Name);
+			(bHasTimes ? ControlsAtSelectionTimes : ControlsAtCurrentTime).FindOrAdd(Selection.Key).Add(ControlKey);
+		}
+	}
+
+	FScopedTransaction KeyTransaction(LOCTEXT("SetKeysOnControls", "Set Keys On Controls"), !GIsTransacting);
+	if (ControlsAtCurrentTime.Num() > 0)
+	{
+		SetKeysOnControls(ControlsAtCurrentTime, Channel);
+	}
+	if (ControlsAtSelectionTimes.Num() > 0)
+	{
+		SetKeysOnControlsAtSelectionTimes(ControlsAtSelectionTimes, Channel);
+	}
+}
+
+namespace UE::ControlRigEditor::Private
+{
+
+// Keys a step channel at frames with the channel's own values at those frames, sampled before any key is added.
+template<typename ChannelType, typename ValueType>
+static void AddKeysAtStepChannelValues(ChannelType* Channel, TConstArrayView<FFrameNumber> Frames, TArray<FKeyHandle>& OutKeyHandles)
+{
+	TArray<ValueType> Values;
+	Values.Reserve(Frames.Num());
+	for (const FFrameNumber& Frame : Frames)
+	{
+		ValueType Value{};
+		Channel->Evaluate(FFrameTime(Frame), Value);
+		Values.Add(Value);
+	}
+	for (int32 Index = 0; Index < Frames.Num(); ++Index)
+	{
+		OutKeyHandles.Add(Channel->GetData().UpdateOrAddKey(Frames[Index], Values[Index]));
+	}
+}
+
+// Keys a control rig section channel at frames with the channel's own values at those frames, sampled before any key is added.
+static TArray<FKeyHandle> AddKeysAtChannelValues(FMovieSceneChannel* Channel, FName ChannelTypeName, TConstArrayView<FFrameNumber> Frames, ISequencer& Sequencer)
+{
+	using namespace UE::MovieScene;
+
+	TArray<FKeyHandle> KeyHandles;
+	KeyHandles.Reserve(Frames.Num());
+	if (ChannelTypeName == FMovieSceneFloatChannel::StaticStruct()->GetFName())
+	{
+		FMovieSceneFloatChannel* FloatChannel = static_cast<FMovieSceneFloatChannel*>(Channel);
+		TArray<float> Values;
+		Values.Reserve(Frames.Num());
+		for (const FFrameNumber& Frame : Frames)
+		{
+			float Value = 0.f;
+			FloatChannel->Evaluate(FFrameTime(Frame), Value);
+			Values.Add(Value);
+		}
+		for (int32 Index = 0; Index < Frames.Num(); ++Index)
+		{
+			KeyHandles.Add(AddKeyToChannel(FloatChannel, Frames[Index], Values[Index], GetInterpolationMode(FloatChannel, Frames[Index], Sequencer.GetKeyInterpolation())));
+		}
+	}
+	else if (ChannelTypeName == FMovieSceneBoolChannel::StaticStruct()->GetFName())
+	{
+		AddKeysAtStepChannelValues<FMovieSceneBoolChannel, bool>(static_cast<FMovieSceneBoolChannel*>(Channel), Frames, KeyHandles);
+	}
+	else if (ChannelTypeName == FMovieSceneByteChannel::StaticStruct()->GetFName())
+	{
+		AddKeysAtStepChannelValues<FMovieSceneByteChannel, uint8>(static_cast<FMovieSceneByteChannel*>(Channel), Frames, KeyHandles);
+	}
+	else if (ChannelTypeName == FMovieSceneIntegerChannel::StaticStruct()->GetFName())
+	{
+		AddKeysAtStepChannelValues<FMovieSceneIntegerChannel, int32>(static_cast<FMovieSceneIntegerChannel*>(Channel), Frames, KeyHandles);
+	}
+	return KeyHandles;
+}
+
+} // namespace UE::ControlRigEditor::Private
+
+void FControlRigParameterTrackEditor::SetKeysOnControlsAtSelectionTimes(const TMap<UControlRig*, TArray<FRigElementKey>>& SelectedControls, EMovieSceneTransformChannel Channel)
+{
+	using namespace UE::MovieScene;
+
+	const TSharedPtr<ISequencer> Sequencer = GetSequencer();
+	if (!Sequencer)
+	{
+		return;
+	}
+
+	const uint32 ChannelsToKey = static_cast<uint32>(Channel);
+	const UE::ControlRigEditor::FControlRigSelectionTimes& SelectionTimes = UE::ControlRigEditor::FControlRigSelectionTimes::Get();
+	bool bAddedKeys = false;
+
+	for (const TPair<UControlRig*, TArray<FRigElementKey>>& Selection : SelectedControls)
+	{
+		const UControlRig* ControlRig = Selection.Key;
+		const UMovieSceneControlRigParameterTrack* Track = ControlRig ? FindTrack(ControlRig) : nullptr;
+		const URigHierarchy* Hierarchy = ControlRig ? ControlRig->GetHierarchy() : nullptr;
+		if (!Track || !Hierarchy)
+		{
+			continue;
+		}
+
+		// Keys the channels of a control at frames, with the channels' own values at those frames.
+		auto KeyControlAtFrames = [Track, Hierarchy, &Sequencer, &bAddedKeys](const FName InControlName, TConstArrayView<FFrameNumber> InFrames, uint32 InChannelsToKey)
+		{
+			UMovieSceneControlRigParameterSection* Section = Cast<UMovieSceneControlRigParameterSection>(Track->GetSectionToKey(InControlName));
+			const FRigControlElement* ControlElement = Hierarchy->Find<FRigControlElement>(FRigElementKey(InControlName, ERigElementType::Control));
+			if (!Section || !ControlElement || Section->GetDoNotKey() || !Section->GetControlNameMask(InControlName) || !Section->ControlChannelMap.Contains(InControlName))
+			{
+				return;
+			}
+
+			// Transform channel bit of the control's first float channel; negative when the channel mask does not apply.
+			int32 FirstChannelBit = INDEX_NONE;
+			switch (Hierarchy->GetControlType(ControlElement))
+			{
+			case ERigControlType::Position:
+			case ERigControlType::Vector2D:
+				FirstChannelBit = 0;
+				break;
+			case ERigControlType::TransformNoScale:
+			case ERigControlType::Transform:
+			case ERigControlType::EulerTransform:
+				// Transform controls only key the channels in the section's transform mask.
+				FirstChannelBit = 0;
+				InChannelsToKey &= static_cast<uint32>(Section->GetTransformMask().GetChannels());
+				break;
+			case ERigControlType::Rotator:
+				FirstChannelBit = 3;
+				break;
+			case ERigControlType::Scale:
+				FirstChannelBit = 6;
+				break;
+			default:
+				break;
+			}
+
+			Section->Modify();
+
+			// The frames in the section's time; a bounded section grows to hold them.
+			TArray<FFrameNumber> KeyFrames;
+			KeyFrames.Reserve(InFrames.Num());
+			for (const FFrameNumber& Frame : InFrames)
+			{
+				const FFrameNumber KeyFrame = Section->RemapTime(FFrameTime(Frame)).GetFrame();
+				if (!Section->GetRange().Contains(KeyFrame))
+				{
+					Section->ExpandToFrame(KeyFrame);
+				}
+				KeyFrames.Add(KeyFrame);
+			}
+
+			for (const FMovieSceneChannelEntry& Entry : Section->GetChannelProxy().GetAllEntries())
+			{
+				const FName ChannelTypeName = Entry.GetChannelTypeName();
+				for (FMovieSceneChannel* SectionChannel : Entry.GetChannels())
+				{
+					const FControlRigChannelMetaData MetaData = Section->GetChannelMetaData(SectionChannel);
+					if (!MetaData || MetaData.GetControlName() != InControlName || MetaData.GetType() == EControlRigControlType::Space)
+					{
+						continue;
+					}
+					if (FirstChannelBit != INDEX_NONE && (InChannelsToKey & (1u << (FirstChannelBit + MetaData.GetChannelIndex()))) == 0)
+					{
+						continue;
+					}
+					bAddedKeys |= UE::ControlRigEditor::Private::AddKeysAtChannelValues(SectionChannel, ChannelTypeName, KeyFrames, *Sequencer).Num() > 0;
+				}
+			}
+		};
+
+		for (const FRigElementKey& ControlKey : Selection.Value)
+		{
+			const TConstArrayView<FFrameNumber> Frames = SelectionTimes.GetTimes(ControlRig, ControlKey.Name);
+			const FRigControlElement* ControlElement = Hierarchy->Find<FRigControlElement>(ControlKey);
+			if (Frames.IsEmpty() || !ControlElement)
+			{
+				continue;
+			}
+
+			KeyControlAtFrames(ControlKey.Name, Frames, ChannelsToKey);
+
+			// The controls it drives are keyed at the same frames, on all their transform channels.
+			if (ControlElement->CanDriveControls())
+			{
+				for (const FRigElementKey& DrivenKey : Hierarchy->GetControlSettingsData(ControlElement).DrivenControls)
+				{
+					if (DrivenKey.Type == ERigElementType::Control)
+					{
+						KeyControlAtFrames(DrivenKey.Name, Frames, static_cast<uint32>(EMovieSceneTransformChannel::AllTransform));
+					}
+				}
+			}
+		}
+	}
+
+	if (bAddedKeys)
+	{
+		Sequencer->NotifyMovieSceneDataChanged(EMovieSceneDataChangeType::TrackValueChanged);
+	}
+}
+
+TArray<UE::Sequencer::FKeySectionOperation> FControlRigParameterTrackEditor::AddKeysAtSelectionTimes(TArrayView<const UE::Sequencer::FKeySectionOperation> SectionsToKey, ISequencer& InSequencer, TArray<UE::Sequencer::FAddKeyResult>* OutResults)
+{
+	using namespace UE::MovieScene;
+	using namespace UE::Sequencer;
+
+	const UE::ControlRigEditor::FControlRigSelectionTimes& SelectionTimes = UE::ControlRigEditor::FControlRigSelectionTimes::Get();
+
+	TArray<FKeySectionOperation> CurrentTimeOperations;
+	CurrentTimeOperations.Reserve(SectionsToKey.Num());
+	for (const FKeySectionOperation& Operation : SectionsToKey)
+	{
+		UMovieSceneControlRigParameterSection* Section = Cast<UMovieSceneControlRigParameterSection>(Operation.Section->GetSectionObject());
+		const UControlRig* ControlRig = Section ? Section->GetControlRig() : nullptr;
+		if (!Section || !SelectionTimes.HasAnyTimes(ControlRig))
+		{
+			CurrentTimeOperations.Add(Operation);
+			continue;
+		}
+
+		FKeySectionOperation CurrentTimeOperation;
+		CurrentTimeOperation.Section = Operation.Section;
+		bool bModified = false;
+		for (const TSharedPtr<IKeyArea>& KeyArea : Operation.KeyAreas)
+		{
+			FMovieSceneChannel* SectionChannel = KeyArea->ResolveChannel();
+			const FControlRigChannelMetaData MetaData = Section->GetChannelMetaData(SectionChannel);
+			const TConstArrayView<FFrameNumber> Frames = MetaData ? SelectionTimes.GetTimes(ControlRig, MetaData.GetControlName()) : TConstArrayView<FFrameNumber>();
+			if (Frames.IsEmpty())
+			{
+				CurrentTimeOperation.KeyAreas.Add(KeyArea);
+				continue;
+			}
+
+			if (!bModified)
+			{
+				Section->Modify();
+				bModified = true;
+			}
+			// A bounded section grows to hold the frames.
+			for (const FFrameNumber& Frame : Frames)
+			{
+				if (!Section->GetRange().Contains(Frame))
+				{
+					Section->ExpandToFrame(Frame);
+				}
+			}
+			const TArray<FKeyHandle> KeyHandles = UE::ControlRigEditor::Private::AddKeysAtChannelValues(SectionChannel, KeyArea->GetChannel().GetChannelTypeName(), Frames, InSequencer);
+			if (OutResults)
+			{
+				for (const FKeyHandle& KeyHandle : KeyHandles)
+				{
+					FAddKeyResult Result;
+					Result.KeyArea = KeyArea;
+					Result.KeyHandle = KeyHandle;
+					OutResults->Add(Result);
+				}
+			}
+		}
+		if (CurrentTimeOperation.KeyAreas.Num() > 0)
+		{
+			CurrentTimeOperations.Add(MoveTemp(CurrentTimeOperation));
+		}
+	}
+	return CurrentTimeOperations;
 }
 
 void FControlRigParameterTrackEditor::OnDeleteTransformKeysForSelectedObjects(EMovieSceneTransformChannel Channel)
@@ -7188,13 +7460,19 @@ void FControlRigParameterTrackEditor::ProcessKeyOperation(FFrameNumber InKeyTime
 		const UE::MovieScene::FScopedControlRigInterrogationCache InterrogationCache;
 
 		// Legacy behavior uses all the legacy mechanisms
-		return FKeyframeTrackEditor<UMovieSceneControlRigParameterTrack>::ProcessKeyOperation(InKeyTime, Operation, InSequencer, OutResults);
+		Operation.IterateOperations([this, InKeyTime, &InSequencer, OutResults](UMovieSceneTrack* Track, TArrayView<const UE::Sequencer::FKeySectionOperation> Operations)
+		{
+			const TArray<FKeySectionOperation> CurrentTimeOperations = AddKeysAtSelectionTimes(Operations, InSequencer, OutResults);
+			FKeyOperation::ApplyOperations(InKeyTime, CurrentTimeOperations, Track->FindObjectBindingGuid(), InSequencer, OutResults);
+		});
+		return;
 	}
 
 	// ECS system performs a full recomposition on the ECS data
 	auto Iterator = [this, InKeyTime, &InSequencer, OutResults](UMovieSceneTrack* Track, TArrayView<const UE::Sequencer::FKeySectionOperation> Operations)
 	{
 		UMovieSceneControlRigParameterTrack* ControlRigTrack = CastChecked<UMovieSceneControlRigParameterTrack>(Track);
+		const TArray<FKeySectionOperation> CurrentTimeOperations = AddKeysAtSelectionTimes(Operations, InSequencer, OutResults);
 
 		FGuid ObjectBinding = Track->FindObjectBindingGuid();
 		if (ObjectBinding.IsValid())
@@ -7203,14 +7481,14 @@ void FControlRigParameterTrackEditor::ProcessKeyOperation(FFrameNumber InKeyTime
 			{
 				if (UObject* Object = WeakObject.Get())
 				{
-					this->ProcessKeyOperation(Object, ControlRigTrack, Operations, InSequencer, InKeyTime, OutResults);
+					this->ProcessKeyOperation(Object, ControlRigTrack, CurrentTimeOperations, InSequencer, InKeyTime, OutResults);
 					return;
 				}
 			}
 		}
 
 		// Default behavior
-		FKeyOperation::ApplyOperations(InKeyTime, Operations, ObjectBinding, InSequencer, OutResults);
+		FKeyOperation::ApplyOperations(InKeyTime, CurrentTimeOperations, ObjectBinding, InSequencer, OutResults);
 	};
 
 	Operation.IterateOperations(Iterator);

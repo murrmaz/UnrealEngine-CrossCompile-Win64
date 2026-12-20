@@ -932,15 +932,21 @@ FString FVerseCodeModelReturnExpr::RenderCanonical() const
 
 // --- Definition
 
-FVerseCodeModelDefinitionExpr::FVerseCodeModelDefinitionExpr(FPrivateToken, FName InName, bool bInIsVar, FString InDeclaredTypeText, TSharedPtr<FVerseCodeModelExpr> InValue)
+FVerseCodeModelDefinitionExpr::FVerseCodeModelDefinitionExpr(FPrivateToken, FName InName, bool bInIsVar, FString InDeclaredTypeText, TSharedPtr<FVerseCodeModelExpr> InValue, TSharedPtr<FVerseCodeModelExpr> InDomain)
 	: Name(InName)
 	, bIsVar(bInIsVar)
 	, DeclaredTypeText(MoveTemp(InDeclaredTypeText))
 	, Value(MoveTemp(InValue))
+	, Domain(MoveTemp(InDomain))
 {
+	check(!Domain.IsValid() || DeclaredTypeText.IsEmpty());
 	if (Value.IsValid())
 	{
 		Attach(*Value);
+	}
+	if (Domain.IsValid())
+	{
+		Attach(*Domain);
 	}
 }
 
@@ -949,6 +955,10 @@ FVerseCodeModelDefinitionExpr::~FVerseCodeModelDefinitionExpr()
 	if (Value.IsValid())
 	{
 		Detach(*Value);
+	}
+	if (Domain.IsValid())
+	{
+		Detach(*Domain);
 	}
 }
 
@@ -979,6 +989,10 @@ bool FVerseCodeModelDefinitionExpr::SetDeclaredTypeText(const FString& TypeText)
 	{
 		return true;
 	}
+	if (Domain.IsValid())
+	{
+		return false;
+	}
 	const FString Previous = DeclaredTypeText;
 	return Edit([this, &TypeText] { DeclaredTypeText = TypeText; }, [this, &Previous] { DeclaredTypeText = Previous; });
 }
@@ -990,23 +1004,34 @@ bool FVerseCodeModelDefinitionExpr::SetValue(TSharedPtr<FVerseCodeModelExpr> InV
 
 TSharedRef<FVerseCodeModelExpr> FVerseCodeModelDefinitionExpr::Clone() const
 {
-	const TSharedRef<FVerseCodeModelDefinitionExpr> Copy = Make<FVerseCodeModelDefinitionExpr>(Name, bIsVar, DeclaredTypeText, Value.IsValid() ? Value->Clone().ToSharedPtr() : nullptr);
+	const TSharedRef<FVerseCodeModelDefinitionExpr> Copy = Make<FVerseCodeModelDefinitionExpr>(
+		Name, bIsVar, DeclaredTypeText, Value.IsValid() ? Value->Clone().ToSharedPtr() : nullptr, Domain.IsValid() ? Domain->Clone().ToSharedPtr() : nullptr);
 	CopyTextsTo(*Copy);
 	return Copy;
 }
 
 bool FVerseCodeModelDefinitionExpr::ReplaceChildExpression(const FVerseCodeModelExpr& Child, TSharedRef<FVerseCodeModelExpr> Replacement)
 {
+	if (&Child == Domain.Get())
+	{
+		const TSharedPtr<FVerseCodeModelExpr> NewDomain = Replacement;
+		return VCM_SET_OPTIONAL_CHILD(Domain, NewDomain);
+	}
 	return &Child == Value.Get() ? SetValue(MoveTemp(Replacement)) : FVerseCodeModelExpr::ReplaceChildExpression(Child, MoveTemp(Replacement));
 }
 
 void FVerseCodeModelDefinitionExpr::GetChildNodes(TArray<const FVerseCodeModelNode*>& OutChildren) const
 {
+	UE::VerseCodeModel::Private::AddChild(OutChildren, Domain);
 	UE::VerseCodeModel::Private::AddChild(OutChildren, Value);
 }
 
 TOptional<FVerseCodeModelNodeStep> FVerseCodeModelDefinitionExpr::GetStepTo(const FVerseCodeModelNode& Child) const
 {
+	if (&Child == Domain.Get())
+	{
+		return MakeSlotStep(UE::VerseCodeModel::Slots::Type);
+	}
 	return &Child == Value.Get() ? MakeSlotStep(UE::VerseCodeModel::Slots::Value) : TOptional<FVerseCodeModelNodeStep>();
 }
 
@@ -1018,7 +1043,11 @@ SIZE_T FVerseCodeModelDefinitionExpr::GetAllocatedSize() const
 FString FVerseCodeModelDefinitionExpr::RenderCanonical() const
 {
 	FString Text = bIsVar ? TEXT("var ") + Name.ToString() : Name.ToString();
-	if (DeclaredTypeText.IsEmpty())
+	if (Domain.IsValid())
+	{
+		Text += TEXT(" : ") + Domain->ToVerseText();
+	}
+	else if (DeclaredTypeText.IsEmpty())
 	{
 		Text += TEXT(" := ") + UE::VerseCodeModel::Private::TextOf(Value);
 	}
@@ -1121,11 +1150,12 @@ FString FVerseCodeModelAssignmentExpr::RenderCanonical() const
 
 // --- Invocation
 
-FVerseCodeModelInvocationExpr::FVerseCodeModelInvocationExpr(FPrivateToken, TSharedRef<FVerseCodeModelExpr> InCallee, TArray<TSharedRef<FVerseCodeModelExpr>> InArguments, EVerseCodeModelBracketing InBracketing, UE::Core::FVersePath InCalleeVersePath)
+FVerseCodeModelInvocationExpr::FVerseCodeModelInvocationExpr(FPrivateToken, TSharedRef<FVerseCodeModelExpr> InCallee, TArray<TSharedRef<FVerseCodeModelExpr>> InArguments, EVerseCodeModelBracketing InBracketing, UE::Core::FVersePath InCalleeVersePath, FString InCalleeSignature)
 	: Callee(MoveTemp(InCallee))
 	, Arguments(MoveTemp(InArguments))
 	, Bracketing(InBracketing)
 	, CalleeVersePath(MoveTemp(InCalleeVersePath))
+	, CalleeSignature(MoveTemp(InCalleeSignature))
 {
 	Attach(*Callee);
 	for (const TSharedRef<FVerseCodeModelExpr>& Argument : Arguments)
@@ -1173,6 +1203,11 @@ UE::Core::FVersePath FVerseCodeModelInvocationExpr::GetCalleeVersePath() const
 {
 	// The build answered for the callee as it stood; one changed since names what the next build says.
 	return Callee->IsModified() ? UE::Core::FVersePath() : CalleeVersePath;
+}
+
+FString FVerseCodeModelInvocationExpr::GetCalleeSignature() const
+{
+	return GetCalleeVersePath().IsValid() ? CalleeSignature : FString();
 }
 
 TWeakPtr<FVerseCodeModelExpr> FVerseCodeModelInvocationExpr::GetMutableArgument(int32 Index)
@@ -1279,7 +1314,7 @@ bool FVerseCodeModelInvocationExpr::SetBracketing(EVerseCodeModelBracketing InBr
 
 TSharedRef<FVerseCodeModelExpr> FVerseCodeModelInvocationExpr::Clone() const
 {
-	const TSharedRef<FVerseCodeModelInvocationExpr> Copy = Make<FVerseCodeModelInvocationExpr>(Callee->Clone(), CloneAll(Arguments), Bracketing, GetCalleeVersePath());
+	const TSharedRef<FVerseCodeModelInvocationExpr> Copy = Make<FVerseCodeModelInvocationExpr>(Callee->Clone(), CloneAll(Arguments), Bracketing, GetCalleeVersePath(), GetCalleeSignature());
 	CopyTextsTo(*Copy);
 	return Copy;
 }
@@ -1317,7 +1352,7 @@ TOptional<FVerseCodeModelNodeStep> FVerseCodeModelInvocationExpr::GetStepTo(cons
 
 SIZE_T FVerseCodeModelInvocationExpr::GetAllocatedSize() const
 {
-	return sizeof(*this) + FVerseCodeModelExpr::GetAllocatedSize() + Arguments.GetAllocatedSize() + CalleeVersePath.ToString().GetAllocatedSize();
+	return sizeof(*this) + FVerseCodeModelExpr::GetAllocatedSize() + Arguments.GetAllocatedSize() + CalleeVersePath.ToString().GetAllocatedSize() + CalleeSignature.GetAllocatedSize();
 }
 
 FString FVerseCodeModelInvocationExpr::RenderCanonical() const

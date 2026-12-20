@@ -72,6 +72,7 @@
 #include "FbxExporterAnalytics.h"
 #include "HAL/PlatformTime.h"
 #include "StaticMeshAttributes.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshOperations.h"
 #include "MaterialUtilities.h"
 #include "MaterialShared.h"
@@ -2249,7 +2250,7 @@ bool UStaticMeshExporterOBJ::ExportText(const FExportObjectInnerContext* Context
 		}
 		Ar.Log( TEXT("# UnrealEd OBJ exporter\r\n") );
 
-		FMeshDescription* MeshDescription = StaticMesh->GetMeshDescription(0);
+		FMeshDescription* MeshDescription = StaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0);
 		if (MeshDescription != nullptr)
 		{
 			uint32 TriangleCount = MeshDescription->Triangles().Num();

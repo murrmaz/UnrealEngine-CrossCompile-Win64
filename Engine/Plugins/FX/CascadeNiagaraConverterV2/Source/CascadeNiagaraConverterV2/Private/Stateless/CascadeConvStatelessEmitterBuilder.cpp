@@ -593,7 +593,7 @@ namespace
 						{
 							AddVelocity->SetIsModuleEnabled(true);
 							AddVelocity->VelocityType = ENSM_VelocityType::FromPoint;
-							AddVelocity->PointOrigin = FVector3f::ZeroVector;
+							AddVelocity->PointOrigin.InitConstant(FVector3f::ZeroVector);
 							AddVelocity->PointVelocityDistribution = RadialVelocity;
 						}
 						else

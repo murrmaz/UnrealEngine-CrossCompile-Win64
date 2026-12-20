@@ -22,6 +22,7 @@
 #include "Engine/Texture2D.h"
 #include "SceneView.h"
 #include "StaticMeshComponentLODInfo.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshResources.h"
 #include "StaticMeshAttributes.h"
 
@@ -101,13 +102,14 @@ void MeshPaintHelpers::RemoveComponentInstanceVertexColors(UStaticMeshComponent*
 
 bool MeshPaintHelpers::PropagateColorsToRawMesh(UStaticMesh* StaticMesh, int32 LODIndex, FStaticMeshComponentLODInfo& ComponentLODInfo)
 {
+	FStaticMeshEditorData& EditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
 	check(ComponentLODInfo.OverrideVertexColors);
-	check(StaticMesh->IsSourceModelValid(LODIndex));
+	check(EditorData.IsSourceModelValid(LODIndex));
 	check(StaticMesh->GetRenderData());
 	check(StaticMesh->GetRenderData()->LODResources.IsValidIndex(LODIndex));
 
 	bool bPropagatedColors = false;
-	FStaticMeshSourceModel& SrcModel = StaticMesh->GetSourceModel(LODIndex);
+	FStaticMeshSourceModel& SrcModel = EditorData.GetSourceModel(LODIndex);
 	FStaticMeshRenderData& RenderData = *StaticMesh->GetRenderData();
 	FStaticMeshLODResources& RenderModel = RenderData.LODResources[LODIndex];
 	const TArray<int32>& WedgeMap = RenderData.LODEditorData[LODIndex].WedgeMap;
@@ -115,7 +117,7 @@ bool MeshPaintHelpers::PropagateColorsToRawMesh(UStaticMesh* StaticMesh, int32 L
 	if (WedgeMap.Num() > 0 && ColorVertexBuffer.GetNumVertices() == RenderModel.GetNumVertices())
 	{
 		// Use the wedge map if it is available as it is lossless.
-		FMeshDescription* MeshDescription = StaticMesh->GetMeshDescription(LODIndex);
+		FMeshDescription* MeshDescription = EditorData.GetMeshDescription(LODIndex);
 
 		if (MeshDescription == nullptr)
 		{
@@ -140,13 +142,13 @@ bool MeshPaintHelpers::PropagateColorsToRawMesh(UStaticMesh* StaticMesh, int32 L
 				Colors[VertexInstanceID] = WedgeColor;
 				VertexInstanceIndex++;
 			}
-			StaticMesh->CommitMeshDescription(LODIndex);
+			EditorData.CommitMeshDescription(LODIndex);
 			bPropagatedColors = true;
 		}
 	}
 	else
 	{
-		FMeshDescription* MeshDescription = StaticMesh->GetMeshDescription(LODIndex);
+		FMeshDescription* MeshDescription = EditorData.GetMeshDescription(LODIndex);
 		// If there's no raw mesh data, don't try to do any fixup here
 		if (MeshDescription == nullptr || ComponentLODInfo.OverrideVertexColors == nullptr)
 		{
@@ -185,7 +187,7 @@ bool MeshPaintHelpers::PropagateColorsToRawMesh(UStaticMesh* StaticMesh, int32 L
 				const FVertexID VertexID = MeshDescription->GetVertexInstanceVertex(VertexInstanceID);
 				Colors[VertexInstanceID] = FLinearColor(NewVertexColors[VertexID.GetValue()]);
 			}
-			StaticMesh->CommitMeshDescription(LODIndex);
+			EditorData.CommitMeshDescription(LODIndex);
 			bPropagatedColors = true;
 		}
 	}

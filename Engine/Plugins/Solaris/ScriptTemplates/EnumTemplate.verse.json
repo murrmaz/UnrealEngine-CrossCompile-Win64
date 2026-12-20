@@ -1,0 +1,15 @@
+{
+	"Title": "Verse Enum",
+	"Description": "Create a new verse enum.",
+	"IsComponent": false,
+	"SortPriority": 13,
+	"Replacements": [
+		{
+			"Title": "Enum Name",
+			"Token": "new_enum_template"
+		}
+	],
+	"RequiredEntitlements": [ 
+		"VKCreateUGCEpicDeveloper" 
+	]
+}

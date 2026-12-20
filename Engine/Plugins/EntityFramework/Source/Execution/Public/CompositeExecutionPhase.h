@@ -143,6 +143,9 @@ private:
 		PostDependencies.RunAfterPhases.Add(MainPhase);
 		PostDependencies.RunBeforePhases = Dependencies.RunBeforePhases;
 		PostPhase = FExecutionPhase::Create(FName(InName.ToString() + TEXT("_Post")), PostDependencies);
+
+		// Dump only: the composite is boxed under its name, its sub phases' boxes inside
+		FExecutionManager::Get().DeclareWindow(InName, PrePhase->GetBegin(), PostPhase->GetEnd());
 	}
 
 	// Dependents first: Post and Main chain after Pre

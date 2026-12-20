@@ -140,6 +140,58 @@ TEST_CASE("RenderAssets::StaticMaterial::Slots load what they saved", "[RenderAs
 	}
 }
 
+TEST_CASE("RenderAssets::StaticMaterial::Slot arrays serialize with or without their editor-only fields", "[RenderAssets][StaticMaterial]")
+{
+	TArray<FStaticMaterial> Slots = { MakeStaticMaterialSlot(), MakeStaticMaterialSlot() };
+
+	SECTION("Without editor-only fields the bytes are those of a filtered archive")
+	{
+		TArray<uint8> Expected;
+		FSlotWriter ExpectedWriter(Expected);
+		ExpectedWriter.SetFilterEditorOnly(true);
+		ExpectedWriter << Slots;
+
+		TArray<uint8> Bytes;
+		FSlotWriter Writer(Bytes);
+		FStaticMaterial::SerializeArray(Writer, Slots, /*bEditorOnlyFields*/ false);
+		CHECK(Bytes == Expected);
+
+		// An automatic optional package of a cook is loaded unfiltered but holds no imported slot names
+		TArray<FStaticMaterial> Loaded;
+		FSlotReader Reader(Bytes);
+		Reader.SetCustomVersions(Writer.GetCustomVersions());
+		Reader.SetFilterEditorOnly(false);
+		FStaticMaterial::SerializeArray(Reader, Loaded, /*bEditorOnlyFields*/ false);
+		CHECK(!Reader.IsError());
+		CHECK(Reader.Tell() == Bytes.Num());
+		REQUIRE(Loaded.Num() == 2);
+		CHECK(Loaded[1].MaterialSlotName == Slots[1].MaterialSlotName);
+		CHECK(Loaded[1].UVChannelData.LocalUVDensities[3] == 5.0f);
+	}
+
+#if WITH_EDITORONLY_DATA
+	SECTION("With editor-only fields the bytes are those of an unfiltered archive")
+	{
+		TArray<uint8> Expected;
+		FSlotWriter ExpectedWriter(Expected);
+		ExpectedWriter << Slots;
+
+		TArray<uint8> Bytes;
+		FSlotWriter Writer(Bytes);
+		FStaticMaterial::SerializeArray(Writer, Slots, /*bEditorOnlyFields*/ true);
+		CHECK(Bytes == Expected);
+
+		TArray<FStaticMaterial> Loaded;
+		FSlotReader Reader(Bytes);
+		Reader.SetCustomVersions(Writer.GetCustomVersions());
+		FStaticMaterial::SerializeArray(Reader, Loaded, /*bEditorOnlyFields*/ true);
+		CHECK(Reader.Tell() == Bytes.Num());
+		REQUIRE(Loaded.Num() == 2);
+		CHECK((Loaded[0] == Slots[0]));
+	}
+#endif
+}
+
 TEST_CASE("RenderAssets::StaticMaterial::Slot names and equality", "[RenderAssets][StaticMaterial]")
 {
 	const FStaticMaterial Slot(nullptr, TEXT("Body"));

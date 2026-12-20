@@ -14,17 +14,45 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogVerseQueryContext, Display, All);
 
-FQueryContext::FQueryContext(IQuerySession& InSession, const FQueryHash& InQueryIdentity, const FQueryRegistration& InRegistration)
-	: Session(InSession)
-	, QueryIdentity(InQueryIdentity)
-	, Registration(InRegistration)
+// Empties the container. It keeps its memory for the next run, unless it grew past what a run usually needs.
+template <typename ContainerType>
+static void ResetForNextRun(ContainerType& Container)
 {
+	const SIZE_T MaxKeptBytes = 16 * 1024;
+	if (Container.GetAllocatedSize() > MaxKeptBytes)
+	{
+		Container.Empty();
+	}
+	else
+	{
+		Container.Reset();
+	}
+}
+
+FQueryContext::FQueryContext(IQuerySession& InSession)
+	: Session(InSession)
+{
+}
+
+void FQueryContext::Reset(const FQueryHash& InQueryIdentity, const FQueryRegistration& InRegistration)
+{
+	QueryIdentity = InQueryIdentity;
+	Registration = &InRegistration;
+	NextHandleIndex = 1;
+	WaitingOnHandle = FHandleIndex();
+
+	ResetForNextRun(OpenedHandles);
+	OpenedHandleIndices.Empty();
+	ResetForNextRun(OpenedValues);
+	ResetForNextRun(CreatedHandles);
+	ResetForNextRun(KeyedHandles);
+
 	CreatedHandles.Add(MakeHandleIdentity(QueryIdentity, 0));
 }
 
 const void* FQueryContext::GetQueryData(const FDataItemType* Type)
 {
-	return Registration.GetData(Type);
+	return Registration->GetData(Type);
 }
 
 IQueryFileSystem& FQueryContext::GetFileSystem()
@@ -39,21 +67,25 @@ IQuerySession& FQueryContext::GetSession()
 
 void FQueryContext::NotifyHandleOpened(const FQueryHash& Identity, FHandleIndex Handle, const FDataItemType* ReaderType, bool bReadsContent, const FQueryHash& ContentHash, void* Object)
 {
-	const int32* Index = OpenedHandleIndices.Find(Identity);
-	if (Index == nullptr)
+	int32 Index;
+	if (const int32* Found = OpenedHandleIndices.Find(Identity))
 	{
-		Index = &OpenedHandleIndices.Add(Identity, OpenedHandles.Add(FOpenedHandle{FHandleIndexAndFlags(Handle)}));
-		OpenedValues.AddDefaulted_GetRef().ContentHash = ContentHash;
+		Index = *Found;
 	}
-	FOpenedHandle* Opened = &OpenedHandles[*Index];
+	else
+	{
+		Index = OpenedHandles.Add(FOpenedHandle{FHandleIndexAndFlags(Handle)});
+		OpenedValues.AddDefaulted_GetRef().ContentHash = ContentHash;
+		OpenedHandleIndices.Insert(Identity, Index);
+	}
 
 	if (ReaderType != nullptr)
 	{
-		OpenedValues[*Index].Type = ReaderType;
-		OpenedValues[*Index].Object = Object;
+		OpenedValues[Index].Type = ReaderType;
+		OpenedValues[Index].Object = Object;
 	}
 
-	Opened->Handle.SetFlag(bReadsContent ? FOpenedHandle::DependsOnContent : FOpenedHandle::DependsOnEmptiness);
+	OpenedHandles[Index].Handle.SetFlag(bReadsContent ? FOpenedHandle::DependsOnContent : FOpenedHandle::DependsOnEmptiness);
 }
 
 bool FQueryContext::FindOpenedHandle(const FQueryHash& Identity, const FDataItemType* ReaderType, bool bReadsContent, FDataItemRead& OutRead)
@@ -78,6 +110,18 @@ bool FQueryContext::FindOpenedHandle(const FQueryHash& Identity, const FDataItem
 	OutRead.ContentHash = Value.ContentHash;
 	OutRead.Object = ReaderType != nullptr ? Value.Object : nullptr;
 	return true;
+}
+
+void* FQueryContext::FindOpenedObject(const FQueryHash& Identity, const FDataItemType* ReaderType)
+{
+	const int32* Index = OpenedHandleIndices.Find(Identity);
+	if (Index == nullptr)
+	{
+		return nullptr;
+	}
+
+	const FOpenedValue& Value = OpenedValues[*Index];
+	return Value.Type == ReaderType && OpenedHandles[*Index].Handle.HasFlag(FOpenedHandle::DependsOnContent) ? Value.Object : nullptr;
 }
 
 void FQueryContext::FinalizeHandle(const FQueryHash& Identity, TArray64<uint8>&& Saved, const FDataItemType* Type)
@@ -116,7 +160,7 @@ FQueryHash FQueryContext::CreateHandleIdentity()
 FQueryHash FQueryContext::CreateKeyedHandleIdentity(const FQueryHash& Key)
 {
 	const FQueryHash Identity = MakeKeyedHandleIdentity(QueryIdentity, Key);
-	checkf(!KeyedHandles.Contains(Identity), TEXT("Query %hs made two handles with one key, %s."), Registration.Name, *LexToString(Identity));
+	checkf(!KeyedHandles.Contains(Identity), TEXT("Query %hs made two handles with one key, %s."), Registration->Name, *LexToString(Identity));
 	Session.CreateDataItem(Identity, QueryIdentity);
 	KeyedHandles.Add(Identity);
 	CreatedHandles.Add(Identity);

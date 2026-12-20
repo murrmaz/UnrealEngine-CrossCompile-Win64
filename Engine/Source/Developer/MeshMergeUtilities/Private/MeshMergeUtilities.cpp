@@ -137,6 +137,18 @@ FMeshMergeUtilities::~FMeshMergeUtilities()
 	FModuleManager::Get().OnModulesChanged().Remove(ModuleLoadedDelegateHandle);
 }
 
+struct FMaterialDataUsage
+{
+	/** Whether the material reads data that varies across vertices (vertex color, normals, position, AO mask, extra UVs, etc.). */
+	bool bUsesPerVertexData = false;
+	/** Whether the material requires mesh and primitive data when baking, rather than a plain UV quad. */
+	bool bUsesVertexData = false;
+	/** Whether the material reads data that depends on where the mesh is in the world: world position, object position, etc. */
+	bool bUsesWorldSpaceData = false;
+};
+
+static FMaterialDataUsage DetermineMaterialDataUsage(UMaterialInterface* Material, const UMaterialOptions* MaterialOptions);
+
 void FMeshMergeUtilities::BakeMaterialsForComponent(TArray<TWeakObjectPtr<UObject>>& OptionObjects, IMaterialBakingAdapter* Adapter) const
 {
 	// Try and find material (merge) options from provided set of objects
@@ -222,6 +234,8 @@ void FMeshMergeUtilities::BakeMaterialsForComponent(TArray<TWeakObjectPtr<UObjec
 
 		if (MaterialOptions->bUseMeshData)
 		{
+			const FMaterialDataUsage MaterialDataUsage = DetermineMaterialDataUsage(Material, MaterialOptions);
+
 			for (const int32 LODIndex : MaterialOptions->LODIndices)
 			{
 				FMeshData MeshSettings;
@@ -245,15 +259,20 @@ void FMeshMergeUtilities::BakeMaterialsForComponent(TArray<TWeakObjectPtr<UObjec
 					check(MeshSettings.MeshDescription);
 
 					MeshSettings.TextureCoordinateBox = FBox2D(FVector2D(0.0f, 0.0f), FVector2D(1.0f, 1.0f));
+					const int32 LightMapUVIndex = Adapter->LightmapUVIndex();
+					TVertexInstanceAttributesConstRef<FVector2f> VertexInstanceUVs = FStaticMeshConstAttributes(*MeshSettings.MeshDescription).GetVertexInstanceUVs();
+					const bool bHasValidLightMapUV = LightMapUVIndex >= 0 && VertexInstanceUVs.GetNumElements() > 0 && LightMapUVIndex < VertexInstanceUVs.GetNumChannels();
+
 					const bool bUseVertexColor = FStaticMeshOperations::HasVertexColor(*(MeshSettings.MeshDescription));
+					const bool bNeedsNonOverlappingUVs = bUseVertexColor || MaterialDataUsage.bUsesPerVertexData;
 					if (MaterialOptions->bUseSpecificUVIndex)
 					{
 						MeshSettings.TextureCoordinateIndex = MaterialOptions->TextureCoordinateIndex;
 					}
-					// if you use vertex color, we can't rely on overlapping UV channel, so use light map UV to unwrap UVs
-					else if (bUseVertexColor)
+					// If the mesh has vertex colors or the material reads per-vertex data (position, normals, AO mask, extra UVs, etc.), we can't rely on an overlapping UV channel, so use the lightmap UV channel when available
+					else if (bNeedsNonOverlappingUVs && bHasValidLightMapUV)
 					{
-						MeshSettings.TextureCoordinateIndex = Adapter->LightmapUVIndex();
+						MeshSettings.TextureCoordinateIndex = LightMapUVIndex;
 					}
 					else
 					{
@@ -264,10 +283,7 @@ void FMeshMergeUtilities::BakeMaterialsForComponent(TArray<TWeakObjectPtr<UObjec
 					
 					// In case part of the UVs is not within the 0-1 range try to use the lightmap UVs
 					const bool bNeedsUniqueUVs = FMeshMergeHelpers::CheckWrappingUVs(*(MeshSettings.MeshDescription), MeshSettings.TextureCoordinateIndex);
-					const int32 LightMapUVIndex = Adapter->LightmapUVIndex();
-					
-					TVertexInstanceAttributesConstRef<FVector2f> VertexInstanceUVs = FStaticMeshConstAttributes(*MeshSettings.MeshDescription).GetVertexInstanceUVs();
-					if (bNeedsUniqueUVs && MeshSettings.TextureCoordinateIndex != LightMapUVIndex && VertexInstanceUVs.GetNumElements() > 0 && VertexInstanceUVs.GetNumChannels() > LightMapUVIndex)
+					if (bNeedsUniqueUVs && MeshSettings.TextureCoordinateIndex != LightMapUVIndex && bHasValidLightMapUV)
 					{
 						MeshSettings.TextureCoordinateIndex = LightMapUVIndex;
 					}
@@ -280,10 +296,6 @@ void FMeshMergeUtilities::BakeMaterialsForComponent(TArray<TWeakObjectPtr<UObjec
 					{
 						if (!Entry.bUseConstantValue && Entry.Property != MP_MAX)
 						{
-							int32 NumTextureCoordinates;
-							bool bUsesVertexData;
-							Material->GetPartial<FMaterialInterfaceBuildData>().AnalyzeMaterialProperty(Entry.Property, NumTextureCoordinates, bUsesVertexData);
-
 							MaterialSettings.PropertySizes.Add(Entry.Property, Entry.bUseCustomSize ? Entry.CustomSize : MaterialOptions->TextureSize);
 						}
 					}
@@ -557,24 +569,26 @@ void FMeshMergeUtilities::BakeMaterialsForMesh(UStaticMesh* StaticMesh) const
 }
 
 
-struct FMaterialDataUsage
-{
-	bool bUsesVertexData = false;
-	/** Whether the material reads data that depends on where the mesh is in the world: world position, object position, etc. */
-	bool bUsesWorldSpaceData = false;
-};
-
-/** Records the primitive data read by the material expressions it compiles, which the material analysis does not report. */
+/** Records the primitive and local-position data read by the material expressions it compiles, which the material analysis does not report. */
 class FPrimitiveDataUsageCompiler : public FProxyMaterialCompiler
 {
 public:
 	using FProxyMaterialCompiler::FProxyMaterialCompiler;
+
+	/** Whether Local Position is read, which material analysis does not report when analytic derivatives are disabled. */
+	bool bUsesLocalPosition = false;
 
 	/** Whether the local bounds are read. They are the same for every instance of a mesh. */
 	bool bUsesLocalBounds = false;
 
 	/** Whether data that depends on where the primitive is in the world is read. */
 	bool bUsesWorldSpaceData = false;
+
+	virtual int32 LocalPosition(EPositionIncludedOffsets IncludedOffsets, ELocalPositionOrigin OriginType) override
+	{
+		bUsesLocalPosition = true;
+		return Compiler->LocalPosition(IncludedOffsets, OriginType);
+	}
 
 	virtual int32 ObjectLocalBounds(int32 OutputIndex) override
 	{
@@ -696,27 +710,31 @@ static FMaterialDataUsage DetermineMaterialDataUsage(UMaterialInterface* Materia
 		// Don't have to check a property if the result is going to be constant anyway
 		if (!Entry.bUseConstantValue && Entry.Property != MP_MAX)
 		{
+			bool bUsesLocalPosition = false;
 			bool bUsesLocalBounds = false;
 			bool bUsesWorldSpacePrimitiveData = false;
 
 			FMaterialAnalysisResult Result;
-			Material->GetPartial<FMaterialInterfaceBuildData>().AnalyzeMaterialCompilationInCallback([Material, Property = Entry.Property, &bUsesLocalBounds, &bUsesWorldSpacePrimitiveData](FMaterialCompiler* Compiler)
+			Material->GetPartial<FMaterialInterfaceBuildData>().AnalyzeMaterialCompilationInCallback([Material, Property = Entry.Property, &bUsesLocalPosition, &bUsesLocalBounds, &bUsesWorldSpacePrimitiveData](FMaterialCompiler* Compiler)
 			{
 				FPrimitiveDataUsageCompiler UsageCompiler(Compiler);
 				UsageCompiler.SetMaterialProperty(Property, SF_NumFrequencies, false);
 				Material->GetPartial<FMaterialInterfaceBuildData>().CompileProperty(&UsageCompiler, Property);
 
+				bUsesLocalPosition = UsageCompiler.bUsesLocalPosition;
 				bUsesLocalBounds = UsageCompiler.bUsesLocalBounds;
 				bUsesWorldSpacePrimitiveData = UsageCompiler.bUsesWorldSpaceData;
 			}, Result);
 
 			int32 NumTextureCoordinates = Result.TextureCoordinates.FindLast(true) + 1;
 
+			const bool bPropertyUsesPerVertexData = Result.bRequiresVertexData || NumTextureCoordinates > 1 || bUsesLocalPosition;
+			Usage.bUsesPerVertexData |= bPropertyUsesPerVertexData;
 			// The baker is only given the primitive data of a component along with its mesh data
-			Usage.bUsesVertexData |= Result.bRequiresVertexData || NumTextureCoordinates > 1 || bUsesLocalBounds || bUsesWorldSpacePrimitiveData;
+			Usage.bUsesVertexData |= bPropertyUsesPerVertexData || bUsesLocalBounds || bUsesWorldSpacePrimitiveData;
 			Usage.bUsesWorldSpaceData |= Result.bRequiresWorldPosition || bUsesWorldSpacePrimitiveData;
 
-			if (Usage.bUsesVertexData && Usage.bUsesWorldSpaceData)
+			if (Usage.bUsesPerVertexData && Usage.bUsesVertexData && Usage.bUsesWorldSpaceData)
 			{
 				break;
 			}

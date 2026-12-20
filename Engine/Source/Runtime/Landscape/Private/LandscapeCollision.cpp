@@ -447,7 +447,7 @@ void ULandscapeHeightfieldCollisionComponent::OnCreatePhysicsState()
 
 #if WITH_EDITOR
 				// Create a shape for a heightfield which is used only by the landscape editor
-				if (!GetWorld()->IsGameWorld() && !GetOutermost()->bIsCookedForEditor)
+				if (!GetWorld()->IsGameWorld() && !UE::Landscape::Private::IsCookedForEditor(*this))
 				{
 					HeightfieldRef->EditorHeightfieldGeometry->SetScale(FinalScale * LandscapeComponentTransform.GetScale3D().GetSignVector());
 					Chaos::FImplicitObjectPtr ImplicitEditorHeightField(HeightfieldRef->EditorHeightfieldGeometry);
@@ -877,7 +877,7 @@ void ULandscapeHeightfieldCollisionComponent::CreateCollisionObject()
 		UWorld* World = GetWorld();
 
 #if WITH_EDITOR
-		const bool bNeedsEditorHeightField = World && !World->IsGameWorld() && !GetOutermost()->bIsCookedForEditor;
+		const bool bNeedsEditorHeightField = World && !World->IsGameWorld() && !UE::Landscape::Private::IsCookedForEditor(*this);
 #endif // WITH_EDITOR
 		FHeightfieldGeometryRef* ExistingHeightfieldRef = nullptr;
 		bool bReuseIsValid = true;  // Are pre-existing copies of CookedCollisionData valid to re-use.
@@ -918,7 +918,7 @@ void ULandscapeHeightfieldCollisionComponent::CreateCollisionObject()
 			static FName PhysicsFormatName(FPlatformProperties::GetPhysicsFormat());
 
 			// Use the fast bypass path when the data isn't already available and DDC is disabled for landscape collision.
-			bool bBypassCookingStep = GLandscapeCollisionSkipDDC && !GetOutermost()->bIsCookedForEditor &&
+			bool bBypassCookingStep = GLandscapeCollisionSkipDDC && !UE::Landscape::Private::IsCookedForEditor(*this) &&
 				!(bReuseIsValid && CookedCollisionData.Num() > 0);
 			if (bBypassCookingStep)
 			{
@@ -1109,7 +1109,7 @@ void ULandscapeHeightfieldCollisionComponent::CreateCollisionObject(
 	
 #if WITH_EDITOR
 	UWorld* World = GetWorld();
-	const bool bNeedsEditorHeightField = World && !World->IsGameWorld() && !GetOutermost()->bIsCookedForEditor;
+	const bool bNeedsEditorHeightField = World && !World->IsGameWorld() && !UE::Landscape::Private::IsCookedForEditor(*this);
 	if (bNeedsEditorHeightField)
 	{
 		HeightfieldRef->EditorHeightfieldGeometry = Chaos::FHeightFieldPtr(new Chaos::FHeightField(Heights, PhysicalMaterialIds, Info.CollisionSizeVerts, Info.CollisionSizeVerts, Chaos::FVec3(1)));
@@ -1388,7 +1388,7 @@ bool ULandscapeHeightfieldCollisionComponent::GenerateCollisionObjects(const FNa
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(ULandscapeHeightfieldCollisionComponent::GenerateCollisionObjects);
 
-	if (GetOutermost()->bIsCookedForEditor)
+	if (UE::Landscape::Private::IsCookedForEditor(*this))
 	{
 		return true;
 	}
@@ -1415,7 +1415,7 @@ bool ULandscapeHeightfieldCollisionComponent::CookCollisionData(const FName& For
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(ULandscapeHeightfieldCollisionComponent::CookCollisionData);
 
-	if (GetOutermost()->bIsCookedForEditor)
+	if (UE::Landscape::Private::IsCookedForEditor(*this))
 	{
 		return true;
 	}

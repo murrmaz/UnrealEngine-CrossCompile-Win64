@@ -595,4 +595,62 @@ bool FVerseCodeModelShapeMemberRowsTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVerseCodeModelShapeLoopDomainTest, "System.VerseCodeModel.Shape.LoopDomain",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FVerseCodeModelShapeLoopDomainTest::RunTest(const FString& Parameters)
+{
+	using namespace VerseCodeModelShapeTestsPrivate;
+
+	const FTestScope Scope(TEXT(R"VCM(
+		shp_loops<public> := class:
+		    var Seen<public>:int = 0
+		    Items<public>:[]int = array{1, 2}
+		    Others<public>:[]int = array{3}
+		    Run<public>()<transacts>:void =
+		        for (I : Items):
+		            set Seen += I
+		        for (I : Others):
+		            set Seen += I
+	)VCM"));
+	const TSharedPtr<FVerseCodeModelClass> Class = Scope.ReportCompiled(*this) ? Scope.FindSubjectClass(*this, TEXT("shp_loops")) : nullptr;
+	const TSharedPtr<FVerseCodeModelFunction> Run = Class.IsValid() ? Class->GetMutableFunction(TEXT("Run")).Pin() : nullptr;
+	FVerseShape Spelled;
+	FVerseShape Held;
+	FText Error;
+	if (!TestNotNull(TEXT("Run is declared"), Run.Get())
+		|| !TestTrue(TEXT("The spelled-domain pattern compiles"), FVerseShapes::FromPattern(TEXT("items"), TEXT("Run"), TEXT("for ($I : Items):\n    $$$Body"), Spelled, Error))
+		|| !TestTrue(TEXT("The domain-hole pattern compiles"), FVerseShapes::FromPattern(TEXT("loops"), TEXT("Run"), TEXT("for ($I : $Source):\n    $$$Body"), Held, Error)))
+	{
+		return false;
+	}
+
+	// The same reads over the built tree, then over the tree read back from the text.
+	for (const TCHAR* Tree : {TEXT("built"), TEXT("text-read")})
+	{
+		if (FCString::Strcmp(Tree, TEXT("text-read")) == 0 && !TestTrue(TEXT("The body takes the text"), Run->SetBodyText(Run->GetBodyText().Replace(TEXT("Seen += I"), TEXT("Seen += 2 * I")))))
+		{
+			return false;
+		}
+
+		const FVerseShapeRead SpelledRead = FVerseShapes::Read(*Class, Spelled);
+		TestTrue(FString::Printf(TEXT("%s: a pattern's domain tells the two loops apart"), Tree),
+			SpelledRead.Rows.Num() == 2 && !SpelledRead.Rows[0].IsOpaque() && SpelledRead.Rows[1].IsOpaque());
+
+		const FVerseShapeRead HeldRead = FVerseShapes::Read(*Class, Held);
+		TestTrue(FString::Printf(TEXT("%s: a hole binds each loop's domain"), Tree),
+			HeldRead.Rows.Num() == 2 && TextOf(HeldRead.Rows[0], TEXT("Source")) == TEXT("Items") && TextOf(HeldRead.Rows[1], TEXT("Source")) == TEXT("Others"));
+	}
+
+	// A generator's domain takes the place of its declared type, so the type cannot be set alongside it.
+	const TSharedPtr<FVerseCodeModelExpr> Loop = FVerseCodeModelExpr::ParseExprText(TEXT("for (I : Items):\n    I"));
+	const TArray<FVerseCodeModelDefinitionExpr*> Generators = Loop.IsValid() ? Loop->FindAll<FVerseCodeModelDefinitionExpr>() : TArray<FVerseCodeModelDefinitionExpr*>();
+	if (TestEqual(TEXT("One generator"), Generators.Num(), 1))
+	{
+		TestFalse(TEXT("A generator refuses a declared type"), Generators[0]->SetDeclaredTypeText(TEXT("int")));
+		TestTrue(TEXT("and keeps none"), Generators[0]->GetDeclaredTypeText().IsEmpty());
+	}
+	return true;
+}
+
 #endif // WITH_AUTOMATION_TESTS

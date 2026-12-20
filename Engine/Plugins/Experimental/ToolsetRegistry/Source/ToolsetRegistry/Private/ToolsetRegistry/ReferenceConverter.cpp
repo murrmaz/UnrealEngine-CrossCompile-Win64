@@ -15,6 +15,8 @@
 #include "Misc/PackageName.h"
 #include "Misc/StringOutputDevice.h"
 #include "UObject/Class.h"
+#include "UObject/SoftObjectPath.h"
+#include "UObject/UnrealType.h"
 
 #include "ToolsetRegistry/Module.h"
 #include "ToolsetRegistry/PropertyAccessors.h"
@@ -291,10 +293,28 @@ namespace UE::ToolsetRegistry
 		return Internal::CreateReferenceJsonSchema(ClassType, IsClass, bRefPathRequired);
 	}
 
+	bool FToolsetReferenceConverter::IsNullReferenceDefault(TNotNull<const FProperty*> Property, const FString& DefaultString)
+	{
+		if (StringMeansNull(DefaultString))
+		{
+			return true;
+		}
+		const FProperty* RawProperty = Property;
+		const FStructProperty* StructProperty = CastField<FStructProperty>(RawProperty);
+		// An object path or a path derived from one, such as a class path
+		if (!StructProperty || !StructProperty->Struct->IsChildOf(FSoftObjectPath::StaticStruct()))
+		{
+			return false;
+		}
+		// A class path holds what an object path does, so it can receive the import of either
+		FSoftClassPath Path;
+		return RawProperty->ImportText_Direct(*DefaultString, &Path, nullptr, PPF_None) != nullptr && Path.IsNull();
+	}
+
 	TSharedPtr<FJsonValue> FToolsetReferenceConverter::PropertyToDefault(
 		TNotNull<const FProperty*> Property, const FString& DefaultString)
 	{
-		if (StringMeansNull(DefaultString))
+		if (IsNullReferenceDefault(Property, DefaultString))
 		{
 			return MakeShared<FJsonValueNull>();
 		}
