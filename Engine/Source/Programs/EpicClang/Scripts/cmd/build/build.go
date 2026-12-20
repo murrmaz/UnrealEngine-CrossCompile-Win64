@@ -202,7 +202,6 @@ var (
 		"llvm-objdump",
 		"llvm-pdbutil",
 		"llvm-profdata",
-		"llvm-rc",
 		"llvm-readelf",
 		"llvm-readobj",
 		"llvm-strip",

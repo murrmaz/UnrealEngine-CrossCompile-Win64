@@ -126,8 +126,6 @@ their upstream names and with the host's executable suffix:
 - `llvm-objdump` — the object disassembler and dumper.
 - `llvm-readobj`, `llvm-readelf` — the object and ELF file readers.
 - `llvm-pdbutil` — the PDB inspector.
-- `llvm-rc` — the Windows resource compiler, for building Windows targets on hosts
-  that cannot run `rc.exe` from the Windows SDK.
 - `llvm-dwp` — the DWARF package tool, which merges the `.dwo` files produced by
   split DWARF builds into a single `.dwp`.
 - `llvm-symbolizer` — the symbolizer that turns addresses into function names
