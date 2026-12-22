@@ -863,6 +863,11 @@ bool USkeletalMesh::IsNaniteEnabled() const
 	return NaniteSettings.bEnabled;
 }
 
+bool USkeletalMesh::BuildsNaniteDeformationData() const
+{
+	return bSupportNaniteDeformation || GetMorphTargetNames().Num() > 0;
+}
+
 bool USkeletalMesh::IsNaniteAssembly() const
 {
 	return NaniteSettings.NaniteAssemblyData.IsValid();
@@ -4806,7 +4811,21 @@ void USkeletalMesh::BeginPostLoadInternal(FSkinnedAssetPostLoadContext& Context)
 
 #if WITH_EDITORONLY_DATA
 // Nanite cloth data version: in the derived data key of the meshes with clothing assets, and in the class schema for incremental cooks
-static const TCHAR* const GNaniteClothDataVersion = TEXT("_NSKCLOTH_18");
+static const TCHAR* const GNaniteClothDataVersion = TEXT("_NSKCLOTH_19");
+
+// Nanite deformation data version: in the derived data key of the meshes built with it (BuildsNaniteDeformationData), and in the class
+// schema for incremental cooks
+static const TCHAR* const GNaniteDeformationDataVersion = TEXT("_NSKDEFORM_3");
+
+// Read by the skeletal mesh build (SkeletalMeshBuilder.cpp) and part of the derived data key of the meshes built with deformation data
+static TAutoConsoleVariable<int32> CVarNaniteDeformationUniqueUVs(
+	TEXT("r.Nanite.Skinning.MorphTargets.UniqueUVs"),
+	1,
+	TEXT("How the build of a Nanite skeletal mesh with morph targets or Support Nanite Deformation picks the UV channel of the Nanite deformation atlas.\n")
+	TEXT("0: UV channel 0 as it is.\n")
+	TEXT("1: UV channel 0 when its triangles are inside 0-1 and don't overlap where the mesh deforms, a generated channel otherwise (default).\n")
+	TEXT("2: Always a generated channel."),
+	ECVF_ReadOnly);
 
 void USkeletalMesh::AppendToClassSchema(FAppendToClassSchemaContext& Context)
 {
@@ -4821,6 +4840,7 @@ void USkeletalMesh::AppendToClassSchema(FAppendToClassSchemaContext& Context)
 	Context.Update(*CachedNaniteVersion, CachedNaniteVersion.Len() * sizeof(**CachedNaniteVersion));
 
 	Context.Update(GNaniteClothDataVersion, FCString::Strlen(GNaniteClothDataVersion) * sizeof(TCHAR));
+	Context.Update(GNaniteDeformationDataVersion, FCString::Strlen(GNaniteDeformationDataVersion) * sizeof(TCHAR));
 
 	// One-time bootstrap token so incremental cooks populate per-instance BuildVersion cook dependencies
 	// recorded in USkeletalMesh::OnCookEvent. Future per-BuildVersion bumps belong in GetBuildVersionKeySuffix.
@@ -4891,6 +4911,12 @@ void USkeletalMesh::OnCookEvent(UE::Cook::ECookEvent CookEvent, UE::Cook::FCookE
 	if (CookEvent == UE::Cook::ECookEvent::PlatformCookDependencies && CookContext.IsCooking())
 	{
 		UE::SkeletalMesh::Private::RecordSkeletalMeshBuildVersionForCook(CookContext, BuildVersion);
+
+		// The derived data of these meshes depends on a console variable (see the Nanite deformation data version)
+		if (BuildsNaniteDeformationData())
+		{
+			CookContext.AddLoadBuildDependency(UE::Cook::FCookDependency::ConsoleVariable(TEXTVIEW("r.Nanite.Skinning.MorphTargets.UniqueUVs")));
+		}
 	}
 }
 #endif // WITH_EDITOR
@@ -7118,6 +7144,18 @@ FString USkeletalMesh::BuildDerivedDataKey(const ITargetPlatform* TargetPlatform
 		if (GetMeshClothingAssets().Num() > 0)
 		{
 			KeySuffix += GNaniteClothDataVersion;
+		}
+
+		// Nanite deformation data version. Only meshes built with it get the UV rectangles of their cluster groups, so other meshes keep
+		// their key.
+		if (BuildsNaniteDeformationData())
+		{
+			KeySuffix += GNaniteDeformationDataVersion;
+			KeySuffix += FString::Printf(TEXT("_UV%d"), CVarNaniteDeformationUniqueUVs.GetValueOnAnyThread());
+			if (bSupportNaniteDeformation)
+			{
+				KeySuffix += TEXT("_ALL");
+			}
 		}
 		
 		// Now that we take vertex colors into account, add it to the key

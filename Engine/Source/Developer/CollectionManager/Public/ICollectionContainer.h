@@ -5,6 +5,7 @@
 
 #include "CoreMinimal.h"
 #include "CollectionManagerTypes.h"
+#include "Containers/VersePathFwd.h"
 
 class ICollectionSource;
 class ITextFilterExpressionContext;
@@ -83,6 +84,15 @@ public:
 	 * @return true if any objects were found
 	 */
 	virtual bool GetObjectsInCollection(FName CollectionName, ECollectionShareType::Type ShareType, TArray<FSoftObjectPath>& ObjectPaths, ECollectionRecursionFlags::Flags RecursionMode = ECollectionRecursionFlags::Self) const = 0;
+
+	/**
+	 * Gets the Verse path of each item in the given collection, also of an item held by its object path. Skips an object with no Verse
+	 * path. Call on the game thread only
+	 *
+	 * @return true if the collection was found
+	 */
+	UE_EXPERIMENTAL(6.0, "The Verse path functions of collections are experimental")
+	virtual bool GetVersePathsInCollection(FName CollectionName, ECollectionShareType::Type ShareType, TArray<UE::Core::FVersePath>& OutVersePaths, ECollectionRecursionFlags::Flags RecursionMode = ECollectionRecursionFlags::Self) const = 0;
 
 	/** Returns a list of collections in which the specified object exists of the specified share type */
 	virtual void GetCollectionsContainingObject(const FSoftObjectPath& ObjectPath, ECollectionShareType::Type ShareType, TArray<FName>& OutCollectionNames, ECollectionRecursionFlags::Flags RecursionMode = ECollectionRecursionFlags::Self) const = 0;
@@ -188,6 +198,22 @@ public:
 		int32* OutNumAdded = nullptr, FText* OutError = nullptr) = 0;
 
 	/**
+	 * Adds the items of the given Verse paths to the specified static collection. Skips an item which the collection holds, also by the
+	 * object path of its asset. Call on the game thread only
+	 *
+	 * @param CollectionName The collection in which to add the items
+	 * @param ShareType The way the collection is shared.
+	 * @param VersePaths The Verse paths of the items to add.
+	 * @param OutNumAdded if non-NULL, the number of items successfully added to the collection
+	 * @param OutError Optional human readable explanation of why the operation failed
+	 * @return true if the add was successful
+	 */
+	UE_EXPERIMENTAL(6.0, "The Verse path functions of collections are experimental")
+	virtual bool AddToCollection(
+		FName CollectionName, ECollectionShareType::Type ShareType, TConstArrayView<UE::Core::FVersePath> VersePaths,
+		int32* OutNumAdded = nullptr, FText* OutError = nullptr) = 0;
+
+	/**
 	 * Removes the asset from the specified collection.
 	 *
 	 * @param CollectionName The collection from which to remove the asset
@@ -202,6 +228,22 @@ public:
 		FText* OutError = nullptr) = 0;
 	virtual bool RemoveFromCollection(
 		FName CollectionName, ECollectionShareType::Type ShareType, TConstArrayView<FSoftObjectPath> ObjectPaths,
+		int32* OutNumRemoved = nullptr, FText* OutError = nullptr) = 0;
+
+	/**
+	 * Removes the items of the given Verse paths from the specified static collection, also an item held by the object path of its
+	 * asset. Call on the game thread only
+	 *
+	 * @param CollectionName The collection from which to remove the items
+	 * @param ShareType The way the collection is shared.
+	 * @param VersePaths The Verse paths of the items to remove.
+	 * @param OutNumRemoved if non-NULL, the number of items successfully removed from the collection
+	 * @param OutError Optional human readable explanation of why the operation failed
+	 * @return true if the remove was successful
+	 */
+	UE_EXPERIMENTAL(6.0, "The Verse path functions of collections are experimental")
+	virtual bool RemoveFromCollection(
+		FName CollectionName, ECollectionShareType::Type ShareType, TConstArrayView<UE::Core::FVersePath> VersePaths,
 		int32* OutNumRemoved = nullptr, FText* OutError = nullptr) = 0;
 
 	/**

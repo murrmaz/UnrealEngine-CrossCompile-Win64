@@ -15,6 +15,8 @@
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 #include "Templates/UnrealTemplate.h"
+#include "ReferenceConverter.h"
+#include "SoftObjectPathSafePrivate.h"
 #include "ToolsetJson.h"
 #include "ToolsetRegistry/ToolsetErrorReporting.h"
 #include "UObject/FieldIterator.h"
@@ -525,7 +527,19 @@ namespace UE::ToolsetRegistry
 			}
 
 			const FSoftObjectPath ObjectPath(RefPath);
-			UObject* Object = ObjectPath.ResolveObject();
+			TValueOrError<UObject*, FString> Resolved = ResolveObjectSafe(ObjectPath);
+			if (Resolved.HasError())
+			{
+				OutError = Resolved.StealError();
+				return nullptr;
+			}
+			UObject* Object = Resolved.GetValue();
+			// An object that is still loading cannot finish loading during the save either.
+			if (UE::IsSavingPackage() && (!Object || Object->HasAnyFlags(IncompleteLoadFlags)))
+			{
+				OutError = MakeNotLoadedError(RefPath);
+				return nullptr;
+			}
 			if (!Object)
 			{
 				// Only an asset of the tool's class is worth loading; anything else would stay loaded only to be refused.
@@ -831,6 +845,11 @@ namespace UE::ToolsetRegistry
 		{
 			if (!MaybeToolCallAsyncResult.GetValue())
 			{
+				// A tool that cannot create its result (for example during the object hash lock) raises why.
+				if (ExceptionHandler && !ExceptionHandler->GetException().IsEmpty())
+				{
+					return FJsonValueOrErrorFuture::MakeError(ExceptionHandler->GetException());
+				}
 				return FJsonValueOrErrorFuture::MakeError(
 					FString::Printf(
 						TEXT("%s failed to return a UAsyncFunctionResult instance."),

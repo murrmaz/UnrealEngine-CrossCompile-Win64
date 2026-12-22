@@ -151,18 +151,17 @@ namespace UE::RL5Module::Tests
 	// process over the same inputs: every space holds the same bits after every frame. bOutEvaluated is whether
 	// the evaluation changed a value an instance fed the same inputs and never evaluated holds, so a comparison
 	// of two instances that computed nothing does not count.
-	static bool RunLibraryCase(FAutomationTestBase& Test, const FString& Label, const FDNA3LockedImage& LockedImage, const std::vector<n2io::PersistentId>& Joints, rl5::InstructionSet InstructionSet, rl5::RotationType RotationType, uint32 LOD, bool& bOutEvaluated)
+	static bool RunLibraryCase(FAutomationTestBase& Test, const FString& Label, const FDNA3LockedImage& LockedImage, const std::vector<n2io::PersistentId>& Joints, rl5::InstructionSet InstructionSet, uint32 LOD, bool& bOutEvaluated)
 	{
 		bOutEvaluated = false;
-		const FString What = FString::Printf(TEXT("%s, instruction set %d, rotation type %d, LOD %u"), *Label, static_cast<int32>(InstructionSet), static_cast<int32>(RotationType), LOD);
+		const FString What = FString::Printf(TEXT("%s, instruction set %d, LOD %u"), *Label, static_cast<int32>(InstructionSet), LOD);
 
 		FRL5Configuration Configuration;
 		Configuration.InstructionSet = static_cast<ERL5InstructionSet>(InstructionSet);
-		Configuration.RotationType = static_cast<ERL5RotationType>(RotationType);
 		Configuration.FloatingPointType = ERL5FloatingPointType::HalfFloat;
 		rl5::Configuration LibraryConfiguration;
 		LibraryConfiguration.cpu.instructionSet = InstructionSet;
-		LibraryConfiguration.rotationType = RotationType;
+		LibraryConfiguration.rotationType = rl5::RotationType::Quaternions;
 		LibraryConfiguration.cpu.floatingPointType = rl5::FloatingPointType::HalfFloat;
 
 		const TSharedPtr<FRL5RigLogic> Rig = ValueOrNull(FRL5RigLogic::Create(LockedImage, Configuration));
@@ -294,11 +293,10 @@ namespace UE::RL5Module::Tests
 	static bool RunExpectedCase(FAutomationTestBase& Test, const FString& Label, const FDNA3LockedImage& LockedImage, const std::vector<n2io::PersistentId>& Joints, const rl5oracle::Case& Case, uint32 FrameCount, const TArray<uint8>& Expected, int64& Offset, bool& bOutCompared)
 	{
 		bOutCompared = false;
-		const FString What = FString::Printf(TEXT("%s, instruction set %d, rotation type %d, LOD %u"), *Label, Case.requestedInstructionSet, Case.rotationType, Case.lod);
+		const FString What = FString::Printf(TEXT("%s, instruction set %d, LOD %u"), *Label, Case.requestedInstructionSet, Case.lod);
 
 		FRL5Configuration Configuration;
 		Configuration.InstructionSet = static_cast<ERL5InstructionSet>(Case.requestedInstructionSet);
-		Configuration.RotationType = static_cast<ERL5RotationType>(Case.rotationType);
 		Configuration.FloatingPointType = ERL5FloatingPointType::HalfFloat;
 
 		const rl5::Result Verdict = FRL5RigLogic::Validate(LockedImage, Configuration);
@@ -432,7 +430,7 @@ namespace UE::RL5Module::Tests
 
 // A rig created and evaluated through the wrappers computes, bit for bit, what a rig the library creates directly
 // in this process computes for the same image, configuration and inputs: every suite image, every instruction set
-// as a ceiling, both rotation types, the highest and the lowest LOD.
+// as a ceiling, the highest and the lowest LOD.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5WrappersEvaluateAsTheLibrary,
 	"RigLogic5.RL5.Evaluate.WrappersEvaluateAsTheLibrary",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -442,7 +440,6 @@ bool FRL5WrappersEvaluateAsTheLibrary::RunTest(const FString& Parameters)
 
 	// Named sets, never Any: each is a ceiling this build and machine resolve.
 	const rl5::InstructionSet InstructionSets[] = {rl5::InstructionSet::Scalar, rl5::InstructionSet::SSE, rl5::InstructionSet::AVX, rl5::InstructionSet::AVX512};
-	const rl5::RotationType RotationTypes[] = {rl5::RotationType::Quaternions, rl5::RotationType::EulerAngles};
 
 	const TArray<FString> Paths = SuiteImagePaths(*this);
 	uint32 EvaluatedCount = 0;
@@ -462,16 +459,13 @@ bool FRL5WrappersEvaluateAsTheLibrary::RunTest(const FString& Parameters)
 		const uint32 LowestLOD = DefaultRig->GetLibraryRig().lods().last;
 		const FString Label = FPaths::GetBaseFilename(Path);
 		const std::vector<n2io::PersistentId> Joints = rl5oracle::definedJoints(LockedImage->GetDNA());
-		for (const rl5::RotationType RotationType : RotationTypes)
+		for (const rl5::InstructionSet InstructionSet : InstructionSets)
 		{
-			for (const rl5::InstructionSet InstructionSet : InstructionSets)
+			for (uint32 LOD = 0; LOD <= LowestLOD; LOD += FMath::Max(LowestLOD, 1u))
 			{
-				for (uint32 LOD = 0; LOD <= LowestLOD; LOD += FMath::Max(LowestLOD, 1u))
-				{
-					bool bEvaluated = false;
-					RunLibraryCase(*this, Label, LockedImage, Joints, InstructionSet, RotationType, LOD, bEvaluated);
-					EvaluatedCount += bEvaluated ? 1 : 0;
-				}
+				bool bEvaluated = false;
+				RunLibraryCase(*this, Label, LockedImage, Joints, InstructionSet, LOD, bEvaluated);
+				EvaluatedCount += bEvaluated ? 1 : 0;
 			}
 		}
 	}
@@ -658,14 +652,13 @@ bool FRL5AssetSavedAndLoadedBackEvaluatesTheSameBits::RunTest(const FString& Par
 	return true;
 }
 
-// A default-constructed FRL5Configuration is the library's default Configuration but for its storage, HalfFloat
-// where the library's is Float: the wrapper's rig resolves to the kernels, floating point type and slots of a rig
-// the library creates under its default Configuration asked HalfFloat, half-float weights wherever a vector set
-// runs, and computes the same bits.
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5DefaultConfigurationIsTheLibrarysDefaultAskedHalfFloat,
-	"RigLogic5.RL5.Create.DefaultConfigurationIsTheLibrarysDefaultAskedHalfFloat",
+// A default-constructed FRL5Configuration is the library's default Configuration, field for field: the wrapper's rig
+// resolves to the kernels, floating point type and slots of a rig the library creates with no Configuration, and
+// computes the same bits.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5DefaultConfigurationIsTheLibrarysDefault,
+	"RigLogic5.RL5.Create.DefaultConfigurationIsTheLibrarysDefault",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
-bool FRL5DefaultConfigurationIsTheLibrarysDefaultAskedHalfFloat::RunTest(const FString& Parameters)
+bool FRL5DefaultConfigurationIsTheLibrarysDefault::RunTest(const FString& Parameters)
 {
 	using namespace UE::RL5Module::Tests;
 
@@ -676,17 +669,20 @@ bool FRL5DefaultConfigurationIsTheLibrarysDefaultAskedHalfFloat::RunTest(const F
 	}
 
 	const FRL5Configuration Configuration;
-	TestTrue(TEXT("the default rotation type is Quaternions"), Configuration.RotationType == ERL5RotationType::Quaternions);
-	TestTrue(TEXT("the default instruction set is Any"), Configuration.InstructionSet == ERL5InstructionSet::Any);
-	TestTrue(TEXT("the default floating point type is HalfFloat"), Configuration.FloatingPointType == ERL5FloatingPointType::HalfFloat);
-	TestTrue(TEXT("the default floating point model is Precise"), Configuration.FloatingPointModel == ERL5FloatingPointModel::Precise);
+	const rl5::Configuration LibraryDefault{};
+	TestTrue(TEXT("the pruning thresholds are the library's defaults"),
+		Configuration.TranslationPruningThreshold == LibraryDefault.translationPruningThreshold && Configuration.RotationPruningThreshold == LibraryDefault.rotationPruningThreshold
+		&& Configuration.ScalePruningThreshold == LibraryDefault.scalePruningThreshold);
+	TestTrue(TEXT("the GUI mapping and the composition are the library's defaults"), Configuration.GUIMapping == LibraryDefault.guiMapping && Configuration.Composition == LibraryDefault.composition);
+	TestTrue(TEXT("the instruction set is the library's default"), static_cast<uint8>(Configuration.InstructionSet) == static_cast<uint8>(LibraryDefault.cpu.instructionSet));
+	TestTrue(TEXT("the floating point type is the library's default"), static_cast<uint8>(Configuration.FloatingPointType) == static_cast<uint8>(LibraryDefault.cpu.floatingPointType));
+	TestTrue(TEXT("the floating point model is the library's default"), static_cast<uint8>(Configuration.FloatingPointModel) == static_cast<uint8>(LibraryDefault.cpu.floatingPointModel));
+	TestTrue(TEXT("the prefetch is the library's default"), Configuration.bPrefetch == LibraryDefault.cpu.prefetch);
 
 	const FDNA3ImageLock<UE::DNA3Module::FFixedResidency> LockedImage = Image->TryLock();
 	const TSharedPtr<FRL5RigLogic> Rig = ValueOrNull(FRL5RigLogic::Create(LockedImage, Configuration));
 	const pma::ScopedPtr<rl5::Modules> Modules{rl5::Modules::builtins()};
-	rl5::Configuration LibraryConfiguration;
-	LibraryConfiguration.cpu.floatingPointType = rl5::FloatingPointType::HalfFloat;
-	const pma::ScopedPtr<rl5::RigLogic> LibraryRig{rl5::RigLogic::create(LockedImage->GetDNA(), *Modules, &LibraryConfiguration)};
+	const pma::ScopedPtr<rl5::RigLogic> LibraryRig{rl5::RigLogic::create(LockedImage->GetDNA(), *Modules)};
 	if (!TestTrue(TEXT("both rigs are created"), Rig.IsValid() && static_cast<bool>(LibraryRig)))
 	{
 		return false;
@@ -715,9 +711,6 @@ bool FRL5DefaultConfigurationIsTheLibrarysDefaultAskedHalfFloat::RunTest(const F
 		Stats.numTransformSlots == LibraryStats.numTransformSlots;
 	TestTrue(TEXT("both rigs resolve alike"), bSameStats);
 	TestTrue(TEXT("the floating point model resolves to Default: one kernel set, under RL5Lib's flags"), Active.floatingPointModel == rl5::FloatingPointModel::Default);
-	// The scalar set loads floats alone.
-	const rl5::FloatingPointType ExpectedType = (Active.instructionSet == rl5::InstructionSet::Scalar) ? rl5::FloatingPointType::Float : rl5::FloatingPointType::HalfFloat;
-	TestTrue(TEXT("half-float weights are resolved wherever a vector set runs"), Active.floatingPointType == ExpectedType);
 
 	const rl5::ControlList RawControls = Rig->GetLibraryRig().controls(rl5::ControlType::Raw);
 	const std::vector<n2io::PersistentId> Joints = rl5oracle::definedJoints(LockedImage->GetDNA());

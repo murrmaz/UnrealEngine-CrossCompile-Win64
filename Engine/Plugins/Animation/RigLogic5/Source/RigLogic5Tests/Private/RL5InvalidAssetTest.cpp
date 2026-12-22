@@ -212,7 +212,7 @@ bool FDNA3AssetStoredImageIsHandedOutBehindItsGates::RunTest(const FString& Para
 	BaseContext.Update(DNA3LIB_N2IO_REVISION, sizeof(DNA3LIB_N2IO_REVISION) - 1);
 	BaseContext.Update(DNA3LIB_DNA3_REVISION, sizeof(DNA3LIB_DNA3_REVISION) - 1);
 	{ const int32 Layout = FDNA3AssetCustomVersion::LatestVersion; BaseContext.Update(&Layout, sizeof(Layout)); }
-	{ const uint64 Declarations = UE::DNA3Module::SchemaFingerprint(); BaseContext.Update(&Declarations, sizeof(Declarations)); }
+	{ const uint64 Declarations = FDNA3Module::Get().SchemaFingerprint(); BaseContext.Update(&Declarations, sizeof(Declarations)); }
 	for (const UClass* Class = UDNA3Asset::StaticClass(); Class != nullptr; Class = Class->GetSuperClass())
 	{
 		FString Configured;
@@ -226,7 +226,8 @@ bool FDNA3AssetStoredImageIsHandedOutBehindItsGates::RunTest(const FString& Para
 		}
 	}
 	const FBlake3Hash Schema = OfTheClass.Finalize();
-	TestTrue(TEXT("the build's library revisions are in the cook schema the class gives"), Schema == OfTheBaseAndTheBuild.Finalize());
+	TestTrue(TEXT("the build's library revisions, the layout and the module's schema fingerprint, which the class walks for itself, are in the cook schema the class gives"),
+		Schema == OfTheBaseAndTheBuild.Finalize());
 	// The editor domain builds the schema on a worker of a parallel loop.
 	const FBlake3Hash OnAnotherThread = Async(EAsyncExecution::Thread, []()
 	{

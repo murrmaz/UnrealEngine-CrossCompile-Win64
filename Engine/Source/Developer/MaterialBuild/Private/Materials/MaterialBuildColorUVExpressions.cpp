@@ -24,10 +24,8 @@
 #include "HAL/IConsoleManager.h"
 #include "MaterialValueType.h"
 #include "Materials/IMaterialBuildEngineHost.h"
-#include "Materials/Translation/MaterialBuiltinNames.h"
+#include "Materials/Translation/MaterialBuiltins.h"
 #include "Materials/Translation/MaterialEmitter.h"
-#include "Materials/Translation/MaterialTranslatorUtils.h"
-#include "Materials/Translation/TransformTranslation.h"
 
 #define LOCTEXT_NAMESPACE "MaterialExpression"
 
@@ -390,7 +388,7 @@ void UMaterialExpressionBumpOffset::Build(FMaterialEmitter& Em)
 	Em.Output(0,
 		Em.Add(
 			Em.Multiply(
-				Em.Swizzle(MaterialTranslation::EmitTransformVector(Em, Em.Builtin(MaterialBuiltins::CameraVector), MCB_World, MCB_Tangent, false, nullptr, nullptr), MIR::FSwizzleMask(MIR::EVectorComponent::X, MIR::EVectorComponent::Y)),
+				Em.Swizzle(Em.TransformVector(Em.Builtin(MaterialBuiltins::CameraVector), MCB_World, MCB_Tangent, false, nullptr, nullptr), MIR::FSwizzleMask(MIR::EVectorComponent::X, MIR::EVectorComponent::Y)),
 				Em.Add(
 					Em.Multiply(
 						HeightRatioArg,
@@ -417,13 +415,13 @@ static void BuildTransformVector(
 		return;
 	}
 
-	Em.Output(0, MaterialTranslation::EmitTransformVector(Em, InputValue, TransformSourceBasis, TransformDestBasis, bIsPositionTransform, PeriodicWorldTileSizeValue, FirstPersonInterpolationAlphaValue));
+	Em.Output(0, Em.TransformVector(InputValue, TransformSourceBasis, TransformDestBasis, bIsPositionTransform, PeriodicWorldTileSizeValue, FirstPersonInterpolationAlphaValue));
 }
 
 void UMaterialExpressionTransform::Build(FMaterialEmitter& Em)
 {
-	const EMaterialCommonBasis TransformSourceBasis = UE::MaterialTranslatorUtils::GetMaterialCommonBasis(TransformSourceType);
-	const EMaterialCommonBasis TransformDestBasis = UE::MaterialTranslatorUtils::GetMaterialCommonBasis(TransformType);
+	const EMaterialCommonBasis TransformSourceBasis = MaterialTranslation::GetMaterialCommonBasis(TransformSourceType);
+	const EMaterialCommonBasis TransformDestBasis = MaterialTranslation::GetMaterialCommonBasis(TransformType);
 
 	constexpr bool bIsPositionTransform = false;
 	BuildTransformVector(Em, &Input, TransformSourceBasis, TransformDestBasis, bIsPositionTransform, {}, {});
@@ -441,8 +439,8 @@ void UMaterialExpressionTransformPosition::Build(FMaterialEmitter& Em)
 		FirstPersonInterpolationAlphaValue = Em.InputDefaultFloat(&FirstPersonInterpolationAlpha, ConstFirstPersonInterpolationAlpha);
 	}
 
-	const EMaterialCommonBasis TransformSourceBasis = UE::MaterialTranslatorUtils::GetMaterialCommonBasis(TransformSourceType);
-	const EMaterialCommonBasis TransformDestBasis = UE::MaterialTranslatorUtils::GetMaterialCommonBasis(TransformType);
+	const EMaterialCommonBasis TransformSourceBasis = MaterialTranslation::GetMaterialCommonBasis(TransformSourceType);
+	const EMaterialCommonBasis TransformDestBasis = MaterialTranslation::GetMaterialCommonBasis(TransformType);
 
 	constexpr bool bIsPositionTransform = true;
 	BuildTransformVector(Em, &Input, TransformSourceBasis, TransformDestBasis, bIsPositionTransform, PeriodicWorldTileSizeValue, FirstPersonInterpolationAlphaValue);

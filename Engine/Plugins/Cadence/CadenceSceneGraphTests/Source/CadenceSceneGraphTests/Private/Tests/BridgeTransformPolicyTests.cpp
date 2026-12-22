@@ -298,49 +298,53 @@ BEGIN_DEFINE_CADENCE_SPEC(FBridgeTransformPolicyTests, UE::Cadence::Tests::FSpec
 
 	bool RunInClientPredicts(TFunctionRef<void()> Action)
 	{
-		bool bRan = false;
-		bool bClientPredicts = false;
-		bool bCompleted = false;
-		uint64 InvocationSerial = 0;
-		uint64 ActionInvocationSerial = 0;
-		uint64 InvocationFrame = 0;
-		bool bInvocationResimulating = false;
+		struct FRunState
+		{
+			bool bRan = false;
+			bool bClientPredicts = false;
+			bool bCompleted = false;
+			uint64 InvocationSerial = 0;
+			uint64 ActionInvocationSerial = 0;
+			uint64 InvocationFrame = 0;
+			bool bInvocationResimulating = false;
+		};
+		const TSharedRef<FRunState> State = MakeShared<FRunState>();
 		ON_SCOPE_EXIT
 		{
 			ClientProbe->OnRunBegin = nullptr;
 			ClientProbe->OnRunEnd = nullptr;
 		};
-		ClientProbe->OnRunBegin = [this, &Action, &bRan, &bClientPredicts, &InvocationSerial, &ActionInvocationSerial, &InvocationFrame, &bInvocationResimulating](uint64 Frame, bool bResimulating)
+		ClientProbe->OnRunBegin = [this, Action, State](uint64 Frame, bool bResimulating)
 		{
-			++InvocationSerial;
-			if (!bRan)
+			++State->InvocationSerial;
+			if (!State->bRan)
 			{
-				bRan = true;
-				ActionInvocationSerial = InvocationSerial;
-				InvocationFrame = Frame;
-				bInvocationResimulating = bResimulating;
-				bClientPredicts = TestTrue(TEXT("callback runs in real client predicts"), VersePredicts().IsRunningInClientPredictsContext());
-				if (bClientPredicts)
+				State->bRan = true;
+				State->ActionInvocationSerial = State->InvocationSerial;
+				State->InvocationFrame = Frame;
+				State->bInvocationResimulating = bResimulating;
+				State->bClientPredicts = TestTrue(TEXT("callback runs in real client predicts"), VersePredicts().IsRunningInClientPredictsContext());
+				if (State->bClientPredicts)
 				{
 					Action();
 				}
 			}
 		};
 		// A native callback can return after the VM aborts; only this invocation's Verse end proves it completed.
-		ClientProbe->OnRunEnd = [&bRan, &bCompleted, &InvocationSerial, &ActionInvocationSerial, &InvocationFrame, &bInvocationResimulating](uint64 Frame, bool bResimulating)
+		ClientProbe->OnRunEnd = [State](uint64 Frame, bool bResimulating)
 		{
-			if (bRan && InvocationSerial == ActionInvocationSerial && Frame == InvocationFrame && bResimulating == bInvocationResimulating)
+			if (State->bRan && State->InvocationSerial == State->ActionInvocationSerial && Frame == State->InvocationFrame && bResimulating == State->bInvocationResimulating)
 			{
-				bCompleted = true;
+				State->bCompleted = true;
 			}
 		};
-		for (int32 Tick = 0; Tick < 120 && !bCompleted; ++Tick)
+		for (int32 Tick = 0; Tick < 120 && !State->bCompleted; ++Tick)
 		{
 			Fixture.Tick();
 		}
-		const bool bCallbackRan = TestTrue(TEXT("client predicted callback ran"), bRan);
-		const bool bInvocationCompleted = TestTrue(TEXT("matching client predicted invocation completed"), bCompleted);
-		return bCallbackRan && bClientPredicts && bInvocationCompleted;
+		const bool bCallbackRan = TestTrue(TEXT("client predicted callback ran"), State->bRan);
+		const bool bInvocationCompleted = TestTrue(TEXT("matching client predicted invocation completed"), State->bCompleted);
+		return bCallbackRan && State->bClientPredicts && bInvocationCompleted;
 	}
 
 	bool CheckTransformAccess(verse::transform_component* Transform, int32 ExpectedReadPolicy, int32 ExpectedWritePolicy)
@@ -747,34 +751,36 @@ void FBridgeTransformPolicyTests::Define()
 			{
 				return;
 			}
-			int32 Runs = 0;
-			FTransform Expected, Read, Written;
+			const TSharedRef<int32> Runs = MakeShared<int32>(0);
+			const TSharedRef<FTransform> Expected = MakeShared<FTransform>();
+			const TSharedRef<FTransform> Read = MakeShared<FTransform>();
+			const TSharedRef<FTransform> Written = MakeShared<FTransform>();
 			ON_SCOPE_EXIT
 			{
 				ClientProbe->OnRunBegin = nullptr;
 			};
-			ClientProbe->OnRunBegin = [this, &Runs, &Expected, &Read, &Written](uint64, bool)
+			ClientProbe->OnRunBegin = [this, Runs, Expected, Read, Written](uint64, bool)
 			{
-				if (Runs++ != 0)
+				if ((*Runs)++ != 0)
 				{
 					return;
 				}
-				Expected = ClientTransform->GetGlobalFTransformDirect();
-				Read = ClientTransform->GetGlobalFTransform();
-				FTransform Changed = Read;
+				*Expected = ClientTransform->GetGlobalFTransformDirect();
+				*Read = ClientTransform->GetGlobalFTransform();
+				FTransform Changed = *Read;
 				Changed.AddToTranslation(FVector(125.0, 0.0, 0.0));
 				ClientTransform->SetGlobalFTransform(Changed);
-				Written = ClientTransform->GetGlobalFTransformDirect();
+				*Written = ClientTransform->GetGlobalFTransformDirect();
 			};
-			for (int32 Tick = 0; Tick < 120 && Runs == 0; ++Tick)
+			for (int32 Tick = 0; Tick < 120 && *Runs == 0; ++Tick)
 			{
 				Fixture.Tick();
 			}
 			ClientProbe->OnRunBegin = nullptr;
-			TestTrue(TEXT("client predicted handler ran"), Runs > 0);
-			TestFalse(TEXT("nonidentity pose distinguishes a refused read"), Expected.Equals(FTransform::Identity));
-			TestTrue(TEXT("override allowed the read"), Read.Equals(Expected));
-			TestTrue(TEXT("override allowed the write"), Written.GetLocation().Equals(Expected.GetLocation() + FVector(125.0, 0.0, 0.0), 0.01));
+			TestTrue(TEXT("client predicted handler ran"), *Runs > 0);
+			TestFalse(TEXT("nonidentity pose distinguishes a refused read"), Expected->Equals(FTransform::Identity));
+			TestTrue(TEXT("override allowed the read"), Read->Equals(*Expected));
+			TestTrue(TEXT("override allowed the write"), Written->GetLocation().Equals(Expected->GetLocation() + FVector(125.0, 0.0, 0.0), 0.01));
 			TestTrue(TEXT("override preserved root movement ownership"), ClientCharacter->GetCharacterMovement() && ClientCharacter->GetRootComponent()
 				&& ClientCharacter->GetCharacterMovement()->UpdatedComponent == ClientCharacter->GetRootComponent());
 		});
@@ -3185,8 +3191,8 @@ void FBridgeTransformPolicyTests::Define()
 				}
 				FCadenceSourceState BeforePause;
 				FRecordedMovementSlot BeforePauseSlot;
-				bool bSampledPhase = false;
-				uint64 PhaseFrame = 0;
+				const TSharedRef<bool> bSampledPhase = MakeShared<bool>(false);
+				const TSharedRef<uint64> PhaseFrame = MakeShared<uint64>(0);
 				StateCache->TrackPredictedState(ClientTransform, IReplicatedMovementHandler::EPredictedAccess::Read);
 				StateCache->SyncTrackedObjects();
 				{
@@ -3198,21 +3204,21 @@ void FBridgeTransformPolicyTests::Define()
 						Controller->AcknowledgedPawn = SavedAcknowledgedPawn;
 						ClientProbe->OnRunEnd = nullptr;
 					};
-					ClientProbe->OnRunEnd = [&bSampledPhase, &PhaseFrame](uint64 Frame, bool bResimulating)
+					ClientProbe->OnRunEnd = [bSampledPhase, PhaseFrame](uint64 Frame, bool bResimulating)
 					{
-						if (!bSampledPhase && !bResimulating)
+						if (!*bSampledPhase && !bResimulating)
 						{
-							bSampledPhase = true;
-							PhaseFrame = Frame;
+							*bSampledPhase = true;
+							*PhaseFrame = Frame;
 						}
 					};
-					Fixture.TickUntil([&bSampledPhase]()
+					Fixture.TickUntil([bSampledPhase]()
 					{
-						return bSampledPhase;
+						return *bSampledPhase;
 					}, 120);
 				}
-				if (!TestTrue(TEXT("real forward phase produced captured movement poses"), bSampledPhase)
-					|| !TestTrue(TEXT("forward frame captured the bound source's phase history"), StateCache->ReadCapturedState(ClientTransform, PhaseFrame + 1, BeforePause))
+				if (!TestTrue(TEXT("real forward phase produced captured movement poses"), *bSampledPhase)
+					|| !TestTrue(TEXT("forward frame captured the bound source's phase history"), StateCache->ReadCapturedState(ClientTransform, *PhaseFrame + 1, BeforePause))
 					|| !ReadMovementSlot(BeforePause, BeforePauseSlot)
 					|| !TestEqual(TEXT("phase sampling preserved the correction timestamp"), ClientData->CurrentTimeStamp, CorrectionTimeStamp)
 					|| !TestTrue(TEXT("phase sampling preserved the recorded CMC endpoint"), BeforePauseSlot.Predicted.GetLocation().Equals(Root->GetComponentLocation(), 0.01)
@@ -3221,7 +3227,7 @@ void FBridgeTransformPolicyTests::Define()
 				{
 					return;
 				}
-				const uint64 RetainedFrame = PhaseFrame + 1;
+				const uint64 RetainedFrame = *PhaseFrame + 1;
 				CaptureFrame = FMath::Max(CaptureFrame, RetainedFrame);
 				CaptureSeconds = World->GetTimeSeconds();
 				const FVector LocalBeforePause = ClientTransform->GetLocalFTransformDirect().GetLocation();

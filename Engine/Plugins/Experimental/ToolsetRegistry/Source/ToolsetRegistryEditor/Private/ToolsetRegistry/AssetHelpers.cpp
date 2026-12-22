@@ -45,6 +45,9 @@
 #include "SubobjectDataBlueprintFunctionLibrary.h"
 #include "SubobjectDataHandle.h"
 #include "SubobjectDataSubsystem.h"
+#include "ToolsetRegistry/ObjectAccess.h"
+#include "ToolsetRegistry/SoftObjectPathSafe.h"
+#include "UObject/GarbageCollection.h"
 #include "ToolsetRegistry/ToolCallExceptionHandler.h"
 #include "ToolsetRegistry/ToolsetLibrary.h"
 #include "UObject/Package.h"
@@ -537,8 +540,25 @@ namespace UE::ToolsetRegistry
 
 	UObject* LoadAssetForDiff(const FString& AssetPath, UClass* ExpectedClass)
 	{
+		// Diffing exports the asset, which finds objects, so it cannot run during a package save or the object hash lock.
+		if (!UE::IsFindObjectAllowed())
+		{
+			UKismetSystemLibrary::RaiseScriptError(UE::ToolsetRegistry::MakeUnsafeReadError(AssetPath, TEXT("diffed")));
+			return nullptr;
+		}
+
 		const FSoftObjectPath ObjectPath = NormalizeAssetPath(AssetPath);
-		UObject* Asset = ObjectPath.IsValid() ? ObjectPath.TryLoad() : nullptr;
+		UObject* Asset = nullptr;
+		if (ObjectPath.IsValid())
+		{
+			TValueOrError<UObject*, FString> Resolved = UE::ToolsetRegistry::TryLoadSafe(ObjectPath);
+			if (Resolved.HasError())
+			{
+				UKismetSystemLibrary::RaiseScriptError(Resolved.StealError());
+				return nullptr;
+			}
+			Asset = Resolved.GetValue();
+		}
 		if (!Asset)
 		{
 			UKismetSystemLibrary::RaiseScriptError(
@@ -703,6 +723,14 @@ namespace UE::ToolsetRegistry
 		UClass* ActorClass = Actor->GetClass();
 		const bool bIsCdo = (Actor == ActorClass->GetDefaultObject());
 		UBlueprint* Blueprint = bIsCdo ? UBlueprintEditorLibrary::GetBlueprintAsset(Actor->GetOuter()) : nullptr;
+
+		// Each property read creates an exception capture object, which the object hash lock forbids. For a Blueprint
+		// default object, gathering components also creates missing component override templates.
+		if (IsGarbageCollectingAndLockingUObjectHashTables() || (Blueprint && !UE::IsFindObjectAllowed()))
+		{
+			UKismetSystemLibrary::RaiseScriptError(MakeUnsafeReadError(FString::Printf(TEXT("State of %s"), *Actor->GetName()), TEXT("read")));
+			return MakeShared<FJsonObject>();
+		}
 
 		FString ClassPath;
 		TOptional<FString> GenClassPath;

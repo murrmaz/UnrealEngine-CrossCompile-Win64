@@ -17,6 +17,7 @@
 #include "Materials/Translation/MaterialFrontend.h"
 #include "Materials/Translation/MaterialGraph.h"
 #include "Materials/Translation/MaterialModuleData.h"
+#include "Materials/Translation/MaterialTranslator.h"
 #include "MIR/MIRModule.h"
 #include "MIR/MIRModuleAnalyzer.h"
 #include "MIR/MIRUserData.h"
@@ -133,6 +134,20 @@ TArray<FTranslationError> FormatModuleErrors(const FMaterialFrontend& Frontend);
 // expressions they come from, and its layer stack to the material resource of the platform. Call it on the game thread,
 // as the editor reads the expressions and the resource there.
 void PublishTranslationFeedback(FTranslationFeedback&& Feedback, const FMaterialModuleParams& Params, TArray<FString>* OutCompileErrors, TArray<TObjectPtr<UMaterialExpression>>* OutErrorExpressions);
+
+// Translates the material to MIR and lowers the module to HLSL, through the translation DDC unless
+// Params.bForceDisableTranslationDDC is set. bOutWasCacheHit tells whether the DDC served the result. A cancelled
+// translation is not stored in the DDC.
+EMaterialTranslationResult TranslateMaterialToHLSL_MIR(const FTranslateMaterialParams& Params, FMaterialCompilationOutput& OutCompilationOutput, TRefCountPtr<FSharedShaderCompilerEnvironment>& OutMaterialEnvironment, bool& bOutWasCacheHit);
+
+// Whether the default Substrate or texture kind translator stands in for a missing one, as in a process without Engine.
+// Such translations can differ from those with the installed translators, so they are cached under their own DDC keys.
+bool IsUsingDefaultTranslators();
+
+// Brings the function call expressions nested in the layer and blend functions of the material up to date with the
+// functions they call, as the layers expression builds those functions without a call expression of its own that would.
+// Call it on the game thread, before the expression graph is built.
+void UpdateMaterialLayerFunctions(const FMaterialModuleParams& Params);
 
 } // namespace MaterialTranslation::Private
 

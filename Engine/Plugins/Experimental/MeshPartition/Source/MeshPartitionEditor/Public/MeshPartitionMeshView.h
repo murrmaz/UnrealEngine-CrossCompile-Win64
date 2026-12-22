@@ -8,6 +8,7 @@
 #include "DynamicMesh/DynamicMeshAttributeSet.h"
 #include "MeshPartitionMeshData.h"
 #include "Misc/EnumClassFlags.h"
+#include "Util/FlatHashMap.h"
 
 namespace UE::MeshPartition
 {
@@ -43,10 +44,9 @@ enum class EMeshViewComponents : int32
 ENUM_CLASS_FLAGS(EMeshViewComponents);
 
 /**
-* Subclass of FDynamicSubmesh3 which allows remapping of the base mesh pointer.
-* This is a very dangerous operation which is only possible because of the invariants established
-* through the MegaMesh system. Remapping only occurs when caching is deemed possible, which is
-* guaranteed to produce an identical base FDynamicMesh3. Thus, all the mappings are consistent.
+* Editable FDynamicMesh3 copy of some triangles of an FMeshData, with maps between submesh and source vertices.
+* RemapToParentMesh points a cached submesh at a new source mesh, which is valid *only* because
+* a submesh is cached only when the new source mesh is identical, so the vertex maps still hold.
 */
 struct FDynamicSubmesh
 {
@@ -62,10 +62,17 @@ public:
 	const Geometry::FDynamicMesh3& GetSubmesh() const { return Mesh; }
 	Geometry::FDynamicMesh3& GetSubmesh() { return Mesh; }
 
-	int MapVertexToSubmesh(int VertexID) const { return VertexMap.GetTo(VertexID); }
+	int MapVertexToSubmesh(int VertexID) const
+	{
+		const int32* SubmeshVID = SourceToSubmeshVertex.Find(VertexID);
+		return SubmeshVID ? *SubmeshVID : INDEX_NONE;
+	}
 
 	bool VertexExistsInBaseMesh(int VertexID) const;
-	int MapVertexToBaseMesh(int VertexID) const { return VertexMap.GetFrom(VertexID); }
+	int MapVertexToBaseMesh(int VertexID) const
+	{
+		return SubmeshToSourceVertex.IsValidIndex(VertexID) ? SubmeshToSourceVertex[VertexID] : INDEX_NONE;
+	}
 
 	void RemapToParentMesh(const FMeshData& InNewSourceMesh);
 
@@ -73,9 +80,9 @@ public:
 
 	SIZE_T GetByteCount() const
 	{
-		return Mesh.GetByteCount() 
-			+ VertexMap.GetAllocatedSize()
-			+ TriangleMap.GetAllocatedSize()
+		return Mesh.GetByteCount()
+			+ SourceToSubmeshVertex.GetAllocatedSize()
+			+ SubmeshToSourceVertex.GetAllocatedSize()
 			+ EdgesOnSubmeshBoundary.GetAllocatedSize();
 	}
 
@@ -85,11 +92,11 @@ public:
 
 	Geometry::FDynamicMesh3 Mesh;
 
-	/** Maps vertices to/from the source mesh from/to vertices in the submesh */
-	Geometry::FIndexMapi VertexMap;
+	/** Submesh vertex of each source mesh vertex in the submesh */
+	Geometry::TFlatHashMap<int32, int32> SourceToSubmeshVertex;
 
-	/** Maps source mesh triangles to submesh triangles */
-	TMap<int, int> TriangleMap;
+	/** Source mesh vertex of each submesh vertex at construction, indexed by submesh VID */
+	TArray<int32> SubmeshToSourceVertex;
 
 	/**
 	* Remember the edges which used to be the boundary edges of the submesh. (VertexIDs are in the source mesh)

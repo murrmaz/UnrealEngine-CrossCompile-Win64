@@ -28,7 +28,7 @@
 #include "Materials/MaterialExpressionTextureSampleParameterVolume.h"
 #include "Materials/MaterialParameters.h"
 #include "Materials/Translation/MaterialEmitter.h"
-#include "Materials/Translation/Utility.h"
+#include "Materials/Translation/MaterialExpressionHelpers.h"
 #include "UObject/UObjectGlobals.h"
 #include <atomic>
 

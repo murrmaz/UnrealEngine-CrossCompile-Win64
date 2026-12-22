@@ -38,6 +38,8 @@ public:
 		USkinnedMeshComponent* InComponent,
 		FSkeletalMeshRenderData* InRenderData,
 		int32 InLODIndex,
+		const FMorphTargetWeightMap& InActiveMorphTargets,
+		TConstArrayView<float> InMorphTargetWeights,
 		EPreviousBoneTransformUpdateMode InPreviousBoneTransformUpdateMode,
 		FSkeletalMeshObjectNanite* InMeshObject);
 
@@ -46,8 +48,13 @@ public:
 		const USkinnedAsset* InSkinnedAsset,
 		FSkeletalMeshRenderData* InRenderData,
 		int32 InLODIndex,
+		const FMorphTargetWeightMap& InActiveMorphTargets,
+		TConstArrayView<float> InMorphTargetWeights,
 		EPreviousBoneTransformUpdateMode InPreviousBoneTransformUpdateMode,
 		FSkeletalMeshObjectNanite* InMeshObject);
+
+	/** Whether the other update weights the same morph targets by the same amounts. */
+	bool HasSameMorphTargets(const FDynamicSkelMeshObjectDataNanite& Other) const;
 
 	// Current reference pose to local space transforms
 	TArray<FMatrix44f> ReferenceToLocal;
@@ -73,6 +80,11 @@ public:
 	TMap<int32, FClothSimulData> ClothingSimData;
 	FMatrix ClothObjectLocalToWorld = FMatrix::Identity;
 	float ClothBlendWeight = 0.0f;
+
+	/** Morph targets of the update that are weighted and have data on the LOD, by morph index; empty unless the mesh object uses morph targets. */
+	FMorphTargetWeightMap ActiveMorphTargets;
+	/** All morph target weights of the update; empty unless a morph target is active. */
+	TArray<float> MorphTargetWeights;
 
 	uint32 BoneTransformFrameNumber;
 	uint32 RevisionNumber;
@@ -154,6 +166,12 @@ public:
 		}
 	}
 
+	/** Whether updates carry morph target weights for the skinning deformation inputs to blend. */
+	bool UsesMorphTargets() const
+	{
+		return bUsesMorphTargets;
+	}
+
 #if RHI_RAYTRACING	
 	FRayTracingGeometry RayTracingGeometry;
 	
@@ -188,6 +206,12 @@ private:
 	void ProcessUpdatedDynamicData(FRHICommandList& RHICmdList, FGPUSkinCache* GPUSkinCache);
 	void UpdateBoneData(FRHICommandList& RHICmdList);
 	void InitNaniteCloth(const FSkinnedMeshSceneProxyDesc& InMeshDesc);
+	void InitMorphTargets();
+
+	/** Whether updates carry morph target weights for the skinning deformation inputs to blend. Decided when the mesh object is created. */
+	bool bUsesMorphTargets = false;
+	/** Whether the latest update changed the LOD or the morph target weights. */
+	bool bMorphNeedsUpdate = false;
 
 	struct FSkeletalMeshObjectLOD
 	{

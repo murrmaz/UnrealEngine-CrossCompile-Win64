@@ -245,7 +245,7 @@
 #include "Materials/MaterialExpressionWorldPosition.h"
 #include "Materials/MaterialFunctionEditorOnlyData.h"
 #include "Materials/Translation/MaterialEmitter.h"
-#include "Materials/Translation/Utility.h"
+#include "Materials/Translation/MaterialTranslationQueries.h"
 #include "Shader/ShaderValueCodegen.h"
 #endif
 
@@ -929,7 +929,7 @@ FName UMaterialExpressionRuntimeVirtualTextureSample::GetInputName(int32 InputIn
 	switch (InputIndex)
 	{
 	case 1:
-		return UE::MaterialTranslatorUtils::GetWorldPositionInputName(WorldPositionOriginType);
+		return MaterialTranslation::GetWorldPositionInputName(WorldPositionOriginType);
 	case 2:
 		if (MipValueMode == RVTMVM_MipLevel)
 		{
@@ -1169,7 +1169,7 @@ int32 UMaterialExpressionRuntimeVirtualTextureSample::Compile(class FMaterialCom
 		}
 		else
 		{
-			WorldPositionIndex = Compiler->WorldPosition(UE::MaterialTranslatorUtils::GetWorldPositionTypeWithOrigin(WorldPositionOriginType));
+			WorldPositionIndex = Compiler->WorldPosition(MaterialTranslation::GetWorldPositionTypeWithOrigin(WorldPositionOriginType));
 			ensure(WorldPositionIndex != INDEX_NONE);
 		}
 		
@@ -6177,7 +6177,7 @@ int32 FMaterialExpressionAbsTranslation::Compile(FMaterialCompiler* Compiler, in
 #if WITH_EDITOR
 int32 FMaterialExpressionTransformTranslation::Compile(FMaterialCompiler* Compiler, int32 OutputIndex)
 {
-	using namespace UE::MaterialTranslatorUtils;
+	using namespace MaterialTranslation;
 
 	UMaterialExpressionTransform& Transform = GetOwner();
 	int32 Result = INDEX_NONE;
@@ -6205,7 +6205,7 @@ int32 FMaterialExpressionTransformTranslation::Compile(FMaterialCompiler* Compil
 #if WITH_EDITOR
 int32 FMaterialExpressionTransformPositionTranslation::Compile(FMaterialCompiler* Compiler, int32 OutputIndex)
 {
-	using namespace UE::MaterialTranslatorUtils;
+	using namespace MaterialTranslation;
 
 	UMaterialExpressionTransformPosition& TransformPosition = GetOwner();
 	if(!TransformPosition.Input.GetTracedInput().Expression)
@@ -7116,8 +7116,8 @@ int32 UMaterialExpressionCustom::Compile(class FMaterialCompiler* Compiler, int3
 	// in the custom HLSL, rather than using the input pin value.  The fixup function has a parser that is aware of HLSL syntax, and able to tokenize out
 	// identifiers, and handle symbol sequences (such as Input.ID or Input.Fetch) that will be substituted into SceneTextureFetch calls.
 	TArray<int8> SceneTextureInfo;
-	TArray<UE::MaterialTranslatorUtils::FCustomHLSLSceneTextureRef> ScannedSceneTextureRefsUnused;
-	UE::MaterialTranslatorUtils::CustomExpressionSceneTextureInputFixup(this, *Code, SceneTextureInfo, ScannedSceneTextureRefsUnused);
+	TArray<MaterialTranslation::FCustomHLSLSceneTextureRef> ScannedSceneTextureRefsUnused;
+	MaterialTranslation::CustomExpressionSceneTextureInputFixup(this, *Code, SceneTextureInfo, ScannedSceneTextureRefsUnused);
 
 	for( int32 i=0;i<Inputs.Num();i++ )
 	{
@@ -7166,8 +7166,8 @@ int32 UMaterialExpressionCustom::CompilePreview(class FMaterialCompiler* Compile
 	TArray<int32> CompiledInputs;
 
 	TArray<int8> SceneTextureInfo;
-	TArray<UE::MaterialTranslatorUtils::FCustomHLSLSceneTextureRef> ScannedSceneTextureRefsUnused;
-	UE::MaterialTranslatorUtils::CustomExpressionSceneTextureInputFixup(this, *Code, SceneTextureInfo, ScannedSceneTextureRefsUnused);
+	TArray<MaterialTranslation::FCustomHLSLSceneTextureRef> ScannedSceneTextureRefsUnused;
+	MaterialTranslation::CustomExpressionSceneTextureInputFixup(this, *Code, SceneTextureInfo, ScannedSceneTextureRefsUnused);
 
 	for (int32 i = 0; i < Inputs.Num(); i++)
 	{
@@ -10254,7 +10254,7 @@ FName UMaterialExpressionDistanceToNearestSurface::GetInputName(int32 InputIndex
 {
 	if (GetInput(InputIndex) == &Position)
 	{
-		return UE::MaterialTranslatorUtils::GetWorldPositionInputName(WorldPositionOriginType);
+		return MaterialTranslation::GetWorldPositionInputName(WorldPositionOriginType);
 	}
 
 	return Super::GetInputName(InputIndex);
@@ -10284,7 +10284,7 @@ int32 UMaterialExpressionDistanceToNearestSurface::Compile(class FMaterialCompil
 	}
 	else 
 	{
-		PositionArg = Compiler->WorldPosition(UE::MaterialTranslatorUtils::GetWorldPositionTypeWithOrigin(WorldPositionOriginType));
+		PositionArg = Compiler->WorldPosition(MaterialTranslation::GetWorldPositionTypeWithOrigin(WorldPositionOriginType));
 	}
 
 	return Compiler->DistanceToNearestSurface(PositionArg, WorldPositionOriginType);
@@ -10368,7 +10368,7 @@ FName UMaterialExpressionDistanceFieldGradient::GetInputName(int32 InputIndex) c
 {
 	if (GetInput(InputIndex) == &Position)
 	{
-		return UE::MaterialTranslatorUtils::GetWorldPositionInputName(WorldPositionOriginType);
+		return MaterialTranslation::GetWorldPositionInputName(WorldPositionOriginType);
 	}
 
 	return Super::GetInputName(InputIndex);
@@ -10398,7 +10398,7 @@ int32 UMaterialExpressionDistanceFieldGradient::Compile(class FMaterialCompiler*
 	}
 	else 
 	{
-		PositionArg = Compiler->WorldPosition(UE::MaterialTranslatorUtils::GetWorldPositionTypeWithOrigin(WorldPositionOriginType));
+		PositionArg = Compiler->WorldPosition(MaterialTranslation::GetWorldPositionTypeWithOrigin(WorldPositionOriginType));
 	}
 
 	return Compiler->DistanceFieldGradient(PositionArg, WorldPositionOriginType);
@@ -10417,7 +10417,7 @@ FName UMaterialExpressionDistanceFieldApproxAO::GetInputName(int32 InputIndex) c
 {
 	if (GetInput(InputIndex) == &Position)
 	{
-		return UE::MaterialTranslatorUtils::GetWorldPositionInputName(WorldPositionOriginType);
+		return MaterialTranslation::GetWorldPositionInputName(WorldPositionOriginType);
 	}
 
 	return Super::GetInputName(InputIndex);
@@ -10447,7 +10447,7 @@ int32 UMaterialExpressionDistanceFieldApproxAO::Compile(class FMaterialCompiler*
 	}
 	else
 	{
-		PositionArg = Compiler->WorldPosition(UE::MaterialTranslatorUtils::GetWorldPositionTypeWithOrigin(WorldPositionOriginType));
+		PositionArg = Compiler->WorldPosition(MaterialTranslation::GetWorldPositionTypeWithOrigin(WorldPositionOriginType));
 	}
 
 	int32 NormalArg = INDEX_NONE;
@@ -10481,7 +10481,7 @@ FName UMaterialExpressionSamplePhysicsVectorField::GetInputName(int32 InputIndex
 {
 	if (GetInput(InputIndex) == &WorldPosition)
 	{
-		return UE::MaterialTranslatorUtils::GetWorldPositionInputName(WorldPositionOriginType);
+		return MaterialTranslation::GetWorldPositionInputName(WorldPositionOriginType);
 	}
 
 	return Super::GetInputName(InputIndex);
@@ -10511,7 +10511,7 @@ int32 UMaterialExpressionSamplePhysicsVectorField::Compile(class FMaterialCompil
 	}
 	else
 	{
-		PositionArg = Compiler->WorldPosition(UE::MaterialTranslatorUtils::GetWorldPositionTypeWithOrigin(WorldPositionOriginType));
+		PositionArg = Compiler->WorldPosition(MaterialTranslation::GetWorldPositionTypeWithOrigin(WorldPositionOriginType));
 	}
 
 	return Compiler->ProcessPhysicsField(PositionArg, WorldPositionOriginType, EFieldOutputType::Field_Output_Vector, static_cast<uint8>(FieldTarget), true);
@@ -10536,7 +10536,7 @@ int32 UMaterialExpressionEvalPhysicsVectorField::Compile(class FMaterialCompiler
 	}
 	else
 	{
-		PositionArg = Compiler->WorldPosition(UE::MaterialTranslatorUtils::GetWorldPositionTypeWithOrigin(WorldPositionOriginType));
+		PositionArg = Compiler->WorldPosition(MaterialTranslation::GetWorldPositionTypeWithOrigin(WorldPositionOriginType));
 	}
 
 	return Compiler->ProcessPhysicsField(PositionArg, WorldPositionOriginType, EFieldOutputType::Field_Output_Vector, static_cast<uint8>(FieldTarget), false);
@@ -10555,7 +10555,7 @@ FName UMaterialExpressionSamplePhysicsScalarField::GetInputName(int32 InputIndex
 {
 	if (GetInput(InputIndex) == &WorldPosition)
 	{
-		return UE::MaterialTranslatorUtils::GetWorldPositionInputName(WorldPositionOriginType);
+		return MaterialTranslation::GetWorldPositionInputName(WorldPositionOriginType);
 	}
 
 	return Super::GetInputName(InputIndex);
@@ -10585,7 +10585,7 @@ int32 UMaterialExpressionSamplePhysicsScalarField::Compile(class FMaterialCompil
 	}
 	else
 	{
-		PositionArg = Compiler->WorldPosition(UE::MaterialTranslatorUtils::GetWorldPositionTypeWithOrigin(WorldPositionOriginType));
+		PositionArg = Compiler->WorldPosition(MaterialTranslation::GetWorldPositionTypeWithOrigin(WorldPositionOriginType));
 	}
 
 	return Compiler->ProcessPhysicsField(PositionArg, WorldPositionOriginType, EFieldOutputType::Field_Output_Scalar, static_cast<uint8>(FieldTarget), true);
@@ -10610,7 +10610,7 @@ int32 UMaterialExpressionEvalPhysicsScalarField::Compile(class FMaterialCompiler
 	}
 	else
 	{
-		PositionArg = Compiler->WorldPosition(UE::MaterialTranslatorUtils::GetWorldPositionTypeWithOrigin(WorldPositionOriginType));
+		PositionArg = Compiler->WorldPosition(MaterialTranslation::GetWorldPositionTypeWithOrigin(WorldPositionOriginType));
 	}
 
 	return Compiler->ProcessPhysicsField(PositionArg, WorldPositionOriginType, EFieldOutputType::Field_Output_Scalar, static_cast<uint8>(FieldTarget), false);
@@ -10629,7 +10629,7 @@ FName UMaterialExpressionSamplePhysicsIntegerField::GetInputName(int32 InputInde
 {
 	if (GetInput(InputIndex) == &WorldPosition)
 	{
-		return UE::MaterialTranslatorUtils::GetWorldPositionInputName(WorldPositionOriginType);
+		return MaterialTranslation::GetWorldPositionInputName(WorldPositionOriginType);
 	}
 
 	return Super::GetInputName(InputIndex);
@@ -10659,7 +10659,7 @@ int32 UMaterialExpressionSamplePhysicsIntegerField::Compile(class FMaterialCompi
 	}
 	else
 	{
-		PositionArg = Compiler->WorldPosition(UE::MaterialTranslatorUtils::GetWorldPositionTypeWithOrigin(WorldPositionOriginType));
+		PositionArg = Compiler->WorldPosition(MaterialTranslation::GetWorldPositionTypeWithOrigin(WorldPositionOriginType));
 	}
 
 	return Compiler->ProcessPhysicsField(PositionArg, WorldPositionOriginType, EFieldOutputType::Field_Output_Integer, static_cast<uint8>(FieldTarget), true);
@@ -10684,7 +10684,7 @@ int32 UMaterialExpressionEvalPhysicsIntegerField::Compile(class FMaterialCompile
 	}
 	else
 	{
-		PositionArg = Compiler->WorldPosition(UE::MaterialTranslatorUtils::GetWorldPositionTypeWithOrigin(WorldPositionOriginType));
+		PositionArg = Compiler->WorldPosition(MaterialTranslation::GetWorldPositionTypeWithOrigin(WorldPositionOriginType));
 	}
 
 	return Compiler->ProcessPhysicsField(PositionArg, WorldPositionOriginType, EFieldOutputType::Field_Output_Integer, static_cast<uint8>(FieldTarget), false);
@@ -11341,7 +11341,7 @@ int32 FMaterialExpressionSkyAtmosphereLightIlluminanceTranslation::Compile(class
 	}
 	else
 	{
-		WorldPositionInput = Compiler->WorldPosition(UE::MaterialTranslatorUtils::GetWorldPositionTypeWithOrigin(Illuminance.WorldPositionOriginType));
+		WorldPositionInput = Compiler->WorldPosition(MaterialTranslation::GetWorldPositionTypeWithOrigin(Illuminance.WorldPositionOriginType));
 	}
 	return Compiler->SkyAtmosphereLightIlluminance(WorldPositionInput, Illuminance.WorldPositionOriginType, Illuminance.LightIndex);
 }
@@ -11414,7 +11414,7 @@ int32 FMaterialExpressionSkyAtmosphereAerialPerspectiveTranslation::Compile(clas
 	}
 	else
 	{
-		WorldPositionInput = Compiler->WorldPosition(UE::MaterialTranslatorUtils::GetWorldPositionTypeWithOrigin(AerialPerspective.WorldPositionOriginType));
+		WorldPositionInput = Compiler->WorldPosition(MaterialTranslation::GetWorldPositionTypeWithOrigin(AerialPerspective.WorldPositionOriginType));
 	}
 	return Compiler->SkyAtmosphereAerialPerspective(WorldPositionInput, AerialPerspective.WorldPositionOriginType);
 }

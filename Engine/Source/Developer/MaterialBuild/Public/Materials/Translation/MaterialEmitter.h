@@ -11,13 +11,13 @@
 #include "Materials/MaterialParameters.h"
 #include "MaterialShared.h"
 #include "Templates/Function.h"
-#include "Materials/Translation/MaterialBuiltinNames.h"
+#include "Materials/Translation/MaterialBuiltins.h"
+#include "Materials/Translation/MaterialTranslationQueries.h"
 
 struct FExpressionOutput;
 struct FMaterialGraph;
 struct FMaterialModuleParams;
 struct FMaterialSubgraphContext;
-struct FMaterialSubgraphDeclaration;
 class UCurveLinearColorAtlas;
 class UFont;
 class UMaterialAggregate;
@@ -97,13 +97,6 @@ enum class EMaterialUniformSourceKind : uint8
 	MaterialLayerSlotTable,
 };
 
-// Whether a material output is computed per-vertex or per-pixel.
-enum class EMaterialOutputFrequency
-{
-	PerVertex,
-	PerPixel,
-};
-
 // Where a custom output group is evaluated.
 enum class EMaterialCustomOutputEvaluation : uint8
 {
@@ -114,55 +107,65 @@ enum class EMaterialCustomOutputEvaluation : uint8
 	DedicatedEntryPoint,
 };
 
-namespace MaterialTranslation
-{
-
-// Returns the HLSL name of the material uniform buffer in the given shader stage, for externs reading uniforms.
-inline const TCHAR* GetMaterialUBName(MIR::EStage Stage)
-{
-	return Stage == MIR::Stage_Vertex ? TEXT("__Material_UB_VS__") : TEXT("__Material_UB__");
-}
-
-} // namespace MaterialTranslation
-
-// Kinds of frontend objects: assets the code reads members of, which have no value in the generated code.
-enum class EMaterialObject : uint8
-{
-	// e.g. Weather.WindSpeed
-	ParameterCollection,
-
-	// e.g. Surface.Sample(UV)
-	MaterialCacheTag,
-
-	// e.g. Landscape.Sample(UV)
-	RuntimeVirtualTexture,
-
-	// e.g. Gradient.Sample(Time)
-	CurveAtlasRow,
-};
-
-// A frontend object. Only its members are read; the object itself reaching the generated code is an error.
-struct FMaterialObject
-{
-	EMaterialObject Kind = EMaterialObject::ParameterCollection;
-
-	// A UMaterialParameterCollection, UMaterialCacheVirtualTextureTag (null for the default tag), URuntimeVirtualTexture
-	// or UCurveLinearColorAtlas.
-	UObject* Asset = nullptr;
-
-	// The material parameter the object comes from, so instances can override it. NAME_None if none.
-	FName ParameterName;
-
-	// The row (float) of a curve atlas row, null for other kinds.
-	MIR::FValue* Value = nullptr;
-
-	MIR::EPrecisionFlags Precision = MIR::EPrecisionFlags::None;
-};
-
 struct FMaterialSubgraphOutputMapping
 {
 	UMaterialExpression* Expression;
 	int32 OutputIndex;
+};
+
+// Where one input of a subgraph scope gets its value.
+struct FMaterialSubgraphInput
+{
+	// The connection the input reads, resolved in the scope the subgraph is declared in. Null when the input reads a
+	// nested scope, a bound value or nothing.
+	const FExpressionInput* Connection = nullptr;
+
+	// For an input of a nested scope (see FMaterialSubgraphDeclaration::NestedScopes): when not INDEX_NONE, the input reads
+	// output NestedScopeOutputIndex of this nested scope of the same declaration, and Connection is ignored.
+	int32 NestedScope = INDEX_NONE;
+	int32 NestedScopeOutputIndex = 0;
+
+	// The expression inside the scope that reads this input, e.g. the function input expression of a material function.
+	// See FMaterialEmitter::FindSubgraphInput.
+	const UMaterialExpression* Reader = nullptr;
+
+	// When not null, the value the input reads, and Connection and NestedScope are ignored.
+	MIR::FValue* BoundValue = nullptr;
+};
+
+// Describes a subgraph scope, see FMaterialEmitter::Subgraph.
+struct FMaterialSubgraphDeclaration
+{
+	// User-friendly label for the scope (e.g. the called function asset's name), shown in error callstacks. NAME_None
+	// falls back to the name of the declaring expression.
+	FName Name;
+
+	// The inputs of the scope. Their indices are the ones FMaterialEmitter::TrySubgraphInput takes.
+	TConstArrayView<FMaterialSubgraphInput> Inputs;
+
+	// Outputs[i] is the inner expression that produces output i of the scope.
+	TConstArrayView<FMaterialSubgraphOutputMapping> Outputs;
+
+	// When not empty, parallel to Outputs: the nested scope Outputs[i].Expression builds in, INDEX_NONE for the scope itself.
+	TConstArrayView<int32> OutputNestedScopes;
+
+	// Layer/blend owner of the material parameters built in the scope.
+	FMaterialParameterInfo ParameterOwner;
+
+	// The material function whose expressions build in the scope, if any. Its parameter overrides apply to the parameters
+	// built in the scope and in the scopes nested in it.
+	UMaterialFunctionInterface* Function = nullptr;
+
+	// Precision requested for the values the function outputs of the scope produce, see FMaterialEmitter::GetSubgraphOutputPrecision.
+	MIR::EPrecisionFlags OutputPrecision = MIR::EPrecisionFlags::None;
+
+	// Whether Function owns the static parameters built in the scope and in the scopes nested in it, so that the static
+	// parameters of the material do not reach them.
+	bool bOwnsStaticParameters = false;
+
+	// Scopes declared by the same expression inside this one, e.g. the layers and blends of a layer stack. Their inputs
+	// and the outputs of this scope refer to them by index. A nested scope has no nested scopes of its own.
+	TConstArrayView<FMaterialSubgraphDeclaration> NestedScopes;
 };
 
 // The material frontend emitter. It builds on MIR::FEmitter, which only knows the generic IR, and adds everything
@@ -905,6 +908,12 @@ public:
 	// Emits and returns the world space pixel normal value (float3).
 	UE_API MIR::FValueRef PixelNormalWS();
 
+	// Transforms InputValue, a vector or a position (bIsPositionTransform), from TransformSourceBasis to TransformDestBasis.
+	// A scalar in tangent space is a height along the normal. Returns a float3, or a double3 for a position in world space.
+	// The periodic world and first person bases need PeriodicWorldTileSizeValue and FirstPersonInterpolationAlphaValue.
+	// Positions have no tangent basis, and the first person basis is only a destination.
+	UE_API MIR::FValueRef TransformVector(MIR::FValueRef InputValue, EMaterialCommonBasis TransformSourceBasis, EMaterialCommonBasis TransformDestBasis, bool bIsPositionTransform, MIR::FValueRef PeriodicWorldTileSizeValue = {}, MIR::FValueRef FirstPersonInterpolationAlphaValue = {});
+
 	// Emits an exposed view property (camera position, view size, field of view, …); bInvProperty returns its inverse.
 	UE_API MIR::FValueRef ViewProperty(EMaterialExposedViewProperty Property, bool bInvProperty = false);
 
@@ -918,54 +927,6 @@ public:
 	UE_API MIR::FValueRef CustomPrimitiveDataFloat4(int32 Index, const UMaterialExpression* SourceExpression = nullptr);
 
 	/*---------------------------------- Material outputs ------------------------------*/
-
-	// Material output a root output implements.
-	struct FOutputInfo
-	{
-		// The material property set, MP_CustomOutput for custom outputs.
-		EMaterialProperty Property;
-
-		// Whether the output is evaluated per-vertex or per-pixel.
-		EMaterialOutputFrequency Frequency;
-	};
-
-	// Models a group of custom outputs.
-	// Custom outputs are user-created and supplement the base outputs in the material (Normal, BaseColor, etc)
-	struct FCustomOutputGroup
-	{
-		// Name of the custom output group, e.g. "TangentOutput".
-		FStringView Name;
-
-		// The number of declared output slots in this group, including any that were skipped by the caller.
-		int32 NumOutputs;
-
-		// The number of slots actually emitted for this group.
-		// May be less than NumOutputs when callers passed empty FValueRefs into SetCustomOutputs to skip slots.
-		int32 NumEmittedOutputs;
-
-		// The index in GetCustomOutputs() of the first output in this group.
-		// E.g. the index of "TangentOutput0"
-		int32 CustomOutputInstructionsBegin;
-
-		// The group's own entry point, or INDEX_NONE when evaluated in the stage entry point.
-		int32 EntryPointIndex = INDEX_NONE;
-	};
-
-	// Description of a single custom output.
-	struct FCustomOutput
-	{
-		// Name of the individual custom output, e.g. "TangentOutput0".
-		FStringView Name;
-
-		// Type of the custom output value.
-		MIR::FType Type;
-
-		// Whether this output is evaluated per-vertex or per-pixel.
-		EMaterialOutputFrequency Frequency;
-
-		// The output's own entry point evaluated by its getter, or INDEX_NONE when evaluated in the stage entry point.
-		int32 EntryPointIndex = INDEX_NONE;
-	};
 
 	// Emits the root outputs setting the material attribute with given property to given argument.
 	// Returns a representative output Arg after StageSwitch peeling was applied (pixel or vertex specific output).
@@ -1033,62 +994,6 @@ private:
 	// Shared implementation of the SetCustomOutputs overloads.
 	void EmitCustomOutputs(FStringView Name, TConstArrayView<MIR::FValueRef> Args, EMaterialOutputFrequency Frequency, TConstArrayView<bool> DedicatedEntryPointFlags, EMaterialCustomOutputEvaluation Evaluation);
 };
-
-// Queries of the material translation, which emit nothing.
-namespace MaterialTranslation
-{
-	// Returns the texture object represented by a texture value, when one exists.
-	UE_API UObject* GetTextureObject(MIR::FValueRef Value);
-
-	// Returns the uniform texture reference represented by a texture value.
-	UE_API MIR::FValueRef GetTextureUniformValue(MIR::FValueRef Value);
-
-	// Returns the index of the texture a texture value binds among the textures the material references, INDEX_NONE
-	// when it has none.
-	UE_API int32 GetTextureReferenceIndex(const MIR::FModule& Module, const MIR::FValue* Value);
-
-	// Returns the material value type represented by a texture object.
-	UE_API EMaterialValueType GetTextureMaterialValueType(const UObject* TextureObject);
-
-	// Inverse of FMaterialEmitter::TypeFromMaterialValue. Returns the EMaterialValueType that best matches the given MIR
-	// type, or MCT_Unknown when no exact mapping exists. Useful when an MIR value has no backing UObject (e.g. textures
-	// produced by an FExtern) and the legacy material API still needs an EMaterialValueType.
-	UE_API EMaterialValueType MaterialValueTypeFromMIRType(MIR::FType Type);
-
-	// Returns the MaterialAttributes aggregate declared in Module.
-	UE_API const MIR::FAggregate* GetMaterialAttributesAggregate(const MIR::FModule& Module);
-
-	// Returns the material output the given root output of Module implements, or null if it implements none.
-	UE_API const FMaterialEmitter::FOutputInfo* FindOutputInfo(const MIR::FModule& Module, const MIR::FInstruction* Output);
-
-	// Returns the custom output groups emitted into Module.
-	UE_API TConstArrayView<FMaterialEmitter::FCustomOutputGroup> GetCustomOutputGroups(const MIR::FModule& Module);
-
-	// Returns the custom outputs emitted into Module, see FCustomOutputGroup::CustomOutputInstructionsBegin.
-	UE_API TConstArrayView<FMaterialEmitter::FCustomOutput> GetCustomOutputs(const MIR::FModule& Module);
-
-	// The type of the objects of Kind, e.g. FMaterialCacheTag.
-	UE_API MIR::FType GetObjectType(EMaterialObject Kind);
-
-	// A material builtin of BaseMaterialBuiltins.ini, which FMaterialEmitter::Builtin emits: its name, its number of
-	// arguments and the type of the value it returns.
-	struct FBuiltinDeclarationInfo
-	{
-		FName Name;
-		int32 NumArguments = 0;
-		EMaterialValueType ReturnType = MCT_Unknown;
-	};
-
-	// The material builtins a material can call, in the order BaseMaterialBuiltins.ini lists them.
-	UE_API TArray<FBuiltinDeclarationInfo> GetBuiltinDeclarations();
-
-	// The object of Kind Value is, null if it is none.
-	UE_API const FMaterialObject* GetObject(MIR::FValueRef Value, EMaterialObject Kind);
-
-	// FHairAttributes, the struct of the attributes of a hair strand. Shared by every module.
-	UE_API const MIR::FAggregate* GetHairAttributesAggregate();
-}
-
 
 #undef UE_API
 

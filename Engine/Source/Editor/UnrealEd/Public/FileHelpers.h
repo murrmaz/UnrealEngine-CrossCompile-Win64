@@ -121,9 +121,13 @@ public:
 	static UNREALED_API bool SaveDirtyPackagesWithDialog(const bool bSaveMapPackages, const bool bSaveContentPackages);
 
 	/**
-	 * Saves the active level, prompting the use for checkout if necessary.
+	 * Saves the active level, prompting the user for checkout if necessary.
+	 * Saves only the current level's packages that are dirty or new, and deletes empty external packages;
+	 * when there are none, nothing is written and true is returned.
+	 * Transform setters such as SetActorLocation don't mark the actor's package dirty: use the EditorActorSubsystem's
+	 * SetActorTransform rather than the actor's own, or in Python call modify() on the actor before changing it.
 	 *
-	 * @return	true on success, False on fail
+	 * @return	true on success, false on failure
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Editor Scripting | Editor Loading and Saving")
 	static UNREALED_API bool SaveCurrentLevel();

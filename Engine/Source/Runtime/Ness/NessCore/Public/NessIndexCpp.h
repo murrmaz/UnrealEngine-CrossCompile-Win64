@@ -383,8 +383,8 @@ FDualStructId IndexStructId(FType Dual)
 template<class Ids>
 FSplitStructId IndexStructId(FSplitType Both)
 {
-	return { FBindId(Ids::IndexStruct(Both.BindType)),
-			 FDeclId(Ids::IndexStruct(Both.DeclType)) };
+	return { FBindId{Ids::IndexStruct(Both.BindType)},
+			 FDeclId{Ids::IndexStruct(Both.DeclType)} };
 }
 
 // Index TType/TSplitType -> parametric FType/FSplitType

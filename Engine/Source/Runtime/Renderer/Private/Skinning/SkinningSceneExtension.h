@@ -203,6 +203,10 @@ private:
 		uint32 RecomputeTangentsMaterialMask     = 0;
 		uint32 RecomputeTangentsVertexMask[2]    = { 0, 0 };
 		uint32 NaniteClothRecordOffset           = INDEX_NONE; // Byte offset in the deformation input storage, set at header upload
+		uint32 NaniteDeformationTile             = INDEX_NONE; // Tile of the Nanite deformation atlas, set at header upload
+		float  NaniteDeformationMaxDelta         = 0.0f;
+		uint32 NaniteDeformationUVChannel        = 0;
+		uint32 NaniteDeformationPreviousFrame    = 0;          // See FSkinningHeader, set at header upload
 		uint16 MaxTransformCount                 = 0;
 		uint16 MaxBoneMapCount                   = 0;
 		uint16 MaxBoneHierarchyCount             = 0;
@@ -241,6 +245,7 @@ private:
 				Output.RecomputeTangentsVertexMask1 = RecomputeTangentsVertexMask[1];
 				Output.bHasNaniteCloth			= NaniteClothRecordOffset != INDEX_NONE;
 				Output.NaniteClothRecordOffset	= NaniteClothRecordOffset != INDEX_NONE ? NaniteClothRecordOffset : 0;
+				PackNaniteDeformation(Output);
 				return Output;
 			}
 
@@ -258,7 +263,23 @@ private:
 			Output.RecomputeTangentsVertexMask1 = RecomputeTangentsVertexMask[1];
 			Output.bHasNaniteCloth			= NaniteClothRecordOffset != INDEX_NONE;
 			Output.NaniteClothRecordOffset	= NaniteClothRecordOffset != INDEX_NONE ? NaniteClothRecordOffset : 0;
+			PackNaniteDeformation(Output);
 			return Output;
+		}
+
+		void PackNaniteDeformation(FSkinningHeader& Output) const
+		{
+			const bool bHasNaniteDeformation = NaniteDeformationTile != INDEX_NONE;
+
+			Output.bHasNaniteDeformation     = bHasNaniteDeformation;
+			Output.NaniteDeformationPreviousFrame = NaniteDeformationPreviousFrame;
+			Output.NaniteDeformationTile     = bHasNaniteDeformation ? NaniteDeformationTile : 0;
+			Output.NaniteDeformationUVChannel = bHasNaniteDeformation ? NaniteDeformationUVChannel : 0;
+			// Culling extends bounds by this distance: the half float must not round below it
+			// and has to stay finite, as culling takes the bound through bone transforms
+			Output.NaniteDeformationMaxDelta = bHasNaniteDeformation
+				? FFloat16(FMath::Min(NaniteDeformationMaxDelta * 1.001f + UE_KINDA_SMALL_NUMBER, FFloat16::MaxF16Float)).Encoded
+				: 0;
 		}
 
 		void Validate() const

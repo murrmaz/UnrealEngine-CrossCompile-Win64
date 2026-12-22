@@ -23,6 +23,7 @@
 
 #define UE_API GLTFEXPORTER_API
 
+struct FGLTFMaterialAnalysisCache;
 class UMeshComponent;
 class UPropertyValue;
 
@@ -33,6 +34,7 @@ public:
 	const TSet<AActor*> SelectedActors;
 
 	UE_API FGLTFConvertBuilder(const FString& FileName, const UGLTFExportOptions* ExportOptions = nullptr, const TSet<AActor*>& SelectedActors = {});
+	UE_API ~FGLTFConvertBuilder();
 
 	UE_API bool IsSelectedActor(const AActor* Object) const;
 	UE_API bool IsRootActor(const AActor* Actor) const;
@@ -112,6 +114,7 @@ public:
 
 	UE_API void RegisterObjectVariant(const UObject* Object, const UPropertyValue* Property);
 	UE_API const TArray<const UPropertyValue*>* GetObjectVariants(const UObject* Object) const;
+	UE_API FGLTFMaterialAnalysisCache* GetMaterialAnalysisCache();
 
 	//'Original' converters:
 	TUniquePtr<IGLTFPositionBufferConverter> PositionBufferConverter = MakeUnique<FGLTFPositionBufferConverter>(*this);
@@ -179,6 +182,7 @@ public:
 private:
 
 	TMap<const UObject*, TArray<const UPropertyValue*>> ObjectVariants;
+	TUniquePtr<FGLTFMaterialAnalysisCache> MaterialAnalysisCache;
 };
 
 #undef UE_API

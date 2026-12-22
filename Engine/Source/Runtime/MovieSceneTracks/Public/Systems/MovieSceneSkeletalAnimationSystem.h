@@ -30,12 +30,18 @@ struct FActiveSkeletalAnimation
 	double BlendWeight;
 	float FromEvalTime;
 	float ToEvalTime;
+	/** The animation time range the section loops over, when it loops at a fixed play rate. */
+	TOptional<TRange<float>> LoopEvalRange;
+	/** The unwrapped animation time the update moves through, when LoopEvalRange is set; 0 when unknown. */
+	float LoopEvalDistance = 0.f;
 	EMovieScenePlayerStatus::Type PlayerStatus;
 	uint8 bFireNotifies : 1;
 	uint8 bPlaying : 1;
 	uint8 bResetDynamics : 1;
 	uint8 bWantsRestoreState : 1;
 	uint8 bPreviewPlayback : 1;
+	/** The animation time runs backwards as the sequence plays on: reversed, playing backwards or at a negative play rate. */
+	uint8 bAnimTimeRunsBackwards : 1;
 };
 
 /** DelegateHandle and Skeletal Mesh for bone transform finalized */

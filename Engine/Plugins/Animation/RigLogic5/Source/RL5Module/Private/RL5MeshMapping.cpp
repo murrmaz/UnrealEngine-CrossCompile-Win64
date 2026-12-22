@@ -323,10 +323,11 @@ namespace UE::RL5Module::Private
 
 	// A first sort inside a worker's Union would mutate the shared array under its other readers. The array's own sort is
 	// protected; RemoveByPredicate, its public call that sorts first, removes nothing here.
-	static void SortElements(FRL5MeshMapping::FIndexedCurve& Curve)
+	template <typename FNamedValues>
+	static void SortElements(FNamedValues& Values)
 	{
-		UE::Anim::FNamedValueArrayUtils::RemoveByPredicate(Curve, FRL5MeshMapping::FIndexedCurve(),
-			[](const UE::Anim::FCurveElementIndexed&, const UE::Anim::FCurveElementIndexed&) { return true; });
+		UE::Anim::FNamedValueArrayUtils::RemoveByPredicate(Values, FNamedValues(),
+			[](const typename FNamedValues::ElementType&, const typename FNamedValues::ElementType&) { return true; });
 	}
 }
 
@@ -515,6 +516,23 @@ bool FRL5MeshCapture::IsCurrent(const USkeletalMesh& Mesh, ERL5NameCheck NameChe
 		&& (NameCheck == ERL5NameCheck::Skip || (NameHash == NameHashOf(Mesh) && ReferenceRotationHash == ReferenceRotationHashOf(Mesh)));
 }
 
+bool FRL5MeshCapture::IsBoneLayoutCurrent(const FReferenceSkeleton& RefSkeleton) const
+{
+	const int32 NumBones = RefSkeleton.GetNum();
+	if (BoneNames.Num() != NumBones)
+	{
+		return false;
+	}
+	for (int32 Bone = 0; Bone < NumBones; ++Bone)
+	{
+		if (BoneNames[Bone] != RefSkeleton.GetBoneName(Bone))
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
 bool FRL5MeshCapture::IsRecordCurrent(const UDNA3AssetUserData* UserData) const
 {
 	// By address, copying no pointer: the record CookedNames holds lives as long as this capture, so no other record is
@@ -674,8 +692,10 @@ TSharedRef<const FRL5MeshMapping> FRL5MeshMapping::Create(const FRL5RigLogic& Ri
 	const FPlanSlots PlanSlots(Plan, NumLODs, Result->FirstLOD, NumControlSlots, NumTransformSlots, NumBlendShapeSlots, NumAnimatedMapSlots);
 	const TBitArray<>& OwnedControls = PlanSlots.OwnedControls;
 	const TBitArray<>& OwnedTransforms = PlanSlots.OwnedTransforms;
-	// The curves a LOD's morph targets map, each once: a sorted named-value array holds no name twice.
-	TSet<FName> MappedCurves;
+	// A LOD's written curves, each name once (a sorted named-value array holds no name twice), and each one's place in
+	// LODCurves by name.
+	TArray<FRL5WrittenCurve> LODCurves;
+	TMap<FName, int32> LODCurveAt;
 	for (uint32 LOD = Result->FirstLOD; LOD < NumLODs; ++LOD)
 	{
 		FRL5LODMapping& Mapping = Result->LODs[static_cast<int32>(LOD)];
@@ -711,26 +731,43 @@ TSharedRef<const FRL5MeshMapping> FRL5MeshMapping::Create(const FRL5RigLogic& Ri
 
 		const TBitArray<>& ActiveMeshes = Names.ActiveMeshes[static_cast<int32>(LOD)];
 		const TBitArray<>& WrittenBlendShapes = Slots.WrittenBlendShapes;
-		MappedCurves.Reset();
+		LODCurves.Reset();
+		LODCurveAt.Reset();
 		for (const FMorphTargetSlot& MorphTarget : MorphTargets)
 		{
-			if (WrittenBlendShapes[MorphTarget.Slot] && ActiveMeshes[MorphTarget.Mesh] && !MappedCurves.Contains(MorphTarget.Curve))
+			if (WrittenBlendShapes[MorphTarget.Slot] && ActiveMeshes[MorphTarget.Mesh] && !LODCurveAt.Contains(MorphTarget.Curve))
 			{
-				MappedCurves.Add(MorphTarget.Curve);
-				Mapping.MorphTargets.Add(MorphTarget.Curve, static_cast<int32>(MorphTarget.Slot));
+				LODCurveAt.Add(MorphTarget.Curve, LODCurves.Num());
+				LODCurves.Emplace(MorphTarget.Curve, static_cast<int32>(MorphTarget.Slot), UE::Anim::ECurveElementFlags::MorphTarget);
+				++Mapping.NumMorphTargetCurves;
 			}
 		}
-		SortElements(Mapping.MorphTargets);
 
+		// AnimatedMaps holds each curve once.
 		const TBitArray<>& WrittenAnimatedMaps = Slots.WrittenAnimatedMaps;
 		for (const FCurveSlot& AnimatedMap : AnimatedMaps)
 		{
-			if (WrittenAnimatedMaps[AnimatedMap.Slot])
+			if (!WrittenAnimatedMaps[AnimatedMap.Slot])
 			{
-				Mapping.AnimatedMaps.Add(AnimatedMap.Curve, static_cast<int32>(AnimatedMap.Slot));
+				continue;
 			}
+			++Mapping.NumAnimatedMapCurves;
+			if (const int32* const At = LODCurveAt.Find(AnimatedMap.Curve))
+			{
+				FRL5WrittenCurve& Shared = LODCurves[*At];
+				Shared.Slot = static_cast<int32>(AnimatedMap.Slot);
+				Shared.Flags |= UE::Anim::ECurveElementFlags::Material;
+				continue;
+			}
+			LODCurveAt.Add(AnimatedMap.Curve, LODCurves.Num());
+			LODCurves.Emplace(AnimatedMap.Curve, static_cast<int32>(AnimatedMap.Slot), UE::Anim::ECurveElementFlags::Material);
 		}
-		SortElements(Mapping.AnimatedMaps);
+		Mapping.Curves.Reserve(LODCurves.Num());
+		for (const FRL5WrittenCurve& Curve : LODCurves)
+		{
+			Mapping.Curves.Add(Curve);
+		}
+		SortElements(Mapping.Curves);
 	}
 
 	{

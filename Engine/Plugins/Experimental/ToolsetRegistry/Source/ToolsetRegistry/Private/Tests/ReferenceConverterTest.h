@@ -4,6 +4,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "StructUtils/InstancedStruct.h"
 #include "Templates/SubclassOf.h"
 #include "UObject/Interface.h"
 
@@ -129,4 +130,13 @@ public:
 
 	UPROPERTY()
 	TSet<FSoftObjectPath> TestObjectPathSet;
+};
+
+USTRUCT()
+struct FReferenceConverterInstancedStructTest
+{
+	GENERATED_BODY()
+public:
+	UPROPERTY()
+	FInstancedStruct TestInstancedStruct;
 };

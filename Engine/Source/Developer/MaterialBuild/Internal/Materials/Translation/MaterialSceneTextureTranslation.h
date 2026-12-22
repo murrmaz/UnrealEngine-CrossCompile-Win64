@@ -9,6 +9,7 @@
 #if WITH_EDITOR
 
 #include "CoreMinimal.h"
+#include "MaterialSceneTextureId.h"
 #include "MIR/MIRTypes.h"
 #include "MIR/MIRValues.h"
 
@@ -17,8 +18,6 @@
 class FMaterialEmitter;
 enum EDBufferTextureId : int;
 enum EPathTracingBufferTextureId : int;
-enum ESceneTextureId : int;
-namespace UE::MaterialTranslatorUtils { struct FCustomHLSLSceneTextureRef; }
 
 namespace MaterialTranslation
 {
@@ -61,8 +60,40 @@ UE_API MIR::FValueRef EmitPathTracingBufferTextureSample(FMaterialEmitter& Em, E
 // offsets are clamped to the view; bClamped also clamps the pixel's UV, for lower resolution user scene textures.
 UE_API MIR::FValueRef EmitSceneTextureUV(FMaterialEmitter& Em, MIR::FValueRef SceneTexture, MIR::FValueRef UV, bool bOffsetFraction, bool bClamped = false);
 
+// A scene-texture reference found while scanning a custom HLSL body for inline scene-texture helper calls.
+struct FCustomHLSLSceneTextureRef
+{
+	// Helper id couldn't be resolved statically: force NEEDS_SCENE_TEXTURES on without marking any id used.
+	bool bForceNeedsSceneTextures = false;
+	bool bIsUserSceneTexture = false;
+	ESceneTextureId SceneTextureId = PPI_SceneColor; // valid when !bForceNeedsSceneTextures && !bIsUserSceneTexture
+	FName UserSceneTexture;                          // valid when bIsUserSceneTexture
+
+	bool operator==(const FCustomHLSLSceneTextureRef& Other) const
+	{
+		if (bForceNeedsSceneTextures != Other.bForceNeedsSceneTextures)
+		{
+			return false;
+		}
+		if (bForceNeedsSceneTextures)
+		{
+			return true; // all force-needs refs are equivalent
+		}
+		if (bIsUserSceneTexture != Other.bIsUserSceneTexture)
+		{
+			return false;
+		}
+		return bIsUserSceneTexture
+			? UserSceneTexture == Other.UserSceneTexture
+			: SceneTextureId == Other.SceneTextureId;
+	}
+};
+
+// Converts a scene texture identifier to its corresponding HLSL string representation.
+UE_API FString SceneTextureIdToHLSLString(ESceneTextureId TexId);
+
 // An int that marks the scene texture custom HLSL reads through Ref as used, for an unused argument of its function.
-UE_API MIR::FValueRef EmitCustomHLSLSceneTextureUse(FMaterialEmitter& Em, const UE::MaterialTranslatorUtils::FCustomHLSLSceneTextureRef& Ref);
+UE_API MIR::FValueRef EmitCustomHLSLSceneTextureUse(FMaterialEmitter& Em, const FCustomHLSLSceneTextureRef& Ref);
 
 } // namespace MaterialTranslation
 

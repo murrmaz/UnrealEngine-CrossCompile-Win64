@@ -66,7 +66,7 @@ public:
 	virtual TSharedPtr<SWidget> MakeFilterMenu(
 		TFunction<TArray<FString>()> GetSearchBadges,
 		TFunction<void(TConstArrayView<FString> Badges)> SetSearchBadges) const override;
-	virtual TOptional<UE::Editor::ContentBrowser::FSearchBadge> MakeSearchBadge(FStringView Key, FStringView Value) const override;
+	virtual TOptional<UE::Editor::ContentBrowser::FSearchFilter> MakeSearchFilter(FStringView Key, FStringView Value) const override;
 	// ~IContentSource
 
 private:

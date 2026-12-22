@@ -1,0 +1,121 @@
+// Copyright Epic Games, Inc. All Rights Reserved.
+// Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
+
+#include "/Engine/Private/Common.ush"
+#include "/Engine/Shared/SkinningDefinitions.h"
+
+// Builds the curvature pyramid of tiles of the Nanite deformation atlas. Mip 0 holds how far the position deltas are from linear: the
+// largest second difference of the deltas per squared distance on the rest surface. Every other mip holds the largest value of the 2x2
+// texels above it. Nanite culling looks the pyramid up over the UVs of a cluster group and turns it into the error of drawing the deltas
+// with triangles of the group's size (GetNaniteDeformationLODError), so deformation that needs more vertices than the rest shape selects
+// finer clusters where it is, and only there.
+
+// Of the tile in the mip being written
+int2 TileMin;
+
+#if CURVATURE_MIP0
+
+Texture2D<float4> Atlas;
+Texture2D<float4> NormalAtlas;
+RWTexture2D<float> OutCurvature;
+// Of the atlas
+int TileSize;
+
+// Second differences are taken this many texels apart: across neighboring texels they mostly measure the atlas' half float precision
+#define CURVATURE_STEP 4
+
+float GetCurvature(int2 Texel)
+{
+	// A difference is only taken where the texels it reads are inside the tile: the direction along an edge of the tile still is
+	const bool2 bInTile = bool2(
+		Texel.x >= CURVATURE_STEP && Texel.x < TileSize - CURVATURE_STEP,
+		Texel.y >= CURVATURE_STEP && Texel.y < TileSize - CURVATURE_STEP);
+
+	const int3 Center = int3((TileMin << NANITE_DEFORMATION_CURVATURE_DOWNSAMPLE_LOG2) + Texel, 0);
+	const float4 Delta = Atlas.Load(Center);
+
+	// The atlases keep the size of a texel on the rest surface in w: along x in the position atlas, along y in the normal atlas. Charts
+	// can be stretched, so each direction is measured over its own distance.
+	const float2 StepSize = CURVATURE_STEP * float2(Delta.w, NormalAtlas.Load(Center).w);
+	if (min(StepSize.x, StepSize.y) <= 0.0f)
+	{
+		return 0.0f;
+	}
+
+	// Each difference is measured where the texels it reads are covered: differences across the edge of a UV chart aren't differences
+	// of the surface, and a narrow chart still has the direction along it.
+	float Curvature = 0.0f;
+
+	const float4 Left = Atlas.Load(Center - int3(CURVATURE_STEP, 0, 0));
+	const float4 Right = Atlas.Load(Center + int3(CURVATURE_STEP, 0, 0));
+	if (bInTile.x && min(Left.w, Right.w) > 0.0f)
+	{
+		Curvature = max(Curvature, length(Left.xyz - 2.0f * Delta.xyz + Right.xyz) / Square(StepSize.x));
+	}
+
+	const float4 Up = Atlas.Load(Center - int3(0, CURVATURE_STEP, 0));
+	const float4 Down = Atlas.Load(Center + int3(0, CURVATURE_STEP, 0));
+	if (bInTile.y && min(Up.w, Down.w) > 0.0f)
+	{
+		Curvature = max(Curvature, length(Up.xyz - 2.0f * Delta.xyz + Down.xyz) / Square(StepSize.y));
+	}
+
+	// The mixed difference: a saddle is linear along both axes
+	const float4 UpLeft = Atlas.Load(Center + int3(-CURVATURE_STEP, -CURVATURE_STEP, 0));
+	const float4 UpRight = Atlas.Load(Center + int3(CURVATURE_STEP, -CURVATURE_STEP, 0));
+	const float4 DownLeft = Atlas.Load(Center + int3(-CURVATURE_STEP, CURVATURE_STEP, 0));
+	const float4 DownRight = Atlas.Load(Center + int3(CURVATURE_STEP, CURVATURE_STEP, 0));
+	if (all(bInTile) && min(min(UpLeft.w, UpRight.w), min(DownLeft.w, DownRight.w)) > 0.0f)
+	{
+		Curvature = max(Curvature, length(DownRight.xyz - DownLeft.xyz - UpRight.xyz + UpLeft.xyz) / (4.0f * StepSize.x * StepSize.y));
+	}
+
+	return Curvature;
+}
+
+[numthreads(8, 8, 1)]
+void CurvatureCS(uint3 DispatchThreadId : SV_DispatchThreadID)
+{
+	const int Downsample = int(1u << NANITE_DEFORMATION_CURVATURE_DOWNSAMPLE_LOG2);
+	const int2 OutTexel = int2(DispatchThreadId.xy);
+	if (any(OutTexel >= (TileSize >> NANITE_DEFORMATION_CURVATURE_DOWNSAMPLE_LOG2)))
+	{
+		return;
+	}
+
+	float Curvature = 0.0f;
+	for (int Y = 0; Y < Downsample; Y++)
+	{
+		for (int X = 0; X < Downsample; X++)
+		{
+			Curvature = max(Curvature, GetCurvature(OutTexel * Downsample + int2(X, Y)));
+		}
+	}
+
+	OutCurvature[TileMin + OutTexel] = Curvature;
+}
+
+#else
+
+// The mip above the one being written
+Texture2D<float> InCurvature;
+RWTexture2D<float> OutCurvature;
+// Of the mip being written
+int MipTileSize;
+
+[numthreads(8, 8, 1)]
+void CurvatureCS(uint3 DispatchThreadId : SV_DispatchThreadID)
+{
+	const int2 OutTexel = int2(DispatchThreadId.xy);
+	if (any(OutTexel >= MipTileSize))
+	{
+		return;
+	}
+
+	const int3 Source = int3((TileMin + OutTexel) * 2, 0);
+	OutCurvature[TileMin + OutTexel] = max(
+		max(InCurvature.Load(Source), InCurvature.Load(Source + int3(1, 0, 0))),
+		max(InCurvature.Load(Source + int3(0, 1, 0)), InCurvature.Load(Source + int3(1, 1, 0))));
+}
+
+#endif

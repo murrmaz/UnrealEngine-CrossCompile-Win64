@@ -79,7 +79,7 @@ namespace UE::DNA3Editor::ScriptSettingsTests
 	TArray<FName> PanelMembers()
 	{
 		return {GET_MEMBER_NAME_CHECKED(UDNA3Asset, bOverrideResidency), GET_MEMBER_NAME_CHECKED(UDNA3Asset, ResidencyPolicy), GET_MEMBER_NAME_CHECKED(UDNA3Asset, EvictionPolicy),
-			GET_MEMBER_NAME_CHECKED(UDNA3Asset, bOverrideLODLimit), GET_MEMBER_NAME_CHECKED(UDNA3Asset, MinLOD), GET_MEMBER_NAME_CHECKED(UDNA3Asset, MaxLOD),
+			GET_MEMBER_NAME_CHECKED(UDNA3Asset, ReadAheadPolicy), GET_MEMBER_NAME_CHECKED(UDNA3Asset, bOverrideLODLimit), GET_MEMBER_NAME_CHECKED(UDNA3Asset, MinLOD), GET_MEMBER_NAME_CHECKED(UDNA3Asset, MaxLOD),
 			GET_MEMBER_NAME_CHECKED(UDNA3Asset, CookedContent)};
 	}
 
@@ -164,12 +164,12 @@ namespace UE::DNA3Editor::ScriptSettingsTests
 		return NAME_None;
 	}
 
-	// The project's four per-platform members as text, the form the default config file holds them in.
+	// The project's five per-platform members as text, the form the default config file holds them in.
 	FString ProjectSettingsText()
 	{
 		const URL5Settings* Settings = GetDefault<URL5Settings>();
 		FString Text;
-		for (const FName Name : {GET_MEMBER_NAME_CHECKED(URL5Settings, ResidencyPolicy), GET_MEMBER_NAME_CHECKED(URL5Settings, EvictionPolicy), GET_MEMBER_NAME_CHECKED(URL5Settings, MinLOD), GET_MEMBER_NAME_CHECKED(URL5Settings, MaxLOD)})
+		for (const FName Name : {GET_MEMBER_NAME_CHECKED(URL5Settings, ResidencyPolicy), GET_MEMBER_NAME_CHECKED(URL5Settings, EvictionPolicy), GET_MEMBER_NAME_CHECKED(URL5Settings, ReadAheadPolicy), GET_MEMBER_NAME_CHECKED(URL5Settings, MinLOD), GET_MEMBER_NAME_CHECKED(URL5Settings, MaxLOD)})
 		{
 			FindFProperty<FProperty>(URL5Settings::StaticClass(), Name)->ExportText_InContainer(0, Text, Settings, Settings, nullptr, PPF_None);
 			Text += TEXT("\n");
@@ -241,15 +241,17 @@ bool FDNA3ScriptSetResidencyIsThePanelsEdit::RunTest(const FString& Parameters)
 		const FName Platform = RunningPlatform();
 		const bool bEdited = Tick(*Edited, GET_MEMBER_NAME_CHECKED(UDNA3Asset, bOverrideResidency), true)
 			&& FPanelRow(*Edited, GET_MEMBER_NAME_CHECKED(UDNA3Asset, ResidencyPolicy)).Choose(Platform, static_cast<int32>(EDNA3ResidencyPolicy::OnDemand))
-			&& FPanelRow(*Edited, GET_MEMBER_NAME_CHECKED(UDNA3Asset, EvictionPolicy)).Choose(Platform, static_cast<int32>(EDNA3EvictionPolicy::WhenUnused));
+			&& FPanelRow(*Edited, GET_MEMBER_NAME_CHECKED(UDNA3Asset, EvictionPolicy)).Choose(Platform, static_cast<int32>(EDNA3EvictionPolicy::Never))
+			&& FPanelRow(*Edited, GET_MEMBER_NAME_CHECKED(UDNA3Asset, ReadAheadPolicy)).Choose(Platform, static_cast<int32>(EDNA3ReadAheadPolicy::WhenMeshStreams));
 		// The scripted call last: the undo below undoes its transaction.
-		const FDNA3ScriptResult Written = Calls->SetResidency(Scripted, Platform, EDNA3ResidencyPolicy::OnDemand, EDNA3EvictionPolicy::WhenUnused);
+		const FDNA3ScriptResult Written = Calls->SetResidency(Scripted, Platform, EDNA3ResidencyPolicy::OnDemand, EDNA3EvictionPolicy::Never, EDNA3ReadAheadPolicy::WhenMeshStreams);
 		const FDNA3SettingsResult Applied = Calls->GetSettings(Scripted, Platform);
 		TestTrue(TEXT("the panel's edit is made"), bEdited);
 		TestTrue(TEXT("the call is Ok and names the asset"), Written.Status == EDNA3ScriptStatus::Ok && Written.Assets.Num() == 1 && Written.Assets[0] == Scripted);
 		TestTrue(TEXT("the scripted asset stands as the edited one, its package dirty"), StandAlike(*Scripted, *Edited) && Scripted->GetPackage()->IsDirty());
-		TestTrue(TEXT("get_settings reads the effective pair the asset resolves"), Applied.Result.Status == EDNA3ScriptStatus::Ok
-			&& Applied.Settings.ResidencyPolicy == EDNA3ResidencyPolicy::OnDemand && Applied.Settings.EvictionPolicy == EDNA3EvictionPolicy::WhenUnused
+		TestTrue(TEXT("get_settings reads the effective policies the asset resolves"), Applied.Result.Status == EDNA3ScriptStatus::Ok
+			&& Applied.Settings.ResidencyPolicy == EDNA3ResidencyPolicy::OnDemand && Applied.Settings.EvictionPolicy == EDNA3EvictionPolicy::Never
+			&& Applied.Settings.ReadAheadPolicy == EDNA3ReadAheadPolicy::WhenMeshStreams
 			&& Applied.Settings.MinLOD == Scripted->SettingsOf(Platform).MinLOD && Applied.Settings.MaxLOD == Scripted->SettingsOf(Platform).MaxLOD);
 		TestTrue(TEXT("one undo hands back the asset as it stood"), GEditor->UndoTransaction() && HoldSameValues(*Scripted, *Pristine));
 	}
@@ -332,7 +334,7 @@ bool FDNA3ScriptClearIsThePanelsRemovalAndUntick::RunTest(const FString& Paramet
 	{
 		for (UDNA3Asset* Asset : {Scripted, Edited})
 		{
-			Calls->SetResidency(Asset, Platform, EDNA3ResidencyPolicy::Eager, EDNA3EvictionPolicy::Never);
+			Calls->SetResidency(Asset, Platform, EDNA3ResidencyPolicy::Eager, EDNA3EvictionPolicy::Never, EDNA3ReadAheadPolicy::Never);
 			Calls->SetLODLimit(Asset, Platform, 0, 1);
 		}
 		Calls->ClearResidency(Scripted, Platform);
@@ -343,6 +345,7 @@ bool FDNA3ScriptClearIsThePanelsRemovalAndUntick::RunTest(const FString& Paramet
 			return Row.Handle.IsValid() && UE::DNA3Editor::RemovePlatformOverride(Row.Handle.ToSharedRef(), Platform);
 		};
 		TestTrue(TEXT("the panel removes the platform's overrides"), Remove(GET_MEMBER_NAME_CHECKED(UDNA3Asset, ResidencyPolicy)) && Remove(GET_MEMBER_NAME_CHECKED(UDNA3Asset, EvictionPolicy))
+			&& Remove(GET_MEMBER_NAME_CHECKED(UDNA3Asset, ReadAheadPolicy))
 			&& Remove(GET_MEMBER_NAME_CHECKED(UDNA3Asset, MinLOD)) && Remove(GET_MEMBER_NAME_CHECKED(UDNA3Asset, MaxLOD)));
 		TestTrue(TEXT("a platform's clear stands as the panel's removal, the switches left on"), StandAlike(*Scripted, *Edited) && Scripted->bOverrideResidency && Scripted->bOverrideLODLimit);
 		Calls->ClearResidency(Scripted, NAME_None);
@@ -376,9 +379,9 @@ bool FDNA3ScriptAnAssetSettersRefusalWritesNothing::RunTest(const FString& Param
 	}
 	const FName Platform = RunningPlatform();
 	const FName Unknown(TEXT("RL5NoSuchPlatform"));
-	TestEqual(TEXT("Eager beside WhenUnused is EagerEvictsNever"), Calls->SetResidency(Refused, Platform, EDNA3ResidencyPolicy::Eager, EDNA3EvictionPolicy::WhenUnused).Status, EDNA3ScriptStatus::EagerEvictsNever);
+	TestEqual(TEXT("Eager beside WhenUnused is EagerEvictsNever"), Calls->SetResidency(Refused, Platform, EDNA3ResidencyPolicy::Eager, EDNA3EvictionPolicy::WhenUnused, EDNA3ReadAheadPolicy::Never).Status, EDNA3ScriptStatus::EagerEvictsNever);
 	TestTrue(TEXT("EagerEvictsNever: Eager beside WhenUnused"), StandAlike(*Refused, *Twin));
-	TestEqual(TEXT("set_residency of an unknown name is UnknownPlatform"), Calls->SetResidency(Refused, Unknown, EDNA3ResidencyPolicy::OnDemand, EDNA3EvictionPolicy::Never).Status, EDNA3ScriptStatus::UnknownPlatform);
+	TestEqual(TEXT("set_residency of an unknown name is UnknownPlatform"), Calls->SetResidency(Refused, Unknown, EDNA3ResidencyPolicy::OnDemand, EDNA3EvictionPolicy::Never, EDNA3ReadAheadPolicy::Never).Status, EDNA3ScriptStatus::UnknownPlatform);
 	TestEqual(TEXT("set_cooked_content of an unknown name is UnknownPlatform"), Calls->SetCookedContent(Refused, Unknown, EDNA3CookedContent::Everything).Status, EDNA3ScriptStatus::UnknownPlatform);
 	TestEqual(TEXT("clear_residency of an unknown name is UnknownPlatform"), Calls->ClearResidency(Refused, Unknown).Status, EDNA3ScriptStatus::UnknownPlatform);
 	TestTrue(TEXT("UnknownPlatform: a name the registry does not hold"), StandAlike(*Refused, *Twin));
@@ -387,14 +390,15 @@ bool FDNA3ScriptAnAssetSettersRefusalWritesNothing::RunTest(const FString& Param
 	TestEqual(TEXT("a LOD past the rig's three is InvalidArgument"), Calls->SetLODLimit(Refused, Platform, 0, 3).Status, EDNA3ScriptStatus::InvalidArgument);
 	TestEqual(TEXT("a LOD below 0 is InvalidArgument"), Calls->SetLODLimit(Refused, Platform, -1, 255).Status, EDNA3ScriptStatus::InvalidArgument);
 	TestTrue(TEXT("InvalidArgument: a LOD past the rig's three, and one below 0"), StandAlike(*Refused, *Twin));
-	TestEqual(TEXT("a residency policy no enumerator holds is InvalidArgument"), Calls->SetResidency(Refused, Platform, static_cast<EDNA3ResidencyPolicy>(7), EDNA3EvictionPolicy::Never).Status, EDNA3ScriptStatus::InvalidArgument);
+	TestEqual(TEXT("a residency policy no enumerator holds is InvalidArgument"), Calls->SetResidency(Refused, Platform, static_cast<EDNA3ResidencyPolicy>(7), EDNA3EvictionPolicy::Never, EDNA3ReadAheadPolicy::Never).Status, EDNA3ScriptStatus::InvalidArgument);
+	TestEqual(TEXT("a read-ahead policy no enumerator holds is InvalidArgument"), Calls->SetResidency(Refused, Platform, EDNA3ResidencyPolicy::OnDemand, EDNA3EvictionPolicy::Never, static_cast<EDNA3ReadAheadPolicy>(7)).Status, EDNA3ScriptStatus::InvalidArgument);
 	TestEqual(TEXT("a cooked content no enumerator holds is InvalidArgument"), Calls->SetCookedContent(Refused, Platform, static_cast<EDNA3CookedContent>(7)).Status, EDNA3ScriptStatus::InvalidArgument);
 	TestTrue(TEXT("InvalidArgument: a value no enumerator holds"), StandAlike(*Refused, *Twin));
 	TestEqual(TEXT("an asset holding no image is NoImage"), Calls->SetLODLimit(Imageless, Platform, 0, 255).Status, EDNA3ScriptStatus::NoImage);
 	TestTrue(TEXT("NoImage: the rig's LODs are not known"), StandAlike(*Imageless, *ImagelessTwin));
-	TestEqual(TEXT("InvalidArgument: no asset"), Calls->SetResidency(nullptr, Platform, EDNA3ResidencyPolicy::Eager, EDNA3EvictionPolicy::Never).Status, EDNA3ScriptStatus::InvalidArgument);
+	TestEqual(TEXT("InvalidArgument: no asset"), Calls->SetResidency(nullptr, Platform, EDNA3ResidencyPolicy::Eager, EDNA3EvictionPolicy::Never, EDNA3ReadAheadPolicy::Never).Status, EDNA3ScriptStatus::InvalidArgument);
 	// The refusals are the arguments' alone: the same calls with the refused argument mended write.
-	Calls->SetResidency(Refused, Platform, EDNA3ResidencyPolicy::Eager, EDNA3EvictionPolicy::Never);
+	Calls->SetResidency(Refused, Platform, EDNA3ResidencyPolicy::Eager, EDNA3EvictionPolicy::Never, EDNA3ReadAheadPolicy::Never);
 	TestTrue(TEXT("Eager beside Never on a known platform is written"), !StandAlike(*Refused, *Twin) && Refused->SettingsOf(Platform).ResidencyPolicy == EDNA3ResidencyPolicy::Eager);
 	Calls->SetLODLimit(Refused, Platform, 1, 255);
 	TestTrue(TEXT("a pair of the rig's LODs in order is written"), Refused->SettingsOf(Platform).MinLOD == 1 && Refused->SettingsOf(Platform).MaxLOD == 255);
@@ -424,9 +428,9 @@ bool FDNA3ScriptAProjectSettersRefusalWritesNothing::RunTest(const FString& Para
 		return ProjectSettingsText() == Before;
 	};
 	const FName Platform = RunningPlatform();
-	TestEqual(TEXT("Eager beside WhenUnused is EagerEvictsNever"), Calls->SetProjectResidency(Platform, EDNA3ResidencyPolicy::Eager, EDNA3EvictionPolicy::WhenUnused).Status, EDNA3ScriptStatus::EagerEvictsNever);
+	TestEqual(TEXT("Eager beside WhenUnused is EagerEvictsNever"), Calls->SetProjectResidency(Platform, EDNA3ResidencyPolicy::Eager, EDNA3EvictionPolicy::WhenUnused, EDNA3ReadAheadPolicy::Never).Status, EDNA3ScriptStatus::EagerEvictsNever);
 	TestTrue(TEXT("EagerEvictsNever"), Unchanged());
-	TestEqual(TEXT("an unknown name is UnknownPlatform"), Calls->SetProjectResidency(FName(TEXT("RL5NoSuchPlatform")), EDNA3ResidencyPolicy::OnDemand, EDNA3EvictionPolicy::Never).Status, EDNA3ScriptStatus::UnknownPlatform);
+	TestEqual(TEXT("an unknown name is UnknownPlatform"), Calls->SetProjectResidency(FName(TEXT("RL5NoSuchPlatform")), EDNA3ResidencyPolicy::OnDemand, EDNA3EvictionPolicy::Never, EDNA3ReadAheadPolicy::Never).Status, EDNA3ScriptStatus::UnknownPlatform);
 	TestTrue(TEXT("UnknownPlatform"), Unchanged());
 	TestEqual(TEXT("a reversed pair is LODLimitReversed"), Calls->SetProjectLODLimit(Platform, 3, 2).Status, EDNA3ScriptStatus::LODLimitReversed);
 	TestTrue(TEXT("LODLimitReversed"), Unchanged());
@@ -633,7 +637,7 @@ bool FDNA3ScriptSettingsCallsRefuseOffTheGameThread::RunTest(const FString& Para
 	bool bReimportMadeAnObject = true;
 	const EDNA3ScriptStatus Status = Async(EAsyncExecution::Thread, [Calls, Asset, Target, &bReimportMadeAnObject]()
 	{
-		Calls->SetResidency(Asset, NAME_None, EDNA3ResidencyPolicy::Eager, EDNA3EvictionPolicy::Never);
+		Calls->SetResidency(Asset, NAME_None, EDNA3ResidencyPolicy::Eager, EDNA3EvictionPolicy::Never, EDNA3ReadAheadPolicy::Never);
 		bReimportMadeAnObject = Calls->Reimport(Asset) != nullptr;
 		return Calls->PreflightCook(Asset, Target).Status;
 	}).Get();
@@ -679,7 +683,7 @@ bool FDNA3ScriptEveryStructReturningCallRefusesOffTheGameThread::RunTest(const F
 	// Both switches on and a pair for the platform: the clears below would write on the game thread.
 	for (UDNA3Asset* Each : {Asset, Twin})
 	{
-		Calls->SetResidency(Each, Platform, EDNA3ResidencyPolicy::Eager, EDNA3EvictionPolicy::Never);
+		Calls->SetResidency(Each, Platform, EDNA3ResidencyPolicy::Eager, EDNA3EvictionPolicy::Never, EDNA3ReadAheadPolicy::Never);
 		Calls->SetLODLimit(Each, Platform, 0, 1);
 	}
 	const FString ProjectBefore = ProjectSettingsText();
@@ -699,13 +703,13 @@ bool FDNA3ScriptEveryStructReturningCallRefusesOffTheGameThread::RunTest(const F
 		{TEXT("detach_from_skeletal_mesh"), [Calls, Mesh]() { return OutcomeOf(Calls->DetachFromSkeletalMesh(Mesh)); }},
 		{TEXT("get_attached_asset"), [Calls, Mesh]() { return OutcomeOf(Calls->GetAttachedAsset(Mesh)); }},
 		{TEXT("get_settings"), [Calls, Asset, Platform]() { return OutcomeOf(Calls->GetSettings(Asset, Platform)); }},
-		{TEXT("set_residency"), [Calls, Asset, Platform]() { return OutcomeOf(Calls->SetResidency(Asset, Platform, EDNA3ResidencyPolicy::OnDemand, EDNA3EvictionPolicy::WhenUnused)); }},
+		{TEXT("set_residency"), [Calls, Asset, Platform]() { return OutcomeOf(Calls->SetResidency(Asset, Platform, EDNA3ResidencyPolicy::OnDemand, EDNA3EvictionPolicy::WhenUnused, EDNA3ReadAheadPolicy::Never)); }},
 		{TEXT("clear_residency"), [Calls, Asset, Platform]() { return OutcomeOf(Calls->ClearResidency(Asset, Platform)); }},
 		{TEXT("set_lod_limit"), [Calls, Asset, Platform]() { return OutcomeOf(Calls->SetLODLimit(Asset, Platform, 1, 2)); }},
 		{TEXT("clear_lod_limit"), [Calls, Asset]() { return OutcomeOf(Calls->ClearLODLimit(Asset, NAME_None)); }},
 		{TEXT("set_cooked_content"), [Calls, Asset, Platform]() { return OutcomeOf(Calls->SetCookedContent(Asset, Platform, EDNA3CookedContent::Everything)); }},
 		{TEXT("get_project_settings"), [Calls, Platform]() { return OutcomeOf(Calls->GetProjectSettings(Platform)); }},
-		{TEXT("set_project_residency"), [Calls, Platform]() { return OutcomeOf(Calls->SetProjectResidency(Platform, EDNA3ResidencyPolicy::Eager, EDNA3EvictionPolicy::Never)); }},
+		{TEXT("set_project_residency"), [Calls, Platform]() { return OutcomeOf(Calls->SetProjectResidency(Platform, EDNA3ResidencyPolicy::Eager, EDNA3EvictionPolicy::Never, EDNA3ReadAheadPolicy::Never)); }},
 		{TEXT("set_project_lod_limit"), [Calls, Platform]() { return OutcomeOf(Calls->SetProjectLODLimit(Platform, 1, 2)); }},
 		{TEXT("read_file"), [Calls, Filename]() { return OutcomeOf(Calls->ReadFile(Filename, nullptr)); }},
 		{TEXT("preflight_cook"), [Calls, Asset, Target]() { return OutcomeOf(Calls->PreflightCook(Asset, Target)); }},

@@ -120,6 +120,22 @@ namespace UE::DeformationInputs
 	/** Advances the History of a range with NumHalves halves for an update at FrameNumber; bWritesContent when the range gets new content this update. */
 	void AdvanceRangeHistory(FRangeHistory& History, uint32 NumHalves, uint32 FrameNumber, bool bWritesContent);
 
+	/** The Nanite deformation atlas in a graph; without textures until a Nanite mesh's morph deltas were written to it. */
+	struct FNaniteDeformationAtlas
+	{
+		FRDGTextureRef Positions = nullptr;
+		FRDGTextureRef Normals = nullptr;
+		FRDGTextureRef PreviousPositions = nullptr;
+
+		/** The curvature pyramid: how far the position deltas are from linear, with the largest value in every coarser mip (NaniteDeformationCurvature.usf). */
+		FRDGTextureRef Curvature = nullptr;
+
+		uint32 TileSize = 0;
+
+		/** Scales the curvature into the error Nanite adds to the LOD error of a cluster group, by its squared LOD radius. */
+		float LODErrorScale = 0.0f;
+	};
+
 	/** Whether vertex factories read the cloth pose of a section: only at the raster LOD with cloth LOD bias 0, as they read only the bias 0 mapping. */
 	bool LinksClothSectionPose(bool bIsRasterLOD, int32 ClothLODBias);
 
@@ -180,6 +196,20 @@ public:
 	 * clothing assets has a pose the Nanite cloth data maps onto (once the gather task completed).
 	 */
 	uint32 GetNaniteClothRecordOffset(int32 PrimitiveIndex) const;
+
+	/**
+	 * The primitive's tile of the Nanite deformation atlas as the skinning header packs it, INDEX_NONE when its morph deltas aren't in the
+	 * atlas (once the gather task completed). OutMaxDelta: the largest distance the atlas moves a vertex before skinning.
+	 * bOutHasPrevious: the latest gather wrote the deltas of the update before to the previous atlas. OutUVChannel: the UV channel of the
+	 * mesh the tile is laid out over.
+	 */
+	uint32 GetNaniteDeformationTile(
+		int32 PrimitiveIndex,
+		float& OutMaxDelta,
+		bool& bOutHasPrevious,
+		uint32& OutUVChannel) const;
+
+	UE::DeformationInputs::FNaniteDeformationAtlas RegisterNaniteDeformationAtlas(FRDGBuilder& GraphBuilder) const;
 
 	/** Null until an AddPasses has morph delta or cloth pose ranges to store. */
 	FRDGBufferRef RegisterStorage(FRDGBuilder& GraphBuilder) const
@@ -265,16 +295,38 @@ private:
 		float BlendWeight = 0.0f;
 	};
 
+	/**
+	 * Nanite meshes don't share vertices with the LOD the morph deltas are blended for, so the deltas are drawn into a tile of the Nanite
+	 * deformation atlas over the LOD's UVs, which Nanite vertices sample with their own UVs.
+	 */
+	struct FNaniteDeformation
+	{
+		/** Index of the tile in Morton order, which keeps tiles in place when the atlas grows. */
+		int32 Tile = INDEX_NONE;
+		float MaxDelta = 0.0f;
+
+		/** The latest update changed the deltas and kept those of the update before. */
+		bool bHasPrevious = false;
+
+		/** The render thread frame of the latest update. */
+		uint32 UpdateFrameNumber = 0;
+	};
+
 	struct FPrimitive
 	{
 		const FSkeletalMeshRenderData* RenderData = nullptr;
 		FMorphs Morphs;
 		FCloth Cloth;
 		FNaniteCloth NaniteCloth;
+		FNaniteDeformation NaniteDeformation;
 	};
 
 	void ReleaseRange(FMorphDeltaRange& Range);
 	void ReleasePrimitive(TUniquePtr<FPrimitive>& Primitive);
+	void ReleaseNaniteDeformationTile(FPrimitive& Primitive);
+
+	/** Adds the pass drawing the raster morph deltas of the primitives into their atlas tiles, after creating or growing the atlas. */
+	void AddNaniteDeformationAtlasPass(FRDGBuilder& GraphBuilder, FRDGBufferRef StorageBuffer, TConstArrayView<int32> UpdatedPrimitives);
 
 	UE::SkinningCache::FStorage Storage;
 	UE::SkinningCache::FReleaseList DeferredReleases;
@@ -282,6 +334,14 @@ private:
 	FRHIBuffer* ViewBuffer = nullptr;
 	FShaderResourceViewRHIRef MorphDeltaView;
 	FShaderResourceViewRHIRef ClothPoseView;
+
+	TRefCountPtr<IPooledRenderTarget> NaniteDeformationAtlas;
+	TRefCountPtr<IPooledRenderTarget> NaniteDeformationNormalAtlas;
+	TRefCountPtr<IPooledRenderTarget> NaniteDeformationPreviousAtlas;
+	TRefCountPtr<IPooledRenderTarget> NaniteDeformationCurvature;
+	/** The tiles in use, by tile index. */
+	TBitArray<> NaniteDeformationTiles;
+	uint32 NaniteDeformationAtlasTileSize = 0;
 	uint64 ReportedUsedBytes = 0;
 	uint64 ReportedCommittedBytes = 0;
 

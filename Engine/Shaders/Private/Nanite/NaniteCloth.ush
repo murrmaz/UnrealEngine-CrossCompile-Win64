@@ -33,7 +33,7 @@ struct FNaniteClothVertex
 
 struct FNaniteClothClusterHeader
 {
-	uint	BaseAddress;
+	uint	BaseAddress;			// 0 when the cluster has no cloth data
 	uint	NumPaletteTris;
 	uint	IndexBits;
 	uint	BaryBits;
@@ -48,7 +48,7 @@ struct FNaniteClothClusterHeader
 
 FNaniteClothClusterHeader DecodeNaniteClothClusterHeader(FCluster Cluster)
 {
-	const uint BaseAddress = Cluster.PageBaseAddress + Cluster.ClothDataOffset * 4u;
+	const uint BaseAddress = GetNaniteClothDataAddress(Cluster);
 	const uint4 Packed = ClusterPageData.Load4(BaseAddress);
 
 	FNaniteClothClusterHeader Header;
@@ -85,6 +85,13 @@ float NaniteClothDequantize(uint Value, float2 Range, uint NumBits)
 FNaniteClothVertex DecodeNaniteClothVertex(FCluster Cluster, uint VertIndex)
 {
 	const FNaniteClothClusterHeader Header = DecodeNaniteClothClusterHeader(Cluster);
+
+	// A cluster's deformation data can hold other contents than cloth
+	BRANCH
+	if (Header.BaseAddress == 0u)
+	{
+		return (FNaniteClothVertex)0;
+	}
 
 	const uint PaletteAddress	= Header.BaseAddress + 16u;
 	const uint NumPaletteDwords	= Header.bWidePalette ? Header.NumPaletteTris : ((Header.NumPaletteTris + 1u) >> 1);
@@ -204,7 +211,7 @@ struct FNaniteClothResult
 	float3x3	TangentTransform;	// Rest pose local vectors to deformed local vectors
 };
 
-// Evaluates the cloth position of a vertex of a cloth cluster (Cluster.ClothDataOffset != 0) of a primitive with a cloth record
+// Evaluates the cloth position of a vertex of a cluster with deformation data (Cluster.DeformationDataOffset != 0) of a primitive with a cloth record
 // (SkinningHeader.bHasNaniteCloth). Not valid for vertices that aren't cloth, or whose clothing asset has no pose: they follow skinning.
 FNaniteClothResult EvaluateNaniteCloth(FSkinningHeader SkinningHeader, FCluster Cluster, uint VertIndex)
 {
@@ -285,6 +292,12 @@ float GetNaniteClothOffsetScale(FSkinningHeader SkinningHeader)
 void ExtendNaniteClothClusterBounds(FSkinningHeader SkinningHeader, FCluster Cluster, float3 MaterialExtent, float3 InstanceBoundsCenter, float3 InstanceBoundsExtent, inout float3 BoxCenter, inout float3 BoxExtent)
 {
 	const FNaniteClothClusterHeader Header = DecodeNaniteClothClusterHeader(Cluster);
+	BRANCH
+	if (Header.BaseAddress == 0u)
+	{
+		return;
+	}
+
 	// An unbounded margin isn't a distance: the instance bounds stand in for it below
 	const float Margin = max(abs(Header.OffsetRange.x), abs(Header.OffsetRange.y)) + (Header.bUnboundedMargin ? 0.0f : Header.ExtrapolationMargin);
 	const float MaxOffset = Margin * GetNaniteClothOffsetScale(SkinningHeader);

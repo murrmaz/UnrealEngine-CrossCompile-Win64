@@ -420,7 +420,7 @@ static void reportSolverLeftOutWithoutDeltas(Report& report,
                   sizeof(note),
                   "rbfSolver \"%.*s\": holds no deltas, a definition a legacy solver cannot state; left out, its %u "
                   "pose(s) kept",
-                  static_cast<int>(nm.length()),
+                  impl::printedLength<128>(nm.length()),
                   nm.length() != 0 ? nm.data() : "",
                   static_cast<unsigned>(poses.length()));
     addNote(report, Report::Code::RBFSolverWithoutDeltasLeftOut, note);
@@ -539,9 +539,10 @@ static void dnaRBFSolverFacts(const dna::RBFBehaviorReader& reader,
 // REFERENCING solver's LOD, active over that prefix); a pose referenced by no
 // listed solver parks in the chunk that states no LOD so it still
 // round-trips. `held` names each pose a stored solver DNA does not list
-// lists, with that solver's chunk: such a solver, a definition a merge keeps
-// as held, places the pose as a listed solver of its chunk would. A solver
-// of the chunk that states no LOD, held or listed nowhere, places no pose.
+// lists, with the owner LOD of that solver's chunk: such a solver, a
+// definition a merge keeps as held, places the pose as a listed solver of
+// that owner LOD would. A solver of the chunk that states no LOD, held or
+// listed nowhere, places no pose.
 //
 // ACCEPTED dead-reference: a solver's driver rows may name driver joints
 // owned at finer LODs (the joint genuinely leaves the skeleton at coarser
@@ -550,7 +551,7 @@ static void dnaRBFSolverFacts(const dna::RBFBehaviorReader& reader,
 // driver PID as "solver inactive here".
 struct HeldPoseListing {
     std::uint16_t pose;
-    std::int32_t chunk;
+    std::int32_t ownerLod;
 };
 
 struct RBFOwnerLods {
@@ -569,13 +570,13 @@ static RBFOwnerLods computeRBFOwnerLods(const dna::RBFBehaviorReader& reader,
     RBFOwnerLods owners{pma::Vector<std::int32_t>(numSolvers, -1, alloc),
                         impl::makeVec<pma::Vector<n2io::UnitId>>(alloc),
                         pma::Vector<std::int32_t>(numPoses, -1, alloc)};
-    const auto place = [&](std::size_t p, std::int32_t chunk) {
-        if (chunk < static_cast<std::int32_t>(kUnlistedLod) && chunk > owners.pose[p]) {
-            owners.pose[p] = chunk;
+    const auto place = [&](std::size_t p, std::int32_t ownerLod) {
+        if (ownerLod < static_cast<std::int32_t>(kUnlistedLod) && ownerLod > owners.pose[p]) {
+            owners.pose[p] = ownerLod;
         }
     };
     for (const auto& listing : held) {
-        place(listing.pose, listing.chunk);
+        place(listing.pose, listing.ownerLod);
     }
     owners.solverActive.resize(numSolvers);
     for (std::uint16_t L = 0; L < numLODs; ++L) {
@@ -627,6 +628,7 @@ static pma::Vector<HeldPoseListing> heldSolverPoseListings(const dna3::Fragment&
         poseIndexOf.emplace(paired.poses[p], index);
     }
     auto pairedSolvers = impl::makeHashed<impl::PidIndexMap>(alloc);
+    const ChunkLODs chunks{fragment, dna3::units::rbfSolverIdTable, alloc};
     const std::uint32_t present{1u};
     for (const auto& solver : paired.solvers) {
         pairedSolvers.emplace(solver, present);
@@ -639,7 +641,7 @@ static pma::Vector<HeldPoseListing> heldSolverPoseListings(const dna3::Fragment&
         for (n2io::LengthType k = 0; k < poses.length(); ++k) {
             const auto p = poseIndexOf.find(poses[k]);
             if (p != poseIndexOf.end()) {
-                listings.push_back(HeldPoseListing{static_cast<std::uint16_t>(p->second), static_cast<std::int32_t>(at.unit)});
+                listings.push_back(HeldPoseListing{static_cast<std::uint16_t>(p->second), chunks.ownerOf(at.unit)});
             }
         }
         return true;

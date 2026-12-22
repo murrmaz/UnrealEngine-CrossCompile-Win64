@@ -760,17 +760,6 @@ bool FDNA3ScriptResidencyStatsAreTheRuntimesWithVirtualPaths::RunTest(const FStr
 {
 	using namespace UE::DNA3Editor::ScriptTests;
 
-	struct FCapturedLines final : public FOutputDevice
-	{
-		virtual void Serialize(const TCHAR* Line, ELogVerbosity::Type, const FName&) override
-		{
-			Text += Line;
-			Text += TEXT("\n");
-		}
-
-		FString Text;
-	};
-
 	UDNA3EditorSubsystem* Script = Subsystem(*this);
 	URL5SharedRigs* Rigs = GEngine != nullptr ? GEngine->GetEngineSubsystem<URL5SharedRigs>() : nullptr;
 	UDNA3Asset* Asset = StoreAsset(*this, TEXT("/Temp/RigLogic5Tests/Stats"), TEXT("ScriptStats"), AuthorBytes(*this, EAuthored::Sound));
@@ -811,9 +800,9 @@ bool FDNA3ScriptResidencyStatsAreTheRuntimesWithVirtualPaths::RunTest(const FStr
 	const TArray<FRL5ResidencyStats> Walked = Rigs->ListResidencies();
 	TestEqual(TEXT("one record a residency the walk finds"), Listed.Num(), Walked.Num());
 	const FRL5ResidencyStats* Record = Walked.FindByPredicate([Asset](const FRL5ResidencyStats& Each) { return Each.AssetPath == Asset->GetPathName(); });
-	FCapturedLines Captured;
-	IConsoleManager::Get().ProcessUserConsoleInput(TEXT("a.RigLogic5.ListResidencies"), Captured, nullptr);
-	TestTrue(TEXT("the command prints the asset's line from the record"), Record != nullptr && Captured.Text.Contains(FString::Printf(TEXT("%s: policy %s, eviction %s, representation %s, finest LOD in use none"),
+	FPrintedLines Printed;
+	IConsoleManager::Get().ProcessUserConsoleInput(TEXT("a.RigLogic5.ListResidencies"), Printed, nullptr);
+	TestTrue(TEXT("the command prints the asset's line from the record"), Record != nullptr && FString::Join(Printed.Lines, TEXT("\n")).Contains(FString::Printf(TEXT("%s: policy %s, eviction %s, representation %s, finest LOD in use none"),
 		*Record->AssetPath, *StaticEnum<EDNA3ResidencyPolicy>()->GetNameStringByValue(static_cast<int64>(Record->ResidencyPolicy)),
 		*StaticEnum<EDNA3EvictionPolicy>()->GetNameStringByValue(static_cast<int64>(Record->EvictionPolicy)),
 		*StaticEnum<ERL5UnitRepresentation>()->GetNameStringByValue(static_cast<int64>(Record->Representation)))));

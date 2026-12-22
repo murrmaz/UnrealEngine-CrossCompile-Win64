@@ -10,7 +10,7 @@
 
 #if WITH_EDITOR
 #include "Materials/Translation/MaterialEmitter.h"
-#include "Materials/Translation/Utility.h"
+#include "Materials/Translation/MaterialExpressionHelpers.h"
 #endif // WITH_EDITOR
 
 UMaterialExpressionConstant::UMaterialExpressionConstant(const FObjectInitializer& ObjectInitializer)

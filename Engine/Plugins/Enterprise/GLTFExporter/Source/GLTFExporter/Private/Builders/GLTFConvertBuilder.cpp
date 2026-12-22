@@ -2,6 +2,7 @@
 // Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
 
 #include "Builders/GLTFConvertBuilder.h"
+#include "Converters/GLTFMaterialUtilities.h"
 #include "Converters/GLTFMeshUtilities.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -16,6 +17,8 @@ FGLTFConvertBuilder::FGLTFConvertBuilder(const FString& FileName, const UGLTFExp
 	, SelectedActors(SelectedActors)
 {
 }
+
+FGLTFConvertBuilder::~FGLTFConvertBuilder() = default;
 
 bool FGLTFConvertBuilder::IsSelectedActor(const AActor* Actor) const
 {
@@ -662,4 +665,13 @@ void FGLTFConvertBuilder::RegisterObjectVariant(const UObject* Object, const UPr
 const TArray<const UPropertyValue*>* FGLTFConvertBuilder::GetObjectVariants(const UObject* Object) const
 {
 	return ObjectVariants.Find(Object);
+}
+
+FGLTFMaterialAnalysisCache* FGLTFConvertBuilder::GetMaterialAnalysisCache()
+{
+	if (!MaterialAnalysisCache)
+	{
+		MaterialAnalysisCache = MakeUnique<FGLTFMaterialAnalysisCache>();
+	}
+	return MaterialAnalysisCache.Get();
 }

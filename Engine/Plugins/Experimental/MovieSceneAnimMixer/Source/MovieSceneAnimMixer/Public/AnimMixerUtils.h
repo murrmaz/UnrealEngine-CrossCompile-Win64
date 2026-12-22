@@ -5,6 +5,7 @@
 #include "Component/AnimNextComponent.h"
 #include "Module/AnimNextModule.h"
 #include "Module/UAFWeakSystemReference.h"
+#include "UAF/UAFAssetData.h"
 
 struct FAnimMixerUtils
 {
@@ -26,9 +27,22 @@ struct FAnimMixerUtils
 
 	static void SetUAFComponentModule(UUAFComponent* InComponent, TObjectPtr<const UUAFSystem> InModule)
 	{
-		if (InComponent)
+		if (InComponent && InModule)
 		{
 			InComponent->SetAssetFromObject(InModule);
+		}
+	}
+
+	static UE::UAF::FSystemAssetHandle GetUAFComponentAssetData(UUAFComponent* InComponent)
+	{
+		return InComponent ? InComponent->AssetData : UE::UAF::FSystemAssetHandle();
+	}
+
+	static void SetUAFComponentAssetData(UUAFComponent* InComponent, const UE::UAF::FSystemAssetHandle& InAssetData)
+	{
+		if (InComponent)
+		{
+			InComponent->SetAssetInternal(UE::UAF::FSystemAssetHandle(InAssetData));
 		}
 	}
 
@@ -37,9 +51,10 @@ struct FAnimMixerUtils
 		return InComponent ? InComponent->IsModuleValid() : false;
 	}
 
+	// Null when the component has no running system
 	static TObjectPtr<const UUAFSystem> GetUAFModule(UUAFComponent* InComponent)
 	{
-		return InComponent ? InComponent->GetSystemReference().GetSystem() : nullptr;
+		return IsUAFModuleValid(InComponent) ? InComponent->GetSystemReference().GetSystem() : nullptr;
 	}
 	
 };

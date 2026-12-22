@@ -362,7 +362,7 @@ bool FRL5MeshNamesARecordThatDoesNotFitIsRefused::RunTest(const FString& Paramet
 	TestTrue(TEXT("another rig key is refused by the rig key"), IsRefusedBy(FRL5MeshNames::FromCooked(Original, Record.RigDigest + 1u, *Record.Capture, Record.LODs), ERL5RecordRefusal::RigKey));
 	TestTrue(TEXT("another number of LODs is refused by the rig key"), IsRefusedBy(FRL5MeshNames::FromCooked(Original, Record.RigDigest, *Record.Capture, Record.LODs + 1u), ERL5RecordRefusal::RigKey));
 	{
-		// The same numbers of bones and morph targets, every index in bounds: the key alone tells the mesh apart.
+		// The same numbers of bones and morph targets, every index in bounds: the key alone distinguishes the mesh.
 		FRL5MeshCapture Renamed = *Record.Capture;
 		Renamed.BoneNames[0] = FName(TEXT("a_bone_of_another_name"));
 		TestTrue(TEXT("a mesh with a bone renamed is refused by the mesh key"), IsRefusedBy(FRL5MeshNames::FromCooked(Original, Record.RigDigest, Renamed, Record.LODs), ERL5RecordRefusal::MeshKey));

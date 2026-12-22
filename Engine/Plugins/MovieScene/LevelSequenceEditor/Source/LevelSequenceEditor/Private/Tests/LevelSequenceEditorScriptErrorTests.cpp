@@ -2382,11 +2382,11 @@ void UE::LevelSequenceEditor::Tests::FCameraBindingLockTestBase::RunLockRoundTri
 
 	// The checks below count the Sequencer's evaluations, each of which ends by announcing a time change
 	ReleaseTestActorsFromViewports();
-	int32 EvaluationCount = 0;
+	const TSharedRef<int32> EvaluationCount = MakeShared<int32>(0);
 	ISequencer::FOnGlobalTimeChanged& GlobalTimeChanged = Sequencer->OnGlobalTimeChanged();
-	const FDelegateHandle EvaluationHandle = GlobalTimeChanged.AddLambda([&EvaluationCount]()
+	const FDelegateHandle EvaluationHandle = GlobalTimeChanged.AddLambda([EvaluationCount]()
 	{
-		++EvaluationCount;
+		++*EvaluationCount;
 	});
 	ON_SCOPE_EXIT
 	{
@@ -2404,11 +2404,11 @@ void UE::LevelSequenceEditor::Tests::FCameraBindingLockTestBase::RunLockRoundTri
 		RestoreViewportProperty->SetPropertyValue_InContainer(SequencerSettings, true);
 		Sequencer->SetPerspectiveViewportCameraCutEnabled(true);
 		Sequencer->ForceEvaluate();
-		TestTrue(TEXT("An evaluation of the test sequence is counted"), EvaluationCount > 0);
+		TestTrue(TEXT("An evaluation of the test sequence is counted"), *EvaluationCount > 0);
 		TestTrue(TEXT("The Camera Cut track holds a level viewport client another tool builds that takes cinematic control"), CinematicViewportClient->GetCinematicActorLock().GetLockedActor() == Camera);
-		EvaluationCount = 0;
+		const int32 EvaluationCountBeforeLock = *EvaluationCount;
 		TestTrue(TEXT("Locking while the camera cut lock is on raises nothing"), Lock(CameraBinding, true).IsEmpty());
-		TestTrue(TEXT("A lock on a level viewport that shows the camera's world evaluates while the camera cut lock is on"), EvaluationCount > 0);
+		TestTrue(TEXT("A lock on a level viewport that shows the camera's world evaluates while the camera cut lock is on"), *EvaluationCount > EvaluationCountBeforeLock);
 		TestFalse(TEXT("A lock on a level viewport that shows the camera's world releases a viewport the Camera Cut track holds"), CinematicViewportClient->GetCinematicActorLock().GetLockedActor() == Camera);
 		TestTrue(TEXT("Unlocking after that lock raises nothing"), Lock(CameraBinding, false).IsEmpty());
 
@@ -2418,9 +2418,9 @@ void UE::LevelSequenceEditor::Tests::FCameraBindingLockTestBase::RunLockRoundTri
 		// history, so they are released again.
 		Sequencer->SetPerspectiveViewportCameraCutEnabled(true);
 		Sequencer->ForceEvaluate();
-		EvaluationCount = 0;
+		const int32 EvaluationCountBeforePilot = *EvaluationCount;
 		TestTrue(TEXT("Pilot Camera runs while the camera's Camera Cut section is at the playhead"), RunPilotCamera());
-		TestTrue(TEXT("Pilot Camera evaluates while the Camera Cut track is being evaluated"), EvaluationCount > 0);
+		TestTrue(TEXT("Pilot Camera evaluates while the Camera Cut track is being evaluated"), *EvaluationCount > EvaluationCountBeforePilot);
 		ReleaseTestActorsFromViewports();
 
 		// Where no level editor viewport shows the camera's world, the lock goes to the one that owns the active
@@ -2444,7 +2444,7 @@ void UE::LevelSequenceEditor::Tests::FCameraBindingLockTestBase::RunLockRoundTri
 					LevelVC->SetIsSimulateInEditorViewport(false);
 				}
 			};
-			EvaluationCount = 0;
+			*EvaluationCount = 0;
 			OtherWorldLockErrors = Lock(CameraBinding, true);
 		}
 		const TArray<FLevelEditorViewportClient*> PilotingViewportClients = LevelEditorViewportClients.FilterByPredicate([Camera](const FLevelEditorViewportClient* const LevelVC)
@@ -2473,7 +2473,7 @@ void UE::LevelSequenceEditor::Tests::FCameraBindingLockTestBase::RunLockRoundTri
 			TestTrue(TEXT("A lock that finds no level editor viewport pilots none"), PilotingViewportClients.IsEmpty());
 			TestTrue(TEXT("A lock that finds no level editor viewport leaves the camera cut lock on"), Sequencer->IsPerspectiveViewportCameraCutEnabled());
 		}
-		TestEqual(TEXT("A lock on a level viewport that shows another world evaluates nothing"), EvaluationCount, 0);
+		TestEqual(TEXT("A lock on a level viewport that shows another world evaluates nothing"), *EvaluationCount, 0);
 		TestTrue(TEXT("A lock on a level viewport that shows another world releases no other viewport the Camera Cut track holds"), CinematicViewportClient->GetCinematicActorLock().GetLockedActor() == Camera);
 		TestTrue(TEXT("Unlocking after a lock on a level viewport that shows another world raises nothing"), Lock(CameraBinding, false).IsEmpty());
 		TestFalse(TEXT("Unlocking releases the level viewport that lock piloted"), IsAnyViewportPilotOn(Camera));
@@ -2492,9 +2492,9 @@ void UE::LevelSequenceEditor::Tests::FCameraBindingLockTestBase::RunLockRoundTri
 	}));
 	Sequencer->SetPerspectiveViewportCameraCutEnabled(true);
 	Sequencer->SetLocalTimeDirectly(FFrameTime(PastPlaybackRange));
-	EvaluationCount = 0;
+	*EvaluationCount = 0;
 	TestTrue(TEXT("Locking past the Camera Cut sections raises nothing"), Lock(CameraBinding, true).IsEmpty());
-	TestEqual(TEXT("Locking evaluates nothing while no Camera Cut section is being evaluated"), EvaluationCount, 0);
+	TestEqual(TEXT("Locking evaluates nothing while no Camera Cut section is being evaluated"), *EvaluationCount, 0);
 	TestTrue(TEXT("Unlocking past the Camera Cut sections raises nothing"), Lock(CameraBinding, false).IsEmpty());
 
 	// Pilot Camera turns the camera cut lock off only at a level viewport that takes cinematic control, and there the
@@ -2502,10 +2502,10 @@ void UE::LevelSequenceEditor::Tests::FCameraBindingLockTestBase::RunLockRoundTri
 	if (bHasCinematicViewport)
 	{
 		Sequencer->SetPerspectiveViewportCameraCutEnabled(true);
-		EvaluationCount = 0;
+		*EvaluationCount = 0;
 		TestTrue(TEXT("Pilot Camera runs past the Camera Cut sections"), RunPilotCamera());
 		TestFalse(TEXT("Pilot Camera turns the camera cut lock off past the Camera Cut sections"), Sequencer->IsPerspectiveViewportCameraCutEnabled());
-		TestEqual(TEXT("Pilot Camera evaluates nothing while no Camera Cut section is being evaluated"), EvaluationCount, 0);
+		TestEqual(TEXT("Pilot Camera evaluates nothing while no Camera Cut section is being evaluated"), *EvaluationCount, 0);
 	}
 }
 

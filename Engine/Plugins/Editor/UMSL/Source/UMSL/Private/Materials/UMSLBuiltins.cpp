@@ -19,9 +19,8 @@
 #include "Materials/Translation/DistanceFieldTranslation.h"
 #include "Materials/Translation/NoiseTranslation.h"
 #include "Materials/Translation/PhysicsFieldTranslation.h"
-#include "Materials/Translation/SceneTextureTranslation.h"
+#include "Materials/Translation/MaterialSceneTextureTranslation.h"
 #include "Materials/Translation/SparseVolumeTextureTranslation.h"
-#include "Materials/Translation/TransformTranslation.h"
 #include "Materials/Translation/VirtualTextureTranslation.h"
 #include "RenderUtils.h"
 #include "ShaderPlatformConfig.h"
@@ -373,7 +372,7 @@ static FValueRef EmitTransform(FMaterialEmitter& Em, FUMSLArguments Args, bool b
 
 	const bool bNeedsTileSize = bIsPosition && (Source == MCB_PeriodicWorld || Dest == MCB_PeriodicWorld);
 	const bool bNeedsAlpha = bIsPosition && (Source == MCB_FirstPerson || Dest == MCB_FirstPerson);
-	return MaterialTranslation::EmitTransformVector(Em, Args[0], Source, Dest, bIsPosition, bNeedsTileSize ? Args[3] : FValueRef{}, bNeedsAlpha ? Args[4] : FValueRef{});
+	return Em.TransformVector(Args[0], Source, Dest, bIsPosition, bNeedsTileSize ? Args[3] : FValueRef{}, bNeedsAlpha ? Args[4] : FValueRef{});
 }
 
 // Whether Texture is a texture of a collection, virtual or not, which has no sampler of its own.

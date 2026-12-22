@@ -1721,9 +1721,6 @@ bool dnaBehaviorToDNA3(const dna::BehaviorReader& reader,
                 rows.firstSuperseded = i;
             }
         }
-        const auto nameLength = [](const dna::StringView& name) {
-            return static_cast<int>(name.size() < 64u ? name.size() : 64u);
-        };
         // The rows state every driver: a stored channel none names, the
         // DNA's own or not, is driven by none - but for one of `unnumbered`,
         // or one driven by a control of it, which the file does not state.
@@ -1772,7 +1769,7 @@ bool dnaBehaviorToDNA3(const dna::BehaviorReader& reader,
                               "one driver per LOD, which a channel's one driver cannot hold",
                               static_cast<unsigned>(rows.superseded),
                               channel,
-                              nameLength(name),
+                              impl::printedLength<64>(name.size()),
                               name.data() != nullptr ? name.data() : "",
                               static_cast<unsigned>(ins[rows.last]),
                               static_cast<unsigned>(rows.last),
@@ -1803,7 +1800,7 @@ bool dnaBehaviorToDNA3(const dna::BehaviorReader& reader,
                           cutShort.last,
                           cutShort.numIndices,
                           cutShort.first,
-                          nameLength(name),
+                          impl::printedLength<64>(name.size()),
                           name.data() != nullptr ? name.data() : "",
                           static_cast<unsigned>(cutShortActive),
                           static_cast<unsigned>(cutShortComputed));

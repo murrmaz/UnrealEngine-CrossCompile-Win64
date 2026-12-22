@@ -18,6 +18,11 @@ class UDNA3Asset;
 class USkeletalMesh;
 struct FDNAConfig;
 
+namespace dna3tools
+{
+	class Report;
+}
+
 // What a conversion of one legacy object is to make, as Preflight found it; finding it made and changed no package.
 struct FDNA3LegacyPreflight
 {
@@ -58,6 +63,11 @@ namespace UE::DNA3Converter
 	// "Minimum LOD <default>[, <platform> <value>...], Maximum LOD ...", platforms by name; empty where Limit is a new
 	// DNA3 asset's own.
 	DNA3CONVERTER_API FString DescribeCarried(const FDNA3LegacyLODLimit& Limit);
+	// A legacy conversion's Report as the import of Source says it: each entry of a type stating that the image holds
+	// other than the file - Content, Repair, Loss - one Warning line through Warn naming Source.Filename, the entry's type,
+	// code and text; each other entry, a form of what the file states or a finding the import's own validation reports,
+	// one Verbose log line; the entries counted by type into Source.Conversion. The import goes ahead either way.
+	DNA3CONVERTER_API void LogConversionReport(FDNA3ImportSource& Source, const dna3tools::Report& Report, FFeedbackContext* Warn = nullptr);
 }
 
 // How a legacy DNA is converted and attached.
@@ -122,8 +132,7 @@ public:
 	// Axes that span no system are named as they stand, for the conversion's own verdict.
 	DNA3CONVERTER_API static TOptional<FDNA3CoordinateSystem> ConfiguredSystemOf(const FDNAConfig& Config);
 	// LegacyDNA, as its binary stream writer gives it, converted with the half-rotation rewrite whatever the
-	// library's default, then validated as ReadSource validates an image; Name names it in the log. The report's
-	// entries are counted by type into the source, and logged one by one at Verbose.
+	// library's default, then validated as ReadSource validates an image; Name names it in the log.
 	DNA3CONVERTER_API FDNA3ImportSource ConvertSource(const FString& Name, TConstArrayView<uint8> LegacyDNA, FFeedbackContext* Warn = nullptr) const;
 
 	// Every check of a conversion of LegacyObject ahead of any change: its legacy DNA and reader; the name beside

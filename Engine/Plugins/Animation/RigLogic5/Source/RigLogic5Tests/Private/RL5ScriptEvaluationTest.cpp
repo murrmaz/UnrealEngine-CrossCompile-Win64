@@ -168,7 +168,7 @@ namespace UE::RL5Module::ScriptEvaluationTests
 			}
 			const FRL5ResidencyStats Stats = Residency->GetStats();
 			Figures = {Stats.MinMeshLODInUse, Stats.FirstResidentRigLOD, Stats.NumRigLODs, Stats.bTaskInFlight ? 1 : 0, Stats.bFetchInFlight ? 1 : 0,
-				static_cast<int32>(FRL5SharedRigsTestSeam::GetBindGeneration(*Residency)), FRL5SharedRigsTestSeam::GetFinestLODAlive(*Residency),
+				static_cast<int32>(FRL5SharedRigsTestSeam::GetNumRebindsAsked(*Residency)), FRL5SharedRigsTestSeam::GetFinestLODAlive(*Residency),
 				FRL5SharedRigsTestSeam::IsRigTaken(*Residency) ? 1 : 0};
 			Rig = Residency->GetRig().Rig.Get();
 			if (Rig != nullptr)

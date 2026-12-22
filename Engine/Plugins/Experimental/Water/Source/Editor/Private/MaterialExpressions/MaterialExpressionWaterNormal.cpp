@@ -5,7 +5,6 @@
 
 #include "WaterMaterialExpressionSample.h"
 #include "Materials/Material.h"
-#include "Materials/Translation/TransformTranslation.h"
 
 #define LOCTEXT_NAMESPACE "MaterialExpressionWaterNormal"
 
@@ -30,7 +29,7 @@ void UMaterialExpressionWaterNormal::Build(FMaterialEmitter& Em)
 		TEXT("return GetWaterPixelNormal(Parameters.TangentToWorld[2], SamplePositionXY, WaterZoneIndex);"));
 	UE_MIR_CHECK(Em, World);
 
-	const MIR::FValueRef Tangent = MaterialTranslation::EmitTransformVector(Em, World, MCB_World, MCB_Tangent, false);
+	const MIR::FValueRef Tangent = Em.TransformVector(World, MCB_World, MCB_Tangent, false);
 	const bool bTangent = Em.GetMaterialDomain() == MD_DeferredDecal || Em.GetBaseMaterial()->bTangentSpaceNormal;
 
 	Em.Output(0, bTangent ? Tangent : World);

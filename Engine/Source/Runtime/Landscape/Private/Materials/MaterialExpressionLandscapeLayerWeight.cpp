@@ -13,7 +13,7 @@
 #include "MaterialCompiler.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
 #include "Materials/Translation/MaterialEmitter.h"
-#include "Materials/Translation/SubstrateTranslation.h"
+#include "Materials/Translation/MaterialSubstrateTranslation.h"
 #endif
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(MaterialExpressionLandscapeLayerWeight)

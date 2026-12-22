@@ -423,7 +423,7 @@ namespace DataprepParameterization
 		}
 
 		// If the current outer is null it's because the last property we checked is not supported
-		if ( LevelIndex == PropertyChain.Num() && CurrentOuter )
+		if ( LevelIndex == PropertyChain.Num() && CurrentOuter && OutPropertyValueAddress )
 		{
 			PropertyAtCurrentLevel = PropertyChain.Last().CachedProperty.Get();
 			FValueTypeValidationData ValueTypeValidationData;

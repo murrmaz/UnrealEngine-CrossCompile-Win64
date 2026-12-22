@@ -1,7 +1,7 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 // Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
 
-#include "Materials/Translation/MaterialUniformTableData.h"
+#include "Materials/Translation/MaterialUniforms.h"
 
 #if WITH_EDITOR
 
@@ -181,6 +181,9 @@ MIR::FExternPrinterHLSL& operator<<(MIR::FExternPrinterHLSL& Printer, FMaterialT
 	return Printer;
 }
 
+namespace MaterialTranslation
+{
+
 FMaterialUniformTableData& GetMaterialUniformTableData(MIR::FExternAnalysisContext& InContext)
 {
 	return FMaterialModuleData::Get(*InContext.Module).GetUniformTableData(InContext.GetUniformTable());
@@ -190,5 +193,7 @@ FMaterialUniformTableData const& GetMaterialUniformTableData(MIR::FExternPrinter
 {
 	return FMaterialModuleData::Get(*InPrinter.Module).GetUniformTableData(InPrinter.UniformTable);
 }
+
+} // namespace MaterialTranslation
 
 #endif // WITH_EDITOR

@@ -31,7 +31,7 @@ struct FAssetData;
 namespace UE::Editor::ContentBrowser
 {
 	// The filter and the look of a badge of the search box of a view, such as the badge "type:material"
-	struct UE_INTERNAL FSearchBadge
+	struct UE_INTERNAL FSearchFilter
 	{
 		// Returns true for a row which matches the badge. A badge in "not(...)" hides the rows which match. Set this or Conditions
 		TFunction<bool(DataStorage::RowHandle Row)> PassesFilter;
@@ -278,9 +278,9 @@ namespace UE::Editor::ContentBrowser
 			return nullptr;
 		}
 
-		// Returns the badge of the query Key:Value, such as "type:material" for the key "type" and the value "material", or unset for a
+		// Returns the filter of the query Key:Value, such as "type:material" for the key "type" and the value "material", or unset for a
 		// key or a value which the content source does not know. A value can be one which GetQuerySuggestions does not list
-		UE_INTERNAL virtual TOptional<FSearchBadge> MakeSearchBadge(FStringView Key, FStringView Value) const
+		UE_INTERNAL virtual TOptional<FSearchFilter> MakeSearchFilter(FStringView Key, FStringView Value) const
 		{
 			return {};
 		}

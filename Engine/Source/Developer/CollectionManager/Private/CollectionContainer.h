@@ -9,11 +9,14 @@
 #include "ICollectionContainer.h"
 #include "Templates/PimplPtr.h"
 
+#include <atomic>
+
 namespace DirectoryWatcher
 {
 	class FFileCache;
 }
 enum class ECollectionCacheFlags;
+struct FAssetData;
 class FCollectionContainerCache;
 class FCollectionManager;
 
@@ -90,6 +93,7 @@ public:
 	virtual bool GetAssetsInCollection(FName CollectionName, ECollectionShareType::Type ShareType, TArray<FSoftObjectPath>& AssetPaths, ECollectionRecursionFlags::Flags RecursionMode = ECollectionRecursionFlags::Self) const override;
 	virtual bool GetObjectsInCollection(FName CollectionName, ECollectionShareType::Type ShareType, TArray<FSoftObjectPath>& ObjectPaths, ECollectionRecursionFlags::Flags RecursionMode = ECollectionRecursionFlags::Self) const override;
 	virtual bool GetClassesInCollection(FName CollectionName, ECollectionShareType::Type ShareType, TArray<FTopLevelAssetPath>& ClassPaths, ECollectionRecursionFlags::Flags RecursionMode = ECollectionRecursionFlags::Self) const override;
+	virtual bool GetVersePathsInCollection(FName CollectionName, ECollectionShareType::Type ShareType, TArray<UE::Core::FVersePath>& OutVersePaths, ECollectionRecursionFlags::Flags RecursionMode = ECollectionRecursionFlags::Self) const override;
 	virtual void GetCollectionsContainingObject(const FSoftObjectPath& ObjectPath, ECollectionShareType::Type ShareType, TArray<FName>& OutCollectionNames, ECollectionRecursionFlags::Flags RecursionMode = ECollectionRecursionFlags::Self) const override;
 	virtual void GetCollectionsContainingObject(const FSoftObjectPath& ObjectPath, TArray<FCollectionNameType>& OutCollections, ECollectionRecursionFlags::Flags RecursionMode = ECollectionRecursionFlags::Self) const override;
 	virtual void GetCollectionsContainingObjects(const TArray<FSoftObjectPath>& ObjectPaths, TMap<FCollectionNameType, TArray<FSoftObjectPath>>& OutCollectionsAndMatchedObjects, ECollectionRecursionFlags::Flags RecursionMode = ECollectionRecursionFlags::Self) const override;
@@ -103,8 +107,10 @@ public:
 	virtual bool DestroyCollection(FName CollectionName, ECollectionShareType::Type ShareType, FText* OutError = nullptr) override;
 	virtual bool AddToCollection(FName CollectionName, ECollectionShareType::Type ShareType, const FSoftObjectPath& ObjectPath, FText* OutError = nullptr) override;
 	virtual bool AddToCollection(FName CollectionName, ECollectionShareType::Type ShareType, TConstArrayView<FSoftObjectPath> ObjectPaths, int32* OutNumAdded = nullptr, FText* OutError = nullptr) override;
+	virtual bool AddToCollection(FName CollectionName, ECollectionShareType::Type ShareType, TConstArrayView<UE::Core::FVersePath> VersePaths, int32* OutNumAdded = nullptr, FText* OutError = nullptr) override;
 	virtual bool RemoveFromCollection(FName CollectionName, ECollectionShareType::Type ShareType, const FSoftObjectPath& ObjectPath, FText* OutError = nullptr) override;
 	virtual bool RemoveFromCollection(FName CollectionName, ECollectionShareType::Type ShareType, TConstArrayView<FSoftObjectPath> ObjectPaths, int32* OutNumRemoved = nullptr, FText* OutError = nullptr) override;
+	virtual bool RemoveFromCollection(FName CollectionName, ECollectionShareType::Type ShareType, TConstArrayView<UE::Core::FVersePath> VersePaths, int32* OutNumRemoved = nullptr, FText* OutError = nullptr) override;
 	virtual bool SetDynamicQueryText(FName CollectionName, ECollectionShareType::Type ShareType, const FString& InQueryText, FText* OutError = nullptr) override;
 	virtual bool GetDynamicQueryText(FName CollectionName, ECollectionShareType::Type ShareType, FString& OutQueryText, FText* OutError = nullptr) const override;
 	virtual bool TestDynamicQuery(FName CollectionName, ECollectionShareType::Type ShareType, const ITextFilterExpressionContext& InContext, bool& OutResult, FText* OutError = nullptr) const override;
@@ -165,7 +171,46 @@ public:
 	/** Tick this collection container so it can process any file cache events */
 	void TickFileCache();
 
+	/** Requests the next tick to sync the cached assets with the Verse path items of the collections */
+	void RequestVersePathAssetsSync();
+
+	/** Requests the next tick to look up again the asset of each Verse path item affected by the given changed asset. Call on the game thread only */
+	void RequestVersePathAssetsUpdate(const FAssetData& ChangedAsset, const FSoftObjectPath& OldObjectPath = FSoftObjectPath());
+
+	/** Requests the next tick to look up again the asset of each Verse path item at one of the given Verse paths which has an asset. Call on the game thread only */
+	void RequestVersePathAssetsUpdate(TConstArrayView<UE::Core::FVersePath> VersePaths);
+
+	/** Requests the next tick to look up again the asset of each Verse path item with no asset. Call on the game thread only */
+	void RequestVersePathItemsWithNoAssetUpdate();
+
+	/** Leaves each Verse path item of the given removed assets with no asset, at once. Call on the game thread only */
+	void ClearVersePathAssets(TConstArrayView<FAssetData> RemovedAssets);
+
 private:
+	/** Gets the item paths of the given collection. Cache must be updated before calling */
+	bool GetItemsInCollection(FCollectionScopeLock& InGuard, FName CollectionName, ECollectionShareType::Type ShareType, TArray<FCollectionItemPath>& OutItemPaths, ECollectionRecursionFlags::Flags RecursionMode) const;
+
+	/** Adds to OutObjectPaths the object path of each of the given item paths. For a Verse path item, adds the object path of its cached asset, unless this call already added that object path */
+	void AppendObjectPaths(FCollectionScopeLock& InGuard, TConstArrayView<FCollectionItemPath> ItemPaths, TArray<FSoftObjectPath>& OutObjectPaths) const;
+
+	/** Returns the given item path first, then each other item path of the same asset found in the cache */
+	TArray<FCollectionItemPath, TInlineAllocator<2>> FindItemPathsOfSameAsset(FCollectionScopeLock& InGuard, const FCollectionItemPath& ItemPath) const;
+
+	/** Adds the given item paths to the given static collection and saves it. Skips an item when the collection already holds its asset */
+	bool AddItemsToCollection(FName CollectionName, ECollectionShareType::Type ShareType, TConstArrayView<FCollectionItemPath> ItemPaths, int32* OutNumAdded, FText* OutError);
+
+	/** Removes the given item paths, and the other item paths of the same assets, from the given static collection and saves it */
+	bool RemoveItemsFromCollection(FName CollectionName, ECollectionShareType::Type ShareType, TConstArrayView<FCollectionItemPath> ItemPaths, int32* OutNumRemoved, FText* OutError);
+
+	/** Updates the cached asset of each of the given Verse path items. Call on the game thread only */
+	void UpdateVersePathAssets(TConstArrayView<FCollectionItemPath> InVersePathItems);
+
+	/** Caches each of the given object paths as the asset of the Verse path item at the same index, or no asset for a null object path, and sends an update event for each changed collection. Call on the game thread only */
+	void SetVersePathAssets(TConstArrayView<FCollectionItemPath> VersePathItems, TConstArrayView<FSoftObjectPath> ObjectPaths);
+
+	/** Makes the cache hold the asset of each Verse path item of the collections, and only those. Call on the game thread only */
+	void SyncVersePathAssetsWithCollections();
+
 	/** Loads all collection files from disk. Must only be called from constructor as it does not lock for the full duration. */
 	void LoadCollections();
 
@@ -196,6 +241,9 @@ private:
 	void ReplaceObjectInCollections(
 		FCollectionScopeLock_Write& InGuard, const FSoftObjectPath& OldObjectPath, const FSoftObjectPath& NewObjectPath,
 		TArray<FCollectionNameType>& OutUpdatedCollections);
+
+	/** Replaces the given old Verse path items of the renamed asset with the given new item path in each collection, saves each changed collection, and adds it to OutUpdatedCollections. Keeps the old items in a collection when its save fails */
+	void ReplaceVersePathItemsInCollections(FCollectionScopeLock_Write& InGuard, TConstArrayView<FCollectionItemPath> OldVersePathItems, const FCollectionItemPath& NewItemPath, TArray<FCollectionNameType>& OutUpdatedCollections);
 
 	/** Internal common functionality for saving a collection
 	 * bForceCommitToRevisionControl - If the collection's storage mode will save it to source control, then
@@ -246,6 +294,21 @@ private:
 
 	/** Cache of collection hierarchy, identity, etc */
 	TPimplPtr<FCollectionContainerCache> CollectionCache;
+
+	/** The object path of the asset at each Verse path item, filled on the game thread */
+	TMap<FCollectionItemPath, FSoftObjectPath> CachedVersePathAssets;
+
+	/** The Verse path items of each asset of CachedVersePathAssets, filled with it on the game thread */
+	TMultiMap<FSoftObjectPath, FCollectionItemPath> CachedAssetVersePathItems;
+
+	/** The Verse path items with no asset, filled with CachedVersePathAssets on the game thread */
+	TSet<FCollectionItemPath> CachedVersePathItemsWithNoAsset;
+
+	/** The Verse path items to look up again at the next tick, filled on the game thread */
+	TSet<FCollectionItemPath> VersePathItemsToUpdate;
+
+	/** True when the next tick must sync the cached assets with the Verse path items of the collections */
+	std::atomic<bool> bVersePathAssetsSyncRequested = false;
 
 	/** Event for when the collection container's hidden state changes */
 	FIsHiddenChangedEvent IsHiddenChangedEvent;

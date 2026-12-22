@@ -5,7 +5,6 @@
 
 #include "Containers/Array.h"
 #include "Containers/ArrayView.h"
-#include "Containers/Set.h"
 #include "Containers/StringView.h"
 #include "Containers/UnrealString.h"
 #include "ContentSources/IContentSource.h"
@@ -41,7 +40,7 @@ namespace TedsContentBrowser::Private
 		// False for a badge turned off by the user, which filters no row
 		bool bIsActive = true;
 
-		// The filter of the badge, made from the FSearchBadge of the content source. Null in a suggestion
+		// The filter of the badge, made from the FSearchFilter of the content source. Null in a suggestion
 		TSharedPtr<const FContentSourceItemFilter> Filter;
 
 		// Returns the text of the badge, such as "type:mesh" or "not(type:mesh)"
@@ -89,14 +88,11 @@ namespace TedsContentBrowser::Private
 	{
 		FStringView Key;
 
-		// Empty while the user still types it
+		// Empty while the user still types it. With no "+" or "-" mark, so "Type=+mesh" gives "mesh"
 		FStringView Value;
 
-		// True for the signs "!:" and "!="
+		// True for the signs "!:" and "!=". The "-" mark of the value flips it, so "Type=-mesh" gives true and "Type!=-mesh" false
 		bool bNotEqual = false;
-
-		// True for a test of the text of a column, such as "Type=class", which is not a query of the content source
-		bool bTestsColumn = false;
 	};
 
 	/**
@@ -150,13 +146,8 @@ namespace TedsContentBrowser::Private
 	class FContentSourceSearch final : public TSharedFromThis<FContentSourceSearch>
 	{
 	public:
-		/**
-		 * Makes the search of the queries of ContentSource. ColumnKeys are the keys of the search text which test the text of a
-		 * column, such as "Type", so "Type=class" stays a search when the content source has a query key "type"
-		 */
 		FContentSourceSearch(
 			TSharedRef<UE::Editor::ContentBrowser::IContentSource> InContentSource,
-			TSet<FName> InColumnKeys,
 			UE::Editor::DataStorage::ICoreProvider& InStorage);
 
 		/** Returns the text of the search box without its badges, which filters the rows */
@@ -318,8 +309,7 @@ namespace TedsContentBrowser::Private
 
 		/**
 		 * Returns the query of Text, such as "type:mesh", "type=mesh" or "not(type:mesh)", with the filter of the content source for
-		 * it. Unset for a text which is not a query of the content source, or with "=", "==" or "!=" after the name of a column, which
-		 * tests the text of the column as in the Content Browser
+		 * it. Unset for a text which is not a query of the content source
 		 */
 		TOptional<FSearchBadgeQuery> ParseSearchBadge(FStringView Text) const;
 
@@ -337,9 +327,8 @@ namespace TedsContentBrowser::Private
 		bool IsQueryStart(FStringView Word) const;
 
 		/**
-		 * Returns the parts of Word at its first ':' or '=', or unset for a word with no sign or with no key. "=", "==" and "!=" after
-		 * the name of a column test the column, as in the Content Browser, and ":" and "!:" make a query, so a query key can have the
-		 * name of a column
+		 * Returns the parts of the given word at its first ':' or '=', or unset for a word with no sign, with no key, or with a value with
+		 * the "..." mark and no "+" mark. ":", "=" and "==" are the same sign, as in the Content Browser
 		 */
 		TOptional<FQueryWordParts> SplitQueryWord(FStringView Word) const;
 
@@ -347,9 +336,6 @@ namespace TedsContentBrowser::Private
 
 		// The storage of the rows, which compiles and tests the conditions of the badges
 		UE::Editor::DataStorage::ICoreProvider& Storage;
-
-		// The keys of the search text which test the text of a column
-		TSet<FName> ColumnKeys;
 
 		// The query keys of the content source at the last UpdateQueryKeys, with the values of each key in alphabetical order
 		TArray<FQueryKeySuggestions> QueryKeys;

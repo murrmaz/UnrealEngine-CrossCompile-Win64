@@ -21,6 +21,12 @@
 #include "Async/ParallelFor.h"
 #include "String/ParseLines.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
+#include "AssetRegistry/ARFilter.h"
+#include "AssetRegistry/AssetData.h"
+#include "AssetRegistry/IAssetRegistry.h"
+#include "Interfaces/IPluginManager.h"
+#include "VerseVM/VVMVerseClass.h"
+#include "Misc/AssetRegistryInterface.h"
 
 #define LOCTEXT_NAMESPACE "CollectionManager"
 
@@ -32,15 +38,338 @@ static TAutoConsoleVariable<int32> CVarCollectionsMaxCLDescriptionPathCount(
 
 struct FCollectionUtils
 {
-	static void AppendCollectionToArray(const TSet<FSoftObjectPath>& InObjectSet, TArray<FSoftObjectPath>& OutObjectArray)
+	static void AppendCollectionToArray(const TSet<FCollectionItemPath>& InItemSet, TArray<FCollectionItemPath>& OutItemArray)
 	{
-		OutObjectArray.Reserve(OutObjectArray.Num() + InObjectSet.Num());
-		for (const FSoftObjectPath& ObjectName : InObjectSet)
+		OutItemArray.Reserve(OutItemArray.Num() + InItemSet.Num());
+		for (const FCollectionItemPath& ItemPath : InItemSet)
 		{
-			OutObjectArray.Add(ObjectName);
+			OutItemArray.Add(ItemPath);
 		}
 	}
 };
+
+FCollectionItemPath::FCollectionItemPath(const FSoftObjectPath& InObjectPath)
+	: Path(TInPlaceType<FSoftObjectPath>(), InObjectPath)
+{
+}
+
+FCollectionItemPath::FCollectionItemPath(const UE::Core::FVersePath& InVersePath)
+	: Path(TInPlaceType<UE::Core::FVersePath>(), InVersePath)
+{
+}
+
+FString FCollectionItemPath::ToString() const
+{
+	if (const UE::Core::FVersePath* VersePath = GetVersePath())
+	{
+		return FString(VersePathPrefix) + VersePath->ToString();
+	}
+	return GetObjectPath()->ToString();
+}
+
+bool FCollectionItemPath::IsValid() const
+{
+	const FSoftObjectPath* ObjectPath = GetObjectPath();
+	return ObjectPath ? !ObjectPath->IsNull() : GetVersePath()->IsValid();
+}
+
+/**
+ * Copy of UAssetToolsImpl::FindAssetByVersePath, as the headers of the asset tools need UnrealEd, an editor module. Returns the asset at each
+ * of VersePaths, or an invalid asset data for a Verse path with no asset. Each change from UAssetToolsImpl::FindAssetByVersePath has a
+ * comment which starts with "Differs"
+ */
+static TArray<FAssetData> FindAssetsByVersePaths(TConstArrayView<UE::Core::FVersePath> VersePaths, bool bIncludeOnlyOnDiskAssets = false, bool bSkipARFilteredAssets = true)
+{
+	TArray<FAssetData> AssetDatas;
+	AssetDatas.SetNum(VersePaths.Num());
+
+	const IAssetRegistry& AssetRegistry = IAssetRegistry::GetChecked();
+
+	UE::AssetRegistry::EEnumerateAssetsFlags EnumerateAssetsFlags =
+		(bIncludeOnlyOnDiskAssets ? UE::AssetRegistry::EEnumerateAssetsFlags::None : UE::AssetRegistry::EEnumerateAssetsFlags::OnlyOnDiskAssets) |
+		(bSkipARFilteredAssets ? UE::AssetRegistry::EEnumerateAssetsFlags::None : UE::AssetRegistry::EEnumerateAssetsFlags::AllowUnfilteredArAssets);
+
+	// Differs: the Verse classes are searched once for all the Verse paths not found in their plug-ins, instead of once per Verse path
+	TMap<UE::Core::FVersePath, int32> NotFoundVersePathIndices;
+
+	// Differs: each package path is scanned once for all the Verse paths, instead of once per Verse path
+	TMap<FName, TMap<UE::Core::FVersePath, FAssetData>> AssetsByVersePathOfPackagePaths;
+
+	for (int32 VersePathIndex = 0; VersePathIndex < VersePaths.Num(); ++VersePathIndex)
+	{
+		const UE::Core::FVersePath& VersePath = VersePaths[VersePathIndex];
+		if (!VersePath.IsValid())
+		{
+			continue;
+		}
+
+		FAssetData& AssetData = AssetDatas[VersePathIndex];
+
+		IPluginManager::Get().EnumerateVersePathMountPoints(VersePath, [&VersePath, bIncludeOnlyOnDiskAssets, bSkipARFilteredAssets, &AssetRegistry, EnumerateAssetsFlags, &AssetData, &AssetsByVersePathOfPackagePaths](FStringView MountedAssetPath, FStringView LeafPath)
+		{
+			auto GetAssetByObjectPath = [bIncludeOnlyOnDiskAssets, bSkipARFilteredAssets, &AssetRegistry](const FStringView& PackageName, const FStringView& AssetName) -> FAssetData
+			{
+				if (PackageName.Len() >= NAME_SIZE || AssetName.Len() >= NAME_SIZE)
+				{
+					return {};
+				}
+
+				// If we can't find the package name, it must not exist, no need to pollute with random clipboard strings.
+				FName PackageFName(PackageName, FNAME_Find);
+				if (PackageFName.IsNone())
+				{
+					return {};
+				}
+
+				// If we can't find the asset name, it must not exist, no need to pollute with random clipboard strings.
+				FName AssetFName(AssetName, FNAME_Find);
+				if (AssetFName.IsNone())
+				{
+					return {};
+				}
+
+				return AssetRegistry.GetAssetByObjectPath(
+					FSoftObjectPath::ConstructFromAssetPath(FTopLevelAssetPath(PackageFName, AssetFName)), bIncludeOnlyOnDiskAssets, bSkipARFilteredAssets);
+			};
+
+			// The last part of the leaf path should be the top level object name.
+			FStringView RelativePath;
+			FStringView AssetName;
+			int32 LastSlashIndex = INDEX_NONE;
+			if (LeafPath.FindLastChar(TEXT('/'), LastSlashIndex))
+			{
+				RelativePath = FStringView(LeafPath).Left(LastSlashIndex + 1);
+				AssetName = FStringView(LeafPath).Mid(LastSlashIndex + 1);
+			}
+			else
+			{
+				AssetName = LeafPath;
+			}
+
+			if (AssetName.IsEmpty())
+			{
+				// Can't resolve an empty name, keep checking each plug-in.
+				return true;
+			}
+
+			{
+				// Typically, the short package name and top level object name match, so check that first.
+				FNameBuilder PackageNameBuilder;
+				PackageNameBuilder.Append(MountedAssetPath);
+				PackageNameBuilder.Append(RelativePath);
+				PackageNameBuilder.Append(AssetName);
+
+				FNameBuilder AssetNameBuilder;
+				AssetNameBuilder.Append(AssetName);
+
+				AssetData = GetAssetByObjectPath(PackageNameBuilder, AssetNameBuilder);
+				// Differs: the asset can have the name in another case, as FName ignores case, and then has another Verse path, so the search goes on
+				if (AssetData.IsValid() && VersePath == AssetData.GetVersePath())
+				{
+					// Found a match, stop checking subsequent plug-ins.
+					return false;
+				}
+
+				// It could be that we have a cooked package that only contains compiled blueprints, so check that next.
+				AssetNameBuilder.Append(TEXT("_C"));
+
+				AssetData = GetAssetByObjectPath(PackageNameBuilder, AssetNameBuilder);
+				if (AssetData.IsValid())
+				{
+					// If it is a compiled blueprint, GetVersePath will return a Verse path without the _C.
+					if (VersePath == AssetData.GetVersePath())
+					{
+						// Found a match, stop checking subsequent plug-ins.
+						return false;
+					}
+
+					AssetData = {};
+				}
+			}
+
+			// Since we don't know the short package name, and the Verse path could point to a top level object whose name doesn't
+			// match the short package name, we need to scan the package path for other possible assets.
+			{
+				FNameBuilder PackagePathBuilder;
+				PackagePathBuilder.Append(MountedAssetPath);
+				PackagePathBuilder.Append(RelativePath);
+
+				// Remove trailing '/'.
+				PackagePathBuilder.RemoveSuffix(1);
+
+				if (PackagePathBuilder.Len() < NAME_SIZE)
+				{
+					// If we can't find the package path, it must not exist in the path tree, no need to pollute with random clipboard strings.
+					FName PackagePath(PackagePathBuilder.ToView(), FNAME_Find);
+					if (!PackagePath.IsNone())
+					{
+						TMap<UE::Core::FVersePath, FAssetData>* AssetsByVersePath = AssetsByVersePathOfPackagePaths.Find(PackagePath);
+						if (!AssetsByVersePath)
+						{
+							AssetsByVersePath = &AssetsByVersePathOfPackagePaths.Add(PackagePath);
+
+							FARFilter ARFilter;
+							ARFilter.bIncludeOnlyOnDiskAssets = bIncludeOnlyOnDiskAssets;
+							ARFilter.PackagePaths.Add(PackagePath);
+
+							AssetRegistry.EnumerateAssets(ARFilter, [VerseClassPath = UVerseClass::StaticClass()->GetClassPathName(), AssetsByVersePath](const FAssetData& PossibleAssetData)
+							{
+								// We will check Verse classes later on.
+								if (VerseClassPath != PossibleAssetData.AssetClassPath)
+								{
+									UE::Core::FVersePath PossibleVersePath = PossibleAssetData.GetVersePath();
+									// Differs: the first asset of a Verse path wins, as the search of UAssetToolsImpl::FindAssetByVersePath stops at it
+									if (PossibleVersePath.IsValid() && !AssetsByVersePath->Contains(PossibleVersePath))
+									{
+										AssetsByVersePath->Add(MoveTemp(PossibleVersePath), PossibleAssetData);
+									}
+								}
+								return true;
+							}, EnumerateAssetsFlags);
+						}
+
+						// Check if EnumerateAssets found a match.
+						if (const FAssetData* FoundAssetData = AssetsByVersePath->Find(VersePath))
+						{
+							AssetData = *FoundAssetData;
+							// Found a match, stop checking subsequent plug-ins.
+							return false;
+						}
+					}
+				}
+			}
+
+			// Keep checking each plug-in.
+			return true;
+		});
+
+		// Check if EnumerateVersePathMountPoints found a match.
+		if (!AssetData.IsValid())
+		{
+			NotFoundVersePathIndices.Add(VersePath, VersePathIndex);
+		}
+	}
+
+	if (!NotFoundVersePathIndices.IsEmpty())
+	{
+		// Check if we have any Verse classes that match the Verse path.
+		// These can have arbitrary verse paths since the package Verse path is defined by the UE module (ModuleRules.SetupVerse).
+		FARFilter ARFilter;
+		ARFilter.bIncludeOnlyOnDiskAssets = bIncludeOnlyOnDiskAssets;
+		ARFilter.ClassPaths.Add(UVerseClass::StaticClass()->GetClassPathName());
+
+		AssetRegistry.EnumerateAssets(ARFilter, [&NotFoundVersePathIndices, &AssetDatas](const FAssetData& PossibleAssetData)
+		{
+			int32 VersePathIndex = INDEX_NONE;
+			if (NotFoundVersePathIndices.RemoveAndCopyValue(PossibleAssetData.GetVersePath(), VersePathIndex))
+			{
+				AssetDatas[VersePathIndex] = PossibleAssetData;
+			}
+			return !NotFoundVersePathIndices.IsEmpty();
+		}, EnumerateAssetsFlags);
+	}
+
+	return AssetDatas;
+}
+
+TArray<FSoftObjectPath> FCollectionItemPath::ResolveObjectPaths(TConstArrayView<FCollectionItemPath> ItemPaths)
+{
+	// FindAssetsByVersePaths reads the plugins of the plugin manager, which has no lock
+	check(IsInGameThread());
+	TArray<FSoftObjectPath> ObjectPaths;
+	ObjectPaths.SetNum(ItemPaths.Num());
+	TArray<UE::Core::FVersePath> VersePaths;
+	TArray<int32> VersePathIndices;
+	for (int32 ItemIndex = 0; ItemIndex < ItemPaths.Num(); ++ItemIndex)
+	{
+		if (const FSoftObjectPath* ObjectPath = ItemPaths[ItemIndex].GetObjectPath())
+		{
+			ObjectPaths[ItemIndex] = *ObjectPath;
+		}
+		else
+		{
+			VersePaths.Add(*ItemPaths[ItemIndex].GetVersePath());
+			VersePathIndices.Add(ItemIndex);
+		}
+	}
+	if (VersePaths.IsEmpty() || !IAssetRegistry::Get())
+	{
+		return ObjectPaths;
+	}
+	const TArray<FAssetData> AssetDatas = FindAssetsByVersePaths(VersePaths);
+	for (int32 VersePathIndex = 0; VersePathIndex < VersePaths.Num(); ++VersePathIndex)
+	{
+		if (AssetDatas[VersePathIndex].IsValid())
+		{
+			ObjectPaths[VersePathIndices[VersePathIndex]] = AssetDatas[VersePathIndex].GetSoftObjectPath();
+		}
+	}
+	return ObjectPaths;
+}
+
+TOptional<UE::Core::FVersePath> FCollectionItemPath::ResolveVersePath() const
+{
+	// FAssetData::GetVersePath reads the plugins of the plugin manager, which has no lock
+	check(IsInGameThread());
+	const FSoftObjectPath* ObjectPath = GetObjectPath();
+	if (!ObjectPath)
+	{
+		return *GetVersePath();
+	}
+	const IAssetRegistryInterface* AssetRegistry = IAssetRegistryInterface::GetPtr();
+	FAssetData AssetData;
+	if (!AssetRegistry || AssetRegistry->TryGetAssetByObjectPath(*ObjectPath, AssetData) != UE::AssetRegistry::EExists::Exists)
+	{
+		// TryGetAssetByObjectPath reads only the asset registry state, which can lack an asset made in memory and not saved
+		const UObject* Object = ObjectPath->ResolveObject();
+		if (!Object)
+		{
+			return {};
+		}
+		AssetData = FAssetData(Object);
+	}
+	UE::Core::FVersePath VersePath = AssetData.GetVersePath();
+	if (!VersePath.IsValid())
+	{
+		return {};
+	}
+	return VersePath;
+}
+
+bool FCollectionItemPath::LexicalLess(const FCollectionItemPath& Other) const
+{
+	const FSoftObjectPath* ObjectPath = GetObjectPath();
+	const FSoftObjectPath* OtherObjectPath = Other.GetObjectPath();
+	if (ObjectPath && OtherObjectPath)
+	{
+		return ObjectPath->LexicalLess(*OtherObjectPath);
+	}
+	if (ObjectPath || OtherObjectPath)
+	{
+		return ObjectPath != nullptr;
+	}
+	return GetVersePath()->Compare(*Other.GetVersePath()) < 0;
+}
+
+bool FCollectionItemPath::operator==(const FCollectionItemPath& Other) const
+{
+	const FSoftObjectPath* ObjectPath = GetObjectPath();
+	const FSoftObjectPath* OtherObjectPath = Other.GetObjectPath();
+	if (ObjectPath && OtherObjectPath)
+	{
+		return *ObjectPath == *OtherObjectPath;
+	}
+	return !ObjectPath && !OtherObjectPath && *GetVersePath() == *Other.GetVersePath();
+}
+
+uint32 GetTypeHash(const FCollectionItemPath& ItemPath)
+{
+	if (const FSoftObjectPath* ObjectPath = ItemPath.GetObjectPath())
+	{
+		return GetTypeHash(*ObjectPath);
+	}
+	return GetTypeHash(*ItemPath.GetVersePath());
+}
 
 FCollection::FCollection(const FString& InFilename, bool InUseSCC, ECollectionStorageMode::Type InStorageMode)
 {
@@ -183,14 +512,14 @@ bool FCollection::ParseCollection(TStringView<CharType> FullFileContentsString, 
 		{
 			struct FItem
 			{
-				FSoftObjectPath Path;
-				int32 Hash;
+				TOptional<FCollectionItemPath> Path;
+				int32 Hash = 0;
 			};
 
 			TArray<FItem> Paths;
 			Paths.SetNum(NamesNum);
 
-			typedef decltype(ObjectSet)::KeyFuncsType KeyFuncsType;
+			typedef decltype(ItemSet)::KeyFuncsType KeyFuncsType;
 			// Name hashing to register new FName takes time
 			// Process as much as possible in multiple threads
 			TStringView<CharType>* Lines = &FileContents[LineIndex];
@@ -198,23 +527,27 @@ bool FCollection::ParseCollection(TStringView<CharType> FullFileContentsString, 
 				NamesNum,
 				[&Lines, &Paths](int32 LocalLineIndex)
 			{
-				Paths[LocalLineIndex].Path = FSoftObjectPath::ConstructFromStringPath(Lines[LocalLineIndex].TrimStartAndEnd());
-				Paths[LocalLineIndex].Hash = KeyFuncsType::GetKeyHash(KeyFuncsType::GetSetKey(Paths[LocalLineIndex].Path));
+				FItem& Item = Paths[LocalLineIndex];
+				Item.Path = FCollectionItemPath::Parse(Lines[LocalLineIndex].TrimStartAndEnd());
+				if (Item.Path.IsSet())
+				{
+					Item.Hash = KeyFuncsType::GetKeyHash(KeyFuncsType::GetSetKey(Item.Path.GetValue()));
+				}
 			},
 				// Do not pay for scheduling cost if number of items is too low
 				NamesNum < 1000 ? EParallelForFlags::ForceSingleThread : EParallelForFlags::None
 			);
 
-			ObjectSet.Reserve(ObjectSet.Num() + Paths.Num());
-			// Static collection, a flat list of asset paths
+			ItemSet.Reserve(ItemSet.Num() + Paths.Num());
+			// Static collection, a flat list of item paths
 			for (FItem& Item : Paths)
 			{
-				if (Item.Path.IsNull())
+				if (!Item.Path.IsSet())
 				{
 					continue;
 				}
 
-				ObjectSet.EmplaceByHash(Item.Hash, MoveTemp(Item.Path));
+				AddToItemSets(Item.Path.GetValue(), Item.Hash);
 			}
 		}
 	}
@@ -278,13 +611,13 @@ bool FCollection::Save(const TArray<FText>& AdditionalChangelistText, FText& Out
 	if (StorageMode == ECollectionStorageMode::Static)
 	{
 		// Write out the set as a sorted array to keep things in a known order for diffing
-		TArray<FSoftObjectPath> ObjectList = ObjectSet.Array();
-		ObjectList.Sort([](FSoftObjectPath A, FSoftObjectPath B){ return A.LexicalLess(B); });
+		TArray<FCollectionItemPath> ItemList = ItemSet.Array();
+		ItemList.Sort([](const FCollectionItemPath& A, const FCollectionItemPath& B){ return A.LexicalLess(B); });
 
-		// Static collection. Save a flat list of all objects in the collection.
-		for (const FSoftObjectPath& ObjectName : ObjectList)
+		// Static collection. Save a flat list of all items in the collection.
+		for (const FCollectionItemPath& ItemPath : ItemList)
 		{
-			FileOutput += ObjectName.ToString() + LINE_TERMINATOR;
+			FileOutput += ItemPath.ToString() + LINE_TERMINATOR;
 		}
 	}
 	else
@@ -468,7 +801,7 @@ bool FCollection::DeleteSourceFile(FText& OutError)
 	if ( bSuccessfullyDeleted )
 	{
 		DiskSnapshot = FCollectionSnapshot();
-		bChangedSinceLastDiskSnapshot = (ObjectSet.Num() == 0);
+		bChangedSinceLastDiskSnapshot = (ItemSet.Num() == 0);
 	}
 
 	return bSuccessfullyDeleted;
@@ -476,7 +809,8 @@ bool FCollection::DeleteSourceFile(FText& OutError)
 
 void FCollection::Empty()
 {
-	ObjectSet.Reset();
+	ItemSet.Reset();
+	VersePathItemSet.Reset();
 	DynamicQueryText.Reset();
 	DynamicQueryExpressionEvaluatorPtr.Reset();
 
@@ -484,32 +818,31 @@ void FCollection::Empty()
 	bChangedSinceLastDiskSnapshot = false;
 }
 
-bool FCollection::AddObjectToCollection(const FSoftObjectPath& ObjectPath)
+bool FCollection::AddItemToCollection(const FCollectionItemPath& ItemPath)
 {
-	if (ObjectPath.IsNull())
+	if (!ItemPath.IsValid())
 	{
 		return false;
 	}
 
 	if (StorageMode == ECollectionStorageMode::Static)
 	{
-		bool bAlreadyInSet = false;
-		ObjectSet.Add(ObjectPath, &bAlreadyInSet);
-		bChangedSinceLastDiskSnapshot |= !bAlreadyInSet;
-		return !bAlreadyInSet;
+		const bool bAdded = AddToItemSets(ItemPath, GetTypeHash(ItemPath));
+		bChangedSinceLastDiskSnapshot |= bAdded;
+		return bAdded;
 	}
 
 	return false;
 }
 
-bool FCollection::RemoveObjectFromCollection(const FSoftObjectPath& ObjectPath)
+bool FCollection::RemoveItemFromCollection(const FCollectionItemPath& ItemPath)
 {
-	if (ObjectPath.IsNull())
+	if (!ItemPath.IsValid())
 	{
 		return false;
 	}
 
-	if (StorageMode == ECollectionStorageMode::Static && ObjectSet.Remove(ObjectPath) > 0)
+	if (StorageMode == ECollectionStorageMode::Static && RemoveFromItemSets(ItemPath))
 	{
 		bChangedSinceLastDiskSnapshot = true;
 		return true;
@@ -518,47 +851,19 @@ bool FCollection::RemoveObjectFromCollection(const FSoftObjectPath& ObjectPath)
 	return false;
 }
 
-void FCollection::GetAssetsInCollection(TArray<FSoftObjectPath>& Assets) const
+void FCollection::GetItemsInCollection(TArray<FCollectionItemPath>& ItemPaths) const
 {
 	if (StorageMode == ECollectionStorageMode::Static)
 	{
-		for (const FSoftObjectPath& ObjectName : ObjectSet)
-		{
-			if (!ObjectName.GetLongPackageName().StartsWith(TEXT("/Script/")))
-			{
-				Assets.Add(ObjectName);
-			}
-		}
+		FCollectionUtils::AppendCollectionToArray(ItemSet, ItemPaths);
 	}
 }
 
-void FCollection::GetClassesInCollection(TArray<FTopLevelAssetPath>& Classes) const
+bool FCollection::IsItemInCollection(const FCollectionItemPath& ItemPath) const
 {
 	if (StorageMode == ECollectionStorageMode::Static)
 	{
-		for (const FSoftObjectPath& ObjectName : ObjectSet)
-		{
-			if (ObjectName.GetLongPackageName().StartsWith(TEXT("/Script/")))
-			{
-				Classes.Add(ObjectName.GetAssetPath());
-			}
-		}
-	}
-}
-
-void FCollection::GetObjectsInCollection(TArray<FSoftObjectPath>& Objects) const
-{
-	if (StorageMode == ECollectionStorageMode::Static)
-	{
-		FCollectionUtils::AppendCollectionToArray(ObjectSet, Objects);
-	}
-}
-
-bool FCollection::IsObjectInCollection(const FSoftObjectPath& ObjectPath) const
-{
-	if (StorageMode == ECollectionStorageMode::Static)
-	{
-		return ObjectSet.Contains(ObjectPath);
+		return ItemSet.Contains(ItemPath);
 	}
 
 	return false;
@@ -570,7 +875,7 @@ bool FCollection::IsRedirectorInCollection(const FSoftObjectPath& ObjectPath) co
 	{
 		// Redirectors are fixed up in-memory once the asset registry has finished loading, 
 		// so we need to test our on-disk set of objects rather than our in-memory set of objects
-		return DiskSnapshot.ObjectSet.Contains(ObjectPath);
+		return DiskSnapshot.ItemSet.Contains(FCollectionItemPath(ObjectPath));
 	}
 
 	return false;
@@ -629,7 +934,7 @@ FCollectionStatusInfo FCollection::GetStatusInfo(bool bIsReadOnly) const
 	StatusInfo.bIsEmpty = IsEmpty();
 	StatusInfo.bUseSCC  = !bIsReadOnly && bUseSCC;
 
-	StatusInfo.NumObjects = ObjectSet.Num();
+	StatusInfo.NumObjects = ItemSet.Num();
 
 	if (StatusInfo.bUseSCC && ISourceControlModule::Get().IsEnabled())
 	{
@@ -672,7 +977,7 @@ bool FCollection::IsEmpty() const
 {
 	if (StorageMode == ECollectionStorageMode::Static)
 	{
-		return ObjectSet.Num() == 0;
+		return ItemSet.Num() == 0;
 	}
 	else
 	{
@@ -688,12 +993,12 @@ void FCollection::PrintCollection() const
 		UE_LOGF(LogCollectionManager, Log, "    =============================");
 
 		// Print the set as a sorted array to keep things in a sane order
-		TArray<FSoftObjectPath> ObjectList = ObjectSet.Array();
-		ObjectList.Sort([](const FSoftObjectPath& A, const FSoftObjectPath& B){ return A.LexicalLess(B); });
+		TArray<FCollectionItemPath> ItemList = ItemSet.Array();
+		ItemList.Sort([](const FCollectionItemPath& A, const FCollectionItemPath& B){ return A.LexicalLess(B); });
 
-		for (const FSoftObjectPath& ObjectName : ObjectList)
+		for (const FCollectionItemPath& ItemPath : ItemList)
 		{
-			UE_LOGF(LogCollectionManager, Log, "        %ls", *ObjectName.ToString());
+			UE_LOGF(LogCollectionManager, Log, "        %ls", *ItemPath.ToString());
 		}
 	}
 	else
@@ -794,32 +1099,33 @@ bool FCollection::MergeWithCollection(const FCollection& Other)
 	if (StorageMode == ECollectionStorageMode::Static)
 	{
 		// Work out whether we have any changes compared to the other collection
-		TArray<FSoftObjectPath> ObjectsAdded;
-		TArray<FSoftObjectPath> ObjectsRemoved;
-		GetObjectDifferences(ObjectSet, Other.ObjectSet, ObjectsAdded, ObjectsRemoved);
+		TArray<FCollectionItemPath> ItemsAdded;
+		TArray<FCollectionItemPath> ItemsRemoved;
+		GetItemDifferences(ItemSet, Other.ItemSet, ItemsAdded, ItemsRemoved);
 
-		bHasChanges = bHasChanges || ObjectsAdded.Num() > 0 || ObjectsRemoved.Num() > 0;
+		bHasChanges = bHasChanges || ItemsAdded.Num() > 0 || ItemsRemoved.Num() > 0;
 
 		if (bHasChanges)
 		{
 			// Gather the differences from the file on disk
-			ObjectsAdded.Reset();
-			ObjectsRemoved.Reset();
-			GetObjectDifferencesFromDisk(ObjectsAdded, ObjectsRemoved);
+			ItemsAdded.Reset();
+			ItemsRemoved.Reset();
+			GetItemDifferencesFromDisk(ItemsAdded, ItemsRemoved);
 
 			// Copy asset list from other collection
-			ObjectSet = Other.ObjectSet;
+			ItemSet = Other.ItemSet;
+			VersePathItemSet = Other.VersePathItemSet;
 
-			// Add the objects that were added before the merge
-			for (const FSoftObjectPath& AddedObjectName : ObjectsAdded)
+			// Add the items that were added before the merge
+			for (const FCollectionItemPath& AddedItemPath : ItemsAdded)
 			{
-				ObjectSet.Add(AddedObjectName);
+				AddToItemSets(AddedItemPath, GetTypeHash(AddedItemPath));
 			}
 
-			// Remove the objects that were removed before the merge
-			for (const FSoftObjectPath& RemovedObjectName : ObjectsRemoved)
+			// Remove the items that were removed before the merge
+			for (const FCollectionItemPath& RemovedItemPath : ItemsRemoved)
 			{
-				ObjectSet.Remove(RemovedObjectName);
+				RemoveFromItemSets(RemovedItemPath);
 			}
 			
 			bChangedSinceLastDiskSnapshot = true;
@@ -836,40 +1142,61 @@ bool FCollection::MergeWithCollection(const FCollection& Other)
 	return bHasChanges;
 }
 
-void FCollection::GetObjectDifferences(const TSet<FSoftObjectPath>& BaseSet, const TSet<FSoftObjectPath>& NewSet, TArray<FSoftObjectPath>& ObjectsAdded, TArray<FSoftObjectPath>& ObjectsRemoved)
+bool FCollection::AddToItemSets(const FCollectionItemPath& ItemPath, uint32 ItemHash)
 {
-	// Find the objects that were removed compared to the base set
-	for (const FSoftObjectPath& BaseObjectName : BaseSet)
+	bool bAlreadyInSet = false;
+	ItemSet.AddByHash(ItemHash, ItemPath, &bAlreadyInSet);
+	if (!bAlreadyInSet && ItemPath.GetVersePath())
 	{
-		if (!NewSet.Contains(BaseObjectName))
+		VersePathItemSet.AddByHash(ItemHash, ItemPath);
+	}
+	return !bAlreadyInSet;
+}
+
+bool FCollection::RemoveFromItemSets(const FCollectionItemPath& ItemPath)
+{
+	if (ItemSet.Remove(ItemPath) == 0)
+	{
+		return false;
+	}
+	VersePathItemSet.Remove(ItemPath);
+	return true;
+}
+
+void FCollection::GetItemDifferences(const TSet<FCollectionItemPath>& BaseSet, const TSet<FCollectionItemPath>& NewSet, TArray<FCollectionItemPath>& ItemsAdded, TArray<FCollectionItemPath>& ItemsRemoved)
+{
+	// Find the items that were removed compared to the base set
+	for (const FCollectionItemPath& BaseItemPath : BaseSet)
+	{
+		if (!NewSet.Contains(BaseItemPath))
 		{
-			ObjectsRemoved.Add(BaseObjectName);
+			ItemsRemoved.Add(BaseItemPath);
 		}
 	}
 
 	// If both sets have the same number of items and nothing has been removed
 	// we can safely infer that both collections are equals without going
 	// over them a second time.
-	if (ObjectsRemoved.Num() == 0 && BaseSet.Num() == NewSet.Num())
+	if (ItemsRemoved.Num() == 0 && BaseSet.Num() == NewSet.Num())
 	{
 		return;
 	}
 
-	// Find the objects that were added compare to the base set
-	for (const FSoftObjectPath& NewObjectName : NewSet)
+	// Find the items that were added compare to the base set
+	for (const FCollectionItemPath& NewItemPath : NewSet)
 	{
-		if (!BaseSet.Contains(NewObjectName))
+		if (!BaseSet.Contains(NewItemPath))
 		{
-			ObjectsAdded.Add(NewObjectName);
+			ItemsAdded.Add(NewItemPath);
 		}
 	}
 }
 
-void FCollection::GetObjectDifferencesFromDisk(TArray<FSoftObjectPath>& ObjectsAdded, TArray<FSoftObjectPath>& ObjectsRemoved) const
+void FCollection::GetItemDifferencesFromDisk(TArray<FCollectionItemPath>& ItemsAdded, TArray<FCollectionItemPath>& ItemsRemoved) const
 {
 	if (StorageMode == ECollectionStorageMode::Static)
 	{
-		GetObjectDifferences(DiskSnapshot.ObjectSet, ObjectSet, ObjectsAdded, ObjectsRemoved);
+		GetItemDifferences(DiskSnapshot.ItemSet, ItemSet, ItemsAdded, ItemsRemoved);
 	}
 }
 
@@ -1038,15 +1365,15 @@ bool FCollection::CheckinCollection(const TArray<FText>& AdditionalChangelistTex
 	{
 		if (StorageMode == ECollectionStorageMode::Static)
 		{
-			auto AddFileListToDescription = [&ChangelistDescBuilder](const TArray<FSoftObjectPath>& Paths)
+			auto AddFileListToDescription = [&ChangelistDescBuilder](const TArray<FCollectionItemPath>& Paths)
 			{
 				const int32 MaxPaths = CVarCollectionsMaxCLDescriptionPathCount.GetValueOnAnyThread();
 				const int32 ReportedPaths = FMath::Min(Paths.Num(), MaxPaths);
 				const int32 UnreportedPaths = FMath::Max(0, Paths.Num() - MaxPaths);
 				for (int32 PathIdx = 0; PathIdx < ReportedPaths; ++PathIdx)
 				{
-					const FSoftObjectPath& AddedObjectName = Paths[PathIdx];
-					ChangelistDescBuilder.AppendLine(FText::FromString(AddedObjectName.ToString()));
+					const FCollectionItemPath& AddedItemPath = Paths[PathIdx];
+					ChangelistDescBuilder.AppendLine(FText::FromString(AddedItemPath.ToString()));
 				}
 				if (UnreportedPaths > 0)
 				{
@@ -1055,44 +1382,44 @@ bool FCollection::CheckinCollection(const TArray<FText>& AdditionalChangelistTex
 			};
 
 			// Gather differences from disk
-			TArray<FSoftObjectPath> ObjectsAdded;
-			TArray<FSoftObjectPath> ObjectsRemoved;
-			GetObjectDifferencesFromDisk(ObjectsAdded, ObjectsRemoved);
+			TArray<FCollectionItemPath> ItemsAdded;
+			TArray<FCollectionItemPath> ItemsRemoved;
+			GetItemDifferencesFromDisk(ItemsAdded, ItemsRemoved);
 
-			ObjectsAdded.Sort([](FSoftObjectPath A, FSoftObjectPath B){ return A.LexicalLess(B); });
-			ObjectsRemoved.Sort([](FSoftObjectPath A, FSoftObjectPath B) { return A.LexicalLess(B); });
+			ItemsAdded.Sort([](const FCollectionItemPath& A, const FCollectionItemPath& B){ return A.LexicalLess(B); });
+			ItemsRemoved.Sort([](const FCollectionItemPath& A, const FCollectionItemPath& B) { return A.LexicalLess(B); });
 
 			// Report added files
 			FFormatNamedArguments Args;
-			Args.Add(TEXT("FirstObjectAdded"), ObjectsAdded.Num() > 0 ? FText::FromString(ObjectsAdded[0].ToString()) : NSLOCTEXT("Core", "None", "None"));
-			Args.Add(TEXT("NumberAdded"), FText::AsNumber(ObjectsAdded.Num()));
-			Args.Add(TEXT("FirstObjectRemoved"), ObjectsRemoved.Num() > 0 ? FText::FromString(ObjectsRemoved[0].ToString()) : NSLOCTEXT("Core", "None", "None"));
-			Args.Add(TEXT("NumberRemoved"), FText::AsNumber(ObjectsRemoved.Num()));
+			Args.Add(TEXT("FirstObjectAdded"), ItemsAdded.Num() > 0 ? FText::FromString(ItemsAdded[0].ToString()) : NSLOCTEXT("Core", "None", "None"));
+			Args.Add(TEXT("NumberAdded"), FText::AsNumber(ItemsAdded.Num()));
+			Args.Add(TEXT("FirstObjectRemoved"), ItemsRemoved.Num() > 0 ? FText::FromString(ItemsRemoved[0].ToString()) : NSLOCTEXT("Core", "None", "None"));
+			Args.Add(TEXT("NumberRemoved"), FText::AsNumber(ItemsRemoved.Num()));
 			Args.Add(TEXT("CollectionName"), CollectionNameText);
 
-			if (ObjectsAdded.Num() == 1)
+			if (ItemsAdded.Num() == 1)
 			{
 				ChangelistDescBuilder.AppendLineFormat(LOCTEXT("CollectionAddedSingleDesc", "Added '{FirstObjectAdded}' to collection '{CollectionName}'"), Args);
 			}
-			else if (ObjectsAdded.Num() > 1)
+			else if (ItemsAdded.Num() > 1)
 			{
 				ChangelistDescBuilder.AppendLineFormat(LOCTEXT("CollectionAddedMultipleDesc", "Added {NumberAdded} objects to collection '{CollectionName}':"), Args);
 
 				ChangelistDescBuilder.Indent();
-				AddFileListToDescription(ObjectsAdded);
+				AddFileListToDescription(ItemsAdded);
 				ChangelistDescBuilder.Unindent();
 			}
 
-			if ( ObjectsRemoved.Num() == 1 )
+			if ( ItemsRemoved.Num() == 1 )
 			{
 				ChangelistDescBuilder.AppendLineFormat(LOCTEXT("CollectionRemovedSingleDesc", "Removed '{FirstObjectRemoved}' from collection '{CollectionName}'"), Args);
 			}
-			else if (ObjectsRemoved.Num() > 1)
+			else if (ItemsRemoved.Num() > 1)
 			{
 				ChangelistDescBuilder.AppendLineFormat(LOCTEXT("CollectionRemovedMultipleDesc", "Removed {NumberRemoved} objects from collection '{CollectionName}'"), Args);
 
 				ChangelistDescBuilder.Indent();
-				AddFileListToDescription(ObjectsRemoved);
+				AddFileListToDescription(ItemsRemoved);
 				ChangelistDescBuilder.Unindent();
 			}
 		}

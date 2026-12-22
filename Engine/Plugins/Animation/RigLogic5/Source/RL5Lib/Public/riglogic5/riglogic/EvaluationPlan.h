@@ -145,6 +145,12 @@ public:
     // The positions of `unitType`'s Prepare and Compute steps in `lod`'s list, increasing; empty for a LOD that has no plan,
     // an absent type or LOD.
     RL5API_MEMBER ConstArrayView<PlanIndex> steps(std::uint32_t lod, UnitType unitType) const;
+    // The ids of the units holding a Compute chunk on a cycle of the steps no split of a Prepare chunk opens, where the last
+    // link into this plan was refused PortCycle over such a cycle: of every LOD the link orders but one it refuses for another
+    // reason ahead of placing the steps; each once, in no stated order. Empty where the last link was not refused over a
+    // cycle. Every link, every amend taking a unit and every remove of a unit the plan holds empties them: a holder removing
+    // the units named copies the ids first. Valid until the plan's next amend, link or remove.
+    RL5API_MEMBER ConstArrayView<CompilationId> cycles() const;
 
 private:
     friend class RigLogic;

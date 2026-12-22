@@ -9,7 +9,7 @@
 #include "Materials/IMaterialBuildEngineHost.h"
 #include "Materials/MaterialExpressionMaterialFunctionCall.h"
 #include "Materials/MaterialUpdateScope.h"
-#include "Materials/Translation/MaterialTranslateParams.h"
+#include "Materials/Translation/MaterialTranslator.h"
 #include "TestHarness.h"
 
 namespace UE::MaterialBuild::Tests

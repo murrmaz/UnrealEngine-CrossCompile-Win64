@@ -12,6 +12,7 @@
 #include "dna3algo/PhaseChains.h"
 
 #include <dna3/Fragment.h>
+#include <dna3/LODSets.h>
 #include <dna3/Types.h>
 #include <dna3/types/Objects.h>
 #include <dna3/views/Descriptor.h>
@@ -625,6 +626,12 @@ inline bool ofAnotherFragment(const FragmentStamp& home, PersistentId id) {
 bool holdsWholeAsset(const Context& ctx, std::size_t frame = 0u);
 
 void checkReferences(Context& ctx, Reporter& reporter);
+
+// Whether `span` is dna3::kNoLOD, the one spelling of a chunk stating no LOD.
+inline bool noLOD(const dna3::LODRange& span) {
+    return span.first == dna3::kNoLOD.first && span.last == dna3::kNoLOD.last;
+}
+
 // The LOD sets of every frame: the stray pool of a frame stating none, and
 // a stating frame's LODSetPoolUnpacked first, then LODSetBeyondDeclared,
 // LODSetInvalid and LODSetDuplicate over a packed pool.
@@ -985,9 +992,9 @@ struct ListedPose {
 
 // visit(solver, s, p, pose) for every pose the keyed solvers of `chunk`
 // of `frame` list, in solver slot and rbfPoseIds order, until it returns
-// false. A chunk stating no LOD lists nothing, and a pose no
-// validated fragment holds is not visited. The columns are fetched when the
-// walk enters a unit, not per pose.
+// false. A chunk stating no LOD and a solver withoutDeltas list nothing,
+// and a pose no validated fragment holds is not visited. The columns are
+// fetched when the walk enters a unit, not per pose.
 template<class TVisit>
 void forEachListedPose(const Context& ctx, const Frame& frame, std::uint32_t chunk, TVisit&& visit) {
     if (!activeAnywhere(frame, chunk)) {
@@ -995,16 +1002,19 @@ void forEachListedPose(const Context& ctx, const Frame& frame, std::uint32_t chu
     }
     const auto solvers = frame.fragment->rbfSolvers(chunk);
     const auto ids = solvers.ids();
+    const auto attributes = solvers.attributes();
     const auto rbfPoseIds = solvers.rbfPoseIds();
+    const auto deltas = solvers.deltas();
     const auto length = ids.length();
     ListedPose pose{};
     for (LengthType s = 0; s < length; ++s) {
         const auto solver = ids[s];
-        if (isNull(solver)) {
-            continue;
-        }
         const auto poses = impl::rowOf(rbfPoseIds, s);
         const auto numPoses = poses.length();
+        if (isNull(solver) ||
+            impl::withoutDeltas(impl::rowOf(attributes, s).length(), numPoses, impl::rowOf(deltas, s).length())) {
+            continue;
+        }
         for (LengthType p = 0; p < numPoses; ++p) {
             std::uint32_t poseChunk = 0u;
             LengthType slot = n2io::kInvalidSlot;

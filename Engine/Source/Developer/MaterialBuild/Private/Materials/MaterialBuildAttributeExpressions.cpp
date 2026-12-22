@@ -16,10 +16,10 @@
 #include "Materials/MaterialAttributeDefinitions.h"
 #include "Materials/MaterialAttributesAggregate.h"
 #include "Materials/MaterialProperty.h"
-#include "Materials/Translation/MaterialAttributesTranslation.h"
+#include "Materials/Translation/MaterialCompatibility.h"
+#include "Materials/Translation/MaterialExpressionHelpers.h"
 #include "Materials/Translation/MaterialEmitter.h"
-#include "Materials/Translation/SubstrateTranslation.h"
-#include "Materials/Translation/Utility.h"
+#include "Materials/Translation/MaterialSubstrateTranslation.h"
 #include "MIR/MIRUtils.h"
 #include "UObject/RenderingObjectVersion.h"
 

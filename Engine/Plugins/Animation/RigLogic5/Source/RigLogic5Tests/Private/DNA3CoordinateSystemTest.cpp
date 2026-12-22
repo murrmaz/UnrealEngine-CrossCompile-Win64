@@ -667,7 +667,7 @@ bool FDNA3ConvertRefusesAConfiguredSystemThatSpansNone::RunTest(const FString& P
 }
 
 // A conversion under the default options rewrites a legacy half rotation as a twist: the authored rig's
-// TwistAngle solver, which DNA3Tools' converter keeps as an RBF solver when told not to rewrite, is one twist
+// TwistAngle solver, which DNA3Tools' converter keeps as an RBF solver when asked not to rewrite, is one twist
 // and no solver in the source the factory converts, whose report holds the pass's entry.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDNA3ConvertRewritesAHalfRotationUnderTheDefaultOptions,
 	"RigLogic5.DNA3.Convert.AHalfRotationIsRewrittenAsATwistUnderTheDefaultOptions",
@@ -884,7 +884,7 @@ bool FDNA3CoordinateSystemWidgetStagesChoices::RunTest(const FString& Parameters
 	TestEqual(TEXT("over a host already holding the reset system it discards the choices alone"), NumApplied, 2);
 	TestTrue(TEXT("leaving none"), Widget->GetStaged() == Engine && !Widget->HasPendingChanges());
 
-	// The host changes under pending changes, as an undo changes it: nothing tells the widget.
+	// The host changes under pending changes, as an undo changes it: nothing notifies the widget.
 	Choose(EDNA3CoordinateSystemMember::XAxis, static_cast<uint8>(EDNA3AxisDirection::Right));
 	Host.System = Chosen;
 	TestTrue(TEXT("choices stand until the next tick"), Widget->GetStaged().XAxis == EDNA3AxisDirection::Right);
@@ -942,7 +942,7 @@ bool FDNA3CoordinateSystemWidgetFollowsTheHostsVerdict::RunTest(const FString& P
 		AddWarning(TEXT("skipped: this run has no Slate application, so no widget can be built"));
 		return true;
 	}
-	// The host refuses a system that turns positively about X, and whatever it is told to refuse.
+	// The host refuses a system that turns positively about X, and whatever it is asked to refuse.
 	enum class EHost : uint8
 	{
 		RefusesAxesOverOneDimension,
@@ -1046,7 +1046,7 @@ bool FDNA3CoordinateSystemDetailsRowAppliesInOneChange::RunTest(const FString& P
 	UDNA3ImportOptions* First = NewObject<UDNA3ImportOptions>(GetTransientPackage(), NAME_None, RF_Transactional);
 	UDNA3ImportOptions* Second = NewObject<UDNA3ImportOptions>(GetTransientPackage(), NAME_None, RF_Transactional);
 	TMap<const UObject*, int32> NumChanges;
-	const FDelegateHandle Changes = FCoreUObjectDelegates::OnObjectPropertyChanged.AddLambda([&NumChanges](UObject* Object, FPropertyChangedEvent&)
+	const FDelegateHandle Changes = FCoreUObjectDelegates::OnObjectPropertyChanged.AddLambda([&NumChanges] AUTORTFM_ENABLE (UObject* Object, FPropertyChangedEvent&)
 	{
 		++NumChanges.FindOrAdd(Object);
 	});

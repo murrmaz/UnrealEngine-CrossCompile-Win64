@@ -3,7 +3,9 @@
 
 #include "Misc/Mirror/TangentSelectionFlattener.h"
 
+#include "Async/ParallelFor.h"
 #include "CurveEditor.h"
+#include "Misc/Mirror/KeyTangentScaleUtils.h"
 #include "Misc/Mirror/MirrorUtils.h"
 
 namespace UE::CurveEditor
@@ -97,31 +99,34 @@ bool FTangentSelectionFlattener::AddTangents(const FCurveEditor& InCurveEditor, 
 		return false;
 	}
 
-	// We're going to have 2 fake edges: the moved "edge" is the height different of min and max values in selection. The 2nd is simply zero.
-	// Effectively, we'll squish the tangents based on how much the selection is squished vertically. 0 height means tangent is 0.
-	constexpr double MidpointEdgeHeight = 0;
-	CachedCurveData.Add(InCurveId, FCurveTangentMirrorData(MoveTemp(TangentInfo), SelectionHeight, MidpointEdgeHeight));
+	FCurveTangentScaleData& Data = CachedCurveData.Add(InCurveId);
+	Data.StartHeight = SelectionHeight;
+	Data.AttributesToSet = TangentInfo.InitialAttributes;
+	Data.InitialAttributes = MoveTemp(TangentInfo.InitialAttributes);
+	Data.KeyHandles = MoveTemp(TangentInfo.MirrorableKeys);
 	return true;
 }
 
 void FTangentSelectionFlattener::ComputeMirroringParallel(const FCurveEditor& InCurveEditor, bool bTopHasCrossedBottomEdge)
 {
-	// If the top edge has crossed the bottom edge since we were initialized, we need to mirror. In that case Alpha is in range [-1, 0].
-	const double Sign = bTopHasCrossedBottomEdge ? -1 : 1;
-	
-	for (TPair<FCurveModelID, FCurveTangentMirrorData>& Pair : CachedCurveData)
+	// Past the bottom edge the value scale is negative, which flips the tangents.
+	const double Sign = bTopHasCrossedBottomEdge ? -1.0 : 1.0;
+	for (TPair<FCurveModelID, FCurveTangentScaleData>& Pair : CachedCurveData)
 	{
 		FCurveModel* CurveModel = InCurveEditor.FindCurve(Pair.Key);
-		if (!CurveModel)
+		FCurveTangentScaleData& CurveData = Pair.Value;
+		if (!CurveModel || FMath::IsNearlyZero(CurveData.StartHeight))
 		{
 			continue;
 		}
-		
-		FCurveTangentMirrorData& CurveData = Pair.Value;
-		// Like described above, the tangents are squished as much as the selection height difference is squished. 
+
 		const auto[Min, Max] = FindMinMaxHeight(CurveData.KeyHandles, *CurveModel);
-		const double SelectionHeight = Max - Min;
-		RecomputeMirroringParallel(InCurveEditor, Pair.Key, CurveData, SelectionHeight * Sign);
+		const double ValueScale = Sign * (Max - Min) / CurveData.StartHeight;
+		ParallelFor(CurveData.KeyHandles.Num(), [&CurveData, ValueScale](int32 Index)
+		{
+			ScaleKeyAttributesTangents(CurveData.InitialAttributes[Index], 1.0, ValueScale, CurveData.AttributesToSet[Index]);
+		});
+		CurveModel->SetKeyAttributes(CurveData.KeyHandles, CurveData.AttributesToSet);
 	}
 }
 }

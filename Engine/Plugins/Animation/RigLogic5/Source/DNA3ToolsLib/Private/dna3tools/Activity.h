@@ -220,6 +220,34 @@ public:
         return ownerChunkOf(activity.back());
     }
 
+    // Hands `visit` the chunks whose sets cover the LODs `activity` holds
+    // (ascending) exactly and pairwise disjoint: per span of consecutive
+    // LODs the chunk stating it, else the own chunk of each of its LODs;
+    // the chunk stating no LOD for an empty set. An entry stored once in
+    // each is active at those LODs and paired with no copy of itself.
+    template<typename Visit>
+    void visitCoverOf(const pma::Vector<n2io::UnitId>& activity, Visit visit) const {
+        if (activity.empty()) {
+            visit(chunkOfRange(numLODs_, numLODs_, nullptr));
+            return;
+        }
+        for (std::size_t first = 0u; first < activity.size();) {
+            std::size_t last = first;
+            while (last + 1u < activity.size() && activity[last + 1u] == activity[last] + 1u) {
+                ++last;
+            }
+            bool exact = false;
+            const n2io::UnitId chunk = chunkOfRange(activity[first], activity[last], &exact);
+            if (exact) {
+                visit(chunk);
+            }
+            for (std::size_t k = first; !exact && k <= last; ++k) {
+                visit(ownChunkOf(activity[k]));
+            }
+            first = last + 1u;
+        }
+    }
+
     // The chunk of an object active wherever chunk `a` or `b` states it is:
     // chunkOf of the union of their sets; the chunk stating no LOD adds none;
     // `a` itself where `b` is `a`, the one chunk stating exactly that set.

@@ -157,6 +157,7 @@ public class UnrealEd : ModuleRules
 				"JsonUtilities",
 				"Landscape",
 				"Foliage",
+				"MaterialBuild",
 				"MaterialUtilities",
 				"AddContentDialog",
 				"HierarchicalLODUtilities",

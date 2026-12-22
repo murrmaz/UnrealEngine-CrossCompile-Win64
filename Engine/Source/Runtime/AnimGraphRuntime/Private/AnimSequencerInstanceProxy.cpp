@@ -3,6 +3,9 @@
 
 #include "AnimSequencerInstanceProxy.h"
 #include "AnimSequencerInstance.h"
+#include "Animation/AnimMontage.h"
+#include "Animation/AnimNotifyQueue.h"
+#include "Animation/AnimSequenceBase.h"
 #include "Components/SkeletalMeshComponent.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(AnimSequencerInstanceProxy)
@@ -104,7 +107,66 @@ void FAnimSequencerInstanceProxy::UpdateAnimationNode(const FAnimationUpdateCont
 {
 	UpdateCounter.Increment();
 
+	// A wrapped player's lead-in notifies take the weight its node gets this update: none when the blend skips it
+	for (const TPair<uint32, FSequencerPlayerBase*>& IndexPlayerPair : SequencerToPlayerMap)
+	{
+		if (IndexPlayerPair.Value && IndexPlayerPair.Value->IsOfType<FSequencerPlayerAnimSequence>())
+		{
+			FSequencerPlayerAnimSequence* PlayerState = static_cast<FSequencerPlayerAnimSequence*>(IndexPlayerPair.Value);
+			if (PlayerState->LoopLeadIn.IsSet())
+			{
+				PlayerState->PlayerNode.ClearCachedBlendWeight();
+			}
+		}
+	}
+
 	SequencerRootNode.Update_AnyThread(InContext);
+
+	// Queues the notifies each wrapped player moved through up to its last loop boundary, ahead of the ones its node moves
+	// through, which are gathered from its tick record after this update
+	for (const TPair<uint32, FSequencerPlayerBase*>& IndexPlayerPair : SequencerToPlayerMap)
+	{
+		if (!IndexPlayerPair.Value || !IndexPlayerPair.Value->IsOfType<FSequencerPlayerAnimSequence>())
+		{
+			continue;
+		}
+
+		FSequencerPlayerAnimSequence* PlayerState = static_cast<FSequencerPlayerAnimSequence*>(IndexPlayerPair.Value);
+		if (!PlayerState->LoopLeadIn.IsSet())
+		{
+			continue;
+		}
+
+		const FSequencerPlayerLoopLeadIn LoopLeadIn = PlayerState->LoopLeadIn.GetValue();
+		PlayerState->LoopLeadIn.Reset();
+
+		const UAnimSequenceBase* Sequence = PlayerState->PlayerNode.GetSequence();
+		if (!Sequence)
+		{
+			continue;
+		}
+
+		// The notifies see the animation time the update ends at, as the node's own do
+		float LeadInTime = PlayerState->PlayerNode.GetExplicitTime();
+		FAnimTickRecord TickRecord;
+		TickRecord.TimeAccumulator = &LeadInTime;
+		const FAnimNode_Mirror_Standalone* MirrorNode = SequencerToMirrorMap.FindRef(IndexPlayerPair.Key);
+		TickRecord.MirrorDataTable = MirrorNode ? MirrorNode->GetMirrorDataTable() : nullptr;
+
+		FAnimNotifyContext NotifyContext(TickRecord);
+		if (LoopLeadIn.FromPosition != LoopLeadIn.ToPosition)
+		{
+			Sequence->GetAnimNotifiesFromDeltaPositions(LoopLeadIn.FromPosition, LoopLeadIn.ToPosition, NotifyContext);
+		}
+		for (int32 LoopIndex = 0; LoopIndex < LoopLeadIn.NumFullLoops; ++LoopIndex)
+		{
+			Sequence->GetAnimNotifiesFromDeltaPositions(LoopLeadIn.ResumePosition, LoopLeadIn.ToPosition, NotifyContext);
+		}
+		if (!NotifyContext.ActiveNotifies.IsEmpty())
+		{
+			AddAnimNotifies(NotifyContext.ActiveNotifies, PlayerState->PlayerNode.GetCachedBlendWeight());
+		}
+	}
 }
 
 void FAnimSequencerInstanceProxy::ConstructNodes()
@@ -261,7 +323,29 @@ void FAnimSequencerInstanceProxy::UpdateAnimTrackWithRootMotion(const FAnimSeque
 {
 	SwapRootBone = InAnimSequencerData.SwapRootBone;
 	InitialTransform = InAnimSequencerData.InitialTransform;
-	UpdateAnimTrack(InAnimSequencerData.AnimSequence, InAnimSequencerData.SequenceId, InAnimSequencerData.RootMotion, InAnimSequencerData.FromPosition, InAnimSequencerData.ToPosition, InAnimSequencerData.Weight, InAnimSequencerData.bFireNotifies, InAnimSequencerData.MirrorDataTable);
+
+	// A wrapping update that fires notifies plays its node on from where the loop resumes, and queues the ranges up to the boundary on the next update
+	const bool bWrapsLoop = InAnimSequencerData.bFireNotifies && InAnimSequencerData.LoopBoundaryPosition.IsSet();
+	const float FromPosition = bWrapsLoop ? InAnimSequencerData.LoopResumePosition : InAnimSequencerData.FromPosition;
+	UpdateAnimTrack(InAnimSequencerData.AnimSequence, InAnimSequencerData.SequenceId, InAnimSequencerData.RootMotion, FromPosition, InAnimSequencerData.ToPosition, InAnimSequencerData.Weight, InAnimSequencerData.bFireNotifies, InAnimSequencerData.MirrorDataTable);
+
+	FSequencerPlayerAnimSequence* PlayerState = FindPlayer<FSequencerPlayerAnimSequence>(InAnimSequencerData.SequenceId);
+	if (PlayerState && InAnimSequencerData.bFireNotifies)
+	{
+		// The range plays as given, not the shorter way round the loop: the skeletal animation system splits it at each loop wrap
+		PlayerState->PlayerNode.SetShouldLoop(false);
+	}
+	if (bWrapsLoop)
+	{
+		if (PlayerState)
+		{
+			PlayerState->LoopLeadIn = FSequencerPlayerLoopLeadIn{
+				InAnimSequencerData.FromPosition,
+				InAnimSequencerData.LoopBoundaryPosition.GetValue(),
+				InAnimSequencerData.LoopResumePosition,
+				FMath::Clamp(InAnimSequencerData.LoopNumFullLoops, 0, FSequencerMontageLoopWrap::MaxFullLoops) };
+		}
+	}
 }
 
 void FAnimSequencerInstanceProxy::UpdateAnimTrack(UAnimSequenceBase* InAnimSequence, uint32 SequenceId, const TOptional<FRootMotionOverride>& InRootMotionOverride, TOptional<float> InFromPosition, float InToPosition, float Weight, bool bFireNotifies, UMirrorDataTable* InMirrorDataTable)
@@ -270,7 +354,9 @@ void FAnimSequencerInstanceProxy::UpdateAnimTrack(UAnimSequenceBase* InAnimSeque
 
 	FSequencerPlayerAnimSequence* PlayerState = FindPlayer<FSequencerPlayerAnimSequence>(SequenceId);
 
+	PlayerState->LoopLeadIn.Reset();
 	PlayerState->PlayerNode.SetExplicitTime(InToPosition);
+	PlayerState->PlayerNode.SetShouldLoop(true);
 	if (InFromPosition.IsSet())
 	{
 		// Set the internal time accumulator at the "from" time so that the player node will correctly evaluate the

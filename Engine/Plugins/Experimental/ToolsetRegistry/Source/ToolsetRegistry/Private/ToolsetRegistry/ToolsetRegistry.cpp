@@ -8,6 +8,7 @@
 #include "Containers/ContainerAllocationPolicies.h"
 #include "Containers/Set.h"
 #include "Containers/StringView.h"
+#include "Containers/Ticker.h"
 #include "Containers/UnrealString.h"
 #include "CoreGlobals.h"
 #include "Delegates/IDelegateInstance.h"
@@ -16,6 +17,10 @@
 #if WITH_EDITOR
 #include "Editor.h"
 #include "Editor/EditorEngine.h"
+#include "Editor/EditorEngineDelegates.h"
+#include "PlayInEditorDataTypes.h"
+#include "Settings/LevelEditorPlaySettings.h"
+#include "UObject/WeakObjectPtrTemplates.h"
 #endif
 #include "HAL/PlatformTime.h"
 #include "Logging/LogVerbosity.h"
@@ -27,6 +32,7 @@
 #include "Templates/Casts.h"
 #include "Templates/SharedPointer.h"
 #include "UObject/Class.h"
+#include "UObject/GarbageCollection.h"
 #include "UObject/Reload.h"
 #include "UObject/UObjectGlobals.h"
 
@@ -39,10 +45,12 @@
 #include "ToolsetRegistry/GuidConverter.h"
 #include "ToolsetRegistry/Module.h"
 #include "ToolsetRegistry/NamePatternFilter.h"
+#include "ToolsetRegistry/ObjectAccess.h"
 #include "ToolsetRegistry/ReferenceConverter.h"
 #include "ToolsetRegistry/RotatorConverter.h"
 #include "ToolsetRegistry/RunOnMainThread.h"
 #include "ToolsetRegistry/SpatialConverter.h"
+#include "ToolsetRegistry/ToolAccessMode.h"
 #include "ToolsetRegistry/ToolsetErrorReporting.h"
 #include "ToolsetRegistry/ToolsetRegistryAnalyticsPrivate.h"
 #include "ToolsetRegistry/ToolsetRegistryManifest.h"
@@ -77,6 +85,77 @@ namespace UE::ToolsetRegistry::Internal
 		return IsRegexNamePattern(FirstPattern) ? FCaseSensitiveToolNameKeyFuncs::Matches(FirstPattern, SecondPattern) : FCaseInsensitiveToolNameKeyFuncs::Matches(FirstPattern, SecondPattern);
 	}
 
+#if WITH_EDITOR
+	static void RemoveCPUThrottlingOptOut(const FDelegateHandle ThrottleOptOutHandle)
+	{
+		if (ThrottleOptOutHandle.IsValid() && GEditor)
+		{
+			const int32 Index = GEditor->ShouldDisableCPUThrottlingDelegates.IndexOfByPredicate(
+				[ThrottleOptOutHandle](const UEditorEngine::FShouldDisableCPUThrottling& Delegate)
+				{
+					return Delegate.GetHandle() == ThrottleOptOutHandle;
+				});
+			if (ensure(Index != INDEX_NONE))
+			{
+				GEditor->ShouldDisableCPUThrottlingDelegates.RemoveAtSwap(Index);
+			}
+		}
+	}
+
+	// A module-wide throttling opt-out, taken when a tool call starts or queues a play session and kept
+	// until no session is in progress, so the session keeps running at full rate after the call returns.
+	// Ending, canceling or failing to start a session checks on the next tick, because a restart ends the
+	// old session before it starts the new one. A failed start that reports none of these leaves it
+	// registered but inactive until the next session ends. A failed start that leaves the engine reporting
+	// a session in progress keeps it until that state clears.
+	static FDelegateHandle PlaySessionThrottleOptOutHandle;
+	static FDelegateHandle PlaySessionCancelHandle;
+	static FDelegateHandle PlaySessionStartupFailedHandle;
+	static FTSTicker::FDelegateHandle PlaySessionEndCheckHandle;
+
+	static void ReleasePlaySessionThrottleOptOut()
+	{
+		UE::Editor::PIE::OnCancel.Remove(PlaySessionCancelHandle);
+		UE::Editor::PIE::OnStartupFailed.Remove(PlaySessionStartupFailedHandle);
+		PlaySessionCancelHandle.Reset();
+		PlaySessionStartupFailedHandle.Reset();
+		RemoveCPUThrottlingOptOut(PlaySessionThrottleOptOutHandle);
+		PlaySessionThrottleOptOutHandle.Reset();
+	}
+
+	static bool ReleasePlaySessionThrottleOptOutIfEnded(float /*DeltaTime*/)
+	{
+		PlaySessionEndCheckHandle.Reset();
+		if (!GEditor || !GEditor->IsPlaySessionInProgress())
+		{
+			ReleasePlaySessionThrottleOptOut();
+		}
+		return false;
+	}
+
+	static void CheckPlaySessionEndedNextTick()
+	{
+		if (!PlaySessionEndCheckHandle.IsValid())
+		{
+			PlaySessionEndCheckHandle = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateStatic(&ReleasePlaySessionThrottleOptOutIfEnded));
+		}
+	}
+
+	static void HoldThrottleOptOutForPlaySession()
+	{
+		if (PlaySessionThrottleOptOutHandle.IsValid() || !GEditor)
+		{
+			return;
+		}
+		// Some failed starts report neither event, so the opt-out only applies while a session is in progress.
+		PlaySessionThrottleOptOutHandle = GEditor->ShouldDisableCPUThrottlingDelegates.Add_GetRef(
+			UEditorEngine::FShouldDisableCPUThrottling::CreateLambda([]() { return GEditor && GEditor->IsPlaySessionInProgress(); }))
+			.GetHandle();
+		PlaySessionCancelHandle = UE::Editor::PIE::OnCancel.AddStatic(&CheckPlaySessionEndedNextTick);
+		PlaySessionStartupFailedHandle = UE::Editor::PIE::OnStartupFailed.AddLambda([](const FText& /*FailureReason*/) { CheckPlaySessionEndedNextTick(); });
+	}
+#endif
+
 	// Editor state held for one tool call. Release() must run on the game thread when the tool
 	// completes: the last shared reference can drop on any thread.
 	class FEditorStateGuard
@@ -99,6 +178,8 @@ namespace UE::ToolsetRegistry::Internal
 				ThrottleOptOutHandle = GEditor->ShouldDisableCPUThrottlingDelegates.Add_GetRef(
 					UEditorEngine::FShouldDisableCPUThrottling::CreateLambda([]() { return true; }))
 					.GetHandle();
+				PlayingSessionSettingsAtStart = GetPlayingSessionSettings();
+				QueuedPlaySettingsAtStart = GetQueuedPlaySettings();
 			}
 #endif
 		}
@@ -116,18 +197,18 @@ namespace UE::ToolsetRegistry::Internal
 			bReleased = true;
 
 #if WITH_EDITOR
+			// A play session that was queued or started during the call, such as by StartPIE or a Python
+			// request, outlives the call. Each request duplicates its play settings and the session keeps
+			// them, so the settings identify a session from its request on, before its world exists, and
+			// a restart counts too.
 			if (ThrottleOptOutHandle.IsValid() && GEditor)
 			{
-				const int32 Index = GEditor->ShouldDisableCPUThrottlingDelegates.IndexOfByPredicate(
-					[this](const UEditorEngine::FShouldDisableCPUThrottling& Delegate)
-					{
-						return Delegate.GetHandle() == ThrottleOptOutHandle;
-					});
-				if (ensure(Index != INDEX_NONE))
+				if (IsNewPlaySession(GetQueuedPlaySettings()) || IsNewPlaySession(GetPlayingSessionSettings()))
 				{
-					GEditor->ShouldDisableCPUThrottlingDelegates.RemoveAtSwap(Index);
+					HoldThrottleOptOutForPlaySession();
 				}
 			}
+			RemoveCPUThrottlingOptOut(ThrottleOptOutHandle);
 #endif
 
 			UnattendedScriptScope.Reset();
@@ -135,7 +216,34 @@ namespace UE::ToolsetRegistry::Internal
 
 	private:
 #if WITH_EDITOR
+		static ULevelEditorPlaySettings* GetQueuedPlaySettings()
+		{
+			if (!GEditor->IsPlaySessionRequestQueued())
+			{
+				return nullptr;
+			}
+			const TOptional<FRequestPlaySessionParams> Request = GEditor->GetPlaySessionRequest();
+			return Request.IsSet() ? Request->EditorPlaySettings.Get() : nullptr;
+		}
+
+		static ULevelEditorPlaySettings* GetPlayingSessionSettings()
+		{
+			if (!GEditor->IsPlayingSessionInEditor())
+			{
+				return nullptr;
+			}
+			const TOptional<FPlayInEditorSessionInfo> Session = GEditor->GetPlayInEditorSessionInfo();
+			return Session.IsSet() ? Session->OriginalRequestParams.EditorPlaySettings.Get() : nullptr;
+		}
+
+		bool IsNewPlaySession(const ULevelEditorPlaySettings* PlaySettings) const
+		{
+			return PlaySettings && PlaySettings != PlayingSessionSettingsAtStart.Get() && PlaySettings != QueuedPlaySettingsAtStart.Get();
+		}
+
 		FDelegateHandle ThrottleOptOutHandle;
+		TWeakObjectPtr<ULevelEditorPlaySettings> PlayingSessionSettingsAtStart;
+		TWeakObjectPtr<ULevelEditorPlaySettings> QueuedPlaySettingsAtStart;
 #endif
 		bool bReleased = false;
 		TOptional<UE::FUnattendedScriptScope> UnattendedScriptScope;
@@ -651,6 +759,66 @@ namespace UE::ToolsetRegistry
 		return FoundToolsetHandler && FoundToolsetHandler->IsValid() && (*FoundToolsetHandler)->IsValid() ? *FoundToolsetHandler : nullptr;
 	}
 
+	namespace Private
+	{
+		/** The annotations Toolset publishes for RegisteredToolName, a name within that toolset as it registered it. */
+		static TSharedPtr<const FJsonObject> FindToolAnnotationsInToolset(const FToolset& Toolset, const FString& RegisteredToolName)
+		{
+			const FString ToolsetPrefix = Toolset.GetToolsetName() + TEXT(".");
+
+			// Held by value: the schema owns the objects the reads below go through.
+			const FToolsetJsonSchema Schema = Toolset.GetJsonSchema();
+			const TSharedPtr<FJsonObject>& SchemaObject = Schema.GetJsonObject();
+			const TArray<TSharedPtr<FJsonValue>>* Tools = nullptr;
+			if (!SchemaObject.IsValid() || !SchemaObject->TryGetArrayField(TEXT("tools"), Tools))
+			{
+				return nullptr;
+			}
+			for (const TSharedPtr<FJsonValue>& ToolValue : *Tools)
+			{
+				TOptional<FString> SchemaToolName = FToolsetJsonSchema::TryGetToolName(ToolValue);
+				if (!SchemaToolName.IsSet())
+				{
+					continue;
+				}
+				if (Toolset.AllowsCaseDistinctToolNames())
+				{
+					if (Algo::Compare(MakeStringView(SchemaToolName.GetValue()).Left(ToolsetPrefix.Len()), MakeStringView(ToolsetPrefix)))
+					{
+						SchemaToolName->RightChopInline(ToolsetPrefix.Len());
+					}
+				}
+				else
+				{
+					SchemaToolName->RemoveFromStart(ToolsetPrefix, ESearchCase::IgnoreCase);
+				}
+				if (!Algo::Compare(MakeStringView(SchemaToolName.GetValue()), MakeStringView(RegisteredToolName)))
+				{
+					continue;
+				}
+				const TSharedPtr<FJsonObject>* Annotations = nullptr;
+				if (ToolValue->AsObject()->TryGetObjectField(TEXT("annotations"), Annotations))
+				{
+					return *Annotations;
+				}
+				return nullptr;
+			}
+			return nullptr;
+		}
+
+		/** The accessMode in Annotations; Execute when it is missing or not recognized. */
+		static EToolAccessMode GetAccessMode(const TSharedPtr<const FJsonObject>& Annotations)
+		{
+			FString AccessMode;
+			if (!Annotations.IsValid()
+				|| !Annotations->TryGetStringField(TEXT("accessMode"), AccessMode))
+			{
+				return EToolAccessMode::Execute;
+			}
+			return ParseAccessMode(AccessMode).Get(EToolAccessMode::Execute);
+		}
+	}
+
 	TSharedPtr<const FJsonObject> FToolsetRegistry::FindToolAnnotations(const FString& ToolName)
 	{
 		const TValueOrError<FToolDescriptor, FString> Descriptor =
@@ -664,60 +832,12 @@ namespace UE::ToolsetRegistry
 		{
 			return nullptr;
 		}
-		const FString RegisteredToolName =
-			Toolset->ResolveRegisteredToolName(Descriptor.GetValue().ToolName);
-		const FString ToolsetPrefix = Toolset->GetToolsetName() + TEXT(".");
-
-		// Held by value: the schema owns the objects the reads below go through.
-		const FToolsetJsonSchema Schema = Toolset->GetJsonSchema();
-		const TSharedPtr<FJsonObject>& SchemaObject = Schema.GetJsonObject();
-		const TArray<TSharedPtr<FJsonValue>>* Tools = nullptr;
-		if (!SchemaObject.IsValid() || !SchemaObject->TryGetArrayField(TEXT("tools"), Tools))
-		{
-			return nullptr;
-		}
-		for (const TSharedPtr<FJsonValue>& ToolValue : *Tools)
-		{
-			TOptional<FString> SchemaToolName = FToolsetJsonSchema::TryGetToolName(ToolValue);
-			if (!SchemaToolName.IsSet())
-			{
-				continue;
-			}
-			if (Toolset->AllowsCaseDistinctToolNames())
-			{
-				if (Algo::Compare(MakeStringView(SchemaToolName.GetValue()).Left(ToolsetPrefix.Len()), MakeStringView(ToolsetPrefix)))
-				{
-					SchemaToolName->RightChopInline(ToolsetPrefix.Len());
-				}
-			}
-			else
-			{
-				SchemaToolName->RemoveFromStart(ToolsetPrefix, ESearchCase::IgnoreCase);
-			}
-			if (!Algo::Compare(MakeStringView(SchemaToolName.GetValue()), MakeStringView(RegisteredToolName)))
-			{
-				continue;
-			}
-			const TSharedPtr<FJsonObject>* Annotations = nullptr;
-			if (ToolValue->AsObject()->TryGetObjectField(TEXT("annotations"), Annotations))
-			{
-				return *Annotations;
-			}
-			return nullptr;
-		}
-		return nullptr;
+		return Private::FindToolAnnotationsInToolset(*Toolset, Toolset->ResolveRegisteredToolName(Descriptor.GetValue().ToolName));
 	}
 
 	EToolAccessMode FToolsetRegistry::FindToolAccessMode(const FString& ToolName)
 	{
-		const TSharedPtr<const FJsonObject> Annotations = FindToolAnnotations(ToolName);
-		FString AccessMode;
-		if (!Annotations.IsValid()
-			|| !Annotations->TryGetStringField(TEXT("accessMode"), AccessMode))
-		{
-			return EToolAccessMode::Execute;
-		}
-		return ParseAccessMode(AccessMode).Get(EToolAccessMode::Execute);
+		return Private::GetAccessMode(FindToolAnnotations(ToolName));
 	}
 
 	TFuture<TValueOrError<FString, FString>> FToolsetRegistry::ExecuteTool(
@@ -754,6 +874,23 @@ namespace UE::ToolsetRegistry
 			UE_LOGF(LogToolsetRegistry, Error, "%ls", *Message);
 			return MakeFulfilledPromise<TValueOrError<FString, FString>>(
 				MakeError(Message)).GetFuture();
+		}
+
+		// Only read tools resolve objects safely while a package is saving or garbage collection holds the object hash
+		// lock. Callers outside the MCP server's modal-loop filter, such as Python and Blueprint, reach here too.
+		if (UE::IsSavingPackage(nullptr) || IsGarbageCollectingAndLockingUObjectHashTables())
+		{
+			// Look up the tool dispatch runs: rejoining the names and splitting at the last dot can find another
+			// toolset's tool when the tool name contains a dot.
+			const FString FullToolName = ToolDescriptor.ToolsetName + TEXT(".") + ToolDescriptor.ToolName;
+			const EToolAccessMode AccessMode = Private::GetAccessMode(
+				Private::FindToolAnnotationsInToolset(**FoundToolsetHandler, (*FoundToolsetHandler)->ResolveRegisteredToolName(ToolDescriptor.ToolName)));
+			if (AccessMode != EToolAccessMode::Read)
+			{
+				return MakeFulfilledPromise<TValueOrError<FString, FString>>(MakeError(MakeUnsafeReadError(
+					FString::Printf(TEXT("Tool '%s', whose access mode is '%s',"), *FullToolName, ToAccessModeString(AccessMode)),
+					TEXT("run")))).GetFuture();
+			}
 		}
 
 		// Editor state adjusted for the duration of the call (CPU throttle opt-out, modal

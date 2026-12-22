@@ -11,10 +11,9 @@
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "Materials/MaterialSharedInternal.h"
-#include "Materials/Translation/ITextureKindTranslator.h"
+#include "Materials/Translation/MaterialTextureKindTranslation.h"
 #include "Materials/Translation/MaterialFrontend.h"
 #include "Materials/Translation/MaterialModuleData.h"
-#include "Materials/Translation/MaterialUniformTableData.h"
 #include "MIR/MIRExtern.h"
 #include "MIR/MIRModule.h"
 #include "MIR/MIRModuleAnalyzer.h"
@@ -105,11 +104,11 @@ void FMaterialUniformSources::SetTextureRow(MIR::FTextureUniformId Uniform, int3
 	TextureRows[Uniform.Index] = Row;
 }
 
-namespace
+namespace MaterialTranslation
 {
 
 // Maps built-in texture types to their material parameter representation.
-EMaterialTextureParameterType TextureTypeToParameterType(MIR::FType Type)
+static EMaterialTextureParameterType TextureTypeToParameterType(MIR::FType Type)
 {
 	switch (Type.GetKind())
 	{
@@ -123,7 +122,7 @@ EMaterialTextureParameterType TextureTypeToParameterType(MIR::FType Type)
 	}
 }
 
-EShaderFrequencyMask GetShaderFrequencyMask(MIR::EStageMask Stages)
+static EShaderFrequencyMask GetShaderFrequencyMask(MIR::EStageMask Stages)
 {
 	EShaderFrequencyMask Mask = 0;
 	if (EnumHasAnyFlags(Stages, MIR::EStageMask::Vertex))
@@ -142,7 +141,7 @@ EShaderFrequencyMask GetShaderFrequencyMask(MIR::EStageMask Stages)
 }
 
 // Returns the uniform analysis allocated for a texture or texture collection uniform value.
-MIR::FTextureUniformId GetTextureUniformId(const MIR::FValue* Uniform)
+static MIR::FTextureUniformId GetTextureUniformId(const MIR::FValue* Uniform)
 {
 	if (const MIR::FTextureUniformRef* Texture = Uniform->As<MIR::FTextureUniformRef>())
 	{
@@ -152,7 +151,7 @@ MIR::FTextureUniformId GetTextureUniformId(const MIR::FValue* Uniform)
 }
 
 // Returns the kind of numeric material parameter holding a value of the given type, None if no kind does.
-EMaterialParameterType GetNumericParameterType(MIR::FType Type)
+static EMaterialParameterType GetNumericParameterType(MIR::FType Type)
 {
 	if (Type == MIR::FType::MakeFloatScalar())
 	{
@@ -173,7 +172,7 @@ EMaterialParameterType GetNumericParameterType(MIR::FType Type)
 	return EMaterialParameterType::None;
 }
 
-const MIR::FConstant* GetConstantComponent(const MIR::FValue* Constant, int32 Index)
+static const MIR::FConstant* GetConstantComponent(const MIR::FValue* Constant, int32 Index)
 {
 	if (const MIR::FConstant* Scalar = MIR::As<MIR::FConstant>(Constant))
 	{
@@ -186,7 +185,7 @@ const MIR::FConstant* GetConstantComponent(const MIR::FValue* Constant, int32 In
 	}
 }
 
-UE::Shader::FValue ConstantToShaderValue(const MIR::FValue* Constant)
+static UE::Shader::FValue ConstantToShaderValue(const MIR::FValue* Constant)
 {
 	UE::Shader::FValue ShaderValue;
 	ShaderValue.Type = Constant->Type.ToValueType();
@@ -585,14 +584,13 @@ struct FMaterialUniformTableBuilder
 	}
 };
 
-} // namespace
 
 static FMaterialUniformSource MakePackedUniformSource(EMaterialUniformSourceKind Kind, const MIR::FValue* Owner, int32 Id, int32 Element)
 {
 	return { .Type = MIR::FType::MakeIntVector(4), .Kind = Kind, .Owner = Owner, .Id = Id, .Element = Element };
 }
 
-MIR::FPrimitiveUniformId MaterialTranslation::ReadPackedUniform(MIR::FExternAnalysisContext& Context, EMaterialUniformSourceKind Kind, const MIR::FValue* Owner, int32 Id, int32 Element)
+MIR::FPrimitiveUniformId ReadPackedUniform(MIR::FExternAnalysisContext& Context, EMaterialUniformSourceKind Kind, const MIR::FValue* Owner, int32 Id, int32 Element)
 {
 	const FMaterialUniformSource Source = MakePackedUniformSource(Kind, Owner, Id, Element);
 	FMaterialUniformSources& UniformSources = GetMaterialUniformTableData(Context).Sources;
@@ -609,14 +607,14 @@ MIR::FPrimitiveUniformId MaterialTranslation::ReadPackedUniform(MIR::FExternAnal
 	return Uniform;
 }
 
-MIR::FPrimitiveUniformId MaterialTranslation::GetPackedUniform(MIR::FExternPrinterHLSL const& InPrinter, EMaterialUniformSourceKind Kind, const MIR::FValue* Owner, int32 Id, int32 Element)
+MIR::FPrimitiveUniformId GetPackedUniform(MIR::FExternPrinterHLSL const& InPrinter, EMaterialUniformSourceKind Kind, const MIR::FValue* Owner, int32 Id, int32 Element)
 {
 	const MIR::FPrimitiveUniformId Uniform = GetMaterialUniformTableData(InPrinter).Sources.FindDeclaredPrimitive(MakePackedUniformSource(Kind, Owner, Id, Element));
 	check(Uniform.IsValid());
 	return Uniform;
 }
 
-MIR::FTextureUniformId MaterialTranslation::ReadTextureUniform(MIR::FExternAnalysisContext& Context, MIR::FType Type, EMaterialUniformSourceKind Kind, int32 Id)
+MIR::FTextureUniformId ReadTextureUniform(MIR::FExternAnalysisContext& Context, MIR::FType Type, EMaterialUniformSourceKind Kind, int32 Id)
 {
 	const FMaterialUniformSource Source{ .Type = Type, .Kind = Kind, .Id = Id };
 	FMaterialUniformSources& UniformSources = GetMaterialUniformTableData(Context).Sources;
@@ -633,7 +631,7 @@ MIR::FTextureUniformId MaterialTranslation::ReadTextureUniform(MIR::FExternAnaly
 	return Uniform;
 }
 
-int32 MaterialTranslation::GetTextureRow(MIR::FExternPrinterHLSL const& InPrinter, MIR::FType Type, EMaterialUniformSourceKind Kind, int32 Id)
+int32 GetTextureRow(MIR::FExternPrinterHLSL const& InPrinter, MIR::FType Type, EMaterialUniformSourceKind Kind, int32 Id)
 {
 	const FMaterialUniformSources& UniformSources = GetMaterialUniformTableData(InPrinter).Sources;
 	const int32 Row = UniformSources.GetTextureRow(UniformSources.FindDeclaredTexture({ .Type = Type, .Kind = Kind, .Id = Id }));
@@ -641,7 +639,7 @@ int32 MaterialTranslation::GetTextureRow(MIR::FExternPrinterHLSL const& InPrinte
 	return Row;
 }
 
-int32 MaterialTranslation::GetTextureRow(const MIR::FModule& Module, const MIR::FValue* TextureUniform)
+int32 GetTextureRow(const MIR::FModule& Module, const MIR::FValue* TextureUniform)
 {
 	// The id of the texture names its table, whose table data has the row.
 	const MIR::FTextureUniformId Uniform = GetTextureUniformId(TextureUniform);
@@ -685,7 +683,7 @@ static bool CheckUniformTables(MIR::FModule const& InModule, FMaterialFrontend& 
 	return bInTable;
 }
 
-void MaterialTranslation::RegisterMaterialUniforms(MIR::FModule& Module, const MIR::FModuleAnalysisResult& Analysis, FMaterialFrontend& Frontend)
+void RegisterMaterialUniforms(MIR::FModule& Module, const MIR::FModuleAnalysisResult& Analysis, FMaterialFrontend& Frontend)
 {
 	if (!CheckUniformTables(Module, Frontend))
 	{
@@ -701,7 +699,7 @@ void MaterialTranslation::RegisterMaterialUniforms(MIR::FModule& Module, const M
 	}
 }
 
-void MaterialTranslation::RegisterMaterialParameterCollections(MIR::FModule& Module)
+void RegisterMaterialParameterCollections(MIR::FModule& Module)
 {
 	FMaterialModuleData& ModuleData = FMaterialModuleData::Get(Module);
 	FMaterialUniformTable& UniformTable = ModuleData.CompilationOutput.UniformTable;
@@ -712,5 +710,7 @@ void MaterialTranslation::RegisterMaterialParameterCollections(MIR::FModule& Mod
 		UniformTable.ParameterCollections.Add(Collection->StateId);
 	}
 }
+
+} // namespace MaterialTranslation
 
 #endif // WITH_EDITOR

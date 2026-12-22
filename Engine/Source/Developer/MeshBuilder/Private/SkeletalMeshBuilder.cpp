@@ -40,7 +40,10 @@
 #include "MeshUtilitiesCommon.h"
 #include "EditorFramework/AssetImportData.h"
 #include "Interfaces/ITargetPlatform.h"
+#include "HAL/IConsoleManager.h"
 #include "NaniteBuilder.h"
+#include "NaniteDefinitions.h"
+#include "OverlappingCorners.h"
 #include "NaniteHelper.h"
 #include "SkeletalMeshOperations.h"
 #include "StaticMeshOperations.h"
@@ -2294,6 +2297,204 @@ static void AddEmptySectionsForMissingNaniteFallbackMaterials(FSkeletalMeshLODMo
 namespace SkeletalMeshBuilderPrivate
 {
 
+/** The triangles of a mesh that deformers can move through the Nanite deformation atlas. */
+enum class ENaniteDeformingTriangles : uint8
+{
+	/** Those with a vertex a morph target moves. */
+	Morphed,
+	/** Every triangle: the mesh supports deformers whose deltas are only known at runtime. */
+	All
+};
+
+/** What the triangles of a mesh cover in a UV channel, for the Nanite deformation atlas (TestNaniteDeformationUVs). */
+struct FNaniteDeformationUVTest
+{
+	/** Texels of the test grid covered by a deforming triangle. */
+	int32 NumDeformingTexels = 0;
+	/** Of those, the texels another triangle covers as well. */
+	int32 NumOverlappedTexels = 0;
+	int32 NumDeformingTriangles = 0;
+	/** Deforming triangles with an area on the mesh and none in the UV channel: nothing of the atlas is theirs. */
+	int32 NumUnmappedTriangles = 0;
+	bool bHasDeformingTriangles = false;
+	/** No UV of the mesh is outside 0-1. */
+	bool bInRange = true;
+
+	/**
+	 * The atlas holds one delta per texel and every vertex of the mesh samples it: a channel works when no triangle shares texels with a
+	 * deforming one and no vertex is outside the tile. A thousandth of the texels may overlap, for the slivers of an authored unwrap.
+	 */
+	bool IsUnique() const
+	{
+		return !bHasDeformingTriangles
+			|| (bInRange
+				&& NumDeformingTexels > 0
+				&& int64(NumOverlappedTexels) * 1000 <= int64(NumDeformingTexels)
+				&& int64(NumUnmappedTriangles) * 1000 <= int64(NumDeformingTriangles));
+	}
+};
+
+/** Rasterizes the triangles of the mesh over a UV channel to find the texels more than one of them covers. */
+static FNaniteDeformationUVTest TestNaniteDeformationUVs(const FMeshDescription& MeshDescription, int32 UVChannel, ENaniteDeformingTriangles DeformingTriangles)
+{
+	// Three times the default tile size of the atlas: the centers of its texels are among those of the grid
+	constexpr int32 GridSize = 1536;
+	constexpr uint8 TexelCovered = 1;
+	constexpr uint8 TexelCoveredAgain = 2;
+	constexpr uint8 TexelDeforming = 4;
+
+	FNaniteDeformationUVTest Test;
+
+	const FSkeletalMeshConstAttributes MeshAttributes(MeshDescription);
+	const TVertexInstanceAttributesConstRef<FVector2f> VertexInstanceUVs = MeshAttributes.GetVertexInstanceUVs();
+	if (!VertexInstanceUVs.IsValid() || UVChannel >= VertexInstanceUVs.GetNumChannels())
+	{
+		Test.bHasDeformingTriangles = true;
+		Test.bInRange = false;
+		return Test;
+	}
+
+	const bool bAllDeforming = DeformingTriangles == ENaniteDeformingTriangles::All;
+	TBitArray<> DeformingVertices(bAllDeforming, MeshDescription.Vertices().GetArraySize());
+	for (const FName MorphTargetName : bAllDeforming ? TArray<FName>() : MeshAttributes.GetMorphTargetNames())
+	{
+		const TVertexAttributesConstRef<FVector3f> PositionDeltas = MeshAttributes.GetVertexMorphPositionDelta(MorphTargetName);
+		if (PositionDeltas.IsValid())
+		{
+			for (const FVertexID VertexID : MeshDescription.Vertices().GetElementIDs())
+			{
+				if (!PositionDeltas.Get(VertexID).IsNearlyZero())
+				{
+					DeformingVertices[VertexID.GetValue()] = true;
+				}
+			}
+		}
+
+		// The atlas holds normal deltas too, and a morph target can have those alone
+		const TVertexInstanceAttributesConstRef<FVector3f> NormalDeltas = MeshAttributes.GetVertexInstanceMorphNormalDelta(MorphTargetName);
+		if (NormalDeltas.IsValid())
+		{
+			for (const FVertexInstanceID VertexInstanceID : MeshDescription.VertexInstances().GetElementIDs())
+			{
+				if (!NormalDeltas.Get(VertexInstanceID).IsNearlyZero())
+				{
+					DeformingVertices[MeshDescription.GetVertexInstanceVertex(VertexInstanceID).GetValue()] = true;
+				}
+			}
+		}
+	}
+
+	// The build recomputes the normal deltas of morph targets that have none: a vertex that moves turns the normals of the vertices it
+	// shares a triangle with, so those deform as well.
+	if (!bAllDeforming)
+	{
+		TBitArray<> NeighborVertices(false, DeformingVertices.Num());
+		for (const FTriangleID TriangleID : MeshDescription.Triangles().GetElementIDs())
+		{
+			FVertexID TriangleVertices[3];
+			bool bHasDeformingVertex = false;
+			for (int32 CornerIndex = 0; CornerIndex < 3; CornerIndex++)
+			{
+				TriangleVertices[CornerIndex] = MeshDescription.GetVertexInstanceVertex(MeshDescription.GetTriangleVertexInstance(TriangleID, CornerIndex));
+				bHasDeformingVertex |= DeformingVertices[TriangleVertices[CornerIndex].GetValue()];
+			}
+
+			if (bHasDeformingVertex)
+			{
+				for (const FVertexID VertexID : TriangleVertices)
+				{
+					NeighborVertices[VertexID.GetValue()] = true;
+				}
+			}
+		}
+		DeformingVertices.CombineWithBitwiseOR(NeighborVertices, EBitwiseOperatorFlags::MaxSize);
+	}
+
+	const TVertexAttributesConstRef<FVector3f> VertexPositions = MeshAttributes.GetVertexPositions();
+
+	TArray<uint8> Texels;
+	Texels.SetNumZeroed(GridSize * GridSize);
+
+	// Where triangles that don't deform have all their UVs: their vertices sample the atlas there
+	TArray<FIntPoint> CollapsedTexels;
+
+	for (const FTriangleID TriangleID : MeshDescription.Triangles().GetElementIDs())
+	{
+		FVector2d Corners[3];
+		FVector3f Positions[3];
+		bool bDeforming = false;
+		for (int32 CornerIndex = 0; CornerIndex < 3; CornerIndex++)
+		{
+			const FVertexInstanceID VertexInstanceID = MeshDescription.GetTriangleVertexInstance(TriangleID, CornerIndex);
+			const FVector2f UV = VertexInstanceUVs.Get(VertexInstanceID, UVChannel);
+			Test.bInRange &= UV.X >= -UE_KINDA_SMALL_NUMBER && UV.X <= 1.0f + UE_KINDA_SMALL_NUMBER
+				&& UV.Y >= -UE_KINDA_SMALL_NUMBER && UV.Y <= 1.0f + UE_KINDA_SMALL_NUMBER;
+			Corners[CornerIndex] = FVector2d(UV) * double(GridSize);
+			const FVertexID VertexID = MeshDescription.GetVertexInstanceVertex(VertexInstanceID);
+			Positions[CornerIndex] = VertexPositions.Get(VertexID);
+			bDeforming |= DeformingVertices[VertexID.GetValue()];
+		}
+		Test.bHasDeformingTriangles |= bDeforming;
+		Test.NumDeformingTriangles += bDeforming ? 1 : 0;
+
+		const double Area = FVector2d::CrossProduct(Corners[1] - Corners[0], Corners[2] - Corners[0]);
+		if (FMath::Abs(Area) < UE_DOUBLE_SMALL_NUMBER)
+		{
+			const bool bHasAreaOnMesh = !FVector3f::CrossProduct(Positions[1] - Positions[0], Positions[2] - Positions[0]).IsNearlyZero();
+			Test.NumUnmappedTriangles += (bDeforming && bHasAreaOnMesh) ? 1 : 0;
+			if (!bDeforming && bHasAreaOnMesh)
+			{
+				CollapsedTexels.Emplace(
+					FMath::Clamp(FMath::FloorToInt32(Corners[0].X), 0, GridSize - 1),
+					FMath::Clamp(FMath::FloorToInt32(Corners[0].Y), 0, GridSize - 1));
+			}
+			continue;
+		}
+
+		// A texel is covered when its center is strictly inside: the two triangles of an edge never both cover a texel
+		const double Winding = Area > 0.0 ? 1.0 : -1.0;
+		const FVector2d Min = FVector2d::Min(Corners[0], FVector2d::Min(Corners[1], Corners[2]));
+		const FVector2d Max = FVector2d::Max(Corners[0], FVector2d::Max(Corners[1], Corners[2]));
+		const int32 MinX = FMath::Clamp(FMath::FloorToInt32(Min.X), 0, GridSize - 1);
+		const int32 MinY = FMath::Clamp(FMath::FloorToInt32(Min.Y), 0, GridSize - 1);
+		const int32 MaxX = FMath::Clamp(FMath::FloorToInt32(Max.X), 0, GridSize - 1);
+		const int32 MaxY = FMath::Clamp(FMath::FloorToInt32(Max.Y), 0, GridSize - 1);
+		for (int32 Y = MinY; Y <= MaxY; Y++)
+		{
+			for (int32 X = MinX; X <= MaxX; X++)
+			{
+				const FVector2d Center(double(X) + 0.5, double(Y) + 0.5);
+				const bool bInside =
+					   Winding * FVector2d::CrossProduct(Corners[1] - Corners[0], Center - Corners[0]) > 0.0
+					&& Winding * FVector2d::CrossProduct(Corners[2] - Corners[1], Center - Corners[1]) > 0.0
+					&& Winding * FVector2d::CrossProduct(Corners[0] - Corners[2], Center - Corners[2]) > 0.0;
+				if (bInside)
+				{
+					uint8& Texel = Texels[X + Y * GridSize];
+					Texel |= ((Texel & TexelCovered) ? TexelCoveredAgain : TexelCovered) | (bDeforming ? TexelDeforming : 0);
+				}
+			}
+		}
+	}
+
+	// Such a triangle moves with the deforming triangle its UVs are on
+	for (const FIntPoint CollapsedTexel : CollapsedTexels)
+	{
+		Test.NumUnmappedTriangles += (Texels[CollapsedTexel.X + CollapsedTexel.Y * GridSize] & TexelDeforming) ? 1 : 0;
+	}
+
+	for (const uint8 Texel : Texels)
+	{
+		if (Texel & TexelDeforming)
+		{
+			Test.NumDeformingTexels++;
+			Test.NumOverlappedTexels += (Texel & TexelCoveredAgain) ? 1 : 0;
+		}
+	}
+
+	return Test;
+}
+
 /** Context data for a skeletal mesh build */
 class FContext
 {
@@ -2310,6 +2511,10 @@ public:
 	Nanite::FInputAssemblyData			NaniteAssemblyData;
 	FMeshNaniteSettings 				NaniteSettings;
 	TUniquePtr<FSkeletalMeshLODModel>	LODModelClone;
+	/** The source with the UV channel generated for the Nanite deformation atlas, when the build continues from it (InitNaniteDeformationUVs). */
+	TUniquePtr<FMeshDescription>		NaniteDeformationMeshDescription;
+	/** The UV channel the Nanite deformation atlas is laid out over; INDEX_NONE on meshes that don't use it. */
+	int32								NaniteDeformationUVChannel = INDEX_NONE;
 	int32 								LODIndex				= INDEX_NONE;
 	bool								bNaniteAssembly 		= false;
 	bool								bNaniteAssemblyPart		= false;
@@ -2344,6 +2549,11 @@ public:
 		{
 			NaniteBuilder = &Nanite::IBuilderModule::Get();
 			bNaniteAssembly = SkeletalMesh->IsNaniteAssembly();
+
+			if (SkeletalMesh->BuildsNaniteDeformationData())
+			{
+				InitNaniteDeformationUVs();
+			}
 		}
 
 		Init();
@@ -2716,6 +2926,81 @@ public:
 	}
 
 private:
+	/**
+	 * Picks the UV channel the Nanite deformation atlas is laid out over, which deformers reach Nanite vertices through. Channel 0 is
+	 * used when its triangles don't overlap where the mesh deforms. Otherwise the build continues from a copy of the source with a channel
+	 * added that repacks the charts of channel 0, as the lightmap UVs of a static mesh are generated: the LOD model, the Nanite data and
+	 * the fallback mesh all carry it.
+	 */
+	void InitNaniteDeformationUVs()
+	{
+		// Charts are packed on a grid of this size, with at least a cell between them: a few texels of an atlas tile, which the atlas is
+		// sampled and its curvature measured across
+		constexpr int32 PackingResolution = 128;
+
+		NaniteDeformationUVChannel = 0;
+
+		static const IConsoleVariable* CVarUniqueUVs = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Nanite.Skinning.MorphTargets.UniqueUVs"));
+		const int32 UniqueUVs = CVarUniqueUVs ? CVarUniqueUVs->GetInt() : 1;
+		if (UniqueUVs <= 0)
+		{
+			return;
+		}
+
+		const ENaniteDeformingTriangles DeformingTriangles = SkeletalMesh->GetSupportNaniteDeformation()
+			? ENaniteDeformingTriangles::All
+			: ENaniteDeformingTriangles::Morphed;
+
+		const FNaniteDeformationUVTest SourceTest = TestNaniteDeformationUVs(*SourceMeshDescription, NaniteDeformationUVChannel, DeformingTriangles);
+		if (SourceTest.IsUnique() && UniqueUVs == 1)
+		{
+			return;
+		}
+
+		const FSkeletalMeshConstAttributes SourceAttributes(*SourceMeshDescription);
+		const int32 NumUVChannels = SourceAttributes.GetVertexInstanceUVs().IsValid() ? SourceAttributes.GetVertexInstanceUVs().GetNumChannels() : 0;
+		if (NumUVChannels == 0 || NumUVChannels >= FMath::Min<int32>(MAX_TEXCOORDS, NANITE_MAX_UVS))
+		{
+			UE_LOGF(LogSkeletalMesh, Warning,
+				"Skeletal mesh %ls: the triangles of UV channel 0 overlap where the mesh deforms (%d of %d texels%ls) and the mesh has no "
+				"free UV channel to generate unique UVs in. Deformation will be wrong on the Nanite mesh where triangles share UVs.",
+				*SkeletalMesh->GetPathName(), SourceTest.NumOverlappedTexels, SourceTest.NumDeformingTexels,
+				SourceTest.bInRange ? TEXT("") : TEXT(", UVs outside 0-1"));
+			return;
+		}
+
+		TUniquePtr<FMeshDescription> MeshDescription = MakeUnique<FMeshDescription>(*SourceMeshDescription);
+		FSkeletalMeshAttributes(*MeshDescription).GetVertexInstanceUVs().SetNumChannels(NumUVChannels + 1);
+
+		FOverlappingCorners OverlappingCorners;
+		FStaticMeshOperations::FindOverlappingCorners(OverlappingCorners, *MeshDescription, THRESH_POINTS_ARE_SAME);
+
+		if (!FStaticMeshOperations::CreateLightMapUVLayout(*MeshDescription, 0, NumUVChannels, PackingResolution, ELightmapUVVersion::Latest, OverlappingCorners))
+		{
+			UE_LOGF(LogSkeletalMesh, Warning,
+				"Skeletal mesh %ls: failed to generate unique UVs for the Nanite deformation atlas from UV channel 0. Deformation will be "
+				"wrong on the Nanite mesh where triangles share UVs.",
+				*SkeletalMesh->GetPathName());
+			return;
+		}
+
+		// Charts keep their shape: one that folds over itself still does
+		const FNaniteDeformationUVTest GeneratedTest = TestNaniteDeformationUVs(*MeshDescription, NumUVChannels, DeformingTriangles);
+		UE_CLOGF(!GeneratedTest.IsUnique(), LogSkeletalMesh, Warning,
+			"Skeletal mesh %ls: the UVs generated for the Nanite deformation atlas still overlap where the mesh deforms (%d of %d texels). "
+			"UV channel 0 has charts that overlap themselves.",
+			*SkeletalMesh->GetPathName(), GeneratedTest.NumOverlappedTexels, GeneratedTest.NumDeformingTexels);
+
+		UE_LOGF(LogSkeletalMesh, Log,
+			"Skeletal mesh %ls: generated UV channel %d for the Nanite deformation atlas (UV channel 0: %d of %d deforming texels overlapped%ls)",
+			*SkeletalMesh->GetPathName(), NumUVChannels, SourceTest.NumOverlappedTexels, SourceTest.NumDeformingTexels,
+			SourceTest.bInRange ? TEXT("") : TEXT(", UVs outside 0-1"));
+
+		NaniteDeformationUVChannel = NumUVChannels;
+		NaniteDeformationMeshDescription = MoveTemp(MeshDescription);
+		SourceMeshDescription = NaniteDeformationMeshDescription.Get();
+	}
+
 	void Init(const FContext* ParentContext = nullptr)
 	{
 		check(SkeletalMesh->GetImportedModel());
@@ -2950,6 +3235,8 @@ private:
 		InputMeshData.Sections = Nanite::BuildMeshSections(LODModel.Sections);
 
 		InitNaniteClothInput(InputMeshData);
+
+		InputMeshData.DeformationUVChannel = NaniteDeformationUVChannel;
 	}
 
 	// Tags the vertices of cloth bound sections with their cloth domain (the clothing asset index on the mesh) and passes the
@@ -4207,6 +4494,15 @@ static bool BuildNaniteFromLOD0(
 
 		InOutState.BuildOptions = Context.Options;
 		InOutState.bLODModelIsBuilt = true;
+
+		// A UV channel generated for the Nanite deformation atlas has to reach the LODs generated from this one: they continue from
+		// the mesh that has it. Its elements keep the IDs of the mesh it was copied from.
+		if (Context.NaniteDeformationMeshDescription)
+		{
+			OutFallbackMesh = MoveTemp(*Context.NaniteDeformationMeshDescription);
+			OutFallbackMesh.BuildIndexers();
+			InOutState.SourceMesh = &OutFallbackMesh;
+		}
 	}
 
 	return true;

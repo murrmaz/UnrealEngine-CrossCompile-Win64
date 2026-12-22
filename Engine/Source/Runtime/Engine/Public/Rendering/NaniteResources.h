@@ -88,7 +88,7 @@ struct FPackedCluster
 	uint32		LODErrorAndEdgeLength;
 	
 	FVector3f	BoxBoundsExtent;
-	uint32		Flags_NumClusterBoneInfluences;							// ClusterFlags:4, NumClusterBoneInfluences: 5, (runtime RT leaf: 1), ClothDataOffset: 15
+	uint32		Flags_NumClusterBoneInfluences;							// ClusterFlags:4, NumClusterBoneInfluences: 5, (runtime RT leaf: 1), DeformationDataOffset: 15
 
 	// Members needed by materials
 	uint32		AttributeOffset_BitsPerAttribute;						// AttributeOffset: 22, BitsPerAttribute: 10
@@ -142,8 +142,8 @@ struct FPackedCluster
 	void		SetFlags(uint32 Flags)					{ SetBits(Flags_NumClusterBoneInfluences, Flags, 4, 0); }
 	void		SetNumClusterBoneInfluences(uint32 N)	{ SetBits(Flags_NumClusterBoneInfluences, N,	 5, 4); }
 	// Cloth data offset in dwords from the page start, 0 when the cluster has no cloth data. Bit 9 is the runtime ray tracing leaf bit.
-	void		SetClothDataOffset(uint32 DwordOffset)	{ check(DwordOffset < (1u << 15)); SetBits(Flags_NumClusterBoneInfluences, DwordOffset, 15, 10); }
-	uint32		GetClothDataOffset() const				{ return GetBits(Flags_NumClusterBoneInfluences, 15, 10); }
+	void		SetDeformationDataOffset(uint32 DwordOffset)	{ check(DwordOffset < (1u << NANITE_CLUSTER_DEFORMATION_DATA_OFFSET_BITS)); SetBits(Flags_NumClusterBoneInfluences, DwordOffset, NANITE_CLUSTER_DEFORMATION_DATA_OFFSET_BITS, NANITE_CLUSTER_DEFORMATION_DATA_OFFSET_BIT); }
+	uint32		GetDeformationDataOffset() const			{ return GetBits(Flags_NumClusterBoneInfluences, NANITE_CLUSTER_DEFORMATION_DATA_OFFSET_BITS, NANITE_CLUSTER_DEFORMATION_DATA_OFFSET_BIT); }
 
 	void		SetAttributeOffset(uint32 Offset)		{ SetBits(AttributeOffset_BitsPerAttribute, Offset, 22, 0); }
 	void		SetBitsPerAttribute(uint32 Bits)		{ SetBits(AttributeOffset_BitsPerAttribute, Bits, 10, 22); }

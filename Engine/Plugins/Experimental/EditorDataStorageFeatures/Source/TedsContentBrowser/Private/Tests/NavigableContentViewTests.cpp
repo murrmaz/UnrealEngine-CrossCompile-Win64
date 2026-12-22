@@ -139,11 +139,11 @@ namespace TedsContentBrowser::Tests
 			return {};
 		}
 
-		virtual TOptional<UE::Editor::ContentBrowser::FSearchBadge> MakeSearchBadge(FStringView Key, FStringView Value) const override
+		virtual TOptional<UE::Editor::ContentBrowser::FSearchFilter> MakeSearchFilter(FStringView Key, FStringView Value) const override
 		{
 			if (Key.Equals(TEXT("food"), ESearchCase::IgnoreCase))
 			{
-				return UE::Editor::ContentBrowser::FSearchBadge{
+				return UE::Editor::ContentBrowser::FSearchFilter{
 					.PassesFilter = [&Storage = Storage, Label = FString(Value)](RowHandle Row)
 					{
 						return FContentBrowserItemLabelWidgetConstructor::ReadLabel(Storage, Row).Equals(Label, ESearchCase::IgnoreCase);
@@ -156,7 +156,7 @@ namespace TedsContentBrowser::Tests
 			{
 				int32 SlashIndex = INDEX_NONE;
 				Value.FindLastChar(TEXT('/'), SlashIndex);
-				return UE::Editor::ContentBrowser::FSearchBadge{
+				return UE::Editor::ContentBrowser::FSearchFilter{
 					.PassesFilter = [&Storage = Storage, Name = FString(Value.RightChop(SlashIndex + 1))](RowHandle Row)
 					{
 						return FContentBrowserItemLabelWidgetConstructor::ReadLabel(Storage, Row).Equals(Name, ESearchCase::IgnoreCase);
@@ -164,11 +164,11 @@ namespace TedsContentBrowser::Tests
 			}
 			if (Key.Equals(TEXT("kind"), ESearchCase::IgnoreCase) && Value.Equals(TEXT("folder"), ESearchCase::IgnoreCase))
 			{
-				return UE::Editor::ContentBrowser::FSearchBadge{ .Conditions = Queries::FConditions(Queries::TColumn<FFolderTag>()) };
+				return UE::Editor::ContentBrowser::FSearchFilter{ .Conditions = Queries::FConditions(Queries::TColumn<FFolderTag>()) };
 			}
 			if ((Key.Equals(TEXT("kind"), ESearchCase::IgnoreCase) || Key.Equals(TEXT("type"), ESearchCase::IgnoreCase)) && Value.Equals(TEXT("item"), ESearchCase::IgnoreCase))
 			{
-				return UE::Editor::ContentBrowser::FSearchBadge{ .PassesFilter = [&Storage = Storage](RowHandle Row)
+				return UE::Editor::ContentBrowser::FSearchFilter{ .PassesFilter = [&Storage = Storage](RowHandle Row)
 				{
 					return !Storage.HasColumns<FFolderTag>(Row);
 				} };
@@ -480,6 +480,16 @@ BEGIN_DEFINE_SPEC(FNavigableContentViewSpec, "VEI.TedsContentBrowser.NavigableCo
 			return Left.Equals(Right, ESearchCase::CaseSensitive);
 		});
 		TestTrue(FString::Printf(TEXT("%s (saved: %s)"), What, *FString::Join(PathKeys, TEXT(", "))), bAreSame);
+	}
+
+	// Tests that Actual is Expected, with the case. TestEqual compares FString values without the case
+	void TestEqualStringsSensitive(const TCHAR* What, const TArray<FString>& Actual, const TArray<FString>& Expected)
+	{
+		const bool bAreSame = Algo::Compare(Actual, Expected, [](const FString& Left, const FString& Right)
+		{
+			return Left.Equals(Right, ESearchCase::CaseSensitive);
+		});
+		TestTrue(FString::Printf(TEXT("%s (%s)"), What, *FString::Join(Actual, TEXT(", "))), bAreSame);
 	}
 
 	// Returns true if a row with an FFavoriteTag references Row with its FTypedElementRowReferenceColumn, as a query of the favorites
@@ -2408,14 +2418,65 @@ void FNavigableContentViewSpec::Define()
 				TArray<FString>({ TEXT("food:Apple"), TEXT("food:Beet"), TEXT("kind:folder"), TEXT("not(food:Corn)") }));
 		});
 
-		It("GivesTheColonToTheQueryKeyAndTheEqualSignToTheColumnOfTheSameName", [this]()
+		It("Reads the + mark of a value as a match of the whole value", [this]()
+		{
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
+			View->Search->SetSearchText(FText::FromString(TEXT("food=+Apple ")));
+			TestEqualStringsSensitive(TEXT("The badge of the whole value"), GetBadgeQueries(*View), TArray<FString>({ TEXT("food:Apple") }));
+		});
+
+		It("Reads the - mark of a value as a test for a different value", [this]()
+		{
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
+			View->Search->SetSearchText(FText::FromString(TEXT("food=-Beet ")));
+			TestEqualStringsSensitive(TEXT("The badge which hides the rows of the value"), GetBadgeQueries(*View), TArray<FString>({ TEXT("not(food:Beet)") }));
+		});
+
+		It("Keeps a badge value which starts with a plus through its saved query", [this]()
+		{
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
+			// The first plus marks the whole value, so the value is +Apple
+			View->Search->AddSearchBadge(TEXT("food:++Apple"));
+			const TSharedRef<SNavigableContentView> OtherView = Fixture->MakeView();
+			OtherView->Search->SetSearchBadges(View->Search->GetSearchBadgeQueries(), {});
+			TestEqualStringsSensitive(TEXT("The saved query shows the same badge"), GetBadgeQueries(*OtherView), TArray<FString>({ TEXT("food:++Apple") }));
+		});
+
+		It("Keeps a badge value with the ... mark of a part through its saved query", [this]()
+		{
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
+			// The plus marks the whole value, so the value is Apple...
+			View->Search->SetSearchText(FText::FromString(TEXT("food:+Apple... ")));
+			const TSharedRef<SNavigableContentView> OtherView = Fixture->MakeView();
+			OtherView->Search->SetSearchBadges(View->Search->GetSearchBadgeQueries(), {});
+			TestEqualStringsSensitive(TEXT("The saved query shows the same badge"), GetBadgeQueries(*OtherView), TArray<FString>({ TEXT("food:+Apple...") }));
+		});
+
+		It("Keeps a value which starts with two minus marks in the search text", [this]()
+		{
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
+			View->Search->SetSearchText(FText::FromString(TEXT("food:--Beet ")));
+			TestTrue(TEXT("No badge"), GetBadgeQueries(*View).IsEmpty());
+			TestEqualSensitive(TEXT("The word stays in the search text"), View->Search->GetSearchText().ToString(), FString(TEXT("food:--Beet ")));
+		});
+
+		It("Keeps a value with the ... mark of a part in the search text", [this]()
+		{
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
+			View->Search->SetSearchText(FText::FromString(TEXT("food=App... ")));
+			TestTrue(TEXT("No badge for a part of a value"), GetBadgeQueries(*View).IsEmpty());
+			TestEqualSensitive(TEXT("The part of a value stays in the search text"), View->Search->GetSearchText().ToString(), FString(TEXT("food=App... ")));
+		});
+
+		It("Makes a badge of a query with an equal sign only for a value which the content source makes a filter of", [this]()
 		{
 			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
 			View->Search->SetSearchText(FText::FromString(TEXT("Type=item ")));
-			TestTrue(TEXT("No badge for an equal sign after the name of a column"), GetBadgeQueries(*View).IsEmpty());
-			TestEqual(TEXT("The test of the Type column stays in the search text"), View->Search->GetSearchText().ToString(), FString(TEXT("Type=item ")));
-			View->Search->SetSearchText(FText::FromString(TEXT("Type:item ")));
-			TestEqual(TEXT("The badge of the query key for a colon"), GetBadgeQueries(*View), TArray<FString>({ TEXT("type:item") }));
+			TestEqualStringsSensitive(TEXT("The badge of the query key for an equal sign"), GetBadgeQueries(*View), TArray<FString>({ TEXT("type:item") }));
+			View->Search->SetSearchBadges({}, {});
+			View->Search->SetSearchText(FText::FromString(TEXT("Type=folder ")));
+			TestTrue(TEXT("No badge for a value which the content source makes no filter of"), GetBadgeQueries(*View).IsEmpty());
+			TestEqualSensitive(TEXT("The test of the Type column stays in the search text"), View->Search->GetSearchText().ToString(), FString(TEXT("Type=folder ")));
 		});
 
 		It("KeepsAQueryOfNoKeyAsSearchText", [this]()
@@ -2440,6 +2501,225 @@ void FNavigableContentViewSpec::Define()
 			View->Search->SetSearchText(FText::FromString(TEXT("(apple OR kind:item OR beet) not(food:Corn) ")));
 			TestEqual(TEXT("Only the badge outside the group"), GetBadgeQueries(*View), TArray<FString>({ TEXT("not(food:Corn)") }));
 			TestEqual(TEXT("The group stays in the search text"), View->Search->GetSearchText().ToString(), FString(TEXT("(apple OR kind:item OR beet) ")));
+		});
+
+		It("Makes a badge of a query in brackets on either side of an OR", [this]()
+		{
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
+			View->Search->SetSearchText(FText::FromString(TEXT("apple OR (kind:item) ")));
+			TestEqualStringsSensitive(TEXT("The badge of the query after the OR"), GetBadgeQueries(*View), TArray<FString>({ TEXT("kind:item") }));
+			TestEqualSensitive(TEXT("The word before the OR stays"), View->Search->GetSearchText().ToString().TrimStartAndEnd(), FString(TEXT("apple")));
+			const TSharedRef<SNavigableContentView> OtherView = Fixture->MakeView();
+			OtherView->Search->SetSearchText(FText::FromString(TEXT("(kind:item) OR apple ")));
+			TestEqualStringsSensitive(TEXT("The badge of the query before the OR"), GetBadgeQueries(*OtherView), TArray<FString>({ TEXT("kind:item") }));
+			TestEqualSensitive(TEXT("The word after the OR stays"), OtherView->Search->GetSearchText().ToString().TrimStartAndEnd(), FString(TEXT("apple")));
+		});
+
+		It("Keeps a group joined by OR after a NOT in the search text", [this]()
+		{
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
+			View->Search->SetSearchText(FText::FromString(TEXT("NOT (food:Apple OR food:Beet) ")));
+			TestTrue(TEXT("No badge"), GetBadgeQueries(*View).IsEmpty());
+			TestEqualSensitive(TEXT("The NOT and the group stay in the search text"), View->Search->GetSearchText().ToString(), FString(TEXT("NOT (food:Apple OR food:Beet) ")));
+		});
+
+		It("Makes a badge of each query in brackets joined by AND", [this]()
+		{
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
+			View->Search->SetSearchText(FText::FromString(TEXT("(food=Apple ) AND (kind:'item') ")));
+			TestEqualStringsSensitive(TEXT("A badge for the query in the brackets and for the quoted value"), GetBadgeQueries(*View),
+				TArray<FString>({ TEXT("food:Apple"), TEXT("kind:item") }));
+			TestTrue(TEXT("The brackets and the AND go with the badges"), View->Search->GetSearchText().ToString().TrimStartAndEnd().IsEmpty());
+		});
+
+		It("Makes a badge of each query of one key in a group joined by OR", [this]()
+		{
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
+			View->Search->SetSearchText(FText::FromString(TEXT("(apple) AND (food:'Apple' OR food:'Beet') ")));
+			TestEqualStringsSensitive(TEXT("A badge for each query of the group"), GetBadgeQueries(*View), TArray<FString>({ TEXT("food:Apple"), TEXT("food:Beet") }));
+			TestEqualSensitive(TEXT("The group and the AND go with the badges"), View->Search->GetSearchText().ToString().TrimStartAndEnd(), FString(TEXT("(apple)")));
+		});
+
+		It("Makes a badge of each query of one key in a group joined by ||", [this]()
+		{
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
+			View->Search->SetSearchText(FText::FromString(TEXT("(food:Apple || food:Beet) ")));
+			TestEqualStringsSensitive(TEXT("A badge for each query of the group"), GetBadgeQueries(*View), TArray<FString>({ TEXT("food:Apple"), TEXT("food:Beet") }));
+		});
+
+		It("Keeps a group of queries of two keys in the search text", [this]()
+		{
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
+			View->Search->SetSearchText(FText::FromString(TEXT("(food:Apple OR kind:item) ")));
+			TestTrue(TEXT("No badge"), GetBadgeQueries(*View).IsEmpty());
+			TestEqualSensitive(TEXT("The group stays in the search text"), View->Search->GetSearchText().ToString(), FString(TEXT("(food:Apple OR kind:item) ")));
+		});
+
+		It("Keeps a group joined by OR with a query for a different value in the search text", [this]()
+		{
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
+			View->Search->SetSearchText(FText::FromString(TEXT("(food:Apple OR food!=Beet) ")));
+			TestTrue(TEXT("No badge"), GetBadgeQueries(*View).IsEmpty());
+			TestEqualSensitive(TEXT("The group stays in the search text"), View->Search->GetSearchText().ToString(), FString(TEXT("(food:Apple OR food!=Beet) ")));
+		});
+
+		It("Makes a badge of each quoted value with a space or a bracket inside brackets", [this]()
+		{
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
+			View->Search->SetSearchText(FText::FromString(TEXT("(food:\"Red Apple\" OR food:\"Apple(1)\") ")));
+			TestEqualStringsSensitive(TEXT("A badge for each quoted value of the group"), GetBadgeQueries(*View), TArray<FString>({ TEXT("food:Red Apple"), TEXT("food:Apple(1)") }));
+			TestTrue(TEXT("The group goes with the badges"), View->Search->GetSearchText().ToString().TrimStartAndEnd().IsEmpty());
+			const TSharedRef<SNavigableContentView> OtherView = Fixture->MakeView();
+			OtherView->Search->SetSearchText(FText::FromString(TEXT("(food:\"Red Apple\" ) ")));
+			TestEqualStringsSensitive(TEXT("A badge for the quoted value in brackets"), GetBadgeQueries(*OtherView), TArray<FString>({ TEXT("food:Red Apple") }));
+			TestTrue(TEXT("The brackets go with the badge"), OtherView->Search->GetSearchText().ToString().TrimStartAndEnd().IsEmpty());
+		});
+
+		It("Reads an escaped quote in a quoted value as a quote", [this]()
+		{
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
+			View->Search->SetSearchText(FText::FromString(TEXT("food:\"A\\\"B\" ")));
+			const TArray<FString> Badges = GetBadgeQueries(*View);
+			if (TestEqual(TEXT("One badge"), Badges.Num(), 1))
+			{
+				TestEqualSensitive(TEXT("The badge value holds the quote without its backslash"), Badges[0], FString(TEXT("food:A\"B")));
+			}
+		});
+
+		It("Makes a badge which hides its rows of a quoted value in a not", [this]()
+		{
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
+			View->Search->SetSearchText(FText::FromString(TEXT("not(food:'Apple') ")));
+			TestEqualStringsSensitive(TEXT("The badge which hides the rows of the value"), GetBadgeQueries(*View), TArray<FString>({ TEXT("not(food:Apple)") }));
+			TestTrue(TEXT("No search text"), View->Search->GetSearchText().ToString().TrimStartAndEnd().IsEmpty());
+		});
+
+		It("Keeps a value which starts with a quoted minus in the search text", [this]()
+		{
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
+			View->Search->SetSearchText(FText::FromString(TEXT("food:\"-Beet\" ")));
+			TestTrue(TEXT("No badge"), GetBadgeQueries(*View).IsEmpty());
+			TestEqualSensitive(TEXT("The word stays in the search text"), View->Search->GetSearchText().ToString(), FString(TEXT("food:\"-Beet\" ")));
+		});
+
+		It("Keeps a value with quotes around a part of it in the search text", [this]()
+		{
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
+			View->Search->SetSearchText(FText::FromString(TEXT("food:'Ap'ple ")));
+			TestTrue(TEXT("No badge"), GetBadgeQueries(*View).IsEmpty());
+			TestEqualSensitive(TEXT("The word stays in the search text"), View->Search->GetSearchText().ToString(), FString(TEXT("food:'Ap'ple ")));
+		});
+
+		It("Keeps a quoted value with the + mark and the ... mark in the search text", [this]()
+		{
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
+			View->Search->SetSearchText(FText::FromString(TEXT("food:+'Apple'... ")));
+			TestTrue(TEXT("No badge"), GetBadgeQueries(*View).IsEmpty());
+			TestEqualSensitive(TEXT("The word stays in the search text"), View->Search->GetSearchText().ToString(), FString(TEXT("food:+'Apple'... ")));
+		});
+
+		It("Keeps a quoted value after the sign !== in the search text", [this]()
+		{
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
+			View->Search->SetSearchText(FText::FromString(TEXT("food!=='Apple' ")));
+			TestTrue(TEXT("No badge"), GetBadgeQueries(*View).IsEmpty());
+			TestEqualSensitive(TEXT("The word stays in the search text"), View->Search->GetSearchText().ToString(), FString(TEXT("food!=='Apple' ")));
+		});
+
+		It("Keeps a value in brackets which starts with a quoted minus in the search text", [this]()
+		{
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
+			View->Search->SetSearchText(FText::FromString(TEXT("(food:\"-Beet\") ")));
+			TestTrue(TEXT("No badge"), GetBadgeQueries(*View).IsEmpty());
+			TestEqualSensitive(TEXT("The word stays in the search text"), View->Search->GetSearchText().ToString(), FString(TEXT("(food:\"-Beet\") ")));
+		});
+
+		It("Makes a badge of a quoted value with the ... mark of a part", [this]()
+		{
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
+			View->Search->SetSearchText(FText::FromString(TEXT("food:\"Apple...\" ")));
+			TestEqualStringsSensitive(TEXT("The badge of the value Apple..."), GetBadgeQueries(*View), TArray<FString>({ TEXT("food:+Apple...") }));
+		});
+
+		It("Makes a badge of a quoted value which starts with a plus", [this]()
+		{
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
+			View->Search->SetSearchText(FText::FromString(TEXT("food:\"+Apple\" ")));
+			TestEqualStringsSensitive(TEXT("The badge of the value +Apple"), GetBadgeQueries(*View), TArray<FString>({ TEXT("food:++Apple") }));
+		});
+
+		It("Makes a badge of a quoted value with an operator of the search", [this]()
+		{
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
+			View->Search->SetSearchText(FText::FromString(TEXT("food:\"Salt|Pepper\" ")));
+			TestEqualStringsSensitive(TEXT("The badge of the value Salt|Pepper"), GetBadgeQueries(*View), TArray<FString>({ TEXT("food:Salt|Pepper") }));
+		});
+
+		It("Keeps a query with an operator of the search out of quotes in the search text", [this]()
+		{
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
+			View->Search->SetSearchText(FText::FromString(TEXT("food:Apple||kind:item ")));
+			TestTrue(TEXT("No badge"), GetBadgeQueries(*View).IsEmpty());
+			TestEqualSensitive(TEXT("The word stays in the search text"), View->Search->GetSearchText().ToString(), FString(TEXT("food:Apple||kind:item ")));
+		});
+
+		It("Makes a badge which hides its rows of a quoted value after the - mark", [this]()
+		{
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
+			View->Search->SetSearchText(FText::FromString(TEXT("food:-\"Red Apple\" ")));
+			TestEqualStringsSensitive(TEXT("The badge which hides the rows of the value"), GetBadgeQueries(*View), TArray<FString>({ TEXT("not(food:Red Apple)") }));
+		});
+
+		It("Makes a badge of a quoted value with brackets inside brackets", [this]()
+		{
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
+			View->Search->SetSearchText(FText::FromString(TEXT("(food:\"Apple(1)\") ")));
+			TestEqualStringsSensitive(TEXT("The badge of the value Apple(1)"), GetBadgeQueries(*View), TArray<FString>({ TEXT("food:Apple(1)") }));
+			TestTrue(TEXT("The brackets go with the badge"), View->Search->GetSearchText().ToString().TrimStartAndEnd().IsEmpty());
+		});
+
+		It("Makes a badge of a query in brackets with spaces inside the brackets", [this]()
+		{
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
+			View->Search->SetSearchText(FText::FromString(TEXT("( food:Apple ) ")));
+			TestEqualStringsSensitive(TEXT("The badge of the query"), GetBadgeQueries(*View), TArray<FString>({ TEXT("food:Apple") }));
+			TestTrue(TEXT("The brackets go with the badge"), View->Search->GetSearchText().ToString().TrimStartAndEnd().IsEmpty());
+		});
+
+		It("Keeps a query in brackets with a bracket inside in the search text with or without a space before the closing bracket", [this]()
+		{
+			for (const TCHAR* Text : { TEXT("(not(food:Apple)) "), TEXT("(not(food:Apple) ) ") })
+			{
+				const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
+				View->Search->SetSearchText(FText::FromString(Text));
+				TestTrue(FString::Printf(TEXT("No badge for %s"), Text), GetBadgeQueries(*View).IsEmpty());
+				TestEqualSensitive(FString::Printf(TEXT("The search text of %s"), Text), View->Search->GetSearchText().ToString(), FString(Text));
+			}
+		});
+
+		It("Makes a badge of each query of one key in a group with spaces inside the brackets", [this]()
+		{
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
+			View->Search->SetSearchText(FText::FromString(TEXT("( food:Apple OR food:Beet ) ")));
+			TestEqualStringsSensitive(TEXT("A badge for each query of the group"), GetBadgeQueries(*View), TArray<FString>({ TEXT("food:Apple"), TEXT("food:Beet") }));
+			TestTrue(TEXT("The group goes with the badges"), View->Search->GetSearchText().ToString().TrimStartAndEnd().IsEmpty());
+		});
+
+		It("Makes a badge of each query of a group with a quoted value which ends with a backslash and a space", [this]()
+		{
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
+			// The evaluator reads a backslash before a space as a part of the value, so the quote after the space closes the value
+			View->Search->SetSearchText(FText::FromString(TEXT("(food:\"Apple\\ \" OR food:Beet) ")));
+			TestEqualStringsSensitive(TEXT("A badge for each query of the group"), GetBadgeQueries(*View), TArray<FString>({ TEXT("food:Apple\\ "), TEXT("food:Beet") }));
+		});
+
+		It("Keeps two bracketed queries joined with no space in the search text", [this]()
+		{
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
+			View->Search->SetSearchText(FText::FromString(TEXT("(food:Apple)OR(food:Beet) ")));
+			TestTrue(TEXT("No badge"), GetBadgeQueries(*View).IsEmpty());
+			View->Search->SetSearchText(FText::FromString(TEXT("(food:Apple OR food:Beet)AND(kind:item) ")));
+			TestTrue(TEXT("No badge of a group joined to a query with no space"), GetBadgeQueries(*View).IsEmpty());
 		});
 
 		It("KeepsTheSpacesOfTheSearchTextAndDropsTheOperatorOfABadge", [this]()

@@ -47,7 +47,9 @@
 #include "InterchangeSourceData.h"
 #include "InterchangeTranslatorBase.h"
 #include "Interfaces/IPluginManager.h"
+#include "Logging/LogVerbosity.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/FeedbackContext.h"
 #include "Misc/FileHelper.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
@@ -63,12 +65,14 @@
 #include "UObject/UObjectHash.h"
 #include "UObject/UObjectIterator.h"
 
+#include <arrayview/ArrayView.h>
 #include <dna3/DNA.h>
 #include <dna3/Fragment.h>
 #include <dna3/types/Objects.h>
 #include <dna3/views/Descriptor.h>
 #include <dna3algo/CoordinateSystem.h>
 #include <dna3algo/Validation.h>
+#include <dna3tools/Report.h>
 #include <pma/ScopedPtr.h>
 #include <tdm/CoordSys.h>
 #include <tdm/Types.h>
@@ -1691,6 +1695,94 @@ bool FDNA3AssetLegacyExactLODsAreWarnedOfNotCarried::RunTest(const FString& Para
 	Release(Converted);
 	Release(Legacy);
 	return true;
+}
+
+namespace UE::DNA3Editor::Tests
+{
+	// The Warning lines said through it; nothing passed on.
+	class FHeardWarnings : public FFeedbackContext
+	{
+	public:
+		virtual void Serialize(const TCHAR* V, ELogVerbosity::Type Verbosity, const FName& Category) override
+		{
+			if ((Verbosity & ELogVerbosity::VerbosityMask) == ELogVerbosity::Warning)
+			{
+				Lines.Emplace(V);
+			}
+		}
+
+		virtual void Serialize(const TCHAR* V, ELogVerbosity::Type Verbosity, const FName& Category, double Time) override
+		{
+			Serialize(V, Verbosity, Category);
+		}
+
+		TArray<FString> Lines;
+	};
+}
+
+// A legacy conversion's report naming the ML joint module's absent convention keys is said at import as exactly one
+// Warning, which names them; its twin, the same report of a file with every convention key, says no Warning. Pinned
+// where the import takes the converter's report: no fixture authors a legacy ML joint module.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDNA3AssetAbsentMLConventionKeysAreOneWarning,
+	"RigLogic5.DNA3.Convert.AConversionReportNamingAbsentMLConventionKeysIsOneWarningNamingThem",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FDNA3AssetAbsentMLConventionKeysAreOneWarning::RunTest(const FString& Parameters)
+{
+	using UE::DNA3Editor::Tests::FHeardWarnings;
+
+	pma::MemoryResource* MemRes = FDNA3ImageTestSeam::GetMemoryResources()->Get(EDNA3MemoryCategory::Scratch);
+	const char Rewritten[] = "rbf solver 0: re-expressed as a twist";
+	const char KeysAbsent[] = "mlJoints: the ML joint module omits convention keys (JointRotationSignAxisX, JointRotationSequence); the legacy "
+		"evaluator reads such a module in the rig's own convention, which every TransformScatter op takes";
+	dna3tools::Report WithKeysAbsent{MemRes};
+	WithKeysAbsent.add(dna3tools::Report::Code::RBFSolverReexpressedAsTwist, av::ConstArrayView<char>{Rewritten, sizeof(Rewritten) - 1u});
+	WithKeysAbsent.add(dna3tools::Report::Code::MLJointsConventionKeysAbsent, av::ConstArrayView<char>{KeysAbsent, sizeof(KeysAbsent) - 1u});
+	dna3tools::Report WithEveryKey{MemRes};
+	WithEveryKey.add(dna3tools::Report::Code::RBFSolverReexpressedAsTwist, av::ConstArrayView<char>{Rewritten, sizeof(Rewritten) - 1u});
+
+	FDNA3ImportSource OfKeysAbsent;
+	OfKeysAbsent.Filename = TEXT("authored");
+	FHeardWarnings SaidOfKeysAbsent;
+	UE::DNA3Converter::LogConversionReport(OfKeysAbsent, WithKeysAbsent, &SaidOfKeysAbsent);
+	TestTrue(*FString::Printf(TEXT("absent keys: exactly one Warning, naming them (%s)"), *FString::Join(SaidOfKeysAbsent.Lines, TEXT(" | "))),
+		SaidOfKeysAbsent.Lines.Num() == 1 && SaidOfKeysAbsent.Lines[0].Contains(TEXT("MLJointsConventionKeysAbsent"))
+		&& SaidOfKeysAbsent.Lines[0].Contains(TEXT("JointRotationSignAxisX, JointRotationSequence")));
+
+	FDNA3ImportSource OfEveryKey;
+	OfEveryKey.Filename = TEXT("authored");
+	FHeardWarnings SaidOfEveryKey;
+	UE::DNA3Converter::LogConversionReport(OfEveryKey, WithEveryKey, &SaidOfEveryKey);
+	TestEqual(TEXT("every key present: no Warning"), SaidOfEveryKey.Lines.Num(), 0);
+	return true;
+}
+
+// A legacy conversion's report naming the ML joint module's absent type keys and its absent convention keys is said at
+// import as one Warning for each kind, in the report's order, each naming its keys and how the import reads them.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDNA3AssetAbsentMLKeysAreOneWarningForEachKind,
+	"RigLogic5.DNA3.Convert.AConversionReportNamingAbsentMLTypeAndConventionKeysIsOneWarningForEachKind",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FDNA3AssetAbsentMLKeysAreOneWarningForEachKind::RunTest(const FString& Parameters)
+{
+	using UE::DNA3Editor::Tests::FHeardWarnings;
+
+	pma::MemoryResource* MemRes = FDNA3ImageTestSeam::GetMemoryResources()->Get(EDNA3MemoryCategory::Scratch);
+	const char TypeKeysAbsent[] = "mlJoints: the import keeps 4 paired entries, laid out at 9 attributes per joint, without the type key(s) "
+		"JointRotationType (read as EulerAngles), the evaluator's reading of an absent key";
+	const char ConventionKeysAbsent[] = "mlJoints: the ML joint module omits convention keys (JointRotationSequence); the legacy evaluator "
+		"reads such a module in the rig's own convention, which every TransformScatter op takes";
+	dna3tools::Report Report{MemRes};
+	Report.add(dna3tools::Report::Code::MLJointsTypeKeysAbsent, av::ConstArrayView<char>{TypeKeysAbsent, sizeof(TypeKeysAbsent) - 1u});
+	Report.add(dna3tools::Report::Code::MLJointsConventionKeysAbsent, av::ConstArrayView<char>{ConventionKeysAbsent, sizeof(ConventionKeysAbsent) - 1u});
+
+	FDNA3ImportSource Source;
+	Source.Filename = TEXT("authored");
+	FHeardWarnings Said;
+	UE::DNA3Converter::LogConversionReport(Source, Report, &Said);
+	return TestTrue(*FString::Printf(TEXT("one Warning for each kind, each naming its keys and their reading (%s)"), *FString::Join(Said.Lines, TEXT(" | "))),
+		Said.Lines.Num() == 2
+		&& Said.Lines[0].Contains(TEXT("MLJointsTypeKeysAbsent")) && Said.Lines[0].Contains(TEXT("JointRotationType (read as EulerAngles)"))
+		&& Said.Lines[1].Contains(TEXT("MLJointsConventionKeysAbsent")) && Said.Lines[1].Contains(TEXT("JointRotationSequence"))
+		&& Said.Lines[1].Contains(TEXT("in the rig's own convention")));
 }
 
 // An editor's save of a mesh's DNA3 user data writes its tagged properties alone, byte for byte what the base class's

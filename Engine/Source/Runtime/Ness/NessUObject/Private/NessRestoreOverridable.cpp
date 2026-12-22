@@ -48,7 +48,7 @@ static bool HasMemberOverrides(const FProperty* Property, FStructView Serialized
 	}
 
 	check(SerializedStruct.Schema.Id.Idx < static_cast<uint32>(Ctx.RuntimeIds.Num()));
-	FBindId BindId = FBindId(reinterpret_cast<const FDeclId*>(Ctx.RuntimeIds.GetData())[SerializedStruct.Schema.Id.Idx]);
+	FBindId BindId = FBindId{reinterpret_cast<const FDeclId*>(Ctx.RuntimeIds.GetData())[SerializedStruct.Schema.Id.Idx]};
 
 	// A custom binding saves the struct whole, see SaveStructOverrides
 	const FStructDeclaration* Declaration = nullptr;

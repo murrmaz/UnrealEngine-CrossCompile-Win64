@@ -21,7 +21,7 @@
 
 #if WITH_EDITOR
 #include "Materials/Translation/MaterialEmitter.h"
-#include "Materials/Translation/Utility.h"
+#include "Materials/Translation/MaterialExpressionHelpers.h"
 
 void UMaterialExpressionArccosine::GetCaption(TArray<FString>& OutCaptions) const
 {

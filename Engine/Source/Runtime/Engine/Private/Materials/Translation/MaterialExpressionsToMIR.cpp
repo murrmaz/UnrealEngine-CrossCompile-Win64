@@ -15,16 +15,15 @@
 #include "MaterialDomain.h"
 #include "MaterialExpressionIO.h"
 #include "Materials/Material.h"
-#include "Materials/Translation/ConditionalReplace.h"
+#include "Materials/Translation/MaterialCompatibility.h"
 #include "Materials/Translation/DistanceFieldTranslation.h"
-#include "Materials/Translation/MaterialAttributesTranslation.h"
+#include "Materials/Translation/MaterialExpressionHelpers.h"
 #include "Materials/Translation/MaterialModuleData.h"
 #include "Materials/Translation/NoiseTranslation.h"
 #include "Materials/Translation/PhysicsFieldTranslation.h"
-#include "Materials/Translation/SceneTextureTranslation.h"
+#include "Materials/Translation/MaterialSceneTextureTranslation.h"
 #include "Materials/Translation/SparseVolumeTextureTranslation.h"
-#include "Materials/Translation/SubstrateTranslation.h"
-#include "Materials/Translation/TransformTranslation.h"
+#include "Materials/Translation/MaterialSubstrateTranslation.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
 #include "Materials/MaterialAttributesAggregate.h"
 #include "Materials/MaterialBuildUtils.h"
@@ -168,12 +167,10 @@
 #include "Materials/MaterialExpressionSubstrate.h"
 #include "Materials/Translation/VirtualTextureTranslation.h"
 #include "Materials/Translation/MaterialEmitter.h"
-#include "Materials/Translation/MaterialGraph.h"
 #include "Materials/Translation/MaterialLayerTranslation.h"
 #include "MaterialShared.h"
 #include "MIR/MIRModule.h"
 #include "MIR/MIRExtern.h"
-#include "Materials/Translation/Utility.h"
 #include "MaterialCacheDefinitions.h"
 #include "Misc/MemStackUtility.h"
 #include "RenderUtils.h"
@@ -744,12 +741,12 @@ void UMaterialExpressionRuntimeVirtualTextureSample::Build(FMaterialEmitter& Em)
 				// Promote camera relative world position to LWC for calculating texture coordinates.
 				// This can all be done in single precision if we can guarantee that world is small enough. 
 				// todo: Consider making that an option on the RVT sample material expression for "float precision only" or something.
-				Params.Coordinates = MaterialTranslation::EmitTransformVector(Em, Params.Coordinates, MCB_TranslatedWorld, MCB_World, true, {}, {});
+				Params.Coordinates = Em.TransformVector(Params.Coordinates, MCB_TranslatedWorld, MCB_World, true, {}, {});
 			}
 		}
 		else
 		{
-			Params.Coordinates = Em.WorldPosition(UE::MaterialTranslatorUtils::GetWorldPositionTypeWithOrigin(EPositionOrigin::Absolute));
+			Params.Coordinates = Em.WorldPosition(MaterialTranslation::GetWorldPositionTypeWithOrigin(EPositionOrigin::Absolute));
 		}
 	}
 
@@ -1977,7 +1974,7 @@ static MIR::FType CustomMaterialOutputTypeToMIR(FMaterialEmitter& Em, ECustomMat
 
 void UMaterialExpressionCustom::Build(FMaterialEmitter& Em)
 {
-	using UE::MaterialTranslatorUtils::FCustomHLSLSceneTextureRef;
+	using MaterialTranslation::FCustomHLSLSceneTextureRef;
 
 	// Convert the description to a valid HLSL identifier
 	FString Name = DescriptionToIdentifier(Description);
@@ -1986,7 +1983,7 @@ void UMaterialExpressionCustom::Build(FMaterialEmitter& Em)
 	// synthetic input-only param below so analyze sets NEEDS_SCENE_TEXTURES + UsedSceneTextures for it.
 	TArray<int8> SceneTextureInfo;
 	TArray<FCustomHLSLSceneTextureRef> ScannedSceneTextureRefs;
-	FString FixedCode = UE::MaterialTranslatorUtils::CustomExpressionSceneTextureInputFixup(this, *Code, SceneTextureInfo, ScannedSceneTextureRefs);
+	FString FixedCode = MaterialTranslation::CustomExpressionSceneTextureInputFixup(this, *Code, SceneTextureInfo, ScannedSceneTextureRefs);
 
 	// Sized to hold an argument for every input-only parameter (expression inputs + synthetic scene-texture refs)
 	// plus every input-output parameter (additional outputs, declared "inout" and passed a zero argument below).
@@ -2154,7 +2151,7 @@ void UMaterialExpressionNoise::Build(FMaterialEmitter& Em)
 	if (WorldPositionOriginType == EPositionOrigin::CameraRelative)
 	{
 		// LWC_TODO: add support for translated world positions in the corresponding HLSL function
-		PositionInput = MaterialTranslation::EmitTransformVector(Em, PositionInput, MCB_TranslatedWorld, MCB_World, true, {}, {});
+		PositionInput = Em.TransformVector(PositionInput, MCB_TranslatedWorld, MCB_World, true, {}, {});
 	}
 
 	MaterialTranslation::FNoiseParams Params;
@@ -2191,7 +2188,7 @@ void UMaterialExpressionVectorNoise::Build(FMaterialEmitter& Em)
 	if (WorldPositionOriginType == EPositionOrigin::CameraRelative)
 	{
 		// LWC_TODO: add support for translated world positions in the corresponding HLSL function
-		PositionInput = MaterialTranslation::EmitTransformVector(Em, PositionInput, MCB_TranslatedWorld, MCB_World, true, {}, {});
+		PositionInput = Em.TransformVector(PositionInput, MCB_TranslatedWorld, MCB_World, true, {}, {});
 	}
 
 	Em.Output(0, MaterialTranslation::EmitVectorNoise(Em, PositionInput, NoiseFunction, Quality, bTiling, static_cast<float>(TileSize)));
@@ -2269,11 +2266,11 @@ static FValueRef EmitProcessPhysicsField(FMaterialEmitter& Em, FExpressionInput*
 	// LWC_TODO: support translated-world coordinates
 	if (PositionValue && PositionOriginType == EPositionOrigin::CameraRelative)
 	{
-		PositionValue = MaterialTranslation::EmitTransformVector(Em, PositionValue, MCB_TranslatedWorld, MCB_World, true, {}, {});
+		PositionValue = Em.TransformVector(PositionValue, MCB_TranslatedWorld, MCB_World, true, {}, {});
 	}
 	else if (!PositionValue && PositionOriginType == EPositionOrigin::CameraRelative)
 	{
-		PositionValue = MaterialTranslation::EmitTransformVector(Em, Em.WorldPosition(WPT_CameraRelative), MCB_TranslatedWorld, MCB_World, true, {}, {});
+		PositionValue = Em.TransformVector(Em.WorldPosition(WPT_CameraRelative), MCB_TranslatedWorld, MCB_World, true, {}, {});
 	}
 	return MaterialTranslation::EmitPhysicsField(Em, PositionValue, Target, bSampleField);
 }

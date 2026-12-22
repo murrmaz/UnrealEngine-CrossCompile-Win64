@@ -9,6 +9,7 @@
 
 #if WITH_EDITOR
 
+#include "Engine/TextureDefines.h"
 #include "MaterialValueType.h"
 #include "MIR/MIREmitter.h"
 #include "VirtualTexturingFwd.h"
@@ -112,9 +113,8 @@ UE_API const ITextureKindTranslator& GetTextureKindTranslator();
 // before any material translates; reads don't synchronize with installs.
 UE_API void SetTextureKindTranslator(const ITextureKindTranslator* Translator);
 
-// Whether the default Substrate or texture kind translator stands in for a missing one, as in a process without Engine.
-// Such translations can differ from those with the installed translators, so they are cached under their own DDC keys.
-bool IsUsingDefaultTranslators();
+// Converts a TextureAddress enum to its corresponding virtual texture HLSL address mode string.
+UE_API const TCHAR* GetVTAddressMode(TextureAddress Address);
 
 // Whether Type is a virtual texture, or a virtual texture collection. Those are user types, so other types don't call
 // the texture kind translator.

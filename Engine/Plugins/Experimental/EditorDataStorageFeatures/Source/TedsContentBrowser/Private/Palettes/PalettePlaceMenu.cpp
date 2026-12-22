@@ -193,11 +193,7 @@ namespace TedsContentBrowser::Private::Palettes
 			/** The items of all the levels which the saved search of the palette lists, as SNavigableContentView::MakePaletteQueryStack */
 			TArray<RowHandle> FindSearchedRows(const FContentSourceRowTree& Tree, const FPaletteContents& Contents) const
 			{
-				TSet<FName> ColumnKeys;
-				ColumnSearchersByKey.GetKeys(ColumnKeys);
-				ColumnKeys.Add(FName(TEXT("Name")));
-				ColumnKeys.Add(PathSearchKey);
-				FContentSourceSearch Search(Source.ToSharedRef(), MoveTemp(ColumnKeys), *Storage);
+				FContentSourceSearch Search(Source.ToSharedRef(), *Storage);
 				Search.SetSearchBadges(Contents.SearchQueries, {});
 				TArray<FSearchPillDesc> Pills;
 				for (const FNavigableContentViewSearchPill& SavedPill : Contents.SearchPills)

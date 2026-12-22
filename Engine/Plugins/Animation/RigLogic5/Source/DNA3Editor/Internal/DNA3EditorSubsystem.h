@@ -90,11 +90,11 @@ public:
 	UFUNCTION(meta = (PythonCallable), Category = "RigLogic 5")
 	DNA3EDITOR_API FDNA3SettingsResult GetSettings(const UDNA3Asset* Asset, FName Platform);
 
-	// Override Residency on and the asset's own pair for Platform. EagerEvictsNever for Eager beside WhenUnused.
+	// Override Residency on and the asset's own three policies for Platform. EagerEvictsNever for Eager beside WhenUnused.
 	UFUNCTION(meta = (PythonCallable), Category = "RigLogic 5")
-	DNA3EDITOR_API FDNA3ScriptResult SetResidency(UDNA3Asset* Asset, FName Platform, EDNA3ResidencyPolicy ResidencyPolicy, EDNA3EvictionPolicy EvictionPolicy);
+	DNA3EDITOR_API FDNA3ScriptResult SetResidency(UDNA3Asset* Asset, FName Platform, EDNA3ResidencyPolicy ResidencyPolicy, EDNA3EvictionPolicy EvictionPolicy, EDNA3ReadAheadPolicy ReadAheadPolicy);
 
-	// NAME_None: Override Residency off, the project's pair applies; a platform: its own pair removed, the asset's
+	// NAME_None: Override Residency off, the project's policies apply; a platform: its own three removed, the asset's
 	// defaults apply to it, refused while the switch is off (the panel's rows are disabled then).
 	UFUNCTION(meta = (PythonCallable), Category = "RigLogic 5")
 	DNA3EDITOR_API FDNA3ScriptResult ClearResidency(UDNA3Asset* Asset, FName Platform);
@@ -115,9 +115,9 @@ public:
 	UFUNCTION(meta = (PythonCallable), Category = "RigLogic 5")
 	DNA3EDITOR_API FDNA3SettingsResult GetProjectSettings(FName Platform);
 
-	// The project's pair for Platform, written to its default config file.
+	// The project's three residency policies for Platform, written to its default config file.
 	UFUNCTION(meta = (PythonCallable), Category = "RigLogic 5")
-	DNA3EDITOR_API FDNA3ScriptResult SetProjectResidency(FName Platform, EDNA3ResidencyPolicy ResidencyPolicy, EDNA3EvictionPolicy EvictionPolicy);
+	DNA3EDITOR_API FDNA3ScriptResult SetProjectResidency(FName Platform, EDNA3ResidencyPolicy ResidencyPolicy, EDNA3EvictionPolicy EvictionPolicy, EDNA3ReadAheadPolicy ReadAheadPolicy);
 
 	// The project's pair for Platform, each 0 to 255, written to its default config file.
 	UFUNCTION(meta = (PythonCallable), Category = "RigLogic 5")

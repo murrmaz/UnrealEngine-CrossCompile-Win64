@@ -1,12 +1,12 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 // Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
 
-#include "Materials/Translation/MaterialMIRToHLSL.h"
+#include "Materials/Translation/MaterialTranslator.h"
 
 #if WITH_EDITOR
 
 #include "Materials/Translation/MaterialModuleData.h"
-#include "Materials/Translation/MaterialUniformTableData.h"
+#include "Materials/Translation/MaterialUniforms.h"
 
 #include "DataDrivenShaderPlatformInfo.h"
 #include "Engine/Texture.h"
@@ -22,10 +22,10 @@
 #include "MIR/MIRTypes.h"
 #include "MIR/MIRValueMap.h"
 #include "Materials/Translation/MaterialEmitter.h"
-#include "Materials/Translation/ITextureKindTranslator.h"
+#include "Materials/Translation/MaterialTextureKindTranslation.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "MaterialShared.h"
-#include "Materials/Translation/MaterialTranslatorUtils.h"
+#include "Materials/Translation/MaterialCompatibility.h"
 #include "Misc/LargeWorldRenderPosition.h"
 #include "RenderUtils.h"
 #include "ShaderCore.h"
@@ -440,7 +440,7 @@ static int32 GetNumUserVertexInterpolatorEntries(MIR::FModule const* Module)
 // Returns the material property the given root output sets, MP_MAX if it sets none.
 static EMaterialProperty GetMaterialOutputProperty(const MIR::FModule& Module, const MIR::FInstruction* Output)
 {
-	const FMaterialEmitter::FOutputInfo* OutputInfo = MaterialTranslation::FindOutputInfo(Module, Output);
+	const FMaterialOutputInfo* OutputInfo = MaterialTranslation::FindOutputInfo(Module, Output);
 	return OutputInfo ? OutputInfo->Property : MP_MAX;
 }
 
@@ -3110,7 +3110,7 @@ static void GenerateCustomOutputDeclarations(const FMaterial* Material, const MI
 	}
 
 	// Groups with their own entry point return their outputs in a dedicated struct instead, see below.
-	for (const FMaterialEmitter::FCustomOutputGroup& Group : MaterialTranslation::GetCustomOutputGroups(*Module))
+	for (const FMaterialCustomOutputGroup& Group : MaterialTranslation::GetCustomOutputGroups(*Module))
 	{
 		if (Group.EntryPointIndex != INDEX_NONE)
 		{
@@ -3119,7 +3119,7 @@ static void GenerateCustomOutputDeclarations(const FMaterial* Material, const MI
 
 		for (int32 i = 0; i < Group.NumEmittedOutputs; ++i)
 		{
-			const FMaterialEmitter::FCustomOutput& Output = MaterialTranslation::GetCustomOutputs(*Module)[i + Group.CustomOutputInstructionsBegin];
+			const FMaterialCustomOutput& Output = MaterialTranslation::GetCustomOutputs(*Module)[i + Group.CustomOutputInstructionsBegin];
 			if (Output.EntryPointIndex != INDEX_NONE)
 			{
 				continue;
@@ -3139,7 +3139,7 @@ static void GenerateCustomOutputDeclarations(const FMaterial* Material, const MI
 	// 	  old translator supported custom outputs and could be removed entirely with a little refactoring
 	//    of MaterialTemplate.ush.
 	FPrinter Printer = { MaterialAggregatesRequiringDeclaration };
-	for (const FMaterialEmitter::FCustomOutputGroup& Group : MaterialTranslation::GetCustomOutputGroups(*Module))
+	for (const FMaterialCustomOutputGroup& Group : MaterialTranslation::GetCustomOutputGroups(*Module))
 	{
 		Printer << TEXTVIEW("#define NUM_MATERIAL_OUTPUTS_GET") << *FString(Group.Name).ToUpper() << TEXT(' ') << Group.NumOutputs << NewLine;
 
@@ -3154,7 +3154,7 @@ static void GenerateCustomOutputDeclarations(const FMaterial* Material, const MI
 			Printer << TEXTVIEW("struct ") << GroupStructName << OpenBlock;
 			for (int32 i = 0; i < Group.NumEmittedOutputs; ++i)
 			{
-				const FMaterialEmitter::FCustomOutput& Output = MaterialTranslation::GetCustomOutputs(*Module)[i + Group.CustomOutputInstructionsBegin];
+				const FMaterialCustomOutput& Output = MaterialTranslation::GetCustomOutputs(*Module)[i + Group.CustomOutputInstructionsBegin];
 				Printer << Output.Type << TEXT(' ') << Output.Name << EndOfStatement;
 			}
 			Printer << CloseBlock << TEXT(';') << NewLine;
@@ -3174,7 +3174,7 @@ static void GenerateCustomOutputDeclarations(const FMaterial* Material, const MI
 		// Iterate emitted getters only. NumOutputs above is the declared slot count and may exceed NumEmittedOutputs when callers skipped slots.
 		for (int i = 0; i < Group.NumEmittedOutputs; ++i)
 		{
-			const FMaterialEmitter::FCustomOutput& Output = MaterialTranslation::GetCustomOutputs(*Module)[i + Group.CustomOutputInstructionsBegin];
+			const FMaterialCustomOutput& Output = MaterialTranslation::GetCustomOutputs(*Module)[i + Group.CustomOutputInstructionsBegin];
 			Printer << TEXTVIEW("#define HAVE_Get") << Output.Name << TEXTVIEW(" 1") << NewLine << NewLine;
 
 			// Select the right XXXParameters HLSL struct used by this output based on its frequency.
@@ -3537,7 +3537,7 @@ static void GenerateOtherTemplateStringParameters(const FMaterial* Material, con
 	}
 
 	// user_scene_texture_remap
-	OutParameters.Add(TEXT("user_scene_texture_remap"), UE::MaterialTranslatorUtils::GenerateUserSceneTextureRemapHLSLDefines(FMaterialModuleData::Get(*Module).CompilationOutput));
+	OutParameters.Add(TEXT("user_scene_texture_remap"), MaterialTranslation::GenerateUserSceneTextureRemapHLSLDefines(FMaterialModuleData::Get(*Module).CompilationOutput));
 	
 	{
 		FString UniformMaterialExpressions = TEXT("#define __Material_UB__ Material" HLSL_LINE_TERMINATOR);
@@ -3818,7 +3818,7 @@ static void GetShaderCompilerEnvironment(const FMaterial* Material, const MIR::F
 		OutEnvironment.SetDefine(GetShadingModelParameterName(MSM_DefaultLit), true);
 	}
 
-	OutEnvironment.SetDefine(TEXT("MATERIAL_LWC_ENABLED"), UE::MaterialTranslatorUtils::IsLWCEnabled() ? 1 : 0);
+	OutEnvironment.SetDefine(TEXT("MATERIAL_LWC_ENABLED"), MaterialTranslation::IsLWCEnabled() ? 1 : 0);
 	OutEnvironment.SetDefine(TEXT("WSVECTOR_IS_TILEOFFSET"), true);
 	OutEnvironment.SetDefine(TEXT("WSVECTOR_IS_DOUBLEFLOAT"), false);
 

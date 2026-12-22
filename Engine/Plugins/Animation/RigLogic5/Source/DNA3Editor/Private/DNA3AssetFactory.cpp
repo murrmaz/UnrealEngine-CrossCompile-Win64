@@ -262,7 +262,7 @@ namespace UE::DNA3Editor::Private
 	// RefusalOf's line, then under the semantic validation the first Error finding.
 	static FDNA3ImportedImage Import(const FString& Subject, const TCHAR* Stage, TArray<uint8>&& Bytes, bool bSemantic, FFeedbackContext* Warn, const UObject* Asset)
 	{
-		// The findings FDNA3Image::Import logs name no file: this line tells whose they are.
+		// The findings FDNA3Image::Import logs name no file: this line reports whose they are.
 		UE_LOGF(LogDNA3Editor, Verbose, "%ls: importing the image %ls", *Subject, Stage);
 		FDNA3ImportedImage Imported = FDNA3Image::Import(MoveTemp(Bytes), dna3::ValidationTier::All, bSemantic);
 		const FString Refusal = RefusalOf(Subject, Stage, Imported.Report);

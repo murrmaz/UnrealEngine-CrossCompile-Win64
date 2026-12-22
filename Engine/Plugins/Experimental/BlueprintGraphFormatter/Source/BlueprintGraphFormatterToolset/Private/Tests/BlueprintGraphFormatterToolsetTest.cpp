@@ -218,7 +218,7 @@ void FBlueprintGraphFormatterToolsetSpec::Define()
 			const UEdGraphNode* Driver = nullptr;
 			for (int32 Hop = 0; Upstream && Upstream->LinkedTo.Num() == 1 && Hop < 8; ++Hop)
 			{
-				Driver = Upstream->LinkedTo[0]->GetOwningNode();
+				Driver = Upstream->LinkedTo.Last()->GetOwningNode();
 				const UK2Node_Knot* Reroute = Cast<UK2Node_Knot>(Driver);
 				Upstream = Reroute ? Reroute->GetInputPin() : nullptr;
 			}

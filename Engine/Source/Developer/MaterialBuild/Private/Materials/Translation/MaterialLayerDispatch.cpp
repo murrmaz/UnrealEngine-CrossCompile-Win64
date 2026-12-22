@@ -22,7 +22,7 @@
 #include "RHIDefinitions.h"
 #include "ShaderPlatformConfig.h"
 
-namespace MaterialTranslation::Private
+namespace MaterialTranslation
 {
 
 // The slot of the slot table given as argument, unpacked: { LayerCase, LayerBuffer, BlendCase, BlendBuffer }. The
@@ -131,7 +131,6 @@ static MIR::FValueRef TakeFromComputeStage(FMaterialEmitter& InOutEm, MIR::FValu
 	return InOutEm.Aggregate(Aggregate, InInput, Assignments);
 }
 
-} // namespace MaterialTranslation::Private
 
 // The stack is a loop over the slots of the slot table. Each iteration selects the layer of its slot among the layers
 // of the palette, and for every slot but the first the blend of its slot among the blends, see MaterialLayerSlotTable.h.
@@ -141,23 +140,21 @@ static MIR::FValueRef TakeFromComputeStage(FMaterialEmitter& InOutEm, MIR::FValu
 // The loop has no exit condition, so it does not make the control flow of the layers divergent. The cases of a switch
 // are divergent blocks to the analysis, which does not see through the calls: the layers may use screen-space
 // derivatives because the selectors come from the slot table, which is the same in every pixel of a draw.
-MIR::FValueRef MaterialTranslation::EmitMaterialLayerDispatch(FMaterialEmitter& InOutEm, UE::MaterialLayers::FLayerSignature const& InSignature, MIR::FAggregate const* InPayloadAggregate, MIR::FValueRef InInput, MIR::FValueRef InReadOnly, MIR::FAggregate const* InReadOnlyAggregate)
+MIR::FValueRef EmitMaterialLayerDispatch(FMaterialEmitter& InOutEm, UE::MaterialLayers::FLayerSignature const& InSignature, MIR::FAggregate const* InPayloadAggregate, MIR::FValueRef InInput, MIR::FValueRef InReadOnly, MIR::FAggregate const* InReadOnlyAggregate)
 {
-	using namespace MaterialTranslation::Private;
-
-	if (!EnsureMaterialLayerPaletteBuilt(InOutEm, InSignature))
+	if (!Private::EnsureMaterialLayerPaletteBuilt(InOutEm, InSignature))
 	{
 		return InOutEm.GetInvalid();
 	}
 
-	FMaterialLayerPaletteBuild const* const Palette = InOutEm.BuildUserData().Get<FMaterialLayerPaletteBuild>();
+	Private::FMaterialLayerPaletteBuild const* const Palette = InOutEm.BuildUserData().Get<Private::FMaterialLayerPaletteBuild>();
 	if (!Palette || !Palette->bBodiesBuilt || Palette->Layers.IsEmpty())
 	{
 		return {};
 	}
 
 	// Calls the layer or blend InBody with its buffer and its payloads, and the read-only value when it reads one.
-	const auto CallBody = [&InOutEm, InPayloadAggregate, InReadOnly, InReadOnlyAggregate](FMaterialLayerBody const& InBody, MIR::FValueRef InBuffer, MIR::FValueRef InPayload, MIR::FValueRef InTop) -> MIR::FValueRef
+	const auto CallBody = [&InOutEm, InPayloadAggregate, InReadOnly, InReadOnlyAggregate](Private::FMaterialLayerBody const& InBody, MIR::FValueRef InBuffer, MIR::FValueRef InPayload, MIR::FValueRef InTop) -> MIR::FValueRef
 	{
 		if (InBody.PayloadAggregate != InPayloadAggregate)
 		{
@@ -193,7 +190,7 @@ MIR::FValueRef MaterialTranslation::EmitMaterialLayerDispatch(FMaterialEmitter& 
 
 	// One case per layer of the palette. A slot selecting none, as an empty one does, keeps the running value.
 	TArray<MIR::FValueRef, TInlineAllocator<16>> LayerCases;
-	for (FMaterialLayerBody const& Layer : Palette->Layers)
+	for (Private::FMaterialLayerBody const& Layer : Palette->Layers)
 	{
 		LayerCases.Add(CallBody(Layer, LayerBuffer, Running, {}));
 	}
@@ -206,7 +203,7 @@ MIR::FValueRef MaterialTranslation::EmitMaterialLayerDispatch(FMaterialEmitter& 
 
 	// One case per blend of the palette. A slot selecting none replaces the running value with the result of its layer.
 	TArray<MIR::FValueRef, TInlineAllocator<16>> BlendCases;
-	for (FMaterialLayerBody const& Blend : Palette->Blends)
+	for (Private::FMaterialLayerBody const& Blend : Palette->Blends)
 	{
 		BlendCases.Add(CallBody(Blend, BlendBuffer, Running, LayerValue));
 	}
@@ -245,10 +242,12 @@ MIR::FValueRef MaterialTranslation::EmitMaterialLayerDispatch(FMaterialEmitter& 
 	return InOutEm.Aggregate(Aggregate, InInput, Assignments);
 }
 
-bool MaterialTranslation::SupportsMaterialLayerDispatch(EShaderPlatform InShaderPlatform)
+bool SupportsMaterialLayerDispatch(EShaderPlatform InShaderPlatform)
 {
 	return FDataDrivenShaderPlatformInfo::GetSupportsBindless(InShaderPlatform)
 		&& IsBindlessEnabledForAnyGraphics(FShaderPlatformConfig::GetBindlessConfiguration(InShaderPlatform));
 }
+
+} // namespace MaterialTranslation
 
 #endif // WITH_EDITOR

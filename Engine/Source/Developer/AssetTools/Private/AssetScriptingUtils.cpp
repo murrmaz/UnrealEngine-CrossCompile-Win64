@@ -212,11 +212,26 @@ namespace AssetScriptingUtils
 			{
 				return EAssetAccess::NotVisible;
 			}
+			// While the registry is gathering, following a redirect scans for its destination, and the scan broadcasts the
+			// registry's asset events to their listeners, which must not run during a save; the redirector's folder then decides.
+			if (UE::IsSavingPackage() && (AssetRegistry.IsGathering() || !AssetRegistry.IsSearchAllAssets()))
+			{
+				return GetFolderAccess(Asset.PackageName.ToString(), bRequireWritable);
+			}
 			// A redirector that leads to a sub-object or to a Blueprint class is judged as the asset that holds it.
-			const FSoftObjectPath DestinationPath = AssetRegistry.GetRedirectedObjectPath(Asset.GetSoftObjectPath());
+			FSoftObjectPath DestinationPath;
+			{
+				// The redirector can be in memory, and the registry finds that one by object.
+				UE::FIsSavingPackageIgnoreScope IsSavingPackageIgnoreScope;
+				DestinationPath = AssetRegistry.GetRedirectedObjectPath(Asset.GetSoftObjectPath());
+			}
 			const FString DestinationName = DestinationPath.GetAssetName();
 			TArray<FAssetData> DestinationAssets;
-			AssetRegistry.GetAssetsByPackageName(DestinationPath.GetLongPackageFName(), DestinationAssets);
+			{
+				// The registry also reports in-memory assets, which it finds by object.
+				UE::FIsSavingPackageIgnoreScope IsSavingPackageIgnoreScope;
+				AssetRegistry.GetAssetsByPackageName(DestinationPath.GetLongPackageFName(), DestinationAssets);
+			}
 			const FAssetData* Destination = DestinationAssets.FindByPredicate([&DestinationName](const FAssetData& Candidate)
 			{
 				return IsAssetNamed(Candidate, DestinationName);
@@ -276,6 +291,8 @@ namespace AssetScriptingUtils
 		// With no outer, a short first name followed by more is the name of any object in memory, which then stands as the outer.
 		if (!Outer && FPackageName::IsShortPackageName(FirstName) && FirstName.Len() < ObjectPath.Len() && !FPackageName::FindScriptPackageName(*FirstName))
 		{
+			// The lookups in steps 1-3 only read, so they also run while a package is saving. Keep permission checks outside these scopes.
+			UE::FIsSavingPackageIgnoreScope IsSavingPackageIgnoreScope;
 			Outer = StaticFindFirstObject(UObject::StaticClass(), FirstName, EFindFirstObjectOptions::NativeFirst, ELogVerbosity::NoLogging);
 		}
 		const bool bIsRelativeToOuter = Outer && FPackageName::IsShortPackageName(FirstName);
@@ -314,7 +331,11 @@ namespace AssetScriptingUtils
 			return bRequireWritable ? Private::GetFolderAccess(PackageName, bRequireWritable) : EAssetAccess::Allowed;
 		}
 		// A package of types generated at runtime (e.g. by Python) is not under /Script, and holds no asset either.
-		const UPackage* LoadedPackage = FindPackage(nullptr, *PackageName);
+		const UPackage* LoadedPackage;
+		{
+			UE::FIsSavingPackageIgnoreScope IsSavingPackageIgnoreScope;
+			LoadedPackage = FindPackage(nullptr, *PackageName);
+		}
 		if (LoadedPackage && LoadedPackage->HasAnyPackageFlags(PKG_ContainsScript))
 		{
 			return bRequireWritable ? EAssetAccess::ReadOnly : EAssetAccess::Allowed;
@@ -323,8 +344,17 @@ namespace AssetScriptingUtils
 		// 3. Assets: The ones the registry has for the package, and the name of the one Name refers to
 		IAssetRegistry& AssetRegistry = IAssetRegistry::GetChecked();
 		TArray<FAssetData> PackageAssets;
-		AssetRegistry.WaitForPackage(PackageName);
-		AssetRegistry.GetAssetsByPackageName(FName(*PackageName), PackageAssets);
+		// Waiting broadcasts the registry's asset events to their listeners, which must not run during a save, so a package
+		// still being gathered is judged from what the registry already has.
+		if (!UE::IsSavingPackage())
+		{
+			AssetRegistry.WaitForPackage(PackageName);
+		}
+		{
+			// The registry also reports in-memory assets, which it finds by object.
+			UE::FIsSavingPackageIgnoreScope IsSavingPackageIgnoreScope;
+			AssetRegistry.GetAssetsByPackageName(FName(*PackageName), PackageAssets);
+		}
 
 		const FString FullObjectPath = bIsRelativeToOuter ? FPackageName::ObjectPathCombine(Outer->GetPathName(), ObjectPath) : ObjectPath;
 		const FString AssetName = FSoftObjectPath(FullObjectPath).GetAssetName();

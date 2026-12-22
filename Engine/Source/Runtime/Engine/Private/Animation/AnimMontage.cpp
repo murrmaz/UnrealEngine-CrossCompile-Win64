@@ -2515,12 +2515,11 @@ EMontageSubStepResult FMontageSubStepper::Advance(float& InOut_P_Original, const
 			CurrentSectionLength = Montage->GetSectionLength(CurrentSectionIndex);
 		}
 
-		if (MontageCVars::bUseForcedSequencerMontageLoopBehavior 
-			&& MontageInstance->ForcedLoopBoundaryPosition.IsSet() && MontageInstance->ForcedLoopResumePosition.IsSet())
+		if (MontageInstance->ForcedLoopBoundaryPosition.IsSet() && MontageInstance->ForcedLoopResumePosition.IsSet())
 		{
 			const float BoundaryPosition = MontageInstance->ForcedLoopBoundaryPosition.GetValue();
 			const float ResumePosition = MontageInstance->ForcedLoopResumePosition.GetValue();
-			const float TotalDelta = (BoundaryPosition - InOut_P_Original) + (NewPosition - ResumePosition);
+			const float TotalDelta = (BoundaryPosition - InOut_P_Original) + (MontageInstance->ForcedLoopNumFullLoops * (BoundaryPosition - ResumePosition)) + (NewPosition - ResumePosition);
 			
 			DeltaMove = BoundaryPosition - InOut_P_Original;
 			PlayRate = TotalDelta / TimeRemaining;
@@ -2903,7 +2902,7 @@ void FAnimMontageInstance::Advance(float DeltaTime, struct FRootMotionMovementPa
 				Limit number of iterations for performance.
 				This can get out of control if PlayRate is set really high, or there is a hitch, and Montage is looping for example.
 			*/
-			const int32 MaxIterations = 10;
+			const int32 MaxIterations = FMontageSubStepper::MaxAdvanceIterations;
 			int32 NumIterations = 0;
 
 			/** 
@@ -3027,13 +3026,20 @@ void FAnimMontageInstance::Advance(float DeltaTime, struct FRootMotionMovementPa
 				
 				// After the first loop segment has been processed and events have been handled,
 				// clear out the loop data and update the position for the next iteration 
-				if (MontageCVars::bUseForcedSequencerMontageLoopBehavior 
-					&& ForcedLoopBoundaryPosition.IsSet() && ForcedLoopResumePosition.IsSet())
+				if (ForcedLoopBoundaryPosition.IsSet() && ForcedLoopResumePosition.IsSet())
 				{
 					Position = ForcedLoopResumePosition.GetValue();
 					ForcedNextFromPosition = ForcedLoopResumePosition.GetValue();
-					ForcedLoopBoundaryPosition.Reset();
-					ForcedLoopResumePosition.Reset();
+					// Each whole loop runs from the resume position up to the boundary again before the last range
+					if (ForcedLoopNumFullLoops > 0)
+					{
+						--ForcedLoopNumFullLoops;
+					}
+					else
+					{
+						ForcedLoopBoundaryPosition.Reset();
+						ForcedLoopResumePosition.Reset();
+					}
 				}
 
 				// Note that we have to check this even if there is no time remaining, in order to correctly handle loops
@@ -3102,6 +3108,8 @@ void FAnimMontageInstance::Advance(float DeltaTime, struct FRootMotionMovementPa
 			ForcedNextFromPosition.Reset();
 			ForcedLoopBoundaryPosition.Reset();
 			ForcedLoopResumePosition.Reset();
+			ForcedLoopNumFullLoops = 0;
+			bForcedNextPositionSkipsNotifies = false;
 		}
 	}
 
@@ -3156,8 +3164,8 @@ void FAnimMontageInstance::HandleEvents(float PreviousTrackPos, float CurrentTra
 		return;
 	}
 
-	// Now get active Notifies based on how it advanced
-	if (AnimInstance.IsValid())
+	// Now get active Notifies based on how it advanced, unless the forced evaluation range skips them
+	if (AnimInstance.IsValid() && !bForcedNextPositionSkipsNotifies)
 	{
 		FAnimTickRecord TickRecord;
 
@@ -3382,6 +3390,28 @@ UAnimMontage* FAnimMontageInstance::SetSequencerMontagePosition(FName SlotName, 
 
 UAnimMontage* FAnimMontageInstance::SetSequencerMontagePosition(FName SlotName, UAnimInstance* AnimInstance, int32& InOutInstanceId, UAnimSequenceBase* InAnimSequence, float InFromPosition, float InToPosition, float Weight, bool bLooping, bool bInPlaying)
 {
+	return SetSequencerMontagePosition(SlotName, AnimInstance, InOutInstanceId, InAnimSequence, InFromPosition, InToPosition, Weight, bLooping, /*bFireNotifies*/ true, bInPlaying);
+}
+
+/** Drops the empty range of a loop wrap that starts on its boundary, so the update starts where the loop resumes. */
+static void SkipEmptySequencerLoopLeadIn(float& InOutFromPosition, TOptional<FSequencerMontageLoopWrap>& InOutLoopWrap)
+{
+	if (InOutLoopWrap.IsSet() && InOutFromPosition == InOutLoopWrap->BoundaryPosition)
+	{
+		InOutFromPosition = InOutLoopWrap->ResumePosition;
+		if (InOutLoopWrap->NumFullLoops > 0)
+		{
+			--InOutLoopWrap->NumFullLoops;
+		}
+		else
+		{
+			InOutLoopWrap.Reset();
+		}
+	}
+}
+
+UAnimMontage* FAnimMontageInstance::SetSequencerMontagePosition(FName SlotName, UAnimInstance* AnimInstance, int32& InOutInstanceId, UAnimSequenceBase* InAnimSequence, float InFromPosition, float InToPosition, float Weight, bool bLooping, bool bFireNotifies, bool bInPlaying, const TOptional<FSequencerMontageLoopWrap>& InLoopWrap)
+{
 	UAnimInstance* AnimInst = AnimInstance;
 	if (AnimInst)
 	{
@@ -3415,10 +3445,36 @@ UAnimMontage* FAnimMontageInstance::SetSequencerMontagePosition(FName SlotName, 
 			
 			if (bInPlaying)
 			{
+				bool bExtendsPendingRange = false;
+				const bool bHasPendingRange = MontageInstanceToUpdate->ForcedNextFromPosition.IsSet() && MontageInstanceToUpdate->ForcedNextToPosition.IsSet();
+
+				if (InLoopWrap.IsSet())
+				{
+					// A pending range that does not wrap extends into this one: one update moves through one wrap
+					const bool bPendingRangeWraps = MontageInstanceToUpdate->ForcedLoopBoundaryPosition.IsSet() && MontageInstanceToUpdate->ForcedLoopResumePosition.IsSet();
+					if (MontageCVars::bUseForcedSequencerMontageLoopBehavior && bHasPendingRange && !bPendingRangeWraps)
+					{
+						InFromPosition = MontageInstanceToUpdate->ForcedNextFromPosition.GetValue();
+						bExtendsPendingRange = true;
+					}
+					TOptional<FSequencerMontageLoopWrap> LoopWrap = InLoopWrap;
+					SkipEmptySequencerLoopLeadIn(InFromPosition, LoopWrap);
+					if (LoopWrap.IsSet())
+					{
+						MontageInstanceToUpdate->ForcedLoopBoundaryPosition = LoopWrap->BoundaryPosition;
+						MontageInstanceToUpdate->ForcedLoopResumePosition = LoopWrap->ResumePosition;
+						MontageInstanceToUpdate->ForcedLoopNumFullLoops = FMath::Clamp(LoopWrap->NumFullLoops, 0, FSequencerMontageLoopWrap::MaxFullLoops);
+					}
+					else
+					{
+						MontageInstanceToUpdate->ForcedLoopBoundaryPosition.Reset();
+						MontageInstanceToUpdate->ForcedLoopResumePosition.Reset();
+						MontageInstanceToUpdate->ForcedLoopNumFullLoops = 0;
+					}
+				}
 				// If the forced from position is still set, it means we either haven't advanced the montage yet (e.g. because of URO) 
 				// or the sequencer is looping and calling this function twice in one frame before the montage had a chance to advance 
-				if (MontageCVars::bUseForcedSequencerMontageLoopBehavior 
-					&& MontageInstanceToUpdate->ForcedNextFromPosition.IsSet() && MontageInstanceToUpdate->ForcedNextToPosition.IsSet())
+				else if (MontageCVars::bUseForcedSequencerMontageLoopBehavior && bHasPendingRange)
 				{
 					const float ForcedFromPosition = MontageInstanceToUpdate->ForcedNextFromPosition.GetValue();
 					const bool bPlayingForwards = InToPosition >= InFromPosition; 
@@ -3433,15 +3489,26 @@ UAnimMontage* FAnimMontageInstance::SetSequencerMontagePosition(FName SlotName, 
 					
 						// This is the location we want to resume from after hitting the loop boundary 
 						MontageInstanceToUpdate->ForcedLoopResumePosition = InFromPosition;
+						MontageInstanceToUpdate->ForcedLoopNumFullLoops = 0;
 					}
 					
 					// Update the from position to the previous from position to account for the full range of update that needs to happen
 					// Even if no loop is detected we want to update the from position to allow full range evaluation if sequencer happened to tick
 					// more frequently than the montage advanced (e.g. if URO is active)
 					InFromPosition = ForcedFromPosition;
+					bExtendsPendingRange = true;
+				}
+				else
+				{
+					MontageInstanceToUpdate->ForcedLoopBoundaryPosition.Reset();
+					MontageInstanceToUpdate->ForcedLoopResumePosition.Reset();
+					MontageInstanceToUpdate->ForcedLoopNumFullLoops = 0;
 				}
 				
+				// An extended pending range skips notifies only when both parts do
+				const bool bSkipsNotifies = !bFireNotifies && (!bExtendsPendingRange || MontageInstanceToUpdate->bForcedNextPositionSkipsNotifies);
 				MontageInstanceToUpdate->SetNextPositionWithEvents(InFromPosition, InToPosition);
+				MontageInstanceToUpdate->bForcedNextPositionSkipsNotifies = bSkipsNotifies;
 			}
 			else
 			{
@@ -3460,20 +3527,49 @@ UAnimMontage* FAnimMontageInstance::SetSequencerMontagePosition(FName SlotName, 
 	return nullptr;
 }
 
-UAnimMontage* FAnimMontageInstance::PreviewSequencerMontagePosition(FName SlotName, USkeletalMeshComponent* SkeletalMeshComponent, UAnimInstance* AnimInstance, int32& InOutInstanceId, UAnimSequenceBase* InAnimSequence, float InFromPosition, float InToPosition, float Weight, bool bLooping, bool bFireNotifies, bool bInPlaying)
+UAnimMontage* FAnimMontageInstance::PreviewSequencerMontagePosition(FName SlotName, USkeletalMeshComponent* SkeletalMeshComponent, UAnimInstance* AnimInstance, int32& InOutInstanceId, UAnimSequenceBase* InAnimSequence, float InFromPosition, float InToPosition, float Weight, bool bLooping, bool bFireNotifies, bool bInPlaying, const TOptional<FSequencerMontageLoopWrap>& InLoopWrap)
 {
 	UAnimInstance* AnimInst = AnimInstance;
 	if (AnimInst)
 	{
 		FAnimMontageInstance* MontageInstanceToUpdate = AnimInst->GetMontageInstanceForID(InOutInstanceId);
 
-		UAnimMontage* PlayingMontage = SetSequencerMontagePosition(SlotName, AnimInst, InOutInstanceId, InAnimSequence, InFromPosition, InToPosition, Weight, bLooping, bInPlaying);
+		float FromPosition = InFromPosition;
+		TOptional<FSequencerMontageLoopWrap> LoopWrap = InLoopWrap;
+		SkipEmptySequencerLoopLeadIn(FromPosition, LoopWrap);
+		UAnimMontage* PlayingMontage = SetSequencerMontagePosition(SlotName, AnimInst, InOutInstanceId, InAnimSequence, FromPosition, InToPosition, Weight, bLooping, /*bFireNotifies*/ true, bInPlaying, LoopWrap);
 		if (PlayingMontage)
 		{
 			// we have to get it again in case if this is new
 			MontageInstanceToUpdate = AnimInst->GetMontageInstanceForID(InOutInstanceId);
-			// since we don't advance montage in the tick, we manually have to handle notifies
-			MontageInstanceToUpdate->HandleEvents(InFromPosition, InToPosition, nullptr);
+			if (MontageInstanceToUpdate)
+			{
+				// since we don't advance montage in the tick, we manually have to handle notifies
+				// Ignores a pending runtime range's skip only for these calls
+				const bool bPendingRangeSkipsNotifies = MontageInstanceToUpdate->bForcedNextPositionSkipsNotifies;
+				MontageInstanceToUpdate->bForcedNextPositionSkipsNotifies = false;
+				// A wrapping range handles its events up to the loop boundary, through each whole loop, then on from where the loop resumes
+				MontageInstanceToUpdate->HandleEvents(FromPosition, LoopWrap.IsSet() ? LoopWrap->BoundaryPosition : InToPosition, nullptr);
+				MontageInstanceToUpdate = AnimInst->GetMontageInstanceForID(InOutInstanceId);
+				if (LoopWrap.IsSet())
+				{
+					const int32 NumFullLoops = FMath::Clamp(LoopWrap->NumFullLoops, 0, FSequencerMontageLoopWrap::MaxFullLoops);
+					for (int32 LoopIndex = 0; MontageInstanceToUpdate && LoopIndex < NumFullLoops; ++LoopIndex)
+					{
+						MontageInstanceToUpdate->HandleEvents(LoopWrap->ResumePosition, LoopWrap->BoundaryPosition, nullptr);
+						MontageInstanceToUpdate = AnimInst->GetMontageInstanceForID(InOutInstanceId);
+					}
+					if (MontageInstanceToUpdate)
+					{
+						MontageInstanceToUpdate->HandleEvents(LoopWrap->ResumePosition, InToPosition, nullptr);
+						MontageInstanceToUpdate = AnimInst->GetMontageInstanceForID(InOutInstanceId);
+					}
+				}
+				if (MontageInstanceToUpdate)
+				{
+					MontageInstanceToUpdate->bForcedNextPositionSkipsNotifies = bPendingRangeSkipsNotifies;
+				}
+			}
 			if (!bFireNotifies)
 			{
 				AnimInst->NotifyQueue.Reset(SkeletalMeshComponent);

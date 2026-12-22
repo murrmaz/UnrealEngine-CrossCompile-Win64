@@ -390,14 +390,15 @@ public:
         // ML joints pairings name an input no scatter writes; dropped.
         MLJointsPairingsNameUnwrittenInput,
         // Several ML networks write one component group of a joint
-        // (translation, rotation or scale) at a LOD they share: the first
-        // network writing any attribute of the group, in ML joints pairing
-        // order, keeps the whole group and the others' pairings of it are
-        // dropped, as is a later pairing of an attribute it writes. The
-        // legacy evaluator reads a joint's first rotation writer alone and
-        // adds translation and scale writers; the imported rig evaluates the
-        // first alone. The import's entry names each joint and group with the
-        // network kept and each network dropped with its pairings.
+        // (translation, rotation or scale) at a LOD they share: per LOD, the
+        // network of the group's first pairing computed there (a rotation's:
+        // of its first pairing) keeps the group there and the others'
+        // pairings of it are dropped there, as is a later pairing of an
+        // attribute it writes. The legacy evaluator reads a joint's first
+        // rotation writer alone and adds translation and scale writers; the
+        // imported rig evaluates the first alone. The import's entry names
+        // each joint and group with the network kept and each network
+        // dropped with its pairings and the LODs.
         MLJointsGroupWrittenBySeveralNetworks,
         // Fused ML controls are not in scatter and output order; the export
         // gives the slots back in that order, so outputs swap controls.

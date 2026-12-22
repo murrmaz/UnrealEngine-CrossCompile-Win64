@@ -3,6 +3,7 @@
 
 #include "DNA3Module.h"
 
+#include "AutoRTFM.h"
 #include "DNA3ImageExtension.h"
 #include "HAL/LowLevelMemTracker.h"
 #include "HAL/UnrealMemory.h"
@@ -32,11 +33,21 @@ void* FDNA3MemoryResource::allocate(std::size_t Size, std::size_t Alignment)
 	LLM_SCOPE_BYTAG(Animation_RigLogic5);
 	void* const Pointer = FMemory::Malloc(Size, static_cast<uint32>(Alignment));
 #if STATS
-	const uint64 Live = LiveBytes.fetch_add(Size, std::memory_order_relaxed) + Size;
-	uint64 Peak = PeakBytes.load(std::memory_order_relaxed);
-	while (Peak < Live && !PeakBytes.compare_exchange_weak(Peak, Live, std::memory_order_relaxed))
+	// The counts run in the open: inside an AutoRTFM transaction an atomic read-modify-write in the closed ends the
+	// process. A transaction that aborts takes its allocation back, a free waits for its commit, and the count follows
+	// each; the peak keeps an aborted allocation's bytes.
+	UE_AUTORTFM_OPEN
 	{
-	}
+		const uint64 Live = LiveBytes.fetch_add(Size, std::memory_order_relaxed) + Size;
+		uint64 Peak = PeakBytes.load(std::memory_order_relaxed);
+		while (Peak < Live && !PeakBytes.compare_exchange_weak(Peak, Live, std::memory_order_relaxed))
+		{
+		}
+	};
+	UE_AUTORTFM_ONABORT(this, Size)
+	{
+		LiveBytes.fetch_sub(Size, std::memory_order_relaxed);
+	};
 #endif
 	return Pointer;
 }
@@ -45,7 +56,10 @@ void FDNA3MemoryResource::deallocate(void* Pointer, std::size_t Size, std::size_
 {
 	FMemory::Free(Pointer);
 #if STATS
-	LiveBytes.fetch_sub(Size, std::memory_order_relaxed);
+	UE_AUTORTFM_ONCOMMIT(this, Size)
+	{
+		LiveBytes.fetch_sub(Size, std::memory_order_relaxed);
+	};
 #endif
 }
 
@@ -72,17 +86,20 @@ FDNA3MemoryResource* FDNA3MemoryResources::Get(EDNA3MemoryCategory Category)
 
 FDNA3Module::FDNA3Module()
 	: RequiredUnits(dna3::filters::presets::required())
+	, Declarations(UE::DNA3Module::WalkSchemaFingerprint())
 {
 }
 
+// Looked up in the open: the module manager's lock in the closed, inside an AutoRTFM transaction, ends the process. The
+// lookup writes nothing.
 FDNA3Module& FDNA3Module::Get()
 {
-	return FModuleManager::GetModuleChecked<FDNA3Module>(TEXT("DNA3Module"));
+	return *AutoRTFM::Open([] { return &FModuleManager::GetModuleChecked<FDNA3Module>(TEXT("DNA3Module")); });
 }
 
 FDNA3Module* FDNA3Module::GetIfLoaded()
 {
-	return FModuleManager::GetModulePtr<FDNA3Module>(TEXT("DNA3Module"));
+	return AutoRTFM::Open([] { return FModuleManager::GetModulePtr<FDNA3Module>(TEXT("DNA3Module")); });
 }
 
 void FDNA3Module::StartupModule()
@@ -161,14 +178,14 @@ const n2io::ImageFilter& FDNA3Module::GetInlineUnits() const
 	return ImageExtension != nullptr ? *ImageExtension->GetInlineUnits() : static_cast<const n2io::ImageFilter&>(RequiredUnits);
 }
 
-uint64 UE::DNA3Module::SchemaFingerprint()
+uint64 UE::DNA3Module::WalkSchemaFingerprint()
 {
 	return dna3::fingerprint(n2io::walk::FingerprintScope::Declaration);
 }
 
 bool UE::DNA3Module::PassesSchemaFingerprintGate(uint64 Stored, dna3::FileVersion FileVersion)
 {
-	return Stored == SchemaFingerprint() || FileVersion != dna3::FileVersion::latest;
+	return Stored == FDNA3Module::Get().SchemaFingerprint() || FileVersion != dna3::FileVersion::latest;
 }
 
 IMPLEMENT_MODULE(FDNA3Module, DNA3Module)

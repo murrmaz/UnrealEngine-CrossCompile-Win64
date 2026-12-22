@@ -25,6 +25,7 @@ public class CurveEditorTools : ModuleRules
 				"EditorFramework",
 				"UnrealEd",
 				"CoreUObject",
+				"Curves",
 				"AudioMixer",
 				"SignalProcessing",
 				"EditorStyle", 

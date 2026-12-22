@@ -813,7 +813,7 @@ void FHttpServerWireTests::Define()
 		PeerAddress.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
 		socklen_t PeerAddressLength = sizeof(PeerAddress);
 		const bool bPeerListening = NativeListener >= 0 && ::bind(NativeListener, reinterpret_cast<sockaddr*>(&PeerAddress), sizeof(PeerAddress)) == 0 && ::listen(NativeListener, 1) == 0 && ::getsockname(NativeListener, reinterpret_cast<sockaddr*>(&PeerAddress), &PeerAddressLength) == 0;
-		if (!TestTrue(TEXT("The reset client connects"), bPeerListening && Client.Connect(ntohs(PeerAddress.sin_port))))
+		if (!TestTrue(TEXT("The reset client connects"), bPeerListening && Client.Connect(ntohs(PeerAddress.sin_port))) || NativeListener < 0)
 		{
 			return;
 		}

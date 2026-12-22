@@ -124,6 +124,10 @@ namespace UE::Interchange
 		}
 
 		uint8* StartPtr = static_cast<uint8*>(RawData.GetData());
+		if (StartPtr == nullptr)
+		{
+			return Images.IsEmpty();
+		}
 		ParallelFor(Images.Num(),[this, StartPtr, &Images, &BlocksOffset](int32 Index)
 			{
 				int64 BlockSize = Private::BlockedPayload::ComputeBlockSize(BlocksData[Index], Format);

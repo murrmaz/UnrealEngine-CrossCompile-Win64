@@ -74,7 +74,7 @@ static MIR::FValue* ApplyLegacyComponentMask(FMaterialGraph& Graph, FExpressionI
 // the cycle switch to one build per requested output, so each can request only the variant of its inputs that output
 // needs, and the traversal restarts keeping built work. Returns false when there is nothing new to switch, meaning
 // the loop is real.
-bool TryBreakLoop(FMaterialGraph& Graph, int32 CycleTargetBuild)
+bool Private::TryBreakLoop(FMaterialGraph& Graph, int32 CycleTargetBuild)
 {
 	if (!Graph.bBreakLoopsPerOutput)
 	{
@@ -111,7 +111,7 @@ bool TryBreakLoop(FMaterialGraph& Graph, int32 CycleTargetBuild)
 }
 
 // Whether some producers are built under keys only their consumer knows, per output or per attribute slice.
-bool HasSplitExpressions(const FMaterialGraph& Graph)
+bool Private::HasSplitExpressions(const FMaterialGraph& Graph)
 {
 	return !Graph.PerOutputExpressions.IsEmpty() || !Graph.PerAttributeExpressions.IsEmpty();
 }
@@ -149,7 +149,7 @@ static void ReportAttributeDivergence(FMaterialGraph& Graph, UMaterialExpression
 // Whether Reader takes a MaterialAttributes value flowing into Input as a primitive. Inputs declaring MaterialAttributes
 // keep the whole value, and so do the inputs of unknown type of an expression producing MaterialAttributes, which
 // passes it through (reroutes, switches).
-static bool ReadsMaterialAttributesAsPrimitive(FInputReader Reader, const FExpressionInput* Input)
+static bool ReadsMaterialAttributesAsPrimitive(Private::FInputReader Reader, const FExpressionInput* Input)
 {
 	if (!Reader.Expression)
 	{
@@ -275,7 +275,7 @@ static ESplitPerAttribute TrySplitPerAttribute(FMaterialGraph& Graph)
 // attribute being compiled to whatever reads it. So when Reader takes the MaterialAttributes Value as a primitive, read
 // the attribute of the attribute pin (AttributePinIndex) or of the slice the current expression is built for. Outside
 // a slice, split per attribute, or select EmissiveColor like legacy does when compiling no attribute (node preview).
-TOptional<MIR::FValue*> ReadMaterialAttributesInPrimitiveSocket(FMaterialGraph& Graph, const FExpressionInput* Input, MIR::FValue* Value, FInputReader Reader, int32 AttributePinIndex)
+TOptional<MIR::FValue*> Private::ReadMaterialAttributesInPrimitiveSocket(FMaterialGraph& Graph, const FExpressionInput* Input, MIR::FValue* Value, Private::FInputReader Reader, int32 AttributePinIndex)
 {
 	// Most values are not aggregates, test that first.
 	const MIR::FAggregate* Aggregate = Value ? Value->Type.AsAggregate() : nullptr;
@@ -313,7 +313,7 @@ TOptional<MIR::FValue*> ReadMaterialAttributesInPrimitiveSocket(FMaterialGraph& 
 
 // Discards the in-flight builds, keeping everything already built. The build loops re-request their roots once the
 // stack is empty, which traverses the graph again with the new per-output expressions.
-void RestartTraversal(FMaterialGraph& Graph)
+void Private::RestartTraversal(FMaterialGraph& Graph)
 {
 	for (int32 BuildIndex : Graph.ExpressionStack)
 	{
@@ -342,7 +342,7 @@ static uint64 GetPerAttributeVariant(FMaterialGraph& Graph, UMaterialExpression*
 	return Variant;
 }
 
-void SetSplitKey(FMaterialGraph& Graph, FMaterialGraph::FExpressionKey& Key, int32 OutputIndex, uint64 Variant, int32 AttributePinIndex)
+void Private::SetSplitKey(FMaterialGraph& Graph, FMaterialGraph::FExpressionKey& Key, int32 OutputIndex, uint64 Variant, int32 AttributePinIndex)
 {
 	if (Graph.PerAttributeExpressions.Contains(Key.Expression))
 	{
@@ -354,14 +354,14 @@ void SetSplitKey(FMaterialGraph& Graph, FMaterialGraph::FExpressionKey& Key, int
 	}
 }
 
-TOptional<MIR::FValue*> ReadBuiltValue(FMaterialGraph& Graph, const FExpressionInput* Input, const FExpressionOutput* Output, FMaterialGraph::FExpressionBuild& Producer, MIR::FValue* Value, int32 AttributePinIndex, bool bWhole)
+TOptional<MIR::FValue*> Private::ReadBuiltValue(FMaterialGraph& Graph, const FExpressionInput* Input, const FExpressionOutput* Output, FMaterialGraph::FExpressionBuild& Producer, MIR::FValue* Value, int32 AttributePinIndex, bool bWhole)
 {
 	Value = ApplyLegacyComponentMask(Graph, Input, Output, Producer, Value);
 	if (bWhole)
 	{
 		return Value;
 	}
-	return ReadMaterialAttributesInPrimitiveSocket(Graph, Input, Value, FInputReader{ Graph.Current.Expression }, AttributePinIndex);
+	return Private::ReadMaterialAttributesInPrimitiveSocket(Graph, Input, Value, Private::FInputReader{ Graph.Current.Expression }, AttributePinIndex);
 }
 
 } // namespace MaterialTranslation

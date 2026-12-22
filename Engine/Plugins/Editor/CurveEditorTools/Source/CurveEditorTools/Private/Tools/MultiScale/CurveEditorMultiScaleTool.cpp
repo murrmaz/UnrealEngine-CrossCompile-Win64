@@ -693,8 +693,7 @@ void FCurveEditorMultiScaleTool::ScaleUnique(const FVector2D& InChangeAmount, co
 		CurveModel->SetKeyPositions(KeyData.Handles, LastDraggedKeyPositions, EPropertyChangeType::Interactive);
 	}
 	
-	// Recompute user-specified tangents along whichever axis is being scaled. The mirror op flattens tangents as the scale
-	// approaches zero and flips them past zero, so curves visually mirror rather than just collapse.
+	// Rescale user-specified tangents along whichever axis is being scaled, keeping the curve shape (flipped past zero).
 	if (TangentMirrorOp.IsSet() && (bInAffectsX || bInAffectsY))
 	{
 		const double Percent = bInAffectsX ? PercentChanged.X : PercentChanged.Y;

@@ -396,6 +396,7 @@ namespace BuildPatchServices
 		, DataSizeUncompressed(0)
 		, StoredAs(EManifestStorageFlags::RawData)
 		, SHAHash()
+		, EncryptionAuthTag{}
 	{
 	}
 

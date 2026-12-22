@@ -14,7 +14,7 @@
 #include "Materials/MaterialExpressionVolumetricAdvancedMaterialInput.h"
 
 #if WITH_EDITOR
-#include "Materials/Translation/MaterialBuiltinNames.h"
+#include "Materials/Translation/MaterialBuiltins.h"
 #include "Materials/Translation/MaterialEmitter.h"
 #include "MIR/MIREmitter.h"
 

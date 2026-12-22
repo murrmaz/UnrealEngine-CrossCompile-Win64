@@ -14,6 +14,11 @@
 template <typename FReleased>
 void FRL5Residency::ReleaseOnAWorker(FReleased Released)
 {
+	// Held by a shared reference: the commit's work is copyable, and FReleased may be move-only.
+	if (UE::RL5Module::Private::DeferredToCommit([&Released] { return [Handed = MakeShared<FReleased>(MoveTemp(Released))] { ReleaseOnAWorker(MoveTemp(*Handed)); }; }))
+	{
+		return;
+	}
 	FRL5Module::GetReleasePipe().Launch(UE_SOURCE_LOCATION, [Handed = MoveTemp(Released)]() mutable
 	{
 		CountTheDestroyed(Handed);

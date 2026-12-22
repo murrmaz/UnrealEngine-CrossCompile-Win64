@@ -346,7 +346,7 @@ int32 FTagTrace::AnnounceFNameTag(FName UniqueName, int32 TagId, const TCHAR* Di
 	}
 
 	// First time encountering this name, announce it
-	ANSICHAR NameString[NAME_SIZE];
+	ANSICHAR NameString[NAME_SIZE] = {};
 	int32 DisplayNameLen = DisplayName == nullptr ? 0 : FCString::Strlen(DisplayName);
 	DisplayNameLen = DisplayNameLen + 1 > NAME_SIZE ? 0 : DisplayNameLen;
 	if (DisplayNameLen > 0)

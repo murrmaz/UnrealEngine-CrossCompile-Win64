@@ -6,6 +6,7 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "RL5Module.h"
+#include "RL5SharedRig.h"
 #include "Stats/Stats.h"
 
 DECLARE_CYCLE_STAT(TEXT("Residency Join Evaluations Time"), STAT_RigLogic5_ResidencyJoinEvaluationsTime, STATGROUP_RigLogic5);
@@ -25,7 +26,7 @@ TOptional<FRL5MeshStreamingState> ToMeshStreamingState(const FStreamableRenderRe
 	return FRL5MeshStreamingState{FRL5MeshLOD{State.LODCountToAssetFirstLODIdx(State.NumRequestedLODs)}, FRL5MeshLOD{State.LODCountToAssetFirstLODIdx(State.NumResidentLODs)}};
 }
 
-FRL5MeshLOD LODToTellOf(FRL5MeshLOD MeshLOD, TOptional<FRL5MeshStreamingState> State)
+FRL5MeshLOD LODToReportOf(FRL5MeshLOD MeshLOD, TOptional<FRL5MeshStreamingState> State)
 {
 	if (!State.IsSet() || State->RequestedFirstLOD.Value >= State->ResidentFirstLOD.Value)
 	{
@@ -34,19 +35,41 @@ FRL5MeshLOD LODToTellOf(FRL5MeshLOD MeshLOD, TOptional<FRL5MeshStreamingState> S
 	return FRL5MeshLOD{FMath::Min(MeshLOD.Value, State->RequestedFirstLOD.Value)};
 }
 
-bool FRL5KeptAlive::Tell(TOptional<FRL5MeshLOD> MeshLOD, USkeletalMeshComponent* Component)
+bool FRL5KeptAlive::ReportLOD(TOptional<FRL5MeshLOD> MeshLOD, USkeletalMeshComponent* Component, FRL5BoundNode* BoundNode)
 {
 	check(IsInGameThread());
 	if (Component != nullptr)
 	{
 		Components.Add(Component);
 	}
-	if (!MeshLOD.IsSet())
+	const TOptional<FRL5MeshLOD> Reported = MeshLOD.IsSet() ? TOptional<FRL5MeshLOD>(FRL5MeshLOD{FMath::Max(MeshLOD->Value, 0)}) : TOptional<FRL5MeshLOD>();
+	if (BoundNode != nullptr)
+	{
+		// The LOD it reports no more stays in use the eviction delay behind the node's last update in it, an entry stamped
+		// then: ahead of the bind's own stamp.
+		if (BoundNode->ReportedLOD.IsSet() && (!Reported.IsSet() || BoundNode->ReportedLOD->Value != Reported->Value))
+		{
+			const FRL5MeshLOD Left = BoundNode->ReportedLOD.GetValue();
+			const double LeftSeconds = BoundNode->LastUpdatedSeconds.load(std::memory_order_relaxed);
+			FEntry* Found = Entries.FindByPredicate([Left](const FEntry& Each) { return Each.MeshLOD.Value == Left.Value; });
+			if (Found == nullptr)
+			{
+				Entries.Add(FEntry{Left, LeftSeconds, false});
+			}
+			else if (!Found->bSinceLastFrameEnd)
+			{
+				Found->Seconds = FMath::Max(Found->Seconds, LeftSeconds);
+			}
+		}
+		BoundNode->ReportedLOD = Reported;
+		return Reported.IsSet();
+	}
+	if (!Reported.IsSet())
 	{
 		return false;
 	}
-	const FRL5MeshLOD Told{FMath::Max(MeshLOD->Value, 0)};
-	FEntry* Found = Entries.FindByPredicate([Told](const FEntry& Each) { return Each.MeshLOD.Value == Told.Value; });
+	const FRL5MeshLOD Each{Reported->Value};
+	FEntry* Found = Entries.FindByPredicate([Each](const FEntry& Entry) { return Entry.MeshLOD.Value == Each.Value; });
 	if (Found != nullptr && Found->bSinceLastFrameEnd)
 	{
 		return false;
@@ -57,7 +80,7 @@ bool FRL5KeptAlive::Tell(TOptional<FRL5MeshLOD> MeshLOD, USkeletalMeshComponent*
 	}
 	else
 	{
-		Entries.Add(FEntry{Told, 0.0, true});
+		Entries.Add(FEntry{Each, 0.0, true});
 	}
 	return true;
 }
@@ -68,6 +91,16 @@ void FRL5KeptAlive::Sample(double NowSeconds, double EvictionDelay)
 	// Inclusive, so the Advances at the frame end's NowSeconds that stamped an entry find it in use.
 	const double Delay = FMath::Max(EvictionDelay, 0.0);
 	Finest.Reset();
+	NextSampleSeconds = TNumericLimits<double>::Max();
+	bBoundNodeInUse = false;
+	const auto Keep = [this](FRL5MeshLOD MeshLOD, double OutOfUseSeconds)
+	{
+		if (!Finest.IsSet() || MeshLOD.Value < Finest->Value)
+		{
+			Finest = MeshLOD;
+		}
+		NextSampleSeconds = FMath::Min(NextSampleSeconds, OutOfUseSeconds);
+	};
 	for (int32 Index = Entries.Num(); Index-- > 0;)
 	{
 		const FEntry& Each = Entries[Index];
@@ -76,10 +109,48 @@ void FRL5KeptAlive::Sample(double NowSeconds, double EvictionDelay)
 			Entries.RemoveAtSwap(Index);
 			continue;
 		}
-		if (!Finest.IsSet() || Each.MeshLOD.Value < Finest->Value)
+		// An entry reported since the last frame end is stamped at that frame end, at NowSeconds or later.
+		Keep(Each.MeshLOD, (Each.bSinceLastFrameEnd ? NowSeconds : Each.Seconds) + Delay);
+	}
+	for (int32 Index = BoundNodes.Num(); Index-- > 0;)
+	{
+		FRL5BoundNode& Each = *BoundNodes[Index];
+		const double UpdatedSeconds = Each.LastUpdatedSeconds.load(std::memory_order_relaxed);
+		if (Each.ReportedLOD.IsSet() && NowSeconds - UpdatedSeconds <= Delay)
 		{
-			Finest = Each.MeshLOD;
+			Keep(Each.ReportedLOD.GetValue(), UpdatedSeconds + Delay);
+			bBoundNodeInUse = true;
 		}
+		else if (BoundNodes[Index].IsUnique())
+		{
+			BoundNodes.RemoveAtSwap(Index);
+		}
+		else if (Each.ReportedLOD.IsSet())
+		{
+			Each.MarkOutOfUse();
+		}
+	}
+}
+
+void FRL5KeptAlive::AddBoundNode(const TSharedRef<FRL5BoundNode>& BoundNode)
+{
+	check(IsInGameThread());
+	BoundNodes.Add(BoundNode);
+}
+
+void FRL5KeptAlive::RemoveBoundNode(FRL5BoundNode& BoundNode)
+{
+	check(IsInGameThread());
+	ReportLOD(TOptional<FRL5MeshLOD>(), nullptr, &BoundNode);
+	BoundNodes.RemoveAllSwap([&BoundNode](const TSharedRef<FRL5BoundNode>& Each) { return &Each.Get() == &BoundNode; });
+}
+
+void FRL5KeptAlive::MarkRebindDue()
+{
+	check(IsInGameThread());
+	for (const TSharedRef<FRL5BoundNode>& Each : BoundNodes)
+	{
+		Each->MarkRebindDue();
 	}
 }
 
@@ -88,9 +159,20 @@ TOptional<FRL5MeshLOD> FRL5KeptAlive::GetFinest() const
 	return Finest;
 }
 
+double FRL5KeptAlive::GetNextSampleSeconds() const
+{
+	return NextSampleSeconds;
+}
+
+bool FRL5KeptAlive::HasBoundNodeInUse() const
+{
+	return bBoundNodeInUse;
+}
+
 bool FRL5KeptAlive::IsEmpty() const
 {
-	return Entries.IsEmpty();
+	// A bound node in use at the last Sample has its LOD reported still, or the report that unset it left an entry.
+	return Entries.IsEmpty() && !BoundNodes.ContainsByPredicate([](const TSharedRef<FRL5BoundNode>& Each) { return Each->ReportedLOD.IsSet(); });
 }
 
 void FRL5KeptAlive::OnEndFrame(double NowSeconds)
@@ -125,8 +207,7 @@ bool FRL5KeptAlive::JoinEvaluations(TFunctionRef<void(uint32 NumJoined)> OnJoine
 		if (USkeletalMeshComponent* Component = Each.Get())
 		{
 			++NumJoined;
-			// Waits for the component's task and completes it; false at once where none stands.
-			bHadTask = Component->HandleExistingParallelEvaluationTask(true, true) || bHadTask;
+			bHadTask = JoinEvaluation(*Component) || bHadTask;
 		}
 	}
 	INC_DWORD_STAT_BY(STAT_RigLogic5_ResidencyNumComponentsJoined, NumJoined);
@@ -134,17 +215,15 @@ bool FRL5KeptAlive::JoinEvaluations(TFunctionRef<void(uint32 NumJoined)> OnJoine
 	return bHadTask;
 }
 
-bool FRL5KeptAlive::HasLiveComponent() const
+bool FRL5KeptAlive::JoinEvaluation(USkeletalMeshComponent& Component)
 {
-	for (const TWeakObjectPtr<USkeletalMeshComponent>& Each : Components)
-	{
-		// A destroyed component's weak pointer answers null at once.
-		if (Each.IsValid())
-		{
-			return true;
-		}
-	}
-	return false;
+	return Component.HandleExistingParallelEvaluationTask(true, true);
+}
+
+bool FRL5KeptAlive::HasLiveNode() const
+{
+	// Relaxed: the flag alone is read, nothing the destruction publishes behind it; an answer read stale keeps the rig to the next visit.
+	return BoundNodes.ContainsByPredicate([](const TSharedRef<FRL5BoundNode>& Each) { return !Each->bNodeDestroyed.load(std::memory_order_relaxed); });
 }
 
 void FRL5KeptAlive::PruneComponents()

@@ -12,13 +12,13 @@ namespace TedsContentBrowser::Private
 {
 	FContentSourceItemFilter::FContentSourceItemFilter(
 		const FString& Query,
-		UE::Editor::ContentBrowser::FSearchBadge InBadge,
+		UE::Editor::ContentBrowser::FSearchFilter InSearchFilter,
 		const UE::Editor::DataStorage::ICoreProvider& InStorage)
 		: FTedsFilterBase(
 			// One name for every badge, as an FName stays until the editor closes, and a user can type any value
 			"ContentSourceSearchBadge",
 			FText::FromString(Query),
-			InBadge.ToolTip,
+			InSearchFilter.ToolTip,
 			NAME_None,
 			nullptr,
 			// FTedsFilterBase needs a query function, and only FTedsFilter::ActiveStateChanged runs one. The view tests a badge with
@@ -28,15 +28,15 @@ namespace TedsContentBrowser::Private
 				{
 					return true;
 				}))
-		, Badge(MoveTemp(InBadge))
+		, SearchFilter(MoveTemp(InSearchFilter))
 		, Storage(InStorage)
 	{
-		checkf(Badge.PassesFilter || (Badge.Conditions.IsSet() && Badge.Conditions->IsCompiled()), TEXT("A search badge needs a PassesFilter test or compiled Conditions."));
+		checkf(SearchFilter.PassesFilter || (SearchFilter.Conditions.IsSet() && SearchFilter.Conditions->IsCompiled()), TEXT("A search filter needs a PassesFilter test or compiled Conditions."));
 	}
 
 	FLinearColor FContentSourceItemFilter::GetColor() const
 	{
-		return Badge.Color.Get(DefaultSearchBadgeColor);
+		return SearchFilter.Color.Get(DefaultSearchBadgeColor);
 	}
 
 	void FContentSourceItemFilter::ActiveStateChanged(bool bActive)
@@ -45,11 +45,11 @@ namespace TedsContentBrowser::Private
 
 	bool FContentSourceItemFilter::PassesFilter(UE::Editor::DataStorage::RowHandle Row) const
 	{
-		return Badge.Conditions.IsSet() ? Storage.MatchesColumns(Row, *Badge.Conditions) : Badge.PassesFilter(Row);
+		return SearchFilter.Conditions.IsSet() ? Storage.MatchesColumns(Row, *SearchFilter.Conditions) : SearchFilter.PassesFilter(Row);
 	}
 
 	const UE::Editor::DataStorage::Queries::FConditions* FContentSourceItemFilter::GetConditions() const
 	{
-		return Badge.Conditions.GetPtrOrNull();
+		return SearchFilter.Conditions.GetPtrOrNull();
 	}
 }

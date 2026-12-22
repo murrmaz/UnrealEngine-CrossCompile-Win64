@@ -1,7 +1,7 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 // Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
 
-#include "Materials/Translation/SceneTextureTranslation.h"
+#include "Materials/Translation/MaterialSceneTextureTranslation.h"
 
 #if WITH_EDITOR
 
@@ -11,10 +11,12 @@
 #include "Materials/MaterialExpressionPathTracingBufferTexture.h"
 #include "Materials/Translation/MaterialEmitter.h"
 #include "Materials/Translation/MaterialModuleData.h"
-#include "Materials/Translation/MaterialTranslatorUtils.h"
 #include "MaterialSceneTextureId.h"
 #include "MIR/MIRExtern.h"
 #include "RenderUtils.h"
+
+namespace MaterialTranslation
+{
 
 // The type of the scene textures: spelled by their id in HLSL, e.g. PPI_CustomDepth.
 struct FSceneTextureType final : MIR::TUserType<FSceneTextureType>
@@ -103,7 +105,7 @@ struct FScreenTextureExtern
 		const bool bIsSceneTexture = Kind == EScreenTexture::SceneTexture || Kind == EScreenTexture::UserSceneTexture;
 		return {
 			.Name = TEXTVIEW("ScreenTexture"),
-			.Type = bIsSceneTexture ? MaterialTranslation::GetSceneTextureType() : MIR::FType::MakeIntScalar(),
+			.Type = bIsSceneTexture ? GetSceneTextureType() : MIR::FType::MakeIntScalar(),
 			// If no expression is emitted we force inline to avoid assigning an empty string to a local.
 			// Otherwise we just set the inline hint and allow the lowering to control inlining.
 			.Flags = (EmitsHLSLExpression() ? MIR::EExternFlags::Inline : MIR::EExternFlags::ForceInline) | MIR::EExternFlags::Pure,
@@ -376,7 +378,7 @@ struct FScreenTextureExtern
 		{
 			case EScreenTexture::SceneTexture:
 			case EScreenTexture::UserSceneTexture:
-				Printer << UE::MaterialTranslatorUtils::SceneTextureIdToHLSLString(SceneTextureId);
+				Printer << SceneTextureIdToHLSLString(SceneTextureId);
 				break;
 
 			case EScreenTexture::DBufferTexture:
@@ -426,7 +428,7 @@ struct FPathTracingBufferTextureExtern
 // The definition of the scene texture SceneTexture, null if it isn't one.
 static const FScreenTextureExtern* FindSceneTexture(MIR::FValueRef SceneTexture)
 {
-	return SceneTexture && SceneTexture->Type == MaterialTranslation::GetSceneTextureType() ? SceneTexture->AsExternDefinition<FScreenTextureExtern>() : nullptr;
+	return SceneTexture && SceneTexture->Type == GetSceneTextureType() ? SceneTexture->AsExternDefinition<FScreenTextureExtern>() : nullptr;
 }
 
 // Reads the screen texture Kind with Code at UV. The screen texture extern is an unprinted argument, so the analysis
@@ -440,23 +442,23 @@ static MIR::FValueRef EmitScreenTextureSample(FMaterialEmitter& Em, EScreenTextu
 		: Em.Extern<MIR::FExternSimpleHLSL>({ Type, Code }, TexCoords, ScreenTexture);
 }
 
-MIR::FType MaterialTranslation::GetSceneTextureType()
+MIR::FType GetSceneTextureType()
 {
 	static const FSceneTextureType Type;
 	return MIR::FType::MakeUserType(&Type);
 }
 
-MIR::FValueRef MaterialTranslation::EmitSceneTexture(FMaterialEmitter& Em, ESceneTextureId Id)
+MIR::FValueRef EmitSceneTexture(FMaterialEmitter& Em, ESceneTextureId Id)
 {
 	return Em.Extern<FScreenTextureExtern>({ Id });
 }
 
-MIR::FValueRef MaterialTranslation::EmitUserSceneTexture(FMaterialEmitter& Em, FName Name)
+MIR::FValueRef EmitUserSceneTexture(FMaterialEmitter& Em, FName Name)
 {
 	return Em.Extern<FScreenTextureExtern>({ Name });
 }
 
-MIR::FValueRef MaterialTranslation::EmitSceneTextureSample(FMaterialEmitter& Em, MIR::FValueRef SceneTexture, MIR::FValueRef UV, bool bFiltered, bool bClamped)
+MIR::FValueRef EmitSceneTextureSample(FMaterialEmitter& Em, MIR::FValueRef SceneTexture, MIR::FValueRef UV, bool bFiltered, bool bClamped)
 {
 	if (SceneTexture.IsPoison())
 	{
@@ -480,7 +482,7 @@ MIR::FValueRef MaterialTranslation::EmitSceneTextureSample(FMaterialEmitter& Em,
 	return Em.Extern<FMaterialEmitter::FExternFromInlineDecl>(&SceneTextureLookupDecl, EmitSceneTextureUV(Em, SceneTexture, UV, false, bClamped), SceneTexture, Em.ConstantBool(bFiltered));
 }
 
-MIR::FValueRef MaterialTranslation::EmitSceneTextureViewSize(FMaterialEmitter& Em, MIR::FValueRef SceneTexture)
+MIR::FValueRef EmitSceneTextureViewSize(FMaterialEmitter& Em, MIR::FValueRef SceneTexture)
 {
 	if (SceneTexture.IsNullOrPoison())
 	{
@@ -504,35 +506,35 @@ MIR::FValueRef MaterialTranslation::EmitSceneTextureViewSize(FMaterialEmitter& E
 	return Em.Extern<MIR::FExternSimpleHLSL>({ MIR::EExternSimpleType::Float4, TEXT("GetSceneTextureViewSize($0)") }, Texture);
 }
 
-MIR::FValueRef MaterialTranslation::EmitSceneColorSample(FMaterialEmitter& Em, MIR::FValueRef UV, bool bOffsetFraction)
+MIR::FValueRef EmitSceneColorSample(FMaterialEmitter& Em, MIR::FValueRef UV, bool bOffsetFraction)
 {
 	return EmitScreenTextureSample(Em, EScreenTexture::SceneColor, MIR::EExternSimpleType::Float4, TEXT("DecodeSceneColorAndAlpharForMaterialNode($0)"), UV, bOffsetFraction);
 }
 
-MIR::FValueRef MaterialTranslation::EmitSceneDepthSample(FMaterialEmitter& Em, MIR::FValueRef UV, bool bOffsetFraction)
+MIR::FValueRef EmitSceneDepthSample(FMaterialEmitter& Em, MIR::FValueRef UV, bool bOffsetFraction)
 {
 	return EmitScreenTextureSample(Em, EScreenTexture::SceneDepth, MIR::EExternSimpleType::Float1, TEXT("CalcSceneDepth($0)"), UV, bOffsetFraction);
 }
 
-MIR::FValueRef MaterialTranslation::EmitSceneDepthWithoutWaterSample(FMaterialEmitter& Em, MIR::FValueRef UV, bool bOffsetFraction, MIR::FValueRef FallbackDepth)
+MIR::FValueRef EmitSceneDepthWithoutWaterSample(FMaterialEmitter& Em, MIR::FValueRef UV, bool bOffsetFraction, MIR::FValueRef FallbackDepth)
 {
 	return EmitScreenTextureSample(Em, EScreenTexture::SceneDepthWithoutWater, MIR::EExternSimpleType::Float1, TEXT("MaterialExpressionSceneDepthWithoutWater($0, $1)"), UV, bOffsetFraction, Em.CastToFloat(FallbackDepth, 1));
 }
 
-MIR::FValueRef MaterialTranslation::EmitPixelSceneDepth(FMaterialEmitter& Em)
+MIR::FValueRef EmitPixelSceneDepth(FMaterialEmitter& Em)
 {
 	// The screen texture extern is an unprinted argument, so the analysis sees the read.
 	const MIR::FValueRef SceneDepth = Em.Nop(Em.Extern<FScreenTextureExtern>({ EScreenTexture::SceneDepth }));
 	return Em.Extern<MIR::FExternSimpleHLSL>({ MIR::EExternSimpleType::Float1, TEXT("CalcSceneDepth(ScreenAlignedPosition(GetScreenPosition(Parameters)))") }, SceneDepth);
 }
 
-MIR::FValueRef MaterialTranslation::EmitDBufferTextureSample(FMaterialEmitter& Em, EDBufferTextureId Id, MIR::FValueRef UV)
+MIR::FValueRef EmitDBufferTextureSample(FMaterialEmitter& Em, EDBufferTextureId Id, MIR::FValueRef UV)
 {
 	const MIR::FValueRef TexCoords = EmitSceneTextureUV(Em, Em.ConstantInt(0), UV, false);
 	return Em.Extern<MIR::FExternSimpleHLSL>({ MIR::EExternSimpleType::Float4, TEXT("MaterialExpressionDBufferTextureLookup(Parameters, $0, $1)") }, TexCoords, Em.Extern<FScreenTextureExtern>({ Id }));
 }
 
-MIR::FValueRef MaterialTranslation::EmitPathTracingBufferTextureSample(FMaterialEmitter& Em, EPathTracingBufferTextureId Id, MIR::FValueRef UV)
+MIR::FValueRef EmitPathTracingBufferTextureSample(FMaterialEmitter& Em, EPathTracingBufferTextureId Id, MIR::FValueRef UV)
 {
 	if (const MIR::FValueRef Error = Em.CheckMaterialDomainIsAnyOf({ MD_PostProcess }); Error.IsPoison())
 	{
@@ -542,7 +544,7 @@ MIR::FValueRef MaterialTranslation::EmitPathTracingBufferTextureSample(FMaterial
 	return Em.Extern<FPathTracingBufferTextureExtern>({ Id }, Em.CastToFloat(TexCoords, 2), Em.ConstantInt(Id));
 }
 
-MIR::FValueRef MaterialTranslation::EmitSceneTextureUV(FMaterialEmitter& Em, MIR::FValueRef SceneTexture, MIR::FValueRef UV, bool bOffsetFraction, bool bClamped)
+MIR::FValueRef EmitSceneTextureUV(FMaterialEmitter& Em, MIR::FValueRef SceneTexture, MIR::FValueRef UV, bool bOffsetFraction, bool bClamped)
 {
 	if (bOffsetFraction)
 	{
@@ -558,7 +560,20 @@ MIR::FValueRef MaterialTranslation::EmitSceneTextureUV(FMaterialEmitter& Em, MIR
 	return Em.Extern<MIR::FExternSimpleHLSL>({ MIR::EExternSimpleType::Float2, Code }, SceneTexture);
 }
 
-MIR::FValueRef MaterialTranslation::EmitCustomHLSLSceneTextureUse(FMaterialEmitter& Em, const UE::MaterialTranslatorUtils::FCustomHLSLSceneTextureRef& Ref)
+FString SceneTextureIdToHLSLString(ESceneTextureId TexId)
+{
+	// PPI_UserSceneTexture0-6 are emitted as symbols rather than numbers, so they can be remapped later using defines generated by GenerateUserSceneTextureRemapHLSLDefines.
+	if (TexId >= PPI_UserSceneTexture0 && TexId <= PPI_UserSceneTexture6)
+	{
+		return FString::Printf(TEXT("PPI_UserSceneTexture%d"), TexId - PPI_UserSceneTexture0);
+	}
+	else
+	{
+		return FString::Printf(TEXT("%d"), TexId);
+	}
+}
+
+MIR::FValueRef EmitCustomHLSLSceneTextureUse(FMaterialEmitter& Em, const FCustomHLSLSceneTextureRef& Ref)
 {
 	// An unresolved id only turns the scene texture defines on, without marking any id used.
 	MIR::FValueRef Extern;
@@ -576,5 +591,7 @@ MIR::FValueRef MaterialTranslation::EmitCustomHLSLSceneTextureUse(FMaterialEmitt
 	}
 	return Em.Nop(MIR::FType::MakeIntScalar(), { &Extern, 1 });
 }
+
+} // namespace MaterialTranslation
 
 #endif // WITH_EDITOR

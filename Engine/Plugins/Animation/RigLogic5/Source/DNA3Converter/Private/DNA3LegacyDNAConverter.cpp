@@ -268,6 +268,33 @@ FString UE::DNA3Converter::DescribeCarried(const FDNA3LegacyLODLimit& Limit)
 	return Describe(TEXT("Minimum LOD"), Limit.MinLOD) + TEXT(", ") + Describe(TEXT("Maximum LOD"), Limit.MaxLOD);
 }
 
+void UE::DNA3Converter::LogConversionReport(FDNA3ImportSource& Source, const dna3tools::Report& Report, FFeedbackContext* Warn)
+{
+	using namespace UE::DNA3Editor::Private;
+	using EType = dna3tools::Report::Type;
+
+	TArray<EType> Types;
+	for (std::size_t Index = 0; Index < Report.length(); ++Index)
+	{
+		const EType Type = Report.type(Index);
+		const FString Line = FString::Printf(TEXT("%s: the legacy DNA conversion's %hs entry %hs: %hs"), *Source.Filename, dna3tools::toString(Type),
+			dna3tools::codeName(Report.code(Index)), Report.where(Index).data());
+		if (Type == EType::Content || Type == EType::Repair || Type == EType::Loss)
+		{
+			LogImportLine(Warn, ELogVerbosity::Warning, Line);
+		}
+		else
+		{
+			UE_LOGF(LogDNA3Editor, Verbose, "%ls", *Line);
+		}
+		Types.AddUnique(Type);
+	}
+	for (const EType Type : Types)
+	{
+		ListCounted(Source.Conversion, UTF8_TO_TCHAR(dna3tools::toString(Type)), static_cast<int32>(Report.numEntries(Type)));
+	}
+}
+
 FDNA3ImportSource FDNA3LegacyDNAConverter::ConvertSource(const FString& Name, TConstArrayView<uint8> LegacyDNA, FFeedbackContext* Warn) const
 {
 	using namespace UE::DNA3Editor::Private;
@@ -285,16 +312,7 @@ FDNA3ImportSource FDNA3LegacyDNAConverter::ConvertSource(const FString& Name, TC
 	const av::ConstArrayView<char> Legacy{reinterpret_cast<const char*>(LegacyDNA.GetData()), static_cast<std::size_t>(LegacyDNA.Num())};
 	pma::ScopedPtr<trio::MemoryStream> Stream = pma::makeScoped<trio::MemoryStream>(MemRes);
 	const bool bConverted = dna3tools::convertDNAToDNA3Stream(Legacy, Stream.get(), &Report, &Config, MemRes);
-	TArray<dna3tools::Report::Type> Types;
-	for (std::size_t Index = 0; Index < Report.length(); ++Index)
-	{
-		UE_LOGF(LogDNA3Editor, Verbose, "%ls: %s %s", *Name, dna3tools::toString(Report.type(Index)), Report.where(Index).data());
-		Types.AddUnique(Report.type(Index));
-	}
-	for (const dna3tools::Report::Type Type : Types)
-	{
-		ListCounted(Source.Conversion, UTF8_TO_TCHAR(dna3tools::toString(Type)), static_cast<int32>(Report.numEntries(Type)));
-	}
+	UE::DNA3Converter::LogConversionReport(Source, Report, Warn);
 	if (!bConverted)
 	{
 		Refuse(Source, ReadStart, FString::Printf(TEXT("%s: DNA3Tools refused the legacy DNA conversion"), *Name), Warn);

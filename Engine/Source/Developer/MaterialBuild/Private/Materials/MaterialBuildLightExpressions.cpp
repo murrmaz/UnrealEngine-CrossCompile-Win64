@@ -18,9 +18,8 @@
 #include "MaterialValueType.h"
 #include "Materials/IMaterialBuildEngineHost.h"
 #include "Materials/Material.h"
-#include "Materials/Translation/MaterialBuiltinNames.h"
+#include "Materials/Translation/MaterialBuiltins.h"
 #include "Materials/Translation/MaterialEmitter.h"
-#include "Materials/Translation/MaterialTranslatorUtils.h"
 #include "MIR/MIREmitter.h"
 #include "RenderAssetsLogs.h"
 
@@ -50,7 +49,7 @@ FName UMaterialExpressionAtmosphericFogColor::GetInputName(int32 InputIndex) con
 {
 	if (GetInput(InputIndex) == &WorldPosition)
 	{
-		return UE::MaterialTranslatorUtils::GetWorldPositionInputName(WorldPositionOriginType);
+		return MaterialTranslation::GetWorldPositionInputName(WorldPositionOriginType);
 	}
 
 	return Super::GetInputName(InputIndex);
@@ -86,7 +85,7 @@ FName UMaterialExpressionSkyAtmosphereLightIlluminance::GetInputName(int32 Input
 {
 	if (GetInput(InputIndex) == &WorldPosition)
 	{
-		return UE::MaterialTranslatorUtils::GetWorldPositionInputName(WorldPositionOriginType);
+		return MaterialTranslation::GetWorldPositionInputName(WorldPositionOriginType);
 	}
 
 	return Super::GetInputName(InputIndex);
@@ -186,7 +185,7 @@ FName UMaterialExpressionSkyAtmosphereAerialPerspective::GetInputName(int32 Inpu
 {
 	if (GetInput(InputIndex) == &WorldPosition)
 	{
-		return UE::MaterialTranslatorUtils::GetWorldPositionInputName(WorldPositionOriginType);
+		return MaterialTranslation::GetWorldPositionInputName(WorldPositionOriginType);
 	}
 
 	return Super::GetInputName(InputIndex);

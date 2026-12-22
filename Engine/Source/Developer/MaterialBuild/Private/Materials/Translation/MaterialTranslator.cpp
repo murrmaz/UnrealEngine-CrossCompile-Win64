@@ -30,7 +30,11 @@ static TAutoConsoleVariable<int32> CVarEnforceLegacySupport(
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialShaderMapKey.h"
 #include "Materials/Translation/MaterialTranslatorDDC.h"
+#include "Materials/Translation/MaterialTranslator_MIR.h"
 #include "UObject/Package.h"
+
+namespace MaterialTranslation
+{
 
 static TAutoConsoleVariable<float> CVarMaterialTranslationTimeDisplayThreshold(
 	TEXT("r.Material.TranslationTimeDisplayThreshold"),
@@ -170,13 +174,13 @@ static bool RunLegacyCompatibilityValidation(FTranslateMaterialParams const& Par
 	return bLegacyAccepted;
 }
 
-void MaterialTranslation::CacheMaterialsForBulkRecompile(int32 NumOwners, int32 NumLeadingOwners, TFunctionRef<void(int32 OwnerIndex)> BeginOwner, TFunctionRef<void(int32 OwnerIndex)> FinishOwner)
+void CacheMaterialsForBulkRecompile(int32 NumOwners, int32 NumLeadingOwners, TFunctionRef<void(int32 OwnerIndex)> BeginOwner, TFunctionRef<void(int32 OwnerIndex)> FinishOwner)
 {
 	check(IsInGameThread());
-	MaterialTranslation::CacheWithMaterialTranslationPrefetch(NumOwners, NumLeadingOwners, BeginOwner, FinishOwner);
+	CacheWithMaterialTranslationPrefetch(NumOwners, NumLeadingOwners, BeginOwner, FinishOwner);
 }
 
-MaterialTranslation::EMaterialTranslationResult MaterialTranslation::TranslateMaterialToHLSL(const FTranslateMaterialParams& Params, FMaterialCompilationOutput& OutCompilationOutput, TRefCountPtr<FSharedShaderCompilerEnvironment>& OutMaterialEnvironment)
+EMaterialTranslationResult TranslateMaterialToHLSL(const FTranslateMaterialParams& Params, FMaterialCompilationOutput& OutCompilationOutput, TRefCountPtr<FSharedShaderCompilerEnvironment>& OutMaterialEnvironment)
 {
 	const bool bUseNew = Params.ShaderMapId->bUsingNewHLSLGenerator;
 
@@ -212,7 +216,7 @@ MaterialTranslation::EMaterialTranslationResult MaterialTranslation::TranslateMa
 	EMaterialTranslationResult Result;
 	if (bUseNew)
 	{
-		Result = TranslateMaterialToHLSL_MIR(Params, OutCompilationOutput, OutMaterialEnvironment, bWasCacheHit);
+		Result = Private::TranslateMaterialToHLSL_MIR(Params, OutCompilationOutput, OutMaterialEnvironment, bWasCacheHit);
 	}
 	else
 	{
@@ -238,5 +242,7 @@ MaterialTranslation::EMaterialTranslationResult MaterialTranslation::TranslateMa
 
 	return Result;
 }
+
+} // namespace MaterialTranslation
 
 #endif // WITH_EDITOR

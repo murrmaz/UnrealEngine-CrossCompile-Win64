@@ -5,6 +5,7 @@
 
 #if PLATFORM_SUPPORTS_VIRTUAL_TEXTURES
 
+#include "RHICommandList.h"
 #include "RenderUtils.h"
 #include "Rendering/StreamableTextureResource.h"
 #include "Streaming/TextureMipAllocator.h"

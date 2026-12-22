@@ -25,11 +25,18 @@
 
 #include "Tests/ToolsetRegistryTestFlags.h"
 #include "ToolsetRegistry/AgentSkill.h"
+#include "ToolsetRegistry/ToolCallExceptionHandler.h"
 #include "ToolsetRegistry/ToolsetRegistrySettings.h"
 #include "ToolsetRegistry/ToolsetRegistrySubsystem.h"
+#include "Tests/ScopedFakePackageSave.h"
 
 
 #if WITH_DEV_AUTOMATION_TESTS
+
+namespace
+{
+	using UE::Automation::FScopedFakePackageSave;
+}
 
 BEGIN_DEFINE_SPEC(FAgentSkillSpec, "AIAssistant.ToolsetRegistry.AgentSkillSpec",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -268,6 +275,14 @@ void FAgentSkillSpec::Define()
 		}
 	});
 
+	It("Resolves short names as LoadObject does", [this]()
+	{
+		const UClass* SkillClass = UAgentSkillCustomPrompt::StaticClass();
+		const FString ShortName = FPackageName::GetShortName(SkillClass->GetOutermost()->GetName()) + TEXT(".") + SkillClass->GetName();
+		TestTrue("A short script package name resolves", UAgentSkillToolset::GetSkills({ ShortName }).Contains(ShortName));
+		TestTrue("A bare class name resolves to nothing", UAgentSkillToolset::GetSkills({ SkillClass->GetName() }).IsEmpty());
+	});
+
 	It("Can't load non-existant skills", [this]()
 	{
 		TMap<FString, FAgentSkillDetails> Summaries =
@@ -435,6 +450,41 @@ void FAgentSkillSpec::Define()
 			TMap<FString, FString> Skills = UAgentSkillToolset::ListSkills();
 			TestFalse("Block wins",
 				Skills.Contains(AgentSkill->GetClass()->GetPathName()));
+		});
+	});
+
+	Describe("While a package is saving", [this]()
+	{
+		It("Returns loaded skills", [this]()
+		{
+			if (!TestNotNull("Fixture initialized", AgentSkill)) { return; }
+			const FString ClassPath = AgentSkill->GetClass()->GetPathName();
+			FScopedFakePackageSave Save;
+			TestTrue("Loaded skill is returned", UAgentSkillToolset::GetSkills({ ClassPath }).Contains(ClassPath));
+		});
+
+		It("Returns a native skill named by its short script package name", [this]()
+		{
+			const UClass* SkillClass = UAgentSkillCustomPrompt::StaticClass();
+			const FString ShortName = FPackageName::GetShortName(SkillClass->GetOutermost()->GetName()) + TEXT(".") + SkillClass->GetName();
+			FScopedFakePackageSave Save;
+			TestTrue("Short name resolves during a package save", UAgentSkillToolset::GetSkills({ ShortName }).Contains(ShortName));
+		});
+
+		It("Refuses to load a skill", [this]()
+		{
+			UE::ToolsetRegistry::FToolCallExceptionHandler Handler;
+			TMap<FString, FAgentSkillDetails> Skills;
+			{
+				FScopedFakePackageSave Save;
+				Handler.CaptureErrorsIn([&Skills]()
+				{
+					Skills = UAgentSkillToolset::GetSkills({ FString(TEXT("/Automation/NotLoaded.NotLoaded_C")) });
+				});
+			}
+			TestTrue("Nothing returned", Skills.IsEmpty());
+			TestTrue("Raises a retryable error",
+				Handler.GetException().Contains(TEXT("cannot be loaded while a package is saving")));
 		});
 	});
 }

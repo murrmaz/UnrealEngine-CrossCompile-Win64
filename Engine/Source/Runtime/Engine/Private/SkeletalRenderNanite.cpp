@@ -22,6 +22,7 @@
 #include "ClothingAssetBase.h"
 #include "Engine/SkeletalMesh.h"
 #include "Async/ParallelFor.h"
+#include "ComponentRecreateRenderStateContext.h"
 #include <algorithm>
 
 namespace Nanite
@@ -33,6 +34,21 @@ namespace Nanite
 		return IsRayTracingEnabled() && !UsesNaniteRayTracingForSkinnedMeshes();
 	}
 }
+
+static bool GNaniteSkinningMorphTargets = false;
+static FAutoConsoleVariableRef CVarNaniteSkinningMorphTargets(
+	TEXT("r.Nanite.Skinning.MorphTargets"),
+	GNaniteSkinningMorphTargets,
+	TEXT("Whether Nanite skinned meshes send their morph target weights to the skinning deformation inputs, which then blend the morph deltas of the mesh's render data LOD.\n")
+	TEXT("Experimental: Nanite rasterization does not read the blended deltas yet.\n")
+	TEXT(" 0: Disable (default)\n")
+	TEXT(" 1: Enable\n"),
+	FConsoleVariableDelegate::CreateLambda([](IConsoleVariable* InVariable)
+	{
+		FGlobalComponentRecreateRenderStateContext Context;
+	}),
+	ECVF_RenderThreadSafe
+	);
 
 static int32 GSkeletalMeshThrottleNaniteRayTracingUpdates = 0;
 static FAutoConsoleVariableRef CVarSkeletalMeshThrottleNaniteRayTracingUpdates(
@@ -64,6 +80,12 @@ int32 FDynamicSkelMeshObjectDataNanite::Reset()
 	ClothObjectLocalToWorld = FMatrix::Identity;
 	ClothBlendWeight = 0.0f;
 
+	ActiveMorphTargets.Reset();
+	Size += ActiveMorphTargets.GetAllocatedSize();
+
+	MorphTargetWeights.Reset();
+	Size += MorphTargetWeights.GetAllocatedSize();
+
 	return Size;
 }
 
@@ -71,6 +93,8 @@ void FDynamicSkelMeshObjectDataNanite::Init(
 	USkinnedMeshComponent* InComponent,
 	FSkeletalMeshRenderData* InRenderData,
 	int32 InLODIndex,
+	const FMorphTargetWeightMap& InActiveMorphTargets,
+	TConstArrayView<float> InMorphTargetWeights,
 	EPreviousBoneTransformUpdateMode InPreviousBoneTransformUpdateMode,
 	FSkeletalMeshObjectNanite* InMeshObject)
 {
@@ -79,6 +103,8 @@ void FDynamicSkelMeshObjectDataNanite::Init(
 		InComponent->GetSkinnedAsset(),
 		InRenderData,
 		InLODIndex,
+		InActiveMorphTargets,
+		InMorphTargetWeights,
 		InPreviousBoneTransformUpdateMode,
 		InMeshObject);
 }
@@ -88,6 +114,8 @@ void FDynamicSkelMeshObjectDataNanite::Init(
 	const USkinnedAsset* InSkinnedAsset,
 	FSkeletalMeshRenderData* InRenderData,
 	int32 InLODIndex,
+	const FMorphTargetWeightMap& InActiveMorphTargets,
+	TConstArrayView<float> InMorphTargetWeights,
 	EPreviousBoneTransformUpdateMode InPreviousBoneTransformUpdateMode,
 	FSkeletalMeshObjectNanite* InMeshObject
 )
@@ -215,10 +243,60 @@ void FDynamicSkelMeshObjectDataNanite::Init(
 		ClothBlendWeight = 0.0f;
 	}
 
+	// The morph targets the update weights, like FDynamicSkelMeshObjectDataGPUSkin
+	check(ActiveMorphTargets.IsEmpty() && MorphTargetWeights.IsEmpty());
+	if (InMeshObject->UsesMorphTargets())
+	{
+		const FSkeletalMeshLODRenderData& LOD = InRenderData->LODRenderData[LODIndex];
+		const float MorphTargetMaxBlendWeight = UE::SkeletalRender::Settings::GetMorphTargetMaxBlendWeight();
+
+		ActiveMorphTargets.Reserve(InActiveMorphTargets.Num());
+		for (const TPair<int32, int32>& MorphItem : InActiveMorphTargets)
+		{
+			const int32 MorphIndex = MorphItem.Key;
+			const int32 WeightIndex = MorphItem.Value;
+			const float MorphAbsWeight = InMorphTargetWeights.IsValidIndex(WeightIndex) ? FMath::Abs(InMorphTargetWeights[WeightIndex]) : 0.0f;
+
+			if (MorphAbsWeight >= MinMorphTargetBlendWeight && MorphAbsWeight <= MorphTargetMaxBlendWeight && LOD.HasMorphTargetData(MorphIndex))
+			{
+				ActiveMorphTargets.Add(MorphIndex, WeightIndex);
+			}
+		}
+
+		if (!ActiveMorphTargets.IsEmpty())
+		{
+			MorphTargetWeights.Append(InMorphTargetWeights);
+		}
+	}
+
 	BoneTransformFrameNumber = InDynamicData.GetCurrentBoneTransformFrame();
 	RevisionNumber = InDynamicData.GetBoneTransformRevisionNumber();
 	PreviousRevisionNumber = InDynamicData.GetPreviousBoneTransformRevisionNumber();
 	bRecreating = InDynamicData.IsRenderStateRecreating();
+}
+
+bool FDynamicSkelMeshObjectDataNanite::HasSameMorphTargets(const FDynamicSkelMeshObjectDataNanite& Other) const
+{
+	if (ActiveMorphTargets.Num() != Other.ActiveMorphTargets.Num())
+	{
+		return false;
+	}
+
+	for (const TPair<int32, int32>& MorphItem : ActiveMorphTargets)
+	{
+		const int32* OtherWeightIndex = Other.ActiveMorphTargets.Find(MorphItem.Key);
+		if (OtherWeightIndex == nullptr)
+		{
+			return false;
+		}
+
+		if (FMath::Abs(MorphTargetWeights[MorphItem.Value] - Other.MorphTargetWeights[*OtherWeightIndex]) >= UE_SMALL_NUMBER)
+		{
+			return false;
+		}
+	}
+
+	return true;
 }
 
 void FDynamicSkelMeshObjectDataNanite::GetResourceSizeEx(FResourceSizeEx& CumulativeResourceSize)
@@ -278,10 +356,22 @@ void FSkeletalMeshUpdatePacketNanite::Init(const FInitializer& Initializer)
 
 void FSkeletalMeshUpdatePacketNanite::Add(FSkeletalMeshObjectNanite* MeshObject, FDynamicSkelMeshObjectDataNanite* DynamicData)
 {
+	check(DynamicData);
+
+	const FDynamicSkelMeshObjectDataNanite* ReplacedDynamicData = MeshObject->DynamicData;
+	MeshObject->bMorphNeedsUpdate = MeshObject->bUsesMorphTargets
+		&& (!ReplacedDynamicData || ReplacedDynamicData->LODIndex != DynamicData->LODIndex || !ReplacedDynamicData->HasSameMorphTargets(*DynamicData));
+
 	DynamicDatas.Emplace(FDynamicDataEntry{ DynamicData, MeshObject->PreviousDynamicData });
 	MeshObject->PreviousDynamicData = MeshObject->DynamicData;
 	MeshObject->DynamicData = DynamicData;
-	check(DynamicData);
+
+#if RHI_RAYTRACING
+	if (MeshObject->bMorphNeedsUpdate)
+	{
+		InvalidatePathTracedOutput();
+	}
+#endif
 
 #if RHI_RAYTRACING
 	const bool bSkinningCacheForRayTracing = MeshObject->SkinningSceneExtensionPrivateData.IsSkinningCacheEligible(ESkinningCacheEligibility::RayTracing);
@@ -447,6 +537,7 @@ FSkeletalMeshObjectNanite::FSkeletalMeshObjectNanite(const FSkinnedMeshSceneProx
 	bHasValidMaterials = NaniteMaterials.IsValid(bIsMaskingAllowed, Nanite::IsTranslucencyAllowed());
 
 	InitNaniteCloth(InMeshDesc);
+	InitMorphTargets();
 
 	checkf(InMeshDesc.Scene && InMeshDesc.Scene->GetSkeletalMeshUpdater(), TEXT("Scene cannot be null when creating a SkeletalMeshObject."));
 	UpdateHandle = InMeshDesc.Scene->GetSkeletalMeshUpdater()->Create(this);
@@ -528,7 +619,7 @@ void FSkeletalMeshObjectNanite::Update(
 void FSkeletalMeshObjectNanite::Update(int32 InLODIndex, const FSkinnedMeshSceneProxyDynamicData& InDynamicData, const FPrimitiveSceneProxy* InSceneProxy, const USkinnedAsset* InSkinnedAsset, const FMorphTargetWeightMap& InActiveMorphTargets, const TArray<float>& InMorphTargetWeights, EPreviousBoneTransformUpdateMode InPreviousBoneTransformUpdateMode, const FExternalMorphWeightData& InExternalMorphWeightData)
 {
 	FDynamicSkelMeshObjectDataNanite* DynamicDataToAssign = FDynamicSkelMeshObjectDataNanite::Acquire(InDynamicData.ComponentSpaceTransforms.Num());
-	DynamicDataToAssign->Init(InDynamicData, InSkinnedAsset, SkeletalMeshRenderData, InLODIndex, InPreviousBoneTransformUpdateMode, this);
+	DynamicDataToAssign->Init(InDynamicData, InSkinnedAsset, SkeletalMeshRenderData, InLODIndex, InActiveMorphTargets, InMorphTargetWeights, InPreviousBoneTransformUpdateMode, this);
 
 	UpdateHandle.Update(DynamicDataToAssign);
 }
@@ -931,17 +1022,43 @@ void FSkeletalMeshObjectNanite::InitNaniteCloth(const FSkinnedMeshSceneProxyDesc
 	}
 }
 
+void FSkeletalMeshObjectNanite::InitMorphTargets()
+{
+	// The deformation inputs blend no morph targets for a mesh that has Nanite cloth.
+	if (!GNaniteSkinningMorphTargets || !NaniteClothSimMeshes.IsEmpty() || !UE::SkinningCache::IsDeformationInputsSupported())
+	{
+		return;
+	}
+
+	for (const FSkeletalMeshLODRenderData& LOD : SkeletalMeshRenderData->LODRenderData)
+	{
+		if (!LOD.MorphTargetMetadata.IsEmpty())
+		{
+			bUsesMorphTargets = true;
+			SkinningSceneExtensionPrivateData.bHasSceneDeformationInputs = true;
+			break;
+		}
+	}
+}
+
 void FSkeletalMeshObjectNanite::GetDeformationInputs(FDeformationInputs& OutInputs) const
 {
 	check(DynamicData);
 
 	OutInputs.LODIndex = DynamicData->LODIndex;
 	OutInputs.FrameNumber = DynamicData->BoneTransformFrameNumber;
-	OutInputs.bHasChangedMorphTargets = false;
+	OutInputs.bHasChangedMorphTargets = bMorphNeedsUpdate;
+	OutInputs.bDuplicatesCurrentToPrevious = DynamicData->PreviousBoneTransformUpdateMode == EPreviousBoneTransformUpdateMode::DuplicateCurrentToPrevious;
 	OutInputs.MorphTargetWeights = {};
 	OutInputs.ActiveMorphTargets = nullptr;
 	OutInputs.ExternalMorphs.Reset();
-	OutInputs.bShouldBlendMorphsOnCPU = false;
+	OutInputs.bShouldBlendMorphsOnCPU = !UseGPUMorphTargets(GetFeatureLevel());
+
+	if (!DynamicData->ActiveMorphTargets.IsEmpty())
+	{
+		OutInputs.MorphTargetWeights = DynamicData->MorphTargetWeights;
+		OutInputs.ActiveMorphTargets = &DynamicData->ActiveMorphTargets;
+	}
 
 	const bool bHasCloth = HasNaniteCloth() && !DynamicData->ClothingSimData.IsEmpty() && DynamicData->ClothBlendWeight > 0.0f;
 	OutInputs.ClothSimulData = bHasCloth ? &DynamicData->ClothingSimData : nullptr;

@@ -65,8 +65,6 @@ UE_API void CacheWithMaterialTranslationPrefetch(
 // shader map. Queues its translation lookup for the current owner of an active CacheWithMaterialTranslationPrefetch, if there is one.
 UE_API void QueueMaterialTranslationPrefetch(const FMaterial& Material, const FMaterialShaderMapId& ShaderMapId);
 
-} // namespace MaterialTranslation
-
 // Starts looking up the MIR translation of Material with ShaderMapId without waiting, for a later translation of Material to
 // consume through FMaterialAsyncCacheTracker, which owns the lookup. Materials beginning the same shader map (same id and
 // platform) while a lookup for it is alive share that lookup instead of hashing the key and requesting it again, unless it
@@ -77,6 +75,8 @@ TSharedPtr<FMaterialTranslationAsyncLookup> BeginMaterialTranslationAsyncLookup(
 
 // Whether Lookup completed, so consuming it does not wait. Exported for Engine's MaterialAsyncCacheRecoveryTests.
 UE_API bool IsMaterialTranslationAsyncLookupComplete(const FMaterialTranslationAsyncLookup& Lookup);
+
+} // namespace MaterialTranslation
 
 #undef UE_API
 

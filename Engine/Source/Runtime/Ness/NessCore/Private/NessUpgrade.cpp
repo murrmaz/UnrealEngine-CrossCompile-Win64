@@ -291,7 +291,7 @@ static FMemoryView ViewSkippableSlice(const void* Slice)
 
 static FStructView AsSourceStruct(FLooseValue Value, FSchemaBatchId Batch)
 {
-	return {{FStructSchemaId(Value.Meta.InnermostSchema.Get()), Batch}, FByteReader(Value.Data.Struct.Source, Value.Meta.Num)};
+	return {{FStructSchemaId{Value.Meta.InnermostSchema.Get()}, Batch}, FByteReader(Value.Data.Struct.Source, Value.Meta.Num)};
 }
 
 class FSourceStructRangeReader
@@ -1695,7 +1695,7 @@ static bool NeedsStep(FLooseType Type, FLooseMetadata Meta, FBatchContext& Ctx)
 		return false;
 	}
 	return Meta.IsSet && !Meta.IsFullyUpgraded &&
-		(!Meta.InnermostSchema || IsUnmatched(Ctx.Transformations, Type.InnermostId.Get().AsStructDeclId(), FStructSchemaId(Meta.InnermostSchema.Get())));
+		(!Meta.InnermostSchema || IsUnmatched(Ctx.Transformations, Type.InnermostId.Get().AsStructDeclId(), FStructSchemaId{Meta.InnermostSchema.Get()}));
 }
 
 FORCENOINLINE static FLooseMember RunStep(FLooseType Type, FLooseValue Value, FStep Step, FBatchContext& Ctx)
@@ -5562,7 +5562,7 @@ static bool InnerSchemasMatches(const FStructSchema& Schema, const TBitArray<>& 
 	if (Schema.Inheritance == ESuper::Used)
 	{
 		const bool bDynamic = Schema.Footer[0].AsStruct().IsDynamic;
-		const FOptionalStructSchemaId Saved = bDynamic ? NoId : ToOptional(static_cast<FStructSchemaId>(Schema.GetInnerSchemas()[SkipSuper]));
+		const FOptionalStructSchemaId Saved = bDynamic ? NoId : ToOptional(FStructSchemaId{Schema.GetInnerSchemas()[SkipSuper]});
 		for (FOptionalStructSchemaId It = Schema.GetSuper(); It && It != Saved; It = Schemas[It.Get().Idx].GetSuper())
 		{
 			if (!MatchingSchemas[It.Get().Idx])

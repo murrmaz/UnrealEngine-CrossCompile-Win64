@@ -70,6 +70,13 @@ enum class EDNA3EvictionPolicy : uint8
 	WhenUnused UMETA(DisplayName = "When Unused"),
 };
 
+UENUM(BlueprintType)
+enum class EDNA3ReadAheadPolicy : uint8
+{
+	Never UMETA(DisplayName = "Never"),
+	WhenMeshStreams UMETA(DisplayName = "When Mesh Streams"),
+};
+
 // An Eager residency evicts Never, whatever eviction policy is set beside it: each policy is set per platform on its own.
 namespace UE::DNA3Module
 {
@@ -112,7 +119,7 @@ struct FPerPlatformDNA3CookedContent : public FPerPlatformInt
 	}
 };
 
-// A DNA3 asset's LOD limit and residency pairs on one platform: the class defaults as constructed, the project's
+// A DNA3 asset's LOD limit and residency policies on one platform: the class defaults as constructed, the project's
 // (IDNA3ImageExtension::GetProjectSettings), or an asset's effective ones.
 USTRUCT(BlueprintType)
 struct FDNA3AssetSettings
@@ -120,9 +127,10 @@ struct FDNA3AssetSettings
 	GENERATED_BODY()
 
 	FDNA3AssetSettings() = default;
-	// The four per-platform values resolved for Platform: its entry, its group's where it has none, else the default; a
-	// game, which holds no entry, the default. A policy value no enumerator holds resolves to OnDemand or Never.
-	DNA3MODULE_API FDNA3AssetSettings(const FPerPlatformInt& InMinLOD, const FPerPlatformInt& InMaxLOD, const FPerPlatformInt& InResidencyPolicy, const FPerPlatformInt& InEvictionPolicy, FName Platform);
+	// The five per-platform values resolved for Platform: its entry, its group's where it has none, else the default; a
+	// game, which holds no entry, the default. A policy value no enumerator holds resolves to OnDemand, or to Never.
+	DNA3MODULE_API FDNA3AssetSettings(const FPerPlatformInt& InMinLOD, const FPerPlatformInt& InMaxLOD, const FPerPlatformInt& InResidencyPolicy, const FPerPlatformInt& InEvictionPolicy,
+		const FPerPlatformInt& InReadAheadPolicy, FName Platform);
 
 	UPROPERTY(BlueprintReadOnly, Category = "RigLogic 5")
 	int32 MinLOD = 0;
@@ -133,8 +141,14 @@ struct FDNA3AssetSettings
 	UPROPERTY(BlueprintReadOnly, Category = "RigLogic 5")
 	EDNA3ResidencyPolicy ResidencyPolicy = EDNA3ResidencyPolicy::OnDemand;
 
+	// The default of every asset and of the project, every platform: a streamed rig keeps no finer LOD past the eviction
+	// delay behind its last use.
 	UPROPERTY(BlueprintReadOnly, Category = "RigLogic 5")
-	EDNA3EvictionPolicy EvictionPolicy = EDNA3EvictionPolicy::Never;
+	EDNA3EvictionPolicy EvictionPolicy = EDNA3EvictionPolicy::WhenUnused;
+
+	// The default of every asset and of the project, every platform: no frame end reads a mesh's streaming.
+	UPROPERTY(BlueprintReadOnly, Category = "RigLogic 5")
+	EDNA3ReadAheadPolicy ReadAheadPolicy = EDNA3ReadAheadPolicy::Never;
 };
 
 // An EDNA3ResidencyPolicy by platform.
@@ -171,6 +185,23 @@ struct FPerPlatformDNA3EvictionPolicy : public FPerPlatformInt
 	}
 };
 
+// An EDNA3ReadAheadPolicy by platform.
+USTRUCT()
+struct FPerPlatformDNA3ReadAheadPolicy : public FPerPlatformInt
+{
+	GENERATED_BODY()
+
+	FPerPlatformDNA3ReadAheadPolicy()
+		: FPerPlatformInt(static_cast<int32>(FDNA3AssetSettings().ReadAheadPolicy))
+	{
+	}
+
+	explicit FPerPlatformDNA3ReadAheadPolicy(EDNA3ReadAheadPolicy Value)
+		: FPerPlatformInt(static_cast<int32>(Value))
+	{
+	}
+};
+
 // Fragments of one DNA3 asset, or of the assets one composition names, held as a byte-stable image read
 // zero-copy at runtime. Fully validated at import and at a cook; a cooked image is trusted behind the load and
 // unit layout gates. A game streams the stored layout; an editor holds the whole image unless a.RigLogic5.StreamInEditor.
@@ -190,8 +221,8 @@ public:
 	TObjectPtr<UDNA3AssetImportData> AssetImportData;
 #endif
 
-	// Whether ResidencyPolicy and EvictionPolicy are the asset's own; off, the default, the project's (Project Settings >
-	// RigLogic 5) apply and the two are ignored.
+	// Whether ResidencyPolicy, EvictionPolicy and ReadAheadPolicy are the asset's own; off, the default, the project's
+	// (Project Settings > RigLogic 5) apply and the three are ignored.
 	UPROPERTY(EditAnywhere, Category = "DNA3")
 	bool bOverrideResidency = false;
 
@@ -205,6 +236,13 @@ public:
 	// a.RigLogic5.EvictionPolicy overrides it by the enumerator's name.
 	UPROPERTY(EditAnywhere, Category = "DNA3", meta = (EditCondition = "bOverrideResidency"))
 	FPerPlatformDNA3EvictionPolicy EvictionPolicy;
+
+	// Under OnDemand, by platform, whether a frame end reads the streaming of the meshes holding the rig (WhenMeshStreams)
+	// or never (Never: the finer rig LOD is asked by the first update at the finer mesh LOD; until it arrives the character
+	// evaluates its coarser rig LOD); a platform whose ResidencyPolicy is Eager ignores it. a.RigLogic5.ReadAheadPolicy
+	// overrides it by the enumerator's name.
+	UPROPERTY(EditAnywhere, Category = "DNA3", meta = (EditCondition = "bOverrideResidency"))
+	FPerPlatformDNA3ReadAheadPolicy ReadAheadPolicy;
 
 	// Whether MinLOD and MaxLOD are the asset's own; off, the default, the project's per platform (Project
 	// Settings > RigLogic 5) apply and the two are ignored.
@@ -241,13 +279,10 @@ public:
 	// None where the asset holds fragments of one DNA3 asset. Stored: a fragment holds every composition of its
 	// table, so the image cannot say which.
 	DNA3MODULE_API n2io::PersistentId GetComposition() const;
-	// Moves at each replace of the image GetImage hands out and at each write of the composition: a reader that kept it
-	// reads both again behind a move. Game thread.
-	DNA3MODULE_API uint32 GetImageGeneration() const;
 	// The image extension's GetCookedConfiguration for the target the asset was cooked for, where its cooked package
 	// carries one; empty for an asset no cook wrote.
 	DNA3MODULE_API const TArray<uint8>& GetCookedConfiguration() const;
-	// The DNA3 schema fingerprint (UE::DNA3Module::SchemaFingerprint) of the build that wrote the package the asset was
+	// The DNA3 schema fingerprint (FDNA3Module::SchemaFingerprint) of the build that wrote the package the asset was
 	// loaded from; unset for an asset no package was read into.
 	DNA3MODULE_API TOptional<uint64> GetSchemaFingerprint() const;
 	// Whether the last load read a cooked package.
@@ -259,12 +294,14 @@ public:
 	// cook resolved; an editor's the running platform's. Not yet held to a rig: a negative value is held to 0 and so
 	// marked. Game thread.
 	DNA3MODULE_API FDNA3LODLimit GetLODLimit() const;
-	// The effective ResidencyPolicy and EvictionPolicy, as GetLODLimit's pair; the console variables force every asset on
-	// top of them.
+	// The effective ResidencyPolicy, EvictionPolicy and ReadAheadPolicy, as GetLODLimit's pair; the console variables
+	// force every asset on top of them.
 	DNA3MODULE_API EDNA3ResidencyPolicy GetResidencyPolicy() const;
 	DNA3MODULE_API EDNA3EvictionPolicy GetEvictionPolicy() const;
-	// The one resolution of the four settings for Platform (its defaults' for NAME_None; a game's cooked package holds its
-	// target's alone): each pair the asset's own where its override switch is on, else the project's.
+	DNA3MODULE_API EDNA3ReadAheadPolicy GetReadAheadPolicy() const;
+	// The one resolution of the five settings for Platform (its defaults' for NAME_None; a game's cooked package holds its
+	// target's alone): the LOD limit pair and the three policies each the asset's own where its override switch is on,
+	// else the project's.
 	DNA3MODULE_API FDNA3AssetSettings SettingsOf(FName Platform) const;
 
 #if WITH_EDITOR
@@ -311,7 +348,9 @@ public:
 	// From AssetImportData, or from the image where there is none (a cooked package) and a locked image stands.
 	virtual void GetAssetRegistryTags(FAssetRegistryTagsContext Context) const override;
 	// N2IO's and DNA3's revisions, the layout version and DNA3's schema fingerprint: a change of any recooks every asset
-	// of the class. Compile-time facts alone: the engine builds the schema on any thread, so it reads no registered object.
+	// of the class. Facts of the build alone: the engine builds the schema on any thread, so it reads no registered object,
+	// and walks the fingerprint rather than ask the module, which Get hands to another thread only once it is Ready: not
+	// from its construction to the end of its StartupModule.
 	static void AppendToClassSchema(FAppendToClassSchemaContext& Context);
 #endif
 
@@ -324,6 +363,9 @@ private:
 	void InitializeImage();
 	// A streamed image replaced is kept for the save's wait while it stands.
 	void ReplaceImage(const TSharedPtr<FDNA3Image>& InImage);
+	// The image extension's OnImageReplaced, on the game thread alone: off it an async load's Serialize replaces the image
+	// of an asset no find hands out yet, which no residency stands for.
+	void NotifyImageReplaced();
 #if WITH_EDITOR
 	// Once an image: CookRefusal, empty where it passed.
 	void ValidateForCook();
@@ -344,9 +386,6 @@ private:
 	// Of no bytes beside a whole image. Replaced, never changed under a reader, but released ahead of the image's hand-out.
 	TSharedRef<FDNA3ImageBulkData> BulkData;
 	TSharedPtr<FDNA3Image> Image;
-	// Written beside Image alone: off the game thread only by an async load's Serialize, of an object no find or object
-	// iteration hands out while it loads.
-	uint32 ImageGeneration = 0;
 	// Read from a cooked package alone, which alone stores it.
 	TArray<uint8> CookedConfiguration;
 	TOptional<uint64> SchemaFingerprint;

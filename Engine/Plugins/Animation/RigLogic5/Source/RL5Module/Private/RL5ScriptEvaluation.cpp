@@ -225,7 +225,7 @@ namespace UE::RL5Module::Private
 		FRL5RigResult Got = Residency.GetRig();
 		if (!Answers(Got))
 		{
-			// Told as a node tells its mesh LOD: it may take an ended first use or launch what brings LOD.
+			// Reported as a node reports its mesh LOD: it may take an ended first use or launch what brings LOD.
 			Residency.KeepAlive(FRL5MeshLOD{static_cast<int32>(LOD)});
 			Got = Residency.GetRig();
 		}

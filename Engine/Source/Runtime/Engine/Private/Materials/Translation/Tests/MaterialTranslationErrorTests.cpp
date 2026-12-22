@@ -18,7 +18,7 @@
 #include "Materials/MaterialEditorOnlyData.h"
 #include "Materials/MaterialBuildData.h"
 #include "Materials/Translation/MaterialEmitter.h"
-#include "Materials/Translation/MaterialTranslateParams.h"
+#include "Materials/Translation/MaterialTranslator.h"
 #include "Misc/ScopeExit.h"
 #include "Tasks/Task.h"
 #include "Textures/TextureSamplerType.h"

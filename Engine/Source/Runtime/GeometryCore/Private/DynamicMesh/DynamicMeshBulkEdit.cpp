@@ -55,88 +55,104 @@ namespace Geometry
 		check(Mesh.Edges.IsEmpty());
 		check(Mesh.EdgeRefCounts.IsEmpty());
 
-		struct FSortEdge
-		{
-			int32 HalfEdgeIndex;
-			int32 VtxA, VtxB;
+		// Accept or reject triangles in ID order with InsertTriangle's rules, and number edges in the order it creates them.
+		const int32 NumTriangles = int32(Mesh.Triangles.Num());
+		const int32 NumVertices = int32(Mesh.Vertices.Num());
+		// Slot indices are int32
+		checkf(NumTriangles <= MAX_int32 / 6, TEXT("FDynamicMeshBulkEdit can't build edges for more than %d triangles"), MAX_int32 / 6);
 
-			FORCEINLINE bool operator<(const FSortEdge& other) const
+		// Give each vertex a run of slots, two per triangle it's in, for the edges added so far.
+		// A slot holds the edge's other vertex and its edge ID.
+		TArray<int32> FirstSlot;
+		FirstSlot.SetNumZeroed(NumVertices + 1);
+		for (int32 TriangleID = 0; TriangleID < NumTriangles; ++TriangleID)
+		{
+			const FIndex3i Triangle = Mesh.Triangles[TriangleID];
+			FirstSlot[Triangle.A + 1] += 2;
+			FirstSlot[Triangle.B + 1] += 2;
+			FirstSlot[Triangle.C + 1] += 2;
+		}
+		for (int32 VertexID = 0; VertexID < NumVertices; ++VertexID)
+		{
+			FirstSlot[VertexID + 1] += FirstSlot[VertexID];
+		}
+		TArray<int32> EndSlot(FirstSlot.GetData(), NumVertices);
+		TArray<FIndex2i> Slots;
+		Slots.SetNumUninitialized(FirstSlot[NumVertices]);
+		auto FindEdge = [&FirstSlot, &EndSlot, &Slots](int32 VertexA, int32 VertexB)
+		{
+			// Scan the vertex with fewer edges. Scanning a high-valence vertex for each of its edges is quadratic.
+			const bool bScanA = EndSlot[VertexA] - FirstSlot[VertexA] <= EndSlot[VertexB] - FirstSlot[VertexB];
+			const int32 ScanVertex = bScanA ? VertexA : VertexB;
+			const int32 OtherVertex = bScanA ? VertexB : VertexA;
+			for (int32 Slot = FirstSlot[ScanVertex]; Slot < EndSlot[ScanVertex]; ++Slot)
 			{
-				return VtxA < other.VtxA || (VtxA == other.VtxA && VtxB < other.VtxB);
+				if (Slots[Slot].A == OtherVertex)
+				{
+					return Slots[Slot].B;
+				}
 			}
+			return int32(IndexConstants::InvalidID);
 		};
 
-		TArray<FSortEdge> SortedHalfEdges;
-
-		const int32 NumHalfEdges = Mesh.TriangleCount() * 3;
-		SortedHalfEdges.Reserve(NumHalfEdges);
-	
-		for (int32 i = 0; i < NumHalfEdges; ++i)
+		int32 LastKeptTriangleID = IndexConstants::InvalidID;
+		bool bRejectedAny = false;
+		for (int32 TriangleID = 0; TriangleID < NumTriangles; ++TriangleID)
 		{
-			const int32 V0 = Mesh.Triangles[i/3][ i   %3];
-			const int32 V1 = Mesh.Triangles[i/3][(i+1)%3];
-			SortedHalfEdges.Emplace( i, V0 < V1 ? V0 : V1, V0 < V1 ? V1 : V0 );
+			const FIndex3i Triangle = Mesh.Triangles[TriangleID];
+			FIndex3i TriangleEdges(IndexConstants::InvalidID, IndexConstants::InvalidID, IndexConstants::InvalidID);
+			bool bReject = Triangle.A == Triangle.B || Triangle.A == Triangle.C || Triangle.B == Triangle.C;
+			for (int32 Corner = 0; Corner < 3 && !bReject; ++Corner)
+			{
+				const int32 EdgeID = FindEdge(Triangle[Corner], Triangle[(Corner + 1) % 3]);
+				if (EdgeID != IndexConstants::InvalidID)
+				{
+					TriangleEdges[Corner] = EdgeID;
+					// Reject a triangle on an edge that already has two
+					bReject = Mesh.Edges[EdgeID].Tri[1] != IndexConstants::InvalidID;
+				}
+			}
+
+			if (bReject)
+			{
+				Mesh.VertexRefCounts.Decrement(Triangle.A);
+				Mesh.VertexRefCounts.Decrement(Triangle.B);
+				Mesh.VertexRefCounts.Decrement(Triangle.C);
+				Mesh.TriangleRefCounts.Decrement(TriangleID);
+				bRejectedAny = true;
+				continue;
+			}
+	
+			for (int32 Corner = 0; Corner < 3; ++Corner)
+			{
+				if (TriangleEdges[Corner] != IndexConstants::InvalidID)
+				{
+					Mesh.Edges[TriangleEdges[Corner]].Tri[1] = TriangleID;
+				}
+				else
+				{
+					const int32 MinVertex = FMath::Min(Triangle[Corner], Triangle[(Corner + 1) % 3]);
+					const int32 MaxVertex = FMath::Max(Triangle[Corner], Triangle[(Corner + 1) % 3]);
+					TriangleEdges[Corner] = int32(Mesh.Edges.Num());
+					Mesh.Edges.Add(FDynamicMesh3::FEdge{ { MinVertex, MaxVertex }, { TriangleID, IndexConstants::InvalidID } });
+					Slots[EndSlot[MinVertex]++] = FIndex2i(MaxVertex, TriangleEdges[Corner]);
+					Slots[EndSlot[MaxVertex]++] = FIndex2i(MinVertex, TriangleEdges[Corner]);
+				}
+			}
+			Mesh.TriangleEdges[TriangleID] = TriangleEdges;
+			LastKeptTriangleID = TriangleID;
 		}
-		SortedHalfEdges.Sort();
 	
-		// linear walk to count number of edges
-		int32 NumEdges = 0;
-		for (int32 HID=0; HID < NumHalfEdges; ++HID)
+		Mesh.EdgeRefCounts.InitDense(int32(Mesh.Edges.Num()));
+
+		if (bRejectedAny)
 		{
-			NumEdges++;
-			if (HID<NumHalfEdges-1 && 
-				SortedHalfEdges[HID].VtxA == SortedHalfEdges[HID+1].VtxA &&
-				SortedHalfEdges[HID].VtxB == SortedHalfEdges[HID+1].VtxB)
-			{
-				++HID;
-			}
-		}
-	
-		Mesh.Edges.Resize(NumEdges);
-		Mesh.EdgeRefCounts.InitDense(NumEdges);
-
-		// linear walk to assign edges and halfedges
-		int32 EdgeIdx = 0;
-		for (int32 HID=0; HID<NumHalfEdges; ++HID)
-		{
-			if (HID<NumHalfEdges-1 && 
-				SortedHalfEdges[HID].VtxA == SortedHalfEdges[HID+1].VtxA && 
-				SortedHalfEdges[HID].VtxB == SortedHalfEdges[HID+1].VtxB)
-			{
-				const int32 HalfEdgeIndex0 = SortedHalfEdges[HID  ].HalfEdgeIndex;
-				const int32 HalfEdgeIndex1 = SortedHalfEdges[HID+1].HalfEdgeIndex;
-
-				FDynamicMesh3::FEdge Edge;
-				Edge.Vert[0] = Mesh.Triangles[HalfEdgeIndex0 / 3][HalfEdgeIndex0 % 3];
-				Edge.Vert[1] = Mesh.Triangles[HalfEdgeIndex1 / 3][HalfEdgeIndex1 % 3];
-				check(Edge.Vert[1] == Mesh.Triangles[HalfEdgeIndex0 / 3][ (HalfEdgeIndex0+1) % 3]);
-
-				Edge.Tri[0] = HalfEdgeIndex0 / 3;
-				Edge.Tri[1] = HalfEdgeIndex1 / 3;
-
-				Mesh.Edges[EdgeIdx] = Edge;
-				Mesh.TriangleEdges[Edge.Tri[0]][ HalfEdgeIndex0 % 3 ] = EdgeIdx;
-				Mesh.TriangleEdges[Edge.Tri[1]][ HalfEdgeIndex1 % 3 ] = EdgeIdx;
-
-				// we found a pair, skip one more time
-				++HID;
-			}
-			else
-			{
-				const int32 HalfEdgeIndex = SortedHalfEdges[HID].HalfEdgeIndex;
-			
-				FDynamicMesh3::FEdge Edge;
-				Edge.Tri[0] = HalfEdgeIndex / 3;
-				Edge.Tri[1] = IndexConstants::InvalidID;
-
-				Edge.Vert[0] = Mesh.Triangles[HalfEdgeIndex / 3][HalfEdgeIndex % 3];
-				Edge.Vert[1] = Mesh.Triangles[HalfEdgeIndex / 3][(HalfEdgeIndex+1) % 3];
-
-				Mesh.Edges[EdgeIdx] = Edge;
-				Mesh.TriangleEdges[Edge.Tri[0]][HalfEdgeIndex % 3] = EdgeIdx;
-			}
-		
-			EdgeIdx++;
+			// Like InsertTriangle, drop the IDs after the last kept triangle and free the other rejected ones
+			const int32 NumTriangleIDs = LastKeptTriangleID + 1;
+			Mesh.Triangles.Resize(NumTriangleIDs);
+			Mesh.TriangleEdges.Resize(NumTriangleIDs);
+			Mesh.TriangleRefCounts.Trim(NumTriangleIDs);
+			Mesh.TriangleRefCounts.RebuildFreeList();
 		}
 	}
 

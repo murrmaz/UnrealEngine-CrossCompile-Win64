@@ -8,6 +8,7 @@
 #include "UObject/ObjectMacros.h"
 
 #include <n2io/PersistentId.h>
+#include <riglogic5/riglogic/Configuration.h>
 
 #include "RL5Configuration.generated.h"
 
@@ -44,16 +45,9 @@ enum class ERL5FloatingPointModel : uint8
 	Fast,
 };
 
-// The representation the Transform space holds joint rotations in.
-enum class ERL5RotationType : uint8
-{
-	EulerAngles,
-	Quaternions,
-};
-
-// What a rig is created with, read once at FRL5RigLogic::Create; default-constructed it holds the library's default
-// configuration's values but FloatingPointType, which asks HalfFloat whatever the library's default asks. No shipped
-// rig runs one: OfAsset sets the floating point type from the cooked bytes or the settings.
+// What a rig is created with, read once at FRL5RigLogic::Create; default-constructed it is the library's default
+// configuration, each member initialized from it. No shipped rig runs one: OfAsset sets the floating point type, model
+// and instruction set from the cooked bytes or the settings.
 struct FRL5Configuration
 {
 	// The first byte of ToCookedConfiguration's bytes, the form of the rest: stepped on any change of what they carry or
@@ -85,18 +79,17 @@ struct FRL5Configuration
 	// build (rl5::Configuration::active): no rig is made.
 	RL5MODULE_API FRL5Configuration Resolved() const;
 
-	ERL5RotationType RotationType = ERL5RotationType::Quaternions;
-	float TranslationPruningThreshold = 0.0f;
-	float RotationPruningThreshold = 0.0f;
-	float ScalePruningThreshold = 0.0f;
+	float TranslationPruningThreshold = rl5::Configuration().translationPruningThreshold;
+	float RotationPruningThreshold = rl5::Configuration().rotationPruningThreshold;
+	float ScalePruningThreshold = rl5::Configuration().scalePruningThreshold;
 	// Default-constructed, raw controls are the inputs; the id of a GUI-to-raw mapping set makes GUI controls the inputs.
 	n2io::PersistentId GUIMapping;
 	// Default-constructed, the image's fragments are on one LOD axis; the id of a composition the image holds
 	// makes the rig's axis the composing asset's, each other asset evaluated at the LOD the composition
 	// pairs with the rig's.
 	n2io::PersistentId Composition;
-	ERL5InstructionSet InstructionSet = ERL5InstructionSet::Any;
-	ERL5FloatingPointType FloatingPointType = ERL5FloatingPointType::HalfFloat;
-	ERL5FloatingPointModel FloatingPointModel = ERL5FloatingPointModel::Precise;
-	bool bPrefetch = true;
+	ERL5InstructionSet InstructionSet = static_cast<ERL5InstructionSet>(rl5::Configuration().cpu.instructionSet);
+	ERL5FloatingPointType FloatingPointType = static_cast<ERL5FloatingPointType>(rl5::Configuration().cpu.floatingPointType);
+	ERL5FloatingPointModel FloatingPointModel = static_cast<ERL5FloatingPointModel>(rl5::Configuration().cpu.floatingPointModel);
+	bool bPrefetch = rl5::Configuration().cpu.prefetch;
 };

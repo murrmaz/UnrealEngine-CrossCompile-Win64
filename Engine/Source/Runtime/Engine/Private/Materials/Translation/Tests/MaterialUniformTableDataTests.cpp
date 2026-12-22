@@ -25,7 +25,7 @@
 #include "Materials/Translation/MaterialEmitter.h"
 #include "Materials/Translation/MaterialModuleData.h"
 #include "Materials/Translation/SparseVolumeTextureTranslation.h"
-#include "Materials/Translation/MaterialUniformTableData.h"
+#include "Materials/Translation/MaterialUniforms.h"
 #include "Materials/Translation/MaterialUniforms.h"
 #include "Materials/Translation/Tests/MaterialTranslationTestHarness.h"
 #include "MIR/MIRCommon.h"

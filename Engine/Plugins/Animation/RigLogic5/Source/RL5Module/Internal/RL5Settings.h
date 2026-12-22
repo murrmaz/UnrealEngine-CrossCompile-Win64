@@ -150,15 +150,17 @@ public:
 	FPerPlatformRL5JointsLayout JointsLayout;
 
 	/**
-	 * Seconds a mesh LOD stays in use behind the last frame a node's update told it in, and a rig no LOD is in use for
+	 * Seconds a mesh LOD stays in use behind the last frame a node's update reported it in, and a rig no LOD is in use for
 	 * stays resident. Overridden by the console variable a.RigLogic5.ResidencyEvictionDelay.
 	 */
 	UPROPERTY(config, EditAnywhere, Category = "Residency", meta = (Units = "s"))
 	float ResidencyEvictionDelay = 2.0f;
 
 	/**
-	 * Seconds behind a fetch that did not bring every unit it asked before it is issued again; 0: never. Overridden by
-	 * the console variable a.RigLogic5.ResidencyRetryDelay.
+	 * Seconds behind a fetch that did not bring every unit it asked before it is issued again, while a LOD of the rig is
+	 * in use; the residency rests through the wait. 0 or less: never issued again, and the residency rests. A change of
+	 * the value is read at the residency's next visit: at the latest the first frame end an eviction delay behind the
+	 * change. Overridden by the console variable a.RigLogic5.ResidencyRetryDelay.
 	 */
 	UPROPERTY(config, EditAnywhere, Category = "Residency", meta = (ClampMin = "0", Units = "s"))
 	float ResidencyRetryDelay = 5.0f;
@@ -178,6 +180,18 @@ public:
 	 */
 	UPROPERTY(config, EditAnywhere, Category = "Residency")
 	FPerPlatformDNA3EvictionPolicy EvictionPolicy;
+
+	/**
+	 * Under On Demand, by platform, whether a streamed rig follows the streaming of its meshes, of every DNA3 asset whose
+	 * Override Residency is off. When Mesh Streams: while the rig lacks the finest LOD its limit allows, every frame end
+	 * reads the streaming state of each mesh holding it and asks the rig LOD of a finer mesh LOD the mesh is streaming in,
+	 * so the rig LOD stands when the mesh LOD arrives. Never, the default: no frame end reads it; the finer rig LOD is
+	 * asked by the first update at the finer mesh LOD, and until it arrives the character evaluates the coarser rig LOD
+	 * it holds. A platform whose Residency Policy is Eager ignores it. A cook writes its target's value into each such
+	 * asset. Overridden for every asset by the console variable a.RigLogic5.ReadAheadPolicy.
+	 */
+	UPROPERTY(config, EditAnywhere, Category = "Residency")
+	FPerPlatformDNA3ReadAheadPolicy ReadAheadPolicy;
 
 	/**
 	 * Whether an editor hands out a DNA3 asset's image streamed, as a game does. Overridden by the console variable

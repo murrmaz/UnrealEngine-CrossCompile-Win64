@@ -17,6 +17,7 @@
 #include "LoreSourceControlPersonalBranch.h"
 #include "LoreTypes.h"
 #include "Misc/Guid.h"
+#include "Misc/Optional.h"
 #include "Misc/Paths.h"
 #include "Misc/ScopeExit.h"
 
@@ -287,7 +288,7 @@ bool RunCheckIn(
 	{
 		OutNodeId = InvalidNodeId;
 
-		lore_error_code_t ErrorCode = LORE_ERROR_CODE_INTERNAL;
+		TOptional<lore_error_code_t> ErrorCode;
 		lore_node_id_t NodeId = InvalidNodeId;
 		bool bInOtherRepository = false;
 
@@ -384,7 +385,7 @@ bool RunCheckIn(
 		if (NodeId != InvalidNodeId && bOnDisk)
 		{
 			// In the tree and on disk: modify it, keeping its file id and mode.
-			uint32 Kind = LORE_NODE_TYPE_DIRECTORY;
+			TOptional<uint32> Kind;
 
 			const auto Handler = [&Kind, &Mode, &FileId](FLoreEventView Event, uint64 UserContext)
 			{
@@ -411,7 +412,7 @@ bool RunCheckIn(
 				return false;
 			}
 
-			if (Kind != LORE_NODE_TYPE_FILE)
+			if (Kind != static_cast<uint32>(LORE_NODE_TYPE_FILE))
 			{
 				OutErrors.Add(FText::Format(LOCTEXT("TransientCheckInNotFile", "Cannot check in '{0}', the revision does not have it as a file."), FText::FromString(RelativePath)).ToString());
 				return false;

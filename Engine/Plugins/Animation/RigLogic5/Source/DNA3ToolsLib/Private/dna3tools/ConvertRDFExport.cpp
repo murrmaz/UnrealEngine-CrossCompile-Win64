@@ -874,7 +874,7 @@ PartExport buildPartExport(const dna3::Fragment& fragment, Report& report, const
                           sizeof(note),
                           "part at slot %u \"%.*s\": neither an RDF region nor an RDF joint group on record; dropped",
                           static_cast<unsigned>(s),
-                          static_cast<int>(std::min<n2io::LengthType>(name.length(), 128u)),
+                          impl::printedLength<128>(name.length()),
                           name.data() != nullptr ? name.data() : "");
             addNote(report, Report::Code::PartNeitherRegionNorJointGroup, note);
             continue;
@@ -912,7 +912,7 @@ PartExport buildPartExport(const dna3::Fragment& fragment, Report& report, const
                       "%s part at slot %u \"%.*s\": %s; RDF holds a flat joint list, so it is dropped",
                       kind->name,
                       static_cast<unsigned>(s),
-                      static_cast<int>(std::min<n2io::LengthType>(name.length(), 128u)),
+                      impl::printedLength<128>(name.length()),
                       name.data() != nullptr ? name.data() : "",
                       why.c_str());
         addNote(report, Report::Code::PartBeyondFlatJointList, note);
@@ -1107,7 +1107,7 @@ void dna3SplitMapToRDF(const dna3::Fragment& fragment,
                               sizeof(note),
                               "splitMap %u \"%.*s\": chunk %u mask %u names a mesh RDF does not export; the mask is dropped",
                               static_cast<unsigned>(smIdx),
-                              static_cast<int>(std::min<n2io::LengthType>(nm.length(), 128u)),
+                              impl::printedLength<128>(nm.length()),
                               nm.data() != nullptr ? nm.data() : "",
                               chunk,
                               i);
@@ -1136,7 +1136,7 @@ void dna3SplitMapToRDF(const dna3::Fragment& fragment,
                       sizeof(note),
                       "splitMap %u \"%.*s\": RDF holds one mask per split map, so its %u further mask(s) are dropped",
                       static_cast<unsigned>(g),
-                      static_cast<int>(std::min<n2io::LengthType>(nm.length(), 128u)),
+                      impl::printedLength<128>(nm.length()),
                       nm.data() != nullptr ? nm.data() : "",
                       masksFromFirstWritten[g] - 1u);
         addNote(report, Report::Code::SplitMapMasksBeyondOne, note);
@@ -2121,9 +2121,6 @@ void dna3ExpressionToRDF(const dna3::Fragment& fragment,
             if (slot < phaseNames.length()) {
                 const auto nm = phaseNames[slot];
                 if (!namedAs(nm, recordName)) {
-                    N2IO_IGNORE_USELESS_CAST_PUSH
-                    const std::size_t length = static_cast<std::size_t>(nm.length());
-                    N2IO_IGNORE_USELESS_CAST_POP
                     char note[256];
                     std::snprintf(note,
                                   sizeof(note),
@@ -2131,7 +2128,7 @@ void dna3ExpressionToRDF(const dna3::Fragment& fragment,
                                   "record's is written",
                                   static_cast<unsigned>(g),
                                   static_cast<unsigned>(p),
-                                  static_cast<int>(length < 64u ? length : 64u),
+                                  impl::printedLength<64>(nm.length()),
                                   nm.data(),
                                   recordName.c_str());
                     addNote(report, Report::Code::ExpressionPhaseNameNotRecordName, note);
@@ -3325,7 +3322,7 @@ void dna3TextureMapToRDF(const dna3::Fragment& fragment,
                               sizeof(note),
                               "textureMap %u \"%.*s\" type: names no texture map type RDF holds; written as 0",
                               g,
-                              static_cast<int>(std::min<std::size_t>(s.size(), 128u)),
+                              impl::printedLength<128>(s.size()),
                               s.c_str());
                 addNote(report, Report::Code::ReferenceNamesNoRDFObject, note);
             }
@@ -3424,9 +3421,9 @@ void dna3ShaderToRDF(const dna3::Fragment& fragment,
                 std::snprintf(note,
                               sizeof(note),
                               "shader \"%.*s\" input \"%.*s\" type: names no texture map type RDF holds; written as 0",
-                              static_cast<int>(std::min<std::size_t>(s.size(), 96u)),
+                              impl::printedLength<96>(s.size()),
                               s.c_str(),
-                              static_cast<int>(std::min<std::size_t>(iname.size(), 96u)),
+                              impl::printedLength<96>(iname.size()),
                               iname.c_str());
                 addNote(report, Report::Code::ReferenceNamesNoRDFObject, note);
             }
@@ -3446,9 +3443,9 @@ void dna3ShaderToRDF(const dna3::Fragment& fragment,
                                   sizeof(note),
                                   "shader \"%.*s\" input \"%.*s\": samples a UV set id naming no UVSet; RDF has no UV-set "
                                   "notion, so the reference is dropped",
-                                  static_cast<int>(std::min<std::size_t>(s.size(), 96u)),
+                                  impl::printedLength<96>(s.size()),
                                   s.c_str(),
-                                  static_cast<int>(std::min<std::size_t>(iname.size(), 96u)),
+                                  impl::printedLength<96>(iname.size()),
                                   iname.c_str());
                     addNote(report, Report::Code::ShaderInputNamesNoUVSet, note);
                 } else if (!isRestoredUVSetName(setName)) {
@@ -3457,11 +3454,11 @@ void dna3ShaderToRDF(const dna3::Fragment& fragment,
                                   sizeof(note),
                                   "shader \"%.*s\" input \"%.*s\": samples UV set \"%.*s\"; RDF has no UV-set notion, so the "
                                   "set is dropped",
-                                  static_cast<int>(std::min<std::size_t>(s.size(), 96u)),
+                                  impl::printedLength<96>(s.size()),
                                   s.c_str(),
-                                  static_cast<int>(std::min<std::size_t>(iname.size(), 96u)),
+                                  impl::printedLength<96>(iname.size()),
                                   iname.c_str(),
-                                  static_cast<int>(std::min<n2io::LengthType>(setName.length(), 96u)),
+                                  impl::printedLength<96>(setName.length()),
                                   setName.data() != nullptr ? setName.data() : "");
                     addNote(report, Report::Code::ShaderInputUVSetUnheld, note);
                 }
@@ -3848,7 +3845,7 @@ void dna3MixRegionToRDF(const dna3::Fragment& fragment,
         std::snprintf(note,
                       sizeof(note),
                       "mixRegionSet \"%.*s\": RDF holds one region-affiliation set, so it is dropped with its %u regions",
-                      static_cast<int>(std::min<n2io::LengthType>(nm.length(), 128u)),
+                      impl::printedLength<128>(nm.length()),
                       nm.data() != nullptr ? nm.data() : "",
                       dropped);
         addNote(report, Report::Code::MixRegionSetsBeyondOne, note);
@@ -3876,7 +3873,7 @@ void dna3MixRegionToRDF(const dna3::Fragment& fragment,
                 std::snprintf(note,
                               sizeof(note),
                               "mixRegion \"%.*s\": names no region-affiliation set, so RDF drops it",
-                              static_cast<int>(std::min<n2io::LengthType>(nm.length(), 128u)),
+                              impl::printedLength<128>(nm.length()),
                               nm.data() != nullptr ? nm.data() : "");
                 addNote(report, Report::Code::MixRegionNamesNoSet, note);
             }
@@ -4005,7 +4002,7 @@ static bool rdfSolverRotationFamilyGate(const dna3::Fragment& fragment, const pm
                         std::fprintf(stderr,
                                      "exportRDFStream: RBF solver \"%.*s\" mixes Euler and quaternion "
                                      "rotation rows of one joint; RDF stores one representation per input\n",
-                                     static_cast<int>(name.length()),
+                                     impl::printedLength<128>(name.length()),
                                      name.data() != nullptr ? name.data() : "");
                         return false;
                     }

@@ -645,7 +645,7 @@ void addRegionNote(Report& report,
                   sizeof(note),
                   "%s \"%.*s\": %s",
                   head,
-                  static_cast<int>(std::min<std::size_t>(name.size(), 128u)),
+                  impl::printedLength<128>(name.size()),
                   name.data() != nullptr ? name.data() : "",
                   stated);
     addNote(report, code, note);

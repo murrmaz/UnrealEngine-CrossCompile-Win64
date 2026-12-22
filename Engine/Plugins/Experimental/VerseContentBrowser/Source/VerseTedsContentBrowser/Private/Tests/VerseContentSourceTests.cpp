@@ -70,26 +70,26 @@ BEGIN_DEFINE_SPEC(FVerseContentSourceSpec, "VEI.VerseContentBrowser.ContentSourc
 	TUniquePtr<FVerseContentSourceTestClassOpener> TestClassOpener;
 	TArray<IVerseContentBrowserClassOpener*> OtherClassOpeners;
 
-	/** Returns true if Badge is set and Row matches its conditions or its PassesFilter, as the view tests a badge */
-	bool MatchesFilter(TOptional<UE::Editor::ContentBrowser::FSearchBadge> Badge, UE::Editor::DataStorage::RowHandle Row) const
+	/** Returns true if Filter is set and Row matches its conditions or its PassesFilter, as the view tests a badge */
+	bool MatchesFilter(TOptional<UE::Editor::ContentBrowser::FSearchFilter> Filter, UE::Editor::DataStorage::RowHandle Row) const
 	{
-		if (!Badge.IsSet())
+		if (!Filter.IsSet())
 		{
 			return false;
 		}
-		if (Badge->Conditions.IsSet())
+		if (Filter->Conditions.IsSet())
 		{
-			Badge->Conditions->Compile(UE::Editor::DataStorage::Queries::FEditorStorageQueryConditionCompileContext(Storage));
-			return Storage->MatchesColumns(Row, *Badge->Conditions);
+			Filter->Conditions->Compile(UE::Editor::DataStorage::Queries::FEditorStorageQueryConditionCompileContext(Storage));
+			return Storage->MatchesColumns(Row, *Filter->Conditions);
 		}
-		return Badge->PassesFilter && Badge->PassesFilter(Row);
+		return Filter->PassesFilter && Filter->PassesFilter(Row);
 	}
 
-	/** Returns true if Badge has conditions or a PassesFilter and Row fails them, so a missing filter fails the test */
-	bool RejectsRow(TOptional<UE::Editor::ContentBrowser::FSearchBadge> Badge, UE::Editor::DataStorage::RowHandle Row) const
+	/** Returns true if Filter has conditions or a PassesFilter and Row fails them, so a missing filter fails the test */
+	bool RejectsRow(TOptional<UE::Editor::ContentBrowser::FSearchFilter> Filter, UE::Editor::DataStorage::RowHandle Row) const
 	{
-		const bool bHasFilter = Badge.IsSet() && (Badge->Conditions.IsSet() || Badge->PassesFilter);
-		return bHasFilter && !MatchesFilter(MoveTemp(Badge), Row);
+		const bool bHasFilter = Filter.IsSet() && (Filter->Conditions.IsSet() || Filter->PassesFilter);
+		return bHasFilter && !MatchesFilter(MoveTemp(Filter), Row);
 	}
 
 	TArray<FString> GetQueryValues(const TCHAR* Key) const
@@ -461,20 +461,20 @@ void FVerseContentSourceSpec::Define()
 				AddInfo(TEXT("SKIPPED: needs the Scene Graph Verse classes."));
 				return;
 			}
-			TestTrue(TEXT("A spot light is a light"), MatchesFilter(ContentSource->MakeSearchBadge(TEXT("component"), TEXT("light_component")), SpotLight));
-			TestTrue(TEXT("A component class which is no final_super matches"), MatchesFilter(ContentSource->MakeSearchBadge(TEXT("component"), TEXT("spot_light_component")), SpotLight));
-			TestTrue(TEXT("A mesh is no light"), RejectsRow(ContentSource->MakeSearchBadge(TEXT("component"), TEXT("light_component")), Mesh));
+			TestTrue(TEXT("A spot light is a light"), MatchesFilter(ContentSource->MakeSearchFilter(TEXT("component"), TEXT("light_component")), SpotLight));
+			TestTrue(TEXT("A component class which is no final_super matches"), MatchesFilter(ContentSource->MakeSearchFilter(TEXT("component"), TEXT("spot_light_component")), SpotLight));
+			TestTrue(TEXT("A mesh is no light"), RejectsRow(ContentSource->MakeSearchFilter(TEXT("component"), TEXT("light_component")), Mesh));
 			TestTrue(TEXT("The component values list the light"), GetQueryValues(TEXT("component")).Contains(TEXT("light_component")));
 			TestFalse(TEXT("The component values list only the final_supers"), GetQueryValues(TEXT("component")).Contains(TEXT("spot_light_component")));
 			if (const RowHandle Perspective = FindRow(TEXT("/Verse.org/SceneGraph/perspective_camera_component")); Perspective != InvalidRowHandle)
 			{
-				TestTrue(TEXT("A subclass matches its super"), MatchesFilter(ContentSource->MakeSearchBadge(TEXT("component"), TEXT("camera_component")), Perspective));
+				TestTrue(TEXT("A subclass matches its super"), MatchesFilter(ContentSource->MakeSearchFilter(TEXT("component"), TEXT("camera_component")), Perspective));
 			}
-			TestTrue(TEXT("Under its module"), MatchesFilter(ContentSource->MakeSearchBadge(TEXT("path"), TEXT("/Verse.org/SceneGraph")), SpotLight));
-			TestTrue(TEXT("Not under a module of the same start"), RejectsRow(ContentSource->MakeSearchBadge(TEXT("path"), TEXT("/Verse.org/Scene")), SpotLight));
-			TestTrue(TEXT("Under the root"), MatchesFilter(ContentSource->MakeSearchBadge(TEXT("path"), TEXT("/")), SpotLight));
-			TestTrue(TEXT("Not in another domain of the same start"), RejectsRow(ContentSource->MakeSearchBadge(TEXT("path"), TEXT("/Verse")), SpotLight));
-			TestTrue(TEXT("Every component class is a component"), MatchesFilter(ContentSource->MakeSearchBadge(TEXT("component"), TEXT("component")), SpotLight));
+			TestTrue(TEXT("Under its module"), MatchesFilter(ContentSource->MakeSearchFilter(TEXT("path"), TEXT("/Verse.org/SceneGraph")), SpotLight));
+			TestTrue(TEXT("Not under a module of the same start"), RejectsRow(ContentSource->MakeSearchFilter(TEXT("path"), TEXT("/Verse.org/Scene")), SpotLight));
+			TestTrue(TEXT("Under the root"), MatchesFilter(ContentSource->MakeSearchFilter(TEXT("path"), TEXT("/")), SpotLight));
+			TestTrue(TEXT("Not in another domain of the same start"), RejectsRow(ContentSource->MakeSearchFilter(TEXT("path"), TEXT("/Verse")), SpotLight));
+			TestTrue(TEXT("Every component class is a component"), MatchesFilter(ContentSource->MakeSearchFilter(TEXT("component"), TEXT("component")), SpotLight));
 			FAssetData DragAsset;
 			TestTrue(TEXT("A class row drags"), ContentSource->GetDragAssetData(SpotLight, DragAsset) && DragAsset.IsValid());
 			// The class icons of FVerseContentBrowserStyle are named by the Verse names of the classes
@@ -494,36 +494,36 @@ void FVerseContentSourceSpec::Define()
 			SetVersePathFlagForTesting(*Storage, VariableRow, EVersePathFlag::Var, true);
 			SetVersePathFlagForTesting(*Storage, ClassRow, EVersePathFlag::Abstract, true);
 
-			const TOptional<UE::Editor::ContentBrowser::FSearchBadge> ModuleFilter = ContentSource->MakeSearchBadge(TEXT("kind"), TEXT("module"));
+			const TOptional<UE::Editor::ContentBrowser::FSearchFilter> ModuleFilter = ContentSource->MakeSearchFilter(TEXT("kind"), TEXT("module"));
 			TestTrue(TEXT("The module filter matches a module"), MatchesFilter(ModuleFilter, ModuleRow));
 			TestTrue(TEXT("The module filter does not match a class"), RejectsRow(ModuleFilter, ClassRow));
-			TestTrue(TEXT("The class filter, in another case, matches a class"), MatchesFilter(ContentSource->MakeSearchBadge(TEXT("KIND"), TEXT("Class")), ClassRow));
-			TestTrue(TEXT("The variable filter matches a variable"), MatchesFilter(ContentSource->MakeSearchBadge(TEXT("kind"), TEXT("variable")), VariableRow));
-			TestTrue(TEXT("The constant filter does not match a variable"), RejectsRow(ContentSource->MakeSearchBadge(TEXT("kind"), TEXT("constant")), VariableRow));
-			TestTrue(TEXT("The constant filter matches a constant"), MatchesFilter(ContentSource->MakeSearchBadge(TEXT("kind"), TEXT("constant")), ConstantRow));
-			TestTrue(TEXT("The abstract filter matches an abstract class"), MatchesFilter(ContentSource->MakeSearchBadge(TEXT("<specifier>"), TEXT("abstract")), ClassRow));
-			TestTrue(TEXT("The final filter does not match the class"), RejectsRow(ContentSource->MakeSearchBadge(TEXT("<specifier>"), TEXT("final")), ClassRow));
+			TestTrue(TEXT("The class filter, in another case, matches a class"), MatchesFilter(ContentSource->MakeSearchFilter(TEXT("KIND"), TEXT("Class")), ClassRow));
+			TestTrue(TEXT("The variable filter matches a variable"), MatchesFilter(ContentSource->MakeSearchFilter(TEXT("kind"), TEXT("variable")), VariableRow));
+			TestTrue(TEXT("The constant filter does not match a variable"), RejectsRow(ContentSource->MakeSearchFilter(TEXT("kind"), TEXT("constant")), VariableRow));
+			TestTrue(TEXT("The constant filter matches a constant"), MatchesFilter(ContentSource->MakeSearchFilter(TEXT("kind"), TEXT("constant")), ConstantRow));
+			TestTrue(TEXT("The abstract filter matches an abstract class"), MatchesFilter(ContentSource->MakeSearchFilter(TEXT("<specifier>"), TEXT("abstract")), ClassRow));
+			TestTrue(TEXT("The final filter does not match the class"), RejectsRow(ContentSource->MakeSearchFilter(TEXT("<specifier>"), TEXT("final")), ClassRow));
 
 			// A domain has no access level, so no access filter matches it
-			TestTrue(TEXT("The internal filter does not match a domain"), RejectsRow(ContentSource->MakeSearchBadge(TEXT("<access>"), TEXT("internal")), DomainRow));
+			TestTrue(TEXT("The internal filter does not match a domain"), RejectsRow(ContentSource->MakeSearchFilter(TEXT("<access>"), TEXT("internal")), DomainRow));
 			// The editor cannot set private access, so the test writes it as a compile of a nested class would
 			SetCompiledVersePathAccessForTesting(*Storage, ClassRow, EVersePathAccessSetting::Read, FVerseAccessSpecifier(EVerseAccessLevel::Private));
-			TestTrue(TEXT("The private filter matches a private class"), MatchesFilter(ContentSource->MakeSearchBadge(TEXT("<access>"), TEXT("private")), ClassRow));
-			TestTrue(TEXT("The public filter does not match a private class"), RejectsRow(ContentSource->MakeSearchBadge(TEXT("<access>"), TEXT("public")), ClassRow));
-			TestTrue(TEXT("The private specifier matches a private class"), MatchesFilter(ContentSource->MakeSearchBadge(TEXT("<specifier>"), TEXT("private")), ClassRow));
+			TestTrue(TEXT("The private filter matches a private class"), MatchesFilter(ContentSource->MakeSearchFilter(TEXT("<access>"), TEXT("private")), ClassRow));
+			TestTrue(TEXT("The public filter does not match a private class"), RejectsRow(ContentSource->MakeSearchFilter(TEXT("<access>"), TEXT("public")), ClassRow));
+			TestTrue(TEXT("The private specifier matches a private class"), MatchesFilter(ContentSource->MakeSearchFilter(TEXT("<specifier>"), TEXT("private")), ClassRow));
 
 			const RowHandle MemberRow = AddRow(EVersePathKind::Field, TEXT("/Mod/my_class.my_field"), ClassRow);
-			TestTrue(TEXT("A member is under its class"), MatchesFilter(ContentSource->MakeSearchBadge(TEXT("path"), Domain + TEXT("/Mod/my_class")), MemberRow));
-			TestTrue(TEXT("A member is under its module"), MatchesFilter(ContentSource->MakeSearchBadge(TEXT("path"), Domain + TEXT("/Mod")), MemberRow));
-			TestTrue(TEXT("A member is not under a domain of the same start"), RejectsRow(ContentSource->MakeSearchBadge(TEXT("path"), Domain.LeftChop(4)), MemberRow));
+			TestTrue(TEXT("A member is under its class"), MatchesFilter(ContentSource->MakeSearchFilter(TEXT("path"), Domain + TEXT("/Mod/my_class")), MemberRow));
+			TestTrue(TEXT("A member is under its module"), MatchesFilter(ContentSource->MakeSearchFilter(TEXT("path"), Domain + TEXT("/Mod")), MemberRow));
+			TestTrue(TEXT("A member is not under a domain of the same start"), RejectsRow(ContentSource->MakeSearchFilter(TEXT("path"), Domain.LeftChop(4)), MemberRow));
 
-			TestFalse(TEXT("No filter for an unknown kind"), ContentSource->MakeSearchBadge(TEXT("kind"), TEXT("struct")).IsSet());
-			TestFalse(TEXT("No filter for an unknown access level"), ContentSource->MakeSearchBadge(TEXT("<access>"), TEXT("open")).IsSet());
+			TestFalse(TEXT("No filter for an unknown kind"), ContentSource->MakeSearchFilter(TEXT("kind"), TEXT("struct")).IsSet());
+			TestFalse(TEXT("No filter for an unknown access level"), ContentSource->MakeSearchFilter(TEXT("<access>"), TEXT("open")).IsSet());
 			// Any word of the specifier key gives a filter, which matches no row until a class has that specifier
-			const TOptional<UE::Editor::ContentBrowser::FSearchBadge> UnknownSpecifierFilter = ContentSource->MakeSearchBadge(TEXT("<specifier>"), TEXT("my_specifier"));
+			const TOptional<UE::Editor::ContentBrowser::FSearchFilter> UnknownSpecifierFilter = ContentSource->MakeSearchFilter(TEXT("<specifier>"), TEXT("my_specifier"));
 			TestTrue(TEXT("A filter for a specifier which the menu does not list"), UnknownSpecifierFilter.IsSet());
 			TestFalse(TEXT("The filter of an unknown specifier does not match the class"), MatchesFilter(UnknownSpecifierFilter, ClassRow));
-			TestFalse(TEXT("No filter for an unknown key"), ContentSource->MakeSearchBadge(TEXT("color"), TEXT("red")).IsSet());
+			TestFalse(TEXT("No filter for an unknown key"), ContentSource->MakeSearchFilter(TEXT("color"), TEXT("red")).IsSet());
 		});
 	});
 
@@ -627,9 +627,9 @@ void FVerseContentSourceSpec::Define()
 			const TArray<FString> TypeNames = GetQueryValues(TEXT("type"));
 			TestTrue(TEXT("The Verse type of the texture is a value"), TypeNames.Contains(TEXT("verse_cb_test_texture")));
 			// The test uses the staged row, so a Verse type named Texture2D on another asset does not change the result
-			TestTrue(TEXT("The filter of the engine class does not match the texture"), RejectsRow(ContentSource->MakeSearchBadge(TEXT("type"), TEXT("Texture2D")), TextureRow));
-			TestTrue(TEXT("The filter of the type, in another case, matches the texture"), MatchesFilter(ContentSource->MakeSearchBadge(TEXT("type"), TEXT("Verse_CB_Test_Texture")), TextureRow));
-			TestTrue(TEXT("The material filter does not match the texture"), RejectsRow(ContentSource->MakeSearchBadge(TEXT("type"), TEXT("material")), TextureRow));
+			TestTrue(TEXT("The filter of the engine class does not match the texture"), RejectsRow(ContentSource->MakeSearchFilter(TEXT("type"), TEXT("Texture2D")), TextureRow));
+			TestTrue(TEXT("The filter of the type, in another case, matches the texture"), MatchesFilter(ContentSource->MakeSearchFilter(TEXT("type"), TEXT("Verse_CB_Test_Texture")), TextureRow));
+			TestTrue(TEXT("The material filter does not match the texture"), RejectsRow(ContentSource->MakeSearchFilter(TEXT("type"), TEXT("material")), TextureRow));
 		});
 
 		It("MatchesTheTypesOfTheFieldsOfTwoClasses", [this]()
@@ -647,11 +647,11 @@ void FVerseContentSourceSpec::Define()
 			StageFieldValue(MaterialRow, AddTypeInfoRow(TEXT("/Mod/verse_cb_test_material")), MakeEngineTextureAssetData());
 
 			// One filter tests every row, so the type of a class is kept for its own fields only
-			const TOptional<UE::Editor::ContentBrowser::FSearchBadge> TextureFilter = ContentSource->MakeSearchBadge(TEXT("type"), TEXT("verse_cb_test_texture"));
+			const TOptional<UE::Editor::ContentBrowser::FSearchFilter> TextureFilter = ContentSource->MakeSearchFilter(TEXT("type"), TEXT("verse_cb_test_texture"));
 			TestTrue(TEXT("The first texture matches"), MatchesFilter(TextureFilter, FirstTextureRow));
 			TestTrue(TEXT("The material does not match"), RejectsRow(TextureFilter, MaterialRow));
 			TestTrue(TEXT("The second texture, of the same class, matches"), MatchesFilter(TextureFilter, SecondTextureRow));
-			const TOptional<UE::Editor::ContentBrowser::FSearchBadge> MaterialFilter = ContentSource->MakeSearchBadge(TEXT("type"), TEXT("verse_cb_test_material"));
+			const TOptional<UE::Editor::ContentBrowser::FSearchFilter> MaterialFilter = ContentSource->MakeSearchFilter(TEXT("type"), TEXT("verse_cb_test_material"));
 			TestTrue(TEXT("The material matches its type"), MatchesFilter(MaterialFilter, MaterialRow));
 			TestTrue(TEXT("A texture does not match the material"), RejectsRow(MaterialFilter, SecondTextureRow));
 			TestTrue(TEXT("Both types are values"), GetQueryValues(TEXT("type")).Contains(TEXT("verse_cb_test_material")) && GetQueryValues(TEXT("type")).Contains(TEXT("verse_cb_test_texture")));
@@ -669,7 +669,7 @@ void FVerseContentSourceSpec::Define()
 			const RowHandle FieldRow = AddRow(EVersePathKind::Field, TEXT("/Mod/LateTexture"), ModuleRow);
 			StageFieldValue(FieldRow, LateTypeInfoRow, MakeEngineTextureAssetData());
 
-			const TOptional<UE::Editor::ContentBrowser::FSearchBadge> LateFilter = ContentSource->MakeSearchBadge(TEXT("type"), TEXT("verse_cb_test_late_texture"));
+			const TOptional<UE::Editor::ContentBrowser::FSearchFilter> LateFilter = ContentSource->MakeSearchFilter(TEXT("type"), TEXT("verse_cb_test_late_texture"));
 			TestTrue(TEXT("Before the Verse row of its class, the field has the type of the super class"), RejectsRow(LateFilter, FieldRow));
 			AddRow(EVersePathKind::Class, TEXT("/Mod/verse_cb_test_late_texture"), ModuleRow);
 			TestTrue(TEXT("Then the field has the type of its class"), MatchesFilter(LateFilter, FieldRow));

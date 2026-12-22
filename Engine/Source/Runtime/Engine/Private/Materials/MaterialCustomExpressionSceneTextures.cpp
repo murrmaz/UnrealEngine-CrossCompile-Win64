@@ -9,7 +9,7 @@
 #include "Materials/MaterialExpressionSceneTexture.h"
 #include "Materials/MaterialExpressionUserSceneTexture.h"
 
-namespace UE::MaterialTranslatorUtils
+namespace MaterialTranslation
 {
 
 enum class AsciiFlags
@@ -689,6 +689,6 @@ FString CustomExpressionSceneTextureInputFixup(
 	return ModifiedCode;
 }
 
-}  // namespace UE::MaterialTranslatorUtils
+}  // namespace MaterialTranslation
 
 #endif // WITH_EDITOR

@@ -23,7 +23,7 @@
 #include "Materials/MaterialFunction.h"
 #include "Materials/Translation/MaterialEmitter.h"
 #include "Materials/Translation/MaterialModuleData.h"
-#include "Materials/Translation/Utility.h"
+#include "Materials/Translation/MaterialTranslationQueries.h"
 #include "MaterialShared.h"
 #include "MaterialValueType.h"
 #include "MIR/MIRExtern.h"

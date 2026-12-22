@@ -307,6 +307,7 @@ public:
 	TArray< uint32 >	ExtendedData;
 
 	TArray< uint32 >	ClothData;		// Encoded Nanite cloth mapping (see NaniteEncodeCloth.cpp), empty if none
+	TArray< uint32 >	DeformationData;	// Encoded deformation data block, with the cloth mapping (see NaniteEncodeDeformation.cpp), empty if none
 
 	// whether the triangle is a proxy for a voxel/brick
 	TBitArray<>			VoxelTriangle;

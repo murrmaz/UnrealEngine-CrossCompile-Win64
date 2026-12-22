@@ -34,7 +34,7 @@
 #if WITH_EDITOR
 #include "MaterialValueType.h"
 #include "Materials/Translation/MaterialEmitter.h"
-#include "Materials/Translation/Utility.h"
+#include "Materials/Translation/MaterialExpressionHelpers.h"
 #include "Serialization/StructuredArchive.h"
 #include "UObject/ObjectVersion.h"
 

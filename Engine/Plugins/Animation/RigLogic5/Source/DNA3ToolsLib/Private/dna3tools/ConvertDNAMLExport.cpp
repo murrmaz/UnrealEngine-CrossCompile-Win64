@@ -3055,6 +3055,18 @@ static bool mlBehaviorToDNA(const dna3::Fragment& fragment,
             const auto& members = groups[g].members;
             const auto& byPosition = groupRowsByPosition[g];
             const std::uint32_t width = static_cast<std::uint32_t>(positions.size());
+            // A pairing the import stores in each chunk of a cover of its
+            // LODs is one pairing: its rows at one position after the first
+            // name the same (control, joint, attribute).
+            const std::size_t groupStart = inIndices.size();
+            const auto emitted = [&](std::uint16_t rtIdx, std::uint16_t outIndex) {
+                for (std::size_t e = groupStart; e < inIndices.size(); ++e) {
+                    if (inIndices[e] == rtIdx && outIndices[e] == outIndex) {
+                        return true;
+                    }
+                }
+                return false;
+            };
             // Pass 0 takes the first TransformScatter row at each position,
             // pass 1 the rest.
             for (std::uint32_t pass = 0; pass < 2u && decoded; ++pass) {
@@ -3109,6 +3121,9 @@ static bool mlBehaviorToDNA(const dna3::Fragment& fragment,
                                          static_cast<unsigned>(outIndex),
                                          static_cast<unsigned>(kIndexListSpan));
                             return false;
+                        }
+                        if (pass == 1u && emitted(rtIdx, static_cast<std::uint16_t>(outIndex))) {
+                            continue;
                         }
                         inIndices.push_back(rtIdx);
                         outIndices.push_back(static_cast<std::uint16_t>(outIndex));

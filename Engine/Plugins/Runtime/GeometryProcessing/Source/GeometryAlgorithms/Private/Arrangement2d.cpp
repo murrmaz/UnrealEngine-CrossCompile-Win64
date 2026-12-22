@@ -173,18 +173,18 @@ bool FArrangement2d::TriangulateInternal(TArray<FIndex3i>& Triangles, bool bHasB
 		}
 	}
 
-	Delaunay.ConstrainEdges(InputVertices, AllEdges);
+	TArray<FDelaunay2::FConstrainEdgeResult> EdgeResults;
+	Delaunay.ConstrainEdges(InputVertices, AllEdges, &EdgeResults);
 
-	// Verify all edges after all constraints are in -- to ensure that inserted edges were also not removed by subsequent edge insertion
+	// EdgeResults has one result per graph edge, in the order of Graph.EdgeIndices()
+	int32 ResultIdx = 0;
 	for (int EdgeIdx : Graph.EdgeIndices())
 	{
-		FDynamicGraph::FEdge Edge = Graph.GetEdge(EdgeIdx);
-		if (bNeedsRemap)
-		{
-			Edge.A = InputIndices[Edge.A];
-			Edge.B = InputIndices[Edge.B];
-		}
-		if (!Delaunay.HasEdge(FIndex2i(Edge.A, Edge.B), false))
+		const FDynamicGraph::FEdge Edge = Graph.GetEdge(EdgeIdx);
+		const FDelaunay2::EConstrainEdgeResult EdgeResult = EdgeResults[ResultIdx++].Result;
+		if (EdgeResult == FDelaunay2::EConstrainEdgeResult::BlockedByEdge
+			|| EdgeResult == FDelaunay2::EConstrainEdgeResult::MissingEndpoint
+			|| EdgeResult == FDelaunay2::EConstrainEdgeResult::Failed)
 		{
 			bInsertConstraintFailure = true;
 			if (SkippedEdges)

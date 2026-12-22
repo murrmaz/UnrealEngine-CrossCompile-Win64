@@ -123,6 +123,10 @@ public:
 		// Cloth (optional). Simulation meshes of the clothing assets, indexed by Vertices.ClothDomain: cloth vertices are mapped onto their
 		// clothing asset's simulation mesh. Clustering and simplification ignore the cloth domain.
 		TArray<FClothDomainInput> ClothDomains;
+
+		// Deformation (optional). UV channel of a UV space deformation field the mesh can be deformed by at runtime (the Nanite
+		// deformation atlas), INDEX_NONE without one. Clusters get the UV rectangles of their groups in it.
+		int32 DeformationUVChannel = INDEX_NONE;
 	};
 
 	struct FOutputMeshData

@@ -21,9 +21,9 @@
 #include "MaterialValueType.h"
 #include "Materials/MaterialExpressionComponentMask.h"
 #include "Materials/MaterialParameters.h"
-#include "Materials/Translation/ConditionalReplace.h"
+#include "Materials/Translation/MaterialCompatibility.h"
 #include "Materials/Translation/MaterialEmitter.h"
-#include "Materials/Translation/Utility.h"
+#include "Materials/Translation/MaterialExpressionHelpers.h"
 #include "RenderUtils.h"
 
 // Compatibility mode matches legacy CompileStaticSwitchBranch.

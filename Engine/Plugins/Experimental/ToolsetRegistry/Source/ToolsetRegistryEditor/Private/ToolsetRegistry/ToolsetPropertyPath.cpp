@@ -6,13 +6,20 @@
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
 #include "Misc/Char.h"
+#include "Misc/PackageName.h"
 #include "Misc/ScopeExit.h"
 #include "Misc/StringOutputDevice.h"
+#include "ToolsetRegistry/ObjectAccess.h"
+#include "ToolsetRegistry/SoftObjectPathSafe.h"
 #include "ToolsetRegistry/ToolsetErrorReporting.h"
 #include "ToolsetRegistry/ToolsetJson.h"
 #include "ToolsetRegistry/ToolsetPropertyListing.h"
+#include "UObject/GarbageCollection.h"
+#include "UObject/LazyObjectPtr.h"
 #include "UObject/Object.h"
 #include "UObject/PropertyAccessUtil.h"
+#include "UObject/SoftObjectPath.h"
+#include "UObject/UObjectGlobals.h"
 #include "UObject/UnrealType.h"
 
 namespace UE::ToolsetRegistry::Internal::PropertyPath
@@ -181,10 +188,56 @@ namespace UE::ToolsetRegistry::Internal::PropertyPath
 				FMemory::Free(KeyMemory);
 			};
 
-			FStringOutputDevice ImportError;
-			const bool bParsed =
-				KeyProp->ImportText_Direct(*KeyText, KeyMemory, nullptr, PPF_None, &ImportError) != nullptr
-				&& ImportError.IsEmpty();
+			bool bParsed = false;
+			const FObjectPropertyBase* ObjectKeyProp = CastField<FObjectPropertyBase>(KeyProp);
+			// A soft key imports as a path; any other object key is imported by finding the object.
+			const bool bKeyIsFoundByImport = ObjectKeyProp && !ObjectKeyProp->IsA<FSoftObjectProperty>();
+			const bool bFindsAreAllowed = UE::IsFindObjectAllowed();
+			// Importing a soft key can resolve its path, which the garbage collector's object hash lock forbids.
+			if (ObjectKeyProp && IsGarbageCollectingAndLockingUObjectHashTables())
+			{
+				return MakeError(UE::ToolsetRegistry::MakeUnsafeReadError(KeyText, TEXT("resolved")));
+			}
+			if (bKeyIsFoundByImport && !bFindsAreAllowed)
+			{
+				// Importing would find the object, which is fatal during a package save; use an already loaded one.
+				UObject* KeyObject = nullptr;
+				if (KeyText != TEXT("None"))
+				{
+					TValueOrError<UObject*, FString> Resolved = UE::ToolsetRegistry::TryLoadSafe(
+						FSoftObjectPath(FPackageName::ExportTextPathToObjectPath(KeyText)));
+					if (Resolved.HasError())
+					{
+						return MakeError(Resolved.StealError());
+					}
+					KeyObject = Resolved.GetValue();
+					// The importer would also find an object by a short name, which only a find can resolve.
+					if (!KeyObject)
+					{
+						return MakeError(UE::ToolsetRegistry::MakeUnsafeReadError(
+							FString::Printf(TEXT("%s is not loaded and"), *KeyText), TEXT("loaded")));
+					}
+				}
+				bParsed = KeyText == TEXT("None") || (KeyObject && KeyObject->IsA(ObjectKeyProp->PropertyClass));
+				if (bParsed && KeyObject && ObjectKeyProp->IsA<FLazyObjectProperty>())
+				{
+					// Assigning the object would create its GUID and dirty its package. An object without a GUID is in no
+					// map, so a new GUID stands in for it and matches nothing.
+					const FUniqueObjectGuid KeyGuid(KeyObject);
+					*static_cast<FLazyObjectPtr*>(KeyMemory) = KeyGuid.IsValid() ? KeyGuid : FUniqueObjectGuid(FGuid::NewGuid());
+				}
+				else if (bParsed)
+				{
+					ObjectKeyProp->SetObjectPropertyValue(KeyMemory, KeyObject);
+				}
+			}
+			else
+			{
+				FStringOutputDevice ImportError;
+				bParsed =
+					KeyProp->ImportText_Direct(*KeyText, KeyMemory, nullptr, PPF_None, &ImportError) != nullptr
+					&& ImportError.IsEmpty();
+			}
 			if (!bParsed)
 			{
 				return MakeError(FString::Printf(

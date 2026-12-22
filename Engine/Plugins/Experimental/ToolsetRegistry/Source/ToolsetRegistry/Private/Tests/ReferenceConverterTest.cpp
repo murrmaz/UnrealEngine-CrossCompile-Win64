@@ -11,6 +11,7 @@
 #include "ToolsetRegistry/JsonConversion.h"
 #include "ToolsetRegistry/JsonSchema.h"
 #include "ToolsetRegistry/Module.h"
+#include "ToolsetRegistry/SoftObjectPathSafe.h"
 #include "ToolsetRegistry/ToolCallExceptionHandler.h"
 #include "ToolsetRegistry/ToolsetJson.h"
 #include "Tests/ToolCallTestHelpers.h"
@@ -25,7 +26,9 @@
 #include "Engine/Blueprint.h"
 #include "Misc/OutputDeviceRedirector.h"
 #include "Misc/PackageName.h"
+#include "Misc/ScopeExit.h"
 #include "Modules/ModuleManager.h"
+#include "Tests/ScopedFakePackageSave.h"
 #include "UObject/Package.h"
 
 #include <atomic>
@@ -232,6 +235,8 @@ namespace
 	private:
 		std::atomic<int32> NumWarnings = 0;
 	};
+
+	using UE::Automation::FScopedFakePackageSave;
 }
 
 BEGIN_DEFINE_SPEC(FToolsetReferenceConverterSpec, "AIAssistant.ToolsetRegistry.ReferenceConverterSpec",
@@ -2264,6 +2269,392 @@ void FToolsetReferenceConverterSpec::Define()
 		TestFalse("Import reports failure", bImportResult);
 		TestTrue("Reference not written", TestOut.TestClassPath.IsNull());
 		TestTrue("Raises the class filter error", Handler.GetException().Contains(TEXT("class filter")));
+	});
+
+	Describe("While a package is saving", [this]()
+	{
+		It("Resolves a loaded object reference", [this]()
+		{
+			UReferenceConverterTestObject* Referenced = NewObject<UReferenceConverterTestObject>();
+			FProperty* Property = FReferenceConverterTest::StaticStruct()->FindPropertyByName("TestObject");
+			TSharedPtr<FJsonObject> JsonRef = MakeShared<FJsonObject>();
+			JsonRef->SetStringField(TEXT("refPath"), Referenced->GetPathName());
+
+			FReferenceConverterTest TestOut;
+			UE::ToolsetRegistry::FToolCallExceptionHandler Handler;
+			bool bImportResult = false;
+			{
+				FScopedFakePackageSave Save;
+				Handler.CaptureErrorsIn([&]()
+				{
+					bImportResult = JsonDataToProperty(MakeShared<FJsonValueObject>(JsonRef), Property, &TestOut.TestObject);
+				});
+			}
+
+			TestTrue("Import succeeds", bImportResult);
+			TestEqual("Reference written", TestOut.TestObject.Get(), Referenced);
+		});
+
+		It("Resolves a loaded class reference", [this]()
+		{
+			FProperty* Property = FReferenceConverterTest::StaticStruct()->FindPropertyByName("TestClass");
+			TSharedPtr<FJsonObject> JsonRef = MakeShared<FJsonObject>();
+			JsonRef->SetStringField(TEXT("refPath"), UReferenceConverterTestObject::StaticClass()->GetPathName());
+
+			FReferenceConverterTest TestOut;
+			UE::ToolsetRegistry::FToolCallExceptionHandler Handler;
+			bool bImportResult = false;
+			{
+				FScopedFakePackageSave Save;
+				Handler.CaptureErrorsIn([&]()
+				{
+					bImportResult = JsonDataToProperty(MakeShared<FJsonValueObject>(JsonRef), Property, &TestOut.TestClass);
+				});
+			}
+
+			TestTrue("Import succeeds", bImportResult);
+			TestEqual("Reference written", TestOut.TestClass.Get(), UReferenceConverterTestObject::StaticClass());
+		});
+
+		It("Rejects a reference into the package being saved", [this]()
+		{
+			FScopedTestAsset Asset(TEXT("SavingPackageRef"));
+			FProperty* Property = FReferenceConverterTest::StaticStruct()->FindPropertyByName("TestObject");
+			TSharedPtr<FJsonObject> JsonRef = MakeShared<FJsonObject>();
+			JsonRef->SetStringField(TEXT("refPath"), Asset.Object->GetPathName());
+
+			FReferenceConverterTest TestOut;
+			UE::ToolsetRegistry::FToolCallExceptionHandler Handler;
+			bool bImportResult = true;
+			{
+				FScopedFakePackageSave Save(Asset.Object->GetPackage());
+				Handler.CaptureErrorsIn([&]()
+				{
+					bImportResult = JsonDataToProperty(MakeShared<FJsonValueObject>(JsonRef), Property, &TestOut.TestObject);
+				});
+			}
+
+			TestFalse("Import reports failure", bImportResult);
+			TestNull("Reference not written", TestOut.TestObject.Get());
+			TestTrue("Says the package is saving", Handler.GetException().Contains(TEXT("is saving")));
+		});
+
+		It("Rejects an unloaded reference instead of loading it", [this]()
+		{
+			const FString Name = FString::Printf(TEXT("NotLoaded_%s"), *FGuid::NewGuid().ToString());
+			FProperty* Property = FReferenceConverterTest::StaticStruct()->FindPropertyByName("TestObject");
+			TSharedPtr<FJsonObject> JsonRef = MakeShared<FJsonObject>();
+			JsonRef->SetStringField(TEXT("refPath"), FString::Printf(TEXT("/Temp/%s.%s"), *Name, *Name));
+
+			FReferenceConverterTest TestOut;
+			UE::ToolsetRegistry::FToolCallExceptionHandler Handler;
+			bool bImportResult = true;
+			{
+				FScopedFakePackageSave Save;
+				Handler.CaptureErrorsIn([&]()
+				{
+					bImportResult = JsonDataToProperty(MakeShared<FJsonValueObject>(JsonRef), Property, &TestOut.TestObject);
+				});
+			}
+
+			TestFalse("Import reports failure", bImportResult);
+			TestTrue("Says it cannot load during a save", Handler.GetException().Contains(TEXT("cannot be loaded while a package is saving")));
+		});
+
+		It("Treats an object that is still loading as not loaded", [this]()
+		{
+			UReferenceConverterTestObject* Loading = NewObject<UReferenceConverterTestObject>();
+			const FSoftObjectPath Path(Loading);
+			bool bHasError = false;
+			FString Error;
+			{
+				Loading->SetFlags(RF_NeedLoad);
+				ON_SCOPE_EXIT { Loading->ClearFlags(RF_NeedLoad); };
+				FScopedFakePackageSave Save;
+				TValueOrError<UObject*, FString> Result = UE::ToolsetRegistry::TryLoadSafe(Path);
+				bHasError = Result.HasError();
+				if (bHasError)
+				{
+					Error = Result.StealError();
+				}
+			}
+
+			TestTrue("Reports an error", bHasError);
+			TestTrue("Says it cannot load during a save", Error.Contains(TEXT("cannot be loaded while a package is saving")));
+			TValueOrError<UObject*, FString> Loaded = UE::ToolsetRegistry::TryLoadSafe(Path);
+			TestTrue("Returns the fully loaded object outside a save", Loaded.HasValue() && Loaded.GetValue() == Loading);
+		});
+
+		// Imports {"refPath": RefPath} into the named member while a package is saving.
+		static auto ImportWhileSaving = [](FName PropertyName, const FString& RefPath, FReferenceConverterTest& TestOut,
+			UObject* Outer, FString& OutError)
+		{
+			FProperty* Property = FReferenceConverterTest::StaticStruct()->FindPropertyByName(PropertyName);
+			TSharedPtr<FJsonObject> JsonRef = MakeShared<FJsonObject>();
+			JsonRef->SetStringField(TEXT("refPath"), RefPath);
+
+			UE::ToolsetRegistry::FToolCallExceptionHandler Handler;
+			bool bImportResult = false;
+			{
+				FScopedFakePackageSave Save;
+				Handler.CaptureErrorsIn([&]()
+				{
+					bImportResult = JsonDataToProperty(MakeShared<FJsonValueObject>(JsonRef), Property,
+						Property->ContainerPtrToValuePtr<void>(&TestOut), Outer);
+				});
+			}
+			OutError = Handler.GetException();
+			return bImportResult;
+		};
+
+		It("Applies the asset reference policy to a reference from a real outer", [this]()
+		{
+			if (!TestNotNull("GEditor", GEditor)) return;
+			FScopedTestAsset Referencing(TEXT("SavingRefFilter_Referencing_Refused"));
+			FScopedTestAsset Referenced(TEXT("SavingRefFilter_Referenced_Refused"));
+			FScopedAssetReferenceFilter Filter(/*bPasses=*/false);
+
+			FReferenceConverterTest TestOut;
+			FString Error;
+			TestFalse("Import reports failure",
+				ImportWhileSaving("TestObject", Referenced.Object->GetPathName(), TestOut, Referencing.Object, Error));
+			TestNull("Reference not written", TestOut.TestObject.Get());
+			TestTrue("Raises the asset reference policy error", Error.Contains(TEXT("asset reference policy")));
+		});
+
+		It("Allows a reference from a real outer that the asset reference policy permits", [this]()
+		{
+			if (!TestNotNull("GEditor", GEditor)) return;
+			FScopedTestAsset Referencing(TEXT("SavingRefFilter_Referencing_Allowed"));
+			FScopedTestAsset Referenced(TEXT("SavingRefFilter_Referenced_Allowed"));
+			FScopedAssetReferenceFilter Filter(/*bPasses=*/true);
+
+			FReferenceConverterTest TestOut;
+			FString Error;
+			TestTrue("Import succeeds",
+				ImportWhileSaving("TestObject", Referenced.Object->GetPathName(), TestOut, Referencing.Object, Error));
+			TestEqual("Reference written", TestOut.TestObject.Get(), Referenced.Object);
+		});
+
+		It("Resolves a weak object reference", [this]()
+		{
+			UReferenceConverterTestObject* Referenced = NewObject<UReferenceConverterTestObject>();
+			FReferenceConverterTest TestOut;
+			FString Error;
+			TestTrue("Import succeeds", ImportWhileSaving("TestObjectWeak", Referenced->GetPathName(), TestOut, nullptr, Error));
+			TestEqual("Reference written", TestOut.TestObjectWeak.Get(), Referenced);
+		});
+
+		It("Rejects a weak reference to a destroyed object", [this]()
+		{
+			UReferenceConverterTestObject* Destroyed = NewObject<UReferenceConverterTestObject>();
+			Destroyed->MarkAsGarbage();
+			FReferenceConverterTest TestOut;
+			FString Error;
+			TestFalse("Import reports failure", ImportWhileSaving("TestObjectWeak", Destroyed->GetPathName(), TestOut, nullptr, Error));
+			TestNull("Reference not written", TestOut.TestObjectWeak.Get(true));
+			TestTrue("Says the object has been destroyed", Error.Contains(TEXT("has been destroyed and cannot be used for property")));
+		});
+
+		It("Imports a soft object reference", [this]()
+		{
+			UReferenceConverterTestObject* Referenced = NewObject<UReferenceConverterTestObject>();
+			FReferenceConverterTest TestOut;
+			FString Error;
+			TestTrue("Import succeeds", ImportWhileSaving("TestObjectSoft", Referenced->GetPathName(), TestOut, nullptr, Error));
+			TestEqual("Path written", TestOut.TestObjectSoft.ToSoftObjectPath(), FSoftObjectPath(Referenced));
+		});
+
+		It("Imports a soft object path", [this]()
+		{
+			UReferenceConverterTestObject* Referenced = NewObject<UReferenceConverterTestObject>();
+			FReferenceConverterTest TestOut;
+			FString Error;
+			TestTrue("Import succeeds", ImportWhileSaving("TestObjectPath", Referenced->GetPathName(), TestOut, nullptr, Error));
+			TestEqual("Path written", TestOut.TestObjectPath, FSoftObjectPath(Referenced));
+		});
+
+		It("Imports a soft class path", [this]()
+		{
+			FReferenceConverterTest TestOut;
+			FString Error;
+			TestTrue("Import succeeds", ImportWhileSaving("TestClassPath",
+				UReferenceConverterTestObject::StaticClass()->GetPathName(), TestOut, nullptr, Error));
+			TestEqual("Path written", TestOut.TestClassPath, FSoftClassPath(UReferenceConverterTestObject::StaticClass()));
+		});
+
+		// Imports an FReferenceConverterTest instanced struct referencing RefPath while SavingPackage saves.
+		static auto ImportInstancedStructWhileSaving = [](const FString& RefPath, UPackage* SavingPackage,
+			FReferenceConverterInstancedStructTest& TestOut, FString& OutError)
+		{
+			TSharedPtr<FJsonObject> JsonRef = MakeShared<FJsonObject>();
+			JsonRef->SetStringField(TEXT("refPath"), RefPath);
+			TSharedPtr<FJsonObject> JsonInstanced = MakeShared<FJsonObject>();
+			JsonInstanced->SetStringField(TEXT("_structType"), FReferenceConverterTest::StaticStruct()->GetPathName());
+			JsonInstanced->SetObjectField(TEXT("TestObject"), JsonRef);
+			const TSharedRef<FJsonObject> Json = MakeShared<FJsonObject>();
+			Json->SetObjectField(TEXT("TestInstancedStruct"), JsonInstanced);
+
+			UE::ToolsetRegistry::FToolCallExceptionHandler Handler;
+			bool bImportResult = false;
+			{
+				FScopedFakePackageSave Save(SavingPackage);
+				Handler.CaptureErrorsIn([&]()
+				{
+					bImportResult = JsonDataToStruct(Json, FReferenceConverterInstancedStructTest::StaticStruct(), &TestOut);
+				});
+			}
+			OutError = Handler.GetException();
+			return bImportResult;
+		};
+
+		It("Resolves an instanced struct's _structType", [this]()
+		{
+			UReferenceConverterTestObject* Referenced = NewObject<UReferenceConverterTestObject>();
+			FReferenceConverterInstancedStructTest TestOut;
+			FString Error;
+			TestTrue("Import succeeds", ImportInstancedStructWhileSaving(Referenced->GetPathName(), nullptr, TestOut, Error));
+			const FReferenceConverterTest* Instanced = TestOut.TestInstancedStruct.GetPtr<FReferenceConverterTest>();
+			if (TestNotNull("Instanced struct type set", Instanced))
+			{
+				TestEqual("Reference inside the instanced struct written", Instanced->TestObject.Get(), Referenced);
+			}
+		});
+
+		It("Rejects a reference into the package being saved inside an instanced struct", [this]()
+		{
+			FScopedTestAsset Asset(TEXT("SavingPackageInstancedRef"));
+			FReferenceConverterInstancedStructTest TestOut;
+			FString Error;
+			TestFalse("Import reports failure",
+				ImportInstancedStructWhileSaving(Asset.Object->GetPathName(), Asset.Object->GetPackage(), TestOut, Error));
+			TestTrue("Says the package is saving", Error.Contains(TEXT("is saving")));
+		});
+
+		It("Reports a nested instanced struct's _structType rejection", [this]()
+		{
+			const FString StructType = FReferenceConverterInstancedStructTest::StaticStruct()->GetPathName();
+			const auto MakeJson = [&StructType]()
+			{
+				TSharedPtr<FJsonObject> Inner = MakeShared<FJsonObject>();
+				Inner->SetStringField(TEXT("_structType"), TEXT("/Script/NoSuchModule.NoSuchStruct"));
+				TSharedPtr<FJsonObject> Outer = MakeShared<FJsonObject>();
+				Outer->SetStringField(TEXT("_structType"), StructType);
+				Outer->SetObjectField(TEXT("TestInstancedStruct"), Inner);
+				const TSharedRef<FJsonObject> Json = MakeShared<FJsonObject>();
+				Json->SetObjectField(TEXT("TestInstancedStruct"), Outer);
+				return Json;
+			};
+
+			FReferenceConverterInstancedStructTest WithReason;
+			FText FailReason;
+			bool bImported = true;
+			{
+				FScopedFakePackageSave Save;
+				bImported = JsonDataToStruct(MakeJson(), FReferenceConverterInstancedStructTest::StaticStruct(), &WithReason,
+					nullptr, nullptr, EJsonObjectImportFlags::None, &FailReason);
+			}
+			TestFalse("Import reports failure", bImported);
+			TestTrue("The reason names the unresolved type", FailReason.ToString().Contains(TEXT("NoSuchStruct' could not be resolved")));
+
+			FReferenceConverterInstancedStructTest Raised;
+			UE::ToolsetRegistry::FToolCallExceptionHandler Handler;
+			{
+				FScopedFakePackageSave Save;
+				Handler.CaptureErrorsIn([&bImported, &MakeJson, &Raised]()
+				{
+					bImported = JsonDataToStruct(MakeJson(), FReferenceConverterInstancedStructTest::StaticStruct(), &Raised);
+				});
+			}
+			TestFalse("Import without a reason reports failure", bImported);
+			TestTrue("The raised error names the unresolved type", Handler.GetException().Contains(TEXT("NoSuchStruct' could not be resolved")));
+		});
+
+		It("Reports a struct asset _structType that is not loaded as retryable", [this]()
+		{
+			TSharedPtr<FJsonObject> Inner = MakeShared<FJsonObject>();
+			Inner->SetStringField(TEXT("_structType"), TEXT("/Game/NotLoaded/S_NotLoaded.S_NotLoaded"));
+			const TSharedRef<FJsonObject> Json = MakeShared<FJsonObject>();
+			Json->SetObjectField(TEXT("TestInstancedStruct"), Inner);
+
+			FReferenceConverterInstancedStructTest Value;
+			FText FailReason;
+			bool bImported = true;
+			{
+				FScopedFakePackageSave Save;
+				bImported = JsonDataToStruct(Json, FReferenceConverterInstancedStructTest::StaticStruct(), &Value,
+					nullptr, nullptr, EJsonObjectImportFlags::None, &FailReason);
+			}
+			TestFalse("Import reports failure", bImported);
+			TestTrue("The reason is retryable", FailReason.ToString().Contains(TEXT("while a package is saving")));
+		});
+
+		It("Resolves a _structType named by its short script package name", [this]()
+		{
+			FString ShortStructType = FReferenceConverterTest::StaticStruct()->GetPathName();
+			TestTrue("The struct type is native", ShortStructType.RemoveFromStart(TEXT("/Script/")));
+			TSharedPtr<FJsonObject> Inner = MakeShared<FJsonObject>();
+			Inner->SetStringField(TEXT("_structType"), ShortStructType);
+			const TSharedRef<FJsonObject> Json = MakeShared<FJsonObject>();
+			Json->SetObjectField(TEXT("TestInstancedStruct"), Inner);
+
+			FReferenceConverterInstancedStructTest Value;
+			FText FailReason;
+			bool bImported = false;
+			{
+				FScopedFakePackageSave Save;
+				bImported = JsonDataToStruct(Json, FReferenceConverterInstancedStructTest::StaticStruct(), &Value,
+					nullptr, nullptr, EJsonObjectImportFlags::None, &FailReason);
+			}
+			TestTrue(FString::Printf(TEXT("Import succeeds: %s"), *FailReason.ToString()), bImported);
+			TestEqual("Instanced struct type set", Value.TestInstancedStruct.GetScriptStruct(),
+				static_cast<const UScriptStruct*>(FReferenceConverterTest::StaticStruct()));
+		});
+
+		// Imports a reference to a transient object, such as a dynamic material instance on an actor, while SavingPackage saves.
+		static auto ImportTransientWhileSaving = [](UObject* Transient, UPackage* SavingPackage,
+			FReferenceConverterTest& TestOut, FString& OutError)
+		{
+			FProperty* Property = FReferenceConverterTest::StaticStruct()->FindPropertyByName("TestObject");
+			TSharedPtr<FJsonObject> JsonRef = MakeShared<FJsonObject>();
+			JsonRef->SetStringField(TEXT("refPath"), Transient->GetPathName());
+
+			UE::ToolsetRegistry::FToolCallExceptionHandler Handler;
+			bool bImportResult = false;
+			{
+				FScopedFakePackageSave Save(SavingPackage);
+				Handler.CaptureErrorsIn([&]()
+				{
+					bImportResult = JsonDataToProperty(MakeShared<FJsonValueObject>(JsonRef), Property, &TestOut.TestObject);
+				});
+			}
+			OutError = Handler.GetException();
+			return bImportResult;
+		};
+
+		It("Resolves a transient object outered to another package while a different package saves", [this]()
+		{
+			FScopedTestAsset Level(TEXT("SavingTransientOuter_Level"));
+			FScopedTestAsset Saving(TEXT("SavingTransientOuter_Saving"));
+			UReferenceConverterTestObject* Transient = NewObject<UReferenceConverterTestObject>(Level.Object, NAME_None, RF_Transient);
+
+			FReferenceConverterTest TestOut;
+			FString Error;
+			TestTrue("Import succeeds", ImportTransientWhileSaving(Transient, Saving.Object->GetPackage(), TestOut, Error));
+			TestEqual("Reference written", TestOut.TestObject.Get(), Transient);
+		});
+
+		It("Rejects a transient object outered to the package being saved", [this]()
+		{
+			FScopedTestAsset Level(TEXT("SavingTransientOuter_Own"));
+			UReferenceConverterTestObject* Transient = NewObject<UReferenceConverterTestObject>(Level.Object, NAME_None, RF_Transient);
+
+			FReferenceConverterTest TestOut;
+			FString Error;
+			TestFalse("Import reports failure", ImportTransientWhileSaving(Transient, Level.Object->GetPackage(), TestOut, Error));
+			TestNull("Reference not written", TestOut.TestObject.Get());
+			TestTrue("Says the package is saving and to retry", Error.Contains(TEXT("is saving; retry")));
+		});
 	});
 }
 

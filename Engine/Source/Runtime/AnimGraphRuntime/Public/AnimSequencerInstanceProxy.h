@@ -97,6 +97,14 @@ struct FAnimSequencerData
 	ESwapRootBone SwapRootBone;
 	TOptional<FTransform> InitialTransform;
 	UMirrorDataTable* MirrorDataTable;
+	/**
+	 * Set when the update wraps around the animation's loop: it moves from FromPosition up to this position, LoopNumFullLoops
+	 * times from LoopResumePosition up to it, then on from LoopResumePosition to ToPosition.
+	 */
+	TOptional<float> LoopBoundaryPosition;
+	/** Where the animation's loop resumes, when LoopBoundaryPosition is set. */
+	float LoopResumePosition = 0.f;
+	int32 LoopNumFullLoops = 0;
 };
 
 /** Quick n dirty RTTI to allow for derived classes to insert nodes of different types */
@@ -104,12 +112,23 @@ struct FAnimSequencerData
 	static const FName& GetTypeId() { static FName Type(TEXT(#TYPE)); return Type; } \
 	virtual bool IsOfTypeImpl(const FName& Type) const override { return GetTypeId() == Type || BASE::IsOfTypeImpl(Type); }
 
+/** The ranges a sequencer player moved through up to its loop's boundary, in an update that wrapped around the loop: FromPosition to ToPosition, then NumFullLoops times ResumePosition to ToPosition. */
+struct FSequencerPlayerLoopLeadIn
+{
+	float FromPosition = 0.f;
+	float ToPosition = 0.f;
+	float ResumePosition = 0.f;
+	int32 NumFullLoops = 0;
+};
+
 /** Player type that evaluates a sequence-specified UAnimSequence */
 struct FSequencerPlayerAnimSequence : public FSequencerPlayerBase
 {
 	SEQUENCER_INSTANCE_PLAYER_TYPE(FSequencerPlayerAnimSequence, FSequencerPlayerBase)
 	TOptional<FRootMotionOverride> RootMotion;
 	FAnimNode_SequenceEvaluator_Standalone PlayerNode;
+	/** Set until the next update queues this range's notifies ahead of the ones PlayerNode moves through. */
+	TOptional<FSequencerPlayerLoopLeadIn> LoopLeadIn;
 };
 
 

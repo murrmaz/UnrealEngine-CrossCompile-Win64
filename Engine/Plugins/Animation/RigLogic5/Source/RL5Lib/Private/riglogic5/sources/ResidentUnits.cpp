@@ -266,8 +266,6 @@ ResidentUnits::ResidentUnits(const Fragment& fragment, MemoryResource* memRes) :
     for (std::size_t h = 1ul; (h < holders.size()) && !refused; ++h) {
         refused = !setAhead(setAt(lodSets, holders[h - 1ul]), setAt(lodSets, holders[h]));
     }
-    // A fragment declaring LODs and stating no set holding one: no unit of it is ever compiled, the rig would be inert.
-    refused = refused || ((declared != 0u) && holders.empty());
     readyIds.assign(static_cast<std::size_t>(std::min<std::size_t>(lodSets.numChunks(), fragment.unitIdSpan())),
                     std::uint8_t{0u});
     ListedUnits sink{&entries, &readyIds};

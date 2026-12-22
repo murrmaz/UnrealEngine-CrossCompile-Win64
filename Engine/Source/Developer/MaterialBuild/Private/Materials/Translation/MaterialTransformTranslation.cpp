@@ -1,17 +1,16 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 // Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
 
-#include "Materials/Translation/TransformTranslation.h"
+#include "Materials/Translation/MaterialEmitter.h"
 
 #if WITH_EDITOR
 
-#include "Materials/Translation/MaterialEmitter.h"
-#include "Materials/Translation/MaterialTranslatorUtils.h"
+#include "Materials/Translation/MaterialCompatibility.h"
 #include "MIR/MIRExtern.h"
 
 static bool IsConstFloatOfPow2Expression(MIR::FValueRef TileScaleIndexValue)
 {
-	using namespace UE::MaterialTranslatorUtils;
+	using namespace MaterialTranslation;
 	if (MIR::FConstant* ConstIndex = TileScaleIndexValue->As<MIR::FConstant>())
 	{
 		return IsFloatPowerOfTwo(ConstIndex->Float);
@@ -350,19 +349,18 @@ static MIR::FValueRef TransformBetweenBases(FMaterialEmitter& Em, MIR::FValueRef
 	return IntermediaryBasisB;
 }
 
-MIR::FValueRef MaterialTranslation::EmitTransformVector(FMaterialEmitter& Em, MIR::FValueRef InputValue, EMaterialCommonBasis TransformSourceBasis, EMaterialCommonBasis TransformDestBasis,
-	bool bIsPositionTransform, MIR::FValueRef PeriodicWorldTileSizeValue, MIR::FValueRef FirstPersonInterpolationAlphaValue)
+MIR::FValueRef FMaterialEmitter::TransformVector(MIR::FValueRef InputValue, EMaterialCommonBasis TransformSourceBasis, EMaterialCommonBasis TransformDestBasis, bool bIsPositionTransform, MIR::FValueRef PeriodicWorldTileSizeValue, MIR::FValueRef FirstPersonInterpolationAlphaValue)
 {
 	if (bIsPositionTransform && (TransformSourceBasis == MCB_Tangent || TransformDestBasis == MCB_Tangent))
 	{
-		return Em.Error(TEXT("Tangent basis not available for position transformations"));
+		return Error(TEXT("Tangent basis not available for position transformations"));
 	}
 	if (TransformSourceBasis == MCB_FirstPerson && TransformDestBasis != MCB_FirstPerson)
 	{
-		return Em.Error(TEXT("Transforming from First Person Space is not supported"));
+		return Error(TEXT("Transforming from First Person Space is not supported"));
 	}
 
-	MIR::FValueRef OutputValue = TransformBetweenBases(Em, InputValue, TransformSourceBasis, TransformDestBasis, bIsPositionTransform, PeriodicWorldTileSizeValue, FirstPersonInterpolationAlphaValue);
+	MIR::FValueRef OutputValue = TransformBetweenBases(*this, InputValue, TransformSourceBasis, TransformDestBasis, bIsPositionTransform, PeriodicWorldTileSizeValue, FirstPersonInterpolationAlphaValue);
 	if (!OutputValue.IsValid() || OutputValue.IsPoison())
 	{
 		return OutputValue;
@@ -371,9 +369,9 @@ MIR::FValueRef MaterialTranslation::EmitTransformVector(FMaterialEmitter& Em, MI
 	// Only a position in world space keeps large world coordinates.
 	if (TransformDestBasis == MCB_World && bIsPositionTransform)
 	{
-		return OutputValue->Type.IsDouble() ? OutputValue : Em.CastToScalarKind(OutputValue, MIR::EScalarKind::Double);
+		return OutputValue->Type.IsDouble() ? OutputValue : CastToScalarKind(OutputValue, MIR::EScalarKind::Double);
 	}
-	return OutputValue->Type.IsDouble() ? Em.CastToFloatKind(OutputValue) : OutputValue;
+	return OutputValue->Type.IsDouble() ? CastToFloatKind(OutputValue) : OutputValue;
 }
 
 #endif // WITH_EDITOR

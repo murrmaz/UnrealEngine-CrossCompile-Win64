@@ -142,7 +142,10 @@ struct FSkinningHeader
 	UINT_TYPE bHasScale               : 1;
 	UINT_TYPE bIsRefPose              : 1;
 	UINT_TYPE bHasNaniteCloth         : 1;
-	UINT_TYPE Unused                  : 5;
+	UINT_TYPE bHasNaniteDeformation   : 1;
+	// The UV channel of the mesh the Nanite deformation atlas is laid out over, valid with bHasNaniteDeformation
+	UINT_TYPE NaniteDeformationUVChannel : 2;
+	UINT_TYPE Unused                  : 2;
 	// Nanite recompute tangents: bit N is set when material index N (clamped to 31) belongs to a LOD0 section with bRecomputeTangent.
 	// Stored per material slot by design: Nanite triangles only carry a material index (no section index), so sections sharing a
 	// slot share one setting (see ComputeNaniteRecomputeTangentsMaterialMask, which warns on conflicts).
@@ -152,7 +155,24 @@ struct FSkinningHeader
 	UINT_TYPE RecomputeTangentsVertexMask1 : 32;
 	// Nanite cloth: byte offset of the primitive's cloth record (NANITE_CLOTH_RECORD_*), valid with bHasNaniteCloth.
 	UINT_TYPE NaniteClothRecordOffset : 32;
+	// Nanite deformation atlas, valid with bHasNaniteDeformation: the primitive's tile (x in the low byte, y in the high byte, in tiles) and
+	// the largest distance the atlas moves a vertex before skinning, as a half float rounded up.
+	UINT_TYPE NaniteDeformationTile     : 16;
+	UINT_TYPE NaniteDeformationMaxDelta : 16;
+	// The frame (Scene.Skinning.FrameNumber) the previous atlas holds the primitive's deltas of the frame before; in any other frame the
+	// deltas didn't change, so the atlas stands in for the previous one.
+	UINT_TYPE NaniteDeformationPreviousFrame : 32;
 };
+
+// Nanite deformation atlas: tiles of Scene.Skinning.NaniteDeformationAtlasTileSize texels, xyz the position delta in local space before
+// skinning, w above 0 on the texels a triangle of the mesh covers in its deformation UV channel and 0 on the others: the size of the texel
+// on the rest surface along x. The mesh build picks that channel: one whose triangles don't overlap, generated when the mesh has none. The
+// normal atlas has the same tiles, with the delta to add to the normal before skinning in xyz and the size of the texel along y in w, and
+// the previous atlas the position deltas of the frame before, with w 1 on covered texels. Scene.Skinning.NaniteDeformationCurvature has the same tiles at a fraction of the size,
+// with mips down to one texel per tile: the largest second difference of the position deltas per squared distance on the rest surface
+// under each texel.
+#define NANITE_DEFORMATION_ATLAS_MAX_TILES_PER_AXIS			256u
+#define NANITE_DEFORMATION_CURVATURE_DOWNSAMPLE_LOG2		2u
 
 #endif // defined(__cplusplus) || COMPILER_SUPPORTS_HLSL2021
 

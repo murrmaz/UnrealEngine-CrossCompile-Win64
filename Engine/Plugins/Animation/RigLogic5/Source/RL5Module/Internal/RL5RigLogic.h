@@ -43,11 +43,13 @@ class FRL5RigLogic : public TSharedFromThis<FRL5RigLogic>
 {
 public:
 	// Everything Create refuses, as the code the library names it by.
-	static RL5MODULE_API rl5::Result Validate(const FDNA3LockedImage& Locked, const FRL5Configuration& Configuration);
+	static RL5MODULE_API rl5::Result Validate(const FDNA3LockedImage& Locked, const FRL5Configuration& Configuration, rl5::UnitRepresentation Representation = rl5::UnitRepresentation::Compiled);
 
 	// The refusal, Validate's and not logged (the residency logs the one that stands), for an image or a Configuration the library refuses. No DNA3 validation gate
-	// runs here. The image is not retained: the rig holds its own copy of everything it reads later.
-	static RL5MODULE_API TValueOrError<TSharedRef<FRL5RigLogic>, rl5::Result> Create(const FDNA3LockedImage& Locked, const FRL5Configuration& Configuration);
+	// runs here. The image is not retained: the rig holds its own copy of everything it reads later. Representation: every
+	// module's, for the rig's life (rl5::Modules::setRepresentation); under Source no unit restores, a compiled unit
+	// resident or not.
+	static RL5MODULE_API TValueOrError<TSharedRef<FRL5RigLogic>, rl5::Result> Create(const FDNA3LockedImage& Locked, const FRL5Configuration& Configuration, rl5::UnitRepresentation Representation = rl5::UnitRepresentation::Compiled);
 
 #if WITH_EDITOR
 	// The cook's dump: the whole Image loaded Mutable, rl5::RigLogic::dump of the whole DNA for Configuration, read as
@@ -67,8 +69,10 @@ public:
 
 	// The LOD of Fragment a rig made under Composition evaluates at the rig's LOD: that LOD on the rig's own axis
 	// (under no composition, or as a fragment of the composing asset), else, for a fragment of an asset of
-	// MemberAssetIds (UE::DNA3Module::GetCompositionAssetIds of Composition), dna3algo::memberLodOf's Ok answer, held
-	// to the fragment's last LOD. MAX_uint32 where the fragment declares no LOD count or its descriptor is not resident,
+	// MemberAssetIds (UE::DNA3Module::GetCompositionAssetIds of Composition), dna3algo::memberLodOf's Ok answer. Neither
+	// is held to the fragment's last LOD, as the library's pairing holds it: an image an asset takes declares one LOD count
+	// on the rig's axis (DescriptorMismatch) and pairs no member past its last (CompositionLodMapInvalid), and the answer
+	// tests set membership alone, never an index. MAX_uint32 where the fragment declares no LOD count or its descriptor is not resident,
 	// for a fragment of an asset Composition does not name, which the rig does not hold, and where memberLodOf answers
 	// no LOD (InvalidTarget, or Incomplete while the answer is not known yet).
 	static uint32 PairedLODOf(const dna3::DNA& DNA, n2io::PersistentId Composition, TConstArrayView<uint32> MemberAssetIds, const dna3::Fragment& Fragment, uint32 LOD);

@@ -668,6 +668,7 @@ static bool BuildIntermediateResources(
 	}
 
 	Resources.ClusterDAG.DebugName = InputMeshData.DebugName;
+	Resources.ClusterDAG.DeformationUVChannel = InputMeshData.DeformationUVChannel < int32( InputMeshData.NumTexCoords ) ? InputMeshData.DeformationUVChannel : INDEX_NONE;
 	if( VertClothDomains.Num() > 0 )
 	{
 		BuildClothSimMesh( InputMeshData.ClothDomains, InputMeshData.DebugName, Resources.ClusterDAG.ClothSim );
@@ -682,6 +683,12 @@ static bool BuildIntermediateResources(
 	Resources.NumInputTriangles	= InputMeshData.TriangleIndices.Num() / 3;
 	Resources.NumInputCurves	= InputMeshData.CurveIndices.Num();
 	Resources.ResourceFlags = 0x0;
+	if( Resources.ClusterDAG.DeformationUVChannel != INDEX_NONE )
+	{
+		const uint32 DeformationUVChannelFlags = uint32( Resources.ClusterDAG.DeformationUVChannel ) << NANITE_RESOURCE_FLAG_DEFORMATION_UV_CHANNEL_SHIFT;
+		check( ( DeformationUVChannelFlags & ~NANITE_RESOURCE_FLAG_DEFORMATION_UV_CHANNEL_MASK ) == 0u );
+		Resources.ResourceFlags |= DeformationUVChannelFlags;
+	}
 
 	// Sanity check
 	check(InputMeshData.TriangleCounts.Num() == 0 || InputMeshData.CurveCounts.Num() == 0);

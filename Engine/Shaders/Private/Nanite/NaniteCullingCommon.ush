@@ -39,6 +39,9 @@ struct FNodeCullingBounds
 	// localized value to get more accurate results.
 	float MeshMinDeformScale;
 	float NodeMaxDeformScale;
+
+	// Added to the LOD error of the node or cluster: the error of deformation the stored error doesn't know (GetNaniteDeformationLODError)
+	float DeformationLODError;
 };
 
 FNodeCullingBounds InitNodeCullingBounds(FHierarchyNodeSlice HierarchyNodeSlice)
@@ -48,6 +51,7 @@ FNodeCullingBounds InitNodeCullingBounds(FHierarchyNodeSlice HierarchyNodeSlice)
 	Bounds.BoxExtent = HierarchyNodeSlice.BoxBoundsExtent;
 	Bounds.Sphere = HierarchyNodeSlice.LODBounds;
 	Bounds.MeshMinDeformScale = Bounds.NodeMaxDeformScale = 1.0f;
+	Bounds.DeformationLODError = 0.0f;
 
 	return Bounds;
 }
@@ -59,6 +63,7 @@ FNodeCullingBounds InitNodeCullingBounds(FInstanceSceneData InstanceData, FClust
 	Bounds.BoxExtent = Cluster.BoxBoundsExtent;
 	Bounds.Sphere = Cluster.LODBounds;
 	Bounds.MeshMinDeformScale = Bounds.NodeMaxDeformScale = 1.0f;
+	Bounds.DeformationLODError = 0.0f;
 	return Bounds;
 }
 

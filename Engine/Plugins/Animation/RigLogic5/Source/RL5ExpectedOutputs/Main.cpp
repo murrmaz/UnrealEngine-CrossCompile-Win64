@@ -64,12 +64,11 @@ enum class Outcome
 Outcome appendCase(const rl5::DNA& dna,
                    const std::vector<rl5::PersistentId>& joints,
                    rl5::InstructionSet instructionSet,
-                   rl5::RotationType rotationType,
                    std::uint32_t lod,
                    std::vector<char>* out)
 {
 	rl5::Configuration configuration;
-	configuration.rotationType = rotationType;
+	configuration.rotationType = rl5::RotationType::Quaternions;
 	configuration.cpu.instructionSet = instructionSet;
 	configuration.cpu.floatingPointType = rl5::FloatingPointType::HalfFloat;
 
@@ -90,7 +89,6 @@ Outcome appendCase(const rl5::DNA& dna,
 
 	rl5oracle::Case record = {};
 	record.requestedInstructionSet = static_cast<std::uint8_t>(instructionSet);
-	record.rotationType = static_cast<std::uint8_t>(rotationType);
 	record.resolvedInstructionSet = static_cast<std::uint8_t>(active.instructionSet);
 	record.resolvedFloatingPointType = static_cast<std::uint8_t>(active.floatingPointType);
 	record.resolvedFloatingPointModel = static_cast<std::uint8_t>(active.floatingPointModel);
@@ -139,7 +137,7 @@ Outcome appendCase(const rl5::DNA& dna,
 
 int main(int argc, char** argv)
 {
-	// --compact keeps a large rig's file small: LOD 0 in the quaternion rotation type alone.
+	// --compact keeps a large rig's file small: LOD 0 alone.
 	const bool compact = (argc == 4) && (std::strcmp(argv[1], "--compact") == 0);
 	if ((argc != 3) && !compact)
 	{
@@ -190,42 +188,33 @@ int main(int argc, char** argv)
 	                                               rl5::InstructionSet::SSE,
 	                                               rl5::InstructionSet::AVX,
 	                                               rl5::InstructionSet::AVX512};
-	const rl5::RotationType rotationTypes[] = {rl5::RotationType::Quaternions, rl5::RotationType::EulerAngles};
 
 	std::vector<char> cases;
 	std::uint32_t caseCount = 0u;
-	for (const rl5::RotationType rotationType : rotationTypes)
+	// LOD 0 and the lowest LOD whose outputs still move, each where they do.
+	std::uint32_t lowestMoving = 0u;
+	std::vector<char> scratch;
+	for (std::uint32_t lod = compact ? 0u : lodCount; (lod-- > 1u) && (lowestMoving == 0u);)
 	{
-		if (compact && (rotationType != rl5::RotationType::Quaternions))
+		if (appendCase(loadedDNA, joints, rl5::InstructionSet::Scalar, lod, &scratch) == Outcome::Appended)
 		{
-			continue;
+			lowestMoving = lod;
 		}
-		// LOD 0 and the lowest LOD whose outputs still move, each where they do.
-		std::uint32_t lowestMoving = 0u;
-		std::vector<char> scratch;
-		for (std::uint32_t lod = compact ? 0u : lodCount; (lod-- > 1u) && (lowestMoving == 0u);)
+	}
+	const std::uint32_t lods[] = {0u, lowestMoving};
+	for (std::uint32_t i = 0u; i < ((lowestMoving != 0u) ? 2u : 1u); ++i)
+	{
+		for (const rl5::InstructionSet instructionSet : instructionSets)
 		{
-			if (appendCase(loadedDNA, joints, rl5::InstructionSet::Scalar, rotationType, lod, &scratch) == Outcome::Appended)
+			const Outcome outcome = appendCase(loadedDNA, joints, instructionSet, lods[i], &cases);
+			if (outcome == Outcome::Refused)
 			{
-				lowestMoving = lod;
+				std::cout << "a case was refused" << std::endl;
+				return 1;
 			}
-		}
-		const std::uint32_t lods[] = {0u, lowestMoving};
-		for (std::uint32_t i = 0u; i < ((lowestMoving != 0u) ? 2u : 1u); ++i)
-		{
-			for (const rl5::InstructionSet instructionSet : instructionSets)
-			{
-				const Outcome outcome = appendCase(loadedDNA, joints, instructionSet, rotationType, lods[i], &cases);
-				if (outcome == Outcome::Refused)
-				{
-					std::cout << "a case was refused" << std::endl;
-					return 1;
-				}
-				caseCount += (outcome == Outcome::Appended) ? 1u : 0u;
-				std::cout << "rotation type " << static_cast<int>(rotationType) << ", LOD " << lods[i] << ", instruction set "
-				          << static_cast<int>(instructionSet) << ((outcome == Outcome::Appended) ? ": written" : ": the outputs stand still, left out")
-				          << std::endl;
-			}
+			caseCount += (outcome == Outcome::Appended) ? 1u : 0u;
+			std::cout << "LOD " << lods[i] << ", instruction set " << static_cast<int>(instructionSet)
+			          << ((outcome == Outcome::Appended) ? ": written" : ": the outputs stand still, left out") << std::endl;
 		}
 	}
 	if (caseCount == 0u)

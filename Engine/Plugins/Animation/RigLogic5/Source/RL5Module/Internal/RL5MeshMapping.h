@@ -26,6 +26,7 @@ class FDNA3LockedImage;
 class FRL5RigLogic;
 class UDNA3AssetUserData;
 class USkeletalMesh;
+struct FReferenceSkeleton;
 struct FRL5MeshNames;
 
 // Whether a capture's currency also compares the mesh's bone and morph target names and its reference rotations.
@@ -135,17 +136,46 @@ namespace UE::RL5Module
 		rl5::JointAttribute::ScaleX, rl5::JointAttribute::ScaleY, rl5::JointAttribute::ScaleZ};
 }
 
+// A curve the rig writes at a LOD, with its kind's Flags: MorphTarget, its value Slot's BlendShapeWeight, or Material,
+// Slot's AnimatedMap. A name a morph target and an animated map both map is one curve: both flags, the map's slot, the
+// legacy node's curve, whose animated maps' write runs second.
+struct FRL5WrittenCurve
+{
+	FRL5WrittenCurve() = default;
+	FRL5WrittenCurve(FName InName, int32 InSlot, UE::Anim::ECurveElementFlags InFlags)
+		: Name(InName)
+		, Slot(InSlot)
+		, Flags(InFlags)
+	{
+	}
+
+	FName Name;
+	// INDEX_NONE alone in the default element a union hands its predicate for a curve of the other side.
+	int32 Slot = INDEX_NONE;
+	UE::Anim::ECurveElementFlags Flags = UE::Anim::ECurveElementFlags::None;
+};
+
 // What the rig writes and reads at one of its LODs, as the plan's steps of that LOD declare it.
 struct FRL5LODMapping
 {
-	using FIndexedCurve = TBaseBlendedCurve<FDefaultAllocator, UE::Anim::FCurveElementIndexed>;
+	using FWrittenCurves = UE::Anim::TNamedValueArray<FDefaultAllocator, FRL5WrittenCurve>;
+
+	// Whether an evaluation at the LOD writes a curve: at a LOD mapping no morph target and no animated map, a joints-only
+	// rig's every LOD among them, the evaluation enters no curve write.
+	bool WritesCurves() const
+	{
+		return Curves.Num() != 0;
+	}
 
 	// The joints with a written or a read attribute.
 	TArray<FRL5JointMapping> Joints;
-	// Morph target curve to BlendShapeWeight slot, one per (mesh active at the LOD, written channel).
-	FIndexedCurve MorphTargets;
-	// Curve to AnimatedMap slot, one per written animated map.
-	FIndexedCurve AnimatedMaps;
+	// One per morph target of a (mesh active at the LOD, written channel) and per written animated map, each name once,
+	// sorted at bind.
+	FWrittenCurves Curves;
+	// Of Curves, those with the MorphTarget flag and those with the Material flag, counted at bind so an evaluation's stats
+	// walk no curve; a name both kinds map is in each.
+	int32 NumMorphTargetCurves = 0;
+	int32 NumAnimatedMapCurves = 0;
 };
 
 // How many objects of each type the rig holds and how many of them the mapping addresses.
@@ -170,9 +200,11 @@ struct FRL5MeshCapture
 	RL5MODULE_API static TSharedRef<const FRL5MeshCapture> Read(const USkeletalMesh& Mesh);
 
 	// Whether the mesh still has the skeleton and the bone and morph target counts read here; with Compare, the same bone
-	// and morph target names in the same order and the same reference rotations as well. Loads through the mesh alone: a
-	// node's steady frame asks it.
+	// and morph target names in the same order and the same reference rotations as well.
 	RL5MODULE_API bool IsCurrent(const USkeletalMesh& Mesh, ERL5NameCheck NameCheck) const;
+	// Whether RefSkeleton names the bones read here, bone index for bone index: a mapping made from this capture indexes
+	// RefSkeleton's bones. Any thread: it reads RefSkeleton alone, the one a bone container points at, and no UObject.
+	bool IsBoneLayoutCurrent(const FReferenceSkeleton& RefSkeleton) const;
 	// Whether UserData, the mesh's as UserDataOf finds it, still carries the names record read here.
 	RL5MODULE_API bool IsRecordCurrent(const UDNA3AssetUserData* UserData) const;
 	// The mesh's first DNA3 user data, as GetAssetUserData finds it, through the array's const face; null where none.
@@ -226,7 +258,7 @@ struct FRL5SkeletonFrame
 class FRL5MeshMapping
 {
 public:
-	using FIndexedCurve = FRL5LODMapping::FIndexedCurve;
+	using FIndexedCurve = TBaseBlendedCurve<FDefaultAllocator, UE::Anim::FCurveElementIndexed>;
 
 	// A test's record of mappings made: each Create handed it adds to it.
 	struct FCreateCounts
@@ -258,10 +290,27 @@ public:
 	// inside Neutral and its lane 0 address at LaneStride inside Delta, a bound the caller holds - an evaluation's, by its
 	// binding's cached pose.
 	// Sets the Written attributes of a bone-space transform to the neutral composed with the instance's delta: translation
-	// and scale added in single precision, the rotation delta applied first in the joint's own frame.
-	static void Compose(rl5::Slot Base, uint16 Written, const float* Neutral, const float* Delta, uint32 LaneStride, FTransform& InOutTransform);
+	// and scale added in single precision, the rotation delta applied first in the joint's own frame. Per component, by
+	// Written: one with every attribute written (the rotation with any) is stored composed, with no read of InOutTransform;
+	// one with none is neither composed, read nor stored, its register kept whole; one written in part is composed and a
+	// bitwise select keeps each element from the composition where Written names its attribute and from InOutTransform
+	// where it does not. A stored component's fourth element is 0, as its setter stores it.
+	static FORCEINLINE void Compose(rl5::Slot Base, uint16 Written, const float* Neutral, const float* Delta, uint32 LaneStride, FTransform& InOutTransform);
+	// Each run's end in Joints: a run is a longest stretch of joints with equal Attributes.
+	template <typename FJoint>
+	static void CacheRunEnds(TConstArrayView<FJoint> Joints, TArray<int32>& RunEnds);
+	// Compose of each of Joints - the pose's write's joints, each with Base, Bone and Attributes - at its Attributes into
+	// Pose[Joint.Bone], in Joints' order, one pass. RunEnds is CacheRunEnds' of these Joints: a run takes Compose's
+	// per-component decisions once, ahead of its joints.
+	template <typename FJoint, typename FPose>
+	static FORCEINLINE void ComposeRuns(TConstArrayView<FJoint> Joints, TConstArrayView<int32> RunEnds, const float* Neutral, const float* Delta, uint32 LaneStride, FPose& Pose);
 	// Sets the Read attributes' deltas from a bone-space transform, Compose's inverse.
 	static void Decompose(rl5::Slot Base, uint16 Read, const FTransform& Transform, const float* Neutral, float* Delta, uint32 LaneStride);
+	// Decompose of each of Joints - the pose's read's joints, each with Base, Bone and Attributes - at its Attributes from
+	// Pose[Joint.Bone], in Joints' order, one pass. RunEnds is CacheRunEnds' of these Joints: a run takes Decompose's
+	// per-component decisions once, ahead of its joints.
+	template <typename FJoint, typename FPose>
+	static FORCEINLINE void DecomposeRuns(TConstArrayView<FJoint> Joints, TConstArrayView<int32> RunEnds, const FPose& Pose, const float* Neutral, float* Delta, uint32 LaneStride);
 
 	// Sets every mapped raw control from the curve of its name, 0 for a control without a curve.
 	template <typename CurveType>
@@ -281,22 +330,23 @@ public:
 		}
 	}
 
-	// Sets the curve of every mapped slot to the slot's value, adding the curves Curve lacks. With no slot mapped Curve is
-	// left as it stands, unmerged.
+	// Sets each of Written's curves to its slot's value in its kind's view, BlendShapeWeights' or AnimatedMaps', and adds
+	// its Flags to the curve's, in one merge, adding the curves Curve lacks. With none written Curve is left as it stands,
+	// unmerged.
 	template <typename CurveType>
-	static void WriteCurves(const FIndexedCurve& Mapped, TConstArrayView<float> Values, uint32 LaneStride, UE::Anim::ECurveElementFlags Flags, CurveType& Curve)
+	static void WriteCurves(const FRL5LODMapping::FWrittenCurves& Written, TConstArrayView<float> BlendShapeWeights, TConstArrayView<float> AnimatedMaps, uint32 LaneStride, CurveType& Curve)
 	{
-		if (Mapped.Num() == 0)
+		if (Written.Num() == 0)
 		{
 			return;
 		}
-		UE::Anim::FNamedValueArrayUtils::Union(Curve, Mapped,
-			[Values, LaneStride, Flags](UE::Anim::FCurveElement& Result, const UE::Anim::FCurveElementIndexed& Source, UE::Anim::ENamedValueUnionFlags)
+		UE::Anim::FNamedValueArrayUtils::Union(Curve, Written,
+			[BlendShapeWeights, AnimatedMaps, LaneStride](UE::Anim::FCurveElement& Result, const FRL5WrittenCurve& Source, UE::Anim::ENamedValueUnionFlags)
 			{
-				if (Source.Index != INDEX_NONE)
+				if (Source.Slot != INDEX_NONE)
 				{
-					Result.Value = Values[Address(Source.Index, LaneStride)];
-					Result.Flags |= Flags;
+					Result.Value = (EnumHasAnyFlags(Source.Flags, UE::Anim::ECurveElementFlags::Material) ? AnimatedMaps : BlendShapeWeights)[Address(Source.Slot, LaneStride)];
+					Result.Flags |= Source.Flags;
 				}
 			});
 	}
@@ -305,6 +355,54 @@ private:
 	friend struct FRL5SharedRigsTestSeam;
 
 	FRL5MeshMapping() = default;
+
+	// How Compose writes, or Decompose reads, a component of a run's joints: not at all, whole or in part; AsWritten decides
+	// it from the run's mask in the body. A mode a run's switch fixes is a constant: its tests fold away, and a joint's
+	// body holds its component's work alone.
+	enum class EComposed : uint8
+	{
+		None,
+		Whole,
+		InPart,
+		AsWritten,
+	};
+
+	// The translation's or the scale's, by how many of Component's attributes Written names: none, all, some.
+	static constexpr EComposed ModeOf(uint16 Written, uint16 Component)
+	{
+		return (Written & Component) == Component ? EComposed::Whole : ((Written & Component) != 0 ? EComposed::InPart : EComposed::None);
+	}
+
+	// Any rotation attribute written stores the whole rotation.
+	static constexpr EComposed RotationModeOf(uint16 Written)
+	{
+		return (Written & FRL5JointMapping::Rotation) != 0 ? EComposed::Whole : EComposed::None;
+	}
+
+	static constexpr uint32 ModesKey(EComposed Translated, EComposed Rotated, EComposed Scaled)
+	{
+		return (static_cast<uint32>(Translated) << 4) | (static_cast<uint32>(Rotated) << 2) | static_cast<uint32>(Scaled);
+	}
+
+	// Compose's one joint as a run; its pose is its one transform, at Bone 0.
+	struct FOneJoint
+	{
+		rl5::Slot Base;
+		int32 Bone;
+	};
+
+	// Joints, every one written Written.
+	template <typename FJoint, typename FPose>
+	static FORCEINLINE void ComposeRun(TConstArrayView<FJoint> Joints, uint16 Written, const float* Neutral, const float* Delta, uint32 LaneStride, FPose& Pose);
+	// Compose's arithmetic, the one copy of it, at modes fixed for the run.
+	template <EComposed Translated, EComposed Rotated, EComposed Scaled, typename FJoint, typename FPose>
+	static FORCEINLINE void ComposeAs(TConstArrayView<FJoint> Joints, uint16 Written, const float* Neutral, const float* Delta, uint32 LaneStride, FPose& Pose);
+	// Joints, every one read Read.
+	template <typename FJoint, typename FPose>
+	static FORCEINLINE void DecomposeRun(TConstArrayView<FJoint> Joints, uint16 Read, const FPose& Pose, const float* Neutral, float* Delta, uint32 LaneStride);
+	// Decompose's arithmetic, the one copy of it, at modes fixed for the run.
+	template <EComposed Translated, EComposed Rotated, EComposed Scaled, typename FJoint, typename FPose>
+	static FORCEINLINE void DecomposeAs(TConstArrayView<FJoint> Joints, uint16 Read, const FPose& Pose, const float* Neutral, float* Delta, uint32 LaneStride);
 
 	// A slot's element of lane 0 in a scalar space's view.
 	static int32 Address(int32 Slot, uint32 LaneStride)
@@ -335,73 +433,178 @@ private:
 	FRL5SkeletonFrame SkeletonFrame;
 };
 
-inline void FRL5MeshMapping::Compose(rl5::Slot Base, uint16 Written, const float* Neutral, const float* Delta, uint32 LaneStride, FTransform& InOutTransform)
+template <FRL5MeshMapping::EComposed Translated, FRL5MeshMapping::EComposed Rotated, FRL5MeshMapping::EComposed Scaled, typename FJoint, typename FPose>
+FORCEINLINE void FRL5MeshMapping::ComposeAs(TConstArrayView<FJoint> Joints, uint16 Written, const float* Neutral, const float* Delta, uint32 LaneStride, FPose& Pose)
 {
-	const auto N = [Neutral, Base](int32 Attribute) { return Neutral[Base + Attribute]; };
-	const auto D = [Delta, Base, LaneStride](int32 Attribute) { return Delta[Address(Base + Attribute, LaneStride)]; };
-	if (Written == FRL5JointMapping::AllAttributes)
+	const EComposed TranslationMode = Translated == EComposed::AsWritten ? ModeOf(Written, FRL5JointMapping::Translation) : Translated;
+	const EComposed RotationMode = Rotated == EComposed::AsWritten ? RotationModeOf(Written) : Rotated;
+	const EComposed ScaleMode = Scaled == EComposed::AsWritten ? ModeOf(Written, FRL5JointMapping::Scale) : Scaled;
+	// All ones where Written names the attribute.
+	const auto Element = [Written](int32 Attribute) { return uint64{0} - static_cast<uint64>((Written >> Attribute) & 1u); };
+	for (const FJoint& Joint : Joints)
 	{
-		InOutTransform = FTransform(
-			FQuat(N(3), N(4), N(5), N(6)) * FQuat(D(3), D(4), D(5), D(6)),
-			FVector(N(0) + D(0), N(1) + D(1), N(2) + D(2)),
-			FVector(N(7) + D(7), N(8) + D(8), N(9) + D(9)));
-		return;
+		const rl5::Slot Base = Joint.Base;
+		FTransform& InOutTransform = Pose[Joint.Bone];
+		// Base + 9 is a slot, so no attribute's slot wraps: attribute a's element of lane 0 is LaneStride * a past Base's.
+		const float* const DeltaAtBase = Delta + Address(Base, LaneStride);
+		const auto N = [Neutral, Base](int32 Attribute) { return Neutral[Base + Attribute]; };
+		const auto D = [DeltaAtBase, LaneStride](int32 Attribute) { return DeltaAtBase[static_cast<uint32>(Attribute) * LaneStride]; };
+
+		if (RotationMode == EComposed::Whole)
+		{
+			const FQuat Composed = FQuat(N(3), N(4), N(5), N(6)) * FQuat(D(3), D(4), D(5), D(6));
+			InOutTransform.SetRotationRegister(VectorLoadAligned(&Composed));
+		}
+		// A component written whole is stored straight from its composition: a register the select also reads is kept in
+		// memory by some compilers, written element by element and loaded back whole, a stall at every store.
+		if (TranslationMode == EComposed::Whole)
+		{
+			InOutTransform.SetTranslationRegister(MakeVectorRegisterDouble(static_cast<double>(N(0) + D(0)), static_cast<double>(N(1) + D(1)), static_cast<double>(N(2) + D(2)), 0.0));
+		}
+		else if (TranslationMode == EComposed::InPart)
+		{
+			InOutTransform.SetTranslationRegister(VectorSelect(MakeVectorRegisterDoubleMask(Element(0), Element(1), Element(2), ~uint64{0}),
+				MakeVectorRegisterDouble(static_cast<double>(N(0) + D(0)), static_cast<double>(N(1) + D(1)), static_cast<double>(N(2) + D(2)), 0.0), InOutTransform.GetTranslationRegister()));
+		}
+		if (ScaleMode == EComposed::Whole)
+		{
+			InOutTransform.SetScale3DRegister(MakeVectorRegisterDouble(static_cast<double>(N(7) + D(7)), static_cast<double>(N(8) + D(8)), static_cast<double>(N(9) + D(9)), 0.0));
+		}
+		else if (ScaleMode == EComposed::InPart)
+		{
+			InOutTransform.SetScale3DRegister(VectorSelect(MakeVectorRegisterDoubleMask(Element(7), Element(8), Element(9), ~uint64{0}),
+				MakeVectorRegisterDouble(static_cast<double>(N(7) + D(7)), static_cast<double>(N(8) + D(8)), static_cast<double>(N(9) + D(9)), 0.0), InOutTransform.GetScale3DRegister()));
+		}
+		InOutTransform.DiagnosticCheckNaN_All();
 	}
-	if ((Written & FRL5JointMapping::Translation) != 0)
+}
+
+template <typename FJoint, typename FPose>
+FORCEINLINE void FRL5MeshMapping::ComposeRun(TConstArrayView<FJoint> Joints, uint16 Written, const float* Neutral, const float* Delta, uint32 LaneStride, FPose& Pose)
+{
+	// The classes the node's log counts apart - every attribute, translation and rotation, rotation alone - have their own
+	// body; any other run, one with a component written in part among them, decides its components in the general one.
+	switch (ModesKey(ModeOf(Written, FRL5JointMapping::Translation), RotationModeOf(Written), ModeOf(Written, FRL5JointMapping::Scale)))
 	{
-		FVector Translation = InOutTransform.GetTranslation();
+	case ModesKey(EComposed::Whole, EComposed::Whole, EComposed::Whole):
+		ComposeAs<EComposed::Whole, EComposed::Whole, EComposed::Whole>(Joints, Written, Neutral, Delta, LaneStride, Pose);
+		break;
+	case ModesKey(EComposed::Whole, EComposed::Whole, EComposed::None):
+		ComposeAs<EComposed::Whole, EComposed::Whole, EComposed::None>(Joints, Written, Neutral, Delta, LaneStride, Pose);
+		break;
+	case ModesKey(EComposed::None, EComposed::Whole, EComposed::None):
+		ComposeAs<EComposed::None, EComposed::Whole, EComposed::None>(Joints, Written, Neutral, Delta, LaneStride, Pose);
+		break;
+	default:
+		ComposeAs<EComposed::AsWritten, EComposed::AsWritten, EComposed::AsWritten>(Joints, Written, Neutral, Delta, LaneStride, Pose);
+		break;
+	}
+}
+
+template <typename FJoint, typename FPose>
+FORCEINLINE void FRL5MeshMapping::ComposeRuns(TConstArrayView<FJoint> Joints, TConstArrayView<int32> RunEnds, const float* Neutral, const float* Delta, uint32 LaneStride, FPose& Pose)
+{
+	int32 Begin = 0;
+	for (const int32 End : RunEnds)
+	{
+		const TConstArrayView<FJoint> Run = Joints.Slice(Begin, End - Begin);
+		ComposeRun(Run, Run[0].Attributes, Neutral, Delta, LaneStride, Pose);
+		Begin = End;
+	}
+}
+
+template <typename FJoint>
+void FRL5MeshMapping::CacheRunEnds(TConstArrayView<FJoint> Joints, TArray<int32>& RunEnds)
+{
+	RunEnds.Reset();
+	for (int32 Index = 1; Index <= Joints.Num(); ++Index)
+	{
+		if (Index == Joints.Num() || Joints[Index].Attributes != Joints[Index - 1].Attributes)
+		{
+			RunEnds.Add(Index);
+		}
+	}
+}
+
+FORCEINLINE void FRL5MeshMapping::Compose(rl5::Slot Base, uint16 Written, const float* Neutral, const float* Delta, uint32 LaneStride, FTransform& InOutTransform)
+{
+	const FOneJoint Joint{Base, 0};
+	TArrayView<FTransform> Pose(&InOutTransform, 1);
+	ComposeRun(MakeConstArrayView(&Joint, 1), Written, Neutral, Delta, LaneStride, Pose);
+}
+
+template <FRL5MeshMapping::EComposed Translated, FRL5MeshMapping::EComposed Rotated, FRL5MeshMapping::EComposed Scaled, typename FJoint, typename FPose>
+FORCEINLINE void FRL5MeshMapping::DecomposeAs(TConstArrayView<FJoint> Joints, uint16 Read, const FPose& Pose, const float* Neutral, float* Delta, uint32 LaneStride)
+{
+	const EComposed TranslationMode = Translated == EComposed::AsWritten ? ModeOf(Read, FRL5JointMapping::Translation) : Translated;
+	const EComposed RotationMode = Rotated == EComposed::AsWritten ? RotationModeOf(Read) : Rotated;
+	const EComposed ScaleMode = Scaled == EComposed::AsWritten ? ModeOf(Read, FRL5JointMapping::Scale) : Scaled;
+	for (const FJoint& Joint : Joints)
+	{
+		const rl5::Slot Base = Joint.Base;
+		const FTransform& Transform = Pose[Joint.Bone];
+		const auto N = [Neutral, Base](int32 Attribute) { return Neutral[Base + Attribute]; };
+		const auto D = [Delta, Base, LaneStride](int32 Attribute) -> float& { return Delta[Address(Base + Attribute, LaneStride)]; };
+		const FVector Translation = Transform.GetTranslation();
+		const FVector Scale = Transform.GetScale3D();
 		for (int32 Axis = 0; Axis < 3; ++Axis)
 		{
-			if ((Written & (1 << Axis)) != 0)
+			if (TranslationMode == EComposed::Whole || (TranslationMode == EComposed::InPart && (Read & (1 << Axis)) != 0))
 			{
-				Translation[Axis] = N(Axis) + D(Axis);
+				D(Axis) = static_cast<float>(Translation[Axis] - N(Axis));
+			}
+			const int32 ScaleAttribute = FRL5JointMapping::FirstScaleAttribute + Axis;
+			if (ScaleMode == EComposed::Whole || (ScaleMode == EComposed::InPart && (Read & (1 << ScaleAttribute)) != 0))
+			{
+				D(ScaleAttribute) = static_cast<float>(Scale[Axis] - N(ScaleAttribute));
 			}
 		}
-		InOutTransform.SetTranslation(Translation);
-	}
-	if ((Written & FRL5JointMapping::Rotation) != 0)
-	{
-		InOutTransform.SetRotation(FQuat(N(3), N(4), N(5), N(6)) * FQuat(D(3), D(4), D(5), D(6)));
-	}
-	if ((Written & FRL5JointMapping::Scale) != 0)
-	{
-		FVector Scale = InOutTransform.GetScale3D();
-		for (int32 Axis = 0; Axis < 3; ++Axis)
+		if (RotationMode == EComposed::Whole)
 		{
-			const int32 Attribute = FRL5JointMapping::FirstScaleAttribute + Axis;
-			if ((Written & (1 << Attribute)) != 0)
-			{
-				Scale[Axis] = N(Attribute) + D(Attribute);
-			}
+			const FQuat Rotation = FQuat(N(3), N(4), N(5), N(6)).Inverse() * Transform.GetRotation();
+			D(3) = static_cast<float>(Rotation.X);
+			D(4) = static_cast<float>(Rotation.Y);
+			D(5) = static_cast<float>(Rotation.Z);
+			D(6) = static_cast<float>(Rotation.W);
 		}
-		InOutTransform.SetScale3D(Scale);
+	}
+}
+
+template <typename FJoint, typename FPose>
+FORCEINLINE void FRL5MeshMapping::DecomposeRun(TConstArrayView<FJoint> Joints, uint16 Read, const FPose& Pose, const float* Neutral, float* Delta, uint32 LaneStride)
+{
+	switch (ModesKey(ModeOf(Read, FRL5JointMapping::Translation), RotationModeOf(Read), ModeOf(Read, FRL5JointMapping::Scale)))
+	{
+	case ModesKey(EComposed::Whole, EComposed::Whole, EComposed::Whole):
+		DecomposeAs<EComposed::Whole, EComposed::Whole, EComposed::Whole>(Joints, Read, Pose, Neutral, Delta, LaneStride);
+		break;
+	case ModesKey(EComposed::Whole, EComposed::Whole, EComposed::None):
+		DecomposeAs<EComposed::Whole, EComposed::Whole, EComposed::None>(Joints, Read, Pose, Neutral, Delta, LaneStride);
+		break;
+	case ModesKey(EComposed::None, EComposed::Whole, EComposed::None):
+		DecomposeAs<EComposed::None, EComposed::Whole, EComposed::None>(Joints, Read, Pose, Neutral, Delta, LaneStride);
+		break;
+	default:
+		DecomposeAs<EComposed::AsWritten, EComposed::AsWritten, EComposed::AsWritten>(Joints, Read, Pose, Neutral, Delta, LaneStride);
+		break;
+	}
+}
+
+template <typename FJoint, typename FPose>
+FORCEINLINE void FRL5MeshMapping::DecomposeRuns(TConstArrayView<FJoint> Joints, TConstArrayView<int32> RunEnds, const FPose& Pose, const float* Neutral, float* Delta, uint32 LaneStride)
+{
+	int32 Begin = 0;
+	for (const int32 End : RunEnds)
+	{
+		const TConstArrayView<FJoint> Run = Joints.Slice(Begin, End - Begin);
+		DecomposeRun(Run, Run[0].Attributes, Pose, Neutral, Delta, LaneStride);
+		Begin = End;
 	}
 }
 
 inline void FRL5MeshMapping::Decompose(rl5::Slot Base, uint16 Read, const FTransform& Transform, const float* Neutral, float* Delta, uint32 LaneStride)
 {
-	const auto N = [Neutral, Base](int32 Attribute) { return Neutral[Base + Attribute]; };
-	const auto D = [Delta, Base, LaneStride](int32 Attribute) -> float& { return Delta[Address(Base + Attribute, LaneStride)]; };
-	const FVector Translation = Transform.GetTranslation();
-	const FVector Scale = Transform.GetScale3D();
-	for (int32 Axis = 0; Axis < 3; ++Axis)
-	{
-		if ((Read & (1 << Axis)) != 0)
-		{
-			D(Axis) = static_cast<float>(Translation[Axis] - N(Axis));
-		}
-		const int32 ScaleAttribute = FRL5JointMapping::FirstScaleAttribute + Axis;
-		if ((Read & (1 << ScaleAttribute)) != 0)
-		{
-			D(ScaleAttribute) = static_cast<float>(Scale[Axis] - N(ScaleAttribute));
-		}
-	}
-	if ((Read & FRL5JointMapping::Rotation) != 0)
-	{
-		const FQuat Rotation = FQuat(N(3), N(4), N(5), N(6)).Inverse() * Transform.GetRotation();
-		D(3) = static_cast<float>(Rotation.X);
-		D(4) = static_cast<float>(Rotation.Y);
-		D(5) = static_cast<float>(Rotation.Z);
-		D(6) = static_cast<float>(Rotation.W);
-	}
+	const FOneJoint Joint{Base, 0};
+	const TConstArrayView<FTransform> Pose(&Transform, 1);
+	DecomposeRun(MakeConstArrayView(&Joint, 1), Read, Pose, Neutral, Delta, LaneStride);
 }

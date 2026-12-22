@@ -311,6 +311,29 @@ void FToolCallExceptionHandlerSpec::Define()
 			TestFalse(TEXT("Should not have error"), Result.HasError());
 		});
 
+		It(TEXT("Returns the raised error when an async tool returns no result"), [this]()
+		{
+			TObjectPtr<UToolCallExceptionHandlerTestObject> TestObject = NewObject<UToolCallExceptionHandlerTestObject>();
+
+			UFunction* Function = TestObject->GetClass()->FindFunctionByName(TEXT("TestAsyncResultError"));
+			if (!TestNotNull(TEXT("Function exists"), Function))
+			{
+				return;
+			}
+
+			FToolsetToolManifestEntry ToolEntry = TestHelpers::BakeToolEntry(TestObject->GetClass(), Function->GetFName());
+			auto ToolCall = MakeShared<FObjectFunctionToolCall>(TestObject, Function, MoveTemp(ToolEntry));
+			TSharedPtr<FToolCallExceptionHandler> ExceptionHandler = MakeShared<FToolCallExceptionHandler>();
+
+			const FJsonValueOrError Result = ToolCall->Execute(
+				FObjectFunctionToolCall::FFunctionInputParamsJson(TInPlaceType<FString>(), FString()),
+				ExceptionHandler).Get();
+			if (TestTrue(TEXT("Has error"), Result.HasError()))
+			{
+				TestTrue(TEXT("Error is the raised one"), Result.GetError().Contains(TEXT("an async result error")));
+			}
+		});
+
 		It(TEXT("Returns a fallback message when an empty error message is raised"), [this]()
 		{
 			TObjectPtr<UToolCallExceptionHandlerTestObject> TestObject =

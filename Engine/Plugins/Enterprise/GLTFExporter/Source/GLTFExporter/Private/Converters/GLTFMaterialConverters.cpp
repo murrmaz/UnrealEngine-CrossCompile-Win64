@@ -17,7 +17,7 @@ void FGLTFMaterialConverter::Sanitize(const UMaterialInterface*& Material, const
 	if (MeshData == nullptr ||
 		Builder.ExportOptions->BakeMaterialInputs != EGLTFMaterialBakeMode::UseMeshData ||
 		FGLTFMaterialUtilities::IsGLTFImportedMaterial(Material) ||
-		!FGLTFMaterialUtilities::NeedsMeshData(Material))
+		!FGLTFMaterialUtilities::NeedsMeshData(Material, Builder.GetMaterialAnalysisCache()))
 	{
 		MeshData = nullptr;
 		SectionIndices = {};

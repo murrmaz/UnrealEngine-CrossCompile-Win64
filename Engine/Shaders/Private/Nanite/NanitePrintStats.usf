@@ -756,7 +756,7 @@ void CalculateClusterStats(
 		{
 			InterlockedAdd(GroupNumVerts, Cluster.NumVerts);
 
-			if (Cluster.ClothDataOffset != 0u)
+			if (GetNaniteClothDataAddress(Cluster) != 0u)
 			{
 				InterlockedAdd(GroupNumClothClusters, 1u);
 				InterlockedAdd(GroupNumClothVerts, Cluster.NumVerts);

@@ -22,6 +22,7 @@
 #include "NaniteEncodeGeometryData.h"
 #include "NaniteEncodeVertReuseBatch.h"
 #include "NaniteEncodeCloth.h"
+#include "NaniteEncodeDeformation.h"
 
 #define MAX_DEPENDENCY_CHAIN_FOR_RELATIVE_ENCODING	6		// Reset dependency chain by forcing direct encoding every time a page has this many levels of dependent relative encodings.
 															// This prevents long chains of dependent dispatches during decode.
@@ -704,11 +705,11 @@ static void WritePages(
 				Streams.Extended.Append( Cluster.ExtendedData );
 			}
 
-			if( Cluster.ClothData.Num() > 0 )
+			if( Cluster.DeformationData.Num() > 0 )
 			{
-				check( IsAligned( GpuSectionOffsets.ClothData, 4 ) );
-				PackedCluster.SetClothDataOffset( GpuSectionOffsets.ClothData / 4 );
-				Streams.Cloth.Append( Cluster.ClothData );
+				check( IsAligned( GpuSectionOffsets.DeformationData, 4 ) );
+				PackedCluster.SetDeformationDataOffset( GpuSectionOffsets.DeformationData / 4 );
+				Streams.Deformation.Append( Cluster.DeformationData );
 			}
 
 			PackedCluster.PackedMaterialInfo = PackMaterialInfo(Cluster, Streams.MaterialRange, MaterialTableStartOffsetInDwords);
@@ -765,8 +766,8 @@ static void WritePages(
 		check(Align(GpuSectionOffsets.VertReuseBatchInfo, 16)	== Page.GpuSizes.GetBoneInfluenceOffset());
 		check(Align(GpuSectionOffsets.BoneInfluence, 16)		== Page.GpuSizes.GetBrickDataOffset());
 		check(Align(GpuSectionOffsets.BrickData, 16)			== Page.GpuSizes.GetExtendedDataOffset());
-		check(Align(GpuSectionOffsets.ExtendedData, 16)			== Page.GpuSizes.GetClothDataOffset());
-		check(Align(GpuSectionOffsets.ClothData, 16)			== Page.GpuSizes.GetDecodeInfoOffset());
+		check(Align(GpuSectionOffsets.ExtendedData, 16)			== Page.GpuSizes.GetDeformationDataOffset());
+		check(Align(GpuSectionOffsets.DeformationData, 16)		== Page.GpuSizes.GetDecodeInfoOffset());
 		check(Align(GpuSectionOffsets.DecodeInfo, 16)			== Page.GpuSizes.GetIndexOffset());
 		check(GpuSectionOffsets.Index							== Page.GpuSizes.GetPositionOffset());
 		check(GpuSectionOffsets.Position						== Page.GpuSizes.GetAttributeOffset());
@@ -792,7 +793,7 @@ static void WritePages(
 		Streams.BoneInfluence.SetNum(Align(Streams.BoneInfluence.Num(), 16));
 		Streams.Brick.SetNum(Align(Streams.Brick.Num(), 16));
 		Streams.Extended.SetNum(Align(Streams.Extended.Num(), 4));
-		Streams.Cloth.SetNum(Align(Streams.Cloth.Num(), 4));
+		Streams.Deformation.SetNum(Align(Streams.Deformation.Num(), 4));
 
 		static_assert(sizeof(FPageGPUHeader) % 16 == 0, "sizeof(FGPUPageHeader) must be a multiple of 16");
 		static_assert(sizeof(FPackedCluster) % 16 == 0, "sizeof(FPackedCluster) must be a multiple of 16");
@@ -886,9 +887,9 @@ static void WritePages(
 		check((uint32)Streams.Extended.NumBytes() == Page.GpuSizes.GetExtendedDataSize());
 		PageWriter.Append(Streams.Extended);
 
-		// Cloth data
-		check((uint32)Streams.Cloth.NumBytes() == Page.GpuSizes.GetClothDataSize());
-		PageWriter.Append(Streams.Cloth);
+		// Deformation data
+		check((uint32)Streams.Deformation.NumBytes() == Page.GpuSizes.GetDeformationDataSize());
+		PageWriter.Append(Streams.Deformation);
 		
 		// Decode information
 		const uint32 DecodeInfoOffset = PageWriter.Offset();
@@ -1554,6 +1555,11 @@ bool Encode(
 	{
 		TRACE_CPUPROFILER_EVENT_SCOPE(Nanite::Build::BuildClothData);
 		BuildClothData( ClusterDAG, Resources.PositionPrecision );	// Fits the mapping to the quantized positions
+	}
+
+	{
+		TRACE_CPUPROFILER_EVENT_SCOPE(Nanite::Build::BuildDeformationData);
+		BuildDeformationData( ClusterDAG );
 	}
 
 	

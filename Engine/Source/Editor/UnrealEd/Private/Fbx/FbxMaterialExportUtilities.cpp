@@ -46,6 +46,8 @@
 #include "Materials/MaterialExpressionConstant4Vector.h"
 #include "Materials/MaterialExpressionLinearInterpolate.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
+#include "Materials/Translation/MaterialTranslationQueries.h"
+#include "MIR/MIRModule.h"
 #include "Model.h"
 #include "TextureCompiler.h"
 
@@ -269,7 +271,7 @@ namespace UnFbx
 			return (MaxSize.X == 0 || MaxSize.Y == 0) ? DefaultMaxSize : MaxSize;
 		}
 
-		void AnalyzeMaterialProperty(const UMaterialInterface* InMaterial, const FMaterialPropertyEx& InProperty, FMaterialAnalysisResult& OutAnalysis)
+		void AnalyzeMaterialProperty(const UMaterialInterface* InMaterial, const FMaterialPropertyEx& InProperty, FMaterialAnalysisResult& OutAnalysis, FFbxMaterialExportUtilities::FMaterialAnalysisCache& AnalysisCache)
 		{
 			if (GetInputForProperty(InMaterial, InProperty) == nullptr)
 			{
@@ -277,45 +279,36 @@ namespace UnFbx
 				return;
 			}
 
-			UMaterial* BaseMaterial = const_cast<UMaterial*>(InMaterial->GetMaterial());
-			bool bRequiresPrimitiveData = false;
-
-			if (BaseMaterial)
+			if (!AnalysisCache.bBuildAttempted)
 			{
-				BaseMaterial->GetPartial<FMaterialInterfaceBuildData>().AnalyzeMaterialPropertyEx(InProperty.Type, OutAnalysis);
+				AnalysisCache.bBuildAttempted = true;
+				TUniquePtr<MIR::FModule> BuiltModule = MakeUnique<MIR::FModule>();
+				if (MaterialTranslation::BuildMaterialModule(*const_cast<UMaterialInterface*>(InMaterial), GMaxRHIShaderPlatform, *BuiltModule, /*bForceRecompileIfMissing=*/true))
+				{
+					AnalysisCache.Module = MoveTemp(BuiltModule);
+				}
+			}
+
+			if (!AnalysisCache.Module)
+			{
+				UE_LOGF(LogFbxMaterialExport, Warning, "Failed to build MIR for material '%ls' while analyzing property '%ls'; conservatively assuming vertex data is required.", *InMaterial->GetPathName(), *InProperty.ToString());
+				OutAnalysis = FMaterialAnalysisResult();
+				OutAnalysis.bRequiresVertexData = true;
+				return;
+			}
+
+			MaterialTranslation::FMaterialPrimitiveDataUsage PrimitiveData;
+			if (InProperty.IsCustomOutput())
+			{
+				MaterialTranslation::AnalyzeMaterialCustomOutput(*AnalysisCache.Module, InProperty.CustomOutput.ToString(), 0, OutAnalysis, &PrimitiveData);
+			}
+			else
+			{
+				MaterialTranslation::AnalyzeMaterialProperty(*AnalysisCache.Module, InProperty.Type, OutAnalysis, &PrimitiveData);
 			}
 
 			// Also make sure the analysis takes into account primitive data
-			OutAnalysis.bRequiresVertexData |= bRequiresPrimitiveData;
-		}
-
-		bool NeedsMeshDataForProperty(const UMaterialInterface* Material, const FMaterialPropertyEx& Property)
-		{
-			if (Material != nullptr)
-			{
-				FMaterialAnalysisResult Analysis;
-
-				AnalyzeMaterialProperty(Material, Property, Analysis);
-
-				return Analysis.bRequiresVertexData;
-			}
-
-			return false;
-		}
-
-		void GetAllTextureCoordinateIndices(const UMaterialInterface* Material, const FMaterialPropertyEx& Property, TArray<int32>& OutTexCoords)
-		{
-			FMaterialAnalysisResult Analysis;
-			AnalyzeMaterialProperty(Material, Property, Analysis);
-
-			const TBitArray<>& TexCoords = Analysis.TextureCoordinates;
-			for (int32 Index = 0; Index < TexCoords.Num(); Index++)
-			{
-				if (TexCoords[Index])
-				{
-					OutTexCoords.Add(Index);
-				}
-			}
+			OutAnalysis.bRequiresVertexData |= PrimitiveData.UsesAny();
 		}
 
 		void TransformColorSpace(TArray<FColor>& Pixels, bool bFromSRGB, bool bToSRGB)
@@ -767,11 +760,10 @@ namespace UnFbx
 
 	namespace FFbxMaterialExportUtilities
 	{
-		void BakeMaterialProperty(const UFbxExportOption* FbxExportOptions,
-			fbxsdk::FbxScene* Scene, fbxsdk::FbxSurfaceMaterial* FbxMaterial, const char* FbxPropertyName,
-			const FMaterialPropertyEx& Property, const UMaterialInterface* Material, const int32& MaterialIndex,
-			const FFbxMaterialBakingMeshData& MeshData,
-			const FString& ExportFolderPath)
+		FMaterialAnalysisCache::FMaterialAnalysisCache() = default;
+		FMaterialAnalysisCache::~FMaterialAnalysisCache() = default;
+
+		void BakeMaterialProperty(const UFbxExportOption* FbxExportOptions, fbxsdk::FbxScene* Scene, fbxsdk::FbxSurfaceMaterial* FbxMaterial, const char* FbxPropertyName, const FMaterialPropertyEx& Property, const UMaterialInterface* Material, const int32& MaterialIndex, const FFbxMaterialBakingMeshData& MeshData, const FString& ExportFolderPath, FMaterialAnalysisCache& AnalysisCache)
 		{
 			using namespace FbxMaterialExportHelpers;
 
@@ -797,12 +789,11 @@ namespace UnFbx
 				return;
 			}
 
-			bool bNeedsMeshData = FbxExportOptions->BakeMaterialInputs == EFbxMaterialBakeMode::UseMeshData && MeshData.bHasMeshData && NeedsMeshDataForProperty(Material, Property);
-
-			TArray<int32> TexCoords;
-			GetAllTextureCoordinateIndices(Material, Property, TexCoords);
-
-			int32 TexCoordIndex = bNeedsMeshData ? MeshData.BakeUsingTexCoord : (TexCoords.Num() > 0 ? TexCoords[0] : 0);
+			FMaterialAnalysisResult Analysis;
+			AnalyzeMaterialProperty(Material, Property, Analysis, AnalysisCache);
+			const bool bNeedsMeshData = FbxExportOptions->BakeMaterialInputs == EFbxMaterialBakeMode::UseMeshData && MeshData.bHasMeshData && Analysis.bRequiresVertexData;
+			const int32 FirstTexCoord = Analysis.TextureCoordinates.Find(true);
+			const int32 TexCoordIndex = bNeedsMeshData ? MeshData.BakeUsingTexCoord : (FirstTexCoord != INDEX_NONE ? FirstTexCoord : 0);
 
 			FMeshData MeshSet;
 			MeshSet.TextureCoordinateBox = FBox2D(TexCoordBounds);

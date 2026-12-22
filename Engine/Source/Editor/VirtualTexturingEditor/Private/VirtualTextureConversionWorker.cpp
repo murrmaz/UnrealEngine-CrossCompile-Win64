@@ -12,9 +12,10 @@
 #include "Materials/MaterialFunction.h"
 #include "Materials/MaterialFunctionInstance.h"
 #include "Materials/MaterialFunctionInterface.h"
-#include "Materials/MaterialInterfaceBuildData.h"
 #include "Materials/MaterialExpressionTextureSampleParameter.h"
 #include "MaterialShared.h"
+#include "Materials/Translation/MaterialTranslationQueries.h"
+#include "MIR/MIRModule.h"
 #include "MaterialEditor/PreviewMaterial.h"
 #include "Factories/MaterialFactoryNew.h"
 #include "EditorFramework/AssetImportData.h"
@@ -31,6 +32,18 @@
 #include "Subsystems/AssetEditorSubsystem.h"
 #include "UObject/UObjectIterator.h"
 #include "RenderCooker/TextureBuildData.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Materials/MaterialEditorOnlyData.h"
+#include "Materials/MaterialExpressionTextureSample.h"
+#include "Materials/MaterialExpressionTextureSampleParameter2D.h"
+#include "Materials/MaterialInstanceBuildData.h"
+#include "Materials/MaterialInstanceConstant.h"
+#include "Materials/MaterialInstanceConstantBuildData.h"
+#include "Misc/App.h"
+#include "Misc/AutomationTest.h"
+#include "UObject/StrongObjectPtr.h"
+#endif
 
 #define LOCTEXT_NAMESPACE "AssetVTConversion"
 
@@ -65,10 +78,17 @@ static void GetPreviewMaterials(UTexture2D* InTexture, TArray<UMaterialInterface
 	for (TObjectIterator<UPreviewMaterial> It; It; ++It)
 	{
 		UMaterial* Material = *It;
+		MIR::FModule Module;
+		if (!MaterialTranslation::BuildMaterialModule(*Material, GMaxRHIShaderPlatform, Module))
+		{
+			UE_LOGF(LogVirtualTextureConversion, Warning, "Failed to build MIR for preview material '%ls' while searching texture references.", *Material->GetPathName());
+			continue;
+		}
+
 		for (uint32 PropertyIndex = 0u; PropertyIndex < MP_MAX; ++PropertyIndex)
 		{
-			const EMaterialProperty PropertyToValidate = (EMaterialProperty)PropertyIndex;
-			if (Material->GetPartial<FMaterialInterfaceBuildData>().IsTextureReferencedByProperty(PropertyToValidate, InTexture))
+			const EMaterialProperty PropertyToValidate = static_cast<EMaterialProperty>(PropertyIndex);
+			if (MaterialTranslation::IsTextureReferencedByProperty(Module, PropertyToValidate, InTexture, Material))
 			{
 				OutMaterials.Add(Material);
 				break;
@@ -79,14 +99,26 @@ static void GetPreviewMaterials(UTexture2D* InTexture, TArray<UMaterialInterface
 
 bool IsVirtualTextureValidForMaterial(UMaterialInterface* InMaterial, UTexture2D* InTexture)
 {
+	if (!InMaterial)
+	{
+		return true;
+	}
+
+	MIR::FModule Module;
+	if (!MaterialTranslation::BuildMaterialModule(*InMaterial, GMaxRHIShaderPlatform, Module, /*bForceRecompileIfMissing=*/true))
+	{
+		UE_LOGF(LogVirtualTextureConversion, Warning, "Failed to build MIR for material '%ls' while validating virtual texture '%ls'; conservatively rejecting conversion.", *InMaterial->GetPathName(), InTexture ? *InTexture->GetPathName() : TEXT("null"));
+		return false;
+	}
+
 	for (uint32 PropertyIndex = 0u; PropertyIndex < MP_MAX; ++PropertyIndex)
 	{
-		const EMaterialProperty PropertyToValidate = (EMaterialProperty)PropertyIndex;
+		const EMaterialProperty PropertyToValidate = static_cast<EMaterialProperty>(PropertyIndex);
 		const EShaderFrequency ShaderFrequencyToValidate = FMaterialAttributeDefinitionMap::GetShaderFrequency(PropertyToValidate);
 		if (PropertyToValidate == MP_OpacityMask || ShaderFrequencyToValidate != SF_Pixel)
 		{
 			// see if the texture is referenced by a property that doesn't support virtual texture access
-			if (InMaterial->GetPartial<FMaterialInterfaceBuildData>().IsTextureReferencedByProperty(PropertyToValidate, InTexture))
+			if (MaterialTranslation::IsTextureReferencedByProperty(Module, PropertyToValidate, InTexture, InMaterial))
 			{
 				return false;
 			}
@@ -745,5 +777,79 @@ void FVirtualTextureConversionWorker::DoConvert()
 		FEditorSupportDelegates::RedrawAllViewports.Broadcast();
 	}
 }
+
+#if WITH_DEV_AUTOMATION_TESTS
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVirtualTextureConversionValidationTest, "System.Editor.VirtualTexturing.IsVirtualTextureValidForMaterial", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FVirtualTextureConversionValidationTest::RunTest(const FString& Parameters)
+{
+	if (!FApp::CanEverRender())
+	{
+		AddInfo(TEXT("Skipped: this process cannot render."));
+		return true;
+	}
+
+	auto NewTex = []()
+	{
+		TStrongObjectPtr<UTexture2D> Tex(NewObject<UTexture2D>(GetTransientPackage(), NAME_None, RF_Transient));
+		Tex->SRGB = true;
+		return Tex;
+	};
+	auto AddExpr = [](UMaterial& Mat, UClass* Cls)
+	{
+		UMaterialExpression* Expr = NewObject<UMaterialExpression>(&Mat, Cls);
+		Mat.GetEditorOnlyData()->ExpressionCollection.Expressions.Add(Expr);
+		Expr->Material = &Mat;
+		return Expr;
+	};
+
+	const TStrongObjectPtr<UTexture2D> BaseColorTex = NewTex();
+	const TStrongObjectPtr<UTexture2D> OpacityMaskTex = NewTex();
+	const TStrongObjectPtr<UTexture2D> WpoTex = NewTex();
+	const TStrongObjectPtr<UTexture2D> MicOverrideTex = NewTex();
+
+	// 1. Valid in BaseColor, rejected in OpacityMask (masked) and WorldPositionOffset (vertex stage).
+	TStrongObjectPtr<UMaterial> Mat(NewObject<UMaterial>(GetTransientPackage(), NAME_None, RF_Transient));
+	Mat->BlendMode = BLEND_Masked;
+
+	auto* BaseSample = CastChecked<UMaterialExpressionTextureSample>(AddExpr(*Mat, UMaterialExpressionTextureSample::StaticClass()));
+	BaseSample->Texture = BaseColorTex.Get();
+	BaseSample->SamplerType = SAMPLERTYPE_Color;
+	Mat->GetEditorOnlyData()->BaseColor.Connect(0, BaseSample);
+
+	auto* MaskSample = CastChecked<UMaterialExpressionTextureSample>(AddExpr(*Mat, UMaterialExpressionTextureSample::StaticClass()));
+	MaskSample->Texture = OpacityMaskTex.Get();
+	MaskSample->SamplerType = SAMPLERTYPE_Color;
+	Mat->GetEditorOnlyData()->OpacityMask.Connect(0, MaskSample);
+
+	auto* WpoParam = CastChecked<UMaterialExpressionTextureSampleParameter2D>(AddExpr(*Mat, UMaterialExpressionTextureSampleParameter2D::StaticClass()));
+	WpoParam->ParameterName = TEXT("WpoTex");
+	WpoParam->Texture = WpoTex.Get();
+	WpoParam->SamplerType = SAMPLERTYPE_Color;
+	Mat->GetEditorOnlyData()->WorldPositionOffset.Connect(0, WpoParam);
+
+	Mat->ForceRecompileForRendering();
+
+	TestTrue(TEXT("BaseColor-only texture is valid for VT"), IsVirtualTextureValidForMaterial(Mat.Get(), BaseColorTex.Get()));
+	TestFalse(TEXT("OpacityMask texture is rejected for VT"), IsVirtualTextureValidForMaterial(Mat.Get(), OpacityMaskTex.Get()));
+	TestFalse(TEXT("WorldPositionOffset texture is rejected for VT"), IsVirtualTextureValidForMaterial(Mat.Get(), WpoTex.Get()));
+	TestTrue(TEXT("Unreferenced texture is valid for VT"), IsVirtualTextureValidForMaterial(Mat.Get(), MicOverrideTex.Get()));
+
+	// 2. MIC texture override into WPO rejects the overridden texture and frees the default.
+	TStrongObjectPtr<UMaterialInstanceConstant> Mic(NewObject<UMaterialInstanceConstant>(GetTransientPackage(), NAME_None, RF_Transient));
+	Mic->GetPartial<FMaterialInstanceConstantBuildData>().SetParentEditorOnly(Mat.Get(), false);
+	{
+		FMaterialParameterMetadata Override;
+		Override.Value = MicOverrideTex.Get();
+		FMaterialInstanceParameterUpdateContext UpdateContext(Mic.Get());
+		UpdateContext.SetParameterValueEditorOnly(FMaterialParameterInfo(TEXT("WpoTex")), Override);
+	}
+	TestFalse(TEXT("MIC-overridden WPO texture is rejected for VT"), IsVirtualTextureValidForMaterial(Mic.Get(), MicOverrideTex.Get()));
+	TestTrue(TEXT("Replaced default WPO texture is valid on MIC"), IsVirtualTextureValidForMaterial(Mic.Get(), WpoTex.Get()));
+
+	return true;
+}
+
+#endif // WITH_DEV_AUTOMATION_TESTS
 
 #undef LOCTEXT_NAMESPACE

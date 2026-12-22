@@ -29,6 +29,8 @@ LLM_DEFINE_TAG(AssetCompilation, NAME_None, NAME_None, GET_STATFNAME(STAT_AssetC
 #include "ShaderCompiler.h"
 #include "Misc/ConfigCacheIni.h"
 
+#include <atomic>
+
 #if WITH_EDITOR
 #include "DerivedDataBuildSchedulerQueue.h"
 #include "DerivedDataThreadPoolTask.h"
@@ -93,6 +95,8 @@ TRACE_DECLARE_INT_COUNTER(AsyncDelayedTaskActive, TEXT("AsyncCompilation/Delayed
 
 namespace AssetCompilingManagerImpl
 {
+	static std::atomic<uint64> GNumThreadPoolTasksFinished{0};
+
 	static void EnsureInitializedCVars()
 	{
 #if WITH_EDITOR
@@ -333,6 +337,8 @@ public:
 			{
 				FQueuedThreadPoolWrapper::FScheduledWork::DoThreadedWork();
 			}
+
+			AssetCompilingManagerImpl::GNumThreadPoolTasksFinished.fetch_add(1, std::memory_order_relaxed);
 		}
 	};
 
@@ -576,6 +582,11 @@ FAssetCompilingManager::~FAssetCompilingManager()
 }
 
 extern CORE_API int32 GNumForegroundWorkers; // TaskGraph.cpp
+
+uint64 FAssetCompilingManager::GetNumThreadPoolTasksFinished()
+{
+	return AssetCompilingManagerImpl::GNumThreadPoolTasksFinished.load(std::memory_order_relaxed);
+}
 
 FQueuedThreadPool* FAssetCompilingManager::GetThreadPool() const
 {

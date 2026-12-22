@@ -18,21 +18,19 @@
 #include "Materials/MaterialFunctionInterface.h"
 #include "Materials/MaterialLayerSignature.h"
 #include "Materials/MaterialLayerSlotTable.h"
-#include "Materials/Translation/ITextureKindTranslator.h"
+#include "Materials/Translation/MaterialTextureKindTranslation.h"
 #include "Materials/Translation/MaterialEmitter.h"
 #include "Materials/Translation/MaterialModuleData.h"
 #include "Materials/Translation/MaterialTranslator_MIR.h"
-#include "Materials/Translation/MaterialUniformTableData.h"
 #include "Materials/Translation/MaterialUniforms.h"
-#include "Materials/Translation/SubstrateTranslation.h"
-#include "Materials/Translation/Utility.h"
+#include "Materials/Translation/MaterialSubstrateTranslation.h"
 #include "MIR/MIRModule.h"
 #include "MIR/MIRTypes.h"
 #include "MIR/MIRValues.h"
 #include "Misc/ScopeExit.h"
 #include "Templates/UniquePtr.h"
 
-namespace MaterialTranslation::Private
+namespace MaterialTranslation
 {
 
 // The name of the int parameter of the graph function of a material layer holding the bindless index of the layer buffer
@@ -171,12 +169,9 @@ void FMaterialLayerUniformTableData::AppendResourceHLSL(FString& OutHLSL, MIR::E
 	}
 }
 
-} // namespace MaterialTranslation::Private
 
-MIR::FFunction* MaterialTranslation::BeginMaterialLayer(FMaterialEmitter& InOutEm, FStringView InName, MIR::FType InReturnType, TConstArrayView<MIR::FFunctionParameter> InParameters)
+MIR::FFunction* BeginMaterialLayer(FMaterialEmitter& InOutEm, FStringView InName, MIR::FType InReturnType, TConstArrayView<MIR::FFunctionParameter> InParameters)
 {
-	using namespace MaterialTranslation::Private;
-
 	FMaterialModuleData& ModuleData = FMaterialModuleData::Get(InOutEm.GetModule());
 	if (!ModuleData.GetActiveUniformTableData().IsRoot())
 	{
@@ -228,7 +223,7 @@ MIR::FFunction* MaterialTranslation::BeginMaterialLayer(FMaterialEmitter& InOutE
 	return Layer;
 }
 
-bool MaterialTranslation::EndMaterialLayer(FMaterialEmitter& InOutEm, MIR::FFunction* InLayer, MIR::FValueRef InReturnValue)
+bool EndMaterialLayer(FMaterialEmitter& InOutEm, MIR::FFunction* InLayer, MIR::FValueRef InReturnValue)
 {
 	FMaterialModuleData& ModuleData = FMaterialModuleData::Get(InOutEm.GetModule());
 	if (!InLayer || ModuleData.GetActiveUniformTableData().IsRoot())
@@ -253,8 +248,6 @@ bool MaterialTranslation::EndMaterialLayer(FMaterialEmitter& InOutEm, MIR::FFunc
 	return bReturned;
 }
 
-namespace MaterialTranslation::Private
-{
 
 // Returns the settings the module of a layer root is generated with: the translation target of InParams, and the
 // settings of the default surface material for what expressions read from the material being translated. A layer is
@@ -285,7 +278,7 @@ static FMaterialModuleParams MakeLayerModuleParams(FTranslateMaterialLayerParams
 // reads texture coordinates, it does not define them.
 static bool IsLayerOutputProperty(const EMaterialProperty InProperty)
 {
-	return InProperty != MP_FrontMaterial && !IsMaterialPropertyCustomizedUV(InProperty);
+	return InProperty != MP_FrontMaterial && !Private::IsMaterialPropertyCustomizedUV(InProperty);
 }
 
 // Returns the value the MaterialLayer graph function returns: InAttributes with the precision of each output attribute
@@ -298,7 +291,7 @@ static MIR::FValueRef MakeLayerReturnValue(FMaterialEmitter& InOutEm, MIR::FValu
 	for (const EMaterialProperty Property : MaterialAttributesAggregate::GetMaterialProperties())
 	{
 		const int32 AttributeIndex = MaterialAttributesAggregate::MaterialPropertyToAttributeIndex(Property);
-		if (IsMaterialPropertyCustomizedUV(Property))
+		if (Private::IsMaterialPropertyCustomizedUV(Property))
 		{
 			MIR::FAggregateAttribute const& Attribute = Aggregate->Attributes[AttributeIndex];
 			ZeroedAttributes.Add({ .Name = Attribute.Name, .Value = InOutEm.ConstantZero(Attribute.Type) });
@@ -328,7 +321,7 @@ static void DrainExpressionStack(FMaterialEmitter& InOutEm, FMaterialGraph& InOu
 	}
 }
 
-bool BuildMaterialLayerBody(FMaterialEmitter& InOutEm, UMaterialFunctionInterface& InLayerRoot, FStringView InName, FMaterialLayerBody& OutBody)
+bool Private::BuildMaterialLayerBody(FMaterialEmitter& InOutEm, UMaterialFunctionInterface& InLayerRoot, FStringView InName, Private::FMaterialLayerBody& OutBody)
 {
 	FMaterialGraph* const Graph = InOutEm.GetGraph();
 	check(Graph && Graph->Frontend);
@@ -545,7 +538,7 @@ bool BuildMaterialLayerBody(FMaterialEmitter& InOutEm, UMaterialFunctionInterfac
 	return (OutBody.Function || OutBody.PoisonValue) && !Frontend.HasErrors();
 }
 
-MIR::FValueRef CallMaterialLayerWithDefaults(FMaterialEmitter& InOutEm, FMaterialLayerBody const& InBody, MIR::FValueRef InBuffer)
+MIR::FValueRef Private::CallMaterialLayerWithDefaults(FMaterialEmitter& InOutEm, Private::FMaterialLayerBody const& InBody, MIR::FValueRef InBuffer)
 {
 	TArray<MIR::FValueRef, TInlineAllocator<4>> Arguments;
 	const bool bIsMaterialAttributesPayload = InBody.PayloadAggregate == InOutEm.GetMaterialAttributesAggregate();
@@ -598,9 +591,9 @@ static void OutputLayerAttributes(FMaterialEmitter& InOutEm, const int32 InEntry
 // of each of its other parameters, and outputs each attribute of the result from the compute stage. Unlike a material,
 // a layer has no property pins, no Substrate tree and no custom outputs, and nothing the host material would add to its
 // outputs. Returns whether the module is still valid.
-static bool BuildLayerModule(FTranslation& T, UMaterialFunctionInterface& InLayerRoot, FMaterialLayerBody& OutBody)
+static bool BuildLayerModule(Private::FTranslation& T, UMaterialFunctionInterface& InLayerRoot, Private::FMaterialLayerBody& OutBody)
 {
-	if (!CanInitializeEmitter(T))
+	if (!Private::CanInitializeEmitter(T))
 	{
 		return false;
 	}
@@ -616,17 +609,17 @@ static bool BuildLayerModule(FTranslation& T, UMaterialFunctionInterface& InLaye
 		T.Emitter.SetGraph(nullptr);
 	};
 
-	InitializeBuild(T);
+	Private::InitializeBuild(T);
 	MaterialTranslation::GetSubstrateTranslator().Initialize(T.Emitter, T.Params);
 
-	if (!BuildMaterialLayerBody(T.Emitter, InLayerRoot, TEXTVIEW("MaterialLayer"), OutBody))
+	if (!Private::BuildMaterialLayerBody(T.Emitter, InLayerRoot, TEXTVIEW("MaterialLayer"), OutBody))
 	{
 		return false;
 	}
 
 	// A poison value carries its own deferred error, which reports when the root outputs are analyzed, so the root
 	// outputs it in place of the call.
-	const MIR::FValueRef LayerValue = OutBody.Function ? CallMaterialLayerWithDefaults(T.Emitter, OutBody, T.Emitter.ConstantInt(0)) : OutBody.PoisonValue;
+	const MIR::FValueRef LayerValue = OutBody.Function ? Private::CallMaterialLayerWithDefaults(T.Emitter, OutBody, T.Emitter.ConstantInt(0)) : OutBody.PoisonValue;
 
 	// A body is only called from the stage it is built for, so the attributes are output from the compute stage only.
 	const int32 ComputeStageEntryPoint = T.ModuleData.EntryPoints.GetStageEntryPoint(MIR::Stage_Compute);
@@ -663,7 +656,7 @@ static bool BuildLayerModule(FTranslation& T, UMaterialFunctionInterface& InLaye
 // a vertex interpolator, as the layer has no vertex stage to write it from, and the pixel normal (PixelNormalWS), as the
 // layer body is one function the material applies the Normal of only after it returns. Graph functions the body calls
 // are walked too. The walk follows the uses each value has in the stage of the entry point it is reached from.
-static void CheckLayerBodyReads(FTranslation& InOutT, MIR::FFunctionGraph const& InBody)
+static void CheckLayerBodyReads(Private::FTranslation& InOutT, MIR::FFunctionGraph const& InBody)
 {
 	TSet<MIR::FValue const*> Visited;
 	TSet<MIR::FFunction const*> VisitedBodies;
@@ -744,13 +737,13 @@ static void CheckLayerBodyReads(FTranslation& InOutT, MIR::FFunctionGraph const&
 // (when the body was completed), and collects what the analysis found in the layer table data InOutLayerTableData into
 // OutTranslation: the uniforms and the textures they refer to, which the layer owns, and its virtual texture feedback
 // count. Returns whether the module is still valid.
-static bool AnalyzeLayerModule(FTranslation& T, FMaterialUniformTableData& InOutLayerTableData, MIR::FFunctionGraph const* InLayerBody, FMaterialLayerTranslation& OutTranslation)
+static bool AnalyzeLayerModule(Private::FTranslation& T, FMaterialUniformTableData& InOutLayerTableData, MIR::FFunctionGraph const* InLayerBody, FMaterialLayerTranslation& OutTranslation)
 {
 	checkf(!InOutLayerTableData.IsRoot(), TEXT("A layer is analyzed once its layer table data is built."));
 
 	FMemMark MemMark { FMemStack::Get() };
 
-	const MIR::FModuleAnalysisParams AnalysisParams = MakeModuleAnalysisParams(T);
+	const MIR::FModuleAnalysisParams AnalysisParams = Private::MakeModuleAnalysisParams(T);
 
 	MIR::FModuleAnalysisResult Result;
 	const bool bAnalyzed = MIR::AnalyzeModule(AnalysisParams, Result);
@@ -784,7 +777,7 @@ static bool AnalyzeLayerModule(FTranslation& T, FMaterialUniformTableData& InOut
 	return true;
 }
 
-bool HaveSameMaterialLayerUniformLayout(FMaterialUniformTable const& InA, FMaterialUniformTable const& InB)
+bool Private::HaveSameMaterialLayerUniformLayout(FMaterialUniformTable const& InA, FMaterialUniformTable const& InB)
 {
 	if (InA.NumPrimitiveFloat4s != InB.NumPrimitiveFloat4s
 		|| InA.NumericParameters != InB.NumericParameters
@@ -828,7 +821,7 @@ bool HaveSameMaterialLayerUniformLayout(FMaterialUniformTable const& InA, FMater
 	return InA.PreshaderData == InB.PreshaderData;
 }
 
-void CheckMaterialLayerBodyReads(FTranslation& InOutT, FMaterialLayerBody const& InBody)
+void Private::CheckMaterialLayerBodyReads(Private::FTranslation& InOutT, Private::FMaterialLayerBody const& InBody)
 {
 	if (InBody.Function)
 	{
@@ -836,12 +829,9 @@ void CheckMaterialLayerBodyReads(FTranslation& InOutT, FMaterialLayerBody const&
 	}
 }
 
-} // namespace MaterialTranslation::Private
 
-bool MaterialTranslation::TranslateMaterialLayer(FTranslateMaterialLayerParams const& InParams, FMaterialLayerTranslation& OutTranslation)
+bool TranslateMaterialLayer(FTranslateMaterialLayerParams const& InParams, FMaterialLayerTranslation& OutTranslation)
 {
-	using namespace MaterialTranslation::Private;
-
 	// The palette layout check (CheckMaterialLayerPaletteLayouts) also translates layers from inside the translation of a material.
 	// When material translation moves off the game thread, this must become thread safe first, or that check asserts here.
 	check(IsInGameThread());
@@ -862,9 +852,9 @@ bool MaterialTranslation::TranslateMaterialLayer(FTranslateMaterialLayerParams c
 	FMaterialLayerTranslation Translation;
 
 	MIR::FModule Module;
-	FTranslation T{ MakeLayerModuleParams(InParams), Module };
+	Private::FTranslation T{ MakeLayerModuleParams(InParams), Module };
 
-	FMaterialLayerBody LayerBody;
+	Private::FMaterialLayerBody LayerBody;
 	const bool bTranslated = BuildLayerModule(T, *InParams.LayerRoot, LayerBody)
 		&& AnalyzeLayerModule(T, *LayerBody.TableData, static_cast<MIR::FFunctionGraph const*>(LayerBody.Function), Translation);
 	if (bTranslated)
@@ -873,11 +863,13 @@ bool MaterialTranslation::TranslateMaterialLayer(FTranslateMaterialLayerParams c
 	}
 	else
 	{
-		T.Feedback.Errors = FormatModuleErrors(T.Frontend);
+		T.Feedback.Errors = Private::FormatModuleErrors(T.Frontend);
 	}
 
-	PublishTranslationFeedback(MoveTemp(T.Feedback), T.Params, InParams.OutCompileErrors, InParams.OutErrorExpressions);
+	Private::PublishTranslationFeedback(MoveTemp(T.Feedback), T.Params, InParams.OutCompileErrors, InParams.OutErrorExpressions);
 	return bTranslated;
 }
+
+} // namespace MaterialTranslation
 
 #endif // WITH_EDITOR

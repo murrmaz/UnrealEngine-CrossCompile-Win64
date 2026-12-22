@@ -6,7 +6,7 @@
 #include "Materials/Translation/MaterialGraph.h"
 #include "Materials/Translation/MaterialGraphCompatibility.h"
 #include "Materials/Translation/MaterialFrontend.h"
-#include "Materials/Translation/Utility.h"
+#include "Materials/Translation/MaterialExpressionHelpers.h"
 #include "Algo/Reverse.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionFunctionInput.h"
@@ -78,18 +78,21 @@ static FMaterialSubgraphContext* CreateSubgraphContext(FMemStackBase& Allocator,
 	return Ctx;
 }
 
-bool MaterialTranslation::IsSubgraphCall(const FMaterialSubgraphContext& Subgraph)
+namespace MaterialTranslation
+{
+
+bool Private::IsSubgraphCall(const FMaterialSubgraphContext& Subgraph)
 {
 	return Subgraph.Parent != nullptr;
 }
 
-FString MaterialTranslation::FormatSubgraphCallChain(const FMaterialSubgraphContext* Subgraph)
+FString Private::FormatSubgraphCallChain(const FMaterialSubgraphContext* Subgraph)
 {
 	// Collect the subgraph calls inner-most first, then print them in reverse to get the call sequence.
 	TArray<const FMaterialSubgraphContext*, TInlineAllocator<8>> Chain;
 	for (const FMaterialSubgraphContext* Context = Subgraph; Context; Context = Context->Parent)
 	{
-		if (IsSubgraphCall(*Context))
+		if (Private::IsSubgraphCall(*Context))
 		{
 			Chain.Add(Context);
 		}
@@ -107,6 +110,8 @@ FString MaterialTranslation::FormatSubgraphCallChain(const FMaterialSubgraphCont
 	}
 	return Result;
 }
+
+} // namespace MaterialTranslation
 
 // Makes the build at BuildIndex the expression build in progress: errors and new values are attributed to its expression.
 static void EnterExpression(FMaterialGraph& Graph, int32 BuildIndex)
@@ -194,7 +199,7 @@ static FString FormatCycle(const FMaterialGraph& Graph, int32 CycleTargetBuild)
 			Line.Appendf(TEXT(" [Output %d]"), Key.RequestedOutput);
 		}
 
-		const FString CallChain = MaterialTranslation::FormatSubgraphCallChain(Key.Context);
+		const FString CallChain = MaterialTranslation::Private::FormatSubgraphCallChain(Key.Context);
 		if (!CallChain.IsEmpty())
 		{
 			Line.Appendf(TEXT(" (CalledFrom: %s)"), *CallChain);
@@ -272,7 +277,7 @@ static void PushInputConnectionInsight(FMaterialGraph& Graph, const UObject* Inp
 	// Once a loop was broken or an expression split per attribute, producers can be built per variant or per output under
 	// keys only their consumer knows (see RequestInputValue), so use the value the expression read from this input while
 	// being built.
-	if (MaterialTranslation::HasSplitExpressions(Graph))
+	if (MaterialTranslation::Private::HasSplitExpressions(Graph))
 	{
 		if (MIR::FValue** ValuePtr = Graph.BuiltInputValues.Find(Input))
 		{
@@ -485,13 +490,13 @@ static TOptional<MIR::FValue*> RequestOutputValue(FMaterialGraph& Graph, UMateri
 	FMaterialGraph::FExpressionKey Key{ Expression, Context, Expression->GetBuildParams().bOnDemandInputRequest ? Variant : 0 };
 	if (Graph.Emitter.IsCompatibilityMode())
 	{
-		MaterialTranslation::SetSplitKey(Graph, Key, CurrentOutputIndex, Variant, AttributePinIndex);
+		MaterialTranslation::Private::SetSplitKey(Graph, Key, CurrentOutputIndex, Variant, AttributePinIndex);
 	}
 	int32 BuildIndex;
 	switch (PushDependencyOnStack(Graph, Key, BuildIndex))
 	{
 		case EPushResult::Cycle:
-			if (MaterialTranslation::TryBreakLoop(Graph, BuildIndex))
+			if (MaterialTranslation::Private::TryBreakLoop(Graph, BuildIndex))
 			{
 				return {};
 			}
@@ -504,14 +509,14 @@ static TOptional<MIR::FValue*> RequestOutputValue(FMaterialGraph& Graph, UMateri
 			MIR::FValue** ValuePtr = FMaterialGraph::FExpressionBuild::Find(Producer.OutputValues, Output);
 			MIR::FValue* Value = ValuePtr ? *ValuePtr : nullptr;
 
-			if (Input && ValuePtr && Graph.Frontend->IsCollectingInsights() && MaterialTranslation::HasSplitExpressions(Graph))
+			if (Input && ValuePtr && Graph.Frontend->IsCollectingInsights() && MaterialTranslation::Private::HasSplitExpressions(Graph))
 			{
 				Graph.BuiltInputValues.Add(Input, *ValuePtr);
 			}
 
 			if (Input && Graph.Emitter.IsCompatibilityMode())
 			{
-				return MaterialTranslation::ReadBuiltValue(Graph, Input, Output, Producer, Value, AttributePinIndex, bWhole);
+				return MaterialTranslation::Private::ReadBuiltValue(Graph, Input, Output, Producer, Value, AttributePinIndex, bWhole);
 			}
 
 			return Value;
@@ -740,12 +745,12 @@ TOptional<MIR::FValue*> FMaterialGraph::RequestSubgraphInputValue(int32 InputInd
 	// pin of its own, so the expression reading the input types it.
 	if (Emitter.IsCompatibilityMode() && Result.IsSet())
 	{
-		MaterialTranslation::FInputReader Reader{ SubgraphCtx->SubgraphExpression, InputIndex };
+		MaterialTranslation::Private::FInputReader Reader{ SubgraphCtx->SubgraphExpression, InputIndex };
 		if (SubgraphCtx->Parent->SubgraphExpression == SubgraphCtx->SubgraphExpression)
 		{
 			Reader = { const_cast<UMaterialExpression*>(ContextInput.Reader), 0 };
 		}
-		Result = MaterialTranslation::ReadMaterialAttributesInPrimitiveSocket(*this, SubgraphInput, Result.GetValue(), Reader, INDEX_NONE);
+		Result = MaterialTranslation::Private::ReadMaterialAttributesInPrimitiveSocket(*this, SubgraphInput, Result.GetValue(), Reader, INDEX_NONE);
 	}
 
 	// Push a parent-side connection insight so the edge into the subgraph expression gets colored.
@@ -831,7 +836,7 @@ UMaterialExpression* FMaterialGraph::BeginTopExpression()
 
 		if (bRestartTraversal)
 		{
-			MaterialTranslation::RestartTraversal(*this);
+			MaterialTranslation::Private::RestartTraversal(*this);
 			return nullptr;
 		}
 
@@ -852,7 +857,7 @@ void FMaterialGraph::EndTopExpression()
 {
 	if (bRestartTraversal)
 	{
-		MaterialTranslation::RestartTraversal(*this);
+		MaterialTranslation::Private::RestartTraversal(*this);
 		return;
 	}
 

@@ -156,6 +156,36 @@ void TransformNodeCullingBounds(
 		&& GetInstanceViewData(InstanceData.InstanceId, NaniteView.SceneRendererPrimaryViewId).bIsDeforming)
 	{
 		const FSkinningHeader SkinningHeader = LoadSkinningHeader(InstanceData.PrimitiveId);
+
+		// The Nanite deformation atlas moves vertices before skinning, by at most this distance
+		const float MaxDeformationDelta = GetNaniteDeformationMaxDelta(SkinningHeader);
+		Bounds.BoxExtent += MaxDeformationDelta;
+
+		// The deformation error is that of one cluster group, over the UVs it covers: the group a cluster was generated from, or the group
+		// the clusters of a leaf node are children of. Nodes don't store the UVs, the first of their clusters does. Other nodes take the
+		// whole tile, which is at least the error of everything below them.
+		float4 DeformationUVRect = float4(0.0f, 0.0f, 1.0f, 1.0f);
+		BRANCH
+		if (SkinningHeader.bHasNaniteDeformation)
+		{
+			BRANCH
+			if (bCompileTimeCluster)
+			{
+				DeformationUVRect = GetNaniteDeformationUVRects(Cluster).UVRect;
+			}
+			else if (HierarchyNodeSlice.bLeaf && HierarchyNodeSlice.bLoaded)
+			{
+				const FCluster FirstCluster = GetCluster(
+					HierarchyNodeSlice.ChildStartReference >> NANITE_MAX_CLUSTERS_PER_PAGE_BITS,
+					HierarchyNodeSlice.ChildStartReference & NANITE_MAX_CLUSTERS_PER_PAGE_MASK);
+				DeformationUVRect = GetNaniteDeformationUVRects(FirstCluster).ParentUVRect;
+			}
+		}
+		Bounds.DeformationLODError = GetNaniteDeformationLODError(SkinningHeader, DeformationUVRect, Bounds.Sphere.w);
+
+		// The deltas can move the surface towards the view by this distance, which the projected size of the LOD error has to allow for.
+		// Every node and cluster of the instance grows by the same amount, so their LOD bounds still enclose those below them.
+		Bounds.Sphere.w += MaxDeformationDelta;
 		
 		BRANCH
 		if (bCompileTimeCluster)
@@ -177,7 +207,7 @@ void TransformNodeCullingBounds(
 				}
 				else
 				{
-					Bounds.BoxExtent = InstanceData.LocalBoundsExtent;
+					Bounds.BoxExtent = InstanceData.LocalBoundsExtent + MaxDeformationDelta;
 					Bounds.BoxCenter = InstanceData.LocalBoundsCenter;
 				}
 			}
@@ -220,14 +250,14 @@ void TransformNodeCullingBounds(
 			// Fallback when per-node bone indices are unavailable
 			// Use conservative instance bounds to maintain monotonicity with parent nodes.
 
-			Bounds.BoxExtent = InstanceData.LocalBoundsExtent;
+			Bounds.BoxExtent = InstanceData.LocalBoundsExtent + MaxDeformationDelta;
 			Bounds.BoxCenter = InstanceData.LocalBoundsCenter;
 		}
 
 		// Nanite cloth moves cloth clusters away from their skinned bounds: cloth clusters add the simulated positions of their clothing
 		// asset. Nodes containing cloth clusters add them through a pseudo bone in their bone list (above).
 		BRANCH
-		if (bCompileTimeCluster && SkinningHeader.bHasNaniteCloth && Cluster.ClothDataOffset != 0u)
+		if (bCompileTimeCluster && SkinningHeader.bHasNaniteCloth && Cluster.DeformationDataOffset != 0u)
 		{
 			ExtendNaniteClothClusterBounds(SkinningHeader, Cluster, LocalMaterialExtent, InstanceData.LocalBoundsCenter, InstanceData.LocalBoundsExtent, Bounds.BoxCenter, Bounds.BoxExtent);
 		}
@@ -279,7 +309,7 @@ bool ShouldVisitChildInternal(
 {
 	float2 ProjectedEdgeScales = GetProjectedEdgeScales(NaniteView, InstanceData, DynamicData, Bounds.Sphere);
 	float UniformScale = Bounds.MeshMinDeformScale * min3( InstanceData.NonUniformScale.x, InstanceData.NonUniformScale.y, InstanceData.NonUniformScale.z );
-	float Threshold = NaniteView.LODScale * UniformScale * HierarchyNodeSlice.MaxParentLODError;
+	float Threshold = NaniteView.LODScale * UniformScale * (HierarchyNodeSlice.MaxParentLODError + Bounds.DeformationLODError);
 	if( ProjectedEdgeScales.x <= Threshold )
 	{
 		Priority = Threshold / ProjectedEdgeScales.x;	// TODO: Experiment with better priority
@@ -309,7 +339,7 @@ bool SmallEnoughToDraw(
 {
 	float ProjectedEdgeScale = GetProjectedEdgeScales(NaniteView, InstanceData, DynamicData, Bounds.Sphere).x;
 	float UniformScale = Bounds.MeshMinDeformScale * min3(InstanceData.NonUniformScale.x, InstanceData.NonUniformScale.y, InstanceData.NonUniformScale.z);
-	bool bVisible = ProjectedEdgeScale > UniformScale * LODError * NaniteView.LODScale;
+	bool bVisible = ProjectedEdgeScale > UniformScale * (LODError + Bounds.DeformationLODError) * NaniteView.LODScale;
 
 	if (RenderFlags & NANITE_RENDER_FLAG_FORCE_HW_RASTER)
 	{

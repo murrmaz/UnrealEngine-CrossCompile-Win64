@@ -8,6 +8,7 @@ namespace UnrealBuildTool.Rules
 	{
 		public RigLogic5Tests(ReadOnlyTargetRules Target) : base(Target)
 		{
+			AutoRTFM.DefaultMode = AutoRTFMMode.Enabled;
 			PrivateDependencyModuleNames.AddRange(
 				new string[]
 				{

@@ -5,7 +5,9 @@
 
 #if WITH_EDITOR
 
+#include "Materials/MaterialAggregate.h"
 #include "Materials/MaterialAttributeDefinitions.h"
+#include "Materials/MaterialAttributesAggregate.h"
 #include "Materials/MaterialInterface.h"
 #include "MIR/MIRModule.h"
 #include "MIR/MIRValues.h"
@@ -128,5 +130,37 @@ FMaterialUniformSource const* FMaterialModuleData::FindUniformSource(MIR::FValue
 	FMaterialUniformTableData const* TableData = FindUniformTableData(InUniform);
 	return TableData ? TableData->Sources.FindSource(InUniform) : nullptr;
 }
+
+namespace MaterialTranslation
+{
+
+void RequestMaterialPropertyPrecision(MIR::FValueRef Value, EMaterialProperty Property)
+{
+	// Precision must not propagate backwards onto uniforms.
+	if (!Value.IsValid() || Value->HasFlags(MIR::EValueFlags::Uniform) || Property >= MP_MaterialAttributes)
+	{
+		return;
+	}
+
+	FMaterialAggregateAttribute const* AttributeInfo = MaterialAttributesAggregate::GetAttribute(Property);
+	if (!AttributeInfo)
+	{
+		return;
+	}
+
+	switch (AttributeInfo->Precision)
+	{
+		case EMaterialAttributePrecision::Half:
+			Value->PrecisionFlags |= MIR::EPrecisionFlags::HalfRequested;
+			break;
+		case EMaterialAttributePrecision::Full:
+			Value->PrecisionFlags |= MIR::EPrecisionFlags::FullRequested;
+			break;
+		default:
+			break;
+	}
+}
+
+} // namespace MaterialTranslation
 
 #endif // WITH_EDITOR

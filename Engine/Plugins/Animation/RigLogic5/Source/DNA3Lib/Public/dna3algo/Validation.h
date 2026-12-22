@@ -346,23 +346,24 @@ enum class IssueCode : std::uint16_t {
     // output column, stamped with the fragment holding the pose - the
     // solver's, else any other validated fragment (DNA scope). A null id is
     // no reference; a pose no validated fragment holds is not checked; a
-    // solver or pose in a chunk stating no LOD
-    // writes nothing; two fragments' solvers writing
+    // solver without its deltas, and a solver or pose in a chunk stating
+    // no LOD, writes nothing; two fragments' solvers writing
     // one control is DuplicateWriter's.
     RBFSolverOutputDuplicate,
     // The evaluated entries of the asset, across chunks and fragments,
     // depend on each other in a cycle whose entries are all active at one
     // LOD. An entry depends on another when it reads a control or a joint
-    // transform component (translation, rotation of either family, scale)
-    // the other writes, a joint's rotation one component whichever family
-    // a row names it in: a delta block reads its controlIds and writes its
-    // rows' joint components; an RBF solver reads its driver rows' joint
-    // components and the inputControlIds of each pose it lists, and writes
+    // transform slot the other writes - a slot per translation and scale
+    // attribute, one rotation whichever representation a row names it in,
+    // and a read of a whole translation or transform a read of each of its
+    // slots: a delta block reads its controlIds and writes its rows'
+    // slots; an RBF solver reads its driver rows' slots and the
+    // inputControlIds of each pose it lists, and writes
     // their outputRBFControlIds; a twist or swing reads its inputJointIds'
     // rotation and writes its outputJointIds'; a constraint entry writes
-    // the components its attributes list of its constrained joint (a
+    // the slots its attributes list of its constrained joint (a
     // direction entry's rotation tags alone) and reads its
-    // targetWeightControlIds and every component of each joint its targets,
+    // targetWeightControlIds and the whole transform of each joint its targets,
     // and the up object its mode reads, compose through into the parent
     // frame of its constrained joint: the read joint's ancestor chain and
     // the parent's, each up to their deepest common ancestor, exclusive,
@@ -373,7 +374,7 @@ enum class IssueCode : std::uint16_t {
     // TransformScatter operation reads the inputControlIds of each Gather its
     // dependency lists reach in its fragment (a Gather's own list carries
     // nothing) and writes its outputMLControlIds, or its (outputJointIds,
-    // outputAttributes) components; a PSD control reads its inputControlIds
+    // outputAttributes) slots; a PSD control reads its inputControlIds
     // and writes itself. An ML operation's read of a control is no edge
     // to an ML operation of its own chunk and fragment writing it, whatever
     // another chunk writes: the chunk runs its operations in the order
@@ -406,8 +407,9 @@ enum class IssueCode : std::uint16_t {
     // LOD holding its id, in the solver's fragment, else in another
     // validated one. No edge: a null id, an id of another kind than a
     // driving control in a control cell, a pose no validated fragment
-    // holds (its solver still reads its driver rows), a solver slot without
-    // a key, and an entry of a chunk stating no LOD, which reads and writes
+    // holds (its solver still reads its driver rows), the poses of a solver
+    // without its deltas, which writes nothing, a solver slot without a key,
+    // and an entry of a chunk stating no LOD, which reads and writes
     // nothing.
     EvaluationDependencyCycle,
 
@@ -608,8 +610,9 @@ enum class IssueCode : std::uint16_t {
     // writing fragment; a blend shape channel's driver is a cell of its own
     // table, so its writer is the fragment defining it. Writers within
     // one fragment are not reported here; an entry of a chunk stating
-    // no LOD writes nothing; RBF poses of two solvers sharing an
-    // output are RBFSolverOutputDuplicate's. DNA-scope validation only.
+    // no LOD and an RBF solver without its deltas write nothing; RBF poses
+    // of two solvers sharing an output are RBFSolverOutputDuplicate's.
+    // DNA-scope validation only.
     // Stamped with the later writer's fragment; `reference` carries the
     // first writer's fragment identity (its database, asset and fragment
     // ids; the object half null),
@@ -1777,10 +1780,12 @@ enum class IssueCode : std::uint16_t {
     // reference codes' alone. `object` = the group, `unitId` / `index` =
     // the block's unit and slot, `field` = deltaGroupId.
     DeltaBlockOutsideGroupFragment,
-    // The descriptor declares LODs and `lodSpans` states no set, and the
-    // fragment holds no populated Partitioned unit (each such unit is
-    // LODChunkBeyondDeclared's): nothing places any of its data at a LOD it
-    // declares. One issue a fragment: `unit` = descriptor, `field` =
+    // The descriptor declares LODs and no chunk of `lodSpans` states one -
+    // none stated, or each {1, 0}; any other span, reversed or past
+    // numLODs, is LODSetInvalid's or LODSetBeyondDeclared's - and the
+    // fragment holds no populated Partitioned unit past `lodSpans` (each
+    // such unit is LODChunkBeyondDeclared's): nothing places any of its data
+    // at a LOD it declares. One issue a fragment: `unit` = descriptor, `field` =
     // lodSpans, `index` = numLODs.
     LODSetAbsent,
     // The chunks an ML operation of which writes a control a Gather reads

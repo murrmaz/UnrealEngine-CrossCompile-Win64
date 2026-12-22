@@ -16,7 +16,7 @@
 #include "Materials/Material.h"
 #include "Materials/MaterialEditorBuildData.h"
 #include "Materials/Translation/MaterialEmitter.h"
-#include "Materials/Translation/Utility.h"
+#include "Materials/Translation/MaterialTranslationQueries.h"
 #include "Textures/TextureSamplerType.h"
 
 #define LOCTEXT_NAMESPACE "MaterialExpression"

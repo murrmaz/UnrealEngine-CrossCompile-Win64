@@ -1733,7 +1733,7 @@ bool FDNA3AssetTheDetailsNameEachFragmentUnderItsAsset::RunTest(const FString& P
 		bItsOwn = Values[Index] == FString::Printf(TEXT("%s: %s units, %s bytes"), Name.IsEmpty() ? TEXT("(unnamed)") : *Name, *FText::AsNumber(Census.Num).ToString(), *FText::AsNumber(Census.Size).ToString());
 	}
 	TestTrue(TEXT("and shows each fragment's name, units and bytes as its image holds them"), bItsOwn);
-	TestTrue(TEXT("the two fragments 0 are told apart: their descriptions differ"),
+	TestTrue(TEXT("the two fragments 0 are distinguished: their descriptions differ"),
 		UE::DNA3Editor::TextOf(LockedImage->GetDNA().fragments()[0]->descriptor().fragmentName()) == TEXT("body") && UE::DNA3Editor::TextOf(LockedImage->GetDNA().fragments()[2]->descriptor().fragmentName()) == TEXT("whole")
 		&& UE::DNA3Editor::CountResidentUnits(*LockedImage->GetDNA().fragments()[0]).Size != UE::DNA3Editor::CountResidentUnits(*LockedImage->GetDNA().fragments()[2]).Size);
 	Asset->MarkAsGarbage();

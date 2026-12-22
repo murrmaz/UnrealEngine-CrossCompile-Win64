@@ -90,13 +90,14 @@ namespace UE::RL5Module::Private
 		return TConstArrayView<rl5::UnitType>(UnitTypes).RightChop(FirstBuiltInOf(Configuration));
 	}
 
-	static pma::ScopedPtr<rl5::Modules> MakeModules(const rl5::Configuration& Configuration, pma::MemoryResource* Scratch)
+	static pma::ScopedPtr<rl5::Modules> MakeModules(const rl5::Configuration& Configuration, rl5::UnitRepresentation Representation, pma::MemoryResource* Scratch)
 	{
 		pma::ScopedPtr<rl5::Modules> Modules{rl5::Modules::create(Scratch)};
 		constexpr int32 NumBuiltIns = static_cast<int32>(UE_ARRAY_COUNT(UnitTypes));
 		for (int32 Index = FirstBuiltInOf(Configuration); Index < NumBuiltIns; ++Index)
 		{
 			Modules->add(UnitTypes[Index], rl5::kCPUBackend, ModuleFactories[Index].Create, ModuleFactories[Index].Destroy);
+			Modules->setRepresentation(UnitTypes[Index], Representation);
 		}
 		return Modules;
 	}
@@ -104,7 +105,8 @@ namespace UE::RL5Module::Private
 	static rl5::Configuration ToLibrary(const FRL5Configuration& Configuration)
 	{
 		rl5::Configuration Result;
-		Result.rotationType = static_cast<rl5::RotationType>(Configuration.RotationType);
+		// Every rig the plugin makes holds joint rotations as quaternions: FRL5MeshMapping::Compose reads them so.
+		Result.rotationType = rl5::RotationType::Quaternions;
 		Result.translationPruningThreshold = Configuration.TranslationPruningThreshold;
 		Result.rotationPruningThreshold = Configuration.RotationPruningThreshold;
 		Result.scalePruningThreshold = Configuration.ScalePruningThreshold;
@@ -117,7 +119,7 @@ namespace UE::RL5Module::Private
 		return Result;
 	}
 
-	// ToLibrary's casts carry each value across unchanged.
+	// ToLibrary's casts, and FRL5Configuration's member initializers casting back, carry each value across unchanged.
 	static_assert(static_cast<uint8>(ERL5InstructionSet::Any) == static_cast<uint8>(rl5::InstructionSet::Any));
 	static_assert(static_cast<uint8>(ERL5InstructionSet::Scalar) == static_cast<uint8>(rl5::InstructionSet::Scalar));
 	static_assert(static_cast<uint8>(ERL5InstructionSet::SSE) == static_cast<uint8>(rl5::InstructionSet::SSE));
@@ -129,8 +131,6 @@ namespace UE::RL5Module::Private
 	static_assert(static_cast<uint8>(ERL5FloatingPointModel::Default) == static_cast<uint8>(rl5::FloatingPointModel::Default));
 	static_assert(static_cast<uint8>(ERL5FloatingPointModel::Precise) == static_cast<uint8>(rl5::FloatingPointModel::Precise));
 	static_assert(static_cast<uint8>(ERL5FloatingPointModel::Fast) == static_cast<uint8>(rl5::FloatingPointModel::Fast));
-	static_assert(static_cast<uint8>(ERL5RotationType::EulerAngles) == static_cast<uint8>(rl5::RotationType::EulerAngles));
-	static_assert(static_cast<uint8>(ERL5RotationType::Quaternions) == static_cast<uint8>(rl5::RotationType::Quaternions));
 }
 
 FRL5Configuration::FRL5Configuration(n2io::PersistentId InComposition)
@@ -190,10 +190,10 @@ FRL5Configuration FRL5Configuration::Resolved() const
 	return Result;
 }
 
-rl5::Result FRL5RigLogic::Validate(const FDNA3LockedImage& Locked, const FRL5Configuration& Configuration)
+rl5::Result FRL5RigLogic::Validate(const FDNA3LockedImage& Locked, const FRL5Configuration& Configuration, rl5::UnitRepresentation Representation)
 {
 	const rl5::Configuration LibraryConfiguration = UE::RL5Module::Private::ToLibrary(Configuration);
-	const pma::ScopedPtr<rl5::Modules> Modules = UE::RL5Module::Private::MakeModules(LibraryConfiguration, Locked.GetMemoryResources()->Get(EDNA3MemoryCategory::Scratch));
+	const pma::ScopedPtr<rl5::Modules> Modules = UE::RL5Module::Private::MakeModules(LibraryConfiguration, Representation, Locked.GetMemoryResources()->Get(EDNA3MemoryCategory::Scratch));
 	return rl5::RigLogic::validate(Locked.GetDNA(), *Modules, &LibraryConfiguration, Locked.GetMemoryResources()->Get(EDNA3MemoryCategory::Scratch));
 }
 
@@ -201,7 +201,7 @@ rl5::Result UE::RL5Module::Private::ValidateCompiledUnits(const FDNA3LockedImage
 {
 	pma::MemoryResource* const Scratch = Locked.GetMemoryResources()->Get(EDNA3MemoryCategory::Scratch);
 	const rl5::Configuration LibraryConfiguration = ToLibrary(Configuration);
-	const pma::ScopedPtr<rl5::Modules> Modules = MakeModules(LibraryConfiguration, Scratch);
+	const pma::ScopedPtr<rl5::Modules> Modules = MakeModules(LibraryConfiguration, rl5::UnitRepresentation::Compiled, Scratch);
 	return rl5::CompiledUnits::validate(Locked.GetDNA(), *Modules, &LibraryConfiguration, Check, Scratch);
 }
 
@@ -237,16 +237,16 @@ TArray<rl5::UnitType> UE::RL5Module::Private::CompiledUnitTypesOfBuiltIns(pma::M
 	return Types;
 }
 
-TValueOrError<TSharedRef<FRL5RigLogic>, rl5::Result> FRL5RigLogic::Create(const FDNA3LockedImage& Locked, const FRL5Configuration& Configuration)
+TValueOrError<TSharedRef<FRL5RigLogic>, rl5::Result> FRL5RigLogic::Create(const FDNA3LockedImage& Locked, const FRL5Configuration& Configuration, rl5::UnitRepresentation Representation)
 {
 	const rl5::Configuration LibraryConfiguration = UE::RL5Module::Private::ToLibrary(Configuration);
-	const pma::ScopedPtr<rl5::Modules> Modules = UE::RL5Module::Private::MakeModules(LibraryConfiguration, Locked.GetMemoryResources()->Get(EDNA3MemoryCategory::Scratch));
+	const pma::ScopedPtr<rl5::Modules> Modules = UE::RL5Module::Private::MakeModules(LibraryConfiguration, Representation, Locked.GetMemoryResources()->Get(EDNA3MemoryCategory::Scratch));
 	const TSharedRef<FRL5RigLogic> Result(new FRL5RigLogic(Locked.GetMemoryResources()));
 	Result->Rig.reset(rl5::RigLogic::create(Locked.GetDNA(), *Modules, &LibraryConfiguration, Locked.GetMemoryResources()->Get(EDNA3MemoryCategory::Rig)));
 	if (!Result->Rig)
 	{
 		// The library's create names no reason; its validate checks everything create refuses.
-		return MakeError(Validate(Locked, Configuration));
+		return MakeError(Validate(Locked, Configuration, Representation));
 	}
 	return MakeValue(Result);
 }
@@ -269,7 +269,7 @@ FDNA3CookedImage FRL5RigLogic::DumpCompiledUnits(TConstArrayView<uint8> Image, c
 		return Cooked;
 	}
 	const rl5::Configuration LibraryConfiguration = UE::RL5Module::Private::ToLibrary(Configuration);
-	const pma::ScopedPtr<rl5::Modules> Modules = UE::RL5Module::Private::MakeModules(LibraryConfiguration, MemRes);
+	const pma::ScopedPtr<rl5::Modules> Modules = UE::RL5Module::Private::MakeModules(LibraryConfiguration, rl5::UnitRepresentation::Compiled, MemRes);
 	TArray<rl5::CompiledUnits*, TInlineAllocator<4>> Extensions;
 	for (dna3::Fragment* Fragment : DNA->fragments())
 	{
@@ -321,7 +321,7 @@ rl5::RigUnitsFilter FRL5RigLogic::MakeUnitsFilter(const FDNA3LockedImage& Locked
 	pma::MemoryResource* const Scratch = Locked.GetMemoryResources()->Get(EDNA3MemoryCategory::Scratch);
 	const rl5::Configuration LibraryConfiguration = UE::RL5Module::Private::ToLibrary(Configuration);
 	// The filter copies what it reads of the modules: they end here.
-	const pma::ScopedPtr<rl5::Modules> Modules = UE::RL5Module::Private::MakeModules(LibraryConfiguration, Scratch);
+	const pma::ScopedPtr<rl5::Modules> Modules = UE::RL5Module::Private::MakeModules(LibraryConfiguration, Representation, Scratch);
 	return rl5::RigUnitsFilter(Locked.GetDNA(), *Modules, &LibraryConfiguration, LODs, Representation, Inner, Scratch);
 }
 
@@ -334,7 +334,7 @@ uint32 FRL5RigLogic::PairedLODOf(const dna3::DNA& DNA, n2io::PersistentId Compos
 	}
 	if (UE::DNA3Module::IsOnTheRigsAxis(Composition, Fragment))
 	{
-		return FMath::Min(LOD, NumDeclaredLODs - 1u);
+		return LOD;
 	}
 	if (!MemberAssetIds.Contains(static_cast<uint32>(Fragment.assetId())))
 	{
@@ -345,7 +345,7 @@ uint32 FRL5RigLogic::PairedLODOf(const dna3::DNA& DNA, n2io::PersistentId Compos
 	{
 		return MAX_uint32;
 	}
-	return FMath::Min(static_cast<uint32>(Paired.data), NumDeclaredLODs - 1u);
+	return static_cast<uint32>(Paired.data);
 }
 
 FRL5RigLogic::FRL5RigLogic(const TSharedRef<FDNA3MemoryResources>& InMemoryResources)

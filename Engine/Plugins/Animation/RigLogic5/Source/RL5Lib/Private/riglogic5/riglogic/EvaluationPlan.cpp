@@ -70,6 +70,10 @@ PortView PortLists::operator[](std::size_t index) const {
     return PortView{span.space, span.slotsIn(slots)};
 }
 
+ConstArrayView<CompilationId> EvaluationPlan::cycles() const {
+    return ConstArrayView<CompilationId>{pImpl->cycleChunks.ids};
+}
+
 ConstArrayView<PlanIndex> EvaluationPlan::steps(std::uint32_t lod, UnitType unitType) const {
     if (!pImpl->lists(lod) || !pImpl->hasPlan(lod)) {
         return {};

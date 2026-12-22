@@ -504,11 +504,12 @@ void VisualizeCS(uint3 DTID : SV_DispatchThreadID, uint3 GID : SV_GroupID)
 		}
 		else if (VisualizeMode == NANITE_VISUALIZE_CLOTH)
 		{
-			if (Cluster.ClothDataOffset != 0u && !Cluster.bVoxel)
+			const uint ClothDataAddress = GetNaniteClothDataAddress(Cluster);
+			if (ClothDataAddress != 0u && !Cluster.bVoxel)
 			{
 				// Cloth data bits per vertex: blue (cheap) to red (expensive), with a per-cluster variation. Triangles of a mixed cluster are
 				// darker the fewer of their vertices are cloth (the cloth/skinning boundary), and grey without cloth vertices.
-				const uint HeaderAddress = Cluster.PageBaseAddress + Cluster.ClothDataOffset * 4u;
+				const uint HeaderAddress = ClothDataAddress;
 				const uint Header = ClusterPageData.Load(HeaderAddress);
 				const uint NumPaletteTris = BitFieldExtractU32(Header, 8, 0) + 1u;
 				const uint IndexBits = BitFieldExtractU32(Header, 4, 8);

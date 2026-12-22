@@ -761,8 +761,18 @@ public:
         return evictable(range) && (filter == nullptr || filter->isUnitRangeNeeded(range, context));
     }
 
+    // `filter`'s range, but the empty one where that is one key of a
+    // Required type: the scope takes no unit of that type, so no entry is
+    // worth asking, and every other one key keeps the walk's bisection.
     n2io::UnitKeyRange keyRange() const override {
-        return filter != nullptr ? filter->keyRange() : n2io::everyUnitKey();
+        if (filter == nullptr) {
+            return n2io::everyUnitKey();
+        }
+        const n2io::UnitKeyRange range = filter->keyRange();
+        if (range.first == range.last && n2io::isRequiredUnit<format::DNASchema>(range.first.type)) {
+            return n2io::UnitKeyRange{n2io::everyUnitKey().last, n2io::everyUnitKey().first};
+        }
+        return range;
     }
 
 private:
@@ -792,9 +802,10 @@ Result Fragment::evict(const n2io::ImageFilter* filter) {
     if (scoped.answersUnheld(*this)) {
         return Result{Status::UnitNotResident, 0u};
     }
-    // The walk finds what the evict takes: nothing found, no evict. A unit
-    // evicted is not one the clean finds changed, so the Derived units go
-    // with a unit that is not Derived here.
+    // The walk finds what the evict takes, a unit it skips as not Ready
+    // among them (one in flight has its read cancelled): nothing found, no
+    // evict. A unit evicted is not one the clean finds changed, so the
+    // Derived units go with a unit that is not Derived here.
     struct Source {
         impl::AttachedUnitDeclarations attached;
         bool any;
@@ -808,8 +819,9 @@ Result Fragment::evict(const n2io::ImageFilter* filter) {
     n2io::ResidentImage* image = pImpl->image();
     const impl::EvictScope scope{image, scoped.scope()};
     Source source{impl::AttachedUnitDeclarations{image}, false, false};
-    N2IO_UNUSED(n2io::walk::forEachPartitionUnit<format::DNASchema>(image, assetId(), fragmentId(), &scope, source));
-    if (!source.any) {
+    const n2io::SizeType skipped =
+        n2io::walk::forEachPartitionUnit<format::DNASchema>(image, assetId(), fragmentId(), &scope, source);
+    if (!source.any && skipped == 0u) {
         return Result{Status::Ok, 0u};
     }
     N2IO_IGNORE_USELESS_CAST_PUSH

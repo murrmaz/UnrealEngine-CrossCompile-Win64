@@ -73,6 +73,11 @@ public:
         values_.resize(kept);
     }
 
+    // The slots settled.
+    n2io::LengthType length() const {
+        return static_cast<n2io::LengthType>(starts_.size() - 1u);
+    }
+
     // Every list, slot after slot.
     av::ConstArrayView<n2io::LengthType> values() const {
         return {values_.data(), values_.size()};

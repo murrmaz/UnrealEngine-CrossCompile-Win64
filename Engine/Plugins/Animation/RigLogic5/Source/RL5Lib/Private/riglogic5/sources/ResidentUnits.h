@@ -123,7 +123,7 @@ inline bool namesType(ConstArrayView<UnitType> unitTypes, UnitType unitType) {
 // module keeps (`ComputeUnitFlags::Kept`) what they hold, none where the descriptor is not readable; `numLODs` is the number of
 // LODs the fragment declares, zero for none and where `descriptorReadable` is false, the descriptor then not read, nor its sets:
 // none is stated and `of` holds nothing; `setsRefused` whether a chunk's set holds a LOD at or past `numLODs`, or two chunks
-// state one set holding a LOD, or the fragment declares LODs and no chunk's set holds one.
+// state one set holding a LOD.
 class ResidentUnits {
 public:
     struct Entry {

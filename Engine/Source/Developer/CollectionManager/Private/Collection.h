@@ -8,6 +8,9 @@
 #include "CollectionManagerTypes.h"
 #include "Templates/DontCopy.h"
 #include "Async/Mutex.h"
+#include "Containers/VersePath.h"
+#include "Misc/TVariant.h"
+#include "UObject/SoftObjectPath.h"
 
 class FTextFilterExpressionEvaluator;
 class ITextFilterExpressionContext;
@@ -27,6 +30,9 @@ struct ECollectionVersion
 		 */
 		AddedCollectionGuid,
 
+		/** Added Verse paths to static collections, written after the prefix "verse:" */
+		AddedVersePaths,
+
 		/** -----<new versions can be added before this line>------------------------------------------------- */
 		_AutomaticVersionPlusOne,
 		CurrentVersion = _AutomaticVersionPlusOne - 1
@@ -40,6 +46,72 @@ enum class ECollectionCloneMode : uint8
 	/** Clone this collection, but make sure it gets unique GUIDs */
 	Unique,
 };
+
+/**
+ * The path of an item of a static collection: the object path of an asset or a class, such as "/MyProject/Meshes/Chair.Chair", or the
+ * Verse path of an item, such as "/MyProject@example.com/Meshes/Chair"
+ */
+class FCollectionItemPath
+{
+public:
+	explicit FCollectionItemPath(const FSoftObjectPath& InObjectPath);
+	explicit FCollectionItemPath(const UE::Core::FVersePath& InVersePath);
+
+	/** Returns the item path written as Text in a collection file, or unset when Text holds no valid path */
+	template <typename CharType>
+	static TOptional<FCollectionItemPath> Parse(TStringView<CharType> Text);
+
+	/** Returns the text which a collection file holds for this item path */
+	FString ToString() const;
+
+	/** Returns true for an object path which is not null, or a valid Verse path */
+	bool IsValid() const;
+
+	/** Returns the object path of this item path, or nullptr for a Verse path */
+	const FSoftObjectPath* GetObjectPath() const { return Path.TryGet<FSoftObjectPath>(); }
+
+	/** Returns the Verse path of this item path, or nullptr for an object path */
+	const UE::Core::FVersePath* GetVersePath() const { return Path.TryGet<UE::Core::FVersePath>(); }
+
+	/** Returns the object path of each given item path, or of the asset at its Verse path. Returns a null path for a Verse path with no asset. Call on the game thread only */
+	static TArray<FSoftObjectPath> ResolveObjectPaths(TConstArrayView<FCollectionItemPath> ItemPaths);
+
+	/** Returns the Verse path, or the Verse path of the asset at the object path. Returns unset for an object with no Verse path. Call on the game thread only */
+	TOptional<UE::Core::FVersePath> ResolveVersePath() const;
+
+	/** Orders the object paths as FSoftObjectPath::LexicalLess, before the Verse paths */
+	bool LexicalLess(const FCollectionItemPath& Other) const;
+
+	bool operator==(const FCollectionItemPath& Other) const;
+
+	friend uint32 GetTypeHash(const FCollectionItemPath& ItemPath);
+
+private:
+	/** The text before a Verse path in a collection file, which tells it apart from an object path */
+	static constexpr FAnsiStringView VersePathPrefix = ANSITEXTVIEW("verse:");
+
+	TVariant<FSoftObjectPath, UE::Core::FVersePath> Path;
+};
+
+template <typename CharType>
+TOptional<FCollectionItemPath> FCollectionItemPath::Parse(TStringView<CharType> Text)
+{
+	if (Text.Left(VersePathPrefix.Len()).Equals(VersePathPrefix))
+	{
+		UE::Core::FVersePath VersePath;
+		if (!UE::Core::FVersePath::TryMake(VersePath, FString(Text.RightChop(VersePathPrefix.Len()))))
+		{
+			return {};
+		}
+		return FCollectionItemPath(VersePath);
+	}
+	const FSoftObjectPath ObjectPath = FSoftObjectPath::ConstructFromStringPath(Text);
+	if (ObjectPath.IsNull())
+	{
+		return {};
+	}
+	return FCollectionItemPath(ObjectPath);
+}
 
 /**
  * A class to represent a collection of assets.
@@ -66,18 +138,14 @@ public:
 	/** Empty this collection */
 	void Empty();
 
-	/** Adds a single object to the collection. Static collections only. */
-	bool AddObjectToCollection(const FSoftObjectPath& ObjectPath);
-	/** Removes a single object from the collection. Static collections only. */
-	bool RemoveObjectFromCollection(const FSoftObjectPath& ObjectPath);
-	/** Gets a list of assets in the collection. Static collections only. */
-	void GetAssetsInCollection(TArray<FSoftObjectPath>& Assets) const;
-	/** Gets a list of native classes in the collection. Static collections only. */
-	void GetClassesInCollection(TArray<FTopLevelAssetPath>& Classes) const;
-	/** Gets a list of objects in the collection. Static collections only. */
-	void GetObjectsInCollection(TArray<FSoftObjectPath>& Objects) const;
-	/** Returns true when the specified object is in the collection. Static collections only. */
-	bool IsObjectInCollection(const FSoftObjectPath& ObjectPath) const;
+	/** Adds a single item to the collection. Static collections only. */
+	bool AddItemToCollection(const FCollectionItemPath& ItemPath);
+	/** Removes a single item from the collection. Static collections only. */
+	bool RemoveItemFromCollection(const FCollectionItemPath& ItemPath);
+	/** Gets a list of items in the collection. Static collections only. */
+	void GetItemsInCollection(TArray<FCollectionItemPath>& ItemPaths) const;
+	/** Returns true when the specified item is in the collection. Static collections only. */
+	bool IsItemInCollection(const FCollectionItemPath& ItemPath) const;
 	/** Returns true when the specified redirector is in the collection. Static collections only. */
 	bool IsRedirectorInCollection(const FSoftObjectPath& ObjectPath) const;
 
@@ -139,8 +207,11 @@ public:
 	/** Get the source filename of this collection */
 	FORCEINLINE const FString& GetSourceFilename() const { return SourceFilename; }
 
-	/** Gets set of all objects for fast iteration */
-	FORCEINLINE const TSet<FSoftObjectPath>& GetObjectSet() const { return ObjectSet; }
+	/** Gets set of all items for fast iteration */
+	FORCEINLINE const TSet<FCollectionItemPath>& GetItemSet() const { return ItemSet; }
+
+	/** Gets the set of the Verse path items, a part of the item set */
+	FORCEINLINE const TSet<FCollectionItemPath>& GetVersePathItemSet() const { return VersePathItemSet; }
 
 private:
 	/** Generates the header pairs for the collection file. */
@@ -159,10 +230,14 @@ private:
 
 	/** Merges the assets from the specified collection with this collection */
 	bool MergeWithCollection(const FCollection& Other);
-	/** Gets the object differences between object set A (base) and B (new) */
-	static void GetObjectDifferences(const TSet<FSoftObjectPath>& BaseSet, const TSet<FSoftObjectPath>& NewSet, TArray<FSoftObjectPath>& ObjectsAdded, TArray<FSoftObjectPath>& ObjectsRemoved);
-	/** Gets the object differences between what we have in memory, and what we loaded from disk. Static collections only. */
-	void GetObjectDifferencesFromDisk(TArray<FSoftObjectPath>& ObjectsAdded, TArray<FSoftObjectPath>& ObjectsRemoved) const;
+	/** Adds the given item, with the given hash of the item, to ItemSet, and to VersePathItemSet for a Verse path. Returns false when ItemSet holds it already */
+	bool AddToItemSets(const FCollectionItemPath& ItemPath, uint32 ItemHash);
+	/** Removes the given item from ItemSet and VersePathItemSet. Returns false when ItemSet does not hold it */
+	bool RemoveFromItemSets(const FCollectionItemPath& ItemPath);
+	/** Gets the item differences between item set A (base) and B (new) */
+	static void GetItemDifferences(const TSet<FCollectionItemPath>& BaseSet, const TSet<FCollectionItemPath>& NewSet, TArray<FCollectionItemPath>& ItemsAdded, TArray<FCollectionItemPath>& ItemsRemoved);
+	/** Gets the item differences between what we have in memory, and what we loaded from disk. Static collections only. */
+	void GetItemDifferencesFromDisk(TArray<FCollectionItemPath>& ItemsAdded, TArray<FCollectionItemPath>& ItemsRemoved) const;
 	/** Checks the shared collection out from source control so it may be saved. If false, OutError is a human readable warning depicting the error. */
 	bool CheckoutCollection(FText& OutError);
 	/** Checks the shared collection in to source control after it is saved. In addition to the normal text, AdditionalChangelistText will be added to the checkin description. If false, OutError is a human readable warning depicting the error. */
@@ -180,7 +255,7 @@ private:
 		{
 			ParentCollectionGuid = InCollection.ParentCollectionGuid;
 			CollectionColor = InCollection.CollectionColor;
-			ObjectSet = InCollection.ObjectSet;
+			ItemSet = InCollection.ItemSet;
 			DynamicQueryText = InCollection.DynamicQueryText;
 		}
 
@@ -190,8 +265,8 @@ private:
 		/** The color of the collection (if set) */
 		TOptional<FLinearColor> CollectionColor;
 
-		/** The set of objects in the collection. Takes the form PackageName.AssetName. Static collections only. */
-		TSet<FSoftObjectPath> ObjectSet; // TODO: could be FTopLevelAssetPath
+		/** The set of items in the collection. Static collections only. */
+		TSet<FCollectionItemPath> ItemSet;
 
 		/** The dynamic query string for this collection. Dynamic collections only. */
 		FString DynamicQueryText;
@@ -221,8 +296,11 @@ private:
 	/** The filename used to load this collection. Empty if it is new or never loaded from disk. */
 	FString SourceFilename;
 
-	/** The set of objects in the collection. Takes the form PackageName.AssetName.Static collections only. */
-	TSet<FSoftObjectPath> ObjectSet; // TODO: Could be FTopLevelAssetPath
+	/** The set of items in the collection. Static collections only. */
+	TSet<FCollectionItemPath> ItemSet;
+
+	/** The Verse path items of ItemSet */
+	TSet<FCollectionItemPath> VersePathItemSet;
 
 	/** The dynamic query string for this collection. Dynamic collections only. */
 	FString DynamicQueryText;

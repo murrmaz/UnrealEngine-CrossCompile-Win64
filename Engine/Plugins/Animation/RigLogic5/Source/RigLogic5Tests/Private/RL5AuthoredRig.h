@@ -50,6 +50,18 @@ namespace UE::RL5Module::Tests
 		return Made.HasError() ? Made.GetError() : rl5::Result();
 	}
 
+	// The lines a command prints.
+	class FPrintedLines final : public FOutputDevice
+	{
+	public:
+		virtual void Serialize(const TCHAR* Text, ELogVerbosity::Type Verbosity, const FName& Category) override
+		{
+			Lines.Add(Text);
+		}
+
+		TArray<FString> Lines;
+	};
+
 	// The plugin's test rig, authored here so no data fixture is needed: five joints, two raw controls
 	// driving joint deltas, blend shape channels and an animated map, a twist from the driver joint, which
 	// nothing writes, onto the twist joint, one mesh, one LOD. A mesh built from Joints() has the rig's
@@ -557,6 +569,25 @@ namespace UE::RL5Module::Tests
 		SetList(Fragment.mlTransformScatters(Chunk).transformScatters()[0].outputJointIds(), Outputs);
 		SetList(Fragment.mlTransformScatters(Chunk).transformScatters()[0].outputAttributes(), Attributes);
 		SetList(Fragment.mlTransformScatters(Chunk).transformScatters()[0].sourceIndices(), Sources);
+	}
+
+	// One GUI mapping at unit 0: a GUI control over [0, 1] whose value it adds to the first raw control. Its id, the
+	// GUIMapping a configuration names. Lists are reached anew behind each resize, which may move the image.
+	inline n2io::PersistentId AuthorGUIMapping(dna3::Fragment& Fragment)
+	{
+		Fragment.guis().ids().resize(1u);
+		SetText(Fragment.guis().names()[0], TEXT("gui"));
+		Fragment.guiControls(0u).ids().resize(1u);
+		SetText(Fragment.guiControls(0u).names()[0], TEXT("CTRL_gui.jawOpen"));
+		Fragment.guiControls(0u).minValues()[0] = 0.0f;
+		Fragment.guiControls(0u).maxValues()[0] = 1.0f;
+		Fragment.guiToRawMappings(0u).mappings().resize(1u);
+		const dna3::Fragment& Authored = Fragment;
+		const n2io::PersistentId GUI = Authored.guis().ids()[0];
+		const n2io::PersistentId GUIControl = Authored.guiControls(0u).ids()[0];
+		const n2io::PersistentId RawControl = Authored.rawControls(0u).ids()[0];
+		Fragment.guiToRawMappings(0u).mappings()[0] = dna3::GUIToRawMapping{GUI, GUIControl, RawControl, 0.0f, 1.0f, 1.0f, 0.0f};
+		return GUI;
 	}
 
 	// The rig of NumLODs, its objects stored at the unit LOD: at 0, a LOD past the first holds nothing. AuthorMore

@@ -80,7 +80,7 @@ struct FStructSchema
 	TConstArrayView<FMemberId>		GetMemberNames() const		{ return MakeArrayView(GetMemberNames(Footer, NumMembers, NumRangeTypes), NumNames()); }
 	TArrayView<FMemberId>			EditMemberNames() 			{ return MakeArrayView(const_cast<FMemberId*>(GetMemberNames(Footer, NumMembers, NumRangeTypes)), NumNames()); }
 	const FSchemaId*				GetInnerSchemas() const		{ return GetInnerSchemas(Footer, NumMembers, NumRangeTypes, NumNames()); }
-	FOptionalStructSchemaId			GetSuper() const			{ return Inheritance != ESuper::No ? ToOptional(static_cast<FStructSchemaId>(*GetInnerSchemas())) : NoId; }
+	FOptionalStructSchemaId			GetSuper() const			{ return Inheritance != ESuper::No ? ToOptional(FStructSchemaId{*GetInnerSchemas()}) : NoId; }
 
 	static const FMemberType*		GetMemberTypes(const FMemberType* Footer)
 	{

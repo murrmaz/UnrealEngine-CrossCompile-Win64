@@ -9,7 +9,8 @@
 
 #include "MaterialCachedData.h"
 #include "Materials/IMaterialCachedExpressionAnalysis.h"
-#include "Materials/Translation/Utility.h"
+#include "Materials/Translation/MaterialEmitter.h"
+#include "Materials/Translation/MaterialTranslationQueries.h"
 
 void UMaterialExpressionExternalCodeBase::Build(FMaterialEmitter& Em)
 {

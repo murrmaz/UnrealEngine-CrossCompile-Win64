@@ -15,7 +15,7 @@ namespace UE::CurveEditor
 {
 /**
  * Given some keys, this class squishes the curves based on how much the selection is squished vertically.
- * The squishing of the curves is achieved by interpolating the tangents to 0.
+ * Tangents and the weights of weighted keys scale with the selection height (UE::Curves::ScaleKeyTangents).
  * 
  * This is useful if you have a selection of keys, apply some operation that will move the keys, and want to flatten the curves.
  * Example use case is e.g. tweening.
@@ -41,8 +41,17 @@ public:
 	UE_API void ComputeMirroringParallel(const FCurveEditor& InCurveEditor, bool bTopHasCrossedBottomEdge = false);
 
 private:
-	
-	TMap<FCurveModelID, FCurveTangentMirrorData> CachedCurveData;
+
+	/** One curve's User and Break keys with their attributes at the start. */
+	struct FCurveTangentScaleData
+	{
+		TArray<FKeyHandle> KeyHandles;
+		TArray<FKeyAttributes> InitialAttributes;
+		/** Same length as KeyHandles. */
+		TArray<FKeyAttributes> AttributesToSet;
+		double StartHeight = 0.0;
+	};
+	TMap<FCurveModelID, FCurveTangentScaleData> CachedCurveData;
 };
 }
 

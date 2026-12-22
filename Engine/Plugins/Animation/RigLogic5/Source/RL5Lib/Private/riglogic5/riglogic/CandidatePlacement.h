@@ -36,12 +36,18 @@ void placeCandidates(const StepLists<std::uint32_t>& before, Vector<std::uint32_
 std::uint32_t lowestUnplaced(const Vector<std::uint32_t>& position);
 
 // Every unplaced candidate follows an unplaced one, so following those from one of them revisits
-// a candidate: that one is on a cycle, not merely downstream of it.
+// a candidate: that one is on a cycle, not merely downstream of it, and a refusal over the cycle names its unit type.
 std::uint32_t cycleMember(const StepLists<std::uint32_t>& before, const Vector<std::uint32_t>& position, std::uint32_t start);
+
+// Per candidate 1 where it lies on a cycle of the unplaced candidates `before` relates (a strongly connected set of more
+// than one, or one following itself), 0 elsewhere: an unplaced candidate merely behind a cycle is on none.
+Vector<std::uint8_t> candidatesOnCycles(const StepLists<std::uint32_t>& before, const Vector<std::uint32_t>& position);
 
 // Places `placing`'s candidates, from a placing that left the cycle through `blocked`, a Prepare chunk declaring
 // reads on each cycle met split in turn: placed following its unit's Prepare chunks alone. Whether every candidate
-// is placed: false where a cycle holds no Prepare chunk left to split, which no split breaks.
+// is placed: false where a cycle holds no Prepare chunk left to split, which no split breaks; `before` then follows
+// every Prepare chunk declaring reads split, so its cycles are the ones no split opens, and `position` keeps the last
+// placing's, whose unplaced candidates hold every one of them.
 bool placeAroundPrepares(SplitPlacement* placing, std::uint32_t blocked);
 
 // Splices `placing`'s split Prepare chunks into its order where `splicesOf` finds them, each dispatch again a

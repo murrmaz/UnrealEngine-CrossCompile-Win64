@@ -700,9 +700,9 @@ namespace TedsContentBrowser::Private::Palettes
 		return BaseSource->MakeFilterMenu(MoveTemp(GetSearchBadges), MoveTemp(SetSearchBadges));
 	}
 
-	TOptional<UE::Editor::ContentBrowser::FSearchBadge> FPaletteContentSource::MakeSearchBadge(FStringView Key, FStringView Value) const
+	TOptional<UE::Editor::ContentBrowser::FSearchFilter> FPaletteContentSource::MakeSearchFilter(FStringView Key, FStringView Value) const
 	{
-		return BaseSource->MakeSearchBadge(Key, Value);
+		return BaseSource->MakeSearchFilter(Key, Value);
 	}
 
 	void Startup()

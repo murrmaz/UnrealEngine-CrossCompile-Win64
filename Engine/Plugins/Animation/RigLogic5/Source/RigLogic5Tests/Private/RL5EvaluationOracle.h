@@ -23,7 +23,7 @@ namespace rl5oracle
 {
 
 constexpr std::uint32_t kMagic = 0x58354C52u;
-constexpr std::uint32_t kVersion = 2u;
+constexpr std::uint32_t kVersion = 3u;
 constexpr std::uint32_t kFrameCount = 3u;
 
 // rl5::AddressSpace values: Control, Transform, BlendShapeWeight, AnimatedMap.
@@ -46,11 +46,10 @@ struct Header
 struct Case
 {
 	std::uint8_t requestedInstructionSet;
-	std::uint8_t rotationType;
 	std::uint8_t resolvedInstructionSet;
 	std::uint8_t resolvedFloatingPointType;
 	std::uint8_t resolvedFloatingPointModel;
-	std::uint8_t padding[3];
+	std::uint8_t padding[4];
 	std::uint32_t lod;
 };
 

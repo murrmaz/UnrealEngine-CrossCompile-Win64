@@ -20,6 +20,8 @@
 #include "Misc/ScopeExit.h"
 #include "PropertyPermissionList.h"
 #include "Settings/ContentBrowserSettings.h"
+#include "ToolsetRegistry/AssetHelpers.h"
+#include "UObject/UObjectGlobals.h"
 
 #include "Animation/AnimNode_Root.h"
 #include "Components/ChildActorComponent.h"
@@ -38,6 +40,7 @@
 #include "Tests/EnumConverterTest.h"
 #include "Tests/FunctionLibraryToolsetTest.h"
 #include "Tests/InterfaceToolsetTest.h"
+#include "Tests/ScopedFakePackageSave.h"
 #include "Tests/ToolsetJsonTest.h"
 #include "ToolsetRegistry/JsonConversion.h"
 #include "ToolsetRegistry/ToolsetJson.h"
@@ -63,6 +66,8 @@
 
 namespace
 {
+	using UE::Automation::FScopedFakePackageSave;
+
 	// Supplies a real UClass the destroyed-object tests can mark garbage; a native one cannot be, because
 	// MarkAsGarbage asserts the object is not rooted. The name must be unique per call: a fixed one trips
 	// CreateBlueprint's collision check on a second spec run in the same editor, since the Blueprint it
@@ -7425,6 +7430,33 @@ void FToolsetLibrarySpec::Define()
 		});
 	});
 
+	Describe(TEXT("CanonicalActorStateJson"), [this]()
+	{
+		It(TEXT("refuses a Blueprint default actor while a package is saving instead of gathering its components."), [this]()
+		{
+			// GetBlueprintAsset finds the Blueprint from its package, which the shared transient package would not resolve.
+			UPackage* Package = CreatePackage(*FString::Printf(TEXT("/Temp/ToolsetLibraryTest/CanonicalCdo_%s"), *FGuid::NewGuid().ToString()));
+			UBlueprint* Blueprint = FKismetEditorUtilities::CreateBlueprint(AActor::StaticClass(), Package, TEXT("BP_CanonicalCdo"), BPTYPE_Normal);
+			if (!TestNotNull(TEXT("Blueprint created"), Blueprint) || !TestNotNull(TEXT("Blueprint compiled"), Blueprint->GeneratedClass.Get()))
+			{
+				return;
+			}
+			AActor* DefaultActor = Blueprint->GeneratedClass->GetDefaultObject<AActor>();
+
+			UE::ToolsetRegistry::FToolCallExceptionHandler ExceptionHandler;
+			TSharedPtr<FJsonObject> State;
+			{
+				FScopedFakePackageSave Save;
+				ExceptionHandler.CaptureErrorsIn([&State, DefaultActor]()
+				{
+					State = UE::ToolsetRegistry::CanonicalActorStateJson(DefaultActor);
+				});
+			}
+			TestTrue(TEXT("Retryable error"), ExceptionHandler.GetException().Contains(TEXT("while a package is saving")));
+			TestTrue(TEXT("Empty state"), State.IsValid() && State->Values.IsEmpty());
+		});
+	});
+
 	Describe(TEXT("IsPathVisible"), [this]()
 	{
 		It(TEXT("returns true for a path with no visibility restrictions."), [this]()
@@ -8354,6 +8386,33 @@ void FToolsetLibraryNestedValueSpec::Define()
 			TestEqual(TEXT("Value written"), Obj->GuidKeyedMap.FindChecked(Key).Name, FString(TEXT("after")));
 		});
 	});
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FToolsetAssetHelpersSavingTest,
+	"AIAssistant.ToolsetRegistry.AssetHelpers.LoadAssetForDiffWhilePackageSaving",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FToolsetAssetHelpersSavingTest::RunTest(const FString& Parameters)
+{
+	UE::ToolsetRegistry::FToolCallExceptionHandler Handler;
+	UObject* Asset = nullptr;
+	{
+		// Stands in for a tool call serviced from SavePackage's slow-task progress.
+		const bool bWasSaving = UE::IsSavingPackage();
+		UE::SetIsSavingPackage(true);
+		ON_SCOPE_EXIT
+		{
+			UE::SetIsSavingPackage(bWasSaving);
+		};
+		Handler.CaptureErrorsIn([&Asset]()
+		{
+			Asset = UE::ToolsetRegistry::LoadAssetForDiff(TEXT("/Automation/NotLoaded.NotLoaded"), UObject::StaticClass());
+		});
+	}
+	TestNull(TEXT("Diff is refused"), Asset);
+	TestTrue(TEXT("Raises a retryable error"),
+		Handler.GetException().Contains(TEXT("cannot be diffed while a package is saving")));
+	return true;
 }
 
 #endif

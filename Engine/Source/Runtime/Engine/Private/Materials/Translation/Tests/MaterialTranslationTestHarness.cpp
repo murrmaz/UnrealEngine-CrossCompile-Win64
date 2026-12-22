@@ -9,7 +9,6 @@
 #include "Materials/MaterialExpressionConstant3Vector.h"
 #include "Materials/MaterialInstance.h"
 #include "Materials/Translation/MaterialEmitter.h"
-#include "Materials/Translation/MaterialMIRToHLSL.h"
 #include "Materials/Translation/MaterialTranslator.h"
 #include "Materials/Translation/MaterialModuleData.h"
 #include "Materials/Translation/MaterialUniforms.h"
@@ -187,7 +186,7 @@ namespace UE::MaterialTranslationTests
 			return false;
 		}
 
-		const FMaterialEmitter::FCustomOutputGroup* Group = MaterialTranslation::GetCustomOutputGroups(Translation.Module).FindByPredicate([](const FMaterialEmitter::FCustomOutputGroup& Candidate)
+		const FMaterialCustomOutputGroup* Group = MaterialTranslation::GetCustomOutputGroups(Translation.Module).FindByPredicate([](const FMaterialCustomOutputGroup& Candidate)
 		{
 			return Candidate.Name == OutputName;
 		});

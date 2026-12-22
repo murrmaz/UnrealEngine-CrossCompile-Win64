@@ -1,0 +1,52 @@
+// Copyright Epic Games, Inc. All Rights Reserved.
+// Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
+
+#include "/Engine/Private/Common.ush"
+#include "/Engine/Shared/SkinningCacheDefinitions.h"
+#include "/Engine/Shared/SkinningDefinitions.h"
+
+// Draws the triangles of a skeletal mesh LOD over its UVs into the primitive's tile of the Nanite deformation atlas (the viewport), writing
+// the blended morph position and normal deltas of the LOD's vertices. Nanite vertices of the same mesh sample the tile with their own UVs.
+
+ByteAddressBuffer MorphDeltas;
+Buffer<float2> TexCoords;
+Buffer<float> RestPositions;
+uint NumTexCoords;
+uint UVChannel;
+uint MorphDeltaOffset;			// In bytes
+uint PreviousMorphDeltaOffset;	// In bytes; MorphDeltaOffset without previous deltas
+
+void NaniteDeformationSplatVS(
+	uint VertexIndex : SV_VertexID,
+	out float3 OutPositionDelta : POSITION_DELTA,
+	out float3 OutTangentZDelta : TANGENT_Z_DELTA,
+	out float3 OutPreviousPositionDelta : PREVIOUS_POSITION_DELTA,
+	out float3 OutRestPosition : REST_POSITION,
+	out float4 OutPosition : SV_POSITION)
+{
+	const float2 UV = TexCoords[VertexIndex * NumTexCoords + UVChannel];
+
+	const uint VertexOffset = VertexIndex * (SKINNING_CACHE_NUM_MORPH_DELTA_FLOATS * 4u);
+	OutPositionDelta = asfloat(MorphDeltas.Load3(MorphDeltaOffset + VertexOffset));
+	OutTangentZDelta = asfloat(MorphDeltas.Load3(MorphDeltaOffset + VertexOffset + 12u));
+	OutPreviousPositionDelta = asfloat(MorphDeltas.Load3(PreviousMorphDeltaOffset + VertexOffset));
+	OutRestPosition = float3(RestPositions[VertexIndex * 3u], RestPositions[VertexIndex * 3u + 1u], RestPositions[VertexIndex * 3u + 2u]);
+	OutPosition = float4(UV.x * 2.0f - 1.0f, 1.0f - UV.y * 2.0f, 0.0f, 1.0f);
+}
+
+void NaniteDeformationSplatPS(
+	float3 PositionDelta : POSITION_DELTA,
+	float3 TangentZDelta : TANGENT_Z_DELTA,
+	float3 PreviousPositionDelta : PREVIOUS_POSITION_DELTA,
+	float3 RestPosition : REST_POSITION,
+	out float4 OutPositionDelta : SV_Target0,
+	out float4 OutTangentZDelta : SV_Target1,
+	out float4 OutPreviousPositionDelta : SV_Target2)
+{
+	// w: the size of the texel on the rest surface along x and along y, for the curvature of the deltas (NaniteDeformationCurvature.usf).
+	// Above 0, as 0 is a texel no triangle covers.
+	const float MinTexelSize = 1e-4f;
+	OutPositionDelta = float4(PositionDelta, max(length(ddx(RestPosition)), MinTexelSize));
+	OutTangentZDelta = float4(TangentZDelta, max(length(ddy(RestPosition)), MinTexelSize));
+	OutPreviousPositionDelta = float4(PreviousPositionDelta, 1.0f);
+}

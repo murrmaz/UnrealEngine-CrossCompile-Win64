@@ -14,6 +14,7 @@
 #include "../Matrices.ush"
 #include "../CurveSkinning/CurveSkinningSceneDataDecode.ush"
 #include "NaniteCloth.ush"
+#include "NaniteDeformationAtlas.ush"
 
 #define NANITE_VOXEL_FAST_INVERSE	0	// TODO: Assumes orthonormal. Not generally safe
 
@@ -92,6 +93,18 @@ FNanitePostDeformVertex DeformLocalNaniteVoxelVertex(FReconstructedVoxelData Vox
 	return Output;
 }
 
+// The UV of a vertex in the channel the primitive's deformation atlas tile is laid out over. Channel 0 is always decoded with the vertex.
+float2 GetNaniteDeformationUV(FSkinningHeader SkinningHeader, FCluster Cluster, FNaniteLocalVertex Vertex)
+{
+	float2 UV = Vertex.RawAttributeData.TexCoords[0];
+	BRANCH
+	if (SkinningHeader.NaniteDeformationUVChannel != 0u)
+	{
+		UV = DecodeNaniteTexCoord(Cluster, Vertex.VertIndex, SkinningHeader.NaniteDeformationUVChannel);
+	}
+	return UV;
+}
+
 FNanitePostDeformVertex DeformLocalNaniteVertex(FPrimitiveSceneData PrimitiveData, FInstanceSceneData InstanceData, FInstanceViewData InstanceViewData, FCluster Cluster, FNaniteLocalVertex Input)
 {
 	FNanitePostDeformVertex Output;
@@ -115,11 +128,24 @@ FNanitePostDeformVertex DeformLocalNaniteVertex(FPrimitiveSceneData PrimitiveDat
 		FBoneInfluenceHeader BoneInfluenceHeader = GetBoneInfluenceHeader(Cluster);
 		const FNaniteTangentBasis RestTangentBasis = Output.TangentBasis;
 
+		// Morph targets move the vertex before cloth and skinning
+		float3 PointLocal = Input.Position;
+		float3 PrevPointLocal = Input.PrevPosition;
+		BRANCH
+		if (SkinningHeader.bHasNaniteDeformation)
+		{
+			const float2 DeformationUV = GetNaniteDeformationUV(SkinningHeader, Cluster, Input);
+			const float3 PositionDelta = SampleNaniteDeformationAtlas(SkinningHeader, DeformationUV);
+			PointLocal += PositionDelta;
+			PrevPointLocal += SampleNaniteDeformationPreviousAtlas(SkinningHeader, DeformationUV, PositionDelta);
+			ApplyNaniteDeformationNormal(SkinningHeader, DeformationUV, Output.TangentBasis.TangentZ, Output.TangentBasis.TangentXAndSign.xyz);
+		}
+
 	#if USE_NANITE_CLOTH
 		// Nanite cloth, evaluated first: vertices that fully follow the simulation skip skinning
 		FNaniteClothResult Cloth = (FNaniteClothResult)0;
 		BRANCH
-		if (Cluster.ClothDataOffset != 0u && SkinningHeader.bHasNaniteCloth)
+		if (Cluster.DeformationDataOffset != 0u && SkinningHeader.bHasNaniteCloth)
 		{
 			Cloth = EvaluateNaniteCloth(SkinningHeader, Cluster, Input.VertIndex);
 		}
@@ -147,13 +173,13 @@ FNanitePostDeformVertex DeformLocalNaniteVertex(FPrimitiveSceneData PrimitiveDat
 				DecodeVertexBoneInfluence(BoneInfluenceHeader, Input.VertIndex, InfluenceIndex, BoneIndex, BoneWeight);
 
 				const float4x3 BoneTransform = LoadSkinningBoneTransform(CurrBoneTransformOffset + BoneIndex);
-				SkinnedPosition	+= mul(float4(Input.Position, 1.0f), BoneTransform) * BoneWeight;
+				SkinnedPosition	+= mul(float4(PointLocal, 1.0f), BoneTransform) * BoneWeight;
 				SkinnedNormal	+= mul(Output.TangentBasis.TangentZ, (float3x3)BoneTransform) * BoneWeight;
 				SkinnedTangent	+= mul(Output.TangentBasis.TangentXAndSign.xyz, (float3x3)BoneTransform) * BoneWeight;
 
 				// Skin the prev position, too (NOTE: this should DCE unless base pass velocity is enabled)
 				const float4x3 PrevBoneTransform = LoadSkinningBoneTransform(PrevBoneTransformOffset + BoneIndex);
-				PrevSkinnedPosition	+= mul(float4(Input.PrevPosition, 1.0f), PrevBoneTransform) * BoneWeight;
+				PrevSkinnedPosition	+= mul(float4(PrevPointLocal, 1.0f), PrevBoneTransform) * BoneWeight;
 			}
 
 			Output.TangentBasis.TangentZ = SkinnedNormal;
@@ -402,8 +428,30 @@ ENCODED_VELOCITY_TYPE CalculateNaniteVelocity(FNaniteView NaniteView, FInstanceS
 				const uint CurrBoneTransformOffset = GetSkinningBoneTransformOffset(SkinningHeader, InstanceData.SkinningData, false);
 				const uint PrevBoneTransformOffset = GetSkinningBoneTransformOffset(SkinningHeader, InstanceData.SkinningData, true);
 
+				// Morph targets, as DeformLocalNaniteVertex applies them: the triangle was rasterized at the morphed positions
+				float3 PrevPointLocal[3];
+				PrevPointLocal[0] = PointLocal[0];
+				PrevPointLocal[1] = PointLocal[1];
+				PrevPointLocal[2] = PointLocal[2];
+
+				BRANCH
+				if (SkinningHeader.bHasNaniteDeformation)
+				{
+					FNaniteLocalVertex LocalVerts[3];
+					FetchClusterNaniteVerts<3>(Cluster, TriIndices, 1u, true, LocalVerts);
+
+					UNROLL
+					for (uint i = 0; i < 3; ++i)
+					{
+						const float2 DeformationUV = GetNaniteDeformationUV(SkinningHeader, Cluster, LocalVerts[i]);
+						const float3 PositionDelta = SampleNaniteDeformationAtlas(SkinningHeader, DeformationUV);
+						PointLocal[i] += PositionDelta;
+						PrevPointLocal[i] += SampleNaniteDeformationPreviousAtlas(SkinningHeader, DeformationUV, PositionDelta);
+					}
+				}
+
 				// Nanite cloth, evaluated first: triangles that fully follow the simulation skip skinning
-				const bool bHasCloth = Cluster.ClothDataOffset != 0u && SkinningHeader.bHasNaniteCloth;
+				const bool bHasCloth = Cluster.DeformationDataOffset != 0u && SkinningHeader.bHasNaniteCloth;
 				FNaniteClothResult Cloth[3];
 				Cloth[0] = (FNaniteClothResult)0;
 				Cloth[1] = (FNaniteClothResult)0;
@@ -503,9 +551,9 @@ ENCODED_VELOCITY_TYPE CalculateNaniteVelocity(FNaniteView NaniteView, FInstanceS
 					PreviousBoneTransform[1] = LoadSkinningBoneTransform(PrevBoneTransformOffset + BoneIndex1);
 					PreviousBoneTransform[2] = LoadSkinningBoneTransform(PrevBoneTransformOffset + BoneIndex2);
 
-					PrevPostDeformPos += mul(float4(PointLocal[0], 1.0f), PreviousBoneTransform[0]) * (BoneWeight0 * PrevSkinnedWeight.x);
-					PrevPostDeformPos += mul(float4(PointLocal[1], 1.0f), PreviousBoneTransform[1]) * (BoneWeight1 * PrevSkinnedWeight.y);
-					PrevPostDeformPos += mul(float4(PointLocal[2], 1.0f), PreviousBoneTransform[2]) * (BoneWeight2 * PrevSkinnedWeight.z);
+					PrevPostDeformPos += mul(float4(PrevPointLocal[0], 1.0f), PreviousBoneTransform[0]) * (BoneWeight0 * PrevSkinnedWeight.x);
+					PrevPostDeformPos += mul(float4(PrevPointLocal[1], 1.0f), PreviousBoneTransform[1]) * (BoneWeight1 * PrevSkinnedWeight.y);
+					PrevPostDeformPos += mul(float4(PrevPointLocal[2], 1.0f), PreviousBoneTransform[2]) * (BoneWeight2 * PrevSkinnedWeight.z);
 				}
 
 			#if USE_NANITE_CLOTH

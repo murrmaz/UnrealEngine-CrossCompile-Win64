@@ -227,34 +227,34 @@ void FBridgeTransformPolicyDefaultsTests::Define()
 				return;
 			}
 			Fixture.CVars.SetInt(TEXT("SceneGraph.Predicts.OriginTransformRead"), 0);
-			int32 Begins = 0;
-			int32 Ends = 0;
-			bool bReadsMatched = true;
-			bool bSawPose = false;
+			const TSharedRef<int32> Begins = MakeShared<int32>(0);
+			const TSharedRef<int32> Ends = MakeShared<int32>(0);
+			const TSharedRef<bool> bReadsMatched = MakeShared<bool>(true);
+			const TSharedRef<bool> bSawPose = MakeShared<bool>(false);
 			ON_SCOPE_EXIT
 			{
 				ClientProbe->OnRunBegin = nullptr;
 				ClientProbe->OnRunEnd = nullptr;
 			};
-			ClientProbe->OnRunBegin = [this, &Begins, &bReadsMatched, &bSawPose](uint64, bool)
+			ClientProbe->OnRunBegin = [this, Begins, bReadsMatched, bSawPose](uint64, bool)
 			{
-				++Begins;
+				++*Begins;
 				const FTransform Expected = ClientTransform->GetGlobalFTransformDirect();
-				bReadsMatched &= ClientTransform->GetGlobalFTransform().Equals(Expected);
-				bSawPose |= !Expected.Equals(FTransform::Identity);
+				*bReadsMatched &= ClientTransform->GetGlobalFTransform().Equals(Expected);
+				*bSawPose |= !Expected.Equals(FTransform::Identity);
 			};
-			ClientProbe->OnRunEnd = [&Ends](uint64, bool)
+			ClientProbe->OnRunEnd = [Ends](uint64, bool)
 			{
-				++Ends;
+				++*Ends;
 			};
 			for (int32 Tick = 0; Tick < 120; ++Tick)
 			{
 				Fixture.Tick();
 			}
-			TestTrue(TEXT("client entered predicted handler"), Begins > 0);
-			TestTrue(TEXT("allowed handler completed"), Ends > 0);
-			TestTrue(TEXT("nonidentity pose distinguishes a refused read"), bSawPose);
-			TestTrue(TEXT("every read saw the bridged pose"), bReadsMatched);
+			TestTrue(TEXT("client entered predicted handler"), *Begins > 0);
+			TestTrue(TEXT("allowed handler completed"), *Ends > 0);
+			TestTrue(TEXT("nonidentity pose distinguishes a refused read"), *bSawPose);
+			TestTrue(TEXT("every read saw the bridged pose"), *bReadsMatched);
 		});
 
 		It("pawn read policy -1 falls back to rejecting native predicted read", [this, CheckDefaults]()
@@ -269,30 +269,30 @@ void FBridgeTransformPolicyDefaultsTests::Define()
 				return;
 			}
 			Fixture.CVars.SetInt(TEXT("SceneGraph.Predicts.OriginTransformRead"), 0);
-			int32 Begins = 0;
-			int32 Ends = 0;
+			const TSharedRef<int32> Begins = MakeShared<int32>(0);
+			const TSharedRef<int32> Ends = MakeShared<int32>(0);
 			AddExpectedError(TEXT("under its predicts access policy"), EAutomationExpectedErrorFlags::Contains, 0);
 			ON_SCOPE_EXIT
 			{
 				ClientProbe->OnRunBegin = nullptr;
 				ClientProbe->OnRunEnd = nullptr;
 			};
-			ClientProbe->OnRunBegin = [this, &Begins](uint64, bool)
+			ClientProbe->OnRunBegin = [this, Begins](uint64, bool)
 			{
-				++Begins;
+				++*Begins;
 				ClientTransform->GetGlobalFTransform();
 			};
-			ClientProbe->OnRunEnd = [&Ends](uint64, bool)
+			ClientProbe->OnRunEnd = [Ends](uint64, bool)
 			{
-				++Ends;
+				++*Ends;
 			};
 			for (int32 Tick = 0; Tick < 120; ++Tick)
 			{
 				Fixture.Tick();
 			}
-			TestTrue(TEXT("client entered predicted handler"), Begins > 0);
-			TestTrue(TEXT("the runtime error aborted only its own run: later runs entered the handler"), Begins > 1);
-			TestEqual(TEXT("rejected handler did not complete"), Ends, 0);
+			TestTrue(TEXT("client entered predicted handler"), *Begins > 0);
+			TestTrue(TEXT("the runtime error aborted only its own run: later runs entered the handler"), *Begins > 1);
+			TestEqual(TEXT("rejected handler did not complete"), *Ends, 0);
 		});
 
 		It("default rejects native predicted write", [this, CheckDefaults]()
@@ -302,40 +302,40 @@ void FBridgeTransformPolicyDefaultsTests::Define()
 				return;
 			}
 			Fixture.CVars.SetInt(TEXT("SceneGraph.Predicts.OriginTransformWrite"), 0);
-			int32 Begins = 0;
-			int32 Ends = 0;
-			FTransform Before;
-			FTransform After;
+			const TSharedRef<int32> Begins = MakeShared<int32>(0);
+			const TSharedRef<int32> Ends = MakeShared<int32>(0);
+			const TSharedRef<FTransform> Before = MakeShared<FTransform>();
+			const TSharedRef<FTransform> After = MakeShared<FTransform>();
 			AddExpectedError(TEXT("<predicts> code can't write the transform of "), EAutomationExpectedErrorFlags::Contains, 0);
 			ON_SCOPE_EXIT
 			{
 				ClientProbe->OnRunBegin = nullptr;
 				ClientProbe->OnRunEnd = nullptr;
 			};
-			ClientProbe->OnRunBegin = [this, &Begins, &Before, &After](uint64, bool)
+			ClientProbe->OnRunBegin = [this, Begins, Before, After](uint64, bool)
 			{
-				++Begins;
-				Before = ClientTransform->GetGlobalFTransformDirect();
+				++*Begins;
+				*Before = ClientTransform->GetGlobalFTransformDirect();
 				ON_SCOPE_EXIT
 				{
-					After = ClientTransform->GetGlobalFTransformDirect();
+					*After = ClientTransform->GetGlobalFTransformDirect();
 				};
-				FTransform Changed = Before;
+				FTransform Changed = *Before;
 				Changed.AddToTranslation(FVector(500.0, 0.0, 0.0));
 				ClientTransform->SetGlobalFTransform(Changed);
 			};
-			ClientProbe->OnRunEnd = [&Ends](uint64, bool)
+			ClientProbe->OnRunEnd = [Ends](uint64, bool)
 			{
-				++Ends;
+				++*Ends;
 			};
 			for (int32 Tick = 0; Tick < 120; ++Tick)
 			{
 				Fixture.Tick();
 			}
-			TestTrue(TEXT("client entered predicted handler"), Begins > 0);
-			TestTrue(TEXT("the runtime error aborted only its own run: later runs entered the handler"), Begins > 1);
-			TestEqual(TEXT("rejected handler did not complete"), Ends, 0);
-			TestTrue(TEXT("refused write did not change transform"), Before.Equals(After));
+			TestTrue(TEXT("client entered predicted handler"), *Begins > 0);
+			TestTrue(TEXT("the runtime error aborted only its own run: later runs entered the handler"), *Begins > 1);
+			TestEqual(TEXT("rejected handler did not complete"), *Ends, 0);
+			TestTrue(TEXT("refused write did not change transform"), Before->Equals(*After));
 		});
 
 		It("default rejects Verse predicted setter", [this, CheckDefaults]()
@@ -345,8 +345,8 @@ void FBridgeTransformPolicyDefaultsTests::Define()
 				return;
 			}
 			Fixture.CVars.SetInt(TEXT("SceneGraph.Predicts.OriginTransformWrite"), 0);
-			int32 Begins = 0;
-			int32 Ends = 0;
+			const TSharedRef<int32> Begins = MakeShared<int32>(0);
+			const TSharedRef<int32> Ends = MakeShared<int32>(0);
 			AddExpectedError(TEXT("<predicts> code can't write the transform of "), EAutomationExpectedErrorFlags::Contains, 0);
 			ON_SCOPE_EXIT
 			{
@@ -355,22 +355,22 @@ void FBridgeTransformPolicyDefaultsTests::Define()
 				ClientProbe->OnRunEnd = nullptr;
 			};
 			ClientProbe->OriginWriteEntity = ClientTransform->GetEntity();
-			ClientProbe->OnRunBegin = [&Begins](uint64, bool)
+			ClientProbe->OnRunBegin = [Begins](uint64, bool)
 			{
-				++Begins;
+				++*Begins;
 			};
-			ClientProbe->OnRunEnd = [&Ends](uint64, bool)
+			ClientProbe->OnRunEnd = [Ends](uint64, bool)
 			{
-				++Ends;
+				++*Ends;
 			};
 			for (int32 Tick = 0; Tick < 120; ++Tick)
 			{
 				Fixture.Tick();
 			}
 			const int32 Writes = ClientProbe->CountAccesses(EPredictedTransformTarget::OriginWrite, false) + ClientProbe->CountAccesses(EPredictedTransformTarget::OriginWrite, true);
-			TestTrue(TEXT("client entered predicted handler"), Begins > 0);
-			TestTrue(TEXT("the runtime error aborted only its own run: later runs entered the handler"), Begins > 1);
-			TestEqual(TEXT("rejected handler did not complete"), Ends, 0);
+			TestTrue(TEXT("client entered predicted handler"), *Begins > 0);
+			TestTrue(TEXT("the runtime error aborted only its own run: later runs entered the handler"), *Begins > 1);
+			TestEqual(TEXT("rejected handler did not complete"), *Ends, 0);
 			TestEqual(TEXT("Verse setter did not return to record an access"), Writes, 0);
 		});
 	});

@@ -13,7 +13,9 @@
 #include <n2io/Macros.h>
 
 N2IO_IGNORE_STDLIB_WARNINGS_PUSH
+#include <climits>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <utility>
 N2IO_IGNORE_STDLIB_WARNINGS_POP
@@ -78,5 +80,19 @@ inline void addNote(Report& report, Report::Code code, const char* note) {
 inline void addNote(Report& report, Report::Code code, const pma::String<char>& note) {
     report.add(code, av::ConstArrayView<char>{note.data(), note.size()});
 }
+
+namespace impl {
+
+// The %.*s precision a name of `length` bytes prints at, at most `Width`:
+// a length-prefixed name ends at no NUL, so the precision is its one bound,
+// and a length cast to int past INT_MAX can turn negative, which reads to a
+// NUL.
+template<std::size_t Width>
+int printedLength(std::uint64_t length) {
+    static_assert(Width <= static_cast<std::size_t>(INT_MAX), "a precision is an int");
+    return static_cast<int>(length < Width ? length : Width);
+}
+
+}  // namespace impl
 
 }  // namespace dna3tools

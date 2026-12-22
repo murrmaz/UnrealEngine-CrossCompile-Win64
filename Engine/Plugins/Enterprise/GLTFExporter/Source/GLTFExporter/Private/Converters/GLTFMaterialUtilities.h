@@ -8,6 +8,8 @@
 
 #if WITH_EDITOR
 #include "MaterialExpressionIO.h"
+#include "MaterialPropertyEx.h"
+#include "MaterialShared.h"
 #endif
 
 struct FMaterialAnalysisResult;
@@ -40,6 +42,21 @@ struct FGLTFPropertyBakeOutput
 	FLinearColor ConstantValue;
 };
 
+// Caches per-material MIR analysis results across a single glTF export so each material builds MIR at most once.
+struct FGLTFMaterialAnalysisCache
+{
+#if WITH_EDITOR
+	struct FEntry
+	{
+		TMap<FMaterialPropertyEx, FMaterialAnalysisResult> Properties;
+		bool bNeedsMeshData = false;
+		bool bBuildFailed = false;
+	};
+
+	TMap<const UMaterialInterface*, FEntry> Entries;
+#endif
+};
+
 struct FGLTFMaterialUtilities
 {
 	static UMaterialInterface* GetDefaultMaterial();
@@ -49,14 +66,14 @@ struct FGLTFMaterialUtilities
 	static EMaterialShadingModel GetRichestShadingModel(const FMaterialShadingModelField& ShadingModels);
 	static FString ShadingModelsToString(const FMaterialShadingModelField& ShadingModels);
 
-	static bool NeedsMeshData(const UMaterialInterface* Material);
-	static bool NeedsMeshData(const TArray<const UMaterialInterface*>& Materials);
+	static bool NeedsMeshData(const UMaterialInterface* Material, FGLTFMaterialAnalysisCache* AnalysisCache = nullptr);
+	static bool NeedsMeshData(const TArray<const UMaterialInterface*>& Materials, FGLTFMaterialAnalysisCache* AnalysisCache = nullptr);
 
 	/** True if the material was produced by the Interchange glTF importer, meaning it can be re-exported
 	 *  directly from its import parameters instead of being baked. See FGLTFImportMaterialMatchMakingHelper. */
 	static bool IsGLTFImportedMaterial(const UMaterialInterface* Material);
 
-	static EMaterialShadingModel GetShadingModel(const UMaterialInterface* Material, FString& OutMessage);
+	static EMaterialShadingModel GetShadingModel(const UMaterialInterface* Material, FString& OutMessage, FGLTFMaterialAnalysisCache* AnalysisCache = nullptr);
 
 	static TextureAddress ToTextureAddress(float Value);
 	static float FromTextureWrap(EGLTFJsonTextureWrap Value);
@@ -95,11 +112,11 @@ struct FGLTFMaterialUtilities
 	static UTexture* GetTextureFromSample(const UMaterialInterface* Material, const UMaterialExpressionTextureSample* SampleExpression);
 
 	static bool TryGetTextureCoordinateIndex(const UMaterialExpressionTextureSample* TextureSample, int32& OutTexCoord, FGLTFJsonTextureTransform& OutTransform);
-	static void GetAllTextureCoordinateIndices(const UMaterialInterface* Material, const FMaterialPropertyEx& Property, FGLTFIndexArray& OutTexCoords);
+	static void GetAllTextureCoordinateIndices(const UMaterialInterface* Material, const FMaterialPropertyEx& Property, FGLTFIndexArray& OutTexCoords, FGLTFMaterialAnalysisCache* AnalysisCache = nullptr);
 
-	static void AnalyzeMaterialProperty(const UMaterialInterface* Material, const FMaterialPropertyEx& InProperty, FMaterialAnalysisResult& OutAnalysis);
+	static void AnalyzeMaterialProperty(const UMaterialInterface* Material, const FMaterialPropertyEx& InProperty, FMaterialAnalysisResult& OutAnalysis, FGLTFMaterialAnalysisCache* AnalysisCache = nullptr);
 
-	static FMaterialShadingModelField EvaluateShadingModelExpression(const UMaterialInterface* Material);
+	static FMaterialShadingModelField EvaluateShadingModelExpression(const UMaterialInterface* Material, FGLTFMaterialAnalysisCache* AnalysisCache = nullptr);
 private:
 
 	template<typename ExpressionType>

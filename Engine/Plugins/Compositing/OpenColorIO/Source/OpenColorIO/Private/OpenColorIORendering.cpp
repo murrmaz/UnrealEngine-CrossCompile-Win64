@@ -238,6 +238,11 @@ bool FOpenColorIORendering::ApplyColorTransform(UWorld* InWorld, const FOpenColo
 {
 	check(IsInGameThread());
 
+	if (!InWorld || !InWorld->Scene)
+	{
+		return false;
+	}
+
 	if (!ensureMsgf(InTexture, TEXT("Can't apply color transform - Invalid Input Texture")))
 	{
 		return false;

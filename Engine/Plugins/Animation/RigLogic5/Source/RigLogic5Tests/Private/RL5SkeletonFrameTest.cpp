@@ -29,12 +29,12 @@
 #include "Engine/Engine.h"
 #include "Engine/SkeletalMesh.h"
 #include "HAL/CriticalSection.h"
-#include "HAL/PlatformTime.h"
 #include "IMessageLogListing.h"
 #include "Logging/LogVerbosity.h"
 #include "Logging/MessageLog.h"
 #include "Logging/TokenizedMessage.h"
 #include "MessageLogModule.h"
+#include "Misc/App.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/MemStack.h"
 #include "Misc/OutputDevice.h"
@@ -337,15 +337,15 @@ namespace UE::RL5Module::SkeletonFrameTests
 			NumCompared, Angle, FRL5SkeletonFrame::MaxReferenceAngle);
 	}
 
-	// A bound node's outcome in the debug line's words, the hand on a bone or not.
+	// A bound node's outcome in the debug line's words, the hand on a bone or not: the rig writes its translation X alone.
 	static FString BoundLine(bool bHand)
 	{
-		return FString::Printf(TEXT("bound: rig LOD 0 of 1 writes %d joints, 0 morph target curves, 0 animated map curves"), bHand ? 1 : 0);
+		return FString::Printf(TEXT("bound: rig LOD 0 of 1 writes %d joints, 0 morph target curves, 0 animated map curves; joints by attributes written: 0 all, 0 translation and rotation, 0 rotation alone, %d other, 0 none"), bHand ? 1 : 0, bHand ? 1 : 0);
 	}
 
 	static FString BoundLogged(bool bHand)
 	{
-		return FString::Printf(TEXT("bound: rig LOD count 1; LOD 0 writes %d joints, 0 morph target curves, 0 animated map curves"), bHand ? 1 : 0);
+		return FString::Printf(TEXT("bound: rig LOD count 1; LOD 0 writes %d joints, 0 morph target curves, 0 animated map curves; joints by attributes written: 0 all, 0 translation and rotation, 0 rotation alone, %d other, 0 none"), bHand ? 1 : 0, bHand ? 1 : 0);
 	}
 
 	// One pair through a node of its own: the mapping's finding, the node's outcome in its debug line and, from
@@ -370,8 +370,8 @@ namespace UE::RL5Module::SkeletonFrameTests
 		FAnimNode_RL5 Node;
 		FBindLog Log;
 		Fixture.Start(Node, Source);
-		Node.PreUpdate(Fixture.AnimInstance.Get());
-		Node.PreUpdate(Fixture.AnimInstance.Get());
+		FRL5SharedRigsTestSeam::BindAtFrameEnd();
+		FRL5SharedRigsTestSeam::BindAtFrameEnd();
 		Test.TestTrue(*FString::Printf(TEXT("%s: the node is bound exactly when it should be, and its binds make no rig instance"), What), Node.IsBound() == bBound && FRL5SharedRigsTestSeam::GetRigInstance(Node) == nullptr);
 		const int32 Hand = Fixture.Mesh->GetRefSkeleton().FindBoneIndex(Joints()[HandJoint].Name);
 		const FString Line = bBound ? BoundLine(Hand != INDEX_NONE) : Refusal(NumCompared, Angle);
@@ -426,7 +426,7 @@ namespace UE::RL5Module::SkeletonFrameTests
 			return Test.TestTrue(TEXT("its residency"), Residency.IsValid());
 		}
 
-		// Frame ends at NowSeconds, each behind MeshLOD told with the mesh and the held reads landed, until Done.
+		// Frame ends at NowSeconds, each behind MeshLOD reported with the mesh and the held reads landed, until Done.
 		void EndFrames(int32 MeshLOD, double NowSeconds, TFunctionRef<bool()> Done)
 		{
 			for (int32 Frame = 0; Frame < 8 && !Done(); ++Frame)
@@ -444,8 +444,8 @@ namespace UE::RL5Module::SkeletonFrameTests
 			}
 		}
 
-		// The rig stands from FirstLOD, the mesh's mapping published from it, nothing in flight: told as a node at that
-		// mesh LOD tells it.
+		// The rig stands from FirstLOD, the mesh's mapping published from it, nothing in flight: reported as a node at that
+		// mesh LOD reports it.
 		bool StandFrom(FAutomationTestBase& Test, uint32 FirstLOD, double NowSeconds)
 		{
 			EndFrames(static_cast<int32>(FirstLOD), NowSeconds, [this, FirstLOD]() { return IsStandingFrom(FirstLOD); });
@@ -680,7 +680,7 @@ bool FRL5SkeletonFrameOnlyRotationsAChangeOfFrameMovesAreSeen::RunTest(const FSt
 		}
 	}
 	{
-		// A root is told by its own entry, wherever that is stored: on a bone under another, the root joint whose
+		// A root is known by its own entry, wherever that is stored: on a bone under another, the root joint whose
 		// entry is the first of a second unit is left out - read at that position of the first unit it would
 		// be the neck's, a joint with a parent, and make eight.
 		const TCHAR* What = TEXT("a root joint stored in a second unit, on a bone under another");
@@ -759,14 +759,14 @@ bool FRL5SkeletonFrameASkeletonInAnotherJointFrameIsRefused::RunTest(const FStri
 					Modifier.UpdateRefPoseTransform(Bone, InTheRigsFrame[Bone]);
 				}
 			}
-			Node.PreUpdate(Fixture.AnimInstance.Get());
+			FRL5SharedRigsTestSeam::BindAtFrameEnd();
 			TestFalse(TEXT("the mesh rebuilt in the rig's frame, before its anim instance initializes again: not bound"), Node.IsBound());
 			Node.OnInitializeAnimInstance(&Fixture.Proxy, Fixture.AnimInstance.Get());
 			TestEqualSensitive(TEXT("the mesh rebuilt in the rig's frame, its anim instance initialized again: its new holder's mapping is being made"), DebugLineOf(Node, Fixture.AnimInstance.Get()), Pending);
 			TestTrue(TEXT("the mesh rebuilt in the rig's frame: the frame ends behind its bind publish its mapping"), Fixture.Mapping(*this).IsValid());
 			{
 				FBindLog Log;
-				Node.PreUpdate(Fixture.AnimInstance.Get());
+				FRL5SharedRigsTestSeam::BindAtFrameEnd();
 				TestTrue(TEXT("the mesh rebuilt in the rig's frame: bound"), Node.IsBound());
 				TestEqualSensitive(TEXT("the mesh rebuilt in the rig's frame: the debug line"), DebugLineOf(Node, Fixture.AnimInstance.Get()), Bound);
 				Fixture.Evaluate(Node);
@@ -785,7 +785,7 @@ bool FRL5SkeletonFrameASkeletonInAnotherJointFrameIsRefused::RunTest(const FStri
 			Node.OnInitializeAnimInstance(&Fixture.Proxy, Fixture.AnimInstance.Get());
 			TestEqualSensitive(TEXT("the mesh back in its own frame, its anim instance initialized again: its new holder's mapping is being made"), DebugLineOf(Node, Fixture.AnimInstance.Get()), Pending);
 			TestTrue(TEXT("the mesh back in its own frame: the frame ends behind its bind publish its mapping"), Fixture.Mapping(*this).IsValid());
-			Node.PreUpdate(Fixture.AnimInstance.Get());
+			FRL5SharedRigsTestSeam::BindAtFrameEnd();
 			TestTrue(TEXT("the mesh back in its own frame: not bound, no rig instance"), !Node.IsBound() && FRL5SharedRigsTestSeam::GetRigInstance(Node) == nullptr);
 			const TStrongObjectPtr<UDNA3Asset> InTheSkeletonsFrame(NewObject<UDNA3Asset>(GetTransientPackage(), NAME_None, RF_Transient));
 			if (TestTrue(TEXT("an asset takes the rig in the skeleton's frame"), InTheSkeletonsFrame->Import(Rig.ToSharedRef())))
@@ -794,8 +794,8 @@ bool FRL5SkeletonFrameASkeletonInAnotherJointFrameIsRefused::RunTest(const FStri
 				FBindLog Log;
 				Fixture.UserData->DNA3Asset = InTheSkeletonsFrame.Get();
 				Node.CacheBones_AnyThread(FAnimationCacheBonesContext(&Fixture.Proxy));
-				Node.PreUpdate(Fixture.AnimInstance.Get());
-				Node.PreUpdate(Fixture.AnimInstance.Get());
+				FRL5SharedRigsTestSeam::BindAtFrameEnd();
+				FRL5SharedRigsTestSeam::BindAtFrameEnd();
 				TestTrue(TEXT("the rig in the skeleton's frame on the same mesh: bound"), Node.IsBound());
 				TestEqualSensitive(TEXT("the rig in the skeleton's frame on the same mesh: the debug line"), DebugLineOf(Node, Fixture.AnimInstance.Get()), Bound);
 				Fixture.Evaluate(Node);
@@ -899,7 +899,7 @@ bool FRL5SkeletonFrameTheVerdictIsTheWholeRigs::RunTest(const FString& Parameter
 		Turn(Pose[Joint], FVector::ZAxisVector, 90.0);
 	}
 	FStreamedJoints On;
-	const double Now = FPlatformTime::Seconds();
+	const double Now = FApp::GetCurrentTime();
 	if (!On.Build(*this, AuthorJoints(*this, false, Joints(), true), Pose, EDNA3EvictionPolicy::Never) || !On.StandFrom(*this, 1u, Now))
 	{
 		return false;
@@ -911,7 +911,7 @@ bool FRL5SkeletonFrameTheVerdictIsTheWholeRigs::RunTest(const FString& Parameter
 	Source.Pose = On.Fixture.PosedSource();
 	FAnimNode_RL5 Node;
 	On.Fixture.Start(Node, Source);
-	Node.PreUpdate(On.Fixture.AnimInstance.Get());
+	FRL5SharedRigsTestSeam::BindAtFrameEnd();
 	TestTrue(TEXT("with the coarsest LOD alone resident the node binds"), Node.IsBound());
 	On.Fixture.Evaluate(Node);
 	TestTrue(TEXT("with the coarsest LOD alone resident the node evaluates the rig"), FRL5SharedRigsTestSeam::GetRigInstance(Node) != nullptr);
@@ -921,7 +921,7 @@ bool FRL5SkeletonFrameTheVerdictIsTheWholeRigs::RunTest(const FString& Parameter
 		return false;
 	}
 	TestTrue(TEXT("LOD 0 arrived: the verdict is the whole rig's, seven bones compared, in the frame"), IsVerdict(On.GetHolder(), 7, 0.0) && On.GetHolder().IsSkeletonInRigFrame());
-	Node.PreUpdate(On.Fixture.AnimInstance.Get());
+	FRL5SharedRigsTestSeam::BindAtFrameEnd();
 	On.Fixture.Evaluate(Node);
 	TestTrue(TEXT("LOD 0 arrived: the node stays bound and evaluates"), Node.IsBound() && FRL5SharedRigsTestSeam::GetRigInstance(Node) != nullptr);
 	const FRL5PublishedMapping Whole = On.WholeHolder();
@@ -943,7 +943,7 @@ bool FRL5SkeletonFrameARefusalOnceMadeStands::RunTest(const FString& Parameters)
 	// The verdict's warning and the node's line at the refusal's evaluation.
 	AddExpectedError(TEXT("the skeleton is not in the rig's joint frame"), EAutomationExpectedErrorFlags::Contains, 0);
 	FStreamedJoints On;
-	const double Now = FPlatformTime::Seconds();
+	const double Now = FApp::GetCurrentTime();
 	if (!On.Build(*this, AuthorJoints(*this, true, Joints(), true), NeutralPose(false), EDNA3EvictionPolicy::WhenUnused) || !On.StandFrom(*this, 1u, Now))
 	{
 		return false;
@@ -951,7 +951,7 @@ bool FRL5SkeletonFrameARefusalOnceMadeStands::RunTest(const FString& Parameters)
 	FPoseAndCurves Source;
 	FAnimNode_RL5 Node;
 	On.Fixture.Start(Node, Source);
-	Node.PreUpdate(On.Fixture.AnimInstance.Get());
+	FRL5SharedRigsTestSeam::BindAtFrameEnd();
 	TestTrue(TEXT("with the coarsest LOD alone resident the node binds"), Node.IsBound() && !On.GetHolder().SkeletonFrame.IsSet());
 
 	if (!On.StandFrom(*this, 0u, Now))
@@ -959,13 +959,13 @@ bool FRL5SkeletonFrameARefusalOnceMadeStands::RunTest(const FString& Parameters)
 		return false;
 	}
 	const FString Refused = TEXT("(") + Refusal(7, ReframedAngle) + TEXT(")");
-	Node.PreUpdate(On.Fixture.AnimInstance.Get());
+	FRL5SharedRigsTestSeam::BindAtFrameEnd();
 	TestTrue(TEXT("LOD 0 arrived: refused, seven bones compared at the angle of the change of frame"), !Node.IsBound() && IsVerdict(On.GetHolder(), 7, ReframedAngle));
 	TestEqualSensitive(TEXT("LOD 0 arrived: the debug line"), DebugLineOf(Node, On.Fixture.AnimInstance.Get()), Refused);
 	const FRL5PublishedMapping Whole = On.WholeHolder();
 	TestTrue(TEXT("the whole image's twin holds the same verdict"), Whole.Mesh.IsValid() && IsVerdict(Whole, 7, ReframedAngle));
 
-	// The binds told LOD 0: a frame end at Now stamps that telling, then LOD 1 alone is told, far behind the eviction
+	// The binds reported LOD 0: a frame end at Now stamps that report, then LOD 1 alone is reported, far behind the eviction
 	// delay: LOD 0 is evicted.
 	FRL5SharedRigsTestSeam::AdvanceFrameEnd(*On.Rigs, Now);
 	const double Later = Now + 1000.0;
@@ -974,7 +974,7 @@ bool FRL5SkeletonFrameARefusalOnceMadeStands::RunTest(const FString& Parameters)
 	{
 		return false;
 	}
-	Node.PreUpdate(On.Fixture.AnimInstance.Get());
+	FRL5SharedRigsTestSeam::BindAtFrameEnd();
 	TestTrue(TEXT("behind the eviction: still refused, the same numbers"), !Node.IsBound() && IsVerdict(On.GetHolder(), 7, ReframedAngle));
 	TestEqualSensitive(TEXT("behind the eviction: the debug line"), DebugLineOf(Node, On.Fixture.AnimInstance.Get()), Refused);
 	return true;
@@ -1022,7 +1022,7 @@ bool FRL5SkeletonFrameARefusalIsOneWarningAPair::RunTest(const FString& Paramete
 	{
 		for (int32 Each = 0; Each < 3; ++Each)
 		{
-			Nodes[Each].PreUpdate(Meshes[Each]->AnimInstance.Get());
+			FRL5SharedRigsTestSeam::BindAtFrameEnd();
 			Meshes[Each]->Evaluate(Nodes[Each]);
 		}
 	}

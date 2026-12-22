@@ -137,7 +137,7 @@ struct FCluster
 	uint	ExtendedDataOffset;
 	uint	ExtendedDataNum;
 
-	uint	ClothDataOffset;	// In dwords from the page start, 0 when the cluster has no cloth data
+	uint	DeformationDataOffset;	// In dwords from the page start, 0 when the cluster has no deformation data (NANITE_DEFORMATION_DATA_*)
 
 	uint	BrickDataOffset;
 	uint	BrickDataNum;
@@ -538,7 +538,7 @@ FCluster UnpackCluster(uint4 ClusterData[NANITE_NUM_PACKED_CLUSTER_FLOAT4S], FPa
 	Cluster.BoxBoundsExtent		= asfloat(ClusterData[4].xyz);
 	Cluster.Flags				= BitFieldExtractU32(ClusterData[4].w,  4,  0);
 	Cluster.NumClusterBoneInfluences = BitFieldExtractU32(ClusterData[4].w, 5, 4);
-	Cluster.ClothDataOffset		= BitFieldExtractU32(ClusterData[4].w, NANITE_CLUSTER_CLOTH_DATA_OFFSET_BITS, NANITE_CLUSTER_CLOTH_DATA_OFFSET_BIT);
+	Cluster.DeformationDataOffset = BitFieldExtractU32(ClusterData[4].w, NANITE_CLUSTER_DEFORMATION_DATA_OFFSET_BITS, NANITE_CLUSTER_DEFORMATION_DATA_OFFSET_BIT);
 	// Merge runtime-only ray tracing leaf flag stored in a free high bit of ClusterData[4].w
 	// TODO: Extend Flags with more bits so this flag can be stored directly there
 	Cluster.Flags				|= BitFieldExtractU32(ClusterData[4].w, 1, NANITE_CLUSTER_RAYTRACING_LEAF_STORAGE_BIT) ? NANITE_CLUSTER_FLAG_RAYTRACING_LEAF : 0u;
@@ -709,6 +709,51 @@ FCluster GetCluster(uint PageIndex, uint ClusterIndex, uint ClusterType = NANITE
 	uint PageBaseAddress = GPUPageIndexToGPUOffset(PageIndex);
 	FPageHeader PageHeader = GetPageHeader(ClusterPageData, PageBaseAddress);
 	return GetCluster(ClusterPageData, PageHeader, PageBaseAddress, ClusterIndex, ClusterType);
+}
+
+// Address of the cluster's Nanite cloth data in its deformation data block (NaniteEncodeDeformation.cpp), 0 without cloth data
+uint GetNaniteClothDataAddress(FCluster Cluster)
+{
+	BRANCH
+	if (Cluster.DeformationDataOffset == 0u)
+	{
+		return 0u;
+	}
+
+	const uint BlockAddress = Cluster.PageBaseAddress + Cluster.DeformationDataOffset * 4u;
+	const uint ClothDataOffset = BitFieldExtractU32(ClusterPageData.Load(BlockAddress), 8, 8);
+	return ClothDataOffset != 0u ? BlockAddress + ClothDataOffset * 4u : 0u;
+}
+
+// The UV rectangles of a cluster's groups in the mesh's deformation UV channel: of the group it was generated from, and of the group it is
+// a child of. xy min, zw max. bValid is false without them.
+struct FNaniteDeformationUVRects
+{
+	float4	UVRect;
+	float4	ParentUVRect;
+	bool	bValid;
+};
+
+FNaniteDeformationUVRects GetNaniteDeformationUVRects(FCluster Cluster)
+{
+	FNaniteDeformationUVRects Rects;
+	Rects.UVRect = float4(0.0f, 0.0f, 1.0f, 1.0f);
+	Rects.ParentUVRect = float4(0.0f, 0.0f, 1.0f, 1.0f);
+	Rects.bValid = false;
+
+	BRANCH
+	if (Cluster.DeformationDataOffset != 0u)
+	{
+		const uint3 Block = ClusterPageData.Load3(Cluster.PageBaseAddress + Cluster.DeformationDataOffset * 4u);
+		if ((Block.x & NANITE_DEFORMATION_DATA_UV_RECTS) != 0u)
+		{
+			Rects.UVRect = float4(UnpackToUint4(Block.y, 8)) * (1.0f / 255.0f);
+			Rects.ParentUVRect = float4(UnpackToUint4(Block.z, 8)) * (1.0f / 255.0f);
+			Rects.bValid = true;
+		}
+	}
+
+	return Rects;
 }
 
 FHierarchyNodeSlice UnpackHierarchyNodeSlice(uint4 RawData0, uint4 RawData1, uint4 RawData2, uint3 RawData3)

@@ -1039,7 +1039,7 @@ struct PublishedPicture {
 };
 
 // What a reserve found of one id it was handed: `numLODs`, its compile's `CompilationMetadata::numLODs`; `listed` whether an
-// amend lists the unit: its chunk's set holds a LOD and the unit does not stand Absent.
+// amend lists the unit: it does not stand Absent.
 struct ReservedUnit {
     std::uint32_t numLODs;
     bool listed;

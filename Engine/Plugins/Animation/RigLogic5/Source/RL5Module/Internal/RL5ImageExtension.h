@@ -37,6 +37,8 @@ public:
 	RL5MODULE_API virtual bool HoldsUnitType(n2io::UnitType Type) const override;
 	// URL5Settings' LOD limit and residency pair for PlatformName.
 	RL5MODULE_API virtual FDNA3AssetSettings GetProjectSettings(FName PlatformName) const override;
+	// URL5SharedRigs::OnImageReplaced, where the engine holds the subsystem.
+	RL5MODULE_API virtual void OnImageReplaced(const UDNA3Asset& Asset) const override;
 #if WITH_EDITOR
 	// The dump of the compiled units under Target's Configuration; NothingToAdd under Source.
 	RL5MODULE_API virtual FDNA3CookedImage CookImage(const FDNA3Image& SourceImage, n2io::PersistentId Composition, const ITargetPlatform* Target) const override;

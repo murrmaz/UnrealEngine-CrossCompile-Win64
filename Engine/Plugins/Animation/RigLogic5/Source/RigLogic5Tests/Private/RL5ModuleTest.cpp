@@ -44,18 +44,6 @@ namespace UE::RL5Module::ModuleTests
 {
 	using namespace UE::RL5Module::Tests;
 
-	// The lines a command prints.
-	class FPrintedLines final : public FOutputDevice
-	{
-	public:
-		virtual void Serialize(const TCHAR* Text, ELogVerbosity::Type Verbosity, const FName& Category) override
-		{
-			Lines.Add(Text);
-		}
-
-		TArray<FString> Lines;
-	};
-
 	// The enumerators of rl5::Status in the vendored header of the plugin's source, in their order; none where the
 	// plugin holds no source. Found from the plugin's directory: a build may compile through a virtual root.
 	static TArray<FString> EnumeratorsOfTheLibrarysStatus()

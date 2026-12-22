@@ -1187,6 +1187,38 @@ bool Clone(
 		return false;
 	}
 
+	// The clone only brings in the restored branch; its parents can be left without a local head, which causes --local operations to fail.
+	if (LoreSourceControlHelpers::CacheMinimalState(InRepositoryRoot, DummyMessages, DummyWarnings, DummyErrors))
+	{
+		bool bIsParent = false;
+
+		FString BranchId = LoreSourceControlCached::GetBranchId(InRepositoryRoot);
+		while (!BranchId.IsEmpty())
+		{
+			FLoreSourceControlBranchPtr Description;
+			if (!LoreSourceControlAPI::RunBranchInfo(InRepositoryRoot, BranchId, DummyMessages, DummyWarnings, DummyErrors, Description))
+			{
+				UE_LOGF(LogSourceControl, Warning, "Failed to query branch '%ls' after restoring data directory.", *BranchId);
+				break;
+			}
+
+			if (bIsParent)
+			{
+				if (Description->HeadLocal.IsEmpty() && !Description->HeadRemote.IsEmpty())
+				{
+					if (!LoreSourceControlAPI::RunBranchReset(InRepositoryRoot, Description->HeadRemote, Description->Id, DummyMessages, DummyWarnings, DummyErrors))
+					{
+						UE_LOGF(LogSourceControl, Warning, "Failed to reset branch '%ls' to revision '%ls' after restoring data directory.", *Description->Name, *Description->HeadRemote);
+						break;
+					}
+				}
+			}
+
+			BranchId = Description->Parent;
+			bIsParent = true;
+		}
+	}
+
 	LoreSourceControlAPI::RunRepositoryFlush(InRepositoryRoot, TArray<FString>(), DummyMessages, DummyWarnings, DummyErrors);
 
 	FTimespan Taken = FDateTime::UtcNow() - TimeStarted;

@@ -90,7 +90,7 @@ namespace UE::RL5Module::ComposedTimingTests
 // wait for the task beside it, which may run the task on the waiting thread and which no thread makes in an engine frame,
 // and the task that unloads alone, launched by the take, untimed; counted, the resident bytes of the image where the fetch lands and
 // behind the rig; and, in nanoseconds, the end of a frame for a residency whose rig stands, by
-// the nodes that tell it a LOD. The library's evaluate is the rig's, every raw control at 1. RL5_TEST_TIMING is the number of samples per
+// the nodes that report a LOD to it. The library's evaluate is the rig's, every raw control at 1. RL5_TEST_TIMING is the number of samples per
 // measurement, a sample the mean of a batch of evaluations; an arrival is the median of fifteen.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5AComposedCharacterIsTimed,
 	"RigLogic5.RL5.Timing.AComposedCharacterIsTimedUnderOneNodeAndAsItsTwoAssetsUnderTwo",
@@ -168,7 +168,7 @@ bool FRL5AComposedCharacterIsTimed::RunTest(const FString& Parameters)
 				FirstControl += Part.NumPrefixes * FAuthoredRig::NumControls;
 				Component.MeshLODs[0] = Part.MeshLODs[0];
 				Component.MeshLODs[1] = Part.MeshLODs[1];
-				// The LOD the node's bind tells and the frame's end that issues the fetch and launches the task behind it.
+				// The LOD the node's bind reports and the frame's end that issues the fetch and launches the task behind it.
 				Component.Fixture.Tick();
 				const TSharedPtr<FRL5Residency> Residency = Rigs->GetResidency(*Component.Asset);
 				if (!TestTrue(*FString::Printf(TEXT("%s: the asset has its residency"), Name), Residency.IsValid()))
@@ -177,7 +177,7 @@ bool FRL5AComposedCharacterIsTimed::RunTest(const FString& Parameters)
 					return false;
 				}
 				const uint64 Start = FPlatformTime::Cycles64();
-				const bool bLaunched = Residency->Advance(Now);
+				const bool bLaunched = Residency->Advance(Now, Now);
 				Launch += SecondsSince(Start);
 				bBound &= bLaunched && Residency->HasTaskInFlight() && Component.Held->NumHeld() > 0;
 			}
@@ -201,15 +201,15 @@ bool FRL5AComposedCharacterIsTimed::RunTest(const FString& Parameters)
 				// Counted through the locked image the ended task hands back: from the launch to the take the task holds it.
 				NumBytesAtTheLanding += Residency->IsTaskComplete() ? ResidentSizeOf(FRL5SharedRigsTestSeam::GetLockedOfTheEndedTask(*Residency)) : 0u;
 				Start = FPlatformTime::Cycles64();
-				const bool bTaken = Residency->Advance(Now);
+				const bool bTaken = Residency->Advance(Now, Now);
 				Take += SecondsSince(Start);
 				Start = FPlatformTime::Cycles64();
 				Component->Fixture.AnimInstance->UpdateAnimation(1.0f / 30.0f, false);
 				Bind += SecondsSince(Start);
 				// The take's Advance launched the task that unloads alone, untimed: the frame's end behind it takes it.
 				Residency->WaitForTask();
-				const bool bUnloadTaken = Residency->Advance(Now) && !Residency->HasTaskInFlight();
-				const bool bStill = !Residency->Advance(Now);
+				const bool bUnloadTaken = Residency->Advance(Now, Now) && !Residency->HasTaskInFlight();
+				const bool bStill = !Residency->Advance(Now, Now);
 				// The bind made no rig instance: the evaluation behind it makes it, on the thread that evaluates.
 				Start = FPlatformTime::Cycles64();
 				Component->Fixture.Evaluate();
@@ -252,8 +252,8 @@ bool FRL5AComposedCharacterIsTimed::RunTest(const FString& Parameters)
 			AddInfo(FString::Printf(TEXT("timing | %s | bytes | resident at the landing %llu | resident behind the rig %llu | stored image %lld | rig units %u | plan steps %u"),
 				Name, NumBytesAtTheLanding, NumResidentBytes, NumImageBytes, NumUnits, NumSteps));
 
-			// The end of a frame for one residency whose rig stands, by the nodes that tell it a LOD beside its node: the
-			// move alone, and with each node telling LOD 0 ahead of it. Nanoseconds.
+			// The end of a frame for one residency whose rig stands, by the nodes that report a LOD to it beside its node: the
+			// move alone, and with each node reporting LOD 0 ahead of it. Nanoseconds.
 			if (Setup == 0)
 			{
 				const TSharedPtr<FRL5Residency> Residency = Rigs->GetResidency(*Components[0]->Asset);
@@ -292,15 +292,17 @@ bool FRL5AComposedCharacterIsTimed::RunTest(const FString& Parameters)
 					TestTrue(*FString::Printf(TEXT("%s: no frame's end moved the residency whose rig stands"), Name), bStill);
 					const FMicroseconds End = MicrosecondsOf(Ends);
 					const FMicroseconds Frame = MicrosecondsOf(Frames);
-					AddInfo(FString::Printf(TEXT("timing | %d nodes | frame's end ns | the move alone median %.1f | each node telling its LOD and the move median %.1f | samples %d"),
+					AddInfo(FString::Printf(TEXT("timing | %d nodes | frame's end ns | the move alone median %.1f | each node reporting its LOD and the move median %.1f | samples %d"),
 						NumNodes, End.Median * 1000.0, Frame.Median * 1000.0, NumEvaluations));
 				}
 			}
 
-			// Bind's cost a node: a steady PreUpdate at 100 and 200 nodes, and the bind an initialization runs, which
-			// compares the mesh's names; with the instance's creation the record holds. Microseconds.
+			// Bind's cost a node: a steady frame end's binds, which bind nothing, at 100 and 200 nodes, and the bind an
+			// initialization runs, which compares the mesh's names; with the instance's creation the record holds.
+			// Microseconds.
 			if (Setup == 0)
 			{
+				const FRL5AnimInstanceProxy& Proxy = FNativeHost::ProxyOf(*Components[0]->Fixture.Native());
 				FAnimNode_RL5& Node = FNativeHost::NodeOf(*Components[0]->Fixture.Native());
 				const UAnimInstance* AnimInstance = Components[0]->Fixture.AnimInstance.Get();
 				for (const int32 NumNodes : {100, 200})
@@ -314,12 +316,11 @@ bool FRL5AComposedCharacterIsTimed::RunTest(const FString& Parameters)
 						uint64 Start = FPlatformTime::Cycles64();
 						for (int32 Each = 0; Each < NumNodes; ++Each)
 						{
-							Node.PreUpdate(AnimInstance);
+							FRL5SharedRigsTestSeam::BindAtFrameEnd();
 						}
 						const double Steady = SecondsSince(Start) / NumNodes;
 						Start = FPlatformTime::Cycles64();
-						// FAnimNode_Base's part of the call reads no proxy.
-						Node.OnInitializeAnimInstance(nullptr, AnimInstance);
+						Node.OnInitializeAnimInstance(&Proxy, AnimInstance);
 						const double Initialized = SecondsSince(Start);
 						if (Index >= 0)
 						{

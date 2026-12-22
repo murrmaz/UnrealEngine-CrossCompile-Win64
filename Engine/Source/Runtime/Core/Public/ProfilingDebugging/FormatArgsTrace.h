@@ -120,7 +120,12 @@ private:
 			if (Argument != nullptr)
 			{
 				uint16 SizeBytes = (uint16)FMath::Min<int32>((int32)UINT16_MAX, (TCString<CharType>::Strlen(Argument) + 1) * sizeof(CharType));
-				memcpy(PayloadPtr, Argument, SizeBytes);
+				// Always holds (at least the terminator is copied); the explicit test keeps static analysis
+				// from considering a sub-character copy out of an empty string literal.
+				if (LIKELY(SizeBytes >= sizeof(CharType)))
+				{
+					memcpy(PayloadPtr, Argument, SizeBytes);
+				}
 				if (UNLIKELY(SizeBytes == UINT16_MAX))
 				{
 					const CharType Ellipsis[4] = {L'.', L'.', L'.', L'\0'};

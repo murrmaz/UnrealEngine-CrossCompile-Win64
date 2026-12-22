@@ -111,24 +111,34 @@ public:
 	// One Error in the module's life, AssetPath's, at the first cook save of a whole image no extension cooks: the cook
 	// stores the source images as they are. Game thread.
 	DNA3MODULE_API void LogCookWithoutImageExtension(const FString& AssetPath);
+	// UE::DNA3Module::WalkSchemaFingerprint's value. Every package the asset writes names it, the cook key and the class
+	// schema hold it, and an asset naming another one restores no compiled unit. Any thread, a cook's Serialize among them,
+	// with no lock: written once, by the constructor, and never again; Get hands the module to another thread only once it
+	// is Ready, behind it.
+	uint64 SchemaFingerprint() const
+	{
+		return Declarations;
+	}
 
 private:
 	TSharedRef<FDNA3MemoryResources> MemoryResources = MakeShared<FDNA3MemoryResources>();
 	const IDNA3ImageExtension* ImageExtension = nullptr;
 	bool bCookWithoutImageExtensionLogged = false;
 	const n2io::UnitTypeFilter RequiredUnits;
+	const uint64 Declarations;
 };
 
 namespace UE::DNA3Module
 {
-	// The fingerprint of the DNA3 unit declarations this build reads (dna3::fingerprint, scope Declaration): the one place the plugin
-	// asks the library for it. Every package the asset writes names it, the cook key and the class schema hold it, and an
-	// asset naming another one restores no compiled unit. A walk of the schema a call, no state read: any thread, the
-	// class schema's among them. One value on every 64-bit target: the walk hashes fixed-width leaves' sizes, alignments
-	// and encodings, none of which a platform chooses, so a cook for another platform writes the target's own value.
-	DNA3MODULE_API uint64 SchemaFingerprint();
+	// The fingerprint of the DNA3 unit declarations this build reads (dna3::fingerprint, scope Declaration): the one place
+	// the plugin asks the library for it, a walk of the whole schema hashed a character at a time at each call; the module
+	// makes it once, and a caller that cannot reach the module makes it here. One value on every 64-bit target: the walk
+	// hashes fixed-width leaves' sizes, alignments and encodings, none of which a platform chooses, so a cook for another
+	// platform writes the target's own value. Any thread.
+	uint64 WalkSchemaFingerprint();
+
 	// A fingerprint names the schema a package was written under; it refuses only a package of the running file version;
-	// an older file version is the version rule's to read. False: Stored, a package's, is not SchemaFingerprint and
+	// an older file version is the version rule's to read. False: Stored, a package's, is not FDNA3Module::SchemaFingerprint and
 	// FileVersion, an image's, is dna3::FileVersion::latest: bytes laid under declarations changed at that file version,
 	// which a changed declaration's version step forbids. An image of any other file version always passes.
 	DNA3MODULE_API bool PassesSchemaFingerprintGate(uint64 Stored, dna3::FileVersion FileVersion);

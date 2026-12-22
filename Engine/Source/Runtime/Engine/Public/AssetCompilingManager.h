@@ -89,6 +89,13 @@ public:
 	 */
 	ENGINE_API FQueuedThreadPool* GetThreadPool() const;
 
+	/**
+	 * Number of tasks the asset compilation thread-pool has finished running since startup, counted on the worker
+	 * as each task ends. Safe to call from any thread, so a watchdog can see compilation progress while the game
+	 * thread is blocked.
+	 */
+	[[nodiscard]] static ENGINE_API uint64 GetNumThreadPoolTasksFinished();
+
 	/** 
 	 * Called once per frame, fetches completed tasks and applies them to the scene. 
 	 */

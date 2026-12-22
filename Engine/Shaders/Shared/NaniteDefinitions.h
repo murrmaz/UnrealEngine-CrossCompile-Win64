@@ -150,8 +150,12 @@
 #define NANITE_CLUSTER_FLAG_RAYTRACING_LEAF					0x10	// Cluster is a leaf in the current ray tracing cut because its children don't have valid CLAS.
 
 #define NANITE_CLUSTER_RAYTRACING_LEAF_STORAGE_BIT			9		// storage bit position in Flags_NumClusterBoneInfluences dword
-#define NANITE_CLUSTER_CLOTH_DATA_OFFSET_BIT				10		// Cloth data dword offset from the page start in Flags_NumClusterBoneInfluences, 0 = no cloth data
-#define NANITE_CLUSTER_CLOTH_DATA_OFFSET_BITS				15
+#define NANITE_CLUSTER_DEFORMATION_DATA_OFFSET_BIT			10		// Deformation data dword offset from the page start in Flags_NumClusterBoneInfluences, 0 = no deformation data
+#define NANITE_CLUSTER_DEFORMATION_DATA_OFFSET_BITS			15
+
+// Contents of a cluster's deformation data block (NaniteEncodeDeformation.cpp), in the low byte of its first dword
+#define NANITE_DEFORMATION_DATA_CLOTH						0x1u	// Nanite cloth mapping (NaniteEncodeCloth.cpp)
+#define NANITE_DEFORMATION_DATA_UV_RECTS					0x2u	// UV rectangles of the cluster's groups in the mesh's deformation UV channel
 
 #define NANITE_HIERARCHY_RAYTRACING_LOADED_BIT				(NANITE_HIERARCHY_ASSEMBLY_TRANSFORM_INDEX_BITS + NANITE_MAX_CLUSTERS_PER_GROUP_BITS)
 
@@ -220,6 +224,8 @@
 
 #define NANITE_RESOURCE_FLAG_STREAMING_DATA_IN_DDC			0x1
 #define NANITE_RESOURCE_FLAG_HAS_ASSEMBLY_PART_LAYOUT		0x2	// FResources::AssemblyPartFirstClusters/AssemblyPartFirstTransforms are serialized
+#define NANITE_RESOURCE_FLAG_DEFORMATION_UV_CHANNEL_SHIFT	2	// 2 bits: the UV channel the Nanite deformation atlas is laid out over
+#define NANITE_RESOURCE_FLAG_DEFORMATION_UV_CHANNEL_MASK	0xC
 
 #define NANITE_RENDER_FLAG_DISABLE_PROGRAMMABLE				0x1
 #define NANITE_RENDER_FLAG_FORCE_HW_RASTER					0x2

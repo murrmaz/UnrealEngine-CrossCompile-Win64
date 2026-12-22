@@ -29,7 +29,7 @@ UMaterialInterface* FGLTFMaterialProxyFactory::Create(UMaterialInterface* Origin
 		return OriginalMaterial;
 	}
 
-	if (FGLTFMaterialUtilities::NeedsMeshData(OriginalMaterial))
+	if (FGLTFMaterialUtilities::NeedsMeshData(OriginalMaterial, Builder.GetMaterialAnalysisCache()))
 	{
 		Builder.LogWarning(FString::Printf(
 			TEXT("Material %s uses mesh data but prebaking will only use a simple quad as mesh data currently"),

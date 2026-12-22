@@ -35,7 +35,7 @@
 #include "Materials/MaterialInstanceConstantBuildData.h"
 #include "Materials/Translation/MaterialLayerTranslation.h"
 #include "Materials/Translation/MaterialModuleData.h"
-#include "Materials/Translation/MaterialUniformTableData.h"
+#include "Materials/Translation/MaterialUniforms.h"
 #include "Materials/Translation/Tests/MaterialTranslationTestHarness.h"
 #include "MIR/MIRModule.h"
 #include "MIR/MIRValues.h"

@@ -16,6 +16,8 @@
 #include "ToolsetRegistry/Module.h"
 #include "ToolsetRegistry/NamePatternFilter.h"
 #include "ToolsetRegistry/RaiseScriptError.h"
+#include "ToolsetRegistry/SoftObjectPathSafe.h"
+#include "ToolsetRegistry/SoftObjectPathSafePrivate.h"
 #include "ToolsetRegistry/ToolsetRegistrySettings.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(AgentSkill)
@@ -172,12 +174,20 @@ TMap<FString, FString> UAgentSkillToolset::ListSkills()
 
 	for (const auto& DerivedClass : DerivedClasses)
 	{
-		if (!SkillPathPermissions.PassesStartsWithFilter(DerivedClass.ToString()))
+		// Filtered before loading, so a skill the filters hide neither loads nor fails the listing during a save.
+		if (!SkillPathPermissions.PassesStartsWithFilter(DerivedClass.ToString())
+			|| !UE::ToolsetRegistry::Internal::IsNameAllowed(DerivedClass.ToString(), BlockPatterns, AllowPatterns))
 		{
 			continue;
 		}
-		UClass* AgentSkillClass = DerivedClass.TryLoadClass<UAgentSkill>();
-		if (!AgentSkillClass)
+		TValueOrError<UObject*, FString> Resolved = UE::ToolsetRegistry::TryLoadSafe(DerivedClass);
+		if (Resolved.HasError())
+		{
+			UE::ToolsetRegistry::RaiseScriptError(Resolved.StealError());
+			return TMap<FString, FString>();
+		}
+		UClass* AgentSkillClass = Cast<UClass>(Resolved.GetValue());
+		if (!AgentSkillClass || !AgentSkillClass->IsChildOf<UAgentSkill>())
 		{
 			UE_LOGF(LogToolsetRegistry, Warning,
 				"Unable to load agent skill: %ls", *DerivedClass.ToString());
@@ -232,7 +242,13 @@ TMap<FString, FAgentSkillDetails> UAgentSkillToolset::GetSkills(const TArray<FSt
 			PublishedPaths.Add(&SkillPath);
 			continue;
 		}
-		UClass* AgentSkillClass = LoadObject<UClass>(nullptr, SkillPath);
+		TValueOrError<UObject*, FString> Resolved = UE::ToolsetRegistry::TryLoadSafe(SkillPath);
+		if (Resolved.HasError())
+		{
+			UE::ToolsetRegistry::RaiseScriptError(Resolved.StealError());
+			return TMap<FString, FAgentSkillDetails>();
+		}
+		UClass* AgentSkillClass = Cast<UClass>(Resolved.GetValue());
 		if (AgentSkillClass)
 		{
 			// Redirectors and short names must not bypass permissions on the resolved class.

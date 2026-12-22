@@ -1198,8 +1198,10 @@ void FConversationEditingSubsystemSpec::Define()
 			UConversationGraphNode* Requirement = FSubsystem::AddSubNode(Task, UConversationScriptingTestRequirement::StaticClass());
 			UConversationGraphNode* SideEffect = FSubsystem::AddSubNode(Task, UConversationScriptingTestSideEffect::StaticClass());
 			UConversationGraphNode* Choice = FSubsystem::AddSubNode(Task, UConversationChoiceNode::StaticClass(), /*Index*/ 1);
-			if (!TestNotNull(TEXT("Requirement"), Requirement) || !TestNotNull(TEXT("SideEffect"), SideEffect)
-				|| !TestNotNull(TEXT("Choice"), Choice))
+			TestNotNull(TEXT("Requirement"), Requirement);
+			TestNotNull(TEXT("SideEffect"), SideEffect);
+			TestNotNull(TEXT("Choice"), Choice);
+			if (Requirement == nullptr || SideEffect == nullptr || Choice == nullptr)
 			{
 				return;
 			}
@@ -1227,6 +1229,10 @@ void FConversationEditingSubsystemSpec::Define()
 			UConversationGraphNode* FarTask = FSubsystem::AddTask(SecondGraph, UConversationScriptingTestTask::StaticClass(), FVector2D::ZeroVector);
 			FSubsystem::MoveSubNode(SideEffect, FarTask);
 			TestEqual(TEXT("Moved across graphs"), FSubsystem::GetSubNodes(FarTask), FNodes({ SideEffect }));
+			if (SideEffect == nullptr)
+			{
+				return;
+			}
 			TestTrue(TEXT("Re-outered into the new graph"), SideEffect->GetOuter() == SecondGraph);
 			TestTrue(TEXT("Still found by GUID"), FSubsystem::FindGraphNodeByGuid(Database, SideEffect->NodeGuid) == SideEffect);
 
@@ -1424,6 +1430,11 @@ void FConversationEditingSubsystemSpec::Define()
 			}
 			UConversationGraphNode* Entry = FSubsystem::AddEntryPoint(Graph, EntryTag(), FVector2D(0, 0));
 			UConversationGraphNode* A = FSubsystem::AddTask(Graph, UConversationScriptingTestTask::StaticClass(), FVector2D(300, 0), Entry);
+			TestNotNull(TEXT("A"), A);
+			if (A == nullptr)
+			{
+				return;
+			}
 			UConversationGraphNode* B = FSubsystem::AddTask(Graph, UConversationScriptingTestTask::StaticClass(), FVector2D(600, 0), A);
 			UConversationGraphNode* Choice = FSubsystem::AddSubNode(A, UConversationChoiceNode::StaticClass());
 
@@ -1435,6 +1446,10 @@ void FConversationEditingSubsystemSpec::Define()
 			TestEqual(TEXT("Knot on the wire"), FSubsystem::GetOutputLinkedNodes(Entry), TArray<UEdGraphNode*>({ Knot }));
 			TestEqual(TEXT("Knot leads to A"), FSubsystem::GetOutputLinkedNodes(Knot), TArray<UEdGraphNode*>({ A }));
 			TestEqual(TEXT("Followed through"), FSubsystem::GetOutgoingGraphNodes(Entry), FNodes({ A }));
+			if (A == nullptr)
+			{
+				return;
+			}
 			TestEqual(TEXT("Compiled connections unchanged"), OutputConnectionsOf(*Entry), TArray<FGuid>({ A->NodeGuid }));
 			TestEqual(TEXT("Listed"), FSubsystem::GetRerouteNodes(Database), TArray<UConversationGraphNode_Knot*>({ Knot }));
 			ExpectRaise(TEXT("Reroute on unlinked nodes"), TEXT("not linked"), [Entry, B]()
@@ -1622,7 +1637,10 @@ void FConversationEditingSubsystemSpec::Define()
 			UConversationGraphNode* CopyA = Cast<UConversationGraphNode>(Copies[0]);
 			UConversationGraphNode_Knot* CopyKnot = Cast<UConversationGraphNode_Knot>(Copies[1]);
 			UConversationGraphNode* CopyB = Cast<UConversationGraphNode>(Copies[2]);
-			if (!TestNotNull(TEXT("Copy of A"), CopyA) || !TestNotNull(TEXT("Copy of the knot"), CopyKnot) || !TestNotNull(TEXT("Copy of B"), CopyB))
+			TestNotNull(TEXT("Copy of A"), CopyA);
+			TestNotNull(TEXT("Copy of the knot"), CopyKnot);
+			TestNotNull(TEXT("Copy of B"), CopyB);
+			if (CopyA == nullptr || CopyKnot == nullptr || CopyB == nullptr)
 			{
 				return;
 			}
@@ -1640,6 +1658,10 @@ void FConversationEditingSubsystemSpec::Define()
 			TestEqual(TEXT("Link from Entry dropped"), FSubsystem::GetInputLinkedNodes(CopyA).Num(), 0);
 			TestEqual(TEXT("Link to Outside dropped"), FSubsystem::GetOutputLinkedNodes(CopyB).Num(), 0);
 			TestEqual(TEXT("Copies compiled as unreachable"), FSubsystem::GetUnreachableGraphNodes(Database), FNodes({ CopyA, CopyB }));
+			if (CopyB == nullptr)
+			{
+				return;
+			}
 			TestEqual(TEXT("Copied link compiled"), OutputConnectionsOf(*CopyA), TArray<FGuid>({ CopyB->NodeGuid }));
 			TestTrue(TEXT("Original untouched"), FSubsystem::GetOutgoingGraphNodes(Entry) == FNodes({ A })
 				&& FSubsystem::GetOutgoingGraphNodes(B) == FNodes({ Outside }));

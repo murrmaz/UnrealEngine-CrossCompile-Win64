@@ -229,7 +229,7 @@ namespace UMSLTests
 			return;
 		}
 
-		const FMaterialEmitter::FCustomOutputGroup* Group = MaterialTranslation::GetCustomOutputGroups(Out.Module).FindByPredicate([](const FMaterialEmitter::FCustomOutputGroup& Candidate)
+		const FMaterialCustomOutputGroup* Group = MaterialTranslation::GetCustomOutputGroups(Out.Module).FindByPredicate([](const FMaterialCustomOutputGroup& Candidate)
 		{
 			return Candidate.Name == TestOutputName;
 		});

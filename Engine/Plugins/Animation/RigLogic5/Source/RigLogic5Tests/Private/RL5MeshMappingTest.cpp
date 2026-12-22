@@ -18,6 +18,7 @@
 #include "RL5StreamedImage.h"
 
 #include "CoreMinimal.h"
+#include "Algo/StableSort.h"
 #include "Animation/AnimCurveTypes.h"
 #include "AssetCompilingManager.h"
 #include "Async/Async.h"
@@ -26,6 +27,7 @@
 #include "Engine/SkeletalMesh.h"
 #include "Engine/World.h"
 #include "HAL/PlatformTime.h"
+#include "Misc/App.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/CoreDelegates.h"
 #include "Misc/MemStack.h"
@@ -125,10 +127,94 @@ namespace UE::RL5Module::Tests
 	static constexpr uint16 TranslationX = 0x001;
 	static constexpr uint16 ScaleZ = 0x200;
 
+	// A joint of the pose's write or read as the node lists it, on a bone of a pose held as an array.
+	struct FListedJoint
+	{
+		int32 Bone;
+		rl5::Slot Base;
+		uint16 Attributes;
+	};
+
+	// The pose's write one joint at a time, each component decided at each joint: the oracle the write by runs of one mask
+	// is held to, the same arithmetic in the same order.
+	static void ComposePerJoint(rl5::Slot Base, uint16 Written, const float* Neutral, const float* Delta, uint32 LaneStride, FTransform& InOutTransform)
+	{
+		const float* const DeltaAtBase = Delta + rl5::address(Base, 0, LaneStride);
+		const auto N = [Neutral, Base](int32 Attribute) { return Neutral[Base + Attribute]; };
+		const auto D = [DeltaAtBase, LaneStride](int32 Attribute) { return DeltaAtBase[static_cast<uint32>(Attribute) * LaneStride]; };
+		const auto Element = [Written](int32 Attribute) { return uint64{0} - static_cast<uint64>((Written >> Attribute) & 1u); };
+		const uint16 Translated = static_cast<uint16>(Written & FRL5JointMapping::Translation);
+		const uint16 Scaled = static_cast<uint16>(Written & FRL5JointMapping::Scale);
+		if ((Written & FRL5JointMapping::Rotation) != 0)
+		{
+			const FQuat Rotation = FQuat(N(3), N(4), N(5), N(6)) * FQuat(D(3), D(4), D(5), D(6));
+			InOutTransform.SetRotationRegister(VectorLoadAligned(&Rotation));
+		}
+		if (Translated == FRL5JointMapping::Translation)
+		{
+			InOutTransform.SetTranslationRegister(MakeVectorRegisterDouble(static_cast<double>(N(0) + D(0)), static_cast<double>(N(1) + D(1)), static_cast<double>(N(2) + D(2)), 0.0));
+		}
+		else if (Translated != 0)
+		{
+			InOutTransform.SetTranslationRegister(VectorSelect(MakeVectorRegisterDoubleMask(Element(0), Element(1), Element(2), ~uint64{0}),
+				MakeVectorRegisterDouble(static_cast<double>(N(0) + D(0)), static_cast<double>(N(1) + D(1)), static_cast<double>(N(2) + D(2)), 0.0), InOutTransform.GetTranslationRegister()));
+		}
+		if (Scaled == FRL5JointMapping::Scale)
+		{
+			InOutTransform.SetScale3DRegister(MakeVectorRegisterDouble(static_cast<double>(N(7) + D(7)), static_cast<double>(N(8) + D(8)), static_cast<double>(N(9) + D(9)), 0.0));
+		}
+		else if (Scaled != 0)
+		{
+			InOutTransform.SetScale3DRegister(VectorSelect(MakeVectorRegisterDoubleMask(Element(7), Element(8), Element(9), ~uint64{0}),
+				MakeVectorRegisterDouble(static_cast<double>(N(7) + D(7)), static_cast<double>(N(8) + D(8)), static_cast<double>(N(9) + D(9)), 0.0), InOutTransform.GetScale3DRegister()));
+		}
+		InOutTransform.DiagnosticCheckNaN_All();
+	}
+
+	// The pose's read one joint at a time, each attribute's test made at each joint: the oracle the read by runs of one
+	// mask is held to, the same arithmetic in the same order.
+	static void DecomposePerJoint(rl5::Slot Base, uint16 Read, const FTransform& Transform, const float* Neutral, float* Delta, uint32 LaneStride)
+	{
+		const auto N = [Neutral, Base](int32 Attribute) { return Neutral[Base + Attribute]; };
+		const auto D = [Delta, Base, LaneStride](int32 Attribute) -> float& { return Delta[rl5::address(static_cast<rl5::Slot>(Base + Attribute), 0, LaneStride)]; };
+		const FVector Translation = Transform.GetTranslation();
+		const FVector Scale = Transform.GetScale3D();
+		for (int32 Axis = 0; Axis < 3; ++Axis)
+		{
+			if ((Read & (1 << Axis)) != 0)
+			{
+				D(Axis) = static_cast<float>(Translation[Axis] - N(Axis));
+			}
+			const int32 ScaleAttribute = FRL5JointMapping::FirstScaleAttribute + Axis;
+			if ((Read & (1 << ScaleAttribute)) != 0)
+			{
+				D(ScaleAttribute) = static_cast<float>(Scale[Axis] - N(ScaleAttribute));
+			}
+		}
+		if ((Read & FRL5JointMapping::Rotation) != 0)
+		{
+			const FQuat Rotation = FQuat(N(3), N(4), N(5), N(6)).Inverse() * Transform.GetRotation();
+			D(3) = static_cast<float>(Rotation.X);
+			D(4) = static_cast<float>(Rotation.Y);
+			D(5) = static_cast<float>(Rotation.Z);
+			D(6) = static_cast<float>(Rotation.W);
+		}
+	}
+
 	static TArray<FName> NamesOf(const FRL5MeshMapping::FIndexedCurve& Curve)
 	{
 		TArray<FName> Names;
 		for (const TPair<FName, int32>& Element : ElementsOf(Curve))
+		{
+			Names.Add(Element.Key);
+		}
+		return Names;
+	}
+
+	static TArray<FName> NamesOf(const FRL5LODMapping::FWrittenCurves& Curves, UE::Anim::ECurveElementFlags Kind)
+	{
+		TArray<FName> Names;
+		for (const TPair<FName, int32>& Element : ElementsOf(Curves, Kind))
 		{
 			Names.Add(Element.Key);
 		}
@@ -341,13 +427,15 @@ bool FRL5MeshMappingAMappingIsMadeWithNoReadOfTheImage::RunTest(const FString& P
 			TestEqual(*FString::Printf(TEXT("the first LOD: the attributes written of joint %d"), Joint), static_cast<int32>(Written[Joint]), static_cast<int32>(FAuthoredRig::Joints()[Joint].Written));
 		}
 		TestTrue(TEXT("the first LOD: the driver joint's rotation is read"), (Read[FAuthoredRig::DriverJoint] & FRL5JointMapping::Rotation) == FRL5JointMapping::Rotation);
-		const TArray<FName> MorphTargets = NamesOf(First.MorphTargets);
+		const TArray<FName> MorphTargets = NamesOf(First.Curves, UE::Anim::ECurveElementFlags::MorphTarget);
 		TestTrue(TEXT("the first LOD: the morph target curves"), MorphTargets.Num() == FAuthoredRig::NumControls
 			&& MorphTargets.Contains(FAuthoredRig::MorphTargetCurves()[0]) && MorphTargets.Contains(FAuthoredRig::MorphTargetCurves()[1]));
-		TestTrue(TEXT("the first LOD: the animated map curve"), NamesOf(First.AnimatedMaps) == TArray<FName>({FAuthoredRig::AnimatedMapCurve()}));
+		TestTrue(TEXT("the first LOD: the animated map curve"), NamesOf(First.Curves, UE::Anim::ECurveElementFlags::Material) == TArray<FName>({FAuthoredRig::AnimatedMapCurve()}));
+		TestTrue(TEXT("the first LOD: one written curve a morph target and the animated map, counted by kind"), First.Curves.Num() == FAuthoredRig::NumControls + 1
+			&& First.NumMorphTargetCurves == FAuthoredRig::NumControls && First.NumAnimatedMapCurves == 1);
 
 		const FRL5LODMapping& Second = Mapping->GetLOD(FRL5RigLOD{1u});
-		TestTrue(TEXT("the second LOD writes and reads nothing"), Second.Joints.IsEmpty() && Second.MorphTargets.Num() == 0 && Second.AnimatedMaps.Num() == 0);
+		TestTrue(TEXT("the second LOD writes and reads nothing"), Second.Joints.IsEmpty() && Second.Curves.Num() == 0 && Second.NumMorphTargetCurves == 0 && Second.NumAnimatedMapCurves == 0);
 	}
 	return true;
 }
@@ -556,7 +644,7 @@ bool FRL5FrameEndAMeshLODFinerThanTheFirstEvaluatesAtTheFirst::RunTest(const FSt
 	TestEqual(TEXT("the mapping's first LOD"), FromLOD1->GetFirstLOD().Value, 1u);
 	TestEqual(TEXT("mesh LOD 0 evaluates at rig LOD 1"), FromLOD1->GetRigLOD(FRL5MeshLOD()).Value, 1u);
 	TestEqual(TEXT("a mesh LOD past the rig's evaluates at its last"), FromLOD1->GetRigLOD(FRL5MeshLOD{5}).Value, 1u);
-	TestTrue(TEXT("LOD 0, finer than the first, maps nothing"), FromLOD1->GetLOD(FRL5RigLOD()).Joints.Num() == 0 && FromLOD1->GetLOD(FRL5RigLOD()).MorphTargets.Num() == 0);
+	TestTrue(TEXT("LOD 0, finer than the first, maps nothing"), FromLOD1->GetLOD(FRL5RigLOD()).Joints.Num() == 0 && FromLOD1->GetLOD(FRL5RigLOD()).Curves.Num() == 0);
 	TestEqual(TEXT("the rig's FirstLOD moved with the publish"), On.Shared->GetFirstLOD().Value, 1u);
 
 	if (!TestTrue(TEXT("the next map pass is launched and ends on its worker"),
@@ -690,7 +778,7 @@ bool FRL5FrameEndTheMappingOfAMeshIsTimed::RunTest(const FString& Parameters)
 	return true;
 }
 
-// A mesh told with its LOD ahead of the rig is mapped on the task that makes the rig: the mesh's holder stands at the
+// A mesh reported with its LOD ahead of the rig is mapped on the task that makes the rig: the mesh's holder stands at the
 // take, and the mesh's first mapping is made nowhere else.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5FrameEndAMeshClaimedAheadOfItsRigIsMappedOnTheRigsTask,
 	"RigLogic5.RL5.FrameEnd.AMeshClaimedAheadOfItsRigIsMappedOnTheRigsTask",
@@ -707,16 +795,16 @@ bool FRL5FrameEndAMeshClaimedAheadOfItsRigIsMappedOnTheRigsTask::RunTest(const F
 	}
 	const TCHAR* const Unprefixed[] = {TEXT("")};
 	Fixture.BuildSkeletalMesh(Unprefixed);
-	const TSharedRef<FRL5Residency> Residency = FRL5Residency::Create(Fixture.Rig.Image.ToSharedRef(), FRL5Configuration(n2io::PersistentId(), nullptr), EDNA3ResidencyPolicy::OnDemand, EDNA3EvictionPolicy::Never, rl5::UnitRepresentation::Compiled, TEXT("claimed mesh"));
+	const TSharedRef<FRL5Residency> Residency = FRL5Residency::Create(Fixture.Rig.Image.ToSharedRef(), FRL5Configuration(n2io::PersistentId(), nullptr), EDNA3ResidencyPolicy::OnDemand, EDNA3EvictionPolicy::Never, EDNA3ReadAheadPolicy::Never, rl5::UnitRepresentation::Compiled, TEXT("claimed mesh"));
 	FLoggedLines Mapped(TEXT("mesh mapping:"));
 	Residency->KeepAlive(FRL5MeshLOD{0}, nullptr, Fixture.Mesh.Get());
 	const TSharedRef<FRL5Residency> Polled = Residency;
-	if (!TestTrue(TEXT("the LOD told launches the rig's task, which ends on its worker"), WaitUntil([&Polled]() { return Polled->IsTaskComplete(); })))
+	if (!TestTrue(TEXT("the LOD reported launches the rig's task, which ends on its worker"), WaitUntil([&Polled]() { return Polled->IsTaskComplete(); })))
 	{
 		return false;
 	}
 	const int32 NumMappedOnTheTask = Mapped.Lines.Num();
-	const bool bTaken = Residency->Advance(FPlatformTime::Seconds());
+	const bool bTaken = Residency->Advance(FPlatformTime::Seconds(), FPlatformTime::Seconds());
 	const TSharedPtr<FRL5SharedRig> Shared = Residency->GetRig().Rig;
 	if (!TestTrue(TEXT("the rig is taken"), bTaken && Shared.IsValid()))
 	{
@@ -790,7 +878,7 @@ bool FRL5FrameEndAMeshBoundToAStandingRigIsMappedOnTheTask::RunTest(const FStrin
 	return true;
 }
 
-// A LOD told with a mesh while a task that unloads alone is in flight and no rig stands reads no mesh, so the first use
+// A LOD reported with a mesh while a task that unloads alone is in flight and no rig stands reads no mesh, so the first use
 // behind it maps none: the mesh gets its mapping at its bind, from the pass the next frame end launches, and that mapping is
 // FRL5MeshMapping::Create's, table for table.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5FrameEndAClaimMadeDuringAnUnloadWithNoRigGetsItsMappingAtBind,
@@ -822,15 +910,15 @@ bool FRL5FrameEndAClaimMadeDuringAnUnloadWithNoRigGetsItsMappingAtBind::RunTest(
 	const double Now = 100.0;
 	const double Later = Now + 1000.0;
 	Residency->KeepAlive(FRL5MeshLOD{0});
-	Residency->Advance(Now, FrameEnd.GetPtrOrNull());
+	Residency->Advance(Now, Now, FrameEnd.GetPtrOrNull());
 	// The first use's task, launched with the fetch, commits the failed reads and ends; its take is the miss, and the
-	// frame's end behind it leaves LOD 0 untold, to lapse.
+	// frame's end behind it leaves LOD 0 unreported, to lapse.
 	Held->Release([](int32) { return n2io::ReadResult::Status::Failed; });
 	Residency->WaitForTask();
 	FRL5SharedRigsTestSeam::EndFrame(*Residency, Now, FrameEnd.GetPtrOrNull());
-	const bool bUnloadLaunched = Residency->Advance(Later, FrameEnd.GetPtrOrNull()) && Residency->HasTaskInFlight() && !Residency->GetRig().Rig.IsValid();
+	const bool bUnloadLaunched = Residency->Advance(Later, Later, FrameEnd.GetPtrOrNull()) && Residency->HasTaskInFlight() && !Residency->GetRig().Rig.IsValid();
 	Residency->KeepAlive(FRL5MeshLOD{0}, nullptr, Fixture.Mesh.Get());
-	if (!TestTrue(TEXT("behind a miss whose LOD lapsed, the task that unloads alone is in flight with no rig when the mesh is told"), bUnloadLaunched))
+	if (!TestTrue(TEXT("behind a miss whose LOD lapsed, the task that unloads alone is in flight with no rig when the mesh is reported"), bUnloadLaunched))
 	{
 		return false;
 	}
@@ -843,21 +931,21 @@ bool FRL5FrameEndAClaimMadeDuringAnUnloadWithNoRigGetsItsMappingAtBind::RunTest(
 		{
 			return false;
 		}
-		Residency->Advance(Later, FrameEnd.GetPtrOrNull());
+		Residency->Advance(Later, Later, FrameEnd.GetPtrOrNull());
 		Shared = Residency->GetRig().Rig;
 	}
-	if (!TestTrue(TEXT("the telling's fetch and first use make the rig within eight frame ends"), Shared.IsValid()))
+	if (!TestTrue(TEXT("the report's fetch and first use make the rig within eight frame ends"), Shared.IsValid()))
 	{
 		return false;
 	}
-	TestFalse(TEXT("the first use mapped no mesh: the telling read none"), HeldMappingOf(*Shared, *Fixture.Mesh).IsValid());
+	TestFalse(TEXT("the first use mapped no mesh: the report read none"), HeldMappingOf(*Shared, *Fixture.Mesh).IsValid());
 	for (int32 Frame = 0; Frame < 8 && !HeldMappingOf(*Shared, *Fixture.Mesh).IsValid(); ++Frame)
 	{
 		if (!WaitForTheTask(*this, Residency))
 		{
 			return false;
 		}
-		Residency->Advance(Later, FrameEnd.GetPtrOrNull());
+		Residency->Advance(Later, Later, FrameEnd.GetPtrOrNull());
 	}
 	TestTrue(TEXT("the pass the frame ends behind the bind launch maps it, as FRL5MeshMapping::Create maps it, table for table"), IsTheTwinOfCreate(*Shared, Shared->GetMapping(*Fixture.Mesh, ERL5NameCheck::Skip)));
 	if (WaitForTheTask(*this, Residency))
@@ -889,11 +977,11 @@ namespace UE::RL5Module::FrameEndTests
 }
 
 // A publish while a node is bound - a mapping whole from LOD 1, where the authored rig evaluates nothing - reaches the
-// node at its Bind, on the game thread, never in its evaluation: an evaluation with no update behind the publish
-// evaluates the mapping the node holds, at rig LOD 0, and the one behind the next update the mapping that update's
-// Bind handed over, at rig LOD 1, on the same instance.
+// node through the bind of the frame end that publishes it, on the game thread, never in its evaluation: the node's next
+// evaluation, no update behind the publish, takes that bind's mapping once and evaluates it at rig LOD 1 on the same
+// instance; the update behind takes nothing more.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5FrameEndAPublishReachesANodeAtItsBind,
-	"RigLogic5.RL5.FrameEnd.APublishWhileANodeIsBoundReachesItsEvaluationThroughItsNextBindOnTheSameInstance",
+	"RigLogic5.RL5.FrameEnd.APublishWhileANodeIsBoundReachesItsNextEvaluationThroughTheBindOfTheFrameEndThatPublishesItOnTheSameInstance",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FRL5FrameEndAPublishReachesANodeAtItsBind::RunTest(const FString& Parameters)
 {
@@ -901,25 +989,37 @@ bool FRL5FrameEndAPublishReachesANodeAtItsBind::RunTest(const FString& Parameter
 
 	FRigOnAMesh On;
 	const FRL5RigInstance* Made = On.Build(*this, 2u) ? BindAComponent(*this, On) : nullptr;
-	if (Made == nullptr || !On.Republish(*this, 1u))
+	if (Made == nullptr)
 	{
 		return false;
 	}
+	const FAnimNode_RL5& Node = FNativeHost::NodeOf(*On.Fixture.Native());
+	const uint32 Binds = FRL5SharedRigsTestSeam::GetNumFrameEndBinds(*On.Rigs);
+	const auto Ahead = FRL5SharedRigsTestSeam::GetEvaluationRecord(Node);
+	if (!On.Republish(*this, 1u))
+	{
+		return false;
+	}
+	TestEqual(TEXT("the frame end that publishes binds the node once"), FRL5SharedRigsTestSeam::GetNumFrameEndBinds(*On.Rigs), Binds + 1u);
+	TestEqual(TEXT("and nothing is applied ahead of the node's evaluation"), FRL5SharedRigsTestSeam::GetEvaluationRecord(Node).NumApplies, Ahead.NumApplies);
 	On.Fixture.Evaluate();
-	TestTrue(TEXT("behind the publish, with no update, the evaluation reads the mapping its node holds"),
-		On.Fixture.Native()->GetRigInstance() == Made && Made->GetLibraryInstance().lod(0u) == 0u);
+	TestTrue(TEXT("behind the publish, with no update, the evaluation takes the published mapping once, a swap, and reads it at rig LOD 1 on the same instance"),
+		FRL5SharedRigsTestSeam::GetEvaluationRecord(Node).NumApplies == Ahead.NumApplies + 1u && FRL5SharedRigsTestSeam::GetEvaluationRecord(Node).NumSwaps == Ahead.NumSwaps + 1u
+		&& On.Fixture.Native()->GetRigInstance() == Made && Made->GetLibraryInstance().lod(0u) == 1u);
 	On.Fixture.Tick();
-	TestTrue(TEXT("behind the next update the evaluation reads the mapping that update's Bind handed over, on the same instance"),
-		On.Fixture.Native()->GetRigInstance() == Made && Made->GetLibraryInstance().lod(0u) == 1u);
+	TestTrue(TEXT("the update behind applies nothing more, on the same instance at rig LOD 1"),
+		FRL5SharedRigsTestSeam::GetEvaluationRecord(Node).NumApplies == Ahead.NumApplies + 1u && On.Fixture.Native()->GetRigInstance() == Made && Made->GetLibraryInstance().lod(0u) == 1u);
 	return true;
 }
 
-// The same publish, the component evaluated on another thread, as the engine's parallel evaluation runs it, the game
-// thread waiting: that evaluation reads the mapping its node holds and keeps it alive behind the publish, and the
-// next update's Bind, on the game thread, hands it to the release and the published one to the node, which the next
-// evaluation on another thread reads, on the same instance.
+// The same publish, the component evaluated on another thread, as the engine's parallel evaluation runs it, behind the
+// frame end that publishes and binds, the game thread waiting: until the node's evaluation takes the bind, the mapping
+// its node held stands, held by the node's copy; that evaluation, on the other thread, takes the published mapping,
+// reads it at rig LOD 1 on the same instance and hands the one it held, its last reference, to the release, which ends
+// it. That thread is none the task graph spawned, so it has no inherited application time: the node's update the
+// evaluation runs stamps the game thread's frame time and raises no ensure, which the test framework reports as an error.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5FrameEndAWorkerReadsTheMappingItsNodeHolds,
-	"RigLogic5.RL5.FrameEnd.AnEvaluationOnAWorkerBehindAPublishReadsTheMappingItsNodeHolds",
+	"RigLogic5.RL5.FrameEnd.AnEvaluationOnAWorkerBehindAPublishTakesThePublishedMappingAndHandsTheOneItsNodeHeldToTheRelease",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FRL5FrameEndAWorkerReadsTheMappingItsNodeHolds::RunTest(const FString& Parameters)
 {
@@ -936,25 +1036,37 @@ bool FRL5FrameEndAWorkerReadsTheMappingItsNodeHolds::RunTest(const FString& Para
 	{
 		return false;
 	}
+	FRL5Residency::WaitForReleases();
+	TestTrue(TEXT("behind the publish, its bind not yet taken, the mapping the node held stands"), Held.IsValid());
 	Async(EAsyncExecution::Thread, [&On]() { On.Fixture.Evaluate(); }).Wait();
 	FRL5Residency::WaitForReleases();
-	TestTrue(TEXT("behind the publish the evaluation on another thread reads the mapping its node holds, which stands"),
-		On.Fixture.Native()->GetRigInstance() == Made && Made->GetLibraryInstance().lod(0u) == 0u && Held.IsValid());
-	On.Fixture.AnimInstance->UpdateAnimation(1.0f / 30.0f, false);
-	FRL5Residency::WaitForReleases();
-	TestFalse(TEXT("the update's Bind hands the mapping the node held, its last reference, to the release, which ends it"), Held.IsValid());
+	TestTrue(TEXT("the evaluation on another thread takes the published mapping and reads it at rig LOD 1, on the same instance"),
+		On.Fixture.Native()->GetRigInstance() == Made && Made->GetLibraryInstance().lod(0u) == 1u);
+	TestFalse(TEXT("and hands the mapping the node held, its last reference, to the release, which ends it"), Held.IsValid());
+	// A frame's time no stamp holds yet, set on the game thread; the one ahead taken back behind.
+	const double FrameTimeAhead = FApp::GetCurrentTime();
+	const double FrameTime = FrameTimeAhead + 1.0;
+	FApp::SetCurrentTime(FrameTime);
+	ON_SCOPE_EXIT
+	{
+		FApp::SetCurrentTime(FrameTimeAhead);
+	};
 	Async(EAsyncExecution::Thread, [&On]() { On.Fixture.Evaluate(); }).Wait();
 	TestTrue(TEXT("the next evaluation on another thread reads the published mapping, on the same instance"),
 		On.Fixture.Native()->GetRigInstance() == Made && Made->GetLibraryInstance().lod(0u) == 1u);
+	const TOptional<double> Stamped = FRL5SharedRigsTestSeam::GetLastUpdatedSeconds(FNativeHost::NodeOf(*On.Fixture.Native()));
+	TestTrue(TEXT("the node's update on that thread stamped the game thread's frame time"), Stamped.IsSet() && Stamped.GetValue() == FrameTime);
 	return true;
 }
 
-// A node evaluated on another thread with no update between, while the game thread changes the rig's table: two
-// publishes, a second mesh's holder added (the table grows), the node's own holder replaced - its mesh rebuilt in place
-// ahead of the evaluations - and the second mesh's holder dropped by a purge. Every evaluation reads the mapping the node
-// holds, at rig LOD 0, on the same instance, and that mapping stands behind the release's wait; the next updates' Binds
-// take the replaced holder, which the frame ends behind them map, and hand the node's former mapping to the release. The
-// meshes change only while no evaluation runs: what is pinned is the plugin's table, not the engine's mesh.
+// A node evaluated on another thread with no update between, while the game thread changes the rig's table: a second
+// mesh's holder added (the table grows), the node's own holder replaced - its mesh rebuilt in place ahead of the
+// evaluations - and the second mesh's holder dropped by a purge. Every evaluation reads the mapping the node holds, at
+// rig LOD 0, on the same instance, and that mapping stands behind the release's wait. The frame end that publishes the
+// replaced holder's mapping runs behind the evaluations' join, as the engine joins a component's evaluation ahead of
+// a frame end, whose bind writes what the node's next evaluation reads: that evaluation takes the replaced holder and
+// hands the node's former mapping to the release. The meshes change only while no evaluation runs: what is pinned is
+// the plugin's table, not the engine's mesh.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5FrameEndAWorkerReadsItsNodesMappingWhileTheTableChanges,
 	"RigLogic5.RL5.FrameEnd.AnEvaluationOnAWorkerReadsTheMappingItsNodeHoldsWhileTheRigsTableGrowsIsReplacedAndIsPurged",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -992,8 +1104,6 @@ bool FRL5FrameEndAWorkerReadsItsNodesMappingWhileTheTableChanges::RunTest(const 
 			bSameInstance = bSameInstance && FRL5SharedRigsTestSeam::GetRigInstance(*Node) == Made;
 		}
 	});
-	const bool bRepublishedOnce = On.Republish(*this, 1u);
-	const bool bRepublished = bRepublishedOnce && On.Republish(*this, 1u);
 	On.Shared->GetMapping(*Second.Mesh, ERL5NameCheck::Skip);
 	const bool bGrown = FRL5SharedRigsTestSeam::GetNumLiveHolders(*On.Shared) == 2;
 	const FRL5PublishedMapping Replaced = On.Shared->GetMapping(Mesh, ERL5NameCheck::Skip);
@@ -1002,23 +1112,21 @@ bool FRL5FrameEndAWorkerReadsItsNodesMappingWhileTheTableChanges::RunTest(const 
 	const bool bPurged = FRL5SharedRigsTestSeam::GetNumLiveHolders(*On.Shared) == 1;
 	Evaluating.Wait();
 	FRL5Residency::WaitForReleases();
-	TestTrue(TEXT("the game thread published twice, the table grew, the node's holder was replaced, unmapped, and the purge dropped the second mesh's holder"),
-		bRepublished && bGrown && !Replaced.Mapping.IsValid() && bPurged);
+	TestTrue(TEXT("the table grew, the node's holder was replaced, unmapped, and the purge dropped the second mesh's holder"),
+		bGrown && !Replaced.Mapping.IsValid() && bPurged);
 	TestTrue(TEXT("every evaluation on the other thread read the mapping its node holds, at rig LOD 0, on the same instance, and that mapping stands"),
 		EvaluatedLODs.Num() == 256 && !EvaluatedLODs.ContainsByPredicate([](uint32 LOD) { return LOD != 0u; }) && bSameInstance && Held.IsValid());
-	for (int32 Frame = 0; Frame < 4 && !HeldMappingOf(*On.Shared, Mesh).IsValid(); ++Frame)
+	if (!On.Republish(*this, 1u))
 	{
-		On.Fixture.Tick();
-		if (!WaitForTheTask(*this, On.Residency))
-		{
-			return false;
-		}
-		FRL5SharedRigsTestSeam::AdvanceFrameEnd(*On.Rigs, FPlatformTime::Seconds());
+		return false;
 	}
-	On.Fixture.Tick();
 	FRL5Residency::WaitForReleases();
-	TestTrue(TEXT("the next updates' Binds take the replaced holder, mapped behind their frame ends, and hand the node's former mapping to the release, which ends it"),
-		HeldMappingOf(*On.Shared, Mesh).IsValid() && On.Fixture.Native()->GetRigInstance() != nullptr && !Held.IsValid());
+	TestTrue(TEXT("behind the evaluations' join the frame end publishes the replaced holder's mapping, and the mapping the node holds stands until its evaluation"),
+		HeldMappingOf(*On.Shared, Mesh).IsValid() && Held.IsValid());
+	Async(EAsyncExecution::Thread, [&On]() { On.Fixture.Evaluate(); }).Wait();
+	FRL5Residency::WaitForReleases();
+	TestTrue(TEXT("the next evaluation on the other thread takes the replaced holder at rig LOD 1 and hands the node's former mapping to the release, which ends it"),
+		On.Fixture.Native()->GetRigInstance() != nullptr && On.Fixture.Native()->GetRigInstance()->GetLibraryInstance().lod(0u) == 1u && !Held.IsValid());
 	return true;
 }
 
@@ -1147,6 +1255,929 @@ bool FRL5MeshMappingComposeIsBitForBitAtEveryMask::RunTest(const FString& Parame
 	return true;
 }
 
+// Compose at a joint of each class of mask the node's log counts - every attribute, translation and rotation, rotation
+// alone (the authored rig's twist), other parts (the authored rig's jaw and brow, rotation and scale, scale alone, one
+// translation element, two), none - against the per-attribute rule spelled out here: a written attribute is the neutral
+// composed with the delta, any other the incoming pose's, and a component with no attribute written keeps its register
+// whole. The incoming registers hold a fourth element no setter writes, so the whole transform's bytes distinguish a component
+// stored anew from one kept, which the 128 masks' pin, comparing elements, does not.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5MeshMappingComposeOfEachMaskClassIsThePerAttributeRule,
+	"RigLogic5.RL5.MeshMapping.ComposeOfEachMaskClassIsThePerAttributeRuleOverTheWholeTransformsBytes",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FRL5MeshMappingComposeOfEachMaskClassIsThePerAttributeRule::RunTest(const FString& Parameters)
+{
+	using namespace UE::RL5Module::Tests;
+
+	FTransform Incoming = IncomingPose();
+	Incoming.SetTranslationRegister(MakeVectorRegisterDouble(7.0, 8.0, 9.0, 11.0));
+	Incoming.SetScale3DRegister(MakeVectorRegisterDouble(3.0, 4.0, 5.0, 13.0));
+	const uint16 Masks[] = {
+		FRL5JointMapping::AllAttributes,
+		FRL5JointMapping::Translation | FRL5JointMapping::Rotation,
+		FAuthoredRig::Joints()[FAuthoredRig::TwistJoint].Written,
+		FAuthoredRig::Joints()[1].Written,
+		FAuthoredRig::Joints()[2].Written,
+		FRL5JointMapping::Rotation | FRL5JointMapping::Scale,
+		FRL5JointMapping::Scale,
+		TranslationX,
+		static_cast<uint16>(FRL5JointMapping::Translation & ~TranslationX),
+		0};
+	for (const uint16 Written : Masks)
+	{
+		FComposedJoint Fixture(Written, 0);
+		Fixture.SetDelta(QuarterTurnAboutXDelta);
+		const float* N = Fixture.Neutral;
+		const auto D = [&Fixture](int32 Attribute) { return Fixture.DeltaOf(Attribute); };
+		FTransform Expected = Incoming;
+		if ((Written & FRL5JointMapping::Translation) != 0)
+		{
+			FVector Translation = Expected.GetTranslation();
+			for (int32 Axis = 0; Axis < 3; ++Axis)
+			{
+				Translation[Axis] = (Written & (1 << Axis)) != 0 ? N[Axis] + D(Axis) : Translation[Axis];
+			}
+			Expected.SetTranslation(Translation);
+		}
+		if ((Written & FRL5JointMapping::Rotation) != 0)
+		{
+			Expected.SetRotation(FQuat(N[3], N[4], N[5], N[6]) * FQuat(D(3), D(4), D(5), D(6)));
+		}
+		if ((Written & FRL5JointMapping::Scale) != 0)
+		{
+			FVector Scale = Expected.GetScale3D();
+			for (int32 Axis = 0; Axis < 3; ++Axis)
+			{
+				const int32 Attribute = FRL5JointMapping::FirstScaleAttribute + Axis;
+				Scale[Axis] = (Written & (1 << Attribute)) != 0 ? N[Attribute] + D(Attribute) : Scale[Axis];
+			}
+			Expected.SetScale3D(Scale);
+		}
+		FTransform Composed = Incoming;
+		FRL5MeshMapping::Compose(Fixture.Joint.Base, Fixture.Joint.Written, Fixture.Neutral, Fixture.Delta, FComposedJoint::LaneStride, Composed);
+		TestTrue(FString::Printf(TEXT("mask 0x%03X: the composed transform is the rule's, byte for byte"), static_cast<uint32>(Written)), FMemory::Memcmp(&Composed, &Expected, sizeof(FTransform)) == 0);
+	}
+	return true;
+}
+
+// Compose at every value of the ten bits, a rotation written in part included, which it takes as the whole rotation:
+// the incoming transform with the composed register of each component Written names an attribute of is the composed
+// transform, byte for byte over the whole transform, so a component with none keeps every byte of the incoming one's,
+// its fourth element, which no setter writes, included.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5MeshMappingComposeKeepsTheBytesOfAComponentWithNoAttributeWritten,
+	"RigLogic5.RL5.MeshMapping.ComposeKeepsEveryIncomingByteOfAComponentWithNoAttributeWrittenAtEachOfThe1024Masks",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FRL5MeshMappingComposeKeepsTheBytesOfAComponentWithNoAttributeWritten::RunTest(const FString& Parameters)
+{
+	using namespace UE::RL5Module::Tests;
+
+	FTransform Incoming = IncomingPose();
+	Incoming.SetTranslationRegister(MakeVectorRegisterDouble(7.0, 8.0, 9.0, 11.0));
+	Incoming.SetScale3DRegister(MakeVectorRegisterDouble(3.0, 4.0, 5.0, 13.0));
+	int32 NumKept = 0;
+	for (uint32 Mask = 0; Mask < 1024u; ++Mask)
+	{
+		const uint16 Written = static_cast<uint16>(Mask);
+		FComposedJoint Fixture(Written, 0);
+		Fixture.SetDelta(QuarterTurnAboutXDelta);
+		FTransform Composed = Incoming;
+		FRL5MeshMapping::Compose(Fixture.Joint.Base, Fixture.Joint.Written, Fixture.Neutral, Fixture.Delta, FComposedJoint::LaneStride, Composed);
+		FTransform Expected = Incoming;
+		if ((Written & FRL5JointMapping::Translation) != 0)
+		{
+			Expected.SetTranslationRegister(Composed.GetTranslationRegister());
+		}
+		if ((Written & FRL5JointMapping::Rotation) != 0)
+		{
+			Expected.SetRotationRegister(Composed.GetRotationRegister());
+		}
+		if ((Written & FRL5JointMapping::Scale) != 0)
+		{
+			Expected.SetScale3DRegister(Composed.GetScale3DRegister());
+		}
+		NumKept += FMemory::Memcmp(&Composed, &Expected, sizeof(FTransform)) == 0 ? 1 : 0;
+	}
+	TestEqual(TEXT("at every one of the 1024 masks every byte outside the written components is the incoming transform's"), NumKept, 1024);
+	return true;
+}
+
+// A rig LOD's written joints in the node's order - by mask, one joint a bone - in runs of every attribute, translation and
+// rotation, rotation alone (whole, and one quaternion element), translation and rotation with a scale element, rotation
+// with a translation element, and scale alone, three joints each, their bones interleaved with a bone no joint writes:
+// written run by run they are the per-joint write's transforms, every byte of every bone, and a component with no
+// attribute written, and every undriven bone, keeps every incoming byte, its fourth element included.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5MeshMappingThePoseWrittenByRunsIsThePerJointWrite,
+	"RigLogic5.RL5.MeshMapping.ThePoseWrittenByRunsOfOneMaskIsThePerJointWriteByteForByteAndKeepsEveryIncomingByteOfWhatNoAttributeDrives",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FRL5MeshMappingThePoseWrittenByRunsIsThePerJointWrite::RunTest(const FString& Parameters)
+{
+	using namespace UE::RL5Module::Tests;
+
+	const uint16 Masks[] = {
+		FRL5JointMapping::AllAttributes,
+		FRL5JointMapping::Translation | FRL5JointMapping::Rotation,
+		FRL5JointMapping::Rotation,
+		0x008,
+		static_cast<uint16>(FRL5JointMapping::Translation | FRL5JointMapping::Rotation | ScaleZ),
+		static_cast<uint16>(TranslationX | FRL5JointMapping::Rotation),
+		FRL5JointMapping::Scale};
+	constexpr int32 NumMasks = UE_ARRAY_COUNT(Masks);
+	constexpr int32 JointsAMask = 3;
+	constexpr int32 NumJoints = NumMasks * JointsAMask;
+	// Joint j on bone 2j + 1: every even bone is undriven.
+	constexpr int32 NumBones = 2 * NumJoints + 1;
+	const FComposedJoint OneJoint(FRL5JointMapping::AllAttributes, 0);
+	TArray<float> Neutral;
+	TArray<float> Delta;
+	Neutral.SetNumUninitialized(NumJoints * FRL5JointMapping::NumAttributes);
+	Delta.SetNumUninitialized(NumJoints * FRL5JointMapping::NumAttributes);
+	for (int32 Slot = 0; Slot < Neutral.Num(); ++Slot)
+	{
+		// Each joint's values its own, so a joint written from another's slots shows.
+		const float Joint = static_cast<float>(Slot / FRL5JointMapping::NumAttributes);
+		Neutral[Slot] = OneJoint.Neutral[Slot % FRL5JointMapping::NumAttributes] + 0.25f * Joint;
+		Delta[Slot] = QuarterTurnAboutXDelta[Slot % FRL5JointMapping::NumAttributes] + 0.03125f * Joint;
+	}
+	// In bone order the masks cycle; the node's order sorts them by mask, stable.
+	TArray<FListedJoint> Joints;
+	for (int32 Joint = 0; Joint < NumJoints; ++Joint)
+	{
+		Joints.Add(FListedJoint{2 * Joint + 1, static_cast<rl5::Slot>(Joint * FRL5JointMapping::NumAttributes), Masks[Joint % NumMasks]});
+	}
+	Algo::StableSortBy(Joints, [](const FListedJoint& Joint) { return Joint.Attributes; });
+	TArray<int32> RunEnds;
+	FRL5MeshMapping::CacheRunEnds(MakeConstArrayView(Joints), RunEnds);
+	bool bRunsOfOneMask = RunEnds.Num() == NumMasks && RunEnds.Last() == NumJoints;
+	for (int32 Run = 0; Run < RunEnds.Num() && bRunsOfOneMask; ++Run)
+	{
+		bRunsOfOneMask = RunEnds[Run] == (Run + 1) * JointsAMask;
+	}
+	TestTrue(TEXT("the joints fall into one run a mask, in the node's order"), bRunsOfOneMask);
+
+	TArray<FTransform> Incoming;
+	for (int32 Bone = 0; Bone < NumBones; ++Bone)
+	{
+		FTransform Transform = IncomingPose();
+		Transform.SetTranslationRegister(MakeVectorRegisterDouble(7.0 + Bone, 8.0, 9.0, 11.0));
+		Transform.SetScale3DRegister(MakeVectorRegisterDouble(3.0, 4.0 + Bone, 5.0, 13.0));
+		Incoming.Add(Transform);
+	}
+	TArray<FTransform> ByRuns = Incoming;
+	TArrayView<FTransform> ByRunsPose(ByRuns);
+	FRL5MeshMapping::ComposeRuns(MakeConstArrayView(Joints), RunEnds, Neutral.GetData(), Delta.GetData(), 1u, ByRunsPose);
+	TArray<FTransform> PerJoint = Incoming;
+	for (const FListedJoint& Joint : Joints)
+	{
+		ComposePerJoint(Joint.Base, Joint.Attributes, Neutral.GetData(), Delta.GetData(), 1u, PerJoint[Joint.Bone]);
+	}
+	TestTrue(TEXT("written run by run, every byte of every bone is the per-joint write's"), FMemory::Memcmp(ByRuns.GetData(), PerJoint.GetData(), sizeof(FTransform) * NumBones) == 0);
+
+	int32 NumKept = 0;
+	for (int32 Bone = 0; Bone < NumBones; Bone += 2)
+	{
+		NumKept += FMemory::Memcmp(&ByRuns[Bone], &Incoming[Bone], sizeof(FTransform)) == 0 ? 1 : 0;
+	}
+	for (const FListedJoint& Joint : Joints)
+	{
+		FTransform Expected = Incoming[Joint.Bone];
+		if ((Joint.Attributes & FRL5JointMapping::Translation) != 0)
+		{
+			Expected.SetTranslationRegister(ByRuns[Joint.Bone].GetTranslationRegister());
+		}
+		if ((Joint.Attributes & FRL5JointMapping::Rotation) != 0)
+		{
+			Expected.SetRotationRegister(ByRuns[Joint.Bone].GetRotationRegister());
+		}
+		if ((Joint.Attributes & FRL5JointMapping::Scale) != 0)
+		{
+			Expected.SetScale3DRegister(ByRuns[Joint.Bone].GetScale3DRegister());
+		}
+		NumKept += FMemory::Memcmp(&ByRuns[Joint.Bone], &Expected, sizeof(FTransform)) == 0 ? 1 : 0;
+	}
+	TestEqual(TEXT("every undriven bone, and every component of a written bone with no attribute written, keeps every incoming byte"), NumKept, NumJoints + NumJoints + 1);
+	return true;
+}
+
+// A rig LOD's read joints in the node's order - by mask, stable - in runs of every attribute, rotation alone, translation
+// and rotation, scale alone and a run of one joint reading a translation and a scale element, their bones interleaved with
+// a bone no joint reads, beside a joint of the rig the LOD does not read: read run by run at the node's stride every
+// delta is the per-joint read's, byte for byte, and every slot of the joint not read keeps its byte.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5MeshMappingThePoseReadByRunsIsThePerJointRead,
+	"RigLogic5.RL5.MeshMapping.ThePoseReadByRunsOfOneMaskIsThePerJointReadByteForByteAndLeavesAJointNotReadAtTheLOD",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FRL5MeshMappingThePoseReadByRunsIsThePerJointRead::RunTest(const FString& Parameters)
+{
+	using namespace UE::RL5Module::Tests;
+
+	const uint16 Masks[] = {
+		FRL5JointMapping::AllAttributes,
+		FRL5JointMapping::Rotation,
+		FRL5JointMapping::Translation | FRL5JointMapping::Rotation,
+		FRL5JointMapping::Rotation,
+		FRL5JointMapping::Scale,
+		static_cast<uint16>(TranslationX | ScaleZ),
+		FRL5JointMapping::Rotation,
+		FRL5JointMapping::Translation | FRL5JointMapping::Rotation,
+		FRL5JointMapping::Scale};
+	constexpr int32 NumJoints = UE_ARRAY_COUNT(Masks);
+	constexpr int32 NumRuns = 5;
+	// Joint j on bone 2j + 1: every even bone is read by none. The joint past the listed ones is the rig's, not read.
+	constexpr int32 NumBones = 2 * NumJoints + 1;
+	constexpr int32 NumSlots = (NumJoints + 1) * FRL5JointMapping::NumAttributes;
+	constexpr float Sentinel = -77.0f;
+	const FComposedJoint OneJoint(0, FRL5JointMapping::AllAttributes);
+	TArray<float> Neutral;
+	Neutral.SetNumUninitialized(NumSlots);
+	for (int32 Slot = 0; Slot < NumSlots; ++Slot)
+	{
+		// Each joint's values its own, so a joint read into another's slots shows.
+		Neutral[Slot] = OneJoint.Neutral[Slot % FRL5JointMapping::NumAttributes] + 0.25f * static_cast<float>(Slot / FRL5JointMapping::NumAttributes);
+	}
+	TArray<FListedJoint> Joints;
+	for (int32 Joint = 0; Joint < NumJoints; ++Joint)
+	{
+		Joints.Add(FListedJoint{2 * Joint + 1, static_cast<rl5::Slot>(Joint * FRL5JointMapping::NumAttributes), Masks[Joint]});
+	}
+	Algo::StableSortBy(Joints, [](const FListedJoint& Joint) { return Joint.Attributes; });
+	TArray<int32> RunEnds;
+	FRL5MeshMapping::CacheRunEnds(MakeConstArrayView(Joints), RunEnds);
+	bool bARunOfOne = false;
+	for (int32 Run = 0; Run < RunEnds.Num(); ++Run)
+	{
+		bARunOfOne = bARunOfOne || RunEnds[Run] - (Run == 0 ? 0 : RunEnds[Run - 1]) == 1;
+	}
+	if (!TestTrue(TEXT("premise: the joints fall into one run a mask, a run of one among them"), RunEnds.Num() == NumRuns && RunEnds.Last() == NumJoints && bARunOfOne))
+	{
+		return false;
+	}
+
+	TArray<FTransform> Pose;
+	for (int32 Bone = 0; Bone < NumBones; ++Bone)
+	{
+		Pose.Add(FTransform(FQuat(FVector(1.0, 0.5, 0.25).GetSafeNormal(), 0.125 * static_cast<double>(Bone)), FVector(7.0 + Bone, 8.0, 9.0 - Bone), FVector(3.0, 4.0 + Bone, 5.0)));
+	}
+	TArray<float> ByRuns;
+	ByRuns.Init(Sentinel, NumSlots);
+	FRL5MeshMapping::DecomposeRuns(MakeConstArrayView(Joints), RunEnds, Pose, Neutral.GetData(), ByRuns.GetData(), 1u);
+	TArray<float> PerJoint;
+	PerJoint.Init(Sentinel, NumSlots);
+	for (const FListedJoint& Joint : Joints)
+	{
+		DecomposePerJoint(Joint.Base, Joint.Attributes, Pose[Joint.Bone], Neutral.GetData(), PerJoint.GetData(), 1u);
+	}
+	TestTrue(TEXT("read run by run, every delta is the per-joint read's, byte for byte"), FMemory::Memcmp(ByRuns.GetData(), PerJoint.GetData(), sizeof(float) * NumSlots) == 0);
+	int32 NumKept = 0;
+	for (int32 Slot = NumJoints * FRL5JointMapping::NumAttributes; Slot < NumSlots; ++Slot)
+	{
+		NumKept += FMemory::Memcmp(&ByRuns[Slot], &Sentinel, sizeof(float)) == 0 ? 1 : 0;
+	}
+	TestEqual(TEXT("every slot of the joint the LOD does not read keeps its byte"), NumKept, FRL5JointMapping::NumAttributes);
+	return true;
+}
+
+struct FTimedFigure
+{
+	double Min;
+	double Median;
+};
+
+// Nanoseconds a unit of Loop's work, NumUnits units a loop: the min and median of 201 hot samples, each 16 loops back to
+// back, or of 501 cold samples, each one loop behind a walk that pushes the loop's data out of L1 and L2. BeforeSample and
+// AfterSample run unclocked around each sample, given its number; Sink takes the walks' sums.
+template <typename FLoop, typename FBeforeSample, typename FAfterSample>
+static FTimedFigure MeasureNanoseconds(const FLoop& Loop, const FBeforeSample& BeforeSample, const FAfterSample& AfterSample, int32 NumUnits, bool bCold, double& Sink)
+{
+	// Four times the 1 MiB L2 a core of the AMD Threadripper PRO 7985WX, read one word a 64-byte line; it fits the 32 MiB
+	// L3, so a cold loop reads its lines from L3.
+	constexpr int32 WalkedBytes = 4 * 1024 * 1024;
+	constexpr int32 WordsALine = 64 / static_cast<int32>(sizeof(uint64));
+	const int32 NumSamples = bCold ? 501 : 201;
+	const int32 NumLoops = bCold ? 1 : 16;
+	TArray<uint64> Walked;
+	Walked.SetNumZeroed(bCold ? WalkedBytes / static_cast<int32>(sizeof(uint64)) : 0);
+	TArray<double> Nanoseconds;
+	Nanoseconds.Reserve(NumSamples);
+	Loop();
+	for (int32 Sample = 0; Sample < NumSamples; ++Sample)
+	{
+		BeforeSample(Sample);
+		uint64 Sum = 0;
+		for (int32 Word = 0; Word < Walked.Num(); Word += WordsALine)
+		{
+			Sum += Walked[Word];
+		}
+		Sink += static_cast<double>(Sum);
+		const uint64 StartCycles = FPlatformTime::Cycles64();
+		for (int32 Repeat = 0; Repeat < NumLoops; ++Repeat)
+		{
+			Loop();
+		}
+		const double Seconds = FPlatformTime::ToSeconds64(FPlatformTime::Cycles64() - StartCycles);
+		AfterSample(Sample);
+		Nanoseconds.Add(Seconds * 1.0e9 / static_cast<double>(NumLoops * NumUnits));
+	}
+	Nanoseconds.Sort();
+	return FTimedFigure{Nanoseconds[0], Nanoseconds[Nanoseconds.Num() / 2]};
+}
+
+// The node's pose write alone, printed in nanoseconds a joint (lower is better), over the large head's LOD 0 shape: 840
+// written joints, one a bone, in a pose of 900 bones, ten Transform slots a joint at one lane, the node's lane count. Four
+// loops: the node's (its walk lives inside Evaluate_AnyThread, so the test calls what it calls in its order: ComposeRuns
+// over the joints sorted by the node's key and their runs, reading and writing the incoming pose), the same joints
+// written per joint, each component decided at each joint, the legacy node's UpdateJoints shape (neutral plus delta
+// composed and set through the three setters in the mapping's order, the pose not read), and a plain copy of 840 composed
+// transforms, the floor. Each hot and cold. Then, hot alone, variants bracketing the per-joint loop's excess over the legacy shape: the
+// incoming pose's read taken out of the per-joint loop and put into the legacy shape, the select taken out, the store
+// taken out. Each line names its mix. Time is the node's own record's: Cycles64 and ToSeconds64. Nothing is asserted of a
+// time.
+static void TimeThePoseWriteAtAMix(FAutomationTestBase& Test, const TCHAR* Mix, int32 NumWholeJoints)
+{
+	using namespace UE::RL5Module::Tests;
+
+	constexpr int32 NumJoints = 840;
+	constexpr int32 NumRigJoints = 870;
+	constexpr int32 NumBones = 900;
+	constexpr uint32 LaneStride = 1;
+
+	struct FMaskClass
+	{
+		uint16 Written;
+		int32 Count;
+	};
+	// NumWholeJoints every attribute, the rest translation and rotation: two runs. The mix sets which components are
+	// composed, selected or left.
+	const FMaskClass MaskClasses[] = {
+		{FRL5JointMapping::AllAttributes, NumWholeJoints},
+		{FRL5JointMapping::Translation | FRL5JointMapping::Rotation, NumJoints - NumWholeJoints},
+		{FRL5JointMapping::Rotation, 0},
+		{FRL5JointMapping::Rotation | FRL5JointMapping::Scale, 0},
+		{0, 0}};
+
+	const FComposedJoint OneJoint(FRL5JointMapping::AllAttributes, 0);
+	TArray<float> Neutral;
+	TArray<float> Delta;
+	Neutral.SetNumUninitialized(NumRigJoints * FRL5JointMapping::NumAttributes);
+	Delta.SetNumUninitialized(NumRigJoints * FRL5JointMapping::NumAttributes);
+	for (int32 Slot = 0; Slot < Neutral.Num(); ++Slot)
+	{
+		Neutral[Slot] = OneJoint.Neutral[Slot % FRL5JointMapping::NumAttributes];
+		Delta[Slot] = QuarterTurnAboutXDelta[Slot % FRL5JointMapping::NumAttributes];
+	}
+	// In the mapping's order, Base ascending; the bones ascend with a gap every fifteenth, a bone the rig does not write.
+	// The classes are spread over the joints by a stride coprime to 840.
+	TArray<FRL5JointMapping> Mapping;
+	Mapping.SetNum(NumJoints);
+	for (int32 Joint = 0; Joint < NumJoints; ++Joint)
+	{
+		Mapping[Joint].Bone = FMeshPoseBoneIndex(Joint + Joint / 14);
+		Mapping[Joint].Base = static_cast<rl5::Slot>(Joint * FRL5JointMapping::NumAttributes);
+		int32 Place = (Joint * 11) % NumJoints;
+		for (const FMaskClass& Class : MaskClasses)
+		{
+			if (Place >= 0 && Place < Class.Count)
+			{
+				Mapping[Joint].Written = Class.Written;
+			}
+			Place -= Class.Count;
+		}
+	}
+	// One joint a bone: the node's key, its pass above its mask, is the mask alone.
+	TArray<FRL5JointMapping> Outputs = Mapping;
+	Algo::StableSortBy(Outputs, [](const FRL5JointMapping& Joint) { return Joint.Written; });
+
+	TArray<FTransform> Source;
+	Source.Init(IncomingPose(), NumBones);
+	const float* const N = Neutral.GetData();
+	const float* const D = Delta.GetData();
+	TArray<FTransform> Reference = Source;
+	for (const FRL5JointMapping& Joint : Outputs)
+	{
+		ComposePerJoint(Joint.Base, Joint.Written, N, D, LaneStride, Reference[Joint.Bone.GetInt()]);
+	}
+	TArray<FTransform> Cached;
+	for (const FRL5JointMapping& Joint : Outputs)
+	{
+		Cached.Add(Reference[Joint.Bone.GetInt()]);
+	}
+
+	TArray<FTransform> NodePose = Source;
+	// The node's write: its joint list and runs as CacheBoneIndices makes them, walked as Evaluate_AnyThread walks them.
+	TArray<FListedJoint> WrittenJoints;
+	for (const FRL5JointMapping& Joint : Outputs)
+	{
+		WrittenJoints.Add(FListedJoint{Joint.Bone.GetInt(), Joint.Base, Joint.Written});
+	}
+	TArray<int32> RunEnds;
+	FRL5MeshMapping::CacheRunEnds(MakeConstArrayView(WrittenJoints), RunEnds);
+	TArrayView<FTransform> NodeView(NodePose);
+	const auto NodeWrite = [&WrittenJoints, &RunEnds, &NodeView, N, D]()
+	{
+		FRL5MeshMapping::ComposeRuns(MakeConstArrayView(WrittenJoints), RunEnds, N, D, 1u, NodeView);
+	};
+	TArray<FTransform> PerJointPose = Source;
+	const auto PerJointWrite = [&Outputs, &PerJointPose, N, D]()
+	{
+		for (const FRL5JointMapping& Joint : Outputs)
+		{
+			ComposePerJoint(Joint.Base, Joint.Written, N, D, 1u, PerJointPose[Joint.Bone.GetInt()]);
+		}
+	};
+	// The legacy node's body: all ten attributes through the three setters, the pose not read.
+	const auto LegacyJoint = [N, D](const FRL5JointMapping& Joint, FTransform& Pose)
+	{
+		const float* const JointN = N + Joint.Base;
+		const float* const JointD = D + Joint.Base;
+		Pose.SetTranslation(FVector(JointN[0] + JointD[0], JointN[1] + JointD[1], JointN[2] + JointD[2]));
+		Pose.SetRotation(FQuat(JointN[3], JointN[4], JointN[5], JointN[6]) * FQuat(JointD[3], JointD[4], JointD[5], JointD[6]));
+		Pose.SetScale3D(FVector(JointN[7] + JointD[7], JointN[8] + JointD[8], JointN[9] + JointD[9]));
+	};
+	TArray<FTransform> LegacyPose = Source;
+	const auto LegacyShape = [&Mapping, &LegacyPose, &LegacyJoint]()
+	{
+		for (const FRL5JointMapping& Joint : Mapping)
+		{
+			LegacyJoint(Joint, LegacyPose[Joint.Bone.GetInt()]);
+		}
+	};
+	TArray<FTransform> CopyPose = Source;
+	const auto PlainCopy = [&Outputs, &Cached, &CopyPose]()
+	{
+		for (int32 Index = 0; Index < Outputs.Num(); ++Index)
+		{
+			CopyPose[Outputs[Index].Bone.GetInt()] = Cached[Index];
+		}
+	};
+
+	// A read of each timed loop's output goes into Sink, which the test reads, so no loop is optimised away.
+	double Sink = 0.0;
+	const auto Measure = [&Outputs, &Sink](const auto& Loop, const TArray<FTransform>& Pose, bool bCold)
+	{
+		return MeasureNanoseconds(Loop, [](int32) {}, [&Outputs, &Sink, &Pose](int32 Sample) { Sink += Pose[Outputs[Sample % Outputs.Num()].Bone.GetInt()].GetTranslation().X; }, Outputs.Num(), bCold, Sink);
+	};
+	// The microseconds are the median's, over the 840 joints.
+	const auto Print = [&Test, &Outputs, Mix](const TCHAR* Loop, const TCHAR* Cache, const FTimedFigure& Figure)
+	{
+		Test.AddInfo(FString::Printf(TEXT("RL5 pose write measure: %s %s min %.1f median %.1f ns/joint, x %d = %.2f us, mix %s"), Loop, Cache, Figure.Min, Figure.Median, Outputs.Num(), Figure.Median * Outputs.Num() / 1000.0, Mix));
+	};
+	Print(TEXT("node"), TEXT("hot"), Measure(NodeWrite, NodePose, false));
+	Print(TEXT("node"), TEXT("cold"), Measure(NodeWrite, NodePose, true));
+	Print(TEXT("node, per joint"), TEXT("hot"), Measure(PerJointWrite, PerJointPose, false));
+	Print(TEXT("node, per joint"), TEXT("cold"), Measure(PerJointWrite, PerJointPose, true));
+	Print(TEXT("legacy shape"), TEXT("hot"), Measure(LegacyShape, LegacyPose, false));
+	Print(TEXT("legacy shape"), TEXT("cold"), Measure(LegacyShape, LegacyPose, true));
+	Print(TEXT("plain copy"), TEXT("hot"), Measure(PlainCopy, CopyPose, false));
+	Print(TEXT("plain copy"), TEXT("cold"), Measure(PlainCopy, CopyPose, true));
+
+	// The per-joint loop with each joint's neutral transform, held ahead in the joints' order, standing for the incoming pose:
+	// an attribute the rig does not drive takes the neutral, and the pose is written and not read.
+	TArray<FTransform> HeldNeutral;
+	for (const FRL5JointMapping& Joint : Outputs)
+	{
+		const float* const JointN = N + Joint.Base;
+		HeldNeutral.Add(FTransform(FQuat(JointN[3], JointN[4], JointN[5], JointN[6]), FVector(JointN[0], JointN[1], JointN[2]), FVector(JointN[7], JointN[8], JointN[9])));
+	}
+	TArray<FTransform> FromNeutralPose = Source;
+	const auto FromNeutral = [&Outputs, &HeldNeutral, &FromNeutralPose, N, D, Stride = LaneStride]()
+	{
+		for (int32 Index = 0; Index < Outputs.Num(); ++Index)
+		{
+			const FRL5JointMapping& Joint = Outputs[Index];
+			FTransform Composed = HeldNeutral[Index];
+			ComposePerJoint(Joint.Base, Joint.Written, N, D, Stride, Composed);
+			FromNeutralPose[Joint.Bone.GetInt()] = Composed;
+		}
+	};
+	// Every joint as if fully driven: the whole composition stored by the constructor, with no read and no select.
+	TArray<FTransform> NoSelectPose = Source;
+	const auto NoSelect = [&Outputs, &NoSelectPose, N, D]()
+	{
+		for (const FRL5JointMapping& Joint : Outputs)
+		{
+			const float* const JointN = N + Joint.Base;
+			const float* const JointD = D + Joint.Base;
+			NoSelectPose[Joint.Bone.GetInt()] = FTransform(FQuat(JointN[3], JointN[4], JointN[5], JointN[6]) * FQuat(JointD[3], JointD[4], JointD[5], JointD[6]),
+				FVector(JointN[0] + JointD[0], JointN[1] + JointD[1], JointN[2] + JointD[2]), FVector(JointN[7] + JointD[7], JointN[8] + JointD[8], JointN[9] + JointD[9]));
+		}
+	};
+	// The same composition with nothing stored: its ten elements are added into CompositionSum, ten adds a joint more.
+	double CompositionSum = 0.0;
+	int32 NumSummed = 0;
+	const auto CompositionOnly = [&Outputs, &CompositionSum, &NumSummed, N, D]()
+	{
+		NumSummed = 0;
+		for (const FRL5JointMapping& Joint : Outputs)
+		{
+			const float* const JointN = N + Joint.Base;
+			const float* const JointD = D + Joint.Base;
+			const FQuat Rotation = FQuat(JointN[3], JointN[4], JointN[5], JointN[6]) * FQuat(JointD[3], JointD[4], JointD[5], JointD[6]);
+			const FVector Translation(JointN[0] + JointD[0], JointN[1] + JointD[1], JointN[2] + JointD[2]);
+			const FVector Scale(JointN[7] + JointD[7], JointN[8] + JointD[8], JointN[9] + JointD[9]);
+			CompositionSum += ((Rotation.X + Rotation.Y) + (Rotation.Z + Rotation.W)) + ((Translation.X + Translation.Y) + (Translation.Z + Scale.X)) + (Scale.Y + Scale.Z);
+			++NumSummed;
+		}
+	};
+	// The legacy shape behind a read of the incoming transform: a word of each of its three components, folded into
+	// IncomingBits, so every cache line of the transform is loaded ahead of its write.
+	uint64 IncomingBits = 0;
+	TArray<FTransform> ReadingLegacyPose = Source;
+	const auto ReadingLegacyShape = [&Mapping, &ReadingLegacyPose, &IncomingBits, &LegacyJoint]()
+	{
+		for (const FRL5JointMapping& Joint : Mapping)
+		{
+			FTransform& Pose = ReadingLegacyPose[Joint.Bone.GetInt()];
+			for (int32 Component = 0; Component < 3; ++Component)
+			{
+				uint64 Word = 0;
+				FMemory::Memcpy(&Word, reinterpret_cast<const uint8*>(&Pose) + Component * (sizeof(FTransform) / 3), sizeof(Word));
+				IncomingBits ^= Word;
+			}
+			LegacyJoint(Joint, Pose);
+		}
+	};
+	Print(TEXT("node, per joint, undriven from the neutral"), TEXT("hot"), Measure(FromNeutral, FromNeutralPose, false));
+	Print(TEXT("node, no select"), TEXT("hot"), Measure(NoSelect, NoSelectPose, false));
+	Print(TEXT("node, composition only"), TEXT("hot"), Measure(CompositionOnly, Source, false));
+	Print(TEXT("legacy shape, reading the incoming pose"), TEXT("hot"), Measure(ReadingLegacyShape, ReadingLegacyPose, false));
+	Sink += CompositionSum + static_cast<double>(IncomingBits & 1u);
+
+	const auto NumWritten = [&Source](const TArray<FTransform>& Pose)
+	{
+		int32 Num = 0;
+		for (int32 Bone = 0; Bone < Pose.Num(); ++Bone)
+		{
+			Num += FMemory::Memcmp(&Pose[Bone], &Source[Bone], sizeof(FTransform)) != 0 ? 1 : 0;
+		}
+		return Num;
+	};
+	Test.TestTrue(TEXT("the timed node walk over two runs writes the per-joint write's pose on the same input, byte for byte"), RunEnds.Num() == 2 && FMemory::Memcmp(NodePose.GetData(), Reference.GetData(), sizeof(FTransform) * NumBones) == 0);
+	Test.TestTrue(TEXT("the timed per-joint loop's pose is the per-joint write's, byte for byte"), FMemory::Memcmp(PerJointPose.GetData(), Reference.GetData(), sizeof(FTransform) * NumBones) == 0);
+	Test.TestEqual(TEXT("the legacy shape wrote 840 transforms"), NumWritten(LegacyPose), NumJoints);
+	Test.TestEqual(TEXT("the plain copy wrote 840 transforms"), NumWritten(CopyPose), NumJoints);
+	Test.TestEqual(TEXT("the per-joint loop undriven from the neutral wrote 840 transforms"), NumWritten(FromNeutralPose), NumJoints);
+	Test.TestEqual(TEXT("the node loop with no select wrote 840 transforms"), NumWritten(NoSelectPose), NumJoints);
+	Test.TestEqual(TEXT("the composition alone summed 840 joints"), NumSummed, NumJoints);
+	Test.TestEqual(TEXT("the legacy shape reading the incoming pose wrote 840 transforms"), NumWritten(ReadingLegacyPose), NumJoints);
+	Test.TestFalse(TEXT("the sink is a number"), FMath::IsNaN(Sink));
+}
+
+// The second mix is the written-joint mix of the colleague's heads: 8 of 85 written joints at every attribute, 79 of 840.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5MeshMappingThePoseWriteIsTimed,
+	"RigLogic5.RL5.MeshMapping.ThePoseWriteOf840JointsIsTimedHotAndColdAgainstTheLegacyShapeAndAPlainCopy",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FRL5MeshMappingThePoseWriteIsTimed::RunTest(const FString& Parameters)
+{
+	TimeThePoseWriteAtAMix(*this, TEXT("half every attribute"), 420);
+	TimeThePoseWriteAtAMix(*this, TEXT("8 in 85 every attribute"), 79);
+	return true;
+}
+
+// The curve write as two unions at one lane, the morph targets' and then the animated maps', each over a list of one
+// kind: the oracle FRL5MeshMapping::WriteCurves' one merge is held to, curve for curve.
+static void WriteCurvesByTwoUnions(const FRL5MeshMapping::FIndexedCurve& MorphTargets, const FRL5MeshMapping::FIndexedCurve& AnimatedMaps, TConstArrayView<float> BlendShapeWeights, TConstArrayView<float> AnimatedMapValues, FBlendedCurve& Curve)
+{
+	const auto Union = [&Curve](const FRL5MeshMapping::FIndexedCurve& Mapped, TConstArrayView<float> Values, UE::Anim::ECurveElementFlags Flags)
+	{
+		if (Mapped.Num() == 0)
+		{
+			return;
+		}
+		UE::Anim::FNamedValueArrayUtils::Union(Curve, Mapped, [Values, Flags](UE::Anim::FCurveElement& Result, const UE::Anim::FCurveElementIndexed& Source, UE::Anim::ENamedValueUnionFlags)
+		{
+			if (Source.Index != INDEX_NONE)
+			{
+				Result.Value = Values[Source.Index];
+				Result.Flags |= Flags;
+			}
+		});
+	};
+	Union(MorphTargets, BlendShapeWeights, UE::Anim::ECurveElementFlags::MorphTarget);
+	Union(AnimatedMaps, AnimatedMapValues, UE::Anim::ECurveElementFlags::Material);
+}
+
+// A curve's elements, name, value and flags, in the container's order.
+static TArray<UE::Anim::FCurveElement> ElementsOfCurve(const FBlendedCurve& Curve)
+{
+	TArray<UE::Anim::FCurveElement> Elements;
+	Curve.ForEachElement([&Elements](const UE::Anim::FCurveElement& Element) { Elements.Add(Element); });
+	return Elements;
+}
+
+// Whether two curves' elements are the same names, value bits and flags, in the same order.
+static bool SameCurveBytes(const TArray<UE::Anim::FCurveElement>& A, const TArray<UE::Anim::FCurveElement>& B)
+{
+	if (A.Num() != B.Num())
+	{
+		return false;
+	}
+	for (int32 Index = 0; Index < A.Num(); ++Index)
+	{
+		if (A[Index].Name != B[Index].Name || FMemory::Memcmp(&A[Index].Value, &B[Index].Value, sizeof(float)) != 0 || A[Index].Flags != B[Index].Flags)
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+// The node's curve write alone, printed in nanoseconds a written curve (lower is better), at one lane, over an incoming
+// curve of the clip's 167 raw control curves, none of the written curves among them and every written name made after
+// theirs (FastLess orders names by when they were made): the write appends every written curve behind them. Each loop
+// copies the incoming curve, sorted as the node's control read leaves it, into a fresh curve on the anim stack and
+// writes into it. Rows: the node's (FRL5MeshMapping::WriteCurves, one union over one list of both kinds, as
+// Evaluate_AnyThread calls it, less its two views' calls); "node, two unions" (WriteCurvesByTwoUnions over a list of
+// each kind); the legacy node's UpdateBlendShapeCurves and UpdateAnimMapCurves as written (the same two unions over
+// cached lists, its IsValidIndex predicate over contiguous outputs); the incoming curve's copy alone, the floor every
+// row stands on. Each hot and cold, every value rewritten ahead of each sample (fast input) or every value constant.
+// Nothing is asserted of a time.
+static void TimeTheCurveWriteAtACount(FAutomationTestBase& Test, const TCHAR* Head, int32 NumMorphTargets, int32 NumAnimatedMaps)
+{
+	constexpr int32 NumIncoming = 167;
+	const int32 NumWritten = NumMorphTargets + NumAnimatedMaps;
+
+	const FString Prefix = FString::Printf(TEXT("RL5CurveWriteTiming_%d_%d_"), NumMorphTargets, NumAnimatedMaps);
+	FBlendedHeapCurve Incoming;
+	for (int32 Index = 0; Index < NumIncoming; ++Index)
+	{
+		Incoming.Add(FName(*FString::Printf(TEXT("%sctrl_%d"), *Prefix, Index)), 0.25f + 0.5f * static_cast<float>(Index) / static_cast<float>(NumIncoming));
+	}
+	FRL5MeshMapping::FIndexedCurve MorphTargets;
+	FRL5MeshMapping::FIndexedCurve AnimatedMaps;
+	FRL5LODMapping::FWrittenCurves Written;
+	for (int32 Slot = 0; Slot < NumMorphTargets; ++Slot)
+	{
+		const FName Name(*FString::Printf(TEXT("%shead_lod0_mesh__bs_%d"), *Prefix, Slot));
+		MorphTargets.Add(Name, Slot);
+		Written.Add(Name, Slot, UE::Anim::ECurveElementFlags::MorphTarget);
+	}
+	for (int32 Slot = 0; Slot < NumAnimatedMaps; ++Slot)
+	{
+		const FName Name(*FString::Printf(TEXT("%shead_wm_%d"), *Prefix, Slot));
+		AnimatedMaps.Add(Name, Slot);
+		Written.Add(Name, Slot, UE::Anim::ECurveElementFlags::Material);
+	}
+	// A const union sorts both sides and adds nothing, as the node's ReadControls leaves the incoming curve and a bind
+	// leaves its lists.
+	const FBlendedHeapCurve& ReadIncoming = Incoming;
+	const auto Sort = [&ReadIncoming](const auto& Mapped)
+	{
+		UE::Anim::FNamedValueArrayUtils::Union(ReadIncoming, Mapped, [](const UE::Anim::FCurveElement&, const auto&, UE::Anim::ENamedValueUnionFlags) {});
+	};
+	Sort(MorphTargets);
+	Sort(AnimatedMaps);
+	Sort(Written);
+
+	TArray<float> MorphValues;
+	TArray<float> MapValues;
+	MorphValues.SetNumZeroed(NumMorphTargets);
+	MapValues.SetNumZeroed(NumAnimatedMaps);
+	const auto Change = [&MorphValues, &MapValues](int32 Sample)
+	{
+		for (int32 Slot = 0; Slot < MorphValues.Num(); ++Slot)
+		{
+			MorphValues[Slot] = static_cast<float>((Sample * 7 + Slot * 13) % 101) / 100.0f;
+		}
+		for (int32 Slot = 0; Slot < MapValues.Num(); ++Slot)
+		{
+			MapValues[Slot] = static_cast<float>((Sample * 5 + Slot * 3) % 101) / 100.0f;
+		}
+	};
+	Change(0);
+
+	const auto NodeWrite = [&Written, &MorphValues, &MapValues](FBlendedCurve& Curve)
+	{
+		FRL5MeshMapping::WriteCurves(Written, MorphValues, MapValues, 1u, Curve);
+	};
+	const auto TwoUnions = [&MorphTargets, &AnimatedMaps, &MorphValues, &MapValues](FBlendedCurve& Curve)
+	{
+		WriteCurvesByTwoUnions(MorphTargets, AnimatedMaps, MorphValues, MapValues, Curve);
+	};
+	const auto LegacyShape = [&MorphTargets, &AnimatedMaps, &MorphValues, &MapValues](FBlendedCurve& Curve)
+	{
+		const TArrayView<const float> BlendShapeValues = MorphValues;
+		UE::Anim::FNamedValueArrayUtils::Union(Curve, MorphTargets, [&BlendShapeValues](UE::Anim::FCurveElement& InOutResult, const UE::Anim::FCurveElementIndexed& InSource, UE::Anim::ENamedValueUnionFlags)
+		{
+			if (BlendShapeValues.IsValidIndex(InSource.Index))
+			{
+				InOutResult.Value = BlendShapeValues[InSource.Index];
+				InOutResult.Flags |= UE::Anim::ECurveElementFlags::MorphTarget;
+			}
+		});
+		const TArrayView<const float> AnimMapOutputs = MapValues;
+		UE::Anim::FNamedValueArrayUtils::Union(Curve, AnimatedMaps, [&AnimMapOutputs](UE::Anim::FCurveElement& InOutResult, const UE::Anim::FCurveElementIndexed& InSource, UE::Anim::ENamedValueUnionFlags)
+		{
+			if (AnimMapOutputs.IsValidIndex(InSource.Index))
+			{
+				InOutResult.Value = AnimMapOutputs[InSource.Index];
+				InOutResult.Flags |= UE::Anim::ECurveElementFlags::Material;
+			}
+		});
+	};
+	const auto CopyOnly = [](FBlendedCurve&)
+	{
+	};
+
+	// A read of each written curve's size goes into Sink, which the test reads, so no loop is optimised away.
+	double Sink = 0.0;
+	const auto Measure = [&Incoming, &Sink, &Change, NumWritten](const auto& Write, bool bCold, bool bChanging)
+	{
+		const auto Loop = [&Incoming, &Write, &Sink]()
+		{
+			FMemMark Mark(FMemStack::Get());
+			FBlendedCurve Curve;
+			Curve.CopyFrom(Incoming);
+			Write(Curve);
+			Sink += static_cast<double>(Curve.Num());
+		};
+		const auto BeforeSample = [&Change, bChanging](int32 Sample)
+		{
+			if (bChanging)
+			{
+				Change(Sample + 1);
+			}
+		};
+		return MeasureNanoseconds(Loop, BeforeSample, [](int32) {}, NumWritten, bCold, Sink);
+	};
+	// The microseconds are the median's, over the written curves.
+	const auto Print = [&Test, Head, NumWritten](const TCHAR* Row, const TCHAR* Cache, const TCHAR* Values, const FTimedFigure& Figure)
+	{
+		Test.AddInfo(FString::Printf(TEXT("RL5 curve write measure: %s %s, values %s, min %.2f median %.2f ns/curve, x %d = %.3f us, head %s"), Row, Cache, Values, Figure.Min, Figure.Median, NumWritten, Figure.Median * NumWritten / 1000.0, Head));
+	};
+	for (const bool bChanging : {true, false})
+	{
+		const TCHAR* const Values = bChanging ? TEXT("changing") : TEXT("constant");
+		for (const bool bCold : {false, true})
+		{
+			const TCHAR* const Cache = bCold ? TEXT("cold") : TEXT("hot");
+			Print(TEXT("node"), Cache, Values, Measure(NodeWrite, bCold, bChanging));
+			Print(TEXT("node, two unions"), Cache, Values, Measure(TwoUnions, bCold, bChanging));
+			Print(TEXT("legacy shape"), Cache, Values, Measure(LegacyShape, bCold, bChanging));
+			Print(TEXT("incoming copy"), Cache, Values, Measure(CopyOnly, bCold, bChanging));
+		}
+	}
+
+	// Each form's curve, element by element in the container's order, at the last values.
+	const auto ElementsWritten = [&Incoming](const auto& Write)
+	{
+		FMemMark Mark(FMemStack::Get());
+		FBlendedCurve Curve;
+		Curve.CopyFrom(Incoming);
+		Write(Curve);
+		return ElementsOfCurve(Curve);
+	};
+	const TArray<UE::Anim::FCurveElement> ByNode = ElementsWritten(NodeWrite);
+	// Past the last incoming curve, which alone carries no flag.
+	int32 IncomingEnd = 0;
+	for (int32 Index = 0; Index < ByNode.Num(); ++Index)
+	{
+		IncomingEnd = ByNode[Index].Flags == UE::Anim::ECurveElementFlags::None ? Index + 1 : IncomingEnd;
+	}
+	Test.AddInfo(FString::Printf(TEXT("RL5 curve write measure: %d incoming curves, %d written curves ahead of the last incoming one, head %s"), NumIncoming, IncomingEnd - NumIncoming, Head));
+	Test.TestEqual(TEXT("the node's write holds every incoming and every written curve"), ByNode.Num(), NumIncoming + NumWritten);
+	Test.TestTrue(TEXT("the two unions' curve is the node's, name, value and flags, in the container's order"), SameCurveBytes(ElementsWritten(TwoUnions), ByNode));
+	Test.TestTrue(TEXT("the legacy shape's curve is the node's, name, value and flags, in the container's order"), SameCurveBytes(ElementsWritten(LegacyShape), ByNode));
+	Test.TestFalse(TEXT("the sink is a number"), FMath::IsNaN(Sink));
+}
+
+// The two heads' counts: the large head's 858 morph targets (mesh and channel pairs) and 82 animated maps at LOD 0, a
+// small head's 130 and 14.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5MeshMappingTheCurveWriteIsTimed,
+	"RigLogic5.RL5.MeshMapping.TheCurveWriteIsTimedHotAndColdAtChangingAndConstantValuesAgainstTheLegacyShape",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FRL5MeshMappingTheCurveWriteIsTimed::RunTest(const FString& Parameters)
+{
+	TimeTheCurveWriteAtACount(*this, TEXT("small"), 130, 14);
+	TimeTheCurveWriteAtACount(*this, TEXT("large"), 858, 82);
+	return true;
+}
+
+// The node's one merge writes, at every LOD of the authored rig and at two sets of values, the curve the two unions write
+// over the list's morph targets and its animated maps, byte for byte, over an incoming curve holding one written name.
+// The animated map renamed to a morph target's curve is one curve: the map's slot, both kinds' flags, each
+// kind's count holding it; written, it is the two unions' curve, the map's union running second over the morph targets'.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5MeshMappingTheCurveWriteIsOneMergeOfOneList,
+	"RigLogic5.RL5.MeshMapping.TheCurveWriteIsOneMergeOfOneListByteForByteTheTwoUnionsAndANameOfBothKindsIsOneCurve",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FRL5MeshMappingTheCurveWriteIsOneMergeOfOneList::RunTest(const FString& Parameters)
+{
+	using namespace UE::RL5Module::Tests;
+
+	FAnimNodeFixture Fixture;
+	FAuthoredRig Authored = AuthorRig(*this, 2u);
+	if (!Fixture.BuildMesh(*this, false) || !Authored.Image.IsValid())
+	{
+		return false;
+	}
+	const TSharedPtr<FRL5RigLogic> Rig = ValueOrNull(FRL5RigLogic::Create(Authored.Image->TryLock(), FRL5Configuration()));
+	if (!TestTrue(TEXT("the authored rig compiles with its two LODs"), Rig.IsValid() && Rig->GetLibraryRig().lods().length() == 2u))
+	{
+		return false;
+	}
+	const TSharedRef<const FRL5MeshCapture> Capture = FRL5MeshCapture::Read(*Fixture.Mesh);
+	const FRL5MeshNames Names = FRL5MeshNames::Resolve(FRL5RigNames::Read(Authored.Image->TryLock(), 2u, n2io::PersistentId()), *Capture);
+	const TSharedRef<const FRL5MeshMapping> Mapping = FRL5MeshMapping::Create(*Rig, *Rig->GetLibraryRig().plan(), Names, *Capture, FRL5RigLOD());
+	if (!TestTrue(TEXT("one animated map and the morph targets are named"), Names.AnimatedMaps.Num() == 1 && Mapping->GetNumLODs() == 2u))
+	{
+		return false;
+	}
+
+	// A list with no name of both kinds, its two kinds apart by flag, and its slots' values: the per-LOD compare holds the
+	// merge to the two unions; what the bind lists is the mapping tests' and the renamed map's below.
+	struct FByKind
+	{
+		FRL5MeshMapping::FIndexedCurve MorphTargets;
+		FRL5MeshMapping::FIndexedCurve AnimatedMaps;
+		TArray<float> BlendShapeWeights;
+		TArray<float> AnimatedMapValues;
+	};
+	const auto Apart = [](const FRL5LODMapping::FWrittenCurves& Curves, int32 Seed)
+	{
+		FByKind Result;
+		Curves.ForEachElement([&Result](const FRL5WrittenCurve& Curve)
+		{
+			const bool bMap = EnumHasAnyFlags(Curve.Flags, UE::Anim::ECurveElementFlags::Material);
+			(bMap ? Result.AnimatedMaps : Result.MorphTargets).Add(Curve.Name, Curve.Slot);
+			TArray<float>& Values = bMap ? Result.AnimatedMapValues : Result.BlendShapeWeights;
+			Values.SetNumZeroed(FMath::Max(Values.Num(), Curve.Slot + 1));
+		});
+		for (int32 Slot = 0; Slot < Result.BlendShapeWeights.Num(); ++Slot)
+		{
+			Result.BlendShapeWeights[Slot] = 0.125f + 0.01f * static_cast<float>((Seed * 7 + Slot * 13) % 61);
+		}
+		for (int32 Slot = 0; Slot < Result.AnimatedMapValues.Num(); ++Slot)
+		{
+			Result.AnimatedMapValues[Slot] = 0.5f + 0.01f * static_cast<float>((Seed * 5 + Slot * 3) % 41);
+		}
+		return Result;
+	};
+	// The incoming curve holds a control's curve and the first morph target's, each at a value no slot holds, the morph
+	// target's with the Material flag its kind does not set: a write adds its flags to those it finds.
+	FBlendedHeapCurve Incoming;
+	Incoming.Add(FAuthoredRig::ControlCurves()[0], 0.0625f);
+	Incoming.Add(FAuthoredRig::MorphTargetCurves()[0], 0.03125f, UE::Anim::ECurveElementFlags::Material);
+	const auto Written = [&Incoming](const auto& Write)
+	{
+		FMemMark Mark(FMemStack::Get());
+		FBlendedCurve Curve;
+		Curve.CopyFrom(Incoming);
+		Write(Curve);
+		return ElementsOfCurve(Curve);
+	};
+
+	for (uint32 LOD = 0; LOD < Mapping->GetNumLODs(); ++LOD)
+	{
+		const FRL5LODMapping::FWrittenCurves& Curves = Mapping->GetLOD(FRL5RigLOD{LOD}).Curves;
+		for (const int32 Seed : {1, 2})
+		{
+			const FByKind Kinds = Apart(Curves, Seed);
+			const TArray<UE::Anim::FCurveElement> ByOneMerge = Written([&Curves, &Kinds](FBlendedCurve& Curve) { FRL5MeshMapping::WriteCurves(Curves, Kinds.BlendShapeWeights, Kinds.AnimatedMapValues, 1u, Curve); });
+			const TArray<UE::Anim::FCurveElement> ByTwoUnions = Written([&Kinds](FBlendedCurve& Curve) { WriteCurvesByTwoUnions(Kinds.MorphTargets, Kinds.AnimatedMaps, Kinds.BlendShapeWeights, Kinds.AnimatedMapValues, Curve); });
+			TestTrue(*FString::Printf(TEXT("LOD %u, values %d: the one merge's curve is the two unions', name, value bits and flags, in the container's order"), LOD, Seed), SameCurveBytes(ByOneMerge, ByTwoUnions));
+		}
+	}
+	const FByKind Each = Apart(Mapping->GetLOD(FRL5RigLOD()).Curves, 3);
+	if (!TestTrue(TEXT("LOD 0 writes the morph targets and the animated map"), Each.MorphTargets.Num() == FAuthoredRig::NumControls && Each.AnimatedMaps.Num() == 1))
+	{
+		return false;
+	}
+
+	const FName Shared = FAuthoredRig::MorphTargetCurves()[0];
+	FRL5MeshNames Renamed = Names;
+	Renamed.AnimatedMaps[0].Curve = Shared;
+	const TSharedRef<const FRL5MeshMapping> OfRenamed = FRL5MeshMapping::Create(*Rig, *Rig->GetLibraryRig().plan(), Renamed, *Capture, FRL5RigLOD());
+	const FRL5LODMapping& First = OfRenamed->GetLOD(FRL5RigLOD());
+	int32 MapSlot = INDEX_NONE;
+	int32 MorphSlot = INDEX_NONE;
+	Each.AnimatedMaps.ForEachElement([&MapSlot](const UE::Anim::FCurveElementIndexed& Element) { MapSlot = Element.Index; });
+	Each.MorphTargets.ForEachElement([&MorphSlot, Shared](const UE::Anim::FCurveElementIndexed& Element) { MorphSlot = Element.Name == Shared ? Element.Index : MorphSlot; });
+	TArray<FRL5WrittenCurve> OfShared;
+	First.Curves.ForEachElement([&OfShared, Shared](const FRL5WrittenCurve& Curve)
+	{
+		if (Curve.Name == Shared)
+		{
+			OfShared.Add(Curve);
+		}
+	});
+	TestTrue(TEXT("a name of both kinds: one curve less, each kind's count holding it"), First.Curves.Num() == FAuthoredRig::NumControls && First.NumMorphTargetCurves == FAuthoredRig::NumControls && First.NumAnimatedMapCurves == 1);
+	if (!TestTrue(TEXT("a name of both kinds: one curve, the animated map's slot, both flags"), OfShared.Num() == 1 && MapSlot != INDEX_NONE && MorphSlot != INDEX_NONE
+		&& OfShared[0].Slot == MapSlot && OfShared[0].Flags == (UE::Anim::ECurveElementFlags::MorphTarget | UE::Anim::ECurveElementFlags::Material)))
+	{
+		return false;
+	}
+	// The two unions over the lists of each kind with the map's curve renamed: the morph target's union writes the
+	// curve, the map's then writes it again.
+	FRL5MeshMapping::FIndexedCurve RenamedMap;
+	RenamedMap.Add(Shared, MapSlot);
+	const TArray<UE::Anim::FCurveElement> ByOneMerge = Written([&First, &Each](FBlendedCurve& Curve) { FRL5MeshMapping::WriteCurves(First.Curves, Each.BlendShapeWeights, Each.AnimatedMapValues, 1u, Curve); });
+	const TArray<UE::Anim::FCurveElement> ByTwoUnions = Written([&Each, &RenamedMap](FBlendedCurve& Curve) { WriteCurvesByTwoUnions(Each.MorphTargets, RenamedMap, Each.BlendShapeWeights, Each.AnimatedMapValues, Curve); });
+	TestTrue(TEXT("a name of both kinds: the one merge's curve is the two unions', name, value bits and flags, in the container's order"), SameCurveBytes(ByOneMerge, ByTwoUnions));
+	const UE::Anim::FCurveElement* const OfName = ByOneMerge.FindByPredicate([Shared](const UE::Anim::FCurveElement& Element) { return Element.Name == Shared; });
+	if (TestNotNull(TEXT("a name of both kinds: written"), OfName))
+	{
+		TestTrue(TEXT("a name of both kinds: the map's value, both flags"), FMemory::Memcmp(&OfName->Value, &Each.AnimatedMapValues[MapSlot], sizeof(float)) == 0
+			&& OfName->Flags == (UE::Anim::ECurveElementFlags::MorphTarget | UE::Anim::ECurveElementFlags::Material));
+	}
+	return true;
+}
+
 // The names' read asks a name column once a (fragment, unit) whose table defines an object, not once an object, and
 // forms a name for each joint, animated map, raw control, mesh region and pair alone: a mesh's and a channel's own
 // names are read into their pairs' morph targets. The rig at two LODs at chunk 1, which states both, with a second joint
@@ -1225,10 +2256,10 @@ bool FRL5MeshMappingEachObjectIsBoundOnceAndEachLODsPlanIsWalkedOnce::RunTest(co
 	const TSharedRef<const FRL5MeshMapping> RepeatedMapping = FRL5MeshMapping::Create(*Rig, *Rig->GetLibraryRig().plan(), FRL5MeshNames::Resolve(Repeated, *Capture), *Capture, FRL5RigLOD(), &OfRepeated);
 	TestEqual(TEXT("each pair named three times: each channel is bound once still"), static_cast<int32>(OfRepeated.NumBinds), NumObjects);
 	TestEqual(TEXT("each pair named three times: one plan walk a LOD"), static_cast<int32>(OfRepeated.NumPlanWalks), 2);
-	// The repeat triples the pairs read, which SameTables compares: the morph target tables and their mapped number are compared.
-	TestTrue(TEXT("each pair named three times: each LOD's morph targets and the number mapped are the names' own"),
-		ElementsOf(Mapping->GetLOD(FRL5RigLOD()).MorphTargets) == ElementsOf(RepeatedMapping->GetLOD(FRL5RigLOD()).MorphTargets)
-		&& ElementsOf(Mapping->GetLOD(FRL5RigLOD{1u}).MorphTargets) == ElementsOf(RepeatedMapping->GetLOD(FRL5RigLOD{1u}).MorphTargets)
+	// The repeat triples the pairs read, which SameTables compares: the written curves and the morph targets' mapped number are compared.
+	TestTrue(TEXT("each pair named three times: each LOD's written curves and the number of morph targets mapped are the names' own"),
+		SameCurves(Mapping->GetLOD(FRL5RigLOD()).Curves, RepeatedMapping->GetLOD(FRL5RigLOD()).Curves)
+		&& SameCurves(Mapping->GetLOD(FRL5RigLOD{1u}).Curves, RepeatedMapping->GetLOD(FRL5RigLOD{1u}).Curves)
 		&& FRL5SharedRigsTestSeam::GetSummary(*Mapping).MappedMorphTargets == FRL5SharedRigsTestSeam::GetSummary(*RepeatedMapping).MappedMorphTargets);
 	TestEqual(TEXT("each pair named three times: every pair is counted, the first of a curve mapped"), FRL5SharedRigsTestSeam::GetSummary(*RepeatedMapping).MorphTargets, 3 * FAuthoredRig::NumControls);
 
@@ -1387,7 +2418,7 @@ bool FRL5MeshMappingAChannelOnThreeMeshesIsBoundOnceForEachMeshsMorphTarget::Run
 
 	const FRL5LODMapping& First = Mapping->GetLOD(FRL5RigLOD());
 	TMap<FName, int32> MorphTargets;
-	for (const TPair<FName, int32>& Element : ElementsOf(First.MorphTargets))
+	for (const TPair<FName, int32>& Element : ElementsOf(First.Curves, UE::Anim::ECurveElementFlags::MorphTarget))
 	{
 		MorphTargets.Add(Element.Key, Element.Value);
 	}
@@ -1406,7 +2437,7 @@ bool FRL5MeshMappingAChannelOnThreeMeshesIsBoundOnceForEachMeshsMorphTarget::Run
 	TestTrue(TEXT("the first LOD: the jaw joint is on bone 1, at its own slots, writing what its author wrote"),
 		OnTheJaw != nullptr && static_cast<int32>(OnTheJaw->Base) == JawSlot && OnTheJaw->Written == FAuthoredRig::Joints()[1].Written);
 	const FRL5LODMapping& Second = Mapping->GetLOD(FRL5RigLOD{1u});
-	TestTrue(TEXT("the second LOD: no mesh is active, no morph target is mapped"), Second.MorphTargets.Num() == 0);
+	TestTrue(TEXT("the second LOD: no mesh is active, no morph target is mapped"), ElementsOf(Second.Curves, UE::Anim::ECurveElementFlags::MorphTarget).IsEmpty() && Second.NumMorphTargetCurves == 0);
 	return true;
 }
 
@@ -1464,13 +2495,37 @@ bool FRL5MeshMappingACurveOnTheMeshesOfTwoLODsIsMappedAtEachFromThePairOfItsActi
 	const TSharedRef<const FRL5MeshMapping> OfFine = FRL5MeshMapping::Create(*Rig, Plan, FineOnly, *Capture, FRL5RigLOD{0u});
 	const TSharedRef<const FRL5MeshMapping> OfCoarse = FRL5MeshMapping::Create(*Rig, Plan, CoarseOnly, *Capture, FRL5RigLOD{0u});
 	const FName Curve = Capture->MorphTargets[Whole.MorphTargets[0].MorphTarget];
-	if (!TestTrue(TEXT("the coarse pair alone maps the curve at LOD 1"), ElementsOf(OfCoarse->GetLOD(FRL5RigLOD{1u}).MorphTargets).ContainsByPredicate([Curve](const TPair<FName, int32>& Element) { return Element.Key == Curve; })))
+	if (!TestTrue(TEXT("the coarse pair alone maps the curve at LOD 1"), ElementsOf(OfCoarse->GetLOD(FRL5RigLOD{1u}).Curves, UE::Anim::ECurveElementFlags::MorphTarget).ContainsByPredicate([Curve](const TPair<FName, int32>& Element) { return Element.Key == Curve; })))
 	{
 		return false;
 	}
-	TestTrue(TEXT("LOD 0 holds the morph targets of the fine pairs alone"), ElementsOf(ByRecord->GetLOD(FRL5RigLOD{0u}).MorphTargets) == ElementsOf(OfFine->GetLOD(FRL5RigLOD{0u}).MorphTargets));
-	TestTrue(TEXT("LOD 1 holds the morph targets of the coarse pair alone"), ElementsOf(ByRecord->GetLOD(FRL5RigLOD{1u}).MorphTargets) == ElementsOf(OfCoarse->GetLOD(FRL5RigLOD{1u}).MorphTargets));
+	TestTrue(TEXT("LOD 0 holds the morph targets of the fine pairs alone"), ElementsOf(ByRecord->GetLOD(FRL5RigLOD{0u}).Curves, UE::Anim::ECurveElementFlags::MorphTarget) == ElementsOf(OfFine->GetLOD(FRL5RigLOD{0u}).Curves, UE::Anim::ECurveElementFlags::MorphTarget));
+	TestTrue(TEXT("LOD 1 holds the morph targets of the coarse pair alone"), ElementsOf(ByRecord->GetLOD(FRL5RigLOD{1u}).Curves, UE::Anim::ECurveElementFlags::MorphTarget) == ElementsOf(OfCoarse->GetLOD(FRL5RigLOD{1u}).Curves, UE::Anim::ECurveElementFlags::MorphTarget));
 	TestEqual(TEXT("the curves mapped are counted once each"), FRL5SharedRigsTestSeam::GetSummary(*ByRecord).MappedMorphTargets, FAuthoredRig::NumControls);
+	return true;
+}
+
+// Every rig the plugin makes asks the library for quaternion rotations, the layout Compose reads a joint's rotation slots
+// in: under the default configuration and under the settings' one for the running platform.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5MeshMappingEveryRigAsksTheLibraryForQuaternions,
+	"RigLogic5.RL5.MeshMapping.EveryRigThePluginMakesAsksTheLibraryForQuaternionRotations",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FRL5MeshMappingEveryRigAsksTheLibraryForQuaternions::RunTest(const FString& Parameters)
+{
+	using namespace UE::RL5Module::Tests;
+
+	const FAuthoredRig Authored = AuthorRig(*this, 2u);
+	if (!Authored.Image.IsValid())
+	{
+		return false;
+	}
+	const auto AsksForQuaternions = [&Authored](const FRL5Configuration& Configuration)
+	{
+		const TSharedPtr<FRL5RigLogic> Rig = ValueOrNull(FRL5RigLogic::Create(Authored.Image->TryLock(), Configuration));
+		return Rig.IsValid() && Rig->GetLibraryRig().configuration().rotationType == rl5::RotationType::Quaternions;
+	};
+	TestTrue(TEXT("a rig of the default configuration asks for quaternions"), AsksForQuaternions(FRL5Configuration()));
+	TestTrue(TEXT("a rig of the settings' configuration for the running platform asks for quaternions"), AsksForQuaternions(FRL5Configuration(n2io::PersistentId(), nullptr)));
 	return true;
 }
 

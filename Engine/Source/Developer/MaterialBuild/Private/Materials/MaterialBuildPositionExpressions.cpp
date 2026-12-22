@@ -19,7 +19,7 @@
 #include "MaterialCachedData.h"
 #include "Materials/IMaterialCachedExpressionAnalysis.h"
 #include "Materials/Material.h"
-#include "Materials/Translation/MaterialBuiltinNames.h"
+#include "Materials/Translation/MaterialBuiltins.h"
 #include "Materials/Translation/MaterialEmitter.h"
 #include "MIR/MIREmitter.h"
 #include "RenderAssetsLogs.h"

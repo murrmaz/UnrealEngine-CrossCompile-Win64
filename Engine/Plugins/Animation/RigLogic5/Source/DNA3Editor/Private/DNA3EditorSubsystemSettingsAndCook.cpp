@@ -160,11 +160,12 @@ namespace UE::DNA3Editor::SettingsCalls
 			: Refuse(EDNA3ScriptStatus::UnknownPlatform, FString::Printf(TEXT("%s is no platform or platform group the platform registry holds; None names the defaults"), *Platform.ToString()), true);
 	}
 
-	static FDNA3ScriptResult ResidencyRefusalOf(EDNA3ResidencyPolicy ResidencyPolicy, EDNA3EvictionPolicy EvictionPolicy)
+	static FDNA3ScriptResult ResidencyRefusalOf(EDNA3ResidencyPolicy ResidencyPolicy, EDNA3EvictionPolicy EvictionPolicy, EDNA3ReadAheadPolicy ReadAheadPolicy)
 	{
-		if (!StaticEnum<EDNA3ResidencyPolicy>()->IsValidEnumValue(static_cast<int64>(ResidencyPolicy)) || !StaticEnum<EDNA3EvictionPolicy>()->IsValidEnumValue(static_cast<int64>(EvictionPolicy)))
+		if (!StaticEnum<EDNA3ResidencyPolicy>()->IsValidEnumValue(static_cast<int64>(ResidencyPolicy)) || !StaticEnum<EDNA3EvictionPolicy>()->IsValidEnumValue(static_cast<int64>(EvictionPolicy))
+			|| !StaticEnum<EDNA3ReadAheadPolicy>()->IsValidEnumValue(static_cast<int64>(ReadAheadPolicy)))
 		{
-			return Refuse(EDNA3ScriptStatus::InvalidArgument, TEXT("the residency or eviction policy is no enumerator"), true);
+			return Refuse(EDNA3ScriptStatus::InvalidArgument, TEXT("the residency, eviction or read-ahead policy is no enumerator"), true);
 		}
 		if (UE::DNA3Module::EvictionPolicyUnder(ResidencyPolicy, EvictionPolicy) != EvictionPolicy)
 		{
@@ -236,7 +237,7 @@ FDNA3SettingsResult UDNA3EditorSubsystem::GetSettings(const UDNA3Asset* Asset, F
 	return Read;
 }
 
-FDNA3ScriptResult UDNA3EditorSubsystem::SetResidency(UDNA3Asset* Asset, FName Platform, EDNA3ResidencyPolicy ResidencyPolicy, EDNA3EvictionPolicy EvictionPolicy)
+FDNA3ScriptResult UDNA3EditorSubsystem::SetResidency(UDNA3Asset* Asset, FName Platform, EDNA3ResidencyPolicy ResidencyPolicy, EDNA3EvictionPolicy EvictionPolicy, EDNA3ReadAheadPolicy ReadAheadPolicy)
 {
 	using namespace UE::DNA3Editor::SettingsCalls;
 
@@ -251,7 +252,7 @@ FDNA3ScriptResult UDNA3EditorSubsystem::SetResidency(UDNA3Asset* Asset, FName Pl
 	}
 	if (Refused.Status == EDNA3ScriptStatus::Ok)
 	{
-		Refused = ResidencyRefusalOf(ResidencyPolicy, EvictionPolicy);
+		Refused = ResidencyRefusalOf(ResidencyPolicy, EvictionPolicy, ReadAheadPolicy);
 	}
 	if (Refused.Status != EDNA3ScriptStatus::Ok)
 	{
@@ -260,7 +261,8 @@ FDNA3ScriptResult UDNA3EditorSubsystem::SetResidency(UDNA3Asset* Asset, FName Pl
 	const FScopedTransaction Transaction(LOCTEXT("SetResidency", "Set Residency"));
 	if ((!Asset->bOverrideResidency && !WriteSwitch(*Asset, GET_MEMBER_NAME_CHECKED(UDNA3Asset, bOverrideResidency), true))
 		|| !WritePerPlatform(*Asset, GET_MEMBER_NAME_CHECKED(UDNA3Asset, ResidencyPolicy), Platform, static_cast<int32>(ResidencyPolicy))
-		|| !WritePerPlatform(*Asset, GET_MEMBER_NAME_CHECKED(UDNA3Asset, EvictionPolicy), Platform, static_cast<int32>(EvictionPolicy)))
+		|| !WritePerPlatform(*Asset, GET_MEMBER_NAME_CHECKED(UDNA3Asset, EvictionPolicy), Platform, static_cast<int32>(EvictionPolicy))
+		|| !WritePerPlatform(*Asset, GET_MEMBER_NAME_CHECKED(UDNA3Asset, ReadAheadPolicy), Platform, static_cast<int32>(ReadAheadPolicy)))
 	{
 		return Refuse(EDNA3ScriptStatus::InvalidArgument, FString::Printf(TEXT("%s: the details panel's handle refused the write"), *VirtualPathOf(Asset->GetPathName())), true);
 	}
@@ -280,7 +282,7 @@ FDNA3ScriptResult UDNA3EditorSubsystem::ClearResidency(UDNA3Asset* Asset, FName 
 	{
 		return Refused;
 	}
-	const bool bHeld = HoldsEntry(Asset->ResidencyPolicy, Platform) || HoldsEntry(Asset->EvictionPolicy, Platform);
+	const bool bHeld = HoldsEntry(Asset->ResidencyPolicy, Platform) || HoldsEntry(Asset->EvictionPolicy, Platform) || HoldsEntry(Asset->ReadAheadPolicy, Platform);
 	if (Platform != NAME_None && !bHeld)
 	{
 		Refused = PlatformRefusalOf(Platform);
@@ -299,7 +301,8 @@ FDNA3ScriptResult UDNA3EditorSubsystem::ClearResidency(UDNA3Asset* Asset, FName 
 	}
 	const FScopedTransaction Transaction(LOCTEXT("ClearResidency", "Clear Residency"));
 	const bool bCleared = Platform == NAME_None ? WriteSwitch(*Asset, GET_MEMBER_NAME_CHECKED(UDNA3Asset, bOverrideResidency), false)
-		: RemovePerPlatform(*Asset, GET_MEMBER_NAME_CHECKED(UDNA3Asset, ResidencyPolicy), Platform) && RemovePerPlatform(*Asset, GET_MEMBER_NAME_CHECKED(UDNA3Asset, EvictionPolicy), Platform);
+		: RemovePerPlatform(*Asset, GET_MEMBER_NAME_CHECKED(UDNA3Asset, ResidencyPolicy), Platform) && RemovePerPlatform(*Asset, GET_MEMBER_NAME_CHECKED(UDNA3Asset, EvictionPolicy), Platform)
+			&& RemovePerPlatform(*Asset, GET_MEMBER_NAME_CHECKED(UDNA3Asset, ReadAheadPolicy), Platform);
 	if (!bCleared)
 	{
 		return Refuse(EDNA3ScriptStatus::InvalidArgument, FString::Printf(TEXT("%s: the details panel's handle refused the write"), *VirtualPathOf(Asset->GetPathName())), true);
@@ -437,7 +440,7 @@ FDNA3SettingsResult UDNA3EditorSubsystem::GetProjectSettings(FName Platform)
 	return Read;
 }
 
-FDNA3ScriptResult UDNA3EditorSubsystem::SetProjectResidency(FName Platform, EDNA3ResidencyPolicy ResidencyPolicy, EDNA3EvictionPolicy EvictionPolicy)
+FDNA3ScriptResult UDNA3EditorSubsystem::SetProjectResidency(FName Platform, EDNA3ResidencyPolicy ResidencyPolicy, EDNA3EvictionPolicy EvictionPolicy, EDNA3ReadAheadPolicy ReadAheadPolicy)
 {
 	using namespace UE::DNA3Editor::SettingsCalls;
 
@@ -448,7 +451,7 @@ FDNA3ScriptResult UDNA3EditorSubsystem::SetProjectResidency(FName Platform, EDNA
 	FDNA3ScriptResult Refused = PlatformRefusalOf(Platform);
 	if (Refused.Status == EDNA3ScriptStatus::Ok)
 	{
-		Refused = ResidencyRefusalOf(ResidencyPolicy, EvictionPolicy);
+		Refused = ResidencyRefusalOf(ResidencyPolicy, EvictionPolicy, ReadAheadPolicy);
 	}
 	if (Refused.Status != EDNA3ScriptStatus::Ok)
 	{
@@ -457,11 +460,12 @@ FDNA3ScriptResult UDNA3EditorSubsystem::SetProjectResidency(FName Platform, EDNA
 	URL5Settings* Settings = GetMutableDefault<URL5Settings>();
 	const FScopedTransaction Transaction(LOCTEXT("SetProjectResidency", "Set Project Residency"));
 	if (!WritePerPlatform(*Settings, GET_MEMBER_NAME_CHECKED(URL5Settings, ResidencyPolicy), Platform, static_cast<int32>(ResidencyPolicy))
-		|| !WritePerPlatform(*Settings, GET_MEMBER_NAME_CHECKED(URL5Settings, EvictionPolicy), Platform, static_cast<int32>(EvictionPolicy)))
+		|| !WritePerPlatform(*Settings, GET_MEMBER_NAME_CHECKED(URL5Settings, EvictionPolicy), Platform, static_cast<int32>(EvictionPolicy))
+		|| !WritePerPlatform(*Settings, GET_MEMBER_NAME_CHECKED(URL5Settings, ReadAheadPolicy), Platform, static_cast<int32>(ReadAheadPolicy)))
 	{
 		return Refuse(EDNA3ScriptStatus::InvalidArgument, TEXT("the Project Settings panel's handle refused the write"), true);
 	}
-	SaveToDefaultConfig(*Settings, {GET_MEMBER_NAME_CHECKED(URL5Settings, ResidencyPolicy), GET_MEMBER_NAME_CHECKED(URL5Settings, EvictionPolicy)});
+	SaveToDefaultConfig(*Settings, {GET_MEMBER_NAME_CHECKED(URL5Settings, ResidencyPolicy), GET_MEMBER_NAME_CHECKED(URL5Settings, EvictionPolicy), GET_MEMBER_NAME_CHECKED(URL5Settings, ReadAheadPolicy)});
 	return FDNA3ScriptResult();
 }
 

@@ -225,7 +225,7 @@ private:
 
 		static uint32 GetKeyHash(FStringView Key)
 		{
-			return FCrc::MemCrc32(Key.GetData(), Key.NumBytes());
+			return FCrc::MemCrc32(Key.GetData(), static_cast<int32>(Key.NumBytes()));
 		}
 	};
 

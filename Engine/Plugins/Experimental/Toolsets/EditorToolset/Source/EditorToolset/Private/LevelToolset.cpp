@@ -51,6 +51,7 @@
 #include "ToolsetRegistry/ToolsetLibrary.h"
 #include "UObject/Interface.h"
 #include "UObject/Package.h"
+#include "ToolsetRegistry/SoftObjectPathSafe.h"
 #include "UObject/SoftObjectPath.h"
 #include "UObject/StrongObjectPtr.h"
 #include "WorldPartition/ActorDescContainer.h"
@@ -249,6 +250,19 @@ namespace
 		return Package && Package->IsDirty();
 	}
 
+	// FindObject, which is fatal while a package saves or garbage collection locks the object hash; then only an
+	// object that resolves safely is found. TryLoadSafe never loads while finds are disallowed.
+	template <typename ObjectType>
+	ObjectType* FindObjectIfSafe(const FString& Path)
+	{
+		if (UE::IsFindObjectAllowed())
+		{
+			return FindObject<ObjectType>(nullptr, *Path);
+		}
+		TValueOrError<UObject*, FString> Resolved = UE::ToolsetRegistry::TryLoadSafe(FSoftObjectPath(Path));
+		return Resolved.HasValue() ? Cast<ObjectType>(Resolved.GetValue()) : nullptr;
+	}
+
 	bool IsDestroyedPendingSave(const FString& ActorPath, FName ActorPackage)
 	{
 		if (ActorPath.IsEmpty())
@@ -256,7 +270,7 @@ namespace
 			return false;
 		}
 
-		if (IsDestroyedPendingSave(FindObject<AActor>(nullptr, *ActorPath)))
+		if (IsDestroyedPendingSave(FindObjectIfSafe<AActor>(ActorPath)))
 		{
 			return true;
 		}
@@ -269,7 +283,7 @@ namespace
 		// Once the destroyed actor is collected there is no object left to ask, but its emptied external
 		// package stays loaded and dirty until the removal is saved. IsEmptyPackage would fully load a
 		// partly-loaded package, so a query never reaches it.
-		UPackage* Package = FindPackage(nullptr, *ActorPackage.ToString());
+		UPackage* Package = FindObjectIfSafe<UPackage>(ActorPackage.ToString());
 		return Package && Package->IsDirty() && Package->IsFullyLoaded() && UPackage::IsEmptyPackage(Package);
 	}
 

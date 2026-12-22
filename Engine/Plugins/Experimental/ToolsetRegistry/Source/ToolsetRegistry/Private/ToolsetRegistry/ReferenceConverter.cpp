@@ -2,6 +2,7 @@
 // Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
 
 #include "ReferenceConverter.h"
+#include "SoftObjectPathSafePrivate.h"
 
 #include "AssetRegistry/AssetData.h"
 #include "AssetRegistry/AssetRegistryModule.h"
@@ -15,13 +16,19 @@
 #include "Misc/PackageName.h"
 #include "Misc/StringOutputDevice.h"
 #include "UObject/Class.h"
+#include "UObject/GarbageCollection.h"
+#include "UObject/IsSavingPackageIgnoreScope.h"
+#include "UObject/Package.h"
 #include "UObject/SoftObjectPath.h"
 #include "UObject/UnrealType.h"
+#include "Templates/ValueOrError.h"
 
 #include "ToolsetRegistry/Module.h"
 #include "ToolsetRegistry/PropertyAccessors.h"
 #include "ToolsetRegistry/JsonConversion.h"
 #include "ToolsetRegistry/JsonSchema.h"
+#include "ToolsetRegistry/ObjectAccess.h"
+#include "ToolsetRegistry/SoftObjectPathSafe.h"
 #include "ToolsetRegistry/ToolsetJson.h"
 
 namespace
@@ -104,11 +111,14 @@ namespace
 			*RefPath, *GetPropertyDisplayName(Property)));
 	}
 
+	using UE::FIsSavingPackageIgnoreScope;
+
 	// Looks up the asset SoftPath names. The Asset Registry lists a Blueprint under its own path
 	// (/Game/BP.BP) and only resolves its generated class path (/Game/BP.BP_C) while that class is
 	// loaded, so an unresolved generated class path is looked up through its Blueprint.
 	FAssetData GetAssetBySoftPath(const IAssetRegistry& AssetRegistry, const FSoftObjectPath& SoftPath)
 	{
+		FIsSavingPackageIgnoreScope IsSavingPackageIgnoreScope;
 		FAssetData AssetData = AssetRegistry.GetAssetByObjectPath(SoftPath);
 		if (!AssetData.IsValid() && SoftPath.IsAsset())
 		{
@@ -127,6 +137,9 @@ namespace
 		const UClass* ExpectedClass,
 		FString& OutErrorMessage)
 	{
+		// The registry lookup and FAssetData::GetClass() both call FindObject.
+		FIsSavingPackageIgnoreScope IsSavingPackageIgnoreScope;
+
 		// Try to get asset data from registry
 		FAssetRegistryModule& AssetRegistryModule =
 			FModuleManager::LoadModuleChecked<FAssetRegistryModule>("AssetRegistry");
@@ -211,7 +224,12 @@ namespace
 			return {};
 		}
 		static const FName NAME_ObjectMustImplement("ObjectMustImplement");
-		const UClass* RequiredInterface = ObjectProperty->GetOwnerProperty()->GetClassMetaData(NAME_ObjectMustImplement);
+		const UClass* RequiredInterface = nullptr;
+		{
+			// The interface named by metadata is a native class, only found here; callers have already refused during the object hash lock.
+			FIsSavingPackageIgnoreScope IsSavingPackageIgnoreScope;
+			RequiredInterface = ObjectProperty->GetOwnerProperty()->GetClassMetaData(NAME_ObjectMustImplement);
+		}
 		if (RequiredInterface && !ObjectClass->ImplementsInterface(RequiredInterface))
 		{
 			return FString::Printf(TEXT("%s does not implement %s, which property '%s' requires"),
@@ -520,6 +538,12 @@ namespace UE::ToolsetRegistry
 					*RefPath, *GetPropertyDisplayName(Property)));
 			}
 
+			// Every branch below finds the path, which FIsSavingPackageIgnoreScope cannot make safe during the object hash lock.
+			if (IsGarbageCollectingAndLockingUObjectHashTables())
+			{
+				return FToolsetJsonImportResult::Rejected(MakeUnsafeReadError(RefPath, TEXT("resolved")));
+			}
+
 			FObjectProperty* ObjectProperty = CastField<FObjectProperty>(Property);
 			const FClassProperty* ClassProperty = CastField<const FClassProperty>(Property);
 			const FSoftClassProperty* SoftClassProperty = CastField<const FSoftClassProperty>(Property);
@@ -530,11 +554,12 @@ namespace UE::ToolsetRegistry
 				// Class reference: a hard or soft class property, or an object property typed UClass. The class is loaded.
 				const UClass* MetaClass = ClassProperty ? ClassProperty->MetaClass :
 										  (SoftClassProperty ? SoftClassProperty->MetaClass : nullptr);
-				UObject* Object = FSoftObjectPath(RefPath).ResolveObject();
-				if (!Object)
+				TValueOrError<UObject*, FString> Resolved = TryLoadSafe(RefPath);
+				if (Resolved.HasError())
 				{
-					Object = FSoftObjectPath(RefPath).TryLoad();
+					return FToolsetJsonImportResult::Rejected(Resolved.StealError());
 				}
+				UObject* Object = Resolved.GetValue();
 				if (Object && !IsValid(Object))
 				{
 					return RejectDestroyed(RefPath, Property);
@@ -584,24 +609,21 @@ namespace UE::ToolsetRegistry
 					// Instanced object: the property owns its value, created from a class or reused from a subobject.
 					// refPath may be a class path (new instance) or a subobject path
 					// (round-tripped from get_properties). Try class first, then object.
-					UClass* SubClass = FSoftClassPath(RefPath).TryLoadClass<UObject>();
-					// TryLoadClass resolves through FindObject too, so a class path can name a destroyed class.
-					if (SubClass && !IsValid(SubClass))
+					TValueOrError<UObject*, FString> Resolved = TryLoadSafe(RefPath);
+					if (Resolved.HasError())
+					{
+						return FToolsetJsonImportResult::Rejected(Resolved.StealError());
+					}
+					// Resolution goes through FindObject, so a path can name a destroyed class or subobject.
+					if (Resolved.GetValue() && !IsValid(Resolved.GetValue()))
 					{
 						return RejectDestroyed(RefPath, Property);
 					}
-					UObject* ResolvedObj = nullptr;
-					if (!SubClass)
+					UClass* SubClass = Cast<UClass>(Resolved.GetValue());
+					UObject* ResolvedObj = SubClass ? nullptr : Resolved.GetValue();
+					if (ResolvedObj)
 					{
-						ResolvedObj = FSoftObjectPath(RefPath).ResolveObject();
-						if (ResolvedObj)
-						{
-							if (!IsValid(ResolvedObj))
-							{
-								return RejectDestroyed(RefPath, Property);
-							}
-							SubClass = ResolvedObj->GetClass();
-						}
+						SubClass = ResolvedObj->GetClass();
 					}
 					if (!SubClass || !SubClass->IsChildOf(ObjectProperty->PropertyClass))
 					{
@@ -645,6 +667,14 @@ namespace UE::ToolsetRegistry
 						bCreateNew = !Existing || Existing->GetClass() != SubClass || !Existing->IsIn(ImportOuter);
 						if (bCreateNew)
 						{
+							// Constructing an object in a package that is mid-save is fatal.
+							if (UE::IsSavingPackage(ImportOuter))
+							{
+								return FToolsetJsonImportResult::Rejected(MakeUnsafeReadError(
+									FString::Printf(TEXT("An instance for property '%s' in package %s"),
+										*GetPropertyDisplayName(Property), *ImportOuter->GetPackage()->GetName()),
+									TEXT("created")));
+							}
 							// A brand-new instance of SubClass makes ImportOuter's package hard-reference
 							// SubClass's package, same as any other reference write - unlike reusing
 							// Existing, which was already owned (and already checked) before this call.
@@ -711,11 +741,12 @@ namespace UE::ToolsetRegistry
 				else
 				{
 					// Hard reference to an existing object, which is loaded to check its class.
-					UObject* Object = FSoftObjectPath(RefPath).ResolveObject();
-					if (!Object)
+					TValueOrError<UObject*, FString> Resolved = TryLoadSafe(RefPath);
+					if (Resolved.HasError())
 					{
-						Object = FSoftObjectPath(RefPath).TryLoad();
+						return FToolsetJsonImportResult::Rejected(Resolved.StealError());
 					}
+					UObject* Object = Resolved.GetValue();
 					if (Object && !IsValid(Object))
 					{
 						return RejectDestroyed(RefPath, Property);
@@ -775,6 +806,25 @@ namespace UE::ToolsetRegistry
 				{
 					return FToolsetJsonImportResult::Rejected(MoveTemp(*Rejection));
 				}
+
+				// Set directly: ImportText_Direct's object lookup is fatal during a package save.
+				TValueOrError<UObject*, FString> Resolved = TryLoadSafe(RefPath);
+				if (Resolved.HasError())
+				{
+					return FToolsetJsonImportResult::Rejected(Resolved.StealError());
+				}
+				UObject* Object = Resolved.GetValue();
+				if (Object && !IsValid(Object))
+				{
+					return RejectDestroyed(RefPath, Property);
+				}
+				if (!Object || !Object->IsA(WeakObjectProperty->PropertyClass))
+				{
+					return FToolsetJsonImportResult::Rejected(FString::Printf(TEXT("%s is not valid %s for property '%s'"),
+						*RefPath, *WeakObjectProperty->PropertyClass->GetName(), *GetPropertyDisplayName(Property)));
+				}
+				WeakObjectProperty->SetObjectPropertyValue(OutValue, Object);
+				return FToolsetJsonImportResult::Imported();
 			}
 			else if (const FStructProperty* StructProperty = CastField<FStructProperty>(Property))
 			{
@@ -806,11 +856,17 @@ namespace UE::ToolsetRegistry
 					// FSoftClassPath: validate it's actually a class
 					FAssetRegistryModule& AssetRegistryModule =
 						FModuleManager::LoadModuleChecked<FAssetRegistryModule>("AssetRegistry");
-					FAssetData AssetData = AssetRegistryModule.Get().GetAssetByObjectPath(FSoftObjectPath(RefPath));
+					FAssetData AssetData;
+					UClass* AssetClass = nullptr;
+					{
+						// The registry lookup and FAssetData::GetClass() both call FindObject.
+						FIsSavingPackageIgnoreScope IsSavingPackageIgnoreScope;
+						AssetData = AssetRegistryModule.Get().GetAssetByObjectPath(FSoftObjectPath(RefPath));
+						AssetClass = AssetData.IsValid() ? AssetData.GetClass() : nullptr;
+					}
 
 					if (AssetData.IsValid())
 					{
-						UClass* AssetClass = AssetData.GetClass();
 						// Native class assets pass the direct UClass check. UBlueprint-backed
 						// class assets are editor-only content -- in cooked builds BPs are baked
 						// to UBlueprintGeneratedClass (which IS-A UClass), so the direct check
@@ -830,7 +886,12 @@ namespace UE::ToolsetRegistry
 
 						// Best-effort: only checked when the class is already resolvable without
 						// loading, matching this branch's no-forced-load stance for soft references.
-						UObject* ResolvedObject = FSoftObjectPath(RefPath).ResolveObject();
+						TValueOrError<UObject*, FString> Resolved = ResolveObjectSafe(FSoftObjectPath(RefPath));
+						if (Resolved.HasError())
+						{
+							return FToolsetJsonImportResult::Rejected(Resolved.StealError());
+						}
+						UObject* ResolvedObject = Resolved.GetValue();
 						UClass* ReferencedClass = Cast<UClass>(ResolvedObject);
 #if WITH_EDITOR
 						if (!ReferencedClass)

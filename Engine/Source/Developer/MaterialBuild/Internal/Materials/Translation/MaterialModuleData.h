@@ -13,7 +13,6 @@
 #include "MaterialShared.h"
 #include "Materials/MaterialDefinitions.h"
 #include "Materials/MaterialProperty.h"
-#include "Materials/Translation/MaterialUniformTableData.h"
 #include "Materials/Translation/MaterialUniforms.h"
 #include "MIR/MIRCommon.h"
 #include "RHIFeatureLevel.h"
@@ -172,6 +171,9 @@ struct FMaterialModuleData
 	// Target material domain, separate from UMaterial's as derived translations such as material baking override it.
 	EMaterialDomain MaterialDomain{};
 
+	// Whether this module was translated in legacy-translator compatibility mode.
+	bool bCompatibilityMode = true;
+
 	/*------------------------------------ Translation output ------------------------------*/
 
 	// The entry points of the module.
@@ -288,6 +290,16 @@ private:
 	// The index of the table data the uniforms emitted now register in, see GetActiveUniformTableData().
 	int32 ActiveUniformTableDataIndex = 0;
 };
+
+namespace MaterialTranslation
+{
+
+// Requests the precision Property declares on Value, the value a root output of Property reads.
+// The request is OR'd into the precision flags, so Full wins when the value is requested both ways.
+// Uniforms are left alone, their precision comes from the EMaterialFloatPrecisionMode of the material.
+void RequestMaterialPropertyPrecision(MIR::FValueRef Value, EMaterialProperty Property);
+
+} // namespace MaterialTranslation
 
 #undef UE_API
 

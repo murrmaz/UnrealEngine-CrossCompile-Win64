@@ -78,6 +78,7 @@ public class GLTFExporter : ModuleRules
 					"EditorStyle",
 					"PropertyEditor",
 					"ToolMenus",
+					"MaterialBuild",
 					"ToolWidgets",
 					"ContentBrowser",
 					"MaterialUtilities",

@@ -3,6 +3,7 @@
 
 #include "RL5SharedRig.h"
 
+#include "AutoRTFM.h"
 #include "DNA3Asset.h"
 #include "DNA3Image.h"
 #include "DNA3Module.h"
@@ -10,8 +11,10 @@
 #include "HAL/IConsoleManager.h"
 #include "HAL/LowLevelMemTracker.h"
 #include "HAL/PlatformTime.h"
+#include "Misc/App.h"
 #include "Misc/AssertionMacros.h"
 #include "Misc/CoreDelegates.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "RL5ImageExtension.h"
 #include "RL5MeshMapping.h"
 #include "RL5Configuration.h"
@@ -23,6 +26,7 @@
 #include "RL5StepSeconds.h"
 #include "Engine/World.h"
 #include "Stats/Stats.h"
+#include "Tasks/Task.h"
 #include "UObject/UObjectGlobals.h"
 
 #if WITH_EDITOR
@@ -57,27 +61,41 @@ namespace UE::RL5Module::Private
 		TEXT("WhenUnused: the LODs finer than every LOD in use are evicted a.RigLogic5.ResidencyEvictionDelay seconds behind the last frame they were in use."),
 		ECVF_Default);
 
+	static TAutoConsoleVariable<FString> CVarReadAheadPolicy(
+		TEXT("a.RigLogic5.ReadAheadPolicy"),
+		TEXT(""),
+		TEXT("The read-ahead policy of every DNA3 asset's rig made from here on, none read under Eager; empty: each asset's own.\n")
+		TEXT("Never: the finer rig LOD is asked by the first update at the finer mesh LOD.\n")
+		TEXT("WhenMeshStreams: every frame end reads the streaming of the meshes holding a rig that lacks its finest LOD and asks the rig LOD of a finer mesh LOD streaming in."),
+		ECVF_Default);
+
 	static EDNA3ResidencyPolicy ResidencyPolicyOf(const UDNA3Asset& Asset)
 	{
 		const int64 Override = EnumeratorValueOf(*StaticEnum<EDNA3ResidencyPolicy>(), CVarResidencyPolicy.GetValueOnGameThread());
 		return Override == INDEX_NONE ? Asset.GetResidencyPolicy() : static_cast<EDNA3ResidencyPolicy>(Override);
 	}
 
-	// The eviction the resolved pair runs under, each from the asset, the project or a console variable: Eager beside
-	// WhenUnused is a setting, not a defect, and never reaches the residency's ensure.
-	static EDNA3EvictionPolicy EvictionPolicyOf(const UDNA3Asset& Asset)
+	// The eviction the resolved pair runs under, Policy being ResidencyPolicyOf(Asset), each from the asset, the project or
+	// a console variable: Eager beside WhenUnused is a setting, not a defect, and never reaches the residency's ensure.
+	static EDNA3EvictionPolicy EvictionPolicyOf(const UDNA3Asset& Asset, EDNA3ResidencyPolicy Policy)
 	{
 		const int64 Override = EnumeratorValueOf(*StaticEnum<EDNA3EvictionPolicy>(), CVarEvictionPolicy.GetValueOnGameThread());
-		return UE::DNA3Module::EvictionPolicyUnder(ResidencyPolicyOf(Asset), Override == INDEX_NONE ? Asset.GetEvictionPolicy() : static_cast<EDNA3EvictionPolicy>(Override));
+		return UE::DNA3Module::EvictionPolicyUnder(Policy, Override == INDEX_NONE ? Asset.GetEvictionPolicy() : static_cast<EDNA3EvictionPolicy>(Override));
+	}
+
+	static EDNA3ReadAheadPolicy ReadAheadPolicyOf(const UDNA3Asset& Asset)
+	{
+		const int64 Override = EnumeratorValueOf(*StaticEnum<EDNA3ReadAheadPolicy>(), CVarReadAheadPolicy.GetValueOnGameThread());
+		return Override == INDEX_NONE ? Asset.GetReadAheadPolicy() : static_cast<EDNA3ReadAheadPolicy>(Override);
 	}
 }
 
-TValueOrError<TSharedRef<FRL5SharedRig>, rl5::Result> FRL5SharedRig::Create(const FDNA3LockedImage& Locked, const FRL5Configuration& Configuration, FRL5RigLOD FirstLOD, const FDNA3LODLimit* LODLimit, TFunction<void(double CreateSeconds, double NamesSeconds)> OnTimed, bool bReadsNames, TOptional<FRL5RecordKey> RecordKey)
+TValueOrError<TSharedRef<FRL5SharedRig>, rl5::Result> FRL5SharedRig::Create(const FDNA3LockedImage& Locked, const FRL5Configuration& Configuration, FRL5RigLOD FirstLOD, const FDNA3LODLimit* LODLimit, TFunction<void(double CreateSeconds, double NamesSeconds)> OnTimed, bool bReadsNames, TOptional<FRL5RecordKey> RecordKey, rl5::UnitRepresentation Representation)
 {
 	using namespace UE::RL5Module::Private;
 
 	const uint64 CreateCycles = FPlatformTime::Cycles64();
-	TValueOrError<TSharedRef<FRL5RigLogic>, rl5::Result> Made = FRL5RigLogic::Create(Locked, Configuration);
+	TValueOrError<TSharedRef<FRL5RigLogic>, rl5::Result> Made = FRL5RigLogic::Create(Locked, Configuration, Representation);
 	const double CreateSeconds = SecondsSince(CreateCycles);
 	if (Made.HasError())
 	{
@@ -205,6 +223,7 @@ void URL5SharedRigs::Initialize(FSubsystemCollectionBase& Collection)
 	EndFrame = FCoreDelegates::OnEndFrame.AddUObject(this, &URL5SharedRigs::OnEndFrame);
 	WorldTickStart = FWorldDelegates::OnWorldTickStart.AddUObject(this, &URL5SharedRigs::OnWorldTickStart);
 	WorldTickEnd = FWorldDelegates::OnWorldTickEnd.AddUObject(this, &URL5SharedRigs::OnWorldTickEnd);
+	SampledEvictionDelaySeconds = FRL5Residency::GetEvictionDelaySeconds();
 #if STATS
 	MemoryResources = FDNA3Module::Get().GetMemoryResources();
 	ImageAllocatedBytesStat = FDynamicStats::CreateMemoryStatId<FStatGroup_STATGROUP_RigLogic5>(FName(TEXT("Image Allocated Bytes")));
@@ -231,7 +250,7 @@ void URL5SharedRigs::Deinitialize()
 	Ending.Append(PendingRelease);
 	for (const TSharedRef<FRL5Residency>& Each : Ending)
 	{
-		Each->JoinEvaluations();
+		Each->JoinEvaluations(nullptr);
 	}
 	// At exit the game thread waits for each task in flight, its reads included, and ends its result here: the game
 	// thread runs no batch's callback at exit, and a task a residency's end hands it would run at no later frame. The
@@ -250,6 +269,13 @@ void URL5SharedRigs::Deinitialize()
 	Ending.Empty();
 	Residencies.Empty();
 	PendingRelease.Empty();
+	WaitingBoundNodes.Empty();
+	while (FrameEndDue->BoundNodes.Dequeue().IsSet())
+	{
+	}
+	FrameEndDue->Residencies.Empty();
+	SampleDue.Empty();
+	RetryDue.Empty();
 	FRL5Residency::WaitForReleases();
 #if STATS
 	MemoryResources.Reset();
@@ -287,7 +313,9 @@ void URL5SharedRigs::LetGoOfCompilingManager()
 TSharedPtr<FRL5Residency> URL5SharedRigs::GetResidency(UDNA3Asset& Asset)
 {
 #if WITH_EDITOR
-	return GetResidency(Asset, GetTargetPlatformManagerRef().GetRunningTargetPlatform());
+	// Looked up in the open: the target platform manager's lock in the closed, inside an AutoRTFM transaction, ends the
+	// process.
+	return GetResidency(Asset, AutoRTFM::Open([] { return GetTargetPlatformManagerRef().GetRunningTargetPlatform(); }));
 #else
 	return GetResidency(Asset, nullptr);
 #endif
@@ -324,7 +352,7 @@ TSharedPtr<FRL5Residency> URL5SharedRigs::GetResidency(UDNA3Asset& Asset, const 
 	// from the source units the package holds, so a Log line, not a warning.
 	rl5::UnitRepresentation Representation = UE::RL5Module::Private::RepresentationPolicy();
 	const TOptional<uint64> CookedDeclarations = Asset.GetSchemaFingerprint();
-	const uint64 Declarations = UE::DNA3Module::SchemaFingerprint();
+	const uint64 Declarations = FDNA3Module::Get().SchemaFingerprint();
 	const bool bOtherDeclarations = CookedDeclarations.IsSet() && CookedDeclarations.GetValue() != Declarations;
 	// An asset of compiled units only has no source to fall to: a policy or declarations that restore none refuse its rig,
 	// and the residency stands refused, so a later bind finds the refusal and logs nothing.
@@ -336,13 +364,16 @@ TSharedPtr<FRL5Residency> URL5SharedRigs::GetResidency(UDNA3Asset& Asset, const 
 		Representation = rl5::UnitRepresentation::Source;
 	}
 	const FDNA3LODLimit LODLimit = Asset.GetLODLimit();
-	const TSharedRef<FRL5Residency> Made = FRL5Residency::Create(Image.ToSharedRef(), Configuration.GetValue(), UE::RL5Module::Private::ResidencyPolicyOf(Asset),
-		UE::RL5Module::Private::EvictionPolicyOf(Asset), Representation, Asset.GetPathName(), &LODLimit);
+	const EDNA3ResidencyPolicy Policy = UE::RL5Module::Private::ResidencyPolicyOf(Asset);
+	const TSharedRef<FRL5Residency> Made = FRL5Residency::Create(Image.ToSharedRef(), Configuration.GetValue(), Policy, UE::RL5Module::Private::EvictionPolicyOf(Asset, Policy),
+		UE::RL5Module::Private::ReadAheadPolicyOf(Asset), Representation, Asset.GetPathName(), &LODLimit, FrameEndDue);
+	Made->MarkFrameEndDue();
 	if (bRefused)
 	{
 		const rl5::CompilationStatus Refused = Representation == rl5::UnitRepresentation::Source ? rl5::CompilationStatus::Configuration : rl5::CompilationStatus::Build;
 		Made->RefuseRig(rl5::Result(rl5::Status::CompiledUnitRefused, static_cast<std::size_t>(Refused)));
 	}
+	MarkWaitingRebindDue(Key);
 	return Residencies.Add(Key, Made);
 }
 
@@ -351,6 +382,46 @@ const FRL5Residency* URL5SharedRigs::FindResidency(const UDNA3Asset& Asset) cons
 	check(IsInGameThread());
 	const TSharedRef<FRL5Residency>* Found = Residencies.Find(TObjectKey<const UDNA3Asset>(&Asset));
 	return Found != nullptr ? &Found->Get() : nullptr;
+}
+
+void URL5SharedRigs::OnImageReplaced(const UDNA3Asset& Asset)
+{
+	check(IsInGameThread());
+	const TObjectKey<const UDNA3Asset> Key(&Asset);
+	if (const TSharedRef<FRL5Residency>* Found = Residencies.Find(Key))
+	{
+		(*Found)->MarkRebindDue();
+	}
+	MarkWaitingRebindDue(Key);
+}
+
+void URL5SharedRigs::WaitForResidency(const UDNA3Asset& Asset, const TSharedRef<FRL5BoundNode>& BoundNode)
+{
+	check(IsInGameThread());
+	TArray<TWeakPtr<FRL5BoundNode>>& Waiting = WaitingBoundNodes.FindOrAdd(TObjectKey<const UDNA3Asset>(&Asset));
+	Waiting.RemoveAllSwap([](const TWeakPtr<FRL5BoundNode>& Each) { return !Each.IsValid(); }, EAllowShrinking::No);
+	const FRL5BoundNode* const Listed = &BoundNode.Get();
+	if (!Waiting.ContainsByPredicate([Listed](const TWeakPtr<FRL5BoundNode>& Each) { return Each.HasSameObject(Listed); }))
+	{
+		Waiting.Add(BoundNode);
+	}
+}
+
+void URL5SharedRigs::MarkWaitingRebindDue(const TObjectKey<const UDNA3Asset>& Key)
+{
+	check(IsInGameThread());
+	TArray<TWeakPtr<FRL5BoundNode>> Waiting;
+	if (!WaitingBoundNodes.RemoveAndCopyValue(Key, Waiting))
+	{
+		return;
+	}
+	for (const TWeakPtr<FRL5BoundNode>& Each : Waiting)
+	{
+		if (const TSharedPtr<FRL5BoundNode> BoundNode = Each.Pin())
+		{
+			BoundNode->MarkRebindDue();
+		}
+	}
 }
 
 TArray<FRL5ResidencyStats> URL5SharedRigs::ListResidencies(FOutputDevice* Output) const
@@ -394,17 +465,57 @@ TArray<FRL5ResidencyStats> URL5SharedRigs::ListResidencies(FOutputDevice* Output
 	return Listed;
 }
 
-void URL5SharedRigs::AdvanceFrameEnd(double NowSeconds)
+void URL5SharedRigs::AdvanceFrameEnd(double NowSeconds, double WallSeconds)
 {
 	SCOPE_CYCLE_COUNTER(STAT_RigLogic5_ResidencyTickTime);
-	const TOptional<FRL5FrameEnd> FrameEnd = MakeFrameEnd();
-	AdvanceResidencies(NowSeconds, FrameEnd.GetPtrOrNull());
-	// Behind every Advance, over the live map, a residency added during the walk included: no game code runs from here to
-	// the return.
-	for (const TPair<TObjectKey<const UDNA3Asset>, TSharedRef<FRL5Residency>>& Each : Residencies)
+	// One a frame end, a walk or none; RL5Tick_Copy is the walk's.
+	TRACE_CPUPROFILER_EVENT_SCOPE(RL5Tick);
+	const float EvictionDelaySeconds = FRL5Residency::GetEvictionDelaySeconds();
+	if (EvictionDelaySeconds != SampledEvictionDelaySeconds)
 	{
-		Each.Value->OnEndFrame(NowSeconds);
+		SampledEvictionDelaySeconds = EvictionDelaySeconds;
+		for (const TPair<TObjectKey<const UDNA3Asset>, TSharedRef<FRL5Residency>>& Each : Residencies)
+		{
+			Each.Value->MarkRebindDue();
+		}
 	}
+	// Read while a retry waits alone: a residency missing later reads the delay at its visit.
+	if (!RetryDue.IsEmpty())
+	{
+		const float RetryDelaySeconds = FRL5Residency::GetRetryDelaySeconds();
+		if (RetryDelaySeconds != SampledRetryDelaySeconds)
+		{
+			SampledRetryDelaySeconds = RetryDelaySeconds;
+			for (const FExpiry& Each : RetryDue)
+			{
+				if (const TSharedPtr<FRL5Residency> Residency = Each.Residency.Pin())
+				{
+					Residency->MarkFrameEndDue();
+				}
+			}
+		}
+	}
+	// Inclusive as Sample: a LOD is in use at its eviction delay's end. A retry waits while less than its delay has passed.
+	// Taken once for both tests: an expiry of a residency pending release lists nothing, so this answer alone carries it.
+	const bool bExpired = ListExpired(&SampleDue, &FRL5FrameEndListing::SampleSeconds, NowSeconds, false)
+		|| ListExpired(&RetryDue, &FRL5FrameEndListing::RetrySeconds, WallSeconds, true);
+	if (FrameEndDue->Residencies.IsEmpty() && FrameEndDue->BoundNodes.IsEmpty() && (PendingRelease.IsEmpty() || bPendingReleaseRests) && !bExpired)
+	{
+		return;
+	}
+	++FrameEndNumber;
+	DrainBoundNodes();
+	// Bound ahead of the test: the report of a LOD a look finds real lists its residency for this frame end's walk, which
+	// launches the first use it asks; a look that finds the LOD still not real lists nothing.
+	BindDrained();
+	if (FrameEndDue->Residencies.IsEmpty() && (PendingRelease.IsEmpty() || bPendingReleaseRests) && !bExpired)
+	{
+		EndFrameListed(NowSeconds);
+		return;
+	}
+	ForTestRecord([](FTestRecord& Record) { ++Record.NumWalks; });
+	const TOptional<FRL5FrameEnd> FrameEnd = MakeFrameEnd();
+	AdvanceResidencies(NowSeconds, WallSeconds, FrameEnd.GetPtrOrNull(), NowSeconds);
 #if WITH_EDITOR
 	if (CompilingManager != nullptr)
 	{
@@ -430,7 +541,7 @@ void URL5SharedRigs::OnWorldTickEnd(UWorld*, ELevelTick, float)
 	WorldsInTick = FMath::Max(WorldsInTick - 1, 0);
 }
 
-void URL5SharedRigs::AdvanceResidencies(double NowSeconds, const FRL5FrameEnd* FrameEnd)
+void URL5SharedRigs::AdvanceResidencies(double NowSeconds, double WallSeconds, const FRL5FrameEnd* FrameEnd, TOptional<double> EndFrameSeconds)
 {
 	check(IsInGameThread());
 	// A residency pending release hands its locked image back at the first frame's end behind its task, ahead of the
@@ -444,18 +555,85 @@ void URL5SharedRigs::AdvanceResidencies(double NowSeconds, const FRL5FrameEnd* F
 			Each->ReleaseCompletedTask(FrameEnd);
 		}
 	}
-	TArray<TSharedRef<FRL5Residency>, TInlineAllocator<32>> Standing;
-	Residencies.GenerateValueArray(Standing);
+	DrainBoundNodes();
+	ListExpired(&SampleDue, &FRL5FrameEndListing::SampleSeconds, NowSeconds, false);
+	ListExpired(&RetryDue, &FRL5FrameEndListing::RetrySeconds, WallSeconds, true);
+	// The list taken whole: a residency the walk lists - a report, launch or rebind of the walk, one it adds, one it leaves
+	// not quiet - is visited at the next frame end. Both arrays are kept, so a walk allocates nothing once grown, and are
+	// moved out, as the post-evaluation a move's join runs may bind a component, and a Bind may add a residency.
+	TArray<TWeakPtr<FRL5Residency>> Listed = MoveTemp(ListedResidencies);
+	Listed.Reset();
+	Swap(Listed, FrameEndDue->Residencies);
+	TArray<TSharedRef<FRL5Residency>> Standing = MoveTemp(StandingResidencies);
+	{
+		TRACE_CPUPROFILER_EVENT_SCOPE(RL5Tick_Copy);
+		Standing.Reset(Listed.Num());
+		for (const TWeakPtr<FRL5Residency>& Each : Listed)
+		{
+			const TSharedPtr<FRL5Residency> Residency = Each.Pin();
+			if (Residency.IsValid() && Residency->IsOnFrameEnds())
+			{
+				Residency->FrameEndListing.bListed = false;
+				Standing.Add(Residency.ToSharedRef());
+			}
+		}
+		Listed.Reset();
+	}
+	ListedResidencies = MoveTemp(Listed);
+	// Set by a gated launch of the walk; one set at its end is triggered here.
+	TOptional<UE::Tasks::FTaskEvent> Gate;
 	for (const TSharedRef<FRL5Residency>& Each : Standing)
 	{
-		Each->Advance(NowSeconds, FrameEnd);
+		ForTestRecord([](FTestRecord& Record) { ++Record.NumVisits; });
+		Each->ReportStreamingRequest();
+		Each->Advance(NowSeconds, WallSeconds, FrameEnd, &Gate);
+		if (!Each->IsQuiet(WallSeconds))
+		{
+			Each->MarkFrameEndDue();
+		}
+		ListExpiry(&SampleDue, &Each->FrameEndListing.SampleSeconds, Each->GetNextSampleSeconds(NowSeconds), Each);
+		ListExpiry(&RetryDue, &Each->FrameEndListing.RetrySeconds, Each->GetNextRetrySeconds(), Each);
 	}
+	if (FRL5ResidencyTask::TriggerGate(&Gate))
+	{
+		ForTestRecord([](FTestRecord& Record) { ++Record.NumGatesTriggered; });
+	}
+	DrainBoundNodes();
+	BindDrained();
+	// Behind every Advance and bind: each residency visited, and each the walk or a bind listed - one added by them
+	// included -, whose report listed it. No game code runs from here to the return.
+	if (EndFrameSeconds.IsSet())
+	{
+		TRACE_CPUPROFILER_EVENT_SCOPE(RL5Tick_EndFrame);
+		for (const TSharedRef<FRL5Residency>& Each : Standing)
+		{
+			Each->OnEndFrame(EndFrameSeconds.GetValue());
+		}
+		EndFrameListed(EndFrameSeconds.GetValue());
+	}
+	Standing.Reset();
+	StandingResidencies = MoveTemp(Standing);
 	PendingRelease.RemoveAll([](const TSharedRef<FRL5Residency>& Residency)
 	{
 		// A rig a task made and nothing took is the task's alone.
 		return (!Residency->HasTaskInFlight() || Residency->IsTaskComplete()) && !Residency->GetImage()->HasFetchInFlight() && !Residency->IsRigHeld();
 	});
+	// One left with nothing in flight waits for its holders alone and rests: a node's copy letting go of the rig pushes its
+	// bound node, which walks; any other holder's let-go is found at the eviction delay's expiry.
+	bPendingReleaseRests = true;
+	for (const TSharedRef<FRL5Residency>& Each : PendingRelease)
+	{
+		if (Each->HasTaskInFlight() || Each->GetImage()->HasFetchInFlight())
+		{
+			bPendingReleaseRests = false;
+		}
+		else
+		{
+			ListExpiry(&SampleDue, &Each->FrameEndListing.SampleSeconds, NowSeconds + static_cast<double>(FMath::Max(SampledEvictionDelaySeconds, 0.0f)), Each);
+		}
+	}
 #if STATS
+	// Set at a walk alone: behind a frame end that walks none each reads as the last walk left it.
 	int32 NumRigs = 0;
 	int32 NumTasks = 0;
 	uint64 NumBytes = 0;
@@ -480,9 +658,64 @@ void URL5SharedRigs::AdvanceResidencies(double NowSeconds, const FRL5FrameEnd* F
 #endif
 }
 
+void URL5SharedRigs::EndFrameListed(double EndFrameSeconds)
+{
+	for (const TWeakPtr<FRL5Residency>& Each : FrameEndDue->Residencies)
+	{
+		if (const TSharedPtr<FRL5Residency> Residency = Each.Pin())
+		{
+			Residency->OnEndFrame(EndFrameSeconds);
+		}
+	}
+}
+
+void URL5SharedRigs::DrainBoundNodes()
+{
+	check(IsInGameThread());
+	while (TOptional<TSharedRef<FRL5BoundNode>> Drained = FrameEndDue->BoundNodes.Dequeue())
+	{
+		// An exchange, not a store: a push whose own read-modify-write found the bound node still queued, and so queued nothing,
+		// is ordered ahead of this one, so the bind behind reads the flag it set and this reads its bits; a push ordered
+		// behind it queues the bound node again.
+		const uint8 Asked = Drained.GetValue()->Pushed.exchange(0u, std::memory_order_acq_rel);
+		ForTestRecord([](FTestRecord& Record) { ++Record.NumBoundNodesDrained; });
+		if ((Asked & FRL5BoundNode::VisitBit) != 0)
+		{
+			// The push may be a node's copy letting go of the rig a residency pending release waits on, which its bound node is
+			// listed in no more.
+			bPendingReleaseRests = false;
+			if (const TSharedPtr<FRL5Residency> Residency = Drained.GetValue()->Residency.Pin())
+			{
+				Residency->MarkFrameEndDue();
+			}
+		}
+		DrainedBoundNodes.Add(MoveTemp(Drained.GetValue()));
+	}
+}
+
+void URL5SharedRigs::BindDrained()
+{
+	check(IsInGameThread());
+	// Moved out: the loop walks a list no call inside a bind adds to; its allocation is kept where none did.
+	TArray<TSharedRef<FRL5BoundNode>> Drained = MoveTemp(DrainedBoundNodes);
+	for (const TSharedRef<FRL5BoundNode>& Each : Drained)
+	{
+		if (Each->BindAtFrameEnd(FrameEndNumber))
+		{
+			ForTestRecord([](FTestRecord& Record) { ++Record.NumFrameEndBinds; });
+		}
+	}
+	Drained.Reset();
+	if (DrainedBoundNodes.IsEmpty())
+	{
+		DrainedBoundNodes = MoveTemp(Drained);
+	}
+}
+
 void URL5SharedRigs::OnEndFrame()
 {
-	AdvanceFrameEnd(FPlatformTime::Seconds());
+	check(IsInGameThread());
+	AdvanceFrameEnd(FApp::GetCurrentTime(), FPlatformTime::Seconds());
 }
 
 void URL5SharedRigs::OnPostGarbageCollect()
@@ -499,10 +732,58 @@ void URL5SharedRigs::OnPostGarbageCollect()
 			It->Value->Purge();
 		}
 	}
+	// A collected asset's bound nodes rebind, as those of a residency released do: the mesh names another asset or none.
+	for (auto It = WaitingBoundNodes.CreateIterator(); It; ++It)
+	{
+		if (It->Key.ResolveObjectPtr() == nullptr)
+		{
+			for (const TWeakPtr<FRL5BoundNode>& Each : It->Value)
+			{
+				if (const TSharedPtr<FRL5BoundNode> BoundNode = Each.Pin())
+				{
+					BoundNode->MarkRebindDue();
+				}
+			}
+			It.RemoveCurrent();
+		}
+	}
 }
 
 void URL5SharedRigs::QueueForRelease(const TSharedRef<FRL5Residency>& Residency)
 {
-	Residency->AdvanceBindGeneration();
+	Residency->MarkRebindDue();
+	Residency->LeaveFrameEnds();
 	PendingRelease.Add(Residency);
+	bPendingReleaseRests = false;
+}
+
+bool URL5SharedRigs::ListExpired(TArray<FExpiry>* Heap, double FRL5FrameEndListing::*ListedSeconds, double Seconds, bool bInclusive)
+{
+	bool bListed = false;
+	while (!Heap->IsEmpty() && (bInclusive ? Seconds >= Heap->HeapTop().Seconds : Seconds > Heap->HeapTop().Seconds))
+	{
+		FExpiry Top;
+		Heap->HeapPop(Top, FIsEarlier(), EAllowShrinking::No);
+		const TSharedPtr<FRL5Residency> Residency = Top.Residency.Pin();
+		// An entry for a time its residency no longer expires at is dropped.
+		if (Residency.IsValid() && (*Residency).FrameEndListing.*ListedSeconds == Top.Seconds)
+		{
+			(*Residency).FrameEndListing.*ListedSeconds = TNumericLimits<double>::Max();
+			Residency->MarkFrameEndDue();
+			bListed = true;
+		}
+	}
+	return bListed;
+}
+
+void URL5SharedRigs::ListExpiry(TArray<FExpiry>* Heap, double* ListedSeconds, double Seconds, const TSharedRef<FRL5Residency>& Residency)
+{
+	// A later time is not pushed while an earlier one stands: the earlier visits the residency, which pushes its time
+	// then, so a residency stands in a heap once and a frame's visits push nothing where nothing moved earlier.
+	if (Seconds >= *ListedSeconds)
+	{
+		return;
+	}
+	*ListedSeconds = Seconds;
+	Heap->HeapPush(FExpiry{Seconds, Residency}, FIsEarlier());
 }

@@ -92,8 +92,9 @@ public:
 	// reader presumes the layout the class states. Each read is held to what the archive says it holds, ahead of any
 	// allocation; where it says nothing, buffers grow with what it gives.
 	// A refused load leaves no bytes and GetLoadError, the archive in error but for Owner's linker, left at the export's end.
-	// Layout is the asset's FDNA3AssetCustomVersion as its caller read it: a load of any but LatestVersion refuses ahead
-	// of every read. A save writes the latest and reads no Layout.
+	// Layout is the asset's FDNA3AssetCustomVersion as its caller read it: a cooked load of any but LatestVersion, an
+	// editor's of any outside InitialVersion to LatestVersion, refuses ahead of every read. A save writes the latest and
+	// reads no Layout.
 	DNA3MODULE_API void Serialize(FArchive& Ar, UObject* Owner, int32 Layout);
 	// A sentence that names what fixes it; empty where the layout stands.
 	DNA3MODULE_API const FString& GetLoadError() const;

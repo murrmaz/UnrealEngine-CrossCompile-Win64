@@ -4,6 +4,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "AutoRTFM.h"
 #include "Modules/ModuleInterface.h"
 #include "Stats/Stats.h"
 #include "Tasks/Pipe.h"
@@ -21,6 +22,23 @@ class IDNA3ImageExtension;
 namespace UE::RL5Module::Private
 {
 	class FRigCompilingManager;
+
+	// Whether the caller runs closed, inside a transaction of the engine's transactional memory (AutoRTFM), where a
+	// hand-off to another thread or to the frame end - a queue's push, a task's launch, an atomic read-modify-write - ends
+	// the process: there the work MakeHandOff makes, the caller's own call made again holding what it reads by value or by
+	// an owning reference, runs at the outermost transaction's commit, and on no abort, which rolls back what the caller
+	// wrote; the caller returns. IsClosed() is false where AutoRTFM is not compiled in and a constant in each variant
+	// AutoRTFM compiles of a function: outside a transaction this is false and no code, MakeHandOff never called.
+	template <typename FMakeHandOff>
+	UE_FORCEINLINE_HINT bool DeferredToCommit(FMakeHandOff&& MakeHandOff)
+	{
+		if (AutoRTFM::IsClosed())
+		{
+			AutoRTFM::OnCommit(MakeHandOff());
+			return true;
+		}
+		return false;
+	}
 }
 
 class FRL5Module : public IModuleInterface

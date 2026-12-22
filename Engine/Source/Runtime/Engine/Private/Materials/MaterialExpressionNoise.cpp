@@ -11,6 +11,9 @@
 #include "Materials/MaterialExpressionVectorNoise.h"
 #include "Materials/HLSLMaterialTranslator.h"
 #include "Materials/MaterialSharedPrivate.h"
+#if WITH_EDITOR
+#include "Materials/Translation/MaterialTranslationQueries.h"
+#endif
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(MaterialExpressionNoise)
 
@@ -84,7 +87,7 @@ FName UMaterialExpressionNoise::GetInputName(int32 InputIndex) const
 {
 	if (GetInput(InputIndex) == &Position)
 	{
-		return UE::MaterialTranslatorUtils::GetWorldPositionInputName(WorldPositionOriginType);
+		return MaterialTranslation::GetWorldPositionInputName(WorldPositionOriginType);
 	}
 
 	return Super::GetInputName(InputIndex);
@@ -114,7 +117,7 @@ int32 UMaterialExpressionNoise::Compile(class FMaterialCompiler* Compiler, int32
 	}
 	else
 	{
-		PositionInput = Compiler->WorldPosition(UE::MaterialTranslatorUtils::GetWorldPositionTypeWithOrigin(WorldPositionOriginType, true));
+		PositionInput = Compiler->WorldPosition(MaterialTranslation::GetWorldPositionTypeWithOrigin(WorldPositionOriginType, true));
 	}
 
 	int32 FilterWidthInput;
@@ -193,7 +196,7 @@ FName UMaterialExpressionVectorNoise::GetInputName(int32 InputIndex) const
 {
 	if (GetInput(InputIndex) == &Position)
 	{
-		return UE::MaterialTranslatorUtils::GetWorldPositionInputName(WorldPositionOriginType);
+		return MaterialTranslation::GetWorldPositionInputName(WorldPositionOriginType);
 	}
 
 	return Super::GetInputName(InputIndex);
@@ -223,7 +226,7 @@ int32 UMaterialExpressionVectorNoise::Compile(class FMaterialCompiler* Compiler,
 	}
 	else
 	{
-		PositionInput = Compiler->WorldPosition(UE::MaterialTranslatorUtils::GetWorldPositionTypeWithOrigin(WorldPositionOriginType, true));
+		PositionInput = Compiler->WorldPosition(MaterialTranslation::GetWorldPositionTypeWithOrigin(WorldPositionOriginType, true));
 	}
 
 	return Compiler->VectorNoise(PositionInput, WorldPositionOriginType, Quality, NoiseFunction, bTiling, TileSize);

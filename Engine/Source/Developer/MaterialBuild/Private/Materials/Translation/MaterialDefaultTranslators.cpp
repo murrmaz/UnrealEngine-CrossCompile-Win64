@@ -6,14 +6,12 @@
 
 #if WITH_EDITOR
 
-#include "Materials/Translation/ITextureKindTranslator.h"
+#include "Materials/Translation/MaterialTextureKindTranslation.h"
+#include "Materials/Translation/MaterialTranslator_MIR.h"
 #include "Materials/Translation/MaterialEmitter.h"
-#include "Materials/Translation/SubstrateTranslation.h"
+#include "Materials/Translation/MaterialSubstrateTranslation.h"
 
 namespace MaterialTranslation
-{
-
-namespace
 {
 
 class FDefaultSubstrateTranslator final : public ISubstrateTranslator
@@ -84,12 +82,10 @@ private:
 
 // The installed pointers are constant-initialized to null, so a translator installed during another module's static
 // initialization is kept whatever order the modules initialize in. Null means the default translator.
-const FDefaultSubstrateTranslator GDefaultSubstrateTranslator;
-const FDefaultTextureKindTranslator GDefaultTextureKindTranslator;
-const ISubstrateTranslator* GSubstrateTranslator = nullptr;
-const ITextureKindTranslator* GTextureKindTranslator = nullptr;
-
-} // namespace
+static const FDefaultSubstrateTranslator GDefaultSubstrateTranslator;
+static const FDefaultTextureKindTranslator GDefaultTextureKindTranslator;
+static const ISubstrateTranslator* GSubstrateTranslator = nullptr;
+static const ITextureKindTranslator* GTextureKindTranslator = nullptr;
 
 const ISubstrateTranslator& GetSubstrateTranslator()
 {
@@ -111,7 +107,18 @@ void SetTextureKindTranslator(const ITextureKindTranslator* Translator)
 	GTextureKindTranslator = Translator;
 }
 
-bool IsUsingDefaultTranslators()
+const TCHAR* GetVTAddressMode(TextureAddress Address)
+{
+	switch (Address)
+	{
+		case TA_Wrap: return TEXT("VTADDRESSMODE_WRAP");
+		case TA_Clamp: return TEXT("VTADDRESSMODE_CLAMP");
+		case TA_Mirror: return TEXT("VTADDRESSMODE_MIRROR");
+		default: checkNoEntry(); return nullptr;
+	}
+}
+
+bool Private::IsUsingDefaultTranslators()
 {
 	return GSubstrateTranslator == nullptr || GTextureKindTranslator == nullptr;
 }

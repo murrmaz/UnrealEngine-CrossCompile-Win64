@@ -36,6 +36,15 @@ namespace
 {
 	FName DefaultSlotName( "DefaultSlot" );
 	float SkeletalDeprecatedMagicNumber = TNumericLimits<float>::Lowest();
+
+	/** Whether Params loop within OuterRange over a sequence SequenceLength seconds long, as MakeTransform decides. */
+	bool IsLoopingWithin(const FMovieSceneSkeletalAnimationParams& Params, const FFrameRate& OuterFrameRate, const TRange<FFrameNumber>& OuterRange, double SequenceLength)
+	{
+		const FFrameTime AnimationLength = SequenceLength * OuterFrameRate;
+		const int32 LengthInFrames = AnimationLength.FrameNumber.Value + (int)(AnimationLength.GetSubFrame() + 0.5f) + 1;
+
+		return ((UE::MovieScene::DiscreteSize(OuterRange) + Params.FirstLoopStartFrameOffset + Params.StartFrameOffset + Params.EndFrameOffset) > LengthInFrames);
+	}
 }
 
 FMovieSceneSkeletalAnimationParams::FMovieSceneSkeletalAnimationParams()
@@ -67,10 +76,7 @@ FMovieSceneSequenceTransform FMovieSceneSkeletalAnimationParams::MakeTransform(c
 	}
 
 	const double SequenceLength = OverrideSequence->GetPlayLength();
-	const FFrameTime AnimationLength = SequenceLength * OuterFrameRate;
-	const int32 LengthInFrames = AnimationLength.FrameNumber.Value + (int)(AnimationLength.GetSubFrame() + 0.5f) + 1;
-
-	const bool bLooping = bForceLoop || ((UE::MovieScene::DiscreteSize(OuterRange) + FirstLoopStartFrameOffset + StartFrameOffset + EndFrameOffset) > LengthInFrames);
+	const bool bLooping = bForceLoop || IsLoopingWithin(*this, OuterFrameRate, OuterRange, SequenceLength);
 
 	FMovieSceneSectionTimingParametersSeconds TimingParams = {
 		PlayRate.ShallowCopy(),
@@ -96,6 +102,30 @@ double FMovieSceneSkeletalAnimationParams::MapTimeToAnimation(const UMovieSceneS
 double FMovieSceneSkeletalAnimationParams::MapTimeToAnimation(FFrameNumber InSectionStartTime, FFrameNumber InSectionEndTime, FFrameTime InPosition, FFrameRate InTickResolution, UAnimSequenceBase* OverrideSequence) const
 {
 	return MakeTransform(InTickResolution, TRange<FFrameNumber>(InSectionStartTime, InSectionEndTime), OverrideSequence).TransformTime(InPosition).AsDecimal();
+}
+
+TOptional<TRange<double>> FMovieSceneSkeletalAnimationParams::GetLoopRange(FFrameNumber InSectionStartTime, FFrameNumber InSectionEndTime, FFrameRate InTickResolution, UAnimSequenceBase* OverrideSequence) const
+{
+	if (!OverrideSequence)
+	{
+		OverrideSequence = Animation;
+	}
+
+	if (!OverrideSequence)
+	{
+		return TOptional<TRange<double>>();
+	}
+
+	const double SequenceLength = OverrideSequence->GetPlayLength();
+	const double StartTime = StartFrameOffset / InTickResolution;
+	const double Duration = SequenceLength - (EndFrameOffset / InTickResolution) - StartTime;
+	if (SequenceLength <= 0.0 || Duration <= 0.0 || !IsLoopingWithin(*this, InTickResolution, TRange<FFrameNumber>(InSectionStartTime, InSectionEndTime), SequenceLength))
+	{
+		return TOptional<TRange<double>>();
+	}
+
+	// As MakeTransform maps it: the loop covers [StartTime, StartTime + Duration), and reversing maps a time T to Duration - T
+	return bReverse ? TRange<double>(-StartTime, Duration - StartTime) : TRange<double>(StartTime, StartTime + Duration);
 }
 
 UMovieSceneSkeletalAnimationSection::UMovieSceneSkeletalAnimationSection( const FObjectInitializer& ObjectInitializer )

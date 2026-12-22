@@ -20,9 +20,8 @@
 #include "Materials/MaterialExpressionUtils.h"
 #include "Materials/Translation/MaterialEmitter.h"
 #include "Materials/Translation/MaterialModuleData.h"
-#include "Materials/Translation/MaterialUniformTableData.h"
 #include "Materials/Translation/MaterialUniforms.h"
-#include "Materials/Translation/ITextureKindTranslator.h"
+#include "Materials/Translation/MaterialTextureKindTranslation.h"
 #include "Materials/MaterialSharedPrivate.h"
 #include "MIR/MIRModule.h"
 #include "MIR/MIRUserData.h"
@@ -274,7 +273,7 @@ struct FVirtualTextureSourceExtern
 		const MIR::FTextureUniformRef* Uniform = Context.GetArgument(0)->As<MIR::FTextureUniformRef>();
 		check(Uniform);
 
-		const int32 TextureReferenceIndex = GetMaterialUniformTableData(Context).ResolveTextureIndex(Uniform->Texture);
+		const int32 TextureReferenceIndex = MaterialTranslation::GetMaterialUniformTableData(Context).ResolveTextureIndex(Uniform->Texture);
 		ReadPackedUniform(Context, EMaterialUniformSourceKind::VirtualTexture, Uniform);
 
 		FSourceAnalysis& Analysis = AddSourceAnalysis(Context);
@@ -287,7 +286,7 @@ struct FVirtualTextureSourceExtern
 
 	void ToHLSL(MIR::FExternPrinterHLSL& Printer) const
 	{
-		Printer << GetMaterialUniformTableData(Printer).Resource(EMaterialTableResource::VirtualTexturePhysical, GetTextureRow(*Printer.Module, Printer.Arg(0)));
+		Printer << MaterialTranslation::GetMaterialUniformTableData(Printer).Resource(EMaterialTableResource::VirtualTexturePhysical, GetTextureRow(*Printer.Module, Printer.Arg(0)));
 	}
 
 	void CopyTo(FVirtualTextureSourceExtern& Other) const
@@ -362,7 +361,7 @@ struct FVirtualTextureCollectionExtern
 
 	void ToHLSL(MIR::FExternPrinterHLSL& Printer) const
 	{
-		Printer << GetMaterialUniformTableData(Printer).Resource(EMaterialTableResource::VirtualTextureCollection, GetTextureRow(*Printer.Module, Printer.Arg(0)));
+		Printer << MaterialTranslation::GetMaterialUniformTableData(Printer).Resource(EMaterialTableResource::VirtualTextureCollection, GetTextureRow(*Printer.Module, Printer.Arg(0)));
 	}
 };
 
@@ -442,7 +441,7 @@ struct FMaterialCacheTextureExtern
 	{
 		// The material cache members are read from the material buffer only.
 		// The source is still recorded, the externs that read it expect one.
-		if (!GetMaterialUniformTableData(Context).IsRoot())
+		if (!MaterialTranslation::GetMaterialUniformTableData(Context).IsRoot())
 		{
 			Context.Error(TEXT("Material cache textures are only supported in the root uniform table."));
 		}
@@ -584,7 +583,7 @@ struct FVTPageTableExtern
 		const FSourceAnalysis* Source = FindSourceAnalysis(*Printer.Module, Printer.Arg(0));
 		check(Source);
 		const FStringView UniformBuffer = GetMaterialUniformBufferName(Printer.Stage);
-		FMaterialUniformTableData const& TableData = GetMaterialUniformTableData(Printer);
+		FMaterialUniformTableData const& TableData = MaterialTranslation::GetMaterialUniformTableData(Printer);
 		Printer << BeginArgs << ListSeparator;
 		if (Source->Kind == ESourceKind::IndirectCollection)
 		{
@@ -625,8 +624,8 @@ struct FVTPageTableExtern
 		}
 
 		Printer << ListSeparator << Printer.Arg(1)
-			<< ListSeparator << FStringView(UE::MaterialTranslatorUtils::GetVTAddressMode(AddressU))
-			<< ListSeparator << FStringView(UE::MaterialTranslatorUtils::GetVTAddressMode(AddressV));
+			<< ListSeparator << FStringView(MaterialTranslation::GetVTAddressMode(AddressU))
+			<< ListSeparator << FStringView(MaterialTranslation::GetVTAddressMode(AddressV));
 
 		switch (MipValueMode)
 		{
@@ -724,7 +723,7 @@ static int32 ReserveVTStack(MIR::FExternPreAnalysisContext& Context, MIR::FExter
 	const FSourceAnalysis* SourceAnalysis = FindSourceAnalysis(*Context.Module, Arguments[0]);
 	check(SourceAnalysis);
 
-	const int32 UniformTableDataIndex = GetMaterialUniformTableData(Context).GetIndex();
+	const int32 UniformTableDataIndex = MaterialTranslation::GetMaterialUniformTableData(Context).GetIndex();
 	const int32 ExistingStackIndex = FindVTStack(Data, UniformTableDataIndex, PageTable, Arguments, *SourceAnalysis);
 	if (ExistingStackIndex != INDEX_NONE)
 	{
@@ -900,7 +899,7 @@ struct FVirtualTextureSampleExtern
 		const FSourceAnalysis* Source = FindSourceAnalysis(*Printer.Module, Printer.Arg(0));
 		check(Source);
 		const FStringView UniformBuffer = GetMaterialUniformBufferName(Printer.Stage);
-		FMaterialUniformTableData const& TableData = GetMaterialUniformTableData(Printer);
+		FMaterialUniformTableData const& TableData = MaterialTranslation::GetMaterialUniformTableData(Printer);
 		Printer << TEXTVIEW("TextureVirtualSample") << BeginArgs << ListSeparator;
 		if (Source->Kind == ESourceKind::IndirectCollection)
 		{

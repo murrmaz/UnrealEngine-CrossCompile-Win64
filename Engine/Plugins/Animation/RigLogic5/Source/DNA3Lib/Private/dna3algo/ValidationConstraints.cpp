@@ -818,12 +818,12 @@ void addConstraintWrites(EvaluationGraph& graph, const EntryChunk& placed, const
             continue;
         }
         const auto list = impl::rowOf(attributes, s);
-        std::uint32_t families = 0u;
+        std::uint32_t slots = 0u;
         for (LengthType k = 0; k < list.length(); ++k) {
             const EvaluationNode component = componentNode(idAt(constrained, s), list[k]);
             const bool listable = role == EvaluationNode::Role::TransformConstraint || rotationRow(list[k]);
-            if (storableAttribute(list[k]) && listable && (families & (1u << component.detail)) == 0u) {
-                families |= 1u << component.detail;
+            if (storableAttribute(list[k]) && listable && (slots & (1u << component.detail)) == 0u) {
+                slots |= 1u << component.detail;
                 graph.writes(placed.entryOf(ids[s], role), placed.set, component);
             }
         }
@@ -853,9 +853,10 @@ void addAimOriginReads(EvaluationGraph& graph, const EntryChunk& placed, const d
     const auto constrained = aims.constrainedJointIds();
     for (LengthType s = 0; s < ids.length(); ++s) {
         if (!isNull(ids[s])) {
-            graph.reads(placed.entryOf(ids[s], EvaluationNode::Role::DirectionConstraint),
-                        placed.set,
-                        componentNode(idAt(constrained, s), dna3::JointAttribute::TranslationX));
+            readsTranslation(graph,
+                             placed.entryOf(ids[s], EvaluationNode::Role::DirectionConstraint),
+                             placed.set,
+                             idAt(constrained, s));
         }
     }
 }
@@ -950,9 +951,7 @@ struct ChunkPathReads {
             return relay;
         }
         if (exponent == 0u) {
-            graph.reads(relay, placed.set, componentNode(chain[at], dna3::JointAttribute::TranslationX));
-            graph.reads(relay, placed.set, componentNode(chain[at], dna3::JointAttribute::EulerX));
-            graph.reads(relay, placed.set, componentNode(chain[at], dna3::JointAttribute::ScaleX));
+            readsTransform(graph, relay, placed.set, chain[at]);
             return relay;
         }
         const std::size_t half = std::size_t{1} << (exponent - 1u);

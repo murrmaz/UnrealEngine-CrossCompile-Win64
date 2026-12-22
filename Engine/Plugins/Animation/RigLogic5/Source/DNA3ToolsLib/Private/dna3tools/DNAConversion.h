@@ -109,18 +109,26 @@ inline bool writeStringToBuffer(n2io::Buffer<char> buf, const av::StringView& sr
 }
 
 // The words of a flat pool's refusal: the pass sizing the pool, its lists,
-// what they state, and the stored 32-bit holder named with its article.
+// whose they are ahead of the owner's number, what they state, and the
+// 32-bit holder named with its article.
 struct PoolOffsetWords {
     const char* pass;
     const char* lists;
+    const char* owner;
     const char* elements;
     const char* offset;
 };
 
+// Whether a flat pool of `total` elements, counted in 64 bits from lengths
+// the file states, is addressed by 32-bit offsets.
+inline bool poolOffsetHolds(std::uint64_t total) {
+    return total <= std::numeric_limits<std::uint32_t>::max();
+}
+
 // The gate ahead of the resizes of a flat pool its lists address by 32-bit
-// offsets: false, reported, where the lists of mesh `mesh` state together
+// offsets: false, reported, where the lists of owner `owner` state together
 // `total` elements, more than the offset holds.
-bool poolOffsetWidthGate(const PoolOffsetWords& pool, std::uint16_t mesh, std::uint64_t total);
+bool poolOffsetWidthGate(const PoolOffsetWords& pool, std::uint32_t owner, std::uint64_t total);
 
 // The length of the vector records a mesh's planar components zip into: the
 // shortest component's.
@@ -857,38 +865,88 @@ struct LegacyMLScatterOutput {
     std::uint32_t position;
 };
 
+// The elements of a flat table of `rows` rows over LODs 0 to `numLODs`
+// (LOD `numLODs`: the chunk that states no LOD), counted in 64 bits, which
+// the length of a list held in memory times at most 0x10000 does not
+// outgrow. Under poolOffsetHolds, an index of a row and LOD, an entry
+// index (an entry is a row) and the kept-entry states stay below the
+// 32-bit sentinels the import keeps beside them (kNoMLJointsEntry,
+// kActive, kInactive).
+inline std::uint64_t lodTableLengthOf(std::size_t rows, std::uint16_t numLODs) {
+    return std::uint64_t{rows} * (std::uint64_t{numLODs} + 1u);
+}
+
 // Which legacy ML controls a scatter writes, an ML joints entry pairs with a
 // joint in range, and a consumer outside the ML layer names (the runtime
 // buffer is [raw | psd | ml | rbf]; `writerOfRt` spans all of it, the other
 // two index the ml range). An ext Scatter op
 // writing an index is its scatter ahead of a network; a scatter writes the
-// parameters its network produces alone. Per ML joints entry,
-// `dropped` marks an entry the import drops and `keptBy` names, for a
-// dropped entry, the first kept entry contesting it (itself otherwise): of
-// the entries whose output is a joint in range, whose input a scatter
-// writes and whose row lands in a chunk, one is dropped where an earlier
-// kept entry of its joint's component group (translation, rotation or
-// scale) - one of another network, or writing the same attribute - has its
-// row in a chunk sharing a LOD with its own (ChunkLODs::coActive over the
-// standard layout the import writes at): two rows active together writing
-// one component. A dropped entry pairs no control. The import computes the
-// roles once and hands them to its gates and passes; the reader compare
-// follows `dropped`.
+// parameters its network produces alone.
+//
+// `outputsAt`, per scatter and LOD (scatter x numLODs + LOD), is how many
+// of its outputs the legacy computes there: an ext op's MLP row prefix
+// from its offset, a network's every output, 0 where it is not listed or
+// the import builds no group of it. An ML joints entry (output a joint in
+// range, input one a scatter writes) is computed at L where its joint is
+// resident and its position lies under that count. `activity`, per entry
+// and LOD (entry x numLODs + LOD), is kActive, kInactive, or the entry
+// kept in its stead, decided per joint component (translation, rotation or
+// scale) and LOD from that component's entries there alone: a translation
+// or scale keeps its first computed entry's writer, a rotation the writer
+// of its first entry whose joint is resident - the one the legacy
+// evaluator reads, computed there or not; of that writer every computed
+// entry is active but a repeat of an attribute, and every other computed
+// entry is dropped there. `unstorable` names the first component the
+// import cannot store, which it refuses (mlUnstorableComponentGate). Both
+// tables are sized at the reader's LOD count where a 32-bit offset
+// addresses them (lodTableLengthOf), else at none: `numLODs` holds 0, no
+// entry is active or dropped, and the import refuses
+// (mlLodTablesWidthGate). The import computes the roles once and hands
+// them to its gates and passes.
 struct LegacyMLControlRoles {
+    enum : std::uint32_t {
+        kActive = 0xFFFFFFFFu,
+        kInactive = 0xFFFFFFFEu
+    };
+
+    // A component whose writer's rows would not share one LOD set, the one
+    // entry DNA3 stores it as per chunk. RowPrefixCut: at `lod`, a LOD the
+    // component's joint is resident at, the row prefix of the scatter kept
+    // there covers entry `first` and no entry of `second`'s attribute
+    // (another scatter cuts nothing). RepeatShifting:
+    // entries `first` and `second` of one scatter name one (joint,
+    // attribute), `first` active at `earlierLod` and `second` at `lod`.
+    struct Unstorable {
+        enum class Kind : std::uint8_t {
+            None,
+            RowPrefixCut,
+            RepeatShifting
+        };
+        Kind kind;
+        std::uint32_t first;
+        std::uint32_t second;
+        std::uint16_t earlierLod;
+        std::uint16_t lod;
+    };
+
     pma::Vector<LegacyMLScatter> scatters;
     pma::Vector<LegacyMLScatterOutput> writerOfRt;
     pma::Vector<std::uint8_t> paired;
     pma::Vector<std::uint8_t> referenced;
-    pma::Vector<std::uint32_t> keptBy;
-    pma::Vector<std::uint8_t> dropped;
+    pma::Vector<std::size_t> outputsAt;
+    pma::Vector<std::uint32_t> activity;
+    std::uint16_t numLODs;
+    Unstorable unstorable;
 
     explicit LegacyMLControlRoles(const pma::PolyAllocator<char>& alloc) :
         scatters{alloc},
         writerOfRt{alloc},
         paired{alloc},
         referenced{alloc},
-        keptBy{alloc},
-        dropped{alloc} {
+        outputsAt{alloc},
+        activity{alloc},
+        numLODs{0u},
+        unstorable{Unstorable::Kind::None, 0u, 0u, 0u, 0u} {
     }
 
     bool writes(std::size_t rt) const {
@@ -897,6 +955,24 @@ struct LegacyMLControlRoles {
 
     const LegacyMLScatter& writerOf(std::size_t rt) const {
         return scatters[writerOfRt[rt].scatter - 1u];
+    }
+
+    std::uint32_t activityOf(std::size_t entry, std::uint16_t lod) const {
+        return activity[entry * numLODs + lod];
+    }
+
+    // Active at no LOD and dropped at one: the import pairs no control
+    // with it and the export lists it no more.
+    bool dropped(std::size_t entry) const {
+        bool droppedSomewhere = false;
+        for (std::uint16_t L = 0; L < numLODs; ++L) {
+            const std::uint32_t state = activityOf(entry, L);
+            if (state == kActive) {
+                return false;
+            }
+            droppedSomewhere = droppedSomewhere || state != kInactive;
+        }
+        return droppedSomewhere;
     }
 };
 
@@ -1839,6 +1915,12 @@ bool influenceLengthGate(const dna3::Fragment& fragment, const pma::PolyAllocato
 // another's slot, so the import refuses, naming the op and the parameter.
 bool mlOperationIndexWidthGate(const dna::Reader& reader);
 
+// Before any write: the ML joints entries and the scatters of `roles`,
+// each over the reader's LODs, are a table a 32-bit offset addresses
+// (lodTableLengthOf), else the import refuses, naming the table, the LODs
+// and its length.
+bool mlLodTablesWidthGate(const dna::Reader& reader, const LegacyMLControlRoles& roles);
+
 // Judges, before any write, whether a legacy ML joint module's rotation type
 // survives the import: DNA3 keeps it only through the module's stored
 // rotation outputs - the paired entries naming a joint in range whose
@@ -1856,6 +1938,14 @@ bool mlJointsRotationTypeGate(const dna::Reader& reader, const LegacyMLControlRo
 bool mlScattersSharingAComponentGate(const dna::Reader& reader,
                                      const LegacyMLControlRoles& roles,
                                      const pma::PolyAllocator<char>& alloc);
+
+// Before any write: LegacyMLControlRoles::unstorable is refused, naming
+// the writer, the joint, the component, the two entries and the LODs. A
+// row prefix cutting a component: DNA3 writes a component whole. An
+// attribute whose active entry of one scatter shifts between LODs: the
+// component's other rows stay one entry over LODs its rows of that
+// attribute split, a second writer of the component where they meet.
+bool mlUnstorableComponentGate(const dna::Reader& reader, const LegacyMLControlRoles& roles);
 
 // The legacy reader bounds a neutral joint transform by its x array and
 // indexes the y and z arrays unchecked, so no neutral transform is read

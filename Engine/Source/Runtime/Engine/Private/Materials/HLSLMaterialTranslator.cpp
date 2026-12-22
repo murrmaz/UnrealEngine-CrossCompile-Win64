@@ -46,6 +46,9 @@
 #include "Materials/MaterialExpressionViewProperty.h"
 #include "Materials/MaterialExpressionVolumetricAdvancedMaterialOutput.h"
 #include "Materials/MaterialExpressionWorldPosition.h"
+#include "Materials/Translation/MaterialCompatibility.h"
+#include "Materials/Translation/MaterialTextureKindTranslation.h"
+#include "Materials/Translation/MaterialTranslationQueries.h"
 #endif
 #include "Materials/MaterialExpressionNoise.h"
 #include "Materials/MaterialExpressionVectorNoise.h"
@@ -1863,7 +1866,7 @@ void FHLSLMaterialTranslator::TranslateMaterial()
 
 	// Final validation logic shared between old and new translator.
 	TArray<FString> ValidationErrors;
-	UE::MaterialTranslatorUtils::FinalCompileValidation(
+	MaterialTranslation::FinalCompileValidation(
 		Material->GetMaterialInterface()->GetMaterial(),
 		MaterialCompilationOutput,
 		MaterialShadingModels,
@@ -2596,7 +2599,7 @@ void FHLSLMaterialTranslator::GetMaterialEnvironment(EShaderPlatform InPlatform,
 		OutEnvironment.SetDefine(TEXT("MATERIAL_SHADINGMODEL_UNLIT"), TEXT("1"));
 	}
 
-	OutEnvironment.SetDefine(TEXT("MATERIAL_LWC_ENABLED"), UE::MaterialTranslatorUtils::IsLWCEnabled() ? TEXT("1") : TEXT("0"));
+	OutEnvironment.SetDefine(TEXT("MATERIAL_LWC_ENABLED"), MaterialTranslation::IsLWCEnabled() ? TEXT("1") : TEXT("0"));
 	OutEnvironment.SetDefine(TEXT("WSVECTOR_IS_TILEOFFSET"), TEXT("1"));
 	OutEnvironment.SetDefine(TEXT("WSVECTOR_IS_DOUBLEFLOAT"), TEXT("0"));
 
@@ -4972,7 +4975,7 @@ int32 FHLSLMaterialTranslator::TruncateLWC(int32 Code)
 int32 FHLSLMaterialTranslator::CastToNonLWCIfDisabled(int32 Code)
 {
 	int32 Result = Code;
-	if (!UE::MaterialTranslatorUtils::IsLWCEnabled())
+	if (!MaterialTranslation::IsLWCEnabled())
 	{
 		const EMaterialValueType Type = GetParameterType(Code);
 		if (IsLWCType(Type))
@@ -6862,7 +6865,7 @@ uint32 FHLSLMaterialTranslator::AcquireVTStackIndex(
 	const FString& UV_Ddx,
 	const FString& UV_Ddy)
 {
-	using namespace UE::MaterialTranslatorUtils;
+	using namespace MaterialTranslation;
 
 	const uint64 CoordinateHash = GetParameterHash(SampleInfo.CoordinateIndex);
 	const uint64 MipValue0Hash = GetParameterHash(SampleInfo.MipValue0Index);
@@ -7133,7 +7136,7 @@ int32 FHLSLMaterialTranslator::TextureSample(
 	bool bPointSample
 )
 {
-	using namespace UE::MaterialTranslatorUtils;
+	using namespace MaterialTranslation;
 
 	if (TextureIndex == INDEX_NONE || CoordinateIndex == INDEX_NONE)
 	{
@@ -7902,7 +7905,7 @@ int32 FHLSLMaterialTranslator::TextureProperty(int32 TextureIndex, EMaterialExpo
 		}
 
 		const EMaterialValueType BaseTextureType = static_cast<EMaterialValueType>(TextureType & MCT_Texture);
-		const EMaterialValueType ValueType = UE::MaterialTranslatorUtils::GetTexturePropertyValueType(BaseTextureType);
+		const EMaterialValueType ValueType = MaterialTranslation::GetTexturePropertyValueType(BaseTextureType);
 		const TCHAR* TextureSizeFunction = nullptr;
 
 		switch (BaseTextureType)
@@ -7931,7 +7934,7 @@ int32 FHLSLMaterialTranslator::TextureProperty(int32 TextureIndex, EMaterialExpo
 			return Errorf(TEXT("Resident texture size is only available for Texture2D, Texture2DArray and VolumeTexture, not %s"), DescribeType(TextureType));
 		}
 
-		const EMaterialValueType ValueType = UE::MaterialTranslatorUtils::GetTexturePropertyValueType(TextureType);
+		const EMaterialValueType ValueType = MaterialTranslation::GetTexturePropertyValueType(TextureType);
 		return AddCodeChunkZeroDeriv(ValueType, TEXT("GetTextureResidentSize(%s)"), *GetParameterCode(TextureIndex));
 	}
 
@@ -7950,7 +7953,7 @@ int32 FHLSLMaterialTranslator::TextureProperty(int32 TextureIndex, EMaterialExpo
 		return Errorf(TEXT("Expected a texture expression"));
 	}
 
-	const EMaterialValueType ValueType = UE::MaterialTranslatorUtils::GetTexturePropertyValueType(TextureType);
+	const EMaterialValueType ValueType = MaterialTranslation::GetTexturePropertyValueType(TextureType);
 	FAddUniformExpressionScope Scope(this);
 	return AddUniformExpression(Scope, new FMaterialUniformExpressionTextureProperty(TextureExpression, Property), ValueType, TEXT(""));
 }
@@ -8578,7 +8581,7 @@ int32 FHLSLMaterialTranslator::SceneTextureLookup(int32 ViewportUV, uint32 InSce
 		return Constant4(0.0f, 0.0f, 0.0f, 0.0f);
 	}
 
-	FString SceneTextureIdString = UE::MaterialTranslatorUtils::SceneTextureIdToHLSLString(SceneTextureId);
+	FString SceneTextureIdString = MaterialTranslation::SceneTextureIdToHLSLString(SceneTextureId);
 
 	int32 BufferUV;
 	if (ViewportUV != INDEX_NONE)
@@ -8638,7 +8641,7 @@ int32 FHLSLMaterialTranslator::SceneTextureLookup(int32 ViewportUV, uint32 InSce
 
 int32 FHLSLMaterialTranslator::GetSceneTextureViewSize(int32 SceneTextureId, bool InvProperty)
 {
-	FString SceneTextureIdString = UE::MaterialTranslatorUtils::SceneTextureIdToHLSLString((ESceneTextureId)SceneTextureId);
+	FString SceneTextureIdString = MaterialTranslation::SceneTextureIdToHLSLString((ESceneTextureId)SceneTextureId);
 
 	if (InvProperty)
 	{
@@ -14962,8 +14965,8 @@ int32 FHLSLMaterialTranslator::CustomExpression( class UMaterialExpressionCustom
 		Code.ReplaceInline(TEXT("\r\n"), TEXT("\n"), ESearchCase::CaseSensitive);
 
 		TArray<int8> SceneTextureInfoIgnored;
-		TArray<UE::MaterialTranslatorUtils::FCustomHLSLSceneTextureRef> ScannedSceneTextureRefs;
-		FString ModifiedCode = UE::MaterialTranslatorUtils::CustomExpressionSceneTextureInputFixup(Custom, *Code, SceneTextureInfoIgnored, ScannedSceneTextureRefs);
+		TArray<MaterialTranslation::FCustomHLSLSceneTextureRef> ScannedSceneTextureRefs;
+		FString ModifiedCode = MaterialTranslation::CustomExpressionSceneTextureInputFixup(Custom, *Code, SceneTextureInfoIgnored, ScannedSceneTextureRefs);
 		if (!ModifiedCode.IsEmpty())
 		{
 			Code = ModifiedCode;
@@ -14971,7 +14974,7 @@ int32 FHLSLMaterialTranslator::CustomExpression( class UMaterialExpressionCustom
 
 		// Mark inline scene-texture helper calls as used so NEEDS_SCENE_TEXTURES gets defined even when no wired
 		// SceneTexture node survives DCE. bTextureLookup is true since these are sampling helpers.
-		for (const UE::MaterialTranslatorUtils::FCustomHLSLSceneTextureRef& Ref : ScannedSceneTextureRefs)
+		for (const MaterialTranslation::FCustomHLSLSceneTextureRef& Ref : ScannedSceneTextureRefs)
 		{
 			if (Ref.bForceNeedsSceneTextures)
 			{
@@ -15492,7 +15495,7 @@ bool FHLSLMaterialTranslator::IsCurrentlyCompilingForPreviousFrame() const
 
 bool FHLSLMaterialTranslator::IsDevelopmentFeatureEnabled(const FName& FeatureName) const
 {
-	return UE::MaterialTranslatorUtils::IsDevelopmentFeatureEnabled(FeatureName, Platform, Material->GetMaterialInterface()->GetMaterial());
+	return MaterialTranslation::IsDevelopmentFeatureEnabled(FeatureName, Platform, Material->GetMaterialInterface()->GetMaterial());
 }
 
 void FHLSLMaterialTranslator::PrepareEnvironmentDefines()
@@ -16623,7 +16626,7 @@ void FHLSLMaterialTranslator::PrepareMaterialSourceStringParameters()
 		MaterialSourceTemplateParams.Add({ TEXT("calc_pixel_material_inputs_analytic_derivatives_other_inputs"), PixelMembersSetupAndAssignments[CompiledPDV_Analytic] });
 	}
 
-	MaterialSourceTemplateParams.Add({ TEXT("user_scene_texture_remap"), UE::MaterialTranslatorUtils::GenerateUserSceneTextureRemapHLSLDefines(MaterialCompilationOutput) });
+	MaterialSourceTemplateParams.Add({ TEXT("user_scene_texture_remap"), MaterialTranslation::GenerateUserSceneTextureRemapHLSLDefines(MaterialCompilationOutput) });
 }
 
 int32 FHLSLMaterialTranslator::SparseVolumeTexture(USparseVolumeTexture* Texture, int32& TextureReferenceIndex, EMaterialSamplerType SamplerType)

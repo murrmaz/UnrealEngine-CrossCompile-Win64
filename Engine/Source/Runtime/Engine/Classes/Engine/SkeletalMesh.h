@@ -1026,6 +1026,24 @@ public:
 	}
 
 	/**
+	 * Builds the Nanite data of this mesh for deformers that move its vertices before skinning, such as ML Deformer and Deformer Graph.
+	 * They reach Nanite vertices through the Nanite deformation atlas, which needs a UV channel that no two triangles of the mesh share:
+	 * the build uses UV channel 0 when it is one and generates a channel otherwise. A mesh with morph targets is built this way for
+	 * the triangles they move, whether or not this is set.
+	 */
+	UPROPERTY(EditAnywhere, Category = Mesh, meta = (DisplayName = "Support Nanite Deformation"))
+	bool bSupportNaniteDeformation = false;
+
+	/** Whether deformers can move any triangle of the Nanite mesh through the Nanite deformation atlas, and not only those morph targets move. */
+	bool GetSupportNaniteDeformation() const
+	{
+		return bSupportNaniteDeformation;
+	}
+
+	/** Whether the Nanite build of this mesh carries the data of the Nanite deformation atlas: its UV channel and the UVs each cluster group covers. */
+	ENGINE_API bool BuildsNaniteDeformationData() const;
+
+	/**
 	 * Returns true if this skeletal mesh is a Nanite Assembly
 	 */
 	ENGINE_API bool IsNaniteAssembly() const;

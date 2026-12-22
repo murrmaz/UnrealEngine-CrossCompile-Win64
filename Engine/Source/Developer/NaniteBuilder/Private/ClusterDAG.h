@@ -116,6 +116,9 @@ public:
 	// Simulation meshes of the clothing assets, in one triangle index space referenced by the vertices' cloth binding (FVertexArray::GetClothTriangle)
 	FClothSimMesh	ClothSim;
 
+	// UV channel of a UV space deformation field the mesh can be deformed by at runtime, INDEX_NONE without one
+	int32		DeformationUVChannel = INDEX_NONE;
+
 #if RAY_TRACE_VOXELS
 	// TODO Always creates
 	FRayTracingScene		RayTracingScene;

@@ -7,15 +7,22 @@
 
 #include "Algo/AnyOf.h"
 #include "Animation/MorphTarget.h"
+#include "ClearQuad.h"
+#include "CommonRenderResources.h"
 #include "Components/ExternalMorphSet.h"
 #include "DataDrivenShaderPlatformInfo.h"
 #include "GlobalShader.h"
 #include "Misc/MemStack.h"
+#include "NaniteDefinitions.h"
+#include "PipelineStateCache.h"
 #include "RenderGraphBuilder.h"
 #include "RenderGraphUtils.h"
+#include "RenderTargetPool.h"
 #include "RenderUtils.h"
 #include "RHIGPUReadback.h"
+#include "RHIStaticStates.h"
 #include "Rendering/MorphTargetVertexInfoBuffers.h"
+#include "Rendering/NaniteResources.h"
 #include "Rendering/SkeletalMeshRenderData.h"
 #include "ShaderCompilerCore.h"
 #include "ShaderParameterStruct.h"
@@ -42,6 +49,23 @@ static FAutoConsoleVariableRef CVarNaniteClothEvaluate(
 	TEXT("Whether Nanite cloth clusters follow the cloth simulation. When false, the simulation poses are still uploaded and the cloth code ")
 	TEXT("still runs up to its record lookup, but cloth clusters render skinned: for measuring the cost of the cloth evaluation."),
 	ECVF_RenderThreadSafe);
+
+static int32 GNaniteDeformationAtlasTileSize = 512;
+static FAutoConsoleVariableRef CVarNaniteDeformationAtlasTileSize(
+	TEXT("r.Nanite.Skinning.MorphTargets.AtlasTileSize"),
+	GNaniteDeformationAtlasTileSize,
+	TEXT("Width and height in texels of the tile each Nanite mesh with morph targets gets in the Nanite deformation atlas, rounded up to a power of two (read once)."),
+	ECVF_ReadOnly
+);
+
+static float GNaniteDeformationLODErrorScale = 0.0005f;
+static FAutoConsoleVariableRef CVarNaniteDeformationLODErrorScale(
+	TEXT("r.Nanite.Skinning.MorphTargets.LODErrorScale"),
+	GNaniteDeformationLODErrorScale,
+	TEXT("Nanite picks clusters by the error of the rest shape. For meshes with morph targets, the curvature of the blended deltas times the squared LOD radius of a cluster group times this scale is added to its error, so deltas that need more vertices select finer clusters.\n")
+	TEXT(" 0: Clusters are picked by the rest shape only"),
+	ECVF_RenderThreadSafe
+);
 
 CSV_DEFINE_CATEGORY(NaniteCloth, true);
 
@@ -167,6 +191,9 @@ namespace UE::DeformationInputs
 		EDeformation Writes = EDeformation::None;
 
 		bool bCanSkipRasterRecomputedTangentsOnGPU = false;
+
+		/** Nanite vertices read the raster morph deltas through the Nanite deformation atlas. */
+		bool bIsNanite = false;
 	};
 
 	/** One graph's update, from the recorded mesh object updates through the gathered work to the passes. */
@@ -181,6 +208,8 @@ namespace UE::DeformationInputs
 		TArray<float, SceneRenderingAllocator> Uploads;
 		TArray<UE::HLSL::FUploadScatterHeader, SceneRenderingAllocator> UploadScatters;
 		TArray<uint32, SceneRenderingAllocator> UploadScatterGroups;
+		/** The primitives whose raster morph deltas this update writes and that have a tile of the Nanite deformation atlas. */
+		TArray<int32, SceneRenderingAllocator> NaniteDeformationUpdates;
 		UE::Tasks::FTask GatherTask;
 		uint32 NumNaniteClothPrimitives = 0;
 		uint32 NumNaniteClothUpsampledPoses = 0;	// Poses rebuilt from a coarser simulation LOD
@@ -233,6 +262,35 @@ namespace UE::DeformationInputs
 		}
 
 		return Result;
+	}
+
+	/** An upper bound of the distance the weighted morph targets move a vertex by. */
+	static float ComputeMaxMorphPositionDelta(TConstArrayView<FMorphContribution> Contributions)
+	{
+		FVector3f MaxDelta = FVector3f::ZeroVector;
+
+		for (const FMorphContribution& Contribution : Contributions)
+		{
+			if (!Contribution.bIsActive)
+			{
+				continue;
+			}
+
+			const FMorphTargetVertexInfoBuffers& MorphBuffers = *Contribution.MorphBuffers;
+			const uint32 NumWeightedMorphs = FMath::Min(uint32(Contribution.Weights.Num()), MorphBuffers.GetNumMorphs());
+
+			for (uint32 MorphIndex = 0; MorphIndex < NumWeightedMorphs; ++MorphIndex)
+			{
+				const FVector3f MinMorph = FVector3f(MorphBuffers.GetMinimumMorphScale(MorphIndex)).GetAbs();
+				const FVector3f MaxMorph = FVector3f(MorphBuffers.GetMaximumMorphScale(MorphIndex)).GetAbs();
+
+				// The extrema are of the deltas before they were rounded to the precision of the morph buffers
+				const FVector3f Rounding(0.5f * MorphBuffers.GetPositionPrecision());
+				MaxDelta += FMath::Abs(Contribution.Weights[MorphIndex]) * (FVector3f::Max(MinMorph, MaxMorph) + Rounding);
+			}
+		}
+
+		return MaxDelta.Size();
 	}
 
 	void BlendMorphTargetDeltas(
@@ -425,6 +483,128 @@ BEGIN_SHADER_PARAMETER_STRUCT(FAccumulateMorphDeltasPassParameters, )
 	SHADER_PARAMETER_RDG_BUFFER_SRV(Buffer<uint>, AccumulateGroups)
 END_SHADER_PARAMETER_STRUCT()
 
+/**
+ * Draws a LOD's triangles over its UVs into a tile of the Nanite deformation atlas, writing the blended morph position and normal deltas
+ * and the position deltas of the update before.
+ */
+class FNaniteDeformationSplatVS : public FGlobalShader
+{
+public:
+	DECLARE_GLOBAL_SHADER(FNaniteDeformationSplatVS);
+	SHADER_USE_PARAMETER_STRUCT(FNaniteDeformationSplatVS, FGlobalShader);
+
+	BEGIN_SHADER_PARAMETER_STRUCT(FParameters, )
+		SHADER_PARAMETER_SRV(ByteAddressBuffer, MorphDeltas)
+		SHADER_PARAMETER_SRV(Buffer<float2>, TexCoords)
+		SHADER_PARAMETER_SRV(Buffer<float>, RestPositions)
+		SHADER_PARAMETER(uint32, NumTexCoords)
+		SHADER_PARAMETER(uint32, UVChannel)
+		SHADER_PARAMETER(uint32, MorphDeltaOffset)
+		SHADER_PARAMETER(uint32, PreviousMorphDeltaOffset)
+	END_SHADER_PARAMETER_STRUCT()
+
+	static bool ShouldCompilePermutation(const FGlobalShaderPermutationParameters& Parameters)
+	{
+		return DoesPlatformSupportNanite(Parameters.Platform);
+	}
+
+	static void ModifyCompilationEnvironment(const FGlobalShaderPermutationParameters& Parameters, FShaderCompilerEnvironment& OutEnvironment)
+	{
+		FGlobalShader::ModifyCompilationEnvironment(Parameters, OutEnvironment);
+		OutEnvironment.CompilerFlags.Add(CFLAG_WarningsAsErrors);
+		OutEnvironment.CompilerFlags.Add(CFLAG_HLSL2021);
+	}
+};
+
+IMPLEMENT_GLOBAL_SHADER(FNaniteDeformationSplatVS, "/Engine/Private/Skinning/NaniteDeformationSplat.usf", "NaniteDeformationSplatVS", SF_Vertex);
+
+class FNaniteDeformationSplatPS : public FGlobalShader
+{
+public:
+	DECLARE_GLOBAL_SHADER(FNaniteDeformationSplatPS);
+	SHADER_USE_PARAMETER_STRUCT(FNaniteDeformationSplatPS, FGlobalShader);
+
+	using FParameters = FEmptyShaderParameters;
+
+	static bool ShouldCompilePermutation(const FGlobalShaderPermutationParameters& Parameters)
+	{
+		return FNaniteDeformationSplatVS::ShouldCompilePermutation(Parameters);
+	}
+
+	static void ModifyCompilationEnvironment(const FGlobalShaderPermutationParameters& Parameters, FShaderCompilerEnvironment& OutEnvironment)
+	{
+		FNaniteDeformationSplatVS::ModifyCompilationEnvironment(Parameters, OutEnvironment);
+	}
+};
+
+IMPLEMENT_GLOBAL_SHADER(FNaniteDeformationSplatPS, "/Engine/Private/Skinning/NaniteDeformationSplat.usf", "NaniteDeformationSplatPS", SF_Pixel);
+
+/** Builds the curvature pyramid of tiles of the Nanite deformation atlas: mip 0 from the atlas, every other mip from the one above. */
+class FNaniteDeformationCurvatureCS : public FGlobalShader
+{
+public:
+	DECLARE_GLOBAL_SHADER(FNaniteDeformationCurvatureCS);
+	SHADER_USE_PARAMETER_STRUCT(FNaniteDeformationCurvatureCS, FGlobalShader);
+
+	static constexpr int32 GroupSize = 8;
+
+	class FMip0Dim : SHADER_PERMUTATION_BOOL("CURVATURE_MIP0");
+	using FPermutationDomain = TShaderPermutationDomain<FMip0Dim>;
+
+	BEGIN_SHADER_PARAMETER_STRUCT(FParameters, )
+		SHADER_PARAMETER_RDG_TEXTURE(Texture2D<float4>, Atlas)
+		SHADER_PARAMETER_RDG_TEXTURE(Texture2D<float4>, NormalAtlas)
+		SHADER_PARAMETER_RDG_TEXTURE_SRV(Texture2D<float>, InCurvature)
+		SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture2D<float>, OutCurvature)
+		SHADER_PARAMETER(FIntPoint, TileMin)
+		SHADER_PARAMETER(int32, TileSize)
+		SHADER_PARAMETER(int32, MipTileSize)
+	END_SHADER_PARAMETER_STRUCT()
+
+	static bool ShouldCompilePermutation(const FGlobalShaderPermutationParameters& Parameters)
+	{
+		return DoesPlatformSupportNanite(Parameters.Platform);
+	}
+
+	static void ModifyCompilationEnvironment(const FGlobalShaderPermutationParameters& Parameters, FShaderCompilerEnvironment& OutEnvironment)
+	{
+		FGlobalShader::ModifyCompilationEnvironment(Parameters, OutEnvironment);
+		OutEnvironment.CompilerFlags.Add(CFLAG_WarningsAsErrors);
+	}
+};
+
+IMPLEMENT_GLOBAL_SHADER(FNaniteDeformationCurvatureCS, "/Engine/Private/Skinning/NaniteDeformationCurvature.usf", "CurvatureCS", SF_Compute);
+
+BEGIN_SHADER_PARAMETER_STRUCT(FNaniteDeformationAtlasPassParameters, )
+	SHADER_PARAMETER_RDG_BUFFER_SRV(ByteAddressBuffer, MorphDeltas)
+	RENDER_TARGET_BINDING_SLOTS()
+END_SHADER_PARAMETER_STRUCT()
+
+struct FNaniteDeformationSplat
+{
+	FRHIBuffer* IndexBuffer = nullptr;
+	FRHIShaderResourceView* TexCoords = nullptr;
+	FRHIShaderResourceView* RestPositions = nullptr;
+	FIntPoint TileMin = FIntPoint::ZeroValue;
+	uint32 NumTexCoords = 0;
+	uint32 UVChannel = 0;
+	uint32 NumVertices = 0;
+	uint32 NumTriangles = 0;
+
+	/** In bytes from the start of the storage; the previous one is the current one without history. */
+	uint32 MorphDeltaOffset = 0;
+	uint32 PreviousMorphDeltaOffset = 0;
+};
+
+/** The UV channel the mesh build laid the Nanite deformation atlas out over: 0 for meshes built before it picked one. */
+static uint32 GetNaniteDeformationUVChannel(const FSkeletalMeshRenderData& RenderData)
+{
+	const Nanite::FResources* NaniteResources = RenderData.NaniteResourcesPtr.Get();
+	return NaniteResources
+		? (NaniteResources->ResourceFlags & NANITE_RESOURCE_FLAG_DEFORMATION_UV_CHANNEL_MASK) >> NANITE_RESOURCE_FLAG_DEFORMATION_UV_CHANNEL_SHIFT
+		: 0u;
+}
+
 BEGIN_SHADER_PARAMETER_STRUCT(FInitializeDeformationInputsPassParameters, )
 	SHADER_PARAMETER_RDG_BUFFER_UAV(RWByteAddressBuffer, Storage)
 	SHADER_PARAMETER_RDG_BUFFER_SRV(ByteAddressBuffer, Uploads)
@@ -446,6 +626,7 @@ FSkinningDeformationInputs::FSkinningDeformationInputs(EShaderPlatform InShaderP
 	: Storage(SKINNING_CACHE_ENTRY_ALIGNMENT_BYTES, GetStorageReservedBytes(), TEXT("Skinning.DeformationInputs"))
 	, ShaderPlatform(InShaderPlatform)
 {
+	NaniteDeformationAtlasTileSize = FMath::RoundUpToPowerOfTwo(uint32(FMath::Clamp(GNaniteDeformationAtlasTileSize, 16, 4096)));
 }
 
 FSkinningDeformationInputs::~FSkinningDeformationInputs()
@@ -470,11 +651,22 @@ void FSkinningDeformationInputs::ReleasePrimitive(TUniquePtr<FPrimitive>& Primit
 		DeferredReleases.AddBlock(Storage, Pose.Block);
 	}
 
+	ReleaseNaniteDeformationTile(*Primitive);
 	DeferredReleases.AddBlock(Storage, Primitive->NaniteCloth.SimMeshBlock);
 	DeferredReleases.AddBlock(Storage, Primitive->NaniteCloth.Pose.Block);
 	DeferredReleases.AddBlock(Storage, Primitive->NaniteCloth.RecordBlock);
 
 	Primitive.Reset();
+}
+
+void FSkinningDeformationInputs::ReleaseNaniteDeformationTile(FPrimitive& Primitive)
+{
+	FNaniteDeformation& NaniteDeformation = Primitive.NaniteDeformation;
+	if (NaniteDeformation.Tile != INDEX_NONE)
+	{
+		NaniteDeformationTiles[NaniteDeformation.Tile] = false;
+		NaniteDeformation = FNaniteDeformation();
+	}
 }
 
 void FSkinningDeformationInputs::RemovePrimitive(int32 PrimitiveIndex)
@@ -527,6 +719,7 @@ void FSkinningDeformationInputs::AddUpdate(UE::DeformationInputs::FUpdatePacket&
 	Update.RenderData = &RenderData;
 	Update.PrimitiveIndex = PrimitiveIndex;
 	Update.RayTracingLODIndex = bHasRayTracingLOD ? RayTracingLODIndex : INDEX_NONE;
+	Update.bIsNanite = MeshObject.IsNaniteMesh();
 	// Only required raster-cache LODs stay guaranteed on the cache; demotable or ray-tracing LODs can skin without recomputing tangents.
 	Update.bCanSkipRasterRecomputedTangentsOnGPU =
 		MeshObject.SkinningSceneExtensionPrivateData.GetDynamicMeshBoundsIndex(LODIndex) != INDEX_NONE
@@ -539,7 +732,7 @@ void FSkinningDeformationInputs::AddUpdate(UE::DeformationInputs::FUpdatePacket&
 
 	// GPU accumulations keep a range while the LOD has morphs. CPU blends start one when morph targets get weighted
 	// and keep it for the LOD, so unweighting writes zero deltas like the GPU path.
-	// Nanite meshes only provide cloth: their render data LODs are the fallback meshes, which Nanite doesn't morph.
+	// Nanite cloth meshes only provide cloth. Other Nanite meshes provide morph targets when r.Nanite.Skinning.MorphTargets is on, for their render data LOD.
 	const bool bIsNaniteCloth = !Update.Inputs.NaniteClothSimMeshes.IsEmpty();
 	if (!bIsNaniteCloth)
 	{
@@ -718,6 +911,21 @@ void FSkinningDeformationInputs::Gather(UE::DeformationInputs::FUpdatePacket& Pa
 		Range.NumHalfBytes = NumHalfBytes;
 		Range.NumVertices = NumVertices;
 		Range.LODIndex = LODIndex;
+	};
+
+	// Primitives beyond the atlas' largest size get no tile: their Nanite vertices stay unmorphed.
+	const auto AllocateNaniteDeformationTile = [this]()
+	{
+		const uint32 MaxTilesPerAxis = FMath::Min(NANITE_DEFORMATION_ATLAS_MAX_TILES_PER_AXIS, 1u << FMath::FloorLog2(GetMax2DTextureDimension() / NaniteDeformationAtlasTileSize));
+		const int32 MaxTiles = int32(MaxTilesPerAxis * MaxTilesPerAxis);
+
+		int32 Tile = NaniteDeformationTiles.FindAndSetFirstZeroBit();
+		if (Tile == INDEX_NONE && NaniteDeformationTiles.Num() < MaxTiles)
+		{
+			Tile = NaniteDeformationTiles.Add(true);
+		}
+
+		return Tile;
 	};
 
 	// Returns the floats to fill, valid until the next upload.
@@ -1063,6 +1271,7 @@ void FSkinningDeformationInputs::Gather(UE::DeformationInputs::FUpdatePacket& Pa
 		if (!bHasRasterMorphs)
 		{
 			ReleaseRange(Primitive.Morphs.RasterDeltas);
+			ReleaseNaniteDeformationTile(Primitive);
 		}
 
 		if (!bHasRayTracingMorphs)
@@ -1109,7 +1318,38 @@ void FSkinningDeformationInputs::Gather(UE::DeformationInputs::FUpdatePacket& Pa
 					}
 
 					WriteMorphDeltas(Range, LODData, Update, Contributions, Update.bCanSkipRasterRecomputedTangentsOnGPU);
+
+					// A tile is several megabytes: a mesh that has morph targets and none with a weight goes without
+					const bool bHasWeightedMorphs = Algo::AnyOf(Contributions, [](const FMorphContribution& Contribution)
+					{
+						return Contribution.bIsActive && Algo::AnyOf(Contribution.Weights, [](float Weight) { return Weight != 0.0f; });
+					});
+
+					if (Update.bIsNanite && !bHasWeightedMorphs)
+					{
+						ReleaseNaniteDeformationTile(Primitive);
+					}
+					else if (Update.bIsNanite)
+					{
+						FNaniteDeformation& NaniteDeformation = Primitive.NaniteDeformation;
+						if (NaniteDeformation.Tile == INDEX_NONE)
+						{
+							NaniteDeformation.Tile = AllocateNaniteDeformationTile();
+						}
+
+						if (NaniteDeformation.Tile != INDEX_NONE)
+						{
+							NaniteDeformation.MaxDelta = ComputeMaxMorphPositionDelta(Contributions);
+							NaniteDeformation.bHasPrevious = Range.History.bHasPrevious && !Inputs.bDuplicatesCurrentToPrevious;
+							NaniteDeformation.UpdateFrameNumber = GFrameCounterRenderThread;
+							Packet.NaniteDeformationUpdates.Add(Update.PrimitiveIndex);
+						}
+					}
 				}
+			}
+			else
+			{
+				ReleaseNaniteDeformationTile(Primitive);
 			}
 		}
 
@@ -1420,6 +1660,46 @@ uint32 FSkinningDeformationInputs::GetNaniteClothRecordOffset(int32 PrimitiveInd
 	return (Primitive && Primitive->NaniteCloth.RecordBlock.IsValid()) ? Primitive->NaniteCloth.RecordBlock.Offset : uint32(INDEX_NONE);
 }
 
+uint32 FSkinningDeformationInputs::GetNaniteDeformationTile(
+	int32 PrimitiveIndex,
+	float& OutMaxDelta,
+	bool& bOutHasPrevious,
+	uint32& OutUVChannel) const
+{
+	const FPrimitive* Primitive = Primitives.IsValidIndex(PrimitiveIndex) ? Primitives[PrimitiveIndex].Get() : nullptr;
+	if (!Primitive || Primitive->NaniteDeformation.Tile == INDEX_NONE)
+	{
+		OutMaxDelta = 0.0f;
+		bOutHasPrevious = false;
+		return uint32(INDEX_NONE);
+	}
+
+	const uint32 Tile = uint32(Primitive->NaniteDeformation.Tile);
+	OutMaxDelta = Primitive->NaniteDeformation.MaxDelta;
+	// The previous atlas only holds the deltas of the frame before in the frame the tile was drawn
+	bOutHasPrevious = Primitive->NaniteDeformation.bHasPrevious && Primitive->NaniteDeformation.UpdateFrameNumber == GFrameCounterRenderThread;
+	OutUVChannel = GetNaniteDeformationUVChannel(*Primitive->RenderData);
+	return FMath::ReverseMortonCode2(Tile) | (FMath::ReverseMortonCode2(Tile >> 1) << 8);
+}
+
+UE::DeformationInputs::FNaniteDeformationAtlas FSkinningDeformationInputs::RegisterNaniteDeformationAtlas(FRDGBuilder& GraphBuilder) const
+{
+	if (!NaniteDeformationAtlas)
+	{
+		return {};
+	}
+
+	return
+	{
+		  .Positions = GraphBuilder.RegisterExternalTexture(NaniteDeformationAtlas)
+		, .Normals = GraphBuilder.RegisterExternalTexture(NaniteDeformationNormalAtlas)
+		, .PreviousPositions = GraphBuilder.RegisterExternalTexture(NaniteDeformationPreviousAtlas)
+		, .Curvature = GraphBuilder.RegisterExternalTexture(NaniteDeformationCurvature)
+		, .TileSize = NaniteDeformationAtlasTileSize
+		, .LODErrorScale = FMath::Max(GNaniteDeformationLODErrorScale, 0.0f)
+	};
+}
+
 UE::DeformationInputs::FClothSections FSkinningDeformationInputs::AppendClothSections(int32 PrimitiveIndex, int32 LODIndex, TArray<UE::HLSL::FClothSectionHeader, SceneRenderingAllocator>& OutSections) const
 {
 	using namespace UE::DeformationInputs;
@@ -1680,6 +1960,20 @@ bool FSkinningDeformationInputs::AddPasses(FRDGBuilder& GraphBuilder)
 		}
 	}
 
+	if (!Packet.NaniteDeformationUpdates.IsEmpty())
+	{
+		AddNaniteDeformationAtlasPass(GraphBuilder, StorageBuffer, Packet.NaniteDeformationUpdates);
+	}
+	else if (NaniteDeformationAtlas && NaniteDeformationTiles.Find(true) == INDEX_NONE)
+	{
+		// The atlas only grows while tiles are in use: without any it is given back
+		NaniteDeformationTiles.Reset();
+		NaniteDeformationAtlas.SafeRelease();
+		NaniteDeformationNormalAtlas.SafeRelease();
+		NaniteDeformationPreviousAtlas.SafeRelease();
+		NaniteDeformationCurvature.SafeRelease();
+	}
+
 #if !UE_BUILD_SHIPPING
 	if (!ReadbackRequests.IsEmpty())
 	{
@@ -1688,6 +1982,207 @@ bool FSkinningDeformationInputs::AddPasses(FRDGBuilder& GraphBuilder)
 #endif
 
 	return bViewChanged;
+}
+
+void FSkinningDeformationInputs::AddNaniteDeformationAtlasPass(FRDGBuilder& GraphBuilder, FRDGBufferRef StorageBuffer, TConstArrayView<int32> UpdatedPrimitives)
+{
+	using namespace UE::DeformationInputs;
+
+	// Tiles are placed in Morton order: the first 2^N tiles fill a rectangle of 2^ceil(N/2) by 2^floor(N/2) tiles.
+	const uint32 NumTilesLog2 = FMath::CeilLogTwo(uint32(NaniteDeformationTiles.FindLast(true) + 1));
+	const FIntPoint Extent = FIntPoint(1 << ((NumTilesLog2 + 1) / 2), 1 << (NumTilesLog2 / 2)) * int32(NaniteDeformationAtlasTileSize);
+
+	const bool bCreatesAtlas = !NaniteDeformationAtlas
+		|| NaniteDeformationAtlas->GetDesc().Extent.X < Extent.X
+		|| NaniteDeformationAtlas->GetDesc().Extent.Y < Extent.Y;
+
+	FRDGTextureRef AtlasTexture = nullptr;
+	FRDGTextureRef NormalAtlasTexture = nullptr;
+	FRDGTextureRef PreviousAtlasTexture = nullptr;
+	FRDGTextureRef CurvatureTexture = nullptr;
+	if (bCreatesAtlas)
+	{
+		const FRDGTextureDesc Desc = FRDGTextureDesc::Create2D(Extent, PF_FloatRGBA, FClearValueBinding::Transparent, TexCreate_ShaderResource | TexCreate_RenderTargetable);
+		AtlasTexture = GraphBuilder.CreateTexture(Desc, TEXT("Skinning.NaniteDeformationAtlas"));
+		NormalAtlasTexture = GraphBuilder.CreateTexture(Desc, TEXT("Skinning.NaniteDeformationNormalAtlas"));
+		NaniteDeformationAtlas = GraphBuilder.ConvertToExternalTexture(AtlasTexture);
+		PreviousAtlasTexture = GraphBuilder.CreateTexture(Desc, TEXT("Skinning.NaniteDeformationPreviousAtlas"));
+		NaniteDeformationNormalAtlas = GraphBuilder.ConvertToExternalTexture(NormalAtlasTexture);
+		NaniteDeformationPreviousAtlas = GraphBuilder.ConvertToExternalTexture(PreviousAtlasTexture);
+
+		// Mips down to one texel per tile
+		const uint32 CurvatureTileSize = NaniteDeformationAtlasTileSize >> NANITE_DEFORMATION_CURVATURE_DOWNSAMPLE_LOG2;
+		const FRDGTextureDesc CurvatureDesc = FRDGTextureDesc::Create2D(
+			Extent / (1 << NANITE_DEFORMATION_CURVATURE_DOWNSAMPLE_LOG2),
+			PF_R32_FLOAT,
+			FClearValueBinding::Black,
+			TexCreate_ShaderResource | TexCreate_UAV,
+			uint8(FMath::FloorLog2(CurvatureTileSize) + 1));
+		CurvatureTexture = GraphBuilder.CreateTexture(CurvatureDesc, TEXT("Skinning.NaniteDeformationCurvature"));
+		NaniteDeformationCurvature = GraphBuilder.ConvertToExternalTexture(CurvatureTexture);
+	}
+	else
+	{
+		AtlasTexture = GraphBuilder.RegisterExternalTexture(NaniteDeformationAtlas);
+		NormalAtlasTexture = GraphBuilder.RegisterExternalTexture(NaniteDeformationNormalAtlas);
+		PreviousAtlasTexture = GraphBuilder.RegisterExternalTexture(NaniteDeformationPreviousAtlas);
+		CurvatureTexture = GraphBuilder.RegisterExternalTexture(NaniteDeformationCurvature);
+	}
+
+	TArray<FNaniteDeformationSplat, SceneRenderingAllocator>& Splats = *GraphBuilder.AllocObject<TArray<FNaniteDeformationSplat, SceneRenderingAllocator>>();
+
+	const auto AddSplat = [this, &Splats](const FPrimitive& Primitive)
+	{
+		const FMorphDeltaRange& Range = Primitive.Morphs.RasterDeltas;
+		if (Primitive.NaniteDeformation.Tile == INDEX_NONE || !HasContent(Range))
+		{
+			return;
+		}
+
+		const uint32 Tile = uint32(Primitive.NaniteDeformation.Tile);
+
+		FNaniteDeformationSplat& Splat = Splats.AddDefaulted_GetRef();
+		Splat.TileMin = FIntPoint(FMath::ReverseMortonCode2(Tile), FMath::ReverseMortonCode2(Tile >> 1)) * int32(NaniteDeformationAtlasTileSize);
+		Splat.MorphDeltaOffset = GetCurrentByteOffset(Range);
+		Splat.PreviousMorphDeltaOffset = GetPreviousByteOffset(Range);
+
+		// Without the LOD's buffers the tile is only cleared.
+		const FSkeletalMeshLODRenderData& LODData = Primitive.RenderData->LODRenderData[Range.LODIndex];
+		const FRawStaticIndexBuffer16or32Interface* IndexBuffer = LODData.MultiSizeIndexContainer.GetIndexBuffer();
+		const FStaticMeshVertexBuffer& VertexBuffer = LODData.StaticVertexBuffers.StaticMeshVertexBuffer;
+		const uint32 UVChannel = GetNaniteDeformationUVChannel(*Primitive.RenderData);
+		const bool bHasUVChannel = VertexBuffer.GetNumTexCoords() > UVChannel && VertexBuffer.GetTexCoordsSRV();
+		FRHIShaderResourceView* RestPositions = LODData.StaticVertexBuffers.PositionVertexBuffer.GetSRV();
+		if (IndexBuffer && IndexBuffer->IndexBufferRHI && bHasUVChannel && RestPositions)
+		{
+			Splat.RestPositions = RestPositions;
+			Splat.IndexBuffer = IndexBuffer->IndexBufferRHI;
+			Splat.TexCoords = VertexBuffer.GetTexCoordsSRV();
+			Splat.NumTexCoords = VertexBuffer.GetNumTexCoords();
+			Splat.UVChannel = UVChannel;
+			Splat.NumVertices = Range.NumVertices;
+			Splat.NumTriangles = uint32(IndexBuffer->Num()) / 3;
+		}
+	};
+
+	// A new atlas has no content: every primitive with a tile draws again.
+	if (bCreatesAtlas)
+	{
+		for (const TUniquePtr<FPrimitive>& Primitive : Primitives)
+		{
+			if (Primitive)
+			{
+				AddSplat(*Primitive);
+			}
+		}
+	}
+	else
+	{
+		for (const int32 PrimitiveIndex : UpdatedPrimitives)
+		{
+			if (Primitives.IsValidIndex(PrimitiveIndex) && Primitives[PrimitiveIndex])
+			{
+				AddSplat(*Primitives[PrimitiveIndex]);
+			}
+		}
+	}
+
+	FGlobalShaderMap* ShaderMap = GetGlobalShaderMap(GMaxRHIShaderPlatform);
+	TShaderMapRef<FNaniteDeformationSplatVS> VertexShader(ShaderMap);
+	TShaderMapRef<FNaniteDeformationSplatPS> PixelShader(ShaderMap);
+
+	FNaniteDeformationAtlasPassParameters* PassParameters = GraphBuilder.AllocParameters<FNaniteDeformationAtlasPassParameters>();
+	PassParameters->MorphDeltas = GraphBuilder.CreateSRV(StorageBuffer);
+	const ERenderTargetLoadAction LoadAction = bCreatesAtlas ? ERenderTargetLoadAction::EClear : ERenderTargetLoadAction::ELoad;
+	PassParameters->RenderTargets[0] = FRenderTargetBinding(AtlasTexture, LoadAction);
+	PassParameters->RenderTargets[1] = FRenderTargetBinding(NormalAtlasTexture, LoadAction);
+	PassParameters->RenderTargets[2] = FRenderTargetBinding(PreviousAtlasTexture, LoadAction);
+
+	const int32 TileSize = int32(NaniteDeformationAtlasTileSize);
+
+	GraphBuilder.AddPass(
+		RDG_EVENT_NAME("NaniteDeformationAtlas"),
+		PassParameters,
+		ERDGPassFlags::Raster,
+		[PassParameters, VertexShader, PixelShader, &Splats, TileSize](FRDGAsyncTask, FRHICommandList& RHICmdList)
+	{
+		FGraphicsPipelineStateInitializer GraphicsPSOInit;
+		RHICmdList.ApplyCachedRenderTargets(GraphicsPSOInit);
+		GraphicsPSOInit.BlendState = TStaticBlendState<>::GetRHI();
+		GraphicsPSOInit.RasterizerState = TStaticRasterizerState<FM_Solid, CM_None>::GetRHI();
+		GraphicsPSOInit.DepthStencilState = TStaticDepthStencilState<false, CF_Always>::GetRHI();
+		GraphicsPSOInit.BoundShaderState.VertexDeclarationRHI = GEmptyVertexDeclaration.VertexDeclarationRHI;
+		GraphicsPSOInit.BoundShaderState.VertexShaderRHI = VertexShader.GetVertexShader();
+		GraphicsPSOInit.BoundShaderState.PixelShaderRHI = PixelShader.GetPixelShader();
+		GraphicsPSOInit.PrimitiveType = PT_TriangleList;
+
+		FNaniteDeformationSplatVS::FParameters Parameters;
+		Parameters.MorphDeltas = PassParameters->MorphDeltas->GetRHI();
+
+		for (const FNaniteDeformationSplat& Splat : Splats)
+		{
+			// The tile's earlier content can be another mesh's.
+			RHICmdList.SetViewport(float(Splat.TileMin.X), float(Splat.TileMin.Y), 0.0f, float(Splat.TileMin.X + TileSize), float(Splat.TileMin.Y + TileSize), 1.0f);
+			const FLinearColor ClearColors[] = { FLinearColor::Transparent, FLinearColor::Transparent, FLinearColor::Transparent };
+			DrawClearQuadMRT(RHICmdList, true, UE_ARRAY_COUNT(ClearColors), ClearColors, false, 0.0f, false, 0);
+
+			if (!Splat.IndexBuffer)
+			{
+				continue;
+			}
+
+			SetGraphicsPipelineState(RHICmdList, GraphicsPSOInit, 0);
+
+			Parameters.TexCoords = Splat.TexCoords;
+			Parameters.RestPositions = Splat.RestPositions;
+			Parameters.NumTexCoords = Splat.NumTexCoords;
+			Parameters.UVChannel = Splat.UVChannel;
+			Parameters.MorphDeltaOffset = Splat.MorphDeltaOffset;
+			Parameters.PreviousMorphDeltaOffset = Splat.PreviousMorphDeltaOffset;
+			SetShaderParameters(RHICmdList, VertexShader, VertexShader.GetVertexShader(), Parameters);
+
+			RHICmdList.DrawIndexedPrimitive(Splat.IndexBuffer, 0, 0, Splat.NumVertices, 0, Splat.NumTriangles, 1);
+		}
+	});
+
+	// The curvature pyramid of each drawn tile, for the error Nanite culling adds to its cluster groups
+	const int32 CurvatureTileSize = TileSize >> NANITE_DEFORMATION_CURVATURE_DOWNSAMPLE_LOG2;
+	for (int32 MipIndex = 0; MipIndex < int32(CurvatureTexture->Desc.NumMips); MipIndex++)
+	{
+		FNaniteDeformationCurvatureCS::FPermutationDomain PermutationVector;
+		PermutationVector.Set<FNaniteDeformationCurvatureCS::FMip0Dim>(MipIndex == 0);
+		TShaderMapRef<FNaniteDeformationCurvatureCS> ComputeShader(ShaderMap, PermutationVector);
+
+		FNaniteDeformationCurvatureCS::FParameters* CurvatureParameters = GraphBuilder.AllocParameters<FNaniteDeformationCurvatureCS::FParameters>();
+		if (MipIndex == 0)
+		{
+			CurvatureParameters->Atlas = AtlasTexture;
+			CurvatureParameters->NormalAtlas = NormalAtlasTexture;
+		}
+		else
+		{
+			CurvatureParameters->InCurvature = GraphBuilder.CreateSRV(FRDGTextureSRVDesc::CreateForMipLevel(CurvatureTexture, MipIndex - 1));
+		}
+		CurvatureParameters->OutCurvature = GraphBuilder.CreateUAV(FRDGTextureUAVDesc(CurvatureTexture, MipIndex));
+		CurvatureParameters->TileSize = TileSize;
+		CurvatureParameters->MipTileSize = CurvatureTileSize >> MipIndex;
+
+		GraphBuilder.AddPass(
+			RDG_EVENT_NAME("NaniteDeformationCurvature (mip %d)", MipIndex),
+			CurvatureParameters,
+			ERDGPassFlags::Compute,
+			[CurvatureParameters, ComputeShader, &Splats](FRDGAsyncTask, FRHIComputeCommandList& RHICmdList)
+		{
+			FNaniteDeformationCurvatureCS::FParameters Parameters = *CurvatureParameters;
+			const int32 NumGroups = FMath::DivideAndRoundUp(Parameters.MipTileSize, FNaniteDeformationCurvatureCS::GroupSize);
+
+			for (const FNaniteDeformationSplat& Splat : Splats)
+			{
+				Parameters.TileMin = Splat.TileMin / Parameters.TileSize * Parameters.MipTileSize;
+				FComputeShaderUtils::Dispatch(RHICmdList, ComputeShader, Parameters, FIntVector(NumGroups, NumGroups, 1));
+			}
+		});
+	}
 }
 
 void FSkinningDeformationInputs::UseExternalAccessMode(FRDGBuilder& GraphBuilder) const

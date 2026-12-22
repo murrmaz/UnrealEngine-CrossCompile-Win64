@@ -2712,7 +2712,7 @@ void FSequencerGhostTracker::ComposeAndSubmit(const FFrameNumber& CurrentFrame)
 		const FGhostedObject& Item = Pair.Value;
 		const FGhostFrameSet* Set = FindFrameSet(Item.PinnedSettings);
 		const UStaticMeshComponent* Component = Cast<UStaticMeshComponent>(Item.Actor.Component.Get());
-		UStaticMesh* Mesh = Component ? Component->GetStaticMesh() : nullptr;
+		UStaticMesh* Mesh = Component ? Component->GetStaticMesh().Get() : nullptr;
 		if (!Mesh || !Set)
 		{
 			continue;

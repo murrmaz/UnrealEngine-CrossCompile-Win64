@@ -161,8 +161,8 @@ struct FDeclId : FStructId {};
 struct FBindId : FStructId {};
 
 // Static FBindId -> FDeclId cast once you've checked the bind id isnt type-erased
-inline FDeclId LowerCast(FBindId Id) { return static_cast<FDeclId>(FStructId(Id)); }
-inline FBindId UpCast(FDeclId Id) { return static_cast<FBindId>(FStructId(Id)); }
+inline FDeclId LowerCast(FBindId Id) { return FDeclId{FStructId(Id)}; }
+inline FBindId UpCast(FDeclId Id) { return FBindId{FStructId(Id)}; }
 
 // Either a runtime FStructId or FEnumId of a member
 struct FInnerId

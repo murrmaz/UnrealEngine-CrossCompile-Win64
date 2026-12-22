@@ -5,6 +5,7 @@
 
 #include "MeshDescription.h"
 #include "SceneTypes.h"
+#include "Templates/UniquePtr.h"
 
 
 class UModel;
@@ -23,6 +24,11 @@ namespace fbxsdk
 {
 	class FbxScene;
 	class FbxSurfaceMaterial;
+}
+
+namespace MIR
+{
+	class FModule;
 }
 
 
@@ -78,14 +84,22 @@ namespace UnFbx
 		bool GetInterchangeShadingModel(const UMaterialInterface* MaterialInterface, bool& bLambert);
 
 
+		// Lazily caches the built MIR module across multiple BakeMaterialProperty calls for the same material.
+		struct FMaterialAnalysisCache
+		{
+			FMaterialAnalysisCache();
+			~FMaterialAnalysisCache();
+			FMaterialAnalysisCache(const FMaterialAnalysisCache&) = delete;
+			FMaterialAnalysisCache& operator=(const FMaterialAnalysisCache&) = delete;
+
+			TUniquePtr<MIR::FModule> Module;
+			bool bBuildAttempted = false;
+		};
+
 		/*
 		* Bakes the Material Property. Saves it to png at the given folder path. Sets the Absolute path for the FbxMaterial for the given FbxPropertyName
 		*/
-		void BakeMaterialProperty(const UFbxExportOption* FbxExportOptions,
-			fbxsdk::FbxScene* Scene, fbxsdk::FbxSurfaceMaterial* FbxMaterial, const char* FbxPropertyName,
-			const FMaterialPropertyEx& Property, const UMaterialInterface* MaterialInterface, const int32& MaterialIndex,
-			const FFbxMaterialBakingMeshData& MeshData,
-			const FString& ExportFolderPath);
+		void BakeMaterialProperty(const UFbxExportOption* FbxExportOptions, fbxsdk::FbxScene* Scene, fbxsdk::FbxSurfaceMaterial* FbxMaterial, const char* FbxPropertyName, const FMaterialPropertyEx& Property, const UMaterialInterface* MaterialInterface, const int32& MaterialIndex, const FFbxMaterialBakingMeshData& MeshData, const FString& ExportFolderPath, FMaterialAnalysisCache& AnalysisCache);
 
 		/*
 		* Checks and processes for Interchange Lambert/Phong Surface Materials and PhongToMaterialRoughness MaterialFunctions.

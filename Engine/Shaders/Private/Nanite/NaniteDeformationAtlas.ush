@@ -1,0 +1,170 @@
+// Copyright Epic Games, Inc. All Rights Reserved.
+// Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
+
+#pragma once
+
+#include "../Skinning/SkinningSceneDataDecode.ush"
+
+// Nanite deformation atlas: position deltas in local space before skinning, stored over the UVs of the mesh in the primitive's tile of
+// Scene.Skinning.NaniteDeformationAtlas (SkinningHeader.bHasNaniteDeformation), normal deltas in the same tile of
+// Scene.Skinning.NaniteDeformationNormalAtlas and the position deltas of the frame before in
+// Scene.Skinning.NaniteDeformationPreviousAtlas. The skinning scene extension draws the blended morph deltas of the mesh's render data LOD
+// into them (NaniteDeformationSplat.usf), so Nanite clusters need no morph data of their own.
+
+#if COMPILER_SUPPORTS_HLSL2021
+
+// The delta of the covered texel of a tile nearest to Texel (in texels of the tile, as SampleNaniteDeformationTile computes it), for a
+// vertex between UV charts. Nanite simplification merges the copies a vertex has on the two sides of a UV seam when their UVs are close,
+// which leaves the vertex between the charts: both hold the delta of that place on the surface along their edges.
+float3 SampleNaniteDeformationTileNearest(Texture2D<float4> Atlas, int2 TileMin, int2 MaxTexel, float2 Texel)
+{
+	// Half the gap the mesh build leaves between the charts of a generated channel (InitNaniteDeformationUVs), and a texel
+	const int Radius = int(Scene.Skinning.NaniteDeformationAtlasTileSize >> 8u) + 1;
+	const int2 Center = int2(floor(Texel));
+
+	float3 NearestDelta = float3(0.0f, 0.0f, 0.0f);
+	float NearestDistance = 1e30f;
+	for (int Y = -Radius; Y <= Radius + 1; Y++)
+	{
+		for (int X = -Radius; X <= Radius + 1; X++)
+		{
+			const int2 Neighbor = Center + int2(X, Y);
+			if (any(Neighbor < 0) || any(Neighbor > MaxTexel))
+			{
+				continue;
+			}
+
+			const float4 Delta = Atlas.Load(int3(TileMin + Neighbor, 0));
+			const float Distance = length2(float2(Neighbor) - Texel);
+			if (Delta.w > 0.0f && Distance < NearestDistance)
+			{
+				NearestDelta = Delta.xyz;
+				NearestDistance = Distance;
+			}
+		}
+	}
+
+	return NearestDelta;
+}
+
+// The delta an atlas holds at UV of the mesh's deformation UV channel. Bilinear over the texels a triangle covers: texels past the edge of
+// a UV chart hold nothing, so the vertices on the edge only blend the texels inside.
+float3 SampleNaniteDeformationTile(Texture2D<float4> Atlas, FSkinningHeader SkinningHeader, float2 UV)
+{
+	const uint TileSize = Scene.Skinning.NaniteDeformationAtlasTileSize;
+	const int2 TileMin = int2(SkinningHeader.NaniteDeformationTile & 0xFFu, SkinningHeader.NaniteDeformationTile >> 8u) * int(TileSize);
+	const int2 MaxTexel = int(TileSize) - 1;
+
+	const float2 Texel = saturate(UV) * float(TileSize) - 0.5f;
+	const float2 TexelFloor = floor(Texel);
+	const float2 Weight = Texel - TexelFloor;
+
+	// Clamped to the tile: its neighbors belong to other primitives
+	const int2 Texel0 = TileMin + clamp(int2(TexelFloor), 0, MaxTexel);
+	const int2 Texel1 = TileMin + clamp(int2(TexelFloor) + 1, 0, MaxTexel);
+
+	const float4 Delta00 = Atlas.Load(int3(Texel0.x, Texel0.y, 0));
+	const float4 Delta10 = Atlas.Load(int3(Texel1.x, Texel0.y, 0));
+	const float4 Delta01 = Atlas.Load(int3(Texel0.x, Texel1.y, 0));
+	const float4 Delta11 = Atlas.Load(int3(Texel1.x, Texel1.y, 0));
+
+	// w is positive on covered texels, but only the position atlases keep 1 there
+	const float4 Weights = float4(
+		(1.0f - Weight.x) * (1.0f - Weight.y),
+		Weight.x * (1.0f - Weight.y),
+		(1.0f - Weight.x) * Weight.y,
+		Weight.x * Weight.y) * select(float4(Delta00.w, Delta10.w, Delta01.w, Delta11.w) > 0.0f, 1.0f, 0.0f);
+
+	const float WeightSum = Weights.x + Weights.y + Weights.z + Weights.w;
+	const float3 Sum = Delta00.xyz * Weights.x + Delta10.xyz * Weights.y + Delta01.xyz * Weights.z + Delta11.xyz * Weights.w;
+
+	BRANCH
+	if (WeightSum <= 0.0f)
+	{
+		return SampleNaniteDeformationTileNearest(Atlas, TileMin, MaxTexel, Texel);
+	}
+
+	return Sum / WeightSum;
+}
+
+float3 SampleNaniteDeformationAtlas(FSkinningHeader SkinningHeader, float2 UV)
+{
+	return SampleNaniteDeformationTile(Scene.Skinning.NaniteDeformationAtlas, SkinningHeader, UV);
+}
+
+// The position delta of the frame before at UV. PositionDelta: this frame's, which it still is when the deltas didn't change this frame.
+float3 SampleNaniteDeformationPreviousAtlas(FSkinningHeader SkinningHeader, float2 UV, float3 PositionDelta)
+{
+	BRANCH
+	if (SkinningHeader.NaniteDeformationPreviousFrame != Scene.Skinning.FrameNumber)
+	{
+		return PositionDelta;
+	}
+
+	return SampleNaniteDeformationTile(Scene.Skinning.NaniteDeformationPreviousAtlas, SkinningHeader, UV);
+}
+
+// Adds the normal delta at UV to the tangent basis, like the morph targets of vertex factories: the tangent stays orthogonal to the normal.
+void ApplyNaniteDeformationNormal(FSkinningHeader SkinningHeader, float2 UV, inout float3 TangentZ, inout float3 TangentX)
+{
+	const float3 TangentZDelta = SampleNaniteDeformationTile(Scene.Skinning.NaniteDeformationNormalAtlas, SkinningHeader, UV);
+	// A delta that cancels the normal leaves no direction: the normal stays
+	const float3 MorphedTangentZ = TangentZ + TangentZDelta;
+	const float MorphedLengthSquared = dot(MorphedTangentZ, MorphedTangentZ);
+	TangentZ = MorphedLengthSquared > 1e-8f ? MorphedTangentZ * rsqrt(MorphedLengthSquared) : TangentZ;
+
+	// Clusters without tangents have none to keep orthogonal. A normal that turned onto the tangent leaves nothing of it: the tangent
+	// stays, as a basis that isn't orthogonal shades better than one without a tangent.
+	const float3 OrthogonalTangentX = TangentX - dot(TangentX, TangentZ) * TangentZ;
+	const float OrthogonalLengthSquared = dot(OrthogonalTangentX, OrthogonalTangentX);
+	TangentX = OrthogonalLengthSquared > 1e-8f ? OrthogonalTangentX * rsqrt(OrthogonalLengthSquared) : TangentX;
+}
+
+// The largest distance the atlas moves a vertex of the primitive by, for bounds.
+float GetNaniteDeformationMaxDelta(FSkinningHeader SkinningHeader)
+{
+	return SkinningHeader.bHasNaniteDeformation ? f16tof32(SkinningHeader.NaniteDeformationMaxDelta) : 0.0f;
+}
+
+// The largest curvature of the primitive's tile over a rectangle of its UVs (xy min, zw max): of the texels the rectangle touches in the
+// finest mip of the curvature pyramid where those are at most 2x2. A rectangle never gets less than a rectangle inside it, so the error
+// of a cluster group stays at or above that of the groups it was simplified from, as Nanite needs of its LOD errors.
+float GetNaniteDeformationCurvature(FSkinningHeader SkinningHeader, float4 UVRect)
+{
+	const int TileSize = int(Scene.Skinning.NaniteDeformationAtlasTileSize >> NANITE_DEFORMATION_CURVATURE_DOWNSAMPLE_LOG2);
+	const int2 Tile = int2(SkinningHeader.NaniteDeformationTile & 0xFFu, SkinningHeader.NaniteDeformationTile >> 8u);
+
+	// A texel of the atlas further out than the UVs, which vertices on the edge of the rectangle blend in
+	const float AtlasTileSize = float(Scene.Skinning.NaniteDeformationAtlasTileSize);
+	const float Downsample = float(1u << NANITE_DEFORMATION_CURVATURE_DOWNSAMPLE_LOG2);
+	const int2 RectMin = clamp(int2(floor((UVRect.xy * AtlasTileSize - 1.0f) / Downsample)), 0, TileSize - 1);
+	const int2 RectMax = clamp(int2(floor((UVRect.zw * AtlasTileSize + 1.0f) / Downsample)), RectMin, TileSize - 1);
+
+	const uint Extent = uint(max(RectMax.x - RectMin.x, RectMax.y - RectMin.y));
+	const int Mip = Extent > 1u ? int(firstbithigh(Extent - 1u)) + 1 : 0;
+
+	const int2 TileMin = (Tile * TileSize) >> Mip;
+	const int2 TexelMin = TileMin + (RectMin >> Mip);
+	const int2 TexelMax = TileMin + (RectMax >> Mip);
+
+	return max(
+		max(Scene.Skinning.NaniteDeformationCurvature.Load(int3(TexelMin.x, TexelMin.y, Mip)), Scene.Skinning.NaniteDeformationCurvature.Load(int3(TexelMax.x, TexelMin.y, Mip))),
+		max(Scene.Skinning.NaniteDeformationCurvature.Load(int3(TexelMin.x, TexelMax.y, Mip)), Scene.Skinning.NaniteDeformationCurvature.Load(int3(TexelMax.x, TexelMax.y, Mip))));
+}
+
+// The error of drawing the primitive's deformation with a cluster group that covers UVRect and whose LOD bounds have LODRadius. Nanite
+// picks clusters by the error of the rest shape, which knows nothing of deltas that need more vertices than it does. The triangle size is
+// taken from the LOD bounds, as clusters of a group share them and they grow towards the root: a group and its parent agree on what is
+// drawn.
+float GetNaniteDeformationLODError(FSkinningHeader SkinningHeader, float4 UVRect, float LODRadius)
+{
+	BRANCH
+	if (!SkinningHeader.bHasNaniteDeformation || Scene.Skinning.NaniteDeformationLODErrorScale <= 0.0f)
+	{
+		return 0.0f;
+	}
+
+	return GetNaniteDeformationCurvature(SkinningHeader, UVRect) * Square(LODRadius) * Scene.Skinning.NaniteDeformationLODErrorScale;
+}
+
+#endif

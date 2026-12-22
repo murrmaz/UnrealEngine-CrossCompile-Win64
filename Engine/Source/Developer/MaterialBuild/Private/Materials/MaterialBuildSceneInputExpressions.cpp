@@ -11,9 +11,9 @@
 #if WITH_EDITOR
 #include "MaterialCachedData.h"
 #include "Materials/IMaterialCachedExpressionAnalysis.h"
-#include "Materials/Translation/MaterialBuiltinNames.h"
+#include "Materials/Translation/MaterialBuiltins.h"
 #include "Materials/Translation/MaterialEmitter.h"
-#include "Materials/Translation/SceneTextureTranslation.h"
+#include "Materials/Translation/MaterialSceneTextureTranslation.h"
 #include "MIR/MIREmitter.h"
 #include "UObject/ObjectVersion.h"
 

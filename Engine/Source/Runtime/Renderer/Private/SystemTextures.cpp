@@ -1533,14 +1533,12 @@ void SetDefaultTextureData3D(FRHICommandListImmediate& RHICmdList, FRHITexture* 
 template <typename DataType>
 void SetDefaultTextureDataCube(FRHITextureInitializer& Initializer, const FRHITextureCreateDesc& InDesc, const DataType& InData)
 {
-	uint8 SrcData[16] = { 0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0, };
-	uint32 SrcByteCount = 0;
-	InitializeData(ToVector(InData), InDesc.Format, SrcData, SrcByteCount);
-
 	for (uint32 FaceIt = 0; FaceIt < 6; ++FaceIt)
 	{
 		FRHITextureSubresourceInitializer Subresource = Initializer.GetTextureCubeSubresource(FaceIt, 0);
-		Subresource.WriteData(SrcData, SrcByteCount);
+
+		uint32 SrcByteCount = 0;
+		InitializeData(ToVector(InData), InDesc.Format, (uint8*)Subresource.Data, SrcByteCount);
 	}
 }
 

@@ -265,6 +265,11 @@ public:
 		return NumEntries == 0;
 	}
 
+	SIZE_T GetAllocatedSize() const
+	{
+		return Slots.GetAllocatedSize() + GrowSlots.GetAllocatedSize();
+	}
+
 	/** @return the value for Key, or nullptr */
 	const ValueType* Find(const KeyType& Key) const
 	{

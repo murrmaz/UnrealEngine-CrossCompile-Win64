@@ -7,6 +7,7 @@
 
 #include "AnalyticsEventAttribute.h"
 #include "Async/TaskGraphInterfaces.h"
+#include "Containers/Ticker.h"
 #include "CoreGlobals.h"
 #include "Delegates/IDelegateInstance.h"
 #include "Dom/JsonObject.h"
@@ -15,13 +16,16 @@
 #include "Editor/EditorEngine.h"
 #include "HAL/IConsoleManager.h"
 #include "Kismet2/BlueprintImpl.h"
+#include "Logging/LogScopedVerbosityOverride.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/Guid.h"
-#include "Logging/LogScopedVerbosityOverride.h"
+#include "Misc/ScopeExit.h"
+#include "PlayInEditorDataTypes.h"
 #include "Tasks/Task.h"
 #include "Templates/UnrealTemplate.h"
 #include "Tests/EnsureScope.h"
 #include "UObject/StrongObjectPtr.h"
+#include "UObject/UObjectGlobals.h"
 
 #include "ToolsetRegistryTestFlags.h"
 #include "ToolsetRegistryTestFactory.h"
@@ -51,6 +55,51 @@ namespace UE::ToolsetRegistry
 		{
 			return ToAccessModeString(Registry.FindToolAccessMode(ToolName));
 		}
+
+		/** Publishes SomeTool as a read tool and sometool as a write tool, which FFakeToolset cannot: its maps are case-insensitive. */
+		class FCaseCollisionToolset : public FToolset
+		{
+		public:
+			FString GetToolsetName() const override { return TEXT("Fake"); }
+			FString GetToolsetVersion() const override { return TEXT("1.0"); }
+			FString GetToolsetDescription() const override
+			{
+				return TEXT("Publishes two tools whose names differ only by case.");
+			}
+
+			// Registration refuses a toolset whose tool names collide by case unless it allows them, and then dispatch
+			// and the access mode lookup use the exact requested name.
+			bool AllowsCaseDistinctToolNames() const override { return true; }
+
+		protected:
+			TFuture<TValueOrError<FString, FString>> ExecuteToolInternal(
+				const FString& ToolName, const FString& JsonInput, FToolCallContext Context) override
+			{
+				return MakeFulfilledPromise<TValueOrError<FString, FString>>(
+					MakeValue(FString(TEXT("{}")))).GetFuture();
+			}
+
+			FToolsetJsonSchema GetJsonSchemaInternal() const override
+			{
+				TSharedRef<FJsonObject> Schema = MakeShared<FJsonObject>();
+				Schema->SetStringField(TEXT("name"), GetToolsetName());
+				Schema->SetArrayField(TEXT("tools"), {
+					MakeTool(TEXT("SomeTool"), EToolAccessMode::Read),
+					MakeTool(TEXT("sometool"), EToolAccessMode::Write)});
+				return FToolsetJsonSchema(Schema);
+			}
+
+		private:
+			TSharedRef<FJsonValueObject> MakeTool(const TCHAR* ToolName, EToolAccessMode AccessMode) const
+			{
+				TSharedRef<FJsonObject> Annotations = MakeShared<FJsonObject>();
+				Annotations->SetStringField(TEXT("accessMode"), ToAccessModeString(AccessMode));
+				TSharedRef<FJsonObject> Tool = MakeShared<FJsonObject>();
+				Tool->SetStringField(TEXT("name"), GetToolsetName() + TEXT(".") + ToolName);
+				Tool->SetObjectField(TEXT("annotations"), Annotations);
+				return MakeShared<FJsonValueObject>(Tool);
+			}
+		};
 	}
 
 	namespace ToolCallRecorderTest
@@ -508,6 +557,33 @@ namespace UE::ToolsetRegistry
 				TestEqual(TEXT("UnknownToolset"),
 					AccessModeOf(*Registry, TEXT("Missing.SomeTool")), Execute);
 				TestEqual(TEXT("Malformed"), AccessModeOf(*Registry, TEXT("NoDot")), Execute);
+			});
+
+			It(TEXT("keeps two tools whose names differ only by case apart, and reports Execute for ")
+				TEXT("a name that matches both ambiguously"),
+				[this]
+			{
+				TSharedPtr<FToolsetRegistry> Registry =
+					FToolsetRegistryTestFactory::CreateForTesting();
+				const TSharedPtr<FindToolAccessModeTest::FCaseCollisionToolset> Fake =
+					MakeShared<FindToolAccessModeTest::FCaseCollisionToolset>();
+				Registry->RegisterToolset(Fake);
+
+				// A configured filter that disables the fake would report Execute without
+				// reaching the annotations.
+				if (!TestTrue(TEXT("the fake toolset is enabled"), Fake->IsEnabled()))
+				{
+					return;
+				}
+
+				// Dispatch uses the exact requested name for a toolset with case-distinct tool names, so the
+				// write tool must not be reported as the read tool.
+				TestEqual(TEXT("ReadTool"),
+					AccessModeOf(*Registry, TEXT("Fake.SomeTool")), FString(TEXT("read")));
+				TestEqual(TEXT("WriteTool"),
+					AccessModeOf(*Registry, TEXT("Fake.sometool")), FString(TEXT("write")));
+				TestEqual(TEXT("Ambiguous"),
+					AccessModeOf(*Registry, TEXT("Fake.SOMETOOL")), FString(TEXT("execute")));
 			});
 		});
 
@@ -984,6 +1060,9 @@ namespace UE::ToolsetRegistry
 		// Set when the probe tool runs; unset until then.
 		TOptional<bool> bUnattendedScriptDuringExecution;
 
+		// Set when the WriteProbe tool runs.
+		bool bWriteProbeRan = false;
+
 		FString GetToolsetName() const override { return TEXT("UnattendedScriptProbe"); }
 		FString GetToolsetVersion() const override { return TEXT("1.0"); }
 		FString GetToolsetDescription() const override
@@ -995,21 +1074,83 @@ namespace UE::ToolsetRegistry
 		TFuture<TValueOrError<FString, FString>> ExecuteToolInternal(
 			const FString& ToolName, const FString& JsonInput, FToolCallContext Context) override
 		{
-			bUnattendedScriptDuringExecution = UE::IsRunningUnattendedScript();
+			if (ToolName == TEXT("WriteProbe"))
+			{
+				bWriteProbeRan = true;
+			}
+			else
+			{
+				bUnattendedScriptDuringExecution = UE::IsRunningUnattendedScript();
+			}
 			return MakeFulfilledPromise<TValueOrError<FString, FString>>(
 				MakeValue(FString(TEXT("{}")))).GetFuture();
 		}
 
 		FToolsetJsonSchema GetJsonSchemaInternal() const override
 		{
-			TSharedRef<FJsonObject> Tool = MakeShared<FJsonObject>();
-			Tool->SetStringField(TEXT("name"), GetToolsetName() + TEXT(".Probe"));
-
 			TSharedRef<FJsonObject> Schema = MakeShared<FJsonObject>();
 			Schema->SetStringField(TEXT("name"), GetToolsetName());
+			Schema->SetArrayField(TEXT("tools"), {
+				MakeTool(TEXT("Probe"), EToolAccessMode::Read),
+				MakeTool(TEXT("WriteProbe"), EToolAccessMode::Write)});
+			return FToolsetJsonSchema(Schema);
+		}
+
+	private:
+		TSharedRef<FJsonValueObject> MakeTool(const TCHAR* ToolName, EToolAccessMode AccessMode) const
+		{
+			TSharedRef<FJsonObject> Annotations = MakeShared<FJsonObject>();
+			Annotations->SetStringField(TEXT("accessMode"), UE::ToolsetRegistry::ToAccessModeString(AccessMode));
+			TSharedRef<FJsonObject> Tool = MakeShared<FJsonObject>();
+			Tool->SetStringField(TEXT("name"), GetToolsetName() + TEXT(".") + ToolName);
+			Tool->SetObjectField(TEXT("annotations"), Annotations);
+			return MakeShared<FJsonValueObject>(Tool);
+		}
+	};
+
+	// Toolset with one tool of a given name and access mode, which records whether it ran. Names can
+	// contain dots, so two toolsets can publish tools whose full names are the same.
+	class FSingleToolProbeToolset : public FToolset
+	{
+	public:
+		FSingleToolProbeToolset(const TCHAR* InToolsetName, const TCHAR* InToolName, EToolAccessMode InAccessMode)
+			: ToolsetName(InToolsetName), ToolName(InToolName), AccessMode(InAccessMode)
+		{
+		}
+
+		// Set when the tool runs.
+		bool bRan = false;
+
+		FString GetToolsetName() const override { return ToolsetName; }
+		FString GetToolsetVersion() const override { return TEXT("1.0"); }
+		FString GetToolsetDescription() const override { return TEXT("Records whether its one tool ran."); }
+
+	protected:
+		TFuture<TValueOrError<FString, FString>> ExecuteToolInternal(
+			const FString& InToolName, const FString& JsonInput, FToolCallContext Context) override
+		{
+			bRan = true;
+			return MakeFulfilledPromise<TValueOrError<FString, FString>>(
+				MakeValue(FString(TEXT("{}")))).GetFuture();
+		}
+
+		FToolsetJsonSchema GetJsonSchemaInternal() const override
+		{
+			TSharedRef<FJsonObject> Annotations = MakeShared<FJsonObject>();
+			Annotations->SetStringField(TEXT("accessMode"), UE::ToolsetRegistry::ToAccessModeString(AccessMode));
+			TSharedRef<FJsonObject> Tool = MakeShared<FJsonObject>();
+			Tool->SetStringField(TEXT("name"), ToolsetName + TEXT(".") + ToolName);
+			Tool->SetObjectField(TEXT("annotations"), Annotations);
+			TSharedRef<FJsonObject> Schema = MakeShared<FJsonObject>();
+			Schema->SetStringField(TEXT("name"), ToolsetName);
 			Schema->SetArrayField(TEXT("tools"), {MakeShared<FJsonValueObject>(Tool)});
 			return FToolsetJsonSchema(Schema);
 		}
+
+	private:
+		FString ToolsetName;
+		FString ToolName;
+		EToolAccessMode AccessMode;
 	};
 
 	BEGIN_DEFINE_SPEC(
@@ -1262,6 +1403,108 @@ namespace UE::ToolsetRegistry
 					TestTrue(TEXT("Pre-existing throttle delegate retained"), After.Contains(Handle));
 				}
 			});
+
+			It("keeps background CPU throttling disabled for a play session the tool started until it is canceled", [this]()
+			{
+				if (!GEditor || GEditor->IsPlaySessionInProgress())
+				{
+					AddInfo(TEXT("Test skipped: No GEditor available, or a play session is already in progress."));
+					return;
+				}
+
+				TSharedPtr<FToolsetRegistry> Registry = FToolsetRegistryTestFactory::CreateForTesting();
+				TSharedPtr<FFakeToolset> Fake = MakeShared<FFakeToolset>(TEXT("Fake"));
+				Registry->RegisterToolset(Fake);
+				TSharedPtr<TPromise<TValueOrError<FString, FString>>> Promise =
+					Fake->AddFakeToolCall(TEXT("Deferred"));
+
+				const TArray<FDelegateHandle> Before = SnapshotThrottleDelegateHandles();
+				TFuture<TValueOrError<FString, FString>> Future =
+					Registry->ExecuteTool(TEXT("Fake.Deferred"), FString());
+
+				// Queued like a Python EditorRequestBeginPlay; the session would start on a later tick.
+				GEditor->RequestPlaySession(FRequestPlaySessionParams());
+				Promise->SetValue(MakeValue(FFakeToolset::SUCCESSFUL_RESULT));
+				Future.Wait();
+				const UEditorEngine::FShouldDisableCPUThrottling* Held = GEditor->ShouldDisableCPUThrottlingDelegates.FindByPredicate(
+					[&Before](const UEditorEngine::FShouldDisableCPUThrottling& Delegate) { return !Before.Contains(Delegate.GetHandle()); });
+				if (TestNotNull(TEXT("The opt-out outlives the tool call while the play session is queued"), Held))
+				{
+					TestTrue(TEXT("The held opt-out disables throttling"), Held->IsBound() && Held->Execute());
+				}
+
+				// Canceling checks on the next tick whether any session is still in progress.
+				GEditor->CancelRequestPlaySession();
+				FTSTicker::GetCoreTicker().Tick(0.0f);
+				TestEqual(TEXT("Canceling the play session removes the opt-out"),
+					SnapshotThrottleDelegateHandles().Num(), Before.Num());
+			});
+
+			It("keeps background CPU throttling disabled for a play session the tool replaces, across a restart", [this]()
+			{
+				if (!GEditor || GEditor->IsPlaySessionInProgress())
+				{
+					AddInfo(TEXT("Test skipped: No GEditor available, or a play session is already in progress."));
+					return;
+				}
+
+				TSharedPtr<FToolsetRegistry> Registry = FToolsetRegistryTestFactory::CreateForTesting();
+				TSharedPtr<FFakeToolset> Fake = MakeShared<FFakeToolset>(TEXT("Fake"));
+				Registry->RegisterToolset(Fake);
+				TSharedPtr<TPromise<TValueOrError<FString, FString>>> Promise =
+					Fake->AddFakeToolCall(TEXT("Deferred"));
+
+				// A session requested before the call, which the tool replaces with its own.
+				GEditor->RequestPlaySession(FRequestPlaySessionParams());
+				const int32 NumberBefore = SnapshotThrottleDelegateHandles().Num();
+				TFuture<TValueOrError<FString, FString>> Future =
+					Registry->ExecuteTool(TEXT("Fake.Deferred"), FString());
+				GEditor->CancelRequestPlaySession();
+				GEditor->RequestPlaySession(FRequestPlaySessionParams());
+				Promise->SetValue(MakeValue(FFakeToolset::SUCCESSFUL_RESULT));
+				Future.Wait();
+				TestEqual(TEXT("The opt-out outlives the tool call for the replacing session"),
+					SnapshotThrottleDelegateHandles().Num(), NumberBefore + 1);
+
+				// A restart cancels the old session before it queues the new one, as EndPlayMap does.
+				GEditor->CancelRequestPlaySession();
+				GEditor->RequestPlaySession(FRequestPlaySessionParams());
+				FTSTicker::GetCoreTicker().Tick(0.0f);
+				TestEqual(TEXT("The opt-out survives a restart"),
+					SnapshotThrottleDelegateHandles().Num(), NumberBefore + 1);
+
+				GEditor->CancelRequestPlaySession();
+				FTSTicker::GetCoreTicker().Tick(0.0f);
+				TestEqual(TEXT("Canceling the restarted session removes the opt-out"),
+					SnapshotThrottleDelegateHandles().Num(), NumberBefore);
+			});
+
+			It("restores background CPU throttling after a call that leaves an earlier play session request alone", [this]()
+			{
+				if (!GEditor || GEditor->IsPlaySessionInProgress())
+				{
+					AddInfo(TEXT("Test skipped: No GEditor available, or a play session is already in progress."));
+					return;
+				}
+
+				TSharedPtr<FToolsetRegistry> Registry = FToolsetRegistryTestFactory::CreateForTesting();
+				TSharedPtr<FFakeToolset> Fake = MakeShared<FFakeToolset>(TEXT("Fake"));
+				Registry->RegisterToolset(Fake);
+				TSharedPtr<TPromise<TValueOrError<FString, FString>>> Promise =
+					Fake->AddFakeToolCall(TEXT("Deferred"));
+
+				GEditor->RequestPlaySession(FRequestPlaySessionParams());
+				const int32 NumberBefore = SnapshotThrottleDelegateHandles().Num();
+				TFuture<TValueOrError<FString, FString>> Future =
+					Registry->ExecuteTool(TEXT("Fake.Deferred"), FString());
+				Promise->SetValue(MakeValue(FFakeToolset::SUCCESSFUL_RESULT));
+				Future.Wait();
+				TestEqual(TEXT("The call takes no opt-out for a session it did not request"),
+					SnapshotThrottleDelegateHandles().Num(), NumberBefore);
+
+				GEditor->CancelRequestPlaySession();
+				FTSTicker::GetCoreTicker().Tick(0.0f);
+			});
 		});
 	}
 
@@ -1429,6 +1672,81 @@ namespace UE::ToolsetRegistry
 				TestTrue(
 					TEXT("UE::IsRunningUnattendedScript() stays true after the call, while the other owner holds it"),
 					UE::IsRunningUnattendedScript());
+			});
+		});
+	}
+
+	BEGIN_DEFINE_SPEC(
+		FToolsetRegistryPackageSaveSpec,
+		"AIAssistant.ToolsetRegistry.ToolsetRegistry.PackageSave",
+		ToolsetRegistryTest::Flags)
+	END_DEFINE_SPEC(FToolsetRegistryPackageSaveSpec)
+
+	void FToolsetRegistryPackageSaveSpec::Define()
+	{
+		Describe("Executing a tool through the registry", [this]()
+		{
+			It("runs a tool while a package is saving", [this]()
+			{
+				TSharedPtr<FToolsetRegistry> Registry = FToolsetRegistryTestFactory::CreateForTesting();
+				TSharedPtr<FUnattendedScriptProbeToolset> Probe =
+					MakeShared<FUnattendedScriptProbeToolset>();
+				Registry->RegisterToolset(Probe);
+
+				// Stands in for a tool caller serviced from SavePackage's slow-task progress.
+				const bool bWasSaving = UE::IsSavingPackage(nullptr);
+				UE::SetIsSavingPackage(true);
+				ON_SCOPE_EXIT { UE::SetIsSavingPackage(bWasSaving); };
+				TestTrue(TEXT("the call runs while a package is saving"),
+					Registry->ExecuteTool(TEXT("UnattendedScriptProbe.Probe"), FString()).Get().HasValue());
+				TestTrue(TEXT("the tool executed"), Probe->bUnattendedScriptDuringExecution.IsSet());
+			});
+
+			It("refuses a tool that is not read-only while a package is saving", [this]()
+			{
+				TSharedPtr<FToolsetRegistry> Registry = FToolsetRegistryTestFactory::CreateForTesting();
+				TSharedPtr<FUnattendedScriptProbeToolset> Probe =
+					MakeShared<FUnattendedScriptProbeToolset>();
+				Registry->RegisterToolset(Probe);
+				// A tool the configured filters hide reports Execute, which the save would refuse too.
+				TestTrue(TEXT("the registry sees the tool as a write tool"),
+					Registry->FindToolAccessMode(TEXT("UnattendedScriptProbe.WriteProbe")) == EToolAccessMode::Write);
+
+				const bool bWasSaving = UE::IsSavingPackage(nullptr);
+				UE::SetIsSavingPackage(true);
+				ON_SCOPE_EXIT { UE::SetIsSavingPackage(bWasSaving); };
+				const TValueOrError<FString, FString> Result =
+					Registry->ExecuteTool(TEXT("UnattendedScriptProbe.WriteProbe"), FString()).Get();
+				if (TestTrue(TEXT("the call returns an error"), Result.HasError()))
+				{
+					TestTrue(TEXT("the error says the call can be retried after the save"),
+						Result.GetError().Contains(TEXT("cannot be run while a package is saving")));
+				}
+				TestFalse(TEXT("the tool did not run"), Probe->bWriteProbeRan);
+			});
+
+			It("refuses a write tool with a dotted name while a package is saving, when another toolset's read tool has the same full name", [this]()
+			{
+				TSharedPtr<FToolsetRegistry> Registry = FToolsetRegistryTestFactory::CreateForTesting();
+				const TSharedPtr<FSingleToolProbeToolset> Write =
+					MakeShared<FSingleToolProbeToolset>(TEXT("Ops"), TEXT("actor.edit"), EToolAccessMode::Write);
+				const TSharedPtr<FSingleToolProbeToolset> Read =
+					MakeShared<FSingleToolProbeToolset>(TEXT("Ops.actor"), TEXT("edit"), EToolAccessMode::Read);
+				TestTrue(TEXT("the write toolset registers"), Registry->RegisterToolset(Write));
+				TestTrue(TEXT("the read toolset registers"), Registry->RegisterToolset(Read));
+				// A toolset the configured filters disable would refuse the call for that reason instead.
+				TestTrue(TEXT("the write toolset is enabled"), Write->IsEnabled());
+				TestTrue(TEXT("the write tool's full name finds the read tool"),
+					Registry->FindToolAccessMode(TEXT("Ops.actor.edit")) == EToolAccessMode::Read);
+
+				const bool bWasSaving = UE::IsSavingPackage(nullptr);
+				UE::SetIsSavingPackage(true);
+				ON_SCOPE_EXIT { UE::SetIsSavingPackage(bWasSaving); };
+				const TValueOrError<FString, FString> Result =
+					Registry->ExecuteTool(FToolDescriptor{TEXT("Ops"), TEXT("actor.edit")}, FString()).Get();
+				TestTrue(TEXT("the call returns an error"), Result.HasError());
+				TestFalse(TEXT("the write tool did not run"), Write->bRan);
+				TestFalse(TEXT("the read tool did not run"), Read->bRan);
 			});
 		});
 	}

@@ -16,7 +16,9 @@ public class CollectionManager : ModuleRules
 				"DirectoryWatcher",
 				"Analytics",
 				"SourceControl",
-				"DeveloperSettings"
+				"DeveloperSettings",
+				"AssetRegistry",
+				"Projects"
 			}
 			);
 	}

@@ -88,12 +88,12 @@ bool FDNA3EditorEveryPerPlatformEnumIsADropdown::RunTest(const FString& Paramete
 
 	const TArray<FDNA3PerPlatformEnum> Table = UE::DNA3Editor::PerPlatformEnums();
 	TArray<const UScriptStruct*> Declared = PerPlatformStructsOf(*URL5Settings::StaticClass());
-	// The residency pair's two structs are the project's and the asset's alike.
+	// The three residency policies' structs are the project's and the asset's alike.
 	for (const UScriptStruct* Struct : PerPlatformStructsOf(*UDNA3Asset::StaticClass()))
 	{
 		Declared.AddUnique(Struct);
 	}
-	TestEqual(TEXT("the seven per-platform enum settings are declared"), Declared.Num(), 7);
+	TestEqual(TEXT("the eight per-platform enum settings are declared"), Declared.Num(), 8);
 	for (const UScriptStruct* Struct : Declared)
 	{
 		TestTrue(*FString::Printf(TEXT("%s has its dropdown"), *Struct->GetName()),

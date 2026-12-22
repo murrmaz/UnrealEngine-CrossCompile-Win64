@@ -2,9 +2,9 @@
 // Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
 
 #include "Converters/GLTFMaterialUtilities.h"
+#include "GLTFExporterModule.h"
 #include "Converters/GLTFTextureUtilities.h"
 #include "Converters/GLTFNameUtilities.h"
-#include "Converters/GLTFProxyMaterialCompiler.h"
 #include "Utilities/GLTFProxyMaterialUtilities.h"
 #include "Materials/Material.h"
 #if WITH_EDITORONLY_DATA
@@ -30,7 +30,8 @@
 #include "Materials/MaterialExpressionTextureSampleParameter2D.h"
 #include "Materials/MaterialExpressionVectorParameter.h"
 #include "Materials/MaterialFunctionInterfaceUtils.h"
-#include "Materials/MaterialInterfaceBuildData.h"
+#include "Materials/Translation/MaterialTranslationQueries.h"
+#include "MIR/MIRModule.h"
 #endif
 
 #include "Materials/MaterialInstance.h"
@@ -51,6 +52,13 @@ namespace UE::GLTFExporter::Private
 	{
 		const TOptional<FMaterialCustomOutputAttributeDefinition> CustomAttribute = FMaterialAttributeDefinitionMap::GetCustomAttributeCopy(Property.CustomOutput.ToString());
 		return CustomAttribute.IsSet() ? CustomAttribute->FunctionName : Property.CustomOutput.ToString();
+	}
+
+	TConstArrayView<FMaterialPropertyEx> GetMeshDataProperties()
+	{
+		// TODO: add TransmittanceColor, Refraction, Specular when supported for mesh-data baking
+		static const FMaterialPropertyEx Properties[] = { MP_BaseColor, MP_EmissiveColor, MP_Opacity, MP_OpacityMask, MP_Metallic, MP_Roughness, MP_Normal, MP_AmbientOcclusion, MP_CustomData0, MP_CustomData1, FMaterialPropertyEx::ClearCoatBottomNormal };
+		return Properties;
 	}
 }
 #endif
@@ -355,10 +363,10 @@ bool FGLTFMaterialUtilities::TryGetTextureCoordinateIndex(const UMaterialExpress
 	return false;
 }
 
-void FGLTFMaterialUtilities::GetAllTextureCoordinateIndices(const UMaterialInterface* Material, const FMaterialPropertyEx& Property, FGLTFIndexArray& OutTexCoords)
+void FGLTFMaterialUtilities::GetAllTextureCoordinateIndices(const UMaterialInterface* Material, const FMaterialPropertyEx& Property, FGLTFIndexArray& OutTexCoords, FGLTFMaterialAnalysisCache* AnalysisCache)
 {
 	FMaterialAnalysisResult Analysis;
-	AnalyzeMaterialProperty(Material, Property, Analysis);
+	AnalyzeMaterialProperty(Material, Property, Analysis, AnalysisCache);
 
 	const TBitArray<>& TexCoords = Analysis.TextureCoordinates;
 	for (int32 Index = 0; Index < TexCoords.Num(); Index++)
@@ -370,7 +378,90 @@ void FGLTFMaterialUtilities::GetAllTextureCoordinateIndices(const UMaterialInter
 	}
 }
 
-void FGLTFMaterialUtilities::AnalyzeMaterialProperty(const UMaterialInterface* InMaterial, const FMaterialPropertyEx& InProperty, FMaterialAnalysisResult& OutAnalysis)
+static void AnalyzeMaterialPropertyOnModule(const MIR::FModule& Module, const FMaterialPropertyEx& InProperty, FMaterialAnalysisResult& OutAnalysis)
+{
+	const MaterialTranslation::FMaterialAnalysisOptions Options{ .bDefaultRuntimeSwitchBranchesOnly = true };
+	MaterialTranslation::FMaterialPrimitiveDataUsage PrimitiveData;
+
+	if (InProperty.IsCustomOutput())
+	{
+		MaterialTranslation::AnalyzeMaterialCustomOutput(Module, UE::GLTFExporter::Private::GetCustomOutputFunctionName(InProperty), 0, OutAnalysis, &PrimitiveData, Options);
+	}
+	else
+	{
+		MaterialTranslation::AnalyzeMaterialProperty(Module, InProperty.Type, OutAnalysis, &PrimitiveData, Options);
+	}
+
+	// Also make sure the analysis takes into account primitive data
+	OutAnalysis.bRequiresVertexData |= PrimitiveData.UsesAny();
+}
+
+static FGLTFMaterialAnalysisCache::FEntry& GetOrBuildMaterialAnalysisEntry(const UMaterialInterface* Material, FGLTFMaterialAnalysisCache& Cache)
+{
+	if (FGLTFMaterialAnalysisCache::FEntry* Existing = Cache.Entries.Find(Material))
+	{
+		return *Existing;
+	}
+
+	FGLTFMaterialAnalysisCache::FEntry& Entry = Cache.Entries.Add(Material);
+	if (Material == nullptr || FGLTFProxyMaterialUtilities::IsProxyMaterial(Material))
+	{
+		return Entry;
+	}
+
+	const FMaterialPropertyEx ExtraProperties[] = { MP_Specular, MP_Refraction, MP_SubsurfaceColor, MP_Anisotropy, MP_ShadingModel };
+
+	MIR::FModule Module;
+	bool bModuleBuilt = false;
+	auto EnsureModule = [&]() -> bool
+	{
+		if (bModuleBuilt)
+		{
+			return !Entry.bBuildFailed;
+		}
+		bModuleBuilt = true;
+		if (!MaterialTranslation::BuildMaterialModule(*const_cast<UMaterialInterface*>(Material), GMaxRHIShaderPlatform, Module, /*bForceRecompileIfMissing=*/true))
+		{
+			UE_LOGF(LogGLTFExporter, Warning, "Failed to build MIR for material '%ls' during glTF analysis; conservatively assuming mesh data is needed.", *Material->GetPathName());
+			Entry.bBuildFailed = true;
+			Entry.bNeedsMeshData = true;
+			return false;
+		}
+		return true;
+	};
+
+	for (const FMaterialPropertyEx& Property : UE::GLTFExporter::Private::GetMeshDataProperties())
+	{
+		if (FGLTFMaterialUtilities::GetInputForProperty(Material, Property) == nullptr)
+		{
+			continue;
+		}
+		if (!EnsureModule())
+		{
+			return Entry;
+		}
+		FMaterialAnalysisResult& Analysis = Entry.Properties.Add(Property);
+		AnalyzeMaterialPropertyOnModule(Module, Property, Analysis);
+		Entry.bNeedsMeshData |= Analysis.bRequiresVertexData;
+	}
+
+	for (const FMaterialPropertyEx& Property : ExtraProperties)
+	{
+		if (FGLTFMaterialUtilities::GetInputForProperty(Material, Property) == nullptr)
+		{
+			continue;
+		}
+		if (!EnsureModule())
+		{
+			return Entry;
+		}
+		AnalyzeMaterialPropertyOnModule(Module, Property, Entry.Properties.Add(Property));
+	}
+
+	return Entry;
+}
+
+void FGLTFMaterialUtilities::AnalyzeMaterialProperty(const UMaterialInterface* InMaterial, const FMaterialPropertyEx& InProperty, FMaterialAnalysisResult& OutAnalysis, FGLTFMaterialAnalysisCache* AnalysisCache)
 {
 	if (GetInputForProperty(InMaterial, InProperty) == nullptr)
 	{
@@ -378,37 +469,42 @@ void FGLTFMaterialUtilities::AnalyzeMaterialProperty(const UMaterialInterface* I
 		return;
 	}
 
-	UMaterial* BaseMaterial = const_cast<UMaterial*>(InMaterial->GetMaterial());
-	bool bRequiresPrimitiveData = false;
-
-	// To extend and improve the analysis for glTF's specific use-case, we compile using FGLTFProxyMaterialCompiler
-	BaseMaterial->GetPartial<FMaterialInterfaceBuildData>().AnalyzeMaterialCompilationInCallback([InProperty, BaseMaterial, &bRequiresPrimitiveData](FMaterialCompiler* Compiler)
+	if (AnalysisCache)
 	{
-		FGLTFProxyMaterialCompiler ProxyCompiler(Compiler);
-
-		if (InProperty.IsCustomOutput())
+		FGLTFMaterialAnalysisCache::FEntry& Entry = GetOrBuildMaterialAnalysisEntry(InMaterial, *AnalysisCache);
+		if (Entry.bBuildFailed)
 		{
-			UMaterialExpressionCustomOutput* CustomOutput = GetCustomOutputByName(BaseMaterial, UE::GLTFExporter::Private::GetCustomOutputFunctionName(InProperty));
-			ProxyCompiler.SetMaterialProperty(MP_MAX, CustomOutput->GetShaderFrequency(0), false);
-			CustomOutput->Compile(&ProxyCompiler, 0);
+			OutAnalysis = FMaterialAnalysisResult();
+			OutAnalysis.bRequiresVertexData = true;
+			return;
 		}
-		else
+		if (const FMaterialAnalysisResult* Cached = Entry.Properties.Find(InProperty))
 		{
-			ProxyCompiler.SetMaterialProperty(InProperty.Type, SF_NumFrequencies, false);
-			BaseMaterial->GetPartial<FMaterialInterfaceBuildData>().CompileProperty(&ProxyCompiler, InProperty.Type);
+			OutAnalysis = *Cached;
+			return;
 		}
+	}
 
-		bRequiresPrimitiveData = ProxyCompiler.UsesPrimitiveData();
-	}, OutAnalysis);
+	MIR::FModule Module;
+	if (!MaterialTranslation::BuildMaterialModule(*const_cast<UMaterialInterface*>(InMaterial), GMaxRHIShaderPlatform, Module, /*bForceRecompileIfMissing=*/true))
+	{
+		UE_LOGF(LogGLTFExporter, Warning, "Failed to build MIR for material '%ls' while analyzing property '%ls'; conservatively assuming vertex data is required.", *InMaterial->GetPathName(), *InProperty.ToString());
+		OutAnalysis = FMaterialAnalysisResult();
+		OutAnalysis.bRequiresVertexData = true;
+		return;
+	}
 
-	// Also make sure the analysis takes into account primitive data
-	OutAnalysis.bRequiresVertexData |= bRequiresPrimitiveData;
+	AnalyzeMaterialPropertyOnModule(Module, InProperty, OutAnalysis);
+	if (AnalysisCache)
+	{
+		AnalysisCache->Entries.FindOrAdd(InMaterial).Properties.Add(InProperty, OutAnalysis);
+	}
 }
 
-FMaterialShadingModelField FGLTFMaterialUtilities::EvaluateShadingModelExpression(const UMaterialInterface* Material)
+FMaterialShadingModelField FGLTFMaterialUtilities::EvaluateShadingModelExpression(const UMaterialInterface* Material, FGLTFMaterialAnalysisCache* AnalysisCache)
 {
 	FMaterialAnalysisResult Analysis;
-	AnalyzeMaterialProperty(Material, MP_ShadingModel, Analysis);
+	AnalyzeMaterialProperty(Material, MP_ShadingModel, Analysis, AnalysisCache);
 	return Analysis.ShadingModels;
 }
 
@@ -503,54 +599,56 @@ FString FGLTFMaterialUtilities::ShadingModelsToString(const FMaterialShadingMode
 	return Result;
 }
 
-bool FGLTFMaterialUtilities::NeedsMeshData(const UMaterialInterface* Material)
+bool FGLTFMaterialUtilities::NeedsMeshData(const UMaterialInterface* Material, FGLTFMaterialAnalysisCache* AnalysisCache)
 {
 #if WITH_EDITOR
 	if (Material != nullptr && !FGLTFProxyMaterialUtilities::IsProxyMaterial(Material))
 	{
-		// TODO: only analyze properties that will be needed for this specific material
-		const TArray<FMaterialPropertyEx> Properties =
+		if (AnalysisCache)
 		{
-			MP_BaseColor,
-			MP_EmissiveColor,
-			MP_Opacity,
-			MP_OpacityMask,
-			MP_Metallic,
-			MP_Roughness,
-			MP_Normal,
-			MP_AmbientOcclusion,
-			MP_CustomData0,
-			MP_CustomData1,
-			FMaterialPropertyEx::ClearCoatBottomNormal,
-			// TODO: add TransmittanceColor when supported
-			// TODO: add Refraction when supported
-			// TODO: add Specular when supported
-		};
-
-		bool bNeedsMeshData = false;
-		FMaterialAnalysisResult Analysis;
-
-		// TODO: optimize baking by separating need for vertex data and primitive data
-
-		for (const FMaterialPropertyEx& Property: Properties)
-		{
-			AnalyzeMaterialProperty(Material, Property, Analysis);
-			bNeedsMeshData |= Analysis.bRequiresVertexData;
+			return GetOrBuildMaterialAnalysisEntry(Material, *AnalysisCache).bNeedsMeshData;
 		}
 
-		return bNeedsMeshData;
+		MIR::FModule Module;
+		bool bModuleBuilt = false;
+
+		// TODO: optimize baking by separating need for vertex data and primitive data
+		for (const FMaterialPropertyEx& Property : UE::GLTFExporter::Private::GetMeshDataProperties())
+		{
+			if (GetInputForProperty(Material, Property) == nullptr)
+			{
+				continue;
+			}
+
+			if (!bModuleBuilt)
+			{
+				if (!MaterialTranslation::BuildMaterialModule(*const_cast<UMaterialInterface*>(Material), GMaxRHIShaderPlatform, Module, /*bForceRecompileIfMissing=*/true))
+				{
+					UE_LOGF(LogGLTFExporter, Warning, "Failed to build MIR for material '%ls' in NeedsMeshData; conservatively assuming mesh data is needed.", *Material->GetPathName());
+					return true;
+				}
+				bModuleBuilt = true;
+			}
+
+			FMaterialAnalysisResult Analysis;
+			AnalyzeMaterialPropertyOnModule(Module, Property, Analysis);
+			if (Analysis.bRequiresVertexData)
+			{
+				return true;
+			}
+		}
 	}
 #endif
 
 	return false;
 }
 
-bool FGLTFMaterialUtilities::NeedsMeshData(const TArray<const UMaterialInterface*>& Materials)
+bool FGLTFMaterialUtilities::NeedsMeshData(const TArray<const UMaterialInterface*>& Materials, FGLTFMaterialAnalysisCache* AnalysisCache)
 {
 #if WITH_EDITOR
 	for (const UMaterialInterface* Material: Materials)
 	{
-		if (NeedsMeshData(Material))
+		if (NeedsMeshData(Material, AnalysisCache))
 		{
 			return true;
 		}
@@ -603,7 +701,7 @@ bool FGLTFMaterialUtilities::IsGLTFImportedMaterial(const UMaterialInterface* Ma
 	return false;
 }
 
-EMaterialShadingModel FGLTFMaterialUtilities::GetShadingModel(const UMaterialInterface* Material, FString& OutMessage)
+EMaterialShadingModel FGLTFMaterialUtilities::GetShadingModel(const UMaterialInterface* Material, FString& OutMessage, FGLTFMaterialAnalysisCache* AnalysisCache)
 {
 	const FMaterialShadingModelField Possibilities = Material->GetShadingModels();
 	const int32 PossibilitiesCount = Possibilities.CountShadingModels();
@@ -633,7 +731,7 @@ EMaterialShadingModel FGLTFMaterialUtilities::GetShadingModel(const UMaterialInt
 
 		if (Material->IsShadingModelFromMaterialExpression())
 		{
-			const FMaterialShadingModelField Evaluation = FGLTFMaterialUtilities::EvaluateShadingModelExpression(Material);
+			const FMaterialShadingModelField Evaluation = FGLTFMaterialUtilities::EvaluateShadingModelExpression(Material, AnalysisCache);
 			const int32 EvaluationCount = Evaluation.CountShadingModels();
 
 			if (EvaluationCount == 0)

@@ -67,7 +67,8 @@ struct ChunkSets {
 // reading none of the fragment's DNA3 Singleton units (`standAbsent`), a holder of every LOD to `runs`; `sets` and `gapped` are
 // the chunks' stated sets (`ChunkSets`), copied at that call and held by the rig's entry alone (a plan's copy reads the rig's),
 // as the image they were read from may be evicted. Boot lists every module's unit at the chunks it compiles, but one whose
-// reserve would wait; a reserve lists the unit it names alone, where its chunk holds a LOD. A unit reads what its
+// reserve would wait; a reserve lists the unit it names alone, where it does not stand absent: a unit at a chunk stating no
+// LOD does, and a Singleton unit read does not, whatever LODs the fragment declares. A unit reads what its
 // module's units of the fragment at the chunks whose sets hold its set's LODs hold, so a plan lists a published unit's
 // chunks only where its module's unit is published or absent, with a unit or with none, at every chunk whose set
 // holds every LOD of its own's, its own included (`runs`). A fragment has an entry
@@ -266,6 +267,42 @@ inline std::size_t lowestBit(std::uint64_t bits) {
     return kPlaces[((bits & (~bits + 1u)) * std::uint64_t{0x03f79d71b4cb0a89u}) >> 58u];
 }
 
+// Chunks of units by their ids: each id once, and per id its chunks, ascending.
+struct UnitChunks {
+    Vector<CompilationId> ids;
+    Vector<Vector<std::uint32_t>> chunks;
+
+    explicit UnitChunks(MemoryResource* memRes) :
+        ids{memRes},
+        chunks{memRes} {
+    }
+
+    void name(CompilationId id, std::uint32_t chunk) {
+        const auto named = std::find(ids.begin(), ids.end(), id);
+        const auto at = static_cast<std::size_t>(named - ids.begin());
+        if (named == ids.end()) {
+            ids.push_back(id);
+            chunks.emplace_back();
+        }
+        Vector<std::uint32_t>& listed = chunks[at];
+        const auto place = std::lower_bound(listed.begin(), listed.end(), chunk);
+        if ((place == listed.end()) || (*place != chunk)) {
+            listed.insert(place, chunk);
+        }
+    }
+
+    void clear() {
+        ids.clear();
+        chunks.clear();
+    }
+
+    // `other` holds its lists on the same resource.
+    void swap(UnitChunks& other) {
+        ids.swap(other.ids);
+        chunks.swap(other.chunks);
+    }
+};
+
 // The rig's plans and everything `schedule` puts in place with them, one object the swap exchanges whole: every
 // table on the plan's own resource, so the rig's schedule allocates and frees nothing (a pma container exchanges
 // its storage only with one of its own resource). In the rig: its plans over its units, which it owns. In a host's
@@ -307,6 +344,10 @@ struct EvaluationPlan::Impl {
     // plan or took one, or left a unit of the rig out.
     Vector<FragmentCompilations> fragments;
     Vector<std::uint32_t> kept;
+    // The Compute chunks of the units `EvaluationPlan::cycles` names: the chunks a forced compile of each splits, as far as
+    // its module can; `clear` leaves them. No smaller set is sure to open every cycle: the link sees a chunk's reads and writes
+    // as one union, not which read feeds which write.
+    UnitChunks cycleChunks;
     std::uint64_t revision;
     bool linked;
     bool planning;
@@ -328,6 +369,7 @@ struct EvaluationPlan::Impl {
         amended{memRes_},
         fragments{memRes_},
         kept{memRes_},
+        cycleChunks{memRes_},
         revision{},
         linked{false},
         planning{false} {
@@ -382,6 +424,7 @@ struct EvaluationPlan::Impl {
         if (linked) {
             clear();
         }
+        cycleChunks.clear();
     }
 
     void remove(CompilationId id) {

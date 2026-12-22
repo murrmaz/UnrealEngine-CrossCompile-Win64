@@ -65,15 +65,16 @@ N2IO_IGNORE_STDLIB_WARNINGS_POP
 
 namespace dna3tools {
 
-bool poolOffsetWidthGate(const PoolOffsetWords& pool, std::uint16_t mesh, std::uint64_t total) {
-    if (total <= std::numeric_limits<std::uint32_t>::max()) {
+bool poolOffsetWidthGate(const PoolOffsetWords& pool, std::uint32_t owner, std::uint64_t total) {
+    if (poolOffsetHolds(total)) {
         return true;
     }
     std::fprintf(stderr,
-                 "%s: the %s of mesh %u state %llu %s, more than %s holds; the import refuses\n",
+                 "%s: the %s of %s %u state %llu %s, more than %s holds; the import refuses\n",
                  pool.pass,
                  pool.lists,
-                 static_cast<unsigned>(mesh),
+                 pool.owner,
+                 owner,
                  static_cast<unsigned long long>(total),
                  pool.elements,
                  pool.offset);
@@ -1520,7 +1521,7 @@ bool dnaGeometryToDNA3(const dna::GeometryReader& reader,
             std::uint64_t totalFaceIndices = 0;
             for (std::uint32_t f = 0; f < numFaces; ++f)
                 totalFaceIndices += reader.getFaceVertexLayoutIndices(dnaMeshIdx, f).size();
-            if (!poolOffsetWidthGate({"dnaGeometryToDNA3", "faces", "vertex layout indices", "a face offset"},
+            if (!poolOffsetWidthGate({"dnaGeometryToDNA3", "faces", "mesh", "vertex layout indices", "a face offset"},
                                      dnaMeshIdx,
                                      totalFaceIndices)) {
                 return false;
@@ -1751,7 +1752,7 @@ bool dnaGeometryToDNA3(const dna::GeometryReader& reader,
                 totalInfluences += reader.getSkinWeightsValues(dnaMeshIdx, v).size();
             for (std::size_t h = nextHeld; h < heldInfluences.size() && heldInfluences[h].mesh == slotToMeshPid[slot]; ++h)
                 totalInfluences += heldInfluences[h].vertex < numVertices ? 1u : 0u;
-            if (!poolOffsetWidthGate({"dnaGeometryToDNA3", "vertices", "skin weights", "an influence offset"},
+            if (!poolOffsetWidthGate({"dnaGeometryToDNA3", "vertices", "mesh", "skin weights", "an influence offset"},
                                      dnaMeshIdx,
                                      totalInfluences)) {
                 return false;
@@ -1917,7 +1918,7 @@ bool dnaGeometryToDNA3(const dna::GeometryReader& reader,
                               numVerticesSourceText(vertices.source));
                 addNote(report, Report::Code::MeshComponentListsSizedApart, note);
             }
-            if (!poolOffsetWidthGate({"dnaGeometryToDNA3", "blend shape targets", "deltas", "a target offset"},
+            if (!poolOffsetWidthGate({"dnaGeometryToDNA3", "blend shape targets", "mesh", "deltas", "a target offset"},
                                      dnaMeshIdx,
                                      totalDeltas)) {
                 return false;
@@ -2132,7 +2133,7 @@ void dna3GeometryToDNA(const dna3::Fragment& fragment,
             std::snprintf(out,
                           size,
                           "UV set \"%.*s\"",
-                          static_cast<int>(std::min<n2io::LengthType>(nm.length(), 128u)),
+                          impl::printedLength<128>(nm.length()),
                           nm.data() != nullptr ? nm.data() : "");
         } else {
             std::snprintf(out, size, "a UV set id naming no UVSet");
@@ -3082,7 +3083,7 @@ bool dnaBytesToDNA3Fragment(av::ConstArrayView<char> dnaBytes,
                                      static_cast<unsigned>(g),
                                      static_cast<unsigned>(outs[r]),
                                      static_cast<unsigned>(joint),
-                                     static_cast<int>(name.size()),
+                                     impl::printedLength<128>(name.size()),
                                      name.data());
                         return false;
                     }
@@ -3107,7 +3108,7 @@ bool dnaBytesToDNA3Fragment(av::ConstArrayView<char> dnaBytes,
                                  "LOD %u and in joint group %u listed down to LOD %u; one joint's rows of one component "
                                  "are one joint group's, listed down to one LOD; refusing to convert\n",
                                  static_cast<unsigned>(joint),
-                                 static_cast<int>(name.size()),
+                                 impl::printedLength<128>(name.size()),
                                  name.data(),
                                  kComponentNames[component],
                                  static_cast<unsigned>(first.group),
@@ -3186,7 +3187,7 @@ bool dnaBytesToDNA3Fragment(av::ConstArrayView<char> dnaBytes,
                                  "importDNABytes: animated map %u \"%.*s\" has rows at LOD %u and LOD %u of "
                                  "the LOD prefix table - a map's rows live in one unit; refusing to convert\n",
                                  map,
-                                 static_cast<int>(name.size()),
+                                 impl::printedLength<128>(name.size()),
                                  name.data(),
                                  unitOfMap[map],
                                  L);
@@ -3243,7 +3244,7 @@ bool dnaBytesToDNA3Fragment(av::ConstArrayView<char> dnaBytes,
                              "importDNABytes: animated map %u \"%.*s\" has two rows for control %u over the "
                              "interval [%g, %g] - a pair's band holds one row per interval; refusing to convert\n",
                              outs[i],
-                             static_cast<int>(name.size()),
+                             impl::printedLength<128>(name.size()),
                              name.data() != nullptr ? name.data() : "",
                              ins[i],
                              static_cast<double>(froms[i]),
@@ -3273,7 +3274,7 @@ bool dnaBytesToDNA3Fragment(av::ConstArrayView<char> dnaBytes,
                                  "of LOD %u's rows - the evaluator reads a run as one interval group and the export groups a "
                                  "map's rows together; refusing to convert\n",
                                  outs[i],
-                                 static_cast<int>(name.size()),
+                                 impl::printedLength<128>(name.size()),
                                  name.data() != nullptr ? name.data() : "",
                                  ins[i],
                                  static_cast<unsigned>(L));
@@ -3550,7 +3551,13 @@ bool dnaBytesToDNA3Fragment(av::ConstArrayView<char> dnaBytes,
         return withdraw();
     }
     const auto mlRoles = legacyMLControlRolesOf(*reader, alloc);
+    if (!mlLodTablesWidthGate(*reader, mlRoles)) {
+        return withdraw();
+    }
     if (!mlJointsRotationTypeGate(*reader, mlRoles)) {
+        return withdraw();
+    }
+    if (!mlUnstorableComponentGate(*reader, mlRoles)) {
         return withdraw();
     }
     if (!mlScattersSharingAComponentGate(*reader, mlRoles, alloc)) {

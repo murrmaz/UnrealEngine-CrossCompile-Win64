@@ -4,7 +4,10 @@
 #include "CollectionManager.h"
 
 #include "Algo/Transform.h"
+#include "AssetRegistry/AssetData.h"
+#include "AssetRegistry/AssetRegistryModule.h"
 #include "Containers/Ticker.h"
+#include "Containers/VersePath.h"
 #include "CollectionContainer.h"
 #include "CollectionManagerLog.h"
 #include "CollectionManagerModule.h"
@@ -12,6 +15,7 @@
 #include "ProjectCollectionSource.h"
 #include "SourceControlPreferences.h"
 #include "Tasks/Task.h"
+#include "Verse/VersePathRegistry.h"
 
 FCollectionManager::FCollectionManager()
 	: ProjectCollectionContainer(MakeShared<FCollectionContainer>(*this, MakeShared<FProjectCollectionSource>()))
@@ -31,11 +35,34 @@ FCollectionManager::FCollectionManager()
 	InitializeCollectionContainer(StaticCastSharedRef<FCollectionContainer>(ProjectCollectionContainer));
 
 	TickFileCacheDelegateHandle = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateRaw(this, &FCollectionManager::TickFileCache), 1.0f);
+
+	// An asset change can change the asset at the Verse path of a collection item
+	IAssetRegistry& AssetRegistry = FModuleManager::LoadModuleChecked<FAssetRegistryModule>(AssetRegistryConstants::ModuleName).Get();
+	AssetRegistry.OnAssetsAdded().AddRaw(this, &FCollectionManager::HandleAssetsChanged);
+	AssetRegistry.OnAssetsRemoved().AddRaw(this, &FCollectionManager::HandleAssetsRemoved);
+	AssetRegistry.OnAssetsUpdated().AddRaw(this, &FCollectionManager::HandleAssetsChanged);
+	AssetRegistry.OnAssetsUpdatedOnDisk().AddRaw(this, &FCollectionManager::HandleAssetsChanged);
+	AssetRegistry.OnAssetRenamed().AddRaw(this, &FCollectionManager::HandleAssetRenamed);
+	AssetRegistry.OnFilesLoaded().AddRaw(this, &FCollectionManager::HandleAssetRegistryFilesLoaded);
+
+	// A Verse build adds Verse classes with no event of the asset registry
+	UE::VersePathRegistry::FVersePathRegistry::Get().OnRegistryUpdated().AddRaw(this, &FCollectionManager::HandleVersePathRegistryUpdated);
 }
 
 FCollectionManager::~FCollectionManager()
 {
 	FTSTicker::RemoveTicker(TickFileCacheDelegateHandle);
+
+	if (IAssetRegistry* AssetRegistry = IAssetRegistry::Get())
+	{
+		AssetRegistry->OnAssetsAdded().RemoveAll(this);
+		AssetRegistry->OnAssetsRemoved().RemoveAll(this);
+		AssetRegistry->OnAssetsUpdated().RemoveAll(this);
+		AssetRegistry->OnAssetsUpdatedOnDisk().RemoveAll(this);
+		AssetRegistry->OnAssetRenamed().RemoveAll(this);
+		AssetRegistry->OnFilesLoaded().RemoveAll(this);
+	}
+	UE::VersePathRegistry::FVersePathRegistry::Get().OnRegistryUpdated().RemoveAll(this);
 
 	ProjectCollectionContainer->OnCollectionCreated().RemoveAll(this);
 	ProjectCollectionContainer->OnCollectionDestroyed().RemoveAll(this);
@@ -576,12 +603,88 @@ bool FCollectionManager::TickFileCache(float InDeltaTime)
 {
 	QUICK_SCOPE_CYCLE_COUNTER(STAT_FCollectionManager_TickFileCache);
 
+	// A Verse build which changes a Verse class into another kind of path sends no event of the asset registry, so the cache would keep the class as the asset of its Verse path
+	TArray<UE::Core::FVersePath> UpdatedVersePaths;
+	if (!UpdatedVersePathHandles.IsEmpty())
+	{
+		const UE::VersePathRegistry::FVersePathRegistry& VersePathRegistry = UE::VersePathRegistry::FVersePathRegistry::Get();
+		for (const UE::VersePathRegistry::FPathHandle UpdatedVersePathHandle : UpdatedVersePathHandles)
+		{
+			UE::Core::FVersePath UpdatedVersePath;
+			if (UE::Core::FVersePath::TryMake(UpdatedVersePath, FString(VersePathRegistry.GetPath(UpdatedVersePathHandle).ToString())))
+			{
+				UpdatedVersePaths.Add(MoveTemp(UpdatedVersePath));
+			}
+		}
+		UpdatedVersePathHandles.Reset();
+	}
+
 	for (const TSharedPtr<FCollectionContainer>& CollectionContainer : CollectionContainers)
 	{
+		CollectionContainer->RequestVersePathAssetsUpdate(UpdatedVersePaths);
 		CollectionContainer->TickFileCache();
 	}
 
 	return true; // Tick again
+}
+
+void FCollectionManager::HandleAssetsChanged(TConstArrayView<FAssetData> Assets)
+{
+	for (const TSharedPtr<FCollectionContainer>& CollectionContainer : CollectionContainers)
+	{
+		for (const FAssetData& Asset : Assets)
+		{
+			CollectionContainer->RequestVersePathAssetsUpdate(Asset);
+		}
+	}
+}
+
+void FCollectionManager::HandleAssetsRemoved(TConstArrayView<FAssetData> Assets)
+{
+	for (const TSharedPtr<FCollectionContainer>& CollectionContainer : CollectionContainers)
+	{
+		CollectionContainer->ClearVersePathAssets(Assets);
+	}
+}
+
+void FCollectionManager::HandleAssetRenamed(const FAssetData& Asset, const FString& OldObjectPath)
+{
+	for (const TSharedPtr<FCollectionContainer>& CollectionContainer : CollectionContainers)
+	{
+		CollectionContainer->RequestVersePathAssetsUpdate(Asset, FSoftObjectPath(OldObjectPath));
+	}
+}
+
+void FCollectionManager::HandleAssetRegistryFilesLoaded()
+{
+	for (const TSharedPtr<FCollectionContainer>& CollectionContainer : CollectionContainers)
+	{
+		CollectionContainer->RequestVersePathItemsWithNoAssetUpdate();
+	}
+}
+
+void FCollectionManager::HandleVersePathRegistryUpdated(const UE::VersePathRegistry::FRegistryEvents& Events)
+{
+	// A Verse build which removes a Verse class sends no event of the asset registry, so the cache would keep the class as the asset of its Verse path
+	TArray<UE::Core::FVersePath> RemovedVersePaths;
+	RemovedVersePaths.Reserve(Events.RemovedPaths.Num());
+	for (const TPair<UE::VersePathRegistry::FPathHandle, UE::Core::FStrongVersePath>& RemovedPath : Events.RemovedPaths)
+	{
+		UE::Core::FVersePath RemovedVersePath;
+		if (UE::Core::FVersePath::TryMake(RemovedVersePath, FString(RemovedPath.Value.ToString())))
+		{
+			RemovedVersePaths.Add(MoveTemp(RemovedVersePath));
+		}
+	}
+
+	for (const TSharedPtr<FCollectionContainer>& CollectionContainer : CollectionContainers)
+	{
+		CollectionContainer->RequestVersePathItemsWithNoAssetUpdate();
+		CollectionContainer->RequestVersePathAssetsUpdate(RemovedVersePaths);
+	}
+
+	// The Verse path registry can send this event inside its lock, which a read of a handle takes again, so the tick reads the updated handles
+	UpdatedVersePathHandles.Append(Events.UpdatedPaths);
 }
 
 void FCollectionManager::CollectionCreated(ICollectionContainer& CollectionContainer, const FCollectionNameType& Collection)

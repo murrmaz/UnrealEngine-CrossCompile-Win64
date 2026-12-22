@@ -47,6 +47,12 @@ struct FMovieSceneSkeletalAnimationParams
 	 */
 	MOVIESCENETRACKS_API FMovieSceneSequenceTransform MakeTransform(const FFrameRate& OuterFrameRate, const TRange<FFrameNumber>& OuterRange, UAnimSequenceBase* OverrideSequence = nullptr, bool bClampToOuterRange = true, bool bForceLoop = false) const;
 
+	/**
+	 * The time range inside the animation clip that MapTimeToAnimation loops over with these section bounds, in the same
+	 * seconds; unset when the section does not loop there.
+	 */
+	MOVIESCENETRACKS_API TOptional<TRange<double>> GetLoopRange(FFrameNumber InSectionStartTime, FFrameNumber InSectionEndTime, FFrameRate InTickResolution, UAnimSequenceBase* OverrideSequence = nullptr) const;
+
 	/** The animation this section plays */
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category="Animation", meta=(AllowedClasses = "/Script/Engine.AnimSequence,/Script/Engine.AnimComposite,/Script/Engine.AnimStreamable"))
 	TObjectPtr<UAnimSequenceBase> Animation;

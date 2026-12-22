@@ -4,10 +4,12 @@
 #include "dna3algo/ValidationContext.h"
 
 #include "dna3algo/Common.h"
+#include "dna3algo/ContainmentIndex.h"
 #include "dna3algo/DeltaRows.h"
 #include "dna3algo/GUIToRawRuns.h"
 #include "dna3algo/PhaseChains.h"
 #include "dna3algo/PhaseIndex.h"
+#include "dna3algo/SlotLists.h"
 
 #include <arrayview/ArrayView.h>
 
@@ -871,6 +873,10 @@ public:
         }
     }
 
+    const Context& context() const {
+        return ctx_;
+    }
+
     // The inputs of `phase`; none for a phase the set does not key.
     impl::IdColumn inputsOf(PersistentId phase) const {
         const auto* slot = findPhase(ctx_, phase);
@@ -921,13 +927,6 @@ pma::Vector<PersistentId> baseInputsOf(const Context& ctx, const NestingReader& 
     return bases;
 }
 
-// Whether `inner`'s base inputs, two or more, are a strict subset of
-// `outer`'s.
-bool basesInside(const pma::Vector<PersistentId>& inner, const pma::Vector<PersistentId>& outer) {
-    return inner.size() >= 2u && inner.size() < outer.size() &&
-           std::includes(outer.begin(), outer.end(), inner.begin(), inner.end(), impl::idLess);
-}
-
 // A complex phase listing a corrective, and the complex phase of that
 // corrective's triplet.
 struct CorrectiveListing {
@@ -936,15 +935,11 @@ struct CorrectiveListing {
 };
 
 // The listings of every complex phase a triplet of the set reads, each
-// once, ordered by complex phase and listed phase: a complex phase several
-// triplets read is read again and its listings dropped, which costs less
-// than a set of the phases read where nothing is listed.
+// once, ordered by complex phase and listed phase: each complex phase is
+// read once, however many triplets read it.
 pma::Vector<CorrectiveListing> collectListings(const Context& ctx, const NestingReader& reader) {
     auto listings = impl::makeVec<CorrectiveListing>(ctx.alloc);
-    const auto list = [&](PersistentId complex) {
-        if (isNull(complex)) {
-            return;
-        }
+    for (const PersistentId complex : ctx.expressionIndex().complexListed) {
         const impl::IdColumn inputs = reader.inputsOf(complex);
         for (LengthType i = 0; i < inputs.length(); ++i) {
             bool keyed = false;
@@ -952,17 +947,6 @@ pma::Vector<CorrectiveListing> collectListings(const Context& ctx, const Nesting
             if (listed != nullptr && findPhase(ctx, listed->complex) != nullptr) {
                 listings.push_back(CorrectiveListing{complex, listed->complex});
             }
-        }
-    };
-    const ExpressionIndex& index = ctx.expressionIndex();
-    for (std::size_t fx = 0; fx < ctx.frames.size(); ++fx) {
-        N2IO_UNUSED(impl::forEachStatedTriplet(impl::DefinitionRoles{ctx.frames[fx].fragment->psdDefinitions()},
-                                               [&list](const impl::Triplet& triplet) {
-                                                   list(triplet.complex);
-                                                   return true;
-                                               }));
-        for (const impl::Triplet& triplet : index.tripletsByPosition[fx]) {
-            list(triplet.complex);
         }
     }
     const auto before = [](const CorrectiveListing& a, const CorrectiveListing& b) {
@@ -978,37 +962,133 @@ pma::Vector<CorrectiveListing> collectListings(const Context& ctx, const Nesting
     return listings;
 }
 
+N2IO_IGNORE_USELESS_CAST_PUSH
+
+// The base inputs of phases read one after another: phase i's end at
+// ends[i] of `ids`; `keys` their ids, ascending and distinct, once all are
+// read.
+struct FlatBases {
+    pma::Vector<PersistentId> ids;
+    pma::Vector<std::size_t> ends;
+    pma::Vector<PersistentId> keys;
+};
+
+void appendBasesOf(const NestingReader& reader, const pma::Vector<PersistentId>& phases, FlatBases* flat) {
+    for (const PersistentId phase : phases) {
+        const auto bases = baseInputsOf(reader.context(), reader, phase);
+        flat->ids.insert(flat->ids.end(), bases.begin(), bases.end());
+        flat->ends.push_back(flat->ids.size());
+    }
+}
+
+// Phases [first, last) of `flat`, each base input by its key's position.
+impl::SlotLists keyedBases(const FlatBases& flat, std::size_t first, std::size_t last) {
+    impl::SlotLists lists{flat.keys.get_allocator()};
+    for (std::size_t i = first; i < last; ++i) {
+        for (std::size_t j = i == 0u ? 0u : flat.ends[i - 1u]; j < flat.ends[i]; ++j) {
+            const auto key = std::lower_bound(flat.keys.begin(), flat.keys.end(), flat.ids[j], impl::idLess) - flat.keys.begin();
+            lists.add(static_cast<LengthType>(i - first), static_cast<LengthType>(key));
+        }
+    }
+    lists.settle(static_cast<LengthType>(last - first));
+    return lists;
+}
+
+// The base inputs of the nesting's seeds and of the phases its listings
+// list, each id by its position in `keys` (ascending, distinct): seed k's
+// at seedBases.of(k), listed phase d's, `listed` ascending, at
+// listedBases.of(d).
+struct NestingBases {
+    pma::Vector<PersistentId> keys;
+    pma::Vector<PersistentId> listed;
+    impl::SlotLists seedBases;
+    impl::SlotLists listedBases;
+};
+
+NestingBases collectNestingBases(const NestingReader& reader,
+                                 const pma::Vector<CorrectiveListing>& listings,
+                                 const pma::Vector<PersistentId>& seeds) {
+    const Context& ctx = reader.context();
+    auto listed = impl::makeVec<PersistentId>(ctx.alloc);
+    for (const CorrectiveListing& listing : listings) {
+        listed.push_back(listing.listed);
+    }
+    std::sort(listed.begin(), listed.end(), impl::idLess);
+    listed.erase(std::unique(listed.begin(), listed.end()), listed.end());
+    FlatBases flat{impl::makeVec<PersistentId>(ctx.alloc),
+                   impl::makeVec<std::size_t>(ctx.alloc),
+                   impl::makeVec<PersistentId>(ctx.alloc)};
+    appendBasesOf(reader, seeds, &flat);
+    appendBasesOf(reader, listed, &flat);
+    flat.keys.assign(flat.ids.begin(), flat.ids.end());
+    std::sort(flat.keys.begin(), flat.keys.end(), impl::idLess);
+    flat.keys.erase(std::unique(flat.keys.begin(), flat.keys.end()), flat.keys.end());
+    impl::SlotLists seedBases = keyedBases(flat, 0u, seeds.size());
+    impl::SlotLists listedBases = keyedBases(flat, seeds.size(), flat.ends.size());
+    return NestingBases{std::move(flat.keys), std::move(listed), std::move(seedBases), std::move(listedBases)};
+}
+
+// The seeds strictly inside each listed phase, found once a phase: phase
+// d's, ascending, at [offsets[d], offsets[d + 1]) of `seeds`.
+struct SeedsInside {
+    pma::Vector<std::size_t> offsets;
+    pma::Vector<LengthType> seeds;
+};
+
+SeedsInside collectSeedsInside(const NestingBases& bases, const pma::PolyAllocator<char>& alloc) {
+    impl::ContainmentIndex containment{alloc};
+    containment.settle(bases.seedBases, static_cast<LengthType>(bases.keys.size()));
+    SeedsInside inside{impl::makeVec<std::size_t>(alloc), impl::makeVec<LengthType>(alloc)};
+    auto candidates = impl::makeVec<LengthType>(alloc);
+    inside.offsets.push_back(0u);
+    for (LengthType d = 0; d < bases.listedBases.length(); ++d) {
+        const auto members = bases.listedBases.of(d);
+        const std::size_t offset = containment.collectCandidates(members, &candidates);
+        for (std::size_t c = offset; c < candidates.size(); ++c) {
+            const LengthType seed = containment.setAt(candidates[c]);
+            if (containment.holdsAll(members, seed)) {
+                inside.seeds.push_back(seed);
+            }
+        }
+        candidates.resize(offset);
+        std::sort(inside.seeds.begin() + static_cast<std::ptrdiff_t>(inside.offsets.back()), inside.seeds.end());
+        inside.offsets.push_back(inside.seeds.size());
+    }
+    return inside;
+}
+
 // The nesting graph over the complex phases that list a corrective: an
 // edge to the complex phase of each corrective listed, where it lists one
 // too, and to each such complex phase strictly inside it.
-AdjacencyMap nestingEdges(const Context& ctx,
-                          const NestingReader& reader,
+AdjacencyMap nestingEdges(const NestingReader& reader,
                           const pma::Vector<CorrectiveListing>& listings,
                           pma::Vector<PersistentId>* seeds) {
+    const Context& ctx = reader.context();
     // The listings come ordered by complex phase, so the seeds are
-    // ascending and each one's base inputs stand at its position.
-    auto seedBases = impl::makeVec<pma::Vector<PersistentId>>(ctx.alloc);
+    // ascending.
     for (const CorrectiveListing& listing : listings) {
         if (seeds->empty() || !(seeds->back() == listing.complex)) {
             seeds->push_back(listing.complex);
-            seedBases.push_back(baseInputsOf(ctx, reader, listing.complex));
         }
     }
+    const NestingBases bases = collectNestingBases(reader, listings, *seeds);
+    const SeedsInside inside = collectSeedsInside(bases, ctx.alloc);
     auto edges = impl::makeHashed<AdjacencyMap>(ctx.alloc);
     for (const CorrectiveListing& listing : listings) {
         auto& adjacent = edges[listing.complex];
         if (std::binary_search(seeds->begin(), seeds->end(), listing.listed, impl::idLess)) {
             adjacent.push_back(listing.listed);
         }
-        const auto outer = baseInputsOf(ctx, reader, listing.listed);
-        for (std::size_t k = 0; k < seeds->size(); ++k) {
-            if (basesInside(seedBases[k], outer)) {
-                adjacent.push_back((*seeds)[k]);
-            }
+        const auto d = static_cast<std::size_t>(
+            std::lower_bound(bases.listed.begin(), bases.listed.end(), listing.listed, impl::idLess) - bases.listed.begin());
+        for (std::size_t i = inside.offsets[d]; i < inside.offsets[d + 1u]; ++i) {
+            adjacent.push_back((*seeds)[static_cast<std::size_t>(inside.seeds[i])]);
         }
     }
     return edges;
 }
+
+N2IO_IGNORE_USELESS_CAST_POP
 
 // The layering of the PSD triplets is acyclic. A cycle passes a complex
 // phase listing a corrective, and between two such phases a containment
@@ -1025,7 +1105,7 @@ void checkPSDNesting(const Context& ctx, Reporter& reporter, PidToPid& chainEnds
         return;
     }
     auto seeds = impl::makeVec<PersistentId>(ctx.alloc);
-    const AdjacencyMap edges = nestingEdges(ctx, reader, listings, &seeds);
+    const AdjacencyMap edges = nestingEdges(reader, listings, &seeds);
     detectCycles(reporter, seeds, edges, IssueCode::PSDNestingCycle, "complexExpressionPhaseIds", ctx.alloc);
 }
 
@@ -1054,7 +1134,9 @@ void checkPSDTopology(const Context& ctx, Reporter& reporter) {
         checkPSDDefinitionsFrame(ctx, reporter, ctx.frames[fx]);
         checkPSDControlsFrame(ctx, reporter, ctx.frames[fx], correctiveToDefinition, drivenByControl, chainEnds);
     }
-    checkPSDNesting(ctx, reporter, chainEnds);
+    if (reporter.keepWalking()) {
+        checkPSDNesting(ctx, reporter, chainEnds);
+    }
 }
 
 void checkControls(const Context& ctx, Reporter& reporter) {

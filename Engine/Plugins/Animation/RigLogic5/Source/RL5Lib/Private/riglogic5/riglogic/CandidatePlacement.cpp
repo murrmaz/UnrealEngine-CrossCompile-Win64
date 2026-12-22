@@ -135,6 +135,112 @@ std::uint32_t cycleMember(const StepLists<std::uint32_t>& before, const Vector<s
     return current;
 }
 
+namespace {
+
+constexpr std::uint32_t kUnentered = ~std::uint32_t{0u};
+
+// A candidate the walk entered and the place in its list of the next candidate it follows.
+struct WalkFrame {
+    std::uint32_t candidate;
+    std::uint32_t next;
+};
+
+// Tarjan's walk without recursion over the unplaced candidates, a frame per candidate entered.
+struct CycleWalk {
+    const StepLists<std::uint32_t>& before;
+    const Vector<std::uint32_t>& position;
+    std::uint32_t numCandidates;
+    std::uint32_t numEntered;
+    Vector<std::uint8_t> members;
+    Vector<std::uint32_t> entered;
+    Vector<std::uint32_t> lowest;
+    Vector<std::uint8_t> stacked;
+    Vector<std::uint32_t> stack;
+    Vector<WalkFrame> frames;
+
+    CycleWalk(const StepLists<std::uint32_t>& before_, const Vector<std::uint32_t>& position_, MemoryResource* memRes) :
+        before(before_),
+        position(position_),
+        numCandidates{static_cast<std::uint32_t>(position_.size())},
+        numEntered{},
+        members{numCandidates, std::uint8_t{0u}, memRes},
+        entered{numCandidates, kUnentered, memRes},
+        lowest{numCandidates, 0u, memRes},
+        stacked{numCandidates, std::uint8_t{0u}, memRes},
+        stack{memRes},
+        frames{memRes} {
+    }
+
+    void enter(std::uint32_t candidate) {
+        entered[candidate] = numEntered;
+        lowest[candidate] = numEntered;
+        ++numEntered;
+        stack.push_back(candidate);
+        stacked[candidate] = 1u;
+        frames.push_back(WalkFrame{candidate, 0u});
+    }
+
+    // Follows the top frame's next unplaced candidate, entering it where it is new.
+    void follow(std::uint32_t current, std::uint32_t next) {
+        if (position[next] != numCandidates) {
+            return;
+        }
+        if (entered[next] == kUnentered) {
+            enter(next);
+        } else if (stacked[next] != 0u) {
+            lowest[current] = std::min(lowest[current], entered[next]);
+        }
+    }
+
+    // Leaves `current`, whose list is walked; where it heads a strongly connected set, marks the set's members on a cycle.
+    void leave(std::uint32_t current, ConstArrayView<std::uint32_t> followed) {
+        frames.pop_back();
+        if (!frames.empty()) {
+            const std::uint32_t caller = frames.back().candidate;
+            lowest[caller] = std::min(lowest[caller], lowest[current]);
+        }
+        if (lowest[current] != entered[current]) {
+            return;
+        }
+        std::size_t top = stack.size() - 1ul;
+        while (stack[top] != current) {
+            --top;
+        }
+        const bool cyclic =
+            (stack.size() - top > 1ul) || (std::find(followed.begin(), followed.end(), current) != followed.end());
+        for (std::size_t s = top; s < stack.size(); ++s) {
+            stacked[stack[s]] = 0u;
+            members[stack[s]] = cyclic ? std::uint8_t{1u} : std::uint8_t{0u};
+        }
+        stack.resize(top);
+    }
+
+    void walkFrom(std::uint32_t root) {
+        enter(root);
+        while (!frames.empty()) {
+            const std::uint32_t current = frames.back().candidate;
+            const ConstArrayView<std::uint32_t> followed = before.of(current);
+            if (frames.back().next < followed.size()) {
+                follow(current, followed[frames.back().next++]);
+            } else {
+                leave(current, followed);
+            }
+        }
+    }
+};
+
+}  // namespace
+
+Vector<std::uint8_t> candidatesOnCycles(const StepLists<std::uint32_t>& before, const Vector<std::uint32_t>& position) {
+    CycleWalk walk{before, position, before.values.get_allocator().getMemoryResource()};
+    for (std::uint32_t root = 0u; root < walk.numCandidates; ++root) {
+        if ((position[root] == walk.numCandidates) && (walk.entered[root] == kUnentered)) {
+            walk.walkFrom(root);
+        }
+    }
+    return std::move(walk.members);
+}
+
 // A Prepare chunk declaring reads and not yet split on the cycle through `member`, which `cycleMember` found:
 // the walk it took, from `member` on, closes there. The number of candidates where the cycle holds none.
 static std::uint32_t prepareOnCycle(const SplitPlacement& placing, std::uint32_t member) {
@@ -148,6 +254,17 @@ static std::uint32_t prepareOnCycle(const SplitPlacement& placing, std::uint32_t
     return static_cast<std::uint32_t>(placing.split.size());
 }
 
+// Splits every Prepare chunk declaring reads in `placing`'s `before`: the cycles it then holds are those no split opens,
+// whichever cycle the placing met first.
+static void splitEveryPrepare(SplitPlacement* placing) {
+    for (std::uint32_t candidate = 0u; candidate < placing->split.size(); ++candidate) {
+        if (readingPrepare(*placing, candidate)) {
+            placing->split[candidate] = 1u;
+        }
+    }
+    placing->before->retain(FollowedAsPlaced{*placing});
+}
+
 bool placeAroundPrepares(SplitPlacement* placing, std::uint32_t blocked) {
     const StepLists<std::uint32_t>& before = *placing->before;
     placing->declared.values.assign(before.values.begin(), before.values.end());
@@ -157,6 +274,7 @@ bool placeAroundPrepares(SplitPlacement* placing, std::uint32_t blocked) {
     while (true) {
         const std::uint32_t prepare = prepareOnCycle(*placing, member);
         if (prepare == placing->split.size()) {
+            splitEveryPrepare(placing);
             return false;
         }
         placing->split[prepare] = 1u;

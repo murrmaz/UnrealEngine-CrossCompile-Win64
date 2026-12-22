@@ -148,7 +148,7 @@ bool FMaterialAsyncCacheTracker::BeginTranslationLookup(FMaterial& Material, con
 	Remove(Material);
 
 	const uint64 Token = NextToken++;
-	TSharedPtr<FMaterialTranslationAsyncLookup> Lookup = BeginMaterialTranslationAsyncLookup(Material, ShaderMapId, [Token]()
+	TSharedPtr<FMaterialTranslationAsyncLookup> Lookup = MaterialTranslation::BeginMaterialTranslationAsyncLookup(Material, ShaderMapId, [Token]()
 	{
 		FMaterialAsyncCacheTracker::Get().MarkReady(Token);
 	});
@@ -249,7 +249,7 @@ bool FMaterialAsyncCacheTracker::IsAsyncWorkComplete(const FMaterial& Material) 
 	}
 
 	const FEntry& Entry = Entries.FindChecked(&Material);
-	return !Entry.TranslationLookup || IsMaterialTranslationAsyncLookupComplete(*Entry.TranslationLookup);
+	return !Entry.TranslationLookup || MaterialTranslation::IsMaterialTranslationAsyncLookupComplete(*Entry.TranslationLookup);
 }
 
 bool FMaterialAsyncCacheTracker::BeginFinish(const FMaterial& Material)

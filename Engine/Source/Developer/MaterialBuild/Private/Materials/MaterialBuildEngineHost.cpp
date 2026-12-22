@@ -17,7 +17,7 @@
 #include "MaterialShared.h"
 #include "Materials/MaterialExpressionMaterialFunctionCall.h"
 #include "Materials/MaterialExpressionTextureBase.h"
-#include "Materials/Translation/MaterialTranslateParams.h"
+#include "Materials/Translation/MaterialTranslator.h"
 #include "UObject/Package.h"
 #include "UObject/UObjectHash.h"
 

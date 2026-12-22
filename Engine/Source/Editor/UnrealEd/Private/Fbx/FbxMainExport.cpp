@@ -1658,6 +1658,7 @@ FbxSurfaceMaterial* FFbxExporter::ExportNamedMaterial(const FName MaterialName, 
 	}
 
 	UFbxExportOption* FbxExportOptions = GetExportOptions();
+	FFbxMaterialExportUtilities::FMaterialAnalysisCache MaterialAnalysisCache;
 
 	// Fill in the profile_COMMON effect with the material information.
 	//Fill the texture or constant
@@ -1671,7 +1672,8 @@ FbxSurfaceMaterial* FFbxExporter::ExportNamedMaterial(const FName MaterialName, 
 					Scene, FbxMaterial, FbxSurfaceMaterial::sDiffuse,
 					MP_BaseColor, MaterialInterface, MaterialIndex,
 					BakingMeshData, 
-					ExportFolderPath);
+					ExportFolderPath,
+					MaterialAnalysisCache);
 			}
 			else
 			{
@@ -1690,7 +1692,8 @@ FbxSurfaceMaterial* FFbxExporter::ExportNamedMaterial(const FName MaterialName, 
 					Scene, FbxMaterial, FbxSurfaceMaterial::sEmissive,
 					MP_EmissiveColor, MaterialInterface, MaterialIndex,
 					BakingMeshData,
-					ExportFolderPath);
+					ExportFolderPath,
+					MaterialAnalysisCache);
 			}
 			else
 			{
@@ -1714,7 +1717,8 @@ FbxSurfaceMaterial* FFbxExporter::ExportNamedMaterial(const FName MaterialName, 
 						Scene, FbxMaterial, FbxSurfaceMaterial::sTransparentColor,
 						MP_Opacity, MaterialInterface, MaterialIndex,
 						BakingMeshData,
-						ExportFolderPath);
+						ExportFolderPath,
+					MaterialAnalysisCache);
 				}
 				else
 				{
@@ -1734,7 +1738,8 @@ FbxSurfaceMaterial* FFbxExporter::ExportNamedMaterial(const FName MaterialName, 
 						Scene, FbxMaterial, FbxSurfaceMaterial::sTransparencyFactor,
 						MP_OpacityMask, MaterialInterface, MaterialIndex,
 						BakingMeshData,
-						ExportFolderPath);
+						ExportFolderPath,
+					MaterialAnalysisCache);
 				}
 				else
 				{
@@ -1757,7 +1762,8 @@ FbxSurfaceMaterial* FFbxExporter::ExportNamedMaterial(const FName MaterialName, 
 						Scene, FbxMaterial, FbxSurfaceMaterial::sNormalMap,
 						MP_Normal, MaterialInterface, MaterialIndex,
 						BakingMeshData,
-						ExportFolderPath);
+						ExportFolderPath,
+					MaterialAnalysisCache);
 				}
 			}
 		}

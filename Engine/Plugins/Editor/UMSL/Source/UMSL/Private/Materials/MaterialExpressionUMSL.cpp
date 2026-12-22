@@ -535,16 +535,6 @@ static bool SetParameterValueFromMetadata(FParameter& Parameter, const FMaterial
 	}
 }
 
-static MIR::EPrecisionFlags GetPrecisionFlags(EMaterialExpressionPrecision Precision)
-{
-	switch (Precision)
-	{
-		case EMaterialExpressionPrecision::Full: return MIR::EPrecisionFlags::FullRequested;
-		case EMaterialExpressionPrecision::Half: return MIR::EPrecisionFlags::HalfRequested;
-		default:                                 return MIR::EPrecisionFlags::None;
-	}
-}
-
 // Emits the value of a parameter the code reads, like a parameter expression of its type, marked up with its precision
 // like the output of one. Vector and double vector parameters are float4s and double4s: the code reads as many
 // components as the type has.
@@ -561,7 +551,7 @@ static MIR::FValueRef EmitParameter(FMaterialEmitter& Em, const FParameter& Para
 	{
 		Value = Em.Cast(Value, NumDoubleComponents == 1 ? MIR::FType::MakeDoubleScalar() : MIR::FType::MakeDoubleVector(NumDoubleComponents));
 	}
-	return Parameter.SupportsPrecision() ? Em.ApplyPrecisionMarkup(Value, GetPrecisionFlags(Parameter.Precision)) : Value;
+	return Parameter.SupportsPrecision() ? Em.ApplyPrecisionMarkup(Value, MaterialTranslation::GetPrecisionFlags(Parameter.Precision)) : Value;
 }
 
 // Emits the CurveAtlasRow parameter Parameter, an object whose curve the code samples, e.g. Gradient.Sample(Time). Its row
@@ -578,7 +568,7 @@ static MIR::FValueRef EmitCurveAtlasRow(FMaterialEmitter& Em, const FParameter& 
 		return Row;
 	}
 	return Em.Object({ .Kind = EMaterialObject::CurveAtlasRow, .Asset = Parameter.Atlas.Get(), .ParameterName = Parameter.Name, .Value = Row,
-		.Precision = GetPrecisionFlags(Parameter.Precision) });
+		.Precision = MaterialTranslation::GetPrecisionFlags(Parameter.Precision) });
 }
 
 // The type of the values of an input declared DeclaredType, void for an input of unknown type and for material

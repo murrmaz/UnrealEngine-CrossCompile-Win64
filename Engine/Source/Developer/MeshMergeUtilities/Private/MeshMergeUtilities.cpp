@@ -14,10 +14,8 @@
 
 #include "Misc/PackageName.h"
 #include "MaterialUtilities.h"
-#include "MaterialCompiler.h"
-#include "Materials/MaterialExpressionCustom.h"
-#include "Materials/MaterialExpressionObjectBounds.h"
-#include "Materials/MaterialExpressionObjectRadius.h"
+#include "Materials/Translation/MaterialTranslationQueries.h"
+#include "MIR/MIRModule.h"
 #include "Materials/MaterialTexelDensity.h"
 #include "Materials/MaterialInstanceConstant.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -33,7 +31,6 @@
 #include "Materials/Material.h"
 #include "Materials/MaterialInstanceConstant.h"
 #include "Materials/MaterialInstanceDynamic.h"
-#include "Materials/MaterialInterfaceBuildData.h"
 #include "Materials/MaterialUpdateContext.h"
 #include "Misc/ScopedSlowTask.h"
 #include "Modules/ModuleManager.h"
@@ -569,170 +566,42 @@ void FMeshMergeUtilities::BakeMaterialsForMesh(UStaticMesh* StaticMesh) const
 }
 
 
-/** Records the primitive and local-position data read by the material expressions it compiles, which the material analysis does not report. */
-class FPrimitiveDataUsageCompiler : public FProxyMaterialCompiler
-{
-public:
-	using FProxyMaterialCompiler::FProxyMaterialCompiler;
-
-	/** Whether Local Position is read, which material analysis does not report when analytic derivatives are disabled. */
-	bool bUsesLocalPosition = false;
-
-	/** Whether the local bounds are read. They are the same for every instance of a mesh. */
-	bool bUsesLocalBounds = false;
-
-	/** Whether data that depends on where the primitive is in the world is read. */
-	bool bUsesWorldSpaceData = false;
-
-	virtual int32 LocalPosition(EPositionIncludedOffsets IncludedOffsets, ELocalPositionOrigin OriginType) override
-	{
-		bUsesLocalPosition = true;
-		return Compiler->LocalPosition(IncludedOffsets, OriginType);
-	}
-
-	virtual int32 ObjectLocalBounds(int32 OutputIndex) override
-	{
-		bUsesLocalBounds = true;
-		return Compiler->ObjectLocalBounds(OutputIndex);
-	}
-
-	virtual int32 InstanceLocalBounds(int32 OutputIndex) override
-	{
-		bUsesLocalBounds = true;
-		return Compiler->InstanceLocalBounds(OutputIndex);
-	}
-
-	virtual int32 PreSkinnedLocalBounds(int32 OutputIndex) override
-	{
-		bUsesLocalBounds = true;
-		return Compiler->PreSkinnedLocalBounds(OutputIndex);
-	}
-
-	virtual int32 CustomExpression(UMaterialExpressionCustom* Custom, int32 OutputIndex, TArray<int32>& CompiledInputs) override
-	{
-		// The engine's ObjectLocalBounds material function reads the bounds from a custom expression
-		if (Custom->Code.Contains(TEXT("GetPrimitiveData(Parameters).LocalObjectBounds")))
-		{
-			bUsesLocalBounds = true;
-		}
-		return Compiler->CustomExpression(Custom, OutputIndex, CompiledInputs);
-	}
-
-	virtual int32 ObjectWorldPosition(EPositionOrigin OriginType) override
-	{
-		bUsesWorldSpaceData = true;
-		return Compiler->ObjectWorldPosition(OriginType);
-	}
-
-	virtual int32 ActorWorldPosition(EPositionOrigin OriginType) override
-	{
-		bUsesWorldSpaceData = true;
-		return Compiler->ActorWorldPosition(OriginType);
-	}
-
-	virtual int32 ObjectOrientation() override
-	{
-		bUsesWorldSpaceData = true;
-		return Compiler->ObjectOrientation();
-	}
-
-	virtual int32 CallExpression(FMaterialExpressionKey ExpressionKey, FMaterialCompiler* InCompiler) override
-	{
-		// Object Radius and Object Bounds are compiled from external code declarations instead of a function of the compiler
-		const UMaterialExpression* Expression = ExpressionKey.Expression;
-		if (Expression && (Expression->IsA<UMaterialExpressionObjectRadius>() || Expression->IsA<UMaterialExpressionObjectBounds>()))
-		{
-			bUsesWorldSpaceData = true;
-		}
-		return FProxyMaterialCompiler::CallExpression(ExpressionKey, InCompiler);
-	}
-
-	// FProxyMaterialCompiler leaves these to its subclasses
-	virtual int32 ReflectionAboutCustomWorldNormal(int32 CustomWorldNormal, int32 bNormalizeCustomWorldNormal) override
-	{
-		return Compiler->ReflectionAboutCustomWorldNormal(CustomWorldNormal, bNormalizeCustomWorldNormal);
-	}
-
-	virtual int32 ParticleRelativeTime() override
-	{
-		return Compiler->ParticleRelativeTime();
-	}
-
-	virtual int32 ParticleMotionBlurFade() override
-	{
-		return Compiler->ParticleMotionBlurFade();
-	}
-
-	virtual int32 ParticleRandom() override
-	{
-		return Compiler->ParticleRandom();
-	}
-
-	virtual int32 ParticleDirection() override
-	{
-		return Compiler->ParticleDirection();
-	}
-
-	virtual int32 ParticleSpeed() override
-	{
-		return Compiler->ParticleSpeed();
-	}
-
-	virtual int32 ParticleSize() override
-	{
-		return Compiler->ParticleSize();
-	}
-
-	virtual int32 ParticleSpriteRotation() override
-	{
-		return Compiler->ParticleSpriteRotation();
-	}
-
-	virtual int32 VertexInterpolator(uint32 InterpolatorIndex) override
-	{
-		return Compiler->VertexInterpolator(InterpolatorIndex);
-	}
-
-	virtual int32 MaterialBakingWorldPosition() override
-	{
-		return Compiler->MaterialBakingWorldPosition();
-	}
-};
-
 static FMaterialDataUsage DetermineMaterialDataUsage(UMaterialInterface* Material, const UMaterialOptions* MaterialOptions)
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(DetermineMaterialDataUsage);
 
 	FMaterialDataUsage Usage;
+	if (!Material || !MaterialOptions)
+	{
+		return Usage;
+	}
+
+	MIR::FModule Module;
+	if (!MaterialTranslation::BuildMaterialModule(*Material, GMaxRHIShaderPlatform, Module, /*bForceRecompileIfMissing=*/true))
+	{
+		UE_LOGF(LogMeshMerging, Warning, "Failed to build MIR for material '%ls' during mesh merge analysis; conservatively assuming per-vertex, vertex, and world-space data are used.", *Material->GetPathName());
+		Usage.bUsesPerVertexData = true;
+		Usage.bUsesVertexData = true;
+		Usage.bUsesWorldSpaceData = true;
+		return Usage;
+	}
 
 	for (const FPropertyEntry& Entry : MaterialOptions->Properties)
 	{
 		// Don't have to check a property if the result is going to be constant anyway
 		if (!Entry.bUseConstantValue && Entry.Property != MP_MAX)
 		{
-			bool bUsesLocalPosition = false;
-			bool bUsesLocalBounds = false;
-			bool bUsesWorldSpacePrimitiveData = false;
-
 			FMaterialAnalysisResult Result;
-			Material->GetPartial<FMaterialInterfaceBuildData>().AnalyzeMaterialCompilationInCallback([Material, Property = Entry.Property, &bUsesLocalPosition, &bUsesLocalBounds, &bUsesWorldSpacePrimitiveData](FMaterialCompiler* Compiler)
-			{
-				FPrimitiveDataUsageCompiler UsageCompiler(Compiler);
-				UsageCompiler.SetMaterialProperty(Property, SF_NumFrequencies, false);
-				Material->GetPartial<FMaterialInterfaceBuildData>().CompileProperty(&UsageCompiler, Property);
+			MaterialTranslation::FMaterialPrimitiveDataUsage PrimitiveData;
+			MaterialTranslation::AnalyzeMaterialProperty(Module, Entry.Property, Result, &PrimitiveData);
 
-				bUsesLocalPosition = UsageCompiler.bUsesLocalPosition;
-				bUsesLocalBounds = UsageCompiler.bUsesLocalBounds;
-				bUsesWorldSpacePrimitiveData = UsageCompiler.bUsesWorldSpaceData;
-			}, Result);
+			const int32 NumTextureCoordinates = Result.TextureCoordinates.FindLast(true) + 1;
 
-			int32 NumTextureCoordinates = Result.TextureCoordinates.FindLast(true) + 1;
-
-			const bool bPropertyUsesPerVertexData = Result.bRequiresVertexData || NumTextureCoordinates > 1 || bUsesLocalPosition;
+			const bool bPropertyUsesPerVertexData = Result.bRequiresVertexData || NumTextureCoordinates > 1;
 			Usage.bUsesPerVertexData |= bPropertyUsesPerVertexData;
 			// The baker is only given the primitive data of a component along with its mesh data
-			Usage.bUsesVertexData |= bPropertyUsesPerVertexData || bUsesLocalBounds || bUsesWorldSpacePrimitiveData;
-			Usage.bUsesWorldSpaceData |= Result.bRequiresWorldPosition || bUsesWorldSpacePrimitiveData;
+			Usage.bUsesVertexData |= bPropertyUsesPerVertexData || PrimitiveData.bUsesLocalBounds || PrimitiveData.bUsesWorldSpaceData;
+			Usage.bUsesWorldSpaceData |= Result.bRequiresWorldPosition || PrimitiveData.bUsesWorldSpaceData;
 
 			if (Usage.bUsesPerVertexData && Usage.bUsesVertexData && Usage.bUsesWorldSpaceData)
 			{

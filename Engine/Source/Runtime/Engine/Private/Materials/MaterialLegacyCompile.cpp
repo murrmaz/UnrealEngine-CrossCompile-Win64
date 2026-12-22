@@ -48,33 +48,6 @@ static uint16 GetMIRSamplerEstimateBias()
 #endif // WITH_EDITOR
 
 #if WITH_EDITOR
-void FMaterialInterfaceBuildData::AnalyzeMaterialProperty(EMaterialProperty InProperty, int32& OutNumTextureCoordinates, bool& bOutRequiresVertexData)
-{
-	FMaterialAnalysisResult Result;
-	AnalyzeMaterialPropertyEx(InProperty, Result);
-
-	OutNumTextureCoordinates = Result.TextureCoordinates.FindLast(true) + 1;
-	bOutRequiresVertexData = Result.bRequiresVertexData;
-}
-
-void FMaterialInterfaceBuildData::AnalyzeMaterialPropertyEx(EMaterialProperty InProperty, FMaterialAnalysisResult& OutResult)
-{
-	AnalyzeMaterialCompilationInCallback([this, InProperty](FMaterialCompiler* Compiler)
-	{
-		Compiler->SetMaterialProperty(InProperty);
-		CompileProperty(Compiler, InProperty);
-	}, OutResult);
-}
-
-void FMaterialInterfaceBuildData::AnalyzeMaterialCustomOutput(UMaterialExpressionCustomOutput* InCustomOutput, int32 InOutputIndex, FMaterialAnalysisResult& OutResult)
-{
-	AnalyzeMaterialCompilationInCallback([InCustomOutput, InOutputIndex](FMaterialCompiler* Compiler)
-	{
-		Compiler->SetMaterialProperty(MP_MAX, InCustomOutput->GetShaderFrequency(InOutputIndex));
-		InCustomOutput->Compile(Compiler, InOutputIndex);
-	}, OutResult);
-}
-
 void FMaterialInterfaceBuildData::AnalyzeMaterialCompilationInCallback(TFunctionRef<void(FMaterialCompiler*)> InCompilationCallback, FMaterialAnalysisResult& OutResult)
 {
 	UMaterialInterface& Material = GetOwner();
@@ -428,48 +401,6 @@ void FMaterialInterfaceBuildData::AnalyzeMaterialTranslationOutput(
 	{
 		OutResult.SamplerEstimateBias = 0;
 	}
-}
-
-bool FMaterialInterfaceBuildData::IsTextureReferencedByProperty(EMaterialProperty InProperty, const UTexture* InTexture)
-{
-	UMaterialInterface& Material = GetOwner();
-
-	class FFindTextureVisitor : public IMaterialExpressionVisitor
-	{
-	public:
-		explicit FFindTextureVisitor(const UTexture* InTexture) : Texture(InTexture), FoundTexture(false) {}
-
-		virtual EMaterialExpressionVisitResult Visit(UMaterialExpression* InExpression) override
-		{
-			const UMaterialExpression::ReferencedTextureArray ReferencedTextures = InExpression->GetReferencedTextures();
-			if (ReferencedTextures.Contains(Texture))
-			{
-				FoundTexture = true;
-				return MVR_STOP;
-			}
-			return MVR_CONTINUE;
-		}
-
-		const UTexture* Texture;
-		bool FoundTexture;
-	};
-
-	FMaterialResource* MaterialResource = Material.GetMaterialResource(GMaxRHIShaderPlatform);
-	if (!MaterialResource)
-	{
-		return false;
-	}
-
-	FMaterialCompilationOutput TempOutput;
-	FMaterialShaderMapId ShaderMapID;
-	MaterialResource->BuildShaderMapId(ShaderMapID, nullptr);
-	FStaticParameterSet StaticParamSet;
-	MaterialResource->GetStaticParameterSet(StaticParamSet);
-	FHLSLMaterialTranslator MaterialTranslator(MaterialResource, TempOutput, StaticParamSet, GMaxRHIShaderPlatform, MaterialResource->GetQualityLevel(), GMaxRHIFeatureLevel);
-
-	FFindTextureVisitor Visitor(InTexture);
-	MaterialTranslator.VisitExpressionsForProperty(InProperty, Visitor);
-	return Visitor.FoundTexture;
 }
 
 #endif // WITH_EDITOR

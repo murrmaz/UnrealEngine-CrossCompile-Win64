@@ -1240,7 +1240,7 @@ static void WriteTestData(void* Ptr, int32 Width, int32 Height, int32 Stride, ui
 		uint8* Pixel = Row;
 		for (int32 X = 0; X < Width; ++X)
 		{
-			uint8 TextureColor[16];
+			uint8 TextureColor[16] = {};
 			FLinearColor LinearColor(X * ColorMultiplier, Y * ColorMultiplier, MipIndex * ColorMultiplier, SliceIndex * ColorMultiplier);
 			ConvertLinearColorToTextureColor(TextureColor, PixelFormat, LinearColor);
 			FMemory::Memcpy(Pixel, TextureColor, BytesPerPixel);

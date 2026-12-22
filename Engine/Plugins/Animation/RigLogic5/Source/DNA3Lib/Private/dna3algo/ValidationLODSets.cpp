@@ -39,10 +39,6 @@ struct StoredSets {
     n2io::Buffer<const dna3::LODRange> lodGaps;
 };
 
-bool noLOD(const dna3::LODRange& span) {
-    return span.first == dna3::kNoLOD.first && span.last == dna3::kNoLOD.last;
-}
-
 // Whether the gap pool is packed: the two columns as long as `lodSpans`, or
 // both empty exactly when the pool is; each offset the sum of the lengths
 // before it, and the pool their whole sum; the first violation reported.

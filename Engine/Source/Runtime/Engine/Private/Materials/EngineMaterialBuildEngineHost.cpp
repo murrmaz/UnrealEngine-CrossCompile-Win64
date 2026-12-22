@@ -38,7 +38,7 @@
 #include "Materials/MaterialShaderMapKey.h"
 #include "Materials/MaterialSharedBuild.h"
 #include "Materials/MaterialUpdateContext.h"
-#include "Materials/Translation/MaterialTranslateParams.h"
+#include "Materials/Translation/MaterialTranslator.h"
 #include "ObjectCacheContext.h"
 #include "RendererInterface.h"
 #include "ShaderCompiler.h"

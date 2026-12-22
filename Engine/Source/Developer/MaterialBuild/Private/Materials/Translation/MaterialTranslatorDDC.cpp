@@ -17,7 +17,8 @@
 #include "MaterialShaderType.h"
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialShaderMapKey.h"
-#include "Materials/Translation/ITextureKindTranslator.h"
+#include "Materials/Translation/MaterialTranslator_MIR.h"
+#include "Materials/Translation/MaterialTextureKindTranslation.h"
 #include "Misc/Optional.h"
 #include "Misc/ScopeLock.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
@@ -29,6 +30,112 @@
 #include "Templates/SharedPointer.h"
 #include "Templates/Tuple.h"
 #include "Templates/TypeHash.h"
+
+// A MIR translation record decoded for the running platform, so a translation consuming it does no decoding on the game thread.
+struct FDecodedMIRTranslation
+{
+	FMaterialCompilationOutput CompilationOutput;
+	TMap<FString, FString> ShaderStringParameters;
+	FShaderCompilerEnvironment Environment;
+};
+
+// Changes whenever a global setting the MIR translation DDC key reads may have changed: a console variable value, or what an
+// other-platform lookup resolves to, which is how shader platforms other than the running one read theirs.
+struct FMIRTranslationKeySettingsGeneration
+{
+	static FMIRTranslationKeySettingsGeneration GetCurrent()
+	{
+		FMIRTranslationKeySettingsGeneration Generation;
+		Generation.ConsoleVariables = GetConsoleVariableChangeGeneration();
+#if ALLOW_OTHER_PLATFORM_CONFIG
+		Generation.OtherPlatformConsoleVariables = ConsoleVariablePlatformMapping::GetOtherPlatformCVarGeneration();
+#endif
+		return Generation;
+	}
+
+	bool operator==(const FMIRTranslationKeySettingsGeneration& Other) const
+	{
+		return ConsoleVariables == Other.ConsoleVariables && OtherPlatformConsoleVariables == Other.OtherPlatformConsoleVariables;
+	}
+
+	uint64 ConsoleVariables = 0;
+	uint32 OtherPlatformConsoleVariables = 0;
+};
+
+// A MIR translation lookup started by BeginMaterialTranslationAsyncLookup, shared by the materials that began caching the same
+// shader map. Destroying it cancels the request, which waits for the callback.
+struct FMaterialTranslationAsyncLookup
+{
+	FMaterialTranslationAsyncLookup(const FIoHash& InKeyHash, const FIoHash& InShaderParametersHash, const FMIRTranslationKeySettingsGeneration& InSettingsGeneration)
+		: KeyHash(InKeyHash)
+		, ShaderParametersHash(InShaderParametersHash)
+		, SettingsGeneration(InSettingsGeneration)
+	{
+	}
+
+	// Cancelling still runs the request's callback, which completes this lookup: do it while Lock and the callbacks are alive.
+	~FMaterialTranslationAsyncLookup()
+	{
+		RequestOwner.Cancel();
+	}
+	UE_NONCOPYABLE(FMaterialTranslationAsyncLookup);
+
+	// Runs OnComplete once the lookup completed, right away if it already has.
+	void AddOnComplete(TUniqueFunction<void()>&& OnComplete)
+	{
+		{
+			FScopeLock ScopeLock(&Lock);
+			if (!bCompleted)
+			{
+				OnCompleteCallbacks.Add(MoveTemp(OnComplete));
+				return;
+			}
+		}
+		OnComplete();
+	}
+
+	void Complete()
+	{
+		TArray<TUniqueFunction<void()>, TInlineAllocator<1>> Callbacks;
+		{
+			FScopeLock ScopeLock(&Lock);
+			bCompleted = true;
+			Callbacks = MoveTemp(OnCompleteCallbacks);
+		}
+		for (TUniqueFunction<void()>& Callback : Callbacks)
+		{
+			Callback();
+		}
+	}
+
+	// Whether the lookup completed without a record. Another material beginning the same shader map then looks it up again: one of
+	// those sharing this lookup may have translated and stored it since.
+	bool IsCompletedMiss()
+	{
+		FScopeLock ScopeLock(&Lock);
+		return bCompleted && !Record.IsSet();
+	}
+
+	FIoHash KeyHash;
+	// The inputs KeyHash was hashed from besides the shader map id, see FindOrComputeMIRTranslationDDCKeyHash.
+	FIoHash ShaderParametersHash;
+	FMIRTranslationKeySettingsGeneration SettingsGeneration;
+
+	// Set by the DDC callback on a hit. Read on the game thread only after RequestOwner.Wait, which waits for the callback.
+	TOptional<UE::DerivedData::FCacheRecord> Record;
+	// Record decoded by the callback for the running platform, unless decoding failed. Same access rules as Record.
+	TUniquePtr<FDecodedMIRTranslation> Decoded;
+	UE::DerivedData::FRequestOwner RequestOwner{ UE::DerivedData::EPriority::Highest };
+
+private:
+	FCriticalSection Lock;
+	TArray<TUniqueFunction<void()>, TInlineAllocator<1>> OnCompleteCallbacks;
+	bool bCompleted = false;
+};
+
+
+namespace MaterialTranslation
+{
 
 static UE::DerivedData::FCacheBucket const GMaterialIRTranslationDDCBucket = UE::DerivedData::FCacheBucket(TEXT("MaterialIRTranslation"));
 static UE::DerivedData::FValueId const GMaterialIRCompilationOutputId      = UE::DerivedData::FValueId::FromName("FMaterialIR_CompilationOutput");
@@ -43,7 +150,7 @@ static TAutoConsoleVariable<bool> CVarPrefetchTranslationDDC(
 	ECVF_Default);
 
 // Same policy as the legacy translator (HLSLMaterialTranslator.cpp:1200-1208).
-bool MaterialTranslation::IsMIRTranslationDDCAllowed(const FMaterial& Material)
+bool IsMIRTranslationDDCAllowed(const FMaterial& Material)
 {
 	static bool const bNoMaterialTranslationDDC = FParse::Param(FCommandLine::Get(), TEXT("nomaterialtranslationddc"));
 	return !bNoMaterialTranslationDDC && !Material.IsPreview() && Material.IsPersistent();
@@ -66,7 +173,7 @@ static FIoHash ComputeMIRTranslationDDCKeyHash(const FMaterialShaderMapId& Shade
 	GMaterialIRTranslationDDCVersion.AppendString(MirKeyBuilder, EGuidFormats::Digits);
 	// Translations with a default translator can produce different results, so they get their own keys. Keys of
 	// translations with the installed translators have no suffix.
-	if (MaterialTranslation::IsUsingDefaultTranslators())
+	if (Private::IsUsingDefaultTranslators())
 	{
 		MirKeyBuilder << UTF8TEXTVIEW("_DefaultTranslators");
 	}
@@ -161,42 +268,39 @@ static UE::DerivedData::FCacheRecord BuildMIRTranslationRecord(
 	return RecordBuilder.Build();
 }
 
-namespace
+// Overlaps the MIR translation DDC lookups of a bulk recompile instead of blocking on one round trip per material.
+// Alive on the game thread for the duration of CacheWithMaterialTranslationPrefetch.
+struct FMaterialTranslationPrefetchBatch
 {
-	// Overlaps the MIR translation DDC lookups of a bulk recompile instead of blocking on one round trip per material.
-	// Alive on the game thread for the duration of CacheWithMaterialTranslationPrefetch.
-	struct FMaterialTranslationPrefetchBatch
+	struct FLookup
 	{
-		struct FLookup
-		{
-			UE::DerivedData::FCacheGetRequest Request;
-			TArray<int32, TInlineAllocator<1>> Owners;
-			UE::FManualResetEvent Completed;
+		UE::DerivedData::FCacheGetRequest Request;
+		TArray<int32, TInlineAllocator<1>> Owners;
+		UE::FManualResetEvent Completed;
 
-			// Guarded by Lock. Record is only set by a hit.
-			TOptional<UE::DerivedData::FCacheRecord> Record;
-			bool bTaken = false;
-		};
-
-		explicit FMaterialTranslationPrefetchBatch(int32 NumOwners);
-		~FMaterialTranslationPrefetchBatch();
-
-		void OnLookupComplete(UE::DerivedData::FCacheGetResponse&& Response);
-		void Dispatch();
-		void ForEachOwner(TFunctionRef<void(int32 OwnerIndex)> Visitor);
-
-		// Lookups, LookupIndexByKey and the owner count are fixed once dispatched, so DDC callbacks read them without the lock.
-		TArray<TUniquePtr<FLookup>> Lookups;
-		TMap<FIoHash, int32> LookupIndexByKey;
-		TArray<int32> PendingLookupsPerOwner;
-		TQueue<int32, EQueueMode::Mpsc> ReadyOwners;
-		FCriticalSection Lock;
-		UE::DerivedData::FRequestOwner RequestOwner{ UE::DerivedData::EPriority::Highest };
-		FMaterialTranslationPrefetchBatch* PreviousActive = nullptr;
-		int32 CurrentOwner = INDEX_NONE;
-		bool bDispatched = false;
+		// Guarded by Lock. Record is only set by a hit.
+		TOptional<UE::DerivedData::FCacheRecord> Record;
+		bool bTaken = false;
 	};
-}
+
+	explicit FMaterialTranslationPrefetchBatch(int32 NumOwners);
+	~FMaterialTranslationPrefetchBatch();
+
+	void OnLookupComplete(UE::DerivedData::FCacheGetResponse&& Response);
+	void Dispatch();
+	void ForEachOwner(TFunctionRef<void(int32 OwnerIndex)> Visitor);
+
+	// Lookups, LookupIndexByKey and the owner count are fixed once dispatched, so DDC callbacks read them without the lock.
+	TArray<TUniquePtr<FLookup>> Lookups;
+	TMap<FIoHash, int32> LookupIndexByKey;
+	TArray<int32> PendingLookupsPerOwner;
+	TQueue<int32, EQueueMode::Mpsc> ReadyOwners;
+	FCriticalSection Lock;
+	UE::DerivedData::FRequestOwner RequestOwner{ UE::DerivedData::EPriority::Highest };
+	FMaterialTranslationPrefetchBatch* PreviousActive = nullptr;
+	int32 CurrentOwner = INDEX_NONE;
+	bool bDispatched = false;
+};
 
 // Set on the game thread for the lifetime of a FMaterialTranslationPrefetchBatch.
 static FMaterialTranslationPrefetchBatch* GActiveTranslationPrefetch = nullptr;
@@ -312,7 +416,7 @@ static bool IsMaterialTranslationPrefetchEnabled()
 	return IsInGameThread() && FPlatformProcess::SupportsMultithreading() && CVarPrefetchTranslationDDC.GetValueOnGameThread();
 }
 
-void MaterialTranslation::CacheWithMaterialTranslationPrefetch(int32 NumOwners, int32 NumLeadingOwners, TFunctionRef<void(int32 OwnerIndex)> BeginOwner, TFunctionRef<void(int32 OwnerIndex)> FinishOwner)
+void CacheWithMaterialTranslationPrefetch(int32 NumOwners, int32 NumLeadingOwners, TFunctionRef<void(int32 OwnerIndex)> BeginOwner, TFunctionRef<void(int32 OwnerIndex)> FinishOwner)
 {
 	// Leading owners, or every owner when the prefetch is off, are cached completely one at a time before the rest begin.
 	const int32 NumSerialOwners = IsMaterialTranslationPrefetchEnabled() ? FMath::Clamp(NumLeadingOwners, 0, NumOwners) : NumOwners;
@@ -341,10 +445,10 @@ void MaterialTranslation::CacheWithMaterialTranslationPrefetch(int32 NumOwners, 
 	});
 }
 
-void MaterialTranslation::QueueMaterialTranslationPrefetch(const FMaterial& Material, const FMaterialShaderMapId& ShaderMapId)
+void QueueMaterialTranslationPrefetch(const FMaterial& Material, const FMaterialShaderMapId& ShaderMapId)
 {
 	FMaterialTranslationPrefetchBatch* const Batch = IsInGameThread() ? GActiveTranslationPrefetch : nullptr;
-	if (!Batch || Batch->bDispatched || Batch->CurrentOwner == INDEX_NONE || !ShaderMapId.bUsingNewHLSLGenerator || !MaterialTranslation::IsMIRTranslationDDCAllowed(Material))
+	if (!Batch || Batch->bDispatched || Batch->CurrentOwner == INDEX_NONE || !ShaderMapId.bUsingNewHLSLGenerator || !IsMIRTranslationDDCAllowed(Material))
 	{
 		return;
 	}
@@ -371,179 +475,74 @@ void MaterialTranslation::QueueMaterialTranslationPrefetch(const FMaterial& Mate
 	}
 }
 
-// A MIR translation record decoded for the running platform, so a translation consuming it does no decoding on the game thread.
-struct FDecodedMIRTranslation
+// The lookups by shader map: resources with the same id and platform are the same shader map (see FMaterialShaderMap::FindId),
+// so they share one key hash and one request while a material holds it. A completed miss is looked up again. Game thread only.
+struct FSharedTranslationLookups
 {
-	FMaterialCompilationOutput CompilationOutput;
-	TMap<FString, FString> ShaderStringParameters;
-	FShaderCompilerEnvironment Environment;
-};
+	using FKey = TTuple<FMaterialShaderMapId, EShaderPlatform>;
 
-// Changes whenever a global setting the MIR translation DDC key reads may have changed: a console variable value, or what an
-// other-platform lookup resolves to, which is how shader platforms other than the running one read theirs.
-struct FMIRTranslationKeySettingsGeneration
-{
-	static FMIRTranslationKeySettingsGeneration GetCurrent()
+	// GetTypeHash(FMaterialShaderMapId) only hashes part of the base material id, so the permutations and instances of one base
+	// material would all collide and compare their full ids.
+	struct FKeyFuncs : TDefaultMapKeyFuncs<FKey, TWeakPtr<FMaterialTranslationAsyncLookup>, false>
 	{
-		FMIRTranslationKeySettingsGeneration Generation;
-		Generation.ConsoleVariables = GetConsoleVariableChangeGeneration();
-#if ALLOW_OTHER_PLATFORM_CONFIG
-		Generation.OtherPlatformConsoleVariables = ConsoleVariablePlatformMapping::GetOtherPlatformCVarGeneration();
-#endif
-		return Generation;
-	}
-
-	bool operator==(const FMIRTranslationKeySettingsGeneration& Other) const
-	{
-		return ConsoleVariables == Other.ConsoleVariables && OtherPlatformConsoleVariables == Other.OtherPlatformConsoleVariables;
-	}
-
-	uint64 ConsoleVariables = 0;
-	uint32 OtherPlatformConsoleVariables = 0;
-};
-
-// A MIR translation lookup started by BeginMaterialTranslationAsyncLookup, shared by the materials that began caching the same
-// shader map. Destroying it cancels the request, which waits for the callback.
-struct FMaterialTranslationAsyncLookup
-{
-	FMaterialTranslationAsyncLookup(const FIoHash& InKeyHash, const FIoHash& InShaderParametersHash, const FMIRTranslationKeySettingsGeneration& InSettingsGeneration)
-		: KeyHash(InKeyHash)
-		, ShaderParametersHash(InShaderParametersHash)
-		, SettingsGeneration(InSettingsGeneration)
-	{
-	}
-
-	// Cancelling still runs the request's callback, which completes this lookup: do it while Lock and the callbacks are alive.
-	~FMaterialTranslationAsyncLookup()
-	{
-		RequestOwner.Cancel();
-	}
-	UE_NONCOPYABLE(FMaterialTranslationAsyncLookup);
-
-	// Runs OnComplete once the lookup completed, right away if it already has.
-	void AddOnComplete(TUniqueFunction<void()>&& OnComplete)
-	{
+		static uint32 GetKeyHash(const FKey& Key)
 		{
-			FScopeLock ScopeLock(&Lock);
-			if (!bCompleted)
+			const FMaterialShaderMapId& ShaderMapId = Key.Get<0>();
+			uint32 Hash = HashCombineFast(GetTypeHash(ShaderMapId.BaseMaterialId), GetTypeHash(static_cast<int32>(Key.Get<1>())));
+			Hash = HashCombineFast(Hash, GetTypeHash(static_cast<int32>(ShaderMapId.QualityLevel)));
+			Hash = HashCombineFast(Hash, GetTypeHash(static_cast<int32>(ShaderMapId.FeatureLevel)));
+			Hash = HashCombineFast(Hash, GetTypeHash(static_cast<int32>(ShaderMapId.Usage)));
+			Hash = HashCombineFast(Hash, GetTypeHash(ShaderMapId.BasePropertyOverridesHash));
+			for (const FStaticSwitchParameter& Parameter : ShaderMapId.GetStaticSwitchParameters())
 			{
-				OnCompleteCallbacks.Add(MoveTemp(OnComplete));
-				return;
+				Hash = HashCombineFast(Hash, GetTypeHash(Parameter.ParameterInfo.Name));
+				Hash = HashCombineFast(Hash, GetTypeHash(Parameter.Value));
 			}
-		}
-		OnComplete();
-	}
-
-	void Complete()
-	{
-		TArray<TUniqueFunction<void()>, TInlineAllocator<1>> Callbacks;
-		{
-			FScopeLock ScopeLock(&Lock);
-			bCompleted = true;
-			Callbacks = MoveTemp(OnCompleteCallbacks);
-		}
-		for (TUniqueFunction<void()>& Callback : Callbacks)
-		{
-			Callback();
-		}
-	}
-
-	// Whether the lookup completed without a record. Another material beginning the same shader map then looks it up again: one of
-	// those sharing this lookup may have translated and stored it since.
-	bool IsCompletedMiss()
-	{
-		FScopeLock ScopeLock(&Lock);
-		return bCompleted && !Record.IsSet();
-	}
-
-	FIoHash KeyHash;
-	// The inputs KeyHash was hashed from besides the shader map id, see FindOrComputeMIRTranslationDDCKeyHash.
-	FIoHash ShaderParametersHash;
-	FMIRTranslationKeySettingsGeneration SettingsGeneration;
-
-	// Set by the DDC callback on a hit. Read on the game thread only after RequestOwner.Wait, which waits for the callback.
-	TOptional<UE::DerivedData::FCacheRecord> Record;
-	// Record decoded by the callback for the running platform, unless decoding failed. Same access rules as Record.
-	TUniquePtr<FDecodedMIRTranslation> Decoded;
-	UE::DerivedData::FRequestOwner RequestOwner{ UE::DerivedData::EPriority::Highest };
-
-private:
-	FCriticalSection Lock;
-	TArray<TUniqueFunction<void()>, TInlineAllocator<1>> OnCompleteCallbacks;
-	bool bCompleted = false;
-};
-
-namespace
-{
-	// The lookups by shader map: resources with the same id and platform are the same shader map (see FMaterialShaderMap::FindId),
-	// so they share one key hash and one request while a material holds it. A completed miss is looked up again. Game thread only.
-	struct FSharedTranslationLookups
-	{
-		using FKey = TTuple<FMaterialShaderMapId, EShaderPlatform>;
-
-		// GetTypeHash(FMaterialShaderMapId) only hashes part of the base material id, so the permutations and instances of one base
-		// material would all collide and compare their full ids.
-		struct FKeyFuncs : TDefaultMapKeyFuncs<FKey, TWeakPtr<FMaterialTranslationAsyncLookup>, false>
-		{
-			static uint32 GetKeyHash(const FKey& Key)
+			for (const FStaticComponentMaskParameter& Parameter : ShaderMapId.GetStaticComponentMaskParameters())
 			{
-				const FMaterialShaderMapId& ShaderMapId = Key.Get<0>();
-				uint32 Hash = HashCombineFast(GetTypeHash(ShaderMapId.BaseMaterialId), GetTypeHash(static_cast<int32>(Key.Get<1>())));
-				Hash = HashCombineFast(Hash, GetTypeHash(static_cast<int32>(ShaderMapId.QualityLevel)));
-				Hash = HashCombineFast(Hash, GetTypeHash(static_cast<int32>(ShaderMapId.FeatureLevel)));
-				Hash = HashCombineFast(Hash, GetTypeHash(static_cast<int32>(ShaderMapId.Usage)));
-				Hash = HashCombineFast(Hash, GetTypeHash(ShaderMapId.BasePropertyOverridesHash));
-				for (const FStaticSwitchParameter& Parameter : ShaderMapId.GetStaticSwitchParameters())
-				{
-					Hash = HashCombineFast(Hash, GetTypeHash(Parameter.ParameterInfo.Name));
-					Hash = HashCombineFast(Hash, GetTypeHash(Parameter.Value));
-				}
-				for (const FStaticComponentMaskParameter& Parameter : ShaderMapId.GetStaticComponentMaskParameters())
-				{
-					Hash = HashCombineFast(Hash, GetTypeHash(Parameter.ParameterInfo.Name));
-					Hash = HashCombineFast(Hash, GetTypeHash((Parameter.R ? 1u : 0u) | (Parameter.G ? 2u : 0u) | (Parameter.B ? 4u : 0u) | (Parameter.A ? 8u : 0u)));
-				}
-				for (const FStaticTerrainLayerWeightParameter& Parameter : ShaderMapId.GetTerrainLayerWeightParameters())
-				{
-					Hash = HashCombineFast(Hash, GetTypeHash(Parameter.LayerName));
-					Hash = HashCombineFast(Hash, GetTypeHash(Parameter.WeightmapIndex));
-				}
-				return Hash;
+				Hash = HashCombineFast(Hash, GetTypeHash(Parameter.ParameterInfo.Name));
+				Hash = HashCombineFast(Hash, GetTypeHash((Parameter.R ? 1u : 0u) | (Parameter.G ? 2u : 0u) | (Parameter.B ? 4u : 0u) | (Parameter.A ? 8u : 0u)));
 			}
-		};
-
-		TMap<FKey, TWeakPtr<FMaterialTranslationAsyncLookup>, FDefaultSetAllocator, FKeyFuncs> Lookups;
-		int32 NextPruneNum = 64;
-
-		TSharedPtr<FMaterialTranslationAsyncLookup> Find(const FKey& Key) const
-		{
-			const TWeakPtr<FMaterialTranslationAsyncLookup>* Found = Lookups.Find(Key);
-			return Found ? Found->Pin() : nullptr;
-		}
-
-		void Add(const FKey& Key, const TSharedPtr<FMaterialTranslationAsyncLookup>& Lookup)
-		{
-			// Lookups are destroyed by their materials, not here; drop the expired entries before the map grows.
-			if (Lookups.Num() >= NextPruneNum)
+			for (const FStaticTerrainLayerWeightParameter& Parameter : ShaderMapId.GetTerrainLayerWeightParameters())
 			{
-				for (decltype(Lookups)::TIterator It = Lookups.CreateIterator(); It; ++It)
-				{
-					if (!It->Value.IsValid())
-					{
-						It.RemoveCurrent();
-					}
-				}
-				NextPruneNum = FMath::Max(64, 2 * Lookups.Num());
+				Hash = HashCombineFast(Hash, GetTypeHash(Parameter.LayerName));
+				Hash = HashCombineFast(Hash, GetTypeHash(Parameter.WeightmapIndex));
 			}
-			Lookups.Add(Key, Lookup);
+			return Hash;
 		}
 	};
 
-	FSharedTranslationLookups& GetSharedTranslationLookups()
+	TMap<FKey, TWeakPtr<FMaterialTranslationAsyncLookup>, FDefaultSetAllocator, FKeyFuncs> Lookups;
+	int32 NextPruneNum = 64;
+
+	TSharedPtr<FMaterialTranslationAsyncLookup> Find(const FKey& Key) const
 	{
-		static FSharedTranslationLookups SharedLookups;
-		return SharedLookups;
+		const TWeakPtr<FMaterialTranslationAsyncLookup>* Found = Lookups.Find(Key);
+		return Found ? Found->Pin() : nullptr;
 	}
+
+	void Add(const FKey& Key, const TSharedPtr<FMaterialTranslationAsyncLookup>& Lookup)
+	{
+		// Lookups are destroyed by their materials, not here; drop the expired entries before the map grows.
+		if (Lookups.Num() >= NextPruneNum)
+		{
+			for (decltype(Lookups)::TIterator It = Lookups.CreateIterator(); It; ++It)
+			{
+				if (!It->Value.IsValid())
+				{
+					It.RemoveCurrent();
+				}
+			}
+			NextPruneNum = FMath::Max(64, 2 * Lookups.Num());
+		}
+		Lookups.Add(Key, Lookup);
+	}
+};
+
+static FSharedTranslationLookups& GetSharedTranslationLookups()
+{
+	static FSharedTranslationLookups SharedLookups;
+	return SharedLookups;
 }
 
 TSharedPtr<FMaterialTranslationAsyncLookup> BeginMaterialTranslationAsyncLookup(const FMaterial& Material, const FMaterialShaderMapId& ShaderMapId, TUniqueFunction<void()>&& OnComplete)
@@ -551,7 +550,7 @@ TSharedPtr<FMaterialTranslationAsyncLookup> BeginMaterialTranslationAsyncLookup(
 	using namespace UE::DerivedData;
 
 	check(IsInGameThread());
-	if (!ShaderMapId.bUsingNewHLSLGenerator || !MaterialTranslation::IsMIRTranslationDDCAllowed(Material) || !FPlatformProcess::SupportsMultithreading())
+	if (!ShaderMapId.bUsingNewHLSLGenerator || !IsMIRTranslationDDCAllowed(Material) || !FPlatformProcess::SupportsMultithreading())
 	{
 		return nullptr;
 	}
@@ -606,6 +605,7 @@ bool IsMaterialTranslationAsyncLookupComplete(const FMaterialTranslationAsyncLoo
 {
 	return Lookup.RequestOwner.Poll();
 }
+
 
 // Takes the asynchronous lookup of Material when it was for KeyHash, waiting for it to complete. OutDecoded is its record decoded for
 // the running platform, when the lookup decoded it.
@@ -676,7 +676,7 @@ static EPrefetchedTranslationLookup TakePrefetchedTranslationLookup(const FIoHas
 	return EPrefetchedTranslationLookup::Hit;
 }
 
-FIoHash MaterialTranslation::FindOrComputeMIRTranslationDDCKeyHash(const FMaterial& Material, const FMaterialShaderMapId& ShaderMapId)
+FIoHash FindOrComputeMIRTranslationDDCKeyHash(const FMaterial& Material, const FMaterialShaderMapId& ShaderMapId)
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(FindOrComputeMIRTranslationDDCKeyHash);
 
@@ -699,7 +699,7 @@ FIoHash MaterialTranslation::FindOrComputeMIRTranslationDDCKeyHash(const FMateri
 	return ComputeMIRTranslationDDCKeyHash(ShaderMapId, ShaderParameters, Material.GetShaderPlatform());
 }
 
-bool MaterialTranslation::GetMIRTranslationFromDDC(
+bool GetMIRTranslationFromDDC(
 	const FIoHash& KeyHash,
 	const FMaterial& Material,
 	const ITargetPlatform* TargetPlatform,
@@ -764,7 +764,7 @@ bool MaterialTranslation::GetMIRTranslationFromDDC(
 	return bDecoded;
 }
 
-void MaterialTranslation::PutMIRTranslationToDDC(
+void PutMIRTranslationToDDC(
 	const FIoHash& KeyHash,
 	const FMaterial& Material,
 	FMaterialCompilationOutput& CompilationOutput,
@@ -787,5 +787,7 @@ void MaterialTranslation::PutMIRTranslationToDDC(
 	GetCache().Put({ PutRequest }, PushOwner);
 	PushOwner.KeepAlive();
 }
+
+} // namespace MaterialTranslation
 
 #endif // WITH_EDITOR

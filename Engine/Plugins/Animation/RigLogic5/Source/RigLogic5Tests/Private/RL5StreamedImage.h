@@ -44,6 +44,7 @@
 #include "HAL/PlatformTime.h"
 #include "Interfaces/ITargetPlatform.h"
 #include "Interfaces/ITargetPlatformManagerModule.h"
+#include "Misc/App.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Optional.h"
@@ -85,6 +86,36 @@ namespace UE::RL5Module::Tests
 		return Elements;
 	}
 
+	// The written curves of a kind, by the flag it sets (MorphTarget or Material): name and the slot written, the animated
+	// map's for a name of both kinds, in the list's order.
+	inline TArray<TPair<FName, int32>> ElementsOf(const FRL5LODMapping::FWrittenCurves& Curves, UE::Anim::ECurveElementFlags Kind)
+	{
+		TArray<TPair<FName, int32>> Elements;
+		Curves.ForEachElement([&Elements, Kind](const FRL5WrittenCurve& Curve)
+		{
+			if (EnumHasAnyFlags(Curve.Flags, Kind))
+			{
+				Elements.Add(TPair<FName, int32>(Curve.Name, Curve.Slot));
+			}
+		});
+		return Elements;
+	}
+
+	// Whether two lists of written curves hold the same curves, name, slot and flags, in the same order.
+	inline bool SameCurves(const FRL5LODMapping::FWrittenCurves& A, const FRL5LODMapping::FWrittenCurves& B)
+	{
+		TArray<FRL5WrittenCurve> OfA;
+		TArray<FRL5WrittenCurve> OfB;
+		A.ForEachElement([&OfA](const FRL5WrittenCurve& Curve) { OfA.Add(Curve); });
+		B.ForEachElement([&OfB](const FRL5WrittenCurve& Curve) { OfB.Add(Curve); });
+		bool bSame = OfA.Num() == OfB.Num();
+		for (int32 Index = 0; bSame && Index < OfA.Num(); ++Index)
+		{
+			bSame = OfA[Index].Name == OfB[Index].Name && OfA[Index].Slot == OfB[Index].Slot && OfA[Index].Flags == OfB[Index].Flags;
+		}
+		return bSame;
+	}
+
 	// Whether two mappings hold the same summary, control and mask curves and tables of every LOD, element for element.
 	inline bool SameTables(const FRL5MeshMapping& A, const FRL5MeshMapping& B)
 	{
@@ -105,7 +136,7 @@ namespace UE::RL5Module::Tests
 		{
 			const FRL5LODMapping& OfA = A.GetLOD(FRL5RigLOD{LOD});
 			const FRL5LODMapping& OfB = B.GetLOD(FRL5RigLOD{LOD});
-			if (OfA.Joints.Num() != OfB.Joints.Num() || ElementsOf(OfA.MorphTargets) != ElementsOf(OfB.MorphTargets) || ElementsOf(OfA.AnimatedMaps) != ElementsOf(OfB.AnimatedMaps))
+			if (OfA.Joints.Num() != OfB.Joints.Num() || !SameCurves(OfA.Curves, OfB.Curves) || OfA.NumMorphTargetCurves != OfB.NumMorphTargetCurves || OfA.NumAnimatedMapCurves != OfB.NumAnimatedMapCurves)
 			{
 				return false;
 			}
@@ -456,7 +487,7 @@ namespace UE::RL5Module::Tests
 	{
 		uint8 Named[sizeof(int32) + sizeof(uint64)];
 		const int32 Layout = FDNA3AssetCustomVersion::LatestVersion;
-		const uint64 Declarations = UE::DNA3Module::SchemaFingerprint();
+		const uint64 Declarations = FDNA3Module::Get().SchemaFingerprint();
 		FMemory::Memcpy(Named, &Layout, sizeof(Layout));
 		FMemory::Memcpy(Named + sizeof(Layout), &Declarations, sizeof(Declarations));
 		int32 Found = INDEX_NONE;
@@ -489,6 +520,26 @@ namespace UE::RL5Module::Tests
 		return NumLODs - 1;
 	}
 
+	// FApp's time, the frame's, set while in scope; the engine's taken back at its end.
+	struct FSetCurrentTime
+	{
+		explicit FSetCurrentTime(double Seconds)
+			: Restored(FApp::GetCurrentTime())
+		{
+			FApp::SetCurrentTime(Seconds);
+		}
+
+		~FSetCurrentTime()
+		{
+			FApp::SetCurrentTime(Restored);
+		}
+
+		FSetCurrentTime(const FSetCurrentTime&) = delete;
+		FSetCurrentTime& operator=(const FSetCurrentTime&) = delete;
+
+		double Restored;
+	};
+
 	// The console variable Name set to Value by code while in scope, that setting taken away at its end. One Error names
 	// the variable where a setter of higher priority holds it at another value, which the test then runs under.
 	struct FSetByCode
@@ -500,7 +551,7 @@ namespace UE::RL5Module::Tests
 			{
 				Variable->Set(Value, ECVF_SetByCode);
 				// A float variable is read back as one: its integer truncates a value another setter holds.
-				TellWhereNotTaken(Name, Variable->IsVariableFloat() ? Variable->GetFloat() == static_cast<float>(Value) : Variable->GetInt() == Value);
+				ReportWhereNotTaken(Name, Variable->IsVariableFloat() ? Variable->GetFloat() == static_cast<float>(Value) : Variable->GetInt() == Value);
 			}
 		}
 
@@ -510,7 +561,7 @@ namespace UE::RL5Module::Tests
 			if (Variable != nullptr)
 			{
 				Variable->Set(Value, ECVF_SetByCode);
-				TellWhereNotTaken(Name, Variable->GetString() == Value);
+				ReportWhereNotTaken(Name, Variable->GetString() == Value);
 			}
 		}
 
@@ -528,7 +579,7 @@ namespace UE::RL5Module::Tests
 		IConsoleVariable* Variable;
 
 	private:
-		void TellWhereNotTaken(const TCHAR* Name, bool bTaken) const
+		void ReportWhereNotTaken(const TCHAR* Name, bool bTaken) const
 		{
 			if (!bTaken)
 			{
@@ -1175,7 +1226,7 @@ namespace UE::RL5Module::Tests
 	}
 
 	// The engine's frame ends (URL5SharedRigs::AdvanceFrameEnd) at NowSeconds for Asset's residency, as far as they go
-	// with no read to wait for: a task behind reads in flight is not waited for. A LOD told ahead of these is in use
+	// with no read to wait for: a task behind reads in flight is not waited for. A LOD reported ahead of these is in use
 	// the eviction delay behind NowSeconds.
 	inline void EndFrames(UDNA3Asset& Asset, double NowSeconds)
 	{
@@ -1199,7 +1250,7 @@ namespace UE::RL5Module::Tests
 	}
 
 	// The mapping of Mesh's holder on Shared, the rig of Asset's residency: the holder asked for as a Bind asks, then
-	// frame ends outside every world's tick at the platform's seconds, each behind the residency's task ending, until
+	// frame ends outside every world's tick at the frame's time, each behind the residency's task ending, until
 	// a publish maps it. Null, with an error naming what was waited for, where eight frame ends do not.
 	inline TSharedPtr<const FRL5MeshMapping> PublishedMappingOf(FAutomationTestBase& Test, FRL5SharedRig& Shared, UDNA3Asset& Asset, const USkeletalMesh& Mesh, ERL5NameCheck NameCheck)
 	{
@@ -1213,7 +1264,7 @@ namespace UE::RL5Module::Tests
 				Test.AddError(TEXT("the residency's task did not end within half a minute, waited for ahead of a frame end that publishes a mesh's mapping"));
 				break;
 			}
-			FRL5SharedRigsTestSeam::AdvanceFrameEnd(*Rigs, FPlatformTime::Seconds());
+			FRL5SharedRigsTestSeam::AdvanceFrameEnd(*Rigs, FApp::GetCurrentTime());
 			Mapping = Shared.GetMapping(Mesh, NameCheck).Mapping;
 		}
 		if (!Mapping.IsValid())

@@ -18,13 +18,16 @@ namespace TedsContentBrowser::Private
 {
 	/**
 	 * The TEDS filter of a query of a content source, such as "type:mesh", for a badge of the search box of SNavigableContentView.
-	 * Its test, its tooltip and its color come from the FSearchBadge which the content source makes for the query
+	 * Its test, its tooltip and its color come from the FSearchFilter which the content source makes for the query
 	 */
 	class FContentSourceItemFilter : public UE::Editor::DataStorage::FTedsFilterBase<UE::Editor::DataStorage::RowHandle>
 	{
 	public:
-		/** Make the filter of Query, which Badge describes. Badge must have a PassesFilter test or Conditions, compiled for Storage */
-		FContentSourceItemFilter(const FString& Query, UE::Editor::ContentBrowser::FSearchBadge Badge, const UE::Editor::DataStorage::ICoreProvider& Storage);
+		/**
+		 * Make the filter of the given query, which the given search filter describes. The search filter must have a PassesFilter test or
+		 * Conditions, compiled for the given storage
+		 */
+		FContentSourceItemFilter(const FString& Query, UE::Editor::ContentBrowser::FSearchFilter SearchFilter, const UE::Editor::DataStorage::ICoreProvider& Storage);
 
 		virtual FLinearColor GetColor() const override;
 		virtual void ActiveStateChanged(bool bActive) override;
@@ -36,11 +39,11 @@ namespace TedsContentBrowser::Private
 		/** Returns true if PassesFilter can run on worker threads: the conditions only read the columns of the row */
 		bool CanTestOnAnyThread() const
 		{
-			return Badge.Conditions.IsSet() || Badge.bCanTestOnAnyThread;
+			return SearchFilter.Conditions.IsSet() || SearchFilter.bCanTestOnAnyThread;
 		}
 
 	private:
-		UE::Editor::ContentBrowser::FSearchBadge Badge;
+		UE::Editor::ContentBrowser::FSearchFilter SearchFilter;
 
 		const UE::Editor::DataStorage::ICoreProvider& Storage;
 	};

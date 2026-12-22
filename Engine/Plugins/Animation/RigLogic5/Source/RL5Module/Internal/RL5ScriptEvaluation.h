@@ -23,7 +23,7 @@ namespace UE::RL5Module::Private
 	RL5MODULE_API FRL5EvaluationValue EvaluateOnce(const FRL5SharedRig& Rig, pma::MemoryResource* Scratch, TConstArrayView<FName> ControlNames, TConstArrayView<float> ControlValues, uint32 LOD);
 
 	// EvaluateOnce of the residency's rig where it answers at LOD: it stands there, or LOD is one it does not evaluate;
-	// else LOD told kept alive and, where the rig is refused or (bJudgeShort) stands short of LOD with nothing in flight
+	// else LOD reported kept alive and, where the rig is refused or (bJudgeShort) stands short of LOD with nothing in flight
 	// to bring it, RigRefused; unset while the rig is being made. Game thread.
 	TOptional<FRL5EvaluationValue> TryEvaluateOnce(FRL5Residency& Residency, TConstArrayView<FName> ControlNames, TConstArrayView<float> ControlValues, uint32 LOD, bool bJudgeShort);
 

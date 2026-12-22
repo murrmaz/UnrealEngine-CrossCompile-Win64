@@ -34,6 +34,7 @@ public class CurveEditor : ModuleRules
         PublicDependencyModuleNames.AddRange(
 	        new string[]
 	        {
+		        "Curves",
 		        "SequencerWidgets"
 	        }
 	    );

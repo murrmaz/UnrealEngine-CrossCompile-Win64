@@ -15,7 +15,7 @@
 #include "Engine/TextureDefines.h"
 #include "MaterialShared.h"
 #include "Materials/MaterialShaderMapBuild.h"
-#include "Materials/Translation/MaterialTranslatorUtils.h"
+#include "Materials/Translation/MaterialSceneTextureTranslation.h"
 #include "RHIFeatureLevel.h"
 #include "RHIShaderPlatform.h"
 #include "SceneTypes.h"
@@ -31,7 +31,7 @@ void RecompileSpecialEngineMaterialsForLateTypes();
 /** Recompiles the materials queued with QueueLateShaderMaterialRecompile. Game thread, once per frame. Returns the number recompiled. */
 int32 ProcessLateShaderMaterialRecompiles();
 
-namespace UE::MaterialTranslatorUtils
+namespace MaterialTranslation
 {
 	// Fixup for SceneTexture and UserSceneTexture inputs to custom HLSL. See implementation for more info.
 	// OutScannedSceneTextureRefs receives inline scene-texture helper calls found in the (pre-fixup) Code.
@@ -40,6 +40,6 @@ namespace UE::MaterialTranslatorUtils
 		const TCHAR* Code,
 		TArray<int8>& OutSceneTextureInfo,
 		TArray<FCustomHLSLSceneTextureRef>& OutScannedSceneTextureRefs);
-} // namespace UE::MaterialTranslatorUtils
+} // namespace MaterialTranslation
 
 #endif // WITH_EDITOR

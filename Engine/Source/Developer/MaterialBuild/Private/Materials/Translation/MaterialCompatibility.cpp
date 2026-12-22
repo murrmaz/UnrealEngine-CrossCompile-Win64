@@ -1,7 +1,7 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 // Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
 
-#include "Materials/Translation/MaterialTranslatorUtils.h"
+#include "Materials/Translation/MaterialCompatibility.h"
 
 #if WITH_EDITOR
 
@@ -10,101 +10,85 @@
 #include "MaterialDomain.h"
 #include "Materials/IMaterialBuildEngineHost.h"
 #include "Materials/Material.h"
+#include "Materials/MaterialAttributeDefinitions.h"
 #include "Materials/MaterialExpression.h"
+#include "Materials/Translation/MaterialEmitter.h"
+#include "MIR/MIRUserData.h"
+#include "MIR/MIRValues.h"
 #include "Misc/AsciiSet.h"
 #include "RenderUtils.h"
 #include "RHIShaderFormatDefinitions.inl"
 #include "SubstrateDefinitions.h"
 
-static int32 GLWCEnabled = 1;
-static FAutoConsoleVariableRef CVarLWCEnabled(
-	TEXT("r.MaterialEditor.LWCEnabled"),
-	GLWCEnabled,
-	TEXT("Enable generation of LWC values in materials. If disabled, materials will perform all operations at float-precision")
-);
+// FMaterialResource::IsTranslucencyAfterDOFEnabled
+static bool IsTranslucencyAfterDOFEnabled(UMaterial* Material)
+{
+	return Material->TranslucencyPass == MTP_AfterDOF
+		&& !Material->IsUIMaterial()
+		&& !Material->IsDeferredDecal();
+}
 
-namespace UE::MaterialTranslatorUtils
+// FMaterialResource::IsTranslucencyAfterMotionBlurEnabled
+static bool IsTranslucencyAfterMotionBlurEnabled(UMaterial* Material)
+{
+	return Material->TranslucencyPass == MTP_AfterMotionBlur
+		&& !Material->IsUIMaterial()
+		&& !Material->IsDeferredDecal();
+}
+
+namespace MaterialTranslation
 {
 
-const TCHAR* GetVTAddressMode(TextureAddress Address)
+// Compatibility mode: the primitive values that a static switch yielding MaterialAttributes passed through from its
+// active branch.
+struct FStaticSwitchPrimitives
 {
-	switch (Address)
+	TSet<const MIR::FValue*> Values;
+};
+
+void RecordStaticSwitchPrimitive(FMaterialEmitter& Em, MIR::FValueRef Value)
+{
+	Em.BuildUserData().GetOrSetNew<FStaticSwitchPrimitives>().Values.Add(Value);
+}
+
+MIR::FValueRef MakeStaticSwitchPrimitiveMaterialAttributes(FMaterialEmitter& Em, MIR::FValueRef Value)
+{
+	const FStaticSwitchPrimitives* StaticSwitchPrimitives = Em.BuildUserData().Get<FStaticSwitchPrimitives>();
+	if (!StaticSwitchPrimitives || !Value)
 	{
-		case TA_Wrap: return TEXT("VTADDRESSMODE_WRAP");
-		case TA_Clamp: return TEXT("VTADDRESSMODE_CLAMP");
-		case TA_Mirror: return TEXT("VTADDRESSMODE_MIRROR");
-		default: checkNoEntry(); return nullptr;
+		return {};
 	}
+
+	MIR::FValue* RecordedValue = Value;
+	while (const MIR::FPrecisionCast* PrecisionCast = MIR::As<MIR::FPrecisionCast>(RecordedValue))
+	{
+		RecordedValue = PrecisionCast->Arg;
+	}
+	if (!StaticSwitchPrimitives->Values.Contains(RecordedValue))
+	{
+		return {};
+	}
+
+	const MIR::FAttributeAssignment BaseColorAssignment = { *FMaterialAttributeDefinitions::GetAttributeName(MP_BaseColor), Value };
+	return Em.Aggregate(Em.GetMaterialAttributesAggregate(), {}, MakeArrayView(&BaseColorAssignment, 1));
 }
 
-bool IsLWCEnabled()
+void ApplyStaticSwitchPrimitive(FMaterialEmitter& Em, MIR::FValueRef& InOutValue)
 {
-	return GLWCEnabled != 0;
-}
-
-EMaterialCommonBasis GetMaterialCommonBasis(EMaterialVectorCoordTransformSource X)
-{
-	static const EMaterialCommonBasis ConversionTable[] = {
-		MCB_Tangent,					// TRANSFORMSOURCE_Tangent
-		MCB_Local,						// TRANSFORMSOURCE_Local
-		MCB_World,						// TRANSFORMSOURCE_World
-		MCB_View,						// TRANSFORMSOURCE_View
-		MCB_Camera,						// TRANSFORMSOURCE_Camera
-		MCB_MeshParticle,				// TRANSFORMSOURCE_Particle
-		MCB_Instance,					// TRANSFORMSOURCE_Instance
-	};
-	static_assert(
-		EMaterialVectorCoordTransformSource::TRANSFORMSOURCE_MAX == UE_ARRAY_COUNT(ConversionTable),
-		"Mapping of enum EMaterialVectorCoordTransformSource to EMaterialCommonBasis is out of sync; ConversionTable[] array needs to be updated!");
-	return ConversionTable[X];
-}
-
-EMaterialCommonBasis GetMaterialCommonBasis(EMaterialVectorCoordTransform X)
-{
-	static const EMaterialCommonBasis ConversionTable[] = {
-		MCB_Tangent,					// TRANSFORM_Tangent
-		MCB_Local,						// TRANSFORM_Local
-		MCB_World,						// TRANSFORM_World
-		MCB_View,						// TRANSFORM_View
-		MCB_Camera,						// TRANSFORM_Camera
-		MCB_MeshParticle,				// TRANSFORM_Particle
-		MCB_Instance,					// TRANSFORM_Instance
-	};
-	static_assert(
-		EMaterialVectorCoordTransform::TRANSFORM_MAX == UE_ARRAY_COUNT(ConversionTable),
-		"Mapping of enum EMaterialVectorCoordTransform to EMaterialCommonBasis is out of sync; ConversionTable[] array needs to be updated!");
-	return ConversionTable[X];
-}
-
-EMaterialCommonBasis GetMaterialCommonBasis(EMaterialPositionTransformSource X)
-{
-	static const EMaterialCommonBasis ConversionTable[] = {
-		MCB_Local,						// TRANSFORMPOSSOURCE_Local
-		MCB_World,						// TRANSFORMPOSSOURCE_World
-		MCB_PeriodicWorld,				// TRANSFORMPOSSOURCE_PeriodicWorld
-		MCB_TranslatedWorld,			// TRANSFORMPOSSOURCE_TranslatedWorld
-		MCB_FirstPerson,				// TRANSFORMPOSSOURCE_FirstPersonTranslatedWorld
-		MCB_View,						// TRANSFORMPOSSOURCE_View
-		MCB_Camera,						// TRANSFORMPOSSOURCE_Camera
-		MCB_MeshParticle,				// TRANSFORMPOSSOURCE_Particle
-		MCB_Instance,					// TRANSFORMPOSSOURCE_Instance
-	};
-	static_assert(
-		EMaterialPositionTransformSource::TRANSFORMPOSSOURCE_MAX == UE_ARRAY_COUNT(ConversionTable),
-		"Mapping of enum EMaterialPositionTransformSource to EMaterialCommonBasis is out of sync; ConversionTable[] array needs to be updated!");
-	return ConversionTable[X];
+	if (!Em.IsCompatibilityMode())
+	{
+		return;
+	}
+	if (const MIR::FValueRef StaticSwitchValue = MakeStaticSwitchPrimitiveMaterialAttributes(Em, InOutValue))
+	{
+		InOutValue = InOutValue.To(StaticSwitchValue);
+	}
 }
 
 bool IsFloatPowerOfTwo(float InValue)
 {
 	return ((*reinterpret_cast<int*>(&InValue)) & 0x007FFFFF) == 0; // zero mantisse
 }
-
-} // namespace UE::MaterialTranslatorUtils
-
-
-namespace UE::MaterialTranslatorUtils
-{
 
 FString GenerateUserSceneTextureRemapHLSLDefines(const FMaterialCompilationOutput& CompilationOutput)
 {
@@ -152,62 +136,6 @@ FString GenerateUserSceneTextureRemapHLSLDefines(const FMaterialCompilationOutpu
 	return UserSceneTextureEnumRemap + TEXT("\n") + UserSceneTextureNameRemap;
 }
 
-FString SceneTextureIdToHLSLString(ESceneTextureId TexId)
-{
-	// PPI_UserSceneTexture0-6 are emitted as symbols rather than numbers, so they can be remapped later using defines generated by the function above.
-	if (TexId >= PPI_UserSceneTexture0 && TexId <= PPI_UserSceneTexture6)
-	{
-		return FString::Printf(TEXT("PPI_UserSceneTexture%d"), TexId - PPI_UserSceneTexture0);
-	}
-	else
-	{
-		return FString::Printf(TEXT("%d"), TexId);
-	}
-}
-
-EWorldPositionIncludedOffsets GetWorldPositionTypeWithOrigin(EPositionOrigin PositionOrigin, bool IncludeOffsets)
-{
-	switch (PositionOrigin)
-	{
-	case EPositionOrigin::Absolute: return IncludeOffsets ? WPT_Default : WPT_ExcludeAllShaderOffsets;
-	case EPositionOrigin::CameraRelative: return IncludeOffsets ? WPT_CameraRelative : WPT_CameraRelativeNoOffsets;
-	default: checkNoEntry();
-	}
-	return WPT_Default;
-}
-
-FName GetWorldPositionInputName(EPositionOrigin PositionOrigin)
-{
-	switch (PositionOrigin)
-	{
-	case EPositionOrigin::CameraRelative: return TEXT("Translated World Position");
-	case EPositionOrigin::Absolute: return TEXT("World Position");
-	default: checkNoEntry();
-	}
-	return FName();
-}
-
-// FMaterialResource::IsTranslucencyAfterDOFEnabled
-static bool IsTranslucencyAfterDOFEnabled(UMaterial* Material)
-{
-	return Material->TranslucencyPass == MTP_AfterDOF
-		&& !Material->IsUIMaterial()
-		&& !Material->IsDeferredDecal();
-}
-
-// FMaterialResource::IsTranslucencyAfterMotionBlurEnabled
-static bool IsTranslucencyAfterMotionBlurEnabled(UMaterial* Material)
-{
-	return Material->TranslucencyPass == MTP_AfterMotionBlur
-		&& !Material->IsUIMaterial()
-		&& !Material->IsDeferredDecal();
-}
-
-EMaterialValueType GetTexturePropertyValueType(EMaterialValueType TextureType)
-{
-	return (TextureType == MCT_VolumeTexture || TextureType == MCT_Texture2DArray || TextureType == MCT_SparseVolumeTexture) ? MCT_Float3 : MCT_Float2;
-}
-
 void FinalCompileValidation(
 	UMaterial* Material,
 	const FMaterialCompilationOutput& MaterialCompilationOutput,
@@ -224,7 +152,7 @@ void FinalCompileValidation(
 	const EMaterialDomain Domain = Material->MaterialDomain;
 	const IMaterialBuildEngineHost& EngineHost = UE::MaterialBuild::GetEngineHost();
 
-	// If Substrate is enabled or if this is a Substrate material cooked/used in non-Substrate mode, 
+	// If Substrate is enabled or if this is a Substrate material cooked/used in non-Substrate mode,
 	// we disable this warning as Substrate supports 'colored transmittance only' mode (i.e, modulate).
 	if (!bSubstrateEnabled && !bHasFrontMaterialExpr && IsModulateBlendMode(BlendMode) && MaterialShadingModels.IsLit() && !Material->IsDeferredDecal())
 	{
@@ -368,7 +296,7 @@ void FinalCompileValidation(
 		// We could make the change for the user but it would be confusing when going to DeferredDecal and back
 		// or we would have to pay a performance cost to make the change more transparently.
 		// The change saves performance as with translucency we don't need to test for MeshDecals in all opaque rendering passes
-		const TCHAR* AllowedBlendModes = bSubstrateEnabled ? 
+		const TCHAR* AllowedBlendModes = bSubstrateEnabled ?
 			TEXT("TranslucentGreyTransmittance, TranslucentColorTransmittance, AlphaComposite (Premultiplied Alpha), or ColoredTransmittanceOnly.") :
 			TEXT("Translucent, AlphaComposite(Premultiplied Alpha), or Modulate.");
 
@@ -413,7 +341,6 @@ bool IsDevelopmentFeatureEnabled(const FName& FeatureName, EShaderPlatform Platf
 	return true;
 }
 
-}  // namespace UE::MaterialTranslatorUtils
-
+} // namespace MaterialTranslation
 
 #endif // WITH_EDITOR

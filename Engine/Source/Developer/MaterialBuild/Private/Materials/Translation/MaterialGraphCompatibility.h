@@ -11,7 +11,7 @@
 // expressions per requested output, MaterialAttributes values read as primitives by building expressions per
 // attribute, and stale input masks. The splits build expressions under keys only their consumer knows, and restart
 // the traversal when they do.
-namespace MaterialTranslation
+namespace MaterialTranslation::Private
 {
 	// Switches the expressions on the cycle to one build per requested output. False when the loop is real.
 	bool TryBreakLoop(FMaterialGraph& Graph, int32 CycleTargetBuild);
@@ -40,6 +40,6 @@ namespace MaterialTranslation
 	// Reads Value, flowing into Input of Reader, as the attribute being built when it is a MaterialAttributes value read
 	// as a primitive. Unset when the traversal restarts to split per attribute.
 	TOptional<MIR::FValue*> ReadMaterialAttributesInPrimitiveSocket(FMaterialGraph& Graph, const FExpressionInput* Input, MIR::FValue* Value, FInputReader Reader, int32 AttributePinIndex);
-}
+} // namespace MaterialTranslation::Private
 
 #endif // WITH_EDITOR

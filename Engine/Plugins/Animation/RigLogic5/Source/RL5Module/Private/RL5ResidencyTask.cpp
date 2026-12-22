@@ -39,7 +39,7 @@ namespace UE::RL5Module::Private
 	// what it needs of it: the library keeps what a compile reads of the Singletons in the unit of the chunk stating every
 	// declared LOD, which its create compiles at the first use whatever the window lists there, so a fragment stating no
 	// such chunk answers NotResident here, as does one edited behind what the rig kept, and that arrival is refused
-	// (FRL5Residency::GiveUpArrival). A range is answered "may be needed": what Held keeps is told unit by unit.
+	// (FRL5Residency::GiveUpArrival). A range is answered "may be needed": what Held keeps is reported unit by unit.
 	struct FArrivingUnits final : public n2io::ImageFilter
 	{
 		FArrivingUnits(TUniquePtr<const n2io::ImageFilter>&& InHeld, bool bInReadsNames)
@@ -110,6 +110,30 @@ namespace UE::RL5Module::Private
 		const bool bReadsNames;
 	};
 
+	// Of the units a rig whose names are read asks (MakeRigUnits, the cook's filter of a Compiled layout), those the names
+	// are read from: a fragment the rig evaluates at no LOD asks none, and a Compiled cook keeps no bytes of them.
+	struct FRigNamesUnits final : public n2io::ImageFilter
+	{
+		explicit FRigNamesUnits(TUniquePtr<const n2io::ImageFilter>&& InRigUnits)
+			: RigUnits(MoveTemp(InRigUnits))
+			, RigNames(RigNamesUnitTypes, UE_ARRAY_COUNT(RigNamesUnitTypes))
+		{
+		}
+
+		virtual bool isUnitNeeded(const n2io::UnitQuery& unit, const n2io::FilterContext* context) const override
+		{
+			return RigNames.holdsType(unit.type) && RigUnits->isUnitNeeded(unit, context);
+		}
+
+		virtual bool isUnitRangeNeeded(const n2io::UnitRangeQuery& range, const n2io::FilterContext* context) const override
+		{
+			return RigNames.holdsType(range.type) && RigUnits->isUnitRangeNeeded(range, context);
+		}
+
+		const TUniquePtr<const n2io::ImageFilter> RigUnits;
+		const n2io::UnitTypeFilter RigNames;
+	};
+
 	// What an unload drops: every unit but the ones a streaming load holds inline, the compiled-metadata unit among them.
 	struct FUnloadedUnits final : public n2io::ImageFilter
 	{
@@ -174,7 +198,7 @@ uint64 FRL5ResidencyTask::ResidentSizeOf(const FDNA3LockedImage& Locked)
 	return Size;
 }
 
-void FRL5ResidencyTask::Launch(FDNA3ImageLock<UE::DNA3Module::FMutableResidency>&& Locked, EFetch Fetched, TOptional<FFirstUse>&& FirstUse, TOptional<FRL5ResidencyUpdate>&& Arrival, const FRL5Configuration& Configuration)
+void FRL5ResidencyTask::Launch(FDNA3ImageLock<UE::DNA3Module::FMutableResidency>&& Locked, EFetch Fetched, TOptional<FFirstUse>&& FirstUse, TOptional<FRL5ResidencyUpdate>&& Arrival, const FRL5Configuration& Configuration, TOptional<UE::Tasks::FTaskEvent>* Gate)
 {
 	check(IsInGameThread() && !IsInFlight());
 	TaskInFlight = Arrival.IsSet() ? ETask::Arrival : FirstUse.IsSet() ? ETask::FirstUse : ETask::Unload;
@@ -185,22 +209,31 @@ void FRL5ResidencyTask::Launch(FDNA3ImageLock<UE::DNA3Module::FMutableResidency>
 	Handed.Arrival = MoveTemp(Arrival);
 	bBehindAFetch = Fetched != EFetch::None;
 	LaunchCycles = FPlatformTime::Cycles64();
-	TOptional<UE::Tasks::FTaskEvent> Held;
-	ForTestRecord([&Held](FRecord& Record)
+	// What the launch's first task waits for: the issue behind a fetch, the task itself behind none.
+	TArray<UE::Tasks::FTaskEvent, TInlineAllocator<2>> Ahead;
+	ForTestRecord([&Ahead](FRecord& Record)
 	{
-		Held = MoveTemp(Record.LaunchHeld);
-		Record.LaunchHeld.Reset();
+		if (Record.LaunchHeld.IsSet())
+		{
+			Ahead.Add(MoveTemp(Record.LaunchHeld.GetValue()));
+			Record.LaunchHeld.Reset();
+		}
 	});
+	if (Gate != nullptr && Issue == EIssue::OnAWorker)
+	{
+		if (!Gate->IsSet())
+		{
+			Gate->Emplace(UE_SOURCE_LOCATION);
+		}
+		Ahead.Add(Gate->GetValue());
+	}
 	if (Fetched == EFetch::None)
 	{
-		auto Body = [TaskHanded = MoveTemp(Handed), Configuration]() mutable
+		// Background: the frame's parallel animation runs on the foreground workers.
+		Task = UE::Tasks::Launch(UE_SOURCE_LOCATION, [TaskHanded = MoveTemp(Handed), Configuration]() mutable
 		{
 			return Run(MoveTemp(TaskHanded), Configuration);
-		};
-		// Background: the frame's parallel animation runs on the foreground workers.
-		Task = Held.IsSet()
-			? UE::Tasks::Launch(UE_SOURCE_LOCATION, MoveTemp(Body), UE::Tasks::Prerequisites(Held.GetValue()), UE::Tasks::ETaskPriority::BackgroundNormal)
-			: UE::Tasks::Launch(UE_SOURCE_LOCATION, MoveTemp(Body), UE::Tasks::ETaskPriority::BackgroundNormal);
+		}, Ahead, UE::Tasks::ETaskPriority::BackgroundNormal);
 		return;
 	}
 	// Triggered by the fetch's landing: on the dispatcher's thread, or inside the issue.
@@ -211,9 +244,7 @@ void FRL5ResidencyTask::Launch(FDNA3ImageLock<UE::DNA3Module::FMutableResidency>
 		return IssueFetch(MoveTemp(TaskHanded), Configuration, MoveTemp(OnFetched));
 	};
 	const UE::Tasks::EExtendedTaskPriority IssuedOn = Issue == EIssue::OnAWorker ? UE::Tasks::EExtendedTaskPriority::None : UE::Tasks::EExtendedTaskPriority::Inline;
-	UE::Tasks::TTask<FTaskResult> Issued = Held.IsSet()
-		? UE::Tasks::Launch(UE_SOURCE_LOCATION, MoveTemp(IssueBody), UE::Tasks::Prerequisites(Held.GetValue()), UE::Tasks::ETaskPriority::Normal, IssuedOn)
-		: UE::Tasks::Launch(UE_SOURCE_LOCATION, MoveTemp(IssueBody), UE::Tasks::ETaskPriority::Normal, IssuedOn);
+	UE::Tasks::TTask<FTaskResult> Issued = UE::Tasks::Launch(UE_SOURCE_LOCATION, MoveTemp(IssueBody), Ahead, UE::Tasks::ETaskPriority::Normal, IssuedOn);
 	ForTestRecord([&Issued](FRecord& Record) { Record.LastIssue = Issued; });
 	Task = UE::Tasks::Launch(UE_SOURCE_LOCATION, [TaskIssued = Issued, Configuration]() mutable
 	{
@@ -225,6 +256,23 @@ void FRL5ResidencyTask::Launch(FDNA3ImageLock<UE::DNA3Module::FMutableResidency>
 		}
 		return Run(MoveTemp(TaskIssued.GetResult()), Configuration);
 	}, UE::Tasks::Prerequisites(OnFetched, Issued), UE::Tasks::ETaskPriority::BackgroundNormal);
+}
+
+bool FRL5ResidencyTask::TriggerGate(TOptional<UE::Tasks::FTaskEvent>* Gate)
+{
+	check(IsInGameThread());
+	if (Gate == nullptr || !Gate->IsSet())
+	{
+		return false;
+	}
+	TRACE_CPUPROFILER_EVENT_SCOPE(RL5Tick_Gate);
+	UE::Tasks::Launch(UE_SOURCE_LOCATION, [Opened = MoveTemp(Gate->GetValue())]() mutable
+	{
+		TRACE_CPUPROFILER_EVENT_SCOPE(RL5Gate_Trigger);
+		Opened.Trigger();
+	});
+	Gate->Reset();
+	return true;
 }
 
 bool FRL5ResidencyTask::IsInFlight() const
@@ -304,8 +352,16 @@ FRL5ResidencyTask::FTaskResult FRL5ResidencyTask::IssueFetch(FTaskResult&& Hande
 	else
 	{
 		FFirstUse& FirstUse = Issued.FirstUse.GetValue();
+		// The one rule a holder's fallback follows: an image that holds the names' units of the fragments the rig evaluates
+		// reads them for a mesh no record maps. Read from the inline units and the manifest alone, ahead of every read here
+		// that weighs it.
+		{
+			TRACE_CPUPROFILER_EVENT_SCOPE(RL5Issue_Names);
+			FirstUse.bImageHoldsNames = Issued.Locked->HoldsBytesOf(MakeUnique<FRigNamesUnits>(MakeRigUnits(Issued.Extension, Issued.Locked, Configuration, FirstUse.Representation, true)).Get());
+			Issued.ForTestRecord([](FTaskRecord& Record) { Record.bNamesWalked = true; });
+		}
 		// Over an image of compiled units only, a module the units filter leaves to source - a refused compiled-metadata
-		// unit (a rotation type or GUI mapping moved since the cook), Float units under a rig of half floats, a block layout
+		// unit (a GUI mapping moved since the cook), Float units under a rig of half floats, a block layout
 		// the module does not lay again - makes it keep source units the layout holds no bytes of: a read that fails, a
 		// miss, retried for ever. Every such reason is one fact, the filter keeping a unit with no bytes, read from the
 		// inline units and the manifest alone over every LOD any window asks: asked here, ahead of the fetch, its refusal is
@@ -473,7 +529,7 @@ FRL5ResidencyTask::FTaskResult FRL5ResidencyTask::RunFirstUse(FTaskResult&& Resu
 				Record.NamesSeconds += NamesSeconds;
 			};
 		});
-		TValueOrError<TSharedRef<FRL5SharedRig>, rl5::Result> Made = FRL5SharedRig::Create(Ran.Locked, Configuration, FirstUse.FirstLOD, &FirstUse.LODLimit, MoveTemp(OnTimed), FirstUse.ReadsNames(), FirstUse.RecordKey);
+		TValueOrError<TSharedRef<FRL5SharedRig>, rl5::Result> Made = FRL5SharedRig::Create(Ran.Locked, Configuration, FirstUse.FirstLOD, &FirstUse.LODLimit, MoveTemp(OnTimed), FirstUse.ReadsNames(), FirstUse.RecordKey, FirstUse.Representation);
 		Ran.ForTestRecord([&Made](FTaskRecord& Record) { Record.NumNamesReads += Made.HasValue() && Made.GetValue()->GetNames() != nullptr ? 1u : 0u; });
 		if (Made.HasValue())
 		{

@@ -170,11 +170,11 @@ inline bool jointParentsGate(const char* importer,
                      importer,
                      formatLabel<format>(),
                      static_cast<unsigned>(g),
-                     static_cast<int>(name.size() < 256u ? name.size() : 256u),
+                     impl::printedLength<256>(name.size()),
                      name.data() != nullptr ? name.data() : "",
-                     static_cast<int>(statedName.size() < 256u ? statedName.size() : 256u),
+                     impl::printedLength<256>(statedName.size()),
                      statedName.data() != nullptr ? statedName.data() : "",
-                     static_cast<int>(storedName.length() < 256u ? storedName.length() : 256u),
+                     impl::printedLength<256>(storedName.length()),
                      storedName.data() != nullptr ? storedName.data() : "");
         return false;
     }
@@ -265,7 +265,7 @@ inline bool meshListingGate(const char* importer,
                              importer,
                              format,
                              static_cast<unsigned>(mesh),
-                             static_cast<int>(name.size() < 256u ? name.size() : 256u),
+                             impl::printedLength<256>(name.size()),
                              name.data() != nullptr ? name.data() : "",
                              static_cast<unsigned>(firstLodOf[mesh]),
                              static_cast<unsigned>(lod),
@@ -316,7 +316,7 @@ inline bool pairedMeshAgrees(const char* importer,
                              std::uint32_t widestInfluenceSpan,
                              const pma::Vector<n2io::UnitId>& storedLods,
                              const pma::Vector<n2io::UnitId>& incomingLods) {
-    const int nameLength = static_cast<int>(name.length() < 256u ? name.length() : 256u);
+    const int nameLength = impl::printedLength<256>(name.length());
     const char* nameData = name.data() != nullptr ? name.data() : "";
     stored.maxInfluencesPerVertex = storedInfluenceCap(stored.maxInfluencesPerVertex, widestInfluenceSpan);
     incoming.maxInfluencesPerVertex = storedInfluenceCap(incoming.maxInfluencesPerVertex, widestInfluenceSpan);
@@ -410,7 +410,7 @@ inline bool everyStoredMeshClaimed(const char* importer,
                          "%s: merge aborted - the already-imported rig's mesh \"%.*s\" has no mesh of that name in the "
                          "second format; the pair is not a lossless match\n",
                          importer,
-                         static_cast<int>(name.length() < 256u ? name.length() : 256u),
+                         impl::printedLength<256>(name.length()),
                          name.data() != nullptr ? name.data() : "");
         });
 }
@@ -444,7 +444,7 @@ inline bool everyStoredPSDNetClaimed(const char* importer,
                          "%s: merge aborted - the already-imported rig's PSD control \"%.*s\" (ordinal %u) carries inputs "
                          "the second format states no net for; the pair is not a lossless match\n",
                          importer,
-                         static_cast<int>(name.length() < 256u ? name.length() : 256u),
+                         impl::printedLength<256>(name.length()),
                          name.data() != nullptr ? name.data() : "",
                          controls.ids()[i].ordinal());
         });
@@ -508,7 +508,7 @@ inline bool rewrittenSolverGate(const char* importer,
                      importer,
                      format,
                      static_cast<unsigned>(g),
-                     static_cast<int>(name.size() < 256u ? name.size() : 256u),
+                     impl::printedLength<256>(name.size()),
                      name.data());
         return false;
     }
@@ -599,7 +599,7 @@ inline bool pairStoredObjects(const char* importer,
     std::size_t unshared = 0u;
     for (std::uint16_t g = 0; g < numObjects; ++g) {
         const auto name = nameOf(g);
-        const int nameLength = static_cast<int>(name.size() < 256u ? name.size() : 256u);
+        const int nameLength = impl::printedLength<256>(name.size());
         const auto shared = namesakesOf.find(name);
         if (shared != namesakesOf.end() && namesakes[shared->second].size() != statedOf[name]) {
             std::fprintf(stderr,
@@ -658,7 +658,7 @@ inline bool pairStoredObjects(const char* importer,
                      "pair is not a lossless match\n",
                      importer,
                      typeName,
-                     static_cast<int>(storedNames[s].size() < 256u ? storedNames[s].size() : 256u),
+                     impl::printedLength<256>(storedNames[s].size()),
                      storedNames[s].c_str(),
                      typeName);
         return false;
@@ -692,9 +692,9 @@ inline void reportPairsNamedDifferently(Report& report,
                       subject,
                       g,
                       format,
-                      static_cast<int>(name.size() < 128u ? name.size() : 128u),
+                      impl::printedLength<128>(name.size()),
                       name.data() != nullptr ? name.data() : "",
-                      static_cast<int>(storedNames[g].size() < 128u ? storedNames[g].size() : 128u),
+                      impl::printedLength<128>(storedNames[g].size()),
                       storedNames[g].c_str());
         addNote(report, Report::Code::RBFSolverOrPoseNamedOtherThanRig, note);
     }
@@ -808,7 +808,7 @@ inline bool rbfPairsAgree(const char* importer,
                      format,
                      typeName,
                      index,
-                     static_cast<int>(length < 256u ? length : 256u),
+                     impl::printedLength<256>(length),
                      name != nullptr ? name : "",
                      fact);
         return false;

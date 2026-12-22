@@ -6,6 +6,7 @@
 #if WITH_DEV_AUTOMATION_TESTS && WITH_EDITOR
 
 #include "DNA3Asset.h"
+#include "DNA3AssetCustomVersion.h"
 #include "DNA3Image.h"
 #include "DNA3ImageBulkData.h"
 #include "RL5AuthoredRig.h"
@@ -197,12 +198,15 @@ namespace UE::RL5Module::Tests
 	}
 
 	// Object takes Saved as a load gives an object its state, from a package that names the running build's custom
-	// versions and has no linker, as the cooked loader reads an export: a cooked package where bCooked, as a cook's save
-	// wrote Saved. Whether the load read Saved to its end and left its archive in no error.
-	inline bool LoadInto(UObject& Object, TArray<uint8>& Saved, bool bCooked)
+	// versions, the asset's stamped Stamp, and has no linker, as the cooked loader reads an export: a cooked package where
+	// bCooked, as a cook's save wrote Saved, which reads no stamp. Whether the load read Saved to its end and left its
+	// archive in no error.
+	inline bool LoadInto(UObject& Object, TArray<uint8>& Saved, bool bCooked, int32 Stamp = FDNA3AssetCustomVersion::LatestVersion)
 	{
 		FMemoryReader Reader(Saved, true);
-		Reader.SetCustomVersions(FCurrentCustomVersions::GetAll());
+		FCustomVersionContainer Versions = FCurrentCustomVersions::GetAll();
+		Versions.SetVersion(FDNA3AssetCustomVersion::GUID, Stamp, TEXT("DNA3AssetVersion"));
+		Reader.SetCustomVersions(Versions);
 		Reader.SetIsLoadingFromCookedPackage(bCooked);
 		FObjectAndNameAsStringProxyArchive Loading(Reader, false);
 		Object.Serialize(Loading);
@@ -210,10 +214,10 @@ namespace UE::RL5Module::Tests
 	}
 
 	// A transient asset that takes Saved as LoadInto gives it; a cooked package's layout is the number in its own bytes.
-	inline UDNA3Asset* LoadFrom(TArray<uint8>& Saved, bool bCooked)
+	inline UDNA3Asset* LoadFrom(TArray<uint8>& Saved, bool bCooked, int32 Stamp = FDNA3AssetCustomVersion::LatestVersion)
 	{
 		UDNA3Asset* Loaded = NewObject<UDNA3Asset>(GetTransientPackage(), NAME_None, RF_Transient);
-		LoadInto(*Loaded, Saved, bCooked);
+		LoadInto(*Loaded, Saved, bCooked, Stamp);
 		return Loaded;
 	}
 

@@ -72,8 +72,8 @@ public:
 
 	UE_API FEnumId						IndexEnum(FType Type);
 	UE_API FStructId					IndexStruct(FType Type);
-	FDeclId								IndexDeclId(FType Type)								{ return static_cast<FDeclId>(IndexStruct(Type)); }
-	FBindId								IndexBindId(FType Type)								{ return static_cast<FBindId>(IndexStruct(Type)); }
+	FDeclId								IndexDeclId(FType Type)								{ return FDeclId{IndexStruct(Type)}; }
+	FBindId								IndexBindId(FType Type)								{ return FBindId{IndexStruct(Type)}; }
 	
 	virtual uint32						NumNestedScopes() const override final				{ return NestedScopes.Num(); }
 	virtual uint32						NumParametricTypes() const override final			{ return ParametricTypes.Num(); }

@@ -32,7 +32,7 @@ namespace UE::DNA3Module::Private
 	};
 
 	// A cook's one pass through the derived data cache for the value CacheKey names: a blocking get; a held value is
-	// handed to Gate, and one Gate refuses is told in one Log line, as What of Owner, and built again; Build's bytes,
+	// handed to Gate, and one Gate refuses is reported in one Log line, as What of Owner, and built again; Build's bytes,
 	// where it makes any, are handed to Gate and put under CacheKey only where Gate takes them, the put not waited for.
 	// Gate takes the bytes and keeps what it makes of them: empty where it took them, else why not. Game thread.
 	FCookCacheResult TakeOrBuildCooked(const FString& Owner, const TCHAR* What, const FString& CacheKey,

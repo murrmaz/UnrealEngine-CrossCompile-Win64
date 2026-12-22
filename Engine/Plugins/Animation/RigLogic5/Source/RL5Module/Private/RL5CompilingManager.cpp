@@ -7,6 +7,7 @@
 
 #include "DNA3Asset.h"
 #include "HAL/PlatformTime.h"
+#include "Misc/App.h"
 #include "Misc/AssertionMacros.h"
 #include "RL5Residency.h"
 #include "RL5SharedRig.h"
@@ -43,13 +44,14 @@ namespace UE::RL5Module::Private
 		check(IsInGameThread());
 		if (Rigs != nullptr)
 		{
-			const double NowSeconds = FPlatformTime::Seconds();
+			const double NowSeconds = FApp::GetCurrentTime();
+			const double WallSeconds = FPlatformTime::Seconds();
 			const TOptional<FRL5FrameEnd> FrameEnd = Rigs->MakeFrameEnd();
 			TArray<TSharedRef<FRL5Residency>> Residencies;
 			Rigs->Residencies.GenerateValueArray(Residencies);
 			for (const TSharedRef<FRL5Residency>& Each : Residencies)
 			{
-				Each->Finish(NowSeconds, FrameEnd.GetPtrOrNull());
+				Each->Finish(NowSeconds, WallSeconds, FrameEnd.GetPtrOrNull());
 			}
 		}
 		RecordNumRemainingAssets();
@@ -89,10 +91,10 @@ namespace UE::RL5Module::Private
 		check(IsInGameThread());
 		if (Rigs != nullptr)
 		{
-			const double NowSeconds = FPlatformTime::Seconds();
+			const double WallSeconds = FPlatformTime::Seconds();
 			for (const TPair<TObjectKey<const UDNA3Asset>, TSharedRef<FRL5Residency>>& Each : Rigs->Residencies)
 			{
-				Each.Value->TakeCompletedTask(NowSeconds, nullptr);
+				Each.Value->TakeCompletedTask(WallSeconds, nullptr, nullptr);
 			}
 		}
 		RecordNumRemainingAssets();

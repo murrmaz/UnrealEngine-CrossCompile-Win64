@@ -612,23 +612,27 @@ bool FInstancedActorsInjectedBatchHookTest::RunTest(const FString& Parameters)
 			ReplicatedActor->SetRole(ROLE_SimulatedProxy);
 			Data->SetReplicatedActor(FInstancedActorsInstanceIndex(0), *ReplicatedActor);
 			Data->GetMutableInstanceDeltaList().SetCurrentLifecyclePhaseIndex(FInstancedActorsInstanceIndex(0), 2);
-			int32 DeltaCalls = 0;
-			int32 DeltaCallsAtHook = -1;
-			bool bActorLinkedAtHook = true;
-			bool bNestedMaterializeBlockedAtHook = false;
-			Data->ApplyDeltaCallback = [&] { ++DeltaCalls; };
-			Data->BatchHookCallback = [&]
+			struct FHookState
 			{
-				DeltaCallsAtHook = DeltaCalls;
+				int32 DeltaCalls = 0;
+				int32 DeltaCallsAtHook = -1;
+				bool bActorLinkedAtHook = true;
+				bool bNestedMaterializeBlockedAtHook = false;
+			};
+			const TSharedRef<FHookState> State = MakeShared<FHookState>();
+			Data->ApplyDeltaCallback = [State] { ++State->DeltaCalls; };
+			Data->BatchHookCallback = [State, Manager, Subsystem, Parameters, HookData = Data.Get(), HookEntityManager = &EntityManager]
+			{
+				State->DeltaCallsAtHook = State->DeltaCalls;
 				// Verify reentrant materialization stays blocked while ActivationState is Initializing
 				TStrongObjectPtr<UInstancedActorsInjectedTestData> Probe(NewObject<UInstancedActorsInjectedTestData>(Manager));
 				Manager->OnSubobjectCreatedFromReplication(Probe.Get());
 				DeliverInjectedSource(*Probe, 2, 2);
 				Subsystem->Tick(0.0f);
-				bNestedMaterializeBlockedAtHook = !Manager->GetAllInstanceData().IsValidIndex(2) || Manager->GetAllInstanceData()[2] == nullptr;
+				State->bNestedMaterializeBlockedAtHook = !Manager->GetAllInstanceData().IsValidIndex(2) || Manager->GetAllInstanceData()[2] == nullptr;
 				Manager->OnSubobjectDestroyFromReplication(Probe.Get());
-				const FMassEntityHandle Entity = Data->GetEntity(FInstancedActorsInstanceIndex(0));
-				bActorLinkedAtHook = Entity.IsValid() && EntityManager.GetFragmentDataChecked<FMassActorFragment>(Entity).IsValid();
+				const FMassEntityHandle Entity = HookData->GetEntity(FInstancedActorsInstanceIndex(0));
+				State->bActorLinkedAtHook = Entity.IsValid() && HookEntityManager->GetFragmentDataChecked<FMassActorFragment>(Entity).IsValid();
 				if (Parameters == TEXT("ClientHookTeardownSkipsReplicatedState"))
 				{
 					Manager->RouteEndPlay(EEndPlayReason::RemovedFromWorld);
@@ -638,19 +642,19 @@ bool FInstancedActorsInjectedBatchHookTest::RunTest(const FString& Parameters)
 
 			Subsystem->Tick(0.0f);
 			TestEqual(TEXT("The client batch hook ran once"), Data->BatchHookCount, 1);
-			TestEqual(TEXT("Replicated deltas have not applied when the client batch hook runs"), DeltaCallsAtHook, 0);
-			TestFalse(TEXT("Cached replicated actors are not linked when the client batch hook runs"), bActorLinkedAtHook);
-			TestTrue(TEXT("Manager is still initializing when the client batch hook runs"), bNestedMaterializeBlockedAtHook);
+			TestEqual(TEXT("Replicated deltas have not applied when the client batch hook runs"), State->DeltaCallsAtHook, 0);
+			TestFalse(TEXT("Cached replicated actors are not linked when the client batch hook runs"), State->bActorLinkedAtHook);
+			TestTrue(TEXT("Manager is still initializing when the client batch hook runs"), State->bNestedMaterializeBlockedAtHook);
 
 			if (Parameters == TEXT("ClientHookTeardownSkipsReplicatedState"))
 			{
-				TestEqual(TEXT("Hook teardown skips ApplyReplicatedStateAfterBatchSpawn"), DeltaCalls, 0);
+				TestEqual(TEXT("Hook teardown skips ApplyReplicatedStateAfterBatchSpawn"), State->DeltaCalls, 0);
 				TestTrue(TEXT("Hook teardown cleared entities"), Data->Entities.IsEmpty());
 				TestFalse(TEXT("Hook teardown did not link the cached actor"), World->GetSubsystem<UMassActorSubsystem>()->GetEntityHandleFromActor(ReplicatedActor).IsValid());
 			}
 			else
 			{
-				TestEqual(TEXT("Replicated deltas apply after the client batch hook returns"), DeltaCalls, 1);
+				TestEqual(TEXT("Replicated deltas apply after the client batch hook returns"), State->DeltaCalls, 1);
 				TestTrue(TEXT("Cached replicated actor links after the client batch hook returns"), EntityManager.GetFragmentDataChecked<FMassActorFragment>(Data->Entities[0]).Get() == ReplicatedActor);
 				TestTrue(TEXT("Manager stays started after the batch finishes"), Manager->HasSpawnedEntities());
 			}
@@ -694,8 +698,8 @@ bool FInstancedActorsInjectedBatchHookTest::RunTest(const FString& Parameters)
 
 	if (Parameters.StartsWith(TEXT("Hook")))
 	{
-		FInstancedActorsInstanceHandle Reentrant;
-		Data->BatchHookCallback = [&]
+		const TSharedRef<FInstancedActorsInstanceHandle> Reentrant = MakeShared<FInstancedActorsInstanceHandle>();
+		Data->BatchHookCallback = [Manager, Data, Parameters, Reentrant]
 		{
 			if (Parameters == TEXT("HookDespawn")) { Manager->DespawnAllEntities(); }
 			if (Parameters == TEXT("HookRemove"))
@@ -705,7 +709,7 @@ bool FInstancedActorsInjectedBatchHookTest::RunTest(const FString& Parameters)
 			}
 			if (Parameters == TEXT("HookInject"))
 			{
-				Reentrant = Manager->InjectActorInstance(AInstancedActorsInjectedTestSourceActor::StaticClass(), FTransform(FVector(15000, -20000, 30)), false);
+				*Reentrant = Manager->InjectActorInstance(AInstancedActorsInjectedTestSourceActor::StaticClass(), FTransform(FVector(15000, -20000, 30)), false);
 			}
 		};
 		ON_SCOPE_EXIT { Data->BatchHookCallback = nullptr; };
@@ -723,7 +727,7 @@ bool FInstancedActorsInjectedBatchHookTest::RunTest(const FString& Parameters)
 		else
 		{
 			TestTrue(TEXT("The manager stays started"), Manager->HasSpawnedEntities());
-			if (Parameters == TEXT("HookInject")) { TestFalse(TEXT("Injection from the batch hook is rejected while spawning"), Reentrant.IsValid()); }
+			if (Parameters == TEXT("HookInject")) { TestFalse(TEXT("Injection from the batch hook is rejected while spawning"), Reentrant->IsValid()); }
 			TestTrue(TEXT("The next batch spawns after the hook"), Manager->TrySpawnPendingInjectedInstances(*Data, 2));
 			TestEqual(TEXT("Expected valid instances survive"), int32(Data->NumValidInstances), Parameters == TEXT("HookRemove") ? 3 : 4);
 		}

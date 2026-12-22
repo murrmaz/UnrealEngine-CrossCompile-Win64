@@ -10,6 +10,7 @@
 #include "DataStorage/Queries/Conditions.h"
 #include "Misc/TextFilterExpressionEvaluator.h"
 #include "SContentSourceSearchBox.h"
+#include "String/Find.h"
 #include "Widgets/SNullWidget.h"
 
 #define LOCTEXT_NAMESPACE "NavigableContentView"
@@ -20,6 +21,13 @@ namespace TedsContentBrowser::Private
 	const FStringView HidingQueryPrefix = TEXTVIEW("not(");
 	const FStringView HidingQuerySuffix = TEXTVIEW(")");
 
+	// Returns true for a value which starts with "+", or which starts or ends with the "..." mark of a part. FTextFilterExpressionEvaluator
+	// and SplitQueryWord read these as marks, so the value needs the "+" mark of a whole value before it, and they keep the rest as it is
+	static bool NeedsWholeValueMark(FStringView Value)
+	{
+		return Value.StartsWith(TEXT('+')) || (Value.Len() > 2 && (Value.StartsWith(TEXTVIEW("...")) || Value.EndsWith(TEXTVIEW("..."))));
+	}
+
 	FString FSearchBadgeQuery::ToString() const
 	{
 		const FString Query = GetQueryText();
@@ -28,7 +36,7 @@ namespace TedsContentBrowser::Private
 
 	FString FSearchBadgeQuery::GetQueryText() const
 	{
-		return Key + TEXT(":") + Value;
+		return Key + (NeedsWholeValueMark(Value) ? TEXT(":+") : TEXT(":")) + Value;
 	}
 
 	TArray<FString> FSearchPill::GetQueryTexts() const
@@ -130,11 +138,9 @@ namespace TedsContentBrowser::Private
 
 	FContentSourceSearch::FContentSourceSearch(
 		TSharedRef<UE::Editor::ContentBrowser::IContentSource> InContentSource,
-		TSet<FName> InColumnKeys,
 		UE::Editor::DataStorage::ICoreProvider& InStorage)
 		: ContentSource(MoveTemp(InContentSource))
 		, Storage(InStorage)
-		, ColumnKeys(MoveTemp(InColumnKeys))
 	{
 		UpdateQueryKeys();
 	}
@@ -173,21 +179,148 @@ namespace TedsContentBrowser::Private
 		}
 	};
 
+	// Returns true for the words which FTextFilterExpressionEvaluator reads as OR
+	static bool IsOrSearchOperator(FStringView Word)
+	{
+		return Word.Equals(TEXT("OR"), ESearchCase::CaseSensitive) || Word == TEXT("||") || Word == TEXT("|");
+	}
+
+	// Returns true for the words which FTextFilterExpressionEvaluator reads as AND
+	static bool IsAndSearchOperator(FStringView Word)
+	{
+		return Word.Equals(TEXT("AND"), ESearchCase::CaseSensitive) || Word == TEXT("&&") || Word == TEXT("&");
+	}
+
 	// Returns true for the words which FTextFilterExpressionEvaluator reads as AND or OR. A lower case "and" or "or" is text
 	static bool IsBinarySearchOperator(FStringView Word)
 	{
-		return Word.Equals(TEXT("AND"), ESearchCase::CaseSensitive)
-			|| Word.Equals(TEXT("OR"), ESearchCase::CaseSensitive)
-			|| Word == TEXT("&&")
-			|| Word == TEXT("||")
-			|| Word == TEXT("&")
-			|| Word == TEXT("|");
+		return IsOrSearchOperator(Word) || IsAndSearchOperator(Word);
 	}
 
 	// Returns true for the words which FTextFilterExpressionEvaluator reads as NOT
 	static bool IsNotSearchOperator(FStringView Word)
 	{
 		return Word.Equals(TEXT("NOT"), ESearchCase::CaseSensitive) || Word == TEXT("!");
+	}
+
+	// Returns the given text without its quoted parts and their quotes, as "food:" for food:"Apple(1)". FTextFilterExpressionEvaluator
+	// reads a bracket, an "&" or a "|" out of quotes as an operator, as in "type:mesh||kind:module", and in quotes as a part of the value,
+	// as in food:"Salt&Pepper"
+	static FString RemoveQuotedText(FStringView Text)
+	{
+		FString OutOfQuotes;
+		FSearchQuoteReader Quotes;
+		for (const TCHAR Character : Text)
+		{
+			const bool bWasOutOfQuotes = Quotes.OpenQuote == 0;
+			Quotes.Read(Character);
+			if (bWasOutOfQuotes && Quotes.OpenQuote == 0)
+			{
+				OutOfQuotes.AppendChar(Character);
+			}
+		}
+		return OutOfQuotes;
+	}
+
+	// Returns the given text without its first character, an opening bracket, and the spaces after it, as in "( food:Apple"
+	static FStringView RemoveOpenBracket(FStringView Text)
+	{
+		return Text.RightChop(1).TrimStart();
+	}
+
+	// Returns the given word without the quotes around its value, such as "kind:item..." for "kind:'item'...". A quoted value which
+	// SplitQueryWord would read as a mark gets the "+" mark of a whole value, as GetQueryText writes it, so "food:'Apple...'" becomes
+	// "food:+Apple...". Unset for a word with a quote in its key, with quotes which do not wrap the whole value, or with a quoted "-" first
+	// in its value, which the evaluator reads as a part of the value and SplitQueryWord as a mark
+	static TOptional<FString> RemoveValueQuotes(FStringView Word)
+	{
+		int32 SignIndex = INDEX_NONE;
+		for (int32 Index = 0; Index < Word.Len() && SignIndex == INDEX_NONE; ++Index)
+		{
+			const TCHAR Character = Word[Index];
+			if (Character == TEXT('"') || Character == TEXT('\''))
+			{
+				return {};
+			}
+			if (Character == TEXT(':') || Character == TEXT('='))
+			{
+				SignIndex = Index;
+			}
+		}
+		if (SignIndex == INDEX_NONE)
+		{
+			return {};
+		}
+		// The ")" of a query which hides its rows, as in not(food:'Red Apple'), is out of the value
+		const bool bHidesRows = Word.StartsWith(HidingQueryPrefix, ESearchCase::IgnoreCase) && Word.EndsWith(HidingQuerySuffix);
+		const FStringView Value = Word.Mid(SignIndex + 1, Word.Len() - SignIndex - 1 - (bHidesRows ? HidingQuerySuffix.Len() : 0));
+		// The marks of the value come before the quote, in the order of the evaluator: the "+" mark of a whole value, then the "-" mark of a
+		// different value, as in food:+-"Red Apple". SplitQueryWord reads "==" as one sign, but not "!=="
+		const bool bIsNotEqual = SignIndex > 0 && Word[SignIndex - 1] == TEXT('!');
+		const int32 MarksIndex = Word[SignIndex] == TEXT('=') && !bIsNotEqual && Value.StartsWith(TEXT('=')) ? 1 : 0;
+		int32 QuoteIndex = MarksIndex;
+		const bool bHasExactMark = Value.RightChop(QuoteIndex).StartsWith(TEXT('+'));
+		if (bHasExactMark)
+		{
+			++QuoteIndex;
+		}
+		if (Value.RightChop(QuoteIndex).StartsWith(TEXT('-')))
+		{
+			++QuoteIndex;
+		}
+		if (Value.Len() > QuoteIndex + 1 && (Value[QuoteIndex] == TEXT('"') || Value[QuoteIndex] == TEXT('\'')) && Value[QuoteIndex + 1] == TEXT('-'))
+		{
+			return {};
+		}
+		// The evaluator removes the quotes only around the whole value, before its "..." mark, so "food:'Ap'ple" tests "'Ap'ple". It reads
+		// the "..." mark only with no "+" mark, so "food:+'Apple'..." tests "'Apple'..."
+		if (Value.Len() < QuoteIndex + 2 || (Value[QuoteIndex] != TEXT('"') && Value[QuoteIndex] != TEXT('\'')))
+		{
+			return {};
+		}
+		const TCHAR ValueQuote = Value[QuoteIndex];
+		const bool bHasEndMark = !bHasExactMark && Value.EndsWith(TEXTVIEW("..."));
+		const int32 QuotedEnd = Value.EndsWith(ValueQuote) ? Value.Len() : (bHasEndMark ? Value.Len() - 3 : INDEX_NONE);
+		if (QuotedEnd - QuoteIndex < 2 || Value[QuotedEnd - 1] != ValueQuote)
+		{
+			return {};
+		}
+		FString UnquotedWord(Word.Left(SignIndex + 1));
+		UnquotedWord.Reserve(Word.Len());
+		FSearchQuoteReader Quotes;
+		for (int32 Index = 0; Index < Value.Len(); ++Index)
+		{
+			const TCHAR Character = Value[Index];
+			const TCHAR OpenQuote = Quotes.OpenQuote;
+			// A quote closes before the end of the value, as in food:'Ap'ple'
+			if (OpenQuote != 0 && Index < QuotedEnd - 1 && Character == OpenQuote && Quotes.NumBackslashes % 2 == 0)
+			{
+				return {};
+			}
+			// The evaluator reads a backslash in quotes before a quote or a backslash as the start of an escape, so the next character
+			// stays and the backslash goes
+			const bool bStartsEscape = OpenQuote != 0 && Character == TEXT('\\') && Quotes.NumBackslashes % 2 == 0 && Index + 1 < Value.Len()
+				&& (Value[Index + 1] == OpenQuote || Value[Index + 1] == TEXT('\\'));
+			Quotes.Read(Character);
+			if (Quotes.OpenQuote == OpenQuote && !bStartsEscape)
+			{
+				UnquotedWord.AppendChar(Character);
+			}
+		}
+		if (Quotes.OpenQuote != 0)
+		{
+			return {};
+		}
+		// The marks before the quote stay in UnquotedWord, so the value which was in quotes starts after them
+		if (!bHasExactMark && !bHasEndMark && NeedsWholeValueMark(FStringView(UnquotedWord).RightChop(SignIndex + 1 + QuoteIndex)))
+		{
+			UnquotedWord.InsertAt(SignIndex + 1 + MarksIndex, TEXT('+'));
+		}
+		if (bHidesRows)
+		{
+			UnquotedWord.Append(HidingQuerySuffix);
+		}
+		return UnquotedWord;
 	}
 
 	// Removes each operator at the end of Text, which has no right operand
@@ -522,10 +655,6 @@ namespace TedsContentBrowser::Private
 				AddIfMatches(QueryKey.Key, Word, { .Text = Prefix + QueryKey.Key + TEXT(":"), .Category = KeysCategory });
 			}
 			Suggestions.Append(MoveTemp(InnerMatches));
-			return Suggestions;
-		}
-		if (Parts->bTestsColumn)
-		{
 			return Suggestions;
 		}
 		// Each suggestion has the sign of its badge, so "kind!=i" suggests "not(kind:item)"
@@ -873,6 +1002,20 @@ namespace TedsContentBrowser::Private
 			{
 				++Index;
 			}
+			// A "(" alone is one word with the next word, as the evaluator reads "( food:Apple )" as "(food:Apple )"
+			int32 NextStart = Index;
+			while (NextStart < Text.Len() && FChar::IsWhitespace(Text[NextStart]))
+			{
+				++NextStart;
+			}
+			if (Index - Start == 1 && Text[Start] == TEXT('(') && NextStart < Text.Len())
+			{
+				Index = NextStart;
+				while (Index < Text.Len() && !FChar::IsWhitespace(Text[Index]))
+				{
+					++Index;
+				}
+			}
 			WordSpans.Emplace(Start, Index);
 		}
 		const auto GetWord = [&Text, &WordSpans](int32 WordIndex)
@@ -880,6 +1023,88 @@ namespace TedsContentBrowser::Private
 			return FStringView(Text).Mid(WordSpans[WordIndex].Key, WordSpans[WordIndex].Value - WordSpans[WordIndex].Key);
 		};
 		const bool bIsLastWordComplete = !bInIsTyping || (!Text.IsEmpty() && FChar::IsWhitespace(Text[Text.Len() - 1]));
+		struct FOrGroupBadges
+		{
+			int32 LastWordIndex = INDEX_NONE;
+			TArray<FSearchBadgeQuery> Badges;
+		};
+		// Returns the badges of a group of two or more queries of one key joined by OR, which starts at the word FirstIndex
+		const auto ParseOrGroupBadges = [this, &Text, &GetWord, &WordSpans, bIsLastWordComplete](int32 FirstIndex) -> TOptional<FOrGroupBadges>
+		{
+			TArray<FSearchBadgeQuery> Badges;
+			int32 WordIndex = FirstIndex;
+			while (WordIndex < WordSpans.Num())
+			{
+				// The operand runs to the word which closes its quotes, as a quoted value can hold a space, as in food:"Red Apple"
+				int32 OperandEnd = WordIndex;
+				FSearchQuoteReader Quotes;
+				for (;; ++OperandEnd)
+				{
+					// The space before the word ends any run of backslashes
+					Quotes.NumBackslashes = 0;
+					for (const TCHAR Character : GetWord(OperandEnd))
+					{
+						Quotes.Read(Character);
+					}
+					if (Quotes.OpenQuote == 0 || OperandEnd + 1 >= WordSpans.Num())
+					{
+						break;
+					}
+				}
+				if (Quotes.OpenQuote != 0)
+				{
+					return {};
+				}
+				FStringView Operand = FStringView(Text).Mid(WordSpans[WordIndex].Key, WordSpans[OperandEnd].Value - WordSpans[WordIndex].Key);
+				if (WordIndex == FirstIndex)
+				{
+					Operand = RemoveOpenBracket(Operand);
+				}
+				// A bracket out of quotes, as in "kind:module)AND(type:mesh", joins another query with no space. Only a last ")" closes
+				// the group. The quotes of the operand close before its end, so a last ")" is out of quotes
+				const bool bClosesInWord = Operand.EndsWith(TEXT(')'));
+				if (bClosesInWord)
+				{
+					Operand.LeftChopInline(1);
+				}
+				if (UE::String::FindFirstOfAnyChar(RemoveQuotedText(Operand), { TEXT('('), TEXT(')') }) != INDEX_NONE)
+				{
+					return {};
+				}
+				int32 LastIndex = OperandEnd;
+				if (!bClosesInWord && OperandEnd + 1 < WordSpans.Num() && GetWord(OperandEnd + 1) == TEXTVIEW(")"))
+				{
+					LastIndex = OperandEnd + 1;
+				}
+				const bool bHasQuote = Operand.Contains(TEXTVIEW("\"")) || Operand.Contains(TEXTVIEW("'"));
+				const TOptional<FString> UnquotedOperand = bHasQuote ? RemoveValueQuotes(Operand) : TOptional<FString>();
+				TOptional<FSearchBadgeQuery> Badge = (!bHasQuote || UnquotedOperand.IsSet())
+					&& UE::String::FindFirstOfAnyChar(RemoveQuotedText(Operand), { TEXT('&'), TEXT('|') }) == INDEX_NONE
+					? ParseSearchBadge(UnquotedOperand.IsSet() ? FStringView(UnquotedOperand.GetValue()) : Operand)
+					: TOptional<FSearchBadgeQuery>();
+				// A badge which hides its rows excludes them from every row, so "(food:Apple OR food!=Beet)" stays a group of the search text
+				if (!Badge.IsSet() || Badge->bHidesRows || (!Badges.IsEmpty() && !Badge->Key.Equals(Badges[0].Key, ESearchCase::IgnoreCase)))
+				{
+					return {};
+				}
+				Badges.Add(MoveTemp(Badge.GetValue()));
+				if (bClosesInWord || LastIndex != OperandEnd)
+				{
+					const bool bIsComplete = LastIndex < WordSpans.Num() - 1 || bIsLastWordComplete;
+					if (Badges.Num() < 2 || !bIsComplete)
+					{
+						return {};
+					}
+					return FOrGroupBadges{ .LastWordIndex = LastIndex, .Badges = MoveTemp(Badges) };
+				}
+				if (OperandEnd + 1 >= WordSpans.Num() || !IsOrSearchOperator(GetWord(OperandEnd + 1)))
+				{
+					return {};
+				}
+				WordIndex = OperandEnd + 2;
+			}
+			return {};
+		};
 		bool bTookBadge = false;
 		// The quote character of the quoted text of the current word, or 0 outside quotes
 		TCHAR OpenQuote = 0;
@@ -908,14 +1133,108 @@ namespace TedsContentBrowser::Private
 					GroupDepth = Character == TEXT('(') ? GroupDepth + 1 : (Character == TEXT(')') ? FMath::Max(GroupDepth - 1, 0) : GroupDepth);
 				}
 			}
-			const bool bIsComplete = Index < WordSpans.Num() - 1 || bIsLastWordComplete;
-			TOptional<FSearchBadgeQuery> Badge = (bIsComplete && !bStartsInQuotes && !bStartsInGroup && !bHasQuote)
-				? ParseSearchBadge(Word)
+			// The badges of one key show the rows of any of their values, so a group of queries of one key joined by OR, as in "(food:Apple OR
+			// food:Beet)", becomes one badge for each query. A NOT before the group keeps it in the search text. Two groups of one key
+			// joined by AND show the rows of any value of either group, as two badges of one key do for "food:Apple AND food:Beet"
+			if (!bStartsInQuotes && !bStartsInGroup && GroupDepth == 1 && Word.StartsWith(TEXT('('))
+				&& (SearchWords.IsEmpty() || !IsNotSearchOperator(GetWord(SearchWords.Last()))))
+			{
+				if (TOptional<FOrGroupBadges> OrGroup = ParseOrGroupBadges(Index))
+				{
+					Index = OrGroup->LastWordIndex;
+					GroupDepth = 0;
+					OpenQuote = 0;
+					bTookBadge = true;
+					for (FSearchBadgeQuery& GroupBadge : OrGroup->Badges)
+					{
+						AddOrReplaceSearchBadge(MoveTemp(GroupBadge));
+					}
+					if (!SearchWords.IsEmpty() && IsBinarySearchOperator(GetWord(SearchWords.Last())))
+					{
+						SearchWords.Pop();
+					}
+					continue;
+				}
+			}
+			// Brackets around a single word change nothing, so the word can become a badge, as in "(food=Apple ) AND (kind:'item')", where
+			// the closing bracket can be a word alone. Two such words of one key show the rows of either, as the badges of one key do
+			FStringView QueryWord = Word;
+			int32 LastWordIndex = Index;
+			if (!bStartsInQuotes && !bStartsInGroup && OpenQuote == 0 && Word.StartsWith(TEXT('(')))
+			{
+				// A bracket out of quotes inside the brackets, as in "(kind:class)OR(kind:module)", can join queries with no space, so the
+				// word stays a search, with or without a space before the closing bracket
+				const FStringView InnerWord = RemoveOpenBracket(Word.LeftChop(1));
+				if (GroupDepth == 0 && Word.EndsWith(TEXT(')'))
+					&& UE::String::FindFirstOfAnyChar(RemoveQuotedText(InnerWord), { TEXT('('), TEXT(')') }) == INDEX_NONE)
+				{
+					QueryWord = InnerWord;
+				}
+				else if (GroupDepth == 1 && Index + 1 < WordSpans.Num() && GetWord(Index + 1) == TEXTVIEW(")")
+					&& UE::String::FindFirstOfAnyChar(RemoveQuotedText(RemoveOpenBracket(Word)), { TEXT('('), TEXT(')') }) == INDEX_NONE)
+				{
+					QueryWord = RemoveOpenBracket(Word);
+					LastWordIndex = Index + 1;
+				}
+			}
+			// A quoted value with a space, such as food:"Red Apple", runs to the word which closes its quote.
+			// A quote before the sign, as in "red kind:class", makes no badge, as RemoveValueQuotes tests
+			bool bJoinsQuotedWords = false;
+			if (!bStartsInQuotes && !bStartsInGroup && OpenQuote != 0 && LastWordIndex == Index)
+			{
+				TCHAR JoinedQuote = OpenQuote;
+				for (int32 NextIndex = Index + 1; NextIndex < WordSpans.Num() && JoinedQuote != 0; ++NextIndex)
+				{
+					FSearchQuoteReader NextQuotes{ .OpenQuote = JoinedQuote };
+					for (const TCHAR Character : GetWord(NextIndex))
+					{
+						NextQuotes.Read(Character);
+					}
+					JoinedQuote = NextQuotes.OpenQuote;
+					if (JoinedQuote == 0)
+					{
+						QueryWord = FStringView(Text).Mid(WordSpans[Index].Key, WordSpans[NextIndex].Value - WordSpans[Index].Key);
+						LastWordIndex = NextIndex;
+						bJoinsQuotedWords = true;
+					}
+				}
+				// A bracket before the query goes with its closing bracket, as in (food:"Red Apple" ). The closing bracket is out of the
+				// quotes, as the joined words end where the quotes close
+				if (bJoinsQuotedWords && GroupDepth == 1 && QueryWord.StartsWith(TEXT('(')))
+				{
+					if (QueryWord.EndsWith(TEXT(')')))
+					{
+						QueryWord = RemoveOpenBracket(QueryWord.LeftChop(1));
+					}
+					else if (LastWordIndex + 1 < WordSpans.Num() && GetWord(LastWordIndex + 1) == TEXTVIEW(")"))
+					{
+						QueryWord = RemoveOpenBracket(QueryWord);
+						++LastWordIndex;
+					}
+				}
+			}
+			// The quotes of the value go, as in "kind:'item'"
+			TOptional<FString> UnquotedWord;
+			if (bHasQuote && !bStartsInQuotes && (OpenQuote == 0 || bJoinsQuotedWords))
+			{
+				UnquotedWord = RemoveValueQuotes(QueryWord);
+			}
+			const bool bIsComplete = LastWordIndex < WordSpans.Num() - 1 || bIsLastWordComplete;
+			const bool bCanBeBadge = bIsComplete && !bStartsInQuotes && !bStartsInGroup && (!bHasQuote || UnquotedWord.IsSet())
+				&& UE::String::FindFirstOfAnyChar(RemoveQuotedText(QueryWord), { TEXT('&'), TEXT('|') }) == INDEX_NONE;
+			TOptional<FSearchBadgeQuery> Badge = bCanBeBadge
+				? ParseSearchBadge(UnquotedWord.IsSet() ? FStringView(UnquotedWord.GetValue()) : QueryWord)
 				: TOptional<FSearchBadgeQuery>();
 			if (!Badge.IsSet())
 			{
 				SearchWords.Add(Index);
 				continue;
+			}
+			if (LastWordIndex != Index)
+			{
+				Index = LastWordIndex;
+				GroupDepth = 0;
+				OpenQuote = 0;
 			}
 			bTookBadge = true;
 			// The NOT of "NOT kind:class" has no operand once the badge leaves, so the badge hides its rows, as "not(kind:class)". Each
@@ -979,12 +1298,13 @@ namespace TedsContentBrowser::Private
 			Text = Text.Mid(HidingQueryPrefix.Len(), Text.Len() - HidingQueryPrefix.Len() - HidingQuerySuffix.Len());
 		}
 		const TOptional<FQueryWordParts> Parts = SplitQueryWord(Text);
-		if (!Parts || Parts->Value.IsEmpty() || Parts->bTestsColumn)
+		if (!Parts || Parts->Value.IsEmpty())
 		{
 			return {};
 		}
-		// Leaves a word with an operator of the search, such as "type:mesh||kind:module", in the search text
-		if (Parts->Value.Contains(TEXT("&")) || Parts->Value.Contains(TEXT("|")))
+		// Leaves a value which still starts with "-" after its marks, such as "food:--Beet", in the search text, as its saved query
+		// "not(food:-Beet)" reads back as "food:Beet", and no mark keeps the "-" in the value
+		if (Parts->Value.StartsWith(TEXT('-')))
 		{
 			return {};
 		}
@@ -992,16 +1312,16 @@ namespace TedsContentBrowser::Private
 		Badge.bHidesRows = Badge.bHidesRows != Parts->bNotEqual;
 		Badge.Key = FString(Parts->Key);
 		Badge.Value = FString(Parts->Value);
-		TOptional<UE::Editor::ContentBrowser::FSearchBadge> SourceBadge = ContentSource->MakeSearchBadge(Badge.Key, Badge.Value);
-		if (!SourceBadge.IsSet() || (!SourceBadge->PassesFilter && !SourceBadge->Conditions.IsSet()))
+		TOptional<UE::Editor::ContentBrowser::FSearchFilter> SourceFilter = ContentSource->MakeSearchFilter(Badge.Key, Badge.Value);
+		if (!SourceFilter.IsSet() || (!SourceFilter->PassesFilter && !SourceFilter->Conditions.IsSet()))
 		{
 			return {};
 		}
-		ensureMsgf(!SourceBadge->PassesFilter || !SourceBadge->Conditions.IsSet(),
+		ensureMsgf(!SourceFilter->PassesFilter || !SourceFilter->Conditions.IsSet(),
 			TEXT("The search badge %s sets both PassesFilter and Conditions, so the view tests only its conditions."), *Badge.GetQueryText());
-		if (SourceBadge->Conditions.IsSet() && !SourceBadge->Conditions->IsCompiled())
+		if (SourceFilter->Conditions.IsSet() && !SourceFilter->Conditions->IsCompiled())
 		{
-			SourceBadge->Conditions->Compile(UE::Editor::DataStorage::Queries::FEditorStorageQueryConditionCompileContext(&Storage));
+			SourceFilter->Conditions->Compile(UE::Editor::DataStorage::Queries::FEditorStorageQueryConditionCompileContext(&Storage));
 		}
 		// The badge shows the key and the value as the content source suggests them, so "KIND=Folder" shows "kind:folder"
 		if (const FQueryKeySuggestions* QueryKey = QueryKeys.FindByPredicate([&Badge](const FQueryKeySuggestions& Key)
@@ -1018,7 +1338,7 @@ namespace TedsContentBrowser::Private
 				Badge.Value = *Value;
 			}
 		}
-		Badge.Filter = MakeShared<const FContentSourceItemFilter>(Badge.GetQueryText(), MoveTemp(SourceBadge.GetValue()), Storage);
+		Badge.Filter = MakeShared<const FContentSourceItemFilter>(Badge.GetQueryText(), MoveTemp(SourceFilter.GetValue()), Storage);
 		return Badge;
 	}
 
@@ -1053,22 +1373,18 @@ namespace TedsContentBrowser::Private
 		}
 		if (const TOptional<FQueryWordParts> Parts = SplitQueryWord(Word))
 		{
-			if (Parts->bTestsColumn)
-			{
-				return false;
-			}
 			const FQueryKeySuggestions* QueryKey = QueryKeys.FindByPredicate([&Parts](const FQueryKeySuggestions& Key)
 			{
 				return Parts->Key.Equals(Key.Key, ESearchCase::IgnoreCase);
 			});
-			// A value which no suggested value holds and no badge takes, such as "kind:struct", is a search, so the view shows its
-			// result instead of all the rows
+			// A value which no suggested value holds and no badge takes is a search, so the view shows its result instead of all the
+			// rows
 			return QueryKey && (Parts->Value.IsEmpty()
 				|| QueryKey->Values.ContainsByPredicate([&Parts](const FString& Value)
 				{
 					return Value.Contains(Parts->Value, ESearchCase::IgnoreCase);
 				})
-				|| ContentSource->MakeSearchBadge(QueryKey->Key, Parts->Value).IsSet());
+				|| ContentSource->MakeSearchFilter(QueryKey->Key, Parts->Value).IsSet());
 		}
 		// A part of a key with an operator of the search, such as "<ke" for a key "<key>", is a search with an error. A part of another
 		// key, such as "ty" for a key "type", is a valid search, so the view searches for it at once
@@ -1110,17 +1426,27 @@ namespace TedsContentBrowser::Private
 		}
 		Parts.Key = Word.Left(KeyLength);
 		int32 ValueIndex = SignIndex + 1;
-		if (Word[SignIndex] == TEXT('='))
+		if (Word[SignIndex] == TEXT('=') && !Parts.bNotEqual && ValueIndex < Word.Len() && Word[ValueIndex] == TEXT('='))
 		{
-			if (!Parts.bNotEqual && ValueIndex < Word.Len() && Word[ValueIndex] == TEXT('='))
-			{
-				++ValueIndex;
-			}
-			// FNAME_Find, so a word typed in the search box adds no name
-			const FName KeyName(Parts.Key, FNAME_Find);
-			Parts.bTestsColumn = !KeyName.IsNone() && ColumnKeys.Contains(KeyName);
+			++ValueIndex;
 		}
 		Parts.Value = Word.RightChop(ValueIndex);
+		// The marks of a value of FTextFilterExpressionEvaluator, in its order: "+" matches the whole value, as a badge does, and "-"
+		// tests for a different value. A badge has no part match, so a value with the "..." mark of a start or an end is a search.
+		// The saved queries of a view and of a palette have no version, so they read the marks too, as GetQueryText writes them
+		if (Parts.Value.StartsWith(TEXT('+')))
+		{
+			Parts.Value.RightChopInline(1);
+		}
+		else if (Parts.Value.Len() > 2 && (Parts.Value.StartsWith(TEXTVIEW("...")) || Parts.Value.EndsWith(TEXTVIEW("..."))))
+		{
+			return {};
+		}
+		if (Parts.Value.StartsWith(TEXT('-')))
+		{
+			Parts.Value.RightChopInline(1);
+			Parts.bNotEqual = !Parts.bNotEqual;
+		}
 		return Parts;
 	}
 }

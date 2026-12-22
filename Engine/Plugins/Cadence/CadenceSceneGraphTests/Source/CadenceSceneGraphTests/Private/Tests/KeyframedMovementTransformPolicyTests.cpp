@@ -102,49 +102,53 @@ BEGIN_DEFINE_CADENCE_SPEC(FKeyframedMovementTransformPolicyTests, UE::Cadence::T
 
 	bool RunInClientPredicts(TFunctionRef<void()> Action)
 	{
-		bool bRan = false;
-		bool bClientPredicts = false;
-		bool bCompleted = false;
-		uint64 InvocationSerial = 0;
-		uint64 ActionInvocationSerial = 0;
-		uint64 InvocationFrame = 0;
-		bool bInvocationResimulating = false;
+		struct FRunState
+		{
+			bool bRan = false;
+			bool bClientPredicts = false;
+			bool bCompleted = false;
+			uint64 InvocationSerial = 0;
+			uint64 ActionInvocationSerial = 0;
+			uint64 InvocationFrame = 0;
+			bool bInvocationResimulating = false;
+		};
+		const TSharedRef<FRunState> State = MakeShared<FRunState>();
 		ON_SCOPE_EXIT
 		{
 			ClientProbe->OnRunBegin = nullptr;
 			ClientProbe->OnRunEnd = nullptr;
 		};
-		ClientProbe->OnRunBegin = [this, &Action, &bRan, &bClientPredicts, &InvocationSerial, &ActionInvocationSerial, &InvocationFrame, &bInvocationResimulating](uint64 Frame, bool bResimulating)
+		ClientProbe->OnRunBegin = [this, Action, State](uint64 Frame, bool bResimulating)
 		{
-			++InvocationSerial;
-			if (!bRan)
+			++State->InvocationSerial;
+			if (!State->bRan)
 			{
-				bRan = true;
-				ActionInvocationSerial = InvocationSerial;
-				InvocationFrame = Frame;
-				bInvocationResimulating = bResimulating;
-				bClientPredicts = TestTrue(TEXT("callback runs in real client predicts"), VersePredicts().IsRunningInClientPredictsContext());
-				if (bClientPredicts)
+				State->bRan = true;
+				State->ActionInvocationSerial = State->InvocationSerial;
+				State->InvocationFrame = Frame;
+				State->bInvocationResimulating = bResimulating;
+				State->bClientPredicts = TestTrue(TEXT("callback runs in real client predicts"), VersePredicts().IsRunningInClientPredictsContext());
+				if (State->bClientPredicts)
 				{
 					Action();
 				}
 			}
 		};
 		// [Claude] A native callback can return after the VM aborts, so only this invocation's Verse end proves it completed.
-		ClientProbe->OnRunEnd = [&bRan, &bCompleted, &InvocationSerial, &ActionInvocationSerial, &InvocationFrame, &bInvocationResimulating](uint64 Frame, bool bResimulating)
+		ClientProbe->OnRunEnd = [State](uint64 Frame, bool bResimulating)
 		{
-			if (bRan && InvocationSerial == ActionInvocationSerial && Frame == InvocationFrame && bResimulating == bInvocationResimulating)
+			if (State->bRan && State->InvocationSerial == State->ActionInvocationSerial && Frame == State->InvocationFrame && bResimulating == State->bInvocationResimulating)
 			{
-				bCompleted = true;
+				State->bCompleted = true;
 			}
 		};
-		for (int32 Tick = 0; Tick < 120 && !bCompleted; ++Tick)
+		for (int32 Tick = 0; Tick < 120 && !State->bCompleted; ++Tick)
 		{
 			Fixture.Tick();
 		}
-		const bool bCallbackRan = TestTrue(TEXT("client predicted callback ran"), bRan);
-		const bool bInvocationCompleted = TestTrue(TEXT("matching client predicted invocation completed"), bCompleted);
-		return bCallbackRan && bClientPredicts && bInvocationCompleted;
+		const bool bCallbackRan = TestTrue(TEXT("client predicted callback ran"), State->bRan);
+		const bool bInvocationCompleted = TestTrue(TEXT("matching client predicted invocation completed"), State->bCompleted);
+		return bCallbackRan && State->bClientPredicts && bInvocationCompleted;
 	}
 
 	// [Claude] Policies 0 through 2 only. An abort or a runtime error ends the handler before the checks run.
@@ -247,16 +251,16 @@ void FKeyframedMovementTransformPolicyTests::Define()
 				{
 					Transform->SetGlobalFTransform(FTransform(FVector(350.0, 125.0, 75.0)));
 					AddExpectedError(FString::Printf(TEXT("<predicts> code can't %s the transform of "), bWrite ? TEXT("write") : TEXT("read")), EAutomationExpectedErrorFlags::Contains, 0);
-					int32 Begins = 0;
-					int32 Ends = 0;
+					const TSharedRef<int32> Begins = MakeShared<int32>(0);
+					const TSharedRef<int32> Ends = MakeShared<int32>(0);
 					ON_SCOPE_EXIT
 					{
 						ClientProbe->OnRunBegin = nullptr;
 						ClientProbe->OnRunEnd = nullptr;
 					};
-					ClientProbe->OnRunBegin = [Transform, bWrite, &Begins](uint64, bool)
+					ClientProbe->OnRunBegin = [Transform, bWrite, Begins](uint64, bool)
 					{
-						++Begins;
+						++*Begins;
 						if (bWrite)
 						{
 							Transform->SetGlobalFTransform(FTransform(FVector(425.0, 125.0, 75.0)));
@@ -266,17 +270,17 @@ void FKeyframedMovementTransformPolicyTests::Define()
 							Transform->GetGlobalFTransform();
 						}
 					};
-					ClientProbe->OnRunEnd = [&Ends](uint64, bool)
+					ClientProbe->OnRunEnd = [Ends](uint64, bool)
 					{
-						++Ends;
+						++*Ends;
 					};
 					for (int32 Tick = 0; Tick < 120; ++Tick)
 					{
 						Fixture.Tick();
 					}
-					TestTrue(TEXT("client entered predicted handler"), Begins > 0);
-					TestTrue(TEXT("the runtime error aborted only its own run: later runs entered the handler"), Begins > 1);
-					TestEqual(TEXT("rejected handler did not complete"), Ends, 0);
+					TestTrue(TEXT("client entered predicted handler"), *Begins > 0);
+					TestTrue(TEXT("the runtime error aborted only its own run: later runs entered the handler"), *Begins > 1);
+					TestEqual(TEXT("rejected handler did not complete"), *Ends, 0);
 				}
 			});
 		}

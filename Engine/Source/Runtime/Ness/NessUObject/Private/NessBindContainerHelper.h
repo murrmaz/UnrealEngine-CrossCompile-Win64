@@ -60,7 +60,7 @@ inline FSplitStructId IndexSplitParametricUEStruct(FScopeId Scope, FConcreteType
 	FStructId BindId = IndexParametricUEStruct(Scope, Template, BindParams);
 	FStructId DeclId = Algo::Compare(BindParams, DeclParams) ? BindId
 					 : IndexParametricUEStruct(Scope, Template, DeclParams);
-	return { FBindId(BindId), FDeclId(DeclId) };
+	return { FBindId{BindId}, FDeclId{DeclId} };
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////
@@ -469,7 +469,7 @@ struct FStructRangeSerializer
 
 	void LoadItem(void* Dst, FByteReader& SrcBytes, FBitCacheReader&, FOptionalSchemaId LoadId, const FLoadBatch& Batch) const
 	{
-		LoadStruct(Dst, FStructView::MakeValues(SrcBytes.GrabSkippableSlice()), static_cast<FStructSchemaId>(LoadId.Get()), Batch);
+		LoadStruct(Dst, FStructView::MakeValues(SrcBytes.GrabSkippableSlice()), FStructSchemaId{LoadId.Get()}, Batch);
 	}
 };
 

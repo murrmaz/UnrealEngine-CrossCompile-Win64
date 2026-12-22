@@ -12,6 +12,7 @@
 #include "RL5Residency.h"
 #include "RL5Settings.h"
 #include "RL5SharedRig.h"
+#include "UObject/UObjectBase.h"
 #include "UObject/UObjectGlobals.h"
 
 #if WITH_EDITOR
@@ -59,8 +60,9 @@ void FRL5Module::ShutdownModule()
 	}
 	// A residency's task in flight reads the image extension, so the tasks end ahead of it. The subsystem stands here only
 	// where this module is unloaded or abandoned ahead of its Deinitialize; at engine exit GEngine is null or its
-	// subsystems are gone.
-	if (URL5SharedRigs* Rigs = GEngine != nullptr ? GEngine->GetEngineSubsystem<URL5SharedRigs>() : nullptr)
+	// subsystems are gone, or the object system was purged ahead of module unload, which may leave GEngine naming a freed
+	// engine.
+	if (URL5SharedRigs* Rigs = UObjectInitialized() && GEngine != nullptr ? GEngine->GetEngineSubsystem<URL5SharedRigs>() : nullptr)
 	{
 		Rigs->WaitForTasks();
 	}

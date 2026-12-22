@@ -552,7 +552,7 @@ bool FDNA3CookACookedComposedAssetEvaluatesAsTheUncookedOne::RunTest(const FStri
 // out), and for the editor's target (none left out), read back as a game reads it. Under every run-time instruction set
 // its rig restores every unit it holds from its compiled unit, none refused, none from source, no warning: at its own
 // layout (16 rows under AVX) as cooked, at another (8 rows under AVX; 16 under SSE, under Scalar, and under AVX-512 where
-// the machine runs it) its Joints units adapted, exactly the package's compiled Joints units, told in one Log line. Either
+// the machine runs it) its Joints units adapted, exactly the package's compiled Joints units, reported in one Log line. Either
 // rig evaluates at each LOD, bit for bit by object id, as the rig made from the uncooked image under the configuration
 // the package carries. The layout and the sets are named by the per-platform settings: the case asks of the machine AVX,
 // and AVX-512 for its one case. The character's Linear groups of three rows AVX lays at 8 rows; 16 rows under SSE run
@@ -648,7 +648,7 @@ bool FRL5CompiledUnitsACookedComposedAssetRestoresUnderEverySet::RunTest(const F
 			TestTrue(*FString::Printf(TEXT("%s: no warning line of units from source, and %d Log line(s) of adapted units, each holding '%s'"), *What, Adapted.Lines.Num(), *AdaptedLine),
 				FromSource.Lines.IsEmpty() && Adapted.Lines.Num() == (bAdapted ? 1 : 0) && (Adapted.Lines.IsEmpty() || Adapted.Lines[0].Contains(AdaptedLine)));
 			const FRL5Residency::FStepRecord& Record = FRL5SharedRigsTestSeam::GetStepRecord(*Residency);
-			TestTrue(*FString::Printf(TEXT("%s: the step record holds the rig's numbers and no turn to source"), *What),
+			TestTrue(*FString::Printf(TEXT("%s: the step record holds the rig's numbers and no fallback to source"), *What),
 				Record.NumRestoredUnits == Stats.numRestoredUnits && Record.NumRefusedUnits == Stats.numRefusedUnits && Record.NumAdaptedUnits == Stats.numAdaptedUnits
 				&& Record.NumSourceFallbacks == 0u);
 			if (&Of == &Tall)
@@ -692,7 +692,7 @@ bool FRL5CompiledUnitsACookedComposedAssetRestoresUnderEverySet::RunTest(const F
 
 // A composed character whose member is stored finer than every LOD it is paired at, cooked under Compiled for a game at
 // Compiled units only and at Runtime, 16 rows laid and run under AVX: each save passes, and its rig, read as a game reads
-// it, restores every unit, none refused, none compiled from source, no turn to source, in the units of the rig of the same
+// it, restores every unit, none refused, none compiled from source, no fallback to source, in the units of the rig of the same
 // character cooked under Source, reads its names, though a Compiled units only cook keeps no bytes of the member's, and
 // evaluates at each LOD, bit for bit by object id over the rigs some LOD reads, as that rig.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5CompiledUnitsACookedComposedAssetWhoseMemberNoLODReadsRestoresEveryUnit,
@@ -778,7 +778,7 @@ bool FRL5CompiledUnitsACookedComposedAssetWhoseMemberNoLODReadsRestoresEveryUnit
 				TestTrue(*FString::Printf(TEXT("%s: of %u units %u restored, %u refused, %u compiled from source, the twin's %u units"), *What, Stats.numUnits, Stats.numRestoredUnits,
 					Stats.numRefusedUnits, Stats.numUnits - Stats.numRestoredUnits, TwinStats.numUnits),
 					Stats.numUnits == TwinStats.numUnits && Stats.numRestoredUnits == Stats.numUnits && Stats.numRefusedUnits == 0u);
-				TestTrue(*FString::Printf(TEXT("%s: the step record holds no turn to source"), *What), FRL5SharedRigsTestSeam::GetStepRecord(*Residency).NumSourceFallbacks == 0u);
+				TestTrue(*FString::Printf(TEXT("%s: the step record holds no fallback to source"), *What), FRL5SharedRigsTestSeam::GetStepRecord(*Residency).NumSourceFallbacks == 0u);
 				TestTrue(*FString::Printf(TEXT("%s: the rig, no mesh claimed, reads its names: the image holds the names' units of what it evaluates"), *What),
 					FRL5SharedRigsTestSeam::GetNames(*Taken.Rig) != nullptr);
 				bool bSame = Taken.Rig->GetRigLogic().GetLibraryRig().lods().length() == FComposedRig::NumLODs && Twin->GetRigLogic().GetLibraryRig().lods().length() == FComposedRig::NumLODs;

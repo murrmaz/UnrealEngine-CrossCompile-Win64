@@ -331,7 +331,6 @@ bool FRL5ARigUnderACompositionEvaluatesEachMemberAtItsPairedLOD::RunTest(const F
 	const FDNA3ImageLock<UE::DNA3Module::FFixedResidency> LockedWhole = Whole.Image->TryLock();
 	FRL5Configuration UnderTheComposition;
 	UnderTheComposition.Composition = Whole.Composition;
-	UnderTheComposition.FloatingPointType = ERL5FloatingPointType::HalfFloat;
 	const TSharedPtr<FRL5RigLogic> Composed = ValueOrNull(FRL5RigLogic::Create(LockedWhole, UnderTheComposition));
 	const TSharedPtr<FRL5RigLogic> OnOneAxis = ValueOrNull(FRL5RigLogic::Create(LockedWhole, FRL5Configuration()));
 	if (!TestTrue(TEXT("the image compiles under its composition and under none"), Composed.IsValid() && OnOneAxis.IsValid()))
@@ -347,7 +346,6 @@ bool FRL5ARigUnderACompositionEvaluatesEachMemberAtItsPairedLOD::RunTest(const F
 
 	rl5::Configuration LibraryConfiguration;
 	LibraryConfiguration.composition = Whole.Composition;
-	LibraryConfiguration.cpu.floatingPointType = rl5::FloatingPointType::HalfFloat;
 	const pma::ScopedPtr<rl5::Modules> Modules{rl5::Modules::builtins()};
 	const pma::ScopedPtr<rl5::RigLogic> LibraryRig{rl5::RigLogic::create(LockedWhole->GetDNA(), *Modules, &LibraryConfiguration)};
 	if (!TestTrue(TEXT("the library's own rig is created under the composition"), static_cast<bool>(LibraryRig)))

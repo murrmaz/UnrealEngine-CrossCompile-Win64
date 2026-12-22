@@ -10,9 +10,11 @@
 #include "ICollectionManager.h"
 #include "Misc/Guid.h"
 #include "Templates/PimplPtr.h"
+#include "Verse/VersePathRegistry.h"
 
 class FCollectionContainer;
 class ITextFilterExpressionContext;
+struct FAssetData;
 
 /** Collection info for a given object - gives the collection name, as well as the reason this object is considered to be part of this collection */
 struct FObjectCollectionInfo
@@ -181,6 +183,12 @@ private:
 	void CollectionReparented(ICollectionContainer& CollectionContainer, const FCollectionNameType& Collection, const TOptional<FCollectionNameType>& OldParent, const TOptional<FCollectionNameType>& NewParent);
 	void CollectionUpdated(ICollectionContainer& CollectionContainer, const FCollectionNameType& Collection);
 
+	void HandleAssetsChanged(TConstArrayView<FAssetData> Assets);
+	void HandleAssetsRemoved(TConstArrayView<FAssetData> Assets);
+	void HandleAssetRenamed(const FAssetData& Asset, const FString& OldObjectPath);
+	void HandleAssetRegistryFilesLoaded();
+	void HandleVersePathRegistryUpdated(const UE::VersePathRegistry::FRegistryEvents& Events);
+
 private:
 	/** Delegate handle for the TickFileCache function */
 	FTSTicker::FDelegateHandle TickFileCacheDelegateHandle;
@@ -192,6 +200,9 @@ private:
 	TArray<TSharedPtr<FCollectionContainer>> CollectionContainers;
 
 	TArray<FSoftObjectPath> DeferredDeletedObjects;
+
+	/** The handles of the Verse paths updated by the Verse path registry since the last tick */
+	TArray<UE::VersePathRegistry::FPathHandle> UpdatedVersePathHandles;
 
 	/** Event for when collection containers are created */
 	FCollectionContainerCreatedEvent CollectionContainerCreatedEvent;

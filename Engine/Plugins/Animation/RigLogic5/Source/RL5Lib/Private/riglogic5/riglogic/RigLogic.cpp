@@ -454,6 +454,31 @@ struct CompiledForm {
 // No unit of the rig's.
 constexpr std::uint32_t kNoUnit = UINT32_MAX;
 
+namespace {
+
+// What ordering the steps of `lod` writes (`orderSteps`), one scratch over the LODs a plan orders: the steps, moved out
+// whole, and the clears and dependencies they index, copied out at their length; of a refusal, the unit it names and the
+// chunks it names on a cycle, gathered over the LODs.
+struct StepOrdering {
+    std::uint32_t lod;
+    Vector<PlanStep> records;
+    Vector<ClearRange> clears;
+    Vector<PlanIndex> dependencies;
+    std::uint32_t refusedUnit;
+    UnitChunks cycleChunks;
+
+    explicit StepOrdering(MemoryResource* memRes) :
+        lod{},
+        records{memRes},
+        clears{memRes},
+        dependencies{memRes},
+        refusedUnit{kNoUnit},
+        cycleChunks{memRes} {
+    }
+};
+
+}  // namespace
+
 static_assert((static_cast<unsigned>(InstructionSet::NEON) < 8u) && (static_cast<unsigned>(FloatingPointType::HalfFloat) < 2u) &&
                   (static_cast<unsigned>(FloatingPointModel::Fast) < 4u),
               "the requested CPU part's fields hold every enumerator");
@@ -988,7 +1013,7 @@ struct RigLogic::Impl {
     // Fills `reservation`, whose ids are set, all of `source`, none of whose reserves waits, with the one picture of
     // the slot tables, `source`'s token and the fragment's published units, and lists each id as a reserve
     // of it alone lists it, closing the opening it held of this rig and opening it for `fragment`. Every id's type is one a
-    // module is registered under, and `reservation` is open on no other rig.
+    // module is registered under, `fragment`'s standings are stood (`standAbsent`), and `reservation` is open on no other rig.
     void capture(FragmentCompilations& fragment,
                  const Fragment& source,
                  const ResidentUnits& loaded,
@@ -1011,7 +1036,7 @@ struct RigLogic::Impl {
             const std::size_t row = rowOf(id, moduleIndex);
             const UnitStanding standing = fragment.standing(row, moduleIndex, numModules());
             const dna3::LODSet set = namesSingleton(id, moduleIndex) ? loaded.declaredSet() : loaded.setOf(id.unitId);
-            const bool listed = holdsALOD(set) && (standing != UnitStanding::Absent);
+            const bool listed = (standing != UnitStanding::Absent);
             if (listed && (standing == UnitStanding::Unlisted)) {
                 fragment.stand(row, moduleIndex, UnitStanding::Listed, numModules());
             }
@@ -2269,7 +2294,12 @@ struct RigLogic::Impl {
     // Builds in `built` the plans over the rig's units less the retiring and those an amended id replaces, the
     // amended units behind them in amend order, and the standings its schedule leaves; destroys first what a
     // schedule left in it. A refusal leaves `built` its amended units and no link. Reads the rig, writes none of it.
+    // StalePlan for a plan another rig amended into or linked.
     Result link(EvaluationPlan::Impl* built) const {
+        built->cycleChunks.clear();
+        if ((built->tables != nullptr) && (built->tables != &tables)) {
+            return Status::StalePlan;
+        }
         built->clear();
         built->tables = &tables;
         // From here `units` holds records of units the rig and `amended` own.
@@ -2427,11 +2457,24 @@ struct RigLogic::Impl {
         return false;
     }
 
+    // Names in `cycleChunks`, never null, each Compute chunk of a candidate of `placing` on a cycle of its unplaced ones.
+    static void nameCycleChunks(const SplitPlacement& placing, UnitChunks* cycleChunks) {
+        const Vector<std::uint8_t> members = impl::candidatesOnCycles(*placing.before, *placing.position);
+        const Vector<Candidate>& candidates = *placing.candidates;
+        for (std::size_t i = 0ul; i < candidates.size(); ++i) {
+            const PublishedUnit& published = placing.units[candidates[i].unitIndex];
+            if ((members[i] != 0u) && (published.ports->chunks[candidates[i].chunk].type == ChunkType::Compute)) {
+                cycleChunks->name(published.compilation, candidates[i].chunk);
+            }
+        }
+    }
+
     // Orders into `built` the plan of each rig LOD that has one and comes to have it, is in `lods`, lists a unit the
     // link left out or, where the stages moved (`restaged`), lists a step reading at a stage, the one read of them
     // `orderSteps` makes; empties the plans of the LODs that have none, keeps the others' and sizes its tables to
     // the LODs its units reach. A refusal naming a unit hands its index out through `refusedUnit`, and leaves `built`'s plans as
-    // they were.
+    // they were. The first LOD's refusal is the answer; behind a PortCycle over a cycle of the steps every later LOD is
+    // ordered too, whatever it answers, each one placing its steps adding its cycle chunks to `built`'s.
     Result plan(EvaluationPlan::Impl* built, dna3::LODRange lods, bool restaged, std::uint32_t* refusedUnit) const {
         std::uint32_t numPlannedLODs = 0u;
         for (const PublishedUnit& unit : built->units) {
@@ -2462,27 +2505,40 @@ struct RigLogic::Impl {
         records.reserve(numOrdered);
         clears.reserve(numOrdered);
         dependencies.reserve(numOrdered);
-        // A LOD's clears and dependencies gather in one scratch the walk that orders its steps fills, each LOD's table
-        // then built at the length gathered.
-        Vector<ClearRange> ordering{built->memRes};
-        Vector<PlanIndex> following{built->memRes};
         const LinkedChunks linkedChunks =
             (numOrdered != 0u) ? linkedChunksOf(*built, orders, refusedUnit) : LinkedChunks{&built->units, built->memRes};
         if (!linkedChunks.status) {
             return linkedChunks.status;
         }
+        Result cycle{};
+        StepOrdering ordering{built->memRes};
         for (std::uint32_t lod = 0u; lod < numPlannedLODs; ++lod) {
             if (orders[lod] != 0u) {
-                records.emplace_back();
-                ordering.clear();
-                following.clear();
-                const Result result = orderSteps(*built, linkedChunks, lod, &records.back(), &ordering, &following, refusedUnit);
-                if (!result) {
-                    return result;
+                ordering.lod = lod;
+                ordering.records.clear();
+                ordering.clears.clear();
+                ordering.dependencies.clear();
+                const Result result = orderSteps(*built, linkedChunks, &ordering);
+                if (!cycle) {
+                    continue;
                 }
-                clears.emplace_back(ordering.begin(), ordering.end());
-                dependencies.emplace_back(following.begin(), following.end());
+                if (!result) {
+                    *refusedUnit = ordering.refusedUnit;
+                    if ((*refusedUnit != kNoUnit) || (result.status != Status::PortCycle)) {
+                        return result;
+                    }
+                    cycle = result;
+                    continue;
+                }
+                records.emplace_back();
+                records.back().swap(ordering.records);
+                clears.emplace_back(ordering.clears.begin(), ordering.clears.end());
+                dependencies.emplace_back(ordering.dependencies.begin(), ordering.dependencies.end());
             }
+        }
+        if (!cycle) {
+            built->cycleChunks.swap(ordering.cycleChunks);
+            return cycle;
         }
         built->records.resize(numPlannedLODs);
         built->clears.resize(numPlannedLODs);
@@ -3191,15 +3247,15 @@ struct RigLogic::Impl {
     // the records a record follows, so threaded dispatch accumulates in plan order; of the steps reading one slot ahead of every
     // writer of it the first in plan order clears it and the others follow that one. A chunk reading a later sibling's write
     // refuses its unit (ModuleRefused); its chunks active at no LOD in common never share a plan and may write the same
-    // slots. A refusal naming a unit, a PortCycle for a read no stated order places among them, hands its index out through
-    // `refusedUnit`. `linkedChunks` holds what linkedChunksOf found for a set of LODs holding `lod`.
-    Result orderSteps(const EvaluationPlan::Impl& built,
-                      const LinkedChunks& linkedChunks,
-                      std::uint32_t lod,
-                      Vector<PlanStep>* records,
-                      Vector<ClearRange>* clears,
-                      Vector<PlanIndex>* dependencies,
-                      std::uint32_t* refusedUnit) const {
+    // slots. A refusal naming a unit, a PortCycle for a read no stated order places among them, writes its index to
+    // `ordering`'s `refusedUnit`; a PortCycle over a cycle of the steps names none, and names in its `cycleChunks` its
+    // Compute chunks on a cycle no split opens. `ordering` is not null, its records, clears and dependencies empty.
+    // `linkedChunks` holds what linkedChunksOf found for a set of LODs holding `ordering`'s `lod`.
+    Result orderSteps(const EvaluationPlan::Impl& built, const LinkedChunks& linkedChunks, StepOrdering* ordering) const {
+        const std::uint32_t lod = ordering->lod;
+        Vector<PlanStep>* const records = &ordering->records;
+        Vector<ClearRange>* const clears = &ordering->clears;
+        Vector<PlanIndex>* const dependencies = &ordering->dependencies;
         const Vector<PublishedUnit>& units = built.units;
         Vector<Candidate> candidates{built.memRes};
         candidates.reserve(linkedChunks.chunkBase.back());
@@ -3327,7 +3383,7 @@ struct RigLogic::Impl {
                         }
                         // A unit's chunks are consecutive candidates, ascending: a later sibling's write is refused.
                         if ((candidates[writer].unitIndex == candidates[i].unitIndex) && (writer > i)) {
-                            *refusedUnit = candidates[i].unitIndex;
+                            ordering->refusedUnit = candidates[i].unitIndex;
                             return Result{Status::ModuleRefused, published.compilation.unitType};
                         }
                         if (marked[writer] == 0u) {
@@ -3348,7 +3404,7 @@ struct RigLogic::Impl {
                         for (const std::uint32_t writer : writers.of(slot)) {
                             const bool sibling = (candidates[writer].unitIndex == candidates[i].unitIndex);
                             if (sibling && (writer > i)) {
-                                *refusedUnit = candidates[i].unitIndex;
+                                ordering->refusedUnit = candidates[i].unitIndex;
                                 return Result{Status::ModuleRefused, published.compilation.unitType};
                             }
                             if (writer == i) {
@@ -3370,7 +3426,7 @@ struct RigLogic::Impl {
                                     before.push(writer, i);
                                 }
                             } else {
-                                *refusedUnit = candidates[i].unitIndex;
+                                ordering->refusedUnit = candidates[i].unitIndex;
                                 return Result{Status::PortCycle, published.compilation.unitType};
                             }
                         }
@@ -3527,7 +3583,7 @@ struct RigLogic::Impl {
             }
             if (declared.type == ChunkType::Prepare) {
                 if (declared.writePorts != 0u) {
-                    *refusedUnit = candidates[i].unitIndex;
+                    ordering->refusedUnit = candidates[i].unitIndex;
                     return Result{Status::ModuleRefused, units[candidates[i].unitIndex].compilation.unitType};
                 }
                 prepareStep = i;
@@ -3568,6 +3624,7 @@ struct RigLogic::Impl {
             const std::uint32_t blocked = impl::cycleMember(before, position, impl::lowestUnplaced(position));
             const Result cycle{Status::PortCycle, units[candidates[blocked].unitIndex].compilation.unitType};
             if (!impl::placeAroundPrepares(&placing, blocked)) {
+                nameCycleChunks(placing, &ordering->cycleChunks);
                 return cycle;
             }
         }
@@ -4177,11 +4234,7 @@ Result RigLogic::link(EvaluationPlan* plan) const {
     if (plan == nullptr) {
         return Status::NullArgument;
     }
-    EvaluationPlan::Impl& target = *plan->pImpl;
-    if ((target.tables != nullptr) && (target.tables != &pImpl->tables)) {
-        return Status::StalePlan;
-    }
-    return pImpl->link(&target);
+    return pImpl->link(plan->pImpl.get());
 }
 
 Result RigLogic::retire(CompilationId id) {

@@ -3,7 +3,7 @@
 
 #if WITH_EDITOR
 
-#include "Materials/Translation/SubstrateTranslation.h"
+#include "Materials/Translation/MaterialSubstrateTranslation.h"
 
 #include "Engine/SpecularProfile.h"
 #include "Engine/SubsurfaceProfile.h"
@@ -25,8 +25,7 @@
 #include "Materials/SubstrateTranslatorCommon.h"
 #include "Materials/Translation/MaterialEmitter.h"
 #include "Materials/Translation/MaterialModuleData.h"
-#include "Materials/Translation/TransformTranslation.h"
-#include "Materials/Translation/Utility.h"
+#include "Materials/Translation/MaterialCompatibility.h"
 #include "MIR/MIRExtern.h"
 #include "MIR/MIRModule.h"
 #include "MIR/MIRTypes.h"
@@ -617,7 +616,7 @@ static FValueRef TransformNormalFromRequestedBasisToWorld(FMaterialEmitter& Em, 
 	if (IsTangentSpaceNormal(Em))
 	{
 		// See TransformTangentNormalToWorld definitions in MaterialTemplate.ush
-		return MaterialTranslation::EmitTransformVector(Em, NormalArg, MCB_Tangent, MCB_World, false);
+		return Em.TransformVector(NormalArg, MCB_Tangent, MCB_World, false);
 	}
 	return Em.Multiply(NormalArg, Em.Rsqrt(Em.Dot(NormalArg, NormalArg)));
 }

@@ -61,7 +61,7 @@ public:
 };
 #endif
 
-// What a module that adds its own units to a DNA3 image tells the asset. One stands at a time, registered through FDNA3Module::RegisterImageExtension.
+// What the asset asks of a module that adds its own units to a DNA3 image. One stands at a time, registered through FDNA3Module::RegisterImageExtension.
 class IDNA3ImageExtension
 {
 public:
@@ -77,6 +77,10 @@ public:
 	virtual FDNA3AssetSettings GetProjectSettings(FName PlatformName) const
 	{
 		return FDNA3AssetSettings();
+	}
+	// Asset replaced the image GetImage hands out, or wrote its composition: what was made of either is stale. Game thread.
+	virtual void OnImageReplaced(const UDNA3Asset& Asset) const
+	{
 	}
 #if WITH_EDITOR
 	// The cook's image for Target: SourceImage, a whole image, with the extension's units written into each fragment. Game thread.

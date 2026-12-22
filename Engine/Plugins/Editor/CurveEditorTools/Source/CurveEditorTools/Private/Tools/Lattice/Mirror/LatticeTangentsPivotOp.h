@@ -22,11 +22,10 @@ namespace UE::CurveEditorTools
 enum class EPointRole : uint8
 {
 	Key,
-	/** RCTM_Break keys use an independent pivot per tangent. */
-	ArrivePivot,
-	LeavePivot,
-	/** RCTM_User keys use a single pivot that drives both tangents, keeping them colinear through the key. */
-	SharedPivot,
+	/** Offset from the key along the time axis; gives the deformation's time column at the key. */
+	TimePivot,
+	/** Offset from the key along the value axis; gives the deformation's value column at the key. */
+	ValuePivot,
 };
 
 /** Meta-data attached to each point added to PivotDeformer. */
@@ -39,20 +38,12 @@ struct FPivotPoint
 };
 
 /**
- * Adjusts user-specified tangents while a lattice deforms its keys, be that by dragging a control point, an edge, or by
+ * Adjusts user-specified tangents while a lattice deforms its keys, by dragging a control point or an edge, or by
  * flattening an edge onto its opposite.
  *
- * Rather than interpolating the tangent value toward zero (which only produces the intended visual result for the top/bottom
- * edge), this op places an invisible pivot point at the tip of each tangent handle and deforms it with the same lattice
- * operation that moves the keys. The new tangent is read back as the slope between the deformed key and its deformed pivot.
- * Because the pivots live in absolute key space - the same space the tangent slope is defined in - the result honours the
- * curve editor's per-axis view scaling without any explicit angle conversion.
- *
- * The resulting behaviour:
- * - Dragging top/bottom edge: flattens and then flips past the opposite edge (as with the previous interpolation).
- * - Dragging left/right edge: the handle rotates toward the Y-axis (steeper) and flips, which is what users expect. There is
- *   no need for a "maximum tangent" to interpolate to, since the slope naturally diverges as the edges meet.
- * - Dragging a control point: the bilinear deformation naturally falls off with distance from the moved corner.
+ * Two hidden pivots per key, offset along the time and value axes, are deformed with the keys. They give the lattice's
+ * local linear map at the key, which UE::CurveEditor::TransformKeyAttributesTangents applies to the tangents and the
+ * weights of weighted keys. An edge drag is a plain axis scale, so it matches the transform and multi scale tools.
  *
  * @note This operation only affects tangents. Key positions must be adjusted separately using the lattice grid algorithm.
  */
@@ -87,12 +78,16 @@ private:
 
 	/** The keys whose tangents are adjusted. */
 	const TArray<FKeyHandle> KeyHandles;
-	/** Same length as KeyHandles. Initialized from the keys' attributes; only the tangent slopes are overwritten. */
+	/** Same length as KeyHandles. The keys' attributes when the drag started. */
+	const TArray<FKeyAttributes> InitialAttributes;
+	/** Same length as KeyHandles. Only the tangents, weights and weight mode are overwritten. */
 	TArray<FKeyAttributes> AttributesToSet;
+	/** Same length as KeyHandles. Each key's signed pivot offsets on the time (X) and value (Y) axes. */
+	const TArray<FVector2D> PivotOffsets;
 
 	explicit FLatticeTangentsPivotOp(
 		const FCurveModelID& InCurveId, TLatticeDeformer2D<FPivotPoint>&& InPivotDeformer,
-		TArray<FKeyHandle>&& InKeyHandles, TArray<FKeyAttributes>&& InAttributesToSet
+		TArray<FKeyHandle>&& InKeyHandles, TArray<FKeyAttributes>&& InInitialAttributes, TArray<FVector2D>&& InPivotOffsets
 		);
 };
 }

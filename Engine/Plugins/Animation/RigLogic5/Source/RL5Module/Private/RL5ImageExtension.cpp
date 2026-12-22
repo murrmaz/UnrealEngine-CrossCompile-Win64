@@ -8,6 +8,7 @@
 #include "DNA3Module.h"
 #include "DNA3RigLODs.h"
 #include "DNA3VendoredRevisions.h"
+#include "Engine/Engine.h"
 #include "Engine/SkeletalMesh.h"
 #include "HAL/IConsoleManager.h"
 #include "RL5Configuration.h"
@@ -16,6 +17,7 @@
 #include "RL5ResidencyTask.h"
 #include "RL5Result.h"
 #include "RL5RigLogic.h"
+#include "RL5SharedRig.h"
 #include "UObject/UObjectGlobals.h"
 
 #include "RL5Module.h"
@@ -34,7 +36,7 @@
 
 namespace UE::RL5Module::Private
 {
-	// Read where a residency is made, which keeps it (turned to Source by a refused compiled unit, never back), and by a
+	// Read where a residency is made, which keeps it (fallen back to Source on a refused compiled unit, never returned), and by a
 	// cook's dump. URL5Settings::RepresentationPolicy sets it at the project setting's priority.
 	static TAutoConsoleVariable<FString> CVarRepresentationPolicy(
 		TEXT("a.RigLogic5.RepresentationPolicy"),
@@ -101,7 +103,15 @@ bool FRL5ImageExtension::HoldsUnitType(n2io::UnitType Type) const
 FDNA3AssetSettings FRL5ImageExtension::GetProjectSettings(FName PlatformName) const
 {
 	const URL5Settings* Settings = GetDefault<URL5Settings>();
-	return FDNA3AssetSettings(Settings->MinLOD, Settings->MaxLOD, Settings->ResidencyPolicy, Settings->EvictionPolicy, PlatformName);
+	return FDNA3AssetSettings(Settings->MinLOD, Settings->MaxLOD, Settings->ResidencyPolicy, Settings->EvictionPolicy, Settings->ReadAheadPolicy, PlatformName);
+}
+
+void FRL5ImageExtension::OnImageReplaced(const UDNA3Asset& Asset) const
+{
+	if (URL5SharedRigs* Rigs = GEngine != nullptr ? GEngine->GetEngineSubsystem<URL5SharedRigs>() : nullptr)
+	{
+		Rigs->OnImageReplaced(Asset);
+	}
 }
 
 #if WITH_EDITOR
@@ -116,7 +126,7 @@ FDNA3CookedImage FRL5ImageExtension::CookImage(const FDNA3Image& SourceImage, n2
 	const FRL5Configuration Configuration = GetDumpConfiguration(Composition, Target);
 	if (Target != nullptr)
 	{
-		// Once an asset: no cook event comes once a cook and platform, and a record of the platforms told would be state.
+		// Once an asset: no cook event comes once a cook and platform, and a record of the platforms reported would be state.
 		if (!URL5Settings::FindTargetBuild(FName(*Target->IniPlatformName())).IsSet())
 		{
 			UE_LOGF(LogRL5, Warning, "%ls names no entry of what its RL5Lib build holds: its compiled units are cooked as for a build with no half floats that runs both families, in Float and NEON's 8 rows",
@@ -166,8 +176,8 @@ FString FRL5ImageExtension::GetCookKey(const ITargetPlatform* Target) const
 	// Every field DumpCompiledUnits takes but the composition, which DNA3's part of the key holds, and the floating point
 	// model, which GetDumpConfiguration holds at its default.
 	const FRL5Configuration Configuration = GetDumpConfiguration(n2io::PersistentId(), Target);
-	return FString::Printf(TEXT("RigLogic5=%hs ConfigurationForm=%d Policy=%d Rotation=%d Pruning=%g,%g,%g GUIMapping=%llu:%llu InstructionSet=%d FloatingPointType=%d Prefetch=%d"),
-		DNA3LIB_RIGLOGIC5_REVISION, static_cast<int32>(FRL5Configuration::CookedConfigurationForm), static_cast<int32>(UE::RL5Module::Private::RepresentationPolicy()), static_cast<int32>(Configuration.RotationType),
+	return FString::Printf(TEXT("RigLogic5=%hs ConfigurationForm=%d Policy=%d Pruning=%g,%g,%g GUIMapping=%llu:%llu InstructionSet=%d FloatingPointType=%d Prefetch=%d"),
+		DNA3LIB_RIGLOGIC5_REVISION, static_cast<int32>(FRL5Configuration::CookedConfigurationForm), static_cast<int32>(UE::RL5Module::Private::RepresentationPolicy()),
 		static_cast<double>(Configuration.TranslationPruningThreshold), static_cast<double>(Configuration.RotationPruningThreshold),
 		static_cast<double>(Configuration.ScalePruningThreshold), static_cast<unsigned long long>(Configuration.GUIMapping.hi),
 		static_cast<unsigned long long>(Configuration.GUIMapping.lo), static_cast<int32>(Configuration.InstructionSet),

@@ -4,12 +4,12 @@
 #if WITH_EDITOR
 
 #include "Materials/Translation/MaterialEmitter.h"
+#include "Materials/Translation/MaterialExterns.h"
 #include "Containers/StaticArray.h"
 #include "Materials/Translation/MaterialFrontend.h"
 #include "Materials/Translation/MaterialGraph.h"
 #include "Materials/Translation/MaterialModuleData.h"
-#include "Materials/Translation/MaterialTranslatorUtils.h"
-#include "Materials/Translation/MaterialUniformTableData.h"
+#include "Materials/Translation/MaterialTranslationQueries.h"
 #include "Materials/Translation/MaterialUniforms.h"
 #include "Algo/AnyOf.h"
 #include "Algo/Count.h"
@@ -18,13 +18,12 @@
 #include "Materials/MaterialAttributesAggregate.h"
 #include "Materials/MaterialExpressionMaterialFunctionCall.h"
 #include "Materials/MaterialFunctionInterface.h"
-#include "Materials/Translation/SubstrateTranslation.h"
-#include "Materials/Translation/ITextureKindTranslator.h"
+#include "Materials/Translation/MaterialSubstrateTranslation.h"
+#include "Materials/Translation/MaterialTextureKindTranslation.h"
 #include "MaterialExpressionIO.h"
 #include "MIR/MIRModule.h"
 #include "MIR/MIRValues.h"
 #include "MIR/MIRExtern.h"
-#include "Materials/Translation/Utility.h"
 #include "Materials/IMaterialBuildEngineHost.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialEditorBuildData.h"
@@ -32,15 +31,12 @@
 #include "Materials/MaterialExpressionReroute.h"
 #include "Materials/MaterialExpressionNamedReroute.h"
 #include "ColorManagement/ColorSpace.h"
-#include "Materials/Translation/TransformTranslation.h"
 #include "Engine/Font.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "Materials/MaterialShaderMapKey.h"
 #include "Materials/MaterialExternalCodeRegistry.h"
 #include "Materials/MaterialStaticSwitchBranchOverrideRegistry.h"
 #include "Materials/MaterialExpressionUtils.h"
-#include "PrimitiveUniformShaderConstants.h"
-#include "UObject/Package.h"
 #include "Engine/Texture.h"
 #include "Engine/TextureCollection.h"
 #include "Curves/CurveLinearColorAtlas.h"
@@ -69,9 +65,9 @@ FMaterialEmitter::~FMaterialEmitter() = default;
 // Module user data tracking which material output each root output implements, and the custom outputs.
 struct FMaterialOutputsData
 {
-	TMap<const MIR::FInstruction*, FMaterialEmitter::FOutputInfo> Infos;
-	TArray<FMaterialEmitter::FCustomOutputGroup> CustomOutputGroups;
-	TArray<FMaterialEmitter::FCustomOutput> CustomOutputs;
+	TMap<const MIR::FInstruction*, FMaterialOutputInfo> Infos;
+	TArray<FMaterialCustomOutputGroup> CustomOutputGroups;
+	TArray<FMaterialCustomOutput> CustomOutputs;
 };
 
 // Material properties whose output is evaluated ahead of all the others.
@@ -176,7 +172,7 @@ void FMaterialEmitter::EmitCustomOutputs(FStringView Name, TConstArrayView<MIR::
 	};
 
 	// If this is a custom output, check that its name is unique.
-	for (const FCustomOutputGroup& Group : OutputsData.CustomOutputGroups)
+	for (const FMaterialCustomOutputGroup& Group : OutputsData.CustomOutputGroups)
 	{
 		if (Group.Name == Name)
 		{
@@ -218,7 +214,7 @@ void FMaterialEmitter::EmitCustomOutputs(FStringView Name, TConstArrayView<MIR::
 	// Declare a new custom output group to include all generated individual outputs.
 	const FStringView GroupName = Module->InternString(Name);
 	const int32 EntryPointIndex = bDedicatedEntryPoint ? Module->AddEntryPoint(GroupName, MIR::Stage_Pixel, NumEmitted) : INDEX_NONE;
-	OutputsData.CustomOutputGroups.Push(FCustomOutputGroup{ GroupName, Args.Num(), NumEmitted, OutputsData.CustomOutputs.Num(), EntryPointIndex });
+	OutputsData.CustomOutputGroups.Push(FMaterialCustomOutputGroup{ GroupName, Args.Num(), NumEmitted, OutputsData.CustomOutputs.Num(), EntryPointIndex });
 
 	// Allocate a small buffer to make room for the custom output name plus index
 	MIR::TTemporaryArray<TCHAR> TempNameBuffer{ Name.Len() + 8 };
@@ -243,7 +239,7 @@ void FMaterialEmitter::EmitCustomOutputs(FStringView Name, TConstArrayView<MIR::
 		if (bDedicatedEntryPoint)
 		{
 			MIR::FRootOutput* Output = EmitMaterialRootOutput(*this, OutputName, MP_CustomOutput, Frequency, Args[i], MIR::Stage_Pixel, EntryPointIndex);
-			OutputsData.CustomOutputs.Push({ Output->Name, Args[i]->Type, Frequency });
+			OutputsData.CustomOutputs.Push({ Output->Name, Args[i]->Type, Frequency, INDEX_NONE, i, Output });
 			continue;
 		}
 
@@ -252,33 +248,15 @@ void FMaterialEmitter::EmitCustomOutputs(FStringView Name, TConstArrayView<MIR::
 		{
 			const int32 OutputEntryPointIndex = Module->AddEntryPoint(OutputName, MIR::Stage_Pixel, 1);
 			MIR::FRootOutput* Output = EmitMaterialRootOutput(*this, OutputName, MP_CustomOutput, Frequency, Args[i], MIR::Stage_Pixel, OutputEntryPointIndex);
-			OutputsData.CustomOutputs.Push({ Output->Name, Args[i]->Type, Frequency, OutputEntryPointIndex });
+			OutputsData.CustomOutputs.Push({ Output->Name, Args[i]->Type, Frequency, OutputEntryPointIndex, i, Output });
 			continue;
 		}
 
 		TStaticArray<MIR::FRootOutput*, 2> Outputs = EmitMaterialRootOutputs(*this, OutputName, MP_CustomOutput, Frequency, Args[i]);
 
 		// Declare the custom output descriptor.
-		OutputsData.CustomOutputs.Push({ Outputs[0]->Name, Args[i]->Type, Frequency });
+		OutputsData.CustomOutputs.Push({ Outputs[0]->Name, Args[i]->Type, Frequency, INDEX_NONE, i, Outputs[0] });
 	}
-}
-
-const FMaterialEmitter::FOutputInfo* MaterialTranslation::FindOutputInfo(const MIR::FModule& InModule, const MIR::FInstruction* Output)
-{
-	const FMaterialOutputsData* OutputsData = InModule.UserData().Get<FMaterialOutputsData>();
-	return OutputsData ? OutputsData->Infos.Find(Output) : nullptr;
-}
-
-TConstArrayView<FMaterialEmitter::FCustomOutputGroup> MaterialTranslation::GetCustomOutputGroups(const MIR::FModule& InModule)
-{
-	const FMaterialOutputsData* OutputsData = InModule.UserData().Get<FMaterialOutputsData>();
-	return OutputsData ? TConstArrayView<FMaterialEmitter::FCustomOutputGroup>(OutputsData->CustomOutputGroups) : TConstArrayView<FMaterialEmitter::FCustomOutputGroup>();
-}
-
-TConstArrayView<FMaterialEmitter::FCustomOutput> MaterialTranslation::GetCustomOutputs(const MIR::FModule& InModule)
-{
-	const FMaterialOutputsData* OutputsData = InModule.UserData().Get<FMaterialOutputsData>();
-	return OutputsData ? TConstArrayView<FMaterialEmitter::FCustomOutput>(OutputsData->CustomOutputs) : TConstArrayView<FMaterialEmitter::FCustomOutput>();
 }
 
 void FMaterialEmitter::Initialize(const FMaterialModuleParams& Params, MIR::FUserData& UserData)
@@ -293,6 +271,7 @@ void FMaterialEmitter::Initialize(const FMaterialModuleParams& Params, MIR::FUse
 	ModuleData.FeatureLevel = Params.FeatureLevel;
 	ModuleData.BlendMode = Params.BlendMode;
 	ModuleData.MaterialDomain = Params.MaterialDomain;
+	ModuleData.bCompatibilityMode = Params.bCompatibilityMode;
 
 	DeclareMaterialAttributesAggregate();
 
@@ -412,7 +391,7 @@ MIR::FValueRef FMaterialEmitter::Input(const FExpressionInput* InInput, uint64 I
 	MIR::FValueRef Value = TryInput(InInput, InVariant);
 	if (UseInputDefault(*this, InInput, Value))
 	{
-		return Value.To(Errorf(TEXT("Missing '%s' input value."), *MaterialTranslation::SlowFindInputName(Graph->Current.Expression, InInput).ToString()));
+		return Value.To(Errorf(TEXT("Missing '%s' input value."), *MaterialTranslation::Private::SlowFindInputName(Graph->Current.Expression, InInput).ToString()));
 	}
 	return Value;
 }
@@ -812,105 +791,10 @@ MIR::FValueRef FMaterialEmitter::SubsurfaceColorDefault()
 			return ConstantFloat3({ 0.0f, 0.0f, 0.0f });
 
 		case EDefault::Deferred:
-		{
-			// Resolved when lowering to HLSL, once the compiled shading models are known.
-			struct FDeferredSubsurfaceColorDefault
-			{
-				MIR::FExternInfo GetInfo() const
-				{
-					return
-					{
-						.Name  = TEXTVIEW("DeferredSubsurfaceColorDefault"),
-						.Type  = MIR::FType::MakeFloatVector(3),
-						.Flags = MIR::EExternFlags::ForceInline | MIR::EExternFlags::ZeroDifferentials | MIR::EExternFlags::Pure,
-					};
-				}
-
-				void ToHLSL(MIR::FExternPrinterHLSL& Printer) const
-				{
-					const bool bTwoSidedFoliage = FMaterialModuleData::Get(*Printer.Module).ShadingModelsFromCompilation.HasShadingModel(MSM_TwoSidedFoliage);
-					Printer << (bTwoSidedFoliage ? TEXTVIEW("float3(0.0, 0.0, 0.0)") : TEXTVIEW("float3(1.0, 1.0, 1.0)"));
-				}
-			};
-			return Extern<FDeferredSubsurfaceColorDefault>({});
-		}
+			return Extern<MaterialTranslation::Private::FDeferredSubsurfaceColorDefault>({});
 
 		default: // White
 			return ConstantFloat3({ 1.0f, 1.0f, 1.0f });
-	}
-}
-
-//------------------------------------------------------------------------
-//                   FMaterialEmitter::FExternFromInlineDecl
-//------------------------------------------------------------------------
-
-MIR::FExternInfo FMaterialEmitter::FExternFromInlineDecl::GetInfo() const
-{
-	check((Decl->CodeHLSLDDX && Decl->CodeHLSLDDY) || (!Decl->CodeHLSLDDX && !Decl->CodeHLSLDDY)); // Either both derivative snippets should be provided or neither
-	
-	// If no derivative was provided and this extern does not explicitly disallow derivatives, add the ZeroDerivatives flag
-	MIR::EExternFlags Flags = Decl->Flags;
-	if (!Decl->CodeHLSLDDX && (Flags & MIR::EExternFlags::NoDifferentials) == MIR::EExternFlags::None)
-	{
-		Flags |= MIR::EExternFlags::ZeroDifferentials;
-	}
-
-	return
-		{
-			.Name 			  = TEXT("ExternFromInlineDecl"),
-			.Type 			  = Decl->Type,
-			.DifferentialType = Decl->DifferentialType,
-			.Flags 			  = Flags,
-			.EstimatedTextureSamples = Decl->EstimatedTextureSamples,
-		};
-}
-
-void FMaterialEmitter::FExternFromInlineDecl::Analyze(MIR::FExternAnalysisContext& Context)
-{
-	FMaterialModuleData& ModuleData = FMaterialModuleData::Get(*Context.Module);
-	// Validate this external code can be used for the current material domain. Empty list implies no  restriction on material domains.
-	const EMaterialDomain Domain = ModuleData.MaterialDomain;
-	if ((Decl->MaterialDomainMask & (1 << (uint32)Domain)) == 0)
-	{
-		Context.Errorf(TEXT("Inline HLSL instruction does not support material domain '%s'."), *MaterialDomainString(Domain));
-	}
-
-	// Cast from material feature level enum to RHI feature level enum
-	if (ModuleData.FeatureLevel < (ERHIFeatureLevel::Type)Decl->MinimumFeatureLevel)
-	{
-		FString FeatureLevelName;
-		FString MinimumFeatureLevelName;
-		GetFeatureLevelName(ModuleData.FeatureLevel, FeatureLevelName);
-		GetFeatureLevelName((ERHIFeatureLevel::Type)Decl->MinimumFeatureLevel, MinimumFeatureLevelName);
-
-		Context.Errorf(TEXT("Inline HLSL instruction requires feature level %s. Current feature level is %s."), *MinimumFeatureLevelName, *FeatureLevelName);
-	}
-
-	// Merge declared graph properties into every entry point: they are intrinsic to this inline HLSL instruction.
-	Context.AddGraphProperties(Decl->GraphProperties);
-
-	// Precision overrides
-	if (Context.Extern_Internal)
-	{
-		Context.Extern_Internal->PrecisionFlags |= Decl->PrecisionFlags;
-	}
-}
-
-void FMaterialEmitter::FExternFromInlineDecl::AnalyzeInStage(MIR::FExternAnalysisContext& Context, MIR::EStage Stage)
-{
-	if (!MIR::IsStageInMask(Stage, Decl->AllowedStages))
-	{
-		Context.Errorf(TEXT("Inline HLSL instruction not valid in the %s stage."), MIR::LexToString(Stage));
-	}
-}
-
-void FMaterialEmitter::FExternFromInlineDecl::ToHLSL(MIR::FExternPrinterHLSL& Printer) const
-{
-	switch (Printer.Differential)
-	{
-		case MIR::EExternDifferential::None:        Printer << Decl->CodeHLSL; break;
-		case MIR::EExternDifferential::ScreenSpaceX: check(Decl->CodeHLSLDDX); Printer << Decl->CodeHLSLDDX; break;
-		case MIR::EExternDifferential::ScreenSpaceY: check(Decl->CodeHLSLDDY); Printer << Decl->CodeHLSLDDY; break;
 	}
 }
 
@@ -1068,55 +952,9 @@ MIR::FValueRef FMaterialEmitter::TextureValueUniform(MIR::FType Type, EMaterialU
 	return Value;
 }
 
-// Reads the vector of a material parameter collection at the index given by its argument.
-struct FParameterCollectionVectorExtern
-{
-	UMaterialParameterCollection* Collection;
-
-	// Index of the collection among the ones the material reads. Set during analysis.
-	int32 AnalysisCollectionIndex;
-
-	MIR::FExternInfo GetInfo() const
-	{
-		return {
-			.Name = TEXTVIEW("ParameterCollectionVector"),
-			.Type = MIR::FType::MakeFloatVector(4),
-			.Flags = MIR::EExternFlags::Inline | MIR::EExternFlags::ZeroDifferentials | MIR::EExternFlags::Pure,
-		};
-	}
-
-	void Analyze(MIR::FExternAnalysisContext& Context)
-	{
-		FMaterialModuleData& ModuleData = FMaterialModuleData::Get(*Context.Module);
-		TArray<UMaterialParameterCollection*>& Collections = ModuleData.ParameterCollections;
-		const int32 MaxNumParameterCollections = GetMaxNumParameterCollectionsPerMaterial(ModuleData.ShaderPlatform);
-		AnalysisCollectionIndex = Collections.Find(Collection);
-		if (AnalysisCollectionIndex == INDEX_NONE && Collections.Num() < MaxNumParameterCollections)
-		{
-			AnalysisCollectionIndex = Collections.Add(Collection);
-		}
-
-		if (AnalysisCollectionIndex == INDEX_NONE)
-		{
-			Context.Error(FString::Printf(TEXT("Material references too many MaterialParameterCollections!  A material may only reference %d different collections."), MaxNumParameterCollections));
-		}
-	}
-
-	void ToHLSL(MIR::FExternPrinterHLSL& Printer) const
-	{
-		Printer << TEXTVIEW("MaterialCollection") << AnalysisCollectionIndex << TEXTVIEW(".Vectors[") << Printer.Arg(0) << TEXTVIEW("]");
-	}
-
-	void CopyTo(FParameterCollectionVectorExtern& Other) const
-	{
-		Other.Collection = Collection;
-		Other.AnalysisCollectionIndex = AnalysisCollectionIndex;
-	}
-};
-
 MIR::FValueRef FMaterialEmitter::ParameterCollectionVector(UMaterialParameterCollection* Collection, int32 VectorIndex)
 {
-	return Extern<FParameterCollectionVectorExtern>({ .Collection = Collection, .AnalysisCollectionIndex = INDEX_NONE }, ConstantInt(VectorIndex));
+	return Extern<MaterialTranslation::Private::FParameterCollectionVectorExtern>({ .Collection = Collection, .AnalysisCollectionIndex = INDEX_NONE }, ConstantInt(VectorIndex));
 }
 
 
@@ -1141,70 +979,10 @@ struct FMaterialObjectType final : MIR::TUserType<FMaterialObjectType>
 	}
 };
 
-MIR::FType MaterialTranslation::GetObjectType(EMaterialObject Kind)
-{
-	static const FMaterialObjectType Types[] =
-	{
-		FMaterialObjectType(TEXT("FParameterCollection")),
-		FMaterialObjectType(TEXT("FMaterialCacheTag")),
-		FMaterialObjectType(TEXT("FRuntimeVirtualTexture")),
-		FMaterialObjectType(TEXT("FCurveAtlasRow")),
-	};
-	static_assert(UE_ARRAY_COUNT(Types) == static_cast<int32>(EMaterialObject::CurveAtlasRow) + 1);
-	return MIR::FType::MakeUserType(&Types[static_cast<int32>(Kind)]);
-}
-
-// A frontend object. Only its members are read: reaching the generated code is an error.
-struct FMaterialObjectExtern
-{
-	FMaterialObject Object;
-
-	MIR::FExternInfo GetInfo() const
-	{
-		return { .Name = TEXTVIEW("MaterialObject"), .Type = MaterialTranslation::GetObjectType(Object.Kind), .Flags = MIR::EExternFlags::Pure };
-	}
-
-	void Analyze(MIR::FExternAnalysisContext& Context)
-	{
-		const FString Name = !Object.ParameterName.IsNone() ? Object.ParameterName.ToString() : GetNameSafe(Object.Asset);
-		switch (Object.Kind)
-		{
-			case EMaterialObject::ParameterCollection:
-				Context.Errorf(TEXT("Material parameter collection '%s' has no value; read one of its parameters."), *Name);
-				break;
-			case EMaterialObject::MaterialCacheTag:
-				Context.Errorf(TEXT("Material cache tag '%s' has no value; sample it, e.g. '%s.Sample(UV)'."), *Name, *Name);
-				break;
-			case EMaterialObject::RuntimeVirtualTexture:
-				Context.Errorf(TEXT("Runtime virtual texture '%s' has no value; sample it, e.g. '%s.Sample(UV)'."), *Name, *Name);
-				break;
-			case EMaterialObject::CurveAtlasRow:
-				Context.Errorf(TEXT("Curve atlas row '%s' has no value; sample it, e.g. '%s.Sample(Time)'."), *Name, *Name);
-				break;
-		}
-	}
-
-	void ToHLSL(MIR::FExternPrinterHLSL& Printer) const
-	{
-		checkNoEntry();
-	}
-
-	void CopyTo(FMaterialObjectExtern& Other) const
-	{
-		Other.Object = Object;
-	}
-};
-
 MIR::FValueRef FMaterialEmitter::Object(const FMaterialObject& InObject)
 {
 	check(InObject.Asset || InObject.Kind == EMaterialObject::MaterialCacheTag);
-	return Extern<FMaterialObjectExtern>({ .Object = InObject });
-}
-
-const FMaterialObject* MaterialTranslation::GetObject(MIR::FValueRef Value, EMaterialObject Kind)
-{
-	const FMaterialObjectExtern* Definition = Value && Value->Type == GetObjectType(Kind) ? Value->AsExternDefinition<FMaterialObjectExtern>() : nullptr;
-	return Definition ? &Definition->Object : nullptr;
+	return Extern<MaterialTranslation::Private::FMaterialObjectExtern>({ .Object = InObject });
 }
 
 static UObject* GetParameterValueObject(const FMaterialParameterValue& Value)
@@ -1408,8 +1186,8 @@ MIR::FValueRef FMaterialEmitter::CompileWithDefaultBool(const FExpressionInput* 
 
 MIR::FValueRef FMaterialEmitter::ObjectLocalBoundsUVW()
 {
-	const MIR::FValueRef AbsoluteWorldPosition = WorldPosition(UE::MaterialTranslatorUtils::GetWorldPositionTypeWithOrigin(EPositionOrigin::Absolute));
-	const MIR::FValueRef LocalPosition = MaterialTranslation::EmitTransformVector(*this, AbsoluteWorldPosition, MCB_World, MCB_Local, /*bIsPositionTransform=*/true);
+	const MIR::FValueRef AbsoluteWorldPosition = WorldPosition(MaterialTranslation::GetWorldPositionTypeWithOrigin(EPositionOrigin::Absolute));
+	const MIR::FValueRef LocalPosition = TransformVector(AbsoluteWorldPosition, MCB_World, MCB_Local, /*bIsPositionTransform=*/true);
 	const MIR::FValueRef BoundsMin = Builtin(MaterialBuiltins::ObjectLocalBoundsMin);
 	const MIR::FValueRef BoundsMax = Builtin(MaterialBuiltins::ObjectLocalBoundsMax);
 	return Saturate(Divide(Subtract(LocalPosition, BoundsMin), Subtract(BoundsMax, BoundsMin)));
@@ -1732,11 +1510,6 @@ const MIR::FAggregate* FMaterialEmitter::GetMaterialAttributesAggregate()
 	return FindMaterialAttributesAggregate(ModuleUserData());
 }
 
-const MIR::FAggregate* MaterialTranslation::GetMaterialAttributesAggregate(const MIR::FModule& Module)
-{
-	return FindMaterialAttributesAggregate(Module.UserData());
-}
-
 MIR::FType FMaterialEmitter::GetMaterialAttributesType()
 {
 	return MIR::FType::MakeAggregate(GetMaterialAttributesAggregate());
@@ -1750,33 +1523,6 @@ bool FMaterialEmitter::IsMaterialAttributes(MIR::FType Type)
 MIR::FValueRef FMaterialEmitter::DefaultMaterialAttributes()
 {
 	return Aggregate(GetMaterialAttributesAggregate());
-}
-
-static EMaterialShaderFrequency MapToMaterialShaderFrequencyOrAny(MIR::EStage Stage)
-{
-	switch (Stage)
-	{
-		case MIR::Stage_Vertex: 	return EMaterialShaderFrequency::Vertex;
-		case MIR::Stage_Pixel: 		return EMaterialShaderFrequency::Pixel;
-		case MIR::Stage_Compute: 	return EMaterialShaderFrequency::Compute;
-	}
-	return EMaterialShaderFrequency::Any;
-}
-
-TArray<MaterialTranslation::FBuiltinDeclarationInfo> MaterialTranslation::GetBuiltinDeclarations()
-{
-	TArray<FBuiltinDeclarationInfo> Declarations;
-	const MaterialExternalCodeRegistry& Registry = MaterialExternalCodeRegistry::Get();
-	for (const FMaterialExternalCodeDeclaration& Listed : GetDefault<UMaterialBuiltinCollection>()->Builtins)
-	{
-		// A declaration taking more arguments than Builtin passes can't be called.
-		const FMaterialExternalCodeDeclaration* Declaration = Registry.FindExternalCode(Listed.Name);
-		if (Declaration && Declaration->NumArguments <= FMaterialEmitter::MaxBuiltinArguments)
-		{
-			Declarations.Add({ .Name = Declaration->Name, .NumArguments = Declaration->NumArguments, .ReturnType = Declaration->GetReturnTypeValue() });
-		}
-	}
-	return Declarations;
 }
 
 MIR::FValueRef FMaterialEmitter::Builtin(FName BuiltinName, TConstArrayView<MIR::FValueRef> Arguments)
@@ -1796,162 +1542,6 @@ MIR::FValueRef FMaterialEmitter::Builtin(FName BuiltinName, TConstArrayView<MIR:
 		}
 	}
 
-	// Extern definition that uses an FMaterialExternalCodeDeclaration declaration as defined in the file
-	// BaseMaterialBuiltins.ini.
-	struct FBuiltinExtern
-	{
-		// Name of the referenced external code declaration.
-		FName Name;
-
-		// Pointer to the resolved declaration with the given name, if any.
-		// Note: If the given name does not map to any existing declaration, this will be null.
-		const FMaterialExternalCodeDeclaration* Declaration;
-
-		// The MIR type of the declaration return value.
-		MIR::FType ReturnType{};
-
-		// Resolves the declaration with the given name. A name that does not map to any declaration is reported as an
-		// error when the extern is analyzed.
-		FBuiltinExtern(FMaterialEmitter& InEm, FName InName)
-			: Name{ InName }
-			, Declaration{ MaterialExternalCodeRegistry::Get().FindExternalCode(InName) }
-		{
-			if (Declaration)
-			{
-				ReturnType = InEm.TypeFromMaterialValue(Declaration->GetReturnTypeValue());
-			}
-		}
-
-		// Implementation of the MIR::CExternDefinition concept.
-		MIR::FExternInfo GetInfo() const
-		{
-			MIR::FExternInfo Info = { .Name = TEXTVIEW("Builtin") };
-			if (Declaration)
-			{
-				Info.Type             = ReturnType;
-				Info.DifferentialType = Info.Type;
-				// Use ForceInline because the ReturnType does not describe these declarations precisely enough to assume that we can declare a local of the type.
-				Info.Flags            = Declaration->bIsInlined ? MIR::EExternFlags::ForceInline : MIR::EExternFlags::None;
-				Info.Flags           |= Declaration->bIsPure ? MIR::EExternFlags::Pure : MIR::EExternFlags::None;
-				Info.EstimatedTextureSamples = Declaration->EstimatedTextureSamples;
-				Info.GraphProperties  = Declaration->bDisabledInLayers ? MIR::EGraphProperties::DisabledInLayers : MIR::EGraphProperties::None;
-
-				switch (Declaration->Derivative)
-				{
-					case EDerivativeStatus::NotAware:
-					case EDerivativeStatus::NotValid:
-						Info.Flags |= MIR::EExternFlags::NoDifferentials;
-						break;
-					case EDerivativeStatus::Zero:
-						Info.Flags |= MIR::EExternFlags::ZeroDifferentials;
-						break;
-					case EDerivativeStatus::Valid:
-						break;
-				}
-			}
-			return Info;
-		}
-
-		void Analyze(MIR::FExternAnalysisContext& Context)
-		{
-			FMaterialModuleData& ModuleData = FMaterialModuleData::Get(*Context.Module);
-			if (!Declaration)
-			{
-				Context.Errorf(TEXT("Internal error: Could not find external code declaration '%s'."), *Name.ToString());
-				return;
-			}
-
-			if (Context.Extern_Internal)
-			{
-				switch (Declaration->Precision)
-				{
-					case EMaterialAttributePrecision::Half:
-						Context.Extern_Internal->PrecisionFlags |= MIR::EPrecisionFlags::HalfRequested;
-						break;
-					case EMaterialAttributePrecision::Full:
-						Context.Extern_Internal->PrecisionFlags |= MIR::EPrecisionFlags::FullRequested;
-						break;
-					default:
-						break;
-				}
-			}
-
-			// Validate this external code can be used for the current material domain. Empty list implies no  restriction on material domains.
-			if (!Declaration->Domains.IsEmpty() && Declaration->Domains.Find(ModuleData.MaterialDomain) == INDEX_NONE)
-			{
-				FString ErrorMessage;
-				ErrorMessage.Appendf(TEXT("External code '%s' (asset: %s) is only available in the following material domains: "), *Declaration->Name.ToString(), *ModuleData.MaterialInterface->GetOutermost()->GetFName().ToString());
-				for (int32 i = 0; i < Declaration->Domains.Num(); ++i)
-				{
-					if (i > 0)
-					{
-						ErrorMessage.Append(TEXT(", "));
-					}
-					ErrorMessage.Append(MaterialDomainString(Declaration->Domains[i]));
-				}
-				Context.Error(ErrorMessage);
-			}
-
-			// Cast from material feature level enum to RHI feature level enum
-			ERHIFeatureLevel::Type MinimumFeatureLevel = (ERHIFeatureLevel::Type)Declaration->MinimumFeatureLevel;
-			if (ModuleData.FeatureLevel < MinimumFeatureLevel)
-			{
-				FString FeatureLevelName;
-				FString MinimumFeatureLevelName;
-				GetFeatureLevelName(ModuleData.FeatureLevel, FeatureLevelName);
-				GetFeatureLevelName(MinimumFeatureLevel, MinimumFeatureLevelName);
-
-				Context.Errorf(TEXT("Node %s requires feature level %s.  Current feature level is %s."), *Name.ToString(), *MinimumFeatureLevelName, *FeatureLevelName);
-			}
-		}
-
-		void AnalyzeInStage(MIR::FExternAnalysisContext& Context, MIR::EStage Stage)
-		{
-			if (!Declaration)
-			{
-				return;
-			}
-
-			const EMaterialShaderFrequency ShaderFrequency = MapToMaterialShaderFrequencyOrAny(Stage);
-			if ((Declaration->ShaderFrequency & ShaderFrequency) == EMaterialShaderFrequency::None)
-			{
-				Context.Errorf(TEXT("External code declaration '%s' is not valid in the %s stage."), *Name.ToString(), MIR::LexToString(Stage));
-				return;
-			}
-
-			for (const FMaterialExternalCodeEnvironmentDefine& EnvironmentDefine : Declaration->EnvironmentDefines)
-			{
-				if ((int32)(EnvironmentDefine.ShaderFrequency & ShaderFrequency) != 0 && EnvironmentDefine.Name.IsValid())
-				{
-					FMaterialModuleData::Get(*Context.Module).EnvironmentDefines.Add(EnvironmentDefine.Name);
-				}
-			}
-		}
-
-		void ToHLSL(MIR::FExternPrinterHLSL& Printer) const
-		{
-			check(Declaration); // This should have been catched by Analyze()
-			switch (Printer.Differential)
-			{
-				case MIR::EExternDifferential::None:        Printer << *Declaration->Definition; break;
-				case MIR::EExternDifferential::ScreenSpaceX: Printer << *Declaration->DefinitionDDX; break;
-				case MIR::EExternDifferential::ScreenSpaceY: Printer << *Declaration->DefinitionDDY; break;
-			}
-		}
-
-		void EmitDebugInfo(FString& Out) const
-		{
-			Out.Appendf(TEXT("Name=\"%s\""), *Name.ToString());
-		}
-
-		void CopyTo(FBuiltinExtern& Other) const
-		{
-			Other.Name = Name;
-			Other.Declaration = Declaration;
-			Other.ReturnType = ReturnType;
-		}
-	};
-
 	if (Arguments.Num() > MaxBuiltinArguments)
 	{
 		return Errorf(TEXT("Extern '%s' takes at most %d arguments, got %d."), *BuiltinName.ToString(), MaxBuiltinArguments, Arguments.Num());
@@ -1959,7 +1549,7 @@ MIR::FValueRef FMaterialEmitter::Builtin(FName BuiltinName, TConstArrayView<MIR:
 
 	// Extern() takes its arguments as a parameter pack.
 	static_assert(MaxBuiltinArguments == 4);
-	const FBuiltinExtern Definition(*this, BuiltinName);
+	const MaterialTranslation::Private::FBuiltinExtern Definition(*this, BuiltinName);
 	switch (Arguments.Num())
 	{
 		case 0: return Extern(Definition);
@@ -1971,28 +1561,9 @@ MIR::FValueRef FMaterialEmitter::Builtin(FName BuiltinName, TConstArrayView<MIR:
 	}
 }
 
-// True in the code computing the previous frame, false otherwise.
-struct FPreviousFrameSwitchExtern
-{
-	MIR::FExternInfo GetInfo() const
-	{
-		return {
-			.Name  = TEXTVIEW("PreviousFrameExtern"),
-			.Type  = MIR::FType::MakeBoolScalar(),
-			.Flags = MIR::EExternFlags::Inline | MIR::EExternFlags::Pure,
-			.GraphProperties = MIR::EGraphProperties::DisabledInLayers,
-		};
-	}
-
-	void ToHLSL(MIR::FExternPrinterHLSL& Printer) const
-	{
-		Printer << (Printer.bIsPreviousFrame ? TEXTVIEW("true") : TEXTVIEW("false"));
-	}
-};
-
 MIR::FValueRef FMaterialEmitter::IsPreviousFrame()
 {
-	return Extern<FPreviousFrameSwitchExtern>({});
+	return Extern<MaterialTranslation::Private::FPreviousFrameSwitchExtern>({});
 }
 
 MIR::FValueRef FMaterialEmitter::IsRayTracingQuality()
@@ -2001,7 +1572,7 @@ MIR::FValueRef FMaterialEmitter::IsRayTracingQuality()
 	{
 		return ConstantFalse();
 	}
-	return Extern<MIR::FExternSimpleHLSL>({ MIR::EExternSimpleType::Bool1, TEXT("GetRayTracingQualitySwitch()") });
+	return Extern<MIR::FExternSimpleHLSL>({ MIR::EExternSimpleType::Bool1, MaterialTranslation::Private::RayTracingQualitySwitchHLSL });
 }
 
 MIR::FValueRef FMaterialEmitter::IsPathTracingQuality()
@@ -2166,95 +1737,6 @@ static MIR::FValueRef MaterialBakingWorldPosition(FMaterialEmitter& Em)
 	return Em.Extern<MIR::FExternSimpleHLSL>({ MIR::EExternSimpleType::Double3, TEXT("TransformLocalPositionTo<PREV>World(Parameters, $0)") }, LocalPosition);
 }
 
-EMaterialValueType MaterialTranslation::MaterialValueTypeFromMIRType(MIR::FType Type)
-{
-	using namespace MIR;
-	if (MaterialTranslation::IsSubstrateData(Type))
-	{
-		return MCT_Substrate;
-	}
-	if (Type.IsUserType())
-	{
-		return MaterialTranslation::GetTextureKindTranslator().GetMaterialValueType(Type);
-	}
-
-	switch (Type.GetKind())
-	{
-		case ETypeKind::Void:					return MCT_VoidStatement;
-		case ETypeKind::Texture2D:				return MCT_Texture2D;
-		case ETypeKind::TextureCube:			return MCT_TextureCube;
-		case ETypeKind::Texture2DArray:			return MCT_Texture2DArray;
-		case ETypeKind::TextureCubeArray:		return MCT_TextureCubeArray;
-		case ETypeKind::Texture3D:				return MCT_VolumeTexture;
-		case ETypeKind::TextureExternal:		return MCT_TextureExternal;
-		case ETypeKind::SparseVolumeTexture:	return MCT_SparseVolumeTexture;
-		case ETypeKind::TextureCollection:		return MCT_TextureCollection;
-		case ETypeKind::Aggregate:				return MCT_MaterialAttributes;
-		case ETypeKind::Primitive:
-		{
-			const FPrimitive& P = Type.GetPrimitive();
-			// Scalars and row vectors.
-			if (P.NumRows == 1)
-			{
-				switch (P.ScalarKind)
-				{
-					case EScalarKind::Boolean:
-						if (P.NumColumns == 1) { return MCT_Bool; }
-						break;
-					case EScalarKind::Integer:
-						if (P.NumColumns == 1) { return MCT_UInt1; }
-						if (P.NumColumns == 2) { return MCT_UInt2; }
-						if (P.NumColumns == 3) { return MCT_UInt3; }
-						if (P.NumColumns == 4) { return MCT_UInt4; }
-						break;
-					case EScalarKind::Float:
-						if (P.NumColumns == 1) { return MCT_Float1; }
-						if (P.NumColumns == 2) { return MCT_Float2; }
-						if (P.NumColumns == 3) { return MCT_Float3; }
-						if (P.NumColumns == 4) { return MCT_Float4; }
-						break;
-					case EScalarKind::Double:
-						if (P.NumColumns == 1) { return MCT_LWCScalar; }
-						if (P.NumColumns == 2) { return MCT_LWCVector2; }
-						if (P.NumColumns == 3) { return MCT_LWCVector3; }
-						if (P.NumColumns == 4) { return MCT_LWCVector4; }
-						break;
-				}
-				break;
-			}
-			// Matrices.
-			if (P.NumRows == 3 && P.NumColumns == 3 && P.ScalarKind == EScalarKind::Float) { return MCT_Float3x3; }
-			if (P.NumRows == 4 && P.NumColumns == 4)
-			{
-				if (P.ScalarKind == EScalarKind::Float) { return MCT_Float4x4; }
-				if (P.ScalarKind == EScalarKind::Double) { return MCT_LWCMatrix; }
-			}
-			break;
-		}
-		default:
-			break;
-	}
-	return MCT_Unknown;
-}
-
-EMaterialValueType MaterialTranslation::GetTextureMaterialValueType(const UObject* TextureObject)
-{
-	if (const UTexture* Texture = Cast<UTexture>(TextureObject))
-	{
-		return Texture->GetMaterialType();
-	}
-	return TextureObject ? MaterialTranslation::GetTextureKindTranslator().GetMaterialValueType(TextureObject) : MCT_Unknown;
-}
-
-MIR::FValueRef MaterialTranslation::GetTextureUniformValue(MIR::FValueRef Value)
-{
-	if (Value && MaterialTranslation::IsTextureKindTexture(Value->Type))
-	{
-		return MaterialTranslation::GetTextureKindTranslator().GetUniformValue(Value);
-	}
-	return Value;
-}
-
 MIR::FValueRef FMaterialEmitter::EmitTextureUniformValue(MIR::FValueRef Value)
 {
 	if (Value && MaterialTranslation::IsTextureKindTexture(Value->Type))
@@ -2262,22 +1744,6 @@ MIR::FValueRef FMaterialEmitter::EmitTextureUniformValue(MIR::FValueRef Value)
 		return MaterialTranslation::GetTextureKindTranslator().EmitUniformValue(*this, Value);
 	}
 	return Value;
-}
-
-UObject* MaterialTranslation::GetTextureObject(MIR::FValueRef Value)
-{
-	MIR::FValueRef Uniform = MaterialTranslation::GetTextureUniformValue(Value);
-	return Uniform ? Uniform->GetTextureObject() : nullptr;
-}
-
-int32 MaterialTranslation::GetTextureReferenceIndex(const MIR::FModule& Module, const MIR::FValue* Value)
-{
-	if (Value && MaterialTranslation::IsTextureKindTexture(Value->Type))
-	{
-		return MaterialTranslation::GetTextureKindTranslator().GetReferenceIndex(Module, Value);
-	}
-	UObject* TextureObject = Value ? Value->GetTextureObject() : nullptr;
-	return TextureObject ? FMaterialModuleData::Get(Module).GetRootUniformTableData().FindTextureIndex(TextureObject) : INDEX_NONE;
 }
 
 MIR::FValueRef FMaterialEmitter::TextureUniform(FName Name, UTexture* Texture, EMaterialSamplerType SamplerType)
@@ -2329,87 +1795,28 @@ static MIR::ETextureReadMode TextureGatherModeToMIR(::ETextureGatherMode Mode)
 	}
 }
 
-// Texture streaming analysis markup, read by the texture streaming build and the DVSM_MaterialTextureScaleAccuracy view
-// mode when TEX_COORD_SCALE_ANALYSIS is enabled.
-struct FTextureStreamingMarkup
+// Wraps TextureRead with texture streaming analysis markup in the pixel stage only, read by the texture streaming
+// build and the DVSM_MaterialTextureScaleAccuracy view mode when TEX_COORD_SCALE_ANALYSIS is enabled.
+// A table data other than the root has no referenced textures the streaming build could attribute the sample to, so it gets no markup.
+static MIR::FValueRef EmitTextureStreamingMarkup(FMaterialEmitter& Em, MIR::FValueRef Texture, MIR::FValueRef TexCoords, MIR::FValueRef TextureRead)
 {
-	// Prints "<FunctionName>(Parameters, <Arg0>, <TextureReferenceIndex>)", the index being Arg(1)'s among the material's
-	// referenced textures. Prints nothing without one, as the streaming build couldn't attribute the sample.
-	// Prints only for root uniform tables where the index is fixed. This covers every emission site.
-	static void PrintStreamingMarkup(MIR::FExternPrinterHLSL& Printer, TCHAR const* FunctionName)
+	if (!Texture || !TexCoords || !TextureRead || !MaterialTranslation::GetTextureObject(Texture))
 	{
-		if (!GetMaterialUniformTableData(Printer).IsRoot())
-		{
-			return;
-		}
-
-		MIR::FValue const* Texture = Printer.Arg(1);
-		const int32 TextureReferenceIndex = MaterialTranslation::GetTextureReferenceIndex(*Printer.Module, Texture);
-		if (TextureReferenceIndex == INDEX_NONE)
-		{
-			return;
-		}
-
-		Printer << FunctionName << TEXT("(Parameters, ") << Printer.Arg(0) << TEXT(", ") << TextureReferenceIndex << TEXT(")");
+		return TextureRead;
 	}
 
-	struct FStoreTexCoordScaleExtern
+	if (!FMaterialModuleData::Get(Em.GetModule()).GetActiveUniformTableData().IsRoot())
 	{
-		MIR::FExternInfo GetInfo() const
-		{
-			return {
-				.Name  = TEXT("StoreTexCoordScale"),
-				.Type  = MIR::FType::MakeVoid(),
-				.Flags = MIR::EExternFlags::ZeroDifferentials | MIR::EExternFlags::Pure,
-			};
-		}
-
-		void ToHLSL(MIR::FExternPrinterHLSL& Printer) const
-		{
-			PrintStreamingMarkup(Printer, TEXT("MaterialStoreTexCoordScale"));
-		}
-	};
-
-	// Emits MaterialStoreTexSample() after the sample.
-	struct FStoreTexSampleExtern
-	{
-		MIR::FExternInfo GetInfo() const
-		{
-			return {
-				.Name  = TEXT("StoreTexSample"),
-				.Type  = MIR::FType::MakeVoid(),
-				.Flags = MIR::EExternFlags::ZeroDifferentials | MIR::EExternFlags::Pure,
-			};
-		}
-
-		void ToHLSL(MIR::FExternPrinterHLSL& Printer) const
-		{
-			PrintStreamingMarkup(Printer, TEXT("MaterialStoreTexSample"));
-		}
-	};
-
-	// Wraps TextureRead with the streaming markup, in the pixel stage only.
-	// A table data other than the root has no referenced textures the streaming build could attribute the sample to, so it gets no markup.
-	static MIR::FValueRef Emit(FMaterialEmitter& Em, MIR::FValueRef Texture, MIR::FValueRef TexCoords, MIR::FValueRef TextureRead)
-	{
-		if (!Texture || !TexCoords || !TextureRead || !MaterialTranslation::GetTextureObject(Texture))
-		{
-			return TextureRead;
-		}
-
-		if (!FMaterialModuleData::Get(Em.GetModule()).GetActiveUniformTableData().IsRoot())
-		{
-			return TextureRead;
-		}
-
-		const MIR::FValueRef FloatUV = Em.CastToFloatKind(TexCoords);
-		const MIR::FValueRef PreSampleStore = Em.Extern<FStoreTexCoordScaleExtern>({}, FloatUV, Texture);
-		const MIR::FValueRef PostSampleStore = Em.Extern<FStoreTexSampleExtern>({}, TextureRead, Texture);
-		const MIR::FValueRef Wrapped = Em.SideEffect(Em.SideEffect(TextureRead, PreSampleStore), PostSampleStore);
-
-		return Em.StageSwitch(TextureRead->Type, /*Vertex*/ TextureRead, /*Pixel*/ Wrapped, /*Compute*/ TextureRead);
+		return TextureRead;
 	}
-};
+
+	const MIR::FValueRef FloatUV = Em.CastToFloatKind(TexCoords);
+	const MIR::FValueRef PreSampleStore = Em.Extern<MaterialTranslation::Private::FStoreTexCoordScaleExtern>({}, FloatUV, Texture);
+	const MIR::FValueRef PostSampleStore = Em.Extern<MaterialTranslation::Private::FStoreTexSampleExtern>({}, TextureRead, Texture);
+	const MIR::FValueRef Wrapped = Em.SideEffect(Em.SideEffect(TextureRead, PreSampleStore), PostSampleStore);
+
+	return Em.StageSwitch(TextureRead->Type, /*Vertex*/ TextureRead, /*Pixel*/ Wrapped, /*Compute*/ TextureRead);
+}
 
 MIR::FValueRef FMaterialEmitter::SampleTexture(MIR::FValueRef Texture, MIR::FValueRef TexCoords, const FTextureSampleParams& Params)
 {
@@ -2496,12 +1903,12 @@ MIR::FValueRef FMaterialEmitter::SampleTexture(MIR::FValueRef Texture, MIR::FVal
 		}
 	}
 
-	return FTextureStreamingMarkup::Emit(*this, Texture, TexCoords, Read);
+	return EmitTextureStreamingMarkup(*this, Texture, TexCoords, Read);
 }
 
 MIR::FValueRef FMaterialEmitter::TextureStreamingCoordinates(MIR::FValueRef Texture, MIR::FValueRef TexCoords)
 {
-	return Extern<FTextureStreamingMarkup::FStoreTexCoordScaleExtern>({}, TexCoords, Texture);
+	return Extern<MaterialTranslation::Private::FStoreTexCoordScaleExtern>({}, TexCoords, Texture);
 }
 
 MIR::FValueRef FMaterialEmitter::FontTextureUniform(FName Name, UFont* Font, int32 Page)
@@ -2740,7 +2147,7 @@ static MIR::FValueRef EmitTextureProperty(FMaterialEmitter& Em, MIR::FValueRef T
 	}
 
 	const EMaterialValueType TextureType = MaterialTranslation::GetTextureMaterialValueType(SourceParameterTexture);
-	const EMaterialValueType PropertyType = UE::MaterialTranslatorUtils::GetTexturePropertyValueType(TextureType);
+	const EMaterialValueType PropertyType = MaterialTranslation::GetTexturePropertyValueType(TextureType);
 
 	return Em.TextureValueUniform(Em.TypeFromMaterialValue(PropertyType), ValueKind, Em.EmitTextureUniformValue(TextureValue));
 }
@@ -2793,54 +2200,7 @@ MIR::FValueRef FMaterialEmitter::TexCoord(int32 Index)
 		return Errorf(TEXT("Texture coordinate %d out of bounds (maximum index is 7)"), Index);
 	}
 
-	struct FTexCoord
-	{
-		int32 Index;
-
-		MIR::FExternInfo GetInfo() const
-		{
-			return
-			{
-				.Name  = TEXTVIEW("TexCoord"),
-				.Type  = MIR::FType::MakeFloatVector(2),
-				.Flags = MIR::EExternFlags::Inline | MIR::EExternFlags::Pure,
-			};
-		}
-
-		void AnalyzeInStage(MIR::FExternAnalysisContext& Context, MIR::EStage Stage)
-		{
-			FMaterialModuleData& ModuleData = FMaterialModuleData::Get(*Context.Module);
-
-			// A texcoord used only in the vertex stage does not need to cross the VS->PS boundary, so it
-			// must not claim a pixel interpolant slot. Track vertex-stage usage separately so it only sizes
-			// the vertex MaterialVertexParameters fetch, not the interpolated set.
-			if (Stage == MIR::EStage::Stage_Vertex)
-			{
-				ModuleData.NumVertexTexCoords = FMath::Max(ModuleData.NumVertexTexCoords, Index + 1);
-				return;
-			}
-
-			// Pixel/Compute stages: these texcoords are interpolated across the VS->PS boundary, in the vertex interpolator
-			// page of the same index, and the vertex stage computes them when the material customizes them.
-			ModuleData.InterpolatedTexCoordsMask |= 1u << Index;
-			Context.ReserveVertexInterpolatorPage(Index);
-			if (MIR::FRootOutput* CustomizedUVOutput = ModuleData.CustomizedUVOutputs[Index])
-			{
-				Context.MarkLive(CustomizedUVOutput);
-			}
-		}
-	
-		void ToHLSL(MIR::FExternPrinterHLSL& Printer) const
-		{
-			// Parameters.TexCoords<_DD?>[<Index>]
-			Printer << TEXTVIEW("Parameters.TexCoords")
-					<< MIR::FExternTag_IfDifferential(TEXTVIEW("_"))
-				    << MIR::ExternTag_DD
-					<< TEXT('[') << Index << TEXT(']');
-		}
-	};
-
-	MIR::FValueRef Result = Extern<FTexCoord>({ Index });
+	MIR::FValueRef Result = Extern<MaterialTranslation::Private::FTexCoord>({ Index });
 
 	// Force TexCoord to full precision. Most TexCoord consumers are texture reads using the raw value, where the
 	// TexCoord precision doesn't affect perf in any way, and TexCoord precision importantly doesn't propagate
@@ -2861,102 +2221,11 @@ MIR::FValueRef FMaterialEmitter::PotentiallyManipulatedTexCoord(MIR::FValueRef S
 		return SourceUV;
 	}
 
-	// Pass-through marker extern. Its Analyze callback flags the module as potentially manipulating texture coordinates.
-	// ToHLSL emits the wrapped value so that codegen is unaffected.
-	struct FPotentiallyManipulatedTexCoordMarker
-	{
-		// The wrapped value's type.
-		MIR::FType SourceType;
-
-		MIR::FExternInfo GetInfo() const
-		{
-			return {
-				.Name  = TEXTVIEW("PotentiallyManipulatedTexCoord"),
-				.Type  = SourceType,
-				.Flags = MIR::EExternFlags::Inline | MIR::EExternFlags::PassthroughDifferentials | MIR::EExternFlags::Pure,
-			};
-		}
-
-		void Analyze(MIR::FExternAnalysisContext& Context)
-		{
-			FMaterialModuleData::Get(*Context.Module).bPotentiallyManipulateTexCoords = true;
-		}
-
-		void ToHLSL(MIR::FExternPrinterHLSL& Printer) const
-		{
-			Printer << TEXTVIEW("($0)");
-		}
-
-		void CopyTo(FPotentiallyManipulatedTexCoordMarker& Other) const
-		{
-			Other.SourceType = SourceType;
-		}
-	};
-
-	return Extern<FPotentiallyManipulatedTexCoordMarker>({ SourceUV->Type }, SourceUV);
+	return Extern<MaterialTranslation::Private::FPotentiallyManipulatedTexCoordMarker>({ SourceUV->Type }, SourceUV);
 }
 
 MIR::FValueRef FMaterialEmitter::LocalPosition(ELocalPositionOrigin LocalOrigin, EPositionIncludedOffsets IncludedOffsets)
 {
-	struct FLocalPosition
-	{
-		bool bLocalOriginIsInstance;
-		bool bIncludeOffsets;
-
-		MIR::FExternInfo GetInfo() const
-		{
-			return {
-				.Name = TEXTVIEW("LocalPosition"),
-				.Type = MIR::FType::MakeFloatVector(3),
-				.Flags = MIR::EExternFlags::Inline | MIR::EExternFlags::Pure,
-			};
-		}
-
-		void AnalyzeInStage(MIR::FExternAnalysisContext& Context, MIR::EStage Stage)
-		{
-			FMaterialModuleData& ModuleData = FMaterialModuleData::Get(*Context.Module);
-			if (bLocalOriginIsInstance && Stage == MIR::Stage_Pixel)
-			{
-				ModuleData.IntegerEnvironmentDefines.Add(TEXT("NEEDS_INSTANCE_WORLD_TO_LOCAL_PS"), 1);
-			}
-
-			if (Stage != MIR::Stage_Vertex && !bIncludeOffsets)
-			{
-				ModuleData.EnvironmentDefines.Add(TEXT("NEEDS_WORLD_POSITION_EXCLUDING_SHADER_OFFSETS"));
-			}
-		}
-
-		void ToHLSL(MIR::FExternPrinterHLSL& Printer) const
-		{
-			switch (Printer.Differential)
-			{
-				case MIR::EExternDifferential::None:
-					// Format: Get[Prev]Position[Instance|Primitive]Space[_NoMaterialOffsets](Parameters)
-					Printer << TEXTVIEW("Get") << MIR::ExternTag_Prev << TEXTVIEW("Position");
-					Printer << (bLocalOriginIsInstance ? TEXTVIEW("Instance") : TEXTVIEW("Primitive"));
-					Printer << TEXTVIEW("Space");
-					if (Printer.Stage != MIR::Stage_Vertex && !bIncludeOffsets)
-					{
-						Printer << TEXTVIEW("_NoMaterialOffsets");
-					}
-					Printer << TEXTVIEW("(Parameters)");
-					break;
-
-				default:
-					Printer << TEXTVIEW("mul(Parameters.WorldPosition_") << MIR::ExternTag_DD;
-					if (bLocalOriginIsInstance)
-					{
-						Printer << TEXTVIEW(", DFToFloat3x3(GetWorldToInstanceDF(Parameters)))");
-					}
-					else
-					{
-						Printer << (Printer.bIsPreviousFrame ? TEXTVIEW(", DFToFloat3x3(GetPrevWorldToLocalDF(Parameters)))") : TEXTVIEW(", DFToFloat3x3(GetWorldToLocalDF(Parameters)))"));
-					}
-					break;
-			}
-		}
-	};
-
 	// ELocalPositionOrigin::InstancePreSkinning uses a plain material-decl extern with no offset variants.
 	if (LocalOrigin == ELocalPositionOrigin::InstancePreSkinning)
 	{
@@ -2972,7 +2241,7 @@ MIR::FValueRef FMaterialEmitter::LocalPosition(ELocalPositionOrigin LocalOrigin,
 		return Errorf(TEXT("Unsupported PositionIncludedOffsets with value '%s'."), *UEnum::GetValueAsString(IncludedOffsets));
 	}
 
-	return Extern<FLocalPosition>({ LocalOrigin == ELocalPositionOrigin::Instance, IncludedOffsets == EPositionIncludedOffsets::IncludeOffsets });
+	return Extern<MaterialTranslation::Private::FLocalPosition>({ LocalOrigin == ELocalPositionOrigin::Instance, IncludedOffsets == EPositionIncludedOffsets::IncludeOffsets });
 }
 
 MIR::FValueRef FMaterialEmitter::WorldPosition(EWorldPositionIncludedOffsets WorldPositionShaderOffset)
@@ -2981,84 +2250,12 @@ MIR::FValueRef FMaterialEmitter::WorldPosition(EWorldPositionIncludedOffsets Wor
 	// position of the baked mesh instead. Both ignore the requested offsets and origin, like the legacy translator.
 	if (IsLightmassExport() || IsMaterialExport())
 	{
-		const bool bIsLWC = (WorldPositionShaderOffset == WPT_Default || WorldPositionShaderOffset == WPT_ExcludeAllShaderOffsets) && UE::MaterialTranslatorUtils::IsLWCEnabled();
+		const bool bIsLWC = (WorldPositionShaderOffset == WPT_Default || WorldPositionShaderOffset == WPT_ExcludeAllShaderOffsets) && MaterialTranslation::IsLWCEnabled();
 		MIR::FValueRef BakedWorldPosition = IsLightmassExport() ? ConstantFloat3({ 0.0f, 0.0f, 0.0f }) : MaterialBakingWorldPosition(*this);
 		return Cast(BakedWorldPosition, bIsLWC ? MIR::FType::MakeDoubleVector(3) : MIR::FType::MakeFloatVector(3));
 	}
 
-	struct FWorldPosition
-	{
-		EWorldPositionIncludedOffsets WorldPositionShaderOffset;
-
-		MIR::FExternInfo GetInfo() const
-		{
-			return {
-				.Name = TEXTVIEW("WorldPosition"),
-				.Type = (WorldPositionShaderOffset == WPT_Default || WorldPositionShaderOffset == WPT_ExcludeAllShaderOffsets)
-				            ? MIR::FType::MakeDoubleVector(3)
-				            : MIR::FType::MakeFloatVector(3),
-				.Flags = MIR::EExternFlags::Pure,
-			};
-		}
-
-		void Analyze(MIR::FExternAnalysisContext& Context)
-		{
-			FMaterialModuleData& ModuleData = FMaterialModuleData::Get(*Context.Module);
-			ModuleData.bUsesVertexPosition = true;
-
-			// PostProcess materials reconstruct WorldPosition from SceneDepth.
-			// So a WorldPosition read in a PostProcess domain implies a SceneDepth read too.
-			if (ModuleData.MaterialDomain == MD_PostProcess)
-			{
-				ModuleData.bUsesSceneDepth = true;
-			}
-
-			ModuleData.CompilationOutput.SetIsSceneTextureUsed(PPI_SceneDepth);
-		}
-
-		void AnalyzeInStage(MIR::FExternAnalysisContext& Context, MIR::EStage Stage)
-		{
-			if (Stage != MIR::Stage_Vertex && (WorldPositionShaderOffset == WPT_ExcludeAllShaderOffsets || WorldPositionShaderOffset == WPT_CameraRelativeNoOffsets))
-			{
-				FMaterialModuleData::Get(*Context.Module).EnvironmentDefines.Add(TEXT("NEEDS_WORLD_POSITION_EXCLUDING_SHADER_OFFSETS"));
-			}
-		}
-
-		void ToHLSL(MIR::FExternPrinterHLSL& Printer) const
-		{
-			switch (Printer.Differential)
-			{
-				case MIR::EExternDifferential::None:
-					// Format: Get[Prev][Translated]WorldPosition[_NoMaterialOffsets](Parameters)
-					Printer << TEXTVIEW("Get") << MIR::ExternTag_Prev;
-					if (WorldPositionShaderOffset == WPT_CameraRelative || WorldPositionShaderOffset == WPT_CameraRelativeNoOffsets)
-					{
-						Printer << TEXTVIEW("Translated");
-					}
-					Printer << TEXTVIEW("WorldPosition");
-					if (Printer.Stage != MIR::Stage_Vertex && (WorldPositionShaderOffset == WPT_ExcludeAllShaderOffsets || WorldPositionShaderOffset == WPT_CameraRelativeNoOffsets))
-					{
-						Printer << TEXTVIEW("_NoMaterialOffsets");
-					}
-					Printer << TEXTVIEW("(Parameters)");
-					break;
-
-				default:
-					// Camera-relative variants use float vectors others require promotion to LWC.
-					if (WorldPositionShaderOffset == WPT_Default || WorldPositionShaderOffset == WPT_ExcludeAllShaderOffsets)
-					{
-						Printer << TEXTVIEW("WSPromote(Parameters.WorldPosition_") << MIR::ExternTag_DD << TEXT(')');
-					}
-					else
-					{
-						Printer << TEXTVIEW("Parameters.WorldPosition_") << MIR::ExternTag_DD;
-					}
-					break;
-			}
-		}
-	};
-
-	MIR::FValueRef WorldPosition = Extern<FWorldPosition>({ WorldPositionShaderOffset });
+	MIR::FValueRef WorldPosition = Extern<MaterialTranslation::Private::FWorldPosition>({ WorldPositionShaderOffset });
 
 	// Allow world position based math to be reduced to half precision when passed through a bounded output operator
 	// (saturate, smoothstep, step, frac, sin, cos, fmod), similar to Time dependent math.  World position is one
@@ -3067,7 +2264,7 @@ MIR::FValueRef FMaterialEmitter::WorldPosition(EWorldPositionIncludedOffsets Wor
 	WorldPosition->PrecisionFlags |= MIR::EPrecisionFlags::Unbounded;
 
 	// CastToNonLWCIfDisabled
-	if (!UE::MaterialTranslatorUtils::IsLWCEnabled())
+	if (!MaterialTranslation::IsLWCEnabled())
 	{
 		WorldPosition = CastToFloatKind(WorldPosition);
 	}
@@ -3094,65 +2291,12 @@ MIR::FValueRef FMaterialEmitter::ActorOrObjectPosition(EActorOrObjectPosition Mo
 	// Lightmass has no actor or object to read the position of.
 	if (IsLightmassExport())
 	{
-		const bool bIsLWC = Origin == EPositionOrigin::Absolute && UE::MaterialTranslatorUtils::IsLWCEnabled();
+		const bool bIsLWC = Origin == EPositionOrigin::Absolute && MaterialTranslation::IsLWCEnabled();
 		return ConstantZero(bIsLWC ? MIR::FType::MakeDoubleVector(3) : MIR::FType::MakeFloatVector(3));
 	}
 
-	struct FActorAndObjectPositionExtern
-	{
-		EActorOrObjectPosition Mode;
-		bool bIsAbsolute;
-
-		FActorAndObjectPositionExtern(EActorOrObjectPosition InMode, bool bInIsAbsolute)
-		: Mode { InMode }
-		, bIsAbsolute { bInIsAbsolute }
-		{}
-
-		MIR::FExternInfo GetInfo() const
-		{
-			return {
-				.Name = TEXTVIEW("ActorAndObjectPosition"),
-				.Type = bIsAbsolute ? MIR::FType::MakeDoubleVector(3) : MIR::FType::MakeFloatVector(3),
-				.Flags = MIR::EExternFlags::Pure,
-			};
-		}
-
-		void ToHLSL(MIR::FExternPrinterHLSL& Printer) const
-		{
-			if (Printer.Differential != MIR::EExternDifferential::None)
-			{
-				Printer << (bIsAbsolute ? TEXTVIEW("WSPromote((MaterialFloat3)0)") : TEXTVIEW("(MaterialFloat3)0"));
-				return;
-			}
-			// Get<Previous><Actor|Object><Translated>WorldPosition(Parameters)
-			Printer << TEXTVIEW("Get");
-			if (Mode == EActorOrObjectPosition::Actor && Printer.bIsPreviousFrame)
-			{
-				// Object doesn't have previous
-				Printer << TEXTVIEW("Previous");
-			}
-			Printer << (Mode == EActorOrObjectPosition::Actor ? TEXTVIEW("Actor") : TEXTVIEW("Object"));
-			if (!bIsAbsolute)
-			{
-				Printer << TEXTVIEW("Translated");
-			}
-			Printer << TEXTVIEW("WorldPosition(Parameters)");
-		}
-
-		void EmitDebugInfo(FString& Out) const
-		{
-			Out.Appendf(TEXT("IsActorPosition=%d, bIsAbsolute=%d"), Mode == EActorOrObjectPosition::Actor, bIsAbsolute);
-		}
-
-		void CopyTo(FActorAndObjectPositionExtern& Other) const
-		{
-			Other.Mode = Mode;
-			Other.bIsAbsolute = bIsAbsolute;
-		}
-	};
-
-	MIR::FValueRef Value = Extern<FActorAndObjectPositionExtern>({ Mode, Origin == EPositionOrigin::Absolute });
-	if (Origin == EPositionOrigin::Absolute && !UE::MaterialTranslatorUtils::IsLWCEnabled())
+	MIR::FValueRef Value = Extern<MaterialTranslation::Private::FActorAndObjectPositionExtern>({ Mode, Origin == EPositionOrigin::Absolute });
+	if (Origin == EPositionOrigin::Absolute && !MaterialTranslation::IsLWCEnabled())
 	{
 		Value = CastToFloatKind(Value);
 	}
@@ -3175,43 +2319,15 @@ MIR::FValueRef FMaterialEmitter::ViewProperty(EMaterialExposedViewProperty Prope
 {
 	check(Property < MEVP_MAX);
 
-	struct FViewPropertyExtern
-	{
-		const FMaterialExposedViewPropertyMeta* PropertyMeta;
-		bool bInvProperty;
-		MIR::FType Type;
-
-		MIR::FExternInfo GetInfo() const
-		{
-			return {
-				.Name = TEXT("ViewProperty"),
-				.Type = Type,
-				.Flags = MIR::EExternFlags::Inline | MIR::EExternFlags::ZeroDifferentials | MIR::EExternFlags::Pure,
-			};
-		}
-
-		void ToHLSL(MIR::FExternPrinterHLSL& Printer) const
-		{
-			Printer << (bInvProperty ? PropertyMeta->InvPropertyCode : PropertyMeta->PropertyCode);
-		}
-
-		void CopyTo(FViewPropertyExtern& Other) const
-		{
-			Other.PropertyMeta = PropertyMeta;
-			Other.bInvProperty = bInvProperty;
-			Other.Type = Type;
-		}
-	};
-
 	const FMaterialExposedViewPropertyMeta& PropertyMeta = MaterialExternalCodeRegistry::Get().GetExternalViewPropertyCode(Property);
 	const bool bHasCustomInverseCode = PropertyMeta.InvPropertyCode != nullptr;
 
 	const MIR::FType PropertyType = TypeFromMaterialValue(PropertyMeta.Type);
-	MIR::FValueRef Result = Extern<FViewPropertyExtern>({ &PropertyMeta, bInvProperty && bHasCustomInverseCode, PropertyType });
+	MIR::FValueRef Result = Extern<MaterialTranslation::Private::FViewPropertyExtern>({ &PropertyMeta, bInvProperty && bHasCustomInverseCode, PropertyType });
 
 	// CastToNonLWCIfDisabled
 	TOptional<MIR::FPrimitive> PrimitiveType = PropertyType.AsPrimitive();
-	if (PrimitiveType && PrimitiveType->IsDouble() && !UE::MaterialTranslatorUtils::IsLWCEnabled())
+	if (PrimitiveType && PrimitiveType->IsDouble() && !MaterialTranslation::IsLWCEnabled())
 	{
 		Result = CastToFloatKind(Result);
 	}
@@ -3224,29 +2340,6 @@ MIR::FValueRef FMaterialEmitter::ViewProperty(EMaterialExposedViewProperty Prope
 
 	return Result;
 }
-
-// The fade of the primitive culled by distance, which makes the material read it.
-struct FDistanceCullFadeExtern
-{
-	MIR::FExternInfo GetInfo() const
-	{
-		return {
-			.Name = TEXTVIEW("DistanceCullFade"),
-			.Type = MIR::FType::MakeFloatScalar(),
-			.Flags = MIR::EExternFlags::Inline | MIR::EExternFlags::Pure,
-		};
-	}
-
-	void Analyze(MIR::FExternAnalysisContext& Context)
-	{
-		FMaterialModuleData::Get(*Context.Module).CompilationOutput.bUsesDistanceCullFade = true;
-	}
-
-	void ToHLSL(MIR::FExternPrinterHLSL& Printer) const
-	{
-		Printer << TEXTVIEW("GetDistanceCullFade()");
-	}
-};
 
 MIR::FValueRef FMaterialEmitter::SRGBColorToWorkingColorSpace(MIR::FValueRef Color)
 {
@@ -3262,31 +2355,6 @@ MIR::FValueRef FMaterialEmitter::SRGBColorToWorkingColorSpace(MIR::FValueRef Col
 	const MIR::FValueRef B = Dot(Color, ConstantFloat3({ (float)Transform.M[0][2], (float)Transform.M[1][2], (float)Transform.M[2][2] }));
 
 	return Color->Type.IsVector(4) ? Vector4(R, G, B, Subscript(Color, 3)) : Vector3(R, G, B);
-}
-
-const MIR::FAggregate* MaterialTranslation::GetHairAttributesAggregate()
-{
-	static MIR::FAggregateAttribute Attributes[] =
-	{
-		{ .Name = TEXT("U"), .Type = MIR::FType::MakeFloatScalar() },
-		{ .Name = TEXT("V"), .Type = MIR::FType::MakeFloatScalar() },
-		{ .Name = TEXT("Length"), .Type = MIR::FType::MakeFloatScalar() },
-		{ .Name = TEXT("Radius"), .Type = MIR::FType::MakeFloatScalar() },
-		{ .Name = TEXT("Seed"), .Type = MIR::FType::MakeFloatScalar() },
-		{ .Name = TEXT("Tangent"), .Type = MIR::FType::MakeFloatVector(3) },
-		{ .Name = TEXT("RootUV"), .Type = MIR::FType::MakeFloatVector(2) },
-		{ .Name = TEXT("BaseColor"), .Type = MIR::FType::MakeFloatVector(3) },
-		{ .Name = TEXT("Roughness"), .Type = MIR::FType::MakeFloatScalar() },
-		{ .Name = TEXT("Depth"), .Type = MIR::FType::MakeFloatScalar() },
-		{ .Name = TEXT("Coverage"), .Type = MIR::FType::MakeFloatScalar() },
-		{ .Name = TEXT("AuxilaryData"), .Type = MIR::FType::MakeFloatVector(4) },
-		{ .Name = TEXT("AtlasUVs"), .Type = MIR::FType::MakeFloatVector(2) },
-		{ .Name = TEXT("GroupIndex"), .Type = MIR::FType::MakeFloatScalar() },
-		{ .Name = TEXT("AO"), .Type = MIR::FType::MakeFloatScalar() },
-		{ .Name = TEXT("ClumpID"), .Type = MIR::FType::MakeFloatScalar() },
-	};
-	static const MIR::FAggregate Aggregate = MIR::FAggregate::Declare(TEXT("FHairAttributes"), Attributes);
-	return &Aggregate;
 }
 
 MIR::FValueRef FMaterialEmitter::HairAttributes(bool bTangentSpace)
@@ -3352,48 +2420,13 @@ MIR::FValueRef FMaterialEmitter::MapARPassthroughCameraUV(MIR::FValueRef UV)
 	return Lerp(Swizzle(ULerp, MIR::FSwizzleMask::XY()), Swizzle(ULerp, MIR::FSwizzleMask::ZW()), Subscript(UV, 1));
 }
 
-struct FSpeedTreeExtern
-{
-	bool bAccurateWindVelocities;
-
-	MIR::FExternInfo GetInfo() const
-	{
-		return
-		{
-			.Name = TEXT("SpeedTree"),
-			.Type = MIR::FType::MakeFloatVector(3),
-			.Flags = MIR::EExternFlags::Inline | MIR::EExternFlags::ZeroDifferentials | MIR::EExternFlags::Pure,
-		};
-	}
-
-	void Analyze(MIR::FExternAnalysisContext& Context)
-	{
-		FMaterialModuleData::Get(*Context.Module).EnvironmentDefines.Add(TEXT("USES_SPEEDTREE"));
-	}
-
-	void AnalyzeInStage(MIR::FExternAnalysisContext& Context, MIR::EStage Stage)
-	{
-		Context.CheckStage(Stage, MIR::EStageMask::Vertex, TEXT("MaterialExpressionSpeedTree"));
-		int32& NumVertexTexCoords = FMaterialModuleData::Get(*Context.Module).NumVertexTexCoords;
-		NumVertexTexCoords = FMath::Max(NumVertexTexCoords, 8);
-	}
-
-	void ToHLSL(MIR::FExternPrinterHLSL& Printer) const
-	{
-		// Only generate previous frame's computations if required and opted-in
-		Printer << (bAccurateWindVelocities
-			? TEXTVIEW("GetSpeedTreeVertexOffset(Parameters, $0, $1, $2, $3, $4, $5)")
-			: TEXTVIEW("Get<PREV>SpeedTreeVertexOffset(Parameters, $0, $1, $2, $3, $4, $5)"));
-	}
-};
-
 MIR::FValueRef FMaterialEmitter::SpeedTree(MIR::FValueRef Geometry, MIR::FValueRef Wind, MIR::FValueRef LOD, float BillboardThreshold, bool bUseExtraBend, MIR::FValueRef ExtraBend, bool bAccurateWindVelocities)
 {
 	if (GetMaterialInterface()->GetUsageByFlag(MATUSAGE_SkeletalMesh))
 	{
 		return Error(TEXT("SpeedTree node not currently supported for Skeletal Meshes, please disable usage flag."));
 	}
-	return Extern<FSpeedTreeExtern>({ bAccurateWindVelocities },
+	return Extern<MaterialTranslation::Private::FSpeedTreeExtern>({ bAccurateWindVelocities },
 		CastToInt(Geometry, 1),
 		CastToInt(Wind, 1),
 		CastToInt(LOD, 1),
@@ -3401,37 +2434,6 @@ MIR::FValueRef FMaterialEmitter::SpeedTree(MIR::FValueRef Geometry, MIR::FValueR
 		ConstantBool(bUseExtraBend),
 		ExtraBend ? CastToVector(ExtraBend, 3) : ConstantFloat3({ 0.0f, 0.0f, 0.0f }));
 }
-
-struct FShadingModelExtern
-{
-	EMaterialShadingModel Id;
-
-	MIR::FExternInfo GetInfo() const
-	{
-		return {
-			.Name  = TEXTVIEW("ShadingModel"),
-			.Type  = MIR::FType::MakeIntScalar(),
-			.Flags = MIR::EExternFlags::Inline | MIR::EExternFlags::Pure,
-		};
-	}
-
-	void Analyze(MIR::FExternAnalysisContext& Context)
-	{
-		check(Id < MSM_NUM);
-		FMaterialModuleData::Get(*Context.Module).AddShadingModel(Id);
-	}
-
-	void ToHLSL(MIR::FExternPrinterHLSL& Printer) const
-	{
-		// Analysis may have collapsed the set to a single model. Emit that one rather than this one, so the value written
-		// to the GBuffer matches the compiled permutation.
-		const FMaterialShadingModelField CompiledShadingModels = FMaterialModuleData::Get(*Printer.Module).ShadingModelsFromCompilation;
-		const EMaterialShadingModel EmittedId = CompiledShadingModels.CountShadingModels() == 1
-			? CompiledShadingModels.GetFirstShadingModel()
-			: Id;
-		Printer << (uint32)EmittedId;
-	}
-};
 
 MIR::FValueRef FMaterialEmitter::ShadingModel(EMaterialShadingModel Model)
 {
@@ -3446,7 +2448,7 @@ MIR::FValueRef FMaterialEmitter::ShadingModel(EMaterialShadingModel Model)
 		MaterialTranslation::GetSubstrateTranslator().SetShadingModelOverriddenToDefaultLit(*this);
 		Model = MSM_DefaultLit;
 	}
-	return Extern<FShadingModelExtern>({ Model });
+	return Extern<MaterialTranslation::Private::FShadingModelExtern>({ Model });
 }
 
 ERHIFeatureLevel::Type FMaterialEmitter::GetFeatureLevelToCompile() const
@@ -3466,53 +2468,8 @@ MIR::FValueRef FMaterialEmitter::DistanceCullFade()
 	{
 		return ConstantFloat(1.0f);
 	}
-	return Extern<FDistanceCullFadeExtern>({});
+	return Extern<MaterialTranslation::Private::FDistanceCullFadeExtern>({});
 }
-
-struct FDynamicParameterExtern
-{
-	FVector4f Default;
-	uint32 ParameterIndex;
-
-	MIR::FExternInfo GetInfo() const
-	{
-		return {
-			.Name = TEXTVIEW("DynamicParameter"),
-			.Type = MIR::FType::MakeFloatVector(4),
-			.Flags = MIR::EExternFlags::Inline | MIR::EExternFlags::Pure,
-		};
-	}
-
-	void Analyze(MIR::FExternAnalysisContext& Context)
-	{
-		TMap<FName, int32>& IntegerEnvironmentDefines = FMaterialModuleData::Get(*Context.Module).IntegerEnvironmentDefines;
-		IntegerEnvironmentDefines.Add(TEXT("USE_DYNAMIC_PARAMETERS"), 1);
-		IntegerEnvironmentDefines.FindOrAdd(TEXT("DYNAMIC_PARAMETERS_MASK")) |= 1 << ParameterIndex;
-	}
-
-	void ToHLSL(MIR::FExternPrinterHLSL& Printer) const
-	{
-		if (Printer.Differential != MIR::EExternDifferential::None)
-		{
-			Printer << TEXT("0");
-			return;
-		}
-		Printer << TEXTVIEW("GetDynamicParameter(Parameters.Particle, MaterialFloat4(")
-			    << Default.X << TEXTVIEW(", ") << Default.Y << TEXTVIEW(", ") << Default.Z << TEXTVIEW(", ") << Default.W << TEXTVIEW("), ")
-			    << ParameterIndex << TEXTVIEW(")");
-	}
-
-	void EmitDebugInfo(FString& Out) const
-	{
-		Out.Appendf(TEXT("Default=(%f, %f, %f, %f) ParameterIndex=%d"), Default.X, Default.Y, Default.Z, Default.W, ParameterIndex);
-	}
-
-	void CopyTo(FDynamicParameterExtern& Other) const
-	{
-		Other.Default = Default;
-		Other.ParameterIndex = ParameterIndex;
-	}
-};
 
 MIR::FValueRef FMaterialEmitter::DynamicParameter(int32 Index, const FVector4f& Default)
 {
@@ -3520,7 +2477,7 @@ MIR::FValueRef FMaterialEmitter::DynamicParameter(int32 Index, const FVector4f& 
 	{
 		return Errorf(TEXT("The index of a dynamic parameter is from 0 to 3, got %d."), Index);
 	}
-	return Extern<FDynamicParameterExtern>({ Default, static_cast<uint32>(Index) });
+	return Extern<MaterialTranslation::Private::FDynamicParameterExtern>({ Default, static_cast<uint32>(Index) });
 }
 
 MIR::FValueRef FMaterialEmitter::GameTime()
@@ -3568,7 +2525,7 @@ MIR::FValueRef FMaterialEmitter::StateFrameIndexMod8()
 
 MIR::FValueRef FMaterialEmitter::GIReplaceState()
 {
-	return Extern<MIR::FExternSimpleHLSL>({ MIR::EExternSimpleType::Bool1, TEXT("GetGIReplaceState()") });
+	return Extern<MIR::FExternSimpleHLSL>({ MIR::EExternSimpleType::Bool1, MaterialTranslation::Private::GIReplaceStateHLSL });
 }
 
 MIR::FValueRef FMaterialEmitter::MainDirectionalLightIlluminance()
@@ -3610,40 +2567,6 @@ MIR::FValueRef FMaterialEmitter::Fresnel(MIR::FValueRef Normal, MIR::FValueRef E
 
 MIR::FValueRef FMaterialEmitter::CustomPrimitiveDataFloat1(int32 Index, const UMaterialExpression* SourceExpression)
 {
-	struct FCustomPrimitiveExtern
-	{
-		int32 Index;
-
-		MIR::FExternInfo GetInfo() const
-		{
-			return
-				{
-					.Name = TEXT("CustomPrimitive"),
-					.Type = MIR::FType::MakeFloatScalar(),
-					.Flags = MIR::EExternFlags::Inline | MIR::EExternFlags::ZeroDifferentials | MIR::EExternFlags::Pure,
-				};
-		}
-
-		void ToHLSL(MIR::FExternPrinterHLSL& Printer) const
-		{
-			if (Index >= FCustomPrimitiveDataLimits::NumCustomPrimitiveDataFloats)
-			{
-				Printer << TEXT("0.0f");
-				return;
-			}
-
-			const int32 CustomDataIndex = Index / 4;
-			const int32 ElementIndex    = Index % 4; // Index x, y, z or w
-
-			Printer.Appendf(TEXT("GetPrimitiveData(Parameters).CustomPrimitiveData[%d][%d]"), CustomDataIndex, ElementIndex);
-		}
-
-		void EmitDebugInfo(FString& Out) const
-		{
-			Out.Appendf(TEXT("Index=%d"), Index);
-		}
-	};
-
 	// Compatibility mode: the legacy translator tests the expression's own Material, which is null for expressions
 	// inside a material function, so custom primitive data used through a function compiles in UI materials.
 	const bool bIsUIDomain = (IsCompatibilityMode() && SourceExpression)
@@ -3658,7 +2581,7 @@ MIR::FValueRef FMaterialEmitter::CustomPrimitiveDataFloat1(int32 Index, const UM
 	{
 		return Errorf(TEXT("Custom primitive data index %d is negative."), Index);
 	}
-	return Extern<FCustomPrimitiveExtern>({ Index });
+	return Extern<MaterialTranslation::Private::FCustomPrimitiveExtern>({ Index });
 }
 
 MIR::FValueRef FMaterialEmitter::CustomPrimitiveDataFloat4(int32 Index, const UMaterialExpression* SourceExpression)
@@ -3770,5 +2693,182 @@ void FMaterialEmitter::ApplyParameterOverrides(FName ParameterName, FMaterialPar
 			break;
 	}
 }
+
+namespace MaterialTranslation
+{
+
+const FMaterialOutputInfo* FindOutputInfo(const MIR::FModule& InModule, const MIR::FInstruction* Output)
+{
+	const FMaterialOutputsData* OutputsData = InModule.UserData().Get<FMaterialOutputsData>();
+	return OutputsData ? OutputsData->Infos.Find(Output) : nullptr;
+}
+
+TConstArrayView<FMaterialCustomOutputGroup> GetCustomOutputGroups(const MIR::FModule& InModule)
+{
+	const FMaterialOutputsData* OutputsData = InModule.UserData().Get<FMaterialOutputsData>();
+	return OutputsData ? TConstArrayView<FMaterialCustomOutputGroup>(OutputsData->CustomOutputGroups) : TConstArrayView<FMaterialCustomOutputGroup>();
+}
+
+TConstArrayView<FMaterialCustomOutput> GetCustomOutputs(const MIR::FModule& InModule)
+{
+	const FMaterialOutputsData* OutputsData = InModule.UserData().Get<FMaterialOutputsData>();
+	return OutputsData ? TConstArrayView<FMaterialCustomOutput>(OutputsData->CustomOutputs) : TConstArrayView<FMaterialCustomOutput>();
+}
+
+MIR::FType GetObjectType(EMaterialObject Kind)
+{
+	static const FMaterialObjectType Types[] =
+	{
+		FMaterialObjectType(TEXT("FParameterCollection")),
+		FMaterialObjectType(TEXT("FMaterialCacheTag")),
+		FMaterialObjectType(TEXT("FRuntimeVirtualTexture")),
+		FMaterialObjectType(TEXT("FCurveAtlasRow")),
+	};
+	static_assert(UE_ARRAY_COUNT(Types) == static_cast<int32>(EMaterialObject::CurveAtlasRow) + 1);
+	return MIR::FType::MakeUserType(&Types[static_cast<int32>(Kind)]);
+}
+
+const FMaterialObject* GetObject(MIR::FValueRef Value, EMaterialObject Kind)
+{
+	const Private::FMaterialObjectExtern* Definition = Value && Value->Type == GetObjectType(Kind) ? Value->AsExternDefinition<Private::FMaterialObjectExtern>() : nullptr;
+	return Definition ? &Definition->Object : nullptr;
+}
+
+const MIR::FAggregate* GetMaterialAttributesAggregate(const MIR::FModule& Module)
+{
+	return FindMaterialAttributesAggregate(Module.UserData());
+}
+
+const MIR::FAggregate* GetHairAttributesAggregate()
+{
+	static MIR::FAggregateAttribute Attributes[] =
+	{
+		{ .Name = TEXT("U"), .Type = MIR::FType::MakeFloatScalar() },
+		{ .Name = TEXT("V"), .Type = MIR::FType::MakeFloatScalar() },
+		{ .Name = TEXT("Length"), .Type = MIR::FType::MakeFloatScalar() },
+		{ .Name = TEXT("Radius"), .Type = MIR::FType::MakeFloatScalar() },
+		{ .Name = TEXT("Seed"), .Type = MIR::FType::MakeFloatScalar() },
+		{ .Name = TEXT("Tangent"), .Type = MIR::FType::MakeFloatVector(3) },
+		{ .Name = TEXT("RootUV"), .Type = MIR::FType::MakeFloatVector(2) },
+		{ .Name = TEXT("BaseColor"), .Type = MIR::FType::MakeFloatVector(3) },
+		{ .Name = TEXT("Roughness"), .Type = MIR::FType::MakeFloatScalar() },
+		{ .Name = TEXT("Depth"), .Type = MIR::FType::MakeFloatScalar() },
+		{ .Name = TEXT("Coverage"), .Type = MIR::FType::MakeFloatScalar() },
+		{ .Name = TEXT("AuxilaryData"), .Type = MIR::FType::MakeFloatVector(4) },
+		{ .Name = TEXT("AtlasUVs"), .Type = MIR::FType::MakeFloatVector(2) },
+		{ .Name = TEXT("GroupIndex"), .Type = MIR::FType::MakeFloatScalar() },
+		{ .Name = TEXT("AO"), .Type = MIR::FType::MakeFloatScalar() },
+		{ .Name = TEXT("ClumpID"), .Type = MIR::FType::MakeFloatScalar() },
+	};
+	static const MIR::FAggregate Aggregate = MIR::FAggregate::Declare(TEXT("FHairAttributes"), Attributes);
+	return &Aggregate;
+}
+
+EMaterialValueType MaterialValueTypeFromMIRType(MIR::FType Type)
+{
+	using namespace MIR;
+	if (IsSubstrateData(Type))
+	{
+		return MCT_Substrate;
+	}
+	if (Type.IsUserType())
+	{
+		return GetTextureKindTranslator().GetMaterialValueType(Type);
+	}
+
+	switch (Type.GetKind())
+	{
+		case ETypeKind::Void:					return MCT_VoidStatement;
+		case ETypeKind::Texture2D:				return MCT_Texture2D;
+		case ETypeKind::TextureCube:			return MCT_TextureCube;
+		case ETypeKind::Texture2DArray:			return MCT_Texture2DArray;
+		case ETypeKind::TextureCubeArray:		return MCT_TextureCubeArray;
+		case ETypeKind::Texture3D:				return MCT_VolumeTexture;
+		case ETypeKind::TextureExternal:		return MCT_TextureExternal;
+		case ETypeKind::SparseVolumeTexture:	return MCT_SparseVolumeTexture;
+		case ETypeKind::TextureCollection:		return MCT_TextureCollection;
+		case ETypeKind::Aggregate:				return MCT_MaterialAttributes;
+		case ETypeKind::Primitive:
+		{
+			const FPrimitive& P = Type.GetPrimitive();
+			// Scalars and row vectors.
+			if (P.NumRows == 1)
+			{
+				switch (P.ScalarKind)
+				{
+					case EScalarKind::Boolean:
+						if (P.NumColumns == 1) { return MCT_Bool; }
+						break;
+					case EScalarKind::Integer:
+						if (P.NumColumns == 1) { return MCT_UInt1; }
+						if (P.NumColumns == 2) { return MCT_UInt2; }
+						if (P.NumColumns == 3) { return MCT_UInt3; }
+						if (P.NumColumns == 4) { return MCT_UInt4; }
+						break;
+					case EScalarKind::Float:
+						if (P.NumColumns == 1) { return MCT_Float1; }
+						if (P.NumColumns == 2) { return MCT_Float2; }
+						if (P.NumColumns == 3) { return MCT_Float3; }
+						if (P.NumColumns == 4) { return MCT_Float4; }
+						break;
+					case EScalarKind::Double:
+						if (P.NumColumns == 1) { return MCT_LWCScalar; }
+						if (P.NumColumns == 2) { return MCT_LWCVector2; }
+						if (P.NumColumns == 3) { return MCT_LWCVector3; }
+						if (P.NumColumns == 4) { return MCT_LWCVector4; }
+						break;
+				}
+				break;
+			}
+			// Matrices.
+			if (P.NumRows == 3 && P.NumColumns == 3 && P.ScalarKind == EScalarKind::Float) { return MCT_Float3x3; }
+			if (P.NumRows == 4 && P.NumColumns == 4)
+			{
+				if (P.ScalarKind == EScalarKind::Float) { return MCT_Float4x4; }
+				if (P.ScalarKind == EScalarKind::Double) { return MCT_LWCMatrix; }
+			}
+			break;
+		}
+		default:
+			break;
+	}
+	return MCT_Unknown;
+}
+
+EMaterialValueType GetTextureMaterialValueType(const UObject* TextureObject)
+{
+	if (const UTexture* Texture = Cast<UTexture>(TextureObject))
+	{
+		return Texture->GetMaterialType();
+	}
+	return TextureObject ? GetTextureKindTranslator().GetMaterialValueType(TextureObject) : MCT_Unknown;
+}
+
+MIR::FValueRef GetTextureUniformValue(MIR::FValueRef Value)
+{
+	if (Value && IsTextureKindTexture(Value->Type))
+	{
+		return GetTextureKindTranslator().GetUniformValue(Value);
+	}
+	return Value;
+}
+
+UObject* GetTextureObject(MIR::FValueRef Value)
+{
+	MIR::FValueRef Uniform = GetTextureUniformValue(Value);
+	return Uniform ? Uniform->GetTextureObject() : nullptr;
+}
+
+int32 GetTextureReferenceIndex(const MIR::FModule& Module, const MIR::FValue* Value)
+{
+	if (Value && IsTextureKindTexture(Value->Type))
+	{
+		return GetTextureKindTranslator().GetReferenceIndex(Module, Value);
+	}
+	UObject* TextureObject = Value ? Value->GetTextureObject() : nullptr;
+	return TextureObject ? FMaterialModuleData::Get(Module).GetRootUniformTableData().FindTextureIndex(TextureObject) : INDEX_NONE;
+}
+
+} // namespace MaterialTranslation
 
 #endif // WITH_EDITOR

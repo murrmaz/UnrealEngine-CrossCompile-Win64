@@ -7,7 +7,10 @@
 #include "Materials/MaterialDerivativeStatus.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExternalCodeRegistry.h"
-#include "Materials/Translation/MaterialTranslatorUtils.h"
+#include "Materials/Translation/MaterialCompatibility.h"
+#include "Materials/Translation/MaterialTranslationQueries.h"
+#include "Materials/Translation/MaterialSceneTextureTranslation.h"
+#include "Materials/Translation/MaterialTextureKindTranslation.h"
 #include "TestHarness.h"
 
 namespace UE::MaterialBuild::Tests
@@ -18,7 +21,7 @@ namespace UE::MaterialBuild::Tests
 // [/Script/Engine.MaterialExternalCodeCollection] config section and saved data name.
 TEST_CASE("MaterialBuild::MaterialTranslatorUtils::BuiltWithoutEngine", "[MaterialBuild][MaterialTranslatorUtils]")
 {
-	using namespace UE::MaterialTranslatorUtils;
+	using namespace MaterialTranslation;
 
 	SECTION("LWC follows r.MaterialEditor.LWCEnabled")
 	{

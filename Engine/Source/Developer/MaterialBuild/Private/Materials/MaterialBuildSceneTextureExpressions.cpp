@@ -15,7 +15,7 @@
 #include "Materials/MaterialExpressionDepthOfFieldFunction.h"
 #include "Materials/MaterialExpressionMakeMaterialAttributes.h"
 #include "Materials/Translation/MaterialEmitter.h"
-#include "Materials/Translation/SceneTextureTranslation.h"
+#include "Materials/Translation/MaterialSceneTextureTranslation.h"
 #include "MIR/MIREmitter.h"
 
 using FValueRef = MIR::FValueRef;

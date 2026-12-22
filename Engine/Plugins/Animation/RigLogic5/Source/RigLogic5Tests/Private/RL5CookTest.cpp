@@ -276,7 +276,7 @@ namespace UE::RL5Module::CookTests
 	// Saved; INDEX_NONE where it stands otherwise.
 	int32 EditorSchemaFingerprintOffset(const TArray<uint8>& Saved)
 	{
-		const uint64 Declarations = UE::DNA3Module::SchemaFingerprint();
+		const uint64 Declarations = FDNA3Module::Get().SchemaFingerprint();
 		int32 Found = INDEX_NONE;
 		for (int32 Index = 0; Index + static_cast<int32>(sizeof(Declarations)) <= Saved.Num(); ++Index)
 		{
@@ -314,8 +314,9 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDNA3CookTheSchemaFingerprintIsTheVendoredDecla
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FDNA3CookTheSchemaFingerprintIsTheVendoredDeclarationsValue::RunTest(const FString& Parameters)
 {
-	const uint64 Declarations = UE::DNA3Module::SchemaFingerprint();
-	TestEqual(TEXT("the plugin's door answers the library's value"), Declarations, static_cast<uint64>(dna3::fingerprint(n2io::walk::FingerprintScope::Declaration)));
+	const uint64 Declarations = FDNA3Module::Get().SchemaFingerprint();
+	TestEqual(TEXT("the value the module holds is a fresh walk's"), Declarations, static_cast<uint64>(dna3::fingerprint(n2io::walk::FingerprintScope::Declaration)));
+	TestEqual(TEXT("a second read answers the first"), FDNA3Module::Get().SchemaFingerprint(), Declarations);
 	TestEqual(TEXT("the vendored DNA3's declarations (41750e17, unchanged at fb3790a2): a change of them moves this pin"), Declarations, static_cast<uint64>(0x17614C33C506D9E2ull));
 	return true;
 }
@@ -1414,7 +1415,7 @@ bool FRL5CompiledUnitsACookedAssetCarriesTheRunTimeValues::RunTest(const FString
 	if (Read.IsSet())
 	{
 		// A machine that runs AVX cooks the 16-row layout, which SSE lays again: every unit restores, the Joints ones
-		// adapted, told in one Log line and no warning.
+		// adapted, reported in one Log line and no warning.
 		FRL5Configuration UnderAVX = *Read;
 		UnderAVX.InstructionSet = ERL5InstructionSet::AVX;
 		const TSharedPtr<FRL5RigLogic> OnThisMachine = ValueOrNull(FRL5RigLogic::Create(Rig.Image->TryLock(), UnderAVX));
@@ -1500,8 +1501,8 @@ bool FRL5CompiledUnitsTheCookKeyMovesWithTheJointsLayout::RunTest(const FString&
 
 // A cook restores every compiled unit under every instruction set a game runs: at its own layout (16 rows under AVX) as
 // cooked, at another (8 rows under AVX; 16 under SSE, under Scalar, and under AVX-512 where the machine runs it) its Joints
-// units adapted, exactly the image's compiled Joints units, told in one Log line; none refused, none from source, no
-// warning, no turn to source. Either rig evaluates at each LOD, bit for bit, as the one made from the authored image under
+// units adapted, exactly the image's compiled Joints units, reported in one Log line; none refused, none from source, no
+// warning, no fallback to source. Either rig evaluates at each LOD, bit for bit, as the one made from the authored image under
 // the configuration the asset carries. The rig's Linear group of three rows AVX lays at 8 rows; 16 rows under SSE run
 // again over a rig whose Linear group of seven rows AVX lays at 16.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5CompiledUnitsACookedJointsLayoutRestoresUnderEverySet,
@@ -1575,7 +1576,7 @@ bool FRL5CompiledUnitsACookedJointsLayoutRestoresUnderEverySet::RunTest(const FS
 				const bool bCounted = Stats.numUnits > 0u && Stats.numRestoredUnits == Stats.numUnits && Stats.numRefusedUnits == 0u && Stats.numBlockLayoutUnits == 0u
 					&& NumJointsUnits > 0u && Stats.numAdaptedUnits == (bAdapted ? NumJointsUnits : 0u);
 				const FString AdaptedLine = FString::Printf(TEXT(": %u of its restored units are adapted to %s in "), NumJointsUnits, *Sets.GetNameStringByValue(static_cast<int64>(Set)));
-				const bool bTold = FromSource.Lines.IsEmpty() && Adapted.Lines.Num() == (bAdapted ? 1 : 0) && (Adapted.Lines.IsEmpty() || Adapted.Lines[0].Contains(AdaptedLine));
+				const bool bReported = FromSource.Lines.IsEmpty() && Adapted.Lines.Num() == (bAdapted ? 1 : 0) && (Adapted.Lines.IsEmpty() || Adapted.Lines[0].Contains(AdaptedLine));
 				const bool bRecorded = Record.NumRestoredUnits == Stats.numRestoredUnits && Record.NumRefusedUnits == Stats.numRefusedUnits
 					&& Record.NumAdaptedUnits == Stats.numAdaptedUnits && Record.NumSourceFallbacks == 0u;
 				AddInfo(FString::Printf(TEXT("%s: units %u, restored %u, adapted %u of %u Joints units, refused %u"), *What, Stats.numUnits, Stats.numRestoredUnits, Stats.numAdaptedUnits,
@@ -1585,11 +1586,11 @@ bool FRL5CompiledUnitsACookedJointsLayoutRestoresUnderEverySet::RunTest(const FS
 					TestTrue(*FString::Printf(TEXT("%s: the rig's outputs hold the four rows the group adds"), *What),
 						HoldsTheTallLinearRowsAt(Taken.Rig->GetRigLogic(), TConstArrayView<FAuthoredRig>(&Of, 1), 0u));
 				}
-				bRuns = bCounted && bTold && bRecorded && AreTheSameAtEachLOD(EvaluatedAtEachLOD(Taken.Rig->GetRigLogic()), EvaluatedAtEachLOD(*Twin));
+				bRuns = bCounted && bReported && bRecorded && AreTheSameAtEachLOD(EvaluatedAtEachLOD(Taken.Rig->GetRigLogic()), EvaluatedAtEachLOD(*Twin));
 			}
 		}
 		InAGame->MarkAsGarbage();
-		TestTrue(*FString::Printf(TEXT("%s: the cooked asset carries the set and its rig restores every compiled unit%s, none refused, its step record the rig's numbers and no turn to source, its values the twin's from source under the set"),
+		TestTrue(*FString::Printf(TEXT("%s: the cooked asset carries the set and its rig restores every compiled unit%s, none refused, its step record the rig's numbers and no fallback to source, its values the twin's from source under the set"),
 			*What, bAdapted ? TEXT(", Joints' adapted in one Log line and no warning") : TEXT("")), bRuns);
 	};
 	const TCHAR* const Three = TEXT("three Linear rows");
@@ -1647,11 +1648,11 @@ bool FDNA3CookACookedPackageCarriesItsConfigurationAsALengthAndItsBytes::RunTest
 }
 
 // A cooked package names its layout in its own bytes, then the DNA3 schema fingerprint of its cook, ahead of the
-// configuration and the bulk data: the archive answers the running build's latest for every custom version, as a
-// package cooked without version stamps does. A number this build does not read refuses the load in words ahead of every
-// other read: no configuration, no bulk data, no image; the same bytes naming the latest load whole. Its plugin prefix is
-// recorded, the fingerprint as the library gives it: a byte of it that moves without a step of the layout or of the
-// configuration's form fails here.
+// configuration, the settings and the bulk data: the archive answers the running build's latest for every custom
+// version, as a package cooked without version stamps does. A number this build does not read refuses the load in words
+// ahead of every other read: no configuration, no settings, no bulk data, no image; the same bytes naming the latest load
+// whole. Its plugin prefix is recorded up to the bulk data's first word, the fingerprint as the library gives it: a byte
+// that moves or is added ahead of the bulk data without a step of the layout or of the configuration's form fails here.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDNA3CookACookedPackageNamingALayoutThisBuildDoesNotReadIsRefused,
 	"RigLogic5.DNA3.Cook.ACookedPackageNamingALayoutThisBuildDoesNotReadIsRefusedAheadOfEveryRead",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -1666,21 +1667,45 @@ bool FDNA3CookACookedPackageNamingALayoutThisBuildDoesNotReadIsRefused::RunTest(
 	{
 		return false;
 	}
+	// The project's settings, which the asset's switches off take, set so each policy's byte is not its default's.
+	URL5Settings* Settings = GetMutableDefault<URL5Settings>();
+	const FPerPlatformInt MinLODWas = Settings->MinLOD;
+	const FPerPlatformInt MaxLODWas = Settings->MaxLOD;
+	const FPerPlatformDNA3ResidencyPolicy ResidencyWas = Settings->ResidencyPolicy;
+	const FPerPlatformDNA3EvictionPolicy EvictionWas = Settings->EvictionPolicy;
+	const FPerPlatformDNA3ReadAheadPolicy ReadAheadWas = Settings->ReadAheadPolicy;
+	Settings->MinLOD = FPerPlatformInt(0);
+	Settings->MaxLOD = FPerPlatformInt(0);
+	Settings->ResidencyPolicy = FPerPlatformDNA3ResidencyPolicy(EDNA3ResidencyPolicy::Eager);
+	Settings->EvictionPolicy = FPerPlatformDNA3EvictionPolicy(EDNA3EvictionPolicy::Never);
+	Settings->ReadAheadPolicy = FPerPlatformDNA3ReadAheadPolicy(EDNA3ReadAheadPolicy::WhenMeshStreams);
 	const FCookedUnderModel Precise = CookUnderModel(*Source, Running, ERL5FloatingPointModel::Precise);
 	FCookedUnderModel Fast = CookUnderModel(*Source, Running, ERL5FloatingPointModel::Fast);
+	const TSharedPtr<const FDNA3ImageBulkData> CookedLayout = FDNA3AssetTestSeam::GetCookedLayout(*Source, Running);
+	Settings->MinLOD = MinLODWas;
+	Settings->MaxLOD = MaxLODWas;
+	Settings->ResidencyPolicy = ResidencyWas;
+	Settings->EvictionPolicy = EvictionWas;
+	Settings->ReadAheadPolicy = ReadAheadWas;
 	Source->MarkAsGarbage();
 	const int32 Offset = ConfigurationOffset(Precise, Fast);
-	if (!TestTrue(TEXT("two cooks differing in the model locate the configuration"), Offset >= static_cast<int32>(sizeof(int32) + sizeof(uint64))))
+	if (!TestTrue(TEXT("two cooks differing in the model locate the configuration"), Offset >= static_cast<int32>(sizeof(int32) + sizeof(uint64)))
+		|| !TestNotNull(TEXT("the layout the last cook stored"), CookedLayout.Get()))
 	{
 		return false;
 	}
-	// Layout 0 (an int32, little-endian), the DNA3 schema fingerprint (a uint64, little-endian), a length byte of 4, form 1,
-	// Float, Fast, SSE.
-	const uint8 RecordedLayout[] = {0x00, 0x00, 0x00, 0x00};
+	// Layout 1 (an int32, little-endian), the DNA3 schema fingerprint (a uint64, little-endian), a length byte of 4, form 1,
+	// Float, Fast, SSE; MinLOD 0 and MaxLOD 0 (int32, little-endian), Eager, Never, WhenMeshStreams; then the bulk data's
+	// inline data, its length first.
+	const uint8 RecordedLayout[] = {0x01, 0x00, 0x00, 0x00};
 	const uint8 RecordedConfiguration[] = {0x04, 0x01, 0x00, 0x02, 0x02};
-	const uint64 Declarations = UE::DNA3Module::SchemaFingerprint();
+	const uint8 RecordedSettings[] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01};
+	const int32 NumInlineData = CookedLayout->GetInlineData().Num();
+	const uint64 Declarations = FDNA3Module::Get().SchemaFingerprint();
 	const int32 PrefixOffset = Offset - static_cast<int32>(sizeof(int32) + sizeof(uint64));
-	if (!TestTrue(TEXT("the cooked package holds the configuration's bytes behind its length byte"), Fast.Bytes.Num() >= Offset + static_cast<int32>(sizeof(RecordedConfiguration))))
+	const int32 SettingsOffset = Offset + static_cast<int32>(sizeof(RecordedConfiguration));
+	const int32 BulkDataOffset = SettingsOffset + static_cast<int32>(sizeof(RecordedSettings));
+	if (!TestTrue(TEXT("the cooked package holds the configuration's bytes, the settings and a word behind its length byte"), Fast.Bytes.Num() >= BulkDataOffset + static_cast<int32>(sizeof(NumInlineData))))
 	{
 		return false;
 	}
@@ -1691,11 +1716,16 @@ bool FDNA3CookACookedPackageNamingALayoutThisBuildDoesNotReadIsRefused::RunTest(
 		BytesToHex(Prefix + sizeof(RecordedLayout), static_cast<int32>(sizeof(Declarations))), BytesToHex(reinterpret_cast<const uint8*>(&Declarations), static_cast<int32>(sizeof(Declarations))));
 	TestEqual(TEXT("the cooked configuration is the recorded one: a change of it steps the configuration's form, and this record"),
 		BytesToHex(Fast.Bytes.GetData() + Offset, static_cast<int32>(sizeof(RecordedConfiguration))), BytesToHex(RecordedConfiguration, static_cast<int32>(sizeof(RecordedConfiguration))));
+	TestEqual(TEXT("the cooked settings are the recorded ones: a change of them steps the layout, and this record"),
+		BytesToHex(Fast.Bytes.GetData() + SettingsOffset, static_cast<int32>(sizeof(RecordedSettings))), BytesToHex(RecordedSettings, static_cast<int32>(sizeof(RecordedSettings))));
+	TestEqual(TEXT("the bulk data starts behind the settings with its inline data's length: a byte added ahead of it steps the layout, and this record"),
+		BytesToHex(Fast.Bytes.GetData() + BulkDataOffset, static_cast<int32>(sizeof(NumInlineData))), BytesToHex(reinterpret_cast<const uint8*>(&NumInlineData), static_cast<int32>(sizeof(NumInlineData))));
 	TestTrue(TEXT("the fingerprint the package names is the library's"), Declarations == dna3::fingerprint(n2io::walk::FingerprintScope::Declaration));
 	UDNA3Asset* Twin = LoadFrom(Fast.Bytes, true);
 	const TSharedPtr<const FDNA3Image> Cooked = Twin->GetImage();
-	if (!TestTrue(TEXT("the package as cooked hands out its image and its configuration"), Cooked.IsValid() && !Cooked->IsStreamed() && Cooked->GetBytes().Num() > 0
-		&& Twin->GetCookedConfiguration() == Fast.Carried))
+	if (!TestTrue(TEXT("the package as cooked hands out its image and its configuration, and holds its settings as its own"), Cooked.IsValid() && !Cooked->IsStreamed() && Cooked->GetBytes().Num() > 0
+		&& Twin->GetCookedConfiguration() == Fast.Carried && Twin->bOverrideLODLimit && Twin->bOverrideResidency
+		&& Twin->ReadAheadPolicy.Default == static_cast<int32>(EDNA3ReadAheadPolicy::WhenMeshStreams)))
 	{
 		Twin->MarkAsGarbage();
 		return false;
@@ -1708,11 +1738,38 @@ bool FDNA3CookACookedPackageNamingALayoutThisBuildDoesNotReadIsRefused::RunTest(
 		AddExpectedErrorPlain(FString::Printf(TEXT(": the package is cooked in layout %d and this build reads cooked layout %d; cook it again"),
 			Layout, Latest), EAutomationExpectedErrorFlags::Contains, 1);
 		UDNA3Asset* InAGame = LoadFrom(Named, true);
-		TestTrue(*FString::Printf(TEXT("layout %d: refused ahead of every read: no configuration, no bulk data, no image"), Layout),
-			InAGame->GetCookedConfiguration().IsEmpty() && FDNA3AssetTestSeam::GetBulkData(*InAGame)->GetImageSize() == 0 && !InAGame->GetImage().IsValid());
+		TestTrue(*FString::Printf(TEXT("layout %d: refused ahead of every read: no fingerprint, no configuration, no bulk data, no image"), Layout),
+			!InAGame->GetSchemaFingerprint().IsSet() && InAGame->GetCookedConfiguration().IsEmpty() && FDNA3AssetTestSeam::GetBulkData(*InAGame)->GetImageSize() == 0
+			&& !InAGame->GetImage().IsValid());
 		TestTrue(*FString::Printf(TEXT("layout %d: the bytes behind the number are the twin's, which load whole"), Layout),
 			FMemory::Memcmp(Named.GetData() + Offset, Fast.Bytes.GetData() + Offset, Fast.Bytes.Num() - Offset) == 0
 			&& Twin->GetImage().IsValid() && HoldSameBytes(Twin->GetImage()->GetBytes(), Cooked->GetBytes()));
+		InAGame->MarkAsGarbage();
+	}
+	// Layout 0 as each of its writers wrote it, the bytes behind the configuration none, the settings with no
+	// ReadAheadPolicy, and the settings whole: the number this build stamps no cooked package with is refused ahead of
+	// every read but the fingerprint's, and no setting is taken from it: the asset's are a fresh asset's, its switches off.
+	const UDNA3Asset* Fresh = GetDefault<UDNA3Asset>();
+	if (!TestNotNull(TEXT("the class's default asset"), Fresh))
+	{
+		Twin->MarkAsGarbage();
+		return false;
+	}
+	const int32 NumSettingsBytesOfEachWriter[] = {0, static_cast<int32>(sizeof(RecordedSettings)) - 1, static_cast<int32>(sizeof(RecordedSettings))};
+	AddExpectedErrorPlain(FString::Printf(TEXT(": the package is cooked in layout %d and this build reads cooked layout %d; cook it again"),
+		static_cast<int32>(FDNA3AssetCustomVersion::InitialVersion), Latest), EAutomationExpectedErrorFlags::Contains, static_cast<int32>(UE_ARRAY_COUNT(NumSettingsBytesOfEachWriter)));
+	for (const int32 NumSettingsBytes : NumSettingsBytesOfEachWriter)
+	{
+		TArray<uint8> Written = NamingTheLayout(Fast.Bytes, Offset, FDNA3AssetCustomVersion::InitialVersion);
+		Written.RemoveAt(SettingsOffset + NumSettingsBytes, static_cast<int32>(sizeof(RecordedSettings)) - NumSettingsBytes);
+		UDNA3Asset* InAGame = LoadFrom(Written, true);
+		TestTrue(*FString::Printf(TEXT("layout 0 holding %d bytes of settings: refused behind the fingerprint, which it names: no configuration, no bulk data, no image"), NumSettingsBytes),
+			InAGame->GetSchemaFingerprint() == TOptional<uint64>(Declarations) && InAGame->GetCookedConfiguration().IsEmpty()
+			&& FDNA3AssetTestSeam::GetBulkData(*InAGame)->GetImageSize() == 0 && !InAGame->GetImage().IsValid());
+		TestTrue(*FString::Printf(TEXT("layout 0 holding %d bytes of settings: no setting taken, the switches off"), NumSettingsBytes),
+			!InAGame->bOverrideLODLimit && !InAGame->bOverrideResidency && InAGame->MinLOD.Default == Fresh->MinLOD.Default && InAGame->MaxLOD.Default == Fresh->MaxLOD.Default
+			&& InAGame->ResidencyPolicy.Default == Fresh->ResidencyPolicy.Default && InAGame->EvictionPolicy.Default == Fresh->EvictionPolicy.Default
+			&& InAGame->ReadAheadPolicy.Default == Fresh->ReadAheadPolicy.Default);
 		InAGame->MarkAsGarbage();
 	}
 	Twin->MarkAsGarbage();
@@ -1720,8 +1777,8 @@ bool FDNA3CookACookedPackageNamingALayoutThisBuildDoesNotReadIsRefused::RunTest(
 }
 
 // A cooked package names the DNA3 schema fingerprint of its cook. A game's rig of a package naming this build's restores
-// its compiled units, telling nothing; one naming another, its bytes otherwise the cook's, restores none and compiles
-// from source, told in one Log line and no warning, its values the twin's bit for bit at every LOD. The cook key holds
+// its compiled units, reporting nothing; one naming another, its bytes otherwise the cook's, restores none and compiles
+// from source, reported in one Log line and no warning, its values the twin's bit for bit at every LOD. The cook key holds
 // the fingerprint: another one gives another key.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5CompiledUnitsACookedPackageOfOtherDeclarationsCompilesFromSource,
 	"RigLogic5.RL5.CompiledUnits.ACookedPackageNamingOtherDNA3DeclarationsRestoresNoCompiledUnitAndCompilesFromSourceInOneLogLine",
@@ -1748,7 +1805,7 @@ bool FRL5CompiledUnitsACookedPackageOfOtherDeclarationsCompilesFromSource::RunTe
 	const TArray<FString> Inputs = bCooked ? FDNA3AssetTestSeam::GetCookKeyInputs(*Source, Running) : TArray<FString>();
 	Source->MarkAsGarbage();
 	Settings->JointsLayout = LayoutWas;
-	const uint64 Declarations = UE::DNA3Module::SchemaFingerprint();
+	const uint64 Declarations = FDNA3Module::Get().SchemaFingerprint();
 	const int32 Offset = bCooked ? SchemaFingerprintOffset(Cooked) : INDEX_NONE;
 	if (!TestTrue(TEXT("a cook saves the asset, naming the latest layout and this build's fingerprint once"), Offset != INDEX_NONE))
 	{
@@ -1771,14 +1828,14 @@ bool FRL5CompiledUnitsACookedPackageOfOtherDeclarationsCompilesFromSource::RunTe
 	UDNA3Asset* InAGame = LoadFrom(OfOther, true);
 	TestTrue(TEXT("each package's load reads the fingerprint it names"), Twin->GetSchemaFingerprint() == TOptional<uint64>(Declarations)
 		&& InAGame->GetSchemaFingerprint() == TOptional<uint64>(Other) && Twin->GetCookedConfiguration() == InAGame->GetCookedConfiguration());
-	const FLoggedLines Told(TEXT(": cooked under other DNA3 unit declarations (schema fingerprint "));
+	const FLoggedLines Reported(TEXT(": cooked under other DNA3 unit declarations (schema fingerprint "));
 	const FLoggedLines FromSource(TEXT(" units compile from source: "));
 	bool bTwinRestores = false;
-	bool bTwinTellsNothing = false;
+	bool bTwinReportsNothing = false;
 	bool bCompilesFromSource = false;
 	{
 		const FRL5RigResult TwinTaken = FRL5SharedRigsTestSeam::TakeRig(*Rigs, *Twin);
-		bTwinTellsNothing = Told.Lines.IsEmpty();
+		bTwinReportsNothing = Reported.Lines.IsEmpty();
 		const FRL5RigResult Taken = FRL5SharedRigsTestSeam::TakeRig(*Rigs, *InAGame);
 		const TSharedPtr<FRL5Residency> Residency = Rigs->GetResidency(*InAGame);
 		if (TwinTaken.Rig.IsValid() && Taken.Rig.IsValid() && Residency.IsValid())
@@ -1791,11 +1848,11 @@ bool FRL5CompiledUnitsACookedPackageOfOtherDeclarationsCompilesFromSource::RunTe
 			const FString Line = FString::Printf(TEXT("%s: cooked under other DNA3 unit declarations (schema fingerprint %llu) than this build reads (%llu): no compiled unit is restored, the rig compiles from source"),
 				*InAGame->GetPathName(), static_cast<unsigned long long>(Other), static_cast<unsigned long long>(Declarations));
 			bCompilesFromSource = Stats.numRestoredUnits == 0u && Stats.numRefusedUnits == 0u && Residency->GetRepresentation() == rl5::UnitRepresentation::Source
-				&& Told.Lines.Num() == 1 && Told.Lines[0].Contains(Line) && FromSource.Lines.IsEmpty()
+				&& Reported.Lines.Num() == 1 && Reported.Lines[0].Contains(Line) && FromSource.Lines.IsEmpty()
 				&& AreTheSameAtEachLOD(EvaluatedAtEachLOD(Taken.Rig->GetRigLogic()), EvaluatedAtEachLOD(TwinTaken.Rig->GetRigLogic()));
 		}
 	}
-	TestTrue(TEXT("this build's fingerprint: the rig restores its compiled units, none refused, and tells nothing"), bTwinRestores && bTwinTellsNothing);
+	TestTrue(TEXT("this build's fingerprint: the rig restores its compiled units, none refused, and reports nothing"), bTwinRestores && bTwinReportsNothing);
 	TestTrue(TEXT("another fingerprint: no compiled unit restored or refused, the residency in Source, one Log line and no warning, the values the twin's at every LOD"),
 		bCompilesFromSource);
 	InAGame->MarkAsGarbage();
@@ -1873,7 +1930,7 @@ bool FDNA3AssetAnEditorsPackageNamesItsSchemaFingerprint::RunTest(const FString&
 	}
 	// The source stands while the copy is read and written: its import data reference names its object.
 	const TArray<uint8> Saved = SerializedState(*Source);
-	const uint64 Declarations = UE::DNA3Module::SchemaFingerprint();
+	const uint64 Declarations = FDNA3Module::Get().SchemaFingerprint();
 	TestTrue(TEXT("the package names this build's fingerprint once"), EditorSchemaFingerprintOffset(Saved) != INDEX_NONE);
 	TArray<uint8> Read = Saved;
 	UDNA3Asset* Loaded = LoadFrom(Read, false);
@@ -1882,6 +1939,52 @@ bool FDNA3AssetAnEditorsPackageNamesItsSchemaFingerprint::RunTest(const FString&
 		&& Loaded->GetCookedConfiguration().IsEmpty() && Image.IsValid() && !Image->IsStreamed() && HoldSameBytes(Image->GetBytes(), Rig.Image->GetBytes()));
 	TestTrue(TEXT("saved again, it writes the bytes it was read from"), SerializedState(*Loaded) == Saved);
 	Loaded->MarkAsGarbage();
+	Source->MarkAsGarbage();
+	return true;
+}
+
+// An editor's package stamped InitialVersion holds the wrapper of the latest, byte for byte: the same bytes read under
+// either stamp give the asset the fingerprint, the image and the settings alike, and saved again each writes the bytes
+// they were read from.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDNA3AssetAnEditorsPackageStampedTheInitialLayoutLoadsAsTheLatest,
+	"RigLogic5.DNA3.Asset.AnEditorsPackageStampedTheInitialLayoutLoadsAsTheSameBytesStampedTheLatestAndSavesThemBack",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FDNA3AssetAnEditorsPackageStampedTheInitialLayoutLoadsAsTheLatest::RunTest(const FString& Parameters)
+{
+	using namespace UE::RL5Module::CookTests;
+
+	const FAuthoredRig Rig = AuthorRig(*this, 1u);
+	UDNA3Asset* Source = NewObject<UDNA3Asset>(GetTransientPackage(), NAME_None, RF_Transient);
+	if (!Rig.Image.IsValid() || !TestTrue(TEXT("an asset takes the image"), Source->Import(Rig.Image.ToSharedRef())))
+	{
+		return false;
+	}
+	// Its own settings, both switches on and every value but MinLOD off its default: a load that drops one differs.
+	Source->bOverrideLODLimit = true;
+	Source->MaxLOD = FPerPlatformInt(0);
+	Source->bOverrideResidency = true;
+	Source->ResidencyPolicy = FPerPlatformDNA3ResidencyPolicy(EDNA3ResidencyPolicy::Eager);
+	Source->EvictionPolicy = FPerPlatformDNA3EvictionPolicy(EDNA3EvictionPolicy::Never);
+	Source->ReadAheadPolicy = FPerPlatformDNA3ReadAheadPolicy(EDNA3ReadAheadPolicy::WhenMeshStreams);
+	const FDNA3AssetSettings Own = Source->SettingsOf(NAME_None);
+	const TArray<uint8> Saved = SerializedState(*Source);
+	const uint64 Declarations = FDNA3Module::Get().SchemaFingerprint();
+	for (const int32 Stamp : {static_cast<int32>(FDNA3AssetCustomVersion::InitialVersion), static_cast<int32>(FDNA3AssetCustomVersion::LatestVersion)})
+	{
+		TArray<uint8> Read = Saved;
+		UDNA3Asset* Loaded = NewObject<UDNA3Asset>(GetTransientPackage(), NAME_None, RF_Transient);
+		const bool bReadWhole = LoadInto(*Loaded, Read, false, Stamp);
+		const TSharedPtr<const FDNA3Image> Image = Loaded->GetImage();
+		const FDNA3AssetSettings Settings = Loaded->SettingsOf(NAME_None);
+		TestTrue(*FString::Printf(TEXT("stamped %d: read to its end, the asset holds the fingerprint, no configuration, and its image byte for byte"), Stamp),
+			bReadWhole && Loaded->GetSchemaFingerprint() == TOptional<uint64>(Declarations) && Loaded->GetCookedConfiguration().IsEmpty()
+			&& Image.IsValid() && !Image->IsStreamed() && HoldSameBytes(Image->GetBytes(), Rig.Image->GetBytes()));
+		TestTrue(*FString::Printf(TEXT("stamped %d: the settings are the source's, its switches on"), Stamp),
+			Loaded->bOverrideLODLimit && Loaded->bOverrideResidency && Settings.MinLOD == Own.MinLOD && Settings.MaxLOD == Own.MaxLOD
+			&& Settings.ResidencyPolicy == Own.ResidencyPolicy && Settings.EvictionPolicy == Own.EvictionPolicy && Settings.ReadAheadPolicy == Own.ReadAheadPolicy);
+		TestTrue(*FString::Printf(TEXT("stamped %d: saved again, it writes the bytes it was read from"), Stamp), SerializedState(*Loaded) == Saved);
+		Loaded->MarkAsGarbage();
+	}
 	Source->MarkAsGarbage();
 	return true;
 }
@@ -1917,7 +2020,7 @@ bool FDNA3AssetAnEditorsPackageOfAnotherSchemaAtTheRunningFileVersionLoadsNoImag
 		Source->MarkAsGarbage();
 		return false;
 	}
-	const uint64 Declarations = UE::DNA3Module::SchemaFingerprint();
+	const uint64 Declarations = FDNA3Module::Get().SchemaFingerprint();
 	const uint64 Other = Declarations ^ 1ull;
 	TArray<uint8> OfOther = Saved;
 	FMemory::Memcpy(OfOther.GetData() + Offset, &Other, sizeof(Other));
@@ -1950,7 +2053,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDNA3AssetTheSchemaFingerprintGateRefusesAtTheR
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FDNA3AssetTheSchemaFingerprintGateRefusesAtTheRunningFileVersionAlone::RunTest(const FString& Parameters)
 {
-	const uint64 Declarations = UE::DNA3Module::SchemaFingerprint();
+	const uint64 Declarations = FDNA3Module::Get().SchemaFingerprint();
 	const uint64 Other = Declarations ^ 1ull;
 	const n2io::VersionType Running = static_cast<n2io::VersionType>(dna3::FileVersion::latest);
 	const dna3::FileVersion Older = static_cast<dna3::FileVersion>(Running - 1u);
@@ -1964,12 +2067,12 @@ bool FDNA3AssetTheSchemaFingerprintGateRefusesAtTheRunningFileVersionAlone::RunT
 	return true;
 }
 
-// A setting by code a console setting outranks is told in one Error naming the variable and its setter, and the
-// console's value stands; a setting by code nothing outranks is told in none.
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5SettingsASettingByCodeAConsoleSettingOutranksIsToldInOneError,
-	"RigLogic5.RL5.Settings.ASettingByCodeThatAConsoleSettingOutranksIsToldInOneErrorNamingTheVariable",
+// A setting by code a console setting outranks is reported in one Error naming the variable and its setter, and the
+// console's value stands; a setting by code nothing outranks is reported in none.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5SettingsASettingByCodeAConsoleSettingOutranksIsReportedInOneError,
+	"RigLogic5.RL5.Settings.ASettingByCodeThatAConsoleSettingOutranksIsReportedInOneErrorNamingTheVariable",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
-bool FRL5SettingsASettingByCodeAConsoleSettingOutranksIsToldInOneError::RunTest(const FString& Parameters)
+bool FRL5SettingsASettingByCodeAConsoleSettingOutranksIsReportedInOneError::RunTest(const FString& Parameters)
 {
 	using namespace UE::RL5Module::Tests;
 

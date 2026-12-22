@@ -123,14 +123,29 @@ struct FArrangement2d
 
 	/**
 	 * Subdivide edge at a given position
+	 * If a vertex is within VertexSnapTol of Point, uses that vertex for the split and adds no vertex.
+	 * If that vertex is already an endpoint of EdgeID, does not split EdgeID.
+	 * After a split, EdgeID joins the split vertex to EdgeID's original endpoint with the smaller vertex ID.
+	 * If an edge already joins those two vertices, EdgeID is removed and its ID may be reused for the returned edge.
+	 * @return The split vertex, and the edge joining it to EdgeID's original endpoint with the larger vertex ID.
+	 *         The returned edge is -1 if EdgeID was not split.
 	 */
 	FIndex2i SplitEdgeAtPoint(int EdgeID, FVector2d Point)
 	{
+		const int ExistingVert = find_existing_vertex(Point);
+		if (ExistingVert != -1 && Graph.GetEdgeV(EdgeID).Contains(ExistingVert))
+		{
+			return FIndex2i(ExistingVert, -1);
+		}
+
 		FDynamicGraph2d::FEdgeSplitInfo splitInfo;
-		EMeshResult result = Graph.SplitEdge(EdgeID, splitInfo);
+		EMeshResult result = (ExistingVert == -1) ? Graph.SplitEdge(EdgeID, splitInfo) : Graph.SplitEdgeWithExistingVertex(EdgeID, ExistingVert, splitInfo);
 		ensureMsgf(result == EMeshResult::Ok, TEXT("SplitEdgeAtPoint: edge split failed?"));
-		Graph.SetVertex(splitInfo.VNew, Point);
-		PointHash.InsertPointUnsafe(splitInfo.VNew, Point);
+		if (ExistingVert == -1)
+		{
+			Graph.SetVertex(splitInfo.VNew, Point);
+			PointHash.InsertPointUnsafe(splitInfo.VNew, Point);
+		}
 		return FIndex2i(splitInfo.VNew, splitInfo.ENewBN);
 	}
 

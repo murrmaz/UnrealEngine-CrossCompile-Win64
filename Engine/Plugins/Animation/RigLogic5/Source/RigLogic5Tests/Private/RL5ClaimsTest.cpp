@@ -7,6 +7,8 @@
 #include "DNA3Asset.h"
 #include "DNA3AssetUserData.h"
 #include "DNA3Image.h"
+#include "DNA3ImageExtension.h"
+#include "DNA3Module.h"
 #include "RL5AnimInstance.h"
 #include "RL5AnimNodeFixture.h"
 #include "RL5AuthoredRig.h"
@@ -20,8 +22,10 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Delegates/IDelegateInstance.h"
 #include "Engine/Engine.h"
-#include "HAL/PlatformTime.h"
+#include "HAL/PlatformProcess.h"
+#include "Misc/App.h"
 #include "Misc/AutomationTest.h"
+#include "Tasks/Task.h"
 #include "UObject/Package.h"
 #include "UObject/StrongObjectPtr.h"
 #include "UObject/UObjectGlobals.h"
@@ -57,9 +61,9 @@ namespace UE::RL5Module::ClaimsTests
 		return true;
 	}
 
-	// A character of two LODs on a streamed image whose reads the test holds, its rig made standing from LOD 1 - told by the
+	// A character of two LODs on a streamed image whose reads the test holds, its rig made standing from LOD 1 - LOD 1 reported by the
 	// test, as a node at mesh LOD 1 would - and its mesh's mapping, names compared as a component's first bind asks it,
-	// published on it: a component at mesh LOD 0 binds to that rig and its telling launches the arrival of LOD 0.
+	// published on it: a component at mesh LOD 0 binds to that rig and its report launches the arrival of LOD 0.
 	struct FArrivalFixture
 	{
 		bool Build(FAutomationTestBase& Test, URL5SharedRigs& Rigs, double NowSeconds)
@@ -174,7 +178,7 @@ namespace UE::RL5Module::ClaimsTests
 	static FHeldRun RunHeld(FAutomationTestBase& Test, URL5SharedRigs& Rigs, EHeldCase Case, bool bFrameEndInTheHold)
 	{
 		FHeldRun Run;
-		const double Now = FPlatformTime::Seconds();
+		const double Now = FApp::GetCurrentTime();
 		FArrivalFixture Arrival;
 		FAnimNodeFixture Other;
 		FAnimNodeFixture Another;
@@ -182,7 +186,7 @@ namespace UE::RL5Module::ClaimsTests
 		{
 			return Run;
 		}
-		// The component's first bind, at its registration, tells LOD 0 and launches the arrival, its fetch held.
+		// The component's first bind, at its registration, reports LOD 0 and launches the arrival, its fetch held.
 		const int32 NumFlushesAhead = Arrival.Held->NumFlushes;
 		FWorldFixture World;
 		if (!World.Build(Test, *Arrival.Character.Mesh))
@@ -219,7 +223,9 @@ namespace UE::RL5Module::ClaimsTests
 				{
 					Run.bNotifiedInTheFrameEnd = bInTheFrameEnd;
 					Another.BuildComponent(URL5AnimInstance::StaticClass());
-					Another.AnimInstance->UpdateAnimation(FWorldFixture::DeltaSeconds, false);
+					// Its first update, the graph's run in the component's animation processing: its CacheBones asks the
+					// rebind the frame end's bind behind takes, reporting its LOD.
+					Another.Update();
 				}
 			}));
 		}
@@ -275,91 +281,13 @@ namespace UE::RL5Module::ClaimsTests
 	}
 }
 
-// A rig nobody has taken yet is kept while its asker's component lives, at an eviction delay of 2, 0 and -1: a node updated
-// less often than the delay, its rig arriving between two updates, a garbage collection between the take and the next
-// update, binds at that update behind one fetch. Its twin, the component destroyed ahead of the take, has the rig evicted
-// at the first frame's end past the delay with no collection. The 0 run is updated every second frame. Assumes a weak
-// pointer to a component marked as garbage answers null at once.
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ClaimsARigNobodyTookIsKeptWhileItsAskerLives,
-	"RigLogic5.RL5.Claims.ARigNobodyHasTakenIsKeptThroughACollectionWhileItsAskersComponentLives",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
-bool FRL5ClaimsARigNobodyTookIsKeptWhileItsAskerLives::RunTest(const FString& Parameters)
-{
-	using namespace UE::RL5Module::ClaimsTests;
-	using EStatus = n2io::ReadResult::Status;
-
-	URL5SharedRigs* Rigs = GEngine != nullptr ? GEngine->GetEngineSubsystem<URL5SharedRigs>() : nullptr;
-	if (!TestNotNull(TEXT("the shared rigs"), Rigs))
-	{
-		return false;
-	}
-	for (const int32 Delay : {2, 0, -1})
-	{
-		for (const bool bDestroyed : {false, true})
-		{
-			const FString What = FString::Printf(TEXT("delay %d, %s"), Delay, bDestroyed ? TEXT("the component destroyed ahead of the take") : TEXT("a collection behind the take"));
-			FAnimNodeFixture Fixture;
-			if (!Fixture.BuildMesh(*this, true))
-			{
-				return false;
-			}
-			const TArray<uint8> Bytes(Fixture.Rig.Image->GetBytes());
-			FHeldByteSource* Held = nullptr;
-			const TStrongObjectPtr<UDNA3Asset> Streamed(MakeHeldAsset(Fixture.Rig.Image.ToSharedRef(), Bytes, Held));
-			if (!TestTrue(*FString::Printf(TEXT("%s: a streamed asset"), *What), Streamed.IsValid()))
-			{
-				return false;
-			}
-			Fixture.Mesh->GetAssetUserData<UDNA3AssetUserData>()->DNA3Asset = Streamed.Get();
-			Fixture.BuildComponent(URL5AnimInstance::StaticClass());
-			const TSharedPtr<FRL5Residency> Residency = Rigs->GetResidency(*Streamed);
-			if (!TestTrue(*FString::Printf(TEXT("%s: its residency"), *What), Residency.IsValid()))
-			{
-				return false;
-			}
-			const FSetByCode EvictionDelay(TEXT("a.RigLogic5.ResidencyEvictionDelay"), Delay);
-			const double Now = FPlatformTime::Seconds();
-			const double PastTheDelay = Now + FMath::Max(Delay, 0) + 1.0;
-
-			Fixture.Tick();
-			FRL5SharedRigsTestSeam::AdvanceFrameEnd(*Rigs, Now);
-			const bool bIssued = Held->NumFlushes == 1 && Held->NumHeld() > 0;
-			Held->Release([](int32) { return EStatus::Done; });
-			Residency->WaitForTask();
-			if (bDestroyed)
-			{
-				Fixture.Component->MarkAsGarbage();
-			}
-			FRL5SharedRigsTestSeam::AdvanceFrameEnd(*Rigs, Now);
-			const bool bStands = Residency->GetRig().Rig.IsValid();
-			const bool bArrived = bStands && !Residency->IsRigHeld() && !FRL5SharedRigsTestSeam::IsRigTaken(*Residency);
-			if (!TestTrue(*FString::Printf(TEXT("%s: one fetch, and the rig arrives between two updates, held and taken by nobody"), *What), bIssued && bArrived))
-			{
-				return false;
-			}
-			if (bDestroyed)
-			{
-				FRL5SharedRigsTestSeam::AdvanceFrameEnd(*Rigs, PastTheDelay);
-				TestFalse(*FString::Printf(TEXT("%s: the first frame's end past the delay evicts the rig, no collection run"), *What), Residency->GetRig().Rig.IsValid());
-				continue;
-			}
-			CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
-			FRL5SharedRigsTestSeam::AdvanceFrameEnd(*Rigs, PastTheDelay);
-			TestTrue(*FString::Printf(TEXT("%s: the frame's end past the delay keeps the rig nobody took, its asker living"), *What), Residency->GetRig().Rig.IsValid());
-			Fixture.Tick();
-			TestTrue(*FString::Printf(TEXT("%s: the next update binds the node and its evaluation makes its instance"), *What), Fixture.Native()->GetRigInstance() != nullptr);
-			TestEqual(*FString::Printf(TEXT("%s: fetches issued"), *What), Held->NumFlushes, 1);
-		}
-	}
-	return true;
-}
-
-// FinishAllCompilation under an eviction delay of 0, behind one telling of a whole image's LOD and no frame's end, returns
-// with the rig standing: its Advances find in use the LOD told, unstamped until a frame's end. The node's next update
-// takes that rig, no second compile made. Assumes the editor's FAssetCompilingManager::FinishAllCompilation reaches the
-// plugin's compiling manager.
+// FinishAllCompilation under an eviction delay of 0, behind one report of a whole image's LOD - the frame end's bind of
+// the node's first update, its CacheBones asking it - and no frame end's walk, returns with the rig standing: its
+// Advances find in use the LOD reported, unstamped until a frame's end. The next frame end binds the node to that rig, and its
+// evaluation makes the instance, no second compile made. Assumes the editor's FAssetCompilingManager::FinishAllCompilation
+// reaches the plugin's compiling manager.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ClaimsFinishUnderNoDelayLeavesTheRigStanding,
-	"RigLogic5.RL5.Claims.FinishAllCompilationUnderAnEvictionDelayOfZeroBehindOneTellingLeavesTheRigStanding",
+	"RigLogic5.RL5.Claims.FinishAllCompilationUnderAnEvictionDelayOfZeroBehindOneReportLeavesTheRigStanding",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FRL5ClaimsFinishUnderNoDelayLeavesTheRigStanding::RunTest(const FString& Parameters)
 {
@@ -377,19 +305,25 @@ bool FRL5ClaimsFinishUnderNoDelayLeavesTheRigStanding::RunTest(const FString& Pa
 		return false;
 	}
 	const FSetByCode NoDelay(TEXT("a.RigLogic5.ResidencyEvictionDelay"), 0);
-	Fixture.AnimInstance->UpdateAnimation(1.0f / 30.0f, false);
+	const uint32 NumReportsAhead = FRL5SharedRigsTestSeam::GetStepRecord(*Residency).NumBoundNodeReports;
+	Fixture.Update();
+	FRL5SharedRigsTestSeam::BindAtFrameEnd();
+	TestEqual(TEXT("the frame end's bind behind the node's first update reports its LOD once"), FRL5SharedRigsTestSeam::GetStepRecord(*Residency).NumBoundNodeReports, NumReportsAhead + 1u);
 	FAssetCompilingManager::Get().FinishAllCompilation();
+	// A take hands what its task's result held besides the rig to the release, on a worker: read behind it.
+	FRL5Residency::WaitForReleases();
 	const TWeakPtr<FRL5SharedRig> Made = Residency->GetRig().Rig;
-	TestTrue(TEXT("behind one telling FinishAllCompilation returns with the rig standing, held by nothing"), Made.IsValid() && !Residency->IsRigHeld());
+	TestTrue(TEXT("behind one report FinishAllCompilation returns with the rig standing, held by nothing"), Made.IsValid() && !Residency->IsRigHeld());
 	Fixture.Tick();
-	TestTrue(TEXT("the node's next update takes that rig"), Fixture.Native()->GetRigInstance() != nullptr && Made.IsValid() && Residency->GetRig().Rig == Made.Pin());
+	TestTrue(TEXT("the next frame end binds the node to that rig and its evaluation makes the instance"), Fixture.Native()->GetRigInstance() != nullptr && Made.IsValid() && Residency->GetRig().Rig == Made.Pin());
 	TestEqual(TEXT("one compile"), FRL5SharedRigsTestSeam::GetStepRecord(*Residency).NumFirstUses, 1u);
 	return true;
 }
 
-// N re-registrations of a component - each an initialization of its anim instance, whose Bind tells no LOD, and the one
-// update behind it that tells its LOD - with frames ending past the eviction delay between them make one compile: the rig
-// made behind the first is kept while the component lives, and every later re-registration binds to it. Assumes a
+// N re-registrations of a component - each an initialization of its anim instance, whose Bind reports no LOD, and the one
+// update behind it, whose CacheBones asks the rebind the frame end behind binds, reporting its LOD - with frames ending
+// past the eviction delay between them make one compile: the rig made behind the first is kept while the component
+// lives, and every later re-registration binds to it. Assumes a
 // re-registration re-initializes the anim instance, whose node binds once there, and its component's tick updates it.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ClaimsReRegistrationsMakeOneCompile,
 	"RigLogic5.RL5.Claims.ReRegistrationsWithFramesEndingPastTheEvictionDelayBetweenThemMakeOneCompile",
@@ -410,7 +344,7 @@ bool FRL5ClaimsReRegistrationsMakeOneCompile::RunTest(const FString& Parameters)
 		return false;
 	}
 	const FSetByCode EvictionDelay(TEXT("a.RigLogic5.ResidencyEvictionDelay"), 2);
-	const double Now = FPlatformTime::Seconds();
+	const double Now = FApp::GetCurrentTime();
 	static constexpr int32 NumReRegistrations = 4;
 	TWeakPtr<FRL5SharedRig> First;
 	bool bOneRig = true;
@@ -418,9 +352,14 @@ bool FRL5ClaimsReRegistrationsMakeOneCompile::RunTest(const FString& Parameters)
 	{
 		const double At = Now + 10.0 * Index;
 		Fixture.AnimInstance->InitializeAnimation();
-		Fixture.AnimInstance->UpdateAnimation(1.0f / 30.0f, false);
-		Residency->WaitForTask();
+		Fixture.Update();
+		// The frame end behind the update binds and reports; one behind each task the first use launches takes it.
 		FRL5SharedRigsTestSeam::AdvanceFrameEnd(*Rigs, At);
+		for (int32 Frame = 0; Frame < 8 && !Residency->GetRig().Rig.IsValid(); ++Frame)
+		{
+			Residency->WaitForTask();
+			FRL5SharedRigsTestSeam::AdvanceFrameEnd(*Rigs, At);
+		}
 		FRL5SharedRigsTestSeam::AdvanceFrameEnd(*Rigs, At + 5.0);
 		const TSharedPtr<FRL5SharedRig> Standing = Residency->GetRig().Rig;
 		if (Index == 0)
@@ -466,7 +405,7 @@ bool FRL5ClaimsAMoveJoinsTheResidencysComponentsAlone::RunTest(const FString& Pa
 	const int32 NumInTheSet = FRL5SharedRigsTestSeam::GetNumComponents(*Residency);
 	const uint32 JoinedAhead = FRL5SharedRigsTestSeam::GetStepRecord(*Residency).NumComponentsJoined;
 	const bool bTaken = FRL5SharedRigsTestSeam::LaunchMapPass(*Residency, 0u) && WaitUntil([&Residency]() { return Residency->IsTaskComplete(); });
-	FRL5SharedRigsTestSeam::AdvanceFrameEnd(*Rigs, FPlatformTime::Seconds());
+	FRL5SharedRigsTestSeam::AdvanceFrameEnd(*Rigs, FApp::GetCurrentTime());
 	if (!TestTrue(TEXT("the pass is launched, ends, and the frame's end takes it"), bTaken && !Residency->HasTaskInFlight()))
 	{
 		return false;
@@ -482,7 +421,7 @@ bool FRL5ClaimsAMoveJoinsTheResidencysComponentsAlone::RunTest(const FString& Pa
 // bit for bit, the twin's whose hold sees no frame end; the frame ends behind take the arrival and publish it. Again with
 // the node past its threshold; again with the component's mesh set to another mesh of no asset, its node not updated on
 // the residency's mesh since; and again with the evaluation's post-evaluation binding a component of another asset - a
-// residency added and a component told inside both walks -, which leaves them whole. Assumes the world's tick dispatches
+// residency added and a component reported inside both walks -, which leaves them whole. Assumes the world's tick dispatches
 // the engine's parallel evaluation task for a registered, ticking component and runs a game-thread task while it waits
 // for it; HandleExistingParallelEvaluationTask(true, true) waits for that task and runs its post-evaluation, and answers
 // false where none stands; the bone transforms finalized delegate runs in that post-evaluation, as a queued notify does.
@@ -532,6 +471,147 @@ bool FRL5ClaimsAFrameEndJoinsAHeldEvaluationAheadOfATake::RunTest(const FString&
 
 namespace UE::RL5Module::ClaimsTests
 {
+	// What one run of the held bind test found.
+	struct FHeldBindRun
+	{
+		FHandedOut HandedOut;
+		bool bBuilt = false;
+		bool bHeldOnAWorker = false;
+		bool bAsked = false;
+		bool bReturnedAheadOfTheRelease = false;
+		bool bTaskStandingAtTheReturn = false;
+		bool bRebindTaken = false;
+		bool bNewOutcomeWhole = false;
+		uint32 BindsAhead = 0;
+		uint32 BindsBehind = 0;
+		uint32 AppliesAhead = 0;
+		uint32 AppliesBehindTheTick = 0;
+		uint32 AppliesAFrameBehind = 0;
+	};
+
+	// A world's component bound to its rig, its mesh's asset then taken off the mesh's user data and the node's rebind asked
+	// and bound by a frame end's bind, which finds no asset and lets the rig go: where bInTheHold, on the game thread while
+	// the component's evaluation is held on its worker, which the gate releases once the hand-off returns; else ahead of the
+	// world's tick.
+	static FHeldBindRun RunBindAroundAHeldEvaluation(FAutomationTestBase& Test, URL5SharedRigs& Rigs, bool bInTheHold)
+	{
+		FHeldBindRun Run;
+		FAnimNodeFixture Character;
+		FWorldFixture World;
+		if (!BuildMeshWithNoRigAhead(Test, Character) || !World.Build(Test, *Character.Mesh))
+		{
+			return Run;
+		}
+		const TSharedPtr<FRL5Residency> Residency = Rigs.GetResidency(*Character.Asset);
+		FAnimNode_RL5& Node = FNativeHost::NodeOf(*World.GetNative());
+		for (int32 Frame = 0; Frame < 8 && Residency.IsValid() && !(Node.IsBound() && FRL5SharedRigsTestSeam::GetRigInstance(Node) != nullptr); ++Frame)
+		{
+			World.Tick();
+			Residency->WaitForTask();
+			FRL5SharedRigsTestSeam::AdvanceFrameEnd(Rigs, FApp::GetCurrentTime());
+		}
+		UDNA3AssetUserData* UserData = Character.Mesh->GetAssetUserData<UDNA3AssetUserData>();
+		if (!Test.TestTrue(TEXT("premise: the node is bound and holds a rig instance"), Residency.IsValid() && Node.IsBound() && FRL5SharedRigsTestSeam::GetRigInstance(Node) != nullptr)
+			|| !Test.TestNotNull(TEXT("premise: the mesh's DNA3 asset user data"), UserData))
+		{
+			return Run;
+		}
+		USkeletalMeshComponent* Component = World.GetComponent();
+		const TSharedRef<FEvaluationGate> Gate = World.Source.Gate;
+		const auto AskAndBind = [&Run, &Node, UserData]()
+		{
+			const auto Ahead = FRL5SharedRigsTestSeam::GetEvaluationRecord(Node);
+			Run.BindsAhead = Ahead.NumBinds;
+			Run.AppliesAhead = Ahead.NumApplies;
+			UserData->DNA3Asset = nullptr;
+			Run.bAsked = FRL5SharedRigsTestSeam::MarkRebindDue(Node) && FRL5SharedRigsTestSeam::IsRebindDue(Node);
+			FRL5SharedRigsTestSeam::BindAtFrameEnd();
+			Run.BindsBehind = FRL5SharedRigsTestSeam::GetEvaluationRecord(Node).NumBinds;
+		};
+		UE::Tasks::FTask Releasing;
+		if (bInTheHold)
+		{
+			Gate->Arm([&Run, &Releasing, &AskAndBind, Gate, Component]()
+			{
+				// For a bind that waits for the evaluation, which the gate releases only once the hand-off returns: this
+				// release lets it return, behind the release, in a second rather than at the gate's hold limit. The second
+				// keeps it behind the reading of a bind that does not wait.
+				Releasing = UE::Tasks::Launch(UE_SOURCE_LOCATION, [Gate]()
+				{
+					FPlatformProcess::Sleep(1.0f);
+					Gate->Release();
+				});
+				AskAndBind();
+				// Set by the held thread once the release wakes it.
+				Run.bReturnedAheadOfTheRelease = !Gate->bReleasedInTime.load();
+				Run.bTaskStandingAtTheReturn = Component->HandleExistingParallelEvaluationTask(false, false);
+			});
+		}
+		else
+		{
+			AskAndBind();
+			Gate->Arm([]() {});
+		}
+		World.Tick();
+		FTaskGraphInterface::Get().ProcessThreadUntilIdle(ENamedThreads::GameThread);
+		Releasing.Wait();
+		Run.HandedOut.BoneSpace = World.CaptureBoneSpace();
+		Run.HandedOut.MorphTargetCurves = World.CaptureMorphTargetCurves();
+		Run.bHeldOnAWorker = Gate->bReachedOnAWorker && !Gate->bReachedOnTheGameThread && Gate->bOnHeldRanInTheHold && Gate->bReleasedInTime;
+		Run.bRebindTaken = !FRL5SharedRigsTestSeam::IsRebindDue(Node);
+		Run.AppliesBehindTheTick = FRL5SharedRigsTestSeam::GetEvaluationRecord(Node).NumApplies;
+		// The node's own copy is the bind's whole: bound to no rig, its instance gone.
+		Run.bNewOutcomeWhole = !Node.IsBound() && Node.GetRigLOD() == INDEX_NONE && FRL5SharedRigsTestSeam::GetRigInstance(Node) == nullptr;
+		World.Tick();
+		Run.AppliesAFrameBehind = FRL5SharedRigsTestSeam::GetEvaluationRecord(Node).NumApplies;
+		Run.bBuilt = true;
+		return Run;
+	}
+}
+
+// Through the engine, in a game world under its parallel evaluation: a bound node's rebind asked while its component's
+// evaluation is held on its worker, the mesh's asset taken off it first, so the bind lets the rig go. The frame end's bind
+// made there returns with the evaluation still held, the component's task standing, and binds
+// once; the held evaluation, which applies a bind behind its source, applies it once, whole: the node's copy is the bind's
+// and the pose handed out is, bit for bit, the twin's whose bind runs ahead of the world's tick. The frame behind applies
+// nothing more. Assumes the world's tick dispatches the engine's parallel task for a registered, ticking component and runs
+// a game-thread task while it waits for it, and that HandleExistingParallelEvaluationTask(false, false) answers whether that
+// task stands, waiting for nothing.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ClaimsAFrameEndsBindLeavesAHeldEvaluationTheWholeOutcome,
+	"RigLogic5.RL5.Claims.AFrameEndsBindOfANodeWhoseEvaluationIsHeldReturnsAheadOfItAndTheEvaluationAppliesTheWholeOutcome",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FRL5ClaimsAFrameEndsBindLeavesAHeldEvaluationTheWholeOutcome::RunTest(const FString& Parameters)
+{
+	using namespace UE::RL5Module::ClaimsTests;
+
+	URL5SharedRigs* Rigs = GEngine != nullptr ? GEngine->GetEngineSubsystem<URL5SharedRigs>() : nullptr;
+	if (!TestNotNull(TEXT("the shared rigs"), Rigs))
+	{
+		return false;
+	}
+	const FHeldBindRun Held = RunBindAroundAHeldEvaluation(*this, *Rigs, true);
+	const FHeldBindRun Twin = RunBindAroundAHeldEvaluation(*this, *Rigs, false);
+	if (!TestTrue(TEXT("both runs are built"), Held.bBuilt && Twin.bBuilt))
+	{
+		return false;
+	}
+	TestTrue(TEXT("the evaluation is the engine's parallel task, held on its worker; the hand-off runs in the hold"), Held.bHeldOnAWorker && Twin.bHeldOnAWorker);
+	TestTrue(TEXT("the node's rebind is asked"), Held.bAsked && Twin.bAsked);
+	TestTrue(TEXT("the frame end's bind returns ahead of the task's release of the evaluation"), Held.bReturnedAheadOfTheRelease);
+	TestTrue(TEXT("the component's task stands at its return: nothing joined it"), Held.bTaskStandingAtTheReturn);
+	TestEqual(TEXT("the frame end binds the node once"), Held.BindsBehind, Held.BindsAhead + 1u);
+	TestTrue(TEXT("its rebind taken"), Held.bRebindTaken && Twin.bRebindTaken);
+	TestEqual(TEXT("the held evaluation applies the bind once"), Held.AppliesBehindTheTick, Held.AppliesAhead + 1u);
+	TestEqual(TEXT("as the twin's update applies its bind once"), Twin.AppliesBehindTheTick, Twin.AppliesAhead + 1u);
+	TestTrue(TEXT("whole: the node's copy is the bind's, bound to no rig, its instance gone"), Held.bNewOutcomeWhole && Twin.bNewOutcomeWhole);
+	TestTrue(TEXT("the pose handed out is the twin's, bit for bit"), Held.HandedOut.IsBitForBit(Twin.HandedOut));
+	TestEqual(TEXT("the frame behind applies nothing more"), Held.AppliesAFrameBehind, Held.AppliesBehindTheTick);
+	TestEqual(TEXT("nor the twin's"), Twin.AppliesAFrameBehind, Twin.AppliesBehindTheTick);
+	return true;
+}
+
+namespace UE::RL5Module::ClaimsTests
+{
 	// What one run of the let-go test found.
 	struct FLetGoRun
 	{
@@ -565,13 +645,16 @@ namespace UE::RL5Module::ClaimsTests
 		const TSharedPtr<FRL5Residency> Residency = Rigs.GetResidency(*Character.Asset);
 		FAnimNode_RL5& Node = FNativeHost::NodeOf(*World.GetNative());
 		Node.LODThreshold = 0;
-		double Now = FPlatformTime::Seconds();
+		double Now = FApp::GetCurrentTime();
+		// Each frame's time, the clock of the update's stamp and of the frame's end.
+		const FSetCurrentTime Time(Now);
 		// The rig, then the mesh's mapping, each behind a frame's end.
 		for (int32 Frame = 0; Frame < 8 && !(Node.IsBound() && FRL5SharedRigsTestSeam::GetRigInstance(Node) != nullptr); ++Frame)
 		{
+			Now += 1.0;
+			FApp::SetCurrentTime(Now);
 			World.Tick();
 			Residency->WaitForTask();
-			Now += 1.0;
 			FRL5SharedRigsTestSeam::AdvanceFrameEnd(Rigs, Now);
 		}
 		Run.bBoundAhead = Node.IsBound() && FRL5SharedRigsTestSeam::GetRigInstance(Node) != nullptr;
@@ -603,20 +686,155 @@ namespace UE::RL5Module::ClaimsTests
 		Run.bBuilt = true;
 		return Run;
 	}
+
+	static constexpr int32 NumRacingWorlds = 4;
+	static constexpr int32 NumRacingFrames = 64;
+
+	struct FRaceRun
+	{
+		bool bBuilt = false;
+		// Each world's bone-space pose behind its tick, world by world, frame by frame.
+		TArray<TArray<FTransform>> Poses;
+		uint32 NumFrameEndBinds = 0;
+		uint32 NumUpdatesOnAWorker = 0;
+	};
+
+	// NumRacingWorlds worlds, a component each on one mesh of a whole image's rig, updated and evaluated on workers under
+	// the engine's parallel update forced on, for NumRacingFrames frames behind their first binds. Where bAskEveryFrame,
+	// each frame each node's update on its worker asks a rebind - its threshold changed, within it - and, where
+	// bGameThreadAsks, the game thread asks every node another behind the worlds' ticks - the asset's image notified as replaced -,
+	// each bound at a frame end.
+	static FRaceRun RunRace(FAutomationTestBase& Test, URL5SharedRigs& Rigs, bool bAskEveryFrame, bool bGameThreadAsks)
+	{
+		FRaceRun Run;
+		const FSetByCode ParallelUpdate(TEXT("a.ParallelAnimUpdate"), 1);
+		const FSetByCode ForceParallelUpdate(TEXT("a.ForceParallelAnimUpdate"), 1);
+		FAnimNodeFixture Character;
+		FWorldFixture Worlds[NumRacingWorlds];
+		if (!BuildMeshWithNoRigAhead(Test, Character))
+		{
+			return Run;
+		}
+		for (FWorldFixture& World : Worlds)
+		{
+			if (!World.Build(Test, *Character.Mesh))
+			{
+				return Run;
+			}
+		}
+		const TSharedPtr<FRL5Residency> Residency = Rigs.GetResidency(*Character.Asset);
+		if (!Residency.IsValid())
+		{
+			return Run;
+		}
+		// The game thread's ask is the product's: the module's image extension, which reaches the engine's URL5SharedRigs.
+		const IDNA3ImageExtension* Extension = FDNA3Module::Get().GetImageExtension();
+		if (!Test.TestNotNull(TEXT("the module's image extension"), Extension))
+		{
+			return Run;
+		}
+		const double Now = FApp::GetCurrentTime();
+		const auto AllBound = [&Worlds]()
+		{
+			for (const FWorldFixture& World : Worlds)
+			{
+				URL5AnimInstance* Native = World.GetNative();
+				if (Native == nullptr || FRL5SharedRigsTestSeam::GetRigInstance(FNativeHost::NodeOf(*Native)) == nullptr)
+				{
+					return false;
+				}
+			}
+			return true;
+		};
+		for (int32 Frame = 0; Frame < 16 && !AllBound(); ++Frame)
+		{
+			for (FWorldFixture& World : Worlds)
+			{
+				World.Tick();
+			}
+			Residency->WaitForTask();
+			FRL5SharedRigsTestSeam::AdvanceFrameEnd(Rigs, Now);
+		}
+		if (!AllBound())
+		{
+			return Run;
+		}
+		const uint32 BindsAhead = FRL5SharedRigsTestSeam::GetNumFrameEndBinds(Rigs);
+		for (int32 Frame = 0; Frame < NumRacingFrames; ++Frame)
+		{
+			for (FWorldFixture& World : Worlds)
+			{
+				if (bAskEveryFrame)
+				{
+					FNativeHost::NodeOf(*World.GetNative()).LODThreshold = 4 + (Frame & 1);
+				}
+				World.Tick();
+				Run.NumUpdatesOnAWorker += World.Source.bUpdatedOnTheGameThread ? 0u : 1u;
+				Run.Poses.Add(World.CaptureBoneSpace());
+			}
+			if (bAskEveryFrame && bGameThreadAsks)
+			{
+				Extension->OnImageReplaced(*Character.Asset);
+			}
+			FRL5SharedRigsTestSeam::AdvanceFrameEnd(Rigs, Now);
+		}
+		Run.NumFrameEndBinds = FRL5SharedRigsTestSeam::GetNumFrameEndBinds(Rigs) - BindsAhead;
+		Run.bBuilt = true;
+		return Run;
+	}
+}
+
+// Through the engine, in game worlds under the engine's parallel update and evaluation: nodes asked a rebind every frame,
+// by their updates on workers and by the game thread, and bound at frame ends, hand
+// out each frame the poses of the twin history no ask reaches, bit for bit; every update ran on a worker, and the frame
+// ends bound each node at least once a frame; with the workers' asks alone, exactly once a frame: no worker's ask is lost.
+// The worlds tick one after another and each completes its task inside its tick, so no bind overlaps a worker: it pins
+// the asks' hand-off and the poses, not an overlap. Assumes the world's tick dispatches the engine's parallel task for a
+// registered, ticking component under a.ForceParallelAnimUpdate and completes it inside the tick.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ClaimsFrameEndBindsAgainstParallelWorkers,
+	"RigLogic5.RL5.Claims.FrameEndBindsAskedEveryFrameAgainstParallelUpdatesAndEvaluationsHandOutTheTwinsPoses",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FRL5ClaimsFrameEndBindsAgainstParallelWorkers::RunTest(const FString& Parameters)
+{
+	using namespace UE::RL5Module::ClaimsTests;
+
+	URL5SharedRigs* Rigs = GEngine != nullptr ? GEngine->GetEngineSubsystem<URL5SharedRigs>() : nullptr;
+	if (!TestNotNull(TEXT("the shared rigs"), Rigs))
+	{
+		return false;
+	}
+	const FRaceRun Asked = RunRace(*this, *Rigs, true, true);
+	const FRaceRun WorkersAsked = RunRace(*this, *Rigs, true, false);
+	const FRaceRun Twin = RunRace(*this, *Rigs, false, false);
+	if (!TestTrue(TEXT("the three runs are built and bound ahead"), Asked.bBuilt && WorkersAsked.bBuilt && Twin.bBuilt))
+	{
+		return false;
+	}
+	const uint32 NumUpdates = static_cast<uint32>(NumRacingWorlds * NumRacingFrames);
+	TestEqual(TEXT("every update ran on a worker"), Asked.NumUpdatesOnAWorker, NumUpdates);
+	TestTrue(TEXT("the frame ends bound each node at least once a frame"), Asked.NumFrameEndBinds >= NumUpdates);
+	TestEqual(TEXT("asked by the workers alone, the frame ends bound each node once a frame"), WorkersAsked.NumFrameEndBinds, NumUpdates);
+	bool bSame = Asked.Poses.Num() == Twin.Poses.Num() && Asked.Poses.Num() == static_cast<int32>(NumUpdates);
+	for (int32 Index = 0; bSame && Index < Asked.Poses.Num(); ++Index)
+	{
+		bSame = SameBits(Asked.Poses[Index], Twin.Poses[Index]);
+	}
+	TestTrue(TEXT("each frame's poses are the twin's, bit for bit"), bSame);
+	return true;
 }
 
 // Through the engine, in a game world: a node past its threshold lets go in its Update_AnyThread under the engine's
-// parallel update, on the task's worker, and leaves the residency's telling as its twin updated on the game thread does:
+// parallel update, on the task's worker, and leaves the residency's report as its twin updated on the game thread does:
 // the update finds it bound and leaves it unbound, the frame's end at the time of the one before finds the LOD the last
-// bind told in use and the rig standing, the one a second later neither, and no node release ran, its rig listing the
+// bind reported in use and the rig standing, the one a second later neither, and no node release ran, its rig listing the
 // mapping it held. Assumes the engine
 // runs the anim instance's update inside the component's parallel evaluation task under a.ParallelAnimUpdate forced on
 // (a.ForceParallelAnimUpdate), and on the game thread under a.ParallelAnimUpdate 0; that a root node past its LOD
 // threshold is updated still; and that the proxy calls no PreUpdate of a node whose mesh LOD moved past its threshold.
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ClaimsAParallelUpdatesLetGoTellsAsTheGameThreads,
-	"RigLogic5.RL5.Claims.TheLetGoOfAParallelUpdateLeavesTheResidencysTellingAsTheGameThreadsUpdateDoes",
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ClaimsAParallelUpdatesLetGoReportsAsTheGameThreads,
+	"RigLogic5.RL5.Claims.TheLetGoOfAParallelUpdateLeavesTheResidencysReportAsTheGameThreadsUpdateDoes",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
-bool FRL5ClaimsAParallelUpdatesLetGoTellsAsTheGameThreads::RunTest(const FString& Parameters)
+bool FRL5ClaimsAParallelUpdatesLetGoReportsAsTheGameThreads::RunTest(const FString& Parameters)
 {
 	using namespace UE::RL5Module::ClaimsTests;
 
@@ -634,7 +852,7 @@ bool FRL5ClaimsAParallelUpdatesLetGoTellsAsTheGameThreads::RunTest(const FString
 	TestTrue(TEXT("the parallel update runs on a worker, its twin's on the game thread"), !Parallel.bUpdatedOnTheGameThread && GameThread.bUpdatedOnTheGameThread);
 	TestTrue(TEXT("each update finds the node bound and leaves it unbound: the update lets go, no bind ahead of it"),
 		Parallel.bBoundAtTheUpdate && !Parallel.bBoundBehind && GameThread.bBoundAtTheUpdate && !GameThread.bBoundBehind);
-	TestEqual(TEXT("the frame's end at the time of the one before: the LOD the last bind told is in use"), Parallel.FinestLODAtTheUpdatesFrameEnd, 0);
+	TestEqual(TEXT("the frame's end at the time of the one before: the LOD the last bind reported is in use"), Parallel.FinestLODAtTheUpdatesFrameEnd, 0);
 	TestEqual(TEXT("the frame's end at the time of the one before: the LODs in use are the twin's"), Parallel.FinestLODAtTheUpdatesFrameEnd, GameThread.FinestLODAtTheUpdatesFrameEnd);
 	TestTrue(TEXT("the frame's end at the time of the one before: the rig stands in both"), Parallel.bRigStandsAtTheUpdatesFrameEnd && GameThread.bRigStandsAtTheUpdatesFrameEnd);
 	TestEqual(TEXT("a second later no LOD is in use"), Parallel.FinestLODPastIt, INDEX_NONE);

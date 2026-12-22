@@ -252,6 +252,9 @@ private:
 	FTimeStretchCurveInstance TimeStretchCurveInstance;
 
 public:
+	/** FAnimMontageInstance::Advance stops after this many iterations, so it takes at most one fewer substeps per update. */
+	static constexpr int32 MaxAdvanceIterations = 10;
+
 	FMontageSubStepper()
 		: MontageInstance(nullptr)
 		, Montage(nullptr)
@@ -318,6 +321,20 @@ private:
 		this is lazily cached, as it can be called every frame to test when to blend out. 
 	*/
 	float GetCurrSectionStartPosition_Target() const;
+};
+
+/**
+ * A Sequencer update that wraps around the loop of the animation it plays: it moves up to BoundaryPosition, then NumFullLoops
+ * times from ResumePosition to BoundaryPosition, then on from ResumePosition.
+ */
+struct FSequencerMontageLoopWrap
+{
+	/** The most whole loops one update moves through, so that all its ranges fit in the substeps of one FAnimMontageInstance::Advance. */
+	static constexpr int32 MaxFullLoops = FMontageSubStepper::MaxAdvanceIterations - 3;
+
+	float BoundaryPosition = 0.f;
+	float ResumePosition = 0.f;
+	int32 NumFullLoops = 0;
 };
 
 USTRUCT()
@@ -423,6 +440,11 @@ private:
 	TOptional<float> ForcedNextToPosition;
 	TOptional<float> ForcedLoopBoundaryPosition;
 	TOptional<float> ForcedLoopResumePosition;
+	/** The whole loops, from ForcedLoopResumePosition to ForcedLoopBoundaryPosition, the next update moves through after the first boundary. */
+	int32 ForcedLoopNumFullLoops = 0;
+
+	/** When true, the next update moves through the forced evaluation range without queuing its notifies, as a Sequencer section that does not fire notifies asks. */
+	bool bForcedNextPositionSkipsNotifies = false;
 
 	UPROPERTY(Transient)
 	int32 DisableRootMotionCount;
@@ -546,9 +568,11 @@ public:
 	bool IsRootMotionDisabled() const {	return DisableRootMotionCount > 0; }
 
 	/** Set the next position of this animation for the next animation update tick. Will trigger events and notifies since last position. */
-	void SetNextPositionWithEvents(float InPosition) { ForcedNextFromPosition.Reset();  ForcedNextToPosition = InPosition; }
+	void SetNextPositionWithEvents(float InPosition) { ForcedNextFromPosition.Reset();  ForcedNextToPosition = InPosition; bForcedNextPositionSkipsNotifies = false; }
 	/** Set the evaluation range of this animation for the next animation update tick. Will trigger events and notifies for that range. */
-	void SetNextPositionWithEvents(float InFromPosition, float InToPosition) { ForcedNextFromPosition = InFromPosition; ForcedNextToPosition = InToPosition; }
+	void SetNextPositionWithEvents(float InFromPosition, float InToPosition) { ForcedNextFromPosition = InFromPosition; ForcedNextToPosition = InToPosition; bForcedNextPositionSkipsNotifies = false; }
+	/** Whether a position or range set for the next animation update tick is still waiting for that tick. */
+	bool HasForcedNextPosition() const { return ForcedNextToPosition.IsSet(); }
 
 	/**
 	 * Montage Tick happens in 2 phases
@@ -601,7 +625,13 @@ public:
 	static ENGINE_API UAnimMontage* SetSequencerMontagePosition(FName SlotName, USkeletalMeshComponent* SkeletalMeshComponent, int32& InOutInstanceId, UAnimSequenceBase* InAnimSequence, float InFromPosition, float InToPosition, float Weight, bool bLooping, bool bPlaying);
 	static ENGINE_API UAnimMontage* PreviewSequencerMontagePosition(FName SlotName, USkeletalMeshComponent* SkeletalMeshComponent, int32& InOutInstanceId, UAnimSequenceBase* InAnimSequence, float InFromPosition, float InToPosition, float Weight, bool bLooping, bool bFireNotifies, bool bPlaying);
 	static ENGINE_API UAnimMontage* SetSequencerMontagePosition(FName SlotName, UAnimInstance* AnimInstance, int32& InOutInstanceId, UAnimSequenceBase* InAnimSequence, float InFromPosition, float InToPosition, float Weight, bool bLooping, bool bPlaying);
-	static ENGINE_API UAnimMontage* PreviewSequencerMontagePosition(FName SlotName, USkeletalMeshComponent* SkeletalMeshComponent, UAnimInstance* AnimInstance, int32& InOutInstanceId, UAnimSequenceBase* InAnimSequence, float InFromPosition, float InToPosition, float Weight, bool bLooping, bool bFireNotifies, bool bPlaying);
+	/**
+	 * As above; with bFireNotifies false, a playing montage moves through the range without queuing its notifies.
+	 * With InLoopWrap, the range runs from InFromPosition to the wrap's boundary, through its whole loops, then from its resume position to InToPosition.
+	 */
+	static ENGINE_API UAnimMontage* SetSequencerMontagePosition(FName SlotName, UAnimInstance* AnimInstance, int32& InOutInstanceId, UAnimSequenceBase* InAnimSequence, float InFromPosition, float InToPosition, float Weight, bool bLooping, bool bFireNotifies, bool bPlaying, const TOptional<FSequencerMontageLoopWrap>& InLoopWrap = TOptional<FSequencerMontageLoopWrap>());
+	/** With InLoopWrap, the range runs from InFromPosition to the wrap's boundary, through its whole loops, then from its resume position to InToPosition. */
+	static ENGINE_API UAnimMontage* PreviewSequencerMontagePosition(FName SlotName, USkeletalMeshComponent* SkeletalMeshComponent, UAnimInstance* AnimInstance, int32& InOutInstanceId, UAnimSequenceBase* InAnimSequence, float InFromPosition, float InToPosition, float Weight, bool bLooping, bool bFireNotifies, bool bPlaying, const TOptional<FSequencerMontageLoopWrap>& InLoopWrap = TOptional<FSequencerMontageLoopWrap>());
 };
 
 /**

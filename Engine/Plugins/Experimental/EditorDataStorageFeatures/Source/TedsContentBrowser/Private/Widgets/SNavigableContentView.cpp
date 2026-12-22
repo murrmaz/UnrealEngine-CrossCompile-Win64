@@ -299,16 +299,7 @@ void SNavigableContentView::Construct(const FArguments& Arguments)
 	FindColumnSearchersAndNameSorter();
 	// Without a name, the breadcrumbs and the typed paths are empty, and a word of the search matches no row
 	ensureMsgf(!Hierarchy.IsSet() || !NameSearchers.IsEmpty(), TEXT("SNavigableContentView reads the name of each row through the searchers of NameColumn, so a view with a hierarchy needs a name column, the first of Columns or NameColumn, with a cell constructor which gives a searcher."));
-	TSet<FName> ColumnKeys;
-	ColumnTypesBySearchKey.GetKeys(ColumnKeys);
-	// The text search tests the name of the row for the Name key, whatever the name of the name column
-	ColumnKeys.Add(FName(TEXT("Name")));
-	// The path of the view, for a content source with no Path column, as the Path key of SAssetView
-	if (Hierarchy.IsSet())
-	{
-		ColumnKeys.Add(TedsContentBrowser::Private::PathSearchKey);
-	}
-	Search = MakeShared<TedsContentBrowser::Private::FContentSourceSearch>(ContentSource.ToSharedRef(), MoveTemp(ColumnKeys), *Storage);
+	Search = MakeShared<TedsContentBrowser::Private::FContentSourceSearch>(ContentSource.ToSharedRef(), *Storage);
 	if (IsPalette())
 	{
 		ReadPaletteContents();
@@ -3202,9 +3193,9 @@ TArray<FString> SNavigableContentView::GetPaletteBadgeQueries() const
 			return Queries;
 		}
 		// Only a path which matches the folder itself, as a folder of the tree, such as All, can have no path in the content source
-		const TOptional<UE::Editor::ContentBrowser::FSearchBadge> Badge = !FolderPath.IsEmpty()
-			? ContentSource->MakeSearchBadge(TEXTVIEW("path"), FolderPath) : TOptional<UE::Editor::ContentBrowser::FSearchBadge>();
-		if (Badge.IsSet() && Badge->PassesFilter && Badge->PassesFilter(Folder))
+		const TOptional<UE::Editor::ContentBrowser::FSearchFilter> PathFilter = !FolderPath.IsEmpty()
+			? ContentSource->MakeSearchFilter(TEXTVIEW("path"), FolderPath) : TOptional<UE::Editor::ContentBrowser::FSearchFilter>();
+		if (PathFilter.IsSet() && PathFilter->PassesFilter && PathFilter->PassesFilter(Folder))
 		{
 			PathQueries.AddUnique(TEXT("path:") + FolderPath);
 		}

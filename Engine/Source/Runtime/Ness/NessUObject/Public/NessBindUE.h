@@ -169,7 +169,7 @@ using TDefaultRange = TMemberSpec<T, DefaultRangeMax>;
 
 #define _UE_NESS_INDEX_MEMBER(M)			static M MemberAt(::Ness::TMemberIndex<__COUNTER__ - kBaseCount>);
 #define _UE_NESS_NAME_MEMBER(M, FLAGS)		static constexpr char Name_[] = #M; static constexpr ::Ness::UE::EMemberFlags Metadata_ = FLAGS;
-#define _UE_NESS_POINT_MEMBER(M)			static constexpr auto Pointer_ = &this_t::M; static constexpr ::int64 Offset_ = offsetof(this_t, M); static constexpr ::int64 Size_ = std::is_empty_v<decltype(this_t::M)> ? 0 : sizeof(this_t::M); // -V568
+#define _UE_NESS_POINT_MEMBER(M)			static constexpr auto Pointer_ = &this_t::M; static constexpr ::int64 Offset_ = offsetof(this_t, M); static constexpr ::int64 Size_ = std::is_empty_v<decltype(this_t::M)> ? 0 : sizeof(decltype(this_t::M));
 #define _UE_NESS_PLACE_MEMBER(OFFSET)		static constexpr ::int64 Offset_ = OFFSET;
 #define _UE_NESS_LIST_MEMBER(N, NS, S, M)	UE_NESS_MEMBER(M)
 #define _UE_NESS_LIST_MEMBERS(N, S, ...)	UE_NESS_BEGIN_MEMBERS(S) __VA_OPT__(_NESS_EXPAND(_NESS_REFLECT_THINGS(N, _UE_NESS_LIST_MEMBER, , S, __VA_ARGS__))) UE_NESS_END_MEMBERS()

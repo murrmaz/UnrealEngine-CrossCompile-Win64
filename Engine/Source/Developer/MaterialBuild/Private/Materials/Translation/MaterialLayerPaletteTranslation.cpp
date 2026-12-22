@@ -14,12 +14,12 @@
 #include "Materials/Translation/MaterialGraph.h"
 #include "Materials/Translation/MaterialModuleData.h"
 #include "Materials/Translation/MaterialTranslator_MIR.h"
-#include "Materials/Translation/MaterialUniformTableData.h"
+#include "Materials/Translation/MaterialUniforms.h"
 #include "MIR/MIRModule.h"
 #include "MIR/MIRValues.h"
 #include "StaticParameterSet.h"
 
-namespace MaterialTranslation::Private
+namespace MaterialTranslation
 {
 
 // Returns whether every entry of InEntries is a final material function instance, reporting the first that is not.
@@ -52,7 +52,7 @@ static bool BuildPaletteEntries(
 	TConstArrayView<TObjectPtr<UMaterialFunctionInterface>> InEntries,
 	const bool bInBlends,
 	UE::MaterialLayers::FLayerSignature const& InSignature,
-	TIndirectArray<FMaterialLayerBody>& InOutBodies,
+	TIndirectArray<Private::FMaterialLayerBody>& InOutBodies,
 	TArray<UMaterialFunctionInterface*>& InOutFunctions)
 {
 	TCHAR const* const KindName = bInBlends ? TEXT("blend") : TEXT("layer");
@@ -72,12 +72,12 @@ static bool BuildPaletteEntries(
 			return false;
 		}
 
-		FMaterialLayerBody* const Body = new FMaterialLayerBody();
+		Private::FMaterialLayerBody* const Body = new Private::FMaterialLayerBody();
 		InOutBodies.Add(Body);
 		InOutFunctions.Add(Entry);
 
 		const FString Name = FString::Printf(TEXT("%s%d"), bInBlends ? TEXT("Blend") : TEXT("Layer"), EntryIndex);
-		if (!BuildMaterialLayerBody(InOutEm, *Entry, Name, *Body))
+		if (!Private::BuildMaterialLayerBody(InOutEm, *Entry, Name, *Body))
 		{
 			InOutFrontend.AddError(nullptr, FString::Printf(TEXT("Material layer palette %s %d ('%s') failed to translate."), KindName, EntryIndex, *Entry->GetName()));
 			return false;
@@ -100,13 +100,13 @@ static bool BuildPaletteEntries(
 	return true;
 }
 
-bool EnsureMaterialLayerPaletteBuilt(FMaterialEmitter& InOutEm, UE::MaterialLayers::FLayerSignature const& InSignature)
+bool Private::EnsureMaterialLayerPaletteBuilt(FMaterialEmitter& InOutEm, UE::MaterialLayers::FLayerSignature const& InSignature)
 {
 	FMaterialGraph* const Graph = InOutEm.GetGraph();
 	check(Graph && Graph->Frontend);
 	FMaterialFrontend& Frontend = *Graph->Frontend;
 
-	FMaterialLayerPaletteBuild& Build = InOutEm.BuildUserData().GetOrSetNew<FMaterialLayerPaletteBuild>();
+	Private::FMaterialLayerPaletteBuild& Build = InOutEm.BuildUserData().GetOrSetNew<Private::FMaterialLayerPaletteBuild>();
 	if (Build.bAttemptedBuild)
 	{
 		return !Frontend.HasErrors();
@@ -162,7 +162,7 @@ bool EnsureMaterialLayerPaletteBuilt(FMaterialEmitter& InOutEm, UE::MaterialLaye
 	return true;
 }
 
-bool CheckMaterialLayerPaletteBuilt(FTranslation& InOutT)
+bool Private::CheckMaterialLayerPaletteBuilt(Private::FTranslation& InOutT)
 {
 	FStaticParameterSet const* const StaticParameters = InOutT.Params.StaticParameters;
 	if (!StaticParameters || StaticParameters->MaterialLayerPalette.IsEmpty())
@@ -175,7 +175,7 @@ bool CheckMaterialLayerPaletteBuilt(FTranslation& InOutT)
 		return false;
 	}
 
-	FMaterialLayerPaletteBuild const* const Build = InOutT.BuildUserData.Get<FMaterialLayerPaletteBuild>();
+	Private::FMaterialLayerPaletteBuild const* const Build = InOutT.BuildUserData.Get<Private::FMaterialLayerPaletteBuild>();
 	if (!Build || !Build->Expression)
 	{
 		InOutT.Frontend.AddError(nullptr, TEXT("The material has a material layer palette, it must have exactly one Dynamic Layers expression."));
@@ -186,19 +186,19 @@ bool CheckMaterialLayerPaletteBuilt(FTranslation& InOutT)
 }
 
 // Reports every read the layers and blends of the palette make that a layer cannot make.
-static void CheckMaterialLayerPaletteReads(FTranslation& InOutT)
+static void CheckMaterialLayerPaletteReads(Private::FTranslation& InOutT)
 {
-	FMaterialLayerPaletteBuild const* const Palette = InOutT.BuildUserData.Get<FMaterialLayerPaletteBuild>();
+	Private::FMaterialLayerPaletteBuild const* const Palette = InOutT.BuildUserData.Get<Private::FMaterialLayerPaletteBuild>();
 	if (!Palette || !Palette->bBodiesBuilt)
 	{
 		return;
 	}
 
-	for (TIndirectArray<FMaterialLayerBody> const* const Bodies : { &Palette->Layers, &Palette->Blends })
+	for (TIndirectArray<Private::FMaterialLayerBody> const* const Bodies : { &Palette->Layers, &Palette->Blends })
 	{
-		for (FMaterialLayerBody const& Body : *Bodies)
+		for (Private::FMaterialLayerBody const& Body : *Bodies)
 		{
-			CheckMaterialLayerBodyReads(InOutT, Body);
+			Private::CheckMaterialLayerBodyReads(InOutT, Body);
 		}
 	}
 }
@@ -206,9 +206,9 @@ static void CheckMaterialLayerPaletteReads(FTranslation& InOutT)
 // Checks that each layer and blend of the palette got the uniform table it gets when translated on its own
 // (TranslateMaterialLayer), which is what its layer buffers are filled from, and reports an error for each one that did
 // not. Needs the uniforms of the module registered.
-static void CheckMaterialLayerPaletteLayouts(FTranslation& InOutT)
+static void CheckMaterialLayerPaletteLayouts(Private::FTranslation& InOutT)
 {
-	FMaterialLayerPaletteBuild const* const Palette = InOutT.BuildUserData.Get<FMaterialLayerPaletteBuild>();
+	Private::FMaterialLayerPaletteBuild const* const Palette = InOutT.BuildUserData.Get<Private::FMaterialLayerPaletteBuild>();
 
 	// TranslateMaterialLayer checks that it runs on the game thread, as the update of the layer functions of a material does.
 	if (!Palette || !Palette->bBodiesBuilt)
@@ -216,11 +216,11 @@ static void CheckMaterialLayerPaletteLayouts(FTranslation& InOutT)
 		return;
 	}
 
-	const auto CheckBodies = [&InOutT](TIndirectArray<FMaterialLayerBody> const& InBodies, TConstArrayView<UMaterialFunctionInterface*> InFunctions, TCHAR const* InKindName)
+	const auto CheckBodies = [&InOutT](TIndirectArray<Private::FMaterialLayerBody> const& InBodies, TConstArrayView<UMaterialFunctionInterface*> InFunctions, TCHAR const* InKindName)
 	{
 		for (int32 EntryIndex = 0; EntryIndex < InBodies.Num(); ++EntryIndex)
 		{
-			FMaterialLayerBody const& Body = InBodies[EntryIndex];
+			Private::FMaterialLayerBody const& Body = InBodies[EntryIndex];
 			if (!Body.Function || !Body.TableData)
 			{
 				continue;
@@ -248,7 +248,7 @@ static void CheckMaterialLayerPaletteLayouts(FTranslation& InOutT)
 				continue;
 			}
 
-			if (!HaveSameMaterialLayerUniformLayout(Body.TableData->GetUniformTable(), Standalone.UniformLayout.UniformTable))
+			if (!Private::HaveSameMaterialLayerUniformLayout(Body.TableData->GetUniformTable(), Standalone.UniformLayout.UniformTable))
 			{
 				InOutT.Frontend.AddError(nullptr, FString::Printf(TEXT("Material layer palette %s %d ('%s') reads its uniforms differently in this material than on its own, so its layer buffers would not match the code of the material."), InKindName, EntryIndex, *InFunctions[EntryIndex]->GetName()));
 			}
@@ -259,7 +259,7 @@ static void CheckMaterialLayerPaletteLayouts(FTranslation& InOutT)
 	CheckBodies(Palette->Blends, Palette->BlendFunctions, TEXT("blend"));
 }
 
-void CheckMaterialLayerPalette(FTranslation& InOutT, const bool bInAnalyzed)
+void Private::CheckMaterialLayerPalette(Private::FTranslation& InOutT, const bool bInAnalyzed)
 {
 	// Checked whether the analysis succeeded or not, so a read a layer cannot make is what gets reported.
 	CheckMaterialLayerPaletteReads(InOutT);
@@ -269,13 +269,10 @@ void CheckMaterialLayerPalette(FTranslation& InOutT, const bool bInAnalyzed)
 	}
 }
 
-} // namespace MaterialTranslation::Private
 
-bool MaterialTranslation::RegisterDynamicLayersExpression(FMaterialEmitter& InOutEm, UMaterialExpression const& InExpression)
+bool RegisterDynamicLayersExpression(FMaterialEmitter& InOutEm, UMaterialExpression const& InExpression)
 {
-	using namespace MaterialTranslation::Private;
-
-	FMaterialLayerPaletteBuild& Build = InOutEm.BuildUserData().GetOrSetNew<FMaterialLayerPaletteBuild>();
+	Private::FMaterialLayerPaletteBuild& Build = InOutEm.BuildUserData().GetOrSetNew<Private::FMaterialLayerPaletteBuild>();
 	if (Build.Expression && Build.Expression != &InExpression)
 	{
 		return false;
@@ -283,5 +280,7 @@ bool MaterialTranslation::RegisterDynamicLayersExpression(FMaterialEmitter& InOu
 	Build.Expression = &InExpression;
 	return true;
 }
+
+} // namespace MaterialTranslation
 
 #endif // WITH_EDITOR

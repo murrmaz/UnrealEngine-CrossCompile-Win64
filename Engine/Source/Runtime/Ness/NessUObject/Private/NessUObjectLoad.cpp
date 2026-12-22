@@ -37,7 +37,7 @@ static constexpr uint32 PlansComplete = ~0u;
 static bool IsChildOf(FBindId Base, FStructSchemaHandle SchemaHandle, TConstArrayView<FStructId> LoadStructIds, /* in-out */ TMap<FBindId, bool>& Cache)
 {
 	check(LoadStructIds.IsValidIndex(SchemaHandle.Id.Idx));
-	const FBindId BindId(LoadStructIds[SchemaHandle.Id.Idx]);
+	const FBindId BindId{LoadStructIds[SchemaHandle.Id.Idx]};
 	if (bool* bCached = Cache.Find(BindId))
 	{
 		return *bCached;
@@ -51,7 +51,7 @@ static bool IsChildOf(FBindId Base, FStructSchemaHandle SchemaHandle, TConstArra
 
 	const FStructSchemaId SuperSchemaId = OptionalSuper.Id.Get();
 	check(LoadStructIds.IsValidIndex(SuperSchemaId.Idx));
-	const bool bIsChild = FBindId(LoadStructIds[SuperSchemaId.Idx]) == Base || IsChildOf(Base, { SuperSchemaId, SchemaHandle.Batch }, LoadStructIds, Cache);
+	const bool bIsChild = FBindId{LoadStructIds[SuperSchemaId.Idx]} == Base || IsChildOf(Base, { SuperSchemaId, SchemaHandle.Batch }, LoadStructIds, Cache);
 	return Cache.Emplace(BindId, bIsChild);
 }
 
@@ -261,7 +261,7 @@ FPackageBatchLoader::FPackageBatchLoader(const IPackageBatchResolver& InResolver
 		{
 			FByteReader PropertyBagIt(It.GrabSlice(NumBytes));
 			const FStructSchemaId Id = { PropertyBagIt.Grab<uint32>() };
-			check(FBindId(Batch.LoadStructIds[Id.Idx]) == GIds.Structs.PropertyBagMeta);
+			check(FBindId{Batch.LoadStructIds[Id.Idx]} == GIds.Structs.PropertyBagMeta);
 			PropertyBagViews.Add(FStructView::Make({ Id, Batch.MountedBatch }, PropertyBagIt, It.Peek()));
 		}
 	}
@@ -381,7 +381,7 @@ void FPackageBatchLoader::CacheParametricPropertySchemas(TConstArrayView<FStruct
 	for (FStructSchemaId SchemaId : PropertySchemas)
 	{
 		const FStructId Id = Batch.LoadStructIds[SchemaId.Idx];
-		if (GIds.Indexer.Resolve(Id).Name.IsParametric() && !GUE.Customs.FindStruct(FBindId(Id)))
+		if (GIds.Indexer.Resolve(Id).Name.IsParametric() && !GUE.Customs.FindStruct(FBindId{Id}))
 		{
 			GUE.Factories->Fields.BindFromSchema(FDualStructId(Id));
 			NoteSchemaBound();

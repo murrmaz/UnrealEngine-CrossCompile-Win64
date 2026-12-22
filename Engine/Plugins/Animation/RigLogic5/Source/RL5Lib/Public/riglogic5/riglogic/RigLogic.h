@@ -197,9 +197,10 @@ public:
     // rig is made of its closure: the LOD row of every member asset it names is read here, a fragment of the asset attached or
     // not, and a fragment of an asset it does not name is not read. Of a fragment declaring no LOD and stating no LOD sets no id
     // table is reserved and its Singleton units alone are compiled: no object of it is the rig's, and GUIToRaw finds a
-    // `guiMapping` it holds. A fragment one of whose chunks' sets holds a LOD
-    // at or past the number of LODs it declares, or two of whose chunks state one set holding a LOD, or that declares LODs and
-    // states no set holding one, is refused (UnknownLOD) before anything is sized by a set, here, by `validate`, at `reserve` and
+    // `guiMapping` it holds. Of a fragment declaring LODs whose stated sets hold none every chunk is a chunk stating no LOD,
+    // its id tables reserved as theirs are, and its Singleton units alone are compiled, standing at every LOD it declares. A
+    // fragment one of whose chunks' sets holds a LOD at or past the number of LODs it declares, or two of whose chunks state
+    // one set holding a LOD, is refused (UnknownLOD) before anything is sized by a set, here, by `validate`, at `reserve` and
     // at `compile`, whatever the precondition below: the rig bounds what it sizes by a set itself. A chunk whose stated set
     // holds no LOD a LOD of the rig evaluates the fragment at, which a composition's member LOD map can leave, is not the rig's:
     // no id table of it is reserved and no unit of it compiled, GUIToRaw's included, so an object or a `guiMapping` it alone
@@ -308,7 +309,8 @@ public:
     // dropped, and orders it once: where its LOD comes to have one or its steps change. `reserve` assigns the slot bases of every
     // (fragment, LOD) an id of `ids` names, each id table once and whichever unit of the (fragment, LOD) is reserved (one not
     // loaded at an earlier reserve is assigned by the first that finds it), lists each id's unit among the rig's (`resident`),
-    // where its `unitId`'s chunk states a LOD, and fills `reservation`, which it opens (`discard`), closing the opening it held
+    // where its `unitId`'s chunk states a LOD and, for a Singleton unit, whatever LODs the fragment declares, and fills
+    // `reservation`, which it opens (`discard`), closing the opening it held
     // of this rig. It changes no plan. A table takes the next base of its space in the order it is reserved, the highest chunk of
     // `ids` first: a host that reserves LOD by LOD from the coarsest, at each the chunks whose stated sets first hold a LOD it
     // evaluates the fragment at there (the chunks stating no LOD at the coarsest), the fragments of each LOD in the DNA's order,
@@ -328,7 +330,7 @@ public:
     // fragment states, or, under a type naming a module's Singleton unit, 0, which reserves no id table: one at or past the
     // chunks they name, or past 0 under a Singleton unit's type, is UnknownLOD, and so is one of a chunk whose set holds no LOD
     // a LOD of the rig evaluates the fragment at, under the pairing this call gives the fragment; a chunk stating no LOD is
-    // reserved like any and compiled by no module; a fragment stating no sets names no chunk, so every `unitId` of it is
+    // reserved like any and compiled by no module; a fragment stating no sets names no chunk, so any chunk id of it is
     // UnknownLOD. NotResident where the fragment's descriptor is listed and not loaded, at any unit id, its sets unread, and
     // where the slot widths of an id table an id's module compiles its unit from (`ModuleMetadata::unitTypes`) wait for a unit
     // listed and not loaded: under another module's reserve that table alone is left unassigned. Where the fragment's
@@ -388,7 +390,8 @@ public:
     // waits is the refusal of the link that would give the LOD its plan. A refusal of the plan (PortCycle - a cycle among the
     // units, or a read whose place no unit type the rig lists a unit of decides, that of a unit held back whose stage type's
     // listing a `retire` took included -, SlotWrittenByModule, ModuleRefused, the unit type it is over in `data`) leaves the plan
-    // its units and no link, the rig untouched, so the same link refuses again: the holder removes the plan's units of that type
+    // its units and no link, the rig untouched, so the same link refuses again; a PortCycle over a cycle among the units leaves
+    // in the plan the units `EvaluationPlan::cycles` names. The holder removes the plan's units of that type
     // (`EvaluationPlan::remove`), or every unit it holds where it holds none of that type, and links again, the sync point
     // retiring the removed ids behind the schedule; a plan holding none, refused over what a `retire` dropped, links once the
     // sync point retires the rig's units of that type as well. StalePlan for a plan holding another rig's units, NullArgument for

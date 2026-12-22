@@ -194,4 +194,12 @@ private:
 
 using MIR::FErrorContextScope;
 
+namespace MaterialTranslation::Private
+{
+
+// Returns the name of the input of Expression, empty if Input is not one of its inputs. Slow, only call when reporting an error.
+FName SlowFindInputName(UMaterialExpression* Expression, const FExpressionInput* Input);
+
+} // namespace MaterialTranslation::Private
+
 #endif // WITH_EDITOR

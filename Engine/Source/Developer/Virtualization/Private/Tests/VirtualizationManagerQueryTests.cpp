@@ -406,7 +406,7 @@ bool RunPullRetryCase(FAutomationTestBase& Test, bool bOtherPullSucceedsBetweenA
 
 		if (bOtherPullSucceedsBetweenAttempts)
 		{
-			Behaviour.OnPullFailed = [&System, OtherId = Other.GetRawHash()]() { System.PullData(OtherId); };
+			Behaviour.OnPullFailed = [SystemPtr = &System, OtherId = Other.GetRawHash()]() { SystemPtr->PullData(OtherId); };
 		}
 
 		bPassed = Test.TestEqual(TEXT("Pulled payload"), System.PullData(Retried.GetRawHash()).GetRawHash(), Retried.GetRawHash());

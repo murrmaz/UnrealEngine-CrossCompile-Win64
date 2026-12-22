@@ -30,23 +30,22 @@
 
 #include <dna3/DNA.h>
 #include <dna3/Fragment.h>
-#include <n2io/Filter.h>
 #include <riglogic5/riglogic/RigLogic.h>
 
 // The states and moves. Idle: nothing of the residency's in flight; a move launches one task through a locked image, or
 // none while the image answers none (a fetch whose locked image ended, another residency's lock) and waits for it.
 // Reading: the task in flight holds the image's one locked image until the take on the game thread: behind its fetch,
 // whose reads it commits first, the unit layout gate over the units fetched, then the rig, its names unless every mesh
-// told ahead of it maps by its cooked record, and the mappings; a pass of an arrival; or an unload alone. One move per Advance; a take leaves the residency Idle. A first use changes no standing
+// reported ahead of it maps by its cooked record, and the mappings; a pass of an arrival; or an unload alone. One move per Advance; a take leaves the residency Idle. A first use changes no standing
 // rig, so its ended task is taken by the first KeepAlive or Advance that finds it ended, and the Bind behind that
 // KeepAlive binds the rig in the same frame: one frame end from the ask to the first evaluation, the launch's; the
-// unload behind the take and the pass Map of a mesh told while the task was out are the first Advance's behind it.
+// unload behind the take and the pass Map of a mesh reported while the task was out are the first Advance's behind it.
 // A streamed image with no rig is fetched, once whatever the number of nodes, for the window the finest LOD in use is
 // evaluated from: its LOD and every coarser one, each fragment from the own LOD they evaluate it at. Behind the take
 // the units are unloaded - or, while a finer LOD is in use, behind its arrival's - but the Required units, which no unload
 // drops. A LOD in use finer than the rig's first LOD fetches what the window from it adds to the rig's - the units at the
 // LODs it adds and, where the rig reads its names, the units they are read from over the whole window -, issued at the
-// KeepAlive that tells it
+// KeepAlive that reports it
 // where the residency is Idle, else at the frame end that finds it due, and the units arrive into the same rig: gated
 // behind the fetch, reserved, compiled, amended into the arrival's plan and linked, every live holder mapped anew, then
 // scheduled and published - each pass on the task, each change of the rig (reserve, schedule, retire) at a frame end:
@@ -71,46 +70,21 @@ namespace UE::RL5Module::Private
 	static TAutoConsoleVariable<float> CVarResidencyEvictionDelay(
 		TEXT("a.RigLogic5.ResidencyEvictionDelay"),
 		2.0f,
-		TEXT("Seconds a mesh LOD stays in use behind the last frame a RigLogic 5 node's update told it in: a LOD in use keeps its units and is fetched for; one out of use starts no fetch.\n")
-		TEXT("In use means updated, not evaluated: a component evaluated and not updated tells nothing; one updated and not drawn keeps its LOD.\n")
+		TEXT("Seconds a mesh LOD stays in use behind the last frame a RigLogic 5 node's update reported it in: a LOD in use keeps its units and is fetched for; one out of use starts no fetch.\n")
+		TEXT("In use means updated, not evaluated: a component evaluated and not updated reports nothing; one updated and not drawn keeps its LOD.\n")
 		TEXT("A rig no LOD is in use for is evicted that long behind the last frame one was, once nothing holds it and a node has taken it or no component that asked for it lives.\n")
-		TEXT("Under WhenUnused, the LODs finer than every LOD in use are retired at a frame's end and fetched again at the next update that tells them: a component updated less often than this, or a hitch longer than it, retires and brings back its finer LODs.\n")
-		TEXT("0 or less: a LOD is in use through the frames it is told in alone; under WhenUnused a LOD is retired at a frame's end it is not told in and fetched again at the next update.\n")
+		TEXT("Under WhenUnused, the LODs finer than every LOD in use are retired at a frame's end and fetched again at the next update that reports them: a component updated less often than this, or a hitch longer than it, retires and brings back its finer LODs.\n")
+		TEXT("0 or less: a LOD is in use through the frames it is reported in alone; under WhenUnused a LOD is retired at a frame's end it is not reported in and fetched again at the next update.\n")
 		TEXT("Overrides the project setting RigLogic 5 > Residency > Residency Eviction Delay."),
 		ECVF_Default);
 
 	static TAutoConsoleVariable<float> CVarResidencyRetryDelay(
 		TEXT("a.RigLogic5.ResidencyRetryDelay"),
 		5.0f,
-		TEXT("Seconds behind a fetch that did not bring every unit it asked of a streamed DNA3 image before it is issued again, while a LOD of the rig is in use.\n")
-		TEXT("0: never.\n")
+		TEXT("Seconds behind a fetch that did not bring every unit it asked of a streamed DNA3 image before it is issued again, while a LOD of the rig is in use; the residency rests through the wait.\n")
+		TEXT("0 or less: never issued again, and the residency rests. A change of the value is read at the residency's next visit: at the latest the first frame end an eviction delay behind the change.\n")
 		TEXT("Overrides the project setting RigLogic 5 > Residency > Residency Retry Delay."),
 		ECVF_Default);
-
-	// Of the units a rig whose names are read asks (FRL5ResidencyTask::MakeRigUnits, the cook's filter of a Compiled
-	// layout), those the names are read from: a fragment the rig evaluates at no LOD asks none, and a Compiled cook keeps
-	// no bytes of them.
-	struct FRigNamesUnits final : public n2io::ImageFilter
-	{
-		explicit FRigNamesUnits(TUniquePtr<const n2io::ImageFilter>&& InRigUnits)
-			: RigUnits(MoveTemp(InRigUnits))
-			, RigNames(RigNamesUnitTypes, UE_ARRAY_COUNT(RigNamesUnitTypes))
-		{
-		}
-
-		virtual bool isUnitNeeded(const n2io::UnitQuery& unit, const n2io::FilterContext* context) const override
-		{
-			return RigNames.holdsType(unit.type) && RigUnits->isUnitNeeded(unit, context);
-		}
-
-		virtual bool isUnitRangeNeeded(const n2io::UnitRangeQuery& range, const n2io::FilterContext* context) const override
-		{
-			return RigNames.holdsType(range.type) && RigUnits->isUnitRangeNeeded(range, context);
-		}
-
-		const TUniquePtr<const n2io::ImageFilter> RigUnits;
-		const n2io::UnitTypeFilter RigNames;
-	};
 }
 
 TOptional<FRL5ResidencyStats> UE::RL5Module::GetResidencyStats(const UDNA3Asset& Asset)
@@ -126,16 +100,25 @@ float FRL5Residency::GetEvictionDelaySeconds()
 	return UE::RL5Module::Private::CVarResidencyEvictionDelay.GetValueOnGameThread();
 }
 
-TSharedRef<FRL5Residency> FRL5Residency::Create(const TSharedRef<FDNA3Image>& Image, const FRL5Configuration& Configuration, EDNA3ResidencyPolicy Policy, EDNA3EvictionPolicy Eviction, rl5::UnitRepresentation Representation, const FString& Name, const FDNA3LODLimit* LODLimit)
+float FRL5Residency::GetRetryDelaySeconds()
 {
-	return MakeShareable(new FRL5Residency(Image, Configuration, Policy, Eviction, Representation, Name, LODLimit != nullptr ? *LODLimit : FDNA3LODLimit()));
+	return UE::RL5Module::Private::CVarResidencyRetryDelay.GetValueOnGameThread();
 }
 
-FRL5Residency::FRL5Residency(const TSharedRef<FDNA3Image>& InImage, const FRL5Configuration& InConfiguration, EDNA3ResidencyPolicy InPolicy, EDNA3EvictionPolicy InEviction, rl5::UnitRepresentation InRepresentation, const FString& InName, const FDNA3LODLimit& InLODLimit)
+TSharedRef<FRL5Residency> FRL5Residency::Create(const TSharedRef<FDNA3Image>& Image, const FRL5Configuration& Configuration, EDNA3ResidencyPolicy Policy, EDNA3EvictionPolicy Eviction, EDNA3ReadAheadPolicy ReadAhead, rl5::UnitRepresentation Representation, const FString& Name, const FDNA3LODLimit* LODLimit,
+	const TSharedPtr<FRL5FrameEndDue>& FrameEndDue)
+{
+	const TSharedRef<FRL5Residency> Made = MakeShareable(new FRL5Residency(Image, Configuration, Policy, Eviction, ReadAhead, Representation, Name, LODLimit != nullptr ? *LODLimit : FDNA3LODLimit()));
+	Made->FrameEndDue = FrameEndDue;
+	return Made;
+}
+
+FRL5Residency::FRL5Residency(const TSharedRef<FDNA3Image>& InImage, const FRL5Configuration& InConfiguration, EDNA3ResidencyPolicy InPolicy, EDNA3EvictionPolicy InEviction, EDNA3ReadAheadPolicy InReadAhead, rl5::UnitRepresentation InRepresentation, const FString& InName, const FDNA3LODLimit& InLODLimit)
 	: Image(InImage)
 	, Configuration(InConfiguration)
 	, Policy(InPolicy)
 	, Eviction(InEviction)
+	, ReadAhead(InReadAhead)
 	, Representation(InRepresentation)
 	, Name(InName)
 	, LODLimit(InLODLimit)
@@ -253,15 +236,178 @@ bool FRL5Residency::IsRigHeld() const
 	return Rig.IsValid() && !Rig.IsUnique();
 }
 
-uint32 FRL5Residency::GetBindGeneration() const
-{
-	return BindGeneration;
-}
-
-void FRL5Residency::AdvanceBindGeneration()
+void FRL5Residency::ListBoundNode(const TSharedRef<FRL5BoundNode>& BoundNode)
 {
 	check(IsInGameThread());
-	++BindGeneration;
+	// Listed ahead of the bind's reads: no change ahead of this escapes it.
+	BoundNode->Residency = AsWeak();
+	KeptAlive.AddBoundNode(BoundNode);
+}
+
+void FRL5Residency::RemoveBoundNode(FRL5BoundNode& BoundNode)
+{
+	check(IsInGameThread());
+	KeptAlive.RemoveBoundNode(BoundNode);
+	BoundNode.Residency.Reset();
+	MarkFrameEndDue();
+}
+
+void FRL5Residency::MarkRebindDue()
+{
+	check(IsInGameThread());
+	ForTestRecord([](FStepRecord& Record) { ++Record.NumRebindsAsked; });
+	KeptAlive.MarkRebindDue();
+	MarkFrameEndDue();
+}
+
+void FRL5Residency::MarkFrameEndDue()
+{
+	if (FrameEndDue.IsValid() && !FrameEndListing.bListed)
+	{
+		FrameEndListing.bListed = true;
+		FrameEndDue->Residencies.Add(AsWeak());
+	}
+}
+
+void FRL5Residency::LeaveFrameEnds()
+{
+	FrameEndDue.Reset();
+	FrameEndListing = FRL5FrameEndListing();
+}
+
+bool FRL5Residency::IsOnFrameEnds() const
+{
+	return FrameEndDue.IsValid();
+}
+
+bool FRL5Residency::IsQuiet(double WallSeconds) const
+{
+	if (Task.IsInFlight() || Image->HasFetchInFlight() || IsStreamingRequestRead())
+	{
+		return false;
+	}
+	const TOptional<FRL5MeshLOD> Finest = KeptAlive.GetFinest();
+	// No rig and nothing fetched: AdvanceIdle has no move before a LOD is reported, nor, a LOD in use, behind a refusal - the
+	// rig's or the unit layout's, Resident with no miss to retry - which stands for the residency's life. Beside a retry
+	// held off or with nothing to fetch again, AdvanceIdle moves to a map pass, a LOD retire, the rig's eviction once no LOD
+	// is in use; an unload waits for no miss (IsUnloadDue).
+	return IsSteady(Finest) || (!Rig.IsValid() && !Fetch.bFetched && (!Finest.IsSet() || (Fetch.Status == ERL5ImageFetch::Resident && !Fetch.bMissed)))
+		|| IsRigKeptWithNoLODInUse(Finest)
+		|| (Finest.IsSet() && ImageResult && (IsRetryHeldOff(WallSeconds) || (Fetch.bMissed && !HasRetryWork(Finest))) && !IsMapPassDue(Finest, true) && !IsRetireDue(Finest));
+}
+
+bool FRL5Residency::IsRigKeptWithNoLODInUse(TOptional<FRL5MeshLOD> Finest) const
+{
+	// AdvanceIdle's one move left is the rig's eviction, which waits for its holders or its askers' end; one with a pass Map
+	// due or units to unload is not at rest.
+	return !Finest.IsSet() && !Fetch.bFetched && Rig.IsValid() && !IsMapPassDue(Finest, false) && IsRigKept();
+}
+
+bool FRL5Residency::IsMapPassDue(TOptional<FRL5MeshLOD> Finest, bool bRetryHeldOff) const
+{
+	if (!Rig.IsValid() || !Rig->bHolderAddedUnmapped)
+	{
+		return false;
+	}
+	if (!bRetryHeldOff && Finest.IsSet())
+	{
+		return true;
+	}
+	// One whose pass reads the names holds the pass whole off.
+	for (const TPair<TObjectKey<const USkeletalMesh>, FRL5PublishedMapping>& Each : Rig->Holders)
+	{
+		if (IsHolderUnmapped(Each.Value) && ReadsNames(Each.Value.Record))
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+bool FRL5Residency::IsHolderUnmapped(const FRL5PublishedMapping& Holder) const
+{
+	return !Holder.Mapping.IsValid() && !Holder.bNoNames;
+}
+
+bool FRL5Residency::ReadsNames(const TOptional<FRL5RecordVerdict>& Record) const
+{
+	return Rig.IsValid() && Rig->GetNames() == nullptr && bImageHoldsNames && !bArrivalRefused && Record.IsSet() && Record->HasError();
+}
+
+bool FRL5Residency::IsRigKept() const
+{
+	return IsRigHeld() || (!bRigTaken && KeptAlive.HasLiveNode());
+}
+
+bool FRL5Residency::IsRetryHeldOff(double WallSeconds) const
+{
+	if (!Fetch.bMissed)
+	{
+		return false;
+	}
+	const float RetryDelay = GetRetryDelaySeconds();
+	return RetryDelay <= 0.0f || WallSeconds - Fetch.MissedSeconds < RetryDelay;
+}
+
+bool FRL5Residency::HasRetryWork(TOptional<FRL5MeshLOD> Finest) const
+{
+	return Finest.IsSet() && (!Rig.IsValid() || IsArrivalDue(Finest) || Rig->bHolderAddedUnmapped);
+}
+
+double FRL5Residency::GetNextRetrySeconds() const
+{
+	const float RetryDelay = GetRetryDelaySeconds();
+	return Fetch.bMissed && RetryDelay > 0.0f && HasRetryWork(KeptAlive.GetFinest()) ? Fetch.MissedSeconds + RetryDelay : TNumericLimits<double>::Max();
+}
+
+double FRL5Residency::GetNextSampleSeconds(double NowSeconds) const
+{
+	// A node letting go of the rig or ending lists the residency; a holder that lists nothing - a task's result the release
+	// ends, a caller's own reference - is found one eviction delay behind the visit.
+	if (IsRigKeptWithNoLODInUse(KeptAlive.GetFinest()))
+	{
+		return FMath::Min(KeptAlive.GetNextSampleSeconds(), NowSeconds + static_cast<double>(FMath::Max(GetEvictionDelaySeconds(), 0.0f)));
+	}
+	return KeptAlive.GetNextSampleSeconds();
+}
+
+bool FRL5Residency::IsStreamingRequestRead() const
+{
+	return ReadAhead == EDNA3ReadAheadPolicy::WhenMeshStreams && Rig.IsValid() && Image->IsStreamed() && !bArrivalRefused && KeptAlive.HasBoundNodeInUse() && Rig->GetFirstLOD().Value > Rig->GetLODLimit().Min;
+}
+
+TOptional<FRL5MeshStreamingState> FRL5Residency::GetStreamingState(const USkeletalMesh& Mesh) const
+{
+#if WITH_DEV_AUTOMATION_TESTS
+	if (TestStreamingState.IsSet())
+	{
+		return TestStreamingState;
+	}
+#endif
+	// The game thread's copy, coherent there; cleared where the mesh has no render resources.
+	return ToMeshStreamingState(Mesh.GetStreamableResourceState());
+}
+
+void FRL5Residency::ReportStreamingRequest()
+{
+	check(IsInGameThread());
+	if (!IsStreamingRequestRead())
+	{
+		return;
+	}
+	TOptional<FRL5MeshLOD> Requested;
+	for (const TPair<TObjectKey<const USkeletalMesh>, FRL5PublishedMapping>& Each : Rig->Holders)
+	{
+		const USkeletalMesh* Mesh = Each.Key.ResolveObjectPtr();
+		// The coarsest LOD's report: the request alone where it is finer than the resident LODs.
+		const FRL5MeshLOD Reported = LODToReportOf(FRL5MeshLOD{CoarsestLOD}, Mesh != nullptr ? GetStreamingState(*Mesh) : TOptional<FRL5MeshStreamingState>());
+		if (Reported.Value != CoarsestLOD && (!Requested.IsSet() || Reported.Value < Requested->Value))
+		{
+			Requested = Reported;
+		}
+	}
+	// Ahead of the Advance, whose Sample finds it in use and whose arrival, where one is due, the walk's gate holds.
+	KeptAlive.ReportLOD(Requested, nullptr);
 }
 
 void FRL5Residency::RefuseRig(const rl5::Result& Refused)
@@ -269,11 +415,11 @@ void FRL5Residency::RefuseRig(const rl5::Result& Refused)
 	check(IsInGameThread());
 	RigResult = Refused;
 	Fetch.Status = ERL5ImageFetch::Resident;
-	++BindGeneration;
+	MarkRebindDue();
 	UE_LOGF(LogRL5, Error, "%ls: the rig was refused: %ls", *Name, *UE::RL5Module::Private::DescribeCompiledOnlyRefusal(RigResult));
 }
 
-bool FRL5Residency::Advance(double NowSeconds, const FRL5FrameEnd* FrameEnd)
+bool FRL5Residency::Advance(double NowSeconds, double WallSeconds, const FRL5FrameEnd* FrameEnd, TOptional<UE::Tasks::FTaskEvent>* Gate)
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(FRL5Residency::Advance);
 	check(IsInGameThread());
@@ -288,49 +434,53 @@ bool FRL5Residency::Advance(double NowSeconds, const FRL5FrameEnd* FrameEnd)
 		{
 			return true;
 		}
-		bTaken = TakeCompletedTask(NowSeconds, FrameEnd);
+		bTaken = TakeCompletedTask(WallSeconds, FrameEnd, Gate);
 		if (!bTaken || Task.IsInFlight())
 		{
 			return bTaken;
 		}
 	}
-	return AdvanceIdle(NowSeconds, FrameEnd) || bTaken;
+	return AdvanceIdle(WallSeconds, FrameEnd, Gate) || bTaken;
 }
 
-bool FRL5Residency::AdvanceIdle(double NowSeconds, const FRL5FrameEnd* FrameEnd)
+bool FRL5Residency::AdvanceIdle(double WallSeconds, const FRL5FrameEnd* FrameEnd, TOptional<UE::Tasks::FTaskEvent>* Gate)
 {
 	using namespace UE::RL5Module::Private;
 
 	const TOptional<FRL5MeshLOD> Finest = KeptAlive.GetFinest();
+	if (IsSteady(Finest))
+	{
+		return false;
+	}
+	ForTestRecord([](FStepRecord& Record) { ++Record.NumUnsteadyAdvances; });
 	const bool bExpired = !Finest.IsSet();
 	// Units in flight under a fetch whose locked image ended are that fetch's to bring.
 	if (Image->HasFetchInFlight())
 	{
 		return false;
 	}
-	const float RetryDelay = CVarResidencyRetryDelay.GetValueOnGameThread();
-	const bool bRetryWaits = Fetch.bMissed && (RetryDelay <= 0.0f || NowSeconds - Fetch.MissedSeconds < RetryDelay);
+	const bool bRetryHeldOff = IsRetryHeldOff(WallSeconds);
 	// The holders are listed behind an AddHolder of one with no mapping alone: a frame's end with none lists nothing.
-	if (Rig.IsValid() && Rig->bHolderAddedUnmapped)
+	if (IsMapPassDue(Finest, bRetryHeldOff))
 	{
 		FRL5HolderListing Unmapped = ListLiveHolders(ERL5HolderFilter::Unmapped);
 		if (Unmapped.HolderKeys.Num() == 0)
 		{
 			Rig->bHolderAddedUnmapped = false;
 		}
-		else if (LaunchMapPass(Image->TryLockToFetch(), Rig->GetFirstLOD(), MoveTemp(Unmapped), bRetryWaits))
+		else if (LaunchMapPass(Image->TryLockToFetch(), Rig->GetFirstLOD(), MoveTemp(Unmapped), Gate))
 		{
 			// Every holder unmapped now is in the pass, whose publish maps it; one added behind sets the flag again.
 			Rig->bHolderAddedUnmapped = false;
 			return true;
 		}
-		// Not launched, the flag standing: the moves below are not held off by a pass that waits.
+		// Not launched - the image's lock is another's -, the flag standing: the moves below are not held off by it.
 	}
 	// Decided ahead of the unload, which it holds off: the units the names are read from, which its fetch brings over the
 	// whole window, are not read again while resident, and a missed one's units are kept for the fetch behind it.
-	if (Rig.IsValid() && IsArrivalDue(Finest) && !bRetryWaits)
+	if (Rig.IsValid() && IsArrivalDue(Finest) && !bRetryHeldOff)
 	{
-		return LaunchArrival(ToRigLOD(Finest.GetValue(), Rig->GetLODLimit()));
+		return LaunchArrival(ToRigLOD(Finest.GetValue(), Rig->GetLODLimit()), Gate);
 	}
 	if (IsUnloadDue())
 	{
@@ -339,10 +489,10 @@ bool FRL5Residency::AdvanceIdle(double NowSeconds, const FRL5FrameEnd* FrameEnd)
 		{
 			return false;
 		}
-		LaunchTask(MoveTemp(Locked), EFetch::None, TOptional<FFirstUse>(), TOptional<FRL5ResidencyUpdate>());
+		LaunchTask(MoveTemp(Locked), EFetch::None, TOptional<FFirstUse>(), TOptional<FRL5ResidencyUpdate>(), Gate);
 		return true;
 	}
-	if (FrameEnd != nullptr && !bExpired && EvictUnusedLODs(*FrameEnd))
+	if (FrameEnd != nullptr && !bExpired && EvictUnusedLODs(*FrameEnd, Gate))
 	{
 		return true;
 	}
@@ -355,12 +505,26 @@ bool FRL5Residency::AdvanceIdle(double NowSeconds, const FRL5FrameEnd* FrameEnd)
 	{
 		return true;
 	}
-	// A whole image has nothing to fetch: its KeepAlive launches the task.
-	if (!Image->IsStreamed() || bExpired || Fetch.Status == ERL5ImageFetch::Resident || bRetryWaits)
+	if (bExpired || Fetch.Status == ERL5ImageFetch::Resident || bRetryHeldOff)
 	{
 		return false;
 	}
-	return LaunchFirstUse();
+	// A whole image fetches nothing: its KeepAlive launches its task, and so does the advance behind a fallback to Source.
+	if (!Image->IsStreamed())
+	{
+		LaunchWholeImagesTask(Gate);
+		return Task.IsInFlight();
+	}
+	return LaunchFirstUse(Gate);
+}
+
+bool FRL5Residency::IsSteady(TOptional<FRL5MeshLOD> Finest) const
+{
+	if (!Rig.IsValid() || !Finest.IsSet() || Fetch.Status != ERL5ImageFetch::Resident || Fetch.bFetched || Fetch.bMissed || !ImageResult || Rig->bHolderAddedUnmapped)
+	{
+		return false;
+	}
+	return !IsArrivalDue(Finest) && !IsRetireDue(Finest);
 }
 
 const FDNA3LODLimit& FRL5Residency::HoldLODLimit(const FDNA3LockedImage& Locked)
@@ -379,16 +543,14 @@ const FDNA3LODLimit& FRL5Residency::HoldLODLimit(const FDNA3LockedImage& Locked)
 	return LODLimit;
 }
 
-bool FRL5Residency::LaunchFirstUse()
+bool FRL5Residency::LaunchFirstUse(TOptional<UE::Tasks::FTaskEvent>* Gate)
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(FRL5Residency::LaunchFirstUse);
 	FDNA3ImageLock<UE::DNA3Module::FMutableResidency> Locked = Image->TryLockToFetch();
 	if (!Locked.IsValid())
 	{
 		return false;
 	}
-	// The one rule a holder's fallback follows: an image that holds the names' units of the fragments the rig evaluates
-	// reads them for a mesh no record maps. Read from the inline units and the manifest alone.
-	bImageHoldsNames = Locked->HoldsBytesOf(MakeUnique<UE::RL5Module::Private::FRigNamesUnits>(FRL5ResidencyTask::MakeRigUnits(FDNA3Module::Get().GetImageExtension(), Locked, Configuration, Representation, true)).Get());
 	// Units an earlier fetch brought and no unload dropped are validated with the window's: the rig reads every unit
 	// resident. Eager asks the finest LOD the limit evaluates.
 	const FDNA3LODLimit& Held = HoldLODLimit(Locked);
@@ -400,13 +562,13 @@ bool FRL5Residency::LaunchFirstUse()
 	FirstUse.FirstLOD = Fetch.FirstLOD;
 	FirstUse.LODLimit = Held;
 	FirstUse.Representation = Representation;
-	FirstUse.bImageHoldsNames = bImageHoldsNames;
 	FirstUse.Meshes = MoveTemp(ClaimedMeshes);
-	LaunchTask(MoveTemp(Locked), EFetch::Window, MoveTemp(FirstUse), TOptional<FRL5ResidencyUpdate>());
+	TRACE_CPUPROFILER_EVENT_SCOPE(RL5Launch_Task);
+	LaunchTask(MoveTemp(Locked), EFetch::Window, MoveTemp(FirstUse), TOptional<FRL5ResidencyUpdate>(), Gate);
 	return true;
 }
 
-bool FRL5Residency::LaunchArrival(FRL5RigLOD WindowFirstLOD)
+bool FRL5Residency::LaunchArrival(FRL5RigLOD WindowFirstLOD, TOptional<UE::Tasks::FTaskEvent>* Gate)
 {
 	check(IsInGameThread());
 	if (Task.IsInFlight() || !Rig.IsValid())
@@ -427,7 +589,7 @@ bool FRL5Residency::LaunchArrival(FRL5RigLOD WindowFirstLOD)
 	Arrival.bReadsNames = Rig->GetNames() != nullptr;
 	Fetch.FirstLOD = WindowFirstLOD;
 	Fetch.bFetched = true;
-	LaunchTask(MoveTemp(Locked), EFetch::Window, TOptional<FFirstUse>(), MoveTemp(Arrival));
+	LaunchTask(MoveTemp(Locked), EFetch::Window, TOptional<FFirstUse>(), MoveTemp(Arrival), Gate);
 	return true;
 }
 
@@ -443,7 +605,7 @@ void FRL5Residency::LaunchArrivalAt(FRL5MeshLOD MeshLOD)
 	}
 	if (IsArrivalDue(TOptional<FRL5MeshLOD>(MeshLOD)))
 	{
-		LaunchArrival(ToRigLOD(MeshLOD, Rig->GetLODLimit()));
+		LaunchArrival(ToRigLOD(MeshLOD, Rig->GetLODLimit()), nullptr);
 	}
 }
 
@@ -451,6 +613,12 @@ bool FRL5Residency::IsArrivalDue(TOptional<FRL5MeshLOD> FinestLOD) const
 {
 	return Rig.IsValid() && Image->IsStreamed() && !bArrivalRefused && FinestLOD.IsSet()
 		&& ToRigLOD(FinestLOD.GetValue(), Rig->GetLODLimit()).Value < Rig->GetFirstLOD().Value;
+}
+
+bool FRL5Residency::IsRetireDue(TOptional<FRL5MeshLOD> FinestLOD) const
+{
+	return Rig.IsValid() && Eviction == EDNA3EvictionPolicy::WhenUnused && Image->IsStreamed() && !bArrivalRefused && FinestLOD.IsSet()
+		&& ToRigLOD(FinestLOD.GetValue(), Rig->GetLODLimit()).Value > Rig->GetFirstLOD().Value;
 }
 
 bool FRL5Residency::IsUnloadDue() const
@@ -464,13 +632,13 @@ bool FRL5Residency::IsUnloadDue() const
 bool FRL5Residency::EvictUnusedRig()
 {
 	// Drops the rig itself - its reference to the release's worker, the fetch Pending - and unloads no unit.
-	if (!Rig.IsValid() || IsRigHeld() || (!bRigTaken && KeptAlive.HasLiveComponent()))
+	if (!Rig.IsValid() || IsRigKept())
 	{
 		return false;
 	}
 	ReleaseOnAWorker(MoveTemp(Rig));
 	Fetch.Status = ERL5ImageFetch::Pending;
-	++BindGeneration;
+	MarkRebindDue();
 	KeptAlive.EmptyComponents();
 	// An arrival's miss ends with the rig.
 	Fetch.bMissed = false;
@@ -479,33 +647,49 @@ bool FRL5Residency::EvictUnusedRig()
 	return true;
 }
 
-void FRL5Residency::KeepAlive(TOptional<FRL5MeshLOD> MeshLOD, USkeletalMeshComponent* Component, const USkeletalMesh* Mesh)
+void FRL5Residency::KeepAlive(TOptional<FRL5MeshLOD> MeshLOD, USkeletalMeshComponent* Component, const USkeletalMesh* Mesh, FRL5BoundNode* BoundNode)
 {
 	check(IsInGameThread());
-	// Ahead of the claim and of the tell's early return: the take hangs on no node's order in the frame.
-	if (Task.IsInFlight() && Task.GetTaskInFlight() == ETask::FirstUse && Task.IsComplete())
+	// The frame end behind a report stamps it, and samples a bound node's LOD reported anew.
+	MarkFrameEndDue();
+	if (BoundNode != nullptr && MeshLOD.IsSet())
 	{
-		TakeCompletedTask(FPlatformTime::Seconds(), nullptr);
+		ForTestRecord([](FStepRecord& Record) { ++Record.NumBoundNodeReports; });
 	}
-	// A mesh told ahead of the rig, its first use's task out included, is the take's to hold; one whose rig is made, or
+	// Ahead of the claim and of the report's early return: the take hangs on no node's order in the frame.
+	TakeCompletedFirstUse();
+	// A mesh reported ahead of the rig, its first use's task out included, is the take's to hold; one whose rig is made, or
 	// whose task out is another's, is mapped by the pass behind its node's bind.
 	if (Mesh != nullptr && !Rig.IsValid() && (!Task.IsInFlight() || Task.GetTaskInFlight() == ETask::FirstUse) && Fetch.Status != ERL5ImageFetch::Resident
 		&& !ClaimedMeshes.ContainsByPredicate([Mesh](const FClaimedMesh& Each) { return Each.Mesh.Get() == Mesh; }))
 	{
 		ClaimedMeshes.Add(FClaimedMesh{Mesh, FRL5MeshCapture::Read(*Mesh)});
 	}
-	// No LOD told launches nothing: no first use, arrival or whole image's task is made for a LOD not known to be in use.
-	if (!KeptAlive.Tell(MeshLOD, Component))
+	// No LOD reported launches nothing: no first use, arrival or whole image's task is made for a LOD not known to be in use.
+	if (!KeptAlive.ReportLOD(MeshLOD, Component, BoundNode))
 	{
 		return;
 	}
-	const FRL5MeshLOD Told{FMath::Max(MeshLOD->Value, 0)};
+	const FRL5MeshLOD Reported{FMath::Max(MeshLOD->Value, 0)};
 	const TOptional<FRL5MeshLOD> Finest = KeptAlive.GetFinest();
-	if (!Finest.IsSet() || Told.Value < Finest->Value)
+	if (!Finest.IsSet() || Reported.Value < Finest->Value)
 	{
-		LaunchArrivalAt(Told);
+		LaunchArrivalAt(Reported);
 	}
-	LaunchWholeImagesTask();
+	LaunchWholeImagesTask(nullptr);
+}
+
+void FRL5Residency::TakeCompletedFirstUse()
+{
+	if (!Task.IsInFlight() || Task.GetTaskInFlight() != ETask::FirstUse || !Task.IsComplete())
+	{
+		return;
+	}
+	if (UE::RL5Module::Private::DeferredToCommit([this] { return [Self = AsShared()] { Self->TakeCompletedFirstUse(); }; }))
+	{
+		return;
+	}
+	TakeCompletedTask(FPlatformTime::Seconds(), nullptr, nullptr);
 }
 
 void FRL5Residency::OnEndFrame(double NowSeconds)
@@ -518,8 +702,9 @@ void FRL5Residency::WaitForTask()
 	Task.Wait();
 }
 
-bool FRL5Residency::JoinEvaluations()
+bool FRL5Residency::JoinEvaluations(TOptional<UE::Tasks::FTaskEvent>* Gate)
 {
+	FRL5ResidencyTask::TriggerGate(Gate);
 	return KeptAlive.JoinEvaluations([this](uint32 NumJoined) { ForTestRecord([NumJoined](FStepRecord& Record) { Record.NumComponentsJoined += NumJoined; }); });
 }
 
@@ -559,14 +744,14 @@ void FRL5Residency::Purge()
 	// changes nothing a Bind finds.
 	if (Rig.IsValid() && Rig->Purge())
 	{
-		++BindGeneration;
+		MarkRebindDue();
 	}
 	ClaimedMeshes.RemoveAll([](const FClaimedMesh& Each) { return !Each.Mesh.IsValid(); });
-	// Pruned alone: the hold of bRigTaken ends with its askers' lives, never at the collector's call.
+	// The askers whose evaluations a move of the residency joins: a collected one is dropped.
 	KeptAlive.PruneComponents();
 }
 
-void FRL5Residency::LaunchWholeImagesTask()
+void FRL5Residency::LaunchWholeImagesTask(TOptional<UE::Tasks::FTaskEvent>* Gate)
 {
 	if (!Image->IsStreamed() && !Task.IsInFlight() && Fetch.Status != ERL5ImageFetch::Resident)
 	{
@@ -575,33 +760,30 @@ void FRL5Residency::LaunchWholeImagesTask()
 		FirstUse.LODLimit = Locked.IsValid() ? HoldLODLimit(Locked) : LODLimit;
 		FirstUse.Representation = Representation;
 		FirstUse.Meshes = MoveTemp(ClaimedMeshes);
-		LaunchTask(MoveTemp(Locked), EFetch::None, MoveTemp(FirstUse), TOptional<FRL5ResidencyUpdate>());
+		LaunchTask(MoveTemp(Locked), EFetch::None, MoveTemp(FirstUse), TOptional<FRL5ResidencyUpdate>(), Gate);
 	}
 }
 
-void FRL5Residency::LaunchTask(FDNA3ImageLock<UE::DNA3Module::FMutableResidency>&& Locked, EFetch Fetched, TOptional<FFirstUse>&& FirstUse, TOptional<FRL5ResidencyUpdate>&& Arrival)
+void FRL5Residency::LaunchTask(FDNA3ImageLock<UE::DNA3Module::FMutableResidency>&& Locked, EFetch Fetched, TOptional<FFirstUse>&& FirstUse, TOptional<FRL5ResidencyUpdate>&& Arrival, TOptional<UE::Tasks::FTaskEvent>* Gate)
 {
 	ForTestRecord([Fetched](FStepRecord& Record) { Record.NumFetches += Fetched != EFetch::None ? 1u : 0u; });
-	Task.Launch(MoveTemp(Locked), Fetched, MoveTemp(FirstUse), MoveTemp(Arrival), Configuration);
+	MarkFrameEndDue();
+	Task.Launch(MoveTemp(Locked), Fetched, MoveTemp(FirstUse), MoveTemp(Arrival), Configuration, Gate);
 }
 
-bool FRL5Residency::EvictUnusedLODs(const FRL5FrameEnd& FrameEnd)
+bool FRL5Residency::EvictUnusedLODs(const FRL5FrameEnd& FrameEnd, TOptional<UE::Tasks::FTaskEvent>* Gate)
 {
 	// Under WhenUnused, Idle with the rig standing: the rig's units of the LODs finer than the finest in use are retired
 	// here and pass Link launched over an empty plan from that LOD, whose publish moves the rig's first LOD coarser. A
 	// refused arrival would never bring them again; a whole image has no arrival.
 	check(IsInGameThread());
 	const TOptional<FRL5MeshLOD> Finest = KeptAlive.GetFinest();
-	if (Eviction != EDNA3EvictionPolicy::WhenUnused || Task.IsInFlight() || !Rig.IsValid() || !Image->IsStreamed() || bArrivalRefused || !Finest.IsSet())
+	if (Task.IsInFlight() || !IsRetireDue(Finest))
 	{
 		return false;
 	}
 	const FRL5RigLOD KeptRigLOD = ToRigLOD(Finest.GetValue(), Rig->GetLODLimit());
-	if (KeptRigLOD.Value <= Rig->GetFirstLOD().Value)
-	{
-		return false;
-	}
-	if (JoinEvaluations())
+	if (JoinEvaluations(Gate))
 	{
 		return true;
 	}
@@ -621,11 +803,11 @@ bool FRL5Residency::EvictUnusedLODs(const FRL5FrameEnd& FrameEnd)
 	Arrival.FirstLOD = KeptRigLOD;
 	Arrival.Pass = FRL5ResidencyUpdate::EPass::Link;
 	Arrival.Plan = pma::makeScoped<rl5::EvaluationPlan>(Locked->GetMemoryResources()->Get(EDNA3MemoryCategory::Rig));
-	LaunchTask(MoveTemp(Locked), EFetch::None, TOptional<FFirstUse>(), MoveTemp(Arrival));
+	LaunchTask(MoveTemp(Locked), EFetch::None, TOptional<FFirstUse>(), MoveTemp(Arrival), Gate);
 	return true;
 }
 
-bool FRL5Residency::LaunchMapPass(FDNA3ImageLock<UE::DNA3Module::FMutableResidency>&& Locked, FRL5RigLOD FirstLOD, FRL5HolderListing&& Holders, bool bRetryWaits)
+bool FRL5Residency::LaunchMapPass(FDNA3ImageLock<UE::DNA3Module::FMutableResidency>&& Locked, FRL5RigLOD FirstLOD, FRL5HolderListing&& Holders, TOptional<UE::Tasks::FTaskEvent>* Gate)
 {
 	check(IsInGameThread());
 	if (Task.IsInFlight() || !Rig.IsValid() || !Locked.IsValid())
@@ -633,13 +815,7 @@ bool FRL5Residency::LaunchMapPass(FDNA3ImageLock<UE::DNA3Module::FMutableResiden
 		return false;
 	}
 	// Once for the rig's life: the rig's names, set at this pass's publish, are read anew by every arrival behind it.
-	const bool bReadsNames = Rig->GetNames() == nullptr && bImageHoldsNames && !bArrivalRefused
-		&& Holders.Records.ContainsByPredicate([](const TOptional<FRL5RecordVerdict>& Record) { return Record.IsSet() && Record->HasError(); });
-	// A fetch waits for a LOD in use and for the retry delay behind a miss.
-	if (bReadsNames && (bRetryWaits || !KeptAlive.GetFinest().IsSet()))
-	{
-		return false;
-	}
+	const bool bReadsNames = Holders.Records.ContainsByPredicate([this](const TOptional<FRL5RecordVerdict>& Record) { return ReadsNames(Record); });
 	FRL5ResidencyUpdate Listed;
 	Listed.Holders = MoveTemp(Holders);
 	Listed.Rig = Rig;
@@ -654,7 +830,7 @@ bool FRL5Residency::LaunchMapPass(FDNA3ImageLock<UE::DNA3Module::FMutableResiden
 	{
 		Fetch.bFetched = true;
 	}
-	LaunchTask(MoveTemp(Locked), Fetched, TOptional<FFirstUse>(), MoveTemp(Listed));
+	LaunchTask(MoveTemp(Locked), Fetched, TOptional<FFirstUse>(), MoveTemp(Listed), Gate);
 	return true;
 }
 
@@ -666,7 +842,7 @@ FRL5HolderListing FRL5Residency::ListLiveHolders(ERL5HolderFilter Filter)
 	for (const TPair<TObjectKey<const USkeletalMesh>, FRL5PublishedMapping>& Each : Rig->Holders)
 	{
 		// A holder no names map is listed by no pass Map.
-		if (Filter == ERL5HolderFilter::Live || (!Each.Value.Mapping.IsValid() && !Each.Value.bNoNames))
+		if (Filter == ERL5HolderFilter::Live || IsHolderUnmapped(Each.Value))
 		{
 			Listed.HolderKeys.Add(Each.Key);
 			Listed.Meshes.Add(Each.Value.Mesh.ToSharedRef());
@@ -676,7 +852,7 @@ FRL5HolderListing FRL5Residency::ListLiveHolders(ERL5HolderFilter Filter)
 	return Listed;
 }
 
-bool FRL5Residency::TakeCompletedTask(double NowSeconds, const FRL5FrameEnd* FrameEnd)
+bool FRL5Residency::TakeCompletedTask(double WallSeconds, const FRL5FrameEnd* FrameEnd, TOptional<UE::Tasks::FTaskEvent>* Gate)
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(FRL5Residency::TakeCompletedTask);
 	check(IsInGameThread());
@@ -699,7 +875,7 @@ bool FRL5Residency::TakeCompletedTask(double NowSeconds, const FRL5FrameEnd* Fra
 			}
 			return false;
 		}
-		if (JoinEvaluations())
+		if (JoinEvaluations(Gate))
 		{
 			return false;
 		}
@@ -711,11 +887,11 @@ bool FRL5Residency::TakeCompletedTask(double NowSeconds, const FRL5FrameEnd* Fra
 	{
 		Fetch.bFetched = false;
 	}
-	RecordTake(NowSeconds, Result);
+	RecordTake(WallSeconds, Result);
 	if (ArrivalFrameEnd != nullptr)
 	{
 		bPublishWaitLogged = false;
-		OnArrivalPassCompleted(NowSeconds, *ArrivalFrameEnd, Result);
+		OnArrivalTaskCompleted(WallSeconds, *ArrivalFrameEnd, Result);
 	}
 	else if (!Result.FirstUse.IsSet())
 	{
@@ -723,7 +899,16 @@ bool FRL5Residency::TakeCompletedTask(double NowSeconds, const FRL5FrameEnd* Fra
 	}
 	else
 	{
-		TakeFirstUse(NowSeconds, Result);
+		// Read ahead of the take, which may hand the first use on and launch a task under Source in its place.
+		const rl5::UnitRepresentation Asked = Result.FirstUse->Representation;
+		const bool bBehindAFetch = Task.IsBehindAFetch();
+		OnFirstUseCompleted(WallSeconds, Result);
+		if (Rig.IsValid())
+		{
+			UE_LOGF(LogRL5, Verbose, "%ls: a first use made its rig: rig LODs %u to %u, representation %ls, %ls", *Name, Rig->GetFirstLOD().Value,
+				static_cast<uint32>(Rig->GetRigLogic().GetLibraryRig().lods().last), *StaticEnum<ERL5UnitRepresentation>()->GetNameStringByValue(static_cast<int64>(Asked)),
+				bBehindAFetch ? TEXT("behind a fetch of its window") : TEXT("over the whole image, no fetch"));
+		}
 	}
 	if (bUnloaded && Rig.IsValid())
 	{
@@ -732,7 +917,7 @@ bool FRL5Residency::TakeCompletedTask(double NowSeconds, const FRL5FrameEnd* Fra
 	return true;
 }
 
-void FRL5Residency::RecordTake(double NowSeconds, FTaskResult& Result)
+void FRL5Residency::RecordTake(double WallSeconds, FTaskResult& Result)
 {
 	// Both stamps on one clock: a start reads ahead of its launch by the clock's skew across cores alone.
 	const uint64 LaunchCycles = Task.GetLaunchCycles();
@@ -746,11 +931,11 @@ void FRL5Residency::RecordTake(double NowSeconds, FTaskResult& Result)
 	const bool bRan = Result.Fetched == n2io::ReadResult::Status::Done;
 	const TOptional<FRL5ResidencyUpdate::EPass> Pass = Result.Arrival.IsSet() ? TOptional<FRL5ResidencyUpdate::EPass>(Result.Arrival->Pass) : TOptional<FRL5ResidencyUpdate::EPass>();
 	const bool bFirstUse = Result.FirstUse.IsSet();
-	Result.ForTestRecord([this, &Result, NowSeconds, StartSeconds, bBehindAFetch, bRan, Pass, bFirstUse](FRL5ResidencyTask::FTaskRecord& Ran)
+	Result.ForTestRecord([this, &Result, WallSeconds, StartSeconds, bBehindAFetch, bRan, Pass, bFirstUse](FRL5ResidencyTask::FTaskRecord& Ran)
 	{
 		const TSharedPtr<FRL5SharedRig>& Stood = Result.Rig.IsValid() ? Result.Rig : Rig;
 		const rl5::Stats Units = Stood.IsValid() ? Stood->GetRigLogic().GetStats() : rl5::Stats{};
-		ForTestRecord([&Ran, &Units, NowSeconds, StartSeconds, bBehindAFetch, bRan, Pass, bFirstUse](FStepRecord& Record)
+		ForTestRecord([&Ran, &Units, WallSeconds, StartSeconds, bBehindAFetch, bRan, Pass, bFirstUse](FStepRecord& Record)
 		{
 			Record.NumRestoredUnits = Units.numRestoredUnits;
 			Record.NumRefusedUnits = Units.numRefusedUnits;
@@ -763,6 +948,7 @@ void FRL5Residency::RecordTake(double NowSeconds, FTaskResult& Result)
 			Record.NumUnitsFetched += bRan ? Ran.NumUnitsFetched : 0u;
 			Record.NumBytesFetched += bRan ? Ran.NumBytesFetched : 0u;
 			Record.NumIssuesOffTheGameThread += Ran.bIssuedOffTheGameThread ? 1u : 0u;
+			Record.NumNamesWalks += Ran.bNamesWalked ? 1u : 0u;
 			if (bRan && Pass.IsSet())
 			{
 				double* const Seconds[] = {&Record.GateSeconds, &Record.CompileSeconds, &Record.LinkSeconds, &Record.MapSeconds};
@@ -779,7 +965,7 @@ void FRL5Residency::RecordTake(double NowSeconds, FTaskResult& Result)
 				Record.NamesSeconds += Ran.NamesSeconds;
 				Record.NumNamesReads += Ran.NumNamesReads;
 				Record.MappingsSeconds += Ran.MappingsSeconds;
-				Record.FirstUseTakenSeconds = NowSeconds;
+				Record.FirstUseTakenSeconds = WallSeconds;
 				++Record.NumFirstUses;
 			}
 			else if (!Pass.IsSet() && !bFirstUse)
@@ -792,19 +978,35 @@ void FRL5Residency::RecordTake(double NowSeconds, FTaskResult& Result)
 	});
 }
 
-void FRL5Residency::TakeFirstUse(double NowSeconds, FTaskResult& Result)
+void FRL5Residency::OnFirstUseCompleted(double WallSeconds, FTaskResult& Result)
 {
+	// In this order: the issue's verdict on the names' units, which a first use refused, failed or handed on to Source
+	// carries too; the fetch; the rig, or its refusal and whether a fallback to Source may answer it.
+	bImageHoldsNames = Result.FirstUse->bImageHoldsNames;
 	const bool bFetchFailed = Result.Fetched != n2io::ReadResult::Status::Done;
-	// A rig asked under Compiled that the library refused, for any status, leaves no refusal standing: the window is
-	// fetched again, under Source. An image the layout gate refused made no rig to refuse.
-	if (!bFetchFailed && (Result.Rig.IsValid() || Result.RigResult || !OnCompiledUnitRefused(Result.FirstUse->Representation,
+	// A rig asked under Compiled that the library refused, for any status, leaves no refusal standing: it is asked again
+	// under Source, a streamed image's window fetched again. An image the layout gate refused made no rig to refuse. A
+	// whole image's create restored a unit only where the Metadata check accepts compiled units it lists: one listing none
+	// restored nothing, and under Source would repeat its refusal, which stands. The check stops at the first fragment whose
+	// form it refuses, while the create reads each fragment's form apart: of one fragment that form restored nothing, of
+	// more another fragment's may have restored.
+	const auto MayHaveRestored = [this, &Result]()
+	{
+		if (Image->IsStreamed())
+		{
+			return true;
+		}
+		const rl5::Result Listed = UE::RL5Module::Private::ValidateCompiledUnits(Result.Locked, Configuration, rl5::CompiledUnitCheck::Metadata);
+		return Listed.status == rl5::Status::Ok ? Listed.data > 0u : Result.Locked->GetDNA().fragments().size() > 1u;
+	};
+	if (!bFetchFailed && (Result.Rig.IsValid() || Result.RigResult || !MayHaveRestored() || !FallBackToSource(Result.FirstUse->Representation,
 		*(Result.RigResult.status == rl5::Status::NotResident ? FString(TEXT("a unit a first use's rig reads was not resident"))
 			: TEXT("a first use's rig was refused: ") + UE::RL5Module::Private::DescribeResult(Result.RigResult)))))
 	{
-		OnTaskCompleted(Result);
+		PublishFirstUse(Result);
 		return;
 	}
-	// The next first use's task maps them, beside those told while this one was out.
+	// The next first use's task maps them, beside those reported while this one was out.
 	for (FClaimedMesh& Each : Result.FirstUse->Meshes)
 	{
 		const USkeletalMesh* Mesh = Each.Mesh.Get();
@@ -813,11 +1015,11 @@ void FRL5Residency::TakeFirstUse(double NowSeconds, FTaskResult& Result)
 			ClaimedMeshes.Add(MoveTemp(Each));
 		}
 	}
-	// A mesh told again meanwhile keeps the claim told last: the task's holds the last reference to its capture.
+	// A mesh reported again meanwhile keeps the claim reported last: the task's holds the last reference to its capture.
 	ReleaseOnAWorker(MoveTemp(Result.FirstUse));
 	if (bFetchFailed)
 	{
-		OnUnitNotResident(NowSeconds, ERL5ImageFetch::Failed, Result.Locked, Result.Fetched == n2io::ReadResult::Status::Cancelled ? TEXT("the fetch of its units was cancelled") : TEXT("the fetch of its units failed"));
+		RecordMissedFetch(WallSeconds, ERL5ImageFetch::Failed, Result.Locked, Result.Fetched == n2io::ReadResult::Status::Cancelled ? TEXT("the fetch of its units was cancelled") : TEXT("the fetch of its units failed"));
 	}
 	else
 	{
@@ -825,9 +1027,9 @@ void FRL5Residency::TakeFirstUse(double NowSeconds, FTaskResult& Result)
 	}
 }
 
-void FRL5Residency::OnTaskCompleted(FTaskResult& Result)
+void FRL5Residency::PublishFirstUse(FTaskResult& Result)
 {
-	++BindGeneration;
+	MarkRebindDue();
 	bRigTaken = false;
 	ImageResult = Result.ImageResult;
 	Rig = MoveTemp(Result.Rig);
@@ -850,11 +1052,12 @@ void FRL5Residency::OnTaskCompleted(FTaskResult& Result)
 	// module listed at a block layout the run-time set does not lay again: no such unit is fetched; the library counts the
 	// first among numRefusedUnits and the second as numBlockLayoutUnits, each by what its compile states. The one
 	// Warning, over an image of compiled units only the one Error, counts every unit not restored, at the first rig made
-	// under Compiled that turns nothing to Source (the turn tells its own); the library names why where the Metadata check
-	// refuses alone. An adapted restore passes silent: one Log line tells it.
+	// under Compiled that does not fall back to Source (the fallback reports its own); the library names why where the Metadata check
+	// refuses alone. An adapted restore passes silent: one Log line reports it.
 	const bool bShort = Rig.IsValid() && Rig->GetFirstLOD().Value > FMath::Min(FirstUse.FirstLOD.Value, Rig->GetRigLogic().GetLibraryRig().lods().last);
 	const TCHAR* const ShortWhy = TEXT("a unit a first use's window reads was not resident");
-	const bool bTurned = bShort && OnCompiledUnitRefused(FirstUse.Representation, ShortWhy);
+	// A whole image's LODs arrive by no fetch: its rig short of its window does not fall back.
+	const bool bFellBack = bShort && Image->IsStreamed() && FallBackToSource(FirstUse.Representation, ShortWhy);
 	// Over an image of compiled units only, a refused restore compiles from a source the cook kept, its rig kept whole, or
 	// its unit is left out where the cook dropped that source; the library's create refuses neither. A rig that stands short
 	// of its window keeps the LODs it has, the finer ones refused at once as an arrival's are: the same end state whichever
@@ -863,7 +1066,7 @@ void FRL5Residency::OnTaskCompleted(FTaskResult& Result)
 	{
 		RefuseArrival(Result.Locked, FString::Printf(TEXT("%s: %s"), ShortWhy, *UE::RL5Module::Private::DescribeCompiledOnlyRefusal(rl5::Result(rl5::Status::NotResident))));
 	}
-	if (!bTurned && Rig.IsValid() && Result.Locked.IsValid() && FirstUse.Representation == rl5::UnitRepresentation::Compiled && !bCompiledUnitsChecked)
+	if (!bFellBack && Rig.IsValid() && Result.Locked.IsValid() && FirstUse.Representation == rl5::UnitRepresentation::Compiled && !bCompiledUnitsChecked)
 	{
 		bCompiledUnitsChecked = true;
 		const rl5::Stats Units = Rig->GetRigLogic().GetStats();
@@ -874,7 +1077,7 @@ void FRL5Residency::OnTaskCompleted(FTaskResult& Result)
 		// is one whose restore refused its bytes.
 		if (NumFromSource > 0u && !Image->HoldsEveryRigUnit())
 		{
-			LogCompiledFromSource(NumFromSource, Units.numUnits);
+			LogCompiledFromSource(NumFromSource, Units.numDamagedUnits, Units.numUnits);
 		}
 		else if (NumFromSource > 0u)
 		{
@@ -903,7 +1106,7 @@ void FRL5Residency::OnTaskCompleted(FTaskResult& Result)
 		check(FirstUse.Mappings.Num() == FirstUse.Meshes.Num() && FirstUse.Records.Num() == FirstUse.Meshes.Num());
 		for (int32 Index = 0; Index < FirstUse.Meshes.Num(); ++Index)
 		{
-			// A mesh collected behind its telling has nothing to map.
+			// A mesh collected behind its report has nothing to map.
 			if (const USkeletalMesh* Mesh = FirstUse.Meshes[Index].Mesh.Get())
 			{
 				const TObjectKey<const USkeletalMesh> MeshKey(Mesh);
@@ -912,7 +1115,7 @@ void FRL5Residency::OnTaskCompleted(FTaskResult& Result)
 				TakeRecord(MeshKey, Holder, TOptional<FRL5RecordVerdict>(FirstUse.Records[Index]));
 			}
 		}
-		// Told while the task was out: unmapped holders, which the first Advance behind the take maps ahead of its unload.
+		// Reported while the task was out: unmapped holders, which the first Advance behind the take maps ahead of its unload.
 		for (const FClaimedMesh& Each : ClaimedMeshes)
 		{
 			const USkeletalMesh* Mesh = Each.Mesh.Get();
@@ -924,7 +1127,7 @@ void FRL5Residency::OnTaskCompleted(FTaskResult& Result)
 	}
 	// What no holder took holds the last references to its captures and mappings: every claim and the task's own where no
 	// rig was made, a claim of a mesh collected since or that the task maps too, the task's entry of a mesh collected
-	// behind its telling. The move empties the claims.
+	// behind its report. The move empties the claims.
 	ReleaseOnAWorker(MakeTuple(MoveTemp(ClaimedMeshes), MoveTemp(Result.FirstUse)));
 	CountResidentSize(Result.Locked);
 	if (Fetch.bMissLogged)
@@ -934,7 +1137,7 @@ void FRL5Residency::OnTaskCompleted(FTaskResult& Result)
 	}
 }
 
-void FRL5Residency::OnArrivalPassCompleted(double NowSeconds, const FRL5FrameEnd& FrameEnd, FTaskResult& Result)
+void FRL5Residency::OnArrivalTaskCompleted(double WallSeconds, const FRL5FrameEnd& FrameEnd, FTaskResult& Result)
 {
 	FRL5ResidencyUpdate& Arrival = Result.Arrival.GetValue();
 	// The residency evicts its rig with no arrival out: another rig here is a defect, and the arrival ends unapplied on
@@ -949,26 +1152,28 @@ void FRL5Residency::OnArrivalPassCompleted(double NowSeconds, const FRL5FrameEnd
 	switch (Arrival.Pass)
 	{
 	case FRL5ResidencyUpdate::EPass::Gate:
-		OnGatePassCompleted(NowSeconds, FrameEnd, Result);
+		OnGatePassCompleted(WallSeconds, FrameEnd, Result);
 		return;
 	case FRL5ResidencyUpdate::EPass::Compile:
+		OnCompilePassCompleted(WallSeconds, FrameEnd, Result);
+		return;
 	case FRL5ResidencyUpdate::EPass::Link:
-		OnLinkedPassCompleted(NowSeconds, FrameEnd, Result);
+		OnLinkPassCompleted(WallSeconds, FrameEnd, Result);
 		return;
 	case FRL5ResidencyUpdate::EPass::Map:
-		OnMapPassCompleted(NowSeconds, Result);
+		OnMapPassCompleted(WallSeconds, Result);
 		return;
 	}
 }
 
-void FRL5Residency::OnMapPassCompleted(double NowSeconds, FTaskResult& Result)
+void FRL5Residency::OnMapPassCompleted(double WallSeconds, FTaskResult& Result)
 {
 	FRL5ResidencyUpdate& Arrival = Result.Arrival.GetValue();
 	// A pass that reads the names behind a fetch: a failed fetch is a miss, its holders left for the pass behind the retry
 	// delay; a refused gate refuses every fetch of the rig, and the holders the names were to map are judged under it.
 	if (Arrival.bReadsNames && Result.Fetched != n2io::ReadResult::Status::Done)
 	{
-		OnUnitNotResident(NowSeconds, ERL5ImageFetch::Resident, Result.Locked, Result.Fetched == n2io::ReadResult::Status::Cancelled ? TEXT("the fetch of the rig's names' units was cancelled") : TEXT("the fetch of the rig's names' units failed"));
+		RecordMissedFetch(WallSeconds, ERL5ImageFetch::Resident, Result.Locked, Result.Fetched == n2io::ReadResult::Status::Cancelled ? TEXT("the fetch of the rig's names' units was cancelled") : TEXT("the fetch of the rig's names' units failed"));
 		Rig->bHolderAddedUnmapped = true;
 		return;
 	}
@@ -996,14 +1201,14 @@ void FRL5Residency::OnMapPassCompleted(double NowSeconds, FTaskResult& Result)
 			UE_LOGF(LogRL5, Log, "%ls: the rig's names' units arrived on a later fetch", *Name);
 		}
 	}
-	Publish(NowSeconds, Result);
+	Publish(WallSeconds, Result);
 }
 
-void FRL5Residency::OnGatePassCompleted(double NowSeconds, const FRL5FrameEnd& FrameEnd, FTaskResult& Result)
+void FRL5Residency::OnGatePassCompleted(double WallSeconds, const FRL5FrameEnd& FrameEnd, FTaskResult& Result)
 {
 	if (Result.Fetched != n2io::ReadResult::Status::Done)
 	{
-		OnUnitNotResident(NowSeconds, ERL5ImageFetch::Failed, Result.Locked, Result.Fetched == n2io::ReadResult::Status::Cancelled ? TEXT("the fetch of a finer LOD's units was cancelled") : TEXT("the fetch of a finer LOD's units failed"));
+		RecordMissedFetch(WallSeconds, ERL5ImageFetch::Failed, Result.Locked, Result.Fetched == n2io::ReadResult::Status::Cancelled ? TEXT("the fetch of a finer LOD's units was cancelled") : TEXT("the fetch of a finer LOD's units failed"));
 		return;
 	}
 	if (!Result.ImageResult)
@@ -1011,10 +1216,15 @@ void FRL5Residency::OnGatePassCompleted(double NowSeconds, const FRL5FrameEnd& F
 		RefuseArrival(Result.Locked, FString::Printf(TEXT("its units fail the unit layout gate: %hs"), dna3::statusName(Result.ImageResult.status)));
 		return;
 	}
-	ReserveAndCompile(NowSeconds, FrameEnd, Result);
+	if (!ReserveArrival(FrameEnd, Result))
+	{
+		GiveUpArrival(WallSeconds, FrameEnd, Result, TEXT("a unit a finer LOD's reserve reads was not resident"));
+		return;
+	}
+	LaunchNextPass(FRL5ResidencyUpdate::EPass::Compile, Result);
 }
 
-void FRL5Residency::ReserveAndCompile(double NowSeconds, const FRL5FrameEnd& FrameEnd, FTaskResult& Result)
+bool FRL5Residency::ReserveArrival(const FRL5FrameEnd& FrameEnd, FTaskResult& Result)
 {
 	FRL5ResidencyUpdate& Arrival = Result.Arrival.GetValue();
 	bool bReserved = false;
@@ -1025,41 +1235,57 @@ void FRL5Residency::ReserveAndCompile(double NowSeconds, const FRL5FrameEnd& Fra
 	}
 	const uint32 NumReserved = static_cast<uint32>(Algo::CountIf(Arrival.Reservations, [](const FRL5Reserving& Each) { return Each.Reservation.get() != nullptr; }));
 	ForTestRecord([NumReserved](FStepRecord& Record) { Record.NumReservations += NumReserved; });
-	if (!bReserved)
-	{
-		GiveUpArrival(NowSeconds, FrameEnd, Result, TEXT("a unit a finer LOD's reserve reads was not resident"));
-		return;
-	}
-	LaunchNextPass(FRL5ResidencyUpdate::EPass::Compile, Result);
+	return bReserved;
 }
 
-void FRL5Residency::OnLinkedPassCompleted(double NowSeconds, const FRL5FrameEnd& FrameEnd, FTaskResult& Result)
+void FRL5Residency::OnCompilePassCompleted(double WallSeconds, const FRL5FrameEnd& FrameEnd, FTaskResult& Result)
 {
-	using namespace UE::RL5Module::Private;
-
 	FRL5ResidencyUpdate& Arrival = Result.Arrival.GetValue();
 	if (!Arrival.Result)
 	{
 		// Pass Compile follows pass Gate alone, which a fetch that did not land never passes: every unit the window asked
 		// is in. A NotResident with no compiled form refused may name an object a fragment reserved behind the compiled one
 		// brought, which a reserve again shows: asked once more.
-		if (Arrival.Pass == FRL5ResidencyUpdate::EPass::Compile && Arrival.Result.status == rl5::Status::NotResident && Arrival.CompiledStatus == rl5::CompilationStatus::Ok
+		if (Arrival.Result.status == rl5::Status::NotResident && Arrival.CompiledStatus == rl5::CompilationStatus::Ok
 			&& Arrival.FirstLOD.Value < Arrival.EndLOD.Value && !Arrival.bReservedAgain)
 		{
 			Arrival.bReservedAgain = true;
 			Arrival.Result = rl5::Result();
 			Arrival.RefusedBy = TEXT("");
-			ReserveAndCompile(NowSeconds, FrameEnd, Result);
+			if (!ReserveArrival(FrameEnd, Result))
+			{
+				GiveUpArrival(WallSeconds, FrameEnd, Result, TEXT("a unit a finer LOD's reserve reads was not resident"));
+				return;
+			}
+			LaunchNextPass(FRL5ResidencyUpdate::EPass::Compile, Result);
 			return;
 		}
-		GiveUpArrival(NowSeconds, FrameEnd, Result, TEXT("a unit a finer LOD's compile reads was not resident"));
+		GiveUpArrival(WallSeconds, FrameEnd, Result, TEXT("a unit a finer LOD's compile reads was not resident"));
 		return;
 	}
+	ScheduleArrival(WallSeconds, FrameEnd, Result);
+}
+
+void FRL5Residency::OnLinkPassCompleted(double WallSeconds, const FRL5FrameEnd& FrameEnd, FTaskResult& Result)
+{
+	if (!Result.Arrival.GetValue().Result)
+	{
+		GiveUpArrival(WallSeconds, FrameEnd, Result, TEXT("a unit a finer LOD's compile reads was not resident"));
+		return;
+	}
+	ScheduleArrival(WallSeconds, FrameEnd, Result);
+}
+
+void FRL5Residency::ScheduleArrival(double WallSeconds, const FRL5FrameEnd& FrameEnd, FTaskResult& Result)
+{
+	using namespace UE::RL5Module::Private;
+
+	FRL5ResidencyUpdate& Arrival = Result.Arrival.GetValue();
 	// Every compile over them returned; a link reads none. Closed ahead of the schedule, which answers ReservationOpen
 	// for a fragment one is open for.
 	EndReservations(FrameEnd, Arrival);
 	FRL5RigLogic& RigLogic = Rig->GetRigLogic(FrameEnd);
-	// Read over an image of compiled units only, where a unit not restored is told.
+	// Read over an image of compiled units only, where a unit not restored is reported.
 	const bool bCompiledOnly = !Image->HoldsEveryRigUnit();
 	const rl5::Stats Ahead = bCompiledOnly ? RigLogic.GetStats() : rl5::Stats();
 	rl5::Result Scheduled;
@@ -1084,7 +1310,7 @@ void FRL5Residency::OnLinkedPassCompleted(double NowSeconds, const FRL5FrameEnd&
 		return;
 	}
 	// Over an image of compiled units only, a unit the schedule published and did not restore is one whose restore refused
-	// its bytes, compiled from the source the asset holds, as at the first use: the units published before it were told
+	// its bytes, compiled from the source the asset holds, as at the first use: the units published before it were reported
 	// there or at an earlier arrival.
 	if (bCompiledOnly)
 	{
@@ -1093,7 +1319,7 @@ void FRL5Residency::OnLinkedPassCompleted(double NowSeconds, const FRL5FrameEnd&
 		const uint32 NumFromSource = NumNotRestored - FMath::Min(NumNotRestored, Ahead.numUnits - Ahead.numRestoredUnits);
 		if (NumFromSource > 0u)
 		{
-			LogCompiledFromSource(NumFromSource, Behind.numUnits);
+			LogCompiledFromSource(NumFromSource, Behind.numDamagedUnits - FMath::Min(Behind.numDamagedUnits, Ahead.numDamagedUnits), Behind.numUnits);
 		}
 	}
 	// The library's answer, within the window: a LOD is the rig's once every unit active at it stands scheduled.
@@ -1110,9 +1336,9 @@ void FRL5Residency::OnLinkedPassCompleted(double NowSeconds, const FRL5FrameEnd&
 		{
 			RefuseArrival(Result.Locked, FString::Printf(TEXT("%s: %s"), Why, *UE::RL5Module::Private::DescribeCompiledOnlyRefusal(rl5::Result(rl5::Status::NotResident))));
 		}
-		else if (!OnCompiledUnitRefused(Arrival.Representation, Why))
+		else if (!FallBackToSource(Arrival.Representation, Why))
 		{
-			OnUnitNotResident(NowSeconds, ERL5ImageFetch::Resident, Result.Locked, Why);
+			RecordMissedFetch(WallSeconds, ERL5ImageFetch::Resident, Result.Locked, Why);
 		}
 		Arrival.FirstLOD = FRL5RigLOD{FirstLOD};
 		LaunchNextPass(FRL5ResidencyUpdate::EPass::Map, Result);
@@ -1128,10 +1354,10 @@ void FRL5Residency::OnLinkedPassCompleted(double NowSeconds, const FRL5FrameEnd&
 			UE_LOGF(LogRL5, Log, "%ls: the rig's finer LODs arrived on a later fetch", *Name);
 		}
 	}
-	Publish(NowSeconds, Result);
+	Publish(WallSeconds, Result);
 }
 
-void FRL5Residency::GiveUpArrival(double NowSeconds, const FRL5FrameEnd& FrameEnd, FTaskResult& Result, const TCHAR* NotResidentWhy)
+void FRL5Residency::GiveUpArrival(double WallSeconds, const FRL5FrameEnd& FrameEnd, FTaskResult& Result, const TCHAR* NotResidentWhy)
 {
 	FRL5ResidencyUpdate& Arrival = Result.Arrival.GetValue();
 	Arrival.RetireIds(Rig->GetRigLogic(FrameEnd));
@@ -1162,13 +1388,13 @@ void FRL5Residency::GiveUpArrival(double NowSeconds, const FRL5FrameEnd& FrameEn
 		RefuseArrival(Result.Locked, FString::Printf(TEXT("%s: %s"), *Why, *UE::RL5Module::Private::DescribeCompiledOnlyRefusal(Arrival.Result)));
 		return;
 	}
-	if (bCompiledRefused && OnCompiledUnitRefused(Arrival.Representation, *Why))
+	if (bCompiledRefused && FallBackToSource(Arrival.Representation, *Why))
 	{
 		return;
 	}
 	if (bNotResident)
 	{
-		OnUnitNotResident(NowSeconds, ERL5ImageFetch::Resident, Result.Locked, *Why);
+		RecordMissedFetch(WallSeconds, ERL5ImageFetch::Resident, Result.Locked, *Why);
 		return;
 	}
 	RefuseArrival(Result.Locked, Why);
@@ -1179,7 +1405,7 @@ void FRL5Residency::LaunchNextPass(FRL5ResidencyUpdate::EPass Pass, FTaskResult&
 	FRL5ResidencyUpdate& Arrival = Result.Arrival.GetValue();
 	Arrival.Pass = Pass;
 	Arrival.Holders = ListLiveHolders(ERL5HolderFilter::Live);
-	LaunchTask(MoveTemp(Result.Locked), EFetch::None, TOptional<FFirstUse>(), MoveTemp(Result.Arrival));
+	LaunchTask(MoveTemp(Result.Locked), EFetch::None, TOptional<FFirstUse>(), MoveTemp(Result.Arrival), nullptr);
 }
 
 void FRL5Residency::EndReservations(const FRL5FrameEnd& FrameEnd, FRL5ResidencyUpdate& Arrival)
@@ -1200,7 +1426,7 @@ void FRL5Residency::RefuseArrival(const FDNA3LockedImage& Locked, const FString&
 	UE_LOGF(LogRL5, Error, "%ls: the rig's LODs finer than %u are not fetched again: %ls", *Name, Rig->GetFirstLOD().Value, *Why);
 }
 
-void FRL5Residency::Publish(double NowSeconds, FTaskResult& Result)
+void FRL5Residency::Publish(double WallSeconds, FTaskResult& Result)
 {
 	// Each holder of the arrival that still stands over the capture the pass listed takes its mapping and the rig its
 	// names; a holder made or replaced behind the pass's launch stays unmapped for the next pass, and a mapping no holder
@@ -1211,7 +1437,7 @@ void FRL5Residency::Publish(double NowSeconds, FTaskResult& Result)
 	FRL5ResidencyUpdate& Arrival = Result.Arrival.GetValue();
 	check(IsInGameThread() && Rig.IsValid() && Arrival.Rig == Rig && Arrival.Holders.HolderKeys.Num() == Arrival.Holders.Meshes.Num()
 		&& Arrival.Holders.HolderKeys.Num() == Arrival.Mappings.Num() && Arrival.Holders.HolderKeys.Num() == Arrival.Holders.Records.Num());
-	++BindGeneration;
+	MarkRebindDue();
 	// Ahead of the holders' records: a holder is judged under the names the rig holds from this publish on.
 	if (Arrival.Names.IsSet())
 	{
@@ -1229,9 +1455,9 @@ void FRL5Residency::Publish(double NowSeconds, FTaskResult& Result)
 	}
 	Rig->FirstLOD = Arrival.FirstLOD.Value;
 	CountResidentSize(Result.Locked);
-	ForTestRecord([NowSeconds](FStepRecord& Record)
+	ForTestRecord([WallSeconds](FStepRecord& Record)
 	{
-		Record.PublishTakenSeconds = NowSeconds;
+		Record.PublishTakenSeconds = WallSeconds;
 		++Record.NumPublishes;
 	});
 	Arrival.ForTestRecord([this](TSharedPtr<FRL5ReleaseCounts>& Counts)
@@ -1274,8 +1500,12 @@ void FRL5Residency::TakeSkeletonFrame(TObjectKey<const USkeletalMesh> MeshKey, F
 void FRL5Residency::TakeRecord(TObjectKey<const USkeletalMesh> MeshKey, FRL5PublishedMapping& Holder, const TOptional<FRL5RecordVerdict>& Record)
 {
 	check(IsInGameThread() && Rig.IsValid());
-	const USkeletalMesh* Mesh = MeshKey.ResolveObjectPtr();
-	const FString MeshName = Mesh != nullptr ? Mesh->GetPathName() : FString(TEXT("a collected mesh"));
+	// Named on the two lines that log it alone: a take of a holder that logs nothing builds no path.
+	const auto MeshNameOf = [MeshKey]()
+	{
+		const USkeletalMesh* Mesh = MeshKey.ResolveObjectPtr();
+		return Mesh != nullptr ? Mesh->GetPathName() : FString(TEXT("a collected mesh"));
+	};
 	const bool bTaken = !Holder.Record.IsSet() && Record.IsSet();
 	if (bTaken)
 	{
@@ -1286,7 +1516,7 @@ void FRL5Residency::TakeRecord(TObjectKey<const USkeletalMesh> MeshKey, FRL5Publ
 	const bool bNamesMapIt = Holder.Mapping.IsValid() || Rig->GetNames() != nullptr || (bImageHoldsNames && !bArrivalRefused);
 	if (bTaken && bRefused && bNamesMapIt)
 	{
-		UE_LOGF(LogRL5, Log, "%ls on %ls: %ls: the rig's names map the mesh", *MeshName, *Name, UE::RL5Module::Private::DescribeRecordRefusal(*Refusal));
+		UE_LOGF(LogRL5, Log, "%ls on %ls: %ls: the rig's names map the mesh", *MeshNameOf(), *Name, UE::RL5Module::Private::DescribeRecordRefusal(*Refusal));
 	}
 	if (Holder.Mapping.IsValid() || Holder.bNoNames || Refusal == nullptr || Rig->GetNames() != nullptr)
 	{
@@ -1298,9 +1528,9 @@ void FRL5Residency::TakeRecord(TObjectKey<const USkeletalMesh> MeshKey, FRL5Publ
 		return;
 	}
 	Holder.bNoNames = true;
-	++BindGeneration;
+	MarkRebindDue();
 	const TCHAR* Why = !bImageHoldsNames ? TEXT("the image does not hold every unit the names are read from") : TEXT("the rig fetches none of its units again, its names' units among them");
-	UE_LOGF(LogRL5, Error, "%ls on %ls: the mesh is not driven, the nodes on it pass the pose through: %ls, and %ls", *MeshName, *Name, UE::RL5Module::Private::DescribeRecordRefusal(*Refusal), Why);
+	UE_LOGF(LogRL5, Error, "%ls on %ls: the mesh is not driven, the nodes on it pass the pose through: %ls, and %ls", *MeshNameOf(), *Name, UE::RL5Module::Private::DescribeRecordRefusal(*Refusal), Why);
 }
 
 FRL5RigLogic* FRL5Residency::GetRigLogic(const FRL5FrameEnd& FrameEnd)
@@ -1309,11 +1539,11 @@ FRL5RigLogic* FRL5Residency::GetRigLogic(const FRL5FrameEnd& FrameEnd)
 	return !Task.IsInFlight() && Rig.IsValid() ? &Rig->GetRigLogic(FrameEnd) : nullptr;
 }
 
-void FRL5Residency::Finish(double NowSeconds, const FRL5FrameEnd* FrameEnd)
+void FRL5Residency::Finish(double NowSeconds, double WallSeconds, const FRL5FrameEnd* FrameEnd)
 {
 	check(IsInGameThread());
 	// With no FrameEnd nothing an arrival brings may be applied, so none of it is waited for. A fetch whose locked image
-	// ended is waited for only while a LOD is told or in use: a LOD not told within the eviction delay makes no fetch.
+	// ended is waited for only while a LOD is reported or in use: a LOD not reported within the eviction delay makes no fetch.
 	const bool bWaitsForArrivals = FrameEnd != nullptr;
 	do
 	{
@@ -1327,7 +1557,7 @@ void FRL5Residency::Finish(double NowSeconds, const FRL5FrameEnd* FrameEnd)
 			Image->WaitForFetch();
 		}
 	}
-	while (Advance(NowSeconds, FrameEnd));
+	while (Advance(NowSeconds, WallSeconds, FrameEnd));
 }
 
 void FRL5Residency::ReleaseCompletedTask(const FRL5FrameEnd* FrameEnd)
@@ -1342,7 +1572,7 @@ void FRL5Residency::ReleaseCompletedTask(const FRL5FrameEnd* FrameEnd)
 	const FRL5FrameEnd* ArrivalFrameEnd = nullptr;
 	if (Task.GetResult().Arrival.IsSet())
 	{
-		if (FrameEnd == nullptr || JoinEvaluations())
+		if (FrameEnd == nullptr || JoinEvaluations(nullptr))
 		{
 			return;
 		}
@@ -1360,17 +1590,17 @@ void FRL5Residency::ReleaseCompletedTask(const FRL5FrameEnd* FrameEnd)
 	ReleaseOnAWorker(MoveTemp(Taken));
 }
 
-void FRL5Residency::OnUnitNotResident(double NowSeconds, ERL5ImageFetch InFetchState, const FDNA3LockedImage& Locked, const TCHAR* Why)
+void FRL5Residency::RecordMissedFetch(double WallSeconds, ERL5ImageFetch InFetchState, const FDNA3LockedImage& Locked, const TCHAR* Why)
 {
 	// No verdict on the layout stands; InFetchState does where no rig stands.
-	++BindGeneration;
+	MarkRebindDue();
 	ImageResult = dna3::Result();
 	if (!Rig.IsValid())
 	{
 		Fetch.Status = InFetchState;
 	}
 	Fetch.bMissed = true;
-	Fetch.MissedSeconds = NowSeconds;
+	Fetch.MissedSeconds = WallSeconds;
 	CountResidentSize(Locked);
 	if (!Fetch.bMissLogged)
 	{
@@ -1379,13 +1609,14 @@ void FRL5Residency::OnUnitNotResident(double NowSeconds, ERL5ImageFetch InFetchS
 	}
 }
 
-bool FRL5Residency::OnCompiledUnitRefused(rl5::UnitRepresentation AskedIn, const TCHAR* Why)
+bool FRL5Residency::FallBackToSource(rl5::UnitRepresentation AskedIn, const TCHAR* Why)
 {
-	// Asked under Compiled, a rig or an arrival refused for any status: the residency turns to Source for its life, with
-	// one error, and no miss is recorded; the work is asked again under Source, and a refusal there stands. A whole
-	// image holds every unit, so the representation chooses none and a second ask would repeat the refusal; an image of
-	// compiled units only holds no source to ask, so nothing turns and the caller's refusal stands.
-	if (AskedIn != rl5::UnitRepresentation::Compiled || !Image->IsStreamed() || !Image->HoldsEveryRigUnit())
+	// Asked under Compiled, a rig or an arrival refused for any status: the residency falls back to Source for its life, with
+	// one error, and no miss is recorded; the work is asked again under Source, and a refusal there stands. A rig made
+	// from here on is created with every module at Source, restoring none, which answers a create the library refused
+	// over a restored unit; an arrival compiles into the rig standing, whose modules keep the representation it was
+	// created in. An image of compiled units only holds no source to ask: nothing falls back, and the caller's refusal stands.
+	if (AskedIn != rl5::UnitRepresentation::Compiled || !Image->HoldsEveryRigUnit())
 	{
 		return false;
 	}
@@ -1403,9 +1634,10 @@ void FRL5Residency::LogCompiledUnitRefused(const TCHAR* Why, const TCHAR* Then) 
 	UE_LOGF(LogRL5, Error, "%ls: a compiled unit was refused (%ls): %ls", *Name, Why, Then);
 }
 
-void FRL5Residency::LogCompiledFromSource(uint32 NumFromSource, uint32 NumUnits) const
+void FRL5Residency::LogCompiledFromSource(uint32 NumFromSource, uint32 NumDamaged, uint32 NumUnits) const
 {
-	LogCompiledUnitRefused(*FString::Printf(TEXT("%u of its %u units do not restore"), NumFromSource, NumUnits), TEXT("they compile from the source the asset holds"));
+	LogCompiledUnitRefused(*FString::Printf(TEXT("%u of its %u units do not restore, %u of them damaged"), NumFromSource, NumUnits, NumDamaged),
+		TEXT("they compile from the source the asset holds"));
 }
 
 void FRL5Residency::CountResidentSize(const FDNA3LockedImage& Locked)

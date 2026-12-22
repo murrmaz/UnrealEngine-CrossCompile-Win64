@@ -50,7 +50,7 @@ public:
 		TSharedRef<const FRL5MeshCapture> Capture;
 	};
 
-	// The task that makes the rig: whole from FirstLOD to LODLimit's coarsest, each mesh told ahead of it mapped there.
+	// The task that makes the rig: whole from FirstLOD to LODLimit's coarsest, each mesh reported ahead of it mapped there.
 	struct FFirstUse
 	{
 		FRL5RigLOD FirstLOD;
@@ -59,9 +59,9 @@ public:
 		// The residency's at the launch.
 		rl5::UnitRepresentation Representation = rl5::UnitRepresentation::Source;
 		TArray<FClaimedMesh> Meshes;
-		// The residency's at the launch: the image holds bytes of every unit the names are read from. False: the rig reads
-		// no names and maps a mesh by its record alone. A whole image's launch leaves it true, HoldsBytesOf's own answer
-		// for a whole image.
+		// Set first at the issue, which owns the locked image on its worker: the image holds bytes of every unit the names
+		// are read from. False: the rig reads no names and maps a mesh by its record alone. A whole image's first use,
+		// issued by none, leaves it true, HoldsBytesOf's own answer for a whole image. The residency takes it at the take.
 		bool bImageHoldsNames = true;
 		// Set at the issue ahead of the rig's units filter (for a whole image, on the task ahead of the rig): the image's
 		// record key and each claimed mesh's record verdict (parallel to Meshes). The key, where no claimed mesh carries a
@@ -106,6 +106,8 @@ public:
 		double IssueSeconds = 0.0;
 		double FilterSeconds = 0.0;
 		bool bIssuedOffTheGameThread = false;
+		// The issue of a first use walked the rig names' units.
+		bool bNamesWalked = false;
 	};
 
 	struct FTaskResult
@@ -178,8 +180,17 @@ public:
 
 	// Moves Locked into the task. Behind Window, OnFetched is made the image's ExpectFetch and Locked moves first into
 	// IssueFetch's task, issued as EIssue says; the task runs behind OnFetched and that task's end, no frame's end between
-	// the reads and it, and none polling them. Configuration: the residency's, copied into the task.
-	void Launch(FDNA3ImageLock<UE::DNA3Module::FMutableResidency>&& Locked, EFetch Fetched, TOptional<FFirstUse>&& FirstUse, TOptional<FRL5ResidencyUpdate>&& Arrival, const FRL5Configuration& Configuration);
+	// the reads and it, and none polling them. Configuration: the residency's, copied into the task. Gate: the frame end's,
+	// null for none: where the task issues on a worker, its first task waits for it, the event made here at the first
+	// launch that asks for it; the game thread still makes every handle, and the thread that triggers it schedules and
+	// wakes for what waits on it. An inline task a prerequisite unlocks runs on the unlocking thread: one issued inline
+	// takes no gate.
+	void Launch(FDNA3ImageLock<UE::DNA3Module::FMutableResidency>&& Locked, EFetch Fetched, TOptional<FFirstUse>&& FirstUse, TOptional<FRL5ResidencyUpdate>&& Arrival, const FRL5Configuration& Configuration, TOptional<UE::Tasks::FTaskEvent>* Gate);
+	// Game thread: launches one task that triggers Gate's event and leaves Gate unset, so a launch behind makes a new one;
+	// with Gate null or unset, nothing. Whether it launched. Called behind the walk and ahead of every join inside it: no
+	// code that can wait for a residency's task, or for the collection of an asset whose task is out - a join's
+	// post-evaluation is game code - runs while a task of the walk waits for an untriggered gate.
+	static bool TriggerGate(TOptional<UE::Tasks::FTaskEvent>* Gate);
 	// From the launch to the take, or the hand-off, that ends what it made.
 	bool IsInFlight() const;
 	// From the task's end on its worker to its take; a true answer stands until then.

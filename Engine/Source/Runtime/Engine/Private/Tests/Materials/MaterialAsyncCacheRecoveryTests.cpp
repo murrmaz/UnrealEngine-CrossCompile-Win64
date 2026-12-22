@@ -1045,7 +1045,7 @@ bool FMaterialAsyncCacheFinishBudgetTest::RunTest(const FString& Parameters)
 	auto IsLookupComplete = [&Tracker](const FMaterialResource& Resource)
 	{
 		const FMaterialTranslationAsyncLookup* Lookup = Tracker.FindTranslationLookup(Resource);
-		return !Lookup || IsMaterialTranslationAsyncLookupComplete(*Lookup);
+		return !Lookup || MaterialTranslation::IsMaterialTranslationAsyncLookupComplete(*Lookup);
 	};
 	while (!(IsLookupComplete(*ResourceA) && IsLookupComplete(*ResourceB)) && FPlatformTime::Seconds() < WaitEnd)
 	{

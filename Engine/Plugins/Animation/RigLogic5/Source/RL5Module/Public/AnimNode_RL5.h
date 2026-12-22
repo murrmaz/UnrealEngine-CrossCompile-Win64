@@ -39,10 +39,11 @@ public:
 	virtual int32 GetLODThreshold() const override { return LODThreshold; }
 	virtual bool NeedsOnInitializeAnimInstance() const override { return true; }
 	RL5MODULE_API virtual void OnInitializeAnimInstance(const FAnimInstanceProxy* InProxy, const UAnimInstance* InAnimInstance) override;
-	virtual bool HasPreUpdate() const override { return true; }
-	RL5MODULE_API virtual void PreUpdate(const UAnimInstance* InAnimInstance) override;
 
-	// Whether the node's next evaluation evaluates a rig. Game thread, the component's evaluation joined.
+	// Whether the node's last bind bound it to a rig, which its next evaluation evaluates; one bound on a mesh of another
+	// bone layout than the required bones' - ahead of a swap with no initialization - reads bound while the node passes the
+	// pose through, until the frame end's bind maps the new mesh. False from the node's release past its threshold on. Game
+	// thread.
 	RL5MODULE_API bool IsBound() const;
 	// The rig LOD the node's last evaluation set; INDEX_NONE while unbound. Game thread, the component's evaluation joined.
 	RL5MODULE_API int32 GetRigLOD() const;

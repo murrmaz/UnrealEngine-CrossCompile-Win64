@@ -6,6 +6,7 @@
 #include "BoxTypes.h"
 #include "Containers/Array.h"
 #include "Containers/ArrayView.h"
+#include "Containers/Map.h"
 #include "CoreMinimal.h"
 #include "Curve/GeneralPolygon2.h"
 #include "HAL/PlatformCrt.h"
@@ -18,6 +19,7 @@
 #include "MathUtil.h"
 #include "PlaneTypes.h"
 #include "Polygon2.h"
+#include "Templates/Function.h"
 #include "Templates/PimplPtr.h"
 #include "Templates/UnrealTemplate.h"
 #include "VectorTypes.h"
@@ -72,8 +74,8 @@ public:
 		Inserted,
 		// Other vertices lie exactly on the edge. The edge is inserted as a chain of constrained edges through them.
 		SplitAtVertices,
-		// An endpoint is a duplicate vertex dropped without duplicate tracking.
-		// The edge is inserted to the vertex the duplicate coincides with, possibly split at vertices on it.
+		// An endpoint is a dropped duplicate vertex, and bAutomaticallyFixEdgesToDuplicateVertices is false.
+		// The edge is inserted using the kept duplicate. Note the edge may also have been split, as in SplitAtVertices.
 		InsertedToDuplicate,
 		// Edge endpoints are the same vertex (possibly after duplicate remapping)
 		Degenerate,
@@ -105,12 +107,42 @@ public:
 	// Unused. Has no effect on results or speed.
 	bool bKeepFastEdgeAdjacencyData = false;
 
-	// Option to fail, returning false and setting EResult::MissingEdges, if a requested constraint edge is not in the result (e.g., it crosses another constraint, or was split at a vertex)
+	// Option to fail, returning false and setting EResult::MissingEdges, if a requested constraint edge is not in the result (e.g., it crosses another constraint)
+	// Note we automatically handle splitting edges that exactly cross an existing vertex, so these count as successes.
+	// With bAutomaticallyFixEdgesToDuplicateVertices, an edge between two coincident vertices also counts as a success.
 	// If false, insertion is best-effort. The call still reports success, and per-edge outcomes remain available via EdgeResultsOut.
 	bool bValidateEdges = true;
 
-	// Option to count an edge to a dropped duplicate vertex as the edge to the vertex it coincides with, in per-edge results, edge validation, HasEdges and IsDelaunay.
-	// Either way, such edges are inserted and filled using the vertex the duplicate coincides with.
+	/**
+	 * Predicates on vertex indices, for Triangulate, ConstrainEdges and Update to use in place of the orientation and comparison tests on the vertex coordinates.
+	 * Used e.g. to provide exact predicates when the vertex coordinates are rounded from separately kept, higher-precision points.
+	 * Not a way to triangulate faster. The tests on vertex coordinates are already exact, and each of these is a function call.
+	 *
+	 * For example, to triangulate float coordinates by the double points they were rounded from:
+	 *   Predicates.Orient = [&Points](int32 A, int32 B, int32 C) { return (int32)FMath::Sign(ExactPredicates::Orient2<double>(Points[A], Points[B], Points[C])); };
+	 *   Predicates.Compare = [&Points](int32 A, int32 B, int32 Axis) { return Points[A][Axis] < Points[B][Axis] ? -1 : (Points[A][Axis] > Points[B][Axis] ? 1 : 0); };
+	 *
+	 * The requirements on the predicates are:
+	 *  - Both must be set.
+	 *  - Both must be exact, and consistent with one position per vertex.
+	 *    Approximate versions are not supported. They can give an invalid triangulation, or fail to triangulate.
+	 *
+	 * The vertex coordinates are still used where they only affect speed or which valid triangulation results: the in-circle test, the insertion order and the search start.
+	 * On success, every triangle of the result has positive Orient. The result is Delaunay only where the coordinates agree with Orient.
+	 * IsDelaunay and GetVoronoiCells always use the coordinates passed to them.
+	 */
+	struct FIndexPredicates
+	{
+		/** Sign of the orientation of A, B, C. Positive if counterclockwise, zero if collinear. */
+		TFunction<int32(int32 A, int32 B, int32 C)> Orient;
+		/** Sign of A minus B along coordinate Axis (0 or 1) */
+		TFunction<int32(int32 A, int32 B, int32 Axis)> Compare;
+	};
+	/** Optional custom predicates. If provided, must outlive Triangulate, ConstrainEdges and Update calls. If null, exact predicates are used on the input Vertices. */
+	const FIndexPredicates* IndexPredicates = nullptr;
+
+	// Option to treat coincident vertices as one vertex in per-edge results, edge validation, HasEdges and IsDelaunay.
+	// Either way, coincident vertices are treated as one vertex when inserting and filling edges.
 	// Set it before Triangulate. Changing it before a later ConstrainEdges is not supported.
 	bool bAutomaticallyFixEdgesToDuplicateVertices = false;
 
@@ -153,8 +185,10 @@ public:
 	// Triangulate a polygon, and optionally pass back the resulting triangles
 	// Uses a winding-number-based fill mode, and relies on the general polygon having correct orientations
 	// (Uses TGeneralPolygon2's OuterIsClockwise() to automatically choose between positive or negative winding)
+	// OuterIsClockwise() is computed from the polygon's coordinates, also when IndexPredicates is set. To choose the fill mode, call Triangulate with vertices and edges, then GetFilledTriangles.
 	// Note: TrianglesOut may be empty or incomplete if the input is self-intersecting.
 	// Note this clears any previously-held triangulation data, and triangulates the passed-in general polygon from scratch
+	// Vertices are numbered in the outer polygon's order, followed by each hole's vertices. TrianglesOut, VerticesOut and IndexPredicates use this numbering.
 	template<typename RealType>
 	bool Triangulate(const TGeneralPolygon2<RealType>& GeneralPolygon, TArray<FIndex3i>* TrianglesOut = nullptr, TArray<TVector2<RealType>>* VerticesOut = nullptr, bool bFallbackToGeneralizedWinding = false)
 	{
@@ -207,9 +241,9 @@ public:
 	 * Update an already-computed triangulation so the given edges are in the triangulation.
 	 * An edge that passes exactly through other vertices is inserted as a chain of edges through them.
 	 * Edges that cross a previously constrained edge, or reference a vertex that is not in the triangulation, are not inserted.
-	 * Without duplicate tracking, an edge to a dropped duplicate vertex is inserted to the vertex it coincides with.
+	 * Coincident vertices are treated as one vertex.
 	 * @param EdgeResultsOut If non-null, filled with one result per requested edge
-	 * @return false if bValidateEdges and any requested edge is not in the triangulation, including edges split at vertices.
+	 * @return false if bValidateEdges and any requested edge is not in the triangulation
 	 */
 	GEOMETRYCORE_API bool ConstrainEdges(TArrayView<const TVector2<double>> Vertices, TArrayView<const FIndex2i> Edges, TArray<FConstrainEdgeResult>* EdgeResultsOut = nullptr);
 	GEOMETRYCORE_API bool ConstrainEdges(TArrayView<const TVector2<float>> Vertices, TArrayView<const FIndex2i> Edges, TArray<FConstrainEdgeResult>* EdgeResultsOut = nullptr);
@@ -298,6 +332,18 @@ public:
 
 	// @return true if the edge is in the triangulation
 	GEOMETRYCORE_API bool HasEdge(const FIndex2i& Edge, bool bRemapDuplicates);
+
+	/**
+	 * Get the change in winding number across each triangulation edge, for a set of oriented constraint edges.
+	 * An edge inserted as a chain of edges through other vertices is counted on each edge of the chain.
+	 * Coincident vertices are treated as one vertex. An edge between two of them is not counted.
+	 *
+	 * @param Edges					Edges as passed to Triangulate or ConstrainEdges
+	 * @param WindingChangesOut		Maps each triangulation edge that is part of any of the Edges to its winding change. The key has the lower vertex index first.
+	 *								The value is the number of Edges directed from the lower to the higher vertex index, minus the number directed the other way. An edge with equal counts both ways is in the map with value 0.
+	 * @return						false if part of any of the Edges is not in the triangulation. WindingChangesOut still has the parts that are.
+	 */
+	GEOMETRYCORE_API bool GetEdgeWindingChanges(TArrayView<const FIndex2i> Edges, TMap<FIndex2i, int32>& WindingChangesOut) const;
 
 	// @return true if the input had duplicate vertices, and so not all vertices could be used in the triangulation.
 	GEOMETRYCORE_API bool HasDuplicates() const;

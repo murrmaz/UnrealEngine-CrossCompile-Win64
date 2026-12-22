@@ -2,6 +2,7 @@
 // Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
 
 #include "ToolsetJson.h"
+#include "SoftObjectPathSafePrivate.h"
 
 #if WITH_EDITOR
 #include "Editor.h"
@@ -16,7 +17,12 @@
 #include "Misc/StringOutputDevice.h"
 #include "Modules/ModuleManager.h"
 #include "Misc/AssertionMacros.h"
+#include "Misc/PackageName.h"
+#include "StructUtils/InstancedStruct.h"
+#include "UObject/GarbageCollection.h"
+#include "UObject/IsSavingPackageIgnoreScope.h"
 #include "UObject/SoftObjectPtr.h"
+#include "UObject/UObjectGlobals.h"
 
 #include "AsyncFunctionResult/AsyncFunctionResult.h"
 #include "ToolsetRegistry/JsonConversion.h"
@@ -273,6 +279,92 @@ struct FConverterRejections
 	}
 };
 
+// FJsonObjectConverter::JsonValueToUProperty for an instanced struct property during a package save or the object
+// hash lock, when the default import's FindObject on _structType is fatal. Returns false to leave other imports to it.
+bool JsonValueToInstancedStructSafe(
+	const TSharedPtr<FJsonValue>& JsonValue, FProperty* Property, void* Value,
+	UObject* Outer, EJsonObjectImportFlags ImportFlags, bool bRaiseRejections,
+	TArray<FJsonImportDiagnostic>* OutDiagnostics, FConverterRejections& OutRejections)
+{
+	if (UE::IsFindObjectAllowed())
+	{
+		return false;
+	}
+	const FStructProperty* StructProperty = CastField<FStructProperty>(Property);
+	const TSharedPtr<FJsonObject>* JsonObject = nullptr;
+	FString StructTypePath;
+	if (!StructProperty || StructProperty->Struct != FInstancedStruct::StaticStruct()
+		|| !JsonValue->TryGetObject(JsonObject) || !(*JsonObject)->TryGetStringField(TEXT("_structType"), StructTypePath))
+	{
+		return false;
+	}
+
+	const auto Reject = [bRaiseRejections, &OutRejections](const FString& Reason)
+	{
+		if (bRaiseRejections)
+		{
+			UE::ToolsetRegistry::RaiseScriptError(Reason);
+		}
+		OutRejections.Reasons.Add(FText::AsCultureInvariant(Reason));
+		return true;
+	};
+
+	// A struct asset that is not loaded, or is still loading, cannot be loaded during the save, so that is a retryable
+	// error. A native struct type, named in full or by its short script package name, is always loaded, so one that does
+	// not resolve is unknown.
+	const FString StructTypeObjectPath = FPackageName::ExportTextPathToObjectPath(StructTypePath);
+	const bool bNativeStructType = !StructTypeObjectPath.StartsWith(TEXT("/")) || StructTypeObjectPath.StartsWith(TEXT("/Script/"));
+	TValueOrError<UObject*, FString> Resolved = UE::ToolsetRegistry::TryLoadSafe(StructTypePath);
+	if (Resolved.HasError() && (!bNativeStructType || IsGarbageCollectingAndLockingUObjectHashTables()))
+	{
+		return Reject(Resolved.StealError());
+	}
+	UScriptStruct* FoundStruct = Resolved.HasValue() ? Cast<UScriptStruct>(Resolved.GetValue()) : nullptr;
+	if (!FoundStruct)
+	{
+		return Reject(FString::Printf(TEXT("_structType '%s' could not be resolved for %s property %s"),
+			*StructTypePath, *StructProperty->Struct->GetAuthoredName(), *Property->GetAuthoredName()));
+	}
+
+	// The default import skips its base struct check once _structType is removed.
+	FInstancedStruct& InstancedStruct = *static_cast<FInstancedStruct*>(Value);
+	const UScriptStruct* BaseStruct = InstancedStruct.GetScriptStruct();
+#if WITH_METADATA
+	BaseStruct = nullptr;
+	static const FName NAME_BaseStruct("BaseStruct");
+	for (const FProperty* MetadataOwner = Property; MetadataOwner; MetadataOwner = MetadataOwner->GetOwner<FProperty>())
+	{
+		if (const FString* BasePath = MetadataOwner->FindMetaData(NAME_BaseStruct); BasePath && !BasePath->IsEmpty())
+		{
+			// The base named by metadata is a native struct, only read here.
+			UE::FIsSavingPackageIgnoreScope IsSavingPackageIgnoreScope;
+			BaseStruct = UClass::TryFindTypeSlow<UScriptStruct>(*BasePath);
+			break;
+		}
+	}
+#endif // WITH_METADATA
+	if (BaseStruct && !FoundStruct->IsChildOf(BaseStruct))
+	{
+		return Reject(FString::Printf(TEXT("_structType '%s' is not a %s, which property %s holds"),
+			*StructTypePath, *BaseStruct->GetAuthoredName(), *Property->GetAuthoredName()));
+	}
+
+	if (InstancedStruct.GetScriptStruct() != FoundStruct)
+	{
+		InstancedStruct.InitializeAs(FoundStruct);
+	}
+	const TSharedRef<FJsonObject> Fields = MakeShared<FJsonObject>();
+	Fields->Values = (*JsonObject)->Values;
+	Fields->RemoveField(TEXT("_structType"));
+	FText FailReason;
+	// Into the held struct, so the converter that led here does not run again on the property.
+	if (!JsonDataToStruct(Fields, FoundStruct, InstancedStruct.GetMutableMemory(), OutDiagnostics, Outer, ImportFlags, &FailReason))
+	{
+		return Reject(FailReason.ToString());
+	}
+	return true;
+}
+
 // Customizes the default JSON data import logic to match the custom schema and data export
 // logic in this file, by running the registered converter for Property, if any. Returns false
 // for a value the converter does not handle, so the default import runs for it. A rejection
@@ -334,11 +426,13 @@ bool CustomImport(
 				}
 				return true;
 			case EToolsetJsonImportOutcome::Unhandled:
-				return false;
+				break;
 			}
 		}
 	}
-	return false;
+
+	// After any registered converter, which receives the instanced struct's JSON unchanged, _structType included.
+	return JsonValueToInstancedStructSafe(JsonValue, Property, Value, Outer, ImportFlags, bRaiseRejections, OutDiagnostics, OutRejections);
 }
 
 // The import callback shared by JsonDataToProperty and JsonDataToStruct; it records rejections in

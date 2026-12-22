@@ -142,7 +142,7 @@ bool FRL5AnimGraphNodeACompileReadsNoMesh::RunTest(const FString& Parameters)
 	Property->SetPropertyValue_InContainer(Fixture.Skeleton.Get(), FSoftObjectPtr(Unloaded));
 	const FString PackageName = Unloaded.GetLongPackageName();
 	int32 NumLoads = 0;
-	const FDelegateHandle Handle = FCoreDelegates::OnSyncLoadPackage.AddLambda([&NumLoads, &PackageName](const FString& Loaded) { NumLoads += Loaded == PackageName ? 1 : 0; });
+	const FDelegateHandle Handle = FCoreDelegates::OnSyncLoadPackage.AddLambda([&NumLoads, &PackageName] AUTORTFM_ENABLE (const FString& Loaded) { NumLoads += Loaded == PackageName ? 1 : 0; });
 	const int32 NumUnloadedWarnings = NumMeshWarnings();
 	FCoreDelegates::OnSyncLoadPackage.Remove(Handle);
 	TestEqual(TEXT("the compile asks no load of the skeleton's preview mesh"), NumLoads, 0);

@@ -670,8 +670,8 @@ namespace UE::Mutable::Private
 
 							const uint16 MaxBoneWeightValue = BoneWeightFormat == UE::Mutable::Private::EMeshBufferFormat::NUInt16 ? MAX_uint16 : MAX_uint8;
 
-							uint16 InfluenceBones[MAX_TOTAL_INFLUENCES];
-							uint16 InfluenceWeights[MAX_TOTAL_INFLUENCES];
+							uint16 InfluenceBones[MAX_TOTAL_INFLUENCES] = {};
+							uint16 InfluenceWeights[MAX_TOTAL_INFLUENCES] = {};
 
 							for (const FSoftSkinVertex& Vertex : Vertices)
 							{

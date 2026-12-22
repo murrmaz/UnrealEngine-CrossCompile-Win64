@@ -74,7 +74,7 @@ void compareDescriptor(Report& report, const dna::DescriptorReader& a, const dna
         const auto vb = b.getMetaDataValue(kb.data());
         if (va != vb) {
             char field[64];
-            std::snprintf(field, sizeof(field), "getMetaDataValue(key=%.*s)", static_cast<int>(ka.size()), ka.data());
+            std::snprintf(field, sizeof(field), "getMetaDataValue(key=%.*s)", impl::printedLength<128>(ka.size()), ka.data());
             addEntry(report, Report::Code::StringMismatch, field, "string mismatch");
         }
     }
@@ -1152,9 +1152,11 @@ void cmpMLJointsMapping(Report& report, const dna::Reader& a, const dna::Machine
     // Direction-aware: the source's entries the import drops, absent from
     // the other side, are the import's loss.
     const auto roles = legacyMLControlRolesOf(a, alloc);
-    const auto& dropped = roles.dropped;
-    const std::size_t numDropped = static_cast<std::size_t>(std::count(dropped.begin(), dropped.end(), std::uint8_t{1}));
-    const bool dropsMatch = numDropped != 0u && dropped.size() == aIn.size() && bIn.size() + numDropped == aIn.size();
+    std::size_t numDropped = 0;
+    for (std::size_t i = 0; i < std::min(aIn.size(), aOut.size()); ++i) {
+        numDropped += roles.dropped(i) ? 1u : 0u;
+    }
+    const bool dropsMatch = numDropped != 0u && aIn.size() == aOut.size() && bIn.size() + numDropped == aIn.size();
     if (aIn.size() != aOut.size() || bIn.size() != bOut.size() || (aIn.size() != bIn.size() && !dropsMatch)) {
         addEntry(report, Report::Code::MappingMismatch, kWhere, "mapping pair count mismatch");
         return;
@@ -1163,7 +1165,7 @@ void cmpMLJointsMapping(Report& report, const dna::Reader& a, const dna::Machine
     Pairs ap(bIn.size(), std::pair<std::uint16_t, std::uint16_t>{}, alloc);
     Pairs bp(bIn.size(), std::pair<std::uint16_t, std::uint16_t>{}, alloc);
     for (std::size_t i = 0, k = 0; i < aIn.size(); ++i) {
-        if (!dropsMatch || dropped[i] == 0u) {
+        if (!dropsMatch || !roles.dropped(i)) {
             ap[k++] = std::make_pair(aIn[i], aOut[i]);
         }
     }

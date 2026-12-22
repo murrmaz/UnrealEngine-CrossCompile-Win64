@@ -507,6 +507,34 @@ struct FGatherSkeletalAnimations
 			const float EvalTime = AnimParams.MapTimeToAnimation(SectionStartTime, SectionEndTime, EvalFrameTime, Context.GetFrameRate(), AnimSequence);
 			const float PreviousEvalTime = AnimParams.MapTimeToAnimation(SectionStartTime, SectionEndTime, PreviousEvalFrameTime, Context.GetFrameRate(), AnimSequence);
 
+			// The animation time runs backwards when reversed, as the sequence plays backwards, or at a negative fixed play rate.
+			// Only a fixed play rate gives the loop range: a custom time warp fires no notifies when the animation time turns back.
+			bool bAnimTimeRunsBackwards = AnimParams.bReverse != (Context.GetDirection() == EPlayDirection::Backwards);
+			TOptional<TRange<float>> LoopEvalRange;
+			float LoopEvalDistance = 0.f;
+			if (AnimParams.PlayRate.GetType() == EMovieSceneTimeWarpType::FixedPlayRate)
+			{
+				const double AnimPlayRate = AnimParams.PlayRate.AsFixedPlayRate() * AnimSequence->RateScale;
+				bAnimTimeRunsBackwards = bAnimTimeRunsBackwards != (AnimPlayRate < 0.0);
+				const TOptional<TRange<double>> LoopRange = AnimPlayRate != 0.0
+					? AnimParams.GetLoopRange(SectionStartTime, SectionEndTime, Context.GetFrameRate(), AnimSequence)
+					: TOptional<TRange<double>>();
+				if (LoopRange.IsSet())
+				{
+					LoopEvalRange = TRange<float>(static_cast<float>(LoopRange->GetLowerBoundValue()), static_cast<float>(LoopRange->GetUpperBoundValue()));
+					// The unwrapped animation time the update moves through inside the section; 0 when there is no previous time it
+					// runs on from, or when the entity's eval time is not the sequence time the previous time belongs to. A context
+					// that plays on through the sequence's loop is marked as jumped too, with the range it plays.
+					const bool bEvaluatesAtSequenceTime = !OptionalEvalTimes || OptionalEvalTimes[Index] == Context.GetTime();
+					if (bEvaluatesAtSequenceTime && (!Context.HasJumped() || Context.HasLooped()))
+					{
+						const FFrameTime DistanceFrom = FMath::Clamp(PreviousEvalFrameTime, FFrameTime(SectionStartTime), FFrameTime(SectionEndTime));
+						const FFrameTime DistanceTo = FMath::Clamp(EvalFrameTime, FFrameTime(SectionStartTime), FFrameTime(SectionEndTime));
+						LoopEvalDistance = static_cast<float>(FMath::Abs(((DistanceTo - DistanceFrom) / Context.GetFrameRate()) * AnimPlayRate));
+					}
+				}
+			}
+
 			const FSequenceInstance& RootInstance = InstanceRegistry->GetInstance(RootInstanceHandle);
 			const FMovieSceneContext& RootContext = RootInstance.GetContext();
 			const double RootDeltaTime = (RootContext.HasJumped() ? FFrameTime(0) : RootContext.GetRange().Size<FFrameTime>() ) / RootContext.GetFrameRate();
@@ -536,6 +564,8 @@ struct FGatherSkeletalAnimations
 			Animation.RootInstanceHandle = RootInstanceHandle;
 			Animation.FromEvalTime       = PreviousEvalTime;
 			Animation.ToEvalTime         = EvalTime;
+			Animation.LoopEvalRange      = LoopEvalRange;
+			Animation.LoopEvalDistance   = LoopEvalDistance;
 			Animation.BlendWeight        = Weight;
 			Animation.PlayerStatus       = PlayerStatus;
 			Animation.bFireNotifies      = bFireNotifies;
@@ -543,6 +573,7 @@ struct FGatherSkeletalAnimations
 			Animation.bResetDynamics     = bResetDynamics;
 			Animation.bWantsRestoreState = bWantsRestoreState;
 			Animation.bPreviewPlayback   = bPreviewPlayback;
+			Animation.bAnimTimeRunsBackwards = bAnimTimeRunsBackwards;
 
 			BoundObjectAnimations.Animations.Add(Animation);
 
@@ -563,6 +594,7 @@ struct FGatherSkeletalAnimations
 				Animation.BlendWeight = SimulatedWeight;
 				Animation.FromEvalTime = EvalTime;
 				Animation.ToEvalTime = SimulatedEvalTime;
+				Animation.LoopEvalRange.Reset();
 				BoundObjectAnimations.SimulatedAnimations.Add(Animation);
 			}
 		}
@@ -771,6 +803,9 @@ private:
 		bool bPlaying;
 		bool bFireNotifies;
 		bool bResetDynamics;
+
+		/** Set when the update wraps around the section's loop, in animation time */
+		TOptional<FSequencerMontageLoopWrap> LoopWrap;
 	};
 
 	void SimulateMotionVectors(USkeletalMeshComponent* SkeletalMeshComponent, UMovieSceneMotionVectorSimulationSystem* MotionVectorSim) const
@@ -812,19 +847,31 @@ private:
 				}
 			}
 
-			// Don't fire notifies if looping around.
-			bool bLooped = false;
-			if (AnimParams.bReverse)
+			// An update whose animation time turns back, or moves on a whole loop or more, wraps around the section's loop: it runs
+			// up to the loop's end, through each whole loop, then on from its start (backwards, the other way round), as Persona does.
+			// Any other turn back, or a still frame while not playing, fires no notifies.
+			const float FromEvalTime = SkeletalAnimation.FromEvalTime;
+			const float ToEvalTime = SkeletalAnimation.ToEvalTime;
+			const bool bAnimTimeRunsBackwards = SkeletalAnimation.bAnimTimeRunsBackwards;
+			const bool bTurnsBack = bAnimTimeRunsBackwards ? FromEvalTime < ToEvalTime : FromEvalTime > ToEvalTime;
+			TOptional<FSequencerMontageLoopWrap> LoopWrap;
+			if (SkeletalAnimation.LoopEvalRange.IsSet())
 			{
-				if (SkeletalAnimation.FromEvalTime <= SkeletalAnimation.ToEvalTime)
+				const float LoopStart = SkeletalAnimation.LoopEvalRange->GetLowerBoundValue();
+				const float LoopEnd = SkeletalAnimation.LoopEvalRange->GetUpperBoundValue();
+				const float LoopLength = LoopEnd - LoopStart;
+				const float DistanceWithinLoop = bTurnsBack ? LoopLength - FMath::Abs(ToEvalTime - FromEvalTime) : FMath::Abs(ToEvalTime - FromEvalTime);
+				const int32 NumWholeLoops = LoopLength > 0.f ? FMath::Max(FMath::RoundToInt32((SkeletalAnimation.LoopEvalDistance - DistanceWithinLoop) / LoopLength), 0) : 0;
+				const int32 NumWraps = (bTurnsBack ? 1 : 0) + NumWholeLoops;
+				if (NumWraps > 0)
 				{
-					bLooped = true;
+					LoopWrap = FSequencerMontageLoopWrap{
+						bAnimTimeRunsBackwards ? LoopStart : LoopEnd,
+						bAnimTimeRunsBackwards ? LoopEnd : LoopStart,
+						FMath::Min(NumWraps - 1, FSequencerMontageLoopWrap::MaxFullLoops) };
 				}
 			}
-			else if (SkeletalAnimation.FromEvalTime >= SkeletalAnimation.ToEvalTime)
-			{
-				bLooped = true;
-			}
+			const bool bLooped = LoopWrap.IsSet() || bTurnsBack || (!SkeletalAnimation.bPlaying && FromEvalTime == ToEvalTime);
 
 			FSetAnimPositionParams SetAnimPositionParams;
 			SetAnimPositionParams.EntityID = SkeletalAnimation.EntityID;
@@ -837,7 +884,8 @@ private:
 			SetAnimPositionParams.Weight = SkeletalAnimation.BlendWeight;
 			SetAnimPositionParams.bWantsRestoreState = SkeletalAnimation.bWantsRestoreState;
 			SetAnimPositionParams.bPlaying = SkeletalAnimation.bPlaying;
-			SetAnimPositionParams.bFireNotifies = (SkeletalAnimation.bFireNotifies && !AnimParams.bSkipAnimNotifiers && !bLooped);
+			SetAnimPositionParams.bFireNotifies = (SkeletalAnimation.bFireNotifies && !AnimParams.bSkipAnimNotifiers && (!bLooped || LoopWrap.IsSet()));
+			SetAnimPositionParams.LoopWrap = LoopWrap;
 			SetAnimPositionParams.bResetDynamics = SkeletalAnimation.bResetDynamics;
 
 			if (SkeletalAnimation.bPreviewPlayback)
@@ -955,6 +1003,12 @@ private:
 					Params.Section->Params.SwapRootBone, 
 					CurrentTransform,
 					Params.Section->Params.MirrorDataTable.Get());
+			if (Params.LoopWrap.IsSet())
+			{
+				AnimSequencerData.LoopBoundaryPosition = Params.LoopWrap->BoundaryPosition;
+				AnimSequencerData.LoopResumePosition = Params.LoopWrap->ResumePosition;
+				AnimSequencerData.LoopNumFullLoops = Params.LoopWrap->NumFullLoops;
+			}
 			SequencerInst->UpdateAnimTrackWithRootMotion(AnimSequencerData);
 		}
 		else if (UAnimInstance* AnimInst = GetSourceAnimInstance(Params.SkeletalMeshComponent))
@@ -965,6 +1019,9 @@ private:
 
 
 			const float AssetPlayRate = FMath::IsNearlyZero(Animation->RateScale) ? 1.0f : Animation->RateScale;
+			const TOptional<FSequencerMontageLoopWrap> MontageLoopWrap = Params.LoopWrap.IsSet()
+				? TOptional<FSequencerMontageLoopWrap>(FSequencerMontageLoopWrap{ Params.LoopWrap->BoundaryPosition / AssetPlayRate, Params.LoopWrap->ResumePosition / AssetPlayRate, Params.LoopWrap->NumFullLoops })
+				: TOptional<FSequencerMontageLoopWrap>();
 			TWeakObjectPtr<UAnimMontage> WeakMontage = FAnimMontageInstance::SetSequencerMontagePosition(
 					AnimParams.SlotName,
 					AnimInst, 
@@ -974,7 +1031,9 @@ private:
 					Params.ToPosition / AssetPlayRate, 
 					Params.Weight, 
 					bLooping, 
-					Params.bPlaying);
+					Params.bFireNotifies, 
+					Params.bPlaying,
+					MontageLoopWrap);
 
 			UAnimMontage* Montage = WeakMontage.Get();
 			if (Montage)
@@ -1046,6 +1105,12 @@ private:
 					Params.Section->Params.SwapRootBone,
 					CurrentTransform,
 					Params.Section->Params.MirrorDataTable.Get());
+			if (Params.LoopWrap.IsSet())
+			{
+				AnimSequencerData.LoopBoundaryPosition = Params.LoopWrap->BoundaryPosition;
+				AnimSequencerData.LoopResumePosition = Params.LoopWrap->ResumePosition;
+				AnimSequencerData.LoopNumFullLoops = Params.LoopWrap->NumFullLoops;
+			}
 			SequencerInst->UpdateAnimTrackWithRootMotion(AnimSequencerData);
 		}
 		else if (UAnimInstance* AnimInst = GetSourceAnimInstance(Params.SkeletalMeshComponent))
@@ -1055,6 +1120,9 @@ private:
 			int32 InstanceId = SectionData ? SectionData->MontageInstanceId : INDEX_NONE;
 		
 			const float AssetPlayRate = FMath::IsNearlyZero(Animation->RateScale) ? 1.0f : Animation->RateScale;
+			const TOptional<FSequencerMontageLoopWrap> MontageLoopWrap = Params.LoopWrap.IsSet()
+				? TOptional<FSequencerMontageLoopWrap>(FSequencerMontageLoopWrap{ Params.LoopWrap->BoundaryPosition / AssetPlayRate, Params.LoopWrap->ResumePosition / AssetPlayRate, Params.LoopWrap->NumFullLoops })
+				: TOptional<FSequencerMontageLoopWrap>();
 			TWeakObjectPtr<UAnimMontage> WeakMontage = FAnimMontageInstance::PreviewSequencerMontagePosition(
 					AnimParams.SlotName,
 					Params.SkeletalMeshComponent,
@@ -1066,7 +1134,8 @@ private:
 					Params.Weight,
 					bLooping,
 					Params.bFireNotifies,
-					Params.bPlaying);
+					Params.bPlaying,
+					MontageLoopWrap);
 
 			UAnimMontage* Montage = WeakMontage.Get();
 			if (Montage)

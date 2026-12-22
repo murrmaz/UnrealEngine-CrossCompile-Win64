@@ -67,39 +67,28 @@ using namespace UE::Geometry;
 //}
 
 
-void AddOrderedEdge(TMap<TPair<int, int>, bool>& EdgeMap, int VertA, int VertB)
-{
-	bool bReversed = VertA > VertB;
-	if (bReversed)
-	{
-		Swap(VertA, VertB);
-	}
-	EdgeMap.Add(TPair<int, int>(VertA, VertB), bReversed);
-}
-
 /**
  * Compute the change in winding number from crossing an oriented edge connecting VertA to VertB
  *
- * @param EdgeMap Map of known edges & orientations
+ * @param EdgeMap Map of known edges to their winding changes
  * @param VertA First vertex on edge
  * @param VertB Second vertex on edge
- * @return  -1 if reverse edge (B-A) found, 1 if forward edge (A-B) found, 0 otherwise
+ * @return  The number of forward edges (A-B) minus the number of reverse edges (B-A) in the map
  */
-int WindingAcross(const TMap<TPair<int, int>, bool>& EdgeMap, int VertA, int VertB)
+int WindingAcross(const TMap<FIndex2i, int32>& EdgeMap, int VertA, int VertB)
 {
 	bool bReversed = VertA > VertB;
 	if (bReversed)
 	{
 		Swap(VertA, VertB);
 	}
-	TPair<int, int> EdgeKey(VertA, VertB);
-	const bool *bFoundReversed = EdgeMap.Find(EdgeKey);
-	if (!bFoundReversed)
+	FIndex2i EdgeKey(VertA, VertB);
+	const int32* FoundWinding = EdgeMap.Find(EdgeKey);
+	if (!FoundWinding)
 	{
 		return 0;
 	}
-	bool bSameDir = bReversed == *bFoundReversed;
-	return bSameDir ? 1 : -1;
+	return bReversed ? -*FoundWinding : *FoundWinding;
 }
 
 /**
@@ -110,9 +99,9 @@ int WindingAcross(const TMap<TPair<int, int>, bool>& EdgeMap, int VertA, int Ver
  * @param VertB Second vertex on edge
  * @return  true if VertA and VertB are connected by an edge (in either direction)
  */
-bool HasUnorderedEdge(const TMap<TPair<int, int>, bool>& EdgeMap, int VertA, int VertB)
+bool HasUnorderedEdge(const TMap<FIndex2i, int32>& EdgeMap, int VertA, int VertB)
 {
-	return EdgeMap.Contains(TPair<int, int>(FMath::Min(VertA, VertB), FMath::Max(VertA, VertB)));
+	return EdgeMap.Contains(FIndex2i(FMath::Min(VertA, VertB), FMath::Max(VertA, VertB)));
 }
 
 namespace ConstrainedDelaunay2Internal
@@ -363,29 +352,11 @@ bool TConstrainedDelaunay2<RealType>::Triangulate()
 	Delaunay.ConstrainEdges(Vertices, Edges);
 	Delaunay.ConstrainEdges(Vertices, HoleEdges);
 
-	TMap<TPair<int, int>, bool> BoundaryMap, HoleMap; // tracks all the boundary edges as they are added, so we can later flood fill across them for inside/outside decisions
-	TMap<TPair<int, int>, bool>* EdgeAndHoleMaps[2] = { &BoundaryMap, &HoleMap };
-	bool bBoundaryTrackingFailure = false;
-
-	TArray<FIndex2i>* InputEdgesAndHoles[2] = { &Edges, &HoleEdges };
-	for (int EdgeOrHole = 0; EdgeOrHole < 2; EdgeOrHole++)
-	{
-		TArray<FIndex2i>& Input = *InputEdgesAndHoles[EdgeOrHole];
-		TMap<TPair<int, int>, bool>& InputMap = *EdgeAndHoleMaps[EdgeOrHole];
-		for (FIndex2i Edge : Input)
-		{
-			Delaunay.FixDuplicatesOnEdge(Edge);
-			if (!Delaunay.HasEdge(Edge, false))
-			{
-				// Note the failed edge; we will try to proceed anyway, just without this edge.  This can happen for example if the edge is exactly on top of another edge
-				bBoundaryTrackingFailure = true;
-			}
-			else
-			{
-				AddOrderedEdge(InputMap, Edge.A, Edge.B);
-			}
-		}
-	}
+	TMap<FIndex2i, int32> BoundaryMap, HoleMap; // tracks all the boundary edges, so we can later flood fill across them for inside/outside decisions
+	// Note any failed edges; we will try to proceed anyway, just without them.  This can happen for example if an edge crosses another edge
+	const bool bHasBoundaryEdges = Delaunay.GetEdgeWindingChanges(Edges, BoundaryMap);
+	const bool bHasHoleEdges = Delaunay.GetEdgeWindingChanges(HoleEdges, HoleMap);
+	bool bBoundaryTrackingFailure = !bHasBoundaryEdges || !bHasHoleEdges;
 
 	TArray<FIndex3i> Indices, Adj;
 	Delaunay.GetTrianglesAndAdjacency(Indices, Adj);

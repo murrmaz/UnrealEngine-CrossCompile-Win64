@@ -8,6 +8,7 @@
 #include "Misc/CoreMisc.h"
 #include "UObject/Stack.h"
 
+#include "AsyncFunctionResult/AsyncFunctionResultVoid.h"
 #include "ToolsetRegistry/RaiseScriptError.h"
 
 #include "ToolCallExceptionHandlerTest.generated.h"
@@ -38,6 +39,14 @@ public:
 	void TestScriptHandlerError()
 	{
 		FScriptExceptionHandler::Get().HandleException(ELogVerbosity::Error, TEXT("a script handler error"), TEXT(""));
+	}
+
+	// Stands in for an async tool that cannot create its result, as during the object hash lock.
+	UFUNCTION(BlueprintCallable, Category="ToolCallExceptionHandlerTest")
+	UAsyncFunctionResultVoid* TestAsyncResultError()
+	{
+		UE::ToolsetRegistry::RaiseScriptError(TEXT("an async result error"));
+		return nullptr;
 	}
 
 	UFUNCTION(BlueprintCallable, Category="ToolCallExceptionHandlerTest")

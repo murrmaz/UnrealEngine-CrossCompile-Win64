@@ -87,7 +87,7 @@ void FGLTFDelayedMaterialTask::Process()
 	ConvertAlphaMode(JsonMaterial->AlphaMode);
 
 	FString WarningMessages;
-	EMaterialShadingModel UEShadingModel = FGLTFMaterialUtilities::GetShadingModel(Material, WarningMessages);
+	EMaterialShadingModel UEShadingModel = FGLTFMaterialUtilities::GetShadingModel(Material, WarningMessages, Builder.GetMaterialAnalysisCache());
 	if (!WarningMessages.IsEmpty())
 	{
 		Builder.LogWarning(WarningMessages);
@@ -1959,7 +1959,7 @@ FGLTFPropertyBakeOutput FGLTFDelayedMaterialTask::BakeMaterialProperty(const FMa
 	if (MeshData == nullptr)
 	{
 		FGLTFIndexArray TexCoords;
-		FGLTFMaterialUtilities::GetAllTextureCoordinateIndices(Material, Property, TexCoords);
+		FGLTFMaterialUtilities::GetAllTextureCoordinateIndices(Material, Property, TexCoords, Builder.GetMaterialAnalysisCache());
 
 		if (TexCoords.Num() > 0)
 		{

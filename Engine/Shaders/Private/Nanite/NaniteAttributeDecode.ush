@@ -890,6 +890,50 @@ void GetRawAttributeData(inout FNaniteRawAttributeData RawAttributeData[N],
 	DecodeImplicitTangents(RawAttributeData, LocalPositions, Cluster);
 }
 
+// Decodes one UV channel of one vertex. GetRawAttributeData only decodes the channels the material of the shader it is compiled into
+// uses: this is for a channel picked per mesh.
+float2 DecodeNaniteTexCoord(FCluster Cluster, uint VertIndex, uint TexCoordIndex)
+{
+	BRANCH
+	if (TexCoordIndex >= Cluster.NumUVs)
+	{
+		return 0.0f;
+	}
+
+	const uint DecodeInfoOffset = Cluster.PageBaseAddress + Cluster.DecodeInfoOffset;
+	const uint AttributeDataOffset = Cluster.PageBaseAddress + Cluster.AttributeOffset;
+
+#if NANITE_USE_UNCOMPRESSED_VERTEX_DATA
+	uint ReadOffset = AttributeDataOffset + VertIndex * Cluster.BitsPerAttribute / 8;
+	ReadOffset += 12 + (Cluster.bHasTangents ? 16 : 0) + ((Cluster.bCurve && Cluster.bHasCurveRadius) ? 4 : 0) + 4;
+	return asfloat(ClusterPageData.Load2(ReadOffset + TexCoordIndex * 8));
+#else
+	// The bits GetRawAttributeData reads before the channel
+	const uint4 NumColorBits = UnpackToUint4(Cluster.ColorBits, 4);
+	uint BitOffset = VertIndex * Cluster.BitsPerAttribute;
+	BitOffset += 2 * Cluster.NormalPrecision;
+	BitOffset += Cluster.bHasTangents ? (Cluster.TangentPrecision + 1) : 0u;
+	#if NANITE_CURVE_DATA
+	if (Cluster.CompileTimeCouldBeCurve)
+	{
+		BitOffset += Cluster.bCurve && Cluster.bHasCurveRadius ? Cluster.CurveRadiusBits : 0;
+	}
+	#endif
+	BitOffset += NumColorBits.x + NumColorBits.y + NumColorBits.z + NumColorBits.w;
+
+	for (uint PreviousIndex = 0; PreviousIndex < TexCoordIndex; ++PreviousIndex)
+	{
+		const FUVHeader PreviousHeader = UnpackUVHeader(ClusterPageData.Load2(DecodeInfoOffset + PreviousIndex * SIZEOF_PACKED_UV_HEADER));
+		BitOffset += PreviousHeader.NumBits.x + PreviousHeader.NumBits.y;
+	}
+
+	const FUVHeader UVHeader = UnpackUVHeader(ClusterPageData.Load2(DecodeInfoOffset + TexCoordIndex * SIZEOF_PACKED_UV_HEADER));
+	FBitStreamReaderState Stream = BitStreamReader_Create_Aligned(AttributeDataOffset, BitOffset, 2 * NANITE_MAX_TEXCOORD_COMPONENT_BITS);
+	const uint2 UVBits = BitStreamReader_Read2_RO(ClusterPageData, Stream, UVHeader.NumBits, NANITE_MAX_TEXCOORD_COMPONENT_BITS);
+	return UnpackTexCoord(UVBits, UVHeader);
+#endif
+}
+
 half3x3 NaniteTangentToLocal(float4 TangentXAndSign, float3 UnnormalizedTangentZ)
 {
 	const float3 TangentY = cross(UnnormalizedTangentZ.xyz, TangentXAndSign.xyz) * TangentXAndSign.w;

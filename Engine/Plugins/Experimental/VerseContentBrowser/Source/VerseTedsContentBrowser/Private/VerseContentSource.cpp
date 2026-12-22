@@ -685,15 +685,15 @@ TArray<FVerseContentSource::FVerseQueryKey> FVerseContentSource::MakeQueryKeys(F
 	return QueryKeys;
 }
 
-TOptional<UE::Editor::ContentBrowser::FSearchBadge> FVerseContentSource::MakeSearchBadge(FStringView Key, FStringView Value) const
+TOptional<UE::Editor::ContentBrowser::FSearchFilter> FVerseContentSource::MakeSearchFilter(FStringView Key, FStringView Value) const
 {
-	UE::Editor::ContentBrowser::FSearchBadge Badge{ .Conditions = MakeQueryConditions(Key, Value) };
-	if (!Badge.Conditions.IsSet())
+	UE::Editor::ContentBrowser::FSearchFilter Filter{ .Conditions = MakeQueryConditions(Key, Value) };
+	if (!Filter.Conditions.IsSet())
 	{
-		Badge.PassesFilter = MakeQueryTest(Key, Value);
+		Filter.PassesFilter = MakeQueryTest(Key, Value);
 		// The type test reads TEDS only, and guards its caches
-		Badge.bCanTestOnAnyThread = Key.Equals(VerseContentBrowser::Private::TypeQueryKey, ESearchCase::IgnoreCase);
-		if (!Badge.PassesFilter)
+		Filter.bCanTestOnAnyThread = Key.Equals(VerseContentBrowser::Private::TypeQueryKey, ESearchCase::IgnoreCase);
+		if (!Filter.PassesFilter)
 		{
 			return {};
 		}
@@ -711,11 +711,11 @@ TOptional<UE::Editor::ContentBrowser::FSearchBadge> FVerseContentSource::MakeSea
 				return Value.Equals(KeyValue.Value, ESearchCase::IgnoreCase);
 			}))
 		{
-			Badge.ToolTip = QueryValue->ToolTip;
-			Badge.Color = QueryValue->Color;
+			Filter.ToolTip = QueryValue->ToolTip;
+			Filter.Color = QueryValue->Color;
 		}
 	}
-	return Badge;
+	return Filter;
 }
 
 TOptional<UE::Editor::DataStorage::Queries::FConditions> FVerseContentSource::MakeQueryConditions(FStringView Key, FStringView Value) const

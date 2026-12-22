@@ -43,6 +43,7 @@
 #include "HAL/PlatformMisc.h"
 #include "HAL/PlatformProcess.h"
 #include "HAL/PlatformTime.h"
+#include "Misc/App.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/CoreDelegates.h"
 #include "Misc/DataValidation.h"
@@ -183,7 +184,7 @@ namespace UE::RL5Module::StreamedAssetTests
 	// The bytes of a range as a save writes it.
 	static constexpr int64 StoredRangeSize = static_cast<int64>(2 * sizeof(uint64) + sizeof(int32));
 
-	// An archive that says of its size what it is told to, INDEX_NONE for one that does not say, and counts
+	// An archive that says of its size what it is asked to, INDEX_NONE for one that does not say, and counts
 	// the bytes it is asked for until it is in error, from when on it reads none.
 	class FLayoutArchive final : public FObjectAndNameAsStringProxyArchive
 	{
@@ -645,7 +646,7 @@ bool FDNA3AssetNewerFileVersion::RunTest(const FString& Parameters)
 }
 
 // A node on a mesh whose asset is stored in a package as its stored layout and streamed, as in a game, no payload of the
-// package in memory: the frame's end behind the LOD the node's first update told issues the fetch of the image the asset hands
+// package in memory: the frame's end behind the LOD the node's first update reported issues the fetch of the image the asset hands
 // out and launches the task behind it; once its reads have landed and a frame's end has taken what the task made,
 // the next bind binds the node, which evaluates bit for bit as on the whole image, the payloads still not in memory.
 // Which of the package's read and the game thread comes first, and so what the node does until then, is not the
@@ -691,14 +692,14 @@ bool FRL5AnimNodeBindsBehindTheFetchOfItsPackagesImage::RunTest(const FString& P
 	{
 		return false;
 	}
-	// The node's first update tells its LOD; the frame's end behind it issues the fetch and launches the task behind it.
+	// The node's first update reports its LOD; the frame's end behind it issues the fetch and launches the task behind it.
 	Fixture.Tick();
-	EndFrames(*Stored.Asset, FPlatformTime::Seconds());
+	EndFrames(*Stored.Asset, FApp::GetCurrentTime());
 	if (!TestTrue(TEXT("the fetch's reads land"), WaitUntil([&Streamed]() { return !Streamed->HasFetchInFlight(); })))
 	{
 		return false;
 	}
-	EndFrames(*Stored.Asset, FPlatformTime::Seconds());
+	EndFrames(*Stored.Asset, FApp::GetCurrentTime());
 	Fixture.Tick();
 	TestNotNull(TEXT("behind the fetch the next bind binds the node"), Fixture.Native()->GetRigInstance());
 	TestTrue(TEXT("and says so"), HasLogged(Binds, TEXT("RigLogic 5 node bound")));
@@ -1003,7 +1004,6 @@ bool FDNA3AssetAStoredLayoutThatIsNotAsStatedIsRefused::RunTest(const FString& P
 		TestTrue(TEXT("the manifest the inline data starts with names a metadata and a descriptor unit"), bNamed);
 	}
 
-	// Latest + 2 is the custom version the plugin's packages were saved at ahead of its layout's first value.
 	for (const int32 Above : {Latest + 1, Latest + 2})
 	{
 		const FString Sentence = FString::Printf(TEXT("the asset is stored in layout %d and this build reads layout %d; import or convert the asset again"), Above, Latest);
@@ -1461,7 +1461,7 @@ bool FRL5SharedRigAStreamedImagesFetch::RunTest(const FString& Parameters)
 	TArray<uint8> Broken(Bytes);
 	FMemory::Memset(Broken.GetData() + BreakingWord, 0xFF, 8);
 
-	// The frame's end behind LOD 0 told to Asset's residency, which issues its fetch and launches the task behind it: a call
+	// The frame's end behind LOD 0 reported to Asset's residency, which issues its fetch and launches the task behind it: a call
 	// waits for that task, so none is made while the source holds its reads.
 	const auto IssueFetch = [Rigs](UDNA3Asset& Asset)
 	{
@@ -1478,10 +1478,10 @@ bool FRL5SharedRigAStreamedImagesFetch::RunTest(const FString& Parameters)
 			return false;
 		}
 		const TSharedPtr<FRL5Residency> Residency = IssueFetch(*Asset);
-		TestTrue(TEXT("the frame's end behind the first LOD told starts the one fetch and launches the task behind it: no rig, Pending"),
+		TestTrue(TEXT("the frame's end behind the first LOD reported starts the one fetch and launches the task behind it: no rig, Pending"),
 			Residency->HasTaskInFlight() && !Residency->GetRig().Rig.IsValid() && Residency->GetRig().Fetch == ERL5ImageFetch::Pending && Held->NumHeld() > 0 && Held->NumFlushes == 1);
 		TestTrue(TEXT("a frame's end while it is in flight starts no second one"),
-			!Residency->Advance(FPlatformTime::Seconds()) && !Residency->IsTaskComplete() && !Residency->GetRig().Rig.IsValid() && Residency->GetRig().Fetch == ERL5ImageFetch::Pending && Held->NumFlushes == 1);
+			!Residency->Advance(FPlatformTime::Seconds(), FPlatformTime::Seconds()) && !Residency->IsTaskComplete() && !Residency->GetRig().Rig.IsValid() && Residency->GetRig().Fetch == ERL5ImageFetch::Pending && Held->NumFlushes == 1);
 		Held->Release([](int32) { return EStatus::Done; });
 		TestTrue(TEXT("a call behind the reads' landing waits for the task behind them and has the rig"),
 			FRL5SharedRigsTestSeam::TakeRig(*Rigs, *Asset).Rig.IsValid() && Residency->GetRig().Fetch == ERL5ImageFetch::Resident && static_cast<bool>(Residency->GetRig().Result) && Held->NumFlushes == 1);
@@ -1544,11 +1544,11 @@ bool FRL5SharedRigAStreamedImagesFetch::RunTest(const FString& Parameters)
 }
 
 // A node on a mesh whose asset hands out a streamed image, the image's reads held by the test. The bind
-// that finds the asset tells it its LOD and issues nothing: the frame's end behind it starts the one fetch and
+// that finds the asset reports its LOD to it and issues nothing: the frame's end behind it starts the one fetch and
 // launches the task behind it, and the node passes the source pose through, bound to no rig, saying the rig is being
-// made; a bind and a frame's end while the fetch is in flight start no second one; the reads' landing runs the task, and
-// the first bind behind its end takes what it made, with no frame's end, and binds the node, which evaluates bit for
-// bit as on the whole image. On an asset whose fetch fails the node is bound to no rig and says the
+// made; a bind and a frame's end while the fetch is in flight start no second one; the reads' landing runs the task, the
+// frame's end behind its end takes what it made and asks the node's rebind, and the update behind binds the node, which
+// evaluates bit for bit as on the whole image. On an asset whose fetch fails the node is bound to no rig and says the
 // image did not arrive.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5AnimNodeSaysWhereItsStreamedImageIs,
 	"RigLogic5.RL5.AnimNode.SaysItsStreamedImageIsBeingFetchedAndThatItDidNotArrive",
@@ -1580,13 +1580,13 @@ bool FRL5AnimNodeSaysWhereItsStreamedImageIs::RunTest(const FString& Parameters)
 	FBindLog Binds;
 	Fixture.BuildComponent(URL5AnimInstance::StaticClass());
 	URL5SharedRigs* Rigs = GEngine->GetEngineSubsystem<URL5SharedRigs>();
-	const double Now = FPlatformTime::Seconds();
+	const double Now = FApp::GetCurrentTime();
 	const TSharedPtr<FRL5Residency> Residency = Rigs->GetResidency(*Asset);
 	FRL5SharedRigsTestSeam::Advance(*Rigs, Now);
-	TestTrue(TEXT("the initialization's bind finds the asset and tells it no LOD: the frame's end behind it issues and launches nothing"),
+	TestTrue(TEXT("the initialization's bind finds the asset and reports no LOD to it: the frame's end behind it issues and launches nothing"),
 		Residency.IsValid() && !Residency->HasTaskInFlight() && Held->NumHeld() == 0 && Held->NumFlushes == 0);
 	Fixture.Tick();
-	TestTrue(TEXT("the first update's bind tells its LOD and issues nothing"), Held->NumHeld() == 0 && Held->NumFlushes == 0);
+	TestTrue(TEXT("the first update's bind reports its LOD and issues nothing"), Held->NumHeld() == 0 && Held->NumFlushes == 0);
 	// One frame's end at a time while a read is held: EndFrames waits for the task behind it.
 	FRL5SharedRigsTestSeam::Advance(*Rigs, Now);
 	TestTrue(TEXT("the frame's end behind it starts the one fetch of every unit and launches the task behind it"),
@@ -1599,8 +1599,9 @@ bool FRL5AnimNodeSaysWhereItsStreamedImageIs::RunTest(const FString& Parameters)
 
 	Held->Release([](int32) { return EStatus::Done; });
 	TestTrue(TEXT("the reads' landing runs the task"), WaitUntil([&Residency]() { return Residency->IsTaskComplete(); }));
+	FRL5SharedRigsTestSeam::Advance(*Rigs, Now);
 	Fixture.Tick();
-	TestNotNull(TEXT("the first bind behind the task's end takes what it made, no frame's end between, and binds the node"), Fixture.Native()->GetRigInstance());
+	TestNotNull(TEXT("the frame's end behind the task's end takes what it made, and the update behind it binds the node"), Fixture.Native()->GetRigInstance());
 	EndFrames(*Asset, Now);
 	Fixture.Tick();
 	TestNotNull(TEXT("the frames' ends behind the take leave the node bound"), Fixture.Native()->GetRigInstance());
@@ -1619,7 +1620,7 @@ bool FRL5AnimNodeSaysWhereItsStreamedImageIs::RunTest(const FString& Parameters)
 	Fixture.AnimInstance->InitializeAnimation();
 	Fixture.Tick();
 	FRL5SharedRigsTestSeam::Advance(*Rigs, Now);
-	TestTrue(TEXT("on another asset the LOD the node tells starts that asset's fetch and the node is bound to no rig"), HeldNotArriving->NumFlushes == 1 && HeldNotArriving->NumHeld() > 0 && Fixture.Native()->GetRigInstance() == nullptr);
+	TestTrue(TEXT("on another asset the LOD the node reports starts that asset's fetch and the node is bound to no rig"), HeldNotArriving->NumFlushes == 1 && HeldNotArriving->NumHeld() > 0 && Fixture.Native()->GetRigInstance() == nullptr);
 	HeldNotArriving->Release([](int32) { return EStatus::Failed; });
 	EndFrames(*NotArriving, Now);
 	Fixture.Tick();
@@ -1628,12 +1629,13 @@ bool FRL5AnimNodeSaysWhereItsStreamedImageIs::RunTest(const FString& Parameters)
 	return true;
 }
 
-// The frame ends from a node's ask to its first evaluation on a streamed first use: the first update's bind asks,
-// ONE frame's end launches the task behind the fetch, the test answers the reads and waits for the task off any frame,
-// and the component's next update, with no frame's end, binds the node and evaluates the rig at the LOD asked, no task
-// waited for and no mapping made on the game thread.
+// The frame ends from a node's ask to its first evaluation on a streamed first use: the first update's CacheBones asks
+// the rebind, the frame's end behind binds and reports, and its walk launches the task behind the fetch; the test answers
+// the reads and waits for the task off any frame; the next frame's end takes the ended first use in its walk, launches
+// the unload behind the rig and binds the node behind it, and the component's next update evaluates the rig at the LOD
+// asked: two frame ends, no task waited for and no mapping made on the game thread.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5AnimNodeAStreamedFirstUseEvaluatesOneFrameEndBehindItsAsk,
-	"RigLogic5.RL5.AnimNode.AStreamedFirstUseIsEvaluatedOneFrameEndBehindItsAsk",
+	"RigLogic5.RL5.AnimNode.AStreamedFirstUseIsTakenByTheFrameEndBehindItsTasksEndAndEvaluatedInTheFrameBehindIt",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FRL5AnimNodeAStreamedFirstUseEvaluatesOneFrameEndBehindItsAsk::RunTest(const FString& Parameters)
 {
@@ -1661,11 +1663,11 @@ bool FRL5AnimNodeAStreamedFirstUseEvaluatesOneFrameEndBehindItsAsk::RunTest(cons
 	UserData->DNA3Asset = Asset;
 	Fixture.Mesh->AddAssetUserData(UserData);
 
-	// The ask: the first update's bind, behind the initialization's that finds the asset and tells no LOD.
+	// The ask: the first update's bind, behind the initialization's that finds the asset and reports no LOD.
 	Fixture.BuildComponent(URL5AnimInstance::StaticClass());
 	Fixture.Tick();
 	int32 NumFrameEnds = 0;
-	FRL5SharedRigsTestSeam::Advance(*Rigs, FPlatformTime::Seconds());
+	FRL5SharedRigsTestSeam::Advance(*Rigs, FApp::GetCurrentTime());
 	++NumFrameEnds;
 	const TSharedPtr<FRL5Residency> Residency = Rigs->GetResidency(*Asset);
 	if (!TestTrue(TEXT("the frame's end behind the ask starts the one fetch and launches the first use's task"),
@@ -1678,24 +1680,34 @@ bool FRL5AnimNodeAStreamedFirstUseEvaluatesOneFrameEndBehindItsAsk::RunTest(cons
 	{
 		return false;
 	}
+	FRL5SharedRigsTestSeam::AdvanceFrameEnd(*Rigs, FApp::GetCurrentTime());
+	++NumFrameEnds;
+	TestTrue(TEXT("the frame's end behind the task's end takes it and binds the node behind its walk"),
+		!Residency->HasFirstUseInFlight() && Residency->GetRig().Rig.IsValid() && FNativeHost::NodeOf(*Fixture.Native()).IsBound()
+		&& FRL5SharedRigsTestSeam::GetStepRecord(*Residency).NumFirstUses == 1u);
+	// The visit that takes the first use launches the unload of the fetched window behind the rig, taken by a later walk.
+	TestTrue(TEXT("and its visit launches the unload behind the rig, not taken yet"),
+		Residency->HasTaskInFlight() && FRL5SharedRigsTestSeam::GetStepRecord(*Residency).NumUnloads == 0u);
 	Fixture.Tick();
 	const FRL5RigInstance* Instance = Fixture.Native()->GetRigInstance();
-	TestEqual(TEXT("the frame ends from the ask to the first evaluation: the launch's alone"), NumFrameEnds, 1);
-	if (!TestNotNull(TEXT("the update behind the task's end binds the node and its evaluation makes the instance"), Instance))
+	TestEqual(TEXT("the frame ends from the ask to the first evaluation: the launch's and the take's"), NumFrameEnds, 2);
+	if (!TestNotNull(TEXT("the update behind that frame's end evaluates the node and makes the instance"), Instance))
 	{
 		return false;
 	}
 	TestTrue(TEXT("the instance's lane 0 evaluates the asked LOD's rig LOD"), Instance->GetLibraryInstance().lod(0u) == 0u);
-	TestEqual(TEXT("one first use, taken at the bind"), FRL5SharedRigsTestSeam::GetStepRecord(*Residency).NumFirstUses, 1u);
+	TestEqual(TEXT("one first use, taken at the frame end"), FRL5SharedRigsTestSeam::GetStepRecord(*Residency).NumFirstUses, 1u);
 	TestEqual(TEXT("no task waited for on the game thread"), FRL5SharedRigsTestSeam::GetNumTaskWaitsOnTheGameThread(*Residency), 0u);
 	TestEqual(TEXT("no mapping made on the game thread"), FRL5SharedRigsTestSeam::GetNumMappingsCreatedOnTheGameThread(Residency->GetRig().Rig->GetRigLogic()), 0u);
 	return true;
 }
 
-// The same ask with the first use's launch held across one more update: that update passes the source pose through and
-// takes nothing; the launch released and its task waited for, the next update binds the node and evaluates the rig.
+// The same ask with the first use's launch held across one more update: that update binds at its CacheBones' rebind,
+// passes the source pose through and takes nothing; the launch released and its task waited for, the next update is
+// steady and takes nothing, the frame's end behind it takes the first use and asks the node's rebind, and the update
+// behind that binds the node and evaluates the rig.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5AnimNodeAHeldFirstUseBindsAtTheUpdateBehindItsEnd,
-	"RigLogic5.RL5.AnimNode.AStreamedFirstUseHeldPastAnUpdateBindsAtTheUpdateBehindItsTasksEnd",
+	"RigLogic5.RL5.AnimNode.AStreamedFirstUseHeldPastAnUpdateBindsAtTheUpdateBehindTheFrameEndThatTakesIt",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FRL5AnimNodeAHeldFirstUseBindsAtTheUpdateBehindItsEnd::RunTest(const FString& Parameters)
 {
@@ -1734,7 +1746,7 @@ bool FRL5AnimNodeAHeldFirstUseBindsAtTheUpdateBehindItsEnd::RunTest(const FStrin
 	// The seam holds the launch at its issue: no read is issued until the hold is released.
 	UE::Tasks::FTaskEvent Hold(UE_SOURCE_LOCATION);
 	FRL5SharedRigsTestSeam::HoldTheNextLaunch(*Residency, Hold);
-	FRL5SharedRigsTestSeam::Advance(*Rigs, FPlatformTime::Seconds());
+	FRL5SharedRigsTestSeam::Advance(*Rigs, FApp::GetCurrentTime());
 	Fixture.Tick();
 	TestTrue(TEXT("the update with the launch held passes the source pose through and takes nothing"),
 		Fixture.Native()->GetRigInstance() == nullptr && Residency->HasTaskInFlight() && Held->NumFlushes == 0 && FRL5SharedRigsTestSeam::GetStepRecord(*Residency).NumFirstUses == 0u);
@@ -1748,8 +1760,12 @@ bool FRL5AnimNodeAHeldFirstUseBindsAtTheUpdateBehindItsEnd::RunTest(const FStrin
 		return false;
 	}
 	Fixture.Tick();
+	TestTrue(TEXT("the steady update behind the task's end takes nothing"),
+		Fixture.Native()->GetRigInstance() == nullptr && FRL5SharedRigsTestSeam::GetStepRecord(*Residency).NumFirstUses == 0u);
+	FRL5SharedRigsTestSeam::Advance(*Rigs, FApp::GetCurrentTime());
+	Fixture.Tick();
 	const FRL5RigInstance* Instance = Fixture.Native()->GetRigInstance();
-	if (!TestNotNull(TEXT("the update behind the task's end binds the node, no frame's end between"), Instance))
+	if (!TestNotNull(TEXT("the frame's end behind it takes the first use, and the update behind that binds the node"), Instance))
 	{
 		return false;
 	}
@@ -1763,7 +1779,7 @@ bool FRL5AnimNodeAHeldFirstUseBindsAtTheUpdateBehindItsEnd::RunTest(const FStrin
 // call has no rig, Resident, the rig's verdict Ok, one error line, and the asset hands out its image still. A fetch
 // whose reads the source answers Cancelled leaves its units not resident, which is no refusal: the shared rigs answer
 // no rig, Failed, the rig's verdict Ok, the image still handed out, one warning, and issue no fetch per call; a LOD
-// told over the retry delay brings the one fetch again; its reads answered Cancelled too, the same with no
+// reported over the retry delay brings the one fetch again; its reads answered Cancelled too, the same with no
 // second line; a caller with no node that asks behind the retry delay brings it again, and the rig compiles behind it.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDNA3AssetAUnitNotResidentIsNoRefusal,
 	"RigLogic5.DNA3.Asset.AUnitThatIsNotResidentIsNoRefusalOfTheImage",
@@ -1781,7 +1797,7 @@ bool FDNA3AssetAUnitNotResidentIsNoRefusal::RunTest(const FString& Parameters)
 		return false;
 	}
 	const TArray<uint8> Bytes(Rig.Image->GetBytes());
-	// The frame's end behind LOD 0 told to Asset's residency, which issues its fetch and launches the task behind it: a call
+	// The frame's end behind LOD 0 reported to Asset's residency, which issues its fetch and launches the task behind it: a call
 	// waits for that task, so none is made while the source holds its reads.
 	const auto IssueFetch = [Rigs](UDNA3Asset& Asset, double NowSeconds)
 	{
@@ -1829,7 +1845,7 @@ bool FDNA3AssetAUnitNotResidentIsNoRefusal::RunTest(const FString& Parameters)
 		const float StatedRetryDelay = RetryDelay->GetFloat();
 		AddExpectedErrorPlain(Asset->GetPathName() + TEXT(": the DNA3 asset's image did not arrive: the fetch of its units was cancelled"), EAutomationExpectedErrorFlags::Contains, 1);
 		const TSharedPtr<FRL5Residency> Residency = IssueFetch(*Asset, FPlatformTime::Seconds());
-		TestTrue(TEXT("the frame's end behind a LOD told starts the one fetch"), !Residency->GetRig().Rig.IsValid() && Residency->GetRig().Fetch == ERL5ImageFetch::Pending && Held->NumFlushes == 1 && Held->NumHeld() > 0);
+		TestTrue(TEXT("the frame's end behind a LOD reported starts the one fetch"), !Residency->GetRig().Rig.IsValid() && Residency->GetRig().Fetch == ERL5ImageFetch::Pending && Held->NumFlushes == 1 && Held->NumHeld() > 0);
 		Held->Release([](int32) { return EStatus::Cancelled; });
 		const TSharedPtr<FDNA3Image> Image = Asset->GetImage();
 		TestTrue(TEXT("its reads answered Cancelled, its units not resident: no rig, Failed and no refusal, the rig's verdict Ok, the image still handed out"),
@@ -1838,7 +1854,7 @@ bool FDNA3AssetAUnitNotResidentIsNoRefusal::RunTest(const FString& Parameters)
 			!FRL5SharedRigsTestSeam::TakeRig(*Rigs, *Asset).Rig.IsValid() && Residency->GetRig().Fetch == ERL5ImageFetch::Failed && Held->NumFlushes == 1 && Held->NumHeld() == 0);
 		// One frame's end: the ones behind it would wait for the task behind the held reads.
 		IssueFetch(*Asset, FPlatformTime::Seconds() + RetryDelay->GetFloat());
-		TestTrue(TEXT("a LOD told over the retry delay brings the one fetch again"), Held->NumFlushes == 2 && Held->NumHeld() > 0);
+		TestTrue(TEXT("a LOD reported over the retry delay brings the one fetch again"), Held->NumFlushes == 2 && Held->NumHeld() > 0);
 		Held->Release([](int32) { return EStatus::Cancelled; });
 		TestTrue(TEXT("its reads answered Cancelled behind that fetch too: the same, with no second line"),
 			!FRL5SharedRigsTestSeam::TakeRig(*Rigs, *Asset).Rig.IsValid() && Residency->GetRig().Fetch == ERL5ImageFetch::Failed && Held->NumFlushes == 2);
@@ -1852,9 +1868,9 @@ bool FDNA3AssetAUnitNotResidentIsNoRefusal::RunTest(const FString& Parameters)
 			bResident = Fetched.IsCompleted() && Locked.Commit() == EStatus::Done;
 		}
 		const int32 NumFlushesAhead = Held->NumFlushes;
-		// Get reads the clock: the retry delay a millisecond, and the clock waited on until it reads ten of
-		// them past BehindTheMiss, which the Get above took its miss no later than. The millisecond is set
-		// by code and that setting taken away again.
+		// The take reads FPlatformTime for the retry delay: the delay a millisecond, and the clock waited on until it reads
+		// ten of them past BehindTheMiss, which the take above took its miss no later than. The millisecond is set by code
+		// and that setting taken away again.
 		const double BehindTheMiss = FPlatformTime::Seconds();
 		const EConsoleVariableFlags StatedSetBy = static_cast<EConsoleVariableFlags>(RetryDelay->GetFlags() & ECVF_SetByMask);
 		RetryDelay->Set(0.001f, ECVF_SetByCode);
@@ -2099,9 +2115,9 @@ bool FRL5SharedRigsAreBoundToTheFramesEnd::RunTest(const FString& Parameters)
 	return true;
 }
 
-// The end of an engine frame is the residencies' Advance: the test tells LOD 0 of a streamed image at each frame, as
+// The end of an engine frame is the residencies' Advance: the test reports LOD 0 of a streamed image at each frame, as
 // a node's Bind does, its reads held, and advances nothing - the engine's own frames issue the one fetch and launch the
-// task behind the reads the test answers, and the first frame's end or telling behind the task's end takes its rig.
+// task behind the reads the test answers, and the first frame's end or report behind the task's end takes its rig.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5SharedRigsAdvanceAtTheFramesEnd,
 	"RigLogic5.RL5.SharedRig.TheEndOfAnEngineFrameAdvancesTheResidencies",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -2143,7 +2159,7 @@ bool FRL5SharedRigsAdvanceAtTheFramesEnd::RunTest(const FString& Parameters)
 	Frames->Residency = Rigs->GetResidency(*Frames->Asset);
 	Frames->Residency->KeepAlive(FRL5MeshLOD{0});
 	Frames->Deadline = FPlatformTime::Seconds() + 30.0;
-	TestTrue(TEXT("a LOD told issues nothing"), Frames->Held->NumFlushes == 0 && !Frames->Residency->GetRig().Rig.IsValid());
+	TestTrue(TEXT("a LOD reported issues nothing"), Frames->Held->NumFlushes == 0 && !Frames->Residency->GetRig().Rig.IsValid());
 	AddCommand(new FFunctionLatentCommand([this, Frames]()
 	{
 		// No read stays held behind the test.
@@ -2157,7 +2173,7 @@ bool FRL5SharedRigsAdvanceAtTheFramesEnd::RunTest(const FString& Parameters)
 			Frames->Residency->KeepAlive(FRL5MeshLOD{0});
 			return false;
 		}
-		TestTrue(TEXT("the engine's frames issue the one fetch for the LOD told and launch its task, and its rig is taken"), bStands && Frames->Held->NumFlushes == 1);
+		TestTrue(TEXT("the engine's frames issue the one fetch for the LOD reported and launch its task, and its rig is taken"), bStands && Frames->Held->NumFlushes == 1);
 		return true;
 	}));
 	return true;
@@ -2605,13 +2621,13 @@ bool FRL5SharedRigsDeinitializedWithATaskInFlightWaitForItsReads::RunTest(const 
 	const TSharedPtr<FDNA3Image> Image = Asset->GetImage();
 	const TWeakPtr<FRL5Residency> Residency = Own->GetResidency(*Asset);
 	bool bInFlight = false;
-	if (const TSharedPtr<FRL5Residency> Telling = Residency.Pin())
+	if (const TSharedPtr<FRL5Residency> ReportedTo = Residency.Pin())
 	{
-		Telling->KeepAlive(FRL5MeshLOD{0});
+		ReportedTo->KeepAlive(FRL5MeshLOD{0});
 		FRL5SharedRigsTestSeam::Advance(*Own, FPlatformTime::Seconds());
-		bInFlight = Telling->HasTaskInFlight() && !Telling->IsTaskComplete() && Held->NumHeld() > 0 && Held->NumFlushes == 1;
+		bInFlight = ReportedTo->HasTaskInFlight() && !ReportedTo->IsTaskComplete() && Held->NumHeld() > 0 && Held->NumFlushes == 1;
 	}
-	if (!TestTrue(TEXT("the frame's end behind the LOD told issues the fetch and launches the task, its reads held"), bInFlight && Image.IsValid()))
+	if (!TestTrue(TEXT("the frame's end behind the LOD reported issues the fetch and launches the task, its reads held"), bInFlight && Image.IsValid()))
 	{
 		Held->Release([](int32) { return EStatus::Done; });
 		Own->Deinitialize();
@@ -2700,13 +2716,13 @@ bool FRL5SharedRigARefusalsUnitsAreUnloadedByTheTaskItsTakeLaunches::RunTest(con
 	return true;
 }
 
-// A rig that stands with its units unloaded is no miss, and a residency pending release follows no LOD told. The
-// frames' ends behind the unload, each behind LOD 0 told, leave the rig, Resident, the residency the asset's, the
+// A rig that stands with its units unloaded is no miss, and a residency pending release follows no LOD reported. The
+// frames' ends behind the unload, each behind LOD 0 reported, leave the rig, Resident, the residency the asset's, the
 // resident bytes the inline data's, nothing fetched. The asset then hands out another image: the residency of the
 // image replaced is released, makes no move however late the frame - its lapsed LOD lets nothing go - and stands
 // while its rig is held; the first frame's end behind the holder's let-go ends it.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5SharedRigARigStandingEvictedIsNoMiss,
-	"RigLogic5.RL5.SharedRig.ARigStandingEvictedIsNoMissAndAResidencyPendingReleaseFollowsNoLODTold",
+	"RigLogic5.RL5.SharedRig.ARigStandingEvictedIsNoMissAndAResidencyPendingReleaseFollowsNoLODReported",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FRL5SharedRigARigStandingEvictedIsNoMiss::RunTest(const FString& Parameters)
 {
@@ -3990,28 +4006,28 @@ bool FRL5ResidencyTheImageIsLockedFromTheLaunchToTheTake::RunTest(const FString&
 	}
 	const TSharedRef<FDNA3Image> Image = Asset->GetImage().ToSharedRef();
 	const double Now = FPlatformTime::Seconds();
-	const TSharedPtr<FRL5Residency> First = FRL5Residency::Create(Image, FRL5Configuration(Asset->GetComposition(), nullptr), EDNA3ResidencyPolicy::OnDemand, EDNA3EvictionPolicy::Never, rl5::UnitRepresentation::Compiled, TEXT("first"));
-	const TSharedPtr<FRL5Residency> Second = FRL5Residency::Create(Image, FRL5Configuration(Asset->GetComposition(), nullptr), EDNA3ResidencyPolicy::OnDemand, EDNA3EvictionPolicy::Never, rl5::UnitRepresentation::Compiled, TEXT("second"));
+	const TSharedPtr<FRL5Residency> First = FRL5Residency::Create(Image, FRL5Configuration(Asset->GetComposition(), nullptr), EDNA3ResidencyPolicy::OnDemand, EDNA3EvictionPolicy::Never, EDNA3ReadAheadPolicy::Never, rl5::UnitRepresentation::Compiled, TEXT("first"));
+	const TSharedPtr<FRL5Residency> Second = FRL5Residency::Create(Image, FRL5Configuration(Asset->GetComposition(), nullptr), EDNA3ResidencyPolicy::OnDemand, EDNA3EvictionPolicy::Never, EDNA3ReadAheadPolicy::Never, rl5::UnitRepresentation::Compiled, TEXT("second"));
 	First->KeepAlive(FRL5MeshLOD{0});
 	// Issues the fetch and launches the task behind it, which the release's landing runs.
-	First->Advance(Now);
+	First->Advance(Now, Now);
 	const bool bLaunched = First->HasTaskInFlight() && !First->IsTaskComplete() && !Image->TryLock().IsValid();
 	Held->Release([](int32) { return EStatus::Done; });
 	Second->KeepAlive(FRL5MeshLOD{0});
-	const bool bSecondMoved = Second->Advance(Now);
+	const bool bSecondMoved = Second->Advance(Now, Now);
 	First->WaitForTask();
 	const bool bLockedBehindTheEnd = First->IsTaskComplete() && !Image->TryLock().IsValid();
-	const bool bSecondMovedBehindTheEnd = Second->Advance(Now);
+	const bool bSecondMovedBehindTheEnd = Second->Advance(Now, Now);
 	TestTrue(TEXT("from the task's launch to its take the image answers no locked image, the task ended or not, and a second residency over it makes no move"),
 		bLaunched && !bSecondMoved && bLockedBehindTheEnd && !bSecondMovedBehindTheEnd && !Second->HasTaskInFlight() && Held->NumFlushes == 1 && Held->NumHeld() == 0);
 	// The frame's end that takes launches the task that unloads alone, which takes the locked image; the one behind it takes that task.
-	First->Advance(Now);
+	First->Advance(Now, Now);
 	const bool bUnloadLaunched = First->HasTaskInFlight() && !Image->TryLock().IsValid();
 	First->WaitForTask();
-	First->Advance(Now);
+	First->Advance(Now, Now);
 	const bool bUnlocked = bUnloadLaunched && !First->HasTaskInFlight() && First->GetRig().Rig.IsValid() && Image->TryLock().IsValid();
 	TestTrue(TEXT("behind the take of the task that unloads alone the image answers a locked image again, and the second residency moves: it fetches and launches its task"),
-		bUnlocked && Second->Advance(Now) && Second->HasTaskInFlight() && Held->NumFlushes == 2 && Held->NumHeld() > 0);
+		bUnlocked && Second->Advance(Now, Now) && Second->HasTaskInFlight() && Held->NumFlushes == 2 && Held->NumHeld() > 0);
 	// The second's fetch reads what the unload dropped: a held read left unlanded would hold the asset's collection, and the
 	// second residency's end, for ever.
 	Held->Release([](int32) { return EStatus::Done; });
@@ -4042,17 +4058,17 @@ bool FRL5ResidencyWaitsForALockedImageTheCallerHolds::RunTest(const FString& Par
 	}
 	const TSharedRef<FDNA3Image> Image = Asset->GetImage().ToSharedRef();
 	const double Now = FPlatformTime::Seconds();
-	const TSharedPtr<FRL5Residency> Residency = FRL5Residency::Create(Image, FRL5Configuration(Asset->GetComposition(), nullptr), EDNA3ResidencyPolicy::OnDemand, EDNA3EvictionPolicy::Never, rl5::UnitRepresentation::Compiled, TEXT("residency"));
+	const TSharedPtr<FRL5Residency> Residency = FRL5Residency::Create(Image, FRL5Configuration(Asset->GetComposition(), nullptr), EDNA3ResidencyPolicy::OnDemand, EDNA3EvictionPolicy::Never, EDNA3ReadAheadPolicy::Never, rl5::UnitRepresentation::Compiled, TEXT("residency"));
 	Residency->KeepAlive(FRL5MeshLOD{0});
 	bool bMovedWhileLocked = true;
 	bool bSecondLockedImage = true;
 	{
 		const FDNA3ImageLock<UE::DNA3Module::FFixedResidency> LockedImage = Image->TryLock();
 		bSecondLockedImage = Image->TryLock().IsValid();
-		bMovedWhileLocked = !LockedImage.IsValid() || Residency->Advance(Now) || Residency->HasTaskInFlight() || Held->NumFlushes > 0 || Held->NumHeld() > 0;
+		bMovedWhileLocked = !LockedImage.IsValid() || Residency->Advance(Now, Now) || Residency->HasTaskInFlight() || Held->NumFlushes > 0 || Held->NumHeld() > 0;
 	}
 	TestTrue(TEXT("while the caller holds the locked image the image answers no second one and the residency makes no move"), !bSecondLockedImage && !bMovedWhileLocked);
-	TestTrue(TEXT("behind its end the residency fetches and launches the task behind the fetch"), Residency->Advance(Now) && Residency->HasTaskInFlight() && Held->NumHeld() > 0);
+	TestTrue(TEXT("behind its end the residency fetches and launches the task behind the fetch"), Residency->Advance(Now, Now) && Residency->HasTaskInFlight() && Held->NumHeld() > 0);
 	// The residency's end hands its task, which the reads' landing runs, to the game thread.
 	Held->Release([](int32) { return n2io::ReadResult::Status::Done; });
 	return true;
@@ -4242,6 +4258,11 @@ namespace UE::RL5Module::StreamedAssetTests
 			return Standing.HoldsUnitType(Type);
 		}
 
+		virtual void OnImageReplaced(const UDNA3Asset& Asset) const override
+		{
+			Standing.OnImageReplaced(Asset);
+		}
+
 		virtual FDNA3CookedImage CookImage(const FDNA3Image& SourceImage, n2io::PersistentId Composition, const ITargetPlatform* Target) const override
 		{
 			++NumCookBuilds;
@@ -4305,7 +4326,7 @@ namespace UE::RL5Module::StreamedAssetTests
 	};
 
 	// An asset of Rig cooked for the running platform under an FCountedRL5ImageExtension, its joints layout Layout, its
-	// floating point type Float; the LogDNA3 lines holding Told are counted across Cook. Other is Asked in half floats,
+	// floating point type Float; the LogDNA3 lines holding Reported are counted across Cook. Other is Asked in half floats,
 	// whose Joints and ML units a restore under Asked takes widened.
 	class FStatedCook final : public FOutputDevice
 	{
@@ -4372,21 +4393,21 @@ namespace UE::RL5Module::StreamedAssetTests
 
 		virtual void Serialize(const TCHAR* Text, ELogVerbosity::Type Verbosity, const FName& Category) override
 		{
-			if (Category == FName(TEXT("LogDNA3")) && !Told.IsEmpty() && FCString::Strstr(Text, *Told) != nullptr)
+			if (Category == FName(TEXT("LogDNA3")) && !Reported.IsEmpty() && FCString::Strstr(Text, *Reported) != nullptr)
 			{
-				++NumTold;
+				++NumReported;
 			}
 		}
 
 		// A line arrives on the thread that logs it, before the logging call returns: the game thread, for every line holding
-		// Told. A device that answers false gets it from the log's own thread, maybe behind its removal: uncounted.
+		// Reported. A device that answers false gets it from the log's own thread, maybe behind its removal: uncounted.
 		virtual bool CanBeUsedOnMultipleThreads() const override
 		{
 			return true;
 		}
 
 		const FAuthoredRig& Rig;
-		FString Told;
+		FString Reported;
 		const ITargetPlatform* const Running;
 		UDNA3Asset* const Asset;
 		const FPerPlatformRL5JointsLayout LayoutWas;
@@ -4399,7 +4420,7 @@ namespace UE::RL5Module::StreamedAssetTests
 		FRL5Configuration Asked;
 		FRL5Configuration Other;
 		bool bTaken = false;
-		int32 NumTold = 0;
+		int32 NumReported = 0;
 	};
 
 	// The cook's words of an image the Restore check under its own configuration passes with Restored.data modules adapted.
@@ -4427,22 +4448,22 @@ namespace UE::RL5Module::StreamedAssetTests
 		Test.TestTrue(*FString::Printf(TEXT("the Restore check under the cook's own configuration passes the cached image with %llu module(s) adapted and the fresh dump with %llu"),
 			static_cast<uint64>(StaleRestore->data), static_cast<uint64>(FreshRestore->data)),
 			StaleRestore->status == rl5::Status::Ok && StaleRestore->data > 0u && FreshRestore->status == rl5::Status::Ok && FreshRestore->data == 0u);
-		Cook.Told = TEXT("the derived data cache holds is refused: ") + AdaptedRefusalOf(StaleRestore.GetValue()) + TEXT(": it is cooked again");
+		Cook.Reported = TEXT("the derived data cache holds is refused: ") + AdaptedRefusalOf(StaleRestore.GetValue()) + TEXT(": it is cooked again");
 		Cook.Store(Stale);
 		const TArray<uint8> Cooked = Cook.Cook();
-		Test.TestTrue(TEXT("the cached image is refused in one line naming its adapted modules"), Cook.NumTold == 1);
+		Test.TestTrue(TEXT("the cached image is refused in one line naming its adapted modules"), Cook.NumReported == 1);
 		Test.TestTrue(TEXT("one build, its bytes the dump under the asked configuration"), Cook.NumCookBuilds == 1 && HoldSameBytes(Cooked, Fresh));
 		return true;
 	}
 
 	// The DNA3 user data of Fixture's mesh, cooked through the derived data cache under an FCountedRL5ImageExtension
-	// registered across each PreSave; the LogDNA3 lines holding Told counted across them. Take reads the user data once
+	// registered across each PreSave; the LogDNA3 lines holding Reported counted across them. Take reads the user data once
 	// Fixture holds a mesh carrying an asset.
 	class FMeshDataCook final : public FOutputDevice
 	{
 	public:
-		explicit FMeshDataCook(const TCHAR* InTold)
-			: Told(InTold)
+		explicit FMeshDataCook(const TCHAR* InReported)
+			: Reported(InReported)
 			, Running(GetRunningTargetPlatform())
 			, Extension(NumCookBuilds, NumMeshDataReads, NumMeshDataBuilds, NumMeshDataGates)
 		{
@@ -4520,9 +4541,9 @@ namespace UE::RL5Module::StreamedAssetTests
 
 		virtual void Serialize(const TCHAR* Text, ELogVerbosity::Type Verbosity, const FName& Category) override
 		{
-			if (Category == FName(TEXT("LogDNA3")) && FCString::Strstr(Text, Told) != nullptr)
+			if (Category == FName(TEXT("LogDNA3")) && FCString::Strstr(Text, Reported) != nullptr)
 			{
-				++NumTold;
+				++NumReported;
 			}
 		}
 
@@ -4532,7 +4553,7 @@ namespace UE::RL5Module::StreamedAssetTests
 		}
 
 		FAnimNodeFixture Fixture;
-		const TCHAR* const Told;
+		const TCHAR* const Reported;
 		const ITargetPlatform* const Running;
 		int32 NumCookBuilds = 0;
 		int32 NumMeshDataReads = 0;
@@ -4540,7 +4561,7 @@ namespace UE::RL5Module::StreamedAssetTests
 		int32 NumMeshDataGates = 0;
 		FCountedRL5ImageExtension Extension;
 		UDNA3AssetUserData* UserData = nullptr;
-		int32 NumTold = 0;
+		int32 NumReported = 0;
 	};
 }
 
@@ -4698,7 +4719,7 @@ bool FDNA3CookEachInputOfTheKeyBuildsAgain::RunTest(const FString& Parameters)
 }
 
 // A value the derived data cache holds under the cook's key that the gates refuse is no hit: the image is built
-// again, told in one line at Log, and the value put in its place is the one the next cook takes.
+// again, reported in one line at Log, and the value put in its place is the one the next cook takes.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDNA3CookARefusedCachedValueIsBuiltAgain,
 	"RigLogic5.DNA3.Cook.ACachedValueThatFailsItsGateIsBuiltAgain",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -4713,23 +4734,11 @@ bool FDNA3CookARefusedCachedValueIsBuiltAgain::RunTest(const FString& Parameters
 		Asset->MarkAsGarbage();
 		return false;
 	}
-	struct FRefusalLines final : public FOutputDevice
-	{
-		virtual void Serialize(const TCHAR* Text, ELogVerbosity::Type Verbosity, const FName& Category) override
-		{
-			if (Category == FName(TEXT("LogDNA3")) && FCString::Strstr(Text, TEXT("the derived data cache holds is refused")) != nullptr)
-			{
-				Verbosities.Add(static_cast<ELogVerbosity::Type>(Verbosity & ELogVerbosity::VerbosityMask));
-			}
-		}
-
-		TArray<ELogVerbosity::Type> Verbosities;
-	};
 	const ITargetPlatform* const Running = GetRunningTargetPlatform();
 	const FCountedCookImageExtension Extension;
 	TArray<uint8> Rebuilt;
 	int32 AtTheRebuild = 0;
-	FRefusalLines Refusals;
+	TArray<ELogVerbosity::Type> Refusals;
 	{
 		const FRegisteredImageExtension Registered(&Extension);
 		const FString Key = FDNA3AssetTestSeam::GetCookKey(FDNA3AssetTestSeam::GetCookKeyInputs(*Asset, Running));
@@ -4742,16 +4751,18 @@ bool FDNA3CookARefusedCachedValueIsBuiltAgain::RunTest(const FString& Parameters
 				FValue::Compress(FSharedBuffer::MakeView(NotAnImage.GetData(), NotAnImage.Num())), ECachePolicy::Store}}, Blocking);
 			Blocking.Wait();
 		}
-		GLog->AddOutputDevice(&Refusals);
-		CookThroughTheCache(*Asset, Running);
-		GLog->RemoveOutputDevice(&Refusals);
+		{
+			const FLoggedLines Refused(TEXT("the derived data cache holds is refused"), LogDNA3);
+			CookThroughTheCache(*Asset, Running);
+			Refusals = Refused.Verbosities;
+		}
 		AtTheRebuild = Extension.NumCookBuilds;
 		Rebuilt = CookedBytesOf(*Asset, Running);
 		CookThroughTheCache(*Asset, Running);
 	}
 	TestTrue(TEXT("the refused value is built again, the built bytes are cooked, and the next cook takes them from the cache"),
 		AtTheRebuild == 1 && Extension.NumCookBuilds == 1 && HoldSameBytes(Rebuilt, Rig.Image->GetBytes()));
-	TestTrue(TEXT("the refused value is told in one line, at Log"), Refusals.Verbosities.Num() == 1 && Refusals.Verbosities[0] == ELogVerbosity::Log);
+	TestTrue(TEXT("the refused value is reported in one line, at Log"), Refusals.Num() == 1 && Refusals[0] == ELogVerbosity::Log);
 	Asset->MarkAsGarbage();
 	return true;
 }
@@ -4796,8 +4807,8 @@ bool FDNA3AssetANonPersistentArchiveKeepsTheImage::RunTest(const FString& Parame
 }
 
 // A cooked image the derived data cache holds under the cook's key, every gate of the bytes passed, whose compiled units
-// the Metadata check refuses (the dump under the other rotation type): the cook builds it again, says so in one
-// line at Log, and stores the dump under the asked configuration; the asset's own image is unchanged.
+// the Metadata check refuses (the dump under a GUI mapping the cook does not name): the cook builds it again, says so
+// in one line at Log, and stores the dump under the asked configuration; the asset's own image is unchanged.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDNA3CookACachedImageWhoseCompiledUnitsAreRefusedIsBuiltAgain,
 	"RigLogic5.DNA3.Cook.ACachedImageWhoseCompiledUnitsTheMetadataCheckRefusesIsBuiltAgain",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -4805,7 +4816,8 @@ bool FDNA3CookACachedImageWhoseCompiledUnitsAreRefusedIsBuiltAgain::RunTest(cons
 {
 	using namespace UE::RL5Module::StreamedAssetTests;
 
-	const FAuthoredRig Rig = AuthorRig(*this, 2u);
+	n2io::PersistentId GUIMapping;
+	const FAuthoredRig Rig = AuthorRig(*this, 2u, [&GUIMapping](dna3::Fragment& Fragment) { GUIMapping = AuthorGUIMapping(Fragment); });
 	UDNA3Asset* Asset = NewObject<UDNA3Asset>(GetTransientPackage(), NAME_None, RF_Transient);
 	const ITargetPlatform* const Running = GetRunningTargetPlatform();
 	if (!TestTrue(TEXT("an asset takes the authored image"), Rig.Image.IsValid() && Running != nullptr && Asset->Import(Rig.Image.ToSharedRef())))
@@ -4813,18 +4825,6 @@ bool FDNA3CookACachedImageWhoseCompiledUnitsAreRefusedIsBuiltAgain::RunTest(cons
 		Asset->MarkAsGarbage();
 		return false;
 	}
-	struct FRefusalLines final : public FOutputDevice
-	{
-		virtual void Serialize(const TCHAR* Text, ELogVerbosity::Type Verbosity, const FName& Category) override
-		{
-			if (Category == FName(TEXT("LogDNA3")) && FCString::Strstr(Text, TEXT("the derived data cache holds is refused: the Restore check refused")) != nullptr)
-			{
-				++NumLines;
-			}
-		}
-
-		int32 NumLines = 0;
-	};
 	URL5Settings* Settings = GetMutableDefault<URL5Settings>();
 	const FPerPlatformRL5JointsLayout LayoutWas = Settings->JointsLayout;
 	Settings->JointsLayout = FPerPlatformRL5JointsLayout();
@@ -4833,7 +4833,7 @@ bool FDNA3CookACachedImageWhoseCompiledUnitsAreRefusedIsBuiltAgain::RunTest(cons
 	const FRL5ImageExtension Extension;
 	const FRL5Configuration Asked = Extension.GetDumpConfiguration(Asset->GetComposition(), Running);
 	FRL5Configuration Other = Asked;
-	Other.RotationType = Asked.RotationType == ERL5RotationType::Quaternions ? ERL5RotationType::EulerAngles : ERL5RotationType::Quaternions;
+	Other.GUIMapping = GUIMapping;
 	const TArray<uint8> Stale = FRL5RigLogic::DumpCompiledUnits(Rig.Image->GetBytes(), Other, Scratch).Bytes;
 	const TArray<uint8> Fresh = FRL5RigLogic::DumpCompiledUnits(Rig.Image->GetBytes(), Asked, Scratch).Bytes;
 	const FString Key = FDNA3AssetTestSeam::GetCookKey(FDNA3AssetTestSeam::GetCookKeyInputs(*Asset, Running));
@@ -4844,14 +4844,16 @@ bool FDNA3CookACachedImageWhoseCompiledUnitsAreRefusedIsBuiltAgain::RunTest(cons
 			FValue::Compress(FSharedBuffer::MakeView(Stale.GetData(), Stale.Num())), ECachePolicy::Store}}, Blocking);
 		Blocking.Wait();
 	}
-	FRefusalLines Refusals;
-	GLog->AddOutputDevice(&Refusals);
-	CookThroughTheCache(*Asset, Running);
-	GLog->RemoveOutputDevice(&Refusals);
+	int32 NumRefusals = 0;
+	{
+		const FLoggedLines Refused(TEXT("the derived data cache holds is refused: the Restore check refused"), LogDNA3);
+		CookThroughTheCache(*Asset, Running);
+		NumRefusals = Refused.Lines.Num();
+	}
 	const TArray<uint8> Cooked = CookedBytesOf(*Asset, Running);
 	Settings->JointsLayout = LayoutWas;
-	TestTrue(TEXT("the two dumps differ: the cached one is of another rotation type"), !Stale.IsEmpty() && !Fresh.IsEmpty() && Stale != Fresh);
-	TestTrue(TEXT("the cached image is refused in one line naming the Restore check, which runs the Metadata check first"), Refusals.NumLines == 1);
+	TestTrue(TEXT("the two dumps differ: the cached one is of another GUI mapping"), !Stale.IsEmpty() && !Fresh.IsEmpty() && Stale != Fresh);
+	TestTrue(TEXT("the cached image is refused in one line naming the Restore check, which runs the Metadata check first"), NumRefusals == 1);
 	TestTrue(TEXT("the cook stores the dump under the asked configuration, not the cached one"), HoldSameBytes(Cooked, Fresh));
 	TestTrue(TEXT("the asset's own image is unchanged"), Asset->GetImage().IsValid() && HoldSameBytes(Asset->GetImage()->GetBytes(), Rig.Image->GetBytes()));
 	Asset->MarkAsGarbage();
@@ -4907,7 +4909,7 @@ bool FDNA3CookACachedImageOfTheStatedFloatingPointTypeIsTaken::RunTest(const FSt
 
 	const FAuthoredRig Rig = AuthorRig(*this, 2u);
 	FStatedCook Cook(Rig);
-	Cook.Told = TEXT("the derived data cache holds is refused");
+	Cook.Reported = TEXT("the derived data cache holds is refused");
 	const TArray<uint8> Fresh = Cook.DumpUnder(Cook.Asked);
 	if (!TestTrue(TEXT("the asset takes the authored image, and it is dumped"), Cook.bTaken && !Fresh.IsEmpty()))
 	{
@@ -4915,7 +4917,7 @@ bool FDNA3CookACachedImageOfTheStatedFloatingPointTypeIsTaken::RunTest(const FSt
 	}
 	Cook.Store(Fresh);
 	const TArray<uint8> Cooked = Cook.Cook();
-	TestTrue(TEXT("no build and no refusal: the cooked layout is the cached image"), Cook.NumCookBuilds == 0 && Cook.NumTold == 0 && HoldSameBytes(Cooked, Fresh));
+	TestTrue(TEXT("no build and no refusal: the cooked layout is the cached image"), Cook.NumCookBuilds == 0 && Cook.NumReported == 0 && HoldSameBytes(Cooked, Fresh));
 	return true;
 }
 
@@ -4930,10 +4932,10 @@ bool FDNA3CookACachedImageWithACompiledUnitByteChangedIsBuiltAgain::RunTest(cons
 	using namespace UE::RL5Module::StreamedAssetTests;
 
 	const FAuthoredRig Rig = AuthorRig(*this, 2u);
-	const FString Told = FString::Printf(TEXT("the derived data cache holds is refused: it fails the structural gates or the hash gate: %hs"),
+	const FString Reported = FString::Printf(TEXT("the derived data cache holds is refused: it fails the structural gates or the hash gate: %hs"),
 		dna3::statusName(dna3::Status::CorruptManifest));
 	FStatedCook Cook(Rig);
-	Cook.Told = Told;
+	Cook.Reported = Reported;
 	const TArray<uint8> Fresh = Cook.DumpUnder(Cook.Asked);
 	const TArray<FUnitExtent> Extents = Fresh.IsEmpty() ? TArray<FUnitExtent>() : ExtentsOf(Fresh);
 	int32 Largest = INDEX_NONE;
@@ -4959,7 +4961,7 @@ bool FDNA3CookACachedImageWithACompiledUnitByteChangedIsBuiltAgain::RunTest(cons
 	}
 	Cook.Store(Changed);
 	const TArray<uint8> Cooked = Cook.Cook();
-	TestTrue(TEXT("the cached image is refused in one line naming the hash gate's verdict"), Cook.NumTold == 1);
+	TestTrue(TEXT("the cached image is refused in one line naming the hash gate's verdict"), Cook.NumReported == 1);
 	TestTrue(TEXT("one build, its bytes a clean cook's"), Cook.NumCookBuilds == 1 && HoldSameBytes(Cooked, Fresh));
 	return true;
 }
@@ -4978,7 +4980,7 @@ bool FDNA3CookACachedImageWithAByteBetweenUnitsChangedIsTaken::RunTest(const FSt
 
 	const FAuthoredRig Rig = AuthorRig(*this, 2u);
 	FStatedCook Cook(Rig);
-	Cook.Told = TEXT("the derived data cache holds is refused");
+	Cook.Reported = TEXT("the derived data cache holds is refused");
 	const TArray<uint8> Fresh = Cook.DumpUnder(Cook.Asked);
 	if (!TestTrue(TEXT("the asset takes the authored image, and it is dumped"), Cook.bTaken && !Fresh.IsEmpty()))
 	{
@@ -5019,7 +5021,7 @@ bool FDNA3CookACachedImageWithAByteBetweenUnitsChangedIsTaken::RunTest(const FSt
 	}
 	Cook.Store(Changed);
 	const TArray<uint8> Cooked = Cook.Cook();
-	TestTrue(TEXT("no build and no refusal: the cached image is taken"), Cook.NumCookBuilds == 0 && Cook.NumTold == 0 && !Cooked.IsEmpty());
+	TestTrue(TEXT("no build and no refusal: the cached image is taken"), Cook.NumCookBuilds == 0 && Cook.NumReported == 0 && !Cooked.IsEmpty());
 	return true;
 }
 
@@ -5027,7 +5029,7 @@ bool FDNA3CookACachedImageWithAByteBetweenUnitsChangedIsTaken::RunTest(const FSt
 // modules widened, is never built again: one build, the refusal in the cook's one Warning, and the asset's own image
 // stored in place of a cooked one.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDNA3CookABuiltImageTheRestoreCheckRefusesIsNotBuiltAgain,
-	"RigLogic5.DNA3.Cook.ABuiltImageTheRestoreCheckRefusesIsToldOnceAndNotBuiltAgain",
+	"RigLogic5.DNA3.Cook.ABuiltImageTheRestoreCheckRefusesIsReportedOnceAndNotBuiltAgain",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FDNA3CookABuiltImageTheRestoreCheckRefusesIsNotBuiltAgain::RunTest(const FString& Parameters)
 {
@@ -5042,11 +5044,11 @@ bool FDNA3CookABuiltImageTheRestoreCheckRefusesIsNotBuiltAgain::RunTest(const FS
 	{
 		return false;
 	}
-	Cook.Told = AdaptedRefusalOf(BuiltRestore.GetValue());
+	Cook.Reported = AdaptedRefusalOf(BuiltRestore.GetValue());
 	Cook.Extension.Dumped = Cook.Other;
-	AddExpectedMessagePlain(TEXT("no compiled unit is cooked: the cooked image is refused: ") + Cook.Told, ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 1);
+	AddExpectedMessagePlain(TEXT("no compiled unit is cooked: the cooked image is refused: ") + Cook.Reported, ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 1);
 	const TArray<uint8> Cooked = Cook.Cook();
-	TestTrue(TEXT("one build, told in one line, and the asset's own image stored"), Cook.NumCookBuilds == 1 && Cook.NumTold == 1 && HoldSameBytes(Cooked, Rig.Image->GetBytes()));
+	TestTrue(TEXT("one build, reported in one line, and the asset's own image stored"), Cook.NumCookBuilds == 1 && Cook.NumReported == 1 && HoldSameBytes(Cooked, Rig.Image->GetBytes()));
 	return true;
 }
 
@@ -5069,7 +5071,7 @@ bool FDNA3CookASecondCookOfAMeshBuildsNoRecord::RunTest(const FString& Parameter
 	const int32 ReadsAtTheMiss = Cook.NumMeshDataReads;
 	const TOptional<TArray<uint8>> Second = Cook.Cook();
 	TestTrue(TEXT("one build and no refusal across two cooks, both saves the same record"),
-		Cook.Extension.NumMeshDataBuilds == 1 && Cook.NumTold == 0 && First.IsSet() && Second.IsSet() && !First->IsEmpty() && HoldSameBytes(*First, *Second));
+		Cook.Extension.NumMeshDataBuilds == 1 && Cook.NumReported == 0 && First.IsSet() && Second.IsSet() && !First->IsEmpty() && HoldSameBytes(*First, *Second));
 	TestTrue(*FString::Printf(TEXT("the inputs are read once on the miss (%d) and once on the hit (%d)"), ReadsAtTheMiss, Cook.NumMeshDataReads - ReadsAtTheMiss),
 		ReadsAtTheMiss == 1 && Cook.NumMeshDataReads == 2);
 	TestTrue(TEXT("the record the cache held is the mesh's under the key a game takes, mapping it as Resolve does"),
@@ -5148,7 +5150,7 @@ bool FDNA3CookEachInputOfTheMeshDataKeyBuildsAgain::RunTest(const FString& Param
 		AtTheFirstCook, BehindTheRotatedPose, BehindTheRenamedBone, BehindTheRenamedMorphTarget, BehindTheSteppedCode, BehindTheRenamedJoint),
 		AtTheFirstCook == 1 && BehindTheRotatedPose == 1 && BehindTheRenamedBone == 2 && BehindTheRenamedMorphTarget == 3 && BehindTheSteppedCode == 4 && bTaken
 		&& BehindTheRenamedJoint == 5);
-	TestTrue(TEXT("no cached record is refused"), Cook.NumTold == 0);
+	TestTrue(TEXT("no cached record is refused"), Cook.NumReported == 0);
 	return true;
 }
 
@@ -5182,7 +5184,7 @@ bool FDNA3CookAnotherCompositionBuildsTheRecordAgain::RunTest(const FString& Par
 }
 
 // A record the derived data cache holds under the cook's key that the check refuses - one keyed to another mesh's names,
-// one cut short - is no hit: it is told in one Log line and built again once, the save carries the built record, and the
+// one cut short - is no hit: it is reported in one Log line and built again once, the save carries the built record, and the
 // next cook takes the value put in its place; each cook reads the mesh data inputs once.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDNA3CookACachedRecordTheCheckRefusesIsBuiltAgain,
 	"RigLogic5.DNA3.Cook.ACachedNamesRecordThatFailsItsCheckIsBuiltAgain",
@@ -5215,16 +5217,16 @@ bool FDNA3CookACachedRecordTheCheckRefusesIsBuiltAgain::RunTest(const FString& P
 	{
 		Cook.Extension.MeshDataKey = FGuid::NewGuid().ToString();
 		const int32 BuildsBefore = Cook.Extension.NumMeshDataBuilds;
-		const int32 ToldBefore = Cook.NumTold;
+		const int32 ReportedBefore = Cook.NumReported;
 		const int32 ReadsBefore = Cook.NumMeshDataReads;
 		Cook.Store(Each.Bytes);
 		const TOptional<TArray<uint8>> Rebuilt = Cook.Cook();
 		const int32 AtTheRebuild = Cook.Extension.NumMeshDataBuilds;
-		const int32 ToldAtTheRebuild = Cook.NumTold;
+		const int32 ReportedAtTheRebuild = Cook.NumReported;
 		const int32 ReadsAtTheRebuild = Cook.NumMeshDataReads;
 		const TOptional<TArray<uint8>> Taken = Cook.Cook();
-		TestTrue(*FString::Printf(TEXT("%s: told in one line and built again once, the save carrying the built record, the next cook taking the value put in its place"), Each.What),
-			ToldAtTheRebuild == ToldBefore + 1 && AtTheRebuild == BuildsBefore + 1 && Cook.Extension.NumMeshDataBuilds == AtTheRebuild && Cook.NumTold == ToldAtTheRebuild
+		TestTrue(*FString::Printf(TEXT("%s: reported in one line and built again once, the save carrying the built record, the next cook taking the value put in its place"), Each.What),
+			ReportedAtTheRebuild == ReportedBefore + 1 && AtTheRebuild == BuildsBefore + 1 && Cook.Extension.NumMeshDataBuilds == AtTheRebuild && Cook.NumReported == ReportedAtTheRebuild
 			&& Rebuilt.IsSet() && Taken.IsSet() && HoldSameBytes(*Rebuilt, Fresh) && HoldSameBytes(*Taken, Fresh));
 		TestTrue(*FString::Printf(TEXT("%s: the inputs are read once by the cook that refuses the cached record and builds again, and once by the next"), Each.What),
 			ReadsAtTheRebuild == ReadsBefore + 1 && Cook.NumMeshDataReads == ReadsBefore + 2);
@@ -5249,8 +5251,8 @@ bool FDNA3CookABuiltRecordTheCheckRefusesIsNeitherPutNorWritten::RunTest(const F
 	Cook.Extension.bTruncatesMeshData = true;
 	AddExpectedMessagePlain(TEXT("no cooked mesh data is written for "), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 1);
 	const TOptional<TArray<uint8>> Record = Cook.Cook();
-	TestTrue(TEXT("one build, told in one Warning, the save writing no record, read whole, and nothing held under the key"),
-		Cook.Extension.NumMeshDataBuilds == 1 && Cook.NumTold == 1 && Record.IsSet() && Record->IsEmpty() && !Cook.IsHeld());
+	TestTrue(TEXT("one build, reported in one Warning, the save writing no record, read whole, and nothing held under the key"),
+		Cook.Extension.NumMeshDataBuilds == 1 && Cook.NumReported == 1 && Record.IsSet() && Record->IsEmpty() && !Cook.IsHeld());
 	return true;
 }
 

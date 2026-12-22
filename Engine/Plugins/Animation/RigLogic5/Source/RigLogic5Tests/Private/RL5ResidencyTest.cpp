@@ -40,6 +40,7 @@
 #include "IAssetCompilingManager.h"
 #include "Interfaces/ITargetPlatform.h"
 #include "Interfaces/ITargetPlatformManagerModule.h"
+#include "Misc/App.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/FileHelper.h"
 #include "Misc/ScopeExit.h"
@@ -107,7 +108,7 @@ namespace UE::RL5Module::ResidencyTests
 				return false;
 			}
 			Held->StartTheRecord();
-			Residency = FRL5Residency::Create(Image.ToSharedRef(), FRL5Configuration(Composition, nullptr), Policy, Eviction, Representation, TEXT("held"));
+			Residency = FRL5Residency::Create(Image.ToSharedRef(), FRL5Configuration(Composition, nullptr), Policy, Eviction, EDNA3ReadAheadPolicy::Never, Representation, TEXT("held"));
 			const IConsoleVariable* Retry = IConsoleManager::Get().FindConsoleVariable(TEXT("a.RigLogic5.ResidencyRetryDelay"));
 			EvictionDelay = EvictionDelayInSeconds();
 			RetryDelay = Retry != nullptr ? Retry->GetFloat() : 0.0;
@@ -153,7 +154,7 @@ namespace UE::RL5Module::ResidencyTests
 		bool FetchTheInlineUnits(FAutomationTestBase& Test)
 		{
 			FDNA3ImageLock<UE::DNA3Module::FMutableResidency> Locked = Image->TryLockToFetch();
-			return Test.TestTrue(TEXT("the image's inline units arrive ahead of any telling, as its asset hands it out"), UE::RL5Module::Tests::FetchTheInlineUnits(Locked, Held));
+			return Test.TestTrue(TEXT("the image's inline units arrive ahead of any report, as its asset hands it out"), UE::RL5Module::Tests::FetchTheInlineUnits(Locked, Held));
 		}
 
 		// The residency's task waited for by polling alone - a wait may run it on the game thread -; whether it ended.
@@ -176,10 +177,10 @@ namespace UE::RL5Module::ResidencyTests
 	};
 }
 
-// The queue of a streamed image, its reads held by the test. The frame's end behind the first telling issues
-// the one fetch of every unit and launches the task behind it; while it is in flight a telling that arrives issues no
+// The queue of a streamed image, its reads held by the test. The frame's end behind the first report issues
+// the one fetch of every unit and launches the task behind it; while it is in flight a report that arrives issues no
 // second request and no unit is read: the task not run, no rig, Pending. The reads' landing runs the task, with no
-// frame's end; a telling arriving behind it issues nothing, and what the task made is every node's: the rig, every
+// frame's end; a report arriving behind it issues nothing, and what the task made is every node's: the rig, every
 // unit landed and unloaded by the task its take launches, the inline units counted, and no later frame's end moves or
 // fetches again. Units in flight under a fetch whose locked image ended are not fetched again: the queue waits for
 // them to land, and makes the rig once they have, their answers the next locked image's. From its launch to its take
@@ -200,11 +201,11 @@ bool FRL5ResidencyOneFetchServesEveryClaim::RunTest(const FString& Parameters)
 		}
 		FRL5Residency& Residency = *Fixture.Residency;
 		FHeldByteSource& Held = *Fixture.Held;
-		TestTrue(TEXT("with nothing told a frame's end issues nothing"), !FRL5SharedRigsTestSeam::EndFrame(Residency, Now) && Held.NumFlushes == 0);
+		TestTrue(TEXT("with nothing reported a frame's end issues nothing"), !FRL5SharedRigsTestSeam::EndFrame(Residency, Now) && Held.NumFlushes == 0);
 		// Counted ahead of the launch: from it to the take the task holds the image.
 		const int32 NumUnits = UnitsOf(Fixture.Image->TryLock()).Num();
 		Fixture.Residency->KeepAlive(FRL5MeshLOD{0});
-		TestTrue(TEXT("the frame's end behind the first telling issues the one fetch of every unit and launches the task behind it"),
+		TestTrue(TEXT("the frame's end behind the first report issues the one fetch of every unit and launches the task behind it"),
 			FRL5SharedRigsTestSeam::EndFrame(Residency, Now) && Residency.HasTaskInFlight() && Held.NumFlushes == 1 && Held.NumHeld() > 0);
 		Fixture.Residency->KeepAlive(FRL5MeshLOD{0});
 		bool bWaits = true;
@@ -212,7 +213,7 @@ bool FRL5ResidencyOneFetchServesEveryClaim::RunTest(const FString& Parameters)
 		{
 			bWaits = bWaits && !FRL5SharedRigsTestSeam::EndFrame(Residency, Now) && Residency.HasTaskInFlight() && !Residency.IsTaskComplete() && Held.NumFlushes == 1;
 		}
-		TestTrue(TEXT("a telling arriving while the fetch is in flight issues no second request, and no unit is read: the task not run, no rig, Pending"),
+		TestTrue(TEXT("a report arriving while the fetch is in flight issues no second request, and no unit is read: the task not run, no rig, Pending"),
 			bWaits && !Fixture.GetRig().Rig.IsValid() && Fixture.GetRig().Fetch == ERL5ImageFetch::Pending);
 
 		Held.Release([](int32) { return EStatus::Done; });
@@ -220,7 +221,7 @@ bool FRL5ResidencyOneFetchServesEveryClaim::RunTest(const FString& Parameters)
 		const int32 NumLanded = bRan ? NumWithStatus(UnitsOf(FRL5SharedRigsTestSeam::GetLockedOfTheEndedTask(Residency)), n2io::UnitStatus::Ready) : 0;
 		TestTrue(TEXT("the reads' landing runs the task, no frame's end between, and its commit makes every unit resident"), bRan && Held.NumFlushes == 1);
 		Fixture.Residency->KeepAlive(FRL5MeshLOD{0});
-		TestTrue(TEXT("a telling arriving behind the task's end issues nothing and takes what the task made, waiting for nothing: the rig, Resident, no task in flight"),
+		TestTrue(TEXT("a report arriving behind the task's end issues nothing and takes what the task made, waiting for nothing: the rig, Resident, no task in flight"),
 			!Residency.HasTaskInFlight() && Fixture.GetRig().Rig.IsValid() && Fixture.GetRig().Fetch == ERL5ImageFetch::Resident && Held.NumFlushes == 1 && Held.NumHeld() == 0
 			&& FRL5SharedRigsTestSeam::GetNumTaskWaitsOnTheGameThread(Residency) == 0u);
 		TestTrue(TEXT("the frame's end behind the take launches the task that unloads alone"),
@@ -234,7 +235,7 @@ bool FRL5ResidencyOneFetchServesEveryClaim::RunTest(const FString& Parameters)
 		TestTrue(TEXT("every unit landed, and the task the take launched unloaded them: the inline units alone are resident, and counted"),
 			NumLanded == NumUnits && HoldsTheInlineUnitsAlone(Fixture.Image->TryLock()) && Residency.GetResidentSize() > 0 && Residency.GetResidentSize() == ResidentSize);
 		TestTrue(TEXT("the frame's end behind the take moves nothing and fetches nothing"), !FRL5SharedRigsTestSeam::EndFrame(Residency, Now) && Held.NumFlushes == 1);
-		TestTrue(TEXT("no later frame's end fetches or reads again: the LODs told lapsed, the rig held"),
+		TestTrue(TEXT("no later frame's end fetches or reads again: the LODs reported lapsed, the rig held"),
 			!FRL5SharedRigsTestSeam::EndFrame(Residency, Now + 1000.0) && Held.NumFlushes == 1 && Fixture.GetRig().Rig == Rig);
 	}
 	{
@@ -279,7 +280,7 @@ bool FRL5ResidencyOneFetchServesEveryClaim::RunTest(const FString& Parameters)
 }
 
 // A fetch whose reads fail leaves no rig and Failed, the image's verdict Ok, one warning logged. It is not
-// issued again ahead of the retry delay; behind it, under the LOD told, it is, once, and Failed stands while
+// issued again ahead of the retry delay; behind it, under the LOD reported, it is, once, and Failed stands while
 // it is in flight; failing again it logs no second warning and waits the delay again; a later one that
 // brings every unit makes the rig. With the retry delay at 0 a failed fetch is never issued again.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyAFailedFetchIsTriedAgain,
@@ -307,9 +308,9 @@ bool FRL5ResidencyAFailedFetchIsTriedAgain::RunTest(const FString& Parameters)
 		TestTrue(TEXT("a fetch whose reads fail: no rig, Failed, no task"),
 			!Residency.GetRig().Rig.IsValid() && Residency.GetRig().Fetch == ERL5ImageFetch::Failed && !Residency.HasTaskInFlight() && Held.NumFlushes == 1);
 		Fixture.Residency->KeepAlive(FRL5MeshLOD{0});
-		TestTrue(TEXT("ahead of the retry delay it is not issued again, the LOD told again"), !FRL5SharedRigsTestSeam::EndFrame(Residency, Now + Retry - 0.5) && Held.NumFlushes == 1 && Held.NumHeld() == 0);
+		TestTrue(TEXT("ahead of the retry delay it is not issued again, the LOD reported again"), !FRL5SharedRigsTestSeam::EndFrame(Residency, Now + Retry - 0.5) && Held.NumFlushes == 1 && Held.NumHeld() == 0);
 		Fixture.Residency->KeepAlive(FRL5MeshLOD{0});
-		TestTrue(TEXT("behind it, under the LOD told again, it is, once, and Failed stands while it is in flight"),
+		TestTrue(TEXT("behind it, under the LOD reported again, it is, once, and Failed stands while it is in flight"),
 			FRL5SharedRigsTestSeam::EndFrame(Residency, Now + Retry) && !FRL5SharedRigsTestSeam::EndFrame(Residency, Now + Retry) && Held.NumFlushes == 2 && Held.NumHeld() > 0 && !Fixture.GetRig().Rig.IsValid() && Fixture.GetRig().Fetch == ERL5ImageFetch::Failed);
 		Held.Release([](int32) { return EStatus::Failed; });
 		Fixture.EndFrames(Now + Retry);
@@ -376,16 +377,16 @@ bool FRL5ResidencyACancelledFetchLeavesNoRig::RunTest(const FString& Parameters)
 		!Fixture.GetRig().Rig.IsValid() && Fixture.GetRig().Fetch == ERL5ImageFetch::Failed && !Residency.HasTaskInFlight() && NumArrived > 0 && NumArrived < NumUnits);
 	Fixture.Residency->KeepAlive(FRL5MeshLOD{0});
 	Fixture.EndFrames(Now + Fixture.RetryDelay);
-	TestTrue(TEXT("the fetch behind the retry delay, the LOD told again, issues the reads of the units that did not arrive, alone"), Held.NumFlushes == 2 && Held.NumHeld() == NumReads - NumReads / 2);
+	TestTrue(TEXT("the fetch behind the retry delay, the LOD reported again, issues the reads of the units that did not arrive, alone"), Held.NumFlushes == 2 && Held.NumHeld() == NumReads - NumReads / 2);
 	Held.Release([](int32) { return EStatus::Done; });
 	Fixture.EndFrames(Now + Fixture.RetryDelay);
 	TestTrue(TEXT("and the rig is made behind it, its units unloaded behind the rig"), Fixture.GetRig().Rig.IsValid() && Fixture.GetRig().Fetch == ERL5ImageFetch::Resident && HoldsTheInlineUnitsAlone(Fixture.Image->TryLock()));
 	return true;
 }
 
-// A rig no telling holds stands for the eviction delay: not released ahead of it, kept by a LOD told
+// A rig no report holds stands for the eviction delay: not released ahead of it, kept by a LOD reported
 // between two frames' ends, and released behind it - the rig evicted, the image holding its inline data
-// alone as it has since the unload behind the rig. The next telling is a first use: one fetch, of as many
+// alone as it has since the unload behind the rig. The next report is a first use: one fetch, of as many
 // reads as the first, none of the inline data, and a rig again, its units unloaded behind it.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyARigNoClaimHoldsIsReleased,
 	"RigLogic5.RL5.Residency.ARigNoClaimHoldsIsReleasedBehindTheEvictionDelay",
@@ -415,9 +416,9 @@ bool FRL5ResidencyARigNoClaimHoldsIsReleased::RunTest(const FString& Parameters)
 		{
 			return false;
 		}
-		TestTrue(TEXT("with nothing told, ahead of the eviction delay, the rig stands"), !FRL5SharedRigsTestSeam::EndFrame(Residency, Now + DelaySeconds - 0.5) && Rig.IsValid() && Fixture.GetRig().Rig.IsValid());
+		TestTrue(TEXT("with nothing reported, ahead of the eviction delay, the rig stands"), !FRL5SharedRigsTestSeam::EndFrame(Residency, Now + DelaySeconds - 0.5) && Rig.IsValid() && Fixture.GetRig().Rig.IsValid());
 		Fixture.Residency->KeepAlive(FRL5MeshLOD{0});
-		TestTrue(TEXT("a LOD told between two frames' ends keeps it for the delay behind the frame's end that follows"),
+		TestTrue(TEXT("a LOD reported between two frames' ends keeps it for the delay behind the frame's end that follows"),
 			!FRL5SharedRigsTestSeam::EndFrame(Residency, Now + DelaySeconds - 0.25) && !FRL5SharedRigsTestSeam::EndFrame(Residency, Now + DelaySeconds + 0.5) && Rig.IsValid());
 		const bool bReleased = FRL5SharedRigsTestSeam::EndFrame(Residency, Now + 2.0 * DelaySeconds);
 		FRL5Residency::WaitForReleases();
@@ -427,11 +428,11 @@ bool FRL5ResidencyARigNoClaimHoldsIsReleased::RunTest(const FString& Parameters)
 		const uint64 ResidentSize = ResidentSizeOf(Fixture.Image->TryLock());
 		TestTrue(TEXT("the inline units are resident still, alone and counted"),
 			bInlineUnitsAlone && Residency.GetResidentSize() == InlineSize && InlineSize == ResidentSize);
-		TestTrue(TEXT("with nothing told nothing is fetched again"), !FRL5SharedRigsTestSeam::EndFrame(Residency, Now + 1000.0 * DelaySeconds) && Held.NumFlushes == 1);
+		TestTrue(TEXT("with nothing reported nothing is fetched again"), !FRL5SharedRigsTestSeam::EndFrame(Residency, Now + 1000.0 * DelaySeconds) && Held.NumFlushes == 1);
 
 		Fixture.Residency->KeepAlive(FRL5MeshLOD{0});
 		Fixture.EndFrames(Now + 1000.0 * DelaySeconds);
-		TestTrue(TEXT("the next telling is a first use: one fetch, with no read of a unit of the inline data"), Held.NumFlushes == 2 && Held.NumHeld() > 0 && Held.NumHeld() == NumReads);
+		TestTrue(TEXT("the next report is a first use: one fetch, with no read of a unit of the inline data"), Held.NumFlushes == 2 && Held.NumHeld() > 0 && Held.NumHeld() == NumReads);
 		Held.Release([](int32) { return EStatus::Done; });
 		Fixture.EndFrames(Now + 1000.0 * DelaySeconds);
 		TestTrue(TEXT("and a rig again, its units unloaded behind it as the first time"),
@@ -442,10 +443,10 @@ bool FRL5ResidencyARigNoClaimHoldsIsReleased::RunTest(const FString& Parameters)
 
 // An eviction forgets neither a miss nor a refusal. A fetch that failed, its node gone: behind the
 // eviction delay a task that unloads alone unloads the units it brought on its worker, the locked image inside it
-// until the frame's end behind it takes it, and a LOD told again ahead of the retry delay issues
-// nothing, and behind it, told again, the fetch is issued and the rig made. A rig the library refuses
+// until the frame's end behind it takes it, and a LOD reported again ahead of the retry delay issues
+// nothing, and behind it, reported again, the fetch is issued and the rig made. A rig the library refuses
 // over a streamed image is compiled once, its error logged once: behind the unload that follows the
-// refusal a LOD told again issues no fetch and has the same refusal.
+// refusal a LOD reported again issues no fetch and has the same refusal.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyAMissAndARefusalOutlastTheEviction,
 	"RigLogic5.RL5.Residency.AMissAndARefusedRigOutlastTheEviction",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -476,7 +477,7 @@ bool FRL5ResidencyAMissAndARefusalOutlastTheEviction::RunTest(const FString& Par
 		}
 		const uint32 NumUnloadsOnTheGameThread = FDNA3ImageTestSeam::GetNumUnloadsOnTheGameThread(*Fixture.Image);
 		const bool bLaunched = FRL5SharedRigsTestSeam::EndFrame(Residency, Now + DelaySeconds + 0.25) && Residency.HasTaskInFlight() && !Fixture.Image->TryLock().IsValid();
-		TestTrue(TEXT("no LOD told since: past the eviction delay the frame's end launches a task that unloads alone, the locked image inside it"), bLaunched);
+		TestTrue(TEXT("no LOD reported since: past the eviction delay the frame's end launches a task that unloads alone, the locked image inside it"), bLaunched);
 		const bool bTaken = bLaunched && WaitUntil([&Residency]() { return Residency.IsTaskComplete(); }) && FRL5SharedRigsTestSeam::EndFrame(Residency, Now + DelaySeconds + 0.25) && !Residency.HasTaskInFlight();
 		{
 			const FDNA3ImageLock<UE::DNA3Module::FFixedResidency> Behind = Fixture.Image->TryLock();
@@ -488,10 +489,10 @@ bool FRL5ResidencyAMissAndARefusalOutlastTheEviction::RunTest(const FString& Par
 		Fixture.Residency->KeepAlive(FRL5MeshLOD{0});
 		const bool bWaits = !FRL5SharedRigsTestSeam::EndFrame(Residency, Now + DelaySeconds + 0.5);
 		Fixture.Residency->KeepAlive(FRL5MeshLOD{0});
-		TestTrue(TEXT("a LOD told again ahead of the retry delay issues nothing: Failed stands"),
+		TestTrue(TEXT("a LOD reported again ahead of the retry delay issues nothing: Failed stands"),
 			bWaits && !FRL5SharedRigsTestSeam::EndFrame(Residency, Now + Retry - 0.5) && Held.NumFlushes == 1 && !Fixture.GetRig().Rig.IsValid() && Fixture.GetRig().Fetch == ERL5ImageFetch::Failed);
 		Fixture.Residency->KeepAlive(FRL5MeshLOD{0});
-		TestTrue(TEXT("behind the retry delay the fetch is issued for the LOD told again"), FRL5SharedRigsTestSeam::EndFrame(Residency, Now + Retry) && Held.NumFlushes == 2 && Held.NumHeld() > 0);
+		TestTrue(TEXT("behind the retry delay the fetch is issued for the LOD reported again"), FRL5SharedRigsTestSeam::EndFrame(Residency, Now + Retry) && Held.NumFlushes == 2 && Held.NumHeld() > 0);
 		Held.Release([](int32) { return EStatus::Done; });
 		Fixture.EndFrames(Now + Retry);
 		TestTrue(TEXT("and the rig is made behind it"), Fixture.GetRig().Rig.IsValid() && Fixture.GetRig().Fetch == ERL5ImageFetch::Resident);
@@ -520,7 +521,7 @@ bool FRL5ResidencyAMissAndARefusalOutlastTheEviction::RunTest(const FString& Par
 		TestTrue(TEXT("its node gone: the task the refusal's take launched unloaded the units past the inline data, and the eviction delay moves nothing"),
 			!FRL5SharedRigsTestSeam::EndFrame(Residency, Now + Fixture.EvictionDelay) && HoldsTheInlineUnitsAlone(Fixture.Image->TryLock()));
 		Fixture.Residency->KeepAlive(FRL5MeshLOD{0});
-		TestTrue(TEXT("a LOD told again issues no fetch and has the same refusal"),
+		TestTrue(TEXT("a LOD reported again issues no fetch and has the same refusal"),
 			!FRL5SharedRigsTestSeam::EndFrame(Residency, Now + 1000.0 * Fixture.EvictionDelay) && Held.NumFlushes == 1 && !Residency.GetRig().Rig.IsValid() && Residency.GetRig().Result == Refusal && Residency.GetRig().Fetch == ERL5ImageFetch::Resident);
 	}
 	return true;
@@ -599,8 +600,8 @@ bool FRL5ResidencyEndsWhatIsInFlight::RunTest(const FString& Parameters)
 // missing. Behind the last read its task creates the rig under the composition,
 // with the composing asset's LODs, and the rig evaluates at each, bit for bit, as the library's own rig
 // under the composition over the whole image; the task the take launches unloads those units, and the
-// frame's end behind its take moves nothing. With nothing told, behind the eviction delay, the rig is let
-// go; the next telling, paired by the composition's table, an inline unit, brings the units by one fetch again and the rig
+// frame's end behind its take moves nothing. With nothing reported, behind the eviction delay, the rig is let
+// go; the next report, paired by the composition's table, an inline unit, brings the units by one fetch again and the rig
 // evaluates as the first. A fetch
 // whose last read fails - a unit of the member's - leaves no rig and
 // Failed, the composing asset's units of the set resident.
@@ -702,11 +703,11 @@ bool FRL5ResidencyAComposedCharactersRigStandsBehindEveryUnit::RunTest(const FSt
 		}
 
 		const double Released = Now + 2.0 * Fixture.EvictionDelay;
-		TestTrue(TEXT("with nothing told, behind the eviction delay, the rig is evicted"), FRL5SharedRigsTestSeam::EndFrame(Residency, Released) && !Fixture.GetRig().Rig.IsValid() && Fixture.GetRig().Fetch == ERL5ImageFetch::Pending);
+		TestTrue(TEXT("with nothing reported, behind the eviction delay, the rig is evicted"), FRL5SharedRigsTestSeam::EndFrame(Residency, Released) && !Fixture.GetRig().Rig.IsValid() && Fixture.GetRig().Fetch == ERL5ImageFetch::Pending);
 		TestTrue(TEXT("the image holds its inline data alone still"), HoldsTheInlineUnitsAlone(Fixture.Image->TryLock()) && Residency.GetResidentSize() < WholeSize);
 		Fixture.Residency->KeepAlive(FRL5MeshLOD{0});
 		Fixture.EndFrames(Released);
-		TestTrue(TEXT("the next telling brings them by one fetch"), Held.NumFlushes == 2 && Held.NumHeld() > 0);
+		TestTrue(TEXT("the next report brings them by one fetch"), Held.NumFlushes == 2 && Held.NumHeld() > 0);
 		Held.Release([](int32) { return EStatus::Done; });
 		Fixture.EndFrames(Released);
 		Fetch = Fixture.GetRig().Fetch;
@@ -736,8 +737,8 @@ bool FRL5ResidencyAComposedCharactersRigStandsBehindEveryUnit::RunTest(const FSt
 // launches the task that unloads every unit past the image's inline data, holding the locked image; the frame's end behind
 // it finds them unloaded, recounted, and the rig stands: Resident, evaluating at each LOD bit for bit as the
 // library's own rig over the whole image, and the frame's end behind that moves nothing. Nothing is fetched on the
-// evicted residency: not for its LOD told again, not for a second node's telling, which has the rig at once, and
-// not for one told in a frame. A rig the library refuses has its units unloaded behind its take as well. Behind a miss whose LOD lapsed the task
+// evicted residency: not for its LOD reported again, not for a second node's report, which has the rig at once, and
+// not for one reported in a frame. A rig the library refuses has its units unloaded behind its take as well. Behind a miss whose LOD lapsed the task
 // that unloads alone is launched with no fetch of the image in flight: the frame's end behind that fetch launches it.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyTheUnitsAreUnloadedBehindTheRig,
 	"RigLogic5.RL5.Residency.TheUnitsAreUnloadedBehindTheRigWhichStandsAndEvaluatesAsBefore",
@@ -785,11 +786,11 @@ bool FRL5ResidencyTheUnitsAreUnloadedBehindTheRig::RunTest(const FString& Parame
 		TestTrue(TEXT("and evaluates at each LOD, bit for bit, as the library's own rig over the whole image"),
 			LibraryRig && AreTheSameAtEachLOD(EvaluatedAtEachLOD(Rig->GetRigLogic()), EvaluatedAtEachLOD(*LibraryRig, Rig->GetRigLogic().GetLibraryRig().controls(rl5::ControlType::Raw))));
 		Fixture.Residency->KeepAlive(FRL5MeshLOD{0});
-		TestTrue(TEXT("a LOD told again on the evicted residency fetches nothing, and nothing moves"),
+		TestTrue(TEXT("a LOD reported again on the evicted residency fetches nothing, and nothing moves"),
 			!FRL5SharedRigsTestSeam::EndFrame(Residency, Now + 0.5) && Held.NumFlushes == 1 && Fixture.GetRig().Rig == Rig && Fixture.GetRig().Fetch == ERL5ImageFetch::Resident);
 		Fixture.Residency->KeepAlive(FRL5MeshLOD{0});
 		const bool bAtOnce = Fixture.GetRig().Rig == Rig && Fixture.GetRig().Fetch == ERL5ImageFetch::Resident;
-		TestTrue(TEXT("a second node's telling has the rig at once, Resident, and its frame's end fetches nothing"),
+		TestTrue(TEXT("a second node's report has the rig at once, Resident, and its frame's end fetches nothing"),
 			bAtOnce && !FRL5SharedRigsTestSeam::EndFrame(Residency, Now + 1.0) && Held.NumFlushes == 1 && HoldsTheInlineUnitsAlone(Fixture.Image->TryLock()));
 		Fixture.Residency->KeepAlive(FRL5MeshLOD{0});
 		TestTrue(TEXT("nor does one made and let go in a frame, where a rig stands"), !FRL5SharedRigsTestSeam::EndFrame(Residency, Now + 1.5) && Held.NumFlushes == 1 && Fixture.GetRig().Rig == Rig);
@@ -820,7 +821,7 @@ bool FRL5ResidencyTheUnitsAreUnloadedBehindTheRig::RunTest(const FString& Parame
 		TestTrue(TEXT("a rig the library refuses, every unit landed: the take of the refusal launches the task that unloads them, and the frame's end behind it finds the inline units alone"),
 			bLanded && bRefused && bUnloadTaken && HoldsTheInlineUnitsAlone(Fixture.Image->TryLock()));
 		Fixture.Residency->KeepAlive(FRL5MeshLOD{0});
-		TestTrue(TEXT("the frame's end behind the unload's take moves nothing, the refusal kept and Resident, and nothing is fetched for the LOD told again"),
+		TestTrue(TEXT("the frame's end behind the unload's take moves nothing, the refusal kept and Resident, and nothing is fetched for the LOD reported again"),
 			!FRL5SharedRigsTestSeam::EndFrame(Residency, Now) && !Residency.GetRig().Rig.IsValid() && Residency.GetRig().Result == Refusal
 			&& Residency.GetRig().Fetch == ERL5ImageFetch::Resident && Fixture.Held->NumFlushes == 1);
 	}
@@ -858,15 +859,15 @@ bool FRL5ResidencyTheUnitsAreUnloadedBehindTheRig::RunTest(const FString& Parame
 	return true;
 }
 
-// A LOD told is in use for the eviction delay behind the frame's end that stamps it, the delay itself included, and
-// lapses past it. Told once and never again, it keeps the rig at the delay; past it the rig, held by nothing, taken by
+// A LOD reported is in use for the eviction delay behind the frame's end that stamps it, the delay itself included, and
+// lapses past it. Reported once and never again, it keeps the rig at the delay; past it the rig, held by nothing, taken by
 // no Bind and asked for by no component, is evicted at that frame's end. What it asks for ends with it: behind a fetch
-// that failed, the retry that is due is issued at the delay behind the LOD's last telling, with no telling in that
-// frame, and not past it. A lapsed LOD issues no retry however late; told again it issues the fetch, no rig standing.
-// Lapsed again behind the second miss nothing is issued; told again it is a first arrival - one fetch, with no read of
+// that failed, the retry that is due is issued at the delay behind the LOD's last report, with no report in that
+// frame, and not past it. A lapsed LOD issues no retry however late; reported again it issues the fetch, no rig standing.
+// Lapsed again behind the second miss nothing is issued; reported again it is a first arrival - one fetch, with no read of
 // the inline data, the task and a rig, its units unloaded behind it.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyAClaimExpires,
-	"RigLogic5.RL5.Residency.ALODNotToldForTheEvictionDelayLapsesAndItsRigIsEvicted",
+	"RigLogic5.RL5.Residency.ALODNotReportedForTheEvictionDelayLapsesAndItsRigIsEvicted",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FRL5ResidencyAClaimExpires::RunTest(const FString& Parameters)
 {
@@ -887,13 +888,13 @@ bool FRL5ResidencyAClaimExpires::RunTest(const FString& Parameters)
 		Fixture.Held->Release([](int32) { return EStatus::Done; });
 		Fixture.EndFrames(Now);
 		const TWeakPtr<FRL5SharedRig> Rig = Fixture.GetRig().Rig;
-		if (!TestTrue(TEXT("the rig of the LOD told is made and its units unloaded behind it"), Rig.IsValid() && HoldsTheInlineUnitsAlone(Fixture.Image->TryLock())))
+		if (!TestTrue(TEXT("the rig of the LOD reported is made and its units unloaded behind it"), Rig.IsValid() && HoldsTheInlineUnitsAlone(Fixture.Image->TryLock())))
 		{
 			return false;
 		}
 		const bool bAtTheDelay = !FRL5SharedRigsTestSeam::EndFrame(Residency, Now + DelaySeconds) && Rig.IsValid();
 		const bool bResident = Fixture.GetRig().Rig.IsValid() && Fixture.GetRig().Fetch == ERL5ImageFetch::Resident;
-		TestTrue(TEXT("told once and never again, at the delay behind its frame's end the LOD is in use: the rig stands, held by nothing, Resident, nothing fetched"),
+		TestTrue(TEXT("reported once and never again, at the delay behind its frame's end the LOD is in use: the rig stands, held by nothing, Resident, nothing fetched"),
 			bAtTheDelay && bResident && !Residency.IsRigHeld() && Fixture.Held->NumFlushes == 1);
 		const bool bRigEvicted = FRL5SharedRigsTestSeam::EndFrame(Residency, Now + DelaySeconds + 0.25);
 		FRL5Residency::WaitForReleases();
@@ -903,7 +904,7 @@ bool FRL5ResidencyAClaimExpires::RunTest(const FString& Parameters)
 
 	AddExpectedErrorPlain(TEXT("held: the DNA3 asset's image did not arrive: the fetch of its units failed"), EAutomationExpectedErrorFlags::Contains, 3);
 	// Whether the retry of a fetch that failed, due by the retry delay, is issued at the frame's end Idle
-	// seconds behind the one the LOD was last told in, with no telling in it.
+	// seconds behind the one the LOD was last reported in, with no report in it.
 	const auto IsRetryIssued = [this, Now](double Idle)
 	{
 		FHeldResidency Fixture;
@@ -923,7 +924,7 @@ bool FRL5ResidencyAClaimExpires::RunTest(const FString& Parameters)
 		Fixture.EndFrames(Now + 4.0 + Idle);
 		return bAhead && bIssued;
 	};
-	TestTrue(TEXT("at the delay behind its last telling the LOD is in use: the retry that is due is issued, with no telling in that frame"), IsRetryIssued(2.0));
+	TestTrue(TEXT("at the delay behind its last report the LOD is in use: the retry that is due is issued, with no report in that frame"), IsRetryIssued(2.0));
 	TestFalse(TEXT("past the delay it has lapsed: the retry that is due is not issued"), IsRetryIssued(2.25));
 
 	FHeldResidency Fixture;
@@ -942,14 +943,14 @@ bool FRL5ResidencyAClaimExpires::RunTest(const FString& Parameters)
 	Fixture.EndFrames(Late);
 	TestTrue(TEXT("a lapsed LOD issues no retry, however late"), !FRL5SharedRigsTestSeam::EndFrame(Residency, Late) && Held.NumFlushes == 1 && !Fixture.GetRig().Rig.IsValid() && Fixture.GetRig().Fetch == ERL5ImageFetch::Failed);
 	Fixture.Residency->KeepAlive(FRL5MeshLOD{0});
-	TestTrue(TEXT("told again it issues the fetch, no rig standing"), FRL5SharedRigsTestSeam::EndFrame(Residency, Late) && Held.NumFlushes == 2);
+	TestTrue(TEXT("reported again it issues the fetch, no rig standing"), FRL5SharedRigsTestSeam::EndFrame(Residency, Late) && Held.NumFlushes == 2);
 	Held.Release([](int32) { return EStatus::Failed; });
 	Fixture.EndFrames(Late);
 	const double Later = Late + Retry + Fixture.EvictionDelay;
 	Fixture.EndFrames(Later);
 	TestTrue(TEXT("lapsed again behind the second miss, nothing is issued"), !FRL5SharedRigsTestSeam::EndFrame(Residency, Later) && Held.NumFlushes == 2);
 	Fixture.Residency->KeepAlive(FRL5MeshLOD{0});
-	TestTrue(TEXT("told again it is a first arrival: the frame's end issues one fetch, with no read of a unit of the inline data"),
+	TestTrue(TEXT("reported again it is a first arrival: the frame's end issues one fetch, with no read of a unit of the inline data"),
 		FRL5SharedRigsTestSeam::EndFrame(Residency, Later) && Held.NumFlushes == 3 && Held.NumHeld() > 0 && Held.NumHeld() <= NumReads);
 	Held.Release([](int32) { return EStatus::Done; });
 	Fixture.EndFrames(Later);
@@ -957,7 +958,7 @@ bool FRL5ResidencyAClaimExpires::RunTest(const FString& Parameters)
 	return true;
 }
 
-// The rig is evicted only where nothing else holds it. With nothing told for the delay and the rig held
+// The rig is evicted only where nothing else holds it. With nothing reported for the delay and the rig held
 // - as a node, a copy of a node or a caller holds it - the residency keeps it, Resident, at every frame's
 // end however late; at the first one behind the holder's let-go it evicts the rig.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyARigIsReleasedOnlyWhereNothingElseHoldsIt,
@@ -987,7 +988,7 @@ bool FRL5ResidencyARigIsReleasedOnlyWhereNothingElseHoldsIt::RunTest(const FStri
 	{
 		return false;
 	}
-	TestTrue(TEXT("with nothing told for the delay and the rig held, the residency keeps it, Resident, at every frame's end"),
+	TestTrue(TEXT("with nothing reported for the delay and the rig held, the residency keeps it, Resident, at every frame's end"),
 		!FRL5SharedRigsTestSeam::EndFrame(Residency, Late) && !FRL5SharedRigsTestSeam::EndFrame(Residency, Late + 1.0) && Fixture.GetRig().Rig == Holder && Fixture.GetRig().Fetch == ERL5ImageFetch::Resident);
 	Holder.Reset();
 	TestTrue(TEXT("held by nothing else, the residency's reference is the last"), !Residency.IsRigHeld() && Rig.IsValid());
@@ -1012,19 +1013,19 @@ bool FRL5ResidencyARigIsReleasedOnlyWhereNothingElseHoldsIt::RunTest(const FStri
 	const bool bUnloaded = bUnloadTaken && Taken.IsValid() && HoldsTheInlineUnitsAlone(Slow.Image->TryLock());
 	const bool bSlowRigEvicted = bUnloaded && FRL5SharedRigsTestSeam::EndFrame(*Slow.Residency, Late);
 	FRL5Residency::WaitForReleases();
-	TestTrue(TEXT("a rig taken with nothing told, its units unloaded by the task its take launched, taken at the frame's end behind it: past the delay the first frame's end evicts the rig"),
+	TestTrue(TEXT("a rig taken with nothing reported, its units unloaded by the task its take launched, taken at the frame's end behind it: past the delay the first frame's end evicts the rig"),
 		bSlowRigEvicted && !Taken.IsValid());
 	return true;
 }
 
-// A LOD told between a residency's Advance and the frame end's own step - a Bind in the post-evaluation a move's join
-// runs - is in use at the next frame end and lapses only past the eviction delay behind the frame end it was told in, the
-// delay itself included; a residency added during the frame end's walk, ended with no Advance, keeps its first telling.
-// Fails on a stamp taken at Advance: the telling, cleared unstamped, lapses at the next frame end.
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyALODToldBetweenAnAdvanceAndItsFrameEndIsInUse,
-	"RigLogic5.RL5.Residency.ALODToldBetweenAnAdvanceAndItsFrameEndIsInUseUntilTheEvictionDelayBehindThatFrameEnd",
+// A LOD reported between a residency's Advance and the frame end's own step - a Bind in the post-evaluation a move's join
+// runs - is in use at the next frame end and lapses only past the eviction delay behind the frame end it was reported in, the
+// delay itself included; a residency added during the frame end's walk, ended with no Advance, keeps its first report.
+// Fails on a stamp taken at Advance: the report, cleared unstamped, lapses at the next frame end.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyALODReportedBetweenAnAdvanceAndItsFrameEndIsInUse,
+	"RigLogic5.RL5.Residency.ALODReportedBetweenAnAdvanceAndItsFrameEndIsInUseUntilTheEvictionDelayBehindThatFrameEnd",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
-bool FRL5ResidencyALODToldBetweenAnAdvanceAndItsFrameEndIsInUse::RunTest(const FString& Parameters)
+bool FRL5ResidencyALODReportedBetweenAnAdvanceAndItsFrameEndIsInUse::RunTest(const FString& Parameters)
 {
 	using namespace UE::RL5Module::ResidencyTests;
 
@@ -1040,9 +1041,9 @@ bool FRL5ResidencyALODToldBetweenAnAdvanceAndItsFrameEndIsInUse::RunTest(const F
 		const double DelaySeconds = Fixture.EvictionDelay;
 		Residency.KeepAlive(FRL5MeshLOD{3});
 		FRL5SharedRigsTestSeam::EndFrame(Residency, Now);
-		Residency.Advance(At);
+		Residency.Advance(At, At);
 		const bool bStampedAhead = FRL5SharedRigsTestSeam::GetFinestLODAlive(Residency) == 3;
-		// LOD 3 told again behind its old stamp, LOD 1 told for the first time.
+		// LOD 3 reported again behind its old stamp, LOD 1 reported for the first time.
 		Residency.KeepAlive(FRL5MeshLOD{3});
 		Residency.KeepAlive(FRL5MeshLOD{1});
 		FRL5SharedRigsTestSeam::OnEndFrame(Residency, At);
@@ -1050,7 +1051,7 @@ bool FRL5ResidencyALODToldBetweenAnAdvanceAndItsFrameEndIsInUse::RunTest(const F
 		const int32 AtTheDelay = FRL5SharedRigsTestSeam::GetFinestLODAlive(Residency);
 		FRL5SharedRigsTestSeam::EndFrame(Residency, At + DelaySeconds + 0.25);
 		const int32 PastIt = FRL5SharedRigsTestSeam::GetFinestLODAlive(Residency);
-		TestTrue(*FString::Printf(TEXT("told between the Advance and the frame end's step: at the delay behind that frame end LOD 1 is the finest in use (%d), past it none is (%d)"), AtTheDelay, PastIt),
+		TestTrue(*FString::Printf(TEXT("reported between the Advance and the frame end's step: at the delay behind that frame end LOD 1 is the finest in use (%d), past it none is (%d)"), AtTheDelay, PastIt),
 			bStampedAhead && AtTheDelay == 1 && PastIt == INDEX_NONE);
 	}
 	{
@@ -1067,17 +1068,17 @@ bool FRL5ResidencyALODToldBetweenAnAdvanceAndItsFrameEndIsInUse::RunTest(const F
 		const int32 AtTheDelay = FRL5SharedRigsTestSeam::GetFinestLODAlive(Residency);
 		FRL5SharedRigsTestSeam::EndFrame(Residency, At + DelaySeconds + 0.25);
 		const int32 PastIt = FRL5SharedRigsTestSeam::GetFinestLODAlive(Residency);
-		TestTrue(*FString::Printf(TEXT("a residency added during the walk, its frame ended with no Advance: at the delay its first telling is in use (%d), past it none is (%d)"), AtTheDelay, PastIt),
+		TestTrue(*FString::Printf(TEXT("a residency added during the walk, its frame ended with no Advance: at the delay its first report is in use (%d), past it none is (%d)"), AtTheDelay, PastIt),
 			AtTheDelay == 2 && PastIt == INDEX_NONE);
 	}
 	return true;
 }
 
 // The delay at 0 and negative is no grace: a LOD is in use only at the frames' ends at the time of the one that
-// stamped its telling, and a rig nobody took, with no component asking, is evicted at the first frame's end that finds
-// none in use. One history under each leaves the same at every frame's end: a frame not told in evicts the rig behind
-// its take, though its unload is out; told again, the first use is fetched again; behind a fetch that failed, the retry
-// that is due is not issued at a frame not told in and is at the frame told.
+// stamped its report, and a rig nobody took, with no component asking, is evicted at the first frame's end that finds
+// none in use. One history under each leaves the same at every frame's end: a frame not reported in evicts the rig behind
+// its take, though its unload is out; reported again, the first use is fetched again; behind a fetch that failed, the retry
+// that is due is not issued at a frame not reported in and is at the frame reported.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyNoGrace,
 	"RigLogic5.RL5.Residency.AnEvictionDelayOfZeroOrLessIsNoGrace",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -1131,8 +1132,8 @@ bool FRL5ResidencyNoGrace::RunTest(const FString& Parameters)
 	AddExpectedErrorPlain(TEXT("held: the DNA3 asset's image did not arrive: the fetch of its units failed"), EAutomationExpectedErrorFlags::Contains, 2);
 	const TArray<FString> AtZero = History(0);
 	const TArray<FString> Negative = History(-1);
-	// The fetch with its task launched, the take that launches the task unloading its units; the frame not told in
-	// that evicts the rig, that task in flight, and that task's take; told again: the first use fetched again, its
+	// The fetch with its task launched, the take that launches the task unloading its units; the frame not reported in
+	// that evicts the rig, that task in flight, and that task's take; reported again: the first use fetched again, its
 	// reads held through two frames' ends; the take of the miss that launches the task unloading the units of the
 	// miss, that task's take; the retry not issued, then issued.
 	const TCHAR* const Expected[] = {
@@ -1157,7 +1158,7 @@ bool FRL5ResidencyNoGrace::RunTest(const FString& Parameters)
 	}
 	TestTrue(TEXT("the history at -1 is the history at 0"), Negative == AtZero);
 
-	// A task that unloads alone holds no rig: the first frame's end not told in evicts the rig while that task is in
+	// A task that unloads alone holds no rig: the first frame's end not reported in evicts the rig while that task is in
 	// flight, its take left to a later frame's end.
 	FHeldResidency Fixture;
 	if (!Fixture.Build(*this))
@@ -1172,7 +1173,7 @@ bool FRL5ResidencyNoGrace::RunTest(const FString& Parameters)
 	Fixture.Residency->WaitForTask();
 	const bool bTaken = FRL5SharedRigsTestSeam::EndFrame(*Fixture.Residency, Now + 2.0) && Fixture.GetRig().Rig.IsValid() && Fixture.Residency->HasTaskInFlight();
 	const bool bRigEvicted = FRL5SharedRigsTestSeam::EndFrame(*Fixture.Residency, Now + 3.0);
-	TestTrue(TEXT("behind the take that launches the task unloading its units, nothing told since: the next frame's end evicts the rig, that task still untaken"),
+	TestTrue(TEXT("behind the take that launches the task unloading its units, nothing reported since: the next frame's end evicts the rig, that task still untaken"),
 		bTaken && bRigEvicted && !Fixture.GetRig().Rig.IsValid() && Fixture.Residency->HasTaskInFlight());
 	Fixture.Residency->WaitForTask();
 	TestTrue(TEXT("and the frame's end behind it takes that task"), FRL5SharedRigsTestSeam::EndFrame(*Fixture.Residency, Now + 4.0) && !Fixture.Residency->HasTaskInFlight());
@@ -1180,11 +1181,11 @@ bool FRL5ResidencyNoGrace::RunTest(const FString& Parameters)
 	return true;
 }
 
-// A LOD a node stops telling keeps the rig the eviction delay behind the last frame's end that stamped it, wherever in
-// the frame the last telling lands - ahead of that frame's end or behind it, both on the game thread: the rig stands at
+// A LOD a node stops reporting keeps the rig the eviction delay behind the last frame's end that stamped it, wherever in
+// the frame the last report lands - ahead of that frame's end or behind it, both on the game thread: the rig stands at
 // that frame's end, at the next and within the delay, and goes behind it.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyAClaimLetGoAliveKeepsTheRig,
-	"RigLogic5.RL5.Residency.ALODToldLastKeepsTheRigForTheDelayWhereverInItsFrameTheTellingLands",
+	"RigLogic5.RL5.Residency.ALODReportedLastKeepsTheRigForTheDelayWhereverInItsFrameTheReportLands",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FRL5ResidencyAClaimLetGoAliveKeepsTheRig::RunTest(const FString& Parameters)
 {
@@ -1192,7 +1193,7 @@ bool FRL5ResidencyAClaimLetGoAliveKeepsTheRig::RunTest(const FString& Parameters
 
 	for (const bool bAhead : {true, false})
 	{
-		const TCHAR* const Name = bAhead ? TEXT("told ahead of the frame's end") : TEXT("told behind the frame's end");
+		const TCHAR* const Name = bAhead ? TEXT("reported ahead of the frame's end") : TEXT("reported behind the frame's end");
 		FHeldResidency Fixture;
 		if (!Fixture.Build(*this))
 		{
@@ -1204,13 +1205,13 @@ bool FRL5ResidencyAClaimLetGoAliveKeepsTheRig::RunTest(const FString& Parameters
 		FRL5SharedRigsTestSeam::EndFrame(Residency, 100.0);
 		Fixture.Held->Release([](int32) { return EStatus::Done; });
 		Residency.WaitForTask();
-		// Told at each frame up to the last.
+		// Reported at each frame up to the last.
 		for (const double Seconds : {102.0, 103.0, 110.0})
 		{
 			Residency.KeepAlive(FRL5MeshLOD{0});
 			FRL5SharedRigsTestSeam::EndFrame(Residency, Seconds);
 		}
-		if (!TestTrue(*FString::Printf(TEXT("%s: a LOD told at every frame keeps the rig"), Name), Fixture.GetRig().Rig.IsValid()))
+		if (!TestTrue(*FString::Printf(TEXT("%s: a LOD reported at every frame keeps the rig"), Name), Fixture.GetRig().Rig.IsValid()))
 		{
 			continue;
 		}
@@ -1235,7 +1236,7 @@ bool FRL5ResidencyAClaimLetGoAliveKeepsTheRig::RunTest(const FString& Parameters
 	return true;
 }
 
-// The LOD a caller tells (URL5SharedRigs::Get) stands for its call and its frame, whatever the eviction delay: the call's
+// The LOD a caller reports (URL5SharedRigs::Get) stands for its call and its frame, whatever the eviction delay: the call's
 // Advances at one time find it in use. A call that finds a fetch whose locked image ended in flight issues nothing and
 // waits for no read. With no grace the call behind its landing issues the fetch of what is not resident, waits for the
 // task behind it, takes the rig - and the task that unloads the units, launched by that take, waited for and taken - and
@@ -1281,7 +1282,7 @@ bool FRL5ResidencyACallersClaimStandsForItsCall::RunTest(const FString& Paramete
 		return false;
 	}
 	const TWeakPtr<FRL5SharedRig> Made = Rig;
-	// The engine's frame ends: the subsystem's Advance takes the frame's telling with it at the frame's end alone.
+	// The engine's frame ends: the subsystem's Advance takes the frame's report with it at the frame's end alone.
 	const double Behind = FPlatformTime::Seconds();
 	FRL5SharedRigsTestSeam::AdvanceFrameEnd(*Rigs, Behind);
 	TestTrue(TEXT("at the frame's end behind the call the rig stays while the caller holds it"), Residency->GetRig().Rig == Rig && Residency->GetRig().Fetch == ERL5ImageFetch::Resident);
@@ -1338,7 +1339,7 @@ bool FRL5ResidencyCallsAcrossReadsInFlight::RunTest(const FString& Parameters)
 			Residency->KeepAlive(FRL5MeshLOD{0});
 			FRL5SharedRigsTestSeam::Advance(*Rigs, FPlatformTime::Seconds());
 			const bool bInFlight = Residency->HasTaskInFlight() && !Residency->IsTaskComplete() && Held->NumHeld() > 0 && Held->NumFlushes == 1;
-			if (!TestTrue(*FString::Printf(TEXT("%s: the frame's end behind the LOD told issues the fetch, its reads held"), *Name), bInFlight))
+			if (!TestTrue(*FString::Printf(TEXT("%s: the frame's end behind the LOD reported issues the fetch, its reads held"), *Name), bInFlight))
 			{
 				Held->Release([](int32) { return EStatus::Done; });
 				return false;
@@ -1441,7 +1442,7 @@ bool FRL5SharedRigCallsFurtherApartStartOver::RunTest(const FString& Parameters)
 	{
 		return false;
 	}
-	// The end of the call's frame stamps the LOD it told; the frame's end past the delay finds it lapsed.
+	// The end of the call's frame stamps the LOD it reported; the frame's end past the delay finds it lapsed.
 	FRL5SharedRigsTestSeam::AdvanceFrameEnd(*Rigs, Now);
 	FRL5SharedRigsTestSeam::AdvanceFrameEnd(*Rigs, Now + Delay + 1.0);
 	const bool bRigEvicted = !Residency->GetRig().Rig.IsValid() && Residency->GetRig().Fetch == ERL5ImageFetch::Pending;
@@ -1747,7 +1748,7 @@ bool FRL5TimingTheUnloadBehindTheRigOfAnImageFile::RunTest(const FString& Parame
 #endif
 
 // The units of a rig's set, over an image holding a geometry unit beside them whose layout is broken. The
-// first telling's fetch reads the units of the set not resident - DNA3's runtime preset and the names' one unit
+// first report's fetch reads the units of the set not resident - DNA3's runtime preset and the names' one unit
 // type, the inline units among them - and no byte of the geometry unit, and the rig stands at the second frame's end
 // (the issue with its task launched, the take), evaluating at each LOD, bit for bit, as the library's own rig over the
 // whole image: the unit layout gate validated the units fetched alone. Where the fetch lands the image holds its inline
@@ -1829,7 +1830,7 @@ bool FRL5ResidencyAFetchBringsTheRigsSetAlone::RunTest(const FString& Parameters
 	ERL5ImageFetch Fetch = ERL5ImageFetch::Pending;
 	Fetch = Fixture.GetRig().Fetch;
 	const TSharedPtr<FRL5SharedRig> Rig = Fixture.GetRig().Rig;
-	if (!TestTrue(TEXT("the rig stands at the second frame's end behind the first telling - the fetch issued with no read of the geometry unit and its task launched behind it, then its rig taken and the task that unloads alone launched - the broken geometry unit not validated"),
+	if (!TestTrue(TEXT("the rig stands at the second frame's end behind the first report - the fetch issued with no read of the geometry unit and its task launched behind it, then its rig taken and the task that unloads alone launched - the broken geometry unit not validated"),
 		bIssued && bLaunched && bTaken && Rig.IsValid() && Fetch == ERL5ImageFetch::Resident))
 	{
 		return false;
@@ -1910,9 +1911,9 @@ bool FRL5ResidencyAFetchBringsTheRigsSetAlone::RunTest(const FString& Parameters
 }
 
 // A streamed image handed to a residency with no unit resident, its inline units included - a state no asset hands
-// out: the telling's frame end issues one fetch, which the library refuses, as a LOD filter over a descriptor not
+// out: the report's frame end issues one fetch, which the library refuses, as a LOD filter over a descriptor not
 // resident is: no read is issued, the fetch settles Failed once, inside its Flush, and its task's take leaves no rig and
-// no task in flight. Ahead of the retry delay nothing is issued; behind it, the LOD told again, the fetch is issued
+// no task in flight. Ahead of the retry delay nothing is issued; behind it, the LOD reported again, the fetch is issued
 // once more and refused again, Failed standing, no read ever issued.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyAFetchOverNoInlineUnitsIsRefused,
 	"RigLogic5.RL5.Residency.AFetchOverAnImageWithNoInlineUnitsSettlesFailedOnceReadsNothingAndIsRefusedAgainBehindTheRetryDelay",
@@ -1940,22 +1941,22 @@ bool FRL5ResidencyAFetchOverNoInlineUnitsIsRefused::RunTest(const FString& Param
 	// No read is held: the task is not behind one, and ends.
 	const bool bEnded = bIssued && Fixture.TaskEnds();
 	Fixture.EndFrames(Now);
-	TestTrue(TEXT("the telling's frame end issues one fetch, refused: no read issued, its task ends with none landed, and its take leaves no rig, Failed, no task in flight"),
+	TestTrue(TEXT("the report's frame end issues one fetch, refused: no read issued, its task ends with none landed, and its take leaves no rig, Failed, no task in flight"),
 		bEnded && !Residency.GetRig().Rig.IsValid() && Residency.GetRig().Fetch == ERL5ImageFetch::Failed && !Residency.HasTaskInFlight()
 		&& Held.NumFlushes == 1 && Held.NumHeld() == 0 && Held.NumReadsInto(0u, MAX_uint64) == 0 && Fixture.NumReady() == 0);
 	Fixture.Residency->KeepAlive(FRL5MeshLOD{0});
-	TestTrue(TEXT("ahead of the retry delay nothing is issued again, the LOD told again"), !FRL5SharedRigsTestSeam::EndFrame(Residency, Now + Retry - 0.5) && Held.NumFlushes == 1);
+	TestTrue(TEXT("ahead of the retry delay nothing is issued again, the LOD reported again"), !FRL5SharedRigsTestSeam::EndFrame(Residency, Now + Retry - 0.5) && Held.NumFlushes == 1);
 	Fixture.Residency->KeepAlive(FRL5MeshLOD{0});
 	Fixture.EndFrames(Now + Retry);
-	TestTrue(TEXT("behind it, the LOD told again, the fetch is issued once more and refused again: Failed, no rig, no task in flight, no read ever issued"),
+	TestTrue(TEXT("behind it, the LOD reported again, the fetch is issued once more and refused again: Failed, no rig, no task in flight, no read ever issued"),
 		Held.NumFlushes == 2 && Held.NumReadsInto(0u, MAX_uint64) == 0 && !Fixture.GetRig().Rig.IsValid() && Fixture.GetRig().Fetch == ERL5ImageFetch::Failed && !Residency.HasTaskInFlight());
 	return true;
 }
 
-// A whole image's rig is made on the residency's task: its first telling returns with no rig, Pending, the task in
+// A whole image's rig is made on the residency's task: its first report returns with no rig, Pending, the task in
 // flight; the task ends while the test only polls; the frame's end takes the rig, which evaluates at each LOD
-// bit for bit as the library's own over the image; a second telling launches nothing; with nothing told the rig is
-// unloaded behind the eviction delay, and a telling launches the task again. It pins by state that the telling
+// bit for bit as the library's own over the image; a second report launches nothing; with nothing reported the rig is
+// unloaded behind the eviction delay, and a report launches the task again. It pins by state that the report
 // launched the task and waited for nothing. It cannot see a create
 // that a later Wait retracts onto the game thread: FRL5Residency::WaitForTask may, and URL5SharedRigs::Get and
 // the compiling manager's FinishAllCompilation call it by contract.
@@ -1972,11 +1973,11 @@ bool FRL5ResidencyAWholeImagesRigIsMadeOnTheTask::RunTest(const FString& Paramet
 	{
 		return false;
 	}
-	const TSharedRef<FRL5Residency> Residency = FRL5Residency::Create(Authored.Image.ToSharedRef(), FRL5Configuration(n2io::PersistentId(), nullptr), EDNA3ResidencyPolicy::OnDemand, EDNA3EvictionPolicy::Never, rl5::UnitRepresentation::Compiled, TEXT("whole"));
-	TestTrue(TEXT("a whole image with nothing told: no rig"), !Residency->GetRig().Rig.IsValid());
+	const TSharedRef<FRL5Residency> Residency = FRL5Residency::Create(Authored.Image.ToSharedRef(), FRL5Configuration(n2io::PersistentId(), nullptr), EDNA3ResidencyPolicy::OnDemand, EDNA3EvictionPolicy::Never, EDNA3ReadAheadPolicy::Never, rl5::UnitRepresentation::Compiled, TEXT("whole"));
+	TestTrue(TEXT("a whole image with nothing reported: no rig"), !Residency->GetRig().Rig.IsValid());
 	Residency->KeepAlive(FRL5MeshLOD{0});
 	const bool bNoRig = !Residency->GetRig().Rig.IsValid();
-	TestTrue(TEXT("the first telling returns with no rig, Pending, its task in flight and no fetch"),
+	TestTrue(TEXT("the first report returns with no rig, Pending, its task in flight and no fetch"),
 		bNoRig && Residency->GetRig().Fetch == ERL5ImageFetch::Pending && Residency->HasTaskInFlight() && !Authored.Image->HasFetchInFlight());
 	TestTrue(TEXT("the task ends while the game thread only polls"), WaitUntil([&Residency]() { return Residency->IsTaskComplete(); }));
 	TestTrue(TEXT("no rig stands before an Advance takes it"), !Residency->GetRig().Rig.IsValid());
@@ -1995,14 +1996,112 @@ bool FRL5ResidencyAWholeImagesRigIsMadeOnTheTask::RunTest(const FString& Paramet
 		Rig = Taken;
 	}
 	Residency->KeepAlive(FRL5MeshLOD{0});
-	TestTrue(TEXT("a second telling launches nothing"), !Residency->HasTaskInFlight() && Residency->GetRig().Rig == Rig.Pin());
-	TestTrue(TEXT("with nothing told the rig stands at the frame's end the LODs were told behind"), !FRL5SharedRigsTestSeam::EndFrame(*Residency, Now) && Rig.IsValid() && Residency->GetRig().Rig == Rig.Pin());
+	TestTrue(TEXT("a second report launches nothing"), !Residency->HasTaskInFlight() && Residency->GetRig().Rig == Rig.Pin());
+	TestTrue(TEXT("with nothing reported the rig stands at the frame's end the LODs were reported behind"), !FRL5SharedRigsTestSeam::EndFrame(*Residency, Now) && Rig.IsValid() && Residency->GetRig().Rig == Rig.Pin());
 	const bool bReleased = FRL5SharedRigsTestSeam::EndFrame(*Residency, Now + 1000.0);
 	FRL5Residency::WaitForReleases();
 	TestTrue(TEXT("and is evicted behind it, Pending, no task launched"),
 		bReleased && !Rig.IsValid() && !Residency->GetRig().Rig.IsValid() && Residency->GetRig().Fetch == ERL5ImageFetch::Pending && !Residency->HasTaskInFlight());
 	Residency->KeepAlive(FRL5MeshLOD{0});
-	TestTrue(TEXT("a telling behind it launches the task again"), Residency->HasTaskInFlight());
+	TestTrue(TEXT("a report behind it launches the task again"), Residency->HasTaskInFlight());
+	return true;
+}
+
+// A first use that makes its rig is said in one Verbose line naming the asset, the rig LODs the rig holds, its
+// representation and whether it was fetched: a whole image's names every LOD of its rig and no fetch.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyAFirstUsesTakeIsOneVerboseLine,
+	"RigLogic5.RL5.Residency.AFirstUseThatMakesItsRigIsOneVerboseLineNamingTheRigsLODsItsRepresentationAndItsFetch",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FRL5ResidencyAFirstUsesTakeIsOneVerboseLine::RunTest(const FString& Parameters)
+{
+	using namespace UE::RL5Module::ResidencyTests;
+
+	const double Now = 100.0;
+	const FAuthoredRig Authored = AuthorRig(*this, 2u);
+	if (!Authored.Image.IsValid())
+	{
+		return false;
+	}
+	const FLoggedLines Taken(TEXT(": a first use made its rig: "));
+	const TSharedRef<FRL5Residency> Residency = FRL5Residency::Create(Authored.Image.ToSharedRef(), FRL5Configuration(n2io::PersistentId(), nullptr), EDNA3ResidencyPolicy::OnDemand, EDNA3EvictionPolicy::Never, EDNA3ReadAheadPolicy::Never, rl5::UnitRepresentation::Compiled, TEXT("whole"));
+	Residency->KeepAlive(FRL5MeshLOD{0});
+	const bool bTaken = WaitUntil([&Residency]() { return Residency->IsTaskComplete(); }) && FRL5SharedRigsTestSeam::EndFrame(*Residency, Now) && Residency->GetRig().Rig.IsValid();
+	if (!TestTrue(TEXT("the frame's end takes the first use's rig"), bTaken))
+	{
+		return false;
+	}
+	const uint32 NumRigLODs = static_cast<uint32>(Residency->GetRig().Rig->GetRigLogic().GetLibraryRig().lods().length());
+	FRL5SharedRigsTestSeam::EndFrame(*Residency, Now);
+	if (TestEqual(TEXT("one line for the one first use, behind two frame ends"), Taken.Lines.Num(), 1))
+	{
+		const FString Said = FString::Printf(TEXT("whole: a first use made its rig: rig LODs 0 to %u, representation Compiled, over the whole image, no fetch"), NumRigLODs - 1u);
+		TestTrue(*FString::Printf(TEXT("Verbose, naming every rig LOD, the representation and no fetch: %s"), *Taken.Lines[0]),
+			Taken.Verbosities[0] == ELogVerbosity::Verbose && Taken.Lines[0].Contains(Said));
+	}
+	return true;
+}
+
+// A first use whose rig the library refuses says no Verbose line of a first use: the line follows the take's outcome, and
+// the refusal its own Error.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyARefusedFirstUseSaysNoRigMade,
+	"RigLogic5.RL5.Residency.AFirstUseWhoseRigIsRefusedSaysNoVerboseLineOfAFirstUse",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FRL5ResidencyARefusedFirstUseSaysNoRigMade::RunTest(const FString& Parameters)
+{
+	using namespace UE::RL5Module::ResidencyTests;
+
+	const FAuthoredRig Authored = AuthorRig(*this, 1u, [](dna3::Fragment& Fragment) { AuthorMoreControlsThanSlots(Fragment); });
+	if (!TestTrue(TEXT("the authored image is whole"), Authored.Image.IsValid() && !Authored.Image->IsStreamed()))
+	{
+		return false;
+	}
+	const FLoggedLines FirstUses(TEXT(": a first use "));
+	AddExpectedError(TEXT("the rig was refused"), EAutomationExpectedErrorFlags::Contains, 1);
+	const TSharedRef<FRL5Residency> Residency = FRL5Residency::Create(Authored.Image.ToSharedRef(), FRL5Configuration(n2io::PersistentId(), nullptr).Resolved(), EDNA3ResidencyPolicy::OnDemand,
+		EDNA3EvictionPolicy::Never, EDNA3ReadAheadPolicy::Never, rl5::UnitRepresentation::Compiled, TEXT("refused"));
+	Residency->KeepAlive(FRL5MeshLOD{0});
+	const bool bTaken = WaitUntil([&Residency]() { return Residency->IsTaskComplete(); }) && FRL5SharedRigsTestSeam::EndFrame(*Residency, 100.0);
+	TestTrue(TEXT("the frame's end takes the first use: no rig, the library's refusal, no task behind it"),
+		bTaken && !Residency->GetRig().Rig.IsValid() && !Residency->GetRig().Result && !Residency->HasTaskInFlight());
+	TestEqual(TEXT("and no line of a first use"), FirstUses.Lines.Num(), 0);
+	return true;
+}
+
+// A steady residency's Advance reads nothing of its image, and the same residency one transition later is visited: a whole
+// image's rig standing at the LOD reported frame after frame makes no Advance past IsSteady; behind the eviction delay with
+// nothing reported, the next Advance is one, and it evicts the rig.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyASteadyAdvanceReadsNoImage,
+	"RigLogic5.RL5.Residency.ASteadyResidencysAdvanceReadsNothingOfItsImageAndOneTransitionLaterItIsVisited",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FRL5ResidencyASteadyAdvanceReadsNoImage::RunTest(const FString& Parameters)
+{
+	using namespace UE::RL5Module::ResidencyTests;
+
+	const double Now = 100.0;
+	const FAuthoredRig Authored = AuthorRig(*this, 2u);
+	if (!Authored.Image.IsValid())
+	{
+		return false;
+	}
+	const TSharedRef<FRL5Residency> Residency = FRL5Residency::Create(Authored.Image.ToSharedRef(), FRL5Configuration(n2io::PersistentId(), nullptr), EDNA3ResidencyPolicy::OnDemand, EDNA3EvictionPolicy::Never, EDNA3ReadAheadPolicy::Never, rl5::UnitRepresentation::Compiled, TEXT("steady"));
+	Residency->KeepAlive(FRL5MeshLOD{0});
+	const bool bTaken = WaitUntil([&Residency]() { return Residency->IsTaskComplete(); }) && FRL5SharedRigsTestSeam::EndFrame(*Residency, Now) && Residency->GetRig().Rig.IsValid();
+	if (!TestTrue(TEXT("the frame's end takes the first use's rig"), bTaken))
+	{
+		return false;
+	}
+	const uint32 AtTheTake = FRL5SharedRigsTestSeam::GetStepRecord(*Residency).NumUnsteadyAdvances;
+	for (int32 Frame = 1; Frame <= 8; ++Frame)
+	{
+		Residency->KeepAlive(FRL5MeshLOD{0});
+		FRL5SharedRigsTestSeam::EndFrame(*Residency, Now + Frame / 64.0);
+	}
+	TestEqual(TEXT("eight steady frames: no Advance reads the image"), FRL5SharedRigsTestSeam::GetStepRecord(*Residency).NumUnsteadyAdvances, AtTheTake);
+	const TWeakPtr<FRL5SharedRig> Rig = Residency->GetRig().Rig;
+	const bool bEvicted = FRL5SharedRigsTestSeam::EndFrame(*Residency, Now + 1000.0);
+	FRL5Residency::WaitForReleases();
+	TestTrue(TEXT("behind the eviction delay with nothing reported: one Advance reads the image, and it evicts the rig"),
+		FRL5SharedRigsTestSeam::GetStepRecord(*Residency).NumUnsteadyAdvances == AtTheTake + 1u && bEvicted && !Rig.IsValid());
 	return true;
 }
 
@@ -2050,7 +2149,7 @@ bool FRL5ResidencyTheAssetCompilingManagerFinishesTheRigs::RunTest(const FString
 	}
 	const int32 NumAhead = Manager->GetNumRemainingAssets();
 	Residency->KeepAlive(FRL5MeshLOD{0});
-	TestEqual(TEXT("the telling's task is counted as one rig being made"), Manager->GetNumRemainingAssets(), NumAhead + 1);
+	TestEqual(TEXT("the report's task is counted as one rig being made"), Manager->GetNumRemainingAssets(), NumAhead + 1);
 	Manager->FinishAllCompilation();
 	TestTrue(TEXT("FinishAllCompilation leaves the rig standing, taken, Resident, no task in flight"),
 		!Residency->HasTaskInFlight() && Residency->GetRig().Rig.IsValid() && Residency->GetRig().Fetch == ERL5ImageFetch::Resident);
@@ -2086,7 +2185,7 @@ bool FRL5ResidencyTheAssetCompilingManagersPumpTakesTheRigs::RunTest(const FStri
 		return false;
 	}
 	Residency->KeepAlive(FRL5MeshLOD{0});
-	if (!TestTrue(TEXT("the telling launches the task"), Residency->HasTaskInFlight()))
+	if (!TestTrue(TEXT("the report launches the task"), Residency->HasTaskInFlight()))
 	{
 		return false;
 	}
@@ -2137,7 +2236,7 @@ bool FRL5ResidencyTheAssetCompilingManagerCountsNoUnload::RunTest(const FString&
 	const double Now = FPlatformTime::Seconds();
 	const bool bLaunched = FRL5SharedRigsTestSeam::EndFrame(*Residency, Now) && Residency->HasTaskInFlight() && Held->NumHeld() > 0;
 	const int32 NumWithTheFirstUse = Manager->GetNumRemainingAssets();
-	// Told while the reads are held, ahead of the task's end: the frame's end takes the first use.
+	// Reported while the reads are held, ahead of the task's end: the frame's end takes the first use.
 	Residency->KeepAlive(FRL5MeshLOD{0});
 	Held->Release([](int32) { return EStatus::Done; });
 	const bool bUnloadLaunched = bLaunched && WaitUntil([&Residency]() { return Residency->IsTaskComplete(); }) && FRL5SharedRigsTestSeam::EndFrame(*Residency, Now) && Residency->HasTaskInFlight()
@@ -2150,13 +2249,13 @@ bool FRL5ResidencyTheAssetCompilingManagerCountsNoUnload::RunTest(const FString&
 	return true;
 }
 
-// The pump of the engine's asset compiling manager takes a streamed image's ended task and leaves the frame's telling
-// standing: with no eviction delay, a LOD told in a frame whose pump took the task's miss - its fetch's reads failed -
+// The pump of the engine's asset compiling manager takes a streamed image's ended task and leaves the frame's report
+// standing: with no eviction delay, a LOD reported in a frame whose pump took the task's miss - its fetch's reads failed -
 // still counts at that frame's end, which issues the fetch again behind the retry delay. A pump that took the frame's
-// telling with it, as the frame's end does, would leave that end finding the LOD lapsed: it would unload what the miss
+// report with it, as the frame's end does, would leave that end finding the LOD lapsed: it would unload what the miss
 // left, and fetch nothing.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyTheAssetCompilingManagersPumpLeavesTheClaimsToTheFrameEnd,
-	"RigLogic5.RL5.Residency.TheAssetCompilingManagersPumpLeavesTheFramesTellingToTheFrameEnd",
+	"RigLogic5.RL5.Residency.TheAssetCompilingManagersPumpLeavesTheFramesReportToTheFrameEnd",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FRL5ResidencyTheAssetCompilingManagersPumpLeavesTheClaimsToTheFrameEnd::RunTest(const FString& Parameters)
 {
@@ -2185,8 +2284,8 @@ bool FRL5ResidencyTheAssetCompilingManagersPumpLeavesTheClaimsToTheFrameEnd::Run
 	}
 	Residency->KeepAlive(FRL5MeshLOD{0});
 	FRL5SharedRigsTestSeam::AdvanceFrameEnd(*Rigs, FPlatformTime::Seconds());
-	TestTrue(TEXT("the frame's end behind the LOD told issues the fetch and launches the task behind it"), Residency->HasTaskInFlight() && Held->NumHeld() > 0 && Held->NumFlushes == 1);
-	// The frame's telling, ahead of the task's end, so the pump takes the miss and no KeepAlive does.
+	TestTrue(TEXT("the frame's end behind the LOD reported issues the fetch and launches the task behind it"), Residency->HasTaskInFlight() && Held->NumHeld() > 0 && Held->NumFlushes == 1);
+	// The frame's report, ahead of the task's end, so the pump takes the miss and no KeepAlive does.
 	Residency->KeepAlive(FRL5MeshLOD{0});
 	// The miss: reads the source answers Failed, which the task commits.
 	Held->Release([](int32) { return EStatus::Failed; });
@@ -2198,16 +2297,16 @@ bool FRL5ResidencyTheAssetCompilingManagersPumpLeavesTheClaimsToTheFrameEnd::Run
 	TestTrue(TEXT("the frame's pump takes the task's miss: no rig, Failed, nothing in flight"),
 		!Residency->HasTaskInFlight() && !Residency->GetImage()->HasFetchInFlight() && !Residency->GetRig().Rig.IsValid() && Residency->GetRig().Fetch == ERL5ImageFetch::Failed && Held->NumFlushes == 1);
 	FRL5SharedRigsTestSeam::AdvanceFrameEnd(*Rigs, BehindThePump + RetryDelay + 1.0);
-	TestTrue(TEXT("the frame's end behind the retry delay counts the LOD told in the frame and issues the fetch again"),
+	TestTrue(TEXT("the frame's end behind the retry delay counts the LOD reported in the frame and issues the fetch again"),
 		Residency->HasTaskInFlight() && Held->NumHeld() > 0 && Held->NumFlushes == 2);
 	Held->Release([](int32) { return EStatus::Done; });
 	return true;
 }
 
-// A LOD told is in use at the LOD told, a negative one at 0 and CoarsestLOD as a key like any other; the finest in
-// use is the smallest key told within the eviction delay, a LOD not told since lapsing past it alone.
+// A LOD reported is in use at the LOD reported, a negative one at 0 and CoarsestLOD as a key like any other; the finest in
+// use is the smallest key reported within the eviction delay, a LOD not reported since lapsing past it alone.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyAClaimsKeptAliveIsItsLODs,
-	"RigLogic5.RL5.Residency.TheFinestLODInUseIsTheFinestToldWithinTheEvictionDelay",
+	"RigLogic5.RL5.Residency.TheFinestLODInUseIsTheFinestReportedWithinTheEvictionDelay",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FRL5ResidencyAClaimsKeptAliveIsItsLODs::RunTest(const FString& Parameters)
 {
@@ -2223,23 +2322,23 @@ bool FRL5ResidencyAClaimsKeptAliveIsItsLODs::RunTest(const FString& Parameters)
 	const double Past = Fixture.EvictionDelay + 0.25;
 	Residency.KeepAlive(FRL5MeshLOD{3});
 	const bool bIssued = FRL5SharedRigsTestSeam::EndFrame(Residency, Now) && Residency.HasTaskInFlight() && Fixture.Held->NumHeld() > 0;
-	TestTrue(TEXT("LOD 3 told is in use at 3, and the frame's end issues the fetch"), bIssued && FRL5SharedRigsTestSeam::GetFinestLODAlive(Residency) == 3);
-	TestTrue(TEXT("not told since, within the delay it is in use still"), !FRL5SharedRigsTestSeam::EndFrame(Residency, Now + 1.0) && FRL5SharedRigsTestSeam::GetFinestLODAlive(Residency) == 3);
+	TestTrue(TEXT("LOD 3 reported is in use at 3, and the frame's end issues the fetch"), bIssued && FRL5SharedRigsTestSeam::GetFinestLODAlive(Residency) == 3);
+	TestTrue(TEXT("not reported since, within the delay it is in use still"), !FRL5SharedRigsTestSeam::EndFrame(Residency, Now + 1.0) && FRL5SharedRigsTestSeam::GetFinestLODAlive(Residency) == 3);
 	Residency.KeepAlive(FRL5MeshLOD{1});
 	Residency.KeepAlive(FRL5MeshLOD{3});
-	TestTrue(TEXT("LOD 1 told beside it: the finest in use is 1"), !FRL5SharedRigsTestSeam::EndFrame(Residency, Now + 1.0) && FRL5SharedRigsTestSeam::GetFinestLODAlive(Residency) == 1);
+	TestTrue(TEXT("LOD 1 reported beside it: the finest in use is 1"), !FRL5SharedRigsTestSeam::EndFrame(Residency, Now + 1.0) && FRL5SharedRigsTestSeam::GetFinestLODAlive(Residency) == 1);
 	Residency.KeepAlive(FRL5MeshLOD{3});
-	TestTrue(TEXT("LOD 1 not told past the delay and 3 told: 3"), !FRL5SharedRigsTestSeam::EndFrame(Residency, Now + 1.0 + Past) && FRL5SharedRigsTestSeam::GetFinestLODAlive(Residency) == 3);
-	TestTrue(TEXT("nothing told past the delay: none in use"), !FRL5SharedRigsTestSeam::EndFrame(Residency, Now + 1.0 + 2.0 * Past) && FRL5SharedRigsTestSeam::GetFinestLODAlive(Residency) == INDEX_NONE);
+	TestTrue(TEXT("LOD 1 not reported past the delay and 3 reported: 3"), !FRL5SharedRigsTestSeam::EndFrame(Residency, Now + 1.0 + Past) && FRL5SharedRigsTestSeam::GetFinestLODAlive(Residency) == 3);
+	TestTrue(TEXT("nothing reported past the delay: none in use"), !FRL5SharedRigsTestSeam::EndFrame(Residency, Now + 1.0 + 2.0 * Past) && FRL5SharedRigsTestSeam::GetFinestLODAlive(Residency) == INDEX_NONE);
 	Residency.KeepAlive(FRL5MeshLOD{FRL5Residency::CoarsestLOD});
 	TestTrue(TEXT("the coarsest LOD is a key like any other"), !FRL5SharedRigsTestSeam::EndFrame(Residency, Now + 1.0 + 2.0 * Past) && FRL5SharedRigsTestSeam::GetFinestLODAlive(Residency) == FRL5Residency::CoarsestLOD);
 	Residency.KeepAlive(FRL5MeshLOD{-2});
-	TestTrue(TEXT("a negative LOD is told as 0"), !FRL5SharedRigsTestSeam::EndFrame(Residency, Now + 1.0 + 2.0 * Past) && FRL5SharedRigsTestSeam::GetFinestLODAlive(Residency) == 0);
+	TestTrue(TEXT("a negative LOD is reported as 0"), !FRL5SharedRigsTestSeam::EndFrame(Residency, Now + 1.0 + 2.0 * Past) && FRL5SharedRigsTestSeam::GetFinestLODAlive(Residency) == 0);
 	TestTrue(TEXT("one fetch issued, held still"), Fixture.Held->NumFlushes == 1 && Residency.HasTaskInFlight() && !Residency.IsTaskComplete() && Fixture.Held->NumHeld() > 0);
 	return true;
 }
 
-// A whole image's asset loaded, its package's load broadcast again, launches no task and makes no rig: its first telling
+// A whole image's asset loaded, its package's load broadcast again, launches no task and makes no rig: its first report
 // launches the task, whose rig a frame's end takes.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyAWholeImagesLoadLaunchesNoTask,
 	"RigLogic5.RL5.Residency.AWholeImagesLoadLaunchesNoTaskItsFirstClaimDoes",
@@ -2259,13 +2358,13 @@ bool FRL5ResidencyAWholeImagesLoadLaunchesNoTask::RunTest(const FString& Paramet
 	}
 	FCoreUObjectDelegates::OnAssetLoaded.Broadcast(Stored.Asset);
 	const TSharedPtr<FRL5Residency> Residency = Rigs->GetResidency(*Stored.Asset);
-	if (!TestTrue(TEXT("the load launched no task and made no rig, nothing told"), Residency.IsValid() && !Residency->GetImage()->IsStreamed()
+	if (!TestTrue(TEXT("the load launched no task and made no rig, nothing reported"), Residency.IsValid() && !Residency->GetImage()->IsStreamed()
 		&& !Residency->HasTaskInFlight() && !Residency->GetRig().Rig.IsValid()))
 	{
 		return false;
 	}
 	Residency->KeepAlive(FRL5MeshLOD{0});
-	if (!TestTrue(TEXT("the first telling launches the whole image's task"), Residency->HasTaskInFlight()))
+	if (!TestTrue(TEXT("the first report launches the whole image's task"), Residency->HasTaskInFlight()))
 	{
 		return false;
 	}
@@ -2274,7 +2373,7 @@ bool FRL5ResidencyAWholeImagesLoadLaunchesNoTask::RunTest(const FString& Paramet
 	return true;
 }
 
-// Assets whose whole image loads and no node binds cost no task. A telling's task makes each rig, the tasks' summed wall time
+// Assets whose whole image loads and no node binds cost no task. A report's task makes each rig, the tasks' summed wall time
 // printed; a rig stands within the eviction delay behind the frame's end that takes it, its node gone, and is evicted behind it.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyAnAssetNoNodeBindsCostsNoTask,
 	"RigLogic5.RL5.Residency.AnAssetNoNodeBindsCostsNoTaskAndAClaimsRigIsEvicted",
@@ -2310,10 +2409,10 @@ bool FRL5ResidencyAnAssetNoNodeBindsCostsNoTask::RunTest(const FString& Paramete
 	for (int32 Index = 0; Index < NumAssets; ++Index)
 	{
 		FRL5Residency& Residency = *Residencies[Index];
-		// The task a telling launches, timed from its launch to its end.
+		// The task a report launches, timed from its launch to its end.
 		const double Launched = FPlatformTime::Seconds();
 		Residencies[Index]->KeepAlive(FRL5MeshLOD{0});
-		TestTrue(*FString::Printf(TEXT("asset %d: a telling launches the task, which ends"), Index), Residency.HasTaskInFlight() && WaitUntil([&Residency]() { return Residency.IsTaskComplete(); }));
+		TestTrue(*FString::Printf(TEXT("asset %d: a report launches the task, which ends"), Index), Residency.HasTaskInFlight() && WaitUntil([&Residency]() { return Residency.IsTaskComplete(); }));
 		TaskSeconds += FPlatformTime::Seconds() - Launched;
 		TestTrue(*FString::Printf(TEXT("asset %d: the frame's end takes its rig"), Index), FRL5SharedRigsTestSeam::EndFrame(Residency, Now) && Residency.GetRig().Rig.IsValid());
 		TestTrue(*FString::Printf(TEXT("asset %d: the rig stands within the eviction delay"), Index), !FRL5SharedRigsTestSeam::EndFrame(Residency, Now + EvictionDelay * 0.5) && Residency.GetRig().Rig.IsValid());
@@ -2321,7 +2420,7 @@ bool FRL5ResidencyAnAssetNoNodeBindsCostsNoTask::RunTest(const FString& Paramete
 		TestTrue(*FString::Printf(TEXT("asset %d: behind it no rig stands, Pending, no task launched"), Index),
 			bReleased && !Residency.GetRig().Rig.IsValid() && Residency.GetRig().Fetch == ERL5ImageFetch::Pending && !Residency.HasTaskInFlight());
 	}
-	AddInfo(FString::Printf(TEXT("%d whole assets no node binds: %.3f ms of the tasks their first tellings launch, launch to end in 1 ms polls, summed (lower is better)"), NumAssets, TaskSeconds * 1000.0));
+	AddInfo(FString::Printf(TEXT("%d whole assets no node binds: %.3f ms of the tasks their first reports launch, launch to end in 1 ms polls, summed (lower is better)"), NumAssets, TaskSeconds * 1000.0));
 	return true;
 }
 
@@ -2516,9 +2615,9 @@ namespace UE::RL5Module::ResidencyTests
 
 	// A residency over the authored rig of NumLODs - every object at LOD 0, a LOD past it holding none - streamed from a
 	// byte source that holds its reads back, its rig made at the coarsest LOD: its node not yet rendered.
-	// bFinerLODBeforeTheTake: the node tells LOD 0 behind the first use's launch and ahead of its
+	// bFinerLODBeforeTheTake: the node reports LOD 0 behind the first use's launch and ahead of its
 	// take, which it holds the unload off at: the take's Advance issues its arrival's fetch, the residency Reading at the
-	// telling that turned the node finer. bIssuesOnAWorker: every fetch of the residency issued on a worker, as in a cooked
+	// report that turned the node finer. bIssuesOnAWorker: every fetch of the residency issued on a worker, as in a cooked
 	// game, and waited for wherever the test reads what the byte source recorded.
 	struct FCoarseRig
 	{
@@ -2544,7 +2643,7 @@ namespace UE::RL5Module::ResidencyTests
 			const bool bAdvanced = FRL5SharedRigsTestSeam::EndFrame(Residency, Now, FrameEnd.GetPtrOrNull());
 			FRL5SharedRigsTestSeam::WaitForTheIssue(Residency);
 			const bool bIssued = bAdvanced && Residency.HasTaskInFlight() && Fixture.Held->NumHeld() > 0;
-			// Told while the task is out: a telling behind its end would take it there, at no frame's end.
+			// Reported while the task is out: a report behind its end would take it there, at no frame's end.
 			if (bFinerLODBeforeTheTake)
 			{
 				KeepTheFinestLODAlive();
@@ -2565,25 +2664,25 @@ namespace UE::RL5Module::ResidencyTests
 			const bool bBehindTheTake = bFinerLODBeforeTheTake
 				? Residency.HasTaskInFlight() && !Residency.IsTaskComplete() && Fixture.Held->NumHeld() > 0 && ReadsTheWindow(*Fixture.Held, Authored.Image->GetBytes(), 0u) && !ReadsTheWindow(*Fixture.Held, Authored.Image->GetBytes(), NumLODs - 1u)
 				: bUnloadTaken && HoldsTheInlineUnitsAlone(Fixture.Image->TryLock());
-			return Test.TestTrue(TEXT("the coarsest LOD told fetches the units of the last LOD and the Singletons alone, the rig is made whole from it, and the take launches the task that unloads them unless a finer LOD in use at the take holds them, the take's frame end issuing that claim's arrival's fetch"),
+			return Test.TestTrue(TEXT("the coarsest LOD reported fetches the units of the last LOD and the Singletons alone, the rig is made whole from it, and the take launches the task that unloads them unless a finer LOD in use at the take holds them, the take's frame end issuing that claim's arrival's fetch"),
 				bIssued && bTheCoarsestWindow && Shared.IsValid() && Shared->GetFirstLOD().Value == NumLODs - 1u && bBehindTheTake);
 		}
 
-		// The node at LOD 0, told for the frame's end.
+		// The node at LOD 0, reported for the frame's end.
 		void KeepTheFinestLODAlive()
 		{
 			KeepAlive(FRL5MeshLOD{0});
 			FRL5SharedRigsTestSeam::WaitForTheIssue(*Fixture.Residency);
 		}
 
-		// The node's telling at MeshLOD, as its Bind makes it at an update.
+		// The node's report at MeshLOD, as its Bind makes it at an update.
 		void KeepAlive(FRL5MeshLOD MeshLOD)
 		{
 			NodeLOD = MeshLOD.Value;
 			KeepAlive();
 		}
 
-		// The node's telling of its LOD in this frame; none once it is gone.
+		// The node's report of its LOD in this frame; none once it is gone.
 		void KeepAlive()
 		{
 			if (NodeLOD != INDEX_NONE)
@@ -2629,7 +2728,7 @@ namespace UE::RL5Module::ResidencyTests
 			}
 		}
 
-		// The finest LOD told - its window's fetch issued and its gate launched behind it at its telling, no
+		// The finest LOD reported - its window's fetch issued and its gate launched behind it at its report, no
 		// frame's end waited for -, landed, and its arrival driven by the one frame's end that takes the gate to its plan
 		// linked on the task, the task ended and not yet taken: the next frame's end schedules it.
 		bool LinkTheFinestLOD(FAutomationTestBase& Test)
@@ -2644,7 +2743,7 @@ namespace UE::RL5Module::ResidencyTests
 			// was in use at that take, and the rig holds them from LOD 1.
 			const bool bTheWindow = bGated && HoldsTheWindowAlone(FRL5SharedRigsTestSeam::GetLockedOfTheEndedTask(Residency), [](uint32, uint32) { return 0u; }, [](uint32, uint32) { return TOptional<uint32>(1u); });
 			const bool bLinked = bGated && FRL5SharedRigsTestSeam::EndFrame(Residency, Now, FrameEnd.GetPtrOrNull()) && WaitUntil(Ended);
-			return Test.TestTrue(TEXT("the finer LOD's window from LOD 0 fetches at its telling what LOD 0 adds and the units the names are read from, gated behind its landing and reserved at one frame's end, and its plan linked on the task"), bTheWindow && bLinked && Shared->GetFirstLOD().Value == 1u);
+			return Test.TestTrue(TEXT("the finer LOD's window from LOD 0 fetches at its report what LOD 0 adds and the units the names are read from, gated behind its landing and reserved at one frame's end, and its plan linked on the task"), bTheWindow && bLinked && Shared->GetFirstLOD().Value == 1u);
 		}
 
 		const double Now = 100.0;
@@ -2654,7 +2753,7 @@ namespace UE::RL5Module::ResidencyTests
 		URL5SharedRigs* Rigs = nullptr;
 		FHeldResidency Fixture;
 		TOptional<FRL5FrameEnd> FrameEnd;
-		// The LOD the fixture's node tells, INDEX_NONE once the node is gone.
+		// The LOD the fixture's node reports, INDEX_NONE once the node is gone.
 		int32 NodeLOD = INDEX_NONE;
 		TSharedPtr<FRL5SharedRig> Shared;
 	};
@@ -2738,26 +2837,26 @@ namespace UE::RL5Module::ResidencyTests
 			Test.TestTrue(*FString::Printf(TEXT("the take behind it makes the rig whole from LOD 1 by that one fetch (the rig's result: %s; the fetch state: %d; fetches: %d)"), *UE::RL5Module::Private::DescribeResult(RigResult), static_cast<int32>(Fetch), Held.NumFlushes - NumFlushes),
 				Shared.IsValid() && Shared->GetFirstLOD().Value == 1u && Held.NumFlushes == NumFlushes + 1);
 			Test.TestTrue(TEXT("that take launches the task that unloads, taken at the frame's end behind it"), bUnloadTaken);
-			return Test.TestTrue(TEXT("the coarsest LOD told of a composed character fetches, once, the composing asset's units from LOD 1 and the member's units from the LOD the composition pairs with the last; the rig is made whole from LOD 1, and the take launches the task that unloads them"),
+			return Test.TestTrue(TEXT("the coarsest LOD reported of a composed character fetches, once, the composing asset's units from LOD 1 and the member's units from the LOD the composition pairs with the last; the rig is made whole from LOD 1, and the take launches the task that unloads them"),
 				bIssued && bTheWindow && Shared.IsValid() && Shared->GetFirstLOD().Value == 1u && Held.NumFlushes == NumFlushes + 1
 				&& bUnloadTaken && HoldsTheInlineUnitsAlone(Fixture.Image->TryLock()));
 		}
 
-		// The node at LOD 0, told for the frame's end.
+		// The node at LOD 0, reported for the frame's end.
 		void KeepTheFinestLODAlive()
 		{
 			KeepAlive(FRL5MeshLOD{0});
 			FRL5SharedRigsTestSeam::WaitForTheIssue(*Fixture.Residency);
 		}
 
-		// The node's telling at MeshLOD, as its Bind makes it at an update.
+		// The node's report at MeshLOD, as its Bind makes it at an update.
 		void KeepAlive(FRL5MeshLOD MeshLOD)
 		{
 			NodeLOD = MeshLOD.Value;
 			KeepAlive();
 		}
 
-		// The node's telling of its LOD in this frame; none once it is gone.
+		// The node's report of its LOD in this frame; none once it is gone.
 		void KeepAlive()
 		{
 			if (NodeLOD != INDEX_NONE)
@@ -2778,7 +2877,7 @@ namespace UE::RL5Module::ResidencyTests
 		URL5SharedRigs* Rigs = nullptr;
 		FHeldResidency Fixture;
 		TOptional<FRL5FrameEnd> FrameEnd;
-		// The LOD the fixture's node tells, INDEX_NONE once the node is gone.
+		// The LOD the fixture's node reports, INDEX_NONE once the node is gone.
 		int32 NodeLOD = INDEX_NONE;
 		TSharedPtr<FRL5SharedRig> Shared;
 		// The bytes of the rig's set the window fetched, and of all of it.
@@ -2787,8 +2886,8 @@ namespace UE::RL5Module::ResidencyTests
 }
 
 // A LOD in use finer than the rig's first LOD fetches what the window from that LOD adds to the rig's - its units and
-// the units the names are read from, no Singleton's - and nothing else, issues one fetch at the telling that
-// turns it finer whatever the tellings behind it, and its units arrive into THE SAME rig: behind the gate the landing runs
+// the units the names are read from, no Singleton's - and nothing else, issues one fetch at the report that
+// turns it finer whatever the reports behind it, and its units arrive into THE SAME rig: behind the gate the landing runs
 // and the frame ends of the reserve, the compile, amends and mappings, the schedule and publish, the rig is whole from
 // LOD 0 and evaluates each object at each LOD as a rig created from every unit does.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyAFinerClaimAddsItsLODsToTheSameRig,
@@ -2827,7 +2926,7 @@ bool FRL5ResidencyAFinerClaimAddsItsLODsToTheSameRig::RunTest(const FString& Par
 	const bool bIssued = Residency.HasTaskInFlight() && !Residency.IsTaskComplete() && Held.NumFlushes == NumFlushes + 1;
 	On.Fixture.Residency->KeepAlive(FRL5MeshLOD{0});
 	On.Fixture.Residency->KeepAlive(FRL5MeshLOD{0});
-	TestTrue(TEXT("the telling that turns a node finer issues one fetch, and the frame's end behind it with two more tellings issues none"),
+	TestTrue(TEXT("the report that turns a node finer issues one fetch, and the frame's end behind it with two more reports issues none"),
 		bIssued && !FRL5SharedRigsTestSeam::EndFrame(Residency, On.Now, On.FrameEnd.GetPtrOrNull()) && Held.NumFlushes == NumFlushes + 1);
 	Held.Release([](int32) { return EStatus::Done; });
 	TestTrue(TEXT("behind the arrival's fetch, counted through the locked image its ended gate hands back, what the window from LOD 0 adds to the rig's from LOD 1 is resident - LOD 0's units and the units the names are read from over the whole window - and no other past the inline data: not the coarser LOD's, nor the Singletons' the task the first use's take launched unloaded"),
@@ -2913,7 +3012,7 @@ bool FRL5ResidencyAnArrivalFetchesItsOwnChunks::RunTest(const FString& Parameter
 	{
 		return ReadsIntoEachOf(Held, Extents);
 	};
-	// The mesh LOD told, of FRL5MeshLOD's type; unlimited, it is the rig LOD it arrives at.
+	// The mesh LOD reported, of FRL5MeshLOD's type; unlimited, it is the rig LOD it arrives at.
 	for (int32 LOD = static_cast<int32>(NumLODs) - 1; LOD-- > 0;)
 	{
 		const TArray<int32> Ahead = ReadsIntoEachUnit();
@@ -3016,7 +3115,7 @@ bool FRL5ResidencyAnArrivalFetchesItsOwnChunks::RunTest(const FString& Parameter
 
 // A node that turns finer between the first use's launch and its take holds the unload off at the take: the take finds
 // the coarsest window resident and launches no unload, its Advance issues the arrival's fetch, which reads no unit of it -
-// nor does the fetch the telling that turns the node finer issues behind a take that unloaded: an arrival fetches what
+// nor does the fetch the report that turns the node finer issues behind a take that unloaded: an arrival fetches what
 // its LODs add and the units the names are read from, no Singleton's, and the authored rig's names lie at LOD 0 alone -
 // and the take of the publish behind it launches the unload. Counted by the byte source's reads, no unit is read twice
 // from the first use's fetch to the publish in either, the two rigs evaluate at each LOD bit for bit alike, and no unload
@@ -3045,14 +3144,14 @@ bool FRL5ResidencyAClaimTurnedFinerAheadOfTheFirstUsesTakeHoldsItsUnloadOff::Run
 		}
 		return Most;
 	};
-	// The held-off take's Advance issued its arrival's fetch: the frame's end behind it, the finer LOD told, moves nothing.
+	// The held-off take's Advance issued its arrival's fetch: the frame's end behind it, the finer LOD reported, moves nothing.
 	HeldOff.KeepTheFinestLODAlive();
 	const bool bHeldOffIssued = !FRL5SharedRigsTestSeam::EndFrame(*HeldOff.Fixture.Residency, HeldOff.Now, HeldOff.FrameEnd.GetPtrOrNull()) && HeldOff.Fixture.Residency->HasTaskInFlight()
 		&& HeldOff.Fixture.Held->NumHeld() > 0;
-	// Behind the take that unloaded, the telling that turns the node finer issues it.
+	// Behind the take that unloaded, the report that turns the node finer issues it.
 	Unloaded.KeepTheFinestLODAlive();
 	const bool bUnloadedIssued = Unloaded.Fixture.Residency->HasTaskInFlight() && Unloaded.Fixture.Held->NumHeld() > 0;
-	TestTrue(TEXT("the arrival's fetch the held-off take's frame end issued reads no unit of the coarsest window, nor does the one the telling issued behind the take that unloaded: no Singleton's"),
+	TestTrue(TEXT("the arrival's fetch the held-off take's frame end issued reads no unit of the coarsest window, nor does the one the report issued behind the take that unloaded: no Singleton's"),
 		bHeldOffIssued && bUnloadedIssued && !ReadsTheWindow(*HeldOff.Fixture.Held, Bytes, 1u) && !ReadsTheWindow(*Unloaded.Fixture.Held, Bytes, 1u));
 	HeldOff.Fixture.Held->Release([](int32) { return EStatus::Done; });
 	Unloaded.Fixture.Held->Release([](int32) { return EStatus::Done; });
@@ -3074,7 +3173,7 @@ bool FRL5ResidencyAClaimTurnedFinerAheadOfTheFirstUsesTakeHoldsItsUnloadOff::Run
 	return true;
 }
 
-// An arrival amends its units into its plan and links it on the residency's task: from the telling to the publish no
+// An arrival amends its units into its plan and links it on the residency's task: from the report to the publish no
 // amend and no link is made on the game thread, the task waited for by polling alone; a link made there is counted.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyAnArrivalsPlanIsBuiltOnItsTask,
 	"RigLogic5.RL5.Residency.AnArrivalAmendsAndLinksItsPlanOnTheTaskAndNeverOnTheGameThread",
@@ -3251,7 +3350,7 @@ bool FRL5ResidencyTheStepRecordCountsAndTimesEachMove::RunTest(const FString& Pa
 	On.KeepTheFinestLODAlive();
 	const FRL5Residency::FStepRecord AtTheAsk = FRL5SharedRigsTestSeam::GetStepRecord(Residency);
 	const bool bIssued = Residency.HasTaskInFlight() && On.Fixture.Held->NumHeld() > 0;
-	TestTrue(TEXT("the arrival's fetch is issued at its telling, with no Advance: counted, its issue's time counted at its gate's take"),
+	TestTrue(TEXT("the arrival's fetch is issued at its report, with no Advance: counted, its issue's time counted at its gate's take"),
 		bIssued && AtTheAsk.NumFetches == 2u && AtTheAsk.IssueSeconds == FirstUse.IssueSeconds && AtTheAsk.AdvanceSeconds == FirstUse.AdvanceSeconds);
 	On.Fixture.Held->Release([](int32) { return EStatus::Done; });
 	const bool bGated = On.Fixture.TaskEnds();
@@ -3295,7 +3394,7 @@ bool FRL5ResidencyTheStepRecordCountsAndTimesEachMove::RunTest(const FString& Pa
 	{
 		FRL5Residency& ComposedResidency = *Composed.Fixture.Residency;
 		const FRL5Residency::FStepRecord ComposedRecord = FRL5SharedRigsTestSeam::GetStepRecord(ComposedResidency);
-		TestTrue(TEXT("a composed character's window is one fetch: the frame ends behind the telling take its task, the first use and its unload, and one more moves nothing"),
+		TestTrue(TEXT("a composed character's window is one fetch: the frame ends behind the report take its task, the first use and its unload, and one more moves nothing"),
 			ComposedRecord.NumFetches == 1u && ComposedRecord.NumFirstUses == 1u && ComposedRecord.NumUnloads == 1u
 			&& !FRL5SharedRigsTestSeam::EndFrame(ComposedResidency, Composed.Now, Composed.FrameEnd.GetPtrOrNull()));
 	}
@@ -3303,7 +3402,7 @@ bool FRL5ResidencyTheStepRecordCountsAndTimesEachMove::RunTest(const FString& Pa
 }
 
 // An arrival whose window lands whole is published at the frame's end that schedules it: the step record finds two
-// frame ends from the ask - its telling, which issues the fetch and launches the gate behind it - to the publish:
+// frame ends from the ask - its report, which issues the fetch and launches the gate behind it - to the publish:
 // the reserve's and the schedule's, and no pass Map ran, the holders mapped on the task of pass Compile. Each frame's end
 // at a time of its own, its task polled alone.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyAnArrivalIsPublishedAtTheFrameEndThatSchedulesIt,
@@ -3384,7 +3483,7 @@ bool FRL5ResidencyATakeFallsThroughToTheNextMoveInItsFrameEnd::RunTest(const FSt
 	return true;
 }
 
-// A LOD step takes two frames' ends from its ask: its telling that turns it finer issues the window's fetch and
+// A LOD step takes two frames' ends from its ask: its report that turns it finer issues the window's fetch and
 // launches the gate behind it, inside the tick, the reads' landing runs the gate with no frame's end, the first frame's
 // end reserves and the second publishes - each of the two moving, none waiting on the fetch. The step record counts the
 // one fetch, the gate's task and the wait of its start for the reads, and no fetch issue inside an Advance; behind the
@@ -3439,7 +3538,7 @@ bool FRL5ResidencyAStepIsPublishedTwoFrameEndsBehindItsAsk::RunTest(const FStrin
 // A fetch issued on a worker, as a cooked game issues it, makes the history one issued on the game thread makes, as the
 // editor issues it: a first use and its unload, an arrival from LOD 0 published and its unload - every unit read as often,
 // the same units resident behind it, the same rig and the same counts; the step record counts the worker's two issues
-// off the game thread and the editor's none, whose reads stand held as its telling returns.
+// off the game thread and the editor's none, whose reads stand held as its report returns.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyAFetchIssuedOnAWorkerMakesTheSameHistory,
 	"RigLogic5.RL5.Residency.AFetchIssuedOnAWorkerMakesTheHistoryOfOneIssuedOnTheGameThread",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -3471,7 +3570,7 @@ bool FRL5ResidencyAFetchIssuedOnAWorkerMakesTheSameHistory::RunTest(const FStrin
 		FRL5Residency& Residency = *On.Fixture.Residency;
 		On.KeepAlive(FRL5MeshLOD{0});
 		On.KeepAlive();
-		// Read with no wait where the issue ran inside the telling: a worker's is waited for ahead of any read of the source.
+		// Read with no wait where the issue ran inside the report: a worker's is waited for ahead of any read of the source.
 		Out.bHeldAtTheUpdate = bOnAWorker || On.Fixture.Held->NumHeld() > 0;
 		FRL5SharedRigsTestSeam::WaitForTheIssue(Residency);
 		Out.bHeldAtTheUpdate &= Residency.HasTaskInFlight() && On.Fixture.Held->NumHeld() > 0;
@@ -3499,7 +3598,7 @@ bool FRL5ResidencyAFetchIssuedOnAWorkerMakesTheSameHistory::RunTest(const FStrin
 	{
 		return false;
 	}
-	TestTrue(TEXT("the editor issues on the game thread: its reads stand held as its telling returns, and no issue is counted off it"),
+	TestTrue(TEXT("the editor issues on the game thread: its reads stand held as its report returns, and no issue is counted off it"),
 		OnTheGameThread.bHeldAtTheUpdate && OnTheGameThread.NumIssuesOffTheGameThread == 0u);
 	TestTrue(TEXT("on a worker the two fetches are issued off the game thread"), OnAWorker.bHeldAtTheUpdate && OnAWorker.NumIssuesOffTheGameThread == 2u);
 	TestTrue(TEXT("each history publishes the arrival into its rig, whole from LOD 0, the units unloaded behind it"), OnTheGameThread.bPublished && OnAWorker.bPublished);
@@ -3548,8 +3647,8 @@ bool FRL5ResidencyTheTaskBehindAFetchStartsBehindItsIssue::RunTest(const FString
 #endif
 
 // A gated arrival is published whatever is in use at the frame's end that takes it: its node gone while its fetch is in
-// flight and its telling lapsed at the take, the take reserves, the arrival is published into the same rig and the unload
-// behind it drops what the fetch brought; told again behind it nothing is fetched. A finer LOD told while an arrival that
+// flight and its report lapsed at the take, the take reserves, the arrival is published into the same rig and the unload
+// behind it drops what the fetch brought; reported again behind it nothing is fetched. A finer LOD reported while an arrival that
 // adds no unit, and so reads none, is out is published behind it, each unit the finer window reads read once.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyAGatedArrivalIsPublishedWithNoLODInUse,
 	"RigLogic5.RL5.Residency.AGatedArrivalIsPublishedAtItsTakeWithNoLODInUseAndNothingIsFetchedTwice",
@@ -3583,10 +3682,10 @@ bool FRL5ResidencyAGatedArrivalIsPublishedWithNoLODInUse::RunTest(const FString&
 			ReadsAheadOfTheAsk.Add(Held.NumReadsInto(Extent.Offset, static_cast<uint64>(Extent.Entry.size)));
 		}
 		const int32 NumFlushes = Held.NumFlushes;
-		const uint32 Generation = FRL5SharedRigsTestSeam::GetBindGeneration(Residency);
+		const uint32 NumRebindsAsked = FRL5SharedRigsTestSeam::GetNumRebindsAsked(Residency);
 		On.KeepTheFinestLODAlive();
 		const bool bIssued = Residency.HasTaskInFlight() && Held.NumHeld() > 0;
-		// The ask's frame ends with its reads held, stamping the telling at Now; the node is gone behind it.
+		// The ask's frame ends with its reads held, stamping the report at Now; the node is gone behind it.
 		const bool bHeldAtTheAsk = !FRL5SharedRigsTestSeam::EndFrame(Residency, On.Now, On.FrameEnd.GetPtrOrNull()) && Residency.HasTaskInFlight();
 		On.NodeLOD = INDEX_NONE;
 		Held.Release([](int32) { return EStatus::Done; });
@@ -3597,7 +3696,7 @@ bool FRL5ResidencyAGatedArrivalIsPublishedWithNoLODInUse::RunTest(const FString&
 		FRL5Residency::WaitForReleases();
 		TestTrue(TEXT("no LOD in use at the take of the gated arrival: the take reserves, the arrival is published into the same rig, whole from LOD 0, and the unload behind it drops what the fetch brought"),
 			bIssued && bHeldAtTheAsk && bReserved && On.Fixture.GetRig().Rig == On.Shared && On.Shared->GetFirstLOD().Value == 0u
-			&& FRL5SharedRigsTestSeam::GetBindGeneration(Residency) != Generation && HoldsTheInlineUnitsAlone(On.Fixture.Image->TryLock()));
+			&& FRL5SharedRigsTestSeam::GetNumRebindsAsked(Residency) != NumRebindsAsked && HoldsTheInlineUnitsAlone(On.Fixture.Image->TryLock()));
 		TestTrue(TEXT("reserved, its units the rig's: the Rig category has grown by them and the Image category holds what it held at the ask"),
 			FRL5SharedRigsTestSeam::GetStepRecord(Residency).ReserveSeconds > 0.0 && LiveBytesOf(EDNA3MemoryCategory::Rig) > RigBytesAtTheAsk && LiveBytesOf(EDNA3MemoryCategory::Image) == ImageBytesAtTheAsk);
 		On.KeepAlive(FRL5MeshLOD{0});
@@ -3607,7 +3706,7 @@ bool FRL5ResidencyAGatedArrivalIsPublishedWithNoLODInUse::RunTest(const FString&
 		{
 			bNoneReadTwice &= Held.NumReadsInto(Extents[Index].Offset, static_cast<uint64>(Extents[Index].Entry.size)) <= ReadsAheadOfTheAsk[Index] + 1;
 		}
-		TestTrue(TEXT("told again behind the publish: the frame's end issues nothing; one fetch from the ask, no unit read twice"),
+		TestTrue(TEXT("reported again behind the publish: the frame's end issues nothing; one fetch from the ask, no unit read twice"),
 			bNothingIssued && Held.NumFlushes == NumFlushes + 1 && bNoneReadTwice && On.Shared->GetFirstLOD().Value == 0u && On.Fixture.GetRig().Rig == On.Shared);
 	}
 	{
@@ -3653,13 +3752,13 @@ bool FRL5ResidencyAGatedArrivalIsPublishedWithNoLODInUse::RunTest(const FString&
 			On.KeepAlive();
 			On.EndFrameAt(Frame);
 		}
-		TestTrue(TEXT("a finer LOD told while the coarser arrival, whose fetch reads nothing, is out: the coarser arrival is reserved and published, the publish's frame's end issues the finer window, every read since the ask one a unit, and it is published"),
+		TestTrue(TEXT("a finer LOD reported while the coarser arrival, whose fetch reads nothing, is out: the coarser arrival is reserved and published, the publish's frame's end issues the finer window, every read since the ask one a unit, and it is published"),
 			bCoarserIssued && bReserved && bPublishedAndFinerIssued && bNothingReadTwice && On.Shared->GetFirstLOD().Value == 0u && On.Fixture.GetRig().Rig == On.Shared);
 	}
 	return true;
 }
 
-// Two LODs told on one residency, LOD 0 at the ask alone and LOD 3 at every frame, under an eviction delay of 0 and of -1:
+// Two LODs reported on one residency, LOD 0 at the ask alone and LOD 3 at every frame, under an eviction delay of 0 and of -1:
 // the frame's end that takes the gate of LOD 0's arrival, LOD 0 lapsed by then, reserves, the next publishes - an arrival
 // issued publishes - and the unload behind the publish drops what was compiled: one fetch from the ask, no unit read twice.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyTwoClaimsUnderNoGrace,
@@ -3705,16 +3804,16 @@ bool FRL5ResidencyTwoClaimsUnderNoGrace::RunTest(const FString& Parameters)
 		{
 			bNoneReadTwice &= Held.NumReadsInto(Extents[Index].Offset, static_cast<uint64>(Extents[Index].Entry.size)) <= ReadsAheadOfTheAsk[Index] + 1;
 		}
-		TestTrue(*FString::Printf(TEXT("delay %d: LOD 0 told at the ask alone and LOD 3 at every frame, the arrival is reserved at the take's frame's end and published at the next, its units unloaded behind it: one fetch, no unit read twice"), Delay),
+		TestTrue(*FString::Printf(TEXT("delay %d: LOD 0 reported at the ask alone and LOD 3 at every frame, the arrival is reserved at the take's frame's end and published at the next, its units unloaded behind it: one fetch, no unit read twice"), Delay),
 			bIssued && bHeldAtTheFirst && bGated && PublishedAt == 3 && Held.NumFlushes == NumFlushes + 1 && bNoneReadTwice && Held.NumHeld() == 0
 			&& On.Fixture.GetRig().Rig == On.Shared && HoldsTheInlineUnitsAlone(On.Fixture.Image->TryLock()));
 	}
 	return true;
 }
 
-// The finer of two LODs told, its node gone while its arrival's fetch is in flight and its telling lapsed at the take, the
-// coarser told at every frame: the take reserves and the arrival is published into the same rig, whole from LOD 0, the
-// coarser LOD the finest in use and the units unloaded behind it; told again, nothing is fetched.
+// The finer of two LODs reported, its node gone while its arrival's fetch is in flight and its report lapsed at the take, the
+// coarser reported at every frame: the take reserves and the arrival is published into the same rig, whole from LOD 0, the
+// coarser LOD the finest in use and the units unloaded behind it; reported again, nothing is fetched.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyTheFinerOfTwoLODsLapsedInFlightIsPublished,
 	"RigLogic5.RL5.Residency.TheFinerOfTwoLODsLapsedWhileItsArrivalIsInFlightHasItPublishedIntoTheSameRig",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -3747,10 +3846,10 @@ bool FRL5ResidencyTheFinerOfTwoLODsLapsedInFlightIsPublished::RunTest(const FStr
 		ReadsAheadOfTheAsk.Add(Held.NumReadsInto(Extent.Offset, static_cast<uint64>(Extent.Entry.size)));
 	}
 	const int32 NumFlushes = Held.NumFlushes;
-	const uint32 Generation = FRL5SharedRigsTestSeam::GetBindGeneration(Residency);
+	const uint32 NumRebindsAsked = FRL5SharedRigsTestSeam::GetNumRebindsAsked(Residency);
 	On.KeepTheFinestLODAlive();
 	const bool bIssued = Residency.HasTaskInFlight() && Held.NumHeld() > 0;
-	// The ask's frame ends with its reads held, stamping both tellings at Now; the finer node is gone behind it.
+	// The ask's frame ends with its reads held, stamping both reports at Now; the finer node is gone behind it.
 	const bool bHeldAtTheAsk = !FRL5SharedRigsTestSeam::EndFrame(Residency, On.Now, On.FrameEnd.GetPtrOrNull()) && Residency.HasTaskInFlight();
 	On.NodeLOD = INDEX_NONE;
 	Held.Release([](int32) { return EStatus::Done; });
@@ -3762,7 +3861,7 @@ bool FRL5ResidencyTheFinerOfTwoLODsLapsedInFlightIsPublished::RunTest(const FStr
 	On.EndFramesPolling(Expired);
 	FRL5Residency::WaitForReleases();
 	TestTrue(TEXT("the finer LOD lapsed at the take of its gated arrival: the take reserves, the arrival is published into the same rig, whole from LOD 0, the coarser LOD the finest in use and the units unloaded behind it"),
-		bIssued && bHeldAtTheAsk && bReserved && On.Shared->GetFirstLOD().Value == 0u && On.Fixture.GetRig().Rig == On.Shared && FRL5SharedRigsTestSeam::GetBindGeneration(Residency) != Generation
+		bIssued && bHeldAtTheAsk && bReserved && On.Shared->GetFirstLOD().Value == 0u && On.Fixture.GetRig().Rig == On.Shared && FRL5SharedRigsTestSeam::GetNumRebindsAsked(Residency) != NumRebindsAsked
 		&& FRL5SharedRigsTestSeam::GetFinestLODAlive(Residency) == 3 && HoldsTheInlineUnitsAlone(On.Fixture.Image->TryLock()));
 	TestTrue(TEXT("reserved, its units the rig's: the Rig category has grown by them and the Image category holds what it held at the ask"),
 		FRL5SharedRigsTestSeam::GetStepRecord(Residency).ReserveSeconds > 0.0 && LiveBytesOf(EDNA3MemoryCategory::Rig) > RigBytesAtTheAsk && LiveBytesOf(EDNA3MemoryCategory::Image) == ImageBytesAtTheAsk);
@@ -3774,18 +3873,18 @@ bool FRL5ResidencyTheFinerOfTwoLODsLapsedInFlightIsPublished::RunTest(const FStr
 	{
 		bNoneReadTwice &= Held.NumReadsInto(Extents[Index].Offset, static_cast<uint64>(Extents[Index].Entry.size)) <= ReadsAheadOfTheAsk[Index] + 1;
 	}
-	TestTrue(TEXT("told again behind the publish: the frame's end issues nothing; one fetch from the ask, no unit read twice"),
+	TestTrue(TEXT("reported again behind the publish: the frame's end issues nothing; one fetch from the ask, no unit read twice"),
 		bNothingIssued && Held.NumFlushes == NumFlushes + 1 && bNoneReadTwice && On.Shared->GetFirstLOD().Value == 0u && On.Fixture.GetRig().Rig == On.Shared);
 	return true;
 }
 
-// A node told coarser, from LOD 0 to LOD 2, while its arrival's fetch is in flight: LOD 0, told within the eviction delay,
+// A node reporting coarser, from LOD 0 to LOD 2, while its arrival's fetch is in flight: LOD 0, reported within the eviction delay,
 // is still the finest in use at the frame's end that takes the gate, which reserves the window from LOD 0, and it is
 // published - an arrival issued publishes - with nothing issued behind it and no unit read twice.
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyALODToldCoarserInFlightHasItsArrivalPublished,
-	"RigLogic5.RL5.Residency.ANodeToldCoarserWhileItsArrivalIsInFlightHasTheArrivalPublishedAndNothingIssuedBehindIt",
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyALODReportedCoarserInFlightHasItsArrivalPublished,
+	"RigLogic5.RL5.Residency.ANodeReportingCoarserWhileItsArrivalIsInFlightHasTheArrivalPublishedAndNothingIssuedBehindIt",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
-bool FRL5ResidencyALODToldCoarserInFlightHasItsArrivalPublished::RunTest(const FString& Parameters)
+bool FRL5ResidencyALODReportedCoarserInFlightHasItsArrivalPublished::RunTest(const FString& Parameters)
 {
 	using namespace UE::RL5Module::ResidencyTests;
 
@@ -3820,19 +3919,19 @@ bool FRL5ResidencyALODToldCoarserInFlightHasItsArrivalPublished::RunTest(const F
 	{
 		bNoneReadTwice &= Held.NumReadsInto(Extents[Index].Offset, static_cast<uint64>(Extents[Index].Entry.size)) <= ReadsAheadOfTheAsk[Index] + 1;
 	}
-	TestTrue(TEXT("the node told coarser in flight: the take reserves the window from LOD 0, still in use, it is published whole from LOD 0, and nothing is issued behind it"),
+	TestTrue(TEXT("the node reporting coarser in flight: the take reserves the window from LOD 0, still in use, it is published whole from LOD 0, and nothing is issued behind it"),
 		bIssued && bReserved && bNoneReadTwice && Held.NumFlushes == NumFlushes && On.Shared->GetFirstLOD().Value == 0u && On.Fixture.GetRig().Rig == On.Shared && !Residency.HasTaskInFlight());
 	return true;
 }
 
-// The finest LOD in use follows the nodes' tellings through every way a node moves or ends, each frame's end past the
-// eviction delay behind the last, so a LOD in use is one told in that frame alone: a telling at another LOD moves it, a
-// node gone tells nothing, a crowd's twenty tellings at one LOD are one, and the coarsest key is a LOD like any other;
-// with nothing told the rig, held by nothing, is evicted and every unit fetched for it stays unloaded.
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyTheFinestLODInUseFollowsEveryTelling,
-	"RigLogic5.RL5.Residency.TheFinestLODInUseFollowsEveryTellingMoveAndEndBackToNone",
+// The finest LOD in use follows the nodes' reports through every way a node moves or ends, each frame's end past the
+// eviction delay behind the last, so a LOD in use is one reported in that frame alone: a report at another LOD moves it, a
+// node gone reports nothing, a crowd's twenty reports at one LOD are one, and the coarsest key is a LOD like any other;
+// with nothing reported the rig, held by nothing, is evicted and every unit fetched for it stays unloaded.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyTheFinestLODInUseFollowsEveryReport,
+	"RigLogic5.RL5.Residency.TheFinestLODInUseFollowsEveryReportMoveAndEndBackToNone",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
-bool FRL5ResidencyTheFinestLODInUseFollowsEveryTelling::RunTest(const FString& Parameters)
+bool FRL5ResidencyTheFinestLODInUseFollowsEveryReport::RunTest(const FString& Parameters)
 {
 	using namespace UE::RL5Module::ResidencyTests;
 
@@ -3844,7 +3943,7 @@ bool FRL5ResidencyTheFinestLODInUseFollowsEveryTelling::RunTest(const FString& P
 	FRL5Residency& Residency = *On.Fixture.Residency;
 	const double Spacing = On.Fixture.EvictionDelay + 0.25;
 	int32 Frame = 0;
-	// LODs 3 and coarser, which the rig from LOD 3 evaluates: no arrival is due. The fixture's node tells at every frame.
+	// LODs 3 and coarser, which the rig from LOD 3 evaluates: no arrival is due. The fixture's node reports at every frame.
 	const auto Sampled = [&On, &Residency, &Frame, Spacing]()
 	{
 		On.KeepAlive();
@@ -3881,18 +3980,18 @@ bool FRL5ResidencyTheFinestLODInUseFollowsEveryTelling::RunTest(const FString& P
 	Samples.Add(Sampled());
 	Samples.Add(Sampled());
 	const TArray<int32> Expected = {5, 6, 4, 6, 3, 6, FRL5Residency::CoarsestLOD, 4, FRL5Residency::CoarsestLOD, INDEX_NONE, 5, INDEX_NONE};
-	TestTrue(*FString::Printf(TEXT("the finest LOD in use at each frame's end - moved off 5 to 7 and to 4, each node gone taken back, a crowd at 4 one telling, the coarsest key the fixture node's: %s"),
+	TestTrue(*FString::Printf(TEXT("the finest LOD in use at each frame's end - moved off 5 to 7 and to 4, each node gone taken back, a crowd at 4 one report, the coarsest key the fixture node's: %s"),
 		*FString::JoinBy(Samples, TEXT(" "), [](int32 Each) { return FString::FromInt(Each); })), Samples == Expected);
 	On.Shared.Reset();
 	const bool bRigEvicted = FRL5SharedRigsTestSeam::EndFrame(Residency, On.Now + (Frame + 1) * Spacing, On.FrameEnd.GetPtrOrNull()) && !On.Fixture.GetRig().Rig.IsValid() && On.Fixture.GetRig().Fetch == ERL5ImageFetch::Pending;
 	FRL5Residency::WaitForReleases();
-	TestTrue(TEXT("nothing told: nothing asked, the rig evicted and every unit fetched for it unloaded"),
+	TestTrue(TEXT("nothing reported: nothing asked, the rig evicted and every unit fetched for it unloaded"),
 		bRigEvicted && !Residency.HasTaskInFlight() && HoldsTheInlineUnitsAlone(On.Fixture.Image->TryLock()));
 	return true;
 }
 
 // A crowd at one LOD, of any size, gone while the arrival it asked for is in flight leaves what one node leaves: its
-// tellings make one entry, lapsed at the take, which finds the fixture's node's coarsest LOD alone in use, reserves, and
+// reports make one entry, lapsed at the take, which finds the fixture's node's coarsest LOD alone in use, reserves, and
 // the arrival is published once into the same rig - an arrival issued publishes - its unload dropping what the fetch
 // brought and nothing fetched behind it.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyACrowdAtOneLODGoneInFlightLeavesWhatOneNodeLeaves,
@@ -3911,14 +4010,14 @@ bool FRL5ResidencyACrowdAtOneLODGoneInFlightLeavesWhatOneNodeLeaves::RunTest(con
 		}
 		FRL5Residency& Residency = *On.Fixture.Residency;
 		FHeldByteSource& Held = *On.Fixture.Held;
-		const uint32 Generation = FRL5SharedRigsTestSeam::GetBindGeneration(Residency);
+		const uint32 NumRebindsAsked = FRL5SharedRigsTestSeam::GetNumRebindsAsked(Residency);
 		const FRL5Residency::FStepRecord AheadOfTheCrowd = FRL5SharedRigsTestSeam::GetStepRecord(Residency);
 		for (int32 Node = 0; Node < NumNodes; ++Node)
 		{
 			Residency.KeepAlive(FRL5MeshLOD{0});
 		}
 		const bool bIssued = Residency.HasTaskInFlight() && Held.NumHeld() > 0;
-		// The crowd's frame ends with its reads held, stamping its telling at Now; the crowd is gone behind it.
+		// The crowd's frame ends with its reads held, stamping its report at Now; the crowd is gone behind it.
 		const bool bHeldAtTheAsk = !FRL5SharedRigsTestSeam::EndFrame(Residency, On.Now, On.FrameEnd.GetPtrOrNull()) && Residency.HasTaskInFlight();
 		const int32 NumFlushes = Held.NumFlushes;
 		Held.Release([](int32) { return EStatus::Done; });
@@ -3936,14 +4035,14 @@ bool FRL5ResidencyACrowdAtOneLODGoneInFlightLeavesWhatOneNodeLeaves::RunTest(con
 		bOnePublishOfOneFetch = Behind.NumPublishes == AheadOfTheCrowd.NumPublishes + 1u && Behind.NumFetches == AheadOfTheCrowd.NumFetches + 1u;
 		TestTrue(*FString::Printf(TEXT("%d nodes at LOD 0 gone in flight: the take finds the fixture's node's coarsest LOD alone in use (%d), reserves, and the arrival of the one fetch is published once into the same rig, whole from LOD 0; nothing is fetched behind it and its unload drops what the fetch brought"), NumNodes, FinestAtTheTake),
 			bIssued && bHeldAtTheAsk && bReserved && bOnePublishOfOneFetch && FinestAtTheTake == FRL5Residency::CoarsestLOD && Held.NumFlushes == NumFlushes
-			&& On.Shared->GetFirstLOD().Value == 0u && On.Fixture.GetRig().Rig == On.Shared && FRL5SharedRigsTestSeam::GetBindGeneration(Residency) != Generation && HoldsTheInlineUnitsAlone(On.Fixture.Image->TryLock()));
+			&& On.Shared->GetFirstLOD().Value == 0u && On.Fixture.GetRig().Rig == On.Shared && FRL5SharedRigsTestSeam::GetNumRebindsAsked(Residency) != NumRebindsAsked && HoldsTheInlineUnitsAlone(On.Fixture.Image->TryLock()));
 	}
 	return true;
 }
 
-// Under an eviction delay of 0 and of -1 an arrival issued publishes, its LOD told at the ask alone: the frame's end that
-// takes its gate with that LOD lapsed - told in no frame behind the ask - reserves, the next publishes, the unload behind
-// the publish drops what was compiled, and a frame's end behind it with the LOD told again issues nothing: one fetch from
+// Under an eviction delay of 0 and of -1 an arrival issued publishes, its LOD reported at the ask alone: the frame's end that
+// takes its gate with that LOD lapsed - reported in no frame behind the ask - reserves, the next publishes, the unload behind
+// the publish drops what was compiled, and a frame's end behind it with the LOD reported again issues nothing: one fetch from
 // the ask, no unit read twice.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyAStandingClaimNotEvaluatedAtItsTakeUnderNoGrace,
 	"RigLogic5.RL5.Residency.UnderNoGraceAStandingClaimWhoseNodeIsNotEvaluatedAtItsArrivalsTakeHasItPublishedAndNothingReadTwice",
@@ -3971,7 +4070,7 @@ bool FRL5ResidencyAStandingClaimNotEvaluatedAtItsTakeUnderNoGrace::RunTest(const
 		const int32 NumFlushes = Held.NumFlushes;
 		On.KeepTheFinestLODAlive();
 		const bool bIssued = Residency.HasTaskInFlight() && Held.NumHeld() > 0;
-		// The frame's end of the ask's frame, its reads held: it stamps the telling and takes nothing.
+		// The frame's end of the ask's frame, its reads held: it stamps the report and takes nothing.
 		const bool bHeldAtTheFirst = !On.EndFrameAt(1) && Residency.HasTaskInFlight();
 		Held.Release([](int32) { return EStatus::Done; });
 		const bool bGated = bIssued && On.Fixture.TaskEnds();
@@ -3988,17 +4087,17 @@ bool FRL5ResidencyAStandingClaimNotEvaluatedAtItsTakeUnderNoGrace::RunTest(const
 		{
 			bNoneReadTwice &= Held.NumReadsInto(Extents[Index].Offset, static_cast<uint64>(Extents[Index].Entry.size)) <= ReadsAheadOfTheAsk[Index] + 1;
 		}
-		TestTrue(*FString::Printf(TEXT("delay %d: the LOD told at the ask alone, the arrival is reserved at the take's frame's end and published at the next, its units unloaded behind it, and the frame's end with the LOD told again issues nothing: one fetch, no unit read twice"), Delay),
+		TestTrue(*FString::Printf(TEXT("delay %d: the LOD reported at the ask alone, the arrival is reserved at the take's frame's end and published at the next, its units unloaded behind it, and the frame's end with the LOD reported again issues nothing: one fetch, no unit read twice"), Delay),
 			bIssued && bHeldAtTheFirst && bGated && PublishedAt == 3 && bNothingIssued && Held.NumFlushes == NumFlushes + 1 && bNoneReadTwice
 			&& On.Fixture.GetRig().Rig == On.Shared && HoldsTheInlineUnitsAlone(On.Fixture.Image->TryLock()));
 	}
 	return true;
 }
 
-// Two Advances with no telling between them, under an eviction delay of 0: the subsystem's Advance with no FrameEnd finds
-// the LOD told finer in use and takes nothing of its arrival, and FinishAllCompilation's Advances behind it - the frame's telling
+// Two Advances with no report between them, under an eviction delay of 0: the subsystem's Advance with no FrameEnd finds
+// the LOD reported finer in use and takes nothing of its arrival, and FinishAllCompilation's Advances behind it - the frame's report
 // left standing by both, so the LOD is still in use at their time - take the gate, reserve, schedule and publish: the LOD
-// told stands when it returns, one fetch issued for it.
+// reported stands when it returns, one fetch issued for it.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyFinishUnderNoGracePublishesWithNoEvaluation,
 	"RigLogic5.RL5.Residency.UnderNoGraceFinishAllCompilationBringsAClaimedLODInWithNoEvaluationBetweenItsAdvances",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -4027,7 +4126,7 @@ bool FRL5ResidencyFinishUnderNoGracePublishesWithNoEvaluation::RunTest(const FSt
 	Residency->KeepAlive(FRL5MeshLOD{FRL5Residency::CoarsestLOD});
 	Manager->FinishAllCompilation();
 	const TSharedPtr<FRL5SharedRig> Shared = Residency->GetRig().Rig;
-	if (!TestTrue(TEXT("FinishAllCompilation makes the rig of the coarsest LOD told"), Shared.IsValid() && Shared->GetFirstLOD().Value == 1u))
+	if (!TestTrue(TEXT("FinishAllCompilation makes the rig of the coarsest LOD reported"), Shared.IsValid() && Shared->GetFirstLOD().Value == 1u))
 	{
 		return false;
 	}
@@ -4038,9 +4137,9 @@ bool FRL5ResidencyFinishUnderNoGracePublishesWithNoEvaluation::RunTest(const FSt
 	const bool bTakesNothing = Residency->HasTaskInFlight() && Shared->GetFirstLOD().Value == 1u;
 	const uint32 NumFetches = FRL5SharedRigsTestSeam::GetStepRecord(*Residency).NumFetches;
 	Manager->FinishAllCompilation();
-	TestTrue(TEXT("the telling issues the arrival, an Advance with no FrameEnd takes none of it, and FinishAllCompilation, nothing told between its Advances, brings the LOD told into the same rig, nothing left in flight"),
+	TestTrue(TEXT("the report issues the arrival, an Advance with no FrameEnd takes none of it, and FinishAllCompilation, nothing reported between its Advances, brings the LOD reported into the same rig, nothing left in flight"),
 		bIssued && bTakesNothing && Residency->GetRig().Rig == Shared && Shared->GetFirstLOD().Value == 0u && !Residency->HasTaskInFlight() && !Residency->GetImage()->HasFetchInFlight());
-	TestEqual(TEXT("no fetch is issued behind the telling's"), FRL5SharedRigsTestSeam::GetStepRecord(*Residency).NumFetches, NumFetches);
+	TestEqual(TEXT("no fetch is issued behind the report's"), FRL5SharedRigsTestSeam::GetStepRecord(*Residency).NumFetches, NumFetches);
 	return true;
 }
 
@@ -4060,7 +4159,7 @@ bool FRL5ResidencyAFailedReadOfAnArrivalEndsItsStep::RunTest(const FString& Para
 	}
 	AddExpectedErrorPlain(TEXT("held: the DNA3 asset's image did not arrive: the fetch of a finer LOD's units failed"), EAutomationExpectedErrorFlags::Contains, 1);
 	FRL5Residency& Residency = *On.Fixture.Residency;
-	const uint32 Generation = FRL5SharedRigsTestSeam::GetBindGeneration(Residency);
+	const uint32 NumRebindsAsked = FRL5SharedRigsTestSeam::GetNumRebindsAsked(Residency);
 	On.KeepTheFinestLODAlive();
 	const int32 NumReads = On.Fixture.Held->NumHeld();
 	On.Fixture.Held->Release([NumReads](int32 Read) { return Read + 1 == NumReads ? EStatus::Failed : EStatus::Done; });
@@ -4071,7 +4170,7 @@ bool FRL5ResidencyAFailedReadOfAnArrivalEndsItsStep::RunTest(const FString& Para
 	On.KeepAlive();
 	const bool bRetryWaits = !On.EndFrameAt(2) && On.Fixture.Held->NumHeld() == 0;
 	TestTrue(TEXT("the failed read lands, its task ends, its result waits for a frame's end, which takes it: nothing published - the miss alone moved what a Bind finds -, the rig at LOD 1, Resident, and the retry delay holds the next fetch off"),
-		NumReads > 1 && bEnded && bWaitsForTheFrameEnd && bTaken && bRetryWaits && FRL5SharedRigsTestSeam::GetBindGeneration(Residency) == Generation + 1u
+		NumReads > 1 && bEnded && bWaitsForTheFrameEnd && bTaken && bRetryWaits && FRL5SharedRigsTestSeam::GetNumRebindsAsked(Residency) == NumRebindsAsked + 1u
 		&& On.Shared->GetFirstLOD().Value == 1u && On.Fixture.GetRig().Rig == On.Shared && On.Fixture.GetRig().Fetch == ERL5ImageFetch::Resident);
 	return true;
 }
@@ -4162,7 +4261,7 @@ bool FRL5ResidencyAPublishEndsWhatItLetsGoOnTheReleasesWorker::RunTest(const FSt
 }
 
 // The holder of a collected mesh is mapped by no pass: the purge drops it, handing the release nothing while a node
-// holds its capture; the frame's end launches no task and moves no bind generation; where STATS is compiled, nothing is
+// holds its capture; the frame's end launches no task and asks no rebind; where STATS is compiled, nothing is
 // published and the node's let-go of the capture ends it in one node release.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyTheHolderOfACollectedMeshIsMappedByNoPass,
 	"RigLogic5.RL5.Residency.TheHolderOfACollectedMeshIsMappedByNoPass",
@@ -4191,17 +4290,17 @@ bool FRL5ResidencyTheHolderOfACollectedMeshIsMappedByNoPass::RunTest(const FStri
 	Residency.Purge();
 	FRL5Residency::WaitForReleases();
 	const FRL5ReleaseCounts Ahead = *FRL5SharedRigsTestSeam::GetTestRecord(*On.Shared);
-	if (!TestTrue(TEXT("the mesh is collected, its holder dropped, its unmapped capture held by the node alone, the release handed nothing"),
+	if (!TestTrue(TEXT("the mesh is collected, its holder dropped, its unmapped capture held by the node alone, the release ended nothing"),
 		!Mesh.IsValid() && FRL5SharedRigsTestSeam::GetNumLiveHolders(*On.Shared) == 0 && Held.IsUnique() && Ahead.NumNodeReleases == AheadOfThePurge.NumNodeReleases))
 	{
 		return false;
 	}
 	const FRL5Residency::FStepRecord RecordAhead = FRL5SharedRigsTestSeam::GetStepRecord(Residency);
-	const uint32 GenerationAhead = FRL5SharedRigsTestSeam::GetBindGeneration(Residency);
+	const uint32 RebindsAskedAhead = FRL5SharedRigsTestSeam::GetNumRebindsAsked(Residency);
 	FRL5SharedRigsTestSeam::LetGo(*On.Shared, MoveTemp(Held), nullptr);
 	On.EndFrameAt(1);
-	TestTrue(TEXT("the frame's end launches no pass and moves no bind generation"),
-		!Residency.HasTaskInFlight() && FRL5SharedRigsTestSeam::GetBindGeneration(Residency) == GenerationAhead);
+	TestTrue(TEXT("the frame's end launches no pass and asks no rebind"),
+		!Residency.HasTaskInFlight() && FRL5SharedRigsTestSeam::GetNumRebindsAsked(Residency) == RebindsAskedAhead);
 	TestTrue(TEXT("and publishes nothing"),
 		FRL5SharedRigsTestSeam::GetStepRecord(Residency).NumPublishes == RecordAhead.NumPublishes && FRL5SharedRigsTestSeam::GetStepRecord(Residency).MapSeconds == RecordAhead.MapSeconds);
 	FRL5Residency::WaitForReleases();
@@ -4246,14 +4345,14 @@ bool FRL5ResidencyAHolderDroppedWhileItsPassIsOutIsPublishedNothing::RunTest(con
 	{
 		return false;
 	}
-	// The publish is a pass Map's take's one move of the bind generation.
-	const uint32 GenerationAhead = FRL5SharedRigsTestSeam::GetBindGeneration(Residency);
-	for (int32 Frame = 1; Frame <= 16 && FRL5SharedRigsTestSeam::GetBindGeneration(Residency) == GenerationAhead; ++Frame)
+	// The publish is a pass Map's take's one rebind asked.
+	const uint32 RebindsAskedAhead = FRL5SharedRigsTestSeam::GetNumRebindsAsked(Residency);
+	for (int32 Frame = 1; Frame <= 16 && FRL5SharedRigsTestSeam::GetNumRebindsAsked(Residency) == RebindsAskedAhead; ++Frame)
 	{
 		On.EndFrameAt(Frame);
 	}
 	TestTrue(TEXT("the pass is published and the rig lists no holder"),
-		FRL5SharedRigsTestSeam::GetBindGeneration(Residency) == GenerationAhead + 1u && FRL5SharedRigsTestSeam::GetNumLiveHolders(*On.Shared) == 0);
+		FRL5SharedRigsTestSeam::GetNumRebindsAsked(Residency) == RebindsAskedAhead + 1u && FRL5SharedRigsTestSeam::GetNumLiveHolders(*On.Shared) == 0);
 	FRL5Residency::WaitForReleases();
 	const FRL5ReleaseCounts Behind = *FRL5SharedRigsTestSeam::GetTestRecord(*On.Shared);
 	TestTrue(TEXT("published once, and the mapping made for it ends in the publish's release, counted; the purge and the let-go launched nothing"),
@@ -4262,7 +4361,7 @@ bool FRL5ResidencyAHolderDroppedWhileItsPassIsOutIsPublishedNothing::RunTest(con
 	return true;
 }
 
-// The game thread waits for no task of an arrival: from the finer telling to the publish, each frame's end behind the
+// The game thread waits for no task of an arrival: from the finer report to the publish, each frame's end behind the
 // task it takes ending, no wait for a task is made on the game thread; one made there for a task in flight is counted.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyTheGameThreadWaitsForNoTaskOfAnArrival,
 	"RigLogic5.RL5.Residency.TheGameThreadWaitsForNoTaskOfAnArrivalFromItsClaimToItsPublish",
@@ -4287,7 +4386,7 @@ bool FRL5ResidencyTheGameThreadWaitsForNoTaskOfAnArrival::RunTest(const FString&
 	}
 	TestTrue(TEXT("each task of the arrival ended within half a minute of the frame end that launched it, polled for"), bEnded);
 	TestTrue(TEXT("the arrival stands: the same rig, whole from LOD 0"), bLinked && On.Fixture.GetRig().Rig == On.Shared && On.Shared->GetFirstLOD().Value == 0u);
-	TestEqual(TEXT("from the telling to the publish no wait for a task was made on the game thread"), FRL5SharedRigsTestSeam::GetNumTaskWaitsOnTheGameThread(Residency), NumWaits);
+	TestEqual(TEXT("from the report to the publish no wait for a task was made on the game thread"), FRL5SharedRigsTestSeam::GetNumTaskWaitsOnTheGameThread(Residency), NumWaits);
 
 	if (!TestTrue(TEXT("a pass Map of the live holders is launched"), FRL5SharedRigsTestSeam::LaunchMapPass(Residency, 0u)))
 	{
@@ -4338,7 +4437,7 @@ bool FRL5ResidencyNoUnloadIsMadeOnTheGameThread::RunTest(const FString& Paramete
 }
 
 // A node that turns finer while an arrival is out holds that arrival's unload off at its publish: over a rig of three
-// LODs standing from LOD 2, a node at LOD 1 issues at its telling the fetch of what the window from LOD 1 adds - nothing:
+// LODs standing from LOD 2, a node at LOD 1 issues at its report the fetch of what the window from LOD 1 adds - nothing:
 // the authored rig lists no unit at LOD 1 or 2 and an arrival asks no Singleton -, and the node moved to LOD 0
 // behind its gate is alive where the frame's end takes pass Compile, so its publish moves the rig to LOD 1 and launches
 // no unload, and that frame's end issues the arrival from LOD 0, which finds the window from LOD 1 resident; the take of
@@ -4663,7 +4762,7 @@ bool FRL5ResidencyAHoldersMappingIsTheSameByEveryPass::RunTest(const FString& Pa
 	return true;
 }
 
-// A holder made while pass Compile is out is not among the holders it maps: counted from the ask, whose telling issues
+// A holder made while pass Compile is out is not among the holders it maps: counted from the ask, whose report issues
 // the fetch and launches pass Gate behind it, the frame's end that takes the gate reserves and launches pass Compile
 // (1), the holder is made, the next schedules and publishes to the listed holder and launches pass Map for the other
 // ahead of the unload (2), and the next publishes to it (3); its mapping is, table for table, the listed holder's, and
@@ -4728,7 +4827,7 @@ bool FRL5ResidencyAHolderMadeWhilePassCompileIsOutIsMappedBehindThePublish::RunT
 	return true;
 }
 
-// The LODs told for a rig lapse while its arrival's plan is on the task: nothing is unloaded under it - the frame's end
+// The LODs reported for a rig lapse while its arrival's plan is on the task: nothing is unloaded under it - the frame's end
 // behind it schedules and publishes it -, that take launches the task that unloads alone, the locked image inside it,
 // the frame's end behind it finding the units unloaded, and the one behind that moves
 // nothing, nothing fetched again. A residency ended as the subsystem ends one, an arrival's plan linked and not
@@ -4753,7 +4852,7 @@ bool FRL5ResidencyAnUnloadBehindAnArrivalsPlanOnItsTask::RunTest(const FString& 
 	const uint32 NumUnloadsOnTheGameThread = FDNA3ImageTestSeam::GetNumUnloadsOnTheGameThread(*On.Fixture.Image);
 	const bool bScheduled = FRL5SharedRigsTestSeam::EndFrame(Residency, Expired, On.FrameEnd.GetPtrOrNull()) && Residency.HasTaskInFlight() && !On.Fixture.Image->TryLock().IsValid()
 		&& On.Shared->GetRigLogic().GetLibraryRig().resident(0u);
-	TestTrue(TEXT("the LODs told lapsed, the frame's end schedules and publishes the plan and launches the task that unloads alone, the locked image inside it"),
+	TestTrue(TEXT("the LODs reported lapsed, the frame's end schedules and publishes the plan and launches the task that unloads alone, the locked image inside it"),
 		bScheduled && On.Shared->GetFirstLOD().Value == 0u);
 	const auto TaskEnded = [&Residency]() { return Residency.IsTaskComplete(); };
 	const bool bUnloadTaken = bScheduled && WaitUntil(TaskEnded) && FRL5SharedRigsTestSeam::EndFrame(Residency, Expired, On.FrameEnd.GetPtrOrNull()) && !Residency.HasTaskInFlight();
@@ -4782,7 +4881,7 @@ bool FRL5ResidencyAnUnloadBehindAnArrivalsPlanOnItsTask::RunTest(const FString& 
 	return true;
 }
 
-// The fetch of a finer LOD that fails - issued at its telling, its gate's task committing the failed reads -
+// The fetch of a finer LOD that fails - issued at its report, its gate's task committing the failed reads -
 // keeps the rig at the LODs it had at the frame's end that takes that task, waits the retry delay and is issued again;
 // the fetch behind it brings the LOD into the same rig.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyAFailedArrivalKeepsTheRigAndIsIssuedAgain,
@@ -4882,7 +4981,7 @@ bool FRL5ResidencyARefusedArrivalKeepsTheRig::RunTest(const FString& Parameters)
 	const double Later = On.Now + On.Fixture.RetryDelay + 1.0;
 	On.KeepAlive();
 	On.EndFrames(Later);
-	TestEqual(TEXT("behind the retry delay, the finer LOD told, nothing is fetched again"), Held.NumFlushes, NumFlushes);
+	TestEqual(TEXT("behind the retry delay, the finer LOD reported, nothing is fetched again"), Held.NumFlushes, NumFlushes);
 	return true;
 }
 
@@ -4982,7 +5081,7 @@ bool FRL5ResidencyReservationsEndOnTheGameThread::RunTest(const FString& Paramet
 		FRL5Residency& Residency = *On.Fixture.Residency;
 		const FRL5Residency::FStepRecord Ahead = FRL5SharedRigsTestSeam::GetStepRecord(Residency);
 		On.KeepTheFinestLODAlive();
-		// The ask's frame ends with its reads held, stamping the telling at Now; the node is gone behind it.
+		// The ask's frame ends with its reads held, stamping the report at Now; the node is gone behind it.
 		FRL5SharedRigsTestSeam::EndFrame(Residency, On.Now, On.FrameEnd.GetPtrOrNull());
 		On.NodeLOD = INDEX_NONE;
 		On.Fixture.Held->Release([](int32) { return EStatus::Done; });
@@ -5060,7 +5159,7 @@ bool FRL5ResidencyEndedWithPassCompileInFlightEndsItsReservationsAheadOfItsRig::
 	return true;
 }
 
-// Fragments of one asset of unequal LOD counts and one of no LOD count, told the coarsest LOD: each is fetched
+// Fragments of one asset of unequal LOD counts and one of no LOD count, the coarsest LOD reported: each is fetched
 // from the own LOD the rig's last LOD evaluates it at - held to its last - and the one of no LOD count, evaluated at
 // no LOD, whole: its joint id table, at the chunk it states no LOD at, which a rig lays out at its coarsest LOD; the
 // rig is made whole from its last LOD by the library's own answer.
@@ -5082,7 +5181,7 @@ bool FRL5ResidencyUnequalLODCountsAreEachFetchedFromTheirOwnLOD::RunTest(const F
 	Fixture.Held->Release([](int32) { return EStatus::Done; });
 	const bool bEnded = bIssued && Fixture.TaskEnds();
 	const FString Found = bEnded ? DescribeTheWindowsHeld(FRL5SharedRigsTestSeam::GetLockedOfTheEndedTask(*Fixture.Residency), 3u) : FString(TEXT("no fetch ended"));
-	TestTrue(*FString::Printf(TEXT("the coarsest LOD told fetches the fragment of no LOD count whole, the one of 3 LODs from its last, 2, and the one of 4 from 3 (found: %s)"), *Found),
+	TestTrue(*FString::Printf(TEXT("the coarsest LOD reported fetches the fragment of no LOD count whole, the one of 3 LODs from its last, 2, and the one of 4 from 3 (found: %s)"), *Found),
 		bEnded
 		&& HoldsTheWindowAlone(FRL5SharedRigsTestSeam::GetLockedOfTheEndedTask(*Fixture.Residency), [](uint32, uint32 Fragment) { return Fragment == 0u ? 0u : (Fragment == 1u ? 2u : 3u); }, [](uint32, uint32) { return TOptional<uint32>(); }));
 	TestTrue(TEXT("of the fragment of no LOD count the fetch holds the joint id table at its chunk of no LOD"),
@@ -5097,7 +5196,7 @@ bool FRL5ResidencyUnequalLODCountsAreEachFetchedFromTheirOwnLOD::RunTest(const F
 	return true;
 }
 
-// A composed character told its coarsest LOD, the composition's table among its inline units, as its load leaves it:
+// A composed character with its coarsest LOD reported, the composition's table among its inline units, as its load leaves it:
 // one fetch brings the composing asset from LOD 1 and the member from the LOD its composition pairs with the last - the
 // map's - and from nothing finer; the member's objects evaluate at LOD 1, bit for bit, as in a
 // rig of every unit under the composition. The bytes of the rig's set fetched are printed.
@@ -5118,7 +5217,7 @@ bool FRL5ResidencyAComposedCharacterAtItsCoarsestLOD::RunTest(const FString& Par
 	const TSharedPtr<FRL5RigLogic> Whole = CreateWholeRig(*On.Whole.Image, On.Whole.Composition);
 	TestTrue(TEXT("at LOD 1 the member's objects' outputs are, bit for bit, those of a rig of every unit under the composition"),
 		Whole.IsValid() && AreTheSameOutputsByIdAt(On.Shared->GetRigLogic(), *Whole, TConstArrayView<FAuthoredRig>(&On.Whole.Rigs[1], 1), 1u));
-	AddInfo(FString::Printf(TEXT("a composed character told its coarsest LOD: %llu of the %llu bytes of the rig's set past the inline data fetched (lower is better)"), On.Fetched.Key, On.Fetched.Value));
+	AddInfo(FString::Printf(TEXT("a composed character with its coarsest LOD reported: %llu of the %llu bytes of the rig's set past the inline data fetched (lower is better)"), On.Fetched.Key, On.Fetched.Value));
 	return true;
 }
 
@@ -5145,7 +5244,7 @@ bool FRL5ResidencyAFinerClaimOnAComposedCharacter::RunTest(const FString& Parame
 	On.KeepTheFinestLODAlive();
 	const bool bIssued = Residency.HasTaskInFlight() && Held.NumHeld() > 0 && Held.NumFlushes == NumFlushes + 1;
 	Held.Release([](int32) { return EStatus::Done; });
-	TestTrue(TEXT("the telling that turns the node finer issues one fetch: of the composing asset's units from LOD 0 and the member's from the LOD its composition pairs with LOD 0, what the rig's from LOD 1 and from the LOD paired with it do not hold, and the units the names are read from"),
+	TestTrue(TEXT("the report that turns the node finer issues one fetch: of the composing asset's units from LOD 0 and the member's from the LOD its composition pairs with LOD 0, what the rig's from LOD 1 and from the LOD paired with it do not hold, and the units the names are read from"),
 		bIssued && On.Fixture.TaskEnds()
 		&& HoldsTheWindowAlone(FRL5SharedRigsTestSeam::GetLockedOfTheEndedTask(Residency), [](uint32 Asset, uint32) { return Asset == 1u ? 0u : static_cast<uint32>(FComposedRig::MemberLODs[0]); },
 			[](uint32 Asset, uint32) { return TOptional<uint32>(Asset == 1u ? 1u : static_cast<uint32>(FComposedRig::MemberLODs[FComposedRig::NumLODs - 1])); }));
@@ -5165,7 +5264,7 @@ bool FRL5ResidencyAFinerClaimOnAComposedCharacter::RunTest(const FString& Parame
 	return true;
 }
 
-// A member two compositions of one image pair differently, a residency under each told the coarsest LOD: the
+// A member two compositions of one image pair differently, a residency under each with the coarsest LOD reported: the
 // second, the composition's table among the inline units, fetches once, the member from the LOD ITS
 // composition pairs, and its rig evaluates the member's objects there as a rig of every unit under the second
 // composition does.
@@ -5183,12 +5282,12 @@ bool FRL5ResidencyAMemberTwoCompositionsPairDifferently::RunTest(const FString& 
 		return false;
 	}
 	FHeldByteSource& Held = *On.Fixture.Held;
-	const TSharedRef<FRL5Residency> Second = FRL5Residency::Create(On.Fixture.Image.ToSharedRef(), FRL5Configuration(On.Whole.SecondComposition, nullptr), EDNA3ResidencyPolicy::OnDemand, EDNA3EvictionPolicy::Never, rl5::UnitRepresentation::Compiled, TEXT("second"));
+	const TSharedRef<FRL5Residency> Second = FRL5Residency::Create(On.Fixture.Image.ToSharedRef(), FRL5Configuration(On.Whole.SecondComposition, nullptr), EDNA3ResidencyPolicy::OnDemand, EDNA3EvictionPolicy::Never, EDNA3ReadAheadPolicy::Never, rl5::UnitRepresentation::Compiled, TEXT("second"));
 	Second->KeepAlive(FRL5MeshLOD{FRL5Residency::CoarsestLOD});
 	const int32 NumFlushes = Held.NumFlushes;
 	const bool bIssued = FRL5SharedRigsTestSeam::EndFrame(*Second, On.Now) && Second->HasTaskInFlight() && Held.NumHeld() > 0 && Held.NumFlushes == NumFlushes + 1;
 	Held.Release([](int32) { return EStatus::Done; });
-	TestTrue(TEXT("the second residency's telling issues one fetch, and the image holds the composing asset's units from LOD 1 and the member's from 3, the second composition's pairing"),
+	TestTrue(TEXT("the second residency's report issues one fetch, and the image holds the composing asset's units from LOD 1 and the member's from 3, the second composition's pairing"),
 		bIssued && WaitUntil([&Second]() { return Second->IsTaskComplete(); })
 		&& HoldsTheWindowAlone(FRL5SharedRigsTestSeam::GetLockedOfTheEndedTask(*Second), [](uint32 Asset, uint32) { return Asset == 1u ? 1u : 3u; }, [](uint32, uint32) { return TOptional<uint32>(); }));
 	FRL5SharedRigsTestSeam::EndFrame(*Second, On.Now);
@@ -5202,9 +5301,9 @@ bool FRL5ResidencyAMemberTwoCompositionsPairDifferently::RunTest(const FString& 
 
 // A composed character of 8 LODs whose member declares 4, the composition pairing the character's LODs with the member's
 // {0, 0, 1, 1, 2, 2, 3, 3}: each asset's objects at the chunk stating its every LOD, one joint under its root at each finer
-// chunk, its compiled units dumped as a cook dumps them, streamed under Compiled. Told its coarsest LOD, one fetch reads
+// chunk, its compiled units dumped as a cook dumps them, streamed under Compiled. Its coarsest LOD reported, one fetch reads
 // the composing asset's chunk 7 and the member's chunk 3, the LOD paired with 7, and the rig stands at LOD 7 restoring
-// every unit it holds. Each finer LOD told in turn reads, in one fetch, the composing asset's chunk of that LOD and the
+// every unit it holds. Each finer LOD reported in turn reads, in one fetch, the composing asset's chunk of that LOD and the
 // member's chunk of the LOD the pairing steps to - no unit of the member it had not read where two LODs of the character
 // pair one of its, the LOD standing nevertheless. At each step every object evaluates at each resident LOD, bit for bit, as
 // in the character created whole, which the rig behind LOD 0 holds as many units and restored units as.
@@ -5262,7 +5361,7 @@ bool FRL5ResidencyAMemberOfFewerLODsArrivesAtItsPairedLODs::RunTest(const FStrin
 		const TArray<int32> Ahead = ReadsIntoEachOf(Held, Extents);
 		const int32 NumFlushes = Held.NumFlushes;
 		Residency.KeepAlive(FRL5MeshLOD{Step == 0u ? FRL5Residency::CoarsestLOD : static_cast<int32>(LOD)});
-		// The first use is issued at the frame's end, an arrival at its telling.
+		// The first use is issued at the frame's end, an arrival at its report.
 		if (Step == 0u)
 		{
 			FRL5SharedRigsTestSeam::EndFrame(Residency, Now, FrameEnd.GetPtrOrNull());
@@ -5296,15 +5395,15 @@ bool FRL5ResidencyAMemberOfFewerLODsArrivesAtItsPairedLODs::RunTest(const FStrin
 		}
 		FirstRead[0].Sort();
 		FirstRead[1].Sort();
-		const TCHAR* const Told = Step == 0u ? TEXT("the coarsest LOD") : TEXT("a finer LOD");
+		const TCHAR* const Reported = Step == 0u ? TEXT("the coarsest LOD") : TEXT("a finer LOD");
 		const TSharedPtr<FRL5SharedRig> Previous = Shared;
 		Shared = Fixture.GetRig().Rig;
-		TestTrue(*FString::Printf(TEXT("%s, %u, told: one fetch, whose reads are the composing asset's chunk %u and the member's chunks {%s} it had not read (the member's chunks read: {%s}); what it reads again is units the names are read from, each unit it reads read once%s"),
-			Told, LOD, LOD, *FString::JoinBy(MemberChunks[Step], TEXT(", "), [](n2io::UnitId Id) { return FString::FromInt(static_cast<int32>(Id)); }),
+		TestTrue(*FString::Printf(TEXT("%s, %u, reported: one fetch, whose reads are the composing asset's chunk %u and the member's chunks {%s} it had not read (the member's chunks read: {%s}); what it reads again is units the names are read from, each unit it reads read once%s"),
+			Reported, LOD, LOD, *FString::JoinBy(MemberChunks[Step], TEXT(", "), [](n2io::UnitId Id) { return FString::FromInt(static_cast<int32>(Id)); }),
 			*FString::JoinBy(FirstRead[1], TEXT(", "), [](n2io::UnitId Id) { return FString::FromInt(static_cast<int32>(Id)); }), Step == 0u ? TEXT("") : TEXT(", no Singleton's")),
 			bIssued && FirstRead[0] == ComposingChunks[Step] && FirstRead[1] == MemberChunks[Step] && bReadAgainAreTheNamesUnits && bEachReadOnce && bNoSingletonAtAnArrival);
 		const rl5::Stats Units = Shared.IsValid() ? Shared->GetRigLogic().GetStats() : rl5::Stats{};
-		if (!TestTrue(*FString::Printf(TEXT("behind it the same rig stands at LOD %u by the library's own answer, no turn to Source"), LOD),
+		if (!TestTrue(*FString::Printf(TEXT("behind it the same rig stands at LOD %u by the library's own answer, no fallback to Source"), LOD),
 			Shared.IsValid() && Shared->GetFirstLOD().Value == LOD && Shared->GetRigLogic().GetLibraryRig().resident(LOD) && (Step == 0u || Shared == Previous)
 			&& FRL5SharedRigsTestSeam::GetStepRecord(Residency).NumSourceFallbacks == 0u && FRL5SharedRigsTestSeam::GetRepresentation(Residency) == rl5::UnitRepresentation::Compiled))
 		{
@@ -5349,7 +5448,7 @@ bool FRL5ResidencyAMemberOfFewerLODsArrivesAtItsPairedLODs::RunTest(const FStrin
 
 // A composed character of 4 LODs whose member declares 8, the composition pairing the character's LODs with the member's
 // {0, 2, 4, 6}: a map that skips the member's odd LODs. Each asset holds a joint under its root at every chunk but the one
-// of its objects and the one stating no LOD, those stating one LOD alone among them. Told its coarsest LOD, then each finer
+// of its objects and the one stating no LOD, those stating one LOD alone among them. Its coarsest LOD reported, then each finer
 // LOD in turn, every arrival names, of the member, exactly the chunks of the standard layout whose set holds the own LOD
 // its window's LOD pairs and none a coarser LOD of the character pairs - never one of an odd LOD, which no LOD of the
 // character pairs - and the fetch of its window brought the joint table of each chunk it names; the same rig stands at that
@@ -5398,7 +5497,7 @@ bool FRL5ResidencyAMemberOfMoreLODsArrivesAtItsPairedLODsAlone::RunTest(const FS
 	{
 		const uint32 LOD = NumLODs - 1u - Step;
 		Residency.KeepAlive(FRL5MeshLOD{Step == 0u ? FRL5Residency::CoarsestLOD : static_cast<int32>(LOD)});
-		// The first use is issued at the frame's end, an arrival at its telling.
+		// The first use is issued at the frame's end, an arrival at its report.
 		if (Step == 0u)
 		{
 			FRL5SharedRigsTestSeam::EndFrame(Residency, Now, FrameEnd.GetPtrOrNull());
@@ -5452,8 +5551,8 @@ bool FRL5ResidencyAMemberOfMoreLODsArrivesAtItsPairedLODsAlone::RunTest(const FS
 
 // An image holding, beside a composed character, a fragment of a third asset of two LODs the composition does not name.
 // Read under the composition, the names hold no mesh of it active: at each LOD of the character the active meshes are the
-// character's alone, those the library's own rig under the composition evaluates there. A residency of the image told its
-// coarsest LOD and then LOD 0 names at the arrival no unit of that fragment, and the same rig stands at LOD 0 behind it,
+// character's alone, those the library's own rig under the composition evaluates there. A residency of the image, its
+// coarsest LOD and then LOD 0 reported, names at the arrival no unit of that fragment, and the same rig stands at LOD 0 behind it,
 // every object of the character evaluating at each LOD, bit for bit, as in the library's rig of every unit of the image.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyAFragmentTheCompositionDoesNotNameIsNotTheRigs,
 	"RigLogic5.RL5.Residency.AFragmentOfAnAssetTheCompositionDoesNotNameHasNoMeshActiveAndNoUnitNamedAtAnArrival",
@@ -5508,7 +5607,7 @@ bool FRL5ResidencyAFragmentTheCompositionDoesNotNameIsNotTheRigs::RunTest(const 
 	Fixture.Held->Release([](int32) { return EStatus::Done; });
 	Fixture.EndFrames(Now, FrameEnd.GetPtrOrNull());
 	const TSharedPtr<FRL5SharedRig> AtTheCoarsest = Fixture.GetRig().Rig;
-	if (!TestTrue(TEXT("told its coarsest LOD, the rig stands at LOD 1"), AtTheCoarsest.IsValid() && AtTheCoarsest->GetFirstLOD().Value == 1u))
+	if (!TestTrue(TEXT("its coarsest LOD reported, the rig stands at LOD 1"), AtTheCoarsest.IsValid() && AtTheCoarsest->GetFirstLOD().Value == 1u))
 	{
 		return false;
 	}
@@ -5537,7 +5636,7 @@ bool FRL5ResidencyAFragmentTheCompositionDoesNotNameIsNotTheRigs::RunTest(const 
 }
 
 // A composed asset's load fetches nothing past its inline units, a single rig's as a composed one's. The first use of the
-// composed character, told its coarsest LOD, fetches once, the window the composition's table - an inline unit -
+// composed character, its coarsest LOD reported, fetches once, the window the composition's table - an inline unit -
 // pairs; every unit is read once - the fetch's reads are the units it made resident - and the game thread waits for
 // none: each Advance returns with the reads held, whether they land ahead of the next frame's end or several frame ends
 // behind it.
@@ -5606,7 +5705,7 @@ bool FRL5ResidencyAComposedFirstUseFetchesItsWindowOnce::RunTest(const FString& 
 		};
 		const bool bIssued = FRL5SharedRigsTestSeam::EndFrame(*Residency, Now) && ReturnsWithTheReadsHeld(FlushesAhead + 1);
 		const int32 NumReads = Held->NumHeld();
-		// The frame's telling ahead of the landing: the frame's end takes the first use.
+		// The frame's report ahead of the landing: the frame's end takes the first use.
 		Residency->KeepAlive(FRL5MeshLOD{FRL5Residency::CoarsestLOD});
 		Held->Release([](int32) { return EStatus::Done; });
 		bool bEachUnitOnce = false;
@@ -5625,7 +5724,7 @@ bool FRL5ResidencyAComposedFirstUseFetchesItsWindowOnce::RunTest(const FString& 
 	return true;
 }
 
-// The engine's asset compiling manager counts no pass of an arrival, and its FinishAllCompilation brings a LOD told
+// The engine's asset compiling manager counts no pass of an arrival, and its FinishAllCompilation brings a LOD reported
 // in, blocking, where no world is inside its tick: inside one it changes no rig that stands and waits for no arrival.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyFinishAllCompilationBringsAClaimedLODIn,
 	"RigLogic5.RL5.Residency.FinishAllCompilationBringsAClaimedLODInWhereNoWorldTicks",
@@ -5655,7 +5754,7 @@ bool FRL5ResidencyFinishAllCompilationBringsAClaimedLODIn::RunTest(const FString
 	Residency->KeepAlive(FRL5MeshLOD{FRL5Residency::CoarsestLOD});
 	Manager->FinishAllCompilation();
 	const TSharedPtr<FRL5SharedRig> Shared = Residency->GetRig().Rig;
-	if (!TestTrue(TEXT("FinishAllCompilation fetches, validates and makes the rig of the coarsest LOD told, blocking"), Shared.IsValid() && Shared->GetFirstLOD().Value == 1u))
+	if (!TestTrue(TEXT("FinishAllCompilation fetches, validates and makes the rig of the coarsest LOD reported, blocking"), Shared.IsValid() && Shared->GetFirstLOD().Value == 1u))
 	{
 		return false;
 	}
@@ -5674,7 +5773,7 @@ bool FRL5ResidencyFinishAllCompilationBringsAClaimedLODIn::RunTest(const FString
 		}
 	};
 	Manager->FinishAllCompilation();
-	TestTrue(TEXT("inside a world's tick it takes none of the arrival its telling issued and waits for none of it: generation and first LOD as they were"),
+	TestTrue(TEXT("inside a world's tick it takes none of the arrival its report issued and waits for none of it: generation and first LOD as they were"),
 		bIssued && Residency->HasTaskInFlight() && Shared->GetRigLogic().GetLibraryRig().generation() == Generation && Shared->GetFirstLOD().Value == 1u);
 	TestEqual(TEXT("the arrival's pass is not counted"), Manager->GetNumRemainingAssets(), 0);
 	bInTick = false;
@@ -5682,13 +5781,13 @@ bool FRL5ResidencyFinishAllCompilationBringsAClaimedLODIn::RunTest(const FString
 
 	Residency->KeepAlive(FRL5MeshLOD{0});
 	Manager->FinishAllCompilation();
-	TestTrue(TEXT("outside every world's tick it brings the LOD told into the same rig, nothing left in flight"),
+	TestTrue(TEXT("outside every world's tick it brings the LOD reported into the same rig, nothing left in flight"),
 		Residency->GetRig().Rig == Shared && Shared->GetFirstLOD().Value == 0u && !Residency->HasTaskInFlight() && !Residency->GetImage()->HasFetchInFlight());
 	return true;
 }
 
-// Eager, beside Never, the one eviction an Eager residency takes: the coarsest LOD told makes the rig whole from LOD 0;
-// told there for longer than twice the eviction delay nothing is retired, and the node told LOD 0 fetches nothing.
+// Eager, beside Never, the one eviction an Eager residency takes: the coarsest LOD reported makes the rig whole from LOD 0;
+// reported there for longer than twice the eviction delay nothing is retired, and the node reporting LOD 0 fetches nothing.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyEagerMakesTheRigFromTheFinestLOD,
 	"RigLogic5.RL5.Residency.UnderEagerTheFirstUseMakesTheRigFromLOD0AndNoArrivalFollows",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -5730,7 +5829,7 @@ bool FRL5ResidencyEagerMakesTheRigFromTheFinestLOD::RunTest(const FString& Param
 	Fixture.Residency->KeepAlive(FRL5MeshLOD{FRL5Residency::CoarsestLOD});
 	EndFrames(Now);
 	const TSharedPtr<FRL5SharedRig> Shared = Fixture.GetRig().Rig;
-	if (!TestTrue(TEXT("the coarsest LOD told makes the rig whole from LOD 0"), Shared.IsValid() && Shared->GetFirstLOD().Value == 0u && Shared->GetRigLogic().GetLibraryRig().resident(0u)))
+	if (!TestTrue(TEXT("the coarsest LOD reported makes the rig whole from LOD 0"), Shared.IsValid() && Shared->GetFirstLOD().Value == 0u && Shared->GetRigLogic().GetLibraryRig().resident(0u)))
 	{
 		return false;
 	}
@@ -5743,11 +5842,11 @@ bool FRL5ResidencyEagerMakesTheRigFromTheFinestLOD::RunTest(const FString& Param
 		EndFrames(Now + Frame * FrameSeconds);
 		bStood = bStood && Shared->GetFirstLOD().Value == 0u && Shared->GetRigLogic().GetLibraryRig().resident(0u);
 	}
-	TestTrue(TEXT("told the coarsest LOD past twice the eviction delay, the rig stands from LOD 0"), bStood && Fixture.GetRig().Rig == Shared);
+	TestTrue(TEXT("the coarsest LOD reported past twice the eviction delay, the rig stands from LOD 0"), bStood && Fixture.GetRig().Rig == Shared);
 	Fixture.Residency->KeepAlive(FRL5MeshLOD{0});
 	Fixture.Residency->KeepAlive(FRL5MeshLOD{0});
 	EndFrames(Now + (NumFrames + 1) * FrameSeconds);
-	TestTrue(TEXT("the node told LOD 0 fetches nothing and launches no arrival"),
+	TestTrue(TEXT("the node reporting LOD 0 fetches nothing and launches no arrival"),
 		Held->NumReadsInto(0u, MAX_uint64) == ReadsAhead && Fixture.GetRig().Rig == Shared && Shared->GetFirstLOD().Value == 0u && !Residency.HasTaskInFlight());
 	return true;
 }
@@ -5775,12 +5874,12 @@ bool FRL5ResidencyEagerAskedWhenUnusedEvictsNever::RunTest(const FString& Parame
 	return true;
 }
 
-// WhenUnused: the rig whole from LOD 0 by a node told there that then tells the coarsest LOD. LOD 0's units stand through
-// the eviction delay behind its last telling at LOD 0, the frame's end at the delay itself included, and the frame's end
-// past the delay retires them: the rig stands from LOD 1, every object there bit for bit a whole rig's; LOD 0 told again
+// WhenUnused: the rig whole from LOD 0 by a node reporting LOD 0 that then reports the coarsest LOD. LOD 0's units stand through
+// the eviction delay behind its last report at LOD 0, the frame's end at the delay itself included, and the frame's end
+// past the delay retires them: the rig stands from LOD 1, every object there bit for bit a whole rig's; LOD 0 reported again
 // brings them back by an arrival.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyWhenUnusedRetiresTheFinerLODs,
-	"RigLogic5.RL5.Residency.UnderWhenUnusedTheUnitsOfALODNotToldAreRetiredPastTheEvictionDelayAndNotBefore",
+	"RigLogic5.RL5.Residency.UnderWhenUnusedTheUnitsOfALODNotReportedAreRetiredPastTheEvictionDelayAndNotBefore",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FRL5ResidencyWhenUnusedRetiresTheFinerLODs::RunTest(const FString& Parameters)
 {
@@ -5799,7 +5898,7 @@ bool FRL5ResidencyWhenUnusedRetiresTheFinerLODs::RunTest(const FString& Paramete
 	}
 	const FRL5RigLogic& Rig = On.Shared->GetRigLogic();
 	On.KeepAlive(FRL5MeshLOD{FRL5Residency::CoarsestLOD});
-	// The last frame at or within the delay behind LOD 0's last telling, at Now.
+	// The last frame at or within the delay behind LOD 0's last report, at Now.
 	const int32 LastFrameInUse = static_cast<int32>(On.Fixture.EvictionDelay / On.FrameSeconds);
 	bool bStood = true;
 	for (int32 Frame = 1; Frame <= LastFrameInUse; ++Frame)
@@ -5808,7 +5907,7 @@ bool FRL5ResidencyWhenUnusedRetiresTheFinerLODs::RunTest(const FString& Paramete
 		On.EndFramesPolling(On.Now + Frame * On.FrameSeconds);
 		bStood = bStood && On.Shared->GetFirstLOD().Value == 0u && Rig.GetLibraryRig().resident(0u);
 	}
-	TestTrue(TEXT("within the eviction delay behind LOD 0's last telling, the frame's end at the delay included, nothing is retired"), bStood && !On.Fixture.Residency->HasTaskInFlight());
+	TestTrue(TEXT("within the eviction delay behind LOD 0's last report, the frame's end at the delay included, nothing is retired"), bStood && !On.Fixture.Residency->HasTaskInFlight());
 	const double Retired = On.Now + On.Fixture.EvictionDelay + 0.25;
 	On.KeepAlive();
 	On.EndFramesPolling(Retired);
@@ -5828,10 +5927,10 @@ bool FRL5ResidencyWhenUnusedRetiresTheFinerLODs::RunTest(const FString& Paramete
 			&& AreTheSameValues(OutputsByIdAt(On.Shared->GetRigLogic(), On.Authored, 0u), OutputsByIdAt(*Whole, On.Authored, 0u)));
 }
 
-// WhenUnused over a rig of three LODs standing from LOD 1: the arrival of LOD 0 fails, the node tells the coarsest LOD
+// WhenUnused over a rig of three LODs standing from LOD 1: the arrival of LOD 0 fails, the node reports the coarsest LOD
 // and the frame's end past the eviction delay retires LOD 1, at which the authored rig lists no unit: the rig stands
 // from LOD 2, the library's plan of LOD 1 its empty one. The retire's take brings nothing, so the miss stands behind
-// it: LOD 0 told within the retry delay issues nothing, and behind the retry delay LOD 0 arrives into the same rig.
+// it: LOD 0 reported within the retry delay issues nothing, and behind the retry delay LOD 0 arrives into the same rig.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyARetireKeepsTheMiss,
 	"RigLogic5.RL5.Residency.ARetireBehindAMissedArrivalKeepsTheMissAndItsRetryDelay",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -5875,7 +5974,7 @@ bool FRL5ResidencyARetireKeepsTheMiss::RunTest(const FString& Parameters)
 	TestTrue(TEXT("behind the missed arrival of LOD 0 the frames' ends past the eviction delay take every task they launch"), !Residency.HasTaskInFlight());
 	const int32 NumFlushes = Held.NumFlushes;
 	On.KeepTheFinestLODAlive();
-	TestTrue(TEXT("within the retry delay LOD 0 told behind the retire issues nothing: the miss stands"),
+	TestTrue(TEXT("within the retry delay LOD 0 reported behind the retire issues nothing: the miss stands"),
 		!Residency.HasTaskInFlight() && !FRL5SharedRigsTestSeam::EndFrame(Residency, Retired + On.FrameSeconds, On.FrameEnd.GetPtrOrNull()) && Held.NumFlushes == NumFlushes);
 	const double Retry = On.Now + On.Fixture.RetryDelay + 1.0;
 	On.KeepAlive();
@@ -5917,13 +6016,13 @@ bool FRL5ResidencyALODBoundaryLaunchesNothing::RunTest(const FString& Parameters
 		bQuiet && On.Fixture.Held->NumReadsInto(0u, MAX_uint64) == ReadsAhead && On.Fixture.GetRig().Rig == On.Shared);
 }
 
-// WhenUnused: LOD 0 told once and never again, beside the coarsest LOD told at every frame, lapses by itself: its units
-// stand through the eviction delay behind its telling, the frame's end at the delay included, the first frame's end past
+// WhenUnused: LOD 0 reported once and never again, beside the coarsest LOD reported at every frame, lapses by itself: its units
+// stand through the eviction delay behind its report, the frame's end at the delay included, the first frame's end past
 // it retires them - the same rig standing from LOD 1 - and no frame's end behind the retire moves.
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyALODToldOnceLapsesAndIsRetired,
-	"RigLogic5.RL5.Residency.UnderWhenUnusedALODToldOnceFinerThanEveryLODToldLapsesAndIsRetiredPastTheEvictionDelay",
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyALODReportedOnceLapsesAndIsRetired,
+	"RigLogic5.RL5.Residency.UnderWhenUnusedALODReportedOnceFinerThanEveryLODReportedLapsesAndIsRetiredPastTheEvictionDelay",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
-bool FRL5ResidencyALODToldOnceLapsesAndIsRetired::RunTest(const FString& Parameters)
+bool FRL5ResidencyALODReportedOnceLapsesAndIsRetired::RunTest(const FString& Parameters)
 {
 	using namespace UE::RL5Module::ResidencyTests;
 
@@ -5939,7 +6038,7 @@ bool FRL5ResidencyALODToldOnceLapsesAndIsRetired::RunTest(const FString& Paramet
 		return false;
 	}
 	const FRL5RigLogic& Rig = On.Shared->GetRigLogic();
-	// LOD 0 was last told ahead of the frame's end at Now.
+	// LOD 0 was last reported ahead of the frame's end at Now.
 	const int32 FirstFramePastTheDelay = static_cast<int32>(On.Fixture.EvictionDelay / On.FrameSeconds) + 1;
 	const int32 NumFrames = static_cast<int32>(2.0 * On.Fixture.EvictionDelay / On.FrameSeconds) + 1;
 	bool bKeptWithin = true;
@@ -5954,17 +6053,18 @@ bool FRL5ResidencyALODToldOnceLapsesAndIsRetired::RunTest(const FString& Paramet
 		RetiredAt = RetiredAt == INDEX_NONE && On.Shared->GetFirstLOD().Value == 1u ? Frame : RetiredAt;
 		bStillBehind = bStillBehind && (RetiredAt == INDEX_NONE || (On.Shared->GetFirstLOD().Value == 1u && !On.Fixture.Residency->HasTaskInFlight()));
 	}
-	TestTrue(TEXT("within the eviction delay behind LOD 0's telling, the frame's end at the delay included, LOD 0's units stand"), bKeptWithin);
+	TestTrue(TEXT("within the eviction delay behind LOD 0's report, the frame's end at the delay included, LOD 0's units stand"), bKeptWithin);
 	return TestTrue(*FString::Printf(TEXT("the first frame's end past the delay retires them (retired at frame %d of %d): the same rig, from LOD 1, LOD 0 without a plan, and no frame's end behind it launches a task"), RetiredAt, FirstFramePastTheDelay),
 		RetiredAt == FirstFramePastTheDelay && bStillBehind && On.Fixture.GetRig().Rig == On.Shared && !Rig.GetLibraryRig().resident(0u) && Rig.GetLibraryRig().resident(1u));
 }
 
-// Evaluated and not updated under WhenUnused, beside the coarsest LOD told at every frame: a node bound at mesh LOD 0 of
-// a streamed rig of two LODs, its LOD 0 told last at its last update, is evaluated with no update at every frame's end
+// Evaluated and not updated under WhenUnused, beside the coarsest LOD reported at every frame: a node bound at mesh LOD 0 of
+// a streamed rig of two LODs, its LOD 0 reported last at its last update, is evaluated with no update at every frame's end
 // through twice the eviction delay. The first frame's end past the delay retires LOD 0, and behind it every evaluation finds
 // its LOD retired, goes to LOD 1, the first the rig holds resident, which writes nothing: the pose is the source pose -
 // the reference pose here - bit for bit at every frame behind the retire, and no ensure fires. Engine assumptions it
-// fails on: PerformAnimationProcessing evaluates the graph with no update ahead of it, so nothing is told;
+// fails on: behind PostUpdateAnimation, PerformAnimationProcessing evaluates the graph with no update ahead of it, so
+// nothing is stamped or reported;
 // HandleExistingParallelEvaluationTask(true, true) answers false at once for a component with no task, so the retire's
 // join lets it go on; an ensure inside an automation test is reported as an error.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyANodeEvaluatedNotUpdatedBehindARetireGivesTheSourcePose,
@@ -5998,9 +6098,9 @@ bool FRL5ResidencyANodeEvaluatedNotUpdatedBehindARetireGivesTheSourcePose::RunTe
 	{
 		return false;
 	}
-	// The node's updates tell LOD 0: the frames' ends behind them fetch, make and take the rig whole from LOD 0, the
+	// The node's updates report LOD 0: the frames' ends behind them fetch, make and take the rig whole from LOD 0, the
 	// last of them stamping LOD 0 at Now.
-	const double Now = FPlatformTime::Seconds();
+	const double Now = FApp::GetCurrentTime();
 	Fixture.Tick();
 	EndFrames(*Stored.Asset, Now);
 	const bool bLanded = WaitUntil([&Streamed]() { return !Streamed->HasFetchInFlight(); });
@@ -6013,6 +6113,11 @@ bool FRL5ResidencyANodeEvaluatedNotUpdatedBehindARetireGivesTheSourcePose::RunTe
 	{
 		return false;
 	}
+	// The engine's game-thread completion of the last update (USkeletalMeshComponent::PostAnimEvaluation) ends the anim
+	// instance's need of one: the animation processing behind it evaluates and runs no update of the graph.
+	Fixture.AnimInstance->PostUpdateAnimation();
+	const FAnimNode_RL5& Node = FNativeHost::NodeOf(*Fixture.Native());
+	const TOptional<double> LastUpdated = FRL5SharedRigsTestSeam::GetLastUpdatedSeconds(Node);
 	TArray<FTransform> SourcePose = Fixture.Mesh->GetRefSkeleton().GetRefBonePose();
 	for (FTransform& Each : SourcePose)
 	{
@@ -6024,9 +6129,13 @@ bool FRL5ResidencyANodeEvaluatedNotUpdatedBehindARetireGivesTheSourcePose::RunTe
 	const int32 NumFrames = static_cast<int32>(2.0 * Delay / Step) + 1;
 	int32 RetiredAt = INDEX_NONE;
 	int32 NumSourcePoses = 0;
+	bool bNotUpdated = true;
+	bool bMarkedOutOfUse = false;
 	for (int32 Frame = 1; Frame <= NumFrames; ++Frame)
 	{
 		const double At = Now + Frame * Step;
+		// The frame's application time, the one an update would stamp.
+		const FSetCurrentTime AtTheFrame(At);
 		// The frame's end and those behind it at the same time, as far as the residency moves: the retire's pass taken.
 		Residency->KeepAlive(FRL5MeshLOD{FRL5Residency::CoarsestLOD});
 		FRL5SharedRigsTestSeam::AdvanceFrameEnd(*Rigs, At);
@@ -6038,6 +6147,11 @@ bool FRL5ResidencyANodeEvaluatedNotUpdatedBehindARetireGivesTheSourcePose::RunTe
 			FRL5SharedRigsTestSeam::AdvanceFrameEnd(*Rigs, At);
 		}
 		Fixture.Evaluate();
+		// The stamp stands until the frame end that finds the LOD out of use marks it below 0 (FRL5BoundNode::MarkOutOfUse),
+		// and stays there: an update would stamp At.
+		const TOptional<double> Stamped = FRL5SharedRigsTestSeam::GetLastUpdatedSeconds(Node);
+		bMarkedOutOfUse = bMarkedOutOfUse || (Stamped.IsSet() && Stamped.GetValue() < 0.0);
+		bNotUpdated = bNotUpdated && LastUpdated.IsSet() && Stamped.IsSet() && (bMarkedOutOfUse ? Stamped.GetValue() < 0.0 : Stamped == LastUpdated);
 		RetiredAt = RetiredAt == INDEX_NONE && Shared->GetFirstLOD().Value == 1u ? Frame : RetiredAt;
 		if (RetiredAt == INDEX_NONE)
 		{
@@ -6051,14 +6165,16 @@ bool FRL5ResidencyANodeEvaluatedNotUpdatedBehindARetireGivesTheSourcePose::RunTe
 		}
 		NumSourcePoses += bSourcePose ? 1 : 0;
 	}
-	TestTrue(*FString::Printf(TEXT("the first frame's end past the eviction delay behind LOD 0's last telling retires it (at frame %d of %d): the same rig, from LOD 1"), RetiredAt, FirstFramePastTheDelay),
+	TestTrue(*FString::Printf(TEXT("the first frame's end past the eviction delay behind LOD 0's last report retires it (at frame %d of %d): the same rig, from LOD 1"), RetiredAt, FirstFramePastTheDelay),
 		RetiredAt == FirstFramePastTheDelay && Residency->GetRig().Rig == Shared && !Shared->GetRigLogic().GetLibraryRig().resident(0u) && !Residency->HasTaskInFlight());
 	TestEqual(TEXT("every evaluation behind the retire gives the source pose, bit for bit"), NumSourcePoses, NumFrames - FirstFramePastTheDelay + 1);
+	TestTrue(TEXT("no evaluation ran an update of the node: its stamp stands"), bNotUpdated && bMarkedOutOfUse);
 	return true;
 }
 
-// a.RigLogic5.ResidencyPolicy and a.RigLogic5.EvictionPolicy, read where a residency is made: one made under an enumerator's
-// name takes that value whatever its asset says, one made before keeps its own, and the empty name is the asset's own.
+// a.RigLogic5.ResidencyPolicy, a.RigLogic5.EvictionPolicy and a.RigLogic5.ReadAheadPolicy, read where a residency is made:
+// one made under an enumerator's name takes that value whatever its asset says, one made before keeps its own, and the
+// empty name is the asset's own.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyTheConsoleVariablesOverrideThePolicies,
 	"RigLogic5.RL5.Residency.TheConsoleVariablesOverrideTheAssetsPoliciesOfAResidencyMadeUnderThem",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -6066,7 +6182,7 @@ bool FRL5ResidencyTheConsoleVariablesOverrideThePolicies::RunTest(const FString&
 {
 	using namespace UE::RL5Module::ResidencyTests;
 
-	static constexpr int32 NumAssets = 7;
+	static constexpr int32 NumAssets = 8;
 	URL5SharedRigs* Rigs = GEngine != nullptr ? GEngine->GetEngineSubsystem<URL5SharedRigs>() : nullptr;
 	const FAuthoredRig Authored = AuthorRig(*this, 1u);
 	if (!TestNotNull(TEXT("the shared rigs"), Rigs) || !Authored.Image.IsValid())
@@ -6085,12 +6201,14 @@ bool FRL5ResidencyTheConsoleVariablesOverrideThePolicies::RunTest(const FString&
 		Assets[Index]->bOverrideResidency = true;
 		Assets[Index]->ResidencyPolicy = FPerPlatformDNA3ResidencyPolicy(EDNA3ResidencyPolicy::OnDemand);
 		Assets[Index]->EvictionPolicy = FPerPlatformDNA3EvictionPolicy(EDNA3EvictionPolicy::WhenUnused);
+		Assets[Index]->ReadAheadPolicy = FPerPlatformDNA3ReadAheadPolicy(EDNA3ReadAheadPolicy::Never);
 	}
 	// Asset 5 holds Eager beside WhenUnused: Eager evicts Never; made OnDemand it evicts by its own WhenUnused.
 	Assets[3]->ResidencyPolicy = FPerPlatformDNA3ResidencyPolicy(EDNA3ResidencyPolicy::Eager);
 	Assets[3]->EvictionPolicy = FPerPlatformDNA3EvictionPolicy(EDNA3EvictionPolicy::Never);
 	Assets[5]->ResidencyPolicy = FPerPlatformDNA3ResidencyPolicy(EDNA3ResidencyPolicy::Eager);
 	Assets[6]->EvictionPolicy = FPerPlatformDNA3EvictionPolicy(EDNA3EvictionPolicy::Never);
+	Assets[4]->ReadAheadPolicy = FPerPlatformDNA3ReadAheadPolicy(EDNA3ReadAheadPolicy::WhenMeshStreams);
 	const auto HasPolicies = [](const TSharedPtr<FRL5Residency>& Residency, EDNA3ResidencyPolicy Policy, EDNA3EvictionPolicy Eviction)
 	{
 		return Residency.IsValid() && FRL5SharedRigsTestSeam::GetPolicy(*Residency) == Policy && FRL5SharedRigsTestSeam::GetEviction(*Residency) == Eviction;
@@ -6123,12 +6241,22 @@ bool FRL5ResidencyTheConsoleVariablesOverrideThePolicies::RunTest(const FString&
 			HasPolicies(Rigs->GetResidency(*Assets[6]), EDNA3ResidencyPolicy::OnDemand, EDNA3EvictionPolicy::WhenUnused));
 	}
 	{
+		const FSetByCode WhenMeshStreamsByCode(TEXT("a.RigLogic5.ReadAheadPolicy"), TEXT("WhenMeshStreams"));
+		const TSharedPtr<FRL5Residency> ReadingAhead = Rigs->GetResidency(*Assets[7]);
+		TestTrue(TEXT("a residency made under ReadAheadPolicy WhenMeshStreams reads ahead over a Never asset, its other policies the asset's own"),
+			HasPolicies(ReadingAhead, EDNA3ResidencyPolicy::OnDemand, EDNA3EvictionPolicy::WhenUnused) && FRL5SharedRigsTestSeam::GetReadAhead(*ReadingAhead) == EDNA3ReadAheadPolicy::WhenMeshStreams);
+		TestTrue(TEXT("under ReadAheadPolicy WhenMeshStreams one made before keeps its own Never"),
+			Before.IsValid() && Rigs->GetResidency(*Assets[0]) == Before && FRL5SharedRigsTestSeam::GetReadAhead(*Before) == EDNA3ReadAheadPolicy::Never);
+	}
+	{
 		const FSetByCode OwnResidency(TEXT("a.RigLogic5.ResidencyPolicy"), TEXT(""));
 		const FSetByCode OwnEviction(TEXT("a.RigLogic5.EvictionPolicy"), TEXT(""));
+		const FSetByCode OwnReadAhead(TEXT("a.RigLogic5.ReadAheadPolicy"), TEXT(""));
 		TestTrue(TEXT("under the empty name a residency over an Eager asset is Eager, its eviction Never"),
 			HasPolicies(Rigs->GetResidency(*Assets[3]), EDNA3ResidencyPolicy::Eager, EDNA3EvictionPolicy::Never));
-		TestTrue(TEXT("under the empty name a residency over an OnDemand, WhenUnused asset takes both"),
-			HasPolicies(Rigs->GetResidency(*Assets[4]), EDNA3ResidencyPolicy::OnDemand, EDNA3EvictionPolicy::WhenUnused));
+		const TSharedPtr<FRL5Residency> Own = Rigs->GetResidency(*Assets[4]);
+		TestTrue(TEXT("under the empty name a residency over an OnDemand, WhenUnused, WhenMeshStreams asset takes all three"),
+			HasPolicies(Own, EDNA3ResidencyPolicy::OnDemand, EDNA3EvictionPolicy::WhenUnused) && FRL5SharedRigsTestSeam::GetReadAhead(*Own) == EDNA3ReadAheadPolicy::WhenMeshStreams);
 	}
 	return true;
 }
@@ -6198,7 +6326,7 @@ namespace UE::RL5Module::ResidencyTests
 		TArray<FUnitState> Units;
 	};
 
-	// A residency over Whole asked in Representation under Policy, told LOD 1 at its first NumFramesAtLOD1 frames and LOD 0
+	// A residency over Whole asked in Representation under Policy, LOD 1 reported to it at its first NumFramesAtLOD1 frames and LOD 0
 	// at every frame behind them, its frames ended - every read the source holds landed Done - until its rig stands from
 	// LOD 0 and the frame ends move nothing more.
 	struct FRepresentedRig
@@ -6251,9 +6379,9 @@ namespace UE::RL5Module::ResidencyTests
 		TSharedPtr<FRL5SharedRig> Shared;
 	};
 
-	// Every LogRL5 line of a turn to Source, whatever its verbosity: a line an AddExpectedError matches reaches the output
+	// Every LogRL5 line of a fallback to Source, whatever its verbosity: a line an AddExpectedError matches reaches the output
 	// devices at Verbose.
-	struct FTurnLines final : public FOutputDevice
+	struct FFallbackLines final : public FOutputDevice
 	{
 		virtual void Serialize(const TCHAR* Text, ELogVerbosity::Type, const FName& Category) override
 		{
@@ -6264,6 +6392,29 @@ namespace UE::RL5Module::ResidencyTests
 		}
 
 		TArray<FString> Lines;
+	};
+
+	// Rigs[0]'s and Rigs[1]'s authored fragments, of one asset, as one whole image, and Asked, a configuration whose GUI
+	// mapping names Rigs[0]'s first raw control: the library refuses a GUI mapping that names another object than a GUI,
+	// under either representation, and the Metadata check refuses under Asked a form dumped under no GUI mapping.
+	struct FTwoFragments
+	{
+		bool Build(FAutomationTestBase& Test)
+		{
+			auto DNA = pma::makeScoped<dna3::DNA>(FDNA3ImageTestSeam::GetMemoryResources()->Get(EDNA3MemoryCategory::Scratch));
+			if (!Test.TestTrue(TEXT("the two authored fragments attach"), DNA->attach(AuthorRigFragment(Rigs[0], 1u, 0u, 1u, 0u, TEXT("")))
+				&& DNA->attach(AuthorRigFragment(Rigs[1], 1u, 1u, 1u, 0u, TEXT("b_")))))
+			{
+				return false;
+			}
+			Image = ToImage(Test, *DNA);
+			Asked.GUIMapping = Rigs[0].ControlIds[0];
+			return Image.IsValid();
+		}
+
+		FAuthoredRig Rigs[2];
+		TSharedPtr<FDNA3Image> Image;
+		FRL5Configuration Asked = FRL5Configuration(n2io::PersistentId(), nullptr);
 	};
 }
 
@@ -6318,11 +6469,11 @@ bool FRL5CompiledUnitsARigEvaluatesAsTheRigFromSource::RunTest(const FString& Pa
 }
 
 // The fetches of a window asked in Compiled against its twin asked in Source over the same image, eager and on demand:
-// the twin's, and no turn to Source. An image dumped under another floating point type is fetched as its twin is: its
+// the twin's, and no fallback to Source. An image dumped under another floating point type is fetched as its twin is: its
 // joints and ML compiled units, the Joints Singleton unit among them, are adapted in the storage type the rig runs, half
 // floats widened and floats narrowed, every unit restored; behind the rig's unloads no compiled unit stays resident.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5CompiledUnitsTheFetchCounts,
-	"RigLogic5.RL5.CompiledUnits.AWindowAskedInCompiledFetchesAsItsTwinFromSourceAndNeverTurnsToSource",
+	"RigLogic5.RL5.CompiledUnits.AWindowAskedInCompiledFetchesAsItsTwinFromSourceAndNeverFallsBackToSource",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FRL5CompiledUnitsTheFetchCounts::RunTest(const FString& Parameters)
 {
@@ -6346,12 +6497,12 @@ bool FRL5CompiledUnitsTheFetchCounts::RunTest(const FString& Parameters)
 		const FRL5Residency::FStepRecord& Twin = FRL5SharedRigsTestSeam::GetStepRecord(*Source.Fixture.Residency);
 		if (Policy == EDNA3ResidencyPolicy::Eager)
 		{
-			TestTrue(TEXT("eager: one fetch each, no turn to Source"), Asked.NumFetches == 1u && Twin.NumFetches == 1u && Asked.NumSourceFallbacks == 0u);
+			TestTrue(TEXT("eager: one fetch each, no fallback to Source"), Asked.NumFetches == 1u && Twin.NumFetches == 1u && Asked.NumSourceFallbacks == 0u);
 		}
 		else
 		{
 			// The units filter keeps the source of a chunk no dump reached: no compile waits for it.
-			TestTrue(TEXT("on demand: the twin's fetches, no turn to Source"), Asked.NumFetches == Twin.NumFetches && Asked.NumSourceFallbacks == 0u && Twin.NumSourceFallbacks == 0u);
+			TestTrue(TEXT("on demand: the twin's fetches, no fallback to Source"), Asked.NumFetches == Twin.NumFetches && Asked.NumSourceFallbacks == 0u && Twin.NumSourceFallbacks == 0u);
 		}
 	}
 	FRL5Configuration Other = RunningConfiguration();
@@ -6376,7 +6527,7 @@ bool FRL5CompiledUnitsTheFetchCounts::RunTest(const FString& Parameters)
 	const rl5::Stats Units = Compiled.Shared->GetRigLogic().GetStats();
 	const FRL5Residency::FStepRecord& Asked = FRL5SharedRigsTestSeam::GetStepRecord(*Compiled.Fixture.Residency);
 	TestEqual(TEXT("dumped under another floating point type: the twin's fetches"), Asked.NumFetches, FRL5SharedRigsTestSeam::GetStepRecord(*Source.Fixture.Residency).NumFetches);
-	TestEqual(TEXT("dumped under another floating point type: no turn to Source"), Asked.NumSourceFallbacks, 0u);
+	TestEqual(TEXT("dumped under another floating point type: no fallback to Source"), Asked.NumSourceFallbacks, 0u);
 	TestTrue(TEXT("the dump holds joints or ML compiled units"), Typed.Num() > 0);
 	TestTrue(TEXT("the dump holds compiled units of other modules"), Untyped.Num() > 0);
 	TestTrue(*FString::Printf(TEXT("%s: every joints and ML compiled unit is restored adapted, none refused: %u adapted of %d, %u restored of %d, %u refused"),
@@ -6388,7 +6539,7 @@ bool FRL5CompiledUnitsTheFetchCounts::RunTest(const FString& Parameters)
 }
 
 // An image dumped in Scalar's layout, asked in Compiled on demand by a machine running another set, LOD 1 at its first
-// use and LOD 0 arriving behind it: the twin's fetches over the same image asked in Source, no turn to Source; the rig
+// use and LOD 0 arriving behind it: the twin's fetches over the same image asked in Source, no fallback to Source; the rig
 // standing from LOD 0 restores every unit, none refused, its Joints units adapted, exactly the image's compiled Joints
 // units, the arrival's among them, and evaluates at each LOD bit for bit as the authored image's rig compiled under the
 // running configuration. Not run on a machine running Scalar.
@@ -6422,7 +6573,7 @@ bool FRL5CompiledUnitsAnArrivalOfAnotherLayoutIsAdapted::RunTest(const FString& 
 		return false;
 	}
 	const FRL5Residency::FStepRecord& Asked = FRL5SharedRigsTestSeam::GetStepRecord(*Compiled.Fixture.Residency);
-	TestTrue(TEXT("the twin's fetches, more than the first use's, and no turn to Source"), Asked.NumFetches > 1u
+	TestTrue(TEXT("the twin's fetches, more than the first use's, and no fallback to Source"), Asked.NumFetches > 1u
 		&& Asked.NumFetches == FRL5SharedRigsTestSeam::GetStepRecord(*Source.Fixture.Residency).NumFetches && Asked.NumSourceFallbacks == 0u);
 	const rl5::Stats Units = Compiled.Shared->GetRigLogic().GetStats();
 	const uint32 NumJointsUnits = NumUnitsOf(Dumped->TryLock(), {CompiledJointsUnitType(), CompiledJointsSingletonUnitType()});
@@ -6434,13 +6585,144 @@ bool FRL5CompiledUnitsAnArrivalOfAnotherLayoutIsAdapted::RunTest(const FString& 
 		&& AreTheSameAtEachLOD(EvaluatedAtEachLOD(Compiled.Shared->GetRigLogic()), EvaluatedAtEachLOD(*Twin)));
 }
 
+// A whole dumped image, every compiled unit resident: its rig created at Compiled restores every unit; created at Source
+// it restores none of as many units, and evaluates at each LOD bit for bit as the authored image's rig.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5CompiledUnitsARigCreatedAtSourceRestoresNone,
+	"RigLogic5.RL5.CompiledUnits.ARigCreatedAtSourceOverAWholeDumpedImageRestoresNoneAndEvaluatesAsItsTwinFromSource",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FRL5CompiledUnitsARigCreatedAtSourceRestoresNone::RunTest(const FString& Parameters)
+{
+	using namespace UE::RL5Module::ResidencyTests;
+
+	const FAuthoredRig Authored = AuthorRig(*this, 2u);
+	const TSharedPtr<FDNA3Image> Dumped = Authored.Image.IsValid() ? DumpedImage(*this, *Authored.Image, RunningConfiguration()) : nullptr;
+	if (!Dumped.IsValid())
+	{
+		return false;
+	}
+	const TSharedPtr<FRL5RigLogic> AtCompiled = ValueOrNull(FRL5RigLogic::Create(Dumped->TryLock(), RunningConfiguration(), rl5::UnitRepresentation::Compiled));
+	const TSharedPtr<FRL5RigLogic> AtSource = ValueOrNull(FRL5RigLogic::Create(Dumped->TryLock(), RunningConfiguration(), rl5::UnitRepresentation::Source));
+	const TSharedPtr<FRL5RigLogic> Twin = ValueOrNull(FRL5RigLogic::Create(Authored.Image->TryLock(), RunningConfiguration()));
+	if (!TestTrue(TEXT("the dumped image's rig at each representation and its twin are made"), AtCompiled.IsValid() && AtSource.IsValid() && Twin.IsValid()))
+	{
+		return false;
+	}
+	const rl5::Stats Restored = AtCompiled->GetStats();
+	const rl5::Stats FromSource = AtSource->GetStats();
+	const rl5::Stats OfTwin = Twin->GetStats();
+	TestTrue(*FString::Printf(TEXT("at Compiled every unit restores: of %u units %u restored"), Restored.numUnits, Restored.numRestoredUnits),
+		Restored.numUnits > 0u && Restored.numRestoredUnits == Restored.numUnits);
+	TestTrue(*FString::Printf(TEXT("at Source none restores, of the twin's units: of %u units %u restored, the twin's %u"), FromSource.numUnits, FromSource.numRestoredUnits, OfTwin.numUnits),
+		FromSource.numRestoredUnits == 0u && FromSource.numUnits == OfTwin.numUnits);
+	return TestTrue(TEXT("at Source, at each LOD, bit for bit as the authored image's rig"), AreTheSameAtEachLOD(EvaluatedAtEachLOD(*AtSource), EvaluatedAtEachLOD(*Twin)));
+}
+
+// A whole authored image, no compiled unit listed, whose rig the library refuses under Compiled: its create restored
+// nothing, so its residency creates once, never falls back and logs no fallback; the refusal, Validate's, stands Resident.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5CompiledUnitsAWholeImageOfNoCompiledUnitRefusedNeverFallsBack,
+	"RigLogic5.RL5.CompiledUnits.AWholeImageListingNoCompiledUnitWhoseCreateIsRefusedCreatesOnceAndNeverFallsBack",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FRL5CompiledUnitsAWholeImageOfNoCompiledUnitRefusedNeverFallsBack::RunTest(const FString& Parameters)
+{
+	using namespace UE::RL5Module::ResidencyTests;
+
+	const FAuthoredRig Authored = AuthorRig(*this, 1u, [](dna3::Fragment& Fragment) { AuthorMoreControlsThanSlots(Fragment); });
+	if (!TestTrue(TEXT("the authored image is whole"), Authored.Image.IsValid() && !Authored.Image->IsStreamed()))
+	{
+		return false;
+	}
+	const rl5::Result Refusal = FRL5RigLogic::Validate(Authored.Image->TryLock(), RunningConfiguration(), rl5::UnitRepresentation::Compiled);
+	const rl5::Result Listed = UE::RL5Module::Private::ValidateCompiledUnits(Authored.Image->TryLock(), RunningConfiguration(), rl5::CompiledUnitCheck::Metadata);
+	if (!TestTrue(TEXT("the library refuses its rig under Compiled, and the Metadata check finds no compiled unit listed"), !Refusal && Listed.status == rl5::Status::Ok && Listed.data == 0u))
+	{
+		return false;
+	}
+	AddExpectedError(TEXT("the rig was refused"), EAutomationExpectedErrorFlags::Contains, 1);
+	const TSharedRef<FRL5Residency> Residency = FRL5Residency::Create(Authored.Image.ToSharedRef(), RunningConfiguration(), EDNA3ResidencyPolicy::OnDemand, EDNA3EvictionPolicy::Never, EDNA3ReadAheadPolicy::Never,
+		rl5::UnitRepresentation::Compiled, TEXT("uncooked"));
+	FFallbackLines Fallbacks;
+	GLog->AddOutputDevice(&Fallbacks);
+	for (int32 Frame = 0; Frame < 8 && (Residency->GetRig().Fetch != ERL5ImageFetch::Resident || Residency->HasTaskInFlight()); ++Frame)
+	{
+		Residency->KeepAlive(FRL5MeshLOD{0});
+		WaitUntil([&Residency]() { return !Residency->HasTaskInFlight() || Residency->IsTaskComplete(); });
+		FRL5SharedRigsTestSeam::EndFrame(*Residency, 100.0 + Frame / 64.0);
+	}
+	GLog->RemoveOutputDevice(&Fallbacks);
+	const FRL5Residency::FStepRecord& Record = FRL5SharedRigsTestSeam::GetStepRecord(*Residency);
+	return TestTrue(*FString::Printf(TEXT("no rig, the library's refusal Resident; one first use, %u, %u fallbacks, %d fallback lines, the residency on Compiled"),
+		Record.NumFirstUses, Record.NumSourceFallbacks, Fallbacks.Lines.Num()),
+		!Residency->GetRig().Rig.IsValid() && Residency->GetRig().Result == Refusal && Residency->GetRig().Fetch == ERL5ImageFetch::Resident
+		&& Record.NumFirstUses == 1u && Record.NumSourceFallbacks == 0u && Fallbacks.Lines.IsEmpty()
+		&& FRL5SharedRigsTestSeam::GetRepresentation(*Residency) == rl5::UnitRepresentation::Compiled);
+}
+
+// Whole images of one fragment and of two dumped under no GUI mapping, each asked under Compiled with a GUI mapping that
+// names no GUI: the Metadata check refuses the first fragment's form and the library refuses the rig under either
+// representation. Of one fragment nothing restored: one first use, no fallback. Of two the check reads the first fragment's
+// form alone and the create each fragment's: one fallback to Source and one first use more, where the refusal stands.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5CompiledUnitsAWholeImageOfTwoFragmentsWhoseFirstFormIsRefusedIsAskedAgainUnderSource,
+	"RigLogic5.RL5.CompiledUnits.AWholeImageOfTwoFragmentsWhoseFirstCompiledFormTheMetadataCheckRefusesAsksItsRefusedRigOnceMoreUnderSource",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FRL5CompiledUnitsAWholeImageOfTwoFragmentsWhoseFirstFormIsRefusedIsAskedAgainUnderSource::RunTest(const FString& Parameters)
+{
+	using namespace UE::RL5Module::ResidencyTests;
+
+	pma::MemoryResource* const Scratch = FDNA3ImageTestSeam::GetMemoryResources()->Get(EDNA3MemoryCategory::Scratch);
+	FTwoFragments Two;
+	if (!Two.Build(*this))
+	{
+		return false;
+	}
+	const FAuthoredRig One = AuthorRig(*this, 1u);
+	const TSharedPtr<FDNA3Image> Authored[2] = {One.Image, Two.Image};
+	const FRL5Configuration Dumped = FRL5Configuration(n2io::PersistentId(), nullptr);
+	const FRL5Configuration& Asked = Two.Asked;
+	AddExpectedError(TEXT("the rig was refused"), EAutomationExpectedErrorFlags::Contains, 2);
+	AddExpectedError(TEXT("a compiled unit was refused"), EAutomationExpectedErrorFlags::Contains, 1);
+	for (int32 Each = 0; Each < 2; ++Each)
+	{
+		const int32 NumFragments = Each + 1;
+		const FDNA3CookedImage Cooked = Authored[Each].IsValid() ? FRL5RigLogic::DumpCompiledUnits(Authored[Each]->GetBytes(), Dumped.Resolved(), Scratch) : FDNA3CookedImage();
+		const TSharedPtr<FDNA3Image> Image = Cooked.Bytes.IsEmpty() ? nullptr : FDNA3ImageTestSeam::Load(TArray<uint8>(Cooked.Bytes)).Image;
+		if (!TestTrue(*FString::Printf(TEXT("%d fragment(s): the dump loads, a whole image of that many fragments"), NumFragments),
+			Image.IsValid() && !Image->IsStreamed() && Image->TryLock()->GetDNA().fragments().size() == static_cast<std::size_t>(NumFragments)))
+		{
+			return false;
+		}
+		const rl5::UnitRepresentation Last = Each == 0 ? rl5::UnitRepresentation::Compiled : rl5::UnitRepresentation::Source;
+		const rl5::Result Listed = UE::RL5Module::Private::ValidateCompiledUnits(Image->TryLock(), Asked, rl5::CompiledUnitCheck::Metadata);
+		const rl5::Result Refusal = FRL5RigLogic::Validate(Image->TryLock(), Asked, Last);
+		if (!TestTrue(*FString::Printf(TEXT("%d fragment(s): the Metadata check refuses the form (%s) and the library the rig (%s)"), NumFragments,
+			*UE::RL5Module::Private::DescribeResult(Listed), *UE::RL5Module::Private::DescribeResult(Refusal)), Listed.status != rl5::Status::Ok && !Refusal))
+		{
+			return false;
+		}
+		const TSharedRef<FRL5Residency> Residency = FRL5Residency::Create(Image.ToSharedRef(), Asked, EDNA3ResidencyPolicy::OnDemand, EDNA3EvictionPolicy::Never, EDNA3ReadAheadPolicy::Never,
+			rl5::UnitRepresentation::Compiled, TEXT("cooked"));
+		for (int32 Frame = 0; Frame < 8 && (Residency->GetRig().Fetch != ERL5ImageFetch::Resident || Residency->HasTaskInFlight()); ++Frame)
+		{
+			Residency->KeepAlive(FRL5MeshLOD{0});
+			WaitUntil([&Residency]() { return !Residency->HasTaskInFlight() || Residency->IsTaskComplete(); });
+			FRL5SharedRigsTestSeam::EndFrame(*Residency, 100.0 + Frame / 64.0);
+		}
+		const FRL5Residency::FStepRecord& Record = FRL5SharedRigsTestSeam::GetStepRecord(*Residency);
+		const uint32 NumFallbacks = Each == 0 ? 0u : 1u;
+		TestTrue(*FString::Printf(TEXT("%d fragment(s): no rig, the refusal Resident; %u first uses, %u fallbacks, the residency on %s"), NumFragments, Record.NumFirstUses,
+			Record.NumSourceFallbacks, FRL5SharedRigsTestSeam::GetRepresentation(*Residency) == rl5::UnitRepresentation::Source ? TEXT("Source") : TEXT("Compiled")),
+			!Residency->GetRig().Rig.IsValid() && Residency->GetRig().Result == Refusal && Residency->GetRig().Fetch == ERL5ImageFetch::Resident
+			&& Record.NumFirstUses == 1u + NumFallbacks && Record.NumSourceFallbacks == NumFallbacks && FRL5SharedRigsTestSeam::GetRepresentation(*Residency) == Last);
+	}
+	return true;
+}
+
 // A compiled unit whose bytes the restore refuses, met at the first use (eager) or at the arrival of LOD 0 behind a
 // first use at LOD 1 (on demand: the compile answers NotResident with the restore's status not Ok, waiting for its
-// module's source): the rig is made from source after one fetch more and one turn to Source, its error naming that
+// module's source): the rig is made from source after one fetch more and one fallback to Source, its error naming that
 // status at the arrival, equal bit for bit to its twin from source; the residency stays on Source. The undamaged image
-// met at the same arrival turns nothing.
+// met at the same arrival does not fall back.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5CompiledUnitsARefusedUnitFallsBack,
-	"RigLogic5.RL5.CompiledUnits.ACompiledUnitTheRestoreRefusesTurnsTheResidencyToSourceForOneFetchMore",
+	"RigLogic5.RL5.CompiledUnits.ACompiledUnitTheRestoreRefusesMakesTheResidencyFallBackToSourceForOneFetchMore",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FRL5CompiledUnitsARefusedUnitFallsBack::RunTest(const FString& Parameters)
 {
@@ -6468,7 +6750,7 @@ bool FRL5CompiledUnitsARefusedUnitFallsBack::RunTest(const FString& Parameters)
 		return false;
 	}
 	const FRL5Residency::FStepRecord& Record = FRL5SharedRigsTestSeam::GetStepRecord(*Asked.Fixture.Residency);
-	TestTrue(*FString::Printf(TEXT("one fetch more than the twin's, one turn to Source: %u fetches against the twin's %u, %u turns"), Record.NumFetches, FRL5SharedRigsTestSeam::GetStepRecord(*Twin.Fixture.Residency).NumFetches, Record.NumSourceFallbacks), Record.NumFetches == FRL5SharedRigsTestSeam::GetStepRecord(*Twin.Fixture.Residency).NumFetches + 1u && Record.NumSourceFallbacks == 1u);
+	TestTrue(*FString::Printf(TEXT("one fetch more than the twin's, one fallback to Source: %u fetches against the twin's %u, %u fallbacks"), Record.NumFetches, FRL5SharedRigsTestSeam::GetStepRecord(*Twin.Fixture.Residency).NumFetches, Record.NumSourceFallbacks), Record.NumFetches == FRL5SharedRigsTestSeam::GetStepRecord(*Twin.Fixture.Residency).NumFetches + 1u && Record.NumSourceFallbacks == 1u);
 	TestTrue(TEXT("the residency stays on Source"), FRL5SharedRigsTestSeam::GetRepresentation(*Asked.Fixture.Residency) == rl5::UnitRepresentation::Source);
 	TestTrue(TEXT("the rig's outputs equal the twin's bit for bit at every LOD"), AreTheSameAtEachLOD(EvaluatedAtEachLOD(Asked.Shared->GetRigLogic()), EvaluatedAtEachLOD(Twin.Shared->GetRigLogic())));
 
@@ -6479,24 +6761,24 @@ bool FRL5CompiledUnitsARefusedUnitFallsBack::RunTest(const FString& Parameters)
 	{
 		return false;
 	}
-	FTurnLines Turns;
+	FFallbackLines Fallbacks;
 	FRepresentedRig Arriving;
 	FRepresentedRig ArrivingTwin;
 	FRepresentedRig Undamaged;
 	Arriving.NumFramesAtLOD1 = 4;
 	ArrivingTwin.NumFramesAtLOD1 = 4;
 	Undamaged.NumFramesAtLOD1 = 4;
-	GLog->AddOutputDevice(&Turns);
+	GLog->AddOutputDevice(&Fallbacks);
 	const bool bArrived = Arriving.Run(*this, DamagedAtLOD0, rl5::UnitRepresentation::Compiled, EDNA3ResidencyPolicy::OnDemand);
-	GLog->RemoveOutputDevice(&Turns);
+	GLog->RemoveOutputDevice(&Fallbacks);
 	// In words: the sentence of a status the forged bytes can meet, never its number.
 	bool bInWords = false;
 	for (const rl5::CompilationStatus Status : {rl5::CompilationStatus::Build, rl5::CompilationStatus::Configuration, rl5::CompilationStatus::BlockLayout,
 		rl5::CompilationStatus::Source, rl5::CompilationStatus::Damaged, rl5::CompilationStatus::Content})
 	{
-		bInWords = bInWords || (Turns.Lines.Num() == 1 && Turns.Lines[0].Contains(FString::Printf(TEXT("its compiled form refused: %s"), *UE::RL5Module::Private::DescribeCompilationStatus(Status))));
+		bInWords = bInWords || (Fallbacks.Lines.Num() == 1 && Fallbacks.Lines[0].Contains(FString::Printf(TEXT("its compiled form refused: %s"), *UE::RL5Module::Private::DescribeCompilationStatus(Status))));
 	}
-	TestTrue(TEXT("on demand, the turn at the arrival is one error naming the restore's status in words"), bInWords);
+	TestTrue(TEXT("on demand, the fallback at the arrival is one error naming the restore's status in words"), bInWords);
 	if (!bArrived
 		|| !ArrivingTwin.Run(*this, Authored.Image, rl5::UnitRepresentation::Source, EDNA3ResidencyPolicy::OnDemand)
 		|| !Undamaged.Run(*this, Dumped, rl5::UnitRepresentation::Compiled, EDNA3ResidencyPolicy::OnDemand))
@@ -6505,10 +6787,10 @@ bool FRL5CompiledUnitsARefusedUnitFallsBack::RunTest(const FString& Parameters)
 	}
 	const FRL5Residency::FStepRecord& AtTheArrival = FRL5SharedRigsTestSeam::GetStepRecord(*Arriving.Fixture.Residency);
 	const uint32 NumTwinFetches = FRL5SharedRigsTestSeam::GetStepRecord(*ArrivingTwin.Fixture.Residency).NumFetches;
-	TestTrue(*FString::Printf(TEXT("on demand, at the arrival of LOD 0: one fetch more than the twin's, one turn to Source: %u fetches against the twin's %u, %u turns"), AtTheArrival.NumFetches, NumTwinFetches, AtTheArrival.NumSourceFallbacks),
+	TestTrue(*FString::Printf(TEXT("on demand, at the arrival of LOD 0: one fetch more than the twin's, one fallback to Source: %u fetches against the twin's %u, %u fallbacks"), AtTheArrival.NumFetches, NumTwinFetches, AtTheArrival.NumSourceFallbacks),
 		AtTheArrival.NumFetches == NumTwinFetches + 1u && AtTheArrival.NumSourceFallbacks == 1u && FRL5SharedRigsTestSeam::GetRepresentation(*Arriving.Fixture.Residency) == rl5::UnitRepresentation::Source);
-	TestTrue(TEXT("on demand, the rig turned at the arrival equals its twin's bit for bit at every LOD"), AreTheSameAtEachLOD(EvaluatedAtEachLOD(Arriving.Shared->GetRigLogic()), EvaluatedAtEachLOD(ArrivingTwin.Shared->GetRigLogic())));
-	return TestTrue(TEXT("on demand, the undamaged image's arrival of LOD 0 turns nothing: its residency stays on Compiled"),
+	TestTrue(TEXT("on demand, the rig that fell back at the arrival equals its twin's bit for bit at every LOD"), AreTheSameAtEachLOD(EvaluatedAtEachLOD(Arriving.Shared->GetRigLogic()), EvaluatedAtEachLOD(ArrivingTwin.Shared->GetRigLogic())));
+	return TestTrue(TEXT("on demand, the undamaged image's arrival of LOD 0 does not fall back: its residency stays on Compiled"),
 		FRL5SharedRigsTestSeam::GetStepRecord(*Undamaged.Fixture.Residency).NumSourceFallbacks == 0u && FRL5SharedRigsTestSeam::GetRepresentation(*Undamaged.Fixture.Residency) == rl5::UnitRepresentation::Compiled);
 }
 
@@ -6516,9 +6798,9 @@ bool FRL5CompiledUnitsARefusedUnitFallsBack::RunTest(const FString& Parameters)
 // it lays no group, the delta group table is kept by the fragment's Joints Singleton unit, the cook dumps that unit, and a
 // first use at LOD 1, whose fetch brings no source unit the compiled form covers, restores every unit. Red on RigLogic5
 // 63e78e3f (variant 96): the restore refused the chunk's unit and compiled it from the deltaBlocks unit no fetch brought,
-// so the residency turned to Source with a warning.
+// so the residency fell back to Source with a warning.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5CompiledUnitsACoarsestChunkOfNoGroupRestores,
-	"RigLogic5.RL5.CompiledUnits.ACoarsestChunkOverItsOwnDeltaBlocksOfNoGroupRestoresWithNoTurnToSource",
+	"RigLogic5.RL5.CompiledUnits.ACoarsestChunkOverItsOwnDeltaBlocksOfNoGroupRestoresWithNoFallBackToSource",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FRL5CompiledUnitsACoarsestChunkOfNoGroupRestores::RunTest(const FString& Parameters)
 {
@@ -6550,26 +6832,26 @@ bool FRL5CompiledUnitsACoarsestChunkOfNoGroupRestores::RunTest(const FString& Pa
 		FRepresentedRig Twin;
 		Asked.NumFramesAtLOD1 = 4;
 		Twin.NumFramesAtLOD1 = 4;
-		FTurnLines Turns;
-		GLog->AddOutputDevice(&Turns);
+		FFallbackLines Fallbacks;
+		GLog->AddOutputDevice(&Fallbacks);
 		const bool bStands = Asked.Run(*this, Dumped, rl5::UnitRepresentation::Compiled, Policy);
-		GLog->RemoveOutputDevice(&Turns);
+		GLog->RemoveOutputDevice(&Fallbacks);
 		if (!bStands || !Twin.Run(*this, Authored.Image, rl5::UnitRepresentation::Source, Policy))
 		{
 			return false;
 		}
 		const FRL5Residency::FStepRecord& Record = FRL5SharedRigsTestSeam::GetStepRecord(*Asked.Fixture.Residency);
-		TestTrue(*FString::Printf(TEXT("%s: the compiled form is held: %u turns to Source, %d turn lines, the residency on Compiled"), Named, Record.NumSourceFallbacks, Turns.Lines.Num()),
-			Record.NumSourceFallbacks == 0u && Turns.Lines.IsEmpty() && FRL5SharedRigsTestSeam::GetRepresentation(*Asked.Fixture.Residency) == rl5::UnitRepresentation::Compiled);
+		TestTrue(*FString::Printf(TEXT("%s: the compiled form is held: %u fallbacks to Source, %d fallback lines, the residency on Compiled"), Named, Record.NumSourceFallbacks, Fallbacks.Lines.Num()),
+			Record.NumSourceFallbacks == 0u && Fallbacks.Lines.IsEmpty() && FRL5SharedRigsTestSeam::GetRepresentation(*Asked.Fixture.Residency) == rl5::UnitRepresentation::Compiled);
 		TestTrue(*FString::Printf(TEXT("%s: the rig's outputs equal the twin's bit for bit at every LOD"), Named),
 			AreTheSameAtEachLOD(EvaluatedAtEachLOD(Asked.Shared->GetRigLogic()), EvaluatedAtEachLOD(Twin.Shared->GetRigLogic())));
 	}
 	return true;
 }
 
-// A streamed rig the library refuses for a status other than NotResident, asked in Compiled: one turn to Source and one
+// A streamed rig the library refuses for a status other than NotResident, asked in Compiled: one fallback to Source and one
 // first use more than its twin asked in Source, whose refusal it ends with, its error logged once a residency; a LOD
-// told again asks nothing more.
+// reported again asks nothing more.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5CompiledUnitsARefusedRigIsAskedOnceMoreFromSource,
 	"RigLogic5.RL5.CompiledUnits.ARigTheLibraryRefusesUnderCompiledIsAskedOnceMoreUnderSourceWhereItsRefusalStands",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -6618,12 +6900,12 @@ bool FRL5CompiledUnitsARefusedRigIsAskedOnceMoreFromSource::RunTest(const FStrin
 		!Asked.Rig.IsValid() && !Twin.Rig.IsValid() && Asked.Result.status == rl5::Status::SlotCeilingExceeded && Asked.Result == Twin.Result && Asked.Fetch == Twin.Fetch);
 	const FRL5Residency::FStepRecord& Record = FRL5SharedRigsTestSeam::GetStepRecord(*Fixtures[0].Residency);
 	const FRL5Residency::FStepRecord& TwinRecord = FRL5SharedRigsTestSeam::GetStepRecord(*Fixtures[1].Residency);
-	TestTrue(*FString::Printf(TEXT("one turn to Source and one first use more than the twin's: %u turns, %u first uses against the twin's %u"), Record.NumSourceFallbacks, Record.NumFirstUses, TwinRecord.NumFirstUses),
+	TestTrue(*FString::Printf(TEXT("one fallback to Source and one first use more than the twin's: %u fallbacks, %u first uses against the twin's %u"), Record.NumSourceFallbacks, Record.NumFirstUses, TwinRecord.NumFirstUses),
 		Record.NumSourceFallbacks == 1u && TwinRecord.NumSourceFallbacks == 0u && Record.NumFirstUses == TwinRecord.NumFirstUses + 1u);
 	TestTrue(TEXT("the residency stays on Source"), FRL5SharedRigsTestSeam::GetRepresentation(*Fixtures[0].Residency) == rl5::UnitRepresentation::Source);
 	const uint32 NumFirstUses = Record.NumFirstUses;
 	Fixtures[0].Residency->KeepAlive(FRL5MeshLOD{0});
-	return TestTrue(TEXT("a LOD told again asks nothing more and has the same refusal"),
+	return TestTrue(TEXT("a LOD reported again asks nothing more and has the same refusal"),
 		!FRL5SharedRigsTestSeam::EndFrame(*Fixtures[0].Residency, Now + 1.0) && Record.NumFirstUses == NumFirstUses && Record.NumSourceFallbacks == 1u && Fixtures[0].GetRig().Result == Asked.Result);
 }
 
@@ -6795,13 +7077,13 @@ bool FRL5CompiledUnitsEachCookedJointsLayoutIsTheDumpUnderItsSet::RunTest(const 
 }
 
 // A whole image dumped under the residency's configuration: its first use under Compiled stands, Resident, every unit
-// restored, and tells no unit from source. The same rig dumped under the other rotation type, whose compiled form the
-// Metadata check refuses: the first use stands, every unit compiled from source, told in one Warning naming the check's
-// finding. No Error on either.
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5CompiledUnitsAFirstUseTellsTheMetadataChecksFindingOnceAndOverASoundFormNothing,
-	"RigLogic5.RL5.CompiledUnits.AFirstUseOverAFormTheMetadataCheckRefusesTellsItsFindingInOneWarningAndOverASoundFormNothing",
+// restored, and reports no unit from source. The same rig dumped under a GUI mapping the residency does not name, whose
+// compiled form the Metadata check refuses: the first use stands, every unit compiled from source, reported in one Warning
+// naming the check's finding. No Error on either.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5CompiledUnitsAFirstUseReportsTheMetadataChecksFindingOnceAndOverASoundFormNothing,
+	"RigLogic5.RL5.CompiledUnits.AFirstUseOverAFormTheMetadataCheckRefusesReportsItsFindingInOneWarningAndOverASoundFormNothing",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
-bool FRL5CompiledUnitsAFirstUseTellsTheMetadataChecksFindingOnceAndOverASoundFormNothing::RunTest(const FString& Parameters)
+bool FRL5CompiledUnitsAFirstUseReportsTheMetadataChecksFindingOnceAndOverASoundFormNothing::RunTest(const FString& Parameters)
 {
 	using namespace UE::RL5Module::ResidencyTests;
 
@@ -6812,14 +7094,15 @@ bool FRL5CompiledUnitsAFirstUseTellsTheMetadataChecksFindingOnceAndOverASoundFor
 		rl5::Result Finding;
 	};
 	const double Now = 100.0;
-	const FAuthoredRig Authored = AuthorRig(*this, 2u);
+	n2io::PersistentId GUIMapping;
+	const FAuthoredRig Authored = AuthorRig(*this, 2u, [&GUIMapping](dna3::Fragment& Fragment) { GUIMapping = AuthorGUIMapping(Fragment); });
 	if (!Authored.Image.IsValid())
 	{
 		return false;
 	}
 	const FRL5Configuration Asked = FRL5Configuration(n2io::PersistentId(), nullptr);
 	FRL5Configuration Other = Asked;
-	Other.RotationType = Asked.RotationType == ERL5RotationType::Quaternions ? ERL5RotationType::EulerAngles : ERL5RotationType::Quaternions;
+	Other.GUIMapping = GUIMapping;
 	pma::MemoryResource* const Scratch = FDNA3ImageTestSeam::GetMemoryResources()->Get(EDNA3MemoryCategory::Scratch);
 	const auto FirstUseOf = [this, &Authored, &Asked, Scratch, Now](const FRL5Configuration& Dumped, const TCHAR* Name)
 	{
@@ -6831,7 +7114,7 @@ bool FRL5CompiledUnitsAFirstUseTellsTheMetadataChecksFindingOnceAndOverASoundFor
 			return Made;
 		}
 		Made.Finding = UE::RL5Module::Private::ValidateCompiledUnits(Image->TryLock(), Asked, rl5::CompiledUnitCheck::Metadata);
-		const TSharedRef<FRL5Residency> Residency = FRL5Residency::Create(Image.ToSharedRef(), Asked, EDNA3ResidencyPolicy::OnDemand, EDNA3EvictionPolicy::Never, rl5::UnitRepresentation::Compiled, Name);
+		const TSharedRef<FRL5Residency> Residency = FRL5Residency::Create(Image.ToSharedRef(), Asked, EDNA3ResidencyPolicy::OnDemand, EDNA3EvictionPolicy::Never, EDNA3ReadAheadPolicy::Never, rl5::UnitRepresentation::Compiled, Name);
 		Residency->KeepAlive(FRL5MeshLOD{0});
 		const bool bEnded = WaitUntil([&Residency]() { return Residency->IsTaskComplete(); }) && FRL5SharedRigsTestSeam::EndFrame(*Residency, Now);
 		const TSharedPtr<FRL5SharedRig> Rig = Residency->GetRig().Rig;
@@ -6844,7 +7127,7 @@ bool FRL5CompiledUnitsAFirstUseTellsTheMetadataChecksFindingOnceAndOverASoundFor
 	};
 	const FLoggedLines FromSource(TEXT(" units compile from source: "));
 	const FFirstUse Sound = FirstUseOf(Asked, TEXT("sound"));
-	TestTrue(*FString::Printf(TEXT("a sound form: the Metadata check accepts it, the rig stands Resident, every unit restored (%u of %u), no unit told from source (%d lines)"),
+	TestTrue(*FString::Printf(TEXT("a sound form: the Metadata check accepts it, the rig stands Resident, every unit restored (%u of %u), no unit reported from source (%d lines)"),
 		Sound.Units.numRestoredUnits, Sound.Units.numUnits, FromSource.Lines.Num()),
 		Sound.Finding.status == rl5::Status::Ok && Sound.Finding.data > 0u && Sound.bResident && Sound.Units.numUnits > 0u
 		&& Sound.Units.numRestoredUnits == Sound.Units.numUnits && FromSource.Lines.IsEmpty());
@@ -6852,7 +7135,7 @@ bool FRL5CompiledUnitsAFirstUseTellsTheMetadataChecksFindingOnceAndOverASoundFor
 	const FFirstUse Refused = FirstUseOf(Other, TEXT("refused"));
 	const FString Line = FString::Printf(TEXT("refused: %u of its %u units compile from source: %s"), Refused.Units.numUnits, Refused.Units.numUnits,
 		*UE::RL5Module::Private::DescribeResult(Refused.Finding));
-	TestTrue(*FString::Printf(TEXT("a form of the other rotation type: the Metadata check refuses it (%s), the rig stands Resident, no unit restored (%u of %u), one Warning naming the finding (%d lines)"),
+	TestTrue(*FString::Printf(TEXT("a form of another GUI mapping: the Metadata check refuses it (%s), the rig stands Resident, no unit restored (%u of %u), one Warning naming the finding (%d lines)"),
 		*UE::RL5Module::Private::DescribeResult(Refused.Finding), Refused.Units.numRestoredUnits, Refused.Units.numUnits, FromSource.Lines.Num()),
 		Refused.Finding.status == rl5::Status::CompiledUnitRefused && Refused.Finding.data == static_cast<std::size_t>(rl5::CompilationStatus::Configuration)
 		&& Refused.bResident && Refused.Units.numUnits > 0u && Refused.Units.numRestoredUnits == 0u && FromSource.Lines.Num() == 1 && FromSource.Lines[0].Contains(Line)
@@ -6935,10 +7218,10 @@ bool FRL5ResidencyARigReadAndNotTakenIsStillNobodys::RunTest(const FString& Para
 
 // A collection that prunes no holder of the rig changes nothing a Bind finds: the purge behind it leaves the bind
 // generation, so no node takes Bind's slow path for it.
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyACollectionThatPrunesNothingLeavesTheBindGeneration,
-	"RigLogic5.RL5.Residency.ACollectionThatPrunesNothingLeavesTheBindGeneration",
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyACollectionThatPrunesNothingAsksNoRebind,
+	"RigLogic5.RL5.Residency.ACollectionThatPrunesNothingAsksNoRebind",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
-bool FRL5ResidencyACollectionThatPrunesNothingLeavesTheBindGeneration::RunTest(const FString& Parameters)
+bool FRL5ResidencyACollectionThatPrunesNothingAsksNoRebind::RunTest(const FString& Parameters)
 {
 	using namespace UE::RL5Module::ResidencyTests;
 
@@ -6952,19 +7235,19 @@ bool FRL5ResidencyACollectionThatPrunesNothingLeavesTheBindGeneration::RunTest(c
 	Meshes.BuildSkeletalMesh(Unprefixed);
 	FRL5Residency& Residency = *On.Fixture.Residency;
 	On.Shared->GetMapping(*Meshes.Mesh, ERL5NameCheck::Skip);
-	const uint32 GenerationAhead = FRL5SharedRigsTestSeam::GetBindGeneration(Residency);
+	const uint32 RebindsAskedAhead = FRL5SharedRigsTestSeam::GetNumRebindsAsked(Residency);
 	CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
 	Residency.Purge();
-	TestTrue(TEXT("the mesh lives and its holder stands: the purge leaves the bind generation"),
-		Meshes.Mesh.IsValid() && FRL5SharedRigsTestSeam::GetNumLiveHolders(*On.Shared) == 1 && FRL5SharedRigsTestSeam::GetBindGeneration(Residency) == GenerationAhead);
+	TestTrue(TEXT("the mesh lives and its holder stands: the purge asks no rebind"),
+		Meshes.Mesh.IsValid() && FRL5SharedRigsTestSeam::GetNumLiveHolders(*On.Shared) == 1 && FRL5SharedRigsTestSeam::GetNumRebindsAsked(Residency) == RebindsAskedAhead);
 	return true;
 }
 
-// A collection that prunes a holder of the rig - its mesh collected - advances the bind generation at the purge behind it.
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyACollectionThatPrunesAHolderAdvancesTheBindGeneration,
-	"RigLogic5.RL5.Residency.ACollectionThatPrunesAHolderAdvancesTheBindGeneration",
+// A collection that prunes a holder of the rig - its mesh collected - asks a rebind at the purge behind it.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyACollectionThatPrunesAHolderAsksARebind,
+	"RigLogic5.RL5.Residency.ACollectionThatPrunesAHolderAsksARebind",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
-bool FRL5ResidencyACollectionThatPrunesAHolderAdvancesTheBindGeneration::RunTest(const FString& Parameters)
+bool FRL5ResidencyACollectionThatPrunesAHolderAsksARebind::RunTest(const FString& Parameters)
 {
 	using namespace UE::RL5Module::ResidencyTests;
 
@@ -6980,11 +7263,38 @@ bool FRL5ResidencyACollectionThatPrunesAHolderAdvancesTheBindGeneration::RunTest
 	On.Shared->GetMapping(*Meshes.Mesh, ERL5NameCheck::Skip);
 	const TWeakObjectPtr<USkeletalMesh> Mesh = Meshes.Mesh.Get();
 	Meshes.Mesh.Reset();
-	const uint32 GenerationAhead = FRL5SharedRigsTestSeam::GetBindGeneration(Residency);
+	const uint32 RebindsAskedAhead = FRL5SharedRigsTestSeam::GetNumRebindsAsked(Residency);
 	CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
 	Residency.Purge();
-	TestTrue(TEXT("the mesh is collected: the purge prunes its holder and advances the bind generation"),
-		!Mesh.IsValid() && FRL5SharedRigsTestSeam::GetBindGeneration(Residency) != GenerationAhead);
+	TestTrue(TEXT("the mesh is collected: the purge prunes its holder and asks a rebind"),
+		!Mesh.IsValid() && FRL5SharedRigsTestSeam::GetNumRebindsAsked(Residency) != RebindsAskedAhead);
+	return true;
+}
+
+// The frame end's walk over the residencies, over a copy it keeps from frame to frame, holds none of them behind it: a
+// residency's references behind the frame end are those ahead of it.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyAFrameEndsWalkHoldsNoResidencyBehindIt,
+	"RigLogic5.RL5.Residency.AFrameEndsWalkHoldsNoResidencyBehindIt",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FRL5ResidencyAFrameEndsWalkHoldsNoResidencyBehindIt::RunTest(const FString& Parameters)
+{
+	using namespace UE::RL5Module::ResidencyTests;
+
+	URL5SharedRigs* Rigs = GEngine != nullptr ? GEngine->GetEngineSubsystem<URL5SharedRigs>() : nullptr;
+	const FAuthoredRig Authored = AuthorRig(*this, 2u);
+	const TStrongObjectPtr<UDNA3Asset> Asset(NewObject<UDNA3Asset>(GetTransientPackage(), NAME_None, RF_Transient));
+	if (!TestNotNull(TEXT("the shared rigs"), Rigs) || !Authored.Image.IsValid() || !TestTrue(TEXT("an asset takes the authored image"), Asset->Import(Authored.Image.ToSharedRef())))
+	{
+		return false;
+	}
+	const TSharedPtr<FRL5Residency> Residency = Rigs->GetResidency(*Asset);
+	if (!TestTrue(TEXT("the asset's residency"), Residency.IsValid()))
+	{
+		return false;
+	}
+	const int32 NumReferencesAhead = Residency.GetSharedReferenceCount();
+	FRL5SharedRigsTestSeam::AdvanceFrameEnd(*Rigs, FPlatformTime::Seconds());
+	TestEqual(TEXT("behind the frame end the residency's references are those ahead of it"), Residency.GetSharedReferenceCount(), NumReferencesAhead);
 	return true;
 }
 
@@ -6996,17 +7306,6 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyTheStatsAreWhatTheCommandPrints,
 bool FRL5ResidencyTheStatsAreWhatTheCommandPrints::RunTest(const FString& Parameters)
 {
 	using namespace UE::RL5Module::ResidencyTests;
-
-	struct FCapturedLines final : public FOutputDevice
-	{
-		virtual void Serialize(const TCHAR* Line, ELogVerbosity::Type, const FName&) override
-		{
-			Text += Line;
-			Text += TEXT("\n");
-		}
-
-		FString Text;
-	};
 
 	URL5SharedRigs* Rigs = GEngine != nullptr ? GEngine->GetEngineSubsystem<URL5SharedRigs>() : nullptr;
 	const FAuthoredRig Authored = AuthorRig(*this, 2u);
@@ -7022,31 +7321,32 @@ bool FRL5ResidencyTheStatsAreWhatTheCommandPrints::RunTest(const FString& Parame
 		return false;
 	}
 	Residency->KeepAlive(FRL5MeshLOD{0});
-	Residency->Finish(FPlatformTime::Seconds(), nullptr);
+	Residency->Finish(FPlatformTime::Seconds(), FPlatformTime::Seconds(), nullptr);
 	const TOptional<FRL5ResidencyStats> Stats = UE::RL5Module::GetResidencyStats(*Asset);
 	const TSharedPtr<FRL5SharedRig> Rig = Residency->GetRig().Rig;
 	if (!TestTrue(TEXT("the stats of the asset with a rig"), Stats.IsSet() && Rig.IsValid()))
 	{
 		return false;
 	}
-	TestTrue(TEXT("the stats are the residency's state: the LOD told in use, the rig's LODs, nothing in flight"),
+	TestTrue(TEXT("the stats are the residency's state: the LOD reported in use, the rig's LODs, nothing in flight"),
 		Stats->MinMeshLODInUse == 0 && Stats->FirstResidentRigLOD == static_cast<int32>(Rig->GetFirstLOD().Value) && Stats->NumRigLODs == static_cast<int32>(Rig->GetRigLogic().GetLibraryRig().lods().length())
 		&& !Stats->bTaskInFlight && !Stats->bFetchInFlight);
-	FCapturedLines Captured;
-	IConsoleManager::Get().ProcessUserConsoleInput(TEXT("a.RigLogic5.ListResidencies"), Captured, nullptr);
+	FPrintedLines Printed;
+	IConsoleManager::Get().ProcessUserConsoleInput(TEXT("a.RigLogic5.ListResidencies"), Printed, nullptr);
+	const FString Listing = FString::Join(Printed.Lines, TEXT("\n"));
 	TestTrue(TEXT("the command prints the asset's line with the stats' finest LOD in use"),
-		Captured.Text.Contains(FString::Printf(TEXT("%s: "), *Asset->GetPathName())) && Captured.Text.Contains(FString::Printf(TEXT("finest LOD in use %d"), Stats->MinMeshLODInUse)));
+		Listing.Contains(FString::Printf(TEXT("%s: "), *Asset->GetPathName())) && Listing.Contains(FString::Printf(TEXT("finest LOD in use %d"), Stats->MinMeshLODInUse)));
 	return true;
 }
 
 
-// An ended pass of an arrival changes a standing rig, so no telling takes it: behind each pass's end the node's telling
+// An ended pass of an arrival changes a standing rig, so no report takes it: behind each pass's end the node's report
 // leaves the task in flight, the rig's first LOD and the number of publishes as they stand; the frames' ends take the
 // passes, and the publish moves both.
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyNoTellingTakesAnEndedArrivalPass,
-	"RigLogic5.RL5.Residency.NoTellingTakesAnEndedArrivalPassTheFrameEndsTakeItsPublish",
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyNoReportTakesAnEndedArrivalPass,
+	"RigLogic5.RL5.Residency.NoReportTakesAnEndedArrivalPassTheFrameEndsTakeItsPublish",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
-bool FRL5ResidencyNoTellingTakesAnEndedArrivalPass::RunTest(const FString& Parameters)
+bool FRL5ResidencyNoReportTakesAnEndedArrivalPass::RunTest(const FString& Parameters)
 {
 	using namespace UE::RL5Module::ResidencyTests;
 
@@ -7060,8 +7360,8 @@ bool FRL5ResidencyNoTellingTakesAnEndedArrivalPass::RunTest(const FString& Param
 	On.KeepAlive(FRL5MeshLOD{0});
 	FRL5SharedRigsTestSeam::WaitForTheIssue(Residency);
 	On.Fixture.Held->Release([](int32) { return EStatus::Done; });
-	bool bNoTellingTook = true;
-	int32 NumTellingsBehindAnEnd = 0;
+	bool bNoReportTook = true;
+	int32 NumReportsBehindAnEnd = 0;
 	for (int32 Frame = 1; Frame < 32 && FRL5SharedRigsTestSeam::GetStepRecord(Residency).NumPublishes == NumPublishesAhead; ++Frame)
 	{
 		On.WaitForTheTask();
@@ -7069,26 +7369,26 @@ bool FRL5ResidencyNoTellingTakesAnEndedArrivalPass::RunTest(const FString& Param
 		On.KeepAlive();
 		if (bEnded)
 		{
-			++NumTellingsBehindAnEnd;
-			bNoTellingTook &= Residency.HasTaskInFlight() && FRL5SharedRigsTestSeam::GetStepRecord(Residency).NumPublishes == NumPublishesAhead
+			++NumReportsBehindAnEnd;
+			bNoReportTook &= Residency.HasTaskInFlight() && FRL5SharedRigsTestSeam::GetStepRecord(Residency).NumPublishes == NumPublishesAhead
 				&& Residency.GetRig().Rig.IsValid() && Residency.GetRig().Rig->GetFirstLOD().Value == 1u;
 		}
 		On.EndFrameAt(Frame);
 	}
-	TestTrue(TEXT("behind every pass's end the telling takes nothing: the task in flight, the rig's first LOD 1, no publish"), bNoTellingTook && NumTellingsBehindAnEnd > 0);
+	TestTrue(TEXT("behind every pass's end the report takes nothing: the task in flight, the rig's first LOD 1, no publish"), bNoReportTook && NumReportsBehindAnEnd > 0);
 	TestTrue(TEXT("the frames' ends take the passes: one publish, the rig's first LOD 0"),
 		FRL5SharedRigsTestSeam::GetStepRecord(Residency).NumPublishes == NumPublishesAhead + 1u && Residency.GetRig().Rig.IsValid() && Residency.GetRig().Rig->GetFirstLOD().Value == 0u);
 	return true;
 }
 
-// Twin histories of a first use whose fetch fails, and of one whose fetch is cancelled: taken by the telling behind the
+// Twin histories of a first use whose fetch fails, and of one whose fetch is cancelled: taken by the report behind the
 // task's end and taken by the frame's end leave the same numbers in the step record, the same warning line, the same
 // resident units, Failed with no rig, and the same retry: nothing fetched within the retry delay, the one fetch again
 // behind it.
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyAMissTakenByATellingIsTheFrameEndsTwin,
-	"RigLogic5.RL5.Residency.AFailedOrCancelledFirstUseTakenByATellingLeavesWhatTheFrameEndsTakeLeaves",
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyAMissTakenByAReportIsTheFrameEndsTwin,
+	"RigLogic5.RL5.Residency.AFailedOrCancelledFirstUseTakenByAReportLeavesWhatTheFrameEndsTakeLeaves",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
-bool FRL5ResidencyAMissTakenByATellingIsTheFrameEndsTwin::RunTest(const FString& Parameters)
+bool FRL5ResidencyAMissTakenByAReportIsTheFrameEndsTwin::RunTest(const FString& Parameters)
 {
 	using namespace UE::RL5Module::ResidencyTests;
 
@@ -7104,35 +7404,35 @@ bool FRL5ResidencyAMissTakenByATellingIsTheFrameEndsTwin::RunTest(const FString&
 	{
 		const TCHAR* Why = Status == EStatus::Failed ? TEXT("failed") : TEXT("was cancelled");
 		AddExpectedErrorPlain(FString::Printf(TEXT("held: the DNA3 asset's image did not arrive: the fetch of its units %s"), Why), EAutomationExpectedErrorFlags::Contains, 2);
-		FHeldResidency AtATelling;
+		FHeldResidency AtAReport;
 		FHeldResidency AtAFrameEnd;
-		if (!AtATelling.Build(*this) || !AtAFrameEnd.Build(*this))
+		if (!AtAReport.Build(*this) || !AtAFrameEnd.Build(*this))
 		{
 			return false;
 		}
 		const double Now = FPlatformTime::Seconds();
-		for (FHeldResidency* Each : {&AtATelling, &AtAFrameEnd})
+		for (FHeldResidency* Each : {&AtAReport, &AtAFrameEnd})
 		{
 			Each->Residency->KeepAlive(FRL5MeshLOD{0});
 			FRL5SharedRigsTestSeam::EndFrame(*Each->Residency, Now);
 		}
-		const bool bLaunched = AtATelling.Residency->HasTaskInFlight() && AtAFrameEnd.Residency->HasTaskInFlight() && AtATelling.Held->NumHeld() > 0 && AtAFrameEnd.Held->NumHeld() > 0;
-		// The frame end's twin: told ahead of the task's end, taken by the frame's end.
+		const bool bLaunched = AtAReport.Residency->HasTaskInFlight() && AtAFrameEnd.Residency->HasTaskInFlight() && AtAReport.Held->NumHeld() > 0 && AtAFrameEnd.Held->NumHeld() > 0;
+		// The frame end's twin: reported ahead of the task's end, taken by the frame's end.
 		AtAFrameEnd.Residency->KeepAlive(FRL5MeshLOD{0});
 		AtAFrameEnd.Held->Release([Status](int32) { return Status; });
 		const bool bFrameEndTook = AtAFrameEnd.TaskEnds() && FRL5SharedRigsTestSeam::EndFrame(*AtAFrameEnd.Residency, Now) && !AtAFrameEnd.Residency->HasTaskInFlight();
-		// The telling's twin: told behind the task's end, which takes it.
-		AtATelling.Held->Release([Status](int32) { return Status; });
-		const bool bEnded = AtATelling.TaskEnds();
-		AtATelling.Residency->KeepAlive(FRL5MeshLOD{0});
-		const bool bTellingTook = bEnded && !AtATelling.Residency->HasTaskInFlight();
-		FRL5SharedRigsTestSeam::EndFrame(*AtATelling.Residency, Now);
-		TestTrue(*FString::Printf(TEXT("a fetch that %s: the telling behind the task's end takes the miss, the frame's end takes its twin's"), Why), bLaunched && bTellingTook && bFrameEndTook);
+		// The report's twin: reported behind the task's end, which takes it.
+		AtAReport.Held->Release([Status](int32) { return Status; });
+		const bool bEnded = AtAReport.TaskEnds();
+		AtAReport.Residency->KeepAlive(FRL5MeshLOD{0});
+		const bool bReportTook = bEnded && !AtAReport.Residency->HasTaskInFlight();
+		FRL5SharedRigsTestSeam::EndFrame(*AtAReport.Residency, Now);
+		TestTrue(*FString::Printf(TEXT("a fetch that %s: the report behind the task's end takes the miss, the frame's end takes its twin's"), Why), bLaunched && bReportTook && bFrameEndTook);
 		TestTrue(*FString::Printf(TEXT("a fetch that %s: both Failed with no rig, the same numbers in the step record, the same resident units"), Why),
-			AtATelling.GetRig().Fetch == ERL5ImageFetch::Failed && AtAFrameEnd.GetRig().Fetch == ERL5ImageFetch::Failed && !AtATelling.GetRig().Rig.IsValid() && !AtAFrameEnd.GetRig().Rig.IsValid()
-			&& SameNumbers(FRL5SharedRigsTestSeam::GetStepRecord(*AtATelling.Residency), FRL5SharedRigsTestSeam::GetStepRecord(*AtAFrameEnd.Residency)) && AtATelling.NumReady() == AtAFrameEnd.NumReady());
+			AtAReport.GetRig().Fetch == ERL5ImageFetch::Failed && AtAFrameEnd.GetRig().Fetch == ERL5ImageFetch::Failed && !AtAReport.GetRig().Rig.IsValid() && !AtAFrameEnd.GetRig().Rig.IsValid()
+			&& SameNumbers(FRL5SharedRigsTestSeam::GetStepRecord(*AtAReport.Residency), FRL5SharedRigsTestSeam::GetStepRecord(*AtAFrameEnd.Residency)) && AtAReport.NumReady() == AtAFrameEnd.NumReady());
 		bool bRetries = true;
-		for (FHeldResidency* Each : {&AtATelling, &AtAFrameEnd})
+		for (FHeldResidency* Each : {&AtAReport, &AtAFrameEnd})
 		{
 			Each->Residency->KeepAlive(FRL5MeshLOD{0});
 			FRL5SharedRigsTestSeam::EndFrame(*Each->Residency, Now + 0.5 * Each->RetryDelay);
@@ -7148,12 +7448,12 @@ bool FRL5ResidencyAMissTakenByATellingIsTheFrameEndsTwin::RunTest(const FString&
 	return true;
 }
 
-// On demand, two LODs told in one frame issue nothing at the tellings: the frame's end issues ONE fetch and launches the
+// On demand, two LODs reported in one frame issue nothing at the reports: the frame's end issues ONE fetch and launches the
 // first use behind it, and the rig it makes is the finer LOD's.
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyTwoLODsToldInAFrameFetchOnceAtItsEnd,
-	"RigLogic5.RL5.Residency.TwoLODsToldInOneFrameAreOneFetchAtTheFramesEndTheFinerLODsWindow",
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyTwoLODsReportedInAFrameFetchOnceAtItsEnd,
+	"RigLogic5.RL5.Residency.TwoLODsReportedInOneFrameAreOneFetchAtTheFramesEndTheFinerLODsWindow",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
-bool FRL5ResidencyTwoLODsToldInAFrameFetchOnceAtItsEnd::RunTest(const FString& Parameters)
+bool FRL5ResidencyTwoLODsReportedInAFrameFetchOnceAtItsEnd::RunTest(const FString& Parameters)
 {
 	using namespace UE::RL5Module::ResidencyTests;
 
@@ -7166,11 +7466,11 @@ bool FRL5ResidencyTwoLODsToldInAFrameFetchOnceAtItsEnd::RunTest(const FString& P
 	FRL5Residency& Residency = *Fixture.Residency;
 	Residency.KeepAlive(FRL5MeshLOD{2});
 	Residency.KeepAlive(FRL5MeshLOD{1});
-	const bool bNothingAtTheTellings = Fixture.Held->NumFlushes == 0 && !Residency.HasTaskInFlight();
+	const bool bNothingAtTheReports = Fixture.Held->NumFlushes == 0 && !Residency.HasTaskInFlight();
 	FRL5SharedRigsTestSeam::EndFrame(Residency, Now);
 	FRL5SharedRigsTestSeam::WaitForTheIssue(Residency);
-	TestTrue(TEXT("the tellings issue nothing; the frame's end issues one fetch and launches the first use behind it"),
-		bNothingAtTheTellings && Residency.HasTaskInFlight() && Fixture.Held->NumFlushes == 1 && FRL5SharedRigsTestSeam::GetStepRecord(Residency).NumFetches == 1u);
+	TestTrue(TEXT("the reports issue nothing; the frame's end issues one fetch and launches the first use behind it"),
+		bNothingAtTheReports && Residency.HasTaskInFlight() && Fixture.Held->NumFlushes == 1 && FRL5SharedRigsTestSeam::GetStepRecord(Residency).NumFetches == 1u);
 	Fixture.Held->Release([](int32) { return EStatus::Done; });
 	const bool bEnded = Fixture.TaskEnds();
 	FRL5SharedRigsTestSeam::EndFrame(Residency, Now);
@@ -7288,12 +7588,12 @@ bool FRL5ResidencyATestsEndAnswersTheReadsItLeftHeld::RunTest(const FString& Par
 		!Residency->HasTaskInFlight() && Residency->GetRig().Fetch == ERL5ImageFetch::Failed && !Residency->GetRig().Rig.IsValid());
 	return true;
 }
-// Evaluated and not updated under WhenUnused, a node bound at mesh LOD 0 of a streamed rig of two LODs: the first
-// evaluation behind the frame's end that retires LOD 0 finds its LOD retired and evaluates at LOD 1, the first the rig
-// holds resident, with a second input fill and library call - ONE evaluation in the record, its instance rebound once
-// and its pose cached twice, LOD 1's written joints written, the source pose bit for bit.
+// Evaluated and not updated under WhenUnused, a node bound at mesh LOD 0 of a streamed rig of two LODs: the frame's end
+// that retires LOD 0 publishes the mapping from LOD 1 and binds the node to it; the first evaluation behind takes it and
+// evaluates at LOD 1, the first the rig holds resident - ONE evaluation in the record, the mapping swapped once, its
+// instance rebound once and its pose cached once, LOD 1's written joints written, the source pose bit for bit.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyAnEvaluationAtTheNextResidentLODIsOneEvaluation,
-	"RigLogic5.RL5.Residency.AnEvaluationThatFindsItsLODRetiredAndEvaluatesAtTheNextResidentLODIsOneEvaluation",
+	"RigLogic5.RL5.Residency.AnEvaluationBehindTheFrameEndThatRetiresItsLODTakesTheMappingPublishedThereAndEvaluatesAtTheNextResidentLODInOneEvaluation",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FRL5ResidencyAnEvaluationAtTheNextResidentLODIsOneEvaluation::RunTest(const FString& Parameters)
 {
@@ -7323,7 +7623,7 @@ bool FRL5ResidencyAnEvaluationAtTheNextResidentLODIsOneEvaluation::RunTest(const
 	{
 		return false;
 	}
-	const double Now = FPlatformTime::Seconds();
+	const double Now = FApp::GetCurrentTime();
 	Fixture.Tick();
 	EndFrames(*Stored.Asset, Now);
 	const bool bLanded = WaitUntil([&Streamed]() { return !Streamed->HasFetchInFlight(); });
@@ -7352,7 +7652,7 @@ bool FRL5ResidencyAnEvaluationAtTheNextResidentLODIsOneEvaluation::RunTest(const
 	{
 		Each.NormalizeRotation();
 	}
-	// The frames' ends with no update, LOD 0 told no more, until one retires it: no evaluation runs between them.
+	// The frames' ends with no update, LOD 0 reported no more, until one retires it: no evaluation runs between them.
 	const double Step = 0.25;
 	const int32 NumFrames = static_cast<int32>(2.0 * EvictionDelayInSeconds() / Step) + 1;
 	bool bRetired = false;
@@ -7377,14 +7677,15 @@ bool FRL5ResidencyAnEvaluationAtTheNextResidentLODIsOneEvaluation::RunTest(const
 	const auto Ahead = FRL5SharedRigsTestSeam::GetEvaluationRecord(Node);
 	Fixture.Evaluate();
 	const auto Behind = FRL5SharedRigsTestSeam::GetEvaluationRecord(Node);
-	// The retire's schedule swapped LOD 0's plan out and advanced the generation: the evaluation
-	// rebinds and caches the pose at LOD 0 first, then finds LOD 0 retired and caches it again at LOD 1.
+	// The retire's schedule swapped LOD 0's plan out and advanced the generation, and its publish, bound by that frame end,
+	// mapped the mesh from LOD 1: the evaluation takes that mapping, rebinds and caches the pose at LOD 1 alone.
 	TestEqual(TEXT("the evaluation went to rig LOD 1"), Node.GetRigLOD(), 1);
+	TestEqual(TEXT("it took the mapping the retire's frame end bound, once"), Behind.NumSwaps, Ahead.NumSwaps + 1u);
 	TestEqual(TEXT("it rebound the instance once, behind the retire's advance of the generation"), Behind.NumRebinds, Ahead.NumRebinds + 1u);
-	TestEqual(TEXT("it cached the pose twice: behind the rebind, then at the next resident LOD"), Behind.NumCachePoses, Ahead.NumCachePoses + 2u);
+	TestEqual(TEXT("it cached the pose once, at the next resident LOD"), Behind.NumCachePoses, Ahead.NumCachePoses + 1u);
 	TestEqual(TEXT("the retry is one evaluation"), Behind.NumEvaluations, Ahead.NumEvaluations + 1u);
 	TestEqual(TEXT("it wrote LOD 1's written joints once"), Behind.NumWrittenJoints - Ahead.NumWrittenJoints, NumWrittenAtLOD1);
-	TestTrue(TEXT("its two fills and calls add into the one evaluation's stages"), Behind.ReadInputsSeconds >= Ahead.ReadInputsSeconds && Behind.EvaluateRigSeconds >= Ahead.EvaluateRigSeconds);
+	TestTrue(TEXT("its fill and call add into the one evaluation's stages"), Behind.ReadInputsSeconds >= Ahead.ReadInputsSeconds && Behind.EvaluateRigSeconds >= Ahead.EvaluateRigSeconds);
 	bool bSourcePose = Fixture.BoneSpace.Num() == SourcePose.Num();
 	for (int32 Bone = 0; bSourcePose && Bone < SourcePose.Num(); ++Bone)
 	{
@@ -7392,6 +7693,113 @@ bool FRL5ResidencyAnEvaluationAtTheNextResidentLODIsOneEvaluation::RunTest(const
 		bSourcePose = Actual.GetTranslation() == SourcePose[Bone].GetTranslation() && Actual.GetRotation() == SourcePose[Bone].GetRotation() && Actual.GetScale3D() == SourcePose[Bone].GetScale3D();
 	}
 	TestTrue(TEXT("LOD 1 writes nothing of this rig: the source pose, bit for bit"), bSourcePose);
+	return true;
+}
+
+// The evaluation's retry at the next resident LOD, reached by a node past its threshold within the eviction delay, which
+// keeps the mapping it holds: under WhenUnused, a streamed rig of two LODs whole from LOD 0, the node at mesh LOD 1 under
+// LODThreshold 1 and LOD 0 reported no more, the node past the threshold at LODThreshold 0. The frame ends past LOD 0's delay
+// and within the node's retire LOD 0 and publish the mapping from LOD 1, whose bind the node's bound node waits out past its
+// threshold. Back within it at mesh LOD 0 ahead of any frame end, the node's evaluation caches the pose at rig LOD 0 of
+// the mapping it holds, finds it retired and evaluates at LOD 1 - one evaluation, the pose cached twice, no mapping
+// swapped, the instance rebound once, LOD 1's written joints written.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyANodeBackWithinItsThresholdRetriesAtTheNextResidentLOD,
+	"RigLogic5.RL5.Residency.ANodeBackWithinItsThresholdAheadOfTheBindOfARetiresPublishEvaluatesAtTheNextResidentLODInOneEvaluation",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FRL5ResidencyANodeBackWithinItsThresholdRetriesAtTheNextResidentLOD::RunTest(const FString& Parameters)
+{
+	using namespace UE::RL5Module::ResidencyTests;
+
+	URL5SharedRigs* Rigs = GEngine != nullptr ? GEngine->GetEngineSubsystem<URL5SharedRigs>() : nullptr;
+	const FStreamInEditor AsAGame;
+	const FSetByCode Delay(TEXT("a.RigLogic5.ResidencyEvictionDelay"), 2);
+	FAnimNodeFixture Fixture;
+	if (!TestNotNull(TEXT("the shared rigs"), Rigs) || !TestNotNull(TEXT("the console variable a.RigLogic5.StreamInEditor"), AsAGame.Variable) || !Fixture.BuildMesh(*this, false, 2u))
+	{
+		return false;
+	}
+	FStreamedAsset Stored;
+	if (!Stored.Store(*this, TEXT("RetiredPastTheThreshold"), Fixture.Rig.Image->GetBytes()))
+	{
+		return false;
+	}
+	Stored.Asset->bOverrideResidency = true;
+	Stored.Asset->ResidencyPolicy = FPerPlatformDNA3ResidencyPolicy(EDNA3ResidencyPolicy::OnDemand);
+	Stored.Asset->EvictionPolicy = FPerPlatformDNA3EvictionPolicy(EDNA3EvictionPolicy::WhenUnused);
+	Fixture.AttachAsset(*this, Stored.Asset);
+	Fixture.BuildComponent(URL5AnimInstance::StaticClass());
+	const TSharedPtr<FRL5Residency> Residency = Rigs->GetResidency(*Stored.Asset);
+	const TSharedPtr<const FDNA3Image> Streamed = Stored.Asset->GetImage();
+	if (!TestTrue(TEXT("the asset's residency, over a streamed image, retires WhenUnused"),
+		Residency.IsValid() && Streamed.IsValid() && Streamed->IsStreamed() && FRL5SharedRigsTestSeam::GetEviction(*Residency) == EDNA3EvictionPolicy::WhenUnused))
+	{
+		return false;
+	}
+	FAnimNode_RL5& Node = FNativeHost::NodeOf(*Fixture.Native());
+	Node.LODThreshold = 1;
+	const double Now = FApp::GetCurrentTime();
+	Fixture.Tick();
+	EndFrames(*Stored.Asset, Now);
+	const bool bLanded = WaitUntil([&Streamed]() { return !Streamed->HasFetchInFlight(); });
+	EndFrames(*Stored.Asset, Now);
+	Fixture.Tick();
+	EndFrames(*Stored.Asset, Now);
+	const TSharedPtr<FRL5SharedRig> Shared = Residency->GetRig().Rig;
+	if (!TestTrue(TEXT("premise: the rig whole from LOD 0, the node evaluating rig LOD 0"),
+		bLanded && Shared.IsValid() && Shared->GetFirstLOD().Value == 0u && Fixture.Native()->GetRigInstance() != nullptr && Node.GetRigLOD() == 0))
+	{
+		return false;
+	}
+	const TSharedPtr<const FRL5MeshMapping> Mapping = Shared->GetMapping(*Fixture.Mesh, ERL5NameCheck::Skip).Mapping;
+	if (!TestTrue(TEXT("the mesh's mapping, with a LOD 1"), Mapping.IsValid() && Mapping->GetNumLODs() == 2u))
+	{
+		return false;
+	}
+	uint64 NumWrittenAtLOD1 = 0;
+	for (const FRL5JointMapping& Joint : Mapping->GetLOD(FRL5RigLOD{1u}).Joints)
+	{
+		NumWrittenAtLOD1 += Joint.Written != 0 ? 1u : 0u;
+	}
+	// Mesh LOD 1, reported by the frame end behind: LOD 0 stays in use to the delay behind the update at Now.
+	Fixture.SetMeshLOD(1);
+	Fixture.Tick();
+	EndFrames(*Stored.Asset, Now);
+	// Updated within the threshold again later, then past it: LOD 1 stays in use to the delay behind this update.
+	const double Updated = Now + 1.2;
+	const double Retired = Now + 2.4;
+	{
+		const UE::RL5Module::Tests::FSetCurrentTime At(Updated);
+		Fixture.Tick();
+		Node.LODThreshold = 0;
+		Fixture.Tick();
+	}
+	bool bRetired = false;
+	{
+		const UE::RL5Module::Tests::FSetCurrentTime At(Retired);
+		for (int32 Hop = 0; !bRetired && Hop < 8; ++Hop)
+		{
+			FRL5SharedRigsTestSeam::AdvanceFrameEnd(*Rigs, Retired);
+			const FRL5Residency& Waited = *Residency;
+			WaitUntil([&Waited]() { return !Waited.HasTaskInFlight() || Waited.IsTaskComplete(); });
+			bRetired = Shared->GetFirstLOD().Value == 1u && !Shared->GetRigLogic().GetLibraryRig().resident(0u) && Shared->GetRigLogic().GetLibraryRig().resident(1u);
+		}
+		if (!TestTrue(TEXT("the frame ends past LOD 0's delay and within the node's retire LOD 0 and publish: the same rig, LOD 1 resident, the node bound"),
+			bRetired && Residency->GetRig().Rig == Shared && Node.IsBound()))
+		{
+			return false;
+		}
+		const auto Ahead = FRL5SharedRigsTestSeam::GetEvaluationRecord(Node);
+		Node.LODThreshold = 1;
+		Fixture.SetMeshLOD(0);
+		Fixture.Tick();
+		const auto Behind = FRL5SharedRigsTestSeam::GetEvaluationRecord(Node);
+		TestEqual(TEXT("back within the threshold at mesh LOD 0, the evaluation went to rig LOD 1"), Node.GetRigLOD(), 1);
+		TestEqual(TEXT("it swapped no mapping: the bind behind the publish waited past the threshold"), Behind.NumSwaps, Ahead.NumSwaps);
+		TestEqual(TEXT("it rebound the instance once, behind the retire's advance of the generation"), Behind.NumRebinds, Ahead.NumRebinds + 1u);
+		TestEqual(TEXT("it cached the pose twice: at LOD 0, found retired, and at LOD 1"), Behind.NumCachePoses, Ahead.NumCachePoses + 2u);
+		TestEqual(TEXT("the retry is one evaluation"), Behind.NumEvaluations, Ahead.NumEvaluations + 1u);
+		TestEqual(TEXT("it wrote LOD 1's written joints once"), Behind.NumWrittenJoints - Ahead.NumWrittenJoints, NumWrittenAtLOD1);
+	}
 	return true;
 }
 
@@ -7492,8 +7900,8 @@ bool FRL5ResidencyAnArrivalAcrossTwoLODsCompilesTheChunkThatStatesTheLODBetweenA
 }
 
 // Under WhenUnused the retire of a LOD retires the chunk that states it alone, and the arrival behind it compiles that
-// chunk again: over the same rig, standing from LOD 1 by an arrival, the coarsest LOD told past the eviction delay leaves
-// LOD 1 without a plan - the joint's unit retired, the chunk 2 units that serve LOD 1 standing - and LOD 1 told again
+// chunk again: over the same rig, standing from LOD 1 by an arrival, the coarsest LOD reported past the eviction delay leaves
+// LOD 1 without a plan - the joint's unit retired, the chunk 2 units that serve LOD 1 standing - and LOD 1 reported again
 // gives it its plan, every object there bit for bit a whole rig's.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyARetireRetiresTheChunkThatStatesItsLODAlone,
 	"RigLogic5.RL5.Residency.ARetireRetiresTheChunkThatStatesItsLODAloneAndTheArrivalBehindItCompilesItAgain",
@@ -7698,7 +8106,7 @@ namespace UE::RL5Module::ResidencyTests
 			Residency.HasTaskInFlight() && Held.NumHeld() > 0 && SingletonsHeld(Held, Gap.Image->GetBytes()).Key == 0);
 	}
 
-	// Whether LOD 0 told past three retry delays from FromSeconds, each frame's end under FrameEnd, issues nothing, Shared
+	// Whether LOD 0 reported past three retry delays from FromSeconds, each frame's end under FrameEnd, issues nothing, Shared
 	// standing from LOD 1, NumFetches fetches in all.
 	inline bool IsNothingFetchedAgain(FHeldResidency& Fixture, const FRL5FrameEnd* FrameEnd, const TSharedPtr<FRL5SharedRig>& Shared, double FromSeconds, uint32 NumFetches)
 	{
@@ -7786,11 +8194,11 @@ bool FRL5ResidencyAGapLayoutsFailedFetchIsAMiss::RunTest(const FString& Paramete
 
 // The gap layout's rig dumped as a cook dumps it, chunk 0's compiled units overwritten, its Singleton units whole, asked in
 // Compiled from LOD 1: the first use restores the Joints Singleton unit; the arrival of LOD 0 meets the refused restore and
-// waits for its module's source, which turns the residency to Source in one Error; asked again under Source, the restore is
+// waits for its module's source, which makes the residency fall back to Source in one Error; asked again under Source, the restore is
 // refused again and chunk 0 compiles from source over the restored Singleton unit: the arrival publishes, the same rig
 // standing from LOD 0, the residency on Source.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyADamagedArrivalPublishesUnderSource,
-	"RigLogic5.RL5.Residency.AnArrivalWhoseRestoreIsRefusedTurnsToSourceOnceAndPublishesOverItsFragmentsRestoredSingletonUnit",
+	"RigLogic5.RL5.Residency.AnArrivalWhoseRestoreIsRefusedFallsBackToSourceOnceAndPublishesOverItsFragmentsRestoredSingletonUnit",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FRL5ResidencyADamagedArrivalPublishesUnderSource::RunTest(const FString& Parameters)
 {
@@ -7817,7 +8225,7 @@ bool FRL5ResidencyADamagedArrivalPublishesUnderSource::RunTest(const FString& Pa
 	const double Now = 100.0;
 	const double FrameSeconds = 1.0 / 64.0;
 	int32 Frame = 0;
-	// LOD told at each frame's end, every read landed Done and each task waited for by polling, until one moves nothing.
+	// LOD reported at each frame's end, every read landed Done and each task waited for by polling, until one moves nothing.
 	const auto EndFramesAt = [&Residency, &Fixture, &FrameEnd, &Frame, Now, FrameSeconds](int32 LOD)
 	{
 		bool bMoved = true;
@@ -7837,7 +8245,7 @@ bool FRL5ResidencyADamagedArrivalPublishesUnderSource::RunTest(const FString& Pa
 	const bool bFirstUsed = EndFramesAt(1);
 	const TSharedPtr<FRL5SharedRig> AtLOD1 = Fixture.GetRig().Rig;
 	const rl5::Stats AtTheFirstUse = AtLOD1.IsValid() ? AtLOD1->GetRigLogic().GetStats() : rl5::Stats();
-	if (!TestTrue(*FString::Printf(TEXT("told LOD 1, the rig stands from LOD 1, asked in Compiled, every unit restored: of %u units %u restored"), AtTheFirstUse.numUnits,
+	if (!TestTrue(*FString::Printf(TEXT("LOD 1 reported, the rig stands from LOD 1, asked in Compiled, every unit restored: of %u units %u restored"), AtTheFirstUse.numUnits,
 		AtTheFirstUse.numRestoredUnits), bFirstUsed && AtLOD1.IsValid() && AtLOD1->GetFirstLOD().Value == 1u
 		&& FRL5SharedRigsTestSeam::GetRepresentation(Residency) == rl5::UnitRepresentation::Compiled && AtTheFirstUse.numUnits > 0u
 		&& AtTheFirstUse.numRestoredUnits == AtTheFirstUse.numUnits))
@@ -7848,7 +8256,7 @@ bool FRL5ResidencyADamagedArrivalPublishesUnderSource::RunTest(const FString& Pa
 	const uint32 NumPublishesAhead = FRL5SharedRigsTestSeam::GetStepRecord(Residency).NumPublishes;
 	const bool bEnded = EndFramesAt(0);
 	const FRL5Residency::FStepRecord& Record = FRL5SharedRigsTestSeam::GetStepRecord(Residency);
-	return TestTrue(*FString::Printf(TEXT("told LOD 0, one turn to Source and the arrival published behind it: the same rig standing from LOD 0, the residency on Source (%u turns, %u fetches, %u publishes)"),
+	return TestTrue(*FString::Printf(TEXT("LOD 0 reported, one fallback to Source and the arrival published behind it: the same rig standing from LOD 0, the residency on Source (%u fallbacks, %u fetches, %u publishes)"),
 		Record.NumSourceFallbacks, Record.NumFetches, Record.NumPublishes),
 		bEnded && Record.NumSourceFallbacks == 1u && Record.NumPublishes > NumPublishesAhead && Fixture.GetRig().Rig == AtLOD1 && AtLOD1->GetFirstLOD().Value == 0u
 		&& FRL5SharedRigsTestSeam::GetRepresentation(Residency) == rl5::UnitRepresentation::Source);
@@ -7924,7 +8332,7 @@ namespace UE::RL5Module::ResidencyTests
 		return TPair<uint32, uint32>(Behind.NumReservations - Ahead.NumReservations, Behind.NumReservationsEnded - Ahead.NumReservationsEnded);
 	}
 
-	// The rig of Made streamed and made at LOD 1, then LOD 0 told, its fetch landed and every frame's end it takes ended.
+	// The rig of Made streamed and made at LOD 1, then LOD 0 reported, its fetch landed and every frame's end it takes ended.
 	inline bool ArriveAtLODZero(FAutomationTestBase& Test, FCoarseRig& On, const FCrossFragmentRig& Made, FRL5Residency::FStepRecord& AheadOfTheAsk)
 	{
 		if (!Made.Rig.Image.IsValid() || !On.Build(Test, Made.Rig.Image, false, 2u))
@@ -7937,7 +8345,7 @@ namespace UE::RL5Module::ResidencyTests
 		const bool bIssued = Residency.HasTaskInFlight() && On.Fixture.Held->NumHeld() > 0;
 		On.Fixture.Held->Release([](int32) { return EStatus::Done; });
 		On.EndFramesPolling(On.Now);
-		return Test.TestTrue(TEXT("LOD 0 told issues its arrival's fetch"), bIssued);
+		return Test.TestTrue(TEXT("LOD 0 reported issues its arrival's fetch"), bIssued);
 	}
 
 	// Whether the rig of Made, standing from LOD 0, evaluates at each LOD by object id, bit for bit, as a rig of every unit.
@@ -8011,7 +8419,7 @@ bool FRL5ResidencyAnArrivalNamingAnObjectOfAFragmentReservedAheadOfItArrivesOnIt
 
 // The same rig whose control's fragment is in no image, under Source: the arrival's compile names an object of a
 // fragment the rig was never shown, which the library answers UnknownObject, not NotResident. It is not asked again: its
-// one reservation reserved and ended once, one Error, the rig standing from LOD 1, and LOD 0 told past three retry delays
+// one reservation reserved and ended once, one Error, the rig standing from LOD 1, and LOD 0 reported past three retry delays
 // fetches nothing again.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyAnArrivalNamingAnObjectOfNoFragmentIsNotReservedAgain,
 	"RigLogic5.RL5.Residency.AnArrivalWhoseCompileNamesAnObjectOfAFragmentInNoImageIsRefusedOnceAndNotReservedAgain",
@@ -8034,7 +8442,7 @@ bool FRL5ResidencyAnArrivalNamingAnObjectOfNoFragmentIsNotReservedAgain::RunTest
 	TestTrue(*FString::Printf(TEXT("the arrival is refused behind its one fetch, its one reservation reserved and ended once: nothing published, the same rig standing from LOD 1 (%u reserves, %u ended)"), Reserves.Key, Reserves.Value),
 		Reserves.Key == 1u && Reserves.Value == 1u && Behind.NumFetches == AheadOfTheAsk.NumFetches + 1u && Behind.NumPublishes == AheadOfTheAsk.NumPublishes
 		&& On.Fixture.GetRig().Rig == On.Shared && On.Shared->GetFirstLOD().Value == 1u);
-	TestTrue(TEXT("LOD 0 told past three retry delays fetches nothing again"), IsNothingFetchedAgain(On.Fixture, On.FrameEnd.GetPtrOrNull(), On.Shared, On.Now, AheadOfTheAsk.NumFetches + 1u));
+	TestTrue(TEXT("LOD 0 reported past three retry delays fetches nothing again"), IsNothingFetchedAgain(On.Fixture, On.FrameEnd.GetPtrOrNull(), On.Shared, On.Now, AheadOfTheAsk.NumFetches + 1u));
 	return true;
 }
 
@@ -8092,7 +8500,7 @@ bool FRL5ResidencyAComposedUnloadDropsEachAssetsSingletons::RunTest(const FStrin
 }
 
 // Under WhenUnused a composed character whose member is stored finer than the LOD its composition pairs keeps no
-// Singleton behind the publish from LOD 0: LOD 0 retired past the eviction delay and told again, its arrival publishes
+// Singleton behind the publish from LOD 0: LOD 0 retired past the eviction delay and reported again, its arrival publishes
 // into the same rig, reads no Singleton from the source, and evaluates at each LOD as a rig of every unit under the
 // composition.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyUnderWhenUnusedAComposedArrivalBehindARetirePublishes,
@@ -8122,7 +8530,7 @@ bool FRL5ResidencyUnderWhenUnusedAComposedArrivalBehindARetirePublishes::RunTest
 	On.KeepAlive(FRL5MeshLOD{FRL5Residency::CoarsestLOD});
 	On.EndFrames(Retired);
 	const rl5::RigLogic& Library = On.Shared->GetRigLogic().GetLibraryRig();
-	TestTrue(TEXT("told the coarsest LOD past the eviction delay, LOD 0 is retired: the same rig, standing from LOD 1"),
+	TestTrue(TEXT("the coarsest LOD reported past the eviction delay, LOD 0 is retired: the same rig, standing from LOD 1"),
 		On.Fixture.GetRig().Rig == On.Shared && On.Shared->GetFirstLOD().Value == 1u && !Library.resident(0u) && !Residency.HasTaskInFlight());
 	const TArray<int32> Ahead = ReadsIntoEachOf(Held, Extents);
 	const uint32 PublishesAhead = FRL5SharedRigsTestSeam::GetStepRecord(Residency).NumPublishes;
@@ -8135,7 +8543,7 @@ bool FRL5ResidencyUnderWhenUnusedAComposedArrivalBehindARetirePublishes::RunTest
 	{
 		bNoSingletonRead &= !Singletons[Index] || Behind[Index] == Ahead[Index];
 	}
-	TestTrue(TEXT("LOD 0 told again behind the retire arrives into the same rig, whole from LOD 0 by the library's own answer, reading no Singleton from the source"),
+	TestTrue(TEXT("LOD 0 reported again behind the retire arrives into the same rig, whole from LOD 0 by the library's own answer, reading no Singleton from the source"),
 		FRL5SharedRigsTestSeam::GetStepRecord(Residency).NumPublishes == PublishesAhead + 1u && On.Fixture.GetRig().Rig == On.Shared && On.Shared->GetFirstLOD().Value == 0u
 		&& Library.resident(0u) && bNoSingletonRead);
 	const TSharedPtr<FRL5RigLogic> Whole = CreateWholeRig(*On.Whole.Image, On.Whole.Composition);
@@ -8193,7 +8601,7 @@ namespace UE::RL5Module::ResidencyTests
 	// A residency, named "held", over the authored rig of NumLODs - every object active at every LOD - or over Composed's character
 	// under its composition, streamed from a byte source that holds its reads back, in the representation set on Fixture
 	// ahead of Build, and the mesh of that rig - of the composing and the member rigs, by their prefixes -, the one mesh
-	// claimed at the first use's telling. Under Compiled the residency streams the image a cook writes of it, its compiled
+	// claimed at the first use's report. Under Compiled the residency streams the image a cook writes of it, its compiled
 	// units dumped; the mesh's asset holds the authored one. The mesh carries no cooked names record until a test gives it one.
 	struct FClaimedMeshRig
 	{
@@ -8245,7 +8653,7 @@ namespace UE::RL5Module::ResidencyTests
 			return Test.TestTrue(TEXT("outside every world's tick a frame end is made"), FrameEnd.IsSet());
 		}
 
-		// The coarsest LOD told with the mesh claimed, the first use's fetch landed Done and the frame ends behind it: the
+		// The coarsest LOD reported with the mesh claimed, the first use's fetch landed Done and the frame ends behind it: the
 		// take and the unload behind it. Whether a rig stands.
 		bool FirstUse()
 		{
@@ -8259,7 +8667,7 @@ namespace UE::RL5Module::ResidencyTests
 			return Shared.IsValid();
 		}
 
-		// LOD told, its arrival's fetch landed Done, and the frame ends behind it.
+		// LOD reported, its arrival's fetch landed Done, and the frame ends behind it.
 		void Arrive(int32 LOD)
 		{
 			Fixture.Residency->KeepAlive(FRL5MeshLOD{LOD});
@@ -8280,7 +8688,7 @@ namespace UE::RL5Module::ResidencyTests
 		}
 
 		// Whether the rig was made as the fixture's representation asks: under Compiled every unit restored, none refused, no
-		// turn to Source; under Source none restored.
+		// fallback to Source; under Source none restored.
 		bool IsMadeAsAsked() const
 		{
 			const rl5::Stats Units = Shared.IsValid() ? Shared->GetRigLogic().GetStats() : rl5::Stats{};
@@ -8404,7 +8812,7 @@ bool FRL5ResidencyAMeshsRecordReadsNoNames::RunTest(const FString& Parameters)
 			NumMeshChannelsUnitsRead(Recorded.Extents, Recorded.Reads()) == 0 && NumTwinPairs > 0 && FirstUse.NumUnitsFetched + static_cast<uint32>(NumTwinPairs) == TwinFirstUse.NumUnitsFetched);
 		TestTrue(*FString::Printf(TEXT("%s: the holder is mapped by its accepted record"), *Under),
 			bMade && Holder.Mapping.IsValid() && Holder.Record.IsSet() && Holder.Record->HasValue() && !Holder.bNoNames && IsTheTwinOfCreate(*Recorded.Shared, Holder));
-		TestTrue(*FString::Printf(TEXT("%s: both rigs are made as asked: under Compiled every unit restored, none refused, no turn to Source; under Source none restored"), *Under),
+		TestTrue(*FString::Printf(TEXT("%s: both rigs are made as asked: under Compiled every unit restored, none refused, no fallback to Source; under Source none restored"), *Under),
 			bMade && Twin.IsMadeAsAsked() && Recorded.IsMadeAsAsked());
 		if (!bMade)
 		{
@@ -8431,7 +8839,7 @@ bool FRL5ResidencyAMeshsRecordReadsNoNames::RunTest(const FString& Parameters)
 }
 
 // The fetch a residency issues again behind the retry delay asks the units the failed fetch asked, unit for unit, with
-// nothing told between them but what the failed one was issued for: a first use under Compiled of a mesh carrying its
+// nothing reported between them but what the failed one was issued for: a first use under Compiled of a mesh carrying its
 // cooked names record reads no mesh channels unit in either fetch, the names its record maps not read.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyAFirstUseFetchIssuedAgainAsksWhatTheFailedOneAsked,
 	"RigLogic5.RL5.Residency.AFirstUsesFetchIssuedAgainBehindTheRetryDelayAsksTheUnitsTheFailedOneAskedAndNoNamesARecordMaps",
@@ -8449,19 +8857,19 @@ bool FRL5ResidencyAFirstUseFetchIssuedAgainAsksWhatTheFailedOneAsked::RunTest(co
 	AddExpectedErrorPlain(TEXT("held: the DNA3 asset's image did not arrive: the fetch of its units failed"), EAutomationExpectedErrorFlags::Contains, 1);
 	FRL5Residency& Residency = *On.Fixture.Residency;
 	FHeldByteSource& Held = *On.Fixture.Held;
-	const auto TellTheCoarsestLOD = [&On, &Residency](double NowSeconds)
+	const auto ReportTheCoarsestLOD = [&On, &Residency](double NowSeconds)
 	{
 		Residency.KeepAlive(FRL5MeshLOD{FRL5Residency::CoarsestLOD}, nullptr, On.Mesh.Mesh.Get());
 		FRL5SharedRigsTestSeam::EndFrame(Residency, NowSeconds, On.FrameEnd.GetPtrOrNull());
 		FRL5SharedRigsTestSeam::WaitForTheIssue(Residency);
 	};
-	TellTheCoarsestLOD(On.Now);
+	ReportTheCoarsestLOD(On.Now);
 	const TArray<bool> Failed = UnitsHeldBy(Held, On.Extents);
 	Held.Release([](int32) { return EStatus::Failed; });
 	On.Fixture.EndFrames(On.Now, On.FrameEnd.GetPtrOrNull());
 	TestTrue(TEXT("the first use's fetch fails: no rig"), Failed.Contains(true) && !Residency.GetRig().Rig.IsValid() && !Residency.HasTaskInFlight());
 	const double Retry = On.Now + On.Fixture.RetryDelay;
-	TellTheCoarsestLOD(Retry);
+	ReportTheCoarsestLOD(Retry);
 	const TArray<bool> Again = UnitsHeldBy(Held, On.Extents);
 	Held.Release([](int32) { return EStatus::Done; });
 	On.Fixture.EndFrames(Retry, On.FrameEnd.GetPtrOrNull());
@@ -8635,6 +9043,53 @@ bool FRL5ResidencyAMapPassFetchIssuedAgainAsksWhatTheFailedOneAsked::RunTest(con
 	return true;
 }
 
+// The names fetch a pass Map issued for a mesh whose record is refused misses, and the mesh is collected ahead of the
+// retry; the mesh the rig was made for keeps the coarsest LOD in use. The frame ends past the retry delay find no holder
+// unmapped and fetch nothing; behind them the residency is quiet and lists no retry, the miss standing with nothing to
+// fetch again.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyANamesMissWhoseMeshIsCollectedRests,
+	"RigLogic5.RL5.Residency.AMissedNamesFetchWhoseMeshIsCollectedListsNoRetryAndItsResidencyRestsPastTheRetryDelay",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FRL5ResidencyANamesMissWhoseMeshIsCollectedRests::RunTest(const FString& Parameters)
+{
+	using namespace UE::RL5Module::ResidencyTests;
+
+	FClaimedMeshRig On;
+	On.Fixture.Representation = rl5::UnitRepresentation::Compiled;
+	FAnimNodeFixture Second;
+	if (!On.Build(*this) || !MakeTheRigBesideARefusedRecord(*this, TEXT("another form"), On, Second, ChangeTheForm)
+		|| !TestTrue(TEXT("the second mesh's holder issues one fetch"), AskTheHolderOfARefusedRecord(On, *Second.Mesh)))
+	{
+		return false;
+	}
+	AddExpectedErrorPlain(TEXT("held: the DNA3 asset's image did not arrive: the fetch of the rig's names' units failed"), EAutomationExpectedErrorFlags::Contains, 1);
+	FRL5Residency& Residency = *On.Fixture.Residency;
+	FHeldByteSource& Held = *On.Fixture.Held;
+	Held.Release([](int32) { return EStatus::Failed; });
+	On.EndFrames();
+	if (!TestTrue(TEXT("premise: the pass's fetch fails, no names read, nothing in flight"), !Residency.HasTaskInFlight() && FRL5SharedRigsTestSeam::GetNames(*On.Shared) == nullptr))
+	{
+		return false;
+	}
+	Second.Mesh.Reset();
+	CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
+	// As the subsystem's purge behind a collection runs it.
+	Residency.Purge();
+	if (!TestEqual(TEXT("premise: the second mesh's holder is purged, the first's stands"), FRL5SharedRigsTestSeam::GetNumLiveHolders(*On.Shared), 1))
+	{
+		return false;
+	}
+	const double Retry = On.Now + On.Fixture.RetryDelay + 1.0;
+	const int32 NumFlushes = Held.NumFlushes;
+	Residency.KeepAlive(FRL5MeshLOD{FRL5Residency::CoarsestLOD});
+	On.Fixture.EndFrames(Retry, On.FrameEnd.GetPtrOrNull());
+	TestTrue(TEXT("the frame ends past the retry delay, the coarsest LOD in use, find no holder unmapped and fetch nothing"),
+		Held.NumFlushes == NumFlushes && !Residency.HasTaskInFlight() && FRL5SharedRigsTestSeam::GetFinestLODAlive(Residency) == FRL5Residency::CoarsestLOD);
+	TestTrue(TEXT("behind them the residency is quiet and its miss lists no retry: no frame end lists it"),
+		FRL5SharedRigsTestSeam::IsQuiet(Residency, Retry) && FRL5SharedRigsTestSeam::GetNextRetrySeconds(Residency) == TNumericLimits<double>::Max());
+	return true;
+}
+
 // The mapping a residency publishes from a mesh's cooked record is, table for table, the one Create makes on the same rig
 // from Resolve over the names of the whole image, at the first use's LOD and behind the arrival of LOD 0; the same over a
 // composed character under its LOD map, the names read under its composition.
@@ -8765,7 +9220,7 @@ bool FRL5ResidencyAnImageHoldingNoNamesDrivesNoMeshWithoutARecord::RunTest(const
 	{
 		return false;
 	}
-	const TSharedRef<FRL5Residency> Residency = FRL5Residency::Create(Image.ToSharedRef(), Configuration, EDNA3ResidencyPolicy::OnDemand, EDNA3EvictionPolicy::Never, rl5::UnitRepresentation::Source, TEXT("held"));
+	const TSharedRef<FRL5Residency> Residency = FRL5Residency::Create(Image.ToSharedRef(), Configuration, EDNA3ResidencyPolicy::OnDemand, EDNA3EvictionPolicy::Never, EDNA3ReadAheadPolicy::Never, rl5::UnitRepresentation::Source, TEXT("held"));
 	const FString Line = FString::Printf(TEXT("%s on held: the mesh is not driven, the nodes on it pass the pose through: %s, and the image does not hold every unit the names are read from"),
 		*Mesh.Mesh->GetPathName(), UE::RL5Module::Private::DescribeRecordRefusal(ERL5RecordRefusal::NoRecord));
 	AddExpectedErrorPlain(Line, EAutomationExpectedErrorFlags::Contains, 1);
@@ -8795,10 +9250,86 @@ bool FRL5ResidencyAnImageHoldingNoNamesDrivesNoMeshWithoutARecord::RunTest(const
 	return true;
 }
 
-// A mesh told again while its first use's task is out is claimed again beside the task's claim, which the take maps: the
-// claim told last holds the last reference to its capture, which ends on the release's worker, never inside the take.
+// The same image, its fetches issued on a worker as a cooked game's are: each first use's issue walks the names' units
+// and the residency takes its verdict with the rig, so the mesh is not driven, in one Error, at the first use, behind the
+// arrival of LOD 0, and at the second first use behind the rig's eviction, in a second Error; one walk a first use, each
+// on its issue, and every issue off the game thread.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyTheNamesVerdictIsEachFirstUsesIssues,
+	"RigLogic5.RL5.Residency.OverAnImageHoldingNoMeshChannelsUnitEachFirstUsesIssueOnAWorkerWalksTheNamesUnitsAndItsRigTakesTheVerdict",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FRL5ResidencyTheNamesVerdictIsEachFirstUsesIssues::RunTest(const FString& Parameters)
+{
+	using namespace UE::RL5Module::ResidencyTests;
+
+	if (LowLevelTasks::FScheduler::Get().GetNumWorkers() == 0u)
+	{
+		AddWarning(TEXT("skipped: the task scheduler has no worker, so an issue launched for a worker runs on the thread that launches it"));
+		return true;
+	}
+	FAnimNodeFixture Mesh;
+	URL5SharedRigs* Rigs = GEngine != nullptr ? GEngine->GetEngineSubsystem<URL5SharedRigs>() : nullptr;
+	if (!TestNotNull(TEXT("the shared rigs"), Rigs) || !Mesh.BuildMesh(*this, true, 2u))
+	{
+		return false;
+	}
+	const FRL5Configuration Configuration = FRL5Configuration(n2io::PersistentId(), nullptr);
+	const TSharedPtr<FDNA3Image> Image = StreamedWithNoMeshChannelsBytes(*this, *Mesh.Rig.Image, Configuration);
+	const TOptional<FRL5FrameEnd> FrameEnd = FRL5SharedRigsTestSeam::MakeFrameEnd(*Rigs);
+	if (!Image.IsValid() || !TestTrue(TEXT("a frame end is made"), FrameEnd.IsSet()))
+	{
+		return false;
+	}
+	const TSharedRef<FRL5Residency> Residency = FRL5Residency::Create(Image.ToSharedRef(), Configuration, EDNA3ResidencyPolicy::OnDemand, EDNA3EvictionPolicy::Never, EDNA3ReadAheadPolicy::Never, rl5::UnitRepresentation::Source, TEXT("held"));
+	FRL5SharedRigsTestSeam::IssueOnAWorker(*Residency);
+	const FString Line = FString::Printf(TEXT("%s on held: the mesh is not driven, the nodes on it pass the pose through: %s, and the image does not hold every unit the names are read from"),
+		*Mesh.Mesh->GetPathName(), UE::RL5Module::Private::DescribeRecordRefusal(ERL5RecordRefusal::NoRecord));
+	AddExpectedErrorPlain(Line, EAutomationExpectedErrorFlags::Contains, 2);
+	// The issue polled for ahead of the wait for the task, which may run a task not started on the game thread.
+	const auto EndFrames = [&Residency, &FrameEnd](double NowSeconds)
+	{
+		FFrameEndPump Pump;
+		do
+		{
+			FRL5SharedRigsTestSeam::WaitForTheIssue(*Residency);
+			Residency->WaitForTask();
+		}
+		while (Pump.GoesOn(FRL5SharedRigsTestSeam::EndFrame(*Residency, NowSeconds, FrameEnd.GetPtrOrNull())));
+	};
+	const auto IsNotDriven = [&Residency, &Mesh]()
+	{
+		const TSharedPtr<FRL5SharedRig> Shared = Residency->GetRig().Rig;
+		const FRL5PublishedMapping Holder = Shared.IsValid() ? Shared->GetMapping(*Mesh.Mesh, ERL5NameCheck::Skip) : FRL5PublishedMapping();
+		return Shared.IsValid() && FRL5SharedRigsTestSeam::GetNames(*Shared) == nullptr && Holder.bNoNames && !Holder.Mapping.IsValid() && Holder.Record.IsSet()
+			&& Holder.Record->HasError() && Holder.Record->GetError() == ERL5RecordRefusal::NoRecord;
+	};
+	const FRL5Residency::FStepRecord& Record = FRL5SharedRigsTestSeam::GetStepRecord(*Residency);
+	const auto EveryIssueWalkedOffTheGameThread = [&Record](uint32 NumFirstUses)
+	{
+		return Record.NumFirstUses == NumFirstUses && Record.NumNamesWalks == NumFirstUses && Record.NumIssuesOffTheGameThread == Record.NumFetches;
+	};
+	const double Now = 100.0;
+	const double Lapsed = static_cast<double>(FMath::Max(FRL5Residency::GetEvictionDelaySeconds(), 0.0f)) + 1.0;
+	Residency->KeepAlive(FRL5MeshLOD{FRL5Residency::CoarsestLOD}, nullptr, Mesh.Mesh.Get());
+	EndFrames(Now);
+	TestTrue(*FString::Printf(TEXT("the first use: the holder is not driven; %u first uses, %u walks, %u of %u issues off the game thread"), Record.NumFirstUses, Record.NumNamesWalks,
+		Record.NumIssuesOffTheGameThread, Record.NumFetches), IsNotDriven() && EveryIssueWalkedOffTheGameThread(1u));
+	Residency->KeepAlive(FRL5MeshLOD{0});
+	EndFrames(Now);
+	TestTrue(TEXT("behind the arrival of LOD 0, published, the holder is still not driven and no walk is added"),
+		Residency->GetRig().Rig.IsValid() && Residency->GetRig().Rig->GetFirstLOD().Value == 0u && IsNotDriven() && EveryIssueWalkedOffTheGameThread(1u));
+	EndFrames(Now + Lapsed);
+	const bool bEvicted = !Residency->GetRig().Rig.IsValid();
+	Residency->KeepAlive(FRL5MeshLOD{FRL5Residency::CoarsestLOD}, nullptr, Mesh.Mesh.Get());
+	EndFrames(Now + 2.0 * Lapsed);
+	return TestTrue(*FString::Printf(TEXT("evicted (%s), the second first use walks again and its holder is not driven; %u first uses, %u walks, %u of %u issues off the game thread"),
+		bEvicted ? TEXT("yes") : TEXT("no"), Record.NumFirstUses, Record.NumNamesWalks, Record.NumIssuesOffTheGameThread, Record.NumFetches),
+		bEvicted && IsNotDriven() && EveryIssueWalkedOffTheGameThread(2u));
+}
+
+// A mesh reported again while its first use's task is out is claimed again beside the task's claim, which the take maps: the
+// claim reported last holds the last reference to its capture, which ends on the release's worker, never inside the take.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyAClaimNoHolderTakesEndsOnTheReleasesWorker,
-	"RigLogic5.RL5.Residency.AMeshToldAgainWhileItsFirstUseIsOutHasItsSecondCaptureEndedOnTheReleasesWorker",
+	"RigLogic5.RL5.Residency.AMeshReportedAgainWhileItsFirstUseIsOutHasItsSecondCaptureEndedOnTheReleasesWorker",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FRL5ResidencyAClaimNoHolderTakesEndsOnTheReleasesWorker::RunTest(const FString& Parameters)
 {
@@ -8820,7 +9351,7 @@ bool FRL5ResidencyAClaimNoHolderTakesEndsOnTheReleasesWorker::RunTest(const FStr
 	FRL5SharedRigsTestSeam::WaitForTheIssue(Residency);
 	Residency.KeepAlive(FRL5MeshLOD{FRL5Residency::CoarsestLOD}, nullptr, On.Mesh.Mesh.Get());
 	const TArray<TWeakPtr<const FRL5MeshCapture>> Claimed = FRL5SharedRigsTestSeam::GetClaimedCaptures(Residency);
-	if (!TestTrue(TEXT("the mesh told again while its first use's task is out is claimed again"), Residency.HasFirstUseInFlight() && Claimed.Num() == 1 && Claimed[0].IsValid()))
+	if (!TestTrue(TEXT("the mesh reported again while its first use's task is out is claimed again"), Residency.HasFirstUseInFlight() && Claimed.Num() == 1 && Claimed[0].IsValid()))
 	{
 		return false;
 	}
@@ -8843,7 +9374,7 @@ bool FRL5ResidencyAClaimNoHolderTakesEndsOnTheReleasesWorker::RunTest(const FStr
 // The fetch of the names' units a refused record turns to that fails is a miss, not a refusal: one warning, the holder
 // neither mapped nor refused, no names read, nothing issued within the retry delay; behind it the fetch is issued again,
 // reading the names' units alone, and landed it maps the mesh as Create maps it from Resolve over the whole image's names,
-// the names read once. The landing ends the miss: a finer LOD told launches its arrival inside the telling, and that
+// the names read once. The landing ends the miss: a finer LOD reported launches its arrival inside the report, and that
 // arrival's failed fetch logs its own warning.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyAFailedNamesFetchIsAMiss,
 	"RigLogic5.RL5.Residency.AFailedFetchOfTheNamesUnitsIsAMissIssuedAgainBehindTheRetryDelayWhoseLandingMapsTheMesh",
@@ -8872,7 +9403,7 @@ bool FRL5ResidencyAFailedNamesFetchIsAMiss::RunTest(const FString& Parameters)
 	TestTrue(TEXT("the failed fetch is a miss: the holder neither mapped nor refused, keeping its refusal, and no names read"),
 		!Missed.Mapping.IsValid() && !Missed.bNoNames && Missed.Record.IsSet() && Missed.Record->HasError() && Missed.Record->GetError() == ERL5RecordRefusal::Form
 		&& FRL5SharedRigsTestSeam::GetNames(*On.Shared) == nullptr && FRL5SharedRigsTestSeam::GetStepRecord(Residency).NumNamesReads == Ahead.NumNamesReads);
-	// The coarsest LOD told, as the nodes on both meshes tell it, and the frame ends at NowSeconds; whether a fetch is out.
+	// The coarsest LOD reported, as the nodes on both meshes report it, and the frame ends at NowSeconds; whether a fetch is out.
 	const auto IssuesAt = [&On, &Residency](double NowSeconds)
 	{
 		Residency.KeepAlive(FRL5MeshLOD{FRL5Residency::CoarsestLOD});
@@ -8893,7 +9424,7 @@ bool FRL5ResidencyAFailedNamesFetchIsAMiss::RunTest(const FString& Parameters)
 		&& IsMappedAsResolveMapsTheWholeImage(*On.Shared, *On.Mesh.Rig.Image, n2io::PersistentId(), *Second.Mesh));
 	const uint32 FetchesBehind = FRL5SharedRigsTestSeam::GetStepRecord(Residency).NumFetches;
 	Residency.KeepAlive(FRL5MeshLOD{0});
-	TestTrue(TEXT("the landing ended the miss: LOD 0 told launches its arrival inside the telling"),
+	TestTrue(TEXT("the landing ended the miss: LOD 0 reported launches its arrival inside the report"),
 		Residency.HasTaskInFlight() && FRL5SharedRigsTestSeam::GetStepRecord(Residency).NumFetches == FetchesBehind + 1u);
 	AddExpectedErrorPlain(TEXT("held: the DNA3 asset's image did not arrive: the fetch of a finer LOD's units failed"), EAutomationExpectedErrorFlags::Contains, 1);
 	FRL5SharedRigsTestSeam::WaitForTheIssue(Residency);
@@ -8904,7 +9435,7 @@ bool FRL5ResidencyAFailedNamesFetchIsAMiss::RunTest(const FString& Parameters)
 
 // A fetch of the names' units that lands bytes the unit layout gate refuses - a word of a mesh channels unit overwritten
 // in the image the residency streams - refuses the rig's fetches: one Error naming the gate's status, no names read, and
-// the holder the names were to map is not driven, bNoNames, one Error naming the mesh, its refusal and why; LOD 0 told
+// the holder the names were to map is not driven, bNoNames, one Error naming the mesh, its refusal and why; LOD 0 reported
 // past three retry delays fetches nothing again.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyARefusedNamesGateDrivesNoMesh,
 	"RigLogic5.RL5.Residency.ANamesFetchTheUnitLayoutGateRefusesRefusesTheRigsFetchesAndTheMeshTheNamesWereToMapIsNotDriven",
@@ -8948,7 +9479,7 @@ bool FRL5ResidencyARefusedNamesGateDrivesNoMesh::RunTest(const FString& Paramete
 		!Holder.Mapping.IsValid() && Holder.bNoNames && Holder.Record.IsSet() && Holder.Record->HasError() && Holder.Record->GetError() == ERL5RecordRefusal::Form
 		&& FRL5SharedRigsTestSeam::GetNames(*On.Shared) == nullptr && FRL5SharedRigsTestSeam::GetStepRecord(Residency).NumNamesReads == Ahead.NumNamesReads
 		&& On.Fixture.GetRig().Rig == On.Shared && IsTheTwinOfCreate(*On.Shared, On.Holder()));
-	TestTrue(TEXT("LOD 0 told past three retry delays fetches nothing again, the rig standing from its first use's LOD"),
+	TestTrue(TEXT("LOD 0 reported past three retry delays fetches nothing again, the rig standing from its first use's LOD"),
 		IsNothingFetchedAgain(On.Fixture, On.FrameEnd.GetPtrOrNull(), On.Shared, On.Now, Ahead.NumFetches));
 	return true;
 }
@@ -9003,7 +9534,7 @@ bool FRL5ResidencyARecordsNodeEvaluatesAsTheNamesNode::RunTest(const FString& Pa
 	{
 		return false;
 	}
-	const double Now = FPlatformTime::Seconds();
+	const double Now = FApp::GetCurrentTime();
 	Twin.BuildComponent(URL5AnimInstance::StaticClass());
 	Recorded.BuildComponent(URL5AnimInstance::StaticClass());
 	if (!TestTrue(TEXT("both nodes bind"), TickUntilBound(Twin, Now) && TickUntilBound(Recorded, Now)))
@@ -9078,7 +9609,7 @@ bool FRL5ResidencyANodeOverAnImageHoldingNoNamesPassesThePoseThrough::RunTest(co
 		*Mesh.Mesh->GetPathName(), *Mesh.Asset->GetPathName(), UE::RL5Module::Private::DescribeRecordRefusal(ERL5RecordRefusal::NoRecord)), EAutomationExpectedErrorFlags::Contains, 1);
 	Mesh.BuildComponent(URL5AnimInstance::StaticClass());
 	FAnimNode_RL5& Node = FNativeHost::NodeOf(*Mesh.Native());
-	const double Now = FPlatformTime::Seconds();
+	const double Now = FApp::GetCurrentTime();
 	const TSharedPtr<FRL5Residency> Residency = Rigs->GetResidency(*Mesh.Asset);
 	bool bNoNames = false;
 	for (int32 Frame = 0; Frame < 8 && !bNoNames && Residency.IsValid(); ++Frame)
@@ -9095,6 +9626,557 @@ bool FRL5ResidencyANodeOverAnImageHoldingNoNamesPassesThePoseThrough::RunTest(co
 	TestTrue(TEXT("the node is not bound and holds no rig instance"), !Node.IsBound() && FRL5SharedRigsTestSeam::GetRigInstance(Node) == nullptr);
 	TestEqualSensitive(TEXT("the debug line states the reason"), DebugLineOf(Node, Mesh.AnimInstance.Get()),
 		FString(TEXT("(passing the source pose through: no names map the mesh: the image holds none and the mesh no cooked names record that fits; the log's error line on the mesh says why)")));
+	return true;
+}
+
+// A first use issued on a worker, launched under a frame end's gate: its issue does not run, so no fetch is flushed,
+// until the gate is triggered; then it issues the one fetch and the rig is made behind its reads.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyAGatedFirstUseIssuesBehindTheTrigger,
+	"RigLogic5.RL5.Residency.AFirstUseLaunchedUnderTheFrameEndsGateIssuesItsFetchOnlyOnceTheGateIsTriggered",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FRL5ResidencyAGatedFirstUseIssuesBehindTheTrigger::RunTest(const FString& Parameters)
+{
+	using namespace UE::RL5Module::ResidencyTests;
+
+	if (LowLevelTasks::FScheduler::Get().GetNumWorkers() == 0u)
+	{
+		AddWarning(TEXT("skipped: the task scheduler has no worker, so an issue launched for a worker runs on the thread that launches it"));
+		return true;
+	}
+	FHeldResidency Fixture;
+	if (!Fixture.Build(*this))
+	{
+		return false;
+	}
+	FRL5Residency& Residency = *Fixture.Residency;
+	FRL5SharedRigsTestSeam::IssueOnAWorker(Residency);
+	const double Now = 100.0;
+	TOptional<UE::Tasks::FTaskEvent> Gate;
+	Residency.KeepAlive(FRL5MeshLOD{FRL5Residency::CoarsestLOD});
+	const bool bLaunched = FRL5SharedRigsTestSeam::EndFrame(Residency, Now, nullptr, &Gate) && Residency.HasTaskInFlight() && Gate.IsSet();
+	// Ample for a task with its prerequisites completed to start and end on a worker.
+	FPlatformProcess::Sleep(0.1f);
+	if (!TestTrue(TEXT("launched under the gate, the first use's issue has not run: the gate untriggered, no fetch flushed"),
+		bLaunched && !Gate->IsCompleted() && Fixture.Held->NumFlushes == 0))
+	{
+		if (Gate.IsSet())
+		{
+			Gate->Trigger();
+		}
+		return false;
+	}
+	Gate->Trigger();
+	FRL5SharedRigsTestSeam::WaitForTheIssue(Residency);
+	TestTrue(TEXT("the gate triggered, the issue runs and flushes the one fetch, its reads held"), Fixture.Held->NumFlushes == 1 && Fixture.Held->NumHeld() > 0);
+	Fixture.Held->Release([](int32) { return EStatus::Done; });
+	const bool bMade = Fixture.TaskEnds() && FRL5SharedRigsTestSeam::EndFrame(Residency, Now) && Fixture.GetRig().Rig.IsValid();
+	const FRL5Residency::FStepRecord& Record = FRL5SharedRigsTestSeam::GetStepRecord(Residency);
+	TestTrue(*FString::Printf(TEXT("the reads landed, the rig is made; %u fetches, %u issued off the game thread"), Record.NumFetches, Record.NumIssuesOffTheGameThread),
+		bMade && Record.NumFetches == 1u && Record.NumIssuesOffTheGameThread == 1u);
+	Fixture.EndFrames(Now);
+	return true;
+}
+
+// The editor's issue, run inline, takes no gate: launched under one, it makes none and flushes its fetch inside the launch
+// on the game thread, as with none.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyAnInlineIssueTakesNoGate,
+	"RigLogic5.RL5.Residency.AFirstUseIssuedInlineTakesNoGateAndIssuesOnTheGameThreadInsideItsLaunch",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FRL5ResidencyAnInlineIssueTakesNoGate::RunTest(const FString& Parameters)
+{
+	using namespace UE::RL5Module::ResidencyTests;
+
+	FHeldResidency Fixture;
+	if (!Fixture.Build(*this))
+	{
+		return false;
+	}
+	FRL5Residency& Residency = *Fixture.Residency;
+	const double Now = 100.0;
+	TOptional<UE::Tasks::FTaskEvent> Gate;
+	Residency.KeepAlive(FRL5MeshLOD{FRL5Residency::CoarsestLOD});
+	const bool bLaunched = FRL5SharedRigsTestSeam::EndFrame(Residency, Now, nullptr, &Gate) && Residency.HasTaskInFlight();
+	if (!TestTrue(TEXT("launched under a gate, the inline issue makes no gate and flushes its fetch inside the launch, its reads held"),
+		bLaunched && !Gate.IsSet() && Fixture.Held->NumFlushes == 1 && Fixture.Held->NumHeld() > 0))
+	{
+		// Behind a gate taken, triggered so no wait at the residency's end holds the run.
+		if (Gate.IsSet())
+		{
+			Gate->Trigger();
+		}
+		return false;
+	}
+	Fixture.Held->Release([](int32) { return EStatus::Done; });
+	const bool bMade = Fixture.TaskEnds() && FRL5SharedRigsTestSeam::EndFrame(Residency, Now) && Fixture.GetRig().Rig.IsValid();
+	const FRL5Residency::FStepRecord& Record = FRL5SharedRigsTestSeam::GetStepRecord(Residency);
+	TestTrue(*FString::Printf(TEXT("the rig is made; %u fetches, %u issued off the game thread"), Record.NumFetches, Record.NumIssuesOffTheGameThread),
+		bMade && Record.NumFetches == 1u && Record.NumIssuesOffTheGameThread == 0u);
+	Fixture.EndFrames(Now);
+	return true;
+}
+
+// A hundred residencies of the subsystem, each issuing on a worker as a cooked game's, their coarsest LOD reported: the one
+// walk that launches their hundred first uses triggers one gate, and every issue runs behind it, the game thread waiting
+// for none; their reads landed, the walk that takes them launches the hundred unloads behind one more gate, and the
+// walks behind leave every rig made.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyAHundredFirstUsesWaitBehindOneGate,
+	"RigLogic5.RL5.Residency.AHundredFirstUsesLaunchedInOneWalkWaitBehindOneGateOneTaskTriggers",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FRL5ResidencyAHundredFirstUsesWaitBehindOneGate::RunTest(const FString& Parameters)
+{
+	using namespace UE::RL5Module::ResidencyTests;
+
+	if (LowLevelTasks::FScheduler::Get().GetNumWorkers() == 0u)
+	{
+		AddWarning(TEXT("skipped: the task scheduler has no worker, so an issue launched for a worker runs on the thread that launches it"));
+		return true;
+	}
+	const FAuthoredRig Authored = AuthorRig(*this, 1u);
+	URL5SharedRigs* Rigs = GEngine != nullptr ? GEngine->GetEngineSubsystem<URL5SharedRigs>() : nullptr;
+	if (!Authored.Image.IsValid() || !TestNotNull(TEXT("the shared rigs subsystem"), Rigs))
+	{
+		return false;
+	}
+	struct FHeldRig
+	{
+		TStrongObjectPtr<UDNA3Asset> Asset;
+		FHeldByteSource* Held = nullptr;
+		TSharedPtr<FRL5Residency> Residency;
+	};
+	const TArray<uint8> Bytes(Authored.Image->GetBytes());
+	TArray<FHeldRig> Crowd;
+	Crowd.SetNum(100);
+	for (FHeldRig& Each : Crowd)
+	{
+		Each.Asset.Reset(MakeHeldAsset(Authored.Image.ToSharedRef(), Bytes, Each.Held));
+		Each.Residency = Each.Asset.IsValid() ? Rigs->GetResidency(*Each.Asset) : nullptr;
+		if (!TestTrue(TEXT("an asset hands out the image streamed from its held source, and its residency stands"), Each.Residency.IsValid()))
+		{
+			return false;
+		}
+		FRL5SharedRigsTestSeam::IssueOnAWorker(*Each.Residency);
+		Each.Residency->KeepAlive(FRL5MeshLOD{FRL5Residency::CoarsestLOD});
+	}
+	const uint32 NumGatesAhead = FRL5SharedRigsTestSeam::GetNumGatesTriggered(*Rigs);
+	const double Now = FPlatformTime::Seconds();
+	FRL5SharedRigsTestSeam::Advance(*Rigs, Now);
+	TestTrue(TEXT("the walk launches every first use"), !Crowd.ContainsByPredicate([](const FHeldRig& Each) { return !Each.Residency->HasFirstUseInFlight(); }));
+	TestEqual(TEXT("the walk that launches a hundred first uses triggers one gate"), FRL5SharedRigsTestSeam::GetNumGatesTriggered(*Rigs) - NumGatesAhead, 1u);
+	// Each issue polled for, the first that does not end stopping the poll: the game thread waits for no task here.
+	bool bEveryIssueRan = true;
+	for (const FHeldRig& Each : Crowd)
+	{
+		if (bEveryIssueRan)
+		{
+			FRL5SharedRigsTestSeam::WaitForTheIssue(*Each.Residency);
+			bEveryIssueRan = Each.Held->NumFlushes == 1;
+		}
+	}
+	TestTrue(TEXT("behind the walk every issue runs and flushes its one fetch, no call of the game thread between"), bEveryIssueRan);
+	for (const FHeldRig& Each : Crowd)
+	{
+		Each.Held->Release([](int32) { return EStatus::Done; });
+	}
+	const auto AnyRunning = [&Crowd]()
+	{
+		return Crowd.ContainsByPredicate([](const FHeldRig& Each) { return Each.Residency->HasTaskInFlight() && !Each.Residency->IsTaskComplete(); });
+	};
+	WaitUntil([&AnyRunning]() { return !AnyRunning(); });
+	const uint32 NumGatesAtTheTakes = FRL5SharedRigsTestSeam::GetNumGatesTriggered(*Rigs);
+	FRL5SharedRigsTestSeam::Advance(*Rigs, Now);
+	TestTrue(TEXT("the walk that takes the first uses launches an unload behind each, all behind one gate"),
+		FRL5SharedRigsTestSeam::GetNumGatesTriggered(*Rigs) - NumGatesAtTheTakes == 1u
+		&& !Crowd.ContainsByPredicate([](const FHeldRig& Each) { return !Each.Residency->HasTaskInFlight() || Each.Residency->HasFirstUseInFlight() || !Each.Residency->GetRig().Rig.IsValid(); }));
+	for (int32 Walk = 0; Walk < 8 && Crowd.ContainsByPredicate([](const FHeldRig& Each) { return Each.Residency->HasTaskInFlight(); }); ++Walk)
+	{
+		WaitUntil([&AnyRunning]() { return !AnyRunning(); });
+		FRL5SharedRigsTestSeam::Advance(*Rigs, Now);
+	}
+	TestTrue(TEXT("their reads landed, the walks behind make every rig and leave no task in flight"),
+		!Crowd.ContainsByPredicate([](const FHeldRig& Each) { return Each.Residency->HasTaskInFlight() || !Each.Residency->GetRig().Rig.IsValid(); }));
+	return true;
+}
+
+// A residency destroyed in the frame end that launched its first use under the gate, ahead of the trigger, waits for
+// nothing: the image stays locked by the task it handed to the game thread, which runs behind the trigger - its fetch
+// landed ahead of the issue, so the issue reads nothing - and hands the image back.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyDestroyedAheadOfTheTriggerWaitsForNothing,
+	"RigLogic5.RL5.Residency.AResidencyDestroyedAheadOfItsGatesTriggerWaitsForNothingAndItsFirstUseEndsBehindTheTrigger",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FRL5ResidencyDestroyedAheadOfTheTriggerWaitsForNothing::RunTest(const FString& Parameters)
+{
+	using namespace UE::RL5Module::ResidencyTests;
+
+	if (LowLevelTasks::FScheduler::Get().GetNumWorkers() == 0u)
+	{
+		AddWarning(TEXT("skipped: the task scheduler has no worker, so an issue launched for a worker runs on the thread that launches it"));
+		return true;
+	}
+	FHeldResidency Fixture;
+	if (!Fixture.Build(*this))
+	{
+		return false;
+	}
+	FRL5SharedRigsTestSeam::IssueOnAWorker(*Fixture.Residency);
+	TOptional<UE::Tasks::FTaskEvent> Gate;
+	Fixture.Residency->KeepAlive(FRL5MeshLOD{FRL5Residency::CoarsestLOD});
+	const bool bLaunched = FRL5SharedRigsTestSeam::EndFrame(*Fixture.Residency, 100.0, nullptr, &Gate) && Fixture.Residency->HasTaskInFlight() && Gate.IsSet()
+		&& FDNA3ImageTestSeam::TriggerTheLastFetch(*Fixture.Image);
+	if (!TestTrue(TEXT("the first use is launched under the gate and its fetch landed ahead of its issue"), bLaunched))
+	{
+		if (Gate.IsSet())
+		{
+			Gate->Trigger();
+		}
+		return false;
+	}
+	Fixture.Residency.Reset();
+	const bool bLockedBehindTheEnd = !Gate->IsCompleted() && !Fixture.Image->TryLock().IsValid();
+	Gate->Trigger();
+	FTaskGraphInterface& TaskGraph = FTaskGraphInterface::Get();
+	const TSharedPtr<FDNA3Image> Image = Fixture.Image;
+	const bool bHandedBack = WaitUntil([&TaskGraph, &Image]()
+	{
+		TaskGraph.ProcessThreadUntilIdle(ENamedThreads::GameThread);
+		return Image->TryLock().IsValid();
+	});
+	FRL5Residency::WaitForReleases();
+	TestTrue(TEXT("destroyed ahead of the trigger, the residency waits for nothing: its task holds the image locked"), bLockedBehindTheEnd);
+	TestTrue(TEXT("behind the trigger the task runs, reads nothing, and the game thread's task it was handed to hands the image back"),
+		bHandedBack && Fixture.Held->NumFlushes == 0);
+	return true;
+}
+
+// Two residencies of the subsystem issuing on a worker, their first uses launched in one walk: the one taken out of the
+// subsystem in that frame end, its gate's trigger not waited for, ends at a walk behind its task; the other, finished
+// as the editor's FinishAllCompilation finishes it behind the walk, makes its rig. Each wait finds the trigger launched.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyReleasedOrFinishedBehindTheWalk,
+	"RigLogic5.RL5.Residency.AResidencyReleasedOrFinishedInTheFrameEndThatLaunchedItsGatedFirstUseEndsOrMakesItsRig",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FRL5ResidencyReleasedOrFinishedBehindTheWalk::RunTest(const FString& Parameters)
+{
+	using namespace UE::RL5Module::ResidencyTests;
+
+	if (LowLevelTasks::FScheduler::Get().GetNumWorkers() == 0u)
+	{
+		AddWarning(TEXT("skipped: the task scheduler has no worker, so an issue launched for a worker runs on the thread that launches it"));
+		return true;
+	}
+	const FAuthoredRig Authored = AuthorRig(*this, 1u);
+	URL5SharedRigs* Rigs = GEngine != nullptr ? GEngine->GetEngineSubsystem<URL5SharedRigs>() : nullptr;
+	if (!Authored.Image.IsValid() || !TestNotNull(TEXT("the shared rigs subsystem"), Rigs))
+	{
+		return false;
+	}
+	const TArray<uint8> Bytes(Authored.Image->GetBytes());
+	FHeldByteSource* ReleasedHeld = nullptr;
+	FHeldByteSource* FinishedHeld = nullptr;
+	FHeldByteSource* SpareHeld = nullptr;
+	const TStrongObjectPtr<UDNA3Asset> Released(MakeHeldAsset(Authored.Image.ToSharedRef(), Bytes, ReleasedHeld));
+	const TStrongObjectPtr<UDNA3Asset> Finished(MakeHeldAsset(Authored.Image.ToSharedRef(), Bytes, FinishedHeld));
+	const TStrongObjectPtr<UDNA3Asset> Spare(MakeHeldAsset(Authored.Image.ToSharedRef(), Bytes, SpareHeld));
+	TSharedPtr<FRL5Residency> ToRelease = Released.IsValid() ? Rigs->GetResidency(*Released) : nullptr;
+	const TSharedPtr<FRL5Residency> ToFinish = Finished.IsValid() ? Rigs->GetResidency(*Finished) : nullptr;
+	if (!TestTrue(TEXT("three assets hand out images streamed from held sources, two residencies stand"), ToRelease.IsValid() && ToFinish.IsValid() && Spare.IsValid()))
+	{
+		return false;
+	}
+	for (FRL5Residency* Each : {ToRelease.Get(), ToFinish.Get()})
+	{
+		FRL5SharedRigsTestSeam::IssueOnAWorker(*Each);
+		Each->KeepAlive(FRL5MeshLOD{FRL5Residency::CoarsestLOD});
+	}
+	const double Now = FPlatformTime::Seconds();
+	FRL5SharedRigsTestSeam::Advance(*Rigs, Now);
+	const bool bLaunched = ToRelease->HasFirstUseInFlight() && ToFinish->HasFirstUseInFlight();
+	// Taken out of the subsystem in the same frame end: the asset hands out another image.
+	FDNA3AssetTestSeam::HandOut(*Released, Spare->GetImage().ToSharedRef());
+	const TSharedPtr<FRL5Residency> Replacing = Rigs->GetResidency(*Released);
+	const bool bReplaced = Replacing.IsValid() && Replacing != ToRelease;
+	const TWeakPtr<FRL5Residency> Pending = ToRelease;
+	FRL5SharedRigsTestSeam::WaitForTheIssue(*ToRelease);
+	FRL5SharedRigsTestSeam::WaitForTheIssue(*ToFinish);
+	ToRelease.Reset();
+	const bool bIssued = ReleasedHeld->NumFlushes == 1 && FinishedHeld->NumFlushes == 1;
+	ReleasedHeld->Release([](int32) { return EStatus::Done; });
+	FinishedHeld->Release([](int32) { return EStatus::Done; });
+	// Behind an issue that did not run the walk left its gate untriggered: Finish would wait for it.
+	if (!TestTrue(TEXT("one walk launches both first uses, and each issue runs behind it"), bLaunched && bIssued && bReplaced))
+	{
+		return false;
+	}
+	const TOptional<FRL5FrameEnd> FrameEnd = FRL5SharedRigsTestSeam::MakeFrameEnd(*Rigs);
+	ToFinish->Finish(Now, Now, FrameEnd.GetPtrOrNull());
+	const bool bMade = !ToFinish->HasTaskInFlight() && ToFinish->GetRig().Rig.IsValid();
+	for (int32 Walk = 0; Walk < 8 && Pending.IsValid(); ++Walk)
+	{
+		WaitUntil([&Pending]()
+		{
+			const TSharedPtr<FRL5Residency> Standing = Pending.Pin();
+			return !Standing.IsValid() || !Standing->HasTaskInFlight() || Standing->IsTaskComplete();
+		});
+		FRL5SharedRigsTestSeam::Advance(*Rigs, Now);
+	}
+	FRL5Residency::WaitForReleases();
+	TestTrue(TEXT("the residency finished behind the walk makes its rig"), bMade);
+	TestFalse(TEXT("the residency taken out in the frame end of its launch ends at a walk behind its task"), Pending.IsValid());
+	return true;
+}
+
+// One walk's gate over two residencies issuing on a worker: the first launches its first use under it; the second, under
+// WhenUnused past the eviction delay behind LOD 0's last report, reaches the join ahead of its LOD retire - no component
+// of it evaluates, so the join waits for none. The join finds the first use's gate triggered - its issue runs with no
+// trigger from the test - and the retire launched behind the join waits behind a new gate until that one is triggered.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyAJoinInsideTheWalkFindsTheGateTriggered,
+	"RigLogic5.RL5.Residency.AJoinInsideAWalkFindsTheGateOfTheLaunchesAheadOfItTriggeredAndALaunchBehindItWaitsBehindANewGate",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FRL5ResidencyAJoinInsideTheWalkFindsTheGateTriggered::RunTest(const FString& Parameters)
+{
+	using namespace UE::RL5Module::ResidencyTests;
+
+	if (LowLevelTasks::FScheduler::Get().GetNumWorkers() == 0u)
+	{
+		AddWarning(TEXT("skipped: the task scheduler has no worker, so an issue launched for a worker runs on the thread that launches it"));
+		return true;
+	}
+	FCoarseRig Joined;
+	Joined.Fixture.Eviction = EDNA3EvictionPolicy::WhenUnused;
+	if (!Joined.Build(*this, nullptr, false, 2u, nullptr, true) || !Joined.LinkTheFinestLOD(*this))
+	{
+		return false;
+	}
+	Joined.EndFramesPolling(Joined.Now);
+	FHeldResidency Launched;
+	if (!TestTrue(TEXT("the arrival makes the rig whole from LOD 0"), Joined.Shared->GetFirstLOD().Value == 0u) || !Launched.Build(*this))
+	{
+		return false;
+	}
+	FRL5SharedRigsTestSeam::IssueOnAWorker(*Launched.Residency);
+	Launched.Residency->KeepAlive(FRL5MeshLOD{FRL5Residency::CoarsestLOD});
+	Joined.KeepAlive(FRL5MeshLOD{FRL5Residency::CoarsestLOD});
+	const double Retired = Joined.Now + Joined.Fixture.EvictionDelay + 0.25;
+	TOptional<UE::Tasks::FTaskEvent> Gate;
+	const bool bFirstUseGated = FRL5SharedRigsTestSeam::EndFrame(*Launched.Residency, Joined.Now, nullptr, &Gate) && Launched.Residency->HasFirstUseInFlight() && Gate.IsSet();
+	FRL5Residency& Residency = *Joined.Fixture.Residency;
+	const bool bRetireLaunched = bFirstUseGated && FRL5SharedRigsTestSeam::EndFrame(Residency, Retired, Joined.FrameEnd.GetPtrOrNull(), &Gate) && Residency.HasTaskInFlight();
+	FRL5SharedRigsTestSeam::WaitForTheIssue(*Launched.Residency);
+	const bool bIssued = Launched.Held->NumFlushes == 1;
+	// Ample for a task with its prerequisites completed to start and end on a worker.
+	FPlatformProcess::Sleep(0.1f);
+	const bool bRetireHeld = bRetireLaunched && Gate.IsSet() && !Gate->IsCompleted() && !Residency.IsTaskComplete();
+	if (Gate.IsSet())
+	{
+		Gate->Trigger();
+	}
+	TestTrue(TEXT("the first use is launched under the walk's gate, and the retire behind the join"), bFirstUseGated && bRetireLaunched);
+	TestTrue(TEXT("the join finds the first use's gate triggered: its issue runs and flushes its one fetch, the test triggering nothing"), bIssued);
+	TestTrue(TEXT("the retire launched behind the join waits behind a new gate, untriggered"), bRetireHeld);
+	const bool bRetireEnded = Joined.Fixture.TaskEnds();
+	Joined.EndFramesPolling(Retired);
+	TestTrue(TEXT("the new gate triggered, the retire runs and its take has the rig stand from LOD 1"), bRetireEnded && Joined.Shared->GetFirstLOD().Value == 1u);
+	Launched.Held->Release([](int32) { return EStatus::Done; });
+	Launched.EndFrames(Joined.Now);
+	return true;
+}
+
+// One walk's gate over two residencies issuing on a worker: the first launches its first use under it; the second's
+// arrival, its plan linked on its task and the task ended, is taken in the same walk behind its join - no component of it
+// evaluates. The take's join finds the first use's gate triggered: its issue runs with no trigger from the test.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyATakeOfAnArrivalInsideTheWalkJoinsBehindTheGateTriggered,
+	"RigLogic5.RL5.Residency.TheTakeOfAnArrivalInsideAWalkJoinsBehindTheTriggerOfTheGateOfTheLaunchesAheadOfIt",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FRL5ResidencyATakeOfAnArrivalInsideTheWalkJoinsBehindTheGateTriggered::RunTest(const FString& Parameters)
+{
+	using namespace UE::RL5Module::ResidencyTests;
+
+	if (LowLevelTasks::FScheduler::Get().GetNumWorkers() == 0u)
+	{
+		AddWarning(TEXT("skipped: the task scheduler has no worker, so an issue launched for a worker runs on the thread that launches it"));
+		return true;
+	}
+	FCoarseRig Joined;
+	FHeldResidency Launched;
+	if (!Joined.Build(*this, nullptr, false, 2u, nullptr, true) || !Joined.LinkTheFinestLOD(*this) || !Launched.Build(*this))
+	{
+		return false;
+	}
+	FRL5Residency& Residency = *Joined.Fixture.Residency;
+	const bool bArrivalEnded = Residency.HasTaskInFlight() && Residency.IsTaskComplete() && !Residency.HasFirstUseInFlight();
+	FRL5SharedRigsTestSeam::IssueOnAWorker(*Launched.Residency);
+	Launched.Residency->KeepAlive(FRL5MeshLOD{FRL5Residency::CoarsestLOD});
+	TOptional<UE::Tasks::FTaskEvent> Gate;
+	const bool bFirstUseGated = bArrivalEnded && FRL5SharedRigsTestSeam::EndFrame(*Launched.Residency, Joined.Now, nullptr, &Gate) && Launched.Residency->HasFirstUseInFlight() && Gate.IsSet();
+	const bool bTaken = bFirstUseGated && FRL5SharedRigsTestSeam::EndFrame(Residency, Joined.Now, Joined.FrameEnd.GetPtrOrNull(), &Gate);
+	FRL5SharedRigsTestSeam::WaitForTheIssue(*Launched.Residency);
+	const bool bIssued = Launched.Held->NumFlushes == 1;
+	// Behind the defect the gate is the first use's still: triggered here, so nothing waits for it at the end.
+	if (Gate.IsSet())
+	{
+		Gate->Trigger();
+	}
+	TestTrue(TEXT("the arrival's task ended untaken, the first use is launched under the walk's gate, and the frame's end takes the arrival"), bFirstUseGated && bTaken);
+	TestTrue(TEXT("the take's join finds the first use's gate triggered: its issue runs and flushes its one fetch, the test triggering nothing"), bIssued);
+	Joined.EndFramesPolling(Joined.Now);
+	Launched.Held->Release([](int32) { return EStatus::Done; });
+	Launched.EndFrames(Joined.Now);
+	return true;
+}
+
+// A rig made at the coarsest LOD, LOD 0 reported while its first use's task is out: the frame's end that takes the first use
+// launches the arrival from its Advance under the walk's gate, and the arrival's issue runs once the gate is triggered.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyAnArrivalOfTheWalkWaitsBehindItsGate,
+	"RigLogic5.RL5.Residency.AnArrivalTheFrameEndsAdvanceLaunchesIssuesItsFetchOnlyOnceTheWalksGateIsTriggered",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FRL5ResidencyAnArrivalOfTheWalkWaitsBehindItsGate::RunTest(const FString& Parameters)
+{
+	using namespace UE::RL5Module::ResidencyTests;
+
+	if (LowLevelTasks::FScheduler::Get().GetNumWorkers() == 0u)
+	{
+		AddWarning(TEXT("skipped: the task scheduler has no worker, so an issue launched for a worker runs on the thread that launches it"));
+		return true;
+	}
+	const FAuthoredRig Authored = AuthorRig(*this, 2u);
+	URL5SharedRigs* Rigs = GEngine != nullptr ? GEngine->GetEngineSubsystem<URL5SharedRigs>() : nullptr;
+	FHeldResidency Fixture;
+	if (!TestNotNull(TEXT("the shared rigs"), Rigs) || !Authored.Image.IsValid() || !Fixture.Build(*this, Authored.Image))
+	{
+		return false;
+	}
+	const TOptional<FRL5FrameEnd> FrameEnd = FRL5SharedRigsTestSeam::MakeFrameEnd(*Rigs);
+	if (!TestTrue(TEXT("outside every world's tick a frame end is made"), FrameEnd.IsSet()))
+	{
+		return false;
+	}
+	FRL5Residency& Residency = *Fixture.Residency;
+	FRL5SharedRigsTestSeam::IssueOnAWorker(Residency);
+	const double Now = 100.0;
+	Residency.KeepAlive(FRL5MeshLOD{FRL5Residency::CoarsestLOD});
+	const bool bAdvanced = FRL5SharedRigsTestSeam::EndFrame(Residency, Now, FrameEnd.GetPtrOrNull());
+	FRL5SharedRigsTestSeam::WaitForTheIssue(Residency);
+	const bool bIssued = bAdvanced && Residency.HasFirstUseInFlight() && Fixture.Held->NumHeld() > 0;
+	// Reported while the task is out: the report launches no arrival.
+	Residency.KeepAlive(FRL5MeshLOD{0});
+	Fixture.Held->Release([](int32) { return EStatus::Done; });
+	const bool bEnded = bIssued && Fixture.TaskEnds();
+	const int32 NumFlushes = Fixture.Held->NumFlushes;
+	TOptional<UE::Tasks::FTaskEvent> Gate;
+	const bool bLaunched = bEnded && FRL5SharedRigsTestSeam::EndFrame(Residency, Now, FrameEnd.GetPtrOrNull(), &Gate) && Fixture.GetRig().Rig.IsValid()
+		&& Residency.HasTaskInFlight() && !Residency.HasFirstUseInFlight() && Gate.IsSet();
+	// Ample for a task with its prerequisites completed to start and end on a worker.
+	FPlatformProcess::Sleep(0.1f);
+	if (!TestTrue(TEXT("the take's Advance launches the arrival under the gate, its issue not run: the gate untriggered, no fetch flushed"),
+		bLaunched && !Gate->IsCompleted() && Fixture.Held->NumFlushes == NumFlushes))
+	{
+		if (Gate.IsSet())
+		{
+			Gate->Trigger();
+		}
+		return false;
+	}
+	Gate->Trigger();
+	FRL5SharedRigsTestSeam::WaitForTheIssue(Residency);
+	TestTrue(TEXT("the gate triggered, the arrival's issue runs and flushes its fetch, its reads held"), Fixture.Held->NumFlushes == NumFlushes + 1 && Fixture.Held->NumHeld() > 0);
+	Fixture.Held->Release([](int32) { return EStatus::Done; });
+	Fixture.EndFrames(Now, FrameEnd.GetPtrOrNull());
+	TestTrue(TEXT("its reads landed, the arrival makes the rig whole from LOD 0"), Fixture.GetRig().Rig.IsValid() && Fixture.GetRig().Rig->GetFirstLOD().Value == 0u);
+	return true;
+}
+
+// A rig standing at the coarsest LOD, its residency issuing on a worker, a holder added with no mapping: the frame end's
+// Advance launches the pass Map that maps it under the walk's gate, and the pass, which fetches nothing, runs only once
+// the gate is triggered.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyAPassMapOfTheWalkWaitsBehindItsGate,
+	"RigLogic5.RL5.Residency.APassMapTheFrameEndsAdvanceLaunchesForAHolderAddedUnmappedRunsOnlyOnceTheWalksGateIsTriggered",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FRL5ResidencyAPassMapOfTheWalkWaitsBehindItsGate::RunTest(const FString& Parameters)
+{
+	using namespace UE::RL5Module::ResidencyTests;
+
+	if (LowLevelTasks::FScheduler::Get().GetNumWorkers() == 0u)
+	{
+		AddWarning(TEXT("skipped: the task scheduler has no worker, so an issue launched for a worker runs on the thread that launches it"));
+		return true;
+	}
+	const TCHAR* const Unprefixed[] = {TEXT("")};
+	FCoarseRig On;
+	FAnimNodeFixture Meshes;
+	if (!On.Build(*this, nullptr, false, 2u, nullptr, true))
+	{
+		return false;
+	}
+	Meshes.BuildSkeletalMesh(Unprefixed);
+	FRL5Residency& Residency = *On.Fixture.Residency;
+	On.Shared->GetMapping(*Meshes.Mesh, ERL5NameCheck::Skip);
+	TOptional<UE::Tasks::FTaskEvent> Gate;
+	const bool bLaunched = FRL5SharedRigsTestSeam::EndFrame(Residency, On.Now, On.FrameEnd.GetPtrOrNull(), &Gate) && Residency.HasTaskInFlight() && !Residency.HasFirstUseInFlight()
+		&& Gate.IsSet() && On.Fixture.Held->NumHeld() == 0;
+	FPlatformProcess::Sleep(0.1f);
+	const bool bHeld = bLaunched && !Gate->IsCompleted() && !Residency.IsTaskComplete() && !HeldMappingOf(*On.Shared, *Meshes.Mesh).IsValid();
+	if (Gate.IsSet())
+	{
+		Gate->Trigger();
+	}
+	TestTrue(TEXT("the frame end's Advance launches the pass Map under the walk's gate, no read held"), bLaunched);
+	TestTrue(TEXT("the pass waits behind the gate, untriggered: its task not ended, the holder not mapped"), bHeld);
+	On.EndFramesPolling(On.Now);
+	const TSharedPtr<const FRL5MeshMapping> Mapped = HeldMappingOf(*On.Shared, *Meshes.Mesh);
+	TestTrue(TEXT("the gate triggered, the pass runs and its take maps the holder at the rig's first LOD"),
+		!Residency.HasTaskInFlight() && Mapped.IsValid() && Mapped->GetFirstLOD().Value == 1u);
+	return true;
+}
+
+// A whole image whose first use under Compiled the library refuses: the frame end's Advance that takes it makes the
+// residency fall back to Source and launches the first use under Source under the walk's gate, and that task runs only once the
+// gate is triggered. Reported once, ahead of the first task's end: a report behind it would take it at no frame's end.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRL5ResidencyAWholeImagesFirstUseOfTheWalkWaitsBehindItsGate,
+	"RigLogic5.RL5.Residency.AWholeImagesFirstUseUnderSourceTheFrameEndsAdvanceLaunchesRunsOnlyOnceTheWalksGateIsTriggered",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FRL5ResidencyAWholeImagesFirstUseOfTheWalkWaitsBehindItsGate::RunTest(const FString& Parameters)
+{
+	using namespace UE::RL5Module::ResidencyTests;
+
+	if (LowLevelTasks::FScheduler::Get().GetNumWorkers() == 0u)
+	{
+		AddWarning(TEXT("skipped: the task scheduler has no worker, so an issue launched for a worker runs on the thread that launches it"));
+		return true;
+	}
+	FTwoFragments Two;
+	const TSharedPtr<FDNA3Image> Image = Two.Build(*this) ? DumpedImage(*this, *Two.Image, RunningConfiguration()) : nullptr;
+	if (!TestTrue(TEXT("the dump loads, a whole image"), Image.IsValid() && !Image->IsStreamed()))
+	{
+		return false;
+	}
+	const rl5::Result Listed = UE::RL5Module::Private::ValidateCompiledUnits(Image->TryLock(), Two.Asked, rl5::CompiledUnitCheck::Metadata);
+	if (!TestTrue(TEXT("the Metadata check refuses the form and the library the rig under Compiled"),
+		Listed.status != rl5::Status::Ok && !FRL5RigLogic::Validate(Image->TryLock(), Two.Asked, rl5::UnitRepresentation::Compiled)))
+	{
+		return false;
+	}
+	AddExpectedError(TEXT("a compiled unit was refused"), EAutomationExpectedErrorFlags::Contains, 1);
+	AddExpectedError(TEXT("the rig was refused"), EAutomationExpectedErrorFlags::Contains, 1);
+	const TSharedRef<FRL5Residency> Residency = FRL5Residency::Create(Image.ToSharedRef(), Two.Asked, EDNA3ResidencyPolicy::OnDemand, EDNA3EvictionPolicy::Never, EDNA3ReadAheadPolicy::Never,
+		rl5::UnitRepresentation::Compiled, TEXT("cooked"));
+	FRL5SharedRigsTestSeam::IssueOnAWorker(*Residency);
+	const double Now = 100.0;
+	Residency->KeepAlive(FRL5MeshLOD{0});
+	const bool bEnded = Residency->HasFirstUseInFlight() && WaitUntil([&Residency]() { return Residency->IsTaskComplete(); });
+	TOptional<UE::Tasks::FTaskEvent> Gate;
+	const bool bLaunched = bEnded && FRL5SharedRigsTestSeam::EndFrame(*Residency, Now, nullptr, &Gate) && Residency->HasFirstUseInFlight()
+		&& FRL5SharedRigsTestSeam::GetRepresentation(*Residency) == rl5::UnitRepresentation::Source && Gate.IsSet();
+	FPlatformProcess::Sleep(0.1f);
+	const bool bHeld = bLaunched && !Gate->IsCompleted() && !Residency->IsTaskComplete();
+	if (Gate.IsSet())
+	{
+		Gate->Trigger();
+	}
+	TestTrue(TEXT("the take of the refused first use falls back to Source, and its Advance launches the first use under Source under the walk's gate"), bLaunched);
+	TestTrue(TEXT("the first use under Source waits behind the gate, untriggered"), bHeld);
+	const bool bTaken = WaitUntil([&Residency]() { return !Residency->HasTaskInFlight() || Residency->IsTaskComplete(); }) && FRL5SharedRigsTestSeam::EndFrame(*Residency, Now);
+	const FRL5Residency::FStepRecord& Record = FRL5SharedRigsTestSeam::GetStepRecord(*Residency);
+	TestTrue(*FString::Printf(TEXT("the gate triggered, the first use under Source runs and its take leaves the refusal Resident: %u first uses, %u fallbacks"), Record.NumFirstUses, Record.NumSourceFallbacks),
+		bTaken && !Residency->HasTaskInFlight() && !Residency->GetRig().Rig.IsValid() && Residency->GetRig().Fetch == ERL5ImageFetch::Resident
+		&& Record.NumFirstUses == 2u && Record.NumSourceFallbacks == 1u);
 	return true;
 }
 

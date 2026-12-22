@@ -9,7 +9,6 @@
 #include "Materials/Translation/MaterialGraph.h"
 #include "Materials/Translation/MaterialModuleData.h"
 #include "Materials/Translation/MaterialUniforms.h"
-#include "Materials/Translation/Utility.h"
 #include "MIR/MIRModule.h"
 #include "MIR/MIRTypes.h"
 #include "MIR/MIRUtils.h"
@@ -138,7 +137,7 @@ FString FMaterialFrontend::FormatError(FStringView Message, TConstArrayView<cons
 	TArray<FString, TInlineAllocator<4>> InputNames;
 	for (const void* Tag : Tags)
 	{
-		const FName InputName = MaterialTranslation::SlowFindInputName(Expression, static_cast<const FExpressionInput*>(Tag));
+		const FName InputName = MaterialTranslation::Private::SlowFindInputName(Expression, static_cast<const FExpressionInput*>(Tag));
 		if (!InputName.IsNone())
 		{
 			InputNames.AddUnique(FString::Printf(TEXT("'%s'"), *InputName.ToString()));
@@ -159,7 +158,7 @@ FString FMaterialFrontend::FormatError(FStringView Message, TConstArrayView<cons
 
 FString FMaterialFrontend::GetSourceName(const void* Tag) const
 {
-	const FName InputName = MaterialTranslation::SlowFindInputName(CurrentSource ? CurrentSource->Expression : nullptr, static_cast<const FExpressionInput*>(Tag));
+	const FName InputName = MaterialTranslation::Private::SlowFindInputName(CurrentSource ? CurrentSource->Expression : nullptr, static_cast<const FExpressionInput*>(Tag));
 	return InputName.IsNone() ? FString() : FString::Printf(TEXT("input '%s'"), *InputName.ToString());
 }
 
@@ -397,5 +396,33 @@ uint32 FMaterialFrontend::FValueContextInsightKeyFuncs::GetKeyHash(KeyInitType K
 	return HashCombineFast(HashCombineFast(HashCombineFast(GetTypeHash(Key->Parent), GetTypeHash(Key->SubgraphExpression)), GetTypeHash(Key->ScopeIndex)), GetTypeHash(Key->ScopeName));
 }
 
+
+namespace MaterialTranslation
+{
+
+// Finds the expression input index. Although the implementation has O(n) complexity, it is only used for error reporting.
+static int32 SlowFindExpressionInputIndex(UMaterialExpression* Expression, const FExpressionInput* InInput)
+{
+	for (FExpressionInputIterator It{ Expression }; It; ++It)
+	{
+		if (It.Input == InInput)
+		{
+			return It.Index;
+		}
+	}
+	return -1;
+}
+
+FName Private::SlowFindInputName(UMaterialExpression* Expression, const FExpressionInput* InInput)
+{
+	if (!Expression)
+	{
+		return FName{};
+	}
+	int32 InputIndex = SlowFindExpressionInputIndex(Expression, InInput);
+	return InputIndex != INDEX_NONE ? Expression->GetInputName(InputIndex) : FName{};
+}
+
+} // namespace MaterialTranslation
 
 #endif // WITH_EDITOR

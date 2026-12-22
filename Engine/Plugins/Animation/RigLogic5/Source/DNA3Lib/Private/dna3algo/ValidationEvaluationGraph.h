@@ -26,9 +26,9 @@ namespace validation {
 // RBF solver, a twist, a swing, a constraint, an ML scatter operation, a
 // PSD control - by its id and the frame and
 // chunk (`detail`) holding it; a relay by its id: a control, a joint's
-// transform component (`detail` its family), the transforms of 2^`detail`
+// transform slot (`detail` the attribute componentNode keys it by), the transforms of 2^`detail`
 // joints, `id` and those above it, read through the two relays of their
-// halves or, for one joint, as its three components, a pose's multipliers
+// halves or, for one joint, as its transform's slots, a pose's multipliers
 // or outputs (`frame` the frame holding it), the controls the Gathers a
 // strongly connected set of ML operations' lists reach read (`id` the
 // set's first operation, `frame` and `detail` the reading scatters' frame
@@ -107,11 +107,13 @@ inline EvaluationNode writersRelay(PersistentId control, std::size_t position, E
 // writer; a relay reads relays of fewer joints, of fewer writers or of
 // the strongly connected sets its own lists name, so every cycle passes an
 // entry. A cell validate reads to build
-// the graph adds one node and one edge at most, but for three. A chain of
+// the graph adds one node and one edge at most, but for four. An aim
+// entry's constrained joint adds three of each, its origin's translation
+// slots. A chain of
 // a constraint's path - its joints up to the stop below a common ancestor
 // - is read through the fewest ChainTransforms relays covering it, one per
 // set bit of its length, each entered once per joint and power of two: J
-// joints of depth D enter J x (log2(D) + 1) relays of three edges at most,
+// joints of depth D enter J x (log2(D) + 1) relays of seven edges at most,
 // and an entry one edge per relay its chains need. A writer of a control
 // a step writes too adds two relays of two edges at most, the writers
 // ahead of its position and from it on. An ML list entry or Gather input
@@ -119,8 +121,8 @@ inline EvaluationNode writersRelay(PersistentId control, std::size_t position, E
 // through a closure reading a control an ML operation of their chunk
 // writes, kMaxNumMLChunkClosureReads such cells at most. `seeds` holds the entries reading a slot in the walk order
 // EvaluationDependencyCycle states, whichever read enters an entry first,
-// `activity` the LODs each entry is active at, `read` the components
-// an entry reads. Delta blocks enter last, against the others' edges: a
+// `activity` the LODs each entry is active at, `read` the component
+// slots an entry reads. Delta blocks enter last, against the others' edges: a
 // block reads controls alone and writes components alone, so a cycle
 // passes it only between an entry writing a control it reads and one
 // reading a component it writes.
@@ -235,14 +237,32 @@ struct EvaluationGraph {
     }
 };
 
-// A joint's rotation is one slot whichever family a row names it in: a
-// solver measuring a quaternion reads what an Euler row writes.
+// A joint's translation and scale are a slot per attribute: every entry
+// reads and writes them attribute by attribute. Its rotation is one slot
+// whichever representation a row names it in: a solver measuring a
+// quaternion, a twist and a swing read the whole rotation an Euler row
+// writes into.
 inline EvaluationNode componentNode(PersistentId joint, dna3::JointAttribute attribute) {
     const std::uint32_t family = impl::familyOf(attribute);
-    return EvaluationNode{joint,
-                          0u,
-                          family == impl::kQuaternionFamily ? impl::kEulerFamily : family,
-                          EvaluationNode::Role::Component};
+    const bool rotation = family == impl::kEulerFamily || family == impl::kQuaternionFamily;
+    const dna3::JointAttribute slot = rotation ? dna3::JointAttribute::EulerX : attribute;
+    return EvaluationNode{joint, 0u, static_cast<std::uint32_t>(slot), EvaluationNode::Role::Component};
+}
+
+// `reader` -> each slot of `joint`'s translation.
+inline void readsTranslation(EvaluationGraph& graph, const EvaluationNode& reader, const dna3::LODSet& set, PersistentId joint) {
+    graph.reads(reader, set, componentNode(joint, dna3::JointAttribute::TranslationX));
+    graph.reads(reader, set, componentNode(joint, dna3::JointAttribute::TranslationY));
+    graph.reads(reader, set, componentNode(joint, dna3::JointAttribute::TranslationZ));
+}
+
+// `reader` -> each slot of `joint`'s transform.
+inline void readsTransform(EvaluationGraph& graph, const EvaluationNode& reader, const dna3::LODSet& set, PersistentId joint) {
+    readsTranslation(graph, reader, set, joint);
+    graph.reads(reader, set, componentNode(joint, dna3::JointAttribute::EulerX));
+    graph.reads(reader, set, componentNode(joint, dna3::JointAttribute::ScaleX));
+    graph.reads(reader, set, componentNode(joint, dna3::JointAttribute::ScaleY));
+    graph.reads(reader, set, componentNode(joint, dna3::JointAttribute::ScaleZ));
 }
 
 // A delta block is the entry of its delta group at its chunk: a rig acyclic

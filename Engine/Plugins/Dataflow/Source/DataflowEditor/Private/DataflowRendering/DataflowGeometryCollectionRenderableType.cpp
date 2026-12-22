@@ -180,6 +180,8 @@ namespace GeometryCollectionSurfaceRenderableType::Private
 			}
 		};
 		
+		BulkEdit.Finalize();
+
 		OutMesh.EnableAttributes();
 
 		TArray<UE::Tasks::FTask> OtherTasks;
@@ -217,8 +219,6 @@ namespace GeometryCollectionSurfaceRenderableType::Private
 						}
 					}));
 		}
-
-		BulkEdit.Finalize();
 
 		UE::Tasks::Wait(OtherTasks);
 

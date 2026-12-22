@@ -368,7 +368,7 @@ static void CalculateEncodingInfo(FEncodingInfo& Info, const FCluster& Cluster, 
 	// ExtendedDataNum is a 10-bit dword count in FPackedCluster
 	checkf(Cluster.ExtendedData.Num() < (1 << 10), TEXT("Cluster ExtendedData is %d dwords, max is %d"), Cluster.ExtendedData.Num(), (1 << 10) - 1);
 	GpuSizes.ExtendedData = Cluster.ExtendedData.Num() * sizeof(uint32);
-	GpuSizes.ClothData = Cluster.ClothData.Num() * sizeof(uint32);
+	GpuSizes.DeformationData = Cluster.DeformationData.Num() * sizeof(uint32);
 
 	const uint32 NumPositions = (Cluster.NumTris != 0 || Cluster.NumCurves != 0) ? NumClusterVerts : 0;
 #if NANITE_USE_UNCOMPRESSED_VERTEX_DATA

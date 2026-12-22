@@ -30,15 +30,15 @@ struct FRL5ResidencyStats
 
 	// The policies the residency was made with, held for its life.
 	UPROPERTY(BlueprintReadOnly, Category = "RigLogic 5")
-	EDNA3ResidencyPolicy ResidencyPolicy = EDNA3ResidencyPolicy::OnDemand;
+	EDNA3ResidencyPolicy ResidencyPolicy = FDNA3AssetSettings().ResidencyPolicy;
 
 	UPROPERTY(BlueprintReadOnly, Category = "RigLogic 5")
-	EDNA3EvictionPolicy EvictionPolicy = EDNA3EvictionPolicy::Never;
+	EDNA3EvictionPolicy EvictionPolicy = FDNA3AssetSettings().EvictionPolicy;
 
 	UPROPERTY(BlueprintReadOnly, Category = "RigLogic 5")
 	ERL5UnitRepresentation Representation = ERL5UnitRepresentation::Compiled;
 
-	// The minimum mesh LOD, the finest, a node told in use within the eviction delay; INDEX_NONE where none is.
+	// The minimum mesh LOD, the finest, a node reported in use within the eviction delay; INDEX_NONE where none is.
 	UPROPERTY(BlueprintReadOnly, Category = "RigLogic 5")
 	int32 MinMeshLODInUse = INDEX_NONE;
 

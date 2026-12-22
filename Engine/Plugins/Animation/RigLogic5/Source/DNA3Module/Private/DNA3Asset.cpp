@@ -269,7 +269,7 @@ bool UDNA3Asset::Import(const TSharedRef<FDNA3Image>& InImage, n2io::PersistentI
 		AssetImportData->Modify();
 	}
 	Composition = FDNA3PersistentId(InComposition);
-	++ImageGeneration;
+	NotifyImageReplaced();
 	BulkData = MakeShared<FDNA3ImageBulkData>();
 	ReplaceImage(InImage);
 	// The gates above hold a fragment of the asset the composition names.
@@ -311,7 +311,7 @@ void UDNA3Asset::InitializeImage()
 		// Loaded as the load gave it and an editor package's schema fingerprint gate passes it, or none with the refusal,
 		// ahead of every read of a unit. A cooked package's fingerprint is its rig's to read.
 		const bool bGatesSchemaFingerprint = SchemaFingerprint.IsSet() && !bLoadedFromCookedPackage;
-		const auto GateLoad = [this, bGatesSchemaFingerprint, &Loaded, &Result, &LoadError]()
+		const auto GateLoad = [this, &Module, bGatesSchemaFingerprint, &Loaded, &Result, &LoadError]()
 		{
 			if (!Loaded.IsValid())
 			{
@@ -332,7 +332,7 @@ void UDNA3Asset::InitializeImage()
 					Result = dna3::Result(dna3::Status::LoadFailed, 0);
 					LoadError = FString::Printf(TEXT("the stored image is at file version %s and was written under DNA3 unit declarations (schema fingerprint %llu) this build does not read at that version (%llu)"),
 						*DescribeFileVersion(static_cast<uint32>(FileVersion)), static_cast<unsigned long long>(SchemaFingerprint.GetValue()),
-						static_cast<unsigned long long>(UE::DNA3Module::SchemaFingerprint()));
+						static_cast<unsigned long long>(Module.SchemaFingerprint()));
 					return;
 				}
 			}
@@ -457,7 +457,20 @@ void UDNA3Asset::ReplaceImage(const TSharedPtr<FDNA3Image>& InImage)
 	SavedLayouts.Reset();
 #endif
 	Image = InImage;
-	++ImageGeneration;
+	NotifyImageReplaced();
+}
+
+void UDNA3Asset::NotifyImageReplaced()
+{
+	if (!IsInGameThread())
+	{
+		return;
+	}
+	const FDNA3Module* Module = FDNA3Module::GetIfLoaded();
+	if (const IDNA3ImageExtension* ImageExtension = Module != nullptr ? Module->GetImageExtension() : nullptr)
+	{
+		ImageExtension->OnImageReplaced(*this);
+	}
 }
 
 TSharedPtr<const FDNA3Image> UDNA3Asset::GetImage() const
@@ -477,12 +490,6 @@ n2io::PersistentId UDNA3Asset::GetComposition() const
 	return Composition.GetId();
 }
 
-uint32 UDNA3Asset::GetImageGeneration() const
-{
-	check(IsInGameThread());
-	return ImageGeneration;
-}
-
 const TArray<uint8>& UDNA3Asset::GetCookedConfiguration() const
 {
 	return CookedConfiguration;
@@ -493,7 +500,8 @@ TOptional<uint64> UDNA3Asset::GetSchemaFingerprint() const
 	return SchemaFingerprint;
 }
 
-FDNA3AssetSettings::FDNA3AssetSettings(const FPerPlatformInt& InMinLOD, const FPerPlatformInt& InMaxLOD, const FPerPlatformInt& InResidencyPolicy, const FPerPlatformInt& InEvictionPolicy, FName Platform)
+FDNA3AssetSettings::FDNA3AssetSettings(const FPerPlatformInt& InMinLOD, const FPerPlatformInt& InMaxLOD, const FPerPlatformInt& InResidencyPolicy, const FPerPlatformInt& InEvictionPolicy,
+	const FPerPlatformInt& InReadAheadPolicy, FName Platform)
 {
 #if WITH_EDITOR
 	const auto ValueOf = [Platform](const FPerPlatformInt& Value) { return Value.GetValueForPlatform(Platform); };
@@ -504,6 +512,7 @@ FDNA3AssetSettings::FDNA3AssetSettings(const FPerPlatformInt& InMinLOD, const FP
 	MaxLOD = ValueOf(InMaxLOD);
 	ResidencyPolicy = ValueOf(InResidencyPolicy) == static_cast<int32>(EDNA3ResidencyPolicy::Eager) ? EDNA3ResidencyPolicy::Eager : EDNA3ResidencyPolicy::OnDemand;
 	EvictionPolicy = ValueOf(InEvictionPolicy) == static_cast<int32>(EDNA3EvictionPolicy::WhenUnused) ? EDNA3EvictionPolicy::WhenUnused : EDNA3EvictionPolicy::Never;
+	ReadAheadPolicy = ValueOf(InReadAheadPolicy) == static_cast<int32>(EDNA3ReadAheadPolicy::WhenMeshStreams) ? EDNA3ReadAheadPolicy::WhenMeshStreams : EDNA3ReadAheadPolicy::Never;
 }
 
 FDNA3AssetSettings UDNA3Asset::SettingsOf(FName Platform) const
@@ -514,7 +523,7 @@ FDNA3AssetSettings UDNA3Asset::SettingsOf(FName Platform) const
 	{
 		Settings = ImageExtension->GetProjectSettings(Platform);
 	}
-	const FDNA3AssetSettings Own(MinLOD, MaxLOD, ResidencyPolicy, EvictionPolicy, Platform);
+	const FDNA3AssetSettings Own(MinLOD, MaxLOD, ResidencyPolicy, EvictionPolicy, ReadAheadPolicy, Platform);
 	if (bOverrideLODLimit)
 	{
 		Settings.MinLOD = Own.MinLOD;
@@ -524,6 +533,7 @@ FDNA3AssetSettings UDNA3Asset::SettingsOf(FName Platform) const
 	{
 		Settings.ResidencyPolicy = Own.ResidencyPolicy;
 		Settings.EvictionPolicy = Own.EvictionPolicy;
+		Settings.ReadAheadPolicy = Own.ReadAheadPolicy;
 	}
 	return Settings;
 }
@@ -536,6 +546,11 @@ EDNA3ResidencyPolicy UDNA3Asset::GetResidencyPolicy() const
 EDNA3EvictionPolicy UDNA3Asset::GetEvictionPolicy() const
 {
 	return SettingsOf(FName(FPlatformProperties::IniPlatformName())).EvictionPolicy;
+}
+
+EDNA3ReadAheadPolicy UDNA3Asset::GetReadAheadPolicy() const
+{
+	return SettingsOf(FName(FPlatformProperties::IniPlatformName())).ReadAheadPolicy;
 }
 
 FDNA3LODLimit UDNA3Asset::GetLODLimit() const
@@ -616,10 +631,13 @@ void UDNA3Asset::Serialize(FArchive& Ar)
 		bLoadedFromCookedPackage = Ar.IsLoadingFromCookedPackage();
 	}
 	// A cooked package names its layout first; a package cooked without version stamps answers the archive's custom
-	// version with the running build's latest, so a cooked load reads the number here alone. A number this build does not
-	// read refuses ahead of every other read: the bulk data's load refuses it and reads nothing. The number names the
-	// wrapper, the fingerprint behind it the unit declarations: InitializeImage's gate refuses an editor package naming
-	// another at the running file version; a cooked one reads on, and a rig of the asset restores no compiled unit.
+	// version with the running build's latest, so a cooked load reads the number here alone. Behind a number this build
+	// knows the fingerprint is read, and behind it the configuration and the settings of a cooked package of the latest
+	// alone. The bulk data's load refuses a cooked package of any other number, and any package of a number this build
+	// does not know, and reads nothing: an unknown number is read no further than itself, an older cooked one no further
+	// than its fingerprint. The number names the wrapper, the fingerprint behind it the unit declarations: InitializeImage's gate
+	// refuses an editor package naming another at the running file version; a cooked one reads on, and a rig of the
+	// asset restores no compiled unit.
 	int32 Layout = FDNA3AssetCustomVersion::LatestVersion;
 	if (!bCookedForm)
 	{
@@ -633,15 +651,16 @@ void UDNA3Asset::Serialize(FArchive& Ar)
 		}
 		Ar << Layout;
 	}
-	if (!Ar.IsError() && Layout == FDNA3AssetCustomVersion::LatestVersion)
+	if (!Ar.IsError() && Layout >= FDNA3AssetCustomVersion::InitialVersion && Layout <= FDNA3AssetCustomVersion::LatestVersion)
 	{
-		uint64 Declarations = UE::DNA3Module::SchemaFingerprint();
+		// A load reads the value over it: only a save asks the module, a cook's possibly on a save worker.
+		uint64 Declarations = Ar.IsLoading() ? 0u : FDNA3Module::Get().SchemaFingerprint();
 		Ar << Declarations;
 		if (Ar.IsLoading() && !Ar.IsError())
 		{
 			SchemaFingerprint = Declarations;
 		}
-		if (bCookedForm)
+		if (bCookedForm && Layout == FDNA3AssetCustomVersion::LatestVersion)
 		{
 			// The configuration's length in one byte, 0 for none, then its bytes.
 #if WITH_EDITOR
@@ -664,7 +683,7 @@ void UDNA3Asset::Serialize(FArchive& Ar)
 			{
 				CookedConfiguration = MoveTemp(Configuration);
 			}
-			// The cook's settings resolved for its target, as int32, int32, uint8, uint8: a cooked game holds no project
+			// The cook's settings resolved for its target, as int32, int32, uint8, uint8, uint8: a cooked game holds no project
 			// default by platform and no platform map, so it takes them as the asset's own.
 #if WITH_EDITOR
 			FDNA3AssetSettings Settings = Prepared != nullptr ? Prepared->Settings : FDNA3AssetSettings();
@@ -673,13 +692,15 @@ void UDNA3Asset::Serialize(FArchive& Ar)
 #endif
 			uint8 Residency = static_cast<uint8>(Settings.ResidencyPolicy);
 			uint8 Eviction = static_cast<uint8>(Settings.EvictionPolicy);
-			Ar << Settings.MinLOD << Settings.MaxLOD << Residency << Eviction;
+			uint8 ReadAhead = static_cast<uint8>(Settings.ReadAheadPolicy);
+			Ar << Settings.MinLOD << Settings.MaxLOD << Residency << Eviction << ReadAhead;
 			if (Ar.IsLoading() && !Ar.IsError())
 			{
 				MinLOD = FPerPlatformInt(Settings.MinLOD);
 				MaxLOD = FPerPlatformInt(Settings.MaxLOD);
 				ResidencyPolicy = FPerPlatformDNA3ResidencyPolicy(static_cast<EDNA3ResidencyPolicy>(Residency));
 				EvictionPolicy = FPerPlatformDNA3EvictionPolicy(static_cast<EDNA3EvictionPolicy>(Eviction));
+				ReadAheadPolicy = FPerPlatformDNA3ReadAheadPolicy(static_cast<EDNA3ReadAheadPolicy>(ReadAhead));
 				bOverrideLODLimit = true;
 				bOverrideResidency = true;
 			}
@@ -844,7 +865,8 @@ void UDNA3Asset::ValidateForCook()
 
 TArray<FString> UDNA3Asset::CookKeyInputs(const ITargetPlatform* Target) const
 {
-	const IDNA3ImageExtension* ImageExtension = FDNA3Module::Get().GetImageExtension();
+	const FDNA3Module& Module = FDNA3Module::Get();
+	const IDNA3ImageExtension* ImageExtension = Module.GetImageExtension();
 	const TConstArrayView<uint8> Bytes = Image->GetBytes();
 	const FBlake3Hash Source = FBlake3::HashBuffer(Bytes.GetData(), static_cast<uint64>(Bytes.Num()));
 	return {
@@ -853,7 +875,7 @@ TArray<FString> UDNA3Asset::CookKeyInputs(const ITargetPlatform* Target) const
 		FString::Printf(TEXT("Platform=%ls"), Target != nullptr ? *Target->PlatformName() : TEXT("")),
 		FString::Printf(TEXT("N2IO=%hs"), DNA3LIB_N2IO_REVISION),
 		FString::Printf(TEXT("DNA3=%hs"), DNA3LIB_DNA3_REVISION),
-		FString::Printf(TEXT("Declarations=%llu"), static_cast<unsigned long long>(UE::DNA3Module::SchemaFingerprint())),
+		FString::Printf(TEXT("Declarations=%llu"), static_cast<unsigned long long>(Module.SchemaFingerprint())),
 		FString::Printf(TEXT("Extension=%ls"), ImageExtension != nullptr ? *ImageExtension->GetCookKey(Target) : TEXT("")),
 	};
 }
@@ -1184,7 +1206,7 @@ void UDNA3Asset::PostEditUndo(TSharedPtr<ITransactionObjectAnnotation> Transacti
 		ReplaceImage(Recorded->Image);
 	}
 	// The transaction may have written the composition back with no annotation.
-	++ImageGeneration;
+	NotifyImageReplaced();
 	Super::PostEditUndo(TransactionAnnotation);
 }
 #endif
@@ -1237,7 +1259,7 @@ void UDNA3Asset::AppendToClassSchema(FAppendToClassSchemaContext& Context)
 	Context.Update(DNA3LIB_DNA3_REVISION, sizeof(DNA3LIB_DNA3_REVISION) - 1);
 	const int32 Layout = FDNA3AssetCustomVersion::LatestVersion;
 	Context.Update(&Layout, sizeof(Layout));
-	const uint64 Declarations = UE::DNA3Module::SchemaFingerprint();
+	const uint64 Declarations = UE::DNA3Module::WalkSchemaFingerprint();
 	Context.Update(&Declarations, sizeof(Declarations));
 }
 #endif

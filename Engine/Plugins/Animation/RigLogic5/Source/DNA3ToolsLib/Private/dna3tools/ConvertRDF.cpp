@@ -1577,7 +1577,7 @@ bool rdfMeshToDNA3(const rdf::RigDefinitionReader& reader,
                              "rdfMeshToDNA3: merge aborted - RDF mesh %u \"%.*s\" is exported to the rig but the "
                              "already-imported rig has no mesh of that name; the pair is not a lossless match\n",
                              g,
-                             static_cast<int>(nm.size() < 256u ? nm.size() : 256u),
+                             impl::printedLength<256>(nm.size()),
                              nm.data() != nullptr ? nm.data() : "");
                 return false;
             }
@@ -1587,7 +1587,7 @@ bool rdfMeshToDNA3(const rdf::RigDefinitionReader& reader,
                              "rdfMeshToDNA3: merge aborted - RDF mesh %u \"%.*s\" names a stored mesh no chunk places; the "
                              "pair is not a lossless match\n",
                              g,
-                             static_cast<int>(nm.size() < 256u ? nm.size() : 256u),
+                             impl::printedLength<256>(nm.size()),
                              nm.data() != nullptr ? nm.data() : "");
                 return false;
             }
@@ -1597,7 +1597,7 @@ bool rdfMeshToDNA3(const rdf::RigDefinitionReader& reader,
                              "rdfMeshToDNA3: merge aborted - RDF mesh %u \"%.*s\" names a stored mesh another RDF mesh "
                              "already pairs with; the pair is not a lossless match\n",
                              g,
-                             static_cast<int>(nm.size() < 256u ? nm.size() : 256u),
+                             impl::printedLength<256>(nm.size()),
                              nm.data() != nullptr ? nm.data() : "");
                 return false;
             }
@@ -1782,7 +1782,9 @@ bool rdfMeshToDNA3(const rdf::RigDefinitionReader& reader,
             std::uint64_t totalFaceIndices = 0;
             for (std::uint32_t f = 0; f < numFaces; ++f)
                 totalFaceIndices += reader.getMeshFaceVertexIndices(g, f).size();
-            if (!poolOffsetWidthGate({"rdfMeshToDNA3", "faces", "vertex indices", "a face offset"}, g, totalFaceIndices)) {
+            if (!poolOffsetWidthGate({"rdfMeshToDNA3", "faces", "mesh", "vertex indices", "a face offset"},
+                                     g,
+                                     totalFaceIndices)) {
                 return false;
             }
 
@@ -3151,10 +3153,10 @@ bool rdfPSDNetToDNA3(const rdf::RigDefinitionReader& reader,
                     "rdfPSDNetToDNA3: RDF PSD nets %u \"%.*s\" and %u \"%.*s\" compute one PSD control; a control has one "
                     "net and the import refuses\n",
                     static_cast<unsigned>(first.first->second),
-                    static_cast<int>(firstName.size() < 256u ? firstName.size() : 256u),
+                    impl::printedLength<256>(firstName.size()),
                     firstName.data() != nullptr ? firstName.data() : "",
                     static_cast<unsigned>(g),
-                    static_cast<int>(nm.size() < 256u ? nm.size() : 256u),
+                    impl::printedLength<256>(nm.size()),
                     nm.data() != nullptr ? nm.data() : "");
                 return false;
             }
@@ -3242,7 +3244,7 @@ bool rdfPSDNetToDNA3(const rdf::RigDefinitionReader& reader,
                              "rdfPSDNetToDNA3: merge aborted - RDF PSD net %u \"%.*s\" computes a PSD control the "
                              "already-imported rig does not hold; the pair is not a lossless match\n",
                              g,
-                             static_cast<int>(nm.size() < 256u ? nm.size() : 256u),
+                             impl::printedLength<256>(nm.size()),
                              nm.data() != nullptr ? nm.data() : "");
                 return false;
             }
@@ -3252,7 +3254,7 @@ bool rdfPSDNetToDNA3(const rdf::RigDefinitionReader& reader,
                              "rdfPSDNetToDNA3: merge aborted - RDF PSD net %u \"%.*s\" computes a PSD control the "
                              "already-imported rig states no net for; the pair is not a lossless match\n",
                              g,
-                             static_cast<int>(nm.size() < 256u ? nm.size() : 256u),
+                             impl::printedLength<256>(nm.size()),
                              nm.data() != nullptr ? nm.data() : "");
                 return false;
             }
@@ -3261,7 +3263,7 @@ bool rdfPSDNetToDNA3(const rdf::RigDefinitionReader& reader,
                              "rdfPSDNetToDNA3: merge aborted - RDF PSD net %u \"%.*s\" states other inputs or multipliers than "
                              "the already-imported rig's PSD control carries; the pair is not a lossless match\n",
                              g,
-                             static_cast<int>(nm.size() < 256u ? nm.size() : 256u),
+                             impl::printedLength<256>(nm.size()),
                              nm.data() != nullptr ? nm.data() : "");
                 return false;
             }
@@ -3600,7 +3602,7 @@ static void reportUnpairedRawControlInputs(const rdf::RigDefinitionReader& reade
                       "rawControl %zu \"%.*s\": pairs with no raw control the rig carries; the inputs of %zu RBF pose(s) "
                       "naming it are stored as the null id",
                       ordinal,
-                      static_cast<int>(name.size()),
+                      impl::printedLength<256>(name.size()),
                       name.data(),
                       numReading);
         addNote(report, Report::Code::RBFPoseInputsNameUnpairedRawControl, note);

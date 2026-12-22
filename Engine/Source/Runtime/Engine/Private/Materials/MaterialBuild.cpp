@@ -88,7 +88,10 @@
 #include "Materials/MaterialExpressionTextureSampleParameter.h"
 #include "Materials/MaterialStaticSwitchBranchOverrideRegistry.h"
 #include "Materials/MaterialUpdateScope.h"
+#include "Materials/Translation/MaterialCompatibility.h"
+#include "Materials/Translation/MaterialTranslationQueries.h"
 #include "Materials/Translation/MaterialTranslator.h"
+#include "MIR/MIRModule.h"
 #include "Misc/UObjectToken.h"
 #include "ScopedTransaction.h"
 #include "UObject/SavePackage.h"
@@ -1685,7 +1688,7 @@ void Material_PostEditChangePropertyImpl(UMaterial& Material, FPropertyChangedEv
 // the connected expression, else the attribute default cast to the input's type.
 static int32 CompileRootInputWithDefault(FColorMaterialInput& Input, FMaterialCompiler& Compiler, EMaterialProperty Property)
 {
-	const bool bValidPropertyForInlineConstant = UE::MaterialTranslatorUtils::IsValidPropertyForInlineConst(Property);
+	const bool bValidPropertyForInlineConstant = MaterialTranslation::IsValidPropertyForInlineConst(Property);
 
 	if (Input.UseConstant && bValidPropertyForInlineConstant)
 	{
@@ -1715,7 +1718,7 @@ static int32 CompileRootInputWithDefault(FColorMaterialInput& Input, FMaterialCo
 
 static int32 CompileRootInputWithDefault(FScalarMaterialInput& Input, FMaterialCompiler& Compiler, EMaterialProperty Property)
 {
-	const bool bValidPropertyForInlineConstant = UE::MaterialTranslatorUtils::IsValidPropertyForInlineConst(Property);
+	const bool bValidPropertyForInlineConstant = MaterialTranslation::IsValidPropertyForInlineConst(Property);
 
 	if (Input.UseConstant && bValidPropertyForInlineConstant)
 	{
@@ -1763,7 +1766,7 @@ static int32 CompileRootInputWithDefault(FSubstrateMaterialInput& Input, FMateri
 
 static int32 CompileRootInputWithDefault(FVectorMaterialInput& Input, FMaterialCompiler& Compiler, EMaterialProperty Property)
 {
-	const bool bValidPropertyForInlineConstant = UE::MaterialTranslatorUtils::IsValidPropertyForInlineConst(Property);
+	const bool bValidPropertyForInlineConstant = MaterialTranslation::IsValidPropertyForInlineConst(Property);
 
 	if (Input.UseConstant && bValidPropertyForInlineConstant)
 	{
@@ -1782,7 +1785,7 @@ static int32 CompileRootInputWithDefault(FVectorMaterialInput& Input, FMaterialC
 
 static int32 CompileRootInputWithDefault(FVector2MaterialInput& Input, FMaterialCompiler& Compiler, EMaterialProperty Property)
 {
-	const bool bValidPropertyForInlineConstant = UE::MaterialTranslatorUtils::IsValidPropertyForInlineConst(Property);
+	const bool bValidPropertyForInlineConstant = MaterialTranslation::IsValidPropertyForInlineConst(Property);
 
 	if (Input.UseConstant && bValidPropertyForInlineConstant)
 	{
@@ -2136,6 +2139,58 @@ int32 FMaterialInterfaceBuildData::CompilePropertyEx(FMaterialCompiler* Compiler
 		return Instance->Parent ? Instance->Parent->GetPartial<FMaterialInterfaceBuildData>().CompilePropertyEx(Compiler, AttributeID) : INDEX_NONE;
 	}
 	return INDEX_NONE;
+}
+
+void FMaterialInterfaceBuildData::AnalyzeMaterialProperty(EMaterialProperty InProperty, int32& OutNumTextureCoordinates, bool& bOutRequiresVertexData)
+{
+	FMaterialAnalysisResult Result;
+	AnalyzeMaterialPropertyEx(InProperty, Result);
+
+	OutNumTextureCoordinates = Result.TextureCoordinates.FindLast(true) + 1;
+	bOutRequiresVertexData = Result.bRequiresVertexData;
+}
+
+void FMaterialInterfaceBuildData::AnalyzeMaterialPropertyEx(EMaterialProperty InProperty, FMaterialAnalysisResult& OutResult)
+{
+	OutResult = FMaterialAnalysisResult();
+
+	MIR::FModule Module;
+	if (MaterialTranslation::BuildMaterialModule(GetOwner(), GMaxRHIShaderPlatform, Module, /*bForceRecompileIfMissing=*/true))
+	{
+		MaterialTranslation::AnalyzeMaterialProperty(Module, InProperty, OutResult);
+	}
+}
+
+void FMaterialInterfaceBuildData::AnalyzeMaterialCustomOutput(UMaterialExpressionCustomOutput* InCustomOutput, int32 InOutputIndex, FMaterialAnalysisResult& OutResult)
+{
+	OutResult = FMaterialAnalysisResult();
+	if (!InCustomOutput)
+	{
+		return;
+	}
+
+	MIR::FModule Module;
+	if (MaterialTranslation::BuildMaterialModule(GetOwner(), GMaxRHIShaderPlatform, Module, /*bForceRecompileIfMissing=*/true))
+	{
+		MaterialTranslation::AnalyzeMaterialCustomOutput(Module, InCustomOutput->GetFunctionName(), InOutputIndex, OutResult);
+	}
+}
+
+bool FMaterialInterfaceBuildData::IsTextureReferencedByProperty(EMaterialProperty InProperty, const UTexture* InTexture)
+{
+	if (!InTexture)
+	{
+		return false;
+	}
+
+	UMaterialInterface& Material = GetOwner();
+	MIR::FModule Module;
+	if (!MaterialTranslation::BuildMaterialModule(Material, GMaxRHIShaderPlatform, Module))
+	{
+		return false;
+	}
+
+	return MaterialTranslation::IsTextureReferencedByProperty(Module, InProperty, InTexture, &Material);
 }
 
 bool FMaterialInterfaceBuildData::ShouldForcePlanePreview()

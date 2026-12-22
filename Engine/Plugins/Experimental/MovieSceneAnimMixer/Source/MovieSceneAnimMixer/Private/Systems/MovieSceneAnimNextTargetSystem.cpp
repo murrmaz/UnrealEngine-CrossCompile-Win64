@@ -74,8 +74,8 @@ namespace UE::MovieScene
 	{
 		TObjectPtr<UMovieSceneAnimNextTargetSystem> System;
 	
-		// Pointer to the UAF Component's module. Since the system sets the value on the component, this is a strong ptr to prevent GC. 	
-		TStrongObjectPtr<const UUAFSystem> PreAnimatedModule;
+		// The UAF Component's asset data before evaluation replaced its module
+		UE::UAF::FSystemAssetHandle PreAnimatedAssetData;
 
 		// Whether the anim next module started enabled or not.
 		bool bAnimNextModuleEnabled = false;
@@ -83,6 +83,13 @@ namespace UE::MovieScene
 		// Whether evaluation changed the module, and therefore needs to be reset.
 		bool bModuleReplaced = false;
 	};
+
+	/** Keeps the objects the cached asset data uses alive until it is restored */
+	inline void AddReferencedObjectForComponent(FReferenceCollector* ReferenceCollector, FPreAnimatedAnimNextState* State)
+	{
+		ReferenceCollector->AddReferencedObject(State->System);
+		State->PreAnimatedAssetData.AddReferencedObjects(*ReferenceCollector);
+	}
 
 	/** Pre-animation traits for skeletal animations */
 	struct FPreAnimatedAnimNextMixedSkeletalAnimationTraits : FBoundObjectPreAnimatedStateTraits
@@ -118,9 +125,14 @@ namespace UE::MovieScene
 					// TODO the animation needs to be updated, or the post needs to be reset to ref pose when restoring to a previous module.
 					// Currently there is no support for this in UAF.
 					// This is most pronounced in the editor, where the mesh stays in the same pose when the sequence is closed.
+					// Puts back the original asset data, and starts its system when the component is registered and the asset is
+					// valid, as UUAFComponent::OnRegister does
 					FAnimMixerUtils::UnregisterUAFSystem(AnimNextComponent);
-					FAnimMixerUtils::SetUAFComponentModule(AnimNextComponent, InOutCachedValue.PreAnimatedModule.Get());
-					FAnimMixerUtils::RegisterUAFSystem(AnimNextComponent);
+					FAnimMixerUtils::SetUAFComponentAssetData(AnimNextComponent, InOutCachedValue.PreAnimatedAssetData);
+					if (AnimNextComponent->IsRegistered() && InOutCachedValue.PreAnimatedAssetData.IsValid() && InOutCachedValue.PreAnimatedAssetData.Get().Validate())
+					{
+						FAnimMixerUtils::RegisterUAFSystem(AnimNextComponent);
+					}
 				}
 			}
 			
@@ -427,9 +439,11 @@ PRAGMA_ENABLE_DEPRECATION_WARNINGS
 
 			if (AnimNextComponent)
 			{
-				TStrongObjectPtr<const UUAFSystem> PreAnimatedModule = TStrongObjectPtr<const UUAFSystem>(FAnimMixerUtils::GetUAFModule(AnimNextComponent));
+				UE::UAF::FSystemAssetHandle PreAnimatedAssetData;
 				if (!FAnimMixerUtils::IsUAFModuleValid(AnimNextComponent))
 				{
+					PreAnimatedAssetData = FAnimMixerUtils::GetUAFComponentAssetData(AnimNextComponent);
+
 					const UMovieSceneAnimMixerSettings* AnimMixerSettings = GetDefault<UMovieSceneAnimMixerSettings>();
 
 					FAnimMixerUtils::UnregisterUAFSystem(AnimNextComponent);
@@ -509,13 +523,13 @@ PRAGMA_ENABLE_DEPRECATION_WARNINGS
 
 					bool bAnimNextModuleEnabled = AnimNextComponent->IsActive();
 
-					auto OnCacheAnimatedState = [this, bAnimNextModuleEnabled, bModuleReplaced, PreAnimatedModule](UUAFComponent*)
+					auto OnCacheAnimatedState = [this, bAnimNextModuleEnabled, bModuleReplaced, &PreAnimatedAssetData](UUAFComponent*)
 					{
 						FPreAnimatedAnimNextState State;
 						State.System = this->System;
 						State.bAnimNextModuleEnabled = bAnimNextModuleEnabled;
 						State.bModuleReplaced = bModuleReplaced;
-						State.PreAnimatedModule = PreAnimatedModule;
+						State.PreAnimatedAssetData = PreAnimatedAssetData;
 						return State;
 					};
 

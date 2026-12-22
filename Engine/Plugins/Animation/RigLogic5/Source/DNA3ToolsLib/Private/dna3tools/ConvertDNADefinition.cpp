@@ -679,7 +679,7 @@ bool dnaDefinitionToDNA3(const dna::Reader& reader,
                                  "dnaDefinitionToDNA3: merge aborted - DNA mesh %u \"%.*s\" has no mesh of that name in the "
                                  "already-imported rig; the pair is not a lossless match\n",
                                  g,
-                                 static_cast<int>(nm.size() < 256u ? nm.size() : 256u),
+                                 impl::printedLength<256>(nm.size()),
                                  nm.data() != nullptr ? nm.data() : "");
                     return false;
                 }
@@ -689,7 +689,7 @@ bool dnaDefinitionToDNA3(const dna::Reader& reader,
                                  "dnaDefinitionToDNA3: merge aborted - DNA mesh %u \"%.*s\" names a stored mesh another DNA "
                                  "mesh already pairs with; the pair is not a lossless match\n",
                                  g,
-                                 static_cast<int>(nm.size() < 256u ? nm.size() : 256u),
+                                 impl::printedLength<256>(nm.size()),
                                  nm.data() != nullptr ? nm.data() : "");
                     return false;
                 }

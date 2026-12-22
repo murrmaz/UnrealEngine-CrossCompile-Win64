@@ -32,7 +32,7 @@
 #include "Materials/MaterialInsights.h"
 #include "Materials/MaterialSourceTemplate.h"
 #include "Materials/StringTemplate.h"
-#include "Materials/Translation/MaterialTranslateParams.h"
+#include "Materials/Translation/MaterialTranslator.h"
 #include "MIR/MIRModule.h"
 #include "Misc/Guid.h"
 #include "Misc/OutputDevice.h"

@@ -234,6 +234,12 @@ BEGIN_UNIFORM_BUFFER_STRUCT(FSkinningSceneParameters, RENDERER_API)
 	SHADER_PARAMETER_RDG_COMPRESSED_BONE_TRANSFORM_SRV(BoneTransforms)
 	SHADER_PARAMETER_RDG_BUFFER_SRV(ByteAddressBuffer, SkinningCacheVertexBuffer)
 	SHADER_PARAMETER_RDG_BUFFER_SRV(ByteAddressBuffer, DeformationInputs)
+	SHADER_PARAMETER_RDG_TEXTURE(Texture2D<float4>, NaniteDeformationAtlas)
+	SHADER_PARAMETER_RDG_TEXTURE(Texture2D<float4>, NaniteDeformationNormalAtlas)
+	SHADER_PARAMETER_RDG_TEXTURE(Texture2D<float4>, NaniteDeformationPreviousAtlas)
+	SHADER_PARAMETER_RDG_TEXTURE(Texture2D<float>, NaniteDeformationCurvature)
+	SHADER_PARAMETER(uint32, NaniteDeformationAtlasTileSize)
+	SHADER_PARAMETER(float, NaniteDeformationLODErrorScale)
 	SHADER_PARAMETER(uint32, FrameNumber)	// Of the frame being rendered, to tell whether deformation inputs were updated this frame
 END_UNIFORM_BUFFER_STRUCT()
 
@@ -351,6 +357,13 @@ static void GetDefaultSkinningParameters(FSkinningSceneParameters& OutParameters
 	OutParameters.BoneTransforms	= GetCompressedBoneTransformSRV(GraphBuilder, (GetDefaultCompressedBoneTransformBuffer(GraphBuilder)));
 	OutParameters.SkinningCacheVertexBuffer = GraphBuilder.CreateSRV(GSystemTextures.GetDefaultByteAddressBuffer(GraphBuilder, 4u));
 	OutParameters.DeformationInputs = GraphBuilder.CreateSRV(GSystemTextures.GetDefaultByteAddressBuffer(GraphBuilder, 4u));
+	// Default textures made on demand, like the buffers above: the system textures don't exist in programs that never start the renderer
+	OutParameters.NaniteDeformationAtlas = GSystemTextures.GetDefaultTexture2D(GraphBuilder, PF_FloatRGBA, FVector4f::Zero());
+	OutParameters.NaniteDeformationNormalAtlas = GSystemTextures.GetDefaultTexture2D(GraphBuilder, PF_FloatRGBA, FVector4f::Zero());
+	OutParameters.NaniteDeformationPreviousAtlas = GSystemTextures.GetDefaultTexture2D(GraphBuilder, PF_FloatRGBA, FVector4f::Zero());
+	OutParameters.NaniteDeformationCurvature = GSystemTextures.GetDefaultTexture2D(GraphBuilder, PF_R32_FLOAT, 0.0f);
+	OutParameters.NaniteDeformationAtlasTileSize = 1;
+	OutParameters.NaniteDeformationLODErrorScale = 0.0f;
 	OutParameters.FrameNumber		= GFrameCounterRenderThread;
 }
 
@@ -556,6 +569,12 @@ void FSkinningSceneExtension::FinishSkinningBufferUpload(FRDGBuilder& GraphBuild
 		CachedResult.Parameters.BoneTransforms	= GetCompressedBoneTransformSRV(GraphBuilder, TransformBuffer);
 		CachedResult.Parameters.SkinningCacheVertexBuffer = GraphBuilder.CreateSRV(GSystemTextures.GetDefaultByteAddressBuffer(GraphBuilder, 4u));
 		CachedResult.Parameters.DeformationInputs = GraphBuilder.CreateSRV(GSystemTextures.GetDefaultByteAddressBuffer(GraphBuilder, 4u));
+		CachedResult.Parameters.NaniteDeformationAtlas = GSystemTextures.GetDefaultTexture2D(GraphBuilder, PF_FloatRGBA, FVector4f::Zero());
+		CachedResult.Parameters.NaniteDeformationNormalAtlas = GSystemTextures.GetDefaultTexture2D(GraphBuilder, PF_FloatRGBA, FVector4f::Zero());
+		CachedResult.Parameters.NaniteDeformationPreviousAtlas = GSystemTextures.GetDefaultTexture2D(GraphBuilder, PF_FloatRGBA, FVector4f::Zero());
+		CachedResult.Parameters.NaniteDeformationCurvature = GSystemTextures.GetDefaultTexture2D(GraphBuilder, PF_R32_FLOAT, 0.0f);
+		CachedResult.Parameters.NaniteDeformationAtlasTileSize = 1;
+		CachedResult.Parameters.NaniteDeformationLODErrorScale = 0.0f;
 		CachedResult.Parameters.FrameNumber		= GFrameCounterRenderThread;
 
 		*OutParams = CachedResult.Parameters;
@@ -2164,10 +2183,22 @@ void FSkinningSceneExtension::FUpdater::PostMeshUpdate(
 		// This should be indicative of a bug (ref-pose fallback primitives intentionally have none).
 		ensure(Data.bRefPoseFallback || Data.TransformBufferCount != 0);
 
-		// Nanite cloth records are allocated by the deformation input gather, which completed with the update list
+		// Nanite cloth records and deformation atlas tiles are allocated by the deformation input gather, which completed with the update list
 		if (Data.bIsNanite)
 		{
 			Data.NaniteClothRecordOffset = SceneData->DeformationInputs ? SceneData->DeformationInputs->GetNaniteClothRecordOffset(ScenePrimitiveId) : INDEX_NONE;
+			bool bHasPreviousNaniteDeformation = false;
+			Data.NaniteDeformationTile = SceneData->DeformationInputs
+				? SceneData->DeformationInputs->GetNaniteDeformationTile(
+					ScenePrimitiveId,
+					Data.NaniteDeformationMaxDelta,
+					bHasPreviousNaniteDeformation,
+					Data.NaniteDeformationUVChannel)
+				: INDEX_NONE;
+
+			// Renders of this frame read the previous atlas; a frame number they never see makes the others read the atlas instead
+			const uint32 FrameNumber = GFrameCounterRenderThread;
+			Data.NaniteDeformationPreviousFrame = bHasPreviousNaniteDeformation ? FrameNumber : FrameNumber - 1;
 		}
 
 		check(SceneData->Uploader.IsValid()); // Sanity check
@@ -3014,6 +3045,18 @@ void FSkinningSceneExtension::FRenderer::UpdateSceneUniformBuffer(FRDGBuilder& G
 	{
 		Parameters.DeformationInputs = GraphBuilder.CreateSRV(DeformationInputsBuffer);
 		Parameters.FrameNumber = GFrameCounterRenderThread;
+
+		const UE::DeformationInputs::FNaniteDeformationAtlas NaniteDeformationAtlas = SceneData->DeformationInputs->RegisterNaniteDeformationAtlas(GraphBuilder);
+		if (NaniteDeformationAtlas.Positions)
+		{
+			Parameters.NaniteDeformationAtlas = NaniteDeformationAtlas.Positions;
+			Parameters.NaniteDeformationNormalAtlas = NaniteDeformationAtlas.Normals;
+			Parameters.NaniteDeformationPreviousAtlas = NaniteDeformationAtlas.PreviousPositions;
+			Parameters.NaniteDeformationCurvature = NaniteDeformationAtlas.Curvature;
+			Parameters.NaniteDeformationAtlasTileSize = NaniteDeformationAtlas.TileSize;
+			Parameters.NaniteDeformationLODErrorScale = NaniteDeformationAtlas.LODErrorScale;
+		}
+
 		SceneUniformBuffer.Set(SceneUB::Skinning, Parameters);
 	}
 

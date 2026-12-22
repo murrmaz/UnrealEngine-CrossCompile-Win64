@@ -133,7 +133,7 @@ public:
                       claim,
                       object,
                       static_cast<unsigned>(named.index),
-                      static_cast<int>(name.size() < 64u ? name.size() : 64u),
+                      impl::printedLength<64>(name.size()),
                       name.data() != nullptr ? name.data() : "",
                       listed,
                       reach,

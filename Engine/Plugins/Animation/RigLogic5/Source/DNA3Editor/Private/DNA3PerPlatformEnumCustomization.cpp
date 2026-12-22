@@ -222,6 +222,7 @@ TArray<FDNA3PerPlatformEnum> UE::DNA3Editor::PerPlatformEnums()
 		// The project's settings and an asset name their residency policy alike.
 		{FPerPlatformDNA3EvictionPolicy::StaticStruct(), StaticEnum<EDNA3EvictionPolicy>(),
 			FDNA3PerPlatformFixedChoice{GET_MEMBER_NAME_CHECKED(UDNA3Asset, ResidencyPolicy), static_cast<int32>(UE::DNA3Module::EvictionFixingResidencyPolicy), static_cast<int32>(UE::DNA3Module::FixedEvictionPolicy)}},
+		{FPerPlatformDNA3ReadAheadPolicy::StaticStruct(), StaticEnum<EDNA3ReadAheadPolicy>()},
 		{FPerPlatformRL5FloatingPointType::StaticStruct(), StaticEnum<ERL5CookedFloatingPointType>()},
 		{FPerPlatformRL5FloatingPointModel::StaticStruct(), StaticEnum<ERL5FloatingPointModel>()},
 		{FPerPlatformRL5InstructionSet::StaticStruct(), StaticEnum<ERL5InstructionSet>()},

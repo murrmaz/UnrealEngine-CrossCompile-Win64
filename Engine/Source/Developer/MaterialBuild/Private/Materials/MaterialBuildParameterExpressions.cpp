@@ -14,7 +14,7 @@
 #include "Materials/MaterialEditorOnlyData.h"
 #include "Materials/MaterialFunction.h"
 #include "Materials/Translation/MaterialEmitter.h"
-#include "Materials/Translation/Utility.h"
+#include "Materials/Translation/MaterialExpressionHelpers.h"
 #include "PrimitiveUniformShaderConstants.h"
 #include "Shader/ShaderTypes.h"
 #endif // WITH_EDITOR

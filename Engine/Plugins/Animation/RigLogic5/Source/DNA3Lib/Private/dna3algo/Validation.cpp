@@ -253,13 +253,27 @@ struct UnitChunkScan : n2io::Enumerator {
     const Frame* frame = nullptr;
     Reporter* reporter = nullptr;
     std::uint64_t reach = 0u;
-    // Declaring LODs and stating no set: every unit is measured until one is populated.
+    // Declaring LODs and stating no set that holds one: every unit is
+    // measured until one is populated.
     bool setless = false;
     bool populated = false;
 };
 
-// A fragment declaring LODs, stating no set and holding no populated
-// Partitioned unit, whatever the scope admits, is LODClosure's, once.
+// Whether a chunk of `lodSpans` states a LOD: a span other than the
+// spelling of no LOD, one reversed (LODSetInvalid's) or past numLODs
+// (LODSetBeyondDeclared's) included.
+bool statesALOD(n2io::Buffer<const dna3::LODRange> lodSpans) {
+    for (n2io::LengthType c = 0u; c < lodSpans.length(); ++c) {
+        if (!noLOD(lodSpans[c])) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// A fragment declaring LODs, stating no set that holds one and holding no
+// populated Partitioned unit past `lodSpans`, whatever the scope admits, is
+// LODClosure's, once.
 void checkLODSetStated(const Frame& frame, const UnitChunkScan& scan, Reporter& reporter) {
     if (!scan.setless || scan.populated || !reporter.keepWalking()) {
         return;
@@ -282,7 +296,7 @@ void checkChunksDeclared(const Context& ctx, Reporter& reporter, const Frame& fr
     scan.frame = &frame;
     scan.reporter = &reporter;
     scan.reach = frame.sets.numChunks();
-    scan.setless = scan.reach == 0u && frame.numLODs != 0u;
+    scan.setless = frame.numLODs != 0u && !statesALOD(frame.fragment->descriptor().lodSpans());
     if (frame.fragment->enumerate(&scan)) {
         checkLODSetStated(frame, scan, reporter);
     }

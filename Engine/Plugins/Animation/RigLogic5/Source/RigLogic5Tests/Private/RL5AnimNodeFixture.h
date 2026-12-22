@@ -13,6 +13,7 @@
 #include "RL5RigInstance.h"
 #include "RL5RigLogic.h"
 #include "RL5SharedRig.h"
+#include "RL5SharedRigsTestSeam.h"
 #include "RL5StreamedImage.h"
 
 #include "CoreMinimal.h"
@@ -26,6 +27,7 @@
 #include "Animation/SkeletalMeshActor.h"
 #include "Async/Async.h"
 #include "BoneIndices.h"
+#include "Components/PrimitiveComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Containers/ArrayView.h"
 #include "Engine/Engine.h"
@@ -45,6 +47,7 @@
 #include "Misc/OutputDeviceRedirector.h"
 #include "Misc/ScopeLock.h"
 #include "Misc/StringBuilder.h"
+#include "PrimitiveSceneInfoData.h"
 #include "ReferenceSkeleton.h"
 #include "Rendering/SkeletalMeshLODRenderData.h"
 #include "Rendering/SkeletalMeshRenderData.h"
@@ -65,6 +68,22 @@
 
 namespace UE::RL5Module::Tests
 {
+	inline bool SameBits(const TArray<FTransform>& A, const TArray<FTransform>& B)
+	{
+		if (A.Num() != B.Num())
+		{
+			return false;
+		}
+		for (int32 Bone = 0; Bone < A.Num(); ++Bone)
+		{
+			if (A[Bone].GetTranslation() != B[Bone].GetTranslation() || A[Bone].GetRotation() != B[Bone].GetRotation() || A[Bone].GetScale3D() != B[Bone].GetScale3D())
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
 	// A whole image's rig made and taken ahead of any node, by the call a caller with no claim makes, and Mesh's
 	// mapping on it published by the frame ends behind: a node on Mesh then binds at its first bind, as it does
 	// behind the frame's end that takes the rig its claim named Mesh ahead of.
@@ -219,11 +238,25 @@ namespace UE::RL5Module::Tests
 			}
 		}
 
-		// One frame: the anim instance's update, then the component's evaluation into BoneSpace and Curves.
+		// One frame: the binds of the frame end ahead of it, the anim instance's update, then the component's evaluation into
+		// BoneSpace and Curves.
 		void Tick()
 		{
+			FRL5SharedRigsTestSeam::BindAtFrameEnd();
 			AnimInstance->UpdateAnimation(1.0f / 30.0f, false);
 			Evaluate();
+		}
+
+		// One frame updated and not evaluated: the binds of the frame end ahead of it, the anim instance's update, then the
+		// component's animation processing with no evaluation, which runs the graph's update the engine defers to it, as it
+		// runs it for a component ticked and not rendered.
+		void Update()
+		{
+			FRL5SharedRigsTestSeam::BindAtFrameEnd();
+			AnimInstance->UpdateAnimation(1.0f / 30.0f, false);
+			FVector RootBoneTranslation;
+			UE::Anim::FMeshAttributeContainer Attributes;
+			Component->PerformAnimationProcessing(Mesh.Get(), AnimInstance.Get(), false, false, ComponentSpace, BoneSpace, RootBoneTranslation, Curves, Attributes);
 		}
 
 		// The component's evaluation alone, on the calling thread, behind the graph's update an UpdateAnimation left to it:
@@ -512,13 +545,18 @@ namespace UE::RL5Module::Tests
 		TArray<TPair<FName, float>> Curves;
 	};
 
-	// The node of the native host: an anim instance hands its proxy to its own class alone.
+	// The proxy and the node of the native host: an anim instance hands its proxy to its own class alone.
 	struct FNativeHost : public URL5AnimInstance
 	{
-		static FAnimNode_RL5& NodeOf(URL5AnimInstance& Instance)
+		static FRL5AnimInstanceProxy& ProxyOf(URL5AnimInstance& Instance)
 		{
 			FRL5AnimInstanceProxy& (UAnimInstance::*Proxy)() = &FNativeHost::GetProxyOnGameThread<FRL5AnimInstanceProxy>;
-			return (Instance.*Proxy)().Node;
+			return (Instance.*Proxy)();
+		}
+
+		static FAnimNode_RL5& NodeOf(URL5AnimInstance& Instance)
+		{
+			return ProxyOf(Instance).Node;
 		}
 	};
 
@@ -611,6 +649,61 @@ namespace UE::RL5Module::Tests
 		std::atomic<bool> bNodeBoundAtTheUpdate{false};
 	};
 
+	// A component as one a render measures for the scope: it holds a mesh object. The pointer is a stand-in at an address
+	// that faults where it is read through; the anim instance's initialization and update, and the node's look, compare
+	// it with null alone, so a LOD stays measured where a component with no mesh object, on a host that cannot render,
+	// would be real at once.
+	class FMeshObjectStandIn
+	{
+	public:
+		explicit FMeshObjectStandIn(USkinnedMeshComponent& InComponent)
+			: Component(InComponent)
+		{
+			Component.MeshObject = reinterpret_cast<FSkeletalMeshObject*>(static_cast<UPTRINT>(16));
+		}
+
+		~FMeshObjectStandIn()
+		{
+			Component.MeshObject = nullptr;
+		}
+
+		FMeshObjectStandIn(const FMeshObjectStandIn&) = delete;
+		FMeshObjectStandIn& operator=(const FMeshObjectStandIn&) = delete;
+
+	private:
+		USkinnedMeshComponent& Component;
+	};
+
+	// Render data of NumLODs LODs, each requiring every bone and holding no buffers, made once a mesh: a transient mesh
+	// holds none of its own.
+	inline void MakeRenderData(USkeletalMesh& Mesh, int32 NumLODs)
+	{
+		if (Mesh.GetResourceForRendering() != nullptr)
+		{
+			return;
+		}
+		Mesh.AllocateResourceForRendering();
+		const int32 NumBones = Mesh.GetRefSkeleton().GetNum();
+		for (int32 Each = 0; Each < NumLODs; ++Each)
+		{
+			FSkeletalMeshLODRenderData* LOD = new FSkeletalMeshLODRenderData();
+			for (int32 Bone = 0; Bone < NumBones; ++Bone)
+			{
+				LOD->RequiredBones.Add(static_cast<FBoneIndexType>(Bone));
+				LOD->ActiveBoneIndices.Add(static_cast<FBoneIndexType>(Bone));
+			}
+			Mesh.GetResourceForRendering()->LODRenderData.Add(LOD);
+			Mesh.AddLODInfo();
+		}
+	}
+
+	// A draw of Component as the renderer records it: its render time moved one second past the last, and its on-screen
+	// render time to the same where bOnScreen.
+	inline void RecordDraw(UPrimitiveComponent& Component, bool bOnScreen = true)
+	{
+		Component.GetSceneData().SetLastRenderTime(Component.GetSceneData().GetLastRenderTime() + 1.0f, bOnScreen);
+	}
+
 	// A transient game world the test makes and destroys, as the engine's automation tests of components make theirs: one
 	// skeletal mesh actor whose component, registered, begun play and hidden, runs the native host on a mesh, its mesh LOD
 	// 0 made real by a forced LOD, ticked by Tick with a fixed delta under the engine's parallel evaluation, Source its
@@ -674,14 +767,15 @@ namespace UE::RL5Module::Tests
 		// Mesh as the component's: its anim instance is initialized again, so Source is linked again.
 		void SetMesh(USkeletalMesh& Mesh)
 		{
-			MakeRenderData(Mesh);
+			MakeRenderData(Mesh, 2);
 			Component->SetSkeletalMeshAsset(&Mesh);
 			LinkSource();
 		}
 
-		// One engine frame of the world.
+		// One engine frame of the world, behind the binds of the frame end ahead of it.
 		void Tick()
 		{
+			FRL5SharedRigsTestSeam::BindAtFrameEnd();
 			++GFrameCounter;
 			World->Tick(LEVELTICK_All, DeltaSeconds);
 		}
@@ -711,28 +805,6 @@ namespace UE::RL5Module::Tests
 		FGatedSource Source;
 
 	private:
-		// Made once a mesh: the transient mesh holds none of its own.
-		static void MakeRenderData(USkeletalMesh& Mesh)
-		{
-			if (Mesh.GetResourceForRendering() != nullptr)
-			{
-				return;
-			}
-			Mesh.AllocateResourceForRendering();
-			const int32 NumBones = Mesh.GetRefSkeleton().GetNum();
-			for (int32 Each = 0; Each < 2; ++Each)
-			{
-				FSkeletalMeshLODRenderData* LOD = new FSkeletalMeshLODRenderData();
-				for (int32 Bone = 0; Bone < NumBones; ++Bone)
-				{
-					LOD->RequiredBones.Add(static_cast<FBoneIndexType>(Bone));
-					LOD->ActiveBoneIndices.Add(static_cast<FBoneIndexType>(Bone));
-				}
-				Mesh.GetResourceForRendering()->LODRenderData.Add(LOD);
-				Mesh.AddLODInfo();
-			}
-		}
-
 		void LinkSource()
 		{
 			if (URL5AnimInstance* Native = GetNative())
@@ -766,29 +838,31 @@ namespace UE::RL5Module::Tests
 		return FString();
 	}
 
-	// The lines of the plugin's log that hold Containing while in scope, LogRL5 shown down to Verbose meanwhile.
+	// The lines of LogCategory, the plugin's log unless given, that hold Containing while in scope, LogCategory shown down
+	// to Verbose meanwhile.
 	class FLoggedLines : public FOutputDevice
 	{
 	public:
-		explicit FLoggedLines(const TCHAR* InContaining)
+		explicit FLoggedLines(const TCHAR* InContaining, FLogCategoryBase& InLogCategory = LogRL5)
 			: Containing(InContaining)
-			, ShownBefore(LogRL5.GetVerbosity())
+			, LogCategory(InLogCategory)
+			, ShownBefore(InLogCategory.GetVerbosity())
 			, AsLogged(*this)
 		{
-			LogRL5.SetVerbosity(ELogVerbosity::Verbose);
+			LogCategory.SetVerbosity(ELogVerbosity::Verbose);
 			GLog->AddOutputDevice(this);
 		}
 
 		virtual ~FLoggedLines() override
 		{
 			GLog->RemoveOutputDevice(this);
-			LogRL5.SetVerbosity(ShownBefore);
+			LogCategory.SetVerbosity(ShownBefore);
 		}
 
 		virtual void Serialize(const TCHAR* Text, ELogVerbosity::Type Verbosity, const FName& Category) override
 		{
 			const FString Line(Text);
-			if (Category == LogRL5.GetCategoryName() && Line.Contains(Containing))
+			if (Category == LogCategory.GetCategoryName() && Line.Contains(Containing))
 			{
 				const uint32 ThreadId = FPlatformTLS::GetCurrentThreadId();
 				const FScopeLock Lock(&LinesGuard);
@@ -871,7 +945,7 @@ namespace UE::RL5Module::Tests
 		void Note(const TCHAR* Text, ELogVerbosity::Type Verbosity, const FName& Category)
 		{
 			FString Line(Text);
-			if (Category == LogRL5.GetCategoryName() && Line.Contains(Containing))
+			if (Category == LogCategory.GetCategoryName() && Line.Contains(Containing))
 			{
 				const uint32 ThreadId = FPlatformTLS::GetCurrentThreadId();
 				const FScopeLock Lock(&LinesGuard);
@@ -880,6 +954,7 @@ namespace UE::RL5Module::Tests
 		}
 
 		FString Containing;
+		FLogCategoryBase& LogCategory;
 		ELogVerbosity::Type ShownBefore;
 		FCriticalSection LinesGuard;
 		TArray<FNotedLine> NotedLines;

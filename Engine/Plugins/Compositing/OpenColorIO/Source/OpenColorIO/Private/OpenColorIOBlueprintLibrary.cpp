@@ -17,6 +17,7 @@ UOpenColorIOBlueprintLibrary::UOpenColorIOBlueprintLibrary(const FObjectInitiali
 
 bool UOpenColorIOBlueprintLibrary::ApplyColorSpaceTransform(const UObject* WorldContextObject, const FOpenColorIOColorConversionSettings& ConversionSettings, UTexture* InputTexture, UTextureRenderTarget2D* OutputRenderTarget)
 {
-	return FOpenColorIORendering::ApplyColorTransform(WorldContextObject->GetWorld(), ConversionSettings, InputTexture, OutputRenderTarget);
+	UWorld* World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
+	return FOpenColorIORendering::ApplyColorTransform(World, ConversionSettings, InputTexture, OutputRenderTarget);
 }
 

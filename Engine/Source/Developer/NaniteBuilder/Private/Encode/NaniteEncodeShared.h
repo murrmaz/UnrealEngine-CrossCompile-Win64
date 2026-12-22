@@ -22,7 +22,7 @@ struct FPageSections
 	uint32 BoneInfluence		= 0;
 	uint32 BrickData			= 0;
 	uint32 ExtendedData			= 0;
-	uint32 ClothData			= 0;
+	uint32 DeformationData		= 0;
 	uint32 DecodeInfo			= 0;
 	uint32 Index				= 0;
 	uint32 Position				= 0;
@@ -35,7 +35,7 @@ struct FPageSections
 	uint32 GetBoneInfluenceSize() const			{ return Align(BoneInfluence, 16); }
 	uint32 GetBrickDataSize() const				{ return Align(BrickData, 16); }
 	uint32 GetExtendedDataSize() const			{ return Align(ExtendedData, 16); }
-	uint32 GetClothDataSize() const				{ return Align(ClothData, 16); }
+	uint32 GetDeformationDataSize() const		{ return Align(DeformationData, 16); }
 	uint32 GetDecodeInfoSize() const			{ return Align(DecodeInfo, 16); }
 
 	uint32 GetClusterOffset() const				{ return NANITE_GPU_PAGE_HEADER_SIZE; }
@@ -46,8 +46,8 @@ struct FPageSections
 	uint32 GetBoneInfluenceOffset() const		{ return GetVertReuseBatchInfoOffset() + GetVertReuseBatchInfoSize(); }
 	uint32 GetBrickDataOffset() const			{ return GetBoneInfluenceOffset() + GetBoneInfluenceSize(); }
 	uint32 GetExtendedDataOffset() const		{ return GetBrickDataOffset() + GetBrickDataSize(); }
-	uint32 GetClothDataOffset() const			{ return GetExtendedDataOffset() + GetExtendedDataSize(); }
-	uint32 GetDecodeInfoOffset() const			{ return GetClothDataOffset() + GetClothDataSize(); }
+	uint32 GetDeformationDataOffset() const		{ return GetExtendedDataOffset() + GetExtendedDataSize(); }
+	uint32 GetDecodeInfoOffset() const			{ return GetDeformationDataOffset() + GetDeformationDataSize(); }
 	uint32 GetIndexOffset() const				{ return GetDecodeInfoOffset() + GetDecodeInfoSize(); }
 	uint32 GetPositionOffset() const			{ return GetIndexOffset() + Index; }
 	uint32 GetAttributeOffset() const			{ return GetPositionOffset() + Position; }
@@ -65,7 +65,7 @@ struct FPageSections
 			GetBoneInfluenceOffset(),
 			GetBrickDataOffset(),
 			GetExtendedDataOffset(),
-			GetClothDataOffset(),
+			GetDeformationDataOffset(),
 			GetDecodeInfoOffset(),
 			GetIndexOffset(),
 			GetPositionOffset(),
@@ -83,7 +83,7 @@ struct FPageSections
 		BoneInfluence		+=	Other.BoneInfluence;
 		BrickData			+=	Other.BrickData;
 		ExtendedData		+=	Other.ExtendedData;
-		ClothData			+=	Other.ClothData;
+		DeformationData		+=	Other.DeformationData;
 		DecodeInfo			+=	Other.DecodeInfo;
 		Index				+=	Other.Index;
 		Position			+=	Other.Position;
@@ -102,7 +102,7 @@ struct FPageStreams
 	TArray<uint8>	BoneInfluence;
 	TArray<uint8>	Brick;
 	TArray<uint32>	Extended;
-	TArray<uint32>	Cloth;
+	TArray<uint32>	Deformation;
 	TArray<uint32>	MaterialRange;
 	TArray<uint32>	VertReuseBatchInfo;
 	TArray<uint8>	LowByte;

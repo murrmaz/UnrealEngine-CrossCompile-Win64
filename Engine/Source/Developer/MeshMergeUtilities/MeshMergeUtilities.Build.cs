@@ -20,6 +20,7 @@ public class MeshMergeUtilities : ModuleRules
                 "Landscape",
                 "UnrealEd",
                 "DeveloperToolSettings",
+                "MaterialBuild",
                 "MaterialUtilities",
                 "SlateCore",
                 "Slate",

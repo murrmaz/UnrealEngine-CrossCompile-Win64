@@ -427,6 +427,9 @@ public:
 
 		bool bHasChangedMorphTargets = false;
 		bool bShouldBlendMorphsOnCPU = false;
+
+		/** The update restarts motion history (EPreviousBoneTransformUpdateMode::DuplicateCurrentToPrevious): deformation of the update before must not show as velocity. */
+		bool bDuplicatesCurrentToPrevious = false;
 	};
 
 	virtual void GetDeformationInputs(FDeformationInputs& OutInputs) const {}

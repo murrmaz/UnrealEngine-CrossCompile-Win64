@@ -3,9 +3,13 @@
 
 #include "CollectionContainer.h"
 
+#include "Algo/AnyOf.h"
 #include "Algo/Sort.h"
 #include "Algo/Unique.h"
+#include "AssetRegistry/AssetData.h"
+#include "AssetRegistry/IAssetRegistry.h"
 #include "HAL/FileManager.h"
+#include "Misc/PackageName.h"
 #include "Misc/Paths.h"
 #include "Containers/Ticker.h"
 #include "CollectionManager.h"
@@ -19,6 +23,7 @@
 #include "Async/ParallelFor.h"
 #include "Misc/CommandLine.h"
 #include "Tasks/Task.h"
+#include "VerseVM/VVMVerseClass.h"
 
 #define LOCTEXT_NAMESPACE "CollectionManager"
 
@@ -282,10 +287,16 @@ public:
 	const TMap<FGuid, FCollectionNameType>& GetCachedCollectionNamesFromGuids(FCollectionScopeLock&) const;
 
 	/** 
-	 * Access the CachedObjects map, asserting that it is up-to-date.
+	 * Access the CachedItems map, asserting that it is up-to-date.
 	 * The collection container must be read-locked.
 	 */
-	const TArray<FObjectCollectionInfo>* FindCachedObject(FCollectionScopeLock&, const FSoftObjectPath& ObjectPath) const;
+	const TArray<FObjectCollectionInfo>* FindCachedItem(FCollectionScopeLock&, const FCollectionItemPath& ItemPath) const;
+
+	/**
+	 * Returns the collections which hold one of ItemPaths, each collection once, asserting that the cache is up-to-date.
+	 * The collection container must be read-locked.
+	 */
+	TArray<FObjectCollectionInfo> FindCachedItems(FCollectionScopeLock&, TConstArrayView<FCollectionItemPath> ItemPaths) const;
 
 	/** Returns the paths of every object currently in the cache. */
 	TArray<FSoftObjectPath> GetCachedObjectPaths(FCollectionScopeLock&) const;
@@ -325,8 +336,8 @@ private:
 	/** A map of collection GUIDs to their associated collection names */
 	TMap<FGuid, FCollectionNameType> CachedCollectionNamesFromGuids_Internal;
 
-	/** A partitioned map of object paths to their associated collection info - only objects that are in collections will appear in here */
-	TMap<FSoftObjectPath, TArray<FObjectCollectionInfo>> CachedObjects_Internal[NumPartitions];
+	/** A partitioned map of item paths to their associated collection info - only items that are in collections will appear in here */
+	TMap<FCollectionItemPath, TArray<FObjectCollectionInfo>> CachedItems_Internal[NumPartitions];
 
 	/** A map of parent collection GUIDs to their child collection GUIDs - only collections that have children will appear in here */
 	TMap<FGuid, TArray<FGuid>> CachedHierarchy_Internal;
@@ -433,7 +444,7 @@ bool FCollectionContainerCache::UpdateCaches(FCollectionScopeLock_RW& InGuard, E
 
 	if (EnumHasAllFlags(ToUpdate, ECollectionCacheFlags::Objects))
 	{
-		for (auto& Partition : CachedObjects_Internal)
+		for (auto& Partition : CachedItems_Internal)
 		{
 			Partition.Reset();
 		}
@@ -477,30 +488,30 @@ bool FCollectionContainerCache::UpdateCaches(FCollectionScopeLock_RW& InGuard, E
 				});
 		}
 
-		struct FHashedObject
+		struct FHashedItem
 		{
-			const FSoftObjectPath* ObjectPath;
+			const FCollectionItemPath* ItemPath;
 			uint32 Hash;
 		};
 
 		// Flattened [collection][partition] grid of buckets.
-		TArray<TArray<FHashedObject>> BucketedObjects;
-		BucketedObjects.SetNum(Collections.Num() * NumPartitions);
+		TArray<TArray<FHashedItem>> BucketedItems;
+		BucketedItems.SetNum(Collections.Num() * NumPartitions);
 
-		auto GetBucket = [&BucketedObjects](int32 CollIdx, int32 BucketIdx) -> TArray<FHashedObject>&
+		auto GetBucket = [&BucketedItems](int32 CollIdx, int32 BucketIdx) -> TArray<FHashedItem>&
 		{
-			return BucketedObjects[CollIdx * NumPartitions + BucketIdx];
+			return BucketedItems[CollIdx * NumPartitions + BucketIdx];
 		};
 
-		// Phase 1: hash every object once (in parallel) and scatter it into its
+		// Phase 1: hash every item once (in parallel) and scatter it into its
 		// partition's bucket, so the build below neither re-hashes nor contends.
 		ParallelFor(TEXT("CollectionCache_Scatter"), Collections.Num(), 1, [&](int32 CollIdx)
 		{
-			const TSet<FSoftObjectPath>& ObjectsInCollection = Collections[CollIdx]->Value->GetObjectSet();
-			for (const FSoftObjectPath& ObjectPath : ObjectsInCollection)
+			const TSet<FCollectionItemPath>& ItemsInCollection = Collections[CollIdx]->Value->GetItemSet();
+			for (const FCollectionItemPath& ItemPath : ItemsInCollection)
 			{
-				const uint32 Hash = GetTypeHash(ObjectPath);
-				GetBucket(CollIdx, Hash % NumPartitions).Add({&ObjectPath, Hash});
+				const uint32 Hash = GetTypeHash(ItemPath);
+				GetBucket(CollIdx, Hash % NumPartitions).Add({&ItemPath, Hash});
 			}
 		}, EParallelForFlags::Unbalanced);
 
@@ -508,28 +519,28 @@ bool FCollectionContainerCache::UpdateCaches(FCollectionScopeLock_RW& InGuard, E
 		// Partitions are disjoint, so the threads never touch shared state.
 		ParallelFor(TEXT("CollectionCache_BuildPartitions"), NumPartitions, 1, [&](int32 PartitionIdx)
 		{
-			TMap<FSoftObjectPath, TArray<FObjectCollectionInfo>>& PartitionMap = CachedObjects_Internal[PartitionIdx];
+			TMap<FCollectionItemPath, TArray<FObjectCollectionInfo>>& PartitionMap = CachedItems_Internal[PartitionIdx];
 
-			int32 PartitionObjectCount = 0;
+			int32 PartitionItemCount = 0;
 			for (int32 CollIdx = 0; CollIdx < Collections.Num(); ++CollIdx)
 			{
-				PartitionObjectCount += GetBucket(CollIdx, PartitionIdx).Num();
+				PartitionItemCount += GetBucket(CollIdx, PartitionIdx).Num();
 			}
-			PartitionMap.Reserve(PartitionObjectCount);
+			PartitionMap.Reserve(PartitionItemCount);
 
 			for (int32 CollIdx = 0; CollIdx < Collections.Num(); ++CollIdx)
 			{
-				const TArray<FHashedObject>& Objects = GetBucket(CollIdx, PartitionIdx);
-				if (Objects.IsEmpty())
+				const TArray<FHashedItem>& Items = GetBucket(CollIdx, PartitionIdx);
+				if (Items.IsEmpty())
 				{
 					continue;
 				}
 				const TArray<FHierarchyEntry, TInlineAllocator<8>>& HierarchyEntries = AllHierarchyEntries[CollIdx];
 
-				for (const FHashedObject& Obj : Objects)
+				for (const FHashedItem& Item : Items)
 				{
 					TArray<FObjectCollectionInfo>& ObjectCollectionInfos =
-						PartitionMap.FindOrAddByHash(Obj.Hash, *Obj.ObjectPath);
+						PartitionMap.FindOrAddByHash(Item.Hash, *Item.ItemPath);
 
 					if (ObjectCollectionInfos.Num() == 0)
 					{
@@ -661,11 +672,47 @@ const TMap<FGuid, FCollectionNameType>& FCollectionContainerCache::GetCachedColl
 	return CachedCollectionNamesFromGuids_Internal;
 }
 
-const TArray<FObjectCollectionInfo>* FCollectionContainerCache::FindCachedObject(FCollectionScopeLock&, const FSoftObjectPath& ObjectPath) const
+const TArray<FObjectCollectionInfo>* FCollectionContainerCache::FindCachedItem(FCollectionScopeLock&, const FCollectionItemPath& ItemPath) const
 {
 	checkf(!EnumHasAnyFlags(DirtyFlags, ECollectionCacheFlags::Objects), TEXT("Accessed object->collection map without updating cache"));
-	const uint32 Hash = GetTypeHash(ObjectPath);
-	return CachedObjects_Internal[Hash % NumPartitions].FindByHash(Hash, ObjectPath);
+	const uint32 Hash = GetTypeHash(ItemPath);
+	return CachedItems_Internal[Hash % NumPartitions].FindByHash(Hash, ItemPath);
+}
+
+TArray<FObjectCollectionInfo> FCollectionContainerCache::FindCachedItems(FCollectionScopeLock& InGuard, TConstArrayView<FCollectionItemPath> ItemPaths) const
+{
+	TArray<FObjectCollectionInfo> ObjectCollectionInfos;
+	for (const FCollectionItemPath& ItemPath : ItemPaths)
+	{
+		const TArray<FObjectCollectionInfo>* ItemInfosPtr = FindCachedItem(InGuard, ItemPath);
+		if (!ItemInfosPtr)
+		{
+			continue;
+		}
+		if (ObjectCollectionInfos.IsEmpty())
+		{
+			// The cache holds each collection once per item, so only the infos of a later item need a merge
+			// One asset has an object path and a Verse path, so a call merges once, over the collections of that asset only
+			ObjectCollectionInfos = *ItemInfosPtr;
+			continue;
+		}
+		for (const FObjectCollectionInfo& ItemInfo : *ItemInfosPtr)
+		{
+			FObjectCollectionInfo* FoundInfoPtr = ObjectCollectionInfos.FindByPredicate([&ItemInfo](const FObjectCollectionInfo& InCollectionInfo)
+			{
+				return InCollectionInfo.CollectionKey == ItemInfo.CollectionKey;
+			});
+			if (FoundInfoPtr)
+			{
+				FoundInfoPtr->Reason |= ItemInfo.Reason;
+			}
+			else
+			{
+				ObjectCollectionInfos.Add(ItemInfo);
+			}
+		}
+	}
+	return ObjectCollectionInfos;
 }
 
 TArray<FSoftObjectPath> FCollectionContainerCache::GetCachedObjectPaths(FCollectionScopeLock&) const
@@ -673,18 +720,21 @@ TArray<FSoftObjectPath> FCollectionContainerCache::GetCachedObjectPaths(FCollect
 	checkf(!EnumHasAnyFlags(DirtyFlags, ECollectionCacheFlags::Objects), TEXT("Accessed object->collection map without updating cache"));
 
 	int32 NumObjects = 0;
-	for (const TMap<FSoftObjectPath, TArray<FObjectCollectionInfo>>& Partition : CachedObjects_Internal)
+	for (const TMap<FCollectionItemPath, TArray<FObjectCollectionInfo>>& Partition : CachedItems_Internal)
 	{
 		NumObjects += Partition.Num();
 	}
 
 	TArray<FSoftObjectPath> ObjectPaths;
 	ObjectPaths.Reserve(NumObjects);
-	for (const TMap<FSoftObjectPath, TArray<FObjectCollectionInfo>>& Partition : CachedObjects_Internal)
+	for (const TMap<FCollectionItemPath, TArray<FObjectCollectionInfo>>& Partition : CachedItems_Internal)
 	{
-		for (const TPair<FSoftObjectPath, TArray<FObjectCollectionInfo>>& Pair : Partition)
+		for (const TPair<FCollectionItemPath, TArray<FObjectCollectionInfo>>& Pair : Partition)
 		{
-			ObjectPaths.Add(Pair.Key);
+			if (const FSoftObjectPath* ObjectPath = Pair.Key.GetObjectPath())
+			{
+				ObjectPaths.Add(*ObjectPath);
+			}
 		}
 	}
 	return ObjectPaths;
@@ -735,6 +785,9 @@ FCollectionContainer::FCollectionContainer(FCollectionManager& InCollectionManag
 
 		CollectionFileCaches[CacheIdx] = MakeShareable(new DirectoryWatcher::FFileCache(FileCacheConfig));
 	}
+
+	// The first tick finds the assets of the Verse path items loaded here
+	RequestVersePathAssetsSync();
 }
 
 FCollectionContainer::~FCollectionContainer() = default;
@@ -994,32 +1047,18 @@ bool FCollectionContainer::GetAssetsInCollection(FName CollectionName, ECollecti
 {
 	FCollectionScopeLock_RW Guard(Lock);
 	CollectionCache->UpdateCaches(Guard, ECollectionCacheFlags::RecursionWorker);
-	bool bFoundAssets = false;
-
-	auto GetAssetsInCollectionWorker = [AvailableCollections=&AvailableCollections, &AssetsPaths, &bFoundAssets](const FCollectionNameType& InCollectionKey, ECollectionRecursionFlags::Flag InReason) -> FCollectionContainerCache::ERecursiveWorkerFlowControl
+	TArray<FCollectionItemPath> ItemPaths;
+	const bool bFoundAssets = GetItemsInCollection(Guard, CollectionName, ShareType, ItemPaths, RecursionMode);
+	TArray<FSoftObjectPath> ObjectPaths;
+	AppendObjectPaths(Guard, ItemPaths, ObjectPaths);
+	AssetsPaths.Reserve(AssetsPaths.Num() + ObjectPaths.Num());
+	for (FSoftObjectPath& ObjectPath : ObjectPaths)
 	{
-		const TSharedRef<FCollection>* const CollectionRefPtr = AvailableCollections->Find(InCollectionKey);
-		if (CollectionRefPtr)
+		if (!ObjectPath.GetLongPackageName().StartsWith(TEXT("/Script/")))
 		{
-			(*CollectionRefPtr)->GetAssetsInCollection(AssetsPaths);
-			bFoundAssets = true;
-		}
-		return FCollectionContainerCache::ERecursiveWorkerFlowControl::Continue;
-	};
-
-	if (ShareType == ECollectionShareType::CST_All)
-	{
-		// Asked for all share types, find assets in the specified collection name in any cache
-		for (int32 CacheIdx = 0; CacheIdx < ECollectionShareType::CST_All; ++CacheIdx)
-		{
-			CollectionCache->RecursionHelper_DoWork(Guard, FCollectionNameType(CollectionName, ECollectionShareType::Type(CacheIdx)), RecursionMode, GetAssetsInCollectionWorker);
+			AssetsPaths.Add(MoveTemp(ObjectPath));
 		}
 	}
-	else
-	{
-		CollectionCache->RecursionHelper_DoWork(Guard, FCollectionNameType(CollectionName, ShareType), RecursionMode, GetAssetsInCollectionWorker);
-	}
-
 	return bFoundAssets;
 }
 
@@ -1027,32 +1066,17 @@ bool FCollectionContainer::GetClassesInCollection(FName CollectionName, ECollect
 {
 	FCollectionScopeLock_RW Guard(Lock);
 	CollectionCache->UpdateCaches(Guard, ECollectionCacheFlags::RecursionWorker);
-	bool bFoundClasses = false;
-
-	auto GetClassesInCollectionWorker = [AvailableCollections=&AvailableCollections, &ClassPaths, &bFoundClasses](const FCollectionNameType& InCollectionKey, ECollectionRecursionFlags::Flag InReason) -> FCollectionContainerCache::ERecursiveWorkerFlowControl
+	TArray<FCollectionItemPath> ItemPaths;
+	const bool bFoundClasses = GetItemsInCollection(Guard, CollectionName, ShareType, ItemPaths, RecursionMode);
+	TArray<FSoftObjectPath> ObjectPaths;
+	AppendObjectPaths(Guard, ItemPaths, ObjectPaths);
+	for (const FSoftObjectPath& ObjectPath : ObjectPaths)
 	{
-		const TSharedRef<FCollection>* const CollectionRefPtr = AvailableCollections->Find(InCollectionKey);
-		if (CollectionRefPtr)
+		if (ObjectPath.GetLongPackageName().StartsWith(TEXT("/Script/")))
 		{
-			(*CollectionRefPtr)->GetClassesInCollection(ClassPaths);
-			bFoundClasses = true;
-		}
-		return FCollectionContainerCache::ERecursiveWorkerFlowControl::Continue;
-	};
-
-	if (ShareType == ECollectionShareType::CST_All)
-	{
-		// Asked for all share types, find classes in the specified collection name in any cache
-		for (int32 CacheIdx = 0; CacheIdx < ECollectionShareType::CST_All; ++CacheIdx)
-		{
-			CollectionCache->RecursionHelper_DoWork(Guard, FCollectionNameType(CollectionName, ECollectionShareType::Type(CacheIdx)), RecursionMode, GetClassesInCollectionWorker);
+			ClassPaths.Add(ObjectPath.GetAssetPath());
 		}
 	}
-	else
-	{
-		CollectionCache->RecursionHelper_DoWork(Guard, FCollectionNameType(CollectionName, ShareType), RecursionMode, GetClassesInCollectionWorker);
-	}
-
 	return bFoundClasses;
 }
 
@@ -1060,15 +1084,277 @@ bool FCollectionContainer::GetObjectsInCollection(FName CollectionName, ECollect
 {
 	FCollectionScopeLock_RW Guard(Lock);
 	CollectionCache->UpdateCaches(Guard, ECollectionCacheFlags::RecursionWorker);
-	bool bFoundObjects = false;
+	TArray<FCollectionItemPath> ItemPaths;
+	const bool bFoundObjects = GetItemsInCollection(Guard, CollectionName, ShareType, ItemPaths, RecursionMode);
+	AppendObjectPaths(Guard, ItemPaths, ObjectPaths);
+	return bFoundObjects;
+}
 
-	auto GetObjectsInCollectionWorker = [AvailableCollections=&AvailableCollections, &ObjectPaths, &bFoundObjects](const FCollectionNameType& InCollectionKey, ECollectionRecursionFlags::Flag InReason) -> FCollectionContainerCache::ERecursiveWorkerFlowControl
+bool FCollectionContainer::GetVersePathsInCollection(FName CollectionName, ECollectionShareType::Type ShareType, TArray<UE::Core::FVersePath>& OutVersePaths, ECollectionRecursionFlags::Flags RecursionMode) const
+{
+	check(IsInGameThread());
+	TArray<FCollectionItemPath> ItemPaths;
+	bool bFoundItems = false;
+	{
+		FCollectionScopeLock_RW Guard(Lock);
+		CollectionCache->UpdateCaches(Guard, ECollectionCacheFlags::RecursionWorker);
+		bFoundItems = GetItemsInCollection(Guard, CollectionName, ShareType, ItemPaths, RecursionMode);
+	}
+	// ResolveVersePath asks the asset registry, which has its own lock, so it runs after the container lock
+	TSet<UE::Core::FVersePath> AddedVersePaths;
+	for (const FCollectionItemPath& ItemPath : ItemPaths)
+	{
+		TOptional<UE::Core::FVersePath> VersePath = ItemPath.ResolveVersePath();
+		if (!VersePath.IsSet())
+		{
+			continue;
+		}
+		// The object path and the Verse path of one asset give the same Verse path
+		bool bIsAlreadyAdded = false;
+		AddedVersePaths.Add(VersePath.GetValue(), &bIsAlreadyAdded);
+		if (!bIsAlreadyAdded)
+		{
+			OutVersePaths.Add(MoveTemp(VersePath.GetValue()));
+		}
+	}
+	return bFoundItems;
+}
+
+void FCollectionContainer::AppendObjectPaths(FCollectionScopeLock& InGuard, TConstArrayView<FCollectionItemPath> ItemPaths, TArray<FSoftObjectPath>& OutObjectPaths) const
+{
+	const int32 FirstNewIndex = OutObjectPaths.Num();
+	bool bHasVersePaths = false;
+	for (const FCollectionItemPath& ItemPath : ItemPaths)
+	{
+		if (const FSoftObjectPath* ObjectPath = ItemPath.GetObjectPath())
+		{
+			OutObjectPaths.Add(*ObjectPath);
+		}
+		else
+		{
+			bHasVersePaths = true;
+		}
+	}
+	if (!bHasVersePaths)
+	{
+		return;
+	}
+	// A collection can hold an asset by its object path and its Verse path
+	TSet<FSoftObjectPath> HeldObjectPaths(MakeArrayView(OutObjectPaths).RightChop(FirstNewIndex));
+	for (const FCollectionItemPath& ItemPath : ItemPaths)
+	{
+		// Reads the cache instead of ResolveObjectPaths, as this function runs on any thread and ResolveObjectPaths on the game thread only
+		// The tick of the collection manager fills the cache, so a commandlet, which does not tick, gets no asset here
+		const FSoftObjectPath* ObjectPath = CachedVersePathAssets.Find(ItemPath);
+		if (!ObjectPath)
+		{
+			continue;
+		}
+		bool bIsHeld = false;
+		HeldObjectPaths.Add(*ObjectPath, &bIsHeld);
+		if (!bIsHeld)
+		{
+			OutObjectPaths.Add(*ObjectPath);
+		}
+	}
+}
+
+TArray<FCollectionItemPath, TInlineAllocator<2>> FCollectionContainer::FindItemPathsOfSameAsset(FCollectionScopeLock& InGuard, const FCollectionItemPath& ItemPath) const
+{
+	TArray<FCollectionItemPath, TInlineAllocator<2>> ItemPaths;
+	ItemPaths.Add(ItemPath);
+	if (const FSoftObjectPath* ObjectPath = ItemPath.GetObjectPath())
+	{
+		CachedAssetVersePathItems.MultiFind(*ObjectPath, ItemPaths);
+	}
+	else if (const FSoftObjectPath* AssetPath = CachedVersePathAssets.Find(ItemPath))
+	{
+		ItemPaths.Emplace(*AssetPath);
+	}
+	return ItemPaths;
+}
+
+void FCollectionContainer::UpdateVersePathAssets(TConstArrayView<FCollectionItemPath> InVersePathItems)
+{
+	check(IsInGameThread());
+	if (InVersePathItems.IsEmpty())
+	{
+		return;
+	}
+	// The search of the Verse classes finds the asset of a Verse path for one of its copies only, so each item is looked up once
+	const TArray<FCollectionItemPath> VersePathItems = TSet<FCollectionItemPath>(InVersePathItems).Array();
+
+	// ResolveObjectPaths asks the asset registry, which has its own lock, so it runs before the container lock
+	SetVersePathAssets(VersePathItems, FCollectionItemPath::ResolveObjectPaths(VersePathItems));
+}
+
+void FCollectionContainer::ClearVersePathAssets(TConstArrayView<FAssetData> RemovedAssets)
+{
+	// The game thread writes the caches, so it reads them here with no lock
+	check(IsInGameThread());
+	TArray<FCollectionItemPath> VersePathItems;
+	for (const FAssetData& RemovedAsset : RemovedAssets)
+	{
+		CachedAssetVersePathItems.MultiFind(RemovedAsset.GetSoftObjectPath(), VersePathItems);
+	}
+	if (VersePathItems.IsEmpty())
+	{
+		return;
+	}
+	// The asset registry keeps the record of a deleted asset until its file goes, so a lookup at the next tick would find the deleted asset again.
+	// Another asset with the same Verse path gets cached at its next change or after the next Verse build
+	for (const FCollectionItemPath& VersePathItem : VersePathItems)
+	{
+		VersePathItemsToUpdate.Remove(VersePathItem);
+	}
+	TArray<FSoftObjectPath> NoObjectPaths;
+	NoObjectPaths.SetNum(VersePathItems.Num());
+	SetVersePathAssets(VersePathItems, NoObjectPaths);
+}
+
+void FCollectionContainer::SetVersePathAssets(TConstArrayView<FCollectionItemPath> VersePathItems, TConstArrayView<FSoftObjectPath> ObjectPaths)
+{
+	check(IsInGameThread());
+	check(VersePathItems.Num() == ObjectPaths.Num());
+	TArray<FCollectionNameType> ChangedCollections;
+	{
+		FCollectionScopeLock_Write Guard(Lock);
+		TSet<FCollectionItemPath> ChangedItems;
+		for (int32 ItemIndex = 0; ItemIndex < VersePathItems.Num(); ++ItemIndex)
+		{
+			const FCollectionItemPath& VersePathItem = VersePathItems[ItemIndex];
+			const FSoftObjectPath& NewObjectPath = ObjectPaths[ItemIndex];
+			FSoftObjectPath OldObjectPath;
+			if (CachedVersePathAssets.RemoveAndCopyValue(VersePathItem, OldObjectPath))
+			{
+				CachedAssetVersePathItems.Remove(OldObjectPath, VersePathItem);
+			}
+			CachedVersePathItemsWithNoAsset.Remove(VersePathItem);
+			if (NewObjectPath.IsNull())
+			{
+				CachedVersePathItemsWithNoAsset.Add(VersePathItem);
+			}
+			else
+			{
+				CachedVersePathAssets.Add(VersePathItem, NewObjectPath);
+				CachedAssetVersePathItems.Add(NewObjectPath, VersePathItem);
+			}
+			if (NewObjectPath != OldObjectPath)
+			{
+				ChangedItems.Add(VersePathItem);
+			}
+		}
+
+		// Each collection with a new asset at one of its Verse path items gets an update event
+		for (const TPair<FCollectionNameType, TSharedRef<FCollection>>& AvailableCollection : AvailableCollections)
+		{
+			if (Algo::AnyOf(AvailableCollection.Value->GetVersePathItemSet(), [&ChangedItems](const FCollectionItemPath& VersePathItem) { return ChangedItems.Contains(VersePathItem); }))
+			{
+				ChangedCollections.Add(AvailableCollection.Key);
+			}
+		}
+	}
+
+	for (const FCollectionNameType& ChangedCollection : ChangedCollections)
+	{
+		CollectionUpdatedEvent.Broadcast(*this, ChangedCollection);
+	}
+}
+
+void FCollectionContainer::SyncVersePathAssetsWithCollections()
+{
+	check(IsInGameThread());
+	TArray<FCollectionItemPath> NewVersePathItems;
+	{
+		FCollectionScopeLock_Write Guard(Lock);
+		TSet<FCollectionItemPath> HeldVersePathItems;
+		for (const TPair<FCollectionNameType, TSharedRef<FCollection>>& AvailableCollection : AvailableCollections)
+		{
+			HeldVersePathItems.Append(AvailableCollection.Value->GetVersePathItemSet());
+		}
+		for (TMap<FCollectionItemPath, FSoftObjectPath>::TIterator It = CachedVersePathAssets.CreateIterator(); It; ++It)
+		{
+			if (!HeldVersePathItems.Contains(It.Key()))
+			{
+				CachedAssetVersePathItems.Remove(It.Value(), It.Key());
+				It.RemoveCurrent();
+			}
+		}
+		for (TSet<FCollectionItemPath>::TIterator It = CachedVersePathItemsWithNoAsset.CreateIterator(); It; ++It)
+		{
+			if (!HeldVersePathItems.Contains(*It))
+			{
+				It.RemoveCurrent();
+			}
+		}
+		for (const FCollectionItemPath& HeldVersePathItem : HeldVersePathItems)
+		{
+			if (!CachedVersePathAssets.Contains(HeldVersePathItem) && !CachedVersePathItemsWithNoAsset.Contains(HeldVersePathItem))
+			{
+				NewVersePathItems.Add(HeldVersePathItem);
+			}
+		}
+	}
+	UpdateVersePathAssets(NewVersePathItems);
+}
+
+void FCollectionContainer::RequestVersePathAssetsSync()
+{
+	bVersePathAssetsSyncRequested = true;
+}
+
+void FCollectionContainer::RequestVersePathAssetsUpdate(const FAssetData& ChangedAsset, const FSoftObjectPath& OldObjectPath)
+{
+	// The game thread writes the caches, so it reads them here with no lock
+	check(IsInGameThread());
+	TArray<FCollectionItemPath> ItemsAtAsset;
+	CachedAssetVersePathItems.MultiFind(ChangedAsset.GetSoftObjectPath(), ItemsAtAsset);
+	CachedAssetVersePathItems.MultiFind(OldObjectPath, ItemsAtAsset);
+	VersePathItemsToUpdate.Append(ItemsAtAsset);
+	// The first scan of the asset registry reports every asset, so FCollectionManager looks up the items with no asset once when the scan ends
+	if (CachedVersePathItemsWithNoAsset.IsEmpty() || IAssetRegistry::GetChecked().IsLoadingAssets())
+	{
+		return;
+	}
+	// An item with an asset keeps it until that asset changes, also when a new lookup would find another asset with the same Verse path first
+	const UE::Core::FVersePath VersePath = ChangedAsset.GetVersePath();
+	if (VersePath.IsValid() && CachedVersePathItemsWithNoAsset.Contains(FCollectionItemPath(VersePath)))
+	{
+		VersePathItemsToUpdate.Emplace(VersePath);
+	}
+}
+
+void FCollectionContainer::RequestVersePathAssetsUpdate(TConstArrayView<UE::Core::FVersePath> VersePaths)
+{
+	// The game thread writes the caches, so it reads them here with no lock
+	check(IsInGameThread());
+	for (const UE::Core::FVersePath& VersePath : VersePaths)
+	{
+		FCollectionItemPath VersePathItem(VersePath);
+		if (CachedVersePathAssets.Contains(VersePathItem))
+		{
+			VersePathItemsToUpdate.Add(MoveTemp(VersePathItem));
+		}
+	}
+}
+
+void FCollectionContainer::RequestVersePathItemsWithNoAssetUpdate()
+{
+	check(IsInGameThread());
+	VersePathItemsToUpdate.Append(CachedVersePathItemsWithNoAsset);
+}
+
+bool FCollectionContainer::GetItemsInCollection(FCollectionScopeLock& InGuard, FName CollectionName, ECollectionShareType::Type ShareType, TArray<FCollectionItemPath>& OutItemPaths, ECollectionRecursionFlags::Flags RecursionMode) const
+{
+	bool bFoundItems = false;
+
+	auto GetItemsInCollectionWorker = [AvailableCollections=&AvailableCollections, &OutItemPaths, &bFoundItems](const FCollectionNameType& InCollectionKey, ECollectionRecursionFlags::Flag InReason) -> FCollectionContainerCache::ERecursiveWorkerFlowControl
 	{
 		const TSharedRef<FCollection>* const CollectionRefPtr = AvailableCollections->Find(InCollectionKey);
 		if (CollectionRefPtr)
 		{
-			(*CollectionRefPtr)->GetObjectsInCollection(ObjectPaths);
-			bFoundObjects = true;
+			(*CollectionRefPtr)->GetItemsInCollection(OutItemPaths);
+			bFoundItems = true;
 		}
 		return FCollectionContainerCache::ERecursiveWorkerFlowControl::Continue;
 	};
@@ -1078,15 +1364,15 @@ bool FCollectionContainer::GetObjectsInCollection(FName CollectionName, ECollect
 		// Asked for all share types, find classes in the specified collection name in any cache
 		for (int32 CacheIdx = 0; CacheIdx < ECollectionShareType::CST_All; ++CacheIdx)
 		{
-			CollectionCache->RecursionHelper_DoWork(Guard, FCollectionNameType(CollectionName, ECollectionShareType::Type(CacheIdx)), RecursionMode, GetObjectsInCollectionWorker);
+			CollectionCache->RecursionHelper_DoWork(InGuard, FCollectionNameType(CollectionName, ECollectionShareType::Type(CacheIdx)), RecursionMode, GetItemsInCollectionWorker);
 		}
 	}
 	else
 	{
-		CollectionCache->RecursionHelper_DoWork(Guard, FCollectionNameType(CollectionName, ShareType), RecursionMode, GetObjectsInCollectionWorker);
+		CollectionCache->RecursionHelper_DoWork(InGuard, FCollectionNameType(CollectionName, ShareType), RecursionMode, GetItemsInCollectionWorker);
 	}
 
-	return bFoundObjects;
+	return bFoundItems;
 }
 
 void FCollectionContainer::GetCollectionsContainingObject(const FSoftObjectPath& ObjectPath, ECollectionShareType::Type ShareType, TArray<FName>& OutCollectionNames, ECollectionRecursionFlags::Flags RecursionMode) const
@@ -1094,15 +1380,11 @@ void FCollectionContainer::GetCollectionsContainingObject(const FSoftObjectPath&
 	FCollectionScopeLock_RW Guard(Lock);
 	CollectionCache->UpdateCaches(Guard, ECollectionCacheFlags::Objects);
 
-	const TArray<FObjectCollectionInfo>* ObjectCollectionInfosPtr = CollectionCache->FindCachedObject(Guard, ObjectPath);
-	if (ObjectCollectionInfosPtr)
+	for (const FObjectCollectionInfo& ObjectCollectionInfo : CollectionCache->FindCachedItems(Guard, FindItemPathsOfSameAsset(Guard, FCollectionItemPath(ObjectPath))))
 	{
-		for (const FObjectCollectionInfo& ObjectCollectionInfo : *ObjectCollectionInfosPtr)
+		if ((ShareType == ECollectionShareType::CST_All || ShareType == ObjectCollectionInfo.CollectionKey.Type) && (RecursionMode & ObjectCollectionInfo.Reason) != 0)
 		{
-			if ((ShareType == ECollectionShareType::CST_All || ShareType == ObjectCollectionInfo.CollectionKey.Type) && (RecursionMode & ObjectCollectionInfo.Reason) != 0)
-			{
-				OutCollectionNames.Add(ObjectCollectionInfo.CollectionKey.Name);
-			}
+			OutCollectionNames.Add(ObjectCollectionInfo.CollectionKey.Name);
 		}
 	}
 }
@@ -1112,16 +1394,13 @@ void FCollectionContainer::GetCollectionsContainingObject(const FSoftObjectPath&
 	FCollectionScopeLock_RW Guard(Lock);
 	CollectionCache->UpdateCaches(Guard, ECollectionCacheFlags::Objects);
 
-	const TArray<FObjectCollectionInfo>* ObjectCollectionInfosPtr = CollectionCache->FindCachedObject(Guard, ObjectPath);
-	if (ObjectCollectionInfosPtr)
+	const TArray<FObjectCollectionInfo> ObjectCollectionInfos = CollectionCache->FindCachedItems(Guard, FindItemPathsOfSameAsset(Guard, FCollectionItemPath(ObjectPath)));
+	OutCollections.Reserve(OutCollections.Num() + ObjectCollectionInfos.Num());
+	for (const FObjectCollectionInfo& ObjectCollectionInfo : ObjectCollectionInfos)
 	{
-		OutCollections.Reserve(OutCollections.Num() + ObjectCollectionInfosPtr->Num());
-		for (const FObjectCollectionInfo& ObjectCollectionInfo : *ObjectCollectionInfosPtr)
+		if ((RecursionMode & ObjectCollectionInfo.Reason) != 0)
 		{
-			if ((RecursionMode & ObjectCollectionInfo.Reason) != 0)
-			{
-				OutCollections.Add(ObjectCollectionInfo.CollectionKey);
-			}
+			OutCollections.Add(ObjectCollectionInfo.CollectionKey);
 		}
 	}
 }
@@ -1133,16 +1412,12 @@ void FCollectionContainer::GetCollectionsContainingObjects(const TArray<FSoftObj
 
 	for (const FSoftObjectPath& ObjectPath : ObjectPaths)
 	{
-		const TArray<FObjectCollectionInfo>* ObjectCollectionInfosPtr = CollectionCache->FindCachedObject(Guard, ObjectPath);
-		if (ObjectCollectionInfosPtr)
+		for (const FObjectCollectionInfo& ObjectCollectionInfo : CollectionCache->FindCachedItems(Guard, FindItemPathsOfSameAsset(Guard, FCollectionItemPath(ObjectPath))))
 		{
-			for (const FObjectCollectionInfo& ObjectCollectionInfo : *ObjectCollectionInfosPtr)
+			if ((RecursionMode & ObjectCollectionInfo.Reason) != 0)
 			{
-				if ((RecursionMode & ObjectCollectionInfo.Reason) != 0)
-				{
-					TArray<FSoftObjectPath>& MatchedObjects = OutCollectionsAndMatchedObjects.FindOrAdd(ObjectCollectionInfo.CollectionKey);
-					MatchedObjects.Add(ObjectPath);
-				}
+				TArray<FSoftObjectPath>& MatchedObjects = OutCollectionsAndMatchedObjects.FindOrAdd(ObjectCollectionInfo.CollectionKey);
+				MatchedObjects.Add(ObjectPath);
 			}
 		}
 	}
@@ -1153,8 +1428,8 @@ FString FCollectionContainer::GetCollectionsStringForObject(const FSoftObjectPat
 	FCollectionScopeLock_RW Guard(Lock);
 	CollectionCache->UpdateCaches(Guard, ECollectionCacheFlags::Objects | ECollectionCacheFlags::RecursionWorker);
 
-	const TArray<FObjectCollectionInfo>* ObjectCollectionInfosPtr = CollectionCache->FindCachedObject(Guard, ObjectPath);
-	if (ObjectCollectionInfosPtr)
+	const TArray<FObjectCollectionInfo> ObjectCollectionInfos = CollectionCache->FindCachedItems(Guard, FindItemPathsOfSameAsset(Guard, FCollectionItemPath(ObjectPath)));
+	if (ObjectCollectionInfos.Num() > 0)
 	{
 		TArray<FString> CollectionNameStrings;
 		TArray<FString> CollectionPathStrings;
@@ -1165,7 +1440,7 @@ FString FCollectionContainer::GetCollectionsStringForObject(const FSoftObjectPat
 			return FCollectionContainerCache::ERecursiveWorkerFlowControl::Continue;
 		};
 
-		for (const FObjectCollectionInfo& ObjectCollectionInfo : *ObjectCollectionInfosPtr)
+		for (const FObjectCollectionInfo& ObjectCollectionInfo : ObjectCollectionInfos)
 		{
 			if ((ShareType == ECollectionShareType::CST_All || ShareType == ObjectCollectionInfo.CollectionKey.Type) && (RecursionMode & ObjectCollectionInfo.Reason) != 0)
 			{
@@ -1570,12 +1845,43 @@ bool FCollectionContainer::AddToCollection(FName CollectionName, ECollectionShar
 
 bool FCollectionContainer::AddToCollection(FName CollectionName, ECollectionShareType::Type ShareType, TConstArrayView<FSoftObjectPath> ObjectPaths, int32* OutNumAdded, FText* OutError)
 {
+	TArray<FCollectionItemPath> ItemPaths;
+	ItemPaths.Reserve(ObjectPaths.Num());
+	for (const FSoftObjectPath& ObjectPath : ObjectPaths)
+	{
+		ItemPaths.Emplace(ObjectPath);
+	}
+	return AddItemsToCollection(CollectionName, ShareType, ItemPaths, OutNumAdded, OutError);
+}
+
+bool FCollectionContainer::AddToCollection(FName CollectionName, ECollectionShareType::Type ShareType, TConstArrayView<UE::Core::FVersePath> VersePaths, int32* OutNumAdded, FText* OutError)
+{
+	TArray<FCollectionItemPath> ItemPaths;
+	ItemPaths.Reserve(VersePaths.Num());
+	for (const UE::Core::FVersePath& VersePath : VersePaths)
+	{
+		ItemPaths.Emplace(VersePath);
+	}
+	// The add skips a Verse path which the collection holds by the object path of its asset, so it needs that asset
+	UpdateVersePathAssets(ItemPaths);
+	if (!AddItemsToCollection(CollectionName, ShareType, ItemPaths, OutNumAdded, OutError))
+	{
+		// The sync drops the items cached above when no collection holds them
+		RequestVersePathAssetsSync();
+		return false;
+	}
+	return true;
+}
+
+bool FCollectionContainer::AddItemsToCollection(FName CollectionName, ECollectionShareType::Type ShareType, TConstArrayView<FCollectionItemPath> ItemPaths, int32* OutNumAdded, FText* OutError)
+{
 	if (OutNumAdded)
 	{
 		*OutNumAdded = 0;
 	}
 
 	const FCollectionNameType CollectionKey(CollectionName, ShareType);
+	TArray<FSoftObjectPath> AddedObjectPaths;
 	{
 		FCollectionScopeLock_Write Guard(Lock);
 
@@ -1604,15 +1910,20 @@ bool FCollectionContainer::AddToCollection(FName CollectionName, ECollectionShar
 			return false;
 		}
 		
-		int32 NumAdded = 0;
-		for (const FSoftObjectPath& ObjectPath : ObjectPaths)
+		TArray<FCollectionItemPath> NewItemPaths;
+		for (const FCollectionItemPath& ItemPath : ItemPaths)
 		{
-			if ((*CollectionRefPtr)->AddObjectToCollection(ObjectPath))
+			const bool bIsHeld = FindItemPathsOfSameAsset(Guard, ItemPath).ContainsByPredicate([&CollectionRefPtr](const FCollectionItemPath& SameAssetItemPath)
 			{
-				NumAdded++;
+				return (*CollectionRefPtr)->IsItemInCollection(SameAssetItemPath);
+			});
+			if (!bIsHeld && (*CollectionRefPtr)->AddItemToCollection(ItemPath))
+			{
+				NewItemPaths.Add(ItemPath);
 			}
 		}
 
+		const int32 NumAdded = NewItemPaths.Num();
 		if (NumAdded > 0)
 		{
 			constexpr bool bForceCommitToRevisionControl = false;
@@ -1627,14 +1938,15 @@ bool FCollectionContainer::AddToCollection(FName CollectionName, ECollectionShar
 				}
 
 				CollectionCache->HandleCollectionChanged(Guard);
+				AppendObjectPaths(Guard, ItemPaths, AddedObjectPaths);
 				// Fall out of scope to return 
 			}
 			else
 			{
 				// Added but not saved, revert the add
-				for (const FSoftObjectPath& ObjectPath : ObjectPaths)
+				for (const FCollectionItemPath& ItemPath : NewItemPaths)
 				{
-					(*CollectionRefPtr)->RemoveObjectFromCollection(ObjectPath);
+					(*CollectionRefPtr)->RemoveItemFromCollection(ItemPath);
 				}
 				return false;
 			}
@@ -1644,14 +1956,14 @@ bool FCollectionContainer::AddToCollection(FName CollectionName, ECollectionShar
 			// Failed to add, all of the objects were already in the collection
 			if (OutError)
 			{
-				*OutError = FText::Format(LOCTEXT("Error_AlreadyInCollection", "The selected {0}|plural(one=item,other=items) {0}|plural(one=has,other=have) already been added to '{1}'"), ObjectPaths.Num(), FText::FromName(CollectionName));
+				*OutError = FText::Format(LOCTEXT("Error_AlreadyInCollection", "The selected {0}|plural(one=item,other=items) {0}|plural(one=has,other=have) already been added to '{1}'"), ItemPaths.Num(), FText::FromName(CollectionName));
 			}
 			return false;
 		}
 	}
 	   
 	// Broadast event out of lock
-	AssetsAddedToCollectionDelegate.Broadcast(*this, CollectionKey, ObjectPaths);
+	AssetsAddedToCollectionDelegate.Broadcast(*this, CollectionKey, AddedObjectPaths);
 	return true;
 }
 
@@ -1662,12 +1974,43 @@ bool FCollectionContainer::RemoveFromCollection(FName CollectionName, ECollectio
 
 bool FCollectionContainer::RemoveFromCollection(FName CollectionName, ECollectionShareType::Type ShareType, TConstArrayView<FSoftObjectPath> ObjectPaths, int32* OutNumRemoved, FText* OutError)
 {
+	TArray<FCollectionItemPath> ItemPaths;
+	ItemPaths.Reserve(ObjectPaths.Num());
+	for (const FSoftObjectPath& ObjectPath : ObjectPaths)
+	{
+		ItemPaths.Emplace(ObjectPath);
+	}
+	return RemoveItemsFromCollection(CollectionName, ShareType, ItemPaths, OutNumRemoved, OutError);
+}
+
+bool FCollectionContainer::RemoveFromCollection(FName CollectionName, ECollectionShareType::Type ShareType, TConstArrayView<UE::Core::FVersePath> VersePaths, int32* OutNumRemoved, FText* OutError)
+{
+	TArray<FCollectionItemPath> ItemPaths;
+	ItemPaths.Reserve(VersePaths.Num());
+	for (const UE::Core::FVersePath& VersePath : VersePaths)
+	{
+		ItemPaths.Emplace(VersePath);
+	}
+	// The remove also removes the object path of the asset of each Verse path, so it needs that asset
+	UpdateVersePathAssets(ItemPaths);
+	if (!RemoveItemsFromCollection(CollectionName, ShareType, ItemPaths, OutNumRemoved, OutError))
+	{
+		// The sync drops the items cached above when no collection holds them
+		RequestVersePathAssetsSync();
+		return false;
+	}
+	return true;
+}
+
+bool FCollectionContainer::RemoveItemsFromCollection(FName CollectionName, ECollectionShareType::Type ShareType, TConstArrayView<FCollectionItemPath> ItemPaths, int32* OutNumRemoved, FText* OutError)
+{
 	if (OutNumRemoved)
 	{
 		*OutNumRemoved = 0;
 	}
 
 	const FCollectionNameType CollectionKey(CollectionName, ShareType);
+	TArray<FSoftObjectPath> RemovedObjectPaths;
 	{
 		FCollectionScopeLock_Write Guard(Lock);
 
@@ -1696,16 +2039,28 @@ bool FCollectionContainer::RemoveFromCollection(FName CollectionName, ECollectio
 			return false;
 		}
 		
-		TArray<FSoftObjectPath> RemovedAssets;
-		for (const FSoftObjectPath& ObjectPath : ObjectPaths)
+		TArray<FCollectionItemPath> RemovedItemPaths;
+		int32 NumRemoved = 0;
+		for (const FCollectionItemPath& ItemPath : ItemPaths)
 		{
-			if ((*CollectionRefPtr)->RemoveObjectFromCollection(ObjectPath))
+			bool bRemovedItem = false;
+			// The cache gets the asset made at a Verse path item with no asset at the next tick, so a remove of its object path before then keeps the Verse path item
+			for (const FCollectionItemPath& SameAssetItemPath : FindItemPathsOfSameAsset(Guard, ItemPath))
 			{
-				RemovedAssets.Add(ObjectPath);
+				if ((*CollectionRefPtr)->RemoveItemFromCollection(SameAssetItemPath))
+				{
+					RemovedItemPaths.Add(SameAssetItemPath);
+					bRemovedItem = true;
+				}
+			}
+			// An asset held by its object path and its Verse path counts as one removed item
+			if (bRemovedItem)
+			{
+				NumRemoved++;
 			}
 		}
 
-		if (RemovedAssets.Num() == 0)
+		if (RemovedItemPaths.Num() == 0)
 		{
 			// Failed to remove, none of the objects were in the collection
 			if (OutError)
@@ -1719,9 +2074,9 @@ bool FCollectionContainer::RemoveFromCollection(FName CollectionName, ECollectio
 		if (!InternalSaveCollection(Guard, *CollectionRefPtr, OutError, bForceCommitToRevisionControl))
 		{
 			// Removed but not saved, revert the remove
-			for (const FSoftObjectPath& RemovedAssetName : RemovedAssets)
+			for (const FCollectionItemPath& RemovedItemPath : RemovedItemPaths)
 			{
-				(*CollectionRefPtr)->AddObjectToCollection(RemovedAssetName);
+				(*CollectionRefPtr)->AddItemToCollection(RemovedItemPath);
 			}
 			return false;
 		}
@@ -1731,14 +2086,15 @@ bool FCollectionContainer::RemoveFromCollection(FName CollectionName, ECollectio
 		// Removed and saved
 		if (OutNumRemoved)
 		{
-			*OutNumRemoved = RemovedAssets.Num();
+			*OutNumRemoved = NumRemoved;
 		}
 
 		CollectionCache->HandleCollectionChanged(Guard);
+		AppendObjectPaths(Guard, ItemPaths, RemovedObjectPaths);
 	}
 
 	// Broadcast event out of lock
-	AssetsRemovedFromCollectionDelegate.Broadcast(*this, CollectionKey, ObjectPaths);
+	AssetsRemovedFromCollectionDelegate.Broadcast(*this, CollectionKey, RemovedObjectPaths);
 	return true;
 }
 
@@ -1987,6 +2343,7 @@ bool FCollectionContainer::UpdateCollection(FName CollectionName, ECollectionSha
 
 		CollectionFileCaches[ShareType]->IgnoreFileModification((*CollectionRefPtr)->GetSourceFilename());
 		CollectionCache->HandleCollectionChanged(Guard);
+		RequestVersePathAssetsSync();
 	}
 
 	// Broadcast event outside of lock
@@ -2014,6 +2371,15 @@ bool FCollectionContainer::GetCollectionStatusInfo(FName CollectionName, ECollec
 	if (CollectionRefPtr)
 	{
 		OutStatusInfo = (*CollectionRefPtr)->GetStatusInfo(IsReadOnly(Guard, ShareType));
+		// An asset held by its object path and by its Verse path counts once from the tick which finds the asset of the Verse path, and the update event of that tick shows the new count
+		for (const FCollectionItemPath& VersePathItem : (*CollectionRefPtr)->GetVersePathItemSet())
+		{
+			const FSoftObjectPath* AssetPath = CachedVersePathAssets.Find(VersePathItem);
+			if (AssetPath && (*CollectionRefPtr)->IsItemInCollection(FCollectionItemPath(*AssetPath)))
+			{
+				--OutStatusInfo.NumObjects;
+			}
+		}
 		return true;
 	}
 	else
@@ -2159,14 +2525,15 @@ bool FCollectionContainer::IsObjectInCollection(const FSoftObjectPath& ObjectPat
 
 	FCollectionScopeLock_RW Guard(Lock);
 	CollectionCache->UpdateCaches(Guard, ECollectionCacheFlags::RecursionWorker);
+	const TArray<FCollectionItemPath, TInlineAllocator<2>> ItemPaths = FindItemPathsOfSameAsset(Guard, FCollectionItemPath(ObjectPath));
 	bool bFoundObject = false;
 
-	auto IsObjectInCollectionWorker = [AvailableCollections=&AvailableCollections, ObjectPath, &bFoundObject](const FCollectionNameType& InCollectionKey, ECollectionRecursionFlags::Flag InReason) -> FCollectionContainerCache::ERecursiveWorkerFlowControl
+	auto IsObjectInCollectionWorker = [AvailableCollections=&AvailableCollections, &ItemPaths, &bFoundObject](const FCollectionNameType& InCollectionKey, ECollectionRecursionFlags::Flag InReason) -> FCollectionContainerCache::ERecursiveWorkerFlowControl
 	{
 		const TSharedRef<FCollection>* const CollectionRefPtr = AvailableCollections->Find(InCollectionKey);
 		if (CollectionRefPtr)
 		{
-			bFoundObject = (*CollectionRefPtr)->IsObjectInCollection(ObjectPath);
+			bFoundObject = ItemPaths.ContainsByPredicate([CollectionRefPtr](const FCollectionItemPath& ItemPath) { return (*CollectionRefPtr)->IsItemInCollection(ItemPath); });
 		}
 		return (bFoundObject) ? FCollectionContainerCache::ERecursiveWorkerFlowControl::Stop : FCollectionContainerCache::ERecursiveWorkerFlowControl::Continue;
 	};
@@ -2395,6 +2762,33 @@ bool FCollectionContainer::HandleRedirectorsDeleted(TConstArrayView<FSoftObjectP
 
 void FCollectionContainer::HandleObjectRenamed(const FSoftObjectPath& OldObjectPath, const FSoftObjectPath& NewObjectPath)
 {
+	// A Verse class takes its Verse path from its fields, not from its object path, so a rename keeps its Verse path
+	const UObject* RenamedObject = NewObjectPath.ResolveObject();
+	const bool bIsVerseClass = RenamedObject && RenamedObject->IsA<UVerseClass>();
+
+	TArray<FCollectionItemPath> OldVersePathItems;
+	{
+		FCollectionScopeLock_Read Guard(Lock);
+		CachedAssetVersePathItems.MultiFind(OldObjectPath, OldVersePathItems);
+		// The cache has no asset for the Verse path item of an asset renamed before the tick looked it up, such as an asset created or a collection loaded in the same second
+		const UE::Core::FVersePath OldVersePath = bIsVerseClass ? UE::Core::FVersePath() : FPackageName::GetVersePath(OldObjectPath.GetAssetPath());
+		const FCollectionItemPath OldVersePathItem(OldVersePath);
+		if (OldVersePath.IsValid() && !CachedVersePathAssets.Contains(OldVersePathItem) && Algo::AnyOf(AvailableCollections, [&OldVersePathItem](const TPair<FCollectionNameType, TSharedRef<FCollection>>& AvailableCollection) { return AvailableCollection.Value->IsItemInCollection(OldVersePathItem); }))
+		{
+			OldVersePathItems.Add(OldVersePathItem);
+		}
+	}
+	TOptional<FCollectionItemPath> NewVersePathItem;
+	if (!OldVersePathItems.IsEmpty())
+	{
+		// ResolveVersePath asks the asset registry, which has its own lock, so it runs before the container lock
+		const TOptional<UE::Core::FVersePath> NewVersePath = FCollectionItemPath(NewObjectPath).ResolveVersePath();
+		// An asset moved out of the plugins with a Verse path stays in the collection by its object path
+		NewVersePathItem = NewVersePath.IsSet() ? FCollectionItemPath(NewVersePath.GetValue()) : FCollectionItemPath(NewObjectPath);
+		// A collection line with the new Verse path already, such as the line of a Verse class, needs no replace and no save
+		OldVersePathItems.Remove(NewVersePathItem.GetValue());
+	}
+
 	TArray<FCollectionNameType> UpdatedCollections;
 	TArray<FSoftObjectPath> AddedObjects;
 	TArray<FSoftObjectPath> RemovedObjects;
@@ -2402,6 +2796,10 @@ void FCollectionContainer::HandleObjectRenamed(const FSoftObjectPath& OldObjectP
 		FCollectionScopeLock_Write Guard(Lock);
 
 		ReplaceObjectInCollections(Guard, OldObjectPath, NewObjectPath, UpdatedCollections);
+		if (NewVersePathItem.IsSet())
+		{
+			ReplaceVersePathItemsInCollections(Guard, OldVersePathItems, NewVersePathItem.GetValue(), UpdatedCollections);
+		}
 
 		AddedObjects.Add(NewObjectPath);
 		RemovedObjects.Add(OldObjectPath);
@@ -2411,6 +2809,17 @@ void FCollectionContainer::HandleObjectRenamed(const FSoftObjectPath& OldObjectP
 			CollectionCache->HandleCollectionChanged(Guard);
 		}
 	}	
+
+	// The caches know the asset of the new Verse path item before the events, so a listener finds the renamed asset in its collections
+	if (NewVersePathItem.IsSet())
+	{
+		if (NewVersePathItem->GetVersePath())
+		{
+			UpdateVersePathAssets({ NewVersePathItem.GetValue() });
+		}
+		// The sync drops the old Verse path items from the caches
+		SyncVersePathAssetsWithCollections();
+	}
 
 	// Notify every collection that changed, outside the lock
 	for (const FCollectionNameType& UpdatedCollection : UpdatedCollections)
@@ -2578,6 +2987,19 @@ void FCollectionContainer::TickFileCache()
 		{
 			CollectionCache->HandleCollectionChanged(Guard);
 		}	
+	}
+
+	// A merge from source control, a save and an asset change only request the sync or the update, so each runs once per tick
+	if (!VersePathItemsToUpdate.IsEmpty())
+	{
+		// A listener of the update event can request more updates, which wait for the next tick
+		const TSet<FCollectionItemPath> ItemsToUpdate = MoveTemp(VersePathItemsToUpdate);
+		VersePathItemsToUpdate.Reset();
+		UpdateVersePathAssets(ItemsToUpdate.Array());
+	}
+	if (bVersePathAssetsSyncRequested.exchange(false) || Events.Num() > 0)
+	{
+		SyncVersePathAssetsWithCollections();
 	}
 
 	// Broadcast events outside the lock
@@ -2762,6 +3184,8 @@ bool FCollectionContainer::RemoveCollection(FCollectionScopeLock_Write& Guard, c
 	if (AvailableCollections.Remove(CollectionKey) > 0)
 	{
 		CollectionCache->HandleCollectionRemoved(Guard);
+		// The sync drops the Verse path items which no other collection holds
+		RequestVersePathAssetsSync();
 		return true;
 	}
 
@@ -2770,7 +3194,8 @@ bool FCollectionContainer::RemoveCollection(FCollectionScopeLock_Write& Guard, c
 
 void FCollectionContainer::RemoveObjectFromCollections(FCollectionScopeLock_Write& Guard, const FSoftObjectPath& ObjectPath, TArray<FCollectionNameType>& OutUpdatedCollections)
 {
-	const TArray<FObjectCollectionInfo>* ObjectCollectionInfosPtr = CollectionCache->FindCachedObject(Guard, ObjectPath);
+	const FCollectionItemPath ItemPath(ObjectPath);
+	const TArray<FObjectCollectionInfo>* ObjectCollectionInfosPtr = CollectionCache->FindCachedItem(Guard, ItemPath);
 	if (!ObjectCollectionInfosPtr)
 	{
 		return;
@@ -2787,7 +3212,7 @@ void FCollectionContainer::RemoveObjectFromCollections(FCollectionScopeLock_Writ
 			{
 				OutUpdatedCollections.AddUnique(ObjectCollectionInfo.CollectionKey);
 
-				(*CollectionRefPtr)->RemoveObjectFromCollection(ObjectPath);
+				(*CollectionRefPtr)->RemoveItemFromCollection(ItemPath);
 			}
 		}
 	}
@@ -2796,7 +3221,8 @@ void FCollectionContainer::RemoveObjectFromCollections(FCollectionScopeLock_Writ
 void FCollectionContainer::ReplaceObjectInCollections(FCollectionScopeLock_Write& InGuard, const FSoftObjectPath& OldObjectPath, const FSoftObjectPath& NewObjectPath, TArray<FCollectionNameType>& OutUpdatedCollections)
 {
 	verifyf(CollectionCache->UpdateCaches(InGuard, ECollectionCacheFlags::Objects), TEXT("UpdateCaches must be called within a write lock to guarantee subsequent usage to function as expected"));
-	const TArray<FObjectCollectionInfo>* OldObjectCollectionInfosPtr = CollectionCache->FindCachedObject(InGuard, OldObjectPath);
+	const FCollectionItemPath OldItemPath(OldObjectPath);
+	const TArray<FObjectCollectionInfo>* OldObjectCollectionInfosPtr = CollectionCache->FindCachedItem(InGuard, OldItemPath);
 	if (!OldObjectCollectionInfosPtr)
 	{
 		return;
@@ -2813,10 +3239,75 @@ void FCollectionContainer::ReplaceObjectInCollections(FCollectionScopeLock_Write
 			{
 				OutUpdatedCollections.AddUnique(OldObjectCollectionInfo.CollectionKey);
 
-				(*CollectionRefPtr)->RemoveObjectFromCollection(OldObjectPath);
-				(*CollectionRefPtr)->AddObjectToCollection(NewObjectPath);
+				(*CollectionRefPtr)->RemoveItemFromCollection(OldItemPath);
+				(*CollectionRefPtr)->AddItemToCollection(FCollectionItemPath(NewObjectPath));
 			}
 		}
+	}
+}
+
+void FCollectionContainer::ReplaceVersePathItemsInCollections(FCollectionScopeLock_Write& InGuard, TConstArrayView<FCollectionItemPath> OldVersePathItems, const FCollectionItemPath& NewItemPath, TArray<FCollectionNameType>& OutUpdatedCollections)
+{
+	// A save can tick Slate, which can add or remove a collection, so the saves run after the loop over AvailableCollections
+	TArray<FCollectionNameType> CollectionsToChange;
+	for (const TPair<FCollectionNameType, TSharedRef<FCollection>>& AvailableCollection : AvailableCollections)
+	{
+		for (const FCollectionItemPath& OldVersePathItem : OldVersePathItems)
+		{
+			if (AvailableCollection.Value->IsItemInCollection(OldVersePathItem))
+			{
+				CollectionsToChange.Add(AvailableCollection.Key);
+				break;
+			}
+		}
+	}
+
+	for (const FCollectionNameType& CollectionKey : CollectionsToChange)
+	{
+		const TSharedRef<FCollection>* const CollectionRefPtr = AvailableCollections.Find(CollectionKey);
+		if (!CollectionRefPtr)
+		{
+			continue;
+		}
+		const TSharedRef<FCollection> Collection = *CollectionRefPtr;
+		TArray<FCollectionItemPath, TInlineAllocator<1>> RemovedItemPaths;
+		for (const FCollectionItemPath& OldVersePathItem : OldVersePathItems)
+		{
+			if (Collection->RemoveItemFromCollection(OldVersePathItem))
+			{
+				RemovedItemPaths.Add(OldVersePathItem);
+			}
+		}
+		if (RemovedItemPaths.IsEmpty())
+		{
+			continue;
+		}
+		const bool bAddedNewItem = Collection->AddItemToCollection(NewItemPath);
+		if (IsReadOnly(InGuard, CollectionKey.Type) || Collection->IsAutoGenerated())
+		{
+			// The container does not write this collection, so the change stays in memory, as in ReplaceObjectInCollections
+			OutUpdatedCollections.AddUnique(CollectionKey);
+			continue;
+		}
+
+		// A Verse path item has no redirector to replace it again at the next start, so the collection saves at once
+		FText SaveError;
+		constexpr bool bForceCommitToRevisionControl = false;
+		if (!InternalSaveCollection(InGuard, Collection, &SaveError, bForceCommitToRevisionControl))
+		{
+			UE_LOGF(LogCollectionManager, Error, "Error saving collection '%ls' after a rename: %ls", *CollectionKey.Name.ToString(), *SaveError.ToString());
+			if (bAddedNewItem)
+			{
+				Collection->RemoveItemFromCollection(NewItemPath);
+			}
+			for (const FCollectionItemPath& RemovedItemPath : RemovedItemPaths)
+			{
+				Collection->AddItemToCollection(RemovedItemPath);
+			}
+			continue;
+		}
+		CollectionFileCaches[CollectionKey.Type]->IgnoreFileModification(Collection->GetSourceFilename());
+		OutUpdatedCollections.AddUnique(CollectionKey);
 	}
 }
 
@@ -2834,6 +3325,9 @@ bool FCollectionContainer::InternalSaveCollection(FCollectionScopeLock_Write& In
 
 	// Give the source a chance to add lines
 	AdditionalChangelistText.Append(CollectionSource->GetSourceControlCheckInDescription(CollectionRef->GetCollectionName()));
+
+	// A save merges the newest revision of a shared collection, which can add Verse path items
+	RequestVersePathAssetsSync();
 
 	// Save the collection
 	FText UnusedError;

@@ -24,8 +24,7 @@ void FGLTFStaticMeshConverter::Sanitize(const UStaticMesh*& StaticMesh, const US
 
 	if (StaticMeshComponent != nullptr)
 	{
-		const bool bUsesMeshData = Builder.ExportOptions->BakeMaterialInputs == EGLTFMaterialBakeMode::UseMeshData &&
-			FGLTFMaterialUtilities::NeedsMeshData(Materials); // TODO: if this expensive, cache the results for each material
+		const bool bUsesMeshData = Builder.ExportOptions->BakeMaterialInputs == EGLTFMaterialBakeMode::UseMeshData && FGLTFMaterialUtilities::NeedsMeshData(Materials, Builder.GetMaterialAnalysisCache());
 
 		const bool bIsReferencedByVariant = Builder.GetObjectVariants(StaticMeshComponent) != nullptr;
 
@@ -80,8 +79,7 @@ void FGLTFSkeletalMeshConverter::Sanitize(const USkeletalMesh*& SkeletalMesh, co
 
 	if (SkeletalMeshComponent != nullptr)
 	{
-		const bool bUsesMeshData = Builder.ExportOptions->BakeMaterialInputs == EGLTFMaterialBakeMode::UseMeshData &&
-			FGLTFMaterialUtilities::NeedsMeshData(Materials); // TODO: if this expensive, cache the results for each material
+		const bool bUsesMeshData = Builder.ExportOptions->BakeMaterialInputs == EGLTFMaterialBakeMode::UseMeshData && FGLTFMaterialUtilities::NeedsMeshData(Materials, Builder.GetMaterialAnalysisCache());
 
 		const bool bIsReferencedByVariant = Builder.GetObjectVariants(SkeletalMeshComponent) != nullptr;
 
