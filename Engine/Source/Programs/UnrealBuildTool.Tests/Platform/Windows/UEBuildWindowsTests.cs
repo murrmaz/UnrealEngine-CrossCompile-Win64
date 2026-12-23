@@ -116,6 +116,10 @@ public class UEBuildWindowsTests
 	[TestMethod]
 	public void CppModulesTargetUnderVisualStudioValidates()
 	{
+		if (MicrosoftPlatformSDK.IsCrossCompiling)
+		{
+			Assert.Inconclusive("MSVC does not run on a cross compiling host, so EpicClang replaces it");
+		}
 		AssertInconclusiveWithoutWin64Sdk();
 		AssertInconclusiveWithoutCompiler(WindowsCompiler.VisualStudio);
 
