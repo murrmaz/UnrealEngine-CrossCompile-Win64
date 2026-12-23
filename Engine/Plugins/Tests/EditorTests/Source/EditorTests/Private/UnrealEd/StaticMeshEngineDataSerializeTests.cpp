@@ -10,6 +10,7 @@
 #include "Serialization/ArchiveCountMem.h"
 #include "Serialization/ObjectReader.h"
 #include "Serialization/ObjectWriter.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshEngineData.h"
 #include "StripDataFlags.h"
 #include "UObject/EditorObjectVersion.h"
@@ -40,7 +41,7 @@ UStaticMesh* CreateMesh(int32 NumSourceModels)
 		Socket->SocketName = SocketName;
 		Mesh->Sockets.Add(Socket);
 	}
-	Mesh->SetNumSourceModels(NumSourceModels);
+	Mesh->GetPartial<FStaticMeshEditorData>().SetNumSourceModels(NumSourceModels);
 	return Mesh;
 }
 

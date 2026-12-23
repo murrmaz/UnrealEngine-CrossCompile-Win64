@@ -30,6 +30,7 @@
 #include "PlanarCut.h"
 
 #include "Misc/ScopedSlowTask.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshEngineData.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(FractureToolConvert)
@@ -154,14 +155,16 @@ void CreateMeshAsset(
 	EObjectFlags Flags = EObjectFlags::RF_Public | EObjectFlags::RF_Standalone;
 	UStaticMesh* NewStaticMesh = NewObject<UStaticMesh>(AssetPackage, *UniqueAssetName, Flags);
 
-	// initialize the LOD 0 MeshDescription
-	NewStaticMesh->SetNumSourceModels(1);
-	// normals and tangents should carry over from the geometry collection
-	NewStaticMesh->GetSourceModel(0).BuildSettings.bRecomputeNormals = false;
-	NewStaticMesh->GetSourceModel(0).BuildSettings.bRecomputeTangents = false;
-	NewStaticMesh->GetSourceModel(0).BuildSettings.bGenerateLightmapUVs = false;
+	FStaticMeshEditorData& EditorData = NewStaticMesh->GetPartial<FStaticMeshEditorData>();
 
-	FMeshDescription* OutputMeshDescription = NewStaticMesh->CreateMeshDescription(0);
+	// initialize the LOD 0 MeshDescription
+	EditorData.SetNumSourceModels(1);
+	// normals and tangents should carry over from the geometry collection
+	EditorData.GetSourceModel(0).BuildSettings.bRecomputeNormals = false;
+	EditorData.GetSourceModel(0).BuildSettings.bRecomputeTangents = false;
+	EditorData.GetSourceModel(0).BuildSettings.bGenerateLightmapUVs = false;
+
+	FMeshDescription* OutputMeshDescription = EditorData.CreateMeshDescription(0);
 
 	NewStaticMesh->GetPartial<FStaticMeshEngineData>().CreateBodySetup();
 	NewStaticMesh->GetPartial<FStaticMeshEngineData>().GetBodySetup()->CollisionTraceFlag = ECollisionTraceFlag::CTF_UseComplexAsSimple;
@@ -189,7 +192,7 @@ void CreateMeshAsset(
 		NewStaticMesh->SetMaterial(MatIdx, Materials[MatIdx]);
 	}
 
-	NewStaticMesh->CommitMeshDescription(0);
+	EditorData.CommitMeshDescription(0);
 
 	NewStaticMesh->GetPartial<FStaticMeshEngineData>().GetBodySetup()->CollisionTraceFlag = ECollisionTraceFlag::CTF_UseComplexAsSimple;
 

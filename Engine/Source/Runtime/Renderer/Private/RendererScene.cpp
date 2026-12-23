@@ -2093,7 +2093,13 @@ void FScene::Release()
 	}
 #endif
 
-	GetRendererModule().RemoveScene(this);
+	// A scene the module tracks leaves it here, once; a directly constructed scene, or one that outlived the module, has no owner to tell.
+	if (OwningModule)
+	{
+		FRendererModule* Module = OwningModule;
+		OwningModule = nullptr;
+		Module->RemoveScene(this);
+	}
 
 	UE::RenderCommandPipe::FSyncScope SyncScope;
 
@@ -3423,6 +3429,7 @@ FSceneInterface* FRendererModule::AllocateScene(UWorld* World, bool bInRequiresH
 	if (GIsClient && FApp::CanEverRender() && !GUsingNullRHI)
 	{
 		FScene* NewScene = new FScene(World, bInRequiresHitProxies, GIsEditor && (!World || !World->IsGameWorld()), bCreateFXSystem);
+		NewScene->OwningModule = this;
 		AllocatedScenes.Add(NewScene);
 		return NewScene;
 	}
@@ -3438,6 +3445,14 @@ void FRendererModule::RemoveScene(FSceneInterface* Scene)
 	check(IsInGameThread());
 	SceneRemovedEvent.Broadcast(Scene);
 	AllocatedScenes.Remove(Scene);
+}
+
+void FRendererModule::DetachScene(FScene& Scene)
+{
+	check(IsInGameThread());
+	check(Scene.OwningModule == this);
+	Scene.OwningModule = nullptr;
+	AllocatedScenes.Remove(&Scene);
 }
 
 FSceneRemovedEvent::RegistrationType& FRendererModule::GetSceneRemovedEvent()

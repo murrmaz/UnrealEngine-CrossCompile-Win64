@@ -13,6 +13,7 @@
 
 #include "MeshDescription.h"
 #include "DynamicMeshToMeshDescription.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshEngineData.h"
 #include "UObject/Package.h"
 
@@ -69,12 +70,14 @@ UE::AssetUtils::ECreateStaticMeshResult UE::AssetUtils::CreateStaticMeshAsset(
 		return ECreateStaticMeshResult::UnknownError;
 	}
 
+	FStaticMeshEditorData& EditorData = NewStaticMesh->GetPartial<FStaticMeshEditorData>();
+
 	// initialize the MeshDescription SourceModel LODs
 	int32 UseNumSourceModels = FMath::Clamp(Options.NumSourceModels, 1, MAX_STATIC_MESH_LODS);
-	NewStaticMesh->SetNumSourceModels(UseNumSourceModels);
+	EditorData.SetNumSourceModels(UseNumSourceModels);
 	for (int32 k = 0; k < UseNumSourceModels; ++k)
 	{
-		FMeshBuildSettings& BuildSettings = NewStaticMesh->GetSourceModel(k).BuildSettings;
+		FMeshBuildSettings& BuildSettings = EditorData.GetSourceModel(k).BuildSettings;
 
 		BuildSettings.bRecomputeNormals = Options.bEnableRecomputeNormals;
 		BuildSettings.bRecomputeTangents = Options.bEnableRecomputeTangents;
@@ -87,7 +90,7 @@ UE::AssetUtils::ECreateStaticMeshResult UE::AssetUtils::CreateStaticMeshAsset(
 			BuildSettings.DistanceFieldResolutionScale = 0.0f;
 		}
 
-		NewStaticMesh->CreateMeshDescription(k);
+		EditorData.CreateMeshDescription(k);
 	}
 
 	// create physics body and configure appropriately
@@ -133,10 +136,10 @@ UE::AssetUtils::ECreateStaticMeshResult UE::AssetUtils::CreateStaticMeshAsset(
 		{
 			for (int32 k = 0; k < UseNumSourceModels; ++k)
 			{
-				FMeshDescription* Mesh = NewStaticMesh->GetMeshDescription(k);
+				FMeshDescription* Mesh = EditorData.GetMeshDescription(k);
 				*Mesh = MoveTemp(*Options.SourceMeshes.MoveMeshDescriptions[k]);
 				MaxNumSections = FMath::Max(MaxNumSections, Mesh->PolygonGroups().Num());
-				NewStaticMesh->CommitMeshDescription(k);
+				EditorData.CommitMeshDescription(k);
 			}
 		}
 	}
@@ -146,10 +149,10 @@ UE::AssetUtils::ECreateStaticMeshResult UE::AssetUtils::CreateStaticMeshAsset(
 		{
 			for (int32 k = 0; k < UseNumSourceModels; ++k)
 			{
-				FMeshDescription* Mesh = NewStaticMesh->GetMeshDescription(k);
+				FMeshDescription* Mesh = EditorData.GetMeshDescription(k);
 				*Mesh = *Options.SourceMeshes.MeshDescriptions[k];
 				MaxNumSections = FMath::Max(MaxNumSections, Mesh->PolygonGroups().Num());
-				NewStaticMesh->CommitMeshDescription(k);
+				EditorData.CommitMeshDescription(k);
 			}
 		}
 	}
@@ -159,13 +162,13 @@ UE::AssetUtils::ECreateStaticMeshResult UE::AssetUtils::CreateStaticMeshAsset(
 		{
 			for (int32 k = 0; k < UseNumSourceModels; ++k)
 			{
-				FMeshDescription* Mesh = NewStaticMesh->GetMeshDescription(k);
+				FMeshDescription* Mesh = EditorData.GetMeshDescription(k);
 				FConversionToMeshDescriptionOptions ConverterOptions;
 				ConverterOptions.bConvertBackToNonManifold = Options.bConvertBackToNonManifold;
 				FDynamicMeshToMeshDescription Converter(ConverterOptions);
 				Converter.Convert(Options.SourceMeshes.DynamicMeshes[k], *Mesh, !Options.bEnableRecomputeTangents);
 				MaxNumSections = FMath::Max(MaxNumSections, Mesh->PolygonGroups().Num());
-				NewStaticMesh->CommitMeshDescription(k);
+				EditorData.CommitMeshDescription(k);
 			}
 		}
 	}
@@ -191,7 +194,7 @@ UE::AssetUtils::ECreateStaticMeshResult UE::AssetUtils::CreateStaticMeshAsset(
 	FMeshSectionInfoMap SectionInfoMap;
 	for (int32 LODIndex = 0; LODIndex < UseNumSourceModels; ++LODIndex)
 	{
-		if (FMeshDescription* Mesh = NewStaticMesh->GetMeshDescription(LODIndex))
+		if (FMeshDescription* Mesh = EditorData.GetMeshDescription(LODIndex))
 		{
 			FStaticMeshConstAttributes MeshDescriptionAttributes(*Mesh);
 			TPolygonGroupAttributesConstRef<FName> MaterialSlotNames = MeshDescriptionAttributes.GetPolygonGroupMaterialSlotNames();
@@ -234,7 +237,7 @@ UE::AssetUtils::ECreateStaticMeshResult UE::AssetUtils::CreateStaticMeshAsset(
 	// Set the initial overall static mesh lightmap settings to match the first lightmap build settings
 	if (Options.bGenerateLightmapUVs)
 	{
-		FMeshBuildSettings& BuildSettings = NewStaticMesh->GetSourceModel(0).BuildSettings;
+		FMeshBuildSettings& BuildSettings = EditorData.GetSourceModel(0).BuildSettings;
 		NewStaticMesh->GetPartial<FStaticMeshEngineData>().SetLightMapCoordinateIndex(BuildSettings.DstLightmapIndex);
 		NewStaticMesh->GetPartial<FStaticMeshEngineData>().SetLightMapResolution(BuildSettings.MinLightmapResolution);
 	}

@@ -30,6 +30,7 @@
 #endif  // #if USE_USD_SDK
 #include "AssetViewUtils.h"
 #include "StaticMeshAttributes.h"
+#include "StaticMeshEditorData.h"
 #if USE_USD_SDK
 #include "UnrealUSDWrapper.h"
 #include "USDAssetUserData.h"
@@ -2084,7 +2085,7 @@ bool FChaosClothAssetUSDImportNode_v3::ImportSimStaticMesh(const TSharedRef<FMan
 
 	// Init the static mesh attributes
 	constexpr int32 LODIndex = 0;
-	const FMeshDescription* const MeshDescription = ImportedSimStaticMesh->GetMeshDescription(LODIndex);
+	const FMeshDescription* const MeshDescription = ImportedSimStaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(LODIndex);
 	check(MeshDescription);
 	const FStaticMeshConstAttributes StaticMeshAttributes(*MeshDescription);
 
@@ -2421,12 +2422,12 @@ bool FChaosClothAssetUSDImportNode_v3::ImportRenderStaticMesh(const TSharedRef<F
 		};
 
 	// Import the LOD 0
-	if (ImportedRenderStaticMesh && ImportedRenderStaticMesh->GetNumSourceModels())
+	if (ImportedRenderStaticMesh && ImportedRenderStaticMesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels())
 	{
 		constexpr int32 LODIndex = 0;
-		if (const FMeshDescription* const MeshDescription = ImportedRenderStaticMesh->GetMeshDescription(LODIndex))
+		if (const FMeshDescription* const MeshDescription = ImportedRenderStaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(LODIndex))
 		{
-			const FMeshBuildSettings& BuildSettings = ImportedRenderStaticMesh->GetSourceModel(LODIndex).BuildSettings;
+			const FMeshBuildSettings& BuildSettings = ImportedRenderStaticMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(LODIndex).BuildSettings;
 			FRenderMeshImport RenderMeshImport(*MeshDescription, BuildSettings);
 
 			const TArray<FStaticMaterial>& StaticMaterials = ImportedRenderStaticMesh->GetStaticMaterials();

@@ -4,9 +4,10 @@
 #pragma once
 
 #include "Cluster.h"
+#include "Engine/MeshNaniteSettings.h"
 #include "Math/Bounds.h"
 #include "NaniteRayTracingScene.h"
-#include "Rendering/NaniteResources.h"
+#include "Rendering/NaniteResourceData.h"
 #include "NaniteBuilder.h"
 #include "Encode/NaniteEncodeCloth.h"
 

@@ -10,6 +10,7 @@
 #include "StaticMeshAttributes.h"
 #include "StaticMeshCompiler.h"
 #include "StaticMeshDescription.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshResources.h"
 #include "UObject/Package.h"
 
@@ -50,7 +51,7 @@ UStaticMesh* CreateOverLimitNaniteStaticMesh()
 
 	// Single cube bound to the over-limit slot (index NaniteMaterialLimit).
 	const FName OverLimitSlotName = SlotNames.Last();
-	StaticMesh->SetNumSourceModels(1);
+	StaticMesh->GetPartial<FStaticMeshEditorData>().SetNumSourceModels(1);
 	UStaticMeshDescription* StaticMeshDescription = UStaticMesh::CreateStaticMeshDescription();
 	const FPolygonGroupID PolygonGroupID = StaticMeshDescription->CreatePolygonGroup();
 	StaticMeshDescription->SetPolygonGroupMaterialSlotName(PolygonGroupID, OverLimitSlotName);
@@ -58,13 +59,13 @@ UStaticMesh* CreateOverLimitNaniteStaticMesh()
 	StaticMeshDescription->CreateCube(FVector::ZeroVector, FVector(50.0), PolygonGroupID,
 		PolygonIDs[0], PolygonIDs[1], PolygonIDs[2], PolygonIDs[3], PolygonIDs[4], PolygonIDs[5]);
 
-	FMeshDescription* MeshDescription = StaticMesh->CreateMeshDescription(0);
+	FMeshDescription* MeshDescription = StaticMesh->GetPartial<FStaticMeshEditorData>().CreateMeshDescription(0);
 	*MeshDescription = StaticMeshDescription->GetMeshDescription();
 
 	UStaticMesh::FCommitMeshDescriptionParams Params;
 	Params.bUseHashAsGuid = true;
 	Params.bMarkPackageDirty = false;
-	StaticMesh->CommitMeshDescription(0, Params);
+	StaticMesh->GetPartial<FStaticMeshEditorData>().CommitMeshDescription(0, Params);
 
 	// The Nanite build reads section material indices from the section info map, so pin it to the over-limit slot.
 	StaticMesh->GetSectionInfoMap().Set(0, 0, FMeshSectionInfo(NaniteMaterialLimit));
@@ -110,7 +111,7 @@ bool FStaticMeshNaniteMaterialLimitTest::RunTest(const FString& Parameters)
 		const FName MaterialSlotName(TEXT("TestMaterialSlot"));
 		WithinLimitMesh->GetStaticMaterials().Add(FStaticMaterial(UMaterial::GetDefaultMaterial(MD_Surface), MaterialSlotName, MaterialSlotName));
 
-		WithinLimitMesh->SetNumSourceModels(1);
+		WithinLimitMesh->GetPartial<FStaticMeshEditorData>().SetNumSourceModels(1);
 		UStaticMeshDescription* Description = UStaticMesh::CreateStaticMeshDescription();
 		const FPolygonGroupID PolygonGroupID = Description->CreatePolygonGroup();
 		Description->SetPolygonGroupMaterialSlotName(PolygonGroupID, MaterialSlotName);
@@ -118,13 +119,13 @@ bool FStaticMeshNaniteMaterialLimitTest::RunTest(const FString& Parameters)
 		Description->CreateCube(FVector::ZeroVector, FVector(50.0), PolygonGroupID,
 			PolygonIDs[0], PolygonIDs[1], PolygonIDs[2], PolygonIDs[3], PolygonIDs[4], PolygonIDs[5]);
 
-		FMeshDescription* MeshDescription = WithinLimitMesh->CreateMeshDescription(0);
+		FMeshDescription* MeshDescription = WithinLimitMesh->GetPartial<FStaticMeshEditorData>().CreateMeshDescription(0);
 		*MeshDescription = Description->GetMeshDescription();
 
 		UStaticMesh::FCommitMeshDescriptionParams Params;
 		Params.bUseHashAsGuid = true;
 		Params.bMarkPackageDirty = false;
-		WithinLimitMesh->CommitMeshDescription(0, Params);
+		WithinLimitMesh->GetPartial<FStaticMeshEditorData>().CommitMeshDescription(0, Params);
 		WithinLimitMesh->BuildCacheAutomationTestGuid = FGuid::NewGuid();
 
 		BuildAndWait(WithinLimitMesh);
@@ -199,8 +200,8 @@ UStaticMesh* CreateSingleClusterOverLimitNaniteStaticMesh()
 		StaticMesh->GetStaticMaterials().Add(FStaticMaterial(DefaultMaterial, SlotName, SlotName));
 	}
 
-	StaticMesh->SetNumSourceModels(1);
-	FMeshDescription* MeshDescription = StaticMesh->CreateMeshDescription(0);
+	StaticMesh->GetPartial<FStaticMeshEditorData>().SetNumSourceModels(1);
+	FMeshDescription* MeshDescription = StaticMesh->GetPartial<FStaticMeshEditorData>().CreateMeshDescription(0);
 	FStaticMeshAttributes Attributes(*MeshDescription);
 	Attributes.Register();
 
@@ -215,7 +216,7 @@ UStaticMesh* CreateSingleClusterOverLimitNaniteStaticMesh()
 	UStaticMesh::FCommitMeshDescriptionParams Params;
 	Params.bUseHashAsGuid = true;
 	Params.bMarkPackageDirty = false;
-	StaticMesh->CommitMeshDescription(0, Params);
+	StaticMesh->GetPartial<FStaticMeshEditorData>().CommitMeshDescription(0, Params);
 
 	// The Nanite build reads section material indices from the section info map, so pin them to slots 1..NaniteMaterialLimit.
 	for (int32 SectionIndex = 0; SectionIndex < NaniteMaterialLimit; ++SectionIndex)

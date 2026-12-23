@@ -31,6 +31,7 @@
 #include "SkeletalMeshAttributes.h"
 #include "SkinnedAssetCompiler.h"
 #include "StaticMeshAttributes.h"
+#include "StaticMeshEditorData.h"
 #include "UObject/Package.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogGroomTests, Log, All);
@@ -285,7 +286,7 @@ namespace UE::Groom::Test
 		using namespace UE::GeometryCacheHelpers;
 
 		const UStaticMesh* Mesh = CreateStaticMesh(Offset);
-		const FMeshDescription* MeshDescription = Mesh->GetMeshDescription(0);
+		const FMeshDescription* MeshDescription = Mesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0);
 		if (!MeshDescription)
 		{
 			return nullptr;

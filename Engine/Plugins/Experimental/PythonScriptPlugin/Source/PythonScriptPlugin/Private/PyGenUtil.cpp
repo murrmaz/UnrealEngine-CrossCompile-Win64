@@ -3878,7 +3878,15 @@ TArray<FString> GetDeprecatedEnumEntryPythonNames(const UEnum* InEnum, const int
 
 FString GetDelegatePythonName(const UFunction* InDelegateSignature)
 {
-	return InDelegateSignature->GetName().LeftChop(19); // Trim the "__DelegateSignature" suffix from the name
+	// Trim the "__DelegateSignature" suffix from the name
+	FString DelegateName = InDelegateSignature->GetName().LeftChop(19);
+
+	if (IsBlueprintAuthoredField(InDelegateSignature))
+	{
+		SanitizeBlueprintAuthoredName(DelegateName);
+	}
+
+	return DelegateName;
 }
 
 FString GetFunctionPythonName(const UFunction* InFunc)

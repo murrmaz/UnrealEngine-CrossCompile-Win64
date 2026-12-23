@@ -41,6 +41,7 @@
 #include "Modules/ModuleManager.h"
 #include "StaticMeshAttributes.h"
 #include "StaticMeshComponentAdapter.h"
+#include "StaticMeshEditorData.h"
 #include "UObject/Package.h"
 #include "UObject/StrongObjectPtr.h"
 
@@ -210,7 +211,7 @@ namespace UE::MeshMergeUtilities::Tests
 			MergedMaterial = MergedMaterial ? MergedMaterial : Cast<UMaterialInstanceConstant>(MergedAsset);
 		}
 
-		const FMeshDescription* MergedMeshDescription = MergedMesh ? MergedMesh->GetMeshDescription(0) : nullptr;
+		const FMeshDescription* MergedMeshDescription = MergedMesh ? MergedMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0) : nullptr;
 		if (MergedMeshDescription == nullptr || MergedMaterial == nullptr)
 		{
 			Test.AddError(FString::Printf(TEXT("%s: the merge did not output a mesh and a baked material"), UVLayoutCase.Name));

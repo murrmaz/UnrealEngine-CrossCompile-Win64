@@ -17,8 +17,6 @@ public:
 	ENGINE_API virtual FName GetContainerName() const override;
 	ENGINE_API virtual FName GetCategoryName() const override;
 
-	ENGINE_API void SetMeshReductionModuleName(FName InMeshReductionModuleName);
-
 public:
 	/** Mesh reduction plugin to use when simplifying mesh geometry */
 	UPROPERTY(config, EditAnywhere, Category=General, meta=(ConsoleVariable="r.MeshReductionModule", DisplayName="Mesh Reduction Plugin", ConfigRestartRequired=true))

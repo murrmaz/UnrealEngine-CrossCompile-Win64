@@ -23,6 +23,7 @@
 #include "SceneGraphMassCVarNames.h"
 #include "SceneGraphTestFixtures.h"
 #include "StaticMeshCompiler.h"
+#include "StaticMeshEditorData.h"
 #include "UObject/Package.h"
 
 #define UE_TEST_NAME_ROOT "System.Engine.SceneGraph.Mass.Editor.MeshAsyncBuild"
@@ -122,7 +123,7 @@ struct FMeshAsyncBuildScene
 	/** The build-setting edit of the static mesh editor, without waiting for the build. */
 	bool StartAsyncRebuild(FAutomationTestBase& Test)
 	{
-		Mesh->GetSourceModel(0).BuildSettings.BuildScale3D = FVector(2.0, 2.0, 2.0);
+		Mesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(0).BuildSettings.BuildScale3D = FVector(2.0, 2.0, 2.0);
 		Mesh->PostEditChange();
 		return Test.TestTrue(TEXT("The mesh compiles asynchronously after the edit"), Mesh->IsCompiling());
 	}

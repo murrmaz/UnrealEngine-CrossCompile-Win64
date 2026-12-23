@@ -10,6 +10,7 @@
 #include "IDatasmithSceneElements.h"
 #include "ObjectTemplates/DatasmithStaticMeshTemplate.h"
 #include "DatasmithPayload.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshEngineData.h"
 #include "Utility/DatasmithImporterUtils.h"
 #include "Utility/DatasmithMeshHelper.h"
@@ -298,21 +299,23 @@ bool FDatasmithStaticMeshImporter::PreBuildStaticMesh( UStaticMesh* StaticMesh )
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(FDatasmithStaticMeshImporter::PreBuildStaticMesh);
 
+	FStaticMeshEditorData& EditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
+
 	// The input static mesh must at least have its LOD 0 valid
-	if (!StaticMesh->IsMeshDescriptionValid(0))
+	if (!EditorData.IsMeshDescriptionValid(0))
 	{
 		return false;
 	}
 
-	for (int32 LodIndex = 0; LodIndex < StaticMesh->GetNumSourceModels(); ++LodIndex)
+	for (int32 LodIndex = 0; LodIndex < EditorData.GetNumSourceModels(); ++LodIndex)
 	{
-		if (!StaticMesh->IsMeshDescriptionValid(LodIndex))
+		if (!EditorData.IsMeshDescriptionValid(LodIndex))
 		{
 			continue;
 		}
 
-		FMeshBuildSettings& BuildSettings = StaticMesh->GetSourceModel(LodIndex).BuildSettings;
-		FMeshDescription& MeshDescription = *StaticMesh->GetMeshDescription(LodIndex);
+		FMeshBuildSettings& BuildSettings = EditorData.GetSourceModel(LodIndex).BuildSettings;
+		FMeshDescription& MeshDescription = *EditorData.GetMeshDescription(LodIndex);
 
 		if (BuildSettings.bGenerateLightmapUVs && !DatasmithMeshHelper::HasUVData(MeshDescription, BuildSettings.SrcLightmapIndex))
 		{
@@ -343,11 +346,11 @@ bool FDatasmithStaticMeshImporter::PreBuildStaticMesh( UStaticMesh* StaticMesh )
 			// Ensure we get DDC benefits when we import already cached content
 			Params.bUseHashAsGuid = true;
 
-			StaticMesh->CommitMeshDescription(LodIndex, Params);
+			EditorData.CommitMeshDescription(LodIndex, Params);
 
 			// Get rid of the memory used now that its committed into its bulk form.
 			// Will be reloaded from bulk data when building the mesh if not present in memory.
-			StaticMesh->ClearMeshDescription(LodIndex);
+			EditorData.ClearMeshDescription(LodIndex);
 		}
 		else
 		{
@@ -425,8 +428,8 @@ void FDatasmithStaticMeshImporter::PreBuildStaticMeshes( FDatasmithImportContext
 	SortedMesh.Sort(
 		[](const UStaticMesh& Lhs, const UStaticMesh& Rhs)
 		{
-			int32 LhsVerticesNum = Lhs.IsMeshDescriptionValid(0) ? Lhs.GetMeshDescription(0)->Vertices().Num() : 0;
-			int32 RhsVerticesNum = Rhs.IsMeshDescriptionValid(0) ? Rhs.GetMeshDescription(0)->Vertices().Num() : 0;
+			int32 LhsVerticesNum = Lhs.GetPartial<FStaticMeshEditorData>().IsMeshDescriptionValid(0) ? Lhs.GetPartial<FStaticMeshEditorData>().GetMeshDescription(0)->Vertices().Num() : 0;
+			int32 RhsVerticesNum = Rhs.GetPartial<FStaticMeshEditorData>().IsMeshDescriptionValid(0) ? Rhs.GetPartial<FStaticMeshEditorData>().GetMeshDescription(0)->Vertices().Num() : 0;
 
 			return LhsVerticesNum > RhsVerticesNum;
 		}
@@ -504,7 +507,7 @@ public:
 		// Populate section LODs declared in IDatasmithMeshElement
 		for (int32 LodIndex = 0; LodIndex < MeshElementLODCount; ++LodIndex)
 		{
-			if (FMeshDescription* MeshDescription = StaticMesh.GetMeshDescription(LodIndex))
+			if (FMeshDescription* MeshDescription = StaticMesh.GetPartial<FStaticMeshEditorData>().GetMeshDescription(LodIndex))
 			{
 				FStaticMeshAttributes Attributes(*MeshDescription);
 				TPolygonGroupAttributesConstRef<FName> MaterialSlotNameAttribute = Attributes.GetPolygonGroupMaterialSlotNames();
@@ -568,7 +571,7 @@ void FDatasmithStaticMeshImporter::SetupStaticMesh( FDatasmithAssetsImportContex
 	}
 
 	// The input static mesh must at least have its LOD 0 valid
-	if (!StaticMesh->IsMeshDescriptionValid(0))
+	if (!StaticMesh->GetPartial<FStaticMeshEditorData>().IsMeshDescriptionValid(0))
 	{
 		return;
 	}
@@ -596,12 +599,12 @@ void FDatasmithStaticMeshImporter::SetupStaticMesh( FDatasmithAssetsImportContex
 	// Only setup LODs declared by the mesh element
 	for ( int32 LodIndex = 0; LodIndex < MeshElement->GetLODCount(); ++LodIndex)
 	{
-		if (!StaticMesh->IsMeshDescriptionValid(LodIndex))
+		if (!StaticMesh->GetPartial<FStaticMeshEditorData>().IsMeshDescriptionValid(LodIndex))
 		{
 			continue;
 		}
 
-		FMeshDescription& MeshDescription = *StaticMesh->GetMeshDescription(LodIndex);
+		FMeshDescription& MeshDescription = *StaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(LodIndex);
 
 		// UV Channels
 		int32 SourceIndex = 0;
@@ -663,7 +666,7 @@ void FDatasmithStaticMeshImporter::SetupStaticMesh( FDatasmithAssetsImportContex
 		}
 
 		FDatasmithMeshBuildSettingsTemplate BuildSettingsTemplate;
-		BuildSettingsTemplate.Load(StaticMesh->GetSourceModel(LodIndex).BuildSettings);
+		BuildSettingsTemplate.Load(StaticMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(LodIndex).BuildSettings);
 
 		BuildSettingsTemplate.bUseMikkTSpace = true;
 		BuildSettingsTemplate.bRecomputeNormals = FDatasmithStaticMeshImporter::ShouldRecomputeNormals(MeshDescription, BuildRequirements );

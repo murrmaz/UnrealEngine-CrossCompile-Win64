@@ -17,6 +17,7 @@ struct FMassEntityManager;
 
 namespace UE::Editor::DataStorage
 {
+	class FEnvironment;
 	class FScratchBuffer;
 }
 
@@ -43,10 +44,21 @@ namespace UE::Editor::DataStorage::Queries
 	 * different threads have no defined order.
 	 *
 	 * FlushAll must not run while threads other than the game thread are staging, which holds at every flush point.
+	 *
+	 * Relation changes from staged scopes are staged here as well, through the same stand-ins, but aren't merged by row, since a
+	 * relation change reaches rows other than its own. TakeRelationRecords hands them over in the order each thread staged them.
 	 */
 	class FStagedColumnRegistry
 	{
 	public:
+		/** The relation changes of one staged scope. Lives in the scratch buffer, as does everything it points to. */
+		struct FStagedRelationRecord
+		{
+			TConstArrayView<RowHandle> Rows;
+			TConstArrayView<FRelationToLeave> RelationsToLeave;
+			TConstArrayView<FRelationToCreate> RelationsToCreate;
+		};
+
 		FStagedColumnRegistry();
 		~FStagedColumnRegistry();
 
@@ -61,15 +73,20 @@ namespace UE::Editor::DataStorage::Queries
 		 */
 		void Stage(FScratchBuffer& Scratch, FRowHandleArrayView Rows, const FColumnOperationState& Ops);
 
-		/** Returns true if there are no pending ops. Game thread only, while no other thread is staging. */
+		/** Records relation changes for the rows. The rows and the relations have to already be in Scratch. Thread-safe. */
+		void StageRelations(FScratchBuffer& Scratch, TConstArrayView<RowHandle> Rows, TConstArrayView<FRelationToLeave> RelationsToLeave,
+			TConstArrayView<FRelationToCreate> RelationsToCreate);
+
+		/** Returns true if there are no pending ops or relation changes. Game thread only, while no other thread is staging. */
 		bool IsEmpty() const;
 
 		/**
-		 * Applies all pending per-row ops directly to Mass and resets the registry. Rows that are still reserved are queued on
-		 * DeferredCommands instead, the same as a direct column operation on a reserved row. Temporary flush storage comes from
-		 * Scratch. Game thread only.
+		 * Applies all pending per-row ops directly to the environment's Mass entity manager and resets the registry, along with the
+		 * staged relation changes through the environment's relation adapter. Rows that are still reserved are queued on the
+		 * environment's direct deferred commands instead, the same as a direct column operation on a reserved row. Temporary flush
+		 * storage comes from Scratch. Relation changes can only be flushed from the environment's own registry. Game thread only.
 		 */
-		void FlushAll(FMassEntityManager& EntityManager, Legacy::FCommandBuffer& DeferredCommands, FScratchBuffer& Scratch);
+		void FlushAll(FEnvironment& Environment, FScratchBuffer& Scratch);
 
 		/**
 		 * Drops the record block each thread keeps between flushes. The blocks come from the scratch buffer, so this has to be
@@ -87,6 +104,8 @@ namespace UE::Editor::DataStorage::Queries
 			TConstArrayView<const UScriptStruct*> RemoveColumns;
 			RowHandle SingleRow;
 			EColumnOperationFlags OperationFlags;
+			/** Set on a leave's changed column, which stays on the row when another record of the flush removes it. */
+			bool bOverridesRemovals;
 			/** Index of the record's element bits during a flush. Set by CollectEntries, so Stage leaves it unset. */
 			int32 BitsIndex;
 		};
@@ -103,10 +122,22 @@ namespace UE::Editor::DataStorage::Queries
 			FStagedRecord Records[RecordBlockCapacity];
 		};
 
+		static constexpr int32 RelationRecordBlockCapacity =
+			static_cast<int32>((RecordBlockSize - sizeof(void*) - sizeof(int32)) / sizeof(FStagedRelationRecord));
+
+		/** A fixed-size block of relation records in the scratch buffer, linked from newest to oldest like FRecordBlock. */
+		struct FRelationRecordBlock
+		{
+			FRelationRecordBlock* Previous;
+			int32 Num;
+			FStagedRelationRecord Records[RelationRecordBlockCapacity];
+		};
+
 		/** Per-thread state. Heap allocated and owned by the registry, so a thread can exit without losing what it staged. */
 		struct FThreadStandIn
 		{
 			FRecordBlock* NewestBlock = nullptr;
+			FRelationRecordBlock* NewestRelationBlock = nullptr;
 		};
 
 		struct FRowRecord
@@ -128,8 +159,24 @@ namespace UE::Editor::DataStorage::Queries
 
 		FThreadStandIn& GetThreadStandIn();
 		FStagedRecord& AddRecord(FScratchBuffer& Scratch);
+		/** Records the changed column a leave gives the rows. A removal of it staged for the same rows doesn't take it off. */
+		void StageLeaveStamp(FScratchBuffer& Scratch, FRowHandleArrayView Rows, const UScriptStruct* Column);
+		FStagedRelationRecord& AddRelationRecord(FScratchBuffer& Scratch);
+		/**
+		 * Takes the staged relation changes, a thread's records in the order that thread staged them, copied onto the mem stack, so the
+		 * caller keeps an FMemMark open while it uses them. Records from different threads have no defined order. Game thread only, while
+		 * no other thread is staging.
+		 */
+		TConstArrayView<FStagedRelationRecord> TakeRelationRecords();
 		/** Takes every thread's blocks and merges their records into Entries, one per row. Returns the entries in use. */
 		TArrayView<FStagedColumnEntry> CollectEntries(FScratchBuffer& Scratch);
+		/**
+		 * Applies the column changes right away, one entry per row, under one observer lock. From the batch threshold on, rows with the
+		 * same change move together, one batch per composition change. Rows that are still reserved are queued on DeferredCommands.
+		 * Resets the entries. Game thread only.
+		 */
+		static void ApplyEntries(FMassEntityManager& EntityManager, Legacy::FCommandBuffer& DeferredCommands,
+			TArrayView<FStagedColumnEntry> Entries);
 
 		uint32 TlsSlot;
 		/** Guards StandIns, which grows the first time a thread stages. Transactionally safe because a flush can run inside an AutoRTFM transaction. */

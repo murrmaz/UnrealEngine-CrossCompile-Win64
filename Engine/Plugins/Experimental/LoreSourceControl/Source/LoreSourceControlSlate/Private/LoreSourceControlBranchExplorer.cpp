@@ -881,6 +881,15 @@ public:
 		return false;
 	}
 
+	virtual bool CanCompareToBranch(const TSharedRef<FLoreBranchExplorerBranchData> InBranch, FText* OutErrorMessage /* = nullptr */) const override
+	{
+		return false;
+	}
+
+	virtual void CompareToBranch(const TSharedRef<FLoreBranchExplorerBranchData> InBranch) override
+	{
+	}
+
 	virtual bool CanMergeBranch(const TSharedPtr<FLoreBranchExplorerBranchData> InMergingBranch, FText* OutErrorMessage /* = nullptr */) const override
 	{
 		return false;

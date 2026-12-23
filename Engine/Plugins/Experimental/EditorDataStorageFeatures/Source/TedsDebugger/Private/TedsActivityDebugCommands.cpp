@@ -37,7 +37,8 @@ namespace UE::Editor::DataStorage::Debug::Private
 			TestActivity = Storage.AddRow(ActivityTable, [&Storage, &Progress](RowHandle Row)
 				{
 					Storage.ChangeColumns(Row)
-						.AddData(FTypedElementLabelColumn{ .Label = LOCTEXT("TestActivity", "Test activity").ToString() }, Progress)
+						.AddData(FTypedElementLabelColumn{ .Label = LOCTEXT("TestActivity", "Test activity").ToString() },
+							FActivityProgressColumn(Progress))
 						.Commit();
 				});
 		}

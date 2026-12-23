@@ -31,6 +31,7 @@
 #include "DynamicMeshToMeshDescription.h"
 #include "MeshDescriptionUVsToDynamicMesh.h"
 #include "StaticMeshAttributes.h"
+#include "StaticMeshEditorData.h"
 
 #include "Dataflow/DataflowEditorStyle.h"
 
@@ -76,7 +77,7 @@ namespace UE::Dataflow::Rendering
 
 	TSharedPtr<UE::Geometry::FDynamicMesh3> GenerateUvMesh(const UStaticMesh& StaticMesh, int32 UvChannel)
 	{
-		if (const FMeshDescription* MeshDescription = StaticMesh.GetMeshDescription(0))
+		if (const FMeshDescription* MeshDescription = StaticMesh.GetPartial<FStaticMeshEditorData>().GetMeshDescription(0))
 		{
 			return GenerateUvMesh(*MeshDescription, UvChannel);
 		}

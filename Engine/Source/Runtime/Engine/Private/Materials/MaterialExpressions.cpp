@@ -274,15 +274,10 @@
 #include "Materials/MaterialExpressionRuntimeVirtualTextureCustomData.h"
 #include "Materials/MaterialExpressionRuntimeVirtualTextureSample.h"
 #include "Materials/MaterialExpressionRuntimeVirtualTextureSampleParameter.h"
-#include "Materials/MaterialExpressionSobol.h"
 #include "Materials/MaterialExpressionSpeedTree.h"
-#include "Materials/MaterialExpressionTemporalSobol.h"
 #include "Materials/MaterialExpressionVertexColor.h"
 #include "Materials/MaterialExpressionVertexNormalWS.h"
 #include "Materials/MaterialExpressionVertexTangentWS.h"
-#include "Materials/MaterialExpressionDistanceToNearestSurface.h"
-#include "Materials/MaterialExpressionDistanceFieldGradient.h"
-#include "Materials/MaterialExpressionDistanceFieldApproxAO.h"
 #include "Materials/MaterialExpressionCurveAtlasRowParameter.h"
 #include "Materials/MaterialExpressionSubstrate.h"
 #include "Materials/MaterialExpressionSamplePhysicsField.h"
@@ -9424,33 +9419,78 @@ int32 FMaterialExpressionSphereMaskTranslation::Compile(FMaterialCompiler* Compi
 // UMaterialExpressionSobol
 ///////////////////////////////////////////////////////////////////////////////
 
-int32 UMaterialExpressionSobol::Compile(class FMaterialCompiler* Compiler, int32 OutputIndex)
+int32 FMaterialExpressionSobolTranslation::Compile(class FMaterialCompiler* Compiler, int32 OutputIndex)
 {
-	int32 CellInput = Cell.GetTracedInput().Expression ? Cell.Compile(Compiler) : Compiler->Constant2(0.f, 0.f);
-	int32 IndexInput = Index.GetTracedInput().Expression ? Index.Compile(Compiler) : Compiler->Constant(ConstIndex);
-	int32 SeedInput = Seed.GetTracedInput().Expression ? Seed.Compile(Compiler) : Compiler->Constant2(ConstSeed.X, ConstSeed.Y);
+	UMaterialExpressionSobol& Sobol = GetOwner();
+	int32 CellInput = Sobol.Cell.GetTracedInput().Expression ? Sobol.Cell.Compile(Compiler) : Compiler->Constant2(0.f, 0.f);
+	int32 IndexInput = Sobol.Index.GetTracedInput().Expression ? Sobol.Index.Compile(Compiler) : Compiler->Constant(Sobol.ConstIndex);
+	int32 SeedInput = Sobol.Seed.GetTracedInput().Expression ? Sobol.Seed.Compile(Compiler) : Compiler->Constant2(Sobol.ConstSeed.X, Sobol.ConstSeed.Y);
 	return Compiler->Sobol(CellInput, IndexInput, SeedInput);
-}
-
-void UMaterialExpressionSobol::GetCaption(TArray<FString>& OutCaptions) const
-{
-	OutCaptions.Add(TEXT("Sobol"));
 }
 
 ///////////////////////////////////////////////////////////////////////////////
 // UMaterialExpressionTemporalSobol
 ///////////////////////////////////////////////////////////////////////////////
 
-int32 UMaterialExpressionTemporalSobol::Compile(class FMaterialCompiler* Compiler, int32 OutputIndex)
+int32 FMaterialExpressionTemporalSobolTranslation::Compile(class FMaterialCompiler* Compiler, int32 OutputIndex)
 {
-	int32 IndexInput = Index.GetTracedInput().Expression ? Index.Compile(Compiler) : Compiler->Constant(ConstIndex);
-	int32 SeedInput = Seed.GetTracedInput().Expression ? Seed.Compile(Compiler) : Compiler->Constant2(ConstSeed.X, ConstSeed.Y);
+	UMaterialExpressionTemporalSobol& TemporalSobol = GetOwner();
+	int32 IndexInput = TemporalSobol.Index.GetTracedInput().Expression ? TemporalSobol.Index.Compile(Compiler) : Compiler->Constant(TemporalSobol.ConstIndex);
+	int32 SeedInput = TemporalSobol.Seed.GetTracedInput().Expression ? TemporalSobol.Seed.Compile(Compiler) : Compiler->Constant2(TemporalSobol.ConstSeed.X, TemporalSobol.ConstSeed.Y);
 	return Compiler->TemporalSobol(IndexInput, SeedInput);
 }
 
-void UMaterialExpressionTemporalSobol::GetCaption(TArray<FString>& OutCaptions) const
+///////////////////////////////////////////////////////////////////////////////
+// UMaterialExpressionNoise
+///////////////////////////////////////////////////////////////////////////////
+
+int32 FMaterialExpressionNoiseTranslation::Compile(class FMaterialCompiler* Compiler, int32 OutputIndex)
 {
-	OutCaptions.Add(TEXT("Temporal Sobol"));
+	UMaterialExpressionNoise& Noise = GetOwner();
+	int32 PositionInput;
+
+	if (Noise.Position.GetTracedInput().Expression)
+	{
+		PositionInput = Noise.Position.Compile(Compiler);
+	}
+	else
+	{
+		PositionInput = Compiler->WorldPosition(MaterialTranslation::GetWorldPositionTypeWithOrigin(Noise.WorldPositionOriginType, true));
+	}
+
+	int32 FilterWidthInput;
+
+	if (Noise.FilterWidth.GetTracedInput().Expression)
+	{
+		FilterWidthInput = Noise.FilterWidth.Compile(Compiler);
+	}
+	else
+	{
+		FilterWidthInput = Compiler->Constant(0);
+	}
+
+	return Compiler->Noise(PositionInput, Noise.WorldPositionOriginType, Noise.Scale, Noise.Quality, Noise.NoiseFunction, Noise.bTurbulence, Noise.Levels, Noise.OutputMin, Noise.OutputMax, Noise.LevelScale, FilterWidthInput, Noise.bTiling, Noise.RepeatSize);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+// UMaterialExpressionVectorNoise
+///////////////////////////////////////////////////////////////////////////////
+
+int32 FMaterialExpressionVectorNoiseTranslation::Compile(class FMaterialCompiler* Compiler, int32 OutputIndex)
+{
+	UMaterialExpressionVectorNoise& VectorNoise = GetOwner();
+	int32 PositionInput;
+
+	if (VectorNoise.Position.GetTracedInput().Expression)
+	{
+		PositionInput = VectorNoise.Position.Compile(Compiler);
+	}
+	else
+	{
+		PositionInput = Compiler->WorldPosition(MaterialTranslation::GetWorldPositionTypeWithOrigin(VectorNoise.WorldPositionOriginType, true));
+	}
+
+	return Compiler->VectorNoise(PositionInput, VectorNoise.WorldPositionOriginType, VectorNoise.Quality, VectorNoise.NoiseFunction, VectorNoise.bTiling, VectorNoise.TileSize);
 }
 #endif // WITH_EDITOR
 
@@ -10250,226 +10290,75 @@ int32 FMaterialExpressionBlackBodyTranslation::Compile(FMaterialCompiler* Compil
 // UMaterialExpressionDistanceToNearestSurface
 ///////////////////////////////////////////////////////////////////////////////
 #if WITH_EDITOR
-FName UMaterialExpressionDistanceToNearestSurface::GetInputName(int32 InputIndex) const
+int32 FMaterialExpressionDistanceToNearestSurfaceTranslation::Compile(class FMaterialCompiler* Compiler, int32 OutputIndex)
 {
-	if (GetInput(InputIndex) == &Position)
-	{
-		return MaterialTranslation::GetWorldPositionInputName(WorldPositionOriginType);
-	}
-
-	return Super::GetInputName(InputIndex);
-}
-
-void UMaterialExpressionDistanceToNearestSurface::PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent)
-{
-	const FName PropertyName = PropertyChangedEvent.GetPropertyName();
-	if (PropertyName == GET_MEMBER_NAME_STRING_CHECKED(ThisClass, WorldPositionOriginType))
-	{
-		if (UEdGraphNode* GraphNode = GetPartial<FMaterialExpressionGraphData>().GraphNode)
-		{
-			GraphNode->ReconstructNode();
-		}
-	}
-
-	Super::PostEditChangeProperty(PropertyChangedEvent);
-}
-
-int32 UMaterialExpressionDistanceToNearestSurface::Compile(class FMaterialCompiler* Compiler, int32 OutputIndex)
-{
+	UMaterialExpressionDistanceToNearestSurface& DistanceToNearestSurface = GetOwner();
 	int32 PositionArg = INDEX_NONE;
 
-	if (Position.GetTracedInput().Expression)
+	if (DistanceToNearestSurface.Position.GetTracedInput().Expression)
 	{
-		PositionArg = Position.Compile(Compiler);
+		PositionArg = DistanceToNearestSurface.Position.Compile(Compiler);
 	}
-	else 
+	else
 	{
-		PositionArg = Compiler->WorldPosition(MaterialTranslation::GetWorldPositionTypeWithOrigin(WorldPositionOriginType));
+		PositionArg = Compiler->WorldPosition(MaterialTranslation::GetWorldPositionTypeWithOrigin(DistanceToNearestSurface.WorldPositionOriginType));
 	}
 
-	return Compiler->DistanceToNearestSurface(PositionArg, WorldPositionOriginType);
+	return Compiler->DistanceToNearestSurface(PositionArg, DistanceToNearestSurface.WorldPositionOriginType);
 }
-
-void UMaterialExpressionDistanceToNearestSurface::GetCaption(TArray<FString>& OutCaptions) const
-{
-	OutCaptions.Add(TEXT("DistanceToNearestSurface"));
-}
-
-// Why the global distance field may not be built for a material that samples it, or empty if it should be.  A simplified mirror of the
-// renderer's ShouldPrepareGlobalDistanceField taking into account CVars only, ignoring specifics of the platform and what's in the Scene
-// (no Scene is available here).
-static FText GetGlobalDistanceFieldConfigurationWarning()
-{
-	static const IConsoleVariable* CVarGlobalDistanceField = IConsoleManager::Get().FindConsoleVariable(TEXT("r.AOGlobalDistanceField"));
-	static const IConsoleVariable* CVarNecessityCheck = IConsoleManager::Get().FindConsoleVariable(TEXT("r.AOGlobalDistanceField.NecessityCheck"));
-	static const IConsoleVariable* CVarGIMethod = IConsoleManager::Get().FindConsoleVariable(TEXT("r.DynamicGlobalIlluminationMethod"));
-	static const IConsoleVariable* CVarReflectionMethod = IConsoleManager::Get().FindConsoleVariable(TEXT("r.ReflectionMethod"));
-	static const IConsoleVariable* CVarLumenHardwareRayTracing = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Lumen.HardwareRayTracing"));
-	static const IConsoleVariable* CVarDistanceFieldAO = IConsoleManager::Get().FindConsoleVariable(TEXT("r.DistanceFieldAO"));
-	static const IConsoleVariable* CVarAOQuality = IConsoleManager::Get().FindConsoleVariable(TEXT("r.AOQuality"));
-	static const IConsoleVariable* CVarAOApplyToStaticIndirect = IConsoleManager::Get().FindConsoleVariable(TEXT("r.AOApplyToStaticIndirect"));
-
-	auto GetInt = [](const IConsoleVariable* CVar) { return CVar ? CVar->GetInt() : 0; };
-
-	if (!DoesProjectSupportDistanceFields())
-	{
-		return LOCTEXT("GlobalDistanceFieldNoProjectSupport", "Mesh distance fields are disabled for this project (r.GenerateMeshDistanceFields 0)");
-	}
-
-	if (GetInt(CVarGlobalDistanceField) == 0)
-	{
-		return LOCTEXT("GlobalDistanceFieldDisabled", "Global distance field is disabled (r.AOGlobalDistanceField 0)");
-	}
-
-	// Any nonzero necessity check builds it for materials that use it.
-	if (GetInt(CVarNecessityCheck) != 0)
-	{
-		return FText::GetEmpty();
-	}
-
-	// Lumen builds it for software ray tracing.  Must match the conditions of Lumen::UseHardwareRayTracing(), as in FPrimitiveSceneProxy::UpdateVisibleInLumenScene.
-	const bool bLumenGI = GetInt(CVarGIMethod) == 1;
-	const bool bLumen = bLumenGI || GetInt(CVarReflectionMethod) == 1;
-	bool bLumenUsesHardwareRayTracing = false;
-#if RHI_RAYTRACING
-	bLumenUsesHardwareRayTracing = IsRayTracingEnabled(GMaxRHIShaderPlatform)
-		&& CanUseInlineRayTracing(GMaxRHIShaderPlatform)
-		&& GetInt(CVarLumenHardwareRayTracing) != 0;
-#endif
-	if (bLumen && !bLumenUsesHardwareRayTracing)
-	{
-		return FText::GetEmpty();
-	}
-
-	// Distance field AO builds it, but doesn't run alongside Lumen GI.
-	if (!bLumenGI && GetInt(CVarDistanceFieldAO) != 0 && GetInt(CVarAOQuality) >= 1)
-	{
-		if (GetInt(CVarAOApplyToStaticIndirect) != 0)
-		{
-			return FText::GetEmpty();
-		}
-		return LOCTEXT("GlobalDistanceFieldNeedsDFAO", "Only renders in Scenes with Distance Field AO and a Skylight\nConsider 'r.AOGlobalDistanceField.NecessityCheck 1' (or 2)");
-	}
-
-	return LOCTEXT("GlobalDistanceFieldNeedsSoftwareLumenOrDFAO", "Only renders in Scenes with software Lumen, or Distance Field AO and a Skylight\nConsider 'r.AOGlobalDistanceField.NecessityCheck 1' (or 2)");
-}
-
-FText UMaterialExpressionDistanceToNearestSurface::GetConfigurationWarning() const
-{
-	return GetGlobalDistanceFieldConfigurationWarning();
-}
-#endif // WITH_EDITOR
 
 ///////////////////////////////////////////////////////////////////////////////
 // UMaterialExpressionDistanceFieldGradient
 ///////////////////////////////////////////////////////////////////////////////
-#if WITH_EDITOR
-FName UMaterialExpressionDistanceFieldGradient::GetInputName(int32 InputIndex) const
+int32 FMaterialExpressionDistanceFieldGradientTranslation::Compile(class FMaterialCompiler* Compiler, int32 OutputIndex)
 {
-	if (GetInput(InputIndex) == &Position)
-	{
-		return MaterialTranslation::GetWorldPositionInputName(WorldPositionOriginType);
-	}
-
-	return Super::GetInputName(InputIndex);
-}
-
-void UMaterialExpressionDistanceFieldGradient::PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent)
-{
-	const FName PropertyName = PropertyChangedEvent.GetPropertyName();
-	if (PropertyName == GET_MEMBER_NAME_STRING_CHECKED(ThisClass, WorldPositionOriginType))
-	{
-		if (UEdGraphNode* GraphNode = GetPartial<FMaterialExpressionGraphData>().GraphNode)
-		{
-			GraphNode->ReconstructNode();
-		}
-	}
-
-	Super::PostEditChangeProperty(PropertyChangedEvent);
-}
-
-int32 UMaterialExpressionDistanceFieldGradient::Compile(class FMaterialCompiler* Compiler, int32 OutputIndex)
-{
+	UMaterialExpressionDistanceFieldGradient& DistanceFieldGradient = GetOwner();
 	int32 PositionArg = INDEX_NONE;
 
-	if (Position.GetTracedInput().Expression)
+	if (DistanceFieldGradient.Position.GetTracedInput().Expression)
 	{
-		PositionArg = Position.Compile(Compiler);
+		PositionArg = DistanceFieldGradient.Position.Compile(Compiler);
 	}
-	else 
+	else
 	{
-		PositionArg = Compiler->WorldPosition(MaterialTranslation::GetWorldPositionTypeWithOrigin(WorldPositionOriginType));
+		PositionArg = Compiler->WorldPosition(MaterialTranslation::GetWorldPositionTypeWithOrigin(DistanceFieldGradient.WorldPositionOriginType));
 	}
 
-	return Compiler->DistanceFieldGradient(PositionArg, WorldPositionOriginType);
-}
-
-void UMaterialExpressionDistanceFieldGradient::GetCaption(TArray<FString>& OutCaptions) const
-{
-	OutCaptions.Add(TEXT("DistanceFieldGradient"));
+	return Compiler->DistanceFieldGradient(PositionArg, DistanceFieldGradient.WorldPositionOriginType);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
 // UMaterialExpressionDistanceFieldApproxAO
 ///////////////////////////////////////////////////////////////////////////////
-
-FName UMaterialExpressionDistanceFieldApproxAO::GetInputName(int32 InputIndex) const
+int32 FMaterialExpressionDistanceFieldApproxAOTranslation::Compile(class FMaterialCompiler* Compiler, int32 OutputIndex)
 {
-	if (GetInput(InputIndex) == &Position)
-	{
-		return MaterialTranslation::GetWorldPositionInputName(WorldPositionOriginType);
-	}
-
-	return Super::GetInputName(InputIndex);
-}
-
-void UMaterialExpressionDistanceFieldApproxAO::PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent)
-{
-	const FName PropertyName = PropertyChangedEvent.GetPropertyName();
-	if (PropertyName == GET_MEMBER_NAME_STRING_CHECKED(ThisClass, WorldPositionOriginType))
-	{
-		if (UEdGraphNode* GraphNode = GetPartial<FMaterialExpressionGraphData>().GraphNode)
-		{
-			GraphNode->ReconstructNode();
-		}
-	}
-
-	Super::PostEditChangeProperty(PropertyChangedEvent);
-}
-
-int32 UMaterialExpressionDistanceFieldApproxAO::Compile(class FMaterialCompiler* Compiler, int32 OutputIndex)
-{
+	UMaterialExpressionDistanceFieldApproxAO& ApproxAO = GetOwner();
 	int32 PositionArg = INDEX_NONE;
 
-	if (Position.GetTracedInput().Expression)
+	if (ApproxAO.Position.GetTracedInput().Expression)
 	{
-		PositionArg = Position.Compile(Compiler);
+		PositionArg = ApproxAO.Position.Compile(Compiler);
 	}
 	else
 	{
-		PositionArg = Compiler->WorldPosition(MaterialTranslation::GetWorldPositionTypeWithOrigin(WorldPositionOriginType));
+		PositionArg = Compiler->WorldPosition(MaterialTranslation::GetWorldPositionTypeWithOrigin(ApproxAO.WorldPositionOriginType));
 	}
 
 	int32 NormalArg = INDEX_NONE;
 
-	if (Normal.GetTracedInput().Expression)
+	if (ApproxAO.Normal.GetTracedInput().Expression)
 	{
-		NormalArg = Normal.Compile(Compiler);
+		NormalArg = ApproxAO.Normal.Compile(Compiler);
 	}
 	else
 	{
 		NormalArg = Compiler->VertexNormal();
 	}
 
-	int32 BaseDistanceArg = BaseDistance.GetTracedInput().Expression ? BaseDistance.Compile(Compiler) : Compiler->Constant(BaseDistanceDefault);
-	int32 RadiusArg = Radius.GetTracedInput().Expression ? Radius.Compile(Compiler) : Compiler->Constant(RadiusDefault);
+	int32 BaseDistanceArg = ApproxAO.BaseDistance.GetTracedInput().Expression ? ApproxAO.BaseDistance.Compile(Compiler) : Compiler->Constant(ApproxAO.BaseDistanceDefault);
+	int32 RadiusArg = ApproxAO.Radius.GetTracedInput().Expression ? ApproxAO.Radius.Compile(Compiler) : Compiler->Constant(ApproxAO.RadiusDefault);
 
-	return Compiler->DistanceFieldApproxAO(PositionArg, WorldPositionOriginType, NormalArg, BaseDistanceArg, RadiusArg, NumSteps, StepScaleDefault);
-}
-
-void UMaterialExpressionDistanceFieldApproxAO::GetCaption(TArray<FString>& OutCaptions) const
-{
-	OutCaptions.Add(TEXT("DistanceFieldApproxAO"));
+	return Compiler->DistanceFieldApproxAO(PositionArg, ApproxAO.WorldPositionOriginType, NormalArg, BaseDistanceArg, RadiusArg, ApproxAO.NumSteps, ApproxAO.StepScaleDefault);
 }
 #endif // WITH_EDITOR
 

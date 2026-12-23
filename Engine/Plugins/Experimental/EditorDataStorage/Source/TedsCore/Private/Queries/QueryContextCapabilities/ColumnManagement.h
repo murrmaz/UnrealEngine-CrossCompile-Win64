@@ -11,6 +11,7 @@
 #include "Queries/QueryContextCapabilities/ColumnOperations.h"
 #include "Queries/QueryContextCapabilities/ContextEnvironment.h"
 #include "Queries/QueryContextCapabilities/EditorDataStorageDynamicColumnInfo.h"
+#include "Queries/QueryContextCapabilities/RelationCapabilities.h"
 
 struct FMassEntityManager;
 
@@ -114,6 +115,26 @@ namespace UE::Editor::DataStorage::Queries
 		static void AddColumns(TEnvironment& Environment, TConstArrayView<RowHandle> Rows,
 			TConstArrayView<FDynamicColumnDescription> DynamicColumnDescriptions);
 
+		// AddColumns and AddRemoveColumns that also leave and create relations: any context, single or multiple rows
+		template<typename TEnvironment, typename TTarget>
+			requires (std::is_same_v<TTarget, RowHandle> || std::is_same_v<TTarget, FRowHandleArrayView>)
+		static void AddColumns(TEnvironment& Environment, TTarget Target,
+			TConstArrayView<const UScriptStruct*> ZeroInitializedColumns, TConstArrayView<FRelationToCreate> RelationsToCreate);
+		template<typename TEnvironment, typename TTarget>
+			requires (std::is_same_v<TTarget, RowHandle> || std::is_same_v<TTarget, FRowHandleArrayView>)
+		static void AddColumns(TEnvironment& Environment, TTarget Target, TArrayView<FColumnCreationInfo> DataColumns,
+			TConstArrayView<const UScriptStruct*> ZeroInitializedColumns, TConstArrayView<FRelationToCreate> RelationsToCreate);
+		template<typename TEnvironment, typename TTarget>
+			requires (std::is_same_v<TTarget, RowHandle> || std::is_same_v<TTarget, FRowHandleArrayView>)
+		static void AddRemoveColumns(TEnvironment& Environment, TTarget Target,
+			TConstArrayView<const UScriptStruct*> ZeroInitializedColumnsToAdd, TConstArrayView<const UScriptStruct*> ColumnsToRemove,
+			TConstArrayView<FRelationToLeave> RelationsToLeave, TConstArrayView<FRelationToCreate> RelationsToCreate);
+		template<typename TEnvironment, typename TTarget>
+			requires (std::is_same_v<TTarget, RowHandle> || std::is_same_v<TTarget, FRowHandleArrayView>)
+		static void AddRemoveColumns(TEnvironment& Environment, TTarget Target, TArrayView<FColumnCreationInfo> DataColumnsToAdd,
+			TConstArrayView<const UScriptStruct*> ZeroInitializedColumnsToAdd, TConstArrayView<const UScriptStruct*> ColumnsToRemove,
+			TConstArrayView<FRelationToLeave> RelationsToLeave, TConstArrayView<FRelationToCreate> RelationsToCreate);
+
 		template<typename TEnvironment>
 		static FBuilderScope CreateBuilderScope(TEnvironment& Environment, RowHandle Row);
 		template<typename TEnvironment>
@@ -132,8 +153,36 @@ namespace UE::Editor::DataStorage::Queries
 		static void ApplyColumnOps(TEnvironment& Environment, RowHandle Row, FColumnOperationState& State);
 		template<typename TEnvironment>
 		static void ApplyColumnOps(TEnvironment& Environment, FRowHandleArrayView Rows, FColumnOperationState& State);
-
 	};
+
+	namespace Private
+	{
+		/** The lists of one column operation that leaves or creates relations. */
+		struct FColumnOperationLists
+		{
+			TArrayView<FColumnCreationInfo> DataColumns;
+			TConstArrayView<const UScriptStruct*> ZeroInitColumns;
+			TConstArrayView<const UScriptStruct*> RemoveColumns;
+			TConstArrayView<FRelationToLeave> RelationsToLeave;
+			TConstArrayView<FRelationToCreate> RelationsToCreate;
+		};
+
+		/**
+		 * Applies a column operation that leaves or creates relations. The relations are left first, then the target rows' columns are
+		 * changed and the relations are created last. From the direct API this happens right away. From a query callback the operation is
+		 * queued as one command, which applies it when the callback's phase is flushed, along with the callback's other column changes.
+		 *
+		 * Operations without relations don't come here. The command buffer flushes commands grouped by type rather than in the order
+		 * they were pushed, so the leave, the column change and the create can't be separate commands and have to share one lambda
+		 * command, with every list copied to the scratch buffer. A plain column change has nothing to order around it, so it uses the
+		 * typed add and remove commands instead, which avoids those copies and lets the command buffer batch it with the other
+		 * column changes of the phase.
+		 */
+		void ApplyColumnChangesWithRelations(FDirectContextEnvironment& Environment, FRowHandleArrayView Rows,
+			const FColumnOperationLists& Operation);
+		void ApplyColumnChangesWithRelations(FProcessorContextEnvironment& Environment, FRowHandleArrayView Rows,
+			const FColumnOperationLists& Operation);
+	} // namespace Private
 
 	/** 
 	 * Capability implementation for the current-row context. Extracts the current row and delegates. Works with any context type that has 

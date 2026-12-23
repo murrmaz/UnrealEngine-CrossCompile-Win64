@@ -13,6 +13,10 @@
 #include "Misc/SecureHash.h"
 #include "UVMapSettings.h"
 
+#if WITH_EDITOR
+#include "StaticMeshEditorData.h"
+#endif
+
 
 namespace DatasmithMeshHelper
 {
@@ -73,12 +77,13 @@ namespace DatasmithMeshHelper
 			return nullptr;
 		}
 
-		while (!StaticMesh->IsSourceModelValid(LodIndex))
+		FStaticMeshEditorData& EditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
+		while (!EditorData.IsSourceModelValid(LodIndex))
 		{
-			StaticMesh->AddSourceModel();
+			EditorData.AddSourceModel();
 		}
 
-		return StaticMesh->CreateMeshDescription(LodIndex);
+		return EditorData.CreateMeshDescription(LodIndex);
 	}
 
 	void FillUStaticMesh(UStaticMesh* StaticMesh, int32 LodIndex, FRawMesh& RawMesh, const TMap<int32, FName>* InMaterialMapInverse)
@@ -179,7 +184,7 @@ namespace DatasmithMeshHelper
 	{
 		if (ensure(StaticMesh))
 		{
-			const FMeshDescription* Mesh = StaticMesh->GetMeshDescription(LodIndex);
+			const FMeshDescription* Mesh = StaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(LodIndex);
 			if (ensure(Mesh))
 			{
 				HashMeshDescription(*Mesh, MD5);

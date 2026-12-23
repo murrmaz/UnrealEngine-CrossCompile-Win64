@@ -77,6 +77,7 @@
 #include "PhysicsEngine/PhysicsConstraintTemplate.h"
 #include "PhysicsEngine/ConstraintInstance.h"
 #include "StaticMeshAttributes.h"
+#include "StaticMeshEditorData.h"
 #include "ThumbnailRendering/ThumbnailManager.h"
 #include "Misc/ObjectThumbnail.h"
 #include "UObject/ObjectSaveContext.h"
@@ -410,7 +411,7 @@ namespace UE::MetaHuman
 	static int32 GetNumberOfVertices(const UStaticMesh* InTemplateStaticMesh, int32 InLodIndex)
 	{
 		int32 NumVertices = 0;
-		if (FMeshDescription* MeshDescription = InTemplateStaticMesh->GetMeshDescription(InLodIndex))
+		if (FMeshDescription* MeshDescription = InTemplateStaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(InLodIndex))
 		{
 			FStaticMeshAttributes Attributes(*MeshDescription);
 			NumVertices = Attributes.GetVertexPositions().GetNumElements();
@@ -8466,7 +8467,7 @@ bool UMetaHumanCharacterEditorSubsystem::GetMeshDataForConforming(UObject* InMes
 	constexpr int32 LODIndex = 0;
 	if (UStaticMesh* StaticMesh = Cast<UStaticMesh>(InMesh))
 	{
-		MeshDescription = StaticMesh->GetMeshDescription(LODIndex);
+		MeshDescription = StaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(LODIndex);
 	}
 	else if (USkeletalMesh* SkeletalMesh = Cast<USkeletalMesh>(InMesh))
 	{

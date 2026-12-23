@@ -22,6 +22,7 @@
 #include "ProceduralVegetationModule.h"
 #include "RenderUtils.h"
 #include "SkeletalMeshAttributes.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshEngineData.h"
 #include "StaticMeshResources.h"
 #include "UDynamicMesh.h"
@@ -165,15 +166,15 @@ namespace PV::Export::Internal
 		TSharedPtr<FMeshDescription> MeshDescription = MakeShared<FMeshDescription>();
 		if (const TObjectPtr<UStaticMesh> StaticMesh = Cast<UStaticMesh>(MeshObject))
 		{
-			if (StaticMesh->IsNaniteEnabled() && StaticMesh->IsHiResMeshDescriptionValid())
+			if (StaticMesh->IsNaniteEnabled() && StaticMesh->GetPartial<FStaticMeshEditorData>().IsHiResMeshDescriptionValid())
 			{
-				TempBuildSettings = StaticMesh->GetHiResSourceModel().BuildSettings;
-				StaticMesh->CloneHiResMeshDescription(*MeshDescription);
+				TempBuildSettings = StaticMesh->GetPartial<FStaticMeshEditorData>().GetHiResSourceModel().BuildSettings;
+				StaticMesh->GetPartial<FStaticMeshEditorData>().CloneHiResMeshDescription(*MeshDescription);
 			}
-			else if (StaticMesh->IsMeshDescriptionValid(0))
+			else if (StaticMesh->GetPartial<FStaticMeshEditorData>().IsMeshDescriptionValid(0))
 			{
-				TempBuildSettings = StaticMesh->GetSourceModel(0).BuildSettings;
-				StaticMesh->CloneMeshDescription(0, *MeshDescription);
+				TempBuildSettings = StaticMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(0).BuildSettings;
+				StaticMesh->GetPartial<FStaticMeshEditorData>().CloneMeshDescription(0, *MeshDescription);
 			}
 			if (MeshDescription)
 			{

@@ -113,6 +113,9 @@ namespace SourceControlHelpersSpecToolset
 			GET_FUNCTION_NAME_CHECKED(USourceControlHelpers, CreateChangelist),
 			GET_FUNCTION_NAME_CHECKED(USourceControlHelpers, MoveFilesToChangelist),
 			GET_FUNCTION_NAME_CHECKED(USourceControlHelpers, EditChangelistDescription),
+			GET_FUNCTION_NAME_CHECKED(USourceControlHelpers, ShelveChangelist),
+			GET_FUNCTION_NAME_CHECKED(USourceControlHelpers, UnshelveChangelist),
+			GET_FUNCTION_NAME_CHECKED(USourceControlHelpers, DeleteShelvedFiles),
 			GET_FUNCTION_NAME_CHECKED(USourceControlHelpers, Download),
 			GET_FUNCTION_NAME_CHECKED(USourceControlHelpers, LoadAssetFromFile),
 			GET_FUNCTION_NAME_CHECKED(USourceControlHelpers, Delete),
@@ -1085,6 +1088,413 @@ void FSourceControlHelpersSpec::Define()
 	});
 
 #if WITH_EDITOR
+	Describe(TEXT("ShelveChangelist"), [this]()
+	{
+		It(TEXT("Errors when the changelist identifier is empty"), [this]()
+		{
+			FScopedFakeSourceControl Scoped;
+			TStrongObjectPtr<UAsyncFunctionResultVoid> Result(USourceControlHelpers::ShelveChangelist(TEXT("")));
+			TestTrue(TEXT("Completed"), Result->bIsComplete);
+			TestTrue(TEXT("Error mentions identifier"), Result->Error.Contains(TEXT("identifier must not be empty")));
+		});
+
+		It(TEXT("Errors when source control is unavailable"), [this]()
+		{
+			FScopedFakeSourceControl Scoped;
+			Scoped.GetFake().bIsEnabled = false;
+			TStrongObjectPtr<UAsyncFunctionResultVoid> Result(USourceControlHelpers::ShelveChangelist(TEXT("111")));
+			TestTrue(TEXT("Completed"), Result->bIsComplete);
+			TestTrue(TEXT("Error mentions source control"), Result->Error.Contains(TEXT("source control")));
+		});
+
+		It(TEXT("Errors when the changelist does not exist"), [this]()
+		{
+			FScopedFakeSourceControl Scoped;
+			TStrongObjectPtr<UAsyncFunctionResultVoid> Result(USourceControlHelpers::ShelveChangelist(TEXT("111")));
+			TestTrue(TEXT("Completed"), Result->bIsComplete);
+			TestTrue(TEXT("Error mentions missing changelist"), Result->Error.Contains(TEXT("changelist does not exist")));
+		});
+
+		It(TEXT("Errors when the provider cannot shelve"), [this]()
+		{
+			FScopedFakeSourceControl Scoped;
+			Scoped.GetFake().AddChangelist({ TEXT("111") });
+			Scoped.GetFake().UnsupportedOperations = { FName("Shelve") };
+			TStrongObjectPtr<UAsyncFunctionResultVoid> Result(USourceControlHelpers::ShelveChangelist(TEXT("111")));
+			TestTrue(TEXT("Completed"), Result->bIsComplete);
+			TestTrue(TEXT("Error mentions the provider"), Result->Error.Contains(TEXT("provider cannot shelve")));
+			TestEqual(TEXT("Nothing was shelved"), Scoped.GetFake().LastShelvedChangelistId, FString());
+		});
+
+		It(TEXT("Errors for the default changelist"), [this]()
+		{
+			FScopedFakeSourceControl Scoped;
+			FFakeChangelistData Data{ TEXT("default") };
+			Data.bIsDefault = true;
+			Scoped.GetFake().AddChangelist(MoveTemp(Data));
+			TStrongObjectPtr<UAsyncFunctionResultVoid> Result(USourceControlHelpers::ShelveChangelist(TEXT("default")));
+			TestTrue(TEXT("Completed"), Result->bIsComplete);
+			TestTrue(TEXT("Error mentions the default changelist"), Result->Error.Contains(TEXT("is the default changelist")));
+			TestTrue(TEXT("Error points at CreateChangelist"), Result->Error.Contains(TEXT("CreateChangelist")));
+			TestEqual(TEXT("Nothing was shelved"), Scoped.GetFake().LastShelvedChangelistId, FString());
+		});
+
+		It(TEXT("Errors when the changelist has no files"), [this]()
+		{
+			FScopedFakeSourceControl Scoped;
+			FFakeChangelistData Data{ TEXT("111") };
+			Data.NumFiles = 0;
+			Scoped.GetFake().AddChangelist(MoveTemp(Data));
+			TStrongObjectPtr<UAsyncFunctionResultVoid> Result(USourceControlHelpers::ShelveChangelist(TEXT("111")));
+			TestTrue(TEXT("Completed"), Result->bIsComplete);
+			TestTrue(TEXT("Error mentions no files"), Result->Error.Contains(TEXT("has no files to shelve")));
+			TestEqual(TEXT("Nothing was shelved"), Scoped.GetFake().LastShelvedChangelistId, FString());
+		});
+
+		It(TEXT("Includes the provider's error messages when the async operation fails"), [this]()
+		{
+			FScopedFakeSourceControl Scoped;
+			Scoped.GetFake().AddChangelist({ TEXT("111") });
+			Scoped.GetFake().bAsyncOperationFails = true;
+			Scoped.GetFake().FailureErrorMessages = { INVTEXT("p4 says no") };
+			TStrongObjectPtr<UAsyncFunctionResultVoid> Result(USourceControlHelpers::ShelveChangelist(TEXT("111")));
+			TestTrue(TEXT("Completed"), Result->bIsComplete);
+			TestTrue(TEXT("Error mentions shelve failure"), Result->Error.Contains(TEXT("failed to shelve changelist 111")));
+			TestTrue(TEXT("Error includes the provider's message"), Result->Error.Contains(TEXT("p4 says no")));
+		});
+
+		It(TEXT("Fails once when the provider fails the operation and also fails the dispatch"), [this]()
+		{
+			FScopedFakeSourceControl Scoped;
+			Scoped.GetFake().AddChangelist({ TEXT("111") });
+			Scoped.GetFake().bAsyncOperationFailsAndDispatchFails = true;
+			TStrongObjectPtr<UAsyncFunctionResultVoid> Result(USourceControlHelpers::ShelveChangelist(TEXT("111")));
+			TestTrue(TEXT("Completed"), Result->bIsComplete);
+			TestTrue(TEXT("Error mentions shelve failure"), Result->Error.Contains(TEXT("failed to shelve changelist 111")));
+		});
+
+		It(TEXT("Errors with the provider's reason when the shelve succeeds for only some files"), [this]()
+		{
+			FScopedFakeSourceControl Scoped;
+			Scoped.GetFake().AddChangelist({ TEXT("111") });
+			Scoped.GetFake().PartialSuccessErrorMessages.Add(TEXT("Shelve"), { FText::FromString(TEXT("p4 skipped a file")) });
+			TStrongObjectPtr<UAsyncFunctionResultVoid> Result(USourceControlHelpers::ShelveChangelist(TEXT("111")));
+			TestTrue(TEXT("Completed"), Result->bIsComplete);
+			TestTrue(TEXT("Error mentions shelve failure"), Result->Error.Contains(TEXT("failed to shelve changelist 111")));
+			TestTrue(TEXT("Error includes the provider's message"), Result->Error.Contains(TEXT("p4 skipped a file")));
+		});
+
+		It(TEXT("Errors when the provider fails the shelve without a reason"), [this]()
+		{
+			FScopedFakeSourceControl Scoped;
+			Scoped.GetFake().AddChangelist({ TEXT("111") });
+			Scoped.GetFake().OperationsToFail = { FName("Shelve") };
+			TStrongObjectPtr<UAsyncFunctionResultVoid> Result(USourceControlHelpers::ShelveChangelist(TEXT("111")));
+			TestTrue(TEXT("Completed"), Result->bIsComplete);
+			TestTrue(TEXT("Error mentions shelve failure"), Result->Error.Contains(TEXT("failed to shelve changelist 111")));
+			TestEqual(TEXT("Nothing was shelved"), Scoped.GetFake().LastShelvedChangelistId, FString());
+		});
+
+		It(TEXT("Shelves every file of the changelist"), [this]()
+		{
+			FScopedFakeSourceControl Scoped;
+			const FString FileA = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("ShelveFileA.txt"));
+			const FString FileB = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("ShelveFileB.txt"));
+			FFakeChangelistData Data{ TEXT("111") };
+			Data.Files = { FileA, FileB };
+			Scoped.GetFake().AddChangelist(MoveTemp(Data));
+			TStrongObjectPtr<UAsyncFunctionResultVoid> Result(USourceControlHelpers::ShelveChangelist(TEXT("111")));
+			TestTrue(TEXT("Completed"), Result->bIsComplete);
+			TestEqual(TEXT("No error"), Result->Error, FString());
+			TestEqual(TEXT("Shelved changelist"), Scoped.GetFake().LastShelvedChangelistId, FString(TEXT("111")));
+			TestEqual(TEXT("Shelved the changelist's files by name"), Scoped.GetFake().LastShelvedFiles, TArray<FString>{ FileA, FileB });
+		});
+
+		It(TEXT("Passes the changelist description to the provider"), [this]()
+		{
+			FScopedFakeSourceControl Scoped;
+			FFakeChangelistData Data{ TEXT("111"), TEXT("Work in progress") };
+			Scoped.GetFake().AddChangelist(MoveTemp(Data));
+			TStrongObjectPtr<UAsyncFunctionResultVoid> Result(USourceControlHelpers::ShelveChangelist(TEXT("111")));
+			TestTrue(TEXT("Completed"), Result->bIsComplete);
+			TestEqual(TEXT("No error"), Result->Error, FString());
+			TestEqual(TEXT("Shelve carried the description"), Scoped.GetFake().LastShelvedDescription, FString(TEXT("Work in progress")));
+		});
+	});
+
+	Describe(TEXT("UnshelveChangelist"), [this]()
+	{
+		It(TEXT("Errors when the changelist identifier is empty"), [this]()
+		{
+			FScopedFakeSourceControl Scoped;
+			TStrongObjectPtr<UAsyncFunctionResultVoid> Result(USourceControlHelpers::UnshelveChangelist(TEXT("")));
+			TestTrue(TEXT("Completed"), Result->bIsComplete);
+			TestTrue(TEXT("Error mentions identifier"), Result->Error.Contains(TEXT("identifier must not be empty")));
+		});
+
+		It(TEXT("Errors when the changelist does not exist"), [this]()
+		{
+			FScopedFakeSourceControl Scoped;
+			TStrongObjectPtr<UAsyncFunctionResultVoid> Result(USourceControlHelpers::UnshelveChangelist(TEXT("111")));
+			TestTrue(TEXT("Completed"), Result->bIsComplete);
+			TestTrue(TEXT("Error mentions missing changelist"), Result->Error.Contains(TEXT("changelist does not exist")));
+		});
+
+		It(TEXT("Errors when the provider cannot unshelve"), [this]()
+		{
+			FScopedFakeSourceControl Scoped;
+			FFakeChangelistData Data{ TEXT("111") };
+			Data.ShelvedFiles = { TEXT("D:/Project/Content/ShelvedFile.uasset") };
+			Scoped.GetFake().AddChangelist(MoveTemp(Data));
+			Scoped.GetFake().UnsupportedOperations = { FName("Unshelve") };
+			TStrongObjectPtr<UAsyncFunctionResultVoid> Result(USourceControlHelpers::UnshelveChangelist(TEXT("111")));
+			TestTrue(TEXT("Completed"), Result->bIsComplete);
+			TestTrue(TEXT("Error mentions the provider"), Result->Error.Contains(TEXT("provider cannot unshelve")));
+			TestEqual(TEXT("Nothing was unshelved"), Scoped.GetFake().LastUnshelvedChangelistId, FString());
+		});
+
+		It(TEXT("Errors when the changelist has no shelved files"), [this]()
+		{
+			FScopedFakeSourceControl Scoped;
+			Scoped.GetFake().AddChangelist({ TEXT("111") });
+			TStrongObjectPtr<UAsyncFunctionResultVoid> Result(USourceControlHelpers::UnshelveChangelist(TEXT("111")));
+			TestTrue(TEXT("Completed"), Result->bIsComplete);
+			TestTrue(TEXT("Error mentions no shelved files"), Result->Error.Contains(TEXT("has no shelved files")));
+			TestEqual(TEXT("Nothing was unshelved"), Scoped.GetFake().LastUnshelvedChangelistId, FString());
+		});
+
+		It(TEXT("Errors without unshelving when a shelved loaded package has unsaved changes"), [this]()
+		{
+			FScopedFakeSourceControl Scoped;
+			UPackage* DirtyPackage = CreatePackage(TEXT("/Game/SourceControlUnshelveTest/DirtyPackage"));
+			DirtyPackage->SetDirtyFlag(true);
+			ON_SCOPE_EXIT
+			{
+				DirtyPackage->SetDirtyFlag(false);
+				DirtyPackage->MarkAsGarbage();
+			};
+			FFakeChangelistData Data{ TEXT("111") };
+			Data.ShelvedFiles = {
+				FPaths::ConvertRelativePathToFull(FPackageName::LongPackageNameToFilename(DirtyPackage->GetName(), FPackageName::GetAssetPackageExtension()))
+			};
+			Scoped.GetFake().AddChangelist(MoveTemp(Data));
+			TStrongObjectPtr<UAsyncFunctionResultVoid> Result(USourceControlHelpers::UnshelveChangelist(TEXT("111")));
+			TestTrue(TEXT("Completed"), Result->bIsComplete);
+			TestTrue(TEXT("Error mentions unsaved changes"), Result->Error.Contains(TEXT("the operation would discard unsaved changes")));
+			TestEqual(TEXT("Nothing was unshelved"), Scoped.GetFake().LastUnshelvedChangelistId, FString());
+		});
+
+		It(TEXT("Includes the provider's error messages when the unshelve fails"), [this]()
+		{
+			FScopedFakeSourceControl Scoped;
+			FFakeChangelistData Data{ TEXT("111") };
+			Data.ShelvedFiles = { FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("UnshelveFile.txt")) };
+			Scoped.GetFake().AddChangelist(MoveTemp(Data));
+			Scoped.GetFake().OperationsToFail = { FName("Unshelve") };
+			Scoped.GetFake().FailureErrorMessages = { INVTEXT("p4 says no") };
+			TStrongObjectPtr<UAsyncFunctionResultVoid> Result(USourceControlHelpers::UnshelveChangelist(TEXT("111")));
+			TestTrue(TEXT("Completed"), Result->bIsComplete);
+			TestTrue(TEXT("Error mentions unshelve failure"), Result->Error.Contains(TEXT("failed to unshelve changelist 111")));
+			TestTrue(TEXT("Error includes the provider's message"), Result->Error.Contains(TEXT("p4 says no")));
+		});
+
+		It(TEXT("Includes the provider's info messages and how to recover when the unshelve fails"), [this]()
+		{
+			FScopedFakeSourceControl Scoped;
+			FFakeChangelistData Data{ TEXT("111") };
+			Data.ShelvedFiles = { FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("UnshelveFile.txt")) };
+			Scoped.GetFake().AddChangelist(MoveTemp(Data));
+			Scoped.GetFake().OperationsToFail = { FName("Unshelve") };
+			Scoped.GetFake().FailureInfoMessages = { INVTEXT("UnshelveFile.txt - can't unshelve (already opened for add)\n") };
+			TStrongObjectPtr<UAsyncFunctionResultVoid> Result(USourceControlHelpers::UnshelveChangelist(TEXT("111")));
+			TestTrue(TEXT("Completed"), Result->bIsComplete);
+			TestTrue(TEXT("Error includes the provider's info message"), Result->Error.Contains(TEXT("can't unshelve (already opened for add)\nA file")));
+			TestTrue(TEXT("Error says how to recover"), Result->Error.Contains(TEXT("revert it first")));
+			TestEqual(TEXT("Nothing was unshelved"), Scoped.GetFake().LastUnshelvedChangelistId, FString());
+		});
+
+		It(TEXT("Unshelves the shelved files into the changelist"), [this]()
+		{
+			FScopedFakeSourceControl Scoped;
+			const FString File = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("UnshelveFile.txt"));
+			FFakeChangelistData Data{ TEXT("111") };
+			Data.ShelvedFiles = { File };
+			Scoped.GetFake().AddChangelist(MoveTemp(Data));
+			TStrongObjectPtr<UAsyncFunctionResultVoid> Result(USourceControlHelpers::UnshelveChangelist(TEXT("111")));
+			TestTrue(TEXT("Completed"), Result->bIsComplete);
+			TestEqual(TEXT("No error"), Result->Error, FString());
+			TestEqual(TEXT("Unshelved changelist"), Scoped.GetFake().LastUnshelvedChangelistId, FString(TEXT("111")));
+			TestEqual(TEXT("Unshelved the shelved files"), Scoped.GetFake().LastUnshelvedFiles, TArray<FString>{ File });
+		});
+
+		It(TEXT("Errors without unshelving when a shelved file is open for add in the changelist"), [this]()
+		{
+			FScopedFakeSourceControl Scoped;
+			const FString AddedFile = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("UnshelveAddedFile.txt"));
+			const FString OtherFile = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("UnshelveOtherFile.txt"));
+			FFakeChangelistData Data{ TEXT("111") };
+			Data.Files = { AddedFile };
+			Data.ShelvedFiles = { AddedFile, OtherFile };
+			Scoped.GetFake().AddChangelist(MoveTemp(Data));
+			FFakeSourceControlStateData AddedState;
+			AddedState.bIsAdded = true;
+			Scoped.GetFake().SetStateFor(AddedFile, MoveTemp(AddedState));
+			TStrongObjectPtr<UAsyncFunctionResultVoid> Result(USourceControlHelpers::UnshelveChangelist(TEXT("111")));
+			TestTrue(TEXT("Completed"), Result->bIsComplete);
+			TestTrue(TEXT("Error mentions open for add"), Result->Error.Contains(TEXT("these files are open for add")));
+			TestTrue(TEXT("Error names the file open for add"), Result->Error.Contains(AddedFile));
+			TestFalse(TEXT("Error does not name the other file"), Result->Error.Contains(OtherFile));
+			TestEqual(TEXT("Nothing was unshelved"), Scoped.GetFake().LastUnshelvedChangelistId, FString());
+		});
+
+		It(TEXT("Errors without unshelving when a shelved file is open for add in another changelist"), [this]()
+		{
+			FScopedFakeSourceControl Scoped;
+			const FString AddedFile = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("UnshelveAddedElsewhere.txt"));
+			FFakeChangelistData Data{ TEXT("111") };
+			Data.ShelvedFiles = { AddedFile };
+			Scoped.GetFake().AddChangelist(MoveTemp(Data));
+			FFakeSourceControlStateData AddedState;
+			AddedState.bIsAdded = true;
+			Scoped.GetFake().SetStateFor(AddedFile, MoveTemp(AddedState));
+			TStrongObjectPtr<UAsyncFunctionResultVoid> Result(USourceControlHelpers::UnshelveChangelist(TEXT("111")));
+			TestTrue(TEXT("Completed"), Result->bIsComplete);
+			TestTrue(TEXT("Error names the file open for add"), Result->Error.Contains(AddedFile));
+			TestEqual(TEXT("Nothing was unshelved"), Scoped.GetFake().LastUnshelvedChangelistId, FString());
+		});
+
+		It(TEXT("Errors with the provider's reason when the unshelve succeeds for only some files"), [this]()
+		{
+			FScopedFakeSourceControl Scoped;
+			const FString File = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("UnshelvePartialFile.txt"));
+			FFakeChangelistData Data{ TEXT("111") };
+			Data.ShelvedFiles = { File };
+			Scoped.GetFake().AddChangelist(MoveTemp(Data));
+			Scoped.GetFake().PartialSuccessErrorMessages.Add(TEXT("Unshelve"), { FText::FromString(TEXT("p4 skipped a file")) });
+			TStrongObjectPtr<UAsyncFunctionResultVoid> Result(USourceControlHelpers::UnshelveChangelist(TEXT("111")));
+			TestTrue(TEXT("Completed"), Result->bIsComplete);
+			TestTrue(TEXT("Error mentions unshelve failure"), Result->Error.Contains(TEXT("failed to unshelve changelist 111")));
+			TestTrue(TEXT("Error includes the provider's message"), Result->Error.Contains(TEXT("p4 skipped a file")));
+		});
+
+		It(TEXT("Unshelves when a shelved file is open for edit in the changelist"), [this]()
+		{
+			FScopedFakeSourceControl Scoped;
+			const FString EditedFile = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("UnshelveEditedFile.txt"));
+			FFakeChangelistData Data{ TEXT("111") };
+			Data.Files = { EditedFile };
+			Data.ShelvedFiles = { EditedFile };
+			Scoped.GetFake().AddChangelist(MoveTemp(Data));
+			FFakeSourceControlStateData EditedState;
+			EditedState.bIsCheckedOut = true;
+			Scoped.GetFake().SetStateFor(EditedFile, MoveTemp(EditedState));
+			TStrongObjectPtr<UAsyncFunctionResultVoid> Result(USourceControlHelpers::UnshelveChangelist(TEXT("111")));
+			TestTrue(TEXT("Completed"), Result->bIsComplete);
+			TestEqual(TEXT("No error"), Result->Error, FString());
+			TestEqual(TEXT("Unshelved the shelved file"), Scoped.GetFake().LastUnshelvedFiles, TArray<FString>{ EditedFile });
+		});
+
+		It(TEXT("Says how to recover when the provider refuses a file open in the changelist without a reason"), [this]()
+		{
+			FScopedFakeSourceControl Scoped;
+			const FString EditedFile = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("UnshelveEditedFile.txt"));
+			FFakeChangelistData Data{ TEXT("111") };
+			Data.Files = { EditedFile };
+			Data.ShelvedFiles = { EditedFile };
+			Scoped.GetFake().AddChangelist(MoveTemp(Data));
+			Scoped.GetFake().OperationsToFail = { FName("Unshelve") };
+			TStrongObjectPtr<UAsyncFunctionResultVoid> Result(USourceControlHelpers::UnshelveChangelist(TEXT("111")));
+			TestTrue(TEXT("Completed"), Result->bIsComplete);
+			TestTrue(TEXT("Error mentions unshelve failure"), Result->Error.StartsWith(TEXT("failed to unshelve changelist 111\nA file")));
+			TestTrue(TEXT("Error says how to recover"), Result->Error.Contains(TEXT("revert it first")));
+			TestEqual(TEXT("Nothing was unshelved"), Scoped.GetFake().LastUnshelvedChangelistId, FString());
+		});
+	});
+
+	Describe(TEXT("DeleteShelvedFiles"), [this]()
+	{
+		It(TEXT("Errors when the changelist identifier is empty"), [this]()
+		{
+			FScopedFakeSourceControl Scoped;
+			TStrongObjectPtr<UAsyncFunctionResultVoid> Result(USourceControlHelpers::DeleteShelvedFiles(TEXT("")));
+			TestTrue(TEXT("Completed"), Result->bIsComplete);
+			TestTrue(TEXT("Error mentions identifier"), Result->Error.Contains(TEXT("identifier must not be empty")));
+		});
+
+		It(TEXT("Errors when the changelist does not exist"), [this]()
+		{
+			FScopedFakeSourceControl Scoped;
+			TStrongObjectPtr<UAsyncFunctionResultVoid> Result(USourceControlHelpers::DeleteShelvedFiles(TEXT("111")));
+			TestTrue(TEXT("Completed"), Result->bIsComplete);
+			TestTrue(TEXT("Error mentions missing changelist"), Result->Error.Contains(TEXT("changelist does not exist")));
+		});
+
+		It(TEXT("Errors when the provider cannot delete shelved files"), [this]()
+		{
+			FScopedFakeSourceControl Scoped;
+			FFakeChangelistData Data{ TEXT("111") };
+			Data.ShelvedFiles = { TEXT("D:/Project/Content/ShelvedFile.uasset") };
+			Scoped.GetFake().AddChangelist(MoveTemp(Data));
+			Scoped.GetFake().UnsupportedOperations = { FName("DeleteShelved") };
+			TStrongObjectPtr<UAsyncFunctionResultVoid> Result(USourceControlHelpers::DeleteShelvedFiles(TEXT("111")));
+			TestTrue(TEXT("Completed"), Result->bIsComplete);
+			TestTrue(TEXT("Error mentions the provider"), Result->Error.Contains(TEXT("provider cannot delete shelved files")));
+			TestEqual(TEXT("Nothing was deleted"), Scoped.GetFake().LastDeletedShelvedChangelistId, FString());
+		});
+
+		It(TEXT("Errors when the changelist has no shelved files"), [this]()
+		{
+			FScopedFakeSourceControl Scoped;
+			Scoped.GetFake().AddChangelist({ TEXT("111") });
+			TStrongObjectPtr<UAsyncFunctionResultVoid> Result(USourceControlHelpers::DeleteShelvedFiles(TEXT("111")));
+			TestTrue(TEXT("Completed"), Result->bIsComplete);
+			TestTrue(TEXT("Error mentions no shelved files"), Result->Error.Contains(TEXT("has no shelved files")));
+			TestEqual(TEXT("Nothing was deleted"), Scoped.GetFake().LastDeletedShelvedChangelistId, FString());
+		});
+
+		It(TEXT("Includes the provider's error messages when the async operation fails"), [this]()
+		{
+			FScopedFakeSourceControl Scoped;
+			FFakeChangelistData Data{ TEXT("111") };
+			Data.ShelvedFiles = { TEXT("D:/Project/Content/ShelvedFileA.uasset"), TEXT("D:/Project/Content/ShelvedFileB.uasset") };
+			Scoped.GetFake().AddChangelist(MoveTemp(Data));
+			Scoped.GetFake().bAsyncOperationFails = true;
+			Scoped.GetFake().FailureErrorMessages = { INVTEXT("p4 says no") };
+			TStrongObjectPtr<UAsyncFunctionResultVoid> Result(USourceControlHelpers::DeleteShelvedFiles(TEXT("111")));
+			TestTrue(TEXT("Completed"), Result->bIsComplete);
+			TestTrue(TEXT("Error mentions delete failure"), Result->Error.Contains(TEXT("failed to delete the shelved files of changelist 111")));
+			TestTrue(TEXT("Error includes the provider's message"), Result->Error.Contains(TEXT("p4 says no")));
+		});
+
+		It(TEXT("Errors with the provider's reason when the delete succeeds for only some files"), [this]()
+		{
+			FScopedFakeSourceControl Scoped;
+			FFakeChangelistData Data{ TEXT("111") };
+			Data.ShelvedFiles = { TEXT("D:/Project/Content/ShelvedFileA.uasset"), TEXT("D:/Project/Content/ShelvedFileB.uasset") };
+			Scoped.GetFake().AddChangelist(MoveTemp(Data));
+			Scoped.GetFake().PartialSuccessErrorMessages.Add(TEXT("DeleteShelved"), { FText::FromString(TEXT("p4 skipped a file")) });
+			TStrongObjectPtr<UAsyncFunctionResultVoid> Result(USourceControlHelpers::DeleteShelvedFiles(TEXT("111")));
+			TestTrue(TEXT("Completed"), Result->bIsComplete);
+			TestTrue(TEXT("Error mentions delete failure"), Result->Error.Contains(TEXT("failed to delete the shelved files of changelist 111")));
+			TestTrue(TEXT("Error includes the provider's message"), Result->Error.Contains(TEXT("p4 skipped a file")));
+		});
+
+		It(TEXT("Deletes every shelved file of the changelist"), [this]()
+		{
+			FScopedFakeSourceControl Scoped;
+			const FString FileA = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("ShelvedFileA.txt"));
+			const FString FileB = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("ShelvedFileB.txt"));
+			FFakeChangelistData Data{ TEXT("111") };
+			Data.ShelvedFiles = { FileA, FileB };
+			Scoped.GetFake().AddChangelist(MoveTemp(Data));
+			TStrongObjectPtr<UAsyncFunctionResultVoid> Result(USourceControlHelpers::DeleteShelvedFiles(TEXT("111")));
+			TestTrue(TEXT("Completed"), Result->bIsComplete);
+			TestEqual(TEXT("No error"), Result->Error, FString());
+			TestEqual(TEXT("Deleted from changelist"), Scoped.GetFake().LastDeletedShelvedChangelistId, FString(TEXT("111")));
+			TestEqual(TEXT("Deleted the shelved files by name"), Scoped.GetFake().LastDeletedShelvedFiles, TArray<FString>{ FileA, FileB });
+		});
+	});
+
 	Describe(TEXT("ListSubmittedChangelists"), [this]()
 	{
 		It(TEXT("Errors when the length is not positive"), [this]()
@@ -2852,6 +3262,9 @@ void FSourceControlHelpersSpec::Define()
 				TEXT("CreateChangelist"),
 				TEXT("MoveFilesToChangelist"),
 				TEXT("EditChangelistDescription"),
+				TEXT("ShelveChangelist"),
+				TEXT("UnshelveChangelist"),
+				TEXT("DeleteShelvedFiles"),
 				TEXT("ValidateChangelist"),
 				TEXT("ListSubmittedChangelists"),
 				TEXT("QueryChangelistDetails"),

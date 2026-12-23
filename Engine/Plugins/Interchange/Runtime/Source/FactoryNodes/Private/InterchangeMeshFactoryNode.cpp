@@ -3,10 +3,14 @@
 
 #include "InterchangeMeshFactoryNode.h"
 #include "Engine/StaticMesh.h"
-#include "Engine/StaticMeshSourceData.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/SkinnedAssetCommon.h"
 #include <string>
+
+#if WITH_EDITOR
+#include "Engine/StaticMeshSourceData.h"
+#include "StaticMeshEditorData.h"
+#endif
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(InterchangeMeshFactoryNode)
 
@@ -31,11 +35,11 @@ if (GetAttribute<AttributeType>(Macro_Custom##AttributeName##Key.Key, ValueData)
 	}																				\
 	else if (UStaticMesh* StaticMesh = Cast<UStaticMesh>(Asset))					\
 	{																				\
-		for(int32 LodIndex = 0; LodIndex < StaticMesh->GetNumSourceModels(); ++LodIndex) \
+		for(int32 LodIndex = 0; LodIndex < StaticMesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels(); ++LodIndex) \
 		{																			\
-			if (StaticMesh->IsSourceModelValid(LodIndex))							\
+			if (StaticMesh->GetPartial<FStaticMeshEditorData>().IsSourceModelValid(LodIndex))							\
 			{																		\
-				StaticMesh->GetSourceModel(LodIndex).BuildSettings.PropertyName = ValueData;	\
+				StaticMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(LodIndex).BuildSettings.PropertyName = ValueData;	\
 				bResult = true;														\
 			}																		\
 		}																			\
@@ -46,9 +50,9 @@ return bResult;
 #define IMPLEMENT_MESH_BUILD_ASSET_TO_VALUE(AttributeName, AttributeType, PropertyName)	\
 if (UStaticMesh* StaticMesh = Cast<UStaticMesh>(Asset))								\
 {																					\
-	if (StaticMesh->GetNumSourceModels() > 0)										\
+	if (StaticMesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels() > 0)										\
 	{																				\
-		return SetAttribute<AttributeType>(Macro_Custom##AttributeName##Key.Key, StaticMesh->GetSourceModel(0).BuildSettings.PropertyName);	\
+		return SetAttribute<AttributeType>(Macro_Custom##AttributeName##Key.Key, StaticMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(0).BuildSettings.PropertyName);	\
 	}																				\
 }																					\
 else if (USkeletalMesh* SkeletalMesh = Cast<USkeletalMesh>(Asset))					\

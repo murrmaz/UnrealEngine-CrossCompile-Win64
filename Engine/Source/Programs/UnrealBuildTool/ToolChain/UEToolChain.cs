@@ -409,6 +409,10 @@ namespace UnrealBuildTool
 				rootPaths[CppRootPathFolder.EngineGenerated] = engineGenerated;
 				rootPaths[CppRootPathFolder.EngineIntermediateNoArch] = engineIntermediateNoArch;
 				rootPaths[CppRootPathFolder.EngineIntermediate] = engineIntermediate;
+				if (Unreal.WritableEngineDirectory != Unreal.EngineDirectory)
+				{
+					rootPaths.AddExtraPath((CppRootPaths.WritableEngineRootId, Unreal.WritableEngineDirectory.FullName));
+				}
 			}
 
 			// Modules and binaries merge these into their root paths when needed

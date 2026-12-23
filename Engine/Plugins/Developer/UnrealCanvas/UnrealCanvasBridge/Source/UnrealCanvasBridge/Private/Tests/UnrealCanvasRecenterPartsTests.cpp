@@ -11,6 +11,7 @@
 #include "GeometryScript/MeshPrimitiveFunctions.h"
 #include "MeshDescription.h"
 #include "StaticMeshAttributes.h"
+#include "StaticMeshEditorData.h"
 #include "UDynamicMesh.h"
 #include "UObject/Package.h"
 
@@ -23,7 +24,7 @@ namespace UE::UnrealCanvasBridge::RecenterPartsTests
 		UGeometryScriptLibrary_MeshPrimitiveFunctions::AppendBox(Dynamic, FGeometryScriptPrimitiveOptions(), FTransform(Center),
 			Size, Size, Size, 0, 0, 0, EGeometryScriptPrimitiveOriginMode::Center);
 		UStaticMesh* Mesh = NewObject<UStaticMesh>(GetTransientPackage(), NAME_None, RF_Transient);
-		Mesh->SetNumSourceModels(1);
+		Mesh->GetPartial<FStaticMeshEditorData>().SetNumSourceModels(1);
 		FGeometryScriptCopyMeshToAssetOptions Options;
 		Options.bEmitTransaction = false;
 		EGeometryScriptOutcomePins Outcome;
@@ -34,7 +35,7 @@ namespace UE::UnrealCanvasBridge::RecenterPartsTests
 	static FBox SourceBounds(UStaticMesh* Mesh)
 	{
 		FBox Bounds(ForceInit);
-		if (const FMeshDescription* Description = Mesh->GetMeshDescription(0))
+		if (const FMeshDescription* Description = Mesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0))
 		{
 			FStaticMeshConstAttributes Attributes(*Description);
 			TVertexAttributesConstRef<FVector3f> Positions = Attributes.GetVertexPositions();

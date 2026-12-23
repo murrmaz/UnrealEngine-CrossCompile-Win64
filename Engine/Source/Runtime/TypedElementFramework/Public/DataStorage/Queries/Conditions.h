@@ -122,7 +122,11 @@ namespace Queries
 	template<typename T>
 	concept TAnyDataColumnType = TDataColumnType<T> || TDataDynamicColumnType<T>;
 
-	/** How a row has to take part in a relation to match. Only IsIn can be checked per table, the others need a check per row. */
+	/**
+	 * How a row has to take part in a relation to match. IsIn is checked per table, all other matches need a check per row.
+	 * SubjectOf and ObjectOf are pinned to a specific counterpart row. HasObjects and HasSubjects, and their hierarchy aliases
+	 * HasParents and HasChildren, match any counterpart.
+	 */
 	enum class ERelationMatch : uint8
 	{
 		/** Participates in any role. */
@@ -135,9 +139,9 @@ namespace Queries
 		HasObjects,
 		/** Has at least one subject in this relation, so the row is an object of something. */
 		HasSubjects,
-		/** Is a descendant of a specific reference row. Hierarchies only. */
+		/** Is a descendant of a specific reference row. Only for relation types that form a hierarchy. */
 		DescendantOf,
-		/** Is an ancestor of a specific reference row. Hierarchies only. */
+		/** Is an ancestor of a specific reference row. Only for relation types that form a hierarchy. */
 		AncestorOf,
 		/** Alias for HasObjects, named for hierarchies. */
 		HasParents = HasObjects,
@@ -145,63 +149,142 @@ namespace Queries
 		HasChildren = HasSubjects
 	};
 
-	/** Identifies a relation type either by its registered name or by its handle. */
+	/** Whether DescendantOf and AncestorOf also match the reference row itself. */
+	enum class ERelationIncludeSelf : uint8
+	{
+		No,
+		Yes
+	};
+
+	/** The data every TRelation holds, so the general template and the compile-time name specialization have the same members. */
 	struct FRelationBase
 	{
-		/** Compile-time marker required by TRelationSelectorType. */
-		using RelationMarker = void;
-
 		/** Name the relation type was registered under. Only used when RelationType isn't set. */
 		FName RelationName = NAME_None;
 		RelationTypeHandle RelationType = InvalidRelationTypeHandle;
-
-	protected:
-		FRelationBase() = default;
-		explicit FRelationBase(const FName& InRelationName)
-			: RelationName(InRelationName)
-		{
-		}
-		explicit FRelationBase(RelationTypeHandle InRelationType)
-			: RelationType(InRelationType)
-		{
-		}
+		/** The counterpart row for SubjectOf and ObjectOf, or the reference row for DescendantOf and AncestorOf. */
+		RowHandle TargetRow = InvalidRowHandle;
+		/** Only used by DescendantOf and AncestorOf. */
+		ERelationIncludeSelf IncludeSelf = ERelationIncludeSelf::No;
 	};
 
 	/**
-	 * Describes a relation the same way TColumn describes a column, for instance to make a relation part of a table's composition.
+	 * Describes a relation the same way TColumn describes a column. It only holds the description, what is done with it depends on where
+	 * it's used, such as a table's composition, a column change or a query.
+	 *
 	 * Usage:
 	 *   TRelation(FName("ChildOf"))
 	 *   TRelation(ChildOfHandle)
+	 *   TRelation<ERelationMatch::SubjectOf>(FName("ChildOf"), ObjectRow)
+	 *   TRelation<ERelationMatch::ObjectOf>(FName("ChildOf"), SubjectRow)
+	 *   TRelation<ERelationMatch::HasObjects>(FName("ChildOf")) for a row with any objects, so a subject.
+	 *   TRelation<ERelationMatch::HasSubjects>(FName("ChildOf")) for a row with any subjects, so an object.
+	 *   TRelation<ERelationMatch::DescendantOf>(FName("ChildOf"), AncestorRow, ERelationIncludeSelf::No)
+	 *   TRelation<ERelationMatch::AncestorOf>(FName("ChildOf"), DescendantRow, ERelationIncludeSelf::No)
+	 *   TRelation<ERelationMatch::HasParents>(FName("ChildOf")), an alias for HasObjects.
+	 *   TRelation<ERelationMatch::HasChildren>(FName("ChildOf")), an alias for HasSubjects.
 	 *   TRelation<ERelationMatch::IsIn, "ChildOf">()
+	 *   TRelation<ERelationMatch::SubjectOf, "ChildOf">(ObjectRow)
+	 *   TRelation<ERelationMatch::HasObjects, "ChildOf">()
+	 * Every form that takes a name also takes a RelationTypeHandle.
 	 */
 	template<ERelationMatch MatchType = ERelationMatch::IsIn, TVariantName Name = TVariantName<0>()>
 	struct TRelation final : public FRelationBase
 	{
+		/** Compile-time marker required by TRelationSelectorType. */
+		using RelationMarker = void;
 		static constexpr ERelationMatch RelationMatch = MatchType;
 
+		/** IsIn: runtime relation name. */
 		explicit TRelation(const FName& InRelationName) requires (MatchType == ERelationMatch::IsIn)
-			: FRelationBase(InRelationName)
+			: FRelationBase{ .RelationName = InRelationName }
 		{
 		}
 
+		/** IsIn: pre-resolved handle. */
 		explicit TRelation(RelationTypeHandle InRelationType) requires (MatchType == ERelationMatch::IsIn)
-			: FRelationBase(InRelationType)
+			: FRelationBase{ .RelationType = InRelationType }
+		{
+		}
+
+		/** SubjectOf or ObjectOf: runtime relation name, pinned counterpart row. */
+		TRelation(const FName& InRelationName, RowHandle InTargetRow)
+			requires (MatchType == ERelationMatch::SubjectOf || MatchType == ERelationMatch::ObjectOf)
+			: FRelationBase{ .RelationName = InRelationName, .TargetRow = InTargetRow }
+		{
+		}
+
+		/** SubjectOf or ObjectOf: pre-resolved handle, pinned counterpart row. */
+		TRelation(RelationTypeHandle InRelationType, RowHandle InTargetRow)
+			requires (MatchType == ERelationMatch::SubjectOf || MatchType == ERelationMatch::ObjectOf)
+			: FRelationBase{ .RelationType = InRelationType, .TargetRow = InTargetRow }
+		{
+		}
+
+		/** HasObjects or HasSubjects: runtime relation name, any counterpart. */
+		explicit TRelation(const FName& InRelationName)
+			requires (MatchType == ERelationMatch::HasObjects || MatchType == ERelationMatch::HasSubjects)
+			: FRelationBase{ .RelationName = InRelationName }
+		{
+		}
+
+		/** HasObjects or HasSubjects: pre-resolved handle, any counterpart. */
+		explicit TRelation(RelationTypeHandle InRelationType)
+			requires (MatchType == ERelationMatch::HasObjects || MatchType == ERelationMatch::HasSubjects)
+			: FRelationBase{ .RelationType = InRelationType }
+		{
+		}
+
+		/** DescendantOf or AncestorOf: runtime relation name, reference row, optional self-inclusion. */
+		TRelation(const FName& InRelationName, RowHandle ReferenceRow, ERelationIncludeSelf InIncludeSelf)
+			requires (MatchType == ERelationMatch::DescendantOf || MatchType == ERelationMatch::AncestorOf)
+			: FRelationBase{ .RelationName = InRelationName, .TargetRow = ReferenceRow, .IncludeSelf = InIncludeSelf }
+		{
+		}
+
+		/** DescendantOf or AncestorOf: pre-resolved handle, reference row, optional self-inclusion. */
+		TRelation(RelationTypeHandle InRelationType, RowHandle ReferenceRow, ERelationIncludeSelf InIncludeSelf)
+			requires (MatchType == ERelationMatch::DescendantOf || MatchType == ERelationMatch::AncestorOf)
+			: FRelationBase{ .RelationType = InRelationType, .TargetRow = ReferenceRow, .IncludeSelf = InIncludeSelf }
 		{
 		}
 	};
 
+	/** Compile-time name partial specialization. RelationType is always unset, the relation type is looked up by name. */
 	template<ERelationMatch MatchType, TVariantName Name> requires (decltype(Name)::Size > 0)
 	struct TRelation<MatchType, Name> final : public FRelationBase
 	{
+		/** Compile-time marker required by TRelationSelectorType. */
+		using RelationMarker = void;
 		static constexpr ERelationMatch RelationMatch = MatchType;
 
-		TRelation() requires (MatchType == ERelationMatch::IsIn)
-			: FRelationBase([]()
-				{
-					static FName StaticName = Name.GetName();
-					return StaticName;
-				}())
+		/** IsIn, HasObjects or HasSubjects. */
+		TRelation()
+			requires (MatchType == ERelationMatch::IsIn || MatchType == ERelationMatch::HasObjects
+				|| MatchType == ERelationMatch::HasSubjects)
+			: FRelationBase{ .RelationName = GetStaticName() }
 		{
+		}
+
+		/** SubjectOf or ObjectOf: pinned counterpart row. */
+		explicit TRelation(RowHandle InTargetRow)
+			requires (MatchType == ERelationMatch::SubjectOf || MatchType == ERelationMatch::ObjectOf)
+			: FRelationBase{ .RelationName = GetStaticName(), .TargetRow = InTargetRow }
+		{
+		}
+
+		/** DescendantOf or AncestorOf: reference row, optional self-inclusion. */
+		TRelation(RowHandle ReferenceRow, ERelationIncludeSelf InIncludeSelf)
+			requires (MatchType == ERelationMatch::DescendantOf || MatchType == ERelationMatch::AncestorOf)
+			: FRelationBase{ .RelationName = GetStaticName(), .TargetRow = ReferenceRow, .IncludeSelf = InIncludeSelf }
+		{
+		}
+
+	private:
+		static FName GetStaticName()
+		{
+			static const FName StaticName = Name.GetName();
+			return StaticName;
 		}
 	};
 	TRelation(const FName&) -> TRelation<ERelationMatch::IsIn>;

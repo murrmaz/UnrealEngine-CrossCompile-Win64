@@ -219,6 +219,12 @@ void FRendererModule::ShutdownModule()
 	void CleanupOcclusionSubmittedFence();
 	CleanupOcclusionSubmittedFence();
 
+	// This module is deleted after shutdown: scenes still alive stop pointing at it, and their release later leaves it alone.
+	for (FSceneInterface* Scene : AllocatedScenes.Array())
+	{
+		DetachScene(*Scene->GetRenderScene());
+	}
+
 	// The create function belongs to whoever registered it; only this module's own pointer is cleared.
 	SetRendererModule(nullptr);
 }

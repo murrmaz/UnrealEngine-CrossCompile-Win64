@@ -3,6 +3,7 @@
 
 #if WITH_LOW_LEVEL_TESTS
 
+#include "Nanite/NaniteFixupChunk.h"
 #include "ProfilingDebugging/ResourceSize.h"
 #include "Rendering/NaniteResourceData.h"
 #include "Serialization/MemoryReader.h"
@@ -455,6 +456,53 @@ TEST_CASE("RenderAssets::Nanite::Static mesh Nanite data", "[RenderAssets][Nanit
 		FResourceSizeEx Size(EResourceSizeMode::Exclusive);
 		Data.GetResourceSizeEx(Size);
 		CHECK(Size.GetDedicatedSystemMemoryBytes() >= sizeof(Data.Resources) + Data.Resources.RootData.GetAllocatedSize() + Data.Resources.PageStreamingStates.GetAllocatedSize());
+	}
+}
+
+// The builder writes packed clusters and fixup chunks into streaming pages; a cooked game's streaming manager and shaders read
+// them back with the same layout, so a changed bit position or struct size breaks every cooked Nanite mesh.
+TEST_CASE("RenderAssets::Nanite::Page data layout", "[RenderAssets][Nanite]")
+{
+	SECTION("A packed cluster is the float4s the shaders read, with the flags word where the streaming manager patches it")
+	{
+		static_assert(sizeof(Nanite::FPackedCluster) == NANITE_NUM_PACKED_CLUSTER_FLOAT4S * 16, "The shaders read a packed cluster as this many float4s");
+
+		// The streaming manager sets the ray tracing leaf bit in the flags word, the w component of the fifth float4
+		CHECK(STRUCT_OFFSET(Nanite::FPackedCluster, Flags_NumClusterBoneInfluences) == 4 * 16 + 12);
+	}
+
+	SECTION("Fixup chunk parts follow the header in order")
+	{
+		// Header 24 bytes, group fixups 16, part fixups 12, parent fixups 10, hierarchy locations 4, reconsider pages 2, cluster indices 1.
+		// An even number of parent fixups keeps the hierarchy locations after them 4-byte aligned.
+		const uint32 NumGroupFixups = 1, NumPartFixups = 2, NumParentFixups = 2, NumHierarchyLocations = 3, NumReconsiderPages = 2, NumClusterIndices = 5;
+		const uint32 Size = Nanite::FFixupChunk::GetSize(NumGroupFixups, NumPartFixups, NumParentFixups, NumHierarchyLocations, NumReconsiderPages, NumClusterIndices);
+		CHECK(Size == 24 + 1 * 16 + 2 * 12 + 2 * 10 + 3 * 4 + 2 * 2 + 5 * 1);
+
+		TArray<uint8> Bytes;
+		Bytes.SetNumZeroed(Size);
+		Nanite::FFixupChunk& Chunk = *reinterpret_cast<Nanite::FFixupChunk*>(Bytes.GetData());
+		Chunk.Header.NumGroupFixups = NumGroupFixups;
+		Chunk.Header.NumPartFixups = NumPartFixups;
+		Chunk.Header.NumParentFixups = NumParentFixups;
+		Chunk.Header.NumHierarchyLocations = NumHierarchyLocations;
+		Chunk.Header.NumReconsiderPages = NumReconsiderPages;
+		Chunk.Header.NumClusterIndices = NumClusterIndices;
+		CHECK(Chunk.GetSize() == Size);
+
+		const uint8* Base = Bytes.GetData();
+		CHECK(reinterpret_cast<const uint8*>(&Chunk.GetGroupFixup(0)) == Base + 24);
+		CHECK(reinterpret_cast<const uint8*>(&Chunk.GetPartFixup(1)) == Base + 24 + 16 + 12);
+		CHECK(reinterpret_cast<const uint8*>(&Chunk.GetParentFixup(1)) == Base + 24 + 16 + 24 + 10);
+		CHECK(reinterpret_cast<const uint8*>(&Chunk.GetHierarchyLocation(2)) == Base + 24 + 16 + 24 + 20 + 8);
+		CHECK(reinterpret_cast<const uint8*>(&Chunk.GetReconsiderPageIndex(1)) == Base + 24 + 16 + 24 + 20 + 12 + 2);
+		CHECK(&Chunk.GetClusterIndex(NumClusterIndices - 1) == Base + Size - 1);
+
+		// The streaming manager reads the child index from the low bits and the node index above them
+		Nanite::FFixupChunk::FHierarchyLocation Location;
+		Location.ChildIndex_NodeIndex = (1234u << NANITE_MAX_BVH_NODE_FANOUT_BITS) | (NANITE_MAX_BVH_NODE_FANOUT - 1);
+		CHECK(Location.GetNodeIndex() == 1234);
+		CHECK(Location.GetChildIndex() == NANITE_MAX_BVH_NODE_FANOUT - 1);
 	}
 }
 

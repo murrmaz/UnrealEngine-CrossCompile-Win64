@@ -87,9 +87,12 @@ struct FNavigableContentViewSavedSettings
 	bool bShowDependencies = true;
 
 	UPROPERTY()
+	bool bShowCollections = true;
+
+	UPROPERTY()
 	bool bShowAllFolder = false;
 
-	/** The sections of the navigation tree, which their headings collapse: the favorites, the folders and the read-only folders */
+	/** The sections of the navigation tree, which their headings collapse: the favorites, the tree, the read-only tree and the collections */
 	UPROPERTY()
 	bool bFavoritesSectionExpanded = true;
 
@@ -98,6 +101,9 @@ struct FNavigableContentViewSavedSettings
 
 	UPROPERTY()
 	bool bReadOnlyTreeSectionExpanded = true;
+
+	UPROPERTY()
+	bool bCollectionsSectionExpanded = true;
 
 	/** The toggles of the Sources and Details panels */
 	UPROPERTY()

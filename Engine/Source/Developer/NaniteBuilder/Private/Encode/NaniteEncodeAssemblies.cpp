@@ -7,7 +7,7 @@
 #include "Matrix3x4.h"
 #include "NaniteDefinitions.h"
 #include "NaniteEncodeShared.h"
-#include "Rendering/NaniteResources.h"
+#include "Rendering/NaniteResourceData.h"
 
 namespace Nanite
 {

@@ -29,6 +29,7 @@
 #include "Rendering/NaniteResources.h"
 #include "StaticMeshEditorSubsystem.h"
 #include "StaticMeshCompiler.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshEngineData.h"
 #include "StaticMeshToolset.h"
 #include "Subsystems/EditorAssetSubsystem.h"
@@ -62,7 +63,7 @@ namespace StaticMeshToolsetTest
 		{
 			GCardRepresentationAsyncQueue->BlockUntilBuildComplete(Mesh, /*bWarnIfBlocked=*/false);
 		}
-		Mesh->SetNumSourceModels(0);
+		Mesh->GetPartial<FStaticMeshEditorData>().SetNumSourceModels(0);
 	}
 
 	// Returns the StaticMesh among a completed import's assets, which come in no particular
@@ -408,7 +409,7 @@ void FStaticMeshToolsetSpec::Define()
 						if (TestNotNull(TEXT("Import succeeds"), Mesh))
 						{
 							TestEqual(TEXT("Recompute normals follows the option"),
-								Mesh->GetSourceModel(0).BuildSettings.bRecomputeNormals, bRecompute);
+								Mesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(0).BuildSettings.bRecomputeNormals, bRecompute);
 						}
 					});
 			}
@@ -475,7 +476,7 @@ void FStaticMeshToolsetSpec::Define()
 				{
 					const UBodySetup* BodySetup = Mesh->GetPartial<FStaticMeshEngineData>().GetBodySetup();
 					TestEqual(TEXT("Collision follows the project"), BodySetup ? BodySetup->AggGeom.GetElementCount() : 0, 0);
-					TestFalse(TEXT("Recompute normals follows the project"), Mesh->GetSourceModel(0).BuildSettings.bRecomputeNormals);
+					TestFalse(TEXT("Recompute normals follows the project"), Mesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(0).BuildSettings.bRecomputeNormals);
 				}
 			});
 			WaitForImportThen(Overridden, [this](UAsyncImportResult* Result)
@@ -485,7 +486,7 @@ void FStaticMeshToolsetSpec::Define()
 				{
 					const UBodySetup* BodySetup = Mesh->GetPartial<FStaticMeshEngineData>().GetBodySetup();
 					TestTrue(TEXT("Collision follows the option"), BodySetup && BodySetup->AggGeom.GetElementCount() > 0);
-					TestTrue(TEXT("Recompute normals follows the option"), Mesh->GetSourceModel(0).BuildSettings.bRecomputeNormals);
+					TestTrue(TEXT("Recompute normals follows the option"), Mesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(0).BuildSettings.bRecomputeNormals);
 				}
 			});
 		});
@@ -1433,7 +1434,7 @@ void FStaticMeshToolsetSpec::Define()
 			});
 			TestEqual(TEXT("GenerateLods refused"), LodCount, 0);
 			TestTrue(TEXT("GenerateLods reports the asset is read-only"), Error.Contains(TEXT("read-only")));
-			TestEqual(TEXT("No LODs added"), Mesh->GetNumSourceModels(), 0);
+			TestEqual(TEXT("No LODs added"), Mesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels(), 0);
 		});
 
 		It(TEXT("assigns a read-only material to a writable mesh"), [this]()

@@ -5,6 +5,7 @@
 #include "Engine/StaticMeshSourceData.h"
 #include "Misc/AutomationTest.h"
 #include "StaticMeshDescription.h"
+#include "StaticMeshEditorData.h"
 #include "UObject/Package.h"
 #include "UObject/UnrealType.h"
 
@@ -101,30 +102,30 @@ bool FStaticMeshSourceModelFunctionsTest::RunTest(const FString& Parameters)
 	FCall Grow(SetNumSourceModels);
 	Grow.Set<FIntProperty>(TEXT("Num"), 3);
 	Grow.Run(Mesh);
-	UTEST_EQUAL(TEXT("Calling SetNumSourceModels with 3 gives the mesh three source models"), Mesh->GetNumSourceModels(), 3);
-	UTEST_EQUAL(TEXT("A source model it adds is reduced from LOD 0"), Mesh->GetSourceModel(2).ReductionSettings.BaseLODModel, 0);
+	UTEST_EQUAL(TEXT("Calling SetNumSourceModels with 3 gives the mesh three source models"), Mesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels(), 3);
+	UTEST_EQUAL(TEXT("A source model it adds is reduced from LOD 0"), Mesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(2).ReductionSettings.BaseLODModel, 0);
 
 	FCall Shrink(SetNumSourceModels);
 	Shrink.Set<FIntProperty>(TEXT("Num"), 1);
 	Shrink.Run(Mesh);
-	UTEST_EQUAL(TEXT("Calling SetNumSourceModels with 1 removes the others"), Mesh->GetNumSourceModels(), 1);
+	UTEST_EQUAL(TEXT("Calling SetNumSourceModels with 1 removes the others"), Mesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels(), 1);
 
 	UStaticMeshDescription* StaticMeshDescription = UStaticMesh::CreateStaticMeshDescription();
 	const FPolygonGroupID PolygonGroupID = StaticMeshDescription->CreatePolygonGroup();
 	FPolygonID PolygonIDs[6];
 	StaticMeshDescription->CreateCube(FVector::ZeroVector, FVector(50.0), PolygonGroupID,
 		PolygonIDs[0], PolygonIDs[1], PolygonIDs[2], PolygonIDs[3], PolygonIDs[4], PolygonIDs[5]);
-	*Mesh->CreateMeshDescription(0) = StaticMeshDescription->GetMeshDescription();
+	*Mesh->GetPartial<FStaticMeshEditorData>().CreateMeshDescription(0) = StaticMeshDescription->GetMeshDescription();
 	UStaticMesh::FCommitMeshDescriptionParams CommitParams;
 	CommitParams.bMarkPackageDirty = false;
-	Mesh->CommitMeshDescription(0, CommitParams);
+	Mesh->GetPartial<FStaticMeshEditorData>().CommitMeshDescription(0, CommitParams);
 
 	FCall Get(GetStaticMeshDescription);
 	Get.Set<FIntProperty>(TEXT("LODIndex"), 0);
 	Get.Run(Mesh);
 	const UStaticMeshDescription* Result = Cast<UStaticMeshDescription>(Get.GetReturnObject());
 	UTEST_NOT_NULL(TEXT("Calling GetStaticMeshDescription for LOD 0 returns a description"), Result);
-	UTEST_TRUE(TEXT("It is the description the source model caches"), Result == Mesh->GetSourceModel(0).GetCachedStaticMeshDescription());
+	UTEST_TRUE(TEXT("It is the description the source model caches"), Result == Mesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(0).GetCachedStaticMeshDescription());
 	UTEST_EQUAL(TEXT("It has the cube's six polygons"), Result->GetMeshDescription().Polygons().Num(), 6);
 
 	// A non-null return value before the call shows that the call wrote the null

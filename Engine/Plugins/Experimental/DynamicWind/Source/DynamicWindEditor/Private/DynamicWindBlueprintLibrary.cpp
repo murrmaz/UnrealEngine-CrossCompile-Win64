@@ -9,6 +9,7 @@
 #include "SkeletalMeshAttributes.h"
 #include "SkeletalMeshTypes.h"
 #include "StaticMeshAttributes.h"
+#include "StaticMeshEditorData.h"
 #include "Animation/Skeleton.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/SkinnedAssetCommon.h"
@@ -68,9 +69,9 @@ bool UDynamicWindBlueprintLibrary::ConvertPivotPainterTreeToSkeletalMesh(
 
 	// Try hi-res mesh first, fall back to LOD 0.
 	FMeshDescription MeshDescription; 
-	if (!TreeStaticMesh->CloneHiResMeshDescription(MeshDescription))
+	if (!TreeStaticMesh->GetPartial<FStaticMeshEditorData>().CloneHiResMeshDescription(MeshDescription))
 	{
-		if (!TreeStaticMesh->CloneMeshDescription(0, MeshDescription))
+		if (!TreeStaticMesh->GetPartial<FStaticMeshEditorData>().CloneMeshDescription(0, MeshDescription))
 		{
 			UE_LOGF(LogDynamicWindBlueprintLibrary, Error, "No valid geometry found on tree mesh");
 			return false;

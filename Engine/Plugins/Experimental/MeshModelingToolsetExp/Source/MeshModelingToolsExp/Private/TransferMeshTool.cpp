@@ -16,6 +16,10 @@
 #include "ShapeApproximation/SimpleShapeSet3.h"
 #include "Engine/StaticMesh.h"
 
+#if WITH_EDITOR
+#include "StaticMeshEditorData.h"
+#endif
+
 #include UE_INLINE_GENERATED_CPP_BY_NAME(TransferMeshTool)
 
 using namespace UE::Geometry;
@@ -71,10 +75,10 @@ void UTransferMeshTool::Setup()
 		if (UStaticMesh* StaticMesh = StaticMeshTarget->GetStaticMesh())
 		{
 			BasicProperties->bIsStaticMeshSource = true;
-			int32 NumSourceModels = StaticMesh->GetNumSourceModels();
+			int32 NumSourceModels = StaticMesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels();
 			for (int32 si = 0; si < NumSourceModels; ++si)
 			{
-				if (StaticMesh->IsMeshDescriptionValid(si))
+				if (StaticMesh->GetPartial<FStaticMeshEditorData>().IsMeshDescriptionValid(si))
 				{
 					BasicProperties->SourceLODNamesList.Add(FString::Printf(TEXT("LOD %d"), si));
 					BasicProperties->SourceLODEnums.Add(static_cast<EMeshLODIdentifier>(si));
@@ -82,7 +86,7 @@ void UTransferMeshTool::Setup()
 			}
 
 			// hires LOD slot
-			if (StaticMesh->IsHiResMeshDescriptionValid())
+			if (StaticMesh->GetPartial<FStaticMeshEditorData>().IsHiResMeshDescriptionValid())
 			{
 				BasicProperties->SourceLODNamesList.Add(TEXT("HiRes"));
 				BasicProperties->SourceLODEnums.Add(EMeshLODIdentifier::HiResSource);
@@ -97,7 +101,7 @@ void UTransferMeshTool::Setup()
 		if (UStaticMesh* StaticMesh = StaticMeshTarget->GetStaticMesh())
 		{
 			BasicProperties->bIsStaticMeshTarget = true;
-			int32 NumSourceModels = StaticMesh->GetNumSourceModels();
+			int32 NumSourceModels = StaticMesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels();
 			for (int32 si = 0; si < NumSourceModels; ++si)
 			{
 				BasicProperties->TargetLODNamesList.Add( FString::Printf(TEXT("LOD %d"), si) );

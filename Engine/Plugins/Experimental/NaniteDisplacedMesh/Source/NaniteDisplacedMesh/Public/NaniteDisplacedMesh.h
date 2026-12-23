@@ -10,6 +10,10 @@
 #include "Rendering/NaniteResources.h"
 #include "StaticMeshResources.h"
 
+#if WITH_EDITORONLY_DATA
+#include "Nanite/NaniteMeshDataSection.h"
+#endif
+
 #include "NaniteDisplacedMesh.generated.h"
 
 #define UE_API NANITEDISPLACEDMESH_API

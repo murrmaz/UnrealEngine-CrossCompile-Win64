@@ -17,6 +17,7 @@
 #include "MeshDescription.h"
 #include "PhysicsEngine/BodySetup.h"
 #include "StaticMeshAttributes.h"
+#include "StaticMeshEditorData.h"
 #include "TriangleTypes.h"
 
 #include "Materials/MaterialInstanceConstant.h"
@@ -334,7 +335,8 @@ TArray<UActorComponent*> ULandscapeHLODBuilder::Build(const FHLODBuildContext& I
 
 		// Mesh
 		{
-			FStaticMeshSourceModel& SrcModel = StaticMesh->AddSourceModel();
+			FStaticMeshEditorData& EditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
+			FStaticMeshSourceModel& SrcModel = EditorData.AddSourceModel();
 			
 			// Don't allow the engine to recalculate normals
 			SrcModel.BuildSettings.bRecomputeNormals = false;
@@ -346,7 +348,7 @@ TArray<UActorComponent*> ULandscapeHLODBuilder::Build(const FHLODBuildContext& I
 			// Disable distance field generation
 			SrcModel.BuildSettings.DistanceFieldResolutionScale = 0;
 
-			MeshDescription = StaticMesh->CreateMeshDescription(0);
+			MeshDescription = EditorData.CreateMeshDescription(0);
 	
 			ALandscapeProxy::FRawMeshExportParams ExportParams;
 			ExportParams.ExportLOD = LandscapeLOD;
@@ -368,7 +370,7 @@ TArray<UActorComponent*> ULandscapeHLODBuilder::Build(const FHLODBuildContext& I
 				continue;
 			}
 
-			StaticMesh->CommitMeshDescription(0);
+			EditorData.CommitMeshDescription(0);
 
 			// Nanite settings
 		    const FVector3d Scale = LandscapeProxy->GetTransform().GetScale3D();

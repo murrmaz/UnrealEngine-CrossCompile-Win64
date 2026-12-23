@@ -22,6 +22,7 @@
 #include "ScopedTransaction.h"
 #include "Misc/ScopedSlowTask.h"
 #include "StaticMeshAttributes.h"
+#include "StaticMeshEditorData.h"
 #include "TargetInterfaces/PrimitiveComponentBackedTarget.h"
 #include "ToolTargetManager.h"
 #include "Utility/ScriptableToolContextObjects.h"
@@ -103,7 +104,7 @@ namespace UE::MetaHuman
 		constexpr int32 LODIndex = 0;	
 		if (UStaticMesh* StaticMesh = Cast<UStaticMesh>(InMesh))
 		{
-			MeshDescription = StaticMesh->GetMeshDescription(LODIndex);
+			MeshDescription = StaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(LODIndex);
 		}
 		else if (USkeletalMesh* SkeletalMesh = Cast<USkeletalMesh>(InMesh))
 		{
@@ -140,7 +141,7 @@ namespace UE::MetaHuman
 
 		if (UStaticMesh* StaticMesh = Cast<UStaticMesh>(InMesh))
 		{
-			MeshDescription = StaticMesh->GetMeshDescription(LODIndex);
+			MeshDescription = StaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(LODIndex);
 		}
 		else if (USkeletalMesh* SkeletalMesh = Cast<USkeletalMesh>(InMesh))
 		{

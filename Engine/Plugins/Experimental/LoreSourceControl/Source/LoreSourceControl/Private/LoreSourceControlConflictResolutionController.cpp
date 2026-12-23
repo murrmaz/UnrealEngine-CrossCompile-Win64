@@ -347,6 +347,12 @@ public:
 		return false;
 	}
 
+	// Conflicts are resolved rather than applied
+	virtual bool Apply(const TMap<FString, FString>& InRevisionIds) override
+	{
+		return false;
+	}
+
 	virtual bool FocusViewport(const FString& File) override
 	{
 		return FLoreSourceControlModule::Get().GetFocus().FocusViewport(File);
@@ -472,6 +478,11 @@ public:
 	virtual bool IsDiffable(const FString& File) override
 	{
 		return FPackageName::IsPackageFilename(File) && FModuleManager::Get().IsModuleLoaded("AssetTools");
+	}
+
+	virtual bool IsAppliable(const FString& File) override
+	{
+		return false;
 	}
 
 	virtual bool IsFocusableInViewport(const FString& File) override

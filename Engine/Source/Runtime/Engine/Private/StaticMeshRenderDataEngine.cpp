@@ -14,6 +14,7 @@
 #include "MeshCardBuild.h"
 #include "StaticMeshBuild/StaticMeshBuildEvents.h"
 #include "StaticMeshBuild/StaticMeshDerivedDataKey.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshResources.h"
 #include "UObject/SoftObjectPath.h"
 
@@ -38,7 +39,7 @@ void UE::StaticMesh::CacheRenderData(FStaticMeshRenderData& RenderData, FStaticM
 				// Only generate distance fields and card representations for the base render data, not platform render data.
 				if (&RenderData == Owner->GetRenderData())
 				{
-					const FMeshBuildSettings& BuildSettings = Owner->GetSourceModel(0).BuildSettings;
+					const FMeshBuildSettings& BuildSettings = Owner->GetPartial<FStaticMeshEditorData>().GetSourceModel(0).BuildSettings;
 					UStaticMesh* MeshToGenerateFrom = BuildSettings.DistanceFieldReplacementMesh ? ToRawPtr(BuildSettings.DistanceFieldReplacementMesh) : Owner;
 
 					if (BuildSettings.DistanceFieldReplacementMesh)

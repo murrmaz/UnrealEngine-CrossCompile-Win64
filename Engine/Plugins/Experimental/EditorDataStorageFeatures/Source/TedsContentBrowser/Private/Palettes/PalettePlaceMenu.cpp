@@ -190,7 +190,7 @@ namespace TedsContentBrowser::Private::Palettes
 			}
 
 		private:
-			/** The items of all the levels which the saved search of the palette lists, as SNavigableContentView::MakePaletteQueryStack */
+			/** The items of all the levels which the saved search of the palette lists, as SNavigableContentView::MakeTableViewerQueryStack */
 			TArray<RowHandle> FindSearchedRows(const FContentSourceRowTree& Tree, const FPaletteContents& Contents) const
 			{
 				FContentSourceSearch Search(Source.ToSharedRef(), *Storage);

@@ -64,7 +64,7 @@ void SThumbnailSmall::Construct(const SThumbnailSmall::FArguments& InArgs)
 	if (InArgs._IsDeleted)
 	{
 		ToolTipWidget = SNew(SToolTip)
-			.Text(NSLOCTEXT("SLoreSourceControlConflictResolution", "Deleted", "File has been deleted"));
+			.Text(NSLOCTEXT("SLoreSourceControlConflictResolution", "Deleted", "File does not exist"));
 	}
 	else if (bThumbnailExists)
 	{

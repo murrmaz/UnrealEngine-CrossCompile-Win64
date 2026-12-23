@@ -23,6 +23,7 @@
 #include "Engine/StaticMeshSourceData.h"
 #include "Framework/MultiBox/MultiBoxBuilder.h"
 #include "Framework/Notifications/NotificationManager.h"
+#include "StaticMeshEditorData.h"
 #include "StructUtils/InstancedStruct.h"
 #include "Styling/SlateIconFinder.h"
 #include "Widgets/Images/SImage.h"
@@ -83,10 +84,10 @@ namespace UE::Interchange::ImportDialog
 		{
 			if (const UStaticMesh* StaticMesh = Cast<UStaticMesh>(ReimportObject))
 			{
-				if (Preset.HasBuildSettings(UStaticMesh::StaticClass()) && StaticMesh->IsSourceModelValid(0))
+				if (Preset.HasBuildSettings(UStaticMesh::StaticClass()) && StaticMesh->GetPartial<FStaticMeshEditorData>().IsSourceModelValid(0))
 				{
 					FInterchangeStaticMeshBuildSettings MeshSettings;
-					MeshSettings.BuildSettings = StaticMesh->GetSourceModel(0).BuildSettings;
+					MeshSettings.BuildSettings = StaticMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(0).BuildSettings;
 					MeshSettings.NaniteSettings = StaticMesh->GetNaniteSettings();
 					Preset.SetBuildSettings(UStaticMesh::StaticClass(), FInstancedStruct::Make(MeshSettings));
 				}

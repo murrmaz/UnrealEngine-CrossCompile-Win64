@@ -29,6 +29,7 @@
 #include "MeshDescription.h"
 #include "StaticMeshOperations.h"
 #include "StaticMeshAttributes.h"
+#include "StaticMeshEditorData.h"
 #include "SkeletalMeshAttributes.h"
 #include "Math/NumericLimits.h"
 #include "Async/ParallelFor.h"
@@ -968,7 +969,7 @@ namespace UE::MetaHuman::Private
 			{
 				continue;
 			}
-			if (const FMeshDescription* MeshDesc = StaticMesh->GetMeshDescription(0))
+			if (const FMeshDescription* MeshDesc = StaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0))
 			{
 				SourceMeshDescs.Add(MeshDesc);
 				ContributingStaticMeshes.Add(StaticMesh);

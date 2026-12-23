@@ -9,18 +9,20 @@
 #include "MeshUtilitiesCommon.h"
 #include "OverlappingCorners.h"
 #include "StaticMeshAttributes.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshOperations.h"
 
 
 int32 UVGenerationUtils::GetNextOpenUVChannel(UStaticMesh* StaticMesh, int32 LODIndex)
 {
-	if (!StaticMesh->IsMeshDescriptionValid(LODIndex))
+	FStaticMeshEditorData& EditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
+	if (!EditorData.IsMeshDescriptionValid(LODIndex))
 	{
 		return -1;
 	}
 
-	FMeshDescription* Mesh = StaticMesh->GetMeshDescription(LODIndex);
-	int32 NumberOfUVs = StaticMesh->GetNumUVChannels(LODIndex);
+	FMeshDescription* Mesh = EditorData.GetMeshDescription(LODIndex);
+	int32 NumberOfUVs = EditorData.GetNumUVChannels(LODIndex);
 	int32 FirstEmptyUVs = 0;
 
 	for (; FirstEmptyUVs < NumberOfUVs; ++FirstEmptyUVs)
@@ -49,13 +51,14 @@ int32 UVGenerationUtils::GetNextOpenUVChannel(UStaticMesh* StaticMesh, int32 LOD
 
 void UVGenerationUtils::SetupGeneratedLightmapUVResolution(UStaticMesh* StaticMesh, int32 LODIndex)
 {
-	if (!StaticMesh->IsMeshDescriptionValid(LODIndex))
+	FStaticMeshEditorData& EditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
+	if (!EditorData.IsMeshDescriptionValid(LODIndex))
 	{
 		return;
 	}
 
-	FMeshBuildSettings& BuildSettings = StaticMesh->GetSourceModel(LODIndex).BuildSettings;
-	FMeshDescription& Mesh = *StaticMesh->GetMeshDescription(LODIndex);
+	FMeshBuildSettings& BuildSettings = EditorData.GetSourceModel(LODIndex).BuildSettings;
+	FMeshDescription& Mesh = *EditorData.GetMeshDescription(LODIndex);
 
 	// Determine the absolute minimum lightmap resolution that can be used for packing
 	float ComparisonThreshold = BuildSettings.bRemoveDegenerates ? THRESH_POINTS_ARE_SAME : 0.0f;

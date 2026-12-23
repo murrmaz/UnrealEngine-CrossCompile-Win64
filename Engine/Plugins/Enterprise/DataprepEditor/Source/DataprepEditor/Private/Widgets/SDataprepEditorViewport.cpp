@@ -19,6 +19,7 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshSourceData.h"
 #include "Materials/MaterialInstanceConstantBuildData.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshResources.h"
 #include "Rendering/NaniteResources.h"
 #include "EngineLogs.h"
@@ -1748,8 +1749,8 @@ namespace DataprepEditor3DPreviewUtils
 			BuiltMeshes.Sort(
 				[](const UStaticMesh& Lhs, const UStaticMesh& Rhs) 
 			{ 
-				int32 LhsVerticesNum = Lhs.IsMeshDescriptionValid(0) ? Lhs.GetMeshDescription(0)->Vertices().Num() : 0;
-				int32 RhsVerticesNum = Rhs.IsMeshDescriptionValid(0) ? Rhs.GetMeshDescription(0)->Vertices().Num() : 0;
+				int32 LhsVerticesNum = Lhs.GetPartial<FStaticMeshEditorData>().IsMeshDescriptionValid(0) ? Lhs.GetPartial<FStaticMeshEditorData>().GetMeshDescription(0)->Vertices().Num() : 0;
+				int32 RhsVerticesNum = Rhs.GetPartial<FStaticMeshEditorData>().IsMeshDescriptionValid(0) ? Rhs.GetPartial<FStaticMeshEditorData>().GetMeshDescription(0)->Vertices().Num() : 0;
 
 				return LhsVerticesNum > RhsVerticesNum;
 			}
@@ -1758,13 +1759,13 @@ namespace DataprepEditor3DPreviewUtils
 			//Cache the BuildSettings and update them before building the meshes.
 			for (UStaticMesh* StaticMesh : BuiltMeshes)
 			{
-				int32 NumSourceModels = StaticMesh->GetNumSourceModels();
+				int32 NumSourceModels = StaticMesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels();
 				TArray<FMeshBuildSettings> BuildSettings;
 				BuildSettings.Reserve(NumSourceModels);
 
 				for (int32 LodIndex = 0; LodIndex < NumSourceModels; LodIndex++)
 				{
-					FStaticMeshSourceModel& SourceModel = StaticMesh->GetSourceModel(LodIndex);
+					FStaticMeshSourceModel& SourceModel = StaticMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(LodIndex);
 
 					BuildSettings.Add(SourceModel.BuildSettings);
 
@@ -1791,11 +1792,11 @@ namespace DataprepEditor3DPreviewUtils
 				UStaticMesh* StaticMesh = BuiltMeshes[Index];
 				TArray<FMeshBuildSettings>& PrevBuildSettings = StaticMeshesSettings[Index];
 
-				int32 NumSourceModels = StaticMesh->GetNumSourceModels();
+				int32 NumSourceModels = StaticMesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels();
 
 				for(int32 SourceModelIndex = 0; SourceModelIndex < NumSourceModels; ++SourceModelIndex)
 				{
-					StaticMesh->GetSourceModel(SourceModelIndex).BuildSettings = PrevBuildSettings[SourceModelIndex];
+					StaticMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(SourceModelIndex).BuildSettings = PrevBuildSettings[SourceModelIndex];
 				}
 
 				for ( FStaticMeshLODResources& LODResources : StaticMesh->GetRenderData()->LODResources )

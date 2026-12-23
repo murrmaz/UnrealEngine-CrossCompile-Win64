@@ -19,6 +19,7 @@
 #include "StaticMeshAttributes.h"
 #include "StaticMeshBuild/StaticMeshBuildEvents.h"
 #include "StaticMeshCompiler.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshEngineRenderData.h"
 #include "StaticMeshResources.h"
 #include "UObject/ArchiveCookContext.h"
@@ -108,14 +109,14 @@ bool FStaticMeshLODResourcesTest::RunTest(const FString& Parameters)
 
 	UStaticMesh* StaticMesh = NewObject<UStaticMesh>(GetTransientPackage(), NAME_None, RF_Transient);
 	StaticMesh->GetStaticMaterials().Add(FStaticMaterial(UMaterial::GetDefaultMaterial(MD_Surface), MaterialSlotName, MaterialSlotName));
-	StaticMesh->SetNumSourceModels(1);
-	*StaticMesh->CreateMeshDescription(0) = CreateSquare(Size, MaterialSlotName);
-	StaticMesh->CommitMeshDescription(0);
+	StaticMesh->GetPartial<FStaticMeshEditorData>().SetNumSourceModels(1);
+	*StaticMesh->GetPartial<FStaticMeshEditorData>().CreateMeshDescription(0) = CreateSquare(Size, MaterialSlotName);
+	StaticMesh->GetPartial<FStaticMeshEditorData>().CommitMeshDescription(0);
 
 	// Building from a mesh description makes the depth-only and reversed index buffers only when the settings ask for them.
 	{
 		TRefCountPtr<FStaticMeshLODResources> LOD = new FStaticMeshLODResources(/*bAddRef=*/ false);
-		StaticMesh->BuildFromMeshDescription(*StaticMesh->GetMeshDescription(0), *LOD);
+		StaticMesh->BuildFromMeshDescription(*StaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0), *LOD);
 		TestEqual(TEXT("Built from a mesh description: two triangles"), LOD->GetNumTriangles(), 2);
 		TestTrue(TEXT("Built from a mesh description: has vertices"), LOD->GetNumVertices() > 0);
 		TestEqual(TEXT("Built from a mesh description: depth-only indices follow the setting"), (bool)LOD->bHasDepthOnlyIndices, bDepthOnly);
@@ -250,11 +251,11 @@ bool FStaticMeshLODResourcesTest::RunTest(const FString& Parameters)
 		// Two squares, the first streamed.
 		UStaticMesh* StreamedMesh = NewObject<UStaticMesh>(GetTransientPackage(), NAME_None, RF_Transient);
 		StreamedMesh->GetStaticMaterials().Add(FStaticMaterial(UMaterial::GetDefaultMaterial(MD_Surface), MaterialSlotName, MaterialSlotName));
-		StreamedMesh->SetNumSourceModels(2);
+		StreamedMesh->GetPartial<FStaticMeshEditorData>().SetNumSourceModels(2);
 		for (int32 LODIndex = 0; LODIndex < 2; ++LODIndex)
 		{
-			*StreamedMesh->CreateMeshDescription(LODIndex) = CreateSquare(Size / (LODIndex + 1), MaterialSlotName);
-			StreamedMesh->CommitMeshDescription(LODIndex);
+			*StreamedMesh->GetPartial<FStaticMeshEditorData>().CreateMeshDescription(LODIndex) = CreateSquare(Size / (LODIndex + 1), MaterialSlotName);
+			StreamedMesh->GetPartial<FStaticMeshEditorData>().CommitMeshDescription(LODIndex);
 		}
 		StreamedMesh->GetNumStreamedLODs().Default = 1;
 		*LODStreamingProperty->ContainerPtrToValuePtr<EStaticMeshLODStreaming>(StreamedMesh) = EStaticMeshLODStreaming::Enabled;

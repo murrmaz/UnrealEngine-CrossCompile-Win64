@@ -2956,7 +2956,8 @@ PyTypeObject* FPyWrapperTypeRegistry::GetOrGenerateWrappedClassType(const UClass
 	PyTypeObject* PyType = GetWrappedClassType(InClass);
 
 	// Startup skips Blueprint generated classes, so the lookup lands on a native base until one is wrapped on demand
-	if (UE::Python::Private::GPythonWrapBlueprintClassesOnDemand
+	// Generation queues game thread work, so it stays on the game thread
+	if (UE::Python::Private::GPythonWrapBlueprintClassesOnDemand && IsInGameThread()
 		&& InClass && FPyWrapperObjectMetaData::GetClass(PyType) != InClass
 		&& PyGenUtil::ShouldWrapBlueprintClass(InClass)
 		&& !FailedWrappedClasses.Contains(FSoftObjectPath(InClass)))
@@ -3018,6 +3019,12 @@ bool PropertyHoldsStruct(const FProperty* InProp, const UScriptStruct* InStruct)
 	return false;
 }
 
+/** Does the container wrapper hold the given struct, while the memory it references is still valid? */
+bool ContainerHoldsStruct(PyObject* InInstance, const FProperty* InProp, const UScriptStruct* InStruct)
+{
+	return PyUtil::IsWrappedValueMemoryValid(InInstance) && PropertyHoldsStruct(InProp, InStruct);
+}
+
 /** A mapped wrapper that InvalidateInstancesOfStruct may release */
 struct FReleaseCandidate
 {
@@ -3071,19 +3078,19 @@ void FPyWrapperTypeRegistry::InvalidateInstancesOfStruct(const UScriptStruct* In
 
 	// Containers keep their own element buffers and properties, which point at the same struct object
 	GatherReleaseCandidates(FPyWrapperArrayFactory::Get(),
-		[InStruct](const FPyWrapperArray& InInstance) { return PropertyHoldsStruct(InInstance.ArrayProp.Get(), InStruct); },
+		[InStruct](FPyWrapperArray& InInstance) { return ContainerHoldsStruct((PyObject*)&InInstance, InInstance.ArrayProp.Get(), InStruct); },
 		[](const FPyWrapperArray& InInstance) { return !InInstance.bOwnsArrayInstance; },
 		Candidates);
 	GatherReleaseCandidates(FPyWrapperFixedArrayFactory::Get(),
-		[InStruct](const FPyWrapperFixedArray& InInstance) { return PropertyHoldsStruct(InInstance.ArrayProp.Get(), InStruct); },
+		[InStruct](FPyWrapperFixedArray& InInstance) { return ContainerHoldsStruct((PyObject*)&InInstance, InInstance.ArrayProp.Get(), InStruct); },
 		[](const FPyWrapperFixedArray& InInstance) { return !InInstance.bOwnsArrayInstance; },
 		Candidates);
 	GatherReleaseCandidates(FPyWrapperSetFactory::Get(),
-		[InStruct](const FPyWrapperSet& InInstance) { return PropertyHoldsStruct(InInstance.SetProp.Get(), InStruct); },
+		[InStruct](FPyWrapperSet& InInstance) { return ContainerHoldsStruct((PyObject*)&InInstance, InInstance.SetProp.Get(), InStruct); },
 		[](const FPyWrapperSet& InInstance) { return !InInstance.bOwnsSetInstance; },
 		Candidates);
 	GatherReleaseCandidates(FPyWrapperMapFactory::Get(),
-		[InStruct](const FPyWrapperMap& InInstance) { return PropertyHoldsStruct(InInstance.MapProp.Get(), InStruct); },
+		[InStruct](FPyWrapperMap& InInstance) { return ContainerHoldsStruct((PyObject*)&InInstance, InInstance.MapProp.Get(), InStruct); },
 		[](const FPyWrapperMap& InInstance) { return !InInstance.bOwnsMapInstance; },
 		Candidates);
 

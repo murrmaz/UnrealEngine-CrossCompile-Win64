@@ -1,29 +1,28 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 // Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
 
-/*=============================================================================
-	MaterialExpressionNoise.cpp - Material expressions implementation.
-=============================================================================*/
+// The noise and Sobol sequence expression classes the cooker of a game without Engine loads. Their legacy translation is in Engine, in overrides of
+// FMaterialExpressionTranslation.
 
 #include "Materials/MaterialExpressionNoise.h"
-#include "EdGraph/EdGraphNode.h"
-#include "Materials/MaterialExpressionGraphData.h"
+#include "Materials/MaterialExpressionSobol.h"
+#include "Materials/MaterialExpressionTemporalSobol.h"
 #include "Materials/MaterialExpressionVectorNoise.h"
-#include "Materials/HLSLMaterialTranslator.h"
-#include "Materials/MaterialSharedPrivate.h"
-#if WITH_EDITOR
-#include "Materials/Translation/MaterialTranslationQueries.h"
-#endif
 
-#include UE_INLINE_GENERATED_CPP_BY_NAME(MaterialExpressionNoise)
+#if WITH_EDITOR
+#include "Materials/IMaterialBuildEngineHost.h"
+#include "Materials/Translation/MaterialEmitter.h"
+#include "Materials/Translation/MaterialTranslationQueries.h"
+#include "Materials/Translation/NoiseTranslation.h"
+#include "MIR/MIREmitter.h"
 
 #define LOCTEXT_NAMESPACE "MaterialExpressionNoise"
 
+using MIR::FValueRef;
 
-#if WITH_EDITOR
-///////////////////////////////////////////////////////////////////////////////
-// UMaterialExpressionNoise
-///////////////////////////////////////////////////////////////////////////////
+//
+//	UMaterialExpressionNoise
+//
 UMaterialExpressionNoise::UMaterialExpressionNoise(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
 {
@@ -98,40 +97,10 @@ void UMaterialExpressionNoise::PostEditChangeProperty(FPropertyChangedEvent& Pro
 	const FName PropertyName = PropertyChangedEvent.GetPropertyName();
 	if (PropertyName == GET_MEMBER_NAME_STRING_CHECKED(ThisClass, WorldPositionOriginType))
 	{
-		if (UEdGraphNode* GraphNode = GetPartial<FMaterialExpressionGraphData>().GraphNode)
-		{
-			GraphNode->ReconstructNode();
-		}
+		UE::MaterialBuild::GetEngineHost().ReconstructExpressionGraphNode(*this);
 	}
 
 	Super::PostEditChangeProperty(PropertyChangedEvent);
-}
-
-int32 UMaterialExpressionNoise::Compile(class FMaterialCompiler* Compiler, int32 OutputIndex)
-{
-	int32 PositionInput;
-
-	if (Position.GetTracedInput().Expression)
-	{
-		PositionInput = Position.Compile(Compiler);
-	}
-	else
-	{
-		PositionInput = Compiler->WorldPosition(MaterialTranslation::GetWorldPositionTypeWithOrigin(WorldPositionOriginType, true));
-	}
-
-	int32 FilterWidthInput;
-
-	if (FilterWidth.GetTracedInput().Expression)
-	{
-		FilterWidthInput = FilterWidth.Compile(Compiler);
-	}
-	else
-	{
-		FilterWidthInput = Compiler->Constant(0);
-	}
-
-	return Compiler->Noise(PositionInput, WorldPositionOriginType, Scale, Quality, NoiseFunction, bTurbulence, Levels, OutputMin, OutputMax, LevelScale, FilterWidthInput, bTiling, RepeatSize);
 }
 
 void UMaterialExpressionNoise::GetCaption(TArray<FString>& OutCaptions) const
@@ -142,11 +111,46 @@ void UMaterialExpressionNoise::GetCaption(TArray<FString>& OutCaptions) const
 	OutCaptions.Add(TEXT("Noise"));
 }
 
+void UMaterialExpressionNoise::Build(FMaterialEmitter& Em)
+{
+	FValueRef PositionInputValue = Em.TryInput(&Position);
 
+	// Compatibility mode: a connected position with no value gives no value, like legacy INDEX_NONE.
+	if (Em.IsValueMissing(&Position, PositionInputValue))
+	{
+		return;
+	}
 
-///////////////////////////////////////////////////////////////////////////////
-// UMaterialExpressionVectorNoise
-///////////////////////////////////////////////////////////////////////////////
+	FValueRef PositionInput = Em.WorldPositionOrDefault(PositionInputValue, WorldPositionOriginType);
+
+	if (WorldPositionOriginType == EPositionOrigin::CameraRelative)
+	{
+		// LWC_TODO: add support for translated world positions in the corresponding HLSL function
+		PositionInput = Em.TransformVector(PositionInput, MCB_TranslatedWorld, MCB_World, true, {}, {});
+	}
+
+	MaterialTranslation::FNoiseParams Params;
+	Params.Function = NoiseFunction;
+	Params.Quality = Quality;
+	Params.Levels = Levels;
+	Params.LevelScale = LevelScale;
+	Params.bTurbulence = bTurbulence;
+	Params.Scale = Scale;
+	Params.OutputMin = OutputMin;
+	Params.OutputMax = OutputMax;
+	Params.bTiling = bTiling;
+	Params.RepeatSize = static_cast<float>(RepeatSize);
+	const FValueRef FilterWidthValue = Em.InputDefaultFloat(&FilterWidth, 0.0f);
+	if (Em.IsValueMissing(&FilterWidth, FilterWidthValue))
+	{
+		return;
+	}
+	Em.Output(0, MaterialTranslation::EmitNoise(Em, PositionInput, FilterWidthValue, Params));
+}
+
+//
+//	UMaterialExpressionVectorNoise
+//
 UMaterialExpressionVectorNoise::UMaterialExpressionVectorNoise(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
 {
@@ -207,29 +211,10 @@ void UMaterialExpressionVectorNoise::PostEditChangeProperty(FPropertyChangedEven
 	const FName PropertyName = PropertyChangedEvent.GetPropertyName();
 	if (PropertyName == GET_MEMBER_NAME_STRING_CHECKED(ThisClass, WorldPositionOriginType))
 	{
-		if (UEdGraphNode* GraphNode = GetPartial<FMaterialExpressionGraphData>().GraphNode)
-		{
-			GraphNode->ReconstructNode();
-		}
+		UE::MaterialBuild::GetEngineHost().ReconstructExpressionGraphNode(*this);
 	}
 
 	Super::PostEditChangeProperty(PropertyChangedEvent);
-}
-
-int32 UMaterialExpressionVectorNoise::Compile(class FMaterialCompiler* Compiler, int32 OutputIndex)
-{
-	int32 PositionInput;
-
-	if (Position.GetTracedInput().Expression)
-	{
-		PositionInput = Position.Compile(Compiler);
-	}
-	else
-	{
-		PositionInput = Compiler->WorldPosition(MaterialTranslation::GetWorldPositionTypeWithOrigin(WorldPositionOriginType, true));
-	}
-
-	return Compiler->VectorNoise(PositionInput, WorldPositionOriginType, Quality, NoiseFunction, bTiling, TileSize);
 }
 
 void UMaterialExpressionVectorNoise::GetCaption(TArray<FString>& OutCaptions) const
@@ -240,6 +225,58 @@ void UMaterialExpressionVectorNoise::GetCaption(TArray<FString>& OutCaptions) co
 	OutCaptions.Add(TEXT("Vector Noise"));
 }
 
-#endif // WITH_EDITOR
+void UMaterialExpressionVectorNoise::Build(FMaterialEmitter& Em)
+{
+	FValueRef PositionInputValue = Em.TryInput(&Position);
+
+	// Compatibility mode: a connected position with no value gives no value, like legacy INDEX_NONE.
+	if (Em.IsValueMissing(&Position, PositionInputValue))
+	{
+		return;
+	}
+
+	FValueRef PositionInput = Em.WorldPositionOrDefault(PositionInputValue, WorldPositionOriginType);
+
+	if (WorldPositionOriginType == EPositionOrigin::CameraRelative)
+	{
+		// LWC_TODO: add support for translated world positions in the corresponding HLSL function
+		PositionInput = Em.TransformVector(PositionInput, MCB_TranslatedWorld, MCB_World, true, {}, {});
+	}
+
+	Em.Output(0, MaterialTranslation::EmitVectorNoise(Em, PositionInput, NoiseFunction, Quality, bTiling, static_cast<float>(TileSize)));
+}
+
+//
+//	UMaterialExpressionSobol
+//
+void UMaterialExpressionSobol::GetCaption(TArray<FString>& OutCaptions) const
+{
+	OutCaptions.Add(TEXT("Sobol"));
+}
+
+void UMaterialExpressionSobol::Build(FMaterialEmitter& Em)
+{
+	const FValueRef CellValue = Em.InputDefaultFloat2(&Cell, { 0.f, 0.f });
+	const FValueRef IndexValue = Em.InputDefaultInt(&Index, ConstIndex);
+	const FValueRef SeedValue = Em.InputDefaultFloat2(&Seed, { (float)ConstSeed.X, (float)ConstSeed.Y });
+	Em.Output(0, MaterialTranslation::EmitSobol(Em, CellValue, IndexValue, SeedValue));
+}
+
+//
+//	UMaterialExpressionTemporalSobol
+//
+void UMaterialExpressionTemporalSobol::GetCaption(TArray<FString>& OutCaptions) const
+{
+	OutCaptions.Add(TEXT("Temporal Sobol"));
+}
+
+void UMaterialExpressionTemporalSobol::Build(FMaterialEmitter& Em)
+{
+	const FValueRef IndexValue = Em.InputDefaultInt(&Index, ConstIndex);
+	const FValueRef SeedValue = Em.InputDefaultFloat2(&Seed, { (float)ConstSeed.X, (float)ConstSeed.Y });
+	Em.Output(0, MaterialTranslation::EmitTemporalSobol(Em, IndexValue, SeedValue));
+}
 
 #undef LOCTEXT_NAMESPACE
+
+#endif // WITH_EDITOR

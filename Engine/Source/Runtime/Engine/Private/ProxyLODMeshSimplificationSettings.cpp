@@ -2,16 +2,9 @@
 // Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
 
 #include "Engine/ProxyLODMeshSimplificationSettings.h"
-#include "HAL/IConsoleManager.h"
-#include "CoreGlobals.h"
+#include "MeshSimplificationSettingsPrivate.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(ProxyLODMeshSimplificationSettings)
-
-static FAutoConsoleVariable CVarProxyLODMeshReductionModule(
-	TEXT("r.ProxyLODMeshReductionModule"),
-	TEXT("ProxyLODMeshReduction"),
-	TEXT("Name of the Proxy LOD reduction module to choose. If blank it chooses any that exist.\n"),
-	ECVF_ReadOnly);
 
 UProxyLODMeshSimplificationSettings::UProxyLODMeshSimplificationSettings(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
@@ -30,12 +23,6 @@ FName UProxyLODMeshSimplificationSettings::GetCategoryName() const
 	return EditorCategoryName;
 }
 
-void UProxyLODMeshSimplificationSettings::SetProxyLODMeshReductionModuleName(FName InProxyLODMeshReductionModuleName)
-{
-	ProxyLODMeshReductionModuleName = InProxyLODMeshReductionModuleName;
-	CVarProxyLODMeshReductionModule->Set(*ProxyLODMeshReductionModuleName.ToString());
-}
-
 void UProxyLODMeshSimplificationSettings::PostInitProperties()
 {
 	Super::PostInitProperties();
@@ -43,7 +30,7 @@ void UProxyLODMeshSimplificationSettings::PostInitProperties()
 #if WITH_EDITOR
 	if (IsTemplate())
 	{
-		ImportConsoleVariableValues();
+		UE::MeshSimplificationSettings::Private::CallWhenReductionModulesPicked(*this, [this]() { ImportConsoleVariableValues(); });
 	}
 #endif
 }

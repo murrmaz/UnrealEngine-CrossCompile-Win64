@@ -5,7 +5,11 @@
 #include "Nodes/InterchangeBaseNodeContainer.h"
 
 #include "Engine/StaticMesh.h"
+
+#if WITH_EDITOR
 #include "Engine/StaticMeshSourceData.h"
+#include "StaticMeshEditorData.h"
+#endif
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(InterchangeStaticMeshFactoryNode)
 
@@ -29,11 +33,11 @@ if (GetAttribute<AttributeType>(Macro_Custom##AttributeName##Key.Key, ValueData)
 {																					\
 	if (UStaticMesh* StaticMesh = Cast<UStaticMesh>(Asset))							\
 	{																				\
-		for(int32 LodIndex = 0; LodIndex < StaticMesh->GetNumSourceModels(); ++LodIndex) \
+		for(int32 LodIndex = 0; LodIndex < StaticMesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels(); ++LodIndex) \
 		{																			\
-			if (StaticMesh->IsSourceModelValid(LodIndex))							\
+			if (StaticMesh->GetPartial<FStaticMeshEditorData>().IsSourceModelValid(LodIndex))							\
 			{																		\
-				StaticMesh->GetSourceModel(LodIndex).BuildSettings.PropertyName = ValueData;	\
+				StaticMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(LodIndex).BuildSettings.PropertyName = ValueData;	\
 				bResult = true;														\
 			}																		\
 		}																			\
@@ -45,9 +49,9 @@ return bResult;
 #define IMPLEMENT_STATICMESH_BUILD_ASSET_TO_VALUE(AttributeName, AttributeType, PropertyName)	\
 if (UStaticMesh* StaticMesh = Cast<UStaticMesh>(Asset))								\
 {																					\
-	if (StaticMesh->GetNumSourceModels() > 0)										\
+	if (StaticMesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels() > 0)										\
 	{																				\
-		return SetAttribute<AttributeType>(Macro_Custom##AttributeName##Key.Key, StaticMesh->GetSourceModel(0).BuildSettings.PropertyName);	\
+		return SetAttribute<AttributeType>(Macro_Custom##AttributeName##Key.Key, StaticMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(0).BuildSettings.PropertyName);	\
 	}																				\
 }																					\
 return false;
@@ -523,9 +527,9 @@ bool UInterchangeStaticMeshFactoryNode::ApplyCustomDistanceFieldReplacementMeshT
 	{
 		if (UStaticMesh* StaticMesh = Cast<UStaticMesh>(Asset))
 		{
-			if (StaticMesh->GetNumSourceModels() > 0)
+			if (StaticMesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels() > 0)
 			{
-				StaticMesh->GetSourceModel(0).BuildSettings.DistanceFieldReplacementMesh = Cast<UStaticMesh>(ValueData.TryLoad());
+				StaticMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(0).BuildSettings.DistanceFieldReplacementMesh = Cast<UStaticMesh>(ValueData.TryLoad());
 				return true;
 			}
 		}
@@ -538,9 +542,9 @@ bool UInterchangeStaticMeshFactoryNode::FillCustomDistanceFieldReplacementMeshFr
 #if WITH_EDITOR
 	if (UStaticMesh* StaticMesh = Cast<UStaticMesh>(Asset))
 	{
-		if (StaticMesh->GetNumSourceModels() > 0)
+		if (StaticMesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels() > 0)
 		{
-			FSoftObjectPath SoftObjectPath(StaticMesh->GetSourceModel(0).BuildSettings.DistanceFieldReplacementMesh);
+			FSoftObjectPath SoftObjectPath(StaticMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(0).BuildSettings.DistanceFieldReplacementMesh);
 			return SetAttribute(Macro_CustomDistanceFieldReplacementMeshKey.Key, SoftObjectPath);
 		}
 	}

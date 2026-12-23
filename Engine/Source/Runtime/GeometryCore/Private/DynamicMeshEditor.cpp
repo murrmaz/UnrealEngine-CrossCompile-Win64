@@ -13,6 +13,7 @@
 #include "DynamicMesh/MeshNormals.h"
 #include "MeshQueries.h"
 #include "Selections/MeshConnectedComponents.h"
+#include "Util/FlatHashMap.h"
 
 using namespace UE::Geometry;
 
@@ -2606,6 +2607,147 @@ static void AppendVertexAttributes(const FDynamicMesh3* FromMesh, FDynamicMesh3*
 
 
 
+// Utility function for ::AppendTriangles(). Maps source IDs to new IDs.
+// Uses an array when the source ID range is small relative to ExpectedNum, and a hash map otherwise.
+class FSourceToNewIDs
+{
+public:
+	FSourceToNewIDs(int32 MaxSourceID, int32 ExpectedNum)
+		: bUseArray(MaxSourceID <= 8 * int64(ExpectedNum))
+	{
+		if (bUseArray)
+		{
+			NewIDs.Init(FDynamicMesh3::InvalidID, MaxSourceID);
+		}
+		else
+		{
+			NewIDMap.Reset(ExpectedNum);
+		}
+	}
+
+	/** @return a reference to the new ID for SourceID, to assign if bOutAdded is true. */
+	int32& FindOrAdd(int32 SourceID, bool& bOutAdded)
+	{
+		if (bUseArray)
+		{
+			int32& NewID = NewIDs[SourceID];
+			bOutAdded = (NewID == FDynamicMesh3::InvalidID);
+			return NewID;
+		}
+		return NewIDMap.FindOrAdd(SourceID, FDynamicMesh3::InvalidID, bOutAdded);
+	}
+
+private:
+	bool bUseArray;
+	TArray<int32> NewIDs;
+	TFlatHashMap<int32, int32> NewIDMap;
+};
+
+// Utility function for ::AppendTriangles(). Adds (source, new) ID pairs to Map in order.
+static void AddToIndexMap(FIndexMapi& Map, TConstArrayView<FIndex2i> SourceAndNewIDs)
+{
+	Map.Reserve(SourceAndNewIDs.Num());
+	for (const FIndex2i& SourceAndNewID : SourceAndNewIDs)
+	{
+		Map.Add(SourceAndNewID.A, SourceAndNewID.B);
+	}
+}
+
+// Utility function for ::AppendTriangles(). Copies overlay triangles for each (source, new) triangle pair in Triangles.
+// Appends elements in order of first use, and adds them to ElementMap in that order.
+template<typename OverlayType>
+static void AppendOverlayTriangles(const OverlayType* FromOverlay, OverlayType* ToOverlay, TConstArrayView<FIndex2i> Triangles, FIndexMapi& ElementMap)
+{
+	FSourceToNewIDs NewElementIDs(FromOverlay->MaxElementID(), Triangles.Num());
+	TArray<FIndex2i> AddedElements;
+	AddedElements.Reserve(Triangles.Num());
+	for (const FIndex2i& Triangle : Triangles)
+	{
+		if (!FromOverlay->IsSetTriangle(Triangle.A))
+		{
+			continue;
+		}
+		const FIndex3i FromElemTri = FromOverlay->GetTriangle(Triangle.A);
+		FIndex3i ToElemTri;
+		for (int32 Corner = 0; Corner < 3; ++Corner)
+		{
+			const int32 FromElementID = FromElemTri[Corner];
+			check(FromElementID != FDynamicMesh3::InvalidID);
+			bool bAdded = false;
+			int32& NewElementID = NewElementIDs.FindOrAdd(FromElementID, bAdded);
+			if (bAdded)
+			{
+				NewElementID = ToOverlay->AppendElement(FromOverlay->GetElement(FromElementID));
+				AddedElements.Emplace(FromElementID, NewElementID);
+			}
+			ToElemTri[Corner] = NewElementID;
+		}
+		ToOverlay->SetTriangle(Triangle.B, ToElemTri);
+	}
+	AddToIndexMap(ElementMap, AddedElements);
+}
+
+// Utility function for ::AppendTriangles(). Copies triangle attributes for each (source, new) triangle pair in Triangles.
+static void AppendTriangleAttributes(const FDynamicMesh3* FromMesh, FDynamicMesh3* ToMesh, TConstArrayView<FIndex2i> Triangles, FMeshIndexMappings& IndexMaps)
+{
+	const FDynamicMeshAttributeSet* FromAttributes = FromMesh->Attributes();
+	FDynamicMeshAttributeSet* ToAttributes = ToMesh->Attributes();
+	if (!FromAttributes || !ToAttributes)
+	{
+		return;
+	}
+
+	const int32 NumUVLayers = FMath::Min(FromAttributes->NumUVLayers(), ToAttributes->NumUVLayers());
+	for (int32 UVLayerIndex = 0; UVLayerIndex < NumUVLayers; ++UVLayerIndex)
+	{
+		AppendOverlayTriangles(FromAttributes->GetUVLayer(UVLayerIndex), ToAttributes->GetUVLayer(UVLayerIndex), Triangles, IndexMaps.GetUVMap(UVLayerIndex));
+	}
+
+	const int32 NumNormalLayers = FMath::Min(FromAttributes->NumNormalLayers(), ToAttributes->NumNormalLayers());
+	for (int32 NormalLayerIndex = 0; NormalLayerIndex < NumNormalLayers; ++NormalLayerIndex)
+	{
+		AppendOverlayTriangles(FromAttributes->GetNormalLayer(NormalLayerIndex), ToAttributes->GetNormalLayer(NormalLayerIndex), Triangles, IndexMaps.GetNormalMap(NormalLayerIndex));
+	}
+
+	if (FromAttributes->HasPrimaryColors() && ToAttributes->HasPrimaryColors())
+	{
+		AppendOverlayTriangles(FromAttributes->PrimaryColors(), ToAttributes->PrimaryColors(), Triangles, IndexMaps.GetColorMap());
+	}
+
+	if (FromAttributes->HasMaterialID() && ToAttributes->HasMaterialID())
+	{
+		const FDynamicMeshMaterialAttribute* FromMaterialIDs = FromAttributes->GetMaterialID();
+		FDynamicMeshMaterialAttribute* ToMaterialIDs = ToAttributes->GetMaterialID();
+		for (const FIndex2i& Triangle : Triangles)
+		{
+			ToMaterialIDs->SetValue(Triangle.B, FromMaterialIDs->GetValue(Triangle.A));
+		}
+	}
+
+	const int32 NumPolygroupLayers = FMath::Min(FromAttributes->NumPolygroupLayers(), ToAttributes->NumPolygroupLayers());
+	for (int32 PolygroupLayerIndex = 0; PolygroupLayerIndex < NumPolygroupLayers; ++PolygroupLayerIndex)
+	{
+		// TODO: remap groups? this will be somewhat expensive...
+		const FDynamicMeshPolygroupAttribute* FromPolygroups = FromAttributes->GetPolygroupLayer(PolygroupLayerIndex);
+		FDynamicMeshPolygroupAttribute* ToPolygroups = ToAttributes->GetPolygroupLayer(PolygroupLayerIndex);
+		for (const FIndex2i& Triangle : Triangles)
+		{
+			ToPolygroups->SetValue(Triangle.B, FromPolygroups->GetValue(Triangle.A));
+		}
+	}
+
+	for (const TPair<FName, TUniquePtr<FDynamicMeshTriangleLabelAttribute>>& FromLabelsPair : FromAttributes->GetTriangleLabelAttributes())
+	{
+		if (FDynamicMeshTriangleLabelAttribute* ToLabels = ToAttributes->FindTriangleLabelAttribute(FromLabelsPair.Key))
+		{
+			for (const FIndex2i& Triangle : Triangles)
+			{
+				ToLabels->SetValue(Triangle.B, FromLabelsPair.Value->GetValue(Triangle.A));
+			}
+		}
+	}
+}
+
 }} // namespace UE::DynamicMeshEditorInternals
 
 void FDynamicMeshEditor::AppendTriangles(const FDynamicMesh3* SourceMesh, const TArrayView<const int>& SourceTriangles, FMeshIndexMappings& IndexMaps, FDynamicMeshEditResult& ResultOut, bool bComputeTriangleMap)
@@ -2614,6 +2756,7 @@ void FDynamicMeshEditor::AppendTriangles(const FDynamicMesh3* SourceMesh, const 
 
 	ResultOut.Reset();
 	IndexMaps.Initialize(Mesh);
+	IndexMaps.Reset();
 
 	int32 NumTriangles = 0;
 	for (int SourceTriangleID : SourceTriangles)
@@ -2630,38 +2773,20 @@ void FDynamicMeshEditor::AppendTriangles(const FDynamicMesh3* SourceMesh, const 
 		return;
 	}
 
-	// reserve data
-	{
-		if (SourceMesh->HasAttributes() && Mesh->HasAttributes())
-		{
-			const FDynamicMeshAttributeSet* SrcAttributes = SourceMesh->Attributes();
-			FDynamicMeshAttributeSet* Attributes = Mesh->Attributes();
-		
-			IndexMaps.GetTriangleMap().Reserve(NumTriangles);
-			ResultOut.NewTriangles.Reserve(NumTriangles);
-			
-			const int NumUVLayers = FMath::Min(SrcAttributes->NumUVLayers(), Attributes->NumUVLayers());
-			for (int UVLayerIndex = 0; UVLayerIndex < NumUVLayers; UVLayerIndex++)
-			{
-				IndexMaps.GetUVMap(UVLayerIndex).Reserve(NumTriangles);
-			}
-
-			const int NumNormalLayers = FMath::Min(SrcAttributes->NumNormalLayers(), Attributes->NumNormalLayers());
-			for (int NormalLayerIndex = 0; NormalLayerIndex < NumNormalLayers; NormalLayerIndex++)
-			{
-				IndexMaps.GetNormalMap(NormalLayerIndex).Reserve(NumTriangles);
-			}
-
-			if (Attributes->HasPrimaryColors())
-			{
-				IndexMaps.GetColorMap().Reserve(NumTriangles);
-			}
-		}
-	}
-
 	const bool bHasTriangleGroups = Mesh->HasTriangleGroups();
 	const bool bSourceHasTriangleGroups = SourceMesh->HasTriangleGroups();
-	
+
+	// Track new IDs in local tables, and add them to IndexMaps at the end in order of first use
+	FSourceToNewIDs NewVertexIDs(SourceMesh->MaxVertexID(), NumTriangles);
+	TArray<FIndex2i> CopiedVertexIDs;
+	CopiedVertexIDs.Reserve(NumTriangles);
+	FSourceToNewIDs NewGroupIDs((bHasTriangleGroups && bSourceHasTriangleGroups) ? SourceMesh->MaxGroupID() : 0, NumTriangles);
+	TArray<FIndex2i> CopiedGroupIDs;
+	// Source and new ID of each triangle that AppendTriangle added
+	TArray<FIndex2i> CopiedTriangleIDs;
+	CopiedTriangleIDs.Reserve(NumTriangles);
+	ResultOut.NewTriangles.Reserve(NumTriangles);
+
 	int DefaultGroupID = FDynamicMesh3::InvalidID;
 	for (int SourceTriangleID : SourceTriangles)
 	{
@@ -2674,13 +2799,15 @@ void FDynamicMeshEditor::AppendTriangles(const FDynamicMesh3* SourceMesh, const 
 				int SourceGroupID = SourceMesh->GetTriangleGroup(SourceTriangleID);
 				if (SourceGroupID >= 0)
 				{
-					NewGroupID = IndexMaps.GetNewGroup(SourceGroupID);
-					if (NewGroupID == IndexMaps.InvalidID())
+					bool bAdded = false;
+					int32& MappedGroupID = NewGroupIDs.FindOrAdd(SourceGroupID, bAdded);
+					if (bAdded)
 					{
-						NewGroupID = Mesh->AllocateTriangleGroup();
-						IndexMaps.SetGroup(SourceGroupID, NewGroupID);
-						ResultOut.NewGroups.Add(NewGroupID);
+						MappedGroupID = Mesh->AllocateTriangleGroup();
+						CopiedGroupIDs.Emplace(SourceGroupID, MappedGroupID);
+						ResultOut.NewGroups.Add(MappedGroupID);
 					}
+					NewGroupID = MappedGroupID;
 				}
 			}
 			else
@@ -2702,11 +2829,12 @@ void FDynamicMeshEditor::AppendTriangles(const FDynamicMesh3* SourceMesh, const 
 		for (int j = 0; j < 3; ++j)
 		{
 			int SourceVertexID = Tri[j];
-			int NewVertexID = IndexMaps.GetNewVertex(SourceVertexID);
-			if (NewVertexID == IndexMaps.InvalidID())
+			bool bAdded = false;
+			int32& NewVertexID = NewVertexIDs.FindOrAdd(SourceVertexID, bAdded);
+			if (bAdded)
 			{
 				NewVertexID = Mesh->AppendVertex(*SourceMesh, SourceVertexID);
-				IndexMaps.SetVertex(SourceVertexID, NewVertexID);
+				CopiedVertexIDs.Emplace(SourceVertexID, NewVertexID);
 				ResultOut.NewVertices.Add(NewVertexID);
 			}
 			NewTri[j] = NewVertexID;
@@ -2717,16 +2845,18 @@ void FDynamicMeshEditor::AppendTriangles(const FDynamicMesh3* SourceMesh, const 
 
 		if (NewTriangleID >= 0)
 		{
-			if (bComputeTriangleMap)
-			{
-				IndexMaps.SetTriangle(SourceTriangleID, NewTriangleID);
-			}
-			AppendTriangleAttributes(SourceMesh, SourceTriangleID, Mesh, NewTriangleID, IndexMaps, ResultOut);
+			CopiedTriangleIDs.Emplace(SourceTriangleID, NewTriangleID);
 		}
-
-		//Mesh->CheckValidity(true);
 	}
- 
+
+	AddToIndexMap(IndexMaps.GetVertexMap(), CopiedVertexIDs);
+	AddToIndexMap(IndexMaps.GetGroupMap(), CopiedGroupIDs);
+	if (bComputeTriangleMap)
+	{
+		AddToIndexMap(IndexMaps.GetTriangleMap(), CopiedTriangleIDs);
+	}
+
+	AppendTriangleAttributes(SourceMesh, Mesh, CopiedTriangleIDs, IndexMaps);
 	AppendVertexAttributes(SourceMesh, Mesh, IndexMaps);
 }
 

@@ -2,6 +2,7 @@
 // Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
 
 using System;
+using System.IO;
 using System.Linq;
 using EpicGames.Core;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -110,6 +111,29 @@ public class CppRootPathsTests
 		Assert.AreEqual($"{s_vfsRoot}/ProjectIntermediate/Shipping/ClangGame/Module.ClangGame.1.cpp", GetVfsPath(rootPaths, FileReference.Combine(GetIntermediateRoot(projectDirectory, "ClangGame"), "Shipping", "ClangGame", "Module.ClangGame.1.cpp")));
 	}
 
+	/// <summary>
+	/// Asserts that UBA, which takes the first root whose virtual path is a prefix of the path, maps a virtual path of the writable engine root back to the writable engine folder
+	/// </summary>
+	/// <param name="projectName">Name of the project folder</param>
+	private static void AssertWritableEngineRootMatchesFirst(string projectName)
+	{
+		DirectoryReference projectDirectory = DirectoryReference.Combine(Unreal.RootDirectory, projectName);
+		DirectoryReference writableEngineDirectory = DirectoryReference.Combine(Unreal.RootDirectory, "UserSettings", "UnrealEngine");
+		CppRootPaths rootPaths = new() { UseVfs = true };
+		rootPaths[CppRootPathFolder.Project] = projectDirectory;
+		rootPaths[CppRootPathFolder.ProjectIntermediate] = GetIntermediateRoot(projectDirectory, projectName);
+		rootPaths.AddExtraPath((CppRootPaths.WritableEngineRootId, writableEngineDirectory.FullName));
+
+		FileReference vfsFile = new($"{s_vfsRoot}/{CppRootPaths.WritableEngineRootId}/Intermediate/intrin.h");
+		Assert.AreEqual(writableEngineDirectory, rootPaths.First(x => vfsFile.FullName.StartsWith(x.vfs.FullName, StringComparison.OrdinalIgnoreCase)).local);
+	}
+
+	[TestMethod]
+	public void TestWritableEngineRootMatchesFirstForWritableEngineProject() => AssertWritableEngineRootMatchesFirst(CppRootPaths.WritableEngineRootId);
+
+	[TestMethod]
+	public void TestWritableEngineRootMatchesFirstForWritableEnginePrefixProject() => AssertWritableEngineRootMatchesFirst(CppRootPaths.WritableEngineRootId[..8]);
+
 	[TestMethod]
 	public void TestEngineFilesAreSpelledThroughEngineRoots()
 	{
@@ -147,6 +171,24 @@ public class CppRootPathsTests
 		// UBA matches local and virtual paths by prefix against the roots in enumeration order: the project names are prefixes of each other,
 		// ProjectGenerated can be inside ProjectIntermediate when the platform has no architecture folder, and EngineGenerated is inside EngineIntermediateNoArch
 		Assert.IsTrue(MakeTargetRootPaths("TestServer", true).Select(x => x.vfs.GetDirectoryName()).SequenceEqual(["TestGameGenerated", "TestGameExternalGenerated", "TestGameIntermediate", "TestGameExternalIntermediate", "TestGame", "EngineGenerated", "EngineIntermediateNoArch", "EngineIntermediate", "Root"]));
+	}
+
+	[TestMethod]
+	public void TestJsonRoundTripKeepsRoots()
+	{
+		CppRootPaths rootPaths = MakeTargetRootPaths("TestServer", true);
+		rootPaths.AddExtraPath((CppRootPaths.WritableEngineRootId, DirectoryReference.Combine(Unreal.RootDirectory, "UserSettings", "UnrealEngine").FullName));
+		using StringWriter text = new();
+		using (JsonWriter writer = new(text, leaveOpen: true))
+		{
+			writer.WriteObjectStart();
+			rootPaths.Write(writer);
+			writer.WriteObjectEnd();
+		}
+
+		CppRootPaths readRootPaths = new();
+		readRootPaths.Read(JsonObject.Parse(text.ToString()));
+		Assert.IsTrue(readRootPaths.SequenceEqual(rootPaths));
 	}
 
 	[TestMethod]

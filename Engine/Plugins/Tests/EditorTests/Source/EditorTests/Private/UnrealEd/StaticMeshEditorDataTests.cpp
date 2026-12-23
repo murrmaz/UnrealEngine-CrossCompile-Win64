@@ -11,6 +11,7 @@
 #include "Misc/PackageName.h"
 #include "Serialization/CookedPropertyOrder.h"
 #include "StaticMeshDescription.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshEngineData.h"
 #include "UObject/LinkerLoad.h"
 #include "UObject/Package.h"
@@ -27,18 +28,19 @@ namespace UE::Private::StaticMeshEditorDataTest
 UStaticMesh* CreateMesh(UObject* Outer, FName Name, EObjectFlags Flags)
 {
 	UStaticMesh* Mesh = NewObject<UStaticMesh>(Outer, Name, Flags);
-	Mesh->SetNumSourceModels(1);
+	FStaticMeshEditorData& EditorData = Mesh->GetPartial<FStaticMeshEditorData>();
+	EditorData.SetNumSourceModels(1);
 	UStaticMeshDescription* StaticMeshDescription = UStaticMesh::CreateStaticMeshDescription();
 	const FPolygonGroupID PolygonGroupID = StaticMeshDescription->CreatePolygonGroup();
 	FPolygonID PolygonIDs[6];
 	StaticMeshDescription->CreateCube(FVector::ZeroVector, FVector(50.0), PolygonGroupID,
 		PolygonIDs[0], PolygonIDs[1], PolygonIDs[2], PolygonIDs[3], PolygonIDs[4], PolygonIDs[5]);
-	*Mesh->CreateMeshDescription(0) = StaticMeshDescription->GetMeshDescription();
+	*EditorData.CreateMeshDescription(0) = StaticMeshDescription->GetMeshDescription();
 	UStaticMesh::FCommitMeshDescriptionParams CommitParams;
 	CommitParams.bMarkPackageDirty = false;
-	Mesh->CommitMeshDescription(0, CommitParams);
-	Mesh->GetSourceModel(0).ScreenSize = 0.5f;
-	Mesh->GetHiResSourceModel().ScreenSize = 0.75f;
+	EditorData.CommitMeshDescription(0, CommitParams);
+	EditorData.GetSourceModel(0).ScreenSize = 0.5f;
+	EditorData.GetHiResSourceModel().ScreenSize = 0.75f;
 	Mesh->GetPartial<FStaticMeshEngineData>().GetAssetImportData()->UpdateFilenameOnly(TEXT("C:/Source/Cube.fbx"));
 	Mesh->GetPartial<FStaticMeshEngineData>().SetThumbnailInfo(NewObject<UThumbnailInfo>(Mesh));
 	return Mesh;
@@ -79,8 +81,8 @@ bool FStaticMeshEditorDataTest::RunTest(const FString& Parameters)
 		const void* Member;
 	} Members[] =
 	{
-		{ TEXT("SourceModels"), &Mesh->GetSourceModels() },
-		{ TEXT("HiResSourceModel"), &Mesh->GetHiResSourceModel() },
+		{ TEXT("SourceModels"), &Mesh->GetPartial<FStaticMeshEditorData>().GetSourceModels() },
+		{ TEXT("HiResSourceModel"), &Mesh->GetPartial<FStaticMeshEditorData>().GetHiResSourceModel() },
 		{ TEXT("AssetImportData"), &EngineData.AssetImportData },
 		{ TEXT("ThumbnailInfo"), &EngineData.ThumbnailInfo },
 	};
@@ -185,11 +187,12 @@ bool FStaticMeshEditorDataTest::RunTest(const FString& Parameters)
 		return false;
 	}
 	UTEST_TRUE(TEXT("The loaded mesh is another object"), LoadedMesh != SavedMesh);
-	UTEST_EQUAL(TEXT("The loaded mesh has the source model"), LoadedMesh->GetNumSourceModels(), 1);
-	UTEST_EQUAL(TEXT("The loaded source model has its screen size"), LoadedMesh->GetSourceModel(0).ScreenSize.Default, 0.5f);
-	UTEST_TRUE(TEXT("The loaded source model has its mesh description"), LoadedMesh->IsMeshDescriptionValid(0));
-	UTEST_TRUE(TEXT("The loaded source model's bulk data is its own"), LoadedMesh->GetSourceModel(0).StaticMeshDescriptionBulkData && LoadedMesh->GetSourceModel(0).StaticMeshDescriptionBulkData->GetOuter() == LoadedMesh);
-	UTEST_EQUAL(TEXT("The loaded hi-res source model has its screen size"), LoadedMesh->GetHiResSourceModel().ScreenSize.Default, 0.75f);
+	FStaticMeshEditorData& LoadedEditorData = LoadedMesh->GetPartial<FStaticMeshEditorData>();
+	UTEST_EQUAL(TEXT("The loaded mesh has the source model"), LoadedEditorData.GetNumSourceModels(), 1);
+	UTEST_EQUAL(TEXT("The loaded source model has its screen size"), LoadedEditorData.GetSourceModel(0).ScreenSize.Default, 0.5f);
+	UTEST_TRUE(TEXT("The loaded source model has its mesh description"), LoadedEditorData.IsMeshDescriptionValid(0));
+	UTEST_TRUE(TEXT("The loaded source model's bulk data is its own"), LoadedEditorData.GetSourceModel(0).StaticMeshDescriptionBulkData && LoadedEditorData.GetSourceModel(0).StaticMeshDescriptionBulkData->GetOuter() == LoadedMesh);
+	UTEST_EQUAL(TEXT("The loaded hi-res source model has its screen size"), LoadedEditorData.GetHiResSourceModel().ScreenSize.Default, 0.75f);
 	UAssetImportData* LoadedImportData = LoadedMesh->GetPartial<FStaticMeshEngineData>().GetAssetImportData();
 	if (!LoadedImportData)
 	{
@@ -202,8 +205,8 @@ bool FStaticMeshEditorDataTest::RunTest(const FString& Parameters)
 
 	// Duplicating the mesh instances the import data and thumbnail info into the duplicate.
 	UStaticMesh* Duplicate = DuplicateObject<UStaticMesh>(Mesh, GetTransientPackage());
-	UTEST_EQUAL(TEXT("The duplicate has the source model"), Duplicate->GetNumSourceModels(), 1);
-	UTEST_TRUE(TEXT("The duplicate's source model has its mesh description"), Duplicate->IsMeshDescriptionValid(0));
+	UTEST_EQUAL(TEXT("The duplicate has the source model"), Duplicate->GetPartial<FStaticMeshEditorData>().GetNumSourceModels(), 1);
+	UTEST_TRUE(TEXT("The duplicate's source model has its mesh description"), Duplicate->GetPartial<FStaticMeshEditorData>().IsMeshDescriptionValid(0));
 	UTEST_TRUE(TEXT("The duplicate's import data is its own"), Duplicate->GetPartial<FStaticMeshEngineData>().GetAssetImportData() && Duplicate->GetPartial<FStaticMeshEngineData>().GetAssetImportData() != ImportData && Duplicate->GetPartial<FStaticMeshEngineData>().GetAssetImportData()->GetOuter() == Duplicate);
 	UTEST_TRUE(TEXT("The duplicate's thumbnail info is its own"), Duplicate->GetPartial<FStaticMeshEngineData>().GetThumbnailInfo() && Duplicate->GetPartial<FStaticMeshEngineData>().GetThumbnailInfo() != ThumbnailInfo && Duplicate->GetPartial<FStaticMeshEngineData>().GetThumbnailInfo()->GetOuter() == Duplicate);
 

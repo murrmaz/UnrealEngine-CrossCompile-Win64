@@ -7,6 +7,7 @@
 #include "Engine/StaticMeshSourceData.h"
 #include "Misc/PackageName.h"
 #include "MeshDescription.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshEngineData.h"
 #include "Widgets/Text/STextBlock.h"
 #include "Widgets/Input/SButton.h"
@@ -139,7 +140,7 @@ FReply FProceduralMeshComponentDetails::ClickedOnConvertToStaticMesh()
 				StaticMesh->SetLightingGuid();
 
 				// Add source to new StaticMesh
-				FStaticMeshSourceModel& SrcModel = StaticMesh->AddSourceModel();
+				FStaticMeshSourceModel& SrcModel = StaticMesh->GetPartial<FStaticMeshEditorData>().AddSourceModel();
 				SrcModel.BuildSettings.bRecomputeNormals = false;
 				SrcModel.BuildSettings.bRecomputeTangents = false;
 				SrcModel.BuildSettings.bRemoveDegenerates = false;
@@ -148,8 +149,8 @@ FReply FProceduralMeshComponentDetails::ClickedOnConvertToStaticMesh()
 				SrcModel.BuildSettings.bGenerateLightmapUVs = true;
 				SrcModel.BuildSettings.SrcLightmapIndex = 0;
 				SrcModel.BuildSettings.DstLightmapIndex = 1;
-				StaticMesh->CreateMeshDescription(0, MoveTemp(MeshDescription));
-				StaticMesh->CommitMeshDescription(0);
+				StaticMesh->GetPartial<FStaticMeshEditorData>().CreateMeshDescription(0, MoveTemp(MeshDescription));
+				StaticMesh->GetPartial<FStaticMeshEditorData>().CommitMeshDescription(0);
 
 				//// SIMPLE COLLISION
 				if (!ProcMeshComp->bUseComplexAsSimpleCollision )

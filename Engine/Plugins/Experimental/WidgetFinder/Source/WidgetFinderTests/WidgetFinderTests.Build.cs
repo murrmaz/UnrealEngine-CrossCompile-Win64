@@ -14,6 +14,8 @@ public class WidgetFinderTests : ModuleRules
 			"Core",
 			"CoreUObject",
 			"CQTest",
+			// The tooltip tests build documentation tooltips.
+			"Documentation",
 			"Engine",
 			"InputCore",
 			"Json",

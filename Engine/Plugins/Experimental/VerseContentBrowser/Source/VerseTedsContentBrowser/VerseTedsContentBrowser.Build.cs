@@ -21,6 +21,7 @@ public class VerseTedsContentBrowser : ModuleRules
 			"AssetDefinition",
 			"AssetRegistry",
 			"AssetTools",
+			"CollectionManager",
 			"ContentBrowser",
 			"ContentBrowserAssetDataSource",
 			"ContentBrowserData",

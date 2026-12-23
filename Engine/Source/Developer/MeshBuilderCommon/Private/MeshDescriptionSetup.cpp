@@ -5,10 +5,10 @@
 
 #include "Engine/EngineTypes.h"
 #include "Engine/StaticMesh.h"
-#include "EngineLogs.h"
 #include "MeshDescription.h"
 #include "OverlappingCorners.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
+#include "RenderAssetsLogs.h"
 #include "RenderUtils.h"
 #include "StaticMeshAttributes.h"
 #include "StaticMeshOperations.h"

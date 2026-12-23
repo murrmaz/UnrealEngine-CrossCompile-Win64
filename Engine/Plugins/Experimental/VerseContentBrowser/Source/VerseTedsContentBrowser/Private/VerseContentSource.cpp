@@ -12,10 +12,13 @@
 #include "VerseSyntax.h"
 #include "VerseTileWidget.h"
 
+#include "Algo/AnyOf.h"
 #include "Algo/Find.h"
 #include "Async/ParallelFor.h"
+#include "CollectionManagerTypes.h"
 #include "ContentBrowserItemWidgets.h"
 #include "Containers/VersePath.h"
+#include "ICollectionContainer.h"
 #include "DataStorage/MapKey.h"
 #include "Misc/PackageName.h"
 #include "Misc/ScopeRWLock.h"
@@ -406,13 +409,16 @@ void FVerseContentSource::GetAssetViewInitParams(UE::Editor::ContentBrowser::FTa
 
 namespace VerseContentBrowser::Private
 {
-	const FStringView KindQueryKey = TEXTVIEW("kind");
-	const FStringView TypeQueryKey = TEXTVIEW("type");
-	const FStringView ComponentQueryKey = TEXTVIEW("component");
-	const FStringView PathQueryKey = TEXTVIEW("path");
-	const FStringView AccessQueryKey = TEXTVIEW("<access>");
-	const FStringView SpecifierQueryKey = TEXTVIEW("<specifier>");
 	const FStringView QueryKeys[] = { KindQueryKey, TypeQueryKey, ComponentQueryKey, PathQueryKey, AccessQueryKey, SpecifierQueryKey };
+
+	/** Returns true if Key is one of the query keys, the case ignored */
+	bool IsVerseQueryKey(FStringView Key)
+	{
+		return Algo::AnyOf(QueryKeys, [Key](FStringView QueryKey)
+		{
+			return Key.Equals(QueryKey, ESearchCase::IgnoreCase);
+		});
+	}
 
 	/** Returns the class of a class row once it is loaded, else null */
 	UClass* FindRowClass(const UE::Editor::DataStorage::ICoreProvider& Storage, UE::Editor::DataStorage::RowHandle Row)
@@ -627,8 +633,17 @@ TArray<FVerseContentSource::FVerseQueryKey> FVerseContentSource::MakeQueryKeys(F
 				.ToolTip = FText::Format(
 					LOCTEXT("VerseTypeFilterToolTip", "Show the Verse assets of the type {0}"),
 					FText::FromString(FString::Join(VersePaths, TEXT(", ")))) });
-			// The color and the icon of the asset class of the type, as the type filters of SAssetFilterBar
-			if (const UClass* AssetClass = FindObject<UClass>(AssetType.AssetClassPath))
+			// The color and the icon of the first loaded asset class of the type, as the type filters of SAssetFilterBar
+			const UClass* AssetClass = nullptr;
+			for (const FTopLevelAssetPath& ClassPath : AssetType.AssetClassPaths)
+			{
+				AssetClass = FindObject<UClass>(ClassPath);
+				if (AssetClass)
+				{
+					break;
+				}
+			}
+			if (AssetClass)
 			{
 				if (const UAssetDefinition* AssetDefinition = UAssetDefinitionRegistry::Get()->GetAssetDefinitionForClass(AssetClass))
 				{
@@ -687,20 +702,28 @@ TArray<FVerseContentSource::FVerseQueryKey> FVerseContentSource::MakeQueryKeys(F
 
 TOptional<UE::Editor::ContentBrowser::FSearchFilter> FVerseContentSource::MakeSearchFilter(FStringView Key, FStringView Value) const
 {
+	using namespace VerseContentBrowser::Private;
+
+	if (!IsVerseQueryKey(Key))
+	{
+		return {};
+	}
 	UE::Editor::ContentBrowser::FSearchFilter Filter{ .Conditions = MakeQueryConditions(Key, Value) };
 	if (!Filter.Conditions.IsSet())
 	{
 		Filter.PassesFilter = MakeQueryTest(Key, Value);
 		// The type test reads TEDS only, and guards its caches
-		Filter.bCanTestOnAnyThread = Key.Equals(VerseContentBrowser::Private::TypeQueryKey, ESearchCase::IgnoreCase);
+		Filter.bCanTestOnAnyThread = Key.Equals(TypeQueryKey, ESearchCase::IgnoreCase);
 		if (!Filter.PassesFilter)
 		{
-			return {};
+			// An unknown value, such as "kind:struct", still makes a badge, which shows no row
+			Filter.PassesFilter = [](UE::Editor::DataStorage::RowHandle) { return false; };
+			Filter.bCanTestOnAnyThread = true;
 		}
 	}
 	// The badge has the tooltip and the color of the entry of its value in the filter menu. Only the type key lists the types of
 	// the Verse assets
-	if (Key.Equals(VerseContentBrowser::Private::TypeQueryKey, ESearchCase::IgnoreCase))
+	if (Key.Equals(TypeQueryKey, ESearchCase::IgnoreCase))
 	{
 		UpdateLastAssetTypes();
 	}
@@ -885,6 +908,38 @@ TFunction<bool(UE::Editor::DataStorage::RowHandle Row)> FVerseContentSource::Mak
 	return {};
 }
 
+namespace VerseContentBrowser::Private
+{
+	/** Returns the Verse path of each of the given rows which a collection can hold. Sets OutError when none of the rows has one */
+	TArray<UE::Core::FVersePath> MakeCollectionVersePaths(TConstArrayView<UE::Editor::DataStorage::RowHandle> Rows, FText* OutError)
+	{
+		using namespace UE::Editor::DataStorage;
+
+		// Looked up again, as the data storage can shut down before the content source
+		ICoreProvider* Storage = GetMutableDataStorageFeature<ICoreProvider>(StorageFeatureName);
+		if (!Storage)
+		{
+			return {};
+		}
+		TArray<UE::Core::FVersePath> VersePaths;
+		for (const RowHandle Row : Rows)
+		{
+			const TValueOrError<FString, UE::UnifiedError::FError> VersePathText = GetVersePathStringForRow(*Storage, Row);
+			// A member of a class, such as /Mod/my_class.my_field, has no FVersePath, as FVersePath allows no '.' after the domain
+			UE::Core::FVersePath VersePath;
+			if (VersePathText.HasValue() && UE::Core::FVersePath::TryMake(VersePath, VersePathText.GetValue()))
+			{
+				VersePaths.Add(MoveTemp(VersePath));
+			}
+		}
+		if (VersePaths.IsEmpty() && !Rows.IsEmpty() && OutError)
+		{
+			*OutError = LOCTEXT("NoCollectionVersePathError", "A collection cannot hold the selected items. It cannot hold a member of a class.");
+		}
+		return VersePaths;
+	}
+} // namespace VerseContentBrowser::Private
+
 TArray<FVerseContentSource::FVerseAssetType> FVerseContentSource::FindVerseAssetTypes() const
 {
 	using namespace UE::Editor::DataStorage;
@@ -935,15 +990,6 @@ TArray<FVerseContentSource::FVerseAssetType> FVerseContentSource::FindVerseAsset
 
 	TMap<RowHandle, FVerseAssetType> AssetTypes;
 	TMap<RowHandle, RowHandle> TypeInfoTypeRowCache;
-	TMap<FTopLevelAssetPath, bool> LoadedClasses;
-	auto IsClassLoaded = [&LoadedClasses](const FTopLevelAssetPath& ClassPath)
-	{
-		if (const bool* bKnown = LoadedClasses.Find(ClassPath))
-		{
-			return *bKnown;
-		}
-		return LoadedClasses.Add(ClassPath, FindObject<UClass>(ClassPath) != nullptr);
-	};
 	for (const FRowType& RowType : RowTypes)
 	{
 		if (RowType.AssetClassPath.IsNull())
@@ -966,29 +1012,34 @@ TArray<FVerseContentSource::FVerseAssetType> FVerseContentSource::FindVerseAsset
 		{
 			continue;
 		}
+		const bool bIsAssetValue = RowType.TypeInfoRow != InvalidRowHandle;
 		FVerseAssetType* AssetType = AssetTypes.Find(TypeRow);
 		if (!AssetType)
 		{
 			AssetType = &AssetTypes.Add(TypeRow, FVerseAssetType{
 				.Name = GetVersePathName(*Storage, TypeRow).GetValueOr(NAME_None),
 				.VersePath = GetVersePathStringForRow(*Storage, TypeRow).GetValueOr(FString()),
-				.AssetClassPath = RowType.AssetClassPath });
+				.AssetClassPaths = { RowType.AssetClassPath },
+				.AssetValueClassPaths = bIsAssetValue ? TArray<FTopLevelAssetPath>({ RowType.AssetClassPath }) : TArray<FTopLevelAssetPath>() });
 			continue;
 		}
-		if (RowType.AssetClassPath == AssetType->AssetClassPath)
+		AssetType->AssetClassPaths.AddUnique(RowType.AssetClassPath);
+		if (bIsAssetValue)
 		{
-			continue;
-		}
-		// The filter takes its color and icon from a loaded class, else from the class with the smallest path
-		const bool bIsLoaded = IsClassLoaded(RowType.AssetClassPath);
-		const bool bWasLoaded = IsClassLoaded(AssetType->AssetClassPath);
-		if (bIsLoaded != bWasLoaded ? bIsLoaded : RowType.AssetClassPath.Compare(AssetType->AssetClassPath) < 0)
-		{
-			AssetType->AssetClassPath = RowType.AssetClassPath;
+			AssetType->AssetValueClassPaths.AddUnique(RowType.AssetClassPath);
 		}
 	}
 	TArray<FVerseAssetType> SortedAssetTypes;
 	AssetTypes.GenerateValueArray(SortedAssetTypes);
+	for (FVerseAssetType& AssetType : SortedAssetTypes)
+	{
+		const auto ComparePaths = [](const FTopLevelAssetPath& Left, const FTopLevelAssetPath& Right)
+		{
+			return Left.Compare(Right) < 0;
+		};
+		AssetType.AssetClassPaths.Sort(ComparePaths);
+		AssetType.AssetValueClassPaths.Sort(ComparePaths);
+	}
 	SortedAssetTypes.Sort([](const FVerseAssetType& Left, const FVerseAssetType& Right)
 	{
 		const int32 NameOrder = Left.Name.Compare(Right.Name);
@@ -1095,6 +1146,53 @@ FString FVerseContentSource::GetFolderPathKey(FStringView PackagePath) const
 	// Only a folder with a Verse module, once the registry has it, so its key spells the domain as its domain row
 	const RowHandle ModuleRow = ResolveVersePathRow(*CurrentStorage, VersePath.ToString()).GetValueOr(FTedsRowHandle{});
 	return CurrentStorage->IsRowAvailable(ModuleRow) ? MakePathKey(*CurrentStorage, VersePath, FStringView(), /*bIsFolder=*/ true) : FString();
+}
+
+TArray<UE::Editor::DataStorage::RowHandle> FVerseContentSource::GetRowsInCollection(const FCollectionRef& Collection) const
+{
+	using namespace UE::Editor::DataStorage;
+
+	// Looked up again, as the data storage can shut down before the content source
+	ICoreProvider* CurrentStorage = GetMutableDataStorageFeature<ICoreProvider>(StorageFeatureName);
+	// The Verse paths hold the Verse path of the asset of each object path line, as the old Content Browser saves
+	TArray<UE::Core::FVersePath> VersePaths;
+	if (!CurrentStorage || !Collection.Container || !Collection.Container->GetVersePathsInCollection(Collection.Name, Collection.Type, VersePaths))
+	{
+		return {};
+	}
+	TArray<RowHandle> Rows;
+	Rows.Reserve(VersePaths.Num());
+	for (const UE::Core::FVersePath& VersePath : VersePaths)
+	{
+		const RowHandle Row = ResolveVersePathRow(*CurrentStorage, VersePath.ToString()).GetValueOr(FTedsRowHandle{});
+		if (CurrentStorage->IsRowAvailable(Row))
+		{
+			Rows.Add(Row);
+		}
+	}
+	return Rows;
+}
+
+bool FVerseContentSource::AddRowsToCollection(const FCollectionRef& Collection, TConstArrayView<UE::Editor::DataStorage::RowHandle> Rows, int32* OutNumAdded, FText* OutError) const
+{
+	const TArray<UE::Core::FVersePath> VersePaths = VerseContentBrowser::Private::MakeCollectionVersePaths(Rows, OutError);
+	return !VersePaths.IsEmpty() && Collection.Container && Collection.Container->AddToCollection(Collection.Name, Collection.Type, VersePaths, OutNumAdded, OutError);
+}
+
+bool FVerseContentSource::RemoveRowsFromCollection(const FCollectionRef& Collection, TConstArrayView<UE::Editor::DataStorage::RowHandle> Rows, int32* OutNumRemoved, FText* OutError) const
+{
+	const TArray<UE::Core::FVersePath> VersePaths = VerseContentBrowser::Private::MakeCollectionVersePaths(Rows, OutError);
+	return !VersePaths.IsEmpty() && Collection.Container && Collection.Container->RemoveFromCollection(Collection.Name, Collection.Type, VersePaths, OutNumRemoved, OutError);
+}
+
+TOptional<FString> FVerseContentSource::GetSearchTextOfCollection(const FCollectionRef& Collection) const
+{
+	FString SavedText;
+	if (!Collection.Container || !Collection.Container->GetDynamicQueryText(Collection.Name, Collection.Type, SavedText))
+	{
+		return {};
+	}
+	return ConvertContentBrowserSearch(SavedText);
 }
 
 #undef LOCTEXT_NAMESPACE

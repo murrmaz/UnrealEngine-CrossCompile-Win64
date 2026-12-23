@@ -10,6 +10,12 @@ namespace UnrealBuildTool.Rules
 		{
 			CppCompileWarningSettings.UnsafeTypeCastWarningLevel = WarningLevel.Error;
 
+			// Tests/ belongs to the tests module only
+			bForceIncludeTestsFolder = false;
+
+			// FMeshDataSectionArray and FCurveIndex in the build input (Nanite/NaniteMeshDataSection.h, included by NaniteBuilder.h)
+			PublicDependencyModuleNames.Add("MeshBuild");
+
 			PrivateDependencyModuleNames.AddRange(
 				new string[]
 				{
@@ -18,7 +24,6 @@ namespace UnrealBuildTool.Rules
 					"Engine",
 					"GeometryCore",
 					"ImageCore",
-					"MeshBuild", // FNaniteMeshDataStats (Encode/NaniteEncode.cpp)
 					"RenderAssets", // FMeshBuildVertexData (Components.h), FMeshNaniteSettings, FNaniteAssemblyNode, LogStaticMesh (RenderAssetsLogs.h)
 					"RenderCooker", // FTextureBuildData, to read the source image of a displacement map (NaniteDisplace.cpp)
 					"RenderCore",

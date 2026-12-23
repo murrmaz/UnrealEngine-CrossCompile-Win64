@@ -8,6 +8,7 @@
 #include "ClusterDAG.h"
 #include "NaniteDefinitions.h"
 #include "Async/ParallelFor.h"
+#include "RenderAssetsLogs.h"
 
 namespace Nanite
 {

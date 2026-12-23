@@ -30,6 +30,10 @@
 #include "Materials/MaterialExpressionDepthOfFieldFunction.h"
 #include "Materials/MaterialExpressionDeterminantSign.h"
 #include "Materials/MaterialExpressionDistanceCullFade.h"
+#include "Materials/MaterialExpressionDistanceFieldApproxAO.h"
+#include "Materials/MaterialExpressionDistanceFieldGradient.h"
+#include "Materials/MaterialExpressionDistanceFieldsRenderingSwitch.h"
+#include "Materials/MaterialExpressionDistanceToNearestSurface.h"
 #include "Materials/MaterialExpressionEyeAdaptation.h"
 #include "Materials/MaterialExpressionEyeAdaptationInverse.h"
 #include "Materials/MaterialExpressionLightVector.h"
@@ -38,6 +42,7 @@
 #include "Materials/MaterialExpressionMainDirectionalLight.h"
 #include "Materials/MaterialExpressionMapARPassthroughCameraUV.h"
 #include "Materials/MaterialExpressionMultiply.h"
+#include "Materials/MaterialExpressionNoise.h"
 #include "Materials/MaterialExpressionObjectBounds.h"
 #include "Materials/MaterialExpressionObjectLocalBounds.h"
 #include "Materials/MaterialExpressionObjectOrientation.h"
@@ -78,11 +83,14 @@
 #include "Materials/MaterialExpressionSkyAtmosphereLightIlluminance.h"
 #include "Materials/MaterialExpressionSkyAtmosphereViewLuminance.h"
 #include "Materials/MaterialExpressionSkyLightEnvMapSample.h"
+#include "Materials/MaterialExpressionSobol.h"
 #include "Materials/MaterialExpressionSphericalParticleOpacity.h"
+#include "Materials/MaterialExpressionTemporalSobol.h"
 #include "Materials/MaterialExpressionTextureSampleParameter2DArray.h"
 #include "Materials/MaterialExpressionTextureSampleParameterCubeArray.h"
 #include "Materials/MaterialExpressionTwoSidedSign.h"
 #include "Materials/MaterialExpressionUserSceneTexture.h"
+#include "Materials/MaterialExpressionVectorNoise.h"
 #include "Materials/MaterialExpressionViewProperty.h"
 #include "Materials/MaterialExpressionViewSize.h"
 #include "Materials/MaterialExpressionVolumetricAdvancedMaterialInput.h"
@@ -1169,6 +1177,91 @@ bool FMaterialTranslationLegacyBatch3CollectionTest::RunTest(const FString& Para
 		TArray<FString> Errors;
 		TranslateLegacy(*this, *Material, &Errors);
 		TestTrue(TEXT("A cube array sample without coordinates reports it"), HasError(Errors, TEXT("Cube Array sample needs UV input")));
+	}
+
+	return true;
+}
+
+// The legacy translator runs the Compile of the distance field and noise expressions, which moved to translation partials. An expression
+// left out of the translation, or compiled to another HLSL function, drops its code from the source.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMaterialTranslationLegacyBatch4DistanceNoiseTest,
+	"System.Engine.Materials.Translation.Legacy.Batch4DistanceNoiseExpressions",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FMaterialTranslationLegacyBatch4DistanceNoiseTest::RunTest(const FString& Parameters)
+{
+	using namespace MaterialTranslationLegacyBatch3Tests;
+
+	const auto TranslateExpression = [this](TFunctionRef<UMaterialExpression*(UMaterial&)> AddExpressionToTest)
+	{
+		const TStrongObjectPtr<UMaterial> Material = NewLegacyMaterial();
+		if (UMaterialExpression* Expression = AddExpressionToTest(*Material))
+		{
+			Material->GetEditorOnlyData()->Roughness.Connect(0, AddComponent(*Material, Expression, 0));
+		}
+		return TranslateLegacy(*this, *Material);
+	};
+	// Whether the body of the material assigns a local from a call of the function. The template names the functions too, in their
+	// definitions, so only the assignments to the locals of the body count.
+	const auto HasCall = [](const FString& Source, const FString& Function)
+	{
+		TArray<FString> Lines;
+		Source.ParseIntoArrayLines(Lines);
+		for (const FString& Line : Lines)
+		{
+			const FString Trimmed = Line.TrimStartAndEnd();
+			if (Trimmed.StartsWith(TEXT("MaterialFloat")) && Trimmed.Contains(TEXT(" Local")) && Trimmed.Contains(TEXT(" = ")) && Trimmed.Contains(Function + TEXT("(")))
+			{
+				return true;
+			}
+		}
+		return false;
+	};
+
+	const FString EmptySource = TranslateExpression([](UMaterial&) -> UMaterialExpression* { return nullptr; });
+	UTEST_FALSE(TEXT("The legacy translation of the empty material produced source"), EmptySource.IsEmpty());
+	UTEST_FALSE(TEXT("The empty material calls no noise"), HasCall(EmptySource, TEXT("MaterialExpressionNoise")));
+
+	UTEST_TRUE(TEXT("Noise compiles to the noise function"), HasCall(TranslateExpression([](UMaterial& Material) -> UMaterialExpression*
+	{
+		UMaterialExpressionNoise* Noise = AddExpression<UMaterialExpressionNoise>(Material);
+		Noise->NoiseFunction = NOISEFUNCTION_GradientALU;
+		Noise->Levels = 3;
+		return Noise;
+	}), TEXT("MaterialExpressionNoise")));
+	UTEST_TRUE(TEXT("VectorNoise compiles to the vector noise function"), HasCall(TranslateExpression([](UMaterial& Material) -> UMaterialExpression* { return AddExpression<UMaterialExpressionVectorNoise>(Material); }), TEXT("MaterialExpressionVectorNoise")));
+	UTEST_TRUE(TEXT("Sobol compiles to the Sobol index"), HasCall(TranslateExpression([](UMaterial& Material) -> UMaterialExpression* { return AddExpression<UMaterialExpressionSobol>(Material); }), TEXT("SobolIndex")));
+	UTEST_TRUE(TEXT("TemporalSobol compiles to the Sobol index"), HasCall(TranslateExpression([](UMaterial& Material) -> UMaterialExpression* { return AddExpression<UMaterialExpressionTemporalSobol>(Material); }), TEXT("SobolIndex")));
+
+	// A distance field expression needs a shader platform that renders distance fields.
+	if (IsUsingDistanceFields(GMaxRHIShaderPlatform))
+	{
+		UTEST_TRUE(TEXT("DistanceToNearestSurface reads the global distance field"), HasCall(TranslateExpression([](UMaterial& Material) -> UMaterialExpression* { return AddExpression<UMaterialExpressionDistanceToNearestSurface>(Material); }), TEXT("GetDistanceToNearestSurfaceGlobal")));
+		UTEST_TRUE(TEXT("DistanceFieldGradient reads the global distance field"), HasCall(TranslateExpression([](UMaterial& Material) -> UMaterialExpression* { return AddExpression<UMaterialExpressionDistanceFieldGradient>(Material); }), TEXT("GetDistanceFieldGradientGlobal")));
+		UTEST_TRUE(TEXT("DistanceFieldApproxAO calculates the occlusion"), HasCall(TranslateExpression([](UMaterial& Material) -> UMaterialExpression* { return AddExpression<UMaterialExpressionDistanceFieldApproxAO>(Material); }), TEXT("CalculateDistanceFieldApproxAO")));
+	}
+	else
+	{
+		AddInfo(TEXT("The shader platform does not render distance fields, so the distance field reads are not checked."));
+	}
+
+	// The rendering switch needs both inputs, and takes the one the shader platform selects.
+	{
+		const TStrongObjectPtr<UMaterial> Material = NewLegacyMaterial();
+		UMaterialExpressionDistanceFieldsRenderingSwitch* Switch = AddExpression<UMaterialExpressionDistanceFieldsRenderingSwitch>(*Material);
+		UMaterialExpressionConstant* Yes = AddExpression<UMaterialExpressionConstant>(*Material);
+		Yes->R = 1.0f;
+		Switch->Yes.Connect(0, Yes);
+		Material->GetEditorOnlyData()->Roughness.Connect(0, Switch);
+		TArray<FString> Errors;
+		TranslateLegacy(*this, *Material, &Errors);
+		UTEST_TRUE(TEXT("The switch without 'No' reports it"), Errors.ContainsByPredicate([](const FString& Error) { return Error.Contains(TEXT("Missing DistanceFieldsRenderingSwitch input 'No'")); }));
+
+		UMaterialExpressionConstant* No = AddExpression<UMaterialExpressionConstant>(*Material);
+		No->R = 0.25f;
+		Switch->No.Connect(0, No);
+		const FString Source = TranslateLegacy(*this, *Material);
+		const bool bYes = IsMobilePlatform(GMaxRHIShaderPlatform) ? IsMobileDistanceFieldEnabled(GMaxRHIShaderPlatform) : IsUsingDistanceFields(GMaxRHIShaderPlatform);
+		UTEST_TRUE(TEXT("The switch takes the input the shader platform selects"), Source.Contains(bYes ? TEXT("PixelMaterialInputs.Roughness = 1.00000000f;") : TEXT("PixelMaterialInputs.Roughness = 0.25000000f;")));
 	}
 
 	return true;

@@ -30,7 +30,6 @@
 #include "Engine/CollisionProfile.h"
 #include "Engine/Level.h"
 #include "Engine/StaticMesh.h"
-#include "Engine/StaticMeshSourceData.h"
 #include "Engine/World.h"
 #include "HAL/IConsoleManager.h"
 #include "Interfaces/ITargetPlatform.h"
@@ -56,6 +55,11 @@
 #include "MeshBudgetProjectSettings.h"
 #include "StaticMeshBuild/StaticMeshBuildEvents.h"
 #endif	  // WITH_EDITOR
+
+#if WITH_EDITORONLY_DATA
+#include "Engine/StaticMeshSourceData.h"
+#include "StaticMeshEditorData.h"
+#endif
 
 #include "USDIncludesStart.h"
 #include "pxr/usd/usd/prim.h"
@@ -675,7 +679,7 @@ namespace UsdGeomMeshTranslatorImpl
 
 				UsdUtils::RepairNormalsAndTangents(MeshName, MeshDescription);
 
-				FStaticMeshSourceModel& SourceModel = StaticMesh->AddSourceModel();
+				FStaticMeshSourceModel& SourceModel = StaticMesh->GetPartial<FStaticMeshEditorData>().AddSourceModel();
 				SourceModel.BuildSettings.bGenerateLightmapUVs = false;
 				SourceModel.BuildSettings.bRecomputeNormals = false;
 				SourceModel.BuildSettings.bRecomputeTangents = false;
@@ -684,7 +688,7 @@ namespace UsdGeomMeshTranslatorImpl
 				SourceModel.BuildSettings.bUseHighPrecisionTangentBasis = GUseHighPrecisionTangentBasis;
 				SourceModel.BuildSettings.bRemoveDegenerates = true;	// Note: This may get rid of the entire mesh if it is all invalid
 
-				FMeshDescription* StaticMeshDescription = StaticMesh->CreateMeshDescription(LODIndex);
+				FMeshDescription* StaticMeshDescription = StaticMesh->GetPartial<FStaticMeshEditorData>().CreateMeshDescription(LODIndex);
 				check(StaticMeshDescription);
 				*StaticMeshDescription = MoveTemp(MeshDescription);
 			}
@@ -789,7 +793,7 @@ namespace UsdGeomMeshTranslatorImpl
 			FStaticMeshRenderData& RenderData = *StaticMesh.GetRenderData();
 #if WITH_EDITOR
 			// Fetch the MeshDescription from the StaticMesh because we'll have moved it away from LODIndexToMeshDescription CreateStaticMesh
-			if (const FMeshDescription* MeshDescription = StaticMesh.GetMeshDescription(0))
+			if (const FMeshDescription* MeshDescription = StaticMesh.GetPartial<FStaticMeshEditorData>().GetMeshDescription(0))
 			{
 				MeshBoundsBuilder += MeshDescription->GetBounds();
 			}
@@ -813,7 +817,7 @@ namespace UsdGeomMeshTranslatorImpl
 
 			StaticMesh.CalculateExtendedBounds();
 #if WITH_EDITOR
-			StaticMesh.ClearMeshDescriptions();	   // Clear mesh descriptions to reduce memory usage, they are kept only in bulk data form
+			StaticMesh.GetPartial<FStaticMeshEditorData>().ClearMeshDescriptions();	   // Clear mesh descriptions to reduce memory usage, they are kept only in bulk data form
 #endif
 		}
 	}
@@ -925,7 +929,7 @@ namespace UE::UsdCollision::Private
 			: MeshData(nullptr)
 		{
 #if WITH_EDITORONLY_DATA
-			FMeshDescription* MeshDescription = StaticMesh.GetMeshDescription(0);
+			FMeshDescription* MeshDescription = StaticMesh.GetPartial<FStaticMeshEditorData>().GetMeshDescription(0);
 			if (!MeshDescription || MeshDescription->Vertices().Num() == 0)
 			{
 				return;
@@ -1550,7 +1554,7 @@ void FBaseBuildStaticMeshTaskChain::SetupTasks()
 
 			for (int32 LODIndex = 0; LODIndex < NumMeshDescriptions; ++LODIndex)
 			{
-				StaticMesh->CommitMeshDescription(LODIndex, Params);
+				StaticMesh->GetPartial<FStaticMeshEditorData>().CommitMeshDescription(LODIndex, Params);
 			}
 
 			return true;

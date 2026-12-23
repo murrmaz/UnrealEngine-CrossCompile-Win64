@@ -31,6 +31,7 @@
 #include "Engine/CollisionProfile.h"
 #include "UObject/Package.h"
 #include "StaticMeshCompiler.h"
+#include "StaticMeshEditorData.h"
 #include "Algo/AnyOf.h"
 #include "WaterModule.h"
 #endif // WITH_EDITOR
@@ -592,24 +593,25 @@ FMeshDescription FWaterBodyMeshBuilder::ConvertDynamicMeshToMeshDescription(cons
 
 void FWaterBodyMeshBuilder::UpdateStaticMesh(UStaticMesh* WaterMesh, const FMeshDescription& MeshDescription, bool bIsConservativeRasterMesh) const
 {
-	if (!WaterMesh->IsSourceModelValid(0))
+	FStaticMeshEditorData& EditorData = WaterMesh->GetPartial<FStaticMeshEditorData>();
+	if (!EditorData.IsSourceModelValid(0))
 	{
-		WaterMesh->AddSourceModel();
+		EditorData.AddSourceModel();
 	}
 
-	FStaticMeshSourceModel& SrcModel = WaterMesh->GetSourceModel(0);
+	FStaticMeshSourceModel& SrcModel = EditorData.GetSourceModel(0);
 	SrcModel.BuildSettings.bRecomputeNormals = true;
 	SrcModel.BuildSettings.bRecomputeTangents = true;
 	SrcModel.BuildSettings.bRemoveDegenerates = true;
 	SrcModel.BuildSettings.bUseHighPrecisionTangentBasis = false;
 	SrcModel.BuildSettings.bUseFullPrecisionUVs = bIsConservativeRasterMesh; // CR mesh stores vertex positions in the UVs and needs full 32bit precision
 	SrcModel.BuildSettings.bGenerateLightmapUVs = false;
-	WaterMesh->CreateMeshDescription(0, MeshDescription);
+	EditorData.CreateMeshDescription(0, MeshDescription);
 
 	UStaticMesh::FCommitMeshDescriptionParams CommitParams;
 	CommitParams.bMarkPackageDirty = true;
 	CommitParams.bUseHashAsGuid = true;
-	WaterMesh->CommitMeshDescription(0,CommitParams);
+	EditorData.CommitMeshDescription(0,CommitParams);
 
 	WaterMesh->SetImportVersion(EImportStaticMeshVersion::LastVersion);
 }

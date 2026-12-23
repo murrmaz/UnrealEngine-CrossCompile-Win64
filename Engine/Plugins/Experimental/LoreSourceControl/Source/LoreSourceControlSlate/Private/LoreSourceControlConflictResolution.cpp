@@ -237,6 +237,11 @@ public:
 		return false;
 	}
 
+	virtual bool Apply(const TMap<FString, FString>& InRevisionIds) override
+	{
+		return false;
+	}
+
 	virtual bool FocusViewport(const FString& File) override
 	{
 		return false;
@@ -268,6 +273,11 @@ public:
 	}
 
 	virtual bool IsDiffable(const FString& File) override
+	{
+		return false;
+	}
+
+	virtual bool IsAppliable(const FString& File) override
 	{
 		return false;
 	}

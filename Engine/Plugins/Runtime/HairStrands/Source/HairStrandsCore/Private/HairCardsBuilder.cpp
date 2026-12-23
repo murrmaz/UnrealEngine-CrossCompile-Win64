@@ -32,6 +32,7 @@
 #include "TextureResource.h"
 
 #if WITH_EDITOR
+#include "StaticMeshEditorData.h"
 
 #if defined(_MSC_VER) && USING_CODE_ANALYSIS
 #pragma warning(push)
@@ -500,7 +501,7 @@ static bool InternalImportGeometry_WithGeneratedGuides(
 	//       * use a local copy of the mesh description as multiple card assets referencing the same mesh description could be 
 	//         built in parallel. We later call SanitizeMeshDescription which modify the mesh description and is not thread safe
 	FMeshDescription LocalMeshDescription;
-	StaticMesh->CloneMeshDescription(0, LocalMeshDescription);
+	StaticMesh->GetPartial<FStaticMeshEditorData>().CloneMeshDescription(0, LocalMeshDescription);
 	FMeshDescription* MeshDescription = &LocalMeshDescription;
 	const uint32 VertexCount = MeshDescription->Vertices().Num();
 	uint32 IndexCount  = MeshDescription->Triangles().Num() * 3;
@@ -962,7 +963,7 @@ static bool InternalImportGeometry_WithImportedGuides(
 	//       * use a local copy of the mesh description as multiple card assets referencing the same mesh description could be 
 	//         built in parallel. We later call SanitizeMeshDescription which modify the mesh description and is not thread safe
 	FMeshDescription LocalMeshDescription;
-	StaticMesh->CloneMeshDescription(0, LocalMeshDescription);
+	StaticMesh->GetPartial<FStaticMeshEditorData>().CloneMeshDescription(0, LocalMeshDescription);
 	FMeshDescription* MeshDescription = &LocalMeshDescription;
 	const uint32 PointCount = MeshDescription->Vertices().Num();
 	const uint32 IndexCount  = MeshDescription->Triangles().Num() * 3;

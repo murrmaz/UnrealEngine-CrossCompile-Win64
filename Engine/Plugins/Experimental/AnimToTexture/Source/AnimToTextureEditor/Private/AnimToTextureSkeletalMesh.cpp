@@ -7,6 +7,7 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "MeshDescription.h"
 #include "StaticMeshAttributes.h"
+#include "StaticMeshEditorData.h"
 #include "Algo/Reverse.h"
 #include "Math/NumericLimits.h"
 #include "Rendering/SkeletalMeshRenderData.h"
@@ -22,13 +23,13 @@ int32 GetVertices(const UStaticMesh* StaticMesh, const int32 LODIndex,
 	OutPositions.Reset();
 	OutNormals.Reset();
 
-	if (!StaticMesh->IsMeshDescriptionValid(LODIndex))
+	if (!StaticMesh->GetPartial<FStaticMeshEditorData>().IsMeshDescriptionValid(LODIndex))
 	{
 		return INDEX_NONE;
 	}
 
 	// Get Mesh Description
-	const FMeshDescription* MeshDescription = StaticMesh->GetMeshDescription(LODIndex);
+	const FMeshDescription* MeshDescription = StaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(LODIndex);
 	check(MeshDescription);
 
 	// Get MeshDescription Vertices

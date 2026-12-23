@@ -258,7 +258,7 @@ namespace UE::Editor::DataStorage
 			}
 			if (bFlushStagedColumns)
 			{
-				StagedColumnRegistry.FlushAll(MassEntityManager, GetDirectDeferredCommands(), ScratchBuffer);
+				StagedColumnRegistry.FlushAll(*this, ScratchBuffer);
 			}
 			if (!ProcessingQueue->IsEmpty())
 			{

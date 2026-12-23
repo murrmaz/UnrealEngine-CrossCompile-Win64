@@ -13,6 +13,7 @@
 #include "Engine/StaticMeshSourceData.h"
 #include "MeshDescriptionToDynamicMesh.h"
 #include "StaticMeshAttributes.h"
+#include "StaticMeshEditorData.h"
 
 #define LOCTEXT_NAMESPACE "MetaHumanTargetPreviewBuilder"
 
@@ -24,10 +25,10 @@ bool Capture(UObject* InAsset, FBuildInput& OutInput, FText& OutError)
 	const FMeshDescription* Description = nullptr;
 	if (const UStaticMesh* StaticMesh = Cast<UStaticMesh>(InAsset))
 	{
-		Description = const_cast<UStaticMesh*>(StaticMesh)->GetMeshDescription(0);
-		if (Description && StaticMesh->GetNumSourceModels() > 0)
+		Description = const_cast<UStaticMesh*>(StaticMesh)->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0);
+		if (Description && StaticMesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels() > 0)
 		{
-			const FMeshBuildSettings& Settings = StaticMesh->GetSourceModel(0).BuildSettings;
+			const FMeshBuildSettings& Settings = StaticMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(0).BuildSettings;
 			OutInput.BuildScale = Settings.BuildScale3D;
 			OutInput.bRemoveDegenerates = Settings.bRemoveDegenerates;
 			OutInput.NormalTangentFlags = EComputeNTBsFlags::BlendOverlappingNormals;

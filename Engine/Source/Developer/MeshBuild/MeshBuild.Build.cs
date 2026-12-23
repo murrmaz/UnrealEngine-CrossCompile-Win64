@@ -5,14 +5,14 @@ using UnrealBuildTool;
 
 // The mesh build without Engine, for static and skinned meshes: the mesh builder interface (MeshBuilder implements it),
 // the mesh reduction interface, the static mesh LOD group settings each target platform reads from its config, the
-// derived data key inputs, the index buffer cache optimization, and the editor-only Nanite build output
-// (FStaticMeshNaniteBuildData, the FNaniteMeshDataStats byte breakdown). Engine links it wherever editor-only data is
-// built (its mesh build paths are WITH_EDITORONLY_DATA), and the target platform settings modules link it when they
-// compile against Engine. It has no target limit of its own: games reach its headers through MeshBuilder's public
-// include path (for example UnrealClient via ChaosDeformableBaseEngine), and its code needs only Core, CoreUObject,
-// RenderAssets, TargetPlatform, the mesh description modules and the two triangle order libraries (and the derived data
-// cache in editor builds). Those have libraries for Win64, Mac and Unix only; Engine links this module only where
-// editor-only data is built.
+// derived data key inputs, the index buffer cache optimization, the mesh sections the Nanite builder reads
+// (FMeshDataSectionArray), and the editor-only Nanite build output (FStaticMeshNaniteBuildData, the FNaniteMeshDataStats
+// byte breakdown). Engine links it wherever editor-only data is built (its mesh build paths are WITH_EDITORONLY_DATA),
+// and the target platform settings modules link it when they compile against Engine. It has no target limit of its own:
+// games reach its headers through MeshBuilder's public include path (for example UnrealClient via
+// ChaosDeformableBaseEngine), and its code needs only Core, CoreUObject, RenderAssets, TargetPlatform, the mesh
+// description modules and the two triangle order libraries (and the derived data cache in editor builds). Those have
+// libraries for Win64, Mac and Unix only; Engine links this module only where editor-only data is built.
 public class MeshBuild : ModuleRules
 {
 	public MeshBuild(ReadOnlyTargetRules Target) : base(Target)

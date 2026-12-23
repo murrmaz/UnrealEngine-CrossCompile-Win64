@@ -33,6 +33,7 @@
 #include "Utilities/GLTFLandscapeComponentDataInterface.h"
 
 #if WITH_EDITORONLY_DATA
+#include "StaticMeshEditorData.h"
 #include "Utilities/MeshParsingUtilities.h"
 #endif
 
@@ -197,7 +198,7 @@ void FGLTFDelayedStaticAndSplineMeshTask::Process()
 
 void FGLTFDelayedStaticAndSplineMeshTask::ProcessMeshDescription(const TArray<FStaticMaterial>& MaterialSlots, const FGLTFMeshData* MeshData)
 {
-	FMeshDescription* MeshDescription = StaticMesh->GetMeshDescription(LODIndex);
+	FMeshDescription* MeshDescription = StaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(LODIndex);
 
 	using namespace UE::MeshParser;
 

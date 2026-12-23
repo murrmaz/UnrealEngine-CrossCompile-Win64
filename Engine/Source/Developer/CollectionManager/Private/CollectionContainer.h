@@ -183,6 +183,12 @@ public:
 	/** Requests the next tick to look up again the asset of each Verse path item with no asset. Call on the game thread only */
 	void RequestVersePathItemsWithNoAssetUpdate();
 
+	/** Requests the next tick to send an update event for each collection which holds one of the given added assets with a Verse path by its object path. Call on the game thread only */
+	void RequestUpdateEventsForAddedAssets(TConstArrayView<FAssetData> AddedAssets);
+
+	/** Requests the next tick to send an update event for each collection which holds an object path item. Call on the game thread only */
+	void RequestUpdateEventsForObjectPathItems();
+
 	/** Leaves each Verse path item of the given removed assets with no asset, at once. Call on the game thread only */
 	void ClearVersePathAssets(TConstArrayView<FAssetData> RemovedAssets);
 
@@ -195,6 +201,9 @@ private:
 
 	/** Returns the given item path first, then each other item path of the same asset found in the cache */
 	TArray<FCollectionItemPath, TInlineAllocator<2>> FindItemPathsOfSameAsset(FCollectionScopeLock& InGuard, const FCollectionItemPath& ItemPath) const;
+
+	/** Returns each collection which holds one of the given object paths. Cache must be updated before calling */
+	TSet<FCollectionNameType> FindCollectionsWithObjectPaths(FCollectionScopeLock& InGuard, TConstArrayView<FSoftObjectPath> ObjectPaths) const;
 
 	/** Adds the given item paths to the given static collection and saves it. Skips an item when the collection already holds its asset */
 	bool AddItemsToCollection(FName CollectionName, ECollectionShareType::Type ShareType, TConstArrayView<FCollectionItemPath> ItemPaths, int32* OutNumAdded, FText* OutError);
@@ -306,6 +315,12 @@ private:
 
 	/** The Verse path items to look up again at the next tick, filled on the game thread */
 	TSet<FCollectionItemPath> VersePathItemsToUpdate;
+
+	/** The object paths of the assets with a Verse path added since the last tick, filled on the game thread */
+	TSet<FSoftObjectPath> AddedAssetPaths;
+
+	/** True when the next tick must send an update event for each collection with an object path item, set on the game thread */
+	bool bObjectPathItemsUpdateRequested = false;
 
 	/** True when the next tick must sync the cached assets with the Verse path items of the collections */
 	std::atomic<bool> bVersePathAssetsSyncRequested = false;

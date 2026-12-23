@@ -22,6 +22,7 @@ namespace UnrealBuildTool.Rules
 				"MeshDescription",
 				"StaticMeshDescription",
 				"MeshUtilitiesCommon",
+				"RenderAssets", // LogStaticMesh (RenderAssetsLogs.h)
 			]);
 
             AddEngineThirdPartyPrivateStaticDependencies(Target,

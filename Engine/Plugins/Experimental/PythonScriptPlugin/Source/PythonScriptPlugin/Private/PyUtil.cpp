@@ -1884,7 +1884,7 @@ bool IsWrappedValueMemoryValid(PyObject* InPyObj)
 		{
 			// Reinstancing repoints the owner wrapper to the new instance, while a reference into the old instance keeps its address
 			const UObject* OwnerObject = ((FPyWrapperObject*)OwnerPyObj)->ObjectInstance;
-			if (!OwnerObject)
+			if (!OwnerObject || OwnerContext->HasOwnerObjectChanged())
 			{
 				return false;
 			}

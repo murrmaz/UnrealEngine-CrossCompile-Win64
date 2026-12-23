@@ -10,7 +10,6 @@
 #include "NaniteSceneProxy.h"
 #include "Materials/MaterialInstanceConstant.h"
 #include "Engine/StaticMesh.h"
-#include "Engine/StaticMeshSourceData.h"
 #include "NaniteDefinitions.h"
 #include "StaticMeshEngineData.h"
 #include "UObject/Package.h"
@@ -27,8 +26,10 @@
 
 #if WITH_EDITOR
 #include "AssetCompilingManager.h"
+#include "Engine/StaticMeshSourceData.h"
 #include "StaticMeshAttributes.h"
 #include "StaticMeshDescription.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshOperations.h"
 #include "MeshUtilitiesCommon.h"
 #include "OverlappingCorners.h"
@@ -288,8 +289,9 @@ FGraphEventRef ULandscapeNaniteComponent::InitializeForLandscapeAsync(ALandscape
 
 			// LandscapeSubSystem->WaitLaunchNaniteBuild();		// TODO [chris.tchou]: this can deadlock, any waits should be done outside of async tasks
 		
-			AsyncBuildData->SourceModel = &AsyncBuildData->NaniteStaticMesh->AddSourceModel();
-			AsyncBuildData->NaniteMeshDescription = AsyncBuildData->NaniteStaticMesh->CreateMeshDescription(0);
+			FStaticMeshEditorData& NaniteEditorData = AsyncBuildData->NaniteStaticMesh->GetPartial<FStaticMeshEditorData>();
+			AsyncBuildData->SourceModel = &NaniteEditorData.AddSourceModel();
+			AsyncBuildData->NaniteMeshDescription = NaniteEditorData.CreateMeshDescription(0);
 
 			// ExportToRawMeshDataCopy places Lightmap UVs in coord 2
 			const int32 LightmapUVCoordIndex = 2;
@@ -473,7 +475,7 @@ FGraphEventRef ULandscapeNaniteComponent::InitializeForLandscapeAsync(ALandscape
 			CommitParams.bMarkPackageDirty = false;
 			CommitParams.bUseHashAsGuid = true;
 
-			AsyncBuildData->NaniteStaticMesh->CommitMeshDescription(0u, CommitParams);
+			AsyncBuildData->NaniteStaticMesh->GetPartial<FStaticMeshEditorData>().CommitMeshDescription(0u, CommitParams);
 			AsyncBuildData->bExportResult = true;
 
 			AsyncBuildData->TimeStamp_ExportMeshEnd = FPlatformTime::Seconds();
@@ -551,11 +553,12 @@ FGraphEventRef ULandscapeNaniteComponent::InitializeForLandscapeAsync(ALandscape
 				AsyncBuildData->NaniteStaticMesh->ClearInternalFlags(EInternalObjectFlags::Async);
 				AsyncBuildData->NaniteStaticMesh->GetPartial<FStaticMeshEngineData>().GetAssetImportData()->ClearInternalFlags(EInternalObjectFlags::Async);
 
-				AsyncBuildData->NaniteStaticMesh->GetHiResSourceModel().StaticMeshDescriptionBulkData->ClearInternalFlags(EInternalObjectFlags::Async);
-				AsyncBuildData->NaniteStaticMesh->GetHiResSourceModel().StaticMeshDescriptionBulkData->CreateMeshDescription()->ClearInternalFlags(EInternalObjectFlags::Async);
+				FStaticMeshEditorData& NaniteEditorData = AsyncBuildData->NaniteStaticMesh->GetPartial<FStaticMeshEditorData>();
+				NaniteEditorData.GetHiResSourceModel().StaticMeshDescriptionBulkData->ClearInternalFlags(EInternalObjectFlags::Async);
+				NaniteEditorData.GetHiResSourceModel().StaticMeshDescriptionBulkData->CreateMeshDescription()->ClearInternalFlags(EInternalObjectFlags::Async);
 
-				AsyncBuildData->NaniteStaticMesh->GetSourceModel(0).StaticMeshDescriptionBulkData->ClearInternalFlags(EInternalObjectFlags::Async);
-				AsyncBuildData->NaniteStaticMesh->GetSourceModel(0).StaticMeshDescriptionBulkData->GetMeshDescription()->ClearInternalFlags(EInternalObjectFlags::Async);
+				NaniteEditorData.GetSourceModel(0).StaticMeshDescriptionBulkData->ClearInternalFlags(EInternalObjectFlags::Async);
+				NaniteEditorData.GetSourceModel(0).StaticMeshDescriptionBulkData->GetMeshDescription()->ClearInternalFlags(EInternalObjectFlags::Async);
 
 				if (AsyncBuildData->bCancelled || !AsyncBuildData->LandscapeWeakRef.IsValid())
 				{

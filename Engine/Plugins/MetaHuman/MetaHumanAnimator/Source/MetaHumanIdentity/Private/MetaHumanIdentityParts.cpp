@@ -41,6 +41,7 @@
 #include "MeshDescription.h"
 #include "DynamicMeshToMeshDescription.h"
 #include "StaticMeshAttributes.h"
+#include "StaticMeshEditorData.h"
 #include "DynamicMesh/MeshTransforms.h"
 
 #include "Misc/Paths.h"
@@ -1945,7 +1946,7 @@ void UMetaHumanIdentityFace::CopyMeshVerticesFromExistingMesh(UCaptureData* Capt
 		{
 			FDynamicMesh3 NewMesh;
 			FMeshDescriptionToDynamicMesh DynamicMeshConverter;
-			DynamicMeshConverter.Convert(StaticMesh->GetMeshDescription(Template2MHHeadMeshIndex), NewMesh);
+			DynamicMeshConverter.Convert(StaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(Template2MHHeadMeshIndex), NewMesh);
 			if (ConformalMeshRef.VertexCount() == NewMesh.VertexCount())
 			{
 				for (FVector3d Vert : NewMesh.VerticesItr())
@@ -2064,7 +2065,7 @@ ETargetTemplateCompatibility UMetaHumanIdentityFace::CheckTargetTemplateMesh(con
 	}
 	else if (const UStaticMesh* StaticMesh = Cast<const UStaticMesh>(InAsset))
 	{
-		const FMeshDescription* MeshDescription = StaticMesh->GetMeshDescription(Template2MHHeadMeshIndex);
+		const FMeshDescription* MeshDescription = StaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(Template2MHHeadMeshIndex);
 
 		FDynamicMesh3 ImportedMesh;
 		FMeshDescriptionToDynamicMesh DynamicMeshConverter;

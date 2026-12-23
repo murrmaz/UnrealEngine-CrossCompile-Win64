@@ -8,6 +8,7 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshActor.h"
 #include "StaticMeshAttributes.h"
+#include "StaticMeshEditorData.h"
 #include "MeshDescription.h"
 #include "Spatial/PriorityOrderPoints.h"
 
@@ -199,7 +200,7 @@ void UFractureToolCustomVoronoi::GenerateLivePattern(const TArray<FFractureToolC
 				VerticesTransform.SetLocation(GizmoTransform.GetLocation());
 			}
 
-			FMeshDescription* MeshDescription = ReferenceMesh->GetStaticMeshComponent()->GetStaticMesh()->GetMeshDescription(0);
+			FMeshDescription* MeshDescription = ReferenceMesh->GetStaticMeshComponent()->GetStaticMesh()->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0);
 			TVertexAttributesConstRef<FVector3f> VertexPositions = MeshDescription->GetVertexPositions();
 			TArray<FVector3f> Normals; // Per-vertex normals for offsets
 			float NormalOffset = CustomVoronoiSettings->NormalOffset;

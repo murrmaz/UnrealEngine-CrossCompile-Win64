@@ -27,6 +27,12 @@ namespace UnrealBuildTool.Rules
 				}
 			);
 
+			if (Target.bBuildWithEditorOnlyData)
+			{
+				// FMeshDataSectionArray (Nanite/NaniteMeshDataSection.h, included by NaniteDisplacedMesh.h with editor-only data)
+				PublicIncludePathModuleNames.Add("MeshBuild");
+			}
+
 			if (Target.bBuildEditor)
 			{
 				PrivateDependencyModuleNames.AddRange(

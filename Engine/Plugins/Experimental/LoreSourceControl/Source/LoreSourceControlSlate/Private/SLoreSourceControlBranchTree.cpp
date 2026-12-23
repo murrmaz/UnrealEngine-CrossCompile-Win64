@@ -1210,6 +1210,17 @@ TArray<FLoreBranchAction> SLoreSourceControlBranchTree::MakeBranchActions(const 
 
 	{
 		FText ErrorMessage;
+		const bool bCanCompareToBranch = Controller->CanCompareToBranch(InBranch, &ErrorMessage);
+		AddAction(
+			LOCTEXT("BranchActionCompare", "Compare to Branch"),
+			FRevisionControlStyleManager::Get().GetBrush("RevisionControl.Actions.Diff"),
+			bCanCompareToBranch,
+			bCanCompareToBranch ? LOCTEXT("BranchActionCompareToolTip", "Shows the files that differ between this branch and the revision you are on.") : ErrorMessage,
+			[this, InBranch]() { Controller->CompareToBranch(InBranch); });
+	}
+
+	{
+		FText ErrorMessage;
 		const bool bCanSwitchBranch = Controller->CanSwitchBranch(InBranch, &ErrorMessage);
 		AddAction(
 			LOCTEXT("ContextMenuBranchSwitch", "Switch to Branch"),

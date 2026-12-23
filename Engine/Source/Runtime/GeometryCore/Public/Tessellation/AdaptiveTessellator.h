@@ -22,6 +22,7 @@
 
 // GeometryCore/VectorUtil.h clashes with NaniteUtilities/VectorUtil.h. Workaround: TriangleTypes.h includes VectorUtil.h
 #include "TriangleTypes.h" 
+#include "Util/PositionHash.h"
 
 #include <limits>
 #include <atomic>
@@ -107,40 +108,6 @@ template <typename MeshT, typename DisplacementPolicyT>
 class TAdaptiveTessellator
 {
 private:
-
-	inline static uint32 HashPosition(const FVector3f& Position)
-	{
-		union { float f; uint32 i; } x;
-		union { float f; uint32 i; } y;
-		union { float f; uint32 i; } z;
-
-		x.f = Position.X;
-		y.f = Position.Y;
-		z.f = Position.Z;
-
-		return Murmur32({
-			Position.X == 0.0f ? 0u : x.i,
-			Position.Y == 0.0f ? 0u : y.i,
-			Position.Z == 0.0f ? 0u : z.i
-			});
-	}
-
-	inline static uint32 HashPosition(const FVector3d& Position)
-	{
-		union { double f; uint64 i; } x;
-		union { double f; uint64 i; } y;
-		union { double f; uint64 i; } z;
-
-		x.f = Position.X;
-		y.f = Position.Y;
-		z.f = Position.Z;
-
-		return static_cast<uint32>(Murmur64({
-			Position.X == 0.0 ? 0u : x.i,
-			Position.Y == 0.0 ? 0u : y.i,
-			Position.Z == 0.0 ? 0u : z.i
-			}));
-	}
 
 
 	template <typename T>

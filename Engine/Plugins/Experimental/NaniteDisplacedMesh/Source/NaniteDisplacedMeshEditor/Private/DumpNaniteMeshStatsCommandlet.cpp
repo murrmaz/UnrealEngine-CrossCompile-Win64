@@ -37,6 +37,7 @@
 #include "Rendering/SkeletalMeshRenderData.h"
 #include "SkinnedAssetCompiler.h"
 #include "StaticMeshBuild/StaticMeshBuildEvents.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshEngineRenderData.h"
 #include "StaticMeshNaniteBuildData.h"
 #include "StaticMeshNaniteData.h"
@@ -175,12 +176,12 @@ namespace UE::NaniteDisplacedMesh::Private::DumpMeshStats
 	static FBaseMeshInfo ComputeBaseMeshInfo(UStaticMesh* Base, int32 MaskUVChannel)
 	{
 		FBaseMeshInfo Info;
-		if (!Base || !Base->IsMeshDescriptionValid(0))
+		if (!Base || !Base->GetPartial<FStaticMeshEditorData>().IsMeshDescriptionValid(0))
 		{
 			return Info;
 		}
-		FStaticMeshSourceModel& SourceModel = Base->IsHiResMeshDescriptionValid()
-			? Base->GetHiResSourceModel() : Base->GetSourceModel(0);
+		FStaticMeshSourceModel& SourceModel = Base->GetPartial<FStaticMeshEditorData>().IsHiResMeshDescriptionValid()
+			? Base->GetPartial<FStaticMeshEditorData>().GetHiResSourceModel() : Base->GetPartial<FStaticMeshEditorData>().GetSourceModel(0);
 
 		FMeshDescription MeshDescription;
 		if (!SourceModel.CloneMeshDescription(MeshDescription))
@@ -705,7 +706,7 @@ namespace UE::NaniteDisplacedMesh::Private::DumpMeshStats
 	static void CollectStaticMeshLodFallbackTypeAndSettings(UStaticMesh& StaticMesh, FStaticMeshRenderData& RenderData, FMeshStats& Out)
 	{
 #if WITH_EDITOR
-		Out.NumSourceModels = StaticMesh.GetNumSourceModels();
+		Out.NumSourceModels = StaticMesh.GetPartial<FStaticMeshEditorData>().GetNumSourceModels();
 		Out.NumLODs         = StaticMesh.GetNumLODs();
 		// LOD pre-authored-vs-auto-generated provenance is only meaningful for Nanite meshes (it
 		// describes their fallback LOD chain); for non-Nanite meshes the counts stay 0 (N/A).
@@ -715,9 +716,9 @@ namespace UE::NaniteDisplacedMesh::Private::DumpMeshStats
 			{
 				// Pre-authored LOD: a valid source model with mesh description that was not produced by
 				// the reduction/simplification pipeline. Everything else counts as auto-generated.
-				const bool bPreAuthored = StaticMesh.IsSourceModelValid(i)
-					&& StaticMesh.IsMeshDescriptionValid(i)
-					&& !StaticMesh.IsReductionActive(i);
+				const bool bPreAuthored = StaticMesh.GetPartial<FStaticMeshEditorData>().IsSourceModelValid(i)
+					&& StaticMesh.GetPartial<FStaticMeshEditorData>().IsMeshDescriptionValid(i)
+					&& !StaticMesh.GetPartial<FStaticMeshEditorData>().IsReductionActive(i);
 				if (bPreAuthored)
 				{
 					++Out.NumPreAuthoredLODs;
@@ -728,7 +729,7 @@ namespace UE::NaniteDisplacedMesh::Private::DumpMeshStats
 				}
 			}
 		}
-		Out.bHiResSourceValid = StaticMesh.GetHiResSourceModel().IsMeshDescriptionValid();
+		Out.bHiResSourceValid = StaticMesh.GetPartial<FStaticMeshEditorData>().GetHiResSourceModel().IsMeshDescriptionValid();
 #endif // WITH_EDITOR
 
 		// Nanite settings.

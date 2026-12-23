@@ -40,16 +40,6 @@ public class LocalizeOperationTests
 	}
 
 	[TestMethod]
-	public void PluginNameEntriesSplitIntoLiteralsAndWildcards()
-	{
-		List<string> literalNames = [];
-		List<string> wildcardPatterns = [];
-		LocalizeOperation.SplitPluginNameEntries(["Foo", " Bar ", "Baz*", " Qux&"], literalNames, wildcardPatterns);
-		Assert.IsTrue(literalNames.SequenceEqual(["Foo", "Bar"]));
-		Assert.IsTrue(wildcardPatterns.SequenceEqual(["Baz*", "Qux&"]));
-	}
-
-	[TestMethod]
 	public void MissingTemplateConfigFileStopsTheRun()
 	{
 		DirectoryReference root = CreateTempDirectory();

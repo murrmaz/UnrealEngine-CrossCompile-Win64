@@ -14,6 +14,7 @@
 #include "MeshDescription.h"
 #include "Misc/Paths.h"
 #include "Options/GLTFExportOptions.h"
+#include "StaticMeshEditorData.h"
 #include "UnrealCanvasAssetProvenance.h"
 #include "UObject/Package.h"
 #include "UObject/StrongObjectPtr.h"
@@ -33,7 +34,7 @@ namespace
 	 */
 	UStaticMesh* MakeHiResCopy(const UStaticMesh& Source)
 	{
-		const FMeshDescription* HiRes = Source.IsHiResMeshDescriptionValid() ? Source.GetHiResMeshDescription() : nullptr;
+		const FMeshDescription* HiRes = Source.GetPartial<FStaticMeshEditorData>().IsHiResMeshDescriptionValid() ? Source.GetPartial<FStaticMeshEditorData>().GetHiResMeshDescription() : nullptr;
 		if (!HiRes)
 		{
 			return nullptr;
@@ -41,13 +42,13 @@ namespace
 		UStaticMesh* Copy = NewObject<UStaticMesh>(GetTransientPackage(),
 			MakeUniqueObjectName(GetTransientPackage(), UStaticMesh::StaticClass(), Source.GetFName()), RF_Transient);
 		Copy->SetStaticMaterials(Source.GetStaticMaterials());
-		Copy->SetNumSourceModels(1);
-		FMeshBuildSettings& BuildSettings = Copy->GetSourceModel(0).BuildSettings;
-		BuildSettings = Source.GetHiResSourceModel().BuildSettings;
+		Copy->GetPartial<FStaticMeshEditorData>().SetNumSourceModels(1);
+		FMeshBuildSettings& BuildSettings = Copy->GetPartial<FStaticMeshEditorData>().GetSourceModel(0).BuildSettings;
+		BuildSettings = Source.GetPartial<FStaticMeshEditorData>().GetHiResSourceModel().BuildSettings;
 		BuildSettings.bGenerateLightmapUVs = false;
 		BuildSettings.DistanceFieldResolutionScale = 0.0f;
-		Copy->CreateMeshDescription(0, *HiRes);
-		Copy->CommitMeshDescription(0);
+		Copy->GetPartial<FStaticMeshEditorData>().CreateMeshDescription(0, *HiRes);
+		Copy->GetPartial<FStaticMeshEditorData>().CommitMeshDescription(0);
 		Copy->GetNaniteSettings().bEnabled = false;
 		Copy->Build(/*bInSilent*/ true);
 		return Copy;

@@ -2,6 +2,7 @@
 // Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
 
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.Versioning;
 using System.Text;
@@ -23,6 +24,21 @@ namespace UnrealBuildTool
 		/// The Visual C++ environment
 		/// </summary>
 		protected VCEnvironment EnvVars;
+
+		/// <summary>
+		/// MSVC intrinsic headers that Clang's own headers of the same name hide
+		/// </summary>
+		private static readonly string[] s_msvcIntrinsicHeaderNames = ["ammintrin.h", "emmintrin.h", "immintrin.h", "intrin.h", "mmintrin.h", "nmmintrin.h", "pmmintrin.h", "smmintrin.h", "tmmintrin.h", "wmmintrin.h", "xmmintrin.h", "zmmintrin.h"];
+
+		/// <summary>
+		/// Arm64 CRC32 intrinsics whose MSVC declarations conflict with Clang's definitions in C
+		/// </summary>
+		private static readonly string[] s_msvcCrc32IntrinsicNames = ["__crc32b", "__crc32cb", "__crc32ch", "__crc32h"];
+
+		/// <summary>
+		/// Headers that include the MSVC intrinsic headers, with their contents
+		/// </summary>
+		private readonly List<(FileReference File, string[] Lines)> _msvcIntrinsicHeaders = [];
 
 		public VCToolChain(ReadOnlyTargetRules target, ILogger logger)
 			: base(logger)
@@ -292,6 +308,10 @@ namespace UnrealBuildTool
 			if (EnvVars.Compiler != EnvVars.ToolChain)
 			{
 				externalDependencies.Add(FileItem.GetItemByFileReference(EnvVars.ToolchainCompilerPath));
+			}
+			if (Target.WindowsPlatform.bStripPrivateSymbols && UsesLldLink(Target.WindowsPlatform.Compiler, Target.WindowsPlatform.bAllowRadLinker) && OperatingSystem.IsWindows() && WindowsExports.TryGetPdbCopyLocation(out FileReference? pdbCopyLocation))
+			{
+				externalDependencies.Add(FileItem.GetItemByFileReference(pdbCopyLocation));
 			}
 		}
 
@@ -2049,25 +2069,13 @@ namespace UnrealBuildTool
 				// With clang we seemingly need to explicitly pass the .lib's to link against for ASan.
 				if (Target.WindowsPlatform.Compiler.IsClang())
 				{
-					DirectoryReference asanRuntimeDir;
-					string asanArchSuffix;
-					if (EnvVars.Architecture == UnrealArch.X64)
-					{
-						asanRuntimeDir = EnvVars.ClangWindowsRuntimeDir;
-						// EpicClang ships un-suffixed runtimes (per-target layout); upstream Clang keeps the -<arch> suffix.
-						asanArchSuffix = Target.WindowsPlatform.Compiler == WindowsCompiler.EpicClang ? "" : "-x86_64";
-					}
-					else
-					{
-						throw new BuildException("Unsupported build architecture for Address Sanitizer");
-					}
+					DirectoryReference asanRuntimeDir = EnvVars.ClangWindowsRuntimeDir;
+					string asanArchSuffix = GetClangRuntimeSuffix(Target.WindowsPlatform.Compiler, EnvVars.Architecture);
 
 					// Insert the ASan libraries explicitly at the start so that they lead the import table and initialize before other libs
-					string asanRuntimeLib = $"clang_rt.asan_dynamic{asanArchSuffix}.lib";
-					string asanDebugRuntimeLib = $"clang_rt.asan_dbg_dynamic{asanArchSuffix}.lib";
 					List<FileReference> asanLibraries =
 					[
-						FileReference.Combine(asanRuntimeDir, Target.bDebugBuildsActuallyUseDebugCRT ? asanDebugRuntimeLib : asanRuntimeLib),
+						FileReference.Combine(asanRuntimeDir, $"clang_rt.asan_dynamic{asanArchSuffix}.lib"),
 						FileReference.Combine(asanRuntimeDir, $"clang_rt.asan_dynamic_runtime_thunk{asanArchSuffix}.lib")
 					];
 					linkEnvironment.Libraries.InsertRange(0, asanLibraries);
@@ -2079,20 +2087,8 @@ namespace UnrealBuildTool
 				// With clang we seemingly need to explicitly pass the .lib's to link against for UBSan.
 				if (Target.WindowsPlatform.Compiler.IsClang())
 				{
-					DirectoryReference ubsanRuntimeDir;
-					string ubsanArchSuffix;
-					if (EnvVars.Architecture == UnrealArch.X64)
-					{
-						ubsanRuntimeDir = EnvVars.ClangWindowsRuntimeDir;
-						// EpicClang ships un-suffixed runtimes (per-target layout); upstream Clang keeps the -<arch> suffix.
-						ubsanArchSuffix = Target.WindowsPlatform.Compiler == WindowsCompiler.EpicClang ? "" : "-x86_64";
-					}
-					else
-					{
-						throw new BuildException("Unsupported build architecture for Undefined Behavior Sanitizer");
-					}
-					string ubsanRuntimeLib = $"clang_rt.ubsan_standalone{ubsanArchSuffix}.lib";
-					linkEnvironment.Libraries.Add(FileReference.Combine(ubsanRuntimeDir, ubsanRuntimeLib));
+					string ubsanRuntimeLib = $"clang_rt.ubsan_standalone{GetClangRuntimeSuffix(Target.WindowsPlatform.Compiler, EnvVars.Architecture)}.lib";
+					linkEnvironment.Libraries.Add(FileReference.Combine(EnvVars.ClangWindowsRuntimeDir, ubsanRuntimeLib));
 				}
 			}
 			
@@ -2101,22 +2097,12 @@ namespace UnrealBuildTool
 				// Link the clang profile runtime.
 				if (Target.WindowsPlatform.Compiler.IsClang())
 				{
-					DirectoryReference profileRuntimeDir;
-					string profileArchSuffix;
-					if (EnvVars.Architecture == UnrealArch.X64)
+					if (EnvVars.Architecture == UnrealArch.Arm64ec)
 					{
-						profileRuntimeDir = EnvVars.ClangWindowsRuntimeDir;
-						// EpicClang deploys the profile runtime without the -<arch> suffix (matching the
-						// bare clang_rt.profile.lib its coverage /DEFAULTLIB directive requests); other
-						// Clang layouts keep the suffix.
-						profileArchSuffix = Target.WindowsPlatform.Compiler == WindowsCompiler.EpicClang ? "" : "-x86_64";
+						throw new BuildLogEventException("{Target} cannot use code coverage on {Architecture} because Clang has no runtime for it. Build with -Architecture=arm64 or -Architecture=x64.", Target.Name, EnvVars.Architecture);
 					}
-					else
-					{
-						throw new BuildException("Unsupported build architecture for Code Coverage");
-					}
-					string profileRuntimeLib = $"clang_rt.profile{profileArchSuffix}.lib";
-					linkEnvironment.Libraries.Add(FileReference.Combine(profileRuntimeDir, profileRuntimeLib));
+					string profileRuntimeLib = $"clang_rt.profile{GetClangRuntimeSuffix(Target.WindowsPlatform.Compiler, EnvVars.Architecture)}.lib";
+					linkEnvironment.Libraries.Add(FileReference.Combine(EnvVars.ClangWindowsRuntimeDir, profileRuntimeLib));
 
 					// Export the LLVM profile entry points so the exe can flush each DLL's profile.
 					if (linkEnvironment.IsBuildingDLL)
@@ -2129,6 +2115,21 @@ namespace UnrealBuildTool
 					}
 				}
 			}
+		}
+
+		/// <summary>
+		/// Gets the architecture suffix of the Clang compiler-rt runtime file names
+		/// </summary>
+		/// <param name="compiler">The Clang compiler</param>
+		/// <param name="architecture">The target architecture</param>
+		/// <returns>An empty suffix for EpicClang, else -x86_64 for x64 and -aarch64 for the other architectures</returns>
+		internal static string GetClangRuntimeSuffix(WindowsCompiler compiler, UnrealArch architecture)
+		{
+			if (compiler == WindowsCompiler.EpicClang)
+			{
+				return "";
+			}
+			return architecture.bIsX64 ? "-x86_64" : "-aarch64";
 		}
 
 		protected virtual void AppendLibArguments(LinkEnvironment linkEnvironment, List<string> arguments)
@@ -2737,6 +2738,11 @@ namespace UnrealBuildTool
 		{
 			base.FinalizeOutput(target, makefileBuilder, exeDir);
 
+			foreach ((FileReference file, string[] lines) in _msvcIntrinsicHeaders)
+			{
+				makefileBuilder.CreateIntermediateTextFile(FileItem.GetItemByFileReference(file), lines);
+			}
+
 			if (target.bPGOOptimize && target.PGOProfileDataFiles is { Count: > 0 } profileData)
 			{
 				profileData.ForEach(x => makefileBuilder.AddInternalDependency(FileItem.GetItemByFileReference(x)));
@@ -2931,18 +2937,15 @@ namespace UnrealBuildTool
 			{
 				DirectoryReference asanRuntimeDir;
 				string asanArchSuffix;
-				if (EnvVars.Architecture == UnrealArch.X64)
+				if (Target.WindowsPlatform.Compiler.IsClang())
 				{
-					if (Target.WindowsPlatform.Compiler.IsClang())
-					{
-						asanRuntimeDir = EnvVars.ClangWindowsRuntimeDir;
-					}
-					else
-					{
-						asanRuntimeDir = DirectoryReference.Combine(EnvVars.ToolChainDir, "bin", "Hostx64", "x64");
-					}
-					// EpicClang ships un-suffixed runtimes (per-target layout); upstream Clang and MSVC keep the -<arch> suffix.
-					asanArchSuffix = Target.WindowsPlatform.Compiler == WindowsCompiler.EpicClang ? "" : "-x86_64";
+					asanRuntimeDir = EnvVars.ClangWindowsRuntimeDir;
+					asanArchSuffix = GetClangRuntimeSuffix(Target.WindowsPlatform.Compiler, EnvVars.Architecture);
+				}
+				else if (EnvVars.Architecture == UnrealArch.X64)
+				{
+					asanRuntimeDir = DirectoryReference.Combine(EnvVars.ToolChainDir, "bin", "Hostx64", "x64");
+					asanArchSuffix = "-x86_64";
 				}
 				else
 				{
@@ -2954,7 +2957,7 @@ namespace UnrealBuildTool
 
 				runtimeDependencies.Add(new RuntimeDependency(FileReference.Combine(exeDir, asanRuntimeDLL), StagedFileType.NonUFS));
 				targetFileToSourceFile[FileReference.Combine(exeDir, asanRuntimeDLL)] = FileReference.Combine(asanRuntimeDir, asanRuntimeDLL);
-				if (Target.bDebugBuildsActuallyUseDebugCRT)
+				if (Target.Configuration == UnrealTargetConfiguration.Debug && Target.bDebugBuildsActuallyUseDebugCRT)
 				{
 					runtimeDependencies.Add(new RuntimeDependency(FileReference.Combine(exeDir, asanDebugRuntimeDLL), StagedFileType.NonUFS));
 					targetFileToSourceFile[FileReference.Combine(exeDir, asanDebugRuntimeDLL)] = FileReference.Combine(asanRuntimeDir, asanDebugRuntimeDLL);
@@ -3010,6 +3013,85 @@ namespace UnrealBuildTool
 				targetFileToSourceFile[dstFile] = srcFile;
 				runtimeDependencies.Add(new RuntimeDependency(dstFile, StagedFileType.NonUFS));
 			}
+		}
+
+		/// <inheritdoc/>
+		public override ICollection<FileItem> PostBuild(ReadOnlyTargetRules target, FileItem executable, LinkEnvironment binaryLinkEnvironment, IActionGraphBuilder graph)
+		{
+			List<FileItem> outputFiles = [.. base.PostBuild(target, executable, binaryLinkEnvironment, graph)];
+
+			if (NeedsPdbStripAction(binaryLinkEnvironment, UseDwarf(binaryLinkEnvironment), Target.WindowsPlatform.bStripPrivateSymbols, Target.WindowsPlatform.Compiler, Target.WindowsPlatform.bAllowRadLinker))
+			{
+				DirectoryReference outputDirectory = binaryLinkEnvironment.OutputDirectory ?? executable.Location.Directory;
+				FileItem fullPdbFile = FileItem.GetItemByFileReference(FileReference.Combine(outputDirectory, executable.Location.GetFileNameWithoutExtension() + ".full.pdb"));
+				FileItem strippedPdbFile = FileItem.GetItemByFileReference(FileReference.Combine(outputDirectory, executable.Location.GetFileNameWithoutExtension() + ".pdb"));
+
+				FileReference? pdbCopyLocation;
+				if (!OperatingSystem.IsWindows() || !WindowsExports.TryGetPdbCopyLocation(out pdbCopyLocation))
+				{
+					throw new BuildLogEventException("Unable to find installation of pdbcopy.exe, which target {Target} requires to strip private symbols from {PdbFile} of {Binary} when linking with lld-link. This tool is included as part of the 'Windows Debugging Tools' component of the Windows 10 SDK (https://developer.microsoft.com/en-us/windows/downloads/windows-10-sdk). Alternatively, build with -Compiler=VisualStudio, or set WindowsPlatform.bStripPrivateSymbols = false or WindowsPlatform.Compiler = WindowsCompiler.VisualStudio in {TargetFile}.", target.Name, fullPdbFile.Location, executable.Location, $"{target.Name}.Target.cs");
+				}
+
+				CppRootPaths rootPaths = binaryLinkEnvironment.RootPaths;
+				Action stripAction = graph.CreateAction(ActionType.GenerateDebugInfo);
+				stripAction.RootPaths = rootPaths;
+				stripAction.WorkingDirectory = Unreal.EngineSourceDirectory;
+				stripAction.CommandPath = pdbCopyLocation;
+				stripAction.CommandVersion = GetPdbCopyVersion(pdbCopyLocation);
+				// pdbcopy does not read response files
+				stripAction.CommandArguments = $"\"{NormalizeCommandLinePath(fullPdbFile, rootPaths)}\" \"{NormalizeCommandLinePath(strippedPdbFile, rootPaths)}\" -p";
+				stripAction.PrerequisiteItems.Add(fullPdbFile);
+				stripAction.ProducedItems.Add(strippedPdbFile);
+				stripAction.DeleteItems.Add(strippedPdbFile);
+				stripAction.DeleteProducedItemsOnError = true;
+				stripAction.StatusDescription = strippedPdbFile.Name;
+				stripAction.CanExecuteRemotely = false;
+
+				outputFiles.Add(strippedPdbFile);
+			}
+
+			return outputFiles;
+		}
+
+		/// <summary>
+		/// File version of each pdbcopy.exe that a strip action runs
+		/// </summary>
+		private static readonly ConcurrentDictionary<FileReference, string> s_pdbCopyVersions = [];
+
+		/// <summary>
+		/// Gets the file version of a pdbcopy.exe, so that a different pdbcopy outdates the strip actions that run it
+		/// </summary>
+		/// <param name="pdbCopyLocation">Location of pdbcopy.exe</param>
+		/// <returns>The file version of pdbcopy.exe</returns>
+		private static string GetPdbCopyVersion(FileReference pdbCopyLocation) => s_pdbCopyVersions.GetOrAdd(pdbCopyLocation, x =>
+		{
+			FileVersionInfo versionInfo = FileVersionInfo.GetVersionInfo(x.FullName);
+			return new VersionNumber(versionInfo.FileMajorPart, versionInfo.FileMinorPart, versionInfo.FileBuildPart, versionInfo.FilePrivatePart).ToString();
+		});
+
+		/// <summary>
+		/// Determines whether a target links with lld-link
+		/// </summary>
+		/// <param name="compiler">Compiler of the target</param>
+		/// <param name="allowRadLinker">Whether the target links with radlink</param>
+		/// <returns>True if the target links with lld-link</returns>
+		internal static bool UsesLldLink(WindowsCompiler compiler, bool allowRadLinker)
+		{
+			return compiler.IsClang() && !allowRadLinker;
+		}
+
+		/// <summary>
+		/// Determines whether a binary needs a post-link action that writes its stripped pdb from its full pdb
+		/// </summary>
+		/// <param name="binaryLinkEnvironment">Link environment of the binary</param>
+		/// <param name="useDwarf">Whether the link writes DWARF instead of a pdb</param>
+		/// <param name="stripPrivateSymbols">Whether the target strips private symbols</param>
+		/// <param name="compiler">Compiler of the target</param>
+		/// <param name="allowRadLinker">Whether the target links with radlink</param>
+		/// <returns>True if the binary needs the action</returns>
+		internal static bool NeedsPdbStripAction(LinkEnvironment binaryLinkEnvironment, bool useDwarf, bool stripPrivateSymbols, WindowsCompiler compiler, bool allowRadLinker)
+		{
+			return !binaryLinkEnvironment.IsBuildingLibrary && binaryLinkEnvironment.CreateDebugInfo && !useDwarf && stripPrivateSymbols && UsesLldLink(compiler, allowRadLinker);
 		}
 
 		public virtual FileReference GetApplicationIcon(FileReference? projectFile)
@@ -3675,9 +3757,13 @@ namespace UnrealBuildTool
 						// If stripping private symbols, write the full pdb as .full.pdb
 						if (Target.WindowsPlatform.bStripPrivateSymbols)
 						{
-							FileItem strippedPDBFile = FileItem.GetItemByFileReference(pdbFilePath);
-							arguments.Add($"/PDBSTRIPPED:\"{NormalizeCommandLinePath(strippedPDBFile, rootPaths)}\"");
-							producedItems.Add(strippedPDBFile);
+							// lld-link ignores /PDBSTRIPPED, so PostBuild writes the stripped pdb with pdbcopy
+							if (!UsesLldLink(Target.WindowsPlatform.Compiler, Target.WindowsPlatform.bAllowRadLinker))
+							{
+								FileItem strippedPDBFile = FileItem.GetItemByFileReference(pdbFilePath);
+								arguments.Add($"/PDBSTRIPPED:\"{NormalizeCommandLinePath(strippedPDBFile, rootPaths)}\"");
+								producedItems.Add(strippedPDBFile);
+							}
 
 							pdbFilePath = FileReference.Combine(linkEnvironment.OutputDirectory!, Path.GetFileNameWithoutExtension(outputFile.AbsolutePath) + ".full.pdb");
 						}
@@ -4157,6 +4243,17 @@ namespace UnrealBuildTool
 			return FileReference.Combine(intermediateDirectory, $"{output.GetFileNameWithoutExtension()}.lib");
 		}
 
+		/// <inheritdoc/>
+		public override IEnumerable<string> GetMergedModulesAdditionalOptions()
+		{
+			// UbaObjTool defaults to x64, and UbaObjTool builds that predate /MACHINE reject it in the exports pass
+			if (Target.WindowsPlatform.Architecture == UnrealArch.X64)
+			{
+				return [];
+			}
+			return [$"/MACHINE:{WindowsExports.GetArchitectureName(Target.WindowsPlatform.Architecture)}"];
+		}
+
 		public override bool ShouldEnableAutoRTFM(ReadOnlyTargetRules target)
 		{
 			return target.bUseAutoRTFMCompiler && EnvVars.Compiler == WindowsCompiler.EpicClang;
@@ -4168,6 +4265,12 @@ namespace UnrealBuildTool
 
 			AddToolChainRootPaths(globalCompileEnvironment.RootPaths);
 			AddToolChainRootPaths(globalLinkEnvironment.RootPaths);
+
+			// Clang has no x86 intrinsics for Arm64EC; the MSVC headers map them to softintrin.lib
+			if (EnvVars.Compiler.IsClang() && target.Architecture == UnrealArch.Arm64ec)
+			{
+				AddMsvcIntrinsicHeaders(target, globalCompileEnvironment);
+			}
 
 			if (target.WindowsPlatform.LinkReproDir != null)
 			{
@@ -4202,6 +4305,54 @@ namespace UnrealBuildTool
 				rootPaths[CppRootPathFolder.Toolchain] = EnvVars.ToolChainDir;
 			}
 			rootPaths[CppRootPathFolder.WinSDK] = EnvVars.WindowsSdkDir;
+		}
+
+		/// <summary>
+		/// Adds an include folder of headers that include the MSVC intrinsic headers in place of Clang's
+		/// </summary>
+		/// <param name="target">The target being built</param>
+		/// <param name="globalCompileEnvironment">The global compile environment of the target</param>
+		private void AddMsvcIntrinsicHeaders(ReadOnlyTargetRules target, CppCompileEnvironment globalCompileEnvironment)
+		{
+			DirectoryReference msvcIncludeDirectory = DirectoryReference.Combine(EnvVars.ToolChainDir, "INCLUDE");
+			string msvcIncludePath = (globalCompileEnvironment.RootPaths.GetVfsOverlayPath(msvcIncludeDirectory, out string? vfsPath) ? vfsPath : msvcIncludeDirectory.FullName).Replace('\\', '/');
+
+			// Named after the include path the headers contain, so targets that share a build environment also share the headers
+			DirectoryReference headerDirectory = DirectoryReference.Combine(Unreal.WritableEngineDirectory, UEBuildTarget.GetPlatformIntermediateFolder(target.Platform, target.Architectures, false), "MSVCIntrinsics", IoHash.Compute(msvcIncludePath).ToString()[..8]);
+			foreach (string headerName in s_msvcIntrinsicHeaderNames)
+			{
+				string includeLine = $"#include \"{msvcIncludePath}/{headerName}\"";
+
+				// Clang's intrin.h declares the Arm64 intrinsics, and the MSVC x86 headers require the MSVC intrin.h on Arm64EC.
+				// The MSVC x86 headers include each other through these headers, so only intrin.h has an include guard.
+				_msvcIntrinsicHeaders.Add((FileReference.Combine(headerDirectory, headerName), headerName == "intrin.h"
+					? [
+						"// Generated by UnrealBuildTool (VCToolChain.cs)",
+						"#pragma once",
+						"#pragma clang system_header",
+						"#include_next <intrin.h>",
+						.. GetMsvcCrc32Renames(name => $"#define {name} {name}_msvc"),
+						includeLine,
+						.. GetMsvcCrc32Renames(name => $"#undef {name}")
+					]
+					: [
+						"// Generated by UnrealBuildTool (VCToolChain.cs)",
+						"#pragma clang system_header",
+						"#include <intrin.h>",
+						includeLine
+					]));
+			}
+			globalCompileEnvironment.UserIncludePaths.Add(headerDirectory);
+		}
+
+		/// <summary>
+		/// Gets lines for the Arm64 CRC32 intrinsics whose MSVC declarations conflict with Clang's definitions in C
+		/// </summary>
+		/// <param name="getLine">Gets the line for an intrinsic name</param>
+		/// <returns>The lines, in a C-only block</returns>
+		private static IEnumerable<string> GetMsvcCrc32Renames(Func<string, string> getLine)
+		{
+			return ["#if !defined(__cplusplus)", .. s_msvcCrc32IntrinsicNames.Select(getLine), "#endif"];
 		}
 
 		public override void ModifyBuildProducts(ReadOnlyTargetRules target, UEBuildBinary binary, IEnumerable<string> libraries, IEnumerable<UEBuildBundleResource> bundleResources, Dictionary<FileReference, BuildProductType> buildProducts)

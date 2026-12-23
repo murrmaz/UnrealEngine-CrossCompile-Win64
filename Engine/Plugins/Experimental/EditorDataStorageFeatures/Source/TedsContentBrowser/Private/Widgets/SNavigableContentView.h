@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "CollectionManagerTypes.h"
 #include "Containers/Array.h"
 #include "Containers/ArrayView.h"
 #include "Containers/Map.h"
@@ -66,6 +67,12 @@ namespace TedsContentBrowser::Private
 	class FRowSearchNode;
 	class FRowTextSearch;
 	struct FRowSearchText;
+	struct FSearchBadgeFilters;
+
+	namespace Collections
+	{
+		struct FNewCollection;
+	}
 
 	/** The sort of one column of the header of the List or the Column view */
 	struct FHeaderColumnSort
@@ -110,6 +117,7 @@ class SNavigableContentView : public SCompoundWidget
 {
 public:
 	DECLARE_MULTICAST_DELEGATE_OneParam(FOnSaveSessionState, const SNavigableContentView& /* View */);
+	DECLARE_MULTICAST_DELEGATE_OneParam(FOnSearchSavedAsCollection, const TedsContentBrowser::Private::Collections::FNewCollection& /* NewCollection */);
 
 	SLATE_BEGIN_ARGS(SNavigableContentView)
 		: _InitialViewType(EAssetViewType::Column)
@@ -286,6 +294,7 @@ public:
 		Favorites,
 		Tree,
 		ReadOnlyTree,
+		Collections,
 	};
 
 	bool IsSourcesSectionExpanded(ESourcesSection Section) const;
@@ -301,6 +310,10 @@ public:
 	// Returns true while the Dependencies show setting shows the section of the read-only rows in the navigation tree
 	bool ShowsDependencies() const { return bShowDependencies; }
 	void SetShowsDependencies(bool bShow) { SetShowSetting(bShowDependencies, bShow); }
+
+	// Returns true while the Collections show setting shows the collections in the navigation tree
+	bool ShowsCollections() const { return bShowCollections; }
+	void SetShowsCollections(bool bShow) { SetShowSetting(bShowCollections, bShow); }
 
 	// Returns the ReadOnlyTreeTitle of Hierarchy, or "Read-Only", the name of the read-only section and of its setting
 	FText GetDependenciesDisplayName() const;
@@ -335,9 +348,20 @@ public:
 	// Returns the hint of the search box, such as "Search Colors, Meshes" for the current folders Colors and Meshes
 	FText GetSearchHintText() const;
 
-	// Returns the folders which the table viewer shows the rows of, as the selected folders of SPathView: the current folder first,
-	// then the other folders selected in the navigation tree. Empty without a current folder
+	// Returns the locations which the table viewer shows the rows of, as the selection of SPathView: the current location first,
+	// then the other locations selected in the navigation tree. Empty without a current location, and while a collection is active
 	const TArray<UE::Editor::DataStorage::RowHandle>& GetCurrentFolders() const;
+
+	// Makes the given collection the active collection. The view shows its items in place of the current locations until it goes to a
+	// location, and a dynamic collection puts its search in the search box. Does nothing in a palette or in a view with no hierarchy
+	void SetActiveCollection(const FCollectionRef& Collection);
+
+	// Returns the collection which the view shows, or unset while it shows its current locations
+	const TOptional<FCollectionRef>& GetActiveCollection() const;
+
+	// Returns the search of the view as the search of a new dynamic collection: its active badges, its search text, and a path query for
+	// each current location. The pills of the Filters panel stay out
+	FString MakeDynamicCollectionQuery() const;
 
 	// Walks up the NavigationHierarchy from the given row. Returns the chain from RootLocation down to that row, both included.
 	// Returns an empty array if the row is outside RootLocation (a row moved out of it), or while the RootLocationKey of Hierarchy is
@@ -472,8 +496,14 @@ public:
 	// Broadcasts after the selection of the table viewer changes, once SelectRowsOnNextTick selected all its rows
 	FSimpleMulticastDelegate OnSelectionChanged;
 
-	// Broadcasts after the current folders change
+	// Broadcasts after the current locations change, also when a collection becomes active
 	FSimpleMulticastDelegate OnCurrentFoldersChanged;
+
+	// Broadcasts after the active collection changes, or after no collection is active
+	FSimpleMulticastDelegate OnActiveCollectionChanged;
+
+	// Broadcasts the new dynamic collection picked in the save menu of the search, so the navigation tree shows it for the user to name
+	FOnSearchSavedAsCollection OnSearchSavedAsCollection;
 
 	// Broadcasts after the rows of GetFavoriteRows change
 	FSimpleMulticastDelegate OnFavoritesChanged;
@@ -548,9 +578,14 @@ private:
 	// Returns Text in the search syntax of SAssetView, or null for an empty text
 	TSharedPtr<const TedsContentBrowser::Private::FRowTextSearch> MakeTextSearch(const FString& Text) const;
 
-	// Returns the query stack of a palette: its picked items in their order, or the rows of all levels which match its saved search,
-	// then the search of the user
-	TSharedRef<UE::Editor::DataStorage::QueryStack::IRowNode> MakePaletteQueryStack();
+	// Returns the search of TextSearch and BadgeFilters on Rows, which keeps the result of each row while the row stays in Rows
+	TSharedRef<TedsContentBrowser::Private::FRowSearchNode> MakeSearchNode(TSharedRef<UE::Editor::DataStorage::QueryStack::IRowNode> Rows,
+		TSharedPtr<const TedsContentBrowser::Private::FRowTextSearch> TextSearch, TedsContentBrowser::Private::FSearchBadgeFilters BadgeFilters);
+
+	// Returns the rows of a palette or of a static collection, InPickedRows, with the search of the user. A static collection shows only
+	// the rows which its content source shows in a location. bKeepsPickedOrder keeps the order of InPickedRows, else the rows are sorted
+	// by name
+	TSharedRef<UE::Editor::DataStorage::QueryStack::IRowNode> MakeItemListQueryStack(const TArray<UE::Editor::DataStorage::RowHandle>& InPickedRows, bool bKeepsPickedOrder);
 
 	// Reads the items of the palette again, and puts its unsaved search, else its saved search, in the search of the view
 	void ReadPaletteContents();
@@ -561,12 +596,42 @@ private:
 	// Saves the search of the view as a new palette
 	void SaveSearchAsPalette();
 
-	// Returns the queries of the active badges which a new palette saves, with a path badge for each current folder, as the search
-	// lists the rows below them, unless a badge already sets a path
-	TArray<FString> GetPaletteBadgeQueries() const;
+	// Returns the menu of the save button of the search: Save as Palette, then the entries which save the search as a dynamic collection
+	TSharedRef<SWidget> MakeSaveSearchMenu();
+
+	// Returns the queries of the active badges which a new palette or dynamic collection saves, with a path badge for each current
+	// location, as the search lists the rows below them, unless a badge already sets a path or a collection is active
+	TArray<FString> GetBadgeQueriesToSave() const;
 
 	// Adds the palette entries of the right-click menu of SelectedRows: save them as a palette, add them to one, remove them from this one
 	void AddPaletteMenuEntries(FMenuBuilder& MenuBuilder, TConstArrayView<UE::Editor::DataStorage::RowHandle> SelectedRows) const;
+
+	// Adds the collection entries of the right-click menu of SelectedRows: Manage Collections, and Remove From the active static collection
+	void AddCollectionMenuEntries(FMenuBuilder& MenuBuilder, TConstArrayView<UE::Editor::DataStorage::RowHandle> SelectedRows) const;
+
+	// Puts the search of the user back for the active static collection, or puts the search of the active dynamic collection in the search
+	// box
+	void ApplyActiveCollection();
+
+	// Returns true while the active collection is a static collection
+	bool IsStaticCollectionActive() const;
+
+	// Returns the collections which give the items of the active static collection: also its child collections in a view with no
+	// hierarchy, or while the view hides the locations in its item list, as SAssetView
+	ECollectionRecursionFlags::Flags GetActiveCollectionRecursionMode() const;
+
+	// Goes from the active collection to the locations of the current entry of the navigation history, else to the root
+	void ReturnFromActiveCollection();
+
+	// Makes no collection active, and gives the search of the user back
+	void ClearActiveCollection();
+
+	// Puts back the search which the user had before a dynamic collection replaced it
+	void RestoreUserSearch();
+
+	// Binds the events of the container of ActiveCollection which change what the view shows, or removes them
+	void BindCollectionEvents();
+	void UnbindCollectionEvents();
 
 	// Starts a drag of the selected rows which have an asset, such as into a viewport. A drop which a target takes adds them to Recent
 	FReply OnTileDragDetected(const FGeometry& MyGeometry, const FPointerEvent& MouseEvent);
@@ -809,6 +874,7 @@ private:
 	bool bShowFolders = true;
 	bool bShowFavorites = true;
 	bool bShowDependencies = true;
+	bool bShowCollections = true;
 	// Shows the root as the All folder of the navigation tree
 	bool bShowAllFolder = false;
 
@@ -816,6 +882,7 @@ private:
 	bool bFavoritesSectionExpanded = true;
 	bool bTreeSectionExpanded = true;
 	bool bReadOnlyTreeSectionExpanded = true;
+	bool bCollectionsSectionExpanded = true;
 
 	// The toggles of the panels, and the Filter Display
 	bool bShowSourcesPanel = true;
@@ -1008,4 +1075,29 @@ private:
 	TOptional<TArray<FString>> PalettePathKeys;
 
 	FDelegateHandle PaletteContentsChangedHandle;
+
+	// The collection which the view shows, or unset while it shows its current locations
+	TOptional<FCollectionRef> ActiveCollection;
+
+	// True while the table viewer shows the selection of a collection, also once the collection is cleared before a navigation
+	bool bSelectionIsOfCollection = false;
+
+	// The saved search of the active dynamic collection, when the view last put it in its search. Unset for a static collection
+	TOptional<FString> ActiveDynamicQuery;
+
+	// The rows of the active static collection which the item list was made with
+	TArray<UE::Editor::DataStorage::RowHandle> ListedCollectionRows;
+
+	// The active static collection and the child collections which gave ListedCollectionRows
+	TArray<FCollectionNameType> ListedCollections;
+
+	// The search of the user, kept aside while a dynamic collection fills the search box
+	struct FUserSearch
+	{
+		FString Text;
+		bool bIsTyping = false;
+		TArray<FString> Queries;
+		TArray<FString> InactiveQueries;
+	};
+	TOptional<FUserSearch> StashedUserSearch;
 };

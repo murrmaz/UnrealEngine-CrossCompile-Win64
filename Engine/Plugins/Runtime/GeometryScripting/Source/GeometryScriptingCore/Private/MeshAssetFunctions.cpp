@@ -9,7 +9,6 @@
 
 #include "Engine/EngineTypes.h"
 #include "Engine/StaticMesh.h"
-#include "Engine/StaticMeshSourceData.h"
 #include "Engine/SkinnedAssetCommon.h"
 #include "Engine/SkeletalMesh.h"
 #include "StaticMeshAttributes.h"
@@ -35,7 +34,9 @@
 
 #if WITH_EDITOR
 #include "Editor.h"
+#include "Engine/StaticMeshSourceData.h"
 #include "ScopedTransaction.h"
+#include "StaticMeshEditorData.h"
 #endif
 
 using namespace UE::Geometry;
@@ -215,17 +216,17 @@ UDynamicMesh*  UGeometryScriptLibrary_StaticMeshFunctions::CopyMeshToStaticMeshV
 		const FStaticMeshSourceModel* UseReferenceSourceModel = nullptr;
 		if (TargetLOD.bWriteHiResSource)
 		{
-			UseReferenceSourceModel = &ToStaticMeshAsset->GetHiResSourceModel();
+			UseReferenceSourceModel = &ToStaticMeshAsset->GetPartial<FStaticMeshEditorData>().GetHiResSourceModel();
 		}
 		else
 		{
-			if (ToStaticMeshAsset->IsSourceModelValid(TargetLOD.LODIndex))
+			if (ToStaticMeshAsset->GetPartial<FStaticMeshEditorData>().IsSourceModelValid(TargetLOD.LODIndex))
 			{
-				UseReferenceSourceModel = &ToStaticMeshAsset->GetSourceModel(TargetLOD.LODIndex);
+				UseReferenceSourceModel = &ToStaticMeshAsset->GetPartial<FStaticMeshEditorData>().GetSourceModel(TargetLOD.LODIndex);
 			}
-			else if (ToStaticMeshAsset->IsSourceModelValid(0))
+			else if (ToStaticMeshAsset->GetPartial<FStaticMeshEditorData>().IsSourceModelValid(0))
 			{
-				UseReferenceSourceModel = &ToStaticMeshAsset->GetSourceModel(0);
+				UseReferenceSourceModel = &ToStaticMeshAsset->GetPartial<FStaticMeshEditorData>().GetSourceModel(0);
 			}
 		}
 		if (UseReferenceSourceModel)
@@ -277,10 +278,10 @@ UDynamicMesh*  UGeometryScriptLibrary_StaticMeshFunctions::CopyMeshToStaticMeshV
 	if (TargetLOD.bWriteHiResSource)
 	{
 		// update model build settings
-		FVector BuildScale = ConfigureBuildSettingsFromOptions(ToStaticMeshAsset->GetHiResSourceModel(), Options);
+		FVector BuildScale = ConfigureBuildSettingsFromOptions(ToStaticMeshAsset->GetPartial<FStaticMeshEditorData>().GetHiResSourceModel(), Options);
 
-		ToStaticMeshAsset->ModifyHiResMeshDescription();
-		FMeshDescription* NewHiResMD = ToStaticMeshAsset->CreateHiResMeshDescription();
+		ToStaticMeshAsset->GetPartial<FStaticMeshEditorData>().ModifyHiResMeshDescription();
+		FMeshDescription* NewHiResMD = ToStaticMeshAsset->GetPartial<FStaticMeshEditorData>().CreateHiResMeshDescription();
 
 		if (!ensure(NewHiResMD != nullptr))
 		{
@@ -301,27 +302,27 @@ UDynamicMesh*  UGeometryScriptLibrary_StaticMeshFunctions::CopyMeshToStaticMeshV
 
 		ApplyInverseBuildScale(*NewHiResMD, BuildScale);
 
-		ToStaticMeshAsset->CommitHiResMeshDescription();
+		ToStaticMeshAsset->GetPartial<FStaticMeshEditorData>().CommitHiResMeshDescription();
 	}
 	else
 	{ 
 
-		if (ToStaticMeshAsset->GetNumSourceModels() < UseLODIndex+1)
+		if (ToStaticMeshAsset->GetPartial<FStaticMeshEditorData>().GetNumSourceModels() < UseLODIndex+1)
 		{
-			ToStaticMeshAsset->SetNumSourceModels(UseLODIndex+1);
+			ToStaticMeshAsset->GetPartial<FStaticMeshEditorData>().SetNumSourceModels(UseLODIndex+1);
 		}
 
 		// update model build settings
-		FVector BuildScale = ConfigureBuildSettingsFromOptions(ToStaticMeshAsset->GetSourceModel(UseLODIndex), Options);
+		FVector BuildScale = ConfigureBuildSettingsFromOptions(ToStaticMeshAsset->GetPartial<FStaticMeshEditorData>().GetSourceModel(UseLODIndex), Options);
 
-		FMeshDescription* MeshDescription = ToStaticMeshAsset->GetMeshDescription(UseLODIndex);
+		FMeshDescription* MeshDescription = ToStaticMeshAsset->GetPartial<FStaticMeshEditorData>().GetMeshDescription(UseLODIndex);
 		if (MeshDescription == nullptr)
 		{
-			MeshDescription = ToStaticMeshAsset->CreateMeshDescription(UseLODIndex);
+			MeshDescription = ToStaticMeshAsset->GetPartial<FStaticMeshEditorData>().CreateMeshDescription(UseLODIndex);
 		}
 
 		// mark mesh description for modify
-		ToStaticMeshAsset->ModifyMeshDescription(UseLODIndex);
+		ToStaticMeshAsset->GetPartial<FStaticMeshEditorData>().ModifyMeshDescription(UseLODIndex);
 
 		if (!ensure(MeshDescription != nullptr))
 		{
@@ -360,7 +361,7 @@ UDynamicMesh*  UGeometryScriptLibrary_StaticMeshFunctions::CopyMeshToStaticMeshV
 		ApplyInverseBuildScale(*MeshDescription, BuildScale);
 
 		// Setting to prevent the standard static mesh reduction from running and replacing the render LOD.
-		FStaticMeshSourceModel& ThisSourceModel = ToStaticMeshAsset->GetSourceModel(UseLODIndex);
+		FStaticMeshSourceModel& ThisSourceModel = ToStaticMeshAsset->GetPartial<FStaticMeshEditorData>().GetSourceModel(UseLODIndex);
 		ThisSourceModel.ResetReductionSetting();
 
 		if (Options.bApplyNaniteSettings)
@@ -417,9 +418,9 @@ UDynamicMesh*  UGeometryScriptLibrary_StaticMeshFunctions::CopyMeshToStaticMeshV
 
 				// Repopulate section info map
 				FMeshSectionInfoMap SectionInfoMap;
-				for (int32 LODIndex = 0, NumLODs = ToStaticMeshAsset->GetNumSourceModels(); LODIndex < NumLODs; ++LODIndex)
+				for (int32 LODIndex = 0, NumLODs = ToStaticMeshAsset->GetPartial<FStaticMeshEditorData>().GetNumSourceModels(); LODIndex < NumLODs; ++LODIndex)
 				{
-					if (const FMeshDescription* Mesh = (LODIndex == UseLODIndex) ? MeshDescription : ToStaticMeshAsset->GetMeshDescription(LODIndex))
+					if (const FMeshDescription* Mesh = (LODIndex == UseLODIndex) ? MeshDescription : ToStaticMeshAsset->GetPartial<FStaticMeshEditorData>().GetMeshDescription(LODIndex))
 					{
 						FStaticMeshConstAttributes MeshDescriptionAttributes(*Mesh);
 						TPolygonGroupAttributesConstRef<FName> MaterialSlotNames = MeshDescriptionAttributes.GetPolygonGroupMaterialSlotNames();
@@ -485,7 +486,7 @@ UDynamicMesh*  UGeometryScriptLibrary_StaticMeshFunctions::CopyMeshToStaticMeshV
 			}
 		}
 
-		ToStaticMeshAsset->CommitMeshDescription(UseLODIndex);
+		ToStaticMeshAsset->GetPartial<FStaticMeshEditorData>().CommitMeshDescription(UseLODIndex);
 	}
 
 	if (Options.bDeferMeshPostEditChange == false)
@@ -554,17 +555,17 @@ bool UGeometryScriptLibrary_StaticMeshFunctions::CheckStaticMeshHasAvailableLOD(
 	bool bResult = false;
 	if (RequestedLOD.LODType == EGeometryScriptLODType::HiResSourceModel)
 	{
-		bResult = FromStaticMeshAsset->IsHiResMeshDescriptionValid();
+		bResult = FromStaticMeshAsset->GetPartial<FStaticMeshEditorData>().IsHiResMeshDescriptionValid();
 	}
 	else if (RequestedLOD.LODType == EGeometryScriptLODType::SourceModel)
 	{
 		bResult = RequestedLOD.LODIndex >= 0
-			&& RequestedLOD.LODIndex < FromStaticMeshAsset->GetNumSourceModels()
-			&& FromStaticMeshAsset->IsSourceModelValid(RequestedLOD.LODIndex);
+			&& RequestedLOD.LODIndex < FromStaticMeshAsset->GetPartial<FStaticMeshEditorData>().GetNumSourceModels()
+			&& FromStaticMeshAsset->GetPartial<FStaticMeshEditorData>().IsSourceModelValid(RequestedLOD.LODIndex);
 	}
 	else if (RequestedLOD.LODType == EGeometryScriptLODType::MaxAvailable)
 	{
-		bResult = (FromStaticMeshAsset->GetNumSourceModels() > 0);
+		bResult = (FromStaticMeshAsset->GetPartial<FStaticMeshEditorData>().GetNumSourceModels() > 0);
 	}
 	Outcome = (bResult) ? EGeometryScriptSearchOutcomePins::Found : EGeometryScriptSearchOutcomePins::NotFound;
 	return bResult;
@@ -590,11 +591,11 @@ int UGeometryScriptLibrary_StaticMeshFunctions::GetNumStaticMeshLODsOfType(
 	}
 	if (LODType == EGeometryScriptLODType::HiResSourceModel)
 	{
-		return FromStaticMeshAsset->IsHiResMeshDescriptionValid() ? 1 : 0;
+		return FromStaticMeshAsset->GetPartial<FStaticMeshEditorData>().IsHiResMeshDescriptionValid() ? 1 : 0;
 	}
 	if (LODType == EGeometryScriptLODType::SourceModel || LODType == EGeometryScriptLODType::MaxAvailable)
 	{
-		return FromStaticMeshAsset->GetNumSourceModels();
+		return FromStaticMeshAsset->GetPartial<FStaticMeshEditorData>().GetNumSourceModels();
 	}
 #else
 	if (LODType == EGeometryScriptLODType::RenderData && FromStaticMeshAsset->bAllowCPUAccess)
@@ -727,7 +728,7 @@ void UGeometryScriptLibrary_StaticMeshFunctions::GetSectionMaterialListFromStati
 		return;
 	}
 
-	int32 UseLODIndex = FMath::Clamp(RequestedLOD.LODIndex, 0, FromStaticMeshAsset->GetNumSourceModels() - 1);
+	int32 UseLODIndex = FMath::Clamp(RequestedLOD.LODIndex, 0, FromStaticMeshAsset->GetPartial<FStaticMeshEditorData>().GetNumSourceModels() - 1);
 
 	MaterialList.Reset();
 	MaterialIndex.Reset();

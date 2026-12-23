@@ -22,6 +22,7 @@
 #include "MeshDescriptionToDynamicMesh.h"
 #include "DynamicMesh/Operations/MergeCoincidentMeshEdges.h"
 #include "PhysicsEngine/BodySetup.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshEngineData.h"
 #include "UObject/UObjectIterator.h"
 
@@ -84,7 +85,7 @@ void UDataprepRemeshOperation::OnExecution_Implementation(const FDataprepContext
 			continue;
 		}
 		
-		FMeshDescription* MeshDescription = StaticMesh->GetMeshDescription(0);
+		FMeshDescription* MeshDescription = StaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0);
 
 		TSharedPtr<UE::Geometry::FDynamicMesh3, ESPMode::ThreadSafe> OriginalMesh = MakeShared<UE::Geometry::FDynamicMesh3, ESPMode::ThreadSafe>();
 		FMeshDescriptionToDynamicMesh MeshDescriptionToDynamicMesh;
@@ -137,7 +138,7 @@ void UDataprepRemeshOperation::OnExecution_Implementation(const FDataprepContext
 		UStaticMesh::FCommitMeshDescriptionParams Params;
 		Params.bMarkPackageDirty = false;
 		Params.bUseHashAsGuid = true;
-		StaticMesh->CommitMeshDescription(0, Params);
+		StaticMesh->GetPartial<FStaticMeshEditorData>().CommitMeshDescription(0, Params);
 
 		ModifiedStaticMeshes.Add( StaticMesh );
 	}
@@ -168,7 +169,7 @@ void UDataprepSimplifyMeshOperation::OnExecution_Implementation(const FDataprepC
 			continue;
 		}
 		
-		FMeshDescription* MeshDescription = StaticMesh->GetMeshDescription(0);
+		FMeshDescription* MeshDescription = StaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0);
 
 		TSharedPtr<FDynamicMesh3, ESPMode::ThreadSafe> OriginalMesh = MakeShared<FDynamicMesh3, ESPMode::ThreadSafe>();
 		FMeshDescriptionToDynamicMesh MeshDescriptionToDynamicMesh;
@@ -176,7 +177,7 @@ void UDataprepSimplifyMeshOperation::OnExecution_Implementation(const FDataprepC
 
 		TSharedPtr<UE::Geometry::FDynamicMeshAABBTree3, ESPMode::ThreadSafe> OriginalMeshSpatial = MakeShared<UE::Geometry::FDynamicMeshAABBTree3, ESPMode::ThreadSafe>(OriginalMesh.Get(), true);
 
-		TSharedPtr<FMeshDescription, ESPMode::ThreadSafe> OriginalMeshDescription = MakeShared<FMeshDescription, ESPMode::ThreadSafe>(*StaticMesh->GetMeshDescription(0));
+		TSharedPtr<FMeshDescription, ESPMode::ThreadSafe> OriginalMeshDescription = MakeShared<FMeshDescription, ESPMode::ThreadSafe>(*StaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0));
 
 		UE::Geometry::FSimplifyMeshOp Op;
 
@@ -212,7 +213,7 @@ void UDataprepSimplifyMeshOperation::OnExecution_Implementation(const FDataprepC
 		UStaticMesh::FCommitMeshDescriptionParams Params;
 		Params.bMarkPackageDirty = false;
 		Params.bUseHashAsGuid = true;
-		StaticMesh->CommitMeshDescription(0, Params);
+		StaticMesh->GetPartial<FStaticMeshEditorData>().CommitMeshDescription(0, Params);
 
 		ModifiedStaticMeshes.Add( StaticMesh );
 	}
@@ -351,7 +352,7 @@ void UDataprepBakeTransformOperation::OnExecution_Implementation(const FDataprep
 
 			UStaticMesh* StaticMesh = Component->GetStaticMesh();
 
-			FMeshDescription* MeshDescription = StaticMesh->GetMeshDescription(0);
+			FMeshDescription* MeshDescription = StaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0);
 
 			FMeshDescriptionEditableTriangleMeshAdapter EditableMeshDescAdapter(MeshDescription);
 
@@ -376,7 +377,7 @@ void UDataprepBakeTransformOperation::OnExecution_Implementation(const FDataprep
 			UStaticMesh::FCommitMeshDescriptionParams Params;
 			Params.bMarkPackageDirty = false;
 			Params.bUseHashAsGuid = true;
-			StaticMesh->CommitMeshDescription(0, Params);
+			StaticMesh->GetPartial<FStaticMeshEditorData>().CommitMeshDescription(0, Params);
 
 			ModifiedStaticMeshes.Add(StaticMesh);
 
@@ -406,7 +407,7 @@ void UDataprepWeldEdgesOperation::OnExecution_Implementation(const FDataprepCont
 			continue;
 		}
 		
-		FMeshDescription* MeshDescription = StaticMesh->GetMeshDescription(0);
+		FMeshDescription* MeshDescription = StaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0);
 
 		TSharedPtr<FDynamicMesh3, ESPMode::ThreadSafe> TargetMesh = MakeShared<FDynamicMesh3, ESPMode::ThreadSafe>();
 		FMeshDescriptionToDynamicMesh MeshDescriptionToDynamicMesh;
@@ -434,7 +435,7 @@ void UDataprepWeldEdgesOperation::OnExecution_Implementation(const FDataprepCont
 		UStaticMesh::FCommitMeshDescriptionParams Params;
 		Params.bMarkPackageDirty = false;
 		Params.bUseHashAsGuid = true;
-		StaticMesh->CommitMeshDescription(0, Params);
+		StaticMesh->GetPartial<FStaticMeshEditorData>().CommitMeshDescription(0, Params);
 
 		ModifiedStaticMeshes.Add(StaticMesh);
 	}
@@ -569,7 +570,7 @@ void UDataprepPlaneCutOperation::OnExecution_Implementation(const FDataprepConte
 					continue; // We know this component does not have a mesh
 				}
 
-				if (MeshComponent->GetStaticMesh() && MeshComponent->GetStaticMesh()->GetSourceModels().Num() > 0)
+				if (MeshComponent->GetStaticMesh() && MeshComponent->GetStaticMesh()->GetPartial<FStaticMeshEditorData>().GetSourceModels().Num() > 0)
 				{
 					bMeshActorIsValid = true;
 					break;
@@ -597,7 +598,7 @@ void UDataprepPlaneCutOperation::OnExecution_Implementation(const FDataprepConte
 
 TUniquePtr<FDynamicMesh3> UDataprepPlaneCutOperation::CutStaticMesh(const FTransform& InTransform, const UStaticMesh* InStaticMesh)
 {
-	const FMeshDescription* MeshDescription = InStaticMesh->GetMeshDescription(0);
+	const FMeshDescription* MeshDescription = InStaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0);
 
 	TSharedPtr<FDynamicMesh3, ESPMode::ThreadSafe> OriginalMesh = MakeShared<FDynamicMesh3, ESPMode::ThreadSafe>();
 	FMeshDescriptionToDynamicMesh MeshDescriptionToDynamicMesh;
@@ -771,7 +772,7 @@ void UDataprepPlaneCutOperation::PerformCutting(
 			}
 		}
 
-		FMeshDescription* MeshDescription = StaticMesh->GetMeshDescription(0);
+		FMeshDescription* MeshDescription = StaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0);
 
 		if (bKeepOriginalMesh)
 		{
@@ -781,11 +782,12 @@ void UDataprepPlaneCutOperation::PerformCutting(
 			UStaticMesh* NewStaticMesh = Cast<UStaticMesh>(CreateAsset(UStaticMesh::StaticClass(), StaticMesh->GetName() + "_PlaneCut"));
 
 			// Initialize the LOD 0 MeshDescription
-			NewStaticMesh->SetNumSourceModels(1);
-			NewStaticMesh->GetSourceModel(0).BuildSettings.bRecomputeNormals = false;
-			NewStaticMesh->GetSourceModel(0).BuildSettings.bRecomputeTangents = true;
+			FStaticMeshEditorData& NewEditorData = NewStaticMesh->GetPartial<FStaticMeshEditorData>();
+			NewEditorData.SetNumSourceModels(1);
+			NewEditorData.GetSourceModel(0).BuildSettings.bRecomputeNormals = false;
+			NewEditorData.GetSourceModel(0).BuildSettings.bRecomputeTangents = true;
 
-			MeshDescription = NewStaticMesh->CreateMeshDescription(0);
+			MeshDescription = NewEditorData.CreateMeshDescription(0);
 
 			if (StaticMesh->GetPartial<FStaticMeshEngineData>().GetBodySetup())
 			{
@@ -820,7 +822,7 @@ void UDataprepPlaneCutOperation::PerformCutting(
 		Params.bMarkPackageDirty = false;
 		Params.bUseHashAsGuid = true;
 
-		StaticMesh->CommitMeshDescription(0, Params);
+		StaticMesh->GetPartial<FStaticMeshEditorData>().CommitMeshDescription(0, Params);
 
 		for (UStaticMeshComponent* Component : InReferencingComponentsToUpdate[OrigMeshIdx])
 		{
@@ -901,11 +903,12 @@ UStaticMeshComponent* UDataprepPlaneCutOperation::FinalizeStaticMeshActor(
 	UStaticMesh* NewStaticMesh = Cast<UStaticMesh>(CreateAsset(UStaticMesh::StaticClass(), InMeshName));
 
 	// initialize the LOD 0 MeshDescription
-	NewStaticMesh->SetNumSourceModels(1);
-	NewStaticMesh->GetSourceModel(0).BuildSettings.bRecomputeNormals = false;
-	NewStaticMesh->GetSourceModel(0).BuildSettings.bRecomputeTangents = true;
+	FStaticMeshEditorData& NewEditorData = NewStaticMesh->GetPartial<FStaticMeshEditorData>();
+	NewEditorData.SetNumSourceModels(1);
+	NewEditorData.GetSourceModel(0).BuildSettings.bRecomputeNormals = false;
+	NewEditorData.GetSourceModel(0).BuildSettings.bRecomputeTangents = true;
 
-	NewStaticMesh->CreateMeshDescription(0, *InMeshDescription);
+	NewEditorData.CreateMeshDescription(0, *InMeshDescription);
 
 	if (InOriginalMesh->GetPartial<FStaticMeshEngineData>().GetBodySetup())
 	{
@@ -925,7 +928,7 @@ UStaticMeshComponent* UDataprepPlaneCutOperation::FinalizeStaticMeshActor(
 	}
 
 	// assuming we have updated the LOD 0 MeshDescription, tell UStaticMesh about this
-	NewStaticMesh->CommitMeshDescription(0);
+	NewEditorData.CommitMeshDescription(0);
 
 	UStaticMeshComponent* NewMeshComponent = nullptr;
 

@@ -11,7 +11,7 @@ public class NaniteUtilities : ModuleRules
 			new string[]
 			{
 				"Core",
-				"Engine",
+				"RenderAssets", // FMeshBuildVertexData (Components.h, included by LerpVert.h), LogStaticMesh (RenderAssetsLogs.h)
 			}
 		);
 
@@ -19,9 +19,7 @@ public class NaniteUtilities : ModuleRules
 			new string[]
 			{
 				"ImageCore",
-				"DesktopWidgets",
 				"GeometryCore",
-				"RenderAssets", // LogStaticMesh (RenderAssetsLogs.h)
 			}
 		);
 	}

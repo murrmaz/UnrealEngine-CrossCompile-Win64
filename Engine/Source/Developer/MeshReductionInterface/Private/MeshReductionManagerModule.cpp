@@ -2,19 +2,53 @@
 // Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
 
 #include "MeshReductionManagerModule.h"
-#include "IMeshReductionInterfaces.h"
 #include "CoreGlobals.h"
 #include "Features/IModularFeatures.h"
-#include "Modules/ModuleManager.h"
+#include "HAL/IConsoleManager.h"
+#include "IMeshReduction.h"
+#include "IMeshReductionModule.h"
+#include "MeshReductionModuleNames.h"
 #include "Misc/ConfigCacheIni.h"
-
-#include "Engine/MeshSimplificationSettings.h"
-#include "Engine/SkeletalMeshSimplificationSettings.h"
-#include "Engine/ProxyLODMeshSimplificationSettings.h"
+#include "Modules/ModuleManager.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogMeshReduction, Verbose, All);
 
 IMPLEMENT_MODULE(FMeshReductionManagerModule, MeshReductionInterface);
+
+// Project Settings shows these through the ConsoleVariable metadata of the Engine settings classes (UMeshSimplificationSettings and others),
+// which import them once the module picked the reduction modules.
+static FAutoConsoleVariable CVarMeshReductionModule(
+	TEXT("r.MeshReductionModule"),
+	TEXT("QuadricMeshReduction"),
+	TEXT("Name of what mesh reduction module to choose. If blank it chooses any that exist.\n"),
+	ECVF_ReadOnly);
+
+static FAutoConsoleVariable CVarSkeletalMeshReductionModule(
+	TEXT("r.SkeletalMeshReductionModule"),
+	TEXT("SkeletalMeshReduction"),
+	TEXT("Name of what skeletal mesh reduction module to choose. If blank it chooses any that exist.\n"),
+	ECVF_ReadOnly);
+
+static FAutoConsoleVariable CVarProxyLODMeshReductionModule(
+	TEXT("r.ProxyLODMeshReductionModule"),
+	TEXT("ProxyLODMeshReduction"),
+	TEXT("Name of the Proxy LOD reduction module to choose. If blank it chooses any that exist.\n"),
+	ECVF_ReadOnly);
+
+namespace UE::MeshReduction::Private
+{
+	// The configured module name of one kind of reduction; an ini value also goes to the console variable.
+	static FName ApplyConfiguredReductionModuleName(const TCHAR* Section, const TCHAR* Key, IConsoleVariable& CVar)
+	{
+		bool bFromIni = false;
+		const FString Name = ResolveReductionModuleName(GConfig, GEngineIni, Section, Key, CVar, bFromIni);
+		if (bFromIni)
+		{
+			CVar.Set(*Name);
+		}
+		return FName(*Name);
+	}
+}
 
 FMeshReductionManagerModule::FMeshReductionManagerModule()
 	: StaticMeshReduction(nullptr)
@@ -30,44 +64,21 @@ void FMeshReductionManagerModule::StartupModule()
 	checkf(SkeletalMeshReduction == nullptr, TEXT("Skeletal Reduction instance should be null during startup"));
 	checkf(MeshMerging           == nullptr, TEXT("Mesh Merging instance should be null during startup"));
 
-	// Get settings CDOs
-	UMeshSimplificationSettings* MeshSimplificationSettings_CDO = UMeshSimplificationSettings::StaticClass()->GetDefaultObject<UMeshSimplificationSettings>();
-	USkeletalMeshSimplificationSettings* SkeletalMeshSimplificationSettings_CDO = USkeletalMeshSimplificationSettings::StaticClass()->GetDefaultObject<USkeletalMeshSimplificationSettings>();
-	UProxyLODMeshSimplificationSettings* ProxyLODMeshSimplificationSettings_CDO = UProxyLODMeshSimplificationSettings::StaticClass()->GetDefaultObject<UProxyLODMeshSimplificationSettings>();
-
-	// Update module names from config entries
-	{
-		FString MeshReductionModuleName;
-		if (GConfig->GetString(TEXT("/Script/Engine.MeshSimplificationSettings"), TEXT("r.MeshReductionModule"), MeshReductionModuleName, GEngineIni))
-		{
-			MeshSimplificationSettings_CDO->SetMeshReductionModuleName(*MeshReductionModuleName);
-		}
-		FString SkeletalMeshReductionModuleName;
-		if (GConfig->GetString(TEXT("/Script/Engine.SkeletalMeshSimplificationSettings"), TEXT("r.SkeletalMeshReductionModule"), SkeletalMeshReductionModuleName, GEngineIni))
-		{
-			SkeletalMeshSimplificationSettings_CDO->SetSkeletalMeshReductionModuleName(*SkeletalMeshReductionModuleName);
-		}
-		FString HLODMeshReductionModuleName;
-		if (GConfig->GetString(TEXT("/Script/Engine.ProxyLODMeshSimplificationSettings"), TEXT("r.ProxyLODMeshReductionModule"), HLODMeshReductionModuleName, GEngineIni))
-		{
-			ProxyLODMeshSimplificationSettings_CDO->SetProxyLODMeshReductionModuleName(*HLODMeshReductionModuleName);
-		}
-	}
-
 	// Get configured module names.
-	FName MeshReductionModuleName = MeshSimplificationSettings_CDO->MeshReductionModuleName;
+	using UE::MeshReduction::Private::ApplyConfiguredReductionModuleName;
+	FName MeshReductionModuleName = ApplyConfiguredReductionModuleName(TEXT("/Script/Engine.MeshSimplificationSettings"), TEXT("r.MeshReductionModule"), *CVarMeshReductionModule);
 	if (!FModuleManager::Get().ModuleExists(*MeshReductionModuleName.ToString()))
 	{
 		UE_LOGF(LogMeshReduction, Display, "Mesh reduction module (r.MeshReductionModule) set to \"%ls\" which doesn't exist.", *MeshReductionModuleName.ToString());
 	}
 
-	FName SkeletalMeshReductionModuleName = SkeletalMeshSimplificationSettings_CDO->SkeletalMeshReductionModuleName;
+	FName SkeletalMeshReductionModuleName = ApplyConfiguredReductionModuleName(TEXT("/Script/Engine.SkeletalMeshSimplificationSettings"), TEXT("r.SkeletalMeshReductionModule"), *CVarSkeletalMeshReductionModule);
 	if (!FModuleManager::Get().ModuleExists(*SkeletalMeshReductionModuleName.ToString()))
 	{
 		UE_LOGF(LogMeshReduction, Display, "Skeletal mesh reduction module (r.SkeletalMeshReductionModule) set to \"%ls\" which doesn't exist.", *SkeletalMeshReductionModuleName.ToString());
 	}
 
-	FName HLODMeshReductionModuleName = ProxyLODMeshSimplificationSettings_CDO->ProxyLODMeshReductionModuleName;
+	FName HLODMeshReductionModuleName = ApplyConfiguredReductionModuleName(TEXT("/Script/Engine.ProxyLODMeshSimplificationSettings"), TEXT("r.ProxyLODMeshReductionModule"), *CVarProxyLODMeshReductionModule);
 	if (!FModuleManager::Get().ModuleExists(*HLODMeshReductionModuleName.ToString()))
 	{
 		UE_LOGF(LogMeshReduction, Display, "HLOD mesh reduction module (r.ProxyLODMeshReductionModule) set to \"%ls\" which doesn't exist.", *HLODMeshReductionModuleName.ToString());
@@ -148,9 +159,10 @@ void FMeshReductionManagerModule::StartupModule()
 		}
 	}
 
-	MeshSimplificationSettings_CDO->SetMeshReductionModuleName(StaticMeshModuleName);
-	SkeletalMeshSimplificationSettings_CDO->SetSkeletalMeshReductionModuleName(SkeletalMeshModuleName);
-	ProxyLODMeshSimplificationSettings_CDO->SetProxyLODMeshReductionModuleName(MeshMergingModuleName);
+	// The modules in use, for Project Settings (see the console variables above)
+	CVarMeshReductionModule->Set(*StaticMeshModuleName.ToString());
+	CVarSkeletalMeshReductionModule->Set(*SkeletalMeshModuleName.ToString());
+	CVarProxyLODMeshReductionModule->Set(*MeshMergingModuleName.ToString());
 
 	if (!StaticMeshReduction)
 	{

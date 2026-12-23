@@ -776,7 +776,7 @@ namespace UnrealBuildTool
 					{
 						// the EpicClang compiler (which hosts AutoRTFM) is in-tree
 						DirectoryReference epicClangBaseDir = DirectoryReference.Combine(Unreal.EngineDirectory, "Binaries", BuildHostPlatform.Current.Platform.ToString(), "EpicClang");
-						if (!IsCrossCompiling || DirectoryReference.Exists(epicClangBaseDir))
+						if (DirectoryReference.Exists(epicClangBaseDir))
 						{
 							foreach (DirectoryReference epicClangDir in DirectoryReference.EnumerateDirectories(epicClangBaseDir))
 							{

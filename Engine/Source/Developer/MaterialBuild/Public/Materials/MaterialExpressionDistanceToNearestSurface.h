@@ -13,7 +13,7 @@
 #include "MaterialExpressionDistanceToNearestSurface.generated.h"
 
 #if WITH_EDITOR
-UCLASS()
+UCLASS(MinimalAPI, Partial, ScriptPackage=Engine)
 class UMaterialExpressionDistanceToNearestSurface : public UMaterialExpression
 {
 	GENERATED_BODY()
@@ -31,7 +31,6 @@ public:
 	virtual void Build(FMaterialEmitter& Emitter) override;
 	virtual FName GetInputName(int32 InputIndex) const override;
 	virtual void PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent) override;
-	virtual int32 Compile(class FMaterialCompiler* Compiler, int32 OutputIndex) override;
 	virtual void GetCaption(TArray<FString>& OutCaptions) const override;
 	virtual FText GetConfigurationWarning() const override;
 

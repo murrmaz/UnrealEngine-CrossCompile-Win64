@@ -3,6 +3,7 @@
 
 #include "Queries/QueryContextCapabilities/ColumnOperations.h"
 
+#include "Algo/AllOf.h"
 #include "DataStorage/Debug/Log.h"
 #include "HAL/UnrealMemory.h"
 #include "TypedElementDatabaseScratchBuffer.h"
@@ -101,6 +102,7 @@ namespace UE::Editor::DataStorage::Queries
 
 			FMassEntityHandle FirstEntity = FMassEntityHandle::FromNumber(Rows[FirstActiveIndex].AsNumber());
 			const bool bMayConsume = Ownership == EDataColumnOwnership::MayConsume;
+			const TConstArrayView<RowHandle> CopyRowRange(Rows.GetData() + FirstActiveIndex + 1, Rows.Num() - FirstActiveIndex - 1);
 
 			// Pairs each surviving column with the first row's fragment the remaining rows copy from. Entries the
 			// loop below skips are absent from the pairing, so the copy loop cannot read a mismatched source.
@@ -123,14 +125,17 @@ namespace UE::Editor::DataStorage::Queries
 				FStructView FragmentView = EntityManager.GetFragmentDataStruct(FirstEntity, Info.ColumnType);
 				checkf(FragmentView.IsValid(), TEXT("Failed to retrieve fragment memory for type %s."), *Info.ColumnType->GetName());
 
-				checkf(Info.CopyConstructor, TEXT("CopyConstructor required for multi-row data column creation."));
+				// The first active row takes the value and the rows after it get a copy, so without any a move constructor is enough.
+				// The first row repeated later in the view resolves to the same fragment and needs no copy.
+				checkfSlow(Info.CopyConstructor || (bMayConsume && Info.MoveConstructor && Algo::AllOf(CopyRowRange,
+						[FirstRow = Rows[FirstActiveIndex]](RowHandle Row) { return Row == FirstRow; })),
+					TEXT("CopyConstructor required for multi-row data column creation, or when the data can't be consumed."));
 				ColumnCopyOrMoveCallback Constructor = (bMayConsume && Info.MoveConstructor) ? Info.MoveConstructor : Info.CopyConstructor;
 				ConstructOverFragment(*Info.ColumnType, Constructor, FragmentView.GetMemory(), Info.ColumnData);
 
 				InitializedColumns.Add(FInitializedColumn{ &Info, FragmentView.GetMemory() });
 			}
 
-			const TConstArrayView<RowHandle> CopyRowRange(Rows.GetData() + FirstActiveIndex + 1, Rows.Num() - FirstActiveIndex - 1);
 			for (RowHandle Row : CopyRowRange)
 			{
 				FMassEntityHandle Entity = FMassEntityHandle::FromNumber(Row.AsNumber());

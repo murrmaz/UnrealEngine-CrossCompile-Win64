@@ -175,8 +175,9 @@ using CoreProviderCapabilities = Queries::ITableInfo<
 	Queries::IStats<
 	Queries::IRowManagement<
 	Queries::IColumnManagement<
+	Queries::IRelationInfo<
 	Queries::IDynamicColumnInfo<
-	IModularFeature>>>>>>>>;
+	IModularFeature>>>>>>>>>;
 
 /**
  * The two sides of a relation.
@@ -543,9 +544,6 @@ public:
 	 */
 	virtual RelationTypeHandle RegisterRelationType(const FRelationRegistrationParams& Params) = 0;
 
-	/** Finds a previously registered relation type by name. Returns InvalidRelationTypeHandle if not found. */
-	virtual RelationTypeHandle FindRelationType(const FName& Name) const = 0;
-
 	/** Checks if a relation type handle is valid. */
 	virtual bool IsValidRelationType(RelationTypeHandle Type) const = 0;
 
@@ -554,26 +552,6 @@ public:
 
 	/** Lists all registered relation types by calling the callback for each. */
 	virtual void ListRelationTypes(TFunctionRef<void(RelationTypeHandle, const FName&)> Callback) const = 0;
-
-	/**
-	 * Returns the tag column type stamped on Subject rows when a relation of this type changes.
-	 * Only non-null when the relation was registered with bEnableSubjectChangedColumn=true.
-	 * Returns nullptr for an invalid handle or when the column was not enabled.
-	 */
-	virtual const UScriptStruct* GetRelationSubjectChangedColumn(RelationTypeHandle Type) const = 0;
-
-	/**
-	 * Returns the tag column type stamped on Object rows when a relation of this type changes.
-	 * Only non-null when the relation was registered with bEnableObjectChangedColumn=true.
-	 * Returns nullptr for an invalid handle or when the column was not enabled.
-	 */
-	virtual const UScriptStruct* GetRelationObjectChangedColumn(RelationTypeHandle Type) const = 0;
-
-	/**
-	 * Returns the unique tag struct that identifies rows participating in this relation type in any role.
-	 * Returns nullptr for an invalid handle.
-	 */
-	virtual const UScriptStruct* GetRelationTag(RelationTypeHandle Type) const = 0;
 
 	/**
 	 * @section Relation Instance Management
@@ -586,6 +564,9 @@ public:
 	 * For hierarchical relations, this also:
 	 * - Computes and stores depth, root, and interval values
 	 * - Updates indexes for efficient queries
+	 *
+	 * Prefer ChangeColumns with TRelation<ERelationMatch::SubjectOf> or ObjectOf, which creates relations in batches along with
+	 * the other column changes and is meant to replace this function and BatchCreateRelations.
 	 */
 	virtual RowHandle CreateRelation(RelationTypeHandle Type, RowHandle Subject, RowHandle Object) = 0;
 
@@ -595,6 +576,7 @@ public:
 	 * in which case its single row takes part in every pair.
 	 * Unlike CreateRelation, which rejects a pair whose exclusive role slot is already taken, this batch
 	 * path follows Mass's semantics: the existing relation is destroyed and the new pair takes the slot.
+	 * Created and destroyed pairs stamp the changed columns the same way CreateRelation and DestroyRelation do.
 	 *
 	 * @param OutRelationRows Optional output array to receive the created relation row handles.
 	 *        When every pair is valid, entry i is the relation created for pair i. If any pair is

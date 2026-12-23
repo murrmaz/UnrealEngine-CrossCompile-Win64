@@ -43,6 +43,7 @@
 #include "StaticMeshBuildParameters.h"
 #include "StaticMeshCompiler.h"
 #include "StaticMeshDescription.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshEngineData.h"
 #include "StaticMeshEngineRenderData.h"
 #include "StaticMeshLODGroup.h"
@@ -67,7 +68,8 @@ UStaticMesh* CreateCubeMesh()
 	UStaticMesh* StaticMesh = NewObject<UStaticMesh>(GetTransientPackage(), NAME_None, RF_Transient);
 	StaticMesh->GetStaticMaterials().Add(FStaticMaterial(UMaterial::GetDefaultMaterial(MD_Surface), MaterialSlotName, MaterialSlotName));
 
-	StaticMesh->SetNumSourceModels(1);
+	FStaticMeshEditorData& EditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
+	EditorData.SetNumSourceModels(1);
 	UStaticMeshDescription* StaticMeshDescription = UStaticMesh::CreateStaticMeshDescription();
 	const FPolygonGroupID PolygonGroupID = StaticMeshDescription->CreatePolygonGroup();
 	StaticMeshDescription->SetPolygonGroupMaterialSlotName(PolygonGroupID, MaterialSlotName);
@@ -75,14 +77,14 @@ UStaticMesh* CreateCubeMesh()
 	StaticMeshDescription->CreateCube(FVector::ZeroVector, FVector(50.0), PolygonGroupID,
 		PolygonIDs[0], PolygonIDs[1], PolygonIDs[2], PolygonIDs[3], PolygonIDs[4], PolygonIDs[5]);
 
-	FMeshDescription* MeshDescription = StaticMesh->CreateMeshDescription(0);
+	FMeshDescription* MeshDescription = EditorData.CreateMeshDescription(0);
 	*MeshDescription = StaticMeshDescription->GetMeshDescription();
 
 	// The mesh description id is its content hash rather than a new guid, so the derived data key is the same on every run.
 	UStaticMesh::FCommitMeshDescriptionParams Params;
 	Params.bUseHashAsGuid = true;
 	Params.bMarkPackageDirty = false;
-	StaticMesh->CommitMeshDescription(0, Params);
+	EditorData.CommitMeshDescription(0, Params);
 	return StaticMesh;
 }
 
@@ -1162,7 +1164,7 @@ bool FStaticMeshBuildHostCallsTest::RunTest(const FString& Parameters)
 	UTEST_TRUE(TEXT("SetRenderData: the build data was dropped"), GetRenderDataKey(StaticMesh).IsEmpty());
 
 	// Rebuilding from a description must not reuse the old render data.
-	const FMeshDescription* SourceDescription = StaticMesh->GetMeshDescription(0);
+	const FMeshDescription* SourceDescription = StaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0);
 	UTEST_NOT_NULL(TEXT("The mesh has a mesh description"), SourceDescription);
 	const FMeshDescription Description = *SourceDescription;
 	UStaticMesh::FBuildMeshDescriptionsParams Params;
@@ -1405,17 +1407,18 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStaticMeshBuildUVShiftTest, "Editor.Meshes.Sta
 bool FStaticMeshBuildUVShiftTest::RunTest(const FString& Parameters)
 {
 	UStaticMesh* Mesh = UE::Private::StaticMeshBuildEventsTest::CreateCubeMesh();
-	Mesh->GetSourceModel(0).BuildSettings.bGenerateLightmapUVs = false;
+	FStaticMeshEditorData& EditorData = Mesh->GetPartial<FStaticMeshEditorData>();
+	EditorData.GetSourceModel(0).BuildSettings.bGenerateLightmapUVs = false;
 	FStaticMeshEngineData& Data = Mesh->GetPartial<FStaticMeshEngineData>();
 	Data.SetLightMapCoordinateIndex(0);
-	UTEST_TRUE(TEXT("Add a spare channel"), Mesh->AddUVChannel(0));
-	UTEST_TRUE(TEXT("Insert above the index"), Mesh->InsertUVChannel(0, 1));
+	UTEST_TRUE(TEXT("Add a spare channel"), EditorData.AddUVChannel(0));
+	UTEST_TRUE(TEXT("Insert above the index"), EditorData.InsertUVChannel(0, 1));
 	UTEST_EQUAL(TEXT("Insertion above the index leaves it alone"), Data.GetLightMapCoordinateIndex(), 0);
-	UTEST_TRUE(TEXT("Insert at the index"), Mesh->InsertUVChannel(0, 0));
+	UTEST_TRUE(TEXT("Insert at the index"), EditorData.InsertUVChannel(0, 0));
 	UTEST_EQUAL(TEXT("Insertion at the index moves it up"), Data.GetLightMapCoordinateIndex(), 1);
-	UTEST_TRUE(TEXT("Remove at the index"), Mesh->RemoveUVChannel(0, 1));
+	UTEST_TRUE(TEXT("Remove at the index"), EditorData.RemoveUVChannel(0, 1));
 	UTEST_EQUAL(TEXT("Removal at the index leaves it alone"), Data.GetLightMapCoordinateIndex(), 1);
-	UTEST_TRUE(TEXT("Remove below the index"), Mesh->RemoveUVChannel(0, 0));
+	UTEST_TRUE(TEXT("Remove below the index"), EditorData.RemoveUVChannel(0, 0));
 	UTEST_EQUAL(TEXT("Removal below the index moves it down"), Data.GetLightMapCoordinateIndex(), 0);
 	return true;
 }

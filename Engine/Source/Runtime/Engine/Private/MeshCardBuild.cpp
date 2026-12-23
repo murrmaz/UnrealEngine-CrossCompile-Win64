@@ -25,6 +25,7 @@
 #include "MeshDescription.h"
 #include "MeshUtilities.h"
 #include "StaticMeshBuild/StaticMeshBuildEvents.h"
+#include "StaticMeshEditorData.h"
 #endif
 
 #define LOCTEXT_NAMESPACE "MeshCardRepresentation"
@@ -188,7 +189,7 @@ FAsyncCardRepresentationTask* BeginCacheMeshCardRepresentationInternal(
 			// Only generate distance fields and card representations for the base render data, not platform render data.
 			if (&RenderData == StaticMeshAsset->GetRenderData())
 			{
-				const FStaticMeshSourceModel& SourceModel = StaticMeshAsset->GetSourceModel(0);
+				const FStaticMeshSourceModel& SourceModel = StaticMeshAsset->GetPartial<FStaticMeshEditorData>().GetSourceModel(0);
 				const FMeshBuildSettings& BuildSettings = SourceModel.BuildSettings;
 				FString Key = BuildCardRepresentationDerivedDataKey(DistanceFieldKey, BuildSettings.MaxLumenMeshCards);
 				

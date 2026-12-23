@@ -19,6 +19,7 @@
 #include "IStaticMeshEditor.h"
 #include "Misc/ScopedSlowTask.h"
 #include "Physics/Experimental/PhysScene_Chaos.h"
+#include "StaticMeshEditorData.h"
 #include "Toolkits/IToolkit.h"
 #include "Toolkits/ToolkitManager.h"
 
@@ -132,12 +133,12 @@ void FParametricRetessellateAction_Impl::ApplyOnAssets(const TArray<FAssetData>&
 						Progress->EnterProgressFrame(1, Text);
 					}
 
-					if (StaticMesh->GetMeshDescription(0) == nullptr)
+					if (StaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0) == nullptr)
 					{
-						StaticMesh->CreateMeshDescription(0);
+						StaticMesh->GetPartial<FStaticMeshEditorData>().CreateMeshDescription(0);
 					}
 
-					if (StaticMesh->GetMeshDescription(0) != nullptr)
+					if (StaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0) != nullptr)
 					{
 						StaticMesh->Modify();
 						StaticMesh->PreEditChange(nullptr);

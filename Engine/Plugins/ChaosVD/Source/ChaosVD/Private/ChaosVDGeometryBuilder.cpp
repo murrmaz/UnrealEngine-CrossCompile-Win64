@@ -18,6 +18,7 @@
 #include "MeshSimplification.h"
 #include "Misc/ScopedSlowTask.h"
 #include "StaticMeshAttributes.h"
+#include "StaticMeshEditorData.h"
 #include "UDynamicMesh.h"
 #include "UObject/UObjectGlobals.h"
 
@@ -513,7 +514,7 @@ UStaticMesh* FChaosVDGeometryBuilder::CreateAndCacheStaticMesh(const uint32 Geom
 	TArray<const FMeshDescription*> LODDescriptions;
 	LODDescriptions.Reserve(MeshDescriptionsToGenerate);
 
-	MainStaticMesh->SetNumSourceModels(MeshDescriptionsToGenerate);
+	MainStaticMesh->GetPartial<FStaticMeshEditorData>().SetNumSourceModels(MeshDescriptionsToGenerate);
 
 	FDynamicMesh3 DynamicMesh;
 

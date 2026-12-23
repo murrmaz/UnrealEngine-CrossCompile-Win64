@@ -24,6 +24,7 @@
 #include "MeshAttributes.h"
 #include "PropertyEditorModule.h"
 #include "StaticMeshAttributes.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshOperations.h"
 #include "IStructureDetailsView.h"
 #include "SEnumCombo.h"
@@ -484,9 +485,9 @@ namespace NDIDynamicMeshSimCacheVisualizer
 			}
 
 			UStaticMesh* StaticMesh = NewObject<UStaticMesh>();
-			StaticMesh->SetNumSourceModels(1);
+			StaticMesh->GetPartial<FStaticMeshEditorData>().SetNumSourceModels(1);
 			{
-				FMeshBuildSettings& MeshBuildSettings = StaticMesh->GetSourceModel(0).BuildSettings;
+				FMeshBuildSettings& MeshBuildSettings = StaticMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(0).BuildSettings;
 				MeshBuildSettings.bRecomputeNormals = false;
 				MeshBuildSettings.bRecomputeTangents = false;
 			}

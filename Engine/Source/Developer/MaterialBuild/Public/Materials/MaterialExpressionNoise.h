@@ -12,7 +12,7 @@
 #endif // WITH_EDITOR
 #include "MaterialExpressionNoise.generated.h"
 
-UENUM()
+UENUM(ScriptPackage=Engine)
 enum ENoiseFunction : int
 {
 	/** High quality for direct use and bumps 
@@ -59,7 +59,7 @@ enum ENoiseFunction : int
 };
 
 #if WITH_EDITOR
-UCLASS(MinimalAPI)
+UCLASS(MinimalAPI, Partial, ScriptPackage=Engine)
 class UMaterialExpressionNoise : public UMaterialExpression
 {
 	GENERATED_UCLASS_BODY()
@@ -119,7 +119,6 @@ class UMaterialExpressionNoise : public UMaterialExpression
 	virtual bool CanEditChange(const FProperty* InProperty) const override;
 	virtual FName GetInputName(int32 InputIndex) const override;
 	virtual void PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent) override;
-	virtual int32 Compile(class FMaterialCompiler* Compiler, int32 OutputIndex) override;
 	virtual void GetCaption(TArray<FString>& OutCaptions) const override;
 	//~ End UMaterialExpression Interface
 };

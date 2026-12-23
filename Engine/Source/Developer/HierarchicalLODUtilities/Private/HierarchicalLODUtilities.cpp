@@ -8,6 +8,7 @@
 #include "GameFramework/Actor.h"
 #include "Components/StaticMeshComponent.h"
 #include "StaticMeshAttributes.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshEngineData.h"
 #include "StaticMeshOperations.h"
 #include "Modules/ModuleManager.h"
@@ -332,8 +333,9 @@ static UStaticMesh* CreateImposterStaticMesh(UStaticMeshComponent* InComponent, 
 		ImposterStaticMesh->GetPartial<FStaticMeshEngineData>().SetLightMapCoordinateIndex(1);
 
 		// Add one LOD for the base mesh
-		ImposterStaticMesh->SetNumSourceModels(0);
-		FStaticMeshSourceModel& SrcModel = ImposterStaticMesh->AddSourceModel();
+		FStaticMeshEditorData& ImposterEditorData = ImposterStaticMesh->GetPartial<FStaticMeshEditorData>();
+		ImposterEditorData.SetNumSourceModels(0);
+		FStaticMeshSourceModel& SrcModel = ImposterEditorData.AddSourceModel();
 		/*Don't allow the engine to recalculate normals*/
 		SrcModel.BuildSettings.bRecomputeNormals = false;
 		SrcModel.BuildSettings.bRecomputeTangents = false;
@@ -348,7 +350,7 @@ static UStaticMesh* CreateImposterStaticMesh(UStaticMeshComponent* InComponent, 
 			SrcModel.BuildSettings.DistanceFieldResolutionScale = 0.0f;
 		}
 
-		ImposterStaticMesh->CreateMeshDescription(0, SourceMeshDesc);
+		ImposterEditorData.CreateMeshDescription(0, SourceMeshDesc);
 
 		// Disable collisions on imposters
 		FMeshSectionInfo Info = ImposterStaticMesh->GetSectionInfoMap().Get(0, 0);
@@ -364,7 +366,7 @@ static UStaticMesh* CreateImposterStaticMesh(UStaticMeshComponent* InComponent, 
 	else
 	{
 		// Compare existing Imposter mesh with the source mesh, update imposter if required
-		FMeshDescription* ImposterMeshDesc = ImposterStaticMesh->GetMeshDescription(0);
+		FMeshDescription* ImposterMeshDesc = ImposterStaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0);
 		check(ImposterMeshDesc);
 
 		FSHAHash ImposterHash = FStaticMeshOperations::ComputeSHAHash(*ImposterMeshDesc, true);
@@ -387,7 +389,7 @@ static UStaticMesh* CreateImposterStaticMesh(UStaticMeshComponent* InComponent, 
 	if (bMeshChanged)
 	{
 		// Commit mesh description and materials list to static mesh
-		ImposterStaticMesh->CommitMeshDescription(0);
+		ImposterStaticMesh->GetPartial<FStaticMeshEditorData>().CommitMeshDescription(0);
 
 		//Set the Imported version before calling the build
 		ImposterStaticMesh->SetImportVersion(EImportStaticMeshVersion::LastVersion);
@@ -1347,7 +1349,7 @@ int32 FHierarchicalLODUtilities::GetLODLevelForScreenSize(const UStaticMeshCompo
 	const FStaticMeshRenderData* RenderData = StaticMesh->GetRenderData();
 	checkf(RenderData != nullptr, TEXT("StaticMesh %s referenced by StaticMeshComponent %s contains invalid render data"), *StaticMesh->GetName(), *StaticMeshComponent->GetName());
 
-	return ComputeStaticMeshLODLevel(StaticMesh->GetSourceModels(), RenderData, ScreenSize);
+	return ComputeStaticMeshLODLevel(StaticMesh->GetPartial<FStaticMeshEditorData>().GetSourceModels(), RenderData, ScreenSize);
 }
 
 AHierarchicalLODVolume* FHierarchicalLODUtilities::CreateVolumeForLODActor(ALODActor* InLODActor, UWorld* InWorld)

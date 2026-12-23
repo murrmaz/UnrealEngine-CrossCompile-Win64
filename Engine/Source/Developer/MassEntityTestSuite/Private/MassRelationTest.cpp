@@ -150,6 +150,581 @@ namespace UE::Mass::Test::Relations
 	};
 	IMPLEMENT_AI_INSTANT_TEST(FSingleRelationCreation, "System.Mass.Relations.CreateSingle");
 
+	struct FCreationWithAdditionalElements : FRelationTestBase
+	{
+		virtual bool InstantTest() override
+		{
+			TArray<FMassEntityHandle> CreatedEntities;
+			EntityManager->BatchCreateEntities(IntsArchetype, 4, CreatedEntities);
+
+			const UScriptStruct* AdditionalElements[] = { FTestFragment_Float::StaticStruct(), FTestTag_A::StaticStruct() };
+			const TArray<FMassEntityHandle> ExtendedRelationEntities = RelationshipManagerPtr->CreateRelationInstances(RelationTypeHandle
+				, MakeArrayView(&CreatedEntities[0], 1), MakeArrayView(&CreatedEntities[1], 1)
+				, { .AdditionalRelationElements = AdditionalElements });
+			const TArray<FMassEntityHandle> PlainRelationEntities = RelationshipManagerPtr->CreateRelationInstances(RelationTypeHandle
+				, MakeArrayView(&CreatedEntities[2], 1), MakeArrayView(&CreatedEntities[3], 1));
+			EntityManager->FlushCommands();
+
+			AITEST_EQUAL("Number of relation entities created with additional elements", ExtendedRelationEntities.Num(), 1);
+			AITEST_EQUAL("Number of relation entities created without additional elements", PlainRelationEntities.Num(), 1);
+			AITEST_EQUAL("Relation with additional elements is created", GetRelationObject(CreatedEntities[0]), CreatedEntities[1]);
+			AITEST_EQUAL("Relation without additional elements is created", GetRelationObject(CreatedEntities[2]), CreatedEntities[3]);
+
+			const FMassEntityHandle ExtendedRelationEntity = ExtendedRelationEntities[0];
+			AITEST_TRUE("Relation entity has the additional fragment"
+				, EntityManager->GetFragmentDataPtr<FTestFragment_Float>(ExtendedRelationEntity) != nullptr);
+			AITEST_TRUE("Relation entity has the additional tag", EntityManager->DoesEntityHaveElement<FTestTag_A>(ExtendedRelationEntity));
+			AITEST_TRUE("Relation entity keeps the relation fragment"
+				, EntityManager->GetFragmentDataPtr<FMassRelationFragment>(ExtendedRelationEntity) != nullptr);
+
+			const UScriptStruct* RelationTag = RelationTypeHandle.GetScriptStruct();
+			const FMassArchetypeHandle PlainArchetype = EntityManager->CreateArchetype({ FMassRelationFragment::StaticStruct(), RelationTag });
+			const FMassArchetypeHandle ExtendedArchetype = EntityManager->CreateArchetype(
+				{ FMassRelationFragment::StaticStruct(), RelationTag, FTestFragment_Float::StaticStruct(), FTestTag_A::StaticStruct() });
+
+			AITEST_EQUAL("Archetype with additional elements", EntityManager->GetArchetypeForEntity(ExtendedRelationEntity), ExtendedArchetype);
+			AITEST_EQUAL("Archetype with an empty list", EntityManager->GetArchetypeForEntity(PlainRelationEntities[0]), PlainArchetype);
+
+			return true;
+		}
+	};
+	IMPLEMENT_AI_INSTANT_TEST(FCreationWithAdditionalElements, "System.Mass.Relations.CreateWithAdditionalElements");
+
+	struct FCreationWithAdditionalRoleElements : FRelationTestBase
+	{
+		virtual void TweakRelation(FRelationTypeTraits& TempRelationTraits) override
+		{
+			// not hierarchical, so nothing but the role elements and the additional ones changes the subjects' and objects' composition
+			TempRelationTraits.bHierarchical = false;
+		}
+
+		virtual bool InstantTest() override
+		{
+			TArray<FMassEntityHandle> CreatedEntities;
+			EntityManager->BatchCreateEntities(IntsArchetype, 4, CreatedEntities);
+
+			const UScriptStruct* SubjectElements[] = { FTestTag_A::StaticStruct() };
+			const UScriptStruct* ObjectElements[] = { FTestTag_B::StaticStruct(), FTestFragment_Float::StaticStruct() };
+			RelationshipManagerPtr->CreateRelationInstances(RelationTypeHandle, MakeArrayView(&CreatedEntities[0], 1)
+				, MakeArrayView(&CreatedEntities[1], 1)
+				, { .AdditionalSubjectElements = SubjectElements, .AdditionalObjectElements = ObjectElements });
+			EntityManager->FlushCommands();
+
+			const UScriptStruct* RelationTag = RelationTypeHandle.GetScriptStruct();
+			FMassArchetypeCompositionDescriptor IntsComposition = EntityManager->GetArchetypeComposition(IntsArchetype);
+
+			FMassArchetypeCompositionDescriptor SubjectComposition = IntsComposition;
+			SubjectComposition.Add(RelationTag);
+			SubjectComposition.Add<FTestTag_A>();
+			FMassArchetypeCompositionDescriptor ObjectComposition = IntsComposition;
+			ObjectComposition.Add(RelationTag);
+			ObjectComposition.Add<FTestTag_B>();
+			ObjectComposition.Add<FTestFragment_Float>();
+			AITEST_TRUE("Add gives the subject its role element and additional elements"
+				, EntityManager->GetArchetypeComposition(EntityManager->GetArchetypeForEntity(CreatedEntities[0])).IsEquivalent(SubjectComposition));
+			AITEST_TRUE("Add gives the object its role element and additional elements"
+				, EntityManager->GetArchetypeComposition(EntityManager->GetArchetypeForEntity(CreatedEntities[1])).IsEquivalent(ObjectComposition));
+
+			return true;
+		}
+	};
+	IMPLEMENT_AI_INSTANT_TEST(FCreationWithAdditionalRoleElements, "System.Mass.Relations.CreateWithAdditionalRoleElements");
+
+	struct FDeferredCreationWithAdditionalRoleElements : FRelationTestBase
+	{
+		virtual void TweakRelation(FRelationTypeTraits& TempRelationTraits) override
+		{
+			// not hierarchical, so nothing but the role elements and the additional ones changes the subjects' and objects' composition
+			TempRelationTraits.bHierarchical = false;
+		}
+
+		virtual bool InstantTest() override
+		{
+			TArray<FMassEntityHandle> CreatedEntities;
+			EntityManager->BatchCreateEntities(IntsArchetype, 4, CreatedEntities);
+
+			const UScriptStruct* SubjectElements[] = { FTestTag_A::StaticStruct() };
+			const UScriptStruct* ObjectElements[] = { FTestTag_B::StaticStruct(), FTestFragment_Float::StaticStruct() };
+			{
+				// while processing, the role elements are added through commands, the same as off the game thread
+				FMassEntityManager::FScopedProcessing ProcessingScope = EntityManager->NewProcessingScope();
+				// the subject and the object get different elements, so each gets a command of its own
+				RelationshipManagerPtr->CreateRelationInstances(RelationTypeHandle, MakeArrayView(&CreatedEntities[0], 1)
+					, MakeArrayView(&CreatedEntities[1], 1)
+					, { .AdditionalSubjectElements = SubjectElements, .AdditionalObjectElements = ObjectElements });
+				// both roles use the relation tag, so with the same additional elements on both sides one command adds them to both
+				RelationshipManagerPtr->CreateRelationInstances(RelationTypeHandle, MakeArrayView(&CreatedEntities[2], 1)
+					, MakeArrayView(&CreatedEntities[3], 1)
+					, { .AdditionalSubjectElements = SubjectElements, .AdditionalObjectElements = SubjectElements });
+				for (const FMassEntityHandle Entity : CreatedEntities)
+				{
+					AITEST_EQUAL("Nothing is added before the commands are flushed", EntityManager->GetArchetypeForEntity(Entity)
+						, IntsArchetype);
+				}
+			}
+			EntityManager->FlushCommands();
+
+			AITEST_EQUAL("The relation with a command per side is created", GetRelationObject(CreatedEntities[0]), CreatedEntities[1]);
+			AITEST_EQUAL("The relation with one command for both sides is created", GetRelationObject(CreatedEntities[2])
+				, CreatedEntities[3]);
+
+			const UScriptStruct* RelationTag = RelationTypeHandle.GetScriptStruct();
+			FMassArchetypeCompositionDescriptor IntsComposition = EntityManager->GetArchetypeComposition(IntsArchetype);
+
+			FMassArchetypeCompositionDescriptor SubjectComposition = IntsComposition;
+			SubjectComposition.Add(RelationTag);
+			SubjectComposition.Add<FTestTag_A>();
+			FMassArchetypeCompositionDescriptor ObjectComposition = IntsComposition;
+			ObjectComposition.Add(RelationTag);
+			ObjectComposition.Add<FTestTag_B>();
+			ObjectComposition.Add<FTestFragment_Float>();
+			AITEST_TRUE("The subject's command gives it its role element and additional elements"
+				, EntityManager->GetArchetypeComposition(EntityManager->GetArchetypeForEntity(CreatedEntities[0])).IsEquivalent(SubjectComposition));
+			AITEST_TRUE("The object's command gives it its role element and additional elements"
+				, EntityManager->GetArchetypeComposition(EntityManager->GetArchetypeForEntity(CreatedEntities[1])).IsEquivalent(ObjectComposition));
+
+			FMassArchetypeCompositionDescriptor SharedComposition = IntsComposition;
+			SharedComposition.Add(RelationTag);
+			SharedComposition.Add<FTestTag_A>();
+			AITEST_TRUE("The shared command gives the subject its role element and the additional elements"
+				, EntityManager->GetArchetypeComposition(EntityManager->GetArchetypeForEntity(CreatedEntities[2])).IsEquivalent(SharedComposition));
+			AITEST_TRUE("The shared command gives the object its role element and the additional elements"
+				, EntityManager->GetArchetypeComposition(EntityManager->GetArchetypeForEntity(CreatedEntities[3])).IsEquivalent(SharedComposition));
+
+			return true;
+		}
+	};
+	IMPLEMENT_AI_INSTANT_TEST(FDeferredCreationWithAdditionalRoleElements, "System.Mass.Relations.CreateDeferredWithAdditionalRoleElements");
+
+	struct FBatchDestruction : FRelationTestBase
+	{
+		virtual bool InstantTest() override
+		{
+			constexpr int32 ParentIndex = 0;
+			constexpr int32 FirstChildIndex = 1;
+			constexpr int32 SecondChildIndex = 2;
+			constexpr int32 ThirdChildIndex = 3;
+			TArray<FMassEntityHandle> Entities;
+			EntityManager->BatchCreateEntities(IntsArchetype, 4, Entities);
+
+			RelationshipManagerPtr->CreateRelationInstances(RelationTypeHandle, MakeArrayView(&Entities[FirstChildIndex], 3)
+				, MakeArrayView(&Entities[ParentIndex], 1));
+			EntityManager->FlushCommands();
+			AITEST_EQUAL("Number of the parent's children before", RelationshipManagerPtr->GetRelationSubjects(RelationTypeHandle
+				, Entities[ParentIndex]).Num(), 3);
+
+			// the first child is listed twice, and the last pair has no relation instance
+			const FMassEntityHandle Subjects[] = { Entities[FirstChildIndex], Entities[SecondChildIndex], Entities[FirstChildIndex]
+				, Entities[ThirdChildIndex] };
+			const FMassEntityHandle Objects[] = { Entities[ParentIndex], Entities[ParentIndex], Entities[ParentIndex]
+				, Entities[FirstChildIndex] };
+			TBitArray<> Destroyed;
+			const int32 NumDestroyed = RelationshipManagerPtr->DestroyRelationInstances(RelationTypeHandle, Subjects, Objects, &Destroyed);
+			EntityManager->FlushCommands();
+
+			AITEST_EQUAL("Number of pairs with a relation instance", NumDestroyed, 3);
+			AITEST_EQUAL("One bit per pair", Destroyed.Num(), 4);
+			AITEST_TRUE("First pair is destroyed", Destroyed[0]);
+			AITEST_TRUE("Second pair is destroyed", Destroyed[1]);
+			AITEST_TRUE("Repeated pair is reported", Destroyed[2]);
+			AITEST_FALSE("(NOT) Pair without a relation instance is destroyed", Destroyed[3]);
+
+			AITEST_FALSE("First child has a parent", GetRelationObject(Entities[FirstChildIndex]).IsValid());
+			AITEST_FALSE("Second child has a parent", GetRelationObject(Entities[SecondChildIndex]).IsValid());
+			AITEST_EQUAL("Third child keeps its parent", GetRelationObject(Entities[ThirdChildIndex]), Entities[ParentIndex]);
+			AITEST_EQUAL("Number of the parent's children after", RelationshipManagerPtr->GetRelationSubjects(RelationTypeHandle
+				, Entities[ParentIndex]).Num(), 1);
+
+			return true;
+		}
+	};
+	IMPLEMENT_AI_INSTANT_TEST(FBatchDestruction, "System.Mass.Relations.DestroyBatch");
+
+	struct FBatchDestructionByEntity : FRelationTestBase
+	{
+		virtual bool InstantTest() override
+		{
+			constexpr int32 ParentIndex = 0;
+			constexpr int32 FirstChildIndex = 1;
+			constexpr int32 SecondChildIndex = 2;
+			constexpr int32 ThirdChildIndex = 3;
+			TArray<FMassEntityHandle> Entities;
+			EntityManager->BatchCreateEntities(IntsArchetype, 4, Entities);
+
+			RelationshipManagerPtr->CreateRelationInstances(RelationTypeHandle, MakeArrayView(&Entities[FirstChildIndex], 3)
+				, MakeArrayView(&Entities[ParentIndex], 1));
+			EntityManager->FlushCommands();
+			const FMassEntityHandle FirstRelation = RelationshipManagerPtr->FindRelationInstance(RelationTypeHandle, Entities[FirstChildIndex]
+				, Entities[ParentIndex]);
+			const FMassEntityHandle SecondRelation = RelationshipManagerPtr->FindRelationInstance(RelationTypeHandle, Entities[SecondChildIndex]
+				, Entities[ParentIndex]);
+
+			// the first relation is listed twice, and the last handle isn't a relation entity that exists
+			const FMassEntityHandle RelationEntities[] = { FirstRelation, SecondRelation, FirstRelation, FMassEntityHandle() };
+			TBitArray<> Destroyed;
+			const int32 NumDestroyed = RelationshipManagerPtr->DestroyRelationEntities(RelationTypeHandle, RelationEntities, &Destroyed);
+			EntityManager->FlushCommands();
+
+			AITEST_EQUAL("Number of relation entities destroyed", NumDestroyed, 3);
+			AITEST_EQUAL("One bit per entity", Destroyed.Num(), 4);
+			AITEST_TRUE("First relation is destroyed", Destroyed[0]);
+			AITEST_TRUE("Second relation is destroyed", Destroyed[1]);
+			AITEST_TRUE("Repeated relation is reported", Destroyed[2]);
+			AITEST_FALSE("(NOT) Handle that isn't a relation entity is destroyed", Destroyed[3]);
+			AITEST_FALSE("(NOT) First relation entity is still valid", EntityManager->IsEntityValid(FirstRelation));
+			AITEST_FALSE("(NOT) Second relation entity is still valid", EntityManager->IsEntityValid(SecondRelation));
+
+			AITEST_FALSE("First child has a parent", GetRelationObject(Entities[FirstChildIndex]).IsValid());
+			AITEST_FALSE("Second child has a parent", GetRelationObject(Entities[SecondChildIndex]).IsValid());
+			AITEST_EQUAL("Third child keeps its parent", GetRelationObject(Entities[ThirdChildIndex]), Entities[ParentIndex]);
+			AITEST_EQUAL("Number of the parent's children after", RelationshipManagerPtr->GetRelationSubjects(RelationTypeHandle
+				, Entities[ParentIndex]).Num(), 1);
+
+			return true;
+		}
+	};
+	IMPLEMENT_AI_INSTANT_TEST(FBatchDestructionByEntity, "System.Mass.Relations.DestroyBatchByEntity");
+
+	struct FBatchDestructionUnderCreationLock : FRelationTestBase
+	{
+		virtual bool InstantTest() override
+		{
+			if (FEntityBuilder::GetDefaultValueOfForceDeferredCommit())
+			{
+				// this test assumes synchronous EntityBuilder commits. Bailing out
+				// to avoid generating false positives
+				return true;
+			}
+
+			TArray<FMassEntityHandle> Entities;
+			EntityManager->BatchCreateEntities(IntsArchetype, 2, Entities);
+			{
+				// the lock still holds the relation entity's creation, so its destroy notification is dropped
+				TSharedRef<UE::Mass::ObserverManager::FObserverLock> ObserversLock = EntityManager->GetOrMakeObserversLock();
+				RelationshipManagerPtr->CreateRelationInstances(RelationTypeHandle, MakeArrayView(&Entities[0], 1)
+					, MakeArrayView(&Entities[1], 1));
+				AITEST_EQUAL("Number of pairs destroyed", RelationshipManagerPtr->DestroyRelationInstances(RelationTypeHandle
+					, MakeArrayView(&Entities[0], 1), MakeArrayView(&Entities[1], 1)), 1);
+			}
+			EntityManager->FlushCommands();
+
+			AITEST_FALSE("(NOT) Subject has objects", RelationshipManagerPtr->HasRelationObjects(RelationTypeHandle, Entities[0]));
+			AITEST_FALSE("(NOT) Object has subjects", RelationshipManagerPtr->HasRelationSubjects(RelationTypeHandle, Entities[1]));
+
+			return true;
+		}
+	};
+	IMPLEMENT_AI_INSTANT_TEST(FBatchDestructionUnderCreationLock, "System.Mass.Relations.DestroyBatchUnderCreationLock");
+
+	struct FBatchDestructionSubjectRoleMappedOnly : FRelationTestBase
+	{
+		virtual void TweakRelation(FRelationTypeTraits& TempRelationTraits) override
+		{
+			// only the Object's Subject entries are kept, so a pair can't be found from the Subject's side
+			TempRelationTraits.RoleTraits[static_cast<uint8>(ERelationRole::Object)].RequiresExternalMapping = EExternalMappingRequired::No;
+			// CleanUp on the Subject role would read the Object's entries, which aren't kept, so Mass declines that observer with an ensure.
+			// The test destroys pairs directly and never destroys a participant, so the role doesn't need one.
+			TempRelationTraits.RoleTraits[static_cast<uint8>(ERelationRole::Subject)].DestructionPolicy = ERemovalPolicy::Custom;
+			TempRelationTraits.bHierarchical = false;
+		}
+
+		virtual bool InstantTest() override
+		{
+			TArray<FMassEntityHandle> Entities;
+			EntityManager->BatchCreateEntities(IntsArchetype, 2, Entities);
+			RelationshipManagerPtr->CreateRelationInstances(RelationTypeHandle, MakeArrayView(&Entities[0], 1)
+				, MakeArrayView(&Entities[1], 1));
+			EntityManager->FlushCommands();
+			AITEST_TRUE("The pair is found", RelationshipManagerPtr->IsSubjectOfRelation(RelationTypeHandle, Entities[0], Entities[1]));
+
+			AITEST_EQUAL("Number of pairs destroyed", RelationshipManagerPtr->DestroyRelationInstances(RelationTypeHandle
+				, MakeArrayView(&Entities[0], 1), MakeArrayView(&Entities[1], 1)), 1);
+			EntityManager->FlushCommands();
+
+			AITEST_FALSE("(NOT) The pair is found", RelationshipManagerPtr->IsSubjectOfRelation(RelationTypeHandle, Entities[0], Entities[1]));
+			AITEST_FALSE("(NOT) Object has subjects", RelationshipManagerPtr->HasRelationSubjects(RelationTypeHandle, Entities[1]));
+
+			return true;
+		}
+	};
+	IMPLEMENT_AI_INSTANT_TEST(FBatchDestructionSubjectRoleMappedOnly, "System.Mass.Relations.DestroyBatchSubjectRoleMappedOnly");
+
+	struct FLookupAfterObjectIndexReused : FRelationTestBase
+	{
+		virtual void TweakRelation(FRelationTypeTraits& TempRelationTraits) override
+		{
+			TempRelationTraits.RoleTraits[static_cast<uint8>(ERelationRole::Object)].DestructionPolicy = ERemovalPolicy::CleanUp;
+		}
+
+		virtual bool InstantTest() override
+		{
+			TArray<FMassEntityHandle> Entities;
+			EntityManager->BatchCreateEntities(IntsArchetype, 2, Entities);
+			FMassEntityHandle Subject = Entities[0];
+			FMassEntityHandle Object = Entities[1];
+			RelationshipManagerPtr->CreateRelationInstances(RelationTypeHandle, MakeArrayView(&Subject, 1), MakeArrayView(&Object, 1));
+			EntityManager->FlushCommands();
+			AITEST_TRUE("The pair is found", RelationshipManagerPtr->IsSubjectOfRelation(RelationTypeHandle, Subject, Object));
+			{
+				// the lock holds the Object's destruction notification, so the Subject's entry for it stays while another entity takes its index
+				TSharedRef<UE::Mass::ObserverManager::FObserverLock> ObserversLock = EntityManager->GetOrMakeObserversLock();
+				EntityManager->DestroyEntity(Object);
+				TArray<FMassEntityHandle> NewEntities;
+				EntityManager->BatchCreateEntities(IntsArchetype, 1, NewEntities);
+				FMassEntityHandle Reused = NewEntities[0];
+				AITEST_EQUAL("The new entity takes the destroyed Object's index", Reused.Index, Object.Index);
+
+				AITEST_FALSE("(NOT) The new entity is found as the Object", RelationshipManagerPtr->IsSubjectOfRelation(RelationTypeHandle
+					, Subject, Reused));
+				AITEST_EQUAL("Number of pairs destroyed", RelationshipManagerPtr->DestroyRelationInstances(RelationTypeHandle
+					, MakeArrayView(&Subject, 1), MakeArrayView(&Reused, 1)), 0);
+			}
+			EntityManager->FlushCommands();
+
+			return true;
+		}
+	};
+	IMPLEMENT_AI_INSTANT_TEST(FLookupAfterObjectIndexReused, "System.Mass.Relations.LookupAfterObjectIndexReused");
+
+	struct FDeferredRepeatedPairIsRefused : FRelationTestBase
+	{
+		virtual void TweakRelation(FRelationTypeTraits& TempRelationTraits) override
+		{
+			// with neither role exclusive and no hierarchy, only the duplicate check keeps a second request from creating another relation
+			TempRelationTraits.RoleTraits[static_cast<uint8>(ERelationRole::Object)].bExclusive = false;
+			TempRelationTraits.bHierarchical = false;
+		}
+
+		virtual bool InstantTest() override
+		{
+			TArray<FMassEntityHandle> Entities;
+			EntityManager->BatchCreateEntities(IntsArchetype, 2, Entities);
+			TArray<FMassEntityHandle> FirstRelations;
+			TArray<FMassEntityHandle> SecondRelations;
+			{
+				// while processing, the relation entity is only reserved until the commands are flushed
+				FMassEntityManager::FScopedProcessing ProcessingScope = EntityManager->NewProcessingScope();
+				FirstRelations = RelationshipManagerPtr->CreateRelationInstances(RelationTypeHandle, MakeArrayView(&Entities[0], 1)
+					, MakeArrayView(&Entities[1], 1));
+				AITEST_TRUE("The pending pair is found", RelationshipManagerPtr->IsSubjectOfRelation(RelationTypeHandle, Entities[0], Entities[1]));
+				{
+					MASS_SCOPED_ENSURE_TEST("Relation between the two entities already exists", 1);
+					SecondRelations = RelationshipManagerPtr->CreateRelationInstances(RelationTypeHandle, MakeArrayView(&Entities[0], 1)
+						, MakeArrayView(&Entities[1], 1));
+				}
+			}
+			EntityManager->FlushCommands();
+
+			AITEST_EQUAL("The first request creates the relation", FirstRelations.Num(), 1);
+			AITEST_EQUAL("The second request is refused", SecondRelations.Num(), 0);
+			AITEST_EQUAL("The subject has one object", RelationshipManagerPtr->GetRelationObjects(RelationTypeHandle, Entities[0]).Num(), 1);
+
+			return true;
+		}
+	};
+	IMPLEMENT_AI_INSTANT_TEST(FDeferredRepeatedPairIsRefused, "System.Mass.Relations.DeferredRepeatedPairIsRefused");
+
+	struct FLookupAfterRelationIndexReused : FRelationTestBase
+	{
+		virtual bool InstantTest() override
+		{
+			if (FEntityBuilder::GetDefaultValueOfForceDeferredCommit())
+			{
+				// this test assumes synchronous EntityBuilder commits. Bailing out
+				// to avoid generating false positives
+				return true;
+			}
+
+			TArray<FMassEntityHandle> Entities;
+			EntityManager->BatchCreateEntities(IntsArchetype, 2, Entities);
+			{
+				// the lock still holds the relation entity's creation, so its destroy notification is dropped and the pair's entries stay
+				// while an ordinary entity takes the relation entity's index
+				TSharedRef<UE::Mass::ObserverManager::FObserverLock> ObserversLock = EntityManager->GetOrMakeObserversLock();
+				const TArray<FMassEntityHandle> Relations = RelationshipManagerPtr->CreateRelationInstances(RelationTypeHandle
+					, MakeArrayView(&Entities[0], 1), MakeArrayView(&Entities[1], 1));
+				AITEST_EQUAL("The relation is created", Relations.Num(), 1);
+				AITEST_TRUE("The relation is destroyed", RelationshipManagerPtr->DestroyRelationInstance(RelationTypeHandle, Entities[0]
+					, Entities[1]));
+				TArray<FMassEntityHandle> NewEntities;
+				EntityManager->BatchCreateEntities(IntsArchetype, 1, NewEntities);
+				const FMassEntityHandle Reused = NewEntities[0];
+				AITEST_EQUAL("The new entity takes the relation entity's index", Reused.Index, Relations[0].Index);
+
+				AITEST_FALSE("(NOT) The new entity is found as the relation", RelationshipManagerPtr->FindRelationInstance(RelationTypeHandle
+					, Entities[0], Entities[1]).IsValid());
+				TBitArray<> Destroyed;
+				AITEST_EQUAL("Number of pairs destroyed", RelationshipManagerPtr->DestroyRelationInstances(RelationTypeHandle
+					, MakeArrayView(&Entities[0], 1), MakeArrayView(&Entities[1], 1), &Destroyed), 0);
+				AITEST_FALSE("(NOT) The pair is reported as destroyed", Destroyed[0]);
+				AITEST_TRUE("The new entity is kept", EntityManager->IsEntityActive(Reused));
+			}
+			EntityManager->FlushCommands();
+
+			return true;
+		}
+	};
+	IMPLEMENT_AI_INSTANT_TEST(FLookupAfterRelationIndexReused, "System.Mass.Relations.LookupAfterRelationIndexReused");
+
+	struct FLookupAfterRelationIndexReusedByPairWithSameObject : FRelationTestBase
+	{
+		virtual void TweakRelation(FRelationTypeTraits& TempRelationTraits) override
+		{
+			// the second Subject relates to the same Object without replacing the first pair
+			TempRelationTraits.RoleTraits[static_cast<uint8>(ERelationRole::Object)].bExclusive = false;
+			TempRelationTraits.bHierarchical = false;
+		}
+
+		virtual bool InstantTest() override
+		{
+			if (FEntityBuilder::GetDefaultValueOfForceDeferredCommit())
+			{
+				// this test assumes synchronous EntityBuilder commits. Bailing out
+				// to avoid generating false positives
+				return true;
+			}
+
+			TArray<FMassEntityHandle> Entities;
+			EntityManager->BatchCreateEntities(IntsArchetype, 3, Entities);
+			FMassEntityHandle Subject = Entities[0];
+			FMassEntityHandle Object = Entities[1];
+			FMassEntityHandle OtherSubject = Entities[2];
+			{
+				// the lock still holds the relation entity's creation, so its destroy notification is dropped and the Subject's entry stays
+				// while the relation of another Subject with the same Object takes the relation entity's index
+				TSharedRef<UE::Mass::ObserverManager::FObserverLock> ObserversLock = EntityManager->GetOrMakeObserversLock();
+				const TArray<FMassEntityHandle> Relations = RelationshipManagerPtr->CreateRelationInstances(RelationTypeHandle
+					, MakeArrayView(&Subject, 1), MakeArrayView(&Object, 1));
+				AITEST_EQUAL("The relation is created", Relations.Num(), 1);
+				AITEST_TRUE("The relation is destroyed", RelationshipManagerPtr->DestroyRelationInstance(RelationTypeHandle, Subject, Object));
+				const TArray<FMassEntityHandle> OtherRelations = RelationshipManagerPtr->CreateRelationInstances(RelationTypeHandle
+					, MakeArrayView(&OtherSubject, 1), MakeArrayView(&Object, 1));
+				AITEST_EQUAL("The other relation is created", OtherRelations.Num(), 1);
+				AITEST_EQUAL("The other relation takes the relation entity's index", OtherRelations[0].Index, Relations[0].Index);
+
+				AITEST_FALSE("(NOT) The other relation is found as the destroyed pair", RelationshipManagerPtr->FindRelationInstance(
+					RelationTypeHandle, Subject, Object).IsValid());
+				AITEST_EQUAL("Number of pairs destroyed", RelationshipManagerPtr->DestroyRelationInstances(RelationTypeHandle
+					, MakeArrayView(&Subject, 1), MakeArrayView(&Object, 1)), 0);
+				AITEST_TRUE("The other relation is kept", EntityManager->IsEntityActive(OtherRelations[0]));
+			}
+			EntityManager->FlushCommands();
+			AITEST_TRUE("The other pair is found", RelationshipManagerPtr->IsSubjectOfRelation(RelationTypeHandle, OtherSubject, Object));
+
+			return true;
+		}
+	};
+	IMPLEMENT_AI_INSTANT_TEST(FLookupAfterRelationIndexReusedByPairWithSameObject
+		, "System.Mass.Relations.LookupAfterRelationIndexReusedByPairWithSameObject");
+
+	struct FLookupAfterRelationIndexReusedByOtherRelationType : FRelationTestBase
+	{
+		virtual void TweakRelation(FRelationTypeTraits& TempRelationTraits) override
+		{
+			TempRelationTraits.bHierarchical = false;
+		}
+
+		virtual bool InstantTest() override
+		{
+			if (FEntityBuilder::GetDefaultValueOfForceDeferredCommit())
+			{
+				// this test assumes synchronous EntityBuilder commits. Bailing out
+				// to avoid generating false positives
+				return true;
+			}
+
+			FRelationTypeTraits OtherRelationTraits = CreateRelationTypeDescription("TestRelationIndexReusedByOtherType");
+			OtherRelationTraits.bHierarchical = false;
+			const FTypeHandle OtherRelationTypeHandle = EntityManager->GetTypeManager().RegisterType(MoveTemp(OtherRelationTraits));
+
+			TArray<FMassEntityHandle> Entities;
+			EntityManager->BatchCreateEntities(IntsArchetype, 2, Entities);
+			FMassEntityHandle Subject = Entities[0];
+			FMassEntityHandle Object = Entities[1];
+			{
+				// the lock still holds the relation entity's creation, so its destroy notification is dropped and the participants' entries
+				// stay while a relation of the other type between the same participants takes the relation entity's index
+				TSharedRef<UE::Mass::ObserverManager::FObserverLock> ObserversLock = EntityManager->GetOrMakeObserversLock();
+				const TArray<FMassEntityHandle> Relations = RelationshipManagerPtr->CreateRelationInstances(RelationTypeHandle
+					, MakeArrayView(&Subject, 1), MakeArrayView(&Object, 1));
+				AITEST_EQUAL("The relation is created", Relations.Num(), 1);
+				AITEST_TRUE("The relation is destroyed", RelationshipManagerPtr->DestroyRelationInstance(RelationTypeHandle, Subject, Object));
+				const TArray<FMassEntityHandle> OtherRelations = RelationshipManagerPtr->CreateRelationInstances(OtherRelationTypeHandle
+					, MakeArrayView(&Subject, 1), MakeArrayView(&Object, 1));
+				AITEST_EQUAL("The other type's relation is created", OtherRelations.Num(), 1);
+				AITEST_EQUAL("The other type's relation takes the relation entity's index", OtherRelations[0].Index, Relations[0].Index);
+
+				AITEST_FALSE("(NOT) The other type's relation is found as the destroyed pair", RelationshipManagerPtr->FindRelationInstance(
+					RelationTypeHandle, Subject, Object).IsValid());
+				AITEST_EQUAL("Number of pairs destroyed", RelationshipManagerPtr->DestroyRelationInstances(RelationTypeHandle
+					, MakeArrayView(&Subject, 1), MakeArrayView(&Object, 1)), 0);
+				AITEST_TRUE("The other type's relation is kept", EntityManager->IsEntityActive(OtherRelations[0]));
+			}
+			EntityManager->FlushCommands();
+			AITEST_TRUE("The other type's pair is found", RelationshipManagerPtr->IsSubjectOfRelation(OtherRelationTypeHandle, Subject, Object));
+
+			return true;
+		}
+	};
+	IMPLEMENT_AI_INSTANT_TEST(FLookupAfterRelationIndexReusedByOtherRelationType
+		, "System.Mass.Relations.LookupAfterRelationIndexReusedByOtherRelationType");
+
+	struct FHierarchyWithRoleElementsPresent : FRelationTestBase
+	{
+		virtual bool InstantTest() override
+		{
+			AITEST_TRUE("Relation type is hierarchical", RelationTraits->bHierarchical);
+
+			// without a dedicated role element both roles use the relation tag
+			const UScriptStruct* RoleElement = RelationTypeHandle.GetScriptStruct();
+			const FMassArchetypeHandle ParticipantArchetype = EntityManager->CreateArchetype(IntsArchetype, MakeArrayView(&RoleElement, 1));
+
+			constexpr int32 RootIndex = 0;
+			constexpr int32 MiddleIndex = 1;
+			constexpr int32 FirstLeafIndex = 2;
+			constexpr int32 SecondLeafIndex = 3;
+			TArray<FMassEntityHandle> Entities;
+			EntityManager->BatchCreateEntities(ParticipantArchetype, 4, Entities);
+
+			RelationshipManagerPtr->CreateRelationInstances(RelationTypeHandle, MakeArrayView(&Entities[MiddleIndex], 1)
+				, MakeArrayView(&Entities[RootIndex], 1));
+			EntityManager->FlushCommands();
+			const TArray<FMassEntityHandle> LeafRelationEntities = RelationshipManagerPtr->CreateRelationInstances(RelationTypeHandle
+				, MakeArrayView(&Entities[FirstLeafIndex], 2), MakeArrayView(&Entities[MiddleIndex], 1));
+			EntityManager->FlushCommands();
+
+			AITEST_EQUAL("Number of leaf relation entities", LeafRelationEntities.Num(), 2);
+			AITEST_EQUAL("Middle's parent", GetRelationObject(Entities[MiddleIndex]), Entities[RootIndex]);
+			AITEST_EQUAL("First leaf's parent", GetRelationObject(Entities[FirstLeafIndex]), Entities[MiddleIndex]);
+			AITEST_EQUAL("Second leaf's parent", GetRelationObject(Entities[SecondLeafIndex]), Entities[MiddleIndex]);
+			AITEST_EQUAL("Number of middle's children"
+				, RelationshipManagerPtr->GetRelationSubjects(RelationTypeHandle, Entities[MiddleIndex]).Num(), 2);
+			AITEST_FALSE("Root has a parent", GetRelationObject(Entities[RootIndex]).IsValid());
+
+			AITEST_TRUE("First leaf is a descendant of root"
+				, RelationshipManagerPtr->IsSubjectOfRelationRecursive(RelationTypeHandle, Entities[FirstLeafIndex], Entities[RootIndex]));
+			AITEST_TRUE("Second leaf is a descendant of root"
+				, RelationshipManagerPtr->IsSubjectOfRelationRecursive(RelationTypeHandle, Entities[SecondLeafIndex], Entities[RootIndex]));
+			AITEST_FALSE("(NOT) Root is a descendant of first leaf"
+				, RelationshipManagerPtr->IsSubjectOfRelationRecursive(RelationTypeHandle, Entities[RootIndex], Entities[FirstLeafIndex]));
+			AITEST_FALSE("(NOT) First leaf is a descendant of second leaf"
+				, RelationshipManagerPtr->IsSubjectOfRelationRecursive(RelationTypeHandle, Entities[FirstLeafIndex], Entities[SecondLeafIndex]));
+
+			const int32 ExpectedDepths[] = { 0, 1, 2, 2 };
+			for (int32 EntityIndex = 0; EntityIndex < Entities.Num(); ++EntityIndex)
+			{
+				AITEST_TRUE("Participant keeps its role element", EntityManager->DoesEntityHaveElement(Entities[EntityIndex]
+					, TNotNull<const UScriptStruct*>(RoleElement)));
+				const FArchetypeGroupHandle GroupHandle = EntityManager->GetGroupForEntity(Entities[EntityIndex]
+					, RelationTraits->RegisteredGroupType);
+				AITEST_EQUAL("Participant's group level", GroupHandle.GetGroupID(), ExpectedDepths[EntityIndex]);
+			}
+
+			return true;
+		}
+	};
+	IMPLEMENT_AI_INSTANT_TEST(FHierarchyWithRoleElementsPresent, "System.Mass.Relations.Hierarchy.RoleElementsPresent");
+
 
 	struct FUnitHierarchy : FRelationTestBase
 	{
@@ -1232,6 +1807,41 @@ namespace UE::Mass::Test::Relations
 	};
 	IMPLEMENT_AI_INSTANT_TEST(FRepeatedPairInHierarchicalRelationWithoutDepthGrouping
 		, "System.Mass.Relations.RepeatedPairInHierarchicalRelationWithoutDepthGrouping");
+
+	struct FRepeatedPairWithNonExclusiveRoles : FRelationTestBase
+	{
+		virtual bool InstantTest() override
+		{
+			FRelationTypeTraits LocalRelationTraits = CreateRelationTypeDescription("TestRelationRepeatedPair");
+			// with neither role exclusive and no hierarchy, only the pair check keeps the batch from making two relation entities
+			LocalRelationTraits.RoleTraits[static_cast<int32>(ERelationRole::Subject)].bExclusive = false;
+			LocalRelationTraits.RoleTraits[static_cast<int32>(ERelationRole::Object)].bExclusive = false;
+			LocalRelationTraits.bHierarchical = false;
+			const FTypeHandle LocalRelationTypeHandle = EntityManager->GetTypeManager().RegisterType(MoveTemp(LocalRelationTraits));
+
+			TArray<FMassEntityHandle> Entities;
+			EntityManager->BatchCreateEntities(IntsArchetype, 2, Entities);
+
+			TArray<FMassEntityHandle> Subjects({ Entities[0], Entities[0] });
+			TArray<FMassEntityHandle> Objects({ Entities[1], Entities[1] });
+
+			TArray<FMassEntityHandle> RelationInstances;
+			{
+				MASS_SCOPED_ENSURE_TEST("pair cannot appear more than once in one batch", 1);
+				RelationInstances = RelationshipManagerPtr->CreateRelationInstances(LocalRelationTypeHandle, Subjects, Objects);
+			}
+			EntityManager->FlushCommands();
+
+			AITEST_EQUAL("The batch was rejected whole", RelationInstances.Num(), 0);
+			AITEST_EQUAL("The subject gained no object"
+				, RelationshipManagerPtr->GetRelationObjects(LocalRelationTypeHandle, Entities[0]).Num(), 0);
+			AITEST_EQUAL("The object gained no subject"
+				, RelationshipManagerPtr->GetRelationSubjects(LocalRelationTypeHandle, Entities[1]).Num(), 0);
+
+			return true;
+		}
+	};
+	IMPLEMENT_AI_INSTANT_TEST(FRepeatedPairWithNonExclusiveRoles, "System.Mass.Relations.RepeatedPairWithNonExclusiveRoles");
 
 	struct FRepeatedObjectIsAllowedWhenTheAccumulatingRoleIsNotExclusive : FRelationTestBase
 	{

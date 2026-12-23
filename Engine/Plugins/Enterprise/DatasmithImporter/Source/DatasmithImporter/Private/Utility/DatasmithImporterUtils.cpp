@@ -65,6 +65,7 @@
 #include "Misc/FileHelper.h"
 #include "Misc/SecureHash.h"
 #include "Serialization/MemoryWriter.h"
+#include "StaticMeshEditorData.h"
 #include "UObject/ObjectRedirector.h"
 #include "TextureImportData.h"
 
@@ -1354,8 +1355,8 @@ UStaticMesh* FDatasmithImporterUtils::DuplicateStaticMesh(UStaticMesh* SourceSta
 {
 	// Since static mesh can be quite heavy, remove source models for cloning to reduce useless work.
 	// Will be reinserted on the new duplicated asset or restored on the SourceStaticMesh if bIgnoreBulkData is true.
-	TArray<FStaticMeshSourceModel> SourceModels = SourceStaticMesh->MoveSourceModels();
-	FStaticMeshSourceModel HiResSourceModel = SourceStaticMesh->MoveHiResSourceModel();
+	TArray<FStaticMeshSourceModel> SourceModels = SourceStaticMesh->GetPartial<FStaticMeshEditorData>().MoveSourceModels();
+	FStaticMeshSourceModel HiResSourceModel = SourceStaticMesh->GetPartial<FStaticMeshEditorData>().MoveHiResSourceModel();
 
 	// Temporary flag to skip Postload during DuplicateObject
 	SourceStaticMesh->SetFlags(RF_ArchetypeObject);
@@ -1370,7 +1371,7 @@ UStaticMesh* FDatasmithImporterUtils::DuplicateStaticMesh(UStaticMesh* SourceSta
 	// Get rid of our temporary flag
 	SourceStaticMesh->ClearFlags(RF_ArchetypeObject);
 	DuplicateMesh->ClearFlags(RF_ArchetypeObject);
-	DuplicateMesh->GetHiResSourceModel().CreateSubObjects(DuplicateMesh);
+	DuplicateMesh->GetPartial<FStaticMeshEditorData>().GetHiResSourceModel().CreateSubObjects(DuplicateMesh);
 
 	if (bIgnoreBulkData)
 	{
@@ -1378,7 +1379,7 @@ UStaticMesh* FDatasmithImporterUtils::DuplicateStaticMesh(UStaticMesh* SourceSta
 		//That way we also avoid marking the source mesh as pending kill.
 		for (FStaticMeshSourceModel& SourceModel : SourceModels)
 		{
-			FStaticMeshSourceModel& DuplicateSourceModel = DuplicateMesh->AddSourceModel();
+			FStaticMeshSourceModel& DuplicateSourceModel = DuplicateMesh->GetPartial<FStaticMeshEditorData>().AddSourceModel();
 
 			// Apply the SourceMesh settings to the duplicated SourceModels
 			DuplicateSourceModel.BuildSettings = SourceModel.BuildSettings;
@@ -1389,8 +1390,8 @@ UStaticMesh* FDatasmithImporterUtils::DuplicateStaticMesh(UStaticMesh* SourceSta
 		}
 
 		// Move back the source models to the original mesh
-		SourceStaticMesh->SetSourceModels(MoveTemp(SourceModels));
-		SourceStaticMesh->SetHiResSourceModel(MoveTemp(HiResSourceModel));
+		SourceStaticMesh->GetPartial<FStaticMeshEditorData>().SetSourceModels(MoveTemp(SourceModels));
+		SourceStaticMesh->GetPartial<FStaticMeshEditorData>().SetHiResSourceModel(MoveTemp(HiResSourceModel));
 	}
 	else
 	{
@@ -1399,8 +1400,8 @@ UStaticMesh* FDatasmithImporterUtils::DuplicateStaticMesh(UStaticMesh* SourceSta
 		SourceStaticMesh->MarkAsGarbage();
 
 		// Apply source models to the duplicated mesh
-		DuplicateMesh->SetSourceModels(MoveTemp(SourceModels));
-		DuplicateMesh->SetHiResSourceModel(MoveTemp(HiResSourceModel));
+		DuplicateMesh->GetPartial<FStaticMeshEditorData>().SetSourceModels(MoveTemp(SourceModels));
+		DuplicateMesh->GetPartial<FStaticMeshEditorData>().SetHiResSourceModel(MoveTemp(HiResSourceModel));
 	}
 
 	return DuplicateMesh;

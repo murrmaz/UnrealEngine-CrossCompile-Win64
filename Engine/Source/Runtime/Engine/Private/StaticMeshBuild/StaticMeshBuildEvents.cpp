@@ -12,6 +12,7 @@
 #include "MeshDescription.h"
 #include "PhysicsEngine/BodySetup.h"
 #include "SceneInterface.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshEngineData.h"
 #include "StaticMeshResources.h"
 
@@ -225,7 +226,7 @@ void FStaticMeshBuildEvents::BatchBuild(const TArray<UStaticMesh*>& InStaticMesh
 				if (BuildParameters.OutErrors == nullptr && IStaticMeshBuildHost::IsRegistered() && FStaticMeshCompilingManager::Get().IsAsyncCompilationAllowed(StaticMesh))
 				{
 					AutoRTFM::UnreachableIfClosed("#jira SOL-10005 - Can't start async compilation within a transaction");
-					const int64 BuildRequiredMemory = StaticMesh->GetBuildRequiredMemoryEstimate();
+					const int64 BuildRequiredMemory = StaticMesh->GetPartial<FStaticMeshEditorData>().GetBuildRequiredMemoryEstimate();
 					TUniquePtr<FStaticMeshBuildContext> Context = MakeUnique<FStaticMeshBuildContext>(BuildParameters);
 					StaticMesh->BeginBuildInternal(Context.Get());
 
@@ -406,9 +407,9 @@ void FStaticMeshBuildEvents::BeginBuild(FStaticMeshBuildContext* Context)
 		{
 			Mesh.CachedMeshDescriptionBounds.Reset(); // Nanite Assembly bounds must come from Nanite build
 		}
-		else if (Mesh.IsSourceModelValid(0) && Mesh.GetSourceModel(0).GetCachedMeshDescription() != nullptr)
+		else if (Mesh.GetPartial<FStaticMeshEditorData>().IsSourceModelValid(0) && Mesh.GetPartial<FStaticMeshEditorData>().GetSourceModel(0).GetCachedMeshDescription() != nullptr)
 		{
-			Mesh.CachedMeshDescriptionBounds = Mesh.GetSourceModel(0).GetCachedMeshDescription()->GetBounds();
+			Mesh.CachedMeshDescriptionBounds = Mesh.GetPartial<FStaticMeshEditorData>().GetSourceModel(0).GetCachedMeshDescription()->GetBounds();
 		}
 
 		// CommitMeshDescription will also fill out CachedMeshDescriptionBounds
@@ -480,10 +481,10 @@ bool FStaticMeshBuildEvents::ExecuteBuild(const UStaticMesh::FBuildParameters& B
 	// so game-thread readers such as UStaticMesh::GetMaterial don't force a full FinishCompilation.
 	Mesh.ReleaseAsyncProperty(EStaticMeshAsyncProperties::StaticMaterials);
 
-	if( Mesh.GetNumSourceModels() )
+	if( Mesh.GetPartial<FStaticMeshEditorData>().GetNumSourceModels() )
 	{
 		// Rescale simple collision if the user changed the mesh build scale
-		Mesh.GetPartial<FStaticMeshEngineData>().GetBodySetup()->RescaleSimpleCollision( Mesh.GetSourceModel(0).BuildSettings.BuildScale3D );
+		Mesh.GetPartial<FStaticMeshEngineData>().GetBodySetup()->RescaleSimpleCollision( Mesh.GetPartial<FStaticMeshEditorData>().GetSourceModel(0).BuildSettings.BuildScale3D );
 	}
 
 	// Invalidate physics data if this has changed.
@@ -507,7 +508,7 @@ bool FStaticMeshBuildEvents::ExecuteBuild(const UStaticMesh::FBuildParameters& B
 			//Issue the tangent message in case tangent are zero
 			if (bZeroTangents || bZeroBinormals)
 			{
-				const FStaticMeshSourceModel& SourceModelLOD0 = Mesh.GetSourceModel(0);
+				const FStaticMeshSourceModel& SourceModelLOD0 = Mesh.GetPartial<FStaticMeshEditorData>().GetSourceModel(0);
 				bool bIsUsingMikktSpace = SourceModelLOD0.BuildSettings.bUseMikkTSpace && (SourceModelLOD0.BuildSettings.bRecomputeTangents || SourceModelLOD0.BuildSettings.bRecomputeNormals);
 				// Only suggest Recompute Tangents if the import hasn't already tried it
 				FFormatNamedArguments Arguments;
@@ -639,7 +640,7 @@ bool FStaticMeshBuildEvents::ComputeDeterministicLightingGuid()
 	{
 		// Same generated-LOD rule as FStaticMeshRenderData::ResolveSectionInfo: generated LODs inherit the
 		// base LOD's section flags, so their SectionInfoMap entries (seeded only on a DDC miss) do not apply.
-		const bool bIsGeneratedLOD = LODIndex > 0 && (!Mesh.IsMeshDescriptionValid(LODIndex) || Mesh.IsReductionActive(LODIndex));
+		const bool bIsGeneratedLOD = LODIndex > 0 && (!Mesh.GetPartial<FStaticMeshEditorData>().IsMeshDescriptionValid(LODIndex) || Mesh.GetPartial<FStaticMeshEditorData>().IsReductionActive(LODIndex));
 		const int32 FlagLODIndex = bIsGeneratedLOD ? 0 : LODIndex;
 
 		const FStaticMeshLODResources& LOD = LocalRenderData->LODResources[LODIndex];
@@ -813,7 +814,7 @@ void FStaticMeshBuildEvents::PostEditChangeProperty(FPropertyChangedEvent& Prope
 
 		// Don't rebuild inside here.  We're doing that below.
 		constexpr bool bRebuild = false;
-		Mesh.SetLODGroup(Mesh.GetLODGroup(), bRebuild);
+		Mesh.GetPartial<FStaticMeshEditorData>().SetLODGroup(Mesh.GetLODGroup(), bRebuild);
 	}
 #if WITH_EDITORONLY_DATA
 	if (PropertyName == GET_MEMBER_NAME_CHECKED(UStaticMesh, ComplexCollisionMesh) && Mesh.ComplexCollisionMesh != &Mesh)
@@ -853,9 +854,10 @@ void FStaticMeshBuildEvents::PostEditChangeProperty(FPropertyChangedEvent& Prope
 		&& Mesh.GetRenderData()
 		&& PropertyName == UStaticMesh::GetAutoComputeLODScreenSizeMemberName())
 	{
-		for (int32 LODIndex = 1; LODIndex < Mesh.GetNumSourceModels(); ++LODIndex)
+		FStaticMeshEditorData& EditorData = Mesh.GetPartial<FStaticMeshEditorData>();
+		for (int32 LODIndex = 1; LODIndex < EditorData.GetNumSourceModels(); ++LODIndex)
 		{
-			Mesh.GetSourceModel(LODIndex).ScreenSize = Mesh.GetRenderData()->ScreenSize[LODIndex];
+			EditorData.GetSourceModel(LODIndex).ScreenSize = Mesh.GetRenderData()->ScreenSize[LODIndex];
 		}
 	}
 

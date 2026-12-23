@@ -2,6 +2,7 @@
 // Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
 
 #include "NiagaraValidationRules.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshEngineData.h"
 #include "StructUtils/InstancedStruct.h"
 
@@ -2024,7 +2025,7 @@ void UNiagaraValidationRule_FXMeshProperties::AddRemoveCollisionFix(FNiagaraVali
 				}
 
 				FMeshSectionInfoMap& SectionInfoMap = Mesh->GetSectionInfoMap();
-				const int32 NumLODs = Mesh->GetNumSourceModels();
+				const int32 NumLODs = Mesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels();
 				for (int32 LODIndex = 0; LODIndex < NumLODs; ++LODIndex)
 				{
 					const int32 NumSections = SectionInfoMap.GetSectionNumber(LODIndex);
@@ -2069,7 +2070,7 @@ void UNiagaraValidationRule_FXMeshProperties::AddDisableShadowsFix(FNiagaraValid
 				Mesh->Modify();
 
 				FMeshSectionInfoMap& SectionInfoMap = Mesh->GetSectionInfoMap();
-				const int32 NumLODs = Mesh->GetNumSourceModels();
+				const int32 NumLODs = Mesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels();
 				for (int32 LODIndex = 0; LODIndex < NumLODs; ++LODIndex)
 				{
 					const int32 NumSections = SectionInfoMap.GetSectionNumber(LODIndex);
@@ -2168,7 +2169,7 @@ void UNiagaraValidationRule_FXMeshProperties::CheckValidity(const FNiagaraValida
 				if (ShadowsSeverity.IsSet())
 				{
 					const FMeshSectionInfoMap& SectionInfoMap = StaticMesh->GetSectionInfoMap();
-					const int32 NumLODs = StaticMesh->GetNumSourceModels();
+					const int32 NumLODs = StaticMesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels();
 
 					TArray<FText> ShadowCastingSections;
 					for (int32 LODIndex = 0; LODIndex < NumLODs; ++LODIndex)

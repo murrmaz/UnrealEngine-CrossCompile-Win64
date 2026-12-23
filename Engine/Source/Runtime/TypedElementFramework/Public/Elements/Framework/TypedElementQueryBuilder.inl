@@ -275,6 +275,60 @@ namespace UE::Editor::DataStorage::Queries
 		ParentContext.AddRemoveColumns(Rows, DataColumnsToAdd, ZeroInitializedColumnsToAdd, ColumnsToRemove);
 	}
 
+	void FQueryContextForwarder::AddColumns(RowHandle Row, TConstArrayView<const UScriptStruct*> ZeroInitializedColumns,
+		TConstArrayView<FRelationToCreate> RelationsToCreate)
+	{
+		ParentContext.AddColumns(Row, ZeroInitializedColumns, RelationsToCreate);
+	}
+
+	void FQueryContextForwarder::AddColumns(RowHandle Row, TArrayView<FColumnCreationInfo> DataColumns,
+		TConstArrayView<const UScriptStruct*> ZeroInitializedColumns, TConstArrayView<FRelationToCreate> RelationsToCreate)
+	{
+		ParentContext.AddColumns(Row, DataColumns, ZeroInitializedColumns, RelationsToCreate);
+	}
+
+	void FQueryContextForwarder::AddColumns(FRowHandleArrayView Rows, TConstArrayView<const UScriptStruct*> ZeroInitializedColumns,
+		TConstArrayView<FRelationToCreate> RelationsToCreate)
+	{
+		ParentContext.AddColumns(Rows, ZeroInitializedColumns, RelationsToCreate);
+	}
+
+	void FQueryContextForwarder::AddColumns(FRowHandleArrayView Rows, TArrayView<FColumnCreationInfo> DataColumns,
+		TConstArrayView<const UScriptStruct*> ZeroInitializedColumns, TConstArrayView<FRelationToCreate> RelationsToCreate)
+	{
+		ParentContext.AddColumns(Rows, DataColumns, ZeroInitializedColumns, RelationsToCreate);
+	}
+
+	void FQueryContextForwarder::AddRemoveColumns(RowHandle Row, TConstArrayView<const UScriptStruct*> ZeroInitializedColumnsToAdd,
+		TConstArrayView<const UScriptStruct*> ColumnsToRemove, TConstArrayView<FRelationToLeave> RelationsToLeave,
+		TConstArrayView<FRelationToCreate> RelationsToCreate)
+	{
+		ParentContext.AddRemoveColumns(Row, ZeroInitializedColumnsToAdd, ColumnsToRemove, RelationsToLeave, RelationsToCreate);
+	}
+
+	void FQueryContextForwarder::AddRemoveColumns(RowHandle Row, TArrayView<FColumnCreationInfo> DataColumnsToAdd,
+		TConstArrayView<const UScriptStruct*> ZeroInitializedColumnsToAdd, TConstArrayView<const UScriptStruct*> ColumnsToRemove,
+		TConstArrayView<FRelationToLeave> RelationsToLeave, TConstArrayView<FRelationToCreate> RelationsToCreate)
+	{
+		ParentContext.AddRemoveColumns(
+			Row, DataColumnsToAdd, ZeroInitializedColumnsToAdd, ColumnsToRemove, RelationsToLeave, RelationsToCreate);
+	}
+
+	void FQueryContextForwarder::AddRemoveColumns(FRowHandleArrayView Rows, TConstArrayView<const UScriptStruct*> ZeroInitializedColumnsToAdd,
+		TConstArrayView<const UScriptStruct*> ColumnsToRemove, TConstArrayView<FRelationToLeave> RelationsToLeave,
+		TConstArrayView<FRelationToCreate> RelationsToCreate)
+	{
+		ParentContext.AddRemoveColumns(Rows, ZeroInitializedColumnsToAdd, ColumnsToRemove, RelationsToLeave, RelationsToCreate);
+	}
+
+	void FQueryContextForwarder::AddRemoveColumns(FRowHandleArrayView Rows, TArrayView<FColumnCreationInfo> DataColumnsToAdd,
+		TConstArrayView<const UScriptStruct*> ZeroInitializedColumnsToAdd, TConstArrayView<const UScriptStruct*> ColumnsToRemove,
+		TConstArrayView<FRelationToLeave> RelationsToLeave, TConstArrayView<FRelationToCreate> RelationsToCreate)
+	{
+		ParentContext.AddRemoveColumns(
+			Rows, DataColumnsToAdd, ZeroInitializedColumnsToAdd, ColumnsToRemove, RelationsToLeave, RelationsToCreate);
+	}
+
 	FBuilderScope FQueryContextForwarder::CreateBuilderScope(RowHandle Row)
 	{
 		return ParentContext.CreateBuilderScope(Row);
@@ -293,6 +347,26 @@ namespace UE::Editor::DataStorage::Queries
 	FBatchBuilderScope FQueryContextForwarder::CreateStagedBuilderScope(FRowHandleArrayView Rows)
 	{
 		return ParentContext.CreateStagedBuilderScope(Rows);
+	}
+
+	RelationTypeHandle FQueryContextForwarder::FindRelationType(const FName& RelationName) const
+	{
+		return ParentContext.FindRelationType(RelationName);
+	}
+
+	const UScriptStruct* FQueryContextForwarder::GetRelationTag(RelationTypeHandle Type) const
+	{
+		return ParentContext.GetRelationTag(Type);
+	}
+
+	const UScriptStruct* FQueryContextForwarder::GetRelationSubjectChangedColumn(RelationTypeHandle Type) const
+	{
+		return ParentContext.GetRelationSubjectChangedColumn(Type);
+	}
+
+	const UScriptStruct* FQueryContextForwarder::GetRelationObjectChangedColumn(RelationTypeHandle Type) const
+	{
+		return ParentContext.GetRelationObjectChangedColumn(Type);
 	}
 
 	RowHandle FQueryContextForwarder::ReserveRow()

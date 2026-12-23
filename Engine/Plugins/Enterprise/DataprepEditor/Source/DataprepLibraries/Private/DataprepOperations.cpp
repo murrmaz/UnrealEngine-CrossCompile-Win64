@@ -7,6 +7,7 @@
 #include "Components/StaticMeshComponent.h"
 #include "Engine/Texture2D.h"
 #include "Engine/StaticMesh.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshResources.h"
 
 #include "Materials/MaterialInterface.h"
@@ -102,7 +103,7 @@ void UDataprepSetLODsOperation::OnExecution_Implementation(const FDataprepContex
 UDataprepSetLODGroupOperation::UDataprepSetLODGroupOperation()
 {
 	TArray<FName> LODGroupNames;
-	UStaticMesh::GetLODGroups( LODGroupNames );
+	FStaticMeshEditorData::GetLODGroups( LODGroupNames );
 
 	GroupName = LODGroupNames[0];
 }
@@ -229,11 +230,11 @@ TSharedRef< SWidget > FDataprepSetLODGroupDetails::CreateWidget()
 {
 	// Build list of LODGroup names the user will choose from
 	LODGroupNames.Reset();
-	UStaticMesh::GetLODGroups( LODGroupNames );
+	FStaticMeshEditorData::GetLODGroups( LODGroupNames );
 
 	LODGroupOptions.Reset();
 	TArray<FText> LODGroupDisplayNames;
-	UStaticMesh::GetLODGroupsDisplayNames( LODGroupDisplayNames );
+	FStaticMeshEditorData::GetLODGroupsDisplayNames( LODGroupDisplayNames );
 	for (int32 GroupIndex = 0; GroupIndex < LODGroupDisplayNames.Num(); ++GroupIndex)
 	{
 		LODGroupOptions.Add( MakeShareable( new FString( LODGroupDisplayNames[GroupIndex].ToString() ) ) );

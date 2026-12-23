@@ -9,7 +9,7 @@
 namespace LoreSourceControlCompare
 {
 
-/** Creates a controller comparing the files changed by the given revision against the given other revision */
+/** Creates a controller comparing every file that differs between the given revision and the given other revision */
 TSharedRef<ILoreSourceControlCompareController> Make(const FString& InRepositoryRoot, const FString& InRevisionId, const FString& InOtherRevisionId);
 
 }

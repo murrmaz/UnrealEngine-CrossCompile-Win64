@@ -8,7 +8,6 @@
 #include "GeometryCache.h"
 #include "GroomManager.h"
 #include "Engine/StaticMesh.h"
-#include "Engine/StaticMeshSourceData.h"
 #include "GroomAsset.h"
 #include "GroomBindingCompiler.h"
 #include "GroomCreateBindingOptions.h"
@@ -16,6 +15,11 @@
 #include "UObject/Package.h"
 #include "GroomVisualizationData.h"
 #include "CurveClusteringDebug.h"
+
+#if WITH_EDITOR
+#include "Engine/StaticMeshSourceData.h"
+#include "StaticMeshEditorData.h"
+#endif
 
 IMPLEMENT_MODULE(FHairStrandsCore, HairStrandsCore);
 DEFINE_LOG_CATEGORY(LogHairStrands);
@@ -174,9 +178,10 @@ UStaticMesh* FHairStrandsCore::CreateStaticMesh(const FString& InPackageName, co
 	if (UStaticMesh* Out = NewObject<UStaticMesh>(Package, *Name, RF_Public | RF_Standalone | RF_Transactional))
 	{
 		// initialize the LOD 0 MeshDescription
-		Out->SetNumSourceModels(1);
-		Out->GetSourceModel(0).BuildSettings.bRecomputeNormals = false;
-		Out->GetSourceModel(0).BuildSettings.bRecomputeTangents = true;
+		FStaticMeshEditorData& EditorData = Out->GetPartial<FStaticMeshEditorData>();
+		EditorData.SetNumSourceModels(1);
+		EditorData.GetSourceModel(0).BuildSettings.bRecomputeNormals = false;
+		EditorData.GetSourceModel(0).BuildSettings.bRecomputeTangents = true;
 		Out->MarkPackageDirty();
 		AssetHelper().RegisterAsset(Out);
 		return Out;

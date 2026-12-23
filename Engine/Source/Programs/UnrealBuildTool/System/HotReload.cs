@@ -1157,6 +1157,50 @@ namespace UnrealBuildTool
 				}
 			}
 
+			// Rename the files of the pdb strip actions that read a renamed link output with the base file name mapping of that output
+			foreach (LinkedAction action in actions.Where((action) => action.ActionType == ActionType.GenerateDebugInfo && action.ProducedItems.Any(x => x.Location.HasExtension(".pdb"))))
+			{
+				FileItem? renamedPrerequisiteItem = action.PrerequisiteItems.FirstOrDefault(x => affectedOriginalFileItemAndNewFileItemMap.ContainsKey(x));
+				if (renamedPrerequisiteItem == null)
+				{
+					continue;
+				}
+
+				string originalFileNameWithoutExtension = renamedPrerequisiteItem.Location.GetFileNameWithoutAnyExtensions();
+				string newFileNameWithoutExtension = affectedOriginalFileItemAndNewFileItemMap[renamedPrerequisiteItem].Location.GetFileNameWithoutAnyExtensions();
+
+				Action newAction = new(action);
+				action.Inner = newAction;
+
+				List<FileItem> updateProducedItems = [.. newAction.ProducedItems];
+				for (int itemIndex = 0; itemIndex < updateProducedItems.Count; ++itemIndex)
+				{
+					FileItem originalProducedItem = updateProducedItems[itemIndex];
+					string newProducedItemFilePath = ReplaceBaseFileName(originalProducedItem.AbsolutePath, originalFileNameWithoutExtension, newFileNameWithoutExtension);
+					if (originalProducedItem.AbsolutePath != newProducedItemFilePath)
+					{
+						FileItem newProducedItem = FileItem.GetItemByPath(newProducedItemFilePath);
+						updateProducedItems[itemIndex] = newProducedItem;
+						affectedOriginalFileItemAndNewFileItemMap.Add(originalProducedItem, newProducedItem);
+					}
+				}
+				newAction.ProducedItems = new (updateProducedItems, FileItem.SortByPath);
+
+				List<FileItem> updateDeleteItems = [.. newAction.DeleteItems];
+				for (int idx = 0; idx < updateDeleteItems.Count; idx++)
+				{
+					FileItem? newItem;
+					if (affectedOriginalFileItemAndNewFileItemMap.TryGetValue(updateDeleteItems[idx], out newItem))
+					{
+						updateDeleteItems[idx] = newItem;
+					}
+				}
+				newAction.DeleteItems = new (updateDeleteItems, FileItem.SortByPath);
+
+				newAction.CommandArguments = ReplaceBaseFileName(newAction.CommandArguments, originalFileNameWithoutExtension, newFileNameWithoutExtension);
+				newAction.StatusDescription = ReplaceBaseFileName(newAction.StatusDescription, originalFileNameWithoutExtension, newFileNameWithoutExtension);
+			}
+
 			// Do another pass and update any actions that depended on the original file names that we changed
 			foreach (LinkedAction action in actions)
 			{

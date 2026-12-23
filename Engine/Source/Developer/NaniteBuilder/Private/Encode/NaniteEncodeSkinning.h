@@ -5,7 +5,7 @@
 
 #include "CoreMinimal.h"
 #include "NaniteDefinitions.h"
-#include "Rendering/NaniteResources.h"
+#include "Rendering/NaniteResourceData.h"
 #include "NaniteEncodeShared.h"
 
 namespace Nanite

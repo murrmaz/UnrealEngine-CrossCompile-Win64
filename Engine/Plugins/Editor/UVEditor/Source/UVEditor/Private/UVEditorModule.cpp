@@ -9,6 +9,7 @@
 #include "LevelEditorMenuContext.h"
 #include "PropertyEditorModule.h"
 #include "Selection.h"
+#include "StaticMeshEditorData.h"
 #include "UVEditor.h"
 #include "UVEditor3DViewportMode.h"
 #include "UVEditorCommands.h"
@@ -30,7 +31,7 @@ namespace UVEditorModuleLocals
 			if (UStaticMesh* StaticMesh = Cast<UStaticMesh>(Asset))
 			{
 				// This blocks until the lods are ready
-				StaticMesh->GetNumSourceModels();
+				StaticMesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels();
 			}
 		}
 	}

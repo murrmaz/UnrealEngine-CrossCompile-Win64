@@ -6,6 +6,7 @@
 #include "IncludePython.h"
 #include "PyPtr.h"
 #include "PyConversionMethod.h"
+#include "UObject/ObjectKey.h"
 #include "UObject/PropertyAccessUtil.h"
 
 #if WITH_PYTHON
@@ -35,6 +36,9 @@ public:
 	/** Get the property on the owner object that owns the instance being wrapped (if known) */
 	const FProperty* GetOwnerProperty() const;
 
+	/** Check whether the owner now wraps a different object than when this context was created */
+	bool HasOwnerObjectChanged() const;
+
 	/** Assert that the given conversion method is valid for this owner context */
 	void AssertValidConversionMethod(const EPyConversionMethod InMethod) const;
 
@@ -50,6 +54,9 @@ private:
 
 	/** The property on the owner object that owns the instance being wrapped (if known) */
 	const FProperty* OwnerProperty;
+
+	/** The object the owner wrapped when this context was created (null if the owner is not an object) */
+	FObjectKey OwnerObjectKey;
 };
 
 #endif	// WITH_PYTHON

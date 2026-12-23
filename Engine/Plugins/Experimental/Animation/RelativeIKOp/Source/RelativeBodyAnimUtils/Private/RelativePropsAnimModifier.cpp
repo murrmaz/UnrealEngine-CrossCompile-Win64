@@ -13,6 +13,7 @@
 #include "PhysicsEngine/PhysicsAsset.h"
 #include "RelativeBodyAnimNotifies.h"
 #include "Rendering/SkeletalMeshRenderData.h"
+#include "StaticMeshEditorData.h"
 
 #define LOCTEXT_NAMESPACE "RelativePropsAnimModifier"
 
@@ -25,7 +26,7 @@ FMeshDescription* FPropsInfo::GetMeshDescription(int32 LodIndex) const
 	
 	if (PropStaticMeshAsset)
 	{
-		return PropStaticMeshAsset->GetMeshDescription(LodIndex);
+		return PropStaticMeshAsset->GetPartial<FStaticMeshEditorData>().GetMeshDescription(LodIndex);
 	}
 	
 	return nullptr;

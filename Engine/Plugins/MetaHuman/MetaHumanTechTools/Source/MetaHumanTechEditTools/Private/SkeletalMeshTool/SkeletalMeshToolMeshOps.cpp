@@ -23,6 +23,7 @@
 #include "SkeletalMeshAttributes.h"
 #include "MeshDescription.h"
 #include "StaticMeshAttributes.h"
+#include "StaticMeshEditorData.h"
 #include "Algo/Transform.h"
 
 namespace UE::MetaHuman::MeshOps
@@ -50,7 +51,7 @@ namespace UE::MetaHuman::MeshOps
 	static int32 GetNumberOfVertices(const UStaticMesh* InTemplateStaticMesh, int32 InLodIndex)
 	{
 		int32 NumVertices = 0;
-		if (FMeshDescription* MeshDescription = InTemplateStaticMesh->GetMeshDescription(InLodIndex))
+		if (FMeshDescription* MeshDescription = InTemplateStaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(InLodIndex))
 		{
 			FStaticMeshAttributes Attributes(*MeshDescription);
 			NumVertices = Attributes.GetVertexPositions().GetNumElements();

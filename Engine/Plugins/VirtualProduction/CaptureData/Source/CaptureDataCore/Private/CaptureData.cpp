@@ -31,6 +31,7 @@
 #include "DirectoryWatcherModule.h"
 #include "CaptureDataEditorBridge.h"
 #include "Misc/DataValidation.h"
+#include "StaticMeshEditorData.h"
 #endif
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(CaptureData)
@@ -104,7 +105,7 @@ void UMeshCaptureData::GetDataForConforming(const FTransform& InTransform, TArra
 	}
 	else if (UStaticMesh* TargetStaticMesh = Cast<UStaticMesh>(TargetMesh))
 	{
-		FMeshDescription* MeshDescription = TargetStaticMesh->GetMeshDescription(0);
+		FMeshDescription* MeshDescription = TargetStaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0);
 		check(MeshDescription);
 		FStaticMeshAttributes Attributes(*MeshDescription);
 

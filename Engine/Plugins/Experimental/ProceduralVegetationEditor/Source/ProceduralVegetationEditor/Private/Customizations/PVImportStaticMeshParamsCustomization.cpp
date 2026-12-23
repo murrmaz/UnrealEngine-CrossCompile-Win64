@@ -13,6 +13,7 @@
 #include "Params/PVImportStaticMeshParams.h"
 
 #include "ScopedTransaction.h"
+#include "StaticMeshEditorData.h"
 
 #include "Widgets/Input/SCheckBox.h"
 #include "Widgets/Input/SComboButton.h"
@@ -226,7 +227,7 @@ namespace PVImportStaticMeshParamsCustomization
 	int32 GetNumAvailableLODs(const FPVImportStaticMeshParams* Params)
 	{
 		return (Params && Params->StaticMeshAsset)
-			? FMath::Min(Params->StaticMeshAsset->GetNumSourceModels(), NumPVMeshImportLODs)
+			? FMath::Min(Params->StaticMeshAsset->GetPartial<FStaticMeshEditorData>().GetNumSourceModels(), NumPVMeshImportLODs)
 			: 0;
 	}
 
@@ -425,7 +426,7 @@ namespace PVImportStaticMeshParamsCustomization
 
 				// Keep only the LOD bits the new mesh actually has; if that clears everything, fall back to LOD 0
 				// so at least one LOD is always imported.
-				const int32 NumLODs = FMath::Min(Params->StaticMeshAsset->GetNumSourceModels(), NumPVMeshImportLODs);
+				const int32 NumLODs = FMath::Min(Params->StaticMeshAsset->GetPartial<FStaticMeshEditorData>().GetNumSourceModels(), NumPVMeshImportLODs);
 				const int32 ValidMask = NumLODs > 0 ? ((1 << NumLODs) - 1) : 0;
 				Params->SelectedLODs &= ValidMask;
 				if (Params->SelectedLODs == 0 && NumLODs > 0)

@@ -106,9 +106,9 @@ namespace UE::Editor::DataStorage::Tests
 	struct FScopedRadixSortThreshold
 	{
 		explicit FScopedRadixSortThreshold(const int32 Threshold)
-			: CVar(IConsoleManager::Get().FindConsoleVariable(TEXT("TEDS.Feature.StagedColumnRegistry.RadixSortThreshold")))
+			: CVar(IConsoleManager::Get().FindConsoleVariable(TEXT("TEDS.Feature.RowSort.RadixSortThreshold")))
 		{
-			checkf(CVar, TEXT("TEDS.Feature.StagedColumnRegistry.RadixSortThreshold was not found."));
+			checkf(CVar, TEXT("TEDS.Feature.RowSort.RadixSortThreshold was not found."));
 			Previous = CVar->GetInt();
 			CVar->SetWithCurrentPriority(Threshold);
 		}
@@ -140,7 +140,7 @@ namespace UE::Editor::DataStorage::Tests
 
 		void Flush(Queries::FStagedColumnRegistry& Registry, FScratchBuffer& Scratch)
 		{
-			Registry.FlushAll(Environment->GetMassEntityManager(), Environment->GetDirectDeferredCommands(), Scratch);
+			Registry.FlushAll(*Environment, Scratch);
 		}
 
 		// Stages two values for one row on the game thread with FillerRecords records for another row in between, then checks the

@@ -18,6 +18,7 @@
 #include "Engine/StaticMeshActor.h"
 #include "Misc/ScopedSlowTask.h"
 #include "PhysicsEngine/BodySetup.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshEngineData.h"
 #include "StaticMeshResources.h"
 #include "UObject/UObjectIterator.h"
@@ -263,8 +264,8 @@ namespace
 		
 		if(StaticMesh)
 		{
-			StaticMesh->SetNumSourceModels(1);
-			FStaticMeshSourceModel& SourceModelLOD0 = StaticMesh->GetSourceModel(0);
+			StaticMesh->GetPartial<FStaticMeshEditorData>().SetNumSourceModels(1);
+			FStaticMeshSourceModel& SourceModelLOD0 = StaticMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(0);
 			SourceModelLOD0.BuildSettings.bRecomputeNormals = false;
 			SourceModelLOD0.BuildSettings.bRecomputeTangents = false;
 			SourceModelLOD0.BuildSettings.bBuildReversedIndexBuffer = false;

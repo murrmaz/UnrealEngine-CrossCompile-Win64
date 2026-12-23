@@ -16,6 +16,7 @@
 #include "StaticMeshAttributes.h"
 #include "StaticMeshCompiler.h"
 #include "StaticMeshComponentLODInfo.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshResources.h"
 #include "UObject/Package.h"
 
@@ -217,9 +218,9 @@ namespace UE::MeshPaintingCore::Tests
 
 		UStaticMesh* Mesh = NewObject<UStaticMesh>(GetTransientPackage(), NAME_None, RF_Transient);
 		Mesh->GetStaticMaterials().Add(FStaticMaterial(UMaterial::GetDefaultMaterial(MD_Surface), MaterialSlotName, MaterialSlotName));
-		Mesh->SetNumSourceModels(1);
-		*Mesh->CreateMeshDescription(0) = MoveTemp(MeshDescription);
-		Mesh->CommitMeshDescription(0);
+		Mesh->GetPartial<FStaticMeshEditorData>().SetNumSourceModels(1);
+		*Mesh->GetPartial<FStaticMeshEditorData>().CreateMeshDescription(0) = MoveTemp(MeshDescription);
+		Mesh->GetPartial<FStaticMeshEditorData>().CommitMeshDescription(0);
 		UStaticMesh::FBuildParameters BuildParameters;
 		BuildParameters.bInSilent = true;
 		Mesh->Build(BuildParameters);
@@ -236,7 +237,7 @@ bool FMeshPaintVertexColorTransferWedgeMapTest::RunTest(const FString& Parameter
 	UStaticMesh* Mesh = Tests::CreateBoxMeshWithUnsharedVertexInstances();
 	FStaticMeshCompilingManager::Get().FinishCompilation({ Mesh });
 	const FStaticMeshRenderData* RenderData = Mesh->GetRenderData();
-	const FMeshDescription* MeshDescription = Mesh->GetMeshDescription(0);
+	const FMeshDescription* MeshDescription = Mesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0);
 	if (!TestNotNull(TEXT("The mesh has render data"), RenderData)
 		|| !TestNotNull(TEXT("The mesh has a mesh description"), MeshDescription)
 		|| !TestEqual(TEXT("The mesh has one LOD"), RenderData->LODResources.Num(), 1)
@@ -264,11 +265,11 @@ bool FMeshPaintVertexColorTransferWedgeMapTest::RunTest(const FString& Parameter
 	delete LODInfo.OverrideVertexColors;
 	LODInfo.OverrideVertexColors = nullptr;
 
-	FStaticMeshAttributes Attributes(*Mesh->GetMeshDescription(0));
+	FStaticMeshAttributes Attributes(*Mesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0));
 	const TVertexInstanceAttributesConstRef<FVector4f> Colors = Attributes.GetVertexInstanceColors();
 	int32 VertexInstanceIndex = 0;
 	int32 NumWrongColors = 0;
-	for (const FVertexInstanceID VertexInstanceID : Mesh->GetMeshDescription(0)->VertexInstances().GetElementIDs())
+	for (const FVertexInstanceID VertexInstanceID : Mesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0)->VertexInstances().GetElementIDs())
 	{
 		const int32 VertexIndex = WedgeMap[VertexInstanceIndex++];
 		const FLinearColor Expected = (VertexIndex != INDEX_NONE) ? FLinearColor(VertexColors[VertexIndex]) : FLinearColor::White;

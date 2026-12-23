@@ -15,6 +15,7 @@
 #include "RenderingThread.h"
 #include "RenderUtils.h"
 #include "SkeletalMeshAttributes.h"
+#include "StaticMeshEditorData.h"
 
 #include "Animation/Skeleton.h"
 
@@ -358,7 +359,7 @@ namespace PV::Export
 		}
 
 		const int32 NumLODs = Source.NumLODs();
-		ExportMesh->SetNumSourceModels(NumLODs);
+		ExportMesh->GetPartial<FStaticMeshEditorData>().SetNumSourceModels(NumLODs);
 		ExportProgress.SetNumLODs(NumLODs);
 
 		TArray<FSoftObjectPath> AssemblyFoliagePaths;
@@ -513,9 +514,9 @@ namespace PV::Export
 				ExportMesh->NeverStream = true;
 			}
 
-			for (int32 ModelIndex = 0; ModelIndex < ExportMesh->GetNumSourceModels(); ++ModelIndex)
+			for (int32 ModelIndex = 0; ModelIndex < ExportMesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels(); ++ModelIndex)
 			{
-				FStaticMeshSourceModel& SourceModel = ExportMesh->GetSourceModel(ModelIndex);
+				FStaticMeshSourceModel& SourceModel = ExportMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(ModelIndex);
 				SourceModel.BuildSettings.bRecomputeNormals = false;
 				SourceModel.BuildSettings.bRecomputeTangents = false;
 				SourceModel.ReductionSettings = FMeshReductionSettings();

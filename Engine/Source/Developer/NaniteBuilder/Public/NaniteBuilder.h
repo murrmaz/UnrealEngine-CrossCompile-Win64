@@ -9,7 +9,8 @@
 #include "Modules/ModuleManager.h"
 #include "Components.h"
 #include "Engine/NaniteAssemblyData.h"
-#include "Rendering/NaniteResources.h"
+#include "Nanite/NaniteMeshDataSection.h"
+#include "Rendering/NaniteResourceData.h"
 #include "Math/Bounds.h"
 
 struct FMeshBuildVertexView;

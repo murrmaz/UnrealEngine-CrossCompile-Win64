@@ -650,38 +650,7 @@ public class Win64Platform : Platform
 	[SupportedOSPlatform("windows")]
 	public static bool TryGetPdbCopyLocation(out FileReference OutLocation)
 	{
-		// Trying first to look for auto sdk latest WindowsKits debugger tools
-		DirectoryReference HostAutoSdkDir = null;
-		if (UEBuildPlatformSDK.TryGetHostPlatformAutoSDKDir(out HostAutoSdkDir))
-		{
-			DirectoryReference WindowsKitsDebuggersDirAutoSdk = DirectoryReference.Combine(HostAutoSdkDir, "Win64", "Windows Kits", "Debuggers");
-
-			if (DirectoryReference.Exists(WindowsKitsDebuggersDirAutoSdk))
-			{
-				FileReference PdbCopyExe64 = FileReference.Combine(WindowsKitsDebuggersDirAutoSdk, "x64", "pdbcopy.exe");
-				if (FileReference.Exists(PdbCopyExe64))
-				{
-					OutLocation = PdbCopyExe64;
-					return true;
-				}
-			}
-		}
-
-		// Try to find an installation of the Windows 10 SDK
-		List<KeyValuePair<string, DirectoryReference>> WindowsSdkDirs = WindowsExports.GetWindowsSdkDirs();
-		foreach (DirectoryReference WindowsSdkDir in WindowsSdkDirs.Select(x => x.Value))
-		{
-			FileReference PdbCopyExe64 = FileReference.Combine(WindowsSdkDir, "Debuggers", "x64", "pdbcopy.exe");
-			if (FileReference.Exists(PdbCopyExe64))
-			{
-				OutLocation = PdbCopyExe64;
-				return true;
-			}
-		}
-
-		// Otherwise fail
-		OutLocation = null;
-		return false;
+		return WindowsExports.TryGetPdbCopyLocation(out OutLocation);
 	}
 
 	/// <summary>

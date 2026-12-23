@@ -6,7 +6,6 @@
 #include "Components/ComponentInterfaces.h"
 #include "CoreGlobals.h"
 #include "Engine/StaticMesh.h"
-#include "Engine/StaticMeshSourceData.h"
 #include "Engine/World.h"
 #include "Entity.h"
 #include "EntityTestUtils.h"
@@ -20,6 +19,11 @@
 #include "StaticMeshCompiler.h"
 #include "TransformEntityComponent.h"
 #include "UObject/UObjectGlobals.h"
+
+#if WITH_EDITOR
+#include "Engine/StaticMeshSourceData.h"
+#include "StaticMeshEditorData.h"
+#endif
 
 #if WITH_AUTOMATION_WORKER && WITH_EDITOR
 
@@ -53,7 +57,7 @@ namespace FMeshComponentBoundsTests
 		/** Starts the rebuild a build-setting edit triggers, without waiting for it. */
 		static void StartRebuild(UStaticMesh* InMesh, const FVector& BuildScale)
 		{
-			InMesh->GetSourceModel(0).BuildSettings.BuildScale3D = BuildScale;
+			InMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(0).BuildSettings.BuildScale3D = BuildScale;
 			InMesh->PostEditChange();
 		}
 
@@ -167,7 +171,7 @@ namespace FMeshComponentBoundsTests
 				TickWorld(1);
 				const FBox OriginalBox = GetLocalBox();
 
-				Mesh->GetSourceModel(0).BuildSettings.BuildScale3D = FVector(2.0, 2.0, 2.0);
+				Mesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(0).BuildSettings.BuildScale3D = FVector(2.0, 2.0, 2.0);
 				FinishBuild(Mesh);
 				TickWorld(2);
 				const FBox InWorldBox = GetLocalBox();
@@ -187,7 +191,7 @@ namespace FMeshComponentBoundsTests
 				TickWorld(1);
 				const FBox OriginalBox = GetLocalBox();
 
-				Mesh->GetSourceModel(0).BuildSettings.BuildScale3D = FVector(2.0, 2.0, 2.0);
+				Mesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(0).BuildSettings.BuildScale3D = FVector(2.0, 2.0, 2.0);
 				FinishBuild(Mesh);
 				TickWorld(2);
 				const FBox InWorldBox = GetLocalBox();
@@ -205,7 +209,7 @@ namespace FMeshComponentBoundsTests
 				TickWorld(1);
 				const FBox OriginalBox = GetLocalBox();
 
-				Mesh->GetSourceModel(0).BuildSettings.BuildScale3D = FVector(2.0, 2.0, 2.0);
+				Mesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(0).BuildSettings.BuildScale3D = FVector(2.0, 2.0, 2.0);
 				FinishBuild(Mesh);
 				TickWorld(2);
 				const FBox InWorldBox = GetLocalBox();
@@ -272,7 +276,7 @@ namespace FMeshComponentBoundsTests
 				const FBox OriginalBox = GetLocalBox();
 
 				// The first rebuild completes while the component is in the world.
-				Mesh->GetSourceModel(0).BuildSettings.BuildScale3D = FVector(2.0, 2.0, 2.0);
+				Mesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(0).BuildSettings.BuildScale3D = FVector(2.0, 2.0, 2.0);
 				FinishBuild(Mesh);
 				TickWorld(2);
 				const FBox GrownBox = GetLocalBox();

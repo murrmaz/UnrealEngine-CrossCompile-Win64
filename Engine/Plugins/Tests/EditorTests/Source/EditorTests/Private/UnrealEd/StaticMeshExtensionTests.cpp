@@ -35,6 +35,7 @@
 #include "Serialization/ObjectWriter.h"
 #include "StaticMeshCompiler.h"
 #include "StaticMeshDescription.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshEngineData.h"
 #include "StaticMeshEngineRenderData.h"
 #include "StaticMeshResources.h"
@@ -76,9 +77,9 @@ UStaticMesh* CreateMesh()
 UStaticMesh* CreateBuiltCube(double HalfSize)
 {
 	UStaticMesh* StaticMesh = CreateMesh();
-	StaticMesh->SetNumSourceModels(1);
-	*StaticMesh->CreateMeshDescription(0) = CreateCubeDescription(HalfSize)->GetMeshDescription();
-	StaticMesh->CommitMeshDescription(0);
+	StaticMesh->GetPartial<FStaticMeshEditorData>().SetNumSourceModels(1);
+	*StaticMesh->GetPartial<FStaticMeshEditorData>().CreateMeshDescription(0) = CreateCubeDescription(HalfSize)->GetMeshDescription();
+	StaticMesh->GetPartial<FStaticMeshEditorData>().CommitMeshDescription(0);
 
 	UStaticMesh::FBuildParameters BuildParameters;
 	BuildParameters.bInSilent = true;
@@ -234,9 +235,9 @@ bool FStaticMeshCompilingTagsTest::RunTest(const FString& Parameters)
 	}
 
 	UStaticMesh* StaticMesh = CreateMesh();
-	StaticMesh->SetNumSourceModels(1);
-	*StaticMesh->CreateMeshDescription(0) = CreateCubeDescription(50.0)->GetMeshDescription();
-	StaticMesh->CommitMeshDescription(0);
+	StaticMesh->GetPartial<FStaticMeshEditorData>().SetNumSourceModels(1);
+	*StaticMesh->GetPartial<FStaticMeshEditorData>().CreateMeshDescription(0) = CreateCubeDescription(50.0)->GetMeshDescription();
+	StaticMesh->GetPartial<FStaticMeshEditorData>().CommitMeshDescription(0);
 
 	FScopedCVar<int32> AsyncCompilation(TEXT("Editor.AsyncStaticMeshCompilation"), 1, TEXT("StaticMeshCompilingTagsTest"));
 	ON_SCOPE_EXIT

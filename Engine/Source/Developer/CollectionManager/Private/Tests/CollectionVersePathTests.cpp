@@ -417,6 +417,23 @@ void FCollectionVersePathSpec::Define()
 		ReportPluginAssetCreation();
 	});
 
+	LatentIt("Sends an update event when the asset registry adds an asset held by its object path", FTimespan::FromSeconds(5), [this](const FDoneDelegate& Done)
+	{
+		if (!Container || !FindPluginAssetPaths())
+		{
+			Done.Execute();
+			return;
+		}
+		// The asset exists in memory before the asset registry has it, as after a factory makes an asset
+		CreatePluginAsset();
+		TestTrue(TEXT("The object path is added"), Container->AddToCollection(CollectionName, ShareType, FSoftObjectPath(PluginAsset)));
+		CheckAtNextCollectionUpdate(Done, [this]()
+		{
+			TestVersePaths(TEXT("The Verse path of the new asset"), { MakeVersePath(PluginAssetVersePath) });
+		});
+		ReportPluginAssetCreation();
+	});
+
 	LatentIt("Lists the object path of the asset of a Verse path loaded from the collection file", FTimespan::FromSeconds(5), [this](const FDoneDelegate& Done)
 	{
 		if (!Container || !MakePluginAsset())

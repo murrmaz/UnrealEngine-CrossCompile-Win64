@@ -69,7 +69,7 @@ void SThumbnailLarge::Construct(const SThumbnailLarge::FArguments& InArgs)
 	FText Text = FText::GetEmpty();
 	if (InArgs._IsDeleted)
 	{
-		Text = NSLOCTEXT("SLoreSourceControlConflictResolution", "Deleted", "File has been deleted");
+		Text = NSLOCTEXT("SLoreSourceControlConflictResolution", "Deleted", "File does not exist");
 	}
 	else if (!bThumbnailExists)
 	{
@@ -158,6 +158,7 @@ void SThumbnailLarge::Construct(const SThumbnailLarge::FArguments& InArgs)
 			.Padding(0.f, 6.f, 0.f, 6.f)
 			[
 				SNew(SHorizontalBox)
+				.Visibility(InArgs._UserId.IsEmpty() && InArgs._UserName.IsEmpty() ? EVisibility::Hidden : EVisibility::Visible)
 				+ SHorizontalBox::Slot()
 				.AutoWidth()
 				.Padding(0.f, 0.f, 4.f, 0.f)
@@ -199,6 +200,7 @@ void SThumbnailLarge::Construct(const SThumbnailLarge::FArguments& InArgs)
 				[
 					SNew(STextBlock)
 					.Text(FText::AsDateTime(InArgs._DateModified))
+					.Visibility(InArgs._DateModified == FDateTime() ? EVisibility::Hidden : EVisibility::Visible)
 				]
 			]
 			+ SVerticalBox::Slot()
@@ -303,7 +305,7 @@ void SThumbnailLarge::Construct(const SThumbnailLarge::FArguments& InArgs)
 					SNew(SImage)
 					.Image(this, &SThumbnailLarge::GetLoadedStateIcon)
 					.ColorAndOpacity(FCoreStyle::Get().GetWidgetStyle<FTextBlockStyle>("NormalText").ColorAndOpacity)
-					.Visibility_Lambda([IsChecked = InArgs._IsChecked, IsLoaded = InArgs._IsLoaded]() { return IsChecked.Get() || IsLoaded.Get() ? EVisibility::Visible : EVisibility::Hidden; })
+					.Visibility_Lambda([IsVisible = InArgs._IsVisibleLoadedState, IsChecked = InArgs._IsChecked, IsLoaded = InArgs._IsLoaded]() { return (IsVisible.Get() && (IsChecked.Get() || IsLoaded.Get())) ? EVisibility::Visible : EVisibility::Hidden; })
 				]
 				+ SHorizontalBox::Slot()
 				.VAlign(VAlign_Center)
@@ -312,7 +314,7 @@ void SThumbnailLarge::Construct(const SThumbnailLarge::FArguments& InArgs)
 					SNew(STextBlock)
 					.Text(this, &SThumbnailLarge::GetLoadedStateText)
 					.Font(FCoreStyle::GetDefaultFontStyle("Regular", 8))
-					.Visibility_Lambda([IsChecked = InArgs._IsChecked, IsLoaded = InArgs._IsLoaded]() { return IsChecked.Get() || IsLoaded.Get() ? EVisibility::Visible : EVisibility::Hidden; })
+					.Visibility_Lambda([IsVisible = InArgs._IsVisibleLoadedState, IsChecked = InArgs._IsChecked, IsLoaded = InArgs._IsLoaded]() { return (IsVisible.Get() && (IsChecked.Get() || IsLoaded.Get())) ? EVisibility::Visible : EVisibility::Hidden; })
 				]
 			]
 		]

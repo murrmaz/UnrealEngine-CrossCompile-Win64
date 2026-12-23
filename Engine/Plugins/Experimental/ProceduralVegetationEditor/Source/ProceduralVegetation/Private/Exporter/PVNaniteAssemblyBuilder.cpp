@@ -10,6 +10,7 @@
 #include "SkinnedAssetCompiler.h"
 #include "SkinWeightsAttributesRef.h"
 #include "StaticMeshCompiler.h"
+#include "StaticMeshEditorData.h"
 
 #include "Animation/Skeleton.h"
 
@@ -314,7 +315,7 @@ TObjectPtr<UObject> FPVNaniteAssemblyBuilder::CachePartMesh(const FSoftObjectPat
 	{
 		TObjectPtr<UStaticMesh> StaticClone = LoadObject<UStaticMesh>(nullptr, *CloneObjectPath, nullptr, LOAD_NoWarn | LOAD_Quiet);
 		// An existing clone is only reusable when it still holds everything a freshly built clone would
-		const bool bCloneUsable = StaticClone && StaticClone->IsMeshDescriptionValid(0) && StaticClone->GetNaniteSettings().bEnabled;
+		const bool bCloneUsable = StaticClone && StaticClone->GetPartial<FStaticMeshEditorData>().IsMeshDescriptionValid(0) && StaticClone->GetNaniteSettings().bEnabled;
 		if (bCloneUsable && IsCloneUpToDate(PartObject, StaticClone))
 		{
 			return StaticClone;
@@ -401,7 +402,7 @@ bool FPVNaniteAssemblyBuilder::SetupSkeleton(const TObjectPtr<USkeletalMesh> InM
 
 bool FPVNaniteAssemblyBuilder::ApplyBuildSettingsAndBuild(const TObjectPtr<UStaticMesh> InMesh)
 {
-	if (!InMesh || !InMesh->IsSourceModelValid(0))
+	if (!InMesh || !InMesh->GetPartial<FStaticMeshEditorData>().IsSourceModelValid(0))
 	{
 		return false;
 	}
@@ -409,7 +410,7 @@ bool FPVNaniteAssemblyBuilder::ApplyBuildSettingsAndBuild(const TObjectPtr<UStat
 	FMeshBuildSettings BuildSettings;
 	BuildSettings.bRecomputeNormals = false;
 	BuildSettings.bRecomputeTangents = false;
-	InMesh->GetSourceModel(0).BuildSettings = BuildSettings;
+	InMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(0).BuildSettings = BuildSettings;
 
 	FMeshNaniteSettings NaniteSettings;
 	NaniteSettings.bEnabled = true;
@@ -500,18 +501,18 @@ bool FPVNaniteAssemblyBuilder::ConvertStaticMeshToSkeletalMesh(
 	const int32 LODIndex
 )
 {
-	if (!OutSkeletalMesh || !InStaticMesh || !InStaticMesh->IsMeshDescriptionValid(LODIndex))
+	if (!OutSkeletalMesh || !InStaticMesh || !InStaticMesh->GetPartial<FStaticMeshEditorData>().IsMeshDescriptionValid(LODIndex))
 	{
 		return false;
 	}
 
 	FMeshDescription MeshDesc;
-	const bool bUseHiRes = LODIndex == 0 && InStaticMesh->IsNaniteEnabled() && InStaticMesh->IsHiResMeshDescriptionValid();
-	if (bUseHiRes && !InStaticMesh->CloneHiResMeshDescription(MeshDesc))
+	const bool bUseHiRes = LODIndex == 0 && InStaticMesh->IsNaniteEnabled() && InStaticMesh->GetPartial<FStaticMeshEditorData>().IsHiResMeshDescriptionValid();
+	if (bUseHiRes && !InStaticMesh->GetPartial<FStaticMeshEditorData>().CloneHiResMeshDescription(MeshDesc))
 	{
 		return false;
 	}
-	if (!bUseHiRes && !InStaticMesh->CloneMeshDescription(LODIndex, MeshDesc))
+	if (!bUseHiRes && !InStaticMesh->GetPartial<FStaticMeshEditorData>().CloneMeshDescription(LODIndex, MeshDesc))
 	{
 		return false;
 	}
@@ -588,12 +589,12 @@ bool FPVNaniteAssemblyBuilder::ConvertSkeletalMeshToStaticMesh(
 	}
 	OutStaticMesh->SetLightingGuid();
 
-	if (OutStaticMesh->GetNumSourceModels() == 0)
+	if (OutStaticMesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels() == 0)
 	{
-		OutStaticMesh->SetNumSourceModels(1);
+		OutStaticMesh->GetPartial<FStaticMeshEditorData>().SetNumSourceModels(1);
 	}
-	OutStaticMesh->CreateMeshDescription(0, MoveTemp(MeshDesc));
-	OutStaticMesh->CommitMeshDescription(0);
+	OutStaticMesh->GetPartial<FStaticMeshEditorData>().CreateMeshDescription(0, MoveTemp(MeshDesc));
+	OutStaticMesh->GetPartial<FStaticMeshEditorData>().CommitMeshDescription(0);
 
 	OutStaticMesh->GetStaticMaterials().Reset();
 	for (const FSkeletalMaterial& SkeletalMaterial : InSkeletalMesh->GetMaterials())
@@ -611,28 +612,28 @@ bool FPVNaniteAssemblyBuilder::CopyStaticMeshGeometry(
 	const int32 LODIndex
 )
 {
-	if (!OutMesh || !InMesh || !InMesh->IsMeshDescriptionValid(LODIndex))
+	if (!OutMesh || !InMesh || !InMesh->GetPartial<FStaticMeshEditorData>().IsMeshDescriptionValid(LODIndex))
 	{
 		return false;
 	}
 
 	FMeshDescription MeshDesc;
-	const bool bUseHiRes = LODIndex == 0 && InMesh->IsNaniteEnabled() && InMesh->IsHiResMeshDescriptionValid();
-	if (bUseHiRes && !InMesh->CloneHiResMeshDescription(MeshDesc))
+	const bool bUseHiRes = LODIndex == 0 && InMesh->IsNaniteEnabled() && InMesh->GetPartial<FStaticMeshEditorData>().IsHiResMeshDescriptionValid();
+	if (bUseHiRes && !InMesh->GetPartial<FStaticMeshEditorData>().CloneHiResMeshDescription(MeshDesc))
 	{
 		return false;
 	}
-	if (!bUseHiRes && !InMesh->CloneMeshDescription(LODIndex, MeshDesc))
+	if (!bUseHiRes && !InMesh->GetPartial<FStaticMeshEditorData>().CloneMeshDescription(LODIndex, MeshDesc))
 	{
 		return false;
 	}
 
-	if (OutMesh->GetNumSourceModels() == 0)
+	if (OutMesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels() == 0)
 	{
-		OutMesh->SetNumSourceModels(1);
+		OutMesh->GetPartial<FStaticMeshEditorData>().SetNumSourceModels(1);
 	}
-	OutMesh->CreateMeshDescription(0, MoveTemp(MeshDesc));
-	OutMesh->CommitMeshDescription(0);
+	OutMesh->GetPartial<FStaticMeshEditorData>().CreateMeshDescription(0, MoveTemp(MeshDesc));
+	OutMesh->GetPartial<FStaticMeshEditorData>().CommitMeshDescription(0);
 
 	OutMesh->GetStaticMaterials() = InMesh->GetStaticMaterials();
 	return true;

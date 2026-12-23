@@ -9,7 +9,10 @@
 #include "Mass/ExecutionContext.h"
 #include "Mass/Commands.h"
 #include "Mass/ArchetypeGroupCommands.h"
+#include "Algo/BinarySearch.h"
 #include "Algo/RemoveIf.h"
+#include "Algo/Unique.h"
+#include "Misc/MemStack.h"
 
 DECLARE_CYCLE_STAT(TEXT("Mass Relation IsSubject"), STAT_Mass_IsSubject, STATGROUP_Mass);
 DECLARE_CYCLE_STAT(TEXT("Mass Relation IsSubject Recursive"), STAT_Mass_IsSubjectRecursive, STATGROUP_Mass);
@@ -48,6 +51,10 @@ namespace UE::Mass
 			}
 		}
 
+		// TSet allocator backed by FMemStack. All allocations freed in one shot when FMemMark destructs.
+		using FMemStackSetAllocator
+			= TSetAllocator<TSparseArrayAllocator<TMemStackAllocator<>, TMemStackAllocator<>>, TMemStackAllocator<>>;
+
 		/**
 		 * Tells whether any entity of Operators takes part in more than one of the first NumOfPairs pairs.
 		 * @param Operators the side being tested, either pair-indexed and at least NumOfPairs long, or a single entity broadcast across every pair
@@ -62,27 +69,50 @@ namespace UE::Mass
 				return NumOfPairs > 1;
 			}
 
-			// the Splice observer runs this once per spliced entity over that entity's children, so the small case must not
-			// allocate; the quadratic scan is cheaper than TSet's allocation well past any batch size we see in practice
-			constexpr int32 LinearScanLimit = 16;
-			if (NumOfPairs <= LinearScanLimit)
-			{
-				for (int32 PairIndex = 1; PairIndex < NumOfPairs; ++PairIndex)
-				{
-					if (Operators.Left(PairIndex).Contains(Operators[PairIndex]))
-					{
-						return true;
-					}
-				}
-				return false;
-			}
-
-			TSet<FMassEntityHandle> SeenOperators;
+			FMemMark Mark(FMemStack::Get());
+			TSet<FMassEntityHandle, DefaultKeyFuncs<FMassEntityHandle>, FMemStackSetAllocator> SeenOperators;
 			SeenOperators.Reserve(NumOfPairs);
 			for (int32 PairIndex = 0; PairIndex < NumOfPairs; ++PairIndex)
 			{
 				bool bAlreadySeen = false;
 				SeenOperators.Add(Operators[PairIndex], &bAlreadySeen);
+				if (bAlreadySeen)
+				{
+					return true;
+				}
+			}
+			return false;
+		}
+
+		/**
+		 * Tells whether the same Subject and Object pair appears more than once among the first NumOfPairs pairs.
+		 * Subjects and Objects follow the same rules as Operators in HasRepeatedOperator.
+		 * @return true if at least one pair appears two or more times
+		 */
+		bool IsAnyPairRepeated(TConstArrayView<FMassEntityHandle> Subjects, TConstArrayView<FMassEntityHandle> Objects
+			, const int32 NumOfPairs)
+		{
+			// with one side broadcast, a pair repeats exactly when the other side's entity does
+			if (Subjects.Num() == 1 || Objects.Num() == 1)
+			{
+				return HasRepeatedOperator(Subjects.Num() == 1 ? Objects : Subjects, NumOfPairs);
+			}
+
+			checkf(Subjects.Num() >= NumOfPairs && Objects.Num() >= NumOfPairs
+				, TEXT("Subjects and Objects need an entry for each of the %d pairs, but hold %d and %d")
+				, NumOfPairs, Subjects.Num(), Objects.Num());
+
+			using FEntityPair = TPair<FMassEntityHandle, FMassEntityHandle>;
+			FMemMark Mark(FMemStack::Get());
+			TSet<FEntityPair, DefaultKeyFuncs<FEntityPair>, FMemStackSetAllocator> SeenPairs;
+			SeenPairs.Reserve(NumOfPairs);
+			const FMassEntityHandle* Subject = Subjects.GetData();
+			const FMassEntityHandle* Object = Objects.GetData();
+			const FMassEntityHandle* const SubjectsEnd = Subject + NumOfPairs;
+			for (; Subject != SubjectsEnd; ++Subject, ++Object)
+			{
+				bool bAlreadySeen = false;
+				SeenPairs.Add({ *Subject, *Object }, &bAlreadySeen);
 				if (bAlreadySeen)
 				{
 					return true;
@@ -147,6 +177,149 @@ namespace UE::Mass
 		{
 			HandleRole(EntityManager, RelationData, Subject, ERelationRole::Object, Object, RelationEntityHandle, InOutRelationEntitiesToDestroy);
 			HandleRole(EntityManager, RelationData, Object, ERelationRole::Subject, Subject, RelationEntityHandle, InOutRelationEntitiesToDestroy);
+		}
+
+		/** Adds Elements to Entities, the sparse ones in place and the others in one composition change. */
+		void BatchAddElementsToEntities(FMassEntityManager& EntityManager, TConstArrayView<FMassEntityHandle> Entities
+			, TConstArrayView<const UScriptStruct*> Elements)
+		{
+			if (Elements.Num() == 1)
+			{
+				EntityManager.BatchAddElementToEntities(Entities, TNotNull<const UScriptStruct*>(Elements[0]));
+			}
+			else if (Elements.Num() > 1)
+			{
+				TArray<FMassArchetypeEntityCollection> EntityCollections;
+				UE::Mass::Utils::CreateEntityCollections(EntityManager, Entities, FMassArchetypeEntityCollection::EDuplicatesHandling::FoldDuplicates
+					, EntityCollections);
+
+				// sparse elements don't move the entities, so they go first, while the collections still match the archetypes
+				FMassElementBitSet NonSparseElements;
+				for (const UScriptStruct* ElementType : Elements)
+				{
+					if (UE::Mass::IsSparse(ElementType))
+					{
+						EntityManager.BatchAddSparseElementToEntities(EntityCollections, TNotNull<const UScriptStruct*>(ElementType));
+					}
+					else
+					{
+						NonSparseElements.Add(ElementType);
+					}
+				}
+				if (!NonSparseElements.IsEmpty())
+				{
+					EntityManager.BatchChangeCompositionForEntities(EntityCollections, NonSparseElements, FMassElementBitSet());
+				}
+			}
+		}
+
+		/**
+		 * Returns the relation entity binding Subject and Object, or an invalid handle if there's none. A relation entity that isn't
+		 * built yet, as while processing its creation waits for the commands to be flushed, has no handle to return. When the pair's
+		 * entry names one, bOutPending is set instead.
+		 */
+		FMassEntityHandle FindRelationEntity(const FMassEntityManager& EntityManager, const FRelationData& RelationData
+			, const FMassEntityHandle Subject, const FMassEntityHandle Object, bool* bOutPending = nullptr)
+		{
+			// a role's entries are only kept when the role is mapped, so the pair is looked up from the Subject's Object entries, or from
+			// the Object's Subject entries when only the Subject role is mapped
+			const bool bObjectRoleMapped = RelationData.Traits.RoleTraits[static_cast<int32>(ERelationRole::Object)].RequiresExternalMapping
+				== EExternalMappingRequired::Yes;
+			const ERelationRole SearchedRole = bObjectRoleMapped ? ERelationRole::Object : ERelationRole::Subject;
+			const FMassEntityHandle Operator = bObjectRoleMapped ? Subject : Object;
+			const FMassEntityHandle Searched = bObjectRoleMapped ? Object : Subject;
+			const ERelationRole OperatorRole = bObjectRoleMapped ? ERelationRole::Subject : ERelationRole::Object;
+			// the role map only keeps indices, and a destroyed entity's entries stay until its relations are destroyed: for good under a
+			// Custom policy, and until the deferred cleanup runs under the others. The relation's own fragment tells a stale entity apart
+			// from whichever entity reused its index. Only a Custom policy looks up a destroyed entity, as the others are dropping its pairs
+			const bool bEntriesOutliveEntity =
+				RelationData.Traits.RoleTraits[static_cast<int32>(SearchedRole)].DestructionPolicy == ERemovalPolicy::Custom;
+			if (const FRelationData::FRelationInstanceData* InstanceData =
+				bEntriesOutliveEntity || EntityManager.IsEntityValid(Searched) ? RelationData.RoleMap.Find(Operator) : nullptr)
+			{
+				for (const FMassRelationRoleInstanceHandle RelationInstanceHandle : (*InstanceData)[static_cast<uint32>(SearchedRole)])
+				{
+					if (RelationInstanceHandle.GetRoleEntityIndex() == Searched.Index)
+					{
+						const FMassEntityHandle RelationEntityHandle = RelationInstanceHandle.GetRelationEntityHandle(EntityManager);
+						if (RelationEntityHandle.IsValid())
+						{
+							// a relation entity names its participants once built, and an entity that took a stale entry's index has no
+							// relation fragment, or one for another pair, which may share the searched participant, or for a pair of another
+							// relation type between the same participants
+							const FMassRelationFragment* RelationFragment =
+								EntityManager.GetFragmentDataPtr<FMassRelationFragment>(RelationEntityHandle);
+							if (RelationFragment && RelationFragment->GetRole(SearchedRole) == Searched
+								&& RelationFragment->GetRole(OperatorRole) == Operator
+								&& EntityManager.DoesEntityHaveElement(RelationEntityHandle, RelationData.Traits.GetRelationTagType()))
+							{
+								return RelationEntityHandle;
+							}
+						}
+						// the handle only resolves built entities, so the entry's relation entity is reserved and not built yet, or it was
+						// destroyed under an observer lock that still holds back its cleanup
+						else if (bOutPending && EntityManager.IsEntityValid(Searched))
+						{
+							*bOutPending = true;
+						}
+					}
+				}
+			}
+			return FMassEntityHandle();
+		}
+
+		/**
+		* Drops the relations from the role map and destroys their entities. RelationIndices holds the index of each relation entity, which
+		* the callers collect in the loop that gathers the entities, and is sorted here. Participants lists both participants of each
+		* relation. Each participant's entries are filtered once, however many of its relations go, so destroying all of an entity's relations
+		* stays linear in its entries rather than taking a pass over them per relation.
+		*/
+		int32 DestroyRelationEntities(FMassEntityManager& EntityManager, FRelationData& RelationData
+			, TConstArrayView<FMassEntityHandle> RelationEntities, TArrayView<int32> RelationIndices
+			, TConstArrayView<FMassEntityHandle> Participants)
+		{
+			FMemMark Mark(FMemStack::Get());
+			RelationIndices.Sort();
+			TArray<FMassEntityHandle, TInlineAllocator<32, TMemStackAllocator<>>> UniqueParticipants(Participants);
+			UniqueParticipants.Sort([](const FMassEntityHandle A, const FMassEntityHandle B)
+				{
+					return A.AsNumber() < B.AsNumber();
+				});
+			UniqueParticipants.SetNum(Algo::Unique(UniqueParticipants), EAllowShrinking::No);
+
+			// the destruction observer can't be relied on to drop the pairs: its notification is dropped for a relation entity whose
+			// creation an observer lock still holds, and with mass.observers.DeliverRemovalsUnderLock off it arrives after the entity
+			// is gone. The pairs are dropped here, and the observer finds nothing left to remove.
+			auto IsDestroyed = [&RelationIndices](const FMassRelationRoleInstanceHandle Instance)
+				{
+					return Algo::BinarySearch(RelationIndices, Instance.GetRelationEntityIndex()) != INDEX_NONE;
+				};
+			for (const FMassEntityHandle Participant : UniqueParticipants)
+			{
+				if (FRelationData::FRelationInstanceData* InstanceData = RelationData.RoleMap.Find(Participant))
+				{
+					(*InstanceData)[ERelationRole::Subject].RemoveAllSwap(IsDestroyed, EAllowShrinking::No);
+					(*InstanceData)[ERelationRole::Object].RemoveAllSwap(IsDestroyed, EAllowShrinking::No);
+				}
+			}
+
+			if (EntityManager.CanMutateSynchronously())
+			{
+				// folds the duplicates
+				EntityManager.BatchDestroyEntities(RelationEntities);
+			}
+			else
+			{
+				for (const FMassEntityHandle RelationEntityHandle : RelationEntities)
+				{
+					// a duplicate is already gone by the time it comes up again
+					if (EntityManager.IsEntityActive(RelationEntityHandle))
+					{
+						EntityManager.DestroyEntity(RelationEntityHandle);
+					}
+				}
+			}
+			return RelationEntities.Num();
 		}
 	}
 
@@ -274,7 +447,8 @@ namespace UE::Mass
 	{
 	}
 
-	TArray<FMassEntityHandle> FRelationManager::CreateRelationInstances(const FTypeHandle RelationTypeHandle, TArrayView<FMassEntityHandle> Subjects, TArrayView<FMassEntityHandle> Objects)
+	TArray<FMassEntityHandle> FRelationManager::CreateRelationInstances(const FTypeHandle RelationTypeHandle, TArrayView<FMassEntityHandle> Subjects, TArrayView<FMassEntityHandle> Objects
+		, const FRelationCreationParams& Params)
 	{
 		if (!ensureMsgf(RelationTypeHandle.IsValid(), TEXT("Invalid RelationTypeHandle passed to %hs"), __FUNCTION__))
 		{
@@ -402,6 +576,15 @@ namespace UE::Mass
 					return {};
 				}
 			}
+
+			// each check above rejects a repeated Subject or Object, which a repeated pair always has. Without them a pair listed
+			// twice gets two relation entities, and destroying either one drops the role map entries of both
+			if (bSubjectRoleExclusive == false && bObjectRoleExclusive == false && RelationData.Traits.bHierarchical == false
+				&& !testableEnsureMsgf(Relations::Private::IsAnyPairRepeated(Subjects, Objects, NumOfRelations) == false
+					, "The same Subject and Object pair cannot appear more than once in one batch"))
+			{
+				return {};
+			}
 		}
 
 		// some pairs have been removed, we need to update the views and pretend the invalid pairs were never there
@@ -418,6 +601,14 @@ namespace UE::Mass
 		FMassRelationFragment& RelationFragment = EntityBuilder.Add_GetRef<FMassRelationFragment>();
 		TNotNull<const UScriptStruct*> RelationTypeTag = RelationTypeHandle.GetScriptStruct();
 		EntityBuilder.Add(RelationTypeTag);
+		for (const UScriptStruct* ElementType : Params.AdditionalRelationElements)
+		{
+			if (ensureMsgf(UE::Mass::IsA<FMassFragment>(ElementType) || UE::Mass::IsA<FMassTag>(ElementType)
+				, TEXT("%hs: additional relation element %s is not a fragment or a tag and is skipped"), __FUNCTION__, *GetNameSafe(ElementType)))
+			{
+				EntityBuilder.Add(TNotNull<const UScriptStruct*>(ElementType));
+			}
+		}
 
 		TSharedRef<UE::Mass::ObserverManager::FObserverLock> ObserversLock = EntityManager.GetOrMakeObserversLock();
 
@@ -475,26 +666,58 @@ namespace UE::Mass
 			? TNotNull<const UScriptStruct*>(RelationData.Traits.RoleTraits[static_cast<int32>(ERelationRole::Object)].Element)
 			: RelationTypeTag;
 
+		// a role's element and its additional elements are added in one composition change. Entities that hold some of them already
+		// only get the rest
+		using FRoleElements = TArray<const UScriptStruct*, TInlineAllocator<8>>;
+		auto GatherRoleElements = [](TNotNull<const UScriptStruct*> RoleElement, TConstArrayView<const UScriptStruct*> AdditionalElements)
+		{
+			FRoleElements Elements;
+			Elements.Add(RoleElement);
+			for (const UScriptStruct* ElementType : AdditionalElements)
+			{
+				if (ensureMsgf(UE::Mass::IsA<FMassFragment>(ElementType) || UE::Mass::IsA<FMassTag>(ElementType)
+					, TEXT("CreateRelationInstances: additional role element %s is not a fragment or a tag and is skipped"), *GetNameSafe(ElementType)))
+				{
+					Elements.AddUnique(ElementType);
+				}
+			}
+			return Elements;
+		};
+		const FRoleElements SubjectElements = GatherRoleElements(SubjectElement, Params.AdditionalSubjectElements);
+		const FRoleElements ObjectElements = GatherRoleElements(ObjectElement, Params.AdditionalObjectElements);
+
 		if (EntityManager.RequiresDeferredCommands())
 		{
-			TUniquePtr<FMassCommandAddElement> ElementAddingCommand = MakeUnique<FMassCommandAddElement>(SubjectElement);
-
-			ElementAddingCommand->Add(Subjects);
-
-			if (ObjectElement != SubjectElement)
+			if (SubjectElements == ObjectElements)
 			{
-				EntityManager.Defer().PushUniqueCommand(MoveTemp(ElementAddingCommand));
-				ElementAddingCommand = MakeUnique<FMassCommandAddElement>(ObjectElement);
+				if (!SubjectElements.IsEmpty())
+				{
+					TUniquePtr<FMassCommandAddElementList> ElementAddingCommand = MakeUnique<FMassCommandAddElementList>(SubjectElements);
+					ElementAddingCommand->Add(Subjects);
+					ElementAddingCommand->Add(Objects);
+					EntityManager.Defer().PushUniqueCommand(MoveTemp(ElementAddingCommand));
+				}
 			}
-
-			ElementAddingCommand->Add(Objects);
-
-			EntityManager.Defer().PushUniqueCommand(MoveTemp(ElementAddingCommand));
+			else
+			{
+				if (!SubjectElements.IsEmpty())
+				{
+					TUniquePtr<FMassCommandAddElementList> ElementAddingCommand = MakeUnique<FMassCommandAddElementList>(SubjectElements);
+					ElementAddingCommand->Add(Subjects);
+					EntityManager.Defer().PushUniqueCommand(MoveTemp(ElementAddingCommand));
+				}
+				if (!ObjectElements.IsEmpty())
+				{
+					TUniquePtr<FMassCommandAddElementList> ElementAddingCommand = MakeUnique<FMassCommandAddElementList>(ObjectElements);
+					ElementAddingCommand->Add(Objects);
+					EntityManager.Defer().PushUniqueCommand(MoveTemp(ElementAddingCommand));
+				}
+			}
 		}
 		else
 		{
-			EntityManager.BatchAddElementToEntities(Objects, ObjectElement);
-			EntityManager.BatchAddElementToEntities(Subjects, SubjectElement);
+			Relations::Private::BatchAddElementsToEntities(EntityManager, Objects, ObjectElements);
+			Relations::Private::BatchAddElementsToEntities(EntityManager, Subjects, SubjectElements);
 		}
 
 		if (RelationData.Traits.ShouldGroupParticipantsByDepth())
@@ -552,28 +775,107 @@ namespace UE::Mass
 		return CreatedRelationEntities;
 	}
 
+	FMassEntityHandle FRelationManager::FindRelationInstance(const FTypeHandle RelationTypeHandle, const FMassEntityHandle Subject, const FMassEntityHandle Object) const
+	{
+		const FRelationData* RelationData = GetRelationData(RelationTypeHandle);
+		return RelationData ? Relations::Private::FindRelationEntity(EntityManager, *RelationData, Subject, Object) : FMassEntityHandle();
+	}
+
 	bool FRelationManager::DestroyRelationInstance(const FTypeHandle RelationTypeHandle, const FMassEntityHandle Subject, const FMassEntityHandle Object)
 	{
 		const FRelationData& RelationData = GetRelationDataChecked(RelationTypeHandle);
 		ensure(RelationData.Traits.RoleTraits[0].RequiresExternalMapping != EExternalMappingRequired::No
 			|| RelationData.Traits.RoleTraits[1].RequiresExternalMapping != EExternalMappingRequired::No);
 
-		if (const FRelationData::FRelationInstanceData* InstanceData = RelationData.RoleMap.Find(Subject))
+		const FMassEntityHandle RelationEntityHandle = Relations::Private::FindRelationEntity(EntityManager, RelationData, Subject, Object);
+		if (RelationEntityHandle.IsValid())
 		{
-			for (const FMassRelationRoleInstanceHandle RelationInstanceHandle : (*InstanceData)[static_cast<uint32>(ERelationRole::Object)])
+			EntityManager.DestroyEntity(RelationEntityHandle);
+			return true;
+		}
+		return false;
+	}
+
+	int32 FRelationManager::DestroyRelationInstances(const FTypeHandle RelationTypeHandle, TConstArrayView<FMassEntityHandle> Subjects
+		, TConstArrayView<FMassEntityHandle> Objects, TBitArray<>* OutDestroyed)
+	{
+		check(Subjects.Num() == Objects.Num());
+		// deferring would report pairs as destroyed before they are, so callers that can't mutate synchronously go through Defer()
+		testableCheckfReturn(EntityManager.RequiresDeferredCommands() == false, return 0
+			, "Synchronous API function %hs called off the game thread or during mass processing. Use asynchronous API instead.", __FUNCTION__);
+		FRelationData& RelationData = GetRelationDataChecked(RelationTypeHandle);
+		ensure(RelationData.Traits.RoleTraits[0].RequiresExternalMapping != EExternalMappingRequired::No
+			|| RelationData.Traits.RoleTraits[1].RequiresExternalMapping != EExternalMappingRequired::No);
+
+		if (OutDestroyed)
+		{
+			OutDestroyed->Init(false, Subjects.Num());
+		}
+
+		// every pair is looked up before any is dropped from the role map, so a pair listed twice finds the same entity twice
+		FMemMark Mark(FMemStack::Get());
+		TArray<FMassEntityHandle, TInlineAllocator<16, TMemStackAllocator<>>> RelationEntities;
+		TArray<int32, TInlineAllocator<16, TMemStackAllocator<>>> RelationIndices;
+		TArray<FMassEntityHandle, TInlineAllocator<32, TMemStackAllocator<>>> Participants;
+		// every pair may name a relation, so the arrays are sized for all of them up front. Unused room is released with the mark.
+		RelationEntities.Reserve(Subjects.Num());
+		RelationIndices.Reserve(Subjects.Num());
+		Participants.Reserve(2 * Subjects.Num());
+		for (int32 PairIndex = 0; PairIndex < Subjects.Num(); ++PairIndex)
+		{
+			const FMassEntityHandle RelationEntityHandle = Relations::Private::FindRelationEntity(EntityManager, RelationData
+				, Subjects[PairIndex], Objects[PairIndex]);
+			if (RelationEntityHandle.IsValid())
 			{
-				if (RelationInstanceHandle.GetRoleEntityIndex() == Object.Index)
+				RelationEntities.Add(RelationEntityHandle);
+				RelationIndices.Add(RelationEntityHandle.Index);
+				Participants.Add(Subjects[PairIndex]);
+				Participants.Add(Objects[PairIndex]);
+				if (OutDestroyed)
 				{
-					const FMassEntityHandle RelationEntityHandle = RelationInstanceHandle.GetRelationEntityHandle(EntityManager);
-					if (RelationEntityHandle.IsValid())
-					{
-						EntityManager.DestroyEntity(RelationEntityHandle);
-						return true;
-					}
+					(*OutDestroyed)[PairIndex] = true;
 				}
 			}
 		}
-		return false;
+		return Relations::Private::DestroyRelationEntities(EntityManager, RelationData, RelationEntities, RelationIndices, Participants);
+	}
+
+	int32 FRelationManager::DestroyRelationEntities(const FTypeHandle RelationTypeHandle, TConstArrayView<FMassEntityHandle> RelationEntities
+		, TBitArray<>* OutDestroyed)
+	{
+		testableCheckfReturn(EntityManager.RequiresDeferredCommands() == false, return 0
+			, "Synchronous API function %hs called off the game thread or during mass processing. Use asynchronous API instead.", __FUNCTION__);
+		FRelationData& RelationData = GetRelationDataChecked(RelationTypeHandle);
+
+		if (OutDestroyed)
+		{
+			OutDestroyed->Init(false, RelationEntities.Num());
+		}
+
+		FMemMark Mark(FMemStack::Get());
+		TArray<FMassEntityHandle, TInlineAllocator<16, TMemStackAllocator<>>> Destroyed;
+		TArray<int32, TInlineAllocator<16, TMemStackAllocator<>>> RelationIndices;
+		TArray<FMassEntityHandle, TInlineAllocator<32, TMemStackAllocator<>>> Participants;
+		// every handle may be a live relation, so the arrays are sized for all of them up front. Unused room is released with the mark.
+		Destroyed.Reserve(RelationEntities.Num());
+		RelationIndices.Reserve(RelationEntities.Num());
+		Participants.Reserve(2 * RelationEntities.Num());
+		for (int32 EntityIndex = 0; EntityIndex < RelationEntities.Num(); ++EntityIndex)
+		{
+			// a handle that's gone, or a relation entity that isn't built yet, has no fragment
+			if (const FMassRelationFragment* RelationFragment = EntityManager.GetFragmentDataPtr<FMassRelationFragment>(RelationEntities[EntityIndex]))
+			{
+				Destroyed.Add(RelationEntities[EntityIndex]);
+				RelationIndices.Add(RelationEntities[EntityIndex].Index);
+				Participants.Add(RelationFragment->Subject);
+				Participants.Add(RelationFragment->Object);
+				if (OutDestroyed)
+				{
+					(*OutDestroyed)[EntityIndex] = true;
+				}
+			}
+		}
+		return Relations::Private::DestroyRelationEntities(EntityManager, RelationData, Destroyed, RelationIndices, Participants);
 	}
 
 	bool FRelationManager::DestroyRelationInstance(const FMassRelationRoleInstanceHandle RelationHandle) const
@@ -707,23 +1009,14 @@ namespace UE::Mass
 	{
 		SCOPE_CYCLE_COUNTER(STAT_Mass_IsSubject);
 
-		if (Subject != Object
+		// the shared lookup tells a destroyed Object's entry apart from whichever entity reused its index. A relation whose creation waits
+		// for the commands to be flushed counts, so the same pair isn't created twice before the flush. So does an entry whose relation
+		// was destroyed under an observer lock, until the lock's release cleans it up
+		bool bPending = false;
+		return Subject != Object
 			&& Subject.IsValid()
-			&& Object.IsValid())
-		{
-			if (const FRelationData::FRelationInstanceData* SubjectData = RelationData.RoleMap.Find(Subject))
-			{
-				for (const FMassRelationRoleInstanceHandle& RelationInstanceHandle : (*SubjectData)[static_cast<int32>(ERelationRole::Object)])
-				{
-					if (RelationInstanceHandle.GetRoleEntityHandle(EntityManager) == Object)
-					{
-						return true;
-					}
-				}
-			}
-		}
-
-		return false;
+			&& Object.IsValid()
+			&& (Relations::Private::FindRelationEntity(EntityManager, RelationData, Subject, Object, &bPending).IsValid() || bPending);
 	}
 
 	bool FRelationManager::IsSubjectOfRelationRecursive(const FTypeHandle RelationTypeHandle, const FMassEntityHandle Subject, const FMassEntityHandle Object) const

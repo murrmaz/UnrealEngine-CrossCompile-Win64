@@ -10,6 +10,7 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshSourceData.h"
 #include "Materials/Material.h"
+#include "StaticMeshEditorData.h"
 
 #include "HairCardGeneratorPluginSettings.h"
 #include "HairCardGeneratorLog.h"
@@ -28,15 +29,15 @@ void UHairCardGenControllerBase::CreateCardsStaticMesh(UStaticMesh* StaticMesh, 
 		MaxGroup = FMath::Max(MaxGroup, GroupIdx);
 
 	// Set up basic model build settings
-	StaticMesh->SetNumSourceModels(1);
-	FStaticMeshSourceModel& Model = StaticMesh->GetSourceModel(0);
+	StaticMesh->GetPartial<FStaticMeshEditorData>().SetNumSourceModels(1);
+	FStaticMeshSourceModel& Model = StaticMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(0);
 	Model.BuildSettings.bRecomputeNormals = false;
 	Model.BuildSettings.bRecomputeTangents = true;
 	Model.BuildSettings.bComputeWeightedNormals = true;
 	Model.BuildSettings.bGenerateLightmapUVs = false;
 	Model.BuildSettings.bRemoveDegenerates = true;
 
-	FMeshDescription* MeshDescription = StaticMesh->CreateMeshDescription(0);
+	FMeshDescription* MeshDescription = StaticMesh->GetPartial<FStaticMeshEditorData>().CreateMeshDescription(0);
 	FStaticMeshAttributes MeshAttributes(*MeshDescription);
 
 	// Add a default material slot to the mesh
@@ -105,7 +106,7 @@ void UHairCardGenControllerBase::CreateCardsStaticMesh(UStaticMesh* StaticMesh, 
 		MeshDescription->CreatePolygon(PolygonGroupID, TriVertIDs);
 	}
 
-	StaticMesh->CommitMeshDescription(0);
+	StaticMesh->GetPartial<FStaticMeshEditorData>().CommitMeshDescription(0);
 }
 
 TObjectPtr<UHairCardGeneratorPluginSettings>& UHairCardGenControllerBase::GetGroomSettings(TObjectPtr<UGroomAsset> Groom, int LODIndex)

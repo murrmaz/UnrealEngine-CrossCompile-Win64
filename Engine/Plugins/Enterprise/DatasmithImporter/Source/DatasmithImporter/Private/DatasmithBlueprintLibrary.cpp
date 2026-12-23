@@ -15,6 +15,7 @@
 #include "DatasmithTranslatableSource.h"
 #include "DatasmithTranslatorManager.h"
 #include "ObjectElements/DatasmithUSceneElement.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshEngineData.h"
 #include "StaticMeshResources.h"
 #include "Utility/DatasmithImporterUtils.h"
@@ -62,7 +63,7 @@ namespace DatasmithStaticMeshBlueprintLibraryUtil
 {
 	void EnsureLightmapSourceUVsAreAvailable( UStaticMesh* StaticMesh )
 	{
-		if ( StaticMesh->GetNumSourceModels() > 0 && StaticMesh->GetSourceModel(0).BuildSettings.bGenerateLightmapUVs )
+		if ( StaticMesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels() > 0 && StaticMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(0).BuildSettings.bGenerateLightmapUVs )
 		{
 			FDatasmithStaticMeshImporter::PreBuildStaticMesh( StaticMesh );
 		}
@@ -899,9 +900,9 @@ void UDatasmithStaticMeshBlueprintLibrary::SetupStaticLighting(const TArray< UOb
 			StaticMesh->Modify();
 		}
 
-		for (int32 LODIndex = 0; LODIndex < StaticMesh->GetNumSourceModels(); ++LODIndex)
+		for (int32 LODIndex = 0; LODIndex < StaticMesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels(); ++LODIndex)
 		{
-			FStaticMeshSourceModel& SourceModel = StaticMesh->GetSourceModel(LODIndex);
+			FStaticMeshSourceModel& SourceModel = StaticMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(LODIndex);
 			const bool bDidChangeSettings = SourceModel.BuildSettings.bGenerateLightmapUVs != bGenerateLightmapUVs;
 			SourceModel.BuildSettings.bGenerateLightmapUVs = bGenerateLightmapUVs;
 
@@ -1031,7 +1032,7 @@ void UDatasmithStaticMeshBlueprintLibrary::ComputeLightmapResolution(const TMap<
 		// Start with the biggest mesh first to help balancing tasks on threads
 		Algo::SortBy(
 			StaticMeshes,
-			[](const UStaticMesh* Mesh){ return Mesh->IsMeshDescriptionValid(0) ? Mesh->GetMeshDescription(0)->Vertices().Num() : 0; },
+			[](const UStaticMesh* Mesh){ return Mesh->GetPartial<FStaticMeshEditorData>().IsMeshDescriptionValid(0) ? Mesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0)->Vertices().Num() : 0; },
 			TGreater<>()
 		);
 

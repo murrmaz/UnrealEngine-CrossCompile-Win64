@@ -9,6 +9,7 @@
 #include "Materials/MaterialInterface.h"
 #include "EngineLogs.h"
 #include "StaticMeshAttributes.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshResources.h"
 
 namespace DataprepOperationsLibraryUtil
@@ -155,10 +156,10 @@ namespace DataprepOperationsLibraryUtil
 
 		TArray< FMeshBuildSettings > BuildSettingsBackup;
 
-		int32 NumSourceModels = StaticMesh->GetNumSourceModels();
+		int32 NumSourceModels = StaticMesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels();
 		for (int32 LodIndex = 0; LodIndex < NumSourceModels; LodIndex++)
 		{
-			FStaticMeshSourceModel& SourceModel = StaticMesh->GetSourceModel(LodIndex);
+			FStaticMeshSourceModel& SourceModel = StaticMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(LodIndex);
 			BuildSettingsBackup.Add( SourceModel.BuildSettings );
 
 			// These were done in the PreBuild step
@@ -183,10 +184,10 @@ namespace DataprepOperationsLibraryUtil
 		for ( int32 LODIndex = 0; LODIndex < BuildSettingsBackup.Num() ; ++LODIndex )
 		{
 			// Update only LODs which were cached
-			if (StaticMesh->IsSourceModelValid( LODIndex ))
+			if (StaticMesh->GetPartial<FStaticMeshEditorData>().IsSourceModelValid( LODIndex ))
 			{
 				const FMeshBuildSettings& CachedBuildSettings = BuildSettingsBackup[ LODIndex ];
-				FMeshBuildSettings& BuildSettings = StaticMesh->GetSourceModel(LODIndex).BuildSettings;
+				FMeshBuildSettings& BuildSettings = StaticMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(LODIndex).BuildSettings;
 
 				// Restore only the properties which were modified
 				BuildSettings.bGenerateLightmapUVs = CachedBuildSettings.bGenerateLightmapUVs;
@@ -260,8 +261,8 @@ namespace DataprepOperationsLibraryUtil
 			BuiltMeshes.Sort(
 				[](const UStaticMesh& Lhs, const UStaticMesh& Rhs) 
 			{ 
-				int32 LhsVerticesNum = Lhs.IsMeshDescriptionValid(0) ? Lhs.GetMeshDescription(0)->Vertices().Num() : 0;
-				int32 RhsVerticesNum = Rhs.IsMeshDescriptionValid(0) ? Rhs.GetMeshDescription(0)->Vertices().Num() : 0;
+				int32 LhsVerticesNum = Lhs.GetPartial<FStaticMeshEditorData>().IsMeshDescriptionValid(0) ? Lhs.GetPartial<FStaticMeshEditorData>().GetMeshDescription(0)->Vertices().Num() : 0;
+				int32 RhsVerticesNum = Rhs.GetPartial<FStaticMeshEditorData>().IsMeshDescriptionValid(0) ? Rhs.GetPartial<FStaticMeshEditorData>().GetMeshDescription(0)->Vertices().Num() : 0;
 
 				return LhsVerticesNum > RhsVerticesNum;
 			}
@@ -273,17 +274,17 @@ namespace DataprepOperationsLibraryUtil
 
 			for (UStaticMesh* StaticMesh : BuiltMeshes)
 			{
-				int32 NumSourceModels = StaticMesh->GetNumSourceModels();
+				int32 NumSourceModels = StaticMesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels();
 				TArray<FMeshBuildSettings> BuildSettings;
 				BuildSettings.Reserve(NumSourceModels);
 
 				for(int32 Index = 0; Index < NumSourceModels; ++Index)
 				{
-					FStaticMeshSourceModel& SourceModel = StaticMesh->GetSourceModel(Index);
+					FStaticMeshSourceModel& SourceModel = StaticMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(Index);
 
 					BuildSettings.Add( SourceModel.BuildSettings );
 
-					if(FMeshDescription* MeshDescription = StaticMesh->GetMeshDescription(Index))
+					if(FMeshDescription* MeshDescription = StaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(Index))
 					{
 						FStaticMeshAttributes Attributes(*MeshDescription);
 						if(SourceModel.BuildSettings.DstLightmapIndex != -1)
@@ -319,10 +320,10 @@ namespace DataprepOperationsLibraryUtil
 				UStaticMesh* StaticMesh = BuiltMeshes[Index];
 				TArray<FMeshBuildSettings>& PrevBuildSettings = StaticMeshesSettings[Index];
 
-				int32 NumSourceModels = StaticMesh->GetNumSourceModels();
+				int32 NumSourceModels = StaticMesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels();
 				for(int32 SourceModelIndex = 0; SourceModelIndex < NumSourceModels; ++SourceModelIndex)
 				{
-					StaticMesh->GetSourceModel(SourceModelIndex).BuildSettings = PrevBuildSettings[SourceModelIndex];
+					StaticMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(SourceModelIndex).BuildSettings = PrevBuildSettings[SourceModelIndex];
 				}
 
 				for ( FStaticMeshLODResources& LODResources : StaticMesh->GetRenderData()->LODResources )

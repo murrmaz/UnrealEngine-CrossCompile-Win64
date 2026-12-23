@@ -16,6 +16,7 @@
 #include "Math/Box.h"
 #include "MeshMergeData.h"
 #include "StaticMeshAttributes.h"
+#include "StaticMeshEditorData.h"
 #include "Misc/ScopedSlowTask.h"
 #include "StaticMeshOperations.h"
 #include "Templates/Tuple.h"
@@ -132,7 +133,7 @@ void FJacketingProcess::FindOverlappingActors(const TArray<AActor*>& InActorsToT
 		}
 
 		// FMeshMergeData will release the newly created MeshDescription
-		FMeshDescription* MeshDescriptionOriginal = StaticMesh->GetMeshDescription(0);
+		FMeshDescription* MeshDescriptionOriginal = StaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0);
 		FMeshDescription* MeshDescription = new FMeshDescription();
 		*MeshDescription = *MeshDescriptionOriginal;
 		//Make sure all ID are from 0 to N
@@ -265,7 +266,7 @@ void FJacketingProcess::FindOverlappingActors(const TArray<AActor*>& InActorsToT
 		{
 			bComponentInside = false;
 
-			const FMeshDescription* MeshDescription = StaticMeshComponent->GetStaticMesh()->GetMeshDescription(0);
+			const FMeshDescription* MeshDescription = StaticMeshComponent->GetStaticMesh()->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0);
 			const FTransform& ComponentTransform = StaticMeshComponent->GetComponentTransform();
 			TVertexAttributesConstRef<FVector3f> VertexPositions = MeshDescription->VertexAttributes().GetAttributesRef<FVector3f>(MeshAttribute::Vertex::Position);
 
@@ -383,7 +384,7 @@ void FJacketingProcess::ApplyJacketingOnMeshActors(const TArray<AActor*>& Actors
 		}
 
 		// FMeshMergeData will release the allocated MeshDescription...
-		FMeshDescription* MeshDescriptionOriginal = StaticMesh->GetMeshDescription(0);
+		FMeshDescription* MeshDescriptionOriginal = StaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0);
 		FMeshDescription* MeshDescription = new FMeshDescription();
 		*MeshDescription = *MeshDescriptionOriginal;
 		//Make sure all ID are from 0 to N
@@ -722,7 +723,7 @@ void FJacketingProcess::ApplyJacketingOnMeshActors(const TArray<AActor*>& Actors
 				FStaticMeshOperations::ComputeTriangleTangentsAndNormals(NewMeshDescription);
 			}
 
-			const FMeshBuildSettings& BuildSettings = StaticMesh->GetSourceModel(0).BuildSettings;
+			const FMeshBuildSettings& BuildSettings = StaticMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(0).BuildSettings;
 			EComputeNTBsFlags ComputeNTBsOptions = EComputeNTBsFlags::BlendOverlappingNormals;
 			ComputeNTBsOptions |= BuildSettings.bRecomputeNormals ? EComputeNTBsFlags::Normals : EComputeNTBsFlags::None;
 			ComputeNTBsOptions |= BuildSettings.bRecomputeTangents ? EComputeNTBsFlags::Tangents : EComputeNTBsFlags::None;
@@ -734,7 +735,7 @@ void FJacketingProcess::ApplyJacketingOnMeshActors(const TArray<AActor*>& Actors
 			// TODO: Maybe add generation of lightmap UV here.
 
 			// Update mesh description of static mesh with new geometry
-			FMeshDescription* OrigMeshDescription = StaticMesh->GetMeshDescription(0);
+			FMeshDescription* OrigMeshDescription = StaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0);
 			*OrigMeshDescription = MoveTemp(NewMeshDescription);
 		}
 	});
@@ -742,7 +743,7 @@ void FJacketingProcess::ApplyJacketingOnMeshActors(const TArray<AActor*>& Actors
 	for (UStaticMesh* StaticMesh : StaticMeshArray)
 	{
 		//Commit the result so the old FMeshDescription is updated
-		StaticMesh->CommitMeshDescription(0);
+		StaticMesh->GetPartial<FStaticMeshEditorData>().CommitMeshDescription(0);
 	}
 
 	IntermediateTime = FPlatformTime::ToSeconds64(FPlatformTime::Cycles64() - LastTime);
@@ -762,12 +763,12 @@ void FJacketingProcess::ApplyJacketingOnMeshActors(const TArray<AActor*>& Actors
 
 		if (MeshToRebuild.Value.Key != nullptr)
 		{
-			FMeshBuildSettings CachedBuildSettings = StaticMesh->GetSourceModel(0).BuildSettings;
-			FMeshBuildSettings& BuildSettings = StaticMesh->GetSourceModel(0).BuildSettings;
+			FMeshBuildSettings CachedBuildSettings = StaticMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(0).BuildSettings;
+			FMeshBuildSettings& BuildSettings = StaticMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(0).BuildSettings;
 			BuildSettings.bRecomputeNormals = false;
 			BuildSettings.bRecomputeTangents = false;
 			StaticMesh->PreEditChange(nullptr);
-			StaticMesh->CommitMeshDescription(0);
+			StaticMesh->GetPartial<FStaticMeshEditorData>().CommitMeshDescription(0);
 			StaticMesh->PostEditChange();
 			BuildSettings.bRecomputeNormals = CachedBuildSettings.bRecomputeNormals;
 			BuildSettings.bRecomputeTangents = CachedBuildSettings.bRecomputeTangents;

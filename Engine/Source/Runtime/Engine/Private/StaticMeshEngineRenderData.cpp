@@ -30,6 +30,7 @@
 #include "DataDrivenShaderPlatformInfo.h"
 #include "Interfaces/ITargetPlatformManagerModule.h"
 #include "StaticMeshBuild/StaticMeshBuildEvents.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshLODGroup.h"
 #include "StaticMeshNaniteBuildData.h"
 #endif
@@ -102,7 +103,7 @@ static bool IsLODCookedOut(const ITargetPlatform* TargetPlatform, UStaticMesh* S
 	}
 	check(TargetPlatform);
 
-	return !StaticMesh->GetEnableLODStreaming(TargetPlatform);
+	return !StaticMesh->GetPartial<FStaticMeshEditorData>().GetEnableLODStreaming(TargetPlatform);
 #else
 	return false;
 #endif
@@ -118,7 +119,7 @@ static bool IsLODInlined(const ITargetPlatform* TargetPlatform, UStaticMesh* Sta
 	}
 	check(TargetPlatform);
 
-	if (!StaticMesh->GetEnableLODStreaming(TargetPlatform))
+	if (!StaticMesh->GetPartial<FStaticMeshEditorData>().GetEnableLODStreaming(TargetPlatform))
 	{
 		return true;
 	}
@@ -964,6 +965,7 @@ void UE::StaticMesh::FRenderDataEngine::ResolveSectionInfo(FStaticMeshRenderData
 	int32 LODIndex = 0;
 	int32 MaxLODs = RenderData.LODResources.Num();
 	check(MaxLODs <= MAX_STATIC_MESH_LODS);
+	FStaticMeshEditorData& EditorData = Owner->GetPartial<FStaticMeshEditorData>();
 	for (; LODIndex < MaxLODs; ++LODIndex)
 	{
 		FStaticMeshLODResources& LOD = RenderData.LODResources[LODIndex];
@@ -971,7 +973,7 @@ void UE::StaticMesh::FRenderDataEngine::ResolveSectionInfo(FStaticMeshRenderData
 		// The builder seeds generated-LOD entries in the shared SectionInfoMap only on a DDC miss, so
 		// these flags otherwise depend on cook order / DDC warmth; inherit the base LOD's instead
 		// (dropping any per-generated-LOD override).
-		const bool bIsGeneratedLOD = LODIndex > 0 && (!Owner->IsMeshDescriptionValid(LODIndex) || Owner->IsReductionActive(LODIndex));
+		const bool bIsGeneratedLOD = LODIndex > 0 && (!EditorData.IsMeshDescriptionValid(LODIndex) || EditorData.IsReductionActive(LODIndex));
 
 		for (int32 SectionIndex = 0; SectionIndex < LOD.Sections.Num(); ++SectionIndex)
 		{
@@ -1001,7 +1003,7 @@ void UE::StaticMesh::FRenderDataEngine::ResolveSectionInfo(FStaticMeshRenderData
 			}
 			else
 			{
-				const float PixelError = Owner->IsSourceModelValid(LODIndex) ? Owner->GetSourceModel(LODIndex).ReductionSettings.PixelError : UStaticMesh::MinimumAutoLODPixelError;
+				const float PixelError = EditorData.IsSourceModelValid(LODIndex) ? EditorData.GetSourceModel(LODIndex).ReductionSettings.PixelError : UStaticMesh::MinimumAutoLODPixelError;
 				const float ViewDistance = CalculateViewDistance(LOD.MaxDeviation, PixelError);
 
 				// Generate a projection matrix.
@@ -1026,9 +1028,9 @@ void UE::StaticMesh::FRenderDataEngine::ResolveSectionInfo(FStaticMeshRenderData
 				RenderData.ScreenSize[LODIndex].Default = RenderData.ScreenSize[LODIndex - 1].Default / 2.0f;
 			}
 		}
-		else if (Owner->IsSourceModelValid(LODIndex))
+		else if (EditorData.IsSourceModelValid(LODIndex))
 		{
-			RenderData.ScreenSize[LODIndex] = Owner->GetSourceModel(LODIndex).ScreenSize;
+			RenderData.ScreenSize[LODIndex] = EditorData.GetSourceModel(LODIndex).ScreenSize;
 		}
 		else
 		{

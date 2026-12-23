@@ -15,6 +15,7 @@
 #include "ActorEditorUtils.h"
 #include "Engine/StaticMesh.h"
 #include "StaticMeshAttributes.h"
+#include "StaticMeshEditorData.h"
 #include "GenericPlatform/GenericPlatformTime.h"
 #include "Logging/LogMacros.h"
 #include "Misc/FileHelper.h"
@@ -81,7 +82,7 @@ void UDataprepTessellationOperation::OnExecution_Implementation(const FDataprepC
 
 			Task->ReportNextStep( FText::Format( LOCTEXT( "LogCADLibrary_Tessellating_One_Mesh", "Tessellating {0} ..."), FText::FromString( StaticMesh->GetName() ) ) );
 
-			if( StaticMesh->IsMeshDescriptionValid( 0 ) )
+			if( StaticMesh->GetPartial<FStaticMeshEditorData>().IsMeshDescriptionValid( 0 ) )
 			{
 				FText OutReason;
 				if( UParametricSurfaceBlueprintLibrary::RetessellateStaticMeshWithNotification( StaticMesh, TessellationSettings, false, OutReason ) )

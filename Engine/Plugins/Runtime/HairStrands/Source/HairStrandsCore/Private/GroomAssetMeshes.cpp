@@ -3,8 +3,12 @@
 
 #include "GroomAssetMeshes.h"
 #include "Engine/StaticMesh.h"
-#include "Engine/StaticMeshSourceData.h"
 #include "MeshDescription.h"
+
+#if WITH_EDITORONLY_DATA
+#include "Engine/StaticMeshSourceData.h"
+#include "StaticMeshEditorData.h"
+#endif
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(GroomAssetMeshes)
 
@@ -39,7 +43,7 @@ FString FHairGroupsMeshesSourceDescription::GetMeshKey() const
 	if (ImportedMesh)
 	{
 		ImportedMesh->ConditionalPostLoad();
-		FStaticMeshSourceModel& SourceModel = ImportedMesh->GetSourceModel(0);
+		FStaticMeshSourceModel& SourceModel = ImportedMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(0);
 		if (SourceModel.GetMeshDescriptionBulkData())
 		{
 			return SourceModel.GetMeshDescriptionBulkData()->GetUnversionedIdString();

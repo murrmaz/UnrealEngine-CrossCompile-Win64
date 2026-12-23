@@ -20,7 +20,6 @@
 #include "Components/ComponentInterfaces.h"
 #include "Components/PrimitiveComponent.h"
 #include "Engine/StaticMesh.h"
-#include "Engine/StaticMeshSourceData.h"
 #include "MaterialDomain.h"
 #include "Materials/Material.h"
 #include "MeshBudgetProjectSettings.h"
@@ -36,6 +35,10 @@
 #include "StaticMeshResources.h"
 #if WITH_EDITOR
 #include "Editor/UnrealEd/Private/GeomFitUtils.h"
+#endif
+#if WITH_EDITORONLY_DATA
+#include "Engine/StaticMeshSourceData.h"
+#include "StaticMeshEditorData.h"
 #endif
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(InterchangeStaticMeshFactory)
@@ -383,9 +386,9 @@ UInterchangeFactoryBase::FImportAssetResult UInterchangeStaticMeshFactory::Impor
 	ensure(LodDataUniqueIds.Num() >= LodCount);
 
 #if WITH_EDITOR
-	const int32 PrevLodCount = StaticMesh->GetNumSourceModels();
+	const int32 PrevLodCount = StaticMesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels();
 	const int32 FinalLodCount = FMath::Max(PrevLodCount, LodCount);
-	StaticMesh->SetNumSourceModels(FinalLodCount);
+	StaticMesh->GetPartial<FStaticMeshEditorData>().SetNumSourceModels(FinalLodCount);
 #endif // WITH_EDITOR
 
 	// If we are reimporting, cache the existing vertex colors so they can be optionally reapplied after reimport
@@ -712,10 +715,10 @@ UInterchangeFactoryBase::FImportAssetResult UInterchangeStaticMeshFactory::EndIm
 			const int32 PreviousSectionCount = StaticMesh->GetSectionInfoMap().GetSectionNumber(LodIndex);
 			TMap<FPolygonGroupID, FPolygonGroupID> ImportedToOldPolygonGroupMatch;
 			ImportedToOldPolygonGroupMatch.Reserve(LodMeshDescription.PolygonGroups().Num());
-			if (StaticMesh->IsMeshDescriptionValid(LodIndex))
+			if (StaticMesh->GetPartial<FStaticMeshEditorData>().IsMeshDescriptionValid(LodIndex))
 			{
 				//Match incoming mesh description with the old mesh description
-				FMeshDescription& OldMeshDescription = *StaticMesh->GetMeshDescription(LodIndex);
+				FMeshDescription& OldMeshDescription = *StaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(LodIndex);
 				FStaticMeshConstAttributes OldStaticMeshAttributes(OldMeshDescription);
 				TPolygonGroupAttributesRef<const FName> OldSlotNames = OldStaticMeshAttributes.GetPolygonGroupMaterialSlotNames();
 				for (FPolygonGroupID PolygonGroupID : LodMeshDescription.PolygonGroups().GetElementIDs())
@@ -819,17 +822,17 @@ UInterchangeFactoryBase::FImportAssetResult UInterchangeStaticMeshFactory::EndIm
 		UE::Interchange::FFactoryCommon::ApplyReimportStrategyToAsset(StaticMesh, PreviousNode, CurrentNode, StaticMeshFactoryNode);
 
 		//Reorder the Hires mesh description in the same order has the lod 0 mesh description
-		if (StaticMesh->IsHiResMeshDescriptionValid())
+		if (StaticMesh->GetPartial<FStaticMeshEditorData>().IsHiResMeshDescriptionValid())
 		{
-			FMeshDescription* HiresMeshDescription = StaticMesh->GetHiResMeshDescription();
-			FMeshDescription* Lod0MeshDescription = StaticMesh->GetMeshDescription(0);
+			FMeshDescription* HiresMeshDescription = StaticMesh->GetPartial<FStaticMeshEditorData>().GetHiResMeshDescription();
+			FMeshDescription* Lod0MeshDescription = StaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0);
 			if (HiresMeshDescription && Lod0MeshDescription)
 			{
-				StaticMesh->ModifyHiResMeshDescription();
+				StaticMesh->GetPartial<FStaticMeshEditorData>().ModifyHiResMeshDescription();
 				FString MaterialNameConflictMsg = TEXT("[Asset ") + StaticMesh->GetPathName() + TEXT("] Nanite high-resolution import has material names that differ from the LOD 0 material name. Your Nanite high-resolution mesh should use the same material names the LOD 0 uses to ensure the sections can be remapped in the same order.");
 				FString MaterialCountConflictMsg = TEXT("[Asset ") + StaticMesh->GetPathName() + TEXT("] Nanite high-resolution import doesn't have the same material count as LOD 0. Your Nanite high-resolution mesh should have the same number of materials as LOD 0.");
 				FStaticMeshOperations::ReorderMeshDescriptionPolygonGroups(*Lod0MeshDescription, *HiresMeshDescription, MaterialNameConflictMsg, MaterialCountConflictMsg);
-				StaticMesh->CommitHiResMeshDescription();
+				StaticMesh->GetPartial<FStaticMeshEditorData>().CommitHiResMeshDescription();
 			}
 		}
 	}
@@ -986,19 +989,19 @@ UInterchangeFactoryBase::FImportAssetResult UInterchangeStaticMeshFactory::EndIm
 		{
 			constexpr bool bRebuildImmediately = false;
 			constexpr bool bAllowModify = false;
-			StaticMesh->SetLODGroup(LodGroup, bRebuildImmediately, bAllowModify);
+			StaticMesh->GetPartial<FStaticMeshEditorData>().SetLODGroup(LodGroup, bRebuildImmediately, bAllowModify);
 		}
 	}
 	FMeshBudgetProjectSettingsUtils::SetLodGroupForStaticMesh(StaticMesh);
 
 	if (bReimport)
 	{
-		UStaticMesh::RemoveUnusedMaterialSlots(StaticMesh);
+		FStaticMeshEditorData::RemoveUnusedMaterialSlots(StaticMesh);
 	}
 
 #if WITH_EDITORONLY_DATA
 	// Clear the mesh descriptions to free memory, we don't need them anymore since all the meshes have been committed at this point.
-	StaticMesh->ClearMeshDescriptions();
+	StaticMesh->GetPartial<FStaticMeshEditorData>().ClearMeshDescriptions();
 #endif // WITH_EDITORONLY_DATA
 #endif // WITH_EDITOR
 
@@ -1032,11 +1035,11 @@ void UInterchangeStaticMeshFactory::CommitMeshDescriptions(UStaticMesh& StaticMe
 
 	for (int32 LodIndex = 0; LodIndex < LodMeshDescriptions.Num(); ++LodIndex)
 	{
-		FMeshDescription* StaticMeshDescription = StaticMesh.CreateMeshDescription(LodIndex);
+		FMeshDescription* StaticMeshDescription = StaticMesh.GetPartial<FStaticMeshEditorData>().CreateMeshDescription(LodIndex);
 		check(StaticMeshDescription);
 		*StaticMeshDescription = MoveTemp(LodMeshDescriptions[LodIndex]);
 
-		StaticMesh.CommitMeshDescription(LodIndex, CommitMeshDescriptionParams);
+		StaticMesh.GetPartial<FStaticMeshEditorData>().CommitMeshDescription(LodIndex, CommitMeshDescriptionParams);
 	}
 #endif
 }
@@ -1106,7 +1109,7 @@ void UInterchangeStaticMeshFactory::SetupSourceModelsSettings(UStaticMesh& Stati
 	
 	for (int32 LodIndex = 0; LodIndex < FinalLodCount; ++LodIndex)
 	{
-		FStaticMeshSourceModel& SrcModel = StaticMesh.GetSourceModel(LodIndex);
+		FStaticMeshSourceModel& SrcModel = StaticMesh.GetPartial<FStaticMeshEditorData>().GetSourceModel(LodIndex);
 
 		if (!bIsAReimport && !bAutoComputeLODScreenSizes)
 		{

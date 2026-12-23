@@ -6390,14 +6390,8 @@ void UWorld::ReleaseScene()
 {
 	if (Scene)
 	{
-		// Null scenes delete themselves in Release and are never tracked by the Renderer module.
-		const bool bRendererScene = Scene->GetRenderScene() != nullptr;
+		// Release removes the scene from the module that tracks it; removing it here as well would report it removed twice.
 		Scene->Release();
-		if (bRendererScene)
-		{
-			IRendererModule& RendererModule = GetRendererModule();
-			RendererModule.RemoveScene(Scene);
-		}
 		Scene = nullptr;
 	}
 }

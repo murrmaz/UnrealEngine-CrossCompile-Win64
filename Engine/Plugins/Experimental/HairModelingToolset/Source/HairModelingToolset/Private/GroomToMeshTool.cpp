@@ -50,6 +50,7 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshActor.h"
 #include "MeshDescriptionToDynamicMesh.h"
+#include "StaticMeshEditorData.h"
 
 using namespace UE::Geometry;
 
@@ -682,7 +683,7 @@ static bool ExtractStaticMesh(UPrimitiveComponent* Component, int32 LODIndex, co
 		UStaticMesh* StaticMesh = StaticMeshComponent->GetStaticMesh();
 		if (ensure(StaticMesh))
 		{
-			const FMeshDescription* MeshDescription = StaticMesh->GetMeshDescription(LODIndex);
+			const FMeshDescription* MeshDescription = StaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(LODIndex);
 			if (ensure(MeshDescription))
 			{
 				FMeshDescriptionToDynamicMesh Converter;

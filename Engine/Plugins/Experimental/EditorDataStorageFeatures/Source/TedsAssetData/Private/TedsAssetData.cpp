@@ -1159,7 +1159,8 @@ void FTedsAssetData::UpdateActivity()
 				ActivityRow = Database.AddRow(ActivityTable, [this, &Progress](DataStorage::RowHandle Row)
 					{
 						Database.ChangeColumns(Row)
-							.AddData(FTypedElementLabelColumn{ .Label = LOCTEXT("Activity", "Preparing asset data").ToString() }, Progress)
+							.AddData(FTypedElementLabelColumn{ .Label = LOCTEXT("Activity", "Preparing asset data").ToString() },
+								DataStorage::FActivityProgressColumn(Progress))
 							.Commit();
 					});
 			}

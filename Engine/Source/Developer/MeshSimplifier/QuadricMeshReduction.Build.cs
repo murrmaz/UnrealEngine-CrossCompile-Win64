@@ -13,7 +13,7 @@ public class QuadricMeshReduction : ModuleRules
 			{
 				"Core",
 				"CoreUObject",
-				"Engine",
+				"RenderAssets", // MAX_STATIC_TEXCOORDS (Components.h)
 				"RenderCore",
 				"NaniteUtilities",
 				"MeshUtilitiesCommon",
@@ -22,11 +22,8 @@ public class QuadricMeshReduction : ModuleRules
 			}
 		);
 
-        PrivateIncludePathModuleNames.AddRange(
-        new string[] {
-                "MeshReductionInterface",
-             }
-        );
+        // IMeshReduction.h, IMeshReductionModule.h and MeshBuild.h. Headers only: nothing here calls into MeshBuild, so it is no link dependency
+        PrivateIncludePathModuleNames.Add("MeshBuild");
 
         PublicIncludePaths.Add("Developer/MeshSimplifier/Private");
         //PrivateIncludePaths.Add("Developer/MeshSimplifier/Private");

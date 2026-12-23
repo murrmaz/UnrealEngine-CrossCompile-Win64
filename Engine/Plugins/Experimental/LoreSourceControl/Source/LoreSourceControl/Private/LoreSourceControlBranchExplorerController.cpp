@@ -19,12 +19,15 @@
 #include "LoreSourceControlUtils.h"
 #include "LoreSourceControlBranchExplorerHistoryController.h"
 #include "LoreSourceControlBranchExplorerRevisionDetailsController.h"
+#include "LoreSourceControlCompareController.h"
 #include "Internationalization/Culture.h"
 #include "Misc/MessageDialog.h"
 #include "LoreBranchExplorerUserSettings.h"
 #include "Framework/Application/SlateApplication.h"
+#include "Framework/Docking/TabManager.h"
 #include "Framework/Notifications/NotificationManager.h"
 #include "Widgets/Notifications/SNotificationList.h"
+#include "Widgets/SWindow.h"
 #include "Styling/AppStyle.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogLoreBranchExplorer, Log, All);
@@ -1454,6 +1457,80 @@ public:
 		return bResult;
 	}
 
+	virtual bool CanCompareToBranch(const TSharedRef<FLoreBranchExplorerBranchData> InBranch, FText* OutErrorMessage /* = nullptr */) const override
+	{
+		if (CurrentRepositoryRoot.IsEmpty())
+		{
+			return false;
+		}
+
+		if (InBranch->Id == GetBranchId(CurrentRepositoryRoot))
+		{
+			if (OutErrorMessage != nullptr)
+			{
+				*OutErrorMessage = LOCTEXT("CanCompareToBranchCurrent", "Can't compare to the branch you are on.");
+			}
+			return false;
+		}
+
+		if (InBranch->HeadLocal.IsEmpty() && InBranch->HeadRemote.IsEmpty())
+		{
+			if (OutErrorMessage != nullptr)
+			{
+				*OutErrorMessage = LOCTEXT("CanCompareToBranchEmpty", "Can't compare to this branch because it has no revisions.");
+			}
+			return false;
+		}
+
+		return true;
+	}
+
+	virtual void CompareToBranch(const TSharedRef<FLoreBranchExplorerBranchData> InBranch) override
+	{
+		const FString RevisionId = GetCurrentLocalRevisionId(CurrentRepositoryRoot);
+		if (!CanCompareToBranch(InBranch, nullptr) || RevisionId.IsEmpty())
+		{
+			return;
+		}
+
+		// The remote head, as whether the local head is ahead of it or behind it isn't known for another branch, or the local head of a branch that isn't pushed
+		const FString& OtherRevisionId = !InBranch->HeadRemote.IsEmpty() ? InBranch->HeadRemote : InBranch->HeadLocal;
+
+		// A revision is shown as 'branch@number'
+		const auto MakeRevisionText = [this](const FString& InBranchId, const FString& InRevisionId)
+		{
+			// Without a known revision number, the start of the revision id is shown instead
+			const uint64 RevisionNumber = LoreSourceControlCached::GetRevisionNumber(InRevisionId);
+			return FText::Format(LOCTEXT("CompareToBranchRevision", "{0}@{1}"),
+				GetBranchDisplayName(CurrentRepositoryRoot, InBranchId),
+				RevisionNumber != 0
+					? FText::AsNumber(RevisionNumber, &FNumberFormattingOptions::DefaultNoGrouping())
+					: FText::FromString(InRevisionId.Left(6) + TEXT("...")));
+		};
+
+		// The other branch is shown first, as the left side of a diff, and the window fills in as the revision data arrives
+		TSharedRef<SWindow> Window = SNew(SWindow)
+			.Title(FText::Format(LOCTEXT("CompareToBranchWindowTitle", "Changes between {0} and {1}"),
+				MakeRevisionText(InBranch->Id, OtherRevisionId),
+				MakeRevisionText(GetLocalBranchId(CurrentRepositoryRoot), RevisionId)))
+			.ClientSize(FVector2f(550.f, 600.f))
+			.SupportsMinimize(false)
+			[
+				ILoreSourceControlSlateModule::Get().MakeCompareWidget(
+					LoreSourceControlCompare::Make(CurrentRepositoryRoot, RevisionId, OtherRevisionId)
+				).ToSharedRef()
+			];
+
+		if (TSharedPtr<SWindow> RootWindow = FGlobalTabmanager::Get()->GetRootWindow())
+		{
+			FSlateApplication::Get().AddWindowAsNativeChild(Window, RootWindow.ToSharedRef());
+		}
+		else
+		{
+			FSlateApplication::Get().AddWindow(Window);
+		}
+	}
+
 	virtual bool CanMergeBranch(const TSharedPtr<FLoreBranchExplorerBranchData> InMergingBranch, FText* OutErrorMessage /* = nullptr */) const override
 	{
 		if (CurrentRepositoryRoot.IsEmpty())
@@ -1581,7 +1658,7 @@ public:
 		{
 			if (OutErrorMessage != nullptr)
 			{
-				*OutErrorMessage = LOCTEXT("CanArchiveBranchAlreadyArchived", "Branch is already archived.");
+				*OutErrorMessage = LOCTEXT("CanArchiveBranchAlreadyArchived", "Can't archive branch again.");
 			}
 			return false;
 		}
@@ -1592,7 +1669,7 @@ public:
 		{
 			if (OutErrorMessage != nullptr)
 			{
-				*OutErrorMessage = FText::Format(LOCTEXT("CanArchiveBranchMain", "Branch '{0}' cannot be archived."), FText::FromString(DefaultBranchName));
+				*OutErrorMessage = FText::Format(LOCTEXT("CanArchiveBranchMain", "Can't archive branch '{0}'."), FText::FromString(DefaultBranchName));
 			}
 			return false;
 		}

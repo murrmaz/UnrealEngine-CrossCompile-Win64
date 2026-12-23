@@ -19,6 +19,7 @@
 #include "Materials/MaterialInstance.h"
 #include "ObjectTools.h"
 #include "PhysicsEngine/BodySetup.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshEditorSubsystemHelpers.h"
 #include "StaticMeshEngineData.h"
 #include "StaticMeshOperations.h"
@@ -290,7 +291,7 @@ void UDataprepOperationsLibrary::SetMaterial( const TArray< UObject* >& Selected
 void UDataprepOperationsLibrary::SetLODGroup( const TArray<UObject*>& SelectedObjects, FName& LODGroupName, TArray<UObject*>& ModifiedObjects )
 {
 	TArray<FName> LODGroupNames;
-	UStaticMesh::GetLODGroups( LODGroupNames );
+	FStaticMeshEditorData::GetLODGroups( LODGroupNames );
 
 	if ( LODGroupNames.Find( LODGroupName ) != INDEX_NONE )
 	{
@@ -301,7 +302,7 @@ void UDataprepOperationsLibrary::SetLODGroup( const TArray<UObject*>& SelectedOb
 		{
 			if(StaticMesh)
 			{
-				StaticMesh->SetLODGroup( LODGroupName, false);
+				StaticMesh->GetPartial<FStaticMeshEditorData>().SetLODGroup( LODGroupName, false);
 				ModifiedObjects.Add( StaticMesh );
 			}
 		}
@@ -629,19 +630,19 @@ void UDataprepOperationsLibrary::FlipFaces(const TSet< UStaticMesh* >& StaticMes
 {
 	for (UStaticMesh* StaticMesh : StaticMeshes)
 	{
-		if (nullptr == StaticMesh || !StaticMesh->IsMeshDescriptionValid(0))
+		if (nullptr == StaticMesh || !StaticMesh->GetPartial<FStaticMeshEditorData>().IsMeshDescriptionValid(0))
 		{
 			continue;
 		}
 
-		FMeshDescription* MeshDescription = StaticMesh->GetMeshDescription(0);
+		FMeshDescription* MeshDescription = StaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0);
 
 		UStaticMesh::FCommitMeshDescriptionParams Params;
 		Params.bMarkPackageDirty = false;
 		Params.bUseHashAsGuid = true;
 
 		FStaticMeshOperations::FlipPolygons(*MeshDescription);
-		StaticMesh->CommitMeshDescription(0, Params);
+		StaticMesh->GetPartial<FStaticMeshEditorData>().CommitMeshDescription(0, Params);
 	}
 }
 

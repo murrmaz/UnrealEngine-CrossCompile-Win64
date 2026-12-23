@@ -8,6 +8,7 @@
 #include "Engine/StaticMeshSourceData.h"
 #include "Editor.h"
 #include "Components/StaticMeshComponent.h"
+#include "StaticMeshEditorData.h"
 
 USetHighPrecisionOnMesh::USetHighPrecisionOnMesh()
 {
@@ -42,7 +43,7 @@ void USetHighPrecisionOnMesh::Execute()
 		AddObjectToTransaction(StaticMesh);
 		for (int32 LODIndex = 0; LODIndex < StaticMesh->GetNumLODs(); LODIndex++)
 		{
-			FMeshBuildSettings& LODBuildSettings = StaticMesh->GetSourceModel(LODIndex).BuildSettings;
+			FMeshBuildSettings& LODBuildSettings = StaticMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(LODIndex).BuildSettings;
 			LODBuildSettings.bUseHighPrecisionTangentBasis=bHighPrecisionTangent;
 			LODBuildSettings.bUseFullPrecisionUVs=bHighPrecisionUV;
 			StaticMesh->PostEditChange();

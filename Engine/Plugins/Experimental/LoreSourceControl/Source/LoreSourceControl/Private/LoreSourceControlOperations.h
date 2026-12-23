@@ -675,7 +675,7 @@ public:
 class FLoreInvokeWorker : public FLoreTimedWorker<>
 {
 public:
-	virtual ~FLoreInvokeWorker() {}
+	virtual ~FLoreInvokeWorker() = default;
 	/** ILoreSourceControlWorker interface */
 	virtual FName GetName() const override;
 	virtual void PreExecuteRepository(const FRepositoryInputContext& InContext, FRepositoryOutputContext& OutContext) override;
@@ -687,7 +687,7 @@ public:
 class FLoreBranchListWorker : public FLoreTimedWorker<FRepositoryOutputContextBranchList>
 {
 public:
-	virtual ~FLoreBranchListWorker() {}
+	virtual ~FLoreBranchListWorker() = default;
 	/** ILoreSourceControlWorker interface */
 	virtual FName GetName() const override;
 	virtual void PreExecuteRepository(const FRepositoryInputContext& InContext, FRepositoryOutputContext& OutContext) override;
@@ -700,7 +700,7 @@ public:
 class FLoreBranchInfoWorker : public FLoreTimedWorker<FRepositoryOutputContextBranchInfo>
 {
 public:
-	virtual ~FLoreBranchInfoWorker() {}
+	virtual ~FLoreBranchInfoWorker() = default;
 	/** ILoreSourceControlWorker interface */
 	virtual FName GetName() const override;
 	virtual void PreExecuteRepository(const FRepositoryInputContext& InContext, FRepositoryOutputContext& OutContext) override;
@@ -714,7 +714,7 @@ public:
 class FLoreBranchCreateWorker : public FLoreTimedWorker<FRepositoryOutputContextWithStates>
 {
 public:
-	virtual ~FLoreBranchCreateWorker() {}
+	virtual ~FLoreBranchCreateWorker() = default;
 	/** ILoreSourceControlWorker interface */
 	virtual FName GetName() const override;
 	virtual void PreExecuteRepository(const FRepositoryInputContext& InContext, FRepositoryOutputContext& OutContext) override;
@@ -726,7 +726,7 @@ public:
 class FLoreBranchSwitchWorker : public FLoreTimedWorker<FRepositoryOutputContextWithStates>
 {
 public:
-	virtual ~FLoreBranchSwitchWorker() {}
+	virtual ~FLoreBranchSwitchWorker() = default;
 	/** ILoreSourceControlWorker interface */
 	virtual FName GetName() const override;
 	virtual void PreExecuteRepository(const FRepositoryInputContext& InContext, FRepositoryOutputContext& OutContext) override;
@@ -738,7 +738,7 @@ public:
 class FLoreBranchSwitchPreviewWorker : public FLoreTimedWorker<FRepositoryOutputContextDefault>
 {
 public:
-	virtual ~FLoreBranchSwitchPreviewWorker() {}
+	virtual ~FLoreBranchSwitchPreviewWorker() = default;
 	/** ILoreSourceControlWorker interface */
 	virtual FName GetName() const override;
 	virtual void PreExecuteRepository(const FRepositoryInputContext& InContext, FRepositoryOutputContext& OutContext) override;
@@ -752,7 +752,7 @@ public:
 class FLoreBranchMergeWorker : public FLoreTimedWorker<FRepositoryOutputContextWithStates>
 {
 public:
-	virtual ~FLoreBranchMergeWorker() {}
+	virtual ~FLoreBranchMergeWorker() = default;
 	/** ILoreSourceControlWorker interface */
 	virtual FName GetName() const override;
 	virtual void PreExecuteRepository(const FRepositoryInputContext& InContext, FRepositoryOutputContext& OutContext) override;
@@ -764,7 +764,7 @@ public:
 class FLoreBranchMergePreviewWorker : public FLoreTimedWorker<FRepositoryOutputContextDefault>
 {
 public:
-	virtual ~FLoreBranchMergePreviewWorker() {}
+	virtual ~FLoreBranchMergePreviewWorker() = default;
 	/** ILoreSourceControlWorker interface */
 	virtual FName GetName() const override;
 	virtual void PreExecuteRepository(const FRepositoryInputContext& InContext, FRepositoryOutputContext& OutContext) override;
@@ -779,7 +779,7 @@ class FLoreDownloadFileWorker : public FLoreTimedWorker<FRepositoryOutputContext
 {
 public:
 	FLoreDownloadFileWorker() { bCanExecuteInParallel = true; bCanAutoMultiplexAll = true; };
-	virtual ~FLoreDownloadFileWorker() {}
+	virtual ~FLoreDownloadFileWorker() = default;
 	/** ILoreSourceControlWorker interface */
 	virtual FName GetName() const override;
 	virtual void PreExecuteRepository(const FRepositoryInputContext& InContext, FRepositoryOutputContext& OutContext) override;
@@ -787,4 +787,17 @@ public:
 	virtual bool PostExecuteRepository(const FRepositoryInputContext& InContext, FRepositoryOutputContext& OutContext) override;
 	/** FLoreTimedWorker interface */
 	virtual void MergeToOperation(class FLoreSourceControlCommand& InCommand, FRepositoryContextMap& InContexts) override;
+};
+
+/** Write a revision of each file over its local copy (FLoreWrite op). */
+class FLoreWriteWorker : public FLoreTimedWorker<FRepositoryOutputContextWithStates>
+{
+public:
+	FLoreWriteWorker() { bCanAutoMultiplexAll = true; };
+	virtual ~FLoreWriteWorker() = default;
+	/** ILoreSourceControlWorker interface */
+	virtual FName GetName() const override;
+	virtual void PreExecuteRepository(const FRepositoryInputContext& InContext, FRepositoryOutputContext& OutContext) override;
+	virtual bool ExecuteRepository(const FRepositoryInputContext& InContext, FRepositoryOutputContext& OutContext) override;
+	virtual bool PostExecuteRepository(const FRepositoryInputContext& InContext, FRepositoryOutputContext& OutContext) override;
 };

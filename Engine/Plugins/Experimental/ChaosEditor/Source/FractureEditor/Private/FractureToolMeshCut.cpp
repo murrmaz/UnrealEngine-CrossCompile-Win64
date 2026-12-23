@@ -16,6 +16,7 @@
 #include "Engine/StaticMesh.h"
 #include "Components/StaticMeshComponent.h"
 #include "FractureToolBackgroundTask.h"
+#include "StaticMeshEditorData.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(FractureToolMeshCut)
 
@@ -332,7 +333,7 @@ int32 UFractureToolMeshCut::ExecuteFracture(const FFractureToolContext& Fracture
 		{
 			GenerateMeshTransforms(FractureContext, MeshCutOp->MeshTransforms);
 		}
-		FMeshDescription* MeshDescription = LocalCutSettings->CuttingActor.Get()->GetStaticMeshComponent()->GetStaticMesh()->GetMeshDescription(0);
+		FMeshDescription* MeshDescription = LocalCutSettings->CuttingActor.Get()->GetStaticMeshComponent()->GetStaticMesh()->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0);
 		MeshCutOp->CuttingMesh = ConvertMeshDescriptionToCuttingDynamicMesh(MeshDescription, FractureContext.GetGeometryCollection()->NumUVLayers());
 
 		int Result = RunCancellableGeometryCollectionOp<FMeshFractureOp>(*(FractureContext.GetGeometryCollection()),

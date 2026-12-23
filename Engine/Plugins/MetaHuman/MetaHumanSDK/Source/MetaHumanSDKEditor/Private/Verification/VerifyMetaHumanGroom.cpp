@@ -17,6 +17,7 @@
 #include "Misc/RuntimeErrors.h"
 #include "Spatial/MeshAABBTree3.h"
 #include "StaticMeshAttributes.h"
+#include "StaticMeshEditorData.h"
 #include "Algo/AnyOf.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(VerifyMetaHumanGroom)
@@ -43,7 +44,7 @@ bool VerifyMeshUVs(const UStaticMesh* Mesh)
 {
 	// Check we have at least one lod and one UV channel as part of the data
 	constexpr uint32 LodIndexZero = 0;
-	if (Mesh->GetNumLODs() && Mesh->GetNumUVChannels(LodIndexZero))
+	if (Mesh->GetNumLODs() && Mesh->GetPartial<FStaticMeshEditorData>().GetNumUVChannels(LodIndexZero))
 	{
 		// Simple check that the values aren't all (0,0)
 		const FStaticMeshVertexBuffer& Buffer = Mesh->GetRenderData()->LODResources[LodIndexZero].VertexBuffers.StaticMeshVertexBuffer;
@@ -221,7 +222,7 @@ UStaticMesh* GetTemplateHeadMesh()
 	{
 		constexpr uint32 LodIndexZero = 0;
 		// Check the template has the data we expect
-		FMeshDescription* MeshDescription = Template->GetMeshDescription(LodIndexZero);
+		FMeshDescription* MeshDescription = Template->GetPartial<FStaticMeshEditorData>().GetMeshDescription(LodIndexZero);
 		if (MeshDescription && MeshDescription->GetNumUVElementChannels())
 		{
 			return Template;
@@ -296,7 +297,7 @@ USkeletalMesh* VerifyGroomingMesh(const UGroomBindingAsset* GroomBindingAsset, F
 		Report->AddError({LOCTEXT("InternalErrorLoadingTemplate", "Internal error. Failed to load a valid template mesh for topology checks.")});
 		return nullptr;
 	}
-	const FMeshDescription* TemplateMeshDescription = TemplateMesh->GetMeshDescription(LodIndexZero);
+	const FMeshDescription* TemplateMeshDescription = TemplateMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(LodIndexZero);
 	check(TemplateMeshDescription);
 
 	// Minimum allowable deviation from the template (in UV-space) for vertices in the mesh we are checking

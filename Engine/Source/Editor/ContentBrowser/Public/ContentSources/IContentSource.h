@@ -27,6 +27,7 @@
 class FMenuBuilder;
 class SWidget;
 struct FAssetData;
+struct FCollectionRef;
 
 namespace UE::Editor::ContentBrowser
 {
@@ -244,6 +245,36 @@ namespace UE::Editor::ContentBrowser
 			return FString();
 		}
 
+		// Returns the rows of the items of the content source in the static collection. Leaves out a line of the collection which names no
+		// row of the content source. The view reads the collection again on an update event of the collection, and on OnItemsChanged with
+		// no row, so broadcast OnItemsChanged with no row when a line of the collection gets its row after the update event
+		UE_INTERNAL virtual TArray<DataStorage::RowHandle> GetRowsInCollection(const FCollectionRef& Collection) const
+		{
+			return {};
+		}
+
+		// Adds the items of the given rows to the static collection, and leaves out a row which a collection cannot hold. Returns true if the
+		// collection changed, else false with OutError set when the collection gives an error or can hold none of the rows. The default holds
+		// no row in a collection, and returns false with no error
+		UE_INTERNAL virtual bool AddRowsToCollection(const FCollectionRef& Collection, TConstArrayView<DataStorage::RowHandle> Rows, int32* OutNumAdded = nullptr, FText* OutError = nullptr) const
+		{
+			return false;
+		}
+
+		// Removes the items of the given rows from the static collection, and leaves out a row which a collection cannot hold. Returns true if
+		// the collection changed, else false with OutError set when the collection gives an error or can hold none of the rows. The default holds
+		// no row in a collection, and returns false with no error
+		UE_INTERNAL virtual bool RemoveRowsFromCollection(const FCollectionRef& Collection, TConstArrayView<DataStorage::RowHandle> Rows, int32* OutNumRemoved = nullptr, FText* OutError = nullptr) const
+		{
+			return false;
+		}
+
+		// Returns the search which the view shows for the dynamic collection, or unset to show its saved search as it is
+		UE_INTERNAL virtual TOptional<FString> GetSearchTextOfCollection(const FCollectionRef& Collection) const
+		{
+			return {};
+		}
+
 		// The content sources bar puts a separator between consecutive sources of different groups
 		UE_INTERNAL virtual FName GetSourceBarGroup() const
 		{
@@ -278,8 +309,9 @@ namespace UE::Editor::ContentBrowser
 			return nullptr;
 		}
 
-		// Returns the filter of the query Key:Value, such as "type:material" for the key "type" and the value "material", or unset for a
-		// key or a value which the content source does not know. A value can be one which GetQuerySuggestions does not list
+		// Returns the filter of the query Key:Value or Key=Value, such as "type:material" for the key "type" and the value "material", or unset
+		// for a key which the content source does not know. For a known key with an unknown value, it can return a filter which matches no
+		// row, or unset. A value can be one which GetQuerySuggestions does not list
 		UE_INTERNAL virtual TOptional<FSearchFilter> MakeSearchFilter(FStringView Key, FStringView Value) const
 		{
 			return {};

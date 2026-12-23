@@ -471,10 +471,22 @@ namespace UE::Editor::DataStorage::Queries
 		inline void AddRemoveColumns(FRowHandleArrayView Rows, TConstArrayView<const UScriptStruct*> ZeroInitializedColumnsToAdd, TConstArrayView<const UScriptStruct*> ColumnsToRemove) override;
 		inline void AddRemoveColumns(FRowHandleArrayView Rows, TArrayView<FColumnCreationInfo> DataColumnsToAdd, TConstArrayView<const UScriptStruct*> ColumnsToRemove) override;
 		inline void AddRemoveColumns(FRowHandleArrayView Rows, TArrayView<FColumnCreationInfo> DataColumnsToAdd, TConstArrayView<const UScriptStruct*> ZeroInitializedColumnsToAdd, TConstArrayView<const UScriptStruct*> ColumnsToRemove) override;
+		inline void AddColumns(RowHandle Row, TConstArrayView<const UScriptStruct*> ZeroInitializedColumns, TConstArrayView<FRelationToCreate> RelationsToCreate) override;
+		inline void AddColumns(RowHandle Row, TArrayView<FColumnCreationInfo> DataColumns, TConstArrayView<const UScriptStruct*> ZeroInitializedColumns, TConstArrayView<FRelationToCreate> RelationsToCreate) override;
+		inline void AddColumns(FRowHandleArrayView Rows, TConstArrayView<const UScriptStruct*> ZeroInitializedColumns, TConstArrayView<FRelationToCreate> RelationsToCreate) override;
+		inline void AddColumns(FRowHandleArrayView Rows, TArrayView<FColumnCreationInfo> DataColumns, TConstArrayView<const UScriptStruct*> ZeroInitializedColumns, TConstArrayView<FRelationToCreate> RelationsToCreate) override;
+		inline void AddRemoveColumns(RowHandle Row, TConstArrayView<const UScriptStruct*> ZeroInitializedColumnsToAdd, TConstArrayView<const UScriptStruct*> ColumnsToRemove, TConstArrayView<FRelationToLeave> RelationsToLeave, TConstArrayView<FRelationToCreate> RelationsToCreate) override;
+		inline void AddRemoveColumns(RowHandle Row, TArrayView<FColumnCreationInfo> DataColumnsToAdd, TConstArrayView<const UScriptStruct*> ZeroInitializedColumnsToAdd, TConstArrayView<const UScriptStruct*> ColumnsToRemove, TConstArrayView<FRelationToLeave> RelationsToLeave, TConstArrayView<FRelationToCreate> RelationsToCreate) override;
+		inline void AddRemoveColumns(FRowHandleArrayView Rows, TConstArrayView<const UScriptStruct*> ZeroInitializedColumnsToAdd, TConstArrayView<const UScriptStruct*> ColumnsToRemove, TConstArrayView<FRelationToLeave> RelationsToLeave, TConstArrayView<FRelationToCreate> RelationsToCreate) override;
+		inline void AddRemoveColumns(FRowHandleArrayView Rows, TArrayView<FColumnCreationInfo> DataColumnsToAdd, TConstArrayView<const UScriptStruct*> ZeroInitializedColumnsToAdd, TConstArrayView<const UScriptStruct*> ColumnsToRemove, TConstArrayView<FRelationToLeave> RelationsToLeave, TConstArrayView<FRelationToCreate> RelationsToCreate) override;
 		inline FBuilderScope CreateBuilderScope(RowHandle Row) override;
 		inline FBatchBuilderScope CreateBuilderScope(FRowHandleArrayView Rows) override;
 		inline FBuilderScope CreateStagedBuilderScope(RowHandle Row) override;
 		inline FBatchBuilderScope CreateStagedBuilderScope(FRowHandleArrayView Rows) override;
+		inline RelationTypeHandle FindRelationType(const FName& RelationName) const override;
+		inline const UScriptStruct* GetRelationTag(RelationTypeHandle Type) const override;
+		inline const UScriptStruct* GetRelationSubjectChangedColumn(RelationTypeHandle Type) const override;
+		inline const UScriptStruct* GetRelationObjectChangedColumn(RelationTypeHandle Type) const override;
 
 		inline RowHandle ReserveRow() override;
 

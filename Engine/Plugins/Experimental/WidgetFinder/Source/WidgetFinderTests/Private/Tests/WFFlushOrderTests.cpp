@@ -1,0 +1,411 @@
+// Copyright Epic Games, Inc. All Rights Reserved.
+// Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
+
+#include "Containers/Array.h"
+#include "Containers/UnrealString.h"
+#include "CoreTypes.h"
+#include "CQTest.h"
+#include "Framework/Application/SlateApplication.h"
+#include "HAL/IConsoleManager.h"
+#include "HAL/PlatformProcess.h"
+#include "Internationalization/Text.h"
+#include "Layout/Visibility.h"
+#include "Math/Vector2D.h"
+#include "Misc/Timespan.h"
+#include "Shared/WFTestScope.h"
+#include "Templates/SharedPointer.h"
+#include "Types/ISlateMetaData.h"
+#include "WFTags.h"
+#include "WFTypes.h"
+#include "Widgets/InvalidateWidgetReason.h"
+#include "Widgets/Layout/SBox.h"
+#include "Widgets/SBoxPanel.h"
+#include "Widgets/SWindow.h"
+#include "Widgets/Text/STextBlock.h"
+
+namespace UE::WidgetFinderTests::FlushOrder
+{
+	inline const TCHAR* FlushOrderWindowTitle = TEXT("WidgetFinderFlushOrderTestWindow");
+	inline const TCHAR* FlushBudgetVariableName = TEXT("WidgetFinder.FlushBudgetSeconds");
+	inline const TCHAR* FlushBudgetFrameFractionVariableName = TEXT("WidgetFinder.FlushBudgetFrameFraction");
+
+	/** A budget that any row written spends, so a flush stores one row. */
+	inline constexpr float OneRowBudgetSeconds = 1.0e-7f;
+
+	/** No budget: a flush reads everything that waits. */
+	inline constexpr float UnlimitedBudgetSeconds = 0.f;
+
+	/**
+	 * Stored widgets to read again, one flush each at the test's budget.
+	 * Few, since a flush is a frame and an unattended editor can take over a second per frame.
+	 */
+	inline constexpr int32 NumKnownLabels = 10;
+
+	/** A frame made this long is slow next to what reading the labels takes, so its share covers them all. */
+	inline constexpr float SlowFrameSeconds = 0.02f;
+
+	/**
+	 * What a budgeted flush reads first, what it leaves for the next ones, and how much it reads after a slow
+	 * frame. A toolbar rebuild replaces a few widgets while it invalidates thousands of stored ones, and the
+	 * replaced ones have no rows until a flush reaches them. Also which children a child order report has read.
+	 */
+	TEST_CLASS_WITH_FLAGS(WidgetFinderFlushOrder, "Editor.WidgetFinder.FlushOrder", WidgetFinderTestFlags)
+	{
+		FTestScope Scope;
+		TSharedPtr<SWindow> Window;
+		TSharedPtr<SVerticalBox> Box;
+		TArray<TSharedPtr<STextBlock>> KnownLabels;
+		TSharedPtr<STextBlock> ChangedByRead;
+		TSharedPtr<STextBlock> Reader;
+		TSharedPtr<STextBlock> MovedLabel;
+		TSharedPtr<SBox> Wrapper;
+		TSharedPtr<SBox> IgnoredParent;
+		int32 WaitingAfterFirstRead = 0;
+		float SavedFlushBudget = 0.f;
+		float SavedFlushBudgetFrameFraction = 0.f;
+		bool bFlushBudgetChanged = false;
+
+		static int32 Count(const TCHAR* Inner)
+		{
+			return RunQuery(FString::Printf(TEXT("and(windowtitle(%s), %s)"), FlushOrderWindowTitle, Inner)).TotalMatchCount;
+		}
+
+		/** Gives flushes BudgetSeconds, or FrameFraction of the last frame's time when that is more. False when a variable is missing. */
+		bool SetFlushBudget(float BudgetSeconds, float FrameFraction)
+		{
+			IConsoleVariable* Budget = IConsoleManager::Get().FindConsoleVariable(FlushBudgetVariableName);
+			IConsoleVariable* FrameFractionVariable = IConsoleManager::Get().FindConsoleVariable(FlushBudgetFrameFractionVariableName);
+			if (Budget == nullptr || FrameFractionVariable == nullptr)
+			{
+				return false;
+			}
+
+			SavedFlushBudget = Budget->GetFloat();
+			SavedFlushBudgetFrameFraction = FrameFractionVariable->GetFloat();
+			Budget->SetWithCurrentPriority(BudgetSeconds);
+			FrameFractionVariable->SetWithCurrentPriority(FrameFraction);
+			bFlushBudgetChanged = true;
+			return true;
+		}
+
+		void SetKnownLabelsText(const TCHAR* Text)
+		{
+			for (const TSharedPtr<STextBlock>& Label : KnownLabels)
+			{
+				Label->SetText(FText::FromString(Text));
+			}
+		}
+
+		BEFORE_EACH()
+		{
+			Scope.Setup();
+
+			Box = SNew(SVerticalBox);
+			KnownLabels.Reserve(NumKnownLabels);
+			for (int32 Index = 0; Index < NumKnownLabels; ++Index)
+			{
+				TSharedRef<STextBlock> Label = SNew(STextBlock).Text(FText::FromString(TEXT("WFKnownBefore")));
+				Box->AddSlot().AutoHeight()[Label];
+				KnownLabels.Add(Label);
+			}
+			Window = SNew(SWindow)
+				.Title(FText::FromString(FlushOrderWindowTitle))
+				.ClientSize(FVector2f(300.f, 400.f))
+				[
+					Box.ToSharedRef()
+				];
+			FSlateApplication::Get().AddWindow(Window.ToSharedRef());
+			TickSlate();
+		}
+
+		AFTER_EACH()
+		{
+			if (bFlushBudgetChanged)
+			{
+				IConsoleManager::Get().FindConsoleVariable(FlushBudgetVariableName)->SetWithCurrentPriority(SavedFlushBudget);
+				IConsoleManager::Get().FindConsoleVariable(FlushBudgetFrameFractionVariableName)->SetWithCurrentPriority(SavedFlushBudgetFrameFraction);
+				bFlushBudgetChanged = false;
+			}
+			KnownLabels.Reset();
+			ChangedByRead.Reset();
+			Reader.Reset();
+			IgnoredParent.Reset();
+			Wrapper.Reset();
+			MovedLabel.Reset();
+			Box.Reset();
+			if (Window.IsValid())
+			{
+				Window->RequestDestroyWindow();
+				Window.Reset();
+			}
+			Scope.TearDown();
+		}
+
+		/**
+		 * The known labels are invalidated first and the new one is seen when it paints, as in any frame.
+		 * With a budget of one row per flush, the new label must not wait for the known ones.
+		 */
+		TEST_METHOD(NewWidgetBehindInvalidatedKnownOnes_IsStoredFirst)
+		{
+			if (SkipWithoutPainting(*TestRunner))
+			{
+				return;
+			}
+
+			TestCommandBuilder
+				.Until([]()
+				{
+					TickSlate();
+					return Count(TEXT("text(WFKnownBefore)")) == NumKnownLabels;
+				}, FTimespan::FromSeconds(10.0))
+				.Then([this]()
+				{
+					ASSERT_THAT(IsTrue(SetFlushBudget(OneRowBudgetSeconds, 0.f), TEXT("The flush budget variables exist")));
+
+					SetKnownLabelsText(TEXT("WFKnownAfter"));
+					Box->AddSlot().AutoHeight()
+					[
+						SNew(STextBlock).Text(FText::FromString(TEXT("WFNewcomer")))
+					];
+				})
+				// Also ends once every known label was read again, so a new label stored last fails the check below,
+				// not this wait.
+				.Until([]()
+				{
+					TickSlate();
+					return Count(TEXT("text(WFNewcomer)")) == 1 || Count(TEXT("text(WFKnownBefore)")) == 0;
+				}, FTimespan::FromSeconds(60.0))
+				.Then([this]()
+				{
+					const int32 StillWaiting = Count(TEXT("text(WFKnownBefore)"));
+					ASSERT_THAT(AreEqual(1, Count(TEXT("text(WFNewcomer)")), TEXT("The new label is stored")));
+					ASSERT_THAT(IsTrue(StillWaiting > NumKnownLabels / 2,
+						*FString::Printf(TEXT("Most known labels still wait to be read again once the new one is stored (%d of %d)"), StillWaiting, NumKnownLabels)));
+				});
+		}
+
+		/**
+		 * The labels change again while flushes are still working through their first change, some read
+		 * already and some not. Each one must end up with its last text, read or not when it changed again.
+		 */
+		TEST_METHOD(WidgetsChangedAgainWhileStillPending_EndUpWithTheirLastState)
+		{
+			if (SkipWithoutPainting(*TestRunner))
+			{
+				return;
+			}
+
+			TestCommandBuilder
+				.Until([]()
+				{
+					TickSlate();
+					return Count(TEXT("text(WFKnownBefore)")) == NumKnownLabels;
+				}, FTimespan::FromSeconds(10.0))
+				.Then([this]()
+				{
+					ASSERT_THAT(IsTrue(SetFlushBudget(OneRowBudgetSeconds, 0.f), TEXT("The flush budget variables exist")));
+					SetKnownLabelsText(TEXT("WFKnownAfter"));
+				})
+				.Until([]()
+				{
+					TickSlate();
+					return Count(TEXT("text(WFKnownAfter)")) > 0;
+				}, FTimespan::FromSeconds(60.0))
+				.Then([this]()
+				{
+					const int32 StillWaiting = Count(TEXT("text(WFKnownBefore)"));
+					ASSERT_THAT(IsTrue(StillWaiting > 0,
+						*FString::Printf(TEXT("Some labels still wait for their first change to be read (%d of %d)"), StillWaiting, NumKnownLabels)));
+					SetKnownLabelsText(TEXT("WFKnownLast"));
+				})
+				.Until([]()
+				{
+					TickSlate();
+					return Count(TEXT("text(WFKnownLast)")) == NumKnownLabels;
+				}, FTimespan::FromSeconds(60.0))
+				.Then([this]()
+				{
+					ASSERT_THAT(AreEqual(NumKnownLabels, Count(TEXT("text(WFKnownLast)")), TEXT("Every label is stored with its last text")));
+					ASSERT_THAT(AreEqual(0, Count(TEXT("text(WFKnownBefore)")) + Count(TEXT("text(WFKnownAfter)")), TEXT("No label is left with an earlier text")));
+				});
+		}
+
+		/**
+		 * Reading a widget can change another one, here through a tooltip text, which is evaluated when it is read.
+		 * The label hidden that way was read just before by the same flush, and must be read again.
+		 * Hidden and not given another text: a text block reports a new text again when it is next laid out, and
+		 * that second report would make up for a first one that was lost.
+		 */
+		TEST_METHOD(WidgetChangedByTheReadOfAnother_IsReadAgain)
+		{
+			if (SkipWithoutPainting(*TestRunner))
+			{
+				return;
+			}
+
+			// Off until both labels are stored: a tooltip text is also evaluated once when it is bound.
+			const TSharedRef<bool> bReadChangesLabel = MakeShared<bool>(false);
+
+			TestCommandBuilder
+				.Until([]()
+				{
+					TickSlate();
+					return Count(TEXT("text(WFKnownBefore)")) == NumKnownLabels;
+				}, FTimespan::FromSeconds(10.0))
+				.Then([this, bReadChangesLabel]()
+				{
+					ChangedByRead = SNew(STextBlock).Text(FText::FromString(TEXT("WFChangedByRead")));
+					Reader = SNew(STextBlock)
+						.Text(FText::FromString(TEXT("WFReader")))
+						.ToolTipText_Lambda([WeakChanged = ChangedByRead.ToWeakPtr(), bReadChangesLabel]()
+						{
+							const TSharedPtr<STextBlock> Changed = WeakChanged.Pin();
+							if (!*bReadChangesLabel || !Changed.IsValid())
+							{
+								return FText::FromString(TEXT("WFReaderTip"));
+							}
+							Changed->SetVisibility(EVisibility::Hidden);
+							return FText::FromString(TEXT("WFReaderTipRead"));
+						});
+					Box->AddSlot().AutoHeight()[ChangedByRead.ToSharedRef()];
+					Box->AddSlot().AutoHeight()[Reader.ToSharedRef()];
+				})
+				.Until([]()
+				{
+					TickSlate();
+					return Count(TEXT("and(text(WFChangedByRead), visible(true))")) == 1 && Count(TEXT("tooltiptext(WFReaderTip)")) == 1;
+				}, FTimespan::FromSeconds(10.0))
+				.Then([this, bReadChangesLabel]()
+				{
+					// Reported in the order they are read in and with no budget, so one flush reads the label, then
+					// the reader that hides it. Read by two flushes, the label would be read again whatever the cache does.
+					ASSERT_THAT(IsTrue(SetFlushBudget(UnlimitedBudgetSeconds, 0.f), TEXT("The flush budget variables exist")));
+					*bReadChangesLabel = true;
+					ChangedByRead->Invalidate(EInvalidateWidgetReason::Paint);
+					Reader->Invalidate(EInvalidateWidgetReason::Paint);
+				})
+				.Until([]()
+				{
+					TickSlate();
+					return Count(TEXT("tooltiptext(WFReaderTipRead)")) == 1;
+				}, FTimespan::FromSeconds(10.0))
+				.Then([this]()
+				{
+					// Queued behind the label when its report was heard, so once these are stored its turn has passed.
+					SetKnownLabelsText(TEXT("WFKnownAfter"));
+				})
+				.Until([]()
+				{
+					TickSlate();
+					return Count(TEXT("text(WFKnownAfter)")) == NumKnownLabels;
+				}, FTimespan::FromSeconds(10.0))
+				.Then([this]()
+				{
+					ASSERT_THAT(AreEqual(1, Count(TEXT("and(text(WFChangedByRead), visible(false))")), TEXT("The label is stored as hidden, as the reader's read left it")));
+				});
+		}
+
+		/**
+		 * A stored label goes into a wrapper that never painted, then the wrapper into a subtree the finder
+		 * ignores, in no window. Nothing reports the label itself, so its row only goes when the ignored
+		 * parent's child order has the wrapper read, never painted as it is.
+		 */
+		TEST_METHOD(StoredWidgetMovedIntoIgnoredSubtree_LosesItsRow)
+		{
+			if (SkipWithoutPainting(*TestRunner))
+			{
+				return;
+			}
+
+			TestCommandBuilder
+				.Until([]()
+				{
+					TickSlate();
+					return Count(TEXT("text(WFKnownBefore)")) == NumKnownLabels;
+				}, FTimespan::FromSeconds(10.0))
+				.Then([this]()
+				{
+					MovedLabel = SNew(STextBlock).Text(FText::FromString(TEXT("WFMovedLabel")));
+					Box->AddSlot().AutoHeight()[MovedLabel.ToSharedRef()];
+				})
+				.Until([]()
+				{
+					TickSlate();
+					return Count(TEXT("text(WFMovedLabel)")) == 1;
+				}, FTimespan::FromSeconds(10.0))
+				.Then([this]()
+				{
+					Box->RemoveSlot(MovedLabel.ToSharedRef());
+					Wrapper = SNew(SBox);
+					Wrapper->SetContent(MovedLabel.ToSharedRef());
+
+					// Queued behind the two child orders, so once these are stored the move was read.
+					SetKnownLabelsText(TEXT("WFKnownMoved"));
+				})
+				.Until([]()
+				{
+					TickSlate();
+					return Count(TEXT("text(WFKnownMoved)")) == NumKnownLabels;
+				}, FTimespan::FromSeconds(10.0))
+				.Then([this]()
+				{
+					// Not scoped to the window, which the label has left.
+					ASSERT_THAT(AreEqual(1, RunQuery(TEXT("text(WFMovedLabel)")).TotalMatchCount, TEXT("Out of its window the label keeps its row")));
+
+					IgnoredParent = SNew(SBox);
+					IgnoredParent->AddMetadata(MakeShared<FTagMetaData>(UE::WidgetFinder::IgnoreWidgetTreeTag));
+					IgnoredParent->SetContent(Wrapper.ToSharedRef());
+
+					// Queued behind that child order as well.
+					SetKnownLabelsText(TEXT("WFKnownAfter"));
+				})
+				.Until([]()
+				{
+					TickSlate();
+					return Count(TEXT("text(WFKnownAfter)")) == NumKnownLabels;
+				}, FTimespan::FromSeconds(10.0))
+				.Then([this]()
+				{
+					ASSERT_THAT(AreEqual(0, RunQuery(TEXT("text(WFMovedLabel)")).TotalMatchCount, TEXT("Under the ignored parent the label has no row")));
+				});
+		}
+
+		/**
+		 * After a slow frame a flush may spend a share of that frame's time instead of its fixed budget.
+		 * With every frame made slow, the flush that reads one label reads most of them, where the fixed budget
+		 * alone reads one.
+		 */
+		TEST_METHOD(FlushAfterSlowFrame_ReadsMoreThanItsFixedBudget)
+		{
+			if (SkipWithoutPainting(*TestRunner))
+			{
+				return;
+			}
+
+			TestCommandBuilder
+				.Until([]()
+				{
+					TickSlate();
+					return Count(TEXT("text(WFKnownBefore)")) == NumKnownLabels;
+				}, FTimespan::FromSeconds(10.0))
+				.Then([this]()
+				{
+					ASSERT_THAT(IsTrue(SetFlushBudget(OneRowBudgetSeconds, 1.f), TEXT("The flush budget variables exist")));
+					SetKnownLabelsText(TEXT("WFKnownAfter"));
+				})
+				// Counted here and not in the next step, which runs a frame later, so after one more flush.
+				.Until([this]()
+				{
+					FPlatformProcess::Sleep(SlowFrameSeconds);
+					TickSlate();
+					WaitingAfterFirstRead = Count(TEXT("text(WFKnownBefore)"));
+					return Count(TEXT("text(WFKnownAfter)")) > 0;
+				}, FTimespan::FromSeconds(60.0))
+				.Then([this]()
+				{
+					ASSERT_THAT(IsTrue(WaitingAfterFirstRead < NumKnownLabels / 2,
+						*FString::Printf(TEXT("The flush that read one label read most of them (%d of %d still wait)"), WaitingAfterFirstRead, NumKnownLabels)));
+				});
+		}
+	};
+}

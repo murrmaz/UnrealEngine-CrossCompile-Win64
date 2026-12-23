@@ -7,6 +7,7 @@
 #include "Cluster.h"
 #include "ClusterDAG.h"
 #include "NaniteDefinitions.h"
+#include "NaniteEncodePackedCluster.h"
 #include "NaniteEncodeShared.h"
 #include "Nanite/NaniteFixupChunk.h"
 
@@ -251,7 +252,7 @@ void PerformPageInternalFixup(
 		{
 			const FCluster& Cluster = ClusterDAG.Clusters[Part.Clusters[ClusterPositionInPart]];
 			FPackedCluster& PackedCluster = PackedClusters[Part.PageClusterOffset + ClusterPositionInPart];
-			uint32 ClusterFlags = PackedCluster.GetFlags();
+			uint32 ClusterFlags = PackedClusterBits::GetFlags(PackedCluster);
 
 			if (bRootGroup)
 			{
@@ -293,7 +294,7 @@ void PerformPageInternalFixup(
 			{
 				ClusterFlags |= NANITE_CLUSTER_FLAG_FULL_LEAF;
 			}
-			PackedCluster.SetFlags(ClusterFlags);
+			PackedClusterBits::SetFlags(PackedCluster, ClusterFlags);
 		}
 	}
 }
@@ -380,7 +381,7 @@ void BuildFixupChunkData(TArray<uint8>& OutData, const FPageFixups& PageFixups, 
 
 		for (const FHierarchyNodeRef& NodeRef : SrcPartFixup.HierarchyLocations)
 		{
-			FixupChunk.GetHierarchyLocation(NextHierarchyOffset++) = FFixupChunk::FHierarchyLocation(NodeRef.NodeIndex, NodeRef.ChildIndex);
+			FixupChunk.GetHierarchyLocation(NextHierarchyOffset++) = MakeHierarchyLocation(NodeRef.NodeIndex, NodeRef.ChildIndex);
 		}
 	}
 

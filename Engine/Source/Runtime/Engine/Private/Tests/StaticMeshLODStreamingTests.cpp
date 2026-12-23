@@ -12,6 +12,7 @@
 #include "Misc/ScopeExit.h"
 #include "RenderingThread.h"
 #include "StaticMeshCompiler.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshEngineRenderResources.h"
 #include "StaticMeshLODGroup.h"
 #include "StaticMeshRenderData.h"
@@ -19,7 +20,7 @@
 #include "UObject/Package.h"
 
 /**
- * UStaticMesh::GetEnableLODStreaming for a cook platform: never with NeverStream, r.MeshStreaming 0 or a platform with editor-only data;
+ * FStaticMeshEditorData::GetEnableLODStreaming for a cook platform: never with NeverStream, r.MeshStreaming 0 or a platform with editor-only data;
  * otherwise the mesh's LODStreaming setting, and for Default its LOD group's setting on that platform.
  */
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStaticMeshEnableLODStreamingTest, "System.Engine.StaticMesh.EnableLODStreaming",
@@ -64,27 +65,28 @@ bool FStaticMeshEnableLODStreamingTest::RunTest(const FString& Parameters)
 		UTEST_EQUAL(TEXT("r.MeshStreaming is set to 1"), MeshStreaming->GetInt(), 1);
 
 		UStaticMesh* Mesh = NewObject<UStaticMesh>(GetTransientPackage(), NAME_None, RF_Transient);
+		const FStaticMeshEditorData& EditorData = Mesh->GetPartial<FStaticMeshEditorData>();
 		Mesh->NeverStream = false;
 
 		Mesh->SetLODStreaming(EStaticMeshLODStreaming::Enabled);
-		UTEST_TRUE(TEXT("Enabled streams on the cook platform"), Mesh->GetEnableLODStreaming(StreamingPlatform));
-		UTEST_FALSE(TEXT("Nothing streams on a platform with editor-only data"), Mesh->GetEnableLODStreaming(EditorPlatform));
+		UTEST_TRUE(TEXT("Enabled streams on the cook platform"), EditorData.GetEnableLODStreaming(StreamingPlatform));
+		UTEST_FALSE(TEXT("Nothing streams on a platform with editor-only data"), EditorData.GetEnableLODStreaming(EditorPlatform));
 
 		Mesh->NeverStream = true;
-		UTEST_FALSE(TEXT("NeverStream turns streaming off"), Mesh->GetEnableLODStreaming(StreamingPlatform));
+		UTEST_FALSE(TEXT("NeverStream turns streaming off"), EditorData.GetEnableLODStreaming(StreamingPlatform));
 		Mesh->NeverStream = false;
 
 		MeshStreaming->Set(0, TestContext);
 		UTEST_EQUAL(TEXT("r.MeshStreaming is set to 0"), MeshStreaming->GetInt(), 0);
-		UTEST_FALSE(TEXT("r.MeshStreaming 0 turns streaming off"), Mesh->GetEnableLODStreaming(StreamingPlatform));
+		UTEST_FALSE(TEXT("r.MeshStreaming 0 turns streaming off"), EditorData.GetEnableLODStreaming(StreamingPlatform));
 		MeshStreaming->Set(1, TestContext);
 
 		Mesh->SetLODStreaming(EStaticMeshLODStreaming::Disabled);
-		UTEST_FALSE(TEXT("Disabled doesn't stream"), Mesh->GetEnableLODStreaming(StreamingPlatform));
+		UTEST_FALSE(TEXT("Disabled doesn't stream"), EditorData.GetEnableLODStreaming(StreamingPlatform));
 
 		Mesh->SetLODStreaming(EStaticMeshLODStreaming::Default);
 		const bool bGroupStreams = StreamingPlatform->GetStaticMeshLODSettings().GetLODGroup(Mesh->GetLODGroup()).IsLODStreamingSupported();
-		UTEST_EQUAL(TEXT("Default follows the LOD group on the cook platform"), Mesh->GetEnableLODStreaming(StreamingPlatform), bGroupStreams);
+		UTEST_EQUAL(TEXT("Default follows the LOD group on the cook platform"), EditorData.GetEnableLODStreaming(StreamingPlatform), bGroupStreams);
 	}
 	UTEST_EQUAL(TEXT("r.MeshStreaming gets its value back"), MeshStreaming->GetInt(), SavedMeshStreaming);
 	UTEST_EQUAL(TEXT("r.MeshStreaming gets its priority back"), uint32(MeshStreaming->GetFlags() & ECVF_SetByMask), uint32(SavedSetBy));

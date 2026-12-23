@@ -4,9 +4,8 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Rendering/NaniteResources.h"
-
 #include "NaniteDefinitions.h"
+#include "Rendering/NaniteResourceData.h"
 
 #define NANITE_FIXUP_FLAG_INSTALLED 1
 #define NANITE_FIXUP_FLAG_RT_INSTALLED 2
@@ -33,20 +32,11 @@ public:
 
 	struct FHierarchyLocation
 	{
+		// ChildIndex: NANITE_MAX_BVH_NODE_FANOUT_BITS, NodeIndex: NANITE_MAX_NODES_PER_PRIMITIVE_BITS. The Nanite builder writes it.
 		uint32 ChildIndex_NodeIndex;
-
-		FHierarchyLocation(uint32 NodeIndex, uint32 ChildIndex) :
-			ChildIndex_NodeIndex(0)
-		{
-			SetChildIndex(ChildIndex);
-			SetNodeIndex(NodeIndex);
-		}
 
 		uint32 GetChildIndex() const { return ChildIndex_NodeIndex & NANITE_MAX_BVH_NODE_FANOUT_MASK; }
 		uint32 GetNodeIndex() const { return ChildIndex_NodeIndex >> NANITE_MAX_BVH_NODE_FANOUT_BITS; }
-
-		void SetChildIndex(uint32 Index) { SetBits(ChildIndex_NodeIndex, Index, NANITE_MAX_BVH_NODE_FANOUT_BITS, 0); }
-		void SetNodeIndex(uint32 Index) { SetBits(ChildIndex_NodeIndex, Index, NANITE_MAX_NODES_PER_PRIMITIVE_BITS, NANITE_MAX_BVH_NODE_FANOUT_BITS); }
 	};
 
 	// TODO: Consider further trimming structs and/or omitting some of the offsets where we don't need random access

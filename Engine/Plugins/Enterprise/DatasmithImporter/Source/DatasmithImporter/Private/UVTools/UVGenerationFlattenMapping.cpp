@@ -20,6 +20,7 @@
 #include "Misc/ScopedSlowTask.h"
 #include "OverlappingCorners.h"
 #include "StaticMeshAttributes.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshOperations.h"
 #include "Templates/TypeHash.h"
 
@@ -1193,25 +1194,27 @@ void UUVGenerationFlattenMapping::GenerateFlattenMappingUVs(UStaticMesh* InStati
 		return;
 	}
 
-	InStaticMesh->Modify();
-	FScopedSlowTask SlowTask(InStaticMesh->GetNumSourceModels(), FText::FromString(InStaticMesh->GetName()));
+	FStaticMeshEditorData& EditorData = InStaticMesh->GetPartial<FStaticMeshEditorData>();
 
-	for (int32 LodIndex = 0; LodIndex < InStaticMesh->GetNumSourceModels(); ++LodIndex)
+	InStaticMesh->Modify();
+	FScopedSlowTask SlowTask(EditorData.GetNumSourceModels(), FText::FromString(InStaticMesh->GetName()));
+
+	for (int32 LodIndex = 0; LodIndex < EditorData.GetNumSourceModels(); ++LodIndex)
 	{
 		SlowTask.EnterProgressFrame(1);
 
-		if (!InStaticMesh->IsMeshDescriptionValid(LodIndex))
+		if (!EditorData.IsMeshDescriptionValid(LodIndex))
 		{
 			continue;
 		}
 
-		FMeshBuildSettings& BuildSettings = InStaticMesh->GetSourceModel(LodIndex).BuildSettings;
-		FMeshDescription& MeshDescription = *InStaticMesh->GetMeshDescription(LodIndex);
+		FMeshBuildSettings& BuildSettings = EditorData.GetSourceModel(LodIndex).BuildSettings;
+		FMeshDescription& MeshDescription = *EditorData.GetMeshDescription(LodIndex);
 		UUVGenerationFlattenMapping::GenerateUVs(MeshDescription, UVChannel, BuildSettings.bRemoveDegenerates, AngleThreshold);
 
 		UStaticMesh::FCommitMeshDescriptionParams CommitMeshDescriptionParam;
 		CommitMeshDescriptionParam.bUseHashAsGuid = true;
-		InStaticMesh->CommitMeshDescription(LodIndex, CommitMeshDescriptionParam);
+		EditorData.CommitMeshDescription(LodIndex, CommitMeshDescriptionParam);
 	}
 
 	InStaticMesh->PostEditChange();

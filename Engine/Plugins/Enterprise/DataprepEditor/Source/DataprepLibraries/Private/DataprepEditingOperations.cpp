@@ -27,6 +27,7 @@
 #include "ObjectTools.h"
 #include "StaticMeshAttributes.h"
 #include "StaticMeshBuild/StaticMeshBuildEvents.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshResources.h"
 #include "ScopedTransaction.h"
 
@@ -341,13 +342,13 @@ void UDataprepCreateProxyMeshOperation::OnExecution_Implementation(const FDatapr
 
 	for(UStaticMesh* StaticMesh : StaticMeshes)
 	{
-		const FMeshBuildSettings& BuildSettings = StaticMesh->GetSourceModel(0).BuildSettings;
+		const FMeshBuildSettings& BuildSettings = StaticMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(0).BuildSettings;
 		if(!BuildSettings.bGenerateLightmapUVs)
 		{
 			ProxySettings.bReuseMeshLightmapUVs = false;
 			break;
 		}
-		else if(FMeshDescription* MeshDescription = StaticMesh->GetMeshDescription( 0 ))
+		else if(FMeshDescription* MeshDescription = StaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription( 0 ))
 		{
 			FStaticMeshAttributes Attributes(*MeshDescription);
 			bool bHasValidLightmapUVs = Attributes.GetVertexInstanceUVs().IsValid() &&
@@ -1014,7 +1015,7 @@ namespace DatasmithEditingOperationsUtils
 						// Skip components which are either editor only or for visualization
 						if(!MeshComponent->IsEditorOnly() && !MeshComponent->IsVisualizationComponent())
 						{
-							if(MeshComponent->GetStaticMesh() && MeshComponent->GetStaticMesh()->GetNumSourceModels() > 0)
+							if(MeshComponent->GetStaticMesh() && MeshComponent->GetStaticMesh()->GetPartial<FStaticMeshEditorData>().GetNumSourceModels() > 0)
 							{
 								ComponentsToMerge.Add(MeshComponent);
 							}
@@ -1027,7 +1028,7 @@ namespace DatasmithEditingOperationsUtils
 				// Skip components which are either editor only or for visualization
 				if(!MeshComponent->IsEditorOnly() && !MeshComponent->IsVisualizationComponent())
 				{
-					if(MeshComponent->GetStaticMesh() && MeshComponent->GetStaticMesh()->GetSourceModels().Num() > 0)
+					if(MeshComponent->GetStaticMesh() && MeshComponent->GetStaticMesh()->GetPartial<FStaticMeshEditorData>().GetSourceModels().Num() > 0)
 					{
 						if (AActor* Owner = MeshComponent->GetAttachmentRootActor())
 						{

@@ -8,7 +8,7 @@
 #include "CoreMinimal.h"
 #include "CoreTypes.h"
 #include "Engine/EngineTypes.h"
-#include "IMeshReductionInterfaces.h"
+#include "IMeshReduction.h"
 #include "IMeshReductionManagerModule.h"
 #include "Materials/Material.h"
 #include "MeshReductionSettings.h"

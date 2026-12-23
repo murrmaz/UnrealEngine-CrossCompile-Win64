@@ -15,6 +15,7 @@ class FHitProxyId;
 class FLightCacheInterface;
 class FMaterial;
 class FPrimitiveSceneInfo;
+class FScene;
 class FSceneInterface;
 class FSceneView;
 class FSceneViewFamily;
@@ -178,6 +179,9 @@ public:
 	virtual void AddMeshBatchToGPUScene(FGPUScenePrimitiveCollector* Collector, FMeshBatch& MeshBatch) override;
 
 	virtual TUniquePtr<ISceneRenderBuilder> CreateSceneRenderBuilder(FSceneInterface* Scene) override;
+
+	/** Stops tracking Scene without reporting it removed; its later release then leaves this module alone. Game thread. */
+	void DetachScene(FScene& Scene);
 
 private:
 	TSet<FSceneInterface*> AllocatedScenes;

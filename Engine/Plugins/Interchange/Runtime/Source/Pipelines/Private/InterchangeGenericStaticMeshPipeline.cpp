@@ -24,6 +24,10 @@
 #include "UObject/Object.h"
 #include "UObject/ObjectMacros.h"
 
+#if WITH_EDITORONLY_DATA
+#include "StaticMeshEditorData.h"
+#endif
+
 // Returns true if MeshUid describes a Mesh node that is purely the collision mesh of some other mesh
 static bool IsJustCollisionMesh(TObjectPtr<UInterchangePipelineMeshesUtilities> PipelineMeshesUtilities, const UInterchangeBaseNodeContainer& NodeContainer, const FString& MeshUid, const TArray<FString>& MeshUids, bool bImportCollisionAccordingToMeshName)
 {
@@ -221,7 +225,7 @@ namespace UE::InterchangeStaticMeshFactory::Private
 		}
 
 		const int32 LodIndex = 0;
-		FMeshDescription* MeshDescription = StaticMesh->GetMeshDescription(LodIndex);
+		FMeshDescription* MeshDescription = StaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(LodIndex);
 		if (!MeshDescription)
 		{
 			return;

@@ -22,6 +22,7 @@
 #include "Engine/SkeletalMeshLODSettings.h"
 #include "PhysicsEngine/PhysicsAsset.h"
 #include "SkeletalMeshAttributes.h"
+#include "StaticMeshEditorData.h"
 #include "Async/ParallelFor.h"
 #include "VectorUtil.h"
 
@@ -1485,7 +1486,7 @@ bool FMetaHumanSkeletalMeshUtils::GetStaticMeshVertices(const TNotNull<UStaticMe
 {
 	OutVertices.Empty();
 	
-	FMeshDescription* MeshDescription = InTemplateStaticMesh->GetMeshDescription(InLodIndex);
+	FMeshDescription* MeshDescription = InTemplateStaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(InLodIndex);
 	if (!MeshDescription)
 	{
 		UE_LOGF(LogMetaHumanTechEditTools, Error, "Template mesh does not contain mesh description for Lod %d", InLodIndex);
@@ -1595,7 +1596,7 @@ bool FMetaHumanSkeletalMeshUtils::GetUVCorrespondingStaticMeshVertices(
 {
 	OutVertices.Empty();
 
-	FMeshDescription* MeshDescription = InTemplateStaticMesh->GetMeshDescription(InLodIndex);
+	FMeshDescription* MeshDescription = InTemplateStaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(InLodIndex);
 	if (!MeshDescription)
 	{
 		UE_LOGF(LogMetaHumanTechEditTools, Error, "Template mesh does not contain mesh description for Lod %d", InLodIndex);

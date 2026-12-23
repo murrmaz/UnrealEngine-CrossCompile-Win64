@@ -1881,51 +1881,6 @@ void UMaterialExpressionAggregate::Build(FMaterialEmitter& Em)
 	}
 }
 
-void UMaterialExpressionDistanceFieldApproxAO::Build(FMaterialEmitter& Em)
-{
-	FValueRef PositionInputValue = Em.TryInput(&Position);
-
-	// Compatibility mode: a connected position with no value gives no value, like legacy INDEX_NONE.
-	if (Em.IsValueMissing(&Position, PositionInputValue))
-	{
-		return;
-	}
-
-	const FValueRef PositionValue = Em.WorldPositionOrDefault(PositionInputValue, WorldPositionOriginType);
-	const FValueRef NormalValue = Em.TryInput(&Normal);
-	if (Em.IsValueMissing(&Normal, NormalValue))
-	{
-		return;
-	}
-	const FValueRef BaseDistanceValue = Em.InputDefaultFloat(&BaseDistance, BaseDistanceDefault);
-	// A single step doesn't reach the radius.
-	const FValueRef RadiusValue = FMath::Clamp(NumSteps, 1u, 4u) > 1 ? Em.InputDefaultFloat(&Radius, RadiusDefault) : FValueRef{};
-	Em.Output(0, MaterialTranslation::EmitDistanceFieldApproxAO(Em, PositionValue, NormalValue, BaseDistanceValue, RadiusValue, NumSteps, StepScaleDefault));
-}
-
-// Position defaults to the pixel's.
-static void EmitDistanceFieldExpression(FMaterialEmitter& Em, FExpressionInput& Position, EPositionOrigin WorldPositionOriginType, FValueRef (*Function)(FMaterialEmitter&, FValueRef))
-{
-	FValueRef PositionInputValue = Em.TryInput(&Position);
-
-	// Compatibility mode: a connected position with no value gives no value, like legacy INDEX_NONE.
-	if (Em.IsValueMissing(&Position, PositionInputValue))
-	{
-		return;
-	}
-	Em.Output(0, Function(Em, Em.WorldPositionOrDefault(PositionInputValue, WorldPositionOriginType)));
-}
-
-void UMaterialExpressionDistanceFieldGradient::Build(FMaterialEmitter& Em)
-{
-	EmitDistanceFieldExpression(Em, Position, WorldPositionOriginType, &MaterialTranslation::EmitDistanceFieldGradient);
-}
-
-void UMaterialExpressionDistanceToNearestSurface::Build(FMaterialEmitter& Em)
-{
-	EmitDistanceFieldExpression(Em, Position, WorldPositionOriginType, &MaterialTranslation::EmitDistanceToNearestSurface);
-}
-
 // Returns whether the character is an ASCII decimal digit.
 // Deliberately not FChar::IsDigit, since shader pipeline works with ASCII only source.
 static bool IsAsciiDigit(TCHAR Ch)
@@ -2136,64 +2091,6 @@ void UMaterialExpressionDynamicParameter::Build(FMaterialEmitter& Em)
 	Em.Output(5, Result);											// RGBA
 }
 
-void UMaterialExpressionNoise::Build(FMaterialEmitter& Em)
-{
-	FValueRef PositionInputValue = Em.TryInput(&Position);
-
-	// Compatibility mode: a connected position with no value gives no value, like legacy INDEX_NONE.
-	if (Em.IsValueMissing(&Position, PositionInputValue))
-	{
-		return;
-	}
-
-	FValueRef PositionInput = Em.WorldPositionOrDefault(PositionInputValue, WorldPositionOriginType);
-
-	if (WorldPositionOriginType == EPositionOrigin::CameraRelative)
-	{
-		// LWC_TODO: add support for translated world positions in the corresponding HLSL function
-		PositionInput = Em.TransformVector(PositionInput, MCB_TranslatedWorld, MCB_World, true, {}, {});
-	}
-
-	MaterialTranslation::FNoiseParams Params;
-	Params.Function = NoiseFunction;
-	Params.Quality = Quality;
-	Params.Levels = Levels;
-	Params.LevelScale = LevelScale;
-	Params.bTurbulence = bTurbulence;
-	Params.Scale = Scale;
-	Params.OutputMin = OutputMin;
-	Params.OutputMax = OutputMax;
-	Params.bTiling = bTiling;
-	Params.RepeatSize = static_cast<float>(RepeatSize);
-	const FValueRef FilterWidthValue = Em.InputDefaultFloat(&FilterWidth, 0.0f);
-	if (Em.IsValueMissing(&FilterWidth, FilterWidthValue))
-	{
-		return;
-	}
-	Em.Output(0, MaterialTranslation::EmitNoise(Em, PositionInput, FilterWidthValue, Params));
-}
-
-void UMaterialExpressionVectorNoise::Build(FMaterialEmitter& Em)
-{
-	FValueRef PositionInputValue = Em.TryInput(&Position);
-
-	// Compatibility mode: a connected position with no value gives no value, like legacy INDEX_NONE.
-	if (Em.IsValueMissing(&Position, PositionInputValue))
-	{
-		return;
-	}
-
-	FValueRef PositionInput = Em.WorldPositionOrDefault(PositionInputValue, WorldPositionOriginType);
-
-	if (WorldPositionOriginType == EPositionOrigin::CameraRelative)
-	{
-		// LWC_TODO: add support for translated world positions in the corresponding HLSL function
-		PositionInput = Em.TransformVector(PositionInput, MCB_TranslatedWorld, MCB_World, true, {}, {});
-	}
-
-	Em.Output(0, MaterialTranslation::EmitVectorNoise(Em, PositionInput, NoiseFunction, Quality, bTiling, static_cast<float>(TileSize)));
-}
-
 void UMaterialExpressionHairAttributes::Build(FMaterialEmitter& Em)
 {
 	const FValueRef Attributes = Em.HairAttributes(bUseTangentSpace);
@@ -2305,14 +2202,6 @@ void UMaterialExpressionEvalPhysicsVectorField::Build(FMaterialEmitter& Em)
 	Em.Output(0, EmitProcessPhysicsField(Em, &WorldPosition, WorldPositionOriginType, FieldTarget.GetValue(), false));
 }
 
-void UMaterialExpressionSobol::Build(FMaterialEmitter& Em)
-{
-	const FValueRef CellValue = Em.InputDefaultFloat2(&Cell, { 0.f, 0.f });
-	const FValueRef IndexValue = Em.InputDefaultInt(&Index, ConstIndex);
-	const FValueRef SeedValue = Em.InputDefaultFloat2(&Seed, { (float)ConstSeed.X, (float)ConstSeed.Y });
-	Em.Output(0, MaterialTranslation::EmitSobol(Em, CellValue, IndexValue, SeedValue));
-}
-
 void UMaterialExpressionSpeedTree::Build(FMaterialEmitter& Em)
 {
 	FValueRef GeometryValue = Em.InputDefaultInt(&GeometryInput, GeometryType);
@@ -2323,13 +2212,6 @@ void UMaterialExpressionSpeedTree::Build(FMaterialEmitter& Em)
 	// Compatibility mode: like legacy, connectivity enables the extra bend, and a connected input with no value bends by zero.
 	const bool bUseExtraBend = Em.IsCompatibilityMode() ? Em.IsInputConnected(&ExtraBendWS) : (bool)ExtraBendValue;
 	Em.Output(0, Em.SpeedTree(GeometryValue, WindValue, LODValue, BillboardThreshold, bUseExtraBend, ExtraBendValue, bAccurateWindVelocities));
-}
-
-void UMaterialExpressionTemporalSobol::Build(FMaterialEmitter& Em)
-{
-	const FValueRef IndexValue = Em.InputDefaultInt(&Index, ConstIndex);
-	const FValueRef SeedValue = Em.InputDefaultFloat2(&Seed, { (float)ConstSeed.X, (float)ConstSeed.Y });
-	Em.Output(0, MaterialTranslation::EmitTemporalSobol(Em, IndexValue, SeedValue));
 }
 
 void UMaterialExpressionNeuralNetworkInput::Build(FMaterialEmitter& Em)

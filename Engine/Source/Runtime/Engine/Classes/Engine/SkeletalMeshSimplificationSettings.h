@@ -20,8 +20,6 @@ public:
 	ENGINE_API virtual FName GetContainerName() const override;
 	ENGINE_API virtual FName GetCategoryName() const override;
 
-	ENGINE_API void SetSkeletalMeshReductionModuleName(FName InSkeletalMeshReductionModuleName);
-
 public:
 	/** Mesh reduction plugin to use when simplifying skeletal meshes */
 	UPROPERTY(config, EditAnywhere, Category = General, meta = (ConsoleVariable = "r.SkeletalMeshReductionModule", DisplayName = "Skeletal Mesh Reduction Plugin", ConfigRestartRequired = true))

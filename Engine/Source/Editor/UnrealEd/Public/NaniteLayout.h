@@ -32,6 +32,7 @@
 #include "Framework/Docking/TabManager.h"
 #include "PropertyCustomizationHelpers.h"
 #include "RenderUtils.h"
+#include "StaticMeshEditorData.h"
 
 #include <type_traits>
 
@@ -584,7 +585,7 @@ protected:
 		{
 			if (const TMeshType* MeshAsset = GetMesh())
 			{
-				return MeshAsset->GetHiResSourceModel().SourceImportFilename;
+				return MeshAsset->template GetPartial<FStaticMeshEditorData>().GetHiResSourceModel().SourceImportFilename;
 			}
 		}
 
@@ -602,12 +603,13 @@ protected:
 				return;
 			}
 
-			if (MeshAsset->GetHiResSourceModel().SourceImportFilename.Equals(NewSourceFile))
+			FStaticMeshEditorData& EditorData = MeshAsset->template GetPartial<FStaticMeshEditorData>();
+			if (EditorData.GetHiResSourceModel().SourceImportFilename.Equals(NewSourceFile))
 			{
 				return;
 			}
 
-			MeshAsset->GetHiResSourceModel().SourceImportFilename = NewSourceFile;
+			EditorData.GetHiResSourceModel().SourceImportFilename = NewSourceFile;
 			
 			// Trigger a reimport with new file
 			FbxMeshUtils::ImportStaticMeshHiResSourceModelDialog(MeshAsset);
@@ -623,7 +625,7 @@ protected:
 			const TMeshType* MeshAsset = GetMesh();
 			if (MeshAsset)
 			{
-				return (MeshAsset->GetHiResMeshDescription() != nullptr);
+				return (MeshAsset->template GetPartial<FStaticMeshEditorData>().GetHiResMeshDescription() != nullptr);
 			}
 		}
 
@@ -641,7 +643,7 @@ protected:
 		{
 			if (TMeshType* MeshAsset = GetMesh())
 			{
-				MeshAsset->GetHiResSourceModel().SourceImportFilename = FString();
+				MeshAsset->template GetPartial<FStaticMeshEditorData>().GetHiResSourceModel().SourceImportFilename = FString();
 				FbxMeshUtils::ImportStaticMeshHiResSourceModelDialog(MeshAsset);
 				
 				//If we import a hires we should enable Nanite
@@ -660,7 +662,7 @@ protected:
 		{
 			if (TMeshType* MeshAsset = GetMesh())
 			{
-				MeshAsset->GetHiResSourceModel().SourceImportFilename = FString();
+				MeshAsset->template GetPartial<FStaticMeshEditorData>().GetHiResSourceModel().SourceImportFilename = FString();
 				FbxMeshUtils::RemoveStaticMeshHiRes(MeshAsset);
 				RefreshTool();
 			}
@@ -689,7 +691,7 @@ protected:
 		{
 			if (TMeshType* MeshAsset = GetMesh())
 			{
-				MeshAsset->GetHiResSourceModel().SourceImportFilename = FString();
+				MeshAsset->template GetPartial<FStaticMeshEditorData>().GetHiResSourceModel().SourceImportFilename = FString();
 				FbxMeshUtils::ImportStaticMeshHiResSourceModelDialog(MeshAsset);
 				RefreshTool();
 			}
@@ -726,7 +728,7 @@ public:
 			{
 				if constexpr (bSupportsHighRes)
 				{
-					if (!MeshAsset->GetHiResSourceModel().SourceImportFilename.IsEmpty())
+					if (!MeshAsset->template GetPartial<FStaticMeshEditorData>().GetHiResSourceModel().SourceImportFilename.IsEmpty())
 					{
 						return LOCTEXT("NaniteSettingsCategory_Imported", "[Imported]");
 					}
@@ -743,9 +745,10 @@ public:
 			{
 				if constexpr (bSupportsHighRes)
 				{
-					if (!MeshAsset->GetHiResSourceModel().SourceImportFilename.IsEmpty())
+					const FStaticMeshEditorData& EditorData = MeshAsset->template GetPartial<FStaticMeshEditorData>();
+					if (!EditorData.GetHiResSourceModel().SourceImportFilename.IsEmpty())
 					{
-						return FText::Format(LOCTEXT("NaniteSettingsCategory_ImportedTooltip", "The Nanite high resolution data is imported from file {0}"), FText::FromString(MeshAsset->GetHiResSourceModel().SourceImportFilename));
+						return FText::Format(LOCTEXT("NaniteSettingsCategory_ImportedTooltip", "The Nanite high resolution data is imported from file {0}"), FText::FromString(EditorData.GetHiResSourceModel().SourceImportFilename));
 					}
 				}
 			}
@@ -1105,7 +1108,7 @@ public:
 		}
 		else
 		{
-			static const FText WarningText = LOCTEXT("VoxelsDisabledWarning", "WARNING!! Voxels are not enabled for the project and "
+			const FText WarningText = LOCTEXT("VoxelsDisabledWarning", "WARNING!! Voxels are not enabled for the project and "
 				"therefore this mesh will not render as voxels. Enable Nanite Foliage in the project settings to enable support.");
 			NaniteSettingsCategory.AddCustomRow(LOCTEXT("WarningWithIcon", "Warning"))
 			.Visibility(TAttribute<EVisibility>::Create(TAttribute<EVisibility>::FGetter::CreateLambda(
@@ -1166,7 +1169,7 @@ public:
 				return Count;
 			};
 
-			static const FName PathToParts = TEXT("NaniteSettings.NaniteAssemblyData.Parts");
+			const FName PathToParts = TEXT("NaniteSettings.NaniteAssemblyData.Parts");
 			TSharedPtr<IPropertyHandle> PartsProperty = DetailBuilder.GetProperty(PathToParts, TMeshType::StaticClass());
 			check(PartsProperty.IsValid());
 

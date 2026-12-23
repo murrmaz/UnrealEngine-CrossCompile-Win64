@@ -12,6 +12,7 @@
 #include "Editor.h"
 #include "EditorReimportHandler.h"
 #include "EditorValidatorSubsystem.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshEngineData.h"
 #include "Subsystems/EditorAssetSubsystem.h"
 #include "Engine/SkeletalMesh.h"
@@ -1932,7 +1933,7 @@ void UUnrealCanvasAssetConversionCache::RecenterStaticMeshesAtGround(TConstArray
 	FBox Bounds(ForceInit);
 	for (UStaticMesh* StaticMesh : StaticMeshes)
 	{
-		const FMeshDescription* Lod0 = StaticMesh ? StaticMesh->GetMeshDescription(0) : nullptr;
+		const FMeshDescription* Lod0 = StaticMesh ? StaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0) : nullptr;
 		if (!Lod0)
 		{
 			continue;
@@ -1961,9 +1962,9 @@ void UUnrealCanvasAssetConversionCache::RecenterStaticMeshesAtGround(TConstArray
 		{
 			continue;
 		}
-		for (int32 LodIdx = 0; LodIdx < StaticMesh->GetNumSourceModels(); ++LodIdx)
+		for (int32 LodIdx = 0; LodIdx < StaticMesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels(); ++LodIdx)
 		{
-			FMeshDescription* MD = StaticMesh->GetMeshDescription(LodIdx);
+			FMeshDescription* MD = StaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(LodIdx);
 			if (!MD)
 			{
 				continue;
@@ -1974,7 +1975,7 @@ void UUnrealCanvasAssetConversionCache::RecenterStaticMeshesAtGround(TConstArray
 			{
 				Positions[V] += Offset;
 			}
-			StaticMesh->CommitMeshDescription(LodIdx);
+			StaticMesh->GetPartial<FStaticMeshEditorData>().CommitMeshDescription(LodIdx);
 		}
 
 		// Simple collision moves with the surface it approximates.

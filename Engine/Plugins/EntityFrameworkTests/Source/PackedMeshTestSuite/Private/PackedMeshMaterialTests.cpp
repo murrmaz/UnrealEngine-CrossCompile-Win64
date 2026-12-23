@@ -37,7 +37,6 @@
 #include "Engine/CollisionProfile.h"
 #include "Engine/EngineTypes.h"
 #include "Engine/StaticMesh.h"
-#include "Engine/StaticMeshSourceData.h"
 #include "Engine/World.h"
 #include "EntityTestUtils.h"
 #include "EntityTypes.h"
@@ -68,7 +67,9 @@
 // must stay below the guard to keep this file compiling for non-editor targets.
 #include "Editor.h"
 #include "Editor/EditorEngine.h"
+#include "Engine/StaticMeshSourceData.h"
 #include "ScopedTransaction.h"
+#include "StaticMeshEditorData.h"
 
 #if WITH_EDITOR
 #include "Materials/MaterialInstanceConstantBuildData.h"
@@ -550,7 +551,7 @@ namespace FPackedMeshMaterialTests
 			// A material that sorts before every other one enters the unique list and pushes Leaves to a new index, and
 			// the larger rebuild moves the bounds and the digest as well.
 			UMaterialInterface* AcornMaterial = MakeNamedMaterial(*World, TEXT("AAA_Acorn"));
-			Mesh->GetSourceModel(0).BuildSettings.BuildScale3D = FVector(2.0);
+			Mesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(0).BuildSettings.BuildScale3D = FVector(2.0);
 			ReassignSlotMaterial(Mesh, 2, AcornMaterial);
 			TickWorld(*World, 2);
 

@@ -77,6 +77,35 @@ namespace UE::Editor::DataStorage::Tests
 		++(*QueryCallCountPtr);
 	}
 
+	// AddData only takes rvalues. An expression that doesn't compile only reads as false inside a template, hence the concepts.
+	template<typename BuilderType, typename... ValueTypes>
+	concept TCanAddData = requires(BuilderType&& Builder, ValueTypes&&... Values)
+	{
+		Forward<BuilderType>(Builder).AddData(Forward<ValueTypes>(Values)...);
+	};
+
+	template<TVariantName Id, typename BuilderType, typename ValueType>
+	concept TCanAddNamedData = requires(BuilderType&& Builder, ValueType&& Value)
+	{
+		Forward<BuilderType>(Builder).template AddData<Id>(Forward<ValueType>(Value));
+	};
+
+	using FTestRowBuilder = decltype(std::declval<ICoreProvider&>().ChangeColumns(RowHandle{}));
+	inline constexpr TVariantName TestNamedDataId{"DynData_RvalueOnly"};
+
+	static_assert(TCanAddData<FTestRowBuilder, FTestColumnString>, "AddData should take an rvalue");
+	static_assert(!TCanAddData<FTestRowBuilder, FTestColumnString&>, "AddData should reject an lvalue");
+	static_assert(!TCanAddData<FTestRowBuilder, const FTestColumnString&>, "AddData should reject a const lvalue");
+	static_assert(TCanAddNamedData<TestNamedDataId, FTestRowBuilder, FTestColumnDynamicData>, "AddData<Id> should take an rvalue");
+	static_assert(!TCanAddNamedData<TestNamedDataId, FTestRowBuilder, FTestColumnDynamicData&>, "AddData<Id> should reject an lvalue");
+	static_assert(TCanAddData<FTestRowBuilder, const FName&, FTestColumnDynamicData>, "AddData with an identifier should take an rvalue");
+	static_assert(!TCanAddData<FTestRowBuilder, const FName&, const FTestColumnDynamicData&>,
+		"AddData with an identifier should reject an lvalue");
+	static_assert(TCanAddData<FTestRowBuilder, const UScriptStruct*, FTestColumnDynamicData>,
+		"AddData with a column type should take an rvalue");
+	static_assert(!TCanAddData<FTestRowBuilder, const UScriptStruct*, FTestColumnDynamicData&>,
+		"AddData with a column type should reject an lvalue");
+
 	// Temporary wrapper to only register a single observer
 	// There is no way to unregister an observer at this time
 	template<typename ColumnType>
@@ -2495,46 +2524,15 @@ namespace UE::Editor::DataStorage::Tests
 							}
 						});
 
-						It("AddData with an lvalue copies it and leaves the source untouched", [this]()
-						{
-							RowHandle Row = CreatedRows[0];
-							FTestColumnString Value{ .TestString = TEXT("lvalue") };
-
-							TedsInterface->ChangeColumns(Row).AddData(Value).Commit();
-
-							const FTestColumnString* ColumnData = TedsInterface->GetColumn<FTestColumnString>(Row);
-							if (TestNotNull(TEXT("String column should be present"), ColumnData))
-							{
-								TestEqual(TEXT("The row should hold a copy of the value"), ColumnData->TestString, FString(TEXT("lvalue")));
-							}
-							TestEqual(TEXT("The source should not have been moved from"), Value.TestString, FString(TEXT("lvalue")));
-						});
-
-						It("AddData with a const lvalue copies it", [this]()
-						{
-							RowHandle Row = CreatedRows[0];
-							const FTestColumnString Value{ .TestString = TEXT("const lvalue") };
-
-							TedsInterface->ChangeColumns(Row).AddData(Value).Commit();
-
-							const FTestColumnString* ColumnData = TedsInterface->GetColumn<FTestColumnString>(Row);
-							if (TestNotNull(TEXT("String column should be present"), ColumnData))
-							{
-								TestEqual(TEXT("The row should hold a copy of the value"),
-									ColumnData->TestString, FString(TEXT("const lvalue")));
-							}
-							TestEqual(TEXT("The source should be unchanged"), Value.TestString, FString(TEXT("const lvalue")));
-						});
-
-						It("AddData with an lvalue on a scope copies it at the end of the chain", [this]()
+						It("AddData on a scope keeps a copy of a value past the end of the chain", [this]()
 						{
 							RowHandle Row = CreatedRows[0];
 							FTestColumnString Value{ .TestString = TEXT("before") };
 							{
 								Queries::FBuilderScope Scope = TedsInterface->CreateBuilderScope(Row);
-								TedsInterface->ChangeColumns(Scope).AddData(Value).Commit();
-								// Changed after the chain but before the scope dispatches, so a scope holding on to the
-								// caller's address rather than a copy would apply this value instead.
+								TedsInterface->ChangeColumns(Scope).AddData(MoveTemp(Value)).Commit();
+								// Value outlives the chain and changes before the scope dispatches, so a scope that held on to its
+								// address rather than securing it would apply the changed value.
 								Value.TestString = TEXT("after");
 							}
 
@@ -2543,44 +2541,6 @@ namespace UE::Editor::DataStorage::Tests
 							{
 								TestEqual(TEXT("The row should hold the value as it was when chained"),
 									ColumnData->TestString, FString(TEXT("before")));
-							}
-						});
-
-						It("AddData with an lvalue on a named dynamic data column copies it", [this]()
-						{
-							RowHandle Row = CreatedRows[0];
-							static constexpr TVariantName Id{"DynData_LvalueCompileTime"};
-							const FName Identifier("DynData_LvalueRuntime");
-							FTestColumnDynamicData CompileTimeValue{ .TestInt = 11 };
-							const FTestColumnDynamicData RuntimeValue{ .TestInt = 22 };
-
-							TedsInterface->ChangeColumns(Row)
-								.AddData<Id>(CompileTimeValue)
-								.AddData(Identifier, RuntimeValue)
-								.Commit();
-
-							const UScriptStruct* CompileTimeType = TedsInterface->FindDynamicColumnType(
-								*FTestColumnDynamicData::StaticStruct(), FName(Id.GetName()));
-							if (TestNotNull(TEXT("Compile-time dynamic column type should have been generated"), CompileTimeType))
-							{
-								const FTestColumnDynamicData* ColumnData = reinterpret_cast<const FTestColumnDynamicData*>(
-									TedsInterface->GetColumnData(Row, CompileTimeType));
-								if (TestNotNull(TEXT("Compile-time dynamic column should be on the row"), ColumnData))
-								{
-									TestEqual(TEXT("Compile-time dynamic column should hold the value"), ColumnData->TestInt, 11);
-								}
-							}
-
-							const UScriptStruct* RuntimeType = TedsInterface->FindDynamicColumnType(
-								*FTestColumnDynamicData::StaticStruct(), Identifier);
-							if (TestNotNull(TEXT("Runtime dynamic column type should have been generated"), RuntimeType))
-							{
-								const FTestColumnDynamicData* ColumnData = reinterpret_cast<const FTestColumnDynamicData*>(
-									TedsInterface->GetColumnData(Row, RuntimeType));
-								if (TestNotNull(TEXT("Runtime dynamic column should be on the row"), ColumnData))
-								{
-									TestEqual(TEXT("Runtime dynamic column should hold the value"), ColumnData->TestInt, 22);
-								}
 							}
 						});
 

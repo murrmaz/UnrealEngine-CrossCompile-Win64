@@ -7,10 +7,14 @@
 
 #include "CoreTypes.h"
 #include "Engine/StaticMesh.h"
-#include "Engine/StaticMeshSourceData.h"
 #include "StaticMeshAttributes.h"
 #include "StaticMeshEngineData.h"
 #include "Templates/Casts.h"
+
+#if WITH_EDITORONLY_DATA
+#include "Engine/StaticMeshSourceData.h"
+#include "StaticMeshEditorData.h"
+#endif
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(DatasmithStaticMeshTemplate)
 
@@ -208,12 +212,12 @@ UObject* UDatasmithStaticMeshTemplate::UpdateObject( UObject* Destination, bool 
 	// Build settings
 	for ( int32 SourceModelIndex = 0; SourceModelIndex < BuildSettings.Num(); ++SourceModelIndex )
 	{
-		if ( !StaticMesh->IsSourceModelValid( SourceModelIndex ) )
+		if ( !StaticMesh->GetPartial<FStaticMeshEditorData>().IsSourceModelValid( SourceModelIndex ) )
 		{
 			continue;
 		}
 
-		FStaticMeshSourceModel& SourceModel = StaticMesh->GetSourceModel( SourceModelIndex );
+		FStaticMeshSourceModel& SourceModel = StaticMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel( SourceModelIndex );
 		
 		FDatasmithMeshBuildSettingsTemplate* PreviousBuildSettingsTemplate = nullptr;
 		
@@ -262,10 +266,10 @@ UObject* UDatasmithStaticMeshTemplate::UpdateObject( UObject* Destination, bool 
 	}
 
 	// Make sure that the StaticMaterials are in the same order than the StaticMeshLODResources.Sections will be after the StaticMesh is built (see BuildVertexBuffer in StaticMeshBuilder.cpp)
-	const int32 NumLODs = StaticMesh->GetNumSourceModels();
+	const int32 NumLODs = StaticMesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels();
 	for ( int32 LODIndex = 0; LODIndex < NumLODs; ++LODIndex )
 	{
-		const FMeshDescription* MeshDescription = StaticMesh->GetMeshDescription( LODIndex );
+		const FMeshDescription* MeshDescription = StaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription( LODIndex );
 		if ( MeshDescription && MeshDescription->PolygonGroups().Num() == StaticMesh->GetStaticMaterials().Num() )
 		{
 			FStaticMeshConstAttributes Attributes(*MeshDescription);
@@ -319,9 +323,9 @@ void UDatasmithStaticMeshTemplate::Load( const UObject* Source )
 	SectionInfoMap.Load( SourceStaticMesh->GetSectionInfoMap() );
 
 	// Build settings
-	BuildSettings.Empty( SourceStaticMesh->GetNumSourceModels() );
+	BuildSettings.Empty( SourceStaticMesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels() );
 
-	for ( const FStaticMeshSourceModel& SourceModel : SourceStaticMesh->GetSourceModels() )
+	for ( const FStaticMeshSourceModel& SourceModel : SourceStaticMesh->GetPartial<FStaticMeshEditorData>().GetSourceModels() )
 	{
 		FDatasmithMeshBuildSettingsTemplate BuildSettingsTemplate;
 		BuildSettingsTemplate.Load( SourceModel.BuildSettings );

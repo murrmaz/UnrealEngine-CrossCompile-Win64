@@ -42,6 +42,11 @@ skinned meshes later: the skeletal mesh builder moves here the same way as the s
 - `Nanite::FNaniteMeshDataStats` and `FNaniteMeshDataStatsPageClass` (Nanite/NaniteMeshDataStats.h): the byte breakdown
   of a built Nanite mesh. The cache build info and the displaced mesh's cache trailer store it as raw bytes, so
   Tests/NaniteMeshDataStatsTests.cpp pins its layout.
+- `Nanite::FMeshDataSectionArray`, `FMeshDataSection`, `EMeshDataSectionFlags` and `FCurveIndex`
+  (Nanite/NaniteMeshDataSection.h): the mesh sections and curve ranges the Nanite builder reads. Engine's
+  `Nanite::BuildMeshSections` converts static and skeletal mesh sections to them. A section built from a skeletal mesh
+  section holds its skinning data behind an opaque pointer, because that type is in Engine.
+  Tests/NaniteMeshDataSectionTests.cpp copies and moves sections without it.
 
 ## Not here yet
 The derived data key and the render data cache still take UStaticMesh and FStaticMeshRenderData, which are in Engine.

@@ -4,7 +4,6 @@
 #include "ConversionUtils/SceneComponentToDynamicMesh.h"
 
 #include "Engine/StaticMesh.h"
-#include "Engine/StaticMeshSourceData.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/SkinnedAssetCommon.h"
 #include "UObject/Package.h"
@@ -38,6 +37,11 @@
 #include "StaticMeshLODResourcesToDynamicMesh.h"
 #include "StaticMeshOperations.h"
 #include "Internationalization/Text.h"
+
+#if WITH_EDITOR
+#include "Engine/StaticMeshSourceData.h"
+#include "StaticMeshEditorData.h"
+#endif
 
 #define LOCTEXT_NAMESPACE "ModelingComponents_SceneComponentToDynamicMesh"
 
@@ -180,7 +184,7 @@ namespace Private::ConversionHelper
 		{
 			// custom path for HiResSource, where the section info map isn't available so we use mesh description slot names
 			// (note that in practice this info seems to be incorrect for some meshes; prefer the section info map where available)
-			const FMeshDescription* MeshDescription = Mesh->GetHiResMeshDescription();
+			const FMeshDescription* MeshDescription = Mesh->GetPartial<FStaticMeshEditorData>().GetHiResMeshDescription();
 			if (!MeshDescription)
 			{
 				// fall back to empty array (treated as identity map)
@@ -263,7 +267,7 @@ namespace Private::ConversionHelper
 		}
 
 #if WITH_EDITOR
-		if (LODType == EMeshLODType::HiResSourceModel && FromStaticMeshAsset->IsHiResMeshDescriptionValid() == false)
+		if (LODType == EMeshLODType::HiResSourceModel && FromStaticMeshAsset->GetPartial<FStaticMeshEditorData>().IsHiResMeshDescriptionValid() == false)
 		{
 			OutErrorMessage = LOCTEXT("CopyMeshFromStaticMesh_HiResLODNotAvailable", "HiResSourceModel LOD Type is not available");
 			return false;
@@ -275,17 +279,17 @@ namespace Private::ConversionHelper
 		TArray<int32> PolygonGroupToMaterialMap = GetPolygonGroupToMaterialIndexMap(FromStaticMeshAsset, LODType, LODIndex);
 
 		if ((LODType == EMeshLODType::HiResSourceModel) ||
-			(LODType == EMeshLODType::MaxAvailable && FromStaticMeshAsset->IsHiResMeshDescriptionValid()))
+			(LODType == EMeshLODType::MaxAvailable && FromStaticMeshAsset->GetPartial<FStaticMeshEditorData>().IsHiResMeshDescriptionValid()))
 		{
-			SourceMesh = FromStaticMeshAsset->GetHiResMeshDescription();
-			const FStaticMeshSourceModel& SourceModel = FromStaticMeshAsset->GetHiResSourceModel();
+			SourceMesh = FromStaticMeshAsset->GetPartial<FStaticMeshEditorData>().GetHiResMeshDescription();
+			const FStaticMeshSourceModel& SourceModel = FromStaticMeshAsset->GetPartial<FStaticMeshEditorData>().GetHiResSourceModel();
 			BuildSettings = &SourceModel.BuildSettings;
 		}
 		else
 		{
-			int32 UseLODIndex = FMath::Clamp(LODIndex, 0, FromStaticMeshAsset->GetNumSourceModels() - 1);
-			SourceMesh = FromStaticMeshAsset->GetMeshDescription(UseLODIndex);
-			const FStaticMeshSourceModel& SourceModel = FromStaticMeshAsset->GetSourceModel(UseLODIndex);
+			int32 UseLODIndex = FMath::Clamp(LODIndex, 0, FromStaticMeshAsset->GetPartial<FStaticMeshEditorData>().GetNumSourceModels() - 1);
+			SourceMesh = FromStaticMeshAsset->GetPartial<FStaticMeshEditorData>().GetMeshDescription(UseLODIndex);
+			const FStaticMeshSourceModel& SourceModel = FromStaticMeshAsset->GetPartial<FStaticMeshEditorData>().GetSourceModel(UseLODIndex);
 			BuildSettings = &SourceModel.BuildSettings;
 		}
 
@@ -355,11 +359,11 @@ namespace Private::ConversionHelper
 
 		FStaticMeshLODResourcesToDynamicMesh::ConversionOptions ConvertOptions;
 #if WITH_EDITOR
-		const bool bIsSourceModelValid = FromStaticMeshAsset->IsSourceModelValid(UseLODIndex);
+		const bool bIsSourceModelValid = FromStaticMeshAsset->GetPartial<FStaticMeshEditorData>().IsSourceModelValid(UseLODIndex);
 		if (AssetOptions.bUseBuildScale && bIsSourceModelValid)
 		{
 			// respect BuildScale build setting
-			const FMeshBuildSettings& LODBuildSettings = FromStaticMeshAsset->GetSourceModel(UseLODIndex).BuildSettings;
+			const FMeshBuildSettings& LODBuildSettings = FromStaticMeshAsset->GetPartial<FStaticMeshEditorData>().GetSourceModel(UseLODIndex).BuildSettings;
 			ConvertOptions.BuildScale = (FVector3d)LODBuildSettings.BuildScale3D;
 		}
 		// In case of cooked editor, Source model won't be valid, so it will follow the same rules as the runtime path.
@@ -424,14 +428,14 @@ namespace Private::ConversionHelper
 			{
 				LODType = EMeshLODType::HiResSourceModel;
 			}
-			if (LODType == EMeshLODType::HiResSourceModel && !FromStaticMeshAsset->IsHiResMeshDescriptionValid())
+			if (LODType == EMeshLODType::HiResSourceModel && !FromStaticMeshAsset->GetPartial<FStaticMeshEditorData>().IsHiResMeshDescriptionValid())
 			{
 				LODType = EMeshLODType::SourceModel;
 			}
 			if (LODType == EMeshLODType::SourceModel)
 			{
-				LODIndex = FMath::Clamp(LODIndex, 0, FromStaticMeshAsset->GetNumSourceModels() - 1);
-				if (!FromStaticMeshAsset->IsSourceModelValid(LODIndex) || !FromStaticMeshAsset->GetSourceModel(LODIndex).IsSourceModelInitialized())
+				LODIndex = FMath::Clamp(LODIndex, 0, FromStaticMeshAsset->GetPartial<FStaticMeshEditorData>().GetNumSourceModels() - 1);
+				if (!FromStaticMeshAsset->GetPartial<FStaticMeshEditorData>().IsSourceModelValid(LODIndex) || !FromStaticMeshAsset->GetPartial<FStaticMeshEditorData>().GetSourceModel(LODIndex).IsSourceModelInitialized())
 				{
 					LODType = EMeshLODType::RenderData;
 				}
@@ -583,7 +587,7 @@ TArray<int32> GetPolygonGroupToMaterialIndexMap(const UStaticMesh* StaticMesh, E
 	// map the 'max available' lod type
 	if (LODType == EMeshLODType::MaxAvailable)
 	{
-		LODType = StaticMesh->IsHiResMeshDescriptionValid() ? EMeshLODType::HiResSourceModel : EMeshLODType::SourceModel;
+		LODType = StaticMesh->GetPartial<FStaticMeshEditorData>().IsHiResMeshDescriptionValid() ? EMeshLODType::HiResSourceModel : EMeshLODType::SourceModel;
 		LODIndex = 0;
 	}
 	return Private::ConversionHelper::MapSectionToMaterialID(StaticMesh, LODIndex, LODType == EMeshLODType::HiResSourceModel);

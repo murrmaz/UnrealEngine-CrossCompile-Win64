@@ -31,6 +31,8 @@
 
 #include "Rendering/SkeletalMeshModel.h"
 #include "Rendering/SkinWeightProfile.h"
+
+#include "StaticMeshEditorData.h"
 #endif
 
 namespace PV::Export
@@ -350,16 +352,18 @@ namespace PV::Export
 			InStaticMesh->Modify();
 		}
 
-		if (InStaticMesh->GetNumSourceModels() == 0)
+		FStaticMeshEditorData& EditorData = InStaticMesh->GetPartial<FStaticMeshEditorData>();
+
+		if (EditorData.GetNumSourceModels() == 0)
 		{
-			InStaticMesh->SetNumSourceModels(1);
+			EditorData.SetNumSourceModels(1);
 		}
 
-		FMeshDescription* MeshDescription = InStaticMesh->CreateMeshDescription(LODIndex);
+		FMeshDescription* MeshDescription = EditorData.CreateMeshDescription(LODIndex);
 
 		if (bTransactional)
 		{
-			InStaticMesh->ModifyMeshDescription(LODIndex);
+			EditorData.ModifyMeshDescription(LODIndex);
 		}
 
 		FCopyToMeshOptions Options;
@@ -369,7 +373,7 @@ namespace PV::Export
 		UStaticMesh::FCommitMeshDescriptionParams CommitParams;
 		CommitParams.bUseHashAsGuid = true;
 		CommitParams.bMarkPackageDirty = bTransactional;
-		InStaticMesh->CommitMeshDescription(LODIndex, CommitParams);
+		EditorData.CommitMeshDescription(LODIndex, CommitParams);
 
 		InStaticMesh->GetStaticMaterials().Empty();
 		for (const FSoftObjectPath& Material : UniqueMaterials)

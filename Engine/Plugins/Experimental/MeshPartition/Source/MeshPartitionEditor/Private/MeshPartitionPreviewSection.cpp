@@ -15,6 +15,7 @@
 #include "MeshPartitionEditorComponent.h"
 #include "MeshPartitionChannel.h"
 #include "RenderUtils.h"
+#include "StaticMeshEditorData.h"
 #include "MaterialCachedData.h"
 #include "MeshPartitionMaterialCacheCommon.h"
 #include "MeshPartitionStaticMeshDescriptor.h"
@@ -430,7 +431,7 @@ void APreviewSection::OnStaticMeshBuild(UStaticMesh* InStaticMesh)
 	ensure(!InStaticMesh->IsCompiling());
 
 	// Free up mesh description data; it will be rebuilt if needed from committed bulk data
-	InStaticMesh->ClearMeshDescriptions();
+	InStaticMesh->GetPartial<FStaticMeshEditorData>().ClearMeshDescriptions();
 
 	// First pass to check if all resources are ready before continuing.
 	for (UStaticMeshComponent* MeshComponent : MeshComponents)

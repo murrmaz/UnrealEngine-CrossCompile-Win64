@@ -4,7 +4,8 @@
 #pragma once
 
 #include "Components.h"
-#include "Rendering/NaniteResources.h"
+#include "Nanite/NaniteMeshDataSection.h"
+#include "Rendering/NaniteResourceData.h"
 #include "Math/Bounds.h"
 #include "Math/WeightedRandomSampler.h"
 #include "MeshSimplify.h"

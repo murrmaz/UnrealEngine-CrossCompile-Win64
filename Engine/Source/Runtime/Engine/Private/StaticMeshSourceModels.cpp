@@ -376,18 +376,24 @@ bool FStaticMeshEngineData::SetCustomLOD(const UStaticMesh* SourceStaticMesh, in
 {
 #if WITH_EDITORONLY_DATA
 	FStaticMeshEditorData& EditorData = GetOwner().GetPartial<FStaticMeshEditorData>();
-	if (!ensure(SourceStaticMesh) || SourceStaticMesh->GetNumSourceModels() <= 0)
+	if (!ensure(SourceStaticMesh))
 	{
 		return false;
 	}
 
-	const int32 SourceLodIndex = (SourceStaticMesh->GetNumSourceModels() > DestinationLodIndex) ? DestinationLodIndex : 0;
-	if(!SourceStaticMesh->IsSourceModelValid(SourceLodIndex))
+	const FStaticMeshEditorData& SourceEditorData = SourceStaticMesh->GetPartial<FStaticMeshEditorData>();
+	if (SourceEditorData.GetNumSourceModels() <= 0)
 	{
 		return false;
 	}
 
-	const FMeshDescription* SourceMeshDescription = SourceStaticMesh->GetMeshDescription(SourceLodIndex);
+	const int32 SourceLodIndex = (SourceEditorData.GetNumSourceModels() > DestinationLodIndex) ? DestinationLodIndex : 0;
+	if(!SourceEditorData.IsSourceModelValid(SourceLodIndex))
+	{
+		return false;
+	}
+
+	const FMeshDescription* SourceMeshDescription = SourceEditorData.GetMeshDescription(SourceLodIndex);
 	if(!SourceMeshDescription)
 	{
 		return false;
@@ -499,7 +505,7 @@ bool FStaticMeshEngineData::SetCustomLOD(const UStaticMesh* SourceStaticMesh, in
 		UStaticMesh::FCommitMeshDescriptionParams CommitMeshDescriptionParams;
 		CommitMeshDescriptionParams.bMarkPackageDirty = true;
 		CommitMeshDescriptionParams.bUseHashAsGuid = false;
-		ThisMesh->CommitMeshDescription(DestinationLodIndex, CommitMeshDescriptionParams);
+		ThisMesh->GetPartial<FStaticMeshEditorData>().CommitMeshDescription(DestinationLodIndex, CommitMeshDescriptionParams);
 		ThisMesh->PostEditChange();
 	};
 
@@ -543,7 +549,7 @@ void FStaticMeshEditorData::RemoveUnusedMaterialSlots(UStaticMesh* StaticMesh)
 	}
 
 	FMeshSectionInfoMap& SectionInfoMap = StaticMesh->GetSectionInfoMap();
-	const int32 LodCount = StaticMesh->GetNumSourceModels();
+	const int32 LodCount = StaticMesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels();
 
 	//Clean up the material list by removing unused materials
 	for (int32 MaterialIndex = Materials.Num() - 1; MaterialIndex >= 0; MaterialIndex--)

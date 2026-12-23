@@ -109,6 +109,22 @@ namespace UE::SourceControl::Testing
 		return States;
 	}
 
+	const TArray<FSourceControlStateRef> FFakeSourceControlChangelistState::GetShelvedFilesStates() const
+	{
+		TArray<FSourceControlStateRef> States;
+		if (!bFilesLoaded)
+		{
+			return States;
+		}
+		for (const FString& File : Data.ShelvedFiles)
+		{
+			FFakeSourceControlStateData FileData;
+			FileData.Filename = File;
+			States.Add(MakeShared<FFakeSourceControlState>(MoveTemp(FileData)));
+		}
+		return States;
+	}
+
 	//
 	// FFakeSourceControlProvider
 	//
@@ -297,6 +313,7 @@ namespace UE::SourceControl::Testing
 			}
 			FSourceControlResultInfo ResultInfo;
 			ResultInfo.ErrorMessages = FailureErrorMessages;
+			ResultInfo.InfoMessages = FailureInfoMessages;
 			InOperation->AppendResultInfo(ResultInfo);
 			InOperationCompleteDelegate.ExecuteIfBound(InOperation, ECommandResult::Failed);
 			return ECommandResult::Failed;
@@ -332,6 +349,15 @@ namespace UE::SourceControl::Testing
 			ResultInfo.ErrorMessages = FailureErrorMessages;
 			InOperation->AppendResultInfo(ResultInfo);
 		}
+		if (Outcome == ECommandResult::Succeeded)
+		{
+			if (const TArray<FText>* ErrorMessages = PartialSuccessErrorMessages.Find(InOperation->GetName()))
+			{
+				FSourceControlResultInfo ResultInfo;
+				ResultInfo.ErrorMessages = *ErrorMessages;
+				InOperation->AppendResultInfo(ResultInfo);
+			}
+		}
 		// Populate FNewChangelist with a fake handle when the op is going to be
 		// reported as successful. Production providers fill this from server state
 		// after the changelist is actually created; the fake just hands back an
@@ -348,6 +374,22 @@ namespace UE::SourceControl::Testing
 			LastEditedChangelistId = InChangelist->GetIdentifier();
 			LastEditedDescription =
 				StaticCastSharedRef<FEditChangelist>(InOperation)->GetDescription().ToString();
+		}
+		if (Outcome == ECommandResult::Succeeded && InOperation->GetName() == FName("Shelve") && InChangelist.IsValid())
+		{
+			LastShelvedChangelistId = InChangelist->GetIdentifier();
+			LastShelvedFiles = InFiles;
+			LastShelvedDescription = StaticCastSharedRef<FShelve>(InOperation)->GetDescription().ToString();
+		}
+		if (Outcome == ECommandResult::Succeeded && InOperation->GetName() == FName("Unshelve") && InChangelist.IsValid())
+		{
+			LastUnshelvedChangelistId = InChangelist->GetIdentifier();
+			LastUnshelvedFiles = InFiles;
+		}
+		if (Outcome == ECommandResult::Succeeded && InOperation->GetName() == FName("DeleteShelved") && InChangelist.IsValid())
+		{
+			LastDeletedShelvedChangelistId = InChangelist->GetIdentifier();
+			LastDeletedShelvedFiles = InFiles;
 		}
 		if (Outcome == ECommandResult::Succeeded && InOperation->GetName() == FName("MoveToChangelist") && InChangelist.IsValid())
 		{

@@ -29,6 +29,7 @@
 #include "Serialization/CustomVersion.h"
 #include "Serialization/LargeMemoryWriter.h"
 #include "Serialization/MemoryReader.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshEngineData.h"
 
 namespace UE::MeshPartition::StaticMeshTransformerPrivate
@@ -492,9 +493,9 @@ UE::Tasks::FTask FStaticMeshTransformer::StartStaticMeshBuild(MeshPartition::FTr
 
 	if (LODs.Num() == 0)
 	{
-		StaticMesh->SetNumSourceModels(1);
-		StaticMesh->CreateMeshDescription(0);
-		FStaticMeshSourceModel& SourceModel = StaticMesh->GetSourceModel(0);
+		StaticMesh->GetPartial<FStaticMeshEditorData>().SetNumSourceModels(1);
+		StaticMesh->GetPartial<FStaticMeshEditorData>().CreateMeshDescription(0);
+		FStaticMeshSourceModel& SourceModel = StaticMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(0);
 
 		// normals already computed before applying the skirt
 		MeshPartition::FMeshNormalTangentSettings SourceModelSettings = TransformerUnit.NormalTangentSettings;
@@ -507,7 +508,7 @@ UE::Tasks::FTask FStaticMeshTransformer::StartStaticMeshBuild(MeshPartition::FTr
 	const int32 LODCount = LODs.Num();
 	check(LODCount > 0);
 
-	StaticMesh->SetNumSourceModels(LODCount);
+	StaticMesh->GetPartial<FStaticMeshEditorData>().SetNumSourceModels(LODCount);
 
 	// We always author per-LOD ScreenSizes below (manual, deviation-derived, or geometric fallback),
 	// so disable the engine's auto-compute path. FStaticMeshRenderData::ResolveSectionInfo otherwise
@@ -725,7 +726,7 @@ void FStaticMeshTransformer::BuildStaticMeshLODs(MeshPartition::FTransformerCont
 	{
 		const MeshPartition::FLODSettings& LODSettings = LODs[LODIndex];
 		FSimplifiedLODBuildState& LODState = InLODStates[LODIndex];
-		FStaticMeshSourceModel& LODSourceModel = InStaticMesh->GetSourceModel(LODIndex);
+		FStaticMeshSourceModel& LODSourceModel = InStaticMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(LODIndex);
 		LODSourceModel.ReductionSettings = {};
 
 		const float GeometricFallbackScreenSize = MeshPartitionStaticMeshTransformerLocals::GetGeometricFallbackScreenSize(LODIndex);
@@ -873,7 +874,7 @@ void FStaticMeshTransformer::FinalizeStaticMeshes(MeshPartition::FTransformerCon
 			});
 		}
 
-		FMeshDescription* MeshDescription = (StaticMesh != nullptr) ? StaticMesh->GetMeshDescription(0) : nullptr;
+		FMeshDescription* MeshDescription = (StaticMesh != nullptr) ? StaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0) : nullptr;
 
 		if (!InTransformerContext.bWasCancelled && (MeshDescription != nullptr) && (MeshDescription->Vertices().Num() != 0))
 		{

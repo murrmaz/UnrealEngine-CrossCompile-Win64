@@ -271,6 +271,10 @@ public:
 	virtual void CanCreateBranchWithNameAsync(const FString& InRepositoryRoot, const FString& InBranchName, const FOnCanCreateBranch& InCallback) const = 0;
 	virtual bool CreateBranch(const FString& InRepositoryRoot, const FString& InBranchName, const FString& InParentBranchId) = 0;
 
+	/** Compares the current revision to the head of the given branch */
+	virtual bool CanCompareToBranch(const TSharedRef<FLoreBranchExplorerBranchData> InBranch, FText* OutErrorMessage = nullptr) const = 0;
+	virtual void CompareToBranch(const TSharedRef<FLoreBranchExplorerBranchData> InBranch) = 0;
+
 	virtual bool CanMergeBranch(const TSharedPtr<FLoreBranchExplorerBranchData> InMergingBranch, FText* OutErrorMessage = nullptr) const = 0;
 	virtual bool CanMergeFromBranch(const TSharedPtr<FLoreBranchExplorerBranchData> InMergingBranch, FText* OutErrorMessage = nullptr) const = 0;
 	virtual bool MergeBranch(const TSharedRef<FLoreBranchExplorerBranchData> InMergingBranch, bool bArchiveSourceAfterMerge = false) = 0;

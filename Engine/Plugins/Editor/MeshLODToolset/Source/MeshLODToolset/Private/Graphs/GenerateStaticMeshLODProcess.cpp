@@ -26,6 +26,7 @@
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "IAssetTools.h"
 #include "Misc/PackageName.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshEngineData.h"
 #include "UObject/MetaData.h"
 
@@ -173,16 +174,16 @@ namespace GenerateStaticMeshLODProcessHelpers
 bool UGenerateStaticMeshLODProcess::Initialize(UStaticMesh* StaticMeshIn, FProgressCancel* Progress)
 {
 	if (!ensure(StaticMeshIn)) return false;
-	if (!ensure(StaticMeshIn->GetNumSourceModels() > 0)) return false;
+	if (!ensure(StaticMeshIn->GetPartial<FStaticMeshEditorData>().GetNumSourceModels() > 0)) return false;
 
 	// make sure we are not in rendering
 	FlushRenderingCommands();
 
 	SourceStaticMesh = StaticMeshIn;
 
-	bUsingHiResSource = SourceStaticMesh->IsHiResMeshDescriptionValid();
+	bUsingHiResSource = SourceStaticMesh->GetPartial<FStaticMeshEditorData>().IsHiResMeshDescriptionValid();
 	const FMeshDescription* UseSourceMeshDescription =
-		(bUsingHiResSource) ? SourceStaticMesh->GetHiResMeshDescription() : SourceStaticMesh->GetMeshDescription(0);
+		(bUsingHiResSource) ? SourceStaticMesh->GetPartial<FStaticMeshEditorData>().GetHiResMeshDescription() : SourceStaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0);
 
 	if (!UseSourceMeshDescription)
 	{
@@ -338,7 +339,7 @@ bool UGenerateStaticMeshLODProcess::Initialize(UStaticMesh* StaticMeshIn, FProgr
 		// have to wait for SourceMesh to finish converting
 		ConvertMesh.Wait();
 
-		const FMeshDescription* LOD0MeshDescription = SourceStaticMesh->GetMeshDescription(0);
+		const FMeshDescription* LOD0MeshDescription = SourceStaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0);
 		FMeshDescriptionToDynamicMesh GetLOD0Mesh;
 		FDynamicMesh3 LOD0Mesh;
 		GetLOD0Mesh.Convert(LOD0MeshDescription, LOD0Mesh);
@@ -1649,12 +1650,12 @@ void UGenerateStaticMeshLODProcess::WriteDerivedStaticMeshAsset()
 	GeneratedStaticMesh->Modify();
 
 	// update MeshDescription LOD0 mesh
-	GeneratedStaticMesh->SetNumSourceModels(1);
-	FMeshDescription* MeshDescription = GeneratedStaticMesh->GetMeshDescription(0);
+	GeneratedStaticMesh->GetPartial<FStaticMeshEditorData>().SetNumSourceModels(1);
+	FMeshDescription* MeshDescription = GeneratedStaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0);
 	FConversionToMeshDescriptionOptions ConversionOptions;
 	FDynamicMeshToMeshDescription Converter(ConversionOptions);
 	Converter.Convert(&DerivedLODMesh, *MeshDescription);
-	GeneratedStaticMesh->CommitMeshDescription(0);
+	GeneratedStaticMesh->GetPartial<FStaticMeshEditorData>().CommitMeshDescription(0);
 
 	// construct new material slots list
 	TArray<FStaticMaterial> NewMaterials;
@@ -1718,18 +1719,18 @@ void UGenerateStaticMeshLODProcess::UpdateSourceStaticMeshAsset(bool bSetNewHDSo
 	SourceStaticMesh->SetFlags(RF_Transactional);
 	SourceStaticMesh->Modify();
 
-	FStaticMeshSourceModel& SrcModel = SourceStaticMesh->GetSourceModel(0);
-	SourceStaticMesh->ModifyMeshDescription(0);
+	FStaticMeshSourceModel& SrcModel = SourceStaticMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(0);
+	SourceStaticMesh->GetPartial<FStaticMeshEditorData>().ModifyMeshDescription(0);
 
 	// if we want to save the input high-poly asset as the HiResSource, do that here
 	if (bSetNewHDSourceAsset && bUsingHiResSource == false)
 	{
-		SourceStaticMesh->ModifyHiResMeshDescription();
+		SourceStaticMesh->GetPartial<FStaticMeshEditorData>().ModifyHiResMeshDescription();
 
-		FMeshDescription* NewSourceMD = SourceStaticMesh->CreateHiResMeshDescription();
+		FMeshDescription* NewSourceMD = SourceStaticMesh->GetPartial<FStaticMeshEditorData>().CreateHiResMeshDescription();
 		*NewSourceMD = *SourceMeshDescription;		// todo: can MoveTemp here, we don't need this memory anymore??
 
-		FStaticMeshSourceModel& HiResSrcModel = SourceStaticMesh->GetHiResSourceModel();
+		FStaticMeshSourceModel& HiResSrcModel = SourceStaticMesh->GetPartial<FStaticMeshEditorData>().GetHiResSourceModel();
 		// Generally copy LOD0 build settings, although many of these will be ignored
 		HiResSrcModel.BuildSettings = SrcModel.BuildSettings;
 		// on the HiRes we store the existing normals and tangents, which we already auto-computed if necessary
@@ -1737,7 +1738,7 @@ void UGenerateStaticMeshLODProcess::UpdateSourceStaticMeshAsset(bool bSetNewHDSo
 		HiResSrcModel.BuildSettings.bRecomputeTangents = false;
 		// TODO: what should we do about Lightmap UVs?
 
-		SourceStaticMesh->CommitHiResMeshDescription();
+		SourceStaticMesh->GetPartial<FStaticMeshEditorData>().CommitHiResMeshDescription();
 	}
 
 	// Next bit is tricky, we have to build the final StaticMesh Material Set.
@@ -1831,11 +1832,11 @@ void UGenerateStaticMeshLODProcess::UpdateSourceStaticMeshAsset(bool bSetNewHDSo
 	SourceStaticMesh->SetStaticMaterials(NewMaterialSet);
 
 	// store new derived LOD as LOD 0
-	SourceStaticMesh->SetNumSourceModels(1);
-	FMeshDescription* MeshDescription = SourceStaticMesh->GetMeshDescription(0);
+	SourceStaticMesh->GetPartial<FStaticMeshEditorData>().SetNumSourceModels(1);
+	FMeshDescription* MeshDescription = SourceStaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0);
 	if (MeshDescription == nullptr)
 	{
-		MeshDescription = SourceStaticMesh->CreateMeshDescription(0);
+		MeshDescription = SourceStaticMesh->GetPartial<FStaticMeshEditorData>().CreateMeshDescription(0);
 	}
 	FConversionToMeshDescriptionOptions ConversionOptions;
 	FDynamicMeshToMeshDescription Converter(ConversionOptions);
@@ -1869,7 +1870,7 @@ void UGenerateStaticMeshLODProcess::UpdateSourceStaticMeshAsset(bool bSetNewHDSo
 	SrcModel.ReductionSettings.PercentVertices = 1.0f;
 
 	// commit update
-	SourceStaticMesh->CommitMeshDescription(0);
+	SourceStaticMesh->GetPartial<FStaticMeshEditorData>().CommitMeshDescription(0);
 
 	// collision
 	FPhysicsDataCollection NewCollisionGeo;

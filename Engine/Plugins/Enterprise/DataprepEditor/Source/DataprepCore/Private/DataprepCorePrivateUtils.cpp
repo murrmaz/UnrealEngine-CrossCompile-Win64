@@ -17,6 +17,7 @@
 #include "MessageLogModule.h"
 #include "MaterialShared.h"
 #include "StaticMeshAttributes.h"
+#include "StaticMeshEditorData.h"
 #include "Materials/MaterialInstanceConstant.h"
 #include "Materials/MaterialUpdateContext.h"
 #include "StaticMeshResources.h"
@@ -92,8 +93,8 @@ void DataprepCorePrivateUtils::BuildStaticMeshes(TSet<UStaticMesh*>& StaticMeshe
 		BuiltMeshes.Sort(
 			[](const UStaticMesh& Lhs, const UStaticMesh& Rhs) 
 		{ 
-			int32 LhsVerticesNum = Lhs.IsMeshDescriptionValid(0) ? Lhs.GetMeshDescription(0)->Vertices().Num() : 0;
-			int32 RhsVerticesNum = Rhs.IsMeshDescriptionValid(0) ? Rhs.GetMeshDescription(0)->Vertices().Num() : 0;
+			int32 LhsVerticesNum = Lhs.GetPartial<FStaticMeshEditorData>().IsMeshDescriptionValid(0) ? Lhs.GetPartial<FStaticMeshEditorData>().GetMeshDescription(0)->Vertices().Num() : 0;
+			int32 RhsVerticesNum = Rhs.GetPartial<FStaticMeshEditorData>().IsMeshDescriptionValid(0) ? Rhs.GetPartial<FStaticMeshEditorData>().GetMeshDescription(0)->Vertices().Num() : 0;
 
 			return LhsVerticesNum > RhsVerticesNum;
 		}
@@ -105,17 +106,17 @@ void DataprepCorePrivateUtils::BuildStaticMeshes(TSet<UStaticMesh*>& StaticMeshe
 		//Cache the BuildSettings and update them before building the meshes.
 		for (UStaticMesh* StaticMesh : BuiltMeshes)
 		{
-			int32 NumSourceModels = StaticMesh->GetNumSourceModels();
+			int32 NumSourceModels = StaticMesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels();
 			TArray<FMeshBuildSettings> BuildSettings;
 			BuildSettings.Reserve(NumSourceModels);
 
 			for(int32 Index = 0; Index < NumSourceModels; ++Index)
 			{
-				FStaticMeshSourceModel& SourceModel = StaticMesh->GetSourceModel(Index);
+				FStaticMeshSourceModel& SourceModel = StaticMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(Index);
 
 				BuildSettings.Add( SourceModel.BuildSettings );
 
-				if(FMeshDescription* MeshDescription = StaticMesh->GetMeshDescription(Index))
+				if(FMeshDescription* MeshDescription = StaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(Index))
 				{
 					FStaticMeshAttributes Attributes(*MeshDescription);
 					if(SourceModel.BuildSettings.DstLightmapIndex != -1)
@@ -137,7 +138,7 @@ void DataprepCorePrivateUtils::BuildStaticMeshes(TSet<UStaticMesh*>& StaticMeshe
 				
 				// As soon as StaticMeshes are built, the mesh description can be released
 				// This generate a significant freeing of memory
-				StaticMesh->ClearMeshDescription(Index);
+				StaticMesh->GetPartial<FStaticMeshEditorData>().ClearMeshDescription(Index);
 			}
 
 			StaticMeshesSettings.Add(MoveTemp(BuildSettings));				
@@ -157,10 +158,10 @@ void DataprepCorePrivateUtils::BuildStaticMeshes(TSet<UStaticMesh*>& StaticMeshe
 			UStaticMesh* StaticMesh = BuiltMeshes[Index];
 			TArray<FMeshBuildSettings>& PrevBuildSettings = StaticMeshesSettings[Index];
 
-			int32 NumSourceModels = StaticMesh->GetNumSourceModels();
+			int32 NumSourceModels = StaticMesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels();
 			for(int32 SourceModelIndex = 0; SourceModelIndex < NumSourceModels; ++SourceModelIndex)
 			{
-				StaticMesh->GetSourceModel(SourceModelIndex).BuildSettings = PrevBuildSettings[SourceModelIndex];
+				StaticMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(SourceModelIndex).BuildSettings = PrevBuildSettings[SourceModelIndex];
 			}
 
 			if(FStaticMeshRenderData* RenderData = StaticMesh->GetRenderData())

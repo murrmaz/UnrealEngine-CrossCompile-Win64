@@ -75,4 +75,20 @@ protected:
 	FOnEvent Handler;
 };
 
+/** Source control operation for writing a revision of each file over its local copy, given as 'File#Revision' or 'File@Revision', or the workspace revision for a plain path */
+class FLoreWrite : public FSourceControlOperationBase
+{
+public:
+	// ISourceControlOperation interface
+	virtual FName GetName() const override
+	{
+		return "Write";
+	}
+
+	virtual FText GetInProgressString() const override
+	{
+		return LOCTEXT("SourceControl_Write", "Writing file(s) from revision control...");
+	}
+};
+
 #undef LOCTEXT_NAMESPACE

@@ -67,6 +67,8 @@ namespace UE::SourceControl::Testing
 		bool bCanCheckIn = false;
 		/// What IsModified() reports.
 		bool bIsModified = false;
+		/// What IsAdded() reports.
+		bool bIsAdded = false;
 		/// What IsUnknown() reports.
 		bool bIsUnknown = false;
 		/// Revision history in newest-first order, matching how
@@ -106,6 +108,8 @@ namespace UE::SourceControl::Testing
 		bool bIsDefault = false;
 		/// Local paths of the files the changelist holds, each reported as checked out.
 		TArray<FString> Files;
+		/// Local paths of the files the changelist has shelved.
+		TArray<FString> ShelvedFiles;
 	};
 
 	/// ISourceControlChangelistState exposing a FFakeChangelistData.
@@ -125,8 +129,8 @@ namespace UE::SourceControl::Testing
 		virtual const FDateTime& GetTimeStamp() const override                                           { return TimeStamp; }
 		virtual const TArray<FSourceControlStateRef> GetFilesStates() const override;
 		virtual int32 GetFilesStatesNum() const override                                                 { return !bFilesLoaded ? 0 : Data.Files.IsEmpty() ? Data.NumFiles : Data.Files.Num(); }
-		virtual const TArray<FSourceControlStateRef> GetShelvedFilesStates() const override              { return {}; }
-		virtual int32 GetShelvedFilesStatesNum() const override                                          { return 0; }
+		virtual const TArray<FSourceControlStateRef> GetShelvedFilesStates() const override;
+		virtual int32 GetShelvedFilesStatesNum() const override                                          { return !bFilesLoaded ? 0 : Data.ShelvedFiles.Num(); }
 		virtual FSourceControlChangelistRef GetChangelist() const override                               { return Changelist; }
 
 	private:
@@ -211,7 +215,7 @@ namespace UE::SourceControl::Testing
 		virtual FString GetOtherUserBranchCheckedOuts() const override                                   { return {}; }
 		virtual bool GetOtherBranchHeadModification(FString&, FString&, int32&) const override           { return false; }
 		virtual bool IsCurrent() const override                                                          { return true; }
-		virtual bool IsAdded() const override                                                            { return false; }
+		virtual bool IsAdded() const override                                                            { return Data.bIsAdded; }
 		virtual bool IsDeleted() const override                                                          { return false; }
 		virtual bool IsIgnored() const override                                                          { return false; }
 		virtual bool CanEdit() const override                                                            { return !Data.bIsCheckedOutOther; }
@@ -219,7 +223,7 @@ namespace UE::SourceControl::Testing
 		virtual bool IsUnknown() const override                                                          { return Data.bIsUnknown; }
 		virtual bool IsModified() const override                                                         { return Data.bIsModified; }
 		virtual bool CanAdd() const override                                                             { return false; }
-		virtual bool CanRevert() const override                                                          { return Data.bIsCheckedOut; }
+		virtual bool CanRevert() const override                                                          { return Data.bIsCheckedOut || Data.bIsAdded; }
 
 	private:
 		FFakeSourceControlStateData Data;
@@ -262,6 +266,12 @@ namespace UE::SourceControl::Testing
 
 		/// Operations Execute() fails by name, with FailureErrorMessages, regardless of how they are dispatched.
 		TSet<FName> OperationsToFail;
+
+		/// Info messages the fake records on an operation it fails because of OperationsToFail, as a provider does when it reports the reason as info.
+		TArray<FText> FailureInfoMessages;
+
+		/// Error messages the fake records, by operation name, on an operation it still reports as succeeded, as a provider does when only some files go through.
+		TMap<FName, TArray<FText>> PartialSuccessErrorMessages;
 
 		/// When true, async Execute() fires the completion delegate with Failed and also returns Failed,
 		/// as the Perforce provider does. A caller must complete its result only once.
@@ -311,6 +321,20 @@ namespace UE::SourceControl::Testing
 		/// Identifier and files of the most recent successful FMoveToChangelist op.
 		FString LastMovedChangelistId;
 		TArray<FString> LastMovedFiles;
+
+		/// Identifier and files of the most recent successful FShelve, FUnshelve and FDeleteShelved ops.
+		FString LastShelvedChangelistId;
+		TArray<FString> LastShelvedFiles;
+		FString LastUnshelvedChangelistId;
+		TArray<FString> LastUnshelvedFiles;
+		FString LastDeletedShelvedChangelistId;
+		TArray<FString> LastDeletedShelvedFiles;
+
+		/// Description the most recent successful FShelve op carried.
+		FString LastShelvedDescription;
+
+		/// Operations CanExecuteOperation() reports as unsupported, by name.
+		TSet<FName> UnsupportedOperations;
 
 		/// Identifier, description and files of the most recent successful FCheckIn op.
 		/// The identifier is empty when the op was given files without a changelist.
@@ -464,7 +488,7 @@ namespace UE::SourceControl::Testing
 			const TArray<FString>& InFiles,
 			EConcurrency::Type InConcurrency = EConcurrency::Synchronous,
 			const FSourceControlOperationComplete& InOperationCompleteDelegate = FSourceControlOperationComplete()) override;
-		virtual bool CanExecuteOperation(const FSourceControlOperationRef&) const override               { return true; }
+		virtual bool CanExecuteOperation(const FSourceControlOperationRef& InOperation) const override   { return !UnsupportedOperations.Contains(InOperation->GetName()); }
 		virtual bool CanCancelOperation(const FSourceControlOperationRef&) const override                { return false; }
 		virtual void CancelOperation(const FSourceControlOperationRef&) override                         {}
 

@@ -10,6 +10,7 @@
 #include "StaticMeshAttributes.h"
 #include "StaticMeshCompiler.h"
 #include "StaticMeshDescription.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshResources.h"
 #include "UObject/Package.h"
 
@@ -35,7 +36,7 @@ UStaticMesh* CreateTestStaticMesh()
 	StaticMesh->GetStaticMaterials().Add(FStaticMaterial(UMaterial::GetDefaultMaterial(MD_Surface), MaterialSlotName, MaterialSlotName));
 	StaticMesh->GetStaticMaterials().Add(FStaticMaterial(UMaterial::GetDefaultMaterial(MD_Surface), FName(TEXT("TestMaterialSlot2")), FName(TEXT("TestMaterialSlot2"))));
 
-	StaticMesh->SetNumSourceModels(1);
+	StaticMesh->GetPartial<FStaticMeshEditorData>().SetNumSourceModels(1);
 	UStaticMeshDescription* StaticMeshDescription = UStaticMesh::CreateStaticMeshDescription();
 	const FPolygonGroupID PolygonGroupID = StaticMeshDescription->CreatePolygonGroup();
 	StaticMeshDescription->SetPolygonGroupMaterialSlotName(PolygonGroupID, MaterialSlotName);
@@ -43,13 +44,13 @@ UStaticMesh* CreateTestStaticMesh()
 	StaticMeshDescription->CreateCube(FVector::ZeroVector, FVector(50.0), PolygonGroupID,
 		PolygonIDs[0], PolygonIDs[1], PolygonIDs[2], PolygonIDs[3], PolygonIDs[4], PolygonIDs[5]);
 
-	FMeshDescription* MeshDescription = StaticMesh->CreateMeshDescription(0);
+	FMeshDescription* MeshDescription = StaticMesh->GetPartial<FStaticMeshEditorData>().CreateMeshDescription(0);
 	*MeshDescription = StaticMeshDescription->GetMeshDescription();
 
 	UStaticMesh::FCommitMeshDescriptionParams Params;
 	Params.bUseHashAsGuid = true;
 	Params.bMarkPackageDirty = false;
-	StaticMesh->CommitMeshDescription(0, Params);
+	StaticMesh->GetPartial<FStaticMeshEditorData>().CommitMeshDescription(0, Params);
 
 	return StaticMesh;
 }

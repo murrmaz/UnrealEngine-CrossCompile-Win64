@@ -17,6 +17,7 @@
 #include "MeshAttributes.h"
 #include "MeshMerge/MeshMergingSettings.h"
 #include "Modules/ModuleManager.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshOperations.h"
 
 #if WITH_PROXYLOD
@@ -75,7 +76,7 @@ namespace DataprepGeometryOperationsUtils
 			}
 
 			// FMeshMergeData will release the allocated MeshDescription...
-			FMeshDescription* MeshDescriptionOriginal = StaticMesh->GetMeshDescription(0);
+			FMeshDescription* MeshDescriptionOriginal = StaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0);
 			FMeshDescription* MeshDescription = new FMeshDescription();
 			*MeshDescription = *MeshDescriptionOriginal;
 			//Make sure all ID are from 0 to N
@@ -334,10 +335,10 @@ namespace DataprepGeometryOperationsUtils
 		}
 
 		// Transform raw mesh vertex data by the Static Mesh Component's component to world transformation
-		FStaticMeshOperations::ApplyTransform( *MergedMesh->GetMeshDescription(0), FTransform(MergedMeshWorldLocation) );
+		FStaticMeshOperations::ApplyTransform( *MergedMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0), FTransform(MergedMeshWorldLocation) );
 
 		// Buil mesh tree to test intersections
-		FMeshDescriptionTriangleMeshAdapter MergedMeshAdapter( MergedMesh->GetMeshDescription(0) );
+		FMeshDescriptionTriangleMeshAdapter MergedMeshAdapter( MergedMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0) );
 		UE::Geometry::TMeshAABBTree3 <FMeshDescriptionTriangleMeshAdapter> MergedMeshTree(&MergedMeshAdapter);
 
 		MergedMeshTree.Build();
@@ -366,7 +367,7 @@ namespace DataprepGeometryOperationsUtils
 
 				if( const UStaticMesh* Mesh = StaticMeshComponent->GetStaticMesh() )
 				{
-					const FMeshDescriptionTriangleMeshAdapter MeshAdapter( Mesh->GetMeshDescription(0) );
+					const FMeshDescriptionTriangleMeshAdapter MeshAdapter( Mesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0) );
 					const FTransform& ComponentTransform = StaticMeshComponent->GetComponentTransform();
 
 					bOverlap = MergedMeshTree.TestIntersection( &MeshAdapter, FAxisAlignedBox3d::Empty(), [&ComponentTransform]( const FVector3d& InVert ) -> FVector3d

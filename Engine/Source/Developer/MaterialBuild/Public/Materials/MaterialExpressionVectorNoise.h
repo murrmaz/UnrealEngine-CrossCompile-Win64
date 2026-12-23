@@ -12,7 +12,7 @@
 #endif // WITH_EDITOR
 #include "MaterialExpressionVectorNoise.generated.h"
 
-UENUM()
+UENUM(ScriptPackage=Engine)
 enum EVectorNoiseFunction : int
 {
 	/** Random color for each unit cell in 3D space.
@@ -52,7 +52,7 @@ enum EVectorNoiseFunction : int
 };
 
 #if WITH_EDITOR
-UCLASS(MinimalAPI)
+UCLASS(MinimalAPI, Partial, ScriptPackage=Engine)
 class UMaterialExpressionVectorNoise : public UMaterialExpression
 {
 	GENERATED_UCLASS_BODY()
@@ -88,7 +88,6 @@ class UMaterialExpressionVectorNoise : public UMaterialExpression
 	virtual bool CanEditChange(const FProperty* InProperty) const override;
 	virtual FName GetInputName(int32 InputIndex) const override;
 	virtual void PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent) override;
-	virtual int32 Compile(class FMaterialCompiler* Compiler, int32 OutputIndex) override;
 	virtual void GetCaption(TArray<FString>& OutCaptions) const override;
 
 	//~ End UMaterialExpression Interface

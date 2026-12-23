@@ -31,6 +31,7 @@
 #include "EditorDirectories.h"
 #include "Materials/Material.h"
 #include "RawMesh.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshEngineData.h"
 #include "StaticMeshResources.h"
 #include "StaticMeshLODGroup.h"
@@ -799,11 +800,12 @@ UStaticMesh* FMeshUtilities::ConvertMeshesToStaticMesh(const TArray<UMeshCompone
 			const uint32 LightMapIndex = FMath::Min(MaxInUseTextureCoordinate + 1, (uint32)MAX_MESH_TEXTURE_COORDS - 1);
 
 			// Add source to new StaticMesh
+			FStaticMeshEditorData& StaticMeshEditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
 			for (FRawMesh& RawMesh : RawMeshes)
 			{
 				if (RawMesh.IsValidOrFixable())
 				{
-					FStaticMeshSourceModel& SrcModel = StaticMesh->AddSourceModel();
+					FStaticMeshSourceModel& SrcModel = StaticMeshEditorData.AddSourceModel();
 					SrcModel.BuildSettings.bRecomputeNormals = false;
 					SrcModel.BuildSettings.bRecomputeTangents = false;
 					SrcModel.BuildSettings.bRemoveDegenerates = true;
@@ -2702,10 +2704,11 @@ public:
 		FMeshUtilities& MeshUtilities = FModuleManager::Get().LoadModuleChecked<FMeshUtilities>("MeshUtilities");
 
 		// Gather source meshes for each LOD.
-		int32 NumSourceModels = StaticMesh->GetNumSourceModels();
+		FStaticMeshEditorData& StaticMeshEditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
+		int32 NumSourceModels = StaticMeshEditorData.GetNumSourceModels();
 		for (int32 LODIndex = 0; LODIndex < NumSourceModels; ++LODIndex)
 		{
-			FStaticMeshSourceModel& SrcModel = StaticMesh->GetSourceModel(LODIndex);
+			FStaticMeshSourceModel& SrcModel = StaticMeshEditorData.GetSourceModel(LODIndex);
 			FRawMesh& RawMesh = *new FRawMesh;
 			LODMeshes.Add(&RawMesh);
 			FOverlappingCorners& OverlappingCorners = *new FOverlappingCorners;
@@ -2845,7 +2848,8 @@ public:
 	{
 		check(Stage == EStage::Gathered);
 		check(StaticMesh != nullptr);
-		int32 NumSourceModels = StaticMesh->GetNumSourceModels();
+		FStaticMeshEditorData& StaticMeshEditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
+		int32 NumSourceModels = StaticMeshEditorData.GetNumSourceModels();
 		if (NumSourceModels == 0)
 		{
 			UE_LOGF(LogMeshUtilities, Error, "Mesh contains zero source models.");
@@ -2857,7 +2861,7 @@ public:
 		// Reduce each LOD mesh according to its reduction settings.
 		for (int32 LODIndex = 0; LODIndex < NumSourceModels; ++LODIndex)
 		{
-			const FStaticMeshSourceModel& SrcModel = StaticMesh->GetSourceModel(LODIndex);
+			const FStaticMeshSourceModel& SrcModel = StaticMeshEditorData.GetSourceModel(LODIndex);
 			FMeshReductionSettings ReductionSettings = LODGroup.GetSettings(SrcModel.ReductionSettings, LODIndex);
 			LODMaxDeviation[NumValidLODs] = 0.0f;
 			if (LODIndex != NumValidLODs)
@@ -2963,9 +2967,10 @@ public:
 
 		// Generate per-LOD rendering data.
 		OutRenderData.AllocateLODResources(NumValidLODs);
+		FStaticMeshEditorData& StaticMeshEditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
 		for (int32 LODIndex = 0; LODIndex < NumValidLODs; ++LODIndex)
 		{
-			FStaticMeshSourceModel& SourceModel = StaticMesh->GetSourceModel(LODIndex);
+			FStaticMeshSourceModel& SourceModel = StaticMeshEditorData.GetSourceModel(LODIndex);
 			FStaticMeshLODResources& LODModel = OutRenderData.LODResources[LODIndex];
 			FRawMesh& RawMesh = LODMeshes[LODIndex];
 			LODModel.MaxDeviation = LODMaxDeviation[LODIndex];
@@ -3071,7 +3076,7 @@ public:
 			LODModel.IndexBuffer.SetIndices(CombinedIndices, bNeeds32BitIndices ? EIndexBufferStride::Force32Bit : EIndexBufferStride::Force16Bit);
 			
 			// Build the reversed index buffer.
-			if (LODModel.AdditionalIndexBuffers && StaticMesh->GetSourceModel(0).BuildSettings.bBuildReversedIndexBuffer)
+			if (LODModel.AdditionalIndexBuffers && StaticMeshEditorData.GetSourceModel(0).BuildSettings.bBuildReversedIndexBuffer)
 			{
 				TArray<uint32> InversedIndices;
 				const int32 IndexCount = CombinedIndices.Num();
@@ -3109,7 +3114,7 @@ public:
 			}
 
 			// Build the inversed depth only index buffer.
-			if (LODModel.AdditionalIndexBuffers && StaticMesh->GetSourceModel(0).BuildSettings.bBuildReversedIndexBuffer)
+			if (LODModel.AdditionalIndexBuffers && StaticMeshEditorData.GetSourceModel(0).BuildSettings.bBuildReversedIndexBuffer)
 			{
 				TArray<uint32> ReversedDepthOnlyIndices;
 				const int32 IndexCount = DepthOnlyIndices.Num();
@@ -3176,13 +3181,14 @@ public:
 		check(StaticMesh != nullptr);
 
 		check(HasRawMesh[0]);
-		check(StaticMesh->GetNumSourceModels() >= NumValidLODs);
+		FStaticMeshEditorData& StaticMeshEditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
+		check(StaticMeshEditorData.GetNumSourceModels() >= NumValidLODs);
 		bool bDirty = false;
 		for (int32 Index = 1; Index < NumValidLODs; ++Index)
 		{
 			if (!HasRawMesh[Index])
 			{
-				StaticMesh->GetSourceModel(Index).SaveRawMesh(LODMeshes[Index]);
+				StaticMeshEditorData.GetSourceModel(Index).SaveRawMesh(LODMeshes[Index]);
 				bDirty = true;
 			}
 		}
@@ -3236,7 +3242,7 @@ bool FMeshUtilities::BuildStaticMesh(FStaticMeshRenderData& OutRenderData, UStat
 	}
 
 	TArray<bool> WasReduced;
-	WasReduced.AddZeroed(StaticMesh->GetNumSourceModels());
+	WasReduced.AddZeroed(StaticMesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels());
 	if (!Builder.ReduceLODs(LODGroup, Module.GetStaticMeshReductionInterface(), WasReduced))
 	{
 		return false;
@@ -3257,7 +3263,7 @@ bool FMeshUtilities::GenerateStaticMeshLODs(UStaticMesh* StaticMesh, const FStat
 	}
 
 	TArray<bool> WasReduced;
-	WasReduced.AddZeroed(StaticMesh->GetNumSourceModels());
+	WasReduced.AddZeroed(StaticMesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels());
 	if (!Builder.ReduceLODs(LODGroup, Module.GetStaticMeshReductionInterface(), WasReduced))
 	{
 		return false;

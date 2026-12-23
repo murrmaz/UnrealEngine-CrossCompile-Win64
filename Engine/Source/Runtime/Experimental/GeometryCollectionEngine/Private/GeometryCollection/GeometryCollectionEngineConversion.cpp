@@ -11,7 +11,6 @@
 #include "Engine/SkeletalMesh.h"
 #include "Engine/SkinnedAssetCommon.h"
 #include "Engine/StaticMesh.h"
-#include "Engine/StaticMeshSourceData.h"
 #include "GameFramework/Actor.h"
 #include "GeometryCollection/Facades/CollectionInstancedMeshFacade.h"
 #include "GeometryCollection/Facades/CollectionTransformFacade.h"
@@ -51,6 +50,10 @@
 
 #if WITH_EDITOR
 #include "StaticToSkeletalMeshConverter.h"
+#endif
+#if WITH_EDITORONLY_DATA
+#include "Engine/StaticMeshSourceData.h"
+#include "StaticMeshEditorData.h"
 #endif
 
 DEFINE_LOG_CATEGORY_STATIC(UGeometryCollectionConversionLogging, Log, All);
@@ -111,7 +114,7 @@ static bool IsImportableImplicitObjectType(const Chaos::FImplicitObject& Implici
 static FVector GetMeshBuildScale3D(const UStaticMesh& StaticMesh)
 {
 #if WITH_EDITOR
-	const TArray<FStaticMeshSourceModel>& SourceModels = StaticMesh.GetSourceModels();
+	const TArray<FStaticMeshSourceModel>& SourceModels = StaticMesh.GetPartial<FStaticMeshEditorData>().GetSourceModels();
 	if (SourceModels.Num() > 0)
 	{
 		return SourceModels[0].BuildSettings.BuildScale3D;
@@ -525,15 +528,16 @@ FMeshDescription* FGeometryCollectionEngineConversion::GetMaxResMeshDescriptionW
 	const FStaticMeshSourceModel* SourceModel = nullptr;
 
 	// Prefer the HiRes description, although this isn't always available.
-	if (StaticMesh->IsHiResMeshDescriptionValid())
+	const FStaticMeshEditorData& EditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
+	if (EditorData.IsHiResMeshDescriptionValid())
 	{
-		MeshDescription = StaticMesh->GetHiResMeshDescription();
-		SourceModel = &StaticMesh->GetHiResSourceModel();
+		MeshDescription = EditorData.GetHiResMeshDescription();
+		SourceModel = &EditorData.GetHiResSourceModel();
 	}
-	else if (StaticMesh->IsSourceModelValid(0))
+	else if (EditorData.IsSourceModelValid(0))
 	{
-		MeshDescription = StaticMesh->GetMeshDescription(0);
-		SourceModel = &StaticMesh->GetSourceModel(0);
+		MeshDescription = EditorData.GetMeshDescription(0);
+		SourceModel = &EditorData.GetSourceModel(0);
 	}
 
 	if (MeshDescription && SourceModel)

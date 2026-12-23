@@ -5,6 +5,7 @@
 
 #include "Containers/Array.h"
 #include "Containers/Map.h"
+#include "Containers/RingBuffer.h"
 #include "Containers/Set.h"
 #include "Containers/UnrealString.h"
 #include "CoreTypes.h"
@@ -92,6 +93,7 @@ namespace UE::WidgetFinder::Private
 		 * Called every frame by the owner, flushing when a backlog is draining or the cadence has elapsed, else
 		 * returning at once. True when the store changed, OutUpdate saying how. Returns rather than broadcasts,
 		 * so a consumer tearing the cache down in reaction is never inside one of its member functions.
+		 * The time between two calls is taken as the frame time, which the flush budget grows with.
 		 */
 		bool Flush(FStoreUpdate& OutUpdate);
 
@@ -156,7 +158,17 @@ namespace UE::WidgetFinder::Private
 
 		void Prime();
 		void WalkForPrime(const TSharedRef<SWidget>& Widget);
+		/**
+		 * Queues a widget for the next flushes to read: with the new ones when nothing was decided about it yet,
+		 * else with the known ones. Held until the flush is done reading when called from within one. Null is tolerated.
+		 */
 		void EnqueueDirty(const SWidget* Widget);
+
+		/**
+		 * Queues with the new ones a widget the caller already found unknown. Not held while a flush reads:
+		 * the paint hook, its caller, reports the widget again on the next frame.
+		 */
+		void EnqueueNew(const SWidget& Widget);
 
 		/** The store writes, recording each id into the pending update. */
 		void UpsertRow(const FRecord& Record);
@@ -164,9 +176,9 @@ namespace UE::WidgetFinder::Private
 
 		/**
 		 * Re-extract dirty widgets. True when the flush changed structure, not just a known widget's attributes.
-		 * Stops past the flush budget, leaving the rest pending and setting bOutBudgetExhausted.
+		 * Stops past BudgetSeconds (0 is unlimited), leaving the rest pending and setting bOutBudgetExhausted.
 		 */
-		bool ProcessDirty(bool& bOutBudgetExhausted);
+		bool ProcessDirty(double BudgetSeconds, bool& bOutBudgetExhausted);
 
 		/** Delete rows whose live widget expired. True if it removed anything, which is structural. */
 		bool PruneDead();
@@ -291,8 +303,48 @@ namespace UE::WidgetFinder::Private
 
 		IStore& DB;
 
-		/** Widgets seen via events that still need re-extraction on the next flush. */
-		TSet<TWeakPtr<const SWidget>> PendingDirty;
+		/**
+		 * Widgets waiting to be read, each one once however many events name it. Queue holds them in the order
+		 * they came and flushes take them from its front, as many flushes as its length takes, so a flush cut
+		 * short hands nothing back. A widget leaves Waiting when it is read, so an event that follows has it
+		 * read again.
+		 */
+		struct FPendingWidgets
+		{
+			/** The widgets of Queue, to tell whether one waits already. */
+			TSet<TWeakPtr<const SWidget>> Waiting;
+			TRingBuffer<TWeakPtr<const SWidget>> Queue;
+
+			void Reset();
+			void Add(const TWeakPtr<const SWidget>& Widget);
+
+			/** Hands out the next widget to read, false when none is left. */
+			bool TakeNext(TWeakPtr<const SWidget>& OutWidget);
+
+			/** Frees the memory of a queue read to its end. Called once a flush is done reading. */
+			void FreeIfEmpty();
+		};
+
+		/** Widgets seen via events that still need re-extraction. */
+		FPendingWidgets PendingDirty;
+
+		/**
+		 * Widgets read before PendingDirty: those nothing was decided about yet, most of them seen by the paint
+		 * hook with no row, and the children a flush was cut short before reading under a widget whose id changed.
+		 * The first are enqueued at paint, after everything the frame invalidated, so in one queue a rebuilt subtree
+		 * whose old rows were already pruned would wait for every known widget to be read again first.
+		 */
+		FPendingWidgets PendingNew;
+
+		/**
+		 * Widgets an event named while a flush was reading, eg: one that reading another invalidates. Queued once
+		 * the flush is done reading, so the next one reads them, whether this flush had read them or not.
+		 * A set: code that runs when a widget is read can report the same one many times.
+		 */
+		TSet<TWeakPtr<const SWidget>> EnqueuedWhileReading;
+
+		/** A flush is reading its pending widgets. */
+		bool bReadingPending = false;
 
 		/** Parents with a ChildOrder invalidation, their children walked on the next flush rather than mid-event. */
 		TSet<TWeakPtr<const SWidget>> PendingChildOrder;
@@ -309,6 +361,9 @@ namespace UE::WidgetFinder::Private
 		int64 FlushFrame = 0;
 
 		double LastFlushSeconds = 0.0;
+
+		/** When Flush was last called, whether it flushed or not. */
+		double LastFlushCallSeconds = 0.0;
 
 		/** The last flush ran out of budget, so the next frame flushes again instead of waiting out the cadence. */
 		bool bDrainingBacklog = false;

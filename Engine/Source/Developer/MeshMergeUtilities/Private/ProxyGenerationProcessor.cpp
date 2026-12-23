@@ -12,6 +12,7 @@
 #include "IMeshReductionManagerModule.h"
 #include "Modules/ModuleManager.h"
 #include "StaticMeshAttributes.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshEngineData.h"
 #include "StaticMeshResources.h"
 #include "Stats/Stats.h"
@@ -220,7 +221,7 @@ void FProxyGenerationProcessor::ProcessJob(const FGuid& JobGuid, FProxyGeneratio
 	// Ray tracing support
 	StaticMesh->bSupportRayTracing = Data->MergeData->InProxySettings.bSupportRayTracing;
 
-	FStaticMeshSourceModel& SrcModel = StaticMesh->AddSourceModel();
+	FStaticMeshSourceModel& SrcModel = StaticMesh->GetPartial<FStaticMeshEditorData>().AddSourceModel();
 	/*Don't allow the engine to recalculate normals*/
 	SrcModel.BuildSettings.bRecomputeNormals = false;
 	SrcModel.BuildSettings.bRecomputeTangents = false;
@@ -254,8 +255,9 @@ void FProxyGenerationProcessor::ProcessJob(const FGuid& JobGuid, FProxyGeneratio
 		}
 
 		//Commit the FMeshDescription to the source model we just created
-		int32 SourceModelIndex = StaticMesh->GetNumSourceModels() - 1;
-		FMeshDescription* MeshDescription = StaticMesh->CreateMeshDescription(SourceModelIndex, Data->RawMesh);
+		FStaticMeshEditorData& EditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
+		int32 SourceModelIndex = EditorData.GetNumSourceModels() - 1;
+		FMeshDescription* MeshDescription = EditorData.CreateMeshDescription(SourceModelIndex, Data->RawMesh);
 		if (ensure(MeshDescription))
 		{
 			if (ProxyMaterial)
@@ -272,7 +274,7 @@ void FProxyGenerationProcessor::ProcessJob(const FGuid& JobGuid, FProxyGeneratio
 
 			UStaticMesh::FCommitMeshDescriptionParams CommitParams;
 			CommitParams.bUseHashAsGuid = true;
-			StaticMesh->CommitMeshDescription(SourceModelIndex, CommitParams);
+			EditorData.CommitMeshDescription(SourceModelIndex, CommitParams);
 		}
 	};
 

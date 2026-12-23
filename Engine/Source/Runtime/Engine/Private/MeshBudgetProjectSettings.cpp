@@ -10,6 +10,7 @@
 #include "Interfaces/ITargetPlatform.h"
 #include "Interfaces/ITargetPlatformManagerModule.h"
 #include "Misc/CoreMisc.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshLODGroup.h"
 #include "StaticMeshResources.h"
 
@@ -67,7 +68,7 @@ void FMeshBudgetProjectSettingsUtils::SetLodGroupForStaticMesh(UStaticMesh* Stat
 
 	if (ValidBudgetName != NAME_None)
 	{
-		StaticMesh->SetLODGroup(ValidBudgetName, false, false);
+		StaticMesh->GetPartial<FStaticMeshEditorData>().SetLODGroup(ValidBudgetName, false, false);
 	}
 	else if (!bProjectSettingsValidated)
 	{

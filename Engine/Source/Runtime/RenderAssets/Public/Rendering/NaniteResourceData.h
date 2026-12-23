@@ -115,6 +115,45 @@ struct FPageRangeKey
 	}
 };
 
+// Packed Cluster as it is used by the GPU. The Nanite builder reads and writes its bit fields (NaniteBuilder's
+// Encode/NaniteEncodePackedCluster.h), the shaders decode them, and the streaming manager patches the flags word.
+struct FPackedCluster
+{
+	// TODO: Repack. Assuming we don't want to support larger page sizes than 128KB, we can encode offsets as 15bit dword offsets.
+
+	// Members needed for rasterization
+	uint32		NumVerts_PositionOffset;					// NumVerts:14, PositionOffset:18
+	uint32		NumTris_IndexOffset;						// NumTris:8, IndexOffset: 24
+	uint32		ColorMin;
+	uint32		ColorBits_GroupIndex;						// R:4, G:4, B:4, A:4. (GroupIndex&0xFFFF) is for debug visualization only.
+
+	FIntVector	PosStart;
+	uint32		BitsPerIndex_PosPrecision_PosBits_NormalPrecision_TangentPrecision;	// BitsPerIndex:4, PosPrecision: 5, PosBits:5.5.5, NormalPrecision: 4, TangentPrecision: 4
+
+	// Members needed for culling
+	::FSphere3f	LODBounds;
+
+	FVector3f	BoxBoundsCenter;
+	uint32		LODErrorAndEdgeLength;
+
+	FVector3f	BoxBoundsExtent;
+	uint32		Flags_NumClusterBoneInfluences;							// ClusterFlags:4, NumClusterBoneInfluences: 5, (runtime RT leaf: 1), DeformationDataOffset: 15
+
+	// Members needed by materials
+	uint32		AttributeOffset_BitsPerAttribute;						// AttributeOffset: 22, BitsPerAttribute: 10
+	uint32		DecodeInfoOffset_HasTangents_Skinning_NumUVs_ColorMode;	// DecodeInfoOffset: 22, bTangents: 1, bSkinning: 1, NumUVs: 3, ColorMode: 2
+	uint32		UVBitOffsets;											// Bit offsets of UV sets relative to beginning of UV data.
+																		// UV0 Offset: 8, UV1 Offset: 8, UV2 Offset: 8, UV3 Offset: 8
+	uint32		PackedMaterialInfo;
+
+	uint32		ExtendedDataOffset_Num;									// ExtendedDataOffset: 22, Num: 10
+	uint32		BrickDataOffset_Num;									// BrickDataOffset: 22, Num: 10, VOXELTODO: Reuse PositionOffset for BrickDataOffset?
+	uint32		NumCurves_NumPoints_CurveRadiusScale_CRBits_HasCR;		// NumCurves: 8, NumPointPerCurve:8, CurveRadius Scale:10, CurveRadius Bits: 4, HasCurveRadius:1
+	uint32		ParentLODError_ParentSphereBoundRadius;					// ParentLODError:16, ParentSphereBoundRadius:16
+
+	uint32		VertReuseBatchInfo[4];
+};
+
 struct FResources
 {
 	// Persistent State

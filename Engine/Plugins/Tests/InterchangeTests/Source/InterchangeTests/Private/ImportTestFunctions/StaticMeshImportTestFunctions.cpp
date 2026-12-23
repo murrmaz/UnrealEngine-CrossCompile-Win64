@@ -12,6 +12,7 @@
 #include "Materials/MaterialInterface.h"
 #include "PhysicsEngine/BodySetup.h"
 #include "StaticMeshAttributes.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshEngineData.h"
 #include "StaticMeshResources.h"
 
@@ -81,7 +82,7 @@ FInterchangeTestFunctionResult UStaticMeshImportTestFunctions::CheckVertexCount(
 {
 	FInterchangeTestFunctionResult Result;
 
-	const FMeshDescription* MeshDescription = Mesh->GetMeshDescription(LodIndex);
+	const FMeshDescription* MeshDescription = Mesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(LodIndex);
 	if (MeshDescription == nullptr)
 	{
 		Result.AddError(FString::Printf(TEXT("The imported mesh doesn't contain LOD index %d."), LodIndex));
@@ -124,7 +125,7 @@ FInterchangeTestFunctionResult UStaticMeshImportTestFunctions::CheckLodCount(USt
 {
 	FInterchangeTestFunctionResult Result;
 
-	int32 NumLODs = Mesh->GetNumSourceModels();
+	int32 NumLODs = Mesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels();
 	if (NumLODs != ExpectedNumberOfLods)
 	{
 		Result.AddError(FString::Printf(TEXT("Expected %d LODs, imported %d."), ExpectedNumberOfLods, NumLODs));
@@ -171,7 +172,7 @@ FInterchangeTestFunctionResult UStaticMeshImportTestFunctions::CheckPolygonGroup
 {
 	FInterchangeTestFunctionResult Result;
 
-	const FMeshDescription* MeshDescription = Mesh->GetMeshDescription(LodIndex);
+	const FMeshDescription* MeshDescription = Mesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(LodIndex);
 	if (MeshDescription == nullptr)
 	{
 		Result.AddError(FString::Printf(TEXT("The imported mesh doesn't contain LOD index %d."), LodIndex));
@@ -306,7 +307,7 @@ FInterchangeTestFunctionResult UStaticMeshImportTestFunctions::CheckTriangleCoun
 {
 	FInterchangeTestFunctionResult Result;
 
-	const FMeshDescription* MeshDescription = Mesh->GetMeshDescription(LodIndex);
+	const FMeshDescription* MeshDescription = Mesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(LodIndex);
 	if (MeshDescription == nullptr)
 	{
 		Result.AddError(FString::Printf(TEXT("The imported mesh doesn't contain LOD index %d."), LodIndex));
@@ -351,7 +352,7 @@ FInterchangeTestFunctionResult UStaticMeshImportTestFunctions::CheckPolygonCount
 {
 	FInterchangeTestFunctionResult Result;
 
-	const FMeshDescription* MeshDescription = Mesh->GetMeshDescription(LodIndex);
+	const FMeshDescription* MeshDescription = Mesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(LodIndex);
 	if (MeshDescription == nullptr)
 	{
 		Result.AddError(FString::Printf(TEXT("The imported mesh doesn't contain LOD index %d."), LodIndex));
@@ -373,7 +374,7 @@ FInterchangeTestFunctionResult UStaticMeshImportTestFunctions::CheckThatMeshHasQ
 {
 	FInterchangeTestFunctionResult Result;
 
-	const FMeshDescription* MeshDescription = Mesh->GetMeshDescription(LodIndex);
+	const FMeshDescription* MeshDescription = Mesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(LodIndex);
 	if (MeshDescription == nullptr)
 	{
 		Result.AddError(FString::Printf(TEXT("The imported mesh doesn't contain LOD index %d."), LodIndex));
@@ -398,7 +399,7 @@ FInterchangeTestFunctionResult UStaticMeshImportTestFunctions::CheckTriangleCoun
 {
 	FInterchangeTestFunctionResult Result;
 
-	const FMeshDescription* MeshDescription = Mesh->GetMeshDescription(LodIndex);
+	const FMeshDescription* MeshDescription = Mesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(LodIndex);
 	if (MeshDescription == nullptr)
 	{
 		Result.AddError(FString::Printf(TEXT("The imported mesh doesn't contain LOD index %d."), LodIndex));
@@ -420,7 +421,7 @@ FInterchangeTestFunctionResult UStaticMeshImportTestFunctions::CheckPolygonCount
 {
 	FInterchangeTestFunctionResult Result;
 
-	const FMeshDescription* MeshDescription = Mesh->GetMeshDescription(LodIndex);
+	const FMeshDescription* MeshDescription = Mesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(LodIndex);
 	if (MeshDescription == nullptr)
 	{
 		Result.AddError(FString::Printf(TEXT("The imported mesh doesn't contain LOD index %d."), LodIndex));
@@ -442,7 +443,7 @@ FInterchangeTestFunctionResult UStaticMeshImportTestFunctions::CheckUVChannelCou
 {
 	FInterchangeTestFunctionResult Result;
 
-	const FMeshDescription* MeshDescription = Mesh->GetMeshDescription(LodIndex);
+	const FMeshDescription* MeshDescription = Mesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(LodIndex);
 	if (MeshDescription == nullptr)
 	{
 		Result.AddError(FString::Printf(TEXT("The imported mesh doesn't contain LOD index %d."), LodIndex));
@@ -489,7 +490,7 @@ FInterchangeTestFunctionResult UStaticMeshImportTestFunctions::CheckPolygonGroup
 {
 	FInterchangeTestFunctionResult Result;
 
-	const FMeshDescription* MeshDescription = Mesh->GetMeshDescription(LodIndex);
+	const FMeshDescription* MeshDescription = Mesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(LodIndex);
 	if (MeshDescription == nullptr)
 	{
 		Result.AddError(FString::Printf(TEXT("The imported mesh doesn't contain LOD index %d."), LodIndex));
@@ -631,7 +632,7 @@ FInterchangeTestFunctionResult UStaticMeshImportTestFunctions::CheckVertexIndexP
 {
 	FInterchangeTestFunctionResult Result;
 
-	const FMeshDescription* MeshDescription = Mesh->GetMeshDescription(LodIndex);
+	const FMeshDescription* MeshDescription = Mesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(LodIndex);
 	if (MeshDescription == nullptr)
 	{
 		Result.AddError(FString::Printf(TEXT("The imported mesh doesn't contain LOD index %d."), LodIndex));
@@ -787,8 +788,8 @@ FInterchangeTestFunctionResult UStaticMeshImportTestFunctions::CheckAgainstGroun
 		return Result;
 	}
 
-	int32 NumLods = Mesh->GetNumSourceModels();
-	int32 ExpectedNumLods = GroundTruth->GetNumSourceModels();
+	int32 NumLods = Mesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels();
+	int32 ExpectedNumLods = GroundTruth->GetPartial<FStaticMeshEditorData>().GetNumSourceModels();
 
 	if (NumLods != ExpectedNumLods)
 	{
@@ -800,8 +801,8 @@ FInterchangeTestFunctionResult UStaticMeshImportTestFunctions::CheckAgainstGroun
 	{
 		for (int32 LodIndex = 0; LodIndex < NumLods; LodIndex++)
 		{
-			const FMeshDescription* MD = Mesh->GetMeshDescription(LodIndex);
-			const FMeshDescription* GroundTruthMD = GroundTruth->GetMeshDescription(LodIndex);
+			const FMeshDescription* MD = Mesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(LodIndex);
+			const FMeshDescription* GroundTruthMD = GroundTruth->GetPartial<FStaticMeshEditorData>().GetMeshDescription(LodIndex);
 
 			int32 VertexCount = MD->Vertices().Num();
 			int32 ExpectedVertexCount = GroundTruthMD->Vertices().Num();
@@ -817,8 +818,8 @@ FInterchangeTestFunctionResult UStaticMeshImportTestFunctions::CheckAgainstGroun
 	{
 		for (int32 LodIndex = 0; LodIndex < NumLods; LodIndex++)
 		{
-			const FMeshDescription* MD = Mesh->GetMeshDescription(LodIndex);
-			const FMeshDescription* GroundTruthMD = GroundTruth->GetMeshDescription(LodIndex);
+			const FMeshDescription* MD = Mesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(LodIndex);
+			const FMeshDescription* GroundTruthMD = GroundTruth->GetPartial<FStaticMeshEditorData>().GetMeshDescription(LodIndex);
 
 			int32 TriangleCount = MD->Triangles().Num();
 			int32 ExpectedTriangleCount = GroundTruthMD->Triangles().Num();
@@ -834,8 +835,8 @@ FInterchangeTestFunctionResult UStaticMeshImportTestFunctions::CheckAgainstGroun
 	{
 		for (int32 LodIndex = 0; LodIndex < NumLods; LodIndex++)
 		{
-			const FMeshDescription* MD = Mesh->GetMeshDescription(LodIndex);
-			const FMeshDescription* GroundTruthMD = GroundTruth->GetMeshDescription(LodIndex);
+			const FMeshDescription* MD = Mesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(LodIndex);
+			const FMeshDescription* GroundTruthMD = GroundTruth->GetPartial<FStaticMeshEditorData>().GetMeshDescription(LodIndex);
 
 			FStaticMeshConstAttributes Attributes(*MD);
 			FStaticMeshConstAttributes GroundTruthAttributes(*GroundTruthMD);
@@ -895,8 +896,8 @@ FInterchangeTestFunctionResult UStaticMeshImportTestFunctions::CheckAgainstGroun
 	{
 		for (int32 LodIndex = 0; LodIndex < NumLods; LodIndex++)
 		{
-			const FMeshDescription* MD = Mesh->GetMeshDescription(LodIndex);
-			const FMeshDescription* GroundTruthMD = GroundTruth->GetMeshDescription(LodIndex);
+			const FMeshDescription* MD = Mesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(LodIndex);
+			const FMeshDescription* GroundTruthMD = GroundTruth->GetPartial<FStaticMeshEditorData>().GetMeshDescription(LodIndex);
 
 			FStaticMeshConstAttributes Attributes(*MD);
 			TVertexAttributesConstRef<FVector3f> VertexPositions = Attributes.GetVertexPositions();
@@ -932,8 +933,8 @@ FInterchangeTestFunctionResult UStaticMeshImportTestFunctions::CheckAgainstGroun
 	{
 		for (int32 LodIndex = 0; LodIndex < NumLods; LodIndex++)
 		{
-			const FMeshDescription* MD = Mesh->GetMeshDescription(LodIndex);
-			const FMeshDescription* GroundTruthMD = GroundTruth->GetMeshDescription(LodIndex);
+			const FMeshDescription* MD = Mesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(LodIndex);
+			const FMeshDescription* GroundTruthMD = GroundTruth->GetPartial<FStaticMeshEditorData>().GetMeshDescription(LodIndex);
 
 			FStaticMeshConstAttributes Attributes(*MD);
 			TVertexInstanceAttributesConstRef<FVector3f> VertexInstanceNormals = Attributes.GetVertexInstanceNormals();
@@ -978,10 +979,10 @@ FInterchangeTestFunctionResult UStaticMeshImportTestFunctions::CheckBuildSetting
 
 	FInterchangeTestFunctionResult Result;
 
-	if (Mesh->GetSourceModel(LodIndex).BuildSettings != ExpectedBuildSettings)
+	if (Mesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(LodIndex).BuildSettings != ExpectedBuildSettings)
 	{
 		const UStruct* MeshBuildSettingsStruct = FMeshBuildSettings::StaticStruct();
-		TPropertyValueIterator<const FProperty> MeshPropertyValueIterator(MeshBuildSettingsStruct, &Mesh->GetSourceModel(LodIndex).BuildSettings);
+		TPropertyValueIterator<const FProperty> MeshPropertyValueIterator(MeshBuildSettingsStruct, &Mesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(LodIndex).BuildSettings);
 		TPropertyValueIterator<const FProperty> ExpectedPropertyValueIterator(MeshBuildSettingsStruct, &ExpectedBuildSettings);
 
 		ReportPropertyDeltaAsErrors(Result, MeshPropertyValueIterator, ExpectedPropertyValueIterator);

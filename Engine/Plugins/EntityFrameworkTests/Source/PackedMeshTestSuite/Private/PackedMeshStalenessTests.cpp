@@ -90,7 +90,6 @@
 #include "Bounded.h"
 #include "Components/ComponentInterfaces.h"
 #include "Engine/StaticMesh.h"
-#include "Engine/StaticMeshSourceData.h"
 #include "Engine/World.h"
 #include "Entity.h"
 #include "EntityTestUtils.h"
@@ -124,7 +123,9 @@
 #include "UObject/UObjectGlobals.h"
 
 #if WITH_EDITOR
+#include "Engine/StaticMeshSourceData.h"
 #include "Materials/MaterialInstanceConstantBuildData.h"
+#include "StaticMeshEditorData.h"
 #endif
 
 #if WITH_AUTOMATION_WORKER && WITH_EDITOR
@@ -419,7 +420,7 @@ namespace FPackedMeshStalenessTests
 		/** Starts the rebuild a build-setting edit triggers, without waiting for it. */
 		void StartRebuild(UStaticMesh* Mesh, const FVector& BuildScale)
 		{
-			Mesh->GetSourceModel(0).BuildSettings.BuildScale3D = BuildScale;
+			Mesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(0).BuildSettings.BuildScale3D = BuildScale;
 			Mesh->PostEditChange();
 		}
 
@@ -617,7 +618,7 @@ namespace FPackedMeshStalenessTests
 				PackedMeshEntity = MakePackedMeshEntity(*World, PackedMesh);
 				ENTITY_TEST_NOT_NULL(TEXT("The packed mesh entity is created"), PackedMeshEntity.MeshComponent);
 
-				FStaticMeshSourceModel& SourceModel = Mesh->GetSourceModel(0);
+				FStaticMeshSourceModel& SourceModel = Mesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(0);
 				SourceModel.BuildSettings.BuildScale3D = FVector(1.5, 1.5, 1.5);
 				Mesh->PostEditChange();
 				const bool bWasCompiling = Mesh->IsCompiling();
@@ -999,7 +1000,7 @@ namespace FPackedMeshStalenessTests
 				}
 				// A rebuild is kicked off right before the bake and deliberately not waited for.
 				UStaticMesh* Mesh = MakeSlottedMesh(*World, TEXT("SM_Tree"), BarkMaterial, LeavesMaterial, MossMaterial);
-				Mesh->GetSourceModel(0).BuildSettings.BuildScale3D = FVector(1.5, 1.5, 1.5);
+				Mesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(0).BuildSettings.BuildScale3D = FVector(1.5, 1.5, 1.5);
 				Mesh->PostEditChange();
 				const bool bWasCompiling = Mesh->IsCompiling();
 				ENTITY_TEST_TRUE(TEXT("The part was still compiling when the bake started"), bWasCompiling);
@@ -1035,7 +1036,7 @@ namespace FPackedMeshStalenessTests
 			{
 				UStaticMesh* Mesh = MakeSlottedMesh(*World, TEXT("SM_Tree"), BarkMaterial, LeavesMaterial, MossMaterial);
 				UPackedMesh* PackedMesh = BuildPackedMeshFrom({ Mesh });
-				Mesh->GetSourceModel(0).BuildSettings.BuildScale3D = FVector(2.0, 2.0, 2.0);
+				Mesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(0).BuildSettings.BuildScale3D = FVector(2.0, 2.0, 2.0);
 				ENTITY_TEST_NOT_NULL(TEXT("Packed mesh built"), PackedMesh);
 				FinishBuild(Mesh);
 
@@ -1051,7 +1052,7 @@ namespace FPackedMeshStalenessTests
 				const FBox BakedBounds = PackedMesh->LocalBounds;
 				ENTITY_TEST_NOT_NULL(TEXT("Packed mesh built"), PackedMesh);
 				ReassignSlotMaterial(Mesh, 0, SnowMaterial);
-				Mesh->GetSourceModel(0).BuildSettings.BuildScale3D = FVector(2.0, 2.0, 2.0);
+				Mesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(0).BuildSettings.BuildScale3D = FVector(2.0, 2.0, 2.0);
 				FinishBuild(Mesh);
 
 				ENTITY_TEST_TRUE(TEXT("Refresh reports work done"), FPackedMeshBuilder::RefreshFromParts(*PackedMesh));
@@ -1190,7 +1191,7 @@ namespace FPackedMeshStalenessTests
 				ENTITY_TEST_EQUAL(TEXT("The part is genuinely stale after the first change"), 1, StaleAfterFirstChange.Num());
 
 				// A second change is kicked off and deliberately not waited for, so the part is still compiling when validation runs.
-				Mesh->GetSourceModel(0).BuildSettings.BuildScale3D = FVector(2.0, 2.0, 2.0);
+				Mesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(0).BuildSettings.BuildScale3D = FVector(2.0, 2.0, 2.0);
 				Mesh->PostEditChange();
 				ENTITY_TEST_TRUE(TEXT("The part is compiling when validation runs"), Mesh->IsCompiling());
 
@@ -1226,7 +1227,7 @@ namespace FPackedMeshStalenessTests
 				ENTITY_TEST_NOT_NULL(TEXT("The packed mesh entity is created"), PackedMeshEntity.MeshComponent);
 				AddToScene();
 
-				FStaticMeshSourceModel& SourceModel = Mesh->GetSourceModel(0);
+				FStaticMeshSourceModel& SourceModel = Mesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(0);
 				SourceModel.BuildSettings.BuildScale3D = FVector(2.0, 2.0, 2.0);
 				FinishBuild(Mesh);
 				TickWorld(2);
@@ -1250,7 +1251,7 @@ namespace FPackedMeshStalenessTests
 				AddToScene();
 				TickWorld(1);
 
-				Mesh->GetSourceModel(0).BuildSettings.BuildScale3D = FVector(2.0, 2.0, 2.0);
+				Mesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(0).BuildSettings.BuildScale3D = FVector(2.0, 2.0, 2.0);
 				FinishBuild(Mesh);
 				TickWorld(2);
 
@@ -1276,7 +1277,7 @@ namespace FPackedMeshStalenessTests
 				AddToScene();
 				TickWorld(1);
 
-				Mesh->GetSourceModel(0).BuildSettings.BuildScale3D = FVector(2.0, 2.0, 2.0);
+				Mesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(0).BuildSettings.BuildScale3D = FVector(2.0, 2.0, 2.0);
 				FinishBuild(Mesh);
 				ENTITY_TEST_TRUE(TEXT("Refresh reports work done"), FPackedMeshBuilder::RefreshFromParts(*PackedMesh));
 				TickWorld(2);
@@ -1829,7 +1830,7 @@ namespace FPackedMeshStalenessTests
 				AddToScene();
 				TickWorld(1);
 
-				Mesh->GetSourceModel(0).BuildSettings.BuildScale3D = FVector(2.0, 2.0, 2.0);
+				Mesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(0).BuildSettings.BuildScale3D = FVector(2.0, 2.0, 2.0);
 				TArray<FText> BuildErrors;
 				Mesh->Build(false, &BuildErrors);
 				ENTITY_TEST_FALSE(TEXT("The build completed synchronously"), Mesh->IsCompiling());
@@ -1857,7 +1858,7 @@ namespace FPackedMeshStalenessTests
 				TickWorld(1);
 				PackedMeshEntity.MeshComponent->Disable();
 
-				Mesh->GetSourceModel(0).BuildSettings.BuildScale3D = FVector(2.0, 2.0, 2.0);
+				Mesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(0).BuildSettings.BuildScale3D = FVector(2.0, 2.0, 2.0);
 				TArray<FText> BuildErrors;
 				Mesh->Build(false, &BuildErrors);
 				ENTITY_TEST_FALSE(TEXT("The build completed synchronously"), Mesh->IsCompiling());
@@ -1939,7 +1940,7 @@ namespace FPackedMeshStalenessTests
 				TickWorld(2);
 				ENTITY_TEST_EQUAL(TEXT("The batch's own detail mode keeps it out of the scene"), 0, CountBatchProxies());
 
-				Mesh->GetSourceModel(0).BuildSettings.BuildScale3D = FVector(2.0, 2.0, 2.0);
+				Mesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(0).BuildSettings.BuildScale3D = FVector(2.0, 2.0, 2.0);
 				TArray<FText> BuildErrors;
 				Mesh->Build(false, &BuildErrors);
 				ENTITY_TEST_FALSE(TEXT("The build completed synchronously"), Mesh->IsCompiling());

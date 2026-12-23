@@ -3,17 +3,180 @@
 
 #include "Relations/EditorDataStorageRelationsImplementation.h"
 #include "TableManager.h"
+#include "Algo/BinarySearch.h"
+#include "Algo/Compare.h"
+#include "Algo/Count.h"
+#include "Algo/Sort.h"
+#include "Algo/StableSort.h"
+#include "Algo/Unique.h"
 #include "Misc/MemStack.h"
 #include "Relations/EditorDataStorageRelationColumns.h"
+#include "DataStorage/Debug/Log.h"
+#include "DataStorage/RowSort.h"
+#include "Elements/Framework/ColumnOperationBuilder.h"
 #include "Elements/Framework/TypedElementQueryBuilder.h"
 #include "Elements/Framework/TypedElementRowHandleArray.h"
 #include "Mass/EntityManager.h"
+#include "Mass/TestableEnsures.h"
 #include "Mass/TypeManager.h"
+#include "Queries/QueryContextCapabilities/ColumnOperations.h"
+#include "Templates/Sorting.h"
+#include "TypedElementDatabaseEnvironment.h"
 #include "UObject/Package.h"
 #include "UObject/UObjectGlobals.h"
 
 namespace UE::Editor::DataStorage
 {
+	namespace Private
+	{
+		/** The metadata column a relation row of a hierarchical type has, or null when the type isn't hierarchical. */
+		const UScriptStruct* GetHierarchyMetadataStruct(const FTedsRelationTraits& Traits)
+		{
+			const UScriptStruct* MetadataStruct = nullptr;
+			// No default, so a new hierarchy mode warns here.
+			switch (Traits.HierarchyMode)
+			{
+			case EHierarchyMode::Disabled:
+				break;
+			case EHierarchyMode::WalkOnly:
+				MetadataStruct = FWalkOnlyHierarchyMetadata::StaticStruct();
+				break;
+			case EHierarchyMode::IntervalEncoded:
+				MetadataStruct = FIntervalEncodedHierarchyMetadata::StaticStruct();
+				break;
+			}
+			return MetadataStruct;
+		}
+
+		using FRowPairs = TArray<TPair<RowHandle, RowHandle>, TInlineAllocator<8>>;
+
+		/** Sorts Pairs by key for FindPairedRow, with any sort buffer on the mem stack of the caller's mark. */
+		void SortRowPairs(FRowPairs& Pairs)
+		{
+			SortByRow(MakeArrayView(Pairs), [](const TPair<RowHandle, RowHandle>& Pair)
+				{
+					return Pair.Key;
+				});
+		}
+
+		/** Returns the row paired with Key in Pairs, which SortRowPairs sorted, or InvalidRowHandle if there's none. */
+		RowHandle FindPairedRow(const FRowPairs& Pairs, RowHandle Key)
+		{
+			const int32 Index = Algo::LowerBoundBy(Pairs, Key.AsNumber(), [](const TPair<RowHandle, RowHandle>& Pair)
+				{
+					return Pair.Key.AsNumber();
+				});
+			return Pairs.IsValidIndex(Index) && Pairs[Index].Key == Key ? Pairs[Index].Value : InvalidRowHandle;
+		}
+
+		/** Orders pairs by type, subject and object. */
+		bool IsPairOrderedBefore(const FTedsRelationAdapter::FPairToDestroy& Lhs, const FTedsRelationAdapter::FPairToDestroy& Rhs)
+		{
+			if (Lhs.Type == Rhs.Type)
+			{
+				return Lhs.Subject.AsNumber() < Rhs.Subject.AsNumber()
+					|| (Lhs.Subject == Rhs.Subject && Lhs.Object.AsNumber() < Rhs.Object.AsNumber());
+			}
+			else
+			{
+				return Lhs.Type < Rhs.Type;
+			}
+		}
+
+		/**
+		 * Sorts the pairs by type, subject and object and merges the ones listed more than once, for example by two rows that both leave
+		 * it. A merged pair only stamps the participants that none of its entries leaves, since a leaving row gets its changed column
+		 * with its own column change.
+		 */
+		template<typename TPairArray>
+		void SortAndMergePairs(TPairArray& Pairs)
+		{
+			Pairs.Sort(&IsPairOrderedBefore);
+			int32 NumMerged = 0;
+			for (const FTedsRelationAdapter::FPairToDestroy& Pair : Pairs)
+			{
+				FTedsRelationAdapter::FPairToDestroy* Last = NumMerged > 0 ? &Pairs[NumMerged - 1] : nullptr;
+				if (Last && Last->Type == Pair.Type && Last->Subject == Pair.Subject && Last->Object == Pair.Object)
+				{
+					Last->Stamp &= Pair.Stamp;
+				}
+				else
+				{
+					Pairs[NumMerged++] = Pair;
+				}
+			}
+			Pairs.SetNum(NumMerged, EAllowShrinking::No);
+		}
+
+		/** True if both create the same relation and add the same zero-initialized relation row columns, without data. */
+		bool CanMergeRelations(const Queries::FRelationToCreate& First, const Queries::FRelationToCreate& Second)
+		{
+			return First.RelationType == Second.RelationType && First.Match == Second.Match && First.OtherRow == Second.OtherRow
+				&& First.RelationRowDataColumns.IsEmpty() && Second.RelationRowDataColumns.IsEmpty()
+				&& Algo::Compare(First.RelationRowZeroInitColumns, Second.RelationRowZeroInitColumns);
+		}
+
+		/** True if a row leaving Leave takes away the pair that Create adds to the same row. */
+		bool LeaveCoversCreation(const Queries::FRelationToLeave& Leave, const Queries::FRelationToCreate& Create)
+		{
+			using Queries::ERelationMatch;
+
+			bool bCovers = false;
+			if (Leave.RelationType == Create.RelationType)
+			{
+				switch (Leave.Match)
+				{
+				case ERelationMatch::IsIn:
+					bCovers = true;
+					break;
+				case ERelationMatch::SubjectOf:
+					// fallthrough
+				case ERelationMatch::ObjectOf:
+					bCovers = Create.Match == Leave.Match && Create.OtherRow == Leave.OtherRow;
+					break;
+				case ERelationMatch::HasObjects:
+					bCovers = Create.Match == ERelationMatch::SubjectOf;
+					break;
+				case ERelationMatch::HasSubjects:
+					bCovers = Create.Match == ERelationMatch::ObjectOf;
+					break;
+				default:
+					break;
+				}
+			}
+			return bCovers;
+		}
+
+		/** Orders staged relation creations so equal relations end up next to each other. */
+		bool IsOrderedBefore(const Queries::FRelationToCreate& Lhs, const Queries::FRelationToCreate& Rhs)
+		{
+			if (Lhs.RelationType == Rhs.RelationType)
+			{
+				return Lhs.Match < Rhs.Match || (Lhs.Match == Rhs.Match && Lhs.OtherRow.AsNumber() < Rhs.OtherRow.AsNumber());
+			}
+			else
+			{
+				return Lhs.RelationType < Rhs.RelationType;
+			}
+		}
+
+		bool IsSameRelation(const Queries::FRelationToCreate& Lhs, const Queries::FRelationToCreate& Rhs)
+		{
+			return Lhs.RelationType == Rhs.RelationType && Lhs.Match == Rhs.Match && Lhs.OtherRow == Rhs.OtherRow;
+		}
+
+		/**
+		 * True if the rows creating Relation can't be created in one batch, because they'd all take the same exclusive slot of the
+		 * relation's other row, or all become parents of the other row in a hierarchical relation type.
+		 */
+		bool RowsCompeteForOtherRow(const Queries::FRelationToCreate& Relation, const FTedsRelationTraits* Traits)
+		{
+			return Traits && ((Relation.Match == Queries::ERelationMatch::SubjectOf && Traits->Subject.bExclusive)
+				|| (Relation.Match == Queries::ERelationMatch::ObjectOf
+					&& (Traits->Object.bExclusive || Traits->HierarchyMode != EHierarchyMode::Disabled)));
+		}
+	} // namespace Private
+
 	// TSet allocator backed by FMemStack. All allocations freed in one shot when FMemMark destructs.
 	using FMemStackSetAllocator = TSetAllocator<TSparseArrayAllocator<TMemStackAllocator<>, TMemStackAllocator<>>, TMemStackAllocator<>>;
 
@@ -303,6 +466,870 @@ void FTedsRelationAdapter::ListTypes(TFunctionRef<void(RelationTypeHandle, const
 	}
 }
 
+RowHandle FTedsRelationAdapter::CreateRelation(FEnvironment& Environment, ICoreProvider& Provider, RelationTypeHandle Type,
+	RowHandle Subject, RowHandle Object)
+{
+	RowHandle RelationRow = InvalidRowHandle;
+	const FTedsRelationTraits* Traits = GetTraits(Type);
+	const bool bRowsAreValid = Traits && Provider.IsRowAssigned(Subject) && Provider.IsRowAssigned(Object)
+		&& ensureMsgf(Subject != Object, TEXT("CreateRelation: self-relations (Subject == Object) are not supported."));
+	// An exclusive slot that's taken refuses the new pair. Subject.bExclusive allows one subject per object, Object.bExclusive one
+	// object per subject.
+	const bool bSlotIsFree = bRowsAreValid
+		&& !(Traits->Subject.bExclusive && Provider.HasRelationSubject(Type, Object))
+		&& !(Traits->Object.bExclusive && Provider.HasRelationObject(Type, Subject));
+	if (bSlotIsFree)
+	{
+		FMassEntityManager& EntityManager = Environment.GetMassEntityManager();
+		EnsureMassRelationData(EntityManager, Type);
+		// The participants get their changed columns in the same change as the relation's tag, so observers would see them before the
+		// hierarchy metadata is set up. The lock holds the notifications until it is.
+		TSharedRef<FMassObserverManager::FObserverLock> ObserverLock = EntityManager.GetOrMakeObserversLock();
+		// The relation row is created with its hierarchy metadata, so it doesn't move to another table to get it.
+		const UScriptStruct* MetadataStruct = Private::GetHierarchyMetadataStruct(*Traits);
+		const UScriptStruct* SubjectChanged = GetSubjectChangedColumn(Type);
+		const UScriptStruct* ObjectChanged = GetObjectChangedColumn(Type);
+		FMassEntityHandle MassSubject = FMassEntityHandle::FromNumber(Subject.AsNumber());
+		FMassEntityHandle MassObject = FMassEntityHandle::FromNumber(Object.AsNumber());
+		const TArray<FMassEntityHandle> MassRelationEntities = EntityManager.GetRelationManager().CreateRelationInstances(
+			GetMassHandle(Type), TArrayView<FMassEntityHandle>(&MassSubject, 1), TArrayView<FMassEntityHandle>(&MassObject, 1),
+			UE::Mass::FRelationCreationParams
+			{
+				.AdditionalRelationElements = MetadataStruct
+					? TConstArrayView<const UScriptStruct*>(&MetadataStruct, 1) : TConstArrayView<const UScriptStruct*>(),
+				.AdditionalSubjectElements = SubjectChanged
+					? TConstArrayView<const UScriptStruct*>(&SubjectChanged, 1) : TConstArrayView<const UScriptStruct*>(),
+				.AdditionalObjectElements = ObjectChanged
+					? TConstArrayView<const UScriptStruct*>(&ObjectChanged, 1) : TConstArrayView<const UScriptStruct*>()
+			});
+		if (!MassRelationEntities.IsEmpty())
+		{
+			RelationRow = RowHandle{ MassRelationEntities[0].AsNumber() };
+			if (Traits->HierarchyMode != EHierarchyMode::Disabled)
+			{
+				Environment.GetHierarchicalRelationManager().InitializeHierarchyMetadata(Provider, Type, RelationRow, Subject, Object);
+			}
+		}
+	}
+	return RelationRow;
+}
+
+void FTedsRelationAdapter::CreateRelations(FEnvironment& Environment, ICoreProvider& Provider, RelationTypeHandle Type,
+	TConstArrayView<RowHandle> Subjects, TConstArrayView<RowHandle> Objects, const FCreationParams& Params,
+	TArray<RowHandle>* OutRelationRows)
+{
+	if (OutRelationRows)
+	{
+		OutRelationRows->Reset();
+	}
+
+	const FTedsRelationTraits* Traits = GetTraits(Type);
+	if (Traits && !Subjects.IsEmpty() && !Objects.IsEmpty())
+	{
+		FMassEntityManager& EntityManager = Environment.GetMassEntityManager();
+		EnsureMassRelationData(EntityManager, Type);
+		// The participants get their changed columns in the same change as the relation's tag, so observers would see them before the
+		// hierarchy metadata and the relation row data are set up. The lock holds the notifications until they are.
+		TSharedRef<FMassObserverManager::FObserverLock> ObserverLock = EntityManager.GetOrMakeObserversLock();
+
+		// Arrays that outgrow their inline space spill into the mem stack, which is freed when the mark goes out of scope.
+		FMemMark Mark(FMemStack::Get());
+		TArray<FMassEntityHandle, TInlineAllocator<8, TMemStackAllocator<>>> MassSubjects;
+		TArray<FMassEntityHandle, TInlineAllocator<8, TMemStackAllocator<>>> MassObjects;
+		MassSubjects.Reserve(Subjects.Num());
+		MassObjects.Reserve(Objects.Num());
+		for (RowHandle Row : Subjects)
+		{
+			MassSubjects.Add(FMassEntityHandle::FromNumber(Row.AsNumber()));
+		}
+		for (RowHandle Row : Objects)
+		{
+			MassObjects.Add(FMassEntityHandle::FromNumber(Row.AsNumber()));
+		}
+
+		const UScriptStruct* SubjectChanged = GetSubjectChangedColumn(Type);
+		const UScriptStruct* ObjectChanged = GetObjectChangedColumn(Type);
+		const UScriptStruct* MetadataStruct = Private::GetHierarchyMetadataStruct(*Traits);
+
+		// The pairs that hold the exclusive slots are recorded up front, so once the new pairs exist they can be stamped and their
+		// hierarchy mapping removed like any other destroyed relation. Nothing is destroyed before Mass accepted the new pair. Replaced
+		// objects are keyed by subject, replaced subjects by object.
+		const bool bRecordReplacedObjects = Traits->Object.bExclusive;
+		const bool bRecordReplacedSubjects = Traits->Subject.bExclusive;
+		const bool bPairsLineUp = Subjects.Num() == Objects.Num() || Subjects.Num() == 1 || Objects.Num() == 1;
+		Private::FRowPairs ReplacedObjects;
+		Private::FRowPairs ReplacedSubjects;
+		if (bPairsLineUp && (bRecordReplacedObjects || bRecordReplacedSubjects))
+		{
+			const int32 NumRequestedPairs = FMath::Max(Subjects.Num(), Objects.Num());
+			for (int32 Index = 0; Index < NumRequestedPairs; ++Index)
+			{
+				const RowHandle Subject = Subjects[Subjects.Num() == 1 ? 0 : Index];
+				const RowHandle Object = Objects[Objects.Num() == 1 ? 0 : Index];
+				// A participant removed under the Orphan policy leaves its pair behind, and the lookup returns whichever row took its slot.
+				// That row isn't in the pair, so a participant is only recorded when the pair is found with it.
+				const RowHandle CurrentObject = bRecordReplacedObjects ? Provider.GetRelationObject(Type, Subject) : InvalidRowHandle;
+				if (CurrentObject != InvalidRowHandle && CurrentObject != Object
+					&& Provider.FindRelation(Type, Subject, CurrentObject) != InvalidRowHandle)
+				{
+					ReplacedObjects.Emplace(Subject, CurrentObject);
+				}
+				const RowHandle CurrentSubject = bRecordReplacedSubjects ? Provider.GetRelationSubject(Type, Object) : InvalidRowHandle;
+				if (CurrentSubject != InvalidRowHandle && CurrentSubject != Subject
+					&& Provider.FindRelation(Type, CurrentSubject, Object) != InvalidRowHandle)
+				{
+					ReplacedSubjects.Emplace(Object, CurrentSubject);
+				}
+			}
+			Private::SortRowPairs(ReplacedObjects);
+			Private::SortRowPairs(ReplacedSubjects);
+		}
+
+		// The relation rows are created with their hierarchy metadata and relation row columns, so they don't move to another table.
+		TArray<const UScriptStruct*, TInlineAllocator<8, TMemStackAllocator<>>> RelationRowElements;
+		if (MetadataStruct)
+		{
+			RelationRowElements.Add(MetadataStruct);
+		}
+		RelationRowElements.Append(Params.RelationRowZeroInitColumns);
+		for (const FColumnCreationInfo& Info : Params.RelationRowDataColumns)
+		{
+			RelationRowElements.Add(Info.ColumnType);
+		}
+
+		// The participants of the new pairs get their changed columns in the same change as the relation's tag, or on their own when they
+		// have the tag already.
+		const TArray<FMassEntityHandle> MassRelationEntities = EntityManager.GetRelationManager().CreateRelationInstances(
+			GetMassHandle(Type), MassSubjects, MassObjects,
+			UE::Mass::FRelationCreationParams
+			{
+				.AdditionalRelationElements = RelationRowElements,
+				.AdditionalSubjectElements = SubjectChanged
+					? TConstArrayView<const UScriptStruct*>(&SubjectChanged, 1) : TConstArrayView<const UScriptStruct*>(),
+				.AdditionalObjectElements = ObjectChanged
+					? TConstArrayView<const UScriptStruct*>(&ObjectChanged, 1) : TConstArrayView<const UScriptStruct*>()
+			});
+
+		if (OutRelationRows)
+		{
+			OutRelationRows->Reserve(MassRelationEntities.Num());
+		}
+
+		// CreateRelationInstances compacts rejected pairs to the tail of MassSubjects and MassObjects, so the returned entities align
+		// with those arrays, not with Subjects and Objects. A broadcast side holds a single element shared by every pair and is never
+		// reordered. The predicates mirror Mass's own broadcast detection.
+		const int32 NumPairs = FMath::Max(MassSubjects.Num(), MassObjects.Num());
+		const bool bBroadcastSubjects = MassSubjects.Num() < NumPairs;
+		const bool bBroadcastObjects = MassObjects.Num() < NumPairs;
+
+		// The participants that lose a pair to an exclusive slot are collected here, so each changed column is added to them in one change.
+		// Duplicates are fine, adding a column to a row that already got it in this batch doesn't move the row again.
+		FRowsToStamp RowsToStamp;
+		// Every replaced pair is cleaned up before any new pair's hierarchy metadata is set up, as cleaning up removes the subject's
+		// hierarchy mapping. Pairs that swap exclusive slots in one batch replace each other's old pairs, so cleaning up one pair's
+		// replacements after an earlier pair was set up would remove that pair's new mapping.
+		for (int32 Index = 0; Index < MassRelationEntities.Num(); ++Index)
+		{
+			const RowHandle SubjectRow{ MassSubjects[bBroadcastSubjects ? 0 : Index].AsNumber() };
+			const RowHandle ObjectRow{ MassObjects[bBroadcastObjects ? 0 : Index].AsNumber() };
+
+			// Mass doesn't replace the old pair for every exclusive role, so one that's still there is destroyed here. A pair Mass
+			// already replaced only needs its participant stamped.
+			const RowHandle ReplacedObject = Private::FindPairedRow(ReplacedObjects, SubjectRow);
+			if (ReplacedObject != InvalidRowHandle
+				&& !DestroyRelation(Environment, Provider, Type, SubjectRow, ReplacedObject, EStampParticipants::Object, RowsToStamp)
+				&& ObjectChanged)
+			{
+				RowsToStamp.Objects.Add(ReplacedObject);
+			}
+			const RowHandle ReplacedSubject = Private::FindPairedRow(ReplacedSubjects, ObjectRow);
+			if (ReplacedSubject != InvalidRowHandle
+				&& !DestroyRelation(Environment, Provider, Type, ReplacedSubject, ObjectRow, EStampParticipants::Subject, RowsToStamp))
+			{
+				if (SubjectChanged)
+				{
+					RowsToStamp.Subjects.Add(ReplacedSubject);
+				}
+				if (MetadataStruct)
+				{
+					Environment.GetHierarchicalRelationManager().RemoveHierarchyMetadata(Provider, Type, ReplacedSubject, ObjectRow);
+				}
+			}
+		}
+
+		for (int32 Index = 0; Index < MassRelationEntities.Num(); ++Index)
+		{
+			const RowHandle RelationRow{ MassRelationEntities[Index].AsNumber() };
+			if (OutRelationRows)
+			{
+				OutRelationRows->Add(RelationRow);
+			}
+
+			if (MetadataStruct)
+			{
+				const RowHandle SubjectRow{ MassSubjects[bBroadcastSubjects ? 0 : Index].AsNumber() };
+				const RowHandle ObjectRow{ MassObjects[bBroadcastObjects ? 0 : Index].AsNumber() };
+				Environment.GetHierarchicalRelationManager().InitializeHierarchyMetadata(Provider, Type, RelationRow, SubjectRow,
+					ObjectRow);
+			}
+			for (const FColumnCreationInfo& Info : Params.RelationRowDataColumns)
+			{
+				checkf(Info.CopyConstructor, TEXT("Relation row data columns need a copy constructor, as every relation row gets a copy."));
+				Queries::ConstructOverFragment(*Info.ColumnType, Info.CopyConstructor, Provider.GetColumnData(RelationRow, Info.ColumnType),
+					Info.ColumnData);
+			}
+		}
+
+		StampParticipants(Provider, Type, RowsToStamp);
+	}
+}
+
+void FTedsRelationAdapter::CreateRelations(FEnvironment& Environment, ICoreProvider& Provider, TConstArrayView<RowHandle> Rows,
+	TConstArrayView<Queries::FRelationToCreate> Relations)
+{
+	for (const Queries::FRelationToCreate& Relation : Relations)
+	{
+		CreateRelationForRows(Environment, Provider, Rows, Relation);
+	}
+}
+
+bool FTedsRelationAdapter::DestroyRelation(FEnvironment& Environment, ICoreProvider& Provider, RelationTypeHandle Type,
+	RowHandle Subject, RowHandle Object)
+{
+	const FPairToDestroy Pair{ .Type = Type, .Subject = Subject, .Object = Object, .Stamp = EStampParticipants::Both };
+	// Arrays that outgrow their inline space spill into the mem stack, which is freed when the mark goes out of scope.
+	FMemMark Mark(FMemStack::Get());
+	return DestroyPairs(Environment, Provider, MakeConstArrayView(&Pair, 1), nullptr, nullptr) > 0;
+}
+
+bool FTedsRelationAdapter::DestroyRelation(FEnvironment& Environment, ICoreProvider& Provider, RelationTypeHandle Type,
+	RowHandle Subject, RowHandle Object, EStampParticipants Stamp, FRowsToStamp& OutRowsToStamp)
+{
+	const FPairToDestroy Pair{ .Type = Type, .Subject = Subject, .Object = Object, .Stamp = Stamp };
+	// The caller's mark holds the rows to stamp, so no mark of its own here, which would free what they grow into.
+	return DestroyPairs(Environment, Provider, MakeConstArrayView(&Pair, 1), &OutRowsToStamp, nullptr) > 0;
+}
+
+void FTedsRelationAdapter::CollectPairsToLeave(FMassEntityManager& EntityManager, TConstArrayView<RowHandle> Rows,
+	const Queries::FRelationToLeave& Relation, FPairsToDestroy& OutPairs) const
+{
+	using namespace Queries;
+
+	// Without Mass's data for the type no relation of it was ever created.
+	if (HasMassRelationData(Relation.RelationType))
+	{
+		const UE::Mass::FRelationManager& RelationManager = EntityManager.GetRelationManager();
+		const UE::Mass::FTypeHandle MassHandle = GetMassHandle(Relation.RelationType);
+		const bool bLeaveAsSubject = Relation.Match == ERelationMatch::IsIn || Relation.Match == ERelationMatch::HasObjects;
+		const bool bLeaveAsObject = Relation.Match == ERelationMatch::IsIn || Relation.Match == ERelationMatch::HasSubjects;
+		auto AddPair = [&OutPairs, Type = Relation.RelationType](RowHandle Row, RowHandle Subject, RowHandle Object, RowHandle RelationRow)
+			{
+				const EStampParticipants Stamp = (Subject != Row ? EStampParticipants::Subject : EStampParticipants::None)
+					| (Object != Row ? EStampParticipants::Object : EStampParticipants::None);
+				OutPairs.Add(FPairToDestroy{ .Type = Type, .Subject = Subject, .Object = Object, .Stamp = Stamp, .RelationRow = RelationRow });
+			};
+		// The pairs come from the relation rows rather than from the other participant's current row, so a pair whose other row was
+		// removed under the Orphan policy is left too. A relation row whose index another row took doesn't name Row, so it's skipped.
+		// The relation rows go with the pairs, so destroying them doesn't look up each pair again.
+		const UE::Mass::FRelationData& RelationData = RelationManager.GetRelationDataChecked(MassHandle);
+		auto AddPairsOf = [&EntityManager, &AddPair](RowHandle Row, FMassEntityHandle Entity,
+			const UE::Mass::FRelationData::FRelationInstanceData& Instances, UE::Mass::Relations::ERelationRole RowRole,
+			UE::Mass::Relations::ERelationRole OtherRole)
+			{
+				for (const FMassRelationRoleInstanceHandle Instance : Instances[OtherRole])
+				{
+					const FMassEntityHandle RelationEntity = Instance.GetRelationEntityHandle(EntityManager);
+					const FMassRelationFragment* Pair = EntityManager.GetFragmentDataPtr<FMassRelationFragment>(RelationEntity);
+					if (Pair && Pair->GetRole(RowRole) == Entity)
+					{
+						AddPair(Row, RowHandle{ Pair->Subject.AsNumber() }, RowHandle{ Pair->Object.AsNumber() },
+							RowHandle{ RelationEntity.AsNumber() });
+					}
+				}
+			};
+		for (const RowHandle Row : Rows)
+		{
+			// Mass's reads find the relations of a row that was removed in the meantime as well, so they're still cleaned up. A pair
+			// named by its other row is added either way, and the destroy reports whether it existed.
+			const FMassEntityHandle Entity = FMassEntityHandle::FromNumber(Row.AsNumber());
+			if (Relation.Match == ERelationMatch::SubjectOf)
+			{
+				AddPair(Row, Row, Relation.OtherRow, InvalidRowHandle);
+			}
+			else if (Relation.Match == ERelationMatch::ObjectOf)
+			{
+				AddPair(Row, Relation.OtherRow, Row, InvalidRowHandle);
+			}
+			// IsIn leaves both roles, which read the same entry.
+			const UE::Mass::FRelationData::FRelationInstanceData* Instances = (bLeaveAsSubject || bLeaveAsObject)
+				? RelationData.RoleMap.Find(Entity) : nullptr;
+			if (Instances && bLeaveAsSubject)
+			{
+				AddPairsOf(Row, Entity, *Instances, UE::Mass::Relations::ERelationRole::Subject, UE::Mass::Relations::ERelationRole::Object);
+			}
+			if (Instances && bLeaveAsObject)
+			{
+				AddPairsOf(Row, Entity, *Instances, UE::Mass::Relations::ERelationRole::Object, UE::Mass::Relations::ERelationRole::Subject);
+			}
+		}
+	}
+}
+
+void FTedsRelationAdapter::StampParticipants(ICoreProvider& Provider, RelationTypeHandle Type, FRowsToStamp& RowsToStamp) const
+{
+	const UScriptStruct* SubjectChanged = GetSubjectChangedColumn(Type);
+	const UScriptStruct* ObjectChanged = GetObjectChangedColumn(Type);
+	TArray<RowHandle, TInlineAllocator<8, TMemStackAllocator<>>>& Subjects = RowsToStamp.Subjects;
+	TArray<RowHandle, TInlineAllocator<8, TMemStackAllocator<>>>& Objects = RowsToStamp.Objects;
+
+	// Any sort buffer goes on the mem stack of the caller's mark, which also holds the lists.
+	auto SortAndRemoveDuplicates = [](TArray<RowHandle, TInlineAllocator<8, TMemStackAllocator<>>>& Rows)
+		{
+			SortByRow(MakeArrayView(Rows), [](RowHandle Row)
+				{
+					return Row;
+				});
+			Rows.SetNum(Algo::Unique(Rows), EAllowShrinking::No);
+		};
+	SortAndRemoveDuplicates(Subjects);
+	SortAndRemoveDuplicates(Objects);
+
+	constexpr FRowHandleArrayView::EFlags SortedUnique = FRowHandleArrayView::EFlags::IsSorted | FRowHandleArrayView::EFlags::IsUnique;
+	if (!Subjects.IsEmpty() && SubjectChanged)
+	{
+		Provider.AddColumns(FRowHandleArrayView(Subjects, SortedUnique), MakeConstArrayView(&SubjectChanged, 1));
+	}
+	if (!Objects.IsEmpty() && ObjectChanged)
+	{
+		Provider.AddColumns(FRowHandleArrayView(Objects, SortedUnique), MakeConstArrayView(&ObjectChanged, 1));
+	}
+}
+
+int32 FTedsRelationAdapter::DestroyPairs(FEnvironment& Environment, ICoreProvider& Provider, TConstArrayView<FPairToDestroy> Pairs,
+	FRowsToStamp* OutRowsToStamp, FRowStamps* OutLeaveStamps)
+{
+	// The pairs are sorted by type, so they all have one type when the first and the last do.
+	checkSlow(!OutRowsToStamp || Pairs.IsEmpty() || Pairs[0].Type == Pairs.Last().Type);
+	UE::Mass::FRelationManager& RelationManager = Environment.GetMassEntityManager().GetRelationManager();
+
+	// The arrays spill into the caller's mark once they outgrow their inline space.
+	TArray<FMassEntityHandle, TInlineAllocator<8, TMemStackAllocator<>>> MassSubjects;
+	TArray<FMassEntityHandle, TInlineAllocator<8, TMemStackAllocator<>>> MassObjects;
+	TArray<FMassEntityHandle, TInlineAllocator<8, TMemStackAllocator<>>> MassRelations;
+	FRowsToStamp LocalRowsToStamp;
+	FRowsToStamp& RowsToStamp = OutRowsToStamp ? *OutRowsToStamp : LocalRowsToStamp;
+	TBitArray<> Destroyed;
+	int32 NumDestroyed = 0;
+	const FPairToDestroy* Pair = Pairs.GetData();
+	const FPairToDestroy* const End = Pair + Pairs.Num();
+	while (Pair != End)
+	{
+		const RelationTypeHandle Type = Pair->Type;
+		const FPairToDestroy* const TypeBegin = Pair;
+		while (Pair != End && Pair->Type == Type)
+		{
+			++Pair;
+		}
+		const TConstArrayView<FPairToDestroy> TypePairs(TypeBegin, static_cast<int32>(Pair - TypeBegin));
+
+		// Without Mass's data for the type no relation of it was ever created.
+		if (HasMassRelationData(Type))
+		{
+			MassSubjects.Reset();
+			MassObjects.Reset();
+			MassRelations.Reset();
+			bool bEveryPairHasRelationRow = true;
+			for (const FPairToDestroy& TypePair : TypePairs)
+			{
+				MassSubjects.Add(FMassEntityHandle::FromNumber(TypePair.Subject.AsNumber()));
+				MassObjects.Add(FMassEntityHandle::FromNumber(TypePair.Object.AsNumber()));
+				MassRelations.Add(FMassEntityHandle::FromNumber(TypePair.RelationRow.AsNumber()));
+				bEveryPairHasRelationRow &= TypePair.RelationRow != InvalidRowHandle;
+			}
+			// Looking a pair up scans its participant's relations, so destroying a row's relations pair by pair grows with the square of
+			// their number. Pairs read from their relation rows skip that. A batch that mixes in pairs named by their rows looks them all up.
+			NumDestroyed += bEveryPairHasRelationRow
+				? RelationManager.DestroyRelationEntities(GetMassHandle(Type), MassRelations, &Destroyed)
+				: RelationManager.DestroyRelationInstances(GetMassHandle(Type), MassSubjects, MassObjects, &Destroyed);
+
+			const bool bHierarchical = IsHierarchical(Type);
+			const UScriptStruct* SubjectChanged = GetSubjectChangedColumn(Type);
+			const UScriptStruct* ObjectChanged = GetObjectChangedColumn(Type);
+			if (!OutRowsToStamp)
+			{
+				LocalRowsToStamp.Subjects.Reset();
+				LocalRowsToStamp.Objects.Reset();
+			}
+			for (int32 Index = 0; Index < TypePairs.Num(); ++Index)
+			{
+				if (Destroyed[Index])
+				{
+					const FPairToDestroy& TypePair = TypePairs[Index];
+					// The removal observer cleans up the hierarchy metadata too, but only once its command is flushed, so this keeps
+					// the hierarchy correct right away.
+					if (bHierarchical)
+					{
+						Environment.GetHierarchicalRelationManager().RemoveHierarchyMetadata(Provider, Type, TypePair.Subject, TypePair.Object);
+					}
+					if (SubjectChanged && EnumHasAnyFlags(TypePair.Stamp, EStampParticipants::Subject)
+						&& Provider.IsRowAssigned(TypePair.Subject))
+					{
+						RowsToStamp.Subjects.Add(TypePair.Subject);
+					}
+					if (ObjectChanged && EnumHasAnyFlags(TypePair.Stamp, EStampParticipants::Object)
+						&& Provider.IsRowAssigned(TypePair.Object))
+					{
+						RowsToStamp.Objects.Add(TypePair.Object);
+					}
+					if (OutLeaveStamps)
+					{
+						if (SubjectChanged && !EnumHasAnyFlags(TypePair.Stamp, EStampParticipants::Subject)
+							&& Provider.IsRowAssigned(TypePair.Subject))
+						{
+							OutLeaveStamps->Add(FRowStamp{ .Row = TypePair.Subject, .Column = SubjectChanged });
+						}
+						if (ObjectChanged && !EnumHasAnyFlags(TypePair.Stamp, EStampParticipants::Object)
+							&& Provider.IsRowAssigned(TypePair.Object))
+						{
+							OutLeaveStamps->Add(FRowStamp{ .Row = TypePair.Object, .Column = ObjectChanged });
+						}
+					}
+				}
+			}
+
+			if (!OutRowsToStamp)
+			{
+				StampParticipants(Provider, Type, LocalRowsToStamp);
+			}
+		}
+	}
+	return NumDestroyed;
+}
+
+void FTedsRelationAdapter::LeaveRelations(FEnvironment& Environment, ICoreProvider& Provider, TConstArrayView<RowHandle> Rows,
+	TConstArrayView<Queries::FRelationToLeave> Relations, FRowStamps& OutLeaveStamps)
+{
+	// Every pair is collected before any is destroyed, as destroying a relation changes the lists being walked. The caller's mark holds
+	// what the arrays grow into, along with OutLeaveStamps, so no mark of its own here.
+	FPairsToDestroy Pairs;
+	for (const Queries::FRelationToLeave& Relation : Relations)
+	{
+		CollectPairsToLeave(Environment.GetMassEntityManager(), Rows, Relation, Pairs);
+	}
+	Private::SortAndMergePairs(Pairs);
+	DestroyPairs(Environment, Provider, Pairs, nullptr, &OutLeaveStamps);
+}
+
+void FTedsRelationAdapter::ForEachStampedColumn(FRowStamps& Stamps,
+	TFunctionRef<void(const UScriptStruct* Column, FRowHandleArrayView Rows)> Callback)
+{
+	// Groups the stamps by column, with the rows sorted within each group.
+	Algo::Sort(Stamps, [](const FRowStamp& Lhs, const FRowStamp& Rhs)
+		{
+			return Lhs.Column != Rhs.Column
+				? reinterpret_cast<UPTRINT>(Lhs.Column) < reinterpret_cast<UPTRINT>(Rhs.Column)
+				: Lhs.Row.AsNumber() < Rhs.Row.AsNumber();
+		});
+
+	constexpr FRowHandleArrayView::EFlags SortedUnique = FRowHandleArrayView::EFlags::IsSorted | FRowHandleArrayView::EFlags::IsUnique;
+	TArray<RowHandle, TInlineAllocator<8, TMemStackAllocator<>>> Rows;
+	const FRowStamp* Stamp = Stamps.GetData();
+	const FRowStamp* const End = Stamp + Stamps.Num();
+	while (Stamp != End)
+	{
+		const UScriptStruct* Column = Stamp->Column;
+		Rows.Reset();
+		for (; Stamp != End && Stamp->Column == Column; ++Stamp)
+		{
+			// A row that left several pairs in the same role is in Stamps once for each, and gets the column once.
+			if (Rows.IsEmpty() || Rows.Last() != Stamp->Row)
+			{
+				Rows.Add(Stamp->Row);
+			}
+		}
+		Callback(Column, FRowHandleArrayView(Rows, SortedUnique));
+	}
+}
+
+FTedsRelationAdapter::FPreparedRelationChanges FTedsRelationAdapter::PrepareStagedRelationChanges(FEnvironment& Environment,
+	ICoreProvider& Provider, TConstArrayView<Queries::FStagedColumnRegistry::FStagedRelationRecord> Records,
+	TConstArrayView<FStagedCreation> PendingCreations)
+{
+	// Queries has a Private namespace of its own, which makes an unqualified Private ambiguous here.
+	namespace Helpers = UE::Editor::DataStorage::Private;
+	using namespace Queries;
+
+	// One entry per row and staged relation change. Only one of the two pointers is set.
+	struct FRowChange
+	{
+		RowHandle Row;
+		const FRelationToLeave* Leave;
+		const FRelationToCreate* Create;
+		/** Set on a creation that's applied in the order it was staged rather than sorted to batch with the same relation. */
+		bool bKeepStagedOrder = false;
+	};
+
+	// Arrays that outgrow their inline space spill into the mem stack. The caller's mark frees them along with the result, since the
+	// result's size is only known once they're built.
+	TArray<FRowChange, TInlineAllocator<8, TMemStackAllocator<>>> RowChanges;
+	// The creations of an earlier round come first, as they were staged before Records. The sort below keeps them first on their row.
+	for (const FStagedCreation& Pending : PendingCreations)
+	{
+		RowChanges.Add(FRowChange{ .Row = Pending.Row, .Leave = nullptr, .Create = Pending.Relation });
+	}
+	for (const FStagedColumnRegistry::FStagedRelationRecord& Record : Records)
+	{
+		for (const RowHandle Row : Record.Rows)
+		{
+			for (const FRelationToLeave& Leave : Record.RelationsToLeave)
+			{
+				RowChanges.Add(FRowChange{ .Row = Row, .Leave = &Leave, .Create = nullptr });
+			}
+			for (const FRelationToCreate& Create : Record.RelationsToCreate)
+			{
+				RowChanges.Add(FRowChange{ .Row = Row, .Leave = nullptr, .Create = &Create });
+			}
+		}
+	}
+	// The sort is stable, so the changes of a row keep the order they were staged in on one thread.
+	SortByRow(MakeArrayView(RowChanges), &FRowChange::Row);
+
+	// Each row's changes are combined, so its later changes win over its earlier ones once every leave is applied before every creation.
+	// A leave drops the creations staged on the row before it, and for an exclusive role a creation drops the one it replaces. The same
+	// pair staged again replaces nothing, so its relation row gets the columns of both, as when the scopes are flushed one after the
+	// other. A creation that CreateRelationForRows skips replaces nothing, as with a direct column change.
+	TArray<FRowChange, TInlineAllocator<8, TMemStackAllocator<>>> Leaves;
+	TArray<FRowChange, TInlineAllocator<8, TMemStackAllocator<>>> Creates;
+	TArray<FRowChange, TInlineAllocator<4, TMemStackAllocator<>>> RowCreates;
+	const FRowChange* Change = RowChanges.GetData();
+	const FRowChange* const End = Change + RowChanges.Num();
+	while (Change != End)
+	{
+		const RowHandle Row = Change->Row;
+		for (; Change != End && Change->Row == Row; ++Change)
+		{
+			if (Change->Leave)
+			{
+				RowCreates.RemoveAll([Leave = Change->Leave](const FRowChange& Staged)
+					{
+						return Helpers::LeaveCoversCreation(*Leave, *Staged.Create);
+					});
+				Leaves.Add(*Change);
+			}
+			else
+			{
+				const FTedsRelationTraits* Traits = GetTraits(Change->Create->RelationType);
+				const bool bReplacesObject = Traits && Traits->Object.bExclusive && Change->Create->Match == ERelationMatch::SubjectOf;
+				const bool bReplacesSubject = Traits && Traits->Subject.bExclusive && Change->Create->Match == ERelationMatch::ObjectOf;
+				const RowHandle OtherRow = Change->Create->OtherRow;
+				if ((bReplacesObject || bReplacesSubject) && OtherRow != Row && Provider.IsRowAssigned(OtherRow))
+				{
+					RowCreates.RemoveAll([Create = Change->Create](const FRowChange& Staged)
+						{
+							return Staged.Create->RelationType == Create->RelationType && Staged.Create->Match == Create->Match
+								&& Staged.Create->OtherRow != Create->OtherRow;
+						});
+				}
+				const bool bHierarchicalParent = Traits && Traits->HierarchyMode != EHierarchyMode::Disabled
+					&& Change->Create->Match == ERelationMatch::SubjectOf;
+				RowCreates.Add(FRowChange{ .Row = Row, .Leave = nullptr, .Create = Change->Create, .bKeepStagedOrder = bHierarchicalParent });
+			}
+		}
+		// The parent created last holds a row's hierarchy metadata, so a row with more than one parent staged in a hierarchical type creates
+		// them in the order they were staged. A single parent batches like any other creation, as does a row's only creation, which most
+		// rows have. A staged relation whose creations end up in more than one batch is read by each of them, so none may move its relation
+		// row data.
+		if (RowCreates.Num() == 1)
+		{
+			RowCreates[0].bKeepStagedOrder = false;
+		}
+		else if (RowCreates.Num() > 1)
+		{
+			const SIZE_T NumParents = Algo::CountIf(RowCreates, [](const FRowChange& Staged)
+				{
+					return Staged.bKeepStagedOrder;
+				});
+			for (FRowChange& Staged : RowCreates)
+			{
+				if (!Staged.bKeepStagedOrder || NumParents < 2)
+				{
+					Staged.bKeepStagedOrder = false;
+				}
+				else
+				{
+					for (FColumnCreationInfo& Info : Staged.Create->RelationRowDataColumns)
+					{
+						Info.MoveConstructor = nullptr;
+					}
+				}
+			}
+		}
+		Creates.Append(RowCreates);
+		RowCreates.Reset();
+	}
+
+	// The pairs every leave destroys are looked up once the changes are combined. Every leave is applied before every creation, so these
+	// are the pairs ApplyStagedLeaves destroys.
+	FPairsToDestroy Pairs;
+	for (const FRowChange& Leave : Leaves)
+	{
+		CollectPairsToLeave(Environment.GetMassEntityManager(), MakeConstArrayView(&Leave.Row, 1), *Leave.Leave, Pairs);
+	}
+	Helpers::SortAndMergePairs(Pairs);
+
+	// Sorted so rows creating the same relation are next to each other. The sort is stable, so the rows stay sorted within a relation.
+	// The creations that keep their staged order go last and stay in row order. Neighbors among them that create the same relation still
+	// batch, which keeps each row's order.
+	Algo::StableSort(Creates, [](const FRowChange& Lhs, const FRowChange& Rhs)
+		{
+			return Lhs.bKeepStagedOrder == Rhs.bKeepStagedOrder
+				? !Lhs.bKeepStagedOrder && Helpers::IsOrderedBefore(*Lhs.Create, *Rhs.Create)
+				: Rhs.bKeepStagedOrder;
+		});
+
+	// Copied to the mem stack, as the arrays above can keep their data inline on the call stack.
+	static_assert(std::is_trivially_destructible_v<FPairToDestroy>, "Popping the mem stack doesn't destruct the pairs to destroy.");
+	static_assert(std::is_trivially_copyable_v<FPairToDestroy>, "The pairs to destroy are copied to the mem stack with Memcpy.");
+	static_assert(std::is_trivially_destructible_v<FStagedCreation>, "Popping the mem stack doesn't destruct the staged creations.");
+	FPreparedRelationChanges Changes;
+	if (!Pairs.IsEmpty())
+	{
+		const TArrayView<FPairToDestroy> PairsToDestroy(New<FPairToDestroy>(FMemStack::Get(), Pairs.Num(), alignof(FPairToDestroy)),
+			Pairs.Num());
+		FMemory::Memcpy(PairsToDestroy.GetData(), Pairs.GetData(), Pairs.NumBytes());
+		Changes.PairsToDestroy = PairsToDestroy;
+	}
+	if (!Creates.IsEmpty())
+	{
+		const TArrayView<FStagedCreation> Creations(New<FStagedCreation>(FMemStack::Get(), Creates.Num(), alignof(FStagedCreation)),
+			Creates.Num());
+		for (int32 Index = 0; Index < Creates.Num(); ++Index)
+		{
+			Creations[Index] = FStagedCreation{ .Row = Creates[Index].Row, .Relation = Creates[Index].Create };
+		}
+		Changes.Creations = Creations;
+	}
+	return Changes;
+}
+
+void FTedsRelationAdapter::ApplyStagedLeaves(FEnvironment& Environment, ICoreProvider& Provider, const FPreparedRelationChanges& Changes,
+	FRowStamps& OutLeaveStamps)
+{
+	DestroyPairs(Environment, Provider, Changes.PairsToDestroy, nullptr, &OutLeaveStamps);
+}
+
+void FTedsRelationAdapter::ApplyStagedCreations(FEnvironment& Environment, ICoreProvider& Provider,
+	const FPreparedRelationChanges& Changes)
+{
+	using Queries::FRelationToCreate;
+
+	// Rows creating the same relation without relation row data do so in one batch. Data differs per staged scope, so a creation with
+	// data only batches the rows of its own scope.
+	struct FCreationBatch
+	{
+		const FRelationToCreate* Relation;
+		TArray<RowHandle, TInlineAllocator<8, TMemStackAllocator<>>> Rows;
+	};
+	TArray<FCreationBatch, TInlineAllocator<4, TMemStackAllocator<>>> Batches;
+	// The batch of each staged relation, so a creation finds the batch of its own staged scope without a scan. Only batches without
+	// data can take creations from other scopes, and there's one of those per distinct list of zero-initialized columns.
+	TMap<const FRelationToCreate*, int32, FMemStackSetAllocator> BatchOfRelation;
+	TArray<int32, TInlineAllocator<4, TMemStackAllocator<>>> MergeableBatches;
+	const FStagedCreation* Create = Changes.Creations.GetData();
+	const FStagedCreation* const CreatesEnd = Create + Changes.Creations.Num();
+	while (Create != CreatesEnd)
+	{
+		const FRelationToCreate& First = *Create->Relation;
+		Batches.Reset();
+		BatchOfRelation.Reset();
+		MergeableBatches.Reset();
+		const FStagedCreation* const RunStart = Create;
+		bool bRunSplit = false;
+		for (; Create != CreatesEnd && Private::IsSameRelation(*Create->Relation, First); ++Create)
+		{
+			// A row that creates the pair again from another staged scope ends the run, so the batches so far are applied first. Applied
+			// together, a batch seen earlier for another row could run after this row's later creation and overwrite its relation row data.
+			if (Create != RunStart && Create->Row == (Create - 1)->Row && Create->Relation != (Create - 1)->Relation)
+			{
+				bRunSplit = true;
+				break;
+			}
+			const FRelationToCreate* Relation = Create->Relation;
+			int32 BatchIndex = INDEX_NONE;
+			if (const int32* KnownBatch = BatchOfRelation.Find(Relation))
+			{
+				BatchIndex = *KnownBatch;
+			}
+			else
+			{
+				const bool bMergeable = Relation->RelationRowDataColumns.IsEmpty();
+				if (bMergeable)
+				{
+					// A linear search, but it only runs the first time a staged relation is seen and only covers the batches without
+					// data. There's one of those per distinct list of zero-initialized columns, which is almost always just one. If many
+					// distinct lists become common, key a map on a hash of the zero-initialized list instead.
+					const int32* MergeBatch = MergeableBatches.FindByPredicate([&Batches, Relation](int32 Index)
+						{
+							return Private::CanMergeRelations(*Batches[Index].Relation, *Relation);
+						});
+					BatchIndex = MergeBatch ? *MergeBatch : INDEX_NONE;
+				}
+				if (BatchIndex == INDEX_NONE)
+				{
+					BatchIndex = Batches.Emplace(FCreationBatch{ .Relation = Relation });
+					if (bMergeable)
+					{
+						MergeableBatches.Add(BatchIndex);
+					}
+				}
+				BatchOfRelation.Add(Relation, BatchIndex);
+			}
+			FCreationBatch& Batch = Batches[BatchIndex];
+			if (Batch.Rows.IsEmpty() || Batch.Rows.Last() != Create->Row)
+			{
+				Batch.Rows.Add(Create->Row);
+			}
+		}
+		if (bRunSplit)
+		{
+			// A staged relation in these batches can be read again by a later run, so none of them may move its relation row data.
+			for (const FCreationBatch& Batch : Batches)
+			{
+				for (FColumnCreationInfo& Info : Batch.Relation->RelationRowDataColumns)
+				{
+					Info.MoveConstructor = nullptr;
+				}
+			}
+		}
+		for (const FCreationBatch& Batch : Batches)
+		{
+			// Rows that each take the other row's exclusive slot, or that all become parents of the other row in a hierarchical relation
+			// type, can't be created in one batch, which would be refused as a whole. They're created one at a time, as if their scopes
+			// were flushed one after the other, so one of them ends up with the slot, or each of them becomes a parent.
+			if (Batch.Rows.Num() > 1 && Private::RowsCompeteForOtherRow(*Batch.Relation, GetTraits(Batch.Relation->RelationType)))
+			{
+				// Every row reads the same relation row data, so none of them may move it. A row that has the pair already adds the
+				// data to its relation row, which moves the value when it can, and the next row's relation row would get what's left.
+				// The data is the staged scope's own scratch copy and this batch is its only reader, so it's changed in place.
+				for (FColumnCreationInfo& Info : Batch.Relation->RelationRowDataColumns)
+				{
+					Info.MoveConstructor = nullptr;
+				}
+				for (const RowHandle Row : Batch.Rows)
+				{
+					CreateRelationForRows(Environment, Provider, MakeConstArrayView(&Row, 1), *Batch.Relation);
+				}
+			}
+			else
+			{
+				CreateRelationForRows(Environment, Provider, Batch.Rows, *Batch.Relation);
+			}
+		}
+	}
+}
+
+void FTedsRelationAdapter::CreateRelationForRows(FEnvironment& Environment, ICoreProvider& Provider, TConstArrayView<RowHandle> Rows,
+	const Queries::FRelationToCreate& Relation)
+{
+	using namespace Queries;
+
+	// An invalid type was recorded for a relation type that isn't registered, which the builder already reported. A pair with a row
+	// that isn't assigned, for example one removed earlier in the same flush, is skipped as CreateRelation does.
+	const RowHandle OtherRow = Relation.OtherRow;
+	const UScriptStruct* RelationTag = Relation.RelationType != InvalidRelationTypeHandle ? GetRelationTag(Relation.RelationType) : nullptr;
+	if (RelationTag && Provider.IsRowAssigned(OtherRow))
+	{
+		const bool bRowsAreSubjects = Relation.Match == ERelationMatch::SubjectOf;
+		const UScriptStruct* OtherRowChanged = bRowsAreSubjects
+			? GetObjectChangedColumn(Relation.RelationType) : GetSubjectChangedColumn(Relation.RelationType);
+
+		// Arrays that outgrow their inline space spill into the mem stack, which is freed when the mark goes out of scope.
+		FMemMark Mark(FMemStack::Get());
+
+		const bool bHasRelationRowColumns =
+			!Relation.RelationRowDataColumns.IsEmpty() || !Relation.RelationRowZeroInitColumns.IsEmpty();
+		TArray<RowHandle, TInlineAllocator<8, TMemStackAllocator<>>> NewPairRows;
+		TArray<RowHandle, TInlineAllocator<8, TMemStackAllocator<>>> ExistingRelationRows;
+		bool bAnyRowTakesPart = false;
+		for (const RowHandle Row : Rows)
+		{
+			if (testableEnsureMsgf(Row != OtherRow, "A relation between a row and itself was added, which isn't supported.")
+				&& Provider.IsRowAssigned(Row))
+			{
+				bAnyRowTakesPart = true;
+				const RowHandle ExistingRelationRow = bRowsAreSubjects
+					? Provider.FindRelation(Relation.RelationType, Row, OtherRow)
+					: Provider.FindRelation(Relation.RelationType, OtherRow, Row);
+				if (ExistingRelationRow == InvalidRowHandle)
+				{
+					NewPairRows.Add(Row);
+				}
+				else if (bHasRelationRowColumns)
+				{
+					ExistingRelationRows.Add(ExistingRelationRow);
+				}
+			}
+		}
+
+		// The other row gets the tag and its changed column in one change, once a row takes part, so a pair that's skipped for every
+		// row doesn't leave the tag on it. Both are a no-op when the row has them already.
+		if (bAnyRowTakesPart)
+		{
+			TArray<const UScriptStruct*, TInlineAllocator<2, TMemStackAllocator<>>> OtherRowColumns;
+			OtherRowColumns.Add(RelationTag);
+			if (OtherRowChanged)
+			{
+				OtherRowColumns.Add(OtherRowChanged);
+			}
+			Provider.AddColumns(OtherRow, OtherRowColumns);
+		}
+
+		// The rows got the tag with the column change, so creating the pairs only adds their changed column. A removal of the tag in
+		// the same column change, from the same chain or staged for the same rows, is applied after the addition, so those rows get the
+		// tag back here in the same change.
+		if (!NewPairRows.IsEmpty())
+		{
+			const TConstArrayView<RowHandle> OtherRows(&OtherRow, 1);
+			const FCreationParams Params
+			{
+				.RelationRowDataColumns = Relation.RelationRowDataColumns,
+				.RelationRowZeroInitColumns = Relation.RelationRowZeroInitColumns
+			};
+			CreateRelations(Environment, Provider, Relation.RelationType, bRowsAreSubjects ? TConstArrayView<RowHandle>(NewPairRows) : OtherRows,
+				bRowsAreSubjects ? OtherRows : TConstArrayView<RowHandle>(NewPairRows), Params, nullptr);
+		}
+
+		// Added after the new relation rows were created, as adding the data here may move it out of its source.
+		if (!ExistingRelationRows.IsEmpty())
+		{
+			const FRowHandleArrayView RelationRowsView(ExistingRelationRows, FRowHandleArrayView::EFlags::None);
+			if (Relation.RelationRowDataColumns.IsEmpty())
+			{
+				Provider.AddColumns(RelationRowsView, Relation.RelationRowZeroInitColumns);
+			}
+			else if (Relation.RelationRowZeroInitColumns.IsEmpty())
+			{
+				Provider.AddColumns(RelationRowsView, Relation.RelationRowDataColumns);
+			}
+			else
+			{
+				Provider.AddColumns(RelationRowsView, Relation.RelationRowDataColumns, Relation.RelationRowZeroInitColumns);
+			}
+		}
+	}
+}
+
+void FTedsRelationAdapter::EnsureMassRelationData(FMassEntityManager& EntityManager, RelationTypeHandle Type)
+{
+	// FTypeManager::RegisterType only populates Mass's RelationsDataMap once its built-in types are registered. A type TEDS registered
+	// before that point gets its data on first use.
+	if (!HasMassRelationData(Type))
+	{
+		EntityManager.OnNewTypeRegistered(GetMassHandle(Type));
+		SetHasMassRelationData(Type);
+	}
+}
+
 //
 // FTedsHierarchicalRelationManager
 //
@@ -480,6 +1507,11 @@ void FTedsHierarchicalRelationManager::InitializeHierarchyMetadata(
 		}
 		Metadata->Depth = AncestorDepth + 1;
 		Metadata->Root = Root;
+		// A row that moves with its descendants takes them to the new root and depth as well.
+		if (Provider.HasRelationSubjects(Type, Subject))
+		{
+			UpdateDescendantRootAndDepth(Provider, Type, Mode, Subject, Root, Metadata->Depth);
+		}
 		return;
 	}
 
@@ -502,6 +1534,8 @@ void FTedsHierarchicalRelationManager::InitializeHierarchyMetadata(
 		{
 			TypeRootRanges->Ranges.Remove(Subject);
 		}
+		// The descendants' intervals wait for the rebalance below, but their root and depth are current right away.
+		UpdateDescendantRootAndDepth(Provider, Type, Mode, Subject, Root, Metadata->Depth);
 	}
 
 	int64 AncestorLeft = 0;
@@ -1272,23 +2306,70 @@ void FTedsHierarchicalRelationManager::RemapOrDetachSubject(
 	const FHierarchySettings* SettingsPtr = TypeSettings.Find(Type);
 	if (SettingsPtr && !SettingsPtr->bExclusiveObject)
 	{
+		const RowHandle MappedRelationRow = TypeMap.FindRef(Subject);
 		RowHandle RemainingRelationRow = InvalidRowHandle;
+		RowHandle RemainingObject = InvalidRowHandle;
+		bool bMappedRelationRemains = false;
 		Provider.ForEachRelationBySubject(Type, Subject,
-			[RemovedObject, &RemainingRelationRow](RowHandle RelationRow, RowHandle Object)
+			[RemovedObject, MappedRelationRow, &RemainingRelationRow, &RemainingObject, &bMappedRelationRemains](RowHandle RelationRow,
+				RowHandle Object)
 			{
 				if (Object != RemovedObject)
 				{
 					RemainingRelationRow = RelationRow;
+					RemainingObject = Object;
+					bMappedRelationRemains |= RelationRow == MappedRelationRow;
 				}
 			});
 		if (RemainingRelationRow != InvalidRowHandle)
 		{
-			TypeMap.Add(Subject, RemainingRelationRow);
+			// Removing a pair that doesn't hold the metadata leaves Subject and its descendants as they are.
+			if (!bMappedRelationRemains)
+			{
+				TypeMap.Add(Subject, RemainingRelationRow);
+				// Only the relation row holding a row's metadata follows its ancestors when they move, so the remaining one can still
+				// have the root and depth it got when it was created. They're taken from its parent again, as on creation.
+				const RowHandle ParentRelationRow = FindRelationRow(Type, RemainingObject);
+				RowHandle Root = RemainingObject;
+				int32 Depth = 1;
+				if (ParentRelationRow != InvalidRowHandle)
+				{
+					Depth += ReadDepth(Provider, Type, ParentRelationRow);
+					const RowHandle ParentRoot = ReadRoot(Provider, Type, ParentRelationRow);
+					if (ParentRoot != InvalidRowHandle)
+					{
+						Root = ParentRoot;
+					}
+				}
+				if (SettingsPtr->Mode == EHierarchyMode::WalkOnly)
+				{
+					if (FWalkOnlyHierarchyMetadata* Metadata = ReadWalkOnlyMetadataMutable(Provider, RemainingRelationRow))
+					{
+						Metadata->Depth = Depth;
+						Metadata->Root = Root;
+					}
+				}
+				else if (FIntervalEncodedHierarchyMetadata* Metadata = ReadIntervalMetadataMutable(Provider, RemainingRelationRow))
+				{
+					Metadata->Depth = Depth;
+					Metadata->Root = Root;
+				}
+				// Subject's descendants took the removed parent's root and depth, so they take the remaining parent's instead.
+				if (Provider.HasRelationSubjects(Type, Subject))
+				{
+					UpdateDescendantRootAndDepth(Provider, Type, SettingsPtr->Mode, Subject, Root, Depth);
+				}
+			}
 			return;
 		}
 	}
 
 	TypeMap.Remove(Subject);
+	// Subject is a root now, so its descendants take it as their root. A removed row's children are detached one by one.
+	if (SettingsPtr && Provider.IsRowAvailable(Subject) && Provider.HasRelationSubjects(Type, Subject))
+	{
+		UpdateDescendantRootAndDepth(Provider, Type, SettingsPtr->Mode, Subject, Subject, 0);
+	}
 	RenumberDetachedSubtree(Provider, Type, Subject, SettingsPtr);
 }
 
@@ -1317,6 +2398,53 @@ void FTedsHierarchicalRelationManager::RenumberDetachedSubtree(
 		// The subtree doesn't fit the range, so its rows walk until the rebalance renumbers the whole type.
 		++TypeVersions.FindOrAdd(Type);
 		MarkForRebalance(Type);
+	}
+}
+
+void FTedsHierarchicalRelationManager::UpdateDescendantRootAndDepth(
+	ICoreProvider& Provider, RelationTypeHandle Type, EHierarchyMode Mode, RowHandle Subject, RowHandle Root, int32 SubjectDepth)
+{
+	struct FDescendantEntry
+	{
+		RowHandle Row;
+		int32 Depth;
+	};
+
+	FMemMark Mark(FMemStack::Get());
+	TSet<RowHandle, DefaultKeyFuncs<RowHandle>, FMemStackSetAllocator> VisitedRows;
+	TArray<FDescendantEntry, TMemStackAllocator<>> Stack;
+	VisitedRows.Add(Subject);
+	Stack.Push({ Subject, SubjectDepth });
+	while (!Stack.IsEmpty())
+	{
+		const FDescendantEntry Parent = Stack.Pop();
+		Provider.ForEachRelationSubject(Type, Parent.Row, [&](RowHandle Child)
+		{
+			const RowHandle RelationRow = FindRelationRow(Type, Child);
+			if (RelationRow != InvalidRowHandle && RelationRow == Provider.FindRelation(Type, Child, Parent.Row))
+			{
+				bool bAlreadyVisited = false;
+				VisitedRows.Add(Child, &bAlreadyVisited);
+				if (ensureMsgf(!bAlreadyVisited, TEXT("UpdateDescendantRootAndDepth: cycle detected in hierarchy")))
+				{
+					const int32 ChildDepth = Parent.Depth + 1;
+					if (Mode == EHierarchyMode::WalkOnly)
+					{
+						if (FWalkOnlyHierarchyMetadata* Metadata = ReadWalkOnlyMetadataMutable(Provider, RelationRow))
+						{
+							Metadata->Depth = ChildDepth;
+							Metadata->Root = Root;
+						}
+					}
+					else if (FIntervalEncodedHierarchyMetadata* Metadata = ReadIntervalMetadataMutable(Provider, RelationRow))
+					{
+						Metadata->Depth = ChildDepth;
+						Metadata->Root = Root;
+					}
+					Stack.Push({ Child, ChildDepth });
+				}
+			}
+		});
 	}
 }
 

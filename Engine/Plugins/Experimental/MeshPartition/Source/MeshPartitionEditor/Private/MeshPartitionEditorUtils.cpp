@@ -23,6 +23,7 @@
 #include "PhysicsEngine/BodySetup.h"
 #include "MeshPartitionTangents.h"
 #include "StaticMeshAttributes.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshEngineData.h"
 #include "UObject/Class.h"
 #include "Materials/Material.h"
@@ -359,7 +360,7 @@ namespace UE::MeshPartition::EditorUtils
 		StaticMaterials.Add(NewMaterial);
 		StaticMesh->SetStaticMaterials(StaticMaterials);
 
-		FMeshDescription* MeshDescription = StaticMesh->GetMeshDescription(0);
+		FMeshDescription* MeshDescription = StaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0);
 		int32 NumPolygonGroups = (MeshDescription != nullptr) ? MeshDescription->PolygonGroups().Num() : 0;
 		int32 MaxNumSections = FMath::Max(0, NumPolygonGroups);
 		int32 CurNumValidSections = 1;

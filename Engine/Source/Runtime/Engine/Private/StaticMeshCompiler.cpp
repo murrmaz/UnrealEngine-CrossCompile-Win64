@@ -24,6 +24,7 @@
 #include "Templates/GuardValueAccessors.h"
 #include "ProfilingDebugging/CountersTrace.h"
 #include "TextureCompiler.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshResources.h"
 #include "ShaderCompiler.h"
 #include "UObject/Package.h"
@@ -494,7 +495,7 @@ void FStaticMeshCompilingManager::SchedulePendingCompilations()
 			// Get access to source meshes without causing a stall here.
 			// NOTE: It's only safe to do this because we know the task has not been started
 			FStaticMeshAsyncBuildScope AsyncBuildScope(StaticMesh);
-			BuildRequiredMemory = StaticMesh->GetBuildRequiredMemoryEstimate();
+			BuildRequiredMemory = StaticMesh->GetPartial<FStaticMeshEditorData>().GetBuildRequiredMemoryEstimate();
 		}
 		StaticMesh->AsyncTask->StartBackgroundTask(
 			GetThreadPool(),

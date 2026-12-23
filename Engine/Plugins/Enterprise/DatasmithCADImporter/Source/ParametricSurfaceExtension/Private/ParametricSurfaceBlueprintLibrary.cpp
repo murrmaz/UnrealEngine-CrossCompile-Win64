@@ -16,6 +16,7 @@
 #include "Physics/PhysScene.h"
 #include "PhysicsEngine/BodySetup.h"
 #include "StaticMeshAttributes.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshEngineData.h"
 #include "Toolkits/ToolkitManager.h"
 
@@ -38,10 +39,10 @@ bool UParametricSurfaceBlueprintLibrary::RetessellateStaticMeshWithNotification(
 	if (UDatasmithParametricSurfaceData* DatasmithParametricSurfaceData = Datasmith::GetAdditionalData<UDatasmithParametricSurfaceData>(AssetData))
 	{
 		// Make sure MeshDescription exists
-		FMeshDescription* DestinationMeshDescription = StaticMesh->GetMeshDescription( LODIndex );
+		FMeshDescription* DestinationMeshDescription = StaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription( LODIndex );
 		if (DestinationMeshDescription == nullptr)
 		{
-			DestinationMeshDescription = StaticMesh->CreateMeshDescription(0);
+			DestinationMeshDescription = StaticMesh->GetPartial<FStaticMeshEditorData>().CreateMeshDescription(0);
 		}
 
 		if (DestinationMeshDescription)
@@ -72,8 +73,8 @@ bool UParametricSurfaceBlueprintLibrary::RetessellateStaticMeshWithNotification(
 					UStaticMesh::FCommitMeshDescriptionParams Params;
 					Params.bMarkPackageDirty = true;
 					Params.bUseHashAsGuid = true;
-					StaticMesh->CommitMeshDescription(0, Params);
-					StaticMesh->ClearMeshDescription(0);
+					StaticMesh->GetPartial<FStaticMeshEditorData>().CommitMeshDescription(0, Params);
+					StaticMesh->GetPartial<FStaticMeshEditorData>().ClearMeshDescription(0);
 
 					// Refresh associated editor
 					TSharedPtr<IToolkit> EditingToolkit = FToolkitManager::Get().FindEditorForAsset(StaticMesh);
@@ -91,8 +92,8 @@ bool UParametricSurfaceBlueprintLibrary::RetessellateStaticMeshWithNotification(
 					UStaticMesh::FCommitMeshDescriptionParams Params;
 					Params.bMarkPackageDirty = false;
 					Params.bUseHashAsGuid = true;
-					StaticMesh->CommitMeshDescription( LODIndex, Params );
-					StaticMesh->ClearMeshDescription(0); // important
+					StaticMesh->GetPartial<FStaticMeshEditorData>().CommitMeshDescription( LODIndex, Params );
+					StaticMesh->GetPartial<FStaticMeshEditorData>().ClearMeshDescription(0); // important
 
 					// Workaround to force to clean all references to the physics data and so to release old physics data.
 					// https://jira.it.epicgames.com/browse/UE-166555

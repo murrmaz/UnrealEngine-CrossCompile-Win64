@@ -77,6 +77,7 @@
 
 #if WITH_EDITOR
 #include "Rendering/StaticLightingSystemInterface.h"
+#include "StaticMeshEditorData.h"
 #include "WorldPartition/HLOD/HLODHashBuilder.h"
 #endif
 
@@ -2929,7 +2930,7 @@ void UInstancedStaticMeshComponent::GetStaticLightingInfo(FStaticLightingPrimiti
 
 		// TODO: Support separate static lighting in LODs for instanced meshes.
 
-		if (!GetStaticMesh()->CanLODsShareStaticLighting())
+		if (!GetStaticMesh()->GetPartial<FStaticMeshEditorData>().CanLODsShareStaticLighting())
 		{
 			//TODO: Detect if the UVs for all sub-LODs overlap the base LOD UVs and omit this warning if they do.
 			FMessageLog("LightingResults").Message(EMessageSeverity::Warning)

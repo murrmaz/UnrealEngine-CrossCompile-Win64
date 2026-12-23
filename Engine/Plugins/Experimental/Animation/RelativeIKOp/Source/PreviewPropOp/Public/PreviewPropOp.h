@@ -9,6 +9,10 @@
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Retargeter/IKRetargetOps.h"
 
+#if WITH_EDITOR
+#include "StaticMeshEditorData.h"
+#endif
+
 #include "PreviewPropOp.generated.h"
 
 #define UE_API PREVIEWPROPOP_API
@@ -98,7 +102,7 @@ struct FPreviewPropsData
 	
 		if (PropStaticMeshAsset != nullptr)
 		{
-			return PropStaticMeshAsset->GetMeshDescription(LodIndex);
+			return PropStaticMeshAsset->GetPartial<FStaticMeshEditorData>().GetMeshDescription(LodIndex);
 		}
 
 		return nullptr;

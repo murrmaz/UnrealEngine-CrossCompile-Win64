@@ -13,8 +13,10 @@
 #include "VerseReadOnlyDomains.h"
 
 #include "Algo/Count.h"
+#include "CollectionManagerModule.h"
 #include "Containers/Array.h"
 #include "Containers/UnrealString.h"
+#include "ContentBrowserDataSubsystem.h"
 #include "ContentSources/Columns/ContentSourcesColumns.h"
 #include "ContentSources/ContentSourceAddNewMenuContext.h"
 #include "ContentSources/IContentSource.h"
@@ -28,8 +30,15 @@
 #include "Features/IModularFeatures.h"
 #include "Framework/MultiBox/MultiBox.h"
 #include "Framework/MultiBox/MultiBoxBuilder.h"
+#include "HAL/FileManager.h"
+#include "ICollectionContainer.h"
+#include "ICollectionManager.h"
+#include "ICollectionSource.h"
+#include "IContentBrowserDataModule.h"
+#include "Interfaces/IPluginManager.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/Guid.h"
+#include "Misc/Paths.h"
 #include "TedsAssetDataColumns.h"
 #include "TedsVersePathAccess.h"
 #include "TedsVersePathRegistry.h"
@@ -50,6 +59,62 @@ public:
 	TArray<FString> OpenedPaths;
 
 	virtual void OpenClass(const FString& VersePath) override { OpenedPaths.Add(VersePath); }
+};
+
+/**
+ * A source of collection files in a new folder for each share type, with a new name for each test, so a container left by a failed
+ * cleanup does not block the next test
+ */
+class FVerseContentSourceTestCollectionSource final : public ICollectionSource
+{
+public:
+	FVerseContentSourceTestCollectionSource()
+	{
+		for (int32 ShareType = 0; ShareType < ECollectionShareType::CST_All; ++ShareType)
+		{
+			Folders[ShareType] = FPaths::Combine(RootFolder, ECollectionShareType::ToString(static_cast<ECollectionShareType::Type>(ShareType)));
+		}
+	}
+
+	FName Name = *(TEXT("VerseContentSourceTests_") + FGuid::NewGuid().ToString());
+	FString RootFolder = FPaths::Combine(FPaths::AutomationTransientDir(), Name.ToString());
+	FString Folders[ECollectionShareType::CST_All];
+
+	virtual FName GetName() const override { return Name; }
+	virtual FText GetTitle() const override { return FText::FromString(TEXT("Test Collections")); }
+	virtual const FString& GetCollectionFolder(const ECollectionShareType::Type ShareType) const override { return Folders[FMath::Clamp(static_cast<int32>(ShareType), 0, ECollectionShareType::CST_All - 1)]; }
+	virtual FString GetEditorPerProjectIni() const override { return GEditorPerProjectIni; }
+	virtual FString GetSourceControlStatusHintFilename() const override { return RootFolder; }
+	virtual TArray<FText> GetSourceControlCheckInDescription(FName CollectionName) const override { return {}; }
+};
+
+/** A collection container of FVerseContentSourceTestCollectionSource, which the destructor removes with its files */
+struct FVerseContentSourceTestCollections
+{
+	FVerseContentSourceTestCollections()
+		: Source(MakeShared<FVerseContentSourceTestCollectionSource>())
+		, Container(FCollectionManagerModule::GetModule().Get().AddCollectionContainer(Source))
+	{
+	}
+
+	~FVerseContentSourceTestCollections()
+	{
+		if (Container)
+		{
+			FCollectionManagerModule::GetModule().Get().RemoveCollectionContainer(Container.ToSharedRef());
+		}
+		IFileManager::Get().DeleteDirectory(*Source->RootFolder, /*RequireExists=*/ false, /*Tree=*/ true);
+	}
+
+	/** Creates a local collection of the given name and storage mode. Returns it, or an invalid collection when the container fails */
+	FCollectionRef CreateCollection(FName Name, ECollectionStorageMode::Type StorageMode = ECollectionStorageMode::Static) const
+	{
+		const bool bIsCreated = Container && Container->CreateCollection(Name, ECollectionShareType::CST_Local, StorageMode);
+		return FCollectionRef(bIsCreated ? Container : nullptr, Name, ECollectionShareType::CST_Local);
+	}
+
+	TSharedRef<FVerseContentSourceTestCollectionSource> Source;
+	TSharedPtr<ICollectionContainer> Container;
 };
 
 /**
@@ -517,8 +582,8 @@ void FVerseContentSourceSpec::Define()
 			TestTrue(TEXT("A member is under its module"), MatchesFilter(ContentSource->MakeSearchFilter(TEXT("path"), Domain + TEXT("/Mod")), MemberRow));
 			TestTrue(TEXT("A member is not under a domain of the same start"), RejectsRow(ContentSource->MakeSearchFilter(TEXT("path"), Domain.LeftChop(4)), MemberRow));
 
-			TestFalse(TEXT("No filter for an unknown kind"), ContentSource->MakeSearchFilter(TEXT("kind"), TEXT("struct")).IsSet());
-			TestFalse(TEXT("No filter for an unknown access level"), ContentSource->MakeSearchFilter(TEXT("<access>"), TEXT("open")).IsSet());
+			TestTrue(TEXT("The filter of an unknown kind matches no class"), RejectsRow(ContentSource->MakeSearchFilter(TEXT("kind"), TEXT("struct")), ClassRow));
+			TestTrue(TEXT("The filter of an unknown access level matches no class"), RejectsRow(ContentSource->MakeSearchFilter(TEXT("<access>"), TEXT("open")), ClassRow));
 			// Any word of the specifier key gives a filter, which matches no row until a class has that specifier
 			const TOptional<UE::Editor::ContentBrowser::FSearchFilter> UnknownSpecifierFilter = ContentSource->MakeSearchFilter(TEXT("<specifier>"), TEXT("my_specifier"));
 			TestTrue(TEXT("A filter for a specifier which the menu does not list"), UnknownSpecifierFilter.IsSet());
@@ -689,6 +754,223 @@ void FVerseContentSourceSpec::Define()
 
 			const TArray<FString> TypeNames = GetQueryValues(TEXT("type"));
 			TestEqual(TEXT("The two types of one name are one value"), static_cast<int32>(Algo::Count(TypeNames, TEXT("verse_cb_test_texture"))), 1);
+		});
+
+		It("Reads the queries of the Content Browser as Verse queries", [this]()
+		{
+			const RowHandle DomainRow = AddRow(EVersePathKind::Domain, TEXT(""), GetVersePathRootRow(*Storage).GetValueOr(FTedsRowHandle{}));
+			const RowHandle ModuleRow = AddRow(EVersePathKind::Module, TEXT("/Mod"), DomainRow);
+			AddRow(EVersePathKind::Class, TEXT("/Mod/verse_cb_test_texture"), ModuleRow);
+			AddRow(EVersePathKind::Class, TEXT("/Mod/verse_cb_test_material"), ModuleRow);
+			AddRow(EVersePathKind::Class, TEXT("/Mod/verse_cb_test_mesh"), ModuleRow);
+			// Classes which no other asset has, so the Verse types of their assets are the staged ones: the textures have only
+			// OneTypeClass, the material and the mesh have TwoTypesClass, and the material type also has SharedTypeClass
+			const FTopLevelAssetPath OneTypeClass(TEXT("/Script/VerseContentBrowserTests"), TEXT("VerseCBTestOneTypeAsset"));
+			const FTopLevelAssetPath TwoTypesClass(TEXT("/Script/VerseContentBrowserTests"), TEXT("VerseCBTestTwoTypesAsset"));
+			const FTopLevelAssetPath SharedTypeClass(TEXT("/Script/VerseContentBrowserTests"), TEXT("VerseCBTestSharedTypeAsset"));
+			auto MakeAssetData = [](const TCHAR* AssetName, const FTopLevelAssetPath& ClassPath)
+			{
+				return FAssetData(FName(FString(TEXT("/Engine/VerseCBTests/")) + AssetName), FName(TEXT("/Engine/VerseCBTests")), FName(AssetName), ClassPath);
+			};
+			const RowHandle TextureTypeInfoRow = AddTypeInfoRow(TEXT("/Mod/verse_cb_test_texture"));
+			const RowHandle MaterialTypeInfoRow = AddTypeInfoRow(TEXT("/Mod/verse_cb_test_material"));
+			const RowHandle TextureRow = AddRow(EVersePathKind::Field, TEXT("/Mod/Texture"), ModuleRow);
+			StageFieldValue(TextureRow, TextureTypeInfoRow, MakeAssetData(TEXT("Texture"), OneTypeClass));
+			const RowHandle SecondTextureRow = AddRow(EVersePathKind::Field, TEXT("/Mod/SecondTexture"), ModuleRow);
+			StageFieldValue(SecondTextureRow, TextureTypeInfoRow, MakeAssetData(TEXT("SecondTexture"), OneTypeClass));
+			const RowHandle MaterialRow = AddRow(EVersePathKind::Field, TEXT("/Mod/Material"), ModuleRow);
+			StageFieldValue(MaterialRow, MaterialTypeInfoRow, MakeAssetData(TEXT("Material"), TwoTypesClass));
+			const RowHandle MeshRow = AddRow(EVersePathKind::Field, TEXT("/Mod/Mesh"), ModuleRow);
+			StageFieldValue(MeshRow, AddTypeInfoRow(TEXT("/Mod/verse_cb_test_mesh")), MakeAssetData(TEXT("Mesh"), TwoTypesClass));
+			const RowHandle SharedMaterialRow = AddRow(EVersePathKind::Field, TEXT("/Mod/SharedMaterial"), ModuleRow);
+			StageFieldValue(SharedMaterialRow, MaterialTypeInfoRow, MakeAssetData(TEXT("SharedMaterial"), SharedTypeClass));
+
+			auto Convert = [this](const TCHAR* SearchText) { return ContentSource->ConvertContentBrowserSearch(SearchText); };
+			// The All folder, as SContentBrowser saves it in the search of a dynamic collection
+			TestEqualSensitive(TEXT("The All folder is the root of the Verse paths"), Convert(TEXT("Path:'/All'...")), FString(TEXT("path:/")));
+			TestEqualSensitive(TEXT("Each query of a saved search keeps its brackets"), Convert(TEXT("(Path:'/All'...) AND (kind:class )")), FString(TEXT("(path:/) AND (kind:class )")));
+			TestEqualSensitive(TEXT("A query with == is a query with ="), Convert(TEXT("Class==VerseCBTestOneTypeAsset")), FString(TEXT("type:verse_cb_test_texture")));
+			TestEqualSensitive(TEXT("A query with !: hides the type"), Convert(TEXT("Class!:VerseCBTestOneTypeAsset")), FString(TEXT("not(type:verse_cb_test_texture)")));
+			TestEqualSensitive(TEXT("The one class of a Verse type is the query of the type"), Convert(TEXT("Class=VerseCBTestOneTypeAsset")), FString(TEXT("type:verse_cb_test_texture")));
+			TestTrue(TEXT("The query of the type matches the assets of the class"), MatchesFilter(ContentSource->MakeSearchFilter(TEXT("type"), TEXT("verse_cb_test_texture")), SecondTextureRow));
+			TestEqualSensitive(TEXT("The type key with the name of a class reads it as the class"), Convert(TEXT("Type=VerseCBTestOneTypeAsset")), FString(TEXT("type:verse_cb_test_texture")));
+			// The old Content Browser query "Type=/Script/Module.Class" names the class by its path, which is no Verse type name
+			TestEqualSensitive(TEXT("The type key with the path of a class reads it as the class"), Convert(TEXT("Type=/Script/VerseContentBrowserTests.VerseCBTestOneTypeAsset")), FString(TEXT("type:verse_cb_test_texture")));
+			TestEqualSensitive(TEXT("The class key with the path of a class reads it as the class"), Convert(TEXT("Class=/Script/VerseContentBrowserTests.VerseCBTestOneTypeAsset")), FString(TEXT("type:verse_cb_test_texture")));
+			TestEqualSensitive(TEXT("A class which is not equal hides the assets of its type"), Convert(TEXT("Class!=VerseCBTestOneTypeAsset")), FString(TEXT("not(type:verse_cb_test_texture)")));
+			TestEqualSensitive(TEXT("A class after the ! of NOT hides the assets of its type"), Convert(TEXT("!Class=VerseCBTestOneTypeAsset")), FString(TEXT("not(type:verse_cb_test_texture)")));
+			TestEqualSensitive(TEXT("A class in the brackets of NOT hides the assets of its type"), Convert(TEXT("NOT(Class=VerseCBTestOneTypeAsset)")), FString(TEXT("not(type:verse_cb_test_texture)")));
+			TestEqualSensitive(TEXT("A class in the brackets of NOT with a space before the closing bracket hides the assets of its type"),
+				Convert(TEXT("NOT(Class=VerseCBTestOneTypeAsset )")), FString(TEXT("not(type:verse_cb_test_texture)")));
+			TestEqualSensitive(TEXT("A class after NOT and a space hides the assets of its type"), Convert(TEXT("NOT Class=VerseCBTestOneTypeAsset")), FString(TEXT("not(type:verse_cb_test_texture)")));
+			TestEqualSensitive(TEXT("A word before the ! of NOT stays apart from the query"), Convert(TEXT("Rock!Class=VerseCBTestOneTypeAsset")), FString(TEXT("Rock not(type:verse_cb_test_texture)")));
+			TestEqualSensitive(TEXT("A word after the brackets of a hiding query stays apart from the query"),
+				Convert(TEXT("(Class!=VerseCBTestOneTypeAsset)Rock")), FString(TEXT("not(type:verse_cb_test_texture) Rock")));
+			TestEqualSensitive(TEXT("A class which is not equal, alone in the brackets of a saved search, loses the brackets"),
+				Convert(TEXT("(Class!=VerseCBTestOneTypeAsset) AND (Path:'/All'...)")), FString(TEXT("not(type:verse_cb_test_texture) AND (path:/)")));
+			TestEqualSensitive(TEXT("A class after NOT, alone in the brackets of a saved search, loses the brackets"),
+				Convert(TEXT("(NOT Class=VerseCBTestOneTypeAsset ) AND (Path:'/All'...)")), FString(TEXT("not(type:verse_cb_test_texture) AND (path:/)")));
+			TestEqualSensitive(TEXT("A NOT bracket around a query and a word stays, and the query converts"),
+				Convert(TEXT("NOT(Class=VerseCBTestOneTypeAsset AND Rock)")), FString(TEXT("NOT(type:verse_cb_test_texture AND Rock)")));
+			TestEqualSensitive(TEXT("Each class around an OR with no space converts, with a space around the OR"),
+				Convert(TEXT("Class=VerseCBTestOneTypeAsset||Class=VerseCBTestTwoTypesAsset")), FString(TEXT("type:verse_cb_test_texture || type:verse_cb_test_material")));
+			TestEqualSensitive(TEXT("Each class around an OR with spaces converts"),
+				Convert(TEXT("Class=VerseCBTestOneTypeAsset OR Class=VerseCBTestTwoTypesAsset")), FString(TEXT("type:verse_cb_test_texture OR type:verse_cb_test_material")));
+			TestEqualSensitive(TEXT("A class with spaces around its sign converts"), Convert(TEXT("Class = VerseCBTestOneTypeAsset")), FString(TEXT("type:verse_cb_test_texture")));
+			TestEqualSensitive(TEXT("A class in quotes converts"), Convert(TEXT("Class=\"VerseCBTestOneTypeAsset\"")), FString(TEXT("type:verse_cb_test_texture")));
+			TestEqualSensitive(TEXT("A class after a key in quotes converts"), Convert(TEXT("\"Class\"=VerseCBTestOneTypeAsset")), FString(TEXT("type:verse_cb_test_texture")));
+			TestEqualSensitive(TEXT("A class with the + mark of a whole value is the query of its type"), Convert(TEXT("Type=+VerseCBTestOneTypeAsset")), FString(TEXT("type:verse_cb_test_texture")));
+			TestEqualSensitive(TEXT("A class with the - mark of a different value hides the assets of its type"), Convert(TEXT("Class=-VerseCBTestOneTypeAsset")), FString(TEXT("not(type:verse_cb_test_texture)")));
+			TestEqualSensitive(TEXT("A class with the ... mark of a part stays a search"), Convert(TEXT("Class=VerseCBTestOne...")), FString(TEXT("Class=VerseCBTestOne...")));
+
+			TestEqualSensitive(TEXT("A class of two types is the query of the first type by name"), Convert(TEXT("Class=VerseCBTestTwoTypesAsset")), FString(TEXT("type:verse_cb_test_material")));
+			TestTrue(TEXT("The query of the first type matches the asset of the first type"), MatchesFilter(ContentSource->MakeSearchFilter(TEXT("type"), TEXT("verse_cb_test_material")), MaterialRow));
+			TestTrue(TEXT("The query of the first type does not match the asset of the other type"), RejectsRow(ContentSource->MakeSearchFilter(TEXT("type"), TEXT("verse_cb_test_material")), MeshRow));
+
+			TestEqualSensitive(TEXT("A class which shares its Verse type is the query of the type"), Convert(TEXT("Class=VerseCBTestSharedTypeAsset")), FString(TEXT("type:verse_cb_test_material")));
+			TestTrue(TEXT("The query of the shared type matches the asset of the class"), MatchesFilter(ContentSource->MakeSearchFilter(TEXT("type"), TEXT("verse_cb_test_material")), SharedMaterialRow));
+
+			TestEqualSensitive(TEXT("A part of a class name is the query of a type of that name"), Convert(TEXT("Class=VerseCBTestOneType")), FString(TEXT("type:VerseCBTestOneType")));
+			TestTrue(TEXT("A type of a part of a class name does not match the assets of the class"), RejectsRow(ContentSource->MakeSearchFilter(TEXT("type"), TEXT("VerseCBTestOneType")), TextureRow));
+			TestEqualSensitive(TEXT("The class name matches with another case"), Convert(TEXT("Class=versecbtestonetypeasset")), FString(TEXT("type:verse_cb_test_texture")));
+
+			TestEqualSensitive(TEXT("A Verse type stays a Verse query"), Convert(TEXT("type:verse_cb_test_texture")), FString(TEXT("type:verse_cb_test_texture")));
+			TestTrue(TEXT("A type which no row has yet is a Verse query"), ContentSource->MakeSearchFilter(TEXT("type"), TEXT("verse_cb_test_later_type")).IsSet());
+			TestEqualSensitive(TEXT("A type which is only a part of a class name stays a Verse query"), Convert(TEXT("type:VerseCBTest")), FString(TEXT("type:VerseCBTest")));
+			TestEqualSensitive(TEXT("A class of no Verse asset is the query of a type of that name"), Convert(TEXT("Class=Actor")), FString(TEXT("type:Actor")));
+			TestTrue(TEXT("The type of a class of no Verse asset matches no asset"), RejectsRow(ContentSource->MakeSearchFilter(TEXT("type"), TEXT("Actor")), TextureRow));
+			// The virtual path of the folder, which has "/All" before it while the Content Browser shows the All folder
+			TStringBuilder<256> FolderPath;
+			UContentBrowserDataSubsystem* Subsystem = IContentBrowserDataModule::Get().GetSubsystem();
+			if (!TestNotNull(TEXT("The Content Browser data subsystem"), Subsystem))
+			{
+				return;
+			}
+			Subsystem->ConvertInternalPathToVirtual(TEXTVIEW("/Engine/VerseCBTests"), FolderPath);
+			const FString NoModuleQuery = TEXT("Path:") + FString(FolderPath.ToView());
+			TestEqualSensitive(TEXT("A folder of the Content Browser with no Verse path stays a path query"), Convert(*NoModuleQuery), NoModuleQuery);
+			TestTrue(TEXT("The filter of a folder of the Content Browser with no Verse path matches no asset"), RejectsRow(ContentSource->MakeSearchFilter(TEXT("path"), FolderPath.ToView()), TextureRow));
+		});
+
+		It("Reads a folder of a plugin as the Verse path of the plugin", [this]()
+		{
+			TSharedPtr<IPlugin> Plugin;
+			for (const TSharedRef<IPlugin>& ContentPlugin : IPluginManager::Get().GetEnabledPluginsWithContent())
+			{
+				if (ContentPlugin->IsMounted() && !ContentPlugin->GetVersePath().IsEmpty())
+				{
+					Plugin = ContentPlugin;
+					break;
+				}
+			}
+			if (!Plugin)
+			{
+				AddInfo(TEXT("Skipped: this project mounts no plugin with content and a Verse path"));
+				return;
+			}
+			UContentBrowserDataSubsystem* Subsystem = IContentBrowserDataModule::Get().GetSubsystem();
+			if (!TestNotNull(TEXT("The Content Browser data subsystem"), Subsystem))
+			{
+				return;
+			}
+			const FString PluginPackagePath = TEXT("/") + Plugin->GetName();
+			TStringBuilder<256> PluginFolderPath;
+			Subsystem->ConvertInternalPathToVirtual(PluginPackagePath, PluginFolderPath);
+			TStringBuilder<256> PropsFolderPath;
+			Subsystem->ConvertInternalPathToVirtual(PluginPackagePath + TEXT("/Props"), PropsFolderPath);
+
+			// SContentBrowser saves a folder with "..." after it for its subfolders
+			TestEqualSensitive(TEXT("The folder of a plugin is the Verse path of the plugin"),
+				ContentSource->ConvertContentBrowserSearch(TEXT("Path:") + FString(PluginFolderPath.ToView()) + TEXT("...")), TEXT("path:") + Plugin->GetVersePath());
+			TestEqualSensitive(TEXT("A subfolder of a plugin is the Verse path of the plugin with the subfolder"),
+				ContentSource->ConvertContentBrowserSearch(TEXT("Path:") + FString(PropsFolderPath.ToView()) + TEXT("...")), TEXT("path:") + Plugin->GetVersePath() + TEXT("/Props"));
+		});
+	});
+
+	Describe("Collections", [this]()
+	{
+		// A collection which holds the row of a Verse class and the row of an asset
+		struct FPickedRows
+		{
+			FVerseContentSourceTestCollections Collections;
+			FCollectionRef Collection = FCollectionRef(nullptr, NAME_None, ECollectionShareType::CST_Local);
+			RowHandle ClassRow = InvalidRowHandle;
+			RowHandle TextureRow = InvalidRowHandle;
+		};
+		auto AddPickedRows = [this](FPickedRows& Out)
+		{
+			const RowHandle DomainRow = AddRow(EVersePathKind::Domain, TEXT(""), GetVersePathRootRow(*Storage).GetValueOr(FTedsRowHandle{}));
+			const RowHandle ModuleRow = AddRow(EVersePathKind::Module, TEXT("/Mod"), DomainRow);
+			Out.ClassRow = AddRow(EVersePathKind::Class, TEXT("/Mod/my_class"), ModuleRow);
+			Out.TextureRow = AddRow(EVersePathKind::Field, TEXT("/Mod/Texture"), ModuleRow);
+			StageFieldValue(Out.TextureRow, AddTypeInfoRow(TEXT("/Mod/verse_cb_test_texture")), MakeEngineTextureAssetData());
+			Out.Collection = Out.Collections.CreateCollection(TEXT("Picked"));
+			return TestTrue(TEXT("The collection is created"), Out.Collection.IsValid())
+				&& TestTrue(TEXT("The rows are added"), ContentSource->AddRowsToCollection(Out.Collection, { Out.ClassRow, Out.TextureRow }));
+		};
+
+		It("Writes the Verse path of each added row", [this, AddPickedRows]()
+		{
+			FPickedRows Picked;
+			if (!AddPickedRows(Picked))
+			{
+				return;
+			}
+			TArray<UE::Core::FVersePath> VersePaths;
+			TestTrue(TEXT("The Verse paths are read"), Picked.Collection.Container->GetVersePathsInCollection(Picked.Collection.Name, Picked.Collection.Type, VersePaths));
+			TArray<FString> VersePathTexts;
+			for (const UE::Core::FVersePath& VersePath : VersePaths)
+			{
+				VersePathTexts.Add(VersePath.ToString());
+			}
+			VersePathTexts.Sort();
+			if (TestEqual(TEXT("A Verse path for each row"), VersePathTexts.Num(), 2))
+			{
+				TestEqualSensitive(TEXT("The Verse path of the class"), VersePathTexts[0], Domain + TEXT("/Mod/my_class"));
+				TestEqualSensitive(TEXT("The Verse path of the asset"), VersePathTexts[1], Domain + TEXT("/Mod/Texture"));
+			}
+		});
+
+		It("Reads back the rows added to a collection", [this, AddPickedRows]()
+		{
+			FPickedRows Picked;
+			if (!AddPickedRows(Picked))
+			{
+				return;
+			}
+			const TArray<RowHandle> Rows = ContentSource->GetRowsInCollection(Picked.Collection);
+			TestTrue(TEXT("The class row is read back"), Rows.Contains(Picked.ClassRow));
+			TestTrue(TEXT("The asset row is read back"), Rows.Contains(Picked.TextureRow));
+		});
+
+		It("Gives the search of an old dynamic collection as a Verse search", [this]()
+		{
+			const FVerseContentSourceTestCollections Collections;
+			const FCollectionRef Collection = Collections.CreateCollection(TEXT("Actors"), ECollectionStorageMode::Dynamic);
+			if (!TestTrue(TEXT("The collection is created"), Collection.IsValid())
+				|| !TestTrue(TEXT("The search is saved"), Collection.Container->SetDynamicQueryText(Collection.Name, Collection.Type, TEXT("(Class=Actor ) AND (Path:'/All'...)"))))
+			{
+				return;
+			}
+			const TOptional<FString> SearchText = ContentSource->GetSearchTextOfCollection(Collection);
+			if (TestTrue(TEXT("A search for the dynamic collection"), SearchText.IsSet()))
+			{
+				TestEqualSensitive(TEXT("The Verse search"), SearchText.GetValue(), FString(TEXT("(type:Actor ) AND (path:/)")));
+			}
+		});
+
+		It("Gives an error for rows which a collection cannot hold", [this]()
+		{
+			const FVerseContentSourceTestCollections Collections;
+			const FCollectionRef Collection = Collections.CreateCollection(TEXT("Fields"));
+			if (!TestTrue(TEXT("The collection is created"), Collection.IsValid()))
+			{
+				return;
+			}
+
+			FText Error;
+			TestFalse(TEXT("No row is added"), ContentSource->AddRowsToCollection(Collection, { AddDataRow() }, nullptr, &Error));
+			TestFalse(TEXT("The change gives an error"), Error.IsEmpty());
 		});
 	});
 

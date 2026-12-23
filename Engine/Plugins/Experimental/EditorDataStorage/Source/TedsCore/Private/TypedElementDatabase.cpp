@@ -1318,18 +1318,6 @@ UE::Editor::DataStorage::RelationTypeHandle UEditorDataStorage::RegisterRelation
 	return Handle;
 }
 
-UE::Editor::DataStorage::RelationTypeHandle UEditorDataStorage::FindRelationType(const FName& InName) const
-{
-	using namespace UE::Editor::DataStorage;
-
-	if (!ActiveEditorEntityManager)
-	{
-		return InvalidRelationTypeHandle;
-	}
-
-	return Environment->GetRelationAdapter().FindRelationType(InName);
-}
-
 bool UEditorDataStorage::IsValidRelationType(UE::Editor::DataStorage::RelationTypeHandle Type) const
 {
 	if (!ActiveEditorEntityManager)
@@ -1360,117 +1348,21 @@ void UEditorDataStorage::ListRelationTypes(
 	}
 }
 
-const UScriptStruct* UEditorDataStorage::GetRelationSubjectChangedColumn(
-	UE::Editor::DataStorage::RelationTypeHandle Type) const
-{
-	return Environment ? Environment->GetRelationAdapter().GetSubjectChangedColumn(Type) : nullptr;
-}
-
-const UScriptStruct* UEditorDataStorage::GetRelationObjectChangedColumn(
-	UE::Editor::DataStorage::RelationTypeHandle Type) const
-{
-	return Environment ? Environment->GetRelationAdapter().GetObjectChangedColumn(Type) : nullptr;
-}
-
-const UScriptStruct* UEditorDataStorage::GetRelationTag(UE::Editor::DataStorage::RelationTypeHandle Type) const
-{
-	return Environment ? Environment->GetRelationAdapter().GetRelationTag(Type) : nullptr;
-}
-
 UE::Editor::DataStorage::RowHandle UEditorDataStorage::CreateRelation(
 	UE::Editor::DataStorage::RelationTypeHandle Type,
 	UE::Editor::DataStorage::RowHandle Subject,
 	UE::Editor::DataStorage::RowHandle Object)
 {
-	using namespace UE::Editor::DataStorage;
-
-	if (!ActiveEditorEntityManager
-		|| !Environment->GetRelationAdapter().IsValidRelationType(Type)
-		|| !IsRowAssigned(Subject)
-		|| !IsRowAssigned(Object))
+	if (ActiveEditorEntityManager)
 	{
-		return InvalidRowHandle;
+		// Observers of the relation's columns can queue changes, which are applied before this returns.
+		FActiveCallScope Scope(*this);
+		return Environment->GetRelationAdapter().CreateRelation(*Environment, *this, Type, Subject, Object);
 	}
-
-	if (Subject == Object)
+	else
 	{
-		ensureMsgf(false, TEXT("CreateRelation: self-relations (Subject == Object) are not supported."));
-		return InvalidRowHandle;
+		return UE::Editor::DataStorage::InvalidRowHandle;
 	}
-
-	const UE::Mass::FTypeHandle MassHandle = Environment->GetRelationAdapter().GetMassHandle(Type);
-
-	// Pre-check exclusivity (S3): reject if exclusive and relation already exists
-	const FTedsRelationTraits* Traits = Environment->GetRelationAdapter().GetTraits(Type);
-	if (Traits)
-	{
-		if (Traits->Subject.bExclusive)
-		{
-			// Subject.bExclusive: for a given Object, at most one Subject can exist.
-			// Reject if this Object already has a Subject for this relation type.
-			if (HasRelationSubject(Type, Object))
-			{
-				return InvalidRowHandle;
-			}
-		}
-		if (Traits->Object.bExclusive)
-		{
-			// Object.bExclusive: for a given Subject, at most one Object can exist.
-			// Reject if this Subject already has an Object for this relation type.
-			if (HasRelationObject(Type, Subject))
-			{
-				return InvalidRowHandle;
-			}
-		}
-	}
-
-	// Ensure Mass's RelationsDataMap is populated for this type before creating instances.
-	// FTypeManager::RegisterType only calls OnNewTypeRegistered (which populates RelationsDataMap)
-	// after bBuiltInTypesRegistered is set. If TEDS registered the type before Mass finished
-	// built-in processing, the data won't exist yet. We trigger it on first use.
-	if (!Environment->GetRelationAdapter().HasMassRelationData(Type))
-	{
-		ActiveEditorEntityManager->OnNewTypeRegistered(MassHandle);
-		Environment->GetRelationAdapter().SetHasMassRelationData(Type);
-	}
-
-	// Delegate to Mass
-	const FMassEntityHandle MassRelationEntity = ActiveEditorEntityManager->GetRelationManager()
-		.CreateRelationInstance(MassHandle, FMassEntityHandle::FromNumber(Subject.AsNumber()), FMassEntityHandle::FromNumber(Object.AsNumber()));
-
-	const RowHandle RelationRow{ MassRelationEntity.AsNumber() };
-
-	// If this is a hierarchical relation, add the appropriate metadata column and initialize it.
-	// Note: AddColumn causes a per-entity archetype migration. This is acceptable because:
-	// - Relation entities are internal (not user-visible participant rows)
-	// - Hierarchy changes are not a hot-path operation
-	// Future optimization (S2): Mass's FRelationManager::CreateRelationInstances has a hardcoded
-	// archetype (FMassRelationFragment + tag). To avoid per-creation migration, Mass would need
-	// an API extension to accept additional fragments at creation time. That change belongs in a
-	// separate CL to the MassEntity module.
-	if (RelationRow != InvalidRowHandle && Traits && Traits->HierarchyMode != EHierarchyMode::Disabled )
-	{
-		const UScriptStruct* MetadataStruct = (Traits->HierarchyMode == EHierarchyMode::IntervalEncoded)
-			? FIntervalEncodedHierarchyMetadata::StaticStruct()
-			: FWalkOnlyHierarchyMetadata::StaticStruct();
-		AddColumn(RelationRow, MetadataStruct);
-		Environment->GetHierarchicalRelationManager().InitializeHierarchyMetadata(*this, Type, RelationRow, Subject, Object);
-	}
-
-	// Stamp change-notification columns on participant rows if enabled.
-	if (RelationRow != InvalidRowHandle)
-	{
-		if (const UScriptStruct* SubjectChanged = Environment->GetRelationAdapter().GetSubjectChangedColumn(Type))
-		{
-			AddColumn(Subject, SubjectChanged);
-		}
-		if (const UScriptStruct* ObjectChanged = Environment->GetRelationAdapter().GetObjectChangedColumn(Type))
-		{
-			AddColumn(Object, ObjectChanged);
-		}
-	}
-
-	return RelationRow;
 }
 
 void UEditorDataStorage::BatchCreateRelations(
@@ -1479,85 +1371,16 @@ void UEditorDataStorage::BatchCreateRelations(
 	TConstArrayView<UE::Editor::DataStorage::RowHandle> Objects,
 	TArray<UE::Editor::DataStorage::RowHandle>* OutRelationRows)
 {
-	using namespace UE::Editor::DataStorage;
-
-	if (!ActiveEditorEntityManager || Subjects.IsEmpty() || Objects.IsEmpty()
-		|| !Environment->GetRelationAdapter().IsValidRelationType(Type))
+	// An empty batch opens no call scope, as the outermost scope flushes the work staged so far.
+	if (ActiveEditorEntityManager && !Subjects.IsEmpty() && !Objects.IsEmpty())
 	{
-		if (OutRelationRows)
-		{
-			OutRelationRows->Reset();
-		}
-		return;
+		FActiveCallScope Scope(*this);
+		Environment->GetRelationAdapter().CreateRelations(
+			*Environment, *this, Type, Subjects, Objects, UE::Editor::DataStorage::FTedsRelationAdapter::FCreationParams(), OutRelationRows);
 	}
-
-	const UE::Mass::FTypeHandle MassHandle = Environment->GetRelationAdapter().GetMassHandle(Type);
-
-	// Convert RowHandle arrays to FMassEntityHandle arrays
-	TArray<FMassEntityHandle> MassSubjects;
-	TArray<FMassEntityHandle> MassObjects;
-	MassSubjects.Reserve(Subjects.Num());
-	MassObjects.Reserve(Objects.Num());
-
-	for (RowHandle Row : Subjects)
+	else if (OutRelationRows)
 	{
-		MassSubjects.Add(FMassEntityHandle::FromNumber(Row.AsNumber()));
-	}
-	for (RowHandle Row : Objects)
-	{
-		MassObjects.Add(FMassEntityHandle::FromNumber(Row.AsNumber()));
-	}
-
-	// Ensure Mass's RelationsDataMap is populated (see CreateRelation for explanation)
-	if (!Environment->GetRelationAdapter().HasMassRelationData(Type))
-	{
-		ActiveEditorEntityManager->OnNewTypeRegistered(MassHandle);
-		Environment->GetRelationAdapter().SetHasMassRelationData(Type);
-	}
-
-	// Call FRelationManager::CreateRelationInstances directly (C3) to get handles back
-	TArray<FMassEntityHandle> MassRelationEntities =
-		ActiveEditorEntityManager->GetRelationManager().CreateRelationInstances(
-			MassHandle, MassSubjects, MassObjects);
-
-	// Initialize hierarchy metadata if needed
-	const FTedsRelationTraits* Traits = Environment->GetRelationAdapter().GetTraits(Type);
-	const bool bIsHierarchical = Traits && Traits->HierarchyMode != EHierarchyMode::Disabled;
-	const UScriptStruct* MetadataStruct = nullptr;
-	if (bIsHierarchical)
-	{
-		MetadataStruct = (Traits->HierarchyMode == EHierarchyMode::IntervalEncoded)
-			? FIntervalEncodedHierarchyMetadata::StaticStruct()
-			: FWalkOnlyHierarchyMetadata::StaticStruct();
-	}
-
-	if (OutRelationRows)
-	{
-		OutRelationRows->Reset(MassRelationEntities.Num());
-	}
-
-	// CreateRelationInstances compacts rejected pairs to the tail of MassSubjects/MassObjects, so the returned
-	// entities align with those arrays, not the caller's Subjects/Objects. A broadcast side holds a single
-	// element shared by every pair and is never reordered. The predicates mirror Mass's own broadcast detection.
-	const int32 NumPairs = FMath::Max(MassSubjects.Num(), MassObjects.Num());
-	const bool bBroadcastSubjects = MassSubjects.Num() < NumPairs;
-	const bool bBroadcastObjects = MassObjects.Num() < NumPairs;
-
-	for (int32 Index = 0; Index < MassRelationEntities.Num(); ++Index)
-	{
-		const RowHandle RelationRow{ MassRelationEntities[Index].AsNumber() };
-		if (OutRelationRows)
-		{
-			OutRelationRows->Add(RelationRow);
-		}
-
-		if (bIsHierarchical)
-		{
-			AddColumn(RelationRow, MetadataStruct);
-			const RowHandle SubjectRow{ MassSubjects[bBroadcastSubjects ? 0 : Index].AsNumber() };
-			const RowHandle ObjectRow{ MassObjects[bBroadcastObjects ? 0 : Index].AsNumber() };
-			Environment->GetHierarchicalRelationManager().InitializeHierarchyMetadata(*this, Type, RelationRow, SubjectRow, ObjectRow);
-		}
+		OutRelationRows->Reset();
 	}
 }
 
@@ -1566,43 +1389,15 @@ bool UEditorDataStorage::DestroyRelation(
 	UE::Editor::DataStorage::RowHandle Subject,
 	UE::Editor::DataStorage::RowHandle Object)
 {
-	if (!ActiveEditorEntityManager || !Environment->GetRelationAdapter().HasMassRelationData(Type))
+	if (ActiveEditorEntityManager)
+	{
+		FActiveCallScope Scope(*this);
+		return Environment->GetRelationAdapter().DestroyRelation(*Environment, *this, Type, Subject, Object);
+	}
+	else
 	{
 		return false;
 	}
-
-	const UE::Mass::FTypeHandle MassHandle = Environment->GetRelationAdapter().GetMassHandle(Type);
-
-	const bool bDestroyed = ActiveEditorEntityManager->GetRelationManager().DestroyRelationInstance(
-		MassHandle, FMassEntityHandle::FromNumber(Subject.AsNumber()), FMassEntityHandle::FromNumber(Object.AsNumber()));
-
-	if (bDestroyed)
-	{
-		// The removal observer cleans up the hierarchy metadata too, but only once its command is flushed, so this keeps
-		// the hierarchy correct right away.
-		if (Environment->GetRelationAdapter().IsHierarchical(Type))
-		{
-			Environment->GetHierarchicalRelationManager().RemoveHierarchyMetadata(*this, Type, Subject, Object);
-		}
-
-		// Stamp change-notification columns on participant rows.
-		if (const UScriptStruct* SubjectChanged = Environment->GetRelationAdapter().GetSubjectChangedColumn(Type))
-		{
-			if (IsRowAssigned(Subject))
-			{
-				AddColumn(Subject, SubjectChanged);
-			}
-		}
-		if (const UScriptStruct* ObjectChanged = Environment->GetRelationAdapter().GetObjectChangedColumn(Type))
-		{
-			if (IsRowAssigned(Object))
-			{
-				AddColumn(Object, ObjectChanged);
-			}
-		}
-	}
-
-	return bDestroyed;
 }
 
 bool UEditorDataStorage::HasRelation(
@@ -1660,22 +1455,10 @@ UE::Editor::DataStorage::RowHandle UEditorDataStorage::FindRelation(
 		return InvalidRowHandle;
 	}
 	
-	FRelationData& RelationData = ActiveEditorEntityManager->GetRelationManager().GetRelationDataChecked(RelationAdapter.GetMassHandle(Type));
-	if (FRelationData::FRelationInstanceData* SubjectData = RelationData.RoleMap.Find(FMassEntityHandle::FromNumber(Subject.AsNumber())))
-	{
-		const FMassEntityHandle MassObject = FMassEntityHandle::FromNumber(Object.AsNumber());
-	
-		for (const FMassRelationRoleInstanceHandle& RelationInstanceHandle : (*SubjectData)[ERelationRole::Object])
-		{
-			if (RelationInstanceHandle.GetRoleEntityHandle(*ActiveEditorEntityManager) == MassObject)
-			{
-				const FMassEntityHandle MassRelation = RelationInstanceHandle.GetRelationEntityHandle(*ActiveEditorEntityManager);
-				return FTedsRowHandle{ MassRelation.AsNumber() };
-			}
-		}
-	}
-	
-	return InvalidRowHandle;
+	// The same lookup DestroyRelation uses, so an orphaned pair whose object row was removed doesn't match the row that reused it.
+	const FMassEntityHandle MassRelation = ActiveEditorEntityManager->GetRelationManager().FindRelationInstance(
+		RelationAdapter.GetMassHandle(Type), FMassEntityHandle::FromNumber(Subject.AsNumber()), FMassEntityHandle::FromNumber(Object.AsNumber()));
+	return MassRelation.IsValid() ? FTedsRowHandle{ MassRelation.AsNumber() } : InvalidRowHandle;
 }
 
 UE::Editor::DataStorage::FResolvedRelationResult UEditorDataStorage::ResolveRelation(

@@ -13,6 +13,7 @@
 #include "PhysicsEngine/BodySetup.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "StaticMeshCompiler.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshEngineData.h"
 #include "StaticMeshResources.h"
 #include "UObject/Package.h"
@@ -186,11 +187,11 @@ UStaticMesh* FMeshPaintNaniteFallbackOverride::CreateGeometryMesh(UStaticMesh* I
 	// The duplicate must never modify these objects: it is not post-loaded (post-load clears their cached mesh descriptions)
 	// and nothing may call the source model setters on it (they rename the bulk data into the duplicate).
 	TArray<UStaticMeshDescriptionBulkData*> SharedBulkData;
-	for (FStaticMeshSourceModel const& SourceModel : InStaticMesh->GetSourceModels())
+	for (FStaticMeshSourceModel const& SourceModel : InStaticMesh->GetPartial<FStaticMeshEditorData>().GetSourceModels())
 	{
 		SharedBulkData.Add(SourceModel.StaticMeshDescriptionBulkData);
 	}
-	SharedBulkData.Add(InStaticMesh->GetHiResSourceModel().StaticMeshDescriptionBulkData);
+	SharedBulkData.Add(InStaticMesh->GetPartial<FStaticMeshEditorData>().GetHiResSourceModel().StaticMeshDescriptionBulkData);
 	for (UStaticMeshDescriptionBulkData* BulkData : SharedBulkData)
 	{
 		if (BulkData)
@@ -214,9 +215,9 @@ UStaticMesh* FMeshPaintNaniteFallbackOverride::CreateGeometryMesh(UStaticMesh* I
 		}
 	}
 
-	checkSlow(GeometryMesh->GetHiResSourceModel().StaticMeshDescriptionBulkData == InStaticMesh->GetHiResSourceModel().StaticMeshDescriptionBulkData);
-	checkSlow(GeometryMesh->GetNumSourceModels() == InStaticMesh->GetNumSourceModels());
-	checkSlow(GeometryMesh->GetNumSourceModels() == 0 || GeometryMesh->GetSourceModel(0).StaticMeshDescriptionBulkData == InStaticMesh->GetSourceModel(0).StaticMeshDescriptionBulkData);
+	checkSlow(GeometryMesh->GetPartial<FStaticMeshEditorData>().GetHiResSourceModel().StaticMeshDescriptionBulkData == InStaticMesh->GetPartial<FStaticMeshEditorData>().GetHiResSourceModel().StaticMeshDescriptionBulkData);
+	checkSlow(GeometryMesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels() == InStaticMesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels());
+	checkSlow(GeometryMesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels() == 0 || GeometryMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(0).StaticMeshDescriptionBulkData == InStaticMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(0).StaticMeshDescriptionBulkData);
 
 	// The build always creates collision. Skip cooking it, full detail complex collision is expensive and never used here.
 	GeometryMesh->GetPartial<FStaticMeshEngineData>().MarkAsNotHavingNavigationData();

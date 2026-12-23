@@ -189,7 +189,8 @@ public class Engine : ModuleRules
 
 		if (Target.bBuildWithEditorOnlyData)
 		{
-			// IEditorMeshBuilderProvider and the static mesh derived data key inputs
+			// IEditorMeshBuilderProvider, the static mesh derived data key inputs, and the Nanite builder's mesh sections
+			// (Nanite/NaniteMeshDataSection.h, NaniteResources.cpp)
 			PrivateDependencyModuleNames.Add("MeshBuild");
 		}
 

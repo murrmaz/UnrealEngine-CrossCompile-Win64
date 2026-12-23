@@ -559,10 +559,10 @@ namespace UnrealBuildTool
 
 				if (platform == UnrealTargetPlatform.Win64)
 				{
-					WindowsCompiler compiler = WindowsPlatform.GetDefaultCompiler(null, UnrealArch.X64, logger, true);
-					if (WindowsPlatform.TryGetToolChainDir(compiler, null, UnrealArch.X64, logger, out VersionNumber? toolChainVersion, out _, out _))
+					string? vsSdkVersion = GetVsSdkVersion(inputActions.Where(x => x.Target?.Platform == UnrealTargetPlatform.Win64).Select(GetInnermostAction).OfType<VCCompileAction>().Select(x => x.ToolChainVersion));
+					if (vsSdkVersion != null)
 					{
-						sdkMetadata.Add(("VsSdk", toolChainVersion!.ToString()));
+						sdkMetadata.Add(("VsSdk", vsSdkVersion));
 					}
 				}
 			}
@@ -603,6 +603,38 @@ namespace UnrealBuildTool
 				logger.LogInformation("  Recommendations:");
 				recommendationLogger.RenderTo(logger);
 			}
+		}
+
+		/// <summary>
+		/// Gets the highest MSVC toolchain version of the Win64 compile actions
+		/// </summary>
+		/// <param name="toolChainVersions">The MSVC toolchain version of each Win64 compile action</param>
+		/// <returns>The highest version that parses, or null when none parses</returns>
+		internal static string? GetVsSdkVersion(IEnumerable<string> toolChainVersions)
+		{
+			VersionNumber? highestVersion = null;
+			foreach (string toolChainVersion in toolChainVersions)
+			{
+				if (VersionNumber.TryParse(toolChainVersion, out VersionNumber? version) && (highestVersion == null || version > highestVersion))
+				{
+					highestVersion = version;
+				}
+			}
+			return highestVersion?.ToString();
+		}
+
+		/// <summary>
+		/// Gets the action that a chain of linked actions wraps
+		/// </summary>
+		/// <param name="action">The action to unwrap</param>
+		/// <returns>The first action in the chain that is not a LinkedAction, or the action itself when it is not one</returns>
+		internal static IExternalAction GetInnermostAction(IExternalAction action)
+		{
+			while (action is LinkedAction linkedAction)
+			{
+				action = linkedAction.Inner;
+			}
+			return action;
 		}
 
 		private Task WriteActionOutputFileAsync(IEnumerable<LinkedAction> inputActions, ILogger logger)

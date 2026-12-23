@@ -34,8 +34,10 @@ public class TedsContentBrowser : ModuleRules
             	{
 		            "AppFramework",
 		            "AssetRegistry",
+		            "CollectionManager",
 		            "Engine",
 		            "Slate",
+		            "SourceControl",
 		            "TedsTableViewer",
 		            "ContentBrowser",
 		            "ContentBrowserData",

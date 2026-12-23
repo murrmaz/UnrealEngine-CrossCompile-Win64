@@ -9,6 +9,7 @@
 #include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMesh.h"
 #include "SkeletalMeshAttributes.h"
+#include "StaticMeshEditorData.h"
 #include "Utilities/MeshAttributesArray.h"
 
 namespace UE::MeshParser
@@ -747,7 +748,7 @@ int32 UE::MeshParser::Private::GetNumberOfValidPolygons(const T* Mesh/*either US
 	FMeshDescription* MeshDescription = nullptr;
 	if constexpr (std::is_same_v<T, UStaticMesh>)
 	{
-		MeshDescription = Mesh->GetMeshDescription(LODIndex);
+		MeshDescription = Mesh->template GetPartial<FStaticMeshEditorData>().GetMeshDescription(LODIndex);
 	}
 	else if constexpr (std::is_same_v<T, USkeletalMesh>)
 	{

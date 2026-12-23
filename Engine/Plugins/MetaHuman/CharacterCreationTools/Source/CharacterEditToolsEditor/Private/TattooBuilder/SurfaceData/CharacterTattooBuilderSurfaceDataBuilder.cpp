@@ -18,6 +18,7 @@
 #include "Rendering/SkeletalMeshLODRenderData.h"
 #include "Rendering/SkeletalMeshRenderData.h"
 #include "StaticMeshAttributes.h"
+#include "StaticMeshEditorData.h"
 #include "Templates/UniquePtr.h"
 #include "TattooBuilder/SurfaceData/CharacterTattooBuilderSurfaceGeometryBuilder.h"
 #include "TattooBuilder/SurfaceData/CharacterTattooBuilderUVCorrespondence.h"
@@ -335,7 +336,7 @@ namespace UE::CharacterEditToolsEditor::Tattoo
 
 	bool FCharacterTattooBuilderSurfaceDataBuilder::ReadStaticMeshSource(TNotNull<const UStaticMesh*> InMesh, TArray<FTriangle>& OutTriangles, FText& OutError)
 	{
-		const FMeshDescription* MeshDescription = InMesh->GetMeshDescription(0);
+		const FMeshDescription* MeshDescription = InMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0);
 		if (!MeshDescription || !Private::ReadMeshDescription(*MeshDescription, OutTriangles))
 		{
 			OutError = FText::Format(LOCTEXT("NoStaticSource", "Could not read the LOD0 source mesh of '{0}'."), FText::FromString(InMesh->GetPathName()));

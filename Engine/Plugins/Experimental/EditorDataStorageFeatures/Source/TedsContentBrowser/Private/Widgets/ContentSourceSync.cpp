@@ -42,7 +42,24 @@ namespace TedsContentBrowser::Private
 		}
 		if (View.GetHierarchy().IsSet())
 		{
-			View.BrowseToRow(View.GetStorage().GetRelationObject(View.GetHierarchy()->NavigationHierarchy, Rows[0]));
+			// The view opens the location of the first row which has one in the view, and stays on its collection when no row has one,
+			// as for a sync of one row
+			for (const RowHandle Row : Rows)
+			{
+				if (View.GetActiveCollection().IsSet() && !View.IsListedInFolder(Row))
+				{
+					continue;
+				}
+				View.BrowseToRow(View.GetStorage().GetRelationObject(View.GetHierarchy()->NavigationHierarchy, Row));
+				if (!View.GetActiveCollection().IsSet())
+				{
+					break;
+				}
+			}
+			if (View.GetActiveCollection().IsSet())
+			{
+				return;
+			}
 		}
 		View.TurnOffFiltersHidingRows(Rows);
 		View.ClearSelection();

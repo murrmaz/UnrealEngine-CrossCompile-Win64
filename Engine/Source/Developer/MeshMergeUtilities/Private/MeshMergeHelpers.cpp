@@ -10,6 +10,7 @@
 #include "MaterialOptions.h"
 #include "StaticMeshAttributes.h"
 #include "StaticMeshComponentLODInfo.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshOperations.h"
 
 #include "Misc/PackageName.h"
@@ -277,14 +278,15 @@ static void RetrieveMeshInternal(const UStaticMesh* StaticMesh, const UStaticMes
 	FMeshBuildSettings BuildSettings;
 	
 	// If editor data is not available, we won't have access to source model
-	const bool bHasSourceModels = StaticMesh->IsSourceModelValid(0);
+	const FStaticMeshEditorData& EditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
+	const bool bHasSourceModels = EditorData.IsSourceModelValid(0);
 	if (bHasSourceModels)
 	{ 
 		// Imported meshes will have a valid mesh description
-		const bool bImportedMesh = bHasSourceModels ? false : StaticMesh->IsMeshDescriptionValid(LODIndex);
+		const bool bImportedMesh = bHasSourceModels ? false : EditorData.IsMeshDescriptionValid(LODIndex);
 
 		// Use build settings from base mesh for LOD entries that were generated inside Editor.
-		BuildSettings = bImportedMesh ? StaticMesh->GetSourceModel(LODIndex).BuildSettings : StaticMesh->GetSourceModel(0).BuildSettings;
+		BuildSettings = bImportedMesh ? EditorData.GetSourceModel(LODIndex).BuildSettings : EditorData.GetSourceModel(0).BuildSettings;
 	}
 
 	// Figure out if we should recompute normals and tangents. By default generated LODs should not recompute normals

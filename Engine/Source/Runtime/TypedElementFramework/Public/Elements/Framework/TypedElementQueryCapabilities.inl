@@ -310,6 +310,73 @@ CapabilityStart(ColumnManagement, EContextCapabilityFlags::SupportsSingle | ECon
 		(TConstArrayView<const UScriptStruct*>, ZeroInitializedColumnsToAdd), \
 		(TConstArrayView<const UScriptStruct*>, ColumnsToRemove))
 
+	/**
+	 * Adds zero-initialized columns to a single row and creates relations with it in one operation. The relation's column and
+	 * changed column are expected among the columns to add. ChangeColumns() commits an operation that adds relations through this.
+	 */
+	Function3(ColumnManagement, void, AddColumns, \
+		(RowHandle, Row), \
+		(TConstArrayView<const UScriptStruct*>, ZeroInitializedColumns), \
+		(TConstArrayView<FRelationToCreate>, RelationsToCreate))
+	/** Adds both custom-initialized data columns and zero-initialized columns to a single row and creates relations with it in one operation. */
+	Function4(ColumnManagement, void, AddColumns, \
+		(RowHandle, Row), \
+		(TArrayView<FColumnCreationInfo>, DataColumns), \
+		(TConstArrayView<const UScriptStruct*>, ZeroInitializedColumns), \
+		(TConstArrayView<FRelationToCreate>, RelationsToCreate))
+	/** Adds zero-initialized columns to multiple rows and creates relations with them in one operation. */
+	Function3(ColumnManagement, void, AddColumns, \
+		(FRowHandleArrayView, Rows), \
+		(TConstArrayView<const UScriptStruct*>, ZeroInitializedColumns), \
+		(TConstArrayView<FRelationToCreate>, RelationsToCreate))
+	/** Adds both custom-initialized data columns and zero-initialized columns to multiple rows and creates relations with them in one operation. */
+	Function4(ColumnManagement, void, AddColumns, \
+		(FRowHandleArrayView, Rows), \
+		(TArrayView<FColumnCreationInfo>, DataColumns), \
+		(TConstArrayView<const UScriptStruct*>, ZeroInitializedColumns), \
+		(TConstArrayView<FRelationToCreate>, RelationsToCreate))
+
+	/**
+	 * Adds zero-initialized columns to and removes columns from a single row, leaving and creating relations in the same operation.
+	 * The relations are left first, then the columns are changed and the relations are created last. Either list of relations may be
+	 * empty. ChangeColumns() commits an operation that removes relations through this.
+	 */
+	Function5(ColumnManagement, void, AddRemoveColumns, \
+		(RowHandle, Row), \
+		(TConstArrayView<const UScriptStruct*>, ZeroInitializedColumnsToAdd), \
+		(TConstArrayView<const UScriptStruct*>, ColumnsToRemove), \
+		(TConstArrayView<FRelationToLeave>, RelationsToLeave), \
+		(TConstArrayView<FRelationToCreate>, RelationsToCreate))
+	/**
+	 * Adds both custom-initialized data columns and zero-initialized columns to, and removes columns from, a single row, leaving and
+	 * creating relations in the same operation.
+	 */
+	Function6(ColumnManagement, void, AddRemoveColumns, \
+		(RowHandle, Row), \
+		(TArrayView<FColumnCreationInfo>, DataColumnsToAdd), \
+		(TConstArrayView<const UScriptStruct*>, ZeroInitializedColumnsToAdd), \
+		(TConstArrayView<const UScriptStruct*>, ColumnsToRemove), \
+		(TConstArrayView<FRelationToLeave>, RelationsToLeave), \
+		(TConstArrayView<FRelationToCreate>, RelationsToCreate))
+	/** Adds zero-initialized columns to and removes columns from multiple rows, leaving and creating relations in the same operation. */
+	Function5(ColumnManagement, void, AddRemoveColumns, \
+		(FRowHandleArrayView, Rows), \
+		(TConstArrayView<const UScriptStruct*>, ZeroInitializedColumnsToAdd), \
+		(TConstArrayView<const UScriptStruct*>, ColumnsToRemove), \
+		(TConstArrayView<FRelationToLeave>, RelationsToLeave), \
+		(TConstArrayView<FRelationToCreate>, RelationsToCreate))
+	/**
+	 * Adds both custom-initialized data columns and zero-initialized columns to, and removes columns from, multiple rows, leaving and
+	 * creating relations in the same operation.
+	 */
+	Function6(ColumnManagement, void, AddRemoveColumns, \
+		(FRowHandleArrayView, Rows), \
+		(TArrayView<FColumnCreationInfo>, DataColumnsToAdd), \
+		(TConstArrayView<const UScriptStruct*>, ZeroInitializedColumnsToAdd), \
+		(TConstArrayView<const UScriptStruct*>, ColumnsToRemove), \
+		(TConstArrayView<FRelationToLeave>, RelationsToLeave), \
+		(TConstArrayView<FRelationToCreate>, RelationsToCreate))
+
 	/** Creates a single-row builder scope that dispatches all accumulated ops as one table transition on destruction. */
 	Function1(ColumnManagement, FBuilderScope, CreateBuilderScope, (RowHandle, Row))
 	/**
@@ -430,7 +497,10 @@ CapabilityStart(ColumnManagement, EContextCapabilityFlags::SupportsSingle | ECon
 		this->RemoveColumns(Rows, TConstArrayView<const UScriptStruct*>({ ColumnTypes::StaticStruct()... }));
 	}
 
-	/** Returns a fluent builder for adding and removing columns on a single row. End every chain with .Commit(). */
+	/**
+	 * Returns a fluent builder for adding and removing columns on a single row. End every chain with .Commit(). Relations can be
+	 * added and removed through ChangeColumns if the RelationInfo capability is included, see TColumnOperationBuilder.
+	 */
 	[[nodiscard]] auto ChangeColumns(RowHandle Target)
 	{
 		using FBuilder = TColumnOperationBuilder<EColumnOperationFlags::OwnsState, std::remove_reference_t<decltype(*this)>, RowHandle>;
@@ -920,3 +990,26 @@ CapabilityStart(Stats, EContextCapabilityFlags::SupportsSingle | EContextCapabil
 	}
 #endif
 CapabilityEnd(Stats)
+
+/**
+ * Capability to look up the relation types that have been registered.
+ */
+CapabilityStart(RelationInfo, EContextCapabilityFlags::SupportsSingle | EContextCapabilityFlags::SupportsBatch)
+	/** Finds a previously registered relation type by name. Returns InvalidRelationTypeHandle if not found. */
+	ConstFunction1(RelationInfo, RelationTypeHandle, FindRelationType, (const FName&, RelationName))
+	/**
+	 * Returns the unique tag struct that identifies rows participating in this relation type in any role.
+	 * Returns nullptr for an invalid handle.
+	 */
+	ConstFunction1(RelationInfo, const UScriptStruct*, GetRelationTag, (RelationTypeHandle, Type))
+	/**
+	 * Returns the tag column type stamped on Subject rows when a relation of this type changes. Only non-null when the relation was
+	 * registered with bEnableSubjectChangedColumn. Returns nullptr for an invalid handle.
+	 */
+	ConstFunction1(RelationInfo, const UScriptStruct*, GetRelationSubjectChangedColumn, (RelationTypeHandle, Type))
+	/**
+	 * Returns the tag column type stamped on Object rows when a relation of this type changes. Only non-null when the relation was
+	 * registered with bEnableObjectChangedColumn. Returns nullptr for an invalid handle.
+	 */
+	ConstFunction1(RelationInfo, const UScriptStruct*, GetRelationObjectChangedColumn, (RelationTypeHandle, Type))
+CapabilityEnd(RelationInfo)

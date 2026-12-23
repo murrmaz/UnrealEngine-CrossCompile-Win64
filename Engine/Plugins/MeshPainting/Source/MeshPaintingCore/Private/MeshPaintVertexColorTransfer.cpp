@@ -13,6 +13,7 @@
 #include "StaticMeshAttributes.h"
 #include "StaticMeshBuild/StaticMeshBuildEvents.h"
 #include "StaticMeshComponentLODInfo.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshResources.h"
 #include "UObject/Package.h"
 
@@ -41,7 +42,7 @@ namespace UE::MeshPaintingCore
 		FStaticMeshComponentLODInfo& ComponentLODInfo = InOutComponentLODInfo;
 
 		if (!ComponentLODInfo.OverrideVertexColors ||
-			!StaticMesh->IsSourceModelValid(LODIndex) ||
+			!StaticMesh->GetPartial<FStaticMeshEditorData>().IsSourceModelValid(LODIndex) ||
 			!StaticMesh->GetRenderData() ||
 			!StaticMesh->GetRenderData()->LODResources.IsValidIndex(LODIndex) ||
 			StaticMesh->GetOutermost()->bIsCookedForEditor)
@@ -50,12 +51,12 @@ namespace UE::MeshPaintingCore
 		}
 
 		bool bPropagatedColors = false;
-		FStaticMeshSourceModel& SrcModel = StaticMesh->GetSourceModel(LODIndex);
+		FStaticMeshSourceModel& SrcModel = StaticMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(LODIndex);
 		FStaticMeshRenderData& RenderData = *StaticMesh->GetRenderData();
 		FStaticMeshLODResources& RenderModel = RenderData.LODResources[LODIndex];
 		FColorVertexBuffer& ColorVertexBuffer = *ComponentLODInfo.OverrideVertexColors;
 
-		FMeshDescription* MeshDescription = StaticMesh->GetMeshDescription(LODIndex);
+		FMeshDescription* MeshDescription = StaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(LODIndex);
 
 		if (MeshDescription == nullptr)
 		{
@@ -81,7 +82,7 @@ namespace UE::MeshPaintingCore
 				Colors[VertexInstanceID] = WedgeColor;
 				VertexInstanceIndex++;
 			}
-			StaticMesh->CommitMeshDescription(LODIndex);
+			StaticMesh->GetPartial<FStaticMeshEditorData>().CommitMeshDescription(LODIndex);
 			bPropagatedColors = true;
 		}
 		else // Fall back to mapping based on position.
@@ -123,7 +124,7 @@ namespace UE::MeshPaintingCore
 					const FVertexID VertexID = MeshDescription->GetVertexInstanceVertex(VertexInstanceID);
 					Colors[VertexInstanceID] = FLinearColor(NewVertexColors[VertexID.GetValue()]);
 				}
-				StaticMesh->CommitMeshDescription(LODIndex);
+				StaticMesh->GetPartial<FStaticMeshEditorData>().CommitMeshDescription(LODIndex);
 				bPropagatedColors = true;
 			}
 		}

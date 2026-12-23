@@ -10,6 +10,7 @@
 #include "Queries/QueryContextCapabilities/ContextEnvironment.h"
 #include "Queries/QueryContextCapabilities/ColumnManagement.h"
 #include "Queries/QueryContextCapabilities/EditorDataStorageDynamicColumnInfo.h"
+#include "Queries/QueryContextCapabilities/RelationCapabilities.h"
 #include "Queries/QueryContextCapabilities/RowManagement.h"
 #include "Queries/QueryContextCapabilities/StatCapabilities.h"
 #include "Queries/QueryContextCapabilities/TableCapabilities.h"
@@ -71,6 +72,7 @@ namespace UE::Editor::DataStorage::Queries
 		FDynamicColumnInfoContextCapability,
 		FRowManagementContextCapability,
 		FColumnManagementContextCapability,
+		FRelationInfoContextCapability,
 		FStatsContextCapability>;
 
 	using QueryContext_ConstDirectApi = TQueryContextImpl<true, FConstDirectContextEnvironment,
@@ -79,5 +81,6 @@ namespace UE::Editor::DataStorage::Queries
 		FCurrentRowInfoContextCapability,
 		FCurrentBatchInfoContextCapability,
 		FDynamicColumnInfoContextCapability,
+		FRelationInfoContextCapability,
 		FStatsContextCapability>;
 } // namespace UE::Editor::DataStorage::Queries

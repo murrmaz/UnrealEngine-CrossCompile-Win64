@@ -9,11 +9,15 @@
 
 
 #include "Engine/StaticMesh.h"
-#include "Engine/StaticMeshSourceData.h"
 #include "Engine/World.h"
 #include "Misc/SecureHash.h"
 
 #include "UObject/StrongObjectPtr.h"
+
+#if WITH_EDITOR
+#include "Engine/StaticMeshSourceData.h"
+#endif
+
 #include "DatasmithRuntimeUtils.generated.h"
 
 enum ECollisionTraceFlag : int;

@@ -23,6 +23,7 @@
 #include "SkeletalMeshConversionSubsystem.h"
 #include "StaticMeshAttributes.h"
 #include "StaticMeshCompiler.h"
+#include "StaticMeshEditorData.h"
 #include "Subsystems/EditorAssetSubsystem.h"
 #include "UObject/Package.h"
 #include "UObject/UnrealType.h"
@@ -44,10 +45,10 @@ namespace UE::SkeletalMeshConversion::Tests
 		UStaticMesh* StaticMesh = NewObject<UStaticMesh>(Package, FName(*FPackageName::GetShortName(PackageName)), RF_Public | RF_Standalone | RF_Transactional);
 		const FName SlotName(TEXT("Body"));
 		StaticMesh->GetStaticMaterials().Add(FStaticMaterial(UMaterial::GetDefaultMaterial(MD_Surface), SlotName, SlotName));
-		StaticMesh->AddSourceModel();
+		StaticMesh->GetPartial<FStaticMeshEditorData>().AddSourceModel();
 
 		constexpr int32 LODIndex = 0;
-		FMeshDescription* MeshDescription = StaticMesh->CreateMeshDescription(LODIndex);
+		FMeshDescription* MeshDescription = StaticMesh->GetPartial<FStaticMeshEditorData>().CreateMeshDescription(LODIndex);
 		FStaticMeshAttributes Attributes(*MeshDescription);
 		Attributes.Register();
 		const FPolygonGroupID PolygonGroupID = MeshDescription->CreatePolygonGroup();
@@ -62,7 +63,7 @@ namespace UE::SkeletalMeshConversion::Tests
 		}
 		MeshDescription->CreateTriangle(PolygonGroupID, { VertexInstanceIDs[0], VertexInstanceIDs[1], VertexInstanceIDs[2] });
 		MeshDescription->CreateTriangle(PolygonGroupID, { VertexInstanceIDs[0], VertexInstanceIDs[2], VertexInstanceIDs[3] });
-		StaticMesh->CommitMeshDescription(LODIndex);
+		StaticMesh->GetPartial<FStaticMeshEditorData>().CommitMeshDescription(LODIndex);
 
 		constexpr bool bSilent = true;
 		StaticMesh->Build(bSilent);

@@ -3,18 +3,197 @@
 
 #include "Queries/QueryContextCapabilities/ColumnManagement.h"
 
+#include "Algo/Unique.h"
+#include "DataStorage/Features.h"
+#include "DataStorage/RowSort.h"
+#include "Elements/Interfaces/TypedElementDataStorageInterface.h"
 #include "Mass/Commands.h"
+#include "Mass/EntityManager.h"
 #include "Mass/ExecutionContext.h"
+#include "Misc/MemStack.h"
 #include "Queries/DirectContextEnvironment.h"
 #include "Queries/ProcessorContextEnvironment.h"
 #include "Elements/Framework/TypedElementRowHandleArray.h"
 #include "Queries/QueryContextCapabilities/ColumnOperations.h"
+#include "Queries/StagedColumnRegistry.h"
+#include "Relations/EditorDataStorageRelationsImplementation.h"
 #include "TypedElementDatabase.h"
 #include "TypedElementDatabaseCommandBuffer.h"
 #include "TypedElementDatabaseEnvironment.h"
 
 namespace UE::Editor::DataStorage::Queries
 {
+	namespace Private
+	{
+		/**
+		 * Stages the column changes on the target rows, and leaving and creating relations. The leaves are applied before the staged
+		 * column changes and the creations after them. The flush gives the other row of each new pair the relation's column and
+		 * changed column with the staged column changes, so that change merges with the other changes staged on that row.
+		 */
+		template<typename TTarget>
+		void StageColumnOperation(FEnvironment& Environment, const TTarget& Target, FColumnOperationState& State)
+		{
+			const FRowHandleArrayView TargetRows = ToRowHandleArrayView(Target);
+
+			FScratchBuffer& Scratch = Environment.GetScratchBuffer();
+			SecureOperationDataToScratch(Scratch, State);
+			// Leaving a pair has no columns of its own to stage. The rows' changed columns are staged once the flush knows which pairs they
+			// leave.
+			if (!State.DataColumns.IsEmpty() || !State.ZeroInitColumns.IsEmpty() || !State.RemoveColumns.IsEmpty())
+			{
+				Environment.GetStagedColumnRegistry().Stage(Scratch, Target, State);
+			}
+			FRelationChanges::StageRelationChanges(Environment, TargetRows, State.RelationsToLeave, State.RelationsToCreate);
+		}
+
+		using FUniqueRowStorage = TArray<RowHandle, TInlineAllocator<8, TMemStackAllocator<>>>;
+
+		/** Rows with each row once. Rows that may repeat a row are sorted and deduplicated into Storage, on the caller's mark. */
+		FRowHandleArrayView MakeUniqueRows(FRowHandleArrayView Rows, FUniqueRowStorage& Storage)
+		{
+			if (Rows.IsUnique())
+			{
+				return Rows;
+			}
+			Storage.Append(Rows.GetData(), Rows.Num());
+			SortByRow(MakeArrayView(Storage), [](RowHandle Row)
+				{
+					return Row;
+				});
+			Storage.SetNum(Algo::Unique(Storage), EAllowShrinking::No);
+			return FRowHandleArrayView(Storage, FRowHandleArrayView::EFlags::IsSorted | FRowHandleArrayView::EFlags::IsUnique);
+		}
+
+		/**
+		 * Applies a column operation that leaves or creates relations, from the direct API or from the command a query callback queued for
+		 * it. The rows leave their pairs first, which gives the other participants their changed column. The rows' own column changes
+		 * follow, which include the relation's column, the rows' changed column for every relation to create and their changed column
+		 * for every role they left a pair in. The relations are created last, which gives the other row of each the relation's column and
+		 * its changed column.
+		 */
+		void ApplyColumnListsWithRelations(FDirectContextEnvironment& Environment, FRowHandleArrayView Rows,
+			const FColumnOperationLists& Operation)
+		{
+			FEnvironment& StorageEnvironment = *Environment.Environment;
+			UEditorDataStorage& Provider = *Environment.DirectContext;
+			FTedsRelationAdapter& RelationAdapter = StorageEnvironment.GetRelationAdapter();
+			// The arrays below grow into the mem stack, which is freed when the mark goes out of scope.
+			FMemMark Mark(FMemStack::Get());
+			// One lock for the whole operation, so observers of the changed columns only run once the pairs they were added for exist.
+			// The command a query callback queues needs it here as well, as the Mass flush doesn't hold one across its commands.
+			TSharedRef<FMassObserverManager::FObserverLock> ObserverLock =
+				StorageEnvironment.GetMassEntityManager().GetOrMakeObserversLock();
+			TArray<const UScriptStruct*, TInlineAllocator<8, TMemStackAllocator<>>> ZeroInitColumns(Operation.ZeroInitColumns);
+			TArray<const UScriptStruct*, TInlineAllocator<8, TMemStackAllocator<>>> RemoveColumns(Operation.RemoveColumns);
+			// Leaving a pair destroys its relation row and the column change moves the rows to other tables, both before the values are
+			// read, and a value may have been moved out of one of those rows. A query callback and a builder scope secure their values
+			// when they commit, so a direct call's values are moved onto the mem stack here. The caller's pointers are kept to restore.
+			TArray<TPair<FColumnCreationInfo*, void*>, TInlineAllocator<8, TMemStackAllocator<>>> SecuredValues;
+			auto SecureValues = [&SecuredValues](TArrayView<FColumnCreationInfo> DataColumns, const bool bMarkSecured)
+			{
+				for (FColumnCreationInfo& Info : DataColumns)
+				{
+					if (!Info.bDataSecured)
+					{
+						checkf(Info.ColumnType && (Info.MoveConstructor || Info.CopyConstructor),
+							TEXT("Column type and a move or copy constructor are required to secure column data."));
+						void* Storage = FMemStack::Get().Alloc(Info.ColumnType->GetStructureSize(), Info.ColumnType->GetMinAlignment());
+						(Info.MoveConstructor ? Info.MoveConstructor : Info.CopyConstructor)(*Info.ColumnType, Storage, Info.ColumnData);
+						SecuredValues.Emplace(&Info, Info.ColumnData);
+						Info.ColumnData = Storage;
+						Info.bDataSecured = bMarkSecured;
+					}
+				}
+			};
+			// The rows' own entries are all distinct. They aren't marked as secured, as the command queued for a reserved row would then
+			// keep this value, which is destroyed below, instead of copying it.
+			SecureValues(Operation.DataColumns, false);
+			// One relation row data view can be passed to several relations, so an entry is marked to be secured once and have the
+			// caller's pointer restored. The relation rows are created right away, so nothing queues these values.
+			for (const FRelationToCreate& Relation : Operation.RelationsToCreate)
+			{
+				SecureValues(Relation.RelationRowDataColumns, true);
+			}
+
+			// The relations are left and created once per row, as a pair can only be made once. The column changes take the rows as they
+			// are.
+			FUniqueRowStorage UniqueRowStorage;
+			const FRowHandleArrayView UniqueRows = MakeUniqueRows(Rows, UniqueRowStorage);
+
+			// Leaving a pair is a newer change than the ones removing its changed column would clear, so the rows that left one keep
+			// the column even when the same change removes it.
+			// A changed column only some of the rows get that the column change also removes, with the rows to add it to after it.
+			struct FStampAfterColumnChange
+			{
+				const UScriptStruct* Column;
+				TArray<RowHandle, TMemStackAllocator<>> Rows;
+			};
+			TArray<FStampAfterColumnChange, TInlineAllocator<2, TMemStackAllocator<>>> StampsAfterColumnChange;
+			if (!Operation.RelationsToLeave.IsEmpty())
+			{
+				FTedsRelationAdapter::FRowStamps LeaveStamps;
+				RelationAdapter.LeaveRelations(StorageEnvironment, Provider, UniqueRows, Operation.RelationsToLeave, LeaveStamps);
+				if (!LeaveStamps.IsEmpty())
+				{
+					// A changed column every row gets joins the column change, so the rows move once. One that only some of the rows get
+					// is added to those right away, which moves them once more.
+					const int32 NumRows = UniqueRows.Num();
+					FTedsRelationAdapter::ForEachStampedColumn(LeaveStamps,
+						[&ZeroInitColumns, &RemoveColumns, &StampsAfterColumnChange, &Provider, NumRows](const UScriptStruct* Column,
+							FRowHandleArrayView StampedRows)
+						{
+							if (StampedRows.Num() == NumRows)
+							{
+								ZeroInitColumns.Add(Column);
+								RemoveColumns.Remove(Column);
+							}
+							else if (!RemoveColumns.Contains(Column))
+							{
+								Provider.AddColumns(StampedRows, MakeConstArrayView(&Column, 1));
+							}
+							else
+							{
+								StampsAfterColumnChange.Add({ Column, TArray<RowHandle, TMemStackAllocator<>>(StampedRows.GetData(),
+									StampedRows.Num()) });
+							}
+						});
+				}
+			}
+
+			// The column changes are applied directly, as this runs from the direct API or from a command while the data storage flushes.
+			const EColumnOperationFlags Flags = (Operation.DataColumns.IsEmpty() ? EColumnOperationFlags::None : EColumnOperationFlags::HasData)
+				| (ZeroInitColumns.IsEmpty() ? EColumnOperationFlags::None : EColumnOperationFlags::HasZeroInit)
+				| (RemoveColumns.IsEmpty() ? EColumnOperationFlags::None : EColumnOperationFlags::HasRemoves);
+			// No relations are passed on, so this only changes the columns.
+			ApplyColumnChanges(Environment, Rows, Flags,
+				FColumnOperationLists
+				{
+					.DataColumns = Operation.DataColumns,
+					.ZeroInitColumns = ZeroInitColumns,
+					.RemoveColumns = RemoveColumns
+				});
+
+			for (const FStampAfterColumnChange& Stamp : StampsAfterColumnChange)
+			{
+				constexpr FRowHandleArrayView::EFlags SortedUnique =
+					FRowHandleArrayView::EFlags::IsSorted | FRowHandleArrayView::EFlags::IsUnique;
+				Provider.AddColumns(FRowHandleArrayView(Stamp.Rows, SortedUnique), MakeConstArrayView(&Stamp.Column, 1));
+			}
+
+			if (!Operation.RelationsToCreate.IsEmpty())
+			{
+				RelationAdapter.CreateRelations(StorageEnvironment, Provider, UniqueRows, Operation.RelationsToCreate);
+			}
+
+			for (const TPair<FColumnCreationInfo*, void*>& Value : SecuredValues)
+			{
+				Value.Key->ColumnType->DestroyStruct(Value.Key->ColumnData);
+				Value.Key->ColumnData = Value.Value;
+				Value.Key->bDataSecured = false;
+			}
+		}
+	} // namespace Private
+
 	//
 	// FColumnManagementContextCapability: capability API
 	//
@@ -698,14 +877,12 @@ namespace UE::Editor::DataStorage::Queries
 		auto DispatchFn = [](void* ContextPtr, const RowHandle& TargetRow, FColumnOperationState& State)
 		{
 			IContextEnvironment* Env = static_cast<IContextEnvironment*>(ContextPtr);
-			FScratchBuffer& Scratch = Env->GetEnvironment()->GetScratchBuffer();
-			SecureDataColumnsToScratch(Scratch, State.DataColumns);
-			Env->GetEnvironment()->GetStagedColumnRegistry().Stage(Scratch, TargetRow, State);
+			Private::StageColumnOperation(*Env->GetEnvironment(), TargetRow, State);
 		};
 		auto SecureFn = [](void* ContextPtr, FColumnOperationState& State)
 		{
 			IContextEnvironment* Env = static_cast<IContextEnvironment*>(ContextPtr);
-			SecureDataColumnsToScratch(Env->GetEnvironment()->GetScratchBuffer(), State.DataColumns);
+			SecureOperationDataToScratch(Env->GetEnvironment()->GetScratchBuffer(), State);
 		};
 		return FBuilderScope{&Environment, DispatchFn, Row, SecureFn};
 	}
@@ -715,16 +892,85 @@ namespace UE::Editor::DataStorage::Queries
 		auto DispatchFn = [](void* ContextPtr, const FRowHandleArrayView& TargetRows, FColumnOperationState& State)
 		{
 			IContextEnvironment* Env = static_cast<IContextEnvironment*>(ContextPtr);
-			FScratchBuffer& Scratch = Env->GetEnvironment()->GetScratchBuffer();
-			SecureDataColumnsToScratch(Scratch, State.DataColumns);
-			Env->GetEnvironment()->GetStagedColumnRegistry().Stage(Scratch, TargetRows, State);
+			Private::StageColumnOperation(*Env->GetEnvironment(), TargetRows, State);
 		};
 		auto SecureFn = [](void* ContextPtr, FColumnOperationState& State)
 		{
 			IContextEnvironment* Env = static_cast<IContextEnvironment*>(ContextPtr);
-			SecureDataColumnsToScratch(Env->GetEnvironment()->GetScratchBuffer(), State.DataColumns);
+			SecureOperationDataToScratch(Env->GetEnvironment()->GetScratchBuffer(), State);
 		};
 		return FBatchBuilderScope{&Environment, DispatchFn, Rows, SecureFn};
+	}
+
+	void Private::ApplyColumnChangesWithRelations(FDirectContextEnvironment& Environment, FRowHandleArrayView Rows,
+		const FColumnOperationLists& Operation)
+	{
+		if (!Rows.IsEmpty())
+		{
+			UEditorDataStorage::FActiveCallScope ActiveScope(*Environment.DirectContext);
+			Private::ApplyColumnListsWithRelations(Environment, Rows, Operation);
+		}
+	}
+
+	void Private::ApplyColumnChangesWithRelations(FProcessorContextEnvironment& Environment, FRowHandleArrayView Rows,
+		const FColumnOperationLists& Operation)
+	{
+		if (!Rows.IsEmpty())
+		{
+			// Everything the command reads is copied to the scratch buffer, as the callback's values are gone by the time it runs.
+			FScratchBuffer& Scratch = Environment.Environment.GetScratchBuffer();
+			// The copy keeps the rows' guarantees. Rows that may repeat are sorted and deduplicated in the copy, so the command
+			// doesn't copy them again to leave and create each row's relations once.
+			const TArrayView<RowHandle> ScratchRowData = CopyRowHandlesToScratch(Scratch, Rows);
+			int32 NumScratchRows = ScratchRowData.Num();
+			if (!Rows.IsUnique())
+			{
+				// From TEDS.Feature.RowSort.RadixSortThreshold rows on, the sort takes its buffer from the mem stack, which the mark frees.
+				FMemMark Mark(FMemStack::Get());
+				SortByRow(ScratchRowData, [](RowHandle Row)
+					{
+						return Row;
+					});
+				NumScratchRows = Algo::Unique(ScratchRowData);
+			}
+			const FRowHandleArrayView::EFlags SortedFlag = (Rows.IsSorted() || !Rows.IsUnique())
+				? FRowHandleArrayView::EFlags::IsSorted
+				: FRowHandleArrayView::EFlags::None;
+			const FRowHandleArrayView ScratchRows(ScratchRowData.GetData(), NumScratchRows,
+				SortedFlag | FRowHandleArrayView::EFlags::IsUnique);
+			const Private::FColumnOperationLists ScratchOperation
+			{
+				.DataColumns = Operation.DataColumns.IsEmpty()
+					? TArrayView<FColumnCreationInfo>()
+					: CopyDataColumnsToScratch(Scratch, Operation.DataColumns),
+				.ZeroInitColumns = CopyColumnTypesToScratch(Scratch, Operation.ZeroInitColumns),
+				.RemoveColumns = CopyColumnTypesToScratch(Scratch, Operation.RemoveColumns),
+				.RelationsToLeave = Operation.RelationsToLeave.IsEmpty()
+					? TConstArrayView<FRelationToLeave>()
+					: FRelationChanges::CopyRelationsToLeaveToScratch(Scratch, Operation.RelationsToLeave),
+				.RelationsToCreate = Operation.RelationsToCreate.IsEmpty()
+					? TConstArrayView<FRelationToCreate>()
+					: FRelationChanges::CopyRelationsToCreateToScratch(Scratch, Operation.RelationsToCreate)
+			};
+
+			// One command, so the operation moves each row once like any other column change from a callback. Commands run on the game
+			// thread while the data storage flushes, so the provider is looked up there rather than where it's queued.
+			FEnvironment* StorageEnvironment = &Environment.Environment;
+			Environment.MassContext.Defer().PushCommand<FMassDeferredChangeCompositionCommand>(
+				[StorageEnvironment, ScratchRows, ScratchOperation](FMassEntityManager&)
+				{
+					// The lookup only fails after the data storage is unregistered at shutdown. The environment is being torn down
+					// then, so the change is dropped.
+					if (ICoreProvider* Provider = GetMutableDataStorageFeature<ICoreProvider>(StorageFeatureName))
+					{
+						// UEditorDataStorage is the only provider, and it owns the environment the command was queued from.
+						UEditorDataStorage& Storage = static_cast<UEditorDataStorage&>(*Provider);
+						checkSlow(&Storage.GetEnvironment() == StorageEnvironment);
+						FDirectContextEnvironment DirectEnvironment(*StorageEnvironment, Storage);
+						Private::ApplyColumnListsWithRelations(DirectEnvironment, ScratchRows, ScratchOperation);
+					}
+				});
+		}
 	}
 
 } // namespace UE::Editor::DataStorage::Queries

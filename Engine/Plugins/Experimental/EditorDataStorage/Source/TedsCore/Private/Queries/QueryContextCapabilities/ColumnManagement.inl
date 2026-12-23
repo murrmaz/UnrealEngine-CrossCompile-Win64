@@ -148,53 +148,177 @@ namespace UE::Editor::DataStorage::Queries
 		AddColumns(Environment, FRowHandleArrayView(Rows, FRowHandleArrayView::EFlags::None), ColumnTypes);
 	}
 
-	// Routes a fully accumulated FColumnOperationState to the matching Add/Remove/AddRemoveColumns
-	// overload for the given environment and row target. Each flag is tested exactly once.
-	template<typename TEnvironment, typename TTarget>
-	void ApplyColumnOpsImpl(TEnvironment& Environment, TTarget Target, FColumnOperationState& State)
+	namespace Private
 	{
-		const bool bHasData = EnumHasAnyFlags(State.OperationFlags, EColumnOperationFlags::HasData);
-		const bool bHasZeroInit = EnumHasAnyFlags(State.OperationFlags, EColumnOperationFlags::HasZeroInit);
-		const bool bHasRemoves = EnumHasAnyFlags(State.OperationFlags, EColumnOperationFlags::HasRemoves);
-		if (!bHasRemoves)
+		inline FRowHandleArrayView ToRowHandleArrayView(const RowHandle& Row)
 		{
-			if (bHasData)
-			{
-				FColumnManagementContextCapability::AddColumns(Environment, Target, State.DataColumns, State.ZeroInitColumns);
-			}
-			else if (bHasZeroInit)
-			{
-				FColumnManagementContextCapability::AddColumns(Environment, Target, State.ZeroInitColumns);
-			}
+			return FRowHandleArrayView(&Row, 1, FRowHandleArrayView::EFlags::IsSorted | FRowHandleArrayView::EFlags::IsUnique);
+		}
+
+		inline FRowHandleArrayView ToRowHandleArrayView(FRowHandleArrayView Rows)
+		{
+			return Rows;
+		}
+	} // namespace Private
+
+	template<typename TEnvironment, typename TTarget>
+		requires (std::is_same_v<TTarget, RowHandle> || std::is_same_v<TTarget, FRowHandleArrayView>)
+	void FColumnManagementContextCapability::AddColumns(TEnvironment& Environment, TTarget Target,
+		TConstArrayView<const UScriptStruct*> ZeroInitializedColumns, TConstArrayView<FRelationToCreate> RelationsToCreate)
+	{
+		if (RelationsToCreate.IsEmpty())
+		{
+			AddColumns(Environment, Target, ZeroInitializedColumns);
 		}
 		else
 		{
-			if (bHasData)
+			Private::ApplyColumnChangesWithRelations(Environment, Private::ToRowHandleArrayView(Target),
+				Private::FColumnOperationLists{ .ZeroInitColumns = ZeroInitializedColumns, .RelationsToCreate = RelationsToCreate });
+		}
+	}
+
+	template<typename TEnvironment, typename TTarget>
+		requires (std::is_same_v<TTarget, RowHandle> || std::is_same_v<TTarget, FRowHandleArrayView>)
+	void FColumnManagementContextCapability::AddColumns(TEnvironment& Environment, TTarget Target, TArrayView<FColumnCreationInfo> DataColumns,
+		TConstArrayView<const UScriptStruct*> ZeroInitializedColumns, TConstArrayView<FRelationToCreate> RelationsToCreate)
+	{
+		if (RelationsToCreate.IsEmpty())
+		{
+			AddColumns(Environment, Target, DataColumns, ZeroInitializedColumns);
+		}
+		else
+		{
+			Private::ApplyColumnChangesWithRelations(Environment, Private::ToRowHandleArrayView(Target),
+				Private::FColumnOperationLists
+				{
+					.DataColumns = DataColumns,
+					.ZeroInitColumns = ZeroInitializedColumns,
+					.RelationsToCreate = RelationsToCreate
+				});
+		}
+	}
+
+	template<typename TEnvironment, typename TTarget>
+		requires (std::is_same_v<TTarget, RowHandle> || std::is_same_v<TTarget, FRowHandleArrayView>)
+	void FColumnManagementContextCapability::AddRemoveColumns(TEnvironment& Environment, TTarget Target,
+		TConstArrayView<const UScriptStruct*> ZeroInitializedColumnsToAdd, TConstArrayView<const UScriptStruct*> ColumnsToRemove,
+		TConstArrayView<FRelationToLeave> RelationsToLeave, TConstArrayView<FRelationToCreate> RelationsToCreate)
+	{
+		if (!RelationsToLeave.IsEmpty() || !RelationsToCreate.IsEmpty())
+		{
+			Private::ApplyColumnChangesWithRelations(Environment, Private::ToRowHandleArrayView(Target),
+				Private::FColumnOperationLists
+				{
+					.ZeroInitColumns = ZeroInitializedColumnsToAdd,
+					.RemoveColumns = ColumnsToRemove,
+					.RelationsToLeave = RelationsToLeave,
+					.RelationsToCreate = RelationsToCreate
+				});
+		}
+		else if (!ZeroInitializedColumnsToAdd.IsEmpty())
+		{
+			AddRemoveColumns(Environment, Target, ZeroInitializedColumnsToAdd, ColumnsToRemove);
+		}
+		else if (!ColumnsToRemove.IsEmpty())
+		{
+			// Removing a relation type that isn't registered records nothing, so the list can be empty.
+			RemoveColumns(Environment, Target, ColumnsToRemove);
+		}
+	}
+
+	template<typename TEnvironment, typename TTarget>
+		requires (std::is_same_v<TTarget, RowHandle> || std::is_same_v<TTarget, FRowHandleArrayView>)
+	void FColumnManagementContextCapability::AddRemoveColumns(TEnvironment& Environment, TTarget Target,
+		TArrayView<FColumnCreationInfo> DataColumnsToAdd, TConstArrayView<const UScriptStruct*> ZeroInitializedColumnsToAdd,
+		TConstArrayView<const UScriptStruct*> ColumnsToRemove, TConstArrayView<FRelationToLeave> RelationsToLeave,
+		TConstArrayView<FRelationToCreate> RelationsToCreate)
+	{
+		if (!RelationsToLeave.IsEmpty() || !RelationsToCreate.IsEmpty())
+		{
+			Private::ApplyColumnChangesWithRelations(Environment, Private::ToRowHandleArrayView(Target),
+				Private::FColumnOperationLists
+				{
+					.DataColumns = DataColumnsToAdd,
+					.ZeroInitColumns = ZeroInitializedColumnsToAdd,
+					.RemoveColumns = ColumnsToRemove,
+					.RelationsToLeave = RelationsToLeave,
+					.RelationsToCreate = RelationsToCreate
+				});
+		}
+		else
+		{
+			AddRemoveColumns(Environment, Target, DataColumnsToAdd, ZeroInitializedColumnsToAdd, ColumnsToRemove);
+		}
+	}
+
+	namespace Private
+	{
+		// Routes a column operation to the matching AddColumns or AddRemoveColumns overload for the given environment and row target.
+		// Each flag is tested exactly once. The overloads leave and create the relations in the same operation, and fall back to the
+		// overloads without relations when there are none.
+		template<typename TEnvironment, typename TTarget>
+		void ApplyColumnChanges(TEnvironment& Environment, TTarget Target, EColumnOperationFlags Flags, const FColumnOperationLists& Lists)
+		{
+			const bool bHasData = EnumHasAnyFlags(Flags, EColumnOperationFlags::HasData);
+			const bool bHasZeroInit = EnumHasAnyFlags(Flags, EColumnOperationFlags::HasZeroInit);
+			const bool bHasRemoves = EnumHasAnyFlags(Flags, EColumnOperationFlags::HasRemoves);
+			if (bHasRemoves)
 			{
-				FColumnManagementContextCapability::AddRemoveColumns(
-					Environment, Target, State.DataColumns, State.ZeroInitColumns, State.RemoveColumns);
+				if (bHasData)
+				{
+					FColumnManagementContextCapability::AddRemoveColumns(Environment, Target, Lists.DataColumns, Lists.ZeroInitColumns,
+						Lists.RemoveColumns, Lists.RelationsToLeave, Lists.RelationsToCreate);
+				}
+				else
+				{
+					FColumnManagementContextCapability::AddRemoveColumns(
+						Environment, Target, Lists.ZeroInitColumns, Lists.RemoveColumns, Lists.RelationsToLeave, Lists.RelationsToCreate);
+				}
+			}
+			else if (bHasData)
+			{
+				FColumnManagementContextCapability::AddColumns(
+					Environment, Target, Lists.DataColumns, Lists.ZeroInitColumns, Lists.RelationsToCreate);
 			}
 			else if (bHasZeroInit)
 			{
-				FColumnManagementContextCapability::AddRemoveColumns(Environment, Target, State.ZeroInitColumns, State.RemoveColumns);
-			}
-			else
-			{
-				FColumnManagementContextCapability::RemoveColumns(Environment, Target, State.RemoveColumns);
+				FColumnManagementContextCapability::AddColumns(Environment, Target, Lists.ZeroInitColumns, Lists.RelationsToCreate);
 			}
 		}
+
+		// Routes a fully accumulated FColumnOperationState, see above.
+		template<typename TEnvironment, typename TTarget>
+		void ApplyColumnChanges(TEnvironment& Environment, TTarget Target, FColumnOperationState& State)
+		{
+			ApplyColumnChanges(Environment, Target, State.OperationFlags,
+				FColumnOperationLists
+				{
+					.DataColumns = State.DataColumns,
+					.ZeroInitColumns = State.ZeroInitColumns,
+					.RemoveColumns = State.RemoveColumns,
+					.RelationsToLeave = State.RelationsToLeave,
+					.RelationsToCreate = State.RelationsToCreate
+				});
+		}
+	} // namespace Private
+
+	// Secures the data of the target rows and of the relation rows, for scopes that hold on to it past the statement that added it.
+	inline void SecureOperationDataToScratch(FScratchBuffer& Scratch, FColumnOperationState& State)
+	{
+		SecureDataColumnsToScratch(Scratch, State.DataColumns);
+		SecureDataColumnsToScratch(Scratch, State.GetRelationRowDataColumns());
 	}
 
 	template<typename TEnvironment>
 	void FColumnManagementContextCapability::ApplyColumnOps(TEnvironment& Environment, RowHandle Row, FColumnOperationState& State)
 	{
-		ApplyColumnOpsImpl(Environment, Row, State);
+		Private::ApplyColumnChanges(Environment, Row, State);
 	}
 
 	template<typename TEnvironment>
 	void FColumnManagementContextCapability::ApplyColumnOps(TEnvironment& Environment, FRowHandleArrayView Rows, FColumnOperationState& State)
 	{
-		ApplyColumnOpsImpl(Environment, Rows, State);
+		Private::ApplyColumnChanges(Environment, Rows, State);
 	}
 
 	template<typename TEnvironment>
@@ -208,7 +332,7 @@ namespace UE::Editor::DataStorage::Queries
 		auto SecureFn = [](void* ContextPtr, FColumnOperationState& State)
 		{
 			TEnvironment* Env = static_cast<TEnvironment*>(ContextPtr);
-			SecureDataColumnsToScratch(Env->GetEnvironment()->GetScratchBuffer(), State.DataColumns);
+			SecureOperationDataToScratch(Env->GetEnvironment()->GetScratchBuffer(), State);
 		};
 		return FBuilderScope{&Environment, DispatchFn, Row, SecureFn};
 	}
@@ -224,7 +348,7 @@ namespace UE::Editor::DataStorage::Queries
 		auto SecureFn = [](void* ContextPtr, FColumnOperationState& State)
 		{
 			TEnvironment* Env = static_cast<TEnvironment*>(ContextPtr);
-			SecureDataColumnsToScratch(Env->GetEnvironment()->GetScratchBuffer(), State.DataColumns);
+			SecureOperationDataToScratch(Env->GetEnvironment()->GetScratchBuffer(), State);
 		};
 		return FBatchBuilderScope{&Environment, DispatchFn, Rows, SecureFn};
 	}

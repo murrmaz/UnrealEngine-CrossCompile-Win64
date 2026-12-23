@@ -129,6 +129,7 @@ void FLoreSourceControlModule::StartupModule()
 	LoreSourceControlProvider->RegisterWorker("BranchMerge", FGetLoreSourceControlWorker::CreateStatic(&CreateWorker<FLoreBranchMergeWorker>));
 	LoreSourceControlProvider->RegisterWorker("BranchMergePreview", FGetLoreSourceControlWorker::CreateStatic(&CreateWorker<FLoreBranchMergePreviewWorker>));
 	LoreSourceControlProvider->RegisterWorker("DownloadFile", FGetLoreSourceControlWorker::CreateStatic(&CreateWorker<FLoreDownloadFileWorker>));
+	LoreSourceControlProvider->RegisterWorker("Write", FGetLoreSourceControlWorker::CreateStatic(&CreateWorker<FLoreWriteWorker>));
 
 	// Create task support
 	LoreSourceControlTasks::Startup();

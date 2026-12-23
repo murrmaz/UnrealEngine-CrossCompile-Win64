@@ -14,6 +14,10 @@
 #include "StaticMeshResources.h"
 
 #if WITH_EDITOR
+#include "StaticMeshEditorData.h"
+#endif // #if WITH_EDITOR
+
+#if WITH_EDITOR
 bool UStaticMesh::CanBuild() const
 {
 	if (IsTemplate())
@@ -21,22 +25,24 @@ bool UStaticMesh::CanBuild() const
 		return false;
 	}
 
-	if (GetNumSourceModels() <= 0)
+	const FStaticMeshEditorData& EditorData = GetPartial<FStaticMeshEditorData>();
+
+	if (EditorData.GetNumSourceModels() <= 0)
 	{
 		UE_LOGF(LogStaticMesh, Warning, "Static mesh has no source models: %ls", *GetPathName());
 		return false;
 	}
 
-	if (GetNumSourceModels() > MAX_STATIC_MESH_LODS)
+	if (EditorData.GetNumSourceModels() > MAX_STATIC_MESH_LODS)
 	{
-		UE_LOGF(LogStaticMesh, Warning, "Cannot build LOD %d.  The maximum allowed is %d.  Skipping.", GetNumSourceModels(), MAX_STATIC_MESH_LODS);
+		UE_LOGF(LogStaticMesh, Warning, "Cannot build LOD %d.  The maximum allowed is %d.  Skipping.", EditorData.GetNumSourceModels(), MAX_STATIC_MESH_LODS);
 		return false;
 	}
 
 	// Mesh descriptions are unlikely at runtime but UStaticMesh::Build can still be called
 	if (FApp::IsGame())
 	{
-		if (!IsMeshDescriptionValid(0))
+		if (!EditorData.IsMeshDescriptionValid(0))
 		{
 			return false;
 		}

@@ -22,6 +22,7 @@
 #include "Rendering/SkeletalMeshLODImporterData.h"
 #include "Rendering/SkeletalMeshModel.h"
 #include "SkeletalMeshAttributes.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshEngineData.h"
 
 
@@ -421,7 +422,7 @@ bool FStaticToSkeletalMeshConverter::InitializeSkeletalMeshFromStaticMesh(
 	
 	// Copy the LODs and LOD settings over (as close as we can).
 	bool bFirstSourceModel = true;
-	for (const FStaticMeshSourceModel& StaticMeshSourceModel: InStaticMesh->GetSourceModels())
+	for (const FStaticMeshSourceModel& StaticMeshSourceModel: InStaticMesh->GetPartial<FStaticMeshEditorData>().GetSourceModels())
 	{
 		if (!AddLODFromStaticMeshSourceModel(
 			StaticMeshSourceModel, InSkeletalMesh, static_cast<FBoneIndexType>(BoneIndex), MeshUtilities))

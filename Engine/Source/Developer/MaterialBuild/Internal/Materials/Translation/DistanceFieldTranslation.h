@@ -10,14 +10,15 @@
 #include "MIR/MIRValues.h"
 #include "RHIShaderPlatform.h"
 
-#define UE_API ENGINE_API
+#define UE_API MATERIALBUILD_API
 
 class FMaterialEmitter;
 
 namespace MaterialTranslation
 {
 
-// Whether ShaderPlatform renders distance fields.
+// Whether ShaderPlatform renders distance fields. Reads the platform mask RenderUtilsInit fills from an initialized RHI, so it is
+// valid in the editor and the game, not in a cooker that runs without Engine.
 UE_API bool IsDistanceFieldsEnabled(EShaderPlatform ShaderPlatform);
 
 // The distance from WorldPosition (absolute double3, or camera-relative float3) to the nearest surface of the global

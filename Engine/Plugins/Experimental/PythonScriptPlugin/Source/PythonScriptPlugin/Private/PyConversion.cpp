@@ -771,7 +771,8 @@ PyObject* PythonizeStruct(UScriptStruct* Val, const ESetErrorState SetErrorState
 void EnsureWrappedBlueprintEnumType(const UEnum* EnumType)
 {
 	// Nativizing Python None yields a null enum, which IsBlueprintGeneratedEnum would not check
-	if (EnumType && PyGenUtil::IsBlueprintGeneratedEnum(EnumType))
+	// Generated on the game thread only, where a rename may be moving the type to its new name
+	if (EnumType && IsInGameThread() && PyGenUtil::IsBlueprintGeneratedEnum(EnumType))
 	{
 		FPyWrapperTypeRegistry& PyWrapperTypeRegistry = FPyWrapperTypeRegistry::Get();
 

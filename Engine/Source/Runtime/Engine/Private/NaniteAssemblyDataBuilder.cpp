@@ -12,6 +12,7 @@
 #include "NaniteDefinitions.h"
 #include "EngineLogs.h"
 #include "Rendering/SkeletalMeshModel.h"
+#include "StaticMeshEditorData.h"
 
 static void AddMaterialRemap(TArray<int32>& RemapTable, int32 LocalMaterialIndex, int32 MaterialIndex)
 {
@@ -161,20 +162,21 @@ bool FNaniteAssemblyDataBuilder::ApplyToStaticMesh(
 	}
 
 	// Get or create the mesh description
+	FStaticMeshEditorData& EditorData = TargetMesh.GetPartial<FStaticMeshEditorData>();
 	FMeshDescription* MeshDescription = nullptr;
-	if (TargetMesh.IsMeshDescriptionValid(0))
+	if (EditorData.IsMeshDescriptionValid(0))
 	{
 		// This was already a valid base mesh
-		MeshDescription = TargetMesh.GetSourceModel(0).GetOrCacheMeshDescription();
+		MeshDescription = EditorData.GetSourceModel(0).GetOrCacheMeshDescription();
 	}
 	else
 	{
-		if (TargetMesh.GetNumSourceModels() == 0)
+		if (EditorData.GetNumSourceModels() == 0)
 		{
-			TargetMesh.SetNumSourceModels(1);
+			EditorData.SetNumSourceModels(1);
 		}
 
-		MeshDescription = TargetMesh.GetSourceModel(0).CreateMeshDescription();
+		MeshDescription = EditorData.GetSourceModel(0).CreateMeshDescription();
 		
 		FStaticMeshAttributes Attributes(*MeshDescription);
 		Attributes.Register();
@@ -232,7 +234,7 @@ bool FNaniteAssemblyDataBuilder::ApplyToStaticMesh(
 	}
 
 	// Commit the mesh description
-	TargetMesh.CommitMeshDescription(0, CommitParams);
+	EditorData.CommitMeshDescription(0, CommitParams);
 
 	return true;
 }

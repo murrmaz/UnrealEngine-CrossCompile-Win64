@@ -19,6 +19,10 @@
 
 #include "Implementations/PVCarve.h"
 
+#if WITH_EDITORONLY_DATA
+#include "StaticMeshEditorData.h"
+#endif
+
 FVector FPVObjectInteraction::GetTriangleNormal(FMeshDescriptionTriangleMeshAdapter& Mesh, const int32 TID, TOptional<FVector> BaryCoords)
 {
 	if (Mesh.HasNormals() && BaryCoords.IsSet())
@@ -46,7 +50,7 @@ void FPVObjectInteraction::ObjectInteraction(FManagedArrayCollection& OutCollect
 	}
 
 #if WITH_EDITORONLY_DATA
-	const FMeshDescription* MeshDescription = ColliderMesh->GetMeshDescription(0);
+	const FMeshDescription* MeshDescription = ColliderMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0);
 	FMeshDescriptionTriangleMeshAdapter Mesh(MeshDescription);
 	UE::Geometry::TMeshAABBTree3 Octree(&Mesh);
 

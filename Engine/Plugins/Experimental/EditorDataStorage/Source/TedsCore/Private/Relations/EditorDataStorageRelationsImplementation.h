@@ -9,6 +9,9 @@
 #include "Containers/Map.h"
 #include "Mass/EntityRelations.h"
 #include "Mass/RelationManager.h"
+#include "Misc/EnumClassFlags.h"
+#include "Misc/MemStack.h"
+#include "Queries/StagedColumnRegistry.h"
 #include "UObject/StrongObjectPtr.h"
 
 struct FMassEntityManager;
@@ -17,7 +20,24 @@ struct FIntervalEncodedHierarchyMetadata;
 
 namespace UE::Editor::DataStorage
 {
+	class FEnvironment;
 	class FTableManager;
+
+	namespace Queries
+	{
+		struct FRelationToCreate;
+		struct FRelationToLeave;
+	}
+
+	/** The participants of a destroyed relation that get the relation type's changed column. */
+	enum class EStampParticipants : uint8
+	{
+		None = 0,
+		Subject = 1 << 0,
+		Object = 1 << 1,
+		Both = Subject | Object
+	};
+	ENUM_CLASS_FLAGS(EStampParticipants);
 
 	/** Maps TEDS relation types to their underlying Mass representation. */
 	class FTedsRelationAdapter final
@@ -54,7 +74,173 @@ namespace UE::Editor::DataStorage
 		void SetHasMassRelationData(RelationTypeHandle Type);
 		void ListTypes(TFunctionRef<void(RelationTypeHandle, const FName&)> Callback) const;
 
+		/**
+		 * Creates a relation between Subject and Object and returns its relation row. Returns InvalidRowHandle if either row isn't
+		 * assigned, they're the same row, or an exclusive slot is already taken. The hierarchy metadata and the changed columns are
+		 * written through Provider.
+		 */
+		RowHandle CreateRelation(FEnvironment& Environment, ICoreProvider& Provider, RelationTypeHandle Type, RowHandle Subject,
+			RowHandle Object);
+
+		/** How CreateRelations sets up the participants and the relation rows. */
+		struct FCreationParams
+		{
+			/** Columns every new relation row is created with. The data is copied, so it can be used again afterwards. */
+			TConstArrayView<FColumnCreationInfo> RelationRowDataColumns;
+			TConstArrayView<const UScriptStruct*> RelationRowZeroInitColumns;
+		};
+
+		/**
+		 * Creates a relation for each pair of a subject and an object, where either side can be a single row that's shared by every pair.
+		 * For an exclusive type a new pair replaces the one that holds the slot. The relation rows are written to OutRelationRows if
+		 * given.
+		 */
+		void CreateRelations(FEnvironment& Environment, ICoreProvider& Provider, RelationTypeHandle Type, TConstArrayView<RowHandle> Subjects,
+			TConstArrayView<RowHandle> Objects, const FCreationParams& Params, TArray<RowHandle>* OutRelationRows);
+
+		/**
+		 * Creates the relations ChangeColumns recorded between the rows and each entry's other row. The rows got the relation's tag and
+		 * changed column with the column changes applied before this, so the other row is given them here. An existing pair is kept and
+		 * gets the relation row columns as well. Rows that aren't assigned are skipped.
+		 */
+		void CreateRelations(FEnvironment& Environment, ICoreProvider& Provider, TConstArrayView<RowHandle> Rows,
+			TConstArrayView<Queries::FRelationToCreate> Relations);
+
+		/**
+		 * Destroys the relation between Subject and Object and stamps the changed columns of both participants. Returns false if there
+		 * wasn't one.
+		 */
+		bool DestroyRelation(FEnvironment& Environment, ICoreProvider& Provider, RelationTypeHandle Type, RowHandle Subject,
+			RowHandle Object);
+
+		/** A row that gets a changed column. */
+		struct FRowStamp
+		{
+			RowHandle Row;
+			const UScriptStruct* Column;
+		};
+		/** Grows into the mem stack, so it must not outlive the caller's FMemMark. */
+		using FRowStamps = TArray<FRowStamp, TInlineAllocator<8, TMemStackAllocator<>>>;
+
+		/**
+		 * Destroys the rows' relations that each entry describes, in one batch per relation type, for ChangeColumns. It applies the
+		 * rows' own changed columns with their other column changes, so those go to OutLeaveStamps, one for each role a row had a pair
+		 * in, and only the other participants are stamped here. Also works for rows that were removed in the meantime. The caller has
+		 * to hold an FMemMark, as OutLeaveStamps grows into the mem stack.
+		 */
+		void LeaveRelations(FEnvironment& Environment, ICoreProvider& Provider, TConstArrayView<RowHandle> Rows,
+			TConstArrayView<Queries::FRelationToLeave> Relations, FRowStamps& OutLeaveStamps);
+
+		/**
+		 * Sorts Stamps and calls Callback once per changed column with the rows that get it, sorted and each row once. The rows are only
+		 * valid during the call. The caller has to hold an FMemMark.
+		 */
+		static void ForEachStampedColumn(FRowStamps& Stamps,
+			TFunctionRef<void(const UScriptStruct* Column, FRowHandleArrayView Rows)> Callback);
+
+		/** A pair a leave destroys, and the participants that get their changed column for it. */
+		struct FPairToDestroy
+		{
+			RelationTypeHandle Type = InvalidRelationTypeHandle;
+			RowHandle Subject = InvalidRowHandle;
+			RowHandle Object = InvalidRowHandle;
+			EStampParticipants Stamp = EStampParticipants::None;
+			/** The pair's relation row when the caller has it, which saves looking the pair up. */
+			RowHandle RelationRow = InvalidRowHandle;
+		};
+
+		/** A relation a staged scope creates for one of its rows. */
+		struct FStagedCreation
+		{
+			RowHandle Row = InvalidRowHandle;
+			const Queries::FRelationToCreate* Relation = nullptr;
+		};
+
+		/**
+		 * The relation changes of the staged scopes, combined by PrepareStagedRelationChanges. Lives on the mem stack, so the caller keeps
+		 * an FMemMark open until ApplyStagedCreations has used it.
+		 */
+		struct FPreparedRelationChanges
+		{
+			/** Sorted by type, subject and object, each pair once. */
+			TConstArrayView<FPairToDestroy> PairsToDestroy;
+			/** Sorted so creations of the same relation are next to each other. */
+			TConstArrayView<FStagedCreation> Creations;
+		};
+
+		/**
+		 * Combines the relation changes of the staged scopes. Each row's own changes are combined first, so a later change on a row wins
+		 * over an earlier one. PendingCreations are the creations an earlier round of the same flush prepared, which haven't been
+		 * applied yet and count as staged before Records. The pairs the leaves destroy are looked up here.
+		 */
+		FPreparedRelationChanges PrepareStagedRelationChanges(FEnvironment& Environment, ICoreProvider& Provider,
+			TConstArrayView<Queries::FStagedColumnRegistry::FStagedRelationRecord> Records,
+			TConstArrayView<FStagedCreation> PendingCreations);
+
+		/**
+		 * Destroys the pairs the prepared leaves look up, before the staged column changes are applied. The participants that don't leave
+		 * get their changed column. The rows that left a pair get theirs in OutLeaveStamps instead, for the caller to stage with their
+		 * other column changes. Every pair is destroyed before any relation is created, so a leave never removes a pair that another row
+		 * staged in the same flush. The caller has to hold an FMemMark, as OutLeaveStamps grows into the mem stack.
+		 */
+		void ApplyStagedLeaves(FEnvironment& Environment, ICoreProvider& Provider, const FPreparedRelationChanges& Changes,
+			FRowStamps& OutLeaveStamps);
+
+		/**
+		 * Creates the prepared relations once the staged column changes are applied, so the rows have the relation's tag by then. Rows
+		 * that create the same relation do so in one batch.
+		 */
+		void ApplyStagedCreations(FEnvironment& Environment, ICoreProvider& Provider, const FPreparedRelationChanges& Changes);
+
 	private:
+		using FPairsToDestroy = TArray<FPairToDestroy, TInlineAllocator<8, TMemStackAllocator<>>>;
+
+		/**
+		 * Rows that get a relation type's changed columns, collected so each column is added to all of them in one change. The arrays grow
+		 * into the mem stack, so they must not outlive the caller's FMemMark.
+		 */
+		struct FRowsToStamp
+		{
+			TArray<RowHandle, TInlineAllocator<8, TMemStackAllocator<>>> Subjects;
+			TArray<RowHandle, TInlineAllocator<8, TMemStackAllocator<>>> Objects;
+		};
+
+		/**
+		 * Adds Type's changed columns to the rows in RowsToStamp, each column in one change. Sorts the arrays, which grow into the mem
+		 * stack, so the caller has to hold an FMemMark.
+		 */
+		void StampParticipants(ICoreProvider& Provider, RelationTypeHandle Type, FRowsToStamp& RowsToStamp) const;
+
+		/**
+		 * Destroys the relation between Subject and Object and adds the participants that Stamp asks for to OutRowsToStamp, for the
+		 * caller to stamp. The caller has to hold an FMemMark. Returns false if there wasn't one.
+		 */
+		bool DestroyRelation(FEnvironment& Environment, ICoreProvider& Provider, RelationTypeHandle Type, RowHandle Subject,
+			RowHandle Object, EStampParticipants Stamp, FRowsToStamp& OutRowsToStamp);
+
+		/**
+		 * Adds the pairs of Relation that Rows leave to OutPairs. The rows themselves aren't asked to be stamped, which is how DestroyPairs
+		 * tells them apart as the rows that left the pair.
+		 */
+		void CollectPairsToLeave(FMassEntityManager& EntityManager, TConstArrayView<RowHandle> Rows,
+			const Queries::FRelationToLeave& Relation, FPairsToDestroy& OutPairs) const;
+
+		/**
+		 * Destroys Pairs, which have to be sorted and merged, in one batch per relation type, and returns how many existed. The
+		 * participants each pair asks for get their changed column, each column in one change per type. With OutRowsToStamp they're
+		 * added to it instead, which only works when every pair has the same type. With OutLeaveStamps the participants a pair doesn't
+		 * ask for are the rows that left it, and they're added to it with their changed column. Needs an FMemMark from the caller, as its
+		 * arrays and both outputs grow into the mem stack.
+		 */
+		int32 DestroyPairs(FEnvironment& Environment, ICoreProvider& Provider, TConstArrayView<FPairToDestroy> Pairs,
+			FRowsToStamp* OutRowsToStamp, FRowStamps* OutLeaveStamps);
+
+		void CreateRelationForRows(FEnvironment& Environment, ICoreProvider& Provider, TConstArrayView<RowHandle> Rows,
+			const Queries::FRelationToCreate& Relation);
+
+		/** Has Mass set up its data for the type if that hasn't happened yet. */
+		void EnsureMassRelationData(FMassEntityManager& EntityManager, RelationTypeHandle Type);
+
 		struct FRegisteredType
 		{
 			FName Name;
@@ -281,6 +467,13 @@ namespace UE::Editor::DataStorage
 		 */
 		void RenumberDetachedSubtree(
 			ICoreProvider& Provider, RelationTypeHandle Type, RowHandle Subject, const FHierarchySettings* SettingsPtr);
+
+		/**
+		 * Give the descendants of a row that got a new parent the root and depth below it. Only descendants that are mapped through
+		 * the row are updated, as one with another parent takes its root and depth from that one.
+		 */
+		void UpdateDescendantRootAndDepth(
+			ICoreProvider& Provider, RelationTypeHandle Type, EHierarchyMode Mode, RowHandle Subject, RowHandle Root, int32 SubjectDepth);
 
 		// Per-type interval version counters. Starts at 1; 0 means "never stamped" (always falls back to walk).
 		TMap<RelationTypeHandle, uint32> TypeVersions;

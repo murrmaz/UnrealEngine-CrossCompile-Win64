@@ -11,6 +11,7 @@
 #include "Engine/StaticMeshSourceData.h"
 #include "Materials/Material.h"
 #include "StaticMeshAttributes.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshOperations.h"
 #include "MeshBuilder.h"
 #include "RawMesh.h"
@@ -481,9 +482,9 @@ bool FMeshDescriptionTest::ConversionTest(FAutomationTestExecutionInfo& Executio
 			}
 
 			//MeshDescription to RawMesh to MeshDescription
-			for(int32 LodIndex = 0; LodIndex < AssetMesh->GetNumSourceModels(); ++LodIndex)
+			for(int32 LodIndex = 0; LodIndex < AssetMesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels(); ++LodIndex)
 			{
-				const FMeshDescription* ReferenceAssetMesh = AssetMesh->GetMeshDescription(LodIndex);
+				const FMeshDescription* ReferenceAssetMesh = AssetMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(LodIndex);
 				if (ReferenceAssetMesh == nullptr)
 				{
 					check(LodIndex != 0);
@@ -503,17 +504,17 @@ bool FMeshDescriptionTest::ConversionTest(FAutomationTestExecutionInfo& Executio
 			}
 
 			//RawMesh to MeshDescription to RawMesh
-			for (int32 LodIndex = 0; LodIndex < AssetMesh->GetNumSourceModels(); ++LodIndex)
+			for (int32 LodIndex = 0; LodIndex < AssetMesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels(); ++LodIndex)
 			{
-				if (!AssetMesh->GetSourceModel(LodIndex).IsMeshDescriptionValid())
+				if (!AssetMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(LodIndex).IsMeshDescriptionValid())
 				{
 					check(LodIndex != 0);
 					continue;
 				}
 				FRawMesh ReferenceRawMesh;
-				AssetMesh->GetSourceModel(LodIndex).LoadRawMesh(ReferenceRawMesh);
+				AssetMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(LodIndex).LoadRawMesh(ReferenceRawMesh);
 				FRawMesh ResultRawMesh;
-				AssetMesh->GetSourceModel(LodIndex).LoadRawMesh(ResultRawMesh);
+				AssetMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(LodIndex).LoadRawMesh(ResultRawMesh);
 				//Create a temporary Mesh Description
 				FMeshDescription MeshDescription;
 				FStaticMeshAttributes(MeshDescription).Register();
@@ -560,7 +561,7 @@ bool FMeshDescriptionTest::NTBTest(FAutomationTestExecutionInfo& ExecutionInfo)
 		}
 		//Dirty the build
 		AssetMesh->BuildCacheAutomationTestGuid = FGuid::NewGuid();
-		FMeshDescription* OriginalMeshDescription = AssetMesh->GetMeshDescription(0);
+		FMeshDescription* OriginalMeshDescription = AssetMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0);
 		check(OriginalMeshDescription);
 
 		// Take a copy, so changes made by the test don't make permanent changes to the mesh description
@@ -568,7 +569,7 @@ bool FMeshDescriptionTest::NTBTest(FAutomationTestExecutionInfo& ExecutionInfo)
 		FMeshDescription MeshDescription(*OriginalMeshDescription);
 
 		FRawMesh RawMesh;
-		AssetMesh->GetSourceModel(0).LoadRawMesh(RawMesh);
+		AssetMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(0).LoadRawMesh(RawMesh);
 
 		FStaticMeshAttributes Attributes(MeshDescription);
 		const TVertexInstanceAttributesRef<FVector3f> VertexInstanceNormals = Attributes.GetVertexInstanceNormals();

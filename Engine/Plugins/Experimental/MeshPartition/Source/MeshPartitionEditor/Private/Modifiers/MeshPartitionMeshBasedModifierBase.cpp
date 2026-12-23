@@ -10,6 +10,7 @@
 #include "MeshPartitionMeshView.h"
 #include "MeshPartitionModule.h" // FCustomVersion
 #include "MeshDescriptionToDynamicMesh.h"
+#include "StaticMeshEditorData.h"
 #include "TextureResource.h"
 #include "ToolTargets/StaticMeshToolTarget.h"
 #include "PrimitiveDrawingUtils.h"
@@ -101,7 +102,7 @@ bool UMeshBasedModifierBase::CopyStaticMesh(const UStaticMesh* StaticMesh, EMesh
 	int32 LODIndexToUse = (int32)EMeshLODIdentifier::LOD0;
 	if (DesiredLOD == EMeshLODIdentifier::MaxQuality || DesiredLOD == EMeshLODIdentifier::HiResSource)
 	{
-		LODIndexToUse = StaticMesh->IsHiResMeshDescriptionValid() ? (int32)EMeshLODIdentifier::HiResSource : (int32)EMeshLODIdentifier::LOD0;
+		LODIndexToUse = StaticMesh->GetPartial<FStaticMeshEditorData>().IsHiResMeshDescriptionValid() ? (int32)EMeshLODIdentifier::HiResSource : (int32)EMeshLODIdentifier::LOD0;
 	}
 	else if (DesiredLOD == EMeshLODIdentifier::Default)
 	{
@@ -110,20 +111,20 @@ bool UMeshBasedModifierBase::CopyStaticMesh(const UStaticMesh* StaticMesh, EMesh
 	else
 	{
 		LODIndexToUse = (int32)DesiredLOD;
-		int32 MaxExistingLOD = StaticMesh->GetNumSourceModels() - 1;
+		int32 MaxExistingLOD = StaticMesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels() - 1;
 		if (LODIndexToUse > MaxExistingLOD)
 		{
 			LODIndexToUse = MaxExistingLOD;
 		}
 	}
 
-	if (!ensure(LODIndexToUse == (int32)EMeshLODIdentifier::HiResSource || StaticMesh->IsSourceModelValid(LODIndexToUse)))
+	if (!ensure(LODIndexToUse == (int32)EMeshLODIdentifier::HiResSource || StaticMesh->GetPartial<FStaticMeshEditorData>().IsSourceModelValid(LODIndexToUse)))
 	{
 		return false;
 	}
 
 	if (LODIndexToUse != (int32)EMeshLODIdentifier::HiResSource
-		&& !StaticMesh->GetSourceModel(LODIndexToUse).IsSourceModelInitialized())
+		&& !StaticMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(LODIndexToUse).IsSourceModelInitialized())
 	{
 		// This means that this was an auto-generated LOD. Attempt to get a mesh out of the render data.
 

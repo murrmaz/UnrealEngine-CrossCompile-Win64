@@ -10,7 +10,6 @@
 #include "DatasmithUtils.h"
 #include "Engine/CollisionProfile.h"
 #include "IDatasmithSceneElements.h"
-#include "Engine/StaticMeshSourceData.h"
 #include "StaticMeshEngineData.h"
 #include "StaticMeshResources.h"
 #include "Misc/Paths.h"
@@ -25,7 +24,9 @@
 #include "StaticMeshOperations.h"
 #include "UObject/Package.h"
 
-#if WITH_EDITOR
+#if WITH_EDITORONLY_DATA
+#include "Engine/StaticMeshSourceData.h"
+#include "StaticMeshEditorData.h"
 #endif
 
 namespace DatasmithRuntime
@@ -370,7 +371,7 @@ namespace DatasmithRuntime
 
 		// Extracted from FDatasmithStaticMeshImporter::SetupStaticMesh
 #if WITH_EDITOR
-		StaticMesh->SetNumSourceModels(MeshDescriptions.Num());
+		StaticMesh->GetPartial<FStaticMeshEditorData>().SetNumSourceModels(MeshDescriptions.Num());
 #endif
 
 		FillStaticMeshMaterials(MeshData, MeshDescriptions);
@@ -406,7 +407,7 @@ namespace DatasmithRuntime
 
 #if WITH_EDITOR
 		// Force the generation of UVs data with full precision in the vertex buffer
-		StaticMesh->GetSourceModel(0).BuildSettings.bUseFullPrecisionUVs = true;
+		StaticMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(0).BuildSettings.bUseFullPrecisionUVs = true;
 #endif
 
 		TArray<const FMeshDescription*> MeshDescriptionPointers;
@@ -441,7 +442,7 @@ namespace DatasmithRuntime
 		MeshDescriptions.Empty();
 
 #if WITH_EDITORONLY_DATA
-		StaticMesh->ClearMeshDescriptions();
+		StaticMesh->GetPartial<FStaticMeshEditorData>().ClearMeshDescriptions();
 #endif
 
 		check(StaticMesh->GetRenderData() && StaticMesh->GetRenderData()->IsInitialized());

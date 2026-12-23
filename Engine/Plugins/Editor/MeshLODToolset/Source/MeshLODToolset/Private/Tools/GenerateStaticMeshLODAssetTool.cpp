@@ -30,6 +30,7 @@
 
 #include "Framework/Notifications/NotificationManager.h"
 #include "Framework/Docking/TabManager.h"
+#include "StaticMeshEditorData.h"
 #include "TargetInterfaces/MaterialProvider.h"
 #include "Widgets/Notifications/SNotificationList.h"
 #include "TargetInterfaces/PrimitiveComponentBackedTarget.h"
@@ -661,7 +662,7 @@ void UGenerateStaticMeshLODAssetTool::UpdateExistingAsset()
 	// only updated HD source if we have no HD source asset. Otherwise we are overwriting with existing lowpoly LOD0.
 	bool bUpdateHDSource =
 		OutputProperties->bSaveInputAsHiResSource &&
-		(GenerateProcess->GetSourceStaticMesh()->IsHiResMeshDescriptionValid() == false);
+		(GenerateProcess->GetSourceStaticMesh()->GetPartial<FStaticMeshEditorData>().IsHiResMeshDescriptionValid() == false);
 
 	GenerateProcess->UpdateSourceAsset(bUpdateHDSource);
 	GenerateProcess->GraphEvalCriticalSection.Unlock();

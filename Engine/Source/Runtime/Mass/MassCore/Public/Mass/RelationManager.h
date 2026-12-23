@@ -20,6 +20,23 @@ namespace UE::Mass
 	struct FTypeRegistry;
 	struct FRelationManager;
 
+	/** The optional settings of FRelationManager::CreateRelationInstances. */
+	struct FRelationCreationParams
+	{
+		/**
+		 * Fragments and tags every created relation entity gets on top of the relation fragment and the relation tag, so it is
+		 * created directly in its final archetype. The fragments are default constructed.
+		 */
+		TConstArrayView<const UScriptStruct*> AdditionalRelationElements;
+		/**
+		 * Fragments and tags every subject of a created relation gets, in the same composition change as its role element. The
+		 * fragments are default constructed.
+		 */
+		TConstArrayView<const UScriptStruct*> AdditionalSubjectElements;
+		/** The same for every object of a created relation. */
+		TConstArrayView<const UScriptStruct*> AdditionalObjectElements;
+	};
+
 	struct FRelationData
 	{
 		FRelationData(const FRelationTypeTraits& InTraits);
@@ -88,7 +105,8 @@ namespace UE::Mass
 		FMassEntityHandle CreateRelationInstance(const FTypeHandle RelationTypeHandle, FMassEntityHandle Subject, FMassEntityHandle Object);
 
 		/** Creates a relation type handle with RelationType, and calls the other CreateRelationInstances implementation */
-		TArray<FMassEntityHandle> CreateRelationInstances(TNotNull<const UScriptStruct*> RelationType, TArrayView<FMassEntityHandle> Subjects, TArrayView<FMassEntityHandle> Objects);
+		TArray<FMassEntityHandle> CreateRelationInstances(TNotNull<const UScriptStruct*> RelationType, TArrayView<FMassEntityHandle> Subjects, TArrayView<FMassEntityHandle> Objects
+			, const FRelationCreationParams& Params = {});
 
 		/**
 		 * Creates valid relation instances of type RelationTypeHandle, binding Subjects and Objects
@@ -113,11 +131,42 @@ namespace UE::Mass
 		 *         binds Subjects[i] and Objects[i] as the caller's arrays read back after the call, index 0 for a broadcast side.
 		 *         Shorter than the surviving pair count when entity reservation fails part-way, which stops the run and leaves
 		 *         the pairs already wired in place; empty if nothing was created.
+		 * @param Params the additional elements, see FRelationCreationParams.
 		 */
-		UE_API TArray<FMassEntityHandle> CreateRelationInstances(const FTypeHandle RelationTypeHandle, TArrayView<FMassEntityHandle> Subjects, TArrayView<FMassEntityHandle> Objects);
+		UE_API TArray<FMassEntityHandle> CreateRelationInstances(const FTypeHandle RelationTypeHandle, TArrayView<FMassEntityHandle> Subjects, TArrayView<FMassEntityHandle> Objects
+			, const FRelationCreationParams& Params = {});
 
 		UE_API bool DestroyRelationInstance(const FTypeHandle RelationTypeHandle, const FMassEntityHandle Subject, const FMassEntityHandle Object);
 		UE_API bool DestroyRelationInstance(FMassRelationRoleInstanceHandle RelationHandle) const;
+
+		/**
+		 * Returns the relation entity of type RelationTypeHandle binding Subject and Object, or an invalid handle if there's none. Under a
+		 * Custom destruction policy a destroyed Object's entries stay, and this doesn't match one to an entity that reused its index.
+		 */
+		UE_API FMassEntityHandle FindRelationInstance(const FTypeHandle RelationTypeHandle, const FMassEntityHandle Subject, const FMassEntityHandle Object) const;
+
+		/**
+		 * Destroys the relation instances of type RelationTypeHandle that bind Subjects[i] and Objects[i]. This is synchronous API, like
+		 * DestroyRelationInstance, so it can't be called off the game thread or during mass processing. The relation entities are
+		 * destroyed in one batch when entity data can be changed synchronously, and one at a time under an observer lock that can't
+		 * deliver removals before the data goes.
+		 * The number of elements in Subjects and Objects must match. A pair without a relation instance is skipped, and a pair listed
+		 * more than once destroys its relation instance once.
+		 * @param OutDestroyed when given, holds one bit per pair afterwards, set when the pair had a relation instance.
+		 * @return the number of pairs that had a relation instance.
+		 */
+		UE_API int32 DestroyRelationInstances(const FTypeHandle RelationTypeHandle, TConstArrayView<FMassEntityHandle> Subjects
+			, TConstArrayView<FMassEntityHandle> Objects, TBitArray<>* OutDestroyed = nullptr);
+
+		/**
+		* Destroys the given relation entities of type RelationTypeHandle, for a caller that already holds them, which saves looking up
+		* each pair. The same synchronous rules as DestroyRelationInstances apply. A handle that's gone, or a relation entity that isn't
+		* built yet, is skipped, and one listed more than once is destroyed once. Every entity has to be a relation of RelationTypeHandle.
+		* @param OutDestroyed when given, holds one bit per entity afterwards, set when it was destroyed.
+		* @return the number of entities destroyed, counting a repeated one each time.
+		*/
+		UE_API int32 DestroyRelationEntities(const FTypeHandle RelationTypeHandle, TConstArrayView<FMassEntityHandle> RelationEntities
+			, TBitArray<>* OutDestroyed = nullptr);
 
 		/** Fetch all the entities that are "subjects" in instances of the given relation type, where ObjectEntity is the "object" of the relation */
 		[[nodiscard]] TArray<FMassEntityHandle> GetRelationSubjects(TNotNull<const UScriptStruct*> RelationType, const FMassEntityHandle ObjectEntity) const;
@@ -221,7 +270,8 @@ namespace UE::Mass
 		return CreatedRelationshipEntities.IsEmpty() ? FMassEntityHandle() : CreatedRelationshipEntities[0];
 	}
 
-	inline TArray<FMassEntityHandle> FRelationManager::CreateRelationInstances(TNotNull<const UScriptStruct*> RelationType, TArrayView<FMassEntityHandle> Subjects, TArrayView<FMassEntityHandle> Objects)
+	inline TArray<FMassEntityHandle> FRelationManager::CreateRelationInstances(TNotNull<const UScriptStruct*> RelationType, TArrayView<FMassEntityHandle> Subjects, TArrayView<FMassEntityHandle> Objects
+		, const FRelationCreationParams& Params)
 	{
 		const FTypeHandle RelationTypeHandle = TypeManager.GetRelationTypeHandle(RelationType);
 		if (!ensureMsgf(RelationTypeHandle.IsValid(), TEXT("%hs: Unknown relation type %s, make sure to register it first"), __FUNCTION__, *RelationType->GetName()))
@@ -229,7 +279,7 @@ namespace UE::Mass
 			return {};
 		}
 
-		return CreateRelationInstances(RelationTypeHandle, Subjects, Objects);
+		return CreateRelationInstances(RelationTypeHandle, Subjects, Objects, Params);
 	}
 
 	inline FTypeHandle FRelationManager::GetRelationTypeHandle(TNotNull<const UScriptStruct*> RelationType) const

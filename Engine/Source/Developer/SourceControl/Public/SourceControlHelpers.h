@@ -978,6 +978,38 @@ public:
 
 #if WITH_EDITOR
 	/**
+	 * Shelves the files of a pending changelist on the server; the shelved version of each file is replaced. The files stay open. Async: await the result.
+	 * The default changelist cannot be shelved; create a changelist with CreateChangelist and move the files into it with MoveFilesToChangelist first.
+	 *
+	 * @param ChangelistId The identifier of a pending changelist that has files.
+	 * @return Awaits no value. Fails when the changelist does not exist, is the default changelist or has no files, when the provider cannot shelve, or when the shelve fails for any file.
+	 */
+	UFUNCTION(meta = (PythonCallable, AICallable, AIAccessMode = "Write"))
+	static UE_API UAsyncFunctionResultVoid* ShelveChangelist(const FString& ChangelistId);
+
+	/**
+	 * Unshelves the shelved files of a pending changelist into the workspace, opening them in that changelist and reloading the loaded assets among them.
+	 * Blocks until done. Refuses, without changing anything, when an asset among them has unsaved changes (save or revert it first)
+	 * or when one of them is open for add in any changelist (revert it first).
+	 * A file open for edit is not replaced: depending on the provider, the unshelve fails or schedules a resolve
+	 * (see Resolve, ResolveMine and ResolveTheirs). To get the shelved version instead, revert the file first.
+	 *
+	 * @param ChangelistId The identifier of a pending changelist that has shelved files.
+	 * @return An already completed result with no value. Fails when the changelist does not exist or has no shelved files, when the provider cannot unshelve, when an asset has unsaved changes, when a shelved file is open for add, or when the unshelve fails for any file.
+	 */
+	UFUNCTION(meta = (PythonCallable, AICallable, AIAccessMode = "Write"))
+	static UE_API UAsyncFunctionResultVoid* UnshelveChangelist(const FString& ChangelistId);
+
+	/**
+	 * Deletes the shelved files of a pending changelist from the server. Does not change the files open in the changelist. Async: await the result.
+	 *
+	 * @param ChangelistId The identifier of a pending changelist that has shelved files.
+	 * @return Awaits no value. Fails when the changelist does not exist or has no shelved files, when the provider cannot delete shelved files, or when the delete fails for any file.
+	 */
+	UFUNCTION(meta = (PythonCallable, AICallable, AIAccessMode = "Execute"))
+	static UE_API UAsyncFunctionResultVoid* DeleteShelvedFiles(const FString& ChangelistId);
+
+	/**
 	 * Lists submitted changelists, one page at a time, in the order the provider reports them, typically newest first. Async: await the result.
 	 * To get the next page, pass the last identifier of a page as Revision.
 	 *

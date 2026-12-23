@@ -4,8 +4,9 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Rendering/NaniteResources.h"
+#include "Nanite/NaniteFixupChunk.h"
 #include "NaniteEncodeShared.h"
+#include "Rendering/NaniteResourceData.h"
 
 namespace Nanite
 {
@@ -75,5 +76,15 @@ void PerformPageInternalFixup(
 	TArray<FPackedCluster>& PackedClusters);
 
 void BuildFixupChunkData(TArray<uint8>& OutData, const FPageFixups& PageFixups, uint32 NumClusters);
+
+// The packed form of a hierarchy node child that a fixup chunk stores, as FFixupChunk::FHierarchyLocation reads it
+inline FFixupChunk::FHierarchyLocation MakeHierarchyLocation(uint32 NodeIndex, uint32 ChildIndex)
+{
+	FFixupChunk::FHierarchyLocation Location;
+	Location.ChildIndex_NodeIndex = 0;
+	SetBits(Location.ChildIndex_NodeIndex, ChildIndex, NANITE_MAX_BVH_NODE_FANOUT_BITS, 0);
+	SetBits(Location.ChildIndex_NodeIndex, NodeIndex, NANITE_MAX_NODES_PER_PRIMITIVE_BITS, NANITE_MAX_BVH_NODE_FANOUT_BITS);
+	return Location;
+}
 
 }

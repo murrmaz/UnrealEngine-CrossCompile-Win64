@@ -2,9 +2,11 @@
 // Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
 
 #include "NaniteEncode.h"
+#include "Engine/MeshNaniteSettings.h"
 #include "Nanite/NaniteMeshDataStats.h"
+#include "RenderAssetsLogs.h"
 
-#include "Rendering/NaniteResources.h"
+#include "Rendering/NaniteResourceData.h"
 #include "NaniteIntermediateResources.h"
 #include "Math/UnrealMath.h"
 #include "Algo/RandomShuffle.h"
@@ -15,6 +17,7 @@
 #include "NaniteEncodeConstrain.h"
 #include "NaniteEncodeHierarchy.h"
 #include "NaniteEncodeMaterial.h"
+#include "NaniteEncodePackedCluster.h"
 #include "NaniteEncodeFixup.h"
 #include "NaniteEncodeSkinning.h"
 #include "NaniteEncodeAssemblies.h"
@@ -135,27 +138,29 @@ static void PackBrick( FPackedBrick& PackedBrick, const FCluster::FBrick& Brick,
 
 static void PackCluster(FPackedCluster& OutCluster, const FCluster& InCluster, const FEncodingInfo& EncodingInfo, bool bHasTangents, bool bHasCurveRadius, uint32 NumTexCoords)
 {
+	using namespace PackedClusterBits;
+
 	FMemory::Memzero(OutCluster);
 
 	// 0
-	OutCluster.SetNumVerts(InCluster.Verts.Num());
-	OutCluster.SetPositionOffset(0);
-	OutCluster.SetNumTris(InCluster.NumTris);
-	OutCluster.SetIndexOffset(0);
+	SetNumVerts(OutCluster, InCluster.Verts.Num());
+	SetPositionOffset(OutCluster, 0);
+	SetNumTris(OutCluster, InCluster.NumTris);
+	SetIndexOffset(OutCluster, 0);
 	OutCluster.ColorMin = EncodingInfo.ColorMin.X | (EncodingInfo.ColorMin.Y << 8) | (EncodingInfo.ColorMin.Z << 16) | (EncodingInfo.ColorMin.W << 24);
-	OutCluster.SetColorBitsR(EncodingInfo.ColorBits.X);
-	OutCluster.SetColorBitsG(EncodingInfo.ColorBits.Y);
-	OutCluster.SetColorBitsB(EncodingInfo.ColorBits.Z);
-	OutCluster.SetColorBitsA(EncodingInfo.ColorBits.W);
-	OutCluster.SetGroupIndex(InCluster.GroupIndex);
+	SetColorBitsR(OutCluster, EncodingInfo.ColorBits.X);
+	SetColorBitsG(OutCluster, EncodingInfo.ColorBits.Y);
+	SetColorBitsB(OutCluster, EncodingInfo.ColorBits.Z);
+	SetColorBitsA(OutCluster, EncodingInfo.ColorBits.W);
+	SetGroupIndex(OutCluster, InCluster.GroupIndex);
 
 	// 1
 	OutCluster.PosStart = InCluster.QuantizedPosStart;
-	OutCluster.SetBitsPerIndex(EncodingInfo.BitsPerIndex);
-	OutCluster.SetPosPrecision(InCluster.QuantizedPosPrecision);
-	OutCluster.SetPosBitsX(InCluster.QuantizedPosBits.X);
-	OutCluster.SetPosBitsY(InCluster.QuantizedPosBits.Y);
-	OutCluster.SetPosBitsZ(InCluster.QuantizedPosBits.Z);
+	SetBitsPerIndex(OutCluster, EncodingInfo.BitsPerIndex);
+	SetPosPrecision(OutCluster, InCluster.QuantizedPosPrecision);
+	SetPosBitsX(OutCluster, InCluster.QuantizedPosBits.X);
+	SetPosBitsY(OutCluster, InCluster.QuantizedPosBits.Y);
+	SetPosBitsZ(OutCluster, InCluster.QuantizedPosBits.Z);
 
 	// 2
 	OutCluster.LODBounds				= InCluster.LODBounds;
@@ -166,8 +171,8 @@ static void PackCluster(FPackedCluster& OutCluster, const FCluster& InCluster, c
 
 	// 4
 	OutCluster.BoxBoundsExtent			= (InCluster.Bounds.Max - InCluster.Bounds.Min) * 0.5f;
-	OutCluster.SetFlags(NANITE_CLUSTER_FLAG_STREAMING_LEAF | NANITE_CLUSTER_FLAG_ROOT_LEAF);
-	OutCluster.SetNumClusterBoneInfluences(InCluster.IsVoxel() ? EncodingInfo.BoneInfluence.VoxelBoneInfluences.Num() :
+	SetFlags(OutCluster, NANITE_CLUSTER_FLAG_STREAMING_LEAF | NANITE_CLUSTER_FLAG_ROOT_LEAF);
+	SetNumClusterBoneInfluences(OutCluster, InCluster.IsVoxel() ? EncodingInfo.BoneInfluence.VoxelBoneInfluences.Num() :
 		EncodingInfo.BoneInfluence.ClusterBoneInfluences.Num());
 	
 	// 5
@@ -185,12 +190,12 @@ static void PackCluster(FPackedCluster& OutCluster, const FCluster& InCluster, c
 	}
 
 	// 6
-	OutCluster.SetBitsPerAttribute(EncodingInfo.BitsPerAttribute);
-	OutCluster.SetNormalPrecision(EncodingInfo.NormalPrecision);
-	OutCluster.SetTangentPrecision(EncodingInfo.TangentPrecision);
-	OutCluster.SetHasTangents(bHasTangents);
-	OutCluster.SetNumUVs(NumTexCoords);
-	OutCluster.SetColorMode(EncodingInfo.ColorMode);
+	SetBitsPerAttribute(OutCluster, EncodingInfo.BitsPerAttribute);
+	SetNormalPrecision(OutCluster, EncodingInfo.NormalPrecision);
+	SetTangentPrecision(OutCluster, EncodingInfo.TangentPrecision);
+	SetHasTangents(OutCluster, bHasTangents);
+	SetNumUVs(OutCluster, NumTexCoords);
+	SetColorMode(OutCluster, EncodingInfo.ColorMode);
 	OutCluster.UVBitOffsets			= UVBitOffsets;
 	OutCluster.PackedMaterialInfo	= 0;	// Filled out by WritePages
 
@@ -203,12 +208,12 @@ static void PackCluster(FPackedCluster& OutCluster, const FCluster& InCluster, c
 		// Ensure NumPointsPerCurve is a power of two, as shader code assume shift/mask operations in place of div/modulo operations
 		check(FMath::IsPowerOfTwo(NumPointsPerCurve));
 
-		OutCluster.SetNumCurves(InCluster.NumCurves);
-		OutCluster.SetNumPointsPerCurve(NumPointsPerCurve);
-		OutCluster.SetHasCurveRadius(bHasCurveRadius);
-		OutCluster.SetCurveRadiusBits(EncodingInfo.CurveRadiusBits);
-		OutCluster.SetCurveRadiusScale(EncodingInfo.CurveRadiusScale);
-		OutCluster.SetCurveFadingIndex(InCluster.CurveFadingIndex);
+		SetNumCurves(OutCluster, InCluster.NumCurves);
+		SetNumPointsPerCurve(OutCluster, NumPointsPerCurve);
+		SetHasCurveRadius(OutCluster, bHasCurveRadius);
+		SetCurveRadiusBits(OutCluster, EncodingInfo.CurveRadiusBits);
+		SetCurveRadiusScale(OutCluster, EncodingInfo.CurveRadiusScale);
+		SetCurveFadingIndex(OutCluster, InCluster.CurveFadingIndex);
 
 		// Find the most representative curve skinning index
 		uint32 CurveSkinningIndex = ~0;
@@ -229,10 +234,10 @@ static void PackCluster(FPackedCluster& OutCluster, const FCluster& InCluster, c
 				}
 			}
 		}
-		OutCluster.SetCurveSkinningIndex(CurveSkinningIndex);
+		SetCurveSkinningIndex(OutCluster, CurveSkinningIndex);
 	}
-	OutCluster.SetParentLODError(InCluster.ParentLODError);
-	OutCluster.SetParentSphereBoundRadius(InCluster.ParentSphereBoundRadius);
+	SetParentLODError(OutCluster, InCluster.ParentLODError);
+	SetParentSphereBoundRadius(OutCluster, InCluster.ParentSphereBoundRadius);
 }
 
 static int32 CalculateQuantizedPositionsUniformGrid(TArray< FCluster >& Clusters, const FMeshNaniteSettings& Settings)
@@ -665,11 +670,11 @@ static void WritePages(
 			check(IsAligned(GpuSectionOffsets.Index, 4));
 			check(IsAligned(GpuSectionOffsets.Position, 4));
 			check(IsAligned(GpuSectionOffsets.Attribute, 4));
-			PackedCluster.SetIndexOffset(GpuSectionOffsets.Index);
-			PackedCluster.SetPositionOffset(GpuSectionOffsets.Position);
-			PackedCluster.SetAttributeOffset(GpuSectionOffsets.Attribute);
-			PackedCluster.SetDecodeInfoOffset(GpuSectionOffsets.DecodeInfo);
-			PackedCluster.SetHasSkinning(bSkinnedCluster);
+			PackedClusterBits::SetIndexOffset(PackedCluster, GpuSectionOffsets.Index);
+			PackedClusterBits::SetPositionOffset(PackedCluster, GpuSectionOffsets.Position);
+			PackedClusterBits::SetAttributeOffset(PackedCluster, GpuSectionOffsets.Attribute);
+			PackedClusterBits::SetDecodeInfoOffset(PackedCluster, GpuSectionOffsets.DecodeInfo);
+			PackedClusterBits::SetHasSkinning(PackedCluster, bSkinnedCluster);
 
 			if (bSkinnedCluster)
 			{
@@ -681,8 +686,8 @@ static void WritePages(
 
 			if( Cluster.Bricks.Num() > 0 )
 			{
-				PackedCluster.SetBrickDataOffset( GpuSectionOffsets.BrickData );
-				PackedCluster.SetBrickDataNum( Cluster.Bricks.Num() );
+				PackedClusterBits::SetBrickDataOffset( PackedCluster, GpuSectionOffsets.BrickData );
+				PackedClusterBits::SetBrickDataNum( PackedCluster, Cluster.Bricks.Num() );
 
 
 				for( uint32 BrickIndex = 0; BrickIndex < (uint32)Cluster.Bricks.Num(); BrickIndex++ )
@@ -700,15 +705,15 @@ static void WritePages(
 			// No effect if unused
 			if( Cluster.ExtendedData.Num() > 0 )
 			{
-				PackedCluster.SetExtendedDataOffset( GpuSectionOffsets.ExtendedData );
-				PackedCluster.SetExtendedDataNum( Cluster.ExtendedData.Num() );
+				PackedClusterBits::SetExtendedDataOffset( PackedCluster, GpuSectionOffsets.ExtendedData );
+				PackedClusterBits::SetExtendedDataNum( PackedCluster, Cluster.ExtendedData.Num() );
 				Streams.Extended.Append( Cluster.ExtendedData );
 			}
 
 			if( Cluster.DeformationData.Num() > 0 )
 			{
 				check( IsAligned( GpuSectionOffsets.DeformationData, 4 ) );
-				PackedCluster.SetDeformationDataOffset( GpuSectionOffsets.DeformationData / 4 );
+				PackedClusterBits::SetDeformationDataOffset( PackedCluster, GpuSectionOffsets.DeformationData / 4 );
 				Streams.Deformation.Append( Cluster.DeformationData );
 			}
 
@@ -719,7 +724,7 @@ static void WritePages(
 				TArray<uint32> LocalVertReuseBatchInfo;
 				PackVertReuseBatchInfo(MakeArrayView(Cluster.MaterialRanges), LocalVertReuseBatchInfo);
 	
-				PackedCluster.SetVertResourceBatchInfo(LocalVertReuseBatchInfo, GpuSectionOffsets.VertReuseBatchInfo, Cluster.MaterialRanges.Num());
+				PackedClusterBits::SetVertResourceBatchInfo(PackedCluster, LocalVertReuseBatchInfo,GpuSectionOffsets.VertReuseBatchInfo, Cluster.MaterialRanges.Num());
 				if (Cluster.MaterialRanges.Num() > 3)
 				{
 					Streams.VertReuseBatchInfo.Append(MoveTemp(LocalVertReuseBatchInfo));
@@ -950,7 +955,7 @@ static void WritePages(
 			for (uint32 i = 0; i < Page.NumClusters; i++)
 			{
 				ClusterDiskHeaders[i].IndexDataOffset = NextOffset;
-				NextOffset += PackedClusters[i].GetNumTris() * 3;
+				NextOffset += PackedClusterBits::GetNumTris(PackedClusters[i]) * 3;
 			}
 			PageWriter.Align(sizeof(uint32));
 
@@ -988,7 +993,7 @@ static void WritePages(
 			uint32 NextOffset = StartOffset;
 			for (uint32 i = 0; i < Page.NumClusters; i++)
 			{
-				const uint32 NumVertexRefs = PackedClusters[i].GetNumVerts() - CodedVerticesPerCluster[i];
+				const uint32 NumVertexRefs = PackedClusterBits::GetNumVerts(PackedClusters[i]) - CodedVerticesPerCluster[i];
 				ClusterDiskHeaders[i].VertexRefDataOffset	= NextOffset;
 				ClusterDiskHeaders[i].NumVertexRefs			= NumVertexRefs;
 				NextOffset += NumVertexRefs;

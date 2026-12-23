@@ -22,6 +22,7 @@
 #include "Materials/MaterialInterfaceBuildData.h"
 #include "MaterialEditingLibrary.h"
 #include "Misc/ScopedSlowTask.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshEngineData.h"
 
 #define LOCTEXT_NAMESPACE "AnimToTextureEditor"
@@ -386,7 +387,7 @@ bool UAnimToTextureBPLibrary::CheckDataAsset(const UAnimToTextureDataAsset* Data
 	}
 
 	// Check StaticMesh LOD
-	if (!DataAsset->GetStaticMesh()->IsSourceModelValid(DataAsset->StaticLODIndex))
+	if (!DataAsset->GetStaticMesh()->GetPartial<FStaticMeshEditorData>().IsSourceModelValid(DataAsset->StaticLODIndex))
 	{
 		UE_LOGF(LogAnimToTextureEditor, Warning, "Invalid StaticMesh LOD Index: %i", DataAsset->StaticLODIndex);
 		return false;
@@ -420,7 +421,7 @@ bool UAnimToTextureBPLibrary::CheckDataAsset(const UAnimToTextureDataAsset* Data
 	}
 
 	// Check if UVChannel is being used by the Lightmap UV
-	const FStaticMeshSourceModel& SourceModel = DataAsset->GetStaticMesh()->GetSourceModel(DataAsset->StaticLODIndex);
+	const FStaticMeshSourceModel& SourceModel = DataAsset->GetStaticMesh()->GetPartial<FStaticMeshEditorData>().GetSourceModel(DataAsset->StaticLODIndex);
 	if (SourceModel.BuildSettings.bGenerateLightmapUVs &&
 		SourceModel.BuildSettings.DstLightmapIndex == DataAsset->UVChannel)
 	{
@@ -763,21 +764,23 @@ bool UAnimToTextureBPLibrary::SetLightMapIndex(UStaticMesh* StaticMesh, const in
 		return false;
 	}
 
-	if (!StaticMesh->IsSourceModelValid(LODIndex))
+	FStaticMeshEditorData& EditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
+
+	if (!EditorData.IsSourceModelValid(LODIndex))
 	{
 		return false;
 	}
 
 	for (int32 Index=0; Index < LightmapIndex; Index++)
 	{
-		if (LightmapIndex > StaticMesh->GetNumUVChannels(LODIndex))
+		if (LightmapIndex > EditorData.GetNumUVChannels(LODIndex))
 		{
-			StaticMesh->AddUVChannel(LODIndex);
+			EditorData.AddUVChannel(LODIndex);
 		}
 	}
 
 	// Set Build Settings
-	FStaticMeshSourceModel& SourceModel = StaticMesh->GetSourceModel(LODIndex);
+	FStaticMeshSourceModel& SourceModel = EditorData.GetSourceModel(LODIndex);
 	SourceModel.BuildSettings.bGenerateLightmapUVs = bGenerateLightmapUVs;
 	SourceModel.BuildSettings.DstLightmapIndex = LightmapIndex;
 	StaticMesh->GetPartial<FStaticMeshEngineData>().SetLightMapCoordinateIndex(LightmapIndex);
@@ -857,38 +860,38 @@ UStaticMesh* UAnimToTextureBPLibrary::ConvertSkeletalMeshToStaticMesh(USkeletalM
 			// Copy All LODs
 			if (LODIndex < 0)
 			{
-				const int32 NumSourceModels = TempMesh->GetNumSourceModels();
-				OutStaticMesh->SetNumSourceModels(NumSourceModels);
+				const int32 NumSourceModels = TempMesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels();
+				OutStaticMesh->GetPartial<FStaticMeshEditorData>().SetNumSourceModels(NumSourceModels);
 
 				for (int32 Index = 0; Index < NumSourceModels; ++Index)
 				{
 					// Get RawMesh
 					FRawMesh RawMesh;
-					TempMesh->GetSourceModel(Index).LoadRawMesh(RawMesh);
+					TempMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(Index).LoadRawMesh(RawMesh);
 
 					// Set RawMesh
-					OutStaticMesh->GetSourceModel(Index).SaveRawMesh(RawMesh);
+					OutStaticMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(Index).SaveRawMesh(RawMesh);
 				};
 			}
 
 			// Copy Single LOD
 			else
 			{
-				if (LODIndex >= TempMesh->GetNumSourceModels())
+				if (LODIndex >= TempMesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels())
 				{
 					UE_LOGF(LogAnimToTextureEditor, Warning, "Invalid Source Model Index: %i", LODIndex);
 					bGeneratedCorrectly = false;
 				}
 				else
 				{
-					OutStaticMesh->SetNumSourceModels(1);
+					OutStaticMesh->GetPartial<FStaticMeshEditorData>().SetNumSourceModels(1);
 
 					// Get RawMesh
 					FRawMesh RawMesh;
-					TempMesh->GetSourceModel(LODIndex).LoadRawMesh(RawMesh);
+					TempMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(LODIndex).LoadRawMesh(RawMesh);
 
 					// Set RawMesh
-					OutStaticMesh->GetSourceModel(0).SaveRawMesh(RawMesh);
+					OutStaticMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(0).SaveRawMesh(RawMesh);
 				}
 			}
 			
@@ -1035,7 +1038,9 @@ bool UAnimToTextureBPLibrary::CreateUVChannel(
 {
 	check(StaticMesh);
 
-	if (!StaticMesh->IsSourceModelValid(LODIndex))
+	FStaticMeshEditorData& EditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
+
+	if (!EditorData.IsSourceModelValid(LODIndex))
 	{
 		return false;
 	}
@@ -1043,21 +1048,21 @@ bool UAnimToTextureBPLibrary::CreateUVChannel(
 	// ----------------------------------------------------------------------------
 	// Get Mesh Description.
 	// This is needed for Inserting UVChannel
-	FMeshDescription* MeshDescription = StaticMesh->GetMeshDescription(LODIndex);
+	FMeshDescription* MeshDescription = EditorData.GetMeshDescription(LODIndex);
 	check(MeshDescription);
 
 	// Add New UVChannel.
-	if (UVChannelIndex == StaticMesh->GetNumUVChannels(LODIndex))
+	if (UVChannelIndex == EditorData.GetNumUVChannels(LODIndex))
 	{
-		if (!StaticMesh->InsertUVChannel(LODIndex, UVChannelIndex))
+		if (!EditorData.InsertUVChannel(LODIndex, UVChannelIndex))
 		{
 			UE_LOGF(LogAnimToTextureEditor, Warning, "Unable to Add UVChannel");
 			return false;
 		}
 	}
-	else if (UVChannelIndex > StaticMesh->GetNumUVChannels(LODIndex))
+	else if (UVChannelIndex > EditorData.GetNumUVChannels(LODIndex))
 	{
-		UE_LOGF(LogAnimToTextureEditor, Warning, "UVChannel: %i Out of Range. Number of existing UVChannels: %i", UVChannelIndex, StaticMesh->GetNumUVChannels(LODIndex));
+		UE_LOGF(LogAnimToTextureEditor, Warning, "UVChannel: %i Out of Range. Number of existing UVChannels: %i", UVChannelIndex, EditorData.GetNumUVChannels(LODIndex));
 		return false;
 	}
 
@@ -1080,7 +1085,7 @@ bool UAnimToTextureBPLibrary::CreateUVChannel(
 	SetFullPrecisionUVs(StaticMesh, LODIndex, true);
 
 	// Set UVs
-	if (StaticMesh->SetUVChannel(LODIndex, UVChannelIndex, TexCoords))
+	if (EditorData.SetUVChannel(LODIndex, UVChannelIndex, TexCoords))
 	{
 		return true;
 	}
@@ -1127,9 +1132,9 @@ void UAnimToTextureBPLibrary::SetFullPrecisionUVs(UStaticMesh* StaticMesh, int32
 {
 	check(StaticMesh);
 
-	if (StaticMesh->IsSourceModelValid(LODIndex))
+	if (StaticMesh->GetPartial<FStaticMeshEditorData>().IsSourceModelValid(LODIndex))
 	{
-		FStaticMeshSourceModel& SourceModel = StaticMesh->GetSourceModel(LODIndex);
+		FStaticMeshSourceModel& SourceModel = StaticMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(LODIndex);
 		SourceModel.BuildSettings.bUseFullPrecisionUVs = bFullPrecision;
 	}
 }

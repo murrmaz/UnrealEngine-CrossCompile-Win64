@@ -15,6 +15,10 @@
 #include "MeshDescription.h"
 #include "MeshDescriptionToDynamicMesh.h"
 
+#if WITH_EDITORONLY_DATA
+#include "StaticMeshEditorData.h"
+#endif
+
 DEFINE_LOG_CATEGORY_STATIC(LogGeometryCacheWriter, Log, All);
 
 namespace UE::GeometryCacheHelpers
@@ -535,7 +539,7 @@ namespace UE::GeometryCacheHelpers
 	{
 		FMeshDescription* MeshDescription = nullptr;
 #if WITH_EDITORONLY_DATA
-		MeshDescription = StaticMesh.GetMeshDescription(LODIndex);
+		MeshDescription = StaticMesh.GetPartial<FStaticMeshEditorData>().GetMeshDescription(LODIndex);
 #endif //WITH_EDITORONLY_DATA
 		if (!MeshDescription)
 		{

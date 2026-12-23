@@ -13,6 +13,7 @@
 #include "Engine/StaticMeshSourceData.h"
 #include "MeshDescription.h"
 #include "OverlappingCorners.h"
+#include "StaticMeshEditorData.h"
 #include "Templates/Greater.h"
 
 void UUVGenerationFlattenMappingOperation::OnExecution_Implementation(const FDataprepContext& InContext)
@@ -56,9 +57,9 @@ void UUVGenerationFlattenMappingOperation::OnExecution_Implementation(const FDat
 	// The actual work
 	auto Compute = [&](UStaticMesh* StaticMesh)
 	{
-		for (int32 LodIndex = 0; LodIndex < StaticMesh->GetNumSourceModels(); ++LodIndex)
+		for (int32 LodIndex = 0; LodIndex < StaticMesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels(); ++LodIndex)
 		{
-			if (!StaticMesh->IsMeshDescriptionValid(LodIndex))
+			if (!StaticMesh->GetPartial<FStaticMeshEditorData>().IsMeshDescriptionValid(LodIndex))
 			{
 				continue;
 			}
@@ -73,8 +74,8 @@ void UUVGenerationFlattenMappingOperation::OnExecution_Implementation(const FDat
 				}
 			}
 
-			FMeshBuildSettings& BuildSettings = StaticMesh->GetSourceModel(LodIndex).BuildSettings;
-			FMeshDescription& MeshDescription = *StaticMesh->GetMeshDescription(LodIndex);
+			FMeshBuildSettings& BuildSettings = StaticMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(LodIndex).BuildSettings;
+			FMeshDescription& MeshDescription = *StaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(LodIndex);
 
 			UUVGenerationFlattenMapping::GenerateUVs(MeshDescription, TargetChannel, BuildSettings.bRemoveDegenerates, AngleThreshold);
 		}
@@ -84,7 +85,7 @@ void UUVGenerationFlattenMappingOperation::OnExecution_Implementation(const FDat
 	TArray<UStaticMesh*> StaticMeshArray(StaticMeshes.Array());
 	Algo::SortBy(
 		StaticMeshArray,
-		[](const UStaticMesh* Mesh) { return Mesh->IsMeshDescriptionValid(0) ? Mesh->GetMeshDescription(0)->Vertices().Num() : 0; },
+		[](const UStaticMesh* Mesh) { return Mesh->GetPartial<FStaticMeshEditorData>().IsMeshDescriptionValid(0) ? Mesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0)->Vertices().Num() : 0; },
 		TGreater<>()
 	);
 

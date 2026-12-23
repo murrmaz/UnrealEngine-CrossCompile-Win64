@@ -24,7 +24,6 @@
 #include "DynamicMesh/DynamicMesh3.h"
 #include "DynamicMeshToMeshDescription.h"
 #include "Engine/StaticMesh.h"
-#include "Engine/StaticMeshSourceData.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialInstanceConstant.h"
 #include "MeshDescriptionToDynamicMesh.h"
@@ -46,9 +45,11 @@
 
 #if WITH_EDITOR
 #include "AssetUtils/Texture2DBuilder.h"
+#include "Engine/StaticMeshSourceData.h"
 #include "Materials/MaterialExpressionSparseVolumeTextureSample.h"
 #include "Materials/MaterialExpressionTextureBase.h"
 #include "Materials/MaterialExpressionTextureSample.h"
+#include "StaticMeshEditorData.h"
 #endif	  // WITH_EDITOR
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(InterchangeUSDPipeline)
@@ -1888,13 +1889,13 @@ namespace UE::InterchangeUsdPipeline::Private
 					FDynamicMeshToMeshDescription Converter;
 					// convert back to the mesh description so it's also adding the new UV set
 					// though this conversion unfortunately doesn't preserve the primvars, do we need them after all that?
-					Converter.Convert(&DynamicMesh, *StaticMeshAsset->GetMeshDescription(0));
+					Converter.Convert(&DynamicMesh, *StaticMeshAsset->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0));
 
 					// GetMeshDescription() hands out the cached mesh description, so without this the new UV set
 					// would never make it back into the bulk data that gets saved and hashed into the DDC key.
 					// The asset would then lose the UV set the baked textures are sampled with as soon as its
 					// render data had to be rebuilt
-					StaticMeshAsset->CommitMeshDescription(0);
+					StaticMeshAsset->GetPartial<FStaticMeshEditorData>().CommitMeshDescription(0);
 
 					// The factory points the lightmap UVs that the build can generate at the first free UV set, which is
 					// the one we just took for the bake. Move them over to the next one like UStaticMesh::InsertUVChannel
@@ -1902,7 +1903,7 @@ namespace UE::InterchangeUsdPipeline::Private
 					const int32 NextUVChannel = UVChannel + 1;
 					if (NextUVChannel < MAX_MESH_TEXTURE_COORDS_MD)
 					{
-						FMeshBuildSettings& BuildSettings = StaticMeshAsset->GetSourceModel(0).BuildSettings;
+						FMeshBuildSettings& BuildSettings = StaticMeshAsset->GetPartial<FStaticMeshEditorData>().GetSourceModel(0).BuildSettings;
 						if (BuildSettings.DstLightmapIndex == UVChannel)
 						{
 							BuildSettings.DstLightmapIndex = NextUVChannel;
@@ -1944,7 +1945,7 @@ namespace UE::InterchangeUsdPipeline::Private
 		/** Create a mesh description based on the one from the StaticMesh, the StaticMesh will now hold a new UV set */
 		FMeshDescription CreateMeshDescription()
 		{
-			FMeshDescription* MeshDescription = StaticMeshAsset->GetMeshDescription(0);
+			FMeshDescription* MeshDescription = StaticMeshAsset->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0);
 			FStaticMeshAttributes StaticMeshAttributes(*MeshDescription);
 
 			// The UVs we generate for the bake are unrelated to any of the UV sets that came from the file, so

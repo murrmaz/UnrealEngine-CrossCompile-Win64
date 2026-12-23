@@ -34,6 +34,7 @@
 #include "Rendering/SkeletalMeshRenderData.h"
 #include "SkinnedAssetCompiler.h"
 #include "StaticMeshAttributes.h"
+#include "StaticMeshEditorData.h"
 #include "UDynamicMesh.h"
 #include "UObject/Package.h"
 #include "UObject/StrongObjectPtr.h"
@@ -538,10 +539,10 @@ void FMeshLoad::OnImported(const FSoftObjectPath& Primary)
 		// One slot needs only the count the import cached; with several, the mesh
 		// description is read, mapping polygon groups to slots the way
 		// CopyFromImport's copy does.
-		const bool bHiRes = Static->IsHiResMeshDescriptionValid();
-		const uint32 CachedTriangles = (bHiRes ? Static->GetHiResSourceModel() : Static->GetSourceModel(0)).CacheMeshDescriptionTrianglesCount;
+		const bool bHiRes = Static->GetPartial<FStaticMeshEditorData>().IsHiResMeshDescriptionValid();
+		const uint32 CachedTriangles = (bHiRes ? Static->GetPartial<FStaticMeshEditorData>().GetHiResSourceModel() : Static->GetPartial<FStaticMeshEditorData>().GetSourceModel(0)).CacheMeshDescriptionTrianglesCount;
 		const FMeshDescription* Description = Materials.Num() < 2 ? nullptr
-			: bHiRes ? Static->GetHiResMeshDescription() : Static->GetMeshDescription(0);
+			: bHiRes ? Static->GetPartial<FStaticMeshEditorData>().GetHiResMeshDescription() : Static->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0);
 		if (Materials.Num() == 1 && CachedTriangles != MAX_uint32)
 		{
 			SlotTriangles = { int32(CachedTriangles) };
@@ -936,8 +937,8 @@ void WriteMeshOutput(UDynamicMesh* Mesh, const TArray<TObjectPtr<UMaterialInterf
 		// The .glb is exported from the render data, which the build welds. Keep it
 		// as exact as the source: full precision UVs and tangents, and no generated
 		// lightmap UV channel.
-		Static->SetNumSourceModels(1);
-		FMeshBuildSettings& Build = Static->GetSourceModel(0).BuildSettings;
+		Static->GetPartial<FStaticMeshEditorData>().SetNumSourceModels(1);
+		FMeshBuildSettings& Build = Static->GetPartial<FStaticMeshEditorData>().GetSourceModel(0).BuildSettings;
 		Build.bUseFullPrecisionUVs = true;
 		Build.bUseHighPrecisionTangentBasis = true;
 		Build.bGenerateLightmapUVs = false;

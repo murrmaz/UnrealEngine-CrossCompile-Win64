@@ -7,6 +7,7 @@
 #include "Misc/FileHelper.h"
 #include "UDynamicMesh.h"
 #include "Engine/StaticMesh.h"
+#include "StaticMeshEditorData.h"
 #include "DynamicMesh/DynamicMesh3.h"
 #include "DynamicMesh/MeshTransforms.h"
 #include "MeshDescriptionToDynamicMesh.h"
@@ -233,7 +234,7 @@ bool FMetaHumanIdentityEditorTest::RunTest(const FString& InTestCommand)
 					{
 						FMeshDescriptionToDynamicMesh GetLOD0Mesh;
 						UE::Geometry::FDynamicMesh3 GoldDataMesh;
-						const FMeshDescription* MeshDescription = GoldenConformedMesh->GetMeshDescription(0);
+						const FMeshDescription* MeshDescription = GoldenConformedMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0);
 						GetLOD0Mesh.Convert(MeshDescription, GoldDataMesh);
 
 						// Latent loading of the textures has to happen before tracking

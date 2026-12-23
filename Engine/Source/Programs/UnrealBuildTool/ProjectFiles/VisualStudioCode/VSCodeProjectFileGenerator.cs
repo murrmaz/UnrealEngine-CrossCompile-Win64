@@ -336,10 +336,11 @@ namespace UnrealBuildTool
 			public readonly UnrealTargetConfiguration Configuration;
 			public readonly CppStandardVersion CppStandard;
 			public readonly FileReference CompilerPath;
+			public readonly WindowsCompiler Compiler;
 			public readonly DirectoryReference? SysRootPath;
 			public readonly Dictionary<DirectoryReference, string> ModuleCommandLines;
 
-			public BuildTarget(string inName, TargetType inType, UnrealTargetPlatform inPlatform, UnrealTargetConfiguration inConfiguration, CppStandardVersion inCppStandard, FileReference inCompilerPath, DirectoryReference? inSysRootPath, Dictionary<DirectoryReference, string> inModulesCommandLines)
+			public BuildTarget(string inName, TargetType inType, UnrealTargetPlatform inPlatform, UnrealTargetConfiguration inConfiguration, CppStandardVersion inCppStandard, FileReference inCompilerPath, WindowsCompiler inCompiler, DirectoryReference? inSysRootPath, Dictionary<DirectoryReference, string> inModulesCommandLines)
 			{
 				Name = inName;
 				Type = inType;
@@ -347,6 +348,7 @@ namespace UnrealBuildTool
 				Configuration = inConfiguration;
 				CppStandard = inCppStandard;
 				CompilerPath = inCompilerPath;
+				Compiler = inCompiler;
 				SysRootPath = inSysRootPath;
 				ModuleCommandLines = inModulesCommandLines;
 			}
@@ -369,13 +371,31 @@ namespace UnrealBuildTool
 
 			UEBuildTarget target = model.Target;
 			bool usingClang = true;
+			bool usingMachineOptions = true;
 			FileReference compilerPath;
+			WindowsCompiler compiler = WindowsCompiler.Default;
 			DirectoryReference? sysRootPath = null;
-			if (OperatingSystem.IsWindows())
+			DirectoryReference? clangResourceDir = null;
+			if (OperatingSystem.IsWindows() && target.Platform == UnrealTargetPlatform.Win64)
+			{
+				VCEnvironment? environment = target.Rules.WindowsPlatform.Environment;
+				if (environment == null)
+				{
+					return;
+				}
+				compilerPath = environment.CompilerPath;
+				compiler = target.Rules.WindowsPlatform.Compiler;
+				usingClang = false;
+				usingMachineOptions = compiler.IsClang();
+				clangResourceDir = compiler.IsClang() ? environment.ClangResourceDir : null;
+			}
+			else if (OperatingSystem.IsWindows())
 			{
 				VCEnvironment environment = VCEnvironment.Create(WindowsPlatform.GetDefaultCompiler(null, target.Rules.WindowsPlatform.Architecture, logger, true), WindowsCompiler.Default, target.Platform, target.Rules.WindowsPlatform.Architecture, null, null, target.Rules.WindowsPlatform.WindowsSdkVersion, null, target.Rules.WindowsPlatform.bUseCPPWinRT, target.Rules.WindowsPlatform.bAllowRadLinker, target.Rules.WindowsPlatform.bAllowRadObj, logger);
 				compilerPath = environment.CompilerPath;
 				usingClang = false;
+				usingMachineOptions = false;
+				compiler = environment.Compiler;
 			}
 			else if (OperatingSystem.IsLinux())
 			{
@@ -409,24 +429,26 @@ namespace UnrealBuildTool
 			foreach (TargetModuleEnvironment moduleEnvironment in modules)
 			{
 				UEBuildModuleCPP module = moduleEnvironment.Module;
-				moduleDirectoryToCompileCommand.TryAdd(module.ModuleDirectory, GetModuleCompileCommand(moduleEnvironment.CompileEnvironment, model.GetToolchainDefines(moduleEnvironment), usingClang));
+				moduleDirectoryToCompileCommand.TryAdd(module.ModuleDirectory, GetModuleCompileCommand(moduleEnvironment.CompileEnvironment, model.GetToolchainDefines(moduleEnvironment), usingClang, usingMachineOptions, clangResourceDir));
 				if (module.Rules.CppStandard != null && module.Rules.CppStandard > cppStandard)
 				{
 					cppStandard = (CppStandardVersion)module.Rules.CppStandard;
 				}
 			}
 
-			_buildTargets.Add(new BuildTarget(target.TargetName, target.TargetType, target.Platform, target.Configuration, cppStandard, compilerPath, sysRootPath, moduleDirectoryToCompileCommand));
+			_buildTargets.Add(new BuildTarget(target.TargetName, target.TargetType, target.Platform, target.Configuration, cppStandard, compilerPath, compiler, sysRootPath, moduleDirectoryToCompileCommand));
 		}
 
 		/// <summary>
-		/// Gets the compile command of a module: its forced includes with the PCH include last, the toolchain machine options in the clang form only, the toolchain definitions and undefinitions, the module definitions and the include paths, one argument per line
+		/// Gets the compile command of a module: its forced includes with the PCH include last, the toolchain machine options if requested, the Clang resource directory if given, the toolchain definitions and undefinitions, the module definitions and the include paths, one argument per line
 		/// </summary>
 		/// <param name="moduleCompileEnvironment">The compile environment of the module</param>
 		/// <param name="toolchainDefines">The toolchain defines of the module</param>
 		/// <param name="usingClang">Whether the arguments take the clang form instead of the MSVC form</param>
+		/// <param name="usingMachineOptions">Whether the command holds the toolchain machine options</param>
+		/// <param name="clangResourceDir">The Clang resource directory of the toolchain, or null to omit it</param>
 		/// <returns>The command text</returns>
-		internal static string GetModuleCompileCommand(CppCompileEnvironment moduleCompileEnvironment, ToolchainDefines toolchainDefines, bool usingClang)
+		internal static string GetModuleCompileCommand(CppCompileEnvironment moduleCompileEnvironment, ToolchainDefines toolchainDefines, bool usingClang, bool usingMachineOptions, DirectoryReference? clangResourceDir)
 		{
 			List<FileReference> forceIncludePaths = [.. moduleCompileEnvironment.ForceIncludeFiles.Select(x => x.Location)];
 			if (moduleCompileEnvironment.PrecompiledHeaderIncludeFilename != null)
@@ -440,12 +462,16 @@ namespace UnrealBuildTool
 			{
 				commandBuilder.AppendFormat("{0} \"{1}\" {2}", usingClang ? "-include" : "/FI", forceIncludeFile.FullName, Environment.NewLine);
 			}
-			if (usingClang)
+			if (usingMachineOptions)
 			{
 				foreach (string machineOption in toolchainDefines.MachineOptions)
 				{
 					commandBuilder.AppendFormat("{0} {1}", machineOption, Environment.NewLine);
 				}
+			}
+			if (clangResourceDir != null)
+			{
+				commandBuilder.Append($"-resource-dir=\"{clangResourceDir.FullName}\" {Environment.NewLine}");
 			}
 			foreach (string definition in toolchainDefines.Definitions)
 			{
@@ -773,8 +799,9 @@ namespace UnrealBuildTool
 				outFile.BeginArray("configurations");
 				{
 					HashSet<FileReference> allSourceFiles = [];
-					Dictionary<DirectoryReference, string> allModuleCommandLines = [];
+					Dictionary<DirectoryReference, (FileReference CompilerPath, string CommandLine)> allModuleCommandLines = [];
 					FileReference? compilerPath = null;
+					WindowsCompiler compiler = WindowsCompiler.Default;
 					DirectoryReference? sysRootPath = null;
 					CppStandardVersion cppStandard = CppStandardVersion.Default;
 
@@ -793,15 +820,19 @@ namespace UnrealBuildTool
 							}
 
 							string name = String.Format("{0} {1} {2} {3} ({4})", projectTarget.Name, projectTarget.Type, buildTarget.Platform, buildTarget.Configuration, project.Name);
-							WriteConfiguration(name, project.Name, project.SourceProject.SourceFiles.Select(x => x.Reference), buildTarget.CppStandard, buildTarget.CompilerPath, buildTarget.SysRootPath, buildTarget.ModuleCommandLines, outFile, outputDirectory);
+							WriteConfiguration(name, $"{project.Name}_{projectTarget.Name}", project.SourceProject.SourceFiles.Select(x => x.Reference), buildTarget.CppStandard, buildTarget.CompilerPath, buildTarget.Compiler, buildTarget.SysRootPath, buildTarget.ModuleCommandLines.ToDictionary(x => x.Key, x => (buildTarget.CompilerPath, x.Value)), outFile, outputDirectory);
 
-							compilerPath = buildTarget.CompilerPath;
+							if (compilerPath == null)
+							{
+								compilerPath = buildTarget.CompilerPath;
+								compiler = buildTarget.Compiler;
+							}
 
 							foreach (KeyValuePair<DirectoryReference, string> pair in buildTarget.ModuleCommandLines)
 							{
 								if (!allModuleCommandLines.ContainsKey(pair.Key))
 								{
-									allModuleCommandLines[pair.Key] = pair.Value;
+									allModuleCommandLines[pair.Key] = (buildTarget.CompilerPath, pair.Value);
 								}
 							}
 
@@ -830,7 +861,7 @@ namespace UnrealBuildTool
 						defaultConfigName = "Win32";
 					}
 
-					WriteConfiguration(defaultConfigName, "Default", allSourceFiles, cppStandard, compilerPath, sysRootPath, allModuleCommandLines, outFile, outputDirectory);
+					WriteConfiguration(defaultConfigName, "Default", allSourceFiles, cppStandard, compilerPath, compiler, sysRootPath, allModuleCommandLines, outFile, outputDirectory);
 				}
 				outFile.EndArray();
 			}
@@ -839,7 +870,7 @@ namespace UnrealBuildTool
 			outFile.Write(FileReference.Combine(outputDirectory, "c_cpp_properties.json"));
 		}
 
-		private void WriteConfiguration(string name, string projectName, IEnumerable<FileReference> sourceFiles, CppStandardVersion cppStandard, FileReference? compilerPath, DirectoryReference? sysRootPath, Dictionary<DirectoryReference, string> moduleCommandLines, JsonFile outFile, DirectoryReference outputDirectory)
+		private void WriteConfiguration(string name, string compileCommandsName, IEnumerable<FileReference> sourceFiles, CppStandardVersion cppStandard, FileReference? compilerPath, WindowsCompiler compiler, DirectoryReference? sysRootPath, Dictionary<DirectoryReference, (FileReference CompilerPath, string CommandLine)> moduleCommandLines, JsonFile outFile, DirectoryReference outputDirectory)
 		{
 			outFile.BeginObject();
 
@@ -892,10 +923,7 @@ namespace UnrealBuildTool
 					break;
 			}
 
-			string compilerPrefix = _hostPlatform == UnrealTargetPlatform.Win64 ? "msvc" : "clang";
-			string archSuffix = UnrealArch.Host.Value.bIsX64 ? "x64" : "arm64";
-			// make msvc-x64, clang-arm64, etc
-			outFile.AddField("intelliSenseMode", $"{compilerPrefix}-{archSuffix}");
+			outFile.AddField("intelliSenseMode", GetIntelliSenseMode(_hostPlatform, compiler, UnrealArch.Host.Value));
 
 			if (_useVSCodeExtension)
 			{
@@ -904,12 +932,30 @@ namespace UnrealBuildTool
 
 			if (ShouldGenerateIntelliSenseData() && compilerPath != null)
 			{
-				FileReference compileCommands = FileReference.Combine(outputDirectory, String.Format("compileCommands_{0}.json", projectName));
-				WriteCompileCommands(compileCommands, sourceFiles, compilerPath, moduleCommandLines);
+				FileReference compileCommands = FileReference.Combine(outputDirectory, $"compileCommands_{compileCommandsName}.json");
+				WriteCompileCommands(compileCommands, sourceFiles, moduleCommandLines);
 				outFile.AddField("compileCommands", MakePathString(compileCommands, inAbsolute: true, forceSkipQuotes: true));
 			}
 
 			outFile.EndObject();
+		}
+
+		/// <summary>
+		/// Gets the IntelliSense mode of a C++ configuration
+		/// </summary>
+		/// <param name="hostPlatform">The host platform</param>
+		/// <param name="compiler">The Windows compiler of the target</param>
+		/// <param name="architecture">The host architecture</param>
+		/// <returns>The IntelliSense mode, such as msvc-x64, windows-clang-x64 or clang-arm64</returns>
+		internal static string GetIntelliSenseMode(UnrealTargetPlatform hostPlatform, WindowsCompiler compiler, UnrealArch architecture)
+		{
+			string compilerPrefix = "clang";
+			if (hostPlatform == UnrealTargetPlatform.Win64)
+			{
+				compilerPrefix = compiler.IsClang() ? "windows-clang" : "msvc";
+			}
+			string archSuffix = architecture.bIsX64 ? "x64" : "arm64";
+			return $"{compilerPrefix}-{archSuffix}";
 		}
 
 		private void WriteNativeTaskDeployAndroid(JsonFile outFile, ProjectData.Target target, ProjectData.BuildProduct buildProduct)
@@ -1003,7 +1049,7 @@ namespace UnrealBuildTool
 		}
 
 		private void WriteCompileCommands(FileReference compileCommandsFile, IEnumerable<FileReference> sourceFiles,
-			FileReference compilerPath, Dictionary<DirectoryReference, string> moduleCommandLines)
+			Dictionary<DirectoryReference, (FileReference CompilerPath, string CommandLine)> moduleCommandLines)
 		{
 			// this creates a compileCommands.json
 			// see VsCode Docs - https://code.visualstudio.com/docs/cpp/c-cpp-properties-schema-reference (compileCommands attribute)
@@ -1016,12 +1062,12 @@ namespace UnrealBuildTool
 				DirectoryReference responseFileDir = DirectoryReference.Combine(compileCommandsFile.Directory, compileCommandsFile.GetFileNameWithoutExtension());
 				DirectoryReference.CreateDirectory(responseFileDir);
 
-				Dictionary<DirectoryReference, FileReference?> directoryToResponseFile = [];
-				foreach (KeyValuePair<DirectoryReference, string> pair in moduleCommandLines)
+				Dictionary<DirectoryReference, (FileReference ResponseFile, FileReference CompilerPath)?> directoryToResponseFile = [];
+				foreach (KeyValuePair<DirectoryReference, (FileReference CompilerPath, string CommandLine)> pair in moduleCommandLines)
 				{
 					FileReference responseFile = FileReference.Combine(responseFileDir, String.Format("{0}.{1}.rsp", pair.Key.GetDirectoryName(), directoryToResponseFile.Count));
-					FileReference.WriteAllText(responseFile, pair.Value);
-					directoryToResponseFile.Add(pair.Key, responseFile);
+					FileReference.WriteAllText(responseFile, pair.Value.CommandLine);
+					directoryToResponseFile.Add(pair.Key, (responseFile, pair.Value.CompilerPath));
 				}
 
 				IEnumerable<FileReference> sourceFilesForClangCompilationDatabase = sourceFiles
@@ -1031,20 +1077,20 @@ namespace UnrealBuildTool
 				{
 					DirectoryReference directory = file.Directory;
 
-					FileReference? responseFile = null;
-					if (!directoryToResponseFile.TryGetValue(directory, out responseFile))
+					(FileReference ResponseFile, FileReference CompilerPath)? moduleCommand = null;
+					if (!directoryToResponseFile.TryGetValue(directory, out moduleCommand))
 					{
 						for (DirectoryReference? parentDir = directory; parentDir != null && parentDir != Unreal.RootDirectory; parentDir = parentDir.ParentDirectory)
 						{
-							if (directoryToResponseFile.TryGetValue(parentDir, out responseFile))
+							if (directoryToResponseFile.TryGetValue(parentDir, out moduleCommand))
 							{
 								break;
 							}
 						}
-						directoryToResponseFile[directory] = responseFile;
+						directoryToResponseFile[directory] = moduleCommand;
 					}
 
-					if (responseFile == null)
+					if (moduleCommand == null)
 					{
 						// no compiler command associated with the file, will happen for any file that is not a C++ file and is not an error
 						continue;
@@ -1053,8 +1099,8 @@ namespace UnrealBuildTool
 					writer.WriteObjectStart();
 					writer.WriteValue("file", MakePathString(file, inAbsolute: true, forceSkipQuotes: true));
 					writer.WriteArrayStart("arguments");
-					writer.WriteValue(MakePathString(compilerPath, inAbsolute: true, forceSkipQuotes: true));
-					writer.WriteValue($"@{MakePathString(responseFile, inAbsolute: true, forceSkipQuotes: true)}");
+					writer.WriteValue(MakePathString(moduleCommand.Value.CompilerPath, inAbsolute: true, forceSkipQuotes: true));
+					writer.WriteValue($"@{MakePathString(moduleCommand.Value.ResponseFile, inAbsolute: true, forceSkipQuotes: true)}");
 					writer.WriteArrayEnd();
 					writer.WriteValue("directory", Unreal.EngineSourceDirectory.ToString());
 					writer.WriteObjectEnd();

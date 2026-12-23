@@ -13,6 +13,7 @@
 #include "Misc/AutomationTest.h"
 #include "RenderingThread.h"
 #include "StaticMeshDescription.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshEngineData.h"
 #include "StaticMeshResources.h"
 #include "UObject/Package.h"
@@ -32,7 +33,7 @@ UStaticMesh* BuildCubeMesh(const FMeshNaniteSettings& NaniteSettings, bool bRayT
 	StaticMesh->SetNaniteSettings(NaniteSettings);
 	StaticMesh->GetRayTracingProxySettings().bEnabled = bRayTracingProxy;
 
-	StaticMesh->SetNumSourceModels(1);
+	StaticMesh->GetPartial<FStaticMeshEditorData>().SetNumSourceModels(1);
 	UStaticMeshDescription* StaticMeshDescription = UStaticMesh::CreateStaticMeshDescription();
 	const FPolygonGroupID PolygonGroupID = StaticMeshDescription->CreatePolygonGroup();
 	StaticMeshDescription->SetPolygonGroupMaterialSlotName(PolygonGroupID, MaterialSlotName);
@@ -40,13 +41,13 @@ UStaticMesh* BuildCubeMesh(const FMeshNaniteSettings& NaniteSettings, bool bRayT
 	StaticMeshDescription->CreateCube(FVector::ZeroVector, FVector(50.0), PolygonGroupID,
 		PolygonIDs[0], PolygonIDs[1], PolygonIDs[2], PolygonIDs[3], PolygonIDs[4], PolygonIDs[5]);
 
-	FMeshDescription* MeshDescription = StaticMesh->CreateMeshDescription(0);
+	FMeshDescription* MeshDescription = StaticMesh->GetPartial<FStaticMeshEditorData>().CreateMeshDescription(0);
 	*MeshDescription = StaticMeshDescription->GetMeshDescription();
 
 	UStaticMesh::FCommitMeshDescriptionParams Params;
 	Params.bUseHashAsGuid = true;
 	Params.bMarkPackageDirty = false;
-	StaticMesh->CommitMeshDescription(0, Params);
+	StaticMesh->GetPartial<FStaticMeshEditorData>().CommitMeshDescription(0, Params);
 
 	// Requesting errors keeps the build synchronous.
 	TArray<FText> Errors;

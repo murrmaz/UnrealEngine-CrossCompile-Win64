@@ -5,13 +5,13 @@
 
 #include "Cluster.h"
 #include "ClusterDAG.h"
-#include "EngineLogs.h"
 #include "Math/Box2D.h"
 #include "NaniteDefinitions.h"
+#include "RenderAssetsLogs.h"
 
 /*
  * Deformation data block, one per cluster with any, in the page's DeformationData section (dword aligned). The cluster header holds its
- * dword offset from the page start (FPackedCluster::GetDeformationDataOffset), 0 without a block.
+ * dword offset from the page start (PackedClusterBits::SetDeformationDataOffset), 0 without a block.
  *
  *   Dword 0:	Contents : 8 (NANITE_DEFORMATION_DATA_*) | ClothDataOffset : 8 (dwords from the block start, 0 without cloth data)
  *   With NANITE_DEFORMATION_DATA_UV_RECTS, 2 dwords, each MinU : 8 | MinV : 8 | MaxU : 8 | MaxV : 8 in 1/255ths of the 0 to 1 range of

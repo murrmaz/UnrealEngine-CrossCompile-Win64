@@ -7,6 +7,19 @@
 
 #if WITH_PYTHON
 
+namespace UE::Python::Private
+{
+	// Key of the object an object wrapper owner holds, null for any other owner
+	FObjectKey GetWrappedOwnerObjectKey(PyObject* InOwner)
+	{
+		if (InOwner && PyObject_TypeCheck(InOwner, &PyWrapperObjectType))
+		{
+			return FObjectKey(((FPyWrapperObject*)InOwner)->ObjectInstance);
+		}
+		return FObjectKey();
+	}
+}
+
 FPyWrapperOwnerContext::FPyWrapperOwnerContext()
 	: OwnerObject()
 	, OwnerProperty(nullptr)
@@ -16,6 +29,7 @@ FPyWrapperOwnerContext::FPyWrapperOwnerContext()
 FPyWrapperOwnerContext::FPyWrapperOwnerContext(PyObject* InOwner, const FProperty* InProp)
 	: OwnerObject(FPyObjectPtr::NewReference(InOwner))
 	, OwnerProperty(InProp)
+	, OwnerObjectKey(UE::Python::Private::GetWrappedOwnerObjectKey(GetOwnerObject()))
 {
 	checkf(!OwnerProperty || OwnerObject.IsValid(), TEXT("Owner context cannot have an owner property without an owner object"));
 }
@@ -23,6 +37,7 @@ FPyWrapperOwnerContext::FPyWrapperOwnerContext(PyObject* InOwner, const FPropert
 FPyWrapperOwnerContext::FPyWrapperOwnerContext(const FPyObjectPtr& InOwner, const FProperty* InProp)
 	: OwnerObject(InOwner)
 	, OwnerProperty(InProp)
+	, OwnerObjectKey(UE::Python::Private::GetWrappedOwnerObjectKey(GetOwnerObject()))
 {
 	checkf(!OwnerProperty || OwnerObject.IsValid(), TEXT("Owner context cannot have an owner property without an owner object"));
 }
@@ -31,6 +46,7 @@ void FPyWrapperOwnerContext::Reset()
 {
 	OwnerObject.Reset();
 	OwnerProperty = nullptr;
+	OwnerObjectKey = FObjectKey();
 }
 
 bool FPyWrapperOwnerContext::HasOwner() const
@@ -46,6 +62,11 @@ PyObject* FPyWrapperOwnerContext::GetOwnerObject() const
 const FProperty* FPyWrapperOwnerContext::GetOwnerProperty() const
 {
 	return OwnerProperty;
+}
+
+bool FPyWrapperOwnerContext::HasOwnerObjectChanged() const
+{
+	return OwnerObjectKey != UE::Python::Private::GetWrappedOwnerObjectKey(GetOwnerObject());
 }
 
 void FPyWrapperOwnerContext::AssertValidConversionMethod(const EPyConversionMethod InMethod) const

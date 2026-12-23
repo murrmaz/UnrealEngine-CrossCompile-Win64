@@ -12,6 +12,7 @@
 #include "GameFramework/WorldSettings.h"
 #include "Framework/Notifications/NotificationManager.h"
 #include "StaticMeshComponentLODInfo.h"
+#include "StaticMeshEditorData.h"
 #include "Widgets/Notifications/SNotificationList.h"
 #include "Misc/ScopedSlowTask.h"
 #include "LightmapPreviewVirtualTexture.h"
@@ -729,7 +730,7 @@ void FScene::AddGeometryInstanceFromComponent(UStaticMeshComponent* InComponent)
 	FStaticMeshInstanceRef Instance = StaticMeshInstances.Emplace(InComponent);
 	Instance->WorldBounds = InComponent->Bounds;
 	Instance->bCastShadow = InComponent->CastShadow && InComponent->bCastStaticShadow;
-	Instance->bLODsShareStaticLighting = InComponent->GetStaticMesh()->CanLODsShareStaticLighting();
+	Instance->bLODsShareStaticLighting = InComponent->GetStaticMesh()->GetPartial<FStaticMeshEditorData>().CanLODsShareStaticLighting();
 
 	RegisteredStaticMeshComponentUObjects.Add(InComponent, Instance);
 

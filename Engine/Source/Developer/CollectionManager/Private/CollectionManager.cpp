@@ -38,7 +38,7 @@ FCollectionManager::FCollectionManager()
 
 	// An asset change can change the asset at the Verse path of a collection item
 	IAssetRegistry& AssetRegistry = FModuleManager::LoadModuleChecked<FAssetRegistryModule>(AssetRegistryConstants::ModuleName).Get();
-	AssetRegistry.OnAssetsAdded().AddRaw(this, &FCollectionManager::HandleAssetsChanged);
+	AssetRegistry.OnAssetsAdded().AddRaw(this, &FCollectionManager::HandleAssetsAdded);
 	AssetRegistry.OnAssetsRemoved().AddRaw(this, &FCollectionManager::HandleAssetsRemoved);
 	AssetRegistry.OnAssetsUpdated().AddRaw(this, &FCollectionManager::HandleAssetsChanged);
 	AssetRegistry.OnAssetsUpdatedOnDisk().AddRaw(this, &FCollectionManager::HandleAssetsChanged);
@@ -628,6 +628,15 @@ bool FCollectionManager::TickFileCache(float InDeltaTime)
 	return true; // Tick again
 }
 
+void FCollectionManager::HandleAssetsAdded(TConstArrayView<FAssetData> Assets)
+{
+	HandleAssetsChanged(Assets);
+	for (const TSharedPtr<FCollectionContainer>& CollectionContainer : CollectionContainers)
+	{
+		CollectionContainer->RequestUpdateEventsForAddedAssets(Assets);
+	}
+}
+
 void FCollectionManager::HandleAssetsChanged(TConstArrayView<FAssetData> Assets)
 {
 	for (const TSharedPtr<FCollectionContainer>& CollectionContainer : CollectionContainers)
@@ -660,6 +669,7 @@ void FCollectionManager::HandleAssetRegistryFilesLoaded()
 	for (const TSharedPtr<FCollectionContainer>& CollectionContainer : CollectionContainers)
 	{
 		CollectionContainer->RequestVersePathItemsWithNoAssetUpdate();
+		CollectionContainer->RequestUpdateEventsForObjectPathItems();
 	}
 }
 

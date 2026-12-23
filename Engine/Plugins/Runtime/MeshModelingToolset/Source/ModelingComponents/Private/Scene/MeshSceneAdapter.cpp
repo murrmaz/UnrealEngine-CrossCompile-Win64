@@ -27,12 +27,16 @@
 #include "Components/StaticMeshComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
-#include "Engine/StaticMeshSourceData.h"
 #include "MaterialDomain.h"
 #include "Materials/Material.h"
 
 #include "Async/ParallelFor.h"
 #include "UObject/Package.h"
+
+#if WITH_EDITOR
+#include "Engine/StaticMeshSourceData.h"
+#include "StaticMeshEditorData.h"
+#endif
 
 using namespace UE::Geometry;
 
@@ -1123,7 +1127,7 @@ public:
 		if (CachedSourceMeshDescription != nullptr)
 		{
 			CachedSourceMeshDescription = nullptr;
-			StaticMesh->ClearMeshDescriptions();
+			StaticMesh->GetPartial<FStaticMeshEditorData>().ClearMeshDescriptions();
 		}
 #endif
 	}
@@ -1132,9 +1136,9 @@ public:
 	virtual TUniquePtr<FMeshDescriptionTriangleMeshSurfaceAdapter> MakeMeshAdapter(const FMeshSceneAdapterBuildOptions& BuildOptions) override
 	{
 #if WITH_EDITOR
-		CachedSourceMeshDescription = StaticMesh->GetMeshDescription(LODIndex);
+		CachedSourceMeshDescription = StaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(LODIndex);
 		TUniquePtr<FMeshDescriptionTriangleMeshSurfaceAdapter> SurfaceAdapter = MakeUnique<FMeshDescriptionTriangleMeshSurfaceAdapter>(CachedSourceMeshDescription, StaticMesh, BuildOptions.bOnlySurfaceMaterials);
-		const FMeshBuildSettings& LODBuildSettings = StaticMesh->GetSourceModel(LODIndex).BuildSettings;
+		const FMeshBuildSettings& LODBuildSettings = StaticMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(LODIndex).BuildSettings;
 		SurfaceAdapter->SetBuildScale(LODBuildSettings.BuildScale3D, false);
 		return SurfaceAdapter;
 #else
@@ -1199,7 +1203,7 @@ public:
 
 #if WITH_EDITOR
 			// dump mesh description memory
-			StaticMesh->ClearMeshDescriptions();
+			StaticMesh->GetPartial<FStaticMeshEditorData>().ClearMeshDescriptions();
 #endif
 
 			FColliderMesh::FBuildOptions ColliderBuildOptions;
@@ -1327,9 +1331,9 @@ public:
 		SplineMeshComponent->PropagateSplineDeformationToMesh(DeformedSourceMeshDescription);
 
 		TUniquePtr<FMeshDescriptionTriangleMeshSurfaceAdapter> SurfaceAdapter = MakeUnique<FMeshDescriptionTriangleMeshSurfaceAdapter>(&DeformedSourceMeshDescription, StaticMesh, BuildOptions.bOnlySurfaceMaterials);
-		if (ShouldApplyBuildScale() && StaticMesh->IsSourceModelValid(LODIndex))
+		if (ShouldApplyBuildScale() && StaticMesh->GetPartial<FStaticMeshEditorData>().IsSourceModelValid(LODIndex))
 		{
-			const FMeshBuildSettings& LODBuildSettings = StaticMesh->GetSourceModel(LODIndex).BuildSettings;
+			const FMeshBuildSettings& LODBuildSettings = StaticMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(LODIndex).BuildSettings;
 			SurfaceAdapter->SetBuildScale(LODBuildSettings.BuildScale3D, false);
 		}
 		return SurfaceAdapter;
@@ -1348,7 +1352,7 @@ class FSplineStaticMeshSourceDataSpatialWrapper : public FSplineStaticMeshSpatia
 	virtual void InitializeSourceMeshDescription() override
 	{
 #if WITH_EDITOR
-		StaticMesh->CloneMeshDescription(LODIndex, DeformedSourceMeshDescription);
+		StaticMesh->GetPartial<FStaticMeshEditorData>().CloneMeshDescription(LODIndex, DeformedSourceMeshDescription);
 #endif
 	}
 

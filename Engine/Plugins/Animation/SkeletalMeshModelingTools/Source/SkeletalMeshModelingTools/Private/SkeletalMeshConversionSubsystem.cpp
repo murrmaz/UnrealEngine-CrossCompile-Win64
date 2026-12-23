@@ -15,6 +15,7 @@
 #include "Materials/MaterialInterface.h"
 #include "Misc/PackageName.h"
 #include "ReferenceSkeleton.h"
+#include "StaticMeshEditorData.h"
 #include "UObject/Package.h"
 #include "UObject/Stack.h"
 #include "UObject/StrongObjectPtr.h"
@@ -241,7 +242,7 @@ FSkeletalMeshConversionResult USkeletalMeshConversionSubsystem::ConvertStaticMes
 		return {};
 	}
 	constexpr int32 FirstLODIndex = 0;
-	if (StaticMesh->GetNumSourceModels() == 0 || !StaticMesh->IsMeshDescriptionValid(FirstLODIndex))
+	if (StaticMesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels() == 0 || !StaticMesh->GetPartial<FStaticMeshEditorData>().IsMeshDescriptionValid(FirstLODIndex))
 	{
 		RaiseError(ErrorCode::InvalidArgument, TEXT("StaticMesh"), TEXT("The static mesh has no source geometry to convert."));
 		return {};

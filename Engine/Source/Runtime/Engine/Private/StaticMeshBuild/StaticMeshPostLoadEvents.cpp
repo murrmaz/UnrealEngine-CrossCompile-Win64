@@ -26,6 +26,7 @@
 #include "RawMesh.h"
 #include "RHI.h"
 #include "StaticMeshBuild/StaticMeshDerivedDataKey.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshEngineData.h"
 #include "StaticMeshResources.h"
 #include "Tasks/Task.h"
@@ -161,6 +162,7 @@ void FStaticMeshBuildEvents::CheckForMissingShaderModels()
 void FStaticMeshBuildEvents::BeginPostLoad(FStaticMeshPostLoadContext& Context)
 {
 	UStaticMesh& Mesh = GetOwner();
+	FStaticMeshEditorData& EditorData = Mesh.GetPartial<FStaticMeshEditorData>();
 
 	// Make sure every static FString's are built and cached on the main thread
 	// before trying to access it from multiple threads
@@ -176,7 +178,7 @@ void FStaticMeshBuildEvents::BeginPostLoad(FStaticMeshPostLoadContext& Context)
 
 	FMeshBudgetProjectSettingsUtils::SetLodGroupForStaticMesh(&Mesh);
 
-	if (Mesh.GetNumSourceModels() > 0)
+	if (EditorData.GetNumSourceModels() > 0)
 	{
 		static const auto CVar = IConsoleManager::Get().FindTConsoleVariableDataInt(TEXT("r.GenerateMeshDistanceFields"));
 
@@ -192,7 +194,7 @@ void FStaticMeshBuildEvents::BeginPostLoad(FStaticMeshPostLoadContext& Context)
 				}
 			}
 
-			UStaticMesh* DistanceFieldReplacementMesh = Mesh.GetSourceModel(0).BuildSettings.DistanceFieldReplacementMesh;
+			UStaticMesh* DistanceFieldReplacementMesh = EditorData.GetSourceModel(0).BuildSettings.DistanceFieldReplacementMesh;
 
 			if (DistanceFieldReplacementMesh)
 			{
@@ -207,27 +209,27 @@ void FStaticMeshBuildEvents::BeginPostLoad(FStaticMeshPostLoadContext& Context)
 		// Needs to happen before 'CacheDerivedData'
 		if (Mesh.GetLinkerUEVersion() < VER_UE4_BUILD_SCALE_VECTOR)
 		{
-			int32 NumLODs = Mesh.GetNumSourceModels();
+			int32 NumLODs = EditorData.GetNumSourceModels();
 			for (int32 LODIndex = 0; LODIndex < NumLODs; ++LODIndex)
 			{
-				FStaticMeshSourceModel& SrcModel = Mesh.GetSourceModel(LODIndex);
+				FStaticMeshSourceModel& SrcModel = EditorData.GetSourceModel(LODIndex);
 				SrcModel.BuildSettings.BuildScale3D = FVector(SrcModel.BuildSettings.BuildScale_DEPRECATED);
 			}
 		}
 
 		if (Mesh.GetLinkerUEVersion() < VER_UE4_LIGHTMAP_MESH_BUILD_SETTINGS)
 		{
-			for (int32 i = 0; i < Mesh.GetNumSourceModels(); i++)
+			for (int32 i = 0; i < EditorData.GetNumSourceModels(); i++)
 			{
-				Mesh.GetSourceModel(i).BuildSettings.bGenerateLightmapUVs = false;
+				EditorData.GetSourceModel(i).BuildSettings.bGenerateLightmapUVs = false;
 			}
 		}
 
 		if (Mesh.GetLinkerUEVersion() < VER_UE4_MIKKTSPACE_IS_DEFAULT)
 		{
-			for (int32 i = 0; i < Mesh.GetNumSourceModels(); ++i)
+			for (int32 i = 0; i < EditorData.GetNumSourceModels(); ++i)
 			{
-				Mesh.GetSourceModel(i).BuildSettings.bUseMikkTSpace = true;
+				EditorData.GetSourceModel(i).BuildSettings.bUseMikkTSpace = true;
 			}
 		}
 
@@ -236,16 +238,16 @@ void FStaticMeshBuildEvents::BeginPostLoad(FStaticMeshPostLoadContext& Context)
 			FRawMesh TempRawMesh;
 			uint32 TotalIndexCount = 0;
 
-			for (int32 i = 0; i < Mesh.GetNumSourceModels(); ++i)
+			for (int32 i = 0; i < EditorData.GetNumSourceModels(); ++i)
 			{
 				// At this stage in loading, we have not yet converted a legacy asset's RawMesh to MeshDescription,
 				// so access RawMesh directly instead of through the FStaticMeshSourceModel API,
 				// because we don't want to perform an automatic conversion to MeshDescription at this point -
 				// this will be done below in CacheDerivedData().
 				// This is a path for legacy assets.
-				if (!Mesh.GetSourceModel(i).RawMeshBulkData->IsEmpty())
+				if (!EditorData.GetSourceModel(i).RawMeshBulkData->IsEmpty())
 				{
-					Mesh.GetSourceModel(i).RawMeshBulkData->LoadRawMesh(TempRawMesh);
+					EditorData.GetSourceModel(i).RawMeshBulkData->LoadRawMesh(TempRawMesh);
 					TotalIndexCount += TempRawMesh.WedgeIndices.Num();
 				}
 			}
@@ -254,7 +256,7 @@ void FStaticMeshBuildEvents::BeginPostLoad(FStaticMeshPostLoadContext& Context)
 		// The LODGroup update on load must happen before CacheDerivedData so we don't have to rebuild it after
 		if (UE::StaticMesh::Private::GUpdateMeshLODGroupSettingsAtLoad && Mesh.GetLODGroup() != NAME_None)
 		{
-			Mesh.SetLODGroup(Mesh.GetLODGroup());
+			EditorData.SetLODGroup(Mesh.GetLODGroup());
 		}
 
 		// The async part of the load may build the mesh, which uses these modules, and modules can only be loaded on the
@@ -576,7 +578,7 @@ void FStaticMeshBuildEvents::FinishExecutePostLoad(FStaticMeshPostLoadContext& C
 	Mesh.ReleaseAsyncProperty(EStaticMeshAsyncProperties::StaticMaterials);
 
 	// Release cached mesh descriptions until they are loaded on demand
-	Mesh.ClearMeshDescriptions();
+	Mesh.GetPartial<FStaticMeshEditorData>().ClearMeshDescriptions();
 
 	if (Mesh.GetPartial<FStaticMeshEngineData>().GetNavCollision())
 	{

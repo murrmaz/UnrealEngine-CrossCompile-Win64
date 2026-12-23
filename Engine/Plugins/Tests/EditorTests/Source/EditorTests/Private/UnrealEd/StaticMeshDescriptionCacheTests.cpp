@@ -18,6 +18,7 @@
 #include "StaticMeshAttributes.h"
 #include "StaticMeshDescription.h"
 #include "StaticMeshDescriptionCache.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshOperations.h"
 #include "UObject/Package.h"
 
@@ -42,7 +43,7 @@ UStaticMesh* CreateTestStaticMesh()
 	UStaticMesh* StaticMesh = NewObject<UStaticMesh>(GetTransientPackage(), NAME_None, RF_Transient);
 	StaticMesh->GetStaticMaterials().Add(FStaticMaterial(UMaterial::GetDefaultMaterial(MD_Surface), MaterialSlotName, MaterialSlotName));
 
-	StaticMesh->SetNumSourceModels(1);
+	StaticMesh->GetPartial<FStaticMeshEditorData>().SetNumSourceModels(1);
 	UStaticMeshDescription* StaticMeshDescription = UStaticMesh::CreateStaticMeshDescription();
 	const FPolygonGroupID PolygonGroupID = StaticMeshDescription->CreatePolygonGroup();
 	StaticMeshDescription->SetPolygonGroupMaterialSlotName(PolygonGroupID, MaterialSlotName);
@@ -50,7 +51,7 @@ UStaticMesh* CreateTestStaticMesh()
 	StaticMeshDescription->CreateCube(FVector::ZeroVector, FVector(50.0), PolygonGroupID,
 		PolygonIDs[0], PolygonIDs[1], PolygonIDs[2], PolygonIDs[3], PolygonIDs[4], PolygonIDs[5]);
 
-	FMeshDescription* MeshDescription = StaticMesh->CreateMeshDescription(0);
+	FMeshDescription* MeshDescription = StaticMesh->GetPartial<FStaticMeshEditorData>().CreateMeshDescription(0);
 	*MeshDescription = StaticMeshDescription->GetMeshDescription();
 
 	return StaticMesh;
@@ -61,7 +62,7 @@ void CommitWithHashAsGuid(UStaticMesh* StaticMesh)
 	UStaticMesh::FCommitMeshDescriptionParams Params;
 	Params.bUseHashAsGuid = true;
 	Params.bMarkPackageDirty = false;
-	StaticMesh->CommitMeshDescription(0, Params);
+	StaticMesh->GetPartial<FStaticMeshEditorData>().CommitMeshDescription(0, Params);
 }
 
 } // namespace UE::Private::StaticMeshDescriptionCacheTest
@@ -74,7 +75,7 @@ bool FStaticMeshDescriptionCacheRecordTest::RunTest(const FString& Parameters)
 	UStaticMesh* StaticMesh = CreateTestStaticMesh();
 	CommitWithHashAsGuid(StaticMesh);
 
-	FStaticMeshSourceModel& SourceModel = StaticMesh->GetSourceModel(0);
+	FStaticMeshSourceModel& SourceModel = StaticMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(0);
 	FMeshDescriptionBulkData* BulkData = SourceModel.GetMeshDescriptionBulkData();
 	UTEST_NOT_NULL(TEXT("Mesh description bulk data"), BulkData);
 
@@ -86,7 +87,7 @@ bool FStaticMeshDescriptionCacheRecordTest::RunTest(const FString& Parameters)
 	UTEST_TRUE(TEXT("Cache id is stable across identical recommits"), BulkData->GetUnversionedCacheId() == CacheId);
 
 	{
-		FMeshDescription* MeshDescription = StaticMesh->GetMeshDescription(0);
+		FMeshDescription* MeshDescription = StaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0);
 		UTEST_NOT_NULL(TEXT("Cached mesh description"), MeshDescription);
 		TVertexAttributesRef<FVector3f> VertexPositions = FStaticMeshAttributes(*MeshDescription).GetVertexPositions();
 		VertexPositions[FVertexID(0)] += FVector3f(1.0f, 0.0f, 0.0f);
@@ -148,7 +149,7 @@ bool FStaticMeshDescriptionCacheRecordTest::RunTest(const FString& Parameters)
 	Reader << RoundTrippedMeshDescription;
 	UTEST_FALSE(TEXT("Round-tripped mesh description is not empty"), RoundTrippedMeshDescription.IsEmpty());
 
-	const FMeshDescription* SourceMeshDescription = StaticMesh->GetMeshDescription(0);
+	const FMeshDescription* SourceMeshDescription = StaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0);
 	UTEST_NOT_NULL(TEXT("Source mesh description"), SourceMeshDescription);
 	UTEST_EQUAL(TEXT("Triangle count round-trips"), RoundTrippedMeshDescription.Triangles().Num(), SourceMeshDescription->Triangles().Num());
 	UTEST_EQUAL(TEXT("Vertex count round-trips"), RoundTrippedMeshDescription.Vertices().Num(), SourceMeshDescription->Vertices().Num());

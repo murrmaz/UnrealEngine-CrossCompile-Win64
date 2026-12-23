@@ -7,19 +7,23 @@
 
 #include "Algo/Compare.h"
 #include "Algo/NoneOf.h"
-#include "Algo/StableSort.h"
 #include "Async/ParallelFor.h"
 #include "Async/UniqueLock.h"
 #include "AutoRTFM.h"
+#include "DataStorage/Features.h"
+#include "DataStorage/RowHandle.h"
+#include "DataStorage/RowSort.h"
 #include "Elements/Framework/ColumnOperationBuilder.h"
+#include "Elements/Interfaces/TypedElementDataStorageInterface.h"
 #include "HAL/IConsoleManager.h"
 #include "HAL/PlatformTLS.h"
 #include "Mass/EntityUtils.h"
+#include "Misc/MemStack.h"
 #include "Queries/QueryContextCapabilities/ColumnManagement.h"
 #include "Queries/QueryContextCapabilities/ColumnOperations.h"
 #include "ProfilingDebugging/CountersTrace.h"
-#include "Templates/Sorting.h"
 #include "TypedElementDatabaseCommandBuffer.h"
+#include "TypedElementDatabaseEnvironment.h"
 #include "TypedElementDatabaseScratchBuffer.h"
 #include "TypedElementDataStorageProfilingMacros.h"
 
@@ -27,11 +31,6 @@ static TAutoConsoleVariable<int32> CVarStagedColumnRegistryBatchThreshold(
 	TEXT("TEDS.Feature.StagedColumnRegistry.BatchThreshold"), 8,
 	TEXT("Minimum number of pending rows in FStagedColumnRegistry before FlushAll uses batch "
 		"composition change. Below this threshold the per-row path is used instead."));
-
-static TAutoConsoleVariable<int32> CVarStagedColumnRegistryRadixSortThreshold(
-	TEXT("TEDS.Feature.StagedColumnRegistry.RadixSortThreshold"), 256,
-	TEXT("Minimum number of staged row records in FStagedColumnRegistry before FlushAll sorts them with a radix sort. Below this "
-		"threshold a stable comparison sort is used instead, which avoids the radix sort's fixed setup cost."));
 
 TRACE_DECLARE_INT_COUNTER(COUNTER_StagedColumnRegistry_FlushAllEntries, TEXT("TedsCore/StagedColumnRegistry/FlushAll/Entries"));
 
@@ -117,6 +116,7 @@ namespace UE::Editor::DataStorage::Queries
 	{
 		static_assert(sizeof(FRecordBlock) <= RecordBlockSize);
 		static_assert(sizeof(FRecordBlock) <= FScratchBuffer::MaxAllocationSize());
+		static_assert(sizeof(FRelationRecordBlock) <= RecordBlockSize);
 		checkf(FPlatformTLS::IsValidTlsSlot(TlsSlot), TEXT("FStagedColumnRegistry could not allocate a TLS slot."));
 	}
 
@@ -135,6 +135,7 @@ namespace UE::Editor::DataStorage::Queries
 		Record.ZeroInitColumns = CopyColumnTypesToScratch(Scratch, Ops.ZeroInitColumns);
 		Record.RemoveColumns = CopyColumnTypesToScratch(Scratch, Ops.RemoveColumns);
 		Record.OperationFlags = Ops.OperationFlags;
+		Record.bOverridesRemovals = false;
 	}
 
 	void FStagedColumnRegistry::Stage(FScratchBuffer& Scratch, FRowHandleArrayView Rows, const FColumnOperationState& Ops)
@@ -155,6 +156,33 @@ namespace UE::Editor::DataStorage::Queries
 			Record.ZeroInitColumns = CopyColumnTypesToScratch(Scratch, Ops.ZeroInitColumns);
 			Record.RemoveColumns = CopyColumnTypesToScratch(Scratch, Ops.RemoveColumns);
 			Record.OperationFlags = Ops.OperationFlags;
+			Record.bOverridesRemovals = false;
+		}
+	}
+
+	void FStagedColumnRegistry::StageLeaveStamp(FScratchBuffer& Scratch, FRowHandleArrayView Rows, const UScriptStruct* Column)
+	{
+		FStagedRecord& Record = AddRecord(Scratch);
+		Record.Rows = CopyRowHandlesToScratch(Scratch, Rows);
+		Record.DataColumns = {};
+		Record.ZeroInitColumns = CopyColumnTypesToScratch(Scratch, MakeConstArrayView(&Column, 1));
+		Record.RemoveColumns = {};
+		Record.SingleRow = InvalidRowHandle;
+		Record.OperationFlags = EColumnOperationFlags::HasZeroInit;
+		Record.bOverridesRemovals = true;
+	}
+
+	void FStagedColumnRegistry::StageRelations(FScratchBuffer& Scratch, TConstArrayView<RowHandle> Rows,
+		TConstArrayView<FRelationToLeave> RelationsToLeave, TConstArrayView<FRelationToCreate> RelationsToCreate)
+	{
+		if (!Rows.IsEmpty() && (!RelationsToLeave.IsEmpty() || !RelationsToCreate.IsEmpty()))
+		{
+			AddRelationRecord(Scratch) = FStagedRelationRecord
+			{
+				.Rows = Rows,
+				.RelationsToLeave = RelationsToLeave,
+				.RelationsToCreate = RelationsToCreate
+			};
 		}
 	}
 
@@ -167,16 +195,86 @@ namespace UE::Editor::DataStorage::Queries
 			[](const TUniquePtr<FThreadStandIn>& StandIn)
 			{
 				// A block kept from the previous flush stays empty until the thread stages again.
-				return StandIn->NewestBlock != nullptr && StandIn->NewestBlock->Num > 0;
+				return (StandIn->NewestBlock != nullptr && StandIn->NewestBlock->Num > 0)
+					|| (StandIn->NewestRelationBlock != nullptr && StandIn->NewestRelationBlock->Num > 0);
 			});
 	}
 
-	void FStagedColumnRegistry::FlushAll(
-		FMassEntityManager& EntityManager, Legacy::FCommandBuffer& DeferredCommands, FScratchBuffer& Scratch)
+	void FStagedColumnRegistry::FlushAll(FEnvironment& Environment, FScratchBuffer& Scratch)
 	{
 		// FlushAll runs on the game thread outside phase execution, reached through FEnvironment::FlushDeferred when the
 		// outermost call scope closes, at phase finalization and at the end of the update cycle.
 		checkf(IsInGameThread(), TEXT("FStagedColumnRegistry::FlushAll has to be called from the game thread."));
+
+		// The staged scopes leave their relations before the staged column changes are applied and create them afterwards, so the rows
+		// have the relation's tag by then. Changes that observers stage while the relations are left are collected with the staged
+		// column changes of this pass. Changes staged after that wait for the next pass of the flush loop. The relation records and the
+		// prepared relation changes live on the mem stack until they're applied.
+		FMemMark Mark(FMemStack::Get());
+		TConstArrayView<FStagedRelationRecord> RelationRecords = TakeRelationRecords();
+		// The lookup only fails after the data storage is unregistered at shutdown, and the relation changes are dropped then.
+		ICoreProvider* Provider = !RelationRecords.IsEmpty() ? GetMutableDataStorageFeature<ICoreProvider>(StorageFeatureName) : nullptr;
+		FTedsRelationAdapter& RelationAdapter = Environment.GetRelationAdapter();
+		// The relation changes prepared for this flush. Each round below combines the creations of the rounds before it with its own
+		// changes, so the last round's result holds every creation to apply. Most flushes have one round.
+		FTedsRelationAdapter::FPreparedRelationChanges RelationChanges;
+		// The staged column changes give the rows and the other rows of the new pairs their changed columns, so one observer lock
+		// holds those notifications until the pairs exist, as a direct column change with relations does. Only additive
+		// notifications are held.
+		TSharedPtr<FMassObserverManager::FObserverLock> ObserverLock;
+		if (Provider)
+		{
+			ObserverLock = Environment.GetMassEntityManager().GetOrMakeObserversLock();
+			// Leaving a pair destroys its relation row, whose removal observers run right away and can stage relation changes of
+			// their own. Their column changes are collected with this pass's, so their relation changes are taken in another round
+			// here instead of in the next pass, which would add a row's relation tag before its pair exists. They were staged after the
+			// earlier rounds' changes, so the creations those rounds hold are combined with them, and a later leave or exclusive
+			// creation on a row still wins.
+			do
+			{
+				RelationChanges =
+					RelationAdapter.PrepareStagedRelationChanges(Environment, *Provider, RelationRecords, RelationChanges.Creations);
+				FTedsRelationAdapter::FRowStamps LeaveStamps;
+				RelationAdapter.ApplyStagedLeaves(Environment, *Provider, RelationChanges, LeaveStamps);
+				// The rows that left a pair get their changed columns with their other staged column changes below, so they move once. Leaving
+				// a pair is a newer change than the ones removing its changed column would clear, so a removal staged next to it doesn't win.
+				FTedsRelationAdapter::ForEachStampedColumn(LeaveStamps,
+					[this, &Scratch](const UScriptStruct* Column, FRowHandleArrayView StampedRows)
+					{
+						StageLeaveStamp(Scratch, StampedRows, Column);
+					});
+				RelationRecords = TakeRelationRecords();
+			}
+			while (!RelationRecords.IsEmpty());
+
+			// The other row of each new pair gets the relation's tag and its changed column with its other staged column changes, so it
+			// moves once. It's decided once every round is combined rather than when the scope staged, so a row that's still reserved, or a
+			// creation a later change on the same row dropped, doesn't get the tag without a pair. The checks match CreateRelationForRows.
+			const FRelationToCreate* LastStaged = nullptr;
+			for (const FTedsRelationAdapter::FStagedCreation& Create : RelationChanges.Creations)
+			{
+				const FRelationToCreate& Relation = *Create.Relation;
+				const bool bSameAsLast = LastStaged && LastStaged->RelationType == Relation.RelationType
+					&& LastStaged->Match == Relation.Match && LastStaged->OtherRow == Relation.OtherRow;
+				const UScriptStruct* RelationTag = RelationAdapter.GetRelationTag(Relation.RelationType);
+				if (!bSameAsLast && RelationTag && Create.Row != Relation.OtherRow && Provider->IsRowAssigned(Create.Row)
+					&& Provider->IsRowAssigned(Relation.OtherRow))
+				{
+					FColumnOperationState Ops;
+					Ops.ZeroInitColumns.Add(RelationTag);
+					const UScriptStruct* OtherRowChanged = Relation.Match == ERelationMatch::SubjectOf
+						? RelationAdapter.GetObjectChangedColumn(Relation.RelationType)
+						: RelationAdapter.GetSubjectChangedColumn(Relation.RelationType);
+					if (OtherRowChanged)
+					{
+						Ops.ZeroInitColumns.Add(OtherRowChanged);
+					}
+					Ops.OperationFlags = EColumnOperationFlags::HasZeroInit;
+					Stage(Scratch, Relation.OtherRow, Ops);
+					LastStaged = &Relation;
+				}
+			}
+		}
 
 		// Remove observers fire synchronously during the composition changes below and may stage further ops. CollectEntries has
 		// already copied every record out and emptied the blocks, so those ops overwrite the old records in place, and the flush
@@ -196,14 +294,24 @@ namespace UE::Editor::DataStorage::Queries
 		}
 #endif
 		const int32 ActiveEntries = ActiveEntryView.Num();
-
-		if (ActiveEntries == 0)
+		if (ActiveEntries > 0)
 		{
-			return;
+			TEDS_EVENT_SCOPE("StagedColumnRegistry::FlushAll");
+			TRACE_COUNTER_SET(COUNTER_StagedColumnRegistry_FlushAllEntries, ActiveEntries);
+			ApplyEntries(Environment.GetMassEntityManager(), Environment.GetDirectDeferredCommands(), ActiveEntryView);
 		}
 
-		TEDS_EVENT_SCOPE("StagedColumnRegistry::FlushAll");
-		TRACE_COUNTER_SET(COUNTER_StagedColumnRegistry_FlushAllEntries, ActiveEntries);
+		// Creations are only prepared when Provider was found, which the static analysis cannot follow.
+		if (Provider && !RelationChanges.Creations.IsEmpty())
+		{
+			RelationAdapter.ApplyStagedCreations(Environment, *Provider, RelationChanges);
+		}
+	}
+
+	void FStagedColumnRegistry::ApplyEntries(FMassEntityManager& EntityManager, Legacy::FCommandBuffer& DeferredCommands,
+		TArrayView<FStagedColumnEntry> Entries)
+	{
+		checkf(IsInGameThread(), TEXT("FStagedColumnRegistry::ApplyEntries has to be called from the game thread."));
 
 		// A row that is still reserved gets the same treatment as a direct call on a reserved row. Data goes through the row-view
 		// overloads because those register it as shared, and a batch scope hands several rows the same secured value.
@@ -244,12 +352,12 @@ namespace UE::Editor::DataStorage::Queries
 			}
 		};
 
-		if (ActiveEntries < CVarStagedColumnRegistryBatchThreshold.GetValueOnGameThread())
+		if (Entries.Num() < CVarStagedColumnRegistryBatchThreshold.GetValueOnGameThread())
 		{
 			// One lock for the whole loop, so observers see the same state here as on the batch path below
 			// rather than firing between rows.
 			TSharedRef<FMassObserverManager::FObserverLock> ObserverLock = EntityManager.GetOrMakeObserversLock();
-			for (FStagedColumnEntry& Entry : ActiveEntryView)
+			for (FStagedColumnEntry& Entry : Entries)
 			{
 				if (EntityManager.IsEntityActive(Entry.Entity))
 				{
@@ -271,9 +379,9 @@ namespace UE::Editor::DataStorage::Queries
 		GroupMapTable GroupMap;
 
 		{
-			auto GroupEntry = [&ActiveEntryView, &EntityManager](GroupMapTable& Groups, int32 Index)
+			auto GroupEntry = [Entries, &EntityManager](GroupMapTable& Groups, int32 Index)
 			{
-				FStagedColumnEntry& Entry = ActiveEntryView[Index];
+				FStagedColumnEntry& Entry = Entries[Index];
 				if (!EntityManager.IsEntityActive(Entry.Entity))
 				{
 					return EntityManager.IsEntityValid(Entry.Entity);
@@ -292,7 +400,7 @@ namespace UE::Editor::DataStorage::Queries
 			bool bHasReservedRows = false;
 			if (AutoRTFM::IsClosed())
 			{
-				for (int32 Index = 0; Index < ActiveEntries; ++Index)
+				for (int32 Index = 0; Index < Entries.Num(); ++Index)
 				{
 					bHasReservedRows |= GroupEntry(GroupMap, Index);
 				}
@@ -301,7 +409,7 @@ namespace UE::Editor::DataStorage::Queries
 			{
 				TArray<GroupMapTable> ThreadLocalGroupMaps;
 				std::atomic<bool> bHasReservedRowsAtomic = false;
-				ParallelForWithTaskContext(TEXT("FStagedColumnRegistry::FlushAll: Distributed hash calculations"), ThreadLocalGroupMaps, ActiveEntries, 64,
+				ParallelForWithTaskContext(TEXT("FStagedColumnRegistry::FlushAll: Distributed hash calculations"), ThreadLocalGroupMaps, Entries.Num(), 64,
 					[&GroupEntry, &bHasReservedRowsAtomic](GroupMapTable& Groups, int32 Index)
 					{
 						if (GroupEntry(Groups, Index))
@@ -323,7 +431,7 @@ namespace UE::Editor::DataStorage::Queries
 			// The command buffer isn't thread-safe, so reserved rows are queued here rather than inside the parallel pass.
 			if (bHasReservedRows)
 			{
-				for (FStagedColumnEntry& Entry : ActiveEntryView)
+				for (FStagedColumnEntry& Entry : Entries)
 				{
 					if (!EntityManager.IsEntityActive(Entry.Entity) && EntityManager.IsEntityValid(Entry.Entity))
 					{
@@ -355,10 +463,10 @@ namespace UE::Editor::DataStorage::Queries
 			EntityManager.BatchChangeCompositionForEntities(EntityCollections, *Key.ElementsToAdd, *Key.ElementsToRemove);
 		}
 
-		ParallelFor(TEXT("FStagedColumnRegistry::FlushAll: Data init and entry reset"), ActiveEntries, 64,
-			[&ActiveEntryView, &EntityManager](int32 Index)
+		ParallelFor(TEXT("FStagedColumnRegistry::FlushAll: Data init and entry reset"), Entries.Num(), 64,
+			[Entries, &EntityManager](int32 Index)
 			{
-				FStagedColumnEntry& Entry = ActiveEntryView[Index];
+				FStagedColumnEntry& Entry = Entries[Index];
 				if (EnumHasAnyFlags(Entry.OperationFlags, EColumnOperationFlags::HasData) &&
 					EntityManager.IsEntityActive(Entry.Entity))
 				{
@@ -371,6 +479,70 @@ namespace UE::Editor::DataStorage::Queries
 		// much faster than tasks that need to write fragment memory.
 	}
 
+	TConstArrayView<FStagedColumnRegistry::FStagedRelationRecord> FStagedColumnRegistry::TakeRelationRecords()
+	{
+		checkf(IsInGameThread(), TEXT("FStagedColumnRegistry::TakeRelationRecords has to be called from the game thread."));
+
+		TArrayView<FStagedRelationRecord> Records;
+		// The relation records are taken in a pass of their own, before CollectEntries collects the column records. In between, the rows
+		// that leave a pair have their changed columns staged, so they're applied in the same change as the other staged columns. Taking
+		// the relation records along with the column records would leave those for the next pass of the flush loop, which moves the rows
+		// again.
+		UE::TUniqueLock Lock(StandInsLock);
+#if DO_CHECK
+		// The collection check uses a shared atomic, so it is disabled in closed transactions.
+		if (!AutoRTFM::IsClosed())
+		{
+			bIsCollecting.store(true, std::memory_order_relaxed);
+		}
+#endif
+		int32 NumRecords = 0;
+		for (const TUniquePtr<FThreadStandIn>& StandIn : StandIns)
+		{
+			for (const FRelationRecordBlock* Block = StandIn->NewestRelationBlock; Block; Block = Block->Previous)
+			{
+				NumRecords += Block->Num;
+			}
+		}
+
+		if (NumRecords > 0)
+		{
+			static_assert(std::is_trivially_destructible_v<FStagedRelationRecord>, "Popping the mem stack doesn't destruct the records.");
+			static_assert(std::is_trivially_copyable_v<FStagedRelationRecord>, "The records are copied to the mem stack with Memcpy.");
+			Records = TArrayView<FStagedRelationRecord>(
+				New<FStagedRelationRecord>(FMemStack::Get(), NumRecords, alignof(FStagedRelationRecord)), NumRecords);
+			// Each thread's blocks are linked newest first, so its records are written from the back of its range to keep them in the
+			// order the thread staged them.
+			FStagedRelationRecord* ThreadEnd = Records.GetData();
+			for (TUniquePtr<FThreadStandIn>& StandIn : StandIns)
+			{
+				for (const FRelationRecordBlock* Block = StandIn->NewestRelationBlock; Block; Block = Block->Previous)
+				{
+					ThreadEnd += Block->Num;
+				}
+				FStagedRelationRecord* Destination = ThreadEnd;
+				for (const FRelationRecordBlock* Block = StandIn->NewestRelationBlock; Block; Block = Block->Previous)
+				{
+					Destination -= Block->Num;
+					FMemory::Memcpy(Destination, Block->Records, Block->Num * sizeof(FStagedRelationRecord));
+				}
+				// The newest block is kept for the thread's next records, the same as the column records.
+				if (FRelationRecordBlock* NewestBlock = StandIn->NewestRelationBlock)
+				{
+					NewestBlock->Num = 0;
+					NewestBlock->Previous = nullptr;
+				}
+			}
+		}
+#if DO_CHECK
+		if (!AutoRTFM::IsClosed())
+		{
+			bIsCollecting.store(false, std::memory_order_relaxed);
+		}
+#endif
+		return Records;
+	}
+
 	void FStagedColumnRegistry::ReleaseBlocks()
 	{
 		checkf(IsInGameThread(), TEXT("FStagedColumnRegistry::ReleaseBlocks has to be called from the game thread."));
@@ -380,7 +552,10 @@ namespace UE::Editor::DataStorage::Queries
 		{
 			checkf(!StandIn->NewestBlock || StandIn->NewestBlock->Num == 0,
 				TEXT("FStagedColumnRegistry released its record blocks while records were still staged."));
+			checkf(!StandIn->NewestRelationBlock || StandIn->NewestRelationBlock->Num == 0,
+				TEXT("FStagedColumnRegistry released its relation record blocks while relation changes were still staged."));
 			StandIn->NewestBlock = nullptr;
+			StandIn->NewestRelationBlock = nullptr;
 		}
 	}
 
@@ -424,6 +599,29 @@ namespace UE::Editor::DataStorage::Queries
 			NewBlock->Previous = Block;
 			NewBlock->Num = 0;
 			StandIn.NewestBlock = NewBlock;
+			Block = NewBlock;
+		}
+		return Block->Records[Block->Num++];
+	}
+
+	FStagedColumnRegistry::FStagedRelationRecord& FStagedColumnRegistry::AddRelationRecord(FScratchBuffer& Scratch)
+	{
+#if DO_CHECK
+		if (!AutoRTFM::IsClosed())
+		{
+			checkf(!bIsCollecting.load(std::memory_order_relaxed),
+				TEXT("Relation changes were staged while FStagedColumnRegistry was collecting staged records."));
+		}
+#endif
+
+		FThreadStandIn& StandIn = GetThreadStandIn();
+		FRelationRecordBlock* Block = StandIn.NewestRelationBlock;
+		if (!Block || Block->Num == RelationRecordBlockCapacity)
+		{
+			FRelationRecordBlock* NewBlock = Scratch.AllocateUninitialized<FRelationRecordBlock>();
+			NewBlock->Previous = Block;
+			NewBlock->Num = 0;
+			StandIn.NewestRelationBlock = NewBlock;
 			Block = NewBlock;
 		}
 		return Block->Records[Block->Num++];
@@ -517,20 +715,14 @@ namespace UE::Editor::DataStorage::Queries
 		if (NumRowRecords > 0)
 		{
 			// Next is sorting by row, so all records for one row end up next to each other.
-			// Both sorts are stable, which keeps each thread's newest record first within a row.
-			if (NumRowRecords >= CVarStagedColumnRegistryRadixSortThreshold.GetValueOnGameThread())
+			// The sort is stable, which keeps each thread's newest record first within a row. The buffer only comes from Scratch
+			// when the sort needs one.
+			TArrayView<FRowRecord> SortBuffer;
+			if (NumRowRecords >= GetRowSortRadixThreshold())
 			{
-				TArrayView<FRowRecord> SortBuffer = Scratch.AllocateUninitializedArray<FRowRecord>(NumRowRecords);
-				RadixSort64<ERadixSortBufferState::IsUninitialized>(RowRecords.GetData(), SortBuffer.GetData(), NumRowRecords,
-					[](const FRowRecord& RowRecord)
-					{
-						return static_cast<uint64>(RowRecord.Row);
-					});
+				SortBuffer = Scratch.AllocateUninitializedArray<FRowRecord>(NumRowRecords);
 			}
-			else if (NumRowRecords > 1)
-			{
-				Algo::StableSortBy(RowRecords, &FRowRecord::Row);
-			}
+			SortByRow(RowRecords, SortBuffer, &FRowRecord::Row);
 
 			// Next is finding where each row's run of records starts. Every run becomes one entry.
 			RunStarts.Reset();
@@ -566,6 +758,7 @@ namespace UE::Editor::DataStorage::Queries
 					const int32 RunStart = RunStarts[EntryIndex];
 					const TConstArrayView<FRowRecord> Run(RowRecords.GetData() + RunStart, RunStarts[EntryIndex + 1] - RunStart);
 					Entry.Entity = FMassEntityHandle::FromNumber(Run[0].Row.AsNumber());
+					bool bHasLeaveStamps = false;
 					for (const FRowRecord& RowRecord : Run)
 					{
 						const FStagedRecord& Record = *RowRecord.Record;
@@ -573,6 +766,7 @@ namespace UE::Editor::DataStorage::Queries
 						Entry.ElementsToAdd += Set.ElementsToAdd;
 						Entry.ElementsToRemove += Set.ElementsToRemove;
 						Entry.OperationFlags |= Record.OperationFlags;
+						bHasLeaveStamps |= Record.bOverridesRemovals;
 						for (const FColumnCreationInfo& Incoming : Record.DataColumns)
 						{
 							const bool bAlreadyStaged = Entry.DataColumns.ContainsByPredicate(
@@ -583,6 +777,17 @@ namespace UE::Editor::DataStorage::Queries
 							if (!bAlreadyStaged)
 							{
 								Entry.DataColumns.Add(Incoming);
+							}
+						}
+					}
+					// The leave stamps are taken back out of the removals once all of them are in.
+					if (bHasLeaveStamps)
+					{
+						for (const FRowRecord& RowRecord : Run)
+						{
+							if (RowRecord.Record->bOverridesRemovals)
+							{
+								Entry.ElementsToRemove -= ColumnSets[FSetElementId::FromInteger(RowRecord.Record->BitsIndex)].ElementsToAdd;
 							}
 						}
 					}

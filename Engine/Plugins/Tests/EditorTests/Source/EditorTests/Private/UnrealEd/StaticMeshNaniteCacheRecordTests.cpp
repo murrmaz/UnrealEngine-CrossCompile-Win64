@@ -20,6 +20,7 @@
 #include "StaticMeshBuild/StaticMeshBuildEvents.h"
 #include "StaticMeshCompiler.h"
 #include "StaticMeshDescription.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshNaniteBuildData.h"
 #include "StaticMeshNaniteData.h"
 #include "StaticMeshNaniteDataCache.h"
@@ -47,7 +48,7 @@ UStaticMesh* CreateTestStaticMesh(bool bNaniteEnabled)
 	StaticMesh->GetStaticMaterials().Add(FStaticMaterial(UMaterial::GetDefaultMaterial(MD_Surface), MaterialSlotName, MaterialSlotName));
 	StaticMesh->GetNaniteSettings().bEnabled = bNaniteEnabled;
 
-	StaticMesh->SetNumSourceModels(1);
+	StaticMesh->GetPartial<FStaticMeshEditorData>().SetNumSourceModels(1);
 	UStaticMeshDescription* StaticMeshDescription = UStaticMesh::CreateStaticMeshDescription();
 	const FPolygonGroupID PolygonGroupID = StaticMeshDescription->CreatePolygonGroup();
 	StaticMeshDescription->SetPolygonGroupMaterialSlotName(PolygonGroupID, MaterialSlotName);
@@ -55,13 +56,13 @@ UStaticMesh* CreateTestStaticMesh(bool bNaniteEnabled)
 	StaticMeshDescription->CreateCube(FVector::ZeroVector, FVector(50.0), PolygonGroupID,
 		PolygonIDs[0], PolygonIDs[1], PolygonIDs[2], PolygonIDs[3], PolygonIDs[4], PolygonIDs[5]);
 
-	FMeshDescription* MeshDescription = StaticMesh->CreateMeshDescription(0);
+	FMeshDescription* MeshDescription = StaticMesh->GetPartial<FStaticMeshEditorData>().CreateMeshDescription(0);
 	*MeshDescription = StaticMeshDescription->GetMeshDescription();
 
 	UStaticMesh::FCommitMeshDescriptionParams Params;
 	Params.bUseHashAsGuid = true;
 	Params.bMarkPackageDirty = false;
-	StaticMesh->CommitMeshDescription(0, Params);
+	StaticMesh->GetPartial<FStaticMeshEditorData>().CommitMeshDescription(0, Params);
 
 	return StaticMesh;
 }
@@ -112,13 +113,13 @@ UStaticMesh* CreateTestGridStaticMesh(int32 NumQuadsPerSide)
 	UStaticMesh* StaticMesh = NewObject<UStaticMesh>(GetTransientPackage(), NAME_None, RF_Transient);
 	StaticMesh->GetStaticMaterials().Add(FStaticMaterial(UMaterial::GetDefaultMaterial(MD_Surface), MaterialSlotName, MaterialSlotName));
 	StaticMesh->GetNaniteSettings().bEnabled = true;
-	StaticMesh->SetNumSourceModels(1);
-	*StaticMesh->CreateMeshDescription(0) = MoveTemp(MeshDescription);
+	StaticMesh->GetPartial<FStaticMeshEditorData>().SetNumSourceModels(1);
+	*StaticMesh->GetPartial<FStaticMeshEditorData>().CreateMeshDescription(0) = MoveTemp(MeshDescription);
 
 	UStaticMesh::FCommitMeshDescriptionParams Params;
 	Params.bUseHashAsGuid = true;
 	Params.bMarkPackageDirty = false;
-	StaticMesh->CommitMeshDescription(0, Params);
+	StaticMesh->GetPartial<FStaticMeshEditorData>().CommitMeshDescription(0, Params);
 
 	return StaticMesh;
 }
@@ -241,7 +242,7 @@ bool FStaticMeshNaniteCacheRecordTest::RunTest(const FString& Parameters)
 	// Decoupling: a generated LOD with reduction settings changes the monolithic key but must
 	// not re-key the NaniteMesh record — this is the invalidation split the record exists for.
 	{
-		FStaticMeshSourceModel& GeneratedLOD = StaticMesh->AddSourceModel();
+		FStaticMeshSourceModel& GeneratedLOD = StaticMesh->GetPartial<FStaticMeshEditorData>().AddSourceModel();
 		GeneratedLOD.ReductionSettings.PercentTriangles = 0.5f;
 
 		FCacheKey KeyAfterLODChange;

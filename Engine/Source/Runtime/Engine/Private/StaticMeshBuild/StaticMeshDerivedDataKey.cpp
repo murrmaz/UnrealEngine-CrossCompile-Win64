@@ -25,6 +25,7 @@
 #include "Serialization/MemoryWriter.h"
 #include "StaticMeshBuildDDCKey.h"
 #include "StaticMeshDescriptionCache.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshLODGroup.h"
 #include "StaticMeshNaniteCacheIds.h"
 #include "StaticMeshNaniteDataCache.h"
@@ -132,7 +133,7 @@ static bool UsesNaniteBuild(const ITargetPlatform* TargetPlatform, const UStatic
 		return true;
 	}
 
-	const FMeshDescriptionBulkData* HiResMeshDescriptionBulkData = const_cast<UStaticMesh*>(Mesh)->GetHiResSourceModel().GetMeshDescriptionBulkData();
+	const FMeshDescriptionBulkData* HiResMeshDescriptionBulkData = const_cast<UStaticMesh*>(Mesh)->GetPartial<FStaticMeshEditorData>().GetHiResSourceModel().GetMeshDescriptionBulkData();
 	const bool bHasHiResSource = HiResMeshDescriptionBulkData && !HiResMeshDescriptionBulkData->IsEmpty();
 	if (bHasHiResSource)
 	{
@@ -159,6 +160,8 @@ static void AppendNaniteMeshKeyInputs(UE::DerivedData::FCacheKeyBuilder& Key, co
 	}
 
 	UStaticMesh* MutableMesh = const_cast<UStaticMesh*>(Mesh);
+	const FStaticMeshEditorData& ConstEditorData = Mesh->GetPartial<FStaticMeshEditorData>();
+	FStaticMeshEditorData& EditorData = MutableMesh->GetPartial<FStaticMeshEditorData>();
 
 	const bool bTargetSupportsNanite = DoesTargetPlatformSupportNanite(TargetPlatform);
 	Key << bTargetSupportsNanite;
@@ -166,9 +169,9 @@ static void AppendNaniteMeshKeyInputs(UE::DerivedData::FCacheKeyBuilder& Key, co
 	// LOD0 identity is always an input: hi-res content problems (empty description, section
 	// count mismatch) make the builder fall back to LOD0, a content-dependent decision.
 	FMeshDescriptionCacheId LOD0Id;
-	if (Mesh->IsSourceModelValid(0))
+	if (ConstEditorData.IsSourceModelValid(0))
 	{
-		if (const FMeshDescriptionBulkData* MeshDescriptionBulkData = MutableMesh->GetSourceModel(0).GetMeshDescriptionBulkData())
+		if (const FMeshDescriptionBulkData* MeshDescriptionBulkData = EditorData.GetSourceModel(0).GetMeshDescriptionBulkData())
 		{
 			LOD0Id = MeshDescriptionBulkData->GetUnversionedCacheId();
 		}
@@ -177,7 +180,7 @@ static void AppendNaniteMeshKeyInputs(UE::DerivedData::FCacheKeyBuilder& Key, co
 
 	// Hi-res identity participates only when the target can consume it, mirroring the
 	// monolithic key's hi-res gate.
-	const FMeshDescriptionBulkData* HiResMeshDescriptionBulkData = Mesh->GetHiResSourceModel().GetMeshDescriptionBulkData();
+	const FMeshDescriptionBulkData* HiResMeshDescriptionBulkData = ConstEditorData.GetHiResSourceModel().GetMeshDescriptionBulkData();
 	const bool bHasHiResSource = HiResMeshDescriptionBulkData && !HiResMeshDescriptionBulkData->IsEmpty();
 
 	FMeshDescriptionCacheId HiResId;
@@ -210,9 +213,9 @@ static void AppendNaniteMeshKeyInputs(UE::DerivedData::FCacheKeyBuilder& Key, co
 
 	// LOD0 build settings shape the Nanite input mesh (build scale, tangent policy, lightmap
 	// UV generation). Deliberate slight over-keying: the full settings are serialized.
-	if (Mesh->IsSourceModelValid(0))
+	if (ConstEditorData.IsSourceModelValid(0))
 	{
-		FStaticMeshSourceModel& LOD0SourceModel = MutableMesh->GetSourceModel(0);
+		FStaticMeshSourceModel& LOD0SourceModel = EditorData.GetSourceModel(0);
 		SerializeBuildSettingsForDDC(Key, LOD0SourceModel.BuildSettings);
 
 		// Lightmap UV generation runs on the Nanite input path and consumes this version.
@@ -337,7 +340,8 @@ FString BuildStaticMeshDerivedDataKeySuffix(const ITargetPlatform* TargetPlatfor
 	TArray<uint8> TempBytes;
 	TempBytes.Reserve(64);
 
-	const FMeshDescriptionBulkData* HiResMeshDescriptionBulkData = Mesh->GetHiResSourceModel().GetMeshDescriptionBulkData();
+	FStaticMeshEditorData& EditorData = Mesh->GetPartial<FStaticMeshEditorData>();
+	const FMeshDescriptionBulkData* HiResMeshDescriptionBulkData = EditorData.GetHiResSourceModel().GetMeshDescriptionBulkData();
 	const bool bHasHiResSource = HiResMeshDescriptionBulkData && !HiResMeshDescriptionBulkData->IsEmpty();
 	const bool bTargetSupportsNanite = DoesTargetPlatformSupportNanite(TargetPlatform);
 
@@ -384,11 +388,11 @@ FString BuildStaticMeshDerivedDataKeySuffix(const ITargetPlatform* TargetPlatfor
 		}
 	}
 
-	int32 NumLODs = Mesh->GetNumSourceModels();
+	int32 NumLODs = EditorData.GetNumSourceModels();
 	bool bHasNonUniformBuildScale = false;
 	for (int32 LODIndex = 0; LODIndex < NumLODs; ++LODIndex)
 	{
-		FStaticMeshSourceModel& SrcModel = Mesh->GetSourceModel(LODIndex);
+		FStaticMeshSourceModel& SrcModel = EditorData.GetSourceModel(LODIndex);
 		if (!SrcModel.BuildSettings.BuildScale3D.AllComponentsEqual())
 		{
 			bHasNonUniformBuildScale = true;

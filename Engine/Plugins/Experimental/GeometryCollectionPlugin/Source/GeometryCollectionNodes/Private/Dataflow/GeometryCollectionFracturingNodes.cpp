@@ -42,6 +42,10 @@
 #include "StaticMeshAttributes.h"
 #include "Dataflow/DataflowSimpleDebugDrawMesh.h"
 
+#if WITH_EDITORONLY_DATA
+#include "StaticMeshEditorData.h"
+#endif
+
 #include UE_INLINE_GENERATED_CPP_BY_NAME(GeometryCollectionFracturingNodes)
 
 namespace UE::Dataflow
@@ -1117,12 +1121,12 @@ void FMeshCutterDataflowNode::Evaluate(UE::Dataflow::FContext& Context, const FD
 			if (TObjectPtr<UStaticMesh> InCuttingMesh = GetValue(Context, &CuttingStaticMesh))
 			{
 #if WITH_EDITORONLY_DATA
-				if (FMeshDescription* MeshDescription = bUseHiRes ? InCuttingMesh->GetHiResMeshDescription() : InCuttingMesh->GetMeshDescription(LODLevel))
+				if (FMeshDescription* MeshDescription = bUseHiRes ? InCuttingMesh->GetPartial<FStaticMeshEditorData>().GetHiResMeshDescription() : InCuttingMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(LODLevel))
 				{
 					// If HiRes is empty then use LoRes
 					if (bUseHiRes && MeshDescription->Vertices().Num() == 0)
 					{
-						MeshDescription = InCuttingMesh->GetMeshDescription(LODLevel);
+						MeshDescription = InCuttingMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(LODLevel);
 					}
 
 					if (MeshDescription->Vertices().Num() > 0)

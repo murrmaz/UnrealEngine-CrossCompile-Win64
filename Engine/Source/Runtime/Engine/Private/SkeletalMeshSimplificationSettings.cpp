@@ -2,16 +2,9 @@
 // Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
 
 #include "Engine/SkeletalMeshSimplificationSettings.h"
-#include "HAL/IConsoleManager.h"
-#include "CoreGlobals.h"
+#include "MeshSimplificationSettingsPrivate.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(SkeletalMeshSimplificationSettings)
-
-static FAutoConsoleVariable CVarSkeletalMeshReductionModule(
-	TEXT("r.SkeletalMeshReductionModule"),
-	TEXT("SkeletalMeshReduction"),
-	TEXT("Name of what skeletal mesh reduction module to choose. If blank it chooses any that exist.\n"),
-	ECVF_ReadOnly);
 
 USkeletalMeshSimplificationSettings::USkeletalMeshSimplificationSettings(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
@@ -30,12 +23,6 @@ FName USkeletalMeshSimplificationSettings::GetCategoryName() const
 	return EditorCategoryName;
 }
 
-void USkeletalMeshSimplificationSettings::SetSkeletalMeshReductionModuleName(FName InSkeletalMeshReductionModuleName)
-{
-	SkeletalMeshReductionModuleName = InSkeletalMeshReductionModuleName;
-	CVarSkeletalMeshReductionModule->Set(*SkeletalMeshReductionModuleName.ToString());
-}
-
 void USkeletalMeshSimplificationSettings::PostInitProperties()
 {
 	Super::PostInitProperties();
@@ -43,7 +30,7 @@ void USkeletalMeshSimplificationSettings::PostInitProperties()
 #if WITH_EDITOR
 	if (IsTemplate())
 	{
-		ImportConsoleVariableValues();
+		UE::MeshSimplificationSettings::Private::CallWhenReductionModulesPicked(*this, [this]() { ImportConsoleVariableValues(); });
 	}
 #endif
 }

@@ -14,6 +14,7 @@
 #include "Queries/QueryContextCapabilities/ColumnManagement.h"
 #include "Queries/QueryContextCapabilities/DebugManagement.h"
 #include "Queries/QueryContextCapabilities/EditorDataStorageDynamicColumnInfo.h"
+#include "Queries/QueryContextCapabilities/RelationCapabilities.h"
 #include "Queries/QueryContextCapabilities/RowManagement.h"
 #include "Queries/QueryContextCapabilities/StatCapabilities.h"
 #include "Queries/QueryContextCapabilities/TableCapabilities.h"
@@ -41,6 +42,7 @@ using ImplementationForwarder = UE::Editor::DataStorage::Queries::Private::TImpl
 	UE::Editor::DataStorage::Queries::FTableManagementContextCapability,
 	UE::Editor::DataStorage::Queries::FRowManagementContextCapability,
 	UE::Editor::DataStorage::Queries::FColumnManagementContextCapability,
+	UE::Editor::DataStorage::Queries::FRelationInfoContextCapability,
 	UE::Editor::DataStorage::Queries::FDynamicColumnInfoContextCapability,
 	UE::Editor::DataStorage::Queries::FStatManagementContextCapability,
 	UE::Editor::DataStorage::Queries::FDebugManagementContextCapability,
@@ -205,19 +207,12 @@ public:
 	// Relations Interface - Relation Type Management
 	UE_API virtual UE::Editor::DataStorage::RelationTypeHandle RegisterRelationType(
 		const UE::Editor::DataStorage::FRelationRegistrationParams& Params) override;
-	UE_API virtual UE::Editor::DataStorage::RelationTypeHandle FindRelationType(
-		const FName& InName) const override;
 	UE_API virtual bool IsValidRelationType(
 		UE::Editor::DataStorage::RelationTypeHandle Type) const override;
 	UE_API virtual const UE::Editor::DataStorage::FTedsRelationTraits* GetRelationTypeTraits(
 		UE::Editor::DataStorage::RelationTypeHandle Type) const override;
 	UE_API virtual void ListRelationTypes(
 		TFunctionRef<void(UE::Editor::DataStorage::RelationTypeHandle, const FName&)> Callback) const override;
-	UE_API virtual const UScriptStruct* GetRelationSubjectChangedColumn(
-		UE::Editor::DataStorage::RelationTypeHandle Type) const override;
-	UE_API virtual const UScriptStruct* GetRelationObjectChangedColumn(
-		UE::Editor::DataStorage::RelationTypeHandle Type) const override;
-	UE_API virtual const UScriptStruct* GetRelationTag(UE::Editor::DataStorage::RelationTypeHandle Type) const override;
 
 	// Relations Interface - Relation Instance Management
 	UE_API virtual UE::Editor::DataStorage::RowHandle CreateRelation(

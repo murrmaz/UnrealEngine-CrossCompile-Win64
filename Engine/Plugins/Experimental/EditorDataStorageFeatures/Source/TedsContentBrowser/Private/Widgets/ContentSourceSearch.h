@@ -153,6 +153,12 @@ namespace TedsContentBrowser::Private
 		/** Returns the text of the search box without its badges, which filters the rows */
 		const FText& GetSearchText() const;
 
+		/** Returns true while the user types the search text, false once the user commits it */
+		bool IsTyping() const
+		{
+			return bIsTyping;
+		}
+
 		/**
 		 * Sets the search text, while the user types it. Each word which is a query of the content source and which a space follows,
 		 * such as "type:mesh", becomes a badge, and leaves the search text. Returns the text which stays in the search box
@@ -281,6 +287,13 @@ namespace TedsContentBrowser::Private
 
 		/** Returns the label of a pill of Queries in Verse syntax, such as "class<public> mesh" */
 		FString MakeSearchPillName(TConstArrayView<FString> Queries) const;
+
+		/**
+		 * Returns the given queries, such as "type:mesh" or "not(type:mesh)", as one search text which matches the rows of their badges:
+		 * the queries of one key which show their rows join with OR in brackets, such as "(type:mesh OR type:material)", and a value with a
+		 * space goes in quotes
+		 */
+		FString JoinSearchBadgeQueries(TConstArrayView<FString> Queries) const;
 
 		/** Returns each pill, in their order, which the view saves */
 		TArray<FSearchPillDesc> GetSearchPillDescs() const;

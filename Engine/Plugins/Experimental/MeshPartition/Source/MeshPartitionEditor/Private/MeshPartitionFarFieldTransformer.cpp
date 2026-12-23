@@ -11,6 +11,7 @@
 #include "MeshPartitionEditorUtils.h"
 #include "MeshPartitionCompiledSection.h"
 #include "MeshPartitionPreviewSection.h"
+#include "StaticMeshEditorData.h"
 
 namespace UE::MeshPartition
 {
@@ -142,9 +143,9 @@ void FFarFieldTransformer::BuildStaticMesh(MeshPartition::FTransformerContext& I
 		return;
 	}
 		 	
-	StaticMesh->SetNumSourceModels(1);
-	StaticMesh->CreateMeshDescription(0);
-	FStaticMeshSourceModel& SourceModel = StaticMesh->GetSourceModel(0);
+	StaticMesh->GetPartial<FStaticMeshEditorData>().SetNumSourceModels(1);
+	StaticMesh->GetPartial<FStaticMeshEditorData>().CreateMeshDescription(0);
+	FStaticMeshSourceModel& SourceModel = StaticMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(0);
 		 	
 	MeshPartition::EditorUtils::BuildSourceModel(SourceModel, SimplifiedMesh, TransformerUnit.NormalTangentSettings);
 }
@@ -176,7 +177,7 @@ void FFarFieldTransformer::FinalizeStaticMeshes(MeshPartition::FTransformerConte
 								   });
 		}
 
-		FMeshDescription* MeshDescription = (FarFieldMesh != nullptr) ? FarFieldMesh->GetMeshDescription(0) : nullptr;
+		FMeshDescription* MeshDescription = (FarFieldMesh != nullptr) ? FarFieldMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0) : nullptr;
 
 		if (!InTransformerContext.bWasCancelled && (MeshDescription != nullptr) && (MeshDescription->Vertices().Num() != 0))
 		{

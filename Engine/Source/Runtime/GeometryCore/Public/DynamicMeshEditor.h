@@ -636,7 +636,7 @@ public:
 	 * Append triangles of an existing mesh. This duplicates the current groups and also any attributes existing on the triangles.
 	 * @param SourceMesh the mesh to copy from
 	 * @param SourceTriangles the triangles to copy
-	 * @param IndexMaps returned mappings from old to new triangles/vertices/etc (you may initialize to optimize memory usage, etc)
+	 * @param IndexMaps returned mappings from old to new triangles/vertices/etc. Reset on entry, keeping allocated memory.
 	 * @param ResultOut lists of newly created triangles/vertices/etc
 	 * @param bComputeTriangleMap if true, computes the triangle map section of IndexMaps (which is not needed for the append to work, so is optional)
 	 */

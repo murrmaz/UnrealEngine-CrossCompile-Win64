@@ -32,8 +32,12 @@
 
 #include "StaticMeshAttributes.h"
 #include "Engine/StaticMeshActor.h"
-#include "Engine/StaticMeshSourceData.h"
 #include "Components/StaticMeshComponent.h"
+
+#if WITH_EDITORONLY_DATA
+#include "Engine/StaticMeshSourceData.h"
+#include "StaticMeshEditorData.h"
+#endif
 
 #define LOCTEXT_NAMESPACE "InterchangeDatasmithPipeline"
 
@@ -76,13 +80,13 @@ namespace UE::Interchange::StaticMeshUtils
 	bool IsMeshValid(const UStaticMesh* StaticMesh)
 	{
 		// LOD index 0 has to be valid for a mesh to be valid.
-		if (!StaticMesh->IsMeshDescriptionValid(0))
+		if (!StaticMesh->GetPartial<FStaticMeshEditorData>().IsMeshDescriptionValid(0))
 		{
 			return false;
 		}
 
-		const FMeshBuildSettings& BuildSettings = StaticMesh->GetSourceModel(0).BuildSettings;
-		const FMeshDescription& MeshDescription = *StaticMesh->GetMeshDescription(0);
+		const FMeshBuildSettings& BuildSettings = StaticMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(0).BuildSettings;
+		const FMeshDescription& MeshDescription = *StaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0);
 
 		if (HasValidTriangleData(MeshDescription, BuildSettings))
 		{

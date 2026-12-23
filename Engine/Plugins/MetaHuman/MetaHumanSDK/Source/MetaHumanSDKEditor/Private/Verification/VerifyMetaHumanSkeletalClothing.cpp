@@ -18,6 +18,7 @@
 #include "Materials/Material.h"
 #include "Misc/Paths.h"
 #include "Misc/RuntimeErrors.h"
+#include "StaticMeshEditorData.h"
 #include "TextureCompiler.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(VerifyMetaHumanSkeletalClothing)
@@ -86,7 +87,7 @@ void VerifyStaticMeshClothing(TNotNull<const UStaticMesh*> InStaticMesh, TNotNul
 	}
 
 	// 2003 Contains appropriate vertex count
-	if (InStaticMesh->GetNumLODs() && InStaticMesh->GetMeshDescription(0)->Vertices().Num() > 100000)
+	if (InStaticMesh->GetNumLODs() && InStaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(0)->Vertices().Num() > 100000)
 	{
 		InReport->AddWarning(FMetaHumanAssetReportItem{ FText::Format(LOCTEXT("StaticMeshVertexCountHigh", "{StaticMeshName} has more than 100000 vertices"), Args), InStaticMesh });
 	}

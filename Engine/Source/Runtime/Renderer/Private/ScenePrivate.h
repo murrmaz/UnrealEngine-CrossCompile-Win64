@@ -100,6 +100,7 @@ class FDistanceFieldObjectBuffers;
 class FGlobalShaderMap;
 struct FSceneRenderUpdateInputs;
 class FSceneRenderer;
+class FRendererModule;
 class FViewInfo;
 class FRHITexture;
 struct FHLODSceneNodeVisibilityState;
@@ -483,6 +484,13 @@ public:
 
 	FString GetFullWorldName() const { return FullWorldName; }
 
+private:
+	friend class FRendererModule;
+
+	/** The module that allocated this scene and tracks it; null for a scene constructed directly, or once that module has shut down. Game thread. */
+	FRendererModule* OwningModule = nullptr;
+
+public:
 	struct FUpdateParameters
 	{
 		FViewSceneChangeSet* ViewUpdateChangeSet = nullptr;

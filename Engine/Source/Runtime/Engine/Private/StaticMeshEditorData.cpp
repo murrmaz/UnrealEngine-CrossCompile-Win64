@@ -45,9 +45,9 @@ void FStaticMeshEditorData::Serialize(FArchive& Ar)
 	if (!StripFlags.IsEditorDataStripped())
 	{
 		const bool bIsSavingPackage = Ar.GetSavePackageData() != nullptr && !Ar.IsCooking();
-		for (int32 i = 0; i < Mesh.GetNumSourceModels(); ++i)
+		for (int32 i = 0; i < GetNumSourceModels(); ++i)
 		{
-			FStaticMeshSourceModel& SrcModel = Mesh.GetSourceModel(i);
+			FStaticMeshSourceModel& SrcModel = GetSourceModel(i);
 
 			// A null or garbage bulk data object is not exported, so the mesh would be saved without its mesh description and fail to
 			// build when it is next loaded. Catch it here, in the session that produced the bad state.

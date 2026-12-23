@@ -761,6 +761,7 @@ namespace UE::Editor::DataStorage
 			Queries::FTableInfoContextCapability,
 			Queries::FRowManagementContextCapability,
 			Queries::FColumnManagementContextCapability,
+			Queries::FRelationInfoContextCapability,
 			Queries::FDynamicColumnInfoContextCapability,
 			Queries::FStatsContextCapability>;
 		struct FMassSubqueryContextForwarder : FMassSubqueryContextForwarderBase
@@ -925,6 +926,7 @@ namespace UE::Editor::DataStorage
 			Queries::FTableInfoContextCapability,
 			Queries::FRowManagementContextCapability,
 			Queries::FColumnManagementContextCapability,
+			Queries::FRelationInfoContextCapability,
 			Queries::FDynamicColumnInfoContextCapability,
 			Queries::FStatsContextCapability>;
 		struct FMassContextForwarder final : FMassContextForwarderBase

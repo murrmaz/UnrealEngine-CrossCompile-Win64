@@ -94,6 +94,39 @@ namespace UnrealBuildTool
 		}
 
 		/// <summary>
+		/// Tries to get the location of pdbcopy.exe from AutoSDK or an installed Windows SDK
+		/// </summary>
+		/// <param name="outLocation">Receives the location of pdbcopy.exe on success</param>
+		/// <returns>True if pdbcopy.exe was found</returns>
+		[SupportedOSPlatform("windows")]
+		public static bool TryGetPdbCopyLocation([NotNullWhen(true)] out FileReference? outLocation)
+		{
+			DirectoryReference? hostAutoSdkDir;
+			UEBuildPlatformSDK.TryGetHostPlatformAutoSDKDir(out hostAutoSdkDir);
+			return TryGetPdbCopyLocation(hostAutoSdkDir, GetWindowsSdkDirs().Select(x => x.Value), out outLocation);
+		}
+
+		/// <summary>
+		/// Tries to get the location of pdbcopy.exe under the AutoSDK directory of the host platform, then under each Windows SDK directory
+		/// </summary>
+		/// <param name="hostAutoSdkDir">AutoSDK directory of the host platform, or null for none</param>
+		/// <param name="windowsSdkDirs">Windows SDK directories, ordered by preference</param>
+		/// <param name="outLocation">Receives the location of pdbcopy.exe on success</param>
+		/// <returns>True if pdbcopy.exe was found</returns>
+		internal static bool TryGetPdbCopyLocation(DirectoryReference? hostAutoSdkDir, IEnumerable<DirectoryReference> windowsSdkDirs, [NotNullWhen(true)] out FileReference? outLocation)
+		{
+			List<FileReference> candidates = [];
+			if (hostAutoSdkDir != null)
+			{
+				candidates.Add(FileReference.Combine(hostAutoSdkDir, "Win64", "Windows Kits", "Debuggers", "x64", "pdbcopy.exe"));
+			}
+			candidates.AddRange(windowsSdkDirs.Select(x => FileReference.Combine(x, "Debuggers", "x64", "pdbcopy.exe")));
+
+			outLocation = candidates.FirstOrDefault(FileReference.Exists);
+			return outLocation != null;
+		}
+
+		/// <summary>
 		/// Enumerates all the Windows 10 SDK root directories
 		/// </summary>
 		/// <param name="rootDirs">Receives all the Windows 10 sdk root directories</param>

@@ -12,6 +12,7 @@
 #include "SkeletalMeshAttributes.h"
 #include "Rendering/SkeletalMeshLODModel.h"
 #include "Materials/MaterialInterface.h"
+#include "StaticMeshEditorData.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(StaticMeshImportNode)
 
@@ -85,10 +86,11 @@ void FChaosClothAssetStaticMeshImportNode_v2::Evaluate(UE::Dataflow::FContext& C
 
 		if (InStaticMesh && (bImportSimMesh || bImportRenderMesh))
 		{
-			const int32 NumLods = InStaticMesh->GetNumSourceModels();
+			const FStaticMeshEditorData& EditorData = InStaticMesh->GetPartial<FStaticMeshEditorData>();
+			const int32 NumLods = EditorData.GetNumSourceModels();
 			if (LODIndex < NumLods)
 			{
-				const FMeshDescription* const MeshDescription = InStaticMesh->GetMeshDescription(LODIndex);
+				const FMeshDescription* const MeshDescription = EditorData.GetMeshDescription(LODIndex);
 				check(MeshDescription);
 
 				constexpr bool bImportSimMeshNormals = true;
@@ -107,9 +109,9 @@ void FChaosClothAssetStaticMeshImportNode_v2::Evaluate(UE::Dataflow::FContext& C
 				const bool bNeedsSkeletalMeshModel = bImportRenderMesh || (bImportSimMesh && SimMeshSection != INDEX_NONE);
 
 				FSkeletalMeshLODModel SkeletalMeshLODModel;
-				const FMeshBuildSettings& BuildSettings = InStaticMesh->GetSourceModel(LODIndex).BuildSettings;
+				const FMeshBuildSettings& BuildSettings = EditorData.GetSourceModel(LODIndex).BuildSettings;
 				if (bNeedsSkeletalMeshModel &&
-					FClothDataflowTools::BuildSkeletalMeshModelFromMeshDescription(MeshDescription, InStaticMesh->GetSourceModel(LODIndex).BuildSettings, SkeletalMeshLODModel))
+					FClothDataflowTools::BuildSkeletalMeshModelFromMeshDescription(MeshDescription, EditorData.GetSourceModel(LODIndex).BuildSettings, SkeletalMeshLODModel))
 				{
 					if (bImportSimMesh && SimMeshSection != INDEX_NONE)
 					{
@@ -199,10 +201,11 @@ void FChaosClothAssetStaticMeshImportNode::Evaluate(UE::Dataflow::FContext& Cont
 
 		if (InStaticMesh && (bImportSimMesh || bImportRenderMesh))
 		{
-			const int32 NumLods = InStaticMesh->GetNumSourceModels();
+			const FStaticMeshEditorData& EditorData = InStaticMesh->GetPartial<FStaticMeshEditorData>();
+			const int32 NumLods = EditorData.GetNumSourceModels();
 			if (LODIndex >= 0 && LODIndex < NumLods)
 			{
-				const FMeshDescription* const MeshDescription = InStaticMesh->GetMeshDescription(LODIndex);
+				const FMeshDescription* const MeshDescription = EditorData.GetMeshDescription(LODIndex);
 				check(MeshDescription);
 
 				constexpr bool bImportSimMeshNormals = false;
@@ -221,9 +224,9 @@ void FChaosClothAssetStaticMeshImportNode::Evaluate(UE::Dataflow::FContext& Cont
 				const bool bNeedsSkeletalMeshModel = bImportRenderMesh || (bImportSimMesh && SimMeshSection != INDEX_NONE);
 
 				FSkeletalMeshLODModel SkeletalMeshLODModel;
-				const FMeshBuildSettings& BuildSettings = InStaticMesh->GetSourceModel(LODIndex).BuildSettings;
+				const FMeshBuildSettings& BuildSettings = EditorData.GetSourceModel(LODIndex).BuildSettings;
 				if (bNeedsSkeletalMeshModel && 
-					FClothDataflowTools::BuildSkeletalMeshModelFromMeshDescription(MeshDescription, InStaticMesh->GetSourceModel(LODIndex).BuildSettings, SkeletalMeshLODModel))
+					FClothDataflowTools::BuildSkeletalMeshModelFromMeshDescription(MeshDescription, EditorData.GetSourceModel(LODIndex).BuildSettings, SkeletalMeshLODModel))
 				{
 					if (bImportSimMesh && SimMeshSection != INDEX_NONE)
 					{

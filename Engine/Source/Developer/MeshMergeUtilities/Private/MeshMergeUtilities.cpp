@@ -59,6 +59,7 @@
 #include "ProxyGenerationProcessor.h"
 #include "IMaterialBakingAdapter.h"
 #include "StaticMeshComponentLODInfo.h"
+#include "StaticMeshEditorData.h"
 #include "SkeletalMeshAdapter.h"
 #include "StaticMeshAdapter.h"
 
@@ -2653,12 +2654,13 @@ void FMeshMergeUtilities::MergeComponentsToStaticMesh(const TArray<UPrimitiveCom
 
 		TArray<UMaterialInterface*> ImposterMaterials;
 		FBox ImposterBounds(EForceInit::ForceInit);
+		FStaticMeshEditorData& StaticMeshEditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
 		for (int32 LODIndex = 0; LODIndex < MergedRawMeshes.Num(); ++LODIndex)
 		{
 			FMeshDescription& MergedMeshLOD = MergedRawMeshes[LODIndex];
 			if (MergedMeshLOD.Vertices().Num() > 0 || bContainsImposters)
 			{
-				FStaticMeshSourceModel& SrcModel = StaticMesh->AddSourceModel();
+				FStaticMeshSourceModel& SrcModel = StaticMeshEditorData.AddSourceModel();
 
 				// Don't allow the engine to recalculate normals
 				SrcModel.BuildSettings.bRecomputeNormals = false;
@@ -2691,11 +2693,11 @@ void FMeshMergeUtilities::MergeComponentsToStaticMesh(const TArray<UPrimitiveCom
 					}
 				}
 
-				FMeshDescription* MeshDescription = StaticMesh->CreateMeshDescription(LODIndex, MergedMeshLOD);
+				FMeshDescription* MeshDescription = StaticMeshEditorData.CreateMeshDescription(LODIndex, MergedMeshLOD);
 
 				UStaticMesh::FCommitMeshDescriptionParams CommitParams;
 				CommitParams.bUseHashAsGuid = true;
-				StaticMesh->CommitMeshDescription(LODIndex, CommitParams);
+				StaticMeshEditorData.CommitMeshDescription(LODIndex, CommitParams);
 			}
 		}
 		

@@ -16,6 +16,7 @@
 #include "MeshDescription.h"
 #include "MeshAttributes.h"
 #include "StaticMeshAttributes.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshOperations.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(NiagaraBakerRendererOutputStaticMesh)
@@ -215,9 +216,9 @@ bool FNiagaraBakerRendererOutputStaticMesh::ConvertReadbackResultsToStaticMesh(c
 		}
 	}
 
-	StaticMesh->SetNumSourceModels(1);
+	StaticMesh->GetPartial<FStaticMeshEditorData>().SetNumSourceModels(1);
 	{
-		FMeshBuildSettings& MeshBuildSettings = StaticMesh->GetSourceModel(0).BuildSettings;
+		FMeshBuildSettings& MeshBuildSettings = StaticMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(0).BuildSettings;
 		MeshBuildSettings.bRecomputeNormals = false;
 		MeshBuildSettings.bRecomputeTangents = false;
 		MeshBuildSettings.bGenerateLightmapUVs = false;

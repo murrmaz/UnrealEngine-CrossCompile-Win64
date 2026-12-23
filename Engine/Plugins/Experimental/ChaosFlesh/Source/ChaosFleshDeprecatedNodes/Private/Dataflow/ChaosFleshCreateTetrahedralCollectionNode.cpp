@@ -23,6 +23,10 @@
 #include "Spatial/FastWinding.h"
 #include "Spatial/MeshAABBTree3.h"
 
+#if WITH_EDITORONLY_DATA
+#include "StaticMeshEditorData.h"
+#endif
+
 #include UE_INLINE_GENERATED_CPP_BY_NAME(ChaosFleshCreateTetrahedralCollectionNode)
 
 
@@ -47,9 +51,10 @@ void FGenerateTetrahedralCollectionDataflowNodes::Evaluate(UE::Dataflow::FContex
 			{
 				// make a mesh description for UE::Geometry tools
 				FMeshDescriptionToDynamicMesh GetSourceMesh;
-				bool bUsingHiResSource = InStaticMesh->IsHiResMeshDescriptionValid();
+				const FStaticMeshEditorData& EditorData = InStaticMesh->GetPartial<FStaticMeshEditorData>();
+				bool bUsingHiResSource = EditorData.IsHiResMeshDescriptionValid();
 				const FMeshDescription* UseSourceMeshDescription =
-					(bUsingHiResSource) ? InStaticMesh->GetHiResMeshDescription() : InStaticMesh->GetMeshDescription(0);
+					(bUsingHiResSource) ? EditorData.GetHiResMeshDescription() : EditorData.GetMeshDescription(0);
 				GetSourceMesh.Convert(UseSourceMeshDescription, DynamicMesh);
 			}
 			else if (InSkeletalMesh)

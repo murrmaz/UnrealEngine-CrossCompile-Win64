@@ -17,6 +17,7 @@
 #include "Serialization/ObjectWriter.h"
 #include "StaticMeshCompiler.h"
 #include "StaticMeshDescription.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshEngineData.h"
 #include "UnrealExporter.h"
 #include "UObject/Package.h"
@@ -35,7 +36,8 @@ UStaticMesh* CreateBuiltCube()
 
 	UStaticMesh* StaticMesh = NewObject<UStaticMesh>(GetTransientPackage(), NAME_None, RF_Transient);
 	StaticMesh->GetStaticMaterials().Add(FStaticMaterial(UMaterial::GetDefaultMaterial(MD_Surface), MaterialSlotName, MaterialSlotName));
-	StaticMesh->SetNumSourceModels(1);
+	FStaticMeshEditorData& EditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
+	EditorData.SetNumSourceModels(1);
 
 	UStaticMeshDescription* StaticMeshDescription = UStaticMesh::CreateStaticMeshDescription();
 	const FPolygonGroupID PolygonGroupID = StaticMeshDescription->CreatePolygonGroup();
@@ -43,9 +45,9 @@ UStaticMesh* CreateBuiltCube()
 	FPolygonID PolygonIDs[6];
 	StaticMeshDescription->CreateCube(FVector::ZeroVector, FVector(50.0), PolygonGroupID,
 		PolygonIDs[0], PolygonIDs[1], PolygonIDs[2], PolygonIDs[3], PolygonIDs[4], PolygonIDs[5]);
-	FMeshDescription* MeshDescription = StaticMesh->CreateMeshDescription(0);
+	FMeshDescription* MeshDescription = EditorData.CreateMeshDescription(0);
 	*MeshDescription = StaticMeshDescription->GetMeshDescription();
-	StaticMesh->CommitMeshDescription(0);
+	EditorData.CommitMeshDescription(0);
 
 	UStaticMesh::FBuildParameters BuildParameters;
 	BuildParameters.bInSilent = true;

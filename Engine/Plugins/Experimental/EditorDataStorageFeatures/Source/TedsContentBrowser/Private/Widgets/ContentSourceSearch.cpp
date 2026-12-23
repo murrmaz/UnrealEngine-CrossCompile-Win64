@@ -323,6 +323,49 @@ namespace TedsContentBrowser::Private
 		return UnquotedWord;
 	}
 
+	// Returns the given query with its value in quotes when the value holds a space, a quote, a bracket, an "&" or a "|", such as
+	// food:"Red Apple", as the search splits its text at each space out of quotes, starts a quoted text at each quote, and reads a bracket,
+	// an "&" or a "|" out of quotes as an operator
+	static FString QuoteQueryValue(const FString& Query)
+	{
+		int32 SignIndex = INDEX_NONE;
+		if (!Query.FindChar(TEXT(':'), SignIndex))
+		{
+			return Query;
+		}
+		const int32 ValueEnd = Query.StartsWith(HidingQueryPrefix, ESearchCase::IgnoreCase) && Query.EndsWith(TEXT(")")) ? Query.Len() - 1 : Query.Len();
+		// The "+" mark of a whole value, then the "-" mark of a different value, stay before the quote, where RemoveValueQuotes reads them
+		int32 MarksEnd = SignIndex + 1;
+		if (MarksEnd < ValueEnd && Query[MarksEnd] == TEXT('+'))
+		{
+			++MarksEnd;
+		}
+		if (MarksEnd < ValueEnd && Query[MarksEnd] == TEXT('-'))
+		{
+			++MarksEnd;
+		}
+		const FStringView Value = FStringView(Query).Mid(MarksEnd, ValueEnd - MarksEnd);
+		if (!Algo::AnyOf(Value, [](TCHAR Character)
+			{
+				return FChar::IsWhitespace(Character) || Character == TEXT('"') || Character == TEXT('\'') || Character == TEXT('(') || Character == TEXT(')')
+					|| Character == TEXT('&') || Character == TEXT('|');
+			}))
+		{
+			return Query;
+		}
+		// RemoveValueQuotes reads a backslash before a quote or a backslash as an escape
+		FString EscapedValue;
+		for (const TCHAR Character : Value)
+		{
+			if (Character == TEXT('"') || Character == TEXT('\\'))
+			{
+				EscapedValue.AppendChar(TEXT('\\'));
+			}
+			EscapedValue.AppendChar(Character);
+		}
+		return FString::Printf(TEXT("%s\"%s\"%s"), *Query.Left(MarksEnd), *EscapedValue, *Query.RightChop(ValueEnd));
+	}
+
 	// Removes each operator at the end of Text, which has no right operand
 	static void RemoveTrailingSearchOperators(FString& Text)
 	{
@@ -944,6 +987,30 @@ namespace TedsContentBrowser::Private
 		return Code;
 	}
 
+	FString FContentSourceSearch::JoinSearchBadgeQueries(TConstArrayView<FString> Queries) const
+	{
+		// One group for each key, in the order of the first query of the key. A query which hides its rows stays alone, as the search
+		// reads a group back as badges only when each of its queries shows its rows
+		TArray<TPair<FString, TArray<FString>>> Groups;
+		for (const FString& Query : Queries)
+		{
+			int32 SignIndex = INDEX_NONE;
+			const bool bHides = Query.StartsWith(HidingQueryPrefix, ESearchCase::IgnoreCase);
+			const FString Key = !bHides && Query.FindChar(TEXT(':'), SignIndex) ? Query.Left(SignIndex) : FString();
+			TPair<FString, TArray<FString>>* Group = Key.IsEmpty() ? nullptr : Groups.FindByPredicate([&Key](const TPair<FString, TArray<FString>>& Other)
+			{
+				return Other.Key.Equals(Key, ESearchCase::IgnoreCase);
+			});
+			(Group ? *Group : Groups.Emplace_GetRef(Key, TArray<FString>())).Value.Add(QuoteQueryValue(Query));
+		}
+		TArray<FString> Words;
+		for (const TPair<FString, TArray<FString>>& Group : Groups)
+		{
+			Words.Add(Group.Value.Num() == 1 ? Group.Value[0] : TEXT("(") + FString::Join(Group.Value, TEXT(" OR ")) + TEXT(")"));
+		}
+		return FString::Join(Words, TEXT(" "));
+	}
+
 	TArray<FSearchPillDesc> FContentSourceSearch::GetSearchPillDescs() const
 	{
 		TArray<FSearchPillDesc> Descs;
@@ -1177,7 +1244,7 @@ namespace TedsContentBrowser::Private
 					LastWordIndex = Index + 1;
 				}
 			}
-			// A quoted value with a space, such as food:"Red Apple", runs to the word which closes its quote.
+			// A quoted value with a space, such as food:"Red Apple" from JoinSearchBadgeQueries, runs to the word which closes its quote.
 			// A quote before the sign, as in "red kind:class", makes no badge, as RemoveValueQuotes tests
 			bool bJoinsQuotedWords = false;
 			if (!bStartsInQuotes && !bStartsInGroup && OpenQuote != 0 && LastWordIndex == Index)

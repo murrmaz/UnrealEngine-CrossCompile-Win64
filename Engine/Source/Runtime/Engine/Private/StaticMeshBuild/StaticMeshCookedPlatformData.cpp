@@ -23,6 +23,7 @@
 #include "Serialization/CompactBinary.h"
 #include "Serialization/CompactBinaryWriter.h"
 #include "StaticMeshBuild/StaticMeshDerivedDataKey.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshEngineRenderData.h"
 #include "StaticMeshLODGroup.h"
 #include "StaticMeshNaniteBuildData.h"
@@ -210,13 +211,14 @@ void FStaticMeshBuildEvents::CacheDerivedData()
 	// as read-only so that repeated builds from identical source data produce identical keys
 	// and payloads.
 	Mesh.ConvertLegacySourceData();
+	FStaticMeshEditorData& EditorData = Mesh.GetPartial<FStaticMeshEditorData>();
 
 	// Populate the triangle/vertex count caches consumed by IsReductionActive() here, with the
 	// canonical computation, so reduction decisions don't depend on which code path populated
 	// them lazily.
-	for (int32 LodIndex = 0; LodIndex < Mesh.GetNumSourceModels(); ++LodIndex)
+	for (int32 LodIndex = 0; LodIndex < EditorData.GetNumSourceModels(); ++LodIndex)
 	{
-		Mesh.GetSourceModel(LodIndex).EnsureMeshDescriptionCountCache();
+		EditorData.GetSourceModel(LodIndex).EnsureMeshDescriptionCountCache();
 	}
 
 	if (!Mesh.HasCachedNaniteAssemblyReferences() &&

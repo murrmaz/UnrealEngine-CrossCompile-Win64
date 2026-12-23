@@ -3,7 +3,7 @@
 
 #include "NaniteEncode.h"
 
-#include "Rendering/NaniteResources.h"
+#include "Rendering/NaniteResourceData.h"
 #include "Hash/CityHash.h"
 #include "Math/UnrealMath.h"
 #include "Cluster.h"

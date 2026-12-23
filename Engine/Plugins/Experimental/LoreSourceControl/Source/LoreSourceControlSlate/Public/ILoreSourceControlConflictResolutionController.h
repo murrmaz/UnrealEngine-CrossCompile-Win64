@@ -57,12 +57,12 @@ struct FLoreSourceControlConflictData
 		/** The asset class (material, texture) of the file */
 		FString AssetClass;
 		/** The asset class color taken from the AssetDefinition of the file */
-		FLinearColor AssetColor;
+		FLinearColor AssetColor = FLinearColor::Transparent;
 
 		/** The revision id of the asset */
 		FString RevisionId;
 		/** The revision sequence of the asset */
-		uint64  RevisionSequence;
+		uint64  RevisionSequence = 0;
 		/** The revision description */
 		FString RevisionDescription;
 		/** The revision branch id it was created on */
@@ -74,7 +74,7 @@ struct FLoreSourceControlConflictData
 		FDateTime DateModified;
 
 		/** The size of the asset */
-		int64 Size;
+		int64 Size = 0;
 
 		/** The tags associated with the file */
 		TMap<FString, FString> Tags;
@@ -136,6 +136,11 @@ public:
 	/** Diffs the given file in Visual Studio Code */
 	virtual bool DiffVisualStudioCode(const FString& File) = 0;
 
+	/** Applies the given revision of each file to the project as local changes, after asking for confirmation. */
+	/** Note: this is a blocking operation! */
+	/** Note: this can trigger a world reload! */
+	virtual bool Apply(const TMap<FString, FString>& InRevisionIds) = 0;
+
 	/** Focuses the given file in the view port */
 	virtual bool FocusViewport(const FString& File) = 0;
 
@@ -150,6 +155,7 @@ public:
 
 	/** Flags */
 	virtual bool IsDiffable(const FString& File) = 0;
+	virtual bool IsAppliable(const FString& File) = 0;
 	virtual bool IsFocusableInViewport(const FString& File) = 0;
 	virtual bool IsFocusableInContentBrowser(const FString& File) = 0;
 	virtual bool IsFocusableInReferenceViewer(const FString& File) = 0;

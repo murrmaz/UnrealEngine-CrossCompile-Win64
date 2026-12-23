@@ -18,6 +18,7 @@
 #include "Engine/StaticMeshSourceData.h"
 #include "MeshDescriptionToDynamicMesh.h"
 #include "DynamicMeshToMeshDescription.h"
+#include "StaticMeshEditorData.h"
 
 #include "Selection/DynamicMeshPolygroupTransformer.h"
 
@@ -227,10 +228,11 @@ void FStaticMeshSelector::CopyFromStaticMesh()
 	FVector BuildScale = FVector::OneVector;
 	if (const UStaticMesh* StaticMesh = WeakStaticMesh.Get())
 	{
-		SourceMesh = StaticMesh->GetMeshDescription(UseLODIndex);
-		if (StaticMesh->IsSourceModelValid(UseLODIndex))
+		const FStaticMeshEditorData& EditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
+		SourceMesh = EditorData.GetMeshDescription(UseLODIndex);
+		if (EditorData.IsSourceModelValid(UseLODIndex))
 		{
-			BuildScale = StaticMesh->GetSourceModel(UseLODIndex).BuildSettings.BuildScale3D;
+			BuildScale = EditorData.GetSourceModel(UseLODIndex).BuildSettings.BuildScale3D;
 		}
 	}
 	
@@ -270,12 +272,13 @@ void FStaticMeshSelector::CommitMeshTransform()
 		// mark as modified
 		StaticMesh->Modify();
 
-		FMeshDescription* MeshDescription = StaticMesh->GetMeshDescription(UseLODIndex);
+		FStaticMeshEditorData& EditorData = StaticMesh->GetPartial<FStaticMeshEditorData>();
+		FMeshDescription* MeshDescription = EditorData.GetMeshDescription(UseLODIndex);
 		if (MeshDescription == nullptr)
 		{
-			MeshDescription = StaticMesh->CreateMeshDescription(UseLODIndex);
+			MeshDescription = EditorData.CreateMeshDescription(UseLODIndex);
 		}
-		StaticMesh->ModifyMeshDescription(UseLODIndex);
+		EditorData.ModifyMeshDescription(UseLODIndex);
 
 		FConversionToMeshDescriptionOptions ConversionOptions;
 		FDynamicMeshToMeshDescription Converter(ConversionOptions);
@@ -283,7 +286,7 @@ void FStaticMeshSelector::CommitMeshTransform()
 		{
 			Converter.Convert(&ReadMesh, *MeshDescription, false /*bCopyTangents*/ );
 		});
-		FVector BuildScale = StaticMesh->GetSourceModel(UseLODIndex).BuildSettings.BuildScale3D;
+		FVector BuildScale = EditorData.GetSourceModel(UseLODIndex).BuildSettings.BuildScale3D;
 		if (!BuildScale.Equals(FVector::OneVector))
 		{
 			FVector InvBuildScale;
@@ -296,7 +299,7 @@ void FStaticMeshSelector::CommitMeshTransform()
 			FStaticMeshOperations::ApplyTransform(*MeshDescription, InvScaleTransform, true);
 		}
 
-		StaticMesh->CommitMeshDescription(UseLODIndex);
+		EditorData.CommitMeshDescription(UseLODIndex);
 		StaticMesh->PostEditChange();
 	}
 }

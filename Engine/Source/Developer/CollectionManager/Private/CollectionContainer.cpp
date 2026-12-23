@@ -1344,6 +1344,50 @@ void FCollectionContainer::RequestVersePathItemsWithNoAssetUpdate()
 	VersePathItemsToUpdate.Append(CachedVersePathItemsWithNoAsset);
 }
 
+void FCollectionContainer::RequestUpdateEventsForAddedAssets(TConstArrayView<FAssetData> AddedAssets)
+{
+	check(IsInGameThread());
+	// The first scan of the asset registry reports every asset, so FCollectionManager requests the events of every object path item once when the scan ends
+	if (IAssetRegistry::GetChecked().IsLoadingAssets())
+	{
+		return;
+	}
+	// A collection which holds an unloaded asset by its object path gives the Verse path of that asset only once the asset registry has the asset,
+	// so the collection gets an update event, as SetVersePathAssets sends for a new asset at a Verse path item
+	for (const FAssetData& AddedAsset : AddedAssets)
+	{
+		if (AddedAsset.GetVersePath().IsValid())
+		{
+			AddedAssetPaths.Add(AddedAsset.GetSoftObjectPath());
+		}
+	}
+}
+
+void FCollectionContainer::RequestUpdateEventsForObjectPathItems()
+{
+	check(IsInGameThread());
+	bObjectPathItemsUpdateRequested = true;
+}
+
+TSet<FCollectionNameType> FCollectionContainer::FindCollectionsWithObjectPaths(FCollectionScopeLock& InGuard, TConstArrayView<FSoftObjectPath> ObjectPaths) const
+{
+	TSet<FCollectionNameType> Collections;
+	for (const FSoftObjectPath& ObjectPath : ObjectPaths)
+	{
+		if (const TArray<FObjectCollectionInfo>* ObjectCollectionInfos = CollectionCache->FindCachedItem(InGuard, FCollectionItemPath(ObjectPath)))
+		{
+			for (const FObjectCollectionInfo& ObjectCollectionInfo : *ObjectCollectionInfos)
+			{
+				if ((ObjectCollectionInfo.Reason & ECollectionRecursionFlags::Self) != 0)
+				{
+					Collections.Add(ObjectCollectionInfo.CollectionKey);
+				}
+			}
+		}
+	}
+	return Collections;
+}
+
 bool FCollectionContainer::GetItemsInCollection(FCollectionScopeLock& InGuard, FName CollectionName, ECollectionShareType::Type ShareType, TArray<FCollectionItemPath>& OutItemPaths, ECollectionRecursionFlags::Flags RecursionMode) const
 {
 	bool bFoundItems = false;
@@ -3001,6 +3045,16 @@ void FCollectionContainer::TickFileCache()
 	{
 		SyncVersePathAssetsWithCollections();
 	}
+	// The collections are found here and not when the asset registry adds the assets, so a collection removed since then gets no event
+	TSet<FCollectionNameType> CollectionsToUpdate;
+	if (bObjectPathItemsUpdateRequested || !AddedAssetPaths.IsEmpty())
+	{
+		FCollectionScopeLock_Write Guard(Lock);
+		verifyf(CollectionCache->UpdateCaches(Guard, ECollectionCacheFlags::Objects), TEXT("UpdateCaches must be called within a write lock to guarantee subsequent usage to function as expected"));
+		CollectionsToUpdate = FindCollectionsWithObjectPaths(Guard, bObjectPathItemsUpdateRequested ? CollectionCache->GetCachedObjectPaths(Guard) : AddedAssetPaths.Array());
+		bObjectPathItemsUpdateRequested = false;
+		AddedAssetPaths.Reset();
+	}
 
 	// Broadcast events outside the lock
 	for (const TTuple<ECollectionFileAction, FCollectionNameType>& Event : Events)
@@ -3017,6 +3071,10 @@ void FCollectionContainer::TickFileCache()
 			CollectionDestroyedEvent.Broadcast(*this, Event.Value);
 			break;
 		}
+	}
+	for (const FCollectionNameType& Collection : CollectionsToUpdate)
+	{
+		CollectionUpdatedEvent.Broadcast(*this, Collection);
 	}
 }
 

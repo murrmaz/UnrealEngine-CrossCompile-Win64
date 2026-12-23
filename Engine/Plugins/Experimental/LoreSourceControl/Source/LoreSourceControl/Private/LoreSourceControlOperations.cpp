@@ -410,6 +410,36 @@ static TArray<FLoreSourceControlState> CastStates(const TArray<FSourceControlSta
 
 
 
+// Splits a Perforce-style 'File#Revision' or 'File@Revision' into its parts, leaving the outputs untouched for plain paths.
+// Lore has no per-file revisions, so both name the file at a revision of the branch, as '@' does in Perforce.
+static void ExtractRevisionId(const FString& InFile, FString& OutFile, FString& OutRevision)
+{
+	int32 IndexHash = INDEX_NONE;
+	int32 IndexAt = INDEX_NONE;
+	InFile.FindLastChar(TEXT('#'), IndexHash);
+	InFile.FindLastChar(TEXT('@'), IndexAt);
+	const int32 SeparatorIndex = FMath::Max(IndexHash, IndexAt);
+	if (SeparatorIndex == INDEX_NONE || SeparatorIndex == InFile.Len() - 1)
+	{
+		return;
+	}
+
+	const FStringView File = FStringView(InFile).Left(SeparatorIndex);
+	const FStringView Revision = FStringView(InFile).RightChop(SeparatorIndex + 1);
+
+	// Lore allows '#' and '@' in names, so only a suffix after a full filename and without a directory is a revision (eg: Foo.uasset#abc123, not Foo#1.uasset, Icon@2x.png or D:/a@b/Foo.uasset).
+	int32 DirectorySeparatorIndex = INDEX_NONE;
+	if (FPathViews::GetExtension(File).IsEmpty() || Revision.FindChar(TEXT('/'), DirectorySeparatorIndex) || Revision.FindChar(TEXT('\\'), DirectorySeparatorIndex))
+	{
+		return;
+	}
+
+	OutFile = File;
+	OutRevision = Revision;
+}
+
+
+
 static bool ExtractMergeIds(const FString& InRepositoryRoot, FString& OutRevisionIdMine, FString& OutRevisionIdTheirs)
 {
 	const FString RevisionIdCurrent = LoreSourceControlCached::GetCurrentRevisionId(InRepositoryRoot);
@@ -7902,34 +7932,6 @@ bool FLoreDownloadFileWorker::ExecuteRepository(const FRepositoryInputContext& I
 			return Result;
 		};
 
-	// Splits a Perforce-style 'File#Revision' or 'File@Revision' into its parts, leaving the outputs untouched for plain paths.
-	// Lore has no per-file revisions, so both name the file at a revision of the branch, as '@' does in Perforce.
-	auto MakePerFileRevision = [](const FString& InFile, FString& OutFile, FString& OutRevision)
-		{
-			int32 IndexHash = INDEX_NONE;
-			int32 IndexAt = INDEX_NONE;
-			InFile.FindLastChar(TEXT('#'), IndexHash);
-			InFile.FindLastChar(TEXT('@'), IndexAt);
-			const int32 SeparatorIndex = FMath::Max(IndexHash, IndexAt);
-			if (SeparatorIndex == INDEX_NONE || SeparatorIndex == InFile.Len() - 1)
-			{
-				return;
-			}
-
-			const FStringView File = FStringView(InFile).Left(SeparatorIndex);
-			const FStringView Revision = FStringView(InFile).RightChop(SeparatorIndex + 1);
-
-			// Lore allows '#' and '@' in names, so only a suffix after a full filename and without a directory is a revision (eg: Foo.uasset#abc123, not Foo#1.uasset, Icon@2x.png or D:/a@b/Foo.uasset).
-			int32 DirectorySeparatorIndex = INDEX_NONE;
-			if (FPathViews::GetExtension(File).IsEmpty() || Revision.FindChar(TEXT('/'), DirectorySeparatorIndex) || Revision.FindChar(TEXT('\\'), DirectorySeparatorIndex))
-			{
-				return;
-			}
-
-			OutFile = File;
-			OutRevision = Revision;
-		};
-
 	const FString TargetDirectory = Operation->GetTargetDirectory();
 	const FString RevisionLatest = LoreSourceControlCached::GetLatestRevisionId(InContext.RepositoryRoot);
 	const FString RevisionLocal = LoreSourceControlCached::GetLocalRevisionId(InContext.RepositoryRoot);
@@ -7947,7 +7949,7 @@ bool FLoreDownloadFileWorker::ExecuteRepository(const FRepositoryInputContext& I
 	TAtomic<bool> bAnyFailed = false;
 
 	ParallelFor(NumFiles,
-		[&InContext, &RevisionLatest, &RevisionLocal, &TargetDirectory, &PlatformFile, &MakeRelativeToRoot, &MakePerFileRevision, &PerFileMessages, &PerFileWarnings, &PerFileErrors, &PerFileDownloads, &bAnyFailed] (int32 Index)
+		[&InContext, &RevisionLatest, &RevisionLocal, &TargetDirectory, &PlatformFile, &MakeRelativeToRoot, &PerFileMessages, &PerFileWarnings, &PerFileErrors, &PerFileDownloads, &bAnyFailed] (int32 Index)
 		{
 			const FString& FilePath = InContext.Files[Index];
 			const FString BaseFilename = FPaths::GetBaseFilename(FilePath);
@@ -7956,7 +7958,7 @@ bool FLoreDownloadFileWorker::ExecuteRepository(const FRepositoryInputContext& I
 			// FilePath stays as given, revision suffix included, since callers find the result by it as they do with Perforce.
 			FString RepositoryFilePath = FilePath;
 			FString FileRevision = RevisionLatest;
-			MakePerFileRevision(FilePath, RepositoryFilePath, FileRevision);
+			ExtractRevisionId(FilePath, RepositoryFilePath, FileRevision);
 
 			// Perforce's keywords for the latest revision and the one the workspace is synced to.
 			if (FileRevision.Equals(TEXT("head"), ESearchCase::IgnoreCase))
@@ -8064,6 +8066,79 @@ void FLoreDownloadFileWorker::MergeToOperation(class FLoreSourceControlCommand& 
 			Operation->__Internal_AddFileData(File.Key, MoveTemp(File.Value));
 		}
 	}
+}
+
+
+
+FName FLoreWriteWorker::GetName() const
+{
+	return "Write";
+}
+
+void FLoreWriteWorker::PreExecuteRepository(const FRepositoryInputContext& InContext, FRepositoryOutputContext& OutContext)
+{
+	check(IsInGameThread());
+}
+
+bool FLoreWriteWorker::ExecuteRepository(const FRepositoryInputContext& InContext, FRepositoryOutputContext& OutContext)
+{
+	TRACE_CPUPROFILER_EVENT_SCOPE(FLoreWriteWorker::Execute);
+
+	check(InContext.Operation->GetName() == GetName());
+
+	IPlatformFile& PlatformFile = FPlatformFileManager::Get().GetPlatformFile();
+
+	int32 NumFailed = 0;
+	int32 NumSucceeded = 0;
+
+	for (const FString& FileWithRevision : InContext.Files)
+	{
+		FString File = FileWithRevision;
+		FString Revision;
+		ExtractRevisionId(FileWithRevision, File, Revision);
+
+		// A file written back may be missing its folder too.
+		PlatformFile.CreateDirectoryTree(*FPaths::GetPath(File));
+
+		// Without a revision, the file is written as of the workspace revision.
+		if (LoreSourceControlAPI::RunFileWriteByPath(InContext.RepositoryRoot, Revision, File, File, OutContext.InfoMessages, OutContext.WarningMessages, OutContext.ErrorMessages))
+		{
+			++NumSucceeded;
+		}
+		else
+		{
+			++NumFailed;
+		}
+
+		OutContext.AffectedFiles.Add(File);
+	}
+
+	if (OutContext.AffectedFiles.Num() > 0)
+	{
+		TArray<FString> Parameters;
+		Parameters.Add(TEXT("--scan"));
+		Parameters.Add(TEXT("--skip-lock-status"));
+		Parameters.Add(TEXT("--skip-head-status"));
+
+		if (LoreSourceControlPersonalBranch::IsActive(InContext.RepositoryRoot))
+		{
+			LoreSourceControlAPI::RunBranchFileStatus(InContext.RepositoryRoot, Parameters, OutContext.AffectedFiles.Array(), OutContext.InfoMessages, OutContext.WarningMessages, OutContext.ErrorMessages, OutContext.States);
+		}
+		else
+		{
+			LoreSourceControlAPI::RunRepositoryFileStatus(InContext.RepositoryRoot, Parameters, OutContext.AffectedFiles.Array(), OutContext.InfoMessages, OutContext.WarningMessages, OutContext.ErrorMessages, OutContext.States);
+		}
+	}
+
+	OutContext.bCommandSuccessful = (NumFailed == 0) && (NumSucceeded > 0);
+	return OutContext.bCommandSuccessful;
+}
+
+bool FLoreWriteWorker::PostExecuteRepository(const FRepositoryInputContext& InContext, FRepositoryOutputContext& OutContext)
+{
+	check(IsInGameThread());
+
+	return UpdateCachedStates(OutContext.States);
 }
 
 

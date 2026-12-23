@@ -20,6 +20,7 @@
 
 #if WITH_EDITORONLY_DATA
 #include "RenderCooker/TextureBuildData.h"
+#include "StaticMeshEditorData.h"
 #endif
 
 #define ALLOW_CURVE_SHUFFLING 0
@@ -555,10 +556,10 @@ void DeformStaticMeshPositions(
 	const TArray<FVector3f>& MeshSampleWeightsBuffer = OutSampleDeformationsBuffer;
 
 	// Raw deformation with RBF
-	const uint32 MeshLODCount = OutMesh->GetNumSourceModels();
+	const uint32 MeshLODCount = OutMesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels();
 	for (uint32 MeshLODIt = 0; MeshLODIt < MeshLODCount; ++MeshLODIt)
 	{
-		FMeshDescription* MeshDescription = OutMesh->GetMeshDescription(MeshLODIt);
+		FMeshDescription* MeshDescription = OutMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(MeshLODIt);
 		TVertexAttributesRef<FVector3f> VertexPositions = MeshDescription->VertexAttributes().GetAttributesRef<FVector3f>(MeshAttribute::Vertex::Position);
 
 		const uint32 VertexCount = VertexPositions.GetNumElements();
@@ -574,7 +575,7 @@ void DeformStaticMeshPositions(
 		// Package will be marked dirty by the caller.
 		UStaticMesh::FCommitMeshDescriptionParams CommitParams;
 		CommitParams.bMarkPackageDirty = false;
-		OutMesh->CommitMeshDescription(MeshLODIt, CommitParams);
+		OutMesh->GetPartial<FStaticMeshEditorData>().CommitMeshDescription(MeshLODIt, CommitParams);
 	}
 }
 
@@ -921,7 +922,7 @@ void FGroomRBFDeformer::GetRBFDeformedGroomAsset(
 		{
 			if (UStaticMesh* Mesh = Desc.ImportedMesh)
 			{
-				if (Mesh->GetNumSourceModels() == 0 || Desc.GroupIndex < 0 || Desc.GroupIndex >= InGroomAsset->GetNumHairGroups() || Desc.LODIndex == -1)
+				if (Mesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels() == 0 || Desc.GroupIndex < 0 || Desc.GroupIndex >= InGroomAsset->GetNumHairGroups() || Desc.LODIndex == -1)
 				{
 					continue;
 				}

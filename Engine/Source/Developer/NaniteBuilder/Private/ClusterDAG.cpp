@@ -12,6 +12,8 @@
 #include "Algo/HeapPush.h"
 #include "Algo/Partition.h"
 #include "Clustering/KMeans.h"
+#include "RenderAssetsLogs.h"
+#include "Tasks/Task.h"
 
 #define VALIDATE_CLUSTER_ADJACENCY (DO_CHECK && 1)
 

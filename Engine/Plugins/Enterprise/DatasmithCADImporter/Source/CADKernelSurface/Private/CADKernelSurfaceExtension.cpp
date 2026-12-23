@@ -22,6 +22,10 @@
 #include "Topo/Model.h"
 #include "Topo/Body.h"
 
+#if WITH_EDITOR
+#include "StaticMeshEditorData.h"
+#endif
+
 void UCADKernelParametricSurfaceData::Serialize(FArchive& Ar)
 {
 	Ar.UsingCustomVersion(FEnterpriseObjectVersion::GUID);
@@ -48,7 +52,7 @@ bool UCADKernelParametricSurfaceData::Tessellate(UStaticMesh& StaticMesh, const 
 
 
 	// Previous MeshDescription is get to be able to create a new one with the same order of PolygonGroup (the matching of color and partition is currently based on their order)
-	if (FMeshDescription* DestinationMeshDescription = StaticMesh.GetMeshDescription(0))
+	if (FMeshDescription* DestinationMeshDescription = StaticMesh.GetPartial<FStaticMeshEditorData>().GetMeshDescription(0))
 	{
 		FMeshDescription MeshDescription;
 		FStaticMeshAttributes MeshDescriptionAttributes(MeshDescription);

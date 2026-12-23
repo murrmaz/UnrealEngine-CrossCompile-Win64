@@ -72,6 +72,7 @@
 #endif
 
 #if WITH_EDITORONLY_DATA
+#include "Nanite/NaniteMeshDataSection.h"
 #include "UObject/Package.h"
 #endif
 
@@ -3153,6 +3154,11 @@ EProxyRenderMode GetProxyRenderMode()
 	return (EProxyRenderMode)GNaniteProxyRenderMode;
 }
 
+#if WITH_EDITORONLY_DATA
+
+// The static mesh conversions copy MAX_STATIC_TEXCOORDS UV channels between the two section types
+static_assert(MAX_MESH_DATA_TEXCOORDS == MAX_STATIC_TEXCOORDS);
+
 FMeshDataSectionArray BuildMeshSections(const FStaticMeshSectionArray& InSections)
 {
 	FMeshDataSectionArray Sections;
@@ -3242,6 +3248,8 @@ FStaticMeshSectionArray BuildStaticMeshSections(const FMeshDataSectionArray& InS
 	return Sections;
 }
 
+#endif // WITH_EDITORONLY_DATA
+
 #if WITH_EDITOR
 
 FMeshDataSectionArray BuildMeshSections(const TConstArrayView<const FSkelMeshSection> InSections)
@@ -3293,17 +3301,20 @@ FMeshDataSectionArray BuildMeshSections(const TConstArrayView<const FSkelMeshSec
 
 		check(InSection.NumVertices == InSection.SoftVertices.Num());
 
-		Section.Skinning.MaxBoneInfluences					= InSection.MaxBoneInfluences;
-		Section.Skinning.RecomputeTangentsVertexMaskChannel	= InSection.RecomputeTangentsVertexMaskChannel;
-		Section.Skinning.SoftVertices						= InSection.SoftVertices;
-		Section.Skinning.OverlappingVertices				= InSection.OverlappingVertices;
-		Section.Skinning.BoneMap							= InSection.BoneMap;
-		Section.Skinning.ClothMappingDataLODs				= InSection.ClothMappingDataLODs;
-		Section.Skinning.ClothingData						= InSection.ClothingData;
-		Section.Skinning.CorrespondClothAssetIndex			= InSection.CorrespondClothAssetIndex;
-		Section.Skinning.GenerateUpToLodIndex				= InSection.GenerateUpToLodIndex;
-		Section.Skinning.OriginalDataSectionIndex			= InSection.OriginalDataSectionIndex;
-		Section.Skinning.ChunkedParentSectionIndex			= InSection.ChunkedParentSectionIndex;
+		Section.Skinning = MakePimpl<FMeshSkinningData, EPimplPtrMode::DeepCopy>();
+		FMeshSkinningData& Skinning = *Section.Skinning;
+
+		Skinning.MaxBoneInfluences					= InSection.MaxBoneInfluences;
+		Skinning.RecomputeTangentsVertexMaskChannel	= InSection.RecomputeTangentsVertexMaskChannel;
+		Skinning.SoftVertices						= InSection.SoftVertices;
+		Skinning.OverlappingVertices				= InSection.OverlappingVertices;
+		Skinning.BoneMap							= InSection.BoneMap;
+		Skinning.ClothMappingDataLODs				= InSection.ClothMappingDataLODs;
+		Skinning.ClothingData						= InSection.ClothingData;
+		Skinning.CorrespondClothAssetIndex			= InSection.CorrespondClothAssetIndex;
+		Skinning.GenerateUpToLodIndex				= InSection.GenerateUpToLodIndex;
+		Skinning.OriginalDataSectionIndex			= InSection.OriginalDataSectionIndex;
+		Skinning.ChunkedParentSectionIndex			= InSection.ChunkedParentSectionIndex;
 	}
 
 	return Sections;
@@ -3326,19 +3337,27 @@ FSkelMeshSectionArray BuildSkeletalMeshSections(const FMeshDataSectionArray& InS
 		Section.bVisibleInRayTracing	= EnumHasAnyFlags(InSection.Flags, EMeshDataSectionFlags::VisibleInRayTracing);
 		Section.bUse16BitBoneIndex		= EnumHasAnyFlags(InSection.Flags, EMeshDataSectionFlags::Use16BitBoneIndices);
 
-		Section.NumVertices = InSection.Skinning.SoftVertices.Num();
+		// A section without skinning data keeps the zeroed skinning fields: one built from a static mesh section, or one loaded by
+		// Nanite::IBuilderModule::SerializeOutputMeshDataForCache (NaniteBuilder.h), which does not store skinning data.
+		if (!InSection.Skinning.IsValid())
+		{
+			continue;
+		}
+		const FMeshSkinningData& Skinning = *InSection.Skinning;
 
-		Section.MaxBoneInfluences					= InSection.Skinning.MaxBoneInfluences;
-		Section.RecomputeTangentsVertexMaskChannel	= InSection.Skinning.RecomputeTangentsVertexMaskChannel;
-		Section.SoftVertices						= InSection.Skinning.SoftVertices;
-		Section.OverlappingVertices					= InSection.Skinning.OverlappingVertices;
-		Section.BoneMap								= InSection.Skinning.BoneMap;
-		Section.ClothMappingDataLODs				= InSection.Skinning.ClothMappingDataLODs;
-		Section.ClothingData						= InSection.Skinning.ClothingData;
-		Section.CorrespondClothAssetIndex			= InSection.Skinning.CorrespondClothAssetIndex;
-		Section.GenerateUpToLodIndex				= InSection.Skinning.GenerateUpToLodIndex;
-		Section.OriginalDataSectionIndex			= InSection.Skinning.OriginalDataSectionIndex;
-		Section.ChunkedParentSectionIndex			= InSection.Skinning.ChunkedParentSectionIndex;
+		Section.NumVertices = Skinning.SoftVertices.Num();
+
+		Section.MaxBoneInfluences					= Skinning.MaxBoneInfluences;
+		Section.RecomputeTangentsVertexMaskChannel	= Skinning.RecomputeTangentsVertexMaskChannel;
+		Section.SoftVertices						= Skinning.SoftVertices;
+		Section.OverlappingVertices					= Skinning.OverlappingVertices;
+		Section.BoneMap								= Skinning.BoneMap;
+		Section.ClothMappingDataLODs				= Skinning.ClothMappingDataLODs;
+		Section.ClothingData						= Skinning.ClothingData;
+		Section.CorrespondClothAssetIndex			= Skinning.CorrespondClothAssetIndex;
+		Section.GenerateUpToLodIndex				= Skinning.GenerateUpToLodIndex;
+		Section.OriginalDataSectionIndex			= Skinning.OriginalDataSectionIndex;
+		Section.ChunkedParentSectionIndex			= Skinning.ChunkedParentSectionIndex;
 	}
 
 	return Sections;

@@ -13,7 +13,6 @@ using EpicGames.Perforce;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using System.Diagnostics;
-using System.IO.Enumeration;
 using static AutomationTool.CommandUtils;
 
 namespace EpicGames.Localization;
@@ -481,56 +480,6 @@ public sealed class LocalizeOperation
 	}
 
 	/// <summary>
-	/// Splits plugin name entries into the literal names and the wildcard patterns (holding * or &amp;), each trimmed.
-	/// </summary>
-	/// <param name="PluginNameEntries">Entries as given, such as "Foo", " Bar" and "Baz*".</param>
-	/// <param name="LiteralNames">Receives the entries without a wildcard, in order.</param>
-	/// <param name="WildcardPatterns">Receives the entries with a wildcard, in order.</param>
-	internal static void SplitPluginNameEntries(IEnumerable<string> PluginNameEntries, List<string> LiteralNames, List<string> WildcardPatterns)
-	{
-		foreach (var PluginName in PluginNameEntries)
-		{
-			if (PluginName.Contains("*") || PluginName.Contains("&"))
-			{
-				WildcardPatterns.Add(PluginName.Trim());
-			}
-			else
-			{
-				LiteralNames.Add(PluginName.Trim());
-			}
-		}
-	}
-
-	/// <summary>
-	/// Adds the plugins that plugin name entries name: each literal name, then each plugin under the project directory
-	/// that a wildcard pattern matches.
-	/// </summary>
-	/// <param name="PluginNameEntries">Entries as given, which may hold * or &amp; wildcards.</param>
-	/// <param name="ParseResult">Receives the plugin names.</param>
-	private void AddPluginNames(IReadOnlyList<string> PluginNameEntries, List<string> ParseResult)
-	{
-		if (PluginNameEntries.Count > 0)
-		{
-			//first we extract all plugin name that do not contains wild card
-			List<string> WildCharIncludes = new List<string>();
-			SplitPluginNameEntries(PluginNameEntries, ParseResult, WildCharIncludes);
-			//then we extract all plugin name that correspond to a  wild card include
-			if (WildCharIncludes.Count() > 0)
-			{
-				var PluginsRootDirectory = new DirectoryReference(CombinePaths(UEProjectRoot, UEProjectDirectory));
-				IReadOnlyList<PluginInfo> AllPlugins = Plugins.ReadPluginsFromDirectory(PluginsRootDirectory, "Plugins", UEProjectName.Length == 0 ? PluginType.Engine : PluginType.Project);
-				foreach (var PluginInfo in AllPlugins)
-				{
-					if (WildCharIncludes.Exists(x => FileSystemName.MatchesSimpleExpression(x, PluginInfo.Name)))
-					{
-						ParseResult.Add(PluginInfo.Name);
-					}
-				}
-			}
-		}
-	}
-
-	/// <summary>
 	/// Adds the manifest of every target the run tried to gather to GatheredManifests, with whether its commandlets succeeded, so a
 	/// caller can tell a failed target from one that wasn't part of the run. A Gather step always has the export settings (see
 	/// GenerateProjectInfo), which name the manifest it writes.
@@ -609,37 +558,14 @@ public sealed class LocalizeOperation
 
 		LocalizationStepNames = ResolveLocalizationStepNames(Options.LocalizationSteps);
 
-		bShouldGatherPlugins = Options.GatherPlugins;
 		bShouldEnableIncludedPlugins = Options.EnableIncludedPlugins;
 
-		string PluginsRootPath = CombinePaths(UEProjectRoot, UEProjectDirectory);
-
-		//First we gather the plugin from the command and extract the wild char plugin
-		if (bShouldGatherPlugins)
-		{
-			AddPluginNames(Options.IncludePlugins, IncludePlugins);
-		}
-
-		if (Options.IncludePluginsDirectories.Count > 0)
-		{
-			bShouldGatherPlugins = true;
-			foreach (string IncludePluginDirectory in Options.IncludePluginsDirectories)
-			{
-				string AbsolutePathToIncludePluginsDirectory = Path.Combine(PluginsRootPath, IncludePluginDirectory.Trim());
-				IncludePlugins.AddRange(LocalizationUtilities.GetPluginNamesUnderDirectory(AbsolutePathToIncludePluginsDirectory, PluginsRootPath, UEProjectName.Length == 0 ? PluginType.Engine : PluginType.Project));
-			}
-		}
-
-		foreach (string ExcludePluginDirectory in Options.ExcludePluginsDirectories)
-		{
-			string AbsolutePathToExcludePluginsDirectory = Path.Combine(PluginsRootPath, ExcludePluginDirectory.Trim());
-			ExcludePlugins.AddRange(LocalizationUtilities.GetPluginNamesUnderDirectory(AbsolutePathToExcludePluginsDirectory, PluginsRootPath, UEProjectName.Length == 0 ? PluginType.Engine : PluginType.Project));
-		}
-
-		if (bShouldGatherPlugins)
-		{
-			AddPluginNames(Options.ExcludePlugins, ExcludePlugins);
-		}
+		LocalizationTargetHelper.PluginNames ResolvedPluginNames = LocalizationTargetHelper.ResolvePluginNames(
+			UEProjectRoot, UEProjectDirectory, UEProjectName, Options.GatherPlugins,
+			Options.IncludePlugins, Options.IncludePluginsDirectories, Options.ExcludePlugins, Options.ExcludePluginsDirectories);
+		bShouldGatherPlugins = ResolvedPluginNames.GatherPlugins;
+		IncludePlugins = ResolvedPluginNames.IncludePlugins;
+		ExcludePlugins = ResolvedPluginNames.ExcludePlugins;
 
 		bShouldGatherPlatforms = Options.IncludePlatforms;
 
@@ -805,80 +731,26 @@ public sealed class LocalizeOperation
 
 	private void AddPlatformLocalizationBatches(List<LocalizationBatch> LocalizationBatches)
 	{
-		var PlatformsRootDirectory = new DirectoryReference(CombinePaths(UEProjectRoot, UEProjectDirectory, "Platforms"));
-		if (DirectoryReference.Exists(PlatformsRootDirectory))
+		foreach (LocalizationTargetHelper.TargetSet PlatformTargets in LocalizationTargetHelper.FindPlatformTargets(UEProjectRoot, UEProjectDirectory))
 		{
-			foreach (DirectoryReference PlatformDirectory in DirectoryReference.EnumerateDirectories(PlatformsRootDirectory))
-			{
-				// Find the localization targets defined for this platform
-				var PlatformTargetNames = GetLocalizationTargetsFromDirectory(new DirectoryReference(CombinePaths(PlatformDirectory.FullName, "Config", "Localization")));
-				if (PlatformTargetNames.Count > 0)
-				{
-					var RootRelativePluginPath = PlatformDirectory.MakeRelativeTo(new DirectoryReference(UEProjectRoot));
-					RootRelativePluginPath = RootRelativePluginPath.Replace('\\', '/'); // Make sure we use / as these paths are used with P4
-
-					LocalizationBatches.Add(new LocalizationBatch(UEProjectDirectory, RootRelativePluginPath, "", PlatformTargetNames));
-				}
-			}
+			LocalizationBatches.Add(new LocalizationBatch(UEProjectDirectory, PlatformTargets.RootRelativeDirectory, PlatformTargets.RemoteFilenamePrefix, PlatformTargets.TargetNames));
 		}
 	}
 
 	private void AddPluginLocalizationBatches(List<LocalizationBatch> LocalizationBatches, HashSet<string> PluginsAdded, HashSet<string> AdditionalPluginsToExclude)
 	{
-		var PluginsRootDirectory = new DirectoryReference(CombinePaths(UEProjectRoot, UEProjectDirectory));
-		IReadOnlyList<PluginInfo> AllPlugins = Plugins.ReadPluginsFromDirectory(PluginsRootDirectory, "Plugins", UEProjectName.Length == 0 ? PluginType.Engine : PluginType.Project);
-
-		// Add a batch for each plugin that meets our criteria
-		var AvailablePluginNames = new HashSet<string>();
-		foreach (var PluginInfo in AllPlugins)
+		LocalizationTargetHelper.PluginTargets PluginTargets = LocalizationTargetHelper.FindPluginTargets(UEProjectRoot, UEProjectDirectory, UEProjectName, IncludePlugins, ExcludePlugins);
+		foreach (LocalizationTargetHelper.TargetSet PluginTargetSet in PluginTargets.TargetSets)
 		{
-			AvailablePluginNames.Add(PluginInfo.Name);
-
-			bool bShouldIncludePlugin = (IncludePlugins.Count == 0 || IncludePlugins.Contains(PluginInfo.Name)) && !ExcludePlugins.Contains(PluginInfo.Name);
-			bool bPluginHasLocalizationTarget = PluginInfo.Descriptor.LocalizationTargets != null && PluginInfo.Descriptor.LocalizationTargets.Length > 0;
-			if (bShouldIncludePlugin && bPluginHasLocalizationTarget)
-			{
-				var RootRelativePluginPath = PluginInfo.Directory.MakeRelativeTo(new DirectoryReference(UEProjectRoot));
-				RootRelativePluginPath = RootRelativePluginPath.Replace('\\', '/'); // Make sure we use / as these paths are used with P4
-
-				var PluginTargetNames = new List<string>();
-				foreach (var LocalizationTarget in PluginInfo.Descriptor.LocalizationTargets)
-				{
-					// we only add the plugin target if the config generation policy is auto or user, i.e it should actually participate in the localization gather 
-					if (LocalizationTarget.ConfigGenerationPolicy != LocalizationConfigGenerationPolicy.Never)
-					{
-						PluginTargetNames.Add(LocalizationTarget.Name);
-					}
-					
-				}
-
-				// If the plugin has no valid loc targets to gather, we don't create the batch 
-				if (PluginTargetNames.Count > 0)
-				{
-					LocalizationBatches.Add(new LocalizationBatch(UEProjectDirectory, RootRelativePluginPath, PluginInfo.Name, PluginTargetNames));
-					PluginsAdded.Add(PluginInfo.Name);
-				}
-				else
-				{
-					// The plugin doesn't actually have to be included. 
-					AdditionalPluginsToExclude.Add(PluginInfo.Name);
-				}
-			}
+			LocalizationBatches.Add(new LocalizationBatch(UEProjectDirectory, PluginTargetSet.RootRelativeDirectory, PluginTargetSet.RemoteFilenamePrefix, PluginTargetSet.TargetNames));
 		}
+		PluginsAdded.UnionWith(PluginTargets.PluginsAdded);
+		AdditionalPluginsToExclude.UnionWith(PluginTargets.PluginsToExclude);
 
 		// If we had an explicit list of plugins to include, warn if any were missing
-		foreach (string PluginName in IncludePlugins)
+		foreach (string PluginName in PluginTargets.MissingPlugins)
 		{
-			if (!AvailablePluginNames.Contains(PluginName))
-			{
-				Logger.LogWarning("The plugin '{PluginName}' specified by -IncludePlugins wasn't found and will be skipped.", PluginName);
-			}
-			else if (!PluginsAdded.Contains(PluginName))
-			{
-				// If the plugin was in the include list of plugins but they weren't added, this means that those plugisn failed the filter. 
-				// Those plugisn should now be removed from the include list to prevent them from being enabled for no reason 
-				AdditionalPluginsToExclude.Add(PluginName);
-			}
+			Logger.LogWarning("The plugin '{PluginName}' specified by -IncludePlugins wasn't found and will be skipped.", PluginName);
 		}
 
 		foreach (string AdditionalPluginToExclude in AdditionalPluginsToExclude)
@@ -1758,40 +1630,6 @@ public sealed class LocalizeOperation
 		var ProjectImportExportInfo = new ProjectImportExportInfo(DestinationPath, ManifestName, ArchiveName, PortableObjectName, NativeCulture, CulturesToGenerate, bUseCultureDirectory);
 		ProjectImportExportInfo.CalculateSplitPlatformNames(RootWorkingDirectory);
 		return ProjectImportExportInfo;
-	}
-
-	private List<string> GetLocalizationTargetsFromDirectory(DirectoryReference ConfigDirectory)
-	{
-		var LocalizationTargets = new List<string>();
-
-		if (DirectoryReference.Exists(ConfigDirectory))
-		{
-			var FileSuffixes = new[] {
-				"_Gather",
-				"_Import",
-				"_Export",
-				"_Compile",
-				"_GenerateReports",
-			};
-
-			foreach (FileReference ConfigFile in DirectoryReference.EnumerateFiles(ConfigDirectory))
-			{
-				string LocalizationTarget = ConfigFile.GetFileNameWithoutExtension();
-				foreach (var FileSuffix in FileSuffixes)
-				{
-					if (LocalizationTarget.EndsWith(FileSuffix))
-					{
-						LocalizationTarget = LocalizationTarget.Remove(LocalizationTarget.Length - FileSuffix.Length);
-					}
-				}
-				if (!LocalizationTargets.Contains(LocalizationTarget))
-				{
-					LocalizationTargets.Add(LocalizationTarget);
-				}
-			}
-		}
-
-		return LocalizationTargets;
 	}
 
 	private Dictionary<string, byte[]> GetPOFileHashes(IReadOnlyList<LocalizationBatch> LocalizationBatches, string UEProjectRoot)

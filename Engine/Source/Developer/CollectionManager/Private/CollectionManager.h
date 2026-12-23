@@ -183,6 +183,7 @@ private:
 	void CollectionReparented(ICollectionContainer& CollectionContainer, const FCollectionNameType& Collection, const TOptional<FCollectionNameType>& OldParent, const TOptional<FCollectionNameType>& NewParent);
 	void CollectionUpdated(ICollectionContainer& CollectionContainer, const FCollectionNameType& Collection);
 
+	void HandleAssetsAdded(TConstArrayView<FAssetData> Assets);
 	void HandleAssetsChanged(TConstArrayView<FAssetData> Assets);
 	void HandleAssetsRemoved(TConstArrayView<FAssetData> Assets);
 	void HandleAssetRenamed(const FAssetData& Asset, const FString& OldObjectPath);

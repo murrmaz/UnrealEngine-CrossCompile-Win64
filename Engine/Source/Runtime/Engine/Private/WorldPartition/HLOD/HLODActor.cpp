@@ -37,6 +37,7 @@
 #include "PhysicsEngine/BodySetup.h"
 #include "Serialization/ArchiveReplaceObjectRef.h"
 #include "StaticMeshCompiler.h"
+#include "StaticMeshEditorData.h"
 #include "Editor/IEditorAssetProvider.h"
 #include "UObject/FortniteMainBranchObjectVersion.h"
 #include "WorldPartition/HLOD/HLODActorDesc.h"
@@ -1269,9 +1270,10 @@ TArray<UObject*> AWorldPartitionHLOD::ExportHLODAssets(const FExportHLODAssetsPa
 		FVector Offset = -GetActorLocation();
 
 		// Offset vertex positions
-		if (NewMesh->IsMeshDescriptionValid(0))
+		FStaticMeshEditorData& NewMeshEditorData = NewMesh->GetPartial<FStaticMeshEditorData>();
+		if (NewMeshEditorData.IsMeshDescriptionValid(0))
 		{
-			FMeshDescription* MeshDesc = NewMesh->GetMeshDescription(0);
+			FMeshDescription* MeshDesc = NewMeshEditorData.GetMeshDescription(0);
 			if (MeshDesc)
 			{
 				TVertexAttributesRef<FVector3f> VertexPositions = MeshDesc->GetVertexPositions();
@@ -1279,7 +1281,7 @@ TArray<UObject*> AWorldPartitionHLOD::ExportHLODAssets(const FExportHLODAssetsPa
 				{
 					VertexPositions[VertexID] += (FVector3f)Offset;
 				}
-				NewMesh->CommitMeshDescription(0);
+				NewMeshEditorData.CommitMeshDescription(0);
 			}
 		}
 

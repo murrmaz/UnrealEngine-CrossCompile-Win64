@@ -32,6 +32,7 @@
 #include "Modules/ModuleManager.h"
 #include "RenderUtils.h"
 #include "SlateOptMacros.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshEngineData.h"
 #include "StaticParameterSet.h"
 #include "Styling/AppStyle.h"
@@ -2049,7 +2050,7 @@ UObject* USpeedTreeImportFactory::FactoryCreateBinary7(UClass* InClass, UObject*
 				Cast<USpeedTreeImportData>(StaticMesh->GetPartial<FStaticMeshEngineData>().GetAssetImportData())->CopyFrom(SpeedTreeImportData);
 				
 				// clear out any old data
-				StaticMesh->SetNumSourceModels(0);
+				StaticMesh->GetPartial<FStaticMeshEditorData>().SetNumSourceModels(0);
 				StaticMesh->GetSectionInfoMap().Clear();
 				StaticMesh->GetOriginalSectionInfoMap().Clear();
 				StaticMesh->GetStaticMaterials().Empty();
@@ -2120,10 +2121,10 @@ UObject* USpeedTreeImportFactory::FactoryCreateBinary7(UClass* InClass, UObject*
 					for (int32 LODIndex = 0; LODIndex < SpeedTreeGeometry->m_nNumLods; ++LODIndex)
 					{
 						const SpeedTree::SLod* TreeLOD = &SpeedTreeGeometry->m_pLods[LODIndex];
-						FStaticMeshSourceModel& LODModel = StaticMesh->AddSourceModel();
-						FMeshDescription* MeshDescription = StaticMesh->CreateMeshDescription(LODIndex);
+						FStaticMeshSourceModel& LODModel = StaticMesh->GetPartial<FStaticMeshEditorData>().AddSourceModel();
+						FMeshDescription* MeshDescription = StaticMesh->GetPartial<FStaticMeshEditorData>().CreateMeshDescription(LODIndex);
 						FStaticMeshAttributes Attributes(*MeshDescription);
-						
+
 						TVertexAttributesRef<FVector3f> VertexPositions = Attributes.GetVertexPositions();
 						TEdgeAttributesRef<bool> EdgeHardnesses = Attributes.GetEdgeHardnesses();
 						TPolygonGroupAttributesRef<FName> PolygonGroupImportedMaterialSlotNames = Attributes.GetPolygonGroupMaterialSlotNames();
@@ -2276,8 +2277,8 @@ UObject* USpeedTreeImportFactory::FactoryCreateBinary7(UClass* InClass, UObject*
 						LODModel.BuildSettings.bUseHighPrecisionTangentBasis = false;
 						LODModel.BuildSettings.bUseFullPrecisionUVs = false;
 						LODModel.BuildSettings.bGenerateLightmapUVs = false;
-						LODModel.ScreenSize.Default = 0.1f / FMath::Pow(2.0f, StaticMesh->GetNumSourceModels() - 1);
-						StaticMesh->CommitMeshDescription(LODIndex);
+						LODModel.ScreenSize.Default = 0.1f / FMath::Pow(2.0f, StaticMesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels() - 1);
+						StaticMesh->GetPartial<FStaticMeshEditorData>().CommitMeshDescription(LODIndex);
 
 						for (int32 MaterialIndex = 0; MaterialIndex < StaticMesh->GetStaticMaterials().Num(); ++MaterialIndex)
 						{
@@ -2292,9 +2293,9 @@ UObject* USpeedTreeImportFactory::FactoryCreateBinary7(UClass* InClass, UObject*
 				// make billboard LOD
 				if (SpeedTreeImportData->ImportGeometryType != EImportGeometryType::IGT_3D && SpeedTreeGeometry->m_sVertBBs.m_nNumBillboards > 0)
 				{
-					FStaticMeshSourceModel& LODModel = StaticMesh->AddSourceModel();
-					const int32 LODIndex = StaticMesh->GetNumSourceModels() - 1;
-					FMeshDescription* MeshDescription = StaticMesh->CreateMeshDescription(LODIndex);
+					FStaticMeshSourceModel& LODModel = StaticMesh->GetPartial<FStaticMeshEditorData>().AddSourceModel();
+					const int32 LODIndex = StaticMesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels() - 1;
+					FMeshDescription* MeshDescription = StaticMesh->GetPartial<FStaticMeshEditorData>().CreateMeshDescription(LODIndex);
 					FStaticMeshAttributes Attributes(*MeshDescription);
 
 					TVertexAttributesRef<FVector3f> VertexPositions = Attributes.GetVertexPositions();
@@ -2415,8 +2416,8 @@ UObject* USpeedTreeImportFactory::FactoryCreateBinary7(UClass* InClass, UObject*
 					LODModel.BuildSettings.bUseHighPrecisionTangentBasis = false;
 					LODModel.BuildSettings.bUseFullPrecisionUVs = false;
 					LODModel.BuildSettings.bGenerateLightmapUVs = false;
-					LODModel.ScreenSize.Default = 0.1f / FMath::Pow(2.0f, StaticMesh->GetNumSourceModels() - 1);
-					StaticMesh->CommitMeshDescription(LODIndex);
+					LODModel.ScreenSize.Default = 0.1f / FMath::Pow(2.0f, StaticMesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels() - 1);
+					StaticMesh->GetPartial<FStaticMeshEditorData>().CommitMeshDescription(LODIndex);
 					// Add mesh section info entry for billboard LOD (only one section/material index)
 					FMeshSectionInfo Info = StaticMesh->GetSectionInfoMap().Get(LODIndex, 0);
 					Info.MaterialIndex = MaterialIndex;
@@ -2554,14 +2555,14 @@ UObject* USpeedTreeImportFactory::FactoryCreateBinary8(UClass* InClass, UObject*
 		// clear out any old data
 		StaticMesh->GetSectionInfoMap().Clear();
 		StaticMesh->GetStaticMaterials().Empty();
-		if (StaticMesh->GetNumSourceModels() != SpeedTree.Lods().Count())
+		if (StaticMesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels() != SpeedTree.Lods().Count())
 		{
-			StaticMesh->SetNumSourceModels(0);
+			StaticMesh->GetPartial<FStaticMeshEditorData>().SetNumSourceModels(0);
 			float Denominator = 1.0f / FMath::Max(1.0f, SpeedTree.Lods().Count() - 1.0f);
 
 			for (uint32 LODIndex = 0; LODIndex < SpeedTree.Lods().Count(); ++LODIndex)
 			{
-				FStaticMeshSourceModel& LODModel = StaticMesh->AddSourceModel();
+				FStaticMeshSourceModel& LODModel = StaticMesh->GetPartial<FStaticMeshEditorData>().AddSourceModel();
 				LODModel.BuildSettings.SrcLightmapIndex = 1;
 				LODModel.BuildSettings.DstLightmapIndex = 1;
 				LODModel.BuildSettings.bRecomputeNormals = false;
@@ -2618,7 +2619,7 @@ UObject* USpeedTreeImportFactory::FactoryCreateBinary8(UClass* InClass, UObject*
 		{
 			GameEngine8::CLod LOD = SpeedTree.Lods()[LODIndex];
 			
-			FMeshDescription* MeshDescription = StaticMesh->CreateMeshDescription(LODIndex);
+			FMeshDescription* MeshDescription = StaticMesh->GetPartial<FStaticMeshEditorData>().CreateMeshDescription(LODIndex);
 			FStaticMeshAttributes Attributes(*MeshDescription);
 
 			TVertexAttributesRef<FVector3f> VertexPositions = Attributes.GetVertexPositions();
@@ -2799,7 +2800,7 @@ UObject* USpeedTreeImportFactory::FactoryCreateBinary8(UClass* InClass, UObject*
 			}
 
 			//Save the created mesh
-			StaticMesh->CommitMeshDescription(LODIndex);
+			StaticMesh->GetPartial<FStaticMeshEditorData>().CommitMeshDescription(LODIndex);
 		}
 
 		// replace materials if they've been switched out
@@ -2912,14 +2913,14 @@ UObject* USpeedTreeImportFactory::FactoryCreateBinary9(UClass* InClass, UObject*
 		// clear out any old data
 		StaticMesh->GetSectionInfoMap().Clear();
 		StaticMesh->GetStaticMaterials().Empty();
-		if (StaticMesh->GetNumSourceModels() != SpeedTree.Lods().Count())
+		if (StaticMesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels() != SpeedTree.Lods().Count())
 		{
-			StaticMesh->SetNumSourceModels(0);
+			StaticMesh->GetPartial<FStaticMeshEditorData>().SetNumSourceModels(0);
 			float Denominator = 1.0f / FMath::Max(1.0f, SpeedTree.Lods().Count() - 1.0f);
 
 			for (uint32 LODIndex = 0; LODIndex < SpeedTree.Lods().Count(); ++LODIndex)
 			{
-				FStaticMeshSourceModel& LODModel = StaticMesh->AddSourceModel();
+				FStaticMeshSourceModel& LODModel = StaticMesh->GetPartial<FStaticMeshEditorData>().AddSourceModel();
 				LODModel.BuildSettings.SrcLightmapIndex = 1;
 				LODModel.BuildSettings.DstLightmapIndex = 1;
 				LODModel.BuildSettings.bRecomputeNormals = false;
@@ -2972,7 +2973,7 @@ UObject* USpeedTreeImportFactory::FactoryCreateBinary9(UClass* InClass, UObject*
 		{
 			GameEngine9::CLod LOD = SpeedTree.Lods()[LODIndex];
 
-			FMeshDescription* MeshDescription = StaticMesh->CreateMeshDescription(LODIndex);
+			FMeshDescription* MeshDescription = StaticMesh->GetPartial<FStaticMeshEditorData>().CreateMeshDescription(LODIndex);
 			FStaticMeshAttributes Attributes(*MeshDescription);
 
 			TVertexAttributesRef<FVector3f> VertexPositions = Attributes.GetVertexPositions();
@@ -3100,7 +3101,7 @@ UObject* USpeedTreeImportFactory::FactoryCreateBinary9(UClass* InClass, UObject*
 			}
 
 			//Save the created mesh
-			StaticMesh->CommitMeshDescription(LODIndex);
+			StaticMesh->GetPartial<FStaticMeshEditorData>().CommitMeshDescription(LODIndex);
 		}
 
 		// replace materials if they've been switched out

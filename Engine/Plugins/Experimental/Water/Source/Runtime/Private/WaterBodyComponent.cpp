@@ -55,6 +55,7 @@
 #include "MeshMergeModule.h"
 #include "WaterBodyMeshBuilder.h"
 #include "MeshDescription.h"
+#include "StaticMeshEditorData.h"
 #include "Algo/RemoveIf.h"
 #include "Engine/Level.h"
 #include "RenderingAvailable.h"
@@ -1984,7 +1985,7 @@ void UWaterBodyComponent::PostLoad()
 		const static auto HasInvalidMeshDescription = [](UWaterBodyInfoMeshComponent* InfoMeshComponent)
 		{
 			const UStaticMesh* InfoMesh = IsValid(InfoMeshComponent) ? InfoMeshComponent->GetStaticMesh().Get() : nullptr;
-			return IsValid(InfoMesh) && !InfoMesh->IsMeshDescriptionValid(0);
+			return IsValid(InfoMesh) && !InfoMesh->GetPartial<FStaticMeshEditorData>().IsMeshDescriptionValid(0);
 		};
 
 		bool bHasInvalidMeshDescription = HasInvalidMeshDescription(GetWaterInfoMeshComponent());
@@ -2574,7 +2575,7 @@ FMeshDescription UWaterBodyComponent::GetHLODMeshDescription() const
 		const int32 LastLOD = WaterMeshOverride->GetNumLODs() - 1;
 
 		// If source model is valid, clone the mesh description, otherwise recreate it from the render data
-		bool bIsMeshDescriptionValid = WaterMeshOverride->CloneMeshDescription(LastLOD, MeshDescription);
+		bool bIsMeshDescriptionValid = WaterMeshOverride->GetPartial<FStaticMeshEditorData>().CloneMeshDescription(LastLOD, MeshDescription);
 		if (!bIsMeshDescriptionValid)
 		{
 			const IMeshMergeUtilities& MeshMergeUtilities = FModuleManager::Get().LoadModuleChecked<IMeshMergeModule>("MeshMergeUtilities").GetUtilities();

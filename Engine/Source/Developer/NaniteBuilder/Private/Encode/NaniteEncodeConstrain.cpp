@@ -10,6 +10,7 @@
 #include "ClusterDAG.h"
 #include "NaniteDefinitions.h"
 #include "NaniteEncodeTriStrip.h"
+#include "RenderAssetsLogs.h"
 
 namespace Nanite
 {

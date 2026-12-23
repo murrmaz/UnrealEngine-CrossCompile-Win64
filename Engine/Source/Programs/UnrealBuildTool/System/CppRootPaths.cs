@@ -91,6 +91,11 @@ namespace UnrealBuildTool
 		private static readonly DirectoryReference s_vfsRootPath = new(OperatingSystem.IsWindows() ? "Z:/UEVFS" : "/UEVFS");
 
 		/// <summary>
+		/// Id of the extra root for the writable engine folder, when it is not the engine folder
+		/// </summary>
+		public const string WritableEngineRootId = "WritableEngine";
+
+		/// <summary>
 		/// The virtual path of the UE root folder
 		/// </summary>
 		public static DirectoryReference VfsRootDirectory { get; } = AsVfsPath(nameof(CppRootPathFolder.Root));
@@ -185,7 +190,9 @@ namespace UnrealBuildTool
 				if (key == CppRootPathFolder.Project)
 				{
 					string projectName = value.GetDirectoryName();
-					if (!projectName.StartsWith("Clang", StringComparison.Ordinal)) // Lol, there is a project called clang.. which collides with the compiler clang causing two roots to have the same path
+					// UBA matches virtual roots by prefix and the project roots come before the extra roots
+					if (!projectName.StartsWith("Clang", StringComparison.Ordinal) // Lol, there is a project called clang.. which collides with the compiler clang causing two roots to have the same path
+						&& !WritableEngineRootId.StartsWith(projectName, StringComparison.OrdinalIgnoreCase))
 					{
 						AddFolderName(CppRootPathFolder.Project, projectName);
 						AddFolderName(CppRootPathFolder.ProjectGenerated, $"{projectName}Generated");
@@ -390,6 +397,17 @@ namespace UnrealBuildTool
 		/// </summary>
 		public void Read(JsonObject jsonObject)
 		{
+			if (jsonObject.TryGetObjectArrayField("Names", out JsonObject[]? nameItems))
+			{
+				foreach (JsonObject item in nameItems)
+				{
+					if (item.TryGetEnumField("Root", out CppRootPathFolder folder) && item.TryGetStringField("Name", out string? folderName))
+					{
+						FolderNames.Add(folder, folderName);
+					}
+				}
+			}
+
 			if (jsonObject.TryGetObjectArrayField("Lookup", out JsonObject[]? lookupItems))
 			{
 				foreach (JsonObject item in lookupItems)
@@ -398,11 +416,6 @@ namespace UnrealBuildTool
 					if (item.TryGetEnumField("Root", out CppRootPathFolder folder))
 					{
 						Lookup.Add((folder, (AsVfsPath(folder), local)));
-
-						if (item.TryGetStringField("Root", out string? folderName))
-						{
-							FolderNames.Add(folder, folderName);
-						}
 					}
 				}
 				Lookup.Sort(static (a, b) => a.root.CompareTo(b.root));
@@ -442,10 +455,6 @@ namespace UnrealBuildTool
 					writer.WriteObjectStart();
 					writer.WriteEnumValue("Root", root);
 					writer.WriteValue("Path", local.FullName);
-					if (!FolderNames.TryGetValue(root, out string? folderName))
-					{
-						writer.WriteValue("Name", folderName);
-					}
 					writer.WriteObjectEnd();
 				}
 				writer.WriteArrayEnd();

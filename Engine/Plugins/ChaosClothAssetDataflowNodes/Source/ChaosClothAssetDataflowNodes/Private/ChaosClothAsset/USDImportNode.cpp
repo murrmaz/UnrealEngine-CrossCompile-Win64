@@ -13,6 +13,7 @@
 #include "Materials/MaterialInstanceConstant.h"
 #include "Rendering/SkeletalMeshLODModel.h"
 #include "StaticMeshAttributes.h"
+#include "StaticMeshEditorData.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(USDImportNode)
 
@@ -141,11 +142,11 @@ bool FChaosClothAssetUSDImportNode::ImportFromCache(const TSharedRef<FManagedArr
 	{
 		if (const UStaticMesh* const StaticMesh = Cast<UStaticMesh>(Asset))
 		{
-			if (StaticMesh->GetNumSourceModels() > 0)  // Only deals with LOD 0 for now
+			if (StaticMesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels() > 0)  // Only deals with LOD 0 for now
 			{
 				constexpr int32 LODIndex = 0;
-				const FMeshDescription* const MeshDescription = StaticMesh->GetMeshDescription(LODIndex);
-				const FMeshBuildSettings& BuildSettings = StaticMesh->GetSourceModel(LODIndex).BuildSettings;
+				const FMeshDescription* const MeshDescription = StaticMesh->GetPartial<FStaticMeshEditorData>().GetMeshDescription(LODIndex);
+				const FMeshBuildSettings& BuildSettings = StaticMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(LODIndex).BuildSettings;
 				const TArray<FStaticMaterial>& StaticMaterials = StaticMesh->GetStaticMaterials();
 
 				FSkeletalMeshLODModel SkeletalMeshModel;

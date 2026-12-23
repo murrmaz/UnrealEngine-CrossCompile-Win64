@@ -8,12 +8,23 @@
 #include <limits>
 #include "Algo/BinarySearch.h"
 #include "Algo/IndexOf.h"
+#include "DataStorage/RowHandle.h"
+#include "DataStorage/RowSort.h"
 #include "HAL/UnrealMemory.h"
+#include "Misc/MemStack.h"
 #include "Templates/Sorting.h"
 #include "Templates/UnrealTemplate.h"
 
 namespace UE::Editor::DataStorage
 {
+	namespace Private
+	{
+		RowHandle RowOf(RowHandle Row)
+		{
+			return Row;
+		}
+	}
+
 	FRowHandleArray::FRowHandleArray(FRowHandleArrayView InRows)
 		: bIsSorted(InRows.IsSorted())
 		, bIsUnique(InRows.IsUnique())
@@ -209,21 +220,19 @@ namespace UE::Editor::DataStorage
 	{
 		if (!bIsSorted)
 		{
-			RadixSort64(Rows.GetData(), Rows.Num());
+			FMemMark Mark(FMemStack::Get());
+			SortByRow(TArrayView<RowHandle>(Rows), Private::RowOf);
 			bIsSorted = true;
 		}
 	}
 
 	void FRowHandleArray::Sort(TArrayView<RowHandle> ScratchBuffer)
 	{
-		
 		if (!bIsSorted)
 		{
-			checkf(Rows.Num() <= ScratchBuffer.Num(), 
+			checkf(Rows.Num() <= ScratchBuffer.Num(),
 				TEXT("The scratch buffer used for sorting a row handle array needs to contain at least %i entries."), Rows.Num());
-			// The row handle array holds 64-bit integers so the values will always be copied, so it doesn't matter whether or not
-			// the buffer is initialized, so use the more straightforward code path.
-			RadixSort64<ERadixSortBufferState::IsInitialized>(Rows.GetData(), ScratchBuffer.GetData(), Rows.Num());
+			SortByRow(TArrayView<RowHandle>(Rows), ScratchBuffer, Private::RowOf);
 			bIsSorted = true;
 		}
 	}

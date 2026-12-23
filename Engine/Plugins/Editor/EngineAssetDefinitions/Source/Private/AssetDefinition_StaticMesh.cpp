@@ -10,6 +10,7 @@
 #include "FbxMeshUtils.h"
 #include "Misc/MessageDialog.h"
 #include "StaticMeshCompiler.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshEngineData.h"
 #include "StaticMeshResources.h"
 #include "ThumbnailRendering/SceneThumbnailInfo.h"
@@ -252,7 +253,7 @@ namespace MenuExtension_StaticMesh
 	{
 		if (UStaticMesh* StaticMesh = UContentBrowserAssetContextMenuContext::LoadSingleSelectedAsset<UStaticMesh>(InContext))
 		{
-			StaticMesh->GetHiResSourceModel().SourceImportFilename = FString();
+			StaticMesh->GetPartial<FStaticMeshEditorData>().GetHiResSourceModel().SourceImportFilename = FString();
 			if (FbxMeshUtils::ImportStaticMeshHiResSourceModelDialog(StaticMesh))
 			{
 				FEditorDelegates::RefreshEditor.Broadcast();
@@ -366,11 +367,11 @@ namespace MenuExtension_StaticMesh
 		};
 
 		TArray<FLODSettings> LODSettings;
-		LODSettings.AddZeroed(FMath::Min(LODCopyMesh->GetNumSourceModels(), MAX_STATIC_MESH_LODS));
+		LODSettings.AddZeroed(FMath::Min(LODCopyMesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels(), MAX_STATIC_MESH_LODS));
 		for (int32 i = 0; i < LODSettings.Num(); i++)
 		{
-			LODSettings[i].ReductionSettings = LODCopyMesh->GetSourceModel(i).ReductionSettings;
-			LODSettings[i].ScreenSize = LODCopyMesh->GetSourceModel(i).ScreenSize.Default;
+			LODSettings[i].ReductionSettings = LODCopyMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(i).ReductionSettings;
+			LODSettings[i].ScreenSize = LODCopyMesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(i).ScreenSize.Default;
 		}
 
 		const bool bAutoComputeLODScreenSize = LODCopyMesh->GetAutoComputeLODScreenSize();
@@ -381,11 +382,11 @@ namespace MenuExtension_StaticMesh
 		for (UStaticMesh* Mesh : Context->LoadSelectedObjects<UStaticMesh>())
 		{
 			const int32 LODCount = LODSettings.Num();
-			Mesh->SetNumSourceModels(LODCount);
+			Mesh->GetPartial<FStaticMeshEditorData>().SetNumSourceModels(LODCount);
 
 			for (int32 i = 0; i < LODCount; i++)
 			{
-				FStaticMeshSourceModel& SrcModel = Mesh->GetSourceModel(i);
+				FStaticMeshSourceModel& SrcModel = Mesh->GetPartial<FStaticMeshEditorData>().GetSourceModel(i);
 				SrcModel.ReductionSettings = LODSettings[i].ReductionSettings;
 				SrcModel.ScreenSize.Default = LODSettings[i].ScreenSize;
 			}

@@ -15,6 +15,7 @@
 #include "Math/UnrealMathUtility.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "SlateCoreDelegates.h"
+#include "Templates/Function.h"
 #include "Traits/WFTraitRegistry.h"
 #include "Traits/WFWindowState.h"
 #include "Types/ISlateMetaData.h"
@@ -47,12 +48,30 @@ namespace UE::WidgetFinder::Private
 		static TAutoConsoleVariable<float> CVarFlushBudgetSeconds(
 			TEXT("WidgetFinder.FlushBudgetSeconds"),
 			0.004f,
-			TEXT("Seconds of widget extraction one Widget Finder cache flush may spend before deferring the rest to the next frame. 0 drains everything in one flush."),
+			TEXT("Seconds of widget extraction one Widget Finder cache flush may spend at least before deferring the rest to the next frame, see WidgetFinder.FlushBudgetFrameFraction. 0 drains everything in one flush."),
 			ECVF_Default);
 
-		static double GetFlushBudgetSeconds()
+		/** On slow frames a fixed budget stores as many rows per frame, so fewer per second, just when most are waiting. */
+		static TAutoConsoleVariable<float> CVarFlushBudgetFrameFraction(
+			TEXT("WidgetFinder.FlushBudgetFrameFraction"),
+			0.1f,
+			TEXT("Share of the last frame's time one Widget Finder cache flush may spend, when that is more than WidgetFinder.FlushBudgetSeconds and up to 0.05 seconds. 0 keeps the budget fixed."),
+			ECVF_Default);
+
+		/** However slow the last frame was: a frame that loads for seconds must not buy a hitch of its own. */
+		static constexpr double MaxFlushBudgetSeconds = 0.05;
+
+		/** The budget of a flush that follows a frame of FrameSeconds, 0 being unlimited. */
+		static double GetFlushBudgetSeconds(double FrameSeconds)
 		{
-			return FMath::Max(CVarFlushBudgetSeconds.GetValueOnGameThread(), 0.0f);
+			const double FixedSeconds = FMath::Max(CVarFlushBudgetSeconds.GetValueOnGameThread(), 0.0f);
+			if (FixedSeconds <= 0.0)
+			{
+				return 0.0;
+			}
+
+			const double FrameFraction = FMath::Clamp(CVarFlushBudgetFrameFraction.GetValueOnGameThread(), 0.0f, 1.0f);
+			return FMath::Max(FixedSeconds, FMath::Min(FrameFraction * FrameSeconds, MaxFlushBudgetSeconds));
 		}
 
 		/** Flushes between the reconcile sweeps: integrity checks, kept off the per-flush fast path. */
@@ -161,6 +180,7 @@ namespace UE::WidgetFinder::Private
 		}
 
 		LastFlushSeconds = 0.0;
+		LastFlushCallSeconds = 0.0;
 		bDrainingBacklog = false;
 
 		Prime();
@@ -195,6 +215,8 @@ namespace UE::WidgetFinder::Private
 		}
 
 		PendingDirty.Reset();
+		PendingNew.Reset();
+		EnqueuedWhileReading.Reset();
 		PendingChildOrder.Reset();
 		FTraitRegistry::Get().ResetWatchers();
 		KnownIds.Reset();
@@ -216,6 +238,9 @@ namespace UE::WidgetFinder::Private
 	bool FCache::Flush(FStoreUpdate& OutUpdate)
 	{
 		const double Now = FPlatformTime::Seconds();
+		const double FrameSeconds = LastFlushCallSeconds > 0.0 ? Now - LastFlushCallSeconds : 0.0;
+		LastFlushCallSeconds = Now;
+
 		if (!bDrainingBacklog && !bReprimePending
 			&& Now - LastFlushSeconds < UE::WidgetFinder::Private::Cache::GetFlushIntervalSeconds())
 		{
@@ -239,7 +264,7 @@ namespace UE::WidgetFinder::Private
 
 		bool bBudgetExhausted = false;
 		DB.BeginTransaction();
-		bool bStructural = ProcessDirty(bBudgetExhausted);
+		bool bStructural = ProcessDirty(UE::WidgetFinder::Private::Cache::GetFlushBudgetSeconds(FrameSeconds), bBudgetExhausted);
 		bStructural |= PruneDead();
 		bStructuralSinceReconcile |= bStructural;
 
@@ -301,6 +326,8 @@ namespace UE::WidgetFinder::Private
 		KnownIds.Reset();
 		LiveById.Reset();
 		PendingDirty.Reset();
+		PendingNew.Reset();
+		EnqueuedWhileReading.Reset();
 		PendingChildOrder.Reset();
 		FTraitRegistry::Get().ResetWatchers();
 		FlushesSinceReconcile = 0;
@@ -389,22 +416,81 @@ namespace UE::WidgetFinder::Private
 		// hold widgets never wrapped in a TSharedPtr.
 		if (Widget && Widget->DoesSharedInstanceExist())
 		{
-			PendingDirty.Add(Widget->AsWeak());
+			// Held while a flush reads: queued now, a widget this flush has read already is skipped when its turn
+			// comes, and what the event reports is lost.
+			if (bReadingPending)
+			{
+				EnqueuedWhileReading.Add(Widget->AsWeak());
+				return;
+			}
+
+			// In one list only, however the widget was noticed: the paint hook reports an unknown one too, and
+			// waiting in both lists it would be read twice.
+			FPendingWidgets& Pending = FindKnown(Widget) != nullptr ? PendingDirty : PendingNew;
+			Pending.Add(Widget->AsWeak());
 		}
 	}
 
-	bool FCache::ProcessDirty(bool& bOutBudgetExhausted)
+	void FCache::EnqueueNew(const SWidget& Widget)
+	{
+		if (Widget.DoesSharedInstanceExist())
+		{
+			PendingNew.Add(Widget.AsWeak());
+		}
+	}
+
+	void FCache::FPendingWidgets::Reset()
+	{
+		Waiting.Reset();
+		Queue.Empty();
+	}
+
+	void FCache::FPendingWidgets::Add(const TWeakPtr<const SWidget>& Widget)
+	{
+		bool bAlreadyWaiting = false;
+		Waiting.Add(Widget, &bAlreadyWaiting);
+		if (!bAlreadyWaiting)
+		{
+			Queue.Add(Widget);
+		}
+	}
+
+	bool FCache::FPendingWidgets::TakeNext(TWeakPtr<const SWidget>& OutWidget)
+	{
+		if (Queue.IsEmpty())
+		{
+			return false;
+		}
+
+		OutWidget = Queue.PopFrontValue();
+		Waiting.Remove(OutWidget);
+		return true;
+	}
+
+	void FCache::FPendingWidgets::FreeIfEmpty()
+	{
+		if (Queue.IsEmpty())
+		{
+			// Not Reset, which keeps the storage: lists that held a whole editor's widgets would keep that memory.
+			Queue.Empty();
+
+			// Nothing waits any more. The entry of a widget that died can outlive its turn: dead widgets compare
+			// equal, so taking one out of Waiting can remove another's.
+			Waiting.Empty();
+		}
+	}
+
+	bool FCache::ProcessDirty(double BudgetSeconds, bool& bOutBudgetExhausted)
 	{
 		bOutBudgetExhausted = false;
-		if (PendingDirty.IsEmpty())
+		// A child order alone still runs: a stored widget moved under a parent that never painted is only reached through it.
+		if (PendingDirty.Queue.IsEmpty() && PendingNew.Queue.IsEmpty() && PendingChildOrder.IsEmpty())
 		{
 			return false;
 		}
 
 		TRACE_CPUPROFILER_EVENT_SCOPE(WidgetFinder::FCache::ProcessDirty);
 
-		const double StartSeconds = FPlatformTime::Seconds();
-		const double BudgetSeconds = UE::WidgetFinder::Private::Cache::GetFlushBudgetSeconds();
 		++FlushFrame;
 		FIdentityMemo Memo;
 
@@ -425,34 +511,58 @@ namespace UE::WidgetFinder::Private
 		// and ParentIds stale, so their children are pushed to re-extract in the same flush. A visited set
 		// processes each once and the cascade only flows downward, so it terminates. An unchanged id, the
 		// common case, never cascades.
-		TArray<TWeakPtr<const SWidget>> WorkQueue = PendingDirty.Array();
-		PendingDirty.Reset();
+		// Those children are read first, then new widgets, then known ones, or a budgeted flush leaves the first
+		// two without a row that says where they are for as many frames as the known widgets take to be read again.
+		// The known ones then wait for as long as new ones come faster than the budget reads them: a missing row
+		// hides its whole subtree from under(), where a row read late only shows an older state.
+		// The pending widgets are read where they are, not copied here: once they are many, copying them in and
+		// the rest back out on every flush costs more than the budget.
+		TArray<TWeakPtr<const SWidget>> Cascade;
+		int32 CascadeHead = 0;
 
+		// Sized for what a budgeted flush reads, the pending widgets being read over several.
 		TSet<const SWidget*> Visited;
-		Visited.Reserve(WorkQueue.Num());
+		Visited.Reserve(FMath::Min(PendingNew.Queue.Num() + PendingDirty.Queue.Num(), 1024));
 
-		// Push a widget's children for re-extraction, after a change that leaves their rows stale.
-		auto EnqueueChildren = [&WorkQueue](const SWidget& Parent)
+		auto ForEachChild = [](const SWidget& Parent, TFunctionRef<void(const SWidget&)> Visit)
 		{
 			if (FChildren* Children = const_cast<SWidget&>(Parent).Debug_GetChildrenForReflector())
 			{
 				const int32 Num = Children->Num();
 				for (int32 ChildIndex = 0; ChildIndex < Num; ++ChildIndex)
 				{
-					SWidget& Child = Children->GetChildAt(ChildIndex).Get();
+					const SWidget& Child = Children->GetChildAt(ChildIndex).Get();
 					if (Child.DoesSharedInstanceExist())
 					{
-						WorkQueue.Add(Child.AsWeak());
+						Visit(Child);
 					}
 				}
 			}
 		};
 
+		// Push a widget's children for re-extraction, after a change that leaves their rows stale.
+		auto EnqueueChildren = [&Cascade, &ForEachChild](const SWidget& Parent)
+		{
+			ForEachChild(Parent, [&Cascade](const SWidget& Child)
+			{
+				Cascade.Add(Child.AsWeak());
+			});
+		};
+
+		// Only the children that painted, the others having no row to refresh: a toolbar being built reports its
+		// child order once per block added. An ignored child is read whether it painted or not: a stored widget
+		// moved under it has a row to drop, nothing reports that widget itself, and reading the child reaches it.
 		for (const TWeakPtr<const SWidget>& WeakParent : PendingChildOrder)
 		{
 			if (const TSharedPtr<const SWidget> Parent = WeakParent.Pin())
 			{
-				EnqueueChildren(*Parent);
+				ForEachChild(*Parent, [this, &IgnoreMemo](const SWidget& Child)
+				{
+					if (UE::WidgetFinder::Private::Cache::HasBeenArranged(Child) || IsIgnored(Child, IgnoreMemo))
+					{
+						EnqueueDirty(&Child);
+					}
+				});
 			}
 		}
 		PendingChildOrder.Reset();
@@ -469,29 +579,33 @@ namespace UE::WidgetFinder::Private
 			}
 		};
 
-		// What remains goes back to pending for the next flush, once this one has spent its budget.
-		auto DeferRemainingIfOverBudget = [this, &WorkQueue, &bOutBudgetExhausted, StartSeconds, BudgetSeconds](int32 LastProcessedIndex)
+		// The budget is for extraction, so its clock starts here and not before the setup above.
+		const double StartSeconds = FPlatformTime::Seconds();
+
+		// True once this flush has spent its budget. The pending widgets not read stay where they are, and the
+		// children pushed and not read join those read first.
+		auto EndIfOverBudget = [this, &Cascade, &CascadeHead, &bOutBudgetExhausted, StartSeconds, BudgetSeconds]()
 		{
 			if (BudgetSeconds <= 0.0 || FPlatformTime::Seconds() - StartSeconds <= BudgetSeconds)
 			{
 				return false;
 			}
 
-			for (int32 Remaining = LastProcessedIndex + 1; Remaining < WorkQueue.Num(); ++Remaining)
+			for (; CascadeHead < Cascade.Num(); ++CascadeHead)
 			{
-				PendingDirty.Add(WorkQueue[Remaining]);
+				PendingNew.Add(Cascade[CascadeHead]);
 			}
 			bOutBudgetExhausted = true;
 			return true;
 		};
 
 		// For a widget that must have no row, ignored or with its UMG owner gone: drops the row it has and records it
-		// id-less, or the paint hook re-enqueues it (our own UI, notably) every frame it paints, leaving PendingDirty
+		// id-less, or the paint hook re-enqueues it (our own UI, notably) every frame it paints, leaving PendingNew
 		// never empty and the store never idle while the panel is open.
 		// The first time, with or without a row, its children follow, each dropping its own row the same way: one can be
 		// stored under a parent that never was. The marker then means the subtree was told.
 		// Returns true once the flush budget is spent, a deleted row being a store write as an extracted one is.
-		auto DropRowAndMark = [this, &WorkQueue, &ReleaseId, &EnqueueChildren, &DeferRemainingIfOverBudget, &bStructural](const SWidget& Widget, int32 Index)
+		auto DropRowAndMark = [this, &ReleaseId, &EnqueueChildren, &EndIfOverBudget, &bStructural](const SWidget& Widget, const TWeakPtr<const SWidget>& Weak)
 		{
 			const FKnownWidget* Prev = FindKnown(&Widget);
 			const bool bHadRow = Prev != nullptr && Prev->Id.IsValid();
@@ -505,15 +619,28 @@ namespace UE::WidgetFinder::Private
 			{
 				EnqueueChildren(Widget);
 			}
-			KnownIds.Add(&Widget, FKnownWidget{ FWidgetId(), ESilentState::None, WorkQueue[Index] });
+			KnownIds.Add(&Widget, FKnownWidget{ FWidgetId(), ESilentState::None, Weak });
 			FTraitRegistry::Get().ForgetWidget(Widget);
 
-			return bHadRow && DeferRemainingIfOverBudget(Index);
+			return bHadRow && EndIfOverBudget();
 		};
 
-		for (int32 Index = 0; Index < WorkQueue.Num(); ++Index)
+		auto TakeNext = [this, &Cascade, &CascadeHead](TWeakPtr<const SWidget>& OutWidget)
 		{
-			const TSharedPtr<const SWidget> Pinned = WorkQueue[Index].Pin();
+			if (CascadeHead < Cascade.Num())
+			{
+				OutWidget = MoveTemp(Cascade[CascadeHead++]);
+				return true;
+			}
+			return PendingNew.TakeNext(OutWidget) || PendingDirty.TakeNext(OutWidget);
+		};
+
+		bReadingPending = true;
+
+		TWeakPtr<const SWidget> Current;
+		while (TakeNext(Current))
+		{
+			const TSharedPtr<const SWidget> Pinned = Current.Pin();
 			if (!Pinned.IsValid())
 			{
 				continue;
@@ -533,7 +660,7 @@ namespace UE::WidgetFinder::Private
 			{
 				// A widget stored before it became ignored (reparented under our own UI, or tagged after its
 				// first extraction) drops its row now, or it would stay queryable until destroyed.
-				if (DropRowAndMark(Widget, Index))
+				if (DropRowAndMark(Widget, Current))
 				{
 					break;
 				}
@@ -545,7 +672,7 @@ namespace UE::WidgetFinder::Private
 			// and a widget a recompile rebuilds is a new widget, discovered as usual.
 			if (IsUMGOwnerGone(Widget, UMGOwnerGoneMemo))
 			{
-				if (DropRowAndMark(Widget, Index))
+				if (DropRowAndMark(Widget, Current))
 				{
 					break;
 				}
@@ -618,8 +745,21 @@ namespace UE::WidgetFinder::Private
 				bStructural = true;
 			}
 
-			KnownIds.Add(&Widget, FKnownWidget{ Identity.Id, GetSilentState(Record), WorkQueue[Index] });
-			LiveById.Add(Identity.Id, WorkQueue[Index]);
+			KnownIds.Add(&Widget, FKnownWidget{ Identity.Id, GetSilentState(Record), Current });
+
+			// The id's previous owner, when it is another widget left out of any painted window (eg: in the closed
+			// editor this one replaces), is forgotten as it would be if read now. Nothing else retires its entry
+			// while the widget lives, and the paint hook brings it back if it paints again.
+			const TWeakPtr<const SWidget>* PreviousOwner = LiveById.Find(Identity.Id);
+			if (PreviousOwner != nullptr && !PreviousOwner->HasSameObject(&Widget))
+			{
+				const TSharedPtr<const SWidget> Previous = PreviousOwner->Pin();
+				if (Previous.IsValid() && !IsUnderPaintedWindow(*Previous, FindRoot(*Previous, RootMemo), VisibleRoots))
+				{
+					KnownIds.Remove(Previous.Get());
+				}
+			}
+			LiveById.Add(Identity.Id, Current);
 
 			// The widget moved, so descendants' selectors, built from the ancestor path, and ParentIds are
 			// stale. Without this, re-docking a subtree orphans its inner widgets until a manual refresh.
@@ -631,11 +771,21 @@ namespace UE::WidgetFinder::Private
 			}
 
 			// Only a store write can blow the budget.
-			if (DeferRemainingIfOverBudget(Index))
+			if (EndIfOverBudget())
 			{
 				break;
 			}
 		}
+
+		bReadingPending = false;
+		PendingNew.FreeIfEmpty();
+		PendingDirty.FreeIfEmpty();
+
+		for (const TWeakPtr<const SWidget>& Weak : EnqueuedWhileReading)
+		{
+			EnqueueDirty(Weak.Pin().Get());
+		}
+		EnqueuedWhileReading.Reset();
 
 		return bStructural;
 	}
@@ -1303,8 +1453,13 @@ namespace UE::WidgetFinder::Private
 			return;
 		}
 
-		// Any invalidation may have moved this widget's metadata or geometry.
-		EnqueueDirty(Args.Widget);
+		// Any invalidation may have moved this widget's metadata or geometry. Not for a widget that never painted:
+		// it has no row, and the paint hook reports it once it does. A menu being built invalidates each of its
+		// widgets many times before that, most of them never shown, and a flush would read each one only to drop it.
+		if (Args.Widget && UE::WidgetFinder::Private::Cache::HasBeenArranged(*Args.Widget))
+		{
+			EnqueueDirty(Args.Widget);
+		}
 
 		// A reparented child (eg: a docked tab) keeps its pointer and never self-invalidates, so only re-reading
 		// the parent's children refreshes its row. Not here though: AssignParentWidget sends this while the slot
@@ -1333,8 +1488,11 @@ namespace UE::WidgetFinder::Private
 		// Detached is left to the sweep: it needs the root walk, and a painting widget is attached anyway.
 		// What a watcher follows (IWidgetWatcher) is left to the flush.
 		const FKnownWidget* Known = FindKnown(&Args.Widget);
-		if (Known == nullptr
-			|| (Known->Id.IsValid() && (Known->SilentState & ~ESilentState::Detached) != ReadWidgetSilentState(Args.Widget)))
+		if (Known == nullptr)
+		{
+			EnqueueNew(Args.Widget);
+		}
+		else if (Known->Id.IsValid() && (Known->SilentState & ~ESilentState::Detached) != ReadWidgetSilentState(Args.Widget))
 		{
 			EnqueueDirty(&Args.Widget);
 		}

@@ -9,7 +9,7 @@
 
 #include "Materials/Translation/MaterialEmitter.h"
 
-#define UE_API ENGINE_API
+#define UE_API MATERIALBUILD_API
 
 enum ENoiseFunction : int;
 enum EVectorNoiseFunction : int;
@@ -43,7 +43,7 @@ UE_API const MIR::FAggregate* GetNoiseOptionsAggregate();
 
 // The noise at WorldPosition (absolute double3) (float). FilterWidth (float), null for 0, fades out the octaves finer
 // than it.
-MIR::FValueRef EmitNoise(FMaterialEmitter& Em, MIR::FValueRef WorldPosition, MIR::FValueRef FilterWidth, const FNoiseParams& Params);
+UE_API MIR::FValueRef EmitNoise(FMaterialEmitter& Em, MIR::FValueRef WorldPosition, MIR::FValueRef FilterWidth, const FNoiseParams& Params);
 
 // Overload taking a constant FNoiseOptions, the defaults if null.
 UE_API MIR::FValueRef EmitNoise(FMaterialEmitter& Em, MIR::FValueRef WorldPosition, MIR::FValueRef FilterWidth, MIR::FValueRef Options);

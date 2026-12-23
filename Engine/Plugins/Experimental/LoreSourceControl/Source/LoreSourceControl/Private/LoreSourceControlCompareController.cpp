@@ -2,18 +2,28 @@
 // Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
 
 #include "LoreSourceControlCompareController.h"
+#include "AssetRegistry/AssetRegistryModule.h"
+#include "Async/ParallelFor.h"
 #include "Containers/Ticker.h"
+#include "Dialogs/Dialogs.h"
+#include "HAL/PlatformFileManager.h"
 #include "ISourceControlModule.h"
 #include "LoreSourceControlAPI.h"
 #include "LoreSourceControlModule.h"
+#include "LoreSourceControlPrivateOperations.h"
 #include "LoreSourceControlProvider.h"
 #include "LoreSourceControlRevisionUtils.h"
 #include "LoreSourceControlSchema.h"
+#include "LoreSourceControlState.h"
 #include "LoreSourceControlTasks.h"
 #include "LoreSourceControlUtils.h"
+#include "Misc/FileHelper.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
+#include "SourceControlHelpers.h"
 #include "SourceControlOperations.h"
+
+#define LOCTEXT_NAMESPACE "LoreSourceControlCompareController"
 
 class FLoreSourceControlCompareController : public ILoreSourceControlCompareController
 {
@@ -40,54 +50,14 @@ public:
 			return;
 		}
 
-		TSharedRef<FLoreGetSnapshotFileList> Operation = ISourceControlOperation::Create<FLoreGetSnapshotFileList>();
-		Operation->SetTargetSnapshot(FString(RevisionIds.Last()));
-		Operation->SetTargetMetadataRequested(true);
-
 		bFilesListing = true;
-		FLoreSourceControlModule::Get().GetProvider().Execute(Operation, TArray<FString>{ RepositoryRoot }, EConcurrency::Asynchronous,
-			FSourceControlOperationComplete::CreateSPLambda(this,
-				[this](const FSourceControlOperationRef& InOperation, ECommandResult::Type InResult)
-				{
-					bFilesListing = false;
-					bFilesListed = true;
 
-					if (InResult == ECommandResult::Succeeded)
-					{
-						// One item per file, with one revision per compared revision, before their metadata is fetched
-						const TArray<FLoreSourceControlAssetRef>& Assets = StaticCastSharedRef<FLoreGetSnapshotFileList>(InOperation)->GetAssetsList();
-						Items.Reserve(Assets.Num());
-						for (const FLoreSourceControlAssetRef& Asset : Assets)
-						{
-							TSharedPtr<FLoreSourceControlConflictData> Data = MakeShared<FLoreSourceControlConflictData>();
-							Data->FileName = FPaths::Combine(RepositoryRoot, Asset->FilePath);
-							Data->bMergeable = LoreSourceControlHelpers::IsFileMergeable(Data->FileName);
-							Data->Revisions.SetNum(RevisionIds.Num());
+		// The FGetChangedFiles operation requires the older revision to be given first, so we need to determine which that is.
+		TSharedRef<FCompareRevisions> CompareOperation = ISourceControlOperation::Create<FCompareRevisions>();
+		CompareOperation->SetRevisions(RevisionIds[0], RevisionIds[1]);
 
-							for (int32 Index = 0; Index < RevisionIds.Num(); ++Index)
-							{
-								FLoreSourceControlConflictData::FRevision& Revision = Data->Revisions[Index];
-								Revision.RevisionId = RevisionIds[Index];
-								Revision.RevisionFileName = LoreSourceControlUtils::GetRevisionFilePath(Data->FileName, RevisionIds[Index]);
-								Revision.AssetName = Asset->AssetName;
-								Revision.AssetClass = Asset->AssetClass;
-							}
-
-							// An added file has no other revision, a removed one has no current revision
-							Data->Revisions[0].bDeleted = Asset->SnapshotState == TEXT("add");
-							Data->Revisions.Last().bDeleted = Asset->SnapshotState == TEXT("removed");
-
-							Items.Add(MoveTemp(Data));
-						}
-					}
-					else
-					{
-						UE_LOGF(LogSourceControl, Warning, "Failed to list the files of revision %ls.", *RevisionIds.Last());
-					}
-
-					OnItemsChanged.Broadcast(Items);
-				}
-			)
+		FLoreSourceControlModule::Get().GetProvider().Execute(CompareOperation, TArray<FString>{ RepositoryRoot }, EConcurrency::Asynchronous,
+			FSourceControlOperationComplete::CreateSP(this, &FLoreSourceControlCompareController::OnHandleCompared)
 		);
 	}
 
@@ -177,7 +147,9 @@ public:
 	virtual bool Diff(const FString& File) override
 	{
 		const TSharedPtr<FLoreSourceControlConflictData> Data = ExtractFiles(File);
-		return Data.IsValid() && LoreSourceControlRevisionUtils::Diff(File, Data->Revisions);
+		return Data.IsValid()
+			&& !Data->Revisions.ContainsByPredicate([](const FLoreSourceControlConflictData::FRevision& Revision) { return Revision.bDeleted; })
+			&& LoreSourceControlRevisionUtils::Diff(File, Data->Revisions);
 	}
 
 	virtual bool DiffVisualStudioCode(const FString& File) override
@@ -188,9 +160,122 @@ public:
 		}
 
 		const TSharedPtr<FLoreSourceControlConflictData> Data = ExtractFiles(File);
-		return Data.IsValid() && FLoreSourceControlModule::Get().OnDiffFile().Execute(
+		if (!Data.IsValid())
+		{
+			return false;
+		}
+
+		// An empty file stands in for a revision without the file, so the diff shows all of it as added or removed
+		for (const FLoreSourceControlConflictData::FRevision& Revision : Data->Revisions)
+		{
+			if (Revision.bDeleted && !FFileHelper::SaveStringToFile(FString(), *Revision.RevisionFileName))
+			{
+				return false;
+			}
+		}
+
+		return FLoreSourceControlModule::Get().OnDiffFile().Execute(
 			File, Data->Revisions[0].RevisionFileName, Data->Revisions.Last().RevisionFileName
 		);
+	}
+
+	virtual bool Apply(const TMap<FString, FString>& InRevisionIds) override
+	{
+		IPlatformFile& PlatformFile = FPlatformFileManager::Get().GetPlatformFile();
+
+		if (InRevisionIds.IsEmpty())
+		{
+			return true;
+		}
+
+		if (LoreSourceControlUtils::CanPromptUser())
+		{
+			const FText Title = LOCTEXT("Apply_Title", "Apply as Local Changes");
+			const FText Message = FText::Format(LOCTEXT("Apply_Message",
+				"The checked {0}|plural(one=revision,other=revisions) will replace {0} {0}|plural(one=file,other=files) in your project.\n"
+				"They become local changes, which you can commit or revert."), InRevisionIds.Num());
+
+			FSuppressableWarningDialog::FSetupInfo Info(Message, Title, "Compare_Apply_Warning");
+			Info.ConfirmText = LOCTEXT("Apply_Confirm", "Apply as Local Changes");
+			Info.CancelText = LOCTEXT("Apply_Cancel", "Cancel");
+
+			FSuppressableWarningDialog ApplyConfirm(Info);
+			if (ApplyConfirm.ShowModal() == FSuppressableWarningDialog::Cancel)
+			{
+				return false;
+			}
+		}
+
+		TArray<FString> Files;
+		InRevisionIds.GetKeys(Files);
+
+		// A file is written from its revision and added when missing locally, or deleted when missing from its revision
+		TArray<FString> FilesToWrite;
+		TArray<FString> FilesToAdd;
+		TArray<FString> FilesToDelete;
+		for (const TPair<FString, FString>& Pair : InRevisionIds)
+		{
+			const FString& File = Pair.Key;
+			const FString& RevisionId = Pair.Value;
+
+			const TSharedPtr<FLoreSourceControlConflictData>* Data = Items.FindByPredicate([&File](const TSharedPtr<FLoreSourceControlConflictData>& Item) { return Item->FileName == File; });
+			if (ensureMsgf(Data, TEXT("Cannot apply %s, it is not compared."), *File))
+			{
+				const FLoreSourceControlConflictData::FRevision* Revision = (*Data)->Revisions.FindByPredicate([&RevisionId](const FLoreSourceControlConflictData::FRevision& InRevision) { return InRevision.RevisionId == RevisionId; });
+				if (ensureMsgf(Revision, TEXT("Cannot apply %s, revision %s is not compared."), *File, *RevisionId))
+				{
+					if (Revision->bDeleted)
+					{
+						if (PlatformFile.FileExists(*File))
+						{
+							FilesToDelete.Add(File);
+						}
+					}
+					else
+					{
+						if (!PlatformFile.FileExists(*File))
+						{
+							FilesToAdd.Add(File);
+						}
+						FilesToWrite.Add(FString::Printf(TEXT("%s#%s"), *File, *RevisionId));
+					}
+				}
+			}
+		}
+
+		ISourceControlProvider& Provider = FLoreSourceControlModule::Get().GetProvider();
+
+		// Now apply the operations and reload the packages.
+		auto ApplyOperation = [&Provider, &FilesToWrite, &FilesToAdd, &FilesToDelete](const TArray<FString>& InFiles) -> bool
+		{
+			bool bSucceeded = true;
+
+			if (!FilesToWrite.IsEmpty() && Provider.Execute(ISourceControlOperation::Create<FLoreWrite>(), FilesToWrite) != ECommandResult::Succeeded)
+			{
+				bSucceeded = false;
+			}
+
+			if (!FilesToAdd.IsEmpty() && Provider.Execute(ISourceControlOperation::Create<FMarkForAdd>(), FilesToAdd) != ECommandResult::Succeeded)
+			{
+				bSucceeded = false;
+			}
+
+			if (!FilesToDelete.IsEmpty() && Provider.Execute(ISourceControlOperation::Create<FDelete>(), FilesToDelete) != ECommandResult::Succeeded)
+			{
+				bSucceeded = false;
+			}
+
+			// The asset registry picks up the assets that were added or removed
+			TArray<FString> PackageFiles = InFiles.FilterByPredicate([](const FString& InFile) { return FPackageName::IsPackageFilename(InFile); });
+			if (FAssetRegistryModule* AssetRegistryModule = FModuleManager::GetModulePtr<FAssetRegistryModule>(TEXT("AssetRegistry")))
+			{
+				AssetRegistryModule->Get().ScanModifiedAssetFiles(PackageFiles);
+			}
+
+			return bSucceeded;
+		};
+
+		return SourceControlHelpers::ApplyOperationAndReloadPackages(Files, ApplyOperation, /*bReloadWorld=*/true);
 	}
 
 	// The compared revisions are not the ones on disk, but focusing the asset on disk still gets to it quickly
@@ -217,6 +302,13 @@ public:
 	virtual bool IsDiffable(const FString& File) override
 	{
 		return FPackageName::IsPackageFilename(File) && FModuleManager::Get().IsModuleLoaded("AssetTools");
+	}
+
+	// Applying over a file in conflict or merged would replace the result of its resolution or merge
+	virtual bool IsAppliable(const FString& File) override
+	{
+		const TSharedRef<FLoreSourceControlState, ESPMode::ThreadSafe> State = FLoreSourceControlModule::Get().GetProvider().GetStateInternal(File);
+		return !State->IsConflicted() && !State->IsMerged();
 	}
 
 	virtual bool IsFocusableInViewport(const FString& File) override
@@ -246,18 +338,138 @@ public:
 	}
 
 private:
-	/** Extracts the file at every compared revision, or returns null when it is missing from any of them */
+	void OnHandleCompared(const FSourceControlOperationRef& InOperation, ECommandResult::Type InResult)
+	{
+		TSharedRef<FCompareRevisions> CompareOperation = StaticCastSharedRef<FCompareRevisions>(InOperation);
+
+		if (InResult == ECommandResult::Succeeded)
+		{
+			const bool bOtherIsNewer = CompareOperation->GetOrder() == FCompareRevisions::EOrder::Newer;
+
+			const FString& RevisionOlder = bOtherIsNewer ? RevisionIds[1] : RevisionIds[0];
+			const FString& RevisionNewer = bOtherIsNewer ? RevisionIds[0] : RevisionIds[1];
+
+			TSharedRef<FGetChangedFiles> ChangedOperation = ISourceControlOperation::Create<FGetChangedFiles>();
+			ChangedOperation->SetRevisions(RevisionOlder, RevisionNewer);
+
+			FLoreSourceControlModule::Get().GetProvider().Execute(ChangedOperation, TArray<FString>{ RepositoryRoot }, EConcurrency::Asynchronous,
+				FSourceControlOperationComplete::CreateSP(this, &FLoreSourceControlCompareController::OnHandleChanged)
+			);
+		}
+		else
+		{
+			UE_LOGF(LogSourceControl, Warning, "Failed to order revisions '%ls' and '%ls'.", *RevisionIds[0], *RevisionIds[1]);
+
+			bFilesListing = false;
+			bFilesListed = true;
+			OnItemsChanged.Broadcast(Items);
+		}
+	}
+
+	void OnHandleChanged(const FSourceControlOperationRef& InOperation, ECommandResult::Type InResult)
+	{
+		TSharedRef<FGetChangedFiles> Operation = StaticCastSharedRef<FGetChangedFiles>(InOperation);
+
+		// Build up the items list.
+		TArray<TSharedPtr<FLoreSourceControlConflictData>> ChangedItems;
+		if (InResult == ECommandResult::Succeeded)
+		{
+			const bool bOtherIsNewer = Operation->GetBaseRevision() != RevisionIds[0];
+
+			// One item per file, with one revision per compared revision
+			const TArray<FGetChangedFiles::FChangedFile>& ChangedFiles = Operation->GetChangedFiles();
+			ChangedItems.Reserve(ChangedFiles.Num());
+			for (const FGetChangedFiles::FChangedFile& ChangedFile : ChangedFiles)
+			{
+				TSharedPtr<FLoreSourceControlConflictData> Data = MakeShared<FLoreSourceControlConflictData>();
+				Data->FileName = ChangedFile.Filename;
+				Data->bMergeable = LoreSourceControlHelpers::IsFileMergeable(Data->FileName);
+				Data->Revisions.SetNum(RevisionIds.Num());
+
+				for (int32 Index = 0; Index < RevisionIds.Num(); ++Index)
+				{
+					FLoreSourceControlConflictData::FRevision& Revision = Data->Revisions[Index];
+					Revision.RevisionId = RevisionIds[Index];
+					Revision.RevisionFileName = LoreSourceControlUtils::GetRevisionFilePath(Data->FileName, RevisionIds[Index]);
+				}
+
+				// An added file has no other revision, a removed one has no current revision, the other way around when diffed from the current revision
+				const bool bAdded = ChangedFile.Action == FGetChangedFiles::EAction::Added;
+				const bool bDeleted = ChangedFile.Action == FGetChangedFiles::EAction::Deleted;
+				Data->Revisions[0].bDeleted = bOtherIsNewer ? bDeleted : bAdded;
+				Data->Revisions[1].bDeleted = bOtherIsNewer ? bAdded : bDeleted;
+
+				ChangedItems.Add(MoveTemp(Data));
+			}
+		}
+		else
+		{
+			UE_LOGF(LogSourceControl, Warning, "Failed to list the files changed between revisions '%ls' and '%ls'.", *RevisionIds[0], *RevisionIds[1]);
+		}
+
+		// The asset names are looked up before the items are shown, as the dialog sorts by them, on a worker thread, and gathered on the game thread unless the dialog was closed meanwhile
+		LoreSourceControlTasks::ExecuteDetached(TEXT("LoreSourceControl.Compare.GetAssetNames"),
+			[WeakThis = StaticCastWeakPtr<FLoreSourceControlCompareController>(AsWeak()), RepositoryRoot = RepositoryRoot, ChangedItems = MoveTemp(ChangedItems)]() mutable
+			{
+				ParallelFor(ChangedItems.Num(),
+					[&RepositoryRoot, &ChangedItems](int32 Index)
+					{
+						FLoreSourceControlConflictData& Data = *ChangedItems[Index];
+
+						FString RevisionId = Data.Revisions[1].bDeleted ? Data.Revisions[0].RevisionId : Data.Revisions[1].RevisionId;
+						FString AssetName;
+						FString AssetClass;
+						FString MetaJsonAddress;
+						FString ThumbnailAddress;
+
+						TArray<FString> Messages;
+						TArray<FString> Warnings;
+						TArray<FString> Errors;
+						if (LoreSourceControlAPI::RunFileMetadataGet(RepositoryRoot, RevisionId, Data.FileName, TArray<FString>(), Messages, Warnings, Errors, AssetName, AssetClass, MetaJsonAddress, ThumbnailAddress))
+						{
+							for (FLoreSourceControlConflictData::FRevision& Revision : Data.Revisions)
+							{
+								Revision.AssetName = AssetName;
+								Revision.AssetClass = AssetClass;
+							}
+						}
+					}
+				);
+
+				LoreSourceControlTasks::ExecuteOnGameThread(TEXT("LoreSourceControl.Compare.GatherAssetNames"),
+					[WeakThis = MoveTemp(WeakThis), ChangedItems = MoveTemp(ChangedItems)]() mutable
+					{
+						if (TSharedPtr<FLoreSourceControlCompareController> This = WeakThis.Pin())
+						{
+							This->Items = MoveTemp(ChangedItems);
+							This->bFilesListing = false;
+							This->bFilesListed = true;
+							This->OnItemsChanged.Broadcast(This->Items);
+						}
+					}
+				);
+			}
+		);
+	}
+
+	/** Extracts the file at every compared revision that has it, or returns null when it is not compared */
 	TSharedPtr<FLoreSourceControlConflictData> ExtractFiles(const FString& File) const
 	{
 		const TSharedPtr<FLoreSourceControlConflictData>* Data = Items.FindByPredicate([&File](const TSharedPtr<FLoreSourceControlConflictData>& Item) { return Item->FileName == File; });
-		if (Data == nullptr || (*Data)->Revisions.ContainsByPredicate([](const FLoreSourceControlConflictData::FRevision& Revision) { return Revision.bDeleted; }))
+		if (Data == nullptr)
 		{
 			return nullptr;
 		}
 
 		// Fetched on demand, as most files of a large revision are never diffed
-		for (const FString& RevisionId : RevisionIds)
+		for (const FLoreSourceControlConflictData::FRevision& Revision : (*Data)->Revisions)
 		{
+			if (Revision.bDeleted)
+			{
+				continue;
+			}
+
+			const FString& RevisionId = Revision.RevisionId;
 			auto GetFilePath = [&RevisionId] (const FString& InFile) { return LoreSourceControlUtils::GetRevisionFilePath(InFile, RevisionId); };
 
 			TArray<FString> Messages;
@@ -265,6 +477,10 @@ private:
 			TArray<FString> Errors;
 			LoreSourceControlRevisionUtils::ExtractFiledata(RepositoryRoot, { File }, RevisionId, GetFilePath, Messages, Warnings, Errors);
 
+			for (const FString& Warning : Warnings)
+			{
+				UE_LOGF(LogSourceControl, Warning, "%ls", *Warning);
+			}
 			for (const FString& Error : Errors)
 			{
 				UE_LOGF(LogSourceControl, Error, "%ls", *Error);
@@ -282,7 +498,7 @@ private:
 	/** The compared revisions, in the order of the revisions of each item */
 	TArray<FString> RevisionIds;
 
-	/** One per file changed by the revision */
+	/** One per compared file */
 	TArray<TSharedPtr<FLoreSourceControlConflictData>> Items;
 
 	/** The files whose metadata was requested, and those waiting to be fetched together */
@@ -303,3 +519,5 @@ TSharedRef<ILoreSourceControlCompareController> Make(const FString& InRepository
 }
 
 }
+
+#undef LOCTEXT_NAMESPACE

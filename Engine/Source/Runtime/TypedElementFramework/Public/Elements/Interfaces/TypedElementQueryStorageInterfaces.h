@@ -187,16 +187,16 @@ namespace UE::Editor::DataStorage
 	};
 
 	struct ICommonQueryWithEnvironmentContext
-		: public Queries::IStats<Queries::IRowManagement<Queries::IColumnManagement<ICommonQueryContext>>>
+		: public Queries::IStats<Queries::IRowManagement<Queries::IColumnManagement<Queries::IRelationInfo<ICommonQueryContext>>>>
 	{
 		using ObjectCopyOrMove = void (*)(const UScriptStruct& TypeInfo, void* Destination, void* Source);
 
 		using ICommonQueryContext::GetColumn;
 		using ICommonQueryContext::HasColumn;
 		using ICommonQueryContext::GetMutableColumn;
-		using Queries::IColumnManagement<ICommonQueryContext>::AddColumns;
-		using Queries::IColumnManagement<ICommonQueryContext>::RemoveColumns;
-		using Queries::IColumnManagement<ICommonQueryContext>::AddRemoveColumns;
+		using Queries::IColumnManagement<Queries::IRelationInfo<ICommonQueryContext>>::AddColumns;
+		using Queries::IColumnManagement<Queries::IRelationInfo<ICommonQueryContext>>::RemoveColumns;
+		using Queries::IColumnManagement<Queries::IRelationInfo<ICommonQueryContext>>::AddRemoveColumns;
 		
 		/**
 		 * Helper template that returns a const reference to the column array data for the range of rows being processed
