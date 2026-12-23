@@ -437,9 +437,10 @@ namespace UnrealBuildTool
 		/// the current target architecture. EpicClang separates its runtimes only by
 		/// architecture (lib/x64, lib/arm64) since the target OS is implied by the
 		/// deploy root; upstream Clang/Intel keep clang's per-OS lib/windows layout.
+		/// When cross compiling, they are in the Win64 deployment of the same EpicClang version.
 		/// </summary>
 		public DirectoryReference ClangWindowsRuntimeDir => Compiler == WindowsCompiler.EpicClang
-			? DirectoryReference.Combine(ClangResourceDir, "lib", Architecture.bIsX64 ? "x64" : "arm64")
+			? DirectoryReference.Combine(MicrosoftPlatformSDK.IsCrossCompiling ? DirectoryReference.Combine(Unreal.EngineDirectory, "Binaries", "Win64", "EpicClang", CompilerDir.GetDirectoryName()) : ClangResourceDir, "lib", Architecture.bIsX64 ? "x64" : "arm64")
 			: DirectoryReference.Combine(ClangResourceDir, "lib", "windows");
 
 		/// <summary>
