@@ -61,6 +61,15 @@ public:
 	virtual void GetShaderFormatModuleHints(TArray<FName>& OutModuleNames) const override
 	{
 	}
+#else
+	// FStaticMeshLODSettings is in MeshBuild. The platform settings modules load on demand, and must not link MeshBuild without
+	// Engine: its reflected types have to be registered before the classes in /Script/Engine are constructed.
+	TARGETPLATFORM_API virtual void RegisterStaticMeshLODSettings(const class FStaticMeshLODSettings* InStaticMeshLODSettings) override;
+	virtual const class FStaticMeshLODSettings* GetRegisteredStaticMeshLODSettings() const override
+	{
+		return StaticMeshLODSettings;
+	}
+	TARGETPLATFORM_API virtual const class FStaticMeshLODSettings& GetStaticMeshLODSettings() const override;
 #endif
 
 	virtual bool SupportsValueForType(FName SupportedType, FName RequiredSupportedValue) const override
@@ -98,6 +107,12 @@ protected:
 	TARGETPLATFORM_API void ApplyTargetCustomConfig(const TCHAR* PlatformName);
 
 	FTargetPlatformSettingsBase() {};
+
+#if !WITH_ENGINE
+private:
+	/** Set by RegisterStaticMeshLODSettings, and owned by its caller. */
+	const class FStaticMeshLODSettings* StaticMeshLODSettings = nullptr;
+#endif
 };
 
 template<typename TPlatformProperties>

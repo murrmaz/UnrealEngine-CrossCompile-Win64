@@ -86,7 +86,9 @@
 #include "uLang/SemanticAnalyzer/SemanticAnalyzer.h"
 #include "uLangVplModule.h"
 #include "VerseAssetReflectionPass.h"
+#include "VerseAssetCookRequests.h"
 #include "VerseAssetTypes.h"
+#include "VerseBuildCookScope.h"
 #include <string>
 #endif // WITH_VERSE_COMPILER
 
@@ -1834,6 +1836,51 @@ void FSolarisModule::ModifyCook(UE::Cook::ICookInfo& CookInfo, TArray<UE::Cook::
 	{
 		return;
 	}
+#if WITH_VERSE_COMPILER
+	// Packages asset reflection reads cook only by request; the cook still skips those outside the plugin, base game included.
+	TStringBuilder<128> DLCMountPoint;
+	DLCMountPoint << TEXT('/') << DLCNAME << TEXT('/');
+	const TSet<FName> RequestedPackageNames = Verse::AssetReflection::TakeRequestedCookPackages();
+	int32 NumInPlugin = 0;
+	FNameBuilder PackageNameBuilder;
+	CookRules.Reserve(CookRules.Num() + RequestedPackageNames.Num());
+	for (const FName PackageName : RequestedPackageNames)
+	{
+		CookRules.Add({ .PackageName = PackageName, .InstigatorName = "VerseAssetReflection", .CookRule = UE::Cook::EPackageCookRule::AddToCook });
+		PackageNameBuilder.Reset();
+		PackageName.AppendString(PackageNameBuilder);
+		if (PackageNameBuilder.ToView().StartsWith(DLCMountPoint.ToView()))
+		{
+			++NumInPlugin;
+		}
+	}
+	UE_LOGF(LogSolaris, Display, "Asset reflection asked the cook for %d packages, %d of them in plugin '%ls'.",
+		RequestedPackageNames.Num(), NumInPlugin, *DLCNAME);
+
+	// The Verse build creates the plugin's Verse packages inside FVerseBuildCookScope, so the cook does not see them as
+	// startup packages; request them so they cook even when no cooked package imports them.
+	const FStringView DLCNameView(DLCNAME);
+	const TStringBuilder<Verse::Names::DefaultNameLength> ContentPackagePath = Verse::Names::GetUPackagePathForContent(DLCNameView);
+	const TStringBuilder<Verse::Names::DefaultNameLength> AssetsPackagePath = Verse::Names::GetUPackagePathForAssets(DLCNameView);
+	const FName VersePackageNames[] =
+	{
+		FName(ContentPackagePath.ToView()),
+		FName(AssetsPackagePath.ToView()),
+	};
+	for (const FName VersePackageName : VersePackageNames)
+	{
+		if (FindObjectFast<UPackage>(nullptr, VersePackageName))
+		{
+			CookRules.Add({ .PackageName = VersePackageName, .InstigatorName = "VerseBuild", .CookRule = UE::Cook::EPackageCookRule::AddToCook });
+		}
+		else
+		{
+			UE_LOGF(LogSolaris, Display, "Verse package '%ls' for plugin '%ls' is not in memory; not adding it to the cook.",
+				*VersePackageName.ToString(), *DLCNAME);
+		}
+	}
+#endif // WITH_VERSE_COMPILER
+
 	for (const FVersePluginContentInfo& MountedPlugin : VerseMountedPlugins)
 	{
 		TSharedRef<IPlugin> Plugin = MountedPlugin.Plugin;
@@ -3516,6 +3563,9 @@ TOptional<TSharedRef<ISolIdeSourceProject>> FSolarisModule::CreateProjectSource(
 						if (AssetManifestContext.AssetManifest.IsEmpty())
 						{
 							const Verse::AssetReflection::FScopedReflectionPass ReflectionPass(BinaryAssets);
+#if WITH_EDITOR && WITH_VERSE_COMPILER
+							const FVerseBuildCookScope ReflectionCookScope;
+#endif
 							AssetManifestContext.AssetManifest = KnownAssetTypes->GenerateAssetManifest(BinaryAssets, Package.GetName(), Package.GetSettings(), bProjectRequiresInternalAPI, AssetManifestContext.DependencyPackages, AssetManifestContext.ClassImports, AssetManifestContext.AssetDigestNotes);
 						}
 #if WITH_EDITOR

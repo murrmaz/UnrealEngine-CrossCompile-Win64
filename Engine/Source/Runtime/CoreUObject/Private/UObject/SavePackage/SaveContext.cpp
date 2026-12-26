@@ -38,14 +38,12 @@ TArray<ESaveRealm> FSaveContext::GetHarvestedRealmsToSave()
 
 UE::Cook::FTargetPlatformCapabilities::FTargetPlatformCapabilities(const ITargetPlatform* TargetPlatform)
 {
-#if WITH_ENGINE
 	if (TargetPlatform)
 	{
 		bAllowsEditorObjects = TargetPlatform->AllowsEditorObjects();
 		bServerOnly = TargetPlatform->IsServerOnly();
 		bClientOnly = TargetPlatform->IsClientOnly();
 	}
-#endif // WITH_ENGINE
 }
 
 FSaveContext::FSaveContext(UPackage* InPackage, UObject* InAsset, const TCHAR* InFilename, const FSavePackageArgs& InSaveArgs)

@@ -48,6 +48,8 @@ public:
 	virtual MIR::FValueRef EmitTextureUniform(FMaterialEmitter& Em, FName, UTexture*, EMaterialSamplerType) const override { return Em.Error(GUnavailable); }
 	virtual MIR::FValueRef EmitCollectionUniform(FMaterialEmitter& Em, FName, UTextureCollection*) const override { return Em.Error(GUnavailable); }
 	virtual MIR::FValueRef EmitMeshPaintTexture(FMaterialEmitter& Em) const override { return Em.Error(GUnavailable); }
+	virtual MIR::FValueRef EmitRuntimeVirtualTextureSample(FMaterialEmitter& Em, const FRuntimeVirtualTextureSampleParams&) const override { return Em.Error(GUnavailableRuntimeVirtualTextureSample); }
+	virtual MIR::FValueRef EmitSparseVolumeTextureSample(FMaterialEmitter& Em, MIR::FValueRef, MIR::FValueRef, const FMaterialEmitter::FTextureSampleMip&, int32, ESamplerSourceMode) const override { return Em.Error(GUnavailableSparseVolumeTextureSample); }
 	virtual MIR::FValueRef EmitMaterialCacheFieldParameter(FMaterialEmitter& Em, FName) const override { return Em.Error(GUnavailable); }
 
 	// These take values or virtual texture sources of the texture kinds, which only an installed translator makes, so they
@@ -78,6 +80,8 @@ public:
 
 private:
 	static constexpr FStringView GUnavailable = TEXTVIEW("Virtual textures and material caches are not available: no texture kind translator is installed.");
+	static constexpr FStringView GUnavailableRuntimeVirtualTextureSample = TEXTVIEW("Runtime virtual texture samples are not available: no texture kind translator is installed.");
+	static constexpr FStringView GUnavailableSparseVolumeTextureSample = TEXTVIEW("Sparse volume texture samples are not available: no texture kind translator is installed.");
 };
 
 // The installed pointers are constant-initialized to null, so a translator installed during another module's static

@@ -273,12 +273,22 @@ void FRendererModule::CreateExtensions()
 	FlushRenderingCommands();
 }
 
+/** The world names of Scenes, for a report. */
+static FString JoinSceneWorldNames(const TSet<FSceneInterface*>& Scenes)
+{
+	TArray<FString> Names;
+	for (FSceneInterface* Scene : Scenes)
+	{
+		Names.Add(Scene->GetRenderScene()->GetFullWorldName());
+	}
+	return FString::Join(Names, TEXT(", "));
+}
+
 void FRendererModule::DestroyExtensions()
 {
-	if (!GetAllocatedScenes().IsEmpty())
-	{
-		UE_LOGF(LogRenderer, Log, "%d scene(s) outlive the renderer module extensions and update without them.", GetAllocatedScenes().Num());
-	}
+	// Hosts call this after the exit purge, which destroys every world and so releases every scene. A scene still here would
+	// be released later, updating without the extensions after the global shaders are gone.
+	ensureMsgf(GetAllocatedScenes().IsEmpty(), TEXT("%d scene(s) outlive the renderer module extensions: %s"), GetAllocatedScenes().Num(), *JoinSceneWorldNames(GetAllocatedScenes()));
 
 	ENQUEUE_RENDER_COMMAND(DestroyRendererModuleExtensions)([](FRHICommandListImmediate&)
 	{

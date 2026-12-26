@@ -17,8 +17,8 @@
 #include "Serialization/MemoryReader.h"
 #include "Serialization/MemoryWriter.h"
 #include "StaticMeshAttributes.h"
-#include "StaticMeshBuild/StaticMeshBuildEvents.h"
 #include "StaticMeshCompiler.h"
+#include "StaticMeshDerivedData.h"
 #include "StaticMeshEditorData.h"
 #include "StaticMeshEngineRenderData.h"
 #include "StaticMeshResources.h"
@@ -175,7 +175,7 @@ bool FStaticMeshLODResourcesTest::RunTest(const FString& Parameters)
 	UTEST_NOT_NULL(TEXT("The mesh has render data"), RenderData);
 	UTEST_EQUAL(TEXT("The mesh has one LOD"), RenderData->LODResources.Num(), 1);
 	const FString IndexBufferKeyPart = FString::Printf(TEXT("_IB%x"), (bDepthOnly ? 1 : 0) | (bReversed ? 2 : 0));
-	TestTrue(FString::Printf(TEXT("The derived data key carries the index buffer settings (%s)"), *IndexBufferKeyPart), StaticMesh->GetPartial<FStaticMeshBuildEvents>().GetRenderDataDerivedDataKey().Contains(IndexBufferKeyPart));
+	TestTrue(FString::Printf(TEXT("The derived data key carries the index buffer settings (%s)"), *IndexBufferKeyPart), StaticMesh->GetPartial<FStaticMeshDerivedData>().GetRenderDataDerivedDataKey().Contains(IndexBufferKeyPart));
 	const FStaticMeshLODResources& BuiltLOD = RenderData->LODResources[0];
 	TestSamplers(*this, TEXT("Built"), BuiltLOD, Size);
 
@@ -190,12 +190,12 @@ bool FStaticMeshLODResourcesTest::RunTest(const FString& Parameters)
 	TArray<uint8> Bytes;
 	{
 		FMemoryWriter Writer(Bytes, /*bIsPersistent=*/ true);
-		UE::StaticMesh::FRenderDataEngine::Serialize(*RenderData, Writer, StaticMesh, /*bCooked=*/ false);
+		RenderData->Serialize(Writer, StaticMesh, /*bCooked=*/ false);
 	}
 	FStaticMeshRenderData Loaded;
 	{
 		FMemoryReader Reader(Bytes, /*bIsPersistent=*/ true);
-		UE::StaticMesh::FRenderDataEngine::Serialize(Loaded, Reader, StaticMesh, /*bCooked=*/ false);
+		Loaded.Serialize(Reader, StaticMesh, /*bCooked=*/ false);
 		UTEST_FALSE(TEXT("The saved render data loads"), Reader.IsError());
 		UTEST_TRUE(TEXT("Loading reads all the saved bytes"), Reader.AtEnd());
 	}
@@ -219,7 +219,7 @@ bool FStaticMeshLODResourcesTest::RunTest(const FString& Parameters)
 	{
 		TArray<uint8> ResavedBytes;
 		FMemoryWriter Writer(ResavedBytes, /*bIsPersistent=*/ true);
-		UE::StaticMesh::FRenderDataEngine::Serialize(Loaded, Writer, StaticMesh, /*bCooked=*/ false);
+		Loaded.Serialize(Writer, StaticMesh, /*bCooked=*/ false);
 		TestTrue(TEXT("Saving the loaded render data gives the same bytes"), ResavedBytes == Bytes);
 	}
 
@@ -278,7 +278,7 @@ bool FStaticMeshLODResourcesTest::RunTest(const FString& Parameters)
 			FArchiveCookContext CookContext(Package, UE::Cook::ECookType::ByTheBook, UE::Cook::ECookingDLC::No, TargetPlatform, nullptr);
 			FArchiveSavePackageData SavePackageData(SerializeContext, TargetPlatform, &CookContext);
 			Writer.SetSavePackageData(&SavePackageData);
-			UE::StaticMesh::FRenderDataEngine::Serialize(CookedRenderData, Writer, StreamedMesh, /*bCooked=*/ true);
+			CookedRenderData.Serialize(Writer, StreamedMesh, /*bCooked=*/ true);
 		}
 
 		// The loading mesh is in a package cooked for the editor. The cook for Windows left out editor-only data,
@@ -291,7 +291,7 @@ bool FStaticMeshLODResourcesTest::RunTest(const FString& Parameters)
 		{
 			FMemoryReader Reader(CookedBytes, /*bIsPersistent=*/ true);
 			Reader.SetFilterEditorOnly(true);
-			UE::StaticMesh::FRenderDataEngine::Serialize(CookedLoaded, Reader, CookedForEditorMesh, /*bCooked=*/ true);
+			CookedLoaded.Serialize(Reader, CookedForEditorMesh, /*bCooked=*/ true);
 			UTEST_FALSE(TEXT("The cooked render data loads in the editor"), Reader.IsError());
 			TestTrue(TEXT("Loading the cooked render data reads all the saved bytes"), Reader.AtEnd());
 		}

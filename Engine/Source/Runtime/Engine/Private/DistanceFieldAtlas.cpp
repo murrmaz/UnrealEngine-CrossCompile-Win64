@@ -29,8 +29,8 @@
 
 #if WITH_EDITOR
 #include "MeshUtilities.h"
-#include "StaticMeshBuild/StaticMeshBuildEvents.h"
 #include "StaticMeshCompiler.h"
+#include "StaticMeshDerivedData.h"
 #endif
 
 #if WITH_EDITORONLY_DATA
@@ -237,7 +237,7 @@ void CacheDistanceFieldDerivedData(FDistanceFieldVolumeData& VolumeData, UStatic
 	BuildSignedDistanceFieldBuildSectionData(Mesh->GetSectionInfoMap(), LODIndex, Mesh->GetStaticMaterials(), {}, *Mesh->GetRenderData(), BuildSectionData);
 
 #if WITH_EDITOR
-	FString DistanceFieldKey = BuildDistanceFieldDerivedDataKey(Mesh->GetPartial<FStaticMeshBuildEvents>().GetRenderDataDerivedDataKey());
+	FString DistanceFieldKey = BuildDistanceFieldDerivedDataKey(Mesh->GetPartial<FStaticMeshDerivedData>().GetRenderDataDerivedDataKey());
 #else
 	FString DistanceFieldKey = BuildDistanceFieldDerivedDataKey(FString());
 #endif
@@ -470,7 +470,7 @@ void FDistanceFieldAsyncQueue::FinalizeAsyncTask(FAsyncDistanceFieldTask* InTask
 		}
 
 		// Need also to update platform render data if it's being cached
-		InTask->StaticMesh->GetPartial<FStaticMeshBuildEvents>().ForEachCachedPlatformRenderData([InTask](FStaticMeshRenderData& PlatformRenderData)
+		InTask->StaticMesh->GetPartial<FStaticMeshDerivedData>().ForEachCachedPlatformRenderData([InTask](FStaticMeshRenderData& PlatformRenderData)
 		{
 			if (PlatformRenderData.LODResources[0].DistanceFieldData)
 			{

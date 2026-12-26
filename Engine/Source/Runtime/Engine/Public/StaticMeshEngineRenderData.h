@@ -11,42 +11,22 @@
 
 class UStaticMesh;
 #if WITH_EDITOR
+class FArchive;
 class ITargetPlatform;
+struct FStaticMeshLODSerializeParams;
 struct FStaticMeshRenderDataBuildData;
 #endif
 
 namespace UE::StaticMesh
 {
 	/**
-	 * Engine's half of FStaticMeshRenderData and its ray tracing proxy, which live in RenderAssets: what needs the static mesh, Engine's
-	 * streaming managers (Nanite, distance fields, mesh cards, ray tracing geometry) or the renderer's vertex factories. A friend of
-	 * those types.
-	 *
-	 * Engine owns the vertex factories the render data and its proxy point to (RenderScene's type, which RenderAssets can't free):
-	 * InitResources makes them, and FreeVertexFactories frees them, which Engine calls before every point where a render data or its
-	 * proxy is destroyed or its LODs are reset (the static mesh's destructor, SetRenderData, the render data cached for cook platforms,
-	 * a rebuild and a load). The RenderAssets destructors ensure that happened.
+	 * Engine's half of FStaticMeshRenderData and its ray tracing proxy, which live in RenderAssets: the editor's build and cook
+	 * decisions that need Engine's mesh build settings or the static mesh's source models. A friend of those types.
+	 * FStaticMeshRenderData's own members serialize, init and release it, and reach this through the mesh's build partial
+	 * (IStaticMeshBuildEditorEvents). The vertex factories are RenderScene's (FStaticMeshRenderResources).
 	 */
 	struct FRenderDataEngine
 	{
-		/** Serializes the render data. Owner is the mesh it belongs to; bCooked: the archive holds cooked data. */
-		static UE_API void Serialize(FStaticMeshRenderData& RenderData, FArchive& Ar, UStaticMesh* Owner, bool bCooked);
-
-		/** Serializes the mesh build data that is inlined: the distance field and the mesh card representation. */
-		static void SerializeInlineDataRepresentations(FStaticMeshRenderData& RenderData, FArchive& Ar, UStaticMesh* Owner);
-
-		/** Initializes the render resources, on the game thread: makes the vertex factories on first use and inits them with the LODs. */
-		static UE_API void InitResources(FStaticMeshRenderData& RenderData, UStaticMesh* Owner);
-
-		/** Releases the render resources. The vertex factories are released, not freed, so render thread readers never see them change. */
-		static UE_API void ReleaseResources(FStaticMeshRenderData& RenderData);
-
-		/** Frees the vertex factories of the render data and of its ray tracing proxy. Call it once the render data is released. */
-		static UE_API void FreeVertexFactories(FStaticMeshRenderData& RenderData);
-
-		/** Frees the vertex factories of the ray tracing proxy's own LODs. */
-		static UE_API void FreeVertexFactories(FStaticMeshRayTracingProxy& RayTracingProxy);
-
 #if WITH_EDITOR
 		/** Resolve all per-section settings. */
 		static UE_API void ResolveSectionInfo(FStaticMeshRenderData& RenderData, UStaticMesh* Owner);
@@ -54,8 +34,14 @@ namespace UE::StaticMesh
 		/** Update LOD-SECTION uv densities. */
 		static void ComputeUVDensities(FStaticMeshRenderData& RenderData, UStaticMesh* Mesh);
 
-		/** Whether the platform's cooked render data keeps the mesh card representation. UStaticMesh records it as a cook dependency. */
-		static bool KeepsCardRepresentationData(const ITargetPlatform* TargetPlatform);
+		/**
+		 * Fills the cook decisions for serializing one LOD of the mesh's render data: the class strip flags, whether the LOD is cooked out,
+		 * inlined or below the platform's min LOD, the ray tracing strip and the optional LOD count. Leaves the other fields as they are.
+		 */
+		static void GetLODSerializeParams(FArchive& Ar, UStaticMesh* Owner, int32 LODIndex, FStaticMeshLODSerializeParams& InOutParams);
+
+		/** Gives the min LOD the mesh's cooked data for a desktop platform keeps for mobile. Returns false when the cooked data keeps none. */
+		static bool GetCookedMobileMinLODIdx(const UStaticMesh* Owner, const ITargetPlatform* TargetPlatform, int32& OutMinMobileLODIdx);
 
 		/**
 		 * Replaces the render data's Nanite data and the Nanite build data in BuildData, the build data of this render data, with empty
@@ -71,18 +57,6 @@ namespace UE::StaticMesh
 		 */
 		static UE_API bool HasNaniteFallbackMesh(const FStaticMeshRenderData& RenderData, EShaderPlatform ShaderPlatform, const FStaticMeshRenderDataBuildData* BuildData);
 #endif
-
-		/** Initializes the ray tracing proxy's buffers and geometry. */
-		static void InitResources(FStaticMeshRayTracingProxy& RayTracingProxy, UStaticMesh* Owner, FStaticMeshRenderData* RenderData);
-
-		/** Releases the ray tracing proxy's buffers and geometry after its vertex factories. */
-		static void ReleaseResources(FStaticMeshRayTracingProxy& RayTracingProxy);
-
-		/** Serializes the ray tracing proxy. A load frees the vertex factories a reused proxy made for its previous LODs. */
-		static void Serialize(FStaticMeshRayTracingProxy& RayTracingProxy, FArchive& Ar, UObject* Owner, FStaticMeshRenderData* RenderData, bool bCooked);
-
-		/** Initializes a ray tracing proxy LOD's buffers and geometry, and registers its streaming data with the ray tracing geometry manager. */
-		static void InitResources(FStaticMeshRayTracingProxyLOD& RayTracingLOD, UStaticMesh* Owner, int32 LODIndex, FStaticMeshRenderData* RenderData);
 	};
 }
 

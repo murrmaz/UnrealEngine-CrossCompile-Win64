@@ -1501,6 +1501,25 @@ RENDERCORE_API bool UseVirtualTexturing(const FStaticShaderPlatform InShaderPlat
 	return InTargetPlatform != nullptr ? UseVirtualTexturing(InTargetPlatform) : UseVirtualTexturing(InShaderPlatform);
 }
 
+static TAutoConsoleVariable<bool> CVarMeshPaintVirtualTextureSupport(
+	TEXT("r.MeshPaintVirtualTexture.Support"),
+	true,
+	TEXT("Build time support mesh painting with virtual textures"),
+	ECVF_RenderThreadSafe | ECVF_ReadOnly);
+
+namespace MeshPaintVirtualTexture
+{
+	bool IsSupported(EShaderPlatform InShaderPlatform)
+	{
+		static FShaderPlatformCachedIniValue<bool> CPlatformVarMeshPaintVirtualTextureSupport(CVarMeshPaintVirtualTextureSupport.AsVariable());
+
+		// Currently the uniform buffer view GPU Scene path has no slot for the mesh paint descriptor.
+		return CPlatformVarMeshPaintVirtualTextureSupport.Get(InShaderPlatform)
+			&& UseVirtualTexturing(InShaderPlatform)
+			&& !PlatformGPUSceneUsesUniformBufferView(InShaderPlatform);
+	}
+}
+
 RENDERCORE_API bool UseVirtualTextureLightmap(const FStaticShaderPlatform InShaderPlatform, const ITargetPlatformSettings* InTargetPlatform)
 {
 	static FTargetPlatformCachedIniValue<int32> PerTargetCVar(TEXT("r.VirtualTexturedLightmaps"));

@@ -162,10 +162,6 @@
 			"Enabled": true
 		},
 		{
-			"Name": "SlateInspectorToolset",
-			"Enabled": true
-		},
-		{
 			"Name": "StateTreeToolset",
 			"Enabled": true
 		},

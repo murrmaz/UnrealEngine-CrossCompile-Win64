@@ -137,6 +137,12 @@ public:
 		return false;
 	}
 
+	virtual FName GetMeshBuilderModuleName() const override
+	{
+		// MeshBuilder is the default module. Platforms may override this to provide platform specific mesh data.
+		return FName(TEXT("MeshBuilder"));
+	}
+
 #if WITH_ENGINE
 	virtual bool AllowAudioVisualData() const override
 	{
@@ -148,13 +154,6 @@ public:
 		return true;
 	}
 
-	virtual FName GetMeshBuilderModuleName() const override
-	{
-		// MeshBuilder is the default module. Platforms may override this to provide platform specific mesh data.
-		static const FName NAME_MeshBuilder(TEXT("MeshBuilder"));
-		return NAME_MeshBuilder;
-	}
-	
 	// beware this is duplicated between TargetPlatformBase and TargetPlatformControlsBase
 	virtual void GetTextureFormatModuleHints(TArray<FName>& OutModuleNames) const override
 	{

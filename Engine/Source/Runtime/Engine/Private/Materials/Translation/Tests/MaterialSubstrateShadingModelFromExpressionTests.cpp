@@ -16,6 +16,7 @@
 #include "Materials/MaterialExpressionConstant.h"
 #include "Materials/MaterialExpressionShadingModel.h"
 #include "Materials/MaterialExpressionSubstrate.h"
+#include "Materials/MaterialExpressionSubstrateEngineTypes.h"
 #include "Materials/MaterialTranslatorProfile.h"
 #include "RenderUtils.h"
 #include "RHIShaderPlatform.h"

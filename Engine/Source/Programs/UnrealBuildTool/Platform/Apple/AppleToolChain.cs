@@ -1000,6 +1000,16 @@ namespace UnrealBuildTool
 			arguments.Remove("-Wl,--build-id=sha1"); // unsupported, Apple ld writes LC_UUID instead
 		}
 
+		/// <inheritdoc/>
+		protected override void GetLinkArguments_Timing(LinkEnvironment linkEnvironment, List<string> arguments)
+		{
+			// Apple ld has no time trace and prints its timing instead
+			if (linkEnvironment.PrintTimingInfo)
+			{
+				arguments.Add("-Wl,-print_statistics");
+			}
+		}
+
 		protected override void GetLinkArguments_Global(LinkEnvironment linkEnvironment, List<string> arguments)
 		{
 			base.GetLinkArguments_Global(linkEnvironment, arguments);

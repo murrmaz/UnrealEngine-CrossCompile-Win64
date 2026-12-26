@@ -52,6 +52,8 @@ namespace UnrealBuildTool.Tests.TestUtilities
 			{
 				MicrosoftPlatformSDK sdk = new(logger);
 				UEBuildPlatform.RegisterBuildPlatform(new WindowsPlatform(UnrealTargetPlatform.Win64, sdk, logger), logger);
+				// Not in the Windows group, which reads the Windows SDK config that Mac and Linux hosts never load
+				UEBuildPlatform.RegisterPlatformWithGroup(UnrealTargetPlatform.Win64, UnrealPlatformGroup.Microsoft);
 			}
 
 			if (!UEBuildPlatform.TryGetBuildPlatform(UnrealTargetPlatform.Android, out _))

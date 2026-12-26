@@ -20,6 +20,7 @@ public class UMGScanner : ModuleRules
 
 		PrivateDependencyModuleNames.AddRange(new[]
 		{
+			"InputCore",
 			"Slate",
 			"SlateCore",
 			"WidgetHelper",

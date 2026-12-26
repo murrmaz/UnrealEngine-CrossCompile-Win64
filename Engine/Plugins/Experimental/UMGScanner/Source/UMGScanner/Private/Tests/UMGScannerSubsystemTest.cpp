@@ -15,8 +15,19 @@
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
 #include "Components/WidgetSwitcher.h"
+#include "Engine/BlueprintGeneratedClass.h"
+#include "Engine/Engine.h"
+#include "Engine/Level.h"
+#include "Engine/LocalPlayer.h"
+#include "Engine/World.h"
+#include "GameFramework/PlayerController.h"
+#include "GameFramework/PlayerInput.h"
+#include "GameFramework/PlayerState.h"
+#include "GameFramework/WorldSettings.h"
+#include "InputCoreTypes.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/PackageName.h"
+#include "Misc/ScopeExit.h"
 #include "ToolsetCore/ToolsetProvider.h"
 #include "UMGScannerExtensions.h"
 #include "UMGScannerTestPermissionProvider.h"
@@ -478,6 +489,95 @@ void FUMGScannerSubsystemTest::Define()
 		{
 			return Action.Name.Name == TEXT("Press");
 		}));
+	});
+
+	It("Lists the input actions a user widget listens for, with the player's keys, available while the player processes them", [this]()
+	{
+		const TStrongObjectPtr<ULocalPlayer> LocalPlayer(NewObject<ULocalPlayer>(GEngine));
+		UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
+		ON_SCOPE_EXIT
+		{
+			World->DestroyWorld(false);
+		};
+		APlayerController* Controller = NewObject<APlayerController>(World->PersistentLevel);
+		LocalPlayer->PlayerController = Controller;
+		Controller->PlayerInput = NewObject<UPlayerInput>(Controller);
+		Controller->PlayerInput->AddActionMapping(FInputActionKeyMapping(TEXT("UMGScannerListened"), EKeys::K));
+		Controller->PlayerInput->AddActionMapping(FInputActionKeyMapping(TEXT("UMGScannerBound"), EKeys::Gamepad_FaceButton_Top));
+		Screen->SetPlayerContext(FLocalPlayerContext(LocalPlayer.Get()));
+		Screen->ListenForActions(TEXT("UMGScannerListened"), TEXT("UMGScannerBound"));
+
+		auto TestAction = [this](const FUMGScannerActionList& List, const FName Name, const FKey& Key, const bool bAvailable)
+		{
+			const FUMGScannerAction* Action = List.Actions.FindByPredicate([Name](const FUMGScannerAction& Candidate)
+			{
+				return Candidate.Name.Name == Name;
+			});
+			if (!TestNotNull(*Name.ToString(), Action))
+			{
+				return;
+			}
+			TestEqual(TEXT("The screen owns it"), Action->OwnerIndex, 0);
+			TestEqual(TEXT("Its availability"), Action->Availability.bAvailable, bAvailable);
+			if (TestEqual(TEXT("One key"), Action->Triggers.Num(), 1))
+			{
+				TestEqual(TEXT("The mapped key"), Action->Triggers[0].Key, TOptional<FString>(Key.ToString()));
+				TestEqual(TEXT("The key's availability"), Action->Triggers[0].bAvailable, bAvailable);
+			}
+			if (TestTrue(TEXT("It has a handler"), Action->ExpectedOutcome.Handler.IsSet()))
+			{
+				TestEqual(TEXT("The handler's object"), Action->ExpectedOutcome.Handler->ObjectName, Screen->GetFName());
+			}
+			TestTrue(TEXT("The screen lists the binding as a connection"),
+				List.Widgets[0].Connections.ContainsByPredicate([Name](const FUMGScannerConnection& Connection) { return Connection.Name == Name; }));
+		};
+
+		const FUMGScannerActionList Processed = UUMGScannerSubsystem::Get()->GetActions(ScreenRef);
+		TestAction(Processed, TEXT("UMGScannerListened"), EKeys::K, true);
+		TestAction(Processed, TEXT("UMGScannerBound"), EKeys::Gamepad_FaceButton_Top, true);
+
+		Controller->SetForceSuppressionOfLegacyInputDelegates(true);
+		const FUMGScannerActionList Suppressed = UUMGScannerSubsystem::Get()->GetActions(ScreenRef);
+		TestAction(Suppressed, TEXT("UMGScannerBound"), EKeys::Gamepad_FaceButton_Top, false);
+		Controller->SetForceSuppressionOfLegacyInputDelegates(false);
+
+		World->GetWorldSettings()->SetPauserPlayerState(NewObject<APlayerState>(World->PersistentLevel));
+		const FUMGScannerActionList Paused = UUMGScannerSubsystem::Get()->GetActions(ScreenRef);
+		TestAction(Paused, TEXT("UMGScannerBound"), EKeys::Gamepad_FaceButton_Top, false);
+		World->GetWorldSettings()->SetPauserPlayerState(nullptr);
+
+		Screen->StopProcessingActions();
+		const FUMGScannerActionList Stopped = UUMGScannerSubsystem::Get()->GetActions(ScreenRef);
+		TestAction(Stopped, TEXT("UMGScannerListened"), EKeys::K, false);
+	});
+
+	It("Lists a Blueprint OnKeyDown override by its handler, without keys", [this]()
+	{
+		// A Blueprint class that overrides OnKeyDown, without the editor's compiler.
+		const FName OnKeyDown = GET_FUNCTION_NAME_CHECKED(UUserWidget, OnKeyDown);
+		UClass* Parent = UUMGScannerTestWidget::StaticClass();
+		UBlueprintGeneratedClass* Class = NewObject<UBlueprintGeneratedClass>(GetTransientPackage(), NAME_None, RF_Transient);
+		Class->SetSuperStruct(Parent);
+		Class->ClassFlags |= Parent->ClassFlags & CLASS_Inherit;
+		Class->AddFunctionToFunctionMap(NewObject<UFunction>(Class, OnKeyDown, RF_Transient), OnKeyDown);
+		Class->Bind();
+		Class->StaticLink(true);
+		Class->AssembleReferenceTokenStream();
+		Class->GetDefaultObject();
+		Class->UpdateCustomPropertyListForPostConstruction();
+		UUserWidget* KeyPanel = NewObject<UUserWidget>(Screen->WidgetTree, Class, TEXT("KeyPanel"));
+		Cast<UVerticalBox>(Screen->WidgetTree->RootWidget)->AddChildToVerticalBox(KeyPanel);
+
+		const FUMGScannerActionList List = UUMGScannerSubsystem::Get()->GetActions(ScreenRef);
+
+		const FUMGScannerAction* Action = FindAction(List, TEXT("KeyPanel"));
+		if (TestNotNull(TEXT("The override is listed"), Action))
+		{
+			TestEqual(TEXT("Its name"), Action->Name.Name, OnKeyDown);
+			TestEqual(TEXT("No keys"), Action->Triggers.Num(), 0);
+			TestTrue(TEXT("Its handler is the override"),
+				Action->ExpectedOutcome.Handler && Action->ExpectedOutcome.Handler->FunctionName == TOptional<FName>(OnKeyDown));
+		}
 	});
 
 	It("Reads only MaxDepth levels below the asked widget", [this]()

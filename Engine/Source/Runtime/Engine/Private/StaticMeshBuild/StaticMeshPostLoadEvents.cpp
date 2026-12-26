@@ -39,6 +39,164 @@
 // Same namespace as when this code lived in StaticMesh.cpp, so the localization keys of the load messages don't change.
 #define LOCTEXT_NAMESPACE "StaticMesh"
 
+/** Fixes up static meshes that were imported with sections that had zero triangles. */
+static void FixupZeroTriangleSections(UStaticMesh& Mesh)
+{
+	FStaticMeshRenderData& RenderData = *Mesh.GetRenderData();
+	FMeshSectionInfoMap& SectionInfoMap = Mesh.GetSectionInfoMap();
+	TArray<FStaticMaterial>& StaticMaterials = Mesh.GetStaticMaterials();
+
+	if (RenderData.MaterialIndexToImportIndex.Num() > 0 && RenderData.LODResources.Num())
+	{
+		TArray<int32> MaterialMap;
+		FMeshSectionInfoMap NewSectionInfoMap;
+
+		// Iterate over all sections of all LODs and identify all material indices that need to be remapped.
+		for (int32 LODIndex = 0; LODIndex < RenderData.LODResources.Num(); ++ LODIndex)
+		{
+			FStaticMeshLODResources& LOD = RenderData.LODResources[LODIndex];
+			int32 NumSections = LOD.Sections.Num();
+
+			for (int32 SectionIndex = 0; SectionIndex < NumSections; ++SectionIndex)
+			{
+				FMeshSectionInfo DefaultSectionInfo(SectionIndex);
+				if (RenderData.MaterialIndexToImportIndex.IsValidIndex(SectionIndex))
+				{
+					int32 ImportIndex = RenderData.MaterialIndexToImportIndex[SectionIndex];
+					FMeshSectionInfo SectionInfo = SectionInfoMap.Get(LODIndex, ImportIndex);
+					int32 OriginalMaterialIndex = SectionInfo.MaterialIndex;
+
+					// If import index == material index, remap it.
+					if (SectionInfo.MaterialIndex == ImportIndex)
+					{
+						SectionInfo.MaterialIndex = SectionIndex;
+					}
+
+					// Update the material mapping table.
+					while (SectionInfo.MaterialIndex >= MaterialMap.Num())
+					{
+						MaterialMap.Add(INDEX_NONE);
+					}
+					if (SectionInfo.MaterialIndex >= 0)
+					{
+						MaterialMap[SectionInfo.MaterialIndex] = OriginalMaterialIndex;
+					}
+
+					// Update the new section info map if needed.
+					if (SectionInfo != DefaultSectionInfo)
+					{
+						NewSectionInfoMap.Set(LODIndex, SectionIndex, SectionInfo);
+					}
+				}
+			}
+		}
+
+		// Compact the materials array.
+		for (int32 i = RenderData.LODResources[0].Sections.Num(); i < MaterialMap.Num(); ++i)
+		{
+			if (MaterialMap[i] == INDEX_NONE)
+			{
+				int32 NextValidIndex = i+1;
+				for (; NextValidIndex < MaterialMap.Num(); ++NextValidIndex)
+				{
+					if (MaterialMap[NextValidIndex] != INDEX_NONE)
+					{
+						break;
+					}
+				}
+				if (MaterialMap.IsValidIndex(NextValidIndex))
+				{
+					MaterialMap[i] = MaterialMap[NextValidIndex];
+					for (TMap<uint32,FMeshSectionInfo>::TIterator It(NewSectionInfoMap.Map); It; ++It)
+					{
+						FMeshSectionInfo& SectionInfo = It.Value();
+						if (SectionInfo.MaterialIndex == NextValidIndex)
+						{
+							SectionInfo.MaterialIndex = i;
+						}
+					}
+				}
+				MaterialMap.RemoveAt(i, NextValidIndex - i);
+			}
+		}
+
+		SectionInfoMap.Clear();
+		SectionInfoMap.CopyFrom(NewSectionInfoMap);
+
+		// Check if we need to remap materials.
+		bool bRemapMaterials = false;
+		for (int32 MaterialIndex = 0; MaterialIndex < MaterialMap.Num(); ++MaterialIndex)
+		{
+			if (MaterialMap[MaterialIndex] != MaterialIndex)
+			{
+				bRemapMaterials = true;
+				break;
+			}
+		}
+
+		// Remap the materials array if needed.
+		if (bRemapMaterials)
+		{
+			TArray<FStaticMaterial> OldMaterials;
+			Exchange(StaticMaterials,OldMaterials);
+			StaticMaterials.Empty(MaterialMap.Num());
+			for (int32 MaterialIndex = 0; MaterialIndex < MaterialMap.Num(); ++MaterialIndex)
+			{
+				FStaticMaterial StaticMaterial;
+				int32 OldMaterialIndex = MaterialMap[MaterialIndex];
+				if (OldMaterials.IsValidIndex(OldMaterialIndex))
+				{
+					StaticMaterial = OldMaterials[OldMaterialIndex];
+				}
+				StaticMaterials.Add(StaticMaterial);
+			}
+		}
+	}
+	else
+	{
+		int32 FoundMaxMaterialIndex = -1;
+		TSet<int32> DiscoveredMaterialIndices;
+
+		// Find the maximum material index that is used by the mesh
+		// Also keep track of which materials are actually used in the array
+		for(int32 LODIndex = 0; LODIndex < RenderData.LODResources.Num(); ++LODIndex)
+		{
+			if (RenderData.LODResources.IsValidIndex(LODIndex))
+			{
+				FStaticMeshLODResources& LOD = RenderData.LODResources[LODIndex];
+				int32 NumSections = LOD.Sections.Num();
+				for (int32 SectionIndex = 0; SectionIndex < NumSections; ++SectionIndex)
+				{
+					FMeshSectionInfo Info = SectionInfoMap.Get(LODIndex, SectionIndex);
+					if(Info.MaterialIndex > FoundMaxMaterialIndex)
+					{
+						FoundMaxMaterialIndex = Info.MaterialIndex;
+					}
+
+					DiscoveredMaterialIndices.Add(Info.MaterialIndex);
+				}
+			}
+		}
+
+		// NULL references to materials in indices that are not used by any LOD.
+		// This is to fix up an import bug which caused more materials to be added to this array than needed.
+		for ( int32 MaterialIdx = 0; MaterialIdx < StaticMaterials.Num(); ++MaterialIdx )
+		{
+			if ( !DiscoveredMaterialIndices.Contains(MaterialIdx) )
+			{
+				// Materials that are not used by any LOD resource should not be in this array.
+				StaticMaterials[MaterialIdx].MaterialInterface = nullptr;
+			}
+		}
+
+		// Remove entries at the end of the materials array.
+		if (StaticMaterials.Num() > (FoundMaxMaterialIndex + 1))
+		{
+			StaticMaterials.RemoveAt(FoundMaxMaterialIndex+1, StaticMaterials.Num() - FoundMaxMaterialIndex - 1);
+		}
+	}
+}
+
 void FStaticMeshBuildEvents::CheckForMissingShaderModels()
 {
 #if PLATFORM_WINDOWS || PLATFORM_LINUX
@@ -383,7 +541,7 @@ bool FStaticMeshBuildEvents::ExecutePostLoad(FStaticMeshPostLoadContext& Context
 
 		if (Mesh.GetRenderData() && Context.bNeedsMaterialFixup)
 		{
-			Mesh.FixupZeroTriangleSections();
+			FixupZeroTriangleSections(Mesh);
 		}
 	}
 
@@ -545,13 +703,13 @@ void FStaticMeshBuildEvents::FinishExecutePostLoad(FStaticMeshPostLoadContext& C
 	if (Mesh.GetRequiresLODDistanceConversion())
 	{
 		// Convert distances to Display Factors
-		Mesh.ConvertLegacyLODDistance();
+		Mesh.GetPartial<FStaticMeshEditorData>().ConvertLegacyLODDistance();
 	}
 
 	if (Mesh.GetRequiresLODScreenSizeConversion())
 	{
 		// Convert screen area to screen size
-		Mesh.ConvertLegacyLODScreenArea();
+		Mesh.GetPartial<FStaticMeshEditorData>().ConvertLegacyLODScreenArea();
 	}
 
 	// Always redo the whole SectionInfoMap to be sure it contain only valid data, sourced from

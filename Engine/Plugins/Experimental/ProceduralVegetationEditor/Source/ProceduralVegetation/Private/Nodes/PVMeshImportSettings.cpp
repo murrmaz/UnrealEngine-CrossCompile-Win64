@@ -13,10 +13,10 @@
 #include "PCGPin.h"
 #include "Graph/IPCGGraphCache.h"
 #include "Engine/StaticMesh.h"
-#include "StaticMeshBuild/StaticMeshBuildEvents.h"
 #include "StaticMeshResources.h"
 
 #if WITH_EDITOR
+#include "StaticMeshDerivedData.h"
 #include "StaticMeshEditorData.h"
 #endif
 
@@ -44,7 +44,7 @@ namespace PVMeshImportSettings::Private
 #if WITH_EDITOR
 		if (Params.StaticMeshAsset && Params.StaticMeshAsset->GetRenderData())
 		{
-			Crc.Combine(GetTypeHash(Params.StaticMeshAsset->GetPartial<FStaticMeshBuildEvents>().GetRenderDataDerivedDataKey()));
+			Crc.Combine(GetTypeHash(Params.StaticMeshAsset->GetPartial<FStaticMeshDerivedData>().GetRenderDataDerivedDataKey()));
 		}
 #endif
 

@@ -17,6 +17,7 @@
 #include "Materials/MaterialExpressionSetMaterialAttributes.h"
 #include "Materials/MaterialExpressionStaticSwitch.h"
 #include "Materials/MaterialExpressionSubstrate.h"
+#include "Materials/MaterialExpressionSubstrateEngineTypes.h"
 #include "RenderUtils.h"
 #include "UObject/Package.h"
 #include "Materials/MaterialEditorOnlyData.h"

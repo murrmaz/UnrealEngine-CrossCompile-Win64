@@ -98,7 +98,7 @@ void BuildRenderData(FStaticMeshRenderData& RenderData, EProxy Proxy)
 /** Saves or loads the render data in the editor's derived data format. */
 void SerializeRenderData(FArchive& Ar, FStaticMeshRenderData& RenderData, UStaticMesh* Owner)
 {
-	UE::StaticMesh::FRenderDataEngine::Serialize(RenderData, Ar, Owner, /*bCooked=*/ false);
+	RenderData.Serialize(Ar, Owner, /*bCooked=*/ false);
 }
 
 /** One render data to write, and the bytes it must give. */

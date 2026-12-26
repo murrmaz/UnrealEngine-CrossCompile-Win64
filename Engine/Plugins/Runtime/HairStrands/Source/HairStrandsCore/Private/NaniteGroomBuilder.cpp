@@ -6,6 +6,7 @@
 #if WITH_EDITOR
 
 #include "HairDescription.h"
+#include "Nanite/NaniteMeshDataSection.h"
 #include "NaniteBuilder.h"
 #include "GroomBuilder.h"
 

@@ -1180,7 +1180,7 @@ void FEngineLoop::Exit()
 	AppPreExit();
 
 #if WITH_ENGINE
-	// While the rendering thread runs and before RenderCore's FDependencyManager::CheckIdle. Scenes owned by rooted objects can outlive this; they update without extensions.
+	// While the rendering thread runs and before RenderCore's FDependencyManager::CheckIdle. AppPreExit's exit purge has destroyed every world, and with it every scene; the renderer ensures none is left.
 	if (FModuleManager::Get().IsModuleLoaded(TEXT("Renderer")))
 	{
 		GetRendererModule().DestroyExtensions();

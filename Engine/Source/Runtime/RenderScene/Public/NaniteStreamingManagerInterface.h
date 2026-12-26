@@ -43,10 +43,16 @@ public:
 	virtual void Remove(FResources* Resources) = 0;
 };
 
-/** The streaming manager, set while it exists. Render thread only. */
+/**
+ * The streaming manager, set while it exists: Engine's sets it during static initialization, and a program without Engine has none.
+ * InitResources and ReleaseResources read it on the game thread to skip the resources when there is none; it is called on the render thread.
+ */
 extern UE_API IResourceStreamingManager* GResourceStreamingManager;
 
-/** Registers the resources with the streaming manager on the render thread. Resources without pages, or on a platform without Nanite, are skipped. */
+/**
+ * Registers the resources with the streaming manager on the render thread. Resources without pages, on a platform without Nanite, or
+ * in a program without a streaming manager are skipped.
+ */
 UE_API void InitResources(FResources& Resources, const UObject* Owner);
 
 #if WITH_EDITOR

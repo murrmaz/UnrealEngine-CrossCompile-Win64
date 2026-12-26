@@ -993,6 +993,22 @@ public:
 	UFUNCTION(BlueprintSetter)
 	ENGINE_API void SetMaterials(const TArray<FSkeletalMaterial>& InMaterials);
 
+	/**
+	 * Builds the Nanite data of this mesh for deformers that move its vertices before skinning, such as ML Deformer and Deformer Graph.
+	 * They reach Nanite vertices through the Nanite deformation atlas, which needs a UV channel that no two triangles of the mesh share:
+	 * the build uses UV channel 0 when it is one and generates a channel otherwise. A mesh with morph targets is built this way for
+	 * the triangles they move, whether or not this is set.
+	 * Kept at runtime: the Nanite mesh only takes deformers other than its own morph targets when its data was built for them.
+	 */
+	UPROPERTY(EditAnywhere, Category = Mesh, meta = (DisplayName = "Support Nanite Deformation"))
+	bool bSupportNaniteDeformation = false;
+
+	/** Whether deformers can move any triangle of the Nanite mesh through the Nanite deformation atlas, and not only those morph targets move. */
+	bool GetSupportNaniteDeformation() const
+	{
+		return bSupportNaniteDeformation;
+	}
+
 #if WITH_EDITORONLY_DATA
 	/** List of bones that should be mirrored. */
 	PRAGMA_DISABLE_DEPRECATION_WARNINGS
@@ -1023,21 +1039,6 @@ public:
 		FProperty* ChangedProperty = FindFProperty<FProperty>(USkeletalMesh::StaticClass(), GET_MEMBER_NAME_CHECKED(USkeletalMesh, NaniteSettings));
 		FPropertyChangedEvent Event(ChangedProperty);
 		PostEditChangeProperty(Event);
-	}
-
-	/**
-	 * Builds the Nanite data of this mesh for deformers that move its vertices before skinning, such as ML Deformer and Deformer Graph.
-	 * They reach Nanite vertices through the Nanite deformation atlas, which needs a UV channel that no two triangles of the mesh share:
-	 * the build uses UV channel 0 when it is one and generates a channel otherwise. A mesh with morph targets is built this way for
-	 * the triangles they move, whether or not this is set.
-	 */
-	UPROPERTY(EditAnywhere, Category = Mesh, meta = (DisplayName = "Support Nanite Deformation"))
-	bool bSupportNaniteDeformation = false;
-
-	/** Whether deformers can move any triangle of the Nanite mesh through the Nanite deformation atlas, and not only those morph targets move. */
-	bool GetSupportNaniteDeformation() const
-	{
-		return bSupportNaniteDeformation;
 	}
 
 	/** Whether the Nanite build of this mesh carries the data of the Nanite deformation atlas: its UV channel and the UVs each cluster group covers. */

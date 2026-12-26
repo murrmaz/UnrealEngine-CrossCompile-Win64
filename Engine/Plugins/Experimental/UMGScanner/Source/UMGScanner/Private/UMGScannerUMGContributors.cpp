@@ -3,12 +3,14 @@
 
 #include "UMGScannerUMGContributors.h"
 
+#include "Blueprint/UserWidget.h"
 #include "Components/Button.h"
 #include "Components/CheckBox.h"
 #include "Components/ComboBoxKey.h"
 #include "Components/ComboBoxString.h"
 #include "Components/EditableText.h"
 #include "Components/EditableTextBox.h"
+#include "Components/InputComponent.h"
 #include "Components/ListView.h"
 #include "Components/ListViewBase.h"
 #include "Components/MultiLineEditableText.h"
@@ -18,7 +20,11 @@
 #include "Components/SpinBox.h"
 #include "Components/TextBlock.h"
 #include "Containers/Set.h"
+#include "Engine/World.h"
+#include "GameFramework/PlayerController.h"
+#include "GameFramework/PlayerInput.h"
 #include "UMGScannerStepReader.h"
+#include "UObject/UnrealType.h"
 
 #include <type_traits>
 
@@ -79,6 +85,79 @@ namespace
 			Scan.AddAction(MakeValueEntry(TextEntry, SetText, OnTextCommitted, BindingDelegate, [&TextEntry]() { return TextEntry.GetText(); }));
 		};
 		return Contributor;
+	}
+
+	/** The component holding the input actions a user widget listens for (ListenForInputAction, Blueprint input action events). Null without any. */
+	const UInputComponent* FindInputComponent(const UWidget& Widget)
+	{
+		// UUserWidget keeps its input component in a protected property.
+		static const FObjectProperty* const ComponentProperty = FindFProperty<FObjectProperty>(UUserWidget::StaticClass(), TEXT("InputComponent"));
+		return ComponentProperty && Widget.IsA<UUserWidget>()
+			? Cast<UInputComponent>(ComponentProperty->GetObjectPropertyValue_InContainer(&Widget))
+			: nullptr;
+	}
+
+	/** The input actions a user widget listens for, with the player's keys, and its Blueprint OnKeyDown override. */
+	void ScanInput(FWidgetScan& Scan)
+	{
+		const UWidget& Widget = Scan.GetWidget();
+		const APlayerController* Controller = Widget.GetOwningPlayer();
+		const UInputComponent* InputComponent = FindInputComponent(Widget);
+		if (InputComponent && Controller)
+		{
+			// The player runs these bindings whether or not the widget can be reached, unless its input mode suppresses legacy input.
+			const bool bProcessed = Controller->IsInputComponentInStack(InputComponent) && !Controller->ShouldSuppressLegacyInputDelegates();
+			const UWorld* World = Controller->GetWorld();
+			const bool bPaused = World && World->IsPaused();
+			for (int32 Index = 0; Index < InputComponent->GetNumActionBindings(); ++Index)
+			{
+				const FInputActionBinding& Binding = InputComponent->GetActionBinding(Index);
+				const bool bBindingProcessed = bProcessed && (!bPaused || Binding.bExecuteWhenPaused);
+				FWidgetAction Action;
+				Action.Name = Binding.GetActionName();
+				Action.bAvailable = bBindingProcessed;
+				Action.HandlerObject = Binding.ActionDelegate.GetUObject();
+				if (Controller->PlayerInput)
+				{
+					for (const FInputActionKeyMapping& Mapping : Controller->PlayerInput->GetKeysForAction(Action.Name))
+					{
+						FUMGScannerActionTrigger& Trigger = Action.Triggers.AddDefaulted_GetRef();
+						Trigger.Key = Mapping.Key.ToString();
+						Trigger.bAvailable = bBindingProcessed;
+					}
+				}
+				Scan.AddAction(MoveTemp(Action));
+			}
+		}
+
+		// The keys an override handles are only in its graph. A native declaration is no override.
+		const FName OnKeyDown = GET_FUNCTION_NAME_CHECKED(UUserWidget, OnKeyDown);
+		const UFunction* Event = Widget.IsA<UUserWidget>() ? Widget.GetClass()->FindFunctionByName(OnKeyDown) : nullptr;
+		if (Event && !Event->GetOwnerClass()->HasAnyClassFlags(CLASS_Native))
+		{
+			FWidgetAction KeyDown;
+			KeyDown.Name = OnKeyDown;
+			KeyDown.HandlerObject = &Widget;
+			KeyDown.HandlerFunction = OnKeyDown;
+			Scan.AddAction(MoveTemp(KeyDown));
+		}
+	}
+
+	/** The input actions a user widget listens for. Their handler's function can't be read, so only its object is. */
+	void ReadInputConnections(const UWidget& Widget, FScanContext&, TArray<FUMGScannerConnection>& OutConnections)
+	{
+		const UInputComponent* InputComponent = FindInputComponent(Widget);
+		for (int32 Index = 0; InputComponent && Index < InputComponent->GetNumActionBindings(); ++Index)
+		{
+			const FInputActionBinding& Binding = InputComponent->GetActionBinding(Index);
+			FUMGScannerConnection& Connection = OutConnections.AddDefaulted_GetRef();
+			Connection.Kind = EUMGScannerConnectionKind::Delegate;
+			Connection.Name = Binding.GetActionName();
+			if (const UObject* Owner = Binding.ActionDelegate.GetUObject())
+			{
+				Connection.Handler = MakeHandlerInfo(*Owner, NAME_None);
+			}
+		}
 	}
 }
 
@@ -252,6 +331,13 @@ void RegisterUMGContributors(TArray<FScannerExtensionHandle>& OutHandles)
 			}
 		};
 		OutHandles.Add(RegisterWidgetContributor(*UListView::StaticClass(), MoveTemp(List)));
+	}
+	{
+		// An extension, because a closer class's contributor would replace one on UUserWidget.
+		FScanExtension Input;
+		Input.Scan = &ScanInput;
+		Input.ReadConnections = &ReadInputConnections;
+		OutHandles.Add(RegisterScanExtension(MoveTemp(Input)));
 	}
 }
 }

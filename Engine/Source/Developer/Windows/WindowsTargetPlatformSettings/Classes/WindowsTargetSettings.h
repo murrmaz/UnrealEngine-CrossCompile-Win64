@@ -26,6 +26,7 @@ enum class ECompilerVersion : uint8
 	VisualStudio2026 = 5 UMETA(DisplayName = "Visual Studio 2026"),
 	Clang = 6 UMETA(DisplayName = "Clang"),
 	Intel = 7 UMETA(DisplayName = "Intel oneAPI"),
+	EpicClang = 8 UMETA(DisplayName = "Epic Clang"),
 };
 
 UENUM()

@@ -25,7 +25,7 @@ struct FStaticMeshBuildParameters
 	const FStaticMeshLODGroup& LODGroup;
 
 #if WITH_EDITOR
-	/** Receives the outputs that the build hands back to the mesh (UStaticMesh::ApplyBuildOutputs); null when the caller doesn't take them. */
+	/** Receives the outputs that the build hands back to the mesh; null when the caller doesn't take them. */
 	FStaticMeshBuildOutputs* BuildOutputs = nullptr;
 
 	/** Receives the build output of the Nanite data: its cache state, size estimates and byte breakdown; null when the caller doesn't take it. */

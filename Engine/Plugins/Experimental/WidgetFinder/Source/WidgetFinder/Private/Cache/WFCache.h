@@ -204,7 +204,10 @@ namespace UE::WidgetFinder::Private
 		 */
 		const FKnownWidget* FindKnown(const SWidget* Widget) const;
 
-		/** Drop entries describing no row, whose widget died or whose id left LiveById. Both block discovery. */
+		/** Whether a flush still has to read this widget. */
+		bool IsWaiting(const TWeakPtr<const SWidget>& Widget) const;
+
+		/** Drop entries describing no row, whose widget died or whose id left LiveById while it was not waiting. Both block discovery. */
 		void SweepKnown();
 
 		/** The visible top-level windows reachability is judged against. Empty when Slate is down. */
@@ -368,8 +371,11 @@ namespace UE::WidgetFinder::Private
 		/** The last flush ran out of budget, so the next frame flushes again instead of waiting out the cadence. */
 		bool bDrainingBacklog = false;
 
-		/** Flushes since the last orphan reconciliation, which runs on a slow cadence. */
+		/** Flushes since the last reconcile sweeps, which run on a slow cadence. */
 		int32 FlushesSinceReconcile = 0;
+
+		/** When the reconcile sweeps or a prime last ran, to space the sweeps while a backlog flushes every frame. */
+		double LastReconcileSeconds = 0.0;
 
 		/** Orphans only form during structural ops, so the sweep is skipped while this is false. */
 		bool bStructuralSinceReconcile = false;

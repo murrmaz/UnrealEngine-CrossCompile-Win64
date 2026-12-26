@@ -20,7 +20,8 @@
 #include "UObject/UObjectIterator.h"
 
 #if WITH_EDITOR
-#include "StaticMeshBuild/StaticMeshBuildEvents.h"
+#include "Rendering/NaniteResources.h"
+#include "StaticMeshDerivedData.h"
 #include "UObject/UnrealType.h"
 #endif
 
@@ -124,9 +125,9 @@ void FStaticMeshEngineData::GetAssetRegistryTags(FAssetRegistryTagsContext Conte
 	uint64 EstimatedCompressedSize = 0;
 	uint64 EstimatedNaniteCompressedSize = 0;
 #if WITH_EDITOR
-	const FStaticMeshBuildEvents& BuildEvents = Mesh.GetPartial<FStaticMeshBuildEvents>();
-	EstimatedCompressedSize = (int32)BuildEvents.GetEstimatedCompressedSize();
-	EstimatedNaniteCompressedSize = (int32)BuildEvents.GetEstimatedNaniteCompressedSize();
+	const FStaticMeshDerivedData& DerivedData = Mesh.GetPartial<FStaticMeshDerivedData>();
+	EstimatedCompressedSize = (int32)DerivedData.GetEstimatedCompressedSize();
+	EstimatedNaniteCompressedSize = (int32)DerivedData.GetEstimatedNaniteCompressedSize();
 #endif
 
 	Context.AddTag(UObject::FAssetRegistryTag("CollisionPrims", FString::FromInt(NumCollisionPrims), UObject::FAssetRegistryTag::TT_Numerical));
@@ -510,11 +511,11 @@ void FStaticMeshEngineData::GetMeshId(FString& OutMeshId)
 	UStaticMesh& Mesh = GetOwner();
 	if (Mesh.ComplexCollisionMesh && Mesh.ComplexCollisionMesh->GetRenderData())
 	{
-		OutMeshId = Mesh.ComplexCollisionMesh->GetPartial<FStaticMeshBuildEvents>().GetRenderDataDerivedDataKey();
+		OutMeshId = Mesh.ComplexCollisionMesh->GetPartial<FStaticMeshDerivedData>().GetRenderDataDerivedDataKey();
 	}
 	if (Mesh.GetRenderData())
 	{
-		OutMeshId.Append(Mesh.GetPartial<FStaticMeshBuildEvents>().GetRenderDataDerivedDataKey());
+		OutMeshId.Append(Mesh.GetPartial<FStaticMeshDerivedData>().GetRenderDataDerivedDataKey());
 	}
 #endif
 #endif
@@ -739,6 +740,13 @@ void FStaticMeshEngineData::OnBuiltFromMeshDescriptions(const FStaticMeshBuildMe
 void FStaticMeshEngineData::OnRenderDataReplaced()
 {
 	CollisionDataForCookedCooker.Reset();
+}
+#endif
+
+#if WITH_EDITOR
+bool FStaticMeshEngineData::ShouldCookStreamablePagesAsOptional(const ITargetPlatform* TargetPlatform) const
+{
+	return Nanite::ShouldCookStreamablePagesAsOptional(TargetPlatform);
 }
 #endif
 

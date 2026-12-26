@@ -20,11 +20,10 @@ SkeletalMeshUpdate.cpp: Helpers to stream in and out skeletal mesh LODs.
 #include "ProfilingDebugging/IoStoreTrace.h"
 #include "ProfilingDebugging/RealtimeGPUProfiler.h"
 #include "Streaming/IoStoreStreamingMetadata.h"
+#include "Streaming/StaticMeshUpdate.h"
 #include "IO/IoDispatcherPriority.h"
 #include "IO/IoStatus.h"
 #include "Experimental/IO/IoStatusError.h"
-
-extern int32 GStreamingMaxReferenceChecks;
 
 static TAutoConsoleVariable<int32> CVarStreamingSkeletalMeshIoDispatcherPriority(
 	TEXT("r.Streaming.SkeletalMesh.IoDispatcherPriority"),

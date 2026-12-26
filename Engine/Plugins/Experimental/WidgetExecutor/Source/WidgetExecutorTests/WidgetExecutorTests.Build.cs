@@ -9,6 +9,9 @@ public class WidgetExecutorTests : ModuleRules
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 
+		// This module enables AutoRTFM for callbacks bound to FDebugDrawDelegate.
+		AutoRTFM.DefaultMode = AutoRTFMMode.Enabled;
+
 		PrivateDependencyModuleNames.AddRange(new[]
 		{
 			"ApplicationCore",
@@ -17,10 +20,12 @@ public class WidgetExecutorTests : ModuleRules
 			"CoreUObject",
 			"CQTest",
 			"Engine",
+			"ImageCore",
 			"InputCore",
 			"Json",
 			"Slate",
 			"SlateCore",
+			"UnrealEd",
 			"WidgetExecutor",
 			"WidgetHelper",
 		});

@@ -6,6 +6,7 @@
 #include "CoreTypes.h"
 #include "Containers/UnrealString.h"
 #include "HAL/CriticalSection.h"
+#include "Internationalization/Text.h"
 #include "MaterialValueType.h"
 #include "Math/Vector4.h"
 #include "Misc/Guid.h"
@@ -20,6 +21,9 @@ enum EShaderFrequency : uint8;
 class FMaterialCompiler;
 class FShaderKeyGenerator;
 class UClass;
+class UMaterialInterface;
+enum EMaterialShadingModel : int;
+struct FMaterialShadingModelField;
 
 /**
  * Custom attribute blend functions
@@ -78,7 +82,7 @@ public:
 };
 
 /**
- * Material property to attribute data mappings. The material compiler, expression and per-material display name parts are in Engine's FMaterialAttributeDefinitionMap.
+ * Material property to attribute data mappings. The material compiler and expression parts are in Engine's FMaterialAttributeDefinitionMap.
  */
 class FMaterialAttributeDefinitions
 {
@@ -90,6 +94,14 @@ public:
 
 	/** Returns the display name of a material attribute */
 	static UE_API const FString& GetAttributeName(const FGuid& AttributeID);
+
+#if WITH_EDITOR
+	/** Returns the display name of a material attribute, accounting for overrides based on properties of a given material */
+	static UE_API FText GetDisplayNameForMaterial(EMaterialProperty Property, const UMaterialInterface* Material);
+
+	/** Returns the display name of a material attribute, accounting for overrides based on properties of a given material */
+	static UE_API FText GetDisplayNameForMaterial(const FGuid& AttributeID, const UMaterialInterface* Material);
+#endif
 
 	/** Returns the value type of a material attribute */
 	static UE_API EMaterialValueType GetValueType(EMaterialProperty Property);
@@ -201,7 +213,7 @@ public:
 	static UE_API void GetAttributeNameToIDList(TArray<TPair<FString, FGuid>>& NameToIDList);
 
 private:
-	// Engine's material compiler, expression and display name parts of the map, until those move below Engine.
+	// Engine's material compiler and expression parts of the map, until those move below Engine.
 	friend class FMaterialAttributeDefinitionMap;
 
 	// Functions that we call internally from other functions on the class, the caller guarantees that the readlock
@@ -210,6 +222,14 @@ private:
 	static int32 GetIndexInLock(const FGuid& AttributeID);
 	static uint64 GetBitmaskInLock(EMaterialProperty Property);
 	static UE_API uint64 GetBitmaskInLock(const FGuid& AttributeID);
+
+#if WITH_EDITOR
+	// Helper functions to determine display name based on shader model, material domain, etc.
+	static FText GetAttributeOverrideForMaterialInLock(const FGuid& AttributeID, const UMaterialInterface* Material);
+	static FString GetPinNameFromShadingModelFieldInLock(FMaterialShadingModelField InShadingModels,
+		const TArray<TKeyValuePair<EMaterialShadingModel, FString>>& InCustomShadingModelPinNames,
+		const FString& InDefaultPinName);
+#endif
 
 	// Internal map management
 	void InitializeAttributeMap();

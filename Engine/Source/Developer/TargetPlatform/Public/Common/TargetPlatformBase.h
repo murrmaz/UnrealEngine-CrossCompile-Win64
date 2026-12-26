@@ -224,6 +224,12 @@ public:
 		return false;
 	}
 
+	virtual FName GetMeshBuilderModuleName() const override
+	{
+		// MeshBuilder is the default module. Platforms may override this to provide platform specific mesh data.
+		return FName(TEXT("MeshBuilder"));
+	}
+
 #if WITH_ENGINE
 	virtual bool AllowAudioVisualData() const override
 	{
@@ -233,13 +239,6 @@ public:
 	virtual bool AllowObjectsOfClass(const class UClass* Class) const override
 	{
 		return true;
-	}
-
-	virtual FName GetMeshBuilderModuleName() const override
-	{
-		// MeshBuilder is the default module. Platforms may override this to provide platform specific mesh data.
-		static const FName NAME_MeshBuilder(TEXT("MeshBuilder"));
-		return NAME_MeshBuilder;
 	}
 
 	virtual void GetShaderFormatModuleHints(TArray<FName>& OutModuleNames) const override
@@ -947,15 +946,28 @@ public:
 	{
 		TargetPlatformSettings->RegisterTextureLODSettings(InTextureLODSettings);
 	}
-	virtual const class FStaticMeshLODSettings& GetStaticMeshLODSettings() const override 
+#else
+	virtual void RegisterStaticMeshLODSettings(const class FStaticMeshLODSettings* InStaticMeshLODSettings) override
 	{
+		TargetPlatformSettings->RegisterStaticMeshLODSettings(InStaticMeshLODSettings);
+	}
+	virtual const class FStaticMeshLODSettings* GetRegisteredStaticMeshLODSettings() const override
+	{
+		return TargetPlatformSettings->GetRegisteredStaticMeshLODSettings();
+	}
+#endif
+	virtual const class FStaticMeshLODSettings& GetStaticMeshLODSettings() const override
+	{
+#if !WITH_ENGINE
+		// The settings object has the same check, but knows only the ini name, which a game and a client platform share
+		checkf(GetRegisteredStaticMeshLODSettings(), TEXT("The %s target platform has no static mesh LOD settings. A program without Engine must have an FStaticMeshLODSettingsRegistration while it loads and builds static meshes."), *PlatformName());
+#endif
 		return TargetPlatformSettings->GetStaticMeshLODSettings();
 	}
-	virtual FName GetMeshBuilderModuleName() const override 
+	virtual FName GetMeshBuilderModuleName() const override
 	{
 		return TargetPlatformControls->GetMeshBuilderModuleName();
 	}
-#endif
 	virtual bool PackageBuild(const FString& InPackgeDirectory) override 
 	{
 		return TargetPlatformControls->PackageBuild(InPackgeDirectory);

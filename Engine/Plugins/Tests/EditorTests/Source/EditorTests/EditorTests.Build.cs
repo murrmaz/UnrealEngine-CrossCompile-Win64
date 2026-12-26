@@ -52,6 +52,7 @@ public class EditorTests : ModuleRules
 			"PhysicsUtilities",
 			"MeshMergeUtilities",
 			"MaterialBaking",
+			"MaterialBuild", // FMaterialEmitter (MaterialExpressionEditorModuleTest.cpp)
 			"MeshDescription",
 			"StaticMeshDescription",
 			"MeshBuilder",

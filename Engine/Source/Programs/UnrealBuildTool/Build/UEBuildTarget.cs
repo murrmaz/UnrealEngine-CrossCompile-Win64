@@ -1446,11 +1446,14 @@ namespace UnrealBuildTool
 			if (rulesObject.BuildEnvironment == TargetBuildEnvironment.Shared)
 			{
 				// Precompiled engine modules keep the settings they were built with, so the baseline is created without the command line
-				CommandLineArguments? baselineArguments = usePrecompiled || Unreal.IsEngineInstalled() ? null : descriptor.AdditionalArguments;
-				
+				bool usePrecompiledEngine = usePrecompiled || Unreal.IsEngineInstalled();
+				CommandLineArguments? baselineArguments = usePrecompiledEngine ? null : descriptor.AdditionalArguments;
+				// A baseline without the command line would differ from any compiler that the command line selects
+				bool compareCompilerSelection = !usePrecompiledEngine;
+
 				try
 				{
-					ValidateSharedEnvironment(rulesAssembly, descriptor.Name, baselineArguments, rulesObject);
+					ValidateSharedEnvironment(rulesAssembly, descriptor.Name, baselineArguments, compareCompilerSelection, rulesObject);
 				}
 				catch (Exception)
 				{
@@ -1529,14 +1532,25 @@ namespace UnrealBuildTool
 		/// <summary>
 		/// Validates that the build environment matches the shared build environment, by comparing the TargetRules instance to the vanilla target rules for the current target type.
 		/// </summary>
-		static void ValidateSharedEnvironment(RulesAssembly rulesAssembly, string thisTargetName, CommandLineArguments? arguments, TargetRules thisRules)
+		/// <param name="rulesAssembly">Assembly containing the target</param>
+		/// <param name="thisTargetName">Name of the target</param>
+		/// <param name="arguments">Command line arguments of the base target rules</param>
+		/// <param name="compareCompilerSelection">Whether to compare the WindowsTargetRules members that select the compiler</param>
+		/// <param name="thisRules">Rules of the target</param>
+		internal static void ValidateSharedEnvironment(RulesAssembly rulesAssembly, string thisTargetName, CommandLineArguments? arguments, bool compareCompilerSelection, TargetRules thisRules)
 		{
 			Dictionary<string, UniqueBuildEnvironmentValue> propNamesThatRequiredUnique = [];
+			Dictionary<string, UniqueBuildEnvironmentValue> warningOnlyProps = [];
 			string? baseTargetName;
-			if (thisRules.RequiresUniqueEnvironment(rulesAssembly, arguments, propNamesThatRequiredUnique, out baseTargetName))
+			if (thisRules.RequiresUniqueEnvironment(rulesAssembly, arguments, TargetRulesValidationOptions.ValidateTargetOnly, compareCompilerSelection, propNamesThatRequiredUnique, warningOnlyProps, out baseTargetName))
 			{
 				throw new BuildException("{0} modifies the values of properties:\n{1}\nThis is not allowed, as {0} has build products in common with {2}.\nRemove the modified setting, change {0} to use a unique build environment by setting 'BuildEnvironment = TargetBuildEnvironment.Unique;' in the {3} constructor, or set bOverrideBuildEnvironment = true to force this setting on.",
 					thisTargetName, TargetRules.FormatUniqueEnvironmentProperties(propNamesThatRequiredUnique), baseTargetName, thisRules.GetType().Name);
+			}
+
+			if (warningOnlyProps.Count > 0)
+			{
+				thisRules.Logger.LogWarning("{Target} changes the compiler selection away from {BaseTarget} while it shares build products with it:\n{Props}\nThis is an error from DefaultBuildSettings = BuildSettingsVersion.V9. Remove the setting, set 'BuildEnvironment = TargetBuildEnvironment.Unique;', or set bOverrideBuildEnvironment = true.", thisTargetName, baseTargetName, TargetRules.FormatUniqueEnvironmentProperties(warningOnlyProps));
 			}
 
 			// Make sure that we don't explicitly enable or disable any plugins through the target rules. We can't do this with the shared build environment because it requires recompiling the "Projects" engine module.

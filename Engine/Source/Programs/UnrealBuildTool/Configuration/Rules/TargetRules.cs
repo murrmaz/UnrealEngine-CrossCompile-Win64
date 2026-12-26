@@ -188,6 +188,7 @@ namespace UnrealBuildTool
 		/// * TargetRules.WindowsPlatform.StructMemberAlignment = null
 		/// * TargetRules.CppStandard = CppStandardVersion.Default has changed from Cpp20 to Cpp23
 		/// * ModuleRules.CppCompileWarningSettings.SuggestOverrideWarningLevel = WarningLevel.Warning
+		/// * WindowsTargetRules.Compiler, ToolChain, CompilerVersion and ToolchainVersion must match the base target in a shared build environment (a warning before V9)
 		/// </summary>
 		V9,
 
@@ -2425,7 +2426,7 @@ namespace UnrealBuildTool
 		public bool bPreprocessOnly { get; set; }
 
 		/// <summary>
-		/// Whether to generate assembly data while compiling this target. Works exclusively on MSVC for now.
+		/// Whether to generate assembly data while compiling this target. Works only with VCToolChain. Clang compiles with link time code generation write no assembly data.
 		/// </summary>
 		[CommandLine("-WithAssembly")]
 		public bool bWithAssembly { get; set; }
@@ -3427,6 +3428,23 @@ namespace UnrealBuildTool
 		/// <exception cref="BuildException"></exception>
 		public bool RequiresUniqueEnvironment(RulesAssembly rulesAssembly, CommandLineArguments? arguments, Dictionary<string, UniqueBuildEnvironmentValue> propNamesThatRequireUnique, [NotNullWhen(true)] out string? baseTargetName)
 		{
+			return RequiresUniqueEnvironment(rulesAssembly, arguments, TargetRulesValidationOptions.ValidateTargetOnly, true, propNamesThatRequireUnique, null, out baseTargetName);
+		}
+
+		/// <summary>
+		/// Checks if a property has been set with the RequiresUniqueBuildEnvironmentAttribute, and is different from it's base
+		/// </summary>
+		/// <param name="rulesAssembly">Assembly containing the target</param>
+		/// <param name="arguments">Commandline options that may affect the target creation</param>
+		/// <param name="baseValidation">Validation of the base target rules</param>
+		/// <param name="compareCompilerSelection">Whether to compare the WindowsTargetRules members that select the compiler</param>
+		/// <param name="propNamesThatRequireUnique">If the target requires a unique build environment, this will contain the names of the field/property that require unique, mapped to the current and base value. Sub-object members are qualified with their type.</param>
+		/// <param name="warningOnlyProps">If not null, receives the compiler selection members that differ from the base below BuildSettingsVersion.V9, which the result does not count</param>
+		/// <param name="baseTargetName">If the target requires a unique build environment, this will contain the name of the target this was based on (UnrealGame, UnrealEditor, etc)/property</param>
+		/// <returns>true if a property was set such that it requires a unique build environment</returns>
+		/// <exception cref="BuildException"></exception>
+		internal bool RequiresUniqueEnvironment(RulesAssembly rulesAssembly, CommandLineArguments? arguments, TargetRulesValidationOptions baseValidation, bool compareCompilerSelection, Dictionary<string, UniqueBuildEnvironmentValue> propNamesThatRequireUnique, Dictionary<string, UniqueBuildEnvironmentValue>? warningOnlyProps, [NotNullWhen(true)] out string? baseTargetName)
+		{
 			baseTargetName = null;
 
 			TargetRules thisRules = this;
@@ -3460,8 +3478,7 @@ namespace UnrealBuildTool
 			}
 
 			// Create the target rules for it
-			// we need to validate the target, but we don't care about SDK versions at all
-			TargetRules baseRules = rulesAssembly.CreateTargetRules(baseTargetName, thisRules.Platform, thisRules.Configuration, thisRules.Architectures, null, arguments, Logger, false, TargetRulesValidationOptions.ValidateTargetOnly, thisRules.IntermediateEnvironment, thisRules.GenerationContext);
+			TargetRules baseRules = rulesAssembly.CreateTargetRules(baseTargetName, thisRules.Platform, thisRules.Configuration, thisRules.Architectures, null, arguments, Logger, false, baseValidation, thisRules.IntermediateEnvironment, thisRules.GenerationContext);
 
 			// Get all the configurable objects
 			object[] baseObjects = [.. baseRules.GetConfigurableObjects()];
@@ -3477,12 +3494,39 @@ namespace UnrealBuildTool
 				Type objectType = baseObjects[idx].GetType();
 				foreach ((string name, Func<object, object?> getValue) in GetSharedEnvironmentMembers(objectType))
 				{
+					bool isCompilerSelection = idx > 0 && thisObjects[idx] is WindowsTargetRules && IsCompilerSelectionMember(name);
+					// Only Microsoft platforms build with the Windows compiler selection
+					if (isCompilerSelection && (!compareCompilerSelection || !thisRules.Platform.IsInGroup(UnrealPlatformGroup.Microsoft)))
+					{
+						continue;
+					}
+
+					string memberName = name;
 					object? thisValue = getValue(thisObjects[idx]);
 					object? baseValue = getValue(baseObjects[idx]);
+					// Before validation, PreferredCompilers decides what a Default compiler becomes
+					if (isCompilerSelection && name == nameof(WindowsTargetRules.Compiler) && WindowsCompiler.Default.Equals(thisValue) && WindowsCompiler.Default.Equals(baseValue))
+					{
+						memberName = nameof(WindowsTargetRules.PreferredCompilers);
+						thisValue = ((WindowsTargetRules)thisObjects[idx]).PreferredCompilers;
+						baseValue = ((WindowsTargetRules)baseObjects[idx]).PreferredCompilers;
+					}
+
 					if (!RulesValue.Matches(thisValue, baseValue))
 					{
 						// Sub-objects (everything after the target itself) can share member names, so qualify them
-						propNamesThatRequireUnique[idx == 0 ? name : $"{objectType.Name}.{name}"] = new UniqueBuildEnvironmentValue(thisValue, baseValue);
+						string propName = idx == 0 ? memberName : $"{objectType.Name}.{memberName}";
+						if (isCompilerSelection && thisRules.DefaultBuildSettings < BuildSettingsVersion.V9)
+						{
+							if (warningOnlyProps != null)
+							{
+								warningOnlyProps[propName] = new UniqueBuildEnvironmentValue(thisValue, baseValue);
+							}
+						}
+						else
+						{
+							propNamesThatRequireUnique[propName] = new UniqueBuildEnvironmentValue(thisValue, baseValue);
+						}
 					}
 				}
 			}
@@ -3492,9 +3536,19 @@ namespace UnrealBuildTool
 		}
 
 		/// <summary>
+		/// Checks whether a WindowsTargetRules member is one of the members that select the compiler
+		/// </summary>
+		/// <param name="memberName">Name of the WindowsTargetRules member</param>
+		/// <returns>True for Compiler, ToolChain, CompilerVersion and ToolchainVersion; false otherwise</returns>
+		internal static bool IsCompilerSelectionMember(string memberName)
+		{
+			return memberName == nameof(WindowsTargetRules.Compiler) || memberName == nameof(WindowsTargetRules.ToolChain) || memberName == nameof(WindowsTargetRules.CompilerVersion) || memberName == nameof(WindowsTargetRules.ToolchainVersion);
+		}
+
+		/// <summary>
 		/// Formats the properties that require a unique build environment for display, one per line
 		/// </summary>
-		/// <param name="propNamesThatRequireUnique">Properties returned by <see cref="RequiresUniqueEnvironment"/></param>
+		/// <param name="propNamesThatRequireUnique">Properties returned by <see cref="RequiresUniqueEnvironment(RulesAssembly, CommandLineArguments, Dictionary{string, UniqueBuildEnvironmentValue}, out string)"/></param>
 		/// <returns>Readable list of the properties, with the target value and the base value they differ from</returns>
 		public static string FormatUniqueEnvironmentProperties(IReadOnlyDictionary<string, UniqueBuildEnvironmentValue> propNamesThatRequireUnique)
 		{
@@ -3502,7 +3556,7 @@ namespace UnrealBuildTool
 		}
 
 		/// <summary>
-		/// Serializes the value of every member compared by <see cref="RequiresUniqueEnvironment"/>, grouped by the object declaring it
+		/// Serializes the value of every member compared by <see cref="RequiresUniqueEnvironment(RulesAssembly, CommandLineArguments, Dictionary{string, UniqueBuildEnvironmentValue}, out string)"/>, grouped by the object declaring it
 		/// </summary>
 		/// <returns>Indented json describing the state of every unique build environment property</returns>
 		public string ExportUniqueBuildEnvironmentPropertiesToJson()
@@ -3562,6 +3616,18 @@ namespace UnrealBuildTool
 		/// <param name="logger">Logger</param>
 		public void UpdateBuildEnvironmentIfNeeded(RulesAssembly rulesAssembly, CommandLineArguments? arguments, ILogger logger)
 		{
+			UpdateBuildEnvironmentIfNeeded(rulesAssembly, arguments, rulesAssembly.IsEngineReadOnly, logger);
+		}
+
+		/// <summary>
+		/// For any target that has set BuildEnvironment = TargetBuildEnvironment.Unique, this will change the Environment to either Shared or Unique accordingly
+		/// </summary>
+		/// <param name="rulesAssembly">Assembly containing the target</param>
+		/// <param name="arguments">Commandline options that may affect the target creation</param>
+		/// <param name="usePrecompiledEngine">Whether the engine modules are precompiled, so the base target is created without the command line and without the compiler selection comparison</param>
+		/// <param name="logger">Logger</param>
+		internal void UpdateBuildEnvironmentIfNeeded(RulesAssembly rulesAssembly, CommandLineArguments? arguments, bool usePrecompiledEngine, ILogger logger)
+		{
 			// only do anything here when using UniqueIfNeeded
 			if (!BuildEnvironmentOverride.HasValue || BuildEnvironmentOverride.Value != TargetBuildEnvironment.UniqueIfNeeded)
 			{
@@ -3597,11 +3663,13 @@ namespace UnrealBuildTool
 			if (BuildEnvironmentOverride.Value == TargetBuildEnvironment.UniqueIfNeeded)
 			{
 				Dictionary<string, UniqueBuildEnvironmentValue> propNames = [];
+				Dictionary<string, UniqueBuildEnvironmentValue> warningOnlyProps = [];
 				string? baseTargetName;
-				if (RequiresUniqueEnvironment(rulesAssembly, arguments, propNames, out baseTargetName))
+				// Matches the baseline that ValidateSharedEnvironment uses later
+				if (RequiresUniqueEnvironment(rulesAssembly, usePrecompiledEngine ? null : arguments, TargetRulesValidationOptions.ValidateNothing, !usePrecompiledEngine, propNames, warningOnlyProps, out baseTargetName) || warningOnlyProps.Count > 0)
 				{
 					logger.LogInformation("Setting {Target}'s BuildEnvironment to Unique, because it changed the values of the following properties away from the values specified in {BaseTarget}:\n{Props}",
-						Name, baseTargetName, FormatUniqueEnvironmentProperties(propNames));
+						Name, baseTargetName, FormatUniqueEnvironmentProperties(propNames.Concat(warningOnlyProps).ToDictionary()));
 					BuildEnvironment = TargetBuildEnvironment.Unique;
 				}
 				else
@@ -4121,6 +4189,7 @@ namespace UnrealBuildTool
 					modifiedSettings.Add(Tuple.Create($"{nameof(WindowsPlatform)}.{nameof(WindowsPlatform.StructMemberAlignment)} = null", "Updates MSVC struct member alignment default to null, which is effectively 16 for x64/ARM64EC and 8 for ARM64 (Previously: 8)."));
 					modifiedSettings.Add(Tuple.Create($"{nameof(CppStandard)} = CppStandardVersion.Default", "Updates C++ Standard to C++23 (Previously: C++20)."));
 					modifiedSettings.Add(Tuple.Create($"{nameof(CppCompileWarningSettings.SuggestOverrideWarningLevel)} = WarningLevel.Warning", "Enables clang warnings for virtual functions that override a base class function but are not marked override. (Previously: Off)."));
+					modifiedSettings.Add(Tuple.Create($"{nameof(WindowsPlatform)}.{nameof(WindowsPlatform.Compiler)}, {nameof(WindowsPlatform.ToolChain)}, {nameof(WindowsPlatform.CompilerVersion)}, {nameof(WindowsPlatform.ToolchainVersion)}", "A target in a shared build environment whose compiler selection differs from its base target fails to build. (Previously: warning)."));
 				}
 
 				if (modifiedSettings.Count > 0)

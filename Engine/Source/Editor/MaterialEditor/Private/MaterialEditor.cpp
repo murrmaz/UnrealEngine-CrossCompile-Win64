@@ -178,6 +178,7 @@
 #include "Materials/MaterialExpressionNamedReroute.h"
 #include "Materials/MaterialExpressionReroute.h"
 #include "Materials/MaterialExpressionSubstrate.h"
+#include "Materials/MaterialExpressionSubstrateEngineTypes.h"
 #include "Materials/MaterialExpressionUtils.h"
 
 #include "MaterialStats.h"

@@ -11,13 +11,15 @@
 
 #include "Engine/TextureDefines.h"
 #include "MaterialValueType.h"
+#include "Materials/Translation/MaterialEmitter.h"
 #include "MIR/MIREmitter.h"
 #include "VirtualTexturingFwd.h"
+#include "VT/RuntimeVirtualTextureEnum.h"
 
 #define UE_API MATERIALBUILD_API
 
 class FMaterial;
-class FMaterialEmitter;
+class URuntimeVirtualTexture;
 class UObject;
 class UTexture;
 class UTextureCollection;
@@ -27,6 +29,31 @@ struct FShaderCompilerEnvironment;
 
 namespace MaterialTranslation
 {
+
+struct FRuntimeVirtualTextureSampleParams
+{
+	// Name of the texture parameter, or None for a texture that isn't a parameter.
+	FName Name;
+
+	// The texture sampled, with the content and page table packing it was made with.
+	URuntimeVirtualTexture* Texture = nullptr;
+	ERuntimeVirtualTextureMaterialType MaterialType = ERuntimeVirtualTextureMaterialType::BaseColor;
+	bool bSinglePhysicalSpace = true;
+
+	// The UV sampled at, or the absolute world position (double3) when bWorldPosition is set.
+	MIR::FValueRef Coordinates;
+	bool bWorldPosition = false;
+
+	FMaterialEmitter::FTextureSampleMip Mip;
+
+	// Whether the derivatives of Mip are those of the world position rather than of the UV.
+	bool bWorldDerivatives = false;
+
+	ESamplerSourceMode SamplerSourceMode = SSM_Clamp_WorldGroupSettings;
+	bool bEnableFeedback = true;
+};
+
+inline constexpr int32 NumRuntimeVirtualTextureSampleValues = 8;
 
 class ITextureKindTranslator
 {
@@ -64,6 +91,12 @@ public:
 
 	// The mesh paint virtual texture of the shaded primitive.
 	virtual MIR::FValueRef EmitMeshPaintTexture(FMaterialEmitter& Em) const = 0;
+
+	// A sample of a runtime virtual texture: the aggregate of its NumRuntimeVirtualTextureSampleValues values.
+	virtual MIR::FValueRef EmitRuntimeVirtualTextureSample(FMaterialEmitter& Em, const FRuntimeVirtualTextureSampleParams& Params) const = 0;
+
+	// A read of the attribute set AttributeSet of the sparse volume texture Texture at the 3D coordinates UVW.
+	virtual MIR::FValueRef EmitSparseVolumeTextureSample(FMaterialEmitter& Em, MIR::FValueRef Texture, MIR::FValueRef UVW, const FMaterialEmitter::FTextureSampleMip& Mip, int32 AttributeSet, ESamplerSourceMode SamplerSourceMode) const = 0;
 
 	// The material cache field parameter ParameterName.
 	virtual MIR::FValueRef EmitMaterialCacheFieldParameter(FMaterialEmitter& Em, FName ParameterName) const = 0;

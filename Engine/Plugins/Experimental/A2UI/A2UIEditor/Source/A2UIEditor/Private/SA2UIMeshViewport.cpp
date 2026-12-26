@@ -39,7 +39,7 @@
 #include "ReferenceSkeleton.h"
 #include "Selection.h"
 #include "SkeletalDebugRendering.h"
-#include "StaticMeshBuild/StaticMeshBuildEvents.h"
+#include "StaticMeshDerivedData.h"
 #include "StaticMeshEngineData.h"
 #include "StaticMeshNaniteData.h"
 #include "StaticMeshResources.h"
@@ -322,9 +322,9 @@ private:
 		}
 		if (RenderData != nullptr)
 		{
-			const FStaticMeshBuildEvents& BuildEvents = Mesh->GetPartial<FStaticMeshBuildEvents>();
+			const FStaticMeshDerivedData& DerivedData = Mesh->GetPartial<FStaticMeshDerivedData>();
 			AddLine(FText::Format(LOCTEXT("EstimatedCompressedSize", "Estimated Compressed Disk Size: {0} MB ({1} MB Nanite)"),
-				FText::AsNumber(BuildEvents.GetEstimatedCompressedSize() / 1048576.0f, &TwoDecimals), FText::AsNumber(BuildEvents.GetEstimatedNaniteCompressedSize() / 1048576.0f, &TwoDecimals)));
+				FText::AsNumber(DerivedData.GetEstimatedCompressedSize() / 1048576.0f, &TwoDecimals), FText::AsNumber(DerivedData.GetEstimatedNaniteCompressedSize() / 1048576.0f, &TwoDecimals)));
 		}
 
 		return Lines.ToText();

@@ -89,6 +89,16 @@ namespace UE::Cook
 			UE_CLOGF(bEnableLogging, LogCook, Display, "\t[Editor]:CookSettings.bStripUncookableSoftObjectPathsOnClient = %ls", bValue ? TEXT("True") : TEXT("False"));
 		}
 
+#if !WITH_ENGINE
+		{
+			// A cooker without Engine doesn't leave out the classes ITargetPlatform::AllowObjectsOfClass disallows, so it can save
+			// other packages than a cooker with Engine. Change the value when only the packages of cookers without Engine change.
+			const FGuid CookWithoutEngineVersion(0x6B1F0C52, 0x93D84E7A, 0x8A25C1F6, 0x40E97B3D);
+			Hasher.Update(&CookWithoutEngineVersion, sizeof(CookWithoutEngineVersion));
+			UE_CLOGF(bEnableLogging, LogCook, Display, "\tFGuid CookWithoutEngineVersion = %ls", *WriteToString<64>(CookWithoutEngineVersion));
+		}
+#endif
+
 		{
 			bool bCanUseUnversionedPropertySerialization = CanUseUnversionedPropertySerialization(Platform);
 			Hasher.Update(&bCanUseUnversionedPropertySerialization, sizeof(bCanUseUnversionedPropertySerialization));

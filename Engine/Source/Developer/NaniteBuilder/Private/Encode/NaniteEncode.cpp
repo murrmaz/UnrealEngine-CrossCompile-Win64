@@ -1564,7 +1564,18 @@ bool Encode(
 
 	{
 		TRACE_CPUPROFILER_EVENT_SCOPE(Nanite::Build::BuildDeformationData);
-		BuildDeformationData( ClusterDAG );
+		BuildDeformationData( ClusterDAG, Resources.PositionPrecision );
+
+		if( ClusterDAG.DeformationUVChannel != INDEX_NONE )
+		{
+			// Rounded up: the runtime uses it as a bound
+			const uint32 EdgeRatio = (uint32)FMath::Clamp( FMath::CeilToInt32( ClusterDAG.DeformationEdgeLengthRatio * NANITE_DEFORMATION_EDGE_RATIO_SCALE ), 1, 255 );
+			Resources.ResourceFlags &= ~NANITE_RESOURCE_FLAG_DEFORMATION_EDGE_RATIO_MASK;
+			Resources.ResourceFlags |= EdgeRatio << NANITE_RESOURCE_FLAG_DEFORMATION_EDGE_RATIO_SHIFT;
+
+			Resources.ResourceFlags &= ~NANITE_RESOURCE_FLAG_DEFORMATION_TILE_SIZE_MASK;
+			Resources.ResourceFlags |= ( ClusterDAG.DeformationTileSizeLog2 << NANITE_RESOURCE_FLAG_DEFORMATION_TILE_SIZE_SHIFT ) & NANITE_RESOURCE_FLAG_DEFORMATION_TILE_SIZE_MASK;
+		}
 	}
 
 	

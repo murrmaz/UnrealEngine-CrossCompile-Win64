@@ -6,6 +6,7 @@
 #include "SubstrateTranslatorCommon.h"
 #include "HLSLMaterialTranslator.h"
 #include "Materials/Translation/MaterialModuleData.h"
+#include "Materials/Translation/MaterialSubstrateBSDF.h"
 #include "MIR/MIRModule.h"
 #include "MaterialShared.h"
 #include "Materials/MaterialEditorOnlyData.h"
@@ -15,12 +16,34 @@
 #include "Materials/MaterialExpressionClearCoatNormalCustomOutput.h"
 #include "Materials/MaterialExpressionTangentOutput.h"
 #include "Materials/MaterialExpressionSubstrate.h"
+#include "Materials/MaterialExpressionSubstrateEngineTypes.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
 #include "MaterialDomain.h"
 #include "Engine/EngineTypes.h"
 #include "Materials/MaterialExpressionStaticSwitchParameter.h"
 
 #include <functional>
+
+void AssignOperatorIndexIfNotNull(int32& NextOperatorPin, FSubstrateOperator* Operator)
+{
+	NextOperatorPin = Operator ? Operator->Index : INDEX_NONE;
+}
+
+void CombineFlagForParameterBlending(FSubstrateOperator& DstOp, FSubstrateOperator* OpA, FSubstrateOperator* OpB)
+{
+	if (OpA && OpB)
+	{
+		DstOp.CombineFlagsForParameterBlending(*OpA, *OpB);
+	}
+	else if (OpA)
+	{
+		DstOp.CopyFlagsForParameterBlending(*OpA);
+	}
+	else if (OpB)
+	{
+		DstOp.CopyFlagsForParameterBlending(*OpB);
+	}
+}
 
 namespace Substrate
 {
@@ -61,46 +84,6 @@ FString GetSubstrateSharedLocalBasisIndexMacroInner(const FSubstrateRegisteredSh
 	return TEXT("");
 #endif
 }
-
-const TCHAR* GetSubstrateOperatorStr(int32 OperatorType)
-{
-	switch (OperatorType)
-	{
-	case SUBSTRATE_OPERATOR_WEIGHT:
-	{
-		return TEXT("WEIGHT    ");
-	}
-	case SUBSTRATE_OPERATOR_VERTICAL:
-	{
-		return TEXT("VERTICAL  ");
-	}
-	case SUBSTRATE_OPERATOR_HORIZONTAL:
-	{
-		return TEXT("HORIZONTAL");
-	}
-	case SUBSTRATE_OPERATOR_ADD:
-	{
-		return TEXT("ADD       ");
-	}
-	case SUBSTRATE_OPERATOR_SELECT:
-	{
-		return TEXT("SELECT    ");
-	}
-	case SUBSTRATE_OPERATOR_BSDF:
-	{
-		return TEXT("BSDF      ");
-	}
-	case SUBSTRATE_OPERATOR_BSDF_LEGACY:
-	{
-		return TEXT("BSDFLEGACY");
-	}
-	case SUBSTRATE_OPERATOR_METALLICCORRECTION:
-	{
-		return TEXT("METALCORR ");
-	}
-	}
-	return TEXT("UNKNOWN   ");
-};
 
 int32 GetMetallicCorrectionBSDFIndex(TFunctionRef<const FSubstrateOperator*(int32)> GetOperator, const FSubstrateOperator& MetallicCorrection)
 {

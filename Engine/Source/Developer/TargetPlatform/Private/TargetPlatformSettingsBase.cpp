@@ -188,3 +188,17 @@ FString FTargetPlatformSettingsBase::GetHostArchitecture() const
 {
 	return FString();
 }
+
+#if !WITH_ENGINE
+void FTargetPlatformSettingsBase::RegisterStaticMeshLODSettings(const FStaticMeshLODSettings* InStaticMeshLODSettings)
+{
+	checkf(!StaticMeshLODSettings || !InStaticMeshLODSettings, TEXT("The %s target platform already has static mesh LOD settings. Target platforms that share one ITargetPlatformSettings can only be registered once."), *IniPlatformName());
+	StaticMeshLODSettings = InStaticMeshLODSettings;
+}
+
+const FStaticMeshLODSettings& FTargetPlatformSettingsBase::GetStaticMeshLODSettings() const
+{
+	checkf(StaticMeshLODSettings, TEXT("The %s target platform has no static mesh LOD settings. A program without Engine must have an FStaticMeshLODSettingsRegistration while it loads and builds static meshes."), *IniPlatformName());
+	return *StaticMeshLODSettings;
+}
+#endif

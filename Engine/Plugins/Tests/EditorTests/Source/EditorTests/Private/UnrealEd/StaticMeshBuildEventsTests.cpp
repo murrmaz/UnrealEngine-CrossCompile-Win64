@@ -16,6 +16,7 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshActor.h"
 #include "Engine/StaticMeshBuildEditorEvents.h"
+#include "Engine/StaticMeshDerivedDataEvents.h"
 #include "Engine/StaticMeshSocket.h"
 #include "Engine/StaticMeshSocketFunctions.h"
 #include "Engine/StaticMeshSourceData.h"
@@ -42,6 +43,7 @@
 #include "StaticMeshBuild/StaticMeshBuildEvents.h"
 #include "StaticMeshBuildParameters.h"
 #include "StaticMeshCompiler.h"
+#include "StaticMeshDerivedData.h"
 #include "StaticMeshDescription.h"
 #include "StaticMeshEditorData.h"
 #include "StaticMeshEngineData.h"
@@ -103,7 +105,7 @@ struct FBuildNotificationCounter
 
 const FString& GetRenderDataKey(const UStaticMesh* StaticMesh)
 {
-	return StaticMesh->GetPartial<FStaticMeshBuildEvents>().GetRenderDataDerivedDataKey();
+	return StaticMesh->GetPartial<FStaticMeshDerivedData>().GetRenderDataDerivedDataKey();
 }
 
 bool HasBuiltRenderData(const UStaticMesh* StaticMesh)
@@ -260,14 +262,14 @@ bool FStaticMeshDerivedDataKeyIsStableTest::RunTest(const FString& Parameters)
 
 	// The diagnostic salt goes into the key while set, and clearing it brings the pinned key back.
 	{
-		ON_SCOPE_EXIT { UStaticMesh::SetDiagnosticDDCKeySalt(FStringView()); };
-		UStaticMesh::SetDiagnosticDDCKeySalt(TEXT("StaticMeshDerivedDataKeyIsStableTest"));
-		UTEST_EQUAL(TEXT("The salt reads back"), UStaticMesh::GetDiagnosticDDCKeySalt(), FString(TEXT("StaticMeshDerivedDataKeyIsStableTest")));
+		ON_SCOPE_EXIT { UE::StaticMesh::SetDiagnosticDDCKeySalt(FStringView()); };
+		UE::StaticMesh::SetDiagnosticDDCKeySalt(TEXT("StaticMeshDerivedDataKeyIsStableTest"));
+		UTEST_EQUAL(TEXT("The salt reads back"), UE::StaticMesh::GetDiagnosticDDCKeySalt(), FString(TEXT("StaticMeshDerivedDataKeyIsStableTest")));
 		StaticMesh->Build(/*bInSilent*/ true, &Errors);
 		UTEST_TRUE(TEXT("Salted: render data was built"), HasBuiltRenderData(StaticMesh));
 		UTEST_NOT_EQUAL(TEXT("Salted: the key differs"), GetRenderDataKey(StaticMesh), ExpectedKey);
 	}
-	UTEST_TRUE(TEXT("The salt is cleared"), UStaticMesh::GetDiagnosticDDCKeySalt().IsEmpty());
+	UTEST_TRUE(TEXT("The salt is cleared"), UE::StaticMesh::GetDiagnosticDDCKeySalt().IsEmpty());
 	StaticMesh->Build(/*bInSilent*/ true, &Errors);
 	UTEST_EQUAL(TEXT("Unsalted again: the pinned key"), GetRenderDataKey(StaticMesh), ExpectedKey);
 #endif // PLATFORM_WINDOWS
@@ -384,7 +386,7 @@ bool WaitForCookedPlatformData(UStaticMesh* StaticMesh, const ITargetPlatform* P
 TArray<FStaticMeshRenderData*> GetCachedPlatformRenderData(UStaticMesh* StaticMesh)
 {
 	TArray<FStaticMeshRenderData*> CachedRenderData;
-	StaticMesh->GetPartial<FStaticMeshBuildEvents>().ForEachCachedPlatformRenderData([&CachedRenderData](FStaticMeshRenderData& RenderData)
+	StaticMesh->GetPartial<FStaticMeshDerivedData>().ForEachCachedPlatformRenderData([&CachedRenderData](FStaticMeshRenderData& RenderData)
 	{
 		CachedRenderData.Add(&RenderData);
 	});
@@ -405,7 +407,7 @@ void FinishDistanceFieldAndMeshCardWork(UStaticMesh* StaticMesh)
 
 bool HasRenderDataForPlatform(UStaticMesh* StaticMesh, const ITargetPlatform* Platform)
 {
-	const FStaticMeshBuildEvents& Events = StaticMesh->GetPartial<FStaticMeshBuildEvents>();
+	const FStaticMeshDerivedData& Events = StaticMesh->GetPartial<FStaticMeshDerivedData>();
 	TArray<FStaticMeshRenderData*> RenderData = GetCachedPlatformRenderData(StaticMesh);
 	RenderData.Add(StaticMesh->GetRenderData());
 	for (const FStaticMeshRenderData* Entry : RenderData)
@@ -445,7 +447,7 @@ bool FStaticMeshCookedPlatformDataTest::RunTest(const FString& Parameters)
 	// The running platform shares the editor's render data.
 	FStaticMeshRenderData& RunningRenderData = UStaticMesh::GetPlatformStaticMeshRenderData(StaticMesh, RunningPlatform);
 	UTEST_TRUE(TEXT("The running platform uses the editor render data"), &RunningRenderData == StaticMesh->GetRenderData());
-	const FStaticMeshRenderDataBuildData* RunningBuildData = StaticMesh->GetPartial<FStaticMeshBuildEvents>().FindBuildData(RunningRenderData);
+	const FStaticMeshRenderDataBuildData* RunningBuildData = StaticMesh->GetPartial<FStaticMeshDerivedData>().FindBuildData(RunningRenderData);
 	UTEST_NOT_NULL(TEXT("The editor render data has build data"), RunningBuildData);
 	UTEST_TRUE(TEXT("The running platform is a supported platform of it"), RunningBuildData->SupportedPlatforms.Contains(RunningPlatform));
 
@@ -473,7 +475,7 @@ bool FStaticMeshCookedPlatformDataTest::RunTest(const FString& Parameters)
 		}
 		UTEST_EQUAL(TEXT("CacheRenderData: the caller's build data has the same key as the editor build"), BuildData.DerivedDataKey, GetRenderDataKey(StaticMesh));
 		UTEST_TRUE(TEXT("CacheRenderData: the caller's build data has an estimated size"), BuildData.EstimatedCompressedSize > 0);
-		UTEST_NULL(TEXT("CacheRenderData: the mesh holds no build data for a render data it doesn't own"), StaticMesh->GetPartial<FStaticMeshBuildEvents>().FindBuildData(RenderData));
+		UTEST_NULL(TEXT("CacheRenderData: the mesh holds no build data for a render data it doesn't own"), StaticMesh->GetPartial<FStaticMeshDerivedData>().FindBuildData(RenderData));
 		UTEST_EQUAL(TEXT("CacheRenderData: same LOD count"), RenderData.LODResources.Num(), StaticMesh->GetRenderData()->LODResources.Num());
 		UTEST_TRUE(TEXT("CacheRenderData: has LODs"), RenderData.LODResources.Num() > 0);
 		UTEST_EQUAL(TEXT("CacheRenderData: same vertex count"), RenderData.LODResources[0].GetNumVertices(), StaticMesh->GetRenderData()->LODResources[0].GetNumVertices());
@@ -495,7 +497,7 @@ bool FStaticMeshCookedPlatformDataTest::RunTest(const FString& Parameters)
 		FStaticMeshRenderData& OtherRenderData = UStaticMesh::GetPlatformStaticMeshRenderData(StaticMesh, OtherPlatform);
 		const TArray<FStaticMeshRenderData*> CachedRenderData = GetCachedPlatformRenderData(StaticMesh);
 		UTEST_TRUE(TEXT("Other platform: its render data is the only cached one"), CachedRenderData.Num() == 1 && CachedRenderData[0] == &OtherRenderData);
-		const FStaticMeshRenderDataBuildData* OtherBuildData = StaticMesh->GetPartial<FStaticMeshBuildEvents>().FindBuildData(OtherRenderData);
+		const FStaticMeshRenderDataBuildData* OtherBuildData = StaticMesh->GetPartial<FStaticMeshDerivedData>().FindBuildData(OtherRenderData);
 		UTEST_NOT_NULL(TEXT("Other platform: its render data has build data"), OtherBuildData);
 		UTEST_TRUE(TEXT("Other platform: its render data lists the platform"), OtherBuildData->SupportedPlatforms.Contains(OtherPlatform));
 		UTEST_NOT_EQUAL(TEXT("Other platform: its key differs from the editor render data's"), OtherBuildData->DerivedDataKey, GetRenderDataKey(StaticMesh));
@@ -526,7 +528,7 @@ bool FStaticMeshCookedPlatformDataTest::RunTest(const FString& Parameters)
 		StaticMesh->ClearAllCachedCookedPlatformData();
 		UTEST_EQUAL(TEXT("ClearAllCachedCookedPlatformData empties the cached list"), GetCachedPlatformRenderData(StaticMesh).Num(), 0);
 		UTEST_TRUE(TEXT("The cached platform render data counts in the mesh's resource size"), SizeWithCachedPlatforms > StaticMesh->GetResourceSizeBytes(EResourceSizeMode::EstimatedTotal));
-		const FStaticMeshRenderDataBuildData* ClearedBuildData = StaticMesh->GetPartial<FStaticMeshBuildEvents>().FindBuildData(*StaticMesh->GetRenderData());
+		const FStaticMeshRenderDataBuildData* ClearedBuildData = StaticMesh->GetPartial<FStaticMeshDerivedData>().FindBuildData(*StaticMesh->GetRenderData());
 		UTEST_NOT_NULL(TEXT("ClearAllCachedCookedPlatformData keeps the running build data"), ClearedBuildData);
 		UTEST_EQUAL(TEXT("ClearAllCachedCookedPlatformData resets the attempt count"), ClearedBuildData->NumCacheAttempts, 0);
 		UTEST_TRUE(TEXT("ClearAllCachedCookedPlatformData keeps the editor render data"), HasBuiltRenderData(StaticMesh));
@@ -603,7 +605,7 @@ bool FStaticMeshRenderDataBuildDataTest::RunTest(const FString& Parameters)
 	StaticMesh->Build(/*bInSilent*/ true, &Errors);
 	UTEST_TRUE(TEXT("Render data was built"), HasBuiltRenderData(StaticMesh));
 
-	FStaticMeshBuildEvents& Events = StaticMesh->GetPartial<FStaticMeshBuildEvents>();
+	FStaticMeshDerivedData& Events = StaticMesh->GetPartial<FStaticMeshDerivedData>();
 	const FString Key = Events.GetRenderDataDerivedDataKey();
 
 	// The running render data's build data.
@@ -629,7 +631,7 @@ bool FStaticMeshRenderDataBuildDataTest::RunTest(const FString& Parameters)
 	UTEST_TRUE(TEXT("Another running render data: its build data is empty"), EmptyBuildData->DerivedDataKey.IsEmpty() && EmptyBuildData->SupportedPlatforms.IsEmpty() && EmptyBuildData->NumCacheAttempts == 0);
 
 	// Caching the running render data brings its build data back, with the same key.
-	Events.CacheRunningRenderData(RunningPlatform, RunningPlatform->GetStaticMeshLODSettings());
+	StaticMesh->GetPartial<FStaticMeshBuildEvents>().CacheRunningRenderData(RunningPlatform, RunningPlatform->GetStaticMeshLODSettings());
 	FinishDistanceFieldAndMeshCardWork(StaticMesh);
 	UTEST_EQUAL(TEXT("CacheRunningRenderData: the same key"), Events.GetRenderDataDerivedDataKey(), Key);
 	UTEST_NOT_NULL(TEXT("CacheRunningRenderData: the running render data has build data"), Events.FindBuildData(*StaticMesh->GetRenderData()));
@@ -967,7 +969,7 @@ bool FStaticMeshAssetRegistryTagsTest::RunTest(const FString& Parameters)
 	{
 		DistanceFieldSize = DistanceFieldData->GetResourceSizeBytes() + DistanceFieldData->StreamableMips.GetBulkDataSize();
 	}
-	const FStaticMeshBuildEvents& Events = StaticMesh->GetPartial<FStaticMeshBuildEvents>();
+	const FStaticMeshDerivedData& Events = StaticMesh->GetPartial<FStaticMeshDerivedData>();
 	UTEST_TRUE(TEXT("The build estimated a compressed size"), Events.GetEstimatedCompressedSize() > 0);
 
 	struct FExpectedTag
@@ -1019,7 +1021,7 @@ bool FStaticMeshFinishDestroyForwardsTest::RunTest(const FString& Parameters)
 	FlushRenderingCommands();
 
 	UTEST_TRUE(TEXT("Ready for FinishDestroy"), StaticMesh->IsReadyForFinishDestroy());
-	const FStaticMeshBuildEvents& Events = StaticMesh->GetPartial<FStaticMeshBuildEvents>();
+	const FStaticMeshDerivedData& Events = StaticMesh->GetPartial<FStaticMeshDerivedData>();
 	UTEST_TRUE(TEXT("The running render data's build data was dropped: no key"), Events.GetRenderDataDerivedDataKey().IsEmpty());
 	UTEST_EQUAL(TEXT("The running render data's build data was dropped: no estimated size"), Events.GetEstimatedCompressedSize(), (uint64)0);
 	UTEST_NOT_NULL(TEXT("The render data stays with the mesh until it is destroyed"), StaticMesh->GetRenderData());
@@ -1140,10 +1142,10 @@ bool FStaticMeshBuildHostCallsTest::RunTest(const FString& Parameters)
 	UTEST_EQUAL(TEXT("PostLoad rebuilt the stale render data"), GetRenderDataKey(StaticMesh), NaniteKey);
 
 	UTEST_TRUE(TEXT("The mesh has Nanite data"), StaticMesh->HasValidNaniteData());
-	UTEST_NOT_NULL(TEXT("The partial owns the running build data"), Events.FindBuildData(*StaticMesh->GetRenderData()));
+	UTEST_NOT_NULL(TEXT("The derived data partial owns the running build data"), StaticMesh->GetPartial<FStaticMeshDerivedData>().FindBuildData(*StaticMesh->GetRenderData()));
 	const bool bHasFallback = StaticMesh->HasNaniteFallbackMesh(GMaxRHIShaderPlatform);
 	UTEST_EQUAL(TEXT("HasNaniteFallbackMesh: the answer of the render data with its build data"), bHasFallback,
-		UE::StaticMesh::FRenderDataEngine::HasNaniteFallbackMesh(*StaticMesh->GetRenderData(), GMaxRHIShaderPlatform, StaticMesh->GetPartial<FStaticMeshBuildEvents>().FindBuildData(*StaticMesh->GetRenderData())));
+		UE::StaticMesh::FRenderDataEngine::HasNaniteFallbackMesh(*StaticMesh->GetRenderData(), GMaxRHIShaderPlatform, StaticMesh->GetPartial<FStaticMeshDerivedData>().FindBuildData(*StaticMesh->GetRenderData())));
 
 	const ITargetPlatform* RunningPlatform = GetTargetPlatformManagerRef().GetRunningTargetPlatform();
 	FStaticMeshRenderData& RunningRenderData = UStaticMesh::GetPlatformStaticMeshRenderData(StaticMesh, RunningPlatform);
@@ -1196,9 +1198,9 @@ bool FStaticMeshDefaultBuildHostTest::RunTest(const FString& Parameters)
 	UTEST_TRUE(TEXT("Render data was built"), HasBuiltRenderData(StaticMesh));
 
 	IStaticMeshBuildHost& EngineHost = IStaticMeshBuildHost::Get();
-	IStaticMeshBuildEditorEvents& Events = IStaticMeshBuildEditorEvents::Get(StaticMesh);
+	IStaticMeshDerivedDataEvents& DerivedDataEvents = IStaticMeshDerivedDataEvents::Get(StaticMesh);
 	FStaticMeshRenderData& Data = *StaticMesh->GetRenderData();
-	const FStaticMeshRenderDataBuildData* BuildData = Events.FindBuildData(Data);
+	const FStaticMeshRenderDataBuildData* BuildData = DerivedDataEvents.FindBuildData(Data);
 	UTEST_NOT_NULL(TEXT("The mesh has build data"), BuildData);
 	FAssetCompilingManager::Get().FinishAllCompilation();
 	IStaticMeshBuildHost::Set(nullptr);
@@ -1209,7 +1211,7 @@ bool FStaticMeshDefaultBuildHostTest::RunTest(const FString& Parameters)
 	};
 	IStaticMeshBuildHost& DefaultHost = IStaticMeshBuildHost::Get();
 	UTEST_TRUE(TEXT("Null restores the default host"), &DefaultHost != &EngineHost);
-	UTEST_TRUE(TEXT("Removing the host leaves the build partial intact"), Events.FindBuildData(Data) == BuildData);
+	UTEST_TRUE(TEXT("Removing the host leaves the derived data partial intact"), DerivedDataEvents.FindBuildData(Data) == BuildData);
 	TUniquePtr<FStaticMeshPostLoadContext> Context = MakeUnique<FStaticMeshPostLoadContext>();
 	UTEST_FALSE(TEXT("No compiler starts without a host"), DefaultHost.TryStartAsyncPostLoad(*StaticMesh, Context));
 	UTEST_TRUE(TEXT("Synchronous post load retains its context"), Context.IsValid());
@@ -1225,7 +1227,7 @@ bool FStaticMeshDefaultBuildHostTest::RunTest(const FString& Parameters)
 
 	// Without an owner, no build partial is available even in the editor.
 	IStaticMeshBuildEditorEvents& Defaults = IStaticMeshBuildEditorEvents::Get(static_cast<UStaticMesh*>(nullptr));
-	UTEST_NULL(TEXT("No build data without the partial"), Defaults.FindBuildData(Data));
+	UTEST_NULL(TEXT("No build data without the partial"), IStaticMeshDerivedDataEvents::Get(static_cast<UStaticMesh*>(nullptr)).FindBuildData(Data));
 	UTEST_NULL(TEXT("Use the running render data"), Defaults.BuildPlatformRenderData(GetTargetPlatformManagerRef().GetRunningTargetPlatform()));
 	UTEST_TRUE(TEXT("The mesh has Nanite data"), StaticMesh->HasValidNaniteData());
 	UTEST_EQUAL(TEXT("No build data to emulate a fallback from"), Defaults.HasNaniteFallbackMesh(Data, GMaxRHIShaderPlatform),
@@ -1244,8 +1246,9 @@ bool FStaticMeshDefaultBuildHostTest::RunTest(const FString& Parameters)
 }
 
 /**
- * UStaticMesh's build entry points and the Nanite streaming key reach the build partial through IStaticMeshBuildEditorEvents, and
- * the interface's defaults, which a mesh without the partial gets, build nothing and give no key.
+ * UStaticMesh's build entry points reach the build partial through IStaticMeshBuildEditorEvents, and the Nanite streaming key comes
+ * from the derived data partial through IStaticMeshDerivedDataEvents. The interfaces' defaults, which a mesh without the partials
+ * gets, build nothing and give no key.
  */
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStaticMeshBuildDispatchTest, "Editor.Meshes.StaticMesh.BuildDispatch", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
@@ -1260,9 +1263,10 @@ bool FStaticMeshBuildDispatchTest::RunTest(const FString& Parameters)
 	UTEST_TRUE(TEXT("Render data was built"), HasBuiltRenderData(StaticMesh));
 	UTEST_TRUE(TEXT("The mesh has Nanite data"), StaticMesh->HasValidNaniteData());
 
-	// The partial gives the key and raw hash its build data holds for the render data.
-	const IStaticMeshBuildEditorEvents& Events = IStaticMeshBuildEditorEvents::Get(StaticMesh);
-	UTEST_TRUE(TEXT("The mesh dispatches to its build partial"), &Events == &StaticMesh->GetPartial<FStaticMeshBuildEvents>());
+	// The derived data partial gives the key and raw hash its build data holds for the render data.
+	UTEST_TRUE(TEXT("The mesh dispatches to its build partial"), &IStaticMeshBuildEditorEvents::Get(StaticMesh) == &StaticMesh->GetPartial<FStaticMeshBuildEvents>());
+	const IStaticMeshDerivedDataEvents& Events = IStaticMeshDerivedDataEvents::Get(StaticMesh);
+	UTEST_TRUE(TEXT("The mesh dispatches to its derived data partial"), &Events == &StaticMesh->GetPartial<FStaticMeshDerivedData>());
 	const FStaticMeshRenderData& RenderData = *StaticMesh->GetRenderData();
 	const FStaticMeshRenderDataBuildData* BuildData = Events.FindBuildData(RenderData);
 	UTEST_NOT_NULL(TEXT("The render data has build data"), BuildData);
@@ -1287,7 +1291,7 @@ bool FStaticMeshBuildDispatchTest::RunTest(const FString& Parameters)
 
 	// The defaults: no key, and a build that builds nothing and leaves the render data.
 	IStaticMeshBuildEditorEvents& Defaults = IStaticMeshBuildEditorEvents::Get(static_cast<UStaticMesh*>(nullptr));
-	UTEST_FALSE(TEXT("The defaults have no streaming key"), Defaults.GetNaniteStreamingDDCKey(RenderData, OtherKey, OtherRawHash));
+	UTEST_FALSE(TEXT("The defaults have no streaming key"), IStaticMeshDerivedDataEvents::Get(static_cast<UStaticMesh*>(nullptr)).GetNaniteStreamingDDCKey(RenderData, OtherKey, OtherRawHash));
 	Defaults.BeginBuild(nullptr);
 	UTEST_FALSE(TEXT("The default build doesn't change the render data"), Defaults.ExecuteBuild(UStaticMesh::FBuildParameters()));
 	Defaults.FinishBuild({}, /*bHasRenderDataChanged*/ false, /*bShouldComputeExtendedBounds*/ true);

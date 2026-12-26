@@ -17,7 +17,10 @@ bool IsFallbackPotentiallyReduced(USkeletalMesh* SkeletalMesh)
 	const bool bHasMorphTargets = SkeletalMesh->GetNumMorphTargets() > 0;
 	const bool bIsAssembly = SkeletalMesh->IsNaniteAssembly();
 
-	const bool bFallbackAllowed = bIsAssembly || (!bHasClothing && !bHasMorphTargets);
+	// A mesh deformed over the vertices of its LOD 0 (morph targets, clothing, and the mesh deformers Support Nanite Deformation is for,
+	// whose deltas are indexed by those vertices) can't have that LOD replaced by a reduced fallback
+	const bool bIsDeformedByVertex = bHasClothing || bHasMorphTargets || SkeletalMesh->BuildsNaniteDeformationData();
+	const bool bFallbackAllowed = bIsAssembly || !bIsDeformedByVertex;
 	return bIsNaniteEnabled && bFallbackAllowed && SkeletalMesh->NaniteSettings.IsFallbackPotentiallyReduced();
 }
 

@@ -13,6 +13,7 @@
 #include "RenderUtils.h"
 
 #if WITH_EDITORONLY_DATA
+#include "Nanite/NaniteMeshDataSection.h"
 #include "RenderCooker/TextureBuildData.h"
 #endif
 
@@ -37,6 +38,7 @@
 #include "Serialization/MemoryReader.h"
 #include "Serialization/MemoryWriter.h"
 #include "StaticMeshAttributes.h"
+#include "StaticMeshBuild/StaticMeshBuildEvents.h"
 #include "StaticMeshBuilder.h"
 #include "StaticMeshCompiler.h"
 #include "StaticMeshEditorData.h"

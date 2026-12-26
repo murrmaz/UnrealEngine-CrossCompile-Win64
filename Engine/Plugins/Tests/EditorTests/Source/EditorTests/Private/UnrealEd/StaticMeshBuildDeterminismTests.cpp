@@ -8,8 +8,8 @@
 #include "Materials/Material.h"
 #include "Misc/AutomationTest.h"
 #include "StaticMeshAttributes.h"
-#include "StaticMeshBuild/StaticMeshBuildEvents.h"
 #include "StaticMeshCompiler.h"
+#include "StaticMeshDerivedData.h"
 #include "StaticMeshDescription.h"
 #include "StaticMeshEditorData.h"
 #include "StaticMeshResources.h"
@@ -21,7 +21,7 @@
  * Verifies that building a static mesh is deterministic with respect to the asset: building the
  * same source data twice must produce the same derived data key and leave the section info maps
  * in the same state. Guards against the build pipeline mutating derived data key inputs mid-build
- * (see FStaticMeshBuildOutputs / UStaticMesh::ApplyBuildOutputs and the indeterminism detector in
+ * (see FStaticMeshBuildOutputs and the indeterminism detector in
  * UE::StaticMesh::CacheRenderData).
  */
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStaticMeshBuildDeterminismTest, "Editor.Meshes.StaticMesh.BuildDeterminism", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -112,7 +112,7 @@ bool FStaticMeshBuildDeterminismTest::RunTest(const FString& Parameters)
 
 	BuildAndWait(StaticMesh);
 	UTEST_NOT_NULL(TEXT("RenderData after first build"), StaticMesh->GetRenderData());
-	const FString FirstKey = StaticMesh->GetPartial<FStaticMeshBuildEvents>().GetRenderDataDerivedDataKey();
+	const FString FirstKey = StaticMesh->GetPartial<FStaticMeshDerivedData>().GetRenderDataDerivedDataKey();
 	const FMeshSectionInfoMap FirstSectionInfoMap = StaticMesh->GetSectionInfoMap();
 	const FMeshSectionInfoMap FirstOriginalSectionInfoMap = StaticMesh->GetOriginalSectionInfoMap();
 
@@ -122,7 +122,7 @@ bool FStaticMeshBuildDeterminismTest::RunTest(const FString& Parameters)
 	// second key computation diverges (this is the class of bug the build-outputs refactor fixes).
 	BuildAndWait(StaticMesh);
 	UTEST_NOT_NULL(TEXT("RenderData after second build"), StaticMesh->GetRenderData());
-	UTEST_EQUAL(TEXT("Derived data key is identical when rebuilding identical source data"), StaticMesh->GetPartial<FStaticMeshBuildEvents>().GetRenderDataDerivedDataKey(), FirstKey);
+	UTEST_EQUAL(TEXT("Derived data key is identical when rebuilding identical source data"), StaticMesh->GetPartial<FStaticMeshDerivedData>().GetRenderDataDerivedDataKey(), FirstKey);
 	UTEST_TRUE(TEXT("SectionInfoMap is unchanged by a second build"), AreSectionInfoMapsIdentical(StaticMesh->GetSectionInfoMap(), FirstSectionInfoMap));
 	UTEST_TRUE(TEXT("OriginalSectionInfoMap is unchanged by a second build"), AreSectionInfoMapsIdentical(StaticMesh->GetOriginalSectionInfoMap(), FirstOriginalSectionInfoMap));
 

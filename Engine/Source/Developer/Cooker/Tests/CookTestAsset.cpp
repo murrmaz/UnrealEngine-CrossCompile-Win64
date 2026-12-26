@@ -15,6 +15,8 @@ IMPLEMENT_INTRINSIC_CLASS(UCookTestAsset, NO_API, UObject, COREUOBJECT_API, Cook
 	}
 );
 
+IMPLEMENT_INTRINSIC_CLASS(UCookTestEditorOnlyObject, NO_API, UObject, COREUOBJECT_API, CookerTests, {});
+
 IMPLEMENT_FSTRUCTUREDARCHIVE_SERIALIZER(UCookTestAsset)
 
 void UCookTestAsset::Serialize(FArchive& Ar)

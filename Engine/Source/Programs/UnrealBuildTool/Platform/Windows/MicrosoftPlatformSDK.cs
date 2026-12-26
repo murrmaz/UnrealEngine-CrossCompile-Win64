@@ -522,6 +522,17 @@ namespace UnrealBuildTool
 		}
 
 		/// <summary>
+		/// Determines if a given version of a compiler is installed and valid, with the same host architecture rules as TryGetToolChainDir
+		/// </summary>
+		/// <param name="compiler">Compiler to check for</param>
+		/// <param name="version">Version of the compiler</param>
+		/// <param name="architecture">Architecture the compiler must support</param>
+		/// <param name="logger">Logger for output</param>
+		/// <returns>True if TryGetToolChainDir selects a valid installation of the given version of the compiler; false otherwise</returns>
+		internal static bool HasValidCompilerVersion(WindowsCompiler compiler, VersionNumber version, UnrealArch architecture, ILogger logger) =>
+			SelectToolChain(FindToolChainInstallations(compiler, logger), order => order.ThenByDescending(toolChain => toolChain.Version == version), architecture) is { Error: null } selected && selected.Version == version;
+
+		/// <summary>
 		/// Determines the directory containing the MSVC toolchain
 		/// </summary>
 		/// <param name="compiler">Major version of the compiler to use</param>

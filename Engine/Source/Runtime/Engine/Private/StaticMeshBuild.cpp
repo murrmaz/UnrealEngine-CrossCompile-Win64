@@ -5,7 +5,6 @@
 	StaticMeshBuild.cpp: Static mesh building.
 =============================================================================*/
 
-#include "Engine/StaticMeshSourceData.h"
 #include "Math/GenericOctreePublic.h"
 #include "EngineLogs.h"
 #include "Math/GenericOctree.h"
@@ -13,44 +12,9 @@
 #include "MeshDescription.h"
 #include "StaticMeshResources.h"
 
-#if WITH_EDITOR
-#include "StaticMeshEditorData.h"
-#endif // #if WITH_EDITOR
-
-#if WITH_EDITOR
-bool UStaticMesh::CanBuild() const
-{
-	if (IsTemplate())
-	{
-		return false;
-	}
-
-	const FStaticMeshEditorData& EditorData = GetPartial<FStaticMeshEditorData>();
-
-	if (EditorData.GetNumSourceModels() <= 0)
-	{
-		UE_LOGF(LogStaticMesh, Warning, "Static mesh has no source models: %ls", *GetPathName());
-		return false;
-	}
-
-	if (EditorData.GetNumSourceModels() > MAX_STATIC_MESH_LODS)
-	{
-		UE_LOGF(LogStaticMesh, Warning, "Cannot build LOD %d.  The maximum allowed is %d.  Skipping.", EditorData.GetNumSourceModels(), MAX_STATIC_MESH_LODS);
-		return false;
-	}
-
-	// Mesh descriptions are unlikely at runtime but UStaticMesh::Build can still be called
-	if (FApp::IsGame())
-	{
-		if (!EditorData.IsMeshDescriptionValid(0))
-		{
-			return false;
-		}
-	}
-
-	return true;
-}
-#endif // #if WITH_EDITOR
+#if WITH_EDITORONLY_DATA
+#include "Engine/StaticMeshSourceData.h"
+#endif
 
 /*------------------------------------------------------------------------------
 	Remapping of painted vertex colors.
@@ -239,158 +203,5 @@ struct FStaticMeshTriangle
 	uint32		bOverrideTangentBasis;
 	uint32		bExplicitNormals;
 };
-
-void UStaticMesh::FixupZeroTriangleSections()
-{
-	if (GetRenderData()->MaterialIndexToImportIndex.Num() > 0 && GetRenderData()->LODResources.Num())
-	{
-		TArray<int32> MaterialMap;
-		FMeshSectionInfoMap NewSectionInfoMap;
-
-		// Iterate over all sections of all LODs and identify all material indices that need to be remapped.
-		for (int32 LODIndex = 0; LODIndex < GetRenderData()->LODResources.Num(); ++ LODIndex)
-		{
-			FStaticMeshLODResources& LOD = GetRenderData()->LODResources[LODIndex];
-			int32 NumSections = LOD.Sections.Num();
-
-			for (int32 SectionIndex = 0; SectionIndex < NumSections; ++SectionIndex)
-			{
-				FMeshSectionInfo DefaultSectionInfo(SectionIndex);
-				if (GetRenderData()->MaterialIndexToImportIndex.IsValidIndex(SectionIndex))
-				{
-					int32 ImportIndex = GetRenderData()->MaterialIndexToImportIndex[SectionIndex];
-					FMeshSectionInfo SectionInfo = GetSectionInfoMap().Get(LODIndex, ImportIndex);
-					int32 OriginalMaterialIndex = SectionInfo.MaterialIndex;
-
-					// If import index == material index, remap it.
-					if (SectionInfo.MaterialIndex == ImportIndex)
-					{
-						SectionInfo.MaterialIndex = SectionIndex;
-					}
-
-					// Update the material mapping table.
-					while (SectionInfo.MaterialIndex >= MaterialMap.Num())
-					{
-						MaterialMap.Add(INDEX_NONE);
-					}
-					if (SectionInfo.MaterialIndex >= 0)
-					{
-						MaterialMap[SectionInfo.MaterialIndex] = OriginalMaterialIndex;
-					}
-
-					// Update the new section info map if needed.
-					if (SectionInfo != DefaultSectionInfo)
-					{
-						NewSectionInfoMap.Set(LODIndex, SectionIndex, SectionInfo);
-					}
-				}
-			}
-		}
-
-		// Compact the materials array.
-		for (int32 i = GetRenderData()->LODResources[0].Sections.Num(); i < MaterialMap.Num(); ++i)
-		{
-			if (MaterialMap[i] == INDEX_NONE)
-			{
-				int32 NextValidIndex = i+1;
-				for (; NextValidIndex < MaterialMap.Num(); ++NextValidIndex)
-				{
-					if (MaterialMap[NextValidIndex] != INDEX_NONE)
-					{
-						break;
-					}
-				}
-				if (MaterialMap.IsValidIndex(NextValidIndex))
-				{
-					MaterialMap[i] = MaterialMap[NextValidIndex];
-					for (TMap<uint32,FMeshSectionInfo>::TIterator It(NewSectionInfoMap.Map); It; ++It)
-					{
-						FMeshSectionInfo& SectionInfo = It.Value();
-						if (SectionInfo.MaterialIndex == NextValidIndex)
-						{
-							SectionInfo.MaterialIndex = i;
-						}
-					}
-				}
-				MaterialMap.RemoveAt(i, NextValidIndex - i);
-			}
-		}
-
-		GetSectionInfoMap().Clear();
-		GetSectionInfoMap().CopyFrom(NewSectionInfoMap);
-
-		// Check if we need to remap materials.
-		bool bRemapMaterials = false;
-		for (int32 MaterialIndex = 0; MaterialIndex < MaterialMap.Num(); ++MaterialIndex)
-		{
-			if (MaterialMap[MaterialIndex] != MaterialIndex)
-			{
-				bRemapMaterials = true;
-				break;
-			}
-		}
-
-		// Remap the materials array if needed.
-		if (bRemapMaterials)
-		{
-			TArray<FStaticMaterial> OldMaterials;
-			Exchange(GetStaticMaterials(),OldMaterials);
-			GetStaticMaterials().Empty(MaterialMap.Num());
-			for (int32 MaterialIndex = 0; MaterialIndex < MaterialMap.Num(); ++MaterialIndex)
-			{
-				FStaticMaterial StaticMaterial;
-				int32 OldMaterialIndex = MaterialMap[MaterialIndex];
-				if (OldMaterials.IsValidIndex(OldMaterialIndex))
-				{
-					StaticMaterial = OldMaterials[OldMaterialIndex];
-				}
-				GetStaticMaterials().Add(StaticMaterial);
-			}
-		}
-	}
-	else
-	{
-		int32 FoundMaxMaterialIndex = -1;
-		TSet<int32> DiscoveredMaterialIndices;
-		
-		// Find the maximum material index that is used by the mesh
-		// Also keep track of which materials are actually used in the array
-		for(int32 LODIndex = 0; LODIndex < GetRenderData()->LODResources.Num(); ++LODIndex)
-		{
-			if (GetRenderData()->LODResources.IsValidIndex(LODIndex))
-			{
-				FStaticMeshLODResources& LOD = GetRenderData()->LODResources[LODIndex];
-				int32 NumSections = LOD.Sections.Num();
-				for (int32 SectionIndex = 0; SectionIndex < NumSections; ++SectionIndex)
-				{
-					FMeshSectionInfo Info = GetSectionInfoMap().Get(LODIndex, SectionIndex);
-					if(Info.MaterialIndex > FoundMaxMaterialIndex)
-					{
-						FoundMaxMaterialIndex = Info.MaterialIndex;
-					}
-
-					DiscoveredMaterialIndices.Add(Info.MaterialIndex);
-				}
-			}
-		}
-
-		// NULL references to materials in indices that are not used by any LOD.
-		// This is to fix up an import bug which caused more materials to be added to this array than needed.
-		for ( int32 MaterialIdx = 0; MaterialIdx < GetStaticMaterials().Num(); ++MaterialIdx )
-		{
-			if ( !DiscoveredMaterialIndices.Contains(MaterialIdx) )
-			{
-				// Materials that are not used by any LOD resource should not be in this array.
-				GetStaticMaterials()[MaterialIdx].MaterialInterface = nullptr;
-			}
-		}
-
-		// Remove entries at the end of the materials array.
-		if (GetStaticMaterials().Num() > (FoundMaxMaterialIndex + 1))
-		{
-			GetStaticMaterials().RemoveAt(FoundMaxMaterialIndex+1, GetStaticMaterials().Num() - FoundMaxMaterialIndex - 1);
-		}
-	}
-}
 
 #endif // #if WITH_EDITOR

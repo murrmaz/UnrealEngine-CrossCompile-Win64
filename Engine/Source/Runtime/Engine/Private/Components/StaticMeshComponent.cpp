@@ -41,8 +41,8 @@
 #include "IHierarchicalLODUtilities.h"
 #include "HierarchicalLODUtilitiesModule.h"
 #include "Rendering/StaticLightingSystemInterface.h"
-#include "StaticMeshBuild/StaticMeshBuildEvents.h"
 #include "StaticMeshCompiler.h"
+#include "StaticMeshDerivedData.h"
 #include "ProfilingDebugging/CookStats.h"
 #include "ProfilingDebugging/ScopedTimers.h"
 #include "Streaming/ActorTextureStreamingBuildDataComponent.h"
@@ -1653,7 +1653,7 @@ bool UStaticMeshComponent::RequiresOverrideVertexColorsFixup()
 	}
 
 #if WITH_EDITOR
-	if (Mesh->GetPartial<FStaticMeshBuildEvents>().GetRenderDataDerivedDataKey() == StaticMeshDerivedDataKey)
+	if (Mesh->GetPartial<FStaticMeshDerivedData>().GetRenderDataDerivedDataKey() == StaticMeshDerivedDataKey)
 #else
 	if (StaticMeshDerivedDataKey.IsEmpty())
 #endif
@@ -1722,7 +1722,7 @@ void UStaticMeshComponent::RemoveInstanceVertexColorsFromLOD( int32 LODToRemoveC
 		CurrentLODInfo.PaintedVertices.Empty();
 
 #if WITH_EDITOR
-		StaticMeshDerivedDataKey = GetStaticMesh()->GetPartial<FStaticMeshBuildEvents>().GetRenderDataDerivedDataKey();
+		StaticMeshDerivedDataKey = GetStaticMesh()->GetPartial<FStaticMeshDerivedData>().GetRenderDataDerivedDataKey();
 #elif WITH_EDITORONLY_DATA
 		StaticMeshDerivedDataKey.Reset();
 #endif
@@ -1798,7 +1798,7 @@ void UStaticMeshComponent::CopyInstanceVertexColorsIfCompatible( const UStaticMe
 
 		CachePaintedDataIfNecessary();
 #if WITH_EDITOR
-		StaticMeshDerivedDataKey = GetStaticMesh()->GetPartial<FStaticMeshBuildEvents>().GetRenderDataDerivedDataKey();
+		StaticMeshDerivedDataKey = GetStaticMesh()->GetPartial<FStaticMeshDerivedData>().GetRenderDataDerivedDataKey();
 #else
 		StaticMeshDerivedDataKey.Reset();
 #endif
@@ -2015,7 +2015,7 @@ void UStaticMeshComponent::PrivateFixupOverrideColors()
 
 	if (UpdateStaticMeshDeriveDataKey)
 	{
-		StaticMeshDerivedDataKey = GetStaticMesh()->GetPartial<FStaticMeshBuildEvents>().GetRenderDataDerivedDataKey();
+		StaticMeshDerivedDataKey = GetStaticMesh()->GetPartial<FStaticMeshDerivedData>().GetRenderDataDerivedDataKey();
 	}
 }
 #endif // WITH_EDITOR

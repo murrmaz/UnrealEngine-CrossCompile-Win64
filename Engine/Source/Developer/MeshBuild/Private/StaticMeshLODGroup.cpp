@@ -14,11 +14,16 @@
 void FStaticMeshLODSettings::Initialize(const ITargetPlatformSettings* TargetPlatformSettings)
 {
 	TArray<TPair<FName, FString>> SectionEntries;
-	TargetPlatformSettings->GetConfigSystem()->ForEachValueInSection(TEXT("StaticMeshLODSettings"), GEngineIni,
-		[&SectionEntries](FName GroupName, const FString& EntryValue)
-		{
-			SectionEntries.Emplace(GroupName, EntryValue);
-		});
+	// Null in a program that can't read the config of other platforms (ALLOW_OTHER_PLATFORM_CONFIG). The settings then have
+	// only the default LOD group.
+	if (FConfigCacheIni* ConfigSystem = TargetPlatformSettings->GetConfigSystem())
+	{
+		ConfigSystem->ForEachValueInSection(TEXT("StaticMeshLODSettings"), GEngineIni,
+			[&SectionEntries](FName GroupName, const FString& EntryValue)
+			{
+				SectionEntries.Emplace(GroupName, EntryValue);
+			});
+	}
 	Initialize(SectionEntries);
 }
 

@@ -16,6 +16,7 @@
 #include "RenderCore.h"
 #include "Engine/SkinnedAssetCommon.h"
 #include "Rendering/NaniteInterface.h"
+#include "Rendering/NaniteResources.h"
 #include "SkeletalRenderGPUSkin.h"
 #include "SkinnedMeshSceneProxyDesc.h"
 #include "SkinningCacheEligibility.h"
@@ -86,6 +87,12 @@ int32 FDynamicSkelMeshObjectDataNanite::Reset()
 	MorphTargetWeights.Reset();
 	Size += MorphTargetWeights.GetAllocatedSize();
 
+	ExternalMorphWeightData.Reset();
+	Size += ExternalMorphWeightData.MorphSets.GetAllocatedSize();
+
+	ExternalMorphSets.Reset();
+	Size += ExternalMorphSets.GetAllocatedSize();
+
 	return Size;
 }
 
@@ -96,6 +103,7 @@ void FDynamicSkelMeshObjectDataNanite::Init(
 	const FMorphTargetWeightMap& InActiveMorphTargets,
 	TConstArrayView<float> InMorphTargetWeights,
 	EPreviousBoneTransformUpdateMode InPreviousBoneTransformUpdateMode,
+	const FExternalMorphWeightData& InExternalMorphWeightData,
 	FSkeletalMeshObjectNanite* InMeshObject)
 {
 	Init(
@@ -106,6 +114,7 @@ void FDynamicSkelMeshObjectDataNanite::Init(
 		InActiveMorphTargets,
 		InMorphTargetWeights,
 		InPreviousBoneTransformUpdateMode,
+		InExternalMorphWeightData,
 		InMeshObject);
 }
 
@@ -117,6 +126,7 @@ void FDynamicSkelMeshObjectDataNanite::Init(
 	const FMorphTargetWeightMap& InActiveMorphTargets,
 	TConstArrayView<float> InMorphTargetWeights,
 	EPreviousBoneTransformUpdateMode InPreviousBoneTransformUpdateMode,
+	const FExternalMorphWeightData& InExternalMorphWeightData,
 	FSkeletalMeshObjectNanite* InMeshObject
 )
 {
@@ -267,6 +277,17 @@ void FDynamicSkelMeshObjectDataNanite::Init(
 		{
 			MorphTargetWeights.Append(InMorphTargetWeights);
 		}
+
+	}
+
+	if (InMeshObject->UsesExternalMorphs())
+	{
+		ExternalMorphWeightData = InExternalMorphWeightData;
+		ExternalMorphWeightData.UpdateNumActiveMorphTargets();
+		if (InDynamicData.IsValidExternalMorphSetLODIndex(InLODIndex))
+		{
+			ExternalMorphSets = InDynamicData.GetExternalMorphSets(InLODIndex);
+		}
 	}
 
 	BoneTransformFrameNumber = InDynamicData.GetCurrentBoneTransformFrame();
@@ -359,8 +380,13 @@ void FSkeletalMeshUpdatePacketNanite::Add(FSkeletalMeshObjectNanite* MeshObject,
 	check(DynamicData);
 
 	const FDynamicSkelMeshObjectDataNanite* ReplacedDynamicData = MeshObject->DynamicData;
+	// External morph sets update every time they are active, and once more after, like FDynamicSkelMeshObjectDataGPUSkin::IsMorphUpdateNeeded
 	MeshObject->bMorphNeedsUpdate = MeshObject->bUsesMorphTargets
-		&& (!ReplacedDynamicData || ReplacedDynamicData->LODIndex != DynamicData->LODIndex || !ReplacedDynamicData->HasSameMorphTargets(*DynamicData));
+		&& (!ReplacedDynamicData
+			|| ReplacedDynamicData->LODIndex != DynamicData->LODIndex
+			|| !ReplacedDynamicData->HasSameMorphTargets(*DynamicData)
+			|| DynamicData->ExternalMorphWeightData.HasActiveMorphs()
+			|| ReplacedDynamicData->ExternalMorphWeightData.HasActiveMorphs());
 
 	DynamicDatas.Emplace(FDynamicDataEntry{ DynamicData, MeshObject->PreviousDynamicData });
 	MeshObject->PreviousDynamicData = MeshObject->DynamicData;
@@ -536,6 +562,14 @@ FSkeletalMeshObjectNanite::FSkeletalMeshObjectNanite(const FSkinnedMeshSceneProx
 
 	bHasValidMaterials = NaniteMaterials.IsValid(bIsMaskingAllowed, Nanite::IsTranslucencyAllowed());
 
+	// The build only keeps the edge length ratio of meshes it built deformation data for
+	const USkeletalMesh* SkeletalMesh = Cast<USkeletalMesh>(InMeshDesc.GetSkinnedAsset());
+	const Nanite::FResources* NaniteResources = InRenderData->NaniteResourcesPtr.Get();
+	bSupportsNaniteDeformation = SkeletalMesh
+		&& SkeletalMesh->GetSupportNaniteDeformation()
+		&& NaniteResources
+		&& (NaniteResources->ResourceFlags & NANITE_RESOURCE_FLAG_DEFORMATION_EDGE_RATIO_MASK) != 0u;
+
 	InitNaniteCloth(InMeshDesc);
 	InitMorphTargets();
 
@@ -619,7 +653,16 @@ void FSkeletalMeshObjectNanite::Update(
 void FSkeletalMeshObjectNanite::Update(int32 InLODIndex, const FSkinnedMeshSceneProxyDynamicData& InDynamicData, const FPrimitiveSceneProxy* InSceneProxy, const USkinnedAsset* InSkinnedAsset, const FMorphTargetWeightMap& InActiveMorphTargets, const TArray<float>& InMorphTargetWeights, EPreviousBoneTransformUpdateMode InPreviousBoneTransformUpdateMode, const FExternalMorphWeightData& InExternalMorphWeightData)
 {
 	FDynamicSkelMeshObjectDataNanite* DynamicDataToAssign = FDynamicSkelMeshObjectDataNanite::Acquire(InDynamicData.ComponentSpaceTransforms.Num());
-	DynamicDataToAssign->Init(InDynamicData, InSkinnedAsset, SkeletalMeshRenderData, InLODIndex, InActiveMorphTargets, InMorphTargetWeights, InPreviousBoneTransformUpdateMode, this);
+	DynamicDataToAssign->Init(
+		InDynamicData,
+		InSkinnedAsset,
+		SkeletalMeshRenderData,
+		InLODIndex,
+		InActiveMorphTargets,
+		InMorphTargetWeights,
+		InPreviousBoneTransformUpdateMode,
+		InExternalMorphWeightData,
+		this);
 
 	UpdateHandle.Update(DynamicDataToAssign);
 }
@@ -1030,6 +1073,14 @@ void FSkeletalMeshObjectNanite::InitMorphTargets()
 		return;
 	}
 
+	// A mesh without morph targets can be given external morph sets at any time (ML Deformer)
+	if (bSupportsNaniteDeformation)
+	{
+		bUsesMorphTargets = true;
+		SkinningSceneExtensionPrivateData.bHasSceneDeformationInputs = true;
+		return;
+	}
+
 	for (const FSkeletalMeshLODRenderData& LOD : SkeletalMeshRenderData->LODRenderData)
 	{
 		if (!LOD.MorphTargetMetadata.IsEmpty())
@@ -1054,10 +1105,34 @@ void FSkeletalMeshObjectNanite::GetDeformationInputs(FDeformationInputs& OutInpu
 	OutInputs.ExternalMorphs.Reset();
 	OutInputs.bShouldBlendMorphsOnCPU = !UseGPUMorphTargets(GetFeatureLevel());
 
-	if (!DynamicData->ActiveMorphTargets.IsEmpty())
+	// Like the deformation inputs of GPU skinned meshes, which r.MorphTarget.Enable turns off
+	static const IConsoleVariable* const CVarEnableMorphTargets = IConsoleManager::Get().FindConsoleVariable(TEXT("r.MorphTarget.Enable"));
+	const bool bEnableMorphTargets = !CVarEnableMorphTargets || CVarEnableMorphTargets->GetBool();
+
+	if (bEnableMorphTargets && !DynamicData->ActiveMorphTargets.IsEmpty())
 	{
 		OutInputs.MorphTargetWeights = DynamicData->MorphTargetWeights;
 		OutInputs.ActiveMorphTargets = &DynamicData->ActiveMorphTargets;
+	}
+
+	// External morph sets only have GPU morph data.
+	if (bEnableMorphTargets && !OutInputs.bShouldBlendMorphsOnCPU)
+	{
+		for (const TPair<int32, TSharedPtr<FExternalMorphSet>>& MorphSet : DynamicData->ExternalMorphSets)
+		{
+			const FExternalMorphSetWeights* WeightData = DynamicData->ExternalMorphWeightData.MorphSets.Find(MorphSet.Key);
+			if (!WeightData)
+			{
+				continue;
+			}
+
+			OutInputs.ExternalMorphs.Emplace(FDeformationInputs::FExternalMorphs
+			{
+				  .MorphSet  = MorphSet.Value
+				, .Weights   = WeightData->Weights
+				, .bIsActive = WeightData->Weights.Num() == MorphSet.Value->MorphBuffers.GetNumMorphs() && WeightData->NumActiveMorphTargets > 0
+			});
+		}
 	}
 
 	const bool bHasCloth = HasNaniteCloth() && !DynamicData->ClothingSimData.IsEmpty() && DynamicData->ClothBlendWeight > 0.0f;

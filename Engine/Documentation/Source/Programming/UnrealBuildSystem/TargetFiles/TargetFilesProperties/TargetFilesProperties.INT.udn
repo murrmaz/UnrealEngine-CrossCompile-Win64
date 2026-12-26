@@ -501,7 +501,7 @@ $ bForceIncludePCHHeadersForGenCppFilesWhenPCHIsDisabled (Boolean): Whether PCH 
 
 $ bPreprocessOnly (Boolean): Whether to just preprocess source files for this target, and skip compilation
 
-$ bWithAssembly (Boolean): Whether to generate assembly data while compiling this target. Works exclusively on MSVC for now.
+$ bWithAssembly (Boolean): Whether to generate assembly data while compiling this target. Works only with VCToolChain. Clang compiles with link time code generation write no assembly data.
 
 $ bAllowUbaCompression (Boolean): Experimental: Store object (.obj) compressed on disk. Requires UBA to link. Toggling this flag will invalidate actions.
 

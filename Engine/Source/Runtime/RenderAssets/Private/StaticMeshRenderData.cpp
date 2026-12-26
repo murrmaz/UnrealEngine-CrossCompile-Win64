@@ -633,7 +633,7 @@ void FStaticMeshRayTracingProxyLOD::ReleaseBuffersForStreaming(FRHIResourceRepla
 
 FStaticMeshRayTracingProxy::~FStaticMeshRayTracingProxy()
 {
-	ensureMsgf(LODVertexFactories == nullptr, TEXT("Engine frees the ray tracing proxy's vertex factories (UE::StaticMesh::FRenderDataEngine::FreeVertexFactories) before the proxy is destroyed"));
+	ensureMsgf(LODVertexFactories == nullptr, TEXT("The mesh's render resources partial frees the ray tracing proxy's vertex factories (IStaticMeshRenderResources::FreeVertexFactories) before the proxy is destroyed"));
 }
 
 /*------------------------------------------------------------------------------
@@ -668,7 +668,7 @@ const Nanite::FResources* FStaticMeshRenderData::GetNaniteResources() const
 
 FStaticMeshRenderData::~FStaticMeshRenderData()
 {
-	ensureMsgf(LODVertexFactories == nullptr, TEXT("Engine frees the vertex factories (UE::StaticMesh::FRenderDataEngine::FreeVertexFactories) before the render data is destroyed"));
+	ensureMsgf(LODVertexFactories == nullptr, TEXT("The mesh's render resources partial frees the vertex factories (IStaticMeshRenderResources::FreeVertexFactories) before the render data is destroyed"));
 
 	FreeLODResources();
 
@@ -747,7 +747,7 @@ int32 FStaticMeshRenderData::GetNumNonOptionalLODs() const
 void FStaticMeshRenderData::AllocateLODResources(int32 NumLODs)
 {
 	check(LODResources.Num() == 0);
-	ensureMsgf(LODVertexFactories == nullptr, TEXT("Engine frees the vertex factories (UE::StaticMesh::FRenderDataEngine::FreeVertexFactories) before the LOD resources are allocated"));
+	ensureMsgf(LODVertexFactories == nullptr, TEXT("The mesh's render resources partial frees the vertex factories (IStaticMeshRenderResources::FreeVertexFactories) before the LOD resources are allocated"));
 	LODResources.Reserve(NumLODs);
 #if WITH_EDITORONLY_DATA
 	check(LODEditorData.Num() == 0);

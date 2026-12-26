@@ -33,12 +33,17 @@ namespace UnrealBuildTool.Rules
 					}
 				);
 
-				DynamicallyLoadedModuleNames.AddRange(
-					new string[]
-					{
-						"GeometryProcessingInterfaces"
-					}
-				);
+				// GeometryProcessingInterfaces links Engine, so a target without Engine (a cooker or test program that reaches this
+				// module through RenderAssets) doesn't build it. The module is optional here: auto UVs are skipped when it isn't loaded.
+				if (Target.bCompileAgainstEngine)
+				{
+					DynamicallyLoadedModuleNames.AddRange(
+						new string[]
+						{
+							"GeometryProcessingInterfaces"
+						}
+					);
+				}
 			}
 
 			AddEngineThirdPartyPrivateStaticDependencies(Target, "MikkTSpace");

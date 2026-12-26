@@ -1,0 +1,27 @@
+// Copyright Epic Games, Inc. All Rights Reserved.
+// Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
+
+#pragma once
+
+#if WITH_EDITOR
+#include "Materials/MaterialExpressionExternalCodeBase.h"
+#endif // WITH_EDITOR
+#include "MaterialExpressionRuntimeVirtualTextureCustomData.generated.h"
+
+#if WITH_EDITOR
+/** 
+ * Get the float4 custom material data stored on a Runtime Virtual Texture asset.
+ * This only has valid data during the pass that writes to Runtime Virtual Texture Output.
+ * In other passes it will return zero.
+ */
+UCLASS(collapsecategories, hidecategories=Object, Partial, ScriptPackage=Engine)
+class UMaterialExpressionRuntimeVirtualTextureCustomData : public UMaterialExpressionExternalCodeBase
+{
+	GENERATED_BODY()
+
+public:
+	//~ Begin UMaterialExpression Interface
+	virtual void GetCaption(TArray<FString>& OutCaptions) const override;
+	//~ End UMaterialExpression Interface
+};
+#endif // WITH_EDITOR

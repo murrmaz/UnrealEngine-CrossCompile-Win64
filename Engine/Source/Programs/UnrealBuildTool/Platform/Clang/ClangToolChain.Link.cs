@@ -175,6 +175,20 @@ namespace UnrealBuildTool
 			}
 		}
 
+		/// <summary>
+		/// Link arguments that make the linker report its timing
+		/// </summary>
+		/// <param name="linkEnvironment">The link environment</param>
+		/// <param name="arguments">Arguments to append to</param>
+		protected virtual void GetLinkArguments_Timing(LinkEnvironment linkEnvironment, List<string> arguments)
+		{
+			if (linkEnvironment.PrintTimingInfo)
+			{
+				// lld writes the time trace next to the output file
+				arguments.Add("-Wl,--time-trace");
+			}
+		}
+
 		protected virtual void GetArchiveArguments_Global(LinkEnvironment linkEnvironment, List<string> arguments)
 		{
 			GetLinkArguments_WarningsAndErrors(linkEnvironment, arguments);
@@ -194,6 +208,8 @@ namespace UnrealBuildTool
 			GetLinkArguments_Debugging(linkEnvironment, arguments);
 
 			GetLinkArguments_WarningsAndErrors(linkEnvironment, arguments);
+
+			GetLinkArguments_Timing(linkEnvironment, arguments);
 		}
 
 		protected virtual void AddDisableAutoUpgradeDebugInfoFlags(List<string> arguments)

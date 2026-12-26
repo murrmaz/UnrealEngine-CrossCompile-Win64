@@ -23,7 +23,7 @@ namespace UnrealBuildTool
 			_outputDir = output;
 			_baseAction = action;
 			_preprocessOnly = compileEnvironment?.PreprocessOnly ?? false;
-			_withAssembly = compileEnvironment?.WithAssembly ?? false;
+			_withAssembly = compileEnvironment != null && VCToolChain.WritesAssemblyFile(action.CompilerType, compileEnvironment, action.IsAnalyzing);
 		}
 
 		public VcSpecificFileAction(BinaryArchiveReader reader) : base(ActionType.Compile)
@@ -77,7 +77,7 @@ namespace UnrealBuildTool
 			else
 			{
 				action.ObjectFile = FileItem.GetItemByFileReference(FileReference.Combine(intermediateDirectory, $"{filename}.obj"));
-				if (_baseAction.CompilerType.IsMSVC() && _withAssembly)
+				if (_withAssembly)
 				{
 					action.AssemblyFile = FileItem.GetItemByFileReference(FileReference.Combine(intermediateDirectory, $"{filename}.asm"));
 				}

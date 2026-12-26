@@ -20,12 +20,6 @@
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(MeshPaintVirtualTexture)
 
-static TAutoConsoleVariable<bool> CVarMeshPaintVirtualTextureSupport(
-	TEXT("r.MeshPaintVirtualTexture.Support"),
-	true,
-	TEXT("Build time support mesh painting with virtual textures"),
-	ECVF_RenderThreadSafe | ECVF_ReadOnly);
-
 static TAutoConsoleVariable<bool> CVarMeshPaintVirtualTextureEnable(
 	TEXT("r.MeshPaintVirtualTexture.Enable"),
 	true,
@@ -68,16 +62,6 @@ static TAutoConsoleVariable<int32> CVarMeshPaintVirtualTextureMaxTextureSize(
 
 namespace MeshPaintVirtualTexture
 {
-	bool IsSupported(EShaderPlatform InShaderPlatform)
-	{
-		static FShaderPlatformCachedIniValue<bool> CPlatformVarMeshPaintVirtualTextureSupport(CVarMeshPaintVirtualTextureSupport.AsVariable());
-
-		// Currently the uniform buffer view GPU Scene path has no slot for the mesh paint descriptor.
-		return CPlatformVarMeshPaintVirtualTextureSupport.Get(InShaderPlatform)
-			&& UseVirtualTexturing(InShaderPlatform)
-			&& !PlatformGPUSceneUsesUniformBufferView(InShaderPlatform);
-	}
-
 	bool IsSupported(ITargetPlatform const* InTargetPlatform)
 	{
 		if (InTargetPlatform != nullptr)

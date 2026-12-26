@@ -132,6 +132,11 @@ namespace UnrealBuildTool
 		public RulesAssembly? Parent { get; }
 
 		/// <summary>
+		/// Whether the modules and targets of the engine assembly, at the root of the parent chain, are read-only
+		/// </summary>
+		internal bool IsEngineReadOnly => Parent?.IsEngineReadOnly ?? _readOnly;
+
+		/// <summary>
 		/// The set of files that were compiled to create this assembly
 		/// </summary>
 		public IEnumerable<FileReference>? AssemblySourceFiles { get; }
@@ -721,10 +726,49 @@ namespace UnrealBuildTool
 				throw new CompilationResultException(CompilationResult.RulesError, KnownLogEvents.RulesAssembly, "TargetRules.LinkType should be inferred from TargetType");
 			}
 
+			// Setup utrace for Shader Compiler Worker
+			if (rules.bShaderCompilerWorkerTrace)
+			{
+				rules.GlobalDefinitions.Add("USE_SHADER_COMPILER_WORKER_TRACE=1");
+			}
+			else
+			{
+				rules.GlobalDefinitions.Add("USE_SHADER_COMPILER_WORKER_TRACE=0");
+			}
+
+			// Set a macro if we allow using generated inis
+			if (!rules.bAllowGeneratedIniWhenCooked)
+			{
+				rules.GlobalDefinitions.Add("DISABLE_GENERATED_INI_WHEN_COOKED=1");
+			}
+
+			if (!rules.bAllowNonUFSIniWhenCooked)
+			{
+				rules.GlobalDefinitions.Add("DISABLE_NONUFS_INI_WHEN_COOKED=1");
+			}
+
+			if (rules.bDisableUnverifiedCertificates)
+			{
+				rules.GlobalDefinitions.Add("DISABLE_UNVERIFIED_CERTIFICATE_LOADING=1");
+			}
+
+			if (rules.bRequireObjectPtrForAddReferencedObjects)
+			{
+				rules.GlobalDefinitions.Add("UE_REFERENCE_COLLECTOR_REQUIRE_OBJECTPTR=1");
+			}
+
+			// Until VNI fully supports the new VM, we need the ability to have both the old and new
+			// available in some rare cases.  If we are using the old VM and the target hasn't overridden
+			// the new VM define, then set the define based on the old VM flag.
+			if (!rules.GlobalDefinitions.Any(x => x.StartsWith("WITH_VERSE_VM=", StringComparison.Ordinal)))
+			{
+				rules.GlobalDefinitions.Add($"WITH_VERSE_VM={(rules.bUseVerseBPVM ? 0 : 1)}");
+			}
+
 			if (validateTarget)
 			{
 				// Delayed-fixup of TargetBuildEnvironment.UniqueIfNeeded
-				rules.UpdateBuildEnvironmentIfNeeded(this, arguments: null, logger);
+				rules.UpdateBuildEnvironmentIfNeeded(this, targetInfo.Arguments, logger);
 
 				// Set the default value for whether to use the shared build environment
 				if (rules.BuildEnvironment == TargetBuildEnvironment.Unique && Unreal.IsEngineInstalled())
@@ -783,45 +827,6 @@ namespace UnrealBuildTool
 				rules.LinkType = TargetLinkType.Modular;
 				rules.bStripExports = true;
 				UEBuildPlatform.GetBuildPlatform(rules.Platform).ValidateMergedTarget(rules);
-			}
-
-			// Setup utrace for Shader Compiler Worker
-			if (rules.bShaderCompilerWorkerTrace)
-			{
-				rules.GlobalDefinitions.Add("USE_SHADER_COMPILER_WORKER_TRACE=1");
-			}
-			else
-			{
-				rules.GlobalDefinitions.Add("USE_SHADER_COMPILER_WORKER_TRACE=0");
-			}
-
-			// Set a macro if we allow using generated inis
-			if (!rules.bAllowGeneratedIniWhenCooked)
-			{
-				rules.GlobalDefinitions.Add("DISABLE_GENERATED_INI_WHEN_COOKED=1");
-			}
-
-			if (!rules.bAllowNonUFSIniWhenCooked)
-			{
-				rules.GlobalDefinitions.Add("DISABLE_NONUFS_INI_WHEN_COOKED=1");
-			}
-
-			if (rules.bDisableUnverifiedCertificates)
-			{
-				rules.GlobalDefinitions.Add("DISABLE_UNVERIFIED_CERTIFICATE_LOADING=1");
-			}
-
-			if (rules.bRequireObjectPtrForAddReferencedObjects)
-			{
-				rules.GlobalDefinitions.Add("UE_REFERENCE_COLLECTOR_REQUIRE_OBJECTPTR=1");
-			}
-
-			// Until VNI fully supports the new VM, we need the ability to have both the old and new
-			// available in some rare cases.  If we are using the old VM and the target hasn't overridden
-			// the new VM define, then set the define based on the old VM flag.
-			if (!rules.GlobalDefinitions.Any(x => x.StartsWith("WITH_VERSE_VM=", StringComparison.Ordinal)))
-			{
-				rules.GlobalDefinitions.Add($"WITH_VERSE_VM={(rules.bUseVerseBPVM ? 0 : 1)}");
 			}
 
 			// if the Target has opted in only some platforms, disable any plugins of other platforms (there may be editor, etc, modules that

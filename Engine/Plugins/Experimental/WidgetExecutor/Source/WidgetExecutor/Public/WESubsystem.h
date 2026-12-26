@@ -285,8 +285,10 @@ public:
 
 	/**
 	 * Capture a widget or window as an image, to verify the result of an action. Ref None captures the active window.
+	 * Game viewports in the captured window are redrawn first, so their debug text (showdebug, stat) is included,
+	 * unless bDrawDebugCanvas is false. Text shown for a single frame (duration 0) is gone by then and is not included.
 	 * Fails in a process that does not render (-nullrhi, servers), where there are no pixels to read back.
-	 * Eg: {"request": {"ref": "q_12"}} or {"request": {}}
+	 * Eg: {"request": {"ref": "q_12"}}, {"request": {"ref": "q_12", "bDrawDebugCanvas": false}} or {"request": {}}
 	 */
 	UFUNCTION(meta = (PythonCallable, AIRuntimeCallable, AIAccessMode = "Read"), Category = "WidgetExecutor")
 	UE_API FWidgetExecutorScreenshotResponse Screenshot(const FWidgetExecutorScreenshotRequest& Request) const;

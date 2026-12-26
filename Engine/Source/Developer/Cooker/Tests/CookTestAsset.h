@@ -18,3 +18,12 @@ public:
 	TObjectPtr<UObject> Reference;
 	int32 Value = 0;
 };
+
+/** Object only the editor needs: a cook for a platform without editor objects leaves it out of the package. */
+class UCookTestEditorOnlyObject : public UObject
+{
+	DECLARE_CLASS_INTRINSIC(UCookTestEditorOnlyObject, UObject, CLASS_None, TEXT("/Script/CookerTests"))
+
+public:
+	virtual bool IsEditorOnly() const override { return true; }
+};

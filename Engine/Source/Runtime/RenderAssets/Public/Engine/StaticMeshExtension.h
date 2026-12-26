@@ -11,6 +11,7 @@
 
 class FArchive;
 class FAssetRegistryTagsContext;
+class ITargetPlatform;
 struct FStaticMeshBuildMeshDescriptionsParams;
 
 /** The points of a static mesh's stream where IStaticMeshExtension::SerializeExtension reads or writes its data. */
@@ -35,8 +36,8 @@ class UStaticMeshExtension : public UInterface
 /**
  * What a module that extends UStaticMesh is told about the mesh, at the points where its data is serialized, where its render data is
  * replaced and where it is built from mesh descriptions: the points no partial hook reaches. A partial of UStaticMesh implements it,
- * and UStaticMesh reaches it with Cast<IStaticMeshExtension>(Mesh). Without one, the mesh skips the calls, except at the points of its
- * stream that hold the extension's data (see SerializeExtension).
+ * and UStaticMesh reaches it with Cast<IStaticMeshExtension>(Mesh). Without one, the mesh skips the calls, and handles the
+ * extension's data in its stream as SerializeExtension says.
  *
  * It also gives modules below the extension's the mesh settings the extension keeps: the light map resolution and coordinate index.
  */
@@ -46,8 +47,12 @@ class IStaticMeshExtension
 
 public:
 	/**
-	 * Reads or writes the extension's data at a point of the mesh's stream. The data has no size in the stream, so a mesh without
-	 * an extension can neither write nor skip it: UStaticMesh fails when it reaches a point that has data and finds no extension.
+	 * Reads or writes the extension's data at a point of the mesh's stream. The data has no size in the stream, so UStaticMesh must know
+	 * its layout to do without an extension.
+	 * Asset: two object references reserved for the extension (one before VER_UE4_STATIC_MESH_STORE_NAV_COLLISION). An implementation must
+	 * keep this layout: in builds without Engine, a mesh without an extension drops them when it loads and writes null ones when it saves.
+	 * CookedPlatformData: only the extension knows the layout.
+	 * In every other case UStaticMesh fails when it reaches a point that has data and finds no extension.
 	 */
 	virtual void SerializeExtension(FArchive& Ar, EStaticMeshSerializePoint Point) = 0;
 
@@ -77,6 +82,11 @@ public:
 	 * describes the render data.
 	 */
 	virtual void OnRenderDataReplaced() = 0;
+#endif
+
+#if WITH_EDITOR
+	/** Whether cooked Nanite data for this platform puts its streamable pages in optional bulk data. Without an extension, it doesn't. */
+	virtual bool ShouldCookStreamablePagesAsOptional(const ITargetPlatform* TargetPlatform) const { return false; }
 #endif
 
 	// The mesh's light map settings, which the extension keeps. They wait for the mesh's async build to release them, as UStaticMesh's

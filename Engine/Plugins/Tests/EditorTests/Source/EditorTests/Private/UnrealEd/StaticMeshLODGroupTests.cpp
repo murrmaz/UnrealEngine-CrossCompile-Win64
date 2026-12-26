@@ -109,4 +109,56 @@ bool FStaticMeshLODGroupSettingsTest::RunTest(const FString& Parameters)
 	return !HasAnyErrors();
 }
 
+/**
+ * Catches: a target platform that, with Engine, doesn't hold its own LOD settings read from its config. Each platform settings
+ * object must have its own, and a platform must return those of its settings object, with the groups of its config. Target
+ * platforms that share a settings object, such as a console's game and client platforms, share the LOD settings.
+ */
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStaticMeshPlatformLODSettingsTest, "Editor.Meshes.StaticMesh.PlatformLODSettings", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FStaticMeshPlatformLODSettingsTest::RunTest(const FString& Parameters)
+{
+	// ITargetPlatform::GetTargetPlatformSettings returns the platform itself, so the settings objects come from the manager
+	TMap<const FStaticMeshLODSettings*, const ITargetPlatformSettings*> SettingsByLODSettings;
+	for (const ITargetPlatformSettings* Settings : GetTargetPlatformManagerRef().GetTargetPlatformSettings())
+	{
+		const ITargetPlatformSettings* Other = SettingsByLODSettings.FindOrAdd(&Settings->GetStaticMeshLODSettings(), Settings);
+		if (Other != Settings)
+		{
+			AddError(FString::Printf(TEXT("Two platform settings objects, of %s and %s, return the same LOD settings object"), *Settings->IniPlatformName(), *Other->IniPlatformName()));
+		}
+	}
+	TestTrue(TEXT("There are platform settings objects"), SettingsByLODSettings.Num() > 0);
+
+	int32 NumPlatformsWithListedSettings = 0;
+	for (const ITargetPlatform* Platform : GetTargetPlatformManagerRef().GetTargetPlatforms())
+	{
+		const FString PlatformName = Platform->PlatformName();
+		const FStaticMeshLODSettings& LODSettings = Platform->GetStaticMeshLODSettings();
+		// The manager doesn't list the settings objects of custom platform modules
+		if (const ITargetPlatformSettings* const* Settings = SettingsByLODSettings.Find(&LODSettings))
+		{
+			++NumPlatformsWithListedSettings;
+			TestEqual(FString::Printf(TEXT("%s: the LOD settings are from the platform's own settings object"), *PlatformName),
+				(*Settings)->IniPlatformName(), Platform->IniPlatformName());
+		}
+
+		FStaticMeshLODSettings FromConfig;
+		FromConfig.Initialize(Platform);
+		TArray<FName> ExpectedNames;
+		FromConfig.GetLODGroupNames(ExpectedNames);
+		TArray<FName> Names;
+		LODSettings.GetLODGroupNames(Names);
+		TestTrue(FString::Printf(TEXT("%s: the LOD groups are those of the platform's config"), *PlatformName), Names == ExpectedNames);
+		TestTrue(FString::Printf(TEXT("%s: the config has LOD groups besides the default one"), *PlatformName), Names.Num() > 1);
+		for (const FName Name : ExpectedNames)
+		{
+			TestEqual(FString::Printf(TEXT("%s: NumLODs of %s"), *PlatformName, *Name.ToString()),
+				LODSettings.GetLODGroup(Name).GetDefaultNumLODs(), FromConfig.GetLODGroup(Name).GetDefaultNumLODs());
+		}
+	}
+	TestTrue(TEXT("There are platforms that return the LOD settings of a listed settings object"), NumPlatformsWithListedSettings > 0);
+	return !HasAnyErrors();
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS

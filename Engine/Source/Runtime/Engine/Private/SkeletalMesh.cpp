@@ -4815,7 +4815,7 @@ static const TCHAR* const GNaniteClothDataVersion = TEXT("_NSKCLOTH_19");
 
 // Nanite deformation data version: in the derived data key of the meshes built with it (BuildsNaniteDeformationData), and in the class
 // schema for incremental cooks
-static const TCHAR* const GNaniteDeformationDataVersion = TEXT("_NSKDEFORM_3");
+static const TCHAR* const GNaniteDeformationDataVersion = TEXT("_NSKDEFORM_8");
 
 // Read by the skeletal mesh build (SkeletalMeshBuilder.cpp) and part of the derived data key of the meshes built with deformation data
 static TAutoConsoleVariable<int32> CVarNaniteDeformationUniqueUVs(

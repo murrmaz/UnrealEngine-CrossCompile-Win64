@@ -7,11 +7,16 @@
 #include "VerseVM/VVMNames.h"
 #include "AssetRegistry/AssetData.h"
 #include "AssetRegistry/IAssetRegistry.h"
+#include "CoreGlobals.h"
 #include "SolarisLogging.h"
+#include "VerseAssetCookRequests.h"
 
 #include "HAL/IConsoleManager.h"
 #include "Interfaces/IPluginManager.h"
+#include "Misc/CommandLine.h"
 #include "Misc/PackageName.h"
+#include "Misc/Parse.h"
+#include "Misc/ScopeLock.h"
 #include "ULangUEUtils.h"
 
 #if WITH_VERSE_COMPILER || defined(__INTELLISENSE__)
@@ -96,6 +101,10 @@ FString FAsset::GetAssetName(ESuffix InSuffix/* = ESuffix::None */) const
 
 UObject* FAsset::LoadObjectInternal() const
 {
+#if WITH_EDITOR
+	// Loaded or found, the asset is one reflection reads, which a DLC plugin cook cooks only by request.
+	RequestCookPackage(Data.PackageName);
+#endif
 	FString ObjectPath = Data.GetObjectPathString();
 	UObject* Object = ::FindObject<UObject>(nullptr, *ObjectPath);
 	if (Object == nullptr)
@@ -346,8 +355,64 @@ void FInstancedAssetQueryOutput::AddMakeAssetFragment(
 		});
 }
 
+#if WITH_EDITOR
+namespace Private
+{
+	/** Guards GRequestedCookPackages; RequestCookPackage is called from any thread. */
+	FCriticalSection GRequestedCookPackagesLock;
+	/** Packages recorded by RequestCookPackage, taken by TakeRequestedCookPackages. */
+	TSet<FName> GRequestedCookPackages;
+}
+
+bool IsCookingDLCPlugin()
+{
+	static const bool bIsCookingDLCPlugin = []() -> bool
+	{
+		if (!IsRunningCookCommandlet())
+		{
+			return false;
+		}
+		const TCHAR* CommandLine = FCommandLine::Get();
+		FString DLCName;
+		FParse::Value(CommandLine, TEXT("DLCNAME="), DLCName);
+		// Without -DlcPluginOnly the cook can include other plugins' packages, so it keeps the startup packages it would cook.
+		const bool bIsDlcPluginOnly = FParse::Param(CommandLine, TEXT("DlcPluginOnly"));
+		return !DLCName.IsEmpty() && bIsDlcPluginOnly;
+	}();
+	return bIsCookingDLCPlugin;
+}
+
+void RequestCookPackage(FName PackageName)
+{
+	if (!IsCookingDLCPlugin())
+	{
+		return;
+	}
+	FScopeLock Lock(&Private::GRequestedCookPackagesLock);
+	Private::GRequestedCookPackages.Add(PackageName);
+}
+
+TSet<FName> TakeRequestedCookPackages()
+{
+	FScopeLock Lock(&Private::GRequestedCookPackagesLock);
+	return MoveTemp(Private::GRequestedCookPackages);
+}
+#endif // WITH_EDITOR
+
+bool FInstancedAssetQueryOutput::RequestCook(const FAssetData& Data)
+{
+#if WITH_EDITOR
+	RequestCookPackage(Data.PackageName);
+	return IsCookingDLCPlugin();
+#else
+	return false;
+#endif
+}
+
 void FInstancedAssetQueryOutput::PreloadAsset(const FAssetData& Data)
 {
+	RequestCook(Data);
+
 	FString ObjectPath = Data.GetObjectPathString();
 	if (LoadingAssets.Contains(ObjectPath))
 	{

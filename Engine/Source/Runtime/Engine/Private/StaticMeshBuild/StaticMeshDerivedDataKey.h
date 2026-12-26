@@ -7,6 +7,7 @@
 #include "EngineLogs.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshConsoleVariables.h"
+#include "Engine/StaticMeshInternal.h"
 #include "Misc/ScopedSlowTask.h"
 #include "UObject/UObjectAnnotation.h"
 
@@ -17,17 +18,10 @@
 namespace UE::DerivedData { struct FCacheKey; }
 
 class FArchive;
+class FStaticMeshLODGroup;
+class FStaticMeshLODSettings;
 class ITargetPlatform;
-
-#if WITH_EDITORONLY_DATA
-namespace UE::StaticMesh::Private
-{
-
-/** The static meshes loaded from a package that predates the removal of zero triangle sections, defined in StaticMesh.cpp. */
-extern FUObjectAnnotationSparseBool GStaticMeshesThatNeedMaterialFixup;
-
-} // namespace UE::StaticMesh::Private
-#endif
+struct FStaticMeshRenderDataBuildData;
 
 #if WITH_EDITOR
 
@@ -45,9 +39,6 @@ namespace StaticMeshDerivedDataTimings
 
 namespace UE::StaticMesh::Private
 {
-
-/** Returns whether the cooked data of this mesh for this platform omits the Nanite fallback mesh. */
-bool ShouldStripNaniteFallbackMesh(const ITargetPlatform* TargetPlatform, const UStaticMesh* StaticMesh);
 
 /** Returns the class data strip flags for one LOD of the mesh, decided by the cook settings. */
 uint8 GenerateLODClassStripFlags(FArchive& Ar, UStaticMesh* OwnerStaticMesh, int32 Index);

@@ -2,18 +2,31 @@
 // Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
 
 #include "Containers/Array.h"
+#include "Containers/ContainerAllocationPolicies.h"
+#include "Engine/Engine.h"
+#include "Engine/GameViewportClient.h"
 #include "Framework/Application/SlateApplication.h"
 #include "ImageCore.h"
 #include "Layout/ArrangedWidget.h"
+#include "Layout/Children.h"
 #include "Layout/Geometry.h"
+#include "Layout/Visibility.h"
 #include "Layout/WidgetPath.h"
 #include "Math/Color.h"
 #include "Math/IntRect.h"
 #include "Math/IntVector.h"
 #include "Math/UnrealMathUtility.h"
 #include "Misc/App.h"
+#include "Misc/ScopeExit.h"
+#include "Slate/SceneViewport.h"
+#include "Templates/SharedPointer.h"
+#include "Templates/Tuple.h"
+#include "Templates/UnrealTemplate.h"
+#include "UObject/NameTypes.h"
+#include "UnrealEngine.h"
 #include "WECommon.h"
 #include "WESubsystem.h"
+#include "Widgets/SViewport.h"
 #include "Widgets/SWidget.h"
 #include "Widgets/SWindow.h"
 
@@ -40,6 +53,71 @@ namespace UE::WidgetExecutor::Private
 			}
 		}
 		return VisibleWindows.IsEmpty() ? nullptr : TSharedPtr<SWindow>(VisibleWindows[0]);
+	}
+
+	/** Widgets hidden for a capture, with the visibility to give back to each. */
+	using FHiddenWidgets = TArray<TPair<TSharedRef<SWidget>, EVisibility>, TInlineAllocator<1>>;
+
+	/** The widget that paints the debug canvas inside a game viewport widget, or null when there is none. */
+	static TSharedPtr<SWidget> FindDebugCanvasWidget(const TSharedRef<SWidget>& Widget)
+	{
+		static const FName DebugCanvasType("SDebugCanvas");
+		if (Widget->GetType() == DebugCanvasType)
+		{
+			return Widget;
+		}
+
+		FChildren* Children = Widget->GetChildren();
+		for (int32 Index = 0; Index < Children->Num(); ++Index)
+		{
+			if (TSharedPtr<SWidget> Found = FindDebugCanvasWidget(Children->GetChildAt(Index)))
+			{
+				return Found;
+			}
+		}
+		return nullptr;
+	}
+
+	/**
+	 * Slate empties a game viewport's debug canvas (showdebug, stat text) each time it draws the viewport, so a
+	 * capture misses that text unless the viewport is redrawn first. Text Slate has not drawn yet shows either way,
+	 * so leaving it out means hiding the widget, which keeps the text for the next frame on screen.
+	 */
+	static void PrepareDebugCanvases(const TSharedRef<SWindow>& Window, bool bDrawDebugCanvas, FHiddenWidgets& OutHiddenWidgets)
+	{
+		if (!GEngine)
+		{
+			return;
+		}
+
+		for (const FWorldContext& Context : GEngine->GetWorldContexts())
+		{
+			if (!Context.GameViewport || !Context.GameViewport->Viewport || Context.GameViewport->GetWindow() != Window)
+			{
+				continue;
+			}
+
+			if (bDrawDebugCanvas)
+			{
+				// The draw broadcasts OnViewportRendered, so a listener taking a screenshot would redraw without end.
+				static bool bIsRedrawing = false;
+				if (!bIsRedrawing)
+				{
+					TGuardValue<bool> RedrawGuard(bIsRedrawing, true);
+					FScopedConditionalWorldSwitcher WorldSwitcher(Context.World());
+					Context.GameViewport->Viewport->DrawAndSubmit();
+				}
+				continue;
+			}
+
+			const TSharedPtr<SViewport> ViewportWidget = Context.GameViewport->GetGameViewportWidget();
+			const TSharedPtr<SWidget> DebugCanvas = ViewportWidget.IsValid() ? FindDebugCanvasWidget(ViewportWidget.ToSharedRef()) : nullptr;
+			if (DebugCanvas.IsValid())
+			{
+				OutHiddenWidgets.Emplace(DebugCanvas.ToSharedRef(), DebugCanvas->GetVisibility());
+				DebugCanvas->SetVisibility(EVisibility::Collapsed);
+			}
+		}
 	}
 
 	static FWidgetExecutorScreenshotResponse FailScreenshot(FName Ref, const FString& Reason)
@@ -119,6 +197,16 @@ FWidgetExecutorScreenshotResponse UWidgetExecutorSubsystem::Screenshot(const FWi
 			*DescribeWidget(*Widget), *Window->GetTitle().ToString(),
 			WidgetSize.X, WidgetSize.Y, WidgetOffset.X, WidgetOffset.Y, WindowSize.X, WindowSize.Y));
 	}
+
+	FHiddenWidgets HiddenWidgets;
+	PrepareDebugCanvases(Window, Request.bDrawDebugCanvas, HiddenWidgets);
+	ON_SCOPE_EXIT
+	{
+		for (const TPair<TSharedRef<SWidget>, EVisibility>& Hidden : HiddenWidgets)
+		{
+			Hidden.Key->SetVisibility(Hidden.Value);
+		}
+	};
 
 	TArray<FColor> Pixels;
 	FIntVector Size = FIntVector::ZeroValue;

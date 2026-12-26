@@ -34,6 +34,15 @@ public:
 	TArray<const UMaterialExpressionTextureBase*> ClearedMeshPaintDefaults;
 	int32 NumReconstructedNodes = 0;
 	int32 NumRecreatedNodes = 0;
+	int32 NumRefreshedNodes = 0;
+	struct FPinRemap
+	{
+		TArray<int32> OldToNewPin;
+		bool bInputPins;
+		bool bOutputPins;
+	};
+	TArray<FPinRemap> PinRemaps;
+	TArray<FName> RefreshedPropertyPins;
 	int32 NumPropertyWindowRebuilds = 0;
 	UTexture* DefaultTexture = nullptr;
 	// What GetMaterialExpressionDefaultTexture returns for each kind, and the kinds it was asked for.
@@ -104,6 +113,12 @@ public:
 	virtual void OnNumericParameterDefaultChanged(UMaterialExpression&, EMaterialParameterType, FName, const UE::Shader::FValue&) override {}
 	virtual void ReconstructExpressionGraphNode(UMaterialExpression&) override { ++NumReconstructedNodes; }
 	virtual void RecreateExpressionGraphNode(UMaterialExpression&) override { ++NumRecreatedNodes; }
+	virtual void RemapExpressionGraphPins(UMaterialExpression&, TConstArrayView<int32> OldToNewPin, bool bInputPins, bool bOutputPins) override
+	{
+		PinRemaps.Add({ TArray<int32>(OldToNewPin), bInputPins, bOutputPins });
+	}
+	virtual void RefreshExpressionPropertyPin(UMaterialExpression&, FName PropertyName) override { RefreshedPropertyPins.Add(PropertyName); }
+	virtual void RefreshExpressionGraphNode(UMaterialExpression&) override { ++NumRefreshedNodes; }
 	virtual void ForcePropertyWindowRebuild(UObject&) override { ++NumPropertyWindowRebuilds; }
 	virtual bool IsMaterialCacheExpressionNonUVDerived(const UMaterialExpression&, uint64&) const override { return false; }
 	virtual bool IsMaterialFunctionBoundary(const UMaterialExpression& Expression) const override { return Expression.IsA<UMaterialExpressionMaterialFunctionCall>(); }

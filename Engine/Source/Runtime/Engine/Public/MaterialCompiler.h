@@ -13,8 +13,8 @@
 #include "MaterialShared.h"
 #include "Materials/MaterialExpressionKey.h"
 #include "Materials/MaterialExpressionSpeedTree.h"
-#include "Materials/MaterialExpressionTextureProperty.h"
-#include "Materials/MaterialExpressionRuntimeVirtualTextureSample.h"
+#include "Materials/MaterialExposedTextureProperty.h"
+#include "VT/RuntimeVirtualTexture.h"
 
 #if WITH_EDITOR
 #include "Materials/MaterialExpressionEnums.h"

@@ -892,6 +892,13 @@ struct FWidgetExecutorScreenshotRequest
 	/** Optional. Default None, which captures the active window, else the first visible regular one. Widget or window to capture. */
 	UPROPERTY(meta = (PythonReadWrite))
 	FName Ref;
+
+	/**
+	 * Optional. Default true. Include the debug canvas of game viewports in the captured window (showdebug, stat text).
+	 * False leaves it out, eg: to judge the game's own UI, and skips one viewport draw.
+	 */
+	UPROPERTY(meta = (PythonReadWrite))
+	bool bDrawDebugCanvas = true;
 };
 
 /** Inputs to the tools that take only a widget. */

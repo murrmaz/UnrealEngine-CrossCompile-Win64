@@ -33,6 +33,7 @@
 #include "uLang/Parser/ReservedSymbols.h"
 #include "uLang/SourceProject/UploadedAtFNVersion.h"
 #include "ULangUEUtils.h"
+#include "VerseAssetCookRequests.h"
 
 // DDC includes
 #if WITH_EDITORONLY_DATA
@@ -1731,6 +1732,13 @@ void FKnownAssetTypesImpl::ReflectAssetsForModule(
 				const FString ObjectPath = ModuleAsset.Asset.Data.GetObjectPathString();
 				if (const FPerAssetDDCPayload* Cached = CachedPayloads.FindByHash(GetTypeHash(ObjectPath), FStringView(ObjectPath)))
 				{
+#if WITH_EDITOR && WITH_VERSE_COMPILER
+					// Verse can reach every asset the manifest defines, whether or not reflection loaded it.
+					if (!Cached->VerseDefinition.IsEmpty())
+					{
+						Verse::AssetReflection::RequestCookPackage(ModuleAsset.Asset.Data.PackageName);
+					}
+#endif
 					AppendAvailableAttribute(Ctx, Ctx.Manifest, ChildrenIndent, GetAssetAvailableVersion(Ctx, ModuleAsset.Asset));
 					Ctx.Manifest.Append(TCHAR_TO_UTF8(*Cached->VerseDefinition));
 					Ctx.Redirectors.Append(TCHAR_TO_UTF8(*Cached->RedirectorCode));
@@ -1794,6 +1802,13 @@ void FKnownAssetTypesImpl::ReflectAssetsForModule(
 				Fragment.Function(Output, Input);
 			}
 
+#if WITH_EDITOR && WITH_VERSE_COMPILER
+			// Verse can reach every asset the manifest defines, whether or not reflection loaded it.
+			if (LocalManifest.IsFilled())
+			{
+				Verse::AssetReflection::RequestCookPackage(ModuleAsset.Asset.Data.PackageName);
+			}
+#endif
 			AppendAvailableAttribute(Ctx, Ctx.Manifest, ChildrenIndent, GetAssetAvailableVersion(Ctx, ModuleAsset.Asset));
 			Ctx.Manifest.Append(LocalManifest);
 			Ctx.Redirectors.Append(LocalRedirectors);

@@ -6,13 +6,11 @@
 #include "AI/Navigation/NavCollisionBase.h"
 #include "DistanceFieldAtlas.h"
 #include "Engine/StaticMesh.h"
-#include "Engine/StaticMeshSourceData.h"
 #include "EngineLogs.h"
 #include "MeshCardBuild.h"
 #include "MeshDescription.h"
 #include "PhysicsEngine/BodySetup.h"
 #include "SceneInterface.h"
-#include "StaticMeshEditorData.h"
 #include "StaticMeshEngineData.h"
 #include "StaticMeshResources.h"
 
@@ -23,6 +21,7 @@
 #include "Cooker/CookDependency.h"
 #include "Editor/IEditorMeshBuilderProvider.h"
 #include "Engine/StaticMeshEditorExtension.h"
+#include "Engine/StaticMeshSourceData.h"
 #include "Framework/Docking/TabManager.h"
 #include "Framework/Notifications/NotificationManager.h"
 #include "IMeshReductionManagerModule.h"
@@ -40,6 +39,8 @@
 #include "StaticMeshBuild/IStaticMeshBuildHost.h"
 #include "StaticMeshBuild/StaticMeshDerivedDataKey.h"
 #include "StaticMeshCompiler.h"
+#include "StaticMeshDerivedData.h"
+#include "StaticMeshEditorData.h"
 #include "StaticMeshEngineRenderData.h"
 #include "StaticMeshLODGroup.h"
 #include "Styling/AppStyle.h"
@@ -100,6 +101,40 @@ namespace UE::StaticMesh::Private
 		return bBadTangents;
 	}
 
+	/** Returns whether the mesh can be built: it isn't a template and it has between one and the maximum number of source models. */
+	static bool CanBuild(const UStaticMesh& Mesh)
+	{
+		if (Mesh.IsTemplate())
+		{
+			return false;
+		}
+
+		const FStaticMeshEditorData& EditorData = Mesh.GetPartial<FStaticMeshEditorData>();
+
+		if (EditorData.GetNumSourceModels() <= 0)
+		{
+			UE_LOGF(LogStaticMesh, Warning, "Static mesh has no source models: %ls", *Mesh.GetPathName());
+			return false;
+		}
+
+		if (EditorData.GetNumSourceModels() > MAX_STATIC_MESH_LODS)
+		{
+			UE_LOGF(LogStaticMesh, Warning, "Cannot build LOD %d.  The maximum allowed is %d.  Skipping.", EditorData.GetNumSourceModels(), MAX_STATIC_MESH_LODS);
+			return false;
+		}
+
+		// Mesh descriptions are unlikely at runtime but UStaticMesh::Build can still be called
+		if (FApp::IsGame())
+		{
+			if (!EditorData.IsMeshDescriptionValid(0))
+			{
+				return false;
+			}
+		}
+
+		return true;
+	}
+
 	static TAutoConsoleVariable<int32> CVarStaticMeshDisableThreadedBuild(
 		TEXT("r.StaticMesh.DisableThreadedBuild"),
 		0,
@@ -120,7 +155,7 @@ void FStaticMeshBuildEvents::BatchBuild(const TArray<UStaticMesh*>& InStaticMesh
 	bool bIsFinishCompilationRequired = false;
 	for (UStaticMesh* StaticMesh : InStaticMeshes)
 	{
-		if (StaticMesh && StaticMesh->CanBuild())
+		if (StaticMesh && UE::StaticMesh::Private::CanBuild(*StaticMesh))
 		{
 			bIsFinishCompilationRequired |= StaticMesh->IsCompiling();
 			StaticMeshesToProcess.Add(StaticMesh);
@@ -445,7 +480,7 @@ bool FStaticMeshBuildEvents::ExecuteBuild(const UStaticMesh::FBuildParameters& B
 	StaticMeshBuildingSlowTask.EnterProgressFrame(1);
 
 	// Remember the derived data key of our current render data if any.
-	FString ExistingDerivedDataKey = GetRenderDataDerivedDataKey();
+	FString ExistingDerivedDataKey = Mesh.GetPartial<FStaticMeshDerivedData>().GetRenderDataDerivedDataKey();
 
 	// Free existing render data and recache.
 	CacheDerivedData();
@@ -497,7 +532,7 @@ bool FStaticMeshBuildEvents::ExecuteBuild(const UStaticMesh::FBuildParameters& B
 
 	// Compare the derived data keys to see if renderable mesh data has actually changed.
 	check(Mesh.GetRenderData());
-	bool bHasRenderDataChanged = GetRenderDataDerivedDataKey() != ExistingDerivedDataKey;
+	bool bHasRenderDataChanged = Mesh.GetPartial<FStaticMeshDerivedData>().GetRenderDataDerivedDataKey() != ExistingDerivedDataKey;
 
 	if (bHasRenderDataChanged)
 	{
@@ -620,7 +655,7 @@ bool FStaticMeshBuildEvents::ComputeDeterministicLightingGuid()
 {
 	UStaticMesh& Mesh = GetOwner();
 	FStaticMeshRenderData* LocalRenderData = Mesh.GetRenderData();
-	const FString& RenderDataDerivedDataKey = GetRenderDataDerivedDataKey();
+	const FString& RenderDataDerivedDataKey = Mesh.GetPartial<FStaticMeshDerivedData>().GetRenderDataDerivedDataKey();
 	if (!LocalRenderData || RenderDataDerivedDataKey.IsEmpty())
 	{
 		UE_LOGF(LogStaticMesh, Verbose, "ComputeDeterministicLightingGuid: render data unavailable for %ls; keeping existing LightingGuid %ls",
@@ -662,7 +697,27 @@ void FStaticMeshBuildEvents::ResolveSectionInfo(FStaticMeshRenderData& RenderDat
 
 bool FStaticMeshBuildEvents::HasNaniteFallbackMesh(const FStaticMeshRenderData& RenderData, EShaderPlatform ShaderPlatform) const
 {
-	return UE::StaticMesh::FRenderDataEngine::HasNaniteFallbackMesh(RenderData, ShaderPlatform, FindBuildData(RenderData));
+	return UE::StaticMesh::FRenderDataEngine::HasNaniteFallbackMesh(RenderData, ShaderPlatform, GetOwner().GetPartial<FStaticMeshDerivedData>().FindBuildData(RenderData));
+}
+
+void FStaticMeshBuildEvents::GetLODSerializeParams(FArchive& Ar, int32 LODIndex, FStaticMeshLODSerializeParams& InOutParams)
+{
+	UE::StaticMesh::FRenderDataEngine::GetLODSerializeParams(Ar, &GetOwner(), LODIndex, InOutParams);
+}
+
+bool FStaticMeshBuildEvents::GetCookedMobileMinLODIdx(const ITargetPlatform* TargetPlatform, int32& OutMinMobileLODIdx) const
+{
+	return UE::StaticMesh::FRenderDataEngine::GetCookedMobileMinLODIdx(&GetOwner(), TargetPlatform, OutMinMobileLODIdx);
+}
+
+void FStaticMeshBuildEvents::BlockUntilCardRepresentationBuilt()
+{
+	GCardRepresentationAsyncQueue->BlockUntilBuildComplete(&GetOwner(), false);
+}
+
+void FStaticMeshBuildEvents::BlockUntilDistanceFieldBuilt()
+{
+	GDistanceFieldAsyncQueue->BlockUntilBuildComplete(&GetOwner(), false);
 }
 
 void FStaticMeshBuildEvents::OnNaniteAssemblyReferenceBuilt()
@@ -677,10 +732,11 @@ void FStaticMeshBuildEvents::OnNaniteAssemblyReferenceBuilt()
 		const ITargetPlatform* TargetPlatform = GetTargetPlatformManagerRef().GetRunningTargetPlatform();
 		const FStaticMeshLODGroup& PlatformLODGroup = TargetPlatform->GetStaticMeshLODSettings().GetLODGroup(Mesh.GetLODGroup());
 		FString CurrentDDCKey = UE::Private::StaticMesh::BuildStaticMeshDerivedDataKey(TargetPlatform, &Mesh, PlatformLODGroup);
-		bool bHasRenderDataForKey = GetRenderDataDerivedDataKey() == CurrentDDCKey;
-		ForEachCachedPlatformRenderData([this, &CurrentDDCKey, &bHasRenderDataForKey](FStaticMeshRenderData& PlatformRenderData)
+		FStaticMeshDerivedData& DerivedData = Mesh.GetPartial<FStaticMeshDerivedData>();
+		bool bHasRenderDataForKey = DerivedData.GetRenderDataDerivedDataKey() == CurrentDDCKey;
+		DerivedData.ForEachCachedPlatformRenderData([&DerivedData, &CurrentDDCKey, &bHasRenderDataForKey](FStaticMeshRenderData& PlatformRenderData)
 		{
-			const FStaticMeshRenderDataBuildData* PlatformBuildData = FindBuildData(PlatformRenderData);
+			const FStaticMeshRenderDataBuildData* PlatformBuildData = DerivedData.FindBuildData(PlatformRenderData);
 			bHasRenderDataForKey |= PlatformBuildData && PlatformBuildData->DerivedDataKey == CurrentDDCKey;
 		});
 
@@ -899,7 +955,7 @@ bool FStaticMeshBuildEvents::IsReadyForFinishDestroy()
 
 	// No async build writes the build data anymore. Drop it before the render data is freed with the mesh, since it may be
 	// loading Nanite streaming pages into it.
-	ResetRunningRenderDataBuildData();
+	Mesh.GetPartial<FStaticMeshDerivedData>().ResetRunningRenderDataBuildData();
 
 	if (Mesh.GetRenderData())
 	{

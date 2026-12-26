@@ -50,6 +50,24 @@ TEST_CASE("RenderScene::Nanite::StreamingManagerSkipsResourcesWithoutPages", "[R
 	CHECK(Recorder.NumRemoves == 0);
 }
 
+TEST_CASE("RenderScene::Nanite::NoStreamingManagerSkipsResources", "[RenderScene][Nanite]")
+{
+	REQUIRE_FALSE(GIsThreadedRendering);
+
+	// A program without Engine has no streaming manager, and a mesh it loads can have streaming pages. The check comes before the
+	// shader platform query and the root page check, so neither runs here.
+	Nanite::IResourceStreamingManager* const Previous = Nanite::GResourceStreamingManager;
+	Nanite::GResourceStreamingManager = nullptr;
+	ON_SCOPE_EXIT { Nanite::GResourceStreamingManager = Previous; };
+
+	Nanite::FResources Resources;
+	Resources.PageStreamingStates.AddDefaulted();
+
+	Nanite::InitResources(Resources, nullptr);
+	CHECK_FALSE(Nanite::ReleaseResources(Resources));
+	CHECK(Resources.PersistentHash == Nanite::FResources().PersistentHash);
+}
+
 } // namespace UE::RenderScene::Tests
 
 #endif // WITH_LOW_LEVEL_TESTS

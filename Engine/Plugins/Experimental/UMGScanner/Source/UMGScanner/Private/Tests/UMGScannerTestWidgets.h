@@ -4,6 +4,8 @@
 #pragma once
 
 #include "Blueprint/UserWidget.h"
+#include "Components/InputComponent.h"
+#include "InputCoreTypes.h"
 
 #include "UMGScannerTestWidgets.generated.h"
 
@@ -12,6 +14,26 @@ UCLASS(Hidden)
 class UUMGScannerTestWidget : public UUserWidget
 {
 	GENERATED_BODY()
+
+public:
+	/** Listens for Listened as the ListenForInputAction node does, and for Bound as a Blueprint input action event does. Needs an owning player. */
+	void ListenForActions(const FName Listened, const FName Bound)
+	{
+		ListenForInputAction(Listened, IE_Pressed, true, FOnInputAction());
+		FInputActionBinding Binding(Bound, IE_Pressed);
+		Binding.ActionDelegate.BindDelegate(this, GET_FUNCTION_NAME_CHECKED(UUMGScannerTestWidget, HandleInputAction));
+		InputComponent->AddActionBinding(MoveTemp(Binding));
+	}
+
+	void StopProcessingActions()
+	{
+		UnregisterInputComponent();
+	}
+
+	UFUNCTION()
+	void HandleInputAction(FKey Key)
+	{
+	}
 };
 
 /** A subclass with no contributor of its own, for the spec's contributor lookup. */

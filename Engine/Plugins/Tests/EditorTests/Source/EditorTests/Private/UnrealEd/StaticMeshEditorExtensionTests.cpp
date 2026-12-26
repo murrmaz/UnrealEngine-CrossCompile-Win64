@@ -82,90 +82,73 @@ struct FVersionedReader
 } // namespace UE::Private::StaticMeshEditorExtensionTest
 
 /**
- * UStaticMesh's source model members forward to the partial members of the same names: each pair returns the same thing, and what one
- * changes the other sees. Covers the source models, the hi-res source model, their mesh descriptions, the UV channels, the LOD group and
- * reduction settings, the build memory estimate, static lighting sharing, and the members of FStaticMeshEngineData that games declare too.
+ * The source model members of FStaticMeshEditorData: what one member changes the others see. Covers the source models, the hi-res source
+ * model, their mesh descriptions, the UV channels, LOD streaming, and the members of FStaticMeshEngineData that games declare too.
  */
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStaticMeshEditorDataForwardersTest, "Editor.Meshes.StaticMesh.EditorDataForwarders", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStaticMeshEditorDataSourceModelsTest, "Editor.Meshes.StaticMesh.EditorDataSourceModels", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
-bool FStaticMeshEditorDataForwardersTest::RunTest(const FString& Parameters)
+bool FStaticMeshEditorDataSourceModelsTest::RunTest(const FString& Parameters)
 {
 	using namespace UE::Private::StaticMeshEditorExtensionTest;
 
 	UStaticMesh* Mesh = CreateCubeMesh();
 	FStaticMeshEditorData& EditorData = Mesh->GetPartial<FStaticMeshEditorData>();
-	const UStaticMesh* ConstMesh = Mesh;
 	const FStaticMeshEditorData& ConstEditorData = EditorData;
 
 	// Source models
-	UTEST_EQUAL(TEXT("GetNumSourceModels"), Mesh->GetNumSourceModels(), EditorData.GetNumSourceModels());
-	UTEST_EQUAL(TEXT("IsSourceModelValid(0)"), Mesh->IsSourceModelValid(0), EditorData.IsSourceModelValid(0));
-	UTEST_EQUAL(TEXT("IsSourceModelValid(1)"), Mesh->IsSourceModelValid(1), EditorData.IsSourceModelValid(1));
-	UTEST_TRUE(TEXT("GetSourceModels is the same array"), &Mesh->GetSourceModels() == &EditorData.GetSourceModels());
-	UTEST_TRUE(TEXT("GetSourceModel is the same model"), &Mesh->GetSourceModel(0) == &EditorData.GetSourceModel(0));
-	UTEST_TRUE(TEXT("const GetSourceModel is the same model"), &ConstMesh->GetSourceModel(0) == &ConstEditorData.GetSourceModel(0));
+	UTEST_EQUAL(TEXT("One source model"), EditorData.GetNumSourceModels(), 1);
+	UTEST_TRUE(TEXT("IsSourceModelValid(0)"), EditorData.IsSourceModelValid(0));
+	UTEST_FALSE(TEXT("IsSourceModelValid(1)"), EditorData.IsSourceModelValid(1));
+	UTEST_TRUE(TEXT("GetSourceModel is an element of GetSourceModels"), &EditorData.GetSourceModel(0) == &EditorData.GetSourceModels()[0]);
+	UTEST_TRUE(TEXT("const GetSourceModel is the same model"), &ConstEditorData.GetSourceModel(0) == &EditorData.GetSourceModel(0));
 
-	Mesh->AddSourceModel();
-	UTEST_EQUAL(TEXT("The partial sees the model the forwarder added"), EditorData.GetNumSourceModels(), 2);
+	EditorData.AddSourceModel();
+	UTEST_EQUAL(TEXT("AddSourceModel adds a model"), EditorData.GetNumSourceModels(), 2);
 	EditorData.RemoveSourceModel(1);
-	UTEST_EQUAL(TEXT("The forwarder sees the model the partial removed"), Mesh->GetNumSourceModels(), 1);
-	Mesh->SetNumSourceModels(2);
-	UTEST_EQUAL(TEXT("SetNumSourceModels through the forwarder"), EditorData.GetNumSourceModels(), 2);
-	Mesh->RemoveSourceModel(1);
-	UTEST_EQUAL(TEXT("RemoveSourceModel through the forwarder"), EditorData.GetNumSourceModels(), 1);
+	UTEST_EQUAL(TEXT("RemoveSourceModel removes it"), EditorData.GetNumSourceModels(), 1);
+	EditorData.SetNumSourceModels(2);
+	UTEST_EQUAL(TEXT("SetNumSourceModels grows the models"), EditorData.GetNumSourceModels(), 2);
+	EditorData.SetNumSourceModels(1);
+	UTEST_EQUAL(TEXT("SetNumSourceModels shrinks them"), EditorData.GetNumSourceModels(), 1);
 
 	// Mesh descriptions
-	UTEST_TRUE(TEXT("GetMeshDescription is the same description"), Mesh->GetMeshDescription(0) == EditorData.GetMeshDescription(0));
-	UTEST_EQUAL(TEXT("IsMeshDescriptionValid"), Mesh->IsMeshDescriptionValid(0), EditorData.IsMeshDescriptionValid(0));
-	FMeshDescription ClonedThroughForwarder;
-	FMeshDescription ClonedThroughPartial;
-	UTEST_TRUE(TEXT("CloneMeshDescription through the forwarder"), Mesh->CloneMeshDescription(0, ClonedThroughForwarder));
-	UTEST_TRUE(TEXT("CloneMeshDescription through the partial"), EditorData.CloneMeshDescription(0, ClonedThroughPartial));
-	UTEST_EQUAL(TEXT("Both clones have the cube's polygons"), ClonedThroughForwarder.Polygons().Num(), ClonedThroughPartial.Polygons().Num());
-	UTEST_EQUAL(TEXT("ModifyMeshDescription"), Mesh->ModifyMeshDescription(0, false), EditorData.ModifyMeshDescription(0, false));
-	UTEST_EQUAL(TEXT("ModifyAllMeshDescriptions"), Mesh->ModifyAllMeshDescriptions(false), EditorData.ModifyAllMeshDescriptions(false));
-	Mesh->ClearMeshDescription(0);
-	UTEST_TRUE(TEXT("The partial loads the description the forwarder cleared again"), EditorData.GetMeshDescription(0) != nullptr);
+	UTEST_TRUE(TEXT("IsMeshDescriptionValid"), EditorData.IsMeshDescriptionValid(0));
+	FMeshDescription Cloned;
+	UTEST_TRUE(TEXT("CloneMeshDescription"), EditorData.CloneMeshDescription(0, Cloned));
+	UTEST_EQUAL(TEXT("The clone has the cube's polygons"), Cloned.Polygons().Num(), EditorData.GetMeshDescription(0)->Polygons().Num());
+	EditorData.ModifyMeshDescription(0, false);
+	EditorData.ModifyAllMeshDescriptions(false);
+	UTEST_TRUE(TEXT("Modifying keeps the description"), EditorData.IsMeshDescriptionValid(0));
+	EditorData.ClearMeshDescription(0);
+	UTEST_TRUE(TEXT("GetMeshDescription loads a cleared description again"), EditorData.GetMeshDescription(0) != nullptr);
 	EditorData.ClearMeshDescriptions();
-	UTEST_TRUE(TEXT("The forwarder loads the descriptions the partial cleared again"), Mesh->GetMeshDescription(0) != nullptr);
+	UTEST_TRUE(TEXT("GetMeshDescription loads all cleared descriptions again"), EditorData.GetMeshDescription(0) != nullptr);
 
 	// UV channels
-	UTEST_EQUAL(TEXT("GetNumUVChannels"), Mesh->GetNumUVChannels(0), EditorData.GetNumUVChannels(0));
 	const int32 NumUVChannels = EditorData.GetNumUVChannels(0);
-	UTEST_TRUE(TEXT("AddUVChannel through the forwarder"), Mesh->AddUVChannel(0));
-	UTEST_EQUAL(TEXT("The partial sees the added channel"), EditorData.GetNumUVChannels(0), NumUVChannels + 1);
-	UTEST_TRUE(TEXT("RemoveUVChannel through the partial"), EditorData.RemoveUVChannel(0, NumUVChannels));
-	UTEST_EQUAL(TEXT("The forwarder sees the removed channel"), Mesh->GetNumUVChannels(0), NumUVChannels);
+	UTEST_TRUE(TEXT("AddUVChannel"), EditorData.AddUVChannel(0));
+	UTEST_EQUAL(TEXT("The added channel counts"), EditorData.GetNumUVChannels(0), NumUVChannels + 1);
+	UTEST_TRUE(TEXT("RemoveUVChannel"), EditorData.RemoveUVChannel(0, NumUVChannels));
+	UTEST_EQUAL(TEXT("The removed channel doesn't"), EditorData.GetNumUVChannels(0), NumUVChannels);
 
 	// Hi-res source model
-	UTEST_TRUE(TEXT("GetHiResSourceModel is the same model"), &Mesh->GetHiResSourceModel() == &EditorData.GetHiResSourceModel());
-	UTEST_TRUE(TEXT("const GetHiResSourceModel is the same model"), &ConstMesh->GetHiResSourceModel() == &ConstEditorData.GetHiResSourceModel());
-	UTEST_FALSE(TEXT("No hi-res description yet"), Mesh->IsHiResMeshDescriptionValid() || EditorData.IsHiResMeshDescriptionValid());
+	UTEST_TRUE(TEXT("const GetHiResSourceModel is the same model"), &ConstEditorData.GetHiResSourceModel() == &EditorData.GetHiResSourceModel());
+	UTEST_FALSE(TEXT("No hi-res description yet"), EditorData.IsHiResMeshDescriptionValid());
 	EditorData.CreateHiResMeshDescription(MakeCube());
 	UStaticMesh::FCommitMeshDescriptionParams CommitParams;
 	CommitParams.bMarkPackageDirty = false;
 	EditorData.CommitHiResMeshDescription(CommitParams);
-	UTEST_TRUE(TEXT("The forwarder sees the hi-res description the partial committed"), Mesh->IsHiResMeshDescriptionValid());
-	UTEST_TRUE(TEXT("GetHiResMeshDescription is the same description"), Mesh->GetHiResMeshDescription() == EditorData.GetHiResMeshDescription());
-	UTEST_EQUAL(TEXT("ModifyHiResMeshDescription"), Mesh->ModifyHiResMeshDescription(false), EditorData.ModifyHiResMeshDescription(false));
-	Mesh->ClearHiResMeshDescription();
-	UTEST_TRUE(TEXT("The partial loads the hi-res description the forwarder cleared again"), EditorData.GetHiResMeshDescription() != nullptr);
+	UTEST_TRUE(TEXT("The committed hi-res description is valid"), EditorData.IsHiResMeshDescriptionValid());
+	EditorData.ModifyHiResMeshDescription(false);
+	UTEST_TRUE(TEXT("Modifying keeps the hi-res description"), EditorData.IsHiResMeshDescriptionValid());
+	EditorData.ClearHiResMeshDescription();
+	UTEST_TRUE(TEXT("GetHiResMeshDescription loads the cleared description again"), EditorData.GetHiResMeshDescription() != nullptr);
 
-	// LOD groups, reduction, streaming, memory and lighting
-	TArray<FName> GroupsThroughForwarder;
-	TArray<FName> GroupsThroughPartial;
-	UStaticMesh::GetLODGroups(GroupsThroughForwarder);
-	FStaticMeshEditorData::GetLODGroups(GroupsThroughPartial);
-	UTEST_EQUAL(TEXT("GetLODGroups"), GroupsThroughForwarder, GroupsThroughPartial);
-	UTEST_EQUAL(TEXT("IsReductionActive"), Mesh->IsReductionActive(0), EditorData.IsReductionActive(0));
-	UTEST_EQUAL(TEXT("GetReductionSettings"), Mesh->GetReductionSettings(0).PercentTriangles, EditorData.GetReductionSettings(0).PercentTriangles);
-	// UStaticMesh::GetEnableLODStreaming is not exported: only the partial's member is reachable from here
+	// LOD streaming
 	const ITargetPlatform* RunningPlatform = GetTargetPlatformManagerRef().GetRunningTargetPlatform();
 	Mesh->NeverStream = true;
 	UTEST_FALSE(TEXT("GetEnableLODStreaming: a mesh that never streams"), EditorData.GetEnableLODStreaming(RunningPlatform));
 	Mesh->NeverStream = false;
-	UTEST_EQUAL(TEXT("GetBuildRequiredMemoryEstimate"), Mesh->GetBuildRequiredMemoryEstimate(), EditorData.GetBuildRequiredMemoryEstimate());
-	UTEST_EQUAL(TEXT("CanLODsShareStaticLighting"), Mesh->CanLODsShareStaticLighting(), EditorData.CanLODsShareStaticLighting());
 
 	// FStaticMeshEngineData's members
 	FStaticMeshEngineData& EngineData = Mesh->GetPartial<FStaticMeshEngineData>();
@@ -314,7 +297,7 @@ bool FStaticMeshEditorExtensionTest::RunTest(const FString& Parameters)
 }
 
 /**
- * What the moved members do, through UStaticMesh's forwarders and the partials: LOD groups, custom LODs, unused material slots, moving
+ * What the moved members do, through the partials: LOD groups, custom LODs, unused material slots, moving
  * the source models in and out, inserting and setting UV channels, and painting and removing vertex colors.
  */
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStaticMeshEditorDataMembersTest, "Editor.Meshes.StaticMesh.EditorDataMembers", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -328,7 +311,7 @@ bool FStaticMeshEditorDataMembersTest::RunTest(const FString& Parameters)
 		TArray<FName> Groups;
 		TArray<FText> DisplayNames;
 		FStaticMeshEditorData::GetLODGroups(Groups);
-		UStaticMesh::GetLODGroupsDisplayNames(DisplayNames);
+		FStaticMeshEditorData::GetLODGroupsDisplayNames(DisplayNames);
 		UTEST_EQUAL(TEXT("A display name per LOD group"), DisplayNames.Num(), Groups.Num());
 
 		const FName LargeProp(TEXT("LargeProp"));
@@ -336,7 +319,7 @@ bool FStaticMeshEditorDataMembersTest::RunTest(const FString& Parameters)
 		{
 			UStaticMesh* Mesh = CreateCubeMesh();
 			const int32 DefaultNumLODs = GetTargetPlatformManagerRef().GetRunningTargetPlatform()->GetStaticMeshLODSettings().GetLODGroup(LargeProp).GetDefaultNumLODs();
-			Mesh->SetLODGroup(LargeProp, /*bRebuildImmediately*/ false, /*bAllowModify*/ false);
+			Mesh->GetPartial<FStaticMeshEditorData>().SetLODGroup(LargeProp, /*bRebuildImmediately*/ false, /*bAllowModify*/ false);
 			UTEST_EQUAL(TEXT("SetLODGroup sets the group"), Mesh->GetLODGroup(), LargeProp);
 			UTEST_EQUAL(TEXT("SetLODGroup sets the group's number of LODs"), Mesh->GetPartial<FStaticMeshEditorData>().GetNumSourceModels(), FMath::Max(DefaultNumLODs, 1));
 		}
@@ -361,25 +344,27 @@ bool FStaticMeshEditorDataMembersTest::RunTest(const FString& Parameters)
 		Info.MaterialIndex = 0;
 		Mesh->GetSectionInfoMap().Set(0, 0, Info);
 		Mesh->GetStaticMaterials().Add(FStaticMaterial(nullptr, TEXT("Unused"), TEXT("Unused")));
-		UStaticMesh::RemoveUnusedMaterialSlots(Mesh);
+		FStaticMeshEditorData::RemoveUnusedMaterialSlots(Mesh);
 		UTEST_EQUAL(TEXT("RemoveUnusedMaterialSlots removes the unused last slot"), Mesh->GetStaticMaterials().Num(), 1);
 		UTEST_EQUAL(TEXT("It keeps the used one"), Mesh->GetStaticMaterials()[0].MaterialSlotName, SlotName);
 	}
 
-	// Moving the source models out and in, through the forwarders and the partial
+	// Moving the source models out and in
 	{
 		UStaticMesh* From = CreateCubeMesh();
 		UStaticMesh* To = CreateEmptyMesh();
-		TArray<FStaticMeshSourceModel> Models = From->MoveSourceModels();
+		FStaticMeshEditorData& FromData = From->GetPartial<FStaticMeshEditorData>();
+		FStaticMeshEditorData& ToData = To->GetPartial<FStaticMeshEditorData>();
+		TArray<FStaticMeshSourceModel> Models = FromData.MoveSourceModels();
 		UTEST_EQUAL(TEXT("MoveSourceModels hands over the models"), Models.Num(), 1);
-		UTEST_EQUAL(TEXT("and leaves none"), From->GetPartial<FStaticMeshEditorData>().GetNumSourceModels(), 0);
-		To->GetPartial<FStaticMeshEditorData>().SetSourceModels(MoveTemp(Models));
-		UTEST_EQUAL(TEXT("SetSourceModels takes them"), To->GetNumSourceModels(), 1);
+		UTEST_EQUAL(TEXT("and leaves none"), FromData.GetNumSourceModels(), 0);
+		ToData.SetSourceModels(MoveTemp(Models));
+		UTEST_EQUAL(TEXT("SetSourceModels takes them"), ToData.GetNumSourceModels(), 1);
 
-		FStaticMeshSourceModel HiRes = To->GetPartial<FStaticMeshEditorData>().MoveHiResSourceModel();
+		FStaticMeshSourceModel HiRes = ToData.MoveHiResSourceModel();
 		UTEST_NOT_NULL(TEXT("MoveHiResSourceModel hands over its bulk data"), HiRes.StaticMeshDescriptionBulkData.Get());
-		From->SetHiResSourceModel(MoveTemp(HiRes));
-		UTEST_NOT_NULL(TEXT("SetHiResSourceModel takes it"), From->GetPartial<FStaticMeshEditorData>().GetHiResSourceModel().StaticMeshDescriptionBulkData.Get());
+		FromData.SetHiResSourceModel(MoveTemp(HiRes));
+		UTEST_NOT_NULL(TEXT("SetHiResSourceModel takes it"), FromData.GetHiResSourceModel().StaticMeshDescriptionBulkData.Get());
 	}
 
 	// Inserting and setting a UV channel
@@ -387,8 +372,8 @@ bool FStaticMeshEditorDataMembersTest::RunTest(const FString& Parameters)
 		UStaticMesh* Mesh = CreateCubeMesh();
 		FStaticMeshEditorData& EditorData = Mesh->GetPartial<FStaticMeshEditorData>();
 		const int32 NumUVChannels = EditorData.GetNumUVChannels(0);
-		UTEST_TRUE(TEXT("InsertUVChannel through the forwarder"), Mesh->InsertUVChannel(0, 0));
-		UTEST_EQUAL(TEXT("The partial sees the inserted channel"), EditorData.GetNumUVChannels(0), NumUVChannels + 1);
+		UTEST_TRUE(TEXT("InsertUVChannel"), EditorData.InsertUVChannel(0, 0));
+		UTEST_EQUAL(TEXT("The inserted channel counts"), EditorData.GetNumUVChannels(0), NumUVChannels + 1);
 
 		TMap<FVertexInstanceID, FVector2D> TexCoords;
 		TMap<FVertexInstanceID, FVector2f> TexCoordsFloat;
@@ -397,10 +382,10 @@ bool FStaticMeshEditorDataMembersTest::RunTest(const FString& Parameters)
 			TexCoords.Add(VertexInstanceID, FVector2D(0.25, 0.75));
 			TexCoordsFloat.Add(VertexInstanceID, FVector2f(0.5f, 0.5f));
 		}
-		UTEST_TRUE(TEXT("SetUVChannel (FVector2D) through the forwarder"), Mesh->SetUVChannel(0, 0, TexCoords));
+		UTEST_TRUE(TEXT("SetUVChannel (FVector2D)"), EditorData.SetUVChannel(0, 0, TexCoords));
 		const FVertexInstanceID First = TexCoords.CreateConstIterator()->Key;
 		UTEST_EQUAL(TEXT("The channel has the coordinates"), FStaticMeshConstAttributes(*EditorData.GetMeshDescription(0)).GetVertexInstanceUVs().Get(First, 0), FVector2f(0.25f, 0.75f));
-		UTEST_TRUE(TEXT("SetUVChannel (FVector2f) through the partial"), EditorData.SetUVChannel(0, 0, TexCoordsFloat));
+		UTEST_TRUE(TEXT("SetUVChannel (FVector2f)"), EditorData.SetUVChannel(0, 0, TexCoordsFloat));
 		UTEST_EQUAL(TEXT("The channel has the new coordinates"), FStaticMeshConstAttributes(*EditorData.GetMeshDescription(0)).GetVertexInstanceUVs().Get(First, 0), FVector2f(0.5f, 0.5f));
 	}
 

@@ -15,7 +15,9 @@
 #include "Engine/TextureCube.h"
 #include "Engine/VolumeTexture.h"
 #include "MaterialShared.h"
+#include "Materials/MaterialAttributeDefinitions.h"
 #include "Materials/MaterialExpressionMaterialFunctionCall.h"
+#include "Materials/MaterialExpressionSetMaterialAttributes.h"
 #include "Materials/MaterialExpressionTextureBase.h"
 #include "Materials/Translation/MaterialTranslator.h"
 #include "UObject/Package.h"
@@ -50,6 +52,9 @@ public:
 	virtual void OnNumericParameterDefaultChanged(UMaterialExpression&, EMaterialParameterType, FName, const UE::Shader::FValue&) override {}
 	virtual void ReconstructExpressionGraphNode(UMaterialExpression&) override {}
 	virtual void RecreateExpressionGraphNode(UMaterialExpression&) override {}
+	virtual void RemapExpressionGraphPins(UMaterialExpression&, TConstArrayView<int32>, bool, bool) override {}
+	virtual void RefreshExpressionPropertyPin(UMaterialExpression&, FName) override {}
+	virtual void RefreshExpressionGraphNode(UMaterialExpression&) override {}
 	virtual void ForcePropertyWindowRebuild(UObject&) override {}
 	virtual bool IsMaterialCacheExpressionNonUVDerived(const UMaterialExpression&, uint64&) const override { return false; }
 
@@ -125,15 +130,36 @@ public:
 	}
 	virtual bool FixFeatureLevelNodesForSM6(TConstArrayView<TObjectPtr<UMaterialExpression>> Expressions) override { return UE::MaterialBuild::FixFeatureLevelNodesForSM6(Expressions); }
 
-	// Without Engine, refraction comes from the refraction input or from Make Material Attributes nodes in the material and the
-	// functions it calls; Set Material Attributes nodes and layers need Engine.
+	// Without Engine, refraction comes from the refraction input or from Make and Set Material Attributes nodes in the material and
+	// the functions it calls; layers need Engine.
 	virtual bool IsRefractionPinPluggedIn(UMaterial& Material) override
 	{
 		const UMaterialEditorOnlyData* EditorOnly = Material.GetEditorOnlyData();
-		return EditorOnly && UE::MaterialBuild::IsRefractionPinPluggedIn(*EditorOnly, [&Material](TFunctionRef<bool(UMaterialExpression*)> Predicate)
+		if (!EditorOnly)
 		{
-			UE::MaterialBuild::ForEachExpressionInMaterialAndFunctionCalls(Material, Predicate);
-		});
+			return false;
+		}
+		if (UE::MaterialBuild::IsRefractionPinPluggedIn(*EditorOnly, [&Material](TFunctionRef<bool(UMaterialExpression*)> Predicate)
+			{
+				UE::MaterialBuild::ForEachExpressionInMaterialAndFunctionCalls(Material, Predicate);
+			}))
+		{
+			return true;
+		}
+
+		// Like Engine, take any Set Material Attributes node with a refraction pin, without checking that the node is connected.
+		bool bSetsRefraction = false;
+		if (EditorOnly->MaterialAttributes.Expression)
+		{
+			const FGuid RefractionID = FMaterialAttributeDefinitions::GetID(MP_Refraction);
+			UE::MaterialBuild::ForEachExpressionInMaterialAndFunctionCalls(Material, [&bSetsRefraction, &RefractionID](UMaterialExpression* Expression)
+			{
+				const UMaterialExpressionSetMaterialAttributes* SetAttributes = Cast<UMaterialExpressionSetMaterialAttributes>(Expression);
+				bSetsRefraction = SetAttributes && SetAttributes->AttributeSetTypes.Contains(RefractionID);
+				return !bSetsRefraction;
+			});
+		}
+		return bSetsRefraction;
 	}
 
 	virtual void UpdateSubstratePropertyConnectedMask(UMaterialEditorOnlyData&, FMaterialCachedExpressionData&) override {}

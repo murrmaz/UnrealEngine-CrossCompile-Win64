@@ -119,6 +119,10 @@ public:
 
 	// UV channel of a UV space deformation field the mesh can be deformed by at runtime, INDEX_NONE without one
 	int32		DeformationUVChannel = INDEX_NONE;
+	// With a deformation UV channel: the largest edge length of a cluster group over the radius of its LOD bounds (BuildDeformationData)
+	float		DeformationEdgeLengthRatio = 0.0f;
+	// With a deformation UV channel: log2 of the tile size the mesh needs in the Nanite deformation atlas, 0 when nothing tells (BuildDeformationData)
+	uint32		DeformationTileSizeLog2 = 0;
 
 #if RAY_TRACE_VOXELS
 	// TODO Always creates

@@ -25,6 +25,10 @@ namespace MIR
 // This limitation is required so that the operator array is never reallocated, invalidating references to it while parsing the Substrate tree within SubstrateGenerateMaterialTopologyTree for instance.
 #define SUBSTRATE_MAX_COMPILER_REGISTERED_OPERATOR_COUNT 128
 
+void AssignOperatorIndexIfNotNull(int32& NextOperatorPin, FSubstrateOperator* Operator);
+
+void CombineFlagForParameterBlending(FSubstrateOperator& DstOp, FSubstrateOperator* OpA, FSubstrateOperator* OpB = nullptr);
+
 namespace Substrate
 {
 
@@ -41,7 +45,6 @@ enum ESubstrateCompilationContext : uint8
 FString GetParametersSharedLocalBasesName(ESubstrateCompilationContext CompilationContextIndex);
 FString GetParametersSubstrateTreeName(ESubstrateCompilationContext CompilationContextIndex);
 FString GetSubstrateSharedLocalBasisIndexMacroInner(const FSubstrateRegisteredSharedLocalBasis& SharedLocalBasis, uint32 Mode);
-const TCHAR* GetSubstrateOperatorStr(int32 OperatorType);
 
 // Returns the index of the BSDF a metallic correction applies to in the Substrate tree, or INDEX_NONE if it cannot be found.
 int32 GetMetallicCorrectionBSDFIndex(TFunctionRef<const FSubstrateOperator*(int32)> GetOperator, const FSubstrateOperator& MetallicCorrection);

@@ -190,8 +190,12 @@ public class Engine : ModuleRules
 		if (Target.bBuildWithEditorOnlyData)
 		{
 			// IEditorMeshBuilderProvider, the static mesh derived data key inputs, and the Nanite builder's mesh sections
-			// (Nanite/NaniteMeshDataSection.h, NaniteResources.cpp)
-			PrivateDependencyModuleNames.Add("MeshBuild");
+			// (Nanite/NaniteMeshDataSection.h, NaniteResources.cpp). Public, and linked into Engine's dependents: the static
+			// mesh source models and their editor data partial (Engine/StaticMeshSourceData.h, StaticMeshEditorData.h) live
+			// there, and the modules that use them include them only where editor-only data is built, which is where they
+			// reach MeshBuild through Engine.
+			PublicDependencyModuleNames.Add("MeshBuild");
+			PublicLinkDependencyModuleNames.Add("MeshBuild");
 		}
 
 		if (Target.bBuildWithEditorOnlyData && Target.bBuildEditor)

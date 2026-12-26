@@ -14,8 +14,9 @@ class FClusterDAG;
  * Builds FCluster::DeformationData for every cluster with data a runtime deformation reads besides its vertices: the cloth mapping
  * (FCluster::ClothData) and, when the mesh has a deformation UV channel (FClusterDAG::DeformationUVChannel), the UV rectangles of the
  * cluster's groups. See NaniteEncodeDeformation.cpp for the layout.
- * Must run after BuildClothData and before encoding infos are calculated.
+ * Must run after BuildClothData and before encoding infos are calculated. PositionPrecision: of the quantized positions, which the
+ * edge lengths it stores are of.
  */
-void BuildDeformationData( FClusterDAG& ClusterDAG );
+void BuildDeformationData( FClusterDAG& ClusterDAG, int32 PositionPrecision );
 
 } // namespace Nanite

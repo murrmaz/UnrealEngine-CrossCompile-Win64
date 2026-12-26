@@ -3,9 +3,14 @@
 
 #include "EditorFramework/AssetImportData.h"
 #include "EditorFramework/ThumbnailInfo.h"
+#include "Engine/MeshBuildSettings.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/StaticMeshDescriptionBulkData.h"
+#include "Engine/StaticMeshExtension.h"
 #include "Engine/StaticMeshSourceData.h"
 #include "HAL/FileManager.h"
+#include "Interfaces/ITargetPlatform.h"
+#include "Interfaces/ITargetPlatformManagerModule.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/ConfigCacheIni.h"
 #include "Misc/PackageName.h"
@@ -13,6 +18,7 @@
 #include "StaticMeshDescription.h"
 #include "StaticMeshEditorData.h"
 #include "StaticMeshEngineData.h"
+#include "StaticMeshLODGroup.h"
 #include "UObject/LinkerLoad.h"
 #include "UObject/Package.h"
 #include "UObject/SavePackage.h"
@@ -212,5 +218,88 @@ bool FStaticMeshEditorDataTest::RunTest(const FString& Parameters)
 
 	return true;
 }
+
+#if WITH_EDITOR
+
+/**
+ * The source model types outside Engine: FStaticMeshSourceModel and the editor data partial in MeshBuild, its bulk data class and build
+ * settings in RenderAssets. Each keeps its /Script/Engine path, which saved meshes, Blueprints and pins name, and UStaticMesh's properties
+ * are bound to them. The bulk data class preallocates its transient mesh description. SetLODGroup gives the mesh its group's light map
+ * resolution through the mesh's IStaticMeshExtension, the RenderAssets interface that the Engine data partial implements.
+ */
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStaticMeshSourceModelTypesTest, "Editor.Meshes.StaticMesh.SourceModelTypes", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FStaticMeshSourceModelTypesTest::RunTest(const FString& Parameters)
+{
+	const UScriptStruct* SourceModelStruct = FStaticMeshSourceModel::StaticStruct();
+	const UScriptStruct* BuildSettingsStruct = FMeshBuildSettings::StaticStruct();
+	const UClass* BulkDataClass = UStaticMeshDescriptionBulkData::StaticClass();
+	const struct
+	{
+		const UField* Type;
+		const TCHAR* Name;
+	} Types[] =
+	{
+		{ SourceModelStruct, TEXT("StaticMeshSourceModel") },
+		{ BuildSettingsStruct, TEXT("MeshBuildSettings") },
+		{ BulkDataClass, TEXT("StaticMeshDescriptionBulkData") },
+	};
+	for (const auto& Type : Types)
+	{
+		TestEqual(FString::Printf(TEXT("%s keeps its Engine path"), Type.Name), Type.Type->GetPathName(), FString::Printf(TEXT("/Script/Engine.%s"), Type.Name));
+		TestTrue(FString::Printf(TEXT("%s is found by its Engine path"), Type.Name), FindObject<UField>(nullptr, *FString::Printf(TEXT("/Script/Engine.%s"), Type.Name)) == Type.Type);
+		TestNull(FString::Printf(TEXT("%s is not in the MeshBuild package"), Type.Name), FindObject<UField>(nullptr, *FString::Printf(TEXT("/Script/MeshBuild.%s"), Type.Name)));
+		TestNull(FString::Printf(TEXT("%s is not in the RenderAssets package"), Type.Name), FindObject<UField>(nullptr, *FString::Printf(TEXT("/Script/RenderAssets.%s"), Type.Name)));
+	}
+
+	const FArrayProperty* SourceModelsProperty = FindFProperty<FArrayProperty>(UStaticMesh::StaticClass(), TEXT("SourceModels"));
+	UTEST_NOT_NULL(TEXT("UStaticMesh has the source models property"), SourceModelsProperty);
+	const FStructProperty* SourceModelProperty = CastField<FStructProperty>(SourceModelsProperty->Inner);
+	UTEST_TRUE(TEXT("The source models property holds source models"), SourceModelProperty && SourceModelProperty->Struct == SourceModelStruct);
+	const FStructProperty* HiResProperty = FindFProperty<FStructProperty>(UStaticMesh::StaticClass(), TEXT("HiResSourceModel"));
+	UTEST_TRUE(TEXT("The hi-res source model property holds a source model"), HiResProperty && HiResProperty->Struct == SourceModelStruct);
+	const FStructProperty* BuildSettingsProperty = FindFProperty<FStructProperty>(SourceModelStruct, TEXT("BuildSettings"));
+	UTEST_NOT_NULL(TEXT("The source model has the build settings property"), BuildSettingsProperty);
+	UTEST_TRUE(TEXT("The source model's build settings are the RenderAssets struct"), BuildSettingsProperty->Struct == BuildSettingsStruct);
+	const FObjectProperty* BulkDataProperty = FindFProperty<FObjectProperty>(SourceModelStruct, TEXT("StaticMeshDescriptionBulkData"));
+	UTEST_TRUE(TEXT("The source model's bulk data is the RenderAssets class"), BulkDataProperty && BulkDataProperty->PropertyClass == BulkDataClass);
+	UTEST_FALSE(TEXT("The source model's build settings are not editor-only"), BuildSettingsProperty->IsEditorOnlyProperty());
+
+	UStaticMesh* Mesh = NewObject<UStaticMesh>(GetTransientPackage(), NAME_None, RF_Transient);
+	FStaticMeshEditorData& EditorData = Mesh->GetPartial<FStaticMeshEditorData>();
+	EditorData.SetNumSourceModels(1);
+	UStaticMeshDescriptionBulkData* BulkData = EditorData.GetSourceModel(0).StaticMeshDescriptionBulkData;
+	UTEST_NOT_NULL(TEXT("The source model has bulk data"), BulkData);
+	UTEST_TRUE(TEXT("The source model's bulk data belongs to the mesh"), BulkData->GetOuter() == Mesh);
+	// The mesh description the bulk data hands out is the static mesh description its constructor preallocates
+	const UMeshDescriptionBase* Created = BulkData->CreateMeshDescription();
+	UTEST_TRUE(TEXT("The bulk data's mesh description is a static mesh description it owns"),
+		Created && Created->IsA<UStaticMeshDescription>() && Created->GetOuter() == BulkData);
+	EditorData.GetSourceModel(0).ClearMeshDescription();
+
+	TArray<FName> LODGroups;
+	FStaticMeshEditorData::GetLODGroups(LODGroups);
+	const FName* LODGroup = LODGroups.FindByPredicate([](FName Name) { return Name != NAME_None; });
+	if (!LODGroup)
+	{
+		// A project may define only the default group, which SetLODGroup leaves the light map resolution alone for
+		AddInfo(TEXT("The running platform has no LOD group besides None, so SetLODGroup's light map resolution is not checked."));
+		return true;
+	}
+	const ITargetPlatform* RunningPlatform = GetTargetPlatformManagerRef().GetRunningTargetPlatform();
+	UTEST_NOT_NULL(TEXT("There is a running platform"), RunningPlatform);
+	const FStaticMeshLODGroup& GroupSettings = RunningPlatform->GetStaticMeshLODSettings().GetLODGroup(*LODGroup);
+	IStaticMeshExtension* Extension = Cast<IStaticMeshExtension>(Mesh);
+	UTEST_NOT_NULL(TEXT("The mesh has its extension"), Extension);
+	Extension->SetLightMapResolution(GroupSettings.GetDefaultLightMapResolution() + 4);
+	EditorData.SetLODGroup(*LODGroup, /*bRebuildImmediately*/ false, /*bAllowModify*/ false);
+	UTEST_EQUAL(TEXT("SetLODGroup sets the LOD group"), Mesh->GetLODGroup(), *LODGroup);
+	UTEST_EQUAL(TEXT("SetLODGroup gives the mesh the group's light map resolution"), Extension->GetLightMapResolution(), GroupSettings.GetDefaultLightMapResolution());
+	UTEST_EQUAL(TEXT("The Engine data reads the same light map resolution"), Mesh->GetPartial<FStaticMeshEngineData>().GetLightMapResolution(), GroupSettings.GetDefaultLightMapResolution());
+
+	return true;
+}
+
+#endif // WITH_EDITOR
 
 #endif // WITH_DEV_AUTOMATION_TESTS && WITH_EDITORONLY_DATA

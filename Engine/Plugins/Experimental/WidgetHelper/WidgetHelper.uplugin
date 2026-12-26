@@ -3,7 +3,7 @@
 	"Version": 1,
 	"VersionName": "1.0",
 	"FriendlyName": "Widget Helper",
-	"Description": "Shared utilities for the Widget Finder, Slate Inspector plugins.",
+	"Description": "Shared utilities for the Widget Finder and Widget Executor plugins.",
 	"Category": "Editor",
 	"CreatedBy": "Epic Games, Inc.",
 	"EnabledByDefault": false,

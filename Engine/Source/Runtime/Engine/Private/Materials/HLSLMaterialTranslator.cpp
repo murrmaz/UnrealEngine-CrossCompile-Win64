@@ -93,6 +93,7 @@
 
 #if WITH_EDITOR
 #include "Materials/MaterialExpressionSubstrate.h"
+#include "Materials/SubstrateExpressionTranslation.h"
 #include "ShaderPlatformCachedIniValue.h"
 #endif
 
@@ -1600,7 +1601,7 @@ void FHLSLMaterialTranslator::TranslateMaterial()
 					USubsurfaceProfile* SSSProfile = MaterialInterface ? MaterialInterface->GetPartial<FMaterialInterfaceEngineData>().GetSubsurfaceProfileRoot_Internal() : nullptr;
 					const bool bHasSSS = SSSProfile != nullptr;
 					
-					return UMaterialExpressionSubstrateConvertMaterialAttributes::CompileCommon(this, 0,
+					return FMaterialExpressionSubstrateConvertMaterialAttributesTranslation::CompileCommon(this, 0,
 						FMaterialAttributeDefinitionMap::GetConnectedMaterialAttributesBitmask(BaseMaterial->GetPartial<FMaterialBuildData>().GetExpressions()), EditorOnlyData->MaterialAttributes, MaterialInterface->GetShadingModels().GetFirstShadingModel(),
 						*SubstrateTranslatorData.GetWaterScatteringCoefficients(), *SubstrateTranslatorData.GetWaterAbsorptionCoefficients(), *SubstrateTranslatorData.GetWaterPhaseG(), *SubstrateTranslatorData.GetColorScaleBehindWater(),
 						bHasSSS, SSSProfile,
@@ -1613,7 +1614,7 @@ void FHLSLMaterialTranslator::TranslateMaterial()
 					const bool bHasSSS = SSSProfile != nullptr;
 					const bool bHasAnisotropy = EditorOnlyData->Anisotropy.IsConnected();
 
-					return UMaterialExpressionSubstrateShadingModels::CompileCommon(this,
+					return FMaterialExpressionSubstrateShadingModelsTranslation::CompileCommon(this,
 						EditorOnlyData->BaseColor, EditorOnlyData->Specular, EditorOnlyData->Metallic, EditorOnlyData->Roughness, EditorOnlyData->EmissiveColor,
 						EditorOnlyData->Opacity, EditorOnlyData->SubsurfaceColor, EditorOnlyData->ClearCoat, EditorOnlyData->ClearCoatRoughness,
 						EditorOnlyData->ShadingModelFromMaterialExpression, MaterialInterface->GetShadingModels().GetFirstShadingModel(),
@@ -1627,7 +1628,7 @@ void FHLSLMaterialTranslator::TranslateMaterial()
 				}
 				else if (Material->GetMaterialDomain() == MD_Volume && EditorOnlyData)
 				{
-					return UMaterialExpressionSubstrateVolumetricFogCloudBSDF::CompileCommon(
+					return FMaterialExpressionSubstrateVolumetricFogCloudBSDFTranslation::CompileCommon(
 						this,
 						EditorOnlyData->BaseColor,
 						EditorOnlyData->SubsurfaceColor,
@@ -1638,15 +1639,15 @@ void FHLSLMaterialTranslator::TranslateMaterial()
 				}
 				else if (Material->GetMaterialDomain() == MD_LightFunction && EditorOnlyData)
 				{
-					return UMaterialExpressionSubstrateLightFunction::CompileCommon(this, EditorOnlyData->EmissiveColor, EditorOnlyData);
+					return FMaterialExpressionSubstrateLightFunctionTranslation::CompileCommon(this, EditorOnlyData->EmissiveColor, EditorOnlyData);
 				}
 				else if (Material->GetMaterialDomain() == MD_PostProcess && EditorOnlyData)
 				{
-					return UMaterialExpressionSubstratePostProcess::CompileCommon(this, EditorOnlyData->EmissiveColor, EditorOnlyData->Opacity, EditorOnlyData);
+					return FMaterialExpressionSubstratePostProcessTranslation::CompileCommon(this, EditorOnlyData->EmissiveColor, EditorOnlyData->Opacity, EditorOnlyData);
 				}
 				else if (Material->GetMaterialDomain() == MD_UI && EditorOnlyData)
 				{
-					return UMaterialExpressionSubstrateUI::CompileCommon(this, EditorOnlyData->EmissiveColor, EditorOnlyData->Opacity, EditorOnlyData);
+					return FMaterialExpressionSubstrateUITranslation::CompileCommon(this, EditorOnlyData->EmissiveColor, EditorOnlyData->Opacity, EditorOnlyData);
 				}
 
 				return SubstrateCreateAndRegisterNullMaterial();

@@ -4,6 +4,7 @@
 #if WITH_EDITOR
 
 #include "EdGraph/EdGraphNode.h"
+#include "EdGraph/EdGraphPin.h"
 #include "Editor/IEditorEngineProvider.h"
 #include "Editor/IEditorMaterialGraphProvider.h"
 #include "EditorSupportDelegates.h"
@@ -27,6 +28,7 @@
 #include "Materials/MaterialEditorBridge.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionAbsorptionMediumMaterialOutput.h"
+#include "Materials/MaterialExpressionEditorFunctions.h"
 #include "Materials/MaterialExpressionGraphData.h"
 #include "Materials/MaterialExpressionMaterialAttributeLayers.h"
 #include "Materials/MaterialExpressionMaterialFunctionCall.h"
@@ -50,6 +52,33 @@
 
 namespace UE::Materials::Private
 {
+
+/** Removes the graph pins of removed attributes and points the others at their new position, so that ReconstructNode carries their links over. */
+static void RemapGraphPins(UEdGraphNode* GraphNode, TConstArrayView<int32> OldToNewPin, EEdGraphPinDirection PinDirection)
+{
+	// Pins are looked up by position, so collect them all before removing any
+	TArray<UEdGraphPin*> OldGraphPins;
+	for (int32 OldPinIndex = 0; OldPinIndex < OldToNewPin.Num(); ++OldPinIndex)
+	{
+		OldGraphPins.Add(GraphNode->GetPinWithDirectionAt(OldPinIndex, PinDirection));
+	}
+
+	for (int32 OldPinIndex = 0; OldPinIndex < OldGraphPins.Num(); ++OldPinIndex)
+	{
+		if (UEdGraphPin* GraphPin = OldGraphPins[OldPinIndex])
+		{
+			if (OldToNewPin[OldPinIndex] == INDEX_NONE)
+			{
+				GraphPin->BreakAllPinLinks();
+				GraphNode->RemovePin(GraphPin);
+			}
+			else
+			{
+				GraphPin->SourceIndex = OldToNewPin[OldPinIndex];
+			}
+		}
+	}
+}
 
 /** Gives the material build the worlds, the material editors and the renderer. Installed at static initialization, so it is in place before any material loads. */
 class FEngineMaterialBuildEngineHost final : public IMaterialBuildEngineHost
@@ -239,6 +268,56 @@ public:
 		{
 			GEditorMaterialGraphProvider->RecreateAndLinkMaterialGraphNode(GraphNode);
 		}
+	}
+
+	virtual void RemapExpressionGraphPins(UMaterialExpression& Expression, TConstArrayView<int32> OldToNewPin, bool bInputPins, bool bOutputPins) override
+	{
+		UEdGraphNode* GraphNode = Expression.GetPartial<FMaterialExpressionGraphData>().GraphNode;
+		if (!GraphNode)
+		{
+			return;
+		}
+
+		GraphNode->Modify();
+		if (bInputPins)
+		{
+			RemapGraphPins(GraphNode, OldToNewPin, EGPD_Input);
+		}
+		if (bOutputPins)
+		{
+			RemapGraphPins(GraphNode, OldToNewPin, EGPD_Output);
+		}
+		GraphNode->ReconstructNode();
+	}
+
+	virtual void RefreshExpressionPropertyPin(UMaterialExpression& Expression, FName PropertyName) override
+	{
+		UEdGraphNode* GraphNode = Expression.GetPartial<FMaterialExpressionGraphData>().GraphNode;
+		if (!GraphNode)
+		{
+			return;
+		}
+
+		FMaterialExpressionEditorFunctions& EditorFunctions = Expression.GetPartial<FMaterialExpressionEditorFunctions>();
+		const TArray<FProperty*> PropertyInputs = EditorFunctions.GetPropertyInputs();
+		const int32 PropertyIndex = PropertyInputs.IndexOfByPredicate([PropertyName](const FProperty* Property) { return Property && Property->GetFName() == PropertyName; });
+		if (PropertyIndex == INDEX_NONE)
+		{
+			return;
+		}
+
+		// The property pins come after the pins of the expression's inputs
+		const int32 PinIndex = Expression.CountInputs() + PropertyIndex;
+		if (UEdGraphPin* Pin = GraphNode->GetPinAt(PinIndex))
+		{
+			Pin->Modify();
+			Pin->DefaultValue = EditorFunctions.GetInputPinDefaultValue(PinIndex);
+		}
+	}
+
+	virtual void RefreshExpressionGraphNode(UMaterialExpression& Expression) override
+	{
+		Expression.GetPartial<FMaterialExpressionEditorFunctions>().RefreshNode(/*bUpdatePreview*/ true);
 	}
 
 	virtual void ForcePropertyWindowRebuild(UObject& Object) override

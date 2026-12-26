@@ -102,7 +102,7 @@ ActorFactory.cpp:
 #include "Animation/AnimBlueprintGeneratedClass.h"
 #include "Engine/Polys.h"
 #include "StaticMeshResources.h"
-#include "StaticMeshBuild/StaticMeshBuildEvents.h"
+#include "StaticMeshDerivedData.h"
 #include "Editor/IEditorBlueprintUtilsProvider.h"
 #include "BSPOps.h"
 #include "InteractiveFoliageActor.h"
@@ -570,7 +570,7 @@ void UActorFactoryStaticMesh::PostSpawnActor( UObject* Asset, AActor* NewActor)
 	StaticMeshComponent->SetStaticMesh(StaticMesh);
 	if (StaticMesh->GetRenderData())
 	{
-		StaticMeshComponent->StaticMeshDerivedDataKey = StaticMesh->GetPartial<FStaticMeshBuildEvents>().GetRenderDataDerivedDataKey();
+		StaticMeshComponent->StaticMeshDerivedDataKey = StaticMesh->GetPartial<FStaticMeshDerivedData>().GetRenderDataDerivedDataKey();
 	}
 
 	// Init Component
@@ -640,7 +640,7 @@ void UActorFactoryBasicShape::PostSpawnActor(UObject* Asset, AActor* NewActor)
 			StaticMeshComponent->UnregisterComponent();
 
 			StaticMeshComponent->SetStaticMesh(StaticMesh);
-			StaticMeshComponent->StaticMeshDerivedDataKey = StaticMesh->GetPartial<FStaticMeshBuildEvents>().GetRenderDataDerivedDataKey();
+			StaticMeshComponent->StaticMeshDerivedDataKey = StaticMesh->GetPartial<FStaticMeshDerivedData>().GetRenderDataDerivedDataKey();
 			StaticMeshComponent->SetMaterial(0, LoadObject<UMaterial>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")));
 			// Init Component
 			StaticMeshComponent->RegisterComponent();

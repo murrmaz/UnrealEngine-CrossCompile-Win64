@@ -17,6 +17,7 @@
 #include "Types/ISlateMetaData.h"
 #include "WFTags.h"
 #include "WFTypes.h"
+#include "Widgets/Images/SImage.h"
 #include "Widgets/InvalidateWidgetReason.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/SBoxPanel.h"
@@ -45,9 +46,8 @@ namespace UE::WidgetFinderTests::FlushOrder
 	inline constexpr float SlowFrameSeconds = 0.02f;
 
 	/**
-	 * What a budgeted flush reads first, what it leaves for the next ones, and how much it reads after a slow
-	 * frame. A toolbar rebuild replaces a few widgets while it invalidates thousands of stored ones, and the
-	 * replaced ones have no rows until a flush reaches them. Also which children a child order report has read.
+	 * What a budgeted flush reads first, what it leaves for the next ones, and what the store must
+	 * still get right while widgets wait.
 	 */
 	TEST_CLASS_WITH_FLAGS(WidgetFinderFlushOrder, "Editor.WidgetFinder.FlushOrder", WidgetFinderTestFlags)
 	{
@@ -60,7 +60,13 @@ namespace UE::WidgetFinderTests::FlushOrder
 		TSharedPtr<STextBlock> MovedLabel;
 		TSharedPtr<SBox> Wrapper;
 		TSharedPtr<SBox> IgnoredParent;
+		TSharedPtr<SWindow> ClosedWindow;
+		TSharedPtr<SBox> ClosedContent;
+		TSharedPtr<SBox> MovedBox;
+		TSharedPtr<SBox> IdTaker;
+		TSharedPtr<SHorizontalBox> NewParent;
 		int32 WaitingAfterFirstRead = 0;
+		int32 NumTextChanges = 0;
 		float SavedFlushBudget = 0.f;
 		float SavedFlushBudgetFrameFraction = 0.f;
 		bool bFlushBudgetChanged = false;
@@ -80,8 +86,11 @@ namespace UE::WidgetFinderTests::FlushOrder
 				return false;
 			}
 
-			SavedFlushBudget = Budget->GetFloat();
-			SavedFlushBudgetFrameFraction = FrameFractionVariable->GetFloat();
+			if (!bFlushBudgetChanged)
+			{
+				SavedFlushBudget = Budget->GetFloat();
+				SavedFlushBudgetFrameFraction = FrameFractionVariable->GetFloat();
+			}
 			Budget->SetWithCurrentPriority(BudgetSeconds);
 			FrameFractionVariable->SetWithCurrentPriority(FrameFraction);
 			bFlushBudgetChanged = true;
@@ -130,6 +139,15 @@ namespace UE::WidgetFinderTests::FlushOrder
 			ChangedByRead.Reset();
 			Reader.Reset();
 			IgnoredParent.Reset();
+			ClosedContent.Reset();
+			MovedBox.Reset();
+			IdTaker.Reset();
+			NewParent.Reset();
+			if (ClosedWindow.IsValid())
+			{
+				ClosedWindow->RequestDestroyWindow();
+				ClosedWindow.Reset();
+			}
 			Wrapper.Reset();
 			MovedLabel.Reset();
 			Box.Reset();
@@ -405,6 +423,144 @@ namespace UE::WidgetFinderTests::FlushOrder
 				{
 					ASSERT_THAT(IsTrue(WaitingAfterFirstRead < NumKnownLabels / 2,
 						*FString::Printf(TEXT("The flush that read one label read most of them (%d of %d still wait)"), WaitingAfterFirstRead, NumKnownLabels)));
+				});
+		}
+
+		/**
+		 * A window closes while its content stays alive, and every flush spends its budget on a changing label.
+		 * Only the reconcile sweep notices the closed content, so it must run after such flushes too.
+		 */
+		TEST_METHOD(WindowClosedWhileEveryFlushIsCutShort_LeavesItsContentDetached)
+		{
+			if (SkipWithoutPainting(*TestRunner))
+			{
+				return;
+			}
+
+			TestCommandBuilder
+				.Do([this]()
+				{
+					ClosedContent = SNew(SBox)
+						[
+							SNew(STextBlock).Text(FText::FromString(TEXT("WFClosedLabel")))
+						];
+					ClosedWindow = SNew(SWindow)
+						.Title(FText::FromString(FlushOrderWindowTitle))
+						.ClientSize(FVector2f(200.f, 100.f))
+						[
+							ClosedContent.ToSharedRef()
+						];
+					FSlateApplication::Get().AddWindow(ClosedWindow.ToSharedRef());
+				})
+				.Until([]()
+				{
+					TickSlate();
+					return Count(TEXT("text(WFKnownBefore)")) == NumKnownLabels && Count(TEXT("and(text(WFClosedLabel), detached(false))")) == 1;
+				}, FTimespan::FromSeconds(10.0))
+				.Then([this]()
+				{
+					ASSERT_THAT(IsTrue(SetFlushBudget(OneRowBudgetSeconds, 0.f), TEXT("The flush budget variables exist")));
+
+					// Before the close, so no flush with budget to spare comes between the two.
+					KnownLabels[0]->SetText(FText::AsNumber(++NumTextChanges));
+					ClosedWindow->RequestDestroyWindow();
+					ClosedWindow.Reset();
+				})
+				.Until([this]()
+				{
+					// One label is enough: the flush that reads it is cut short.
+					KnownLabels[0]->SetText(FText::AsNumber(++NumTextChanges));
+					TickSlate();
+					return RunQuery(TEXT("and(text(WFClosedLabel), detached(true))")).TotalMatchCount == 1;
+				}, FTimespan::FromSeconds(60.0))
+				.Then([this]()
+				{
+					// Not scoped to the window, which the label has left.
+					ASSERT_THAT(AreEqual(0, RunQuery(TEXT("and(text(WFClosedLabel), detached(false))")).TotalMatchCount, TEXT("No row says the closed label is still attached")));
+				});
+		}
+
+		/**
+		 * A stored box moves to another parent and waits behind the labels. Meanwhile another box takes its old
+		 * id, then dies. The moved box must still be read as moved, or its image keeps the old parent.
+		 * An image, since a text block reports itself when laid out again.
+		 */
+		TEST_METHOD(OldIdTakenAndFreedWhileMovedWidgetWaits_ChildrenFollowTheMove)
+		{
+			if (SkipWithoutPainting(*TestRunner))
+			{
+				return;
+			}
+
+			TestCommandBuilder
+				.Do([this]()
+				{
+					// Sized, since an empty image would not paint and so have no row.
+					MovedBox = SNew(SBox)
+						.WidthOverride(16.f)
+						.HeightOverride(16.f)
+						[
+							SNew(SImage).AddMetaData<FTagMetaData>(TEXT("WFMovedChild"))
+						];
+					NewParent = SNew(SHorizontalBox).AddMetaData<FTagMetaData>(TEXT("WFNewParent"))
+						+ SHorizontalBox::Slot().AutoWidth()
+						[
+							SNew(STextBlock).Text(FText::FromString(TEXT("WFNewSibling")))
+						];
+					Box->AddSlot().AutoHeight()[MovedBox.ToSharedRef()];
+					Box->AddSlot().AutoHeight()[NewParent.ToSharedRef()];
+				})
+				.Until([]()
+				{
+					TickSlate();
+					return Count(TEXT("text(WFKnownBefore)")) == NumKnownLabels
+						&& Count(TEXT("and(tag(WFMovedChild), not(under(tag(WFNewParent))))")) == 1
+						&& Count(TEXT("text(WFNewSibling)")) == 1;
+				}, FTimespan::FromSeconds(10.0))
+				.Then([this]()
+				{
+					ASSERT_THAT(IsTrue(SetFlushBudget(OneRowBudgetSeconds, 0.f), TEXT("The flush budget variables exist")));
+
+					// First, so the moved box waits behind them.
+					SetKnownLabelsText(TEXT("WFKnownAfter"));
+					Box->RemoveSlot(MovedBox.ToSharedRef());
+					NewParent->AddSlot().AutoWidth()[MovedBox.ToSharedRef()];
+
+					// The only box left under the same parent, so it gets the id the moved one had.
+					IdTaker = SNew(SBox)
+						[
+							SNew(STextBlock).Text(FText::FromString(TEXT("WFIdTaker")))
+						];
+					Box->AddSlot().AutoHeight()[IdTaker.ToSharedRef()];
+				})
+				.Until([]()
+				{
+					TickSlate();
+					return Count(TEXT("text(WFIdTaker)")) == 1;
+				}, FTimespan::FromSeconds(60.0))
+				.Then([this]()
+				{
+					Box->RemoveSlot(IdTaker.ToSharedRef());
+					IdTaker.Reset();
+				})
+				.Until([]()
+				{
+					TickSlate();
+					return Count(TEXT("text(WFIdTaker)")) == 0;
+				}, FTimespan::FromSeconds(60.0))
+				.Then([this]()
+				{
+					ASSERT_THAT(IsTrue(Count(TEXT("text(WFKnownBefore)")) > 0, TEXT("The moved box still waits behind a label once its old id is free")));
+					ASSERT_THAT(IsTrue(SetFlushBudget(UnlimitedBudgetSeconds, 0.f), TEXT("The flush budget variables exist")));
+				})
+				.Until([]()
+				{
+					TickSlate();
+					return Count(TEXT("text(WFKnownAfter)")) == NumKnownLabels;
+				}, FTimespan::FromSeconds(10.0))
+				.Then([this]()
+				{
+					ASSERT_THAT(AreEqual(1, Count(TEXT("and(tag(WFMovedChild), under(tag(WFNewParent)))")), TEXT("The moved image is stored under its new parent")));
 				});
 		}
 	};

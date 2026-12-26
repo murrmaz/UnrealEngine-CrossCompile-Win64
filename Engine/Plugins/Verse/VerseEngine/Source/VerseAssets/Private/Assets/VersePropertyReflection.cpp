@@ -58,7 +58,7 @@ namespace IPropertyReflection
 	FAutoConsoleVariableRef CVarLoadCacheHitsForCook(
 		TEXT("Valkyrie.AssetReflection.LoadCacheHitsForCook"),
 		bLoadCacheHitsForCook,
-		TEXT("In a cook, start loading the assets a reflector preloads even on an asset reflection cache hit, so the cook cooks them. The load is not waited on.")
+		TEXT("In a cook other than a DLC plugin cook, start loading the assets a reflector preloads even on an asset reflection cache hit, so the cook cooks them. The load is not waited on.")
 	);
 
 
@@ -874,14 +874,18 @@ namespace IPropertyReflection
 			{
 				Output.PreloadAsset(Input.Asset.Data);
 			}
-			else if (bPreloadAsset && bLoadCacheHitsForCook && IsRunningCookCommandlet())
+			else if (bPreloadAsset)
 			{
-				// The preload makes the asset a startup package the cook saves. The cook flushes loads before collecting
-				// startup packages, so this load is not waited on.
-				const FString PackageName = Input.Asset.Data.PackageName.ToString();
-				if (!FindPackage(nullptr, *PackageName))
+				const bool bCookRequested = Output.RequestCook(Input.Asset.Data);
+				if (!bCookRequested && bLoadCacheHitsForCook && IsRunningCookCommandlet())
 				{
-					LoadPackageAsync(PackageName);
+					// A cache hit skips the preload; outside a DLC plugin cook, start loading so the asset cooks as a startup package.
+					// Not waited on: the cook flushes loads before collecting startup packages.
+					const FString PackageName = Input.Asset.Data.PackageName.ToString();
+					if (!FindPackage(nullptr, *PackageName))
+					{
+						LoadPackageAsync(PackageName);
+					}
 				}
 			}
 		}

@@ -320,14 +320,30 @@ public:
 	* Register Basic LOD Settings for this platform
 	*/
 	virtual void RegisterTextureLODSettings(const class UTextureLODSettings* InTextureLODSettings) = 0;
+#else
+	/**
+	 * Sets the static mesh LOD settings that GetStaticMeshLODSettings returns, or clears them with null. Called by
+	 * FStaticMeshLODSettingsRegistration (MeshBuild), which owns them; use that class instead of calling this.
+	 *
+	 * The platform keeps only the pointer, and has to be cleared before new settings are set. Not synchronized with
+	 * GetStaticMeshLODSettings. Several target platforms can share one ITargetPlatformSettings, such as a console's game and
+	 * client platforms, and then they share the LOD settings too.
+	 */
+	virtual void RegisterStaticMeshLODSettings(const class FStaticMeshLODSettings* InStaticMeshLODSettings) = 0;
+
+	/** Gets what RegisterStaticMeshLODSettings set, or null. */
+	virtual const class FStaticMeshLODSettings* GetRegisteredStaticMeshLODSettings() const = 0;
+#endif
 
 	/**
 	 * Gets the static mesh LOD settings used by this platform.
 	 *
+	 * With Engine, each platform reads its own from its config. Without Engine, they are the settings that an
+	 * FStaticMeshLODSettingsRegistration (MeshBuild) holds, and it is a fatal error to call this when there are none.
+	 *
 	 * @return A static mesh LOD settings structure.
 	 */
 	virtual const class FStaticMeshLODSettings& GetStaticMeshLODSettings() const = 0;
-#endif
 
 	/**
 	 * Checks whether this platform is the platform that's currently running.

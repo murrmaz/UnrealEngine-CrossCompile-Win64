@@ -17,8 +17,8 @@
 #include "Misc/ScopeExit.h"
 #include "Rendering/NaniteResources.h"
 #include "StaticMeshAttributes.h"
-#include "StaticMeshBuild/StaticMeshBuildEvents.h"
 #include "StaticMeshCompiler.h"
+#include "StaticMeshDerivedData.h"
 #include "StaticMeshDescription.h"
 #include "StaticMeshEditorData.h"
 #include "StaticMeshNaniteBuildData.h"
@@ -132,7 +132,7 @@ UStaticMesh* CreateTestGridStaticMesh(int32 NumQuadsPerSide)
 FIoHash TestStreamingCacheIdentity(FAutomationTestBase& Test, const TCHAR* What, UStaticMesh& StaticMesh, const UE::DerivedData::FCacheKey& NaniteMeshKey)
 {
 	const FStaticMeshRenderData& RenderData = *StaticMesh.GetRenderData();
-	const FStaticMeshRenderDataBuildData* BuildData = StaticMesh.GetPartial<FStaticMeshBuildEvents>().FindBuildData(RenderData);
+	const FStaticMeshRenderDataBuildData* BuildData = StaticMesh.GetPartial<FStaticMeshDerivedData>().FindBuildData(RenderData);
 	if (!Test.TestNotNull(FString::Printf(TEXT("%s: the running render data has build data"), What), BuildData))
 	{
 		return FIoHash::Zero;
@@ -188,7 +188,7 @@ bool FStaticMeshNaniteCacheRecordTest::RunTest(const FString& Parameters)
 	StaticMesh->GetNaniteSettings().GenerateFallback = ENaniteGenerateFallback::Enabled;
 	auto TestFallbackSetting = [this, StaticMesh](const TCHAR* What)
 	{
-		const FStaticMeshRenderDataBuildData* BuildData = StaticMesh->GetPartial<FStaticMeshBuildEvents>().FindBuildData(*StaticMesh->GetRenderData());
+		const FStaticMeshRenderDataBuildData* BuildData = StaticMesh->GetPartial<FStaticMeshDerivedData>().FindBuildData(*StaticMesh->GetRenderData());
 		TestTrue(FString::Printf(TEXT("%s: the build data has the mesh's fallback setting"), What), BuildData && BuildData->NaniteBuildData->bForceGenerateNaniteFallbackMesh);
 	};
 
@@ -205,7 +205,7 @@ bool FStaticMeshNaniteCacheRecordTest::RunTest(const FString& Parameters)
 	const int32 FirstNumPages = FirstResources->PageStreamingStates.Num();
 	const FBoxSphereBounds3f FirstMeshBounds = FirstResources->MeshBounds;
 	const int32 FirstLOD0Triangles = StaticMesh->GetRenderData()->LODResources[0].GetNumTriangles();
-	const FString FirstDerivedDataKey = StaticMesh->GetPartial<FStaticMeshBuildEvents>().GetRenderDataDerivedDataKey();
+	const FString FirstDerivedDataKey = StaticMesh->GetPartial<FStaticMeshDerivedData>().GetRenderDataDerivedDataKey();
 	const FIoHash FirstStreamingRawHash = TestStreamingCacheIdentity(*this, TEXT("First build"), *StaticMesh, NaniteMeshKey);
 	TestFallbackSetting(TEXT("First build"));
 
@@ -250,7 +250,7 @@ bool FStaticMeshNaniteCacheRecordTest::RunTest(const FString& Parameters)
 		UTEST_TRUE(TEXT("NaniteMesh key is unchanged by LOD reduction settings"), KeyAfterLODChange == NaniteMeshKey);
 
 		BuildAndWait(StaticMesh);
-		UTEST_TRUE(TEXT("Monolithic derived data key changed with the added LOD"), StaticMesh->GetPartial<FStaticMeshBuildEvents>().GetRenderDataDerivedDataKey() != FirstDerivedDataKey);
+		UTEST_TRUE(TEXT("Monolithic derived data key changed with the added LOD"), StaticMesh->GetPartial<FStaticMeshDerivedData>().GetRenderDataDerivedDataKey() != FirstDerivedDataKey);
 
 		// The Nanite outputs were reused from the record across the monolithic key change.
 		const Nanite::FResources* ThirdResources = StaticMesh->GetRenderData()->GetNaniteResources();

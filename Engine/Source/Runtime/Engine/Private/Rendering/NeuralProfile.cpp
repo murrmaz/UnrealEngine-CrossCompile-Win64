@@ -6,7 +6,6 @@
 #include "DataDrivenShaderPlatformInfo.h"
 #include "Materials/MaterialProfileType.h"
 #include "Math/Float16.h"
-#include "Rendering/BurleyNormalizedSSS.h"
 #include "EngineModule.h"
 #include "RenderTargetPool.h"
 #include "PixelShaderUtils.h"

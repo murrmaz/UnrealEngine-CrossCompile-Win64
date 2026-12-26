@@ -4,6 +4,16 @@ The mesh build without Engine, for the editor and for cookers that don't link En
 skinned meshes later: the skeletal mesh builder moves here the same way as the static one.
 
 ## What it holds
+- `FStaticMeshSourceModel` (Public/Engine/StaticMeshSourceData.h) and `FStaticMeshEditorData` (StaticMeshEditorData.h,
+  editor-only data): the source models a static mesh is built from, and the UStaticMesh partial that holds them with the
+  functions that read and write them and their mesh descriptions. Both keep their /Script/Engine paths and their include
+  paths from Engine; Engine links this module publicly where editor-only data is built, so the modules that include
+  them under WITH_EDITOR or WITH_EDITORONLY_DATA reach them through Engine. The source model's bulk data class,
+  `UStaticMeshDescriptionBulkData`, and its build settings, `FMeshBuildSettings`, are in RenderAssets, because cooked
+  meshes and games name them. Tests/StaticMeshSourceModelTests.cpp covers them.
+- `UE::StaticMesh::PutMeshDescriptionCacheRecord` (StaticMeshDescriptionCache.h, editor only): the content-addressed
+  cache record of a source model's committed mesh description, and the r.StaticMesh.PutMeshDescriptionInDDC console
+  variable that turns it on.
 - `IEditorMeshBuilderProvider` (Public/Editor): the interface Engine calls to build mesh render data. MeshBuilder
   implements it and registers it when it starts; `GetEditorMeshBuilderProvider` loads MeshBuilder by name if no
   provider is set.
@@ -49,6 +59,9 @@ skinned meshes later: the skeletal mesh builder moves here the same way as the s
   Tests/NaniteMeshDataSectionTests.cpp copies and moves sections without it.
 
 ## Not here yet
+The source model functions that need Engine stay there as UStaticMesh partials: FStaticMeshSourceModelFunctions
+(IStaticMeshEditorExtension) and FStaticMeshEngineData's custom LOD, LOD generation and vertex color functions, which
+use the default material and MeshUtilities.
 The derived data key and the render data cache still take UStaticMesh and FStaticMeshRenderData, which are in Engine.
 They move here after those types move to RenderAssets. SerializeNaniteSettingsForDDC (Engine's EngineTypes.h) reads
 the displacement textures' source ids, which are in RenderCooker. The static and skeletal mesh builders are still in
@@ -56,9 +69,9 @@ MeshBuilder.
 IMeshReduction::ReduceSkeletalMesh still takes a USkeletalMesh and an ITargetPlatform, which it only forward-declares.
 
 ## Dependencies
-Core, MeshDescription and RenderAssets (public); CoreUObject, StaticMeshDescription, TargetPlatform, nvTriStrip and
-ForsythTriOptimizer (private), plus DerivedDataCache (private, editor only). It doesn't depend on Engine or
-MeshBuilder. Engine depends on it where editor-only data is built; MeshBuilder depends on it publicly, so game targets
-that reach MeshBuilder's include path see its headers too.
+Core, CoreUObject, MeshDescription, RenderAssets and StaticMeshDescription (public); RawMesh, TargetPlatform, nvTriStrip
+and ForsythTriOptimizer (private); DerivedDataCache (public include path, private dependency in editor builds). It
+doesn't depend on Engine or MeshBuilder. Engine depends on it publicly where editor-only data is built; MeshBuilder
+depends on it publicly, so game targets that reach MeshBuilder's include path see its headers too.
 The target platform settings and controls modules that hold an FStaticMeshLODSettings depend on it where they compile
 against Engine.

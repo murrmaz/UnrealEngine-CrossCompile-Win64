@@ -4,11 +4,11 @@
 #include "StaticMeshBuild/StaticMeshDerivedDataKey.h"
 
 #include "Engine/StaticMesh.h"
-#include "Engine/StaticMeshSourceData.h"
 #include "EngineLogs.h"
 #include "MeshDescription.h"
 #include "Modules/ModuleManager.h"
 #include "RenderUtils.h"
+#include "StaticMeshBuild/StaticMeshBuildEvents.h"
 #include "StaticMeshResources.h"
 #include "UObject/DevObjectVersion.h"
 
@@ -17,6 +17,7 @@
 #include "DerivedDataCacheKey.h"
 #include "DerivedDataCacheKeyBuilder.h"
 #include "Editor/IEditorMeshBuilderProvider.h"
+#include "Engine/StaticMeshSourceData.h"
 #include "IndexBufferOptimization.h"
 #include "Interfaces/ITargetPlatform.h"
 #include "MeshUtilitiesCommon.h"
@@ -256,19 +257,19 @@ static void AppendNaniteMeshKeyInputs(UE::DerivedData::FCacheKeyBuilder& Key, co
 }
 
 // Diagnostic salt used by determinism-investigation tools (DumpNaniteFingerprint -Iterations).
-// Set/cleared via UStaticMesh::SetDiagnosticDDCKeySalt; sequential set->build->wait usage means
+// Set/cleared via UE::StaticMesh::SetDiagnosticDDCKeySalt; sequential set->build->wait usage means
 // no concurrent access in practice, so a plain file-scope FString is sufficient. Folded into BOTH
 // the outer StaticMesh render-data key (BuildStaticMeshDerivedDataKeySuffix) and the separate
 // Nanite mesh cache key (TryMakeNaniteMeshCacheKey) so a salted iteration misses both records and
 // actually reruns the Nanite builder rather than reloading identical cached Nanite output.
 static FString GDiagnosticStaticMeshDDCKeySalt;
 
-void UStaticMesh::SetDiagnosticDDCKeySalt(FStringView Salt)
+void UE::StaticMesh::SetDiagnosticDDCKeySalt(FStringView Salt)
 {
 	GDiagnosticStaticMeshDDCKeySalt = FString(Salt);
 }
 
-FString UStaticMesh::GetDiagnosticDDCKeySalt()
+FString UE::StaticMesh::GetDiagnosticDDCKeySalt()
 {
 	return GDiagnosticStaticMeshDDCKeySalt;
 }

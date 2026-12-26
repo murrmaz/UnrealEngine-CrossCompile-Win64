@@ -9,7 +9,6 @@
 
 #include "StaticMeshRenderResources.generated.h"
 
-class FArchive;
 class FStaticMeshRenderData;
 struct FStaticMeshRayTracingProxy;
 
@@ -20,24 +19,36 @@ class UStaticMeshRenderResources : public UInterface
 };
 
 /**
- * The work on a static mesh's render data that needs more than RenderAssets: its serialization with the streamed and inlined data
- * representations, and the render resources and vertex factories of its LODs, its Nanite data and its ray tracing proxy. A partial of
- * UStaticMesh implements it, and UStaticMesh reaches it with Cast<IStaticMeshRenderResources>(Mesh). Every call is about render data
- * of that mesh: the running one or one it cached for a cook platform.
+ * The render resources of a static mesh's render data that need more than RenderAssets: the vertex factories of its LODs and of its
+ * ray tracing proxy, and its Nanite resources. A partial of UStaticMesh implements it, and FStaticMeshRenderData reaches it with
+ * Cast<IStaticMeshRenderResources>(Mesh). Every call is about render data of that mesh: the running one or one it cached for a cook
+ * platform. Without the partial, the render data has its buffers only.
  */
 class IStaticMeshRenderResources
 {
 	GENERATED_BODY()
 
 public:
-	/** Serializes the mesh's render data. bCooked: the archive holds cooked data. */
-	virtual void SerializeRenderData(FStaticMeshRenderData& RenderData, FArchive& Ar, bool bCooked) = 0;
+	/**
+	 * Initializes the vertex factories of the render data's LODs, making them on first use, and its Nanite resources.
+	 * FStaticMeshRenderData::InitResources calls it on the game thread, after the LOD buffers and before the ray tracing proxy's LODs.
+	 */
+	virtual void InitLODRenderResources(FStaticMeshRenderData& RenderData) = 0;
 
-	/** Initializes the render data's render resources on the game thread, making its vertex factories on first use. */
-	virtual void InitRenderResources(FStaticMeshRenderData& RenderData) = 0;
+	/**
+	 * Initializes the vertex factories of the ray tracing proxy's own LODs, making them on first use; nothing when the proxy uses the
+	 * rendering LODs. FStaticMeshRenderData::InitResources calls it after it initializes the proxy's LODs.
+	 */
+	virtual void InitRayTracingProxyRenderResources(FStaticMeshRenderData& RenderData) = 0;
 
-	/** Releases the render data's render resources. Its vertex factories are released, not freed. */
-	virtual void ReleaseRenderResources(FStaticMeshRenderData& RenderData) = 0;
+	/**
+	 * Releases the vertex factories of the ray tracing proxy and of the LODs, which are not freed. FStaticMeshRenderData::ReleaseResources
+	 * calls it first, before it releases the buffers they read.
+	 */
+	virtual void ReleaseVertexFactoryResources(FStaticMeshRenderData& RenderData) = 0;
+
+	/** Releases the Nanite resources. FStaticMeshRenderData::ReleaseResources calls it last, after the ray tracing geometry group. */
+	virtual void ReleaseNaniteRenderResources(FStaticMeshRenderData& RenderData) = 0;
 
 	/** Frees the vertex factories of the render data and of its ray tracing proxy, once the render data is released. */
 	virtual void FreeVertexFactories(FStaticMeshRenderData& RenderData) = 0;

@@ -7,7 +7,7 @@
 #include "Rendering/ToonProfileAtlas.h"
 
 /**
- * Drive the Engine-owned material profile atlases. Profile changes reach the atlases through render commands enqueued
+ * Drive the material profile atlases. Profile changes reach the atlases through render commands enqueued
  * by the profile assets, which run before the scope opens, so the phase alone sees every change.
  */
 

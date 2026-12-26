@@ -4,6 +4,7 @@
 #pragma once
 
 #include "Engine/Texture2D.h"
+#include "RenderUtils.h"
 #include "RHIFwd.h"
 
 #include "MeshPaintVirtualTexture.generated.h"
@@ -47,8 +48,6 @@ private:
 
 namespace MeshPaintVirtualTexture
 {
-	/** Returns per platform support of mesh paint virtual textures. */
-	ENGINE_API bool IsSupported(EShaderPlatform InShaderPlatform);
 	/** Returns per target platform support of mesh paint virtual textures. (This combines the ShaderPlatform results for a TargetPlatform). */
 	ENGINE_API bool IsSupported(ITargetPlatform const* InTargetPlatform);
 

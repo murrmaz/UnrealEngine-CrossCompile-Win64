@@ -13,7 +13,7 @@ using UnrealBuildTool.XcodeProjectXcconfig;
 namespace UnrealBuildTool.Tests;
 
 /// <summary>
-/// Tests for the root folders that the global environment of a target sets, for the debugger source maps and the PGO path translations that hold them, and for the lld-link and pdb strip checks of VCToolChain
+/// Tests for the root folders that the global environment of a target sets, for the debugger source maps and the PGO path translations that hold them, and for the lld-link and pdb strip checks and the link timing argument of VCToolChain
 /// </summary>
 [TestClass]
 public class UEToolChainTests
@@ -234,6 +234,100 @@ public class UEToolChainTests
 	public void NoStripActionForLibraryNoStripOrRadLinker(bool isBuildingLibrary, bool stripPrivateSymbols, bool allowRadLinker)
 	{
 		Assert.IsFalse(VCToolChain.NeedsPdbStripAction(CreateDebugInfoLinkEnvironment(isBuildingLibrary), false, stripPrivateSymbols, WindowsCompiler.EpicClang, allowRadLinker));
+	}
+
+	/// <summary>
+	/// Checks that the link timing argument of a non-library link of a Clang, EpicClang, ClangCustom or Intel target is /time without radlink and rad object files, and /time+ with radlink, without and with rad object files
+	/// </summary>
+	/// <param name="compiler">Compiler of the target</param>
+	/// <param name="allowRadLinker">Whether the target links with radlink</param>
+	/// <param name="allowRadObj">Whether the target writes rad object files</param>
+	/// <param name="expected">Expected argument</param>
+	[TestMethod]
+	[DataRow(WindowsCompiler.Clang, false, false, "/time")]
+	[DataRow(WindowsCompiler.Clang, true, false, "/time+")]
+	[DataRow(WindowsCompiler.Clang, true, true, "/time+")]
+	[DataRow(WindowsCompiler.EpicClang, false, false, "/time")]
+	[DataRow(WindowsCompiler.EpicClang, true, false, "/time+")]
+	[DataRow(WindowsCompiler.EpicClang, true, true, "/time+")]
+	[DataRow(WindowsCompiler.ClangCustom, false, false, "/time")]
+	[DataRow(WindowsCompiler.ClangCustom, true, false, "/time+")]
+	[DataRow(WindowsCompiler.ClangCustom, true, true, "/time+")]
+	[DataRow(WindowsCompiler.Intel, false, false, "/time")]
+	[DataRow(WindowsCompiler.Intel, true, false, "/time+")]
+	[DataRow(WindowsCompiler.Intel, true, true, "/time+")]
+	public void ClangLinkTimingIsTimeForLldLinkAndTimePlusForRadLink(WindowsCompiler compiler, bool allowRadLinker, bool allowRadObj, string expected)
+	{
+		Assert.AreEqual(expected, VCToolChain.GetLinkTimingArgument(compiler, allowRadLinker, allowRadObj, false));
+	}
+
+	/// <summary>
+	/// Regression guard: checks that the link timing argument of a non-library link without rad object files of a VisualStudio2022 or VisualStudio2026 target is /time+ with and without radlink, and that a Default target has none
+	/// </summary>
+	/// <param name="compiler">Compiler of the target</param>
+	/// <param name="allowRadLinker">Whether the target links with radlink</param>
+	/// <param name="expected">Expected argument, or null for none</param>
+	[TestMethod]
+	[DataRow(WindowsCompiler.Default, false, null)]
+	[DataRow(WindowsCompiler.Default, true, null)]
+	[DataRow(WindowsCompiler.VisualStudio2022, false, "/time+")]
+	[DataRow(WindowsCompiler.VisualStudio2022, true, "/time+")]
+	[DataRow(WindowsCompiler.VisualStudio2026, false, "/time+")]
+	[DataRow(WindowsCompiler.VisualStudio2026, true, "/time+")]
+	public void MsvcLinkTimingIsTimePlusAndDefaultHasNone(WindowsCompiler compiler, bool allowRadLinker, string? expected)
+	{
+		Assert.AreEqual(expected, VCToolChain.GetLinkTimingArgument(compiler, allowRadLinker, false, false));
+	}
+
+	/// <summary>
+	/// Regression guard: checks that a library link of a Clang, EpicClang, ClangCustom or Intel target has no link timing argument, without radlink and rad object files and with both
+	/// </summary>
+	/// <param name="compiler">Compiler of the target</param>
+	/// <param name="allowRadLinker">Whether the target links with radlink</param>
+	/// <param name="allowRadObj">Whether the target writes rad object files</param>
+	[TestMethod]
+	[DataRow(WindowsCompiler.Clang, false, false)]
+	[DataRow(WindowsCompiler.Clang, true, true)]
+	[DataRow(WindowsCompiler.EpicClang, false, false)]
+	[DataRow(WindowsCompiler.EpicClang, true, true)]
+	[DataRow(WindowsCompiler.ClangCustom, false, false)]
+	[DataRow(WindowsCompiler.ClangCustom, true, true)]
+	[DataRow(WindowsCompiler.Intel, false, false)]
+	[DataRow(WindowsCompiler.Intel, true, true)]
+	public void ClangLibraryLinkHasNoTimingArgument(WindowsCompiler compiler, bool allowRadLinker, bool allowRadObj)
+	{
+		Assert.IsNull(VCToolChain.GetLinkTimingArgument(compiler, allowRadLinker, allowRadObj, true));
+	}
+
+	/// <summary>
+	/// Checks that a library link of a VisualStudio2022 or VisualStudio2026 target with radlink and rad object files has no link timing argument
+	/// </summary>
+	/// <param name="compiler">Compiler of the target</param>
+	[TestMethod]
+	[DataRow(WindowsCompiler.VisualStudio2022)]
+	[DataRow(WindowsCompiler.VisualStudio2026)]
+	public void MsvcLibraryLinkWithRadObjHasNoTimingArgument(WindowsCompiler compiler)
+	{
+		Assert.IsNull(VCToolChain.GetLinkTimingArgument(compiler, true, true, true));
+	}
+
+	/// <summary>
+	/// Regression guard: checks that the link timing argument of a VisualStudio2022 or VisualStudio2026 target is /time+ for a library link without rad object files, with and without radlink, and for a non-library link with radlink and rad object files
+	/// </summary>
+	/// <param name="compiler">Compiler of the target</param>
+	/// <param name="allowRadLinker">Whether the target links with radlink</param>
+	/// <param name="allowRadObj">Whether the target writes rad object files</param>
+	/// <param name="isLibrary">Whether the link builds a static library or an import library</param>
+	[TestMethod]
+	[DataRow(WindowsCompiler.VisualStudio2022, false, false, true)]
+	[DataRow(WindowsCompiler.VisualStudio2022, true, false, true)]
+	[DataRow(WindowsCompiler.VisualStudio2022, true, true, false)]
+	[DataRow(WindowsCompiler.VisualStudio2026, false, false, true)]
+	[DataRow(WindowsCompiler.VisualStudio2026, true, false, true)]
+	[DataRow(WindowsCompiler.VisualStudio2026, true, true, false)]
+	public void MsvcLinkTimingIsTimePlusUnlessLibraryWithRadObj(WindowsCompiler compiler, bool allowRadLinker, bool allowRadObj, bool isLibrary)
+	{
+		Assert.AreEqual("/time+", VCToolChain.GetLinkTimingArgument(compiler, allowRadLinker, allowRadObj, isLibrary));
 	}
 
 	/// <summary>

@@ -7,6 +7,7 @@
 #include "MaterialValueType.h"
 #include "MIR/MIREmitter.h"
 #include "Materials/Translation/MaterialEmitter.h"
+#include "Materials/Translation/MaterialTextureKindTranslation.h"
 #include "VT/RuntimeVirtualTextureEnum.h"
 
 #define UE_API ENGINE_API
@@ -22,31 +23,6 @@ struct FMaterialCacheTagLayout;
 
 namespace MaterialTranslation
 {
-
-struct FRuntimeVirtualTextureSampleParams
-{
-	// Name of the texture parameter, or None for a texture that isn't a parameter.
-	FName Name;
-
-	// The texture sampled, with the content and page table packing it was made with.
-	URuntimeVirtualTexture* Texture = nullptr;
-	ERuntimeVirtualTextureMaterialType MaterialType = ERuntimeVirtualTextureMaterialType::BaseColor;
-	bool bSinglePhysicalSpace = true;
-
-	// The UV sampled at, or the absolute world position (double3) when bWorldPosition is set.
-	MIR::FValueRef Coordinates;
-	bool bWorldPosition = false;
-
-	FMaterialEmitter::FTextureSampleMip Mip;
-
-	// Whether the derivatives of Mip are those of the world position rather than of the UV.
-	bool bWorldDerivatives = false;
-
-	ESamplerSourceMode SamplerSourceMode = SSM_Clamp_WorldGroupSettings;
-	bool bEnableFeedback = true;
-};
-
-inline constexpr int32 NumRuntimeVirtualTextureSampleValues = 8;
 
 struct FMaterialCacheSampleParams
 {

@@ -78,7 +78,7 @@ namespace UE::WidgetFinder::Private
 		static TAutoConsoleVariable<int32> CVarReconcileEveryNFlushes(
 			TEXT("WidgetFinder.ReconcileEveryNFlushes"),
 			5,
-			TEXT("Widget Finder cache flushes between two reconcile sweeps (detached state, orphan rows, undiscovered widgets). Lower catches drift sooner at a linear cost per sweep."),
+			TEXT("Widget Finder cache flushes between two reconcile sweeps (detached state, orphan rows, undiscovered widgets), at least that many flush intervals apart. Lower catches drift sooner at a linear cost per sweep."),
 			ECVF_Default);
 
 		static int32 GetReconcileEveryNFlushes()
@@ -269,20 +269,22 @@ namespace UE::WidgetFinder::Private
 		bStructuralSinceReconcile |= bStructural;
 
 		// After ProcessDirty and PruneDead, so LiveById already reflects this flush's adds and removes.
-		// Not after a cut-short flush: the sweeps compare the store against the live tree, which the still-pending
-		// widgets would make disagree, and they run again once the backlog has drained.
+		// After a cut-short flush too: a UI that changes faster than the budget reads it leaves no other kind.
+		// The time check keeps the sweeps at their usual rate while a backlog flushes every frame.
 		bool bSwept = false;
-		if (!bBudgetExhausted && ++FlushesSinceReconcile >= UE::WidgetFinder::Private::Cache::GetReconcileEveryNFlushes())
+		const int32 ReconcileEveryNFlushes = UE::WidgetFinder::Private::Cache::GetReconcileEveryNFlushes();
+		const double ReconcileIntervalSeconds = ReconcileEveryNFlushes * UE::WidgetFinder::Private::Cache::GetFlushIntervalSeconds();
+		++FlushesSinceReconcile;
+		if (FlushesSinceReconcile >= ReconcileEveryNFlushes && Now - LastReconcileSeconds >= ReconcileIntervalSeconds)
 		{
 			FlushesSinceReconcile = 0;
+			LastReconcileSeconds = Now;
 
-			// First, so both sweeps below read a clean map. PruneDead alone cannot keep it so: it returns early
-			// when nothing expired, and a widget replaced by another of the same id expires no LiveById entry.
+			// First, so the sweeps below read a clean map: PruneDead only cleans it when a widget died.
 			SweepKnown();
 
-			// Widgets that left or rejoined the visible tree, or changed enabled or hovered state while not
-			// painting, with no per-widget event. Deliberately NOT folded into bSwept: it only enqueues, so nothing
-			// is stored this cycle and the next flush's ProcessDirty re-extracts and broadcasts.
+			// Detached, enabled and hovered changes that no event reports. NOT folded into bSwept:
+			// it only enqueues, and ProcessDirty stores and broadcasts them later.
 			ReconcileSilentState();
 
 			// Orphan rows PruneDead cannot see. Skipping the O(N) sweep when nothing structural happened
@@ -294,9 +296,8 @@ namespace UE::WidgetFinder::Private
 			}
 
 #if WITH_SLATE_DEBUGGING
-			// So widgets that never paint or invalidate still appear without a manual Refresh.
-			// Unconditional, since a new widget carries no prior structural signal, and NOT folded into
-			// bSwept for the same enqueue-only reason as above.
+			// Widgets that never paint or invalidate. Enqueue-only as well, and unconditional:
+			// a new widget gives no structural signal.
 			DiscoverNewWidgets();
 #endif
 		}
@@ -331,6 +332,7 @@ namespace UE::WidgetFinder::Private
 		PendingChildOrder.Reset();
 		FTraitRegistry::Get().ResetWatchers();
 		FlushesSinceReconcile = 0;
+		LastReconcileSeconds = FPlatformTime::Seconds();
 		bStructuralSinceReconcile = false;
 		DB.ClearAll();
 		// Readers hold copies of the old store, so the next broadcast tells them to start over.
@@ -738,9 +740,9 @@ namespace UE::WidgetFinder::Private
 				ReleaseId(Prev->Id, Widget);
 			}
 
-			// A first-time widget or an id change moves the list's identity columns, so it is structural.
-			// Re-extracting a known widget under the same id only refreshes unshown attributes.
-			if (!bHadRow || bIdChanged)
+			// Structural when the row is new, moved, or back after another widget took its id and left it.
+			// Otherwise only unshown attributes are refreshed.
+			if (!bHadRow || bIdChanged || !LiveById.Contains(Identity.Id))
 			{
 				bStructural = true;
 			}
@@ -827,15 +829,21 @@ namespace UE::WidgetFinder::Private
 		return (Known != nullptr && Known->Widget.IsValid()) ? Known : nullptr;
 	}
 
+	bool FCache::IsWaiting(const TWeakPtr<const SWidget>& Widget) const
+	{
+		return PendingNew.Waiting.Contains(Widget) || PendingDirty.Waiting.Contains(Widget);
+	}
+
 	void FCache::SweepKnown()
 	{
-		// Two ways an entry stops describing a row, both of which gate its widget out of discovery: the widget
-		// died, leaving an address a new widget can land on and read as already known, or its id left LiveById,
-		// taken over by another widget resolving to the same one. An ignore marker names no row, so only death retires it.
+		// An entry with no row left hides its widget from discovery, or a new widget at a dead one's address.
+		// An ignore marker names no row, so only death retires it.
+		// A waiting widget keeps its entry: its read needs the old id to see that it moved, and its children with it.
 		for (TMap<const SWidget*, FKnownWidget>::TIterator It(KnownIds); It; ++It)
 		{
 			const FKnownWidget& Known = It.Value();
-			if (!Known.Widget.IsValid() || (Known.Id.IsValid() && !LiveById.Contains(Known.Id)))
+			const bool bRowGone = Known.Id.IsValid() && !LiveById.Contains(Known.Id);
+			if (!Known.Widget.IsValid() || (bRowGone && !IsWaiting(Known.Widget)))
 			{
 				It.RemoveCurrent();
 			}

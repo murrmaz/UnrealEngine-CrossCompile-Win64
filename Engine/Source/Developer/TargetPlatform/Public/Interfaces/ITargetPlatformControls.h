@@ -414,6 +414,7 @@ public:
 	 * cooked for this target).
 	 */
 	virtual bool AllowObjectsOfClass(const class UClass* Class) const = 0;
+#endif
 
 	/**
 	 * Gets the name of the mesh builder module that is responsible for
@@ -422,7 +423,6 @@ public:
 	 * @return The name of a mesh builder module.
 	 */
 	virtual FName GetMeshBuilderModuleName() const = 0;
-#endif
 
 	/**
 	 * Package a build for the given platform

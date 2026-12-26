@@ -1,0 +1,69 @@
+// Copyright Epic Games, Inc. All Rights Reserved.
+// Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
+
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "UObject/ObjectMacros.h"
+#include "UObject/Object.h"
+#include "StaticMeshSocket.generated.h"
+
+struct FPropertyChangedEvent;
+
+/** A named location on a static mesh. FStaticMeshSocketFunctions places it on a component that renders the mesh. */
+UCLASS(hidecategories=Object, hidecategories=Actor, MinimalAPI, ScriptPackage=Engine)
+class UStaticMeshSocket : public UObject
+{
+	GENERATED_UCLASS_BODY()
+
+	/** 
+	 *	Defines a named attachment location on the UStaticMesh. 
+	 *	These are set up in editor and used as a shortcut instead of specifying 
+	 *	everything explicitly to AttachComponent in the StaticMeshComponent.
+	 *	The Outer of a StaticMeshSocket should always be the UStaticMesh.
+	 */
+	UPROPERTY(Category=StaticMeshSocket, BlueprintReadOnly)
+	FName SocketName;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category=StaticMeshSocket)
+	FVector RelativeLocation;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category=StaticMeshSocket)
+	FRotator RelativeRotation;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category=StaticMeshSocket)
+	FVector RelativeScale;
+
+	UPROPERTY(EditAnywhere, AdvancedDisplay, BlueprintReadWrite, Category=StaticMeshSocket)
+	FString Tag;
+
+#if WITH_EDITORONLY_DATA
+	UPROPERTY(EditAnywhere, AdvancedDisplay, Category=StaticMeshSocket)
+	TObjectPtr<class UStaticMesh> PreviewStaticMesh;
+
+	/* Whether the socket was imported with the asset or created in the editor. Importer will remove/modify only imported socket and will not touch any editor created socket. */
+	UPROPERTY()
+	bool bSocketCreatedAtImport;
+#endif // WITH_EDITORONLY_DATA
+
+	virtual void Serialize(FArchive& Ar) override;
+
+public:
+#if WITH_EDITOR
+	/** Broadcasts a notification whenever the socket property has changed. */
+	DECLARE_EVENT_TwoParams( UStaticMeshSocket, FChangedEvent, const class UStaticMeshSocket*, const class FProperty* );
+	FChangedEvent& OnPropertyChanged() { return ChangedEvent; }
+
+	//~ Begin UObject Interface
+	virtual void PostEditChangeProperty( FPropertyChangedEvent& PropertyChangedEvent ) override;
+	//~ End UObject Interface
+
+private:
+	/** Broadcasts a notification whenever the socket property has changed. */
+	FChangedEvent ChangedEvent;
+#endif // WITH_EDITOR
+};
+
+
+

@@ -522,7 +522,7 @@ namespace UnrealBuildTool
 
 				if (target.Platform.IsInGroup(UnrealPlatformGroup.Microsoft) && manifest.Compiler != null)
 				{
-					WindowsPlatform.ValidateToolchainVersion(manifest.Compiler.Value, manifest.CompilerVersion, target.WindowsPlatform.Compiler, target.WindowsPlatform.Environment?.CompilerVersion);
+					WindowsPlatform.ValidateToolchainVersion(manifest.Compiler.Value, manifest.CompilerVersion, target.WindowsPlatform.Compiler, target.WindowsPlatform.Environment?.CompilerVersion, $"the precompiled manifest of module {Name}", engineCompilerFromReceipt: false);
 				}
 
 				// Validate the precompiled objects were not built with a newer MSVC toolchain than the one currently selected.

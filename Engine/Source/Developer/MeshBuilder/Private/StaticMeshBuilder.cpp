@@ -7,13 +7,16 @@
 #include "Components.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshSourceData.h"
-#include "IMeshReductionInterfaces.h"
+#include "HAL/LowLevelMemTracker.h"
+#include "IMeshReduction.h"
 #include "IMeshReductionManagerModule.h"
 #include "Logging/StructuredLog.h"
 #include "MeshBuild.h"
 #include "MeshDescriptionHelper.h"
 #include "Misc/ScopedSlowTask.h"
 #include "Modules/ModuleManager.h"
+#include "Nanite/NaniteMeshDataSection.h"
+#include "RenderAssetsLogs.h"
 #include "StaticMeshAttributes.h"
 #include "StaticMeshEditorData.h"
 #include "StaticMeshLODGroup.h"
@@ -23,7 +26,7 @@
 #include "Math/Bounds.h"
 #include "NaniteBuilder.h"
 #include "NaniteHelper.h"
-#include "Rendering/NaniteResources.h"
+#include "Rendering/NaniteResourceData.h"
 #include "Interfaces/ITargetPlatform.h"
 #include "RenderMath.h"
 
@@ -843,7 +846,10 @@ static bool TryFetchNaniteMeshCacheRecord(
 		// mutating the output Resources - the rebuild path needs a fresh FResources. Commit only on success.
 		Nanite::FResources Resources;
 		FMemoryReaderView Ar(ResourcesBuffer.GetView(), /*bIsPersistent=*/ true);
-		Nanite::SerializeResources(Ar, Resources, Context.StaticMesh, /*bCooked=*/ false);
+		{
+			LLM_SCOPE_BYNAME(TEXT("Nanite"));
+			Resources.Serialize(Ar, Context.StaticMesh, /*bCooked=*/ false, /*bCookStreamablePagesAsOptional=*/ false);
+		}
 
 		const bool bStreamingDataInDDC = (Resources.ResourceFlags & NANITE_RESOURCE_FLAG_STREAMING_DATA_IN_DDC) != 0;
 		if (bStreamingDataInDDC && StreamingRawHash.IsZero())
@@ -948,7 +954,10 @@ static void PutNaniteMeshCacheRecord(
 		// NOTE: Serialized after the streaming flag and hashes are set, so a fetched record
 		// arrives with the flag already in place.
 		FLargeMemoryWriter Ar(0, /*bIsPersistent=*/ true);
-		Nanite::SerializeResources(Ar, NaniteResources, Context.StaticMesh, /*bCooked=*/ false);
+		{
+			LLM_SCOPE_BYNAME(TEXT("Nanite"));
+			NaniteResources.Serialize(Ar, Context.StaticMesh, /*bCooked=*/ false, /*bCookStreamablePagesAsOptional=*/ false);
+		}
 		FValue ResourcesValue = FValue::Compress(FSharedBuffer::MakeView(Ar.GetData(), Ar.TotalSize()));
 		RecordBuilder.AddValue(UE::StaticMesh::GetNaniteResourcesValueId(), ResourcesValue);
 		EstimatedResourcesCompressedSize = uint64(ResourcesValue.GetData().GetCompressedSize() * DDCSizeToEstimateFactor);
@@ -1866,7 +1875,7 @@ bool FStaticMeshBuilder::Build(FStaticMeshRenderData& StaticMeshRenderData, cons
 	}
 
 	// Hand the accumulated asset-facing outputs to the caller; UE::StaticMesh::CacheRenderData
-	// commits them via UStaticMesh::ApplyBuildOutputs before serializing to the derived data cache.
+	// commits them to the mesh before serializing to the derived data cache.
 	if (BuildParameters.BuildOutputs)
 	{
 		*BuildParameters.BuildOutputs = MoveTemp(BuildOutputs);

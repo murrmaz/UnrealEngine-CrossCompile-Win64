@@ -20,8 +20,8 @@
 #include "Rendering/SkeletalMeshModel.h"
 #include "Rendering/SkeletalMeshRenderData.h"
 #include "RenderingThread.h"
-#include "StaticMeshBuild/StaticMeshBuildEvents.h"
 #include "StaticMeshComponentLODInfo.h"
+#include "StaticMeshDerivedData.h"
 #include "StaticMeshResources.h"
 
 namespace UE::MeshPaintingCore
@@ -611,7 +611,7 @@ namespace UE::MeshPaintingCore
 		InOutComponent.SetLODDataCount(NumLODs, NumLODs);
 		RemoveComponentInstanceVertexColors(InOutComponent);
 		SetInstanceColorDataForLOD(InOutComponent, 0, LOD0Colors);
-		InOutComponent.StaticMeshDerivedDataKey = Mesh->GetPartial<FStaticMeshBuildEvents>().GetRenderDataDerivedDataKey();
+		InOutComponent.StaticMeshDerivedDataKey = Mesh->GetPartial<FStaticMeshDerivedData>().GetRenderDataDerivedDataKey();
 
 		// The other LODs take LOD 0's colors through the nearest vertex remap, which also covers vertices LOD 0 doesn't have.
 		if (const TSharedPtr<IMeshPaintComponentAdapter> Adapter = UE::MeshPaintingCore::CreateAdapterForMesh(&InOutComponent, 0))

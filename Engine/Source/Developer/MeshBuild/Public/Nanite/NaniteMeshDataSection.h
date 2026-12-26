@@ -6,9 +6,13 @@
 #include "CoreMinimal.h"
 #include "Templates/PimplPtr.h"
 
-// The mesh sections and curve ranges the Nanite builder reads. Engine converts static and skeletal mesh sections to and
-// from these (Nanite::BuildMeshSections in NaniteResources.h). A cooked game never reads them: the built Nanite data
-// keeps only what the GPU reads.
+#define UE_API MESHBUILD_API
+
+// The mesh sections and curve ranges the Nanite builder reads. Static mesh sections convert to and from these here;
+// Engine converts skeletal mesh sections (Nanite::BuildMeshSections in NaniteResources.h). A cooked game never reads
+// them: the built Nanite data keeps only what the GPU reads.
+
+class FStaticMeshSectionArray;
 
 namespace Nanite
 {
@@ -52,7 +56,7 @@ enum class EMeshDataSectionFlags : uint32
 };
 ENUM_CLASS_FLAGS(EMeshDataSectionFlags)
 
-// Must match MAX_STATIC_TEXCOORDS; the static mesh section conversions (NaniteResources.cpp) assert it
+// Must match MAX_STATIC_TEXCOORDS; the static mesh section conversions (NaniteMeshDataSection.cpp) assert it
 #define MAX_MESH_DATA_TEXCOORDS 8
 
 #if WITH_EDITOR
@@ -94,6 +98,15 @@ public:
 	using Super::Super;
 };
 
+#if WITH_EDITORONLY_DATA
+
+// Converts static mesh sections to and from the builder's sections, copying the flags, ranges, UV densities and weights.
+// The Nanite displaced mesh also converts when it loads its cooked sections with editor-only data.
+UE_API FMeshDataSectionArray BuildMeshSections(const FStaticMeshSectionArray& InSections);
+UE_API FStaticMeshSectionArray BuildStaticMeshSections(const FMeshDataSectionArray& InSections);
+
+#endif // WITH_EDITORONLY_DATA
+
 } // namespace Nanite
 
 template <>
@@ -105,3 +118,5 @@ template <>
 struct TIsContiguousContainer<Nanite::FMeshDataSectionArray> : TIsContiguousContainer<TArray<Nanite::FMeshDataSection, TInlineAllocator<1>>>
 {
 };
+
+#undef UE_API

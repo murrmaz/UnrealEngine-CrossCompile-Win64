@@ -124,6 +124,19 @@ public:
 	/** Recreates the graph node a material editor shows for Expression, if it has one, and relinks it, after its inputs or outputs changed. */
 	virtual void RecreateExpressionGraphNode(UMaterialExpression& Expression) = 0;
 
+	/**
+	 * Moves the pins of the graph node a material editor shows for Expression, if it has one, to their new positions after an edit
+	 * of the list they follow, so that they keep their links, and rebuilds the node. OldToNewPin has the new position of each old
+	 * pin, INDEX_NONE for a removed one. It applies to the input pins, the output pins or both.
+	 */
+	virtual void RemapExpressionGraphPins(UMaterialExpression& Expression, TConstArrayView<int32> OldToNewPin, bool bInputPins, bool bOutputPins) = 0;
+
+	/** Shows the current value of the property PropertyName on its pin of the graph node a material editor shows for Expression, if it has both. */
+	virtual void RefreshExpressionPropertyPin(UMaterialExpression& Expression, FName PropertyName) = 0;
+
+	/** Rebuilds the graph node a material editor shows for Expression, if it has one, and updates the expression's preview. */
+	virtual void RefreshExpressionGraphNode(UMaterialExpression& Expression) = 0;
+
 	/** Rebuilds the property windows that show Object, e.g. after an edit changed which of its properties they show. */
 	virtual void ForcePropertyWindowRebuild(UObject& Object) = 0;
 

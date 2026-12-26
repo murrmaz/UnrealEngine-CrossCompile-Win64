@@ -648,7 +648,9 @@ namespace UnrealBuildTool
 					{
 						throw new BuildException("No usable MSVC headers and libraries were found for {0}.{1}{2}", architecture, Environment.NewLine, MicrosoftPlatformSDK.GetCrossCompileSdkHelp(architecture));
 					}
-					throw new BuildException("{0} or newer must be installed in order to build this target.", WindowsPlatform.GetCompilerName(WindowsCompiler.VisualStudio2022));
+					VersionNumber? minimumMsvcVersion = UEBuildPlatform.GetSDK(UnrealTargetPlatform.Win64)?.GetVersionNumberFromConfig("MinimumVisualCppVersion");
+					string minimumVersionClause = minimumMsvcVersion != null ? $" (MSVC {minimumMsvcVersion} or later)" : String.Empty;
+					throw new BuildLogEventException("{Compiler} needs the MSVC headers and libraries. Install the \"{Component}\" component{MinimumVersion} with the Visual Studio Installer.", WindowsPlatform.GetCompilerName(compiler), WindowsPlatform.GetMsvcComponentName(architecture), minimumVersionClause);
 				}
 
 				VersionNumber? preferredSelectedToolChainVersion = selectedToolChainVersion;

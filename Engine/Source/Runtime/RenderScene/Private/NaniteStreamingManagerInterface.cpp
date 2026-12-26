@@ -15,17 +15,25 @@ namespace Nanite
 
 IResourceStreamingManager* GResourceStreamingManager = nullptr;
 
-/** Checks that the resources can be registered with the streaming manager and sets their persistent hash. */
-static bool PrepareInitResources(FResources& Resources, const UObject* Owner)
+/**
+ * Whether the resources go to the streaming manager: there is one (a program without Engine registers none), they have streaming pages,
+ * and the platform supports Nanite.
+ */
+static bool IsStreamed(const FResources& Resources)
 {
-	if (Resources.PageStreamingStates.Num() == 0)
+	if (!GResourceStreamingManager || Resources.PageStreamingStates.Num() == 0)
 	{
-		// Skip resources that have their render data stripped
 		return false;
 	}
 
 	// TODO: Should remove bulk data from built data if platform cannot run Nanite in any capacity
-	if (!DoesPlatformSupportNanite(GMaxRHIShaderPlatform))
+	return DoesPlatformSupportNanite(GMaxRHIShaderPlatform);
+}
+
+/** Checks that the resources can be registered with the streaming manager and sets their persistent hash. */
+static bool PrepareInitResources(FResources& Resources, const UObject* Owner)
+{
+	if (!IsStreamed(Resources))
 	{
 		return false;
 	}
@@ -71,13 +79,7 @@ void InitResources(FResources& Resources, const UObject* Owner, const UE::Derive
 
 bool ReleaseResources(FResources& Resources)
 {
-	if (Resources.PageStreamingStates.Num() == 0)
-	{
-		return false;
-	}
-
-	// TODO: Should remove bulk data from built data if platform cannot run Nanite in any capacity
-	if (!DoesPlatformSupportNanite(GMaxRHIShaderPlatform))
+	if (!IsStreamed(Resources))
 	{
 		return false;
 	}

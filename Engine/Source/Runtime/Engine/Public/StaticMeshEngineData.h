@@ -235,6 +235,10 @@ struct FStaticMeshEngineData : public IInterface_CollisionDataProvider, public I
 	/** Drops the collision data kept for a cooked cooker, which describes the old render data. */
 	virtual void OnRenderDataReplaced() override;
 #endif
+#if WITH_EDITOR
+	/** The renderer setting bNaniteStreamableBulkDataOptional for the platform. */
+	virtual bool ShouldCookStreamablePagesAsOptional(const ITargetPlatform* TargetPlatform) const override;
+#endif
 	//~ End IStaticMeshExtension Interface
 
 #if WITH_EDITORONLY_DATA

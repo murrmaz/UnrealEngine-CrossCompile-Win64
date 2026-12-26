@@ -15,7 +15,6 @@
 #include "PixelShaderUtils.h"
 #include "RenderGraphBuilder.h"
 #include "RenderGraphResources.h"
-#include "Rendering/BurleyNormalizedSSS.h"
 #include "Rendering/Texture2DResource.h"
 #include "Rendering/ToonProfileAtlasNotifications.h"
 #include "RenderingThread.h"

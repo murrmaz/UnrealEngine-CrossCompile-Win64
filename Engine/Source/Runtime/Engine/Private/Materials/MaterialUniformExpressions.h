@@ -11,7 +11,7 @@
 #include "MaterialShared.h"
 #include "TextureResource.h"
 #include "Engine/Texture.h"
-#include "Materials/MaterialExpressionTextureProperty.h"
+#include "Materials/MaterialExposedTextureProperty.h"
 #include "Materials/MaterialLayersFunctions.h"
 
 /**

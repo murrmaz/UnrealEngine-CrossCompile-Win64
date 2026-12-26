@@ -38,6 +38,7 @@
 #include "StaticMeshEditorData.h"
 #include "StaticMeshEngineData.h"
 #include "StaticMeshEngineRenderData.h"
+#include "StaticMeshRenderSceneResources.h"
 #include "StaticMeshResources.h"
 #include "UObject/ArchiveCookContext.h"
 #include "UObject/AssetRegistryTagsContext.h"
@@ -694,7 +695,7 @@ bool FStaticMeshExtensionCookedCookerCollisionTest::RunTest(const FString& Param
 		FArchiveCookContext CookContext(Package, UE::Cook::ECookType::ByTheBook, UE::Cook::ECookingDLC::No, TargetPlatform, nullptr);
 		FArchiveSavePackageData SavePackageData(SerializeContext, TargetPlatform, &CookContext);
 		CookWriter.SetSavePackageData(&SavePackageData);
-		UE::StaticMesh::FRenderDataEngine::Serialize(CookedRenderData, CookWriter, Saved, /*bCooked=*/ true);
+		CookedRenderData.Serialize(CookWriter, Saved, /*bCooked=*/ true);
 	}
 
 	UPackage* CookedForEditorPackage = CreatePackage(*MakeUniqueObjectName(nullptr, UPackage::StaticClass(), TEXT("/Temp/StaticMeshExtensionCookedCookerCollisionTest")).ToString());
@@ -704,7 +705,7 @@ bool FStaticMeshExtensionCookedCookerCollisionTest::RunTest(const FString& Param
 	FStaticMeshRenderData CookedLoaded;
 	FMemoryReader CookReader(CookedBytes, /*bIsPersistent=*/ true);
 	CookReader.SetFilterEditorOnly(true);
-	UE::StaticMesh::FRenderDataEngine::Serialize(CookedLoaded, CookReader, CookedForEditorMesh, /*bCooked=*/ true);
+	CookedLoaded.Serialize(CookReader, CookedForEditorMesh, /*bCooked=*/ true);
 	UTEST_FALSE(TEXT("The cooked render data loads"), CookReader.IsError());
 	UTEST_TRUE(TEXT("The whole cooked stream is read"), CookReader.AtEnd());
 	UTEST_EQUAL(TEXT("Same LOD count"), CookedLoaded.LODResources.Num(), CookedRenderData.LODResources.Num());
@@ -786,9 +787,9 @@ bool FStaticMeshExtensionCookedCookerCollisionTest::RunTest(const FString& Param
 }
 
 /**
- * Every static mesh has an IStaticMeshRenderResources, which Engine implements in its own partial of UStaticMesh: it serializes the render
- * data as the Engine render data code does, initializes and releases its resources and frees the vertex factories. The Engine render
- * data code resolves the section info.
+ * Every static mesh has an IStaticMeshRenderResources, which RenderScene implements in its partial of UStaticMesh: it makes and releases
+ * the vertex factories and Nanite resources when the render data initializes and releases its resources, and frees the vertex factories.
+ * The render data serializes itself, and the Engine render data code resolves the section info.
  */
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStaticMeshRenderResourcesTest, "Editor.Meshes.StaticMesh.RenderResources", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
@@ -799,29 +800,25 @@ bool FStaticMeshRenderResourcesTest::RunTest(const FString& Parameters)
 	UStaticMesh* StaticMesh = CreateBuiltCube(50.0);
 	IStaticMeshRenderResources* RenderResources = Cast<IStaticMeshRenderResources>(StaticMesh);
 	UTEST_NOT_NULL(TEXT("The mesh has render resources"), RenderResources);
+	UTEST_TRUE(TEXT("The render resources are RenderScene's partial"),
+		RenderResources == static_cast<IStaticMeshRenderResources*>(&StaticMesh->GetPartial<FStaticMeshRenderResources>()));
 	UTEST_TRUE(TEXT("The render resources aren't the extension"), static_cast<void*>(RenderResources) != static_cast<void*>(Cast<IStaticMeshExtension>(StaticMesh)));
 	FStaticMeshRenderData* RenderData = StaticMesh->GetRenderData();
 	UTEST_NOT_NULL(TEXT("Render data"), RenderData);
 	// The render thread may still be initializing the render data the test serializes
 	FlushRenderingCommands();
 
-	// Serialize writes what the Engine render data code writes
-	TArray<uint8> InterfaceBytes;
+	// The render data round trips through its own Serialize
+	TArray<uint8> Bytes;
 	{
-		FMemoryWriter Writer(InterfaceBytes);
-		RenderResources->SerializeRenderData(*RenderData, Writer, /*bCooked*/ false);
+		FMemoryWriter Writer(Bytes);
+		RenderData->Serialize(Writer, StaticMesh, /*bCooked*/ false);
 	}
-	TArray<uint8> EngineBytes;
-	{
-		FMemoryWriter Writer(EngineBytes);
-		UE::StaticMesh::FRenderDataEngine::Serialize(*RenderData, Writer, StaticMesh, /*bCooked*/ false);
-	}
-	UTEST_TRUE(TEXT("Serialize: some bytes"), InterfaceBytes.Num() > 0);
-	UTEST_TRUE(TEXT("Serialize: the Engine render data's bytes"), InterfaceBytes == EngineBytes);
+	UTEST_TRUE(TEXT("Serialize: some bytes"), Bytes.Num() > 0);
 	{
 		FStaticMeshRenderData Loaded;
-		FMemoryReader Reader(InterfaceBytes);
-		RenderResources->SerializeRenderData(Loaded, Reader, /*bCooked*/ false);
+		FMemoryReader Reader(Bytes);
+		Loaded.Serialize(Reader, StaticMesh, /*bCooked*/ false);
 		UTEST_TRUE(TEXT("Serialize: the whole stream is read"), Reader.AtEnd());
 		UTEST_EQUAL(TEXT("Serialize: same LOD count"), Loaded.LODResources.Num(), RenderData->LODResources.Num());
 	}
@@ -840,24 +837,24 @@ bool FStaticMeshRenderResourcesTest::RunTest(const FString& Parameters)
 		AddInfo(TEXT("The mesh's rendering resources aren't initialized (no RHI): init, release and the vertex factories aren't checked."));
 		return true;
 	}
-	RenderResources->ReleaseRenderResources(*RenderData);
+	RenderData->ReleaseResources(StaticMesh);
 	FlushRenderingCommands();
-	UTEST_FALSE(TEXT("ReleaseRenderResources: the render data isn't initialized"), RenderData->IsInitialized());
-	RenderResources->InitRenderResources(*RenderData);
+	UTEST_FALSE(TEXT("ReleaseResources: the render data isn't initialized"), RenderData->IsInitialized());
+	RenderData->InitResources(StaticMesh);
 	FlushRenderingCommands();
-	UTEST_TRUE(TEXT("InitRenderResources: the render data is initialized"), RenderData->IsInitialized());
-	UTEST_TRUE(TEXT("InitRenderResources: vertex factories"), UE::StaticMesh::GetLODVertexFactories(*RenderData).Num() > 0);
+	UTEST_TRUE(TEXT("InitResources: the render data is initialized"), RenderData->IsInitialized());
+	UTEST_TRUE(TEXT("InitResources: the render resources make vertex factories"), UE::StaticMesh::GetLODVertexFactories(*RenderData).Num() > 0);
 
 	// FreeVertexFactories, on released render data
-	RenderResources->ReleaseRenderResources(*RenderData);
+	RenderData->ReleaseResources(StaticMesh);
 	FlushRenderingCommands();
 	UTEST_TRUE(TEXT("Release keeps the factory array alive for render thread readers"), UE::StaticMesh::GetLODVertexFactories(*RenderData).Num() > 0);
 	RenderResources->FreeVertexFactories(*RenderData);
 	UTEST_EQUAL(TEXT("FreeVertexFactories: none"), UE::StaticMesh::GetLODVertexFactories(*RenderData).Num(), 0);
 	// The mesh still counts its resources as initialized and releases them when it is destroyed
-	RenderResources->InitRenderResources(*RenderData);
+	RenderData->InitResources(StaticMesh);
 	FlushRenderingCommands();
-	UTEST_TRUE(TEXT("InitRenderResources after FreeVertexFactories: the vertex factories are made again"), UE::StaticMesh::GetLODVertexFactories(*RenderData).Num() > 0);
+	UTEST_TRUE(TEXT("InitResources after FreeVertexFactories: the vertex factories are made again"), UE::StaticMesh::GetLODVertexFactories(*RenderData).Num() > 0);
 
 	// The garbage collector destroys a mesh with vertex factories: the partial frees them before the render data goes with the mesh. The
 	// freed memory can't be read after the mesh is gone, so only the destruction itself is checked.

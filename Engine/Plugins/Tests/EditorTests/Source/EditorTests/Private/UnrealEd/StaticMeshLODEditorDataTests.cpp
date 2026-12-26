@@ -146,7 +146,7 @@ void SaveRenderData(FStaticMeshRenderData& RenderData, UStaticMesh& StaticMesh, 
 	FMemoryWriter Writer(OutBytes, /*bIsPersistent=*/ true);
 	if (TargetPlatform == nullptr)
 	{
-		UE::StaticMesh::FRenderDataEngine::Serialize(RenderData, Writer, &StaticMesh, /*bCooked=*/ false);
+		RenderData.Serialize(Writer, &StaticMesh, /*bCooked=*/ false);
 		return;
 	}
 	UPackage* Package = StaticMesh.GetPackage();
@@ -155,7 +155,7 @@ void SaveRenderData(FStaticMeshRenderData& RenderData, UStaticMesh& StaticMesh, 
 	FArchiveCookContext CookContext(Package, UE::Cook::ECookType::ByTheBook, UE::Cook::ECookingDLC::No, TargetPlatform, nullptr);
 	FArchiveSavePackageData SavePackageData(SerializeContext, TargetPlatform, &CookContext);
 	Writer.SetSavePackageData(&SavePackageData);
-	UE::StaticMesh::FRenderDataEngine::Serialize(RenderData, Writer, &StaticMesh, /*bCooked=*/ true);
+	RenderData.Serialize(Writer, &StaticMesh, /*bCooked=*/ true);
 }
 
 } // namespace UE::Private::StaticMeshLODEditorDataTest
@@ -181,7 +181,7 @@ bool FStaticMeshLODEditorDataTest::RunTest(const FString& Parameters)
 		SaveRenderData(*RenderData, *StaticMesh, nullptr, Bytes);
 		FStaticMeshRenderData Loaded;
 		FMemoryReader Reader(Bytes, /*bIsPersistent=*/ true);
-		UE::StaticMesh::FRenderDataEngine::Serialize(Loaded, Reader, StaticMesh, /*bCooked=*/ false);
+		Loaded.Serialize(Reader, StaticMesh, /*bCooked=*/ false);
 		UTEST_FALSE(TEXT("The saved render data loads"), Reader.IsError());
 		TestWedgeMaps(*this, TEXT("Loaded"), Loaded, *StaticMesh);
 		for (int32 LODIndex = 0; LODIndex < FMath::Min(Loaded.LODEditorData.Num(), RenderData->LODEditorData.Num()); ++LODIndex)

@@ -84,6 +84,12 @@ public:
 		Inner.ReconstructExpressionGraphNode(Expression);
 	}
 	virtual void RecreateExpressionGraphNode(UMaterialExpression& Expression) override { Inner.RecreateExpressionGraphNode(Expression); }
+	virtual void RemapExpressionGraphPins(UMaterialExpression& Expression, TConstArrayView<int32> OldToNewPin, bool bInputPins, bool bOutputPins) override
+	{
+		Inner.RemapExpressionGraphPins(Expression, OldToNewPin, bInputPins, bOutputPins);
+	}
+	virtual void RefreshExpressionPropertyPin(UMaterialExpression& Expression, FName PropertyName) override { Inner.RefreshExpressionPropertyPin(Expression, PropertyName); }
+	virtual void RefreshExpressionGraphNode(UMaterialExpression& Expression) override { Inner.RefreshExpressionGraphNode(Expression); }
 	virtual void ForcePropertyWindowRebuild(UObject& Object) override { Inner.ForcePropertyWindowRebuild(Object); }
 	virtual bool IsMaterialCacheExpressionNonUVDerived(const UMaterialExpression& Expression, uint64& UVChannelsUsedMask) const override
 	{

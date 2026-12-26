@@ -256,6 +256,11 @@ struct FInstancedAssetQueryOutput
 
 	SOLARIS_API void PreloadAsset(const FAssetData& AssetData);
 
+	// Asks a DLC plugin cook to cook the asset without loading it, for a query that skips PreloadAsset because the asset
+	// reflection cache already holds the asset's result. Returns true if the request was recorded; false in any other
+	// process, where the asset cooks only if it is loaded.
+	SOLARIS_API bool RequestCook(const FAssetData& AssetData);
+
 	FInstancedAssetQueryOutput(TSet<FString>& InLoadingAssets, TArray<int>& InLoadingAssetIds)
 		: LoadingAssets(InLoadingAssets)
 		, LoadingAssetIds(InLoadingAssetIds)

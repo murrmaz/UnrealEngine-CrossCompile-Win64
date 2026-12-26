@@ -41,6 +41,7 @@ public:
 		const FMorphTargetWeightMap& InActiveMorphTargets,
 		TConstArrayView<float> InMorphTargetWeights,
 		EPreviousBoneTransformUpdateMode InPreviousBoneTransformUpdateMode,
+		const FExternalMorphWeightData& InExternalMorphWeightData,
 		FSkeletalMeshObjectNanite* InMeshObject);
 
 	void Init(
@@ -51,6 +52,7 @@ public:
 		const FMorphTargetWeightMap& InActiveMorphTargets,
 		TConstArrayView<float> InMorphTargetWeights,
 		EPreviousBoneTransformUpdateMode InPreviousBoneTransformUpdateMode,
+		const FExternalMorphWeightData& InExternalMorphWeightData,
 		FSkeletalMeshObjectNanite* InMeshObject);
 
 	/** Whether the other update weights the same morph targets by the same amounts. */
@@ -85,6 +87,10 @@ public:
 	FMorphTargetWeightMap ActiveMorphTargets;
 	/** All morph target weights of the update; empty unless a morph target is active. */
 	TArray<float> MorphTargetWeights;
+
+	/** The external morph sets of the LOD and their weights in the update, like FDynamicSkelMeshObjectDataGPUSkin; empty unless the mesh object uses morph targets. */
+	FExternalMorphWeightData ExternalMorphWeightData;
+	FExternalMorphSets ExternalMorphSets;
 
 	uint32 BoneTransformFrameNumber;
 	uint32 RevisionNumber;
@@ -172,6 +178,15 @@ public:
 		return bUsesMorphTargets;
 	}
 
+	/**
+	 * Whether updates also carry external morph sets (ML Deformer). They can move any triangle of the mesh, so only a mesh whose Nanite
+	 * data was built for that takes them: one built for its own morph targets only had the UVs of the triangles those move checked.
+	 */
+	bool UsesExternalMorphs() const
+	{
+		return bUsesMorphTargets && bSupportsNaniteDeformation;
+	}
+
 #if RHI_RAYTRACING	
 	FRayTracingGeometry RayTracingGeometry;
 	
@@ -210,6 +225,8 @@ private:
 
 	/** Whether updates carry morph target weights for the skinning deformation inputs to blend. Decided when the mesh object is created. */
 	bool bUsesMorphTargets = false;
+	/** USkeletalMesh::GetSupportNaniteDeformation of the mesh, and its Nanite data built with deformation data. */
+	bool bSupportsNaniteDeformation = false;
 	/** Whether the latest update changed the LOD or the morph target weights. */
 	bool bMorphNeedsUpdate = false;
 

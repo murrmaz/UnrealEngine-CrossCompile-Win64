@@ -313,6 +313,13 @@ namespace UnrealBuildTool
 			{
 				externalDependencies.Add(FileItem.GetItemByFileReference(pdbCopyLocation));
 			}
+
+			// The receipt of an installed engine selects the compiler of a target with the default compiler. A missing dependency would invalidate the makefile on every run.
+			FileReference? engineReceiptFile = WindowsPlatform.GetInstalledEngineReceiptFile(UEBuildTarget.GetAppName(Target), Target.Platform, Target.Configuration, Target.Architectures);
+			if (engineReceiptFile != null && FileReference.Exists(engineReceiptFile))
+			{
+				externalDependencies.Add(FileItem.GetItemByFileReference(engineReceiptFile));
+			}
 		}
 
 		public static void AddDefinition(List<string> arguments, string definition)
@@ -529,6 +536,55 @@ namespace UnrealBuildTool
 		{
 			arguments.Add($"-resource-dir=\"{NormalizeCommandLinePath(EnvVars.ClangResourceDir, compileEnvironment.RootPaths)}\"");
 		}
+
+		/// <summary>
+		/// Determines whether a compile writes its debug info to a compile pdb
+		/// </summary>
+		/// <param name="compiler">Compiler of the target</param>
+		/// <param name="compileEnvironment">Compile environment of the compile</param>
+		/// <returns>True if the compile writes a compile pdb</returns>
+		internal static bool UsesCompilePdb(WindowsCompiler compiler, CppCompileEnvironment compileEnvironment)
+		{
+			// @todo clang: PDB files are emited from Clang but do not fully work with Visual Studio yet (breakpoints won't hit due to "symbol read error")
+			// @todo clang (update): as of clang 3.9 breakpoints work with PDBs, and the callstack is correct, so could be used for crash dumps. However debugging is still impossible due to the large amount of unreadable variables and unpredictable breakpoint stepping behaviour
+			return !compiler.IsClang() && (compileEnvironment.UsePDBFiles || compileEnvironment.SupportEditAndContinue);
+		}
+
+		/// <summary>
+		/// Gets the compiler argument that sets the debug info format of a compile
+		/// </summary>
+		/// <param name="compiler">Compiler of the target</param>
+		/// <param name="compileEnvironment">Compile environment of the compile</param>
+		/// <returns>/ZI for a compile pdb with Edit and Continue, /Zi for another compile pdb, else /Z7</returns>
+		internal static string GetDebugInfoArgument(WindowsCompiler compiler, CppCompileEnvironment compileEnvironment)
+		{
+			if (UsesCompilePdb(compiler, compileEnvironment))
+			{
+				if (compileEnvironment.SupportEditAndContinue)
+				{
+					return "/ZI";
+				}
+				return "/Zi";
+			}
+			// Store C7-format debug info in the .obj files, which is faster.
+			return "/Z7";
+		}
+
+		/// <summary>
+		/// Determines whether a compile uses link time code generation
+		/// </summary>
+		/// <param name="compileEnvironment">Compile environment of the compile</param>
+		/// <returns>True for LTCG and PGO compiles, false otherwise</returns>
+		internal static bool UsesLinkTimeCodeGeneration(CppCompileEnvironment compileEnvironment) => compileEnvironment.PGOProfile || compileEnvironment.PGOOptimize || compileEnvironment.AllowLTCG;
+
+		/// <summary>
+		/// Determines whether a compile writes an assembly file
+		/// </summary>
+		/// <param name="compiler">Compiler of the target</param>
+		/// <param name="compileEnvironment">Compile environment of the compile</param>
+		/// <param name="isAnalyzing">Whether the compile runs static analysis</param>
+		/// <returns>True with WithAssembly, false without it or for a Clang compile with static analysis or link time code generation</returns>
+		internal static bool WritesAssemblyFile(WindowsCompiler compiler, CppCompileEnvironment compileEnvironment, bool isAnalyzing) => compileEnvironment.WithAssembly && !(compiler.IsClang() && (isAnalyzing || UsesLinkTimeCodeGeneration(compileEnvironment)));
 
 		[SuppressMessage("Maintainability", "CA1505:Avoid unmaintainable code", Justification = "@TODO Refactor into smaller methods")]
 		protected virtual void AppendCLArguments_Global(CppCompileEnvironment compileEnvironment, List<string> arguments)
@@ -1113,10 +1169,7 @@ namespace UnrealBuildTool
 			//
 			// LTCG and PGO
 			//
-			bool enableLTCG =
-				compileEnvironment.PGOProfile ||
-				compileEnvironment.PGOOptimize ||
-				compileEnvironment.AllowLTCG;
+			bool enableLTCG = UsesLinkTimeCodeGeneration(compileEnvironment);
 			if (enableLTCG && !Target.WindowsPlatform.Compiler.IsClang())
 			{
 				// Enable link-time code generation.
@@ -1304,32 +1357,13 @@ namespace UnrealBuildTool
 				}
 				*/
 
-				// Store debug info in .pdb files.
-				// @todo clang: PDB files are emited from Clang but do not fully work with Visual Studio yet (breakpoints won't hit due to "symbol read error")
-				// @todo clang (update): as of clang 3.9 breakpoints work with PDBs, and the callstack is correct, so could be used for crash dumps. However debugging is still impossible due to the large amount of unreadable variables and unpredictable breakpoint stepping behaviour
-				if (compileEnvironment.UsePDBFiles || compileEnvironment.SupportEditAndContinue)
+				arguments.Add(GetDebugInfoArgument(Target.WindowsPlatform.Compiler, compileEnvironment));
+
+				// We need to add this so VS won't lock the PDB file and prevent synchronous updates. This forces serialization through MSPDBSRV.exe.
+				// See http://msdn.microsoft.com/en-us/library/dn502518.aspx for deeper discussion of /FS switch.
+				if (UsesCompilePdb(Target.WindowsPlatform.Compiler, compileEnvironment) && compileEnvironment.UseIncrementalLinking)
 				{
-					// Create debug info suitable for E&C if wanted.
-					if (compileEnvironment.SupportEditAndContinue)
-					{
-						arguments.Add("/ZI");
-					}
-					// Regular PDB debug information.
-					else
-					{
-						arguments.Add("/Zi");
-					}
-					// We need to add this so VS won't lock the PDB file and prevent synchronous updates. This forces serialization through MSPDBSRV.exe.
-					// See http://msdn.microsoft.com/en-us/library/dn502518.aspx for deeper discussion of /FS switch.
-					if (compileEnvironment.UseIncrementalLinking)
-					{
-						arguments.Add("/FS");
-					}
-				}
-				// Store C7-format debug info in the .obj files, which is faster.
-				else
-				{
-					arguments.Add("/Z7");
+					arguments.Add("/FS");
 				}
 
 				if (Target.WindowsPlatform.Compiler.IsClang())
@@ -2445,7 +2479,7 @@ namespace UnrealBuildTool
 						compileAction.AdditionalProducedItems.Add(FileItem.GetItemByFileReference(FileReference.Combine(outputDir, fileName + ".alt.obj")));
 					}
 
-					if (Target.WindowsPlatform.Compiler.IsMSVC() && compileEnvironment.WithAssembly && sourceFile.HasExtension(".cpp"))
+					if (WritesAssemblyFile(Target.WindowsPlatform.Compiler, compileEnvironment, compileAction.IsAnalyzing) && sourceFile.HasExtension(".cpp"))
 					{
 						compileAction.AssemblyFile = FileItem.GetItemByFileReference(FileReference.Combine(outputDir, fileName + ".asm"));
 					}
@@ -2478,7 +2512,7 @@ namespace UnrealBuildTool
 				}
 
 				// Create PDB files if we were configured to do that.
-				if (compileEnvironment.UsePDBFiles || compileEnvironment.SupportEditAndContinue)
+				if (UsesCompilePdb(Target.WindowsPlatform.Compiler, compileEnvironment))
 				{
 					FileReference pdbLocation;
 					if (compileEnvironment.PrecompiledHeaderAction == PrecompiledHeaderAction.Include)
@@ -3081,6 +3115,28 @@ namespace UnrealBuildTool
 		}
 
 		/// <summary>
+		/// Gets the linker argument that prints link timing information
+		/// </summary>
+		/// <param name="compiler">Compiler of the target</param>
+		/// <param name="allowRadLinker">Whether the target links with radlink</param>
+		/// <param name="allowRadObj">Whether the target writes rad object files</param>
+		/// <param name="isLibrary">Whether the link builds a static library or an import library</param>
+		/// <returns>The argument, or null if the link has none</returns>
+		internal static string? GetLinkTimingArgument(WindowsCompiler compiler, bool allowRadLinker, bool allowRadObj, bool isLibrary)
+		{
+			// Library links under Clang or with rad object files run UbaObjTool, which takes neither timing argument
+			if (isLibrary && (compiler.IsClang() || allowRadObj))
+			{
+				return null;
+			}
+			if (UsesLldLink(compiler, allowRadLinker))
+			{
+				return "/time";
+			}
+			return compiler.IsClang() || compiler.IsMSVC() ? "/time+" : null;
+		}
+
+		/// <summary>
 		/// Determines whether a binary needs a post-link action that writes its stripped pdb from its full pdb
 		/// </summary>
 		/// <param name="binaryLinkEnvironment">Link environment of the binary</param>
@@ -3523,9 +3579,9 @@ namespace UnrealBuildTool
 				AppendLinkArguments(linkEnvironment, arguments);
 			}
 
-			if (Target.WindowsPlatform.Compiler.IsMSVC() && linkEnvironment.PrintTimingInfo)
+			if (linkEnvironment.PrintTimingInfo && GetLinkTimingArgument(Target.WindowsPlatform.Compiler, Target.WindowsPlatform.bAllowRadLinker, Target.WindowsPlatform.bAllowRadObj, isBuildingLibraryOrImportLibrary) is string timingArgument)
 			{
-				arguments.Add("/time+");
+				arguments.Add(timingArgument);
 			}
 
 			if (IsDynamicDebuggingEnabled)

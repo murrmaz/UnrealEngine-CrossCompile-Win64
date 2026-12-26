@@ -226,6 +226,11 @@
 #define NANITE_RESOURCE_FLAG_HAS_ASSEMBLY_PART_LAYOUT		0x2	// FResources::AssemblyPartFirstClusters/AssemblyPartFirstTransforms are serialized
 #define NANITE_RESOURCE_FLAG_DEFORMATION_UV_CHANNEL_SHIFT	2	// 2 bits: the UV channel the Nanite deformation atlas is laid out over
 #define NANITE_RESOURCE_FLAG_DEFORMATION_UV_CHANNEL_MASK	0xC
+#define NANITE_RESOURCE_FLAG_DEFORMATION_EDGE_RATIO_SHIFT	8	// 8 bits: the largest edge length of a cluster group over its LOD bounds radius, in 1 / NANITE_DEFORMATION_EDGE_RATIO_SCALE
+#define NANITE_RESOURCE_FLAG_DEFORMATION_EDGE_RATIO_MASK	0xFF00
+#define NANITE_DEFORMATION_EDGE_RATIO_SCALE					64
+#define NANITE_RESOURCE_FLAG_DEFORMATION_TILE_SIZE_SHIFT	16	// 4 bits: log2 of the tile size the build suggests for the mesh in the Nanite deformation atlas, 0 without one
+#define NANITE_RESOURCE_FLAG_DEFORMATION_TILE_SIZE_MASK		0xF0000
 
 #define NANITE_RENDER_FLAG_DISABLE_PROGRAMMABLE				0x1
 #define NANITE_RENDER_FLAG_FORCE_HW_RASTER					0x2

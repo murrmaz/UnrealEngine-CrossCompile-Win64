@@ -19,6 +19,7 @@
 #include "Misc/Paths.h"
 #include "Misc/CommandLine.h"
 #include "Misc/CoreDelegates.h"
+#include "VerseBuildCookScope.h"
 #include "VerseIterationScope.h"
 #include "Misc/FileHelper.h"
 #include "Misc/CoreMisc.h"
@@ -720,6 +721,9 @@ void FSolarisLoadCompilerModule::BuildAllPackages(const TSharedRef<FSolBuildResu
 {
 	using namespace ::Verse::Names;
 
+#if WITH_EDITOR && WITH_VERSE_COMPILER
+	const FVerseBuildCookScope BuildCookScope;
+#endif
 	const uint32 NumPackagesCompiled = BuildAllPackagesInternal(BuildResults, Params);
 
 	DumpMissingEntitlements(*BuildResults);

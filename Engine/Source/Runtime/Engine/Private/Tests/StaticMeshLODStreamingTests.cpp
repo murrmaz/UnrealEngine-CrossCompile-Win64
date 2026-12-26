@@ -13,9 +13,9 @@
 #include "RenderingThread.h"
 #include "StaticMeshCompiler.h"
 #include "StaticMeshEditorData.h"
-#include "StaticMeshEngineRenderResources.h"
 #include "StaticMeshLODGroup.h"
 #include "StaticMeshRenderData.h"
+#include "StaticMeshRenderSceneResources.h"
 #include "StaticMeshVertexFactories.h"
 #include "UObject/Package.h"
 

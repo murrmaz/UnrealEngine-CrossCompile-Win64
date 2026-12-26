@@ -53,6 +53,7 @@ namespace UnrealBuildTool.Rules
 					{
 						"DerivedDataCache",
 						"DeveloperToolSettings",
+						"MeshBuild", // Nanite::BuildMeshSections for the groom's static mesh sections (NaniteGroomBuilder.cpp)
 						"MeshBuilder",
 						"NaniteBuilder"
 					});

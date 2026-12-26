@@ -22,6 +22,7 @@
 #include "Materials/Translation/MaterialModuleData.h"
 #include "Materials/Translation/MaterialUniforms.h"
 #include "Materials/Translation/MaterialTextureKindTranslation.h"
+#include "Materials/Translation/SparseVolumeTextureTranslation.h"
 #include "Materials/MaterialSharedPrivate.h"
 #include "MIR/MIRModule.h"
 #include "MIR/MIRUserData.h"
@@ -2943,6 +2944,11 @@ public:
 		return EmitVirtualTextureCollection(Em, Name, TextureCollection);
 	}
 	virtual MIR::FValueRef EmitMeshPaintTexture(FMaterialEmitter& Em) const override { return EmitMeshPaintVirtualTexture(Em); }
+	virtual MIR::FValueRef EmitRuntimeVirtualTextureSample(FMaterialEmitter& Em, const FRuntimeVirtualTextureSampleParams& Params) const override { return MaterialTranslation::EmitRuntimeVirtualTextureSample(Em, Params); }
+	virtual MIR::FValueRef EmitSparseVolumeTextureSample(FMaterialEmitter& Em, MIR::FValueRef Texture, MIR::FValueRef UVW, const FMaterialEmitter::FTextureSampleMip& Mip, int32 AttributeSet, ESamplerSourceMode SamplerSourceMode) const override
+	{
+		return MaterialTranslation::EmitSparseVolumeTextureSample(Em, Texture, UVW, Mip, AttributeSet, SamplerSourceMode);
+	}
 	virtual MIR::FValueRef EmitMaterialCacheFieldParameter(FMaterialEmitter& Em, FName ParameterName) const override
 	{
 		return MaterialTranslation::EmitMaterialCacheFieldParameter(Em, ParameterName);
