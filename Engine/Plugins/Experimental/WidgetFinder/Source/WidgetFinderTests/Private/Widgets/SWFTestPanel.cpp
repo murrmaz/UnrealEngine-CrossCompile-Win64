@@ -14,6 +14,7 @@
 #include "Widgets/Input/SCheckBox.h"
 #include "Widgets/Input/SEditableTextBox.h"
 #include "Widgets/Input/SSpinBox.h"
+#include "Widgets/Layout/SBox.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/Text/STextBlock.h"
 #include "Widgets/Views/STableRow.h"
@@ -81,7 +82,7 @@ void SWFTestPanel::Construct(const FArguments& InArgs)
 		+ SVerticalBox::Slot()
 		.AutoHeight()
 		[
-			Tagged(SNew(SSpinBox<float>).Value(0.5f), TestTags::SpinBox)
+			Tagged(SNew(SSpinBox<float>).Value(0.5f).Tag(TestTags::SlateSpinBox), TestTags::SpinBox)
 		]
 
 		// Filling, not auto-sized: a list with no height generates no rows.
@@ -107,7 +108,11 @@ void SWFTestPanel::Construct(const FArguments& InArgs)
 		.AutoHeight()
 		.HAlign(HAlign_Left)
 		[
-			Tagged(SAssignNew(Leaf, SWFTestLeaf), TestTags::Leaf)
+			SNew(SBox)
+			.Tag(TestTags::SlateBox)
+			[
+				Tagged(SAssignNew(Leaf, SWFTestLeaf).Tag(TestTags::SlateLeaf), TestTags::Leaf)
+			]
 		]
 	];
 

@@ -36,6 +36,7 @@ public class FileSystemToolset : ModuleRules
 			PrivateDependencyModuleNames.AddRange(
 				new string[]
 				{
+					"AssetRegistry",
 					"Engine",
 					"ToolsetRegistryEditor",
 				}

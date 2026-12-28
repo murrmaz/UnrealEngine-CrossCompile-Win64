@@ -12,6 +12,7 @@
 #include "Containers/Set.h"
 #include "Containers/Ticker.h"
 #include "Containers/UnrealString.h"
+#include "Internationalization/Text.h"
 #include "Misc/AssertionMacros.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/FileHelper.h"
@@ -48,6 +49,9 @@ namespace
 	// Real engine asset the fake provider is keyed on. DefaultMaterial is tiny, always loaded at editor
 	// startup, and lives in /Engine so it never collides with project content.
 	const TCHAR* const TestAssetPath = TEXT("/Engine/EngineMaterials/DefaultMaterial");
+
+	// Menu used to enable or configure the provider.
+	const TCHAR* const SourceControlOffAction = TEXT("Revision Control > Connect to Revision Control");
 #if WITH_EDITOR
 	const TCHAR* const ValidatorErrorText = TEXT("fake validator error");
 #endif
@@ -241,14 +245,14 @@ void FSourceControlHelpersSpec::Define()
 
 	Describe(TEXT("ListAssetRevisions"), [this]()
 	{
-		It(TEXT("Errors when source control is unavailable"), [this]()
+		It(TEXT("Errors when source control is off"), [this]()
 		{
 			FScopedFakeSourceControl Scoped;
 			Scoped.GetFake().bIsEnabled = false;
 			TStrongObjectPtr<UAsyncFunctionResultSourceControlRevisions> Result(
 				USourceControlHelpers::ListAssetRevisions(TestAssetPath));
 			TestTrue(TEXT("Completed"), Result->bIsComplete);
-			TestTrue(TEXT("Error mentions source control"), Result->Error.Contains(TEXT("source control")));
+			TestTrue(TEXT("Error says where to turn it on"), Result->Error.Contains(SourceControlOffAction));
 		});
 
 		It(TEXT("Errors on an empty AssetPath"), [this]()
@@ -410,6 +414,16 @@ void FSourceControlHelpersSpec::Define()
 			TestEqual(TEXT("Only the asset is listed"), Result, TArray<FString>{ TestAssetPath });
 		});
 
+		It(TEXT("Raises when source control is off"), [this]()
+		{
+			FScopedFakeSourceControl Scoped;
+			Scoped.GetFake().bIsEnabled = false;
+			ExpectRaised(SourceControlOffAction, []()
+			{
+				USourceControlHelpers::GetCheckedOutAssets();
+			});
+		});
+
 		It(TEXT("Omits a config file under the mounted /Config/ root"), [this]()
 		{
 			FScopedFakeSourceControl Scoped;
@@ -445,11 +459,21 @@ void FSourceControlHelpersSpec::Define()
 
 	Describe(TEXT("ListChangelists"), [this]()
 	{
-		It(TEXT("Raises when source control is unavailable"), [this]()
+		It(TEXT("Raises when source control is off"), [this]()
 		{
 			FScopedFakeSourceControl Scoped;
 			Scoped.GetFake().bIsEnabled = false;
-			ExpectRaised(TEXT("source control is not enabled or available"), []()
+			ExpectRaised(SourceControlOffAction, []()
+			{
+				USourceControlHelpers::ListChangelists();
+			});
+		});
+
+		It(TEXT("Raises that Connect reconnects a provider that is on but offline"), [this]()
+		{
+			FScopedFakeSourceControl Scoped;
+			Scoped.GetFake().bIsAvailable = false;
+			ExpectRaised(TEXT("call Connect to reconnect"), []()
 			{
 				USourceControlHelpers::ListChangelists();
 			});
@@ -520,11 +544,11 @@ void FSourceControlHelpersSpec::Define()
 
 	Describe(TEXT("GetChangelistFiles"), [this]()
 	{
-		It(TEXT("Raises when source control is unavailable"), [this]()
+		It(TEXT("Raises when source control is off"), [this]()
 		{
 			FScopedFakeSourceControl Scoped;
 			Scoped.GetFake().bIsEnabled = false;
-			ExpectRaised(TEXT("source control is not enabled or available"), []()
+			ExpectRaised(SourceControlOffAction, []()
 			{
 				USourceControlHelpers::GetChangelistFiles(TEXT("111"));
 			});
@@ -653,14 +677,14 @@ void FSourceControlHelpersSpec::Define()
 			TestEqual(TEXT("Moved the local file"), Scoped.GetFake().LastMovedFiles, TArray<FString>{ LocalFile });
 		});
 
-		It(TEXT("Errors when source control is unavailable"), [this]()
+		It(TEXT("Errors when source control is off"), [this]()
 		{
 			FScopedFakeSourceControl Scoped;
 			Scoped.GetFake().bIsEnabled = false;
 			TStrongObjectPtr<UAsyncFunctionResultString> Result(
 				USourceControlHelpers::CreateChangelist({ TestAssetPath }, TEXT("desc")));
 			TestTrue(TEXT("Completed"), Result->bIsComplete);
-			TestTrue(TEXT("Error mentions source control"), Result->Error.Contains(TEXT("source control")));
+			TestTrue(TEXT("Error says where to turn it on"), Result->Error.Contains(SourceControlOffAction));
 		});
 
 		It(TEXT("Errors when the provider does not use changelists"), [this]()
@@ -770,14 +794,14 @@ void FSourceControlHelpersSpec::Define()
 			TestTrue(TEXT("Error mentions files"), Result->Error.Contains(TEXT("at least one file required")));
 		});
 
-		It(TEXT("Errors when source control is unavailable"), [this]()
+		It(TEXT("Errors when source control is off"), [this]()
 		{
 			FScopedFakeSourceControl Scoped;
 			Scoped.GetFake().bIsEnabled = false;
 			TStrongObjectPtr<UAsyncFunctionResultVoid> Result(
 				USourceControlHelpers::MoveFilesToChangelist(TEXT("111"), { TestAssetPath }));
 			TestTrue(TEXT("Completed"), Result->bIsComplete);
-			TestTrue(TEXT("Error mentions source control"), Result->Error.Contains(TEXT("source control")));
+			TestTrue(TEXT("Error says where to turn it on"), Result->Error.Contains(SourceControlOffAction));
 		});
 
 		It(TEXT("Errors when the changelist does not exist"), [this, SeedCheckedOut]()
@@ -884,14 +908,14 @@ void FSourceControlHelpersSpec::Define()
 			TestTrue(TEXT("Error mentions description"), Result->Error.Contains(TEXT("description must not be empty")));
 		});
 
-		It(TEXT("Errors when source control is unavailable"), [this]()
+		It(TEXT("Errors when source control is off"), [this]()
 		{
 			FScopedFakeSourceControl Scoped;
 			Scoped.GetFake().bIsEnabled = false;
 			TStrongObjectPtr<UAsyncFunctionResultVoid> Result(
 				USourceControlHelpers::EditChangelistDescription(TEXT("111"), TEXT("new")));
 			TestTrue(TEXT("Completed"), Result->bIsComplete);
-			TestTrue(TEXT("Error mentions source control"), Result->Error.Contains(TEXT("source control")));
+			TestTrue(TEXT("Error says where to turn it on"), Result->Error.Contains(SourceControlOffAction));
 		});
 
 		It(TEXT("Errors when the changelist does not exist"), [this]()
@@ -966,7 +990,7 @@ void FSourceControlHelpersSpec::Define()
 
 	Describe(TEXT("ValidateChangelist"), [this]()
 	{
-		It(TEXT("Errors when source control is unavailable"), [this]()
+		It(TEXT("Errors when source control is off"), [this]()
 		{
 			if (!IsAssetRegistryIdle())
 			{
@@ -978,8 +1002,8 @@ void FSourceControlHelpersSpec::Define()
 			TStrongObjectPtr<UAsyncFunctionResultSourceControlChangelistValidation> Result(
 				USourceControlHelpers::ValidateChangelist(TEXT("12345")));
 			TestTrue(TEXT("Completed"), Result->bIsComplete);
-			TestTrue(TEXT("Error mentions source control"),
-				Result->Error.Contains(TEXT("source control is not enabled or available")));
+			TestTrue(TEXT("Error says where to turn it on"),
+				Result->Error.Contains(SourceControlOffAction));
 		});
 
 		It(TEXT("Errors when the provider does not use changelists"), [this]()
@@ -1505,14 +1529,14 @@ void FSourceControlHelpersSpec::Define()
 			TestTrue(TEXT("Error mentions the length"), Result->Error.Contains(TEXT("length must be positive")));
 		});
 
-		It(TEXT("Errors when source control is unavailable"), [this]()
+		It(TEXT("Errors when source control is off"), [this]()
 		{
 			FScopedFakeSourceControl Scoped;
 			Scoped.GetFake().bIsEnabled = false;
 			TStrongObjectPtr<UAsyncFunctionResultStringArray> Result(USourceControlHelpers::ListSubmittedChangelists());
 			TestTrue(TEXT("Completed"), Result->bIsComplete);
-			TestTrue(TEXT("Error mentions source control"),
-				Result->Error.Contains(TEXT("source control is not enabled or available")));
+			TestTrue(TEXT("Error says where to turn it on"),
+				Result->Error.Contains(SourceControlOffAction));
 		});
 
 		It(TEXT("Returns the identifiers of the latest page by default"), [this]()
@@ -1579,14 +1603,14 @@ void FSourceControlHelpersSpec::Define()
 			TestTrue(TEXT("Error mentions the revision"), Result->Error.Contains(TEXT("revision must not be empty")));
 		});
 
-		It(TEXT("Errors when source control is unavailable"), [this]()
+		It(TEXT("Errors when source control is off"), [this]()
 		{
 			FScopedFakeSourceControl Scoped;
 			Scoped.GetFake().bIsEnabled = false;
 			TStrongObjectPtr<UAsyncFunctionResultSourceControlStringMap> Result(USourceControlHelpers::QueryChangelistDetails(TEXT("200")));
 			TestTrue(TEXT("Completed"), Result->bIsComplete);
-			TestTrue(TEXT("Error mentions source control"),
-				Result->Error.Contains(TEXT("source control is not enabled or available")));
+			TestTrue(TEXT("Error says where to turn it on"),
+				Result->Error.Contains(SourceControlOffAction));
 		});
 
 		It(TEXT("Errors when the repository directory does not exist"), [this]()
@@ -1653,15 +1677,15 @@ void FSourceControlHelpersSpec::Define()
 			TestEqual(TEXT("Nothing added"), Scoped.GetFake().NumMarkForAdds, 0);
 		});
 
-		It(TEXT("Errors when source control is unavailable"), [this]()
+		It(TEXT("Errors when source control is off"), [this]()
 		{
 			FScopedFakeSourceControl Scoped;
 			Scoped.GetFake().bIsEnabled = false;
 			TStrongObjectPtr<UAsyncFunctionResultVoid> Result(USourceControlHelpers::Add(
 				{ FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("AddFile.txt")) }));
 			TestTrue(TEXT("Completed"), Result->bIsComplete);
-			TestTrue(TEXT("Error mentions source control"),
-				Result->Error.Contains(TEXT("source control is not enabled or available")));
+			TestTrue(TEXT("Error says where to turn it on"),
+				Result->Error.Contains(SourceControlOffAction));
 			TestEqual(TEXT("Nothing added"), Scoped.GetFake().NumMarkForAdds, 0);
 		});
 
@@ -1700,15 +1724,15 @@ void FSourceControlHelpersSpec::Define()
 			TestEqual(TEXT("Nothing checked out"), Scoped.GetFake().NumCheckOuts, 0);
 		});
 
-		It(TEXT("Errors when source control is unavailable"), [this]()
+		It(TEXT("Errors when source control is off"), [this]()
 		{
 			FScopedFakeSourceControl Scoped;
 			Scoped.GetFake().bIsEnabled = false;
 			TStrongObjectPtr<UAsyncFunctionResultVoid> Result(USourceControlHelpers::CheckOut(
 				{ FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("CheckOutFile.txt")) }));
 			TestTrue(TEXT("Completed"), Result->bIsComplete);
-			TestTrue(TEXT("Error mentions source control"),
-				Result->Error.Contains(TEXT("source control is not enabled or available")));
+			TestTrue(TEXT("Error says where to turn it on"),
+				Result->Error.Contains(SourceControlOffAction));
 			TestEqual(TEXT("Nothing checked out"), Scoped.GetFake().NumCheckOuts, 0);
 		});
 
@@ -1747,15 +1771,15 @@ void FSourceControlHelpersSpec::Define()
 			TestEqual(TEXT("Nothing resolved"), Scoped.GetFake().NumResolves, 0);
 		});
 
-		It(TEXT("Errors when source control is unavailable"), [this]()
+		It(TEXT("Errors when source control is off"), [this]()
 		{
 			FScopedFakeSourceControl Scoped;
 			Scoped.GetFake().bIsEnabled = false;
 			TStrongObjectPtr<UAsyncFunctionResultVoid> Result(USourceControlHelpers::Resolve(
 				{ FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("ResolveMerged.verse")) }));
 			TestTrue(TEXT("Completed"), Result->bIsComplete);
-			TestTrue(TEXT("Error mentions source control"),
-				Result->Error.Contains(TEXT("source control is not enabled or available")));
+			TestTrue(TEXT("Error says where to turn it on"),
+				Result->Error.Contains(SourceControlOffAction));
 			TestEqual(TEXT("Nothing resolved"), Scoped.GetFake().NumResolves, 0);
 		});
 
@@ -1794,15 +1818,15 @@ void FSourceControlHelpersSpec::Define()
 			TestEqual(TEXT("Nothing completed"), Scoped.GetFake().NumResolveCompletes, 0);
 		});
 
-		It(TEXT("Errors when source control is unavailable"), [this]()
+		It(TEXT("Errors when source control is off"), [this]()
 		{
 			FScopedFakeSourceControl Scoped;
 			Scoped.GetFake().bIsEnabled = false;
 			TStrongObjectPtr<UAsyncFunctionResultVoid> Result(USourceControlHelpers::ResolveComplete(
 				{ FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("ResolveComplete.verse")) }));
 			TestTrue(TEXT("Completed"), Result->bIsComplete);
-			TestTrue(TEXT("Error mentions source control"),
-				Result->Error.Contains(TEXT("source control is not enabled or available")));
+			TestTrue(TEXT("Error says where to turn it on"),
+				Result->Error.Contains(SourceControlOffAction));
 			TestEqual(TEXT("Nothing completed"), Scoped.GetFake().NumResolveCompletes, 0);
 		});
 
@@ -1841,14 +1865,14 @@ void FSourceControlHelpersSpec::Define()
 			TestEqual(TEXT("Nothing created"), Scoped.GetFake().NumBranchCreates, 0);
 		});
 
-		It(TEXT("Errors when source control is unavailable"), [this]()
+		It(TEXT("Errors when source control is off"), [this]()
 		{
 			FScopedFakeSourceControl Scoped;
 			Scoped.GetFake().bIsEnabled = false;
 			TStrongObjectPtr<UAsyncFunctionResultVoid> Result(USourceControlHelpers::CreateBranch(TEXT("Feature")));
 			TestTrue(TEXT("Completed"), Result->bIsComplete);
-			TestTrue(TEXT("Error mentions source control"),
-				Result->Error.Contains(TEXT("source control is not enabled or available")));
+			TestTrue(TEXT("Error says where to turn it on"),
+				Result->Error.Contains(SourceControlOffAction));
 		});
 
 		It(TEXT("Errors when the repository directory does not exist"), [this]()
@@ -1905,14 +1929,14 @@ void FSourceControlHelpersSpec::Define()
 			TestEqual(TEXT("Nothing deleted"), Scoped.GetFake().NumBranchDeletes, 0);
 		});
 
-		It(TEXT("Errors when source control is unavailable"), [this]()
+		It(TEXT("Errors when source control is off"), [this]()
 		{
 			FScopedFakeSourceControl Scoped;
 			Scoped.GetFake().bIsEnabled = false;
 			TStrongObjectPtr<UAsyncFunctionResultVoid> Result(USourceControlHelpers::DeleteBranch(TEXT("Feature")));
 			TestTrue(TEXT("Completed"), Result->bIsComplete);
-			TestTrue(TEXT("Error mentions source control"),
-				Result->Error.Contains(TEXT("source control is not enabled or available")));
+			TestTrue(TEXT("Error says where to turn it on"),
+				Result->Error.Contains(SourceControlOffAction));
 		});
 
 		It(TEXT("Errors when the repository directory does not exist"), [this]()
@@ -1969,14 +1993,14 @@ void FSourceControlHelpersSpec::Define()
 			TestEqual(TEXT("Nothing restored"), Scoped.GetFake().NumBranchRestores, 0);
 		});
 
-		It(TEXT("Errors when source control is unavailable"), [this]()
+		It(TEXT("Errors when source control is off"), [this]()
 		{
 			FScopedFakeSourceControl Scoped;
 			Scoped.GetFake().bIsEnabled = false;
 			TStrongObjectPtr<UAsyncFunctionResultVoid> Result(USourceControlHelpers::RestoreBranch(TEXT("Feature")));
 			TestTrue(TEXT("Completed"), Result->bIsComplete);
-			TestTrue(TEXT("Error mentions source control"),
-				Result->Error.Contains(TEXT("source control is not enabled or available")));
+			TestTrue(TEXT("Error says where to turn it on"),
+				Result->Error.Contains(SourceControlOffAction));
 		});
 
 		It(TEXT("Errors when the repository directory does not exist"), [this]()
@@ -2024,14 +2048,14 @@ void FSourceControlHelpersSpec::Define()
 
 	Describe(TEXT("PushBranch"), [this]()
 	{
-		It(TEXT("Errors when source control is unavailable"), [this]()
+		It(TEXT("Errors when source control is off"), [this]()
 		{
 			FScopedFakeSourceControl Scoped;
 			Scoped.GetFake().bIsEnabled = false;
 			TStrongObjectPtr<UAsyncFunctionResultVoid> Result(USourceControlHelpers::PushBranch(TEXT("")));
 			TestTrue(TEXT("Completed"), Result->bIsComplete);
-			TestTrue(TEXT("Error mentions source control"),
-				Result->Error.Contains(TEXT("source control is not enabled or available")));
+			TestTrue(TEXT("Error says where to turn it on"),
+				Result->Error.Contains(SourceControlOffAction));
 		});
 
 		It(TEXT("Errors when the repository directory does not exist"), [this]()
@@ -2080,14 +2104,14 @@ void FSourceControlHelpersSpec::Define()
 
 	Describe(TEXT("ListBranches"), [this]()
 	{
-		It(TEXT("Errors when source control is unavailable"), [this]()
+		It(TEXT("Errors when source control is off"), [this]()
 		{
 			FScopedFakeSourceControl Scoped;
 			Scoped.GetFake().bIsEnabled = false;
 			TStrongObjectPtr<UAsyncFunctionResultSourceControlStringMap> Result(USourceControlHelpers::ListBranches());
 			TestTrue(TEXT("Completed"), Result->bIsComplete);
-			TestTrue(TEXT("Error mentions source control"),
-				Result->Error.Contains(TEXT("source control is not enabled or available")));
+			TestTrue(TEXT("Error says where to turn it on"),
+				Result->Error.Contains(SourceControlOffAction));
 		});
 
 		It(TEXT("Errors when the repository directory does not exist"), [this]()
@@ -2134,14 +2158,14 @@ void FSourceControlHelpersSpec::Define()
 
 	Describe(TEXT("QueryBranch"), [this]()
 	{
-		It(TEXT("Errors when source control is unavailable"), [this]()
+		It(TEXT("Errors when source control is off"), [this]()
 		{
 			FScopedFakeSourceControl Scoped;
 			Scoped.GetFake().bIsEnabled = false;
 			TStrongObjectPtr<UAsyncFunctionResultSourceControlStringMap> Result(USourceControlHelpers::QueryBranch());
 			TestTrue(TEXT("Completed"), Result->bIsComplete);
-			TestTrue(TEXT("Error mentions source control"),
-				Result->Error.Contains(TEXT("source control is not enabled or available")));
+			TestTrue(TEXT("Error says where to turn it on"),
+				Result->Error.Contains(SourceControlOffAction));
 		});
 
 		It(TEXT("Errors when the repository directory does not exist"), [this]()
@@ -2289,15 +2313,15 @@ void FSourceControlHelpersSpec::Define()
 			TestTrue(TEXT("Error mentions the files"), Result->Error.Contains(TEXT("at least one file required")));
 		});
 
-		It(TEXT("Errors when source control is unavailable"), [this]()
+		It(TEXT("Errors when source control is off"), [this]()
 		{
 			FScopedFakeSourceControl Scoped;
 			Scoped.GetFake().bIsEnabled = false;
 			TStrongObjectPtr<UAsyncFunctionResultSourceControlStates> Result(USourceControlHelpers::QueryStates(
 				{ FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("QueryStatesFile.txt")) }));
 			TestTrue(TEXT("Completed"), Result->bIsComplete);
-			TestTrue(TEXT("Error mentions source control"),
-				Result->Error.Contains(TEXT("source control is not enabled or available")));
+			TestTrue(TEXT("Error says where to turn it on"),
+				Result->Error.Contains(SourceControlOffAction));
 		});
 
 		It(TEXT("Errors when the status update fails"), [this]()
@@ -2436,13 +2460,13 @@ void FSourceControlHelpersSpec::Define()
 
 	Describe(TEXT("Connect"), [this]()
 	{
-		It(TEXT("Errors when source control is not enabled"), [this]()
+		It(TEXT("Errors when source control is off"), [this]()
 		{
 			FScopedFakeSourceControl Scoped;
 			Scoped.GetFake().bIsEnabled = false;
 			TStrongObjectPtr<UAsyncFunctionResultVoid> Result(USourceControlHelpers::Connect());
 			TestTrue(TEXT("Completed"), Result->bIsComplete);
-			TestTrue(TEXT("Error mentions source control"), Result->Error.Contains(TEXT("source control is not enabled")));
+			TestTrue(TEXT("Error says where to turn it on"), Result->Error.Contains(SourceControlOffAction));
 			TestEqual(TEXT("Nothing connected"), Scoped.GetFake().NumConnects, 0);
 		});
 
@@ -2508,15 +2532,15 @@ void FSourceControlHelpersSpec::Define()
 			TestTrue(TEXT("Error mentions the file"), Result->Error.Contains(TEXT("file must not be empty")));
 		});
 
-		It(TEXT("Errors when source control is unavailable"), [this]()
+		It(TEXT("Errors when source control is off"), [this]()
 		{
 			FScopedFakeSourceControl Scoped;
 			Scoped.GetFake().bIsEnabled = false;
 			TStrongObjectPtr<UAsyncFunctionResultSourceControlRevisions> Result(USourceControlHelpers::QueryHistory(
 				FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("QueryHistory.verse"))));
 			TestTrue(TEXT("Completed"), Result->bIsComplete);
-			TestTrue(TEXT("Error mentions source control"),
-				Result->Error.Contains(TEXT("source control is not enabled or available")));
+			TestTrue(TEXT("Error says where to turn it on"),
+				Result->Error.Contains(SourceControlOffAction));
 		});
 
 		It(TEXT("Returns the revisions of a file that is not an asset, newest first"), [this]()
@@ -2614,15 +2638,15 @@ void FSourceControlHelpersSpec::Define()
 			TestTrue(TEXT("Error mentions the file"), Result->Error.Contains(TEXT("file must not be empty")));
 		});
 
-		It(TEXT("Errors when source control is unavailable"), [this, SeedHistory]()
+		It(TEXT("Errors when source control is off"), [this, SeedHistory]()
 		{
 			FScopedFakeSourceControl Scoped;
 			const FString File = SeedHistory(Scoped);
 			Scoped.GetFake().bIsEnabled = false;
 			TStrongObjectPtr<UAsyncFunctionResultString> Result(USourceControlHelpers::Download(File));
 			TestTrue(TEXT("Completed"), Result->bIsComplete);
-			TestTrue(TEXT("Error mentions source control"),
-				Result->Error.Contains(TEXT("source control is not enabled or available")));
+			TestTrue(TEXT("Error says where to turn it on"),
+				Result->Error.Contains(SourceControlOffAction));
 		});
 
 		It(TEXT("Errors without downloading when the destination already exists"), [this, SeedHistory]()
@@ -2711,14 +2735,14 @@ void FSourceControlHelpersSpec::Define()
 			return ChangedFile;
 		};
 
-		It(TEXT("Errors when source control is unavailable"), [this]()
+		It(TEXT("Errors when source control is off"), [this]()
 		{
 			FScopedFakeSourceControl Scoped;
 			Scoped.GetFake().bIsEnabled = false;
 			TStrongObjectPtr<UAsyncFunctionResultSourceControlChangelistValidation> Result(USourceControlHelpers::ValidateChanges());
 			TestTrue(TEXT("Completed"), Result->bIsComplete);
-			TestTrue(TEXT("Error mentions source control"),
-				Result->Error.Contains(TEXT("source control is not enabled or available")));
+			TestTrue(TEXT("Error says where to turn it on"),
+				Result->Error.Contains(SourceControlOffAction));
 		});
 
 		It(TEXT("Validates the pending changes silently and returns the verdict"), [this, SeedChanges]()
@@ -2832,11 +2856,11 @@ void FSourceControlHelpersSpec::Define()
 			});
 		});
 
-		It(TEXT("Raises when source control is unavailable"), [this]()
+		It(TEXT("Raises when source control is off"), [this]()
 		{
 			FScopedFakeSourceControl Scoped;
 			Scoped.GetFake().bIsEnabled = false;
-			ExpectRaised(TEXT("source control is not enabled or available"), []()
+			ExpectRaised(SourceControlOffAction, []()
 			{
 				USourceControlHelpers::SubmitChanges(TEXT("desc"));
 			});
@@ -3000,6 +3024,19 @@ void FSourceControlHelpersSpec::Define()
 			TestFalse(TEXT("bIsValid"), State.bIsValid);
 			TestTrue(TEXT("Last error includes the provider's message"),
 				USourceControlHelpers::LastErrorMsg().ToString().Contains(TEXT("p4 says no")));
+		});
+	});
+
+	Describe(TEXT("CheckOutFile"), [this]()
+	{
+		It(TEXT("Points to provider settings when revision control is disabled"), [this]()
+		{
+			FScopedFakeSourceControl Scoped;
+			Scoped.GetFake().bIsEnabled = false;
+			TestFalse(TEXT("Check out fails"), USourceControlHelpers::CheckOutFile(TestAssetPath, /*bSilent=*/true));
+			TestTrue(TEXT("Last error points to provider settings"),
+				FTextInspector::GetSourceStringRef(USourceControlHelpers::LastErrorMsg()).Contains(SourceControlOffAction));
+			TestEqual(TEXT("Nothing checked out"), Scoped.GetFake().NumCheckOuts, 0);
 		});
 	});
 
@@ -3556,11 +3593,11 @@ void FSourceControlHelpersSpec::Define()
 
 	Describe(TEXT("Sync"), [this]()
 	{
-		It(TEXT("Raises when source control is unavailable"), [this]()
+		It(TEXT("Raises when source control is off"), [this]()
 		{
 			FScopedFakeSourceControl Scoped;
 			Scoped.GetFake().bIsEnabled = false;
-			ExpectRaised(TEXT("source control is not enabled or available"), []()
+			ExpectRaised(SourceControlOffAction, []()
 			{
 				USourceControlHelpers::Sync();
 			});
@@ -3667,11 +3704,11 @@ void FSourceControlHelpersSpec::Define()
 			TestEqual(TEXT("Nothing reverted"), Scoped.GetFake().NumReverts, 0);
 		});
 
-		It(TEXT("Raises when source control is unavailable"), [this]()
+		It(TEXT("Raises when source control is off"), [this]()
 		{
 			FScopedFakeSourceControl Scoped;
 			Scoped.GetFake().bIsEnabled = false;
-			ExpectRaised(TEXT("source control is not enabled or available"), []()
+			ExpectRaised(SourceControlOffAction, []()
 			{
 				USourceControlHelpers::Revert({ FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("RevertFile.txt")) });
 			});
@@ -3719,11 +3756,11 @@ void FSourceControlHelpersSpec::Define()
 			TestEqual(TEXT("Nothing reverted"), Scoped.GetFake().NumReverts, 0);
 		});
 
-		It(TEXT("Raises when source control is unavailable"), [this]()
+		It(TEXT("Raises when source control is off"), [this]()
 		{
 			FScopedFakeSourceControl Scoped;
 			Scoped.GetFake().bIsEnabled = false;
-			ExpectRaised(TEXT("source control is not enabled or available"), []()
+			ExpectRaised(SourceControlOffAction, []()
 			{
 				USourceControlHelpers::RevertUnchanged({ FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("RevertUnchangedFile.txt")) });
 			});
@@ -3805,11 +3842,11 @@ void FSourceControlHelpersSpec::Define()
 			TestEqual(TEXT("Nothing resolved"), Scoped.GetFake().NumResolveMines, 0);
 		});
 
-		It(TEXT("Raises when source control is unavailable"), [this]()
+		It(TEXT("Raises when source control is off"), [this]()
 		{
 			FScopedFakeSourceControl Scoped;
 			Scoped.GetFake().bIsEnabled = false;
-			ExpectRaised(TEXT("source control is not enabled or available"), []()
+			ExpectRaised(SourceControlOffAction, []()
 			{
 				USourceControlHelpers::ResolveMine({ FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("ResolveMineFile.txt")) });
 			});
@@ -3878,11 +3915,11 @@ void FSourceControlHelpersSpec::Define()
 			TestEqual(TEXT("Nothing resolved"), Scoped.GetFake().NumResolveTheirs, 0);
 		});
 
-		It(TEXT("Raises when source control is unavailable"), [this]()
+		It(TEXT("Raises when source control is off"), [this]()
 		{
 			FScopedFakeSourceControl Scoped;
 			Scoped.GetFake().bIsEnabled = false;
-			ExpectRaised(TEXT("source control is not enabled or available"), []()
+			ExpectRaised(SourceControlOffAction, []()
 			{
 				USourceControlHelpers::ResolveTheirs({ FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("ResolveTheirsFile.txt")) });
 			});
@@ -3951,11 +3988,11 @@ void FSourceControlHelpersSpec::Define()
 			TestEqual(TEXT("Nothing deleted"), Scoped.GetFake().NumDeletes, 0);
 		});
 
-		It(TEXT("Raises when source control is unavailable"), [this]()
+		It(TEXT("Raises when source control is off"), [this]()
 		{
 			FScopedFakeSourceControl Scoped;
 			Scoped.GetFake().bIsEnabled = false;
-			ExpectRaised(TEXT("source control is not enabled or available"), []()
+			ExpectRaised(SourceControlOffAction, []()
 			{
 				USourceControlHelpers::Delete({ FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("DeleteFile.txt")) });
 			});
@@ -4003,11 +4040,11 @@ void FSourceControlHelpersSpec::Define()
 			TestEqual(TEXT("Nothing switched"), Scoped.GetFake().NumBranchSwitches, 0);
 		});
 
-		It(TEXT("Raises when source control is unavailable"), [this]()
+		It(TEXT("Raises when source control is off"), [this]()
 		{
 			FScopedFakeSourceControl Scoped;
 			Scoped.GetFake().bIsEnabled = false;
-			ExpectRaised(TEXT("source control is not enabled or available"), []()
+			ExpectRaised(SourceControlOffAction, []()
 			{
 				USourceControlHelpers::SwitchBranch(TEXT("Feature"));
 			});
@@ -4113,11 +4150,11 @@ void FSourceControlHelpersSpec::Define()
 			TestEqual(TEXT("Nothing merged"), Scoped.GetFake().NumBranchMerges, 0);
 		});
 
-		It(TEXT("Raises when source control is unavailable"), [this]()
+		It(TEXT("Raises when source control is off"), [this]()
 		{
 			FScopedFakeSourceControl Scoped;
 			Scoped.GetFake().bIsEnabled = false;
-			ExpectRaised(TEXT("source control is not enabled or available"), []()
+			ExpectRaised(SourceControlOffAction, []()
 			{
 				USourceControlHelpers::MergeBranch(TEXT("Feature"));
 			});
@@ -4235,11 +4272,11 @@ void FSourceControlHelpersSpec::Define()
 			TestEqual(TEXT("Nothing restored"), Scoped.GetFake().NumRestores, 0);
 		});
 
-		It(TEXT("Raises when source control is unavailable"), [this]()
+		It(TEXT("Raises when source control is off"), [this]()
 		{
 			FScopedFakeSourceControl Scoped;
 			Scoped.GetFake().bIsEnabled = false;
-			ExpectRaised(TEXT("source control is not enabled or available"), []()
+			ExpectRaised(SourceControlOffAction, []()
 			{
 				USourceControlHelpers::RestoreAsLatest(TEXT("desc"));
 			});
@@ -4316,13 +4353,13 @@ void FSourceControlHelpersSpec::Define()
 			TestTrue(TEXT("Error mentions missing asset"), Result->Error.Contains(TEXT("asset does not exist")));
 		});
 
-		It(TEXT("Errors when source control is unavailable"), [this]()
+		It(TEXT("Errors when source control is off"), [this]()
 		{
 			FScopedFakeSourceControl Scoped;
 			Scoped.GetFake().bIsEnabled = false;
 			TStrongObjectPtr<UAsyncFunctionResultString> Result(USourceControlHelpers::LoadAssetRevision(TestAssetPath, TEXT("")));
 			TestTrue(TEXT("Completed"), Result->bIsComplete);
-			TestTrue(TEXT("Error mentions source control"), Result->Error.Contains(TEXT("source control")));
+			TestTrue(TEXT("Error says where to turn it on"), Result->Error.Contains(SourceControlOffAction));
 		});
 
 		It(TEXT("Errors when async dispatch fails"), [this]()
@@ -4474,7 +4511,7 @@ void FSourceControlHelpersSpec::Define()
 				});
 		};
 
-		It(TEXT("Errors when source control is unavailable"), [this, BindSubmitOverride]()
+		It(TEXT("Errors when source control is off"), [this, BindSubmitOverride]()
 		{
 			if (!IsAssetRegistryIdle())
 			{
@@ -4485,8 +4522,8 @@ void FSourceControlHelpersSpec::Define()
 			BindSubmitOverride();
 			TStrongObjectPtr<UAsyncFunctionResultString> Result(USourceControlHelpers::SubmitChangelist(TEXT("111")));
 			TestTrue(TEXT("Completed"), Result->bIsComplete);
-			TestTrue(TEXT("Error mentions source control"),
-				Result->Error.Contains(TEXT("source control is not enabled or available")));
+			TestTrue(TEXT("Error says where to turn it on"),
+				Result->Error.Contains(SourceControlOffAction));
 			TestEqual(TEXT("Submit override not called"), SubmitOverrideCalls.Num(), 0);
 		});
 

@@ -97,6 +97,15 @@ namespace UE::Editor::ContentBrowser
 
 			// The name of the navigable rows in the Settings menu. "Folders" if left empty
 			FText NavigableRowsDisplayName;
+
+			// Returns the items which a location lists beside its children in NavigationHierarchy, for rows which cannot join that
+			// relation. A navigable item is a location too, which the view asks again. The view calls it on the game thread: for every
+			// location below the root when it opens, when OnItemsChanged names no item, and on each read of a palette; for each location
+			// which OnItemsChanged names and each location below it; and when it lists the children of a location. When an answer
+			// changes, broadcast OnItemsChanged with the changed items and their locations, or with a removed location. Give each item one location: the view shows an item which two locations list
+			// in one of them at most. Select these items in QueryDescription too, so the search, the badges and the collections find them.
+			// Leave unset when a location lists only its children
+			TFunction<TArray<DataStorage::RowHandle>(DataStorage::RowHandle Location)> FindExtraItems;
 		};
 
 		struct UE_INTERNAL FColumnParams

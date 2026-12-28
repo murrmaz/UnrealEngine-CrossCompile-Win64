@@ -54,6 +54,7 @@ namespace UE::Editor::DataStorage
 
 	namespace QueryStack
 	{
+		class FRowFilterNode;
 		class FRowSortNode;
 		class IRowNode;
 	}
@@ -395,8 +396,14 @@ public:
 	// Returns the text of Row in each column of Columns but NameColumn, in their order, as the Column view shows them
 	TArray<FColumnText> GetColumnTexts(UE::Editor::DataStorage::RowHandle Row) const;
 
-	// Returns the immediate child rows of the given row, based on the NavigationHierarchy
+	// Returns the immediate child rows of the given row, based on the NavigationHierarchy, then its extra items
 	TArray<UE::Editor::DataStorage::RowHandle> GetChildRows(UE::Editor::DataStorage::RowHandle Row) const;
+
+	// Returns the parent of the given row in the NavigationHierarchy, else the location which lists the row as an extra item
+	UE::Editor::DataStorage::RowHandle GetParentRow(UE::Editor::DataStorage::RowHandle Row) const;
+
+	// Returns the location of each item of FindExtraItems of the hierarchy below RootLocation
+	const TMap<UE::Editor::DataStorage::RowHandle, UE::Editor::DataStorage::RowHandle>& GetExtraItemLocations() const;
 
 	// Returns true if Row has a navigable child row with no FHideRowFromUITag, as the navigation tree shows
 	bool HasNavigableChildRows(UE::Editor::DataStorage::RowHandle Row) const;
@@ -412,6 +419,9 @@ public:
 
 	// Returns the name of the given row, or GetRootDisplayName for RootLocation
 	FText GetCrumbLabel(UE::Editor::DataStorage::RowHandle Row) const;
+
+	// Returns the row of the breadcrumb at Path: the row of the path of the current folder with the path Path, else FindItemByPath of Path
+	UE::Editor::DataStorage::RowHandle FindCrumbRow(FStringView Path) const;
 
 	// Returns the first folder of each entry of the navigation history, the latest first, each folder once
 	TArray<UE::Editor::DataStorage::RowHandle> GetHistoryFolders() const;
@@ -435,6 +445,10 @@ public:
 	// FHideRowFromUITag, and each row between them is a folder. False for the root, for a row outside the navigation tree and for a
 	// row inside an item
 	bool IsListedInFolder(UE::Editor::DataStorage::RowHandle Row) const;
+
+	// Returns true for a row which IsListedInFolder accepts, ExcludedItems keeps and IsShownByQuery accepts, as the item list and the
+	// Favorites list show it
+	bool IsListedAndNotExcluded(UE::Editor::DataStorage::RowHandle Row) const;
 
 	// Returns the item rows of the favorites of the content source which the view shows, in the order of the user. Every view of the
 	// content source shares its favorites
@@ -532,6 +546,9 @@ public:
 	// Broadcasts after the RootLocationKey of the hierarchy is mapped to another row, before the view goes to that row
 	FSimpleMulticastDelegate OnRootChanged;
 
+	// Broadcasts after GetExtraItemLocations changes
+	FSimpleMulticastDelegate OnExtraItemLocationsChanged;
+
 	// Broadcasts in the destructor of the view, so each panel saves its state for the next view of the settings name while the rows
 	// still have their paths. Takes the view as an argument, as a weak pointer to a view cannot be pinned in its destructor
 	FOnSaveSessionState OnSaveSessionState;
@@ -559,8 +576,13 @@ private:
 	// The navigation tree of the rows, for a view with a hierarchy
 	TedsContentBrowser::Private::FContentSourceRowTree GetRowTree() const;
 
-	// Returns true for a row which the search of all the levels below the current folders lists: no FHideRowFromUITag on the row, and
-	// only folders with no FHideRowFromUITag between it and the deepest current folder above it
+	// Updates ExtraItemLocations with FContentSourceRowTree::FindExtraItemLocations below each location of ChangedItems, or below
+	// RootLocation for no changed item. Returns the extra items which gained, lost or changed their location, for which the caller
+	// broadcasts OnExtraItemLocationsChanged
+	TArray<UE::Editor::DataStorage::RowHandle> UpdateExtraItemLocations(TConstArrayView<UE::Editor::DataStorage::RowHandle> ChangedItems);
+
+	// Returns true for a row which the search of all the levels below the current locations lists: one of CurrentFolders above it, or
+	// RootLocation for SearchesAllItems, no FHideRowFromUITag on the row, and only navigable rows with no FHideRowFromUITag between them
 	bool IsListedBelowCurrentFolders(UE::Editor::DataStorage::RowHandle Row) const;
 
 	// Updates the search on a change of the content source, and broadcasts OnItemsChanged
@@ -615,6 +637,9 @@ private:
 
 	// Returns true while the active collection is a static collection
 	bool IsStaticCollectionActive() const;
+
+	// Returns true while the view lists the items of all the levels below RootLocation, for a dynamic collection or a palette
+	bool SearchesAllItems() const;
 
 	// Returns the collections which give the items of the active static collection: also its child collections in a view with no
 	// hierarchy, or while the view hides the locations in its item list, as SAssetView
@@ -791,14 +816,15 @@ private:
 	// Returns true for the root, and for a navigable row with only navigable rows between it and the root
 	bool IsFolderInTree(UE::Editor::DataStorage::RowHandle Row) const;
 
-	// Returns the child row of Row of Kind with Name, with the same case first, then with any case. InvalidRowHandle when none
-	UE::Editor::DataStorage::RowHandle FindChildRowByName(UE::Editor::DataStorage::RowHandle Row, const FString& Name, TedsContentBrowser::Private::EChildRowKind Kind) const;
+	// Returns the child rows of Rows of Kind with Name in the same case, or in any case when none has the same case
+	TArray<UE::Editor::DataStorage::RowHandle> FindChildRowsByName(TConstArrayView<UE::Editor::DataStorage::RowHandle> Rows, const FString& Name, TedsContentBrowser::Private::EChildRowKind Kind) const;
 
 	// Returns the key of Row from MakeItemPathKey, which the selections of the history hold. Empty for the root and for a row with no
 	// path
 	FString GetItemPathKey(UE::Editor::DataStorage::RowHandle Row) const;
 
-	// Returns the rows of Keys from GetItemPathKey, each a folder or an item as its key says, with the case of its key
+	// Returns the rows of Keys from GetItemPathKey, each a folder or an item as its key says, with the case of its key. A key which two
+	// rows share gives both
 	TArray<UE::Editor::DataStorage::RowHandle> FindItemsByPathKey(TConstArrayView<FString> Keys) const;
 
 	// Returns the index of the nearest entry of NavigationHistory in the Direction (-1 for back, 1 for forward) from HistoryIndex
@@ -945,6 +971,16 @@ private:
 	// navigate above it.
 	UE::Editor::DataStorage::RowHandle RootLocation = UE::Editor::DataStorage::InvalidRowHandle;
 
+	// The location of each item of FindExtraItems of Hierarchy, for the walks up, which the relation cannot give. Written only by
+	// UpdateExtraItemLocations
+	TMap<UE::Editor::DataStorage::RowHandle, UE::Editor::DataStorage::RowHandle> ExtraItemLocations;
+
+	// The extra items of each location of ExtraItemLocations, which the item list shows. Written only by UpdateExtraItemLocations
+	TMap<UE::Editor::DataStorage::RowHandle, TArray<UE::Editor::DataStorage::RowHandle>> ExtraItemsByLocation;
+
+	// The rows of the paths from RootLocation to the locations of ExtraItemsByLocation. Written only by UpdateExtraItemLocations
+	TSet<UE::Editor::DataStorage::RowHandle> ExtraItemPathRows;
+
 	UE::Editor::DataStorage::FQueryDescription QueryDescription;
 
 	TFunction<bool(UE::Editor::DataStorage::RowHandle)> ExcludedItems;
@@ -977,6 +1013,13 @@ private:
 
 	// The query results of all the levels, before the row filters, while a search lists them. Null otherwise
 	TSharedPtr<TedsContentBrowser::Private::FChangedRowsNode> QueryRows;
+
+	// The query results of all the levels which the filter of the rows below the current locations tests, while a search of a location
+	// of a content source with extra items lists them. Null otherwise
+	TSharedPtr<TedsContentBrowser::Private::FChangedRowsNode> BelowLocationsQueryRows;
+
+	// The filter of BelowLocationsQueryRows which keeps the rows below the current locations. Null with no BelowLocationsQueryRows
+	TSharedPtr<UE::Editor::DataStorage::QueryStack::FRowFilterNode> BelowLocationsFilter;
 
 	// The query results nodes of all the levels, while a search lists them
 	TArray<TSharedPtr<TedsContentBrowser::Private::FAllLevelQueryResultsNode>> AllLevelQueryResults;

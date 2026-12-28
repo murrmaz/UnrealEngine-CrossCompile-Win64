@@ -85,6 +85,12 @@ PRAGMA_ENABLE_DEPRECATION_WARNINGS
 		return A != Other.A || B != Other.B;
 	}
 
+	/** @return whether this comes before Other in lexicographic order */
+	bool operator<(const FIndex2i& Other) const
+	{
+		return A != Other.A ? A < Other.A : B < Other.B;
+	}
+
 	int IndexOf(int Value) const
 	{
 		return (A == Value) ? 0 : ((B == Value) ? 1 : -1);
@@ -223,6 +229,12 @@ PRAGMA_ENABLE_DEPRECATION_WARNINGS
 	bool operator!=(const FIndex3i& Other) const
 	{
 		return A != Other.A || B != Other.B || C != Other.C;
+	}
+
+	/** @return whether this comes before Other in lexicographic order */
+	bool operator<(const FIndex3i& Other) const
+	{
+		return A != Other.A ? A < Other.A : (B != Other.B ? B < Other.B : C < Other.C);
 	}
 
 	int IndexOf(int Value) const
@@ -383,6 +395,12 @@ PRAGMA_ENABLE_DEPRECATION_WARNINGS
 	bool operator!=(const FIndex4i& Other) const
 	{
 		return A != Other.A || B != Other.B || C != Other.C || D != Other.D;
+	}
+
+	/** @return whether this comes before Other in lexicographic order */
+	bool operator<(const FIndex4i& Other) const
+	{
+		return A != Other.A ? A < Other.A : (B != Other.B ? B < Other.B : (C != Other.C ? C < Other.C : D < Other.D));
 	}
 
 	int IndexOf(int Value) const

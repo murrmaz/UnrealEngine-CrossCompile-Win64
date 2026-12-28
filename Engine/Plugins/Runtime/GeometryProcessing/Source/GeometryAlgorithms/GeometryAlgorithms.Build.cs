@@ -29,6 +29,9 @@ public class GeometryAlgorithms : ModuleRules
 		);
 		CppCompileWarningSettings.UnsafeTypeCastWarningLevel = WarningLevel.Error;
 
+		// The exact arithmetic (CompGeom/ExactPoints.h) needs each floating-point operation rounded separately, in the order written
+		FPSemantics = FPSemanticsMode.Precise;
+
 		// fTetWild can optinally use TBB for multithreading, but it is not consistently faster to do so; currently default-disabled
 		bool bUseTBB = false;
 		if (bUseTBB && // Note TBB is not supported on all platforms, so we only enable it on windows and mac

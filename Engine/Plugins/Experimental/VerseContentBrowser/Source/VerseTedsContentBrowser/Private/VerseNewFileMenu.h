@@ -37,13 +37,24 @@ namespace VerseContentBrowser
 		FText Reason;
 	};
 
+	/** The files and folders which decide where a new Verse file goes. An unset function finds nothing */
+	struct FNewVerseFileDisk
+	{
+		/** Returns the name of the last folder of Directory as the disk spells it, or an empty name when Directory does not exist */
+		TFunction<FString(const FString& Directory)> FindFolderNameOnDisk;
+		TFunction<bool(const FString& FilePath)> FileExists;
+		/** Returns whether the package in the folder PackageDir holds a legacy .vmodule file */
+		TFunction<bool(const FString& PackageDir)> HasModuleFiles;
+	};
+
 	/** What the Create entries list and where they write. Gathered from the editor, or set by a test */
 	struct FNewVerseFileSources
 	{
 		TArray<FVerseTemplateItem> Templates;
 		TArray<FVersePackagePath> Packages;
-		TFunction<bool(const FString& Directory)> DirectoryExists;
-		TFunction<bool(const FString& FilePath)> FileExists;
+		/** The plugins which can hold Verse code, with a package or not */
+		TArray<FVersePackagePath> Plugins;
+		FNewVerseFileDisk Disk;
 		TFunction<FString(const FString& FilePath)> LoadText;
 	};
 
@@ -55,10 +66,11 @@ namespace VerseContentBrowser
 
 	/**
 	 * The folder of the module at VersePath: the folder of the editable package with the deepest Verse path at or above it, followed
-	 * by the rest of VersePath. A module which a file defines, or a domain above the packages, has no folder. Verse paths ignore case
+	 * by the rest of VersePath, made by the new file when it does not exist. A domain above the packages has no folder, and neither has
+	 * a module whose folder the disk holds in another case or as a file, or a module of a package with a legacy .vmodule file. Verse
+	 * paths ignore the case of the domain only, as FVersePath::Compare
 	 */
-	FNewVerseFileTarget ResolveNewVerseFileTarget(FStringView VersePath, TConstArrayView<FVersePackagePath> Packages,
-		TFunctionRef<bool(const FString& Directory)> DirectoryExists);
+	FNewVerseFileTarget ResolveNewVerseFileTarget(FStringView VersePath, TConstArrayView<FVersePackagePath> Packages, const FNewVerseFileDisk& Disk);
 
 	/**
 	 * The name of the supertype of the first class the template text defines, such as "component" for
@@ -86,7 +98,7 @@ namespace VerseContentBrowser
 	 */
 	FString FillVerseTemplate(FStringView TemplateText, const FVerseTemplateDescriptor& Descriptor, const FString& Name);
 
-	/** The templates which aren't for Fortnite, the Verse packages and the file system, or the override of a test */
+	/** The templates which aren't for Fortnite, the Verse packages, the plugins which can hold Verse code and the file system, or the override of a test */
 	FNewVerseFileSources GatherNewVerseFileSources();
 
 	/** Replaces what GatherNewVerseFileSources returns, until reset with an unset value */
@@ -94,8 +106,8 @@ namespace VerseContentBrowser
 
 	/**
 	 * Adds the Create section: one entry per template, which calls BeginNewItem for a new item that the user names in the view.
-	 * The name writes the file in the folder of the module at VersePath, builds Verse and selects the new type. The entries are disabled,
-	 * with the reason in their tool tip, when the module has no folder. Returns false, with nothing added, when there is no template
+	 * The name writes the file in the folder of the module at VersePath, as the disk holds it at that time, builds Verse and selects the new type. The entries are disabled,
+	 * with the reason in their tool tip, when the module can't have a new file. Returns false, with nothing added, when there is no template
 	 */
 	bool AddNewVerseFileEntries(UToolMenu& Menu, const FString& VersePath,
 		TFunction<void(UE::Editor::ContentBrowser::FNewItemRequest Request)> BeginNewItem);

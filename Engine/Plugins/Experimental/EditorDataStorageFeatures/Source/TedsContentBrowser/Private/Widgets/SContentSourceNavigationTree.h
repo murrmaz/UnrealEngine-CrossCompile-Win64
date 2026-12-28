@@ -101,6 +101,9 @@ namespace TedsContentBrowser::Private
 		void UpdateFavoriteRows();
 		void UpdateSectionRows();
 
+		// Updates the navigable extra items of the view which the tree shows, and the navigable rows below them
+		void UpdateExtraLocationRows();
+
 		// Makes a row for each collection of the visible collection containers while the view shows the collections, and for each container
 		// while there are several. A collection which still exists keeps its row, so the tree keeps its expansion
 		void UpdateCollectionRows();
@@ -202,6 +205,12 @@ namespace TedsContentBrowser::Private
 		TSharedPtr<UE::Editor::DataStorage::QueryStack::FRowArrayNode> SectionRowsNode;
 		TSharedPtr<UE::Editor::DataStorage::QueryStack::FRowArrayNode> FavoriteRowsNode;
 		TSharedPtr<UE::Editor::DataStorage::QueryStack::FRowArrayNode> CollectionRowsNode;
+		// The navigable extra items of the view and the navigable rows below them, which the query of the locations does not find
+		TSharedPtr<UE::Editor::DataStorage::QueryStack::FRowArrayNode> ExtraLocationRowsNode;
+		// The parent of each row of ExtraLocationRowsNode
+		TMap<UE::Editor::DataStorage::RowHandle, UE::Editor::DataStorage::RowHandle> ExtraLocationParents;
+		// The rows of ExtraLocationRowsNode with FReadOnlyNavigableRowTag, which show in the read-only section
+		TSet<UE::Editor::DataStorage::RowHandle> ReadOnlyExtraLocations;
 
 		// The collection rows by container, each container heading before its collections, then by name
 		TSharedRef<TArray<UE::Editor::DataStorage::RowHandle>> CollectionOrder = MakeShared<TArray<UE::Editor::DataStorage::RowHandle>>();

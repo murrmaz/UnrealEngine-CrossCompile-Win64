@@ -15,7 +15,12 @@
 #include "Templates/RefCounting.h"
 
 #if WITH_EDITOR
+#include "AssetRegistry/IAssetRegistry.h"
+#include "ToolsetRegistry/ObjectAccess.h"
 #include "ToolsetRegistry/ToolsetLibrary.h"
+#include "UObject/GarbageCollection.h"
+#include "UObject/IsSavingPackageIgnoreScope.h"
+#include "UObject/UObjectGlobals.h"
 #endif
 
 #if PLATFORM_UNIX || PLATFORM_MAC
@@ -186,7 +191,20 @@ namespace UE::FileSystemToolset
 				return false;
 			}
 #if WITH_EDITOR
-			if (!UToolsetLibrary::IsPathVisible(NormalizedPath))
+			// The ignore scope can't cover a garbage collection hash lock, nor a save before the registry has searched every asset, where the check can load assets.
+			const IAssetRegistry& AssetRegistry = IAssetRegistry::GetChecked();
+			if (IsGarbageCollectingAndLockingUObjectHashTables() || (UE::IsSavingPackage() && (AssetRegistry.IsGathering() || !AssetRegistry.IsSearchAllAssets())))
+			{
+				OutError = UE::ToolsetRegistry::MakeUnsafeReadError(FString::Printf(TEXT("FileSystemToolset: Unreal virtual path '%s'"), *Path), TEXT("resolved"));
+				return false;
+			}
+			// The visibility check only reads, so let its asset registry find run during a save.
+			bool bPathVisible = false;
+			{
+				UE::FIsSavingPackageIgnoreScope IsSavingPackageIgnoreScope;
+				bPathVisible = UToolsetLibrary::IsPathVisible(NormalizedPath);
+			}
+			if (!bPathVisible)
 			{
 				OutError = FString::Printf(TEXT("FileSystemToolset: Asset or folder does not exist: %s"), *NormalizedPath);
 				return false;

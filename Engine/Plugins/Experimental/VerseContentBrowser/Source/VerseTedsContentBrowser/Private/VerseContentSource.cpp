@@ -5,6 +5,7 @@
 
 #include "VerseAssetUtils.h"
 #include "VerseContextMenu.h"
+#include "VerseExtraItems.h"
 #include "VerseFilterMenu.h"
 #include "VerseNewFileMenu.h"
 #include "VersePathKinds.h"
@@ -74,6 +75,10 @@ FSlateIcon FVerseContentSource::GetIcon()
 FVerseContentSource::FVerseContentSource()
 	: Storage(UE::Editor::DataStorage::GetMutableDataStorageFeature<UE::Editor::DataStorage::ICoreProvider>(UE::Editor::DataStorage::StorageFeatureName))
 {
+	if (Storage)
+	{
+		ExtraItems = VerseContentBrowser::FVerseExtraItems::GetShared(*Storage);
+	}
 }
 
 FVerseContentSource::~FVerseContentSource()
@@ -116,6 +121,35 @@ void FVerseContentSource::StartObservingItems()
 			bAreReadOnlyDomainsStale = true;
 			RequestItemsChangedBroadcastForAllItems();
 		});
+	if (ExtraItems)
+	{
+		// The extra items share no row with the type filters, so their changes keep the type caches
+		ExtraItemsChangedHandle = ExtraItems->OnItemsChanged().AddLambda([this](TConstArrayView<UE::Editor::DataStorage::RowHandle> ChangedRows)
+		{
+			// A virtual module of the root is the domain of its plugins, which tell if it is read-only. A new one is named with the root, and
+			// one is named when a plugin below it mounts, changes its Verse path or unmounts
+			const auto IsVirtualDomain = [this](UE::Editor::DataStorage::RowHandle Row)
+			{
+				const FVerseExtraItemColumn* ItemColumn = Storage->GetColumn<FVerseExtraItemColumn>(Row);
+				return ItemColumn && Storage->HasColumns<FVerseVirtualModuleTag>(Row) && !ItemColumn->VersePath.RightChop(1).Contains(TEXT("/"));
+			};
+			if (ChangedRows.IsEmpty()
+				|| (Storage && (ChangedRows.Contains(UE::Editor::DataStorage::GetVersePathRootRow(*Storage).GetValueOr(FTedsRowHandle{})) || Algo::AnyOf(ChangedRows, IsVirtualDomain))))
+			{
+				bAreReadOnlyDomainsStale = true;
+			}
+			if (ChangedRows.IsEmpty())
+			{
+				bAreAllItemsChanged = true;
+				ChangedItems.Reset();
+			}
+			else if (!bAreAllItemsChanged)
+			{
+				ChangedItems.Append(ChangedRows);
+			}
+			StartItemsChangedTicker();
+		});
+	}
 	// TEDS adds the asset rows over several frames after the asset registry scan, so the observers below see each new asset
 	if (Storage)
 	{
@@ -206,6 +240,11 @@ void FVerseContentSource::StopObservingItems()
 	}
 	AssetObservers.Reset();
 	// The tags stay while another Content Browser shows the content source
+	if (ExtraItems)
+	{
+		ExtraItems->OnItemsChanged().Remove(ExtraItemsChangedHandle);
+	}
+	ExtraItemsChangedHandle.Reset();
 	if (bIsCountedAsEnabled)
 	{
 		bIsCountedAsEnabled = false;
@@ -325,7 +364,13 @@ void FVerseContentSource::StartItemsChangedTicker()
 		if (bAreReadOnlyDomainsStale && Storage)
 		{
 			bAreReadOnlyDomainsStale = false;
-			VerseContentBrowser::UpdateReadOnlyDomains(*Storage, VerseContentBrowser::FindVersePackagePaths(), ReadOnlyDomainRows);
+			// The virtual modules of the root are the domains of the plugins with assets and no Verse code
+			const RowHandle RootRow = GetVersePathRootRow(*Storage).GetValueOr(FTedsRowHandle{});
+			const TArray<RowHandle> ExtraDomainRows = ExtraItems && Storage->IsRowAvailable(RootRow) ? ExtraItems->FindItems(RootRow) : TArray<RowHandle>();
+			// The plugins tell the state of the virtual modules of the root only
+			const TArray<VerseContentBrowser::FVersePackagePath> Plugins = ExtraDomainRows.IsEmpty() ? TArray<VerseContentBrowser::FVersePackagePath>()
+				: VerseContentBrowser::FindVersePluginPaths();
+			VerseContentBrowser::UpdateReadOnlyDomains(*Storage, VerseContentBrowser::FindVersePackagePaths(), Plugins, ExtraDomainRows, ReadOnlyDomainRows);
 		}
 		// The observers of the asset rows run inside the update of the data storage, so the relations are read on the tick after it.
 		// A save of an asset with no Verse row, such as an engine asset, changes no view
@@ -378,8 +423,9 @@ void FVerseContentSource::GetAssetViewInitParams(UE::Editor::ContentBrowser::FTa
 		{ FVerseTypeColumnDummyTag::StaticStruct() },
 		{ .Type = FVersePathColumnDummyTag::StaticStruct(), .bHiddenInListView = true } };
 
+	// The extra items are rows of the query too, so the search, the badges and the collections find them
 	OutInitParams.QueryDescription = Queries::Select()
-		.Where(VerseContentBrowser::MakeFolderConditions() || VerseContentBrowser::MakeAssetConditions())
+		.Where(VerseContentBrowser::MakeFolderConditions() || VerseContentBrowser::MakeAssetConditions() || Queries::TColumn<FVerseExtraItemColumn>())
 		.Compile();
 
 	if (Storage)
@@ -389,7 +435,12 @@ void FVerseContentSource::GetAssetViewInitParams(UE::Editor::ContentBrowser::FTa
 		{
 			OutInitParams.Hierarchy.Emplace();
 			OutInitParams.Hierarchy->NavigationHierarchy = ParentRelation.GetValue();
-			OutInitParams.Hierarchy->NavigableConditions = VerseContentBrowser::MakeFolderConditions();
+			OutInitParams.Hierarchy->NavigableConditions = VerseContentBrowser::MakeFolderConditions() || Queries::TColumn<FVerseVirtualModuleTag>();
+			OutInitParams.Hierarchy->FindExtraItems = [WeakExtraItems = TWeakPtr<VerseContentBrowser::FVerseExtraItems>(ExtraItems)](RowHandle Location)
+			{
+				const TSharedPtr<VerseContentBrowser::FVerseExtraItems> PinnedExtraItems = WeakExtraItems.Pin();
+				return PinnedExtraItems ? PinnedExtraItems->FindItems(Location) : TArray<RowHandle>();
+			};
 			Tie(OutInitParams.Hierarchy->RootLocationDomain, OutInitParams.Hierarchy->RootLocationKey) = GetVersePathRootMapping();
 			// The domains of the project, then the read-only domains which it depends on
 			OutInitParams.Hierarchy->TreeTitle = LOCTEXT("MyModulesHeader", "My Modules");
@@ -757,7 +808,8 @@ TOptional<UE::Editor::DataStorage::Queries::FConditions> FVerseContentSource::Ma
 	switch (*Kind)
 	{
 	case VerseContentBrowser::Syntax::EShownKind::Module:
-		return MatchVersePathKind(EVersePathKind::Module);
+		// A virtual module shows as a module of the Verse path of its assets
+		return MatchVersePathKind(EVersePathKind::Module) || Queries::TColumn<FVerseVirtualModuleTag>();
 	case VerseContentBrowser::Syntax::EShownKind::Class:
 		return MatchVersePathKind(EVersePathKind::Class);
 	case VerseContentBrowser::Syntax::EShownKind::Interface:
@@ -797,8 +849,42 @@ TFunction<bool(UE::Editor::DataStorage::RowHandle Row)> FVerseContentSource::Mak
 		// Verse rows change. FNAME_Find adds no name for a word typed in the search box, so a name which does not exist yet is compared
 		// as text
 		const FName TypeName(Value, FNAME_Find);
-		return [Storage = Storage, TypeRows = TypeRows, TypeInfoTypeRows = TypeInfoTypeRows, TypeCachesLock = TypeCachesLock, TypeName, TypeNameText = FString(Value)](RowHandle Row)
+		// The classes whose assets an old search converts to this type, such as StaticMesh for mesh, from the types known now. A class
+		// whose type comes later, as after the asset registry scan, matches its extra assets once the badge is made again
+		UpdateLastAssetTypes();
+		TSet<FTopLevelAssetPath> TypeClassPaths;
+		for (const FVerseAssetType& AssetType : LastAssetTypes)
 		{
+			if (!TypeName.IsNone() && AssetType.Name == TypeName)
+			{
+				for (const FTopLevelAssetPath& ClassPath : AssetType.AssetClassPaths)
+				{
+					const FVerseAssetType* ClassType = FindClassAssetType([&ClassPath](const FTopLevelAssetPath& OtherClassPath)
+					{
+						return OtherClassPath == ClassPath;
+					});
+					if (ClassType && ClassType->Name == TypeName)
+					{
+						TypeClassPaths.Add(ClassPath);
+					}
+				}
+			}
+		}
+		return [Storage = Storage, TypeRows = TypeRows, TypeInfoTypeRows = TypeInfoTypeRows, TypeCachesLock = TypeCachesLock, TypeName, TypeNameText = FString(Value),
+			TypeClassPaths = MoveTemp(TypeClassPaths)](RowHandle Row)
+		{
+			// An asset with no Verse definition has no Verse type. It matches the name of its asset type, which its tile shows, in English
+			// so a saved search works in each language. It also matches each type of an old search of its class: Class=World converts to
+			// type:World, Class=/Script/Engine.World to type:/Script/Engine.World, and Class=StaticMesh to type:mesh
+			if (const FVerseExtraAssetColumn* ExtraAsset = Storage->GetColumn<FVerseExtraAssetColumn>(Row))
+			{
+				const FTopLevelAssetPath& ClassPath = ExtraAsset->AssetData.AssetClassPath;
+				return ExtraAsset->TypeText.ToString().Equals(TypeNameText, ESearchCase::IgnoreCase)
+					|| ExtraAsset->TypeText.BuildSourceString().Equals(TypeNameText, ESearchCase::IgnoreCase)
+					|| ClassPath.GetAssetName().ToString().Equals(TypeNameText, ESearchCase::IgnoreCase)
+					|| ClassPath.ToString().Equals(TypeNameText, ESearchCase::IgnoreCase)
+					|| TypeClassPaths.Contains(ClassPath);
+			}
 			// The caches are read and written under TypeCachesLock, and the walks run with no lock
 			auto FindCached = [&TypeCachesLock](const TMap<RowHandle, RowHandle>& Cache, RowHandle Key)
 			{
@@ -872,7 +958,7 @@ TFunction<bool(UE::Editor::DataStorage::RowHandle Row)> FVerseContentSource::Mak
 		const bool bMayHaveMembers = Prefix.Contains(TEXT("/"));
 		return [Storage = Storage, Prefix = MoveTemp(Prefix), bMayHaveMembers](RowHandle Row)
 		{
-			const FString VersePath = GetVersePathStringForRow(*Storage, Row).GetValueOr(FString()).TrimChar(TEXT('/'), nullptr);
+			const FString VersePath = VerseContentBrowser::GetItemVersePath(*Storage, Row).TrimChar(TEXT('/'), nullptr);
 			return Prefix.IsEmpty()
 				|| (VersePath.StartsWith(Prefix, ESearchCase::IgnoreCase)
 					&& (VersePath.Len() == Prefix.Len() || VersePath[Prefix.Len()] == TEXT('/')
@@ -924,10 +1010,9 @@ namespace VerseContentBrowser::Private
 		TArray<UE::Core::FVersePath> VersePaths;
 		for (const RowHandle Row : Rows)
 		{
-			const TValueOrError<FString, UE::UnifiedError::FError> VersePathText = GetVersePathStringForRow(*Storage, Row);
 			// A member of a class, such as /Mod/my_class.my_field, has no FVersePath, as FVersePath allows no '.' after the domain
 			UE::Core::FVersePath VersePath;
-			if (VersePathText.HasValue() && UE::Core::FVersePath::TryMake(VersePath, VersePathText.GetValue()))
+			if (UE::Core::FVersePath::TryMake(VersePath, VerseContentBrowser::GetItemVersePath(*Storage, Row)))
 			{
 				VersePaths.Add(MoveTemp(VersePath));
 			}
@@ -1048,6 +1133,23 @@ TArray<FVerseContentSource::FVerseAssetType> FVerseContentSource::FindVerseAsset
 	return SortedAssetTypes;
 }
 
+const FVerseContentSource::FVerseAssetType* FVerseContentSource::FindClassAssetType(TFunctionRef<bool(const FTopLevelAssetPath&)> MatchesClass) const
+{
+	const FVerseAssetType* ClassType = nullptr;
+	bool bIsAssetValueType = false;
+	for (const FVerseAssetType& AssetType : LastAssetTypes)
+	{
+		// The assets of the class itself must be values of the type, as the type of another class can have asset values too
+		const bool bHasAssetValuesOfClass = AssetType.AssetValueClassPaths.ContainsByPredicate(MatchesClass);
+		if (AssetType.AssetClassPaths.ContainsByPredicate(MatchesClass) && (!ClassType || (bHasAssetValuesOfClass && !bIsAssetValueType)))
+		{
+			ClassType = &AssetType;
+			bIsAssetValueType = bHasAssetValuesOfClass;
+		}
+	}
+	return ClassType;
+}
+
 bool FVerseContentSource::OnItemDoubleClicked(UE::Editor::DataStorage::RowHandle Row)
 {
 	UE::Editor::DataStorage::ICoreProvider* CurrentStorage =
@@ -1089,7 +1191,7 @@ bool FVerseContentSource::GetDragAssetData(UE::Editor::DataStorage::RowHandle Ro
 	{
 		return false;
 	}
-	// A prefab or a reflected asset drags its asset. A native class, such as spot_light_component, drags the class, which the drop
+	// A prefab, a reflected asset or an extra asset drags its asset. A native class, such as spot_light_component, drags the class, which the drop
 	// operations of the viewports place as an entity or a component
 	OutAssetData = VerseContentBrowser::FindVerseAssetData(*CurrentStorage, Row);
 	if (!OutAssetData.IsValid())
@@ -1104,6 +1206,7 @@ bool FVerseContentSource::GetDragAssetData(UE::Editor::DataStorage::RowHandle Ro
 
 FString FVerseContentSource::MakePathKey(
 	const UE::Editor::DataStorage::ICoreProvider& Storage,
+	const VerseContentBrowser::FVerseExtraItems* ExtraItems,
 	const UE::Core::FVersePath& VersePath,
 	FStringView ItemSuffix,
 	bool bIsFolder)
@@ -1121,6 +1224,10 @@ FString FVerseContentSource::MakePathKey(
 	if (!DomainName.IsEmpty())
 	{
 		FolderNames[0] = DomainName;
+	}
+	else if (ExtraItems)
+	{
+		FolderNames[0] = ExtraItems->FindDomainName(FolderNames[0]);
 	}
 	if (bIsFolder)
 	{
@@ -1143,9 +1250,26 @@ FString FVerseContentSource::GetFolderPathKey(FStringView PackagePath) const
 	{
 		return FString();
 	}
-	// Only a folder with a Verse module, once the registry has it, so its key spells the domain as its domain row
-	const RowHandle ModuleRow = ResolveVersePathRow(*CurrentStorage, VersePath.ToString()).GetValueOr(FTedsRowHandle{});
-	return CurrentStorage->IsRowAvailable(ModuleRow) ? MakePathKey(*CurrentStorage, VersePath, FStringView(), /*bIsFolder=*/ true) : FString();
+	// Only a folder with a Verse module, once the registry has it, or with a virtual module, so its key spells the domain as its domain row
+	RowHandle ModuleRow = ResolveVersePathRow(*CurrentStorage, VersePath.ToString()).GetValueOr(FTedsRowHandle{});
+	if (!CurrentStorage->IsRowAvailable(ModuleRow) && ExtraItems)
+	{
+		for (const RowHandle ExtraRow : ExtraItems->FindItemsByVersePath(VersePath.ToString()))
+		{
+			if (CurrentStorage->IsRowAvailable(ExtraRow) && CurrentStorage->HasColumns<FVerseVirtualModuleTag>(ExtraRow))
+			{
+				ModuleRow = ExtraRow;
+			}
+		}
+	}
+	// The import of the favorites ends at its first call with a key, and the virtual modules come over several frames after the editor
+	// start, so a folder with an asset which can get an item keeps its key while the extra items are made. Before the first domain rows
+	// of the registry, no folder has a module row and the extra items make nothing, so each key is empty and the import runs again at
+	// the next view. MakePathKey spells a domain with no row as the plugins spell it
+	const bool bCanGetVirtualModule = ExtraItems && ExtraItems->IsMakingItems() && ExtraItems->HasAssetForItem(PackagePath);
+	return CurrentStorage->IsRowAvailable(ModuleRow) || bCanGetVirtualModule
+		? MakePathKey(*CurrentStorage, ExtraItems.Get(), VersePath, FStringView(), /*bIsFolder=*/ true)
+		: FString();
 }
 
 TArray<UE::Editor::DataStorage::RowHandle> FVerseContentSource::GetRowsInCollection(const FCollectionRef& Collection) const
@@ -1168,6 +1292,15 @@ TArray<UE::Editor::DataStorage::RowHandle> FVerseContentSource::GetRowsInCollect
 		if (CurrentStorage->IsRowAvailable(Row))
 		{
 			Rows.Add(Row);
+		}
+		// An asset with no Verse definition, such as a level, is an extra item at its Verse path. A module or a virtual module can have
+		// the same Verse path, such as a module Arena beside a level Arena, and the Verse path saved in the collection names each of them
+		for (const RowHandle ExtraRow : ExtraItems ? ExtraItems->FindItemsByVersePath(VersePath.ToString()) : TArray<RowHandle>())
+		{
+			if (CurrentStorage->IsRowAvailable(ExtraRow))
+			{
+				Rows.Add(ExtraRow);
+			}
 		}
 	}
 	return Rows;

@@ -4,6 +4,7 @@
 #include "VerseContentBrowserFactory.h"
 
 #include "VerseContentSource.h"
+#include "VerseExtraItems.h"
 
 #include "AssetRegistry/AssetData.h"
 #include "AssetRegistry/IAssetRegistry.h"
@@ -34,6 +35,8 @@ void UVerseContentBrowserFactory::PostRegister(UE::Editor::DataStorage::ICorePro
 		FVerseContentSource::ContentSourceName,
 		IContentBrowserSingleton::FContentSourceFactory::CreateUObject(this, &UVerseContentBrowserFactory::CreateContentSource));
 	bContentSourceRegistered = true;
+	ExtraItems = VerseContentBrowser::FVerseExtraItems::GetShared(DataStorage);
+	ExtraItems->Build();
 }
 
 void UVerseContentBrowserFactory::PreShutdown(UE::Editor::DataStorage::ICoreProvider& DataStorage)
@@ -53,6 +56,12 @@ void UVerseContentBrowserFactory::Shutdown()
 		AssetRegistry->OnAssetRenamed().Remove(AssetRenamedHandle);
 	}
 	AssetRenamedHandle.Reset();
+	// An open Content Browser can keep the extra items after the data storage, so their rows go now
+	if (ExtraItems)
+	{
+		ExtraItems->Reset();
+		ExtraItems.Reset();
+	}
 }
 
 TSharedRef<UE::Editor::ContentBrowser::IContentSource> UVerseContentBrowserFactory::CreateContentSource()
@@ -76,9 +85,31 @@ void UVerseContentBrowserFactory::OnAssetRenamed(const FAssetData& AssetData, co
 	if (OldVersePath.IsValid() && NewVersePath.IsValid())
 	{
 		// The asset reflection of Verse also writes the value of an asset after its class, as the variable M_Layer_asset after the class
-		// M_Layer, and the view shows that variable as an item
-		const TPair<FString, FString> ClassKeys(FVerseContentSource::MakePathKey(*Storage, OldVersePath, TEXTVIEW("")), FVerseContentSource::MakePathKey(*Storage, NewVersePath, TEXTVIEW("")));
-		const TPair<FString, FString> VariableKeys(FVerseContentSource::MakePathKey(*Storage, OldVersePath, TEXTVIEW("_asset")), FVerseContentSource::MakePathKey(*Storage, NewVersePath, TEXTVIEW("_asset")));
+		// M_Layer, and the view shows that variable as an item. A domain with no domain row and no virtual module, such as before the
+		// first rows of the registry, takes the first spelling of its plugins in the keys. When the plugins spell the domain in two cases,
+		// a favorite saved with the other spelling stays at the old path, as the shared favorites compare the whole key with its case
+		const TPair<FString, FString> ClassKeys(FVerseContentSource::MakePathKey(*Storage, ExtraItems.Get(), OldVersePath, TEXTVIEW("")),
+			FVerseContentSource::MakePathKey(*Storage, ExtraItems.Get(), NewVersePath, TEXTVIEW("")));
+		const TPair<FString, FString> VariableKeys(FVerseContentSource::MakePathKey(*Storage, ExtraItems.Get(), OldVersePath, TEXTVIEW("_asset")),
+			FVerseContentSource::MakePathKey(*Storage, ExtraItems.Get(), NewVersePath, TEXTVIEW("_asset")));
+		// Another asset with the name of the variable, such as a level Foo_asset beside a level Foo, has that key, so its favorite stays.
+		// The asset registry has each asset at once, and the extra items come over several frames. The renamed asset is not that other
+		// asset, as for Foo renamed to Foo_asset
+		IAssetRegistry* AssetRegistry = IAssetRegistry::Get();
+		const FSoftObjectPath NewAssetPath = AssetData.GetSoftObjectPath();
+		const auto HasVariableNamedAsset = [AssetRegistry, &NewAssetPath](FName PackageName, FName AssetName)
+		{
+			const FString VariableName = AssetName.ToString() + TEXT("_asset");
+			const FString VariablePackageName = FPackageName::GetLongPackagePath(PackageName.ToString()) / VariableName;
+			const FSoftObjectPath VariableAssetPath{ FTopLevelAssetPath(FName(VariablePackageName), FName(VariableName)) };
+			const FAssetData VariableAssetData = AssetRegistry && VariableAssetPath != NewAssetPath ? AssetRegistry->GetAssetByObjectPath(VariableAssetPath) : FAssetData();
+			return VariableAssetData.IsValid() && VerseContentBrowser::FVerseExtraItems::IsShownAsset(VariableAssetData);
+		};
+		if (HasVariableNamedAsset(OldAssetPath.GetLongPackageFName(), OldAssetPath.GetAssetFName()) || HasVariableNamedAsset(AssetData.PackageName, AssetData.AssetName))
+		{
+			UE::Editor::ContentBrowser::RenameFavorites(*Storage, FVerseContentSource::ContentSourceName, ClassKeys.Key, ClassKeys.Value);
+			return;
+		}
 		// A move to the old key of the other item goes last, so a favorite moves once, as for Foo renamed to Foo_asset
 		const bool bClassMovesToVariable = ClassKeys.Value.Equals(VariableKeys.Key, ESearchCase::CaseSensitive);
 		for (const TPair<FString, FString>* Keys : { bClassMovesToVariable ? &VariableKeys : &ClassKeys, bClassMovesToVariable ? &ClassKeys : &VariableKeys })

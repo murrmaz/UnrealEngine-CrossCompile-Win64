@@ -1,0 +1,31 @@
+// Copyright Epic Games, Inc. All Rights Reserved.
+// Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
+
+// Existing foam values are copied to scratch by WaterRenderTargetCopyToScratch before this pass.
+// Read scratch while writing blended values to the foam texture, avoiding unsupported PF_R8 UAV reads.
+#include "/Engine/Private/Common.ush"
+#include "../DynamicData/WaterRenderTargetTiles.ush"
+#include "WaterInputBounds.ush"
+
+Buffer<float> SourceTiles;
+RWTexture2DArray<float> OutputFoam;
+float2 CenterTranslated;
+float WorldExtent;
+float FoamValue;
+
+[numthreads(64, 1, 1)]
+void MainCS(uint3 GroupId : SV_GroupID, uint GroupThreadIndex : SV_GroupIndex)
+{
+	uint2 TexelCoord;
+	uint SourceIndex;
+	if (!GetWaterRenderTargetTexel(GroupId, GroupThreadIndex, TexelCoord, SourceIndex))
+	{
+		return;
+	}
+
+	const float2 PosTranslated = CenterTranslated + ((float2(TexelCoord) + 0.5f) / float(Resolution) - 0.5f) * WorldExtent;
+	float SplinePointIndex;
+	const float InputWeight = GetWaterInputWeight(PosTranslated, SplinePointIndex);
+	const float Foam = SourceTiles[SourceIndex];
+	OutputFoam[uint3(TexelCoord, SliceIndex)] = lerp(Foam, FoamValue, saturate(InputWeight));
+}

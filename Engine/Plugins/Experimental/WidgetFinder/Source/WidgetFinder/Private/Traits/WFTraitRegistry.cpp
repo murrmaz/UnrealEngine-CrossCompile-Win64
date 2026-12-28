@@ -532,12 +532,20 @@ namespace UE::WidgetFinder::Private
 			EmitUMGIdentity(Widget, Out);
 			EmitWindowStateMeta(Widget, Out);
 
+			// Both kinds of tag, as in Automation Driver: Slate's own (.Tag() argument) and FTagMetaData.
 			// Joined into one value, so `tag(x)` matches a widget carrying any tag containing x.
+			// Neither SetTag() nor AddMetadata() invalidates: a tag set after the first paint waits for the next invalidation.
 			{
-				TArray<FString> Tags;
+				TArray<FString, TInlineAllocator<2>> Tags;
+				const FName SlateTag = Widget.GetTag();
+				if (!SlateTag.IsNone())
+				{
+					Tags.Add(SlateTag.ToString());
+				}
 				for (const TSharedRef<FTagMetaData>& TagData : Widget.GetAllMetaData<FTagMetaData>())
 				{
-					if (!TagData->Tag.IsNone())
+					// Set both ways, stored once. Two spellings are both kept, since `tag([x])` is case sensitive.
+					if (!TagData->Tag.IsNone() && !TagData->Tag.IsEqual(SlateTag, ENameCase::CaseSensitive))
 					{
 						Tags.Add(TagData->Tag.ToString());
 					}

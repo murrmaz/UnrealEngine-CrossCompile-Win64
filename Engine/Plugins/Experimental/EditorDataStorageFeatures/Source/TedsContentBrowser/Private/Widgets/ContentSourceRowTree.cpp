@@ -3,7 +3,6 @@
 
 #include "ContentSourceRowTree.h"
 
-#include "Algo/AllOf.h"
 #include "Algo/Reverse.h"
 #include "ContentBrowserItemWidgets.h"
 #include "ContentSourceFavorites.h"
@@ -38,7 +37,7 @@ namespace TedsContentBrowser::Private
 		TArray<RowHandle> Path;
 		for (RowHandle Current = Row;
 			Current != InvalidRowHandle && Path.Num() < MaxRowTreeDepth;
-			Current = Storage.GetRelationObject(Hierarchy.NavigationHierarchy, Current))
+			Current = GetParentRow(Current))
 		{
 			Path.Add(Current);
 			if (Current == RootLocation)
@@ -50,9 +49,21 @@ namespace TedsContentBrowser::Private
 		return {};
 	}
 
+	RowHandle FContentSourceRowTree::GetParentRow(RowHandle Row) const
+	{
+		const RowHandle Parent = Storage.GetRelationObject(Hierarchy.NavigationHierarchy, Row);
+		return Parent == InvalidRowHandle && ExtraItemLocations ? ExtraItemLocations->FindRef(Row, InvalidRowHandle) : Parent;
+	}
+
 	bool FContentSourceRowTree::IsNavigableRow(RowHandle Row) const
 	{
 		return Storage.MatchesColumns(Row, Hierarchy.NavigableConditions);
+	}
+
+	bool FContentSourceRowTree::IsShownByQuery(RowHandle Row, const FQueryDescription& Query) const
+	{
+		// Only the conditions are tested, as FFolderRowsNode tests the children of a location
+		return IsNavigableRow(Row) || !Query.Conditions.IsSet() || Storage.MatchesColumns(Row, Query.Conditions.GetValue());
 	}
 
 	TArray<RowHandle> FContentSourceRowTree::GetChildRows(RowHandle Row) const
@@ -61,6 +72,10 @@ namespace TedsContentBrowser::Private
 		if (Storage.IsRowAssigned(Row))
 		{
 			Storage.GetRelationSubjects(Hierarchy.NavigationHierarchy, Row, Children);
+			if (Hierarchy.FindExtraItems && (Row == RootLocation || IsNavigableRow(Row)))
+			{
+				Children.Append(Hierarchy.FindExtraItems(Row));
+			}
 		}
 		return Children;
 	}
@@ -70,14 +85,20 @@ namespace TedsContentBrowser::Private
 		return ReadCellText(Storage, NameSearchers, Row);
 	}
 
-	RowHandle FContentSourceRowTree::FindChildRowByName(RowHandle Row, const FString& Name, EChildRowKind Kind) const
+	TArray<RowHandle> FContentSourceRowTree::FindChildRowsByName(TConstArrayView<RowHandle> Rows, const FString& Name, EChildRowKind Kind) const
 	{
+		TArray<RowHandle> MatchedRows;
 		if (Name.IsEmpty())
 		{
-			return InvalidRowHandle;
+			return MatchedRows;
 		}
-		// Verse names can differ by case only, so a name with the same case is chosen over one in another case
-		const TArray<RowHandle> Children = GetChildRows(Row);
+		// Two names can differ by case only, and each names its own row, so a name in another case matches only when no child of Rows
+		// has the name in the same case
+		TArray<RowHandle> Children;
+		for (const RowHandle Row : Rows)
+		{
+			Children.Append(GetChildRows(Row));
+		}
 		for (const ESearchCase::Type SearchCase : { ESearchCase::CaseSensitive, ESearchCase::IgnoreCase })
 		{
 			for (const bool bIsFolder : { true, false })
@@ -87,16 +108,20 @@ namespace TedsContentBrowser::Private
 				{
 					continue;
 				}
-				if (const RowHandle* Child = Children.FindByPredicate([this, &Name, SearchCase, bIsFolder](RowHandle Candidate)
-					{
-						return IsNavigableRow(Candidate) == bIsFolder && GetItemName(Candidate).Equals(Name, SearchCase);
-					}))
+				for (const RowHandle Child : Children)
 				{
-					return *Child;
+					if (IsNavigableRow(Child) == bIsFolder && GetItemName(Child).Equals(Name, SearchCase))
+					{
+						MatchedRows.AddUnique(Child);
+					}
 				}
 			}
+			if (!MatchedRows.IsEmpty())
+			{
+				break;
+			}
 		}
-		return InvalidRowHandle;
+		return MatchedRows;
 	}
 
 	FString FContentSourceRowTree::GetItemPathKey(RowHandle Row) const
@@ -139,32 +164,159 @@ namespace TedsContentBrowser::Private
 		}
 		for (const FString& Key : Keys)
 		{
-			bool bIsFolder = false;
-			const TArray<FString> Names = Favorites::ParsePathKey(Key, bIsFolder);
-			RowHandle Row = Names.IsEmpty() ? InvalidRowHandle : RootLocation;
-			for (int32 Index = 0; Index < Names.Num() && Row != InvalidRowHandle; ++Index)
+			for (const RowHandle Row : MatchPathKey(Key).Rows)
 			{
-				const bool bIsLast = Index == Names.Num() - 1;
-				Row = FindChildRowByName(Row, Names[Index], !bIsLast || bIsFolder ? EChildRowKind::Folder : EChildRowKind::Item);
-			}
-			// The search of a name also finds a row with another case, which is another item in a content source with case-sensitive names
-			if (Row != InvalidRowHandle && GetItemPathKey(Row).Equals(Key, ESearchCase::CaseSensitive))
-			{
-				Rows.AddUnique(Row);
+				// An extra item which two locations list has the path of one of them only
+				if (GetItemPathKey(Row).Equals(Key, ESearchCase::CaseSensitive))
+				{
+					Rows.AddUnique(Row);
+				}
 			}
 		}
 		return Rows;
 	}
 
+	TMap<RowHandle, RowHandle> FContentSourceRowTree::FindExtraItemLocationsOnPaths(TConstArrayView<FString> Keys) const
+	{
+		TMap<RowHandle, RowHandle> Locations;
+		if (!Hierarchy.FindExtraItems)
+		{
+			return Locations;
+		}
+		for (const FString& Key : Keys)
+		{
+			for (const TPair<RowHandle, RowHandle>& ItemLocation : MatchPathKey(Key).ExtraItemLocations)
+			{
+				// An item which two locations list keeps the location found first
+				if (!Locations.Contains(ItemLocation.Key))
+				{
+					Locations.Add(ItemLocation.Key, ItemLocation.Value);
+				}
+			}
+		}
+		return Locations;
+	}
+
+	FContentSourceRowTree::FPathKeyMatch FContentSourceRowTree::MatchPathKey(const FString& Key) const
+	{
+		FPathKeyMatch Match;
+		bool bIsFolder = false;
+		const TArray<FString> Names = Favorites::ParsePathKey(Key, bIsFolder);
+		if (!Names.IsEmpty())
+		{
+			Match.Rows.Add(RootLocation);
+		}
+		// Two rows of one kind with one name in one location share the key, so each name of the key can match several rows
+		for (int32 Index = 0; Index < Names.Num(); ++Index)
+		{
+			const bool bIsLocation = Index < Names.Num() - 1 || bIsFolder;
+			TArray<RowHandle> MatchedChildren;
+			for (const RowHandle Parent : Match.Rows)
+			{
+				for (const RowHandle Child : GetChildRows(Parent))
+				{
+					if (IsNavigableRow(Child) == bIsLocation && GetItemName(Child).Equals(Names[Index], ESearchCase::CaseSensitive))
+					{
+						MatchedChildren.AddUnique(Child);
+						// GetChildRows lists the extra items after the children, so a row with no parent in the relation is an extra item
+						if (Storage.GetRelationObject(Hierarchy.NavigationHierarchy, Child) == InvalidRowHandle && !Match.ExtraItemLocations.Contains(Child))
+						{
+							Match.ExtraItemLocations.Add(Child, Parent);
+						}
+					}
+				}
+			}
+			Match.Rows = MoveTemp(MatchedChildren);
+		}
+		return Match;
+	}
+
 	bool FContentSourceRowTree::IsListedInFolder(RowHandle Row) const
 	{
-		const TArray<RowHandle> Path = Storage.IsRowAssigned(Row) ? BuildPathFromRoot(Row) : TArray<RowHandle>();
-		// The first entry of Path is RootLocation, which lists the rows below it as a folder does
-		return Path.Num() > 1
-			&& !Storage.HasColumns<FHideRowFromUITag>(Row)
-			&& Algo::AllOf(MakeArrayView(Path).Slice(1, Path.Num() - 2), [this](RowHandle Folder)
+		TMap<RowHandle, int32> LocationDepths;
+		return IsListedInFolder(Row, LocationDepths);
+	}
+
+	bool FContentSourceRowTree::IsListedInFolder(RowHandle Row, TMap<RowHandle, int32>& InOutLocationDepths) const
+	{
+		if (!Storage.IsRowAssigned(Row) || Row == RootLocation || Storage.HasColumns<FHideRowFromUITag>(Row))
+		{
+			return false;
+		}
+		// The locations from the parent of Row up to RootLocation, or up to the first location of a known result
+		TArray<RowHandle, TInlineAllocator<16>> Locations;
+		// The number of rows from the last location of the walk up to RootLocation, or INDEX_NONE when that location lists no row
+		int32 Depth = INDEX_NONE;
+		for (RowHandle Location = GetParentRow(Row); Location != InvalidRowHandle; Location = GetParentRow(Location))
+		{
+			// Row and RootLocation are rows of the path too, which BuildPathFromRoot limits to MaxRowTreeDepth rows. A location near the
+			// top of a walk which stops here can be close enough to RootLocation, so no result is kept
+			if (Locations.Num() + 2 > MaxRowTreeDepth)
 			{
-				return IsNavigableRow(Folder) && !Storage.HasColumns<FHideRowFromUITag>(Folder);
+				return false;
+			}
+			if (const int32* KnownDepth = InOutLocationDepths.Find(Location))
+			{
+				Depth = *KnownDepth;
+				break;
+			}
+			// RootLocation lists the rows below it whatever its columns
+			if (Location == RootLocation)
+			{
+				Depth = 1;
+				break;
+			}
+			Locations.Add(Location);
+		}
+		for (int32 Index = Locations.Num() - 1; Index >= 0; --Index)
+		{
+			const bool bIsListed = Depth != INDEX_NONE && IsNavigableRow(Locations[Index]) && !Storage.HasColumns<FHideRowFromUITag>(Locations[Index]);
+			Depth = bIsListed ? Depth + 1 : INDEX_NONE;
+			InOutLocationDepths.Add(Locations[Index], Depth);
+		}
+		// A row below a known location can have a path longer than BuildPathFromRoot gives, which gives no path key
+		return Depth != INDEX_NONE && Depth + 1 <= MaxRowTreeDepth;
+	}
+
+	TMap<RowHandle, RowHandle> FContentSourceRowTree::FindExtraItemLocations(RowHandle Location) const
+	{
+		TMap<RowHandle, RowHandle> Locations;
+		if (!Hierarchy.FindExtraItems || !Storage.IsRowAssigned(Location))
+		{
+			return Locations;
+		}
+		TArray<RowHandle> PendingLocations = { Location };
+		// A corrupt hierarchy can hold a cycle, which the walk visits once
+		TSet<RowHandle> VisitedLocations;
+		while (!PendingLocations.IsEmpty())
+		{
+			const RowHandle PendingLocation = PendingLocations.Pop(EAllowShrinking::No);
+			bool bIsAlreadyVisited = false;
+			VisitedLocations.Add(PendingLocation, &bIsAlreadyVisited);
+			if (bIsAlreadyVisited)
+			{
+				continue;
+			}
+			Storage.ForEachRelationSubject(Hierarchy.NavigationHierarchy, PendingLocation, [this, &PendingLocations](RowHandle Child)
+			{
+				if (IsNavigableRow(Child))
+				{
+					PendingLocations.Add(Child);
+				}
 			});
+			for (const RowHandle Item : Hierarchy.FindExtraItems(PendingLocation))
+			{
+				// An item which two locations list keeps the location found first
+				if (Storage.IsRowAvailable(Item) && !Locations.Contains(Item))
+				{
+					Locations.Add(Item, PendingLocation);
+					if (IsNavigableRow(Item))
+					{
+						PendingLocations.Add(Item);
+					}
+				}
+			}
+		}
+		return Locations;
 	}
 }

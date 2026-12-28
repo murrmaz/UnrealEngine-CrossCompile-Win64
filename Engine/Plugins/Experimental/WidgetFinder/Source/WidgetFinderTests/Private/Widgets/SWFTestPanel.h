@@ -41,6 +41,13 @@ namespace UE::WidgetFinderTests
 		inline const FName List(TEXT("WFTestList"));
 		inline const FName Leaf(TEXT("WFTestLeaf"));
 
+		/** Set with the .Tag() argument: on the box around the leaf, which has no other tag, and on the leaf. */
+		inline const FName SlateBox(TEXT("WFTestSlateBox"));
+		inline const FName SlateLeaf(TEXT("WFTestSlateLeaf"));
+
+		/** Set with the .Tag() argument on the spin box, differing from its other tag by case only. */
+		inline const FName SlateSpinBox(TEXT("WFTESTSPINBOX"));
+
 		/** On each generated list row, so a wait can observe rows appearing and disappearing. */
 		inline const FName Row(TEXT("WFTestRow"));
 	}

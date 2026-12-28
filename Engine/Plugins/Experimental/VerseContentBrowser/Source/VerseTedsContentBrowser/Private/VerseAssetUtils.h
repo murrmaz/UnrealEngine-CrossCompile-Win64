@@ -24,10 +24,42 @@ namespace VerseContentBrowser
 		const UE::Editor::DataStorage::ICoreProvider& Storage,
 		UE::Editor::DataStorage::RowHandle FieldRow);
 
-	/** Opens the asset editor for the Verse asset of each row which has one */
+	/** Returns the Verse path of a Verse path row or of an extra item, else an empty string */
+	FString GetItemVersePath(
+		const UE::Editor::DataStorage::ICoreProvider& Storage,
+		UE::Editor::DataStorage::RowHandle Row);
+
+	/** Returns true when Path is Prefix or below it. Verse paths ignore the case of their domain only */
+	bool IsAtOrBelowVersePath(FStringView Path, FStringView Prefix);
+
+	/** Returns the name of a Verse path row or of an extra item, or an empty string for another row */
+	FString GetVersePathNameString(const UE::Editor::DataStorage::ICoreProvider& DataStorage, UE::Editor::DataStorage::RowHandle Row);
+
+	/** Returns true for a domain, a module or a virtual module, which the Verse content source shows with a folder icon */
+	bool IsVerseFolder(
+		const UE::Editor::DataStorage::ICoreProvider& Storage,
+		UE::Editor::DataStorage::RowHandle Row);
+
+	/** Opens the asset editor of the asset of each row which has one: the Verse asset of a Verse path row, or the asset of an extra asset */
 	void OpenAssetEditorForRows(TConstArrayView<UE::Editor::DataStorage::RowHandle> VersePathRows);
 
-	/** Returns the asset data of the Verse asset of a Verse path row, or empty asset data if it has none */
+	/** Opens the asset editors of Assets, as the Open of the Content Browser opens them */
+	void OpenAssetEditors(TConstArrayView<FAssetData> Assets);
+
+	/** Returns the asset data of the asset of each row which has one, in the order of VersePathRows */
+	TArray<FAssetData> FindVerseAssetDataForRows(
+		const UE::Editor::DataStorage::ICoreProvider& Storage,
+		TConstArrayView<UE::Editor::DataStorage::RowHandle> VersePathRows);
+
+	/**
+	 * Returns the TEDS row of the asset of a Verse path row or of an extra asset, else InvalidRowHandle. A rename of the asset keeps its
+	 * row and updates its asset data
+	 */
+	UE::Editor::DataStorage::RowHandle FindItemAssetRow(
+		const UE::Editor::DataStorage::ICoreProvider& Storage,
+		UE::Editor::DataStorage::RowHandle Row);
+
+	/** Returns the asset data of the Verse asset of a Verse path row, or of the asset of an extra item, else empty asset data */
 	FAssetData FindVerseAssetData(
 		const UE::Editor::DataStorage::ICoreProvider& Storage,
 		UE::Editor::DataStorage::RowHandle VersePathRow);
@@ -67,7 +99,10 @@ namespace VerseContentBrowser
 		const UE::Editor::DataStorage::ICoreProvider& Storage,
 		UE::Editor::DataStorage::RowHandle TypeInfoRow);
 
-	/** Returns the name of the Verse type of a Verse path row, else its kind, such as "module" or "constant" */
+	/**
+	 * Returns the name of the Verse type of a Verse path row, else its kind, such as "module" or "constant". An extra asset gives the
+	 * name of its asset type, such as Level, and a virtual module is a Folder, as in the Content Browser
+	 */
 	FText GetVersePathTypeText(
 		const UE::Editor::DataStorage::ICoreProvider& Storage,
 		UE::Editor::DataStorage::RowHandle VersePathRow);

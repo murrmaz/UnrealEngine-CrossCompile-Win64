@@ -4,6 +4,8 @@
 #include "Palettes/PalettePlaceMenu.h"
 
 #include "Algo/Sort.h"
+#include "Algo/StableSort.h"
+#include "Containers/Set.h"
 #include "ContentSources/IContentSource.h"
 #include "DataStorage/Features.h"
 #include "DataStorage/MapKey.h"
@@ -102,6 +104,10 @@ namespace TedsContentBrowser::Private::Palettes
 					return;
 				}
 				Params.Hierarchy->NavigableConditions.Compile(Queries::FEditorStorageQueryConditionCompileContext(Storage));
+				if (Params.QueryDescription.Conditions.IsSet() && !Params.QueryDescription.Conditions->IsCompiled())
+				{
+					Params.QueryDescription.Conditions->Compile(Queries::FEditorStorageQueryConditionCompileContext(Storage));
+				}
 				RootLocation = Storage->LookupMappedRow(Params.Hierarchy->RootLocationDomain, Params.Hierarchy->RootLocationKey);
 				FindColumnSearchers();
 				bIsValid = Storage->IsRowAssigned(RootLocation) && !NameSearchers.IsEmpty();
@@ -125,9 +131,10 @@ namespace TedsContentBrowser::Private::Palettes
 				return *Palette;
 			}
 
-			FContentSourceRowTree GetRowTree() const
+			/** Returns the tree of the rows, whose walks up read ExtraItemLocations for the extra items of the hierarchy */
+			FContentSourceRowTree GetRowTree(const TMap<RowHandle, RowHandle>* ExtraItemLocations) const
 			{
-				return { .Storage = *Storage, .Hierarchy = *Params.Hierarchy, .RootLocation = RootLocation, .NameSearchers = NameSearchers };
+				return { .Storage = *Storage, .Hierarchy = *Params.Hierarchy, .RootLocation = RootLocation, .NameSearchers = NameSearchers, .ExtraItemLocations = ExtraItemLocations };
 			}
 
 			/** Returns the asset which a drag of Row carries, as the view drags it */
@@ -152,12 +159,24 @@ namespace TedsContentBrowser::Private::Palettes
 				{
 					return {};
 				}
-				const FContentSourceRowTree Tree = GetRowTree();
+				// The path key of an extra item reads its location. A picked palette finds the locations on the paths of its items, and the
+				// search of a palette can find a row anywhere, so it walks each location below the root, as a view does when it opens
+				const TMap<RowHandle, RowHandle> ExtraItemLocations = Contents->PathKeys.IsSet()
+					? GetRowTree(nullptr).FindExtraItemLocationsOnPaths(Contents->PathKeys.GetValue())
+					: GetRowTree(nullptr).FindExtraItemLocations(RootLocation);
+				const FContentSourceRowTree Tree = GetRowTree(&ExtraItemLocations);
 				TArray<RowHandle> Rows;
 				if (Contents->PathKeys.IsSet())
 				{
-					// The picked items in the order of the palette, which ignores its search
+					// The picked items in the order of the palette, which ignores its search. The key of a picked item also gives each other
+					// row of its path, so the rows which the view hides everywhere go, as SNavigableContentView::MakeItemListQueryStack
 					Rows = Tree.FindItemsByPathKey(Contents->PathKeys.GetValue());
+					Rows.RemoveAll([this, &Tree](RowHandle Row)
+					{
+						return (Params.ExcludedItems && Params.ExcludedItems(Row))
+							|| !Tree.IsShownByQuery(Row, Params.QueryDescription)
+							|| Storage->HasColumns<FHideRowFromUITag>(Row);
+					});
 				}
 				else
 				{
@@ -210,7 +229,12 @@ namespace TedsContentBrowser::Private::Palettes
 					Query.Conditions = Query.Conditions.IsSet() ? Query.Conditions.GetValue() && Filters.QueryConditions.GetValue() : Filters.QueryConditions.GetValue();
 					Query.Conditions->Compile(Queries::FEditorStorageQueryConditionCompileContext(Storage));
 				}
-				Query.DescendantOfConditions.Add({ .RelationType = Params.Hierarchy->NavigationHierarchy, .ReferenceRow = RootLocation });
+				// A DescendantOf condition would leave out the extra items of the hierarchy, which have no parent in NavigationHierarchy, so
+				// IsListedInFolder keeps the rows below RootLocation of a content source with extra items
+				if (!Params.Hierarchy->FindExtraItems)
+				{
+					Query.DescendantOfConditions.Add({ .RelationType = Params.Hierarchy->NavigationHierarchy, .ReferenceRow = RootLocation });
+				}
 				QueryStack::FRowQueryResultsNode Results(*Storage, MakeShared<QueryStack::FQueryNode>(*Storage, MoveTemp(Query)),
 					QueryStack::FRowQueryResultsNode::ESyncActions::None);
 				Results.Refresh();
@@ -220,10 +244,12 @@ namespace TedsContentBrowser::Private::Palettes
 					? TOptional<FRowTextSearch>()
 					: FRowTextSearch(FilteringText, GetDefault<UContentBrowserSettings>()->GetIncludeAssetPaths());
 				TArray<RowHandle> Rows;
+				// The query can give every row of the content source, and most rows share their location with others
+				TMap<RowHandle, int32> LocationDepths;
 				for (const RowHandle Row : Results.GetRows())
 				{
 					const bool bIsListed = (!Params.ExcludedItems || !Params.ExcludedItems(Row))
-						&& Tree.IsListedInFolder(Row)
+						&& Tree.IsListedInFolder(Row, LocationDepths)
 						&& (!Filters.HasRowFilters() || Filters.PassesFilters(Row))
 						&& (!TextSearch.IsSet() || TextSearch->Matches(ReadRowSearchText(Tree, Row, TextSearch.GetValue())));
 					if (bIsListed)
@@ -539,42 +565,6 @@ namespace TedsContentBrowser::Private::Palettes
 			bool bIsPressed = false;
 		};
 
-		void FillPaletteMenu(UToolMenu* Menu, FName PaletteId)
-		{
-			const FPaletteReader Reader(PaletteId);
-			bool bHasMore = false;
-			const TArray<FPaletteItem> Items = Reader.ReadItems(MaxMenuItems, bHasMore);
-			FToolMenuSection& Section = Menu->AddSection(TEXT("PaletteItems"));
-			const FSlateBrush* PaletteIcon = Reader.IsValid() ? Reader.GetPalette().GetIcon().GetIcon() : nullptr;
-			const FName BaseSource = Reader.IsValid() ? Reader.GetPalette().GetBaseSourceName() : NAME_None;
-			for (const FPaletteItem& Item : Items)
-			{
-				const FAssetData Asset = Reader.GetDragAssetData(Item.Row);
-				const FSlateBrush* Icon = FindItemIcon(Asset);
-				Section.AddEntry(FToolMenuEntry::InitWidget(FName(Item.PathKey.IsEmpty() ? Item.Name : Item.PathKey),
-					SNew(SPaletteMenuEntry)
-					.Label(FText::FromString(Item.Name))
-					.ToolTipText(FText::Format(LOCTEXT("PaletteItemToolTip", "{0}\nClick to place in the current level, or drag into a viewport."),
-						FText::FromString(Item.PathKey.IsEmpty() ? Item.Name : Item.PathKey)))
-					.Icon(Icon ? Icon : PaletteIcon)
-					.Asset(Asset)
-					.BaseSource(BaseSource)
-					.PathKey(Item.PathKey),
-					FText(), /*bNoIndent*/ true, /*bSearchable*/ true));
-			}
-			if (Items.IsEmpty())
-			{
-				Section.AddMenuEntry(TEXT("NoPaletteItems"), LOCTEXT("NoPaletteItems", "No items"), FText(), FSlateIcon(),
-					FUIAction(FExecuteAction(), FCanExecuteAction::CreateLambda([]() { return false; })));
-			}
-			else if (bHasMore)
-			{
-				Section.AddMenuEntry(TEXT("MorePaletteItems"),
-					FText::Format(LOCTEXT("MorePaletteItems", "The first {0} items: the Content Browser lists them all"), FText::AsNumber(MaxMenuItems)),
-					FText(), FSlateIcon(), FUIAction(FExecuteAction(), FCanExecuteAction::CreateLambda([]() { return false; })));
-			}
-		}
-
 		void AddPaletteSubMenus(FToolMenuSection& Section)
 		{
 			// The palettes in the order of the bar
@@ -599,6 +589,104 @@ namespace TedsContentBrowser::Private::Palettes
 					}),
 					/*bInOpenSubMenuOnClick*/ false, Source->GetIcon());
 			}
+		}
+	}
+
+	TArray<FName> MakePaletteEntryNames(TConstArrayView<FPaletteItem> Items)
+	{
+		// FName ignores case, so two keys which differ by case only share a name. The order by the case-sensitive key, then by the name,
+		// gives the name of the key to the same item whatever the order of Items. Two items of one key and one name keep the order of
+		// Items, as the menu shows them with the same text
+		TArray<int32> NamingOrder;
+		for (int32 Index = 0; Index < Items.Num(); ++Index)
+		{
+			NamingOrder.Add(Index);
+		}
+		auto GetKey = [Items](int32 Index) -> const FString&
+		{
+			return Items[Index].PathKey.IsEmpty() ? Items[Index].Name : Items[Index].PathKey;
+		};
+		Algo::StableSort(NamingOrder, [Items, &GetKey](int32 A, int32 B)
+		{
+			const int32 KeyOrder = GetKey(A).Compare(GetKey(B), ESearchCase::CaseSensitive);
+			return KeyOrder != 0 ? KeyOrder < 0 : Items[A].Name.Compare(Items[B].Name, ESearchCase::CaseSensitive) < 0;
+		});
+		// An entry replaces the entry of the same name, so each name is unique. The first item of each key takes the name of its key
+		// before any item takes a number, so a numbered name, such as "Cube|1" for a second "Cube", never takes the name of another key
+		TArray<FName> EntryNames;
+		EntryNames.SetNum(Items.Num());
+		TSet<FName> UsedNames;
+		for (const int32 Index : NamingOrder)
+		{
+			const FName KeyName(GetKey(Index));
+			bool bIsAlreadyUsed = false;
+			UsedNames.Add(KeyName, &bIsAlreadyUsed);
+			// An empty key gives NAME_None, which no number changes, so it takes a number in the loop below
+			if (!bIsAlreadyUsed && !KeyName.IsNone())
+			{
+				EntryNames[Index] = KeyName;
+			}
+		}
+		for (const int32 Index : NamingOrder)
+		{
+			if (!EntryNames[Index].IsNone())
+			{
+				continue;
+			}
+			const FString& Key = GetKey(Index);
+			const TCHAR* BaseName = Key.IsEmpty() ? TEXT("PaletteItem") : *Key;
+			// A key such as "Cube_0", which the menu does not list now, can keep a saved customization, and FName(TEXT("Cube"), 1) is that
+			// name. "Cube|1" names another key only when a name of that key holds '|', which a package path cannot hold
+			// (INVALID_LONGPACKAGE_CHARACTERS)
+			FName EntryName;
+			for (int32 Number = 1; EntryName.IsNone() || UsedNames.Contains(EntryName); ++Number)
+			{
+				EntryName = FName(FString::Printf(TEXT("%s|%d"), BaseName, Number));
+			}
+			UsedNames.Add(EntryName);
+			EntryNames[Index] = EntryName;
+		}
+		return EntryNames;
+	}
+
+	void FillPaletteMenu(UToolMenu* Menu, FName PaletteId)
+	{
+		using namespace PlaceMenuLocal;
+
+		const FPaletteReader Reader(PaletteId);
+		bool bHasMore = false;
+		const TArray<FPaletteItem> Items = Reader.ReadItems(MaxMenuItems, bHasMore);
+		FToolMenuSection& Section = Menu->AddSection(TEXT("PaletteItems"));
+		const FSlateBrush* PaletteIcon = Reader.IsValid() ? Reader.GetPalette().GetIcon().GetIcon() : nullptr;
+		const FName BaseSource = Reader.IsValid() ? Reader.GetPalette().GetBaseSourceName() : NAME_None;
+		const TArray<FName> EntryNames = MakePaletteEntryNames(Items);
+		for (int32 Index = 0; Index < Items.Num(); ++Index)
+		{
+			const FPaletteItem& Item = Items[Index];
+			const FAssetData Asset = Reader.GetDragAssetData(Item.Row);
+			const FSlateBrush* Icon = FindItemIcon(Asset);
+			const FString& Key = Item.PathKey.IsEmpty() ? Item.Name : Item.PathKey;
+			Section.AddEntry(FToolMenuEntry::InitWidget(EntryNames[Index],
+				SNew(SPaletteMenuEntry)
+				.Label(FText::FromString(Item.Name))
+				.ToolTipText(FText::Format(LOCTEXT("PaletteItemToolTip", "{0}\nClick to place in the current level, or drag into a viewport."),
+					FText::FromString(Key)))
+				.Icon(Icon ? Icon : PaletteIcon)
+				.Asset(Asset)
+				.BaseSource(BaseSource)
+				.PathKey(Item.PathKey),
+				FText(), /*bNoIndent*/ true, /*bSearchable*/ true));
+		}
+		if (Items.IsEmpty())
+		{
+			Section.AddMenuEntry(TEXT("NoPaletteItems"), LOCTEXT("NoPaletteItems", "No items"), FText(), FSlateIcon(),
+				FUIAction(FExecuteAction(), FCanExecuteAction::CreateLambda([]() { return false; })));
+		}
+		else if (bHasMore)
+		{
+			Section.AddMenuEntry(TEXT("MorePaletteItems"),
+				FText::Format(LOCTEXT("MorePaletteItems", "The first {0} items: the Content Browser lists them all"), FText::AsNumber(MaxMenuItems)),
+				FText(), FSlateIcon(), FUIAction(FExecuteAction(), FCanExecuteAction::CreateLambda([]() { return false; })));
 		}
 	}
 

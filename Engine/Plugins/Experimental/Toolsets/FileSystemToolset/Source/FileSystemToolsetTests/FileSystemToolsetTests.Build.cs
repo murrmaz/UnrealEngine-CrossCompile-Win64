@@ -13,6 +13,7 @@ public class FileSystemToolsetTests : ModuleRules
 		PrivateDependencyModuleNames.AddRange(
 			new string[]
 			{
+				"AssetRegistry",
 				"AssetTools",
 				"AsyncFunctionResult",
 				"Core",

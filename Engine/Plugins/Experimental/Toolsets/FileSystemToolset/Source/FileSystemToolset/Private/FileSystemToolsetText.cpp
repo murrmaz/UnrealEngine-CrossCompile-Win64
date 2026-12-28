@@ -1165,9 +1165,10 @@ UToolCallAsyncResultFileSystemTextRead* UFileSystemToolset::ReadTextFile(const F
 		return MakeErrorResult<UToolCallAsyncResultFileSystemTextRead>(FString::Printf(TEXT("FileSystemToolset: MaximumLines must be from 1 through %d."), UE::FileSystemToolset::Private::MaximumReadLineCount));
 	}
 	FString FullPath;
-	if (!UE::FileSystemToolset::Private::TryResolvePath(Path, false, FullPath))
+	FString ResolveError;
+	if (!UE::FileSystemToolset::TryResolvePath(Path, false, FullPath, ResolveError))
 	{
-		return MakeErrorResult<UToolCallAsyncResultFileSystemTextRead>(TEXT("FileSystemToolset: Path is invalid."));
+		return MakeErrorResult<UToolCallAsyncResultFileSystemTextRead>(ResolveError);
 	}
 	TSharedPtr<UE::FileSystemToolset::Private::FTrackedAsyncWork, ESPMode::ThreadSafe> Work = UE::FileSystemToolset::Private::BeginTrackedAsyncWork();
 	if (!Work.IsValid())

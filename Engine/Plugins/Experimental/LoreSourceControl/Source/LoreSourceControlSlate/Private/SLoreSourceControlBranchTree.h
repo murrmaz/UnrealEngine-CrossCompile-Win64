@@ -118,7 +118,7 @@ private:
 	void OnBranchActionsDismissed(TSharedRef<IMenu> InMenu);
 	FReply OnBranchActionsBack();
 	static FReply FocusFirstBranchAction(const TSharedPtr<SLoreBranchActionsMenu>& InMenu);
-	/** Switch, Preview, Archive or Unarchive, and Merge from; the owner can archive a personal branch they are not on */
+	/** Preview, Switch, Merge from, Compare, and Archive or Unarchive; the owner can archive a personal branch they are not on */
 	TArray<FLoreBranchAction> MakeBranchActions(const TSharedRef<FLoreBranchExplorerBranchData>& InBranch);
 
 	void RefreshBranchItems();

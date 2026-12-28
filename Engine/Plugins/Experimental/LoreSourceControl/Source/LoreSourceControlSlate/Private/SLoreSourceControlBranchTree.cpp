@@ -1209,14 +1209,15 @@ TArray<FLoreBranchAction> SLoreSourceControlBranchTree::MakeBranchActions(const 
 	};
 
 	{
-		FText ErrorMessage;
-		const bool bCanCompareToBranch = Controller->CanCompareToBranch(InBranch, &ErrorMessage);
+		const bool bCanPreviewBranch = InBranch->Id != Controller->GetViewedBranchId();
 		AddAction(
-			LOCTEXT("BranchActionCompare", "Compare to Branch"),
-			FRevisionControlStyleManager::Get().GetBrush("RevisionControl.Actions.Diff"),
-			bCanCompareToBranch,
-			bCanCompareToBranch ? LOCTEXT("BranchActionCompareToolTip", "Shows the files that differ between this branch and the revision you are on.") : ErrorMessage,
-			[this, InBranch]() { Controller->CompareToBranch(InBranch); });
+			LOCTEXT("BranchActionPreview", "Preview Branch"),
+			FAppStyle::Get().GetBrush("Icons.Visible"),
+			bCanPreviewBranch,
+			bCanPreviewBranch
+				? LOCTEXT("BranchActionPreviewToolTip", "View this branch without switching to it")
+				: LOCTEXT("BranchActionPreviewViewed", "You are already viewing this branch."),
+			[this, InBranch]() { OnBranchTreeClick(InBranch); });
 	}
 
 	{
@@ -1231,15 +1232,25 @@ TArray<FLoreBranchAction> SLoreSourceControlBranchTree::MakeBranchActions(const 
 	}
 
 	{
-		const bool bCanPreviewBranch = InBranch->Id != Controller->GetViewedBranchId();
+		FText ErrorMessage;
+		const bool bCanMergeFromBranch = Controller->CanMergeFromBranch(InBranch, &ErrorMessage);
 		AddAction(
-			LOCTEXT("BranchActionPreview", "Preview Branch"),
-			FAppStyle::Get().GetBrush("Icons.Visible"),
-			bCanPreviewBranch,
-			bCanPreviewBranch
-				? LOCTEXT("BranchActionPreviewToolTip", "View this branch without switching to it")
-				: LOCTEXT("BranchActionPreviewViewed", "You are already viewing this branch."),
-			[this, InBranch]() { OnBranchTreeClick(InBranch); });
+			LOCTEXT("ContextMenuBranchMergeFrom", "Merge from Branch"),
+			FRevisionControlStyleManager::Get().GetBrush("RevisionControl.BranchExplorer.Merge"),
+			bCanMergeFromBranch,
+			bCanMergeFromBranch ? LOCTEXT("ContextMenuBranchMergeFromToolTip", "Merge from Branch") : ErrorMessage,
+			[this, InBranch]() { Controller->MergeBranch(InBranch); });
+	}
+
+	{
+		FText ErrorMessage;
+		const bool bCanCompareToBranch = Controller->CanCompareToBranch(InBranch, &ErrorMessage);
+		AddAction(
+			LOCTEXT("BranchActionCompare", "Compare to Branch"),
+			FRevisionControlStyleManager::Get().GetBrush("RevisionControl.Actions.Diff"),
+			bCanCompareToBranch,
+			bCanCompareToBranch ? LOCTEXT("BranchActionCompareToolTip", "Shows the files that differ between this branch and the revision you are on.") : ErrorMessage,
+			[this, InBranch]() { Controller->CompareToBranch(InBranch); });
 	}
 
 	const FSlateBrush* ArchiveIcon = FRevisionControlStyleManager::Get().GetBrush("RevisionControl.BranchExplorer.Archive");
@@ -1275,17 +1286,6 @@ TArray<FLoreBranchAction> SLoreSourceControlBranchTree::MakeBranchActions(const 
 			bCanArchiveBranch,
 			bCanArchiveBranch ? ArchiveToolTip : ErrorMessage,
 			[this, InBranch]() { Controller->ArchiveBranch(InBranch); });
-	}
-
-	{
-		FText ErrorMessage;
-		const bool bCanMergeFromBranch = Controller->CanMergeFromBranch(InBranch, &ErrorMessage);
-		AddAction(
-			LOCTEXT("ContextMenuBranchMergeFrom", "Merge from Branch"),
-			FRevisionControlStyleManager::Get().GetBrush("RevisionControl.BranchExplorer.Merge"),
-			bCanMergeFromBranch,
-			bCanMergeFromBranch ? LOCTEXT("ContextMenuBranchMergeFromToolTip", "Merge from Branch") : ErrorMessage,
-			[this, InBranch]() { Controller->MergeBranch(InBranch); });
 	}
 
 	return Actions;

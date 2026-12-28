@@ -14,8 +14,8 @@ namespace UE::Editor::DataStorage { class ICoreProvider; }
 namespace VerseContentBrowser
 {
 	/**
-	 * Adds the entries of the right-click menu of the selected Verse path rows. Returns false, with no entry added, when no
-	 * selected row has a Verse path, such as the root
+	 * Adds the entries of the right-click menu of the selected Verse path rows and extra items. Returns false, with no entry added,
+	 * when no selected row has a Verse path, such as the root
 	 */
 	bool FillContextMenu(
 		FMenuBuilder& MenuBuilder,

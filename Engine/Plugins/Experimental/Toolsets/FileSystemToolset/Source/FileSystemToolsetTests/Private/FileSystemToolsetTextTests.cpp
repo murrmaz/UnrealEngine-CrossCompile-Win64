@@ -8,6 +8,7 @@
 #include "Async/TaskGraphInterfaces.h"
 #include "Containers/StringConv.h"
 #include "HAL/FileManager.h"
+#include "HAL/PlatformFileManager.h"
 #include "HAL/PlatformProcess.h"
 #include "HAL/PlatformTime.h"
 #include "Misc/DateTime.h"
@@ -16,13 +17,19 @@
 #include "Misc/Timespan.h"
 #include "Misc/Guid.h"
 #include "Misc/Paths.h"
+#include "Misc/ScopeExit.h"
 #include "UObject/StrongObjectPtr.h"
 #include "Serialization/JsonSerializer.h"
 #include "Policies/CondensedJsonPrintPolicy.h"
 #include "JsonObjectConverter.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
+#include "ToolsetRegistry/ToolCallExceptionHandler.h"
 #include "ToolsetRegistry/ToolsetRegistry.h"
+
+#if WITH_EDITOR
+#include "Tests/ScopedFakePackageSave.h"
+#endif
 
 #if PLATFORM_UNIX || PLATFORM_MAC
 #include <sys/stat.h>
@@ -1182,6 +1189,31 @@ void FFileSystemToolsetTextSpec::Define()
 		{
 			TestFalse(TEXT("Empty path rejected"), UFileSystemToolset::WriteTextFile(TEXT(""), TEXT("contents"), false));
 		});
+
+#if WITH_EDITOR
+		It("Refuses to check out a read-only file while a package is saving.", [this]()
+		{
+			const FString FilePath = FPaths::Combine(*TemporaryDirectory, TEXT("ReadOnly.txt"));
+			TestTrue(TEXT("Original file written"), UFileSystemToolset::WriteTextFile(FilePath, TEXT("original"), false));
+			IPlatformFile& PlatformFile = FPlatformFileManager::Get().GetPlatformFile();
+			if (!TestTrue(TEXT("File made read-only"), PlatformFile.SetReadOnly(*FilePath, true)))
+			{
+				return;
+			}
+			ON_SCOPE_EXIT { PlatformFile.SetReadOnly(*FilePath, false); };
+			UE::ToolsetRegistry::FToolCallExceptionHandler Exceptions;
+			{
+				// Stands in for a tool call serviced from a package write, where checking out could load assets.
+				UE::Automation::FScopedFakePackageSave FakePackageSave;
+				Exceptions.CaptureErrorsIn([this, &FilePath]()
+				{
+					TestFalse(TEXT("Replacement refused"), UFileSystemToolset::WriteTextFile(FilePath, TEXT("replacement"), true));
+				});
+			}
+			TestTrue(TEXT("Retryable refusal returned"), Exceptions.GetException().Contains(TEXT("cannot be checked out while a package is saving")));
+			TestEqual(TEXT("Original contents preserved"), UE::FileSystemToolset::Tests::Text::ReadTextFileContents(*this, FilePath), FString(TEXT("original")));
+		});
+#endif
 	});
 
 	Describe(TEXT("EditTextByAnchor"), [this]()

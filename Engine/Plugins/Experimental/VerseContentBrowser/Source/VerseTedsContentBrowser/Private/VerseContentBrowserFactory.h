@@ -12,6 +12,7 @@
 
 struct FAssetData;
 namespace UE::Editor::ContentBrowser { class IContentSource; }
+namespace VerseContentBrowser { class FVerseExtraItems; }
 
 /**
  * Registers the Verse content source, which shows the Verse path rows in the Content Browser. The Verse path registry makes
@@ -20,6 +21,8 @@ namespace UE::Editor::ContentBrowser { class IContentSource; }
  * - Each class and interface, as an asset, except the generated base of the class of an asset. A Verse struct is a class in the
  *   registry
  * - Each constant or variable with a Verse asset, as an asset
+ * - Each asset with a Verse path which no Verse definition links to, except the redirectors and the assets inside other assets, as
+ *   an extra item in the module of its parent path, with a virtual module for each part of its path with no module
  * - No other definitions, such as functions
  */
 UCLASS()
@@ -33,7 +36,7 @@ public:
 	virtual void PreShutdown(UE::Editor::DataStorage::ICoreProvider& DataStorage) override;
 	// ~UEditorDataStorageFactory
 
-	/** Unregisters the Verse content source if PostRegister registered it, and removes the OnAssetRenamed binding */
+	/** Unregisters the Verse content source if PostRegister registered it, removes the OnAssetRenamed binding and the extra items */
 	void Shutdown();
 
 private:
@@ -46,4 +49,7 @@ private:
 	bool bContentSourceRegistered = false;
 
 	FDelegateHandle AssetRenamedHandle;
+
+	/** The extra items of all the Verse content sources, made from editor start, so the first view shows them with no wait */
+	TSharedPtr<VerseContentBrowser::FVerseExtraItems> ExtraItems;
 };

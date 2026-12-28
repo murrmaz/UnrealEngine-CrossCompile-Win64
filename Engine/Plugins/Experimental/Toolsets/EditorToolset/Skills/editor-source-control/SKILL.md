@@ -17,9 +17,14 @@ USE THE EDITOR'S SOURCE CONTROL
 - SourceControlHelpers.QueryProvider reports the provider, user,
   workspace and branch. Check it first: Perforce groups pending files in
   changelists, Lore submits without changelists and has branches.
-- When QueryProvider reports Connected as No, call Connect. When it
-  fails, tell the user its error; they may need to restart the editor.
-  Running p4 or lore does not reconnect the editor.
+- When QueryProvider reports Enabled as No, revision control may be
+  disabled or the provider may need configuration. Ask the user to
+  check Revision Control > Connect to Revision Control. For Git, check
+  that the project is in a recognized repository. Don't retry the
+  operation or call Connect until the provider is enabled.
+- When QueryProvider reports Enabled as Yes and Connected as No, call
+  Connect. When it fails, tell the user its error; they may need to
+  restart the editor. Running p4 or lore does not reconnect the editor.
 - Functions documented as async return a result to await. The others
   block and run on the game thread only.
 - Confirm with the user before calling a function that discards or

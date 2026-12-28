@@ -13,9 +13,12 @@
 #include "DataStorage/Handles.h"
 #include "Delegates/IDelegateInstance.h"
 #include "HAL/CriticalSection.h"
+#include "Templates/Function.h"
+#include "Templates/SharedPointer.h"
 #include "UObject/TopLevelAssetPath.h"
 
 namespace UE::Editor::DataStorage { class ICoreProvider; }
+namespace VerseContentBrowser { class FVerseExtraItems; }
 
 namespace VerseContentBrowser::Private
 {
@@ -45,10 +48,11 @@ public:
 
 	/**
 	 * Returns the path key under which the views save VersePath: of its folder, else of its item with ItemSuffix after the name. The
-	 * domain takes the case of its domain row, as Verse ignores the case of a domain only
+	 * domain takes the case of its domain row, else the name of its virtual module in ExtraItems, as Verse ignores the case of a domain only
 	 */
 	static FString MakePathKey(
 		const UE::Editor::DataStorage::ICoreProvider& Storage,
+		const VerseContentBrowser::FVerseExtraItems* ExtraItems,
 		const UE::Core::FVersePath& VersePath,
 		FStringView ItemSuffix,
 		bool bIsFolder = false);
@@ -161,6 +165,13 @@ private:
 	TArray<FVerseAssetType> FindVerseAssetTypes() const;
 
 	/**
+	 * Returns the Verse type of LastAssetTypes for the assets of the class which MatchesClass accepts, or null. The type of the asset
+	 * values, such as mesh for StaticMesh, comes before the parent class of the classes made for the assets, such as mesh_component, so
+	 * each asset shows once. Call UpdateLastAssetTypes first
+	 */
+	const FVerseAssetType* FindClassAssetType(TFunctionRef<bool(const FTopLevelAssetPath&)> MatchesClass) const;
+
+	/**
 	 * Binds OnRegistryUpdated of the Verse path registry, and registers the observers of the asset, link and type info rows, which
 	 * update the views. Does nothing if they are registered
 	 */
@@ -222,6 +233,15 @@ private:
 
 	/** The rows with a new link to an asset, which ItemsChangedTicker gives to AddChangedAssetLink */
 	TSet<UE::Editor::DataStorage::RowHandle> ChangedAssetLinkRows;
+
+	/**
+	 * The assets with a Verse path and no Verse definition, which the views list beside the Verse rows, shared by all the Verse
+	 * content sources. Null with no data storage
+	 */
+	TSharedPtr<VerseContentBrowser::FVerseExtraItems> ExtraItems;
+
+	/** The handle of the forward of the changes of ExtraItems to OnItemsChanged, while the content source is on */
+	FDelegateHandle ExtraItemsChangedHandle;
 
 	/** The Verse type row of each row which a type filter tested, until the Verse rows or the assets change */
 	TSharedRef<TMap<UE::Editor::DataStorage::RowHandle, UE::Editor::DataStorage::RowHandle>> TypeRows

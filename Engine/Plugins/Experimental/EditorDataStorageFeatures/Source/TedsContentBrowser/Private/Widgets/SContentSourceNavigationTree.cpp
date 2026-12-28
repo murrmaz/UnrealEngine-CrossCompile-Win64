@@ -5,6 +5,7 @@
 
 #include "QueryStack/ChangedRowsNode.h"
 
+#include "Algo/AnyOf.h"
 #include "Algo/Compare.h"
 #include "CollectionManagerModule.h"
 #include "Columns/SlateDelegateColumns.h"
@@ -70,13 +71,14 @@ namespace TedsContentBrowser::Private
 	public:
 		FSourcesTreeHierarchyData(UE::Editor::DataStorage::RelationTypeHandle InRelation, UE::Editor::DataStorage::RowHandle InRoot,
 			TConstArrayView<UE::Editor::DataStorage::RowHandle> InSectionRows, bool bInShowsAllFolder,
-			TSharedRef<const TArray<UE::Editor::DataStorage::RowHandle>> InCollectionOrder)
+			TSharedRef<const TArray<UE::Editor::DataStorage::RowHandle>> InCollectionOrder, TWeakPtr<const SNavigableContentView> InView)
 			: Relation(InRelation)
 			, RelationData(InRelation)
 			, Root(InRoot)
 			, SectionRows(InSectionRows)
 			, bShowsAllFolder(bInShowsAllFolder)
 			, CollectionOrder(MoveTemp(InCollectionOrder))
+			, View(MoveTemp(InView))
 		{
 		}
 
@@ -101,7 +103,15 @@ namespace TedsContentBrowser::Private
 			{
 				return SectionRows[static_cast<int32>(ESourcesSection::Tree)];
 			}
-			const RowHandle Parent = Storage.GetRelationObject(Relation, Row);
+			RowHandle Parent = Storage.GetRelationObject(Relation, Row);
+			// An extra item has no parent in the relation, so the view gives its location
+			if (Parent == InvalidRowHandle)
+			{
+				if (const TSharedPtr<const SNavigableContentView> PinnedView = View.Pin())
+				{
+					Parent = PinnedView->GetParentRow(Row);
+				}
+			}
 			if (Parent != Root)
 			{
 				return Parent;
@@ -134,11 +144,47 @@ namespace TedsContentBrowser::Private
 			}
 			else if (!Storage.HasColumns<FSourcesTreeSectionColumn>(Row) && !Storage.HasColumns<FContentSourceFavoriteColumn>(Row))
 			{
-				RelationData.WalkDepthFirst(Storage, Row, VisitFn, TraversalOrder);
+				const TSharedPtr<const SNavigableContentView> PinnedView = View.Pin();
+				if (PinnedView && PinnedView->GetHierarchy().IsSet() && PinnedView->GetHierarchy()->FindExtraItems)
+				{
+					TSet<UE::Editor::DataStorage::RowHandle> Visited;
+					WalkLocationsDepthFirst(Storage, *PinnedView, Visited, GetParent(Storage, Row), Row, VisitFn, TraversalOrder);
+				}
+				else
+				{
+					RelationData.WalkDepthFirst(Storage, Row, VisitFn, TraversalOrder);
+				}
 			}
 		}
 
 	private:
+		// Walks the children of NavigationHierarchy and the extra items of the view, which the relation does not hold
+		void WalkLocationsDepthFirst(const UE::Editor::DataStorage::ICoreProvider& Storage, const SNavigableContentView& PinnedView,
+			TSet<UE::Editor::DataStorage::RowHandle>& Visited, UE::Editor::DataStorage::RowHandle Parent, UE::Editor::DataStorage::RowHandle Row,
+			const UE::Editor::DataStorage::ICoreProvider::FHierarchyIterationCallback& VisitFn,
+			UE::Editor::DataStorage::ICoreProvider::ETraversalOrder TraversalOrder) const
+		{
+			bool bIsAlreadyVisited = false;
+			Visited.Add(Row, &bIsAlreadyVisited);
+			if (bIsAlreadyVisited)
+			{
+				return;
+			}
+			const bool bIsPreOrder = TraversalOrder == UE::Editor::DataStorage::ICoreProvider::ETraversalOrder::PreOrder;
+			if (bIsPreOrder)
+			{
+				VisitFn(Storage, Parent, Row);
+			}
+			for (const UE::Editor::DataStorage::RowHandle Child : PinnedView.GetChildRows(Row))
+			{
+				WalkLocationsDepthFirst(Storage, PinnedView, Visited, Row, Child, VisitFn, TraversalOrder);
+			}
+			if (!bIsPreOrder)
+			{
+				VisitFn(Storage, Parent, Row);
+			}
+		}
+
 		void WalkCollectionsDepthFirst(const UE::Editor::DataStorage::ICoreProvider& Storage,
 			const TMap<UE::Editor::DataStorage::RowHandle, TArray<UE::Editor::DataStorage::RowHandle>>& ChildRows, UE::Editor::DataStorage::RowHandle Parent,
 			UE::Editor::DataStorage::RowHandle Row, const UE::Editor::DataStorage::ICoreProvider::FHierarchyIterationCallback& VisitFn,
@@ -169,6 +215,8 @@ namespace TedsContentBrowser::Private
 		TArray<UE::Editor::DataStorage::RowHandle> SectionRows;
 		bool bShowsAllFolder = false;
 		TSharedRef<const TArray<UE::Editor::DataStorage::RowHandle>> CollectionOrder;
+		// The view which gives the parent and the children of each extra item
+		TWeakPtr<const SNavigableContentView> View;
 	};
 
 	// Sorts the headings in the order of their sections and the collections in their order
@@ -252,6 +300,37 @@ namespace TedsContentBrowser::Private
 		InView->OnCurrentFoldersChanged.AddSP(this, &SContentSourceNavigationTree::SelectCurrentFoldersInTree);
 		InView->OnShowSettingChanged.AddSP(this, &SContentSourceNavigationTree::OnShowSettingChanged);
 		InView->OnRootChanged.AddSP(this, &SContentSourceNavigationTree::RebuildNavigationTree);
+		InView->OnExtraItemLocationsChanged.AddSP(this, &SContentSourceNavigationTree::UpdateExtraLocationRows);
+		// A row which moves below or out of a navigable extra item names itself in OnItemsChanged, as IContentSource asks. Other changes,
+		// such as the save of an item, leave the rows below the navigable extra items as they are
+		InView->OnItemsChanged.AddSPLambda(this, [this](TConstArrayView<UE::Editor::DataStorage::RowHandle> ChangedItems)
+		{
+			const TSharedPtr<SNavigableContentView> PinnedView = View.Pin();
+			const bool bMovesExtraLocationRows = ChangedItems.IsEmpty() || (PinnedView && PinnedView->GetHierarchy().IsSet()
+				&& ChangedItems.ContainsByPredicate([this, &PinnedView](UE::Editor::DataStorage::RowHandle Row)
+				{
+					// An extra item which becomes navigable keeps its location, so the view broadcasts no OnExtraItemLocationsChanged
+					const bool bChangesNavigability = PinnedView->GetExtraItemLocations().Contains(Row) && PinnedView->IsNavigableRow(Row) != ExtraLocationParents.Contains(Row);
+					return ExtraLocationParents.Contains(Row) || bChangesNavigability
+						|| (PinnedView->IsNavigableRow(Row) && ExtraLocationParents.Contains(Storage->GetRelationObject(PinnedView->GetHierarchy()->NavigationHierarchy, Row)));
+				}));
+			if (bMovesExtraLocationRows)
+			{
+				UpdateExtraLocationRows();
+			}
+			// A location renamed in place keeps its row and its table, so the query of the tree gives the same rows, and the search tests
+			// the new name only in a new query stack
+			const bool bCanRenameLocation = !SearchText.IsEmpty() && PinnedView && PinnedView->GetHierarchy().IsSet() && NavigationTree
+				&& (ChangedItems.IsEmpty() || ChangedItems.ContainsByPredicate([&PinnedView](UE::Editor::DataStorage::RowHandle Row)
+				{
+					return PinnedView->IsNavigableRow(Row);
+				}));
+			if (bCanRenameLocation)
+			{
+				NavigationTreeRows = MakeNavigationTreeQueryStack(*PinnedView);
+				NavigationTree->SetQueryStack(NavigationTreeRows);
+			}
+		});
 		InView->OnFavoritesChanged.AddSP(this, &SContentSourceNavigationTree::UpdateFavoriteRows);
 		InView->OnActiveCollectionChanged.AddSP(this, &SContentSourceNavigationTree::SelectCurrentFoldersInTree);
 		InView->OnSearchSavedAsCollection.AddSP(this, &SContentSourceNavigationTree::ShowNewCollection);
@@ -293,7 +372,9 @@ namespace TedsContentBrowser::Private
 		SectionRowsNode = MakeShared<QueryStack::FRowArrayNode>();
 		FavoriteRowsNode = MakeShared<QueryStack::FRowArrayNode>();
 		CollectionRowsNode = MakeShared<QueryStack::FRowArrayNode>();
+		ExtraLocationRowsNode = MakeShared<QueryStack::FRowArrayNode>();
 		UpdateFavoriteRows();
+		UpdateExtraLocationRows();
 		ICollectionManager& CollectionManager = FCollectionManagerModule::GetModule().Get();
 		CollectionManager.OnCollectionContainerCreated().AddSP(this, &SContentSourceNavigationTree::OnCollectionContainersChanged);
 		CollectionManager.OnCollectionContainerDestroyed().AddSP(this, &SContentSourceNavigationTree::OnCollectionContainersChanged);
@@ -589,6 +670,103 @@ namespace TedsContentBrowser::Private
 		}
 	}
 
+	void SContentSourceNavigationTree::UpdateExtraLocationRows()
+	{
+		using namespace UE::Editor::DataStorage;
+
+		const TSharedPtr<SNavigableContentView> PinnedView = View.Pin();
+		TMap<RowHandle, RowHandle> NewParents;
+		if (PinnedView && PinnedView->GetHierarchy().IsSet())
+		{
+			TArray<RowHandle> PendingRows;
+			for (const TPair<RowHandle, RowHandle>& ItemLocation : PinnedView->GetExtraItemLocations())
+			{
+				if (PinnedView->IsNavigableRow(ItemLocation.Key))
+				{
+					NewParents.Add(ItemLocation.Key, ItemLocation.Value);
+					PendingRows.Add(ItemLocation.Key);
+				}
+			}
+			// A navigable extra item can have navigable children in NavigationHierarchy, which no descendant of the root holds. A hidden
+			// location keeps its children here, as the query of the descendants of the root keeps the children of a hidden child
+			const RelationTypeHandle Relation = PinnedView->GetHierarchy()->NavigationHierarchy;
+			while (!PendingRows.IsEmpty())
+			{
+				const RowHandle Parent = PendingRows.Pop(EAllowShrinking::No);
+				Storage->ForEachRelationSubject(Relation, Parent, [&PinnedView, &NewParents, &PendingRows, Parent](RowHandle Child)
+				{
+					// A corrupt hierarchy can hold a cycle, which the walk visits once
+					if (PinnedView->IsNavigableRow(Child) && !NewParents.Contains(Child))
+					{
+						NewParents.Add(Child, Parent);
+						PendingRows.Add(Child);
+					}
+				});
+			}
+		}
+		// A row which moves to another parent or to another section keeps its row, so the parents and the read-only rows are compared too
+		TSet<RowHandle> NewReadOnlyRows;
+		for (const TPair<RowHandle, RowHandle>& RowParent : NewParents)
+		{
+			if (Storage->HasColumns<FReadOnlyNavigableRowTag>(RowParent.Key))
+			{
+				NewReadOnlyRows.Add(RowParent.Key);
+			}
+		}
+		if (!NewParents.OrderIndependentCompareEqual(ExtraLocationParents) || !NewReadOnlyRows.Includes(ReadOnlyExtraLocations)
+			|| NewReadOnlyRows.Num() != ReadOnlyExtraLocations.Num())
+		{
+			bool bMovesKeptRow = false;
+			for (TMap<RowHandle, RowHandle>::TConstIterator It = NewParents.CreateConstIterator(); It && !bMovesKeptRow; ++It)
+			{
+				const RowHandle* OldParent = ExtraLocationParents.Find(It.Key());
+				bMovesKeptRow = OldParent && (*OldParent != It.Value() || NewReadOnlyRows.Contains(It.Key()) != ReadOnlyExtraLocations.Contains(It.Key()));
+			}
+			// A row which leaves the extra locations for NavigationHierarchy stays shown, below another parent
+			const RelationTypeHandle Relation = PinnedView && PinnedView->GetHierarchy().IsSet() ? PinnedView->GetHierarchy()->NavigationHierarchy : InvalidRelationTypeHandle;
+			for (TMap<RowHandle, RowHandle>::TConstIterator It = ExtraLocationParents.CreateConstIterator(); It && !bMovesKeptRow && Relation != InvalidRelationTypeHandle; ++It)
+			{
+				bMovesKeptRow = !NewParents.Contains(It.Key()) && Storage->IsRowAvailable(It.Key())
+					&& Storage->GetRelationObject(Relation, It.Key()) != InvalidRowHandle;
+			}
+			// A row which leaves NavigationHierarchy for the extra locations stays shown too, below another parent. The tree shows it
+			// already, which a new row is not
+			if (!bMovesKeptRow && NavigationTreeRows)
+			{
+				TSet<RowHandle> AddedRows;
+				for (const TPair<RowHandle, RowHandle>& RowParent : NewParents)
+				{
+					if (!ExtraLocationParents.Contains(RowParent.Key))
+					{
+						AddedRows.Add(RowParent.Key);
+					}
+				}
+				if (!AddedRows.IsEmpty())
+				{
+					bMovesKeptRow = Algo::AnyOf(NavigationTreeRows->GetRows(), [&AddedRows](RowHandle Row) { return AddedRows.Contains(Row); });
+				}
+			}
+			ExtraLocationParents = MoveTemp(NewParents);
+			ReadOnlyExtraLocations = MoveTemp(NewReadOnlyRows);
+			TArray<RowHandle> NewRows;
+			ExtraLocationParents.GenerateKeyArray(NewRows);
+			FRowHandleArray& Rows = ExtraLocationRowsNode->GetMutableRows();
+			Rows = FRowHandleArray();
+			Rows.Append(NewRows, FRowHandleArray::EFlags::IsUnique);
+			ExtraLocationRowsNode->MarkDirty();
+			// The tree reads the parent of a row only when the shown location rows change. A filter, such as the Dependencies setting, can
+			// hide each added or removed row, so a kept row which moved to another parent or section gets a new query stack
+			if (bMovesKeptRow && PinnedView && NavigationTree)
+			{
+				NavigationTreeRows = MakeNavigationTreeQueryStack(*PinnedView);
+				NavigationTree->SetQueryStack(NavigationTreeRows);
+			}
+		}
+		// The headings count the extra items of the root. A filter, such as the Dependencies setting, can hide each added or removed row,
+		// which then runs no OnNavigableRowsChanged
+		UpdateSectionRows();
+	}
+
 	void SContentSourceNavigationTree::UpdateSectionRows()
 	{
 		using namespace UE::Editor::DataStorage;
@@ -608,12 +786,20 @@ namespace TedsContentBrowser::Private
 		bHasOtherRows = false;
 		if (Storage->IsRowAvailable(PinnedView->GetRootLocation()))
 		{
-			Storage->ForEachRelationSubject(Hierarchy.NavigationHierarchy, PinnedView->GetRootLocation(), [this, &PinnedView, &bHasReadOnlyRows, &bHasOtherRows](RowHandle Row)
+			auto CountRootChild = [this, &PinnedView, &bHasReadOnlyRows, &bHasOtherRows](RowHandle Row)
 			{
 				const bool bIsReadOnly = Storage->HasColumns<FReadOnlyNavigableRowTag>(Row);
 				bHasReadOnlyRows |= bIsReadOnly;
 				bHasOtherRows |= !bIsReadOnly && PinnedView->IsNavigableRow(Row);
-			});
+			};
+			Storage->ForEachRelationSubject(Hierarchy.NavigationHierarchy, PinnedView->GetRootLocation(), CountRootChild);
+			for (const TPair<RowHandle, RowHandle>& ItemLocation : PinnedView->GetExtraItemLocations())
+			{
+				if (ItemLocation.Value == PinnedView->GetRootLocation())
+				{
+					CountRootChild(ItemLocation.Key);
+				}
+			}
 		}
 		const bool bShowsReadOnlyHeading = bHasReadOnlyRows || !Hierarchy.ReadOnlyTreeTitle.IsEmpty();
 		const bool bShowsSection[] = {
@@ -655,7 +841,7 @@ namespace TedsContentBrowser::Private
 		bShowsAllFolder = PinnedView->ShowsAllFolder();
 		bShowsDependencies = PinnedView->ShowsDependencies();
 		HierarchyData = MakeShared<FSourcesTreeHierarchyData>(PinnedView->GetHierarchy()->NavigationHierarchy, PinnedView->GetRootLocation(),
-			MakeArrayView(SectionRows), bShowsAllFolder, CollectionOrder);
+			MakeArrayView(SectionRows), bShowsAllFolder, CollectionOrder, PinnedView);
 		NavigationTreeRows = MakeNavigationTreeQueryStack(*PinnedView);
 		SAssignNew(NavigationTree, SHierarchyViewer, HierarchyData)
 			.AllNodeProvider(NavigationTreeRows)
@@ -802,6 +988,12 @@ namespace TedsContentBrowser::Private
 					.Where(Hierarchy.NavigableConditions && Queries::IsDescendantOf(Hierarchy.NavigationHierarchy, RootLocation))
 					.Compile()),
 			QueryStack::FRowQueryResultsNode::ESyncActions::RefreshOnUpdate);
+		if (Hierarchy.FindExtraItems)
+		{
+			LocationRows = MakeShared<QueryStack::FRowMergeNode>(
+				TArray<TSharedPtr<QueryStack::IRowNode>>({ LocationRows, ExtraLocationRowsNode }),
+				QueryStack::FRowMergeNode::EMergeApproach::Append);
+		}
 		if (bShowsAllFolder)
 		{
 			// The root, as the "All" folder of SPathView, above the rows below it
@@ -1177,7 +1369,8 @@ namespace TedsContentBrowser::Private
 			// Keeps each path which the content source did not add yet, or which the tree does not show yet, for a later update
 			PendingExpandedTreePaths.RemoveAll([this, &PinnedView](const FString& Path)
 			{
-				// FindItemByPath also finds a folder with another case, which is another folder in a content source with case-sensitive names
+				// FindItemByPath also finds a folder with another case, which is another folder in a content source with case-sensitive names.
+				// Two locations of one path, such as a child and an extra location, show the same name, so the expansion goes to one of them
 				const RowHandle Row = PinnedView->FindItemByPath(Path, EChildRowKind::Folder);
 				if (Row == InvalidRowHandle || !PinnedView->GetItemPath(Row).Equals(Path, ESearchCase::CaseSensitive))
 				{
@@ -1295,7 +1488,7 @@ namespace TedsContentBrowser::Private
 			{
 				if (PinnedView->IsListedInFolder(Target))
 				{
-					Folders.AddUnique(Storage->GetRelationObject(PinnedView->GetHierarchy()->NavigationHierarchy, Target));
+					Folders.AddUnique(PinnedView->GetParentRow(Target));
 					SelectedItems.AddUnique(Target);
 				}
 				return;

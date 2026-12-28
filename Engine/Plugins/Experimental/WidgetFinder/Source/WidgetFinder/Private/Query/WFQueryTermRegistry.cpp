@@ -831,7 +831,7 @@ namespace UE::WidgetFinder::Private
 			LOCTEXT("TermBrushMatTexName", "Texture a material brush draws with, which is what tells icons sharing one material apart: brushmattexname(*Gear*). The field returns Parameter=Texture pairs, e.g. Icon=T_Icon_Gear, with a backslash before a =, | or \\ that is part of a name.")));
 		RegisterQueryTermMeta(BrushTextureMeta(Meta::BrushMatTexPath,
 			LOCTEXT("TermBrushMatTexPath", "Full path of a texture a material brush draws with. The field returns Parameter=Path pairs, escaped as brushmattexname is.")));
-		RegisterQueryTermMeta(StringMeta(Meta::Tag, LOCTEXT("TermTag", "FTagMetaData tag(s) on the widget; matches per tag."), Meta::MultiValueSeparator));
+		RegisterQueryTermMeta(StringMeta(Meta::Tag, LOCTEXT("TermTag", "Tag(s) on the widget, from FTagMetaData or the Slate .Tag() argument; matches per tag."), Meta::MultiValueSeparator));
 		RegisterQueryTermMeta(StringMeta(Meta::IsA, LOCTEXT("TermIsA", "Any type in the widget's class hierarchy; matches per type."), Meta::MultiValueSeparator));
 		RegisterQueryTermMeta(StringMeta(Meta::TooltipType,
 			LOCTEXT("TermTooltipType", "Tooltip content widget type (present when a widget has a tooltip; e.g. STextBlock for plain text).")));

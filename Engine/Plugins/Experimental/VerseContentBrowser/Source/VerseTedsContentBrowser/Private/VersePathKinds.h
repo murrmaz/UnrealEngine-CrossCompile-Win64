@@ -18,13 +18,6 @@ namespace VerseContentBrowser
 		return FText::AsCultureInvariant(Syntax::GetKindWord(Syntax::FindShownKind(DataStorage, Row)));
 	}
 
-	/** Returns the name of a Verse path row, or an empty string for a row which is not a Verse path row */
-	inline FString GetVersePathNameString(const UE::Editor::DataStorage::ICoreProvider& DataStorage, UE::Editor::DataStorage::RowHandle Row)
-	{
-		const TValueOrError<FName, UE::UnifiedError::FError> Name = UE::Editor::DataStorage::GetVersePathName(DataStorage, Row);
-		return Name.HasValue() ? Name.GetValue().ToString() : FString();
-	}
-
 	/** Returns the conditions of the Verse path rows shown as folders: the domains and the modules */
 	inline UE::Editor::DataStorage::Queries::FConditions MakeFolderConditions()
 	{

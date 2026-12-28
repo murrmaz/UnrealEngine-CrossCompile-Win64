@@ -139,6 +139,37 @@ namespace UE::WidgetFinderTests::Query
 				});
 		}
 
+		/** The .Tag() argument is matched like FTagMetaData, alone or next to it, and stays out of the selector path. */
+		TEST_METHOD(Field_TagSetWithSlateArgument)
+		{
+			if (SkipWithoutPainting(*TestRunner))
+			{
+				return;
+			}
+
+			TestCommandBuilder
+				.StartWhen([]() { return IsPanelStored() && ScopedCount(TEXT("tag(WFTestLeaf)")) == 1; })
+				.Then([this]()
+				{
+					const FWidgetFinderQueryResponse Response = RunQueryWithFields(Scoped(TEXT("tag(WFTestSlateBox)")),
+						{ Field::Path });
+					ASSERT_THAT(IsTrue(Response.bSuccess, TEXT("Query ran")));
+					ASSERT_THAT(AreEqual(1, Response.TotalMatchCount, TEXT("The box with only a .Tag() matched")));
+					const FString Path = FieldString(Response.Results[0], TEXT("path"));
+					ASSERT_THAT(IsTrue(Path.Contains(TEXT("SBox")), TEXT("Its path is returned")));
+					ASSERT_THAT(IsTrue(!Path.Contains(TEXT("WFTestSlateBox")),
+						TEXT("Its path, so its id, does not depend on that tag")));
+
+					ASSERT_THAT(AreEqual(1, TaggedCount(TEXT("WFTestLeaf"), TEXT("tag(WFTestSlateLeaf)")),
+						TEXT("The leaf matched by either of its tags")));
+
+#if WITH_CASE_PRESERVING_NAME
+					ASSERT_THAT(AreEqual(1, ScopedCount(TEXT("tag([WFTestSpinBox])")), TEXT("The FTagMetaData spelling is kept")));
+					ASSERT_THAT(AreEqual(1, ScopedCount(TEXT("tag([WFTESTSPINBOX])")), TEXT("The .Tag() spelling is kept")));
+#endif
+				});
+		}
+
 		TEST_METHOD(Field_Type)
 		{
 			if (SkipWithoutPainting(*TestRunner))

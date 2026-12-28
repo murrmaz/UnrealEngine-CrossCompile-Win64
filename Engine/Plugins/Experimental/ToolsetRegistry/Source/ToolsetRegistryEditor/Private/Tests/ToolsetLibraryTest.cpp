@@ -7575,6 +7575,26 @@ void FToolsetLibrarySpec::Define()
 			TestFalse(TEXT("not visible with no slash"), UToolsetLibrary::IsPathVisible(LongShortName));
 			TestFalse(TEXT("not writable with no slash"), UToolsetLibrary::IsPathWritable(LongShortName));
 		});
+
+		It(TEXT("judges a path through the folder permission list while a package is saving."), [this]()
+		{
+			// The package and asset lookups behind the check refuse to find objects during a save unless they opt out.
+			const FString Root = UEditorAssetLibrary::GetProjectRootAssetDirectory();
+			const FString VisiblePath = FString::Printf(TEXT("/%s/SavingVisibleTest/Asset"), *Root);
+			const FString HiddenFolderPath = FString::Printf(TEXT("/%s/SavingHiddenTest"), *Root);
+
+			TSharedRef<FPathPermissionList>& FolderPermissions = IAssetTools::Get().GetFolderPermissionList();
+			const FName TestOwner = TEXT("ToolsetLibraryIsPathVisibleSavingTest");
+			FolderPermissions->AddDenyListItem(TestOwner, HiddenFolderPath);
+			ON_SCOPE_EXIT
+			{
+				FolderPermissions->UnregisterOwner(TestOwner);
+			};
+
+			FScopedFakePackageSave Save;
+			TestTrue(TEXT("visible"), UToolsetLibrary::IsPathVisible(VisiblePath));
+			TestFalse(TEXT("hidden"), UToolsetLibrary::IsPathVisible(HiddenFolderPath + TEXT("/Asset")));
+		});
 	});
 
 	Describe(TEXT("IsPathWritable"), [this]()

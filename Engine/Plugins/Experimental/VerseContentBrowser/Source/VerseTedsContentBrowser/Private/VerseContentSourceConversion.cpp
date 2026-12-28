@@ -125,25 +125,12 @@ TOptional<FString> FVerseContentSource::TryConvertContentBrowserQuery(FStringVie
 	{
 		return {};
 	}
-	// The Verse search has no class key, so the class becomes one Verse type. The type of the asset values, such as mesh for
-	// StaticMesh, comes before the parent class of the classes made for the assets, such as mesh_component, so each asset shows once
+	// The Verse search has no class key, so the class becomes one Verse type
 	UpdateLastAssetTypes();
-	const auto MatchesClass = [Value](const FTopLevelAssetPath& ClassPath)
+	const FVerseAssetType* ClassType = FindClassAssetType([Value](const FTopLevelAssetPath& ClassPath)
 	{
 		return MatchesClassName(ClassPath, Value);
-	};
-	const FVerseAssetType* ClassType = nullptr;
-	bool bIsAssetValueType = false;
-	for (const FVerseAssetType& AssetType : LastAssetTypes)
-	{
-		// The assets of the class itself must be values of the type, as the type of another class can have asset values too
-		const bool bHasAssetValuesOfClass = AssetType.AssetValueClassPaths.ContainsByPredicate(MatchesClass);
-		if (AssetType.AssetClassPaths.ContainsByPredicate(MatchesClass) && (!ClassType || (bHasAssetValuesOfClass && !bIsAssetValueType)))
-		{
-			ClassType = &AssetType;
-			bIsAssetValueType = bHasAssetValuesOfClass;
-		}
-	}
+	});
 	// A Type query with no class of a Verse asset stays a Verse type, such as "material" before the asset registry scan. A class of no
 	// Verse asset becomes a type of its name, which matches no asset unless a Verse type has that name. So does a class of assets which
 	// the scan has not found yet, until the dynamic collection opens again

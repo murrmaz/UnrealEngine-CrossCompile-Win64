@@ -6,6 +6,7 @@
 #include "VerseAssetUtils.h"
 #include "VerseContentBrowserStyle.h"
 #include "VerseContentSource.h"
+#include "VerseExtraItems.h"
 #include "VersePathKinds.h"
 #include "VerseSyntax.h"
 
@@ -133,9 +134,12 @@ namespace VerseContentBrowser::Private
 		return VerseStyle ? VerseStyle->GetBrush(FVerseContentBrowserStyle::VerseClassThumbnail) : FAppStyle::GetNoBrush();
 	}
 
-	/** Returns the real thumbnail of the Verse asset, or the icon of the row when it has no Verse asset */
+	/** The size of the image which the thumbnail pool renders for a Verse asset */
+	constexpr uint32 ThumbnailResolution = 256;
+
+	/** Returns the widget of AssetThumbnail, the thumbnail of the Verse asset, or the icon of the row when it has no Verse asset */
 	static TSharedRef<SWidget> MakeThumbnail(
-		const FAssetData& VerseAssetData,
+		const TSharedPtr<FAssetThumbnail>& AssetThumbnail,
 		UE::Editor::DataStorage::ICoreProvider* DataStorage,
 		UE::Editor::DataStorage::RowHandle TargetRow,
 		UE::Editor::DataStorage::RowHandle WidgetRow,
@@ -155,7 +159,7 @@ namespace VerseContentBrowser::Private
 				FAppStyle::GetNoBrush());
 		}
 
-		if (VerseAssetData.IsValid())
+		if (AssetThumbnail)
 		{
 			FAssetThumbnailConfig ThumbnailConfig = TileThumbnailConfig;
 			ThumbnailConfig.bForceGenericThumbnail = false;
@@ -167,13 +171,6 @@ namespace VerseContentBrowser::Private
 			{
 				ThumbnailConfig.AssetBorderImageOverride = BorderImage;
 			}
-
-			constexpr uint32 ThumbnailResolution = 256;
-			const TSharedRef<FAssetThumbnail> AssetThumbnail = MakeShared<FAssetThumbnail>(
-				VerseAssetData,
-				ThumbnailResolution,
-				ThumbnailResolution,
-				UThumbnailManager::Get().GetSharedThumbnailPool());
 
 			const TSharedRef<SWidget> ThumbnailWidget = AssetThumbnail->MakeThumbnailWidget(ThumbnailConfig);
 
@@ -304,8 +301,9 @@ void UVerseTileWidgetFactory::RegisterWidgetConstructors(
 	using namespace UE::Editor::DataStorage;
 	using namespace UE::Editor::DataStorage::Queries;
 
-	const FConditions AssetConditions = VerseContentBrowser::MakeAssetConditions();
-	const FConditions FolderConditions = VerseContentBrowser::MakeFolderConditions();
+	// The extra items are rows of the Verse content source only, so their widgets change no other view
+	const FConditions AssetConditions = VerseContentBrowser::MakeAssetConditions() || TColumn<FVerseExtraAssetColumn>();
+	const FConditions FolderConditions = VerseContentBrowser::MakeFolderConditions() || TColumn<FVerseVirtualModuleTag>();
 
 	DataStorageUi.RegisterWidgetFactory<FVerseItemLabelWidgetConstructor>(
 		DataStorageUi.FindPurpose(UE::Editor::ContentBrowser::GetItemLabelPurpose()),
@@ -402,13 +400,6 @@ TSharedPtr<SWidget> FVerseItemFileIconWidgetConstructor::CreateWidget(
 
 namespace VerseContentBrowser::Private
 {
-	/** Returns true for a domain or a module, which the Verse content source shows as a folder */
-	static bool IsVerseFolder(const UE::Editor::DataStorage::ICoreProvider& Storage, UE::Editor::DataStorage::RowHandle Row)
-	{
-		const Syntax::EShownKind Kind = Syntax::FindShownKind(Storage, Row);
-		return Kind == Syntax::EShownKind::Domain || Kind == Syntax::EShownKind::Module;
-	}
-
 	static FString ReadNameText(const UE::Editor::DataStorage::ICoreProvider& Storage, UE::Editor::DataStorage::RowHandle Row)
 	{
 		return GetVersePathNameString(Storage, Row);
@@ -421,8 +412,7 @@ namespace VerseContentBrowser::Private
 
 	static FString ReadPathText(const UE::Editor::DataStorage::ICoreProvider& Storage, UE::Editor::DataStorage::RowHandle Row)
 	{
-		// GetVersePathStringForRow only reads the rows, but takes a mutable storage
-		return UE::Editor::DataStorage::GetVersePathStringForRow(const_cast<UE::Editor::DataStorage::ICoreProvider&>(Storage), Row).GetValueOr(FString());
+		return GetItemVersePath(Storage, Row);
 	}
 
 	/** Sorts the rows by their text in one Verse column, with the domains and the modules first by their name */
@@ -543,7 +533,7 @@ TSharedPtr<SWidget> FVerseNameCellWidgetConstructor::CreateWidget(
 		// A compile can turn a Verse path row into a folder or out of one while its row stays
 		TAttribute<bool>::CreateLambda([DataStorage, TargetRow]()
 		{
-			return VerseContentBrowser::Private::IsVerseFolder(*DataStorage, TargetRow);
+			return VerseContentBrowser::IsVerseFolder(*DataStorage, TargetRow);
 		}),
 		MakeCellText(DataStorage, TargetRow));
 }
@@ -576,20 +566,29 @@ TSharedPtr<SWidget> FVerseAssetThumbnailWidgetConstructor::CreateWidget(
 	const TAttribute<FOptionalSize> ThumbnailSize = MakeThumbnailSizeAttribute(DataStorage, WidgetRow, Arguments);
 	const FAssetThumbnailConfig TileThumbnailConfig = MakeThumbnailConfig(DataStorage, WidgetRow, Arguments);
 
-	// A row with no Verse asset shows the class icon, so a tiny tile shows its name
-	DataStorage->AddColumn(WidgetRow, FItemGenericThumbnailColumn{ .IsGeneric = [DataStorage, TargetRow]()
+	// The thumbnail shows an icon while the pool has no rendered image of its asset, such as for a row with no Verse asset or a level
+	// saved with no thumbnail, so a tiny tile shows its name
+	const TSharedRef<TSharedPtr<FAssetThumbnail>> ShownThumbnail = MakeShared<TSharedPtr<FAssetThumbnail>>();
+	DataStorage->ChangeColumns(WidgetRow).AddData(FItemGenericThumbnailColumn{ .IsGeneric = [ShownThumbnail]()
 	{
-		return !VerseContentBrowser::FindVerseAssetData(*DataStorage, TargetRow).IsValid();
-	} });
+		const TSharedPtr<FAssetThumbnailPool> Pool = UThumbnailManager::Get().GetSharedThumbnailPool();
+		// The name goes when the rendered image starts to fade in over the icon. IsRendered stays true when a new render fails after an
+		// earlier success, so that rare tile shows its icon with no name. A tile with a fading image and a tile with a failed new render
+		// both hide the name, as the old Content Browser does for each tiny asset
+		return !ShownThumbnail->IsValid() || !Pool || !Pool->IsRendered(*ShownThumbnail);
+	} }).Commit();
 
 	return SNew(SVerseAssetThumbnail)
 		.VerseAssetData_Lambda([DataStorage, TargetRow]()
 		{
 			return VerseContentBrowser::FindVerseAssetData(*DataStorage, TargetRow);
 		})
-		.OnMakeThumbnail_Lambda([DataStorage, TargetRow, WidgetRow, ThumbnailSize, TileThumbnailConfig](const FAssetData& VerseAssetData)
+		.OnMakeThumbnail_Lambda([DataStorage, TargetRow, WidgetRow, ThumbnailSize, TileThumbnailConfig, ShownThumbnail](const FAssetData& VerseAssetData)
 		{
-			return MakeThumbnail(VerseAssetData, DataStorage, TargetRow, WidgetRow, ThumbnailSize, TileThumbnailConfig);
+			*ShownThumbnail = VerseAssetData.IsValid()
+				? MakeShared<FAssetThumbnail>(VerseAssetData, ThumbnailResolution, ThumbnailResolution, UThumbnailManager::Get().GetSharedThumbnailPool())
+				: TSharedPtr<FAssetThumbnail>();
+			return MakeThumbnail(*ShownThumbnail, DataStorage, TargetRow, WidgetRow, ThumbnailSize, TileThumbnailConfig);
 		});
 }
 

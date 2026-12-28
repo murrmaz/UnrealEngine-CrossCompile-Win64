@@ -5,6 +5,7 @@
 
 #include "VerseAssetUtils.h"
 #include "VerseContentBrowserStyle.h"
+#include "VerseExtraItems.h"
 #include "VersePathKinds.h"
 #include "VerseTooltipWidget.h"
 
@@ -25,7 +26,7 @@ namespace VerseContentBrowser::Private
 	// The edge length of the icon in the preview area of a row with no asset
 	constexpr float PreviewIconSize = 64.f;
 
-	// Returns the details of a Verse path row: its Verse data, then the engine data of its asset
+	// Returns the details of a Verse path row or of an extra item: its Verse data, then the engine data of its asset
 	static TSharedRef<SWidget> MakeVerseItemDetails(
 		UE::Editor::DataStorage::ICoreProvider* DataStorage,
 		UE::Editor::DataStorage::RowHandle TargetRow,
@@ -45,12 +46,11 @@ namespace VerseContentBrowser::Private
 		// The Verse path below the type, as the path below the name of an asset in the Content Browser
 		Details.Subtitles.Add(TAttribute<FText>::CreateLambda([DataStorage, TargetRow]()
 		{
-			return FText::FromString(GetVersePathStringForRow(*DataStorage, TargetRow).GetValueOr(FString()));
+			return FText::FromString(VerseContentBrowser::GetItemVersePath(*DataStorage, TargetRow));
 		}));
 		Details.Asset = VerseContentBrowser::FindVerseAssetData(*DataStorage, TargetRow);
 
-		const EVersePathKind Kind = GetVersePathKind(*DataStorage, TargetRow).GetValueOr(EVersePathKind::Undetermined);
-		const bool bIsFolder = Kind == EVersePathKind::Domain || Kind == EVersePathKind::Module;
+		const bool bIsFolder = VerseContentBrowser::IsVerseFolder(*DataStorage, TargetRow);
 		const ISlateStyle* VerseStyle = FSlateStyleRegistry::FindSlateStyle(FVerseContentBrowserStyle::GetVerseContentBrowserStyleSetName());
 		Details.Preview = SNew(SBox)
 			.HAlign(HAlign_Center)
@@ -67,10 +67,24 @@ namespace VerseContentBrowser::Private
 		// The lines of each Verse type, by the Verse path of the type, as two modules can each have a type of one name. A row with no
 		// type row, such as a module, by its type text. Verse paths are case-sensitive, but two types which differ only in case share
 		// their lines, because the layout of the details panel is a preference, not data
-		const FString TypePath = GetVersePathStringForRow(*DataStorage, VerseContentBrowser::FindVerseTypeRow(*DataStorage, TargetRow)).GetValueOr(FString());
-		const FText TypeText = VerseContentBrowser::GetVersePathTypeText(*DataStorage, TargetRow);
+		// An extra asset by its asset class, as the details panel of the Content Browser keys an asset, and a virtual module by a fixed
+		// name, as their type texts are localized
+		FString LayoutType;
+		if (DataStorage->HasColumns<FVerseExtraAssetColumn>(TargetRow))
+		{
+			LayoutType = Details.Asset.AssetClassPath.ToString();
+		}
+		else if (DataStorage->HasColumns<FVerseVirtualModuleTag>(TargetRow))
+		{
+			LayoutType = TEXT("VerseVirtualModule");
+		}
+		else
+		{
+			const FString TypePath = GetVersePathStringForRow(*DataStorage, VerseContentBrowser::FindVerseTypeRow(*DataStorage, TargetRow)).GetValueOr(FString());
+			const FText TypeText = VerseContentBrowser::GetVersePathTypeText(*DataStorage, TargetRow);
+			LayoutType = !TypePath.IsEmpty() ? TypePath : TypeText.IsEmpty() ? FString(TEXT("VerseItem")) : TypeText.ToString();
+		}
 		// An FName holds fewer than NAME_SIZE characters
-		const FString LayoutType = !TypePath.IsEmpty() ? TypePath : TypeText.IsEmpty() ? FString(TEXT("VerseItem")) : TypeText.ToString();
 		Details.LayoutType = FName(LayoutType.Len() < NAME_SIZE ? LayoutType : LayoutType.Right(NAME_SIZE - 1));
 
 		// Opens the asset as a double click does, read-only in a folder which allows no edits
@@ -93,7 +107,7 @@ void UVerseDetailsWidgetFactory::RegisterWidgetConstructors(
 {
 	DataStorageUi.RegisterWidgetFactory<FVerseItemDetailsWidgetConstructor>(
 		DataStorageUi.FindPurpose(UE::Editor::ContentBrowser::GetItemDetailsPurpose()),
-		VerseContentBrowser::MakeFolderConditions() || VerseContentBrowser::MakeAssetConditions());
+		VerseContentBrowser::MakeFolderConditions() || VerseContentBrowser::MakeAssetConditions() || UE::Editor::DataStorage::Queries::TColumn<FVerseExtraItemColumn>());
 }
 
 FVerseItemDetailsWidgetConstructor::FVerseItemDetailsWidgetConstructor()

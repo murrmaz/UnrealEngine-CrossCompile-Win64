@@ -12,10 +12,12 @@
 
 #include "WaterInputsSubsystem.h"
 #include "DynamicData/WaterRenderData.h"
+#include "DynamicData/WaterRenderTargetInputDispatch.h"
 #include "DynamicData/WaterStageDisplacement.h"
 #include "Engine/World.h"
 #include "Inputs/WaterInputBounds.h"
 #include "Inputs/WaterInputProxy.h"
+#include "Sim/WaterFoamSimulation.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(WaterInputFlattenComponent)
 
@@ -52,10 +54,29 @@ public:
 };
 IMPLEMENT_GLOBAL_SHADER(FWaterInputFlattenCS, "/Plugin/Water/Private/Inputs/WaterInputFlatten.usf", "MainCS", SF_Compute);
 
+class FWaterInputFlattenFoamCS : public FGlobalShader
+{
+public:
+	DECLARE_GLOBAL_SHADER(FWaterInputFlattenFoamCS);
+	SHADER_USE_PARAMETER_STRUCT(FWaterInputFlattenFoamCS, FGlobalShader);
+
+	BEGIN_SHADER_PARAMETER_STRUCT(FParameters, )
+		SHADER_PARAMETER_STRUCT_INCLUDE(FWaterRenderTargetTileParameters, Tiles)
+		SHADER_PARAMETER_RDG_UNIFORM_BUFFER(FWaterInputBoundsParameters, WaterInputBounds)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(Buffer<float>, SourceTiles)
+		SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture2DArray<float>, OutputFoam)
+		SHADER_PARAMETER(FVector2f, CenterTranslated)
+		SHADER_PARAMETER(float, WorldExtent)
+		SHADER_PARAMETER(float, FoamValue)
+	END_SHADER_PARAMETER_STRUCT()
+};
+
+IMPLEMENT_GLOBAL_SHADER(FWaterInputFlattenFoamCS, "/Plugin/Water/Private/Inputs/WaterInputFoam.usf", "MainCS", SF_Compute);
+
 class FWaterInputFlattenProxy : public FWaterInputProxy
 {
 public:
-	virtual TConstArrayView<FWaterStageTypeId> GetSupportedStages() const override { return GetWaterStageTypes<FWaterStageDisplacement>(); }
+	virtual TConstArrayView<FWaterStageTypeId> GetSupportedStages() const override { return GetWaterStageTypes<FWaterStageDisplacement, FWaterStageFoam>(); }
 	virtual bool UsesBlend(FWaterStageTypeId StageType) const override { return true; }
 
 	// Multiplicative input: runs unchanged in the normals phase so it attenuates both bands.
@@ -65,8 +86,24 @@ public:
 
 	virtual void Generate_RenderThread(FRDGBuilder& InGraphBuilder, const FWaterInputDispatchData& Dispatch) const override
 	{
-		const FWaterDisplacementInputDispatchData& DisplacementDispatch = Dispatch.Get<FWaterDisplacementInputDispatchData>();
-		const FWaterInputGenerateData& GenerateData = DisplacementDispatch.GenerateData;
+		if (Dispatch.GetStageType() == GetWaterStageTypeId<FWaterStageDisplacement>())
+		{
+			GenerateDisplacement(InGraphBuilder, Dispatch.Get<FWaterDisplacementInputDispatchData>());
+		}
+		else if (Dispatch.GetStageType() == GetWaterStageTypeId<FWaterStageFoam>())
+		{
+			GenerateFoam(InGraphBuilder, Dispatch.Get<FWaterFoamInputDispatchData>());
+		}
+		else
+		{
+			checkNoEntry();
+		}
+	}
+
+private:
+	void GenerateDisplacement(FRDGBuilder& InGraphBuilder, const FWaterDisplacementInputDispatchData& InDisplacementDispatch) const
+	{
+		const FWaterInputGenerateData& GenerateData = InDisplacementDispatch.GenerateData;
 
 		FGlobalShaderMap* ShaderMap = GetGlobalShaderMap(GMaxRHIShaderPlatform);
 
@@ -99,6 +136,25 @@ public:
 			GenerateData.GenerateArgsBuffer,
 			GenerateData.PageListIndex * 4 * 4
 		);
+	}
+
+	void GenerateFoam(FRDGBuilder& InGraphBuilder, const FWaterFoamInputDispatchData& InFoamDispatch) const
+	{
+		const FWaterRenderTargetInputDispatchData& Dispatch = InFoamDispatch.RenderTarget;
+
+		FRDGBufferSRVRef SourceTiles = AddWaterRenderTargetCopyToScratchPass(InGraphBuilder, Dispatch);
+
+		FWaterInputFlattenFoamCS::FParameters* Parameters = InGraphBuilder.AllocParameters<FWaterInputFlattenFoamCS::FParameters>();
+		Parameters->Tiles = MakeWaterRenderTargetTileParameters(InGraphBuilder, Dispatch);
+		Parameters->WaterInputBounds = CreateWaterInputBoundsUniformBuffer(InGraphBuilder, Dispatch.PreViewTranslation, Dispatch.InputWeight);
+		Parameters->SourceTiles = SourceTiles;
+		Parameters->OutputFoam = Dispatch.OutputUAV;
+		Parameters->CenterTranslated = Dispatch.CenterTranslated;
+		Parameters->WorldExtent = Dispatch.WorldExtent;
+		Parameters->FoamValue = 0.0f;
+
+		TShaderMapRef<FWaterInputFlattenFoamCS> Shader(GetGlobalShaderMap(GMaxRHIShaderPlatform));
+		FComputeShaderUtils::AddPass(InGraphBuilder, RDG_EVENT_NAME("WaterInputFlattenFoam"), Shader, Parameters, Dispatch.GenerateArgs, 0);
 	}
 };
 

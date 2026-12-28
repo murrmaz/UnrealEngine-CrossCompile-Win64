@@ -24,9 +24,11 @@
 #include "UObject/UnrealType.h"
 
 #if WITH_EDITOR
+#include "AssetRegistry/IAssetRegistry.h"
 #include "IAssetTools.h"
 #include "PropertyPermissionList.h"
 #include "Settings/ContentBrowserSettings.h"
+#include "Tests/ScopedFakePackageSave.h"
 #include "ToolsetRegistry/ToolsetLibrary.h"
 #endif
 
@@ -160,9 +162,11 @@ void FFileSystemToolsetSpec::Define()
 		TSharedRef<UE::ToolsetRegistry::FToolsetRegistry> Registry = UE::ToolsetRegistry::FToolsetRegistry::Create();
 		Registry->RegisterToolset(FileSystemToolset);
 		const TValueOrError<FString, FString> Result = Registry->ExecuteTool(TEXT("FileSystemToolset.FileSystemToolset.ReadTextFile"), TEXT(R"json({"Path":""})json")).Get();
-		TestTrue(TEXT("Tool call failed"), Result.HasError());
+		TestTrue(TEXT("ReadTextFile returns the path error"), Result.HasError() && Result.GetError().Contains(TEXT("Path must not be empty.")));
 		const TValueOrError<FString, FString> ResolveResult = Registry->ExecuteTool(TEXT("FileSystemToolset.FileSystemToolset.ResolvePath"), TEXT(R"json({"Path":""})json")).Get();
 		TestTrue(TEXT("ResolvePath call failed"), ResolveResult.HasError());
+		const TValueOrError<FString, FString> ListResult = Registry->ExecuteTool(TEXT("FileSystemToolset.FileSystemToolset.ListDirectory"), TEXT(R"json({"Path":""})json")).Get();
+		TestTrue(TEXT("ListDirectory returns the path error"), ListResult.HasError() && ListResult.GetError().Contains(TEXT("Path must not be empty.")));
 	});
 
 	It("Lists directory entries.", [this]()
@@ -498,6 +502,29 @@ void FFileSystemToolsetSpec::Define()
 		Registry->RegisterToolset(FileSystemToolset);
 		const FString Arguments = FString::Printf(TEXT("{\"Path\":\"%s/File.txt\"}"), *FolderPath);
 		TestTrue(TEXT("Hidden path rejected"), Registry->ExecuteTool(TEXT("FileSystemToolset.FileSystemToolset.ReadTextFile"), Arguments).Get().HasError());
+	});
+
+	It("Resolves an Unreal virtual path while a package is saving.", [this]()
+	{
+		// Stands in for a tool call serviced from a package write, which bans finding objects.
+		const TArray<FString> Roots = UToolsetLibrary::GetAssetContentRoots(true);
+		if (!TestFalse(TEXT("Asset roots found"), Roots.IsEmpty()))
+		{
+			return;
+		}
+		// Until the registry has searched every asset, a save refuses path resolution instead.
+		IAssetRegistry& AssetRegistry = IAssetRegistry::GetChecked();
+		AssetRegistry.WaitForCompletion();
+		if (!AssetRegistry.IsSearchAllAssets())
+		{
+			AddInfo(TEXT("Skipped: the asset registry has not searched every asset."));
+			return;
+		}
+		UE::Automation::FScopedFakePackageSave FakePackageSave;
+		FString FullPath;
+		FString Error;
+		const bool bResolved = UE::FileSystemToolset::TryResolvePath(Roots[0], false, FullPath, Error);
+		TestTrue(*FString::Printf(TEXT("Path resolves: %s"), *Error), bResolved);
 	});
 #endif
 

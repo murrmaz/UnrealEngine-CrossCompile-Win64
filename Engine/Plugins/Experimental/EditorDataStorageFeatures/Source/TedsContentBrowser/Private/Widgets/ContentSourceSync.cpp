@@ -50,7 +50,7 @@ namespace TedsContentBrowser::Private
 				{
 					continue;
 				}
-				View.BrowseToRow(View.GetStorage().GetRelationObject(View.GetHierarchy()->NavigationHierarchy, Row));
+				View.BrowseToRow(View.GetParentRow(Row));
 				if (!View.GetActiveCollection().IsSet())
 				{
 					break;

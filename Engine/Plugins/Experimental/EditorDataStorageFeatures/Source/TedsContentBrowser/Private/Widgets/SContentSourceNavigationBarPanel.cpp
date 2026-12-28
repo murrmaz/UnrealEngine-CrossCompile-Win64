@@ -49,7 +49,7 @@ namespace TedsContentBrowser::Private
 					// The bar drops the crumbs after the one clicked, so a path which leads nowhere needs the crumbs again
 					if (const TSharedPtr<SNavigableContentView> PinnedView = View.Pin())
 					{
-						PinnedView->BrowseToRow(PinnedView->FindItemByPath(Path));
+						PinnedView->BrowseToRow(PinnedView->FindCrumbRow(Path));
 					}
 					RebuildBreadcrumbs();
 				})
@@ -152,7 +152,7 @@ namespace TedsContentBrowser::Private
 			return MenuBuilder.MakeWidget();
 		}
 		TArray<TPair<FString, RowHandle>> Folders;
-		for (const RowHandle Child : PinnedView->GetChildRows(PinnedView->FindItemByPath(Path)))
+		for (const RowHandle Child : PinnedView->GetChildRows(PinnedView->FindCrumbRow(Path)))
 		{
 			// The folders which the navigation tree shows, as GetPathSuggestions lists them
 			if (PinnedView->IsNavigableRow(Child) && !PinnedView->GetStorage().HasColumns<FHideRowFromUITag>(Child))

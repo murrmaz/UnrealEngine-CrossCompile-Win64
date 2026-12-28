@@ -3,10 +3,12 @@
 
 #include "VerseNewFileMenu.h"
 
+#include "VerseAssetUtils.h"
 #include "VerseContentBrowserStyle.h"
 #include "VerseContentSource.h"
 
 #include "Algo/AllOf.h"
+#include "AssetRegistry/IAssetRegistry.h"
 #include "ContentBrowserModule.h"
 #include "ContentSources/ContentSourceAddNewMenuContext.h"
 #include "Containers/Ticker.h"
@@ -18,6 +20,8 @@
 #include "ISolarisEditorModule.h"
 #include "ISolarisModule.h"
 #include "Misc/FileHelper.h"
+#include "Misc/MessageDialog.h"
+#include "Misc/PackageName.h"
 #include "Misc/Paths.h"
 #include "Modules/ModuleManager.h"
 #include "Internationalization/Regex.h"
@@ -38,25 +42,6 @@ namespace VerseContentBrowser
 		{
 			static TOptional<FNewVerseFileSources> Override;
 			return Override;
-		}
-
-		/** Whether Path is Prefix or below it. Verse paths ignore the case of their domain only */
-		static bool IsAtOrBelowVersePath(FStringView Path, FStringView Prefix)
-		{
-			Prefix.TrimEndInline();
-			if (Prefix.EndsWith(TEXT('/')))
-			{
-				Prefix.LeftChopInline(1);
-			}
-			if (Prefix.IsEmpty() || Path.Len() < Prefix.Len() || (Path.Len() > Prefix.Len() && Path[Prefix.Len()] != TEXT('/')))
-			{
-				return false;
-			}
-			int32 DomainEnd = INDEX_NONE;
-			Prefix.RightChop(1).FindChar(TEXT('/'), DomainEnd);
-			const int32 DomainLen = DomainEnd == INDEX_NONE ? Prefix.Len() : DomainEnd + 1;
-			return Path.Left(DomainLen).Equals(Prefix.Left(DomainLen), ESearchCase::IgnoreCase)
-				&& Path.Mid(DomainLen, Prefix.Len() - DomainLen).Equals(Prefix.RightChop(DomainLen), ESearchCase::CaseSensitive);
 		}
 
 		/** The rows of a build come over the next frames, so the selection waits for the type, then falls back to its module */
@@ -93,8 +78,24 @@ namespace VerseContentBrowser
 			}), 0.25f);
 		}
 
-		static void CreateVerseFile(const FNewVerseFileTarget& Target, const FString& FileContent, const FString& Name)
+		/** Where a new Verse file of the module at VersePath goes in the packages and the plugins of Sources */
+		static FNewVerseFileTarget ResolveNewVerseFileTargetInSources(FStringView VersePath, const FNewVerseFileSources& Sources)
 		{
+			TArray<FVersePackagePath> Packages = Sources.Packages;
+			Packages.Append(FindVersePluginsWithNoPackage(Sources.Packages, Sources.Plugins));
+			return ResolveNewVerseFileTarget(VersePath, Packages, Sources.Disk);
+		}
+
+		static void CreateVerseFile(const FString& VersePath, const FString& FileContent, const FString& Name)
+		{
+			// Resolved again, as a sync can add a folder of another case while the user names the file. The save follows at once, and the
+			// file system has no lock which closes the short gap between the two
+			const FNewVerseFileTarget Target = ResolveNewVerseFileTargetInSources(VersePath, GatherNewVerseFileSources());
+			if (Target.Directory.IsEmpty())
+			{
+				FMessageDialog::Open(EAppMsgType::Ok, Target.Reason, LOCTEXT("CreateFailedTitle", "Can't Create the Verse File"));
+				return;
+			}
 			FString CreatedFilePath;
 			if (!FSolarisEditorUtils::SaveVerseFileToDisk(*Target.Directory, *Name, *FileContent, CreatedFilePath))
 			{
@@ -112,6 +113,64 @@ namespace VerseContentBrowser
 
 			// The first replacement of a template, which names the file, names its type
 			SelectWhenListed(Target.VersePath / Name, Target.VersePath);
+		}
+
+		/** Where a new Verse file of the module at VersePath goes in Package, which holds the module */
+		static FNewVerseFileTarget ResolveNewVerseFileTargetInPackage(FStringView VersePath, const FVersePackagePath& Package, const FNewVerseFileDisk& Disk)
+		{
+			FNewVerseFileTarget Target{ .VersePath = FString(VersePath) };
+			if (Package.bIsReadOnly)
+			{
+				Target.Reason = LOCTEXT("ReadOnlyPackage", "The code of this module can't be edited.");
+				return Target;
+			}
+			if (Package.DirPath.IsEmpty())
+			{
+				Target.Reason = LOCTEXT("NoPackageFolder", "The Verse package of this module has no folder.");
+				return Target;
+			}
+			// The compiler gives a legacy .vmodule file the module of its folder, renamed, with the files of the folders below it, so
+			// the folders of the package no longer tell its modules
+			if (Disk.HasModuleFiles && Disk.HasModuleFiles(Package.DirPath))
+			{
+				Target.Reason = LOCTEXT("LegacyModuleFiles", "The Verse package of this module has legacy .vmodule files, which can rename its modules.");
+				return Target;
+			}
+
+			FStringView PackageVersePath = Package.VersePath;
+			PackageVersePath.TrimEndInline();
+			if (PackageVersePath.EndsWith(TEXT('/')))
+			{
+				PackageVersePath.LeftChopInline(1);
+			}
+			FString Remainder(VersePath.RightChop(PackageVersePath.Len()));
+			Remainder.TrimCharInline(TEXT('/'), nullptr);
+			FString Directory = Package.DirPath;
+			FPaths::NormalizeDirectoryName(Directory);
+			// A module which a Verse file defines, such as M := module{}, has no folder. The compiler joins a folder of the same name to that
+			// module, so the new file goes to a new folder. The disk of Windows ignores case, so a folder m of the module m would also take
+			// the file of a module M
+			TArray<FString> ModuleNames;
+			Remainder.ParseIntoArray(ModuleNames, TEXT("/"));
+			for (const FString& ModuleName : ModuleNames)
+			{
+				Directory = FPaths::Combine(Directory, ModuleName);
+				const FString FolderName = Disk.FindFolderNameOnDisk ? Disk.FindFolderNameOnDisk(Directory) : FString();
+				if (!FolderName.IsEmpty() && !FolderName.Equals(ModuleName, ESearchCase::CaseSensitive))
+				{
+					Target.Reason = FText::Format(LOCTEXT("FolderOfOtherCase", "The folder {0} of another module differs from this module only in case. The disk ignores case, so a new file would go to that module."),
+						FText::FromString(FolderName));
+					return Target;
+				}
+				if (FolderName.IsEmpty() && Disk.FileExists && Disk.FileExists(Directory))
+				{
+					Target.Reason = FText::Format(LOCTEXT("FileInPlaceOfFolder", "A file named {0} is where the folder of this module must go."),
+						FText::FromString(FPaths::GetCleanFilename(Directory)));
+					return Target;
+				}
+			}
+			Target.Directory = MoveTemp(Directory);
+			return Target;
 		}
 	} // namespace Private
 
@@ -168,53 +227,52 @@ namespace VerseContentBrowser
 		return FSlateIcon(FVerseContentBrowserStyle::GetVerseContentBrowserStyleSetName(), FVerseContentBrowserStyle::VerseIcon);
 	}
 
-	FNewVerseFileTarget ResolveNewVerseFileTarget(FStringView VersePath, TConstArrayView<FVersePackagePath> Packages,
-		TFunctionRef<bool(const FString& Directory)> DirectoryExists)
+	FNewVerseFileTarget ResolveNewVerseFileTarget(FStringView VersePath, TConstArrayView<FVersePackagePath> Packages, const FNewVerseFileDisk& Disk)
 	{
-		FNewVerseFileTarget Target{ .VersePath = FString(VersePath) };
-
-		const FVersePackagePath* Package = nullptr;
+		auto GetVersePathLength = [](FStringView Path)
+		{
+			Path.TrimEndInline();
+			return Path.EndsWith(TEXT('/')) ? Path.Len() - 1 : Path.Len();
+		};
+		// Plugins can share a Verse path, and the folder of the module can be in any of them
+		TArray<const FVersePackagePath*, TInlineAllocator<1>> DeepestPackages;
+		int32 DeepestLength = INDEX_NONE;
 		for (const FVersePackagePath& Candidate : Packages)
 		{
-			if (Private::IsAtOrBelowVersePath(VersePath, Candidate.VersePath)
-				&& (!Package || Candidate.VersePath.Len() > Package->VersePath.Len()))
+			if (!IsAtOrBelowVersePath(VersePath, Candidate.VersePath))
 			{
-				Package = &Candidate;
+				continue;
+			}
+			const int32 Length = GetVersePathLength(Candidate.VersePath);
+			if (Length > DeepestLength)
+			{
+				DeepestPackages.Reset();
+				DeepestLength = Length;
+			}
+			if (Length == DeepestLength)
+			{
+				DeepestPackages.Add(&Candidate);
 			}
 		}
-		if (!Package)
+		if (DeepestPackages.IsEmpty())
 		{
-			Target.Reason = LOCTEXT("NoPackage", "No Verse package holds this module.");
-			return Target;
+			return { .VersePath = FString(VersePath), .Reason = LOCTEXT("NoPackage", "No Verse package holds this module.") };
 		}
-		if (Package->bIsReadOnly)
+		// The first package with the folder of the module, else the first which can take a new file
+		TOptional<FNewVerseFileTarget> Fallback;
+		for (const FVersePackagePath* Package : DeepestPackages)
 		{
-			Target.Reason = LOCTEXT("ReadOnlyPackage", "The code of this module can't be edited.");
-			return Target;
+			FNewVerseFileTarget Target = Private::ResolveNewVerseFileTargetInPackage(VersePath, *Package, Disk);
+			if (!Target.Directory.IsEmpty() && Disk.FindFolderNameOnDisk && !Disk.FindFolderNameOnDisk(Target.Directory).IsEmpty())
+			{
+				return Target;
+			}
+			if (!Fallback || (Fallback->Directory.IsEmpty() && !Target.Directory.IsEmpty()))
+			{
+				Fallback = MoveTemp(Target);
+			}
 		}
-		if (Package->DirPath.IsEmpty())
-		{
-			Target.Reason = LOCTEXT("NoPackageFolder", "The Verse package of this module has no folder.");
-			return Target;
-		}
-
-		FStringView PackageVersePath = Package->VersePath;
-		PackageVersePath.TrimEndInline();
-		if (PackageVersePath.EndsWith(TEXT('/')))
-		{
-			PackageVersePath.LeftChopInline(1);
-		}
-		FString Remainder(VersePath.RightChop(PackageVersePath.Len()));
-		Remainder.TrimCharInline(TEXT('/'), nullptr);
-		FString Directory = Remainder.IsEmpty() ? Package->DirPath : FPaths::Combine(Package->DirPath, Remainder);
-		FPaths::NormalizeDirectoryName(Directory);
-		if (!DirectoryExists(Directory))
-		{
-			Target.Reason = LOCTEXT("NoModuleFolder", "This module has no folder of its own: a Verse file defines it.");
-			return Target;
-		}
-		Target.Directory = MoveTemp(Directory);
-		return Target;
+		return Fallback.GetValue();
 	}
 
 	FString MakeNewVerseFileDefaultName(const FVerseTemplateItem& Template, TFunctionRef<bool(const FString& Name)> IsTaken)
@@ -317,13 +375,43 @@ namespace VerseContentBrowser
 			}
 		}
 		Sources.Packages = FindVersePackagePaths();
-		Sources.DirectoryExists = [](const FString& Directory)
+		Sources.Plugins = FindVerseCodePluginPaths();
+		Sources.Disk.FindFolderNameOnDisk = [](const FString& Directory)
 		{
-			return IFileManager::Get().DirectoryExists(*Directory);
+			// The list of the parent folder, as GetFilenameOnDisk gives the case of the disk on Windows only. A disk which ignores case
+			// finds Directory in any case, and a disk with case can hold both cases
+			FString FolderName;
+			if (IFileManager::Get().DirectoryExists(*Directory))
+			{
+				const FString Name = FPaths::GetCleanFilename(Directory);
+				IFileManager::Get().IterateDirectory(*FPaths::GetPath(Directory), [&Name, &FolderName](const TCHAR* Path, bool bIsDirectory)
+				{
+					const FString EntryName = FPaths::GetCleanFilename(Path);
+					if (bIsDirectory && EntryName.Equals(Name, ESearchCase::IgnoreCase))
+					{
+						FolderName = EntryName;
+					}
+					return !FolderName.Equals(Name, ESearchCase::CaseSensitive);
+				});
+			}
+			return FolderName;
 		};
-		Sources.FileExists = [](const FString& FilePath)
+		Sources.Disk.FileExists = [](const FString& FilePath)
 		{
 			return IFileManager::Get().FileExists(*FilePath);
+		};
+		Sources.Disk.HasModuleFiles = [](const FString& PackageDir)
+		{
+			// The files of the asset registry, which the Verse build compiles for a content package
+			FString PackagePath;
+			if (!FPackageName::TryConvertFilenameToLongPackageName(PackageDir / TEXT(""), PackagePath))
+			{
+				return false;
+			}
+			PackagePath.RemoveFromEnd(TEXT("/"));
+			TArray<FName> VerseFiles;
+			IAssetRegistry::GetChecked().GetVerseFilesByPath(FName(PackagePath), VerseFiles, /*bRecursive*/ true);
+			return VerseFiles.ContainsByPredicate([](FName VerseFile) { return VerseFile.ToString().EndsWith(TEXT(".vmodule")); });
 		};
 		Sources.LoadText = [](const FString& FilePath)
 		{
@@ -348,13 +436,10 @@ namespace VerseContentBrowser
 			return false;
 		}
 
-		const TFunction<bool(const FString&)> DirectoryExists = Sources.DirectoryExists
-			? Sources.DirectoryExists
-			: TFunction<bool(const FString&)>([](const FString&) { return false; });
-		const FNewVerseFileTarget Target = ResolveNewVerseFileTarget(VersePath, Sources.Packages, DirectoryExists);
+		const FNewVerseFileTarget Target = Private::ResolveNewVerseFileTargetInSources(VersePath, Sources);
 		const bool bCanCreate = !Target.Directory.IsEmpty() && BeginNewItem;
 		// A file of the module, with any case, as the file system of Windows
-		const TFunction<bool(const FString&)> IsTaken = [Directory = Target.Directory, FileExists = Sources.FileExists](const FString& Name)
+		const TFunction<bool(const FString&)> IsTaken = [Directory = Target.Directory, FileExists = Sources.Disk.FileExists](const FString& Name)
 		{
 			return FileExists && FileExists(FPaths::Combine(Directory, Name + TEXT(".verse")));
 		};
@@ -371,7 +456,7 @@ namespace VerseContentBrowser
 				bCanCreate ? FText::FromString(Template.Descriptor.Description) : Target.Reason,
 				Icon,
 				FUIAction(
-					FExecuteAction::CreateLambda([Target, Template, TemplateText, Icon, IsTaken, BeginNewItem]()
+					FExecuteAction::CreateLambda([VersePath, Template, TemplateText, Icon, IsTaken, BeginNewItem]()
 					{
 						UE::Editor::ContentBrowser::FNewItemRequest Request;
 						Request.DefaultName = MakeNewVerseFileDefaultName(Template, IsTaken);
@@ -380,9 +465,9 @@ namespace VerseContentBrowser
 						{
 							return VerifyNewVerseFileName(Name, IsTaken, OutError);
 						};
-						Request.Create = [Target, Descriptor = Template.Descriptor, TemplateText](const FString& Name)
+						Request.Create = [VersePath, Descriptor = Template.Descriptor, TemplateText](const FString& Name)
 						{
-							Private::CreateVerseFile(Target, FillVerseTemplate(TemplateText, Descriptor, Name), Name);
+							Private::CreateVerseFile(VersePath, FillVerseTemplate(TemplateText, Descriptor, Name), Name);
 						};
 						BeginNewItem(MoveTemp(Request));
 					}),
@@ -408,10 +493,10 @@ namespace VerseContentBrowser
 				{
 					return;
 				}
-				// The current folder comes first. The root, "/", resolves to no package, so its entries are disabled
-				const FString VersePath = Context->CurrentFolders.IsEmpty()
-					? FString(TEXT("/"))
-					: UE::Editor::DataStorage::GetVersePathStringForRow(*Storage, Context->CurrentFolders[0]).GetValueOr(FString(TEXT("/")));
+				// The current folder comes first, also a virtual module, where a new Verse file makes the module. The root, "/", resolves to
+				// no package, so its entries are disabled
+				const FString FolderVersePath = Context->CurrentFolders.IsEmpty() ? FString() : GetItemVersePath(*Storage, Context->CurrentFolders[0]);
+				const FString VersePath = FolderVersePath.IsEmpty() ? FString(TEXT("/")) : FolderVersePath;
 				AddNewVerseFileEntries(*InMenu, VersePath, Context->BeginNewItem);
 			}));
 		}

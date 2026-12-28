@@ -521,9 +521,26 @@ struct TAxisAlignedBox3
 		}
 	}
 
-	bool Intersects(TAxisAlignedBox3 Box) const
+	/** @return true if the boxes overlap or touch, including boxes with zero extent. */
+	bool Overlaps(const TAxisAlignedBox3<RealType>& Box) const
+	{
+		return !((Box.Max.X < Min.X) || (Box.Min.X > Max.X) || (Box.Max.Y < Min.Y) || (Box.Min.Y > Max.Y) || (Box.Max.Z < Min.Z) || (Box.Min.Z > Max.Z));
+	}
+
+	/**
+	 * @return true if, on every axis, each box's Min is less than the other box's Max.
+	 * Unlike Overlaps, returns false for boxes that only touch at a face, edge or corner.
+	 * Also returns false for two boxes with zero extent on the same axis, even identical ones.
+	 */
+	bool OverlapsStrictly(const TAxisAlignedBox3<RealType>& Box) const
 	{
 		return !((Box.Max.X <= Min.X) || (Box.Min.X >= Max.X) || (Box.Max.Y <= Min.Y) || (Box.Min.Y >= Max.Y) || (Box.Max.Z <= Min.Z) || (Box.Min.Z >= Max.Z));
+	}
+
+	/** Same as OverlapsStrictly. */
+	bool Intersects(TAxisAlignedBox3 Box) const
+	{
+		return OverlapsStrictly(Box);
 	}
 
 	RealType DistanceSquared(const TVector<RealType>& V) const
@@ -793,9 +810,26 @@ struct TAxisAlignedBox2
 		);
 	}
 
-	bool Intersects(const TAxisAlignedBox2<RealType>& Box) const
+	/** @return true if the boxes overlap or touch, including boxes with zero extent. */
+	bool Overlaps(const TAxisAlignedBox2<RealType>& Box) const
 	{
 		return !((Box.Max.X < Min.X) || (Box.Min.X > Max.X) || (Box.Max.Y < Min.Y) || (Box.Min.Y > Max.Y));
+	}
+
+	/**
+	 * @return true if, on every axis, each box's Min is less than the other box's Max.
+	 * Unlike Overlaps, returns false for boxes that only touch at an edge or corner.
+	 * Also returns false for two boxes with zero extent on the same axis, even identical ones.
+	 */
+	bool OverlapsStrictly(const TAxisAlignedBox2<RealType>& Box) const
+	{
+		return !((Box.Max.X <= Min.X) || (Box.Min.X >= Max.X) || (Box.Max.Y <= Min.Y) || (Box.Min.Y >= Max.Y));
+	}
+
+	/** Same as Overlaps. */
+	bool Intersects(const TAxisAlignedBox2<RealType>& Box) const
+	{
+		return Overlaps(Box);
 	}
 
 	TAxisAlignedBox2<RealType> Intersect(const TAxisAlignedBox2<RealType> &Box) const

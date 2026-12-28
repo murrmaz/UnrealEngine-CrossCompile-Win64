@@ -50,7 +50,10 @@ public:
 
 namespace VerseContentBrowser
 {
-	/** Returns the lines of the Verse data of a Verse path row: its Verse type or base type, and its specifiers */
+	/**
+	 * Returns the properties of the Verse data of a Verse path row: its Verse type or base type, and its specifiers. Returns no property
+	 * for an asset with no Verse definition or a virtual module, as these rows have no Verse data
+	 */
 	TArray<UE::Editor::ContentBrowser::FItemDetailsProperty> MakeVerseInfoProperties(
 		UE::Editor::DataStorage::ICoreProvider* Storage,
 		UE::Editor::DataStorage::RowHandle VersePathRow);

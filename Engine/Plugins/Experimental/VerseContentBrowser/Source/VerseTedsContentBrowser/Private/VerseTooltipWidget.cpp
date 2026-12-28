@@ -5,6 +5,7 @@
 
 #include "VerseAssetUtils.h"
 #include "VerseContentBrowserStyle.h"
+#include "VerseExtraItems.h"
 #include "VersePathKinds.h"
 #include "VerseSyntax.h"
 
@@ -278,6 +279,12 @@ TArray<UE::Editor::ContentBrowser::FItemDetailsProperty> VerseContentBrowser::Ma
 {
 	using namespace UE::Editor::DataStorage;
 
+	// An asset with no Verse definition and a virtual module have no Verse data
+	if (Storage->HasColumns<FVerseExtraItemColumn>(VersePathRow))
+	{
+		return {};
+	}
+
 	// The values are attributes, because the details panel keeps its lines while its row stays selected, and the row can change:
 	// a recompile changes the type of a field, and the access editor changes its specifiers
 	TArray<UE::Editor::ContentBrowser::FItemDetailsProperty> Properties;
@@ -334,7 +341,7 @@ void UVerseTooltipWidgetFactory::RegisterWidgetConstructors(
 
 	DataStorageUi.RegisterWidgetFactory<FVerseTooltipWidgetConstructor>(
 		DataStorageUi.FindPurpose(SRowToolTip::RowToolTipPurposeID),
-		VerseContentBrowser::MakeFolderConditions() || VerseContentBrowser::MakeAssetConditions());
+		VerseContentBrowser::MakeFolderConditions() || VerseContentBrowser::MakeAssetConditions() || TColumn<FVerseExtraItemColumn>());
 }
 
 FVerseTooltipWidgetConstructor::FVerseTooltipWidgetConstructor()
@@ -352,33 +359,43 @@ TSharedPtr<SWidget> FVerseTooltipWidgetConstructor::CreateWidget(
 	using namespace UE::Editor::DataStorage;
 	using namespace VerseContentBrowser::Private;
 
-	const TValueOrError<FName, UE::UnifiedError::FError> Name = GetVersePathName(*DataStorage, TargetRow);
-	if (Name.HasError())
+	const FString Name = VerseContentBrowser::GetVersePathNameString(*DataStorage, TargetRow);
+	if (Name.IsEmpty())
 	{
 		return nullptr;
 	}
 
-	FText Subtitle = VerseContentBrowser::GetVersePathKindText(*DataStorage, TargetRow);
-	const TOptional<EVerseAccessLevel> ReadAccess =
-		FindVersePathAccess(*DataStorage, TargetRow, EVersePathAccessSetting::Read).GetValueOr(TOptional<EVerseAccessLevel>());
-	if (ReadAccess.IsSet())
-	{
-		const FText AccessLevel = FText::FromString(VerseContentBrowser::Syntax::GetAccessLevelWord(ReadAccess.GetValue()));
-		Subtitle = FText::Format(LOCTEXT("AccessLevelAndKindFormat", "{0} {1}"), AccessLevel, Subtitle);
-	}
-
 	// The Verse kind of the row, after the folder icon in the folder color of the Verse content source for a folder, else after
-	// the Verse icon
-	const EVersePathKind Kind = GetVersePathKind(*DataStorage, TargetRow).GetValueOr(EVersePathKind::Undetermined);
-	const bool bIsFolder = Kind == EVersePathKind::Domain || Kind == EVersePathKind::Module;
-	const ISlateStyle* VerseStyle = FSlateStyleRegistry::FindSlateStyle(FVerseContentBrowserStyle::GetVerseContentBrowserStyleSetName());
+	// the Verse icon. An extra asset has no Verse kind, so it shows only its asset type below
+	const bool bIsFolder = VerseContentBrowser::IsVerseFolder(*DataStorage, TargetRow);
 	TArray<FSubtitleLine> SubtitleLines;
-	SubtitleLines.Add({
-		.Text = Subtitle,
-		.Icon = bIsFolder
-			? FAppStyle::GetBrush("Icons.FolderClosed")
-			: VerseStyle ? VerseStyle->GetBrush(FVerseContentBrowserStyle::VerseIcon) : FAppStyle::GetNoBrush(),
-		.IconColor = bIsFolder ? FSlateColor(FStyleColors::AccentBlue) : FSlateColor::UseForeground() });
+	if (!DataStorage->HasColumns<FVerseExtraAssetColumn>(TargetRow))
+	{
+		FText Subtitle;
+		if (DataStorage->HasColumns<FVerseVirtualModuleTag>(TargetRow))
+		{
+			// A virtual module has no Verse kind and no access level, so it shows the type of a folder
+			Subtitle = VerseContentBrowser::GetVersePathTypeText(*DataStorage, TargetRow);
+		}
+		else
+		{
+			Subtitle = VerseContentBrowser::GetVersePathKindText(*DataStorage, TargetRow);
+			const TOptional<EVerseAccessLevel> ReadAccess =
+				FindVersePathAccess(*DataStorage, TargetRow, EVersePathAccessSetting::Read).GetValueOr(TOptional<EVerseAccessLevel>());
+			if (ReadAccess.IsSet())
+			{
+				const FText AccessLevel = FText::FromString(VerseContentBrowser::Syntax::GetAccessLevelWord(ReadAccess.GetValue()));
+				Subtitle = FText::Format(LOCTEXT("AccessLevelAndKindFormat", "{0} {1}"), AccessLevel, Subtitle);
+			}
+		}
+		const ISlateStyle* VerseStyle = FSlateStyleRegistry::FindSlateStyle(FVerseContentBrowserStyle::GetVerseContentBrowserStyleSetName());
+		SubtitleLines.Add({
+			.Text = Subtitle,
+			.Icon = bIsFolder
+				? FAppStyle::GetBrush("Icons.FolderClosed")
+				: VerseStyle ? VerseStyle->GetBrush(FVerseContentBrowserStyle::VerseIcon) : FAppStyle::GetNoBrush(),
+			.IconColor = bIsFolder ? FSlateColor(FStyleColors::AccentBlue) : FSlateColor::UseForeground() });
+	}
 
 	// The asset type of the row, after the icon and the color of the asset definition of its asset, as
 	// FAssetThumbnail::GetDefaultToolTip, else after the class icon of the asset class. The line is empty while the row has
@@ -432,7 +449,7 @@ TSharedPtr<SWidget> FVerseTooltipWidgetConstructor::CreateWidget(
 	const TSharedRef<SVerticalBox> InfoBox = SNew(SVerticalBox);
 	AddInfoLine(InfoBox, LOCTEXT("VersePath", "Verse Path"), TAttribute<FText>::CreateLambda([DataStorage, TargetRow]()
 	{
-		return FText::FromString(GetVersePathStringForRow(*DataStorage, TargetRow).GetValueOr(FString()));
+		return FText::FromString(VerseContentBrowser::GetItemVersePath(*DataStorage, TargetRow));
 	}));
 	for (const UE::Editor::ContentBrowser::FItemDetailsProperty& Property : VerseContentBrowser::MakeVerseInfoProperties(DataStorage, TargetRow))
 	{
@@ -455,7 +472,7 @@ TSharedPtr<SWidget> FVerseTooltipWidgetConstructor::CreateWidget(
 		}
 	}
 
-	return MakeTooltip(MakeHeader(Name.GetValue().ToString(), SubtitleLines), InfoBox, bIsFolder);
+	return MakeTooltip(MakeHeader(Name, SubtitleLines), InfoBox, bIsFolder);
 }
 
 #undef LOCTEXT_NAMESPACE
