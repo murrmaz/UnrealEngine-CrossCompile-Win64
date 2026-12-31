@@ -18,13 +18,17 @@
 namespace UE::MyGame
 {
 
-TEST_CASE("Usage - example 1: a declared scope and keys", "[OnlineTracing][Usage]")
+TEST_CASE("Usage - example 1: the Profile scope and its keys", "[OnlineTracing][Usage]")
 {
+	REQUIRE(UE::Online::Trace::GetTraceProvider() == nullptr);
 	CHECK(ProfileTrace.GetName().Equals(ANSITEXTVIEW("Profile"), ESearchCase::CaseSensitive));
 	CHECK_FALSE(ProfileTrace.IsEnabled());
 	CHECK(ProfileAttributes::HttpStatus.GetName().Equals(ANSITEXTVIEW("http.response.status_code"), ESearchCase::CaseSensitive));
 	CHECK(ProfileAttributes::ItemCount.GetType() == UE::Online::Trace::EAttributeType::Int64);
 	CHECK(ProfileAttributes::ItemCount.GetSensitivity() == UE::Online::Trace::EAttributeSensitivity::None);
+	CHECK(ProfileAttributes::ItemCount.GetName().Equals(ANSITEXTVIEW("fn.profile.item_count"), ESearchCase::CaseSensitive));
+	CHECK(ProfileAttributes::HttpStatus.GetType() == UE::Online::Trace::EAttributeType::Int64);
+	CHECK(ProfileAttributes::HttpStatus.GetSensitivity() == UE::Online::Trace::EAttributeSensitivity::None);
 }
 
 TEST_CASE("Usage - example 2: a scoped span around synchronous work", "[OnlineTracing][Usage]")
@@ -53,7 +57,7 @@ TEST_CASE("Usage - example 3: an owned span across an async request", "[OnlineTr
 		FExampleHttpRequest Request;
 		FProfileFetch Fetch;
 		Fetch.Start(Request);
-		CHECK(Request.FindHeader(TEXT("traceparent")) == nullptr);
+		CHECK(Request.GetNumHeaders() == 0);
 		const FExampleHttpResponse Response{ 200 };
 		Fetch.OnComplete(&Response, true);
 	}
@@ -127,12 +131,12 @@ TEST_CASE("Usage - example 5: a login traced through layers that take no span", 
 		const TSharedRef<FExampleLoginStepContext> Step = MakeShared<FExampleLoginStepContext>(StartSpan(LoginStepTrace, "LoggingIn"));
 		AccountCommon.LoginStep_LoggingIn(Step);
 		REQUIRE(HttpModule.GetRequests().Num() == 1);
-		CHECK(HttpModule.GetRequests()[0]->FindHeader(TEXT("traceparent")) == nullptr);
+		CHECK(HttpModule.GetRequests()[0]->GetNumHeaders() == 0);
 
 		HttpModule.GetRequests()[0]->Complete(200, true, 60);
 		REQUIRE(HttpModule.GetRequests().Num() == 3);
-		CHECK(HttpModule.GetRequests()[1]->FindHeader(TEXT("traceparent")) == nullptr);
-		CHECK(HttpModule.GetRequests()[2]->FindHeader(TEXT("traceparent")) == nullptr);
+		CHECK(HttpModule.GetRequests()[1]->GetNumHeaders() == 0);
+		CHECK(HttpModule.GetRequests()[2]->GetNumHeaders() == 0);
 		HttpModule.GetRequests()[1]->Complete(200, true);
 		HttpModule.GetRequests()[2]->Complete(200, true);
 		REQUIRE(OnlineIdentity.LoginCompletions.Num() == 1);
@@ -176,7 +180,7 @@ TEST_CASE("Usage - example 6: a server continues a client's trace", "[OnlineTrac
 		Results.Add(bAdmitted);
 	};
 
-	SECTION("The verify request passes the client's ids on, without the sampled flag the server does not trust.")
+	SECTION("For now, until request stamping decides sampling, the verify request passes the client's ids on, without the sampled flag the server does not trust.")
 	{
 		const FSpanContext ClientJoin = TestUtils::MakeContext(5, ETraceFlags::Sampled);
 		TStringBuilder<64> Traceparent;
@@ -192,7 +196,7 @@ TEST_CASE("Usage - example 6: a server continues a client's trace", "[OnlineTrac
 	{
 		Admission.Admit(TEXT("?Name=Player"), Player, OnDone);
 		REQUIRE(HttpModule.GetRequests().Num() == 1);
-		CHECK(HttpModule.GetRequests()[0]->FindHeader(TEXT("traceparent")) == nullptr);
+		CHECK(HttpModule.GetRequests()[0]->GetNumHeaders() == 0);
 		HttpModule.GetRequests()[0]->Complete(200, true);
 		Admission.Admit(TEXT("?Name=Other"), FExamplePlayerId{ TEXT("player-2") }, OnDone);
 		CHECK(Results == TArray<bool>{ true, false });

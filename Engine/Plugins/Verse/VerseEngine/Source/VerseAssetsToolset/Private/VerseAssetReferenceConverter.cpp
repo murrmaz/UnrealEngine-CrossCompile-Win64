@@ -9,6 +9,7 @@
 #include "Dom/JsonValue.h"
 #include "GameFramework/Actor.h"
 #include "PropertyAccessCheck.h"
+#include "ToolsetRegistry/ObjectAccess.h"
 #include "UObject/Class.h"
 #include "UObject/Object.h"
 #include "UObject/OverridableManager.h"
@@ -273,6 +274,12 @@ UE::ToolsetRegistry::FToolsetJsonImportResult FVerseAssetReferenceConverter::Jso
 	if (!Context.Outer)
 	{
 		return FToolsetJsonImportResult::Rejected(FString::Printf(TEXT("'%s' is an asset reference and needs an owning object to hold it."), *FieldName));
+	}
+	// Binding an asset finds or loads it and creates the wrapper the field points at, which is fatal while a package is
+	// saving or garbage collection holds the object hash lock.
+	if (!UE::IsFindObjectAllowed())
+	{
+		return FToolsetJsonImportResult::Rejected(UE::ToolsetRegistry::MakeUnsafeReadError(FString::Printf(TEXT("'%s'"), *FieldName), TEXT("assigned")));
 	}
 	FString RefPath;
 	bool bClears = false;

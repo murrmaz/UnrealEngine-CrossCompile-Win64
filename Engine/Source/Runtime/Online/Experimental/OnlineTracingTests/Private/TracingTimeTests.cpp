@@ -227,6 +227,120 @@ TEST_CASE("Time - Pump gives each snapshot its start, end and event times in epo
 	CHECK(Snapshot.TimeFlags == ESpanTimeFlags::None);
 }
 
+TEST_CASE("Time - a backward wall step across a suspend never maps a span started after it before one that ended at the background note", "[OnlineTracing][Time]")
+{
+	FFixedClock Clock;
+	TestUtils::FScopedPoolProvider Provider([&Clock](FTracingProviderConfig& Config) { Config.Clock = &Clock; });
+	FCopySink Sink;
+	TestUtils::FScopedSnapshotSink SinkRegistration(Provider.GetPool(), Sink);
+	const uint64 C0 = Clock.Cycles;
+	const int64 Wall = Clock.UnixNanoseconds;
+	// Anchored, with nothing converted through the anchor since.
+	Provider.Pump();
+	Clock.Cycles = C0 + 10;
+	FOwnedSpan Before = StartSpan(OnlineTracingTestScope, "Time.BeforeSuspend", { .Parent = FSpanParent::Root() });
+	Clock.Cycles = C0 + 100;
+	Before.End();
+	FTracingProviderTestAccess::NoteEnteredBackground(Provider.Get());
+	Clock.Cycles = C0 + 101;
+	// The wall clock stepped back by 9900 ns more than the counter moved.
+	Clock.UnixNanoseconds = Wall - 9900;
+	FTracingProviderTestAccess::NoteEnteredForeground(Provider.Get());
+	Clock.Cycles = C0 + 102;
+	FOwnedSpan After = StartSpan(OnlineTracingTestScope, "Time.AfterSuspend", { .Parent = FSpanParent::Root() });
+	Clock.Cycles = C0 + 150;
+	After.End();
+	Provider.Pump();
+	REQUIRE(Sink.Received.Num() == 2);
+	const FSpanSnapshot& Earlier = Sink.Received[0].SpanId == Before.GetContext().GetSpanId() ? Sink.Received[0] : Sink.Received[1];
+	const FSpanSnapshot& Later = &Earlier == &Sink.Received[0] ? Sink.Received[1] : Sink.Received[0];
+	CHECK(Earlier.EndUnixNanoseconds == Wall + 10000);
+	CHECK(Later.StartUnixNanoseconds >= Earlier.EndUnixNanoseconds);
+}
+
+TEST_CASE("Time - a suspend that ends while a drain's sinks run is taken before that drain stamps what it detaches", "[OnlineTracing][Time]")
+{
+	struct FHookSink final : ISpanSnapshotSink
+	{
+		virtual ETracingSink GetSink() const override
+		{
+			return ETracingSink::Otlp;
+		}
+
+		virtual void ReceiveSnapshots(const TConstArrayView<FSpanSnapshot> Snapshots) override
+		{
+			Received.Append(Snapshots.GetData(), Snapshots.Num());
+			if (OnReceive)
+			{
+				TFunction<void()> Run = MoveTemp(OnReceive);
+				Run();
+			}
+		}
+
+		TArray<FSpanSnapshot> Received;
+		TFunction<void()> OnReceive;
+	};
+	FFixedClock Clock;
+	TestUtils::FScopedPoolProvider Provider([&Clock](FTracingProviderConfig& Config) { Config.Clock = &Clock; });
+	FHookSink Sink;
+	TestUtils::FScopedSnapshotSink SinkRegistration(Provider.GetPool(), Sink);
+	const uint64 C0 = Clock.Cycles;
+	Provider.Pump();
+	Clock.Cycles = C0 + 10;
+	FOwnedSpan Straddling = StartSpan(OnlineTracingTestScope, "Time.Straddling", { .Parent = FSpanParent::Root() });
+	StartSpan(OnlineTracingTestScope, "Time.First", { .Parent = FSpanParent::Root() }).End();
+	StartSpan(OnlineTracingTestScope, "Time.Carried", { .Parent = FSpanParent::Root() }).End();
+	// One drained, one carried to the next drain, whose sink sees the whole suspend and the straddling span's end.
+	REQUIRE(FTracingProviderTestAccess::Pump(Provider.Get(), 1) == 1);
+	REQUIRE(Provider.GetPool().GetNumCarried() == 1);
+	const FSpanId StraddlingId = Straddling.GetContext().GetSpanId();
+	Sink.OnReceive = [&Clock, &Provider, &Straddling, C0]()
+	{
+		Clock.Cycles = C0 + 100;
+		FTracingProviderTestAccess::NoteEnteredBackground(Provider.Get());
+		Clock.Cycles = C0 + 5000;
+		Clock.UnixNanoseconds += 3600ll * 1000000000ll;
+		FTracingProviderTestAccess::NoteEnteredForeground(Provider.Get());
+		Straddling.End();
+	};
+	Provider.Pump();
+	const FSpanSnapshot* const Found = Sink.Received.FindByPredicate([StraddlingId](const FSpanSnapshot& Each) { return Each.SpanId == StraddlingId; });
+	REQUIRE(Found != nullptr);
+	CHECK(EnumHasAnyFlags(Found->TimeFlags, ESpanTimeFlags::Suspended));
+}
+TEST_CASE("Time - a re-sync a return to the foreground asks for that cannot read the clock is tried again at the next drain", "[OnlineTracing][Time]")
+{
+	FFixedClock Clock;
+	TestUtils::FScopedPoolProvider Provider([&Clock](FTracingProviderConfig& Config) { Config.Clock = &Clock; });
+	Provider.Pump();
+	FTracingProviderTestAccess::NoteEnteredBackground(Provider.Get());
+	Clock.Cycles += 1000;
+	FTracingProviderTestAccess::NoteEnteredForeground(Provider.Get());
+	Clock.UnixNanoseconds = -1;
+	Provider.Pump();
+	const int32 AfterFailed = Clock.NumWallReads;
+	Clock.UnixNanoseconds = 1700000000000000000ll;
+	Provider.Pump();
+	CHECK(Clock.NumWallReads == AfterFailed + 1);
+	Provider.Pump();
+	CHECK(Clock.NumWallReads == AfterFailed + 1);
+}
+TEST_CASE("Time - a real fork's child handler alone asks the next drain to read the clock again; a fake fork's does not", "[OnlineTracing][Time][Fork]")
+{
+	FFixedClock Clock;
+	// No drainer, so nothing but the handler can ask for the read.
+	TestUtils::FScopedPoolProvider Provider([&Clock](FTracingProviderConfig& Config) { Config.Clock = &Clock; });
+	Provider.Pump();
+	const int32 Before = Clock.NumWallReads;
+	Provider.Pump();
+	CHECK(Clock.NumWallReads == Before);
+	FTracingProviderTestAccess::HandleForkedChild(Provider.Get(), /*ChildIndex*/ 1, ETracingForkedChild::ContinuesParent);
+	Provider.Pump();
+	CHECK(Clock.NumWallReads == Before);
+	FTracingProviderTestAccess::HandleForkedChild(Provider.Get(), /*ChildIndex*/ 2, ETracingForkedChild::CopyOfParent);
+	Provider.Pump();
+	CHECK(Clock.NumWallReads == Before + 1);
+}
 TEST_CASE("Time - the drain reads the clock again only after the drainer starts, a forked child, or a return to the foreground", "[OnlineTracing][Time]")
 {
 	FFixedClock Clock;
@@ -407,6 +521,33 @@ TEST_CASE("Time - across a suspend the cycle counter stopped through, a span's s
 	CHECK(EnumHasAllFlags(Sink.Received[1].TimeFlags, ESpanTimeFlags::Clamped | ESpanTimeFlags::Suspended));
 	CHECK(EnumHasAnyFlags(Sink.Received[2].TimeFlags, ESpanTimeFlags::Suspended));
 	CHECK_FALSE(EnumHasAnyFlags(Sink.Received[2].TimeFlags, ESpanTimeFlags::Clamped));
+}
+
+TEST_CASE("Time - a span started after the background note, before a suspend the counter stopped through, maps its start with the anchor from before it and is flagged Suspended", "[OnlineTracing][Time]")
+{
+	FFixedClock Clock;
+	TestUtils::FScopedPoolProvider Provider([&Clock](FTracingProviderConfig& Config) { Config.Clock = &Clock; });
+	FCopySink Sink;
+	TestUtils::FScopedSnapshotSink SinkRegistration(Provider.GetPool(), Sink);
+	const int64 Wall = Clock.UnixNanoseconds;
+	// One cycle is 100 ns: the anchor pairs cycle 1,000,000 with Wall.
+	Provider.Pump();
+	Clock.Cycles += 1000;
+	FTracingProviderTestAccess::NoteEnteredBackground(Provider.Get());
+	// The app runs on after the note; then the counter stops for an hour until the foreground note.
+	Clock.Cycles += 10;
+	FOwnedSpan Late = StartSpan(OnlineTracingTestScope, "Time.AfterNote", { .Parent = FSpanParent::Root() });
+	Clock.Cycles += 10;
+	FTracingProviderTestAccess::NoteEnteredForeground(Provider.Get());
+	Clock.Cycles += 1000;
+	Late.End();
+	Clock.UnixNanoseconds = Wall + 3600ll * 1000000000ll + 202000;
+	CHECK(Provider.Pump() == 1);
+	REQUIRE(Sink.Received.Num() == 1);
+	const FSpanSnapshot& Snapshot = Sink.Received[0];
+	CHECK(Snapshot.StartUnixNanoseconds == Wall + 101000);
+	CHECK(Snapshot.EndUnixNanoseconds == Wall + 3600ll * 1000000000ll + 202000);
+	CHECK(EnumHasAnyFlags(Snapshot.TimeFlags, ESpanTimeFlags::Suspended));
 }
 
 TEST_CASE("Time - a suspend before the first clock read flags a span that straddles it Clamped and Suspended, with no event time", "[OnlineTracing][Time]")

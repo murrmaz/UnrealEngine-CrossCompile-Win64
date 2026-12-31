@@ -36,10 +36,10 @@ SIZE_T FTracingReplayRing::GetBytesForEntries(const FTracingBootConfig& Boot, co
 	{
 		return 0;
 	}
-	// As the constructor allocates, so the bytes are what the allocator reserves.
+	// As the constructor allocates, rounded as FMemory::QuantizeSize rounds.
 	return GetTracingArrayBytes<uint8>(InNumEntries * FPackedSpanLayout(Boot).GetEntryBytes()) + GetTracingArrayBytes<FEntryMeta>(InNumEntries)
 		+ GetTracingArrayBytes<FList>(GetNumBuckets(InNumEntries)) + GetTracingArrayBytes<FProtectedTrace>(GetNumProtectedTraces(InNumEntries))
-		+ GetTracingArrayBytes<uint64>(GetNumProtectedTraces(InNumEntries)) + GetTracingArrayBytes<FList>(GetNumScopeLists(Boot));
+		+ GetTracingArrayBytes<FTraceId>(GetNumProtectedTraces(InNumEntries)) + GetTracingArrayBytes<FList>(GetNumScopeLists(Boot));
 }
 
 int32 FTracingReplayRing::GetNumEntries(const FTracingBootConfig& Boot)
@@ -73,7 +73,7 @@ FTracingReplayRing::FTracingReplayRing(const FTracingBootConfig& Boot, FTracingC
 	ScopeLists.SetNum(GetNumScopeLists(Boot));
 	Buckets.SetNum(GetNumBuckets(NumEntries));
 	Protected.SetNum(GetNumProtectedTraces(NumEntries));
-	Released.SetNumZeroed(GetNumProtectedTraces(NumEntries));
+	Released.SetNum(GetNumProtectedTraces(NumEntries));
 	for (int32 Index = 0; Index < NumEntries; ++Index)
 	{
 		PushBack(FreeList, Index, OwnerLink);
@@ -86,11 +86,12 @@ SIZE_T FTracingReplayRing::GetBytes() const
 		+ GetTracingAllocatedBytes(Protected) + GetTracingAllocatedBytes(Released);
 }
 
-uint64 FTracingReplayRing::GetTraceKey(const FTraceId& TraceId)
+uint64 FTracingReplayRing::GetBucketHash(const FTraceId& TraceId)
 {
-	uint64 Key = 0;
-	FMemory::Memcpy(&Key, TraceId.GetBytes().GetData(), sizeof(Key));
-	return Key;
+	// The id's last eight bytes, its random part even when an upstream id was padded.
+	uint64 Hash = 0;
+	FMemory::Memcpy(&Hash, TraceId.GetBytes().GetData() + FTraceId::NumBytes - sizeof(Hash), sizeof(Hash));
+	return Hash;
 }
 
 int32 FTracingReplayRing::GetScopeIndex(const FScopeNameId Scope) const
@@ -166,28 +167,34 @@ void FTracingReplayRing::ReceiveSnapshots(const TConstArrayView<FSpanSnapshot> S
 	{
 		FTracingNetModeName NetMode;
 		const bool bHasNetMode = NetModes.Find(Snapshot.PlayInEditorId, NetMode);
-		UE::TUniqueLock Lock(Mutex);
-		InsertLocked(Snapshot, bHasNetMode ? &NetMode : nullptr);
+		bool bInvariantHeld = true;
+		{
+			UE::TUniqueLock Lock(Mutex);
+			bInvariantHeld = InsertLocked(Snapshot, bHasNetMode ? &NetMode : nullptr);
+		}
+		// Outside the ring's lock, since an ensure logs and allocates.
+		ensureMsgf(bInvariantHeld, TEXT("Every entry of failure replay's ring was protected; the oldest protected trace went."));
 	}
 }
 
-void FTracingReplayRing::InsertLocked(const FSpanSnapshot& Snapshot, const FTracingNetModeName* const NetMode)
+bool FTracingReplayRing::InsertLocked(const FSpanSnapshot& Snapshot, const FTracingNetModeName* const NetMode)
 {
 	if (NumEntries == 0)
 	{
-		return;
+		return true;
 	}
 	const bool bLocalRoot = !Snapshot.ParentSpanId.IsValid() || EnumHasAnyFlags(Snapshot.RecordFlags, ESpanRecordFlags::RemoteParent);
 	const bool bFailed = Snapshot.Status == ESpanStatus::Error;
 	const bool bWatched = EnumHasAnyFlags(Snapshot.RecordFlags, ESpanRecordFlags::Watched);
-	const uint64 TraceKey = GetTraceKey(Snapshot.TraceId);
+	const uint64 TraceHash = GetBucketHash(Snapshot.TraceId);
 	uint16 Slot = FindProtectedLocked(Snapshot.TraceId);
 	bool bRoot = false;
 	bool bReleasedByHeldRoot = false;
+	bool bInvariantHeld = true;
 	if (bLocalRoot && bFailed)
 	{
 		// A failing local root fails its trace for good, released or not.
-		RemoveReleasedLocked(TraceKey);
+		RemoveReleasedLocked(Snapshot.TraceId);
 		if (Slot != NotProtected)
 		{
 			// Spans of the trace held unprotected before it was protected are kept too.
@@ -203,19 +210,20 @@ void FTracingReplayRing::InsertLocked(const FSpanSnapshot& Snapshot, const FTrac
 	}
 	else if (bLocalRoot)
 	{
-		// Recorded watched or not, so a watched child that drains later opens no protection.
+		// Any local root ending Ok releases the trace, watched or not, so a watched child that drains later opens no
+		// protection; a later failing root protects it again.
 		if (Slot != NotProtected && Protected[Slot].Protection == EProtection::Open)
 		{
 			ReleaseProtectedLocked(Slot);
 			Slot = NotProtected;
-			AddReleasedLocked(TraceKey);
+			AddReleasedLocked(Snapshot.TraceId);
 		}
 		else if (Slot == NotProtected)
 		{
-			AddReleasedLocked(TraceKey);
+			AddReleasedLocked(Snapshot.TraceId);
 		}
 	}
-	else if (Slot == NotProtected && bWatched && MaxProtectedEntries > 0 && !IsReleasedLocked(TraceKey))
+	else if (Slot == NotProtected && bWatched && MaxProtectedEntries > 0)
 	{
 		if (IsTraceReleasedLocked(Snapshot.TraceId))
 		{
@@ -247,19 +255,19 @@ void FTracingReplayRing::InsertLocked(const FSpanSnapshot& Snapshot, const FTrac
 	}
 	if (FreeList.Num == 0)
 	{
-		if (AgeList.Head != INDEX_NONE)
+		if (EvictionList.Head != INDEX_NONE)
 		{
-			EvictEntryLocked(AgeList.Head);
+			EvictEntryLocked(EvictionList.Head);
 		}
 		else
 		{
 			// Half the ring at most is protected, so a full ring always holds an unprotected entry.
-			ensureMsgf(false, TEXT("Every entry of failure replay's ring is protected; the oldest protected trace goes."));
+			bInvariantHeld = false;
 			uint16 Oldest = FindOldestProtectedLocked(NotProtected, EProtection::Open);
 			Oldest = Oldest != NotProtected ? Oldest : FindOldestProtectedLocked(NotProtected, EProtection::Failed);
 			if (Oldest == NotProtected)
 			{
-				return;
+				return false;
 			}
 			EvictTraceLocked(Oldest);
 			if (Oldest == Slot)
@@ -271,12 +279,12 @@ void FTracingReplayRing::InsertLocked(const FSpanSnapshot& Snapshot, const FTrac
 	}
 	if (bReleasedByHeldRoot && !IsTraceReleasedLocked(Snapshot.TraceId))
 	{
-		// This insert pushed out the held root the release rested on, so the trace is listed (a key of 0 never is).
-		AddReleasedLocked(TraceKey);
+		// This insert pushed out the held root the release rested on, so the trace is listed.
+		AddReleasedLocked(Snapshot.TraceId);
 	}
 	if (FreeList.Num == 0)
 	{
-		return;
+		return bInvariantHeld;
 	}
 
 	// A free entry is all zeros, so no byte of an older span remains.
@@ -285,10 +293,10 @@ void FTracingReplayRing::InsertLocked(const FSpanSnapshot& Snapshot, const FTrac
 	Layout.Pack(Snapshot, NetMode, EPackedSpanFlags::None, GetEntry(Index));
 	FEntryMeta& Entry = Meta[Index];
 	Entry.Sequence = NextSequence++;
-	Entry.TraceKey = TraceKey;
+	Entry.TraceHash = TraceHash;
 	Entry.Scope = Snapshot.Scope;
 	Entry.ProtectedSlot = Slot;
-	PushFront(GetBucket(TraceKey), Index, BucketLink);
+	PushFront(GetBucket(TraceHash), Index, BucketLink);
 	if (Slot != NotProtected)
 	{
 		PushBack(Protected[Slot].Entries, Index, OwnerLink);
@@ -298,10 +306,11 @@ void FTracingReplayRing::InsertLocked(const FSpanSnapshot& Snapshot, const FTrac
 	else
 	{
 		PushBack(ScopeLists[ScopeIndex], Index, OwnerLink);
-		PushBack(AgeList, Index, AgeLink);
+		PushBack(EvictionList, Index, EvictionLink);
 	}
 	NumHeld.store(NumHeld.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
 	Counters.AddDrain(ETracingDrainCounter::RingInserted);
+	return bInvariantHeld;
 }
 
 uint16 FTracingReplayRing::FindProtectedLocked(const FTraceId& TraceId) const
@@ -335,18 +344,18 @@ uint16 FTracingReplayRing::AddProtectedLocked(const FTraceId& TraceId, const EPr
 void FTracingReplayRing::ProtectHeldLocked(const uint16 Slot)
 {
 	FProtectedTrace& Trace = Protected[Slot];
-	const uint64 Key = GetTraceKey(Trace.TraceId);
+	const uint64 Hash = GetBucketHash(Trace.TraceId);
 	// Short of the room its failing root takes next; its bucket lists the newest first.
 	const int32 Room = MaxProtectedEntries - 1;
-	int32 Index = GetBucket(Key).Head;
+	int32 Index = GetBucket(Hash).Head;
 	while (Index != INDEX_NONE && Trace.Entries.Num < Room)
 	{
 		FEntryMeta& Entry = Meta[Index];
 		const int32 Next = Entry.Next[BucketLink];
-		if (Entry.ProtectedSlot == NotProtected && Entry.TraceKey == Key && FPackedSpanLayout::GetHeader(GetEntry(Index)).TraceId == Trace.TraceId)
+		if (Entry.ProtectedSlot == NotProtected && Entry.TraceHash == Hash && FPackedSpanLayout::GetHeader(GetEntry(Index)).TraceId == Trace.TraceId)
 		{
 			Unlink(ScopeLists[GetScopeIndex(Entry.Scope)], Index, OwnerLink);
-			Unlink(AgeList, Index, AgeLink);
+			Unlink(EvictionList, Index, EvictionLink);
 			Entry.ProtectedSlot = Slot;
 			PushFront(Trace.Entries, Index, OwnerLink);
 			NumProtectedEntries.store(NumProtectedEntries.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
@@ -360,7 +369,11 @@ bool FTracingReplayRing::MakeProtectedRoomLocked(const uint16 Slot)
 	while (NumProtectedEntries.load(std::memory_order_relaxed) + 1 > MaxProtectedEntries)
 	{
 		uint16 Oldest = FindOldestProtectedLocked(Slot, EProtection::Open);
-		Oldest = Oldest != NotProtected ? Oldest : FindOldestProtectedLocked(Slot, EProtection::Failed);
+		// A failed trace goes only once no open one is left, and an open trace growing here is one.
+		if (Oldest == NotProtected && Protected[Slot].Protection != EProtection::Open)
+		{
+			Oldest = FindOldestProtectedLocked(Slot, EProtection::Failed);
+		}
 		if (Oldest != NotProtected)
 		{
 			EvictTraceLocked(Oldest);
@@ -391,7 +404,7 @@ void FTracingReplayRing::UnprotectEntryLocked(const int32 Index)
 	Entry.bFailedRoot = false;
 	Entry.ProtectedSlot = NotProtected;
 	PushBack(ScopeLists[GetScopeIndex(Entry.Scope)], Index, OwnerLink);
-	PushBack(AgeList, Index, AgeLink);
+	PushBack(EvictionList, Index, EvictionLink);
 	NumProtectedEntries.store(NumProtectedEntries.load(std::memory_order_relaxed) - 1, std::memory_order_relaxed);
 }
 
@@ -468,10 +481,10 @@ void FTracingReplayRing::EvictEntryLocked(const int32 Index)
 	else
 	{
 		Unlink(ScopeLists[GetScopeIndex(Entry.Scope)], Index, OwnerLink);
-		Unlink(AgeList, Index, AgeLink);
+		Unlink(EvictionList, Index, EvictionLink);
 		Counters.AddDrain(ETracingDrainCounter::RingEvicted);
 	}
-	Unlink(GetBucket(Entry.TraceKey), Index, BucketLink);
+	Unlink(GetBucket(Entry.TraceHash), Index, BucketLink);
 	// Its values may hold personal data.
 	FMemory::Memzero(GetEntry(Index), Layout.GetEntryBytes());
 	Entry = FEntryMeta();
@@ -487,17 +500,13 @@ bool FTracingReplayRing::IsReleased(const FTraceId& TraceId) const
 
 bool FTracingReplayRing::IsTraceReleasedLocked(const FTraceId& TraceId) const
 {
-	const uint64 TraceKey = GetTraceKey(TraceId);
-	if (IsReleasedLocked(TraceKey))
-	{
-		return true;
-	}
-	// The list holds few keys, so it may have forgotten a trace whose released root the ring still holds. A failed
-	// trace's failing root is always kept, so the walk finds it.
+	// A failing root the ring still holds outweighs any release, held or listed. The list holds few traces, so it may
+	// have forgotten one whose released root the ring still holds.
 	bool bSucceeded = false;
-	for (int32 Index = GetBucket(TraceKey).Head; Index != INDEX_NONE; Index = Meta[Index].Next[BucketLink])
+	const uint64 TraceHash = GetBucketHash(TraceId);
+	for (int32 Index = GetBucket(TraceHash).Head; Index != INDEX_NONE; Index = Meta[Index].Next[BucketLink])
 	{
-		if (Meta[Index].TraceKey != TraceKey)
+		if (Meta[Index].TraceHash != TraceHash)
 		{
 			continue;
 		}
@@ -511,35 +520,35 @@ bool FTracingReplayRing::IsTraceReleasedLocked(const FTraceId& TraceId) const
 			bSucceeded = true;
 		}
 	}
-	return bSucceeded;
+	return bSucceeded || IsReleasedLocked(TraceId);
 }
 
-bool FTracingReplayRing::IsReleasedLocked(const uint64 TraceKey) const
+bool FTracingReplayRing::IsReleasedLocked(const FTraceId& TraceId) const
 {
-	return TraceKey != 0 && MakeArrayView(Released.GetData(), NumReleased).Contains(TraceKey);
+	return MakeArrayView(Released.GetData(), NumReleased).Contains(TraceId);
 }
 
-void FTracingReplayRing::AddReleasedLocked(const uint64 TraceKey)
+void FTracingReplayRing::AddReleasedLocked(const FTraceId& TraceId)
 {
-	if (TraceKey == 0 || IsReleasedLocked(TraceKey))
+	if (!TraceId.IsValid() || IsReleasedLocked(TraceId))
 	{
 		return;
 	}
 	if (NumReleased == Released.Num())
 	{
-		FMemory::Memmove(Released.GetData(), Released.GetData() + 1, (NumReleased - 1) * sizeof(uint64));
+		FMemory::Memmove(Released.GetData(), Released.GetData() + 1, (NumReleased - 1) * sizeof(FTraceId));
 		--NumReleased;
 	}
-	Released[NumReleased++] = TraceKey;
+	Released[NumReleased++] = TraceId;
 }
 
-void FTracingReplayRing::RemoveReleasedLocked(const uint64 TraceKey)
+void FTracingReplayRing::RemoveReleasedLocked(const FTraceId& TraceId)
 {
-	const int32 Index = MakeArrayView(Released.GetData(), NumReleased).Find(TraceKey);
+	const int32 Index = MakeArrayView(Released.GetData(), NumReleased).Find(TraceId);
 	if (Index != INDEX_NONE)
 	{
-		FMemory::Memmove(Released.GetData() + Index, Released.GetData() + Index + 1, (NumReleased - Index - 1) * sizeof(uint64));
-		Released[--NumReleased] = 0;
+		FMemory::Memmove(Released.GetData() + Index, Released.GetData() + Index + 1, (NumReleased - Index - 1) * sizeof(FTraceId));
+		Released[--NumReleased] = FTraceId();
 	}
 }
 
@@ -553,7 +562,7 @@ void FTracingReplayRing::ForEachSelectedLocked(const ERingSelection Selection, V
 {
 	if (Selection == ERingSelection::All)
 	{
-		for (int32 Index = AgeList.Head; Index != INDEX_NONE; Index = Meta[Index].Next[AgeLink])
+		for (int32 Index = EvictionList.Head; Index != INDEX_NONE; Index = Meta[Index].Next[EvictionLink])
 		{
 			Visit(Index);
 		}
@@ -585,6 +594,7 @@ int32 FTracingReplayRing::CopyEntries(const ERingSelection Selection, const TCon
 	return NumCopied;
 }
 
+#if UE_ONLINE_TRACING_TEST_SEAMS
 void FTracingReplayRing::CollectEntries(const ERingSelection Selection, const TConstArrayView<FTraceId> TraceIds, TArray<FRingEntryRef>& Out) const
 {
 	Out.Reserve(Out.Num() + NumEntries);
@@ -608,20 +618,22 @@ void FTracingReplayRing::CollectEntries(const ERingSelection Selection, const TC
 bool FTracingReplayRing::CopyEntry(const FRingEntryRef& Ref, uint8* const Out) const
 {
 	UE::TUniqueLock Lock(Mutex);
-	if (Ref.Index < 0 || Ref.Index >= NumEntries || Meta[Ref.Index].Sequence != Ref.Sequence)
+	// A free entry's sequence is 0, so a default Ref matches no entry.
+	if (Ref.Sequence == 0 || Ref.Index < 0 || Ref.Index >= NumEntries || Meta[Ref.Index].Sequence != Ref.Sequence)
 	{
 		return false;
 	}
 	FMemory::Memcpy(Out, GetEntry(Ref.Index), Layout.GetEntryBytes());
 	return true;
 }
+#endif
 
 void FTracingReplayRing::Clear()
 {
 	UE::TUniqueLock Lock(Mutex);
 	FMemory::Memzero(Entries.GetData(), Entries.Num());
 	FreeList = FList();
-	AgeList = FList();
+	EvictionList = FList();
 	for (FList& List : ScopeLists)
 	{
 		List = FList();
@@ -639,7 +651,7 @@ void FTracingReplayRing::Clear()
 	{
 		Trace = FProtectedTrace();
 	}
-	FMemory::Memzero(Released.GetData(), Released.Num() * sizeof(uint64));
+	FMemory::Memzero(Released.GetData(), Released.Num() * sizeof(FTraceId));
 	NumReleased = 0;
 	NumProtectedTraces = 0;
 	NumHeld.store(0, std::memory_order_relaxed);

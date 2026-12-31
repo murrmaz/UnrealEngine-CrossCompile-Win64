@@ -33,7 +33,8 @@ struct FTracingRateRange
  */
 struct FTracingBootConfig
 {
-	bool bEnabled = true;
+	/** Off by default in Shipping. */
+	bool bEnabled = UE_BUILD_SHIPPING == 0;
 
 	bool bInstallInEditor = false;
 
@@ -56,7 +57,7 @@ struct FTracingBootConfig
 	/** Decided from each trace id, so every process at one rate decides a trace alike; untrusted parents' too. */
 	float SampleRate = 1.0f;
 
-	/** Failure-watch roots recorded unsampled whose trace is kept if it fails, with their local children. */
+	/** Failure-watch roots recorded unsampled whose trace the backlog spares, so it is still held if it fails. */
 	float ErrorKeepRate = 1.0f;
 
 	int32 MaxKeptRootsPerSecond = 10;
@@ -123,7 +124,7 @@ ONLINETRACING_API FTraceNameRegistryConfig ReadTracingRegistryCaps(const FTraceN
 
 /**
  * Applies the boot settings [ConsoleVariables] in IniFilename sets, at the engine's priority for that section, so a
- * value set at a higher priority keeps it. For StartupModule, before it reads the boot settings.
+ * value set at a higher priority keeps it. Call before ReadTracingBootConfig.
  */
 ONLINETRACING_API void ApplyTracingBootSettingsFromIni(const FString& IniFilename);
 

@@ -27,7 +27,9 @@
 #include "SkeletalMeshClothingSystemUtilities.h"
 #include "SkeletalMeshTypes.h"
 #include "ToolsetRegistry/ToolsetLibrary.h"
+#include "UObject/IsSavingPackageIgnoreScope.h"
 #include "UObject/SoftObjectPath.h"
+#include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
 
 namespace UE::ClothAssetToolset::Private
@@ -35,6 +37,40 @@ namespace UE::ClothAssetToolset::Private
 void RaiseError(const FString& Message)
 {
 	UKismetSystemLibrary::RaiseScriptError(FString::Printf(TEXT("ClothAssetToolset: %s"), *Message));
+}
+
+// Loading is fatal during a package write or while garbage collection holds the object hash lock. During a write an already
+// loaded mesh is still read, as reading does not modify it; anything else raises a retryable error.
+const USkeletalMesh* ResolveSkeletalMeshSafe(const FString& SkeletalMeshPath, bool& bOutRetryableError)
+{
+	bOutRetryableError = false;
+	const FSoftObjectPath ObjectPath(SkeletalMeshPath);
+	if (UE::IsFindObjectAllowed())
+	{
+		return Cast<USkeletalMesh>(ObjectPath.TryLoad());
+	}
+
+	const bool bIsSavingPackage = UE::IsSavingPackage();
+	const USkeletalMesh* Mesh = nullptr;
+	if (bIsSavingPackage)
+	{
+		UE::FIsSavingPackageIgnoreScope IsSavingPackageIgnoreScope;
+		// ResolveObject never loads; the find stays illegal while garbage collection holds the object hash lock.
+		if (UE::IsFindObjectAllowed())
+		{
+			Mesh = Cast<USkeletalMesh>(ObjectPath.ResolveObject());
+		}
+	}
+	// Reading a mesh that is still compiling finishes its compilation, whose PostCompilation broadcasts property changes to
+	// listeners that find objects. A mesh that is still loading has incomplete clothing data.
+	if (Mesh && !Mesh->IsCompiling() && !Mesh->HasAnyFlags(RF_NeedLoad | RF_NeedPostLoad | RF_NeedPostLoadSubobjects | RF_WillBeLoaded))
+	{
+		return Mesh;
+	}
+	bOutRetryableError = true;
+	RaiseError(FString::Printf(TEXT("The skeletal mesh '%s' cannot be read while %s"), *SkeletalMeshPath,
+		bIsSavingPackage ? TEXT("a package is saving; retry when the save finishes") : TEXT("garbage collection is running; retry when it finishes")));
+	return nullptr;
 }
 }
 
@@ -156,7 +192,10 @@ TArray<FClothingAssetInfo> UChaosClothAssetToolset::ListClothingAssets(const FSt
 {
 	TArray<FClothingAssetInfo> Result;
 
-	const USkeletalMesh* Mesh = Cast<USkeletalMesh>(FSoftObjectPath(SkeletalMeshPath).TryLoad());
+	using namespace UE::ClothAssetToolset::Private;
+
+	bool bRetryableError = false;
+	const USkeletalMesh* Mesh = ResolveSkeletalMeshSafe(SkeletalMeshPath, bRetryableError);
 	if (!Mesh)
 	{
 		return Result;
@@ -187,9 +226,14 @@ FString UChaosClothAssetToolset::GetSectionClothing(
 	using namespace UE::ClothAssetToolset::Private;
 
 	FString Result;
-	const USkeletalMesh* Mesh = Cast<USkeletalMesh>(FSoftObjectPath(SkeletalMeshPath).TryLoad());
+	bool bRetryableError = false;
+	const USkeletalMesh* Mesh = ResolveSkeletalMeshSafe(SkeletalMeshPath, bRetryableError);
 	if (!Mesh)
 	{
+		if (bRetryableError)
+		{
+			return Result;
+		}
 		RaiseError(FString::Printf(TEXT("Failed to load skeletal mesh '%s'"), *SkeletalMeshPath));
 		return Result;
 	}

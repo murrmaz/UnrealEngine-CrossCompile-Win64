@@ -5,6 +5,7 @@
 
 #include "Containers/Array.h"
 #include "Containers/Set.h"
+#include "Containers/UnrealString.h"
 #include "Engine/Blueprint.h"
 #include "Math/IntPoint.h"
 #include "Templates/Tuple.h"
@@ -38,4 +39,7 @@ namespace UE::BlueprintToolsets
 		EBlueprintStatus StatusBefore;
 		bool bWasDirty = false;
 	};
+
+	/** Returns why a probe can't find and create nodes in Object's package now, or an empty string when it can. */
+	FString ProbeRefusal(UObject& Object);
 }

@@ -172,12 +172,15 @@ namespace TedsContentBrowser::Private
 		FString CommitSearchText(const FText& InSearchText);
 
 		/**
-		 * Returns the search text which filters the rows, cut to fewer than NAME_SIZE characters. While the user types, it leaves out
-		 * the last word when the word starts a query of the content source, such as "type:"
+		 * Returns the search text which filters the rows. While the user types, it leaves out the last word when the word starts a query of
+		 * the content source, such as "type:"
 		 */
 		FString GetFilteringSearchText() const;
 
-		/** Returns the error of the search text, such as for "Name=", as SContentBrowser::SetSearchBoxText shows it. Empty for a valid search */
+		/**
+		 * Returns the error of the search text, such as for "Name=", as SContentBrowser::SetSearchBoxText shows it, or for a search text
+		 * past the limits of FRowTextSearch::IsReadableSearchText. Empty for a valid search
+		 */
 		FText GetSearchError() const;
 
 		TConstArrayView<FSearchBadgeQuery> GetSearchBadges() const;

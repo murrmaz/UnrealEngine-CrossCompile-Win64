@@ -21,6 +21,7 @@
 #include "Widgets/InvalidateWidgetReason.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/SBoxPanel.h"
+#include "Widgets/SWFTestPanel.h"
 #include "Widgets/SWindow.h"
 #include "Widgets/Text/STextBlock.h"
 
@@ -60,6 +61,8 @@ namespace UE::WidgetFinderTests::FlushOrder
 		TSharedPtr<STextBlock> MovedLabel;
 		TSharedPtr<SBox> Wrapper;
 		TSharedPtr<SBox> IgnoredParent;
+		TSharedPtr<SWFTestLeaf> LateLeaf;
+		TSharedPtr<FTagMetaData> IgnoreTag;
 		TSharedPtr<SWindow> ClosedWindow;
 		TSharedPtr<SBox> ClosedContent;
 		TSharedPtr<SBox> MovedBox;
@@ -105,6 +108,51 @@ namespace UE::WidgetFinderTests::FlushOrder
 			}
 		}
 
+		/** Queues a step that draws frames until Query finds NumExpected widgets in the window. */
+		void UntilCount(const TCHAR* Query, int32 NumExpected)
+		{
+			TestCommandBuilder.Until(Query, [Query, NumExpected]()
+			{
+				TickSlate();
+				return Count(Query) == NumExpected;
+			}, FTimespan::FromSeconds(10.0));
+		}
+
+		/** Queues the steps that store MovedLabel, then move it into Wrapper, which is in no window and never paints. */
+		void StoreLabelThenMoveItIntoWrapper()
+		{
+			UntilCount(TEXT("text(WFKnownBefore)"), NumKnownLabels);
+			TestCommandBuilder.Then([this]()
+			{
+				MovedLabel = SNew(STextBlock).Text(FText::FromString(TEXT("WFMovedLabel")));
+				Box->AddSlot().AutoHeight()[MovedLabel.ToSharedRef()];
+			});
+			UntilCount(TEXT("text(WFMovedLabel)"), 1);
+			TestCommandBuilder.Then([this]()
+			{
+				Box->RemoveSlot(MovedLabel.ToSharedRef());
+				Wrapper = SNew(SBox);
+				Wrapper->SetContent(MovedLabel.ToSharedRef());
+
+				// Read in the same flush as the two child orders, so once these are stored the move was read.
+				SetKnownLabelsText(TEXT("WFKnownMoved"));
+			});
+			UntilCount(TEXT("text(WFKnownMoved)"), NumKnownLabels);
+			TestCommandBuilder.Then([this]()
+			{
+				// Not scoped to the window, which the label has left.
+				ASSERT_THAT(AreEqual(1, RunQuery(TEXT("text(WFMovedLabel)")).TotalMatchCount, TEXT("Out of its window the label keeps its row")));
+			});
+		}
+
+		/** Makes LateLeaf, tagged WFLateLeaf, which never invalidates by itself once shown, and the IgnoreTag each test gives it or its parent. */
+		void MakeLateLeaf(EVisibility Visibility)
+		{
+			LateLeaf = SNew(SWFTestLeaf).Visibility(Visibility);
+			LateLeaf->AddMetadata(MakeShared<FTagMetaData>("WFLateLeaf"));
+			IgnoreTag = MakeShared<FTagMetaData>(UE::WidgetFinder::IgnoreWidgetTreeTag);
+		}
+
 		BEFORE_EACH()
 		{
 			Scope.Setup();
@@ -139,6 +187,8 @@ namespace UE::WidgetFinderTests::FlushOrder
 			ChangedByRead.Reset();
 			Reader.Reset();
 			IgnoredParent.Reset();
+			LateLeaf.Reset();
+			IgnoreTag.Reset();
 			ClosedContent.Reset();
 			MovedBox.Reset();
 			IdTaker.Reset();
@@ -335,41 +385,10 @@ namespace UE::WidgetFinderTests::FlushOrder
 				return;
 			}
 
+			StoreLabelThenMoveItIntoWrapper();
 			TestCommandBuilder
-				.Until([]()
-				{
-					TickSlate();
-					return Count(TEXT("text(WFKnownBefore)")) == NumKnownLabels;
-				}, FTimespan::FromSeconds(10.0))
 				.Then([this]()
 				{
-					MovedLabel = SNew(STextBlock).Text(FText::FromString(TEXT("WFMovedLabel")));
-					Box->AddSlot().AutoHeight()[MovedLabel.ToSharedRef()];
-				})
-				.Until([]()
-				{
-					TickSlate();
-					return Count(TEXT("text(WFMovedLabel)")) == 1;
-				}, FTimespan::FromSeconds(10.0))
-				.Then([this]()
-				{
-					Box->RemoveSlot(MovedLabel.ToSharedRef());
-					Wrapper = SNew(SBox);
-					Wrapper->SetContent(MovedLabel.ToSharedRef());
-
-					// Queued behind the two child orders, so once these are stored the move was read.
-					SetKnownLabelsText(TEXT("WFKnownMoved"));
-				})
-				.Until([]()
-				{
-					TickSlate();
-					return Count(TEXT("text(WFKnownMoved)")) == NumKnownLabels;
-				}, FTimespan::FromSeconds(10.0))
-				.Then([this]()
-				{
-					// Not scoped to the window, which the label has left.
-					ASSERT_THAT(AreEqual(1, RunQuery(TEXT("text(WFMovedLabel)")).TotalMatchCount, TEXT("Out of its window the label keeps its row")));
-
 					IgnoredParent = SNew(SBox);
 					IgnoredParent->AddMetadata(MakeShared<FTagMetaData>(UE::WidgetFinder::IgnoreWidgetTreeTag));
 					IgnoredParent->SetContent(Wrapper.ToSharedRef());
@@ -386,6 +405,145 @@ namespace UE::WidgetFinderTests::FlushOrder
 				{
 					ASSERT_THAT(AreEqual(0, RunQuery(TEXT("text(WFMovedLabel)")).TotalMatchCount, TEXT("Under the ignored parent the label has no row")));
 				});
+		}
+
+		/**
+		 * The wrapper never painted, so it has no row, but the stored label's path names its tag, and the ignore
+		 * tag leaves the label out. Nothing reports the label itself.
+		 */
+		TEST_METHOD(TagsOfAParentThatNeverPainted_ReachItsStoredContent)
+		{
+			if (SkipWithoutPainting(*TestRunner))
+			{
+				return;
+			}
+
+			StoreLabelThenMoveItIntoWrapper();
+			TestCommandBuilder
+				.Then([this]() { Wrapper->AddMetadata(MakeShared<FTagMetaData>("WFWrapperTag")); })
+				.Until(TEXT("The label's path names the wrapper's tag"), []()
+				{
+					TickSlate();
+					const FWidgetFinderQueryResponse Label = RunQueryWithFields(TEXT("text(WFMovedLabel)"), { FName("path") });
+					return Label.TotalMatchCount == 1 && FieldString(Label.Results[0], TEXT("path")).Contains(TEXT("WFWrapperTag"));
+				}, FTimespan::FromSeconds(10.0))
+				.Then([this]() { Wrapper->AddMetadata(MakeShared<FTagMetaData>(UE::WidgetFinder::IgnoreWidgetTreeTag)); })
+				.Until(TEXT("Under an ignored wrapper the label has no row"), []()
+				{
+					TickSlate();
+					return RunQuery(TEXT("text(WFMovedLabel)")).TotalMatchCount == 0;
+				}, FTimespan::FromSeconds(10.0));
+		}
+
+		/** Ignored with its parent before it ever painted, a leaf is stored once it paints if it no longer is by then. */
+		TEST_METHOD(WidgetNoLongerIgnoredBeforeItPaints_IsStoredOnceItDoes)
+		{
+			if (SkipWithoutPainting(*TestRunner))
+			{
+				return;
+			}
+
+			UntilCount(TEXT("text(WFKnownBefore)"), NumKnownLabels);
+			TestCommandBuilder.Then([this]()
+			{
+				MakeLateLeaf(EVisibility::Collapsed);
+				Box->AddSlot().AutoHeight()[LateLeaf.ToSharedRef()];
+				Box->AddMetadata(IgnoreTag.ToSharedRef());
+			});
+			UntilCount(TEXT("text(WFKnownBefore)"), 0);
+			TestCommandBuilder.Then([this]() { Box->RemoveMetaData(IgnoreTag.ToSharedRef()); });
+			UntilCount(TEXT("text(WFKnownBefore)"), NumKnownLabels);
+			TestCommandBuilder.Then([this]() { LateLeaf->SetVisibility(EVisibility::Visible); });
+			UntilCount(TEXT("tag(WFLateLeaf)"), 1);
+		}
+
+		/** The same when the ignore tag is on the leaf itself. */
+		TEST_METHOD(OwnIgnoreTagRemovedBeforeItPaints_WidgetIsStoredOnceItDoes)
+		{
+			if (SkipWithoutPainting(*TestRunner))
+			{
+				return;
+			}
+
+			UntilCount(TEXT("text(WFKnownBefore)"), NumKnownLabels);
+			TestCommandBuilder.Then([this]()
+			{
+				MakeLateLeaf(EVisibility::Collapsed);
+				LateLeaf->AddMetadata(IgnoreTag.ToSharedRef());
+				Box->AddSlot().AutoHeight()[LateLeaf.ToSharedRef()];
+
+				// Read in the same flush as the leaf, here and below, so once these are stored it was read.
+				SetKnownLabelsText(TEXT("WFKnownIgnored"));
+			});
+			UntilCount(TEXT("text(WFKnownIgnored)"), NumKnownLabels);
+			TestCommandBuilder.Then([this]()
+			{
+				LateLeaf->RemoveMetaData(IgnoreTag.ToSharedRef());
+				SetKnownLabelsText(TEXT("WFKnownAfter"));
+			});
+			UntilCount(TEXT("text(WFKnownAfter)"), NumKnownLabels);
+			TestCommandBuilder.Then([this]() { LateLeaf->SetVisibility(EVisibility::Visible); });
+			UntilCount(TEXT("tag(WFLateLeaf)"), 1);
+		}
+
+		/** The same for a leaf that painted, when its parent stops being ignored while it is in no window. */
+		TEST_METHOD(WidgetNoLongerIgnoredOutOfAWindow_IsStoredOnceShown)
+		{
+			if (SkipWithoutPainting(*TestRunner))
+			{
+				return;
+			}
+
+			UntilCount(TEXT("text(WFKnownBefore)"), NumKnownLabels);
+			TestCommandBuilder.Then([this]()
+			{
+				MakeLateLeaf(EVisibility::Visible);
+				MovedBox = SNew(SBox)[LateLeaf.ToSharedRef()];
+				Box->AddSlot().AutoHeight()[MovedBox.ToSharedRef()];
+			});
+			UntilCount(TEXT("tag(WFLateLeaf)"), 1);
+			TestCommandBuilder.Then([this]() { MovedBox->AddMetadata(IgnoreTag.ToSharedRef()); });
+			UntilCount(TEXT("tag(WFLateLeaf)"), 0);
+			TestCommandBuilder.Then([this]()
+			{
+				Box->RemoveSlot(MovedBox.ToSharedRef());
+				MovedBox->RemoveMetaData(IgnoreTag.ToSharedRef());
+
+				// Read in the same flush as the removed tag, so once these are stored it was read.
+				SetKnownLabelsText(TEXT("WFKnownAfter"));
+			});
+			UntilCount(TEXT("text(WFKnownAfter)"), NumKnownLabels);
+			TestCommandBuilder.Then([this]() { Box->AddSlot().AutoHeight()[MovedBox.ToSharedRef()]; });
+			UntilCount(TEXT("tag(WFLateLeaf)"), 1);
+		}
+
+		/** The same for a leaf whose parent never painted either. The tag is reported for that parent, and nothing for the leaf. */
+		TEST_METHOD(WidgetNoLongerIgnoredUnderAParentThatNeverPainted_IsStoredOnceShown)
+		{
+			if (SkipWithoutPainting(*TestRunner))
+			{
+				return;
+			}
+
+			UntilCount(TEXT("text(WFKnownBefore)"), NumKnownLabels);
+			TestCommandBuilder.Then([this]()
+			{
+				MakeLateLeaf(EVisibility::Visible);
+				MovedBox = SNew(SBox)[LateLeaf.ToSharedRef()];
+				MovedBox->AddMetadata(IgnoreTag.ToSharedRef());
+
+				// Read in the same flush as the tag, here and below, so once these are stored it was read.
+				SetKnownLabelsText(TEXT("WFKnownIgnored"));
+			});
+			UntilCount(TEXT("text(WFKnownIgnored)"), NumKnownLabels);
+			TestCommandBuilder.Then([this]()
+			{
+				MovedBox->RemoveMetaData(IgnoreTag.ToSharedRef());
+				SetKnownLabelsText(TEXT("WFKnownAfter"));
+			});
+			UntilCount(TEXT("text(WFKnownAfter)"), NumKnownLabels);
+			TestCommandBuilder.Then([this]() { Box->AddSlot().AutoHeight()[MovedBox.ToSharedRef()]; });
+			UntilCount(TEXT("tag(WFLateLeaf)"), 1);
 		}
 
 		/**

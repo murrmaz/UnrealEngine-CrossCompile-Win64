@@ -39,6 +39,7 @@
 #include "Kismet2/KismetEditorUtilities.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/PackageName.h"
+#include "Tests/ScopedFakePackageSave.h"
 #include "UObject/Class.h"
 #include "UObject/Interface.h"
 #include "UObject/Package.h"
@@ -1135,6 +1136,36 @@ void FBlueprintDslKismetOpsSpec::Define()
 			const FBlueprintDslNodeInfoResult Unknown = Ops->GetNodeTypePins(EventGraph, TEXT("No|SuchNodeType"));
 			TestFalse(TEXT("unknown type fails"), Unknown.bSuccess);
 			TestTrue(TEXT("unknown type carries error text"), !Unknown.Error.IsEmpty());
+		});
+
+		It(TEXT("refuses fresh type pins while the Blueprint's package is saving"), [this]()
+		{
+			if (!Ready()) { return; }
+			const int32 NodesBefore = EventGraph->Nodes.Num();
+			FBlueprintDslNodeInfoResult Result;
+			{
+				const UE::Automation::FScopedFakePackageSave FakeSave(EventGraph->GetPackage());
+				Result = Ops->GetNodeTypePins(EventGraph, PrintStringType);
+			}
+			TestFalse(TEXT("the probe fails"), Result.bSuccess);
+			TestTrue(FString::Printf(TEXT("says a package is saving (got: %s)"), *Result.Error), Result.Error.Contains(TEXT("while a package is saving")));
+			TestEqual(TEXT("creates no node"), EventGraph->Nodes.Num(), NodesBefore);
+		});
+
+		It(TEXT("refuses to retarget a cast while the Blueprint's package is saving"), [this]()
+		{
+			if (!Ready()) { return; }
+			const FBlueprintDslNodeResult Created = Ops->CreateMemberNode(EventGraph, TEXT("Actor"), EBpMemberOpKind::Cast, FIntPoint::ZeroValue);
+			if (!TestTrue(FString::Printf(TEXT("the cast creates (%s)"), *Created.Error), Created.bSuccess && Created.Node != nullptr)) { return; }
+			const int32 NodesBefore = EventGraph->Nodes.Num();
+			FBlueprintDslBoolResult Result;
+			{
+				const UE::Automation::FScopedFakePackageSave FakeSave(EventGraph->GetPackage());
+				Result = Ops->RetargetNodeClass(Created.Node, TEXT("Pawn"), EBpMemberOpKind::Cast);
+			}
+			TestFalse(TEXT("the retarget fails"), Result.bSuccess);
+			TestTrue(FString::Printf(TEXT("says a package is saving (got: %s)"), *Result.Error), Result.Error.Contains(TEXT("while a package is saving")));
+			TestEqual(TEXT("creates no node"), EventGraph->Nodes.Num(), NodesBefore);
 		});
 
 		It(TEXT("answers a reference that resolves to nothing with the references like it"), [this]()
@@ -2382,7 +2413,8 @@ void FBlueprintDslKismetOpsSpec::Define()
 				{
 					continue;
 				}
-				const FBlueprintDslPinInfo* Out = PinNamed(Ops->GetNodeInfo(Getter.Node).OutputPins, Case.VarName);
+				const FBlueprintDslNodeInfo Info = Ops->GetNodeInfo(Getter.Node);
+				const FBlueprintDslPinInfo* Out = PinNamed(Info.OutputPins, Case.VarName);
 				if (!TestNotNull(FString::Printf(TEXT("%s output pin"), Case.VarName), Out))
 				{
 					continue;

@@ -53,6 +53,87 @@ namespace VerseContentBrowser::Private
 		}
 		return PackagePath;
 	}
+
+	/**
+	 * The most brackets in brackets of a saved search which the conversion reads. The reader of the old Content Browser search compiles each
+	 * bracket in a call of its own, which reserves room for each word after it, so its memory grows with the depth times the length of the
+	 * search. The search of the view reads no deeper either
+	 */
+	constexpr int32 MaxSearchBracketDepth = 32;
+
+	/**
+	 * The most characters of a saved search which the conversion reads, as the memory of the brackets grows with the length too. The search
+	 * of the view reads no more either, as its filter is slow on a long search of many words
+	 */
+	constexpr int32 MaxSearchLength = 2 * 1024;
+
+	/**
+	 * Returns true if the reader of the old Content Browser search can read SearchText: at most MaxSearchLength characters, no word of
+	 * NAME_SIZE characters or more, and brackets at most MaxSearchBracketDepth deep. The same test as the search of the view, in
+	 * FRowTextSearch::IsReadableSearchText of TedsContentBrowser, so a search which the view can read converts. A converted query can be
+	 * longer than the old one, such as "not(type:A)" for "Class!=A", so a search close to a limit can pass it once converted, and the view
+	 * then shows its error
+	 */
+	bool IsReadableSearch(FStringView SearchText)
+	{
+		if (SearchText.Len() > MaxSearchLength)
+		{
+			return false;
+		}
+		// The characters which end a token of ETextFilterExpressionEvaluatorMode::Complex, in TextFilterExpressionEvaluator.cpp. A word here
+		// can be longer than a token of the reader, such as "1st", which the reader reads as a number and a word, so no long token goes unseen
+		constexpr FStringView TokenEndCharacters = TEXTVIEW("()=:<>!&| ");
+		int32 WordStart = 0;
+		int32 BracketDepth = 0;
+		// The quote character of the quoted text, or 0 outside quotes. A quote after an odd number of backslashes is a part of the quoted
+		// text, as in the reader
+		TCHAR OpenQuote = 0;
+		int32 NumBackslashes = 0;
+		for (int32 Index = 0; Index < SearchText.Len(); ++Index)
+		{
+			const TCHAR Character = SearchText[Index];
+			const bool bIsOutOfQuotes = OpenQuote == 0;
+			if (bIsOutOfQuotes)
+			{
+				if (Character == TEXT('"') || Character == TEXT('\''))
+				{
+					OpenQuote = Character;
+					NumBackslashes = 0;
+				}
+				else if (Character == TEXT('('))
+				{
+					++BracketDepth;
+					if (BracketDepth > MaxSearchBracketDepth)
+					{
+						return false;
+					}
+				}
+				else if (Character == TEXT(')') && BracketDepth > 0)
+				{
+					--BracketDepth;
+				}
+			}
+			else
+			{
+				if (Character == OpenQuote && NumBackslashes % 2 == 0)
+				{
+					OpenQuote = 0;
+				}
+				NumBackslashes = Character == TEXT('\\') ? NumBackslashes + 1 : 0;
+			}
+			// The reader skips a tab before a token, as a space, and keeps a tab after the start of a token in the token
+			int32 CharIndex = INDEX_NONE;
+			if (bIsOutOfQuotes && (TokenEndCharacters.FindChar(Character, CharIndex) || (Index == WordStart && FChar::IsWhitespace(Character))))
+			{
+				WordStart = Index + 1;
+			}
+			else if (Index + 1 - WordStart >= NAME_SIZE)
+			{
+				return false;
+			}
+		}
+		return true;
+	}
 } // namespace VerseContentBrowser::Private
 
 bool FVerseContentSource::LooksLikeVerseQuery(FStringView Key, FStringView Value) const
@@ -149,9 +230,13 @@ FString FVerseContentSource::ConvertContentBrowserSearch(FStringView SearchText)
 
 	// The tokens of the reader of the old Content Browser search, so each spacing which it reads, such as "Class=A||Class=B", converts the
 	// same. The text between the converted queries stays as it is
-	// The search keeps the first NAME_SIZE - 1 characters, as the evaluator makes an FName of each key and TryConvertVirtualPath of each
-	// start of a path, which fails a check at NAME_SIZE characters
-	SearchText.LeftInline(NAME_SIZE - 1);
+	// The reader makes an FName of each key when it checks the search, and TryConvertVirtualPath of each path, which fail a check at
+	// NAME_SIZE characters, and its memory grows with the depth of the brackets times the length. A search past these limits stays as it
+	// is, and the search of the view shows its error
+	if (!VerseContentBrowser::Private::IsReadableSearch(SearchText))
+	{
+		return FString(SearchText);
+	}
 	FTextFilterExpressionEvaluator Evaluator(ETextFilterExpressionEvaluatorMode::Complex);
 	Evaluator.SetFilterText(FText::FromString(FString(SearchText)));
 	const TArray<FExpressionToken>& Tokens = Evaluator.GetFilterExpressionTokens();

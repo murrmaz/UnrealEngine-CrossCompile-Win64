@@ -192,7 +192,7 @@ bool SetHttpResult(const SpanType& Span, const FExampleHttpResponse* const Respo
 	}
 	else
 	{
-		UE_ONLINE_TRACE_SET_ERROR(Span, bProcessed && Response ? "http.error_status" : "http.no_response");   // a short code, never free text
+		UE_ONLINE_TRACE_SET_ERROR(Span, bProcessed && Response ? UE::Online::Trace::FTraceErrorCode("http.error_status") : UE::Online::Trace::FTraceErrorCode("http.no_response"));   // a short code, never free text
 	}
 	return bOk;
 }
@@ -384,7 +384,10 @@ private:
 	void Login_HttpRequestComplete(FExampleHttpRequestPtr HttpRequest, FExampleHttpResponsePtr HttpResponse, const bool bSucceeded)
 	{
 		FPendingAuthUser PendingOp;
-		UserAuthRequests.RemoveAndCopyValue(HttpRequest, PendingOp);
+		if (!UserAuthRequests.RemoveAndCopyValue(HttpRequest, PendingOp))
+		{
+			return;
+		}
 		const bool bGranted = EndRequestSpan(PendingOp.RequestSpan, HttpResponse, bSucceeded);
 		if (!bGranted)
 		{
@@ -395,11 +398,15 @@ private:
 		}
 
 		// The event goes on the layer's own span: code can parent to the current span, but not write to it.
-		UE::Online::Trace::FOwnedSpan& LoginSpan = McpLoginSpans.FindChecked(PendingOp.LoginKey);
-		UE_ONLINE_TRACE_ADD_EVENT(LoginSpan, "token_granted", McpAttributes::TokenExpiresInSec, HttpResponse->ExpiresInSeconds);
+		UE::Online::Trace::FOwnedSpan* const LoginSpan = McpLoginSpans.Find(PendingOp.LoginKey);
+		if (!LoginSpan)
+		{
+			return;
+		}
+		UE_ONLINE_TRACE_ADD_EVENT(*LoginSpan, "token_granted", McpAttributes::TokenExpiresInSec, HttpResponse->ExpiresInSeconds);
 
 		// Nothing is current in a completion callback; activating Mcp.Login again parents the queries below.
-		UE_ONLINE_TRACE_ACTIVATE(LoginSpan);
+		UE_ONLINE_TRACE_ACTIVATE(*LoginSpan);
 		StartAsyncLoginTasks(PendingOp.LoginKey);
 	}
 
@@ -426,14 +433,17 @@ private:
 	void Query_HttpRequestComplete(FExampleHttpRequestPtr HttpRequest, FExampleHttpResponsePtr HttpResponse, const bool bSucceeded)
 	{
 		FPendingQuery PendingOp;
-		UserInfoRequests.RemoveAndCopyValue(HttpRequest, PendingOp);
+		if (!UserInfoRequests.RemoveAndCopyValue(HttpRequest, PendingOp))
+		{
+			return;
+		}
 		const bool bQueried = EndRequestSpan(PendingOp.RequestSpan, HttpResponse, bSucceeded);
 		if (!bQueried)
 		{
 			LoginErrors.Add(PendingOp.LoginKey, FExampleOnlineError{ false, TEXT("errors.com.epicgames.account.query_failed") });
 		}
-		int32& NumPending = NumPendingTasks.FindChecked(PendingOp.LoginKey);
-		if (--NumPending == 0)
+		int32* const NumPending = NumPendingTasks.Find(PendingOp.LoginKey);
+		if (NumPending && --*NumPending == 0)
 		{
 			FinalizeAsyncLoginTasks(PendingOp.LoginKey);
 		}
@@ -456,6 +466,20 @@ private:
 		return bOk;
 	}
 
+	// A layer's codes come from a server, so a span reports one of a fixed set instead.
+	static UE::Online::Trace::FTraceErrorCode ToTraceErrorCode(const FExampleOnlineError& Error)
+	{
+		if (Error.GetErrorCode().Equals(TEXT("errors.com.epicgames.account.invalid_token"), ESearchCase::CaseSensitive))
+		{
+			return "mcp.invalid_token";
+		}
+		if (Error.GetErrorCode().Equals(TEXT("errors.com.epicgames.account.query_failed"), ESearchCase::CaseSensitive))
+		{
+			return "mcp.query_failed";
+		}
+		return "mcp.login_failed";
+	}
+
 	// Ends this login's Mcp.Login span with the result the layer is about to report.
 	void EndLoginSpan(const FLoginKey& LoginKey, const FExampleOnlineError& Result)
 	{
@@ -467,7 +491,7 @@ private:
 		}
 		else
 		{
-			UE_ONLINE_TRACE_SET_ERROR(LoginSpan, StringCast<ANSICHAR>(*Result.GetErrorCode()));
+			UE_ONLINE_TRACE_SET_ERROR(LoginSpan, ToTraceErrorCode(Result));
 		}
 		LoginSpan.End();
 	}

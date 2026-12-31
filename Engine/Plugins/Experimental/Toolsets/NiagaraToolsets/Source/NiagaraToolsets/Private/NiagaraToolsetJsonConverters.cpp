@@ -13,6 +13,9 @@
 #include "NiagaraExternalSystemEditorUtilities.h"
 
 #include "StructUtilsMetadata.h"
+#include "ToolsetRegistry/SoftObjectPathSafe.h"
+#include "UObject/SoftObjectPath.h"
+#include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(NiagaraToolsetJsonConverters)
@@ -25,6 +28,24 @@ namespace NiagaraToolsetJsonConvertersPrivate
 	{
 		const FStructProperty* StructProperty = CastField<FStructProperty>(Property);
 		return StructProperty && StructProperty->Struct == FNiagaraTypeDefinitionHandle::StaticStruct();
+	}
+
+	// Finds a struct named in metadata, loading it when needed. During a package save or while garbage collection holds
+	// the object hash lock it only finds a loaded struct, and sets bOutRefused when the lookup could not be completed.
+	UScriptStruct* FindOrLoadStruct(const FString& Path, bool& bOutRefused)
+	{
+		if (UE::IsFindObjectAllowed())
+		{
+			UScriptStruct* Struct = FindObject<UScriptStruct>(nullptr, *Path);
+			return Struct ? Struct : LoadObject<UScriptStruct>(nullptr, *Path);
+		}
+		const TValueOrError<UObject*, FString> Found = UE::ToolsetRegistry::TryLoadSafe(FSoftObjectPath(Path));
+		if (Found.HasError())
+		{
+			bOutRefused = true;
+			return nullptr;
+		}
+		return Cast<UScriptStruct>(Found.GetValue());
 	}
 }
 
@@ -247,14 +268,11 @@ void FToolsetNiagaraInstancedValueConverter::GetValidStructTypes(
 	BaseStructsMeta.ParseIntoArray(BaseStructPaths, TEXT(","), true);
 
 	TArray<UScriptStruct*> BaseStructs;
+	bool bLookupRefused = false;
 	for (FString& BaseStructPath : BaseStructPaths)
 	{
 		BaseStructPath.TrimStartAndEndInline();
-		UScriptStruct* BaseStruct = FindObject<UScriptStruct>(nullptr, *BaseStructPath);
-		if (BaseStruct == nullptr)
-		{
-			BaseStruct = LoadObject<UScriptStruct>(nullptr, *BaseStructPath);
-		}
+		UScriptStruct* BaseStruct = NiagaraToolsetJsonConvertersPrivate::FindOrLoadStruct(BaseStructPath, bLookupRefused);
 
 		// Only include base structs marked with EDAIncludeStructsInSchema
 		if (BaseStruct && BaseStruct->HasMetaData(TEXT("EDAIncludeStructsInSchema")))
@@ -291,8 +309,11 @@ void FToolsetNiagaraInstancedValueConverter::GetValidStructTypes(
 		}
 	}
 
-	// Cache the discovered types
-	DerivedTypesCache.Add(BaseStructsMeta, DiscoveredTypes);
+	// Cache the discovered types, unless a base struct could not be looked up during a save
+	if (!bLookupRefused)
+	{
+		DerivedTypesCache.Add(BaseStructsMeta, DiscoveredTypes);
+	}
 
 	// Add to output
 	OutStructs.Append(DiscoveredTypes);
@@ -327,11 +348,8 @@ void FToolsetNiagaraInstancedValueConverter::GetAdditionalTypes(
 	{
 		TypePath.TrimStartAndEndInline();
 
-		const UScriptStruct* AdditionalStruct = FindObject<UScriptStruct>(nullptr, *TypePath);
-		if (AdditionalStruct == nullptr)
-		{
-			AdditionalStruct = LoadObject<UScriptStruct>(nullptr, *TypePath);
-		}
+		bool bLookupRefused = false;
+		const UScriptStruct* AdditionalStruct = NiagaraToolsetJsonConvertersPrivate::FindOrLoadStruct(TypePath, bLookupRefused);
 
 		if (AdditionalStruct)
 		{

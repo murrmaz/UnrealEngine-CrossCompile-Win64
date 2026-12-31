@@ -106,8 +106,7 @@ inline namespace UE_ONLINE_TRACE_ENABLED_NAMESPACE
 	if (!Scope.IsEnabled())
 	{
 		// Passed through unchanged, even from an untrusted peer, whose sampled flag was dropped when it was read, so
-		// injecting it forwards "not sampled". Whether injection should instead decide sampling from the trace id, as
-		// the receiver of an untrusted context does, is decided with the stamping of HTTP requests.
+		// injecting it forwards "not sampled".
 		return Private::FSpanAccess::MakeOwnedSpan(Private::FSpanAccess::MakeUnrecordedHandle(Parent));
 	}
 	return Private::FSpanAccess::MakeOwnedSpan(Private::StartSpanInProvider(Scope, Name, Options.Kind, Parent));
@@ -118,9 +117,8 @@ inline namespace UE_ONLINE_TRACE_ENABLED_NAMESPACE
 
 /**
  * A span for synchronous work: a child of the current span, and itself current on this thread until it leaves scope.
- * Create and destroy it on one thread, in strict nesting with activations; in builds with ensures, ending out of
- * order or on another thread fails an ensure. When its scope is disabled it starts nothing and makes nothing current,
- * and its context is the current one. With tracing compiled out it is inert.
+ * Create and destroy it on one thread, in strict nesting with activations, as FSpanActivation says. When its scope is
+ * disabled it starts nothing and makes nothing current, and its context is the current one.
  */
 class FScopedSpan
 {
@@ -163,11 +161,7 @@ public:
 #if UE_ONLINE_TRACING_ENABLED
 		if (bActivated)
 		{
-#if DO_ENSURE
 			Private::EndActivation(PreviousContext, Handle.GetContext(), ActivationRecord);
-#else
-			Private::ExchangeCurrentSpanContext(PreviousContext);
-#endif
 		}
 		Handle.End();
 #endif
@@ -200,11 +194,7 @@ private:
 	void Activate(const FSpanHandle& Started)
 	{
 		Handle = Started;
-#if DO_ENSURE
 		PreviousContext = Private::BeginActivation(Handle.GetContext(), ActivationRecord);
-#else
-		PreviousContext = Private::ExchangeCurrentSpanContext(Handle.GetContext());
-#endif
 		bActivated = true;
 	}
 #endif
@@ -213,8 +203,8 @@ private:
 	/** What was current before this span, restored when it leaves scope. */
 	FSpanContext PreviousContext;
 	bool bActivated = false;
-#if UE_ONLINE_TRACING_ENABLED && DO_ENSURE
-	/** Where and how deep this span was made current, checked when it leaves scope. */
+#if UE_ONLINE_TRACING_ENABLED
+	/** Where this span was made current, checked when it leaves scope. */
 	Private::FActivationRecord ActivationRecord;
 #endif
 };

@@ -129,7 +129,7 @@ TEST_CASE("Span pool values - each value is kept as its key declares it: Bool, I
 	CHECK(Slot.Attributes[4].Key == Other->Key);
 }
 
-TEST_CASE("Span pool values - a repeated key keeps its last value as one entry, and a replaced string's bytes stay used", "[OnlineTracing][SpanPool]")
+TEST_CASE("Span pool values - a repeated key keeps its last value as one entry, and a string that replaces the last value written reuses its bytes", "[OnlineTracing][SpanPool]")
 {
 	FValuesProvider Provider;
 	FOwnedSpan Span = StartSpan(OnlineTracingTestScope, "Pool.Repeated", { .Parent = FSpanParent::Root() });
@@ -144,7 +144,8 @@ TEST_CASE("Span pool values - a repeated key keeps its last value as one entry, 
 	REQUIRE(Slot.Attributes.Num() == 2);
 	CHECK(static_cast<int64>(Provider.Require(Slot.Attributes, "test.count").Bits) == 2);
 	CHECK(GetBytes(Slot, Provider.Require(Slot.Attributes, "test.label")) == MakeBytes({ 's', 'e', 'c', 'o', 'n', 'd' }));
-	CHECK(Slot.Values.Num() == 11);
+	// The slot's own storage, since an inspection copy takes only the bytes its values refer to.
+	CHECK(FSpanPoolTestAccess::GetRecord(Provider.GetPool(), Slot.SlotIndex).NumValueBytes == 6);
 }
 
 TEST_CASE("Span pool values - with attribute storage full a new key is dropped and counted, and a kept key's new value never is", "[OnlineTracing][SpanPool]")
@@ -216,23 +217,89 @@ TEST_CASE("Span pool values - a string longer than what is left of the value byt
 	}
 }
 
-TEST_CASE("Span pool values - a kept key's new value that does not fit is truncated, to empty if need be, and counted; its old bytes stay used", "[OnlineTracing][SpanPool]")
+TEST_CASE("Span pool values - a kept key's new value that does not fit is truncated, to empty if need be, and counted; one that fits its old bytes reuses them", "[OnlineTracing][SpanPool]")
 {
 	FValuesProvider Provider([](FTracingBootConfig& Boot) { Boot.MaxValueBytesPerSpan = 4; });
 	FOwnedSpan Span = StartSpan(OnlineTracingTestScope, "Pool.Replace", { .Parent = FSpanParent::Root() });
-	UE_ONLINE_TRACE_SET_ATTR(Span, TestAttributes::Label, "abcd");
-	UE_ONLINE_TRACE_SET_ATTR(Span, TestAttributes::Label, "xy");
+	UE_ONLINE_TRACE_SET_ATTR(Span, TestAttributes::Label, "ab");
+	UE_ONLINE_TRACE_SET_ATTR(Span, OtherLabel, "cd");
+	// Not the last value written, and longer than its old bytes: appended, cut to the room left.
+	UE_ONLINE_TRACE_SET_ATTR(Span, TestAttributes::Label, "xyz");
+	const FSpanContext Context = Span.GetContext();
+	Span.End();
+
+	const FSpanSnapshot Slot = Provider.RequireSlot(Context);
+	REQUIRE(Slot.Attributes.Num() == 2);
+	CHECK(GetBytes(Slot, Provider.Require(Slot.Attributes, "test.label")).IsEmpty());
+	CHECK(GetBytes(Slot, Provider.Require(Slot.Attributes, "pool.other")) == MakeBytes({ 'c', 'd' }));
+	CHECK(Slot.NumTruncatedValues == 1);
+	CHECK(Slot.NumDroppedAttributes == 0);
+
+	SECTION("a new value that fits the old one's bytes is written over them, wherever they are")
+	{
+		FOwnedSpan Over = StartSpan(OnlineTracingTestScope, "Pool.ReplaceInPlace", { .Parent = FSpanParent::Root() });
+		UE_ONLINE_TRACE_SET_ATTR(Over, TestAttributes::Label, "ab");
+		UE_ONLINE_TRACE_SET_ATTR(Over, OtherLabel, "cd");
+		UE_ONLINE_TRACE_SET_ATTR(Over, TestAttributes::Label, "x");
+		const FSpanContext OverContext = Over.GetContext();
+		Over.End();
+		const FSpanSnapshot OverSlot = Provider.RequireSlot(OverContext);
+		CHECK(GetBytes(OverSlot, Provider.Require(OverSlot.Attributes, "test.label")) == MakeBytes({ 'x' }));
+		CHECK(GetBytes(OverSlot, Provider.Require(OverSlot.Attributes, "pool.other")) == MakeBytes({ 'c', 'd' }));
+		CHECK(OverSlot.NumTruncatedValues == 0);
+	}
+}
+
+TEST_CASE("Span pool values - one String key set again and again keeps only its last value's bytes, so it is never cut for the earlier ones", "[OnlineTracing][SpanPool][Values]")
+{
+	FValuesProvider Provider([](FTracingBootConfig& Boot) { Boot.MaxValueBytesPerSpan = 128; });
+	TestUtils::FScopedWarningCapture Warnings;
+	FOwnedSpan Span = StartSpan(OnlineTracingTestScope, "Pool.SetAgain", { .Parent = FSpanParent::Root() });
+	const FString Fifty = FString::ChrN(50, TEXT('v'));
+	for (int32 Index = 0; Index < 3; ++Index)
+	{
+		UE_ONLINE_TRACE_SET_ATTR(Span, TestAttributes::Label, Fifty);
+	}
 	const FSpanContext Context = Span.GetContext();
 	Span.End();
 
 	const FSpanSnapshot Slot = Provider.RequireSlot(Context);
 	REQUIRE(Slot.Attributes.Num() == 1);
-	CHECK(Slot.Attributes[0].ValueLength == 0);
-	CHECK(Slot.Values.Num() == 4);
-	CHECK(Slot.NumTruncatedValues == 1);
-	CHECK(Slot.NumDroppedAttributes == 0);
+	CHECK(Slot.Attributes[0].ValueLength == 50);
+	CHECK(Slot.NumTruncatedValues == 0);
+	CHECK(Provider.Get().GetCounterTotals().Get(ETracingCounter::SpanRoomCut) == 0);
 }
 
+TEST_CASE("Span pool values - an inspection copy into a reused snapshot keeps no earlier value, and takes only the bytes its values refer to", "[OnlineTracing][SpanPool][Values]")
+{
+	FValuesProvider Provider;
+	FOwnedSpan Secret = StartSpan(OnlineTracingTestScope, "Pool.Secret", { .Parent = FSpanParent::Root() });
+	UE_ONLINE_TRACE_SET_ATTR(Secret, TestAttributes::Label, "secret");
+	FOwnedSpan Plain = StartSpan(OnlineTracingTestScope, "Pool.Plain", { .Parent = FSpanParent::Root() });
+	UE_ONLINE_TRACE_SET_ATTR(Plain, TestAttributes::Label, "ab");
+	UE_ONLINE_TRACE_SET_ATTR(Plain, OtherLabel, "cd");
+	// Written over the old bytes, which leaves one of them unreferenced.
+	UE_ONLINE_TRACE_SET_ATTR(Plain, TestAttributes::Label, "x");
+	const uint32 SecretSlot = Provider.RequireSlot(Secret.GetContext()).SlotIndex;
+	const uint32 PlainSlot = Provider.RequireSlot(Plain.GetContext()).SlotIndex;
+
+	FSpanSnapshot Reused;
+	REQUIRE(Provider.GetPool().CopySlot(SecretSlot, Reused));
+	const int32 FirstNum = Reused.Values.Num();
+	REQUIRE(Provider.GetPool().CopySlot(PlainSlot, Reused));
+	CHECK(Reused.Values.Num() == 3);
+	CHECK(GetBytes(Reused, Provider.Require(Reused.Attributes, "test.label")) == MakeBytes({ 'x' }));
+	CHECK(GetBytes(Reused, Provider.Require(Reused.Attributes, "pool.other")) == MakeBytes({ 'c', 'd' }));
+	// What the first copy left past the second's bytes: the tail of "secret" unless the buffer was wiped. Bytes past
+	// the first copy's are the allocator's, not the pool's.
+	REQUIRE(Reused.Values.Max() >= FirstNum);
+	bool bKeptEarlier = false;
+	for (int32 Index = Reused.Values.Num(); Index < FirstNum; ++Index)
+	{
+		bKeptEarlier |= Reused.Values.GetData()[Index] != 0;
+	}
+	CHECK_FALSE(bKeptEarlier);
+}
 TEST_CASE("Span pool values - an empty string in exactly full value bytes is kept, and never indexes past their end", "[OnlineTracing][SpanPool]")
 {
 	FValuesProvider Provider([](FTracingBootConfig& Boot) { Boot.MaxValueBytesPerSpan = 4; });
@@ -471,6 +538,73 @@ TEST_CASE("Span pool values - a drained slot and the drain's snapshot keep no va
 	CHECK(IsZero(Snapshot.Values.GetData(), 6));
 }
 
+TEST_CASE("Span pool values - each sink kind's redacted copies keep no value once delivered", "[OnlineTracing][SpanPool][Values]")
+{
+	struct FKindSink final : ISpanSnapshotSink
+	{
+		explicit FKindSink(const ETracingSink InKind)
+			: Kind(InKind)
+		{
+		}
+
+		virtual ETracingSink GetSink() const override
+		{
+			return Kind;
+		}
+
+		virtual void ReceiveSnapshots(const TConstArrayView<FSpanSnapshot> Snapshots) override
+		{
+			NumReceived += Snapshots.Num();
+		}
+
+		const ETracingSink Kind;
+		int32 NumReceived = 0;
+	};
+	TestUtils::FScopedPoolProvider Provider(/*MaxLiveSpans*/ 1);
+	FSpanPool& Pool = Provider.GetPool();
+	FKindSink Otlp(ETracingSink::Otlp);
+	FKindSink Log(ETracingSink::Log);
+	TestUtils::FScopedSnapshotSink OtlpRegistration(Pool, Otlp);
+	TestUtils::FScopedSnapshotSink LogRegistration(Pool, Log);
+	{
+		FOwnedSpan Span = StartSpan(OnlineTracingTestScope, "Values.SinkScrubbed", { .Parent = FSpanParent::Root() });
+		REQUIRE(Span.IsRecording());
+		UE_ONLINE_TRACE_SET_ATTR(Span, TestAttributes::Note, "secret");
+		UE_ONLINE_TRACE_ADD_EVENT(Span, "values.scrubbed", TestAttributes::Count, 77);
+		::UE::Online::Trace::Private::FSpanAccess::SetStatus(Span.GetHandle(), ESpanStatus::Error, "values.failed");
+	}
+	REQUIRE(Provider.Pump() == 1);
+	CHECK(Otlp.NumReceived == 1);
+	CHECK(Log.NumReceived == 1);
+	for (const ETracingSink Kind : { ETracingSink::Otlp, ETracingSink::Log })
+	{
+		CAPTURE(static_cast<int32>(Kind));
+		const TConstArrayView<FSpanSnapshot> Copies = FSpanPoolTestAccess::GetSinkCopies(Pool, Kind);
+		REQUIRE(!Copies.IsEmpty());
+		const FSpanSnapshot& Copy = Copies[0];
+		CHECK(Copy.Attributes.IsEmpty());
+		CHECK(Copy.EventAttributes.IsEmpty());
+		CHECK(Copy.Events.IsEmpty());
+		CHECK(Copy.Values.IsEmpty());
+		// What the copy held: one attribute, one event attribute, one event and six value bytes.
+		const auto IsZero = [](const void* const Data, const SIZE_T NumBytes)
+		{
+			const uint8* const Bytes = static_cast<const uint8*>(Data);
+			for (SIZE_T Index = 0; Index < NumBytes; ++Index)
+			{
+				if (Bytes[Index] != 0)
+				{
+					return false;
+				}
+			}
+			return true;
+		};
+		CHECK(IsZero(Copy.Attributes.GetData(), sizeof(FSpanAttributeSlot)));
+		CHECK(IsZero(Copy.EventAttributes.GetData(), sizeof(FSpanAttributeSlot)));
+		CHECK(IsZero(Copy.Events.GetData(), sizeof(FSpanEventSlot)));
+		CHECK(IsZero(Copy.Values.GetData(), 6));
+	}
+}
 TEST_CASE("Span pool values - writes the registry refuses are counted on the span too: a key, an event name and an event's key", "[OnlineTracing][SpanPool][Values]")
 {
 	FTraceNameRegistryConfig Caps;

@@ -86,6 +86,7 @@
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 #include "Templates/UniquePtr.h"
+#include "Tests/ScopedFakePackageSave.h"
 #include "Tests/TestAssetSandbox.h"
 #include "ToolsetRegistry/ToolCallExceptionHandler.h"
 #include "ToolsetRegistry/ToolsetLibrary.h"
@@ -2034,6 +2035,35 @@ void FBlueprintToolsetSpec::Define()
 			TestFalse(TEXT("the probe reports the node's pins"), Info.InputPins.IsEmpty());
 			TestEqual(TEXT("the probe leaves the undo buffer as it was"), GEditor->Trans->GetQueueLength(), QueueBefore);
 			GEditor->ResetTransaction(FText::FromString(TEXT("BlueprintToolsetProbeUndoTest")));
+		});
+
+		It(TEXT("GetNodeTypePins refuses while a worker is saving the Blueprint's package"), [this]()
+		{
+			UBlueprint* Blueprint = CreateActorBlueprint();
+			UEdGraph* Graph = EventGraph(Blueprint);
+			const int32 NodesBefore = Graph->Nodes.Num();
+			FString Error;
+			{
+				// A worker's save marks the package, but not this thread, as saving.
+				Blueprint->GetPackage()->SetPackageFlags(PKG_IsSaving);
+				ON_SCOPE_EXIT { Blueprint->GetPackage()->ClearPackageFlags(PKG_IsSaving); };
+				Error = CaptureError([Graph]() { UBlueprintToolset::GetNodeTypePins(Graph, TEXT("KismetSystemLibrary.PrintString")); });
+			}
+			TestTrue(FString::Printf(TEXT("says a package is saving (got: %s)"), *Error), Error.Contains(TEXT("while a package is saving")));
+			TestEqual(TEXT("creates no node"), Graph->Nodes.Num(), NodesBefore);
+		});
+
+		It(TEXT("GetNodeTypePins refuses while another package is saving"), [this]()
+		{
+			UEdGraph* Graph = EventGraph(CreateActorBlueprint());
+			const int32 NodesBefore = Graph->Nodes.Num();
+			FString Error;
+			{
+				const UE::Automation::FScopedFakePackageSave FakeSave;
+				Error = CaptureError([Graph]() { UBlueprintToolset::GetNodeTypePins(Graph, TEXT("KismetSystemLibrary.PrintString")); });
+			}
+			TestTrue(FString::Printf(TEXT("says a package is saving (got: %s)"), *Error), Error.Contains(TEXT("while a package is saving")));
+			TestEqual(TEXT("creates no node"), Graph->Nodes.Num(), NodesBefore);
 		});
 
 		It(TEXT("GetNodeTypePins refuses the toolset-only palette prefixes, naming what to use instead"), [this]()

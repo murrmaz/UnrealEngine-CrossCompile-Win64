@@ -171,9 +171,16 @@ namespace VerseContentBrowser
 
 		/**
 		 * Returns true if PackagePath, such as /MyPlugin/Maps, or a folder below it holds an asset which can get an extra item: an asset
-		 * which is not a redirector, not inside another asset, and not linked to a Verse definition
+		 * which is not a redirector, not inside another asset, and not linked to a Verse definition. With a VersePath, such as
+		 * /MyGame/Maps, the asset counts only when its item is below that Verse path, with its case
 		 */
-		bool HasAssetForItem(FStringView PackagePath) const;
+		bool HasAssetForItem(FStringView PackagePath, FStringView VersePath = FStringView()) const;
+
+		/**
+		 * Returns true if a plugin holds an asset which can get an extra item at VersePath, such as /MyGame/Maps, or below it, as
+		 * HasAssetForItem tests the folder of each plugin at VersePath
+		 */
+		bool HasAssetForItemAtVersePath(FStringView VersePath) const;
 
 		/**
 		 * Returns the name of the virtual module of Domain: the name of the shown virtual module, else the first of the spellings of the
@@ -311,6 +318,9 @@ namespace VerseContentBrowser
 
 		/** Returns the assets of the links to Verse definitions which are not resolved yet */
 		TSet<FSoftObjectPath> FindPendingAssetPaths() const;
+
+		/** HasAssetForItem with PendingAssetPaths from FindPendingAssetPaths */
+		bool HasAssetForItem(FStringView PackagePath, FStringView VersePath, const TSet<FSoftObjectPath>& PendingAssetPaths) const;
 
 		UE::Editor::DataStorage::ICoreProvider& Storage;
 

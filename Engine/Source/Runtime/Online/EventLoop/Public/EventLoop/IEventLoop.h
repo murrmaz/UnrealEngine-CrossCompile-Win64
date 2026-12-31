@@ -34,8 +34,15 @@ public:
 	virtual bool Init() = 0;
 
 	/**
-	 * Signals a shutdown request to the event loop. May be signaled from any thread.
-	 * Once called, RunOnce will return false after completing its current iteration.
+	 * Requests shutdown of the event loop. May be called from any thread.
+	 *
+	 * Shutdown completes inside the next call to RunOnce, which runs one last iteration, shuts down the IO
+	 * manager, calls every OnShutdownComplete on the thread running the loop and returns false. A request
+	 * made after shutdown has completed calls OnShutdownComplete immediately on the calling thread.
+	 *
+	 * A loop must always be shut down before it is destroyed: call RequestShutdown, then keep calling
+	 * RunOnce until it returns false (Run does this). Never destroy a loop whose shutdown is pending. Its
+	 * IO manager would not be shut down and its callbacks would never be called.
 	 *
 	 * Thread safe.
 	 */
@@ -130,7 +137,7 @@ public:
 	 * NOT thread safe.
 	 * 
 	 * @param WaitTime Maximum amount of time to wait for events.
-	 * @return true if RunOnce should be called again.
+	 * @return true if RunOnce should be called again, false once shutdown has completed.
 	 */
 	virtual bool RunOnce(FTimespan WaitTime) = 0;
 

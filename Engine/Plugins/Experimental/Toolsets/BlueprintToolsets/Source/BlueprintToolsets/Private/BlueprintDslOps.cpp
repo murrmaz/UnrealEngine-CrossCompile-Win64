@@ -1277,6 +1277,12 @@ namespace UE::GraphDsl::BlueprintDsl
 			Result.Error = TEXT("Node is invalid.");
 			return Result;
 		}
+		// Dynamic pins are counted against a probed node, so refuse before the reset changes anything.
+		Result.Error = UE::BlueprintToolsets::ProbeRefusal(*Node);
+		if (!Result.Error.IsEmpty())
+		{
+			return Result;
+		}
 		Node->Modify();
 		const UEdGraphSchema_K2* Schema = GetDefault<UEdGraphSchema_K2>();
 		// Recombining reallocates pins, so each pass looks for a split top-level pin afresh.
@@ -1408,6 +1414,12 @@ namespace UE::GraphDsl::BlueprintDsl
 		const bool bCastForm = Kind == EBpMemberOpKind::Cast || Kind == EBpMemberOpKind::ClassCast;
 		if (!bCastForm || !CastNode || !Blueprint || !CastNode->TargetType)
 		{
+			return Result;
+		}
+		Result.Error = UE::BlueprintToolsets::ProbeRefusal(*Blueprint);
+		if (!Result.Error.IsEmpty())
+		{
+			Result.bSuccess = false;
 			return Result;
 		}
 		// The class the form names, read off the node it would create; the probe scope removes that node again.
@@ -2364,6 +2376,12 @@ namespace UE::GraphDsl::BlueprintDsl
 					return Result;
 				}
 			}
+		}
+		Result.Error = UE::BlueprintToolsets::ProbeRefusal(*Blueprint);
+		if (!Result.Error.IsEmpty())
+		{
+			Result.bProbeRefused = true;
+			return Result;
 		}
 		UE::BlueprintToolsets::FBlueprintProbeScope ProbeScope(*Blueprint);
 		FString Error;

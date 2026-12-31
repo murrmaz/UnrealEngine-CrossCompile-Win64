@@ -44,6 +44,8 @@ private:
 
 	/** Zero, which no registry epoch matches, until the first lookup. */
 	mutable std::atomic<uint64> Packed = 0;
+
+	static_assert(std::atomic<uint64>::is_always_lock_free, "A cache-word lookup must take no lock.");
 };
 
 } // UE::Online::Trace

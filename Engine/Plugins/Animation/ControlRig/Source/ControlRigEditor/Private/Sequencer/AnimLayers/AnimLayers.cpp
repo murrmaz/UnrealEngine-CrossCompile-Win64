@@ -631,10 +631,19 @@ bool UAnimLayer::AddSelectedInSequencer()
 		UE::ControlRigEditor::Scripting::RaiseErrorIfScripted(TEXT("AddSelectedInSequencer: Nothing is selected in Sequencer"));
 		return false;
 	}
+	return AddControlsAndObjects(SequencerPtr.Get(), SelectedCRs, SelectedBoundObjects);
+}
+
+bool UAnimLayer::AddControlsAndObjects(ISequencer* SequencerPtr, const TArray<UE::AIE::FControlRigAndControlsAndTrack>& InControlRigs, const TArray<UE::AIE::FObjectAndTrack>& InObjects)
+{
+	using namespace UE::AIE;
+
+	//the transaction can deselect control rigs, so every caller gets back the editor and control selection it had
+	const UE::ControlRig::FSaveScopedControlRigSelection SaveScopedControlRigSelection(SequencerPtr ? SequencerPtr->AsWeak() : TWeakPtr<ISequencer>());
 	bool bAddedSomething = false;
 	const FScopedTransaction Transaction(LOCTEXT("AddSelectedAnimLayer_Transaction", "Add Selected"),!GIsTransacting);
 	Modify();
-	for (FControlRigAndControlsAndTrack& CRControls : SelectedCRs)
+	for (const FControlRigAndControlsAndTrack& CRControls : InControlRigs)
 	{
 		if (FAnimLayerItem* ExistingAnimLayerItem = AnimLayerItems.Find(CRControls.ControlRig))
 		{
@@ -642,7 +651,7 @@ bool UAnimLayer::AddSelectedInSequencer()
 			{
 				if (UMovieSceneControlRigParameterSection* CRSection = Cast<UMovieSceneControlRigParameterSection>(SectionItem.Section))
 				{
-					for (FName& ControlName : CRControls.Controls)
+					for (const FName& ControlName : CRControls.Controls)
 					{
 						if (SectionItem.AnimLayerSet.Names.Contains(ControlName) == false)
 						{
@@ -665,7 +674,7 @@ bool UAnimLayer::AddSelectedInSequencer()
 			FAnimLayerItem AnimLayerItem;
 			FAnimLayerSectionItem SectionItem;
 			SectionItem.AnimLayerSet.BoundObject = CRControls.ControlRig;
-			for (FName& ControlName : CRControls.Controls)
+			for (const FName& ControlName : CRControls.Controls)
 			{
 				FAnimLayerPropertyAndChannels Channels;
 				Channels.Name = ControlName;
@@ -683,14 +692,14 @@ bool UAnimLayer::AddSelectedInSequencer()
 				SectionItem.Section = NewSection;
 				AnimLayerItem.SectionItems.Add(SectionItem);
 				AnimLayerItems.Add(CRControls.ControlRig, AnimLayerItem);
-				UAnimLayers::SetUpSectionDefaults(SequencerPtr.Get(), this, CRControls.Track, NewSection,FloatChannel);
+				UAnimLayers::SetUpSectionDefaults(SequencerPtr, this, CRControls.Track, NewSection,FloatChannel);
 				UAnimLayers::SetUpControlRigSection(NewSection, CRControls.Controls);
 				bAddedSomething = true;
 			}
 		}
 	}
 
-	for (FObjectAndTrack& ObjectAndTrack : SelectedBoundObjects)
+	for (const FObjectAndTrack& ObjectAndTrack : InObjects)
 	{
 		FAnimLayerItem& AnimLayerItem = AnimLayerItems.FindOrAdd(ObjectAndTrack.BoundObject);
 		AnimLayerItem.SequencerGuid = ObjectAndTrack.SequencerGuid;
@@ -719,13 +728,13 @@ bool UAnimLayer::AddSelectedInSequencer()
 			}
 			SectionItem.Section = NewSection;
 			AnimLayerItem.SectionItems.Add(SectionItem);
-			UAnimLayers::SetUpSectionDefaults(SequencerPtr.Get(), this, ObjectAndTrack.Track, NewSection, FloatChannel);
+			UAnimLayers::SetUpSectionDefaults(SequencerPtr, this, ObjectAndTrack.Track, NewSection, FloatChannel);
 			bAddedSomething = true;
 		}
 	}
 	if (bAddedSomething)
 	{
-		if (UAnimLayers* AnimLayers = UAnimLayers::GetAnimLayers(SequencerPtr.Get()))
+		if (UAnimLayers* AnimLayers = UAnimLayers::GetAnimLayers(SequencerPtr))
 		{
 			AnimLayers->SetUpBaseLayerSections();
 		}
@@ -3721,10 +3730,34 @@ int32 UAnimLayers::AddAnimLayerFromSelection(ISequencer* SequencerPtr)
 {
 	using namespace UE::AIE;
 
-	int32 NewIndex = INDEX_NONE;
-	//wrap scoped transaction since it can deselect control rigs
+	//read before AddAnimLayer's scoped transaction, whose Modify and AddBaseLayer leave the selection as it is;
+	//the transaction can deselect control rigs, so their controls are selected again after it
 	TArray<FControlRigAndControlsAndTrack> SelectedCRs;
-	TArray<FObjectAndTrack> SelectedBoundObjects; 
+	TArray<FObjectAndTrack> SelectedBoundObjects;
+	FSequencerSelected::GetSelectedControlRigsAndBoundObjects(SequencerPtr, SelectedCRs, SelectedBoundObjects);
+	const int32 NewIndex = AddAnimLayer(SequencerPtr, SelectedCRs, SelectedBoundObjects);
+
+	for (FControlRigAndControlsAndTrack& CRControls : SelectedCRs)
+	{
+		for (const FName& Control : CRControls.Controls)
+		{
+			if (CRControls.ControlRig->IsControlSelected(Control) == false)
+			{
+				CRControls.ControlRig->SelectControl(Control, true);
+			}
+		}
+	}
+
+	return NewIndex;
+}
+
+int32 UAnimLayers::AddAnimLayer(ISequencer* SequencerPtr, const TArray<UE::AIE::FControlRigAndControlsAndTrack>& InControlRigs, const TArray<UE::AIE::FObjectAndTrack>& InObjects)
+{
+	using namespace UE::AIE;
+
+	//the transaction can deselect control rigs, so every caller gets back the editor and control selection it had
+	const UE::ControlRig::FSaveScopedControlRigSelection SaveScopedControlRigSelection(SequencerPtr ? SequencerPtr->AsWeak() : TWeakPtr<ISequencer>());
+	int32 NewIndex = INDEX_NONE;
 	{
 		const FScopedTransaction Transaction(LOCTEXT("AddAnimLayer_Transaction", "Add Anim Layer"), !GIsTransacting);
 		Modify();
@@ -3734,9 +3767,7 @@ int32 UAnimLayers::AddAnimLayerFromSelection(ISequencer* SequencerPtr)
 		}
 		UAnimLayer* AnimLayer = NewObject<UAnimLayer>(this, NAME_None, RF_Transactional);
 
-		FSequencerSelected::GetSelectedControlRigsAndBoundObjects(SequencerPtr, SelectedCRs, SelectedBoundObjects);
-
-		if (SelectedCRs.Num() <= 0 && SelectedBoundObjects.Num() <= 0)
+		if (InControlRigs.Num() <= 0 && InObjects.Num() <= 0)
 		{
 			FString LayerName = FString::Printf(TEXT("Empty Layer %d"), AnimLayers.Num());
 			FText LayerText;
@@ -3753,13 +3784,13 @@ int32 UAnimLayers::AddAnimLayerFromSelection(ISequencer* SequencerPtr)
 
 		bool bItemAdded = false;
 
-		for (FControlRigAndControlsAndTrack& CRControls : SelectedCRs)
+		for (const FControlRigAndControlsAndTrack& CRControls : InControlRigs)
 		{
 			Modify();
 			FAnimLayerItem AnimLayerItem;
 			FAnimLayerSectionItem SectionItem;
 			SectionItem.AnimLayerSet.BoundObject = CRControls.ControlRig;
-			for (FName& ControlName : CRControls.Controls)
+			for (const FName& ControlName : CRControls.Controls)
 			{
 				FAnimLayerPropertyAndChannels Channels;
 				Channels.Name = ControlName;
@@ -3791,7 +3822,7 @@ int32 UAnimLayers::AddAnimLayerFromSelection(ISequencer* SequencerPtr)
 
 			}
 		}
-		for (FObjectAndTrack& ObjectAndTrack : SelectedBoundObjects)
+		for (const FObjectAndTrack& ObjectAndTrack : InObjects)
 		{
 			Modify();
 
@@ -3849,17 +3880,6 @@ int32 UAnimLayers::AddAnimLayerFromSelection(ISequencer* SequencerPtr)
 			NewIndex = Index;
 			SetAnimLayerIndices(false /*bResetSectionOrders*/);
 			AnimLayerListChangedBroadcast();
-		}
-	}
-
-	for (FControlRigAndControlsAndTrack& CRControls : SelectedCRs)
-	{
-		for (const FName& Control : CRControls.Controls)
-		{
-			if (CRControls.ControlRig->IsControlSelected(Control) == false)
-			{
-				CRControls.ControlRig->SelectControl(Control, true);
-			}
 		}
 	}
 
@@ -4532,7 +4552,7 @@ void UAnimLayers::SetUpSectionDefaults(ISequencer* SequencerPtr, UAnimLayer* Lay
 	}
 }
 
-void UAnimLayers::SetUpControlRigSection(UMovieSceneControlRigParameterSection* ParameterSection, TArray<FName>& ControlNames)
+void UAnimLayers::SetUpControlRigSection(UMovieSceneControlRigParameterSection* ParameterSection, const TArray<FName>& ControlNames)
 {
 	if (ParameterSection)
 	{

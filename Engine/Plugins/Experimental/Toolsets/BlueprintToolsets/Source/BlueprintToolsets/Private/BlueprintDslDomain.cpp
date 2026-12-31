@@ -1776,7 +1776,9 @@ namespace UE::GraphDsl::BlueprintDsl
 		const FBlueprintDslNodeInfoResult Result = Ops.GetNodeTypePins(Graphs[0].Graph, NodeType);
 		if (!Result.bSuccess)
 		{
-			OutError = FGraphDslError::Make(ErrorCodes::UnknownNodeType, EGraphDslErrorKind::BadArgs, Result.Error);
+			OutError = Result.bProbeRefused
+				? FGraphDslError::Make(ErrorCodes::NodeCreateFailed, EGraphDslErrorKind::ApplyFailed, Result.Error)
+				: FGraphDslError::Make(ErrorCodes::UnknownNodeType, EGraphDslErrorKind::BadArgs, Result.Error);
 			return false;
 		}
 		// A Blueprint node's schema is its pins; there is no separate property surface.

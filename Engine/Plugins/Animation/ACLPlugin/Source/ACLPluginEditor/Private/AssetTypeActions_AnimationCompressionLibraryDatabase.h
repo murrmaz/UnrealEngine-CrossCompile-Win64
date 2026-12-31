@@ -12,7 +12,7 @@ class FAssetTypeActions_AnimationCompressionLibraryDatabase : public FAssetTypeA
 {
 public:
 	// IAssetTypeActions Implementation
-	virtual FText GetName() const override { return FText::FromString(TEXT("ACL Database")); }
+	virtual FText GetName() const override { return UAnimationCompressionLibraryDatabase::StaticClass()->GetDisplayNameText(); }
 	virtual FColor GetTypeColor() const override { return FColor(255, 255, 0); }
 	virtual UClass* GetSupportedClass() const override { return UAnimationCompressionLibraryDatabase::StaticClass(); }
 	virtual bool CanFilter() override { return true; }

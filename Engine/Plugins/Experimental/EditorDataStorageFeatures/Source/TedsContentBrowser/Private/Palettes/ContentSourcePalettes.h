@@ -151,6 +151,14 @@ namespace TedsContentBrowser::Private::Palettes
 		virtual bool OnItemDoubleClicked(UE::Editor::DataStorage::RowHandle Row) override;
 		virtual bool FillItemContextMenu(FMenuBuilder& MenuBuilder, TConstArrayView<UE::Editor::DataStorage::RowHandle> SelectedRows) override;
 		virtual bool GetDragAssetData(UE::Editor::DataStorage::RowHandle Row, FAssetData& OutAssetData) const override;
+		virtual bool CanRenameItem(UE::Editor::DataStorage::RowHandle InRow, const FString* InNewName, FText* OutError = nullptr) const override;
+		virtual TSharedRef<UE::Editor::ContentBrowser::FItemEditResult> RenameItem(UE::Editor::DataStorage::RowHandle InRow, const FString& InNewName) const override;
+		virtual bool CanDuplicateItem(UE::Editor::DataStorage::RowHandle InRow, const FString* InNewName, FText* OutError = nullptr) const override;
+		virtual TSharedRef<UE::Editor::ContentBrowser::FItemEditResult> BulkDuplicateItems(TConstArrayView<UE::Editor::DataStorage::RowHandle> InRows, TConstArrayView<FString> InNewNames) const override;
+		virtual bool CanDeleteItem(UE::Editor::DataStorage::RowHandle InRow, FText* OutError = nullptr) const override;
+		virtual TSharedRef<UE::Editor::ContentBrowser::FItemEditResult> BulkDeleteItems(TConstArrayView<UE::Editor::DataStorage::RowHandle> InRows) const override;
+		virtual bool CanCopyItem(UE::Editor::DataStorage::RowHandle InRow, UE::Editor::DataStorage::RowHandle InTargetLocation, FText* OutError = nullptr) const override;
+		virtual TSharedRef<UE::Editor::ContentBrowser::FItemEditResult> BulkCopyItems(TConstArrayView<UE::Editor::DataStorage::RowHandle> InRows, UE::Editor::DataStorage::RowHandle InTargetLocation) const override;
 		virtual FName GetSourceBarGroup() const override { return TEXT("Palettes"); }
 		virtual TOptional<FLinearColor> GetSourceBarColor() const override;
 		virtual bool HasCompactSourceBarButton() const override { return true; }

@@ -6,6 +6,10 @@
 #include "AssetRegistry/IAssetRegistry.h"
 #include "AssetRegistry/ARFilter.h"
 #include "UObject/AssetRegistryTagsContext.h"
+#include "ToolsetRegistry/ObjectAccess.h"
+#include "ToolsetRegistry/SoftObjectPathSafe.h"
+#include "UObject/GarbageCollection.h"
+#include "UObject/IsSavingPackageIgnoreScope.h"
 #include "UObject/Package.h"
 
 #include "NiagaraToolsetsSettings.h"
@@ -145,18 +149,29 @@ TArray<FAssetData> UNiagaraToolset_Assets::FindNiagaraScripts(
 	IAssetRegistry& AR = IAssetRegistry::GetChecked();
 	const FTopLevelAssetPath ScriptClass = UNiagaraScript::StaticClass()->GetClassPathName();
 
-	TArray<FAssetData> Found;
-	if (!FolderPath.IsEmpty())
+	// FIsSavingPackageIgnoreScope does not help while garbage collection holds the object hash lock.
+	if (IsGarbageCollectingAndLockingUObjectHashTables())
 	{
-		FARFilter Filter;
-		Filter.ClassPaths.Add(ScriptClass);
-		Filter.PackagePaths.Add(*FolderPath);
-		Filter.bRecursivePaths = bRecursive;
-		AR.GetAssets(Filter, Found);
+		Error(FText::FromString(UE::ToolsetRegistry::MakeUnsafeReadError(TEXT("Niagara scripts"), TEXT("listed"))));
+		return {};
 	}
-	else
+
+	TArray<FAssetData> Found;
 	{
-		AR.GetAssetsByClass(ScriptClass, Found, /*bSearchSubClasses=*/false);
+		// The registry reads loaded assets with FindObject, which is banned during a package write; nothing found here is serialized.
+		UE::FIsSavingPackageIgnoreScope IsSavingPackageIgnoreScope;
+		if (!FolderPath.IsEmpty())
+		{
+			FARFilter Filter;
+			Filter.ClassPaths.Add(ScriptClass);
+			Filter.PackagePaths.Add(*FolderPath);
+			Filter.bRecursivePaths = bRecursive;
+			AR.GetAssets(Filter, Found);
+		}
+		else
+		{
+			AR.GetAssetsByClass(ScriptClass, Found, /*bSearchSubClasses=*/false);
+		}
 	}
 
 	TSet<FString> AllowedUsages;
@@ -256,8 +271,19 @@ FNiagaraExt_ScriptDigest UNiagaraToolset_Assets::GetNiagaraScriptDigest(FString 
 		return Digest;
 	}
 
+	if (IsGarbageCollectingAndLockingUObjectHashTables())
+	{
+		Error(FText::FromString(UE::ToolsetRegistry::MakeUnsafeReadError(FString::Printf(TEXT("Script '%s'"), *ObjectPath), TEXT("looked up"))));
+		return Digest;
+	}
+
 	IAssetRegistry& AR = IAssetRegistry::GetChecked();
-	const FAssetData Asset = AR.GetAssetByObjectPath(FSoftObjectPath(ObjectPath));
+	FAssetData Asset;
+	{
+		// The registry reads loaded assets with FindObject, which is banned during a package write; nothing found here is serialized.
+		UE::FIsSavingPackageIgnoreScope IsSavingPackageIgnoreScope;
+		Asset = AR.GetAssetByObjectPath(FSoftObjectPath(ObjectPath));
+	}
 
 	if (!Asset.IsValid())
 	{

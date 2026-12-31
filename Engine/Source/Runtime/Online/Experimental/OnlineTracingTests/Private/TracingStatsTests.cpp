@@ -3,6 +3,8 @@
 
 #include "Containers/Array.h"
 #include "CoreTypes.h"
+#include "Misc/FeedbackContext.h"
+#include "Misc/OutputDeviceRedirector.h"
 #include "Misc/ScopeExit.h"
 #include "Algo/Count.h"
 #include "Online/Trace/CurrentSpanContext.h"
@@ -11,7 +13,6 @@
 #include "Online/Trace/SpanHandle.h"
 #include "Online/Trace/SpanPool.h"
 #include "Online/Trace/TracingSampling.h"
-#include "Misc/OutputDeviceRedirector.h"
 #include "Misc/StringOutputDevice.h"
 #include "Async/ManualResetEvent.h"
 #include "HAL/PlatformProcess.h"
@@ -152,6 +153,90 @@ TEST_CASE("Stats - a window closes at the first drain at or after its end on the
 	CHECK(Listener.Received[1].Stats.WindowPeakHeldSlots == 0);
 }
 
+TEST_CASE("Stats - a window closed while the wall clock cannot be read publishes no times, and the next window starts where it closed", "[OnlineTracing][Stats]")
+{
+	TestUtils::FSettableClock Clock;
+	TestUtils::FScopedPoolProvider Provider([&Clock](FTracingProviderConfig& Config)
+	{
+		Config.Clock = &Clock;
+		Config.StatsInterval = FTimespan::FromSeconds(10);
+	});
+	FStatsListener Listener(Provider.Get());
+	Provider.Pump();
+	Clock.AdvanceSeconds(10);
+	Clock.bWallFails = true;
+	const int64 ClosedAt = 1700000000000000000ll + static_cast<int64>(Clock.Cycles.load()) * 1000;
+	Provider.Pump();
+	REQUIRE(Listener.Received.Num() == 1);
+	CHECK(Listener.Received[0].Stats.WindowStartUnixNanoseconds == 0);
+	CHECK(Listener.Received[0].Stats.WindowEndUnixNanoseconds == 0);
+	Clock.bWallFails = false;
+	Clock.AdvanceSeconds(10);
+	Provider.Pump();
+	REQUIRE(Listener.Received.Num() == 2);
+	CHECK(Listener.Received[1].Stats.WindowStartUnixNanoseconds == ClosedAt);
+	CHECK(Listener.Received[1].Stats.WindowEndUnixNanoseconds == Clock.GetUnixNanoseconds());
+}
+TEST_CASE("Stats - an output device that starts a span from the drain's first_drop line records nothing, as code the drain calls never does", "[OnlineTracing][Stats]")
+{
+	// Warnings reach GWarn here, as the test runner sets it, so the device stands in for it and passes every line on.
+	struct FSpanStartingDevice final : FFeedbackContext
+	{
+		explicit FSpanStartingDevice(FFeedbackContext* const InPrevious)
+			: Previous(InPrevious)
+		{
+		}
+
+		virtual void Serialize(const TCHAR* const Text, const ELogVerbosity::Type Verbosity, const FName& Category) override
+		{
+			Note(FStringView(Text));
+			if (Previous)
+			{
+				Previous->Serialize(Text, Verbosity, Category);
+			}
+		}
+
+		virtual void SerializeRecord(const UE::FLogRecord& Record) override
+		{
+			TUtf8StringBuilder<256> Text;
+			Record.FormatMessageTo(Text);
+			Note(FString(Text.ToView()));
+			if (Previous)
+			{
+				Previous->SerializeRecord(Record);
+			}
+		}
+
+		void Note(const FStringView Text)
+		{
+			if (Text.Contains(TEXT("first_drop")))
+			{
+				++NumStarted;
+				StartSpan(OnlineTracingTestScope, "Stats.FromLogLine", { .Parent = FSpanParent::Root() }).End();
+			}
+		}
+
+		FFeedbackContext* const Previous;
+		int32 NumStarted = 0;
+	};
+	TestUtils::FScopedPoolProvider Provider(/*MaxLiveSpans*/ 1);
+	FFeedbackContext* const Previous = GWarn;
+	FSpanStartingDevice Device(Previous);
+	GWarn = &Device;
+	ON_SCOPE_EXIT
+	{
+		GWarn = Previous;
+	};
+	{
+		FOwnedSpan Held = StartStatsRoot("Stats.Held");
+		StartStatsRoot().End();
+		Provider.Pump();
+	}
+	GLog->Flush();
+	REQUIRE(Device.NumStarted == 1);
+	CHECK(Provider.Get().GetCounterTotals().Get(ETracingCounter::Suppressed) == 1);
+	Provider.Pump();
+}
 TEST_CASE("Stats - the histogram counts closed windows by their peak share of the pool, and any full-pool drop as full", "[OnlineTracing][Stats]")
 {
 	TestUtils::FSettableClock Clock;
@@ -521,20 +606,6 @@ TEST_CASE("Stats - each warned cause gets one first-drop line per provider from 
 				StartStatsRoot().End();
 				StartStatsRoot().End();
 			} },
-		{ TEXT("SpanRoomCut"), [](FTracingProviderConfig& Config) { Config.Boot.MaxValueBytesPerSpan = 2; },
-			[](TestUtils::FScopedPoolProvider& Provider, TArray<FOwnedSpan>& Held)
-			{
-				FOwnedSpan Span = StartStatsRoot();
-				UE_ONLINE_TRACE_SET_ATTR(Span, StatsNote, "longer than two");
-				UE_ONLINE_TRACE_SET_ATTR(Span, StatsNote, "longer than two");
-			} },
-		{ TEXT("ByteCapCut"), [](FTracingProviderConfig& Config) {},
-			[](TestUtils::FScopedPoolProvider& Provider, TArray<FOwnedSpan>& Held)
-			{
-				FOwnedSpan Span = StartStatsRoot();
-				UE_ONLINE_TRACE_SET_ATTR(Span, StatsCapped, "longer than four");
-				UE_ONLINE_TRACE_SET_ATTR(Span, StatsCapped, "longer than four");
-			} },
 		{ TEXT("BacklogFreed"), [&Never](FTracingProviderConfig& Config)
 			{
 				Config.Boot.MaxLiveSpans = 4;
@@ -574,6 +645,22 @@ TEST_CASE("Stats - each warned cause gets one first-drop line per provider from 
 			}
 		}
 	}
+}
+
+TEST_CASE("Stats - a value cut by its key's cap or the span's room is counted, never warned as a drop", "[OnlineTracing][Stats][Counters]")
+{
+	TestUtils::FScopedPoolProvider Provider([](FTracingProviderConfig& Config) { Config.Boot.MaxValueBytesPerSpan = 8; });
+	TestUtils::FScopedWarningCapture Warnings;
+	{
+		FOwnedSpan Span = StartStatsRoot();
+		UE_ONLINE_TRACE_SET_ATTR(Span, StatsCapped, "longer than four");
+		UE_ONLINE_TRACE_SET_ATTR(Span, StatsNote, "longer than two");
+	}
+	Provider.Pump();
+	const FTracingCounterTotals Totals = Provider.Get().GetCounterTotals();
+	CHECK(Totals.Get(ETracingCounter::ByteCapCut) == 1);
+	CHECK(Totals.Get(ETracingCounter::SpanRoomCut) == 1);
+	CHECK(Warnings.GetLines().IsEmpty());
 }
 
 TEST_CASE("Stats - expected outcomes are counted and never logged: not sampled, a parent not recording, suppression, refused keeps and fork discards", "[OnlineTracing][Stats][Counters]")
@@ -812,6 +899,33 @@ TEST_CASE("Stats - a wall clock that steps back never ends a window before it st
 	const FTracingStats& Second = Listener.Received[1].Stats;
 	CHECK(Second.WindowStartUnixNanoseconds == First.WindowEndUnixNanoseconds);
 	CHECK(Second.WindowEndUnixNanoseconds >= Second.WindowStartUnixNanoseconds);
+}
+
+TEST_CASE("Stats - after a window with no times the next never starts before the last window with times ended, though the anchor predates a wall step", "[OnlineTracing][Stats][Time]")
+{
+	FSteppedClock Clock;
+	TestUtils::FScopedPoolProvider Provider([&Clock](FTracingProviderConfig& Config) { Config.Clock = &Clock; });
+	FStatsListener Listener(Provider.Get());
+	// Anchors the drain's clock; nothing re-syncs it after.
+	Provider.Pump();
+	const auto Summarize = [&Clock, &Provider](const int64 UnixNanoseconds)
+	{
+		Clock.Cycles += 1000;
+		Clock.UnixNanoseconds = UnixNanoseconds;
+		FTracingProviderTestAccess::RequestStatsSummary(Provider.Get(), ETracingStatsReason::ConfigChange, /*bWake*/ false);
+		Provider.Pump();
+	};
+	// The wall clock steps an hour ahead of the anchor, then one read fails.
+	const int64 Stepped = Clock.UnixNanoseconds + 3600ll * 1000000000ll;
+	Summarize(Stepped);
+	Summarize(-1);
+	Summarize(Stepped + 200000);
+	REQUIRE(Listener.Received.Num() == 3);
+	const FTracingStats& First = Listener.Received[0].Stats;
+	const FTracingStats& Third = Listener.Received[2].Stats;
+	CHECK(Listener.Received[1].Stats.WindowEndUnixNanoseconds == 0);
+	CHECK(Third.WindowStartUnixNanoseconds >= First.WindowEndUnixNanoseconds);
+	CHECK(Third.WindowEndUnixNanoseconds >= Third.WindowStartUnixNanoseconds);
 }
 
 TEST_CASE("Stats - the first window's start converts through the drain's anchor, so a suspend the counter stopped through does not move it", "[OnlineTracing][Stats][Time]")

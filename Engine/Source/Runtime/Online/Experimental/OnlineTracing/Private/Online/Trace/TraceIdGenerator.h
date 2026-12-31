@@ -9,9 +9,15 @@ namespace UE::Online::Trace
 {
 
 /**
- * A per-thread source of ids: SplitMix64, a bijection of a counter, so it repeats no value in 2^64 draws; ids need no
- * cryptographic strength. Reseeds before its next id once the process epoch has moved, as in a forked child.
+ * A per-thread source of ids: SplitMix64, a bijection of a counter, so it repeats no nonzero value within one period;
+ * ids need no cryptographic strength. Reseeds before its next id once the process epoch has moved, as in a forked
+ * child.
  */
+#if UE_ONLINE_TRACING_TEST_SEAMS
+/** Defined only by tests; nothing else may define it. */
+struct FTraceIdGeneratorTestAccess;
+#endif
+
 class FTraceIdGenerator
 {
 public:
@@ -32,7 +38,11 @@ public:
 	}
 
 private:
-	uint64 State = 0;
+#if UE_ONLINE_TRACING_TEST_SEAMS
+	friend FTraceIdGeneratorTestAccess;
+#endif
+
+	uint64 Counter = 0;
 	uint32 SeededEpoch = 0;
 	bool bSeeded = false;
 };

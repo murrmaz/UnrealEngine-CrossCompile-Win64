@@ -16,6 +16,7 @@
 #include "Online/Trace/TracingInstaller.h"
 #include "Online/Trace/TracingProvider.h"
 #include "SpanPoolTestUtils.h"
+#include "Templates/UniquePtr.h"
 #include "TestHarness.h"
 
 #include <atomic>
@@ -122,9 +123,10 @@ namespace TestUtils
 class FTestInstallHost final : public ITracingInstallHost
 {
 public:
-	/** The volume caps at their tops, since tests start roots in bursts. */
+	/** Enabled in every build, and the volume caps at their tops, since tests start roots in bursts. */
 	FTestInstallHost()
 	{
+		BootConfig.bEnabled = true;
 		BootConfig.MaxSampledRootsPerSecond = FTracingBootConfig::SampledPerSecondRange.Max;
 		BootConfig.MaxRemoteSampledSpansPerSecond = FTracingBootConfig::SampledPerSecondRange.Max;
 	}
@@ -138,6 +140,11 @@ public:
 	{
 		Calls.Add(TEXT("ReadBootConfig"));
 		return BootConfig;
+	}
+
+	virtual void NoteBootConfigRead(const FTracingBootConfig& Read) override
+	{
+		Calls.Add(TEXT("NoteBootConfigRead"));
 	}
 
 	virtual ETracingTarget GetTarget() const override
@@ -206,7 +213,7 @@ public:
 		return !FailingModules.Contains(ModuleName);
 	}
 
-	/** Keeps the call for the test to run, as the engine's ticker would on the next frame. */
+	/** Keeps the call for the test to run, as the module-loaded notification would. */
 	virtual void Defer(TFunction<void()>&& Callback) override
 	{
 		++NumDeferred;
@@ -372,6 +379,12 @@ public:
 		if (FTracingProvider* const Provider = Installer.GetProvider())
 		{
 			DrainAndCheckEmpty(*Provider, "An install test freed its provider while a span was still live.");
+			if (Provider->GetNumLiveSpans() != 0)
+			{
+				// Leaked on purpose, with the host whose registry it reads: a handle may still point at it.
+				static_cast<void>(OwnedHost.Release());
+				return;
+			}
 		}
 		FTracingInstallerTestAccess::FreeProvider(Installer);
 	}
@@ -414,7 +427,13 @@ public:
 
 	/** Takes the drain's first-drop Warnings, as the pool helper does; declared first, so it outlives the install. */
 	FScopedWarningCapture FirstDrops{ FirstDropWarningText };
-	FTestInstallHost Host;
+
+private:
+	/** On the heap, so a provider leaked on purpose keeps the registry it reads. */
+	TUniquePtr<FTestInstallHost> OwnedHost = MakeUnique<FTestInstallHost>();
+
+public:
+	FTestInstallHost& Host = *OwnedHost;
 	FTracingInstaller Installer{ Host };
 
 private:

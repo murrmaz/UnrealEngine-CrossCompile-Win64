@@ -50,6 +50,7 @@ public:
 			ensureMsgf(false, TEXT("Trace scope %s is registered twice; the second registration is refused."), *FString(Scope.GetName()));
 			return false;
 		}
+		// Reported, not refused: a scope named like another, in any case, stays a second scope with its own quota.
 		ensureMsgf(!bNameTaken, TEXT("Another listed trace scope is already named %s; providers and configuration cannot tell the two apart."), *FString(Scope.GetName()));
 		return true;
 	}

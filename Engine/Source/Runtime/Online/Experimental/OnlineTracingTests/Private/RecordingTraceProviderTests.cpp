@@ -372,7 +372,7 @@ TEST_CASE_METHOD(FScopedTestTraceProvider, "Recorder - Ok is final, Unset is ign
 	SECTION("An error code is copied.")
 	{
 		ANSICHAR Code[] = "recorder.copied";
-		UE_ONLINE_TRACE_SET_ERROR(Span, Code);
+		WriteStatus(Span, ESpanStatus::Error, FAnsiStringView(Code, UE_ARRAY_COUNT(Code) - 1));
 		Code[0] = 'X';
 		CHECK(IsText(Recorded->ErrorCode, TEXT("recorder.copied")));
 	}
@@ -522,7 +522,7 @@ TEST_CASE_METHOD(FScopedTestTraceProvider, "Recorder - an End() on another threa
 	const FSpanHandle Handle = Span.GetHandle();
 	REQUIRE(Span.IsRecording());
 
-	// IsRecording reads the span's state without the recorder's lock, so an End() from another thread must show.
+	// Once the other thread has ended the span and been joined, the owner reads it ended.
 	TestUtils::RunOnOtherThread([Handle]()
 	{
 		Handle.End();
@@ -1230,7 +1230,7 @@ TEST_CASE("Recorder - a recorder that is not installed changes no scope", "[Onli
 	CHECK(Installed.GetNumAsked() == NumAskedAtInstall);
 }
 
-TEST_CASE("Recorder - a recorder destroyed while installed is refused", "[OnlineTracing][Recorder]")
+TEST_CASE("Recorder - a recorder destroyed while installed is reported", "[OnlineTracing][Recorder]")
 {
 	REQUIRE(GetTraceProvider() == nullptr);
 	TOptional<FRecordingTraceProvider> Recorder;
@@ -1315,7 +1315,7 @@ TEST_CASE_METHOD(FScopedTestTraceProvider, "Recorder - keeps its own copy of eve
 		FOwnedSpan Span = StartSpan(OnlineTracingTestScope, "Recorder.Copied");
 		UE_ONLINE_TRACE_SET_ATTR(Span, TestAttributes::Count, 1);
 		UE_ONLINE_TRACE_ADD_EVENT(Span, "recorder.copied.event");
-		UE_ONLINE_TRACE_SET_ERROR(Span, Code);
+		WriteStatus(Span, ESpanStatus::Error, FAnsiStringView(Code, UE_ARRAY_COUNT(Code) - 1));
 	}
 	// The caller's text changes once the call returns; what was recorded does not.
 	Code[0] = 'X';

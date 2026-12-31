@@ -18,20 +18,17 @@ inline namespace UE_ONLINE_TRACE_ENABLED_NAMESPACE
 {
 
 /**
- * Makes a span or context current on this thread until it leaves scope, then restores what was current before. It
- * neither keeps the span alive nor ends it. Activations nest; create and destroy them on one thread, in strict
- * nesting: in builds with ensures, one that ends out of order or on another thread fails an ensure. Activating an
- * invalid context leaves nothing current, so spans started inside begin new traces.
+ * Makes a span or context current on this thread until it leaves scope, then restores what was current before; it
+ * neither keeps the span alive nor ends it. Create and destroy activations on one thread, in strict nesting: one
+ * destroyed on another thread restores nothing, and fails an ensure, as one ended out of order does.
  */
 class FSpanActivation
 {
 public:
 	[[nodiscard]] explicit FSpanActivation(const FSpanContext& Context)
-#if UE_ONLINE_TRACING_ENABLED && DO_ENSURE
+#if UE_ONLINE_TRACING_ENABLED
 		: ActivatedContext(Context)
 		, PreviousContext(Private::BeginActivation(Context, Record))
-#elif UE_ONLINE_TRACING_ENABLED
-		: PreviousContext(Private::ExchangeCurrentSpanContext(Context))
 #endif
 	{
 	}
@@ -60,16 +57,16 @@ public:
 
 	~FSpanActivation()
 	{
-#if UE_ONLINE_TRACING_ENABLED && DO_ENSURE
+#if UE_ONLINE_TRACING_ENABLED
 		Private::EndActivation(PreviousContext, ActivatedContext, Record);
-#elif UE_ONLINE_TRACING_ENABLED
-		Private::ExchangeCurrentSpanContext(PreviousContext);
 #endif
 	}
 
 private:
-#if UE_ONLINE_TRACING_ENABLED && DO_ENSURE
-	/** Where and how deep this activation was made, checked when it ends; declared first, as PreviousContext's initializer fills it. */
+#if UE_ONLINE_TRACING_ENABLED
+	/**
+	 * Where this activation was made, checked when it ends; declared first, as PreviousContext's initializer fills it.
+	 */
 	Private::FActivationRecord Record;
 	/** What this activation made current, named in the report when it ends out of order or on another thread. */
 	FSpanContext ActivatedContext;

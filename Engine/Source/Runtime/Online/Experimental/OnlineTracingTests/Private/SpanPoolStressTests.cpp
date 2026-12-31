@@ -11,6 +11,7 @@
 #include "HAL/PlatformProcess.h"
 #include "HAL/PlatformTime.h"
 #include "HAL/UnrealMemory.h"
+#include "Misc/OutputDeviceRedirector.h"
 #include "Online/Trace/OnlineTracingMacros.h"
 #include "Online/Trace/Span.h"
 #include "Online/Trace/SpanContext.h"
@@ -132,6 +133,8 @@ static void RunProducerStress(const EStressDrain Drain, const float SampleRate =
 	TArray<uint64> Recorded[NumProducers];
 	std::atomic<int32> NumStarted = 0;
 	std::atomic<int32> NumProducing = NumProducers;
+	std::atomic<bool> bShutdownReturned = false;
+	std::atomic<int32> NumRecordedAfter = 0;
 	std::atomic<int32> NumPumps = 0;
 	std::atomic<int32> NumNotRecorded = 0;
 	// Spans their decision dropped: a root the rate's sampler says no to, and every child of a root not recorded.
@@ -417,14 +420,16 @@ TEST_CASE("Span pool stress - writes and ends through stale handles on other thr
 	CHECK(Provider.Get().GetNumPendingSpans() == 0);
 }
 
-TEST_CASE("Span pool stress - shutdown while producers write and a thread pumps: every span recorded before it drains once, and the pool ends empty", "[OnlineTracing][SpanPool][Threads]")
+TEST_CASE("Span pool stress - shutdown while producers write, after a thread pumped beside them: every span recorded before it drains once, and the pool ends empty", "[OnlineTracing][SpanPool][Threads]")
 {
 	if (!FPlatformProcess::SupportsMultithreading())
 	{
 		SKIP("This platform runs no other threads.");
 	}
 	constexpr int32 NumProducers = 4;
-	constexpr int32 NumRootsPerProducer = 4000;
+	// Started before the shutdown, then by each producer after it returns.
+	constexpr int32 NumRootsBefore = 8000;
+	constexpr int32 NumRootsAfter = 100;
 	constexpr int32 NumSlots = 64;
 	TestUtils::FScopedTracingInstall Install;
 	Install.Host.BootConfig.MaxLiveSpans = NumSlots;
@@ -439,34 +444,44 @@ TEST_CASE("Span pool stress - shutdown while producers write and a thread pumps:
 	TArray<uint64> Recorded[NumProducers];
 	std::atomic<int32> NumStarted = 0;
 	std::atomic<int32> NumProducing = NumProducers;
+	std::atomic<bool> bShutdownReturned = false;
+	std::atomic<int32> NumStartedAfter = 0;
+	std::atomic<int32> NumRecordedAfter = 0;
 	std::atomic<bool> bTimedOut = false;
+	std::atomic<bool> bStopPumping = false;
 	const double GiveUpAt = FPlatformTime::Seconds() + TestUtils::MaxWait.GetTotalSeconds();
 	TestUtils::FStartBarrier Barrier(NumProducers + 1);
 	{
 		TArray<TestUtils::FJoinedThread> Threads;
 		for (int32 Producer = 0; Producer < NumProducers; ++Producer)
 		{
-			Threads.Emplace([&Barrier, &Recorded, &NumStarted, &NumProducing, Producer]()
+			Threads.Emplace([&Barrier, &Recorded, &NumStarted, &NumProducing, &bShutdownReturned, &NumStartedAfter, &NumRecordedAfter, Producer, GiveUpAt]()
 			{
 				Barrier.Arrive();
-				for (int32 Index = 0; Index < NumRootsPerProducer; ++Index)
+				// Until the shutdown returns, so it always runs while every producer writes.
+				int32 NumAfter = 0;
+				for (int32 Index = 0; NumAfter < NumRootsAfter && FPlatformTime::Seconds() < GiveUpAt; ++Index)
 				{
+					const bool bAfterShutdown = bShutdownReturned.load();
+					NumAfter += bAfterShutdown ? 1 : 0;
 					FOwnedSpan Root = StartSpan(OnlineTracingTestScope, "Stress.Shutdown", { .Parent = FSpanParent::Root() });
 					UE_ONLINE_TRACE_SET_ATTR(Root, TestAttributes::Count, Index);
 					UE_ONLINE_TRACE_ADD_EVENT(Root, "stress.shutdown_event");
 					if (Root.IsRecording())
 					{
 						Recorded[Producer].Add(GetKey(Root.GetContext().GetSpanId()));
+						NumRecordedAfter.fetch_add(bAfterShutdown ? 1 : 0);
 					}
 					NumStarted.fetch_add(1);
 				}
+				NumStartedAfter.fetch_add(NumAfter);
 				NumProducing.fetch_sub(1);
 			});
 		}
-		Threads.Emplace([&Barrier, &Provider, &NumProducing, &bTimedOut, GiveUpAt]()
+		TestUtils::FJoinedThread Pumper([&Barrier, &Provider, &NumProducing, &bTimedOut, &bStopPumping, GiveUpAt]()
 		{
 			Barrier.Arrive();
-			while (NumProducing.load() > 0)
+			while (NumProducing.load() > 0 && !bStopPumping.load())
 			{
 				if (FPlatformTime::Seconds() > GiveUpAt)
 				{
@@ -477,12 +492,27 @@ TEST_CASE("Span pool stress - shutdown while producers write and a thread pumps:
 				FPlatformProcess::Yield();
 			}
 		});
-		// Midway, the installer shuts down: it latches the provider and refreshes every scope while spans run.
-		while (NumStarted.load() < NumProducers * NumRootsPerProducer / 2 && NumProducing.load() > 0 && FPlatformTime::Seconds() < GiveUpAt)
+		// The installer shuts down while spans run: it latches the provider and refreshes every scope.
+		while (NumStarted.load() < NumRootsBefore && FPlatformTime::Seconds() < GiveUpAt)
 		{
 			FPlatformProcess::Yield();
 		}
+		// Stopped first: a thread pumping in a tight loop can hold the drain lock past a shutdown drain's bounded wait.
+		bStopPumping.store(true);
+		Pumper.Join();
+		// More spans wait than the producers can have live, so the count after the shutdown shows its drains took them.
+		CHECK(TestUtils::WaitUntil([&Provider]()
+		{
+			return Provider.GetNumPendingSpans() > static_cast<uint32>(NumProducers);
+		}));
+		const int32 NumProducingAtShutdown = NumProducing.load();
+		TestUtils::FScopedWarningCapture Warnings;
 		Install.Installer.Shutdown();
+		bShutdownReturned.store(true);
+		CHECK(NumProducingAtShutdown == NumProducers);
+		GLog->Flush();
+		CHECK(FTracingInstallerTestAccess::GetNumSkippedShutdownDrains(Install.Installer) == 0);
+		CHECK(Warnings.CountLinesWith(TEXT("[Installer][shutdown_drain_skipped]")) == 0);
 		for (TestUtils::FJoinedThread& Thread : Threads)
 		{
 			Thread.Join();
@@ -491,6 +521,11 @@ TEST_CASE("Span pool stress - shutdown while producers write and a thread pumps:
 	REQUIRE(Barrier.AllArrived());
 	CHECK_FALSE(bTimedOut);
 	CHECK(Provider.IsShutDown());
+	CHECK(NumStartedAfter.load() == NumProducers * NumRootsAfter);
+	CHECK(NumRecordedAfter.load() == 0);
+	// The shutdown's last drain took every span that had ended, leaving at most the one each producer had live; and as no
+	// drain runs after it, a slot free here means no later start was refused for want of one.
+	CHECK(Provider.GetNumPendingSpans() <= static_cast<uint32>(NumProducers));
 	FTracingProviderTestAccess::Pump(Provider);
 
 	TArray<uint64> AllRecorded;

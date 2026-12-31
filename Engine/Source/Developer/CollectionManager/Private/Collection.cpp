@@ -25,6 +25,8 @@
 #include "AssetRegistry/AssetData.h"
 #include "AssetRegistry/IAssetRegistry.h"
 #include "Interfaces/IPluginManager.h"
+#include "UObject/Package.h"
+#include "UObject/UObjectHash.h"
 #include "VerseVM/VVMVerseClass.h"
 #include "Misc/AssetRegistryInterface.h"
 
@@ -78,12 +80,44 @@ bool FCollectionItemPath::IsValid() const
  * of VersePaths, or an invalid asset data for a Verse path with no asset. Each change from UAssetToolsImpl::FindAssetByVersePath has a
  * comment which starts with "Differs"
  */
-static TArray<FAssetData> FindAssetsByVersePaths(TConstArrayView<UE::Core::FVersePath> VersePaths, bool bIncludeOnlyOnDiskAssets = false, bool bSkipARFilteredAssets = true)
+static TArray<FAssetData> FindAssetsByVersePaths(TConstArrayView<UE::Core::FVersePath> VersePaths, const TSet<FSoftObjectPath>& DeletedObjectPaths, bool bIncludeOnlyOnDiskAssets = false, bool bSkipARFilteredAssets = true)
 {
 	TArray<FAssetData> AssetDatas;
 	AssetDatas.SetNum(VersePaths.Num());
 
 	const IAssetRegistry& AssetRegistry = IAssetRegistry::GetChecked();
+
+	// Differs: each deleted asset is skipped, so the search goes on to another asset at the same Verse path.
+	// The asset registry finds a deleted asset until its file goes, and its object stays in memory until a garbage collection.
+	// An editor delete empties the package of the asset, and clears the asset flags of the object after the delete events.
+	// A file deleted on disk leaves its object in memory as an asset, so only DeletedObjectPaths tells that object apart
+	const TSet<FName> EmptiedPackageNames = AssetRegistry.GetCachedEmptyPackagesCopy();
+	auto IsDeletedAsset = [&EmptiedPackageNames, &DeletedObjectPaths](const FAssetData& AssetData)
+	{
+		if (EmptiedPackageNames.Contains(AssetData.PackageName) || DeletedObjectPaths.Contains(AssetData.GetSoftObjectPath()))
+		{
+			return true;
+		}
+		if (const UObject* Object = AssetData.FastGetAsset(/*bLoad=*/ false))
+		{
+			return !Object->IsAsset();
+		}
+		// A record with no object is a deleted asset when another asset keeps its package in memory, as a loaded package holds all its assets.
+		// The asset registry also lists only the assets in memory of such a package. The test is the one of UPackage::IsEmptyPackage, with no load.
+		// A record with no package in memory is a real asset: a delete marks the package dirty, and the editor unloads a dirty package only to discard its changes.
+		// A package which is still loading has only a part of its objects, so FastGetAsset finds none of them and a record of it is a real asset too
+		bool bPackageHoldsAsset = false;
+		const UPackage* Package = FindObjectFast<UPackage>(nullptr, AssetData.PackageName);
+		if (Package && Package->IsFullyLoaded())
+		{
+			ForEachObjectWithPackage(Package, [&bPackageHoldsAsset](UObject* PackageObject)
+			{
+				bPackageHoldsAsset = PackageObject->IsAsset();
+				return !bPackageHoldsAsset;
+			}, EGetObjectsFlags::None, RF_Transient | RF_ClassDefaultObject, EInternalObjectFlags::Garbage);
+		}
+		return bPackageHoldsAsset;
+	};
 
 	UE::AssetRegistry::EEnumerateAssetsFlags EnumerateAssetsFlags =
 		(bIncludeOnlyOnDiskAssets ? UE::AssetRegistry::EEnumerateAssetsFlags::None : UE::AssetRegistry::EEnumerateAssetsFlags::OnlyOnDiskAssets) |
@@ -105,9 +139,9 @@ static TArray<FAssetData> FindAssetsByVersePaths(TConstArrayView<UE::Core::FVers
 
 		FAssetData& AssetData = AssetDatas[VersePathIndex];
 
-		IPluginManager::Get().EnumerateVersePathMountPoints(VersePath, [&VersePath, bIncludeOnlyOnDiskAssets, bSkipARFilteredAssets, &AssetRegistry, EnumerateAssetsFlags, &AssetData, &AssetsByVersePathOfPackagePaths](FStringView MountedAssetPath, FStringView LeafPath)
+		IPluginManager::Get().EnumerateVersePathMountPoints(VersePath, [&VersePath, bIncludeOnlyOnDiskAssets, bSkipARFilteredAssets, &AssetRegistry, EnumerateAssetsFlags, &AssetData, &AssetsByVersePathOfPackagePaths, &IsDeletedAsset](FStringView MountedAssetPath, FStringView LeafPath)
 		{
-			auto GetAssetByObjectPath = [bIncludeOnlyOnDiskAssets, bSkipARFilteredAssets, &AssetRegistry](const FStringView& PackageName, const FStringView& AssetName) -> FAssetData
+			auto GetAssetByObjectPath = [bIncludeOnlyOnDiskAssets, bSkipARFilteredAssets, &AssetRegistry, &IsDeletedAsset](const FStringView& PackageName, const FStringView& AssetName) -> FAssetData
 			{
 				if (PackageName.Len() >= NAME_SIZE || AssetName.Len() >= NAME_SIZE)
 				{
@@ -128,8 +162,9 @@ static TArray<FAssetData> FindAssetsByVersePaths(TConstArrayView<UE::Core::FVers
 					return {};
 				}
 
-				return AssetRegistry.GetAssetByObjectPath(
+				FAssetData FoundAssetData = AssetRegistry.GetAssetByObjectPath(
 					FSoftObjectPath::ConstructFromAssetPath(FTopLevelAssetPath(PackageFName, AssetFName)), bIncludeOnlyOnDiskAssets, bSkipARFilteredAssets);
+				return IsDeletedAsset(FoundAssetData) ? FAssetData() : FoundAssetData;
 			};
 
 			// The last part of the leaf path should be the top level object name.
@@ -212,10 +247,10 @@ static TArray<FAssetData> FindAssetsByVersePaths(TConstArrayView<UE::Core::FVers
 							ARFilter.bIncludeOnlyOnDiskAssets = bIncludeOnlyOnDiskAssets;
 							ARFilter.PackagePaths.Add(PackagePath);
 
-							AssetRegistry.EnumerateAssets(ARFilter, [VerseClassPath = UVerseClass::StaticClass()->GetClassPathName(), AssetsByVersePath](const FAssetData& PossibleAssetData)
+							AssetRegistry.EnumerateAssets(ARFilter, [VerseClassPath = UVerseClass::StaticClass()->GetClassPathName(), AssetsByVersePath, &IsDeletedAsset](const FAssetData& PossibleAssetData)
 							{
 								// We will check Verse classes later on.
-								if (VerseClassPath != PossibleAssetData.AssetClassPath)
+								if (VerseClassPath != PossibleAssetData.AssetClassPath && !IsDeletedAsset(PossibleAssetData))
 								{
 									UE::Core::FVersePath PossibleVersePath = PossibleAssetData.GetVersePath();
 									// Differs: the first asset of a Verse path wins, as the search of UAssetToolsImpl::FindAssetByVersePath stops at it
@@ -258,10 +293,10 @@ static TArray<FAssetData> FindAssetsByVersePaths(TConstArrayView<UE::Core::FVers
 		ARFilter.bIncludeOnlyOnDiskAssets = bIncludeOnlyOnDiskAssets;
 		ARFilter.ClassPaths.Add(UVerseClass::StaticClass()->GetClassPathName());
 
-		AssetRegistry.EnumerateAssets(ARFilter, [&NotFoundVersePathIndices, &AssetDatas](const FAssetData& PossibleAssetData)
+		AssetRegistry.EnumerateAssets(ARFilter, [&NotFoundVersePathIndices, &AssetDatas, &IsDeletedAsset](const FAssetData& PossibleAssetData)
 		{
 			int32 VersePathIndex = INDEX_NONE;
-			if (NotFoundVersePathIndices.RemoveAndCopyValue(PossibleAssetData.GetVersePath(), VersePathIndex))
+			if (!IsDeletedAsset(PossibleAssetData) && NotFoundVersePathIndices.RemoveAndCopyValue(PossibleAssetData.GetVersePath(), VersePathIndex))
 			{
 				AssetDatas[VersePathIndex] = PossibleAssetData;
 			}
@@ -272,7 +307,7 @@ static TArray<FAssetData> FindAssetsByVersePaths(TConstArrayView<UE::Core::FVers
 	return AssetDatas;
 }
 
-TArray<FSoftObjectPath> FCollectionItemPath::ResolveObjectPaths(TConstArrayView<FCollectionItemPath> ItemPaths)
+TArray<FSoftObjectPath> FCollectionItemPath::ResolveObjectPaths(TConstArrayView<FCollectionItemPath> ItemPaths, const TSet<FSoftObjectPath>& DeletedObjectPaths)
 {
 	// FindAssetsByVersePaths reads the plugins of the plugin manager, which has no lock
 	check(IsInGameThread());
@@ -296,7 +331,7 @@ TArray<FSoftObjectPath> FCollectionItemPath::ResolveObjectPaths(TConstArrayView<
 	{
 		return ObjectPaths;
 	}
-	const TArray<FAssetData> AssetDatas = FindAssetsByVersePaths(VersePaths);
+	const TArray<FAssetData> AssetDatas = FindAssetsByVersePaths(VersePaths, DeletedObjectPaths);
 	for (int32 VersePathIndex = 0; VersePathIndex < VersePaths.Num(); ++VersePathIndex)
 	{
 		if (AssetDatas[VersePathIndex].IsValid())

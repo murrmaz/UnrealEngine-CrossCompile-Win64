@@ -22,7 +22,7 @@ enum class ETracingCounter : uint8
 	Sampled,
 	/** Recorded starts whose trace is kept past normal eviction if it fails. */
 	Kept,
-	/** Recorded starts that found no free slot. */
+	/** Starts decided to record that found no free slot. */
 	PoolFull,
 	/** Starts decided not sampled, by the sampler or an unsampled trusted parent, outside a failure-watch scope. */
 	NotSampled,
@@ -214,7 +214,7 @@ struct FTracingStats
 	/** Epoch nanoseconds. Publications cover time without overlap: a summary cuts the open window short. */
 	int64 WindowStartUnixNanoseconds = 0;
 	int64 WindowEndUnixNanoseconds = 0;
-	/** A forked child's start from its parent's at the fork. */
+	/** Monotonic; a forked child's counts continue from its parent's at the fork. */
 	FTracingCounterTotals Counters;
 	/** The slots recorded spans hold now, and the most the window's drains saw. */
 	uint64 HeldSlots = 0;

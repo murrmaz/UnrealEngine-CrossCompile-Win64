@@ -155,7 +155,7 @@ TEST_CASE("Counters - a stats read skips a row whose scope id is not yet set, so
 	CHECK_FALSE(IdsById[3].IsValid());
 }
 
-TEST_CASE("Counters - a sampled root counts started, recorded and sampled, and nothing else", "[OnlineTracing][Counters]")
+TEST_CASE("Counters - a sampled root counts started, recorded, sampled and kept, and nothing else", "[OnlineTracing][Counters]")
 {
 	TestUtils::FScopedPoolProvider Provider;
 	StartCountedRoot().End();
@@ -163,10 +163,27 @@ TEST_CASE("Counters - a sampled root counts started, recorded and sampled, and n
 	CHECK(Totals.Get(ETracingCounter::Started) == 1);
 	CHECK(Totals.Get(ETracingCounter::Recorded) == 1);
 	CHECK(Totals.Get(ETracingCounter::Sampled) == 1);
-	CheckOthersZero(Totals, { ETracingCounter::Started, ETracingCounter::Recorded, ETracingCounter::Sampled });
+	CHECK(Totals.Get(ETracingCounter::Kept) == 1);
+	CheckOthersZero(Totals, { ETracingCounter::Started, ETracingCounter::Recorded, ETracingCounter::Sampled, ETracingCounter::Kept });
 	CHECK(Totals.GetHeldSlots() == 1);
 	Provider.Pump();
 	CHECK(Provider.Get().GetCounterTotals().GetHeldSlots() == 0);
+}
+
+TEST_CASE("Counters - a sampled start counts as kept, and so does its scope's drained kept count", "[OnlineTracing][Counters]")
+{
+	TestUtils::FFixedSampler Always(true);
+	TestUtils::FScopedPoolProvider Provider([&Always](FTracingProviderConfig& Config) { Config.Sampler = &Always; });
+	StartCountedRoot().End();
+	Provider.Pump();
+	const FTracingCounterTotals Totals = Provider.Get().GetCounterTotals();
+	CHECK(Totals.Get(ETracingCounter::Sampled) == 1);
+	CHECK(Totals.Get(ETracingCounter::Kept) == 1);
+	const TArray<FTracingScopeCounts> Scopes = Provider.Get().GetScopeCounts();
+	const FTracingScopeCounts* const Test = Scopes.FindByPredicate([](const FTracingScopeCounts& Each) { return Each.Scope.Equals(ANSITEXTVIEW("OnlineTracing.Test")); });
+	REQUIRE(Test != nullptr);
+	CHECK(Test->Sampled == 1);
+	CHECK(Test->Kept == 1);
 }
 
 TEST_CASE("Counters - a kept unsampled root counts kept, and an unsampled root outside the failure watch counts not sampled", "[OnlineTracing][Counters]")
@@ -215,10 +232,15 @@ TEST_CASE("Counters - a full pool counts each drop, and the child of a parent th
 	}
 	const FTracingCounterTotals Totals = Provider.Get().GetCounterTotals();
 	CHECK(Totals.Get(ETracingCounter::Started) == 3);
+	// Only the held root records, sampled and so kept; the refused one counts neither.
+	CHECK(Totals.Get(ETracingCounter::Recorded) == 1);
+	CHECK(Totals.Get(ETracingCounter::Sampled) == 1);
+	CHECK(Totals.Get(ETracingCounter::Kept) == 1);
 	CHECK(Totals.Get(ETracingCounter::PoolFull) == 1);
 	CHECK(Totals.Get(ETracingCounter::ParentNotRecording) == 1);
 	CHECK(Provider.Get().GetNumDroppedSpans() == 1);
-	CheckOthersZero(Totals, { ETracingCounter::Started, ETracingCounter::Recorded, ETracingCounter::Sampled, ETracingCounter::PoolFull, ETracingCounter::ParentNotRecording });
+	CheckOthersZero(Totals, { ETracingCounter::Started, ETracingCounter::Recorded, ETracingCounter::Sampled, ETracingCounter::Kept, ETracingCounter::PoolFull,
+		ETracingCounter::ParentNotRecording });
 }
 
 TEST_CASE("Counters - each volume cap counts the sampled decisions it refuses", "[OnlineTracing][Counters]")
@@ -421,7 +443,7 @@ TEST_CASE("Counters - a ninth scope on one thread counts in its block's other ro
 		CHECK(Found->Started == static_cast<uint64>(Index + 1));
 		CHECK(Found->Recorded == static_cast<uint64>(Index + 1));
 		CHECK(Found->Sampled == static_cast<uint64>(Index + 1));
-		CHECK(Found->Kept == 0);
+		CHECK(Found->Kept == static_cast<uint64>(Index + 1));
 	}
 	const FTracingScopeCounts* const Other = Counts.FindByPredicate([](const FTracingScopeCounts& Each) { return Each.Scope == ANSITEXTVIEW("(other)"); });
 	REQUIRE(Other != nullptr);
@@ -433,6 +455,7 @@ TEST_CASE("Counters - a ninth scope on one thread counts in its block's other ro
 	REQUIRE(Ninth != nullptr);
 	CHECK(Ninth->Started == 0);
 	CHECK(Ninth->Sampled == 9);
+	CHECK(Ninth->Kept == 9);
 }
 
 TEST_CASE("Counters - the counter blocks are whole cache lines, and their bytes at the default caps are reported beside the pool's", "[OnlineTracing][Counters][Layout]")

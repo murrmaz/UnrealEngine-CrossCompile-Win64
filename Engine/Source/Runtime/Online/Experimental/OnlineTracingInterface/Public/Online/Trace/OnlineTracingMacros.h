@@ -9,6 +9,7 @@
 #include "Online/Trace/Span.h"
 #include "Online/Trace/SpanActivation.h"
 #include "Online/Trace/SpanHandle.h"
+#include "Online/Trace/SpanName.h"
 #include "Online/Trace/TraceTypes.h"
 
 // The macros that start spans and write to them. Span arguments may be an FSpanHandle, an FOwnedSpan or an
@@ -89,9 +90,12 @@
 #define UE_ONLINE_TRACE_SET_OK(Span) \
 	UE_ONLINE_TRACE_PRIVATE_WRITE_IF_RECORDING(Span, 0, SetStatus, ::UE::Online::Trace::ESpanStatus::Ok, FAnsiStringView())
 
-/** Marks the span failed with Code, a short fixed narrow string such as "http.no_response", never free text, unless the span is already Ok. */
+/**
+ * Marks the span failed, unless it is already Ok, with Code: a string literal such as "http.no_response" or an
+ * FTraceErrorCode.
+ */
 #define UE_ONLINE_TRACE_SET_ERROR(Span, Code) \
-	UE_ONLINE_TRACE_PRIVATE_WRITE_IF_RECORDING(Span, 0, SetStatus, ::UE::Online::Trace::ESpanStatus::Error, Code)
+	UE_ONLINE_TRACE_PRIVATE_WRITE_IF_RECORDING(Span, 0, SetStatus, ::UE::Online::Trace::ESpanStatus::Error, ::UE::Online::Trace::FTraceErrorCode(Code).GetLiteral())
 
 /** True while the span is recording, to guard costly preparation of several values. */
 #define UE_ONLINE_TRACE_IS_RECORDING(Span) \
@@ -136,7 +140,7 @@
 #define UE_ONLINE_TRACE_SET_OK(Span) \
 	UE_ONLINE_TRACE_PRIVATE_COMPILED_OUT(static_cast<void>(::UE::Online::Trace::Private::GetSpanHandle(Span)))
 #define UE_ONLINE_TRACE_SET_ERROR(Span, Code) \
-	UE_ONLINE_TRACE_PRIVATE_COMPILED_OUT_WRITE(Span, SetStatus(::UE::Online::Trace::Private::GetSpanHandle(Span), ::UE::Online::Trace::ESpanStatus::Error, Code))
+	UE_ONLINE_TRACE_PRIVATE_COMPILED_OUT_WRITE(Span, SetStatus(::UE::Online::Trace::Private::GetSpanHandle(Span), ::UE::Online::Trace::ESpanStatus::Error, ::UE::Online::Trace::FTraceErrorCode(Code).GetLiteral()))
 #define UE_ONLINE_TRACE_IS_RECORDING(Span) \
 	(false && ::UE::Online::Trace::Private::GetSpanHandle(Span).IsRecording())
 #define UE_ONLINE_TRACE_ACTIVATE(SpanOrContext) \

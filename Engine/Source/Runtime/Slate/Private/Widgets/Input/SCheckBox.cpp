@@ -2,6 +2,7 @@
 // Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
 
 #include "Widgets/Input/SCheckBox.h"
+#include "SlateCoreDelegates.h"
 #include "Widgets/SBoxPanel.h"
 #include "Layout/WidgetPath.h"
 #include "Framework/Application/MenuStack.h"
@@ -413,7 +414,11 @@ void SCheckBox::ToggleCheckedState()
 
 void SCheckBox::SetIsChecked(TAttribute<ECheckBoxState> InIsChecked)
 {
-	IsCheckboxChecked = MoveTemp(InIsChecked);
+	if (!IsCheckboxChecked.IdenticalTo(InIsChecked))
+	{
+		IsCheckboxChecked = MoveTemp(InIsChecked);
+		NotifyStateChanged({ UE::SlateCore::WidgetState::Checked });
+	}
 }
 
 TEnumAsByte<EButtonClickMethod::Type> SCheckBox::GetClickMethodFromInputType(const FPointerEvent& MouseEvent) const

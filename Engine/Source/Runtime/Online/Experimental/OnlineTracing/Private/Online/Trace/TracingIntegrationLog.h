@@ -5,6 +5,6 @@
 
 #include "Online/Trace/OnlineTracingLog.h"
 
-// The integration calls, from TracingIntegration.cpp and the installer: calls that change nothing, and the schema.
+// The integration calls: calls that change nothing, and the schema.
 #define UE_ONLINE_TRACE_INTEGRATION_LOGFMT(Level, EventName, Fmt, ...) \
 	UE_ONLINE_TRACE_LOGFMT_IMPL(Level, "Integration", EventName, Fmt, ##__VA_ARGS__)

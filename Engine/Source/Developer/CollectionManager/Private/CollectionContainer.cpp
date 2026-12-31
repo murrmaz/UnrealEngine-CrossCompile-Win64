@@ -1201,8 +1201,7 @@ void FCollectionContainer::ClearVersePathAssets(TConstArrayView<FAssetData> Remo
 	{
 		return;
 	}
-	// The asset registry keeps the record of a deleted asset until its file goes, so a lookup at the next tick would find the deleted asset again.
-	// Another asset with the same Verse path gets cached at its next change or after the next Verse build
+	// RemoveVersePathItemsOfDeletedAssets looks up another asset at the Verse path of each held item after this call, with the deleted assets skipped, so a pending lookup goes
 	for (const FCollectionItemPath& VersePathItem : VersePathItems)
 	{
 		VersePathItemsToUpdate.Remove(VersePathItem);
@@ -1210,6 +1209,161 @@ void FCollectionContainer::ClearVersePathAssets(TConstArrayView<FAssetData> Remo
 	TArray<FSoftObjectPath> NoObjectPaths;
 	NoObjectPaths.SetNum(VersePathItems.Num());
 	SetVersePathAssets(VersePathItems, NoObjectPaths);
+}
+
+void FCollectionContainer::RemoveVersePathItemsOfDeletedAssets(TConstArrayView<FAssetData> RemovedAssets)
+{
+	check(IsInGameThread());
+	TMap<FCollectionItemPath, TArray<FSoftObjectPath>> DeletedObjectPathsByItem;
+	for (const FAssetData& RemovedAsset : RemovedAssets)
+	{
+		// A redirector is not the asset of a Verse path item: the rename which made it already moved the item to the new Verse path.
+		// A plugin unmount removes the mount point of the plugin before the asset registry removes its assets, which still exist on disk.
+		// A migration deletes its temporary packages only when no package of the project has their name, so the item of such a package has no asset left already
+		const FNameBuilder PackageName(RemovedAsset.PackageName);
+		if (RemovedAsset.IsRedirector() || !FPackageName::IsValidLongPackageName(PackageName, /*bIncludeReadOnlyRoots=*/ true))
+		{
+			continue;
+		}
+		// The asset data holds the Verse path of a Verse class, which comes from its fields and not from its object path
+		UE::Core::FVersePath VersePath = RemovedAsset.GetVersePath();
+		if (VersePath.IsValid())
+		{
+			DeletedObjectPathsByItem.FindOrAdd(FCollectionItemPath(MoveTemp(VersePath))).Add(RemovedAsset.GetSoftObjectPath());
+		}
+	}
+	if (DeletedObjectPathsByItem.IsEmpty())
+	{
+		return;
+	}
+	// A gather of the asset registry, at startup or after a plugin mount, can still miss another asset at the same Verse path.
+	// So the lookup waits for the end of the gather
+	if (IAssetRegistry::GetChecked().IsGathering())
+	{
+		for (const TPair<FCollectionItemPath, TArray<FSoftObjectPath>>& DeletedItem : DeletedObjectPathsByItem)
+		{
+			for (const FSoftObjectPath& DeletedObjectPath : DeletedItem.Value)
+			{
+				VersePathItemsOfAssetsDeletedDuringGather.Add(DeletedObjectPath, DeletedItem.Key);
+			}
+		}
+		return;
+	}
+	RemoveVersePathItemsWithNoAssetLeft(MoveTemp(DeletedObjectPathsByItem));
+}
+
+void FCollectionContainer::KeepVersePathItemsOfAddedAssets(TConstArrayView<FAssetData> AddedAssets)
+{
+	check(IsInGameThread());
+	// The first scan of the asset registry reports every asset, so the loop runs only while a delete waits for the end of a gather
+	if (!VersePathItemsOfAssetsDeletedDuringGather.IsEmpty())
+	{
+		for (const FAssetData& AddedAsset : AddedAssets)
+		{
+			VersePathItemsOfAssetsDeletedDuringGather.Remove(AddedAsset.GetSoftObjectPath());
+		}
+	}
+}
+
+void FCollectionContainer::RemoveVersePathItemsOfAssetsDeletedDuringGather()
+{
+	check(IsInGameThread());
+	TMap<FCollectionItemPath, TArray<FSoftObjectPath>> DeletedObjectPathsByItem;
+	for (const TPair<FSoftObjectPath, FCollectionItemPath>& DeletedAsset : VersePathItemsOfAssetsDeletedDuringGather)
+	{
+		DeletedObjectPathsByItem.FindOrAdd(DeletedAsset.Value).Add(DeletedAsset.Key);
+	}
+	VersePathItemsOfAssetsDeletedDuringGather.Reset();
+	RemoveVersePathItemsWithNoAssetLeft(MoveTemp(DeletedObjectPathsByItem));
+}
+
+void FCollectionContainer::RemoveVersePathItemsWithNoAssetLeft(TMap<FCollectionItemPath, TArray<FSoftObjectPath>> DeletedObjectPathsByItem)
+{
+	check(IsInGameThread());
+	{
+		FCollectionScopeLock_Read Guard(Lock);
+		for (TMap<FCollectionItemPath, TArray<FSoftObjectPath>>::TIterator It = DeletedObjectPathsByItem.CreateIterator(); It; ++It)
+		{
+			// The lookup below scans the asset registry, so it covers only the Verse path items held by a collection, as a sync can delete many assets
+			const bool bIsHeld = Algo::AnyOf(AvailableCollections, [&It](const TPair<FCollectionNameType, TSharedRef<FCollection>>& AvailableCollection)
+			{
+				return AvailableCollection.Value->IsItemInCollection(It.Key());
+			});
+			// An item whose cache holds an asset which is not deleted keeps that asset with no lookup, as RequestVersePathAssetsUpdate keeps the asset of an item until that asset changes
+			const FSoftObjectPath* CachedObjectPath = CachedVersePathAssets.Find(It.Key());
+			const bool bHasCachedAssetLeft = CachedObjectPath && !It.Value().Contains(*CachedObjectPath);
+			if (!bIsHeld || bHasCachedAssetLeft)
+			{
+				It.RemoveCurrent();
+			}
+		}
+	}
+	if (DeletedObjectPathsByItem.IsEmpty())
+	{
+		return;
+	}
+
+	// Two plugins can mount assets at one Verse path, and a Verse path item does not say which asset it holds.
+	// So the item stays while an asset is left at its Verse path, and the cache takes that asset in place of the deleted one.
+	// ResolveObjectPaths asks the asset registry, which has its own lock, so it runs before the container lock
+	TArray<FCollectionItemPath> DeletedItems;
+	DeletedObjectPathsByItem.GenerateKeyArray(DeletedItems);
+	TSet<FSoftObjectPath> DeletedObjectPaths;
+	for (const TPair<FCollectionItemPath, TArray<FSoftObjectPath>>& DeletedItem : DeletedObjectPathsByItem)
+	{
+		DeletedObjectPaths.Append(DeletedItem.Value);
+	}
+	const TArray<FSoftObjectPath> LeftObjectPaths = FCollectionItemPath::ResolveObjectPaths(DeletedItems, DeletedObjectPaths);
+	TArray<FCollectionItemPath> KeptItems;
+	TArray<FSoftObjectPath> KeptObjectPaths;
+	for (int32 ItemIndex = 0; ItemIndex < DeletedItems.Num(); ++ItemIndex)
+	{
+		if (!LeftObjectPaths[ItemIndex].IsNull())
+		{
+			KeptItems.Add(DeletedItems[ItemIndex]);
+			KeptObjectPaths.Add(LeftObjectPaths[ItemIndex]);
+			DeletedObjectPathsByItem.Remove(DeletedItems[ItemIndex]);
+		}
+	}
+	if (!KeptItems.IsEmpty())
+	{
+		SetVersePathAssets(KeptItems, KeptObjectPaths);
+	}
+	if (DeletedObjectPathsByItem.IsEmpty())
+	{
+		return;
+	}
+
+	TArray<TPair<FCollectionNameType, TArray<FSoftObjectPath>>> UpdatedCollections;
+	{
+		FCollectionScopeLock_Write Guard(Lock);
+		for (const TPair<FCollectionNameType, TSharedRef<FCollection>>& AvailableCollection : AvailableCollections)
+		{
+			TArray<FSoftObjectPath> RemovedObjectPaths;
+			for (const TPair<FCollectionItemPath, TArray<FSoftObjectPath>>& DeletedItem : DeletedObjectPathsByItem)
+			{
+				if (AvailableCollection.Value->RemoveItemFromCollection(DeletedItem.Key))
+				{
+					RemovedObjectPaths.Append(DeletedItem.Value);
+				}
+			}
+			if (!RemovedObjectPaths.IsEmpty())
+			{
+				UpdatedCollections.Emplace(AvailableCollection.Key, MoveTemp(RemovedObjectPaths));
+			}
+		}
+		if (UpdatedCollections.Num() > 0)
+		{
+			CollectionCache->HandleCollectionChanged(Guard);
+			// The sync drops the Verse path items which no other collection holds
+			RequestVersePathAssetsSync();
+		}
+	}
+
+	for (const TPair<FCollectionNameType, TArray<FSoftObjectPath>>& UpdatedCollection : UpdatedCollections)
+	{
+		AssetsRemovedFromCollectionDelegate.Broadcast(*this, UpdatedCollection.Key, UpdatedCollection.Value);
+	}
 }
 
 void FCollectionContainer::SetVersePathAssets(TConstArrayView<FCollectionItemPath> VersePathItems, TConstArrayView<FSoftObjectPath> ObjectPaths)

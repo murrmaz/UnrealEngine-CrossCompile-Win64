@@ -254,32 +254,45 @@ public static class LocalizationTargetHelper
 	/// <returns>The target names, in the order of the files. An empty list if the directory does not exist.</returns>
 	public static List<string> GetLocalizationTargetsFromDirectory(DirectoryReference ConfigDirectory)
 	{
+		if (!DirectoryReference.Exists(ConfigDirectory))
+		{
+			return [];
+		}
+		return GetLocalizationTargetsFromFileNames(DirectoryReference.EnumerateFiles(ConfigDirectory).Select(ConfigFile => ConfigFile.GetFileName()));
+	}
+
+	/// <summary>
+	/// Find the localization targets that config files with these names define. The name of a target is the file name
+	/// without its extension and without a step suffix, such as _Gather or _Compile. A tool that lists the files in another
+	/// way, for example from the depot, uses this to apply the same rule as GetLocalizationTargetsFromDirectory.
+	/// </summary>
+	/// <param name="ConfigFileNames">Names of the localization config files, with their extensions and with no directory.</param>
+	/// <returns>The target names, in the order of the files, with no duplicates.</returns>
+	public static List<string> GetLocalizationTargetsFromFileNames(IEnumerable<string> ConfigFileNames)
+	{
 		var LocalizationTargets = new List<string>();
 
-		if (DirectoryReference.Exists(ConfigDirectory))
-		{
-			var FileSuffixes = new[] {
-				"_Gather",
-				"_Import",
-				"_Export",
-				"_Compile",
-				"_GenerateReports",
-			};
+		var FileSuffixes = new[] {
+			"_Gather",
+			"_Import",
+			"_Export",
+			"_Compile",
+			"_GenerateReports",
+		};
 
-			foreach (FileReference ConfigFile in DirectoryReference.EnumerateFiles(ConfigDirectory))
+		foreach (string ConfigFileName in ConfigFileNames)
+		{
+			string LocalizationTarget = Path.GetFileNameWithoutExtension(ConfigFileName);
+			foreach (var FileSuffix in FileSuffixes)
 			{
-				string LocalizationTarget = ConfigFile.GetFileNameWithoutExtension();
-				foreach (var FileSuffix in FileSuffixes)
+				if (LocalizationTarget.EndsWith(FileSuffix))
 				{
-					if (LocalizationTarget.EndsWith(FileSuffix))
-					{
-						LocalizationTarget = LocalizationTarget.Remove(LocalizationTarget.Length - FileSuffix.Length);
-					}
+					LocalizationTarget = LocalizationTarget.Remove(LocalizationTarget.Length - FileSuffix.Length);
 				}
-				if (!LocalizationTargets.Contains(LocalizationTarget))
-				{
-					LocalizationTargets.Add(LocalizationTarget);
-				}
+			}
+			if (!LocalizationTargets.Contains(LocalizationTarget))
+			{
+				LocalizationTargets.Add(LocalizationTarget);
 			}
 		}
 

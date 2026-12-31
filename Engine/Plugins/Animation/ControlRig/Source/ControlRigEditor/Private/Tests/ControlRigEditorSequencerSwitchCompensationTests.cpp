@@ -211,9 +211,10 @@ namespace UE::ControlRigEditor::Tests::SwitchCompensation
 		UControlRigSequencerEditorLibrary::SetLocalControlRigEulerTransform(InFixture.Sequence.Get(), InFixture.ControlRig, InControl, FFrameNumber(InFrame), InValue);
 	}
 
-	/** Keys every chain control at the keyed frames with a different location and rotation per control and frame. */
-	void KeyChains(const FControlRigSequenceFixture& InFixture, const FRigControls& InControls)
+	/** Keys every chain control at the keyed frames with a different location and rotation per control and frame; returns whether every key reads back. */
+	bool KeyChains(const FControlRigSequenceFixture& InFixture, const FRigControls& InControls)
 	{
+		bool bLanded = true;
 		TArray<FName> Controls = InControls.ParentChain;
 		Controls.Append(InControls.ChildChain);
 		for (int32 ControlIndex = 0; ControlIndex < Controls.Num(); ++ControlIndex)
@@ -223,9 +224,12 @@ namespace UE::ControlRigEditor::Tests::SwitchCompensation
 				const double Step = FrameIndex + 0.5 * ControlIndex;
 				const FVector Location(2.0 * Step, -1.5 * Step, 1.0 * FrameIndex);
 				const FRotator Rotation(8.0 * Step, -12.0 * FrameIndex + 4.0 * ControlIndex, 6.0 * Step);
-				SetLocal(InFixture, Controls[ControlIndex], KeyedFrames[FrameIndex], FEulerTransform(Location, Rotation, FVector::OneVector));
+				const FEulerTransform Value(Location, Rotation, FVector::OneVector);
+				SetLocal(InFixture, Controls[ControlIndex], KeyedFrames[FrameIndex], Value);
+				bLanded &= IsNearlyEqual(GetLocal(InFixture, Controls[ControlIndex], KeyedFrames[FrameIndex]), Value.ToFTransform());
 			}
 		}
+		return bLanded;
 	}
 
 	/** The display-rate key frames, as decimals, across the control's value channels. */
@@ -384,7 +388,7 @@ namespace UE::ControlRigEditor::Tests::SwitchCompensation
 			{
 				return;
 			}
-			KeyChains(Fixture, Controls);
+			Test.TestTrue(FString::Printf(TEXT("%s every chain key reads back"), *Label), KeyChains(Fixture, Controls));
 			Test.TestEqual(FString::Printf(TEXT("%s the child starts with keys at the keyed frames"), *Label), GetKeyFrames(Fixture, Controls.Child).Num(), KeyedFrames.Num());
 			TArray<int32> CheckFrames = KeyedFrames;
 			CheckFrames.Add(SwitchFrame);

@@ -70,18 +70,29 @@ TEST_CASE("PlayInEditor - a root on the game thread reads the injected instance,
 	const FSpanContext RootContext = Root.GetContext();
 	int16 ChildInstance = 0;
 	int16 OtherRootInstance = 0;
-	TestUtils::RunOnOtherThread([&RootContext, &ChildInstance, &OtherRootInstance]()
+	FSpanContext ChildContext;
+	FSpanContext OtherRootContext;
+	TestUtils::RunOnOtherThread([&RootContext, &ChildInstance, &OtherRootInstance, &ChildContext, &OtherRootContext]()
 	{
 		FOwnedSpan Child = StartSpan(OnlineTracingTestScope, "PlayInEditor.Child", { .Parent = RootContext });
 		ChildInstance = Child.GetContext().GetPlayInEditorId();
+		ChildContext = Child.GetContext();
 		// Off the game thread a root has no instance, whatever the reader says.
 		FOwnedSpan OtherRoot = StartSpan(OnlineTracingTestScope, "PlayInEditor.OtherRoot", { .Parent = FSpanParent::Root() });
 		OtherRootInstance = OtherRoot.GetContext().GetPlayInEditorId();
+		OtherRootContext = OtherRoot.GetContext();
 	});
 	CHECK(ChildInstance == 3);
 	CHECK(OtherRootInstance == -1);
 	struct FInstanceSink final : ISpanSnapshotSink
 	{
+		struct FReceived
+		{
+			FTraceId TraceId;
+			FSpanId SpanId;
+			int16 Instance = -1;
+		};
+
 		virtual ETracingSink GetSink() const override
 		{
 			return ETracingSink::Otlp;
@@ -91,35 +102,42 @@ TEST_CASE("PlayInEditor - a root on the game thread reads the injected instance,
 		{
 			for (const FSpanSnapshot& Snapshot : Snapshots)
 			{
-				Instances.Add(Snapshot.PlayInEditorId);
+				Received.Add({ Snapshot.TraceId, Snapshot.SpanId, Snapshot.PlayInEditorId });
 			}
 		}
 
-		TArray<int16> Instances;
+		/** -2 for a span it never received. By both ids: a span id is unique only within its trace. */
+		int16 Find(const FSpanContext& Context) const
+		{
+			const FReceived* const Found = Received.FindByPredicate([&Context](const FReceived& Entry)
+			{
+				return Entry.TraceId == Context.GetTraceId() && Entry.SpanId == Context.GetSpanId();
+			});
+			return Found ? Found->Instance : int16(-2);
+		}
+
+		TArray<FReceived> Received;
 	} Sink;
 	TestUtils::FScopedSnapshotSink SinkRegistration(Provider.GetPool(), Sink);
 	Root.End();
 	Provider.Pump();
-	CHECK(Sink.Instances.Num() == 3);
+	CHECK(Sink.Received.Num() == 3);
 	// The root and its child carry the instance; the span outside it carries none.
-	CHECK(Algo::Count(Sink.Instances, int16(3)) == 2);
-	CHECK(Algo::Count(Sink.Instances, int16(-1)) == 1);
+	CHECK(Sink.Find(RootContext) == 3);
+	CHECK(Sink.Find(ChildContext) == 3);
+	CHECK(Sink.Find(OtherRootContext) == -1);
 }
 
 TEST_CASE("PlayInEditor - with the reader off, as outside editor builds by default, every instance is -1", "[OnlineTracing][PlayInEditor]")
 {
-	TestUtils::FScopedPoolProvider Provider([](FTracingProviderConfig& Config)
-	{
-		Config.GetPlayInEditorId = &ReadInstanceThree;
-	});
 #if !WITH_EDITOR
 	CHECK_FALSE(FTracingProviderConfig().bReadPlayInEditorId);
 #endif
-	if (FTracingProviderConfig().bReadPlayInEditorId)
+	TestUtils::FScopedPoolProvider Provider([](FTracingProviderConfig& Config)
 	{
-		SUCCEED("An editor build reads the instance by default.");
-		return;
-	}
+		Config.bReadPlayInEditorId = false;
+		Config.GetPlayInEditorId = &ReadInstanceThree;
+	});
 	FOwnedSpan Root = StartSpan(OnlineTracingTestScope, "PlayInEditor.Off", { .Parent = FSpanParent::Root() });
 	REQUIRE(Root.IsRecording());
 	CHECK(Root.GetContext().GetPlayInEditorId() == -1);

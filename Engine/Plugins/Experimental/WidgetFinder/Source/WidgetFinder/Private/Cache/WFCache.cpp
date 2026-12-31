@@ -3,7 +3,6 @@
 
 #include "Cache/WFCache.h"
 #include "Cache/WFIdentity.h"
-#include "CoreGlobals.h"
 #include "Debugging/SlateDebugging.h"
 #include "Framework/Application/PopupOwnerMetaData.h"
 #include "Framework/Application/SlateApplication.h"
@@ -13,6 +12,8 @@
 #include "Layout/Children.h"
 #include "Layout/Geometry.h"
 #include "Math/UnrealMathUtility.h"
+#include "Misc/EnumClassFlags.h"
+#include "MoviePlayer.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "SlateCoreDelegates.h"
 #include "Templates/Function.h"
@@ -173,10 +174,15 @@ namespace UE::WidgetFinder::Private
 		bStarted = true;
 
 		InvalidateHandle = FSlateCoreDelegates::OnWidgetInvalidated().AddRaw(this, &FCache::HandleWidgetInvalidated);
+		StateChangedHandle = FSlateCoreDelegates::OnWidgetStateChanged().AddRaw(this, &FCache::HandleWidgetStateChanged);
 		PaintHandle = FSlateCoreDelegates::OnBeginWidgetPaint().AddRaw(this, &FCache::HandleBeginWidgetPaint);
 		if (FSlateApplication::IsInitialized())
 		{
 			FocusHandle = FSlateApplication::Get().OnFocusChanging().AddRaw(this, &FCache::HandleFocusChanging);
+		}
+		if (IGameMoviePlayer* MoviePlayer = GetMoviePlayer())
+		{
+			LoadingScreenFinishedHandle = MoviePlayer->OnMoviePlaybackFinished().AddRaw(this, &FCache::HandleLoadingScreenFinished);
 		}
 
 		LastFlushSeconds = 0.0;
@@ -199,6 +205,11 @@ namespace UE::WidgetFinder::Private
 			FSlateCoreDelegates::OnWidgetInvalidated().Remove(InvalidateHandle);
 			InvalidateHandle.Reset();
 		}
+		if (StateChangedHandle.IsValid())
+		{
+			FSlateCoreDelegates::OnWidgetStateChanged().Remove(StateChangedHandle);
+			StateChangedHandle.Reset();
+		}
 		if (PaintHandle.IsValid())
 		{
 			FSlateCoreDelegates::OnBeginWidgetPaint().Remove(PaintHandle);
@@ -212,6 +223,15 @@ namespace UE::WidgetFinder::Private
 				FSlateApplication::Get().OnFocusChanging().Remove(FocusHandle);
 			}
 			FocusHandle.Reset();
+		}
+		if (LoadingScreenFinishedHandle.IsValid())
+		{
+			// Destroyed before the engine exits, and its delegate with it.
+			if (IGameMoviePlayer* MoviePlayer = GetMoviePlayer())
+			{
+				MoviePlayer->OnMoviePlaybackFinished().Remove(LoadingScreenFinishedHandle);
+			}
+			LoadingScreenFinishedHandle.Reset();
 		}
 
 		PendingDirty.Reset();
@@ -283,9 +303,9 @@ namespace UE::WidgetFinder::Private
 			// First, so the sweeps below read a clean map: PruneDead only cleans it when a widget died.
 			SweepKnown();
 
-			// Detached, enabled and hovered changes that no event reports. NOT folded into bSwept:
+			// Detached changes, that no event reports. NOT folded into bSwept:
 			// it only enqueues, and ProcessDirty stores and broadcasts them later.
-			ReconcileSilentState();
+			ReconcileDetached();
 
 			// Orphan rows PruneDead cannot see. Skipping the O(N) sweep when nothing structural happened
 			// keeps idle and attribute-only churn free.
@@ -554,13 +574,14 @@ namespace UE::WidgetFinder::Private
 		// Only the children that painted, the others having no row to refresh: a toolbar being built reports its
 		// child order once per block added. An ignored child is read whether it painted or not: a stored widget
 		// moved under it has a row to drop, nothing reports that widget itself, and reading the child reaches it.
+		// So is a known one: it never painted, so it was marked as ignored, and may no longer be.
 		for (const TWeakPtr<const SWidget>& WeakParent : PendingChildOrder)
 		{
 			if (const TSharedPtr<const SWidget> Parent = WeakParent.Pin())
 			{
 				ForEachChild(*Parent, [this, &IgnoreMemo](const SWidget& Child)
 				{
-					if (UE::WidgetFinder::Private::Cache::HasBeenArranged(Child) || IsIgnored(Child, IgnoreMemo))
+					if (UE::WidgetFinder::Private::Cache::HasBeenArranged(Child) || FindKnown(&Child) != nullptr || IsIgnored(Child, IgnoreMemo))
 					{
 						EnqueueDirty(&Child);
 					}
@@ -621,10 +642,23 @@ namespace UE::WidgetFinder::Private
 			{
 				EnqueueChildren(Widget);
 			}
-			KnownIds.Add(&Widget, FKnownWidget{ FWidgetId(), ESilentState::None, Weak });
+			KnownIds.Add(&Widget, FKnownWidget{ FWidgetId(), /*bDetached*/ false, Weak });
 			FTraitRegistry::Get().ForgetWidget(Widget);
 
 			return bHadRow && EndIfOverBudget();
+		};
+
+		// For a widget that has no row and may get one later: forgotten, for the paint hook to bring it back.
+		// If it was marked as ignored so were its children, and nothing else would lift their markers.
+		auto Forget = [this, &EnqueueChildren](const SWidget& Widget)
+		{
+			const FKnownWidget* Prev = FindKnown(&Widget);
+			const bool bHadMarker = Prev != nullptr && !Prev->Id.IsValid();
+			KnownIds.Remove(&Widget);
+			if (bHadMarker)
+			{
+				EnqueueChildren(Widget);
+			}
 		};
 
 		auto TakeNext = [this, &Cascade, &CascadeHead](TWeakPtr<const SWidget>& OutWidget)
@@ -685,6 +719,7 @@ namespace UE::WidgetFinder::Private
 			// frame it paints, so a genuine widget joins one flush later.
 			if (!UE::WidgetFinder::Private::Cache::HasBeenArranged(Widget))
 			{
+				Forget(Widget);
 				continue;
 			}
 
@@ -702,7 +737,7 @@ namespace UE::WidgetFinder::Private
 				bKeepLastRead = Owner != nullptr && Owner->HasSameObject(&Widget) && DB.QueryRow(Stored->Id, LastRead);
 				if (!bKeepLastRead)
 				{
-					KnownIds.Remove(&Widget);
+					Forget(Widget);
 					continue;
 				}
 			}
@@ -747,7 +782,7 @@ namespace UE::WidgetFinder::Private
 				bStructural = true;
 			}
 
-			KnownIds.Add(&Widget, FKnownWidget{ Identity.Id, GetSilentState(Record), Current });
+			KnownIds.Add(&Widget, FKnownWidget{ Identity.Id, Record.bDetached, Current });
 
 			// The id's previous owner, when it is another widget left out of any painted window (eg: in the closed
 			// editor this one replaces), is forgotten as it would be if read now. Nothing else retires its entry
@@ -927,56 +962,23 @@ namespace UE::WidgetFinder::Private
 		return Root;
 	}
 
-	ESilentState FCache::ReadWidgetSilentState(const SWidget& Widget)
-	{
-		ESilentState State = ESilentState::None;
-		if (Widget.IsEnabled())
-		{
-			State |= ESilentState::Enabled;
-		}
-		if (Widget.IsHovered())
-		{
-			State |= ESilentState::Hovered;
-		}
-		return State;
-	}
-
-	ESilentState FCache::GetSilentState(const FRecord& Record)
-	{
-		ESilentState State = ESilentState::None;
-		if (Record.bEnabled)
-		{
-			State |= ESilentState::Enabled;
-		}
-		if (Record.bHovered)
-		{
-			State |= ESilentState::Hovered;
-		}
-		if (Record.bDetached)
-		{
-			State |= ESilentState::Detached;
-		}
-		return State;
-	}
-
-	bool FCache::ReconcileSilentState()
+	bool FCache::ReconcileDetached()
 	{
 		if (LiveById.IsEmpty() || !FSlateApplication::IsInitialized())
 		{
 			return false;
 		}
 
-		TRACE_CPUPROFILER_EVENT_SCOPE(WidgetFinder::FCache::ReconcileSilentState);
+		TRACE_CPUPROFILER_EVENT_SCOPE(WidgetFinder::FCache::ReconcileDetached);
 
 		TSet<const SWidget*> VisibleRoots;
 		CollectVisibleRoots(VisibleRoots);
 
 		TMap<const SWidget*, const SWidget*> RootMemo;
 
-		// Re-enqueue every widget whose live silent state differs from the last extracted one. No event reports a
-		// departing tab subtree, a same-id reattach, or an enabled or hovered change on a widget that does not paint,
-		// so walking all of LiveById is the only way to converge. Uses the SAME root primitive ExtractRecord does,
-		// or a re-extract would disagree and re-enqueue forever.
+		// Re-enqueue every widget whose live state differs from the last extracted one. No event reports a departing
+		// tab subtree or a same-id reattach, so walking all of LiveById is the only way to converge.
+		// Uses the SAME root primitive ExtractRecord does, or a re-extract would disagree and re-enqueue forever.
 		int32 Enqueued = 0;
 		for (const TPair<FWidgetId, TWeakPtr<const SWidget>>& Entry : LiveById)
 		{
@@ -993,14 +995,10 @@ namespace UE::WidgetFinder::Private
 				continue; // no last-known state to compare; discovery or ProcessDirty will establish it
 			}
 
-			ESilentState LiveState = ReadWidgetSilentState(*Pinned);
-			if (!VisibleRoots.Contains(FindRoot(*Pinned, RootMemo)))
+			const bool bDetached = !VisibleRoots.Contains(FindRoot(*Pinned, RootMemo));
+			if (bDetached != Known->bDetached)
 			{
-				LiveState |= ESilentState::Detached;
-			}
-			if (LiveState != Known->SilentState)
-			{
-				// Enqueue only: ProcessDirty is the single writer of the flags.
+				// Enqueue only: ProcessDirty is the single writer of the flag.
 				EnqueueDirty(Widget);
 				++Enqueued;
 			}
@@ -1164,8 +1162,8 @@ namespace UE::WidgetFinder::Private
 			}
 
 			// A holder that died has left its slot. One whose title changed leaves it once its row has moved too:
-			// SetTitle invalidates nothing, so until that window is extracted again its row and content are still
-			// stored under this slot's id, and a window taking the slot would overwrite them.
+			// until that window is extracted again its row and content are still stored under this slot's id,
+			// and a window taking the slot would overwrite them.
 			bool bHasLeft = !Holder.IsValid();
 			if (!bHasLeft && Cache::ComposeWindowSegment(*Holder, INDEX_NONE) != Segment)
 			{
@@ -1284,14 +1282,12 @@ namespace UE::WidgetFinder::Private
 			OutRecord.WindowTitle = static_cast<const SWindow*>(Root)->GetTitle().ToString();
 		}
 
-		// State: what the widget is right now. The silent bits come from the same reads the paint hook and the
-		// sweep compare against, or they would disagree with this record and re-enqueue the widget forever.
+		// State: what the widget is right now.
 		OutRecord.bVisible = Widget.GetVisibility().IsVisible();
-		const ESilentState SilentState = ReadWidgetSilentState(Widget);
-		OutRecord.bEnabled = EnumHasAnyFlags(SilentState, ESilentState::Enabled);
-		OutRecord.bHovered = EnumHasAnyFlags(SilentState, ESilentState::Hovered);
+		OutRecord.bEnabled = Widget.IsEnabled();
+		OutRecord.bHovered = Widget.IsHovered();
 		OutRecord.bFocused = Widget.HasAnyUserFocus().IsSet();
-		// The same root ReconcileSilentState compares against, so the two never disagree. A disagreement
+		// The same root ReconcileDetached compares against, so the two never disagree. A disagreement
 		// would re-enqueue this widget every cadence, forever.
 		OutRecord.bDetached = !VisibleRoots.Contains(Root);
 		// The reads that run widget code, a virtual below and the trait extractors at the end. The others above
@@ -1455,12 +1451,6 @@ namespace UE::WidgetFinder::Private
 
 	void FCache::HandleWidgetInvalidated(const FSlateWidgetInvalidatedArgs& Args)
 	{
-		// The MoviePlayer loading screen paints and invalidates on its own thread, and the cache is game thread only.
-		if (!IsInGameThread())
-		{
-			return;
-		}
-
 		// Any invalidation may have moved this widget's metadata or geometry. Not for a widget that never painted:
 		// it has no row, and the paint hook reports it once it does. A menu being built invalidates each of its
 		// widgets many times before that, most of them never shown, and a flush would read each one only to drop it.
@@ -1480,29 +1470,40 @@ namespace UE::WidgetFinder::Private
 		}
 	}
 
+	void FCache::HandleWidgetStateChanged(const SWidget& Widget, const FSlateWidgetStateChangedArgs& Args)
+	{
+		// A known widget that never painted was marked as ignored, and may no longer be.
+		if (UE::WidgetFinder::Private::Cache::HasBeenArranged(Widget) || FindKnown(&Widget) != nullptr)
+		{
+			// Whatever the state, since a trait extractor can read any of them.
+			EnqueueDirty(&Widget);
+		}
+		else if (Widget.DoesSharedInstanceExist() && Args.State == UE::SlateCore::WidgetState::MetaData)
+		{
+			// It has no row, but its tags are part of its children's paths, or have them ignored.
+			PendingChildOrder.Add(Widget.AsWeak());
+		}
+	}
+
 	void FCache::HandleBeginWidgetPaint(const FSlateBeginWidgetPaintArgs& Args)
 	{
-		// Same as HandleWidgetInvalidated, loading screen paints run off the game thread.
-		if (!IsInGameThread())
-		{
-			return;
-		}
-
 		// Paint fires for every visible widget every frame, so it enqueues newly seen widgets: enough to
 		// discover what appeared since the last prime, without re-extracting the visible tree each frame.
 		// Invalidation aside, this is the only discovery most widgets get, so a widget wrongly read as known
 		// here never reaches the store at all. Hence FindKnown, never a bare Contains.
-		// A known widget whose enabled or hovered state flipped is re-enqueued too, neither sending an invalidation.
-		// Detached is left to the sweep: it needs the root walk, and a painting widget is attached anyway.
 		// What a watcher follows (IWidgetWatcher) is left to the flush.
-		const FKnownWidget* Known = FindKnown(&Args.Widget);
-		if (Known == nullptr)
+		if (FindKnown(&Args.Widget) == nullptr)
 		{
 			EnqueueNew(Args.Widget);
 		}
-		else if (Known->Id.IsValid() && (Known->SilentState & ~ESilentState::Detached) != ReadWidgetSilentState(Args.Widget))
+	}
+
+	void FCache::HandleLoadingScreenFinished()
+	{
+		// Not a reprime, which would leave the store empty until it is filled again.
+		for (const TPair<FWidgetId, TWeakPtr<const SWidget>>& Live : LiveById)
 		{
-			EnqueueDirty(&Args.Widget);
+			EnqueueDirty(Live.Value.Pin().Get());
 		}
 	}
 

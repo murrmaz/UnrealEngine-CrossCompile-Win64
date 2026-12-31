@@ -73,11 +73,9 @@ namespace Private
 }
 
 /**
- * A copyable reference to a span, safe to use on any thread. It carries the span's context by value, so the
- * context is readable in every state, but attributes cannot be read back. Write through the UE_ONLINE_TRACE_*
- * macros. Any copy may call End(), any number of times, and ends the span for every holder. A handle to a recorded
- * span calls the recorder it was made with, even after End(), so that recorder must outlive every copy: a provider
- * and its recorder are never freed while a handle may still reach them (see ITraceProvider).
+ * A copyable reference to a span, safe on any thread, written through the UE_ONLINE_TRACE_* macros. It carries the
+ * context by value, readable in every state. Any copy may End() the span, any number of times, for every holder; the
+ * recorder it was made with must outlive every copy.
  */
 class FSpanHandle
 {
@@ -259,20 +257,46 @@ namespace Private
 			return FOwnedSpan(Handle);
 		}
 
-		/** True when a provider records the span, ended or not. */
-		static bool IsRecorded(const FSpanHandle& Span)
+		/** True when a provider records the span, ended or not: it holds a recorder. */
+		static bool HasRecorder(const FSpanHandle& Span)
 		{
 			return Span.Recorder != nullptr;
 		}
 
-		/**
-		 * The recorder and the full record id, so ending a stale handle never pops the handler of a later span in the
-		 * slot. A 32-bit target keeps the generation's low 16 bits.
-		 */
+		/** Index in the low 16 bits and Generation in the 48 above: one value per live span of a recorder, unpacked whole. */
+		static constexpr uint64 PackRecordId(const FSpanRecordId Id)
+		{
+			return ((Id.Generation & FSpanRecordId::MaxGeneration) << 16) | (Id.Index & FSpanRecordId::MaxIndex);
+		}
+
+		static constexpr FSpanRecordId UnpackRecordId(const uint64 PackedId)
+		{
+			return FSpanRecordId{ static_cast<uint32>(PackedId & FSpanRecordId::MaxIndex), PackedId >> 16 };
+		}
+
+#if UE_AUTORTFM
+		static_assert(sizeof(UPTRINT) == sizeof(uint64), "The abort key holds a whole packed record id.");
+#endif
+
+		/** The recorder and the packed record id, so ending a stale handle never pops the handler of a later span. */
+		static const void* GetAbortKey(const ISpanRecorder* const Recorder, const uint64 PackedId)
+		{
+			return reinterpret_cast<const void*>(reinterpret_cast<UPTRINT>(Recorder) + static_cast<UPTRINT>(PackedId));
+		}
+
 		static const void* GetAbortKey(const FSpanHandle& Span)
 		{
-			const UPTRINT RecordKey = static_cast<UPTRINT>((Span.RecordId.Generation << 16) ^ Span.RecordId.Index);
-			return reinterpret_cast<const void*>(reinterpret_cast<UPTRINT>(Span.Recorder) + RecordKey);
+			return GetAbortKey(Span.Recorder, PackRecordId(Span.RecordId));
+		}
+
+		/** From closed code, after a recorded start: an abort ends the span with an "aborted" event. */
+		static void PushAbortHandler(const FSpanHandle& Span);
+
+		/** What a transaction's abort does to a span it started. */
+		static void EndAborted(ISpanRecorder& Recorder, const FSpanRecordId Id)
+		{
+			Recorder.AddEvent(Id, "aborted", TConstArrayView<FSpanAttribute>());
+			Recorder.End(Id);
 		}
 
 		/** Constrained rather than checked in the body, so a compiled-out write, which instantiates no body, still checks it. */

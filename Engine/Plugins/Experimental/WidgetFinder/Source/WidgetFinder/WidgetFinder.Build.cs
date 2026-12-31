@@ -26,6 +26,7 @@ public class WidgetFinder : ModuleRules
 			"InputCore",
 			"Json",
 			"JsonUtilities",
+			"MoviePlayer",
 			"Slate",
 			"SlateCore",
 			"ToolsetRegistry",

@@ -45,29 +45,21 @@ FTracingDrainer::~FTracingDrainer()
 	{
 		// Only a drainer freed after a stop timed out, which production never frees. Its abandoned loop reads this
 		// drainer and the pool until its shutdown completes, so the drainer stays until then.
-		if (!bAbandonedLoopRuns)
-		{
-			// A ticked loop never runs again, so nothing would complete its shutdown. Freeing it unregisters the
-			// signal.
-			while (NumWakesInFlight.load() != 0)
-			{
-				FPlatformProcess::Yield();
-			}
-			delete AbandonedThread;
-			delete RunLoop;
-			return;
-		}
 		if (!bShutdownRequested)
 		{
 			while (NumWakesInFlight.load() != 0)
 			{
 				FPlatformProcess::Yield();
 			}
-			RunLoop->RequestShutdown([this]()
-			{
-				ShutdownComplete.Notify();
-			});
-			bShutdownRequested = true;
+			RequestLoopShutdown();
+		}
+		if (!bAbandonedLoopRuns)
+		{
+			// A ticked loop never runs again, so nothing else would complete its shutdown.
+			RunTickedLoopToShutdown();
+			delete AbandonedThread;
+			delete RunLoop;
+			return;
 		}
 		bool bReported = false;
 		while (!ShutdownComplete.WaitFor(FMonotonicTimeSpan::FromSeconds(StopWaitSeconds)))
@@ -123,6 +115,7 @@ void FTracingDrainer::StartDraining(const FMakeThread MakeThread)
 		Loop.Reset();
 		return;
 	}
+	checkf(Thread == nullptr || Thread->GetThreadType() != FRunnableThread::ThreadType::Forkable, TEXT("A drainer takes a real or a fake thread, never one not yet forked."));
 	bTicked = Thread == nullptr || Thread->GetThreadType() == FRunnableThread::ThreadType::Fake;
 	if (Thread == nullptr)
 	{
@@ -148,26 +141,14 @@ void FTracingDrainer::StopDraining()
 	bool bStopped = NumWakesInFlight.load() == 0;
 	if (bStopped)
 	{
-		Loop->RequestShutdown([this]()
-		{
-			ShutdownComplete.Notify();
-		});
-		bShutdownRequested = true;
+		RequestLoopShutdown();
 		if (!bTicked)
 		{
 			bStopped = ShutdownComplete.WaitFor(FMonotonicTimeSpan::FromSeconds(StopWaitSeconds));
 		}
 		else
 		{
-			// Ticked: run the loop here until it shuts down. Its drains wait a bounded time for the drain lock, which
-			// another thread's sink may hold.
-			bStopping = true;
-			while (!ShutdownComplete.IsNotified() && FPlatformTime::Seconds() < GiveUpAt + StopWaitSeconds)
-			{
-				Loop->RunOnce(FTimespan::Zero());
-			}
-			bStopping = false;
-			bStopped = ShutdownComplete.IsNotified();
+			RunTickedLoopToShutdown();
 		}
 	}
 	if (!bStopped)
@@ -202,6 +183,32 @@ void FTracingDrainer::StopDraining()
 	bDrainAtOnce = false;
 }
 
+void FTracingDrainer::RequestLoopShutdown()
+{
+	RunLoop->RequestShutdown([this]()
+	{
+		ShutdownComplete.Notify();
+#if UE_ONLINE_TRACING_TEST_SEAMS
+		if (ShutdownCompleteHook)
+		{
+			ShutdownCompleteHook();
+		}
+#endif
+	});
+	bShutdownRequested = true;
+}
+
+void FTracingDrainer::RunTickedLoopToShutdown()
+{
+	// A loop is never freed with its shutdown pending: RunOnce returns false once the shutdown completes, at the end of
+	// its next iteration.
+	bStopping = true;
+	while (RunLoop->RunOnce(FTimespan::Zero()))
+	{
+	}
+	bStopping = false;
+}
+
 void FTracingDrainer::TickOnce()
 {
 	if (bRunning && Thread == nullptr)
@@ -212,8 +219,11 @@ void FTracingDrainer::TickOnce()
 
 bool FTracingDrainer::Init()
 {
-	// With the null IO manager, Init cannot fail.
-	RunLoop->Init();
+	if (!ensure(RunLoop->Init()))
+	{
+		UE_ONLINE_TRACE_DRAINER_LOGFMT_EVENT(Error, "loop_init_failed");
+		return false;
+	}
 	// On the loop's thread, so the signal is registered at once.
 	RunLoop->RegisterSignal(Signal, [this]()
 	{
@@ -238,6 +248,12 @@ void FTracingDrainer::Wake()
 {
 	UE_ONLINE_TRACING_NOTE_SHARED_WRITE(Wake);
 	NumWakesInFlight.fetch_add(1);
+#if UE_ONLINE_TRACING_TEST_SEAMS
+	if (WakeInFlightHook)
+	{
+		WakeInFlightHook();
+	}
+#endif
 	if (bTakingWakes.load())
 	{
 		// Nothing allocates.
@@ -266,7 +282,7 @@ void FTracingDrainer::HandleSignal()
 	// The one allocation of a drain cycle: at most one wake, and one timer, per cycle.
 	if (!FlushTimer.IsValid())
 	{
-		NumTimersArmed.fetch_add(1, std::memory_order_relaxed);
+		NumTimersArmed.store(NumTimersArmed.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
 		FlushTimer = RunLoop->SetTimer([this]()
 		{
 			FlushTimer.Invalidate();
@@ -277,18 +293,19 @@ void FTracingDrainer::HandleSignal()
 
 void FTracingDrainer::Drain()
 {
-	NumDrains.fetch_add(1, std::memory_order_relaxed);
 	if (bStopping)
 	{
-		// Bounded and once; whoever stops drains again after it.
-		int32 NumStopDrained = 0;
-		Pool.TryPump(StopDrainWaitSeconds, NumStopDrained);
+		// Whoever stops drains after it, so the stop's wait holds.
 		bDrainAtOnce = false;
 		return;
 	}
-	const int32 NumDrained = Pool.Pump(Budget);
+	NumDrains.store(NumDrains.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+	int32 NumTaken = 0;
+	Pool.Pump(Budget, NumTaken);
 	// Carried entries, or, when the budget ran out, spans that ended since the detach, whose wake the drain consumed.
-	bDrainAtOnce = Pool.GetNumCarried() > 0 || (NumDrained >= Budget && Pool.HasExports());
+	// By entries taken, discarded ones included, since a budget spent on discards drained no snapshot. The backlog freed
+	// unseen takes none of it, so an overloaded pool drains on its timer, not at once.
+	bDrainAtOnce = Pool.GetNumCarried() > 0 || (NumTaken >= Budget && Pool.HasExports());
 	if (bDrainAtOnce)
 	{
 		Signal.Trigger();

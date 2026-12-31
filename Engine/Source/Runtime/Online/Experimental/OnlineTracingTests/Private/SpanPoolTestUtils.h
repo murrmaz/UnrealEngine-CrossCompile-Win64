@@ -69,7 +69,7 @@ namespace TestUtils
 
 		virtual int64 GetUnixNanoseconds() const override
 		{
-			return 1700000000000000000ll + static_cast<int64>(Cycles) * 1000;
+			return bWallFails ? -1 : 1700000000000000000ll + static_cast<int64>(Cycles) * 1000;
 		}
 
 		void AdvanceSeconds(const double Seconds)
@@ -79,6 +79,8 @@ namespace TestUtils
 
 		/** Atomic: a test may move it from one thread while another reads it, ordered by the test's own handshake. */
 		std::atomic<uint64> Cycles = 5000000;
+		/** Set, a wall read fails as the platform's does. */
+		bool bWallFails = false;
 	};
 }
 
@@ -110,6 +112,34 @@ struct FTracingProviderTestAccess
 	static void HandleForkedChild(FTracingProvider& Provider, const uint16 ChildIndex)
 	{
 		Provider.HandleForkedChild(ChildIndex);
+	}
+
+	static void HandleForkedChild(FTracingProvider& Provider, const uint16 ChildIndex, const ETracingForkedChild ForkedChild)
+	{
+		Provider.HandleForkedChild(ChildIndex, ForkedChild);
+	}
+
+	/** On, what the child is comes from the process, as outside tests. */
+	static void SetDetectForkedChild(FTracingProvider& Provider, const bool bDetect)
+	{
+		Provider.bDetectForkedChild = bDetect;
+	}
+
+	/** As if the fork had been prepared in the process ProcessId. */
+	static void SetPreForkProcessId(FTracingProvider& Provider, const uint32 ProcessId)
+	{
+		Provider.PreForkProcessId = ProcessId;
+	}
+
+	/** As if the fork had been prepared with -WaitAndForkSkipFork. */
+	static void SetPreForkSkipsFork(FTracingProvider& Provider, const bool bSkipsFork)
+	{
+		Provider.bPreForkSkipsFork = bSkipsFork;
+	}
+
+	static ETracingForkedChild GetForkedChild(const FTracingProvider& Provider)
+	{
+		return Provider.GetForkedChild();
 	}
 
 	/** Drains at most MaxSpans of the provider's ended spans, as the drainer does each drain. */
@@ -293,7 +323,28 @@ struct FTracingDrainerTestAccess
 		return Drainer.NumDrains.load();
 	}
 
-	/** How long a stop waits for wakes in flight, and again for the loop's shutdown, so a test need not wait 10 s. */
+	/** One drain, as the loop runs it, on the ticking thread. */
+	static void Drain(FTracingDrainer& Drainer)
+	{
+		Drainer.Drain();
+	}
+
+	static bool IsDrainingAtOnce(const FTracingDrainer& Drainer)
+	{
+		return Drainer.bDrainAtOnce;
+	}
+
+	static void SetWakeInFlightHook(FTracingDrainer& Drainer, TFunction<void()>&& Hook)
+	{
+		Drainer.WakeInFlightHook = MoveTemp(Hook);
+	}
+
+	static void SetShutdownCompleteHook(FTracingDrainer& Drainer, TFunction<void()>&& Hook)
+	{
+		Drainer.ShutdownCompleteHook = MoveTemp(Hook);
+	}
+
+	/** How long a stop waits for wakes in flight, then for an own-thread loop's shutdown; a test need not wait 10 s. */
 	static void SetStopWaitSeconds(FTracingDrainer& Drainer, const double Seconds)
 	{
 		Drainer.StopWaitSeconds = Seconds;
@@ -348,6 +399,14 @@ struct FSpanPoolTestAccess
 		return Pool.GetRecord(SlotIndex);
 	}
 
+	/** Gives a free slot Generation, as that many frees would. */
+	static void SetFreeGeneration(FSpanPool& Pool, const uint32 SlotIndex, const uint64 Generation)
+	{
+		FSpanRecord& Record = Pool.GetMutableRecord(SlotIndex);
+		check(FSpanRecord::GetState(Record.StateWord.load()) == ESpanSlotState::Free);
+		Record.StateWord.store(FSpanRecord::PackState(Generation, ESpanSlotState::Free));
+	}
+
 	/** The slot's attribute storage, its events and its value bytes, as raw memory, for tests that read freed slots. */
 	static const void* GetSlotAttributes(const FSpanPool& Pool, const uint32 SlotIndex)
 	{
@@ -368,6 +427,12 @@ struct FSpanPoolTestAccess
 	static TConstArrayView<FSpanSnapshot> GetSnapshots(const FSpanPool& Pool)
 	{
 		return Pool.Snapshots;
+	}
+
+	/** The drain's redacted copies for one sink kind. */
+	static TConstArrayView<FSpanSnapshot> GetSinkCopies(const FSpanPool& Pool, const ETracingSink Kind)
+	{
+		return Pool.SinkCopies[static_cast<int32>(Kind)];
 	}
 
 	/** Pushes a slot onto the export list as End() does, to break the list's invariant on purpose. */

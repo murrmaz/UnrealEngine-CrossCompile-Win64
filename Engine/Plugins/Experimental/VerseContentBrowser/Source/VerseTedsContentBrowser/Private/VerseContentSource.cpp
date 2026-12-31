@@ -996,6 +996,15 @@ TFunction<bool(UE::Editor::DataStorage::RowHandle Row)> FVerseContentSource::Mak
 
 namespace VerseContentBrowser::Private
 {
+	/** Returns true if the Verse path row Row is a domain or a module */
+	static bool IsVerseLocationRow(const UE::Editor::DataStorage::ICoreProvider& Storage, UE::Editor::DataStorage::RowHandle Row)
+	{
+		using namespace UE::Editor::DataStorage;
+
+		const EVersePathKind Kind = GetVersePathKind(Storage, Row).GetValueOr(EVersePathKind::Undetermined);
+		return Kind == EVersePathKind::Domain || Kind == EVersePathKind::Module;
+	}
+
 	/** Returns the Verse path of each of the given rows which a collection can hold. Sets OutError when none of the rows has one */
 	TArray<UE::Core::FVersePath> MakeCollectionVersePaths(TConstArrayView<UE::Editor::DataStorage::RowHandle> Rows, FText* OutError)
 	{
@@ -1250,8 +1259,14 @@ FString FVerseContentSource::GetFolderPathKey(FStringView PackagePath) const
 	{
 		return FString();
 	}
-	// Only a folder with a Verse module, once the registry has it, or with a virtual module, so its key spells the domain as its domain row
+	// Only a folder with a Verse module, once the registry has it, or with a virtual module, so its key spells the domain as its domain row.
+	// A class can have the Verse path of a folder with no module, so only a domain or a module row counts, as in
+	// FVerseExtraItems::FindVerseLocationRow
 	RowHandle ModuleRow = ResolveVersePathRow(*CurrentStorage, VersePath.ToString()).GetValueOr(FTedsRowHandle{});
+	if (CurrentStorage->IsRowAvailable(ModuleRow) && !VerseContentBrowser::Private::IsVerseLocationRow(*CurrentStorage, ModuleRow))
+	{
+		ModuleRow = InvalidRowHandle;
+	}
 	if (!CurrentStorage->IsRowAvailable(ModuleRow) && ExtraItems)
 	{
 		for (const RowHandle ExtraRow : ExtraItems->FindItemsByVersePath(VersePath.ToString()))
@@ -1265,8 +1280,10 @@ FString FVerseContentSource::GetFolderPathKey(FStringView PackagePath) const
 	// The import of the favorites ends at its first call with a key, and the virtual modules come over several frames after the editor
 	// start, so a folder with an asset which can get an item keeps its key while the extra items are made. Before the first domain rows
 	// of the registry, no folder has a module row and the extra items make nothing, so each key is empty and the import runs again at
-	// the next view. MakePathKey spells a domain with no row as the plugins spell it
-	const bool bCanGetVirtualModule = ExtraItems && ExtraItems->IsMakingItems() && ExtraItems->HasAssetForItem(PackagePath);
+	// the next view. The assets of each plugin at the Verse path count, as each of them can make the virtual module. MakePathKey spells a
+	// domain with no row as the plugins spell it
+	const bool bCanGetVirtualModule = !CurrentStorage->IsRowAvailable(ModuleRow) && ExtraItems && ExtraItems->IsMakingItems()
+		&& ExtraItems->HasAssetForItemAtVersePath(VersePath.ToString());
 	return CurrentStorage->IsRowAvailable(ModuleRow) || bCanGetVirtualModule
 		? MakePathKey(*CurrentStorage, ExtraItems.Get(), VersePath, FStringView(), /*bIsFolder=*/ true)
 		: FString();
@@ -1284,20 +1301,22 @@ TArray<UE::Editor::DataStorage::RowHandle> FVerseContentSource::GetRowsInCollect
 	{
 		return {};
 	}
+	// A collection holds items, so a domain, a module or a virtual module at a saved Verse path is left out. Known limitation: a Verse
+	// path which two items share, such as a class and a level with no Verse definition, gives both, as the collection saves no more than
+	// the Verse path of the added item
 	TArray<RowHandle> Rows;
 	Rows.Reserve(VersePaths.Num());
 	for (const UE::Core::FVersePath& VersePath : VersePaths)
 	{
 		const RowHandle Row = ResolveVersePathRow(*CurrentStorage, VersePath.ToString()).GetValueOr(FTedsRowHandle{});
-		if (CurrentStorage->IsRowAvailable(Row))
+		if (CurrentStorage->IsRowAvailable(Row) && !VerseContentBrowser::Private::IsVerseLocationRow(*CurrentStorage, Row))
 		{
 			Rows.Add(Row);
 		}
-		// An asset with no Verse definition, such as a level, is an extra item at its Verse path. A module or a virtual module can have
-		// the same Verse path, such as a module Arena beside a level Arena, and the Verse path saved in the collection names each of them
+		// An asset with no Verse definition, such as a level, is an extra item at its Verse path
 		for (const RowHandle ExtraRow : ExtraItems ? ExtraItems->FindItemsByVersePath(VersePath.ToString()) : TArray<RowHandle>())
 		{
-			if (CurrentStorage->IsRowAvailable(ExtraRow))
+			if (CurrentStorage->IsRowAvailable(ExtraRow) && !CurrentStorage->HasColumns<FVerseVirtualModuleTag>(ExtraRow))
 			{
 				Rows.Add(ExtraRow);
 			}

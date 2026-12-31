@@ -104,9 +104,9 @@ namespace
 		for (;;)
 		{
 			if (Held == TNumericLimits<uint64>::Max())
-		{
-			LowLevelFatalError(TEXT("More than %d recording trace providers alive at once."), MaxLiveRecorders);
-		}
+			{
+				LowLevelFatalError(TEXT("More than %d recording trace providers alive at once."), MaxLiveRecorders);
+			}
 			const int32 Free = static_cast<int32>(FMath::CountTrailingZeros64(~Held));
 			if (GLiveOrdinals.compare_exchange_weak(Held, Held | (uint64(1) << Free), std::memory_order_relaxed))
 			{
@@ -276,7 +276,8 @@ void FRecordingTraceProvider::Reset()
 	}
 	Spans.Reset();
 	NumDroppedSpans = 0;
-	++Generation;
+	// Never 0, the state of a slot with no span.
+	Generation = Generation == FSpanRecordId::MaxGeneration ? 1 : Generation + 1;
 }
 
 FSpanId FRecordingTraceProvider::MakeSpanId(const uint64 Serial)

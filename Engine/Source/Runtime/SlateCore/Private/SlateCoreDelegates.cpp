@@ -9,6 +9,11 @@ FSlateCoreDelegates::FOnWidgetInvalidated::RegistrationType& FSlateCoreDelegates
 	return UE::SlateCore::Private::OnWidgetInvalidatedDelegate;
 }
 
+FSlateCoreDelegates::FOnWidgetStateChanged::RegistrationType& FSlateCoreDelegates::OnWidgetStateChanged()
+{
+	return UE::SlateCore::Private::OnWidgetStateChangedDelegate;
+}
+
 FSlateCoreDelegates::FOnBeginWidgetPaint::RegistrationType& FSlateCoreDelegates::OnBeginWidgetPaint()
 {
 	return UE::SlateCore::Private::OnBeginWidgetPaintDelegate;

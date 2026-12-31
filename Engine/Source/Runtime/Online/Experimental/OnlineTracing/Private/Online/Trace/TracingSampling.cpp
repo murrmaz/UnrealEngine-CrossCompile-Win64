@@ -26,7 +26,7 @@ uint64 FTraceIdRatioSampler::GetThreshold(const double Rate)
 	return static_cast<uint64>(Rate * static_cast<double>(All));
 }
 
-uint64 FTraceIdRatioSampler::GetRandomPart(const FTraceId& TraceId)
+uint64 FTraceIdRatioSampler::GetLow56Bits(const FTraceId& TraceId)
 {
 	// The id's bytes are most significant first, so the rightmost 56 bits are its last seven bytes.
 	const TConstArrayView<uint8> Bytes = TraceId.GetBytes();

@@ -49,6 +49,7 @@ namespace UE::GraphDsl::BlueprintDsl
 		/**
 		 * Why RaiseExpressionInputs could not spell the pin.
 		 * A pin that spells alone but not together with the others holds the error of the combined attempt.
+		 * An item with the code node-create-failed is temporary: a save or garbage collection kept a node type from being probed, so retry later.
 		 */
 		FGraphDslError Error;
 

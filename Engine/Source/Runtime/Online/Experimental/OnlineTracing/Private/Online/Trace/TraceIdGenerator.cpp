@@ -34,8 +34,8 @@ uint64 FTraceIdGenerator::Next(const uint32 Epoch, const uint16 ChildIndex)
 	uint64 Bits = 0;
 	while (Bits == 0)
 	{
-		State += Golden;
-		Bits = Mix(State);
+		Counter += Golden;
+		Bits = Mix(Counter);
 	}
 	return Bits;
 }
@@ -44,10 +44,11 @@ void FTraceIdGenerator::Seed(const uint32 Epoch, const uint16 ChildIndex)
 {
 	// The thread id, child index, cycle counter and address are mixed into the GUID's entropy, so generators made at
 	// once on other threads or in other children differ even if it repeats.
+	// 64 bits suffice: ids must be unique, not secret, and two seeds match about once in 2^32 generators.
 	const FGuid Guid = FGuid::NewGuid();
 	const uint64 GuidBits = Mix((static_cast<uint64>(Guid.A) << 32) | Guid.B) ^ ((static_cast<uint64>(Guid.C) << 32) | Guid.D);
 	const uint64 Identity = (static_cast<uint64>(FPlatformTLS::GetCurrentThreadId()) << 32) ^ (static_cast<uint64>(ChildIndex) << 16) ^ Epoch;
-	State = Mix(GuidBits ^ Mix(Identity ^ FPlatformTime::Cycles64() ^ reinterpret_cast<UPTRINT>(this)));
+	Counter = Mix(GuidBits ^ Mix(Identity ^ FPlatformTime::Cycles64() ^ reinterpret_cast<UPTRINT>(this)));
 	SeededEpoch = Epoch;
 	bSeeded = true;
 }

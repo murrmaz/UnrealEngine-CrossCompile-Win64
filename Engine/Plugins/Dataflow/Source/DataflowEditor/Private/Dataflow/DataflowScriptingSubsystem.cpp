@@ -46,7 +46,10 @@
 #include "ScopedTransaction.h"
 #include "StructUtils/PropertyBag.h"
 #include "Subsystems/AssetEditorSubsystem.h"
+#include "UObject/IsSavingPackageIgnoreScope.h"
+#include "UObject/GarbageCollection.h"
 #include "UObject/Package.h"
+#include "UObject/UObjectGlobals.h"
 #include "UObject/UnrealType.h"
 #include "UObject/Stack.h"
 
@@ -85,6 +88,21 @@ namespace UE::DataflowScripting::Private
 			// RaiseScriptError is silent without a script frame, which is the case when called from C++.
 			UE_LOGF(LogDataflowScripting, Error, "%ls", *FullMessage);
 		}
+	}
+
+	/** Converts the package paths in exported text, which only reads the packages it finds. */
+	FString ConvertToVirtualPathsInText(const FString& Text)
+	{
+		// Removing the save restriction for this find does not help while garbage collection holds the object hash: refuse, and leave the text unconverted
+		if (IsGarbageCollectingAndLockingUObjectHashTables())
+		{
+			RaiseError(ErrorCode::OperationFailed, TEXT("Text"), TEXT("Package paths cannot be converted while garbage collection is running; retry when it finishes"));
+			return Text;
+		}
+
+		// The conversion finds packages by name, which is fatal during a package write; the result is only read, never saved
+		UE::FIsSavingPackageIgnoreScope IsSavingPackageIgnoreScope;
+		return AssetScriptingUtils::ConvertToVirtualPathsInText(Text);
 	}
 
 	FString JoinNames(const TArray<FString>& Names)
@@ -681,7 +699,7 @@ namespace UE::DataflowScripting::Private
 		const FDefaultConstructedPropertyElement Defaults(Property);
 		FString Value;
 		Property->ExportTextItem_Direct(Value, Property->ContainerPtrToValuePtr<void>(Container), Defaults.GetObjAddress(), nullptr, PPF_None);
-		return AssetScriptingUtils::ConvertToVirtualPathsInText(Value);
+		return ConvertToVirtualPathsInText(Value);
 	}
 
 	/** The factory parameters of a registered node type. Raises and returns null for an unknown type. */
@@ -973,10 +991,20 @@ TArray<FDataflowTemplateInfo> UDataflowScriptingSubsystem::ListDataflowTemplates
 		RaiseError(ErrorCode::InvalidArgument, TEXT("AssetClass"), TEXT("AssetClass is null."));
 		return Templates;
 	}
+	if (IsGarbageCollectingAndLockingUObjectHashTables())
+	{
+		RaiseError(ErrorCode::OperationFailed, TEXT("AssetClass"), TEXT("Templates cannot be listed while garbage collection is running; retry when it finishes"));
+		return Templates;
+	}
 	for (const FDataflowTemplateOption& Option : FDataflowTemplateRegistry::Get().GetTemplateOptions(AssetClass, /* bAddDefaultBlankOption */ false))
 	{
 		const FString TemplatePath = Option.TemplateId.ToString();
-		const FAssetData AssetData = IAssetRegistry::GetChecked().GetAssetByObjectPath(FSoftObjectPath(TemplatePath));
+		FAssetData AssetData;
+		{
+			// The lookup finds the asset by name, which is fatal during a package write; the result is only read, never saved
+			UE::FIsSavingPackageIgnoreScope IsSavingPackageIgnoreScope;
+			AssetData = IAssetRegistry::GetChecked().GetAssetByObjectPath(FSoftObjectPath(TemplatePath));
+		}
 		if (!AssetData.IsValid() || IAssetTools::Get().IsAssetVisible(AssetData))
 		{
 			Templates.Add({ TemplatePath, Option.DisplayName.ToString(), Option.Tooltip.ToString() });
@@ -1086,7 +1114,7 @@ FDataflowInstanceInfo UDataflowScriptingSubsystem::GetDataflowInstanceInfo(UObje
 			if (Overrides.IsVariableOverridden(Desc.Name))
 			{
 				const TValueOrError<FString, EPropertyBagResult> Value = Overrides.GetVariables().GetValueSerializedString(Desc.Name);
-				Info.VariableOverrides.Add({ Desc.Name.ToString(), GetDataTypeName(Desc), Value.HasValue() ? AssetScriptingUtils::ConvertToVirtualPathsInText(Value.GetValue()) : FString() });
+				Info.VariableOverrides.Add({ Desc.Name.ToString(), GetDataTypeName(Desc), Value.HasValue() ? ConvertToVirtualPathsInText(Value.GetValue()) : FString() });
 			}
 		}
 	}
@@ -1099,7 +1127,7 @@ FDataflowInstanceInfo UDataflowScriptingSubsystem::GetDataflowInstanceInfo(UObje
 		if (const FPropertyBagPropertyDesc* Desc = PreviewValues.FindPropertyDescByName(Key))
 		{
 			const TValueOrError<FString, EPropertyBagResult> Value = PreviewValues.GetValueSerializedString(Key);
-			Info.PreviewVariables.Add({ Variable->VarName.ToString(), Desc->CachedProperty ? Desc->CachedProperty->GetCPPType() : FString(), Value.HasValue() ? AssetScriptingUtils::ConvertToVirtualPathsInText(Value.GetValue()) : FString() });
+			Info.PreviewVariables.Add({ Variable->VarName.ToString(), Desc->CachedProperty ? Desc->CachedProperty->GetCPPType() : FString(), Value.HasValue() ? ConvertToVirtualPathsInText(Value.GetValue()) : FString() });
 		}
 	}
 	return Info;
@@ -1318,7 +1346,7 @@ FDataflowInfo UDataflowScriptingSubsystem::GetDataflowInfo(UDataflow* Dataflow)
 			const TValueOrError<FString, EPropertyBagResult> Value = Dataflow->Variables.GetValueSerializedString(Desc.Name);
 			if (Value.HasValue())
 			{
-				Variable.DefaultValue = AssetScriptingUtils::ConvertToVirtualPathsInText(Value.GetValue());
+				Variable.DefaultValue = ConvertToVirtualPathsInText(Value.GetValue());
 			}
 		}
 	}

@@ -9,7 +9,9 @@
 #include "DataRegistrySubsystem.h"
 #include "GameplayTagContainer.h"
 #include "Kismet/KismetSystemLibrary.h"
+#include "ToolsetRegistry/ObjectAccess.h"
 #include "ToolsetRegistry/ToolsetLibrary.h"
+#include "UObject/UObjectGlobals.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(DataRegistryTools)
 
@@ -22,10 +24,30 @@ namespace
 		return *Subsystem;
 	}
 
-	/** Finds a registry by name. Returns null and raises a script error if not found. */
+	/**
+	 * Finding a registry loads the registry assets if their load was deferred until play in editor, which is fatal while a
+	 * package is saving or garbage collection holds the object hash lock. Raises a retryable error and returns true in that case.
+	 */
+	bool RefuseDeferredRegistryLoadWhileSavingPackage(const UDataRegistrySubsystem& Subsystem)
+	{
+		if (UE::IsFindObjectAllowed() || !Subsystem.IsReadyForInitialization() || !Subsystem.IsConfigEnabled()
+			|| Subsystem.AreRegistriesInitialized())
+		{
+			return false;
+		}
+		UKismetSystemLibrary::RaiseScriptError(UE::ToolsetRegistry::MakeUnsafeReadError(TEXT("Data registries"), TEXT("loaded")));
+		return true;
+	}
+
+	/** Finds a registry by name. Returns null and raises a script error if not found, or if it cannot be read now. */
 	const UDataRegistry* FindRegistryOrRaise(const FString& RegistryName)
 	{
 		const UDataRegistrySubsystem& Subsystem = GetSubsystemChecked();
+		if (RefuseDeferredRegistryLoadWhileSavingPackage(Subsystem))
+		{
+			return nullptr;
+		}
+
 		if (const UDataRegistry* Registry = Subsystem.GetRegistryForType(FName(*RegistryName)))
 		{
 			return Registry;
@@ -49,6 +71,20 @@ namespace
 		UKismetSystemLibrary::RaiseScriptError(FString::Printf(
 			TEXT("Registry '%s' not found. Available: %s"), *RegistryName, *Available));
 		return nullptr;
+	}
+
+	/**
+	 * Listing a registry's item ids resolves and can load its data table sources, which is fatal while a package is
+	 * saving or garbage collection holds the object hash lock. Raises a retryable error and returns true in that case.
+	 */
+	bool RefuseIdListingWhileSavingPackage(const FString& RegistryName)
+	{
+		if (UE::IsFindObjectAllowed())
+		{
+			return false;
+		}
+		UKismetSystemLibrary::RaiseScriptError(UE::ToolsetRegistry::MakeUnsafeReadError(FString::Printf(TEXT("Items of registry '%s'"), *RegistryName), TEXT("listed")));
+		return true;
 	}
 
 	/** Populates the portion of FDataRegistryInfo shared by ListRegistries and GetRegistryInfo. */
@@ -106,8 +142,14 @@ namespace
 
 TArray<FString> UDataRegistryTools::ListRegistries(const UScriptStruct* StructFilter)
 {
+	const UDataRegistrySubsystem& Subsystem = GetSubsystemChecked();
+	if (RefuseDeferredRegistryLoadWhileSavingPackage(Subsystem))
+	{
+		return TArray<FString>();
+	}
+
 	TArray<UDataRegistry*> AllRegistries;
-	GetSubsystemChecked().GetAllRegistries(AllRegistries);
+	Subsystem.GetAllRegistries(AllRegistries);
 
 	TArray<FString> Results;
 	Results.Reserve(AllRegistries.Num());
@@ -135,7 +177,7 @@ TArray<FString> UDataRegistryTools::ListRegistries(const UScriptStruct* StructFi
 FDataRegistryInfo UDataRegistryTools::GetRegistryInfo(const FString& RegistryName)
 {
 	const UDataRegistry* Registry = FindRegistryOrRaise(RegistryName);
-	if (Registry == nullptr)
+	if (Registry == nullptr || RefuseIdListingWhileSavingPackage(RegistryName))
 	{
 		return FDataRegistryInfo();
 	}
@@ -173,7 +215,7 @@ FString UDataRegistryTools::GetSchema(const FString& RegistryName)
 TArray<FString> UDataRegistryTools::ListItems(const FString& RegistryName)
 {
 	const UDataRegistry* Registry = FindRegistryOrRaise(RegistryName);
-	if (Registry == nullptr)
+	if (Registry == nullptr || RefuseIdListingWhileSavingPackage(RegistryName))
 	{
 		return TArray<FString>();
 	}

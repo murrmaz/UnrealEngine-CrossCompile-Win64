@@ -7,6 +7,7 @@
 #include "Async/Fundamental/Scheduler.h"
 #include "Async/Future.h"
 #include "Async/Mutex.h"
+#include "Async/RecursiveMutex.h"
 #include "Async/UniqueLock.h"
 #include "Containers/Array.h"
 #include "Containers/StringView.h"
@@ -30,6 +31,7 @@
 #include "Tasks/Task.h"
 #include "UObject/NameTypes.h"
 #include "Templates/Function.h"
+#include "Templates/UnrealTemplate.h"
 #include "TestHarness.h"
 
 #include <atomic>
@@ -189,15 +191,15 @@ private:
 };
 
 /**
- * Arrive waits until all threads arrived or MaxWait passed; the test requires AllArrived after joining, so a thread
- * that never started fails the test instead of hanging it.
+ * Arrive waits until all threads arrived or Wait passed; the test requires AllArrived after joining, so a thread
+ * that never started fails the test instead of hanging it. Once one arrival gives up, AllArrived stays false.
  */
 class FStartBarrier
 {
 public:
-	explicit FStartBarrier(const int32 InNumThreads)
+	explicit FStartBarrier(const int32 InNumThreads, const FTimespan Wait = MaxWait)
 		: NumThreads(InNumThreads)
-		, GiveUpAt(FPlatformTime::Seconds() + MaxWait.GetTotalSeconds())
+		, GiveUpAt(FPlatformTime::Seconds() + Wait.GetTotalSeconds())
 	{
 	}
 
@@ -211,17 +213,22 @@ public:
 		{
 			FPlatformProcess::Yield();
 		}
+		if (NumArrived.load() < NumThreads)
+		{
+			bGaveUp.store(true);
+		}
 	}
 
 	bool AllArrived() const
 	{
-		return NumArrived.load() == NumThreads;
+		return !bGaveUp.load() && NumArrived.load() == NumThreads;
 	}
 
 private:
 	const int32 NumThreads;
 	const double GiveUpAt;
 	std::atomic<int32> NumArrived = 0;
+	std::atomic<bool> bGaveUp = false;
 };
 
 /**
@@ -247,8 +254,32 @@ inline void RunOnOtherThread(TUniqueFunction<void()>&& Work)
 }
 
 /**
- * Takes every Warning and Error line while it lives, so a test asserts them and none reaches the console; passes the
- * rest on. Lines are kept under a lock: read them once the logging threads have finished.
+ * Keeps an expected ensure from stopping an attached debugger, which a handled ensure still does, so one on a thread the
+ * test waits for cannot outlast MaxWait. Make it before that thread starts: the flag it sets is not atomic.
+ */
+class FScopedIgnoreDebugger
+{
+public:
+	FScopedIgnoreDebugger()
+#if !UE_BUILD_SHIPPING
+		: IgnoreDebugger(GIgnoreDebugger, true)
+#endif
+	{
+	}
+
+	FScopedIgnoreDebugger(const FScopedIgnoreDebugger&) = delete;
+	FScopedIgnoreDebugger& operator=(const FScopedIgnoreDebugger&) = delete;
+
+private:
+#if !UE_BUILD_SHIPPING
+	TGuardValue<bool> IgnoreDebugger;
+#endif
+};
+
+/**
+ * Takes every Warning and Error line while it lives, from any thread since GWarn is process-wide, so a test asserts
+ * them and none reaches the console; passes the rest on. Lines are kept under a lock: read them once the logging
+ * threads have finished.
  */
 class FScopedWarningCapture final : public FFeedbackContext
 {
@@ -328,6 +359,16 @@ public:
 		return Algo::CountIf(Lines, [Text](const FString& Line) { return Line.Contains(Text, ESearchCase::CaseSensitive); });
 	}
 
+	/**
+	 * Runs InOnTaken for each line taken from now on, on the logging thread, before the logging call returns, and never
+	 * on two threads at once.
+	 */
+	void SetOnTaken(TFunction<void()>&& InOnTaken)
+	{
+		UE::TUniqueLock Lock(OnTakenMutex);
+		OnTaken = MoveTemp(InOnTaken);
+	}
+
 private:
 	static bool IsKept(const ELogVerbosity::Type Verbosity)
 	{
@@ -342,9 +383,16 @@ private:
 
 	void Keep(FString&& Text, const FName Category)
 	{
-		UE::TUniqueLock Lock(LinesMutex);
-		Lines.Add(MoveTemp(Text));
-		Categories.Add(Category);
+		{
+			UE::TUniqueLock Lock(LinesMutex);
+			Lines.Add(MoveTemp(Text));
+			Categories.Add(Category);
+		}
+		UE::TUniqueLock Lock(OnTakenMutex);
+		if (OnTaken)
+		{
+			OnTaken();
+		}
 	}
 
 	/** Whether it kept the line. */
@@ -363,6 +411,9 @@ private:
 	UE::FMutex LinesMutex;
 	TArray<FString> Lines;
 	TArray<FName> Categories;
+	/** Held while OnTaken is set or runs; recursive, so a line OnTaken logs is taken too. */
+	UE::FRecursiveMutex OnTakenMutex;
+	TFunction<void()> OnTaken;
 };
 
 } // UE::Online::Trace::TestUtils

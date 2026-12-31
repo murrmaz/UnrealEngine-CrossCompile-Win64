@@ -188,6 +188,7 @@ private:
 	void HandleAssetsRemoved(TConstArrayView<FAssetData> Assets);
 	void HandleAssetRenamed(const FAssetData& Asset, const FString& OldObjectPath);
 	void HandleAssetRegistryFilesLoaded();
+	void HandleAssetRegistryKnownGathersComplete();
 	void HandleVersePathRegistryUpdated(const UE::VersePathRegistry::FRegistryEvents& Events);
 
 private:

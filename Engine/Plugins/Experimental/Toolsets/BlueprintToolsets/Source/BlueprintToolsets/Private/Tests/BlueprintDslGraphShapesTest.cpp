@@ -24,6 +24,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "Kismet/KismetMathLibrary.h"
 #include "Kismet/KismetSystemLibrary.h"
+#include "Misc/ScopeExit.h"
 
 namespace BlueprintDslTest
 {
@@ -1014,6 +1015,61 @@ void FBlueprintDslGraphShapesSpec::Define()
 				"(event `DslFoo`\n"
 				"  (bind (_returnvalue_x _returnvalue_y) (`KismetMathLibrary.BreakVector` (`self.K2_GetActorLocation`)))\n"
 				"  (`self.SetActorTickInterval` _returnvalue_y))\n")));
+		});
+
+		// The graph is sound, so the read asks for a retry rather than spell default arguments or ask for split pins to be recombined.
+		It(TEXT("asks to retry a read while a worker is saving the package"), [this]()
+		{
+			const auto CheckRead = [this](UBlueprint& Blueprint)
+			{
+				FString Error;
+				{
+					// A worker's save marks the package, but not this thread, as saving.
+					Blueprint.GetPackage()->SetPackageFlags(PKG_IsSaving);
+					ON_SCOPE_EXIT { Blueprint.GetPackage()->ClearPackageFlags(PKG_IsSaving); };
+					Error = ReadErr(BlueprintDsl::ErrorCodes::NodeCreateFailed);
+				}
+				TestTrue(FString::Printf(TEXT("says to retry (got: %s)"), *Error), Error.Contains(TEXT("retry when the save finishes")));
+				TestFalse(TEXT("does not say to recombine"), Error.Contains(TEXT("recombine")));
+				TestFalse(TEXT("reads once the save ends"), ReadOk().IsEmpty());
+			};
+			{
+				FGraphBuilder G(*this, Fixture());
+				UK2Node_CustomEvent* Event = G.Event(TEXT("DslFoo"));
+				UK2Node_CallFunction* Tick = G.Call(AActor::StaticClass(), TEXT("SetActorTickInterval"));
+				G.Exec(Event, TEXT("then"), Tick);
+				CheckRead(G.Blueprint);
+			}
+			{
+				FGraphBuilder G(*this, Fixture());
+				// The operator and the event's parameter need no probe of their own, so the split pin is the first to be refused.
+				TestFalse(TEXT("the seed document writes"), WriteDoc(G.Blueprint, TEXT(
+					"(event `DslFoo`\n"
+					"  (`self.K2_SetActorLocation` (+ (`self.K2_GetActorLocation`) (1.0 2.0 3.0))))\n"), GraphScope()).HasError());
+				UK2Node_PromotableOperator* Add = SoleNode<UK2Node_PromotableOperator>(*this, G.Blueprint);
+				UK2Node_CustomEvent* Event = SoleNode<UK2Node_CustomEvent>(*this, G.Blueprint);
+				if (!Add || !Event)
+				{
+					return;
+				}
+				Event->CreateUserDefinedPin(TEXT("Point"), StructType(TBaseStructure<FVector>::Get()), EGPD_Output);
+				G.Data(Event, TEXT("Point"), Add, TEXT("A"));
+				G.Split(Add, TEXT("ReturnValue"), EGPD_Output);
+				UK2Node_CallFunction* Tick = G.Call(AActor::StaticClass(), TEXT("SetActorTickInterval"));
+				G.Exec(Event, TEXT("then"), Tick);
+				G.Data(Add, TEXT("ReturnValue_Y"), Tick, TEXT("TickInterval"));
+				CheckRead(G.Blueprint);
+			}
+			{
+				FGraphBuilder G(*this, Fixture());
+				UK2Node_CustomEvent* Event = G.Event(TEXT("DslFoo"));
+				Event->CreateUserDefinedPin(TEXT("Size"), FloatType(), EGPD_Output);
+				UK2Node_CallFunction* Scale = G.Call(AActor::StaticClass(), TEXT("SetActorScale3D"));
+				G.Split(Scale, TEXT("NewScale3D"), EGPD_Input);
+				G.Exec(Event, TEXT("then"), Scale);
+				G.Data(Event, TEXT("Size"), Scale, TEXT("NewScale3D_X"));
+				CheckRead(G.Blueprint);
+			}
 		});
 
 		It(TEXT("breaks a nested split output level by level"), [this]()

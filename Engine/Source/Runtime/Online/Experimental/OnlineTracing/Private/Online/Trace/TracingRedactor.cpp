@@ -8,6 +8,7 @@
 #include "Online/Trace/OnlineTracingLog.h"
 #include "Containers/StringConv.h"
 #include "HAL/UnrealMemory.h"
+#include "Misc/Char.h"
 #include "Online/Trace/SpanPool.h"
 
 #include <atomic>
@@ -22,10 +23,48 @@ namespace UE::Online::Trace
 
 namespace
 {
+	static_assert(static_cast<uint32>(ETracingDisposition::Keep) == 0 && static_cast<uint32>(ETracingDisposition::Drop) == 1, "A cache entry holds the disposition in one bit.");
+	static_assert(static_cast<uint32>(ETracingRedactionCause::Count) <= 0x7F, "A cache entry holds the cause in seven bits.");
+
 	/** The schema epoch above the cause and the disposition. */
 	constexpr uint32 PackEntry(const uint32 Epoch, const ETracingRedactionCause Cause, const ETracingDisposition Disposition)
 	{
 		return (Epoch << 8) | (static_cast<uint32>(Cause) << 1) | static_cast<uint32>(Disposition);
+	}
+
+	/** A schema is published once, so whether one is is the whole epoch; 0, a fresh entry's, matches neither. */
+	constexpr uint32 GetSchemaEpoch(const void* const State)
+	{
+		return State ? 2 : 1;
+	}
+
+	/** False when Entry was cached under another epoch. */
+	bool ReadEntry(const std::atomic<uint32>& Entry, const uint32 Epoch, ETracingDisposition& OutDisposition, ETracingRedactionCause& OutCause)
+	{
+		const uint32 Cached = Entry.load(std::memory_order_relaxed);
+		if ((Cached >> 8) != Epoch)
+		{
+			return false;
+		}
+		OutCause = static_cast<ETracingRedactionCause>((Cached >> 1) & 0x7F);
+		OutDisposition = static_cast<ETracingDisposition>(Cached & 1);
+		return true;
+	}
+
+	/** A code, not a message: letters, digits and _ . : - only. */
+	bool IsErrorCodeText(const FAnsiStringView Code)
+	{
+		return Algo::AllOf(Code, [](const ANSICHAR Char)
+		{
+			return FChar::IsAlnum(Char) || Char == '_' || Char == '.' || Char == ':' || Char == '-';
+		});
+	}
+
+	constexpr int32 MaxSchemaUrlLength = 256;
+
+	bool IsPrintableText(const FString& Text)
+	{
+		return Algo::AllOf(Text, [](const TCHAR Char) { return Char >= TEXT(' ') && Char <= TEXT('~'); });
 	}
 }
 
@@ -65,21 +104,31 @@ bool FTracingRedactor::PublishSchema(const FTracingSchema& InSchema)
 		return false;
 	}
 	FSchemaState* const Made = new FSchemaState();
-	Made->SchemaUrl = InSchema.SchemaUrl;
-	for (const FTracingKeyDisposition& Each : InSchema.Overrides)
+	if (InSchema.SchemaUrl.Len() <= MaxSchemaUrlLength && IsPrintableText(InSchema.SchemaUrl))
 	{
+		Made->SchemaUrl = InSchema.SchemaUrl;
+	}
+	else
+	{
+		UE_ONLINE_TRACE_REDACTOR_LOGFMT(Warning, "schema_url_ignored", "UrlLength=[{url_length}], MaxLength=[{max_length}]", InSchema.SchemaUrl.Len(), MaxSchemaUrlLength);
+	}
+	for (int32 Index = 0; Index < InSchema.Overrides.Num(); ++Index)
+	{
+		const FTracingKeyDisposition& Each = InSchema.Overrides[Index];
 		// An override that could never match is refused aloud, not kept silently.
 		const auto Narrow = StringCast<ANSICHAR>(*Each.Key, Each.Key.Len());
 		const FAnsiStringView Key(Narrow.Get(), Narrow.Length());
-		const bool bRegistrable = !Each.Key.IsEmpty() && Each.Key.Len() <= FTraceNameRegistry::MaxNameLength
-			&& Algo::AllOf(Each.Key, [](const TCHAR Char) { return Char >= TEXT(' ') && Char <= TEXT('~'); });
+		const bool bRegistrable = !Each.Key.IsEmpty() && Each.Key.Len() <= FTraceNameRegistry::MaxNameLength && IsPrintableText(Each.Key);
 		const int32 SinkIndex = static_cast<int32>(Each.Sink);
 		const ANSICHAR* Reason = nullptr;
 		if (!bRegistrable)
 		{
-			Reason = "InvalidKey";
+			// Not its text, which could forge a line.
+			UE_ONLINE_TRACE_REDACTOR_LOGFMT(Warning, "schema_override_ignored", "Reason=[{reason}], Index=[{index}], KeyLength=[{key_length}], Sink=[{sink}]",
+				"InvalidKey", Index, Each.Key.Len(), SinkIndex);
+			continue;
 		}
-		else if (SinkIndex < 0 || SinkIndex >= NumTracingSinks)
+		if (SinkIndex < 0 || SinkIndex >= NumTracingSinks)
 		{
 			Reason = "SinkOutOfRange";
 		}
@@ -108,8 +157,6 @@ bool FTracingRedactor::PublishSchema(const FTracingSchema& InSchema)
 		delete Made;
 		return false;
 	}
-	// After the schema, so a sink that sees the new epoch sees the schema too.
-	SchemaEpoch.fetch_add(1, std::memory_order_release);
 	return true;
 }
 
@@ -117,12 +164,6 @@ bool FTracingRedactor::IsSinkInRange(const ETracingSink Sink)
 {
 	const int32 Index = static_cast<int32>(Sink);
 	return ensureMsgf(Index >= 0 && Index < NumTracingSinks, TEXT("OnlineTracing's redactor was asked about a sink out of range; every value drops for it. Sink=[%d]"), Index);
-}
-
-FStringView FTracingRedactor::GetSchemaUrlView() const
-{
-	const FSchemaState* const State = Schema.load(std::memory_order_acquire);
-	return State ? FStringView(State->SchemaUrl) : FStringView();
 }
 
 int32 FTracingRedactor::GetNumOverrides() const
@@ -177,12 +218,12 @@ bool FTracingRedactor::FindOverride(const FSchemaState& State, const FAnsiString
 
 ETracingDisposition FTracingRedactor::Decide(const FAnsiStringView Name, const EAttributeSensitivity Sensitivity, const EAttributeShape Shape, const ETracingSink Sink, ETracingRedactionCause& OutCause) const
 {
-	return DecideFor(EValueKind::Attribute, Name, Sensitivity, Shape, Sink, OutCause);
+	return DecideFor(EValueKind::Attribute, Schema.load(std::memory_order_acquire), Name, Sensitivity, Shape, Sink, OutCause);
 }
 
 ETracingDisposition FTracingRedactor::DecideResourceEntry(const FTracingResource::FEntry& Entry, const ETracingSink Sink, ETracingRedactionCause& OutCause) const
 {
-	return DecideFor(EValueKind::ResourceEntry, Entry.Name, Entry.Sensitivity, Entry.Shape, Sink, OutCause);
+	return DecideFor(EValueKind::ResourceEntry, Schema.load(std::memory_order_acquire), Entry.Name, Entry.Sensitivity, Entry.Shape, Sink, OutCause);
 }
 
 void FTracingRedactor::RedactResource(const ETracingSink Sink, const FTracingResource& Resource, FTracingResource& Out) const
@@ -198,7 +239,7 @@ void FTracingRedactor::RedactResource(const ETracingSink Sink, const FTracingRes
 	}
 }
 
-ETracingDisposition FTracingRedactor::DecideFor(const EValueKind Kind, const FAnsiStringView Name, const EAttributeSensitivity Sensitivity, const EAttributeShape Shape, const ETracingSink Sink,
+ETracingDisposition FTracingRedactor::DecideFor(const EValueKind Kind, const FSchemaState* const State, const FAnsiStringView Name, const EAttributeSensitivity Sensitivity, const EAttributeShape Shape, const ETracingSink Sink,
 	ETracingRedactionCause& OutCause) const
 {
 	if (!IsSinkInRange(Sink))
@@ -213,7 +254,6 @@ ETracingDisposition FTracingRedactor::DecideFor(const EValueKind Kind, const FAn
 		OutCause = ETracingRedactionCause::Class;
 		return ETracingDisposition::Drop;
 	}
-	const FSchemaState* const State = Schema.load(std::memory_order_acquire);
 	if (!State)
 	{
 		// A span or event attribute with an own key's name drops as any other.
@@ -237,6 +277,7 @@ ETracingDisposition FTracingRedactor::DecideFor(const EValueKind Kind, const FAn
 		OutCause = ETracingRedactionCause::Shape;
 		return ETracingDisposition::Drop;
 	}
+	OutCause = ETracingRedactionCause::Count;
 	return ETracingDisposition::Keep;
 }
 
@@ -248,16 +289,14 @@ ETracingDisposition FTracingRedactor::DecideKey(const FAttributeKeyId Key, const
 		return ETracingDisposition::Drop;
 	}
 	const int32 Index = Key.GetValue();
-	const uint32 Epoch = SchemaEpoch.load(std::memory_order_acquire);
+	// One read, so a decision and the epoch it is cached under come from the same schema state.
+	const FSchemaState* const State = Schema.load(std::memory_order_acquire);
+	const uint32 Epoch = GetSchemaEpoch(State);
 	std::atomic<uint32>* const Entry = Index > 0 && Index < NumTableKeys ? &Table[static_cast<SIZE_T>(Index) * NumTracingSinks + static_cast<int32>(Sink)] : nullptr;
-	if (Entry)
+	ETracingDisposition Disposition = ETracingDisposition::Drop;
+	if (Entry && ReadEntry(*Entry, Epoch, Disposition, OutCause))
 	{
-		const uint32 Cached = Entry->load(std::memory_order_relaxed);
-		if ((Cached >> 8) == Epoch)
-		{
-			OutCause = static_cast<ETracingRedactionCause>((Cached >> 1) & 0x7F);
-			return static_cast<ETracingDisposition>(Cached & 1);
-		}
+		return Disposition;
 	}
 	FTraceNameRegistry::FAttributeKeyInfo Info;
 	if (!Registry.ResolveAttributeKey(Key, Info))
@@ -266,12 +305,32 @@ ETracingDisposition FTracingRedactor::DecideKey(const FAttributeKeyId Key, const
 		return ETracingDisposition::Drop;
 	}
 	ETracingRedactionCause Cause = ETracingRedactionCause::Count;
-	const ETracingDisposition Disposition = Decide(Registry.Resolve(Key), Info.Sensitivity, Info.Shape, Sink, Cause);
+	Disposition = DecideFor(EValueKind::Attribute, State, Registry.Resolve(Key), Info.Sensitivity, Info.Shape, Sink, Cause);
 	if (Entry)
 	{
 		Entry->store(PackEntry(Epoch, Cause, Disposition), std::memory_order_relaxed);
 	}
 	OutCause = Cause;
+	return Disposition;
+}
+
+ETracingDisposition FTracingRedactor::DecideErrorType(const ETracingSink Sink, ETracingRedactionCause& OutCause) const
+{
+	if (!IsSinkInRange(Sink))
+	{
+		OutCause = ETracingRedactionCause::Class;
+		return ETracingDisposition::Drop;
+	}
+	const FSchemaState* const State = Schema.load(std::memory_order_acquire);
+	const uint32 Epoch = GetSchemaEpoch(State);
+	std::atomic<uint32>& Entry = ErrorTypeTable[static_cast<int32>(Sink)];
+	ETracingDisposition Disposition = ETracingDisposition::Drop;
+	if (ReadEntry(Entry, Epoch, Disposition, OutCause))
+	{
+		return Disposition;
+	}
+	Disposition = DecideFor(EValueKind::Attribute, State, ErrorTypeKey.GetName(), ErrorTypeKey.GetSensitivity(), ErrorTypeKey.GetShape(), Sink, OutCause);
+	Entry.store(PackEntry(Epoch, OutCause, Disposition), std::memory_order_relaxed);
 	return Disposition;
 }
 
@@ -330,7 +389,13 @@ void FTracingRedactor::Redact(const ETracingSink Sink, FSpanSnapshot& Snapshot, 
 	if (Snapshot.ErrorCode.IsValid())
 	{
 		ETracingRedactionCause Cause = ETracingRedactionCause::Count;
-		if (Decide(ErrorTypeKey.GetName(), ErrorTypeKey.GetSensitivity(), ErrorTypeKey.GetShape(), Sink, Cause) == ETracingDisposition::Drop)
+		bool bDrops = DecideErrorType(Sink, Cause) == ETracingDisposition::Drop;
+		if (!bDrops && !IsErrorCodeText(Registry.Resolve(Snapshot.ErrorCode)))
+		{
+			Cause = ETracingRedactionCause::Shape;
+			bDrops = true;
+		}
+		if (bDrops)
 		{
 			++OutCounts.Dropped[static_cast<int32>(Cause)];
 			Snapshot.ErrorCode = FErrorCodeId();

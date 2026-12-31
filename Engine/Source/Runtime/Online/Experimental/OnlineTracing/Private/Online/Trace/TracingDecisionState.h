@@ -37,10 +37,13 @@ public:
 	/** SecondsPerCycle measures the cycles. */
 	FTracingTokenBucket(int32 Rate, double SecondsPerCycle);
 
-	/** False, changing nothing, when the bucket is empty. */
+	/**
+	 * False, changing nothing, when the bucket is empty. NowCycles must never run back: after a step back it refuses
+	 * until the count passes the old time.
+	 */
 	bool TryTake(uint64 NowCycles);
 
-	/** Only while no other thread takes from it. */
+	/** Only while no other thread takes from it, as in a real fork's child. */
 	void Reset()
 	{
 		NextTokenCycles.store(0, std::memory_order_relaxed);
@@ -62,7 +65,10 @@ private:
 	std::atomic<uint64> NextTokenCycles = 0;
 };
 
-/** What the provider decides with beyond a span's parent. What starts read shares no cache line with drain writes. */
+/**
+ * What the provider decides with beyond a span's parent. The drain's scratch counts stay off the lines starts read; its
+ * flags are stored only when they change.
+ */
 class FTracingDecisionState
 {
 public:
@@ -99,12 +105,19 @@ public:
 		None,
 		/** Its scope was at its quota at the last drain. */
 		Quota,
-		/** Only the reserve was left at the last drain, and its scope is not on the failure watch. */
+		/** Only the reserve was left at the last drain, and neither its scope nor its local parent is watched. */
 		Reserve,
 	};
 
+	/** Whether a start's parent is a local span on the failure watch, which keeps its whole trace past the reserve. */
+	enum class EParentWatch : uint8
+	{
+		None,
+		WatchedLocalParent,
+	};
+
 	/** Reads relaxed flags; writes only a scope's failure-watch answer, once. */
-	EQuotaRefusal GetQuotaRefusal(FScopeNameId ScopeId, const FTraceScope& Scope);
+	EQuotaRefusal GetQuotaRefusal(FScopeNameId ScopeId, const FTraceScope& Scope, EParentWatch ParentWatch);
 
 	/** At the end of each drain, under its lock; stores only the flags that changed. Allocates nothing. */
 	void PublishQuotaFlags(const FSpanPool& Pool, const FTraceNameRegistry& Registry);
@@ -137,7 +150,7 @@ private:
 	/** Read by starts; indexed by registry id. */
 	struct FScopeState
 	{
-		/** Stored by the drain only when it changes. */
+		/** As of the last drain; stored only when it changes. */
 		std::atomic<bool> bOverQuota = false;
 		std::atomic<EFailureWatch> FailureWatch = EFailureWatch::Unknown;
 	};
@@ -156,8 +169,10 @@ private:
 	/** Ignoring case. */
 	bool MatchesFailureWatch(FAnsiStringView ScopeName) const;
 
+#if UE_ONLINE_TRACING_TEST_SEAMS
 	/** Unset while unknown or for an id beyond the states. */
 	TOptional<bool> GetResolvedFailureWatch(FScopeNameId ScopeId) const;
+#endif
 
 	// Read by the starts that consult them; written only at construction.
 	/** A root is kept when its roll's top 63 bits are below this: ErrorKeepRate x 2^63. */
@@ -170,6 +185,7 @@ private:
 	const bool bHasQuotas;
 	const TArray<FString> FailureWatchScopes;
 	// Read by the drain only.
+	/** Each a named scope with a quota above 0, the first per name. */
 	const TArray<FTracingScopeQuota> ScopeQuotas;
 	/** Made only when quotas are configured. */
 	TUniquePtr<FScopeCount[]> ScopeCounts;
@@ -179,7 +195,7 @@ private:
 	FTracingTokenBucket RemoteSampledSpans;
 	FTracingTokenBucket KeptRoots;
 
-	/** Stored by the drain only when it changes. */
+	/** As of the last drain; stored only when it changes. */
 	alignas(PLATFORM_CACHE_LINE_SIZE) std::atomic<bool> bReserveOnly = false;
 };
 

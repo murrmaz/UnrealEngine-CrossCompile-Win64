@@ -17,6 +17,9 @@ namespace
 	constexpr int32 MinRecordBufferBytes = 8 * 1024;
 	constexpr int32 MaxRecordBufferBytes = 64 * 1024;
 
+	/** The registry refuses it as an attribute key, so the attribute loop never writes it a second time. */
+	constexpr FAnsiStringView ErrorTypeKey = ANSITEXTVIEW("error.type");
+
 	/** Unset 0, ok 1, error 2. */
 	int32 ToOtlpStatusCode(const ESpanStatus Status)
 	{
@@ -63,7 +66,7 @@ namespace
 		Writer.Raw(ANSITEXTVIEW("}}"));
 	}
 
-	/** So a cut's length is computed without measuring again. */
+	/** Where each item ends, so a cut's length is computed without measuring again. */
 	struct FRecordOffsets
 	{
 		static constexpr int32 MaxItems = FMath::Max(FTracingBootConfig::AttributesPerSpanRange.Max, FTracingBootConfig::EventsPerSpanRange.Max + 1);
@@ -108,6 +111,7 @@ namespace
 		const int32 NumSpanAttributes = bWithValues ? Attributes.Num() : 0;
 		const bool bWithErrorType = bWithValues && Header.ErrorCode.IsValid();
 
+		// No schemaUrl: records do not carry the schema yet.
 		Writer.Raw(ANSITEXTVIEW("{\"scope\":{\"name\":"));
 		Writer.String(Header.Scope.IsValid() ? Registry.Resolve(Header.Scope) : FAnsiStringView());
 		Writer.Raw(ANSITEXTVIEW("},\"span\":{\"traceId\":"));
@@ -139,7 +143,9 @@ namespace
 		if (bWithErrorType)
 		{
 			// The cut keeps error.type with the fixed part.
-			Writer.Raw(ANSITEXTVIEW("{\"key\":\"error.type\",\"value\":{\"stringValue\":"));
+			Writer.Raw(ANSITEXTVIEW("{\"key\":\""));
+			Writer.Raw(ErrorTypeKey);
+			Writer.Raw(ANSITEXTVIEW("\",\"value\":{\"stringValue\":"));
 			Writer.String(Registry.Resolve(Header.ErrorCode));
 			Writer.Raw(ANSITEXTVIEW("}}"));
 			bFirst = false;
@@ -155,6 +161,7 @@ namespace
 				Writer.Raw(ANSITEXTVIEW(","));
 			}
 			bFirst = false;
+			checkSlow(!Attributes[Index].Key.IsValid() || !Registry.Resolve(Attributes[Index].Key).Equals(ErrorTypeKey, ESearchCase::CaseSensitive));
 			WriteAttribute(Writer, Layout, Entry, Registry, Attributes[Index]);
 			if (Offsets)
 			{
@@ -223,7 +230,7 @@ namespace
 		Writer.Raw(ANSITEXTVIEW("}"));
 	}
 
-	/** Always fits: the ids and the cut marker. */
+	/** The ids and the cut marker: fits any Capacity of 94 bytes or more. */
 	void WriteShortRecord(FTracingJsonWriter& Writer, const FPackedSpanHeader& Header)
 	{
 		Writer.Raw(ANSITEXTVIEW("{\"span\":{\"traceId\":"));
@@ -231,6 +238,16 @@ namespace
 		Writer.Raw(ANSITEXTVIEW(",\"spanId\":"));
 		Writer.Hex(Header.SpanId.GetBytes());
 		Writer.Raw(ANSITEXTVIEW("},\"cut\":true}"));
+	}
+}
+
+namespace
+{
+	/** After a cut: the first, overflowing attempt wrote up to Capacity, so the bytes past the record are zeroed. */
+	int32 ZeroPastRecord(ANSICHAR* const Buffer, const int32 Capacity, const int32 Len)
+	{
+		FMemory::Memzero(Buffer + Len, Capacity - Len);
+		return Len;
 	}
 }
 
@@ -282,7 +299,7 @@ int32 WriteTracingSpanRecord(const FPackedSpanLayout& Layout, const uint8* const
 			FTracingJsonWriter Writer(Buffer, Capacity);
 			WriteSpanRecord(Writer, Layout, Entry, Registry, bWithValues, KeptAttributes, KeptEvents, /*bCut*/ true);
 			OutOutcome.bCut = true;
-			return Writer.Len();
+			return ZeroPastRecord(Buffer, Capacity, Writer.Len());
 		}
 		if (KeptAttributes > 0)
 		{
@@ -302,12 +319,12 @@ int32 WriteTracingSpanRecord(const FPackedSpanLayout& Layout, const uint8* const
 	WriteShortRecord(Writer, FPackedSpanLayout::GetHeader(Entry));
 	OutOutcome.bCut = true;
 	OutOutcome.bShort = true;
-	return Writer.HasOverflowed() ? 0 : Writer.Len();
+	return ZeroPastRecord(Buffer, Capacity, Writer.HasOverflowed() ? 0 : Writer.Len());
 }
 
 namespace
 {
-	/** Less the dropped count's digits. */
+	/** The closing text after the last entry, not counting the digits of the dropped count. */
 	constexpr int32 ResourceClosingBytes = UE_ARRAY_COUNT("],\"droppedAttributesCount\":") - 1 + 2;
 
 	/** OnEnd gets the entries written and where the record stands, before the first and after each. */
@@ -352,13 +369,14 @@ int32 WriteTracingResourceRecord(const FTracingResource& Resource, ANSICHAR* con
 			Kept = NumWritten;
 		}
 	});
+	OutOutcome.bCut = true;
 	if (Kept == INDEX_NONE)
 	{
-		return 0;
+		OutOutcome.bShort = true;
+		return ZeroPastRecord(Buffer, Capacity, 0);
 	}
 	FTracingJsonWriter Writer(Buffer, Capacity);
 	WriteResource(Writer, Resource, Kept, [](int32, int32) {});
-	OutOutcome.bCut = Kept < NumEntries;
-	return Writer.Len();
+	return ZeroPastRecord(Buffer, Capacity, Writer.Len());
 }
 } // UE::Online::Trace

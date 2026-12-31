@@ -35,8 +35,9 @@ class FTraceNameRegistryHolder;
 class FTraceNameCache;
 
 #if UE_ONLINE_TRACING_TEST_SEAMS
-/** Defined only by tests; nothing else may define it. */
+/** Defined only by tests; nothing else may define them. */
 struct FTraceNameIdTestAccess;
+struct FTraceNameRegistryTestAccess;
 #endif
 
 /** A name's id, typed by partition so one partition's id does not compile where another's belongs; 0 is no id. */
@@ -150,8 +151,8 @@ public:
 	ONLINETRACINGINTERFACE_API FScopeNameId RegisterScopeName(FAnsiStringView Name);
 
 	/**
-	 * No id, counted, when the partition is full or the name is registered with another type, privacy class, shape or
-	 * byte cap: the first registration wins, and a conflict logs one Warning per key name.
+	 * No id, counted, when the name is error.type in any case, the partition is full, or the name is registered with
+	 * another type, privacy class, shape or byte cap: the first registration wins, and a conflict warns once per name.
 	 */
 	ONLINETRACINGINTERFACE_API FAttributeKeyId RegisterAttributeKey(const FAttributeKey& Key);
 
@@ -196,7 +197,7 @@ public:
 	/** The most text bytes Partition holds, not counting UnregisteredSpanName. */
 	ONLINETRACINGINTERFACE_API int32 GetMaxBytes(ETraceNamePartition Partition) const;
 
-	/** Refused names, and writes through a cache holding a refusal; span names count in GetNumUnregisteredSpans. */
+	/** Refused names, and writes through a cache holding a refusal; for span names, the refused registrations only. */
 	ONLINETRACINGINTERFACE_API uint64 GetNumDropped(ETraceNamePartition Partition) const;
 
 	/** Span names refused, by registration or cache hit; a span really named "unregistered" is not counted. */
@@ -229,14 +230,6 @@ public:
 	std::atomic<FAfterMissHookForTest> AfterMissHookForTest = nullptr;
 #endif
 
-	/** Counts a span recorded under UnregisteredSpanName whose id came from a cache. */
-	ONLINETRACINGINTERFACE_API void CountUnregisteredSpan();
-
-	/** Counts a write dropped because the id it came with, from a cache, is one Partition refused. */
-	ONLINETRACINGINTERFACE_API void CountDropped(ETraceNamePartition Partition);
-
-	/** Counts a write dropped because its key id, from a cache, was refused for a conflicting declaration. */
-	ONLINETRACINGINTERFACE_API void CountKeyConflict();
 
 	/** Allocated once, when made. */
 	ONLINETRACINGINTERFACE_API SIZE_T GetAllocatedBytes() const;
@@ -246,10 +239,31 @@ public:
 
 private:
 	friend FTraceNameRegistryHolder;
+	/** Exported, as the cache's inline code calls them from other modules. */
+	friend FTraceNameCache;
+#if UE_ONLINE_TRACING_TEST_SEAMS
+	friend FTraceNameRegistryTestAccess;
+#endif
+
+	/** Counts a span recorded under UnregisteredSpanName. */
+	ONLINETRACINGINTERFACE_API void CountUnregisteredSpan();
+
+	/** Counts a write dropped because the id it came with, from a cache, is one Partition refused. */
+	ONLINETRACINGINTERFACE_API void CountDropped(ETraceNamePartition Partition);
+
+	/** Counts a write dropped because its key id, from a cache, was refused for a conflicting declaration. */
+	ONLINETRACINGINTERFACE_API void CountKeyConflict();
 
 	struct FEntry;
 	struct FPartition;
 	struct FPartitionLayout;
+
+	/** Selects the constructor that logs nothing, for the holder, which logs the clamped caps once its lock is released. */
+	struct FUnloggedTag
+	{
+	};
+
+	FTraceNameRegistry(const FTraceNameRegistryConfig& Config, FUnloggedTag);
 
 	/** Fills one layout per partition; the bytes of the one allocation, before rounding. */
 	static SIZE_T GetLayouts(const FTraceNameRegistryConfig& Config, FPartitionLayout* OutLayouts);
@@ -306,13 +320,23 @@ public:
 
 private:
 	friend FTraceNameRegistry;
+#if UE_ONLINE_TRACING_TEST_SEAMS
+	friend FTraceNameRegistryTestAccess;
+#endif
 
-	explicit FTraceNameRegistryHolder(const bool bInProcessWide)
-		: bProcessWide(bInProcessWide)
+	enum class EScope : uint8
+	{
+		Local,
+		/** Holds the registry FTraceNameRegistry::Get returns. */
+		ProcessWide,
+	};
+
+	explicit FTraceNameRegistryHolder(const EScope InScope)
+		: bProcessWide(InScope == EScope::ProcessWide)
 	{
 	}
 
-	/** With Mutex held. */
+	/** With Mutex held; logs nothing, so a log handler that calls Get never waits on Mutex. */
 	FTraceNameRegistry& Make(const FTraceNameRegistryConfig& Config);
 
 	std::atomic<FTraceNameRegistry*> Registry = nullptr;
@@ -325,8 +349,8 @@ private:
 };
 
 /**
- * One call site's cached id for one literal name or key, tagged with the registry's epoch. A cache used for two
- * names or two partitions returns the first one's id. Safe on any thread.
+ * One call site's cached id for one literal name or key, tagged with the registry's epoch and the partition. A cache
+ * used for two names returns the first one's id; one used for another partition looks the name up again.
  */
 class FTraceNameCache
 {
@@ -410,7 +434,7 @@ public:
 
 private:
 	/** Why the cached id was refused, so each write through it is counted as its registration was. */
-	enum class ERefusal : uint16
+	enum class ERefusal : uint8
 	{
 		None,
 		Dropped,
@@ -431,18 +455,19 @@ private:
 	}
 
 	/**
-	 * Word's id while the registry's epoch is the one it was cached in, else Register's. Release store and acquire
-	 * load, so a thread that reads a cached id sees that id's entry.
+	 * Word's id while the registry's epoch and the partition are the ones it was cached for, else Register's. Release
+	 * store and acquire load, so a thread that reads a cached id sees that id's entry.
 	 */
 	template <ETraceNamePartition Partition, typename RegisterType>
 	static TTraceNameId<Partition> Get(const FTraceNameCacheWord& Word, std::atomic<uint32>* const NumMisses, FTraceNameRegistry& Registry, RegisterType&& Register)
 	{
 		std::atomic<uint64>& Cached = Word.Packed;
 		const uint64 Epoch = Registry.GetEpoch();
+		const uint64 Tag = (Epoch << 8) | static_cast<uint8>(Partition);
 		const uint64 Packed = Cached.load(std::memory_order_acquire);
-		if ((Packed >> 32) == Epoch)
+		if ((Packed >> 24) == Tag)
 		{
-			const ERefusal Refusal = static_cast<ERefusal>(static_cast<uint16>(Packed >> 16));
+			const ERefusal Refusal = static_cast<ERefusal>(static_cast<uint8>(Packed >> 16));
 			if (Refusal != ERefusal::None)
 			{
 				CountRefusal(Registry, Partition, Refusal);
@@ -455,7 +480,7 @@ private:
 		}
 		ERefusal Refusal = ERefusal::None;
 		const TTraceNameId<Partition> Id = Register(Refusal);
-		Cached.store((Epoch << 32) | (static_cast<uint64>(Refusal) << 16) | Id.GetValue(), std::memory_order_release);
+		Cached.store((Tag << 24) | (static_cast<uint64>(Refusal) << 16) | Id.GetValue(), std::memory_order_release);
 		return Id;
 	}
 
@@ -478,7 +503,7 @@ private:
 		}
 	}
 
-	/** Epoch, refusal and id in one word, read together; correct even where a 64-bit atomic is not lock-free. */
+	/** Epoch, partition, refusal and id in one word, read together. */
 	FTraceNameCacheWord Word;
 	std::atomic<uint32> NumMisses = 0;
 };

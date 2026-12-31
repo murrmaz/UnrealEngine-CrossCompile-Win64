@@ -72,22 +72,54 @@ static bool IsPackageFileLeftBehind(FName PackageName)
 	return RemainingAssets.IsEmpty();
 }
 
+// Deletes the objects and checks their package files are gone, naming the assets the delete refused.
 // ForceDeleteObjects counts an object as deleted even when its package file could not be removed, so
 // check the files too.
 static bool DeleteObjectsAndFiles(const TArray<UObject*>& ObjectsToDelete, const TCHAR* Caller)
 {
 	TArray<FName> PackageNames;
-	for (const UObject* Object : ObjectsToDelete)
+	TArray<TWeakObjectPtr<UObject>> WeakObjectsToDelete;
+	for (UObject* Object : ObjectsToDelete)
 	{
 		if (Object)
 		{
 			PackageNames.AddUnique(Object->GetPackage()->GetFName());
+			WeakObjectsToDelete.Add(Object);
 		}
 	}
 
 	const bool bShowConfirmation = false;
 	if (ObjectTools::ForceDeleteObjects(ObjectsToDelete, bShowConfirmation) != ObjectsToDelete.Num())
 	{
+		// A deleted asset loses RF_Public, so the input objects that still have it are ones the delete refused. Objects
+		// that were never public, and a reloaded editor world, can't be told apart this way, so they go unnamed.
+		constexpr int32 MaxNamesToLog = 10;
+		TStringBuilder<512> RefusedNames;
+		int32 NumRefused = 0;
+		for (const TWeakObjectPtr<UObject>& WeakObject : WeakObjectsToDelete)
+		{
+			if (const UObject* Object = WeakObject.Get(); Object && Object->HasAnyFlags(RF_Public))
+			{
+				if (NumRefused < MaxNamesToLog)
+				{
+					RefusedNames << (NumRefused > 0 ? TEXT(", ") : TEXT("")) << TEXT("'") << Object->GetPathName() << TEXT("'");
+				}
+				++NumRefused;
+			}
+		}
+
+		if (NumRefused > MaxNamesToLog)
+		{
+			RefusedNames << TEXT(" (+") << (NumRefused - MaxNamesToLog) << TEXT(" more)");
+		}
+		if (NumRefused > 0)
+		{
+			UE_LOGF(LogEditorAssetSubsystem, Error, "%ls failed: These assets were not deleted: %ls. An asset can be in use (release any references a script still holds), read-only on disk, open in an editor that could not be closed, or refused by a delete validator; the log above may give the reason.", Caller, RefusedNames.ToString());
+		}
+		else
+		{
+			UE_LOGF(LogEditorAssetSubsystem, Error, "%ls failed: The delete reported fewer deleted assets than requested, and the ones not deleted could not be identified. This can happen when one of them is the level open in the editor (which may have been deleted anyway) or is not a public asset; check whether each asset still exists.", Caller);
+		}
 		return false;
 	}
 
@@ -1012,10 +1044,8 @@ bool UEditorAssetSubsystem::DeleteDirectory(const FString& DirectoryPath)
 		LoadedAssets.Add(LoadedObjectResult.GetValue());
 	}
 
-	const bool bShowConfirmation = false;
-	if (ObjectTools::ForceDeleteObjects(LoadedAssets, bShowConfirmation) != LoadedAssets.Num())
+	if (!UE::EditorAssetUtils::DeleteObjectsAndFiles(LoadedAssets, TEXT("DeleteDirectory")))
 	{
-		UE_LOGF(LogEditorAssetSubsystem, Warning, "DeleteDirectory: Not all assets were deleted.");
 		return false;
 	}
 

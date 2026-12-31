@@ -15,6 +15,7 @@
 #include "K2Node_Select.h"
 #include "K2Node_SpawnActorFromClass.h"
 #include "K2Node_SwitchInteger.h"
+#include "Misc/ScopeExit.h"
 #include "ToolsetRegistry/ToolCallExceptionHandler.h"
 
 // Unity builds concatenate files; scoping keeps these using-directives out of later files.
@@ -592,6 +593,15 @@ void FBlueprintDslPinsSpec::Define()
 			return;
 		}
 		UE::GraphDsl::BlueprintDsl::FBlueprintDslOps Ops;
+		{
+			// A worker's save marks the package, but not this thread, as saving.
+			Blueprint.GetPackage()->SetPackageFlags(PKG_IsSaving);
+			ON_SCOPE_EXIT { Blueprint.GetPackage()->ClearPackageFlags(PKG_IsSaving); };
+			const UE::GraphDsl::BlueprintDsl::FBlueprintDslOpResult Refused = Ops.ResetNodeForReuse(Switch);
+			TestTrue(FString::Printf(TEXT("a reset during a save asks to retry (got: %s)"), *Refused.Error),
+				!Refused.bSuccess && Refused.Error.Contains(TEXT("retry when the save finishes")));
+			TestEqual(TEXT("and leaves the case pins"), DynamicPins(Switch).Num(), 3);
+		}
 		const UE::GraphDsl::BlueprintDsl::FBlueprintDslOpResult Reset = Ops.ResetNodeForReuse(Switch);
 		TestTrue(FString::Printf(TEXT("the reset runs (%s)"), *Reset.Error), Reset.bSuccess);
 		TestEqual(TEXT("no case pin is left, as on a fresh switch"), DynamicPins(Switch).Num(), 0);

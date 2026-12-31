@@ -76,7 +76,24 @@ static TArray<UE::MetaHuman::FSequencedImageTrackInfo> CreateSequencedImageTrack
 
 FString UMetaHumanIdentityPose::PoseTypeAsString(EIdentityPoseType InPoseType)
 {
-	return StaticEnum<EIdentityPoseType>()->GetDisplayNameTextByValue(static_cast<int64>(InPoseType)).ToString();
+	// GetPoseIcon makes a style key from this string, so it must not be localized
+	return StaticEnum<EIdentityPoseType>()->GetNameStringByValue(static_cast<int64>(InPoseType));
+}
+
+FText UMetaHumanIdentityPose::GetDefaultPoseName(EIdentityPoseType InPoseType)
+{
+	switch (InPoseType)
+	{
+	case EIdentityPoseType::Neutral:
+		return LOCTEXT("NeutralPoseName", "Neutral Pose");
+	case EIdentityPoseType::Teeth:
+		return LOCTEXT("TeethPoseName", "Teeth Pose");
+	case EIdentityPoseType::Custom:
+		return LOCTEXT("CustomPoseName", "Custom Pose");
+	default:
+		// An untranslated name shows the problem to the user. An empty name hides it.
+		return FText::AsCultureInvariant(FString::Printf(TEXT("%s Pose"), *PoseTypeAsString(InPoseType)));
+	}
 }
 
 UMetaHumanIdentityPose::UMetaHumanIdentityPose()
@@ -309,6 +326,13 @@ void UMetaHumanIdentityPose::UpdateCaptureDataSceneComponent()
 void UMetaHumanIdentityPose::PostLoad()
 {
 	Super::PostLoad();
+
+	// Older assets contain a PoseName without a localization key.
+	// Custom pose names are user text and must not change.
+	if (PoseType == EIdentityPoseType::Neutral || PoseType == EIdentityPoseType::Teeth)
+	{
+		PoseName = GetDefaultPoseName(PoseType);
+	}
 
 	bIsCaptureDataValid = ((CaptureData != nullptr) && CaptureData->IsInitialized(ECaptureDataInitializedCheck::Full));
 

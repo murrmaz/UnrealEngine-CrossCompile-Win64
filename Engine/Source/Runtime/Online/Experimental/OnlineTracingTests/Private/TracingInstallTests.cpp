@@ -5,6 +5,7 @@
 #include "CoreGlobals.h"
 #include "LogTestUtils.h"
 #include "Logging/StructuredLog.h"
+#include "Misc/ConfigCacheIni.h"
 #include "Misc/CoreDelegates.h"
 #include "Misc/CoreMisc.h"
 #include "Modules/ModuleManager.h"
@@ -18,6 +19,9 @@
 #include "SpanTestUtils.h"
 #include "TestDeclarations.h"
 #include "TestHarness.h"
+#include "Templates/UnrealTemplate.h"
+#include "TestMacros/Assertions.h"
+#include "Tests/EnsureScope.h"
 #include "TracingInstallTestUtils.h"
 #include <type_traits>
 
@@ -126,7 +130,7 @@ TEST_CASE("Install - when the registry was configured before Startup, the instal
 	}
 }
 
-TEST_CASE("Install - applies the [ConsoleVariables] boot entries before it reads the boot settings, once, whether or not it installs", "[OnlineTracing][Install]")
+TEST_CASE("Install - applies the [ConsoleVariables] boot entries before it reads the boot settings, once, whether or not it installs, and notes the read only when it installs", "[OnlineTracing][Install]")
 {
 	for (const bool bEnabled : { true, false })
 	{
@@ -134,7 +138,9 @@ TEST_CASE("Install - applies the [ConsoleVariables] boot entries before it reads
 		TestUtils::FScopedTracingInstall Install;
 		Install.Host.BootConfig.bEnabled = bEnabled;
 		Install.Startup();
-		CHECK(Install.Host.Calls == TArray<FString>({ TEXT("ApplyIniBootSettings"), TEXT("ReadBootConfig") }));
+		const TArray<FString> Installed = { TEXT("ApplyIniBootSettings"), TEXT("ReadBootConfig"), TEXT("NoteBootConfigRead") };
+		const TArray<FString> NotInstalled = { TEXT("ApplyIniBootSettings"), TEXT("ReadBootConfig") };
+		CHECK(Install.Host.Calls == (bEnabled ? Installed : NotInstalled));
 		CHECK((Install.Installer.GetProvider() != nullptr) == bEnabled);
 	}
 }
@@ -219,7 +225,8 @@ TEST_CASE("Install - at every per-span cap's maximum and the most live spans, th
 	REQUIRE(Warnings.GetLines().Num() == 1);
 	CHECK(Warnings.CountLinesWith(FString::Printf(TEXT("Given=[%d], Used=[%d]"), FTracingBootConfig::LiveSpansRange.Max, Used)) == 1);
 	CHECK(Warnings.CountLinesWith(TEXT("[Installer][boot_bytes_over_budget]")) == 1);
-	CHECK(Warnings.CountLinesWith(TEXT("MaxValueBytesPerSpan")) == 1);
+	CHECK(Warnings.CountLinesWith(TEXT("Key=[OnlineTracing.MaxLiveSpans]")) == 1);
+	CHECK(Warnings.CountLinesWith(FString::Printf(TEXT("ReplayBufferBytes=[%d]"), Provider.GetBootConfig().ReplayBufferBytes)) == 1);
 }
 
 TEST_CASE("Install - at the default caps the fixed bytes fit, so MaxLiveSpans is kept and nothing is logged", "[OnlineTracing][Install][FixedBytes]")
@@ -274,12 +281,40 @@ TEST_CASE("Install - the process host reads the running program and the Engine i
 	REQUIRE_FALSE(IsRunningGame());
 	REQUIRE_FALSE(IsRunningDedicatedServer());
 	CHECK(Host.GetTarget() == ETracingTarget::Program);
-	// Its Engine ini sets no kill switch, which is then on.
-	CHECK(Host.ReadTracingEnabled());
 	CHECK(Host.IsEngineStartupModuleLoadingComplete() == IsEngineStartupModuleLoadingComplete());
 	CHECK(Host.IsLiveConfigFile(GEngineIni));
 	CHECK_FALSE(Host.IsLiveConfigFile(GEngineIni + TEXT(".other")));
+	bool bConfigTracingEnabled = true;
+	if (GConfig && GConfig->GetBool(TEXT("OnlineTracing"), TEXT("bTracingEnabled"), bConfigTracingEnabled, GEngineIni))
+	{
+		SKIP("The Engine ini sets the kill switch, so the default cannot be read.");
+	}
+	// Its Engine ini sets no kill switch, which is then on.
+	CHECK(Host.ReadTracingEnabled());
 	CHECK(Host.ReadEnabledScopes().Num() == 0);
+}
+
+TEST_CASE("Install - the process host reads the kill switch and the modules to load from the Engine ini", "[OnlineTracing][Install]")
+{
+	// A config of the test's own stands in for the process's, which this program does not load.
+	FConfigCacheIni TestConfig(EConfigCacheType::Temporary);
+	TGuardValue<FString> EngineIniGuard(GEngineIni, TEXT("OnlineTracingTestEngine.ini"));
+	TestConfig.Add(GEngineIni, FConfigFile());
+	TGuardValue<FConfigCacheIni*> ConfigGuard(GConfig, &TestConfig);
+	FTracingProcessHost Host;
+	CHECK(Host.ReadTracingEnabled());
+	CHECK(Host.ReadModulesToLoad().IsEmpty());
+
+	TestConfig.SetBool(TEXT("OnlineTracing"), TEXT("bTracingEnabled"), false, GEngineIni);
+	CHECK_FALSE(Host.ReadTracingEnabled());
+	// Another file holding the key is not the Engine ini.
+	TestConfig.Add(TEXT("OnlineTracingTestOther.ini"), FConfigFile());
+	TestConfig.SetBool(TEXT("OnlineTracing"), TEXT("bTracingEnabled"), true, TEXT("OnlineTracingTestOther.ini"));
+	CHECK_FALSE(Host.ReadTracingEnabled());
+
+	const TArray<FString> Modules = { TEXT("OnlineTracingTestModuleA"), TEXT("OnlineTracingTestModuleB") };
+	TestConfig.SetArray(TEXT("OnlineTracing"), TEXT("ModulesToLoad"), Modules, GEngineIni);
+	CHECK(Host.ReadModulesToLoad() == Modules);
 }
 
 TEST_CASE("Install - a provider installed while it starts is never replaced: the installer puts it back, keeps none and logs one Warning", "[OnlineTracing][Install]")
@@ -412,6 +447,25 @@ TEST_CASE("Lifecycle - a process host destroyed with a deferred call pending can
 	// Required: had the binding stayed, the broadcast below would call into the destroyed host.
 	REQUIRE_FALSE(Event.IsBound());
 	Event.Broadcast(FName(TEXT("OnlineTracing")), EModuleChangeReason::ModuleLoaded);
+}
+
+TEST_CASE("Install - a second Startup ensures, logs one Warning and changes nothing", "[OnlineTracing][Install]")
+{
+#if DO_ENSURE
+	TestUtils::FScopedTracingInstall Install;
+	Install.StartupWithTestScope();
+	FTracingProvider* const First = Install.Installer.GetProvider();
+	REQUIRE(First != nullptr);
+	TestUtils::FScopedWarningCapture Warnings(TEXT("[Installer][startup_repeated]"));
+	const TestUtils::FScopedIgnoreDebugger IgnoreDebugger;
+	ResetEnsureState();
+	CHECK_ENSURE(Install.Installer.Startup());
+	CHECK(Install.Installer.GetProvider() == First);
+	CHECK(GetTraceProvider() == First);
+	CHECK(Warnings.CountLinesWith(TEXT("[Installer][startup_repeated]")) == 1);
+#else
+	SKIP("Only builds with ensures check a repeated Startup.");
+#endif
 }
 
 } // UE::Online::Trace

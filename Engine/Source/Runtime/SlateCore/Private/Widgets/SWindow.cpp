@@ -1287,6 +1287,24 @@ void SWindow::SetNativeWindow( TSharedRef<FGenericWindow> InNativeWindow )
 	NativeWindow = InNativeWindow;
 }
 
+void SWindow::SetTitle( const FText& InTitle )
+{
+	const FString NewTitle = InTitle.ToString();
+	// A bound title counts as changed, its getter not being run: what it reads can be gone by the time it is replaced.
+	const bool bTitleChanged = Title.IsBound() || !Title.Get().ToString().Equals(NewTitle);
+
+	Title = InTitle;
+	if (NativeWindow.IsValid())
+	{
+		NativeWindow->SetText(*NewTitle);
+	}
+
+	if (bTitleChanged)
+	{
+		NotifyStateChanged({ UE::SlateCore::WidgetState::WindowTitle });
+	}
+}
+
 void SWindow::SetContent( TSharedRef<SWidget> InContent )
 {
 	if (ContentSlot)

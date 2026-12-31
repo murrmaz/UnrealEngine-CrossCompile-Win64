@@ -6,6 +6,7 @@
 // The Verse path staging helpers these tests use only exist with the automation worker.
 #if WITH_DEV_AUTOMATION_TESTS && WITH_AUTOMATION_WORKER
 
+#include "AssetRegistry/IAssetRegistry.h"
 #include "VerseContentSource.h"
 #include "VerseContextMenu.h"
 #include "VerseAssetUtils.h"
@@ -194,6 +195,19 @@ BEGIN_DEFINE_SPEC(FVerseContentSourceSpec, "VEI.VerseContentBrowser.ContentSourc
 			Searcher->GetSearchableString(Text, *Storage, Row);
 		}
 		return Text;
+	}
+
+	/** Returns a mounted plugin with content and a Verse path, or null when the project mounts none */
+	static TSharedPtr<IPlugin> FindMountedVersePlugin()
+	{
+		for (const TSharedRef<IPlugin>& ContentPlugin : IPluginManager::Get().GetEnabledPluginsWithContent())
+		{
+			if (ContentPlugin->IsMounted() && !ContentPlugin->GetVersePath().IsEmpty())
+			{
+				return ContentPlugin;
+			}
+		}
+		return nullptr;
 	}
 
 	/** Stages a Verse path row at the test domain followed by Suffix */
@@ -1014,15 +1028,7 @@ void FVerseContentSourceSpec::Define()
 
 		It("Reads a folder of a plugin as the Verse path of the plugin", [this]()
 		{
-			TSharedPtr<IPlugin> Plugin;
-			for (const TSharedRef<IPlugin>& ContentPlugin : IPluginManager::Get().GetEnabledPluginsWithContent())
-			{
-				if (ContentPlugin->IsMounted() && !ContentPlugin->GetVersePath().IsEmpty())
-				{
-					Plugin = ContentPlugin;
-					break;
-				}
-			}
+			const TSharedPtr<IPlugin> Plugin = FindMountedVersePlugin();
 			if (!Plugin)
 			{
 				AddInfo(TEXT("Skipped: this project mounts no plugin with content and a Verse path"));
@@ -1044,6 +1050,60 @@ void FVerseContentSourceSpec::Define()
 				ContentSource->ConvertContentBrowserSearch(TEXT("Path:") + FString(PluginFolderPath.ToView()) + TEXT("...")), TEXT("path:") + Plugin->GetVersePath());
 			TestEqualSensitive(TEXT("A subfolder of a plugin is the Verse path of the plugin with the subfolder"),
 				ContentSource->ConvertContentBrowserSearch(TEXT("Path:") + FString(PropsFolderPath.ToView()) + TEXT("...")), TEXT("path:") + Plugin->GetVersePath() + TEXT("/Props"));
+		});
+
+		It("Gives a key to the folder of a module and none to a folder at the Verse path of a class", [this]()
+		{
+			const TSharedPtr<IPlugin> Plugin = FindMountedVersePlugin();
+			if (!Plugin)
+			{
+				AddInfo(TEXT("Skipped: this project mounts no plugin with content and a Verse path"));
+				return;
+			}
+			// A folder keeps its key while the asset registry loads, as it can still find an asset of the folder
+			IAssetRegistry::GetChecked().WaitForCompletion();
+			const FString Name = FString::Printf(TEXT("Vcb%s"), *FGuid::NewGuid().ToString(EGuidFormats::Digits));
+			AddRowAtPath(EVersePathKind::Module, Plugin->GetVersePath() + TEXT("/") + Name + TEXT("Module"), InvalidRowHandle);
+			AddRowAtPath(EVersePathKind::Class, Plugin->GetVersePath() + TEXT("/") + Name + TEXT("Class"), InvalidRowHandle);
+			const FString PackagePath = TEXT("/") + Plugin->GetName() + TEXT("/") + Name;
+			TestFalse(TEXT("A key for the folder of a module"), ContentSource->GetFolderPathKey(PackagePath + TEXT("Module")).IsEmpty());
+			TestTrue(TEXT("No key for a folder with no module at the Verse path of a class"), ContentSource->GetFolderPathKey(PackagePath + TEXT("Class")).IsEmpty());
+		});
+
+		It("Converts a query after the first NAME_SIZE characters of a saved search", [this]()
+		{
+			FString Words;
+			while (Words.Len() < NAME_SIZE)
+			{
+				Words += TEXT("Rock ");
+			}
+			TestEqualSensitive(TEXT("The query at the end converts"), ContentSource->ConvertContentBrowserSearch(Words + TEXT("Path:'/All'...")), Words + TEXT("path:/"));
+		});
+
+		It("Keeps a saved search with a word of NAME_SIZE characters as it is", [this]()
+		{
+			// The reader of the old search makes an FName of the key of the long word
+			const FString SearchText = TEXT("Path:'/All'... ") + FString::ChrN(NAME_SIZE, TEXT('a')) + TEXT("=Rock Path:'/All'...");
+			TestEqualSensitive(TEXT("The saved search stays"), ContentSource->ConvertContentBrowserSearch(SearchText), SearchText);
+		});
+
+		It("Keeps a saved search with a quoted key of NAME_SIZE characters with spaces as it is", [this]()
+		{
+			// The reader of the old search makes an FName of the quoted key, spaces included
+			FString QuotedKey = TEXT("\"");
+			while (QuotedKey.Len() <= NAME_SIZE)
+			{
+				QuotedKey += TEXT("a ");
+			}
+			const FString SearchText = TEXT("Path:'/All'... ") + QuotedKey + TEXT("\"=Rock");
+			TestEqualSensitive(TEXT("The saved search stays"), ContentSource->ConvertContentBrowserSearch(SearchText), SearchText);
+		});
+
+		It("Keeps a saved search with brackets deeper than 32 brackets as it is", [this]()
+		{
+			// The reader of the old search compiles each bracket in a call of its own, with room for each word after it
+			const FString SearchText = TEXT("Path:'/All'... AND ") + FString::ChrN(33, TEXT('(')) + TEXT("Path:'/All'...") + FString::ChrN(33, TEXT(')'));
+			TestEqualSensitive(TEXT("The saved search stays"), ContentSource->ConvertContentBrowserSearch(SearchText), SearchText);
 		});
 	});
 
@@ -1873,6 +1933,71 @@ void FVerseContentSourceSpec::Define()
 			TestFalse(TEXT("No asset for an item in the folder of an asset of a link which waits for its asset"),
 				ExtraItems->HasAssetForItem(GetExtraPackagePath(TEXT("Pending"))));
 			TestFalse(TEXT("No asset for an item in the folder of an asset with no Verse path"), ExtraItems->HasAssetForItem(GetExtraPackagePath(TEXT("NoVersePath"))));
+		});
+
+		It("Finds an asset for an item at a Verse path in each plugin of that Verse path", [this]()
+		{
+			const FString OtherMountName = FString::Printf(TEXT("VcbMount%s"), *FGuid::NewGuid().ToString(EGuidFormats::Digits));
+			const FString DeepMountName = FString::Printf(TEXT("VcbMount%s"), *FGuid::NewGuid().ToString(EGuidFormats::Digits));
+			VerseContentBrowser::FVerseExtraItems::SetVerseMountsForTesting({ { ExtraMountName, ExtraMountVersePath }, { OtherMountName, ExtraMountVersePath },
+				{ DeepMountName, ExtraMountVersePath + TEXT("/Deep/Er") } }, [this]() { return StagedAssetPaths; });
+			FindOrAddLocationRow(ExtraMountVersePath);
+			AddAssetRow(TEXT("/") + OtherMountName + TEXT("/Plain"), TEXT("SM_Rock"));
+			AddAssetRow(TEXT("/") + DeepMountName, TEXT("SM_Tree"));
+			// The folder of another case is the folder of another Verse path
+			AddAssetRow(TEXT("/") + OtherMountName + TEXT("/lower"), TEXT("SM_Leaf"));
+			ExtraItems->Build();
+
+			TestFalse(TEXT("No asset in the folder of the first plugin"), ExtraItems->HasAssetForItem(GetExtraPackagePath(TEXT("Plain"))));
+			TestTrue(TEXT("The asset of the other plugin at the same Verse path"), ExtraItems->HasAssetForItemAtVersePath(ExtraMountVersePath + TEXT("/Plain")));
+			TestTrue(TEXT("The asset of a plugin below the Verse path"), ExtraItems->HasAssetForItemAtVersePath(ExtraMountVersePath + TEXT("/Deep")));
+			TestFalse(TEXT("No asset at a Verse path which no asset is below"), ExtraItems->HasAssetForItemAtVersePath(ExtraMountVersePath + TEXT("/Empty")));
+			TestFalse(TEXT("No asset of a folder of another case"), ExtraItems->HasAssetForItemAtVersePath(ExtraMountVersePath + TEXT("/Lower")));
+			TestTrue(TEXT("The asset of the folder of the same case"), ExtraItems->HasAssetForItemAtVersePath(ExtraMountVersePath + TEXT("/lower")));
+		});
+
+		It("Gives a key to the folder of a plugin while another plugin at its Verse path makes its virtual module", [this]()
+		{
+			// The Verse path of a folder comes from its plugin, so the folder is in a mounted plugin, and the asset in a test mount point at
+			// the Verse path of that plugin
+			const TSharedPtr<IPlugin> Plugin = FindMountedVersePlugin();
+			if (!Plugin)
+			{
+				AddInfo(TEXT("Skipped: this project mounts no plugin with content and a Verse path"));
+				return;
+			}
+			const FString Name = FString::Printf(TEXT("Vcb%s"), *FGuid::NewGuid().ToString(EGuidFormats::Digits));
+			const FString OtherMountName = FString::Printf(TEXT("VcbMount%s"), *FGuid::NewGuid().ToString(EGuidFormats::Digits));
+			VerseContentBrowser::FVerseExtraItems::SetVerseMountsForTesting({ { OtherMountName, Plugin->GetVersePath() } }, [this]() { return StagedAssetPaths; });
+			TestSharedExtraItems->Reset();
+			AddAssetRow(TEXT("/") + OtherMountName + TEXT("/") + Name, TEXT("SM_Rock"));
+			// The folder of the plugin holds no asset, and the extra items of the test mount point are not made yet. GetFolderPathKey starts
+			// their build, which lists the staged asset, so IsMakingItems is true
+			TestFalse(TEXT("A key for the folder"), ContentSource->GetFolderPathKey(TEXT("/") + Plugin->GetName() + TEXT("/") + Name).IsEmpty());
+		});
+
+		It("Reads back the items of a Verse path of a collection, with no module or virtual module", [this]()
+		{
+			const RowHandle ModuleRow = FindOrAddLocationRow(ExtraMountVersePath);
+			AddAssetRow(GetExtraPackagePath(TEXT("Sub")), TEXT("SM_Rock"));
+			// An asset with the Verse path of the virtual module Sub
+			AddAssetRow(GetExtraPackagePath(TEXT("")), TEXT("Sub"));
+			const TArray<RowHandle> ModuleItems = FindViewExtraItems(ModuleRow);
+			const RowHandle* SubModule = ModuleItems.FindByPredicate([this](RowHandle Row) { return Storage->HasColumns<FVerseVirtualModuleTag>(Row); });
+			const RowHandle* SubAsset = ModuleItems.FindByPredicate([this](RowHandle Row) { return !Storage->HasColumns<FVerseVirtualModuleTag>(Row); });
+			if (!TestNotNull(TEXT("The virtual module of the Verse path"), SubModule) || !TestNotNull(TEXT("The asset of the Verse path"), SubAsset))
+			{
+				return;
+			}
+			FVerseContentSourceTestCollections Collections;
+			const FCollectionRef Collection = Collections.CreateCollection(TEXT("Picked"));
+			if (!TestTrue(TEXT("The collection is created"), Collection.IsValid()))
+			{
+				return;
+			}
+
+			TestTrue(TEXT("The rows are added"), ContentSource->AddRowsToCollection(Collection, { ModuleRow, *SubModule, *SubAsset }));
+			TestEqual(TEXT("Only the asset in the collection"), ContentSource->GetRowsInCollection(Collection), TArray<RowHandle>({ *SubAsset }));
 		});
 
 		It("Reads back an extra asset added to a collection", [this]()

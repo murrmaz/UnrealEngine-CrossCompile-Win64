@@ -121,7 +121,7 @@ TEST_CASE("Compiled out - no macro evaluates its arguments", "[OnlineTracing][Co
 	UE_ONLINE_TRACE_SET_ATTR_SAMPLED(Counter.Span(Owned), TestAttributes::Count, Counter.Pass(2));
 	UE_ONLINE_TRACE_ADD_EVENT(Counter.Span(Owned), "CompiledOut.Event", TestAttributes::Count, Counter.Pass(3));
 	UE_ONLINE_TRACE_SET_OK(Counter.Span(Scoped));
-	UE_ONLINE_TRACE_SET_ERROR(Counter.Span(Scoped), Counter.Pass("compiled_out.error"));
+	UE_ONLINE_TRACE_SET_ERROR(Counter.Span(Scoped), Counter.Pass(FTraceErrorCode("compiled_out.error")));
 	const bool bRecording = UE_ONLINE_TRACE_IS_RECORDING(Counter.Span(Owned));
 	CHECK_FALSE(bRecording);
 
@@ -140,9 +140,10 @@ TEST_CASE("Compiled out - a value written only through the macros is still used,
 	const int32 OnlyTraced = 7;
 	const int32 OnlyEventValue = 8;
 	const bool bOnlyTraced = true;
-	const ANSICHAR* const OnlyTracedCode = "compiled_out.code";
-	const FSpanContext OnlyActivated = TestUtils::MakeContext(4, ETraceFlags::Sampled);
+	const FTraceErrorCode Code("compiled_out.code");
+	const FTraceErrorCode* const OnlyTracedCode = &Code;
 	const FSpanContext Parent = TestUtils::MakeContext(5, ETraceFlags::Sampled);
+	const FSpanContext* const OnlyActivated = &Parent;
 	const FSpanContext* const OnlyStartOption = &Parent;
 	const FTraceScope* const OnlyAnonymousScope = &OnlineTracingTestScope;
 	const FTraceScope* const OnlyScopedScope = &OnlineTracingTestScope;
@@ -157,8 +158,8 @@ TEST_CASE("Compiled out - a value written only through the macros is still used,
 	UE_ONLINE_TRACE_SET_ATTR_SAMPLED(Owned, TestAttributes::Flag, bOnlyTraced);
 	UE_ONLINE_TRACE_ADD_EVENT(Owned, "CompiledOut.Event", TestAttributes::Count, Counter.Pass(OnlyEventValue));
 	UE_ONLINE_TRACE_SET_OK(*OnlyMarkedOk);
-	UE_ONLINE_TRACE_SET_ERROR(Owned, OnlyTracedCode);
-	UE_ONLINE_TRACE_ACTIVATE(OnlyActivated);
+	UE_ONLINE_TRACE_SET_ERROR(Owned, *OnlyTracedCode);
+	UE_ONLINE_TRACE_ACTIVATE(*OnlyActivated);
 	const bool bRecording = UE_ONLINE_TRACE_IS_RECORDING(*OnlyQueried);
 	CHECK_FALSE(bRecording);
 	CHECK_FALSE(Scoped.IsRecording());

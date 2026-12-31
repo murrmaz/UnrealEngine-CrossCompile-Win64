@@ -231,11 +231,11 @@ namespace UE::GraphDsl::BlueprintDsl
 		FDslForm CollapseSplitPin(const FBlueprintDslNodeInfo& Info, const FBlueprintDslSplitPin& ParentPin, FBindings& Bindings, TSet<FOutKey>* Visiting, bool* bOutHasConnections = nullptr);
 		/** The cached unsplit pin template for a type ID, or null when unavailable. Split
 		 *  emitters validate Make and Break spellings against this template. Kind selects the
-		 *  node a verb head would create over the same reference. */
-		const FBlueprintDslNodeInfo* FreshTypeInfoFor(const FString& TypeId,
-			EBpMemberOpKind Kind = EBpMemberOpKind::CallOrGet);
+		 *  node a verb head would create over the same reference. OutRefusal is the retryable
+		 *  error when the type could not be probed now, and empty otherwise. */
+		const FBlueprintDslNodeInfo* FreshTypeInfoFor(const FString& TypeId, EBpMemberOpKind Kind, FString& OutRefusal);
 		// Resolve a split Make or Break template through its reference spelling.
-		const FBlueprintDslNodeInfo* FreshSplitCallInfo(const FBlueprintDslSplitCallId& Id, EBpMemberOpKind Kind);
+		const FBlueprintDslNodeInfo* FreshSplitCallInfo(const FBlueprintDslSplitCallId& Id, EBpMemberOpKind Kind, FString& OutRefusal);
 		// One slot per unsplit output or split root, in template order.
 		struct FTopSlot
 		{

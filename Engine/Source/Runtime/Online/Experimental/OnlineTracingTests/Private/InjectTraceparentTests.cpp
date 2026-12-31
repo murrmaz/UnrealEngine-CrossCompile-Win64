@@ -73,4 +73,17 @@ TEST_CASE("InjectTraceparent - sets nothing for an invalid context", "[OnlineTra
 	CHECK(Request.Headers.IsEmpty());
 }
 
+TEST_CASE("InjectTraceparent - a reused request takes the latest valid context, and keeps it for an invalid one", "[OnlineTracing][Inject]")
+{
+	FFakeViewRequest Request;
+	InjectTraceparent(Request, TestValues::MakeExampleContext(ETraceFlags::Sampled));
+	InjectTraceparent(Request, TestValues::MakeExampleContext(ETraceFlags::None));
+	CHECK(Request.NumHeadersSet == 2);
+	CHECK(Request.LastValue.Equals(TEXT("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-00"), ESearchCase::CaseSensitive));
+
+	InjectTraceparent(Request, FSpanContext());
+	CHECK(Request.NumHeadersSet == 2);
+	CHECK(Request.LastValue.Equals(TEXT("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-00"), ESearchCase::CaseSensitive));
+}
+
 } // UE::Online::Trace

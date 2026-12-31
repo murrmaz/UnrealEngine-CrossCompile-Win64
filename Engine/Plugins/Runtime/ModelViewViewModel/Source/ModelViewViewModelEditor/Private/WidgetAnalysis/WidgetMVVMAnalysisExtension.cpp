@@ -12,11 +12,13 @@
 #include "Engine/Engine.h"
 #include "IFieldNotificationClassDescriptor.h"
 #include "INotifyFieldValueChanged.h"
+#include "Kismet/KismetSystemLibrary.h"
 #include "MVVMBlueprintPin.h"
 #include "MVVMBlueprintView.h"
 #include "MVVMBlueprintViewBinding.h"
 #include "MVVMBlueprintViewConversionFunction.h"
 #include "MVVMBlueprintViewEvent.h"
+#include "MVVMDeveloperProjectSettings.h"
 #include "MVVMEditorSubsystem.h"
 #include "MVVMPropertyPath.h"
 #include "MVVMSubsystem.h"
@@ -24,7 +26,10 @@
 #include "Templates/ValueOrError.h"
 #include "Types/MVVMConversionFunctionValue.h"
 #include "Types/MVVMFieldVariant.h"
+#include "UObject/GarbageCollection.h"
+#include "UObject/IsSavingPackageIgnoreScope.h"
 #include "UObject/Package.h"
+#include "UObject/UObjectGlobals.h"
 #include "UObject/UnrealType.h"
 #include "WidgetBlueprintAnalysisExtensions.h"
 #include "WidgetBlueprint.h"
@@ -91,7 +96,32 @@ namespace
 			return;
 		}
 
-		if (ConversionFunction && (!ConversionFunction->IsValid(WidgetBlueprint) || ConversionFunction->HasOrphanedPin()))
+		bool bConversionFunctionValid = true;
+		if (ConversionFunction)
+		{
+			// Mirrors UMVVMBlueprintViewConversionFunction::IsValid. The function resolves outside the ignore scope, which must
+			// not cover a member resolution that can follow redirects or load.
+			const FMVVMBlueprintFunctionReference FunctionReference = ConversionFunction->GetConversionFunction();
+			const UFunction* Function = FunctionReference.GetType() == EMVVMBlueprintFunctionReferenceType::Function
+				? FunctionReference.GetFunction(WidgetBlueprint)
+				: nullptr;
+			const TSubclassOf<UK2Node> Node = FunctionReference.GetType() == EMVVMBlueprintFunctionReferenceType::Node
+				? FunctionReference.GetNode()
+				: TSubclassOf<UK2Node>();
+
+			// The field selector permissions key classes by soft class path, which resolves to nothing during a package save,
+			// so a disallowed function would pass. The classes are only found, never loaded.
+			UE::FIsSavingPackageIgnoreScope IsSavingPackageIgnoreScope;
+			if (Function)
+			{
+				bConversionFunctionValid = UMVVMBlueprintViewConversionFunction::IsValidConversionFunction(WidgetBlueprint, Function);
+			}
+			else
+			{
+				bConversionFunctionValid = Node.Get() && GetDefault<UMVVMDeveloperProjectSettings>()->IsConversionFunctionAllowed(WidgetBlueprint, Node);
+			}
+		}
+		if (ConversionFunction && (!bConversionFunctionValid || ConversionFunction->HasOrphanedPin()))
 		{
 			Entry.Status = EWidgetConnectionStatus::Misconfigured;
 			Entry.Fixability = EWidgetConnectionFixability::Unknown;
@@ -171,6 +201,19 @@ namespace
 			Entry.Fixability = EWidgetConnectionFixability::Unknown;
 			Entry.Fix = FString::Printf(TEXT("Binding from '%s' to '%s' is reported invalid for a reason other than a type mismatch (e.g. binding mode or a read-only destination); inspect the binding's setup in the MVVM View."),
 				*SourceProperty->GetName(), *DestinationProperty->GetName());
+			return;
+		}
+
+		// Searching the conversion functions refreshes them, which finds packages and loads classes, so none is searched for during a save.
+		// Both entry points refuse during garbage collection; that message is kept for any other caller.
+		if (!UE::IsFindObjectAllowed())
+		{
+			Entry.Fixability = EWidgetConnectionFixability::Unknown;
+			Entry.Fix = FString::Printf(TEXT("Binding from '%s' (%s) to '%s' (%s) has a type mismatch. %s"),
+				*SourceProperty->GetName(), *SourceProperty->GetCPPType(), *DestinationProperty->GetName(), *DestinationProperty->GetCPPType(),
+				IsGarbageCollectingAndLockingUObjectHashTables()
+					? TEXT("A conversion function cannot be searched for while garbage collection is running; retry when it finishes.")
+					: TEXT("A conversion function cannot be searched for while a package is saving; retry when the save finishes."));
 			return;
 		}
 
@@ -397,6 +440,21 @@ namespace
 		return Narrowed;
 	}
 
+	// Mapping reads a Widget Blueprint's parent Views as well as its own, and PreSave may have changed any of them whose
+	// package is saving, on this thread or another. Returns the nearest one, or nullptr.
+	const UWidgetBlueprint* FindSavingWidgetBlueprintInChain(const UWidgetBlueprint* WidgetBlueprint)
+	{
+		for (const UWidgetBlueprint* Current = WidgetBlueprint; Current;
+			Current = Cast<UWidgetBlueprint>(UBlueprint::GetBlueprintFromClass(Current->ParentClass)))
+		{
+			if (UE::IsSavingPackage(Current->GetPackage()))
+			{
+				return Current;
+			}
+		}
+		return nullptr;
+	}
+
 	// Whether WidgetBlueprint's MVVM View has a ViewModelClass context, including one inherited from a parent Widget Blueprint
 	// as NarrowToViewModelClass does.
 	bool DeclaresViewModelClass(const UWidgetBlueprint* WidgetBlueprint, const UClass* ViewModelClass)
@@ -527,6 +585,15 @@ namespace
 			return false;
 		}
 
+		// Enumerating in-memory assets finds objects, which FIsSavingPackageIgnoreScope cannot make safe while garbage collection holds the object hash lock.
+		if (IsGarbageCollectingAndLockingUObjectHashTables())
+		{
+			UKismetSystemLibrary::RaiseScriptError(TEXT("GetViewModelConnectionMap: ViewModel connections cannot be mapped while garbage collection is running; retry when it finishes"));
+			return true;
+		}
+		const bool bIsSavingPackage = UE::IsSavingPackage();
+		const int32 WidgetCountBeforeMapping = OutWidgets.Num();
+
 		const UPackage* ViewModelPackage = ViewModelClass.GetPackage();
 		IAssetRegistry* AssetRegistryPtr = IAssetRegistry::Get();
 		if (!ViewModelPackage || !AssetRegistryPtr)
@@ -544,7 +611,11 @@ namespace
 		for (FName ReferencerPackageName : ReferencerPackageNames)
 		{
 			TArray<FAssetData> Assets;
-			AssetRegistry.GetAssetsByPackageName(ReferencerPackageName, Assets);
+			{
+				// The registry's in-memory enumeration only reads the found objects, nothing is written into the saving package.
+				UE::FIsSavingPackageIgnoreScope IsSavingPackageIgnoreScope;
+				AssetRegistry.GetAssetsByPackageName(ReferencerPackageName, Assets);
+			}
 			for (const FAssetData& Asset : Assets)
 			{
 				// Widget Blueprints only.
@@ -553,7 +624,46 @@ namespace
 					continue;
 				}
 
-				const UWidgetBlueprint* ReferencingWidgetBlueprint = Cast<UWidgetBlueprint>(Asset.GetAsset());
+				const UWidgetBlueprint* ReferencingWidgetBlueprint = nullptr;
+				if (bIsSavingPackage)
+				{
+					// An already loaded Widget Blueprint is only read, so finding it is safe; loading one during a package write is not.
+					{
+						UE::FIsSavingPackageIgnoreScope IsSavingPackageIgnoreScope;
+						ReferencingWidgetBlueprint = Cast<UWidgetBlueprint>(Asset.FastGetAsset(/*bLoad=*/false));
+					}
+					if (!ReferencingWidgetBlueprint)
+					{
+						UKismetSystemLibrary::RaiseScriptError(FString::Printf(
+							TEXT("GetViewModelConnectionMap: Widget Blueprint %s cannot be loaded while a package is saving; retry when the save finishes"),
+							*Asset.GetSoftObjectPath().ToString()));
+						// A refusal drops the widgets this extension mapped before it, so they cannot be read as a complete answer.
+						OutWidgets.SetNum(WidgetCountBeforeMapping);
+						return true;
+					}
+				}
+				else
+				{
+					ReferencingWidgetBlueprint = Cast<UWidgetBlueprint>(Asset.GetAsset());
+				}
+				// Resolving a binding can also write fix-ups into the Widget Blueprint that declares it.
+				if (const UWidgetBlueprint* SavingBlueprint = ReferencingWidgetBlueprint ? FindSavingWidgetBlueprintInChain(ReferencingWidgetBlueprint) : nullptr)
+				{
+					if (SavingBlueprint == ReferencingWidgetBlueprint)
+					{
+						UKismetSystemLibrary::RaiseScriptError(FString::Printf(
+							TEXT("GetViewModelConnectionMap: Widget Blueprint %s cannot be read while its package is saving; retry when the save finishes"),
+							*Asset.GetSoftObjectPath().ToString()));
+					}
+					else
+					{
+						UKismetSystemLibrary::RaiseScriptError(FString::Printf(
+							TEXT("GetViewModelConnectionMap: Widget Blueprint %s cannot be read while the package of its ancestor %s is saving; retry when the save finishes"),
+							*Asset.GetSoftObjectPath().ToString(), *SavingBlueprint->GetPathName()));
+					}
+					OutWidgets.SetNum(WidgetCountBeforeMapping);
+					return true;
+				}
 				if (!ReferencingWidgetBlueprint || !DeclaresViewModelClass(ReferencingWidgetBlueprint, &ViewModelClass))
 				{
 					continue;

@@ -64,6 +64,8 @@ TEST_CASE("LogIds - the ids are the traceparent's lowercase hex, in fixed buffer
 	// The views point into the helper itself: no terminator, no allocation.
 	CHECK(static_cast<const void*>(Ids.GetTraceId().GetData()) >= static_cast<const void*>(&Ids));
 	CHECK(static_cast<const void*>(Ids.GetTraceId().GetData()) < static_cast<const void*>(&Ids + 1));
+	CHECK(static_cast<const void*>(Ids.GetSpanId().GetData()) >= static_cast<const void*>(&Ids));
+	CHECK(static_cast<const void*>(Ids.GetSpanId().GetData()) < static_cast<const void*>(&Ids + 1));
 }
 
 TEST_CASE("LogIds - an invalid context gives empty views, and FromCurrent reads the thread's current context", "[OnlineTracing][LogIds]")

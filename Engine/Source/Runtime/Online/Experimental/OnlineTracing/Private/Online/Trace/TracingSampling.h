@@ -18,7 +18,10 @@ public:
 	virtual bool IsSampled(const FTraceId& TraceId) const = 0;
 };
 
-/** Below Rate x 2^56 on the id's random 56 bits, so a lower rate keeps a subset of a higher one across processes. */
+/**
+ * Below Rate x 2^56 on the id's last 56 bits, so every process at one rate decides a trace alike, a remote peer's
+ * chosen id included, and a lower rate keeps a subset of a higher one.
+ */
 class FTraceIdRatioSampler final : public ITracingSampler
 {
 public:
@@ -29,12 +32,12 @@ public:
 	static uint64 GetThreshold(double Rate);
 
 	/** As an unsigned number. */
-	static uint64 GetRandomPart(const FTraceId& TraceId);
+	static uint64 GetLow56Bits(const FTraceId& TraceId);
 
 	/** Inline, so a provider that holds one by value decides with no call through the interface. */
 	virtual bool IsSampled(const FTraceId& TraceId) const override
 	{
-		return GetRandomPart(TraceId) < Threshold;
+		return GetLow56Bits(TraceId) < Threshold;
 	}
 
 	uint64 GetThreshold() const

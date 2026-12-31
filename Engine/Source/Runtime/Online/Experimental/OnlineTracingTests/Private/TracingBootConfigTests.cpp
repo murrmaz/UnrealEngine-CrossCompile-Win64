@@ -4,11 +4,15 @@
 #include "Containers/UnrealString.h"
 #include "HAL/IConsoleManager.h"
 #include "Math/NumericLimits.h"
+#include "Misc/CString.h"
+#include "Misc/ConfigCacheIni.h"
 #include "Misc/StringBuilder.h"
 #include "Online/Trace/OnlineTracingLog.h"
 #include "Online/Trace/TraceNameRegistry.h"
 #include "Online/Trace/TracingBootConfig.h"
 #include "SpanTestUtils.h"
+#include "Templates/UniquePtr.h"
+#include "Templates/UnrealTemplate.h"
 #include "TestHarness.h"
 
 // The boot settings: their console variables, their defaults, and the clamp that keeps each cap in its range.
@@ -52,7 +56,8 @@ namespace
 
 	const FBootSwitch BootSwitches[] =
 	{
-		{ TEXT("OnlineTracing.Enabled"), &FTracingBootConfig::bEnabled, true },
+		// Shipping boots with tracing off.
+		{ TEXT("OnlineTracing.Enabled"), &FTracingBootConfig::bEnabled, UE_BUILD_SHIPPING == 0 },
 		{ TEXT("OnlineTracing.InstallInEditor"), &FTracingBootConfig::bInstallInEditor, false },
 		{ TEXT("OnlineTracing.InstallInCommandlets"), &FTracingBootConfig::bInstallInCommandlets, false },
 	};
@@ -115,15 +120,43 @@ TEST_CASE("Boot config - enabled, not in the editor or commandlets, 2048 live sp
 	CHECK(Config.Registry.ScopeNames.MaxBytes == RegistryDefaults.ScopeNames.MaxBytes);
 }
 
+namespace
+{
+	/** True when nothing but the variable's own constructor set it: no ini, command line or console. */
+	bool IsSetOnlyByConstructor(const IConsoleVariable& Variable)
+	{
+		return (Variable.GetFlags() & ECVF_SetByMask) == ECVF_SetByConstructor;
+	}
+
+	/** Every boot key that something other than its constructor set, such as a machine's ini or the command line. */
+	TArray<FString> GetKeysSetOutside()
+	{
+		TArray<FString> Keys;
+		IConsoleManager::Get().ForEachConsoleObjectThatStartsWith(FConsoleObjectVisitor::CreateLambda([&Keys](const TCHAR* const Name, IConsoleObject* const Object)
+		{
+			const IConsoleVariable* const Variable = Object->AsVariable();
+			if (Variable && IsTracingBootKey(Name) && !IsSetOnlyByConstructor(*Variable))
+			{
+				Keys.Add(Name);
+			}
+		}), TEXT("OnlineTracing."));
+		return Keys;
+	}
+}
+
 TEST_CASE("Boot config - every key is a console variable saved for the next boot, holding its default", "[OnlineTracing][BootConfig]")
 {
+	// A key set from outside, such as by the machine's ini, holds that value instead of its default.
 	for (const FBootSwitch& BootSwitch : BootSwitches)
 	{
 		CAPTURE(BootSwitch.Key);
 		const IConsoleVariable* const Variable = IConsoleManager::Get().FindConsoleVariable(BootSwitch.Key);
 		REQUIRE(Variable != nullptr);
 		CHECK((Variable->GetFlags() & ECVF_SaveForNextBoot) != 0);
-		CHECK(Variable->GetBool() == BootSwitch.bDefault);
+		if (IsSetOnlyByConstructor(*Variable))
+		{
+			CHECK(Variable->GetBool() == BootSwitch.bDefault);
+		}
 	}
 	for (const FBootCap& Cap : BootCaps)
 	{
@@ -131,7 +164,10 @@ TEST_CASE("Boot config - every key is a console variable saved for the next boot
 		const IConsoleVariable* const Variable = IConsoleManager::Get().FindConsoleVariable(Cap.Key);
 		REQUIRE(Variable != nullptr);
 		CHECK((Variable->GetFlags() & ECVF_SaveForNextBoot) != 0);
-		CHECK(Variable->GetInt() == Cap.Default);
+		if (IsSetOnlyByConstructor(*Variable))
+		{
+			CHECK(Variable->GetInt() == Cap.Default);
+		}
 	}
 	// QA command lines set every key named bEnabled to true, so a variable OnlineTracing.bEnabled would turn tracing on
 	// against the boot setting; the main enable is OnlineTracing.Enabled instead.
@@ -140,6 +176,10 @@ TEST_CASE("Boot config - every key is a console variable saved for the next boot
 
 TEST_CASE("Boot config - reads each console variable, which hold their defaults while nothing sets them", "[OnlineTracing][BootConfig]")
 {
+	if (!GetKeysSetOutside().IsEmpty())
+	{
+		SKIP("Something other than the defaults set a key, such as the machine's ini or the command line.");
+	}
 	CHECK(IsSameBootConfig(ReadTracingBootConfig(), FTracingBootConfig()));
 }
 
@@ -395,5 +435,186 @@ TEST_CASE("Boot config - MaxAttributesPerEvent above MaxAttributesPerSpan is low
 		CHECK(Used.MaxAttributesPerEvent == 0);
 		CHECK(Warnings.GetLines().IsEmpty());
 	}
+}
+
+namespace
+{
+	/** One boot key, a value inside its range that no other key is given, the field it reads into and its default. */
+	struct FBootKey
+	{
+		const TCHAR* Key;
+		const TCHAR* Value;
+		double (*Read)(const FTracingBootConfig&);
+		double Default;
+	};
+
+	const FBootKey BootKeys[] =
+	{
+		{ TEXT("OnlineTracing.MaxLiveSpans"), TEXT("1500"), [](const FTracingBootConfig& C) -> double { return C.MaxLiveSpans; }, 2048 },
+		{ TEXT("OnlineTracing.MaxAttributesPerSpan"), TEXT("40"), [](const FTracingBootConfig& C) -> double { return C.MaxAttributesPerSpan; }, 8 },
+		{ TEXT("OnlineTracing.MaxEventsPerSpan"), TEXT("41"), [](const FTracingBootConfig& C) -> double { return C.MaxEventsPerSpan; }, 8 },
+		{ TEXT("OnlineTracing.MaxAttributesPerEvent"), TEXT("13"), [](const FTracingBootConfig& C) -> double { return C.MaxAttributesPerEvent; }, 4 },
+		{ TEXT("OnlineTracing.MaxValueBytesPerSpan"), TEXT("3001"), [](const FTracingBootConfig& C) -> double { return C.MaxValueBytesPerSpan; }, 128 },
+		{ TEXT("OnlineTracing.MaxSpanNames"), TEXT("1001"), [](const FTracingBootConfig& C) -> double { return C.Registry.SpanNames.MaxEntries; }, 1024 },
+		{ TEXT("OnlineTracing.MaxSpanNameBytes"), TEXT("30001"), [](const FTracingBootConfig& C) -> double { return C.Registry.SpanNames.MaxBytes; }, 32 * 1024 },
+		{ TEXT("OnlineTracing.MaxEventNames"), TEXT("501"), [](const FTracingBootConfig& C) -> double { return C.Registry.EventNames.MaxEntries; }, 512 },
+		{ TEXT("OnlineTracing.MaxEventNameBytes"), TEXT("12001"), [](const FTracingBootConfig& C) -> double { return C.Registry.EventNames.MaxBytes; }, 12 * 1024 },
+		{ TEXT("OnlineTracing.MaxAttributeKeys"), TEXT("1002"), [](const FTracingBootConfig& C) -> double { return C.Registry.AttributeKeys.MaxEntries; }, 1024 },
+		{ TEXT("OnlineTracing.MaxAttributeKeyBytes"), TEXT("30002"), [](const FTracingBootConfig& C) -> double { return C.Registry.AttributeKeys.MaxBytes; }, 32 * 1024 },
+		{ TEXT("OnlineTracing.MaxErrorCodes"), TEXT("502"), [](const FTracingBootConfig& C) -> double { return C.Registry.ErrorCodes.MaxEntries; }, 512 },
+		{ TEXT("OnlineTracing.MaxErrorCodeBytes"), TEXT("12002"), [](const FTracingBootConfig& C) -> double { return C.Registry.ErrorCodes.MaxBytes; }, 12 * 1024 },
+		{ TEXT("OnlineTracing.MaxScopeNames"), TEXT("257"), [](const FTracingBootConfig& C) -> double { return C.Registry.ScopeNames.MaxEntries; }, 256 },
+		{ TEXT("OnlineTracing.MaxScopeNameBytes"), TEXT("4097"), [](const FTracingBootConfig& C) -> double { return C.Registry.ScopeNames.MaxBytes; }, 4 * 1024 },
+		{ TEXT("OnlineTracing.SampleRate"), TEXT("0.25"), [](const FTracingBootConfig& C) -> double { return C.SampleRate; }, 1.0 },
+		{ TEXT("OnlineTracing.ErrorKeepRate"), TEXT("0.75"), [](const FTracingBootConfig& C) -> double { return C.ErrorKeepRate; }, 1.0 },
+		{ TEXT("OnlineTracing.MaxKeptRootsPerSecond"), TEXT("101"), [](const FTracingBootConfig& C) -> double { return C.MaxKeptRootsPerSecond; }, 10 },
+		{ TEXT("OnlineTracing.MaxSampledRootsPerSecond"), TEXT("2002"), [](const FTracingBootConfig& C) -> double { return C.MaxSampledRootsPerSecond; }, 100 },
+		{ TEXT("OnlineTracing.MaxRemoteSampledSpansPerSecond"), TEXT("3003"), [](const FTracingBootConfig& C) -> double { return C.MaxRemoteSampledSpansPerSecond; }, 1000 },
+		{ TEXT("OnlineTracing.ReplayBufferBytes"), TEXT("500000"), [](const FTracingBootConfig& C) -> double { return C.ReplayBufferBytes; }, 256 * 1024 },
+		{ TEXT("OnlineTracing.ReplayDepthPerScope"), TEXT("77"), [](const FTracingBootConfig& C) -> double { return C.ReplayDepthPerScope; }, 64 },
+	};
+
+	/** Puts a console variable's value and flags back as it ends, whoever set it in between. */
+	class FScopedBootVariable
+	{
+	public:
+		explicit FScopedBootVariable(IConsoleVariable& InVariable)
+			: Variable(InVariable)
+			, OldValue(InVariable.GetString())
+			, OldFlags(InVariable.GetFlags())
+		{
+		}
+
+		~FScopedBootVariable()
+		{
+			// A set at a higher priority stays in the variable's history beneath any set and flags put over it.
+			const EConsoleVariableFlags SetBy = static_cast<EConsoleVariableFlags>(Variable.GetFlags() & ECVF_SetByMask);
+			if (SetBy != static_cast<EConsoleVariableFlags>(OldFlags & ECVF_SetByMask))
+			{
+				Variable.Unset(SetBy);
+			}
+			// At the priority it now has, so the set is never refused, then with the flags it had.
+			Variable.Set(*OldValue, static_cast<EConsoleVariableFlags>(Variable.GetFlags() & ECVF_SetByMask));
+			Variable.SetFlags(OldFlags);
+		}
+
+	private:
+		IConsoleVariable& Variable;
+		const FString OldValue;
+		const EConsoleVariableFlags OldFlags;
+	};
+
+	/** Whether the console manager holds Name at all, an ini's placeholder included, which FindConsoleVariable hides. */
+	bool HoldsConsoleObject(const TCHAR* const Name)
+	{
+		bool bHolds = false;
+		IConsoleManager::Get().ForEachConsoleObjectThatStartsWith(FConsoleObjectVisitor::CreateLambda([&bHolds, Name](const TCHAR* const Held, IConsoleObject* const Object)
+		{
+			if (FCString::Stricmp(Held, Name) == 0)
+			{
+				bHolds = true;
+			}
+		}), Name);
+		return bHolds;
+	}
+}
+
+TEST_CASE("Boot config - every key a boot setting reads is a boot key saved for the next boot, holding its default", "[OnlineTracing][BootConfig]")
+{
+	CHECK(UE_ARRAY_COUNT(BootKeys) + UE_ARRAY_COUNT(BootSwitches) == 25);
+	for (const FBootKey& BootKey : BootKeys)
+	{
+		CAPTURE(BootKey.Key);
+		const IConsoleVariable* const Variable = IConsoleManager::Get().FindConsoleVariable(BootKey.Key);
+		REQUIRE(Variable != nullptr);
+		CHECK((Variable->GetFlags() & ECVF_SaveForNextBoot) != 0);
+		CHECK(IsTracingBootKey(BootKey.Key));
+		CHECK(IsTracingBootKey(FString(BootKey.Key).ToLower()));
+		CHECK(BootKey.Read(FTracingBootConfig()) == BootKey.Default);
+		if (IsSetOnlyByConstructor(*Variable))
+		{
+			CHECK(Variable->GetFloat() == static_cast<float>(BootKey.Default));
+		}
+	}
+	for (const FBootSwitch& BootSwitch : BootSwitches)
+	{
+		CAPTURE(BootSwitch.Key);
+		CHECK(IsTracingBootKey(BootSwitch.Key));
+	}
+	CHECK_FALSE(IsTracingBootKey(TEXT("OnlineTracing.Other")));
+}
+
+TEST_CASE("Boot config - reads each console variable into its own field", "[OnlineTracing][BootConfig]")
+{
+	if (!GetKeysSetOutside().IsEmpty())
+	{
+		SKIP("Something other than the defaults set a key, such as the machine's ini or the command line.");
+	}
+	TArray<TUniquePtr<FScopedBootVariable>> Restores;
+	const auto SetKey = [&Restores](const TCHAR* const Key, const TCHAR* const Value)
+	{
+		IConsoleVariable* const Variable = IConsoleManager::Get().FindConsoleVariable(Key);
+		REQUIRE(Variable != nullptr);
+		Restores.Add(MakeUnique<FScopedBootVariable>(*Variable));
+		Variable->Set(Value, ECVF_SetByConstructor);
+	};
+	for (const FBootKey& BootKey : BootKeys)
+	{
+		SetKey(BootKey.Key, BootKey.Value);
+	}
+	// Each pair of switches differs in one of the two passes.
+	for (const bool bInEditor : { true, false })
+	{
+		CAPTURE(bInEditor);
+		SetKey(TEXT("OnlineTracing.Enabled"), FTracingBootConfig().bEnabled ? TEXT("0") : TEXT("1"));
+		SetKey(TEXT("OnlineTracing.InstallInEditor"), bInEditor ? TEXT("1") : TEXT("0"));
+		SetKey(TEXT("OnlineTracing.InstallInCommandlets"), bInEditor ? TEXT("0") : TEXT("1"));
+		TestUtils::FScopedWarningCapture Warnings;
+		const FTracingBootConfig Read = ReadTracingBootConfig();
+		CHECK(Warnings.GetLines().IsEmpty());
+		CHECK(Read.bEnabled != FTracingBootConfig().bEnabled);
+		CHECK(Read.bInstallInEditor == bInEditor);
+		CHECK(Read.bInstallInCommandlets == !bInEditor);
+		for (const FBootKey& BootKey : BootKeys)
+		{
+			CAPTURE(BootKey.Key);
+			CHECK(BootKey.Read(Read) == FCString::Atod(BootKey.Value));
+		}
+	}
+	// Last set, first restored.
+	while (!Restores.IsEmpty())
+	{
+		Restores.Pop();
+	}
+	CHECK(IsSameBootConfig(ReadTracingBootConfig(), FTracingBootConfig()));
+}
+
+TEST_CASE("Boot config - an ini's [ConsoleVariables] applies its boot keys and no other key", "[OnlineTracing][BootConfig]")
+{
+	if (!GetKeysSetOutside().IsEmpty())
+	{
+		SKIP("Something other than the defaults set a key, such as the machine's ini or the command line.");
+	}
+	IConsoleVariable* const MaxLiveSpans = IConsoleManager::Get().FindConsoleVariable(TEXT("OnlineTracing.MaxLiveSpans"));
+	REQUIRE(MaxLiveSpans != nullptr);
+	const TCHAR* const OtherKey = TEXT("OnlineTracingTest.NotABootKey");
+	REQUIRE_FALSE(HoldsConsoleObject(OtherKey));
+	{
+		// A config of the test's own; this program loads none.
+		FConfigCacheIni TestConfig(EConfigCacheType::Temporary);
+		const FString Ini = TEXT("OnlineTracingTestBoot.ini");
+		TestConfig.Add(Ini, FConfigFile());
+		TestConfig.SetString(TEXT("ConsoleVariables"), TEXT("onlinetracing.maxlivespans"), TEXT("512"), Ini);
+		TestConfig.SetString(TEXT("ConsoleVariables"), OtherKey, TEXT("1"), Ini);
+		TGuardValue<FConfigCacheIni*> ConfigGuard(GConfig, &TestConfig);
+		FScopedBootVariable Restore(*MaxLiveSpans);
+		ApplyTracingBootSettingsFromIni(Ini);
+		CHECK(MaxLiveSpans->GetInt() == 512);
+		CHECK((MaxLiveSpans->GetFlags() & ECVF_SetByMask) == ECVF_SetBySystemSettingsIni);
+		CHECK(ReadTracingBootConfig().MaxLiveSpans == 512);
+		CHECK_FALSE(HoldsConsoleObject(OtherKey));
+	}
+	CHECK(MaxLiveSpans->GetInt() == 2048);
+	CHECK(IsSetOnlyByConstructor(*MaxLiveSpans));
 }
 } // UE::Online::Trace

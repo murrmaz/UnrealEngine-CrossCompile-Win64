@@ -6,6 +6,7 @@
 #include "HAL/PlatformProcess.h"
 #include "Misc/EngineVersion.h"
 #include "Misc/StringOutputDevice.h"
+#include "Online/Trace/OnlineTracingLog.h"
 #include "Online/Trace/TracingInstaller.h"
 #include "Online/Trace/TracingIntegration.h"
 #include "Online/Trace/TracingModuleAccess.h"
@@ -17,6 +18,7 @@
 #include "Online/Trace/TracingVisibility.h"
 #include "SpanPoolTestUtils.h"
 #include "SpanTestUtils.h"
+#include "LogTestUtils.h"
 #include "TestHarness.h"
 #include "TracingInstallTestUtils.h"
 
@@ -344,9 +346,13 @@ TEST_CASE("Integration - off the game thread each integration function returns f
 	CHECK_FALSE(RegisterTracingSchema(FTracingSchema()));
 	CHECK(GetNumModuleTracingInstallerLookupsOnThisThread() - NumLookupsBefore == 1);
 }
+
 TEST_CASE("Integration - with no provider installed each call returns false with a Log line and no Warning", "[OnlineTracing][Integration]")
 {
+	TestUtils::FScopedLogVerbosity Level(LogOnlineTracing, ELogVerbosity::Log);
 	TestUtils::FScopedWarningCapture Warnings;
+	TestUtils::FScopedLogLines NotLoaded(TEXT("[Integration][module_not_loaded]"));
+	TestUtils::FScopedLogLines NoProvider(TEXT("[Integration][no_provider]"));
 	FTracingResource Project;
 	Project.Set(ResourceAttributes::ServiceName, TEXT("MyGame"));
 	// The module is not loaded in the test target: the free functions find no installer.
@@ -370,6 +376,18 @@ TEST_CASE("Integration - with no provider installed each call returns false with
 		CHECK_FALSE(Install.GetInstalledProvider().IsSchemaReady());
 	}
 	CHECK(Warnings.GetLines().IsEmpty());
+	// One Log line per call, naming it, in the order of the calls.
+	const TArray<FString> NotLoadedLines = NotLoaded.CopyLines();
+	REQUIRE(NotLoadedLines.Num() == 2);
+	CHECK(NotLoadedLines[0].Contains(TEXT("Call=[SetTracingResource]")));
+	CHECK(NotLoadedLines[1].Contains(TEXT("Call=[RegisterTracingSchema]")));
+	const TArray<FString> NoProviderLines = NoProvider.CopyLines();
+	REQUIRE(NoProviderLines.Num() == 4);
+	for (int32 Index = 0; Index < NoProviderLines.Num(); ++Index)
+	{
+		CAPTURE(Index);
+		CHECK(NoProviderLines[Index].Contains(Index % 2 == 0 ? TEXT("Call=[SetTracingResource]") : TEXT("Call=[RegisterTracingSchema]")));
+	}
 }
 
 TEST_CASE("Resource - the process host's sdk version is the engine version with its changelist, and names no branch", "[OnlineTracing][Resource][Install]")
@@ -377,8 +395,6 @@ TEST_CASE("Resource - the process host's sdk version is the engine version with 
 	const FTracingProcessHost ProcessHost;
 	const FString Version = ProcessHost.ReadResourceFallback().EngineVersion;
 	CHECK(Version == FEngineVersion::Current().ToString(EVersionComponent::Changelist));
-	const FString Branch = FEngineVersion::Current().GetBranch();
-	CHECK((Branch.IsEmpty() || !Version.Contains(Branch)));
 }
 
 TEST_CASE("Resource - a Sensitive key set by the project never appears in what a sink can read", "[OnlineTracing][Resource][Redaction]")

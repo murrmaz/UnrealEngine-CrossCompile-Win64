@@ -6,6 +6,9 @@
 #include "Blueprint/WidgetTree.h"
 #include "Engine/Blueprint.h"
 #include "Kismet/KismetSystemLibrary.h"
+#include "UObject/GarbageCollection.h"
+#include "UObject/Package.h"
+#include "UObject/UObjectGlobals.h"
 #include "WidgetBlueprint.h"
 #include "WidgetComposedColorResolver.h"
 #include "WidgetConnectionMapper.h"
@@ -33,6 +36,34 @@ namespace
 			{
 				break;
 			}
+		}
+		return false;
+	}
+
+	// Analysis reads a Widget Blueprint's ancestors as well as the Widget Blueprint itself, and PreSave may have changed any
+	// of them whose package is saving, on this thread or another. Raises a script error naming the nearest saving one.
+	bool RefuseWhileWidgetBlueprintChainIsSaving(const TCHAR* FunctionName, const UWidgetBlueprint* WidgetBlueprint)
+	{
+		for (const UWidgetBlueprint* Current = WidgetBlueprint; Current;
+			Current = Cast<UWidgetBlueprint>(UBlueprint::GetBlueprintFromClass(Current->ParentClass)))
+		{
+			if (!UE::IsSavingPackage(Current->GetPackage()))
+			{
+				continue;
+			}
+			if (Current == WidgetBlueprint)
+			{
+				UKismetSystemLibrary::RaiseScriptError(FString::Printf(
+					TEXT("%s: Widget Blueprint %s cannot be read while its package is saving; retry when the save finishes"),
+					FunctionName, *WidgetBlueprint->GetPathName()));
+			}
+			else
+			{
+				UKismetSystemLibrary::RaiseScriptError(FString::Printf(
+					TEXT("%s: Widget Blueprint %s cannot be read while the package of its ancestor %s is saving; retry when the save finishes"),
+					FunctionName, *WidgetBlueprint->GetPathName(), *Current->GetPathName()));
+			}
+			return true;
 		}
 		return false;
 	}
@@ -295,6 +326,11 @@ FWidgetPropertyOverrideResult UWidgetBlueprintEditorSubsystem::TraceWidgetProper
 		return {};
 	}
 
+	if (RefuseWhileWidgetBlueprintChainIsSaving(TEXT("TraceWidgetPropertyOverrides"), WidgetBlueprint))
+	{
+		return {};
+	}
+
 	const TArray<FTracedPropertyWrite> Writes = FWidgetPropertyTracer::TraceWrites(WidgetBlueprint);
 
 	// (Widget, Property) pairs already covered by a graph write; the origin scanner skips these.
@@ -306,7 +342,7 @@ FWidgetPropertyOverrideResult UWidgetBlueprintEditorSubsystem::TraceWidgetProper
 			GraphCoveredWidgetProperties.Add(TPair<FName, FName>(Write.WidgetName, Write.PropertyName));
 		}
 	}
-	const TArray<FWidgetPropertyOverrideEntry> Origins = FWidgetPropertyOriginScanner::ScanOrigins(WidgetBlueprint, GraphCoveredWidgetProperties, PropertyNameFilter);
+	const TArray<FWidgetPropertyOverrideEntry> Origins = FWidgetPropertyOriginScanner::ScanOrigins(WidgetBlueprint, GraphCoveredWidgetProperties, PropertyNameFilter, WidgetNameFilter);
 
 	// Group per (WidgetName, PropertyName); writes with no resolved property are skipped.
 	using FWidgetPropertyKey = TPair<FName, FName>;
@@ -512,6 +548,19 @@ FWidgetConnectionMapResult UWidgetBlueprintEditorSubsystem::GetWidgetConnectionM
 	if (!WidgetBlueprint)
 	{
 		UKismetSystemLibrary::RaiseScriptError(TEXT("GetWidgetConnectionMap: WidgetBlueprint is null."));
+		return {};
+	}
+
+	// Checking a binding's conversion function finds classes, which is unsafe while garbage collection holds the object hash lock.
+	if (IsGarbageCollectingAndLockingUObjectHashTables())
+	{
+		UKismetSystemLibrary::RaiseScriptError(TEXT("GetWidgetConnectionMap: connections cannot be mapped while garbage collection is running; retry when it finishes"));
+		return {};
+	}
+
+	// Resolving a binding can also write fix-ups into the Widget Blueprint that declares it.
+	if (RefuseWhileWidgetBlueprintChainIsSaving(TEXT("GetWidgetConnectionMap"), WidgetBlueprint))
+	{
 		return {};
 	}
 

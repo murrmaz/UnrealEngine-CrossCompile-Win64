@@ -130,6 +130,11 @@ ECheckBoxState SWFTestPanel::GetCheckedState() const
 	return CheckBox->GetCheckedState();
 }
 
+void SWFTestPanel::SetCheckedState(ECheckBoxState InState)
+{
+	CheckBox->SetIsChecked(InState);
+}
+
 FText SWFTestPanel::GetEditableText() const
 {
 	return Editable->GetText();
@@ -182,6 +187,11 @@ void SWFTestPanel::SetIgnoredByFinder(bool bIgnored)
 const FSlateBrush* SWFTestPanel::GetImageBrush() const
 {
 	return Image->GetImage();
+}
+
+SWidget& SWFTestPanel::GetLeaf() const
+{
+	return *Leaf;
 }
 
 void SWFTestPanel::SetLeafEnabled(bool bEnabled)

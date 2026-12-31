@@ -22,7 +22,9 @@
 #include "Templates/SharedPointer.h"
 #include "Templates/Tuple.h"
 #include "Templates/UnrealTemplate.h"
+#include "ToolsetRegistry/ObjectAccess.h"
 #include "UObject/NameTypes.h"
+#include "UObject/UObjectGlobals.h"
 #include "UnrealEngine.h"
 #include "WECommon.h"
 #include "WESubsystem.h"
@@ -149,6 +151,12 @@ FWidgetExecutorScreenshotResponse UWidgetExecutorSubsystem::Screenshot(const FWi
 		return FailScreenshot(Request.Ref, TEXT(
 			"Screenshot needs rendering, and this process renders nothing (it runs with -nullrhi, or as a server or commandlet). "
 			"Restart without -nullrhi (add -RenderOffscreen to run without a visible window), or use WidgetFinder to read the widget tree."));
+	}
+
+	// Arranging and painting widgets runs arbitrary widget code, which can find and load objects.
+	if (!UE::IsFindObjectAllowed())
+	{
+		return FailScreenshot(Request.Ref, UE::ToolsetRegistry::MakeUnsafeReadError(TEXT("Widget"), TEXT("captured")));
 	}
 
 	TSharedPtr<SWidget> Widget;

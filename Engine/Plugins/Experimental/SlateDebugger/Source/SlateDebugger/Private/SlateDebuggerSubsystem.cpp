@@ -8,6 +8,8 @@
 #include "NavLogCompactPath.h"
 #include "ToolsetCore/ToolsetPermissionProvider.h"
 #include "InputCoreTypes.h"
+#include "ToolsetRegistry/ObjectAccess.h"
+#include "UObject/UObjectGlobals.h"
 
 #if WITH_SLATE_DEBUGGING
 #include "Framework/Application/SlateApplication.h"
@@ -220,6 +222,12 @@ FNavLogRecord USlateDebuggerSubsystem::GetCurrentFocus(int32 UserIndex) const
 	FNavLogRecord R;
 	R.EventType = ENavLogEventType::FocusReceived;
 #if WITH_SLATE_DEBUGGING
+	// The path search arranges every visited panel, which runs arbitrary widget code that can find and load objects.
+	if (!UE::IsFindObjectAllowed())
+	{
+		UKismetSystemLibrary::RaiseScriptError(UE::ToolsetRegistry::MakeUnsafeReadError(TEXT("The current focus"), TEXT("read")));
+		return R;
+	}
 	if (FSlateApplication::IsInitialized())
 	{
 		FSlateApplication& App = FSlateApplication::Get();
@@ -251,6 +259,12 @@ FNavLogRecord USlateDebuggerSubsystem::GetCurrentMouseCapture(int32 UserIndex, i
 	FNavLogRecord R;
 	R.EventType = ENavLogEventType::MouseCaptureGained;
 #if WITH_SLATE_DEBUGGING
+	// The path search arranges every visited panel, which runs arbitrary widget code that can find and load objects.
+	if (!UE::IsFindObjectAllowed())
+	{
+		UKismetSystemLibrary::RaiseScriptError(UE::ToolsetRegistry::MakeUnsafeReadError(TEXT("The current mouse capture"), TEXT("read")));
+		return R;
+	}
 	if (PointerIndex < 0)
 	{
 		UKismetSystemLibrary::RaiseScriptError(FString::Printf(TEXT("GetCurrentMouseCapture: PointerIndex must be 0 or more, got %d."), PointerIndex));

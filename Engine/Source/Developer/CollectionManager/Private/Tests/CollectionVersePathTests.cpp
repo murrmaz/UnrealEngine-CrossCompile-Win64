@@ -14,6 +14,7 @@
 #include "Misc/Guid.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
+#include "Misc/ScopeExit.h"
 #include "UObject/Class.h"
 #include "UObject/Package.h"
 #include "UObject/SoftObjectPath.h"
@@ -91,7 +92,10 @@ namespace UE::CollectionManager::Tests
 }
 
 // The test asset stays in memory: a saved asset would write a package file into the content folder of a plugin which the test does not own.
-// A Verse build has no test: only the Verse path registry sends its update event, and a broadcast from a test would also reach every other listener
+// A Verse build has no test: only the Verse path registry sends its update event, and a broadcast from a test would also reach every other listener.
+// A deleted Verse class has no test, as a Verse class comes only from a Verse build. A plugin unmount has no test, as it unmounts a plugin which the test does not own.
+// A deleted asset whose asset registry record stays after its garbage collection has no test, as only a saved package gives a record.
+// A delete during a gather of the asset registry has no test, as a gather starts only at startup or at a plugin mount
 BEGIN_DEFINE_SPEC(FCollectionVersePathSpec, "Editor.CollectionManager.VersePaths", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 	TSharedPtr<UE::CollectionManager::Tests::FTestCollectionSource> Source;
 	TSharedPtr<ICollectionContainer> Container;
@@ -646,6 +650,38 @@ void FCollectionVersePathSpec::Define()
 		PluginAsset->Rename(TEXT("Stool"), nullptr, REN_DontCreateRedirectors | REN_NonTransactional);
 		FCollectionManagerModule::GetModule().Get().HandleObjectRenamed(OldAssetPath, FSoftObjectPath(PluginAsset));
 		TestVersePaths(TEXT("The Verse path of the new name"), { MakeVersePath(PluginAssetVersePath.LeftChop(FStringView(TEXT("Chair")).Len()) + TEXT("Stool")) });
+	});
+
+	It("Removes the Verse path of a deleted asset from its collection", [this]()
+	{
+		if (!Container || !MakePluginAsset())
+		{
+			return;
+		}
+		TestTrue(TEXT("The Verse path is added"), Container->AddToCollection(CollectionName, ShareType, TArray<UE::Core::FVersePath>({ MakeVersePath(PluginAssetVersePath) })));
+		DeletePluginAsset();
+		TestVersePaths(TEXT("No Verse path stays"), {});
+	});
+
+	It("Removes the Verse path of a deleted asset whose package holds another asset", [this]()
+	{
+		if (!Container || !MakePluginAsset())
+		{
+			return;
+		}
+		// The other asset keeps the package out of the empty packages of the asset registry, so only the object path of the deleted asset tells it apart
+		UEnum* OtherAsset = NewObject<UEnum>(PluginAsset->GetPackage(), TEXT("Table"), RF_Public | RF_Standalone);
+		IAssetRegistry::GetChecked().AssetCreated(OtherAsset);
+		ON_SCOPE_EXIT
+		{
+			IAssetRegistry::GetChecked().AssetDeleted(OtherAsset);
+			OtherAsset->ClearFlags(RF_Public | RF_Standalone);
+			OtherAsset->MarkAsGarbage();
+		};
+		TestTrue(TEXT("The Verse path is added"), Container->AddToCollection(CollectionName, ShareType, TArray<UE::Core::FVersePath>({ MakeVersePath(PluginAssetVersePath) })));
+		DeletePluginAsset();
+		TestFalse(TEXT("The package is not in the empty packages"), IAssetRegistry::GetChecked().GetCachedEmptyPackagesCopy().Contains(FName(PluginAssetPackageName)));
+		TestVersePaths(TEXT("No Verse path stays"), {});
 	});
 
 	It("Keeps a renamed asset by its object path when its new path has no Verse path", [this]()

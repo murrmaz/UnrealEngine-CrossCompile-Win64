@@ -34,7 +34,7 @@ namespace UE::ControlRigEditor::Tests
 			"GetControlValuesAsync", "BatchGetControlTransformsAsync", "GetAnimationModeSettings", "GetControlRigSectionTransformMask",
 			"GetConstraintsForObject", "GetAnimLayerProperties", "GetControlRigSpaceKeys", "GetControlRigAvailableSpaces", "GetControlRigRotationOrder", "GetSelectionSetInfos", "ExportSelectionSetsToJson", "GetSelectionSetActors",
 			"HasControlRigPoseInClipboard", "GetControlRigPoseAssetControls", "GetControlRigControlsVisible", "IsAnimationModeToolOpen", "GetControlRigOverrides", "GetFKControlRigActiveControls",
-			"GetLinkedAnimSequences", "GetConstraintEvaluationOrder", "HasControlRigWorldPoseInClipboard"
+			"GetLinkedAnimSequences", "GetConstraintEvaluationOrder", "HasControlRigWorldPoseInClipboard", "GetAnimLayerSections"
 		};
 		return ReadNames;
 	}
@@ -65,7 +65,8 @@ namespace UE::ControlRigEditor::Tests
 			"DeleteControlRigControlKeys", "ResetControlRigControlsToDefault", "GetFKControlRigActiveControls", "SetFKControlRigControlsActive",
 			"GetLinkedAnimSequences", "SetLinkedAnimSequenceSettings", "UnlinkAnimSequence", "RebakeLinkedAnimSequences", "ReplaceControlRigFromReference",
 			"GetConstraintEvaluationOrder", "MoveConstraintToIndex", "BakeInvertedPose", "BakeInvertedPoseAsync", "BakePoseAsset",
-			"HasControlRigWorldPoseInClipboard", "PasteControlRigWorldPoseFromClipboard"
+			"HasControlRigWorldPoseInClipboard", "PasteControlRigWorldPoseFromClipboard",
+			"AddAnimLayerFromControlsAndObjects", "AddControlsAndObjectsToAnimLayer", "GetAnimLayerSections"
 		};
 		return Names;
 	}
@@ -137,7 +138,7 @@ bool FControlRigEditorSequencerAIToolsSurfaceTest::RunTest(const FString& Parame
 	}
 
 	TestEqual(TEXT("Every read tool exists"), ReadCount, ReadNames.Num());
-	TestEqual(TEXT("AI tool count"), ToolCount, 238);
+	TestEqual(TEXT("AI tool count"), ToolCount, 241);
 
 	for (const FName& Name : UnexposedNames)
 	{

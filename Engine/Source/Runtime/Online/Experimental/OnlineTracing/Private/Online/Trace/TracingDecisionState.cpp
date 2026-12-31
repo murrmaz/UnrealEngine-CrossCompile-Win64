@@ -23,6 +23,29 @@
 namespace UE::Online::Trace
 {
 
+namespace
+{
+	/** A quota sets a limit only with a name and a limit above 0. */
+	bool SetsQuota(const FTracingScopeQuota& Quota)
+	{
+		return !Quota.Scope.IsEmpty() && Quota.MaxLiveSpans > 0;
+	}
+
+	/** The quotas that set one, the first per name: a later one for the same scope would never be found. */
+	TArray<FTracingScopeQuota> GetEffectiveQuotas(const TArray<FTracingScopeQuota>& Quotas)
+	{
+		TArray<FTracingScopeQuota> Effective;
+		for (const FTracingScopeQuota& Quota : Quotas)
+		{
+			if (SetsQuota(Quota) && !Effective.ContainsByPredicate([&Quota](const FTracingScopeQuota& Kept) { return Kept.Scope.Equals(Quota.Scope, ESearchCase::IgnoreCase); }))
+			{
+				Effective.Add(Quota);
+			}
+		}
+		return Effective;
+	}
+}
+
 FTracingTokenBucket::FTracingTokenBucket(const int32 Rate, const double SecondsPerCycle)
 {
 	if (Rate > 0 && SecondsPerCycle > 0.0)
@@ -72,9 +95,9 @@ FTracingDecisionState::FTracingDecisionState(const FTracingProviderConfig& Confi
 	: KeepThreshold(Config.Boot.ErrorKeepRate >= 1.0f ? uint64(1) << 63 : Config.Boot.ErrorKeepRate > 0.0f ? static_cast<uint64>(static_cast<double>(Config.Boot.ErrorKeepRate) * 9223372036854775808.0) : 0)
 	, RatioSampler(Config.Boot.SampleRate)
 	, Reserve(FMath::Max(Config.FailureWatchReserve, 0))
-	, bHasQuotas(!Config.ScopeQuotas.IsEmpty() || Config.FailureWatchReserve > 0)
+	, bHasQuotas(Config.ScopeQuotas.ContainsByPredicate(&SetsQuota) || Config.FailureWatchReserve > 0)
 	, FailureWatchScopes(Config.FailureWatchScopes)
-	, ScopeQuotas(Config.ScopeQuotas)
+	, ScopeQuotas(GetEffectiveQuotas(Config.ScopeQuotas))
 	, SampledRoots(Config.Boot.MaxSampledRootsPerSecond, SecondsPerCycle)
 	, RemoteSampledSpans(Config.Boot.MaxRemoteSampledSpansPerSecond, SecondsPerCycle)
 	, KeptRoots(Config.Boot.MaxKeptRootsPerSecond, SecondsPerCycle)
@@ -93,22 +116,21 @@ FTracingDecisionState::FTracingDecisionState(const FTracingProviderConfig& Confi
 	{
 		// Before any span starts: a scope with no id would count under no id, whose quota is none, and never be over
 		// quota.
-		int32 NumRefused = 0;
-		for (const FTracingScopeQuota& Quota : ScopeQuotas)
+		// Every configured spelling, the duplicates included: the registry is case-sensitive, so each needs an id of its own.
+		for (int32 Index = 0; Index < Config.ScopeQuotas.Num(); ++Index)
 		{
-			// It sets no quota, so its name would only take an id a scope with a quota may need.
-			if (Quota.MaxLiveSpans <= 0)
+			const FTracingScopeQuota& Quota = Config.ScopeQuotas[Index];
+			if (!SetsQuota(Quota))
 			{
 				continue;
 			}
 			const auto Name = StringCast<ANSICHAR>(*Quota.Scope, Quota.Scope.Len());
-			NumRefused += Config.Registry->RegisterScopeName(FAnsiStringView(Name.Get(), Name.Length())).IsValid() ? 0 : 1;
-		}
-		if (NumRefused > 0)
-		{
-			// The registry's own Warning for the full partition is the one this raises.
-			UE_ONLINE_TRACE_SAMPLING_LOGFMT(Log, "quota_scope_names_refused", "NumQuotas=[{num_quotas}], NumRefused=[{num_refused}]",
-				ScopeQuotas.Num(), NumRefused);
+			if (!Config.Registry->RegisterScopeName(FAnsiStringView(Name.Get(), Name.Length())).IsValid())
+			{
+				// Its scope is never over quota. Named by its place in the config: the registry may have refused the name as invalid.
+				UE_ONLINE_TRACE_SAMPLING_LOGFMT(Warning, "quota_scope_refused", "QuotaIndex=[{quota_index}], ScopeLength=[{scope_length}], MaxLiveSpans=[{max_live_spans}]", Index,
+					Quota.Scope.Len(), Quota.MaxLiveSpans);
+			}
 		}
 	}
 }
@@ -133,7 +155,7 @@ int32 FTracingDecisionState::FindQuota(const FAnsiStringView ScopeName) const
 	{
 		return ScopeName.Equals(FStringView(Quota.Scope), ESearchCase::IgnoreCase);
 	});
-	return Found ? FMath::Max(Found->MaxLiveSpans, 0) : 0;
+	return Found ? Found->MaxLiveSpans : 0;
 }
 
 bool FTracingDecisionState::MatchesFailureWatch(const FAnsiStringView ScopeName) const
@@ -144,6 +166,7 @@ bool FTracingDecisionState::MatchesFailureWatch(const FAnsiStringView ScopeName)
 	});
 }
 
+#if UE_ONLINE_TRACING_TEST_SEAMS
 TOptional<bool> FTracingDecisionState::GetResolvedFailureWatch(const FScopeNameId ScopeId) const
 {
 	const int32 Index = ScopeId.GetValue();
@@ -158,14 +181,19 @@ TOptional<bool> FTracingDecisionState::GetResolvedFailureWatch(const FScopeNameI
 	}
 	return Known == EFailureWatch::Yes;
 }
+#endif
 
-FTracingDecisionState::EQuotaRefusal FTracingDecisionState::GetQuotaRefusal(const FScopeNameId ScopeId, const FTraceScope& Scope)
+FTracingDecisionState::EQuotaRefusal FTracingDecisionState::GetQuotaRefusal(const FScopeNameId ScopeId, const FTraceScope& Scope, const EParentWatch ParentWatch)
 {
 	if (ScopeCounts && ScopeId.GetValue() < NumScopeStates && ScopeStates[ScopeId.GetValue()].bOverQuota.load(std::memory_order_relaxed))
 	{
 		return EQuotaRefusal::Quota;
 	}
-	return bReserveOnly.load(std::memory_order_relaxed) && !IsFailureWatchScope(ScopeId, Scope) ? EQuotaRefusal::Reserve : EQuotaRefusal::None;
+	if (!bReserveOnly.load(std::memory_order_relaxed) || ParentWatch == EParentWatch::WatchedLocalParent)
+	{
+		return EQuotaRefusal::None;
+	}
+	return IsFailureWatchScope(ScopeId, Scope) ? EQuotaRefusal::None : EQuotaRefusal::Reserve;
 }
 
 void FTracingDecisionState::PublishQuotaFlags(const FSpanPool& Pool, const FTraceNameRegistry& Registry)
@@ -181,7 +209,7 @@ void FTracingDecisionState::PublishQuotaFlags(const FSpanPool& Pool, const FTrac
 			ScopeCounts[Index].NumHeld = 0;
 		}
 	}
-	// The identity is published as Building under the record lock.
+	// Under the drain lock, each held slot's scope id is stable.
 	const uint32 NumFree = Pool.VisitHeldSlots([this, &Registry](const FScopeNameId Scope)
 	{
 		const int32 Index = Scope.GetValue();

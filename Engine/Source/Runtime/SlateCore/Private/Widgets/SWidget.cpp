@@ -200,8 +200,10 @@ void SWidget::PrivateRegisterAttributes(FSlateAttributeInitializer& AttributeIni
 	//The order in which SlateAttribute are declared in the .h dictates of the order.
 	SLATE_ADD_MEMBER_ATTRIBUTE_DEFINITION_WITH_NAME(AttributeInitializer, "Visibility", VisibilityAttribute, EInvalidateWidgetReason::Visibility)
 		.AffectVisibility();
-	SLATE_ADD_MEMBER_ATTRIBUTE_DEFINITION_WITH_NAME(AttributeInitializer, "EnabledState", EnabledStateAttribute, EInvalidateWidgetReason::None);
-	SLATE_ADD_MEMBER_ATTRIBUTE_DEFINITION_WITH_NAME(AttributeInitializer, "Hovered", HoveredAttribute, EInvalidateWidgetReason::None);
+	SLATE_ADD_MEMBER_ATTRIBUTE_DEFINITION_WITH_NAME(AttributeInitializer, "EnabledState", EnabledStateAttribute, EInvalidateWidgetReason::None)
+		.OnValueChanged(FSlateAttributeDescriptor::FAttributeValueChangedDelegate::CreateLambda([](SWidget& Widget) { Widget.NotifyStateChanged({ UE::SlateCore::WidgetState::Enabled }); }));
+	SLATE_ADD_MEMBER_ATTRIBUTE_DEFINITION_WITH_NAME(AttributeInitializer, "Hovered", HoveredAttribute, EInvalidateWidgetReason::None)
+		.OnValueChanged(FSlateAttributeDescriptor::FAttributeValueChangedDelegate::CreateLambda([](SWidget& Widget) { Widget.NotifyStateChanged({ UE::SlateCore::WidgetState::Hovered }); }));
 	SLATE_ADD_MEMBER_ATTRIBUTE_DEFINITION_WITH_NAME(AttributeInitializer, "RenderTransform", RenderTransformAttribute, EInvalidateWidgetReason::RenderTransform);
 	SLATE_ADD_MEMBER_ATTRIBUTE_DEFINITION_WITH_NAME(AttributeInitializer, "RenderTransformPivot", RenderTransformPivotAttribute, EInvalidateWidgetReason::Layout | EInvalidateWidgetReason::RenderTransform);
 
@@ -1395,6 +1397,16 @@ FName SWidget::GetTag() const
 	return Tag;
 }
 
+void SWidget::SetTag(FName InTag)
+{
+	// Case sensitive, since the tag is also read as text.
+	if (!Tag.IsEqual(InTag, ENameCase::CaseSensitive))
+	{
+		Tag = InTag;
+		NotifyStateChanged({ UE::SlateCore::WidgetState::Tag });
+	}
+}
+
 FSlateColor SWidget::GetForegroundColor() const
 {
 	static FSlateColor NoColor = FSlateColor::UseForeground();
@@ -1441,10 +1453,11 @@ void SWidget::SetToolTipText(const TAttribute<FText>& ToolTipText)
 	if (ToolTipText.IsSet())
 	{
 		Private::FindOrAddToolTipMetaData(this)->ToolTip = FSlateApplicationBase::Get().MakeToolTip(ToolTipText);
+		NotifyStateChanged({ UE::SlateCore::WidgetState::ToolTip });
 	}
-	else
+	else if (RemoveMetaData<FSlateToolTipMetaData>())
 	{
-		RemoveMetaData<FSlateToolTipMetaData>();
+		NotifyStateChanged({ UE::SlateCore::WidgetState::ToolTip });
 	}
 }
 
@@ -1453,10 +1466,11 @@ void SWidget::SetToolTipText( const FText& ToolTipText )
 	if (!ToolTipText.IsEmptyOrWhitespace())
 	{
 		Private::FindOrAddToolTipMetaData(this)->ToolTip = FSlateApplicationBase::Get().MakeToolTip(ToolTipText);
+		NotifyStateChanged({ UE::SlateCore::WidgetState::ToolTip });
 	}
-	else
+	else if (RemoveMetaData<FSlateToolTipMetaData>())
 	{
-		RemoveMetaData<FSlateToolTipMetaData>();
+		NotifyStateChanged({ UE::SlateCore::WidgetState::ToolTip });
 	}
 }
 
@@ -1465,10 +1479,11 @@ void SWidget::SetToolTip(const TAttribute<TSharedPtr<IToolTip>>& InToolTip)
 	if (InToolTip.IsSet())
 	{
 		Private::FindOrAddToolTipMetaData(this)->ToolTip = InToolTip;
+		NotifyStateChanged({ UE::SlateCore::WidgetState::ToolTip });
 	}
-	else
+	else if (RemoveMetaData<FSlateToolTipMetaData>())
 	{
-		RemoveMetaData<FSlateToolTipMetaData>();
+		NotifyStateChanged({ UE::SlateCore::WidgetState::ToolTip });
 	}
 }
 
@@ -1487,7 +1502,11 @@ void SWidget::OnToolTipClosing()
 
 void SWidget::EnableToolTipForceField( const bool bEnableForceField )
 {
-	bToolTipForceFieldEnabled = bEnableForceField;
+	if (bToolTipForceFieldEnabled != bEnableForceField)
+	{
+		bToolTipForceFieldEnabled = bEnableForceField;
+		NotifyStateChanged({ UE::SlateCore::WidgetState::ToolTip });
+	}
 }
 
 TOptional<FSlateRect> SWidget::GetToolTipForceFieldRect(const FGeometry& InAllottedGeometry) const
@@ -1508,6 +1527,7 @@ void SWidget::SetToolTipForceFieldExpansion(const TAttribute<TOptional<FSlateRec
 {
 	const TSharedRef<FSlateToolTipForceFieldExpansionMetaData> DefaultMetaData = FindOrAddMetaData<FSlateToolTipForceFieldExpansionMetaData>();
 	DefaultMetaData->Attribute = InExpansionRect;
+	NotifyStateChanged({ UE::SlateCore::WidgetState::ToolTip });
 }
 
 TOptional<FSlateRect> SWidget::GetToolTipForceFieldExpansion() const
@@ -1646,10 +1666,11 @@ void SWidget::SetCursor( const TAttribute< TOptional<EMouseCursor::Type> >& InCu
 			AddMetadata(Data.ToSharedRef());
 		}
 		Data->Cursor = InCursor;
+		NotifyStateChanged({ UE::SlateCore::WidgetState::Cursor });
 	}
-	else
+	else if (RemoveMetaData<FSlateCursorMetaData>())
 	{
-		RemoveMetaData<FSlateCursorMetaData>();
+		NotifyStateChanged({ UE::SlateCore::WidgetState::Cursor });
 	}
 }
 
@@ -2321,6 +2342,30 @@ void SWidget::AddMetadataInternal(const TSharedRef<ISlateMetaData>& AddMe)
 #endif
 
 	OnAddedMetadata(AddMe);
+
+	// Active timers are only stored as metadata, and widgets start and stop them all the time.
+	if (!AddMe->IsOfType<UE::Slate::FActiveTimersMetaData>())
+	{
+		NotifyStateChanged({ UE::SlateCore::WidgetState::MetaData });
+	}
+}
+
+void SWidget::RemovedMetadataInternal(const TSharedRef<ISlateMetaData>& RemovedMetaData)
+{
+	OnRemovedMetadata(RemovedMetaData);
+
+	if (!RemovedMetaData->IsOfType<UE::Slate::FActiveTimersMetaData>())
+	{
+		NotifyStateChanged({ UE::SlateCore::WidgetState::MetaData });
+	}
+}
+
+void SWidget::NotifyStateChanged(const FSlateWidgetStateChangedArgs& Args) const
+{
+	if (IsConstructed())
+	{
+		UE::SlateCore::Private::BroadcastWidgetStateChanged(*this, Args);
+	}
 }
 
 #if UE_SLATE_WITH_DYNAMIC_INVALIDATION
@@ -2488,6 +2533,9 @@ void SWidget::SetAccessibleBehavior(EAccessibleBehavior InBehavior, const TAttri
 {
 	EAccessibleBehavior& Behavior = (AccessibleType == EAccessibleType::Main) ? AccessibleBehavior : AccessibleSummaryBehavior;
 
+	// A custom text may be bound, so there is no comparing it with the previous one.
+	const bool bStateChanged = InBehavior == EAccessibleBehavior::Custom || Behavior != InBehavior;
+
 	if (InBehavior == EAccessibleBehavior::Custom)
 	{
 		TWidgetSparseAnnotation<TAttribute<FText>>& AccessibleTextAnnotation = (AccessibleType == EAccessibleType::Main) ? AccessibleText : AccessibleSummaryText;
@@ -2508,6 +2556,11 @@ void SWidget::SetAccessibleBehavior(EAccessibleBehavior InBehavior, const TAttri
 			FSlateApplicationBase::Get().GetAccessibleMessageHandler()->MarkDirty();
 		}
 	}
+
+	if (bStateChanged)
+	{
+		NotifyStateChanged({ UE::SlateCore::WidgetState::Accessibility });
+	}
 }
 
 void SWidget::SetCanChildrenBeAccessible(bool InCanChildrenBeAccessible)
@@ -2516,6 +2569,7 @@ void SWidget::SetCanChildrenBeAccessible(bool InCanChildrenBeAccessible)
 	{
 		bCanChildrenBeAccessible = InCanChildrenBeAccessible;
 		FSlateApplicationBase::Get().GetAccessibleMessageHandler()->MarkDirty();
+		NotifyStateChanged({ UE::SlateCore::WidgetState::Accessibility });
 	}
 }
 

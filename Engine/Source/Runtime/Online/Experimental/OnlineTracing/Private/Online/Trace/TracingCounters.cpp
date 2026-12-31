@@ -14,7 +14,7 @@ namespace UE::Online::Trace
 
 namespace
 {
-	/** 0 for none. */
+	/** This thread's block for the provider whose serial it holds; Serial 0 matches no provider. */
 	struct FThreadCounterBlock
 	{
 		uint64 Serial = 0;
@@ -79,21 +79,13 @@ FTracingCounters::~FTracingCounters() = default;
 FTracingCounterBlock& FTracingCounters::GetThreadBlock()
 {
 	FThreadCounterBlock& Local = GetThreadCounterBlock();
-	// Relaxed: a forked child changes it while a fake fork's threads read it, and a stale read only claims late.
-	const uint64 Current = Serial.load(std::memory_order_relaxed);
-	if (Local.Serial != Current)
+	if (Local.Serial != Serial)
 	{
 		// A serial is never reused, so a pair left from a freed provider never matches.
 		Local.Block = &ClaimBlock();
-		Local.Serial = Current;
+		Local.Serial = Serial;
 	}
 	return *Local.Block;
-}
-
-void FTracingCounters::HandleForkedChild()
-{
-	// The next block is kept: a fake fork's threads still own theirs.
-	Serial.store(NextCountersSerial.fetch_add(1, std::memory_order_relaxed), std::memory_order_relaxed);
 }
 
 FTracingCounterBlock& FTracingCounters::ClaimBlock()
@@ -260,6 +252,7 @@ const TCHAR* LexToString(const ETracingCounter Counter)
 		return TEXT("SpanRoomCut");
 	case ETracingCounter::ByteCapCut:
 		return TEXT("ByteCapCut");
+	case ETracingCounter::Count:
 	default:
 		return TEXT("Unknown");
 	}
@@ -279,6 +272,7 @@ const TCHAR* LexToString(const ETracingPeakBucket Bucket)
 		return TEXT("UpTo100Percent");
 	case ETracingPeakBucket::Full:
 		return TEXT("Full");
+	case ETracingPeakBucket::Count:
 	default:
 		return TEXT("Unknown");
 	}
@@ -373,6 +367,7 @@ const TCHAR* LexToString(const ETracingDrainCounter Counter)
 		return TEXT("ReplayDrainSkipped");
 	case ETracingDrainCounter::ReplayBeforeSchema:
 		return TEXT("ReplayBeforeSchema");
+	case ETracingDrainCounter::Count:
 	default:
 		return TEXT("Unknown");
 	}

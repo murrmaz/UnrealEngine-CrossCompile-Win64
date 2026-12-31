@@ -192,6 +192,18 @@ public:
 	/** Leaves each Verse path item of the given removed assets with no asset, at once. Call on the game thread only */
 	void ClearVersePathAssets(TConstArrayView<FAssetData> RemovedAssets);
 
+	/**
+	 * Removes from each collection the Verse path item of each given removed asset, unless its plugin was unmounted or another asset is left at its Verse path.
+	 * During a gather of the asset registry, waits for RemoveVersePathItemsOfAssetsDeletedDuringGather. Call on the game thread only
+	 */
+	void RemoveVersePathItemsOfDeletedAssets(TConstArrayView<FAssetData> RemovedAssets);
+
+	/** Keeps the Verse path item of each given added asset, which a gather of the asset registry reported again after its delete. Call on the game thread only */
+	void KeepVersePathItemsOfAddedAssets(TConstArrayView<FAssetData> AddedAssets);
+
+	/** Removes the Verse path items of the assets deleted during the gather of the asset registry, as RemoveVersePathItemsOfDeletedAssets does. Call on the game thread only, at the end of the gather */
+	void RemoveVersePathItemsOfAssetsDeletedDuringGather();
+
 private:
 	/** Gets the item paths of the given collection. Cache must be updated before calling */
 	bool GetItemsInCollection(FCollectionScopeLock& InGuard, FName CollectionName, ECollectionShareType::Type ShareType, TArray<FCollectionItemPath>& OutItemPaths, ECollectionRecursionFlags::Flags RecursionMode) const;
@@ -219,6 +231,9 @@ private:
 
 	/** Makes the cache hold the asset of each Verse path item of the collections, and only those. Call on the game thread only */
 	void SyncVersePathAssetsWithCollections();
+
+	/** Removes from each collection each given Verse path item with no asset left at its Verse path, with the given deleted assets skipped. Call on the game thread only */
+	void RemoveVersePathItemsWithNoAssetLeft(TMap<FCollectionItemPath, TArray<FSoftObjectPath>> DeletedObjectPathsByItem);
 
 	/** Loads all collection files from disk. Must only be called from constructor as it does not lock for the full duration. */
 	void LoadCollections();
@@ -318,6 +333,9 @@ private:
 
 	/** The object paths of the assets with a Verse path added since the last tick, filled on the game thread */
 	TSet<FSoftObjectPath> AddedAssetPaths;
+
+	/** The Verse path item of each asset deleted during the gather of the asset registry, by the object path of the asset, filled on the game thread */
+	TMap<FSoftObjectPath, FCollectionItemPath> VersePathItemsOfAssetsDeletedDuringGather;
 
 	/** True when the next tick must send an update event for each collection with an object path item, set on the game thread */
 	bool bObjectPathItemsUpdateRequested = false;

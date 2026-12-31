@@ -3,7 +3,7 @@
 
 #pragma once
 
-// The header instrumented code includes: the whole OnlineTracing interface.
+// Everything instrumented code uses.
 
 #include "Online/Trace/AttributeKey.h"
 #include "Online/Trace/CurrentSpanContext.h"

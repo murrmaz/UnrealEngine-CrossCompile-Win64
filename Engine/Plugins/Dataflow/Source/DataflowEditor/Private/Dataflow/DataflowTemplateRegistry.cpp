@@ -5,8 +5,12 @@
 
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "AssetRegistry/IAssetRegistry.h"
+#include "Dataflow/DataflowEditor.h"
 #include "Dataflow/DataflowObject.h"
 #include "Styling/SlateIconFinder.h"
+#include "UObject/IsSavingPackageIgnoreScope.h"
+#include "UObject/GarbageCollection.h"
+#include "UObject/UObjectGlobals.h"
 
 #define LOCTEXT_NAMESPACE "DataflowTemplateRegistry"
 
@@ -151,6 +155,14 @@ TArray<FDataflowTemplateOption> FDataflowTemplateRegistry::GetTemplateOptions(
 		return Result;
 	}
 
+	// Removing the save restriction for this find does not help while garbage collection holds the object hash. This function has no error channel,
+	// so it warns and skips the templates found in folders, leaving only the registered ones
+	if (IsGarbageCollectingAndLockingUObjectHashTables())
+	{
+		UE_LOGF(LogDataflowEditor, Warning, "Template assets cannot be listed while garbage collection is running; retry when it finishes");
+		return Result;
+	}
+
 	// Query the asset registry for UDataflow assets in the registered folders.
 	IAssetRegistry& AssetRegistry =
 		FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry")).Get();
@@ -165,7 +177,11 @@ TArray<FDataflowTemplateOption> FDataflowTemplateRegistry::GetTemplateOptions(
 	}
 
 	TArray<FAssetData> FoundAssets;
-	AssetRegistry.GetAssets(Filter, FoundAssets);
+	{
+		// The query finds in-memory assets by name, which is fatal during a package write; the result is only read, never saved
+		UE::FIsSavingPackageIgnoreScope IsSavingPackageIgnoreScope;
+		AssetRegistry.GetAssets(Filter, FoundAssets);
+	}
 
 	// Sort by folder order first, then by asset name, so results are stable
 	// regardless of asset registry enumeration order.

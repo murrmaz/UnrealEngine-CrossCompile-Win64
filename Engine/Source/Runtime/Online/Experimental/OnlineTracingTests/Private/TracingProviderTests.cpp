@@ -16,6 +16,8 @@
 #include "TestHarness.h"
 #include "TracingInstallTestUtils.h"
 
+#include <type_traits>
+
 
 // The OnlineTracing provider: which scopes it enables, and what a span in each becomes.
 
@@ -61,6 +63,15 @@ namespace
 		/** Ends before the install frees its provider. */
 		FOwnedSpan Filler;
 	};
+}
+
+TEST_CASE("Tracing provider - a net mode cache takes a named copy function, never a temporary one that would dangle", "[OnlineTracing][TracingProvider]")
+{
+	using FCopy = TFunction<void(FTracingNetModeTable&)>;
+	static_assert(std::is_constructible_v<FTracingNetModeCache, const FCopy&>);
+	static_assert(!std::is_constructible_v<FTracingNetModeCache, FCopy&&>);
+	static_assert(!std::is_constructible_v<FTracingNetModeCache, FCopy>);
+	SUCCEED();
 }
 
 TEST_CASE("Tracing provider - enables only the scopes its config names, ignoring case as configuration does", "[OnlineTracing][TracingProvider]")
@@ -230,6 +241,18 @@ TEST_CASE("Tracing provider - dropped spans started on several threads at once n
 	CHECK(Unique.Num() == NumThreads * NumSpansPerThread);
 	CHECK_FALSE(Unique.Contains(LexToString(Parent.GetSpanId())));
 	CHECK(Installed.Get().GetNumDroppedSpans() == static_cast<uint64>(NumThreads * NumSpansPerThread));
+}
+
+TEST_CASE("TracingProvider: a net-mode name never reads past its text", "[OnlineTracing][TracingProvider]")
+{
+	FTracingNetModeName Name;
+	Name.Text[0] = 'A';
+	Name.Len = FTracingNetModeName::MaxBytes + 8;
+	CHECK(Name.ToView().Len() == FTracingNetModeName::MaxBytes);
+	Name.Len = -3;
+	CHECK(Name.ToView().Len() == 0);
+	Name.Len = 1;
+	CHECK(Name.ToView() == "A");
 }
 
 } // UE::Online::Trace

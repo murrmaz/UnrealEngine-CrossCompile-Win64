@@ -304,7 +304,8 @@ namespace UE::Editor::ContentBrowser
 				.OverflowPolicy(ETextOverflowPolicy::Ellipsis);
 			// The search text, as the name of SAssetListItem
 			Text->SetHighlightText(DataStorage::TableViewerUtils::GetHighlightTextAttribute(Storage, WidgetRow));
-			NameWidget = Text;
+			NameWidget = TedsContentBrowser::Private::MakeInlineRenameLabel(Storage, DataStorage::TableViewerUtils::GetTableViewerUiRow(Storage, WidgetRow),
+				TargetRow, Text);
 		}
 		Cell->AddSlot()
 			.FillWidth(1.f)

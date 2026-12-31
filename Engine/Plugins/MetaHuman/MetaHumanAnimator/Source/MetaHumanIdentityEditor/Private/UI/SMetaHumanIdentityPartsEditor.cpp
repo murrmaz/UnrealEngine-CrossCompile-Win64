@@ -293,7 +293,7 @@ FText FIdentityTreeNode::GetDisplayText() const
 
 	else if (TreeNodeIdentifier == EIdentityTreeNodeIdentifier::FacePoseList)
 	{
-		return FText::FromString("Poses");
+		return LOCTEXT("FacePoseListNodeName", "Poses");
 	}
 
 	return LOCTEXT("InvalidNodeName", "<Invalid Node>");

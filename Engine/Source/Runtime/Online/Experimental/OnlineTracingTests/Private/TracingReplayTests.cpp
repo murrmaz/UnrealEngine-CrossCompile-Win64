@@ -2,6 +2,7 @@
 // Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
 
 #include "Containers/Array.h"
+#include "Containers/Set.h"
 #include "Containers/StringView.h"
 #include "Containers/UnrealString.h"
 #include "CoreTypes.h"
@@ -25,6 +26,7 @@
 #include "Online/Trace/TracingSchema.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
+#include "CountingMalloc.h"
 #include "LogTestUtils.h"
 #include "SpanPoolTestUtils.h"
 #include "SpanTestUtils.h"
@@ -121,16 +123,97 @@ namespace
 		return BytesToHexLower(TraceId.GetBytes().GetData(), TraceId.GetBytes().Num());
 	}
 
+	/** Counts the log flushes that reach it after replay's closing line. */
+	class FFlushAfterEnded final : public FOutputDevice
+	{
+	public:
+		FFlushAfterEnded()
+		{
+			GLog->AddOutputDevice(this);
+			// Armed after what the add and this flush deliver from before it: a log backlog, and lines still queued.
+			GLog->Flush();
+			bArmed.store(true);
+		}
+
+		virtual ~FFlushAfterEnded() override
+		{
+			GLog->RemoveOutputDevice(this);
+		}
+
+		FFlushAfterEnded(const FFlushAfterEnded&) = delete;
+		FFlushAfterEnded& operator=(const FFlushAfterEnded&) = delete;
+
+		virtual void Serialize(const TCHAR* const Text, const ELogVerbosity::Type Verbosity, const FName& Category) override
+		{
+			if (bArmed.load() && FStringView(Text).Contains(TEXT("[Replay][ended] "), ESearchCase::CaseSensitive))
+			{
+				bSawEnded.store(true);
+			}
+		}
+
+		virtual void Flush() override
+		{
+			if (bSawEnded.load())
+			{
+				NumFlushesAfterEnded.fetch_add(1);
+			}
+		}
+
+		std::atomic<bool> bSawEnded = false;
+		std::atomic<int32> NumFlushesAfterEnded = 0;
+
+	private:
+		std::atomic<bool> bArmed = false;
+	};
+
+	/** Lowers LogOnlineTracing to Warning when replay's opening line reaches it, as a change mid-replay would. */
+	class FLowerOnStarted final : public FOutputDevice
+	{
+	public:
+		FLowerOnStarted()
+		{
+			GLog->AddOutputDevice(this);
+			// Armed after the add, which replays any log backlog into it.
+			bArmed.store(true);
+		}
+
+		virtual ~FLowerOnStarted() override
+		{
+			GLog->RemoveOutputDevice(this);
+		}
+
+		FLowerOnStarted(const FLowerOnStarted&) = delete;
+		FLowerOnStarted& operator=(const FLowerOnStarted&) = delete;
+
+		/** So it sees each line on the logging thread, at once. */
+		virtual bool CanBeUsedOnMultipleThreads() const override
+		{
+			return true;
+		}
+
+		virtual void Serialize(const TCHAR* const Text, const ELogVerbosity::Type Verbosity, const FName& Category) override
+		{
+			if (bArmed.load() && FStringView(Text).Contains(TEXT("[Replay][started] "), ESearchCase::CaseSensitive))
+			{
+				LogOnlineTracing.SetVerbosity(ELogVerbosity::Warning);
+			}
+		}
+
+	private:
+		std::atomic<bool> bArmed = false;
+	};
+
 	/** Records the replay wrote of the trace TraceId. */
 	int32 CountTrace(const TArray<TSharedPtr<FJsonObject>>& Records, const FTraceId& TraceId)
 	{
 		const FString Hex = TraceHex(TraceId);
-		return Algo::CountIf(Records, [&Hex](const TSharedPtr<FJsonObject>& Record) { return Record->GetObjectField(TEXT("span"))->GetStringField(TEXT("traceId")) == Hex; });
+		return Algo::CountIf(Records, [&Hex](const TSharedPtr<FJsonObject>& Record) { return Record->GetObjectField(TEXT("span"))->GetStringField(TEXT("traceId")).Equals(Hex, ESearchCase::CaseSensitive); });
 	}
 }
 
 TEST_CASE("Replay - it drains first, writes the failed trace between one opening and one closing line at Log, and returns its counts", "[OnlineTracing][Replay]")
 {
+	TestUtils::FScopedLogVerbosity Level(LogOnlineTracing, ELogVerbosity::Log);
 	TestUtils::FFixedSampler Always(true);
 	TestUtils::FScopedPoolProvider Provider([&Always](FTracingProviderConfig& Config) { WithReplay(Config, Always); });
 	TestUtils::FScopedLogLines Lines(TEXT("[Replay]["));
@@ -151,7 +234,20 @@ TEST_CASE("Replay - it drains first, writes the failed trace between one opening
 	const TArray<TSharedPtr<FJsonObject>> Records = ParseRecords(Taken);
 	CHECK(Records.Num() == 4);
 	CHECK(CountTrace(Records, Failed) == 4);
+	// Every line at Log, and every record strictly between one opening and one closing line.
+	const TArray<ELogVerbosity::Type> Levels = Lines.CopyVerbosities();
+	REQUIRE(Levels.Num() == Taken.Num());
+	CHECK(Algo::CountIf(Levels, [](const ELogVerbosity::Type Verbosity) { return Verbosity != ELogVerbosity::Log; }) == 0);
 	CHECK(Algo::CountIf(Taken, [](const FString& Line) { return Line.Contains(TEXT("[Replay][started] ")); }) == 1);
+	CHECK(Algo::CountIf(Taken, [](const FString& Line) { return Line.Contains(TEXT("[Replay][ended] ")); }) == 1);
+	const int32 Opening = Taken.IndexOfByPredicate([](const FString& Line) { return Line.Contains(TEXT("[Replay][started] ")); });
+	const int32 ClosingAt = Taken.IndexOfByPredicate([](const FString& Line) { return Line.Contains(TEXT("[Replay][ended] ")); });
+	int32 NumOutsideFrame = 0;
+	for (int32 Index = 0; Index < Taken.Num(); ++Index)
+	{
+		NumOutsideFrame += Taken[Index].Contains(RecordPrefix) && (Index <= Opening || Index >= ClosingAt) ? 1 : 0;
+	}
+	CHECK(NumOutsideFrame == 0);
 	const FString* const Closing = Taken.FindByPredicate([](const FString& Line) { return Line.Contains(TEXT("[Replay][ended] ")); });
 	REQUIRE(Closing != nullptr);
 	CHECK(Closing->Contains(TEXT("Spans=[4]")));
@@ -162,7 +258,7 @@ TEST_CASE("Replay - it drains first, writes the failed trace between one opening
 	{
 		if (Line.Contains(RecordPrefix))
 		{
-			CHECK(Line.Contains(FString::Printf(TEXT("trace_id=%s span_id="), *TraceHex(Failed))));
+			CHECK(Line.Contains(FString::Printf(TEXT("trace_id=%s span_id="), *TraceHex(Failed)), ESearchCase::CaseSensitive));
 		}
 	}
 	const FTracingCounterTotals Totals = Provider.Get().GetCounterTotals();
@@ -184,6 +280,7 @@ TEST_CASE("Replay - it drains first, writes the failed trace between one opening
 
 TEST_CASE("Replay - an open failure-watch span is written marked unfinished with its elapsed time, and is neither ended nor freed", "[OnlineTracing][Replay]")
 {
+	TestUtils::FScopedLogVerbosity Level(LogOnlineTracing, ELogVerbosity::Log);
 	TestUtils::FFixedSampler Always(true);
 	// A clock the test moves, so the open spans' times are exact: no preemption between two reads can move them.
 	TestUtils::FSettableClock Clock;
@@ -235,6 +332,7 @@ TEST_CASE("Replay - an open failure-watch span is written marked unfinished with
 
 TEST_CASE("Replay - within MaxBytes it writes the newest traces first, each whole or left out, and says what it left out", "[OnlineTracing][Replay]")
 {
+	TestUtils::FScopedLogVerbosity Level(LogOnlineTracing, ELogVerbosity::Log);
 	TestUtils::FFixedSampler Always(true);
 	TestUtils::FScopedPoolProvider Provider([&Always](FTracingProviderConfig& Config) { WithReplay(Config, Always); });
 	const FTraceId Older = EndFailedTrace(3);
@@ -277,12 +375,86 @@ TEST_CASE("Replay - within MaxBytes it writes the newest traces first, each whol
 	REQUIRE(Closing != nullptr);
 	CHECK(Closing->Contains(TEXT("LeftOut=[3]")));
 	CHECK(Provider.Get().GetCounterTotals().Get(ETracingDrainCounter::ReplayLeftOut) == 3);
-	// Nothing fits a budget too small for one trace.
-	CHECK(Provider.Get().FlushFailureReplay(FTracingReplayFilter(), 300).NumSpans == 0);
+	// A budget that holds the frame and one trace exactly writes that trace.
+	const FTracingReplayResult Exact = Provider.Get().FlushFailureReplay(FTracingReplayFilter(), static_cast<int32>(Frame + OneTrace));
+	CHECK(Exact.NumSpans == 3);
+	CHECK(Exact.NumLeftOut == 3);
+	CHECK(Exact.NumBytes == Frame + OneTrace);
+	// One byte less holds the frame and no trace: every span is left out.
+	const FTracingReplayResult NoTrace = Provider.Get().FlushFailureReplay(FTracingReplayFilter(), static_cast<int32>(Frame + OneTrace - 1));
+	CHECK_FALSE(NoTrace.bMaxBytesTooSmall);
+	CHECK(NoTrace.NumSpans == 0);
+	CHECK(NoTrace.NumLeftOut == 6);
+	CHECK(NoTrace.NumBytes == Frame);
+}
+
+TEST_CASE("Replay - past the open spans it can copy, a trace it could not copy whole is left out whole, and counted", "[OnlineTracing][Replay]")
+{
+	TestUtils::FScopedLogVerbosity Level(LogOnlineTracing, ELogVerbosity::Log);
+	TestUtils::FFixedSampler Always(true);
+	TestUtils::FScopedPoolProvider Provider([&Always](FTracingProviderConfig& Config) { WithReplay(Config, Always); });
+	FOwnedSpan Others[3];
+	for (FOwnedSpan& Other : Others)
+	{
+		Other = StartSpan(OnlineTracingTestScope, "Replay.OpenOther", { .Parent = FSpanParent::Root() });
+	}
+	// A watched trace with an ended child in the ring and two open spans in the pool.
+	FOwnedSpan Root = StartSpan(OnlineTracingTestScope, "Replay.OpenRoot", { .Parent = FSpanParent::Root() });
+	StartSpan(OnlineTracingOtherTestScope, "Replay.EndedChild", { .Parent = Root }).End();
+	Provider.Pump();
+	FOwnedSpan OpenChild = StartSpan(OnlineTracingOtherTestScope, "Replay.OpenChild", { .Parent = Root });
+	TestUtils::FScopedLogLines Lines(RecordPrefix);
+	// Room for four open-span copies, fewer than the five open spans, and for the watched trace's first two records.
+	const FTracingReplayResult Result = Provider.Get().FlushFailureReplay(FTracingReplayFilter(), 2 * 256 + 1120);
+	const TArray<TSharedPtr<FJsonObject>> Records = ParseRecords(Lines.CopyLines());
+	const int32 RootRecords = CountTrace(Records, Root.GetContext().GetTraceId());
+	CHECK((RootRecords == 0 || RootRecords == 3));
+	CHECK(Result.NumSpans + Result.NumLeftOut == 6);
+	CHECK(Provider.Get().GetCounterTotals().Get(ETracingDrainCounter::ReplayLeftOut) == static_cast<uint64>(Result.NumLeftOut));
+	OpenChild.End();
+	Root.End();
+	for (FOwnedSpan& Other : Others)
+	{
+		Other.End();
+	}
+	Provider.Pump();
+}
+
+TEST_CASE("Replay - a trace left out past the open spans it can copy frees no room under the drain lock, so a later trace is left out too", "[OnlineTracing][Replay]")
+{
+	TestUtils::FScopedLogVerbosity Level(LogOnlineTracing, ELogVerbosity::Log);
+	TestUtils::FFixedSampler Always(true);
+	TestUtils::FScopedPoolProvider Provider([&Always](FTracingProviderConfig& Config) { WithReplay(Config, Always); });
+	// A fresh pool hands out its slots in order, so replay reaches the first trace's five open spans before the
+	// second trace's one.
+	FOwnedSpan First = StartSpan(OnlineTracingTestScope, "Replay.OpenFirst", { .Parent = FSpanParent::Root() });
+	FOwnedSpan FirstChildren[4];
+	for (FOwnedSpan& Child : FirstChildren)
+	{
+		Child = StartSpan(OnlineTracingOtherTestScope, "Replay.OpenFirstChild", { .Parent = First });
+	}
+	FOwnedSpan Second = StartSpan(OnlineTracingTestScope, "Replay.OpenSecond", { .Parent = FSpanParent::Root() });
+	TestUtils::FScopedLogLines Lines(RecordPrefix);
+	// Room for four open-span copies, fewer than the first trace's five, and for the second trace's one record.
+	const FTracingReplayResult Result = Provider.Get().FlushFailureReplay(FTracingReplayFilter(), 2 * 256 + 1120);
+	const TArray<TSharedPtr<FJsonObject>> Records = ParseRecords(Lines.CopyLines());
+	CHECK(CountTrace(Records, First.GetContext().GetTraceId()) == 0);
+	CHECK(CountTrace(Records, Second.GetContext().GetTraceId()) == 0);
+	CHECK(Result.NumSpans == 0);
+	CHECK(Result.NumOpenSpans == 0);
+	CHECK(Result.NumLeftOut == 6);
+	Second.End();
+	for (FOwnedSpan& Child : FirstChildren)
+	{
+		Child.End();
+	}
+	First.End();
+	Provider.Pump();
 }
 
 TEST_CASE("Replay - before schema-ready it writes names, ids, times and status and no value, open or drained; after it, what Log keeps", "[OnlineTracing][Replay][Redaction]")
 {
+	TestUtils::FScopedLogVerbosity Level(LogOnlineTracing, ELogVerbosity::Log);
 	TestUtils::FFixedSampler Always(true);
 	TestUtils::FScopedPoolProvider Provider(TestUtils::FScopedPoolProvider::ESchema::None, [&Always](FTracingProviderConfig& Config) { WithReplay(Config, Always); });
 	TestUtils::FScopedLogLines Lines(RecordPrefix);
@@ -327,8 +499,32 @@ TEST_CASE("Replay - before schema-ready it writes names, ids, times and status a
 	Open.End();
 }
 
+TEST_CASE("Replay - a schema published once replay has begun cannot put project Resource values in a replay that reports no schema", "[OnlineTracing][Replay][Redaction]")
+{
+	TestUtils::FScopedLogVerbosity Level(LogOnlineTracing, ELogVerbosity::Log);
+	TestUtils::FFixedSampler Always(true);
+	TestUtils::FScopedPoolProvider Provider(TestUtils::FScopedPoolProvider::ESchema::None, [&Always](FTracingProviderConfig& Config) { WithReplay(Config, Always); });
+	FTracingProviderTestAccess::PublishFallbackResource(Provider.Get(), TEXT("ReplayService"), TEXT("1.0"));
+	FTracingResource Project;
+	Project.Set(ReplayNote, TEXT("ProjectValue7"));
+	REQUIRE(FTracingProviderTestAccess::SetProjectResource(Provider.Get(), Project, false));
+	EndFailedTrace(1);
+	FTracingProviderTestAccess::SetReplayHook(Provider.Get(), [&Provider]() { FTracingProviderTestAccess::PublishSchema(Provider.Get(), FTracingSchema()); });
+	ON_SCOPE_EXIT
+	{
+		FTracingProviderTestAccess::SetReplayHook(Provider.Get(), nullptr);
+	};
+	TestUtils::FScopedLogLines Lines(TEXT("[Replay][resource_record] "));
+	const FTracingReplayResult Result = Provider.Get().FlushFailureReplay(FTracingReplayFilter(), 64 * 1024);
+	const TArray<FString> Taken = Lines.CopyLines();
+	REQUIRE(Taken.Num() == 1);
+	// The Resource is read before the schema state the result reports, so a value it holds implies schema-ready.
+	CHECK(Taken[0].Contains(TEXT("ProjectValue7"), ESearchCase::CaseSensitive) == Result.bSchemaReady);
+}
+
 TEST_CASE("Replay - a second call while one runs returns at once with nothing written and the busy flag set", "[OnlineTracing][Replay]")
 {
+	TestUtils::FScopedLogVerbosity Level(LogOnlineTracing, ELogVerbosity::Log);
 	TestUtils::FFixedSampler Always(true);
 	TestUtils::FScopedPoolProvider Provider([&Always](FTracingProviderConfig& Config) { WithReplay(Config, Always); });
 	EndFailedTrace(2);
@@ -352,6 +548,7 @@ TEST_CASE("Replay - a second call while one runs returns at once with nothing wr
 
 TEST_CASE("Replay - a call from another thread while one runs is refused, and the first completes", "[OnlineTracing][Replay][Threads]")
 {
+	TestUtils::FScopedLogVerbosity Level(LogOnlineTracing, ELogVerbosity::Log);
 	if (!FPlatformProcess::SupportsMultithreading())
 	{
 		SKIP("This platform runs no other threads.");
@@ -411,6 +608,7 @@ TEST_CASE("Replay - from a sink it writes nothing, with one line", "[OnlineTraci
 
 TEST_CASE("Replay - with its log category below Log it drains, copies, writes and counts nothing, and logs one Warning; the trace stays to replay", "[OnlineTracing][Replay]")
 {
+	TestUtils::FScopedLogVerbosity Restore(LogOnlineTracing, ELogVerbosity::Log);
 	TestUtils::FFixedSampler Always(true);
 	TestUtils::FScopedPoolProvider Provider([&Always](FTracingProviderConfig& Config) { WithReplay(Config, Always); });
 	EndFailedTrace(2);
@@ -439,8 +637,70 @@ TEST_CASE("Replay - with its log category below Log it drains, copies, writes an
 	CHECK(Lines.CopyLines().Num() == 2);
 }
 
+TEST_CASE("Replay - a record line its log category drops mid-replay is left out, not counted as written", "[OnlineTracing][Replay]")
+{
+	TestUtils::FFixedSampler Always(true);
+	TestUtils::FScopedPoolProvider Provider([&Always](FTracingProviderConfig& Config) { WithReplay(Config, Always); });
+	EndFailedTrace(2);
+	Provider.Pump();
+	TestUtils::FScopedLogVerbosity Restore(LogOnlineTracing, ELogVerbosity::Log);
+	TestUtils::FScopedLogLines Lines(RecordPrefix);
+	FTracingReplayResult Result;
+	{
+		FLowerOnStarted Lower;
+		Result = Provider.Get().FlushFailureReplay(FTracingReplayFilter(), 64 * 1024);
+	}
+	CHECK(Result.NumSpans == 0);
+	CHECK(Result.NumLeftOut == 2);
+	CHECK(Result.NumBytes == 2 * 256);
+	CHECK(Lines.CopyLines().IsEmpty());
+	CHECK(Provider.Get().GetCounterTotals().Get(ETracingDrainCounter::ReplaySpans) == 0);
+}
+
+#if !PLATFORM_USES_FIXED_GMalloc_CLASS
+TEST_CASE("Replay - its copies and record text hold no byte of a value once freed", "[OnlineTracing][Replay][Privacy]")
+{
+	if (!TestUtils::FCountingMalloc::CanSizeBlocks())
+	{
+		SKIP("This allocator gives no block's size, so a freed block cannot be scanned.");
+	}
+	static constexpr ANSICHAR Needle[] = "NeedleFreed9";
+	TestUtils::FFixedSampler Always(true);
+	TestUtils::FScopedPoolProvider Provider([&Always](FTracingProviderConfig& Config) { WithReplay(Config, Always); });
+	EndFailedTrace(2, TEXT("NeedleFreed9"));
+	Provider.Pump();
+	FOwnedSpan Open = StartSpan(OnlineTracingTestScope, "Replay.OpenNeedle", { .Parent = FSpanParent::Root() });
+	UE_ONLINE_TRACE_SET_ATTR(Open, ReplayNote, TEXT("NeedleFreed9"));
+	TestUtils::FScopedLogVerbosity Restore(LogOnlineTracing, ELogVerbosity::Log);
+	FTracingReplayResult Result;
+	{
+		// Its lines are dropped once it has begun, so only its own copies and text hold the needle. No assertion runs
+		// while the scan is armed.
+		FLowerOnStarted Lower;
+		TestUtils::FCountingMalloc::Get();
+		TestUtils::FCountingMalloc::ArmFreedScan(Needle, UE_ARRAY_COUNT(Needle) - 1);
+		Result = Provider.Get().FlushFailureReplay(FTracingReplayFilter(), 64 * 1024);
+		TestUtils::FCountingMalloc::DisarmFreedScan();
+	}
+	const int32 NumHits = TestUtils::FCountingMalloc::GetNumNeedleHits();
+	const int32 NumScanned = TestUtils::FCountingMalloc::GetNumFreedScanned();
+	const int32 NumUnscanned = TestUtils::FCountingMalloc::GetNumFreedUnscanned();
+	// Before the skip: a hit fails the test whatever went unscanned.
+	CHECK(NumHits == 0);
+	if (NumUnscanned > 0)
+	{
+		SKIP("This allocator gave no size for some freed blocks, so they could not be scanned.");
+	}
+	CHECK(Result.NumLeftOut == 3);
+	CHECK(NumScanned > 0);
+	Open.End();
+	Provider.Pump();
+}
+#endif
+
 TEST_CASE("Replay - FlushTracingFailureReplay with nothing installed returns an empty result with one Log line; the installer forwards it", "[OnlineTracing][Replay][Integration]")
 {
+	TestUtils::FScopedLogVerbosity Level(LogOnlineTracing, ELogVerbosity::Log);
 	TestUtils::FScopedLogLines Lines(TEXT("FlushTracingFailureReplay"));
 	const FTracingReplayResult None = FlushTracingFailureReplay(FTracingReplayFilter(), 64 * 1024);
 	CHECK(None.NumSpans == 0);
@@ -475,16 +735,22 @@ namespace
 		virtual void ReceiveSnapshots(TConstArrayView<FSpanSnapshot> Snapshots) override
 		{
 			bEntered.store(true);
-			TestUtils::WaitUntil([this]() { return bRelease.load(); });
+			if (!TestUtils::WaitUntil([this]() { return bRelease.load(); }))
+			{
+				bReleaseTimedOut.store(true);
+			}
 		}
 
 		std::atomic<bool> bEntered = false;
 		std::atomic<bool> bRelease = false;
+		/** Read once the draining thread is joined; the sink then released itself, so the test failed to. */
+		std::atomic<bool> bReleaseTimedOut = false;
 	};
 }
 
 TEST_CASE("Replay - it drains every span pending at the call, past the drain budget, and writes each once", "[OnlineTracing][Replay]")
 {
+	TestUtils::FScopedLogVerbosity Level(LogOnlineTracing, ELogVerbosity::Log);
 	TestUtils::FFixedSampler Always(true);
 	TestUtils::FScopedPoolProvider Provider([&Always](FTracingProviderConfig& Config)
 	{
@@ -497,7 +763,14 @@ TEST_CASE("Replay - it drains every span pending at the call, past the drain bud
 	CHECK(Result.NumSpans == 10);
 	CHECK(Result.NumOpenSpans == 0);
 	CHECK(Provider.Get().GetNumPendingSpans() == 0);
-	CHECK(CountTrace(ParseRecords(Lines.CopyLines()), Failed) == 10);
+	const TArray<TSharedPtr<FJsonObject>> Records = ParseRecords(Lines.CopyLines());
+	CHECK(CountTrace(Records, Failed) == 10);
+	TSet<FString> SpanIds;
+	for (const TSharedPtr<FJsonObject>& Record : Records)
+	{
+		SpanIds.Add(Record->GetObjectField(TEXT("span"))->GetStringField(TEXT("spanId")));
+	}
+	CHECK(SpanIds.Num() == 10);
 }
 
 TEST_CASE("Replay - a watched span that ends while Match runs is copied once, as ended", "[OnlineTracing][Replay]")
@@ -526,6 +799,7 @@ TEST_CASE("Replay - a watched span that ends while Match runs is copied once, as
 
 TEST_CASE("Replay - once the provider is shut down it skips the drain and the open spans, writes the ring alone and says why", "[OnlineTracing][Replay]")
 {
+	TestUtils::FScopedLogVerbosity Level(LogOnlineTracing, ELogVerbosity::Log);
 	TestUtils::FFixedSampler Always(true);
 	TestUtils::FScopedPoolProvider Provider([&Always](FTracingProviderConfig& Config) { WithReplay(Config, Always); });
 	const FTraceId Drained = EndFailedTrace(2);
@@ -548,6 +822,7 @@ TEST_CASE("Replay - once the provider is shut down it skips the drain and the op
 
 TEST_CASE("Replay - with the drain held past its wait it writes the ring alone, says so and counts it", "[OnlineTracing][Replay][Threads]")
 {
+	TestUtils::FScopedLogVerbosity Level(LogOnlineTracing, ELogVerbosity::Log);
 	if (!FPlatformProcess::SupportsMultithreading())
 	{
 		SKIP("This platform runs no other threads.");
@@ -578,6 +853,7 @@ TEST_CASE("Replay - with the drain held past its wait it writes the ring alone, 
 		Draining.Join();
 	}
 	REQUIRE(bEntered);
+	CHECK_FALSE(Sink.bReleaseTimedOut.load());
 	CHECK(Result.bDrainSkipped);
 	const TArray<FString> Taken = Lines.CopyLines();
 	CHECK(CountTrace(ParseRecords(Taken), Drained) == 2);
@@ -587,6 +863,7 @@ TEST_CASE("Replay - with the drain held past its wait it writes the ring alone, 
 
 TEST_CASE("Replay - a replay on another thread while the installer shuts down neither drains nor publishes there, and the shutdown line counts it", "[OnlineTracing][Replay][Integration][Threads]")
 {
+	TestUtils::FScopedLogVerbosity Level(LogOnlineTracing, ELogVerbosity::Log);
 	if (!FPlatformProcess::SupportsMultithreading())
 	{
 		SKIP("This platform runs no other threads.");
@@ -609,10 +886,14 @@ TEST_CASE("Replay - a replay on another thread while the installer shuts down ne
 	// The replay holds its busy flag in the hook until the game thread has shut the provider down.
 	std::atomic<bool> bInReplay = false;
 	std::atomic<bool> bShutDown = false;
-	FTracingProviderTestAccess::SetReplayHook(Provider, [&bInReplay, &bShutDown]()
+	std::atomic<bool> bHookTimedOut = false;
+	FTracingProviderTestAccess::SetReplayHook(Provider, [&bInReplay, &bShutDown, &bHookTimedOut]()
 	{
 		bInReplay.store(true);
-		TestUtils::WaitUntil([&bShutDown]() { return bShutDown.load(); });
+		if (!TestUtils::WaitUntil([&bShutDown]() { return bShutDown.load(); }))
+		{
+			bHookTimedOut.store(true);
+		}
 	});
 	FTracingReplayResult Result;
 	bool bEntered = false;
@@ -630,6 +911,7 @@ TEST_CASE("Replay - a replay on another thread while the installer shuts down ne
 	FTracingProviderTestAccess::SetReplayHook(Provider, nullptr);
 	Provider.OnStats().Remove(Handle);
 	REQUIRE(bEntered);
+	CHECK_FALSE(bHookTimedOut.load());
 	// The replay held its busy flag past shutdown's wait: shutdown says so once and goes on.
 	CHECK(Warnings.GetLines().Num() == 1);
 	CHECK(Warnings.CountLinesWith(TEXT("[Installer][shutdown_replay_in_flight] ReplayInFlight=[true]")) == 1);
@@ -643,6 +925,7 @@ TEST_CASE("Replay - a replay on another thread while the installer shuts down ne
 
 TEST_CASE("Replay - shutdown skips each drain a sink holds past its wait, counts them and logs one Warning, and goes on", "[OnlineTracing][Replay][Integration][Threads]")
 {
+	TestUtils::FScopedLogVerbosity Level(LogOnlineTracing, ELogVerbosity::Log);
 	if (!FPlatformProcess::SupportsMultithreading())
 	{
 		SKIP("This platform runs no other threads.");
@@ -687,6 +970,7 @@ TEST_CASE("Replay - shutdown skips each drain a sink holds past its wait, counts
 		GLog->Flush();
 		REQUIRE(bEntered);
 		REQUIRE(bSkipped);
+		CHECK_FALSE(Sink.bReleaseTimedOut.load());
 		CHECK(FTracingInstallerTestAccess::GetNumSkippedShutdownDrains(Install.Installer) == NumSkipped);
 		// Both skipped: the sink also held the drainer's own drain past its stop, which leaves its loop, with one
 		// Error.
@@ -742,11 +1026,13 @@ TEST_CASE("Replay - a ticked drainer's stop and the drain before a fork wait a b
 	}
 	REQUIRE(bEntered);
 	CHECK_FALSE(bReleasedByWatchdog);
+	CHECK_FALSE(Sink.bReleaseTimedOut.load());
 	FTracingInstallerTestAccess::PostFork(Install.Installer, EForkProcessRole::Parent);
 }
 
 TEST_CASE("Replay - its entry state lives apart from the installer, so a replay after the installer is freed reads only it and says shut down", "[OnlineTracing][Replay][Integration]")
 {
+	TestUtils::FScopedLogVerbosity Level(LogOnlineTracing, ELogVerbosity::Log);
 	// The module's installer uses the process's entry, which is never freed, and the public call reads it alone.
 	CHECK(&GetProcessTracingReplayEntry() == &GetProcessTracingReplayEntry());
 	FTracingReplayEntry Entry;
@@ -769,6 +1055,7 @@ TEST_CASE("Replay - its entry state lives apart from the installer, so a replay 
 
 TEST_CASE("Replay - FlushTracingFailureReplay reads the process's entry alone, with no module object, before and after shutdown", "[OnlineTracing][Replay][Integration]")
 {
+	TestUtils::FScopedLogVerbosity Level(LogOnlineTracing, ELogVerbosity::Log);
 	FTracingReplayEntry& ProcessEntry = GetProcessTracingReplayEntry();
 	REQUIRE(ProcessEntry.GetProvider() == nullptr);
 	// The process's entry is process-wide: put its shut-down flag back as it was, so the next case finds it as this
@@ -797,6 +1084,7 @@ TEST_CASE("Replay - FlushTracingFailureReplay reads the process's entry alone, w
 
 TEST_CASE("Replay - copying an open span counts none of its removed values: its drain counts them once", "[OnlineTracing][Replay][Redaction]")
 {
+	TestUtils::FScopedLogVerbosity Level(LogOnlineTracing, ELogVerbosity::Log);
 	TestUtils::FFixedSampler Always(true);
 	TestUtils::FScopedPoolProvider Provider([&Always](FTracingProviderConfig& Config) { WithReplay(Config, Always); });
 	FOwnedSpan Open = StartSpan(OnlineTracingTestScope, "Replay.OpenSecret", { .Parent = FSpanParent::Root() });
@@ -810,6 +1098,7 @@ TEST_CASE("Replay - copying an open span counts none of its removed values: its 
 
 TEST_CASE("Replay - a caller under FTracingSuppressionScope replays as any other", "[OnlineTracing][Replay]")
 {
+	TestUtils::FScopedLogVerbosity Level(LogOnlineTracing, ELogVerbosity::Log);
 	TestUtils::FFixedSampler Always(true);
 	TestUtils::FScopedPoolProvider Provider([&Always](FTracingProviderConfig& Config) { WithReplay(Config, Always); });
 	EndFailedTrace(2);
@@ -825,6 +1114,7 @@ TEST_CASE("Replay - a caller under FTracingSuppressionScope replays as any other
 
 TEST_CASE("Replay - its drain publishes no stats on the replaying thread; the next drain does", "[OnlineTracing][Replay][Stats]")
 {
+	TestUtils::FScopedLogVerbosity Level(LogOnlineTracing, ELogVerbosity::Log);
 	TestUtils::FFixedSampler Always(true);
 	TestUtils::FScopedPoolProvider Provider([&Always](FTracingProviderConfig& Config) { WithReplay(Config, Always); });
 	EndFailedTrace(1);
@@ -840,6 +1130,7 @@ TEST_CASE("Replay - its drain publishes no stats on the replaying thread; the ne
 
 TEST_CASE("Replay - each record line begins with the span's own ids, whatever its error code and values hold", "[OnlineTracing][Replay][Privacy]")
 {
+	TestUtils::FScopedLogVerbosity Level(LogOnlineTracing, ELogVerbosity::Log);
 	TestUtils::FFixedSampler Always(true);
 	TestUtils::FScopedPoolProvider Provider([&Always](FTracingProviderConfig& Config) { WithReplay(Config, Always); });
 	FOwnedSpan Root = StartSpan(OnlineTracingTestScope, "Replay.Forged", { .Parent = FSpanParent::Root() });
@@ -854,35 +1145,64 @@ TEST_CASE("Replay - each record line begins with the span's own ids, whatever it
 	REQUIRE(Taken.Num() == 1);
 	const int32 At = Taken[0].Find(TEXT("trace_id="), ESearchCase::CaseSensitive);
 	REQUIRE(At != INDEX_NONE);
-	CHECK(Taken[0].Mid(At + 9, 32) == TraceHex(TraceId));
-	CHECK(Taken[0].Mid(At, 66) == FString::Printf(TEXT("trace_id=%s span_id=%s"), *TraceHex(TraceId), *BytesToHexLower(SpanId.GetBytes().GetData(), SpanId.GetBytes().Num())));
+	CHECK(Taken[0].Mid(At, 66).Equals(FString::Printf(TEXT("trace_id=%s span_id=%s"), *TraceHex(TraceId), *BytesToHexLower(SpanId.GetBytes().GetData(), SpanId.GetBytes().Num())), ESearchCase::CaseSensitive));
 	CHECK(Taken[0].Contains(TEXT("0123456789abcdef0123456789abcdef")));
 }
 
 TEST_CASE("Replay - it writes the chosen traces oldest first, so the newest is nearest the log's tail; MaxBytes below the frame writes nothing", "[OnlineTracing][Replay]")
 {
+	TestUtils::FScopedLogVerbosity Level(LogOnlineTracing, ELogVerbosity::Log);
 	TestUtils::FFixedSampler Always(true);
-	TestUtils::FScopedPoolProvider Provider([&Always](FTracingProviderConfig& Config) { WithReplay(Config, Always); });
+	TestUtils::FSettableClock Clock;
+	TestUtils::FScopedPoolProvider Provider([&Always, &Clock](FTracingProviderConfig& Config)
+	{
+		WithReplay(Config, Always);
+		Config.Clock = &Clock;
+	});
 	const FTraceId Older = EndFailedTrace(2);
 	Provider.Pump();
+	Clock.AdvanceSeconds(1.0);
 	const FTraceId Newer = EndFailedTrace(2);
 	Provider.Pump();
 	TestUtils::FScopedLogLines Lines(TEXT("[Replay]["));
 	CHECK(Provider.Get().FlushFailureReplay(FTracingReplayFilter(), 64 * 1024).NumSpans == 4);
 	const TArray<TSharedPtr<FJsonObject>> Records = ParseRecords(Lines.CopyLines());
 	REQUIRE(Records.Num() == 4);
-	CHECK(Records[0]->GetObjectField(TEXT("span"))->GetStringField(TEXT("traceId")) == TraceHex(Older));
-	CHECK(Records[3]->GetObjectField(TEXT("span"))->GetStringField(TEXT("traceId")) == TraceHex(Newer));
-	TestUtils::FScopedLogLines SmallLines(TEXT("[Replay]["));
+	CHECK(Records[0]->GetObjectField(TEXT("span"))->GetStringField(TEXT("traceId")).Equals(TraceHex(Older), ESearchCase::CaseSensitive));
+	CHECK(Records[1]->GetObjectField(TEXT("span"))->GetStringField(TEXT("traceId")).Equals(TraceHex(Older), ESearchCase::CaseSensitive));
+	CHECK(Records[2]->GetObjectField(TEXT("span"))->GetStringField(TEXT("traceId")).Equals(TraceHex(Newer), ESearchCase::CaseSensitive));
+	CHECK(Records[3]->GetObjectField(TEXT("span"))->GetStringField(TEXT("traceId")).Equals(TraceHex(Newer), ESearchCase::CaseSensitive));
+	// Refused before any lock or drain: a pending span stays pending, and one Warning says why.
+	EndFailedTrace(2);
+	REQUIRE(Provider.Get().GetNumPendingSpans() == 2);
+	const uint64 CallsBefore = Provider.Get().GetCounterTotals().Get(ETracingDrainCounter::ReplayCalls);
+	TestUtils::FScopedWarningCapture Warnings(TEXT("[Replay]["));
 	const FTracingReplayResult Small = Provider.Get().FlushFailureReplay(FTracingReplayFilter(), 100);
 	CHECK(Small.bMaxBytesTooSmall);
 	CHECK(Small.NumSpans == 0);
-	CHECK(Small.NumLeftOut == 4);
-	CHECK(SmallLines.CopyLines().IsEmpty());
+	CHECK(Small.NumLeftOut == 0);
+	CHECK(Small.NumBytes == 0);
+	CHECK(Provider.Get().GetNumPendingSpans() == 2);
+	CHECK(Provider.Get().GetCounterTotals().Get(ETracingDrainCounter::ReplayCalls) == CallsBefore + 1);
+	CHECK(Warnings.GetLines().Num() == 1);
+	CHECK(Warnings.CountLinesWith(TEXT("[Replay][refused_max_bytes_too_small] MaxBytes=[100], MinBytes=[512]")) == 1);
+}
+
+TEST_CASE("Replay - it flushes the log after its closing line, so the lines are in the log when it returns", "[OnlineTracing][Replay]")
+{
+	TestUtils::FScopedLogVerbosity Level(LogOnlineTracing, ELogVerbosity::Log);
+	TestUtils::FFixedSampler Always(true);
+	TestUtils::FScopedPoolProvider Provider([&Always](FTracingProviderConfig& Config) { WithReplay(Config, Always); });
+	EndFailedTrace(2);
+	FFlushAfterEnded Device;
+	CHECK(Provider.Get().FlushFailureReplay(FTracingReplayFilter(), 64 * 1024).NumSpans == 2);
+	CHECK(Device.bSawEnded.load());
+	CHECK(Device.NumFlushesAfterEnded.load() > 0);
 }
 
 TEST_CASE("Replay - it writes the Log sink's Resource inside the frame, counted in MaxBytes, and counts a cut record", "[OnlineTracing][Replay][Integration]")
 {
+	TestUtils::FScopedLogVerbosity Level(LogOnlineTracing, ELogVerbosity::Log);
 	TestUtils::FScopedTracingInstall Install;
 	Install.StartupWithTestScope();
 	{
@@ -918,5 +1238,14 @@ TEST_CASE("Replay - it writes the Log sink's Resource inside the frame, counted 
 	CHECK(Install.GetInstalledProvider().GetCounterTotals().Get(ETracingDrainCounter::ReplayRecordsCut) == 1);
 	const TArray<FString> CutLines = Lines.CopyLines();
 	CHECK(CutLines.ContainsByPredicate([](const FString& Line) { return Line.Contains(TEXT("[Replay][ended] ")) && Line.Contains(TEXT("Cut=[1]")); }));
+	// Room for no Resource entry at all: the Resource is cut to nothing, and counted.
+	TestUtils::FScopedLogLines NoRoomLines(TEXT("[Replay][resource_record]"));
+	const FTracingReplayResult NoRoom = Install.Installer.FlushFailureReplay(FTracingReplayFilter(), 2 * 256 + 26 + 64 + 10);
+	CHECK(NoRoom.NumCut == 1);
+	CHECK(NoRoomLines.CopyLines().IsEmpty());
+	// Room for not one byte of it: still cut to nothing, and counted.
+	const FTracingReplayResult NoByte = Install.Installer.FlushFailureReplay(FTracingReplayFilter(), 2 * 256 + 26 + 64);
+	CHECK(NoByte.NumCut == 1);
+	CHECK(NoRoomLines.CopyLines().IsEmpty());
 }
 } // UE::Online::Trace

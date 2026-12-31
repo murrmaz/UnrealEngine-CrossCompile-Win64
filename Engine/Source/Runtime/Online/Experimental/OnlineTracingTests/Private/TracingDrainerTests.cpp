@@ -9,6 +9,7 @@
 #include "Misc/ScopeExit.h"
 #include "HAL/PlatformProcess.h"
 #include "HAL/PlatformTime.h"
+#include "HAL/PlatformTLS.h"
 #include "HAL/UnrealMemory.h"
 #include "Misc/MonotonicTime.h"
 #include "Misc/Optional.h"
@@ -197,6 +198,55 @@ TEST_CASE("Drainer - a drain takes at most its budget, and the rest drain at onc
 	CHECK(FTracingDrainerTestAccess::GetNumDrains(Drainer) - DrainsBefore == 3);
 	CHECK(FTracingDrainerTestAccess::GetNumTimersArmed(Drainer) == 1);
 	CHECK(Provider.GetPool().GetNumCarried() == 0);
+	FTracingProviderTestAccess::StopDrainer(Provider.Get());
+}
+
+TEST_CASE("Drainer - a ticked stop drains nothing, even with a drain due, so its wait holds; what ended drains at the next drain", "[OnlineTracing][Drainer]")
+{
+	TestUtils::FScopedPoolProvider Provider(DrainAtOnce);
+	FCountingSink Sink;
+	TestUtils::FScopedSnapshotSink SinkRegistration(Provider.GetPool(), Sink);
+	FTracingProviderTestAccess::StartDrainer(Provider.Get(), /*bOwnThread*/ false);
+	FTracingDrainer& Drainer = FTracingProviderTestAccess::GetDrainer(Provider.Get());
+	CHECK(TickUntil(Drainer, [&Drainer]() { return FTracingDrainerTestAccess::GetNumDrains(Drainer) >= 1; }));
+	EndSpans(2);
+	// Due at once when the stop runs the loop.
+	Drainer.RequestDrain();
+	FTracingProviderTestAccess::StopDrainer(Provider.Get());
+	CHECK_FALSE(Drainer.IsRunning());
+	CHECK(Sink.NumReceived.load() == 0);
+	CHECK(Provider.Get().GetNumPendingSpans() == 2);
+	CHECK(Provider.Pump() == 2);
+}
+
+TEST_CASE("Drainer - a budget spent on spans a forked child discards drains again at once for a span that ended after the detach", "[OnlineTracing][Drainer][Fork]")
+{
+	TestUtils::FScopedPoolProvider Provider([](FTracingProviderConfig& Config)
+	{
+		DrainAtOnce(Config);
+		Config.DrainBudget = 1;
+	});
+	FCountingSink Sink;
+	TestUtils::FScopedSnapshotSink SinkRegistration(Provider.GetPool(), Sink);
+	FTracingProviderTestAccess::StartDrainer(Provider.Get(), /*bOwnThread*/ false);
+	FTracingDrainer& Drainer = FTracingProviderTestAccess::GetDrainer(Provider.Get());
+	CHECK(TickUntil(Drainer, [&Drainer]() { return FTracingDrainerTestAccess::GetNumDrains(Drainer) >= 1; }));
+	// Claimed in the parent's epoch, so the child's drains discard both, one per drain. A tick runs drains at once
+	// back to back, so the test runs each drain itself to end a span between them.
+	EndSpans(2);
+	FTracingProviderTestAccess::HandleForkedChild(Provider.Get(), /*ChildIndex*/ 1);
+	FTracingDrainerTestAccess::Drain(Drainer);
+	REQUIRE(Provider.GetPool().GetNumDiscardedAfterFork() == 1);
+	REQUIRE(Provider.GetPool().GetNumCarried() == 1);
+	REQUIRE(FTracingDrainerTestAccess::IsDrainingAtOnce(Drainer));
+	// Ends onto the list the drain emptied, so its one wake merges with the signal the carried entry asked for.
+	EndSpans(1);
+	FTracingDrainerTestAccess::Drain(Drainer);
+	REQUIRE(Provider.GetPool().GetNumDiscardedAfterFork() == 2);
+	REQUIRE(Provider.GetPool().GetNumCarried() == 0);
+	CHECK(Sink.NumReceived.load() == 0);
+	CHECK(FTracingDrainerTestAccess::IsDrainingAtOnce(Drainer));
+	CHECK(TickUntil(Drainer, [&Sink]() { return Sink.NumReceived.load() == 1; }));
 	FTracingProviderTestAccess::StopDrainer(Provider.Get());
 }
 
@@ -492,23 +542,112 @@ TEST_CASE("Drainer - a stop that times out leaves its loop on a member never fre
 	CHECK(Warnings.GetLines().Num() == 2);
 }
 
-TEST_CASE("Drainer - a ticked drainer freed after its stop gave up frees its abandoned loop at once, so the loop's signal is unregistered and nothing leaks", "[OnlineTracing][Drainer]")
+TEST_CASE("Drainer - a ticked stop ticks its loop until the loop's shutdown completes, however short its wait bound", "[OnlineTracing][Drainer]")
 {
 	TestUtils::FScopedWarningCapture Warnings;
-	TOptional<TestUtils::FScopedPoolProvider> Provider(InPlace, [](FTracingProviderConfig&) {});
-	FTracingDrainer& Drainer = FTracingProviderTestAccess::GetDrainer(Provider->Get());
-	FTracingProviderTestAccess::StartDrainer(Provider->Get(), /*bOwnThread*/ false);
+	TestUtils::FScopedPoolProvider Provider([](FTracingProviderConfig&) {});
+	FTracingDrainer& Drainer = FTracingProviderTestAccess::GetDrainer(Provider.Get());
+	FTracingProviderTestAccess::StartDrainer(Provider.Get(), /*bOwnThread*/ false);
 	REQUIRE(Drainer.IsRunning());
-	// The stop runs the ticked loop zero times, so it gives up and abandons the loop with its signal registered.
 	FTracingDrainerTestAccess::SetStopWaitSeconds(Drainer, 0);
-	FTracingProviderTestAccess::StopDrainer(Provider->Get());
-	REQUIRE(FTracingDrainerTestAccess::IsAbandoned(Drainer));
-	CHECK(FTracingDrainerTestAccess::IsSignalRegistered(Drainer));
-	Provider.Reset();
+	FTracingProviderTestAccess::StopDrainer(Provider.Get());
+	CHECK_FALSE(Drainer.IsRunning());
+	CHECK_FALSE(FTracingDrainerTestAccess::IsAbandoned(Drainer));
+	CHECK(FTracingDrainerTestAccess::HasLoopShutDown(Drainer));
+	CHECK_FALSE(FTracingDrainerTestAccess::IsSignalRegistered(Drainer));
 	GLog->Flush();
-	CHECK(Warnings.CountLinesWith(TEXT("[Drainer][stop_timed_out]")) == 1);
-	CHECK(Warnings.CountLinesWith(TEXT("[Drainer][free_waits_for_abandoned_loop]")) == 0);
-	CHECK(Warnings.GetLines().Num() == 1);
+	CHECK(Warnings.GetLines().Num() == 0);
+}
+
+TEST_CASE("Drainer - a stop waits for a wake in flight: within its bound it stops cleanly, past it it abandons the loop, whose shutdown completes when freed", "[OnlineTracing][Drainer][Threads]")
+{
+	if (!FPlatformProcess::SupportsMultithreading())
+	{
+		SKIP("This platform runs no other threads.");
+	}
+	for (const bool bReleaseInTime : { false, true })
+	{
+		CAPTURE(bReleaseInTime);
+		TestUtils::FScopedWarningCapture Warnings;
+		// Outlives the drainer, so it counts a shutdown the drainer's destructor completes.
+		std::atomic<int32> NumShutdownsCompleted = 0;
+		TOptional<TestUtils::FScopedPoolProvider> Provider(InPlace, [](FTracingProviderConfig&) {});
+		FTracingDrainer& Drainer = FTracingProviderTestAccess::GetDrainer(Provider->Get());
+		FTracingDrainerTestAccess::SetShutdownCompleteHook(Drainer, [&NumShutdownsCompleted]()
+		{
+			NumShutdownsCompleted.fetch_add(1);
+		});
+		FTracingProviderTestAccess::StartDrainer(Provider->Get(), /*bOwnThread*/ false);
+		UE::FManualResetEvent Release;
+		std::atomic<bool> bParked = false;
+		std::atomic<uint32> ProducerThreadId = 0;
+		FTracingDrainerTestAccess::SetWakeInFlightHook(Drainer, [&Release, &bParked, &ProducerThreadId]()
+		{
+			if (FPlatformTLS::GetCurrentThreadId() == ProducerThreadId.load())
+			{
+				bParked.store(true);
+				Release.WaitFor(FMonotonicTimeSpan::FromSeconds(TestUtils::MaxWait.GetTotalSeconds()));
+			}
+		});
+		TestUtils::FJoinedThread Producer([&ProducerThreadId]()
+		{
+			ProducerThreadId.store(FPlatformTLS::GetCurrentThreadId());
+			StartSpan(OnlineTracingTestScope, "Drainer.InFlight", { .Parent = FSpanParent::Root() }).End();
+		});
+		const double GiveUpAt = FPlatformTime::Seconds() + TestUtils::MaxWait.GetTotalSeconds();
+		while (!bParked.load() && FPlatformTime::Seconds() < GiveUpAt)
+		{
+			FPlatformProcess::Yield();
+		}
+		REQUIRE(bParked.load());
+		REQUIRE(FTracingDrainerTestAccess::IsTakingWakes(Drainer));
+		FTracingDrainerTestAccess::SetStopWaitSeconds(Drainer, bReleaseInTime ? 5.0 : 0.05);
+		bool bReleasedAfterStopBegan = false;
+		TOptional<TestUtils::FJoinedThread> Releaser;
+		if (bReleaseInTime)
+		{
+			Releaser.Emplace([&Drainer, &Release, &bReleasedAfterStopBegan]()
+			{
+				// Timed from the stop turning wakes away, so the wake is in flight when the stop begins; held long enough
+				// that a stop that did not wait for it would return first.
+				bReleasedAfterStopBegan = TestUtils::WaitUntil([&Drainer]()
+				{
+					return !FTracingDrainerTestAccess::IsTakingWakes(Drainer);
+				});
+				FPlatformProcess::Sleep(0.05f);
+				Release.Notify();
+			});
+		}
+		FTracingProviderTestAccess::StopDrainer(Provider->Get());
+		if (bReleaseInTime)
+		{
+			CHECK_FALSE(FTracingDrainerTestAccess::IsAbandoned(Drainer));
+			// Before the producer is joined: the stop itself waited for its wake.
+			CHECK(FTracingDrainerTestAccess::GetNumWakesInFlight(Drainer) == 0);
+			CHECK(Warnings.CountLinesWith(TEXT("[Drainer][stop_timed_out]")) == 0);
+			CHECK(NumShutdownsCompleted.load() == 1);
+		}
+		else
+		{
+			CHECK(FTracingDrainerTestAccess::IsAbandoned(Drainer));
+			CHECK(FTracingDrainerTestAccess::IsSignalRegistered(Drainer));
+			CHECK(Warnings.CountLinesWith(TEXT("[Drainer][stop_timed_out] WakesInFlight=[1]")) == 1);
+			CHECK(NumShutdownsCompleted.load() == 0);
+			Release.Notify();
+		}
+		Producer.Join();
+		if (Releaser)
+		{
+			Releaser->Join();
+			CHECK(bReleasedAfterStopBegan);
+		}
+		CHECK(FTracingDrainerTestAccess::GetNumWakesInFlight(Drainer) == 0);
+		FTracingDrainerTestAccess::SetWakeInFlightHook(Drainer, nullptr);
+		CHECK(Provider->Pump() == 1);
+		// An abandoned loop's shutdown completes when the drainer is freed.
+		Provider.Reset();
+		CHECK(NumShutdownsCompleted.load() == 1);
+	}
 }
 TEST_CASE("Fork - a pre-fork stop that times out latches shutdown and drains nothing, and the refreshed scopes record nothing after it", "[OnlineTracing][Fork][Drainer][Threads]")
 {

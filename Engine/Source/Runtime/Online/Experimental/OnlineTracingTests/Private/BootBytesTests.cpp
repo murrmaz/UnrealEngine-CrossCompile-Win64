@@ -18,7 +18,7 @@
 #include "Misc/ScopeExit.h"
 
 // Run with [B6]: the bytes fixed at boot, one total against the 2 MiB and 4 MiB budgets, printed, not timed. The
-// installer's memory stat, LLM tag and budget ensure compile to nothing here, so they are not tested.
+// installer's memory stat and LLM tag compile to nothing here, so they are not tested.
 
 namespace UE::Online::Trace
 {
@@ -42,12 +42,12 @@ namespace
 		// The process host's stack, which the module makes the drainer's thread with; the test host makes none.
 		const uint32 DrainerStackBytes = FTracingProcessHost().GetDrainerStackBytes();
 		const SIZE_T Beside = Provider.GetCounterBytes() + Provider.GetStatsBytes() + Provider.GetRedactorBytes() + DrainerStackBytes;
-		UE_ONLINE_TRACE_BENCHMARK_LOGFMT(Display, "b6_boot_bytes", "Case=[{case}], MaxLiveSpans=[{max_live_spans}], PoolAndDrainBytes=[{pool}], RegistryBytes=[{registry}], RingBytes=[{ring}], LogExporterBytes=[{exporter}], CappedBytes=[{capped}], CounterBytes=[{counters}], StatsBytes=[{stats}], RedactorBytes=[{redactor}], DrainerStackBytes=[{stack}], BesideBytes=[{beside}], TotalBytes=[{total}]",
+		UE_ONLINE_TRACE_BENCHMARK_LOGFMT(Display, "b6_boot_bytes", "Case=[{case}], MaxLiveSpans=[{max_live_spans}], PoolAndDrainBytes=[{pool}], RegistryBytes=[{registry}], RingBytes=[{ring}], LogExporterBytes=[{exporter}], CappedBytes=[{capped}], CounterBytes=[{counters}], StatsBytes=[{stats}], RedactorBytes=[{redactor}], DrainerStackBytes=[{stack}], BesideBytes=[{beside}], ReportedBytes=[{reported}]",
 			Label, Provider.GetBootConfig().MaxLiveSpans, static_cast<uint64>(Pool), static_cast<uint64>(Registry), static_cast<uint64>(Ring), static_cast<uint64>(Exporter),
 			static_cast<uint64>(Capped), static_cast<uint64>(Provider.GetCounterBytes()), static_cast<uint64>(Provider.GetStatsBytes()), static_cast<uint64>(Provider.GetRedactorBytes()),
 			DrainerStackBytes, static_cast<uint64>(Beside), static_cast<uint64>(Capped + Beside));
 		// Its own line: the framing and these would pass the fields one line takes.
-		UE_ONLINE_TRACE_BENCHMARK_LOGFMT(Display, "b6_total_fit", "Case=[{case}], TotalBytes=[{total}], TotalWithin2MiB=[{within_2mib}], TotalWithin4MiB=[{within_4mib}]", Label,
+		UE_ONLINE_TRACE_BENCHMARK_LOGFMT(Display, "b6_total_fit", "Case=[{case}], ReportedBytes=[{reported}], ReportedWithin2MiB=[{within_2mib}], ReportedWithin4MiB=[{within_4mib}]", Label,
 			static_cast<uint64>(Capped + Beside), Capped + Beside <= TwoMebibytes, Capped + Beside <= FourMebibytes);
 		UE_ONLINE_TRACE_BENCHMARK_LOGFMT(Display, "b6_cap_check", "Case=[{case}], CappedBytes=[{capped}], CapBytes=[{cap}], WithinCap=[{within}]", Label, static_cast<uint64>(Capped),
 			static_cast<uint64>(FTracingInstallerTestAccess::GetMaxFixedBootBytes()), Capped <= FTracingInstallerTestAccess::GetMaxFixedBootBytes());
@@ -59,6 +59,7 @@ TEST_CASE("Bytes - B6: at the defaults the capped bytes, the ring included, fit 
 {
 	TestUtils::FScopedTracingInstall Install;
 	Install.Host.BootConfig = FTracingBootConfig();
+	Install.Host.BootConfig.bEnabled = true;
 	Install.StartupWithTestScope();
 	FTracingProvider& Provider = Install.GetInstalledProvider();
 	const SIZE_T Capped = LogBootBytes(TEXT("defaults"), Install);
@@ -115,6 +116,78 @@ TEST_CASE("Bytes - B6: at the top of every range the installer's cap lowers MaxL
 		CHECK(Warnings.CountLinesWith(TEXT("[Installer][registry_over_budget] RegistryBytes=")) == 1);
 		UE_ONLINE_TRACE_BENCHMARK_LOGFMT(Display, "b6_boot_bytes", "Case=[top of every range, the registry's included], Installed=[{installed}], RegistryBytes=[{registry}]",
 			Install.Installer.GetProvider() != nullptr, static_cast<uint64>(FTraceNameRegistry::GetAllocatedBytes(Boot.Registry)));
+	}
+}
+
+TEST_CASE("Bytes - a registry under the cap that leaves no room for one live span beside the largest ring disables tracing and is never made", "[OnlineTracing][Bytes][B6]")
+{
+	// Four partitions grown together, the scope names left at their default so the ring's size does not move, to the
+	// largest step whose registry still fits the cap beside one live span and no ring.
+	const FTracingBootConfig Defaults;
+	const auto MakeBoot = [&Defaults](const int32 Step, const int32 ReplayBufferBytes)
+	{
+		FTracingBootConfig Boot;
+		Boot.bEnabled = true;
+		const auto Lerp = [Step](const int32 From, const int32 To)
+		{
+			return From + static_cast<int32>((static_cast<int64>(To - From) * Step) / 1024);
+		};
+		for (FTraceNamePartitionCaps* const Caps : { &Boot.Registry.SpanNames, &Boot.Registry.EventNames, &Boot.Registry.AttributeKeys, &Boot.Registry.ErrorCodes })
+		{
+			Caps->MaxEntries = Lerp(Caps->MaxEntries, FTracingBootConfig::RegistryEntriesRange.Max);
+			Caps->MaxBytes = Lerp(Caps->MaxBytes, FTracingBootConfig::RegistryBytesRange.Max);
+		}
+		Boot.ReplayBufferBytes = ReplayBufferBytes;
+		return Boot;
+	};
+	const SIZE_T MaxBytes = FTracingInstallerTestAccess::GetMaxFixedBootBytes();
+	int32 Low = 0;
+	int32 High = 1024;
+	while (Low < High)
+	{
+		const int32 Middle = Low + (High - Low + 1) / 2;
+		FTracingBootConfig NoRing = MakeBoot(Middle, 0);
+		NoRing.MaxLiveSpans = 1;
+		if (FTraceNameRegistry::GetAllocatedBytes(NoRing.Registry) + FTracingProvider::GetFixedBytes(NoRing, FTracingProviderConfig().bLogExport) <= MaxBytes)
+		{
+			Low = Middle;
+		}
+		else
+		{
+			High = Middle - 1;
+		}
+	}
+	FTracingBootConfig OneSlot = MakeBoot(Low, FTracingBootConfig::ReplayBufferBytesRange.Max);
+	OneSlot.MaxLiveSpans = 1;
+	ApplyTracingReplayRingFloor(OneSlot);
+	const SIZE_T RegistryBytes = FTraceNameRegistry::GetAllocatedBytes(OneSlot.Registry);
+	CAPTURE(Low, RegistryBytes);
+	REQUIRE(RegistryBytes < MaxBytes);
+	REQUIRE(RegistryBytes + FTracingProvider::GetFixedBytes(OneSlot, FTracingProviderConfig().bLogExport) > MaxBytes);
+	{
+		TestUtils::FScopedLogVerbosity Level(LogOnlineTracing, ELogVerbosity::Log);
+		TestUtils::FScopedWarningCapture Warnings;
+		TestUtils::FScopedLogLines NotInstalled(TEXT("[Installer][not_installed]"));
+		TestUtils::FScopedTracingInstall Install;
+		Install.Host.BootConfig = MakeBoot(Low, FTracingBootConfig::ReplayBufferBytesRange.Max);
+		Install.StartupWithTestScope();
+		CHECK(Install.Installer.GetProvider() == nullptr);
+		CHECK_FALSE(Install.Host.Registry.IsMade());
+		CHECK(Warnings.CountLinesWith(TEXT("[Installer][registry_over_budget]")) == 0);
+		CHECK(Warnings.CountLinesWith(TEXT("[Installer][boot_bytes_over_budget]")) == 1);
+		CHECK(Warnings.CountLinesWith(TEXT("DisablesTracing=[true]")) == 1);
+		const TArray<FString> Lines = NotInstalled.CopyLines();
+		REQUIRE(Lines.Num() == 1);
+		CHECK(Lines[0].Contains(TEXT("Reason=[FixedBootBytes]")));
+	}
+	{
+		// Without the ring the same registry leaves room for live spans, fewer than asked for.
+		TestUtils::FScopedWarningCapture Warnings;
+		TestUtils::FScopedTracingInstall Install;
+		Install.Host.BootConfig = MakeBoot(Low, 0);
+		Install.StartupWithTestScope();
+		REQUIRE(Install.Installer.GetProvider() != nullptr);
+		CHECK(Install.GetInstalledProvider().GetBootConfig().MaxLiveSpans > 0);
 	}
 }
 
@@ -190,7 +263,7 @@ TEST_CASE("Bytes - the pool's, the ring's and the exporter's fixed-byte estimate
 	}
 }
 
-TEST_CASE("Bytes - the pool's, the ring's, the exporter's and the registry's fixed bytes equal what the allocator reserves for them, rounding included", "[OnlineTracing][Bytes][B6]")
+TEST_CASE("Bytes - the pool's, the ring's, the exporter's and the registry's fixed bytes equal what FMemory::QuantizeSize reserves for them", "[OnlineTracing][Bytes][B6]")
 {
 #if PLATFORM_USES_FIXED_GMalloc_CLASS
 	SKIP("The counting proxy cannot be installed in front of a fixed allocator.");

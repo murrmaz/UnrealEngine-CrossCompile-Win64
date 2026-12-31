@@ -690,6 +690,46 @@ namespace TedsContentBrowser::Private::Palettes
 		return BaseSource->GetDragAssetData(Row, OutAssetData);
 	}
 
+	bool FPaletteContentSource::CanRenameItem(UE::Editor::DataStorage::RowHandle InRow, const FString* InNewName, FText* OutError) const
+	{
+		return BaseSource->CanRenameItem(InRow, InNewName, OutError);
+	}
+
+	TSharedRef<UE::Editor::ContentBrowser::FItemEditResult> FPaletteContentSource::RenameItem(UE::Editor::DataStorage::RowHandle InRow, const FString& InNewName) const
+	{
+		return BaseSource->RenameItem(InRow, InNewName);
+	}
+
+	bool FPaletteContentSource::CanDuplicateItem(UE::Editor::DataStorage::RowHandle InRow, const FString* InNewName, FText* OutError) const
+	{
+		return BaseSource->CanDuplicateItem(InRow, InNewName, OutError);
+	}
+
+	TSharedRef<UE::Editor::ContentBrowser::FItemEditResult> FPaletteContentSource::BulkDuplicateItems(TConstArrayView<UE::Editor::DataStorage::RowHandle> InRows, TConstArrayView<FString> InNewNames) const
+	{
+		return BaseSource->BulkDuplicateItems(InRows, InNewNames);
+	}
+
+	bool FPaletteContentSource::CanDeleteItem(UE::Editor::DataStorage::RowHandle InRow, FText* OutError) const
+	{
+		return BaseSource->CanDeleteItem(InRow, OutError);
+	}
+
+	TSharedRef<UE::Editor::ContentBrowser::FItemEditResult> FPaletteContentSource::BulkDeleteItems(TConstArrayView<UE::Editor::DataStorage::RowHandle> InRows) const
+	{
+		return BaseSource->BulkDeleteItems(InRows);
+	}
+
+	bool FPaletteContentSource::CanCopyItem(UE::Editor::DataStorage::RowHandle InRow, UE::Editor::DataStorage::RowHandle InTargetLocation, FText* OutError) const
+	{
+		return BaseSource->CanCopyItem(InRow, InTargetLocation, OutError);
+	}
+
+	TSharedRef<UE::Editor::ContentBrowser::FItemEditResult> FPaletteContentSource::BulkCopyItems(TConstArrayView<UE::Editor::DataStorage::RowHandle> InRows, UE::Editor::DataStorage::RowHandle InTargetLocation) const
+	{
+		return BaseSource->BulkCopyItems(InRows, InTargetLocation);
+	}
+
 	TArray<FString> FPaletteContentSource::GetQuerySuggestions(FStringView Key) const
 	{
 		return BaseSource->GetQuerySuggestions(Key);

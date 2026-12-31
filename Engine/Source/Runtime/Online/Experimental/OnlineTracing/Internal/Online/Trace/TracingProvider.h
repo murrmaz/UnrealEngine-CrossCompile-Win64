@@ -8,6 +8,7 @@
 #include "Containers/UnrealString.h"
 #include "CoreGlobals.h"
 #include "CoreTypes.h"
+#include "Math/UnrealMathUtility.h"
 #include "Misc/Timespan.h"
 #include "Online/Trace/SpanContext.h"
 #include "Online/Trace/SpanHandle.h"
@@ -47,6 +48,18 @@ class ITracingSampler;
 /** Defined only by tests; nothing else may define it. */
 struct FTracingProviderTestAccess;
 #endif
+
+/** What a forked child is to the parent's spans and counts. */
+enum class ETracingForkedChild : uint8
+{
+	/**
+	 * Other processes may hold the same copy: the parent after a fork, or each process restored from one snapshot with
+	 * -WaitAndForkSkipFork. The child leaves the parent's spans behind.
+	 */
+	CopyOfParent,
+	/** The parent's process goes on as the child, as in the engine's fake forking. The child keeps them. */
+	ContinuesParent,
+};
 
 /** A scope's quota of pool slots, ended spans included. */
 struct FTracingScopeQuota
@@ -93,10 +106,10 @@ struct FTracingProviderConfig
 	/** Must outlive the provider; the platform clock when null. */
 	ITracingClock* Clock = nullptr;
 
-	/** Must outlive the provider; when null, the trace-id sampler at the boot SampleRate. For tests. */
+	/** Must outlive the provider; when null, the trace-id sampler at the boot SampleRate. */
 	ITracingSampler* Sampler = nullptr;
 
-	/** Must outlive the provider; each thread's own generator when null. For tests. */
+	/** Must outlive the provider; each thread's own generator when null. */
 	ITracingRandom* Random = nullptr;
 
 	/** Whether the provider makes the log exporter, which writes subscribed scopes' spans at Verbose. */
@@ -125,7 +138,7 @@ struct FTracingNetModeName
 
 	FAnsiStringView ToView() const
 	{
-		return FAnsiStringView(Text, Len);
+		return FAnsiStringView(Text, FMath::Clamp(Len, 0, MaxBytes));
 	}
 };
 
@@ -173,10 +186,13 @@ private:
 class FTracingNetModeCache
 {
 public:
+	/** InCopy must outlive the cache. */
 	explicit FTracingNetModeCache(const TFunction<void(FTracingNetModeTable&)>& InCopy)
 		: Copy(InCopy)
 	{
 	}
+
+	explicit FTracingNetModeCache(TFunction<void(FTracingNetModeTable&)>&& InCopy) = delete;
 
 	/** False when InstanceId is none or has no net mode. */
 	bool Find(const int32 InstanceId, FTracingNetModeName& Out)
@@ -244,7 +260,7 @@ public:
 		return bShutDown.load(std::memory_order_relaxed);
 	}
 
-	/** Recorded spans that found no free slot; not the spans the decision drops. */
+	/** Starts decided to record that found no free slot; not the spans the decision drops. */
 	ONLINETRACING_API uint64 GetNumDroppedSpans() const;
 
 	/** Both volume caps summed. */
@@ -259,7 +275,7 @@ public:
 	/** Any thread; relaxed reads, so a count may lag a start on another thread. */
 	ONLINETRACING_API FTracingCounterTotals GetCounterTotals() const;
 
-	/** Allocates: for tests and the status text, never the drain. */
+	/** Allocates, so never from the drain. */
 	ONLINETRACING_API TArray<FTracingScopeCounts> GetScopeCounts() const;
 
 	ONLINETRACING_API SIZE_T GetCounterBytes() const;
@@ -307,15 +323,18 @@ public:
 	/** A sink, the drain or a stats listener of this provider. */
 	ONLINETRACING_API bool IsDrainingThread() const;
 
-	/** Scans every slot: for tests and shutdown. */
+	/** Scans every slot. */
 	ONLINETRACING_API uint32 GetNumLiveSpans() const;
 
-	/** Ended and not yet drained. Scans every slot: for tests and shutdown. */
+	/** Ended and not yet drained. Scans every slot. */
 	ONLINETRACING_API uint32 GetNumPendingSpans() const;
 
 	ONLINETRACING_API SIZE_T GetPoolBytes() const;
 
-	/** The bytes held for the provider's life, which count in the installer's cap. */
+	/**
+	 * The pool's, ring's and log exporter's bytes: what counts in the installer's cap. The counters, stats and redactor
+	 * tables are reported beside it.
+	 */
 	ONLINETRACING_API SIZE_T GetFixedBytes() const;
 
 	/** As GetFixedBytes, before a provider is made: what the installer fits within its cap. */
@@ -348,7 +367,8 @@ private:
 	ONLINETRACING_API void StopDrainer();
 
 	/**
-	 * Before a fork, on the game thread: stops the drainer and drains every ended span. No other thread may run at a
+	 * Before a fork, on the game thread: stops the drainer and drains ended spans, waiting a bounded time for the drain
+	 * lock. No other thread may run at a
 	 * real fork: the child copies the drain lock, the ring's mutex and the replay flag as they were held.
 	 */
 	void PrepareForFork();
@@ -359,11 +379,16 @@ private:
 	/** Latches shutdown when a stop has abandoned the drainer's loop; whether it had. */
 	bool LatchShutdownIfDrainerAbandoned();
 
-	/**
-	 * In a forked child, on the game thread: a new epoch and instance id. The epoch and the ring's clear share one
-	 * bounded drain-lock hold, so a replay under a fake fork neither loses a child's span nor keeps a parent's.
-	 */
+	/** In a forked child, on the game thread, as what this process is to its parent. */
 	void HandleForkedChild(uint16 ChildIndex);
+
+	/**
+	 * A child that continues its parent keeps everything but its ids and instance id. A copy of the parent also takes a
+	 * new epoch, discarding the parent's spans and replay, a clock re-sync, fresh caps and its own first-drop Warnings.
+	 */
+	void HandleForkedChild(uint16 ChildIndex, ETracingForkedChild ForkedChild);
+
+	ETracingForkedChild GetForkedChild() const;
 
 	/** Whether a summary's request wakes the drainer, or waits for its next drain. */
 	enum class ESummaryDrain : uint8
@@ -386,7 +411,8 @@ private:
 
 	/**
 	 * Merges Project over the effective Resource and publishes it, values cut to their keys' caps. A key the registry
-	 * or the Resource rules refuse is left out, with a count or a Warning. On the game thread.
+	 * or the Resource rules refuse is left out, with a count or a Warning; OnlineTracing's own keys keep their values,
+	 * silently. True once published, even when every key was left out. On the game thread.
 	 */
 	bool SetProjectResource(const FTracingResource& Project, bool bDedicatedServer);
 
@@ -456,6 +482,10 @@ private:
 	std::atomic<bool> bShutDown = false;
 	/** Mixed into every id generator it reseeds; 0 before any fork. */
 	std::atomic<uint16> ForkedChildIndex = 0;
+	/** The process that prepared the last fork; game thread only. */
+	uint32 PreForkProcessId = 0;
+	/** Whether the last fork was prepared with -WaitAndForkSkipFork; game thread only. */
+	bool bPreForkSkipsFork = false;
 	const TUniquePtr<FTracingRedactor> Redactor;
 	const TUniquePtr<FSpanPool> Pool;
 	const TUniquePtr<FTracingDecisionState> DecisionState;
@@ -470,6 +500,8 @@ private:
 	TFunction<void()> ReplayHook;
 	/** Runs in a forked child's handler between the new epoch and the ring's clear, so a test can replay meanwhile. */
 	TFunction<void()> ForkChildHook;
+	/** Off: a test's child is a copy of the parent, though it runs in the process that prepared the fork. */
+	bool bDetectForkedChild = false;
 #endif
 	FOnTracingStats StatsDelegate;
 	/** The window, the summaries, the stats and the first-drop Warnings, run after each drain. */
@@ -478,13 +510,13 @@ private:
 	TArray<TUniquePtr<FTracingResource>> Resources;
 	std::atomic<const FTracingResource*> EffectiveResource = nullptr;
 	std::atomic<const FTracingResource*> SinkResources[NumTracingSinks] = {};
-	/** The play-in-editor net modes, under NetModeLock, a leaf lock. */
 	static constexpr int32 MaxNetModes = FTracingNetModeTable::MaxInstances;
 	using FNetModeEntry = FTracingNetModeTable::FEntry;
 	FNetModeEntry* FindNetModeLocked(int32 InstanceId) const;
 	mutable UE::FMutex NetModeLock;
 	/** Serializes kill-switch changes with the fingerprint's update; a leaf lock. */
 	UE::FMutex KillSwitchLock;
+	/** The play-in-editor net modes, under NetModeLock, a leaf lock. */
 	FNetModeEntry NetModes[MaxNetModes];
 	int32 NumNetModes = 0;
 	/** The pre-fork drain's wait for the drain lock, as shutdown's drains wait. */

@@ -29,7 +29,7 @@ void AppendTracingBootSettings(FStringBuilderBase& Out, const FTracingBootConfig
 /** As "Key=[value]" fields, separated by ", ". */
 void AppendTracingCounters(FStringBuilderBase& Out, const FTracingCounterTotals& Totals);
 
-/** Leaves out the warned causes, which the shutdown line passes as fields of their own. */
+/** Leaves out the warned causes and the cuts, which the shutdown line passes as fields of their own. */
 void AppendUnwarnedTracingCounters(FStringBuilderBase& Out, const FTracingCounterTotals& Totals);
 
 /** A switch of the state the fingerprint hashes. */
@@ -65,21 +65,20 @@ public:
 		PendingReasons.fetch_or(static_cast<uint8>(1u << static_cast<uint8>(Reason)), std::memory_order_release);
 	}
 
-	/** Once, at the first drain whose clock has an anchor, so a later anchor never moves it; under the drain lock. */
+	/**
+	 * At the first drain whose clock has an anchor, so a later anchor never moves it, and again after a window with no
+	 * times; under the drain lock.
+	 */
 	void LatchWindowStart();
 
 	/** Under the drain lock; whether it published. */
 	bool AfterDrain();
 
 	/**
-	 * In a forked child, before its drainer starts, so the child warns for itself. Atomic: under a fake fork an
-	 * abandoned drain may still set them, so a Warning may be lost or doubled, never torn.
+	 * In a real fork's child, before its drainer starts: a cause warns again once its count passes the one at the fork,
+	 * so the child warns for its own drops only.
 	 */
-	void HandleForkedChild()
-	{
-		WarnedCounterBits.store(0, std::memory_order_relaxed);
-		WarnedDrainBits.store(0, std::memory_order_relaxed);
-	}
+	void HandleForkedChild(const FTracingCounterTotals& AtFork);
 
 	void SetFingerprint(const uint64 InFingerprint)
 	{
@@ -126,7 +125,7 @@ private:
 	void WarnFirstDrops(const FTracingCounterTotals& Totals);
 
 	/** Under the drain lock. */
-	void CloseWindow(const FTracingCounterTotals& Totals, uint64 NowCycles, int64 NowNanoseconds);
+	void CloseWindow(const FTracingCounterTotals& Totals, uint64 NowCycles, int64 NowNanoseconds, bool bWallRead);
 
 	/** With tracing suppressed; under the drain lock. */
 	void Publish(uint8 ReasonBits, const FTracingCounterTotals& Totals, int64 WindowStart, int64 WindowEnd, uint64 Peak);
@@ -144,9 +143,11 @@ private:
 
 	// Written by the drain only; the atomics are read by the status text too.
 	uint64 WindowStartCycles = 0;
-	/** Known once a window has closed: the next starts where it closed. */
+	/** Known from the last latch or the last close with times, whichever came last. */
 	int64 WindowStartNanoseconds = 0;
 	bool bWindowStartKnown = false;
+	/** The end of the last window published with times. */
+	int64 LastWindowEndNanoseconds = 0;
 	std::atomic<uint64> WindowPeak = 0;
 	/** For readers off the drain. */
 	std::atomic<uint64> HeldSlots = 0;
@@ -157,6 +158,9 @@ private:
 	/** The drain's first-drop latches, cleared by a forked child's handler. */
 	std::atomic<uint32> WarnedCounterBits = 0;
 	std::atomic<uint32> WarnedDrainBits = 0;
+	/** The counts at the fork; a cause warns only above its own. */
+	std::atomic<uint64> CounterBaselines[NumTracingCounters] = {};
+	std::atomic<uint64> DrainBaselines[NumTracingDrainCounters] = {};
 	/** Sized when made. */
 	FTracingStats Stats;
 	TArray<FTracingScopeCounts> ScopesById;

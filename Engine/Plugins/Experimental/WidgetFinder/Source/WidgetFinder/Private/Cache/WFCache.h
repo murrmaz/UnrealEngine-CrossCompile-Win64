@@ -13,7 +13,6 @@
 // defines, or the members below vanish while the .cpp still defines them.
 #include "Debugging/SlateDebugging.h"
 #include "Delegates/Delegate.h"
-#include "Misc/EnumClassFlags.h"
 #include "Templates/SharedPointer.h"
 #include "UObject/NameTypes.h"
 #include "WFCoreTypes.h"
@@ -23,6 +22,7 @@ class FWidgetPath;
 class SWidget;
 struct FFocusEvent;
 struct FSlateWidgetInvalidatedArgs;
+struct FSlateWidgetStateChangedArgs;
 struct FSlateBeginWidgetPaintArgs;
 
 namespace UE::WidgetFinder
@@ -47,27 +47,12 @@ namespace UE::WidgetFinder::Private
 	};
 
 	/**
-	 * Record states that can change with no invalidation event, so the cache compares them against the live
-	 * widget instead. SWidget registers EnabledState and Hovered with EInvalidateWidgetReason::None (most widgets
-	 * keep that), and a subtree leaving the visible tree fires nothing.
-	 */
-	enum class ESilentState : uint8
-	{
-		None = 0,
-		Enabled = 1 << 0,
-		Hovered = 1 << 1,
-		/** Needs the root walk, so only the reconcile sweep reads it live, never the paint hook. */
-		Detached = 1 << 2,
-	};
-	ENUM_CLASS_FLAGS(ESilentState);
-
-	/**
 	 * Keeps the store a self-updating mirror of the live Slate tree. Game thread only.
 	 *
 	 * Rather than re-walk the tree every tick, it primes once on Start, from the flat widget registry where
-	 * available and else a window walk, then listens to FSlateCoreDelegates invalidation and paint events to
-	 * re-extract only what changed. A slow-cadence reconcile picks up arranged widgets that fell quiet,
-	 * refreshes each row's silent states (`detached`, `enabled`, `hovered`), and prunes rows for destroyed widgets.
+	 * available and else a window walk, then listens to FSlateCoreDelegates invalidation, state change and paint
+	 * events to re-extract only what changed. A slow-cadence reconcile picks up arranged widgets that fell quiet,
+	 * refreshes each row's `detached` state, and prunes rows for destroyed widgets.
 	 *
 	 * The store admits every widget arranged at least once and seen under a window Slate can paint, never the
 	 * pooled never-laid-out population, and never drops an arranged widget merely for detaching. A widget that
@@ -150,8 +135,8 @@ namespace UE::WidgetFinder::Private
 		{
 			/** Invalid marks an ignored widget, which owns no row. */
 			FWidgetId Id;
-			/** Last extracted, so the paint hook and ReconcileSilentState spot a flip without a store read. */
-			ESilentState SilentState = ESilentState::None;
+			/** Last extracted, so ReconcileDetached spots a flip without a store read. */
+			bool bDetached = false;
 			/** Liveness witness: the map's raw-pointer keys dangle, and the allocator reuses addresses. */
 			TWeakPtr<const SWidget> Widget;
 		};
@@ -184,12 +169,11 @@ namespace UE::WidgetFinder::Private
 		bool PruneDead();
 
 		/**
-		 * Keep each row's stored silent states current. No event reports a widget leaving the visible tree (an
-		 * inactive dock tab, a tooltip parked in a hidden window), a same-id reattach, or an enabled or hovered
-		 * change on a widget that does not paint, so this sweep re-enqueues whatever flipped since extraction.
+		 * Keep each row's `detached` current. No event reports a widget leaving the visible tree (an inactive dock
+		 * tab, a tooltip parked in a hidden window) or a same-id reattach, so this sweep re-enqueues what flipped.
 		 * Enqueue-only, since ProcessDirty owns the writes, so the result must not feed the flush broadcast.
 		 */
-		bool ReconcileSilentState();
+		bool ReconcileDetached();
 
 		/**
 		 * Delete store rows no longer tracked in LiveById, enforcing that every stored id is a LiveById key.
@@ -218,7 +202,7 @@ namespace UE::WidgetFinder::Private
 		 *
 		 * The single source of truth for tree position: `detached` is that root not being a visible window,
 		 * and WindowTitle is read off the same root, so one walk answers both and they cannot disagree.
-		 * ExtractRecord stores the state and ReconcileSilentState detects flips from it, so a disagreement
+		 * ExtractRecord stores the state and ReconcileDetached detects flips from it, so a disagreement
 		 * would re-enqueue every widget forever.
 		 */
 		static const SWidget* FindRoot(const SWidget& Widget, TMap<const SWidget*, const SWidget*>& Memo);
@@ -230,15 +214,6 @@ namespace UE::WidgetFinder::Private
 		 * keeps its row and stops reading its attributes.
 		 */
 		static bool IsUnderPaintedWindow(const SWidget& Widget, const SWidget* Root, const TSet<const SWidget*>& VisibleRoots);
-
-		/**
-		 * The silent states readable off the widget alone, every bit but Detached. ExtractRecord stores exactly
-		 * these reads, so the paint hook and the sweep never disagree with a fresh extraction.
-		 */
-		static ESilentState ReadWidgetSilentState(const SWidget& Widget);
-
-		/** The silent states a record stored, to compare against later live reads. */
-		static ESilentState GetSilentState(const FRecord& Record);
 
 #if WITH_SLATE_DEBUGGING
 		/**
@@ -290,7 +265,14 @@ namespace UE::WidgetFinder::Private
 			FRecord& OutRecord) const;
 
 		void HandleWidgetInvalidated(const FSlateWidgetInvalidatedArgs& Args);
+		void HandleWidgetStateChanged(const SWidget& Widget, const FSlateWidgetStateChangedArgs& Args);
 		void HandleBeginWidgetPaint(const FSlateBeginWidgetPaintArgs& Args);
+
+		/**
+		 * Queues every stored widget to be read again: a loading screen drives Slate from its own thread,
+		 * and what it changed there was not reported.
+		 */
+		void HandleLoadingScreenFinished();
 
 		/** Re-extract the widgets losing and gaining focus: a focus change is not reliably invalidated. */
 		void HandleFocusChanging(
@@ -301,8 +283,10 @@ namespace UE::WidgetFinder::Private
 			const TSharedPtr<SWidget>& NewFocusedWidget);
 
 		FDelegateHandle InvalidateHandle;
+		FDelegateHandle StateChangedHandle;
 		FDelegateHandle PaintHandle;
 		FDelegateHandle FocusHandle;
+		FDelegateHandle LoadingScreenFinishedHandle;
 
 		IStore& DB;
 
@@ -349,7 +333,10 @@ namespace UE::WidgetFinder::Private
 		/** A flush is reading its pending widgets. */
 		bool bReadingPending = false;
 
-		/** Parents with a ChildOrder invalidation, their children walked on the next flush rather than mid-event. */
+		/**
+		 * Parents whose children the next flush reads again, rather than mid-event: their child order was invalidated,
+		 * or they never painted and their metadata changed.
+		 */
 		TSet<TWeakPtr<const SWidget>> PendingChildOrder;
 
 		/** Widgets already decided about, stored or ignored, doubling as the is-known test via FindKnown. */

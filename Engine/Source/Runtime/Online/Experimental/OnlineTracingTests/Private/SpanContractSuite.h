@@ -153,6 +153,7 @@ void ExplicitParentComesFirst()
 			CHECK_FALSE(Span.IsSampled());
 			CHECK(Span.GetContext().GetTraceId() == Parent.GetTraceId());
 			CHECK_FALSE(Span.GetContext().GetSpanId() == Parent.GetSpanId());
+			Private::FindExpected(Factory, Span.GetContext(), EExpectedSpanState::Null);
 		}
 		else
 		{
@@ -453,7 +454,7 @@ void ValuesAreComputedOnlyWhileRecording()
 	REQUIRE(Span.IsRecording() == bExpectRecording);
 	UE_ONLINE_TRACE_SET_ATTR(Span, TestAttributes::Count, (++NumEvaluated, 1));
 	UE_ONLINE_TRACE_ADD_EVENT(Span, "contract.event", TestAttributes::Count, (++NumEvaluated, 2));
-	UE_ONLINE_TRACE_SET_ERROR(Span, (++NumEvaluated, "contract.error"));
+	UE_ONLINE_TRACE_SET_ERROR(Span, [&NumEvaluated]() -> FTraceErrorCode { ++NumEvaluated; return "contract.error"; }());
 	if (UE_ONLINE_TRACE_IS_RECORDING(Span))
 	{
 		++NumEvaluated;

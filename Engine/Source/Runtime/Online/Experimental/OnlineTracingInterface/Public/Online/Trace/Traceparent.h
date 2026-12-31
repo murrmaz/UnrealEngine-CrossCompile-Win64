@@ -20,12 +20,9 @@ namespace UE::Online::Trace
 ONLINETRACINGINTERFACE_API void FormatTraceparent(const FSpanContext& Context, FStringBuilderBase& Out);
 
 /**
- * Reads a W3C traceparent field value, without surrounding whitespace, into a remote context that records PeerTrust.
- * Choose it by who sent the value: a client's context, received at a server or a service, is Untrusted; one from
- * another server or service of the same deployment is Trusted. The context keeps the sampled flag only from a trusted
- * peer, and no other flag; a version above 00 is read for its first four fields. Returns an invalid context when
- * Value is malformed, has uppercase hex, version ff or an all-zero id, or has data after the flags under version 00.
- * Allocates nothing.
+ * Reads a W3C traceparent value, without surrounding whitespace, into a remote context. PeerTrust is Trusted only for
+ * a server or service of the same deployment, and only then is the sampled flag kept. Invalid when Value is malformed,
+ * has uppercase hex, version ff, an all-zero id, or data after version 00's flags. Allocates nothing.
  */
 [[nodiscard]] ONLINETRACINGINTERFACE_API FSpanContext ParseTraceparent(FStringView Value, EPeerTrust PeerTrust);
 
@@ -35,7 +32,7 @@ inline namespace UE_ONLINE_TRACE_ENABLED_NAMESPACE
 /**
  * Sets the traceparent header on Request, any type with SetHeader(Name, Value) taking FString or FStringView,
  * such as IHttpRequest. Sets nothing for an invalid context, or when tracing is compiled out, so a request that is
- * reused keeps the traceparent it was last given.
+ * reused keeps the traceparent it was last given. Allocates the value's string on every call.
  */
 template <typename RequestType>
 void InjectTraceparent(RequestType& Request, const FSpanContext& Context)
@@ -45,7 +42,8 @@ void InjectTraceparent(RequestType& Request, const FSpanContext& Context)
 	{
 		TStringBuilder<64> Value;
 		FormatTraceparent(Context, Value);
-		Request.SetHeader(FString(TEXT("traceparent")), FString(Value.ToView()));
+		static const FString HeaderName(TEXT("traceparent"));
+		Request.SetHeader(HeaderName, FString(Value.ToView()));
 	}
 #endif
 }

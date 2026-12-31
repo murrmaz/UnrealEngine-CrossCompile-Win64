@@ -31,7 +31,9 @@ namespace
 			// As log timestamps read it. A wall-clock step since the engine last rebased its estimate is missed by a
 			// re-sync before the engine's foreground handler, and the anchor keeps it until the next re-sync.
 			const FTimespan SinceEpoch = FDateTime::UtcNow() - FDateTime(1970, 1, 1);
-			return SinceEpoch.GetTicks() * (1000000000 / ETimespan::TicksPerSecond);
+			constexpr int64 NanosecondsPerTick = 1000000000 / ETimespan::TicksPerSecond;
+			// Past what int64 nanoseconds hold: a failed read.
+			return SinceEpoch.GetTicks() > MAX_int64 / NanosecondsPerTick ? -1 : SinceEpoch.GetTicks() * NanosecondsPerTick;
 		}
 	};
 }

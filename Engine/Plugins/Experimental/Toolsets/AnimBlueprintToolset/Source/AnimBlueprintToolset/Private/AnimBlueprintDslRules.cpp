@@ -46,9 +46,9 @@ namespace UE::GraphDsl::AnimBlueprintDsl
 			bool IsReadable() const { return OpaqueKind.IsEmpty(); }
 		};
 
-		FRuleReading ReadRule(UEdGraph* RuleGraph)
+		// False after adding the reason to Diagnostics when a save keeps the rule from being read.
+		bool ReadRule(UEdGraph* RuleGraph, FRuleReading& Reading, FDiagnostics& Diagnostics, const FString& Context)
 		{
-			FRuleReading Reading;
 			const auto Opaque = [&Reading](const TCHAR* Kind, const FString& Reason)
 			{
 				Reading.OpaqueKind = Kind;
@@ -68,7 +68,7 @@ namespace UE::GraphDsl::AnimBlueprintDsl
 			if (RuleGraph == nullptr || Reading.ResultNode == nullptr)
 			{
 				Opaque(TEXT("unspellable"), TEXT("the rule graph has no transition result node"));
-				return Reading;
+				return true;
 			}
 			if (Reading.ResultNode->HasBinding(CanEnterTransitionPinName))
 			{
@@ -76,18 +76,21 @@ namespace UE::GraphDsl::AnimBlueprintDsl
 				if (!TryMakeBoundForm(*Reading.ResultNode, CanEnterTransitionPinName, Reading.Expression.Final))
 				{
 					Opaque(TEXT("bound"), TEXT("the rule is bound to a property or function"));
-					return Reading;
+					return true;
 				}
 				Reading.bBound = true;
-				return Reading;
+				return true;
 			}
 			FGraphDslError Error;
 			if (!BlueprintDsl::RaiseExpressionInput(*RuleGraph, *Reading.ResultNode, CanEnterTransitionPinName, Reading.Expression, Error))
 			{
+				if (Diagnostics.AddProbeRefusal(Error, Context))
+				{
+					return false;
+				}
 				Opaque(TEXT("unspellable"), OneLineOf(Error));
-				return Reading;
 			}
-			return Reading;
+			return true;
 		}
 
 		bool IsOpaqueMarker(const FDslForm& RuleForm)
@@ -103,9 +106,13 @@ namespace UE::GraphDsl::AnimBlueprintDsl
 			return FDslFormatter::Format(Forms);
 		}
 
-		void RaiseRuleOf(UEdGraph* RuleGraph, FDslForm& OutRule)
+		void RaiseRuleOf(UEdGraph* RuleGraph, FDslForm& OutRule, FDiagnostics& Diagnostics, const FString& Context)
 		{
-			const FRuleReading Reading = ReadRule(RuleGraph);
+			FRuleReading Reading;
+			if (!ReadRule(RuleGraph, Reading, Diagnostics, Context))
+			{
+				return;
+			}
 			TArray<FDslForm> Items;
 			Items.Add(FDslForm::MakeSymbol(Heads::Rule));
 			if (Reading.IsReadable())
@@ -129,7 +136,11 @@ namespace UE::GraphDsl::AnimBlueprintDsl
 					TEXT("a rule is (rule bind... expression), for example (rule (> (`self.Speed`) 5.0))."), Context, RuleForm.Line);
 				return false;
 			}
-			const FRuleReading Reading = ReadRule(RuleGraph);
+			FRuleReading Reading;
+			if (!ReadRule(RuleGraph, Reading, Diagnostics, Context))
+			{
+				return false;
+			}
 
 			if (IsOpaqueMarker(RuleForm))
 			{
@@ -220,14 +231,14 @@ namespace UE::GraphDsl::AnimBlueprintDsl
 		}
 	}
 
-	void RaiseRule(UAnimStateTransitionNode& Transition, FDslForm& OutRule)
+	void RaiseRule(UAnimStateTransitionNode& Transition, FDslForm& OutRule, FDiagnostics& Diagnostics, const FString& Context)
 	{
-		RaiseRuleOf(RuleGraphOf(Transition), OutRule);
+		RaiseRuleOf(RuleGraphOf(Transition), OutRule, Diagnostics, Context);
 	}
 
-	void RaiseRule(UAnimStateConduitNode& Conduit, FDslForm& OutRule)
+	void RaiseRule(UAnimStateConduitNode& Conduit, FDslForm& OutRule, FDiagnostics& Diagnostics, const FString& Context)
 	{
-		RaiseRuleOf(RuleGraphOf(Conduit), OutRule);
+		RaiseRuleOf(RuleGraphOf(Conduit), OutRule, Diagnostics, Context);
 	}
 
 	bool LowerRule(UAnimStateTransitionNode& Transition, const FDslForm& RuleForm, FDiagnostics& Diagnostics, const FString& Context)

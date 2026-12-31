@@ -34,6 +34,7 @@
 #include "MetaHumanFaceContourTrackerAsset.h"
 #include "MetaHumanFaceAnimationSolver.h"
 #include "ObjectTools.h"
+#include "ToolsetRegistry/ObjectAccess.h"
 #include "ToolsetRegistry/ToolsetLibrary.h"
 
 
@@ -1484,6 +1485,13 @@ TArray<FString> UMetaHumanAnimatorScriptingSubsystem::GetCurvesMissingFromSkelet
 	{
 		RaiseError(ErrorCode::InvalidArgument, TEXT("TargetSkeletonOrSkeletalMesh"), FString::Printf(
 			TEXT("'%s' is a %s. Pass a Skeleton or a Skeletal Mesh."), *TargetSkeletonOrSkeletalMesh->GetName(), *TargetSkeletonOrSkeletalMesh->GetClass()->GetName()));
+		return MissingCurves;
+	}
+
+	// The check below creates a settings object and reads the target mesh's skeleton, which finishes a pending mesh compilation.
+	if (!UE::IsFindObjectAllowed())
+	{
+		RaiseError(ErrorCode::OperationFailed, TEXT("TargetSkeletonOrSkeletalMesh"), UE::ToolsetRegistry::MakeUnsafeReadError(TargetSkeletonOrSkeletalMesh->GetPathName(), TEXT("checked for missing curves")));
 		return MissingCurves;
 	}
 

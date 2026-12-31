@@ -20,9 +20,10 @@ namespace UE::GraphDsl::AnimBlueprintDsl
 
 	/** Spells a rule graph as a (rule ...) form. A rule the dialect cannot spell reads as (rule (opaque Kind "reason")).
 	 *  The kind is bound for a rule bound to a property or function, or unspellable for a rule graph the Blueprint
-	 *  dialect cannot read. Shared, custom blend and automatic rules read normally. */
-	void RaiseRule(UAnimStateTransitionNode& Transition, FDslForm& OutRule);
-	void RaiseRule(UAnimStateConduitNode& Conduit, FDslForm& OutRule);
+	 *  dialect cannot read. Shared, custom blend and automatic rules read normally. A rule that a save keeps from being
+	 *  read adds an error to Diagnostics and leaves OutRule as it is. */
+	void RaiseRule(UAnimStateTransitionNode& Transition, FDslForm& OutRule, FDiagnostics& Diagnostics, const FString& Context);
+	void RaiseRule(UAnimStateConduitNode& Conduit, FDslForm& OutRule, FDiagnostics& Diagnostics, const FString& Context);
 
 	/** Replaces a rule with a (rule ...) form. An (opaque ...) marker leaves the rule as it is, and has to match what
 	 *  Raise gives now. A rule that is opaque now is never overwritten by an expression. A rule the text leaves as it

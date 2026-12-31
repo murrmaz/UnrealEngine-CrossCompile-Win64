@@ -100,15 +100,18 @@ namespace
 {
 	/** Once each per provider; expected outcomes are counted, never warned. */
 	constexpr ETracingCounter WarnedCounters[] = { ETracingCounter::PoolFull, ETracingCounter::SampledRootsCap, ETracingCounter::RemoteSampledCap,
-		ETracingCounter::Quota, ETracingCounter::Reserve, ETracingCounter::SpanRoomCut, ETracingCounter::ByteCapCut };
+		ETracingCounter::Quota, ETracingCounter::Reserve };
 	constexpr ETracingDrainCounter WarnedDrainCounters[] = { ETracingDrainCounter::BacklogFreed, ETracingDrainCounter::DroppedAttributes, ETracingDrainCounter::DroppedEvents };
+	/** The warned causes and the cuts: the shutdown line's fields of their own. */
+	constexpr ETracingCounter OwnFieldCounters[] = { ETracingCounter::PoolFull, ETracingCounter::SampledRootsCap, ETracingCounter::RemoteSampledCap,
+		ETracingCounter::Quota, ETracingCounter::Reserve, ETracingCounter::SpanRoomCut, ETracingCounter::ByteCapCut };
 
-	void AppendCounters(FStringBuilderBase& Out, const FTracingCounterTotals& Totals, const bool bWithWarned)
+	void AppendCounters(FStringBuilderBase& Out, const FTracingCounterTotals& Totals, const bool bWithOwnFields)
 	{
 		for (int32 Index = 0; Index < NumTracingCounters; ++Index)
 		{
 			const ETracingCounter Counter = static_cast<ETracingCounter>(Index);
-			if (bWithWarned || !Algo::Find(WarnedCounters, Counter))
+			if (bWithOwnFields || !Algo::Find(OwnFieldCounters, Counter))
 			{
 				Out.Appendf(TEXT("%s=[%llu], "), LexToString(Counter), Totals.Counts[Index]);
 			}
@@ -116,7 +119,7 @@ namespace
 		for (int32 Index = 0; Index < NumTracingDrainCounters; ++Index)
 		{
 			const ETracingDrainCounter Counter = static_cast<ETracingDrainCounter>(Index);
-			if (bWithWarned || !Algo::Find(WarnedDrainCounters, Counter))
+			if (bWithOwnFields || !Algo::Find(WarnedDrainCounters, Counter))
 			{
 				Out.Appendf(TEXT("%s=[%llu], "), LexToString(Counter), Totals.DrainCounts[Index]);
 			}
@@ -127,12 +130,12 @@ namespace
 
 void AppendTracingCounters(FStringBuilderBase& Out, const FTracingCounterTotals& Totals)
 {
-	AppendCounters(Out, Totals, /*bWithWarned*/ true);
+	AppendCounters(Out, Totals, /*bWithOwnFields*/ true);
 }
 
 void AppendUnwarnedTracingCounters(FStringBuilderBase& Out, const FTracingCounterTotals& Totals)
 {
-	AppendCounters(Out, Totals, /*bWithWarned*/ false);
+	AppendCounters(Out, Totals, /*bWithOwnFields*/ false);
 }
 
 uint64 ComputeTracingFingerprint(const FTracingBootConfig& Boot, const ETracingSwitch Tracing, const ETracingSwitch Propagation)
@@ -223,17 +226,37 @@ bool FTracingVisibility::AfterDrain()
 	}
 	// A summary closes the open window too, so each window is counted once.
 	const int64 ReadNanoseconds = Clock.GetUnixNanoseconds();
+	// A failed read gives the window no times; the next maps its start from the cycles it began at.
+	const bool bWallRead = ReadNanoseconds >= 0;
 	// Before any anchor, the first window starts back from now.
-	const int64 WindowStart = bWindowStartKnown ? WindowStartNanoseconds
+	const int64 MappedStart = !bWallRead ? 0 : bWindowStartKnown ? WindowStartNanoseconds
 		: ReadNanoseconds - static_cast<int64>(static_cast<double>(NowCycles - WindowStartCycles) * Clock.GetSecondsPerCycle() * 1e9);
-	// A wall clock that stepped back, or a failed read, never ends a window before it starts.
-	const int64 NowNanoseconds = FMath::Max(ReadNanoseconds, WindowStart);
+	// Never before the last window with times ended, as a start mapped through an anchor older than a wall step can be.
+	const int64 WindowStart = bWallRead ? FMath::Max(MappedStart, LastWindowEndNanoseconds) : 0;
+	// A wall clock that stepped back never ends a window before it starts.
+	const int64 NowNanoseconds = bWallRead ? FMath::Max(ReadNanoseconds, WindowStart) : 0;
 	const uint64 Peak = WindowPeak.load(std::memory_order_relaxed);
-	CloseWindow(Totals, NowCycles, NowNanoseconds);
+	CloseWindow(Totals, NowCycles, NowNanoseconds, bWallRead);
 	// One publication per drain at most.
 	const uint8 ReasonBits = static_cast<uint8>(Reasons | (bWindowDue ? 1u << static_cast<uint32>(ETracingStatsReason::Window) : 0u));
 	Publish(ReasonBits, Totals, WindowStart, NowNanoseconds, Peak);
 	return true;
+}
+
+void FTracingVisibility::HandleForkedChild(const FTracingCounterTotals& AtFork)
+{
+	// Read in the child's fork handler: a drop an earlier handler records in the child counts as the parent's, and that
+	// cause warns at its next drop instead.
+	for (const ETracingCounter Counter : WarnedCounters)
+	{
+		CounterBaselines[static_cast<int32>(Counter)].store(AtFork.Get(Counter), std::memory_order_relaxed);
+	}
+	for (const ETracingDrainCounter Counter : WarnedDrainCounters)
+	{
+		DrainBaselines[static_cast<int32>(Counter)].store(AtFork.Get(Counter), std::memory_order_relaxed);
+	}
+	WarnedCounterBits.store(0, std::memory_order_relaxed);
+	WarnedDrainBits.store(0, std::memory_order_relaxed);
 }
 
 void FTracingVisibility::WarnFirstDrops(const FTracingCounterTotals& Totals)
@@ -244,7 +267,7 @@ void FTracingVisibility::WarnFirstDrops(const FTracingCounterTotals& Totals)
 		const uint32 Bit = 1u << static_cast<uint32>(Counter);
 		const uint64 Count = Totals.Get(Counter);
 		// Only the one that sets the bit warns.
-		if (Count > 0 && (WarnedCounterBits.load(std::memory_order_relaxed) & Bit) == 0 && (WarnedCounterBits.fetch_or(Bit, std::memory_order_relaxed) & Bit) == 0)
+		if (Count > CounterBaselines[static_cast<int32>(Counter)].load(std::memory_order_relaxed) && (WarnedCounterBits.load(std::memory_order_relaxed) & Bit) == 0 && (WarnedCounterBits.fetch_or(Bit, std::memory_order_relaxed) & Bit) == 0)
 		{
 			UE_ONLINE_TRACE_VISIBILITY_LOGFMT(Warning, "first_drop", "Cause=[{cause}], Count=[{count}]",
 				LexToString(Counter), Count);
@@ -254,7 +277,7 @@ void FTracingVisibility::WarnFirstDrops(const FTracingCounterTotals& Totals)
 	{
 		const uint32 Bit = 1u << static_cast<uint32>(Counter);
 		const uint64 Count = Totals.Get(Counter);
-		if (Count > 0 && (WarnedDrainBits.load(std::memory_order_relaxed) & Bit) == 0 && (WarnedDrainBits.fetch_or(Bit, std::memory_order_relaxed) & Bit) == 0)
+		if (Count > DrainBaselines[static_cast<int32>(Counter)].load(std::memory_order_relaxed) && (WarnedDrainBits.load(std::memory_order_relaxed) & Bit) == 0 && (WarnedDrainBits.fetch_or(Bit, std::memory_order_relaxed) & Bit) == 0)
 		{
 			UE_ONLINE_TRACE_VISIBILITY_LOGFMT(Warning, "first_drop", "Cause=[{cause}], Count=[{count}]",
 				LexToString(Counter), Count);
@@ -262,7 +285,7 @@ void FTracingVisibility::WarnFirstDrops(const FTracingCounterTotals& Totals)
 	}
 }
 
-void FTracingVisibility::CloseWindow(const FTracingCounterTotals& Totals, const uint64 NowCycles, const int64 NowNanoseconds)
+void FTracingVisibility::CloseWindow(const FTracingCounterTotals& Totals, const uint64 NowCycles, const int64 NowNanoseconds, const bool bWallRead)
 {
 	const uint64 Peak = WindowPeak.load(std::memory_order_relaxed);
 	const uint64 Slots = Pool.GetNumSlots();
@@ -288,7 +311,11 @@ void FTracingVisibility::CloseWindow(const FTracingCounterTotals& Totals, const 
 	Count.store(Count.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
 	WindowStartCycles = NowCycles;
 	WindowStartNanoseconds = NowNanoseconds;
-	bWindowStartKnown = true;
+	bWindowStartKnown = bWallRead;
+	if (bWallRead)
+	{
+		LastWindowEndNanoseconds = NowNanoseconds;
+	}
 	WindowPeak.store(Totals.GetHeldSlots(), std::memory_order_relaxed);
 	PoolFullAtWindowStart = PoolFull;
 }

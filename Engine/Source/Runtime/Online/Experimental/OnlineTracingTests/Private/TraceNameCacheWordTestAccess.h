@@ -11,7 +11,10 @@
 namespace UE::Online::Trace
 {
 
-/** Reads a key's or a scope's cache word as FTraceNameCache lays it out: the epoch, why the id was refused, the id. */
+/**
+ * Reads a key's or a scope's cache word as FTraceNameCache lays it out: the epoch, the partition, why the id was
+ * refused, the id.
+ */
 struct FTraceNameCacheWordTestAccess
 {
 	static uint64 GetPacked(const FAttributeKey& Key)

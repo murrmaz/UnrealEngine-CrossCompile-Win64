@@ -102,6 +102,10 @@ public:
 	void FocusEditableText();
 
 	ECheckBoxState GetCheckedState() const;
+
+	/** SCheckBox::SetIsChecked on the check box, as code does, with no click. */
+	void SetCheckedState(ECheckBoxState InState);
+
 	FText GetEditableText() const;
 	bool IsEditableTextFocused() const;
 
@@ -115,6 +119,9 @@ public:
 
 	/** The image's brush, so a test derives its brushname expectation rather than hardcoding one. */
 	const FSlateBrush* GetImageBrush() const;
+
+	/** The leaf, to change what the panel has no function for. */
+	SWidget& GetLeaf() const;
 
 	/** SWidget::SetEnabled on the leaf, which sends no invalidation, unlike a visibility change. */
 	void SetLeafEnabled(bool bEnabled);

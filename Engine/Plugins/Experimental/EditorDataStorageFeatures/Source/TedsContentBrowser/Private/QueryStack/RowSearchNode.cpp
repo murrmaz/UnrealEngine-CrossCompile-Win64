@@ -125,15 +125,61 @@ namespace TedsContentBrowser::Private
 	}
 
 	FRowTextSearch::FRowTextSearch(const FString& InSearchText, bool bInSearchesPaths)
-		: Evaluator(MakeSearchEvaluator(InSearchText))
+		: bIsSearchTextReadable(IsReadableSearchText(InSearchText))
+		, Evaluator(MakeSearchEvaluator(bIsSearchTextReadable ? InSearchText : FString()))
 		, SearchText(InSearchText)
 		, bSearchesPaths(bInSearchesPaths)
 	{
 		// A word is a part of the name or of the path, so a search of words only splits between the folders and the name
-		if (!SplitPlainWords(InSearchText, PlainWords) || PlainWords.Num() > 32)
+		if (!bIsSearchTextReadable || !SplitPlainWords(InSearchText, PlainWords) || PlainWords.Num() > 32)
 		{
 			PlainWords.Reset();
 		}
+	}
+
+	bool FRowTextSearch::IsReadableSearchText(FStringView SearchText)
+	{
+		if (SearchText.Len() > MaxSearchLength)
+		{
+			return false;
+		}
+		// The characters which end a word of ETextFilterExpressionEvaluatorMode::Complex, in TextFilterExpressionEvaluator.cpp. A word
+		// here can be longer than a word of the evaluator, such as "1st", which the evaluator reads as a number and a word, so no long
+		// word of the evaluator goes unseen. The check then refuses a word of NAME_SIZE characters which starts with a number, which
+		// the evaluator could read, in place of a copy of the number reader of the evaluator
+		constexpr FStringView WordEndCharacters = TEXTVIEW("()=:<>!&| ");
+		FSearchQuoteReader Quotes;
+		int32 WordStart = 0;
+		int32 BracketDepth = 0;
+		for (int32 Index = 0; Index < SearchText.Len(); ++Index)
+		{
+			const TCHAR Character = SearchText[Index];
+			const bool bIsOutOfQuotes = Quotes.OpenQuote == 0;
+			Quotes.Read(Character);
+			if (bIsOutOfQuotes && Character == TEXT('('))
+			{
+				++BracketDepth;
+				if (BracketDepth > MaxSearchBracketDepth)
+				{
+					return false;
+				}
+			}
+			else if (bIsOutOfQuotes && Character == TEXT(')') && BracketDepth > 0)
+			{
+				--BracketDepth;
+			}
+			// The evaluator skips a tab before a word, as a space, and keeps a tab after the start of a word in the word
+			int32 CharIndex = INDEX_NONE;
+			if (bIsOutOfQuotes && (WordEndCharacters.FindChar(Character, CharIndex) || (Index == WordStart && FChar::IsWhitespace(Character))))
+			{
+				WordStart = Index + 1;
+			}
+			else if (Index + 1 - WordStart >= NAME_SIZE)
+			{
+				return false;
+			}
+		}
+		return true;
 	}
 
 	bool FRowTextSearch::SplitPlainWords(const FString& Text, TArray<FString>& OutWords)
@@ -169,6 +215,11 @@ namespace TedsContentBrowser::Private
 
 	bool FRowTextSearch::Matches(const FRowSearchText& RowText) const
 	{
+		// As TestTextFilter, which matches no row for a search text it cannot compile
+		if (!bIsSearchTextReadable)
+		{
+			return false;
+		}
 		// The folders matched some words, and the name must match the others
 		if (RowText.FolderWordMask.IsSet())
 		{

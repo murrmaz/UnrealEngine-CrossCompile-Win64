@@ -63,11 +63,9 @@ namespace
 
 	void HandleBootVariableChanged(IConsoleVariable* /*Variable*/);
 
-	// A saved next-boot hotfix applies only where these variables exist when the engine applies it, early in boot: a
-	// monolithic build, or the editor, which keeps unmatched keys. Another modular build that loads this module later
-	// loses the saved value.
+	// A saved next-boot value set before this module loads is lost in a modular build.
 	TAutoConsoleVariable<bool> CVarEnabled(Key::Enabled, Defaults.bEnabled,
-		TEXT("Whether the process installs online tracing. Read once in StartupModule: set it in [ConsoleVariables] of the Engine ini, or with -ini: on servers and non-shipping clients; a hotfixed value applies at the next client boot, never on dedicated servers; a device profile sets it only if it applies before the module loads."),
+		TEXT("Whether the process installs online tracing. Read once in StartupModule: set it in [ConsoleVariables] of the Engine ini, or with -ini: on servers and non-shipping clients; a hotfixed value applies at the next boot of a monolithic client, never on dedicated servers; a device profile sets it only if it applies before the module loads."),
 		FConsoleVariableDelegate::CreateStatic(&HandleBootVariableChanged), ECVF_SaveForNextBoot);
 	TAutoConsoleVariable<bool> CVarInstallInEditor(Key::InstallInEditor, Defaults.bInstallInEditor,
 		TEXT("Whether the editor installs online tracing. Read once in StartupModule: set it in [ConsoleVariables] of the Engine ini, or with -ini: on the command line."),
@@ -76,70 +74,70 @@ namespace
 		TEXT("Whether a commandlet installs online tracing. Read once in StartupModule: set it in [ConsoleVariables] of the Engine ini, or with -ini: on the command line."),
 		FConsoleVariableDelegate::CreateStatic(&HandleBootVariableChanged), ECVF_SaveForNextBoot);
 	TAutoConsoleVariable<int32> CVarMaxLiveSpans(Key::MaxLiveSpans, Defaults.MaxLiveSpans,
-		TEXT("The spans online tracing records at once, from 0 to 65535; 0 installs no provider. Read once in StartupModule: set it in [ConsoleVariables] of the Engine ini, or with -ini: on servers and non-shipping clients; a hotfixed value applies at the next client boot, never on dedicated servers; a device profile sets it only if it applies before the module loads."),
+		TEXT("The spans online tracing records at once, from 0 to 65535; 0 installs no provider. Read once in StartupModule: set it in [ConsoleVariables] of the Engine ini, or with -ini: on servers and non-shipping clients; a hotfixed value applies at the next boot of a monolithic client, never on dedicated servers; a device profile sets it only if it applies before the module loads."),
 		FConsoleVariableDelegate::CreateStatic(&HandleBootVariableChanged), ECVF_SaveForNextBoot);
 	TAutoConsoleVariable<int32> CVarMaxAttributesPerSpan(Key::MaxAttributesPerSpan, Defaults.MaxAttributesPerSpan,
-		TEXT("The attributes one recorded span keeps, its events' attributes included, from 0 to 64. Read once in StartupModule: set it in [ConsoleVariables] of the Engine ini, or with -ini: on servers and non-shipping clients; a hotfixed value applies at the next client boot, never on dedicated servers."),
+		TEXT("The attributes one recorded span keeps, its events' attributes included, from 0 to 64. Read once in StartupModule: set it in [ConsoleVariables] of the Engine ini, or with -ini: on servers and non-shipping clients; a hotfixed value applies at the next boot of a monolithic client, never on dedicated servers."),
 		FConsoleVariableDelegate::CreateStatic(&HandleBootVariableChanged), ECVF_SaveForNextBoot);
 	TAutoConsoleVariable<int32> CVarMaxEventsPerSpan(Key::MaxEventsPerSpan, Defaults.MaxEventsPerSpan,
-		TEXT("The events one recorded span keeps, from 0 to 64. Read once in StartupModule: set it in [ConsoleVariables] of the Engine ini, or with -ini: on servers and non-shipping clients; a hotfixed value applies at the next client boot, never on dedicated servers."),
+		TEXT("The events one recorded span keeps, from 0 to 64. Read once in StartupModule: set it in [ConsoleVariables] of the Engine ini, or with -ini: on servers and non-shipping clients; a hotfixed value applies at the next boot of a monolithic client, never on dedicated servers."),
 		FConsoleVariableDelegate::CreateStatic(&HandleBootVariableChanged), ECVF_SaveForNextBoot);
 	TAutoConsoleVariable<int32> CVarMaxAttributesPerEvent(Key::MaxAttributesPerEvent, Defaults.MaxAttributesPerEvent,
-		TEXT("The attributes one event of a recorded span keeps, out of its span's, from 0 to 16. Read once in StartupModule: set it in [ConsoleVariables] of the Engine ini, or with -ini: on servers and non-shipping clients; a hotfixed value applies at the next client boot, never on dedicated servers."),
+		TEXT("The attributes one event of a recorded span keeps, out of its span's, from 0 to 16. Read once in StartupModule: set it in [ConsoleVariables] of the Engine ini, or with -ini: on servers and non-shipping clients; a hotfixed value applies at the next boot of a monolithic client, never on dedicated servers."),
 		FConsoleVariableDelegate::CreateStatic(&HandleBootVariableChanged), ECVF_SaveForNextBoot);
 	TAutoConsoleVariable<int32> CVarMaxValueBytesPerSpan(Key::MaxValueBytesPerSpan, Defaults.MaxValueBytesPerSpan,
-		TEXT("The bytes of string values one recorded span keeps, from 0 to 4096; a longer value is truncated and counted. Read once in StartupModule: set it in [ConsoleVariables] of the Engine ini, or with -ini: on servers and non-shipping clients; a hotfixed value applies at the next client boot, never on dedicated servers."),
+		TEXT("The bytes of string values one recorded span keeps, from 0 to 4096; a longer value is truncated and counted. Read once in StartupModule: set it in [ConsoleVariables] of the Engine ini, or with -ini: on servers and non-shipping clients; a hotfixed value applies at the next boot of a monolithic client, never on dedicated servers."),
 		FConsoleVariableDelegate::CreateStatic(&HandleBootVariableChanged), ECVF_SaveForNextBoot);
 	TAutoConsoleVariable<int32> CVarMaxSpanNames(Key::MaxSpanNames, Defaults.Registry.SpanNames.MaxEntries,
-		TEXT("Span names the trace name registry holds, from 1 to 65534. Read once in StartupModule: set it in [ConsoleVariables] of the Engine ini, or with -ini: on servers and non-shipping clients; a hotfixed value applies at the next client boot, never on dedicated servers."),
+		TEXT("Span names the trace name registry holds, from 1 to 65534. Read once in StartupModule: set it in [ConsoleVariables] of the Engine ini, or with -ini: on servers and non-shipping clients; a hotfixed value applies at the next boot of a monolithic client, never on dedicated servers."),
 		FConsoleVariableDelegate::CreateStatic(&HandleBootVariableChanged), ECVF_SaveForNextBoot);
 	TAutoConsoleVariable<int32> CVarMaxSpanNameBytes(Key::MaxSpanNameBytes, Defaults.Registry.SpanNames.MaxBytes,
-		TEXT("Bytes of span name text the trace name registry holds, from 1 to 1048576. Read once in StartupModule: set it in [ConsoleVariables] of the Engine ini, or with -ini: on servers and non-shipping clients; a hotfixed value applies at the next client boot, never on dedicated servers."),
+		TEXT("Bytes of span name text the trace name registry holds, from 1 to 1048576. Read once in StartupModule: set it in [ConsoleVariables] of the Engine ini, or with -ini: on servers and non-shipping clients; a hotfixed value applies at the next boot of a monolithic client, never on dedicated servers."),
 		FConsoleVariableDelegate::CreateStatic(&HandleBootVariableChanged), ECVF_SaveForNextBoot);
 	TAutoConsoleVariable<int32> CVarMaxEventNames(Key::MaxEventNames, Defaults.Registry.EventNames.MaxEntries,
-		TEXT("Event names the trace name registry holds, from 1 to 65534. Read once in StartupModule: set it in [ConsoleVariables] of the Engine ini, or with -ini: on servers and non-shipping clients; a hotfixed value applies at the next client boot, never on dedicated servers."),
+		TEXT("Event names the trace name registry holds, from 1 to 65534. Read once in StartupModule: set it in [ConsoleVariables] of the Engine ini, or with -ini: on servers and non-shipping clients; a hotfixed value applies at the next boot of a monolithic client, never on dedicated servers."),
 		FConsoleVariableDelegate::CreateStatic(&HandleBootVariableChanged), ECVF_SaveForNextBoot);
 	TAutoConsoleVariable<int32> CVarMaxEventNameBytes(Key::MaxEventNameBytes, Defaults.Registry.EventNames.MaxBytes,
-		TEXT("Bytes of event name text the trace name registry holds, from 1 to 1048576. Read once in StartupModule: set it in [ConsoleVariables] of the Engine ini, or with -ini: on servers and non-shipping clients; a hotfixed value applies at the next client boot, never on dedicated servers."),
+		TEXT("Bytes of event name text the trace name registry holds, from 1 to 1048576. Read once in StartupModule: set it in [ConsoleVariables] of the Engine ini, or with -ini: on servers and non-shipping clients; a hotfixed value applies at the next boot of a monolithic client, never on dedicated servers."),
 		FConsoleVariableDelegate::CreateStatic(&HandleBootVariableChanged), ECVF_SaveForNextBoot);
 	TAutoConsoleVariable<int32> CVarMaxAttributeKeys(Key::MaxAttributeKeys, Defaults.Registry.AttributeKeys.MaxEntries,
-		TEXT("Attribute keys the trace name registry holds, from 1 to 65534. Read once in StartupModule: set it in [ConsoleVariables] of the Engine ini, or with -ini: on servers and non-shipping clients; a hotfixed value applies at the next client boot, never on dedicated servers."),
+		TEXT("Attribute keys the trace name registry holds, from 1 to 65534. Read once in StartupModule: set it in [ConsoleVariables] of the Engine ini, or with -ini: on servers and non-shipping clients; a hotfixed value applies at the next boot of a monolithic client, never on dedicated servers."),
 		FConsoleVariableDelegate::CreateStatic(&HandleBootVariableChanged), ECVF_SaveForNextBoot);
 	TAutoConsoleVariable<int32> CVarMaxAttributeKeyBytes(Key::MaxAttributeKeyBytes, Defaults.Registry.AttributeKeys.MaxBytes,
-		TEXT("Bytes of attribute key text the trace name registry holds, from 1 to 1048576. Read once in StartupModule: set it in [ConsoleVariables] of the Engine ini, or with -ini: on servers and non-shipping clients; a hotfixed value applies at the next client boot, never on dedicated servers."),
+		TEXT("Bytes of attribute key text the trace name registry holds, from 1 to 1048576. Read once in StartupModule: set it in [ConsoleVariables] of the Engine ini, or with -ini: on servers and non-shipping clients; a hotfixed value applies at the next boot of a monolithic client, never on dedicated servers."),
 		FConsoleVariableDelegate::CreateStatic(&HandleBootVariableChanged), ECVF_SaveForNextBoot);
 	TAutoConsoleVariable<int32> CVarMaxErrorCodes(Key::MaxErrorCodes, Defaults.Registry.ErrorCodes.MaxEntries,
-		TEXT("Error codes the trace name registry holds, from 1 to 65534. Read once in StartupModule: set it in [ConsoleVariables] of the Engine ini, or with -ini: on servers and non-shipping clients; a hotfixed value applies at the next client boot, never on dedicated servers."),
+		TEXT("Error codes the trace name registry holds, from 1 to 65534. Read once in StartupModule: set it in [ConsoleVariables] of the Engine ini, or with -ini: on servers and non-shipping clients; a hotfixed value applies at the next boot of a monolithic client, never on dedicated servers."),
 		FConsoleVariableDelegate::CreateStatic(&HandleBootVariableChanged), ECVF_SaveForNextBoot);
 	TAutoConsoleVariable<int32> CVarMaxErrorCodeBytes(Key::MaxErrorCodeBytes, Defaults.Registry.ErrorCodes.MaxBytes,
-		TEXT("Bytes of error code text the trace name registry holds, from 1 to 1048576. Read once in StartupModule: set it in [ConsoleVariables] of the Engine ini, or with -ini: on servers and non-shipping clients; a hotfixed value applies at the next client boot, never on dedicated servers."),
+		TEXT("Bytes of error code text the trace name registry holds, from 1 to 1048576. Read once in StartupModule: set it in [ConsoleVariables] of the Engine ini, or with -ini: on servers and non-shipping clients; a hotfixed value applies at the next boot of a monolithic client, never on dedicated servers."),
 		FConsoleVariableDelegate::CreateStatic(&HandleBootVariableChanged), ECVF_SaveForNextBoot);
 	TAutoConsoleVariable<int32> CVarMaxScopeNames(Key::MaxScopeNames, Defaults.Registry.ScopeNames.MaxEntries,
-		TEXT("Scope names the trace name registry holds, from 1 to 65534. Read once in StartupModule: set it in [ConsoleVariables] of the Engine ini, or with -ini: on servers and non-shipping clients; a hotfixed value applies at the next client boot, never on dedicated servers."),
+		TEXT("Scope names the trace name registry holds, from 1 to 65534. Read once in StartupModule: set it in [ConsoleVariables] of the Engine ini, or with -ini: on servers and non-shipping clients; a hotfixed value applies at the next boot of a monolithic client, never on dedicated servers."),
 		FConsoleVariableDelegate::CreateStatic(&HandleBootVariableChanged), ECVF_SaveForNextBoot);
 	TAutoConsoleVariable<int32> CVarMaxScopeNameBytes(Key::MaxScopeNameBytes, Defaults.Registry.ScopeNames.MaxBytes,
-		TEXT("Bytes of scope name text the trace name registry holds, from 1 to 1048576. Read once in StartupModule: set it in [ConsoleVariables] of the Engine ini, or with -ini: on servers and non-shipping clients; a hotfixed value applies at the next client boot, never on dedicated servers."),
+		TEXT("Bytes of scope name text the trace name registry holds, from 1 to 1048576. Read once in StartupModule: set it in [ConsoleVariables] of the Engine ini, or with -ini: on servers and non-shipping clients; a hotfixed value applies at the next boot of a monolithic client, never on dedicated servers."),
 		FConsoleVariableDelegate::CreateStatic(&HandleBootVariableChanged), ECVF_SaveForNextBoot);
 	TAutoConsoleVariable<float> CVarSampleRate(Key::SampleRate, Defaults.SampleRate,
-		TEXT("The share of new traces online tracing samples, from 0 to 1, decided from each trace id; it also decides a trace continued from an untrusted peer. Read once in StartupModule: set it in [ConsoleVariables] of the Engine ini, or with -ini: on servers and non-shipping clients; a hotfixed value applies at the next client boot, never on dedicated servers."),
+		TEXT("The share of new traces online tracing samples, from 0 to 1, decided from each trace id; it also decides a trace continued from an untrusted peer. Read once in StartupModule: set it in [ConsoleVariables] of the Engine ini, or with -ini: on servers and non-shipping clients; a hotfixed value applies at the next boot of a monolithic client, never on dedicated servers."),
 		FConsoleVariableDelegate::CreateStatic(&HandleBootVariableChanged), ECVF_SaveForNextBoot);
 	TAutoConsoleVariable<float> CVarErrorKeepRate(Key::ErrorKeepRate, Defaults.ErrorKeepRate,
-		TEXT("The share of roots recorded unsampled whose trace online tracing keeps past normal eviction if it fails, from 0 to 1; a root is a span that starts this process's part of a trace, with no parent or a remote one. Read once in StartupModule: set it in [ConsoleVariables] of the Engine ini, or with -ini: on servers and non-shipping clients; a hotfixed value applies at the next client boot, never on dedicated servers."),
+		TEXT("The share of roots recorded unsampled whose trace the backlog spares, so online tracing still holds it if it fails, from 0 to 1; a root is a span that starts this process's part of a trace, with no parent or a remote one. Read once in StartupModule: set it in [ConsoleVariables] of the Engine ini, or with -ini: on servers and non-shipping clients; a hotfixed value applies at the next boot of a monolithic client, never on dedicated servers."),
 		FConsoleVariableDelegate::CreateStatic(&HandleBootVariableChanged), ECVF_SaveForNextBoot);
 	TAutoConsoleVariable<int32> CVarMaxKeptRootsPerSecond(Key::MaxKeptRootsPerSecond, Defaults.MaxKeptRootsPerSecond,
-		TEXT("The most roots per second whose trace online tracing keeps if it fails, from 0 to 1000; a root is a span that starts this process's part of a trace, with no parent or a remote one. Read once in StartupModule: set it in [ConsoleVariables] of the Engine ini, or with -ini: on servers and non-shipping clients; a hotfixed value applies at the next client boot, never on dedicated servers."),
+		TEXT("The most roots per second whose trace online tracing keeps if it fails, from 0 to 1000; a root is a span that starts this process's part of a trace, with no parent or a remote one. Read once in StartupModule: set it in [ConsoleVariables] of the Engine ini, or with -ini: on servers and non-shipping clients; a hotfixed value applies at the next boot of a monolithic client, never on dedicated servers."),
 		FConsoleVariableDelegate::CreateStatic(&HandleBootVariableChanged), ECVF_SaveForNextBoot);
 	TAutoConsoleVariable<int32> CVarMaxSampledRootsPerSecond(Key::MaxSampledRootsPerSecond, Defaults.MaxSampledRootsPerSecond,
-		TEXT("The most sampled decisions per second online tracing makes at roots and untrusted parents, from 0 to 100000, with a burst of one second's worth. Read once in StartupModule: set it in [ConsoleVariables] of the Engine ini, or with -ini: on servers and non-shipping clients; a hotfixed value applies at the next client boot, never on dedicated servers."),
+		TEXT("The most sampled decisions per second online tracing makes at roots and untrusted parents, from 0 to 100000, with a burst of one second's worth. Read once in StartupModule: set it in [ConsoleVariables] of the Engine ini, or with -ini: on servers and non-shipping clients; a hotfixed value applies at the next boot of a monolithic client, never on dedicated servers."),
 		FConsoleVariableDelegate::CreateStatic(&HandleBootVariableChanged), ECVF_SaveForNextBoot);
 	TAutoConsoleVariable<int32> CVarMaxRemoteSampledSpansPerSecond(Key::MaxRemoteSampledSpansPerSecond, Defaults.MaxRemoteSampledSpansPerSecond,
-		TEXT("The most spans per second that inherit a sampled bit from a trusted remote peer, from 0 to 100000, with a burst of one second's worth. Read once in StartupModule: set it in [ConsoleVariables] of the Engine ini, or with -ini: on servers and non-shipping clients; a hotfixed value applies at the next client boot, never on dedicated servers."),
+		TEXT("The most spans per second that inherit a sampled bit from a trusted remote peer, from 0 to 100000, with a burst of one second's worth. Read once in StartupModule: set it in [ConsoleVariables] of the Engine ini, or with -ini: on servers and non-shipping clients; a hotfixed value applies at the next boot of a monolithic client, never on dedicated servers."),
 		FConsoleVariableDelegate::CreateStatic(&HandleBootVariableChanged), ECVF_SaveForNextBoot);
 	TAutoConsoleVariable<int32> CVarReplayBufferBytes(Key::ReplayBufferBytes, Defaults.ReplayBufferBytes,
-		TEXT("The bytes of failure replay's ring of recent drained spans, from 0 to 1048576; 0, or too few bytes for 4 entries, makes no ring. Read once in StartupModule: set it in [ConsoleVariables] of the Engine ini, or with -ini: on servers and non-shipping clients; a hotfixed value applies at the next client boot, never on dedicated servers."),
+		TEXT("The bytes of failure replay's ring of recent drained spans, from 0 to 1048576; 0, or too few bytes for 4 entries, makes no ring. Read once in StartupModule: set it in [ConsoleVariables] of the Engine ini, or with -ini: on servers and non-shipping clients; a hotfixed value applies at the next boot of a monolithic client, never on dedicated servers."),
 		FConsoleVariableDelegate::CreateStatic(&HandleBootVariableChanged), ECVF_SaveForNextBoot);
 	TAutoConsoleVariable<int32> CVarReplayDepthPerScope(Key::ReplayDepthPerScope, Defaults.ReplayDepthPerScope,
-		TEXT("The most entries of one scope failure replay's ring holds unprotected, from 1 to 4096. Read once in StartupModule: set it in [ConsoleVariables] of the Engine ini, or with -ini: on servers and non-shipping clients; a hotfixed value applies at the next client boot, never on dedicated servers."),
+		TEXT("The most entries of one scope failure replay's ring holds unprotected, from 1 to 4096. Read once in StartupModule: set it in [ConsoleVariables] of the Engine ini, or with -ini: on servers and non-shipping clients; a hotfixed value applies at the next boot of a monolithic client, never on dedicated servers."),
 		FConsoleVariableDelegate::CreateStatic(&HandleBootVariableChanged), ECVF_SaveForNextBoot);
 
 	/** So a change reports as an integer: clamped first, as the boot read clamps it, with NaN as the range's lowest. */
@@ -212,24 +210,23 @@ namespace
 		});
 	}
 
-	/** One Warning when it changes Value, saying so when a used 0 disables tracing. */
-	void ClampCap(const TCHAR* const CapKey, int32& Value, const FTracingCapRange Range, const bool bZeroDisablesTracing = false)
+	/** Whether a cap clamped to 0 disables tracing. */
+	enum class EZeroCap : uint8
+	{
+		Allowed,
+		DisablesTracing,
+	};
+
+	/** One Warning when it changes Value. */
+	void ClampCap(const TCHAR* const CapKey, int32& Value, const FTracingCapRange Range, const EZeroCap ZeroCap = EZeroCap::Allowed)
 	{
 		const int32 Used = FMath::Clamp(Value, Range.Min, Range.Max);
 		if (Used == Value)
 		{
 			return;
 		}
-		if (bZeroDisablesTracing && Used == 0)
-		{
-			UE_ONLINE_TRACE_BOOTCONFIG_LOGFMT(Warning, "setting_out_of_range", "Key=[{key}], Given=[{given}], Used=[{used}], Min=[{min}], Max=[{max}], DisablesTracing=[true]",
-				CapKey, Value, Used, Range.Min, Range.Max);
-		}
-		else
-		{
-			UE_ONLINE_TRACE_BOOTCONFIG_LOGFMT(Warning, "setting_out_of_range", "Key=[{key}], Given=[{given}], Used=[{used}], Min=[{min}], Max=[{max}], DisablesTracing=[false]",
-				CapKey, Value, Used, Range.Min, Range.Max);
-		}
+		UE_ONLINE_TRACE_BOOTCONFIG_LOGFMT(Warning, "setting_out_of_range", "Key=[{key}], Given=[{given}], Used=[{used}], Min=[{min}], Max=[{max}], DisablesTracing=[{disables_tracing}]",
+			CapKey, Value, Used, Range.Min, Range.Max, ZeroCap == EZeroCap::DisablesTracing && Used == 0);
 		Value = Used;
 	}
 
@@ -241,8 +238,8 @@ namespace
 		{
 			return;
 		}
-		UE_ONLINE_TRACE_BOOTCONFIG_LOGFMT(Warning, "setting_out_of_range", "Key=[{key}], Given=[{given}], Used=[{used}], Min=[{min}], Max=[{max}], DisablesTracing=[false]",
-			RateKey, Rate, Used, Range.Min, Range.Max);
+		UE_ONLINE_TRACE_BOOTCONFIG_LOGFMT(Warning, "setting_out_of_range", "Key=[{key}], Given=[{given}], Used=[{used}], Min=[{min}], Max=[{max}], DisablesTracing=[{disables_tracing}]",
+			RateKey, Rate, Used, Range.Min, Range.Max, false);
 		Rate = Used;
 	}
 
@@ -282,17 +279,22 @@ FTracingBootConfig ReadTracingBootConfig()
 FTracingBootConfig SanitizeTracingBootConfig(const FTracingBootConfig& Given)
 {
 	FTracingBootConfig Config = Given;
-	ClampCap(Key::MaxLiveSpans, Config.MaxLiveSpans, FTracingBootConfig::LiveSpansRange, /*bZeroDisablesTracing*/ true);
+	ClampCap(Key::MaxLiveSpans, Config.MaxLiveSpans, FTracingBootConfig::LiveSpansRange, EZeroCap::DisablesTracing);
 	ClampCap(Key::MaxAttributesPerSpan, Config.MaxAttributesPerSpan, FTracingBootConfig::AttributesPerSpanRange);
 	ClampCap(Key::MaxEventsPerSpan, Config.MaxEventsPerSpan, FTracingBootConfig::EventsPerSpanRange);
-	ClampCap(Key::MaxAttributesPerEvent, Config.MaxAttributesPerEvent, FTracingBootConfig::AttributesPerEventRange);
 	ClampCap(Key::MaxValueBytesPerSpan, Config.MaxValueBytesPerSpan, FTracingBootConfig::ValueBytesPerSpanRange);
-	// An event's attributes are a share of its span's; an event with no attribute storage is valid.
-	if (Config.MaxAttributesPerEvent > Config.MaxAttributesPerSpan)
+	// An event's attributes are a share of its span's; an event with no attribute storage is valid. One line, giving
+	// the value used.
+	const int32 EventMax = FMath::Min(FTracingBootConfig::AttributesPerEventRange.Max, Config.MaxAttributesPerSpan);
+	if (Config.MaxAttributesPerEvent > EventMax && EventMax == Config.MaxAttributesPerSpan)
 	{
-		UE_ONLINE_TRACE_BOOTCONFIG_LOGFMT(Warning, "setting_above_span_cap", "Key=[{key}], Given=[{given}], Used=[{used}], Cap=[{cap}]",
-			Key::MaxAttributesPerEvent, Config.MaxAttributesPerEvent, Config.MaxAttributesPerSpan, Key::MaxAttributesPerSpan);
-		Config.MaxAttributesPerEvent = Config.MaxAttributesPerSpan;
+		UE_ONLINE_TRACE_BOOTCONFIG_LOGFMT(Warning, "setting_above_span_cap", "Key=[{key}], Given=[{given}], Used=[{used}], CapKey=[{cap_key}]",
+			Key::MaxAttributesPerEvent, Config.MaxAttributesPerEvent, EventMax, Key::MaxAttributesPerSpan);
+		Config.MaxAttributesPerEvent = EventMax;
+	}
+	else
+	{
+		ClampCap(Key::MaxAttributesPerEvent, Config.MaxAttributesPerEvent, FTracingBootConfig::AttributesPerEventRange);
 	}
 	ClampPartition(Key::MaxSpanNames, Key::MaxSpanNameBytes, Config.Registry.SpanNames);
 	ClampPartition(Key::MaxEventNames, Key::MaxEventNameBytes, Config.Registry.EventNames);
@@ -314,8 +316,8 @@ bool ApplyTracingReplayRingFloor(FTracingBootConfig& Config)
 	// Once the caps in Config are in effect: the ring's scope lists follow the scope-name cap.
 	if (Config.ReplayBufferBytes > 0 && FTracingReplayRing::GetNumEntries(Config) == 0)
 	{
-		UE_ONLINE_TRACE_BOOTCONFIG_LOGFMT(Warning, "replay_ring_too_small", "Key=[{key}], Given=[{given}], Used=[0], MinEntries=[{min_entries}]",
-			Key::ReplayBufferBytes, Config.ReplayBufferBytes, FTracingReplayRing::MinEntries);
+		UE_ONLINE_TRACE_BOOTCONFIG_LOGFMT(Warning, "replay_ring_too_small", "Key=[{key}], Given=[{given}], Used=[{used}], MinEntries=[{min_entries}]",
+			Key::ReplayBufferBytes, Config.ReplayBufferBytes, 0, FTracingReplayRing::MinEntries);
 		Config.ReplayBufferBytes = 0;
 		return true;
 	}

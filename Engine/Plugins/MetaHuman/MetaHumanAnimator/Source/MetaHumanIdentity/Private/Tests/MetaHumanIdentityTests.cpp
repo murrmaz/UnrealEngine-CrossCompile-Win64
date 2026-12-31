@@ -1,8 +1,18 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 // Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
 
+#include "HAL/FileManager.h"
+#include "Internationalization/Internationalization.h"
+#include "Internationalization/Text.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/Guid.h"
+#include "Misc/PackageName.h"
 #include "Misc/Paths.h"
+#include "Misc/ScopeExit.h"
+#include "UObject/Linker.h"
+#include "UObject/Package.h"
+#include "UObject/SavePackage.h"
+#include "UObject/StrongObjectPtr.h"
 
 #include "Animation/AnimBlueprintGeneratedClass.h"
 #include "Animation/AnimBlueprint.h"
@@ -27,6 +37,57 @@
 
 #if WITH_AUTOMATION_TESTS
 
+namespace UE::MetaHuman::Private
+{
+
+/** Saves a face with one pose to a temporary package and loads it again. Returns nullptr if the save or the load fails */
+static UMetaHumanIdentityPose* SaveAndReloadPose(EIdentityPoseType InPoseType, const FText& InPoseName)
+{
+	const FString PackageName = FString::Printf(TEXT("/Temp/MetaHumanIdentityPoseTest_%s"), *FGuid::NewGuid().ToString());
+	const FString PackageFilename = FPackageName::LongPackageNameToFilename(PackageName, FPackageName::GetAssetPackageExtension());
+
+	UPackage* Package = CreatePackage(*PackageName);
+	UMetaHumanIdentityFace* Face = NewObject<UMetaHumanIdentityFace>(Package, TEXT("Face"), RF_Public | RF_Standalone);
+	UMetaHumanIdentityPose* Pose = NewObject<UMetaHumanIdentityPose>(Face);
+	Face->AddPoseOfType(InPoseType, Pose);
+	Pose->PoseName = InPoseName;
+
+	ON_SCOPE_EXIT
+	{
+		IFileManager::Get().Delete(*PackageFilename, /*RequireExists*/ false, /*EvenReadOnly*/ true, /*Quiet*/ true);
+	};
+
+	FSavePackageArgs SaveArgs;
+	SaveArgs.TopLevelFlags = RF_Public | RF_Standalone;
+	const bool bSaved = UPackage::SavePackage(Package, Face, *PackageFilename, SaveArgs);
+
+	// Release the name so that the load reads the file and does not return the package in memory
+	ResetLoaders(Package);
+	Face->ClearFlags(RF_Public | RF_Standalone);
+	Package->Rename(*MakeUniqueObjectName(nullptr, UPackage::StaticClass(), TEXT("/Temp/MetaHumanIdentityPoseTest_Old")).ToString(), nullptr, REN_DontCreateRedirectors | REN_NonTransactional | REN_DoNotDirty);
+
+	if (!bSaved)
+	{
+		return nullptr;
+	}
+
+	UPackage* LoadedPackage = LoadPackage(nullptr, *PackageName, LOAD_None);
+	UMetaHumanIdentityFace* LoadedFace = LoadedPackage ? FindObject<UMetaHumanIdentityFace>(LoadedPackage, TEXT("Face")) : nullptr;
+	if (LoadedPackage)
+	{
+		// Close the file so that it can be deleted, and let garbage collection remove the face after the test
+		ResetLoaders(LoadedPackage);
+	}
+	if (!LoadedFace || LoadedFace == Face)
+	{
+		return nullptr;
+	}
+	LoadedFace->ClearFlags(RF_Public | RF_Standalone);
+	return LoadedFace->FindPoseByType(InPoseType);
+}
+
+}
+
 IMPLEMENT_COMPLEX_AUTOMATION_TEST(FMetaHumanIdentityTest, "MetaHuman.Identity", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMetaHumanIdentityTemplate2MHTest, "MetaHuman.Identity.Template to MH", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
@@ -36,6 +97,8 @@ void FMetaHumanIdentityTest::GetTests(TArray<FString>& OutBeautifiedNames, TArra
 
 	Tests.Add("Pose");
 	Tests.Add("Face");
+	Tests.Add("PoseName");
+	Tests.Add("PoseIcon");
 
 	for (const FString& Test : Tests)
 	{
@@ -116,6 +179,70 @@ bool FMetaHumanIdentityTest::RunTest(const FString& InTestCommand)
 		PromotedFrame->bIsFrontView = true;
 
 		UTEST_TRUE("Should be able to conform with a frame set as the front view", Face->CanConform());
+	}
+	else if (InTestCommand == "PoseName")
+	{
+		const TPair<EIdentityPoseType, FString> ExpectedKeys[] =
+		{
+			{ EIdentityPoseType::Neutral, TEXT("NeutralPoseName") },
+			{ EIdentityPoseType::Teeth, TEXT("TeethPoseName") },
+			{ EIdentityPoseType::Custom, TEXT("CustomPoseName") },
+		};
+		const FTextKey ExpectedNamespace = TEXT("MetaHumanIdentityPose");
+
+		for (const TPair<EIdentityPoseType, FString>& Expected : ExpectedKeys)
+		{
+			const FString TypeName = UMetaHumanIdentityPose::PoseTypeAsString(Expected.Key);
+			const FTextId ExpectedId(ExpectedNamespace, Expected.Value);
+
+			TStrongObjectPtr<UMetaHumanIdentityFace> Face(NewObject<UMetaHumanIdentityFace>());
+			UMetaHumanIdentityPose* NewPose = NewObject<UMetaHumanIdentityPose>(Face.Get());
+			Face->AddPoseOfType(Expected.Key, NewPose);
+			TestTrue(FString::Printf(TEXT("New %s pose has a localizable name"), *TypeName), FTextInspector::GetTextId(NewPose->PoseName) == ExpectedId);
+
+			TStrongObjectPtr<UMetaHumanIdentityPose> LoadedPose(UE::MetaHuman::Private::SaveAndReloadPose(Expected.Key, NewPose->PoseName));
+			if (TestNotNull(FString::Printf(TEXT("%s pose loads"), *TypeName), LoadedPose.Get()))
+			{
+				TestTrue(FString::Printf(TEXT("Loaded %s pose keeps its localization key"), *TypeName), FTextInspector::GetTextId(LoadedPose->PoseName) == ExpectedId);
+			}
+		}
+
+		TStrongObjectPtr<UMetaHumanIdentityPose> OldPose(UE::MetaHuman::Private::SaveAndReloadPose(EIdentityPoseType::Neutral, FText::FromString(TEXT("Neutral Pose"))));
+		if (TestNotNull(TEXT("Pose with a name that has no key loads"), OldPose.Get()))
+		{
+			TestTrue(TEXT("Load gives a localizable name to an old Neutral pose"), FTextInspector::GetTextId(OldPose->PoseName) == FTextId(ExpectedNamespace, TEXT("NeutralPoseName")));
+		}
+
+		TestEqual(TEXT("A type without a default name gets an untranslated name"), UMetaHumanIdentityPose::GetDefaultPoseName(EIdentityPoseType::Invalid).ToString(), FString(TEXT("Invalid Pose")));
+
+		const FString UserName = TEXT("My Pose");
+		TStrongObjectPtr<UMetaHumanIdentityPose> UserPose(UE::MetaHuman::Private::SaveAndReloadPose(EIdentityPoseType::Custom, FText::FromString(UserName)));
+		if (TestNotNull(TEXT("Custom pose with a user name loads"), UserPose.Get()))
+		{
+			TestEqual(TEXT("Load does not change the name of a custom pose"), FTextInspector::GetSourceStringRef(UserPose->PoseName), UserName);
+		}
+	}
+	else if (InTestCommand == "PoseIcon")
+	{
+#if ENABLE_LOC_TESTING
+		FInternationalization::FCultureStateSnapshot CultureState;
+		FInternationalization::Get().BackupCultureState(CultureState);
+		ON_SCOPE_EXIT
+		{
+			FInternationalization::Get().RestoreCultureState(CultureState);
+		};
+
+		// This culture changes all localizable text, which includes enum display names that have no translation
+		UTEST_TRUE("Test culture is set", FInternationalization::Get().SetCurrentLanguageAndLocale(TEXT("LEET")));
+		UTEST_NOT_EQUAL("Enum display names are different in the test culture", StaticEnum<EIdentityPoseType>()->GetDisplayNameTextByValue(static_cast<int64>(EIdentityPoseType::Neutral)).ToString(), FString(TEXT("Neutral")));
+
+		for (const EIdentityPoseType PoseType : { EIdentityPoseType::Neutral, EIdentityPoseType::Teeth, EIdentityPoseType::Custom })
+		{
+			TStrongObjectPtr<UMetaHumanIdentityPose> Pose(NewObject<UMetaHumanIdentityPose>());
+			Pose->PoseType = PoseType;
+			TestNotNull(FString::Printf(TEXT("%s pose has an icon"), *UMetaHumanIdentityPose::PoseTypeAsString(PoseType)), Pose->GetPoseIcon().GetOptionalIcon());
+		}
+#endif
 	}
 	else
 	{

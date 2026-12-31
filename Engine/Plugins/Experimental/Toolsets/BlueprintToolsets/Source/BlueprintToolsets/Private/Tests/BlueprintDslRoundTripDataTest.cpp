@@ -2080,7 +2080,8 @@ void FBlueprintDslRoundTripDataSpec::Define()
 		// The call carries no development-only metadata, so a fresh one is Enabled.
 		const auto FirstCall = [](UBlueprint& Blueprint) -> UEdGraphNode*
 		{
-			UEdGraphNode* const* Found = Nodes(Blueprint).FindByPredicate([](UEdGraphNode* Node) { return Node->IsA<UK2Node_CallFunction>(); });
+			const TArray<UEdGraphNode*> All = Nodes(Blueprint);
+			UEdGraphNode* const* Found = All.FindByPredicate([](UEdGraphNode* Node) { return Node->IsA<UK2Node_CallFunction>(); });
 			return Found ? *Found : nullptr;
 		};
 		const FString PlainDoc = TEXT(
@@ -2236,7 +2237,8 @@ void FBlueprintDslRoundTripDataSpec::Define()
 			}
 			const auto FindBreak = [](UBlueprint& InBlueprint) -> UEdGraphNode*
 			{
-				UEdGraphNode* const* Found = Nodes(InBlueprint).FindByPredicate([](UEdGraphNode* Node) { return Node->IsA<UK2Node_BreakStruct>(); });
+				const TArray<UEdGraphNode*> All = Nodes(InBlueprint);
+				UEdGraphNode* const* Found = All.FindByPredicate([](UEdGraphNode* Node) { return Node->IsA<UK2Node_BreakStruct>(); });
 				return Found ? *Found : nullptr;
 			};
 			UEdGraphNode* Break = FindBreak(*Blueprint);
@@ -2287,7 +2289,8 @@ void FBlueprintDslRoundTripDataSpec::Define()
 			}
 			const auto FindBreakVector = [](UBlueprint& InBlueprint) -> UEdGraphNode*
 			{
-				UEdGraphNode* const* Found = Nodes(InBlueprint).FindByPredicate([](UEdGraphNode* Node)
+				const TArray<UEdGraphNode*> All = Nodes(InBlueprint);
+				UEdGraphNode* const* Found = All.FindByPredicate([](UEdGraphNode* Node)
 				{
 					const UK2Node_CallFunction* Call = Cast<UK2Node_CallFunction>(Node);
 					return Call && Call->GetFunctionName() == FName(TEXT("BreakVector"));

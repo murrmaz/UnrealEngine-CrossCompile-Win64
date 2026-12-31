@@ -3,6 +3,7 @@
 
 #include "Online/Trace/TracingReplay.h"
 
+#include "Algo/BinarySearch.h"
 #include "Algo/Sort.h"
 #include "CoreGlobals.h"
 #include "HAL/PlatformProcess.h"
@@ -17,6 +18,7 @@
 #include "Online/Trace/TracingDrainer.h"
 #include "Online/Trace/TracingPackedSpan.h"
 #include "Online/Trace/TracingProvider.h"
+#include "Online/Trace/TracingRedactor.h"
 #include "Online/Trace/TracingResource.h"
 #include "Online/Trace/TracingReplayRing.h"
 #include "Online/Trace/TracingSpanFormat.h"
@@ -46,7 +48,7 @@ namespace
 	/** So replay copies no more open spans than MaxBytes could hold. */
 	constexpr int32 MinRecordLineBytes = 128 + RecordLineText + LogLineAllowance;
 
-	/** Then it writes the ring alone. */
+	/** How long replay waits for the drain lock before writing only the ring. */
 	constexpr double DrainLockWaitSeconds = 0.1;
 
 	/** A copy made under the drain lock, and its record once formatted. */
@@ -74,10 +76,35 @@ namespace
 		return FMemory::Memcmp(A.GetBytes().GetData(), B.GetBytes().GetData(), FTraceId::NumBytes) < 0;
 	}
 
-	/** As the closing line says it. */
-	const TCHAR* GetDrainText(const bool bShutDown, const bool bSkipped)
+	/** Removes the entries of the sorted RefusedTraces from Copies, and returns how many it removed. */
+	int32 RemoveRefusedCopies(TArray<uint8>& Copies, const int32 EntryBytes, const TConstArrayView<FTraceId> RefusedTraces)
 	{
-		return bShutDown ? TEXT("SkippedShutDown") : bSkipped ? TEXT("SkippedBusy") : TEXT("Ran");
+		if (RefusedTraces.IsEmpty())
+		{
+			return 0;
+		}
+		int32 KeptBytes = 0;
+		for (int32 Offset = 0; Offset < Copies.Num(); Offset += EntryBytes)
+		{
+			if (Algo::BinarySearch(RefusedTraces, FPackedSpanLayout::GetHeader(Copies.GetData() + Offset).TraceId, IsBefore) == INDEX_NONE)
+			{
+				if (KeptBytes != Offset)
+				{
+					FMemory::Memmove(Copies.GetData() + KeptBytes, Copies.GetData() + Offset, EntryBytes);
+				}
+				KeptBytes += EntryBytes;
+			}
+		}
+		const int32 NumRemoved = (Copies.Num() - KeptBytes) / EntryBytes;
+		// Their values may hold personal data, and the scope exit zeroes only up to Num.
+		FMemory::Memzero(Copies.GetData() + KeptBytes, Copies.Num() - KeptBytes);
+		Copies.SetNum(KeptBytes, EAllowShrinking::No);
+		return NumRemoved;
+	}
+
+	const ANSICHAR* GetDrainText(const bool bNoDrain, const bool bSkipped)
+	{
+		return bNoDrain ? "SkippedShutDown" : bSkipped ? "SkippedBusy" : "Ran";
 	}
 }
 
@@ -129,9 +156,13 @@ FTracingReplayResult FTracingProvider::FlushFailureReplay(const FTracingReplayFi
 		bReplaying.store(false, std::memory_order_release);
 	};
 	Counters.AddShared<ETracingDrainCounter::ReplayCalls>();
-	if (!Result.bSchemaReady)
+	// Capped so the record text, the budget and one record more, stays within int32.
+	const int64 Budget = FMath::Min<int64>(static_cast<int64>(MaxBytes) - 2 * FrameLineBytes, MAX_int32 - 2 * static_cast<int64>(GetTracingRecordBufferBytes(Config.Boot)));
+	if (Budget < 0)
 	{
-		Counters.AddShared<ETracingDrainCounter::ReplayBeforeSchema>();
+		Result.bMaxBytesTooSmall = true;
+		UE_ONLINE_TRACE_REPLAY_LOGFMT(Warning, "refused_max_bytes_too_small", "MaxBytes=[{max_bytes}], MinBytes=[{min_bytes}]", MaxBytes, 2 * FrameLineBytes);
+		return Result;
 	}
 #if UE_ONLINE_TRACING_TEST_SEAMS
 	if (ReplayHook)
@@ -143,12 +174,16 @@ FTracingReplayResult FTracingProvider::FlushFailureReplay(const FTracingReplayFi
 	// Made before any lock is taken, no more than MaxBytes could hold.
 	const FPackedSpanLayout Layout(Config.Boot);
 	const int32 EntryBytes = Layout.GetEntryBytes();
-	const int64 Budget = static_cast<int64>(MaxBytes) - 2 * FrameLineBytes;
 	const int32 MaxSpanCopies = static_cast<int32>(FMath::Clamp<int64>(Budget / MinRecordLineBytes + 1, 0, Pool->GetNumSlots()));
+	const ERingSelection Selection = Filter.Traces == FTracingReplayFilter::ETraces::All ? ERingSelection::All : ERingSelection::Protected;
+	// Protected entries never pass the ring's protected share, so a default replay reserves only that.
 	TArray<uint8> RingCopies;
-	RingCopies.Reserve(Ring ? Ring->GetNumEntries() * EntryBytes : 0);
+	RingCopies.Reserve(Ring ? (Selection == ERingSelection::All ? Ring->GetNumEntries() : Ring->GetMaxProtectedEntries()) * EntryBytes : 0);
 	TArray<uint8> SpanCopies;
 	SpanCopies.Reserve(MaxSpanCopies * EntryBytes);
+	// A trace with an open span past MaxSpanCopies is left out whole. One per slot at most, so it never grows.
+	TArray<FTraceId> RefusedTraces;
+	RefusedTraces.Reserve(static_cast<int32>(Pool->GetNumSlots()));
 	TArray<ANSICHAR> Text;
 	ON_SCOPE_EXIT
 	{
@@ -157,9 +192,11 @@ FTracingReplayResult FTracingProvider::FlushFailureReplay(const FTracingReplayFi
 		FMemory::Memzero(SpanCopies.GetData(), SpanCopies.Num());
 		FMemory::Memzero(Text.GetData(), Text.Num());
 	};
-	const ERingSelection Selection = Filter.Traces == FTracingReplayFilter::ETraces::All ? ERingSelection::All : ERingSelection::Protected;
-	const auto CopyRing = [this, Selection, &Filter, &RingCopies]()
+	// Read with the copies, under the drain lock when it is taken, so both come from one moment.
+	const FTracingResource* Effective = nullptr;
+	const auto CopyRing = [this, Selection, &Filter, &RingCopies, &Effective]()
 	{
+		Effective = GetEffectiveResource();
 		if (Ring)
 		{
 			Ring->CopyEntries(Selection, Filter.TraceIds, RingCopies);
@@ -167,13 +204,14 @@ FTracingReplayResult FTracingProvider::FlushFailureReplay(const FTracingReplayFi
 	};
 
 	// One hold of the drain lock, so each span is seen once; the ring alone once shut down or past the wait.
+	// A stop that abandons the drainer then latches shutdown, so either reads as shut down.
 	const bool bNoDrain = IsShutDown() || Drainer->IsAbandoned();
 	bool bViewed = false;
 	if (!bNoDrain)
 	{
 		const TFunction<void(FTracingNetModeTable&)> CopyNetModes = [this](FTracingNetModeTable& Out) { CopyPlayInEditorNetModes(Out); };
 		FTracingNetModeCache NetModeCache(CopyNetModes);
-		bViewed = Pool->ReplayView(DrainLockWaitSeconds, [this, &Filter, &SpanCopies, EntryBytes, &Result](const FTraceId& TraceId)
+		bViewed = Pool->ReplayView(DrainLockWaitSeconds, [this, &Filter, &SpanCopies, &RefusedTraces, EntryBytes, MaxSpanCopies, &Result](const FTraceId& TraceId)
 		{
 			if (!Filter.TraceIds.IsEmpty() && !Filter.TraceIds.Contains(TraceId))
 			{
@@ -185,8 +223,12 @@ FTracingReplayResult FTracingProvider::FlushFailureReplay(const FTracingReplayFi
 			{
 				return false;
 			}
-			if (SpanCopies.Max() - SpanCopies.Num() < EntryBytes)
+			if (SpanCopies.Num() / EntryBytes >= MaxSpanCopies)
 			{
+				// Full from here on, so every later trace is left out whole, its copies too once the drain lock is released.
+				// Slots are seen in slot order and a span's times only after this choice, so which trace is left out does
+				// not follow recency.
+				RefusedTraces.Add(TraceId);
 				++Result.NumLeftOut;
 				return false;
 			}
@@ -207,6 +249,21 @@ FTracingReplayResult FTracingProvider::FlushFailureReplay(const FTracingReplayFi
 		Counters.AddShared<ETracingDrainCounter::ReplayDrainSkipped>();
 		CopyRing();
 	}
+	// Sorted, and their copies removed in one pass, out of the drain lock.
+	Algo::Sort(RefusedTraces, IsBefore);
+	Result.NumLeftOut += RemoveRefusedCopies(SpanCopies, EntryBytes, RefusedTraces);
+
+	Result.bSchemaReady = IsSchemaReady();
+	if (!Result.bSchemaReady)
+	{
+		Counters.AddShared<ETracingDrainCounter::ReplayBeforeSchema>();
+	}
+	// Redacted after the schema is read, so a replay that reports it ready writes nothing the schema drops.
+	FTracingResource Resource;
+	if (Effective)
+	{
+		Redactor->RedactResource(ETracingSink::Log, *Effective, Resource);
+	}
 
 	// From here on only the copies are read.
 	TArray<FReplayItem> Items;
@@ -223,15 +280,9 @@ FTracingReplayResult FTracingProvider::FlushFailureReplay(const FTracingReplayFi
 			Item.EndUnixNanoseconds = Header.EndUnixNanoseconds;
 		}
 	}
-	if (Budget < 0)
-	{
-		Result.bMaxBytesTooSmall = true;
-		Result.NumLeftOut += Items.Num();
-		Counters.AddShared<ETracingDrainCounter::ReplayLeftOut>(static_cast<uint64>(Result.NumLeftOut));
-		return Result;
-	}
 
-	// Grouped by trace, each in start order; the newest trace is chosen first.
+	// Grouped by trace, each in start order; the newest trace is chosen first. An open span ends when it is copied, so
+	// open traces rank in slot order.
 	Algo::Sort(Items, [](const FReplayItem& A, const FReplayItem& B)
 	{
 		if (A.TraceId != B.TraceId)
@@ -259,21 +310,31 @@ FTracingReplayResult FTracingProvider::FlushFailureReplay(const FTracingReplayFi
 	int32 Used = 0;
 	int64 Planned = 0;
 	int32 ResourceLength = 0;
-	if (const FTracingResource* const Resource = GetResource(ETracingSink::Log))
+	if (Effective)
 	{
 		const int64 Room = FMath::Min<int64>(RecordBufferBytes, Budget - ResourceLineText - LogLineAllowance);
 		if (Room > 0)
 		{
 			FTracingRecordOutcome Outcome;
-			ResourceLength = WriteTracingResourceRecord(*Resource, Text.GetData(), static_cast<int32>(Room), Outcome);
+			ResourceLength = WriteTracingResourceRecord(Resource, Text.GetData(), static_cast<int32>(Room), Outcome);
 			Result.NumCut += Outcome.bCut ? 1 : 0;
 			Used = ResourceLength;
 			Planned = ResourceLength + ResourceLineText + LogLineAllowance;
+		}
+		else
+		{
+			// No room for any of it: cut to nothing.
+			++Result.NumCut;
 		}
 	}
 	const bool bWithValues = Result.bSchemaReady;
 	for (FReplayTrace& Trace : Traces)
 	{
+		if (Algo::BinarySearch(RefusedTraces, Items[Trace.First].TraceId, IsBefore) != INDEX_NONE)
+		{
+			Result.NumLeftOut += Trace.Num;
+			continue;
+		}
 		const int32 TraceStart = Used;
 		int64 TraceBytes = 0;
 		int32 NumCut = 0;
@@ -304,7 +365,8 @@ FTracingReplayResult FTracingProvider::FlushFailureReplay(const FTracingReplayFi
 	UE_ONLINE_TRACE_REPLAY_LOGFMT(Log, "started", "Traces=[{traces}], Spans=[{spans}], MaxBytes=[{max_bytes}], SchemaReady=[{schema_ready}]",
 		Traces.Num(), Items.Num(), MaxBytes, Result.bSchemaReady);
 	Result.NumBytes = FrameLineBytes;
-	if (ResourceLength > 0)
+	// Each line tests Log again: a line the category drops is not counted as written.
+	if (ResourceLength > 0 && UE_LOG_ACTIVE(LogOnlineTracing, Log))
 	{
 		UE_ONLINE_TRACE_REPLAY_LOGFMT(Log, "resource_record", "{record}", FAnsiStringView(Text.GetData(), ResourceLength));
 		Result.NumBytes += ResourceLength + ResourceLineText + LogLineAllowance;
@@ -318,6 +380,11 @@ FTracingReplayResult FTracingProvider::FlushFailureReplay(const FTracingReplayFi
 		}
 		for (int32 Index = Trace.First; Index < Trace.First + Trace.Num; ++Index)
 		{
+			if (!UE_LOG_ACTIVE(LogOnlineTracing, Log))
+			{
+				++Result.NumLeftOut;
+				continue;
+			}
 			const FReplayItem& Item = Items[Index];
 			const FPackedSpanHeader& Header = FPackedSpanLayout::GetHeader(Item.Entry);
 			const FTraceLogIds Ids(FSpanContext(Header.TraceId, Header.SpanId, ETraceFlags::None));
@@ -332,7 +399,8 @@ FTracingReplayResult FTracingProvider::FlushFailureReplay(const FTracingReplayFi
 	Result.NumBytes += FrameLineBytes;
 	UE_ONLINE_TRACE_REPLAY_LOGFMT(Log, "ended", "Spans=[{spans}], OpenSpans=[{open_spans}], Bytes=[{bytes}], LeftOut=[{left_out}], Cut=[{cut}], Drain=[{drain}]",
 		Result.NumSpans, Result.NumOpenSpans, Result.NumBytes, Result.NumLeftOut, Result.NumCut, GetDrainText(bNoDrain, Result.bDrainSkipped));
-	// So the lines are in the log before the caller captures it.
+	// So the lines are in the log before the caller captures it; during a crash only the crashing thread's flush
+	// writes.
 	GLog->Flush();
 
 	Counters.AddShared<ETracingDrainCounter::ReplaySpans>(static_cast<uint64>(Result.NumSpans));

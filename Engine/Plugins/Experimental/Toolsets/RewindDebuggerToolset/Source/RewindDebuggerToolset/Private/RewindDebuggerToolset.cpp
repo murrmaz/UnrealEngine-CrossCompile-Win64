@@ -21,8 +21,10 @@
 #include "Editor.h"
 #include "LevelEditor.h"
 #include "Subsystems/SubsystemCollection.h"
+#include "ToolsetRegistry/ObjectAccess.h"
 #include "ToolsetRegistry/ToolsetRegistrySubsystem.h"
 #include "ToolsetRegistry/UToolsetRegistry.h"
+#include "UObject/UObjectGlobals.h"
 
 // GameplayInsights
 #include "IGameplayProvider.h"
@@ -1110,6 +1112,13 @@ FString URewindDebuggerToolset::GetTraceEventDetails(const FString& Source, cons
 	{
 		UE_LOGF(LogRewindDebuggerToolset, Log, "GetTraceEventDetails: GameplayProvider not available");
 		Root->SetStringField(TEXT("Error"), TEXT("GameplayProvider not available."));
+		return SerializeJsonObject(Root);
+	}
+
+	// Decoders resolve the traced objects' classes, which finds objects.
+	if (!UE::IsFindObjectAllowed())
+	{
+		Root->SetStringField(TEXT("Error"), UE::ToolsetRegistry::MakeUnsafeReadError(FString::Printf(TEXT("Trace event %s"), *EventIdString), TEXT("decoded")));
 		return SerializeJsonObject(Root);
 	}
 

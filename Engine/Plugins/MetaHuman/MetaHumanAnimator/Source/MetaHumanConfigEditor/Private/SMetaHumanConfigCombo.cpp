@@ -5,8 +5,23 @@
 #include "DetailLayoutBuilder.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "AssetRegistry/AssetData.h"
+#include "CoreGlobals.h"
 
+namespace UE::MetaHuman::Private
+{
 
+static FText GetConfigLabel(const FAssetData& InConfig)
+{
+	if (InConfig.AssetName.IsNone())
+	{
+		return FCoreTexts::Get().None;
+	}
+
+	// Asset names are identifiers, so they stay the same in all languages
+	return FText::AsCultureInvariant(InConfig.AssetName.ToString());
+}
+
+}
 
 void SMetaHumanConfigCombo::Construct(const FArguments& InArgs, EMetaHumanConfigType InMetaHumanConfigType, TObjectPtr<UObject> InPropertyOwner, TSharedPtr<IPropertyHandle> InProperty)
 {
@@ -54,7 +69,7 @@ void SMetaHumanConfigCombo::Construct(const FArguments& InArgs, EMetaHumanConfig
 
 TSharedRef<SWidget> SMetaHumanConfigCombo::MakeWidgetForOption(FComboItemType InOption)
 {
-	return SNew(STextBlock).Text(FText::FromString(InOption->AssetName.ToString()));
+	return SNew(STextBlock).Text(UE::MetaHuman::Private::GetConfigLabel(*InOption));
 }
 
 void SMetaHumanConfigCombo::OnSelectionChanged(FComboItemType InNewValue, ESelectInfo::Type)
@@ -71,7 +86,7 @@ FText SMetaHumanConfigCombo::GetCurrentItemLabel() const
 {
 	FAssetData AssetData;
 	Property->GetValue(AssetData);
-	return FText::FromString(AssetData.AssetName.ToString());
+	return UE::MetaHuman::Private::GetConfigLabel(AssetData);
 }
 
 bool SMetaHumanConfigCombo::IsEnabled() const

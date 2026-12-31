@@ -16,6 +16,7 @@
 #include "Online/Trace/TraceProvider.h"
 #include "Online/Trace/TraceScope.h"
 #include "Online/Trace/TraceTypes.h"
+#include "SpanTestUtils.h"
 #include "TestDeclarations.h"
 #include "TestHarness.h"
 #include "Templates/Function.h"
@@ -43,6 +44,28 @@ static_assert(FSpanName("Has space").GetLiteral().Len() == 9);
 // whichever code made it first, so two processes could name one span differently.
 static_assert(!std::is_constructible_v<FSpanName, FName>);
 static_assert(!std::is_constructible_v<FSpanName, const FName&>);
+
+// An error code leaves the process too, so it is a literal as well: never a layer's message or a server's text.
+static_assert(FTraceErrorCode("http.no_response").GetLiteral().Len() == 16);
+static_assert(!std::is_constructible_v<FTraceErrorCode, FAnsiStringView>);
+static_assert(!std::is_constructible_v<FTraceErrorCode, const ANSICHAR*>);
+static_assert(!std::is_constructible_v<FTraceErrorCode, FName>);
+
+// A declared key may not take the name the span status writes, in any case.
+static_assert(Private::IsReservedAttributeKeyName("error.type", 10));
+static_assert(Private::IsReservedAttributeKeyName("Error.TYPE", 10));
+static_assert(!Private::IsReservedAttributeKeyName("error.types", 11));
+static_assert(!Private::IsReservedAttributeKeyName("error_type", 10));
+
+// An integer is accepted by its type, not its size, so a write compiles alike on every target: unsigned long is 32
+// bits on some targets and 64 on others, so it is refused on all of them.
+static_assert(!CAttributeValueOf<unsigned long, EAttributeType::Int64>);
+static_assert(!CAttributeValueOf<unsigned long long, EAttributeType::Int64>);
+static_assert(!CAttributeValueOf<unsigned long, EAttributeType::Double>);
+static_assert(CAttributeValueOf<unsigned int, EAttributeType::Int64>);
+static_assert(CAttributeValueOf<unsigned short, EAttributeType::Int64>);
+static_assert(CAttributeValueOf<long, EAttributeType::Int64>);
+static_assert(CAttributeValueOf<long long, EAttributeType::Int64>);
 
 // Scope names use only letters, digits, '.', '_' and '-', so each can name a configuration section.
 static_assert(FTraceScope("Scope.With_All-Allowed.Characters09").GetName().Len() == 35);
@@ -252,11 +275,47 @@ TEST_CASE("FTraceScope - registering a scope twice is refused and leaves the lis
 	CHECK(Private::CountRegistrations(Scope) == 1);
 }
 
-TEST_CASE("FTraceScope - a scope named like a listed one is reported and still listed", "[OnlineTracing][Scope]")
+TEST_CASE("FTraceScope - unregistering a scope disables it", "[OnlineTracing][Scope]")
+{
+	Test::FFakeTraceProvider Provider;
+	FTraceScope Scope("OnlineTracing.UnregisterDisables");
+	{
+		const Private::FTraceScopeRegistration Registration(Scope);
+		Provider.EnableScope(Scope);
+		REQUIRE(Scope.IsEnabled());
+	}
+	CHECK_FALSE(Scope.IsEnabled());
+	CHECK(Private::CountRegistrations(Scope) == 0);
+}
+
+TEST_CASE("FTraceScope - a refused registration is reported once the registry lock is released", "[OnlineTracing][Scope][Threads]")
+{
+	FTraceScope Scope("OnlineTracing.ReportedUnlocked");
+	const Private::FTraceScopeRegistration First(Scope);
+	int32 NumListedInHandler = -1;
+#if !UE_BUILD_SHIPPING
+	// The ensure is expected, and a handled ensure still stops an attached debugger.
+	const TGuardValue<bool> IgnoreDebugger(GIgnoreDebugger, true);
+#endif
+	// On another thread, so a report raised under the lock stops the run instead of hanging it.
+	TestUtils::RunOnOtherThread([&Scope, &NumListedInHandler]()
+	{
+		ResetEnsureState();
+		FEnsureScope Ensures([&Scope, &NumListedInHandler](const FEnsureHandlerArgs& Args)
+		{
+			NumListedInHandler = Private::CountRegistrations(Scope);
+			return true;
+		});
+		const Private::FTraceScopeRegistration Second(Scope);
+	});
+	CHECK(NumListedInHandler == (DO_ENSURE ? 1 : -1));
+}
+
+TEST_CASE("FTraceScope - a scope named like a listed one, in any case, is reported and listed as a second scope", "[OnlineTracing][Scope]")
 {
 	FTraceScope First("OnlineTracing.SameName");
 	FTraceScope Second("OnlineTracing.SameName");
-	// Configuration sections ignore case, so a name that differs only in case is the same name.
+	// Configuration sections ignore case, so a case variant is reported too, and is still a second scope.
 	FTraceScope OtherCase("OnlineTracing.samename");
 	const Private::FTraceScopeRegistration FirstRegistration(First);
 

@@ -7,9 +7,12 @@
 #include "Async/UniqueLock.h"
 #include "Containers/StringConv.h"
 #include "Containers/StringView.h"
+#include "Misc/CommandLine.h"
 #include "Misc/Guid.h"
+#include "Misc/Parse.h"
 #include "Logging/StructuredLog.h"
 #include "Online/Trace/OnlineTracingLog.h"
+#include "HAL/PlatformProcess.h"
 #include "HAL/PlatformTime.h"
 #include "Online/Trace/CurrentSpanContext.h"
 #include "Online/Trace/SpanPool.h"
@@ -40,6 +43,12 @@ namespace UE::Online::Trace
 
 namespace
 {
+	/** No parent, or an untrusted peer's: this process decides the trace. */
+	bool IsDecidedHere(const FSpanContext& Parent)
+	{
+		return !Parent.IsValid() || Parent.IsFromUntrustedPeer();
+	}
+
 	/** Respells each configured scope name as the declared scope it matches, so it registers the scope's own id. */
 	void RespellScopeNames(FTracingProviderConfig& Config)
 	{
@@ -220,6 +229,10 @@ void FTracingProvider::StopDrainer()
 
 void FTracingProvider::PrepareForFork()
 {
+	check(FPlatformProcess::SupportsMultithreading() || !bReplaying.load(std::memory_order_relaxed));
+	PreForkProcessId = FPlatformProcess::GetCurrentProcessId();
+	// Read here, since a child's command line may be replaced before its handler runs.
+	bPreForkSkipsFork = FParse::Param(FCommandLine::Get(), TEXT("WaitAndForkSkipFork"));
 	Drainer->StopDraining();
 	// The abandoned loop may still hold the drain lock, so nothing drains here either.
 	if (!LatchShutdownIfDrainerAbandoned())
@@ -228,6 +241,7 @@ void FTracingProvider::PrepareForFork()
 		int32 NumDrained = 0;
 		if (!Pool->TryPump(PreForkDrainWaitSeconds, NumDrained))
 		{
+			checkf(FPlatformProcess::SupportsMultithreading(), TEXT("With no other thread, nothing can hold the drain lock at a fork."));
 			UE_ONLINE_TRACE_PROVIDER_LOGFMT(Warning, "pre_fork_drain_skipped", "WaitSeconds=[{wait_seconds}]",
 				PreForkDrainWaitSeconds);
 		}
@@ -245,13 +259,39 @@ bool FTracingProvider::LatchShutdownIfDrainerAbandoned()
 	return true;
 }
 
+ETracingForkedChild FTracingProvider::GetForkedChild() const
+{
+#if UE_ONLINE_TRACING_TEST_SEAMS
+	if (!bDetectForkedChild)
+	{
+		return ETracingForkedChild::CopyOfParent;
+	}
+#endif
+	// In the parent's process, but it may be one of many restored from one snapshot of the parent.
+	if (bPreForkSkipsFork)
+	{
+		return ETracingForkedChild::CopyOfParent;
+	}
+	// Otherwise only a real fork's child runs in another process; a fake fork may run without threads, as a real one does.
+	const bool bSameProcess = FPlatformProcess::GetCurrentProcessId() == PreForkProcessId;
+	return bSameProcess ? ETracingForkedChild::ContinuesParent : ETracingForkedChild::CopyOfParent;
+}
+
 void FTracingProvider::HandleForkedChild(const uint16 ChildIndex)
 {
-	// A fake fork runs this with every thread alive: a thread reseeding meanwhile may pair the new epoch with the old
-	// index, harmless since its ids still come from one process. Every step below is atomic or under its lock.
+	HandleForkedChild(ChildIndex, GetForkedChild());
+}
+
+void FTracingProvider::HandleForkedChild(const uint16 ChildIndex, const ETracingForkedChild ForkedChild)
+{
 	ForkedChildIndex.store(ChildIndex, std::memory_order_relaxed);
-	// Under a fake fork a replay may drain meanwhile, putting a child's span in the ring before the clear or a parent's
-	// after it, so both run under one bounded hold of the drain lock (then the ring's mutex, the allowed order).
+	if (ForkedChild == ETracingForkedChild::ContinuesParent)
+	{
+		// One process: only the ids and the instance id are the child's.
+		RenewInstanceId();
+		return;
+	}
+	// Bounded: the child copies the drain lock as the parent held it.
 	const auto Transition = [this]()
 	{
 		Pool->BumpProcessEpoch();
@@ -275,8 +315,7 @@ void FTracingProvider::HandleForkedChild(const uint16 ChildIndex)
 		Transition();
 	}
 	Pool->RequestClockResync();
-	Pool->GetCounters().HandleForkedChild();
-	Visibility->HandleForkedChild();
+	Visibility->HandleForkedChild(Pool->GetCounters().Sum());
 	// The parent's starts took no token from the child's caps.
 	DecisionState->HandleForkedChild();
 	// Before its drainer starts.
@@ -332,10 +371,13 @@ FSpanHandle FTracingProvider::StartSpan(const FSpanStartRequest& Request)
 		Counts.Add(ETracingCounter::ParentNotRecording);
 		return MakeSpanHandle(FSpanContext(TraceId, SpanId, GetInheritedFlags(Parent)));
 	}
+	const bool bWatchedLocalParent = bLocalParent && Parent.IsWatched();
 	// Read from flags the drain publishes, before any token or roll, so they lag by one drain.
 	if (DecisionState->HasQuotas())
 	{
-		const FTracingDecisionState::EQuotaRefusal Refusal = DecisionState->GetQuotaRefusal(ScopeId, Request.Scope);
+		const FTracingDecisionState::EParentWatch ParentWatch = bWatchedLocalParent ? FTracingDecisionState::EParentWatch::WatchedLocalParent
+			: FTracingDecisionState::EParentWatch::None;
+		const FTracingDecisionState::EQuotaRefusal Refusal = DecisionState->GetQuotaRefusal(ScopeId, Request.Scope, ParentWatch);
 		if (Refusal != FTracingDecisionState::EQuotaRefusal::None)
 		{
 			Counts.Add(Refusal == FTracingDecisionState::EQuotaRefusal::Quota ? ETracingCounter::Quota : ETracingCounter::Reserve);
@@ -349,13 +391,13 @@ FSpanHandle FTracingProvider::StartSpan(const FSpanStartRequest& Request)
 	{
 		const ETraceFlags Flags = Decision == ESpanDecision::RecordAndSample ? ETraceFlags::Sampled : ETraceFlags::None;
 		// A watched local parent spares the scope check.
-		const bool bWatched = (bLocalParent && Parent.IsWatched()) || IsFailureWatchScope(Request, ScopeId);
+		const bool bWatched = bWatchedLocalParent || IsFailureWatchScope(Request, ScopeId);
 		const ESpanLocalFlags LocalFlags = ESpanLocalFlags::Recorded | (bRetained ? ESpanLocalFlags::Kept : ESpanLocalFlags::None)
 			| (bWatched ? ESpanLocalFlags::Watched : ESpanLocalFlags::None);
 		const FSpanContext Context = Private::FSpanAccess::WithPlayInEditorId(Private::FSpanAccess::WithLocalFlags(FSpanContext(TraceId, SpanId, Flags), LocalFlags),
 			GetStartPlayInEditorId(Parent));
 		FSpanRecordId Id;
-		if (Pool->Start(Request, Context, Id, bRetained, Draws.GetCycles()))
+		if (Pool->Start(Request, ScopeId, Context, Id, bRetained, Draws.GetCycles()))
 		{
 			Counts.Add(ETracingCounter::Recorded);
 			Counts.AddRecorded(ScopeRow);
@@ -363,7 +405,8 @@ FSpanHandle FTracingProvider::StartSpan(const FSpanStartRequest& Request)
 			{
 				Counts.Add(ETracingCounter::Sampled);
 			}
-			if (bRetained)
+			// A sampled span is not rolled, and counts as kept.
+			if (bRetained || Decision == ESpanDecision::RecordAndSample)
 			{
 				Counts.Add(ETracingCounter::Kept);
 			}
@@ -371,8 +414,7 @@ FSpanHandle FTracingProvider::StartSpan(const FSpanStartRequest& Request)
 		}
 		// A parent's sampled bit is kept; a span decided here is unsampled.
 		Counts.Add(ETracingCounter::PoolFull);
-		const bool bDecidedHere = !Parent.IsValid() || Parent.IsFromUntrustedPeer();
-		return MakeSpanHandle(FSpanContext(TraceId, SpanId, bDecidedHere ? ETraceFlags::None : Flags));
+		return MakeSpanHandle(FSpanContext(TraceId, SpanId, IsDecidedHere(Parent) ? ETraceFlags::None : Flags));
 	}
 	// Decided here: a child of a local parent never gets here.
 	return MakeSpanHandle(FSpanContext(TraceId, SpanId, ETraceFlags::None));
@@ -396,25 +438,26 @@ FTracingProvider::ESpanDecision FTracingProvider::Decide(const FSpanStartRequest
 	// A start a bucket refuses is decided as if not sampled, and counted as the cap's refusal.
 	bool bSampled = false;
 	bool bCapRefused = false;
-	if (Parent.IsValid() && !Parent.IsFromUntrustedPeer())
+	// An untrusted peer's trace is decided as a local root, taking the roots' cap.
+	if (IsDecidedHere(Parent))
 	{
-		if (Parent.IsSampled())
+		if (IsTraceSampled(TraceId))
 		{
-			bSampled = DecisionState->TryTakeRemoteSampled(Draws.GetCycles());
+			bSampled = DecisionState->TryTakeSampledRoot(Draws.GetCycles());
 			bCapRefused = !bSampled;
 			if (bCapRefused)
 			{
-				Counts.Add(ETracingCounter::RemoteSampledCap);
+				Counts.Add(ETracingCounter::SampledRootsCap);
 			}
 		}
 	}
-	else if (IsTraceSampled(TraceId))
+	else if (Parent.IsSampled())
 	{
-		bSampled = DecisionState->TryTakeSampledRoot(Draws.GetCycles());
+		bSampled = DecisionState->TryTakeRemoteSampled(Draws.GetCycles());
 		bCapRefused = !bSampled;
 		if (bCapRefused)
 		{
-			Counts.Add(ETracingCounter::SampledRootsCap);
+			Counts.Add(ETracingCounter::RemoteSampledCap);
 		}
 	}
 	const ESpanDecision Decision = bSampled ? ESpanDecision::RecordAndSample
@@ -454,12 +497,13 @@ bool FTracingProvider::IsTraceSampled(const FTraceId& TraceId) const
 
 void FTracingProvider::SetTracingEnabled(const bool bEnabled)
 {
+	// Hashed before the lock, so the leaf lock holds no hash. Propagation is hashed as off.
+	const uint64 Fingerprint = ComputeTracingFingerprint(Config.Boot, bEnabled ? ETracingSwitch::On : ETracingSwitch::Off, ETracingSwitch::Off);
 	// So the switch and its fingerprint change together: two changes on two threads never mismatch them.
 	UE::TUniqueLock Lock(KillSwitchLock);
 	if (bTracingEnabled.exchange(bEnabled, std::memory_order_relaxed) != bEnabled)
 	{
-		// Propagation is off until it exists.
-		Visibility->SetFingerprint(ComputeTracingFingerprint(Config.Boot, bEnabled ? ETracingSwitch::On : ETracingSwitch::Off, ETracingSwitch::Off));
+		Visibility->SetFingerprint(Fingerprint);
 	}
 }
 
@@ -779,6 +823,7 @@ bool FTracingProvider::PublishSchema(const FTracingSchema& Schema)
 	{
 		return false;
 	}
+	// A reader in between gets the Resource of the moment before the schema, as an earlier call would.
 	PublishSinkResources();
 	return true;
 }

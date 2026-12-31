@@ -7,6 +7,7 @@
 #include "Containers/BitArray.h"
 #include "Containers/Map.h"
 #include "Containers/Set.h"
+#include "Containers/StringView.h"
 #include "Containers/UnrealString.h"
 #include "Math/NumericLimits.h"
 #include "DataStorage/Handles.h"
@@ -28,6 +29,36 @@ namespace UE::Editor::DataStorage
 
 namespace TedsContentBrowser::Private
 {
+	/**
+	 * Tracks the open quote of a search text. The search quotes a text with '"' or '\'', as FTextFilterExpressionEvaluator, so an
+	 * apostrophe also opens a quoted text. A quote after an odd number of backslashes is a part of the quoted text, as in the evaluator
+	 */
+	struct FSearchQuoteReader
+	{
+		// The quote character of the quoted text after the last character read, or 0 outside quotes
+		TCHAR OpenQuote = 0;
+		// The number of backslashes in quotes just before the next character
+		int32 NumBackslashes = 0;
+
+		void Read(TCHAR Character)
+		{
+			if (OpenQuote == 0)
+			{
+				if (Character == TEXT('"') || Character == TEXT('\''))
+				{
+					OpenQuote = Character;
+					NumBackslashes = 0;
+				}
+				return;
+			}
+			if (Character == OpenQuote && NumBackslashes % 2 == 0)
+			{
+				OpenQuote = 0;
+			}
+			NumBackslashes = Character == TEXT('\\') ? NumBackslashes + 1 : 0;
+		}
+	};
+
 	/** The text of a row which a search text tests, copied on the game thread so that a worker thread can test it */
 	struct FRowSearchText
 	{
@@ -49,8 +80,17 @@ namespace TedsContentBrowser::Private
 	class FRowTextSearch final
 	{
 	public:
-		/** Compile SearchText. A word with no key also tests the path of a row if bInSearchesPaths is true, as in SAssetView */
+		/**
+		 * Compile SearchText. A word with no key also tests the path of a row if bInSearchesPaths is true, as in SAssetView. A search text
+		 * which IsReadableSearchText refuses matches no row
+		 */
 		FRowTextSearch(const FString& InSearchText, bool bInSearchesPaths);
+
+		/**
+		 * Returns true if the evaluator of a search can read SearchText: at most MaxSearchLength characters, no word of NAME_SIZE
+		 * characters or more, as the evaluator makes an FName of a key, and brackets at most MaxSearchBracketDepth deep
+		 */
+		static bool IsReadableSearchText(FStringView SearchText);
 
 		/** Returns true if RowText matches the search text. Safe on any thread */
 		bool Matches(const FRowSearchText& RowText) const;
@@ -78,7 +118,22 @@ namespace TedsContentBrowser::Private
 		/** Returns the bits of the words of GetPlainWords which are in Text */
 		uint32 FindPlainWords(FStringView Text) const;
 
+	public:
+		/**
+		 * The most characters of a search text which IsReadableSearchText accepts, far more than a typed search. The evaluator tests each
+		 * word of a search on each row, so the cost of a search on a large list grows with its length, and the limit keeps a pasted search
+		 * of many words joined by OR to a few hundred words. It also compiles each bracket in a call of its own, which reserves room for
+		 * each word after it, so the memory of a search grows with its depth times its length
+		 */
+		static constexpr int32 MaxSearchLength = 2 * 1024;
+
+		/** The most brackets in brackets of a search text which IsReadableSearchText accepts. A typed search never nests close to it */
+		static constexpr int32 MaxSearchBracketDepth = 32;
+
 	private:
+		// False for a search text past the limits of IsReadableSearchText, which matches no row
+		bool bIsSearchTextReadable = false;
+
 		TSharedRef<const FTextFilterExpressionEvaluator> Evaluator;
 
 		TArray<FString> PlainWords;

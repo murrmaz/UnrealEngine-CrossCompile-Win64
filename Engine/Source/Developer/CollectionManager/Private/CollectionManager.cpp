@@ -44,6 +44,7 @@ FCollectionManager::FCollectionManager()
 	AssetRegistry.OnAssetsUpdatedOnDisk().AddRaw(this, &FCollectionManager::HandleAssetsChanged);
 	AssetRegistry.OnAssetRenamed().AddRaw(this, &FCollectionManager::HandleAssetRenamed);
 	AssetRegistry.OnFilesLoaded().AddRaw(this, &FCollectionManager::HandleAssetRegistryFilesLoaded);
+	AssetRegistry.OnKnownGathersComplete().AddRaw(this, &FCollectionManager::HandleAssetRegistryKnownGathersComplete);
 
 	// A Verse build adds Verse classes with no event of the asset registry
 	UE::VersePathRegistry::FVersePathRegistry::Get().OnRegistryUpdated().AddRaw(this, &FCollectionManager::HandleVersePathRegistryUpdated);
@@ -61,6 +62,7 @@ FCollectionManager::~FCollectionManager()
 		AssetRegistry->OnAssetsUpdatedOnDisk().RemoveAll(this);
 		AssetRegistry->OnAssetRenamed().RemoveAll(this);
 		AssetRegistry->OnFilesLoaded().RemoveAll(this);
+		AssetRegistry->OnKnownGathersComplete().RemoveAll(this);
 	}
 	UE::VersePathRegistry::FVersePathRegistry::Get().OnRegistryUpdated().RemoveAll(this);
 
@@ -634,6 +636,7 @@ void FCollectionManager::HandleAssetsAdded(TConstArrayView<FAssetData> Assets)
 	for (const TSharedPtr<FCollectionContainer>& CollectionContainer : CollectionContainers)
 	{
 		CollectionContainer->RequestUpdateEventsForAddedAssets(Assets);
+		CollectionContainer->KeepVersePathItemsOfAddedAssets(Assets);
 	}
 }
 
@@ -653,6 +656,8 @@ void FCollectionManager::HandleAssetsRemoved(TConstArrayView<FAssetData> Assets)
 	for (const TSharedPtr<FCollectionContainer>& CollectionContainer : CollectionContainers)
 	{
 		CollectionContainer->ClearVersePathAssets(Assets);
+		// Each removal event of the asset registry can remove the Verse path items, as FCollectionAssetRegistryBridge::OnAssetsRemoved removes the object path items
+		CollectionContainer->RemoveVersePathItemsOfDeletedAssets(Assets);
 	}
 }
 
@@ -670,6 +675,14 @@ void FCollectionManager::HandleAssetRegistryFilesLoaded()
 	{
 		CollectionContainer->RequestVersePathItemsWithNoAssetUpdate();
 		CollectionContainer->RequestUpdateEventsForObjectPathItems();
+	}
+}
+
+void FCollectionManager::HandleAssetRegistryKnownGathersComplete()
+{
+	for (const TSharedPtr<FCollectionContainer>& CollectionContainer : CollectionContainers)
+	{
+		CollectionContainer->RemoveVersePathItemsOfAssetsDeletedDuringGather();
 	}
 }
 

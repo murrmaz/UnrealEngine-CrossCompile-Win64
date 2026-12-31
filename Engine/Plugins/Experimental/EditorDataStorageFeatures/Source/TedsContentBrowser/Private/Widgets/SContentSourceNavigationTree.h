@@ -5,6 +5,7 @@
 
 #include "CollectionManagerTypes.h"
 #include "Containers/Array.h"
+#include "Containers/Map.h"
 #include "Containers/Set.h"
 #include "DataStorage/Handles.h"
 #include "Delegates/IDelegateInstance.h"
@@ -13,6 +14,7 @@
 #include "Templates/SharedPointer.h"
 #include "Types/SlateEnums.h"
 #include "UObject/NameTypes.h"
+#include "Widgets/ContentSourceItemEdits.h"
 #include "Widgets/DeclarativeSyntaxSupport.h"
 #include "Widgets/SCompoundWidget.h"
 
@@ -40,6 +42,18 @@ namespace UE::Editor::DataStorage
 namespace TedsContentBrowser::Private
 {
 	class FSourcesTreeHierarchyData;
+
+	/**
+	 * The locations which the navigation tree shows as another location of their path, such as an extra location of the name of a child
+	 * location. The tree shows the children of both below the shown location
+	 */
+	struct FMergedTreeLocations
+	{
+		/** The location which the tree shows in place of each merged location */
+		TMap<UE::Editor::DataStorage::RowHandle, UE::Editor::DataStorage::RowHandle> ShownLocations;
+		/** The merged locations of each location which the tree shows in their place */
+		TMultiMap<UE::Editor::DataStorage::RowHandle, UE::Editor::DataStorage::RowHandle> ByShownLocation;
+	};
 
 	/**
 	 * The navigation tree of SNavigableContentView, in the sources panel: one tree with a heading for each section, the favorites, the
@@ -93,6 +107,23 @@ namespace TedsContentBrowser::Private
 
 		// Returns the item row of a favorite row, and Row for another row
 		UE::Editor::DataStorage::RowHandle GetTargetRow(UE::Editor::DataStorage::RowHandle Row) const;
+
+		// Returns the item rows of the selected tree rows. A favorite row gives its item row, and a heading or a collection row gives none
+		TArray<UE::Editor::DataStorage::RowHandle> GetSelectedItemRows() const;
+
+		// Starts the inline rename of ItemRow in place of the name of its selected tree row, else of the first tree row which shows ItemRow, as
+		// F2 does in SPathView. A valid name renames ItemRow. Does nothing when no tree row is ItemRow or a favorite of ItemRow, or when the
+		// content source cannot rename ItemRow
+		void BeginItemRename(UE::Editor::DataStorage::RowHandle ItemRow);
+
+		// Returns the function which calls BeginItemRename while the tree exists
+		TFunction<void(UE::Editor::DataStorage::RowHandle)> MakeBeginItemRename();
+
+		// Ends the inline rename with no rename, and puts the label back in the tree row
+		void EndItemRename();
+
+		// Calls EndItemRename when a refresh removed the row of the inline rename or its item
+		void EndItemRenameOfRemovedRow();
 
 		// Returns the heading of Section, with the number of rows which match the search
 		FText GetSectionTitle(ESourcesSection Section) const;
@@ -211,6 +242,8 @@ namespace TedsContentBrowser::Private
 		TMap<UE::Editor::DataStorage::RowHandle, UE::Editor::DataStorage::RowHandle> ExtraLocationParents;
 		// The rows of ExtraLocationRowsNode with FReadOnlyNavigableRowTag, which show in the read-only section
 		TSet<UE::Editor::DataStorage::RowHandle> ReadOnlyExtraLocations;
+		// The locations which share their path with another location of their shown parent, which the tree shows in their place
+		TSharedRef<FMergedTreeLocations> MergedLocations = MakeShared<FMergedTreeLocations>();
 
 		// The collection rows by container, each container heading before its collections, then by name
 		TSharedRef<TArray<UE::Editor::DataStorage::RowHandle>> CollectionOrder = MakeShared<TArray<UE::Editor::DataStorage::RowHandle>>();
@@ -233,6 +266,9 @@ namespace TedsContentBrowser::Private
 
 		// The Rename command of the collection rows, for its shortcut and its menu entry, as in SCollectionView
 		TSharedRef<FUICommandList> CollectionCommands = MakeShared<FUICommandList>();
+
+		// The item edit commands for the rows of GetSelectedItemRows
+		TSharedRef<FUICommandList> ItemCommands = MakeShared<FUICommandList>();
 
 		// The collection row which waits for the tree to scroll it into view to start a rename
 		UE::Editor::DataStorage::RowHandle PendingRenameRow = UE::Editor::DataStorage::InvalidRowHandle;

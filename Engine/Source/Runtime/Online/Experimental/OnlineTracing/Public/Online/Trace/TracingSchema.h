@@ -39,10 +39,12 @@ struct FTracingKeyDisposition
 
 /**
  * What a project's integration registers once: the schema URL and per-key, per-sink overrides of the shape's default
- * disposition. An override never raises the class's ceiling; a repeat or invalid one is left out with a Warning.
+ * disposition. An override never raises the class's ceiling; a repeat or invalid one is left out with a Warning, and
+ * an unknown disposition is stored as Drop.
  */
 struct FTracingSchema
 {
+	/** Shown by OnlineTracing.Status and logged at registration; not yet written to span or Resource records. */
 	FString SchemaUrl;
 	TArray<FTracingKeyDisposition> Overrides;
 };

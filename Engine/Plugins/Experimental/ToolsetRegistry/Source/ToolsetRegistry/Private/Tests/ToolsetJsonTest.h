@@ -146,6 +146,32 @@ public:
 	FToolsetTransientInnerStruct Inner;
 };
 
+/** Inner struct holding an object reference that is not null by default. */
+USTRUCT(BlueprintType)
+struct FToolsetReferenceInnerStruct
+{
+	GENERATED_BODY()
+public:
+	UPROPERTY(BlueprintReadWrite, Category="ToolsetTest")
+	TObjectPtr<UClass> ClassReference = UToolsetJsonTestObject::StaticClass();
+};
+
+/** Struct whose struct and array members default to object references, beside a struct member without any. */
+USTRUCT(BlueprintType)
+struct FToolsetReferenceStruct
+{
+	GENERATED_BODY()
+public:
+	UPROPERTY(BlueprintReadWrite, Category="ToolsetTest")
+	FToolsetReferenceInnerStruct Inner;
+
+	UPROPERTY(BlueprintReadWrite, Category="ToolsetTest")
+	TArray<TObjectPtr<UClass>> ClassReferences = {UToolsetJsonTestObject::StaticClass()};
+
+	UPROPERTY(BlueprintReadWrite, Category="ToolsetTest")
+	FToolsetTransientInnerStruct InnerWithoutReference;
+};
+
 /**
  * Element type of UToolsetContainerTestObject::Codes, whose own static array shares that name. Lets
  * "Codes[1].Codes" test that a leaf's static-array-ness comes from its own segment rather than from

@@ -122,7 +122,8 @@ struct FSpanRecordHeader
 	/** A slot index that names no slot, ending a list. */
 	static constexpr uint32 NoSlot = 0xFFFFFFFFu;
 
-	static constexpr uint64 GenerationMask = (uint64(1) << 56) - 1;
+	/** A record id carries no wider generation, so a slot's generation wraps there. */
+	static constexpr uint64 GenerationMask = FSpanRecordId::MaxGeneration;
 
 	static constexpr uint64 PackState(const uint64 Generation, const ESpanSlotState State)
 	{
@@ -139,7 +140,10 @@ struct FSpanRecordHeader
 		return static_cast<ESpanSlotState>(StateWord & 0xFF);
 	}
 
-	/** A 56-bit generation, which a free bumps, over an 8-bit state; changed only under Lock, but by the claimer. */
+	/**
+	 * A generation, which a free bumps within GenerationMask, over an 8-bit state; changed under Lock, except Start's
+	 * unlocked publish of Building.
+	 */
 	std::atomic<uint64> StateWord = PackState(1, ESpanSlotState::Free);
 	/** NoSlot ends the list. */
 	std::atomic<uint32> Next = NoSlot;
@@ -166,7 +170,7 @@ struct FSpanRecordIdentity
 	/** Zero at a root. */
 	FSpanId ParentSpanId;
 	uint64 StartCycles = 0;
-	uint32 ForkEpoch = 0;
+	uint32 ProcessEpoch = 0;
 	FScopeNameId Scope;
 	FSpanNameId Name;
 	ESpanKind Kind = ESpanKind::Internal;
@@ -215,7 +219,7 @@ struct FSpanSnapshot
 	FErrorCodeId ErrorCode;
 	uint64 StartCycles = 0;
 	uint64 EndCycles = 0;
-	uint32 ForkEpoch = 0;
+	uint32 ProcessEpoch = 0;
 	uint16 NumDroppedAttributes = 0;
 	uint16 NumDroppedEvents = 0;
 	uint16 NumTruncatedValues = 0;
@@ -324,7 +328,7 @@ public:
 	}
 
 	/** False, changing nothing, when no slot is free. Any thread; the only lock is the registry's insert lock. */
-	bool Start(const FSpanStartRequest& Request, const FSpanContext& Context, FSpanRecordId& OutId, bool bRetained, uint64 StartCycles);
+	bool Start(const FSpanStartRequest& Request, FScopeNameId Scope, const FSpanContext& Context, FSpanRecordId& OutId, bool bRetained, uint64 StartCycles);
 
 	/** Scans every slot: for tests and shutdown. */
 	uint32 GetNumLiveSpans() const;
@@ -337,12 +341,14 @@ public:
 	 */
 	void SetAnchoredHook(TFunction<void()>&& InAnchoredHook)
 	{
+		checkf(!AnchoredHook, TEXT("The anchored hook is set once."));
 		AnchoredHook = MoveTemp(InAnchoredHook);
 	}
 
-	/** Runs at the end of every drain, under the drain lock. Set before any span starts. */
+	/** Runs at the end of every drain but replay's, under the drain lock. Set before any span starts. */
 	void SetAfterDrainHook(TFunction<void()>&& InAfterDrainHook)
 	{
+		checkf(!AfterDrainHook, TEXT("The after-drain hook is set once."));
 		AfterDrainHook = MoveTemp(InAfterDrainHook);
 	}
 
@@ -389,7 +395,14 @@ public:
 	}
 
 	/** As Pump(), taking at most MaxSpans entries; the rest carry over and drain first next time. */
-	int32 Pump(int32 MaxSpans);
+	int32 Pump(const int32 MaxSpans)
+	{
+		int32 NumTaken = 0;
+		return Pump(MaxSpans, NumTaken);
+	}
+
+	/** As Pump(MaxSpans); OutNumTaken counts the entries taken, those discarded included, but not those freed unseen. */
+	int32 Pump(int32 MaxSpans, int32& OutNumTaken);
 
 	/**
 	 * As Pump(), waiting at most MaxWaitSeconds for the drain lock; false, draining nothing, when the wait runs out.
@@ -402,10 +415,11 @@ public:
 	bool TryRunUnderDrainLock(double MaxWaitSeconds, TFunctionRef<void()> Run);
 
 	/**
-	 * Under one bounded hold of the drain lock: drains pending spans unpublished, then gives Consume each watched span
-	 * still in its slot that Match accepts, redacted for Log. False when the wait runs out, or from drain code.
+	 * Under one bounded hold of the drain lock: drains pending spans into the sinks without the after-drain hook, then
+	 * gives Consume each watched span still in its slot of a trace IsFailedOrOpenTrace accepts, redacted for Log. False
+	 * when the wait runs out, or from drain code.
 	 */
-	bool ReplayView(double MaxWaitSeconds, TFunctionRef<bool(const FTraceId& TraceId)> Match, TFunctionRef<void(const FSpanSnapshot& Snapshot, bool bOpen)> Consume,
+	bool ReplayView(double MaxWaitSeconds, TFunctionRef<bool(const FTraceId& TraceId)> IsFailedOrOpenTrace, TFunctionRef<void(const FSpanSnapshot& Snapshot, bool bOpen)> Consume,
 		TFunctionRef<void()> UnderDrainLock);
 
 	/** A sink, the drain, or a stats listener. */
@@ -429,7 +443,10 @@ public:
 		ProcessEpoch.fetch_add(1, std::memory_order_relaxed);
 	}
 
-	/** Carried entries past which the drain frees unsampled, unkept spans unseen; 0 for none. Set before any start. */
+	/**
+	 * Ended spans detached in one drain past which that drain frees the oldest unsampled, unkept ones unseen; 0 for
+	 * none. Set before any start.
+	 */
 	void SetBacklogLimit(const uint32 InBacklogLimit)
 	{
 		BacklogLimit = InBacklogLimit;
@@ -458,7 +475,8 @@ public:
 	}
 
 	/**
-	 * Through the drain's anchors, the pre-suspend one for cycles at or before the last suspend. Under the drain lock.
+	 * Through the drain's anchors, the pre-suspend one for cycles up to the last suspend's foreground note. Under the
+	 * drain lock.
 	 */
 	int64 ConvertDrainCycles(uint64 Cycles, int64 Fallback) const;
 
@@ -479,17 +497,19 @@ public:
 	}
 
 	/**
-	 * On the lifecycle delegates' thread; sets atomics only. A suspend that ends before the drain runs stays ended, so
-	 * the drain never takes a running suspend for an ended one.
+	 * On the lifecycle delegates' thread; takes only the suspend hand-off leaf lock. A suspend that ends before the
+	 * drain runs stays ended, so the drain never takes a running suspend for an ended one.
 	 */
 	void NoteEnteredForeground()
 	{
+		const uint64 Now = GetNowCycles();
 		const uint64 Background = BackgroundCycles.exchange(0, std::memory_order_relaxed);
 		const uint64 Earliest = EarliestBackgroundCycles.exchange(0, std::memory_order_relaxed);
 		if (Background != 0)
 		{
 			UE::TUniqueLock HandOff(SuspendHandOffLock);
 			EndedSuspendCycles.store(Background, std::memory_order_relaxed);
+			EndedForegroundCycles.store(Now, std::memory_order_relaxed);
 			// The earliest ended suspend the drain has not taken yet, so several before one drain are all seen.
 			uint64 NoEarlier = 0;
 			EarliestEndedSuspendCycles.compare_exchange_strong(NoEarlier, Earliest != 0 ? Earliest : Background, std::memory_order_relaxed);
@@ -519,6 +539,8 @@ public:
 		BeforePublish,
 		/** In Pump, after its nested-drain refusal, before the drain lock; with NoSlot. */
 		BeforeDrainLock,
+		/** In AddSnapshotSink, when another thread holds the drain lock, before waiting for it; with NoSlot. */
+		BeforeSinkLockWait,
 		/**
 		 * Between the drain's two suspend takes, under the foreground note's lock; a note from the hook's thread
 		 * deadlocks.
@@ -637,10 +659,10 @@ private:
 	void DeliverRedacted(int32 Num);
 
 	/** Leaves out every Sensitive or unresolved value and its bytes; with Record's lock held, under the drain lock. */
-	void CopyExportableLocked(uint32 SlotIndex, const FSpanRecord& Record, FSpanSnapshot& Out, bool bCount) const;
+	void CopyExportableLocked(uint32 SlotIndex, const FSpanRecord& Record, FSpanSnapshot& Out, ESnapshotCopy Copy) const;
 
 	/** The caller holds the drain lock, with this thread marked as draining. */
-	int32 DrainLocked(int32 MaxSpans);
+	int32 DrainLocked(int32 MaxSpans, int32& OutNumTaken);
 
 	enum class EDrainRemoval : uint8
 	{
@@ -729,12 +751,15 @@ private:
 	/** Since the drain last took them; set by the foreground note. */
 	std::atomic<uint64> EndedSuspendCycles = 0;
 	std::atomic<uint64> EarliestEndedSuspendCycles = 0;
+	std::atomic<uint64> EndedForegroundCycles = 0;
 	/** A leaf lock, so a suspend that ends during the drain's take is handed over whole, never split across drains. */
 	UE::FMutex SuspendHandOffLock;
 	/** When the drain learned of several suspends at once, their earliest: spans overlapping them get no event. */
 	uint64 EarliestSuspendCycles = 0;
 	/** As cycles and epoch nanoseconds, and the one before; 0 for none. */
 	uint64 SuspendCycles = 0;
+	/** The foreground note's cycles: with a stopped counter, the suspend lies before them, not at SuspendCycles. */
+	uint64 SuspendEndCycles = 0;
 	uint64 PreviousSuspendCycles = 0;
 	int64 SuspendUnixNanoseconds = 0;
 	/** Invalid when the registry refused it. */

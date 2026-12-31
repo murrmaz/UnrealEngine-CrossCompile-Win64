@@ -1,6 +1,7 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 // Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
 
+#include "Algo/Count.h"
 #include "Containers/Array.h"
 #include "Containers/StringView.h"
 #include "Containers/UnrealString.h"
@@ -58,14 +59,11 @@ namespace
 		return Config;
 	}
 
-	/**
-	 * A rounding allocator can make one more entry free, so the ring holds at least NumEntries: derive counts from it.
-	 */
+	/** A rounding allocator can make more entries fit, so the ring holds at least NumEntries: derive counts from it. */
 	void WithRingEntries(FTracingProviderConfig& Config, const int32 NumEntries)
 	{
 		Config.Boot.ReplayBufferBytes = static_cast<int32>(FTracingReplayRing::GetBytesForEntries(Config.Boot, NumEntries));
 	}
-
 
 	/** The provider's ring, which the test requires. */
 	FTracingReplayRing& RequireRing(TestUtils::FScopedPoolProvider& Provider)
@@ -96,6 +94,13 @@ namespace
 		TArray<FRingEntryRef> Refs;
 		Ring.CollectEntries(Selection, { TraceId }, Refs);
 		return Refs.Num();
+	}
+
+	/** How many replay record lines name TraceId as their trace. */
+	int32 CountRecordLines(const TArray<FString>& Lines, const FTraceId& TraceId)
+	{
+		const FString Prefix = FString::Printf(TEXT("[Replay][span_record] trace_id=%s "), *BytesToHexLower(TraceId.GetBytes().GetData(), TraceId.GetBytes().Num()));
+		return Algo::CountIf(Lines, [&Prefix](const FString& Line) { return Line.Contains(Prefix, ESearchCase::CaseSensitive); });
 	}
 
 	/** Whether the ring holds SpanId among the entries Selection asks for. */
@@ -212,11 +217,11 @@ struct FTracingReplayRingTestAccess
 		return Ring.Entries;
 	}
 
-	/** Whether the released list itself holds the trace's key, whatever the ring holds of the trace. */
+	/** Whether the released list itself holds the trace, whatever the ring holds of it. */
 	static bool IsListed(const FTracingReplayRing& Ring, const FTraceId& TraceId)
 	{
 		UE::TUniqueLock Lock(Ring.Mutex);
-		return Ring.IsReleasedLocked(FTracingReplayRing::GetTraceKey(TraceId));
+		return Ring.IsReleasedLocked(TraceId);
 	}
 
 	/** The scope lists the ring holds, and how many a ring sized with Boot's registry caps holds. */
@@ -447,18 +452,20 @@ TEST_CASE("Ring - protected entries hold at most half the ring: past that the ol
 	});
 	FTracingReplayRing& Ring = RequireRing(Provider);
 	REQUIRE(Ring.GetNumEntries() >= 32);
-	// Four protected traces fit its table, so only the half cap, 16 entries, evicts here.
-	REQUIRE(FTracingReplayRing::GetNumProtectedTraces(Ring.GetNumEntries()) == 4);
-	REQUIRE(Ring.GetNumEntries() / 2 == 16);
+	// Its table fits all three traces, so only the half cap evicts here.
+	REQUIRE(FTracingReplayRing::GetNumProtectedTraces(Ring.GetNumEntries()) >= 3);
+	const int32 MaxProtected = Ring.GetMaxProtectedEntries();
+	// The first two traces fill the half cap but for one entry.
+	const int32 NumSecond = MaxProtected - 10;
 	const FTraceId First = RunLogin(Provider, 9, ESpanStatus::Error);
-	const FTraceId Second = RunLogin(Provider, 6, ESpanStatus::Error);
-	CHECK(Ring.GetNumProtected() == 15);
+	const FTraceId Second = RunLogin(Provider, NumSecond, ESpanStatus::Error);
+	CHECK(Ring.GetNumProtected() == MaxProtected - 1);
 	CHECK(CountTrace(Ring, First, ERingSelection::Protected) == 9);
 	const FTraceId Third = RunLogin(Provider, 3, ESpanStatus::Error);
 	CHECK(CountTrace(Ring, First) == 0);
-	CHECK(CountTrace(Ring, Second, ERingSelection::Protected) == 6);
+	CHECK(CountTrace(Ring, Second, ERingSelection::Protected) == NumSecond);
 	CHECK(CountTrace(Ring, Third, ERingSelection::Protected) == 3);
-	CHECK(Ring.GetNumProtected() == 9);
+	CHECK(Ring.GetNumProtected() == NumSecond + 3);
 	CHECK(Provider.Get().GetCounterTotals().Get(ETracingDrainCounter::RingEvictedProtected) == 9);
 }
 
@@ -469,38 +476,44 @@ TEST_CASE("Ring - a scope holds at most its depth of unprotected entries, and a 
 		WithRingScopes(Config);
 		Config.FailureWatchScopes.Empty();
 		WithRingEntries(Config, 8);
-		Config.Boot.ReplayDepthPerScope = 3;
+		// The three scopes at this depth want more entries than the ring holds: 9 in 8.
+		Config.Boot.ReplayDepthPerScope = FTracingReplayRing::GetNumEntries(Config.Boot) / 3 + 1;
 	});
 	FTracingReplayRing& Ring = RequireRing(Provider);
-	REQUIRE(Ring.GetNumEntries() == 8);
+	const int32 NumEntries = Ring.GetNumEntries();
+	const int32 Depth = Provider.Get().GetBootConfig().ReplayDepthPerScope;
+	const int32 NumOver = 3 * Depth - NumEntries;
+	REQUIRE(NumOver > 0);
+	REQUIRE(NumOver < Depth);
 	TArray<FTraceId> Busy;
-	for (int32 Index = 0; Index < 5; ++Index)
+	for (int32 Index = 0; Index < Depth + 2; ++Index)
 	{
 		Busy.Add(EndRoot(OnlineTracingOtherTestScope, ESpanStatus::Ok));
 	}
 	Provider.Pump();
-	// The busy scope keeps its newest three.
-	CHECK(Ring.GetNumHeld() == 3);
+	// The busy scope keeps its newest, as many as its depth.
+	CHECK(Ring.GetNumHeld() == Depth);
 	CHECK(CountTrace(Ring, Busy[0]) == 0);
 	CHECK(CountTrace(Ring, Busy[1]) == 0);
-	CHECK(CountTrace(Ring, Busy[4]) == 1);
+	CHECK(CountTrace(Ring, Busy.Last()) == 1);
 	TArray<FTraceId> Others;
-	for (int32 Index = 0; Index < 3; ++Index)
+	for (int32 Index = 0; Index < Depth; ++Index)
 	{
 		Others.Add(EndRoot(OnlineTracingTestScope, ESpanStatus::Ok));
 		Others.Add(EndRoot(OnlineTracingRingTestScope, ESpanStatus::Ok));
 	}
 	Provider.Pump();
-	// Nine held by depth, in eight entries: the oldest, the busy scope's first kept, went.
-	CHECK(Ring.GetNumHeld() == 8);
-	CHECK(CountTrace(Ring, Busy[2]) == 0);
-	CHECK(CountTrace(Ring, Busy[3]) == 1);
+	// Depth keeps more than the ring holds: the oldest go, from the busy scope's first kept.
+	CHECK(Ring.GetNumHeld() == NumEntries);
+	CHECK(CountTrace(Ring, Busy[1 + NumOver]) == 0);
+	CHECK(CountTrace(Ring, Busy[2 + NumOver]) == 1);
 	CHECK(CountTrace(Ring, Others[0]) == 1);
-	CHECK(Provider.Get().GetCounterTotals().Get(ETracingDrainCounter::RingEvicted) == 3);
+	CHECK(Provider.Get().GetCounterTotals().Get(ETracingDrainCounter::RingEvicted) == static_cast<uint64>(2 + NumOver));
 }
 
 TEST_CASE("Ring - Status, the stats payload and the install line carry its bytes and entries, and Status every new counter", "[OnlineTracing][Ring][Stats]")
 {
+	TestUtils::FScopedLogVerbosity Level(LogOnlineTracing, ELogVerbosity::Log);
 	TestUtils::FScopedTracingInstall Install;
 	TestUtils::FScopedLogLines InstallLines(TEXT("[Installer][installed]"));
 	Install.StartupWithTestScope();
@@ -539,7 +552,7 @@ TEST_CASE("Ring - Status, the stats payload and the install line carry its bytes
 	CHECK(Out.Contains(TEXT("Held=[1], Protected=[0]")));
 	for (const TCHAR* const Counter : { TEXT("RingInserted=[1]"), TEXT("RingEvicted=[0]"), TEXT("RingEvictedProtected=[0]"), TEXT("LogRecords=["), TEXT("LogRecordBytes=["),
 		TEXT("LogRecordsCut=["), TEXT("LogResourceRecords=["), TEXT("ReplayCalls=[0]"), TEXT("ReplaySpans=[0]"), TEXT("ReplayOpenSpans=[0]"), TEXT("ReplayBytes=[0]"),
-		TEXT("ReplayLeftOut=[0]"), TEXT("ReplayRefusedBusy=[0]") })
+		TEXT("ReplayLeftOut=[0]"), TEXT("ReplayRefusedBusy=[0]"), TEXT("ReplayRecordsCut=[0]"), TEXT("ReplayDrainSkipped=[0]"), TEXT("ReplayBeforeSchema=[0]") })
 	{
 		CHECK(Out.Contains(Counter));
 	}
@@ -638,6 +651,7 @@ TEST_CASE("Ring - a late watched child of a trace whose local root succeeded ope
 
 TEST_CASE("Replay - a default replay leaves out the late child of a trace that succeeded", "[OnlineTracing][Replay]")
 {
+	TestUtils::FScopedLogVerbosity Level(LogOnlineTracing, ELogVerbosity::Log);
 	TestUtils::FFixedSampler Always(true);
 	TestUtils::FScopedPoolProvider Provider([&Always](FTracingProviderConfig& Config)
 	{
@@ -664,15 +678,18 @@ TEST_CASE("Ring - a failed root is always kept: its trace keeps its newest entri
 		WithRingScopes(Config);
 		Config.FailureWatchScopes.Empty();
 		WithRingEntries(Config, 8);
-		Config.Boot.ReplayDepthPerScope = 8;
+		// As deep as the ring, so only its fullness evicts.
+		Config.Boot.ReplayDepthPerScope = FTracingReplayRing::GetNumEntries(Config.Boot);
 	});
 	FTracingReplayRing& Ring = RequireRing(Provider);
-	REQUIRE(Ring.GetNumEntries() == 8);
+	const int32 NumEntries = Ring.GetNumEntries();
+	const int32 MaxProtected = Ring.GetMaxProtectedEntries();
 	FOwnedSpan Root = StartSpan(OnlineTracingOtherTestScope, "Ring.Unwatched", { .Parent = FSpanParent::Root() });
 	const FTraceId TraceId = Root.GetContext().GetTraceId();
 	const FSpanId RootId = Root.GetContext().GetSpanId();
+	// With the root, the trace fills the ring.
 	TArray<FSpanId> Children;
-	for (int32 Index = 0; Index < 7; ++Index)
+	for (int32 Index = 0; Index < NumEntries - 1; ++Index)
 	{
 		FOwnedSpan Child = StartSpan(OnlineTracingOtherTestScope, "Ring.UnwatchedChild", { .Parent = Root });
 		Children.Add(Child.GetContext().GetSpanId());
@@ -681,19 +698,20 @@ TEST_CASE("Ring - a failed root is always kept: its trace keeps its newest entri
 	UE_ONLINE_TRACE_SET_ERROR(Root, "unwatched_failed");
 	Root.End();
 	Provider.Pump();
-	CHECK(CountTrace(Ring, TraceId) == 8);
-	CHECK(CountTrace(Ring, TraceId, ERingSelection::Protected) == 4);
-	CHECK(Ring.GetNumProtected() == 4);
+	CHECK(CountTrace(Ring, TraceId) == NumEntries);
+	CHECK(CountTrace(Ring, TraceId, ERingSelection::Protected) == MaxProtected);
+	CHECK(Ring.GetNumProtected() == MaxProtected);
 	CHECK(HoldsSpan(Ring, RootId, ERingSelection::Protected));
-	CHECK(HoldsSpan(Ring, Children[6], ERingSelection::Protected));
-	CHECK(HoldsSpan(Ring, Children[4], ERingSelection::Protected));
-	CHECK_FALSE(HoldsSpan(Ring, Children[3], ERingSelection::Protected));
+	const int32 OldestProtected = Children.Num() - (MaxProtected - 1);
+	CHECK(HoldsSpan(Ring, Children.Last(), ERingSelection::Protected));
+	CHECK(HoldsSpan(Ring, Children[OldestProtected], ERingSelection::Protected));
+	CHECK_FALSE(HoldsSpan(Ring, Children[OldestProtected - 1], ERingSelection::Protected));
 	// An unrelated span takes the oldest ordinary entry, never the root.
 	EndRoot(OnlineTracingRingTestScope, ESpanStatus::Ok);
 	Provider.Pump();
 	CHECK(HoldsSpan(Ring, RootId, ERingSelection::Protected));
 	CHECK_FALSE(HoldsSpan(Ring, Children[0], ERingSelection::All));
-	CHECK(CountTrace(Ring, TraceId) == 7);
+	CHECK(CountTrace(Ring, TraceId) == NumEntries - 1);
 	CHECK(Provider.Get().GetCounterTotals().Get(ETracingDrainCounter::RingEvictedProtected) == 0);
 }
 
@@ -735,6 +753,7 @@ TEST_CASE("Ring - a failed watched trace longer than half the ring keeps its roo
 
 TEST_CASE("Ring - a failed trace stays protected when another local root of it ends Ok", "[OnlineTracing][Ring]")
 {
+	TestUtils::FScopedLogVerbosity Level(LogOnlineTracing, ELogVerbosity::Log);
 	TestUtils::FFixedSampler Always(true);
 	TestUtils::FScopedPoolProvider Provider([&Always](FTracingProviderConfig& Config)
 	{
@@ -770,6 +789,174 @@ TEST_CASE("Ring - a failed trace stays protected when another local root of it e
 	REQUIRE(Open.IsRecording());
 	const FTracingReplayResult Result = Provider.Get().FlushFailureReplay(FTracingReplayFilter(), 64 * 1024);
 	CHECK(Result.NumOpenSpans == 1);
+	Open.End();
+	Provider.Pump();
+}
+
+TEST_CASE("Ring - two traces whose ids share their first eight bytes are released apart, so a failing one keeps its open span in a default replay", "[OnlineTracing][Ring][Replay]")
+{
+	TestUtils::FScopedLogVerbosity Level(LogOnlineTracing, ELogVerbosity::Log);
+	TestUtils::FFixedSampler Always(true);
+	TestUtils::FScopedPoolProvider Provider([&Always](FTracingProviderConfig& Config)
+	{
+		WithRingScopes(Config);
+		Config.Sampler = &Always;
+		Config.Boot.ReplayBufferBytes = 64 * 1024;
+	});
+	FTracingReplayRing& Ring = RequireRing(Provider);
+	const uint8 BytesOk[16] = { 1, 2, 3, 4, 5, 6, 7, 8, 0xA1, 0, 0, 0, 0, 0, 0, 1 };
+	const uint8 BytesFail[16] = { 1, 2, 3, 4, 5, 6, 7, 8, 0xB2, 0, 0, 0, 0, 0, 0, 2 };
+	const FSpanContext RemoteOk(FTraceId(BytesOk), TestValues::MakeExampleSpanId(), ETraceFlags::Sampled, ESpanContextOrigin::TrustedRemote);
+	const FSpanContext RemoteFail(FTraceId(BytesFail), TestValues::MakeExampleSpanId(), ETraceFlags::Sampled, ESpanContextOrigin::TrustedRemote);
+	FOwnedSpan Child;
+	{
+		FOwnedSpan Failing = StartSpan(OnlineTracingTestScope, "Ring.SharedFail", { .Parent = RemoteFail });
+		REQUIRE(Failing.IsRecording());
+		Child = StartSpan(OnlineTracingTestScope, "Ring.SharedOpenChild", { .Parent = Failing });
+		REQUIRE(Child.IsRecording());
+		UE_ONLINE_TRACE_SET_ERROR(Failing, "shared_failed");
+	}
+	Provider.Pump();
+	{
+		FOwnedSpan Succeeding = StartSpan(OnlineTracingTestScope, "Ring.SharedOk", { .Parent = RemoteOk });
+		REQUIRE(Succeeding.IsRecording());
+		UE_ONLINE_TRACE_SET_OK(Succeeding);
+	}
+	Provider.Pump();
+	CHECK(Ring.IsReleased(RemoteOk.GetTraceId()));
+	CHECK_FALSE(Ring.IsReleased(RemoteFail.GetTraceId()));
+	CHECK(Provider.Get().FlushFailureReplay(FTracingReplayFilter(), 64 * 1024).NumOpenSpans == 1);
+	Child.End();
+	Provider.Pump();
+}
+
+TEST_CASE("Ring - a trace listed as released whose failing root the ring holds unprotected still protects its late watched child", "[OnlineTracing][Ring]")
+{
+	TestUtils::FFixedSampler Always(true);
+	TestUtils::FScopedPoolProvider Provider([&Always](FTracingProviderConfig& Config)
+	{
+		WithRingScopes(Config);
+		Config.Sampler = &Always;
+		WithRingEntries(Config, 16);
+	});
+	FTracingReplayRing& Ring = RequireRing(Provider);
+	REQUIRE(FTracingReplayRing::GetNumProtectedTraces(Ring.GetNumEntries()) >= 2);
+	const FSpanContext Remote(TestValues::MakeExampleTraceId(), TestValues::MakeExampleSpanId(), ETraceFlags::Sampled, ESpanContextOrigin::TrustedRemote);
+	// One failing root more than the protected share: the last is held unprotected.
+	for (int32 Index = 0; Index <= Ring.GetMaxProtectedEntries(); ++Index)
+	{
+		FOwnedSpan Failing = StartSpan(OnlineTracingRingTestScope, "Ring.HeldFail", { .Parent = Remote });
+		REQUIRE(Failing.IsRecording());
+		UE_ONLINE_TRACE_SET_ERROR(Failing, "held_failed");
+	}
+	Provider.Pump();
+	// Another failed trace takes the protection, and the unprotected root stays.
+	RunLogin(Provider, 1, ESpanStatus::Error);
+	REQUIRE(CountTrace(Ring, Remote.GetTraceId(), ERingSelection::Protected) == 0);
+	REQUIRE(CountTrace(Ring, Remote.GetTraceId()) == 1);
+	FOwnedSpan Child;
+	FSpanId ChildId;
+	{
+		FOwnedSpan Succeeding = StartSpan(OnlineTracingOtherTestScope, "Ring.HeldOk", { .Parent = Remote });
+		REQUIRE(Succeeding.IsRecording());
+		Child = StartSpan(OnlineTracingTestScope, "Ring.LateWatchedChild", { .Parent = Succeeding });
+		REQUIRE(Child.IsRecording());
+		ChildId = Child.GetContext().GetSpanId();
+		UE_ONLINE_TRACE_SET_OK(Succeeding);
+	}
+	Provider.Pump();
+	REQUIRE(FTracingReplayRingTestAccess::IsListed(Ring, Remote.GetTraceId()));
+	CHECK_FALSE(Ring.IsReleased(Remote.GetTraceId()));
+	Child.End();
+	Provider.Pump();
+	CHECK(HoldsSpan(Ring, ChildId, ERingSelection::Protected));
+}
+
+TEST_CASE("Ring - a trace whose id starts with eight zero bytes is released like any other, so its late watched child opens no protection", "[OnlineTracing][Ring]")
+{
+	TestUtils::FFixedSampler Always(true);
+	TestUtils::FScopedPoolProvider Provider([&Always](FTracingProviderConfig& Config)
+	{
+		WithRingScopes(Config);
+		Config.Sampler = &Always;
+		Config.Boot.ReplayBufferBytes = 64 * 1024;
+		Config.Boot.ReplayDepthPerScope = 2;
+	});
+	FTracingReplayRing& Ring = RequireRing(Provider);
+	const uint8 Bytes[16] = { 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8 };
+	const FSpanContext Remote(FTraceId(Bytes), TestValues::MakeExampleSpanId(), ETraceFlags::Sampled, ESpanContextOrigin::TrustedRemote);
+	FOwnedSpan Holder = StartSpan(OnlineTracingOtherTestScope, "Ring.ZeroHolder", { .Parent = Remote });
+	REQUIRE(Holder.IsRecording());
+	{
+		FOwnedSpan Root = StartSpan(OnlineTracingTestScope, "Ring.ZeroRoot", { .Parent = Remote });
+		REQUIRE(Root.IsRecording());
+		UE_ONLINE_TRACE_SET_OK(Root);
+	}
+	Provider.Pump();
+	// Pushes the succeeded root out of its scope, so only the released list remembers it.
+	for (int32 Index = 0; Index < 3; ++Index)
+	{
+		EndRoot(OnlineTracingTestScope, ESpanStatus::Ok);
+	}
+	Provider.Pump();
+	REQUIRE(CountTrace(Ring, Remote.GetTraceId()) == 0);
+	StartSpan(OnlineTracingTestScope, "Ring.ZeroLateChild", { .Parent = Holder }).End();
+	Provider.Pump();
+	CHECK(Ring.GetNumProtected() == 0);
+	CHECK(Ring.IsReleased(Remote.GetTraceId()));
+	Holder.End();
+	Provider.Pump();
+}
+
+TEST_CASE("Ring - a failing root the ring holds unprotected outweighs a later release, so a default replay keeps its trace's open span", "[OnlineTracing][Ring][Replay]")
+{
+	TestUtils::FScopedLogVerbosity Level(LogOnlineTracing, ELogVerbosity::Log);
+	TestUtils::FFixedSampler Always(true);
+	TestUtils::FScopedPoolProvider Provider([&Always](FTracingProviderConfig& Config)
+	{
+		WithRingScopes(Config);
+		Config.Sampler = &Always;
+		WithRingEntries(Config, 8);
+	});
+	FTracingReplayRing& Ring = RequireRing(Provider);
+	REQUIRE(FTracingReplayRing::GetNumProtectedTraces(Ring.GetNumEntries()) == 1);
+	const int32 MaxProtected = Ring.GetMaxProtectedEntries();
+	const uint8 Bytes[16] = { 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8 };
+	const FSpanContext Remote(FTraceId(Bytes), TestValues::MakeExampleSpanId(), ETraceFlags::Sampled, ESpanContextOrigin::TrustedRemote);
+	const auto EndLocalRoot = [&Provider, &Remote](const bool bFailed)
+	{
+		FOwnedSpan Root = StartSpan(OnlineTracingTestScope, "Ring.HeldLocalRoot", { .Parent = Remote });
+		REQUIRE(Root.IsRecording());
+		if (bFailed)
+		{
+			UE_ONLINE_TRACE_SET_ERROR(Root, "held_failed");
+		}
+		else
+		{
+			UE_ONLINE_TRACE_SET_OK(Root);
+		}
+		Root.End();
+		Provider.Pump();
+	};
+	// Failing roots fill the protected half, so one more is held unprotected.
+	for (int32 Index = 0; Index <= MaxProtected; ++Index)
+	{
+		EndLocalRoot(true);
+	}
+	REQUIRE(CountTrace(Ring, Remote.GetTraceId(), ERingSelection::Protected) == MaxProtected);
+	REQUIRE(CountTrace(Ring, Remote.GetTraceId()) == MaxProtected + 1);
+	// Another failed trace takes the one protected slot, and the unprotected failing root stays.
+	const FTraceId Other = EndRoot(OnlineTracingTestScope, ESpanStatus::Error);
+	Provider.Pump();
+	REQUIRE(CountTrace(Ring, Other, ERingSelection::Protected) == 1);
+	REQUIRE(CountTrace(Ring, Remote.GetTraceId()) == 1);
+	// A local root that succeeds lists the trace, but the held failing root outweighs the list.
+	EndLocalRoot(false);
+	REQUIRE(FTracingReplayRingTestAccess::IsListed(Ring, Remote.GetTraceId()));
+	CHECK_FALSE(Ring.IsReleased(Remote.GetTraceId()));
+	FOwnedSpan Open = StartSpan(OnlineTracingTestScope, "Ring.HeldOpen", { .Parent = Remote });
+	REQUIRE(Open.IsRecording());
+	CHECK(Provider.Get().FlushFailureReplay(FTracingReplayFilter(), 64 * 1024).NumOpenSpans == 1);
 	Open.End();
 	Provider.Pump();
 }
@@ -827,6 +1014,35 @@ TEST_CASE("Ring - an open protected trace is evicted before a failed one", "[Onl
 	CHECK(CountTrace(Ring, OpenC.GetContext().GetTraceId(), ERingSelection::Protected) == 1);
 }
 
+TEST_CASE("Ring - a growing open protected trace makes room from its own oldest entries, never by evicting a failed trace", "[OnlineTracing][Ring]")
+{
+	TestUtils::FFixedSampler Always(true);
+	TestUtils::FScopedPoolProvider Provider([&Always](FTracingProviderConfig& Config)
+	{
+		WithRingScopes(Config);
+		Config.Sampler = &Always;
+		WithRingEntries(Config, 16);
+	});
+	FTracingReplayRing& Ring = RequireRing(Provider);
+	// Its table fits the failed trace and the open one.
+	REQUIRE(FTracingReplayRing::GetNumProtectedTraces(Ring.GetNumEntries()) >= 2);
+	const int32 MaxProtected = Ring.GetMaxProtectedEntries();
+	const FTraceId Failed = RunLogin(Provider, 1, ESpanStatus::Error);
+	REQUIRE(CountTrace(Ring, Failed, ERingSelection::Protected) == 1);
+	FOwnedSpan Open = StartSpan(OnlineTracingTestScope, "Ring.GrowingOpen", { .Parent = FSpanParent::Root() });
+	// All but the last child fill the protected half with the failed root; the last needs room.
+	for (int32 Index = 0; Index < MaxProtected; ++Index)
+	{
+		StartSpan(OnlineTracingOtherTestScope, "Ring.GrowingChild", { .Parent = Open }).End();
+		Provider.Pump();
+	}
+	CHECK(CountTrace(Ring, Failed, ERingSelection::Protected) == 1);
+	CHECK(CountTrace(Ring, Open.GetContext().GetTraceId(), ERingSelection::Protected) == MaxProtected - 1);
+	CHECK(Ring.GetNumProtected() == MaxProtected);
+	Open.End();
+	Provider.Pump();
+}
+
 TEST_CASE("Ring - a 100-span watched login that succeeds after its children leaves no protection, and its entries are trimmed to depth", "[OnlineTracing][Ring]")
 {
 	TestUtils::FFixedSampler Always(true);
@@ -851,6 +1067,7 @@ TEST_CASE("Ring - a 100-span watched login that succeeds after its children leav
 
 TEST_CASE("Ring - a forked child starts with an empty ring, so its default replay writes none of the parent's spans", "[OnlineTracing][Ring][Fork]")
 {
+	TestUtils::FScopedLogVerbosity Level(LogOnlineTracing, ELogVerbosity::Log);
 	TestUtils::FScopedTracingInstall Install;
 	Install.StartupWithTestScope();
 	FTracingProvider& Provider = Install.GetInstalledProvider();
@@ -869,7 +1086,7 @@ TEST_CASE("Ring - a forked child starts with an empty ring, so its default repla
 	CHECK(Result.NumSpans == 0);
 }
 
-TEST_CASE("Ring - an entry replaced after CollectEntries is not copied", "[OnlineTracing][Ring]")
+TEST_CASE("Ring - an entry replaced after CollectEntries is not copied, and a default ref copies no free entry", "[OnlineTracing][Ring]")
 {
 	TestUtils::FScopedPoolProvider Provider([](FTracingProviderConfig& Config)
 	{
@@ -878,14 +1095,17 @@ TEST_CASE("Ring - an entry replaced after CollectEntries is not copied", "[Onlin
 		WithRingEntries(Config, 8);
 	});
 	FTracingReplayRing& Ring = RequireRing(Provider);
+	TArray<uint8> Copy;
+	Copy.SetNumZeroed(Ring.GetLayout().GetEntryBytes());
+	// A default ref names entry 0 at sequence 0, as a free entry has.
+	REQUIRE(Ring.GetNumHeld() == 0);
+	CHECK_FALSE(Ring.CopyEntry(FRingEntryRef(), Copy.GetData()));
 	const FTraceId First = EndRoot(OnlineTracingRingTestScope, ESpanStatus::Ok);
 	Provider.Pump();
 	TArray<FRingEntryRef> Refs;
 	Ring.CollectEntries(ERingSelection::All, { First }, Refs);
 	REQUIRE(Refs.Num() == 1);
 	RunUnrelated(Provider, 30);
-	TArray<uint8> Copy;
-	Copy.SetNumZeroed(Ring.GetLayout().GetEntryBytes());
 	CHECK_FALSE(Ring.CopyEntry(Refs[0], Copy.GetData()));
 }
 
@@ -967,6 +1187,7 @@ TEST_CASE("Ring - a late watched child of a trace whose root released its protec
 
 TEST_CASE("Ring - a failing root keeps the unwatched spans that drained before its trace's first watched span", "[OnlineTracing][Ring][Replay]")
 {
+	TestUtils::FScopedLogVerbosity Level(LogOnlineTracing, ELogVerbosity::Log);
 	TestUtils::FFixedSampler Always(true);
 	TestUtils::FScopedPoolProvider Provider([&Always](FTracingProviderConfig& Config)
 	{
@@ -1024,6 +1245,7 @@ TEST_CASE("Ring - ReplayBufferBytes that buys fewer than 4 entries makes no ring
 
 TEST_CASE("Replay - a default replay leaves out a still-open late child of a trace that succeeded", "[OnlineTracing][Replay]")
 {
+	TestUtils::FScopedLogVerbosity Level(LogOnlineTracing, ELogVerbosity::Log);
 	TestUtils::FFixedSampler Always(true);
 	TestUtils::FScopedPoolProvider Provider([&Always](FTracingProviderConfig& Config)
 	{
@@ -1044,7 +1266,7 @@ TEST_CASE("Replay - a default replay leaves out a still-open late child of a tra
 	Provider.Pump();
 }
 
-TEST_CASE("Ring - a released trace that fails again leaves a hole the next release fills, so the oldest released trace is still remembered", "[OnlineTracing][Ring]")
+TEST_CASE("Ring - a released trace that fails again is taken out, so the next release still remembers the oldest released trace", "[OnlineTracing][Ring]")
 {
 	TestUtils::FFixedSampler Always(true);
 	TestUtils::FScopedPoolProvider Provider([&Always](FTracingProviderConfig& Config)
@@ -1180,8 +1402,12 @@ TEST_CASE("Ring - in an eight-entry ring one unwatched root that succeeds does n
 	REQUIRE(CountTrace(Ring, TraceA) == 1);
 	CHECK(Ring.IsReleased(TraceA));
 	// A default replay leaves A's open late child out, and once it drains it opens no protection.
+	TestUtils::FScopedLogLines Records(TEXT("[Replay][span_record] "));
+	TestUtils::FScopedLogVerbosity Level(LogOnlineTracing, ELogVerbosity::Log);
 	const FTracingReplayResult Result = Provider.Get().FlushFailureReplay(FTracingReplayFilter(), 64 * 1024);
 	CHECK(Result.NumOpenSpans == 0);
+	CHECK(Result.NumSpans == 1);
+	CHECK(CountRecordLines(Records.CopyLines(), Failed) == 1);
 	LateA.End();
 	Provider.Pump();
 	CHECK(CountTrace(Ring, TraceA, ERingSelection::Protected) == 0);
@@ -1231,8 +1457,12 @@ TEST_CASE("Ring - at depth one a watched child that pushes out its trace's held 
 	CHECK(FTracingReplayRingTestAccess::IsListed(Ring, TraceA));
 	CHECK(Ring.IsReleased(TraceA));
 	// A default replay leaves A's open second child out, and once it drains it does not displace the failed trace.
+	TestUtils::FScopedLogLines Records(TEXT("[Replay][span_record] "));
+	TestUtils::FScopedLogVerbosity Level(LogOnlineTracing, ELogVerbosity::Log);
 	const FTracingReplayResult Result = Provider.Get().FlushFailureReplay(FTracingReplayFilter(), 64 * 1024);
 	CHECK(Result.NumOpenSpans == 0);
+	CHECK(Result.NumSpans == 1);
+	CHECK(CountRecordLines(Records.CopyLines(), Failed) == 1);
 	SecondA.End();
 	Provider.Pump();
 	CHECK(CountTrace(Ring, TraceA, ERingSelection::Protected) == 0);
@@ -1286,8 +1516,12 @@ TEST_CASE("Ring - at depth one a watched child whose trace's held root survives 
 	CHECK(FTracingReplayRingTestAccess::IsListed(Ring, TraceB));
 	CHECK(Ring.IsReleased(TraceB));
 	// A default replay leaves B's open child out, and once it drains it does not displace the failed trace.
+	TestUtils::FScopedLogLines Records(TEXT("[Replay][span_record] "));
+	TestUtils::FScopedLogVerbosity Level(LogOnlineTracing, ELogVerbosity::Log);
 	const FTracingReplayResult Result = Provider.Get().FlushFailureReplay(FTracingReplayFilter(), 64 * 1024);
 	CHECK(Result.NumOpenSpans == 0);
+	CHECK(Result.NumSpans == 1);
+	CHECK(CountRecordLines(Records.CopyLines(), Failed) == 1);
 	ChildB.End();
 	Provider.Pump();
 	CHECK(CountTrace(Ring, TraceB, ERingSelection::Protected) == 0);
@@ -1296,6 +1530,7 @@ TEST_CASE("Ring - at depth one a watched child whose trace's held root survives 
 
 TEST_CASE("Ring - a local root outside the failure watch that succeeds releases its trace, so a late watched child opens no protection", "[OnlineTracing][Ring][Replay]")
 {
+	TestUtils::FScopedLogVerbosity Level(LogOnlineTracing, ELogVerbosity::Log);
 	TestUtils::FFixedSampler Always(true);
 	TestUtils::FScopedPoolProvider Provider([&Always](FTracingProviderConfig& Config)
 	{

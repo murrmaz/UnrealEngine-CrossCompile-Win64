@@ -94,7 +94,7 @@ TEST_CASE("AutoRTFM - a span started in a transaction that aborts is ended with 
 	CHECK(Sink.Received[0].Status == ESpanStatus::Unset);
 }
 
-TEST_CASE("AutoRTFM - a span ended in a transaction wakes the drainer only when the transaction commits", "[OnlineTracing][AutoRTFM]")
+TEST_CASE("AutoRTFM - a span ended in a transaction wakes the drainer at once, before the transaction commits", "[OnlineTracing][AutoRTFM]")
 {
 	if (!AutoRTFM::ForTheRuntime::IsAutoRTFMRuntimeEnabled())
 	{
@@ -102,7 +102,7 @@ TEST_CASE("AutoRTFM - a span ended in a transaction wakes the drainer only when 
 	}
 	if (AutoRTFM::ForTheRuntime::GetRetryTransaction() != AutoRTFM::ForTheRuntime::NoRetry)
 	{
-		SKIP("A forced retry aborts the first attempt, whose span adds a wake and holds a slot of its own.");
+		SKIP("A forced retry aborts the first attempt, whose span holds a slot of its own.");
 	}
 	TestUtils::FScopedPoolProvider Provider;
 	int32 NumWakes = 0;
@@ -116,7 +116,7 @@ TEST_CASE("AutoRTFM - a span ended in a transaction wakes the drainer only when 
 			WakesBeforeCommit = NumWakes;
 		};
 	});
-	CHECK(WakesBeforeCommit == 0);
+	CHECK(WakesBeforeCommit == 1);
 	CHECK(NumWakes == 1);
 	CHECK(Provider.Pump() == 1);
 	Provider.GetPool().SetWakeHook(nullptr);

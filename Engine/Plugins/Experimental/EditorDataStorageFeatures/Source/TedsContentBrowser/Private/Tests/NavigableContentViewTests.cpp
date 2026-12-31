@@ -21,6 +21,9 @@
 #include "Elements/Columns/TypedElementMiscColumns.h"
 #include "Elements/Framework/TypedElementQueryBuilder.h"
 #include "Elements/Interfaces/TypedElementDataStorageInterface.h"
+#include "Framework/Application/SlateApplication.h"
+#include "Framework/Commands/GenericCommands.h"
+#include "Framework/Commands/UICommandList.h"
 #include "Framework/MultiBox/MultiBoxBuilder.h"
 #include "HAL/FileManager.h"
 #include "HAL/PlatformProcess.h"
@@ -55,7 +58,9 @@
 #include "Widgets/ContentBrowserItemWidgetFactory.h"
 #include "Widgets/ContentBrowserNewItem.h"
 #include "Widgets/ContentSourceCollections.h"
+#include "Widgets/ContentSourceItemEdits.h"
 #include "Widgets/Input/SCheckBox.h"
+#include "Widgets/Input/SEditableTextBox.h"
 #include "Widgets/Layout/SSplitter.h"
 #include "Widgets/NavigationTreeRowWidget.h"
 #include "Widgets/ContentSourceFavorites.h"
@@ -77,6 +82,28 @@
 namespace TedsContentBrowser::Tests
 {
 	using namespace UE::Editor::DataStorage;
+
+	/** The kinds of item edit of IContentSource, for FFixtureContentSource::MakeEdit */
+	enum class EFixtureEditKind : uint8
+	{
+		Rename,
+		Duplicate,
+		Delete,
+		Copy,
+	};
+
+	/** The inputs of one Can function or edit function of IContentSource, for FFixtureContentSource::MakeEdit */
+	struct FFixtureEdit
+	{
+		EFixtureEditKind Kind = EFixtureEditKind::Rename;
+
+		TConstArrayView<RowHandle> Rows;
+
+		/** The names of the edit, in the order of Rows. Empty for CanRenameItem and CanDuplicateItem with no name */
+		TConstArrayView<FString> NewNames;
+
+		RowHandle TargetLocation = InvalidRowHandle;
+	};
 
 	/**
 	 * A content source for the rows of FContentViewFixture, which records the double-clicks and fills the context menu, with the query
@@ -243,6 +270,7 @@ namespace TedsContentBrowser::Tests
 		virtual bool FillItemContextMenu(FMenuBuilder& MenuBuilder, TConstArrayView<RowHandle> SelectedRows) override
 		{
 			MenuRows = TArray<RowHandle>(SelectedRows);
+			MenuCommands = MenuBuilder.GetTopCommandList();
 			if (!bFillsContextMenu)
 			{
 				return false;
@@ -297,14 +325,91 @@ namespace TedsContentBrowser::Tests
 		// The selected rows of the last context menu
 		TArray<RowHandle> MenuRows;
 
+		// The commands of the last context menu
+		TSharedPtr<const FUICommandList> MenuCommands;
+
+		virtual bool CanRenameItem(RowHandle InRow, const FString* InNewName, FText* OutError = nullptr) const override
+		{
+			return !!MakeFixtureEdit({ .Kind = EFixtureEditKind::Rename, .Rows = MakeArrayView(&InRow, 1), .NewNames = InNewName ? MakeArrayView(InNewName, 1) : TConstArrayView<FString>() }, OutError);
+		}
+
+		virtual TSharedRef<UE::Editor::ContentBrowser::FItemEditResult> RenameItem(RowHandle InRow, const FString& InNewName) const override
+		{
+			return RunFixtureEdit({ .Kind = EFixtureEditKind::Rename, .Rows = MakeArrayView(&InRow, 1), .NewNames = MakeArrayView(&InNewName, 1) });
+		}
+
+		virtual bool CanDuplicateItem(RowHandle InRow, const FString* InNewName, FText* OutError = nullptr) const override
+		{
+			return !!MakeFixtureEdit({ .Kind = EFixtureEditKind::Duplicate, .Rows = MakeArrayView(&InRow, 1), .NewNames = InNewName ? MakeArrayView(InNewName, 1) : TConstArrayView<FString>() }, OutError);
+		}
+
+		virtual TSharedRef<UE::Editor::ContentBrowser::FItemEditResult> BulkDuplicateItems(TConstArrayView<RowHandle> InRows, TConstArrayView<FString> InNewNames) const override
+		{
+			return RunFixtureEdit({ .Kind = EFixtureEditKind::Duplicate, .Rows = InRows, .NewNames = InNewNames });
+		}
+
+		virtual bool CanDeleteItem(RowHandle InRow, FText* OutError = nullptr) const override
+		{
+			return !!MakeFixtureEdit({ .Kind = EFixtureEditKind::Delete, .Rows = MakeArrayView(&InRow, 1) }, OutError);
+		}
+
+		virtual TSharedRef<UE::Editor::ContentBrowser::FItemEditResult> BulkDeleteItems(TConstArrayView<RowHandle> InRows) const override
+		{
+			return RunFixtureEdit({ .Kind = EFixtureEditKind::Delete, .Rows = InRows });
+		}
+
+		virtual bool CanCopyItem(RowHandle InRow, RowHandle InTargetLocation, FText* OutError = nullptr) const override
+		{
+			return !!MakeFixtureEdit({ .Kind = EFixtureEditKind::Copy, .Rows = MakeArrayView(&InRow, 1), .TargetLocation = InTargetLocation }, OutError);
+		}
+
+		virtual TSharedRef<UE::Editor::ContentBrowser::FItemEditResult> BulkCopyItems(TConstArrayView<RowHandle> InRows, RowHandle InTargetLocation) const override
+		{
+			return RunFixtureEdit({ .Kind = EFixtureEditKind::Copy, .Rows = InRows, .TargetLocation = InTargetLocation });
+		}
+
 		// True if FillItemContextMenu adds an entry
 		bool bFillsContextMenu = false;
+
+		// The edit for each Can function and edit function, which runs the edit. An empty edit refuses, and unset refuses each edit with no reason
+		TFunction<TFunction<void()>(const FFixtureEdit& Edit, FText* OutReason)> MakeEdit;
+
+		// The result of each edit, for a test which sets its status. Unset ends an accepted edit Done with no row, and a refused edit Failed
+		TSharedPtr<UE::Editor::ContentBrowser::FItemEditResult> NextResult;
 
 		// The parameters of GetAssetViewInitParams, which a view made from a factory of the bar reads. Unset gives none
 		TFunction<UE::Editor::ContentBrowser::FTableViewerInitParams()> MakeInitParams;
 
 	private:
 		mutable FName AddNewMenuName;
+
+		TFunction<void()> MakeFixtureEdit(const FFixtureEdit& Edit, FText* OutReason = nullptr) const
+		{
+			return MakeEdit ? MakeEdit(Edit, OutReason) : TFunction<void()>();
+		}
+
+		TSharedRef<UE::Editor::ContentBrowser::FItemEditResult> RunFixtureEdit(const FFixtureEdit& Edit) const
+		{
+			const TFunction<void()> Run = MakeFixtureEdit(Edit);
+			if (Run)
+			{
+				Run();
+			}
+			if (NextResult)
+			{
+				return NextResult.ToSharedRef();
+			}
+			const TSharedRef<UE::Editor::ContentBrowser::FItemEditResult> Result = MakeShared<UE::Editor::ContentBrowser::FItemEditResult>();
+			if (Run)
+			{
+				Result->SetDone({});
+			}
+			else
+			{
+				Result->SetFailed(FText());
+			}
+			return Result;
+		}
 
 		// The rows of a test live as long as its collections, so an object path names its row, such as "/TedsContentBrowserTests/Row42.Row42"
 		static TArray<FSoftObjectPath> MakeObjectPaths(TConstArrayView<RowHandle> Rows)
@@ -667,6 +772,20 @@ BEGIN_DEFINE_SPEC(FNavigableContentViewSpec, "VEI.TedsContentBrowser.NavigableCo
 		{
 			FTSTicker::GetCoreTicker().Tick(0.f);
 			if (View.TableViewer && View.TableViewer->IsSelected(Row))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	// Returns true once the table viewer of the view selects each of Rows at the same time, within the ticks of IsSelectedAfterTicks
+	static bool AreSelectedAfterTicks(const SNavigableContentView& View, TConstArrayView<UE::Editor::DataStorage::RowHandle> Rows)
+	{
+		for (int32 Tick = 0; Tick < 30; ++Tick)
+		{
+			FTSTicker::GetCoreTicker().Tick(0.f);
+			if (View.TableViewer && Algo::AllOf(Rows, [&View](UE::Editor::DataStorage::RowHandle Row) { return View.TableViewer->IsSelected(Row); }))
 			{
 				return true;
 			}
@@ -1300,6 +1419,39 @@ void FNavigableContentViewSpec::Define()
 			TestEqual(TEXT("A view with no settings name opens at the root"), GetCurrentRow(*Fixture->MakeView()), Fixture->Root);
 		});
 
+		It("Opens at the location above a location of the previous view which is hidden now", [this]()
+		{
+			const RowHandle Fruits = Fixture->AddFolder(TEXT("Fruits"), Fixture->Root);
+			const RowHandle Hidden = Fixture->AddFolder(TEXT("Hidden"), Fruits);
+			const RowHandle Inner = Fixture->AddFolder(TEXT("Inner"), Hidden);
+			const FName SettingsName = MakeSavedSettingsName();
+			Fixture->MakeView(EAssetViewType::Tile, SettingsName)->NavigateTo(Inner);
+			Storage->ChangeColumns(Hidden).AddZeroed<FHideRowFromUITag>().Commit();
+
+			const TSharedRef<SNavigableContentView> NextView = Fixture->MakeView(EAssetViewType::Tile, SettingsName);
+			TestEqual(TEXT("The location above the hidden location"), NextView->GetCurrentFolders(), TArray<RowHandle>({ Fruits }));
+		});
+
+		It("Goes to the location of the previous view once the navigation tree lists it again", [this]()
+		{
+			const RowHandle Fruits = Fixture->AddFolder(TEXT("Fruits"), Fixture->Root);
+			const RowHandle Hidden = Fixture->AddFolder(TEXT("Hidden"), Fruits);
+			const RowHandle Inner = Fixture->AddFolder(TEXT("Inner"), Hidden);
+			const FName SettingsName = MakeSavedSettingsName();
+			Fixture->MakeView(EAssetViewType::Tile, SettingsName)->NavigateTo(Inner);
+			Storage->ChangeColumns(Hidden).AddZeroed<FHideRowFromUITag>().Commit();
+			const TSharedRef<SNavigableContentView> NextView = Fixture->MakeView(EAssetViewType::Tile, SettingsName);
+			const TSharedPtr<TedsContentBrowser::Private::SContentSourceNavigationTree> Tree = GetUpdatedNavigationTree(*NextView);
+			if (!TestTrue(TEXT("The view has a navigation tree"), Tree.IsValid()))
+			{
+				return;
+			}
+
+			Storage->ChangeColumns(Hidden).Remove<FHideRowFromUITag>().Commit();
+			Tree->OnNavigableRowsChanged();
+			TestEqual(TEXT("The location of the previous view"), NextView->GetCurrentFolders(), TArray<RowHandle>({ Inner }));
+		});
+
 		It("LoadsTheSavedViewTypeAndThumbnailSizes", [this]()
 		{
 			const FName SettingsName = MakeSavedSettingsName();
@@ -1721,6 +1873,44 @@ void FNavigableContentViewSpec::Define()
 			TestFalse(TEXT("Not the folder of the same name elsewhere"), Tree->NavigationTreeRows->GetRows().Contains(FruitApple));
 		});
 
+		It("Leaves the current location when the content source removes it while the Dependencies setting hides it", [this]()
+		{
+			const RowHandle Apple = Fixture->AddFolder(TEXT("Apple"), Fixture->Root);
+			const RowHandle Beet = Fixture->AddFolder(TEXT("Beet"), Fixture->Root);
+			Storage->AddColumn<FReadOnlyNavigableRowTag>(Beet);
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
+			const TSharedPtr<TedsContentBrowser::Private::SContentSourceNavigationTree> Tree = GetUpdatedNavigationTree(*View);
+			if (!TestTrue(TEXT("The tree shows every folder"), UpdateTreeUntilItHolds(Tree, { Apple, Beet })))
+			{
+				return;
+			}
+			View->NavigateTo(Beet);
+			View->SetShowsDependencies(false);
+			// The model of the tree updates its rows on the core ticker, and refreshes the tree in the same tick, so the refresh of the
+			// hidden setting ends before the removal
+			auto TickUntil = [](TFunctionRef<bool()> IsDone)
+			{
+				const double StartSeconds = FPlatformTime::Seconds();
+				while (!IsDone() && FPlatformTime::Seconds() - StartSeconds < 5.0)
+				{
+					FTSTicker::GetCoreTicker().Tick(0.f);
+				}
+				return IsDone();
+			};
+			const bool bHidesBeet = TickUntil([&Tree, Apple, Beet]()
+			{
+				return Tree->NavigationTreeRows->GetRows().Contains(Apple) && !Tree->NavigationTreeRows->GetRows().Contains(Beet);
+			});
+			if (!TestTrue(TEXT("The setting hides the current location"), bHidesBeet) || !TestEqual(TEXT("The view is in Beet"), View->GetCurrentFolders(), TArray<RowHandle>({ Beet })))
+			{
+				return;
+			}
+
+			Storage->RemoveRow(Beet);
+			TickUntil([&View, this]() { return View->GetCurrentFolders() == TArray<RowHandle>({ Fixture->Root }); });
+			TestEqual(TEXT("The view goes to the location above the removed one"), View->GetCurrentFolders(), TArray<RowHandle>({ Fixture->Root }));
+		});
+
 		It("SortsTheTreeAgainOnlyWhenItsRowsChange", [this]()
 		{
 			Fixture->AddFolder(TEXT("Beet"), Fixture->Root);
@@ -2033,22 +2223,22 @@ void FNavigableContentViewSpec::Define()
 			const TSharedRef<SNavigableContentView> View = Fixture->MakeView(EAssetViewType::Tile, NAME_None,
 				MakeShared<TedsContentBrowser::Tests::FFixtureContentSource>(*Storage));
 			View->Search->AddSearchPill(TArray<FString>({ TEXT("food:Apple") }));
-			TestEqualStringsSensitive(TEXT("At the root, no path"), View->GetBadgeQueriesToSave(), TArray<FString>());
+			TestEqualStringsSensitive(TEXT("At the root, no path"), View->GetBadgeQueriesToSave(/*bLeavesOutPinnedQueries=*/ false), TArray<FString>());
 
 			View->NavigateTo(Fruits);
-			TestEqualStringsSensitive(TEXT("The current location is a path badge"), View->GetBadgeQueriesToSave(), TArray<FString>({ TEXT("path:/Fruits") }));
+			TestEqualStringsSensitive(TEXT("The current location is a path badge"), View->GetBadgeQueriesToSave(/*bLeavesOutPinnedQueries=*/ false), TArray<FString>({ TEXT("path:/Fruits") }));
 
 			View->NavigateToFolders({ Fixture->Root, Fruits });
-			TestEqualStringsSensitive(TEXT("With the root among the current locations, no path"), View->GetBadgeQueriesToSave(), TArray<FString>());
+			TestEqualStringsSensitive(TEXT("With the root among the current locations, no path"), View->GetBadgeQueriesToSave(/*bLeavesOutPinnedQueries=*/ false), TArray<FString>());
 
 			View->NavigateTo(Fruits);
 			View->Search->AddSearchBadge(TEXT("not(path:/Elsewhere)"));
-			TestEqualStringsSensitive(TEXT("A path which hides its rows keeps the current location"), View->GetBadgeQueriesToSave(),
+			TestEqualStringsSensitive(TEXT("A path which hides its rows keeps the current location"), View->GetBadgeQueriesToSave(/*bLeavesOutPinnedQueries=*/ false),
 				TArray<FString>({ TEXT("not(path:/Elsewhere)"), TEXT("path:/Fruits") }));
 			View->Search->RemoveSearchBadge(0);
 
 			View->Search->AddSearchBadge(TEXT("path:/Elsewhere"));
-			TestEqualStringsSensitive(TEXT("A path badge of the search replaces the current location"), View->GetBadgeQueriesToSave(),
+			TestEqualStringsSensitive(TEXT("A path badge of the search replaces the current location"), View->GetBadgeQueriesToSave(/*bLeavesOutPinnedQueries=*/ false),
 				TArray<FString>({ TEXT("path:/Elsewhere") }));
 		});
 
@@ -2338,21 +2528,47 @@ void FNavigableContentViewSpec::Define()
 			TestTrue(TEXT("No row for a key which names no column"), GetShownRows(*View).IsEmpty());
 		});
 
-		It("SearchesInsideAHiddenFolder", [this]()
+		It("Goes to the location above a hidden location instead of into it", [this]()
 		{
-			// The user is in the hidden folder, which only the folders below it can hide rows from
-			const RowHandle Hidden = Fixture->AddFolder(TEXT("Hidden"), Fixture->Root);
-			Storage->AddColumn<FHideRowFromUITag>(Hidden);
-			const RowHandle Apple = Fixture->AddItem(TEXT("Apple"), Hidden);
+			const RowHandle Fruits = Fixture->AddFolder(TEXT("Fruits"), Fixture->Root);
+			const RowHandle Hidden = Fixture->AddFolder(TEXT("Hidden"), Fruits);
+			Storage->ChangeColumns(Hidden).AddZeroed<FHideRowFromUITag>().Commit();
 			const RowHandle Inner = Fixture->AddFolder(TEXT("Inner"), Hidden);
-			Storage->AddColumn<FHideRowFromUITag>(Inner);
-			Fixture->AddItem(TEXT("Apple_Inside_Hidden"), Inner);
 			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
-			View->NavigateTo(Hidden);
 
-			View->Search->SetSearchText(FText::FromString(TEXT("apple")));
-			UpdateShownRows(*View);
-			TestEqual(TEXT("The rows of the hidden current folder, not those of a hidden folder below it"), GetShownRows(*View), TArray<RowHandle>({ Apple }));
+			View->NavigateTo(Hidden);
+			TestEqual(TEXT("The location above the hidden location"), View->GetCurrentFolders(), TArray<RowHandle>({ Fruits }));
+			View->NavigateTo(Inner);
+			TestEqual(TEXT("The location above the hidden location of the path"), View->GetCurrentFolders(), TArray<RowHandle>({ Fruits }));
+		});
+
+		It("Goes to the location above a hidden location of a typed path", [this]()
+		{
+			const RowHandle Fruits = Fixture->AddFolder(TEXT("Fruits"), Fixture->Root);
+			const RowHandle Hidden = Fixture->AddFolder(TEXT("Hidden"), Fruits);
+			Storage->ChangeColumns(Hidden).AddZeroed<FHideRowFromUITag>().Commit();
+			Fixture->AddFolder(TEXT("Inner"), Hidden);
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
+
+			View->NavigateToPath(TEXT("/Fruits/Hidden/Inner"));
+			TestEqual(TEXT("The location above the hidden location of the path"), View->GetCurrentFolders(), TArray<RowHandle>({ Fruits }));
+			View->NavigateTo(Fixture->Root);
+			View->NavigateToPath(TEXT("/Fruits/Missing"));
+			TestEqual(TEXT("No navigation for a path with no row"), View->GetCurrentFolders(), TArray<RowHandle>({ Fixture->Root }));
+		});
+
+		It("Leaves the current location once the content source hides it", [this]()
+		{
+			const TSharedRef<TedsContentBrowser::Tests::FFixtureContentSource> ContentSource = MakeShared<TedsContentBrowser::Tests::FFixtureContentSource>(*Storage);
+			const RowHandle Fruits = Fixture->AddFolder(TEXT("Fruits"), Fixture->Root);
+			const RowHandle Red = Fixture->AddFolder(TEXT("Red"), Fruits);
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView(EAssetViewType::Tile, NAME_None, ContentSource);
+			View->NavigateTo(Red);
+			TestEqual(TEXT("The location before it is hidden"), View->GetCurrentFolders(), TArray<RowHandle>({ Red }));
+
+			Storage->ChangeColumns(Fruits).AddZeroed<FHideRowFromUITag>().Commit();
+			ContentSource->OnItemsChanged().Broadcast({ Fruits });
+			TestEqual(TEXT("The root, above the hidden location of the path"), View->GetCurrentFolders(), TArray<RowHandle>({ Fixture->Root }));
 		});
 
 		It("MatchesAWholeFolderNameOfThePath", [this]()
@@ -3125,6 +3341,105 @@ void FNavigableContentViewSpec::Define()
 			TestTrue(TEXT("The search text has no error while the query is typed"), View->Search->GetSearchError().IsEmpty());
 		});
 
+		It("Filters by a word after the first NAME_SIZE characters of the search text", [this]()
+		{
+			const RowHandle Apple = Fixture->AddItem(TEXT("Apple"), Fixture->Root);
+			Fixture->AddItem(TEXT("Beet"), Fixture->Root);
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
+			// Each word "e" matches both items, so only the last word leaves Beet out
+			FString Words;
+			while (Words.Len() < NAME_SIZE)
+			{
+				Words += TEXT("e ");
+			}
+			View->Search->CommitSearchText(FText::FromString(Words + TEXT("Apple")));
+			UpdateShownRows(*View);
+			TestEqual(TEXT("The item of the last word"), GetShownRows(*View), TArray<RowHandle>({ Apple }));
+			TestTrue(TEXT("No error"), View->Search->GetSearchError().IsEmpty());
+		});
+
+		It("Refuses a search text longer than the length limit of the search", [this]()
+		{
+			Fixture->AddItem(TEXT("Apple"), Fixture->Root);
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
+			FString Words;
+			while (Words.Len() <= TedsContentBrowser::Private::FRowTextSearch::MaxSearchLength)
+			{
+				Words += TEXT("e ");
+			}
+			View->Search->CommitSearchText(FText::FromString(Words));
+			UpdateShownRows(*View);
+			TestEqual(TEXT("No row"), GetShownRows(*View), TArray<RowHandle>());
+			TestFalse(TEXT("The error of the long search"), View->Search->GetSearchError().IsEmpty());
+		});
+
+		It("Refuses a search text with a word of NAME_SIZE characters", [this]()
+		{
+			Fixture->AddItem(TEXT("Apple"), Fixture->Root);
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
+			View->Search->CommitSearchText(FText::FromString(TEXT("Apple OR ") + FString::ChrN(NAME_SIZE, TEXT('a')) + TEXT("=Rock")));
+			UpdateShownRows(*View);
+			TestEqual(TEXT("No row"), GetShownRows(*View), TArray<RowHandle>());
+			TestFalse(TEXT("The error of the long word"), View->Search->GetSearchError().IsEmpty());
+		});
+
+		It("Refuses a search text with a quoted key of NAME_SIZE characters with spaces", [this]()
+		{
+			Fixture->AddItem(TEXT("Apple"), Fixture->Root);
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
+			// The evaluator makes an FName of the quoted key, spaces included
+			FString QuotedKey = TEXT("\"");
+			while (QuotedKey.Len() <= NAME_SIZE)
+			{
+				QuotedKey += TEXT("a ");
+			}
+			View->Search->CommitSearchText(FText::FromString(TEXT("Apple OR ") + QuotedKey + TEXT("\"=Rock")));
+			UpdateShownRows(*View);
+			TestEqual(TEXT("No row"), GetShownRows(*View), TArray<RowHandle>());
+			TestFalse(TEXT("The error of the long key"), View->Search->GetSearchError().IsEmpty());
+		});
+
+		It("Refuses a search text with brackets deeper than 32 brackets", [this]()
+		{
+			Fixture->AddItem(TEXT("Apple"), Fixture->Root);
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
+			View->Search->CommitSearchText(FText::FromString(FString::ChrN(33, TEXT('(')) + TEXT("Apple") + FString::ChrN(33, TEXT(')'))));
+			UpdateShownRows(*View);
+			TestEqual(TEXT("No row"), GetShownRows(*View), TArray<RowHandle>());
+			TestFalse(TEXT("The error of the deep brackets"), View->Search->GetSearchError().IsEmpty());
+		});
+
+		It("Lists the rows of a search text which an edit brings back within the limits of the search", [this]()
+		{
+			const FString Name = TEXT("ApplePieWithCreamAndSugarOnTop01");
+			const RowHandle Pie = Fixture->AddItem(*Name, Fixture->Root);
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
+			// Each word of the long text is in the words of the shorter text, so the shorter text reads as a narrower search
+			FString LongText;
+			while (LongText.Len() + Name.Len() + 1 <= TedsContentBrowser::Private::FRowTextSearch::MaxSearchLength)
+			{
+				LongText += Name + TEXT(" ");
+			}
+			LongText += FString::ChrN(TedsContentBrowser::Private::FRowTextSearch::MaxSearchLength + 1 - LongText.Len(), TEXT(' '));
+			View->Search->CommitSearchText(FText::FromString(LongText));
+			UpdateShownRows(*View);
+			if (!TestEqual(TEXT("No row past the limit"), GetShownRows(*View), TArray<RowHandle>()))
+			{
+				return;
+			}
+
+			View->Search->CommitSearchText(FText::FromString(LongText.LeftChop(1)));
+			UpdateShownRows(*View);
+			TestEqual(TEXT("The item of the words"), GetShownRows(*View), TArray<RowHandle>({ Pie }));
+		});
+
+		It("Saves no search past the limits of the search as a dynamic collection", [this]()
+		{
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
+			View->Search->CommitSearchText(FText::FromString(TEXT("Apple OR ") + FString::ChrN(NAME_SIZE, TEXT('a')) + TEXT("=Rock")));
+			TestEqualSensitive(TEXT("No search to save"), View->MakeDynamicCollectionQuery(), FString());
+		});
+
 		It("SavesTheBadgesAndShowsThemInTheNextView", [this]()
 		{
 			const RowHandle Apple = Fixture->AddItem(TEXT("Apple"), Fixture->Root);
@@ -3730,7 +4045,7 @@ void FNavigableContentViewSpec::Define()
 			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
 			View->GetSearch()->CommitSearchText(FText::FromString(TEXT("Beet")));
 
-			View->BrowseToRow(Apple);
+			View->BrowseToRows({ Apple });
 			UpdateShownRows(*View);
 			TestEqual(TEXT("The folder of the item"), GetCurrentRow(*View), Fruits);
 			TestTrue(TEXT("No search text"), View->GetSearch()->GetSearchText().IsEmpty());
@@ -3750,21 +4065,6 @@ void FNavigableContentViewSpec::Define()
 			{
 				TestEqual(TEXT("The rows of the navigation tree"), Tree->NavigationTreeRows->GetRows().Num(), 0);
 			}
-		});
-
-		It("FindsNoPathThroughACycleOfTheHierarchy", [this]()
-		{
-			const RowHandle Fruits = Fixture->AddFolder(TEXT("Fruits"), Fixture->Root);
-			const RowHandle Apples = Fixture->AddFolder(TEXT("Apples"), Fruits);
-			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
-			TestEqual(TEXT("The path of a folder"), View->BuildPathFromRoot(Apples), TArray<RowHandle>({ Fixture->Root, Fruits, Apples }));
-			if (!Fixture->MoveRow(Fruits, Apples))
-			{
-				AddInfo(TEXT("SKIPPED: the relation refuses a cycle, so the walk cannot meet one."));
-				return;
-			}
-			// The walk stops at its depth limit, as the root is never reached
-			TestEqual(TEXT("No path through the cycle"), View->BuildPathFromRoot(Apples).Num(), 0);
 		});
 
 		It("Lists no row whose path is longer than the depth limit", [this]()
@@ -3837,7 +4137,7 @@ void FNavigableContentViewSpec::Define()
 				return Location == Fruits ? TArray<RowHandle>({ Exotic }) : Location == Exotic ? TArray<RowHandle>({ Kiwi }) : TArray<RowHandle>();
 			};
 			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
-			View->BrowseToRow(Kiwi);
+			View->BrowseToRows({ Kiwi });
 			UpdateShownRows(*View);
 			TestEqual(TEXT("The location of the extra item"), GetCurrentRow(*View), Exotic);
 			TestTrue(TEXT("The extra item is selected"), IsSelectedAfterTicks(*View, Kiwi));
@@ -3922,7 +4222,7 @@ void FNavigableContentViewSpec::Define()
 			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
 			View->Search->SetSearchText(FText::FromString(TEXT("Pear")));
 			UpdateShownRows(*View);
-			View->BrowseToRow(Pear);
+			View->BrowseToRows({ Pear });
 			UpdateShownRows(*View);
 			TestFalse(TEXT("The search which matches the extra item stays"), View->Search->GetSearchText().IsEmpty());
 			TestEqual(TEXT("The location of the extra item"), GetCurrentRow(*View), Fruits);
@@ -3942,7 +4242,7 @@ void FNavigableContentViewSpec::Define()
 			// A badge which shows its rows lists all the levels, as a search
 			View->Search->AddSearchBadge(TEXT("food:Pear"));
 			UpdateShownRows(*View);
-			View->BrowseToRow(Pear);
+			View->BrowseToRows({ Pear });
 			UpdateShownRows(*View);
 			TestTrue(TEXT("The badge which shows the extra item stays on"), View->Search->HasShowingSearchBadge());
 			TestTrue(TEXT("The extra item is selected"), IsSelectedAfterTicks(*View, Pear));
@@ -4053,6 +4353,8 @@ void FNavigableContentViewSpec::Define()
 			const RowHandle Fruits = Fixture->AddFolder(TEXT("Fruits"), Fixture->Root);
 			const RowHandle Apple = Fixture->AddItem(TEXT("Apple"), Fruits);
 			const RowHandle Exotic = Fixture->AddFolder(TEXT("Exotic"), InvalidRowHandle);
+			// A location which no change names
+			const RowHandle Veggies = Fixture->AddFolder(TEXT("Veggies"), Fixture->Root);
 			const TSharedRef<TArray<RowHandle>> FruitsExtraItems = MakeShared<TArray<RowHandle>>();
 			const TSharedRef<TArray<RowHandle>> AskedLocations = MakeShared<TArray<RowHandle>>();
 			Fixture->FindExtraItems = [Fruits, FruitsExtraItems, AskedLocations](RowHandle Location)
@@ -4070,8 +4372,13 @@ void FNavigableContentViewSpec::Define()
 			TestEqual(TEXT("No location asked for the change of an item"), AskedLocations->Num(), 0);
 			TestEqual(TEXT("No path before the change of its location"), View->BuildPathFromRoot(Exotic).Num(), 0);
 
+			// The breadcrumb of the current location, the root, asks for the child locations of the root again, as Fruits is one of them
 			ContentSource->OnItemsChanged().Broadcast({ Exotic, Fruits });
-			TestTrue(TEXT("Only the changed locations are asked"), Algo::AllOf(*AskedLocations, [Fruits, Exotic](RowHandle Location) { return Location == Fruits || Location == Exotic; }));
+			TestTrue(TEXT("Only the changed locations and the root are asked"), Algo::AllOf(*AskedLocations, [this, Fruits, Exotic](RowHandle Location)
+			{
+				return Location == Fruits || Location == Exotic || Location == Fixture->Root;
+			}));
+			TestFalse(TEXT("A location which no change names is not asked"), AskedLocations->Contains(Veggies));
 			TestEqual(TEXT("The path after the change of its location"), View->BuildPathFromRoot(Exotic), TArray<RowHandle>({ Fixture->Root, Fruits, Exotic }));
 		});
 
@@ -4298,7 +4605,7 @@ void FNavigableContentViewSpec::Define()
 				return Location == Fruits ? TArray<RowHandle>({ ExtraExotic }) : Location == ExtraExotic ? TArray<RowHandle>({ Kiwi }) : TArray<RowHandle>();
 			};
 			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
-			TestEqual(TEXT("The item of the typed path"), View->FindItemByPath(TEXT("/Fruits/Exotic/Kiwi")), Kiwi);
+			TestEqual(TEXT("The item of the typed path"), View->FindListedItemsByPath(TEXT("/Fruits/Exotic/Kiwi")), TArray<RowHandle>({ Kiwi }));
 		});
 
 		It("Drops a removed extra item which OnItemsChanged names", [this]()
@@ -4660,7 +4967,7 @@ void FNavigableContentViewSpec::Define()
 				return Location == Root ? TArray<RowHandle>({ ExtraParent }) : TArray<RowHandle>();
 			};
 			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
-			TestEqual(TEXT("The location of the same case"), View->FindItemByPath(TEXT("/Parent/Leaf")), Leaf);
+			TestEqual(TEXT("The location of the same case"), View->FindLocationByPath(TEXT("/Parent/Leaf")), Leaf);
 		});
 
 		It("Finds the listed row of a typed path when a hidden row shares it", [this]()
@@ -4674,111 +4981,48 @@ void FNavigableContentViewSpec::Define()
 				return Location == Fruits ? TArray<RowHandle>({ ExtraKiwi }) : TArray<RowHandle>();
 			};
 			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
-			TestEqual(TEXT("The row of the typed path"), View->FindItemByPath(TEXT("/Fruits/Kiwi")), ExtraKiwi);
+			TestEqual(TEXT("The row of the typed path"), View->FindListedItemsByPath(TEXT("/Fruits/Kiwi")), TArray<RowHandle>({ ExtraKiwi }));
 		});
 
-		It("Finds the hidden row of a typed path instead of a listed row of another case", [this]()
+		It("Finds no row of a typed path which only a hidden row has, not even a listed row of another case", [this]()
 		{
 			const RowHandle Fruits = Fixture->AddFolder(TEXT("Fruits"), Fixture->Root);
 			const RowHandle HiddenKiwi = Fixture->AddItem(TEXT("kiwi"), Fruits);
 			Storage->ChangeColumns(HiddenKiwi).AddZeroed<FHideRowFromUITag>().Commit();
 			Fixture->AddItem(TEXT("Kiwi"), Fruits);
 			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
-			TestEqual(TEXT("The row of the typed case"), View->FindItemByPath(TEXT("/Fruits/kiwi")), HiddenKiwi);
+			TestTrue(TEXT("No row of the typed case"), View->FindListedItemsByPath(TEXT("/Fruits/kiwi")).IsEmpty());
 		});
 
-		It("Gives a favorite the listed row of its path when a hidden row shares it", [this]()
+		It("Finds both items of a typed path which a child item and an extra item share", [this]()
 		{
 			const RowHandle Fruits = Fixture->AddFolder(TEXT("Fruits"), Fixture->Root);
-			const RowHandle HiddenKiwi = Fixture->AddItem(TEXT("Kiwi"), Fruits);
-			Storage->ChangeColumns(HiddenKiwi).AddZeroed<FHideRowFromUITag>().Commit();
-			const TSharedRef<RowHandle> ExtraKiwi = MakeShared<RowHandle>(Fixture->AddItem(TEXT("Kiwi"), InvalidRowHandle));
-			Fixture->FindExtraItems = [Fruits, ExtraKiwi](RowHandle Location)
-			{
-				return Location == Fruits ? TArray<RowHandle>({ *ExtraKiwi }) : TArray<RowHandle>();
-			};
-			const TSharedRef<TedsContentBrowser::Tests::FFixtureContentSource> ContentSource = MakeShared<TedsContentBrowser::Tests::FFixtureContentSource>(*Storage);
-			const TSharedRef<SNavigableContentView> View = Fixture->MakeView(EAssetViewType::Tile, NAME_None, ContentSource);
-			View->ToggleFavorite(*ExtraKiwi);
-
-			// As a compile which replaces the rows of the content source
-			Storage->RemoveRow(*ExtraKiwi);
-			*ExtraKiwi = Fixture->AddItem(TEXT("Kiwi"), InvalidRowHandle);
-			ContentSource->OnItemsChanged().Broadcast({});
-			// The view updates its favorites on the next tick
-			FTSTicker::GetCoreTicker().Tick(0.f);
-			TestEqual(TEXT("The listed row of the path is the favorite"), View->GetFavoriteRows(), TArray<RowHandle>({ *ExtraKiwi }));
-		});
-
-		It("Gives a favorite the shown row of its path when an excluded row shares it", [this]()
-		{
-			const RowHandle Fruits = Fixture->AddFolder(TEXT("Fruits"), Fixture->Root);
-			Fixture->ExcludedRows.Add(Fixture->AddItem(TEXT("Kiwi"), Fruits));
-			const TSharedRef<RowHandle> ExtraKiwi = MakeShared<RowHandle>(Fixture->AddItem(TEXT("Kiwi"), InvalidRowHandle));
-			Fixture->FindExtraItems = [Fruits, ExtraKiwi](RowHandle Location)
-			{
-				return Location == Fruits ? TArray<RowHandle>({ *ExtraKiwi }) : TArray<RowHandle>();
-			};
-			const TSharedRef<TedsContentBrowser::Tests::FFixtureContentSource> ContentSource = MakeShared<TedsContentBrowser::Tests::FFixtureContentSource>(*Storage);
-			const TSharedRef<SNavigableContentView> View = Fixture->MakeView(EAssetViewType::Tile, NAME_None, ContentSource);
-			View->ToggleFavorite(*ExtraKiwi);
-
-			// As a compile which replaces the rows of the content source
-			Storage->RemoveRow(*ExtraKiwi);
-			*ExtraKiwi = Fixture->AddItem(TEXT("Kiwi"), InvalidRowHandle);
-			ContentSource->OnItemsChanged().Broadcast({});
-			// The view updates its favorites on the next tick
-			FTSTicker::GetCoreTicker().Tick(0.f);
-			TestEqual(TEXT("The shown row of the path is the favorite"), View->GetFavoriteRows(), TArray<RowHandle>({ *ExtraKiwi }));
-		});
-
-		It("Gives a favorite the shown row of its path when a row out of the query shares it", [this]()
-		{
-			const RowHandle Fruits = Fixture->AddFolder(TEXT("Fruits"), Fixture->Root);
-			Fixture->bQueryNeedsTestTag = true;
-			const RowHandle OutOfQueryKiwi = Fixture->AddItem(TEXT("Kiwi"), Fruits);
-			Storage->ChangeColumns(OutOfQueryKiwi).Remove<FNavigableContentViewTestTag>().Commit();
-			const TSharedRef<RowHandle> ExtraKiwi = MakeShared<RowHandle>(Fixture->AddItem(TEXT("Kiwi"), InvalidRowHandle));
-			Fixture->FindExtraItems = [Fruits, ExtraKiwi](RowHandle Location)
-			{
-				return Location == Fruits ? TArray<RowHandle>({ *ExtraKiwi }) : TArray<RowHandle>();
-			};
-			const TSharedRef<TedsContentBrowser::Tests::FFixtureContentSource> ContentSource = MakeShared<TedsContentBrowser::Tests::FFixtureContentSource>(*Storage);
-			const TSharedRef<SNavigableContentView> View = Fixture->MakeView(EAssetViewType::Tile, NAME_None, ContentSource);
-			View->ToggleFavorite(*ExtraKiwi);
-
-			// As a compile which replaces the rows of the content source
-			Storage->RemoveRow(*ExtraKiwi);
-			*ExtraKiwi = Fixture->AddItem(TEXT("Kiwi"), InvalidRowHandle);
-			ContentSource->OnItemsChanged().Broadcast({});
-			// The view updates its favorites on the next tick
-			FTSTicker::GetCoreTicker().Tick(0.f);
-			TestEqual(TEXT("The shown row of the path is the favorite"), View->GetFavoriteRows(), TArray<RowHandle>({ *ExtraKiwi }));
-		});
-
-		It("Gives a favorite the shown row of its path when its row becomes hidden", [this]()
-		{
-			const RowHandle Fruits = Fixture->AddFolder(TEXT("Fruits"), Fixture->Root);
-			const RowHandle Kiwi = Fixture->AddItem(TEXT("Kiwi"), Fruits);
 			const RowHandle ExtraKiwi = Fixture->AddItem(TEXT("Kiwi"), InvalidRowHandle);
+			const RowHandle Kiwi = Fixture->AddItem(TEXT("Kiwi"), Fruits);
 			Fixture->FindExtraItems = [Fruits, ExtraKiwi](RowHandle Location)
 			{
 				return Location == Fruits ? TArray<RowHandle>({ ExtraKiwi }) : TArray<RowHandle>();
 			};
-			const TSharedRef<TedsContentBrowser::Tests::FFixtureContentSource> ContentSource = MakeShared<TedsContentBrowser::Tests::FFixtureContentSource>(*Storage);
-			const TSharedRef<SNavigableContentView> View = Fixture->MakeView(EAssetViewType::Tile, NAME_None, ContentSource);
-			View->ToggleFavorite(Kiwi);
-			if (!TestEqual(TEXT("The child is the favorite"), View->GetFavoriteRows(), TArray<RowHandle>({ Kiwi })))
-			{
-				return;
-			}
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
+			TArray<RowHandle> Items = View->FindListedItemsByPath(TEXT("/Fruits/Kiwi"));
+			Items.Sort();
+			TArray<RowHandle> ExpectedItems({ Kiwi, ExtraKiwi });
+			ExpectedItems.Sort();
+			TestEqual(TEXT("Both items of the path"), Items, ExpectedItems);
+		});
 
-			// The child keeps its path key
-			Storage->ChangeColumns(Kiwi).AddZeroed<FHideRowFromUITag>().Commit();
-			ContentSource->OnItemsChanged().Broadcast({ Kiwi });
-			// The view updates its favorites on the next tick
-			FTSTicker::GetCoreTicker().Tick(0.f);
-			TestEqual(TEXT("The shown row of the path is the favorite"), View->GetFavoriteRows(), TArray<RowHandle>({ ExtraKiwi }));
+		It("Finds the extra location of a typed path before a child item which shares it", [this]()
+		{
+			const RowHandle Fruits = Fixture->AddFolder(TEXT("Fruits"), Fixture->Root);
+			const RowHandle ExtraExotic = Fixture->AddFolder(TEXT("Exotic"), InvalidRowHandle);
+			const RowHandle ExoticItem = Fixture->AddItem(TEXT("Exotic"), Fruits);
+			Fixture->FindExtraItems = [Fruits, ExtraExotic](RowHandle Location)
+			{
+				return Location == Fruits ? TArray<RowHandle>({ ExtraExotic }) : TArray<RowHandle>();
+			};
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
+			TestEqual(TEXT("The location of the typed path"), View->FindLocationByPath(TEXT("/Fruits/Exotic")), ExtraExotic);
+			TestEqual(TEXT("The item of the typed path"), View->FindListedItemsByPath(TEXT("/Fruits/Exotic")), TArray<RowHandle>({ ExoticItem }));
 		});
 
 		It("Goes to the shown row of a typed path which an excluded child and an extra item share", [this]()
@@ -4791,7 +5035,7 @@ void FNavigableContentViewSpec::Define()
 				return Location == Fruits ? TArray<RowHandle>({ ExtraKiwi }) : TArray<RowHandle>();
 			};
 			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
-			TestEqual(TEXT("The row of the typed path"), View->FindItemByPath(TEXT("/Fruits/Kiwi")), ExtraKiwi);
+			TestEqual(TEXT("The row of the typed path"), View->FindListedItemsByPath(TEXT("/Fruits/Kiwi")), TArray<RowHandle>({ ExtraKiwi }));
 		});
 
 		It("Goes to the shown row of a typed path which a child out of the query and an extra item share", [this]()
@@ -4806,7 +5050,120 @@ void FNavigableContentViewSpec::Define()
 				return Location == Fruits ? TArray<RowHandle>({ ExtraKiwi }) : TArray<RowHandle>();
 			};
 			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
-			TestEqual(TEXT("The row of the typed path"), View->FindItemByPath(TEXT("/Fruits/Kiwi")), ExtraKiwi);
+			TestEqual(TEXT("The row of the typed path"), View->FindListedItemsByPath(TEXT("/Fruits/Kiwi")), TArray<RowHandle>({ ExtraKiwi }));
+		});
+
+		It("Lists the items of each location of one path, and the tree shows one of them with the children of both", [this]()
+		{
+			const RowHandle Fruits = Fixture->AddFolder(TEXT("Fruits"), Fixture->Root);
+			const RowHandle ChildExotic = Fixture->AddFolder(TEXT("Exotic"), Fruits);
+			const RowHandle Mango = Fixture->AddItem(TEXT("Mango"), ChildExotic);
+			const RowHandle ExtraExotic = Fixture->AddFolder(TEXT("Exotic"), InvalidRowHandle);
+			const RowHandle Kiwi = Fixture->AddItem(TEXT("Kiwi"), ExtraExotic);
+			const RowHandle Leaf = Fixture->AddFolder(TEXT("Leaf"), ExtraExotic);
+			Fixture->FindExtraItems = [Fruits, ExtraExotic](RowHandle Location)
+			{
+				return Location == Fruits ? TArray<RowHandle>({ ExtraExotic }) : TArray<RowHandle>();
+			};
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
+			View->NavigateTo(ChildExotic);
+			UpdateShownRows(*View);
+			const TArray<RowHandle> ShownRows = GetShownRows(*View);
+			TestTrue(TEXT("The items of both locations"), ShownRows.Contains(Mango) && ShownRows.Contains(Kiwi));
+			TestEqual(TEXT("The child location of the path first, for the breadcrumb"), GetCurrentRow(*View), ChildExotic);
+			TestEqual(TEXT("The child locations of both locations"), View->GetChildLocations(ChildExotic), TArray<RowHandle>({ Leaf }));
+
+			const TSharedPtr<TedsContentBrowser::Private::SContentSourceNavigationTree> Tree = GetUpdatedNavigationTree(*View);
+			if (!TestTrue(TEXT("The tree shows the child location and the child location of the extra location"), UpdateTreeUntilItHolds(Tree, { ChildExotic, Leaf })))
+			{
+				return;
+			}
+			TestFalse(TEXT("The tree shows no row of the extra location of the same path"), Tree->NavigationTreeRows->GetRows().Contains(ExtraExotic));
+			TestEqual(TEXT("The extra location shows as the child location"), Tree->MergedLocations->ShownLocations.FindRef(ExtraExotic), ChildExotic);
+		});
+
+		It("Shows one row for the child locations of one name of two locations of one path", [this]()
+		{
+			const RowHandle Fruits = Fixture->AddFolder(TEXT("Fruits"), Fixture->Root);
+			const RowHandle ChildExotic = Fixture->AddFolder(TEXT("Exotic"), Fruits);
+			const RowHandle ChildLeaf = Fixture->AddFolder(TEXT("Leaf"), ChildExotic);
+			const RowHandle ExtraExotic = Fixture->AddFolder(TEXT("Exotic"), InvalidRowHandle);
+			const RowHandle ExtraLeaf = Fixture->AddFolder(TEXT("Leaf"), ExtraExotic);
+			const RowHandle Seed = Fixture->AddFolder(TEXT("Seed"), ExtraLeaf);
+			Fixture->FindExtraItems = [Fruits, ExtraExotic](RowHandle Location)
+			{
+				return Location == Fruits ? TArray<RowHandle>({ ExtraExotic }) : TArray<RowHandle>();
+			};
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
+			const TSharedPtr<TedsContentBrowser::Private::SContentSourceNavigationTree> Tree = GetUpdatedNavigationTree(*View);
+			if (!TestTrue(TEXT("The tree shows the child locations and the child location of the second Leaf"), UpdateTreeUntilItHolds(Tree, { ChildExotic, ChildLeaf, Seed })))
+			{
+				return;
+			}
+			TestFalse(TEXT("The tree shows no row of the second Leaf"), Tree->NavigationTreeRows->GetRows().Contains(ExtraLeaf));
+			TestEqual(TEXT("The second Leaf shows as the first"), Tree->MergedLocations->ShownLocations.FindRef(ExtraLeaf), ChildLeaf);
+		});
+
+		It("Shows a merged extra location again once the child location of its path is renamed", [this]()
+		{
+			const RowHandle Fruits = Fixture->AddFolder(TEXT("Fruits"), Fixture->Root);
+			const RowHandle ChildExotic = Fixture->AddFolder(TEXT("Exotic"), Fruits);
+			const RowHandle ExtraExotic = Fixture->AddFolder(TEXT("Exotic"), InvalidRowHandle);
+			Fixture->FindExtraItems = [Fruits, ExtraExotic](RowHandle Location)
+			{
+				return Location == Fruits ? TArray<RowHandle>({ ExtraExotic }) : TArray<RowHandle>();
+			};
+			const TSharedRef<TedsContentBrowser::Tests::FFixtureContentSource> ContentSource = MakeShared<TedsContentBrowser::Tests::FFixtureContentSource>(*Storage);
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView(EAssetViewType::Tile, NAME_None, ContentSource);
+			const TSharedPtr<TedsContentBrowser::Private::SContentSourceNavigationTree> Tree = GetUpdatedNavigationTree(*View);
+			if (!TestTrue(TEXT("The tree shows the child location"), UpdateTreeUntilItHolds(Tree, { ChildExotic }))
+				|| !TestTrue(TEXT("The extra location merges"), Tree->MergedLocations->ShownLocations.Contains(ExtraExotic)))
+			{
+				return;
+			}
+			Storage->GetColumn<FTypedElementLabelColumn>(ChildExotic)->Label = TEXT("Pear");
+			ContentSource->OnItemsChanged().Broadcast({ ChildExotic });
+			TestTrue(TEXT("The tree shows both locations"), UpdateTreeUntilItHolds(Tree, { ChildExotic, ExtraExotic }));
+			TestTrue(TEXT("No merged location"), Tree->MergedLocations->ShownLocations.IsEmpty());
+		});
+
+		It("Shows an extra location below the root apart from a read-only child location of its name", [this]()
+		{
+			const RowHandle ChildExotic = Fixture->AddFolder(TEXT("Exotic"), Fixture->Root);
+			Storage->ChangeColumns(ChildExotic).AddZeroed<FReadOnlyNavigableRowTag>().Commit();
+			const RowHandle ExtraExotic = Fixture->AddFolder(TEXT("Exotic"), InvalidRowHandle);
+			const RowHandle Leaf = Fixture->AddFolder(TEXT("Leaf"), ExtraExotic);
+			Fixture->FindExtraItems = [Root = Fixture->Root, ExtraExotic](RowHandle Location)
+			{
+				return Location == Root ? TArray<RowHandle>({ ExtraExotic }) : TArray<RowHandle>();
+			};
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
+			View->SetShowsDependencies(false);
+			const TSharedPtr<TedsContentBrowser::Private::SContentSourceNavigationTree> Tree = GetUpdatedNavigationTree(*View);
+			TestTrue(TEXT("The tree shows the extra location and its child location while Dependencies hides the read-only section"),
+				UpdateTreeUntilItHolds(Tree, { ExtraExotic, Leaf }));
+			TestTrue(TEXT("No merged location"), Tree->MergedLocations->ShownLocations.IsEmpty());
+		});
+
+		It("Selects in the tree the shown row of the current locations of one path", [this]()
+		{
+			const RowHandle Fruits = Fixture->AddFolder(TEXT("Fruits"), Fixture->Root);
+			const RowHandle ChildExotic = Fixture->AddFolder(TEXT("Exotic"), Fruits);
+			const RowHandle ExtraExotic = Fixture->AddFolder(TEXT("Exotic"), InvalidRowHandle);
+			Fixture->FindExtraItems = [Fruits, ExtraExotic](RowHandle Location)
+			{
+				return Location == Fruits ? TArray<RowHandle>({ ExtraExotic }) : TArray<RowHandle>();
+			};
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
+			const TSharedPtr<TedsContentBrowser::Private::SContentSourceNavigationTree> Tree = GetUpdatedNavigationTree(*View);
+			if (!TestTrue(TEXT("The tree shows the child location"), UpdateTreeUntilItHolds(Tree, { ChildExotic })))
+			{
+				return;
+			}
+			View->NavigateToFolders({ ExtraExotic, ChildExotic });
+			TArray<RowHandle> Selection;
+			Tree->NavigationTree->ForEachSelectedRow([&Selection](RowHandle Row) { Selection.Add(Row); });
+			TestEqual(TEXT("The shown row only"), Selection, TArray<RowHandle>({ ChildExotic }));
 		});
 
 		It("Opens the breadcrumb of the current location when a child location shares its path", [this]()
@@ -4856,11 +5213,131 @@ void FNavigableContentViewSpec::Define()
 			TestEqual(TEXT("The picked item"), GetShownRows(*View), TArray<RowHandle>({ ExtraKiwi }));
 		});
 
+		It("Gives one child location of each path, a child before an extra location", [this]()
+		{
+			const RowHandle Fruits = Fixture->AddFolder(TEXT("Fruits"), Fixture->Root);
+			const RowHandle ChildExotic = Fixture->AddFolder(TEXT("Exotic"), Fruits);
+			const RowHandle ExtraExotic = Fixture->AddFolder(TEXT("Exotic"), InvalidRowHandle);
+			const RowHandle Local = Fixture->AddFolder(TEXT("Local"), Fruits);
+			// A second child location of the same name, which leads to the same path
+			Fixture->AddFolder(TEXT("Local"), Fruits);
+			const RowHandle Hidden = Fixture->AddFolder(TEXT("Hidden"), Fruits);
+			Storage->ChangeColumns(Hidden).AddZeroed<FHideRowFromUITag>().Commit();
+			Fixture->ExcludedRows.Add(Fixture->AddFolder(TEXT("Excluded"), Fruits));
+			// A location whose only child locations are hidden or excluded
+			const RowHandle Veggies = Fixture->AddFolder(TEXT("Veggies"), Fixture->Root);
+			Storage->ChangeColumns(Fixture->AddFolder(TEXT("Hidden"), Veggies)).AddZeroed<FHideRowFromUITag>().Commit();
+			Fixture->ExcludedRows.Add(Fixture->AddFolder(TEXT("Excluded"), Veggies));
+			Fixture->FindExtraItems = [Fruits, ExtraExotic](RowHandle Location)
+			{
+				return Location == Fruits ? TArray<RowHandle>({ ExtraExotic }) : TArray<RowHandle>();
+			};
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
+			TestEqual(TEXT("The first child location of each path, with no hidden or excluded location"), View->GetChildLocations(Fruits), TArray<RowHandle>({ ChildExotic, Local }));
+			TestTrue(TEXT("No child location of a location with only hidden and excluded child locations"), View->GetChildLocations(Veggies).IsEmpty());
+		});
+
+		It("Lists every item of a picked path key of a palette, and no location", [this]()
+		{
+			using namespace TedsContentBrowser::Private::Palettes;
+			const RowHandle Fruits = Fixture->AddFolder(TEXT("Fruits"), Fixture->Root);
+			const RowHandle Kiwi = Fixture->AddItem(TEXT("Kiwi"), Fruits);
+			const RowHandle OtherKiwi = Fixture->AddItem(TEXT("Kiwi"), Fruits);
+			const RowHandle KiwiLocation = Fixture->AddFolder(TEXT("Kiwi"), Fruits);
+			const TArray<FContentSourcePalette> SavedPalettes = UContentSourcePaletteSettings::Get()->Palettes;
+			ON_SCOPE_EXIT
+			{
+				UContentSourcePaletteSettings::Get()->Palettes = SavedPalettes;
+				UContentSourcePaletteSettings::Get()->SaveConfig();
+				SyncWithSettings();
+			};
+			const TSharedRef<SNavigableContentView> SourceView = Fixture->MakeView();
+			const FName Id = CreatePalette(TEXT("NavigableContentViewTestSource"), TEXT("Picked"), {}, FString(),
+				{ SourceView->GetItemPathKey(Kiwi), SourceView->GetItemPathKey(KiwiLocation) });
+			const TSharedRef<FPaletteContentSource> Palette = MakeShared<FPaletteContentSource>(Id, EPaletteKind::Custom,
+				MakeShared<TedsContentBrowser::Tests::FFixtureContentSource>(*Storage));
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView(EAssetViewType::Tile, NAME_None, Palette);
+			UpdateShownRows(*View);
+			TArray<RowHandle> ShownRows = GetShownRows(*View);
+			ShownRows.Sort();
+			TArray<RowHandle> ExpectedRows({ Kiwi, OtherKiwi });
+			ExpectedRows.Sort();
+			TestEqual(TEXT("Both items of the path key, with no location"), ShownRows, ExpectedRows);
+		});
+
+		It("Goes to the location of a typed path first, else selects each item of the path", [this]()
+		{
+			const RowHandle Fruits = Fixture->AddFolder(TEXT("Fruits"), Fixture->Root);
+			const RowHandle KiwiLocation = Fixture->AddFolder(TEXT("Kiwi"), Fruits);
+			Fixture->AddItem(TEXT("Kiwi"), Fruits);
+			const RowHandle Veggies = Fixture->AddFolder(TEXT("Veggies"), Fixture->Root);
+			const RowHandle Leek = Fixture->AddItem(TEXT("Leek"), Veggies);
+			const RowHandle OtherLeek = Fixture->AddItem(TEXT("Leek"), Veggies);
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
+
+			View->NavigateToPath(TEXT("/Fruits/Kiwi"));
+			TestEqual(TEXT("The location of the path, not the item"), GetCurrentRow(*View), KiwiLocation);
+
+			View->NavigateToPath(TEXT("/Veggies/Leek/"));
+			TestEqual(TEXT("No item for a path with a final '/'"), GetCurrentRow(*View), KiwiLocation);
+
+			View->NavigateToPath(TEXT("/Veggies/Leek"));
+			UpdateShownRows(*View);
+			TestEqual(TEXT("The location of the items of the path"), GetCurrentRow(*View), Veggies);
+			TestTrue(TEXT("Each item of the path is selected"), AreSelectedAfterTicks(*View, { Leek, OtherLeek }));
+		});
+
+		It("Goes to each location of the items of a typed path, a child and an extra location of one name", [this]()
+		{
+			const RowHandle Fruits = Fixture->AddFolder(TEXT("Fruits"), Fixture->Root);
+			const RowHandle ChildExotic = Fixture->AddFolder(TEXT("Exotic"), Fruits);
+			const RowHandle ChildKiwi = Fixture->AddItem(TEXT("Kiwi"), ChildExotic);
+			const RowHandle ExtraExotic = Fixture->AddFolder(TEXT("Exotic"), InvalidRowHandle);
+			const RowHandle ExtraKiwi = Fixture->AddItem(TEXT("Kiwi"), ExtraExotic);
+			Fixture->FindExtraItems = [Fruits, ExtraExotic](RowHandle Location)
+			{
+				return Location == Fruits ? TArray<RowHandle>({ ExtraExotic }) : TArray<RowHandle>();
+			};
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
+			View->NavigateToPath(TEXT("/Fruits/Exotic/Kiwi"));
+			UpdateShownRows(*View);
+			TArray<RowHandle> CurrentFolders = View->GetCurrentFolders();
+			CurrentFolders.Sort();
+			TArray<RowHandle> ExpectedFolders({ ChildExotic, ExtraExotic });
+			ExpectedFolders.Sort();
+			TestEqual(TEXT("Both locations of the path"), CurrentFolders, ExpectedFolders);
+			TestTrue(TEXT("Each item of the path is selected"), AreSelectedAfterTicks(*View, { ChildKiwi, ExtraKiwi }));
+		});
+
+		It("Goes to the item of a typed path with its case before a location of another case", [this]()
+		{
+			const RowHandle Fruits = Fixture->AddFolder(TEXT("Fruits"), Fixture->Root);
+			Fixture->AddFolder(TEXT("Apple"), Fruits);
+			const RowHandle LowerApple = Fixture->AddItem(TEXT("apple"), Fruits);
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
+			View->NavigateToPath(TEXT("/Fruits/apple"));
+			UpdateShownRows(*View);
+			TestEqual(TEXT("The location of the item"), GetCurrentRow(*View), Fruits);
+			TestTrue(TEXT("The item of the same case is selected"), IsSelectedAfterTicks(*View, LowerApple));
+		});
+
+		It("Goes to no location of a row which the content source excludes", [this]()
+		{
+			const RowHandle Fruits = Fixture->AddFolder(TEXT("Fruits"), Fixture->Root);
+			const RowHandle Veggies = Fixture->AddFolder(TEXT("Veggies"), Fixture->Root);
+			const RowHandle Leek = Fixture->AddItem(TEXT("Leek"), Veggies);
+			Fixture->ExcludedRows.Add(Leek);
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
+			View->NavigateToFolders({ Fruits });
+			View->BrowseToRows({ Leek });
+			TestEqual(TEXT("The view stays in its location"), View->GetCurrentFolders(), TArray<RowHandle>({ Fruits }));
+		});
+
 		It("Stays in a moved extra location when a child location takes its old path", [this]()
 		{
 			const RowHandle Fruits = Fixture->AddFolder(TEXT("Fruits"), Fixture->Root);
 			const RowHandle Veggies = Fixture->AddFolder(TEXT("Veggies"), Fixture->Root);
-			Fixture->AddFolder(TEXT("Exotic"), Fruits);
+			const RowHandle ChildExotic = Fixture->AddFolder(TEXT("Exotic"), Fruits);
 			const RowHandle ExtraExotic = Fixture->AddFolder(TEXT("Exotic"), InvalidRowHandle);
 			const TSharedRef<RowHandle> ExoticLocation = MakeShared<RowHandle>(Fruits);
 			Fixture->FindExtraItems = [ExtraExotic, ExoticLocation](RowHandle Location)
@@ -4870,7 +5347,8 @@ void FNavigableContentViewSpec::Define()
 			const TSharedRef<TedsContentBrowser::Tests::FFixtureContentSource> ContentSource = MakeShared<TedsContentBrowser::Tests::FFixtureContentSource>(*Storage);
 			const TSharedRef<SNavigableContentView> View = Fixture->MakeView(EAssetViewType::Tile, NAME_None, ContentSource);
 			const TSharedPtr<TedsContentBrowser::Private::SContentSourceNavigationTree> Tree = GetUpdatedNavigationTree(*View);
-			if (!TestTrue(TEXT("The tree shows the extra location"), UpdateTreeUntilItHolds(Tree, { Fruits, Veggies, ExtraExotic })))
+			// The tree shows the child location in place of the extra location of its path
+			if (!TestTrue(TEXT("The tree shows the locations"), UpdateTreeUntilItHolds(Tree, { Fruits, Veggies, ChildExotic })))
 			{
 				return;
 			}
@@ -5071,35 +5549,50 @@ void FNavigableContentViewSpec::Define()
 			const RowHandle DottedFolder = Fixture->AddFolder(TEXT("Verse.org"), Fixture->Root);
 			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
 
-			TestEqual(TEXT("The root"), View->FindItemByPath(TEXT("/")), Fixture->Root);
-			TestEqual(TEXT("No row inside an item"), View->FindItemByPath(TEXT("/Fruits/Apple/Seed")), RowHandle(InvalidRowHandle));
-			TestEqual(TEXT("A folder with a '.' in its label"), View->FindItemByPath(TEXT("/Verse.org")), DottedFolder);
-			TestEqual(TEXT("No row for an empty label"), View->FindItemByPath(TEXT("/Fruits//Apple")), RowHandle(InvalidRowHandle));
-			TestEqual(TEXT("An item"), View->FindItemByPath(TEXT("/Fruits/Apple")), Apple);
-			TestEqual(TEXT("A label in another case"), View->FindItemByPath(TEXT("/Fruits/APPLE")), Apple);
+			TestEqual(TEXT("The root"), View->FindLocationByPath(TEXT("/")), Fixture->Root);
+			TestTrue(TEXT("No row inside an item"), View->FindListedItemsByPath(TEXT("/Fruits/Apple/Seed")).IsEmpty());
+			TestEqual(TEXT("A folder with a '.' in its label"), View->FindLocationByPath(TEXT("/Verse.org")), DottedFolder);
+			TestEqual(TEXT("No row for an empty label"), View->FindLocationByPath(TEXT("/Fruits//Apple")), RowHandle(InvalidRowHandle));
+			TestEqual(TEXT("An item"), View->FindListedItemsByPath(TEXT("/Fruits/Apple")), TArray<RowHandle>({ Apple }));
+			TestEqual(TEXT("A label in another case"), View->FindListedItemsByPath(TEXT("/Fruits/APPLE")), TArray<RowHandle>({ Apple }));
 
 			const RowHandle AppleFolder = Fixture->AddFolder(TEXT("Apple"), Fruits);
 			const RowHandle Core = Fixture->AddItem(TEXT("Core"), AppleFolder);
-			TestEqual(TEXT("The folder of a label which an item also has, before a '/'"), View->FindItemByPath(TEXT("/Fruits/Apple/Core")), Core);
-			TestEqual(TEXT("The folder of a label which an item also has, at the end, as a breadcrumb names a folder"), View->FindItemByPath(TEXT("/Fruits/Apple")), AppleFolder);
-			TestEqual(TEXT("The label with the same case"), View->FindItemByPath(TEXT("/fruits")), LowerFruits);
-			TestEqual(TEXT("No row for a missing label"), View->FindItemByPath(TEXT("/Fruits/Pear")), RowHandle(InvalidRowHandle));
-			TestEqual(TEXT("No row for a text which is not a path"), View->FindItemByPath(TEXT("Fruits")), RowHandle(InvalidRowHandle));
+			TestEqual(TEXT("The folder of a label which an item also has, before a '/'"), View->FindListedItemsByPath(TEXT("/Fruits/Apple/Core")), TArray<RowHandle>({ Core }));
+			TestEqual(TEXT("The folder of a label which an item also has, at the end, as a breadcrumb names a folder"), View->FindLocationByPath(TEXT("/Fruits/Apple")), AppleFolder);
+			TestEqual(TEXT("The label with the same case"), View->FindLocationByPath(TEXT("/fruits")), LowerFruits);
+			TestEqual(TEXT("No row for a missing label"), View->FindLocationByPath(TEXT("/Fruits/Pear")), RowHandle(InvalidRowHandle));
+			TestEqual(TEXT("No row for a text which is not a path"), View->FindLocationByPath(TEXT("Fruits")), RowHandle(InvalidRowHandle));
 		});
 	});
 
 	Describe("Favorites", [this]()
 	{
+		It("Reads a saved favorite with no final '/' as the location of its path", [this]()
+		{
+			const RowHandle Fruits = Fixture->AddFolder(TEXT("Fruits"), Fixture->Root);
+			Fixture->AddItem(TEXT("Fruits"), Fixture->Root);
+			const TSharedRef<TedsContentBrowser::Tests::FFixtureContentSource> ContentSource = MakeShared<TedsContentBrowser::Tests::FFixtureContentSource>(*Storage);
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView(EAssetViewType::Tile, NAME_None, ContentSource);
+			TedsContentBrowser::Private::Favorites::SetPathKeys(ContentSource->GetName(), { TEXT("/Fruits") });
+			// The view updates its favorites on the next tick
+			FTSTicker::GetCoreTicker().Tick(0.f);
+			TestEqual(TEXT("The location of the path is the favorite, not the item"), View->GetFavoriteRows(), TArray<RowHandle>({ Fruits }));
+			TestSavedFavorites(TEXT("The favorite is saved as a location"), ContentSource->GetName(), { TEXT("/Fruits/") });
+		});
+
 		It("ListsTheFavoritesOfItsRows", [this]()
 		{
 			const RowHandle Fruits = Fixture->AddFolder(TEXT("Fruits"), Fixture->Root);
 			const RowHandle Red = Fixture->AddFolder(TEXT("Red"), Fruits);
+			const RowHandle Green = Fixture->AddFolder(TEXT("Green"), Fruits);
 			const RowHandle Apple = Fixture->AddItem(TEXT("Apple"), Red);
 			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
-			const int32 AppleColumnCount = CountColumns(Apple);
+			const int32 GreenColumnCount = CountColumns(Green);
 			View->ToggleFavorite(Red);
 			View->ToggleFavorite(Apple);
-			TestEqual(TEXT("The favorites in the order of the clicks"), View->GetFavoriteRows(), TArray<RowHandle>({ Red, Apple }));
+			View->ToggleFavorite(Green);
+			TestEqual(TEXT("The favorites in the order of the clicks, with no item"), View->GetFavoriteRows(), TArray<RowHandle>({ Red, Green }));
 			const TArray<RowHandle> Entries = View->GetFavoriteEntryRows();
 			const TSharedPtr<TedsContentBrowser::Private::SContentSourceNavigationTree> Tree = GetUpdatedNavigationTree(*View);
 			if (!TestEqual(TEXT("A favorite row for each favorite"), Entries.Num(), 2) || !TestTrue(TEXT("The tree shows the favorites"), UpdateTreeUntilItHolds(Tree, Entries)))
@@ -5109,22 +5602,17 @@ void FNavigableContentViewSpec::Define()
 			TestTrue(TEXT("The favorites under their heading"), Tree->GetSection(Entries[0]) == SNavigableContentView::ESourcesSection::Favorites
 				&& Tree->GetSection(Entries[1]) == SNavigableContentView::ESourcesSection::Favorites);
 			TestTrue(TEXT("The Favorites heading shows"), Tree->NavigationTreeRows->GetRows().Contains(Tree->SectionRows[static_cast<int32>(SNavigableContentView::ESourcesSection::Favorites)]));
-			TestEqual(TEXT("The favorite adds no column to its row"), CountColumns(Apple), AppleColumnCount);
-			TestTrue(TEXT("A query of the favorites by the tag finds the favorite"), IsTaggedFavorite(Apple));
+			TestEqual(TEXT("The favorite adds no column to its row"), CountColumns(Green), GreenColumnCount);
+			TestTrue(TEXT("A query of the favorites by the tag finds the favorite"), IsTaggedFavorite(Green));
 
 			Tree->NavigationTree->SetSelection(Entries[0], true, ESelectInfo::OnMouseClick);
 			TestEqual(TEXT("The row after a click on a favorite folder"), GetCurrentRow(*View), Red);
 			TestTrue(TEXT("The favorite stays selected in place of its folder"), Tree->NavigationTree->IsSelected(Entries[0]) && !Tree->NavigationTree->IsSelected(Red));
-			Tree->NavigationTree->ClearSelection();
-			Tree->NavigationTree->SetSelection(Entries[1], true, ESelectInfo::OnMouseClick);
-			TestEqual(TEXT("The row after a click on a favorite item is its folder"), GetCurrentRow(*View), Red);
-			UpdateShownRows(*View);
-			TestTrue(TEXT("The table viewer selects the item on a later tick"), IsSelectedAfterTicks(*View, Apple));
 
 			View->ToggleFavorite(Red);
-			View->ToggleFavorite(Apple);
+			View->ToggleFavorite(Green);
 			TestTrue(TEXT("No favorite after a second click on each"), View->GetFavoriteRows().IsEmpty());
-			TestFalse(TEXT("No tag after the removal"), IsTaggedFavorite(Apple));
+			TestFalse(TEXT("No tag after the removal"), IsTaggedFavorite(Green));
 		});
 
 		It("GivesAFavoriteTheToolTipOfItsItem", [this]()
@@ -5163,8 +5651,8 @@ void FNavigableContentViewSpec::Define()
 		It("KeepsTheFavoriteOfARenamedRowAtItsPlace", [this]()
 		{
 			const RowHandle Fruits = Fixture->AddFolder(TEXT("Fruits"), Fixture->Root);
-			const RowHandle Apple = Fixture->AddItem(TEXT("Apple"), Fruits);
-			const RowHandle Pear = Fixture->AddItem(TEXT("Pear"), Fruits);
+			const RowHandle Apple = Fixture->AddFolder(TEXT("Apple"), Fruits);
+			const RowHandle Pear = Fixture->AddFolder(TEXT("Pear"), Fruits);
 			const TSharedRef<TedsContentBrowser::Tests::FFixtureContentSource> ContentSource = MakeShared<TedsContentBrowser::Tests::FFixtureContentSource>(*Storage);
 			const TSharedRef<SNavigableContentView> View = Fixture->MakeView(EAssetViewType::Tile, NAME_None, ContentSource);
 			View->ToggleFavorite(Apple);
@@ -5175,16 +5663,16 @@ void FNavigableContentViewSpec::Define()
 			// The view updates its favorites on the next tick
 			FTSTicker::GetCoreTicker().Tick(0.f);
 			TestSavedFavorites(TEXT("The renamed favorite keeps its place"), ContentSource->GetName(),
-				{ TEXT("/Fruits/Quince"), TEXT("/Fruits/Pear") });
+				{ TEXT("/Fruits/Quince/"), TEXT("/Fruits/Pear/") });
 			TestEqual(TEXT("The renamed row is still a favorite"), View->GetFavoriteRows(), TArray<RowHandle>({ Apple, Pear }));
 		});
 
 		It("MovesAFavoriteAboveOrBelowAnother", [this]()
 		{
 			const RowHandle Fruits = Fixture->AddFolder(TEXT("Fruits"), Fixture->Root);
-			const RowHandle Apple = Fixture->AddItem(TEXT("Apple"), Fruits);
-			const RowHandle Pear = Fixture->AddItem(TEXT("Pear"), Fruits);
-			const RowHandle Plum = Fixture->AddItem(TEXT("Plum"), Fruits);
+			const RowHandle Apple = Fixture->AddFolder(TEXT("Apple"), Fruits);
+			const RowHandle Pear = Fixture->AddFolder(TEXT("Pear"), Fruits);
+			const RowHandle Plum = Fixture->AddFolder(TEXT("Plum"), Fruits);
 			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
 			View->ToggleFavorite(Apple);
 			View->ToggleFavorite(Pear);
@@ -5219,8 +5707,8 @@ void FNavigableContentViewSpec::Define()
 		It("MovesTheFavoritesOfARenamedPath", [this]()
 		{
 			const RowHandle Fruits = Fixture->AddFolder(TEXT("Fruits"), Fixture->Root);
-			const RowHandle Apple = Fixture->AddItem(TEXT("Apple"), Fruits);
-			const RowHandle Pear = Fixture->AddItem(TEXT("Pear"), Fruits);
+			const RowHandle Apple = Fixture->AddFolder(TEXT("Apple"), Fruits);
+			const RowHandle Pear = Fixture->AddFolder(TEXT("Pear"), Fruits);
 			const TSharedRef<TedsContentBrowser::Tests::FFixtureContentSource> ContentSource = MakeShared<TedsContentBrowser::Tests::FFixtureContentSource>(*Storage);
 			const TSharedRef<SNavigableContentView> View = Fixture->MakeView(EAssetViewType::Tile, NAME_None, ContentSource);
 			View->ToggleFavorite(Fruits);
@@ -5230,30 +5718,13 @@ void FNavigableContentViewSpec::Define()
 			// As a rename of an asset, which gives its item a new row at the new path
 			UE::Editor::ContentBrowser::RenameFavorites(*Storage, ContentSource->GetName(), TEXT("/Fruits/"), TEXT("/Food/"));
 			TestSavedFavorites(TEXT("The folder and the rows below it move, each at its place"), ContentSource->GetName(),
-				{ TEXT("/Food/"), TEXT("/Food/Apple"), TEXT("/Food/Pear") });
-		});
-
-		It("MovesOnlyTheFavoritesOfARenamedItem", [this]()
-		{
-			const RowHandle Fruits = Fixture->AddFolder(TEXT("Fruits"), Fixture->Root);
-			const RowHandle AppleFolder = Fixture->AddFolder(TEXT("Apple"), Fruits);
-			const RowHandle Core = Fixture->AddItem(TEXT("Core"), AppleFolder);
-			const RowHandle Apple = Fixture->AddItem(TEXT("Apple"), Fruits);
-			const TSharedRef<TedsContentBrowser::Tests::FFixtureContentSource> ContentSource = MakeShared<TedsContentBrowser::Tests::FFixtureContentSource>(*Storage);
-			const TSharedRef<SNavigableContentView> View = Fixture->MakeView(EAssetViewType::Tile, NAME_None, ContentSource);
-			View->ToggleFavorite(AppleFolder);
-			View->ToggleFavorite(Core);
-			View->ToggleFavorite(Apple);
-
-			UE::Editor::ContentBrowser::RenameFavorites(*Storage, ContentSource->GetName(), TEXT("/Fruits/Apple"), TEXT("/Fruits/Pear"));
-			TestSavedFavorites(TEXT("The folder of the same name and the rows below it keep their paths"), ContentSource->GetName(),
-				{ TEXT("/Fruits/Apple/"), TEXT("/Fruits/Apple/Core"), TEXT("/Fruits/Pear") });
+				{ TEXT("/Food/"), TEXT("/Food/Apple/"), TEXT("/Food/Pear/") });
 		});
 
 		It("GivesAFavoriteTheNewRowOfItsPath", [this]()
 		{
 			const RowHandle Fruits = Fixture->AddFolder(TEXT("Fruits"), Fixture->Root);
-			const RowHandle Apple = Fixture->AddItem(TEXT("Apple"), Fruits);
+			const RowHandle Apple = Fixture->AddFolder(TEXT("Apple"), Fruits);
 			const TSharedRef<TedsContentBrowser::Tests::FFixtureContentSource> ContentSource = MakeShared<TedsContentBrowser::Tests::FFixtureContentSource>(*Storage);
 			const TSharedRef<SNavigableContentView> View = Fixture->MakeView(EAssetViewType::Tile, NAME_None, ContentSource);
 			View->ToggleFavorite(Apple);
@@ -5266,9 +5737,9 @@ void FNavigableContentViewSpec::Define()
 			TestTrue(TEXT("No favorite while the row of its path is gone"), View->GetFavoriteRows().IsEmpty());
 			TestFalse(TEXT("No tag while the row of its path is gone"), IsTaggedFavorite(Apple));
 			TestSavedFavorites(TEXT("The favorite stays saved"), ContentSource->GetName(),
-				{ TEXT("/Fruits/Apple") });
+				{ TEXT("/Fruits/Apple/") });
 
-			const RowHandle NewApple = Fixture->AddItem(TEXT("Apple"), Fruits);
+			const RowHandle NewApple = Fixture->AddFolder(TEXT("Apple"), Fruits);
 			ContentSource->OnItemsChanged().Broadcast({});
 			// The view updates its favorites on the next tick
 			FTSTicker::GetCoreTicker().Tick(0.f);
@@ -5725,6 +6196,30 @@ void FNavigableContentViewSpec::Define()
 			TestEqual(TEXT("No item of the hidden location"), GetShownRows(*View), TArray<RowHandle>({ Pear }));
 		});
 
+		It("Hides an item of an open static collection once a location above it stops being navigable", [this]()
+		{
+			const TSharedRef<TedsContentBrowser::Tests::FFixtureContentSource> ContentSource = MakeShared<TedsContentBrowser::Tests::FFixtureContentSource>(*Storage);
+			const RowHandle Fruits = Fixture->AddFolder(TEXT("Fruits"), Fixture->Root);
+			const RowHandle Apple = Fixture->AddItem(TEXT("Apple"), Fixture->AddFolder(TEXT("Red"), Fruits));
+			const RowHandle Pear = Fixture->AddItem(TEXT("Pear"), Fixture->Root);
+			const TedsContentBrowser::Tests::FTestCollectionContainer Collections;
+			const FCollectionRef Collection = Collections.CreateCollection(TEXT("Fruits"), ECollectionStorageMode::Static);
+			if (!TestTrue(TEXT("The collection is created"), Collection.IsValid()))
+			{
+				return;
+			}
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView(EAssetViewType::Tile, NAME_None, ContentSource);
+			TestTrue(TEXT("The items are added to the collection"), ContentSource->AddRowsToCollection(Collection, { Apple, Pear }));
+			View->SetActiveCollection(Collection);
+			UpdateShownRows(*View);
+			TestEqual(TEXT("The items of the collection"), GetShownRows(*View), TArray<RowHandle>({ Apple, Pear }));
+
+			Storage->ChangeColumns(Fruits).Remove<FFolderTag>().Commit();
+			ContentSource->OnItemsChanged().Broadcast({ Fruits });
+			UpdateShownRows(*View);
+			TestEqual(TEXT("No item below the location which is no longer navigable"), GetShownRows(*View), TArray<RowHandle>({ Pear }));
+		});
+
 		It("Hides an item of a static collection which the query of the content source does not match", [this]()
 		{
 			const RowHandle Apple = Fixture->AddItem(TEXT("Apple"), Fixture->Root);
@@ -5913,6 +6408,74 @@ void FNavigableContentViewSpec::Define()
 				TestTrue(TEXT("The pinned filter stays on"), View->Search->GetSearchBadges()[PinnedBadgeIndex].bIsActive);
 			}
 			TestTrue(TEXT("The badge of the search of the collection"), View->Search->FindSearchBadge(TEXT("food:Apple")) != INDEX_NONE);
+		});
+
+		It("Leaves a pinned filter out of the search of a new dynamic collection", [this]()
+		{
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
+			View->SetPinnedFilters({ TEXT("kind:item") });
+			View->Search->SetSearchText(FText::FromString(TEXT("food:Apple ")));
+			const int32 PinnedBadgeIndex = View->Search->FindSearchBadge(TEXT("kind:item"));
+			if (!TestTrue(TEXT("The pinned filter is on"), View->Search->GetSearchBadges().IsValidIndex(PinnedBadgeIndex) && View->Search->GetSearchBadges()[PinnedBadgeIndex].bIsActive))
+			{
+				return;
+			}
+			TestEqualSensitive(TEXT("The search to save"), View->MakeDynamicCollectionQuery(), FString(TEXT("food:Apple")));
+		});
+
+		It("Keeps a query of a dynamic collection which a pinned filter also holds in the search to save", [this]()
+		{
+			const TedsContentBrowser::Tests::FTestCollectionContainer Collections;
+			const FCollectionRef Collection = Collections.CreateCollection(TEXT("AppleItems"), ECollectionStorageMode::Dynamic);
+			if (!TestTrue(TEXT("The collection is created"), Collection.IsValid())
+				|| !TestTrue(TEXT("The search is saved"), Collection.Container->SetDynamicQueryText(Collection.Name, Collection.Type, TEXT("food:Apple kind:item"))))
+			{
+				return;
+			}
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
+			View->SetPinnedFilters({ TEXT("kind:item"), TEXT("food:Beet") });
+
+			View->SetActiveCollection(Collection);
+			TestEqualSensitive(TEXT("The search to save"), View->MakeDynamicCollectionQuery(), FString(TEXT("food:Apple kind:item")));
+		});
+
+		It("Keeps the badge of a query of a dynamic collection when the user unpins the same filter", [this]()
+		{
+			const TedsContentBrowser::Tests::FTestCollectionContainer Collections;
+			const FCollectionRef Collection = Collections.CreateCollection(TEXT("AppleItems"), ECollectionStorageMode::Dynamic);
+			if (!TestTrue(TEXT("The collection is created"), Collection.IsValid())
+				|| !TestTrue(TEXT("The search is saved"), Collection.Container->SetDynamicQueryText(Collection.Name, Collection.Type, TEXT("food:Apple kind:item"))))
+			{
+				return;
+			}
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
+			View->SetPinnedFilters({ TEXT("kind:item") });
+			View->SetActiveCollection(Collection);
+			if (!TestTrue(TEXT("The badge of the collection query is on"), View->Search->FindSearchBadge(TEXT("kind:item")) != INDEX_NONE))
+			{
+				return;
+			}
+
+			View->UnpinFilter(TEXT("kind:item"));
+			const int32 BadgeIndex = View->Search->FindSearchBadge(TEXT("kind:item"));
+			TestTrue(TEXT("The badge of the collection query stays on"), View->Search->GetSearchBadges().IsValidIndex(BadgeIndex) && View->Search->GetSearchBadges()[BadgeIndex].bIsActive);
+		});
+
+		It("Saves the current location in the search of a new dynamic collection when a path filter is pinned", [this]()
+		{
+			const RowHandle Fruits = Fixture->AddFolder(TEXT("Fruits"), Fixture->Root);
+			const RowHandle Red = Fixture->AddFolder(TEXT("Red"), Fruits);
+			Fixture->AddItem(TEXT("Apple"), Red);
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView(EAssetViewType::Tile, NAME_None,
+				MakeShared<TedsContentBrowser::Tests::FFixtureContentSource>(*Storage));
+			View->NavigateTo(Red);
+			View->SetPinnedFilters({ TEXT("path:/Fruits") });
+			const int32 PinnedBadgeIndex = View->Search->FindSearchBadge(TEXT("path:/Fruits"));
+			if (!TestTrue(TEXT("The pinned filter is on"), View->Search->GetSearchBadges().IsValidIndex(PinnedBadgeIndex) && View->Search->GetSearchBadges()[PinnedBadgeIndex].bIsActive))
+			{
+				return;
+			}
+			TestEqualSensitive(TEXT("The search to save"), View->MakeDynamicCollectionQuery(), FString(TEXT("path:/Fruits/Red")));
 		});
 	});
 
@@ -6123,6 +6686,748 @@ void FNavigableContentViewSpec::Define()
 				MovedItem->Finish(TEXT("late"));
 			}
 			TestEqual(TEXT("Which then creates nothing"), *CreatedNames, TArray<FString>({ TEXT("apple_pie") }));
+		});
+
+		It("Keeps the order of the statuses of an item edit result", [this]()
+		{
+			using UE::Editor::ContentBrowser::EItemEditStatus;
+			using UE::Editor::ContentBrowser::FItemEditResult;
+			const RowHandle Row = Fixture->AddItem(TEXT("Apple"), Fixture->Root);
+			TArray<EItemEditStatus> Statuses;
+			{
+				FItemEditResult Result;
+				Result.OnStatusChanged().AddLambda([&Statuses](const FItemEditResult& Changed) { Statuses.Add(Changed.GetStatus()); });
+				Result.SetRowChangeFailed(INVTEXT("Failed change of the rows"));
+				Result.SetSourceChanged();
+				TestTrue(TEXT("A status before the current one is ignored"), Result.GetStatus() == EItemEditStatus::RowChangeFailed);
+				Result.SetDone({ Row });
+				Result.SetFailed(INVTEXT("Late"));
+				Result.SetCancelled();
+				TestTrue(TEXT("An ended edit keeps its status"), Result.GetStatus() == EItemEditStatus::Done);
+				TestEqual(TEXT("And its rows"), TArray<RowHandle>(Result.GetRows()), TArray<RowHandle>({ Row }));
+			}
+			TestTrue(TEXT("Each change broadcasts once"), Statuses == TArray<EItemEditStatus>({ EItemEditStatus::RowChangeFailed, EItemEditStatus::Done }));
+
+			FItemEditResult PartialResult;
+			TestFalse(TEXT("A new edit has changed no data"), PartialResult.HasChangedSource());
+			PartialResult.SetSourceChanged();
+			PartialResult.SetFailed(INVTEXT("Failed after a change of data"));
+			TestTrue(TEXT("A failed edit keeps that it changed data"), PartialResult.HasChangedSource());
+
+			Statuses.Reset();
+			TSharedPtr<FItemEditResult> DroppedResult = MakeShared<FItemEditResult>();
+			DroppedResult->OnStatusChanged().AddLambda([&Statuses](const FItemEditResult& Changed) { Statuses.Add(Changed.GetStatus()); });
+			DroppedResult->SetSourceChanged();
+			DroppedResult.Reset();
+			TestTrue(TEXT("A result dropped before its edit ends broadcasts Failed"), Statuses == TArray<EItemEditStatus>({ EItemEditStatus::SourceChanged, EItemEditStatus::Failed }));
+		});
+
+		// Apple, Banana and Zucchini in Fruits, in a view of a content source which renames an item to any name but Bad
+		struct FRenameSetup
+		{
+			RowHandle Apple = InvalidRowHandle;
+			RowHandle Banana = InvalidRowHandle;
+			RowHandle Zucchini = InvalidRowHandle;
+			TSharedPtr<TedsContentBrowser::Tests::FFixtureContentSource> ContentSource;
+			TSharedPtr<SNavigableContentView> View;
+			TSharedRef<TArray<FString>> Renames = MakeShared<TArray<FString>>();
+			// The rows of each rename which runs
+			TSharedRef<TArray<RowHandle>> RenamedRows = MakeShared<TArray<RowHandle>>();
+		};
+		auto SetUpRename = [this]()
+		{
+			using TedsContentBrowser::Tests::EFixtureEditKind;
+			using TedsContentBrowser::Tests::FFixtureEdit;
+			FRenameSetup Setup;
+			const RowHandle Fruits = Fixture->AddFolder(TEXT("Fruits"), Fixture->Root);
+			Setup.Apple = Fixture->AddItem(TEXT("Apple"), Fruits);
+			Setup.Banana = Fixture->AddItem(TEXT("Banana"), Fruits);
+			Setup.Zucchini = Fixture->AddItem(TEXT("Zucchini"), Fruits);
+			Setup.ContentSource = MakeShared<TedsContentBrowser::Tests::FFixtureContentSource>(*Storage);
+			Setup.View = Fixture->MakeView(EAssetViewType::Column, NAME_None, Setup.ContentSource.ToSharedRef());
+			Setup.View->NavigateToFolders({ Fruits });
+			UpdateShownRows(*Setup.View);
+			Setup.ContentSource->MakeEdit = [Renames = Setup.Renames, RenamedRows = Setup.RenamedRows](const FFixtureEdit& Edit, FText* OutReason) -> TFunction<void()>
+			{
+				if (Edit.Kind != EFixtureEditKind::Rename || Edit.NewNames.Contains(TEXT("Bad")))
+				{
+					if (OutReason)
+					{
+						*OutReason = INVTEXT("Refused");
+					}
+					return {};
+				}
+				return [Renames, RenamedRows, Name = FString::Join(Edit.NewNames, TEXT(",")), Rows = TArray<RowHandle>(Edit.Rows)]()
+				{
+					Renames->Add(Name);
+					RenamedRows->Append(Rows);
+				};
+			};
+			return Setup;
+		};
+		// The inline rename of the item list, held by the widget row of its table viewer
+		auto GetInlineRename = [this](const SNavigableContentView& View) -> const FContentBrowserInlineRenameColumn*
+		{
+			return View.TableViewer ? Storage->GetColumn<FContentBrowserInlineRenameColumn>(View.TableViewer->GetWidgetRowHandle()) : nullptr;
+		};
+
+		It("RenamesAnItemInItsPlaceThroughTheContentSource", [this, SetUpRename, GetInlineRename]()
+		{
+			const FRenameSetup Setup = SetUpRename();
+			Setup.View->BeginRenameItem(Setup.Banana);
+			const FContentBrowserInlineRenameColumn* Rename = GetInlineRename(*Setup.View);
+			if (!TestTrue(TEXT("An inline rename"), Rename && Rename->Item.IsValid()))
+			{
+				return;
+			}
+			CA_ASSUME(Rename != nullptr);
+			TestEqual(TEXT("On the row of the item"), Rename->Row, Setup.Banana);
+			const TSharedPtr<TedsContentBrowser::Private::FNewItem> Item = Rename->Item;
+			UpdateShownRows(*Setup.View);
+			TestEqual(TEXT("The item keeps its place"), GetShownRows(*Setup.View), TArray<RowHandle>({ Setup.Apple, Setup.Banana, Setup.Zucchini }));
+			TestEqualSensitive(TEXT("With the name of the item"), Item->DefaultName, FString(TEXT("Banana")));
+			Item->Finish(TEXT("Berry"));
+			if (TestEqual(TEXT("A valid name renames one item"), Setup.Renames->Num(), 1))
+			{
+				TestEqualSensitive(TEXT("To the name of the inline rename"), (*Setup.Renames)[0], FString(TEXT("Berry")));
+			}
+			TestEqual(TEXT("The item of the inline rename"), *Setup.RenamedRows, TArray<RowHandle>({ Setup.Banana }));
+			TestNull(TEXT("And ends the inline rename"), GetInlineRename(*Setup.View));
+		});
+
+		It("ChecksTheNameOfARenameThroughTheContentSource", [this, SetUpRename, GetInlineRename]()
+		{
+			const FRenameSetup Setup = SetUpRename();
+			Setup.View->BeginRenameItem(Setup.Banana);
+			const FContentBrowserInlineRenameColumn* Rename = GetInlineRename(*Setup.View);
+			const TSharedPtr<TedsContentBrowser::Private::FNewItem> Item = Rename ? Rename->Item : nullptr;
+			if (!TestTrue(TEXT("An inline rename"), Item.IsValid()))
+			{
+				return;
+			}
+			FText Error;
+			TestFalse(TEXT("The content source checks the name"), Item->Verify(TEXT("Bad"), Error));
+			TestEqualSensitive(TEXT("With its reason"), Error.ToString(), FString(TEXT("Refused")));
+		});
+
+		It("SelectsTheItemAgainAfterACancelOfItsRename", [this, SetUpRename, GetInlineRename]()
+		{
+			const FRenameSetup Setup = SetUpRename();
+			Setup.View->BeginRenameItem(Setup.Banana);
+			const FContentBrowserInlineRenameColumn* Rename = GetInlineRename(*Setup.View);
+			const TSharedPtr<TedsContentBrowser::Private::FNewItem> Item = Rename ? Rename->Item : nullptr;
+			if (!TestTrue(TEXT("An inline rename"), Item.IsValid()))
+			{
+				return;
+			}
+			Item->Abandon();
+			UpdateShownRows(*Setup.View);
+			TestTrue(TEXT("A cancel selects the item again"), IsSelectedAfterTicks(*Setup.View, Setup.Banana));
+			TestTrue(TEXT("And renames nothing"), Setup.Renames->IsEmpty());
+		});
+
+		It("EndsTheRenameOfAnItemWhichARefreshRemoves", [this, SetUpRename, GetInlineRename]()
+		{
+			const FRenameSetup Setup = SetUpRename();
+			Setup.View->BeginRenameItem(Setup.Zucchini);
+			if (!TestNotNull(TEXT("An inline rename"), GetInlineRename(*Setup.View)))
+			{
+				return;
+			}
+			Storage->RemoveRow(Setup.Zucchini);
+			Setup.ContentSource->OnItemsChanged().Broadcast({});
+			TestNull(TEXT("A refresh which removes the item ends its rename"), GetInlineRename(*Setup.View));
+		});
+
+		It("Ends the inline rename of an item which a search hides", [this, SetUpRename, GetInlineRename]()
+		{
+			const FRenameSetup Setup = SetUpRename();
+			Setup.View->BeginRenameItem(Setup.Banana);
+			const FContentBrowserInlineRenameColumn* Rename = GetInlineRename(*Setup.View);
+			if (!TestTrue(TEXT("An inline rename"), Rename && Rename->Item.IsValid()))
+			{
+				return;
+			}
+			CA_ASSUME(Rename != nullptr);
+			const TSharedPtr<TedsContentBrowser::Private::FNewItem> Item = Rename->Item;
+			Setup.View->GetSearch()->CommitSearchText(FText::FromString(TEXT("Apple")));
+			UpdateShownRows(*Setup.View);
+			TestNull(TEXT("A search which hides the item ends its rename"), GetInlineRename(*Setup.View));
+			Item->Finish(TEXT("Berry"));
+			TestTrue(TEXT("And renames nothing"), Setup.Renames->IsEmpty());
+		});
+
+		It("Opens no inline rename of an item which a search hides", [this, SetUpRename, GetInlineRename]()
+		{
+			const FRenameSetup Setup = SetUpRename();
+			Setup.View->GetSearch()->CommitSearchText(FText::FromString(TEXT("Apple")));
+			UpdateShownRows(*Setup.View);
+			Setup.View->BeginRenameItem(Setup.Banana);
+			TestNull(TEXT("No inline rename"), GetInlineRename(*Setup.View));
+		});
+
+		It("Moves the inline rename to the other label of the row when the label which takes it changes", [this, SetUpRename, GetInlineRename]()
+		{
+			const FRenameSetup Setup = SetUpRename();
+			Setup.View->BeginRenameItem(Setup.Banana);
+			const FContentBrowserInlineRenameColumn* Rename = GetInlineRename(*Setup.View);
+			if (!TestTrue(TEXT("An inline rename"), Rename && Rename->Item.IsValid()))
+			{
+				return;
+			}
+			CA_ASSUME(Rename != nullptr);
+			const TSharedPtr<TedsContentBrowser::Private::FNewItem> Item = Rename->Item;
+			Item->CurrentName = TEXT("Ber");
+			// The two labels of one tile, as the name area and the overlay of the Tiny size
+			const TSharedRef<bool> bFirstTakesRename = MakeShared<bool>(true);
+			const RowHandle WidgetRow = Setup.View->TableViewer->GetWidgetRowHandle();
+			const TSharedRef<SWidget> FirstLabel = TedsContentBrowser::Private::MakeInlineRenameLabel(Storage, WidgetRow, Setup.Banana, SNew(STextBlock),
+				TAttribute<bool>::CreateLambda([bFirstTakesRename]() { return *bFirstTakesRename; }));
+			const TSharedRef<SWidget> SecondLabel = TedsContentBrowser::Private::MakeInlineRenameLabel(Storage, WidgetRow, Setup.Banana, SNew(STextBlock),
+				TAttribute<bool>::CreateLambda([bFirstTakesRename]() { return !*bFirstTakesRename; }));
+			auto GetTextBox = [](const TSharedRef<SWidget>& Label) -> TSharedPtr<SEditableTextBox>
+			{
+				const TSharedRef<SWidget> Child = Label->GetChildren()->GetChildAt(0);
+				return Child->GetType() == FName("SEditableTextBox") ? StaticCastSharedRef<SEditableTextBox>(Child) : TSharedPtr<SEditableTextBox>();
+			};
+			const TSharedPtr<SEditableTextBox> FirstTextBox = GetTextBox(FirstLabel);
+			TestTrue(TEXT("The first label takes the inline rename"), FirstTextBox.IsValid() && !GetTextBox(SecondLabel).IsValid());
+			*bFirstTakesRename = false;
+			TedsContentBrowser::Private::NotifyInlineRenameChanged();
+			const TSharedPtr<SEditableTextBox> TextBox = GetTextBox(SecondLabel);
+			TestTrue(TEXT("The second label takes it after a change"), TextBox.IsValid() && !GetTextBox(FirstLabel).IsValid());
+			TestEqualSensitive(TEXT("With the name typed so far"), TextBox ? TextBox->GetText().ToString() : FString(), FString(TEXT("Ber")));
+			// The text box of the second label takes the focus from the text box of the first label
+			TSharedPtr<SWidget> FirstText;
+			VisitVisibleWidgets(FirstTextBox, [&FirstText](const TSharedRef<SWidget>& Child)
+			{
+				if (Child->GetType() == FName("SEditableText"))
+				{
+					FirstText = Child;
+				}
+			});
+			if (TestTrue(TEXT("The first label had a text"), FirstText.IsValid()))
+			{
+				FirstText->OnFocusLost(FFocusEvent(EFocusCause::SetDirectly, /*InUserIndex=*/ 0));
+			}
+			TestFalse(TEXT("And the inline rename goes on"), Item->bIsDone);
+			TestTrue(TEXT("With no rename"), Setup.Renames->IsEmpty());
+		});
+
+		It("Renames the location of a favorite of the navigation tree through the content source", [this, SetUpRename]()
+		{
+			const FRenameSetup Setup = SetUpRename();
+			const RowHandle Berries = Fixture->AddFolder(TEXT("Berries"), Setup.View->GetParentRow(Setup.Banana));
+			Setup.View->ToggleFavorite(Berries);
+			const TArray<RowHandle> Entries = Setup.View->GetFavoriteEntryRows();
+			const TSharedPtr<TedsContentBrowser::Private::SContentSourceNavigationTree> Tree = GetUpdatedNavigationTree(*Setup.View);
+			if (!TestEqual(TEXT("A favorite row"), Entries.Num(), 1) || !TestTrue(TEXT("The tree shows the favorite"), UpdateTreeUntilItHolds(Tree, Entries)))
+			{
+				return;
+			}
+			Tree->NavigationTree->SetSelection(Entries[0], true, ESelectInfo::OnMouseClick);
+			Tree->BeginItemRename(Berries);
+			const FContentBrowserInlineRenameColumn* Rename = Storage->GetColumn<FContentBrowserInlineRenameColumn>(Tree->NavigationTree->GetWidgetRowHandle());
+			if (!TestTrue(TEXT("An inline rename"), Rename && Rename->Item.IsValid()))
+			{
+				return;
+			}
+			CA_ASSUME(Rename != nullptr);
+			TestEqual(TEXT("On the favorite row"), Rename->Row, Entries[0]);
+			const TSharedPtr<TedsContentBrowser::Private::FNewItem> Item = Rename->Item;
+			TestEqualSensitive(TEXT("With the name of the location"), Item->DefaultName, FString(TEXT("Berries")));
+			Item->Finish(TEXT("Grapes"));
+			if (TestEqual(TEXT("A valid name renames one location"), Setup.Renames->Num(), 1))
+			{
+				TestEqualSensitive(TEXT("To the name of the inline rename"), (*Setup.Renames)[0], FString(TEXT("Grapes")));
+			}
+			TestEqual(TEXT("The location of the favorite, not the favorite row"), *Setup.RenamedRows, TArray<RowHandle>({ Berries }));
+			TestFalse(TEXT("And removes the inline rename"), Storage->HasColumns<FContentBrowserInlineRenameColumn>(Tree->NavigationTree->GetWidgetRowHandle()));
+		});
+
+		It("Selects the renamed item once the rename is done", [this, SetUpRename, GetInlineRename]()
+		{
+			const FRenameSetup Setup = SetUpRename();
+			Setup.ContentSource->NextResult = MakeShared<UE::Editor::ContentBrowser::FItemEditResult>();
+			Setup.View->BeginRenameItem(Setup.Banana);
+			const FContentBrowserInlineRenameColumn* Rename = GetInlineRename(*Setup.View);
+			const TSharedPtr<TedsContentBrowser::Private::FNewItem> Item = Rename ? Rename->Item : nullptr;
+			if (!TestTrue(TEXT("An inline rename"), Item.IsValid()))
+			{
+				return;
+			}
+			Item->Finish(TEXT("Berry"));
+			// The content source lists the renamed item at a new row, as after a refresh
+			const RowHandle Berry = Fixture->AddItem(TEXT("Berry"), Setup.View->GetParentRow(Setup.Apple));
+			UpdateShownRows(*Setup.View);
+			TestFalse(TEXT("The view selects nothing while the rename goes on"), IsSelectedAfterTicks(*Setup.View, Berry));
+			TestTrue(TEXT("No other row either"), Setup.View->GetSelectedRows().IsEmpty());
+			Setup.ContentSource->NextResult->SetDone({ Berry });
+			UpdateShownRows(*Setup.View);
+			TestTrue(TEXT("And selects the renamed item once the rename is done"), IsSelectedAfterTicks(*Setup.View, Berry));
+		});
+
+		It("Stays in the collection which the user opens while a rename goes on", [this, SetUpRename, GetInlineRename]()
+		{
+			const FRenameSetup Setup = SetUpRename();
+			const TedsContentBrowser::Tests::FTestCollectionContainer Collections;
+			const FCollectionRef Reds = Collections.CreateCollection(TEXT("Reds"), ECollectionStorageMode::Static);
+			const FCollectionRef Yellows = Collections.CreateCollection(TEXT("Yellows"), ECollectionStorageMode::Static);
+			if (!TestTrue(TEXT("The collections are created"), Reds.IsValid() && Yellows.IsValid())
+				|| !TestTrue(TEXT("The items are added to the collections"), Setup.ContentSource->AddRowsToCollection(Reds, { Setup.Apple, Setup.Banana })
+					&& Setup.ContentSource->AddRowsToCollection(Yellows, { Setup.Banana })))
+			{
+				return;
+			}
+			Setup.View->SetActiveCollection(Reds);
+			UpdateShownRows(*Setup.View);
+			Setup.ContentSource->NextResult = MakeShared<UE::Editor::ContentBrowser::FItemEditResult>();
+			Setup.View->BeginRenameItem(Setup.Banana);
+			const FContentBrowserInlineRenameColumn* Rename = GetInlineRename(*Setup.View);
+			const TSharedPtr<TedsContentBrowser::Private::FNewItem> Item = Rename ? Rename->Item : nullptr;
+			if (!TestTrue(TEXT("An inline rename"), Item.IsValid()))
+			{
+				return;
+			}
+			Item->Finish(TEXT("Berry"));
+			Setup.View->SetActiveCollection(Yellows);
+			UpdateShownRows(*Setup.View);
+			Setup.ContentSource->NextResult->SetDone({ Setup.Banana });
+			UpdateShownRows(*Setup.View);
+			TestTrue(TEXT("The view stays in the collection of the user"), Setup.View->GetActiveCollection().IsSet() && Setup.View->GetActiveCollection().GetValue() == Yellows);
+			TestFalse(TEXT("And selects no row of the rename"), IsSelectedAfterTicks(*Setup.View, Setup.Banana));
+		});
+
+		It("OpensNoInlineRenameWhenTheContentSourceHasNoRename", [this, SetUpRename, GetInlineRename]()
+		{
+			const FRenameSetup Setup = SetUpRename();
+			Setup.ContentSource->MakeEdit = nullptr;
+			Setup.View->BeginRenameItem(Setup.Apple);
+			TestNull(TEXT("No inline rename"), GetInlineRename(*Setup.View));
+		});
+
+		// Apple, Banana and Cherry07 in Fruits, with the commands of the view on the rows in Rows. The content source takes Apple1 and Cherry08
+		// as names in use. It refuses a Duplicate with one of those names, and a Delete of Cherry07
+		struct FCommandsSetup
+		{
+			RowHandle Apple = InvalidRowHandle;
+			RowHandle Banana = InvalidRowHandle;
+			RowHandle Cherry = InvalidRowHandle;
+			TSharedPtr<TedsContentBrowser::Tests::FFixtureContentSource> ContentSource;
+			TSharedPtr<SNavigableContentView> View;
+			TSharedRef<TArray<FString>> Edits = MakeShared<TArray<FString>>();
+			// The rows of each edit which runs
+			TSharedRef<TArray<RowHandle>> EditedRows = MakeShared<TArray<RowHandle>>();
+			TSharedRef<TArray<RowHandle>> Rows = MakeShared<TArray<RowHandle>>();
+			TSharedRef<TArray<RowHandle>> RenamedRows = MakeShared<TArray<RowHandle>>();
+			TSharedPtr<FUICommandList> Commands;
+		};
+		auto SetUpCommands = [this]()
+		{
+			using TedsContentBrowser::Tests::EFixtureEditKind;
+			using TedsContentBrowser::Tests::FFixtureEdit;
+			FCommandsSetup Setup;
+			const RowHandle Fruits = Fixture->AddFolder(TEXT("Fruits"), Fixture->Root);
+			Setup.Apple = Fixture->AddItem(TEXT("Apple"), Fruits);
+			Setup.Banana = Fixture->AddItem(TEXT("Banana"), Fruits);
+			Setup.Cherry = Fixture->AddItem(TEXT("Cherry07"), Fruits);
+			Setup.ContentSource = MakeShared<TedsContentBrowser::Tests::FFixtureContentSource>(*Storage);
+			Setup.View = Fixture->MakeView(EAssetViewType::Column, NAME_None, Setup.ContentSource.ToSharedRef());
+			Setup.ContentSource->MakeEdit = [Edits = Setup.Edits, EditedRows = Setup.EditedRows, Cherry = Setup.Cherry](const FFixtureEdit& Edit, FText* OutReason) -> TFunction<void()>
+			{
+				const bool bIsTaken = Edit.NewNames.Contains(TEXT("Apple1")) || Edit.NewNames.Contains(TEXT("Cherry08"));
+				if ((Edit.Kind == EFixtureEditKind::Duplicate && bIsTaken) || (Edit.Kind == EFixtureEditKind::Delete && Edit.Rows.Contains(Cherry)))
+				{
+					if (OutReason)
+					{
+						*OutReason = INVTEXT("Refused");
+					}
+					return {};
+				}
+				const FString Text = Edit.Kind == EFixtureEditKind::Delete ? FString::Printf(TEXT("Delete %d"), Edit.Rows.Num())
+					: (Edit.Kind == EFixtureEditKind::Duplicate ? TEXT("Duplicate ") + FString::Join(Edit.NewNames, TEXT(",")) : TEXT("Rename"));
+				return [Edits, EditedRows, Text, Rows = TArray<RowHandle>(Edit.Rows)]()
+				{
+					Edits->Add(Text);
+					EditedRows->Append(Rows);
+				};
+			};
+			Setup.Commands = TedsContentBrowser::Private::MakeItemEditCommands(Setup.View.ToSharedRef(),
+				[Rows = Setup.Rows]() { return *Rows; },
+				[RenamedRows = Setup.RenamedRows](RowHandle Row) { RenamedRows->Add(Row); });
+			return Setup;
+		};
+
+		It("FindsTheFreeNameOfACopy", [this, SetUpCommands]()
+		{
+			using TedsContentBrowser::Tests::FFixtureEdit;
+			const FCommandsSetup Setup = SetUpCommands();
+			TestEqualSensitive(TEXT("A copy takes the name of the item with its number plus one"), TedsContentBrowser::Private::FindDuplicateName(*Setup.View, Setup.Cherry), FString(TEXT("Cherry09")));
+			TestEqualSensitive(TEXT("Or 1, past the names which the content source refuses"), TedsContentBrowser::Private::FindDuplicateName(*Setup.View, Setup.Apple), FString(TEXT("Apple2")));
+			Setup.ContentSource->MakeEdit = [](const FFixtureEdit& Edit, FText* OutReason) -> TFunction<void()> { return {}; };
+			TestTrue(TEXT("No name when the content source refuses each name"), TedsContentBrowser::Private::FindDuplicateName(*Setup.View, Setup.Cherry).IsEmpty());
+		});
+
+		It("RenamesOneRowThroughItsCommand", [this, SetUpCommands]()
+		{
+			const FCommandsSetup Setup = SetUpCommands();
+			const TSharedRef<const FUICommandInfo> Rename = FGenericCommands::Get().Rename.ToSharedRef();
+			*Setup.Rows = { Setup.Apple, Setup.Banana };
+			TestFalse(TEXT("Rename asks for one row only"), Setup.Commands->CanExecuteAction(Rename));
+			*Setup.Rows = { Setup.Apple };
+			Setup.Commands->ExecuteAction(Rename);
+			TestEqual(TEXT("Rename names its one row"), *Setup.RenamedRows, TArray<RowHandle>({ Setup.Apple }));
+		});
+
+		It("CopiesEachRowThroughItsDuplicateCommand", [this, SetUpCommands]()
+		{
+			const FCommandsSetup Setup = SetUpCommands();
+			const TSharedRef<const FUICommandInfo> Duplicate = FGenericCommands::Get().Duplicate.ToSharedRef();
+			*Setup.Rows = { Setup.Apple, Setup.Banana };
+			TestTrue(TEXT("Duplicate is on when the content source accepts each row"), Setup.Commands->CanExecuteAction(Duplicate));
+			Setup.Commands->ExecuteAction(Duplicate);
+			if (TestEqual(TEXT("And copies the rows in one edit"), Setup.Edits->Num(), 1))
+			{
+				TestEqualSensitive(TEXT("Each with a free name, in the order of the rows"), (*Setup.Edits)[0], FString(TEXT("Duplicate Apple2,Banana1")));
+			}
+			TestEqual(TEXT("Of both rows"), *Setup.EditedRows, TArray<RowHandle>({ Setup.Apple, Setup.Banana }));
+		});
+
+		It("Duplicates the rows which the content source accepts when it refuses another row", [this, SetUpCommands]()
+		{
+			using TedsContentBrowser::Tests::EFixtureEditKind;
+			using TedsContentBrowser::Tests::FFixtureEdit;
+			const FCommandsSetup Setup = SetUpCommands();
+			const TSharedRef<const FUICommandInfo> Duplicate = FGenericCommands::Get().Duplicate.ToSharedRef();
+			Setup.ContentSource->MakeEdit = [EditedRows = Setup.EditedRows, Banana = Setup.Banana](const FFixtureEdit& Edit, FText* OutReason) -> TFunction<void()>
+			{
+				if (Edit.Kind != EFixtureEditKind::Duplicate || Edit.Rows.Contains(Banana))
+				{
+					return {};
+				}
+				return [EditedRows, Rows = TArray<RowHandle>(Edit.Rows)]() { EditedRows->Append(Rows); };
+			};
+			*Setup.Rows = { Setup.Banana };
+			TestFalse(TEXT("Duplicate is off when the content source refuses each row"), Setup.Commands->CanExecuteAction(Duplicate));
+			*Setup.Rows = { Setup.Apple, Setup.Banana, Setup.Cherry };
+			TestTrue(TEXT("Duplicate is on when the content source accepts one of the rows"), Setup.Commands->CanExecuteAction(Duplicate));
+			Setup.Commands->ExecuteAction(Duplicate);
+			TestEqual(TEXT("And copies the rows which the content source accepts"), *Setup.EditedRows, TArray<RowHandle>({ Setup.Apple, Setup.Cherry }));
+		});
+
+		It("OpensTheInlineRenameOfTheCopyOfOneRow", [this, SetUpCommands]()
+		{
+			const FCommandsSetup Setup = SetUpCommands();
+			*Setup.Rows = { Setup.Banana };
+			Setup.Commands->ExecuteAction(FGenericCommands::Get().Duplicate.ToSharedRef());
+			const FContentBrowserNewItemColumn* CopyColumn = Storage->GetColumn<FContentBrowserNewItemColumn>(Setup.View->GetNewItemRow());
+			const TSharedPtr<TedsContentBrowser::Private::FNewItem> CopyItem = CopyColumn ? CopyColumn->Item : nullptr;
+			if (TestTrue(TEXT("Duplicate of one row starts the inline rename of the copy"), CopyItem.IsValid()))
+			{
+				TestEqualSensitive(TEXT("With the free name"), CopyItem->DefaultName, FString(TEXT("Banana1")));
+				CopyItem->Abandon();
+			}
+			TestTrue(TEXT("And copies nothing yet"), Setup.Edits->IsEmpty());
+		});
+
+		It("DeletesTheRowsWhichTheContentSourceTakes", [this, SetUpCommands]()
+		{
+			const FCommandsSetup Setup = SetUpCommands();
+			const TSharedRef<const FUICommandInfo> Delete = FGenericCommands::Get().Delete.ToSharedRef();
+			*Setup.Rows = { Setup.Cherry };
+			TestFalse(TEXT("Delete runs only when the content source can delete one of the rows"), Setup.Commands->CanExecuteAction(Delete));
+			*Setup.Rows = { Setup.Apple, Setup.Banana, Setup.Cherry };
+			TestTrue(TEXT("Delete runs when the content source can delete one of the rows"), Setup.Commands->CanExecuteAction(Delete));
+			Setup.Commands->ExecuteAction(Delete);
+			TestEqual(TEXT("Delete deletes in one edit"), *Setup.Edits, TArray<FString>({ TEXT("Delete 2") }));
+			TestEqual(TEXT("The rows which the content source can delete"), *Setup.EditedRows, TArray<RowHandle>({ Setup.Apple, Setup.Banana }));
+		});
+
+		It("Edits the items of an open menu at their new rows after a refresh", [this, SetUpCommands]()
+		{
+			const FCommandsSetup Setup = SetUpCommands();
+			const TSharedRef<const FUICommandInfo> Delete = FGenericCommands::Get().Delete.ToSharedRef();
+			Setup.View->MakeItemContextMenu({ Setup.Apple });
+			const TSharedPtr<const FUICommandList> MenuCommands = Setup.ContentSource->MenuCommands;
+			if (!TestTrue(TEXT("The menu has its commands"), MenuCommands.IsValid()))
+			{
+				return;
+			}
+			// A refresh of the content source replaces the row of the item with a new row of the same name
+			const RowHandle Fruits = Setup.View->GetParentRow(Setup.Apple);
+			Storage->RemoveRow(Setup.Apple);
+			const RowHandle NewApple = Fixture->AddItem(TEXT("Apple"), Fruits);
+			Setup.ContentSource->OnItemsChanged().Broadcast({});
+			MenuCommands->ExecuteAction(Delete);
+			TestEqual(TEXT("Delete edits the new row of the item"), *Setup.EditedRows, TArray<RowHandle>({ NewApple }));
+
+			Storage->RemoveRow(NewApple);
+			Setup.ContentSource->OnItemsChanged().Broadcast({});
+			TestFalse(TEXT("And no row once the item is gone"), MenuCommands->CanExecuteAction(Delete));
+		});
+
+		It("Pastes the copied rows into the current location", [this, SetUpCommands]()
+		{
+			using TedsContentBrowser::Tests::EFixtureEditKind;
+			using TedsContentBrowser::Tests::FFixtureEdit;
+			const FCommandsSetup Setup = SetUpCommands();
+			const RowHandle Vegetables = Fixture->AddFolder(TEXT("Vegetables"), Fixture->Root);
+			// The target location of each copy which runs, and the rows of those copies
+			const TSharedRef<TArray<RowHandle>> CopyTargets = MakeShared<TArray<RowHandle>>();
+			const TSharedRef<TArray<RowHandle>> CopiedRows = MakeShared<TArray<RowHandle>>();
+			Setup.ContentSource->MakeEdit = [CopyTargets, CopiedRows](const FFixtureEdit& Edit, FText* OutReason) -> TFunction<void()>
+			{
+				if (Edit.Kind != EFixtureEditKind::Copy)
+				{
+					return {};
+				}
+				return [CopyTargets, CopiedRows, TargetLocation = Edit.TargetLocation, Rows = TArray<RowHandle>(Edit.Rows)]()
+				{
+					CopyTargets->Add(TargetLocation);
+					CopiedRows->Append(Rows);
+				};
+			};
+			*Setup.Rows = { Setup.Apple, Setup.Banana };
+			const TSharedRef<const FUICommandInfo> Copy = FGenericCommands::Get().Copy.ToSharedRef();
+			const TSharedRef<const FUICommandInfo> Paste = FGenericCommands::Get().Paste.ToSharedRef();
+			// FUICommandList::CanExecuteAction is true for a command with no action, so the test also asks if the command has one
+			TestTrue(TEXT("Copy runs on the rows"), Setup.Commands->IsActionMapped(Copy) && Setup.Commands->CanExecuteAction(Copy));
+			// The Copy command puts the text of MakeItemPathsText on the clipboard, and the Paste command gives the text of the clipboard to
+			// PasteItemPaths. The test calls the two functions without the clipboard, as the clipboard of the machine can be locked or in use
+			const FString PathsText = TedsContentBrowser::Private::MakeItemPathsText(*Setup.View, *Setup.Rows);
+			TArray<FString> Paths;
+			PathsText.ParseIntoArrayLines(Paths);
+			TestEqualStringsSensitive(TEXT("Copy gives the path of each row"), Paths, TArray<FString>({ TEXT("/Fruits/Apple"), TEXT("/Fruits/Banana") }));
+
+			Setup.View->NavigateTo(Vegetables);
+			TestTrue(TEXT("Paste runs in the current location"), Setup.Commands->IsActionMapped(Paste) && Setup.Commands->CanExecuteAction(Paste));
+			TedsContentBrowser::Private::PasteItemPaths(*Setup.View, PathsText);
+			TestEqual(TEXT("Paste copies the rows once, into the current location"), *CopyTargets, TArray<RowHandle>({ Vegetables }));
+			TestEqual(TEXT("The rows of the paths"), *CopiedRows, TArray<RowHandle>({ Setup.Apple, Setup.Banana }));
+
+			TedsContentBrowser::Private::PasteItemPaths(*Setup.View, TEXT("not a path"));
+			TestEqual(TEXT("A text with no path of a row pastes nothing"), CopyTargets->Num(), 1);
+		});
+
+		// Makes the content source of Setup run each copy, and returns the rows of the copies which run
+		auto RecordCopies = [](const FCommandsSetup& Setup)
+		{
+			using TedsContentBrowser::Tests::EFixtureEditKind;
+			using TedsContentBrowser::Tests::FFixtureEdit;
+			const TSharedRef<TArray<RowHandle>> CopiedRows = MakeShared<TArray<RowHandle>>();
+			Setup.ContentSource->MakeEdit = [CopiedRows](const FFixtureEdit& Edit, FText* OutReason) -> TFunction<void()>
+			{
+				if (Edit.Kind != EFixtureEditKind::Copy)
+				{
+					return {};
+				}
+				return [CopiedRows, Rows = TArray<RowHandle>(Edit.Rows)]()
+				{
+					CopiedRows->Append(Rows);
+				};
+			};
+			return CopiedRows;
+		};
+
+		It("Copies the path of a location with a final '/', and pastes only the items", [this, SetUpCommands, RecordCopies]()
+		{
+			const FCommandsSetup Setup = SetUpCommands();
+			const RowHandle Fruits = Setup.View->GetParentRow(Setup.Apple);
+			const RowHandle Vegetables = Fixture->AddFolder(TEXT("Vegetables"), Fixture->Root);
+			const TSharedRef<TArray<RowHandle>> CopiedRows = RecordCopies(Setup);
+			const FString PathsText = TedsContentBrowser::Private::MakeItemPathsText(*Setup.View, { Fruits, Setup.Apple });
+			TArray<FString> Paths;
+			PathsText.ParseIntoArrayLines(Paths);
+			TestEqualStringsSensitive(TEXT("Copy gives the path of the location with a final '/'"), Paths, TArray<FString>({ TEXT("/Fruits/"), TEXT("/Fruits/Apple") }));
+
+			Setup.View->NavigateTo(Vegetables);
+			TedsContentBrowser::Private::PasteItemPaths(*Setup.View, PathsText);
+			TestEqual(TEXT("Paste copies the item, not the location"), *CopiedRows, TArray<RowHandle>({ Setup.Apple }));
+		});
+
+		It("Pastes the items of one path only when the copied text has the path once for each of them", [this, SetUpCommands, RecordCopies]()
+		{
+			const FCommandsSetup Setup = SetUpCommands();
+			const RowHandle OtherApple = Fixture->AddItem(TEXT("Apple"), Setup.View->GetParentRow(Setup.Apple));
+			const RowHandle Vegetables = Fixture->AddFolder(TEXT("Vegetables"), Fixture->Root);
+			const TSharedRef<TArray<RowHandle>> CopiedRows = RecordCopies(Setup);
+			Setup.View->NavigateTo(Vegetables);
+			TedsContentBrowser::Private::PasteItemPaths(*Setup.View, TEXT("/Fruits/Apple"));
+			TestTrue(TEXT("No copy when the text has the path of two items once"), CopiedRows->IsEmpty());
+
+			TedsContentBrowser::Private::PasteItemPaths(*Setup.View, TedsContentBrowser::Private::MakeItemPathsText(*Setup.View, { Setup.Apple, OtherApple }));
+			TArray<RowHandle> SortedCopiedRows = *CopiedRows;
+			SortedCopiedRows.Sort();
+			TArray<RowHandle> ExpectedRows({ Setup.Apple, OtherApple });
+			ExpectedRows.Sort();
+			TestEqual(TEXT("Both items when the text has the path twice"), SortedCopiedRows, ExpectedRows);
+
+			CopiedRows->Reset();
+			Storage->RemoveRow(OtherApple);
+			TedsContentBrowser::Private::PasteItemPaths(*Setup.View, TEXT("/Fruits/Apple") LINE_TERMINATOR TEXT("/Fruits/Apple"));
+			TestTrue(TEXT("No copy when the text has the path twice and one item has it"), CopiedRows->IsEmpty());
+		});
+
+		It("Edits the items of an open menu which share a path key only while the menu has a row for each", [this, SetUpCommands]()
+		{
+			const FCommandsSetup Setup = SetUpCommands();
+			const TSharedRef<const FUICommandInfo> Delete = FGenericCommands::Get().Delete.ToSharedRef();
+			const RowHandle Fruits = Setup.View->GetParentRow(Setup.Apple);
+			const RowHandle OtherApple = Fixture->AddItem(TEXT("Apple"), Fruits);
+			Setup.View->MakeItemContextMenu({ Setup.Apple, OtherApple });
+			const TSharedPtr<const FUICommandList> MenuCommands = Setup.ContentSource->MenuCommands;
+			if (!TestTrue(TEXT("The menu has its commands"), MenuCommands.IsValid()))
+			{
+				return;
+			}
+			// A refresh of the content source replaces the rows of both items with new rows of the same name
+			Storage->RemoveRow(Setup.Apple);
+			Storage->RemoveRow(OtherApple);
+			const RowHandle NewApple = Fixture->AddItem(TEXT("Apple"), Fruits);
+			const RowHandle OtherNewApple = Fixture->AddItem(TEXT("Apple"), Fruits);
+			Setup.ContentSource->OnItemsChanged().Broadcast({});
+			TestTrue(TEXT("Delete runs on the new rows"), MenuCommands->CanExecuteAction(Delete));
+			MenuCommands->ExecuteAction(Delete);
+			TArray<RowHandle> EditedRows = *Setup.EditedRows;
+			EditedRows.Sort();
+			TArray<RowHandle> ExpectedRows({ NewApple, OtherNewApple });
+			ExpectedRows.Sort();
+			TestEqual(TEXT("Delete edits the new rows of both items"), EditedRows, ExpectedRows);
+
+			Setup.View->MakeItemContextMenu({ NewApple });
+			const TSharedPtr<const FUICommandList> OneRowMenuCommands = Setup.ContentSource->MenuCommands;
+			if (!TestTrue(TEXT("The second menu has its commands"), OneRowMenuCommands.IsValid()))
+			{
+				return;
+			}
+			Storage->RemoveRow(NewApple);
+			Fixture->AddItem(TEXT("Apple"), Fruits);
+			Setup.ContentSource->OnItemsChanged().Broadcast({});
+			TestFalse(TEXT("No row once the path key has more items than the menu"), OneRowMenuCommands->CanExecuteAction(Delete));
+
+			// A menu of two of the three items of the path key, which loses one of them
+			const RowHandle ThirdApple = Fixture->AddItem(TEXT("Apple"), Fruits);
+			const TArray<RowHandle> MenuApples = Setup.View->FindListedItemsByPath(TEXT("/Fruits/Apple")).FilterByPredicate([ThirdApple](RowHandle Row)
+			{
+				return Row != ThirdApple;
+			});
+			if (!TestEqual(TEXT("Two items of the path besides the third"), MenuApples.Num(), 2))
+			{
+				return;
+			}
+			const RowHandle LostApple = MenuApples[1];
+			Setup.View->MakeItemContextMenu(MenuApples);
+			const TSharedPtr<const FUICommandList> TwoOfThreeMenuCommands = Setup.ContentSource->MenuCommands;
+			if (!TestTrue(TEXT("The third menu has its commands"), TwoOfThreeMenuCommands.IsValid()))
+			{
+				return;
+			}
+			Storage->RemoveRow(LostApple);
+			Setup.ContentSource->OnItemsChanged().Broadcast({});
+			TestFalse(TEXT("No row once one row of the path key is gone while another stays, as the third item was not in the menu"),
+				TwoOfThreeMenuCommands->CanExecuteAction(Delete));
+		});
+
+		It("AsksTheContentSourceAgainOnAKeyAMenuOrAChangeOfItsItems", [this, SetUpCommands]()
+		{
+			using TedsContentBrowser::Tests::FFixtureEdit;
+			const FCommandsSetup Setup = SetUpCommands();
+			const TSharedRef<const FUICommandInfo> Delete = FGenericCommands::Get().Delete.ToSharedRef();
+			*Setup.Rows = { Setup.Apple };
+			TestTrue(TEXT("Delete runs on the row"), Setup.Commands->CanExecuteAction(Delete));
+			const TFunction<TFunction<void()>(const FFixtureEdit&, FText*)> MakeEdit = Setup.ContentSource->MakeEdit;
+			Setup.ContentSource->MakeEdit = nullptr;
+			TestTrue(TEXT("The commands keep the answer for the same rows, as an open menu asks on each frame"), Setup.Commands->CanExecuteAction(Delete));
+			Setup.View->AskItemEditsAgain();
+			TestFalse(TEXT("Until the view asks again, as on a key or a menu"), Setup.Commands->CanExecuteAction(Delete));
+			Setup.ContentSource->MakeEdit = MakeEdit;
+			Setup.ContentSource->OnItemsChanged().Broadcast({});
+			TestTrue(TEXT("Or until the items change"), Setup.Commands->CanExecuteAction(Delete));
+		});
+
+		It("RunsTheItemKeysOnlyWhenTheItemListHasTheFocus", [this]()
+		{
+			using TedsContentBrowser::Tests::EFixtureEditKind;
+			using TedsContentBrowser::Tests::FFixtureEdit;
+			const RowHandle Fruits = Fixture->AddFolder(TEXT("Fruits"), Fixture->Root);
+			const RowHandle Apple = Fixture->AddItem(TEXT("Apple"), Fruits);
+			const TSharedRef<TedsContentBrowser::Tests::FFixtureContentSource> ContentSource = MakeShared<TedsContentBrowser::Tests::FFixtureContentSource>(*Storage);
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView(EAssetViewType::List, NAME_None, ContentSource);
+			const TSharedRef<TArray<EFixtureEditKind>> Edits = MakeShared<TArray<EFixtureEditKind>>();
+			ContentSource->MakeEdit = [Edits](const FFixtureEdit& Edit, FText* OutReason) -> TFunction<void()>
+			{
+				return [Edits, Kind = Edit.Kind]() { Edits->Add(Kind); };
+			};
+			View->NavigateToFolders({ Fruits });
+			UpdateShownRows(*View);
+			View->SelectRowsOnNextTick({ Apple });
+			if (!TestTrue(TEXT("The item is selected"), IsSelectedAfterTicks(*View, Apple)))
+			{
+				return;
+			}
+			// Returns the first widget in Widget which takes the keyboard focus. The search skips Excluded and its children
+			TFunction<TSharedPtr<SWidget>(const TSharedRef<SWidget>&, const SWidget*)> FindFocusable = [&FindFocusable](const TSharedRef<SWidget>& Widget,
+				const SWidget* Excluded) -> TSharedPtr<SWidget>
+			{
+				if (&Widget.Get() == Excluded)
+				{
+					return nullptr;
+				}
+				if (Widget->SupportsKeyboardFocus())
+				{
+					return Widget;
+				}
+				FChildren* Children = Widget->GetChildren();
+				for (int32 Index = 0; Children && Index < Children->Num(); ++Index)
+				{
+					if (TSharedPtr<SWidget> Found = FindFocusable(Children->GetChildAt(Index), Excluded))
+					{
+						return Found;
+					}
+				}
+				return nullptr;
+			};
+			const TSharedPtr<SWidget> ItemList = FindFocusable(View->TableViewer->AsWidget(), nullptr);
+			const TSharedPtr<SWidget> OtherWidget = FindFocusable(View, &View->TableViewer->AsWidget().Get());
+			if (!TestTrue(TEXT("The item list takes the keyboard focus"), ItemList.IsValid()) || !TestTrue(TEXT("And a widget outside it"), OtherWidget.IsValid()))
+			{
+				return;
+			}
+			const TSharedRef<SWindow> Window = SNew(SWindow).ClientSize(FVector2f(800.f, 600.f))
+			[
+				View
+			];
+			FSlateApplication::Get().AddWindow(Window);
+			ON_SCOPE_EXIT
+			{
+				FSlateApplication::Get().ClearKeyboardFocus();
+				Window->RequestDestroyWindow();
+			};
+			// The key press of the shortcut of Command, as the user set it in the editor preferences
+			auto MakeShortcutKeyEvent = [](const TSharedPtr<FUICommandInfo>& Command)
+			{
+				const TSharedRef<const FInputChord> Chord = Command->GetFirstValidChord();
+				const FModifierKeysState Modifiers(Chord->bShift, false, Chord->bCtrl, false, Chord->bAlt, false, Chord->bCmd, false, false);
+				return FKeyEvent(Chord->Key, Modifiers, 0, false, 0, 0);
+			};
+			// The test sends Rename and not Delete outside the item list, because a text box takes Delete before the view gets it
+			FSlateApplication::Get().SetKeyboardFocus(OtherWidget, EFocusCause::SetDirectly);
+			const FKeyEvent RenameKey = MakeShortcutKeyEvent(FGenericCommands::Get().Rename);
+			FSlateApplication::Get().ProcessKeyDownEvent(RenameKey);
+			// Each key press gets its release, so no input processor keeps the key as held after the test
+			FSlateApplication::Get().ProcessKeyUpEvent(RenameKey);
+			TestFalse(TEXT("Rename renames no item while the focus is outside the item list"), Storage->HasColumns<FContentBrowserInlineRenameColumn>(View->TableViewer->GetWidgetRowHandle()));
+
+			const FKeyEvent DeleteKey = MakeShortcutKeyEvent(FGenericCommands::Get().Delete);
+
+			FSlateApplication::Get().SetKeyboardFocus(ItemList, EFocusCause::SetDirectly);
+			if (!TestTrue(TEXT("The item list has the focus"), View->TableViewer->AsWidget()->HasFocusedDescendants() || ItemList->HasKeyboardFocus()))
+			{
+				return;
+			}
+			FSlateApplication::Get().ProcessKeyDownEvent(DeleteKey);
+			FSlateApplication::Get().ProcessKeyUpEvent(DeleteKey);
+			TestEqual(TEXT("Delete edits the selected item when the item list has the focus"), *Edits, TArray<EFixtureEditKind>({ EFixtureEditKind::Delete }));
 		});
 	});
 }

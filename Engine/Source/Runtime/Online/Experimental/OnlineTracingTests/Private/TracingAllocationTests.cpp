@@ -4,6 +4,7 @@
 #include "Containers/ArrayView.h"
 #include "CoreTypes.h"
 #include "HAL/PlatformProcess.h"
+#include "HAL/PlatformTime.h"
 #include "HAL/UnrealMemory.h"
 #include "Online/Trace/CurrentSpanContext.h"
 #include "Online/Trace/OnlineTracingMacros.h"
@@ -21,6 +22,8 @@
 #include "TestDeclarations.h"
 #include "TestHarness.h"
 #include "Templates/Function.h"
+
+#include <atomic>
 
 // What allocates and what records on the drain's side: the counting allocator proxy, and tracing suppressed in the code
 // the drain calls.
@@ -139,6 +142,39 @@ TEST_CASE("Allocation - the counting proxy counts the allocations of the thread 
 	void* const Unarmed = FMemory::Malloc(64);
 	FMemory::Free(Unarmed);
 	CHECK(TestUtils::FCountingMalloc::GetNumAllocations() == 2);
+
+	if (FPlatformProcess::SupportsMultithreading())
+	{
+		// Another thread allocates while this one is armed: not counted.
+		std::atomic<bool> bGo = false;
+		std::atomic<bool> bDone = false;
+		TestUtils::FJoinedThread Other([&bGo, &bDone]()
+		{
+			const double GiveUpAt = FPlatformTime::Seconds() + TestUtils::MaxWait.GetTotalSeconds();
+			while (!bGo.load() && FPlatformTime::Seconds() < GiveUpAt)
+			{
+				FPlatformProcess::Yield();
+			}
+			if (bGo.load())
+			{
+				FMemory::Free(FMemory::Malloc(64));
+				bDone.store(true);
+			}
+		});
+		TestUtils::FCountingMalloc::Arm();
+		bGo.store(true);
+		const double GiveUpAt = FPlatformTime::Seconds() + TestUtils::MaxWait.GetTotalSeconds();
+		while (!bDone.load() && FPlatformTime::Seconds() < GiveUpAt)
+		{
+			FPlatformProcess::Yield();
+		}
+		// Read while armed: the other thread allocates before it sets the flag.
+		const bool bOtherAllocatedWhileArmed = bDone.load();
+		const uint64 NumWhileOtherAllocated = TestUtils::FCountingMalloc::Disarm();
+		Other.Join();
+		REQUIRE(bOtherAllocatedWhileArmed);
+		CHECK(NumWhileOtherAllocated == 0);
+	}
 }
 
 TEST_CASE("Allocation - a warm producer that starts, writes and ends spans allocates nothing", "[OnlineTracing][Allocation]")

@@ -19,7 +19,7 @@ inline namespace UE_ONLINE_TRACE_ENABLED_NAMESPACE
 
 /**
  * A span's ids as lowercase hex for a log line, in fixed buffers; empty for an invalid context or with tracing
- * compiled out. Allocates nothing; a temporary is safe, since the log call copies each value before it returns.
+ * compiled out. Allocates nothing. The views point into this object: read a temporary's within the one full expression.
  */
 class FTraceLogIds
 {
@@ -36,7 +36,7 @@ public:
 #endif
 	}
 
-	/** Read through the interface's exported call. */
+	/** The ids of this thread's current span; empty when nothing is current or tracing is compiled out. */
 	static FTraceLogIds FromCurrent()
 	{
 #if UE_ONLINE_TRACING_ENABLED
@@ -47,13 +47,13 @@ public:
 	}
 
 	/** 32 lowercase hex digits, or empty; valid only while this object lives. */
-	FAnsiStringView GetTraceId() const
+	FAnsiStringView GetTraceId() const UE_LIFETIMEBOUND
 	{
 		return bValid ? FAnsiStringView(TraceIdHex, TraceIdDigits) : FAnsiStringView();
 	}
 
 	/** 16 lowercase hex digits, or empty; valid only while this object lives. */
-	FAnsiStringView GetSpanId() const
+	FAnsiStringView GetSpanId() const UE_LIFETIMEBOUND
 	{
 		return bValid ? FAnsiStringView(SpanIdHex, SpanIdDigits) : FAnsiStringView();
 	}

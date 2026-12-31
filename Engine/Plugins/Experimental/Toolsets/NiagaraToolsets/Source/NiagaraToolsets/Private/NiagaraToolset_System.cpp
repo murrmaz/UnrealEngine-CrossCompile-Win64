@@ -18,8 +18,11 @@
 #include "Shader.h"
 
 #include "ScopedTransaction.h"
+#include "UObject/GarbageCollection.h"
+#include "UObject/UObjectGlobals.h"
 
 #include "Kismet/KismetSystemLibrary.h"
+#include "ToolsetRegistry/ObjectAccess.h"
 #include "ToolsetRegistry/ToolsetLibrary.h"
 
 #include "JsonSchema/JsonSchemaGenerator.h"
@@ -72,6 +75,12 @@ static FAutoConsoleVariableRef CVarNiagaraToolsetCompileWaitTimeoutSeconds(
 TArray<UNiagaraScript*> UNiagaraToolset_System::GetAvailableDynamicInputs(const FNiagaraTypeDefinition& Type)
 {
 	TArray<UNiagaraScript*> Ret;
+	// Listing finds the dynamic input enum and loads any dynamic input script not yet in memory.
+	if (!UE::IsFindObjectAllowed())
+	{
+		Error(FText::FromString(UE::ToolsetRegistry::MakeUnsafeReadError(TEXT("Dynamic inputs"), TEXT("listed"))));
+		return Ret;
+	}
 	FNiagaraExternalEditContext Context;
 	UNiagaraExternalEditUtilities::GetAvailableDynamicInputs(Type, Ret, Context);
 	Error(Context.Errors);
@@ -179,8 +188,14 @@ FNiagaraExt_DynamicInputSchema UNiagaraToolset_System::GetDynamicInputSchemaFrom
 
 FNiagaraExt_SystemSummary UNiagaraToolset_System::GetSystemSummary(UNiagaraSystem* System)
 {
-	FNiagaraExternalEditContext Context(System);
 	FNiagaraExt_SystemSummary Summary;
+	// Summarizing user parameters creates missing script variable metadata in the system editor data.
+	if (!UE::IsFindObjectAllowed())
+	{
+		Error(FText::FromString(UE::ToolsetRegistry::MakeUnsafeReadError(TEXT("The system"), TEXT("summarized"))));
+		return Summary;
+	}
+	FNiagaraExternalEditContext Context(System);
 	UNiagaraExternalEditUtilities::GetSystemSummary(System, Summary, Context);
 	Error(Context.Errors);
 	return Summary;
@@ -239,8 +254,14 @@ FNiagaraExt_StackInputTopology UNiagaraToolset_System::GetStackInputTopology(con
 
 FNiagaraExt_UserVariables UNiagaraToolset_System::GetUserVariables(UNiagaraSystem* System)
 {
-	FNiagaraExternalEditContext Context(System);
 	FNiagaraExt_UserVariables Variables;
+	// Reading user parameters creates missing script variable metadata in the system editor data.
+	if (!UE::IsFindObjectAllowed())
+	{
+		Error(FText::FromString(UE::ToolsetRegistry::MakeUnsafeReadError(TEXT("User variables"), TEXT("read"))));
+		return Variables;
+	}
+	FNiagaraExternalEditContext Context(System);
 	UNiagaraExternalEditUtilities::GetUserVariables(System, Variables, Context);
 	Error(Context.Errors);
 	return Variables;
@@ -568,6 +589,14 @@ namespace
 		if (System == nullptr)
 		{
 			OnDone(nullptr, TEXT("System is null."));
+			return;
+		}
+
+		// Requesting a compile enumerates and loads assets, which is fatal during a package write or while garbage
+		// collection holds the object hash lock.
+		if (!UE::IsFindObjectAllowed())
+		{
+			OnDone(System, UE::ToolsetRegistry::MakeUnsafeReadError(TEXT("A compile"), TEXT("requested")));
 			return;
 		}
 

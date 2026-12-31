@@ -14,6 +14,7 @@
 #include "K2Node_IfThenElse.h"
 #include "K2Node_Self.h"
 #include "Kismet2/KismetEditorUtilities.h"
+#include "Misc/ScopeExit.h"
 #include "ToolsetRegistry/ToolCallExceptionHandler.h"
 #include "UObject/Package.h"
 
@@ -419,6 +420,18 @@ void FBlueprintDslToolsetSpec::Define()
 			Refuses(TEXT("Bad arguments:"), TEXT("No|SuchNodeType"), [&]()
 			{
 				Errors->CaptureErrorsIn([&]() { UBlueprintDslToolset::Schema(Blueprint->GetPathName(), TEXT("No|SuchNodeType")); });
+			});
+		});
+
+		It(TEXT("asks to retry a schema query while a worker is saving the package"), [this]()
+		{
+			UBlueprint* Blueprint = Make(TEXT("Schema"));
+			// A worker's save marks the package, but not this thread, as saving.
+			Blueprint->GetPackage()->SetPackageFlags(PKG_IsSaving);
+			ON_SCOPE_EXIT { Blueprint->GetPackage()->ClearPackageFlags(PKG_IsSaving); };
+			Refuses(TEXT("Apply failed:"), TEXT("retry when the save finishes"), [&]()
+			{
+				Errors->CaptureErrorsIn([&]() { UBlueprintDslToolset::Schema(Blueprint->GetPathName(), TEXT("KismetSystemLibrary.PrintString")); });
 			});
 		});
 	});

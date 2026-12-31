@@ -28,6 +28,7 @@
 #include "TestDeclarations.h"
 #include "TestHarness.h"
 #include "TestMacros/Assertions.h"
+#include "Tests/CheckScope.h"
 #include "Tests/EnsureScope.h"
 
 #include <atomic>
@@ -162,7 +163,7 @@ namespace
 		}
 	};
 
-	/** Answers every start with a handle that records nothing and carries no context, which a provider may return. */
+	/** Answers every start with a handle that records nothing and carries no context. */
 	class FContextlessProvider final : public ITraceProvider
 	{
 	public:
@@ -174,6 +175,26 @@ namespace
 		virtual FSpanHandle StartSpan(const FSpanStartRequest& Request) override
 		{
 			return MakeSpanHandle(FSpanContext());
+		}
+	};
+
+	/** Makes a recorded handle with any record id, so a test can give one outside the recorder contract. */
+	class FHandleMaker final : public ITraceProvider
+	{
+	public:
+		static FSpanHandle Make(ISpanRecorder& Recorder, const FSpanRecordId Id)
+		{
+			return MakeSpanHandle(TestUtils::MakeContext(41, ETraceFlags::Sampled), Recorder, Id);
+		}
+
+		virtual bool ShouldEnableScope(const FTraceScope& Scope) const override
+		{
+			return false;
+		}
+
+		virtual FSpanHandle StartSpan(const FSpanStartRequest& Request) override
+		{
+			return FSpanHandle();
 		}
 	};
 
@@ -357,7 +378,7 @@ TEST_CASE("Provider seam - a scope listed while a provider is installed is enabl
 	CHECK(NumFoundAfter == 0);
 }
 
-TEST_CASE("Provider seam - a span started once its scope reads enabled reaches the first provider, installed on another thread", "[OnlineTracing][Provider]")
+TEST_CASE("Provider seam - a span started once its scope reads enabled reaches the first provider, installed on another thread: a smoke test that cannot detect a missing fence", "[OnlineTracing][Provider]")
 {
 	REQUIRE(GetTraceProvider() == nullptr);
 	if (!FPlatformProcess::SupportsMultithreading())
@@ -472,14 +493,23 @@ TEST_CASE("Provider seam - a recording scoped span is current until it leaves sc
 namespace UE::Online::Trace
 {
 
-TEST_CASE("Provider seam - a provider callback that calls back into the registry is refused", "[OnlineTracing][Provider]")
+TEST_CASE("Provider seam - a provider callback that calls back into the registry is refused", "[OnlineTracing][Provider][Threads]")
 {
 	REQUIRE(GetTraceProvider() == nullptr);
 	FReentrantProvider Reentrant;
 	{
 		TOptional<Test::FScopedProviderInstall> Install;
-		ResetEnsureState();
-		CHECK_ENSURE(Install.Emplace(Reentrant));
+		// On another thread, so a callback that waits on the lock its caller holds stops the run instead of hanging.
+		int32 NumEnsures = 0;
+		const TestUtils::FScopedIgnoreDebugger IgnoreDebugger;
+		TestUtils::RunOnOtherThread([&Install, &Reentrant, &NumEnsures]()
+		{
+			ResetEnsureState();
+			FEnsureScope Ensures;
+			Install.Emplace(Reentrant);
+			NumEnsures = Ensures.GetCount();
+		});
+		CHECK(NumEnsures == (DO_ENSURE ? 1 : 0));
 		CHECK(GetTraceProvider() == &Reentrant);
 		CHECK_FALSE(OnlineTracingTestScope.IsEnabled());
 	}
@@ -515,7 +545,7 @@ TEST_CASE("Provider seam - a scope visitor that installs a provider is refused a
 	CHECK(OnlineTracingTestScope.IsEnabled());
 }
 
-TEST_CASE("Provider seam - a scope visitor that lists scopes again is refused", "[OnlineTracing][Provider]")
+TEST_CASE("Provider seam - a scope visitor that lists scopes again is refused", "[OnlineTracing][Provider][Threads]")
 {
 	// Without the refusal the inner call would wait on the lock the outer call holds.
 	int32 NumVisited = 0;
@@ -530,8 +560,17 @@ TEST_CASE("Provider seam - a scope visitor that lists scopes again is refused", 
 			});
 		}
 	};
-	ResetEnsureState();
-	CHECK_ENSURE(ForEachTraceScope(Visitor));
+	// On another thread, so a regression that waits on that lock stops the run instead of hanging it.
+	int32 NumEnsures = 0;
+	const TestUtils::FScopedIgnoreDebugger IgnoreDebugger;
+	TestUtils::RunOnOtherThread([&Visitor, &NumEnsures]()
+	{
+		ResetEnsureState();
+		FEnsureScope Ensures;
+		ForEachTraceScope(Visitor);
+		NumEnsures = Ensures.GetCount();
+	});
+	CHECK(NumEnsures == (DO_ENSURE ? 1 : 0));
 
 	CHECK(NumVisited > 1);
 	CHECK(NumInner == 0);
@@ -586,7 +625,7 @@ TEST_CASE("Provider seam - a recorded span without a context is reported", "[Onl
 	CHECK_ENSURE(StartSpan(OnlineTracingTestScope, "Seam.NoContext", { .Parent = FSpanParent::Root() }));
 }
 
-TEST_CASE("Provider seam - an unrecorded span without a context is not reported", "[OnlineTracing][Provider]")
+TEST_CASE("Provider seam - an unrecorded span without a context, at a root, is not reported", "[OnlineTracing][Provider]")
 {
 	FContextlessProvider Contextless;
 	const Test::FScopedProviderInstall Install(Contextless);
@@ -598,6 +637,33 @@ TEST_CASE("Provider seam - an unrecorded span without a context is not reported"
 	CHECK(Ensures.GetCount() == 0);
 	CHECK_FALSE(Span.IsValid());
 	CHECK_FALSE(Span.IsRecording());
+}
+
+TEST_CASE("Provider seam - an unrecorded span without a context, under a valid parent, is reported", "[OnlineTracing][Provider]")
+{
+	FContextlessProvider Contextless;
+	const Test::FScopedProviderInstall Install(Contextless);
+	REQUIRE(OnlineTracingTestScope.IsEnabled());
+	const FSpanContext Parent = TestUtils::MakeContext(23, ETraceFlags::Sampled);
+
+	ResetEnsureState();
+	CHECK_ENSURE(StartSpan(OnlineTracingTestScope, "Seam.ContextlessUnderParent", { .Parent = Parent }));
+}
+
+TEST_CASE("Provider seam - a record id's index fits 16 bits and its generation 48, each a checked error otherwise, so its packed form tells every live span apart", "[OnlineTracing][Provider]")
+{
+	FMisbehavingProvider Recorder(FMisbehavingProvider::EMode::RecordedWithoutContext);
+	const FSpanRecordId Highest{ FSpanRecordId::MaxIndex, FSpanRecordId::MaxGeneration };
+	const FSpanHandle Handle = FHandleMaker::Make(Recorder, Highest);
+	CHECK(Handle.IsValid());
+	const FSpanRecordId Unpacked = Private::FSpanAccess::UnpackRecordId(Private::FSpanAccess::PackRecordId(Highest));
+	CHECK(Unpacked.Index == Highest.Index);
+	CHECK(Unpacked.Generation == Highest.Generation);
+	// The first index past the bound and the next generation of index 0 would share a packed value.
+	CHECK(Private::FSpanAccess::PackRecordId(FSpanRecordId{ 0, 1 }) != Private::FSpanAccess::PackRecordId(FSpanRecordId{ FSpanRecordId::MaxIndex, 0 }));
+	REQUIRE_CHECK(FHandleMaker::Make(Recorder, FSpanRecordId{ FSpanRecordId::MaxIndex + 1, 0 }));
+	// A wider generation would unpack as another, so a transaction's abort could not end the span.
+	REQUIRE_CHECK(FHandleMaker::Make(Recorder, FSpanRecordId{ 0, FSpanRecordId::MaxGeneration + 1 }));
 }
 
 TEST_CASE("Provider seam - a scope still read enabled after its provider went passes the parent through", "[OnlineTracing][Provider]")

@@ -19,6 +19,10 @@
 #include "TestMacros/Assertions.h"
 #include "Tests/EnsureScope.h"
 
+#if defined(USING_MEMORY_SANITISER) && USING_MEMORY_SANITISER
+#include <sanitizer/msan_interface.h>
+#endif
+
 // The privacy mechanism: the drain's removal of Sensitive values, the redactor's dispositions per class, shape, sink
 // and schema, the deny-all state, and what no sink ever sees.
 
@@ -45,6 +49,19 @@ namespace
 		return false;
 	}
 
+	/** Every byte Array allocated, its elements and the storage past them. */
+	template <typename T>
+	bool HoldsSecretInAllocation(const TArray<T>& Array)
+	{
+		const int32 NumUsedBytes = Array.Num() * sizeof(T);
+		const int32 NumAllocatedBytes = static_cast<int32>(Array.GetAllocatedSize());
+#if defined(USING_MEMORY_SANITISER) && USING_MEMORY_SANITISER
+		// Storage past the elements that nothing wrote is poisoned; this scan may read it.
+		__msan_unpoison(reinterpret_cast<const uint8*>(Array.GetData()) + NumUsedBytes, NumAllocatedBytes - NumUsedBytes);
+#endif
+		return HoldsSecret(Array.GetData(), NumAllocatedBytes);
+	}
+
 	/** Keeps a copy of every snapshot, and scans every byte each snapshot holds for SecretText as it receives it. */
 	struct FScanningSink final : ISpanSnapshotSink
 	{
@@ -58,10 +75,9 @@ namespace
 			for (const FSpanSnapshot& Snapshot : Snapshots)
 			{
 				Received.Add(Snapshot);
-				// Every byte of its storage, used or not.
-				bSawSecret |= HoldsSecret(Snapshot.Values.GetData(), Snapshot.Values.Max());
-				bSawSecret |= HoldsSecret(Snapshot.Attributes.GetData(), Snapshot.Attributes.Max() * sizeof(FSpanAttributeSlot));
-				bSawSecret |= HoldsSecret(Snapshot.EventAttributes.GetData(), Snapshot.EventAttributes.Max() * sizeof(FSpanAttributeSlot));
+				bSawSecret |= HoldsSecretInAllocation(Snapshot.Values);
+				bSawSecret |= HoldsSecretInAllocation(Snapshot.Attributes);
+				bSawSecret |= HoldsSecretInAllocation(Snapshot.EventAttributes);
 				bSawSecret |= HoldsSecret(&Snapshot, sizeof(Snapshot));
 			}
 		}
@@ -358,6 +374,7 @@ TEST_CASE("Redaction - schema overrides are checked as registered: a bad key, a 
 	const FAttributeKeyId Next = Holder.Get().RegisterAttributeKey(NextKey);
 	REQUIRE(Next.GetValue() == Plain.GetValue() + 1);
 	ETracingDisposition OutOfRange = ETracingDisposition::Keep;
+	const TestUtils::FScopedIgnoreDebugger IgnoreDebugger;
 	ResetEnsureState();
 	CHECK_ENSURE(OutOfRange = Redactor.DecideKey(Plain, ETracingSink::Count, Cause));
 	CHECK(OutOfRange == ETracingDisposition::Drop);
@@ -365,6 +382,79 @@ TEST_CASE("Redaction - schema overrides are checked as registered: a bad key, a 
 	CHECK(Redactor.DecideKey(Next, ETracingSink::Log, Cause) == ETracingDisposition::Keep);
 	CHECK(Redactor.GetNumOverrides() == 2);
 }
+
+TEST_CASE("Redaction - a refused override key is logged by its index and length, never as its text", "[OnlineTracing][Redaction]")
+{
+	TestUtils::FScopedWarningCapture Warnings;
+	FTraceNameRegistryHolder Holder;
+	FTracingRedactor Redactor(Holder.Get(), /*bInDropPiiFromLog*/ true);
+	FTracingSchema Schema;
+	Schema.Overrides = {
+		{ TEXT("redaction.id"), ETracingSink::Otlp, ETracingDisposition::Drop },
+		{ TEXT("x\n[Forged][span_record] trace_id=4bf92f3577b34da6a3ce929d0e0e4736"), ETracingSink::Log, ETracingDisposition::Keep },
+	};
+	REQUIRE(Redactor.PublishSchema(Schema));
+	REQUIRE(Warnings.GetLines().Num() == 1);
+	CHECK(Warnings.CountLinesWith(TEXT("[Redactor][schema_override_ignored] Reason=[InvalidKey], Index=[1], KeyLength=[65]")) == 1);
+	CHECK(Warnings.CountLinesWith(TEXT("Forged")) == 0);
+	CHECK(Warnings.CountLinesWith(TEXT("trace_id=")) == 0);
+}
+
+TEST_CASE("Redaction - a schema URL that is not printable text within its cap is stored empty, with one Warning that gives only its length", "[OnlineTracing][Redaction]")
+{
+	const FString AtCap = FString::ChrN(256, TEXT('u'));
+	for (const FString& Url : { FString(TEXT("https://a.invalid/1\r\n[Forged][span_record] trace_id=1")), AtCap + TEXT("u") })
+	{
+		TestUtils::FScopedWarningCapture Warnings;
+		FTraceNameRegistryHolder Holder;
+		FTracingRedactor Redactor(Holder.Get(), /*bInDropPiiFromLog*/ true);
+		FTracingSchema Schema;
+		Schema.SchemaUrl = Url;
+		REQUIRE(Redactor.PublishSchema(Schema));
+		CHECK(Redactor.IsSchemaReady());
+		CHECK(Redactor.GetSchemaUrl().IsEmpty());
+		CHECK(Warnings.GetLines().Num() == 1);
+		CHECK(Warnings.CountLinesWith(FString::Printf(TEXT("[Redactor][schema_url_ignored] UrlLength=[%d], MaxLength=[256]"), Url.Len())) == 1);
+		CHECK(Warnings.CountLinesWith(TEXT("Forged")) == 0);
+	}
+	FTraceNameRegistryHolder Holder;
+	FTracingRedactor Redactor(Holder.Get(), /*bInDropPiiFromLog*/ true);
+	FTracingSchema Schema;
+	Schema.SchemaUrl = AtCap;
+	REQUIRE(Redactor.PublishSchema(Schema));
+	CHECK(Redactor.GetSchemaUrl() == AtCap);
+}
+
+TEST_CASE("Redaction - an error code with a character outside the identifier set drops on every sink, counted as the shape's; an identifier code is kept", "[OnlineTracing][Redaction]")
+{
+	TestUtils::FScopedPoolProvider Provider(TestUtils::FScopedPoolProvider::ESchema::None, [](FTracingProviderConfig& Config)
+	{
+		Config.bDropPiiFromLog = false;
+	});
+	REQUIRE(FTracingProviderTestAccess::PublishSchema(Provider.Get(), MakeTestSchema()));
+	FRedactingSink Log(ETracingSink::Log);
+	FRedactingSink Otlp(ETracingSink::Otlp);
+	TestUtils::FScopedSnapshotSink LogRegistration(Provider.GetPool(), Log);
+	TestUtils::FScopedSnapshotSink OtlpRegistration(Provider.GetPool(), Otlp);
+	{
+		FOwnedSpan Span = StartSpan(OnlineTracingTestScope, "Redaction.Message", { .Parent = FSpanParent::Root() });
+		UE_ONLINE_TRACE_SET_ERROR(Span, "Login failed for jane@example.com");
+	}
+	{
+		FOwnedSpan Span = StartSpan(OnlineTracingTestScope, "Redaction.Code", { .Parent = FSpanParent::Root() });
+		UE_ONLINE_TRACE_SET_ERROR(Span, "Auth.Login:E_TIMEOUT-2");
+	}
+	Provider.Pump();
+	for (const FRedactingSink* const Sink : { &Log, &Otlp })
+	{
+		REQUIRE(Sink->Received.Num() == 2);
+		CHECK_FALSE(Sink->Received[0].ErrorCode.IsValid());
+		CHECK(Sink->Received[0].Status == ESpanStatus::Error);
+		CHECK(Sink->Received[1].ErrorCode.IsValid());
+		CHECK(GetDrops(Provider.Get(), Sink->Sink, ETracingRedactionCause::Shape) == 1u);
+	}
+}
+
 TEST_CASE("Redaction - a schema override drops a key or keeps a free-text key on its sink, never above the class's ceiling, and registers once", "[OnlineTracing][Redaction]")
 {
 	TestUtils::FScopedWarningCapture Warnings;

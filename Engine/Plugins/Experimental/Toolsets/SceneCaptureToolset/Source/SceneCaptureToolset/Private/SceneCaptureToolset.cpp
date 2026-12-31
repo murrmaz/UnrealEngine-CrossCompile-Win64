@@ -67,11 +67,13 @@
 #include "SubstrateVisualizationData.h"
 #include "TextureResource.h"
 #include "ToolsetCore/WorldContextResolver.h"
+#include "ToolsetRegistry/ObjectAccess.h"
 #include "ToolsetRegistry/ToolsetImage.h"
 #include "UnrealClient.h"
 #include "UnrealEngine.h"
 #include "UObject/Package.h"
 #include "UObject/Stack.h"
+#include "UObject/UObjectGlobals.h"
 #include "UObject/WeakObjectPtrTemplates.h"
 #include "VirtualShadowMapVisualizationData.h"
 #include "Widgets/SViewport.h"
@@ -1230,7 +1232,8 @@ TArray<FSceneCaptureCameraInfo> USceneCaptureToolset::ListViews(UWorld* World)
 		View.Source                  = ESceneCaptureViewSource::ActorCamera;
 		View.SourceActor             = Actor;
 #if WITH_EDITOR
-		View.Name                    = Actor->GetActorLabel();
+		// Creating a missing label broadcasts a change whose listeners find objects, which a package save forbids.
+		View.Name                    = UE::IsFindObjectAllowed() ? Actor->GetActorLabel() : Actor->GetActorNameOrLabel();
 #else
 		View.Name                    = Actor->GetName();
 #endif
@@ -1297,6 +1300,11 @@ TValueOrError<USceneCaptureToolset::FPendingCaptureRef, FString> USceneCaptureTo
 	const FString& Mode,
 	const FSceneCaptureOptions& Options)
 {
+	// Rendering a world creates material instances and loads materials; no find guard makes that safe.
+	if (!UE::IsFindObjectAllowed())
+	{
+		return MakeError(UE::ToolsetRegistry::MakeUnsafeReadError(TEXT("The world"), TEXT("captured")));
+	}
 	using namespace UE;
 	const FPendingCaptureRef Pending = MakeShared<FPendingCapture, ESPMode::ThreadSafe>();
 

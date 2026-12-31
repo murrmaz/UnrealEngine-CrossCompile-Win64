@@ -59,8 +59,9 @@ public:
 	void StartDraining(FMakeThread MakeThread);
 
 	/**
-	 * Each wait bounded; drains nothing. A loop that does not stop in time is left running and never freed, with an
-	 * Error, and every later start is refused.
+	 * Drains nothing, even when a drain is due. Waits a bounded time for wakes in flight, and for an own-thread loop's
+	 * shutdown; a ticked loop is ticked here until its shutdown completes. A loop that does not stop in time is left
+	 * running, with an Error, and every later start is refused.
 	 */
 	void StopDraining();
 
@@ -117,12 +118,18 @@ private:
 	/** On the loop: triggers the signal again when spans are left over. */
 	void Drain();
 
+	/** Once no wake is in flight; ShutdownComplete is notified when the loop completes it. */
+	void RequestLoopShutdown();
+
+	/** On the thread that ticks the loop, after RequestLoopShutdown. */
+	void RunTickedLoopToShutdown();
+
 	FSpanPool& Pool;
 	const FTimespan DrainInterval;
 	const int32 Budget;
 	UE::EventLoop::FEventLoopSignal Signal;
 	TUniquePtr<FLoop> Loop;
-	/** Cleared only by a stop that freed the loop: an abandoned loop keeps it, so that loop is never freed. */
+	/** The loop the signal and timers run on; outlives Loop when a stop abandons it, until the destructor. */
 	FLoop* RunLoop = nullptr;
 	FRunnableThread* Thread = nullptr;
 	/** Never freed in production. */
@@ -135,24 +142,31 @@ private:
 	bool bRunning = false;
 	/** Set for good; written on the stopping thread, read from any. */
 	std::atomic<bool> bAbandoned = false;
-	/** Its own thread may still read this drainer, where ticks do not. */
+	/**
+	 * Whether the abandoned loop runs on its own thread, which may still read this drainer; false when it was ticked.
+	 */
 	bool bAbandonedLoopRuns = false;
-	/** A stop that gave up on the wakes in flight did not ask. */
+	/** Whether RequestShutdown was called on the loop; false when a stop timed out waiting for wakes in flight. */
 	bool bShutdownRequested = false;
-	/** For the wakes in flight, then as long again for the loop to shut down. */
+	/** For the wakes in flight, then as long again for an own-thread loop to shut down. */
 	double StopWaitSeconds = 10.0;
 	/** On the loop: the next signal drains at once. */
 	bool bDrainAtOnce = false;
-	/** While a ticked stop runs the loop on the stopping thread, whose drains then wait a bounded time. */
+	/** While a ticked loop is run to its shutdown, where a drain due does not run. */
 	bool bStopping = false;
-	static constexpr double StopDrainWaitSeconds = 0.1;
 	/** Taken by the next signal, which then drains at once. */
 	std::atomic<bool> bDrainRequested = false;
 	/** Cleared first when stopping. */
 	std::atomic<bool> bTakingWakes = false;
 	/** Between their check of bTakingWakes and the end of their trigger. */
 	std::atomic<int32> NumWakesInFlight = 0;
-	/** For tests. */
+#if UE_ONLINE_TRACING_TEST_SEAMS
+	/** Runs in a wake once it counts itself in flight, so a test can hold it there. */
+	TFunction<void()> WakeInFlightHook;
+	/** Runs when a loop completes its shutdown, so a test sees one completed after the drainer is freed. */
+	TFunction<void()> ShutdownCompleteHook;
+#endif
+	/** Written only on the loop; read by no production path. */
 	std::atomic<uint64> NumTimersArmed = 0;
 	std::atomic<uint64> NumDrains = 0;
 };

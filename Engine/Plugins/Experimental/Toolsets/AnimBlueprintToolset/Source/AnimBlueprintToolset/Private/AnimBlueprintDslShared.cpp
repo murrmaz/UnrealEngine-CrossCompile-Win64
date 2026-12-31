@@ -50,6 +50,22 @@ namespace UE::GraphDsl::AnimBlueprintDsl
 		}
 	}
 
+	bool FDiagnostics::AddProbeRefusal(const FGraphDslError& InError, const FString& Context)
+	{
+		// Spelling an expression creates nodes only to probe their type, so this code means a probe was refused.
+		const FGraphDslErrorItem* Refusal = InError.Items.FindByPredicate(
+			[](const FGraphDslErrorItem& Item) { return Item.ErrorCode == ErrorCodes::NodeCreateFailed; });
+		if (Refusal == nullptr)
+		{
+			return false;
+		}
+		if (!Error.Items.ContainsByPredicate([Refusal](const FGraphDslErrorItem& Item) { return Item.Message == Refusal->Message; }))
+		{
+			Add(Refusal->ErrorCode, EGraphDslErrorKind::ApplyFailed, Refusal->Message, Context);
+		}
+		return true;
+	}
+
 	void FDiagnostics::ExpectSuccess(bool bSucceeded, const FString& Context)
 	{
 		if (!bSucceeded && !HasErrors())

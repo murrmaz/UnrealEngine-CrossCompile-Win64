@@ -27,7 +27,10 @@ enum class ETracingSharedWrite : uint8
 	OverflowBlock,
 	/** Each exchange tried to claim a scope's row in the shared overflow block. */
 	OverflowRowClaim,
-	/** The drainer's wake, at most once per drain: the in-flight add, the signal's trigger and the subtract. */
+	/**
+	 * The drainer's wake, at most once per drain, counted at three sites; the loop's own writes behind the trigger are
+	 * not.
+	 */
 	Wake,
 
 	Count

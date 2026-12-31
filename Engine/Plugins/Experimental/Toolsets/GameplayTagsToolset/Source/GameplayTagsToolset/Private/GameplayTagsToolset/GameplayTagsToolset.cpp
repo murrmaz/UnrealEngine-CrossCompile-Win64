@@ -12,6 +12,10 @@
 #include "AssetRegistry/IAssetRegistry.h"
 #include "Misc/Paths.h"
 #include "Modules/ModuleManager.h"
+#include "ToolsetRegistry/ObjectAccess.h"
+#include "ToolsetRegistry/SoftObjectPathSafe.h"
+#include "UObject/GarbageCollection.h"
+#include "UObject/IsSavingPackageIgnoreScope.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(GameplayTagsToolset)
 
@@ -386,6 +390,15 @@ TArray<FString> UGameplayTagsToolset::FindReferencersByTag(const FString& TagNam
 	}
 
 	const FAssetIdentifier TagIdentifier(FGameplayTag::StaticStruct(), Tag.GetTagName());
+
+	// The guard below does not help while garbage collection holds the object hash lock.
+	if (IsGarbageCollectingAndLockingUObjectHashTables())
+	{
+		UKismetSystemLibrary::RaiseScriptError(UE::ToolsetRegistry::MakeUnsafeReadError(FString::Printf(TEXT("Referencers of %s"), *TagName), TEXT("listed")));
+		return TArray<FString>();
+	}
+	// The registry reads loaded assets with FindObject, which is banned during a package write; nothing found here is serialized.
+	UE::FIsSavingPackageIgnoreScope IsSavingPackageIgnoreScope;
 
 	IAssetRegistry& AssetRegistry = *IAssetRegistry::Get();
 	TArray<FAssetIdentifier> Referencers;

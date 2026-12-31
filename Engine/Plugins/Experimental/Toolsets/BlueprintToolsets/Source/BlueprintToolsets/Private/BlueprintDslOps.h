@@ -244,6 +244,8 @@ namespace UE::GraphDsl::BlueprintDsl
 		bool bSuccess = false;
 		FString Error;
 		FBlueprintDslNodeInfo NodeInfo;
+		// Set on failure when a save or garbage collection kept the type from being probed, so a retry can succeed.
+		bool bProbeRefused = false;
 	};
 
 	struct FBlueprintDslStringResult

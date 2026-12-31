@@ -190,7 +190,7 @@ namespace UE::GraphDsl::AnimBlueprintDsl
 			ConduitItems.Add(Values::GraphName(Conduit->GetStateName()));
 			AppendNodeMeta(Conduit, ConduitItems);
 			FDslForm RuleForm;
-			RaiseRule(*Conduit, RuleForm);
+			RaiseRule(*Conduit, RuleForm, Diagnostics, Context + TEXT("/") + Conduit->GetStateName());
 			ConduitItems.Add(MoveTemp(RuleForm));
 			if (Conduit->BoundGraph != nullptr)
 			{
@@ -264,7 +264,7 @@ namespace UE::GraphDsl::AnimBlueprintDsl
 			}
 			AppendNodeMeta(Transition, TransitionItems);
 			FDslForm RuleForm;
-			RaiseRule(*Transition, RuleForm);
+			RaiseRule(*Transition, RuleForm, Diagnostics, TransitionContext);
 			TransitionItems.Add(MoveTemp(RuleForm));
 			if (Transition->BoundGraph != nullptr)
 			{

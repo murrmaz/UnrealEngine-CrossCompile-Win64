@@ -9,6 +9,7 @@
 #include "ContentSourceItemFilter.h"
 #include "DataStorage/Queries/Conditions.h"
 #include "Misc/TextFilterExpressionEvaluator.h"
+#include "QueryStack/RowSearchNode.h"
 #include "SContentSourceSearchBox.h"
 #include "String/Find.h"
 #include "Widgets/SNullWidget.h"
@@ -149,35 +150,6 @@ namespace TedsContentBrowser::Private
 	{
 		return SearchText;
 	}
-
-	// Tracks the open quote of a search text. The search quotes a text with '"' or '\'', as
-	// FTextFilterExpressionEvaluator, so an apostrophe also opens a quoted text. A quote after an odd number of backslashes is a part
-	// of the quoted text, as in the evaluator
-	struct FSearchQuoteReader
-	{
-		// The quote character of the quoted text after the last character read, or 0 outside quotes
-		TCHAR OpenQuote = 0;
-		// The number of backslashes in quotes just before the next character
-		int32 NumBackslashes = 0;
-
-		void Read(TCHAR Character)
-		{
-			if (OpenQuote == 0)
-			{
-				if (Character == TEXT('"') || Character == TEXT('\''))
-				{
-					OpenQuote = Character;
-					NumBackslashes = 0;
-				}
-				return;
-			}
-			if (Character == OpenQuote && NumBackslashes % 2 == 0)
-			{
-				OpenQuote = 0;
-			}
-			NumBackslashes = Character == TEXT('\\') ? NumBackslashes + 1 : 0;
-		}
-	};
 
 	// Returns true for the words which FTextFilterExpressionEvaluator reads as OR
 	static bool IsOrSearchOperator(FStringView Word)
@@ -410,10 +382,10 @@ namespace TedsContentBrowser::Private
 
 	FString FContentSourceSearch::GetFilteringSearchText() const
 	{
-		// The evaluator makes an FName of each key of the search, which is fatal for a key of NAME_SIZE characters or more, so the
-		// search text stays shorter
-		FString Text = SearchText.ToString().Left(NAME_SIZE - 1);
-		if (!bIsTyping)
+		FString Text = SearchText.ToString();
+		// A search text which the evaluator cannot read keeps its last word, as IsQueryStart gives the last word to an evaluator, and the
+		// text without it would filter with a part of the search
+		if (!bIsTyping || !FRowTextSearch::IsReadableSearchText(Text))
 		{
 			return Text;
 		}
@@ -435,6 +407,14 @@ namespace TedsContentBrowser::Private
 
 	FText FContentSourceSearch::GetSearchError() const
 	{
+		if (!FRowTextSearch::IsReadableSearchText(SearchText.ToString()))
+		{
+			FFormatNamedArguments Args;
+			Args.Add(TEXT("MaxSearchLength"), FRowTextSearch::MaxSearchLength);
+			Args.Add(TEXT("MaxWordLength"), NAME_SIZE - 1);
+			Args.Add(TEXT("MaxBracketDepth"), FRowTextSearch::MaxSearchBracketDepth);
+			return FText::Format(LOCTEXT("SearchTooLongError", "The search is too long: a search can have at most {MaxSearchLength} characters, a word at most {MaxWordLength} characters, and brackets can go at most {MaxBracketDepth} deep."), Args);
+		}
 		FTextFilterExpressionEvaluator SearchEvaluator(ETextFilterExpressionEvaluatorMode::Complex);
 		SearchEvaluator.SetFilterText(FText::FromString(GetFilteringSearchText()));
 		return SearchEvaluator.GetFilterErrorText();
@@ -1055,6 +1035,12 @@ namespace TedsContentBrowser::Private
 
 	FString FContentSourceSearch::TakeSearchBadges(const FString& Text, bool bInIsTyping)
 	{
+		// A search text which the evaluator cannot read matches no row with any badge, so it makes no badge. The limits of the evaluator
+		// also keep the badges few, as each new badge looks for its key among the others
+		if (!FRowTextSearch::IsReadableSearchText(Text))
+		{
+			return Text;
+		}
 		// The start and the end of each word, so the text which stays keeps its own spaces, also the spaces in a quoted text
 		TArray<TPair<int32, int32>> WordSpans;
 		for (int32 Index = 0; Index < Text.Len();)

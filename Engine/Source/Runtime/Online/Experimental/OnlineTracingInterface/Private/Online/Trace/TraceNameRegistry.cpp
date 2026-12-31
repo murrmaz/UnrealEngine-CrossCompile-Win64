@@ -149,8 +149,9 @@ namespace
 			return "Identifier";
 		case EAttributeShape::FreeText:
 			return "FreeText";
+		default:
+			return "Unknown";
 		}
-		return "Unknown";
 	}
 
 	/** Names are printable ASCII, so their text is valid UTF-8 as it is. */
@@ -164,6 +165,27 @@ namespace
 		return FTraceNamePartitionCaps{
 			FMath::Clamp(Caps.MaxEntries, 1, FTraceNameRegistry::MaxPartitionEntries),
 			FMath::Clamp(Caps.MaxBytes, 1, FTraceNameRegistry::MaxPartitionBytes) };
+	}
+
+	void LogClampedCaps(const FTraceNameRegistryConfig& Config)
+	{
+		const FTraceNamePartitionCaps* const Given[] = { &Config.SpanNames, &Config.EventNames, &Config.AttributeKeys, &Config.ErrorCodes, &Config.ScopeNames };
+		static_assert(UE_ARRAY_COUNT(Given) == NumTraceNamePartitions, "Every partition needs caps of its own.");
+		for (int32 Index = 0; Index < NumTraceNamePartitions; ++Index)
+		{
+			const ETraceNamePartition Kind = static_cast<ETraceNamePartition>(Index);
+			const FTraceNamePartitionCaps Used = ClampCaps(*Given[Index]);
+			if (Used.MaxEntries != Given[Index]->MaxEntries)
+			{
+				UE_ONLINE_TRACE_NAMEREGISTRY_LOGFMT(Warning, "caps_clamped", "Partition=[{partition}], Cap=[{cap}], Given=[{given}], Used=[{used}]",
+					LexToString(Kind), "MaxEntries", Given[Index]->MaxEntries, Used.MaxEntries);
+			}
+			if (Used.MaxBytes != Given[Index]->MaxBytes)
+			{
+				UE_ONLINE_TRACE_NAMEREGISTRY_LOGFMT(Warning, "caps_clamped", "Partition=[{partition}], Cap=[{cap}], Given=[{given}], Used=[{used}]",
+					LexToString(Kind), "MaxBytes", Given[Index]->MaxBytes, Used.MaxBytes);
+			}
+		}
 	}
 
 }
@@ -244,6 +266,12 @@ struct FTraceNameRegistry::FPartition
 	std::atomic<uint64> NumDropped = 0;
 	/** ERefusalReason bits logged in this epoch. */
 	std::atomic<uint8> ReportedReasons = 0;
+	/**
+	 * Set under the insert lock once a refusal is confirmed there, after every name appended before it, so a thread
+	 * that reads them with acquire and then misses a name has seen every entry the partition will ever hold for it.
+	 */
+	std::atomic<bool> bRefusesEveryNewName = false;
+	std::atomic<int32> RefusesNamesFromLength = TNumericLimits<int32>::Max();
 
 	/** Zero, and the probe's first empty slot in OutEmptySlot, when Name is absent; MAX_uint32 if no slot is empty. */
 	uint16 FindSlot(const FAnsiStringView Name, const uint64 Hash, uint32& OutEmptySlot) const
@@ -290,7 +318,35 @@ struct FTraceNameRegistry::FPartition
 	bool TakeFirstReport(const ERefusalReason Reason)
 	{
 		const uint8 Bit = static_cast<uint8>(Reason);
+		// Read first, so a refusal reported long ago writes no shared line.
+		if ((ReportedReasons.load(std::memory_order_relaxed) & Bit) != 0)
+		{
+			return false;
+		}
 		return (ReportedReasons.fetch_or(Bit, std::memory_order_relaxed) & Bit) == 0;
+	}
+
+	/** Why a new name of Length is refused for good, read before the first search; None while it may still fit. */
+	ERefusalReason GetLastingRefusal(const int32 Length) const
+	{
+		if (bRefusesEveryNewName.load(std::memory_order_acquire))
+		{
+			return ERefusalReason::Entries;
+		}
+		return Length >= RefusesNamesFromLength.load(std::memory_order_acquire) ? ERefusalReason::Bytes : ERefusalReason::None;
+	}
+
+	/** Under the insert lock, once its search confirmed the refusal: no later name of Length or more ever fits. */
+	void NoteLastingRefusal(const ERefusalReason Reason, const int32 Length)
+	{
+		if (Reason == ERefusalReason::Entries)
+		{
+			bRefusesEveryNewName.store(true, std::memory_order_release);
+		}
+		else if (Reason == ERefusalReason::Bytes && Length < RefusesNamesFromLength.load(std::memory_order_relaxed))
+		{
+			RefusesNamesFromLength.store(Length, std::memory_order_release);
+		}
 	}
 
 	/** Only while no other thread uses it. */
@@ -304,6 +360,8 @@ struct FTraceNameRegistry::FPartition
 		NumBytes.store(0, std::memory_order_relaxed);
 		NumDropped.store(0, std::memory_order_relaxed);
 		ReportedReasons.store(0, std::memory_order_relaxed);
+		bRefusesEveryNewName.store(false, std::memory_order_relaxed);
+		RefusesNamesFromLength.store(TNumericLimits<int32>::Max(), std::memory_order_relaxed);
 		if (ConflictReported)
 		{
 			for (int32 Index = 0; Index < MaxEntries; ++Index)
@@ -383,6 +441,12 @@ SIZE_T FTraceNameRegistry::GetAllocatedBytes(const FTraceNameRegistryConfig& Con
 }
 
 FTraceNameRegistry::FTraceNameRegistry(const FTraceNameRegistryConfig& Config)
+	: FTraceNameRegistry(Config, FUnloggedTag())
+{
+	LogClampedCaps(Config);
+}
+
+FTraceNameRegistry::FTraceNameRegistry(const FTraceNameRegistryConfig& Config, FUnloggedTag)
 	: Epoch(TakeRegistryEpoch())
 {
 	LLM_SCOPE_BYNAME(TEXT("OnlineTracing"));
@@ -435,7 +499,7 @@ FTraceNameRegistryHolder& FTraceNameRegistry::GetProcessHolder()
 	static FTraceNameRegistryHolder* const Holder = []()
 	{
 		LLM_SCOPE_BYNAME(TEXT("OnlineTracing"));
-		return new FTraceNameRegistryHolder(/*bInProcessWide*/ true);
+		return new FTraceNameRegistryHolder(FTraceNameRegistryHolder::EScope::ProcessWide);
 	}();
 	return *Holder;
 }
@@ -462,6 +526,7 @@ FTraceNameRegistryHolder::~FTraceNameRegistryHolder()
 
 bool FTraceNameRegistryHolder::Configure(const FTraceNameRegistryConfig& Config)
 {
+	bool bMade = false;
 	bool bMadeByConfigure = false;
 	{
 		UE::TUniqueLock Lock(Mutex);
@@ -469,9 +534,18 @@ bool FTraceNameRegistryHolder::Configure(const FTraceNameRegistryConfig& Config)
 		{
 			Make(Config);
 			bConfigured = true;
-			return true;
+			bMade = true;
 		}
-		bMadeByConfigure = bConfigured;
+		else
+		{
+			bMadeByConfigure = bConfigured;
+		}
+	}
+	// Logged after the lock, once the registry is published, so a log handler that calls Get finds it.
+	if (bMade)
+	{
+		LogClampedCaps(Config);
+		return true;
 	}
 	UE_ONLINE_TRACE_NAMEREGISTRY_LOGFMT(Warning, "caps_not_applied", "MadeBy=[{made_by}]",
 		bMadeByConfigure ? "Configure" : "Get");
@@ -495,7 +569,7 @@ FTraceNameRegistry& FTraceNameRegistryHolder::Get()
 FTraceNameRegistry& FTraceNameRegistryHolder::Make(const FTraceNameRegistryConfig& Config)
 {
 	LLM_SCOPE_BYNAME(TEXT("OnlineTracing"));
-	FTraceNameRegistry* const Made = new FTraceNameRegistry(Config);
+	FTraceNameRegistry* const Made = new FTraceNameRegistry(Config, FTraceNameRegistry::FUnloggedTag());
 	Made->bProcessWide = bProcessWide;
 	// Release, so a thread that loads the pointer with acquire sees the registry fully made.
 	Registry.store(Made, std::memory_order_release);
@@ -543,6 +617,7 @@ uint16 FTraceNameRegistry::Register(const ETraceNamePartition PartitionKind, con
 		return 0;
 	}
 	const uint64 Hash = HashName(Name);
+	const ERefusalReason LastingRefusal = Partition.GetLastingRefusal(Name.Len());
 	uint32 EmptySlot = 0;
 	uint16 Id = Partition.FindSlot(Name, Hash, EmptySlot);
 	if (Id != 0)
@@ -572,7 +647,9 @@ uint16 FTraceNameRegistry::Register(const ETraceNamePartition PartitionKind, con
 	{
 		Reason = ERefusalReason::Bytes;
 	}
-	if (Reason != ERefusalReason::None)
+	// A refusal confirmed under the lock settles a name it covers without the lock, as the search above saw every
+	// entry made before it; Reason, read after it, names what refuses the name now.
+	if (Reason != ERefusalReason::None && LastingRefusal == ERefusalReason::None)
 	{
 		// Another thread may have appended this very name since the first search, taking the last room. Append
 		// publishes the count before the slot, so only a search under the insert lock is sure to find it.
@@ -582,8 +659,9 @@ uint16 FTraceNameRegistry::Register(const ETraceNamePartition PartitionKind, con
 		{
 			return Id;
 		}
+		Partition.NoteLastingRefusal(Reason, Name.Len());
 	}
-	else
+	else if (Reason == ERefusalReason::None)
 	{
 		// A leaf lock: only the second search, the room check, the copy and its publication run under it.
 		UE::TUniqueLock Lock(InsertMutex);
@@ -598,6 +676,10 @@ uint16 FTraceNameRegistry::Register(const ETraceNamePartition PartitionKind, con
 			else if (Name.Len() > BytesLeft)
 			{
 				Reason = ERefusalReason::Bytes;
+			}
+			if (Reason != ERefusalReason::None)
+			{
+				Partition.NoteLastingRefusal(Reason, Name.Len());
 			}
 			else
 			{
@@ -662,8 +744,8 @@ FScopeNameId FTraceNameRegistry::RegisterScopeName(const FAnsiStringView Name)
 
 FAttributeKeyId FTraceNameRegistry::RegisterAttributeKey(const FAttributeKey& Key)
 {
-	// The exporter writes a span's error code as error.type: a key of that name would write it twice.
-	if (Key.GetName().Equals(ANSITEXTVIEW("error.type"), ESearchCase::CaseSensitive))
+	// The exporter writes a span's error code as error.type: a key of that name, in any case, would read as it.
+	if (Private::IsReservedAttributeKeyName(Key.GetName().GetData(), Key.GetName().Len()))
 	{
 		FPartition& Reserving = GetPartition(ETraceNamePartition::AttributeKey);
 		Reserving.NumDropped.fetch_add(1, std::memory_order_relaxed);
@@ -690,8 +772,8 @@ FAttributeKeyId FTraceNameRegistry::RegisterAttributeKey(const FAttributeKey& Ke
 	NumKeyConflicts.fetch_add(1, std::memory_order_relaxed);
 	if (!Partition.ConflictReported[Id - 1].exchange(true, std::memory_order_relaxed))
 	{
-		UE_ONLINE_TRACE_NAMEREGISTRY_LOGFMT(Warning, "key_redeclaration_refused", "Kept=[Registered], Key=[{key}], Type=[{type}], Sensitivity=[{sensitivity}], Shape=[{shape}], MaxBytes=[{max_bytes}], RegisteredType=[{registered_type}], RegisteredSensitivity=[{registered_sensitivity}], RegisteredShape=[{registered_shape}], RegisteredMaxBytes=[{registered_max_bytes}]",
-			ToUtf8View(Key.GetName()), LexToString(Key.GetType()), LexToString(Key.GetSensitivity()), LexToString(Key.GetShape()), Key.GetMaxBytes(), LexToString(Entry.GetType()),
+		UE_ONLINE_TRACE_NAMEREGISTRY_LOGFMT(Warning, "key_redeclaration_refused", "Kept=[{kept}], Key=[{key}], Type=[{type}], Sensitivity=[{sensitivity}], Shape=[{shape}], MaxBytes=[{max_bytes}], RegisteredType=[{registered_type}], RegisteredSensitivity=[{registered_sensitivity}], RegisteredShape=[{registered_shape}], RegisteredMaxBytes=[{registered_max_bytes}]",
+			"Registered", ToUtf8View(Key.GetName()), LexToString(Key.GetType()), LexToString(Key.GetSensitivity()), LexToString(Key.GetShape()), Key.GetMaxBytes(), LexToString(Entry.GetType()),
 			LexToString(Entry.GetSensitivity()), LexToString(Entry.GetShape()), Entry.GetMaxBytes());
 	}
 	return FAttributeKeyId();

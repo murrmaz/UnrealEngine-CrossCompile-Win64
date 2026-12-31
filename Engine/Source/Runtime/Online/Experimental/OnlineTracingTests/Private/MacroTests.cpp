@@ -32,7 +32,7 @@ namespace
 			return Result;
 		}
 
-		const ANSICHAR* Code(const ANSICHAR* Result)
+		FTraceErrorCode Code(const FTraceErrorCode Result)
 		{
 			++NumValues;
 			return Result;
@@ -169,26 +169,41 @@ TEST_CASE("Macros - writes after End() evaluate nothing", "[OnlineTracing][Macro
 	CHECK(Provider.GetStarted(0).NumWritesAfterEnd == 0);
 }
 
-TEST_CASE("Macros - start options and parents are evaluated once, even without a provider", "[OnlineTracing][Macro]")
+TEST_CASE("Macros - start options and parents are evaluated once, with or without a provider", "[OnlineTracing][Macro]")
 {
 	const FSpanContext Parent = TestUtils::MakeContext(3, ETraceFlags::Sampled);
 	int32 NumOptionEvaluations = 0;
-	const FOwnedSpan Span = UE_ONLINE_TRACE_START_SPAN(OnlineTracingTestScope, "Macro.Options", { .Kind = ESpanKind::Producer, .Parent = (++NumOptionEvaluations, Parent) });
-	CHECK(NumOptionEvaluations == 1);
-	CHECK(TestUtils::IsSameContext(Span.GetContext(), Parent));
+
+	SECTION("Without a provider, the span passes its parent through.")
+	{
+		REQUIRE(GetTraceProvider() == nullptr);
+		const FOwnedSpan Span = UE_ONLINE_TRACE_START_SPAN(OnlineTracingTestScope, "Macro.Options", { .Kind = ESpanKind::Producer, .Parent = (++NumOptionEvaluations, Parent) });
+		CHECK(NumOptionEvaluations == 1);
+		CHECK(TestUtils::IsSameContext(Span.GetContext(), Parent));
+	}
+
+	SECTION("With a provider that enables the scope, the span starts under its parent.")
+	{
+		Test::FFakeTraceProvider Provider;
+		Provider.EnableScope(OnlineTracingTestScope);
+		const FOwnedSpan Span = UE_ONLINE_TRACE_START_SPAN(OnlineTracingTestScope, "Macro.Options", { .Kind = ESpanKind::Producer, .Parent = (++NumOptionEvaluations, Parent) });
+		CHECK(NumOptionEvaluations == 1);
+		REQUIRE(Provider.GetNumStarted() == 1);
+		CHECK(TestUtils::IsSameContext(Provider.GetStarted(0).Parent, Parent));
+	}
 }
 
-TEST_CASE("Macros - string values and converted error codes", "[OnlineTracing][Macro]")
+TEST_CASE("Macros - string values, and an error code held in an FTraceErrorCode", "[OnlineTracing][Macro]")
 {
 	Test::FFakeTraceProvider Provider;
 	Provider.EnableScope(OnlineTracingTestScope);
 	{
 		UE_ONLINE_TRACE_SCOPED_SPAN(Span, OnlineTracingTestScope, "Macro.Strings");
 		const FString Label(TEXT("label"));
-		const FString ErrorCode(TEXT("converted.error"));
+		const FTraceErrorCode ErrorCode("converted.error");
 		UE_ONLINE_TRACE_SET_ATTR(Span, TestAttributes::Label, Label);
 		UE_ONLINE_TRACE_SET_ATTR(Span, TestAttributes::Label, "narrow");
-		UE_ONLINE_TRACE_SET_ERROR(Span, StringCast<ANSICHAR>(*ErrorCode));
+		UE_ONLINE_TRACE_SET_ERROR(Span, ErrorCode);
 	}
 	REQUIRE(Provider.GetNumStarted() == 1);
 	const Test::FFakeTraceProvider::FStartedSpan Started = Provider.GetStarted(0);
@@ -350,10 +365,15 @@ TEST_CASE("Macros - a caller's variable named OnlineTracePrivateSpan is the one 
 		{
 			FOwnedSpan Target = UE_ONLINE_TRACE_START_SPAN(OnlineTracingTestScope, "Macro.Target");
 			REQUIRE(Target.IsRecording());
-			const ANSICHAR* const OnlineTracePrivateSpan = "macro.caller_value";
-			UE_ONLINE_TRACE_SET_ATTR(Target, TestAttributes::Label, OnlineTracePrivateSpan);
-			UE_ONLINE_TRACE_ADD_EVENT(Target, "macro.event", TestAttributes::Label, OnlineTracePrivateSpan);
-			UE_ONLINE_TRACE_SET_ERROR(Target, OnlineTracePrivateSpan);
+			{
+				const ANSICHAR* const OnlineTracePrivateSpan = "macro.caller_value";
+				UE_ONLINE_TRACE_SET_ATTR(Target, TestAttributes::Label, OnlineTracePrivateSpan);
+				UE_ONLINE_TRACE_ADD_EVENT(Target, "macro.event", TestAttributes::Label, OnlineTracePrivateSpan);
+			}
+			{
+				const FTraceErrorCode OnlineTracePrivateSpan("macro.caller_value");
+				UE_ONLINE_TRACE_SET_ERROR(Target, OnlineTracePrivateSpan);
+			}
 		}
 
 		REQUIRE(Provider.GetNumStarted() == 1);

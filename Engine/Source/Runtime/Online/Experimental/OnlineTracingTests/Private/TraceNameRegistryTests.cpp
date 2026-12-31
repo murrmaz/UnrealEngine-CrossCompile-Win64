@@ -1,16 +1,21 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 // Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
 
+#include "Templates/Invoke.h" // Algo/Count.h uses Invoke without including it.
 #include "Algo/Count.h"
+#include "Async/Mutex.h"
+#include "Async/UniqueLock.h"
 #include "Containers/Array.h"
 #include "Containers/Set.h"
 #include "Containers/StringView.h"
 #include "CountingMalloc.h"
+#include "FakeTraceProvider.h"
 #include "HAL/PlatformProcess.h"
 #include "HAL/PlatformTime.h"
 #include "Logging/StructuredLog.h"
 #include "Misc/AssertionMacros.h"
 #include "Misc/FeedbackContext.h"
+#include "Misc/Optional.h"
 #include "Misc/ScopeExit.h"
 #include "Misc/StringBuilder.h"
 #include "Online/Trace/OnlineTracingLog.h"
@@ -21,6 +26,7 @@
 #include "TestDeclarations.h"
 #include "TestHarness.h"
 #include "TestMacros/Assertions.h"
+#include "TraceNameRegistryTestAccess.h"
 
 #include <atomic>
 #include <type_traits>
@@ -38,6 +44,13 @@ static_assert(!std::is_convertible_v<FEventNameId, FAttributeKeyId>);
 static_assert(!std::is_constructible_v<FEventNameId, FAttributeKeyId>);
 static_assert(!std::is_constructible_v<FSpanNameId, FErrorCodeId>);
 static_assert(!std::is_constructible_v<FSpanNameId, uint16>);
+
+// Only the registry and the call-site caches count refusals; no other code can raise them.
+template <typename RegistryType>
+concept CCountsRefusalsFromOutside = requires(RegistryType& Registry) { Registry.CountUnregisteredSpan(); }
+	|| requires(RegistryType& Registry) { Registry.CountDropped(ETraceNamePartition::SpanName); }
+	|| requires(RegistryType& Registry) { Registry.CountKeyConflict(); };
+static_assert(!CCountsRefusalsFromOutside<FTraceNameRegistry>);
 static_assert(sizeof(FEventNameId) == sizeof(uint16));
 
 // The counts grow with every refused write and every unregistered span, so they are 64 bits wide.
@@ -150,7 +163,16 @@ namespace
 	UE_ONLINE_TRACE_DECLARE_ATTRIBUTE(RegistryCount, Int64, "registry.count", None);
 	UE_ONLINE_TRACE_DECLARE_STRING_ATTRIBUTE(RegistryLabel, "registry.label", Pii, Identifier, 4096);
 	UE_ONLINE_TRACE_DECLARE_STRING_ATTRIBUTE(RegistrySecret, "registry.secret", Sensitive, Identifier, 4096);
-	UE_ONLINE_TRACE_DECLARE_STRING_ATTRIBUTE(DeclaredErrorType, "error.type", None, Identifier, 64);
+
+	/** A key made at run time, as a caller could without the declaration macros, which refuse a reserved name. */
+	class FRuntimeAttributeKey final : public FAttributeKey
+	{
+	public:
+		explicit FRuntimeAttributeKey(const FAnsiStringView InName)
+			: FAttributeKey(InName, EAttributeType::String, EAttributeSensitivity::None, EAttributeShape::Identifier, 64)
+		{
+		}
+	};
 
 	// One key name declared three ways, as two modules could, and a second name declared two ways.
 	UE_ONLINE_TRACE_DECLARE_ATTRIBUTE(RedeclaredInt, Int64, "registry.redeclared", None);
@@ -168,21 +190,31 @@ namespace
 	public:
 		virtual void Serialize(const TCHAR* const Text, const ELogVerbosity::Type Verbosity, const FName& Category) override
 		{
+			UE::TUniqueLock Lock(Mutex);
 			Lines.Add(FString(Text));
+		}
+
+		virtual void Serialize(const TCHAR* const Text, const ELogVerbosity::Type Verbosity, const FName& Category, const double Time) override
+		{
+			Serialize(Text, Verbosity, Category);
 		}
 
 		virtual void SerializeRecord(const UE::FLogRecord& Record) override
 		{
 			TUtf8StringBuilder<256> Text;
 			Record.FormatMessageTo(Text);
+			UE::TUniqueLock Lock(Mutex);
 			Lines.Add(FString(Text.ToView()));
 		}
 
 		int32 CountLinesWith(const FStringView Text) const
 		{
+			UE::TUniqueLock Lock(Mutex);
 			return Algo::CountIf(Lines, [Text](const FString& Line) { return Line.Contains(Text, ESearchCase::CaseSensitive); });
 		}
 
+	private:
+		mutable UE::FMutex Mutex;
 		TArray<FString> Lines;
 	};
 }
@@ -209,6 +241,25 @@ TEST_CASE("Warning capture - keeps Warning and Error lines and passes every othe
 	CHECK(NumKept == 2);
 	CHECK(Outer.CountLinesWith(TEXT("Capture test line at Display")) == 1);
 	CHECK(Outer.CountLinesWith(TEXT("Capture test line at Warning")) == 0);
+}
+
+TEST_CASE("Warning capture - takes the lines of every thread, since GWarn is process-wide", "[OnlineTracing][TestUtils]")
+{
+	TestUtils::FScopedWarningCapture Warnings;
+	TestUtils::RunOnOtherThread([]()
+	{
+		UE_LOGFMT(LogOnlineTracing, Warning, "Capture test line from another thread. Value=[{value}]", 3);
+	});
+	CHECK(Warnings.CountLinesWith(TEXT("Capture test line from another thread")) == 1);
+}
+
+TEST_CASE("Start barrier - a thread that arrives after another gave up waiting does not make the barrier count as held", "[OnlineTracing][TestUtils]")
+{
+	TestUtils::FStartBarrier Barrier(2, FTimespan::FromMilliseconds(10));
+	// No other thread arrives, so this arrival gives up; the next one comes too late.
+	Barrier.Arrive();
+	Barrier.Arrive();
+	CHECK_FALSE(Barrier.AllArrived());
 }
 
 TEST_CASE("Registry - logs under the one LogOnlineTracing category the interface module exports", "[OnlineTracing][Registry]")
@@ -364,6 +415,22 @@ TEST_CASE("Registry - a partition whose text bytes are used up refuses a longer 
 	CHECK(Warnings.CountLinesWith(TEXT("Partition=[EventName]")) == 2);
 }
 
+TEST_CASE("Registry - a partition whose entries run out after a refusal for bytes warns for entries, even for a name that refusal covers", "[OnlineTracing][Registry]")
+{
+	FTraceNameRegistry Registry(MakeTinyConfig(2, 10));
+	TestUtils::FScopedWarningCapture Warnings;
+
+	REQUIRE(Registry.RegisterEventName(ANSITEXTVIEW("abcdef")).IsValid());
+	CHECK_FALSE(Registry.RegisterEventName(ANSITEXTVIEW("ghijk")).IsValid());
+	REQUIRE(Registry.RegisterEventName(ANSITEXTVIEW("lm")).IsValid());
+	// As long as the name refused for bytes, so that refusal covers it, though the entries are what ran out.
+	CHECK_FALSE(Registry.RegisterEventName(ANSITEXTVIEW("nopqr")).IsValid());
+	CHECK(Registry.GetNumDropped(ETraceNamePartition::EventName) == 2);
+	CHECK(Warnings.CountLinesWith(TEXT("Reason=[Bytes]")) == 1);
+	CHECK(Warnings.CountLinesWith(TEXT("[NameRegistry][partition_full] Partition=[EventName]")) == 1);
+	CHECK(Warnings.GetLines().Num() == 2);
+}
+
 TEST_CASE("Registry - a name another thread registers into the last entry or bytes after the first search misses is found, not refused", "[OnlineTracing][Registry]")
 {
 	// The hook stands in for the other thread: it registers the same name between the first search and the room check.
@@ -428,14 +495,18 @@ TEST_CASE("Registry - a span name refused for entries or for bytes is refused ag
 	}
 }
 
-TEST_CASE("Registry - error.type is the error code's: an attribute key declared with that name is refused, counted and warned once", "[OnlineTracing][Registry]")
+TEST_CASE("Registry - error.type is the error code's: an attribute key with that name, in any case, is refused, counted and warned once", "[OnlineTracing][Registry]")
 {
 	FTraceNameRegistry Registry(MakeTinyConfig(8, 256));
 	TestUtils::FScopedWarningCapture Warnings;
-	CHECK_FALSE(Registry.RegisterAttributeKey(DeclaredErrorType).IsValid());
-	CHECK_FALSE(Registry.RegisterAttributeKey(DeclaredErrorType).IsValid());
-	CHECK(Registry.GetNumDropped(ETraceNamePartition::AttributeKey) == 2);
+	const FRuntimeAttributeKey ErrorType(ANSITEXTVIEW("error.type"));
+	const FRuntimeAttributeKey OtherCase(ANSITEXTVIEW("Error.Type"));
+	CHECK_FALSE(Registry.RegisterAttributeKey(ErrorType).IsValid());
+	CHECK_FALSE(Registry.RegisterAttributeKey(ErrorType).IsValid());
+	CHECK_FALSE(Registry.RegisterAttributeKey(OtherCase).IsValid());
+	CHECK(Registry.GetNumDropped(ETraceNamePartition::AttributeKey) == 3);
 	CHECK_FALSE(IsFound(Registry, ETraceNamePartition::AttributeKey, ANSITEXTVIEW("error.type")));
+	CHECK_FALSE(IsFound(Registry, ETraceNamePartition::AttributeKey, ANSITEXTVIEW("Error.Type")));
 	CHECK(Warnings.GetLines().Num() == 1);
 	CHECK(Warnings.CountLinesWith(TEXT("Reason=[Reserved]")) == 1);
 }
@@ -675,15 +746,26 @@ TEST_CASE("Registry - a call-site cache misses once after a new epoch, and not a
 	CHECK(Cache.GetNumMisses() == 2);
 
 	const uint32 EpochBefore = Registry.GetEpoch();
+	FTraceNameRegistry& Process = FTraceNameRegistry::Get();
+	const uint32 ProcessEpochBefore = Process.GetEpoch();
+	const auto ProcessEventsBefore = Process.GetNumEntries(ETraceNamePartition::EventName);
 	{
 		// Ids do not change with the provider, so installing one leaves the epoch and the cached id alone.
 		Test::FScopedTestTraceProvider Provider;
+		CHECK(Process.GetEpoch() == ProcessEpochBefore);
 		CHECK(Registry.GetEpoch() == EpochBefore);
 		CHECK(Cache.GetEventName(Registry, ANSITEXTVIEW("cached.event")) == AfterEpoch);
 		CHECK(Cache.GetNumMisses() == 2);
 	}
 
-	// Nor does removing it.
+	{
+		Test::FFakeTraceProvider Fake;
+		CHECK(Process.GetEpoch() == ProcessEpochBefore);
+	}
+
+	// Nor does removing one.
+	CHECK(Process.GetEpoch() == ProcessEpochBefore);
+	CHECK(Process.GetNumEntries(ETraceNamePartition::EventName) >= ProcessEventsBefore);
 	CHECK(Registry.GetEpoch() == EpochBefore);
 	CHECK(Cache.GetEventName(Registry, ANSITEXTVIEW("cached.event")) == AfterEpoch);
 	CHECK(Cache.GetNumMisses() == 2);
@@ -884,6 +966,7 @@ TEST_CASE("Registry - the process-wide registry is one instance with the default
 			TestUtils::FCountingMalloc::SetQuantum(0);
 		};
 		const FTraceNameRegistry Paged(Defaults);
+		CHECK(Paged.GetAllocatedBytes() % Quantum == 0);
 		CHECK(Paged.GetAllocatedBytes() > 128 * 1024);
 		CHECK(Paged.GetAllocatedBytes() <= FMemory::QuantizeSize(136 * 1024, 16));
 	}
@@ -892,7 +975,13 @@ TEST_CASE("Registry - the process-wide registry is one instance with the default
 
 TEST_CASE("Registry - the process-wide registry starts a new epoch only while no provider is installed", "[OnlineTracing][Registry]")
 {
-	FTraceNameRegistry& Registry = FTraceNameRegistry::Get();
+	const uint32 ProcessEpochBefore = FTraceNameRegistry::Get().GetEpoch();
+	// A holder made as the process-wide one is, so the real one, which later tests read, stays untouched.
+	const TUniquePtr<FTraceNameRegistryHolder> Holder = FTraceNameRegistryTestAccess::MakeProcessWideHolder();
+	FTraceNameRegistry& Registry = Holder->Get();
+	// Marked as the real one is, so what this registry refuses, the real one refuses too.
+	CHECK(FTraceNameRegistryTestAccess::IsProcessWide(FTraceNameRegistry::Get()));
+	CHECK(FTraceNameRegistryTestAccess::IsProcessWide(Registry));
 	REQUIRE(GetTraceProvider() == nullptr);
 	const uint32 EpochBefore = Registry.GetEpoch();
 	Registry.StartNewEpoch();
@@ -906,13 +995,63 @@ TEST_CASE("Registry - the process-wide registry starts a new epoch only while no
 		REQUIRE_CHECK(Registry.StartNewEpoch());
 	}
 #endif
+	// Later tests read the process-wide registry: this one leaves it as it found it.
+	CHECK(FTraceNameRegistry::Get().GetEpoch() == ProcessEpochBefore);
 }
 
-TEST_CASE("Registry - each cap is clamped to the range its ids can count", "[OnlineTracing][Registry]")
+TEST_CASE("Registry - once a partition has refused a name for good, a later name it cannot take is refused without the insert lock", "[OnlineTracing][Registry][Threads]")
+{
+	if (!FPlatformProcess::SupportsMultithreading())
+	{
+		SKIP("This platform runs no other threads.");
+	}
+	FTraceNameRegistry Registry(MakeTinyConfig(2, 8));
+	TestUtils::FScopedWarningCapture Warnings;
+	REQUIRE(Registry.RegisterEventName(ANSITEXTVIEW("e1")).IsValid());
+	REQUIRE(Registry.RegisterEventName(ANSITEXTVIEW("e2")).IsValid());
+	REQUIRE_FALSE(Registry.RegisterEventName(ANSITEXTVIEW("e3")).IsValid());
+	REQUIRE(Registry.RegisterErrorCode(ANSITEXTVIEW("abcdef")).IsValid());
+	REQUIRE_FALSE(Registry.RegisterErrorCode(ANSITEXTVIEW("abcdefgh")).IsValid());
+
+	std::atomic<bool> bDone = false;
+	FEventNameId FullEvent;
+	FEventNameId KnownEvent;
+	FErrorCodeId LongCode;
+	TOptional<UE::TUniqueLock<UE::FMutex>> Lock;
+	Lock.Emplace(FTraceNameRegistryTestAccess::GetInsertMutex(Registry));
+	TestUtils::FJoinedThread Thread([&Registry, &bDone, &FullEvent, &KnownEvent, &LongCode]()
+	{
+		FullEvent = Registry.RegisterEventName(ANSITEXTVIEW("e4"));
+		KnownEvent = Registry.RegisterEventName(ANSITEXTVIEW("e2"));
+		LongCode = Registry.RegisterErrorCode(ANSITEXTVIEW("abcdefghij"));
+		bDone = true;
+	});
+	const double GiveUpAt = FPlatformTime::Seconds() + 5.0;
+	while (!bDone && FPlatformTime::Seconds() < GiveUpAt)
+	{
+		FPlatformProcess::Sleep(0.001f);
+	}
+	const bool bDoneUnderLock = bDone;
+	Lock.Reset();
+	Thread.Join();
+
+	CHECK(bDoneUnderLock);
+	CHECK_FALSE(FullEvent.IsValid());
+	CHECK(KnownEvent.GetValue() == 2);
+	CHECK_FALSE(LongCode.IsValid());
+	CHECK(Registry.GetNumDropped(ETraceNamePartition::EventName) == 2);
+	CHECK(Registry.GetNumDropped(ETraceNamePartition::ErrorCode) == 2);
+	CHECK(Warnings.GetLines().Num() == 2);
+}
+
+TEST_CASE("Registry - each cap is clamped to the range its ids can count, with one Warning per clamped cap", "[OnlineTracing][Registry]")
 {
 	FTraceNameRegistryConfig Config = MakeTinyConfig(0, -1);
 	Config.EventNames = { FTraceNameRegistry::MaxPartitionEntries + 1, 64 };
+	TestUtils::FScopedWarningCapture Warnings;
 	FTraceNameRegistry Registry(Config);
+	CHECK(Warnings.CountLinesWith(TEXT("[caps_clamped]")) == 9);
+	CHECK(Warnings.CountLinesWith(TEXT("Partition=[EventName], Cap=[MaxEntries], Given=[65535]")) == 1);
 
 	CHECK(Registry.GetMaxEntries(ETraceNamePartition::SpanName) == 1);
 	CHECK(Registry.GetMaxBytes(ETraceNamePartition::SpanName) == 1);
@@ -920,6 +1059,24 @@ TEST_CASE("Registry - each cap is clamped to the range its ids can count", "[Onl
 	CHECK(Registry.GetMaxEntries(ETraceNamePartition::EventName) == FTraceNameRegistry::MaxPartitionEntries);
 	CHECK(Registry.GetMaxBytes(ETraceNamePartition::EventName) == 64);
 	CHECK(Registry.RegisterErrorCode(ANSITEXTVIEW("e")).IsValid());
+}
+
+TEST_CASE("Registry - a holder logs the caps it clamped once the registry is made, so a log handler that calls Get does not wait", "[OnlineTracing][Registry]")
+{
+	FTraceNameRegistryHolder Holder;
+	TestUtils::FScopedWarningCapture Warnings(TEXT("[caps_clamped]"));
+	int32 NumGotConfigured = 0;
+	// Called only with the lock free, so a regression fails the count rather than hanging.
+	Warnings.SetOnTaken([&Holder, &NumGotConfigured]()
+	{
+		if (FTraceNameRegistryTestAccess::IsHolderLockFree(Holder))
+		{
+			NumGotConfigured += Holder.Get().GetMaxBytes(ETraceNamePartition::EventName) == 64 ? 1 : 0;
+		}
+	});
+	REQUIRE(Holder.Configure(MakeTinyConfig(0, 64)));
+	CHECK(Warnings.GetLines().Num() == NumTraceNamePartitions);
+	CHECK(NumGotConfigured == NumTraceNamePartitions);
 }
 
 TEST_CASE("Registry - a call-site cache hit on a span really named unregistered counts no unregistered span", "[OnlineTracing][Registry]")

@@ -7,7 +7,6 @@
 #include "Logging/LogMacros.h"
 #include "Logging/StructuredLog.h"
 
-/** For providers and the implementation; instrumented code never includes it. */
 ONLINETRACINGINTERFACE_API DECLARE_LOG_CATEGORY_EXTERN(LogOnlineTracing, Log, All);
 
 // Every line is [context][event] and then its fields, so a query keys on the two fields log_context and log_event.

@@ -158,10 +158,20 @@ TEST_CASE("Kill switch - a change made after the install read it but before it l
 {
 	TestUtils::FScopedTracingInstall Install;
 	Install.Host.TracingEnabledAfterFirstRead = false;
+	TArray<bool> BoundAtRead;
+	Install.Host.OnTracingEnabledRead = [&Install, &BoundAtRead]()
+	{
+		BoundAtRead.Add(FCoreDelegates::TSOnConfigSectionsChanged().IsBoundToObject(&Install.Installer));
+	};
 	Install.StartupWithTestScope();
+	Install.Host.OnTracingEnabledRead.Reset();
 	const FTracingProvider& Provider = Install.GetInstalledProvider();
 	// The install's read, then the read once listening; each apply is followed by a read that confirms it.
 	CHECK(Install.Host.NumTracingEnabledReads >= 2);
+	// The first read that gave the change ran while the installer listened.
+	REQUIRE(BoundAtRead.Num() >= 2);
+	CHECK_FALSE(BoundAtRead[0]);
+	CHECK(BoundAtRead[1]);
 	CHECK_FALSE(Provider.IsTracingEnabled());
 	CHECK_FALSE(OnlineTracingTestScope.IsEnabled());
 }
@@ -276,16 +286,24 @@ TEST_CASE("Kill switch - flipped while other threads start and end spans, each s
 
 		// Each flip waits, within the time limit, until the threads together start a few more spans under it, so both
 		// outcomes are seen.
+		// On a joined thread, so a flip that blocks fails the bounded join instead of hanging the run.
+		int32 Flip = 0;
+		// Taken before the thread starts, so the flips give up no later than the join below.
 		const double GiveUpAt = FPlatformTime::Seconds() + TestUtils::MaxWait.GetTotalSeconds();
-		for (int32 Flip = 0; Flip < NumFlips && FPlatformTime::Seconds() < GiveUpAt; ++Flip)
+		TestUtils::FJoinedThread Flipper([&Installed, &NumStarted, &Flip, GiveUpAt]()
 		{
-			Installed.SetTracingEnabled(Flip % 2 == 1);
-			const int32 StartedBefore = NumStarted.load();
-			while (NumStarted.load() < StartedBefore + 4 * NumThreads && FPlatformTime::Seconds() < GiveUpAt)
+			for (; Flip < NumFlips && FPlatformTime::Seconds() < GiveUpAt; ++Flip)
 			{
-				FPlatformProcess::Yield();
+				Installed.SetTracingEnabled(Flip % 2 == 1);
+				const int32 StartedBefore = NumStarted.load();
+				while (NumStarted.load() < StartedBefore + 4 * NumThreads && FPlatformTime::Seconds() < GiveUpAt)
+				{
+					FPlatformProcess::Yield();
+				}
 			}
-		}
+		});
+		Flipper.Join();
+		CHECK(Flip == NumFlips);
 		bStop = true;
 		for (TestUtils::FJoinedThread& Thread : Threads)
 		{
@@ -352,6 +370,59 @@ TEST_CASE("Kill switch - a section change on another thread while shutdown runs 
 	Host.bTracingEnabled = !bSwitchAfterShutdown;
 	FTracingInstallerTestAccess::ConfigSectionsChanged(Installer, Host.LiveConfigFile, { TEXT("OnlineTracing") });
 	CHECK(Provider.IsTracingEnabled() == bSwitchAfterShutdown);
+	CHECK_FALSE(OnlineTracingTestScope.IsEnabled());
+}
+
+TEST_CASE("Kill switch - a section change that turns tracing on, read before shutdown and applied after it, leaves every scope disabled", "[OnlineTracing][KillSwitch][Threads]")
+{
+	if (!FPlatformProcess::SupportsMultithreading())
+	{
+		SKIP("This platform runs no other threads.");
+	}
+	// Declared before the install, so its hook never outlives them when a failed check unwinds the test.
+	std::atomic<bool> bInRead = false;
+	std::atomic<bool> bShutDown = false;
+	std::atomic<bool> bReadReleased = false;
+	const auto WaitFor = [](const std::atomic<bool>& Flag)
+	{
+		const double GiveUpAt = FPlatformTime::Seconds() + TestUtils::MaxWait.GetTotalSeconds();
+		while (!Flag.load() && FPlatformTime::Seconds() < GiveUpAt)
+		{
+			FPlatformProcess::Yield();
+		}
+		return Flag.load();
+	};
+	FKillSwitchInstall Installed(/*bTracingEnabled*/ false);
+	FTracingProvider& Provider = Installed.GetProvider();
+	FTracingInstaller& Installer = Installed.Install.Installer;
+	TestUtils::FTestInstallHost& Host = Installed.Install.Host;
+	REQUIRE_FALSE(OnlineTracingTestScope.IsEnabled());
+	const uint32 MainThreadId = FPlatformTLS::GetCurrentThreadId();
+	Host.OnTracingEnabledRead = [&bInRead, &bShutDown, &bReadReleased, &WaitFor, MainThreadId]()
+	{
+		if (FPlatformTLS::GetCurrentThreadId() != MainThreadId && !bInRead.exchange(true))
+		{
+			bReadReleased = WaitFor(bShutDown);
+		}
+	};
+	{
+		// Called directly rather than through the delegate Shutdown removes, so Shutdown does not wait for it.
+		TestUtils::FJoinedThread Changer([&Installer, &Host]()
+		{
+			Host.bTracingEnabled = true;
+			FTracingInstallerTestAccess::ConfigSectionsChanged(Installer, Host.LiveConfigFile, { TEXT("OnlineTracing") });
+		});
+		REQUIRE(WaitFor(bInRead));
+		Installer.Shutdown();
+		// Released only now, so no step of Shutdown can disable the scope after the change applies.
+		bShutDown = true;
+		Changer.Join();
+	}
+	Host.OnTracingEnabledRead.Reset();
+	CHECK(bReadReleased.load());
+	CHECK(Provider.IsShutDown());
+	// The change applied after shutdown, and the scope stayed disabled.
+	CHECK(Provider.IsTracingEnabled());
 	CHECK_FALSE(OnlineTracingTestScope.IsEnabled());
 }
 

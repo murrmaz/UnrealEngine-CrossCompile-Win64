@@ -12,6 +12,7 @@
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 #include "UObject/Package.h"
+#include "UObject/UObjectGlobals.h"
 #include "UObject/UnrealType.h"
 
 namespace UE::DataflowAgent::Tests
@@ -111,6 +112,17 @@ bool FDataflowAgentToolsetTest::RunTest(const FString& Parameters)
 
 	TestTrue(TEXT("ListDataflowCompatibleAssetTypes lists geometry collections"), UDataflowAgentToolset::ListDataflowCompatibleAssetTypes().Contains(TEXT("\"GeometryCollection\"")));
 	TestTrue(TEXT("ListDataflowTemplatesForAssetClass starts with the blank template"), UDataflowAgentToolset::ListDataflowTemplatesForAssetClass(TEXT("GeometryCollection"), true).StartsWith(TEXT("[{\"templateId\":\"\"")));
+
+	// Read tools run while the editor is blocked, including during a package write, where object finds are fatal
+	{
+		const bool bWasSaving = UE::IsSavingPackage();
+		UE::SetIsSavingPackage(true);
+		const FString SavingGraphStructure = UDataflowAgentToolset::GetGraphStructure(Graph);
+		const FString SavingTemplates = UDataflowAgentToolset::ListDataflowTemplatesForAssetClass(TEXT("GeometryCollection"), true);
+		UE::SetIsSavingPackage(bWasSaving);
+		TestFalse(TEXT("GetGraphStructure succeeds during a package write"), SavingGraphStructure.IsEmpty());
+		TestTrue(TEXT("ListDataflowTemplatesForAssetClass succeeds during a package write"), SavingTemplates.StartsWith(TEXT("[{\"templateId\":\"\"")));
+	}
 	return true;
 }
 

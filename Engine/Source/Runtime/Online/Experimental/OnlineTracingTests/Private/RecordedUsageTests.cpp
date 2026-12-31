@@ -269,7 +269,7 @@ TEST_CASE_METHOD(FScopedTestTraceProvider, "Usage - example 5 recorded: overlapp
 	REQUIRE(Logins.Num() == 2);
 	CHECK(Logins[0].bEnded);
 	CHECK(Logins[0].Status == ESpanStatus::Error);
-	CHECK(IsText(Logins[0].ErrorCode, TEXT("errors.com.epicgames.account.invalid_token")));
+	CHECK(IsText(Logins[0].ErrorCode, TEXT("mcp.invalid_token")));
 	CHECK(Logins[0].FindEvent("token_granted") == nullptr);
 	CHECK(Logins[1].bEnded);
 	CHECK(Logins[1].Status == ESpanStatus::Ok);
@@ -390,7 +390,7 @@ TEST_CASE_METHOD(FScopedTestTraceProvider, "Usage - example 5 recorded: a login 
 		CHECK(IsText(GrantToken->ErrorCode, TEXT("http.error_status")));
 		CHECK(Login->bEnded);
 		CHECK(Login->Status == ESpanStatus::Error);
-		CHECK(IsText(Login->ErrorCode, TEXT("errors.com.epicgames.account.invalid_token")));
+		CHECK(IsText(Login->ErrorCode, TEXT("mcp.invalid_token")));
 		CHECK(Login->Events.IsEmpty());
 		CHECK(Get().GetNumSpans() == 3);
 		REQUIRE(OnlineIdentity.LoginCompletions.Num() == 1);
@@ -407,8 +407,24 @@ TEST_CASE_METHOD(FScopedTestTraceProvider, "Usage - example 5 recorded: a login 
 		REQUIRE(QueryUserInfo != nullptr);
 		CHECK(IsText(QueryUserInfo->ErrorCode, TEXT("http.no_response")));
 		CHECK(Login->Status == ESpanStatus::Error);
-		CHECK(IsText(Login->ErrorCode, TEXT("errors.com.epicgames.account.query_failed")));
+		CHECK(IsText(Login->ErrorCode, TEXT("mcp.query_failed")));
 		CHECK(Login->bEnded);
+	}
+
+	SECTION("A completion for a request no longer pending changes nothing.")
+	{
+		HttpModule.GetRequests()[0]->Complete(200, true, 60);
+		REQUIRE(HttpModule.GetRequests().Num() == 3);
+		HttpModule.GetRequests()[0]->Complete(200, true, 60);
+		CHECK(HttpModule.GetRequests().Num() == 3);
+		CHECK(Login->Events.Num() == 1);
+		HttpModule.GetRequests()[1]->Complete(200, true);
+		HttpModule.GetRequests()[2]->Complete(200, true);
+		HttpModule.GetRequests()[1]->Complete(200, true);
+		CHECK(Login->bEnded);
+		CHECK(Login->Status == ESpanStatus::Ok);
+		CHECK(OnlineIdentity.LoginCompletions.Num() == 1);
+		CHECK(Get().GetNumSpans() == 5);
 	}
 }
 
@@ -584,7 +600,7 @@ TEST_CASE_METHOD(FScopedTestTraceProvider, "Usage - example 6 recorded: a server
 		HttpModule.GetRequests()[0]->Complete(200, true);
 	}
 
-	SECTION("The server's own decision samples the client's trace, though the untrusted client carried no sampled flag.")
+	SECTION("The server's own decision samples the client's trace; the untrusted client's sampled flag is not what decides.")
 	{
 		Get().SetRootsSampled(true);
 		Admission.Admit(Options, Player, OnDone);

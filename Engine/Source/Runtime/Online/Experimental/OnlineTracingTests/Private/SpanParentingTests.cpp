@@ -1,6 +1,7 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 // Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
 
+#include "AutoRTFM.h"
 #include "FakeTraceProvider.h"
 #include "Misc/AssertionMacros.h"
 #include "Misc/Optional.h"
@@ -242,9 +243,8 @@ TEST_CASE("FSpanActivation - two activations of one context that end out of orde
 	}
 }
 
-TEST_CASE("FSpanActivation - an activation ended on another thread is reported and changes neither thread's context", "[OnlineTracing][Activation]")
+TEST_CASE("FSpanActivation - an activation ended on another thread changes neither thread's context, and is reported in builds with ensures", "[OnlineTracing][Activation]")
 {
-#if DO_ENSURE
 	const FSpanContext Here = TestUtils::MakeContext(26, ETraceFlags::Sampled);
 	const FSpanContext There = TestUtils::MakeContext(27, ETraceFlags::None);
 	TOptional<FSpanActivation> HereActivation;
@@ -252,6 +252,7 @@ TEST_CASE("FSpanActivation - an activation ended on another thread is reported a
 
 	int32 NumEnsuresThere = 0;
 	bool bThereStillCurrent = false;
+	const TestUtils::FScopedIgnoreDebugger IgnoreDebugger;
 	TestUtils::RunOnOtherThread([&HereActivation, &There, &NumEnsuresThere, &bThereStillCurrent]()
 	{
 		const FSpanActivation ThereActivation(There);
@@ -265,14 +266,12 @@ TEST_CASE("FSpanActivation - an activation ended on another thread is reported a
 		bThereStillCurrent = TestUtils::IsSameContext(GetCurrentSpanContext(), There);
 	});
 
-	CHECK(NumEnsuresThere == 1);
+	CHECK(NumEnsuresThere == (DO_ENSURE ? 1 : 0));
 	CHECK(bThereStillCurrent);
 	// The misused activation's context stays current on the thread that made it; clear what it left behind.
 	CHECK(TestUtils::IsSameContext(GetCurrentSpanContext(), Here));
 	Private::ExchangeCurrentSpanContext(FSpanContext());
-#else
-	SKIP("Only builds with ensures check where an activation ends.");
-#endif
+	Private::ResetActivationDepthForTest();
 }
 
 TEST_CASE("FSpanActivation - nested activations that end in order report nothing", "[OnlineTracing][Activation]")
@@ -330,5 +329,29 @@ TEST_CASE("FSpanActivation - a captured context continues the trace on another t
 	});
 	CHECK(TestUtils::IsSameContext(ChildOnWorker, Parent));
 }
+
+#if UE_AUTORTFM
+TEST_CASE("FSpanActivation - a thread's first activation, made in a transaction, commits with it", "[OnlineTracing][Activation][AutoRTFM]")
+{
+	if (!AutoRTFM::ForTheRuntime::IsAutoRTFMRuntimeEnabled())
+	{
+		SKIP("AutoRTFM's runtime is off, so a transaction runs open and can neither abort nor retry.");
+	}
+	const FSpanContext Context = TestUtils::MakeContext(28, ETraceFlags::Sampled);
+	AutoRTFM::ETransactionResult Result = AutoRTFM::ETransactionResult::AbortedByRequest;
+	bool bRestored = false;
+	// A new thread, so its first activation takes the thread's token inside the transaction.
+	TestUtils::RunOnOtherThread([&Context, &Result, &bRestored]()
+	{
+		Result = AutoRTFM::Transact([&Context]()
+		{
+			const FSpanActivation Activation(Context);
+		});
+		bRestored = !GetCurrentSpanContext().IsValid();
+	});
+	CHECK(Result == AutoRTFM::ETransactionResult::Committed);
+	CHECK(bRestored);
+}
+#endif
 
 } // UE::Online::Trace

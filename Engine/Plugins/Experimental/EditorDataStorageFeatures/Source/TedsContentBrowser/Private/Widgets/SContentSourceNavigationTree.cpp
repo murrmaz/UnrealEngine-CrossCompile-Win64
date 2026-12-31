@@ -9,9 +9,11 @@
 #include "Algo/Compare.h"
 #include "CollectionManagerModule.h"
 #include "Columns/SlateDelegateColumns.h"
+#include "ContentBrowserNewItem.h"
 #include "ContentSourceCollectionMenus.h"
 #include "ContentSourceCollections.h"
 #include "ContentSourceFavorites.h"
+#include "ContentSourceItemEdits.h"
 #include "ContentSources/Columns/ContentSourcesColumns.h"
 #include "DataStorage/Features.h"
 #include "DragAndDrop/Widgets/WidgetDropHandler.h"
@@ -27,6 +29,7 @@
 #include "Framework/MultiBox/MultiBoxBuilder.h"
 #include "HierarchyViewerIntefaces.h"
 #include "ICollectionContainer.h"
+#include "Internationalization/LocKeyFuncs.h"
 #include "ICollectionManager.h"
 #include "ICollectionSource.h"
 #include "InputCoreTypes.h"
@@ -71,13 +74,15 @@ namespace TedsContentBrowser::Private
 	public:
 		FSourcesTreeHierarchyData(UE::Editor::DataStorage::RelationTypeHandle InRelation, UE::Editor::DataStorage::RowHandle InRoot,
 			TConstArrayView<UE::Editor::DataStorage::RowHandle> InSectionRows, bool bInShowsAllFolder,
-			TSharedRef<const TArray<UE::Editor::DataStorage::RowHandle>> InCollectionOrder, TWeakPtr<const SNavigableContentView> InView)
+			TSharedRef<const TArray<UE::Editor::DataStorage::RowHandle>> InCollectionOrder,
+			TSharedRef<const FMergedTreeLocations> InMergedLocations, TWeakPtr<const SNavigableContentView> InView)
 			: Relation(InRelation)
 			, RelationData(InRelation)
 			, Root(InRoot)
 			, SectionRows(InSectionRows)
 			, bShowsAllFolder(bInShowsAllFolder)
 			, CollectionOrder(MoveTemp(InCollectionOrder))
+			, MergedLocations(MoveTemp(InMergedLocations))
 			, View(MoveTemp(InView))
 		{
 		}
@@ -111,6 +116,10 @@ namespace TedsContentBrowser::Private
 				{
 					Parent = PinnedView->GetParentRow(Row);
 				}
+			}
+			if (const RowHandle* ShownLocation = MergedLocations->ShownLocations.Find(Parent))
+			{
+				Parent = *ShownLocation;
 			}
 			if (Parent != Root)
 			{
@@ -175,9 +184,18 @@ namespace TedsContentBrowser::Private
 			{
 				VisitFn(Storage, Parent, Row);
 			}
-			for (const UE::Editor::DataStorage::RowHandle Child : PinnedView.GetChildRows(Row))
+			// A merged location shows below the location of its path which the tree shows, with its children
+			TArray<UE::Editor::DataStorage::RowHandle> Children = PinnedView.GetChildRows(Row);
+			for (TMultiMap<UE::Editor::DataStorage::RowHandle, UE::Editor::DataStorage::RowHandle>::TConstKeyIterator It = MergedLocations->ByShownLocation.CreateConstKeyIterator(Row); It; ++It)
 			{
-				WalkLocationsDepthFirst(Storage, PinnedView, Visited, Row, Child, VisitFn, TraversalOrder);
+				Children.Append(PinnedView.GetChildRows(It.Value()));
+			}
+			for (const UE::Editor::DataStorage::RowHandle Child : Children)
+			{
+				if (!MergedLocations->ShownLocations.Contains(Child))
+				{
+					WalkLocationsDepthFirst(Storage, PinnedView, Visited, Row, Child, VisitFn, TraversalOrder);
+				}
 			}
 			if (!bIsPreOrder)
 			{
@@ -215,6 +233,8 @@ namespace TedsContentBrowser::Private
 		TArray<UE::Editor::DataStorage::RowHandle> SectionRows;
 		bool bShowsAllFolder = false;
 		TSharedRef<const TArray<UE::Editor::DataStorage::RowHandle>> CollectionOrder;
+		// The locations which the tree shows in place of other locations of their path, from SContentSourceNavigationTree::MergedLocations
+		TSharedRef<const FMergedTreeLocations> MergedLocations;
 		// The view which gives the parent and the children of each extra item
 		TWeakPtr<const SNavigableContentView> View;
 	};
@@ -289,6 +309,13 @@ namespace TedsContentBrowser::Private
 		CollectionCommands->MapAction(FGenericCommands::Get().Rename, FUIAction(
 			FExecuteAction::CreateSPLambda(this, [this]() { RequestCollectionRename(FindRenamableCollectionRow()); }),
 			FCanExecuteAction::CreateSPLambda(this, [this]() { return Storage->IsRowAvailable(FindRenamableCollectionRow()); })));
+		ItemCommands = MakeItemEditCommands(InView,
+			[WeakThis = TWeakPtr<SContentSourceNavigationTree>(SharedThis(this))]()
+			{
+				const TSharedPtr<SContentSourceNavigationTree> PinnedThis = WeakThis.Pin();
+				return PinnedThis ? PinnedThis->GetSelectedItemRows() : TArray<RowHandle>();
+			},
+			MakeBeginItemRename());
 		const bool bHasKeptExpansion = !InView->GetSettingsName().IsNone()
 			&& ExpandedTreePathsBySettingsName.RemoveAndCopyValue(InView->GetSettingsName(), PendingExpandedTreePaths);
 		// The first view of the editor session shows the folders below the All folder, so the tree does not start as one closed row
@@ -305,14 +332,18 @@ namespace TedsContentBrowser::Private
 		// such as the save of an item, leave the rows below the navigable extra items as they are
 		InView->OnItemsChanged.AddSPLambda(this, [this](TConstArrayView<UE::Editor::DataStorage::RowHandle> ChangedItems)
 		{
+			EndItemRenameOfRemovedRow();
 			const TSharedPtr<SNavigableContentView> PinnedView = View.Pin();
 			const bool bMovesExtraLocationRows = ChangedItems.IsEmpty() || (PinnedView && PinnedView->GetHierarchy().IsSet()
 				&& ChangedItems.ContainsByPredicate([this, &PinnedView](UE::Editor::DataStorage::RowHandle Row)
 				{
 					// An extra item which becomes navigable keeps its location, so the view broadcasts no OnExtraItemLocationsChanged
-					const bool bChangesNavigability = PinnedView->GetExtraItemLocations().Contains(Row) && PinnedView->IsNavigableRow(Row) != ExtraLocationParents.Contains(Row);
-					return ExtraLocationParents.Contains(Row) || bChangesNavigability
-						|| (PinnedView->IsNavigableRow(Row) && ExtraLocationParents.Contains(Storage->GetRelationObject(PinnedView->GetHierarchy()->NavigationHierarchy, Row)));
+					const bool bIsExtraLocationRow = ExtraLocationParents.Contains(Row) || MergedLocations->ShownLocations.Contains(Row);
+					const bool bChangesNavigability = PinnedView->GetExtraItemLocations().Contains(Row) && PinnedView->IsNavigableRow(Row) != bIsExtraLocationRow;
+					// A location which gets or loses the name of an extra location of its parent changes the merged locations, as a removed
+					// location which the tree shows in place of a merged location
+					return bIsExtraLocationRow || bChangesNavigability || MergedLocations->ByShownLocation.Contains(Row)
+						|| (PinnedView->IsNavigableRow(Row) && !PinnedView->GetExtraItemLocations().IsEmpty());
 				}));
 			if (bMovesExtraLocationRows)
 			{
@@ -654,6 +685,8 @@ namespace TedsContentBrowser::Private
 
 	void SContentSourceNavigationTree::UpdateFavoriteRows()
 	{
+		// The view points a favorite at another item after OnItemsChanged, on its next update
+		EndItemRenameOfRemovedRow();
 		const TSharedPtr<SNavigableContentView> PinnedView = View.Pin();
 		const bool bShowsFavorites = PinnedView && PinnedView->ShowsFavorites();
 		const TArray<UE::Editor::DataStorage::RowHandle> NewRows = bShowsFavorites ? PinnedView->GetFavoriteEntryRows() : TArray<UE::Editor::DataStorage::RowHandle>();
@@ -676,34 +709,116 @@ namespace TedsContentBrowser::Private
 
 		const TSharedPtr<SNavigableContentView> PinnedView = View.Pin();
 		TMap<RowHandle, RowHandle> NewParents;
+		TMap<RowHandle, RowHandle> NewShownLocations;
 		if (PinnedView && PinnedView->GetHierarchy().IsSet())
 		{
-			TArray<RowHandle> PendingRows;
-			for (const TPair<RowHandle, RowHandle>& ItemLocation : PinnedView->GetExtraItemLocations())
+			const RelationTypeHandle Relation = PinnedView->GetHierarchy()->NavigationHierarchy;
+			const RowHandle RootLocation = PinnedView->GetRootLocation();
+			const TMap<RowHandle, RowHandle>& ExtraItemLocations = PinnedView->GetExtraItemLocations();
+			TMultiMap<RowHandle, RowHandle> ExtraLocationsByLocation;
+			for (const TPair<RowHandle, RowHandle>& ItemLocation : ExtraItemLocations)
 			{
 				if (PinnedView->IsNavigableRow(ItemLocation.Key))
 				{
-					NewParents.Add(ItemLocation.Key, ItemLocation.Value);
-					PendingRows.Add(ItemLocation.Key);
+					ExtraLocationsByLocation.Add(ItemLocation.Value, ItemLocation.Key);
 				}
 			}
-			// A navigable extra item can have navigable children in NavigationHierarchy, which no descendant of the root holds. A hidden
-			// location keeps its children here, as the query of the descendants of the root keeps the children of a hidden child
-			const RelationTypeHandle Relation = PinnedView->GetHierarchy()->NavigationHierarchy;
+			// Two locations of one name in one shown location lead to the same path, which is one location for the user, so the tree shows
+			// one of them, with the children of all, as the view lists the items of all. A child of the hierarchy of the shown location goes
+			// first, as in GetChildLocations, so each merged location is an extra location or a row below one. A name compares with its
+			// case, as two names of another case are two paths in a content source with case-sensitive names. A read-only row below the
+			// root shows in the read-only section, so it merges only with the read-only rows
+			TMap<TPair<RowHandle, bool>, TMap<FString, RowHandle, FDefaultSetAllocator, FLocKeyMapFuncs<RowHandle>>> ShownLocationsByName;
+			TSet<RowHandle> NamedLocations;
+			auto FindShownLocation = [this, &PinnedView, Relation, RootLocation, &ShownLocationsByName, &NamedLocations](RowHandle Location, RowHandle Child)
+			{
+				auto MakeNameKey = [this, Location, RootLocation](RowHandle Row)
+				{
+					return TPair<RowHandle, bool>(Location, Location == RootLocation && Storage->HasColumns<FReadOnlyNavigableRowTag>(Row));
+				};
+				bool bIsNamed = false;
+				NamedLocations.Add(Location, &bIsNamed);
+				if (!bIsNamed)
+				{
+					Storage->ForEachRelationSubject(Relation, Location, [&PinnedView, &ShownLocationsByName, &MakeNameKey](RowHandle HierarchyChild)
+					{
+						if (PinnedView->IsListedLocation(HierarchyChild))
+						{
+							ShownLocationsByName.FindOrAdd(MakeNameKey(HierarchyChild)).FindOrAdd(PinnedView->GetItemName(HierarchyChild), HierarchyChild);
+						}
+					});
+				}
+				return ShownLocationsByName.FindOrAdd(MakeNameKey(Child)).FindOrAdd(PinnedView->GetItemName(Child), Child);
+			};
+			// The walk starts at the extra locations of the locations which the query of the descendants of the root finds
+			auto IsBelowExtraLocation = [this, &ExtraItemLocations, Relation](RowHandle Row)
+			{
+				constexpr int32 MaxPathDepth = 1024;
+				for (int32 Depth = 0; Row != InvalidRowHandle && Depth < MaxPathDepth; ++Depth)
+				{
+					if (ExtraItemLocations.Contains(Row))
+					{
+						return true;
+					}
+					Row = Storage->GetRelationObject(Relation, Row);
+				}
+				return false;
+			};
+			// Each row with the location which the tree shows as its parent. A navigable extra item can have navigable children in
+			// NavigationHierarchy, which no descendant of the root holds. A hidden location keeps its children here, as the query of the
+			// descendants of the root keeps the children of a hidden child
+			TArray<TPair<RowHandle, RowHandle>> PendingRows;
+			for (const TPair<RowHandle, RowHandle>& ExtraLocation : ExtraLocationsByLocation)
+			{
+				if (!IsBelowExtraLocation(ExtraLocation.Key))
+				{
+					PendingRows.Emplace(ExtraLocation.Value, ExtraLocation.Key);
+				}
+			}
+			TSet<RowHandle> VisitedRows;
 			while (!PendingRows.IsEmpty())
 			{
-				const RowHandle Parent = PendingRows.Pop(EAllowShrinking::No);
-				Storage->ForEachRelationSubject(Relation, Parent, [&PinnedView, &NewParents, &PendingRows, Parent](RowHandle Child)
+				const TPair<RowHandle, RowHandle> RowParent = PendingRows.Pop(EAllowShrinking::No);
+				const RowHandle Row = RowParent.Key;
+				const RowHandle Parent = RowParent.Value;
+				// A corrupt hierarchy can hold a cycle, which the walk visits once
+				bool bIsVisited = false;
+				VisitedRows.Add(Row, &bIsVisited);
+				if (bIsVisited)
 				{
-					// A corrupt hierarchy can hold a cycle, which the walk visits once
-					if (PinnedView->IsNavigableRow(Child) && !NewParents.Contains(Child))
+					continue;
+				}
+				const bool bCanMerge = PinnedView->IsListedLocation(Row) && Storage->GetRelationObject(Relation, Row) != Parent;
+				const RowHandle ShownLocation = bCanMerge ? FindShownLocation(Parent, Row) : Row;
+				if (ShownLocation == Row)
+				{
+					NewParents.Add(Row, Parent);
+				}
+				else
+				{
+					NewShownLocations.Add(Row, ShownLocation);
+				}
+				// The children of a merged location show below the location which the tree shows in its place
+				Storage->ForEachRelationSubject(Relation, Row, [&PinnedView, &PendingRows, ShownLocation](RowHandle Child)
+				{
+					if (PinnedView->IsNavigableRow(Child))
 					{
-						NewParents.Add(Child, Parent);
-						PendingRows.Add(Child);
+						PendingRows.Emplace(Child, ShownLocation);
 					}
 				});
+				for (TMultiMap<RowHandle, RowHandle>::TConstKeyIterator It = ExtraLocationsByLocation.CreateConstKeyIterator(Row); It; ++It)
+				{
+					PendingRows.Emplace(It.Value(), ShownLocation);
+				}
 			}
 		}
+		const bool bChangesMergedLocations = !NewShownLocations.OrderIndependentCompareEqual(MergedLocations->ShownLocations);
+		MergedLocations->ByShownLocation.Reset();
+		for (const TPair<RowHandle, RowHandle>& ShownLocation : NewShownLocations)
+		{
+			MergedLocations->ByShownLocation.Add(ShownLocation.Value, ShownLocation.Key);
+		}
+		MergedLocations->ShownLocations = MoveTemp(NewShownLocations);
 		// A row which moves to another parent or to another section keeps its row, so the parents and the read-only rows are compared too
 		TSet<RowHandle> NewReadOnlyRows;
 		for (const TPair<RowHandle, RowHandle>& RowParent : NewParents)
@@ -714,9 +829,10 @@ namespace TedsContentBrowser::Private
 			}
 		}
 		if (!NewParents.OrderIndependentCompareEqual(ExtraLocationParents) || !NewReadOnlyRows.Includes(ReadOnlyExtraLocations)
-			|| NewReadOnlyRows.Num() != ReadOnlyExtraLocations.Num())
+			|| NewReadOnlyRows.Num() != ReadOnlyExtraLocations.Num() || bChangesMergedLocations)
 		{
-			bool bMovesKeptRow = false;
+			// The tree reads the parent of a row again only in a new query stack, and the children of a merged location get a new parent
+			bool bMovesKeptRow = bChangesMergedLocations;
 			for (TMap<RowHandle, RowHandle>::TConstIterator It = NewParents.CreateConstIterator(); It && !bMovesKeptRow; ++It)
 			{
 				const RowHandle* OldParent = ExtraLocationParents.Find(It.Key());
@@ -841,7 +957,7 @@ namespace TedsContentBrowser::Private
 		bShowsAllFolder = PinnedView->ShowsAllFolder();
 		bShowsDependencies = PinnedView->ShowsDependencies();
 		HierarchyData = MakeShared<FSourcesTreeHierarchyData>(PinnedView->GetHierarchy()->NavigationHierarchy, PinnedView->GetRootLocation(),
-			MakeArrayView(SectionRows), bShowsAllFolder, CollectionOrder, PinnedView);
+			MakeArrayView(SectionRows), bShowsAllFolder, CollectionOrder, MergedLocations, PinnedView);
 		NavigationTreeRows = MakeNavigationTreeQueryStack(*PinnedView);
 		SAssignNew(NavigationTree, SHierarchyViewer, HierarchyData)
 			.AllNodeProvider(NavigationTreeRows)
@@ -912,22 +1028,12 @@ namespace TedsContentBrowser::Private
 				{
 					return nullptr;
 				}
-				TArray<RowHandle, TInlineAllocator<8>> SelectedRows;
 				TArray<FCollectionRef> SelectedCollections;
-				NavigationTree->ForEachSelectedRow([this, &SelectedRows, &SelectedCollections](RowHandle Row)
+				NavigationTree->ForEachSelectedRow([this, &SelectedCollections](RowHandle Row)
 				{
-					if (Storage->HasColumns<FSourcesTreeCollectionColumn>(Row))
+					if (const TOptional<FCollectionRef> Collection = FindSourcesTreeCollection(*Storage, Row))
 					{
-						if (const TOptional<FCollectionRef> Collection = FindSourcesTreeCollection(*Storage, Row))
-						{
-							SelectedCollections.Add(Collection.GetValue());
-						}
-						return;
-					}
-					const RowHandle Target = GetTargetRow(Row);
-					if (!IsSourcesRow(Target) && Storage->IsRowAvailable(Target))
-					{
-						SelectedRows.AddUnique(Target);
+						SelectedCollections.Add(Collection.GetValue());
 					}
 				});
 				if (!SelectedCollections.IsEmpty())
@@ -942,7 +1048,13 @@ namespace TedsContentBrowser::Private
 							}
 						});
 				}
-				return SelectedRows.IsEmpty() ? nullptr : CurrentView->MakeItemContextMenu(SelectedRows);
+				const TArray<RowHandle> SelectedRows = GetSelectedItemRows();
+				if (SelectedRows.IsEmpty())
+				{
+					return nullptr;
+				}
+				CurrentView->AskItemEditsAgain();
+				return CurrentView->MakeItemContextMenu(SelectedRows, MakeBeginItemRename());
 			});
 		}
 		UE::Editor::DataStorage::TableViewerUtils::SetHighlightText(Storage, NavigationTree->GetWidgetRowHandle(), FText::FromString(SearchText));
@@ -1003,6 +1115,10 @@ namespace TedsContentBrowser::Private
 				TArray<TSharedPtr<QueryStack::IRowNode>>({ LocationRows, MakeShared<QueryStack::FRowArrayNode>(MoveTemp(RootRow)) }),
 				QueryStack::FRowMergeNode::EMergeApproach::Append);
 		}
+		// The search and the Dependencies setting can hide a new or removed location, which changes no row of the tree. The view still
+		// needs OnNavigableRowsChanged for it, as for a location of its current path, so the location rows below get a new revision for it
+		const TSharedRef<TedsContentBrowser::Private::FChangedRowsNode> AllLocationRows = MakeShared<TedsContentBrowser::Private::FChangedRowsNode>(LocationRows, FSimpleDelegate());
+		LocationRows = AllLocationRows;
 		if (!bShowsDependencies)
 		{
 			// The Dependencies setting hides the rows of the read-only section. UpdateSectionRows hides its heading
@@ -1083,8 +1199,9 @@ namespace TedsContentBrowser::Private
 		// of the query gains or loses a row. A location row which changes its name in place keeps its old position until then. A new
 		// FReadOnlyNavigableRowTag moves the row to another table, which moves it in the rows, so it sorts again. The query runs again
 		// for each new row of its tables, and the sort of hundreds of thousands of folders takes seconds, so the same rows keep their order.
-		// The tree also runs OnNavigableRowsChanged only when the rows change
-		LocationRows = MakeShared<TedsContentBrowser::Private::FChangedRowsNode>(LocationRows, FSimpleDelegate());
+		// The tree also runs OnNavigableRowsChanged only when the rows change, also the rows hidden by the search or the Dependencies setting
+		LocationRows = MakeShared<TedsContentBrowser::Private::FChangedRowsNode>(LocationRows, FSimpleDelegate(),
+			[AllLocationRows]() { return static_cast<uint64>(AllLocationRows->GetRevision()); });
 		if (const TSharedPtr<const FColumnSorterInterface> NameSorter = InView.GetNameSorter())
 		{
 			LocationRows = MakeShared<QueryStack::FRowSortNode>(*Storage, LocationRows, NameSorter);
@@ -1159,7 +1276,8 @@ namespace TedsContentBrowser::Private
 		{
 			Synced.Reset();
 		}
-		// The name box of a new collection goes with the old tree, so the new collection goes too, as nothing can name it
+		// The rebuild destroys the inline rename of a new collection with the old tree, so the row of the new collection goes too, as the user
+		// can no longer name it
 		if (NewCollectionRow != UE::Editor::DataStorage::InvalidRowHandle)
 		{
 			NewCollectionRow = UE::Editor::DataStorage::InvalidRowHandle;
@@ -1369,9 +1487,9 @@ namespace TedsContentBrowser::Private
 			// Keeps each path which the content source did not add yet, or which the tree does not show yet, for a later update
 			PendingExpandedTreePaths.RemoveAll([this, &PinnedView](const FString& Path)
 			{
-				// FindItemByPath also finds a folder with another case, which is another folder in a content source with case-sensitive names.
+				// FindLocationByPath also finds a folder with another case, which is another folder in a content source with case-sensitive names.
 				// Two locations of one path, such as a child and an extra location, show the same name, so the expansion goes to one of them
-				const RowHandle Row = PinnedView->FindItemByPath(Path, EChildRowKind::Folder);
+				const RowHandle Row = PinnedView->FindLocationByPath(Path);
 				if (Row == InvalidRowHandle || !PinnedView->GetItemPath(Row).Equals(Path, ESearchCase::CaseSensitive))
 				{
 					return false;
@@ -1605,11 +1723,17 @@ namespace TedsContentBrowser::Private
 			ParentsExpandedFolders = CurrentFolders;
 			ParentsExpandedFolderPaths = MoveTemp(CurrentFolderPaths);
 		}
-		// A selected favorite of a current folder stays selected in place of the folder, so a click on a favorite keeps it selected
-		TArray<RowHandle> KeptFavorites;
-		NavigationTree->ForEachSelectedRow([this, &CurrentFolders, &KeptFavorites](RowHandle SelectedRow)
+		// A selected favorite of a current location, or of an item in a current location, stays selected in place of the location. A click
+		// on a favorite therefore keeps the favorite selected, and the shortcuts of the tree edit the item of the favorite
+		auto FindFavoriteLocation = [this, &PinnedView](RowHandle Favorite)
 		{
-			if (SelectedRow != GetTargetRow(SelectedRow) && CurrentFolders.Contains(GetTargetRow(SelectedRow)))
+			const RowHandle Target = GetTargetRow(Favorite);
+			return PinnedView->IsNavigableRow(Target) ? Target : PinnedView->GetParentRow(Target);
+		};
+		TArray<RowHandle> KeptFavorites;
+		NavigationTree->ForEachSelectedRow([this, &CurrentFolders, &KeptFavorites, &FindFavoriteLocation](RowHandle SelectedRow)
+		{
+			if (SelectedRow != GetTargetRow(SelectedRow) && CurrentFolders.Contains(FindFavoriteLocation(SelectedRow)))
 			{
 				KeptFavorites.Add(SelectedRow);
 			}
@@ -1620,10 +1744,12 @@ namespace TedsContentBrowser::Private
 		{
 			NavigationTree->SetSelection(Favorite, /*bSelected=*/ true, ESelectInfo::Direct);
 		}
-		for (const RowHandle Folder : CurrentFolders)
+		for (const RowHandle CurrentFolder : CurrentFolders)
 		{
+			// The view goes to each location of a path, and the tree selects the one row which it shows for them
+			const RowHandle Folder = MergedLocations->ShownLocations.FindRef(CurrentFolder, CurrentFolder);
 			// The root is in the tree only as the All folder
-			const bool bHasSelectedFavorite = KeptFavorites.ContainsByPredicate([this, Folder](RowHandle Favorite) { return GetTargetRow(Favorite) == Folder; });
+			const bool bHasSelectedFavorite = KeptFavorites.ContainsByPredicate([&FindFavoriteLocation, Folder](RowHandle Favorite) { return FindFavoriteLocation(Favorite) == Folder; });
 			if ((Folder == RootLocation && !bShowAllFolder) || bHasSelectedFavorite)
 			{
 				continue;
@@ -1639,7 +1765,7 @@ namespace TedsContentBrowser::Private
 		// change of the rows of the tree keeps it where the user scrolled it, as it keeps the parents which the user closed
 		if (bExpandsParents && !bIsNavigatingFromTree && (CurrentFolders[0] != RootLocation || bShowAllFolder))
 		{
-			NavigationTree->ScrollIntoView(CurrentFolders[0]);
+			NavigationTree->ScrollIntoView(MergedLocations->ShownLocations.FindRef(CurrentFolders[0], CurrentFolders[0]));
 		}
 	}
 
@@ -1649,7 +1775,146 @@ namespace TedsContentBrowser::Private
 		{
 			return FReply::Handled();
 		}
+		EndItemRenameOfRemovedRow();
+		// Runs the item commands only for a key press while the tree has the focus and no inline rename is open, as in the item list, so a key
+		// press in the search box edits no item
+		const bool bIsRenaming = NavigationTree && Storage->HasColumns<FContentBrowserInlineRenameColumn>(NavigationTree->GetWidgetRowHandle());
+		if (NavigationTree && NavigationTree->AsWidget()->HasFocusedDescendants() && !bIsRenaming)
+		{
+			if (const TSharedPtr<SNavigableContentView> PinnedView = View.Pin())
+			{
+				PinnedView->AskItemEditsAgain();
+			}
+			if (ItemCommands->ProcessCommandBindings(InKeyEvent))
+			{
+				return FReply::Handled();
+			}
+		}
 		return SCompoundWidget::OnKeyDown(MyGeometry, InKeyEvent);
+	}
+
+	TArray<UE::Editor::DataStorage::RowHandle> SContentSourceNavigationTree::GetSelectedItemRows() const
+	{
+		TArray<UE::Editor::DataStorage::RowHandle> ItemRows;
+		if (NavigationTree)
+		{
+			NavigationTree->ForEachSelectedRow([this, &ItemRows](UE::Editor::DataStorage::RowHandle Row)
+			{
+				// The tree keeps the selection of a row which its search hides, and a key press or a menu must not edit an item which the user cannot see
+				if (!NavigationTreeRows || !NavigationTreeRows->GetRows().Contains(Row))
+				{
+					return;
+				}
+				const UE::Editor::DataStorage::RowHandle Target = GetTargetRow(Row);
+				if (!IsSourcesRow(Target) && Storage->IsRowAvailable(Target))
+				{
+					ItemRows.AddUnique(Target);
+				}
+			});
+		}
+		return ItemRows;
+	}
+
+	void SContentSourceNavigationTree::BeginItemRename(UE::Editor::DataStorage::RowHandle ItemRow)
+	{
+		const TSharedPtr<SNavigableContentView> PinnedView = View.Pin();
+		UE::Editor::DataStorage::RowHandle TreeRow = UE::Editor::DataStorage::InvalidRowHandle;
+		if (NavigationTree)
+		{
+			NavigationTree->ForEachSelectedRow([this, ItemRow, &TreeRow](UE::Editor::DataStorage::RowHandle Row)
+			{
+				if (GetTargetRow(Row) == ItemRow)
+				{
+					TreeRow = Row;
+				}
+			});
+		}
+		// A refresh can replace the selected tree row while a right-click menu is open, and the menu then gives the new item row
+		if (TreeRow == UE::Editor::DataStorage::InvalidRowHandle && NavigationTreeRows)
+		{
+			for (const UE::Editor::DataStorage::RowHandle Row : NavigationTreeRows->GetRows())
+			{
+				if (GetTargetRow(Row) == ItemRow)
+				{
+					TreeRow = Row;
+					break;
+				}
+			}
+		}
+		if (!PinnedView || TreeRow == UE::Editor::DataStorage::InvalidRowHandle || !PinnedView->GetContentSource()->CanRenameItem(ItemRow, /*NewName=*/ nullptr))
+		{
+			return;
+		}
+		const TSharedRef<FNewItem> Item = MakeShared<FNewItem>();
+		Item->DefaultName = PinnedView->GetItemName(ItemRow);
+		Item->CurrentName = Item->DefaultName;
+		Item->VerifyName = [WeakView = View, ItemRow](const FString& Name, FText& OutError)
+		{
+			const TSharedPtr<SNavigableContentView> CurrentView = WeakView.Pin();
+			return CurrentView && TedsContentBrowser::Private::VerifyRenameName(*CurrentView, ItemRow, Name, OutError);
+		};
+		// Ends the inline rename before the rename runs, as in the item list
+		Item->Commit = [WeakThis = TWeakPtr<SContentSourceNavigationTree>(SharedThis(this)), WeakView = View, ItemRow](const FString& Name)
+		{
+			if (const TSharedPtr<SContentSourceNavigationTree> PinnedThis = WeakThis.Pin())
+			{
+				PinnedThis->EndItemRename();
+			}
+			if (const TSharedPtr<SNavigableContentView> CurrentView = WeakView.Pin())
+			{
+				TedsContentBrowser::Private::RenameItem(*CurrentView, ItemRow, Name);
+			}
+		};
+		Item->Cancel = [WeakThis = TWeakPtr<SContentSourceNavigationTree>(SharedThis(this))]()
+		{
+			if (const TSharedPtr<SContentSourceNavigationTree> PinnedThis = WeakThis.Pin())
+			{
+				PinnedThis->EndItemRename();
+			}
+		};
+		// An open inline rename ends first, so its text box cannot commit once the new one replaces it
+		EndItemRename();
+		Storage->ChangeColumns(NavigationTree->GetWidgetRowHandle()).AddData(FContentBrowserInlineRenameColumn{ .Row = TreeRow, .ItemRow = ItemRow, .Item = Item }).Commit();
+		NotifyInlineRenameChanged();
+		// A selected row can be below a collapsed row, and only a visible row gets the inline rename, as for the rename of a collection
+		NavigationTree->ExpandWithParents(HierarchyData->GetParent(*Storage, TreeRow));
+		NavigationTree->ScrollIntoView(TreeRow);
+	}
+
+	TFunction<void(UE::Editor::DataStorage::RowHandle)> SContentSourceNavigationTree::MakeBeginItemRename()
+	{
+		return [WeakThis = TWeakPtr<SContentSourceNavigationTree>(SharedThis(this))](UE::Editor::DataStorage::RowHandle ItemRow)
+		{
+			if (const TSharedPtr<SContentSourceNavigationTree> PinnedThis = WeakThis.Pin())
+			{
+				PinnedThis->BeginItemRename(ItemRow);
+			}
+		};
+	}
+
+	void SContentSourceNavigationTree::EndItemRenameOfRemovedRow()
+	{
+		// A refresh can remove the tree row or the item row of the inline rename with no commit and no cancel. It can also point a favorite
+		// row at another item which has the same path key, and the inline rename then shows on the row of an item which it does not rename
+		const FContentBrowserInlineRenameColumn* Rename = NavigationTree ? Storage->GetColumn<FContentBrowserInlineRenameColumn>(NavigationTree->GetWidgetRowHandle()) : nullptr;
+		if (Rename && (!Storage->IsRowAvailable(Rename->Row) || !Storage->IsRowAvailable(Rename->ItemRow) || GetTargetRow(Rename->Row) != Rename->ItemRow))
+		{
+			EndItemRename();
+		}
+	}
+
+	void SContentSourceNavigationTree::EndItemRename()
+	{
+		if (NavigationTree)
+		{
+			// The inline rename loses the focus when it goes, and bIsDone keeps that lost focus from a rename
+			if (const FContentBrowserInlineRenameColumn* Column = Storage->GetColumn<FContentBrowserInlineRenameColumn>(NavigationTree->GetWidgetRowHandle()); Column && Column->Item)
+			{
+				Column->Item->bIsDone = true;
+			}
+			Storage->ChangeColumns(NavigationTree->GetWidgetRowHandle()).Remove<FContentBrowserInlineRenameColumn>().Commit();
+			NotifyInlineRenameChanged();
+		}
 	}
 
 	UE::Editor::DataStorage::RowHandle SContentSourceNavigationTree::FindRenamableCollectionRow() const
@@ -1838,6 +2103,8 @@ namespace TedsContentBrowser::Private
 	{
 		UnbindCollectionContainerEvents();
 		BindCollectionContainerEvents();
+		// The rename of a collection reads the revision control state of its container, which a new container does not have yet
+		Collections::QueueContainerStatusUpdate();
 		UpdateCollectionRows();
 		UpdateSectionRows();
 	}
@@ -1888,8 +2155,13 @@ namespace TedsContentBrowser::Private
 		FCollectionManagerModule::GetModule().Get().GetCollectionContainers(BoundCollectionContainers);
 		for (const TSharedPtr<ICollectionContainer>& Container : BoundCollectionContainers)
 		{
-			Container->OnIsHiddenChanged().AddSPLambda(this, [this](ICollectionContainer&, bool)
+			Container->OnIsHiddenChanged().AddSPLambda(this, [this](ICollectionContainer&, bool bIsHidden)
 			{
+				// QueueContainerStatusUpdate skips the hidden containers, so a shown container gets its state now
+				if (!bIsHidden)
+				{
+					Collections::QueueContainerStatusUpdate();
+				}
 				UpdateCollectionRows();
 				UpdateSectionRows();
 			});

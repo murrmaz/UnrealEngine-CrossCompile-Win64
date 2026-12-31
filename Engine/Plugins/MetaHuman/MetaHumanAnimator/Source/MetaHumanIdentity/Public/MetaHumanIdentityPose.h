@@ -45,6 +45,9 @@ public:
 	/** Utility function to convert the EIdentityPoseType to a FString */
 	static UE_API FString PoseTypeAsString(EIdentityPoseType InPoseType);
 
+	/** Returns the localized name that a new pose of the given type gets. The name is not localized if the type has no default name */
+	static UE_API FText GetDefaultPoseName(EIdentityPoseType InPoseType);
+
 	UE_API UMetaHumanIdentityPose();
 
 	/** Returns an icon that represents this pose */

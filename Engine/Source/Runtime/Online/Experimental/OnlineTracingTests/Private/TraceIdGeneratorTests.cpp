@@ -147,4 +147,22 @@ TEST_CASE("Ids - span and trace ids are never zero, and a span id never repeats 
 	Provider.Pump();
 }
 
+/** Sets a generator's counter, so a test can reach the one draw that mixes to zero. */
+struct FTraceIdGeneratorTestAccess
+{
+	static void SetCounter(FTraceIdGenerator& Generator, const uint64 Counter)
+	{
+		Generator.Counter = Counter;
+	}
+};
+
+TEST_CASE("Ids - the one counter value that mixes to zero is drawn again, so no id is zero", "[OnlineTracing][Ids]")
+{
+	FTraceIdGenerator Generator;
+	(void)Generator.Next(0, 0);
+	// The next step lands on a counter of 0, which mixes to 0.
+	FTraceIdGeneratorTestAccess::SetCounter(Generator, 0ull - 0x9E3779B97F4A7C15ull);
+	CHECK(Generator.Next(0, 0) != 0);
+}
+
 } // UE::Online::Trace

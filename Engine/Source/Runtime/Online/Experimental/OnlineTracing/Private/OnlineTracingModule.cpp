@@ -10,12 +10,17 @@ namespace UE::Online::Trace
 {
 
 /**
- * Installs tracing at startup. Never unload it outside engine exit: the provider stays installed, and its code must
- * stay loaded for a late End().
+ * Installs tracing at startup. Not reloadable: the provider stays installed, and its code must stay loaded for a late
+ * End().
  */
 class FOnlineTracingModule final : public IModuleInterface
 {
 public:
+	virtual bool SupportsDynamicReloading() override
+	{
+		return false;
+	}
+
 	virtual void StartupModule() override
 	{
 		Installer.Startup();

@@ -1,6 +1,7 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 // Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
 
+#include "Algo/AnyOf.h"
 #include "Containers/Array.h"
 #include "Containers/StringView.h"
 #include "Containers/UnrealString.h"
@@ -156,6 +157,41 @@ namespace
 		return nullptr;
 	}
 
+	/** Takes Verbose off as a line containing Containing is written. Usable on any thread, so the log calls it inline. */
+	class FVerboseOffOnLine final : public FOutputDevice
+	{
+	public:
+		explicit FVerboseOffOnLine(const TCHAR* const InContaining)
+			: Containing(InContaining)
+		{
+			GLog->AddOutputDevice(this);
+		}
+
+		virtual ~FVerboseOffOnLine() override
+		{
+			GLog->RemoveOutputDevice(this);
+		}
+
+		FVerboseOffOnLine(const FVerboseOffOnLine&) = delete;
+		FVerboseOffOnLine& operator=(const FVerboseOffOnLine&) = delete;
+
+		virtual bool CanBeUsedOnAnyThread() const override
+		{
+			return true;
+		}
+
+		virtual void Serialize(const TCHAR* const Text, const ELogVerbosity::Type /*Verbosity*/, const FName& /*Category*/) override
+		{
+			if (FStringView(Text).Contains(Containing, ESearchCase::CaseSensitive))
+			{
+				LogOnlineTracing.SetVerbosity(ELogVerbosity::Log);
+			}
+		}
+
+	private:
+		const TCHAR* Containing;
+	};
+
 	FString HexOf(const TConstArrayView<uint8> Bytes)
 	{
 		return BytesToHexLower(Bytes.GetData(), Bytes.Num());
@@ -199,8 +235,8 @@ TEST_CASE("LogExport - with Verbose active it writes one valid OTLP/JSON record 
 	const TSharedPtr<FJsonObject> Span = Record->GetObjectField(TEXT("span"));
 	const FString TraceHex = HexOf(Context.GetTraceId().GetBytes());
 	const FString SpanHex = HexOf(Context.GetSpanId().GetBytes());
-	CHECK(Span->GetStringField(TEXT("traceId")) == TraceHex);
-	CHECK(Span->GetStringField(TEXT("spanId")) == SpanHex);
+	CHECK(Span->GetStringField(TEXT("traceId")).Equals(TraceHex, ESearchCase::CaseSensitive));
+	CHECK(Span->GetStringField(TEXT("spanId")).Equals(SpanHex, ESearchCase::CaseSensitive));
 	CHECK_FALSE(Span->HasField(TEXT("parentSpanId")));
 	CHECK(Span->GetStringField(TEXT("name")) == TEXT("Export.Login"));
 	CHECK(Span->GetIntegerField(TEXT("kind")) == 1);
@@ -222,12 +258,43 @@ TEST_CASE("LogExport - with Verbose active it writes one valid OTLP/JSON record 
 	CHECK(Events[0]->AsObject()->GetStringField(TEXT("name")) == TEXT("export.event"));
 	CHECK(FindAttribute(Events[0]->AsObject()->GetArrayField(TEXT("attributes")), TEXT("test.count")).IsValid());
 	CHECK(Span->GetObjectField(TEXT("status"))->GetIntegerField(TEXT("code")) == 2);
-	CHECK(Taken[0].StartsWith(FString::Printf(TEXT("[LogExporter][span_record] trace_id=%s span_id=%s {"), *TraceHex, *SpanHex)));
+	CHECK(Taken[0].StartsWith(FString::Printf(TEXT("[LogExporter][span_record] trace_id=%s span_id=%s {"), *TraceHex, *SpanHex), ESearchCase::CaseSensitive));
 	const FTracingCounterTotals Totals = Provider.Get().GetCounterTotals();
 	CHECK(Totals.Get(ETracingDrainCounter::LogRecords) == 1);
 	CHECK(Totals.Get(ETracingDrainCounter::LogRecordBytes) >= static_cast<uint64>(GetRecordText(Taken[0], SpanPrefix).Len()));
 	CHECK(Totals.Get(ETracingDrainCounter::LogRecordsCut) == 0);
 	CHECK(ChildContext.IsValid());
+}
+
+TEST_CASE("LogExport - a root under a trusted remote parent carries the remote flag and parent id, and its child carries the root's span id", "[OnlineTracing][LogExport]")
+{
+	TestUtils::FFixedSampler Always(true);
+	TestUtils::FScopedPoolProvider Provider([&Always](FTracingProviderConfig& Config)
+	{
+		WithExporter(Config);
+		Config.Sampler = &Always;
+	});
+	TestUtils::FScopedLogVerbosity Verbose(LogOnlineTracing, ELogVerbosity::Verbose);
+	TestUtils::FScopedLogLines Lines(SpanPrefix);
+	const FSpanContext Remote = TestUtils::MakeContext(0x3C, ETraceFlags::Sampled, ESpanContextOrigin::TrustedRemote);
+	FSpanContext RootContext;
+	{
+		FOwnedSpan Root = StartSpan(OnlineTracingTestScope, "Export.RemoteRoot", { .Parent = Remote });
+		RootContext = Root.GetContext();
+		StartSpan(OnlineTracingTestScope, "Export.LocalChild", { .Parent = Root }).End();
+	}
+	Provider.Pump();
+	const TArray<TSharedPtr<FJsonObject>> Records = ParseLines(Lines.CopyLines(), SpanPrefix);
+	REQUIRE(Records.Num() == 2);
+	const TSharedPtr<FJsonObject> Child = Records[0]->GetObjectField(TEXT("span"));
+	const TSharedPtr<FJsonObject> Root = Records[1]->GetObjectField(TEXT("span"));
+	CHECK(Root->GetStringField(TEXT("name")) == TEXT("Export.RemoteRoot"));
+	CHECK(Root->GetIntegerField(TEXT("flags")) == 0x301);
+	CHECK(Root->GetStringField(TEXT("traceId")).Equals(HexOf(Remote.GetTraceId().GetBytes()), ESearchCase::CaseSensitive));
+	CHECK(Root->GetStringField(TEXT("parentSpanId")).Equals(HexOf(Remote.GetSpanId().GetBytes()), ESearchCase::CaseSensitive));
+	CHECK(Child->GetStringField(TEXT("name")) == TEXT("Export.LocalChild"));
+	CHECK(Child->GetIntegerField(TEXT("flags")) == 0x101);
+	CHECK(Child->GetStringField(TEXT("parentSpanId")).Equals(HexOf(RootContext.GetSpanId().GetBytes()), ESearchCase::CaseSensitive));
 }
 
 TEST_CASE("LogExport - nothing is formatted while Verbose is not active, and the config's scopes are subscribed too", "[OnlineTracing][LogExport]")
@@ -277,11 +344,19 @@ TEST_CASE("LogExport - the Resource is written as its own record at the first dr
 	REQUIRE(ServiceName.IsValid());
 	CHECK(ServiceName->GetStringField(TEXT("stringValue")) == TEXT("ExportService"));
 	CHECK(Resource->GetIntegerField(TEXT("droppedAttributesCount")) == 0);
+	FTracingProviderTestAccess::PublishFallbackResource(Provider.Get(), TEXT("ExportService2"), TEXT("2.0"));
+	Provider.Pump();
+	Taken = Lines.CopyLines();
+	REQUIRE(Taken.Num() == 2);
+	const TSharedPtr<FJsonObject> Republished = ParseLines(Taken, ResourcePrefix)[1]->GetObjectField(TEXT("resource"));
+	const TSharedPtr<FJsonObject> NewServiceName = FindAttribute(Republished->GetArrayField(TEXT("attributes")), TEXT("service.name"));
+	REQUIRE(NewServiceName.IsValid());
+	CHECK(NewServiceName->GetStringField(TEXT("stringValue")).Equals(TEXT("ExportService2"), ESearchCase::CaseSensitive));
 	REQUIRE(FTracingProviderTestAccess::PublishSchema(Provider.Get(), FTracingSchema()));
 	Provider.Pump();
 	Taken = Lines.CopyLines();
-	CHECK(Taken.Num() == 2);
-	CHECK(Provider.Get().GetCounterTotals().Get(ETracingDrainCounter::LogResourceRecords) == 2);
+	CHECK(Taken.Num() == 3);
+	CHECK(Provider.Get().GetCounterTotals().Get(ETracingDrainCounter::LogResourceRecords) == 3);
 }
 
 TEST_CASE("LogExport - a span filled to every cap with worst-case bytes is cut from the end to fit the buffer, still valid JSON, and counted", "[OnlineTracing][LogExport]")
@@ -345,7 +420,7 @@ TEST_CASE("LogExport - a record whose fixed part does not fit is written short w
 	CHECK(Outcome.bCut);
 	const TSharedPtr<FJsonObject> Short = ParseJson(FString(FAnsiStringView(Small, ShortLen)));
 	REQUIRE(Short.IsValid());
-	CHECK(Short->GetObjectField(TEXT("span"))->GetStringField(TEXT("traceId")) == HexOf(Context.GetTraceId().GetBytes()));
+	CHECK(Short->GetObjectField(TEXT("span"))->GetStringField(TEXT("traceId")).Equals(HexOf(Context.GetTraceId().GetBytes()), ESearchCase::CaseSensitive));
 	CHECK(Short->GetBoolField(TEXT("cut")));
 
 	TArray<ANSICHAR> Buffer;
@@ -367,11 +442,19 @@ TEST_CASE("LogExport - a record whose fixed part does not fit is written short w
 	const int32 ValuesLen = WriteTracingSpanRecord(Layout, WithAttribute.GetData(), Provider.GetRegistry(), true, Buffer.GetData(), Buffer.Num(), Outcome);
 	CHECK(FAnsiStringView(Buffer.GetData(), ValuesLen).Contains(ANSITEXTVIEW("\"77\"")));
 #if !PLATFORM_USES_FIXED_GMalloc_CLASS
+	// Whole and cut, with an attribute written.
+	FTracingRecordOutcome CutOutcome;
 	TestUtils::FCountingMalloc::Get();
 	TestUtils::FCountingMalloc::Arm();
 	const int32 Len = WriteTracingSpanRecord(Layout, Entry.GetData(), Provider.GetRegistry(), true, Buffer.GetData(), Buffer.Num(), Outcome);
-	CHECK(TestUtils::FCountingMalloc::Disarm() == 0);
+	const int32 WholeLen = WriteTracingSpanRecord(Layout, WithAttribute.GetData(), Provider.GetRegistry(), true, Buffer.GetData(), Buffer.Num(), Outcome);
+	const int32 CutLen = WriteTracingSpanRecord(Layout, WithAttribute.GetData(), Provider.GetRegistry(), true, Buffer.GetData(), ValuesLen - 1, CutOutcome);
+	const uint64 NumAllocations = TestUtils::FCountingMalloc::Disarm();
+	CHECK(NumAllocations == 0);
 	CHECK(Len > ShortLen);
+	CHECK(WholeLen == ValuesLen);
+	CHECK(CutOutcome.bCut);
+	CHECK(CutLen < ValuesLen);
 #endif
 }
 
@@ -401,6 +484,15 @@ TEST_CASE("LogExport - the writer escapes as JSON requires, writes ASCII only, r
 	Numbers.QuotedInt64(TNumericLimits<int64>::Min());
 	Numbers.Double(0.5);
 	CHECK(FAnsiStringView(Buffer, Numbers.Len()) == ANSITEXTVIEW("\"-9223372036854775808\"0.5"));
+
+	// '=' is escaped in every string form, so no value can hold a key=value field of the line.
+	FTracingJsonWriter Equals(Buffer, UE_ARRAY_COUNT(Buffer));
+	Equals.String(ANSITEXTVIEW("a trace_id=0123 b"));
+	Equals.String(FUtf8StringView(UTF8TEXTVIEW("a trace_id=0123 b")));
+	Equals.String(FStringView(TEXT("a trace_id=0123 b")));
+	CHECK(FAnsiStringView(Buffer, Equals.Len()) == ANSITEXTVIEW("\"a trace_id\\u003d0123 b\"\"a trace_id\\u003d0123 b\"\"a trace_id\\u003d0123 b\""));
+	REQUIRE(ParseJson(FString::Printf(TEXT("{\"v\":%s}"), *FString(FAnsiStringView(Buffer, Equals.Len() / 3)))).IsValid());
+	CHECK(ParseJson(FString::Printf(TEXT("{\"v\":%s}"), *FString(FAnsiStringView(Buffer, Equals.Len() / 3))))->GetStringField(TEXT("v")).Equals(TEXT("a trace_id=0123 b"), ESearchCase::CaseSensitive));
 }
 
 TEST_CASE("LogExport - its records, scanned byte by byte, never hold a value the Log sink drops, before and after schema-ready", "[OnlineTracing][LogExport][Redaction]")
@@ -454,6 +546,7 @@ TEST_CASE("LogExport - one summary at Log per window or summary that closes afte
 	});
 	TestUtils::FScopedLogVerbosity Verbose(LogOnlineTracing, ELogVerbosity::Verbose);
 	TestUtils::FScopedLogLines Summaries(TEXT("[LogExporter][summary]"));
+	FTracingProviderTestAccess::PublishFallbackResource(Provider.Get(), TEXT("SummaryService"), TEXT("1.0"));
 	StartSpan(OnlineTracingTestScope, "Export.Summarized", { .Parent = FSpanParent::Root() }).End();
 	Provider.Pump();
 	CHECK(Summaries.CopyLines().IsEmpty());
@@ -461,8 +554,10 @@ TEST_CASE("LogExport - one summary at Log per window or summary that closes afte
 	Provider.Pump();
 	TArray<FString> Taken = Summaries.CopyLines();
 	REQUIRE(Taken.Num() == 1);
+	CHECK(Summaries.CopyVerbosities()[0] == ELogVerbosity::Log);
 	CHECK(Taken[0].Contains(TEXT("Spans=[1]")));
-	CHECK(Taken[0].Contains(TEXT("Cut=[0]")));
+	CHECK(Taken[0].Contains(TEXT("Resources=[1]"), ESearchCase::CaseSensitive));
+	CHECK(Taken[0].Contains(TEXT("RecordsCut=[0]"), ESearchCase::CaseSensitive));
 	FTracingProviderTestAccess::RequestStatsSummary(Provider.Get(), ETracingStatsReason::ConfigChange, false);
 	Provider.Pump();
 	CHECK(Summaries.CopyLines().Num() == 1);
@@ -530,8 +625,12 @@ TEST_CASE("LogExport - each span line begins with the span's own ids, whatever i
 	REQUIRE(Taken.Num() == 1);
 	const int32 At = Taken[0].Find(TEXT("trace_id="), ESearchCase::CaseSensitive);
 	REQUIRE(At != INDEX_NONE);
-	CHECK(Taken[0].Mid(At + 9, 32) == HexOf(Context.GetTraceId().GetBytes()));
-	CHECK(Taken[0].Contains(TEXT("0123456789abcdef0123456789abcdef")));
+	const FString Ids = FString::Printf(TEXT("trace_id=%s span_id=%s"), *HexOf(Context.GetTraceId().GetBytes()), *HexOf(Context.GetSpanId().GetBytes()));
+	CHECK(Taken[0].Mid(At, Ids.Len()).Equals(Ids, ESearchCase::CaseSensitive));
+	// A value's '=' is escaped, so the line's own ids are its only id fields.
+	CHECK(Taken[0].Find(TEXT("trace_id="), ESearchCase::CaseSensitive, ESearchDir::FromEnd) == At);
+	CHECK(Taken[0].Find(TEXT("span_id="), ESearchCase::CaseSensitive, ESearchDir::FromEnd) == At + 42);
+	CHECK(Taken[0].Contains(TEXT("trace_id\\u003d0123456789abcdef0123456789abcdef"), ESearchCase::CaseSensitive));
 	CHECK(ParseLines(Taken, SpanPrefix).Num() == 1);
 }
 
@@ -591,44 +690,6 @@ TEST_CASE("LogExport - a Resource record that Verbose going off kept out of the 
 	CHECK(Provider.Get().GetCounterTotals().Get(ETracingDrainCounter::LogResourceRecords) == Before + 1);
 }
 
-namespace
-{
-	/** Takes Verbose off as a line containing Containing is written. Usable on any thread, so the log calls it inline. */
-	class FVerboseOffOnLine final : public FOutputDevice
-	{
-	public:
-		explicit FVerboseOffOnLine(const TCHAR* const InContaining)
-			: Containing(InContaining)
-		{
-			GLog->AddOutputDevice(this);
-		}
-
-		virtual ~FVerboseOffOnLine() override
-		{
-			GLog->RemoveOutputDevice(this);
-		}
-
-		FVerboseOffOnLine(const FVerboseOffOnLine&) = delete;
-		FVerboseOffOnLine& operator=(const FVerboseOffOnLine&) = delete;
-
-		virtual bool CanBeUsedOnAnyThread() const override
-		{
-			return true;
-		}
-
-		virtual void Serialize(const TCHAR* const Text, const ELogVerbosity::Type /*Verbosity*/, const FName& /*Category*/) override
-		{
-			if (FStringView(Text).Contains(Containing, ESearchCase::CaseSensitive))
-			{
-				LogOnlineTracing.SetVerbosity(ELogVerbosity::Log);
-			}
-		}
-
-	private:
-		const TCHAR* Containing;
-	};
-}
-
 TEST_CASE("LogExport - a Resource record written just before Verbose goes off is not kept pending: it is written and counted once", "[OnlineTracing][LogExport]")
 {
 	TestUtils::FScopedPoolProvider Provider([](FTracingProviderConfig& Config) { WithExporter(Config); });
@@ -643,6 +704,7 @@ TEST_CASE("LogExport - a Resource record written just before Verbose goes off is
 		Made.AfterDrain(false);
 	}
 	REQUIRE(LogOnlineTracing.GetVerbosity() == ELogVerbosity::Log);
+	CHECK(Lines.CopyLines().Num() == 1);
 	LogOnlineTracing.SetVerbosity(ELogVerbosity::Verbose);
 	Made.AfterDrain(false);
 	CHECK(Lines.CopyLines().Num() == 1);
@@ -668,6 +730,30 @@ TEST_CASE("LogExport - a span record Verbose went off before is neither written 
 	}
 	CHECK(Lines.CopyLines().Num() == 1);
 	CHECK(Provider.Get().GetCounterTotals().Get(ETracingDrainCounter::LogRecords) == 1);
+}
+
+TEST_CASE("LogExport - a span record after Verbose went off in the same batch is neither written nor counted", "[OnlineTracing][LogExport]")
+{
+	TestUtils::FScopedPoolProvider Provider([](FTracingProviderConfig& Config) { WithExporter(Config); });
+	TestUtils::FScopedLogVerbosity Verbose(LogOnlineTracing, ELogVerbosity::Verbose);
+	FTracingResource Resource;
+	// Verbose goes off while the batch's pending Resource is read, after the batch checked it.
+	FTracingLogExporter Made(Provider.Get().GetBootConfig(), Provider.GetRegistry(), Provider.GetPool().GetCounters(), { TEXT("OnlineTracing.Test") }, [&Resource]()
+	{
+		LogOnlineTracing.SetVerbosity(ELogVerbosity::Log);
+		return &Resource;
+	}, nullptr);
+	FSpanSnapshot Snapshot;
+	const FSpanContext Context = TestUtils::MakeContext(0x6B, ETraceFlags::Sampled);
+	Snapshot.TraceId = Context.GetTraceId();
+	Snapshot.SpanId = Context.GetSpanId();
+	Snapshot.Scope = Provider.GetRegistry().RegisterScopeName(ANSITEXTVIEW("OnlineTracing.Test"));
+	REQUIRE(Snapshot.Scope.IsValid());
+	TestUtils::FScopedLogLines Lines(SpanPrefix);
+	const uint64 Before = Provider.Get().GetCounterTotals().Get(ETracingDrainCounter::LogRecords);
+	Made.ReceiveSnapshots(MakeArrayView(&Snapshot, 1));
+	CHECK(Lines.CopyLines().IsEmpty());
+	CHECK(Provider.Get().GetCounterTotals().Get(ETracingDrainCounter::LogRecords) == Before);
 }
 
 TEST_CASE("LogExport - a Resource too large for the buffer is cut from the end, still valid JSON, and counted as cut", "[OnlineTracing][LogExport]")
@@ -830,6 +916,9 @@ TEST_CASE("LogExport - the installer fits the exporter's bytes when the config i
 
 TEST_CASE("LogExport - a warm Pump with the ring and the exporter allocates nothing, with Verbose off, and on with the log call skipped", "[OnlineTracing][LogExport][Allocation]")
 {
+#if PLATFORM_USES_FIXED_GMalloc_CLASS
+	SKIP("The counting proxy cannot be installed in front of a fixed allocator.");
+#else
 	TestUtils::FFixedSampler Always(true);
 	TestUtils::FScopedPoolProvider Provider([&Always](FTracingProviderConfig& Config)
 	{
@@ -859,9 +948,11 @@ TEST_CASE("LogExport - a warm Pump with the ring and the exporter allocates noth
 		TestUtils::FCountingMalloc::Get();
 		TestUtils::FCountingMalloc::Arm();
 		Provider.Pump();
-		CHECK(TestUtils::FCountingMalloc::Disarm() == 0);
+		const uint64 NumAllocations = TestUtils::FCountingMalloc::Disarm();
+		CHECK(NumAllocations == 0);
 		Exporter->SetSkipLogCallForTests(false);
 	}
+#endif
 }
 
 TEST_CASE("LogExport - the writer writes NaN and infinite doubles as strings, escapes a surrogate pair and replaces a lone one, and a Resource cut into 512 bytes still parses", "[OnlineTracing][LogExport]")
@@ -955,14 +1046,25 @@ TEST_CASE("LogExport - at every capacity a cut span record or Resource record is
 	FTracingRecordOutcome Outcome;
 	const int32 Whole = WriteTracingSpanRecord(Ring->GetLayout(), Entry.GetData(), Provider.GetRegistry(), true, Buffer.GetData(), Buffer.Num(), Outcome);
 	REQUIRE(Whole > 0);
+	// Each write starts over a buffer of 'x': it writes nothing past Capacity, a cut leaves only zeros past its record,
+	// nothing at all means a short record, once a record fits every larger capacity fits one, and Whole fits it uncut.
+	bool bFitBefore = false;
+	const auto IsBad = [&Buffer, &bFitBefore](const int32 Len, const int32 Capacity, const int32 WholeLen, const FTracingRecordOutcome& Result)
+	{
+		const bool bOverrun = Len > Capacity || Algo::AnyOf(MakeArrayView(Buffer.GetData() + Capacity, Buffer.Num() - Capacity), [](const ANSICHAR Char) { return Char != 'x'; });
+		const bool bLeftOver = !bOverrun && Result.bCut && Algo::AnyOf(MakeArrayView(Buffer.GetData() + Len, Capacity - Len), [](const ANSICHAR Char) { return Char != 0; });
+		const bool bEmptyNotShort = Len == 0 && !(Result.bCut && Result.bShort);
+		const bool bLostFit = bFitBefore && Len == 0;
+		const bool bNotWhole = Capacity == WholeLen && (Len != WholeLen || Result.bCut);
+		bFitBefore = bFitBefore || Len > 0;
+		return bOverrun || bLeftOver || bEmptyNotShort || bLostFit || bNotWhole || (Len > 0 && !ParseJson(FString(FAnsiStringView(Buffer.GetData(), Len))).IsValid());
+	};
 	int32 NumBad = 0;
 	for (int32 Capacity = 1; Capacity <= Whole; ++Capacity)
 	{
+		FMemory::Memset(Buffer.GetData(), 'x', Buffer.Num());
 		const int32 Len = WriteTracingSpanRecord(Ring->GetLayout(), Entry.GetData(), Provider.GetRegistry(), true, Buffer.GetData(), Capacity, Outcome);
-		if (Len > Capacity || (Len > 0 && !ParseJson(FString(FAnsiStringView(Buffer.GetData(), Len))).IsValid()))
-		{
-			++NumBad;
-		}
+		NumBad += IsBad(Len, Capacity, Whole, Outcome) ? 1 : 0;
 	}
 	CHECK(NumBad == 0);
 
@@ -979,13 +1081,12 @@ TEST_CASE("LogExport - at every capacity a cut span record or Resource record is
 	const int32 WholeResource = WriteTracingResourceRecord(Resource, Buffer.GetData(), Buffer.Num(), Outcome);
 	REQUIRE(WholeResource > 0);
 	NumBad = 0;
+	bFitBefore = false;
 	for (int32 Capacity = 1; Capacity <= WholeResource; ++Capacity)
 	{
+		FMemory::Memset(Buffer.GetData(), 'x', Buffer.Num());
 		const int32 Len = WriteTracingResourceRecord(Resource, Buffer.GetData(), Capacity, Outcome);
-		if (Len > Capacity || (Len > 0 && !ParseJson(FString(FAnsiStringView(Buffer.GetData(), Len))).IsValid()))
-		{
-			++NumBad;
-		}
+		NumBad += IsBad(Len, Capacity, WholeResource, Outcome) ? 1 : 0;
 	}
 	CHECK(NumBad == 0);
 }

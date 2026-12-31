@@ -433,6 +433,13 @@ namespace UE::GraphDsl::BlueprintDsl
 					Defaults.Add(FDslName(Pin->Name), Pin->Value);
 				}
 			}
+			else if (Result.bProbeRefused)
+			{
+				// Without the defaults the call would spell every argument. Not cached, so each entry that needs them fails.
+				static const TMap<FDslName, FString> NoDefaults;
+				Fail(ErrorCodes::NodeCreateFailed, EGraphDslErrorKind::ApplyFailed, Result.Error);
+				return NoDefaults;
+			}
 		}
 		return TypeDefaults.Add(Key, MoveTemp(Defaults));
 	}

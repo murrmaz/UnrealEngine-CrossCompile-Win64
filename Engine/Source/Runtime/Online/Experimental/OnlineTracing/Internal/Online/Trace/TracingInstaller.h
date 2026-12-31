@@ -58,11 +58,14 @@ class ITracingInstallHost
 public:
 	virtual ~ITracingInstallHost() = default;
 
-	/** Applies the Engine ini's [ConsoleVariables] boot settings, so ReadBootConfig sees them. */
+	/** Applies the Engine ini's [ConsoleVariables] boot settings, then the editor's, so ReadBootConfig sees them. */
 	virtual void ApplyIniBootSettings() = 0;
 
 	/** As given, before clamping. */
 	virtual FTracingBootConfig ReadBootConfig() = 0;
+
+	/** Once the boot settings allow an install, so a boot variable changed after Read is reported. */
+	virtual void NoteBootConfigRead(const FTracingBootConfig& Read) = 0;
 
 	virtual ETracingTarget GetTarget() const = 0;
 
@@ -143,6 +146,7 @@ public:
 
 	virtual void ApplyIniBootSettings() override;
 	virtual FTracingBootConfig ReadBootConfig() override;
+	virtual void NoteBootConfigRead(const FTracingBootConfig& Read) override;
 	virtual ETracingTarget GetTarget() const override;
 	virtual bool ConfigureRegistry(const FTraceNameRegistryConfig& Config) override;
 	virtual FTraceNameRegistry& GetRegistry() override;
@@ -155,13 +159,7 @@ public:
 	virtual bool LoadModule(const FString& ModuleName) override;
 	virtual void Defer(TFunction<void()>&& Callback) override;
 	virtual void CancelDeferred() override;
-
-	/**
-	 * In a forked child that runs threads, a forkable thread; otherwise a runnable thread, which the engine makes a
-	 * fake one ticked on the game thread where the process runs no other thread.
-	 */
 	virtual FRunnableThread* CreateDrainerThread(FRunnable& Runnable, bool& bOutCallerTicks) override;
-	/** Snapshot sinks run on the drainer's thread. */
 	virtual uint32 GetDrainerStackBytes() const override;
 	virtual bool StartsDrainerAtChildEndOfFrame() const override;
 	virtual uint16 GetForkedChildIndex() const override;
@@ -228,7 +226,7 @@ private:
 	std::atomic<bool> bShutDown = false;
 };
 
-/** Made on first use and never freed. */
+/** Never destroyed. */
 ONLINETRACING_API FTracingReplayEntry& GetProcessTracingReplayEntry();
 
 /**
@@ -249,13 +247,13 @@ public:
 
 	/**
 	 * Installs the provider when the boot settings and the program allow and none is installed; otherwise it makes and
-	 * binds nothing. Loads ModulesToLoad through the host's Defer, under its rules.
+	 * binds nothing. Loads ModulesToLoad once engine module loading is complete, never inside its own StartupModule.
 	 */
 	ONLINETRACING_API void Startup();
 
 	/**
-	 * Latches shutdown, drains every ended span once more and stops the drainer, each wait bounded. A span already past
-	 * its scope check may still start; the provider stays installed, and a span ending later stays pending.
+	 * Latches shutdown, tries twice to drain every ended span and stops the drainer, each wait bounded. A span already
+	 * past its scope check may still start; the provider stays installed, and a span ending later stays pending.
 	 */
 	ONLINETRACING_API void Shutdown();
 
@@ -289,7 +287,8 @@ public:
 
 	/**
 	 * As the provider's FlushFailureReplay, with an empty result and one Log line when none is installed or shutdown
-	 * has begun. During a crash, only on the crashing thread: elsewhere the flush does nothing.
+	 * has begun. During a crash, call only on the crashing thread: on any other the log's flush is a no-op, so nothing
+	 * reaches the file.
 	 */
 	ONLINETRACING_API FTracingReplayResult FlushFailureReplay(const FTracingReplayFilter& Filter, int32 MaxBytes);
 
@@ -319,7 +318,7 @@ private:
 	/** Under the module's LLM scope; true when it installed a provider. */
 	bool Install();
 
-	void PublishFallbackResource();
+	void PublishFallbackResource(FTracingProvider& Target);
 
 	void StartDrainer();
 
@@ -334,7 +333,7 @@ private:
 	 */
 	void HandleConfigSectionsChanged(const FString& IniFilename, const TSet<FString>& SectionNames);
 
-	/** On the game thread, so a child inherits no drainer and no span to drain. */
+	/** On the game thread, so a child inherits no drainer; the pre-fork drain is bounded. */
 	void HandlePreFork();
 
 	/**
@@ -358,7 +357,10 @@ private:
 	 */
 	bool ApplyTracingEnabled();
 
-	/** The larger boot memory budget; above it, MaxLiveSpans is lowered until the pool and the registry fit. */
+	/**
+	 * The fixed boot memory budget: the pool, the replay ring, the log exporter and the registry; above it,
+	 * MaxLiveSpans is lowered until they fit.
+	 */
 	static constexpr SIZE_T MaxFixedBootBytes = 4 * 1024 * 1024;
 
 	ITracingInstallHost& Host;

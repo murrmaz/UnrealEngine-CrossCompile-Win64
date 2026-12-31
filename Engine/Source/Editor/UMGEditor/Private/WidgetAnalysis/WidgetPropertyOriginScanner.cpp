@@ -12,7 +12,13 @@
 #include "Blueprint/WidgetTree.h"
 #include "Blueprint/UserWidgetVariantResolver.h"
 #include "Components/Widget.h"
+#include "Kismet/KismetSystemLibrary.h"
+#include "Templates/ValueOrError.h"
 #include "UObject/Class.h"
+#include "UObject/GarbageCollection.h"
+#include "UObject/IsSavingPackageIgnoreScope.h"
+#include "UObject/SoftObjectPath.h"
+#include "UObject/UObjectGlobals.h"
 #include "UObject/UnrealType.h"
 
 namespace
@@ -43,6 +49,11 @@ namespace
 	bool PassesPropertyNameFilter(FName PropertyName, const FString& PropertyNameFilter)
 	{
 		return PropertyNameFilter.IsEmpty() || PropertyNameFilter == PropertyName.ToString();
+	}
+
+	bool PassesWidgetNameFilter(FName WidgetName, const FString& WidgetNameFilter)
+	{
+		return WidgetNameFilter.IsEmpty() || WidgetNameFilter == WidgetName.ToString();
 	}
 
 	void AddClassDefaultAndArchetypeOrigins(UWidget* Widget, const FProperty* Property, bool bIsNamedSlotContent,
@@ -101,6 +112,31 @@ namespace
 		}
 	}
 
+	// Finds an already loaded variant class while object finds are unsafe; loading one then is fatal. Returns the retryable error otherwise.
+	TValueOrError<const UClass*, FString> FindLoadedVariantClass(const FSoftClassPath& VariantClassPath)
+	{
+		if (IsGarbageCollectingAndLockingUObjectHashTables())
+		{
+			return MakeError(FString::Printf(TEXT("%s cannot be resolved while garbage collection is running; retry when it finishes"), *VariantClassPath.ToString()));
+		}
+
+		UObject* Object = nullptr;
+		{
+			UE::FIsSavingPackageIgnoreScope IsSavingPackageIgnoreScope;
+			Object = VariantClassPath.ResolveObject();
+		}
+		if (!Object)
+		{
+			return MakeError(FString::Printf(TEXT("%s is not loaded and cannot be loaded while a package is saving; retry when the save finishes"), *VariantClassPath.ToString()));
+		}
+		// PreSave may have changed objects in the saving package.
+		if (UE::IsSavingPackage(Object))
+		{
+			return MakeError(FString::Printf(TEXT("%s is in a package that is saving; retry when the save finishes"), *VariantClassPath.ToString()));
+		}
+		return MakeValue(Cast<UClass>(Object));
+	}
+
 	// Variant classes are cached per widget class.
 	const TArray<const UClass*>& ResolveVariantClasses(const UClass* WidgetClass, TMap<const UClass*, TArray<const UClass*>>& VariantClassCache)
 	{
@@ -128,11 +164,25 @@ namespace
 		for (FString& VariantClassPath : VariantClassPaths)
 		{
 			VariantClassPath.TrimStartAndEndInline();
-			if (const UClass* VariantClass = FSoftClassPath(VariantClassPath).TryLoadClass<UUserWidget>())
+			if (!UE::IsFindObjectAllowed())
+			{
+				TValueOrError<const UClass*, FString> Found = FindLoadedVariantClass(FSoftClassPath(VariantClassPath));
+				if (Found.HasError())
+				{
+					UKismetSystemLibrary::RaiseScriptError(TEXT("TraceWidgetPropertyOverrides: Variant class ") + Found.GetError());
+					continue;
+				}
+				const UClass* VariantClass = Found.GetValue();
+				if (VariantClass && VariantClass->IsChildOf<UUserWidget>())
+				{
+					Resolved.Add(VariantClass);
+				}
+			}
+			else if (const UClass* VariantClass = FSoftClassPath(VariantClassPath).TryLoadClass<UUserWidget>())
 			{
 				Resolved.Add(VariantClass);
 			}
-			// Unmounted plugin assets may fail to load; skip.
+			// When finds are allowed, a variant class in an unmounted plugin may fail to load and is skipped.
 		}
 
 		return Resolved;
@@ -212,9 +262,10 @@ namespace
 		}
 	}
 
+	// Widgets the name filter excludes are skipped before their variant classes are resolved, which can raise a script error.
 	void ScanClassDefaultArchetypeAndVariantOrigins(const UWidgetBlueprint* WidgetBlueprint,
 		const TSet<TPair<FName, FName>>& GraphCoveredWidgetProperties, const FString& PropertyNameFilter,
-		TArray<FWidgetPropertyOverrideEntry>& OutOrigins)
+		const FString& WidgetNameFilter, TArray<FWidgetPropertyOverrideEntry>& OutOrigins)
 	{
 		const UWidgetTree* WidgetTree = WidgetBlueprint->WidgetTree;
 		TArray<UWidget*> AllWidgets;
@@ -224,7 +275,7 @@ namespace
 
 		for (UWidget* Widget : AllWidgets)
 		{
-			if (!Widget)
+			if (!Widget || !PassesWidgetNameFilter(Widget->GetFName(), WidgetNameFilter))
 			{
 				continue;
 			}
@@ -268,7 +319,7 @@ namespace
 }
 
 TArray<FWidgetPropertyOverrideEntry> FWidgetPropertyOriginScanner::ScanOrigins(const UWidgetBlueprint* WidgetBlueprint,
-	const TSet<TPair<FName, FName>>& GraphCoveredWidgetProperties, const FString& PropertyNameFilter)
+	const TSet<TPair<FName, FName>>& GraphCoveredWidgetProperties, const FString& PropertyNameFilter, const FString& WidgetNameFilter)
 {
 	TArray<FWidgetPropertyOverrideEntry> Origins;
 	if (!WidgetBlueprint || !WidgetBlueprint->WidgetTree)
@@ -285,7 +336,7 @@ TArray<FWidgetPropertyOverrideEntry> FWidgetPropertyOriginScanner::ScanOrigins(c
 		bReachedTreeOwner |= Blueprint == TreeOwner;
 		if (bReachedTreeOwner && Blueprint->WidgetTree)
 		{
-			ScanClassDefaultArchetypeAndVariantOrigins(Blueprint, GraphCoveredWidgetProperties, PropertyNameFilter, Origins);
+			ScanClassDefaultArchetypeAndVariantOrigins(Blueprint, GraphCoveredWidgetProperties, PropertyNameFilter, WidgetNameFilter, Origins);
 		}
 		ScanLegacyBindingOrigins(Blueprint, GraphCoveredWidgetProperties, PropertyNameFilter, Origins);
 	}

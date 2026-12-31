@@ -13,6 +13,7 @@
 #include "NavigationSystem.h"
 #include "NavMesh/RecastNavMesh.h"
 #include "NavMeshToolsetResolver.h"
+#include "UObject/IsSavingPackageIgnoreScope.h"
 #include "UObject/UnrealType.h"
 
 TArray<FNavMeshToolsetWorldInfo> UNavMeshToolset::ListWorlds()
@@ -102,12 +103,17 @@ FNavMeshToolsetNavSystemInfo UNavMeshToolset::GetNavigationSystemInfo(UWorld* co
 	Info.NavSystemClass = NavSys->GetClass();
 	Info.MainNavData = NavSys->GetDefaultNavDataInstance();
 
-	for (const FNavDataConfig& AgentConfig : NavSys->GetSupportedAgents())
 	{
-		// OverrideSupportedAgents invalidates filtered-out entries in place; skip them.
-		if (AgentConfig.IsValid())
+		// Agent navigation data classes are soft references, which resolve to nothing during a package save, so every agent
+		// would read as invalid. The classes are only read.
+		UE::FIsSavingPackageIgnoreScope IsSavingPackageIgnoreScope;
+		for (const FNavDataConfig& AgentConfig : NavSys->GetSupportedAgents())
 		{
-			Info.AgentNames.Add(AgentConfig.Name);
+			// OverrideSupportedAgents invalidates filtered-out entries in place; skip them.
+			if (AgentConfig.IsValid())
+			{
+				Info.AgentNames.Add(AgentConfig.Name);
+			}
 		}
 	}
 
@@ -153,6 +159,9 @@ TArray<FNavMeshToolsetAgentInfo> UNavMeshToolset::ListSupportedAgents(UWorld* co
 		return Results;
 	}
 
+	// Agent navigation data classes are soft references, which resolve to nothing during a package save, so every agent
+	// would read as invalid. The classes are only read.
+	UE::FIsSavingPackageIgnoreScope IsSavingPackageIgnoreScope;
 	for (const FNavDataConfig& AgentConfig : NavSys->GetSupportedAgents())
 	{
 		// OverrideSupportedAgents invalidates filtered-out entries in place; skip them.

@@ -11,11 +11,8 @@ namespace UE::Online::Trace
 
 /**
  * The context the innermost live FSpanActivation, or FScopedSpan of an enabled scope, made current on this thread;
- * invalid when there is none or with tracing compiled out. Owned spans never become current.
- *
- * The context is per thread: it does not follow work onto other threads or into UE::Tasks, and a task that a waiting
- * thread runs inline sees the waiting code's context. To parent work that runs elsewhere, capture the context where
- * the work is launched and activate it with FSpanActivation where it runs.
+ * invalid when there is none or with tracing compiled out. It does not follow work onto other threads or tasks:
+ * capture it where the work is launched and activate it where the work runs.
  */
 [[nodiscard]] ONLINETRACINGINTERFACE_API FSpanContext GetCurrentSpanContext();
 
@@ -31,23 +28,28 @@ namespace Private
 	/** Makes Context current on this thread and returns the one it replaced. Activations call it in strict nesting. */
 	ONLINETRACINGINTERFACE_API FSpanContext ExchangeCurrentSpanContext(const FSpanContext& Context);
 
-#if DO_ENSURE
-	/** The thread an activation was made on and how deeply it nests there, so that its end can be checked. */
+	/** A token for the thread an activation was made on and, in builds with ensures, how deeply it nests there. */
 	struct FActivationRecord
 	{
-		uint32 ThreadId = 0;
+		uint64 ThreadToken = 0;
+#if DO_ENSURE
 		uint32 Depth = 0;
+#endif
 	};
 
 	/** Makes Context current on this thread, as ExchangeCurrentSpanContext does, and fills Record for EndActivation. */
 	ONLINETRACINGINTERFACE_API FSpanContext BeginActivation(const FSpanContext& Context, FActivationRecord& Record);
 
 	/**
-	 * Ends the activation Record describes, which made Activated current in place of Previous. In order on its own
-	 * thread it restores Previous. Out of order on its own thread it fails an ensure naming Activated's ids, and still
-	 * restores Previous. On another thread it fails an ensure and changes neither thread's context.
+	 * Ends the activation Record describes, which made Activated current in place of Previous. On its own thread it
+	 * restores Previous, failing an ensure when out of order. On another thread it changes neither thread's context,
+	 * and fails an ensure.
 	 */
 	ONLINETRACINGINTERFACE_API void EndActivation(const FSpanContext& Previous, const FSpanContext& Activated, const FActivationRecord& Record);
+
+#if UE_ONLINE_TRACING_TEST_SEAMS
+	/** For a test that ended an activation on another thread: this thread's live activations become none. */
+	ONLINETRACINGINTERFACE_API void ResetActivationDepthForTest();
 #endif
 }
 

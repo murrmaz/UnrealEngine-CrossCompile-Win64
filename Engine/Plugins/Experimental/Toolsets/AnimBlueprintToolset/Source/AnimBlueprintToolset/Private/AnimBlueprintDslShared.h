@@ -52,6 +52,10 @@ namespace UE::GraphDsl::AnimBlueprintDsl
 		// A Context that is not empty replaces the context of each item.
 		void AddError(const FGraphDslError& InError, const FString& Context = FString());
 
+		// Adds the refusal when InError holds one from a save or garbage collection that kept a node type from being probed, and returns whether it does.
+		// What cannot be spelled for that reason can be spelled on a retry, so it fails the call instead of reading as a marker. Each refusal is added once.
+		bool AddProbeRefusal(const FGraphDslError& InError, const FString& Context = FString());
+
 		// Takes the result of a step that reports its problems here. A step that failed and said nothing is recorded as an internal error.
 		void ExpectSuccess(bool bSucceeded, const FString& Context);
 

@@ -9,6 +9,7 @@
 #include "Containers/UnrealString.h"
 #include "ContentSources/IContentSource.h"
 #include "DataStorage/Handles.h"
+#include "Templates/Function.h"
 #include "Templates/SharedPointer.h"
 #include "UObject/NameTypes.h"
 
@@ -77,6 +78,14 @@ namespace TedsContentBrowser::Private
 		 * rows share gives both
 		 */
 		TArray<UE::Editor::DataStorage::RowHandle> FindItemsByPathKey(TConstArrayView<FString> Keys) const;
+
+		/**
+		 * Returns the first row of Rows which IsListedInFolder accepts and which neither ExcludedItems nor Query hides, a row of
+		 * NavigationHierarchy before an extra item. Rows are rows of one path, such as a child and an extra item of one name, which a
+		 * content source can give. InvalidRowHandle when none is listed
+		 */
+		UE::Editor::DataStorage::RowHandle PickListedRow(TConstArrayView<UE::Editor::DataStorage::RowHandle> Rows,
+			const TFunction<bool(UE::Editor::DataStorage::RowHandle)>& ExcludedItems, const UE::Editor::DataStorage::FQueryDescription& Query) const;
 
 		/**
 		 * Returns the location of each extra item on the paths of Keys from GetItemPathKey, from a walk down the names of each key, or none

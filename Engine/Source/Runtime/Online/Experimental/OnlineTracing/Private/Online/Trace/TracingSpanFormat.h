@@ -16,7 +16,10 @@ class FTracingResource;
 /** What writing one record left out. */
 struct FTracingRecordOutcome
 {
-	/** bCut: attributes or events were dropped from its end; bShort: only its ids and a cut marker fit. */
+	/**
+	 * bCut: attributes or events were dropped from its end; bShort: only a span's ids and a cut marker fit, or none of
+	 * a Resource did.
+	 */
 	bool bCut = false;
 	bool bShort = false;
 };
@@ -25,13 +28,18 @@ struct FTracingRecordOutcome
 int32 GetTracingRecordBufferBytes(const FTracingBootConfig& Boot);
 
 /**
- * Writes the packed span as one OTLP/JSON line, without values unless bWithValues; one that does not fit drops
- * attributes, then events, or is written short. Returns the bytes written, at most Capacity; allocates nothing.
+ * Writes the packed span's OTLP/JSON scope and span fields as one line, without a schemaUrl, followed by the log's own
+ * fields (unfinished, elapsedNanos, playInEditorId, netMode, cut); without values unless bWithValues. One that does not
+ * fit drops attributes, then events, or is written short. Returns the bytes written, at most Capacity; after a cut the
+ * bytes past them up to Capacity are zero. Allocates nothing.
  */
 int32 WriteTracingSpanRecord(const FPackedSpanLayout& Layout, const uint8* Entry, const FTraceNameRegistry& Registry, bool bWithValues, ANSICHAR* Buffer, int32 Capacity,
 	FTracingRecordOutcome& OutOutcome);
 
-/** As one OTLP JSON record, dropping entries from the end when it does not fit. Allocates nothing. */
+/**
+ * As one OTLP/JSON resource record without a schemaUrl, dropping entries from the end when it does not fit; after a cut
+ * the bytes past the record up to Capacity are zero. Allocates nothing.
+ */
 int32 WriteTracingResourceRecord(const FTracingResource& Resource, ANSICHAR* Buffer, int32 Capacity, FTracingRecordOutcome& OutOutcome);
 
 } // UE::Online::Trace

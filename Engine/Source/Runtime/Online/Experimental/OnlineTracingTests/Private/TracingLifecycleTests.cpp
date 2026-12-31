@@ -28,6 +28,7 @@ TEST_CASE("Lifecycle - shutdown stops listening, then latches, disabling every s
 	REQUIRE(Provider != nullptr);
 	REQUIRE(OnlineTracingTestScope.IsEnabled());
 	REQUIRE_FALSE(Provider->IsShutDown());
+	CHECK(FCoreDelegates::ApplicationWillDeactivateDelegate.IsBoundToObject(&Install.Installer));
 
 	Install.Installer.Shutdown();
 	CHECK(Provider->IsShutDown());
@@ -38,6 +39,7 @@ TEST_CASE("Lifecycle - shutdown stops listening, then latches, disabling every s
 	CHECK_FALSE(Provider->ShouldEnableScope(OnlineTracingTestScope));
 	CHECK_FALSE(FCoreDelegates::OnAllModuleLoadingPhasesComplete.IsBoundToObject(&Install.Installer));
 	CHECK_FALSE(FCoreDelegates::TSOnConfigSectionsChanged().IsBoundToObject(&Install.Installer));
+	CHECK_FALSE(FCoreDelegates::ApplicationWillDeactivateDelegate.IsBoundToObject(&Install.Installer));
 
 	const FSpanContext Parent = TestUtils::MakeContext(30, ETraceFlags::Sampled);
 	const FOwnedSpan Span = StartSpan(OnlineTracingTestScope, "AfterShutdown", { .Parent = Parent });

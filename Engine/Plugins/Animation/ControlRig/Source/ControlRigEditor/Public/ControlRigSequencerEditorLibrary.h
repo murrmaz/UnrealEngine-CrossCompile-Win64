@@ -317,6 +317,21 @@ struct FControlRigAnimLayerProperties
 	bool bKeyed = false;
 };
 
+/** Controls of one Control Rig, for the anim layer functions that take controls instead of the selection. */
+USTRUCT(BlueprintType)
+struct FControlRigAnimLayerControls
+{
+	GENERATED_BODY()
+
+	/** A Control Rig with a track in the level sequence open in Sequencer. */
+	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Anim Layer")
+	TObjectPtr<UControlRig> ControlRig = nullptr;
+
+	/** Names of controls on the rig. */
+	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Anim Layer")
+	TArray<FName> ControlNames;
+};
+
 /** Which transform and weight channels a Control Rig section animates and keys, the section's Active Channels. */
 USTRUCT(BlueprintType)
 struct FControlRigSectionTransformMask
@@ -2676,6 +2691,40 @@ public:
 	*/
 	UFUNCTION(meta = (PythonCallable, AICallable, AIAccessMode = "Write"))
 	static UE_API bool AddSelectedToAnimLayer(int32 Index);
+
+	/**
+	* Add an anim layer containing the given controls and objects, as AddAnimLayerFromSelection does for the selection, adding the
+	* Base layer first if the sequence has no layers. With both arrays empty it adds an empty layer named "Empty Layer <N>".
+	* Raises a script error if no level sequence is open in Sequencer, a Control Rig is null, repeated, has no track in the sequence or is
+	* given no controls, a control is not on its rig, or a binding is not in the sequence, is repeated, has no bound object or has no
+	* blendable property track such as a Transform track.
+	* @param Controls Control Rigs and the controls to add
+	* @param Objects Bindings whose blendable property tracks, such as Transform tracks, to add
+	* @return The index of the created anim layer
+	*/
+	UFUNCTION(meta = (PythonCallable, AICallable, AIAccessMode = "Write"))
+	static UE_API int32 AddAnimLayerFromControlsAndObjects(const TArray<FControlRigAnimLayerControls>& Controls, const TArray<FMovieSceneBindingProxy>& Objects);
+
+	/**
+	* Add the given controls and objects to an anim layer, as AddSelectedToAnimLayer does for the selection. Controls and objects already in the layer are skipped.
+	* Raises a script error if Index is out of range or is the Base layer, both arrays are empty, or a Control Rig or binding is invalid
+	* as for AddAnimLayerFromControlsAndObjects.
+	* @param Index The index of the anim layer; not the Base layer
+	* @param Controls Control Rigs and the controls to add
+	* @param Objects Bindings whose blendable property tracks, such as Transform tracks, to add
+	* @return True if anything was added, false if everything was already in the layer
+	*/
+	UFUNCTION(meta = (PythonCallable, AICallable, AIAccessMode = "Write"))
+	static UE_API bool AddControlsAndObjectsToAnimLayer(int32 Index, const TArray<FControlRigAnimLayerControls>& Controls, const TArray<FMovieSceneBindingProxy>& Objects);
+
+	/**
+	* Get the sections that make up an anim layer in the level sequence open in Sequencer: one per track of each Control Rig and object in the layer.
+	* Raises a script error if no level sequence is open in Sequencer, it has no anim layers, or Index is out of range.
+	* @param Index The index of the anim layer; 0 is the Base layer
+	* @return The layer's sections
+	*/
+	UFUNCTION(meta = (PythonCallable, AICallable, AIAccessMode = "Read"))
+	static UE_API TArray<UMovieSceneSection*> GetAnimLayerSections(int32 Index);
 
 	/**
 	* Remove the controls and objects selected in Sequencer from an anim layer, as the panel's Remove Selected does. A layer left empty is deleted.

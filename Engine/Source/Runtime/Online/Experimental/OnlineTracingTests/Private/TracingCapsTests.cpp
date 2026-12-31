@@ -119,7 +119,8 @@ TEST_CASE("Caps - a token bucket on a coarse counter never lets more than its ra
 	int32 Taken = 0;
 	for (uint64 Now = Start; Now <= Start + Seconds * 10; ++Now)
 	{
-		while (Bucket.TryTake(Now))
+		// Bounded, so a bucket that always admits fails the check below instead of spinning.
+		while (Taken <= Rate + Rate * static_cast<int32>(Seconds) && Bucket.TryTake(Now))
 		{
 			++Taken;
 		}
@@ -260,7 +261,8 @@ TEST_CASE("Failures - a sampled root is never rolled, so the limiter's tokens ke
 		Config.Sampler = &Always;
 		Config.FailureWatchScopes = { TEXT("OnlineTracing.Test") };
 		Config.Boot.MaxSampledRootsPerSecond = 2;
-		Config.Boot.MaxKeptRootsPerSecond = 2;
+		// One token, so a roll of either sampled root leaves none for the third.
+		Config.Boot.MaxKeptRootsPerSecond = 1;
 		Config.Boot.ErrorKeepRate = 1.0f;
 	});
 	for (int32 Index = 0; Index < 2; ++Index)
@@ -433,6 +435,59 @@ TEST_CASE("Quotas - once a drain finds free slots down to the reserve, only fail
 	CHECK(Freed.IsRecording());
 }
 
+TEST_CASE("Quotas - with only the reserve left, a start under a watched local parent passes it in any scope; under another parent it is refused", "[OnlineTracing][Quotas][Failures]")
+{
+	TestUtils::FScopedPoolProvider Provider([](FTracingProviderConfig& Config)
+	{
+		Config.Boot.MaxLiveSpans = 8;
+		Config.EnabledScopes = { TEXT("OnlineTracing.Test"), TEXT("OnlineTracing.OtherTest") };
+		Config.FailureWatchScopes = { TEXT("OnlineTracing.OtherTest") };
+		Config.FailureWatchReserve = 4;
+	});
+	TArray<FOwnedSpan> Held;
+	for (int32 Index = 0; Index < 4; ++Index)
+	{
+		Held.Add(StartRoot("Reserve.Held"));
+		REQUIRE(Held.Last().IsRecording());
+	}
+	Provider.Pump();
+	const FOwnedSpan Watched = StartSpan(OnlineTracingOtherTestScope, "Reserve.Watched", { .Parent = FSpanParent::Root() });
+	REQUIRE(Watched.IsRecording());
+	REQUIRE(Watched.GetContext().IsWatched());
+	// The scopes are not watched; only the parent is.
+	const FOwnedSpan UnderWatched = StartSpan(OnlineTracingTestScope, "Reserve.UnderWatched", { .Parent = Watched });
+	CHECK(UnderWatched.IsRecording());
+	CHECK(UnderWatched.GetContext().IsWatched());
+	const FOwnedSpan UnderUnwatched = StartSpan(OnlineTracingTestScope, "Reserve.UnderUnwatched", { .Parent = Held[0] });
+	CHECK_FALSE(UnderUnwatched.IsRecording());
+	CHECK(Provider.Get().GetNumQuotaDrops() == 1);
+	for (FOwnedSpan& Span : Held)
+	{
+		Span.End();
+	}
+}
+
+TEST_CASE("Quotas - a quota that sets none neither turns the quota path on nor hides a later quota for its scope", "[OnlineTracing][Quotas]")
+{
+	{
+		TestUtils::FScopedPoolProvider Provider([](FTracingProviderConfig& Config)
+		{
+			Config.ScopeQuotas = { { TEXT("OnlineTracing.Test"), 0 } };
+		});
+		CHECK_FALSE(FTracingProviderTestAccess::GetDecisionState(Provider.Get()).HasQuotas());
+	}
+	TestUtils::FScopedPoolProvider Provider([](FTracingProviderConfig& Config)
+	{
+		Config.ScopeQuotas = { { TEXT("OnlineTracing.Test"), 0 }, { TEXT("OnlineTracing.Test"), 1 } };
+	});
+	const FOwnedSpan Held = StartRoot("Quota.Held");
+	REQUIRE(Held.IsRecording());
+	Provider.Pump();
+	const FOwnedSpan Refused = StartRoot("Quota.Refused");
+	CHECK_FALSE(Refused.IsRecording());
+	CHECK(Provider.Get().GetNumQuotaDrops() == 1);
+}
+
 TEST_CASE("Quotas - a start its quota refuses keeps a local or trusted parent's sampled bit, and takes no token", "[OnlineTracing][Quotas][Decision]")
 {
 	FStoppedClock Clock;
@@ -490,25 +545,22 @@ TEST_CASE("Quotas - a quota scope holds an id before any span starts, so a scope
 	Held.End();
 }
 
-TEST_CASE("Quotas - a quota scope whose name the registry refuses logs one Warning, the registry's, and is counted", "[OnlineTracing][Quotas]")
+TEST_CASE("Quotas - a quota scope whose name the registry refuses is counted, with the registry's Warning and one naming each refused scope", "[OnlineTracing][Quotas]")
 {
 	FTraceNameRegistryConfig Caps;
 	Caps.ScopeNames = { 1, 64 };
 	TestUtils::FScopedPoolProvider Provider(Caps, [](FTracingProviderConfig&) {});
 	TestUtils::FScopedWarningCapture Warnings;
-	TestUtils::FScopedLogLines Lines(TEXT("NumRefused=[2]"));
 	Provider.Remake([](FTracingProviderConfig& Config)
 	{
 		Config.ScopeQuotas = { { TEXT("OnlineTracing.Test"), 1 }, { TEXT("OnlineTracing.OtherTest"), 1 }, { TEXT("OnlineTracing.ThirdTest"), 1 } };
 	});
 	GLog->Flush();
 	CHECK(Provider.GetRegistry().GetNumDropped(ETraceNamePartition::ScopeName) == 2);
-	CHECK(Warnings.GetLines().Num() == 1);
+	CHECK(Warnings.GetLines().Num() == 3);
 	CHECK(Warnings.CountLinesWith(TEXT("Partition=[ScopeName]")) == 1);
-	// Which feature lost its scopes is a Log line beside it.
-	const TArray<FString> Refused = Lines.CopyLines();
-	REQUIRE(Refused.Num() == 1);
-	CHECK(Refused[0].Contains(TEXT("[Sampling][quota_scope_names_refused] NumQuotas=[3], NumRefused=[2]")));
+	CHECK(Warnings.CountLinesWith(TEXT("[Sampling][quota_scope_refused] QuotaIndex=[1], ScopeLength=[23], MaxLiveSpans=[1]")) == 1);
+	CHECK(Warnings.CountLinesWith(TEXT("[Sampling][quota_scope_refused] QuotaIndex=[2], ScopeLength=[23], MaxLiveSpans=[1]")) == 1);
 }
 
 TEST_CASE("Quotas - a quota scope spelled in another case than its declaration takes the scope's own id at capacity, so its quota holds", "[OnlineTracing][Quotas]")
@@ -530,6 +582,19 @@ TEST_CASE("Quotas - a quota scope spelled in another case than its declaration t
 	CHECK_FALSE(Over.IsRecording());
 	CHECK(Provider.Get().GetNumQuotaDrops() == 1);
 	Held.End();
+}
+
+TEST_CASE("Quotas - an undeclared scope given quotas in two cases holds an id for each spelling before any span starts", "[OnlineTracing][Quotas]")
+{
+	FTraceNameRegistryConfig Caps;
+	Caps.ScopeNames = { 2, 64 };
+	TestUtils::FScopedPoolProvider Provider(Caps, [](FTracingProviderConfig& Config)
+	{
+		Config.ScopeQuotas = { { TEXT("OnlineTracing.Late"), 1 }, { TEXT("onlinetracing.LATE"), 2 } };
+	});
+	CHECK(Provider.GetRegistry().Find<ETraceNamePartition::ScopeName>(ANSITEXTVIEW("OnlineTracing.Late")).IsValid());
+	CHECK(Provider.GetRegistry().Find<ETraceNamePartition::ScopeName>(ANSITEXTVIEW("onlinetracing.LATE")).IsValid());
+	CHECK(Provider.GetRegistry().GetNumDropped(ETraceNamePartition::ScopeName) == 0);
 }
 
 TEST_CASE("Quotas - a quota of 0, which sets no quota, takes no scope id, so at capacity the scope a quota names still gets one", "[OnlineTracing][Quotas]")
@@ -579,7 +644,7 @@ TEST_CASE("Quotas - a quota with an empty scope name matches no scope, so the sc
 	Named.End();
 }
 
-TEST_CASE("Quotas - a start the reserve refuses keeps a trusted parent's sampled bit and rolls no keep", "[OnlineTracing][Quotas][Failures]")
+TEST_CASE("Quotas - a start the reserve refuses keeps a trusted parent's sampled bit and takes no token", "[OnlineTracing][Quotas][Failures]")
 {
 	FStoppedClock Clock;
 	FAlwaysSampler Never(false);
@@ -590,6 +655,7 @@ TEST_CASE("Quotas - a start the reserve refuses keeps a trusted parent's sampled
 		Config.Boot.MaxLiveSpans = 4;
 		Config.Boot.ErrorKeepRate = 1.0f;
 		Config.Boot.MaxKeptRootsPerSecond = 1;
+		Config.Boot.MaxRemoteSampledSpansPerSecond = 1;
 		Config.EnabledScopes = { TEXT("OnlineTracing.Test"), TEXT("OnlineTracing.OtherTest") };
 		Config.FailureWatchScopes = { TEXT("OnlineTracing.OtherTest") };
 		Config.FailureWatchReserve = 4;
@@ -608,6 +674,48 @@ TEST_CASE("Quotas - a start the reserve refuses keeps a trusted parent's sampled
 	CHECK(WatchedRemote.IsRecording());
 	CHECK(Provider.Get().GetNumKeepRefusals() == 1);
 	CHECK(Provider.Get().GetNumQuotaDrops() == 1);
+	// The refused start left the trusted cap's one token for a watched span under the same parent.
+	const FOwnedSpan WatchedTrusted = StartSpan(OnlineTracingOtherTestScope, "Reserve.WatchedTrusted", { .Parent = Trusted });
+	CHECK(WatchedTrusted.IsRecording());
+	CHECK(WatchedTrusted.IsSampled());
+	CHECK(Provider.Get().GetNumCapRefusals() == 0);
+}
+
+TEST_CASE("Failures - the keep roll compares its top 63 bits with ErrorKeepRate x 2^63", "[OnlineTracing][Failures]")
+{
+	struct FFixedRandom final : ITracingRandom
+	{
+		virtual uint64 Next() override
+		{
+			return Value;
+		}
+
+		uint64 Value = 1;
+	};
+	struct FCase
+	{
+		uint64 Value;
+		bool bKept;
+	};
+	const FCase Cases[] = { { ((uint64(1) << 62) - 1) << 1, true }, { uint64(1) << 63, false } };
+	FAlwaysSampler Never(false);
+	for (const FCase& Case : Cases)
+	{
+		CAPTURE(Case.Value);
+		FFixedRandom Random;
+		Random.Value = Case.Value;
+		TestUtils::FScopedPoolProvider Provider([&Never, &Random](FTracingProviderConfig& Config)
+		{
+			Config.Sampler = &Never;
+			Config.Random = &Random;
+			Config.FailureWatchScopes = { TEXT("OnlineTracing.Test") };
+			Config.Boot.ErrorKeepRate = 0.5f;
+		});
+		const FOwnedSpan Root = StartRoot("Failures.Rolled");
+		REQUIRE(Root.IsRecording());
+		CHECK(Root.GetContext().IsKept() == Case.bKept);
+		CHECK(Provider.Get().GetNumKeepRefusals() == 0);
+	}
 }
 
 namespace
@@ -710,13 +818,13 @@ TEST_CASE("Failures - a scope's failure watch is resolved by name once, by the f
 
 namespace
 {
-	/** The platform's cycles, counting each reading. */
+	/** A fixed reading, counting each. */
 	struct FCountingClock final : ITracingClock
 	{
 		virtual uint64 GetCycles() const override
 		{
 			++NumReads;
-			return FPlatformTime::Cycles64();
+			return 0x123456789ull;
 		}
 
 		virtual double GetSecondsPerCycle() const override
@@ -752,7 +860,7 @@ TEST_CASE("Decision - a start reads the clock once, for its buckets, its roll an
 	REQUIRE_FALSE(Root.IsSampled());
 	CHECK(Clock.NumReads - Before == 1);
 	// Its claim took the same reading as its decision.
-	CHECK(Provider.RequireSlot(Root.GetContext()).StartCycles != 0);
+	CHECK(Provider.RequireSlot(Root.GetContext()).StartCycles == 0x123456789ull);
 }
 
 } // UE::Online::Trace

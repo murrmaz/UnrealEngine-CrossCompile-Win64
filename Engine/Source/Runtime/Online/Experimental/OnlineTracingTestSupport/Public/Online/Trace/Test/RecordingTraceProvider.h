@@ -41,7 +41,8 @@ public:
 	static constexpr int32 Unlimited = TNumericLimits<int32>::Max();
 
 	/** How many spans one recorder stores between resets, whatever SetMaxSpans allows; later spans are dropped. */
-	static constexpr int32 MaxStoredSpans = 1 << 20;
+	static constexpr int32 MaxStoredSpans = 1 << 16;
+	static_assert(MaxStoredSpans - 1 <= FSpanRecordId::MaxIndex, "A stored span's index must fit a record id.");
 
 	/**
 	 * How many serials one recorder reserves for the ids of parents given to StartSpan, kept until a span reaches them

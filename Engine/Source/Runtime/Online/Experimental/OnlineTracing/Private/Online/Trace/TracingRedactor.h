@@ -18,7 +18,6 @@
 namespace UE::Online::Trace
 {
 
-struct FSpanAttributeSlot;
 struct FSpanSnapshot;
 
 /** Why the redactor dropped a value. */
@@ -29,7 +28,7 @@ enum class ETracingRedactionCause : uint8
 	Unresolved,
 	/** No schema is registered yet, and the key is not one of OnlineTracing's own Resource keys. */
 	DenyAll,
-	/** The shape's default: a FreeText key with no override that keeps it. */
+	/** The shape's default: a FreeText key with no override that keeps it, or an error code that is not code text. */
 	Shape,
 	/** A schema override for the key and the sink. */
 	Schema,
@@ -45,16 +44,6 @@ struct FTracingRedactionCounts
 	uint32 Get(const ETracingRedactionCause Cause) const
 	{
 		return Dropped[static_cast<int32>(Cause)];
-	}
-
-	uint32 GetTotal() const
-	{
-		uint32 Total = 0;
-		for (const uint32 Count : Dropped)
-		{
-			Total += Count;
-		}
-		return Total;
 	}
 };
 
@@ -76,8 +65,9 @@ public:
 	FTracingRedactor& operator=(const FTracingRedactor&) = delete;
 
 	/**
-	 * Once, on the game thread: ends the deny-all state and starts a new schema epoch, so every cached entry is decided
-	 * again. A repeat or invalid override is left out with one Warning. False when one is published already.
+	 * Once, on the game thread: ends the deny-all state, so every cached entry is decided again. A repeat or invalid
+	 * override, or a URL that is not printable text within 256 characters, is left out with one Warning. False when
+	 * one is published already.
 	 */
 	bool PublishSchema(const FTracingSchema& Schema);
 
@@ -90,9 +80,6 @@ public:
 	/** Empty before one is published. */
 	FString GetSchemaUrl() const;
 
-	/** A view into the published schema, never freed in production: allocates nothing. */
-	FStringView GetSchemaUrlView() const;
-
 	/** One entry per key id and sink, made with it. */
 	SIZE_T GetTableBytes() const
 	{
@@ -104,7 +91,7 @@ public:
 
 	/**
 	 * Why it drops, in order: the class's ceiling, the deny-all state, then an override or the shape's default. No
-	 * lock.
+	 * lock. OutCause is Count on Keep.
 	 */
 	ETracingDisposition Decide(FAnsiStringView Name, EAttributeSensitivity Sensitivity, EAttributeShape Shape, ETracingSink Sink, ETracingRedactionCause& OutCause) const;
 
@@ -117,7 +104,10 @@ public:
 	/** Cached per id and sink; an id that does not resolve drops. */
 	ETracingDisposition DecideKey(FAttributeKeyId Key, ETracingSink Sink, ETracingRedactionCause& OutCause) const;
 
-	/** In place, zeroing dropped values' bytes; clears the error code when error.type drops. Allocates nothing. */
+	/**
+	 * In place, zeroing dropped values' bytes; clears the error code when error.type drops or the code is not code
+	 * text. Allocates nothing.
+	 */
 	void Redact(ETracingSink Sink, FSpanSnapshot& Snapshot, FTracingRedactionCounts& OutCounts) const;
 
 	/** Exactly, case-sensitively; the deny-all state keeps these in a Resource and nowhere else. */
@@ -134,10 +124,13 @@ private:
 		ResourceEntry,
 	};
 
-	ETracingDisposition DecideFor(EValueKind Kind, FAnsiStringView Name, EAttributeSensitivity Sensitivity, EAttributeShape Shape, ETracingSink Sink, ETracingRedactionCause& OutCause) const;
+	/** Cached per sink, as DecideKey caches a key. */
+	ETracingDisposition DecideErrorType(ETracingSink Sink, ETracingRedactionCause& OutCause) const;
 
 	/** Never changed once published. */
 	struct FSchemaState;
+
+	ETracingDisposition DecideFor(EValueKind Kind, const FSchemaState* State, FAnsiStringView Name, EAttributeSensitivity Sensitivity, EAttributeShape Shape, ETracingSink Sink, ETracingRedactionCause& OutCause) const;
 
 	static bool FindOverride(const FSchemaState& State, FAnsiStringView Name, ETracingSink Sink, ETracingDisposition& OutDisposition);
 
@@ -151,7 +144,7 @@ private:
 	 */
 	TUniquePtr<std::atomic<uint32>[]> Table;
 	int32 NumTableKeys = 0;
-	std::atomic<uint32> SchemaEpoch = 1;
+	mutable std::atomic<uint32> ErrorTypeTable[NumTracingSinks] = {};
 };
 
 } // UE::Online::Trace

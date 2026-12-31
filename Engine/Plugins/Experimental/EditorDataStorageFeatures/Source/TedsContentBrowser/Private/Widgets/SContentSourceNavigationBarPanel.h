@@ -3,9 +3,11 @@
 
 #pragma once
 
+#include "Algo/Compare.h"
 #include "Containers/Array.h"
 #include "Containers/UnrealString.h"
 #include "DataStorage/Handles.h"
+#include "Internationalization/Text.h"
 #include "Templates/SharedPointer.h"
 #include "Types/SlateEnums.h"
 #include "Widgets/DeclarativeSyntaxSupport.h"
@@ -31,16 +33,37 @@ namespace TedsContentBrowser::Private
 		void Construct(const FArguments& InArgs, const TSharedRef<SNavigableContentView>& InView);
 
 	private:
-		// Returns the paths of the navigable child rows of the path before the last '/' of Text which start with Text
+		// The row, the label and the path of a crumb, and the locations and the names of the entries of the menu of its arrow
+		struct FCrumb
+		{
+			UE::Editor::DataStorage::RowHandle Row = UE::Editor::DataStorage::InvalidRowHandle;
+			FText Label;
+			FString Path;
+			TArray<UE::Editor::DataStorage::RowHandle> ChildLocations;
+			TArray<FString> ChildNames;
+
+			// Returns true if both crumbs show the same label, path and menu entries. A location replaced by a row of the same name shows
+			// the same, and the entries of an open menu go to the location of their path
+			bool ShowsSameAs(const FCrumb& Other) const
+			{
+				return Label.EqualTo(Other.Label) && Path.Equals(Other.Path, ESearchCase::CaseSensitive)
+					&& Algo::Compare(ChildNames, Other.ChildNames, [](const FString& A, const FString& B) { return A.Equals(B, ESearchCase::CaseSensitive); });
+			}
+		};
+
+		// Returns true if one of ChangedItems, the rows of OnItemsChanged of the view, can change a crumb of Crumbs or the menu of its arrow
+		bool CanChangeCrumbs(TConstArrayView<UE::Editor::DataStorage::RowHandle> ChangedItems) const;
+
+		// Returns the paths of GetChildLocations of the path before the last '/' of Text which start with Text
 		TArray<FNavigationBarComboOption> GetPathSuggestions(const FString& Text) const;
 
 		// Returns the paths of the folders of the navigation history, the latest first, for the drop-down of the navigation bar
 		TArray<FNavigationBarComboOption> GetRecentPaths() const;
 
-		// Returns the menu of the arrow after the crumb at Path, with the navigable child rows of the row at Path
+		// Returns the menu of the arrow after the crumb at Path, with GetChildLocations of the row at Path
 		TSharedRef<SWidget> MakeCrumbMenu(const FString& Path) const;
 
-		// Rebuilds the breadcrumb from the current path of the view, one crumb per row
+		// Rebuilds the breadcrumb from the current path of the view, one crumb per row, when a crumb differs from Crumbs
 		void RebuildBreadcrumbs();
 
 		void StartEditingPath();
@@ -48,6 +71,9 @@ namespace TedsContentBrowser::Private
 		TWeakPtr<SNavigableContentView> View;
 
 		TSharedPtr<SContentSourceNavigationBar> NavigationBar;
+
+		// The crumbs of NavigationBar
+		TArray<FCrumb> Crumbs;
 	};
 }
 

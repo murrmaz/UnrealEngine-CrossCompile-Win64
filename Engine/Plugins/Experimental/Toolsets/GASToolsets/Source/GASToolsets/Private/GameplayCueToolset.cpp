@@ -12,6 +12,7 @@
 #include "Engine/BlueprintGeneratedClass.h"
 #include "Factories/BlueprintFactory.h"
 #include "GameplayAbilitiesEditorModule.h"
+#include "GameplayAbilitiesModule.h"
 #include "GameplayCueManager.h"
 #include "GameplayCueNotify_Actor.h"
 #include "GameplayCueNotify_Static.h"
@@ -24,9 +25,11 @@
 #include "Modules/ModuleManager.h"
 #include "Selection.h"
 #include "UObject/CoreRedirects.h"
+#include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectHash.h"
 #include "UObject/UnrealType.h"
 #include "ToolsetRegistry/AssetHelpers.h"
+#include "ToolsetRegistry/ObjectAccess.h"
 #include "ToolsetRegistry/ToolsetLibrary.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(GameplayCueToolset)
@@ -57,17 +60,29 @@ namespace
 		return TagNames;
 	}
 
+	// Raises and returns null if the ability system has not started and cannot be started now.
 	UGameplayCueManager* GetCueManager()
 	{
+		// The first use of the ability system loads its globals class and the cue manager. Later uses only read them.
+		if (!IGameplayAbilitiesModule::Get().IsAbilitySystemGlobalsAvailable() && !UE::IsFindObjectAllowed())
+		{
+			UKismetSystemLibrary::RaiseScriptError(
+				UE::ToolsetRegistry::MakeUnsafeReadError(TEXT("The gameplay cue manager"), TEXT("loaded")));
+			return nullptr;
+		}
 		return UAbilitySystemGlobals::Get().GetGameplayCueManager();
 	}
 
 	// The cue manager's editor cue set indexes the notifies in the project's gameplay cue notify
-	// paths. Raises and returns null if the manager has not built it.
+	// paths. Raises and returns null if the manager is not available or has not built it.
 	const UGameplayCueSet* GetEditorCueSet()
 	{
 		UGameplayCueManager* Manager = GetCueManager();
-		const UGameplayCueSet* CueSet = Manager ? Manager->GetEditorCueSet() : nullptr;
+		if (!Manager)
+		{
+			return nullptr;
+		}
+		const UGameplayCueSet* CueSet = Manager->GetEditorCueSet();
 		if (!CueSet)
 		{
 			UKismetSystemLibrary::RaiseScriptError(TEXT("The gameplay cue editor library is not initialized."));
@@ -134,7 +149,8 @@ namespace
 	// event search finds them (SGameplayCueEditor::BuildEventMap) and counting Blueprints that haven't been saved yet,
 	// the Blueprints or native classes they inherit an event from, and native classes deriving from a registered class.
 	// Events are looked up as IGameplayCueInterface::HandleGameplayCue looks them up: a function, own or inherited, named
-	// after the tag or after the tag with '.' replaced by '_'. Returns false, having raised, if the search is cancelled.
+	// after the tag or after the tag with '.' replaced by '_'. Returns false, having raised, if the search is cancelled
+	// or cannot load Blueprints now.
 	bool FindCueEventHandlers(TConstArrayView<FString> CueTags, const FString& SearchPath, TMap<FName, TArray<FString>>& OutHandlersByTag)
 	{
 		OutHandlersByTag.Reset();
@@ -145,6 +161,14 @@ namespace
 		if (HandlerBaseClasses.IsEmpty())
 		{
 			return true;
+		}
+
+		// The search finds and loads Blueprints, which is fatal during a package save or the object hash lock.
+		if (!UE::IsFindObjectAllowed())
+		{
+			UKismetSystemLibrary::RaiseScriptError(
+				UE::ToolsetRegistry::MakeUnsafeReadError(TEXT("Gameplay cue event handlers"), TEXT("searched for")));
+			return false;
 		}
 
 		// Maps each possible event function name to its cue tags: tags such as "A.B_C" and "A.B.C" share a '_' form, and
@@ -374,7 +398,6 @@ FString UGameplayCueToolset::CreateCueNotifyAsset(
 	UGameplayCueManager* CueManager = GetCueManager();
 	if (!CueManager)
 	{
-		UKismetSystemLibrary::RaiseScriptError(TEXT("The gameplay cue manager is not available."));
 		return FString();
 	}
 	bool bInValidCuePath = false;

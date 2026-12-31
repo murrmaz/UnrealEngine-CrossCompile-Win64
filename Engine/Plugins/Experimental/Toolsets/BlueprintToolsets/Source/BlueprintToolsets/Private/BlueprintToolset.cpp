@@ -2983,6 +2983,12 @@ TArray<FBlueprintNodeInfo> UBlueprintToolset::GetConnectedSubgraph(UEdGraphNode*
 
 FBlueprintNodeInfo UBlueprintToolset::ProbeNodePins(UEdGraph* Graph, TFunctionRef<UEdGraphNode*()> Create)
 {
+	const FString Refusal = UE::BlueprintToolsets::ProbeRefusal(*Graph);
+	if (!Refusal.IsEmpty())
+	{
+		UKismetSystemLibrary::RaiseScriptError(Refusal);
+		return {};
+	}
 	UBlueprint* Blueprint = Graph->GetTypedOuter<UBlueprint>();
 	TOptional<UE::BlueprintToolsets::FBlueprintProbeScope> ProbeScope;
 	if (Blueprint)

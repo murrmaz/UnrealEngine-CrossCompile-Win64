@@ -79,6 +79,7 @@
 #include "Misc/SequencerUtils.h"
 #include "Sections/MovieScene3DTransformSection.h"
 #include "Tracks/MovieScene3DTransformTrack.h"
+#include "Tracks/MovieScenePropertyTrack.h"
 #include "Math/Abstraction/KeyBlendingAbstraction.h"
 #include "Math/Abstraction/KeyBlendingAbstraction.h"
 #include "Tools/EvaluateSequencerTools.h"
@@ -2614,6 +2615,12 @@ static void LocalSetControlRigWorldTransforms(ULevelSequence* LevelSequence,UCon
 			}
 			//this will evaluate at the current frame which we want
 			Snapper.GetControlRigControlTransforms(SequencerPtr.Get(), ControlRig, ControlName, OneFrame, CurrentParentWorldTransform, CurrentControlRigTransform);
+			// Finds the control again, after the evaluations above
+			ControlElement = ControlRig->FindControl(ControlName);
+			if (!ControlElement)
+			{
+				return;
+			}
 
 			const FFrameNumber& FrameNumber = Frames[Index];
 			Context.LocalTime = TickResolution.AsSeconds(FFrameTime(FrameNumber));
@@ -6069,12 +6076,12 @@ void UControlRigSequencerEditorLibrary::SetLocalControlRigTransformNoScale(ULeve
 	if (UE::Private::bIsInteracting)
 	{
 		FControlRigInteractionScope InteractionScope(ControlRig, Control->GetKey());
-		ControlRig->SetControlValue<FRigControlValue::FTransformNoScale_Float>(ControlName, Value, true, Context);
+		ControlRig->SetControlValue<FRigControlValue::FTransformNoScale_Float>(ControlName, Value, true, Context, true, false, true);
 		ControlRig->Evaluate_AnyThread();
 	}
 	else
 	{
-		ControlRig->SetControlValue<FRigControlValue::FTransformNoScale_Float>(ControlName, Value, true, Context);
+		ControlRig->SetControlValue<FRigControlValue::FTransformNoScale_Float>(ControlName, Value, true, Context, true, false, true);
 	}
 }
 
@@ -6118,7 +6125,7 @@ void UControlRigSequencerEditorLibrary::SetLocalControlRigTransformNoScales(ULev
 		}
 		FTransformNoScale Value = Values[Index];
 		Context.LocalTime = TickResolution.AsSeconds(FFrameTime(Frame));
-		ControlRig->SetControlValue<FRigControlValue::FTransformNoScale_Float>(ControlName, Value, true, Context);
+		ControlRig->SetControlValue<FRigControlValue::FTransformNoScale_Float>(ControlName, Value, true, Context, true, false, true);
 	}
 }
 
@@ -6204,12 +6211,12 @@ void UControlRigSequencerEditorLibrary::SetLocalControlRigTransform(ULevelSequen
 	if (UE::Private::bIsInteracting)
 	{
 		FControlRigInteractionScope InteractionScope(ControlRig, Control->GetKey());
-		ControlRig->SetControlValue<FRigControlValue::FTransform_Float>(ControlName, Value, true, Context);
+		ControlRig->SetControlValue<FRigControlValue::FTransform_Float>(ControlName, Value, true, Context, true, false, true);
 		ControlRig->Evaluate_AnyThread();
 	}
 	else
 	{
-		ControlRig->SetControlValue<FRigControlValue::FTransform_Float>(ControlName, Value, true, Context);
+		ControlRig->SetControlValue<FRigControlValue::FTransform_Float>(ControlName, Value, true, Context, true, false, true);
 	}
 }
 
@@ -6253,7 +6260,7 @@ void UControlRigSequencerEditorLibrary::SetLocalControlRigTransforms(ULevelSeque
 		}
 		FTransform Value = Values[Index];
 		Context.LocalTime = TickResolution.AsSeconds(FFrameTime(Frame));
-		ControlRig->SetControlValue<FRigControlValue::FTransform_Float>(ControlName, Value, true, Context);
+		ControlRig->SetControlValue<FRigControlValue::FTransform_Float>(ControlName, Value, true, Context, true, false, true);
 	}
 }
 
@@ -8789,6 +8796,214 @@ bool UControlRigSequencerEditorLibrary::AddSelectedToAnimLayer(int32 Index)
 	}
 	UE::ControlRigEditor::SequencerLibraryScripting::CacheAnimLayerChannelProxies(AnimLayer->GetTypedOuter<UAnimLayers>());
 	return true;
+}
+
+namespace UE::ControlRigEditor::SequencerLibraryScripting
+{
+	/**
+	 * Builds the anim layer items for the given Control Rigs and bindings in the focused sequence, as the selection gathers them
+	 * from the selection: each rig's track and controls, and each bound object with each of its blendable property tracks.
+	 * Raises and returns false when a rig or binding is invalid.
+	 */
+	static bool GatherAnimLayerItems(ISequencer& Sequencer, const TArray<FControlRigAnimLayerControls>& InControls, const TArray<FMovieSceneBindingProxy>& InObjects,
+		TArray<UE::AIE::FControlRigAndControlsAndTrack>& OutControlRigs, TArray<UE::AIE::FObjectAndTrack>& OutObjects, const TCHAR* FunctionName)
+	{
+		ULevelSequence* LevelSequence = Cast<ULevelSequence>(Sequencer.GetFocusedMovieSceneSequence());
+		const UMovieScene* MovieScene = LevelSequence ? LevelSequence->GetMovieScene() : nullptr;
+		if (!MovieScene)
+		{
+			RaiseError(FString::Printf(TEXT("%s: Sequencer is not focused on a level sequence"), FunctionName));
+			return false;
+		}
+
+		for (int32 Index = 0; Index < InControls.Num(); ++Index)
+		{
+			UControlRig* ControlRig = InControls[Index].ControlRig;
+			if (!ControlRig)
+			{
+				RaiseError(FString::Printf(TEXT("%s: The Control Rig at index %d is null"), FunctionName, Index));
+				return false;
+			}
+			if (OutControlRigs.ContainsByPredicate([ControlRig](const UE::AIE::FControlRigAndControlsAndTrack& Item) { return Item.ControlRig == ControlRig; }))
+			{
+				RaiseError(FString::Printf(TEXT("%s: The Control Rig at index %d is repeated"), FunctionName, Index));
+				return false;
+			}
+			UMovieSceneControlRigParameterTrack* Track = FControlRigSequencerHelpers::FindControlRigTrack(LevelSequence, ControlRig);
+			if (!Track)
+			{
+				RaiseError(FString::Printf(TEXT("%s: Control Rig '%s' has no track in the level sequence"), FunctionName, *ControlRig->GetName()));
+				return false;
+			}
+			if (InControls[Index].ControlNames.IsEmpty())
+			{
+				RaiseError(FString::Printf(TEXT("%s: No controls were given for Control Rig '%s'"), FunctionName, *ControlRig->GetName()));
+				return false;
+			}
+			// Resolved names, so redirected names match the rig's controls
+			TArray<FName> ControlNames;
+			for (const FName& ControlName : InControls[Index].ControlNames)
+			{
+				const FRigControlElement* ControlElement = RequireControl(ControlRig, ControlName, FunctionName);
+				if (!ControlElement)
+				{
+					return false;
+				}
+				ControlNames.AddUnique(ControlElement->GetFName());
+			}
+			UE::AIE::FControlRigAndControlsAndTrack& Item = OutControlRigs.AddDefaulted_GetRef();
+			Item.Track = Track;
+			Item.ControlRig = ControlRig;
+			Item.Controls = MoveTemp(ControlNames);
+		}
+
+		if (!LinkedAnimScripting::CheckBindings(LevelSequence, InObjects, FunctionName))
+		{
+			return false;
+		}
+		for (const FMovieSceneBindingProxy& Binding : InObjects)
+		{
+			const FGuid& BindingID = Binding.BindingID;
+			const FString BindingName = MovieScene->GetObjectDisplayName(BindingID).ToString();
+			TArray<UMovieScenePropertyTrack*> Tracks;
+			for (UMovieSceneTrack* Track : MovieScene->FindTracks(UMovieScenePropertyTrack::StaticClass(), BindingID, NAME_None))
+			{
+				UMovieScenePropertyTrack* PropertyTrack = Cast<UMovieScenePropertyTrack>(Track);
+				if (PropertyTrack && PropertyTrack->GetSupportedBlendTypes().Num() > 0)
+				{
+					Tracks.Add(PropertyTrack);
+				}
+			}
+			if (Tracks.IsEmpty())
+			{
+				RaiseError(FString::Printf(TEXT("%s: Binding '%s' has no blendable property track, such as a Transform track"), FunctionName, *BindingName));
+				return false;
+			}
+
+			bool bHasBoundObject = false;
+			for (const TWeakObjectPtr<>& WeakObject : Sequencer.FindObjectsInCurrentSequence(BindingID))
+			{
+				if (UObject* BoundObject = WeakObject.Get())
+				{
+					bHasBoundObject = true;
+					for (UMovieScenePropertyTrack* Track : Tracks)
+					{
+						UE::AIE::FObjectAndTrack& Item = OutObjects.AddDefaulted_GetRef();
+						Item.Track = Track;
+						Item.BoundObject = BoundObject;
+						Item.SequencerGuid = BindingID;
+					}
+				}
+			}
+			if (!bHasBoundObject)
+			{
+				RaiseError(FString::Printf(TEXT("%s: Binding '%s' has no bound object"), FunctionName, *BindingName));
+				return false;
+			}
+		}
+		return true;
+	}
+}
+
+int32 UControlRigSequencerEditorLibrary::AddAnimLayerFromControlsAndObjects(const TArray<FControlRigAnimLayerControls>& Controls, const TArray<FMovieSceneBindingProxy>& Objects)
+{
+	using namespace UE::ControlRigEditor::SequencerLibraryScripting;
+	static const TCHAR* FunctionName = TEXT("AddAnimLayerFromControlsAndObjects");
+	TSharedPtr<ISequencer> SequencerPtr = RequireSequencer(FunctionName);
+	TArray<UE::AIE::FControlRigAndControlsAndTrack> ControlRigItems;
+	TArray<UE::AIE::FObjectAndTrack> ObjectItems;
+	if (!SequencerPtr.IsValid() || !GatherAnimLayerItems(*SequencerPtr, Controls, Objects, ControlRigItems, ObjectItems, FunctionName))
+	{
+		return INDEX_NONE;
+	}
+	UAnimLayers* AnimLayers = RequireAnimLayers(SequencerPtr, true, FunctionName);
+	if (!AnimLayers)
+	{
+		return INDEX_NONE;
+	}
+	const int32 NewIndex = AnimLayers->AddAnimLayer(SequencerPtr.Get(), ControlRigItems, ObjectItems);
+	CacheAnimLayerChannelProxies(AnimLayers);
+	if (NewIndex == INDEX_NONE)
+	{
+		RaiseError(FString::Printf(TEXT("%s: Adding an anim layer failed"), FunctionName));
+	}
+	return NewIndex;
+}
+
+bool UControlRigSequencerEditorLibrary::AddControlsAndObjectsToAnimLayer(int32 Index, const TArray<FControlRigAnimLayerControls>& Controls, const TArray<FMovieSceneBindingProxy>& Objects)
+{
+	using namespace UE::ControlRigEditor::SequencerLibraryScripting;
+	static const TCHAR* FunctionName = TEXT("AddControlsAndObjectsToAnimLayer");
+	TSharedPtr<ISequencer> SequencerPtr;
+	UAnimLayers* AnimLayers = RequireAnimLayers(SequencerPtr, false, FunctionName);
+	if (!AnimLayers || !CheckAnimLayerIndex(AnimLayers, Index, FunctionName))
+	{
+		return false;
+	}
+	UAnimLayer* AnimLayer = AnimLayers->AnimLayers[Index];
+	if (!AnimLayer)
+	{
+		RaiseError(FString::Printf(TEXT("%s: Anim layer %d is null"), FunctionName, Index));
+		return false;
+	}
+	if (Index == 0)
+	{
+		RaiseError(FString::Printf(TEXT("%s: Items cannot be added to the Base layer"), FunctionName));
+		return false;
+	}
+	if (Controls.IsEmpty() && Objects.IsEmpty())
+	{
+		RaiseError(FString::Printf(TEXT("%s: Controls and Objects are both empty"), FunctionName));
+		return false;
+	}
+	TArray<UE::AIE::FControlRigAndControlsAndTrack> ControlRigItems;
+	TArray<UE::AIE::FObjectAndTrack> ObjectItems;
+	if (!GatherAnimLayerItems(*SequencerPtr, Controls, Objects, ControlRigItems, ObjectItems, FunctionName))
+	{
+		return false;
+	}
+
+	// Leaves out controls the layer already has
+	FAnimLayerObjects LayerObjects;
+	AnimLayer->GetAnimLayerObjects(LayerObjects);
+	for (UE::AIE::FControlRigAndControlsAndTrack& Item : ControlRigItems)
+	{
+		for (const FAnimLayerControlRigObject& LayerObject : LayerObjects.ControlRigObjects)
+		{
+			if (LayerObject.ControlRig.Get() == Item.ControlRig)
+			{
+				Item.Controls.RemoveAll([&LayerObject](const FName& ControlName) { return LayerObject.ControlNames.Contains(ControlName); });
+			}
+		}
+	}
+	ControlRigItems.RemoveAll([](const UE::AIE::FControlRigAndControlsAndTrack& Item) { return Item.Controls.IsEmpty(); });
+
+	TArray<UMovieSceneSection*> LayerSections;
+	AnimLayer->GetSections(LayerSections);
+	ObjectItems.RemoveAll([&LayerSections](const UE::AIE::FObjectAndTrack& Item)
+	{
+		return LayerSections.ContainsByPredicate([&Item](const UMovieSceneSection* Section)
+		{
+			return Section && Section->GetTypedOuter<UMovieSceneTrack>() == Item.Track;
+		});
+	});
+	if (ControlRigItems.IsEmpty() && ObjectItems.IsEmpty())
+	{
+		return false;
+	}
+	const bool bAdded = AnimLayer->AddControlsAndObjects(SequencerPtr.Get(), ControlRigItems, ObjectItems);
+	CacheAnimLayerChannelProxies(AnimLayers);
+	return bAdded;
+}
+
+TArray<UMovieSceneSection*> UControlRigSequencerEditorLibrary::GetAnimLayerSections(int32 Index)
+{
+	TArray<UMovieSceneSection*> Sections;
+	if (const UAnimLayer* AnimLayer = UE::ControlRigEditor::SequencerLibraryScripting::RequireAnimLayer(Index, TEXT("GetAnimLayerSections")))
+	{
+		AnimLayer->GetSections(Sections);
+	}
+	return Sections;
 }
 
 bool UControlRigSequencerEditorLibrary::RemoveSelectedFromAnimLayer(int32 Index)

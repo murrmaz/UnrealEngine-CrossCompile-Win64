@@ -50,7 +50,7 @@ namespace
 		{
 			for (const FSpanSnapshot& Snapshot : Snapshots)
 			{
-				LastEpoch = Snapshot.ForkEpoch;
+				LastEpoch = Snapshot.ProcessEpoch;
 			}
 			NumReceived += Snapshots.Num();
 		}
@@ -87,6 +87,11 @@ struct FTracingVisibilityTestAccess
 	{
 		return Visibility.WarnedDrainBits.load(std::memory_order_relaxed);
 	}
+
+	static void WarnFirstDrops(FTracingVisibility& Visibility, const FTracingCounterTotals& Totals)
+	{
+		Visibility.WarnFirstDrops(Totals);
+	}
 };
 
 TEST_CASE("Fork - the first-drop latches a child's handler resets are atomic, since a drain a timed-out stop abandoned may still set them", "[OnlineTracing][Fork]")
@@ -102,6 +107,135 @@ TEST_CASE("Fork - the first-drop latches a child's handler resets are atomic, si
 	CHECK(FTracingVisibilityTestAccess::GetDrainLatch(Visibility) == 0);
 }
 
+TEST_CASE("Fork - a child warns first_drop for its own first drop of a cause, never for the count it carries from its parent", "[OnlineTracing][Fork][Counters]")
+{
+	TestUtils::FScopedPoolProvider Provider(/*MaxLiveSpans*/ 1);
+	TestUtils::FScopedWarningCapture Warnings;
+	const auto DropOne = []()
+	{
+		FOwnedSpan Held = StartSpan(OnlineTracingTestScope, "Fork.Held", { .Parent = FSpanParent::Root() });
+		StartSpan(OnlineTracingTestScope, "Fork.Dropped", { .Parent = FSpanParent::Root() }).End();
+	};
+	DropOne();
+	Provider.Pump();
+	CHECK(Warnings.CountLinesWith(TEXT("[Visibility][first_drop] Cause=[PoolFull], Count=[1]")) == 1);
+	FTracingProviderTestAccess::HandleForkedChild(Provider.Get(), /*ChildIndex*/ 1);
+	Provider.Pump();
+	CHECK(Warnings.CountLinesWith(TEXT("[Visibility][first_drop]")) == 1);
+	DropOne();
+	Provider.Pump();
+	CHECK(Warnings.CountLinesWith(TEXT("[Visibility][first_drop] Cause=[PoolFull], Count=[2]")) == 1);
+	CHECK(Warnings.CountLinesWith(TEXT("[Visibility][first_drop]")) == 2);
+}
+
+TEST_CASE("Fork - a child warns first_drop for a drain counter only past the count it carries from its parent", "[OnlineTracing][Fork][Counters]")
+{
+	TestUtils::FScopedPoolProvider Provider;
+	FTracingVisibility& Visibility = FTracingProviderTestAccess::GetVisibility(Provider.Get());
+	TestUtils::FScopedWarningCapture Warnings;
+	FTracingCounterTotals Totals;
+	Totals.DrainCounts[static_cast<int32>(ETracingDrainCounter::DroppedAttributes)] = 3;
+	Visibility.HandleForkedChild(Totals);
+	FTracingVisibilityTestAccess::WarnFirstDrops(Visibility, Totals);
+	CHECK(Warnings.CountLinesWith(TEXT("[Visibility][first_drop]")) == 0);
+	Totals.DrainCounts[static_cast<int32>(ETracingDrainCounter::DroppedAttributes)] = 4;
+	FTracingVisibilityTestAccess::WarnFirstDrops(Visibility, Totals);
+	CHECK(Warnings.CountLinesWith(TEXT("[Visibility][first_drop] Cause=[DroppedAttributes], Count=[4]")) == 1);
+	CHECK(Warnings.CountLinesWith(TEXT("[Visibility][first_drop]")) == 1);
+}
+
+TEST_CASE("Fork - a fake fork's child draws a new instance id, as a real fork's does", "[OnlineTracing][Fork]")
+{
+	TestUtils::FScopedTracingInstall Install;
+	Install.StartupWithTestScope();
+	FTracingProvider& Provider = Install.GetInstalledProvider();
+	const FTracingResource* Effective = FTracingProviderTestAccess::GetEffectiveResource(Provider);
+	REQUIRE(Effective != nullptr);
+	const FString* const ParentId = Effective->Find(ANSITEXTVIEW("service.instance.id"));
+	REQUIRE(ParentId != nullptr);
+	const FString Parent = *ParentId;
+	FTracingProviderTestAccess::HandleForkedChild(Provider, /*ChildIndex*/ 1, ETracingForkedChild::ContinuesParent);
+	Effective = FTracingProviderTestAccess::GetEffectiveResource(Provider);
+	REQUIRE(Effective != nullptr);
+	const FString* const ChildId = Effective->Find(ANSITEXTVIEW("service.instance.id"));
+	REQUIRE(ChildId != nullptr);
+	CHECK(*ChildId != Parent);
+}
+
+TEST_CASE("Fork - a test's fork is a real fork's unless asked; asked, a child in the process that prepared the fork is a fake fork's, and one in another process a real fork's", "[OnlineTracing][Fork]")
+{
+	TestUtils::FScopedPoolProvider Provider;
+	FTracingProviderTestAccess::PrepareForFork(Provider.Get());
+	CHECK(FTracingProviderTestAccess::GetForkedChild(Provider.Get()) == ETracingForkedChild::CopyOfParent);
+	FTracingProviderTestAccess::SetDetectForkedChild(Provider.Get(), true);
+	CHECK(FTracingProviderTestAccess::GetForkedChild(Provider.Get()) == ETracingForkedChild::ContinuesParent);
+	FTracingProviderTestAccess::SetPreForkProcessId(Provider.Get(), FPlatformProcess::GetCurrentProcessId() + 1);
+	CHECK(FTracingProviderTestAccess::GetForkedChild(Provider.Get()) == ETracingForkedChild::CopyOfParent);
+}
+
+TEST_CASE("Fork - a child of a fork prepared with -WaitAndForkSkipFork is a real fork's, though it runs in the process that prepared it", "[OnlineTracing][Fork]")
+{
+	TestUtils::FScopedPoolProvider Provider;
+	FTracingProviderTestAccess::SetDetectForkedChild(Provider.Get(), true);
+	FTracingProviderTestAccess::PrepareForFork(Provider.Get());
+	// Whatever this process was launched with.
+	FTracingProviderTestAccess::SetPreForkSkipsFork(Provider.Get(), false);
+	REQUIRE(FTracingProviderTestAccess::GetForkedChild(Provider.Get()) == ETracingForkedChild::ContinuesParent);
+	FTracingProviderTestAccess::SetPreForkSkipsFork(Provider.Get(), true);
+	CHECK(FTracingProviderTestAccess::GetForkedChild(Provider.Get()) == ETracingForkedChild::CopyOfParent);
+}
+
+TEST_CASE("Fork - a fake fork's child keeps its epoch, its spans in flight and its first-drop latches", "[OnlineTracing][Fork]")
+{
+	TestUtils::FScopedPoolProvider Provider(/*MaxLiveSpans*/ 2);
+	TestUtils::FScopedWarningCapture Warnings;
+	FSpanPool& Pool = FTracingProviderTestAccess::GetPool(Provider.Get());
+	FEpochSink Sink;
+	TestUtils::FScopedSnapshotSink SinkRegistration(Pool, Sink);
+	FOwnedSpan InFlight = StartSpan(OnlineTracingTestScope, "Fork.InFlight", { .Parent = FSpanParent::Root() });
+	REQUIRE(InFlight.IsRecording());
+	const auto DropOne = []()
+	{
+		FOwnedSpan Held = StartSpan(OnlineTracingTestScope, "Fork.Held", { .Parent = FSpanParent::Root() });
+		StartSpan(OnlineTracingTestScope, "Fork.Dropped", { .Parent = FSpanParent::Root() }).End();
+	};
+	DropOne();
+	Provider.Pump();
+	REQUIRE(Warnings.CountLinesWith(TEXT("[Visibility][first_drop]")) == 1);
+	Sink.NumReceived = 0;
+
+	FTracingProviderTestAccess::HandleForkedChild(Provider.Get(), /*ChildIndex*/ 1, ETracingForkedChild::ContinuesParent);
+	CHECK(Pool.GetProcessEpoch() == 0);
+	InFlight.End();
+	DropOne();
+	Provider.Pump();
+	CHECK(Sink.NumReceived == 2);
+	CHECK(Sink.LastEpoch == 0);
+	CHECK(Pool.GetNumDiscardedAfterFork() == 0);
+	CHECK(Warnings.CountLinesWith(TEXT("[Visibility][first_drop]")) == 1);
+}
+
+TEST_CASE("Fork - a fake fork's child shares its parent's process, so its volume caps keep the tokens the parent took", "[OnlineTracing][Fork][Decision]")
+{
+	TestUtils::FSettableClock Clock;
+	TestUtils::FFixedSampler Sampler(true);
+	TestUtils::FScopedPoolProvider Provider([&Clock, &Sampler](FTracingProviderConfig& Config)
+	{
+		Config.Clock = &Clock;
+		Config.Sampler = &Sampler;
+		Config.Boot.MaxSampledRootsPerSecond = 1;
+	});
+	const auto TakesToken = []()
+	{
+		return StartSpan(OnlineTracingTestScope, "Fork.SampledRoot", { .Parent = FSpanParent::Root() }).IsSampled();
+	};
+	CHECK(TakesToken());
+	CHECK_FALSE(TakesToken());
+	FTracingProviderTestAccess::PrepareForFork(Provider.Get());
+	FTracingProviderTestAccess::HandleForkedChild(Provider.Get(), /*ChildIndex*/ 3, ETracingForkedChild::ContinuesParent);
+	CHECK_FALSE(TakesToken());
+	Provider.Pump();
+}
 TEST_CASE("Fork - the installer listens for the fork from install, and stops at shutdown", "[OnlineTracing][Fork]")
 {
 	TestUtils::FScopedTracingInstall Install;
@@ -447,7 +581,7 @@ TEST_CASE("Fork - the backlog's free discards spans claimed before the fork as t
 	CHECK(Provider.GetPool().GetNumBacklogFreed() == 0);
 }
 
-TEST_CASE("Fork - a child claims counter blocks afresh past the parent's, warns for itself, and its payload carries its process epoch", "[OnlineTracing][Fork][Counters][Threads]")
+TEST_CASE("Fork - a child's threads keep their counter blocks and a new thread claims past them; the child warns for itself, and its payload carries its process epoch", "[OnlineTracing][Fork][Counters][Threads]")
 {
 	if (!FPlatformProcess::SupportsMultithreading())
 	{
@@ -479,16 +613,17 @@ TEST_CASE("Fork - a child claims counter blocks afresh past the parent's, warns 
 	const uint32 ParentEpoch = Pool.GetProcessEpoch();
 
 	FTracingInstallerTestAccess::PostFork(Install.Installer, EForkProcessRole::Child);
-	// The forking thread and the child's next thread claim afresh, past the parent's three claims: a fake fork runs the
-	// child's handlers with the parent's threads alive, so no block may go to two of them.
+	// The forking thread keeps its block, and the child's next thread claims past the parent's three claims: a fake
+	// fork runs the child's handlers with the parent's threads alive, so no block may go to two of them.
 	CHECK(ParentBlock == Blocks);
-	CHECK(reinterpret_cast<const uint8*>(&Counters.GetThreadBlock()) == Blocks + 3 * sizeof(FTracingCounterBlock));
+	CHECK(reinterpret_cast<const uint8*>(&Counters.GetThreadBlock()) == ParentBlock);
 	const uint8* ChildThreadBlock = nullptr;
 	{
 		TestUtils::FJoinedThread Claimer([&Counters, &ChildThreadBlock]() { ChildThreadBlock = reinterpret_cast<const uint8*>(&Counters.GetThreadBlock()); });
 		Claimer.Join();
 	}
-	CHECK(ChildThreadBlock == Blocks + 4 * sizeof(FTracingCounterBlock));
+	CHECK(ChildThreadBlock == Blocks + 3 * sizeof(FTracingCounterBlock));
+	CHECK(Provider.GetCounterTotals().NumOverflowThreads == 0);
 	// The child warns for itself; its cumulative counts start from its parent's.
 	DropOne();
 	Install.Pump();

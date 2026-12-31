@@ -19,6 +19,8 @@ public class WidgetFinderTests : ModuleRules
 			"Engine",
 			"InputCore",
 			"Json",
+			// The live state tests end a loading screen.
+			"MoviePlayer",
 			"Slate",
 			"SlateCore",
 			"WidgetFinder",

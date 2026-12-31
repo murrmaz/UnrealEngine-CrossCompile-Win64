@@ -37,7 +37,7 @@ namespace
 
 SIZE_T FTracingLogExporter::GetBytes(const FTracingBootConfig& Boot, const int32 NumScopeIds)
 {
-	// As the constructor allocates, so the bytes are what the allocator reserves.
+	// As the constructor allocates, rounded as FMemory::QuantizeSize rounds.
 	return GetTracingArrayBytes<ANSICHAR>(GetTracingRecordBufferBytes(Boot)) + GetTracingArrayBytes<uint8>(FPackedSpanLayout(Boot).GetEntryBytes())
 		+ GetTracingArrayBytes<uint8>(NumScopeIds + 1);
 }
@@ -55,7 +55,8 @@ FTracingLogExporter::FTracingLogExporter(const FTracingBootConfig& Boot, FTraceN
 	Buffer.SetNumZeroed(GetTracingRecordBufferBytes(Boot));
 	Entry.SetNumZeroed(Layout.GetEntryBytes());
 	Subscriptions.SetNumZeroed(Counters.GetNumScopeIds() + 1);
-	// Before any span: a scope the full partition gave no id is never exported.
+	// Before any span: a scope the full partition gave no id is never exported. Each name is already respelled as its
+	// declared scope; a scope declared later in another case is a second scope and needs its own id.
 	int32 NumRefused = 0;
 	for (const FString& Scope : Subscribed)
 	{
@@ -64,7 +65,7 @@ FTracingLogExporter::FTracingLogExporter(const FTracingBootConfig& Boot, FTraceN
 	}
 	if (NumRefused > 0)
 	{
-		// The registry's own Warning for the full partition is the one this raises.
+		// The registry has already warned that the partition is full.
 		UE_ONLINE_TRACE_LOGEXPORTER_LOGFMT(Log, "subscribed_scope_names_refused", "NumSubscribed=[{num_subscribed}], NumRefused=[{num_refused}]",
 			Subscribed.Num(), NumRefused);
 	}
@@ -105,6 +106,11 @@ void FTracingLogExporter::ReceiveSnapshots(const TConstArrayView<FSpanSnapshot> 
 	FTracingNetModeCache NetModes(CopyNetModes);
 	for (const FSpanSnapshot& Snapshot : Snapshots)
 	{
+		// Again per record, so a record the category drops is not counted.
+		if (!UE_LOG_ACTIVE(LogOnlineTracing, Verbose))
+		{
+			return;
+		}
 		if (!IsSubscribed(Snapshot.Scope))
 		{
 			continue;
@@ -124,9 +130,8 @@ void FTracingLogExporter::ReceiveSnapshots(const TConstArrayView<FSpanSnapshot> 
 			UE_ONLINE_TRACE_LOGEXPORTER_CLOGFMT(MarkLogRecordWritten(bWritten), Verbose, "span_record", "trace_id={trace_id} span_id={span_id} {record}", Ids.GetTraceId(), Ids.GetSpanId(),
 				FAnsiStringView(Buffer.GetData(), Len));
 		}
-		// Its values may hold personal data. A cut record's first attempt wrote to the buffer's end, so all of it is
-		// zeroed.
-		FMemory::Memzero(Buffer.GetData(), Outcome.bCut ? Buffer.Num() : Len);
+		// Its values may hold personal data; a cut already zeroed the rest of the buffer.
+		FMemory::Memzero(Buffer.GetData(), Len);
 		FMemory::Memzero(Entry.GetData(), Entry.Num());
 		if (!bWritten)
 		{
@@ -139,7 +144,7 @@ void FTracingLogExporter::ReceiveSnapshots(const TConstArrayView<FSpanSnapshot> 
 		if (Outcome.bCut)
 		{
 			Counters.AddDrain(ETracingDrainCounter::LogRecordsCut);
-			++SummaryCut;
+			++SummaryRecordsCut;
 		}
 	}
 }
@@ -152,7 +157,8 @@ void FTracingLogExporter::WriteResourceRecord()
 		return;
 	}
 	const FTracingResource* const Resource = GetResource ? GetResource() : nullptr;
-	if (!Resource)
+	// Verbose is read once: a record it lets through is written and counted, one it keeps out stays pending.
+	if (!Resource || !UE_LOG_ACTIVE(LogOnlineTracing, Verbose))
 	{
 		bResourcePending.store(true, std::memory_order_release);
 		return;
@@ -164,8 +170,7 @@ void FTracingLogExporter::WriteResourceRecord()
 	{
 		UE_ONLINE_TRACE_LOGEXPORTER_CLOGFMT(MarkLogRecordWritten(bWritten), Verbose, "resource_record", "{record}", FAnsiStringView(Buffer.GetData(), Len));
 	}
-	// As for a span: a cut record's first attempt wrote to the buffer's end.
-	FMemory::Memzero(Buffer.GetData(), Outcome.bCut ? Buffer.Num() : Len);
+	FMemory::Memzero(Buffer.GetData(), Len);
 	if (!bWritten)
 	{
 		// Verbose went off meanwhile: it is written at the next Verbose drain.
@@ -174,11 +179,12 @@ void FTracingLogExporter::WriteResourceRecord()
 	}
 	Counters.AddDrain(ETracingDrainCounter::LogResourceRecords);
 	Counters.AddDrain(ETracingDrainCounter::LogRecordBytes, static_cast<uint64>(Len));
+	++SummaryResources;
 	SummaryBytes += static_cast<uint64>(Len);
 	if (Outcome.bCut)
 	{
 		Counters.AddDrain(ETracingDrainCounter::LogRecordsCut);
-		++SummaryCut;
+		++SummaryRecordsCut;
 	}
 }
 
@@ -188,12 +194,14 @@ void FTracingLogExporter::AfterDrain(const bool bWindowClosed)
 	{
 		WriteResourceRecord();
 	}
-	if (bWindowClosed && (SummarySpans > 0 || SummaryBytes > 0))
+	if (bWindowClosed && (SummarySpans > 0 || SummaryResources > 0))
 	{
-		UE_ONLINE_TRACE_LOGEXPORTER_LOGFMT(Log, "summary", "Spans=[{spans}], Bytes=[{bytes}], Cut=[{cut}]", SummarySpans, SummaryBytes, SummaryCut);
+		UE_ONLINE_TRACE_LOGEXPORTER_LOGFMT(Log, "summary", "Spans=[{spans}], Resources=[{resources}], Bytes=[{bytes}], RecordsCut=[{records_cut}]", SummarySpans,
+			SummaryResources, SummaryBytes, SummaryRecordsCut);
 		SummarySpans = 0;
 		SummaryBytes = 0;
-		SummaryCut = 0;
+		SummaryRecordsCut = 0;
+		SummaryResources = 0;
 	}
 }
 

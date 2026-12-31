@@ -21,6 +21,7 @@ enum class ETracingArrayAllocation : uint8
 
 // The first grow below is TArray's only while its first allocation takes no slack beyond the allocator's quantum.
 static_assert(CONTAINER_INITIAL_ALLOC_ZERO_SLACK, "GetTracingArrayBytes models a first allocation with no slack.");
+static_assert(!UE_ENABLE_ARRAY_SLACK_TRACKING, "GetTracingArrayBytes models allocations with no tracking header.");
 
 /**
  * The bytes FMemory::QuantizeSize gives a TArray's first allocation of Num elements, tail included, which

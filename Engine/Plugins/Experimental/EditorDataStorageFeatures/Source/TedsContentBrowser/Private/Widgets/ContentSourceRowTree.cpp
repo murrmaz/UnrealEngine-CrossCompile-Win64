@@ -176,6 +176,23 @@ namespace TedsContentBrowser::Private
 		return Rows;
 	}
 
+	RowHandle FContentSourceRowTree::PickListedRow(TConstArrayView<RowHandle> Rows, const TFunction<bool(RowHandle)>& ExcludedItems,
+		const FQueryDescription& Query) const
+	{
+		for (const bool bIsExtraItem : { false, true })
+		{
+			for (const RowHandle Row : Rows)
+			{
+				const bool bIsListed = IsListedInFolder(Row) && !(ExcludedItems && ExcludedItems(Row)) && IsShownByQuery(Row, Query);
+				if (bIsListed && (Storage.GetRelationObject(Hierarchy.NavigationHierarchy, Row) == InvalidRowHandle) == bIsExtraItem)
+				{
+					return Row;
+				}
+			}
+		}
+		return InvalidRowHandle;
+	}
+
 	TMap<RowHandle, RowHandle> FContentSourceRowTree::FindExtraItemLocationsOnPaths(TConstArrayView<FString> Keys) const
 	{
 		TMap<RowHandle, RowHandle> Locations;

@@ -25,6 +25,7 @@ class UMovieSceneControlRigParameterSection;
 struct FMovieSceneFloatChannel;
 class IPropertyHandle;
 namespace UE::Sequencer { class FOutlinerSelection; }
+namespace UE::AIE { struct FControlRigAndControlsAndTrack; struct FObjectAndTrack; }
 
 USTRUCT(BlueprintType)
 struct FMergeAnimLayerSettings
@@ -346,6 +347,12 @@ public:
 	bool AddSelectedInSequencer();
 
 	/**
+	 * Add the given controls and objects to this layer, as AddSelectedInSequencer does for the selection.
+	 * @return True if anything was added, false if everything was already in the layer
+	 */
+	bool AddControlsAndObjects(ISequencer* InSequencer, const TArray<UE::AIE::FControlRigAndControlsAndTrack>& InControlRigs, const TArray<UE::AIE::FObjectAndTrack>& InObjects);
+
+	/**
 	 * Remove the controls and objects selected in Sequencer from this layer. The layer is deleted if it becomes empty.
 	 * Raises a script error if no level sequence is open in Sequencer, if this is the Base layer, or if nothing is selected.
 	 * @return True if anything was removed, false if nothing selected was in the layer
@@ -443,6 +450,8 @@ public:
 	//the items are duplicated into a new Override layer and only their keys are removed from the Base Layer.
 	int32 ExtractSelectedObjects(ISequencer* InSequencer, int32 Index);
 	int32 AddAnimLayerFromSelection(ISequencer* InSequencer);
+	//Add a layer holding the given controls and objects, as AddAnimLayerFromSelection does for the selection; with none, an empty layer.
+	int32 AddAnimLayer(ISequencer* InSequencer, const TArray<UE::AIE::FControlRigAndControlsAndTrack>& InControlRigs, const TArray<UE::AIE::FObjectAndTrack>& InObjects);
 
 	//Create anim layers from the rows of the selected tracks; first Absolute section goes to the Base Layer and same-named rows share a layer.
 	//If bAddToExistingLayers is unset, shows dialogs for errors and name conflicts; if set, uses it for conflicts and logs errors instead.
@@ -494,7 +503,7 @@ public:
 	void SetUpBaseLayerSections();
 
 	static void SetUpSectionDefaults(ISequencer* SequencerPtr, UAnimLayer* Layer, UMovieSceneTrack* InTrack, UMovieSceneSection* InSection, FMovieSceneFloatChannel* FloatChannel);
-	static void SetUpControlRigSection(UMovieSceneControlRigParameterSection* InSection, TArray<FName>& ControlNames);
+	static void SetUpControlRigSection(UMovieSceneControlRigParameterSection* InSection, const TArray<FName>& ControlNames);
 
 	/**
 	 * Merge the per-control values of Section into BaseSection over Range, respecting control and transform masks.

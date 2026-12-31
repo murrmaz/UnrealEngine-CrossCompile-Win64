@@ -5,6 +5,7 @@
 
 #include "ContentBrowserItemWidgetFactory.h"
 #include "ContentBrowserItemWidgets.h"
+#include "ContentBrowserNewItem.h"
 #include "ContentSourceCollections.h"
 #include "ContentSourceFavorites.h"
 #include "TedsTableViewerUtils.h"
@@ -72,7 +73,7 @@ void UNavigationTreeRowWidgetFactory::RegisterWidgetConstructors(UE::Editor::Dat
 
 namespace TedsContentBrowser::Private::NavigationTreeRow
 {
-	// Returns the collection named in a collection row, also a collection not created yet, which the name box shows and checks
+	// Returns the collection named in a collection row, also a new collection not created yet
 	TOptional<FCollectionRef> FindNamedCollection(const UE::Editor::DataStorage::ICoreProvider& DataStorage, UE::Editor::DataStorage::RowHandle Row)
 	{
 		const FSourcesTreeCollectionColumn* Collection = DataStorage.IsRowAvailable(Row) ? DataStorage.GetColumn<FSourcesTreeCollectionColumn>(Row) : nullptr;
@@ -298,11 +299,12 @@ TSharedPtr<SWidget> FNavigationTreeRowWidgetConstructor::CreateWidget(
 						ViewParamsColumn ? ViewParamsColumn->NavigableRowColor : FSlateColor::UseForeground())
 				]
 			]
+			// The name fills the row, so an inline rename fits the width of the tree
 			+ SHorizontalBox::Slot()
-			.AutoWidth()
+			.FillWidth(1.f)
 			.VAlign(VAlign_Center)
 			[
-				Label ? Label.ToSharedRef() : SNullWidget::NullWidget
+				TedsContentBrowser::Private::MakeInlineRenameLabel(DataStorage, TableViewerRow, TargetRow, Label ? Label.ToSharedRef() : SNullWidget::NullWidget)
 			];
 	}
 
@@ -346,11 +348,12 @@ TSharedPtr<SWidget> FNavigationTreeRowWidgetConstructor::CreateWidget(
 			})
 			.ColorAndOpacity(TargetRowBinder.BindData(&FSlateColorColumn::Color, FolderColor))
 		]
+		// The name fills the row, so an inline rename fits the width of the tree
 		+ SHorizontalBox::Slot()
-		.AutoWidth()
+		.FillWidth(1.f)
 		.VAlign(VAlign_Center)
 		[
-			Label ? Label.ToSharedRef() : SNullWidget::NullWidget
+			TedsContentBrowser::Private::MakeInlineRenameLabel(DataStorage, TableViewerRow, TargetRow, Label ? Label.ToSharedRef() : SNullWidget::NullWidget)
 		];
 }
 

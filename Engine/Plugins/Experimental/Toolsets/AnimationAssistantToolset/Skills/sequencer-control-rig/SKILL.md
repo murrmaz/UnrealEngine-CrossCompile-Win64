@@ -264,6 +264,11 @@ layer to move it). Set applies only the changed fields, in one undo step.
 AddSelectedToAnimLayer(index) / RemoveSelectedFromAnimLayer(index) change a
 layer's controls (a layer left empty is deleted); SelectAnimLayerObjects(index)
 selects them; SelectAnimLayerWeightChannel(index) selects its weight channels.
+AddAnimLayerFromControlsAndObjects(controls, objects) and
+AddControlsAndObjectsToAnimLayer(index, controls, objects) do the same without
+the selection: controls is a list of ControlRigAnimLayerControls (control_rig,
+control_names), objects a list of bindings; Base (0) can't be added to.
+GetAnimLayerSections(index) returns the sections that make up a layer.
 MergeAnimLayersWithSettings keeps the evaluated result (including override
 weights); AdjustmentBlendAnimLayer keeps the base's holds and moves the layer's
 change onto the frames where the base moves.

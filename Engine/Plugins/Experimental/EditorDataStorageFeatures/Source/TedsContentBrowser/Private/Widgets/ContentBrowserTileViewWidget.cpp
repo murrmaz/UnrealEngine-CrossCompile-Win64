@@ -19,6 +19,7 @@
 #include "Columns/SlateDelegateColumns.h"
 #include "ContentBrowserItemWidgetFactory.h"
 #include "ContentBrowserItemWidgets.h"
+#include "ContentBrowserNewItem.h"
 #include "NavigableContentViewPanels.h"
 #include "SNavigableContentView.h"
 #include "ContentSources/Columns/ContentSourcesColumns.h"
@@ -317,14 +318,22 @@ TSharedRef<SWidget> FContentBrowserTileViewWidgetConstructor::MakeTileContent(
 						SNew(SBorder)
 						.Padding(4.f, 2.f)
 						.BorderImage(FAppStyle::GetBrush("ContentBrowser.AssetTileItem.TinyFolderTextBorder"))
-						.Visibility(ParentWidgetRowBinder.BindData(&FThumbnailSizeColumn_Experimental::ThumbnailSize, [bIsAsset, IsThumbnailGeneric] (EThumbnailSize InThumbnailSize)
+						.Visibility(ParentWidgetRowBinder.BindData(&FThumbnailSizeColumn_Experimental::ThumbnailSize,
+							[DataStorage, ParentWidgetRowHandle, TargetRow, bIsAsset, IsThumbnailGeneric] (EThumbnailSize InThumbnailSize)
 						{
-							// The size first, as IsThumbnailGeneric looks up the asset of the row
-							const bool bShowsName = InThumbnailSize == EThumbnailSize::Tiny && (!bIsAsset || (IsThumbnailGeneric && IsThumbnailGeneric()));
+							// The size first, as IsThumbnailGeneric looks up the asset of the row. A tiny tile with a rendered image shows no
+							// name, but shows its inline rename
+							const bool bShowsName = InThumbnailSize == EThumbnailSize::Tiny && (!bIsAsset || (IsThumbnailGeneric && IsThumbnailGeneric())
+								|| TedsContentBrowser::Private::FindInlineRename(*DataStorage, ParentWidgetRowHandle, TargetRow));
 							return bShowsName ? EVisibility::Visible : EVisibility::Collapsed;
 						}))
 						[
-							TinyFolderLabel ? TinyFolderLabel.ToSharedRef() : SNullWidget::NullWidget
+							TedsContentBrowser::Private::MakeInlineRenameLabel(DataStorage, ParentWidgetRowHandle, TargetRow,
+								TinyFolderLabel ? TinyFolderLabel.ToSharedRef() : SNullWidget::NullWidget,
+								ParentWidgetRowBinder.BindData(&FThumbnailSizeColumn_Experimental::ThumbnailSize, [](EThumbnailSize InThumbnailSize)
+								{
+									return InThumbnailSize == EThumbnailSize::Tiny;
+								}))
 						]
 					]
 
@@ -360,7 +369,12 @@ TSharedRef<SWidget> FContentBrowserTileViewWidgetConstructor::MakeTileContent(
 								SNew(SBox)
 								.HAlign(bHasAssetLayout ? HAlign_Fill : HAlign_Center)
 								[
-									NameAreaLabel ? NameAreaLabel.ToSharedRef() : SNullWidget::NullWidget
+									TedsContentBrowser::Private::MakeInlineRenameLabel(DataStorage, ParentWidgetRowHandle, TargetRow,
+										NameAreaLabel ? NameAreaLabel.ToSharedRef() : SNullWidget::NullWidget,
+										ParentWidgetRowBinder.BindData(&FThumbnailSizeColumn_Experimental::ThumbnailSize, [](EThumbnailSize InThumbnailSize)
+										{
+											return InThumbnailSize != EThumbnailSize::Tiny;
+										}))
 								]
 							]
 						]

@@ -7,6 +7,7 @@
 #include "Containers/UnrealString.h"
 #include "LogTestUtils.h"
 #include "Logging/StructuredLog.h"
+#include "Misc/ScopeExit.h"
 #include "Online/Trace/OnlineTracing.h"
 #include "Online/Trace/OnlineTracingLog.h"
 #include "Online/Trace/TraceProvider.h"
@@ -139,6 +140,10 @@ TEST_CASE("Benchmark - call sites in a disabled scope against an empty loop", "[
 	REQUIRE(Inputs.Span.IsSampled());
 	REQUIRE_FALSE(Inputs.Span.IsRecording());
 	GSiteInputs = &Inputs;
+	ON_SCOPE_EXIT
+	{
+		GSiteInputs = nullptr;
+	};
 	GetMeasuredMeans().Reset();
 
 	BENCHMARK_ADVANCED("empty loop")(Catch::Benchmark::Chronometer Meter)

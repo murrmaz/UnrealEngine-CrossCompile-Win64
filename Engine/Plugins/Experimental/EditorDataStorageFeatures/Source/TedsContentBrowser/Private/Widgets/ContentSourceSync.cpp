@@ -34,10 +34,10 @@ namespace TedsContentBrowser::Private
 		{
 			return;
 		}
-		// BrowseToRow opens a folder, or selects an item in its folder. A view with no hierarchy has no folders
+		// BrowseToRows opens a folder, or selects an item in its folder. A view with no hierarchy has no folders
 		if (Rows.Num() == 1 && View.GetHierarchy().IsSet())
 		{
-			View.BrowseToRow(Rows[0]);
+			View.BrowseToRows(Rows);
 			return;
 		}
 		if (View.GetHierarchy().IsSet())
@@ -50,7 +50,7 @@ namespace TedsContentBrowser::Private
 				{
 					continue;
 				}
-				View.BrowseToRow(View.GetParentRow(Row));
+				View.BrowseToRows({ View.GetParentRow(Row) });
 				if (!View.GetActiveCollection().IsSet())
 				{
 					break;

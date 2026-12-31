@@ -12,6 +12,7 @@
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "EdGraphSchema_Niagara.h"
 #include "NiagaraClipboard.h"
+#include "NiagaraEditorCommon.h"
 #include "NiagaraConstants.h"
 #include "NiagaraEditorSettings.h"
 #include "NiagaraEmitterHandle.h"
@@ -22,6 +23,9 @@
 #include "ViewModels/NiagaraScriptGraphViewModel.h"
 #include "NiagaraStackEditorData.h"
 #include "ScopedTransaction.h"
+#include "UObject/IsSavingPackageIgnoreScope.h"
+#include "UObject/GarbageCollection.h"
+#include "UObject/UObjectGlobals.h"
 #include "Config/NiagaraEditorConfig.h"
 #include "DragAndDrop/AssetDragDropOp.h"
 #include "Framework/Notifications/NotificationManager.h"
@@ -900,7 +904,18 @@ void UNiagaraStackScriptItemGroup::RefreshIssues(TArray<FStackIssue>& NewIssues)
 			// The factor ensures this, but older assets may not have it or it may have been removed accidentally.
 			// For now, treat this as an error and allow them to resolve.
 			const FAssetRegistryModule& AssetRegistryModule = FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry"));
-			const FAssetData ModuleScriptAsset = AssetRegistryModule.Get().GetAssetByObjectPath(GetDefault<UNiagaraEditorSettings>()->RequiredSystemUpdateScript);
+			FAssetData ModuleScriptAsset;
+			if (IsGarbageCollectingAndLockingUObjectHashTables())
+			{
+				// Removing the save restriction for this find does not help while garbage collection holds the object hash lock, so the check is skipped.
+				UE_LOGF(LogNiagaraEditor, Warning, "The required system update module cannot be looked up while garbage collection is running; retry when it finishes");
+			}
+			else
+			{
+				// Reads a loaded asset with FindObject, which is banned during a package write; the asset is only read.
+				UE::FIsSavingPackageIgnoreScope IsSavingPackageIgnoreScope;
+				ModuleScriptAsset = AssetRegistryModule.Get().GetAssetByObjectPath(GetDefault<UNiagaraEditorSettings>()->RequiredSystemUpdateScript);
+			}
 
 			TArray<UNiagaraNodeFunctionCall*> FoundCalls;
 			UNiagaraNodeOutput* MatchingOutputNode = Graph->FindOutputNode(ScriptUsage, ScriptUsageId);

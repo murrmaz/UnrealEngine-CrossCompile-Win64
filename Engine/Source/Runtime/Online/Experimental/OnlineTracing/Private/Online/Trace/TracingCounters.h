@@ -116,12 +116,6 @@ public:
 	/** A thread's first access may allocate its thread-local slot; after that, nothing allocates. */
 	FTracingCounterBlock& GetThreadBlock();
 
-	/**
-	 * A new serial, so the child's threads claim afresh, past the parent's claims: under a fake fork every thread is
-	 * still alive and writing its block. Counts carry over from the parent.
-	 */
-	void HandleForkedChild();
-
 	/** Replay's counters take only AddShared; the rest are the drain's. */
 	static constexpr bool IsReplayCounter(const ETracingDrainCounter Counter)
 	{
@@ -168,7 +162,7 @@ public:
 
 	SIZE_T GetBytes() const;
 
-	/** For layout tests. */
+	/** Where the blocks start. */
 	const void* GetBlocksAddress() const
 	{
 		return Blocks.Get();
@@ -191,10 +185,8 @@ private:
 		std::atomic<uint64> Kept = 0;
 	};
 
-	/**
-	 * Never 0 and never reused, so a thread tells its providers apart; atomic because a fake fork's threads read it.
-	 */
-	std::atomic<uint64> Serial;
+	/** Never 0 and never reused, so a thread tells its providers apart. */
+	const uint64 Serial;
 	const int32 NumScopeIds;
 	/** NumBlocks per-thread blocks, then the overflow block. */
 	TUniquePtr<FTracingCounterBlock[]> Blocks;

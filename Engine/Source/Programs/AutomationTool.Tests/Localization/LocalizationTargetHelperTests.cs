@@ -44,6 +44,16 @@ public class LocalizationTargetHelperTests
 		}
 	}
 
+	/// <summary>File names give the same targets as files in a directory: no extension, no step suffix, each name one time, in order.</summary>
+	[TestMethod]
+	public void TargetNamesComeFromFileNamesWithoutStepSuffix()
+	{
+		List<string> targetNames = LocalizationTargetHelper.GetLocalizationTargetsFromFileNames(
+			["Game_Gather.ini", "Game_Compile.ini", "Extra_Export.ini", "Platform.ini"]);
+
+		Assert.IsTrue(targetNames.SequenceEqual(["Game", "Extra", "Platform"]));
+	}
+
 	/// <summary>A config directory that does not exist gives no target.</summary>
 	[TestMethod]
 	public void MissingConfigDirectoryGivesNoTargets()

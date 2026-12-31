@@ -2277,7 +2277,7 @@ void UMetaHumanIdentityFace::AddPoseOfType(EIdentityPoseType InPoseType, UMetaHu
 {
 	if (InPose != nullptr && FindPoseByType(InPoseType) == nullptr)
 	{
-		InPose->PoseName = FText::FromString(FString::Format(TEXT("{0} Pose"), { UMetaHumanIdentityPose::PoseTypeAsString(InPoseType) }));
+		InPose->PoseName = UMetaHumanIdentityPose::GetDefaultPoseName(InPoseType);
 		InPose->PoseType = InPoseType;
 
 		Poses.Add(InPose);

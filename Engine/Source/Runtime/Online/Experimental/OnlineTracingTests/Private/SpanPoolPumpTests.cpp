@@ -146,6 +146,23 @@ TEST_CASE("Pump - drains every ended span once, in the order they ended, to ever
 	Live.End();
 }
 
+TEST_CASE("Pump - a slot's generation wraps within a record id's bound, so the id of every span it holds unpacks whole", "[OnlineTracing][SpanPool][Pump]")
+{
+	FPumpedProvider Provider(/*MaxLiveSpans*/ 1);
+	FSpanPool& Pool = Provider.GetPool();
+	FSpanPoolTestAccess::SetFreeGeneration(Pool, 0, FSpanRecordId::MaxGeneration);
+	FOwnedSpan Last = StartSpan(OnlineTracingTestScope, "Pump.LastGeneration", { .Parent = FSpanParent::Root() });
+	REQUIRE(Last.IsRecording());
+	CHECK(Provider.RequireSlot(Last.GetContext()).Generation == FSpanRecordId::MaxGeneration);
+	Last.End();
+	REQUIRE(Provider.Pump() == 1);
+	FSpanSnapshot Free;
+	REQUIRE(Pool.CopySlot(0, Free));
+	CHECK(Free.Generation == 0);
+	const FOwnedSpan Wrapped = StartSpan(OnlineTracingTestScope, "Pump.Wrapped", { .Parent = FSpanParent::Root() });
+	CHECK(Wrapped.IsRecording());
+}
+
 TEST_CASE("Pump - a drained slot is free with its next generation, its record reset, and a stale handle reaches nothing", "[OnlineTracing][SpanPool][Pump]")
 {
 	FPumpedProvider Provider(/*MaxLiveSpans*/ 1);
@@ -244,11 +261,14 @@ TEST_CASE("Pump - after a drain the next end wakes again: the detached list leav
 
 TEST_CASE("Pump - called from a sink, under the drain lock, it fails an ensure and drains nothing", "[OnlineTracing][SpanPool][Pump]")
 {
+	if (!FPlatformProcess::SupportsMultithreading())
+	{
+		SKIP("The outer drain runs on a thread of its own.");
+	}
 	FPumpedProvider Provider;
 	int32 Nested = -1;
 	int32 NumEnsures = 0;
-	// Without the refusal the nested Pump would wait for the lock its own thread holds and hang, not fail: the test
-	// runner's time limit bounds that. With it, only the outer drain reaches the drain lock.
+	// Only the outer drain reaches the drain lock.
 	int32 NumAtDrainLock = 0;
 #if UE_ONLINE_TRACING_TEST_SEAMS
 	Provider.GetPool().SetFaultHook([&NumAtDrainLock](const FSpanPool::EFaultPoint Point, uint32)
@@ -270,7 +290,16 @@ TEST_CASE("Pump - called from a sink, under the drain lock, it fails an ensure a
 	{
 		FOwnedSpan First = StartSpan(OnlineTracingTestScope, "Pump.Outer", { .Parent = FSpanParent::Root() });
 	}
-	CHECK(Provider.Pump() == 1);
+	// On a thread of its own, so a nested Pump that waits for the lock its thread holds stops the run, never hangs it.
+	int32 NumOuter = -1;
+	{
+		TestUtils::FJoinedThread Outer([&Provider, &NumOuter]()
+		{
+			NumOuter = Provider.Pump();
+		});
+		Outer.Join();
+	}
+	CHECK(NumOuter == 1);
 	Provider.Sink.OnReceive = nullptr;
 #if UE_ONLINE_TRACING_TEST_SEAMS
 	Provider.GetPool().SetFaultHook(nullptr);
@@ -354,6 +383,68 @@ TEST_CASE("Pump - a sink added and removed on another thread while one thread pu
 	CHECK(Provider.Get().GetNumDroppedSpans() == 0);
 }
 
+TEST_CASE("Pump - a sink added on another thread during a drain waits for the drain lock, so no batch of that drain reaches it", "[OnlineTracing][SpanPool][Pump][Threads]")
+{
+	if (!FPlatformProcess::SupportsMultithreading())
+	{
+		SKIP("This platform runs no other threads.");
+	}
+#if UE_ONLINE_TRACING_TEST_SEAMS
+	FPumpedProvider Provider(/*MaxLiveSpans*/ 2 * FSpanPool::MaxSnapshotBatch);
+	FTestSnapshotSink Changing;
+	std::atomic<bool> bWaitsForSinkLock = false;
+	std::atomic<bool> bAdded = false;
+	bool bAdderWaited = false;
+	bool bAddedDuringDrain = true;
+	int32 NumBatches = 0;
+	// Cleared on any exit, once the adder is joined and before the locals they capture go.
+	ON_SCOPE_EXIT
+	{
+		Provider.Sink.OnReceive = nullptr;
+		Provider.GetPool().SetFaultHook(nullptr);
+	};
+	TOptional<TestUtils::FJoinedThread> Adder;
+	Provider.GetPool().SetFaultHook([&bWaitsForSinkLock](const FSpanPool::EFaultPoint Point, uint32)
+	{
+		if (Point == FSpanPool::EFaultPoint::BeforeSinkLockWait)
+		{
+			bWaitsForSinkLock.store(true);
+		}
+	});
+	Provider.Sink.OnReceive = [&Provider, &Changing, &bWaitsForSinkLock, &bAdded, &bAdderWaited, &bAddedDuringDrain, &Adder, &NumBatches]()
+	{
+		if (NumBatches++ > 0)
+		{
+			return;
+		}
+		Adder.Emplace([&Provider, &Changing, &bAdded]()
+		{
+			Provider.GetPool().AddSnapshotSink(Changing);
+			bAdded.store(true);
+		});
+		bAdderWaited = TestUtils::WaitUntil([&bWaitsForSinkLock]()
+		{
+			return bWaitsForSinkLock.load();
+		});
+		bAddedDuringDrain = bAdded.load();
+	};
+	// Two batches, so a list changed inside the drain would reach the second.
+	for (int32 Index = 0; Index < FSpanPool::MaxSnapshotBatch + 1; ++Index)
+	{
+		FOwnedSpan Span = StartSpan(OnlineTracingTestScope, "Pump.AddDuringDrain", { .Parent = FSpanParent::Root() });
+	}
+	CHECK(Provider.Pump() == FSpanPool::MaxSnapshotBatch + 1);
+	REQUIRE(Adder.IsSet());
+	Adder->Join();
+	CHECK(bAdderWaited);
+	CHECK(NumBatches == 2);
+	CHECK_FALSE(bAddedDuringDrain);
+	CHECK(Changing.Received.IsEmpty());
+	Provider.GetPool().RemoveSnapshotSink(Changing);
+#else
+	SKIP("Only test targets have the fault seam.");
+#endif
+}
 TEST_CASE("Pump - an export entry whose slot has not ended fails an ensure naming the slot and its state, and the span stays live", "[OnlineTracing][SpanPool][Pump]")
 {
 #if DO_ENSURE
@@ -379,6 +470,10 @@ TEST_CASE("Pump - an export entry whose slot has not ended fails an ensure namin
 
 TEST_CASE("Pump - an export list longer than the slots, a corrupted link, is drained to one entry per slot and logs an Error with what is left", "[OnlineTracing][SpanPool][Pump]")
 {
+	if (!FPlatformProcess::SupportsMultithreading())
+	{
+		SKIP("The drain runs on a thread of its own.");
+	}
 	FPumpedProvider Provider(/*MaxLiveSpans*/ 2);
 	{
 		FOwnedSpan First = StartSpan(OnlineTracingTestScope, "Pump.Cycle", { .Parent = FSpanParent::Root() });
@@ -390,15 +485,60 @@ TEST_CASE("Pump - an export list longer than the slots, a corrupted link, is dra
 	FSpanPoolTestAccess::SetNext(Provider.GetPool(), List[1], List[0]);
 	TestUtils::FScopedWarningCapture Warnings;
 	int32 NumDrained = 0;
+	int32 NumEnsures = 0;
+	// On a thread of its own, so a walk the cap no longer bounds stops the run, never hangs it.
+	{
+		const TestUtils::FScopedIgnoreDebugger IgnoreDebugger;
+		TestUtils::FJoinedThread Drain([&Provider, &NumDrained, &NumEnsures]()
+		{
+#if DO_ENSURE
+			ResetEnsureState();
+			FEnsureScope Ensures([](const FEnsureHandlerArgs&) { return true; });
+			NumDrained = Provider.Pump();
+			NumEnsures = Ensures.GetCount();
+#else
+			NumDrained = Provider.Pump();
+#endif
+		});
+		Drain.Join();
+	}
+	CHECK(NumDrained == 2);
+#if DO_ENSURE
+	CHECK(NumEnsures == 1);
+#endif
+	CHECK(Warnings.CountLinesWith(TEXT("[SpanPool][export_list_corrupted] NumSlots=[2], Left=[2]")) == 1);
+	CHECK(Provider.Get().GetNumPendingSpans() == 0);
+}
+
+TEST_CASE("Pump - an export link past the slots ends the list there: the entries before it drain, and an Error counts the bad link as left", "[OnlineTracing][SpanPool][Pump]")
+{
+	FPumpedProvider Provider(/*MaxLiveSpans*/ 2);
+	{
+		FOwnedSpan Only = StartSpan(OnlineTracingTestScope, "Pump.BadLink", { .Parent = FSpanParent::Root() });
+	}
+	const TArray<uint32> List = FSpanPoolTestAccess::GetExportList(Provider.GetPool());
+	REQUIRE(List.Num() == 1);
+	FSpanPoolTestAccess::SetNext(Provider.GetPool(), List[0], /*Next*/ 7);
+	TestUtils::FScopedWarningCapture Warnings;
+	int32 NumDrained = 0;
+#if DO_ENSURE
+	int32 NumEnsures = 0;
+#endif
 	{
 #if DO_ENSURE
 		ResetEnsureState();
 		FEnsureScope Ensures([](const FEnsureHandlerArgs&) { return true; });
 #endif
 		NumDrained = Provider.Pump();
+#if DO_ENSURE
+		NumEnsures = Ensures.GetCount();
+#endif
 	}
-	CHECK(NumDrained == 2);
-	CHECK(Warnings.CountLinesWith(TEXT("[SpanPool][export_list_corrupted] NumSlots=[2], Left=[")) == 1);
+	CHECK(NumDrained == 1);
+#if DO_ENSURE
+	CHECK(NumEnsures == 1);
+#endif
+	CHECK(Warnings.CountLinesWith(TEXT("[SpanPool][export_list_corrupted] NumSlots=[2], Left=[1]")) == 1);
 	CHECK(Provider.Get().GetNumPendingSpans() == 0);
 }
 
@@ -414,10 +554,11 @@ TEST_CASE("Pump - a pool freed with a live or pending span fails an ensure and l
 	// compile on every supported toolchain.
 	constexpr FSpanName AbandonedName("Pump.Abandoned");
 	const FSpanStartRequest Request{ OnlineTracingTestScope, AbandonedName, ESpanKind::Internal, FSpanContext() };
+	const FScopeNameId ScopeId = FTraceNameCache::GetScopeName(Registry.Get(), OnlineTracingTestScope);
 	FSpanRecordId Live;
 	FSpanRecordId Ended;
-	REQUIRE(Pool->Start(Request, TestUtils::MakeContext(51, ETraceFlags::None), Live, /*bRetained*/ false, FPlatformTime::Cycles64()));
-	REQUIRE(Pool->Start(Request, TestUtils::MakeContext(52, ETraceFlags::None), Ended, /*bRetained*/ false, FPlatformTime::Cycles64()));
+	REQUIRE(Pool->Start(Request, ScopeId, TestUtils::MakeContext(51, ETraceFlags::None), Live, /*bRetained*/ false, FPlatformTime::Cycles64()));
+	REQUIRE(Pool->Start(Request, ScopeId, TestUtils::MakeContext(52, ETraceFlags::None), Ended, /*bRetained*/ false, FPlatformTime::Cycles64()));
 	Pool->End(Ended);
 	TestUtils::FScopedWarningCapture Warnings;
 	ResetEnsureState();

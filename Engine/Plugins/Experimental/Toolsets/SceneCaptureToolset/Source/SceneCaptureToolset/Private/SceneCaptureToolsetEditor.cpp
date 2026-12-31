@@ -34,7 +34,9 @@
 #include "SceneView.h"
 #include "SceneViewExtension.h"
 #include "Settings/LevelEditorViewportSettings.h"
+#include "ToolsetRegistry/ObjectAccess.h"
 #include "UnrealClient.h"
+#include "UObject/UObjectGlobals.h"
 
 TArray<FSceneCaptureEditorViewport> USceneCaptureToolset::ListEditorViewports()
 {
@@ -82,6 +84,12 @@ TValueOrError<FSceneCaptureCameraInfo, FString> ResolveActiveEditorView(const FG
 	if (Size.X <= 0 || Size.Y <= 0)
 	{
 		return MakeError(FString(TEXT("the active viewport has zero size.")));
+	}
+
+	// The view mode and scene view of a viewport locked to an nDisplay actor resolve its external cine camera, which finds objects.
+	if (!UE::IsFindObjectAllowed())
+	{
+		return MakeError(UE::ToolsetRegistry::MakeUnsafeReadError(ViewName, TEXT("read")) + TEXT("."));
 	}
 
 	// CalcSceneView accounts for actor locks, aspect constraints, view modifiers and axis-aligned ortho views.
@@ -280,6 +288,12 @@ namespace
 	if (CaptureTransform.IsSet() && !CaptureTransform->IsValid())
 	{
 		return MakeError(FString(TEXT("CaptureEditorViewport: CaptureTransform must be finite with a normalized rotation.")));
+	}
+
+	// Redrawing the viewport finds its debug canvas and can create material instances.
+	if (!UE::IsFindObjectAllowed())
+	{
+		return MakeError(UE::ToolsetRegistry::MakeUnsafeReadError(TEXT("The editor viewport"), TEXT("captured")));
 	}
 
 	FEditorViewportCapture Capture;

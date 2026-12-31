@@ -12,7 +12,7 @@ namespace UE::Online::Trace
 
 /**
  * Writes ASCII-only JSON into a fixed buffer and never past it: what does not fit is counted, so the caller can cut
- * and write again. Invalid UTF-8 or a lone surrogate becomes U+FFFD. Allocates nothing.
+ * and write again. Invalid UTF-8 or a lone surrogate becomes U+FFFD, and '=' in a string is escaped. Allocates nothing.
  */
 class FTracingJsonWriter
 {
@@ -29,7 +29,10 @@ public:
 
 	void String(FUtf8StringView Text);
 	void String(FAnsiStringView Text);
+#if !PLATFORM_TCHAR_IS_UTF8CHAR
+	// With UTF-8 TCHARs this is the UTF-8 overload.
 	void String(FStringView Text);
+#endif
 
 	/** Lowercase hex. */
 	void Hex(TConstArrayView<uint8> Bytes);
@@ -49,15 +52,15 @@ public:
 	 * As %.<Precision>g in the "C" locale, whatever the process's locale, unless its decimal separator holds an ASCII
 	 * digit. Precision is 1 to 17 (checked).
 	 */
-	static int32 FormatFiniteNumber(ANSICHAR (&Text)[MaxNumberChars], double Value, int32 Precision);
+	static int32 FormatFiniteNumber(ANSICHAR (&OutText)[MaxNumberChars], double Value, int32 Precision);
 
 	/**
 	 * Rewrites a %g number's decimal separator to '.', in place; the new length. A separator holding an ASCII digit, or
 	 * ending in 'e' or 'E' and a sign, cannot be told apart.
 	 */
-	static int32 NormalizeFormattedNumber(ANSICHAR* Text, int32 Num);
+	static int32 NormalizeFormattedNumber(ANSICHAR* InOutText, int32 Num);
 
-	/** Written or not. */
+	/** Bytes the output needs, including any past the capacity. */
 	int32 Len() const
 	{
 		return Length;

@@ -4,6 +4,7 @@
 #include "ContentBrowserNewItem.h"
 
 #include "ContentBrowserItemWidgets.h"
+#include "Delegates/Delegate.h"
 #include "Elements/Columns/TypedElementLabelColumns.h"
 #include "Elements/Columns/TypedElementSlateWidgetColumns.h"
 #include "Elements/Framework/TypedElementQueryBuilder.h"
@@ -16,6 +17,8 @@
 #include "Widgets/Input/SEditableTextBox.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
+#include "Widgets/SCompoundWidget.h"
+#include "Widgets/SNullWidget.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(ContentBrowserNewItem)
 
@@ -82,7 +85,9 @@ namespace TedsContentBrowser::Private
 			// As the old Content Browser: Enter keeps an invalid name for a fix, a click elsewhere creates a valid one
 			.OnTextCommitted_Lambda([Item, TextBoxHolder](const FText& Text, ETextCommit::Type CommitType)
 			{
-				if (Item->bIsDone)
+				// A label which gives the inline rename to its other label removes this text box, and the focus then leaves it
+				const TSharedPtr<SEditableTextBox> PinnedTextBox = TextBoxHolder->Pin();
+				if (Item->bIsDone || (PinnedTextBox && !PinnedTextBox->IsParentValid()))
 				{
 					return;
 				}
@@ -95,7 +100,7 @@ namespace TedsContentBrowser::Private
 				else if (CommitType == ETextCommit::OnEnter)
 				{
 					// The text keeps the focus, as it does not clear it on commit
-					if (const TSharedPtr<SEditableTextBox> PinnedTextBox = TextBoxHolder->Pin())
+					if (PinnedTextBox)
 					{
 						PinnedTextBox->SetError(Error);
 					}
@@ -119,6 +124,103 @@ namespace TedsContentBrowser::Private
 			return PinnedTextBox->HasKeyboardFocus() ? EActiveTimerReturnType::Stop : EActiveTimerReturnType::Continue;
 		}));
 		return TextBox;
+	}
+
+	TSharedPtr<FNewItem> FindInlineRename(const UE::Editor::DataStorage::ICoreProvider& Storage, UE::Editor::DataStorage::RowHandle TableViewerWidgetRow,
+		UE::Editor::DataStorage::RowHandle Row)
+	{
+		const FContentBrowserInlineRenameColumn* Rename = Storage.IsRowAvailable(TableViewerWidgetRow)
+			? Storage.GetColumn<FContentBrowserInlineRenameColumn>(TableViewerWidgetRow)
+			: nullptr;
+		return Rename && Rename->Row == Row ? Rename->Item : nullptr;
+	}
+
+	static FSimpleMulticastDelegate& GetOnInlineRenameChanged()
+	{
+		static FSimpleMulticastDelegate OnInlineRenameChanged;
+		return OnInlineRenameChanged;
+	}
+
+	void NotifyInlineRenameChanged()
+	{
+		GetOnInlineRenameChanged().Broadcast();
+	}
+
+	// The label of a row of a table viewer. While the user renames the item of the row, shows the inline rename held by
+	// FContentBrowserInlineRenameColumn in place of the label
+	class SInlineRenameLabel final : public SCompoundWidget
+	{
+	public:
+		SLATE_BEGIN_ARGS(SInlineRenameLabel) {}
+			SLATE_DEFAULT_SLOT(FArguments, Content)
+		SLATE_END_ARGS()
+
+		void Construct(const FArguments& InArgs, UE::Editor::DataStorage::ICoreProvider* InStorage, UE::Editor::DataStorage::RowHandle InTableViewerWidgetRow,
+			UE::Editor::DataStorage::RowHandle InRow, TAttribute<bool> InTakesRename)
+		{
+			Storage = InStorage;
+			TableViewerWidgetRow = InTableViewerWidgetRow;
+			Row = InRow;
+			TakesRename = MoveTemp(InTakesRename);
+			Label = InArgs._Content.Widget;
+			ChildSlot
+			[
+				Label
+			];
+			// A label made while the inline rename is open, after a scroll, starts with the inline rename
+			ShowRename();
+			GetOnInlineRenameChanged().AddSP(this, &SInlineRenameLabel::ShowRename);
+		}
+
+	private:
+		void ShowRename()
+		{
+			const TSharedPtr<FNewItem> Item = FindInlineRename(*Storage, TableViewerWidgetRow, Row);
+			const bool bTakesRename = Item && TakesRename.Get();
+			if (Item != ReadItem || bTakesRename != bShowsRename)
+			{
+				ReadItem = Item;
+				bShowsRename = bTakesRename;
+				// Each text box of MakeNewItemNameWidget asks for the focus, and a text box which loses the focus ends the rename.
+				// A text box made again starts with the name typed so far
+				ChildSlot
+				[
+					bTakesRename ? MakeNewItemNameWidget(Item.ToSharedRef()) : Label
+				];
+			}
+		}
+
+	private:
+		UE::Editor::DataStorage::ICoreProvider* Storage = nullptr;
+		UE::Editor::DataStorage::RowHandle TableViewerWidgetRow = UE::Editor::DataStorage::InvalidRowHandle;
+		UE::Editor::DataStorage::RowHandle Row = UE::Editor::DataStorage::InvalidRowHandle;
+		TAttribute<bool> TakesRename;
+		TSharedRef<SWidget> Label = SNullWidget::NullWidget;
+		/** The inline rename of Row which ShowRename read last */
+		TSharedPtr<FNewItem> ReadItem;
+		/** True while the text box of ReadItem is in place of Label */
+		bool bShowsRename = false;
+	};
+}
+
+template <>
+struct TWidgetTypeTraits<TedsContentBrowser::Private::SInlineRenameLabel>
+{
+	static constexpr bool SupportsInvalidation()
+	{
+		return true;
+	}
+};
+
+namespace TedsContentBrowser::Private
+{
+	TSharedRef<SWidget> MakeInlineRenameLabel(UE::Editor::DataStorage::ICoreProvider* Storage, UE::Editor::DataStorage::RowHandle TableViewerWidgetRow,
+		UE::Editor::DataStorage::RowHandle Row, const TSharedRef<SWidget>& Label, TAttribute<bool> TakesRename)
+	{
+		return SNew(SInlineRenameLabel, Storage, TableViewerWidgetRow, Row, MoveTemp(TakesRename))
+			[
+				Label
+			];
 	}
 }
 

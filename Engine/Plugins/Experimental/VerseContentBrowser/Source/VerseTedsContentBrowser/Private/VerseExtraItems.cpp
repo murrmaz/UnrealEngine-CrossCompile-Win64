@@ -309,21 +309,37 @@ bool VerseContentBrowser::FVerseExtraItems::IsMakingItems() const
 	return HasVersePathRows() && (!ListTasks.IsEmpty() || !ListedAssetPaths.IsEmpty());
 }
 
-bool VerseContentBrowser::FVerseExtraItems::HasAssetForItem(FStringView PackagePath) const
+bool VerseContentBrowser::FVerseExtraItems::HasAssetForItem(FStringView PackagePath, FStringView VersePath) const
+{
+	return HasAssetForItem(PackagePath, VersePath, FindPendingAssetPaths());
+}
+
+bool VerseContentBrowser::FVerseExtraItems::HasAssetForItem(FStringView PackagePath, FStringView VersePath, const TSet<FSoftObjectPath>& PendingAssetPaths) const
 {
 	using namespace UE::Editor::DataStorage;
 
-	const TSet<FSoftObjectPath> PendingAssetPaths = FindPendingAssetPaths();
+	// The package paths of the asset registry compare with no case, and a Verse path with its case, so a folder of another case, such as
+	// maps for Maps, is the folder of another Verse path
+	const FString VersePathKey = VersePath.IsEmpty() ? FString() : NormalizeVersePathForLookup(VersePath);
+	auto IsAtVersePath = [&VersePathKey](const UE::Core::FVersePath& AssetVersePath)
+	{
+		if (!AssetVersePath.IsValid() || VersePathKey.IsEmpty())
+		{
+			return AssetVersePath.IsValid();
+		}
+		const FString AssetKey = NormalizeVersePathForLookup(AssetVersePath.ToString());
+		return AssetKey.StartsWith(VersePathKey, ESearchCase::CaseSensitive) && AssetKey.Len() > VersePathKey.Len() && AssetKey[VersePathKey.Len()] == TEXT('/');
+	};
 	if (bUsesTestMounts)
 	{
 		// The assets of a test mount point have only their rows
 		const TArray<FSoftObjectPath> AssetPaths = Private::TestListAssets ? Private::TestListAssets() : TArray<FSoftObjectPath>();
-		return AssetPaths.ContainsByPredicate([this, PackagePath, &PendingAssetPaths](const FSoftObjectPath& AssetPath)
+		return AssetPaths.ContainsByPredicate([this, PackagePath, &PendingAssetPaths, &IsAtVersePath](const FSoftObjectPath& AssetPath)
 		{
 			TStringBuilder<256> PackageName;
 			AssetPath.GetLongPackageFName().ToString(PackageName);
 			return FPathViews::IsParentPathOf(PackagePath, PackageName.ToView())
-				&& FindAssetVersePath(FindExtraAssetData(Storage.LookupMappedRow(UE::Editor::AssetData::MappingDomain, FMapKeyView(AssetPath)), PendingAssetPaths)).IsValid();
+				&& IsAtVersePath(FindAssetVersePath(FindExtraAssetData(Storage.LookupMappedRow(UE::Editor::AssetData::MappingDomain, FMapKeyView(AssetPath)), PendingAssetPaths)));
 		});
 	}
 	const IAssetRegistry* AssetRegistry = IAssetRegistry::Get();
@@ -341,7 +357,7 @@ bool VerseContentBrowser::FVerseExtraItems::HasAssetForItem(FStringView PackageP
 	Filter.PackagePaths.Add(FName(PackagePath));
 	Filter.bRecursivePaths = true;
 	bool bIsFound = false;
-	AssetRegistry->EnumerateAssets(Filter, [this, &PendingAssetPaths, &bIsFound](const FAssetData& AssetData)
+	AssetRegistry->EnumerateAssets(Filter, [this, &PendingAssetPaths, &IsAtVersePath, &bIsFound](const FAssetData& AssetData)
 	{
 		const FSoftObjectPath AssetPath = AssetData.GetSoftObjectPath();
 		const RowHandle AssetRow = Storage.LookupMappedRow(UE::Editor::AssetData::MappingDomain, FMapKeyView(AssetPath));
@@ -349,12 +365,48 @@ bool VerseContentBrowser::FVerseExtraItems::HasAssetForItem(FStringView PackageP
 		// An asset with no such row yet gets its item once its row comes, unless a link waits for it
 		const bool bIsRowAvailable = Storage.IsRowAvailable(AssetRow);
 		bIsFound = bIsRowAvailable && Storage.HasColumns<FAssetTag>(AssetRow)
-			? FindAssetVersePath(FindExtraAssetData(AssetRow, PendingAssetPaths)).IsValid()
-			: IsShownAsset(AssetData) && !PendingAssetPaths.Contains(AssetPath) && FindAssetVersePath(AssetData).IsValid()
+			? IsAtVersePath(FindAssetVersePath(FindExtraAssetData(AssetRow, PendingAssetPaths)))
+			: IsShownAsset(AssetData) && !PendingAssetPaths.Contains(AssetPath) && IsAtVersePath(FindAssetVersePath(AssetData))
 				&& !(bIsRowAvailable && HasVerseDefinitionLink(AssetRow));
 		return !bIsFound;
 	});
 	return bIsFound;
+}
+
+bool VerseContentBrowser::FVerseExtraItems::HasAssetForItemAtVersePath(FStringView VersePath) const
+{
+	using namespace UE::Editor::DataStorage;
+
+	// Several plugins can have one Verse path, and a plugin below VersePath makes the virtual modules above its own Verse path
+	const FString VersePathKey = NormalizeVersePathForLookup(VersePath);
+	const FString VersePathPrefix = VersePathKey + TEXT("/");
+	// The links which wait for their assets are the same for each plugin
+	TOptional<TSet<FSoftObjectPath>> PendingAssetPaths;
+	for (const TPair<FName, FString>& MountVersePath : MountVersePaths)
+	{
+		const FString MountKey = NormalizeVersePathForLookup(MountVersePath.Value);
+		const bool bIsAtOrBelowMount = VersePathKey.Equals(MountKey, ESearchCase::CaseSensitive)
+			|| (VersePathKey.StartsWith(MountKey, ESearchCase::CaseSensitive) && VersePathKey[MountKey.Len()] == TEXT('/'));
+		if (!bIsAtOrBelowMount && !MountKey.StartsWith(VersePathPrefix, ESearchCase::CaseSensitive))
+		{
+			continue;
+		}
+		TStringBuilder<256> PackagePath;
+		PackagePath << TEXT('/') << MountVersePath.Key;
+		if (bIsAtOrBelowMount)
+		{
+			PackagePath << VersePath.RightChop(MountKey.Len());
+		}
+		if (!PendingAssetPaths.IsSet())
+		{
+			PendingAssetPaths = FindPendingAssetPaths();
+		}
+		if (HasAssetForItem(PackagePath.ToView(), VersePath, PendingAssetPaths.GetValue()))
+		{
+			return true;
+		}
+	}
+	return false;
 }
 
 void VerseContentBrowser::FVerseExtraItems::ListAssets(TArray<FName> PackagePaths)

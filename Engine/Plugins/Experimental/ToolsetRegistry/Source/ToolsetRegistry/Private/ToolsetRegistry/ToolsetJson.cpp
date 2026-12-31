@@ -223,6 +223,15 @@ bool CustomJsonSchema(
 	const bool bIsAggregate = Property->IsA<FStructProperty>() || Property->IsA<FArrayProperty>() || Property->IsA<FMapProperty>() || Property->IsA<FSetProperty>();
 	if (bIsAggregate && !ParameterDefaultString.IsEmpty())
 	{
+		// Importing an object reference looks the object up, which is fatal during a package save or the object hash
+		// lock. Leave "default" unset then; the generator's own import would do the same lookup.
+		TArray<const FStructProperty*> EncounteredStructProps;
+		if (!UE::IsFindObjectAllowed()
+			&& Property->ContainsObjectReference(EncounteredStructProps, EPropertyObjectReferenceType::Strong | EPropertyObjectReferenceType::Weak))
+		{
+			return true;
+		}
+
 		void* Value = FMemory::Malloc(Property->GetSize(), Property->GetMinAlignment());
 		Property->InitializeValue(Value);
 		ON_SCOPE_EXIT

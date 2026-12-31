@@ -21,9 +21,13 @@ namespace UE::Online::Trace
 /** Identifies a span to the recorder that started it. Only that recorder interprets it. */
 struct FSpanRecordId
 {
-	/** Where the recorder keeps the span, such as a slot index. */
+	/** Index and Generation pack into one 64-bit word, the span's abort key, so each has a bound. */
+	static constexpr uint32 MaxIndex = MAX_uint16;
+	static constexpr uint64 MaxGeneration = (uint64(1) << 48) - 1;
+
+	/** Where the recorder keeps the span, such as a slot index; at most MaxIndex. */
 	uint32 Index = 0;
-	/** Tells a reused slot from the span a stale handle still refers to. */
+	/** Tells a reused slot from the span a stale handle still refers to; at most MaxGeneration, where a recorder wraps it. */
 	uint64 Generation = 0;
 };
 

@@ -13,6 +13,8 @@
 #include "GraphDsl/GraphDslVocabulary.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/Guid.h"
+#include "Misc/ScopeExit.h"
+#include "UObject/Package.h"
 
 namespace AnimBlueprintDslTestScope
 {
@@ -562,6 +564,32 @@ void FAnimBlueprintDslSpec::Define()
 			TestTrue(TEXT("the blueprint compiles without errors"), HasNoCompileError(Fixture->Asset));
 		}
 	});
+
+	// The rules and pins are sound, so the read asks for a retry rather than spell them as unspellable.
+	It("asks to retry a read of rules and pin expressions while a worker is saving the package", [this]()
+	{
+		const auto CheckRead = [this](const TCHAR* Doc, const TCHAR* What)
+		{
+			if (!WriteOk(*this, Fixture->Path, Doc))
+			{
+				return;
+			}
+			const FString Before = RaisedText(*this, Fixture->Path);
+			{
+				// A worker's save marks the package, but not this thread, as saving.
+				Fixture->Package->SetPackageFlags(PKG_IsSaving);
+				ON_SCOPE_EXIT { Fixture->Package->ClearPackageFlags(PKG_IsSaving); };
+				const TValueOrError<FGraphDslResult, FGraphDslError> Read = FGraphDslService::Get().Read(Domain(), Fixture->Path, FString(), /*bIncludePositions*/ false);
+				ExpectCode(*this, Read, UE::GraphDsl::ErrorCodes::NodeCreateFailed, What);
+				const FString Error = ErrorText(Read);
+				TestTrue(*FString::Printf(TEXT("%s says to retry (got: %s)"), What, *Error), Error.Contains(TEXT("retry when the save finishes")));
+			}
+			TestEqual(*FString::Printf(TEXT("%s reads as before once the save ends"), What), RaisedText(*this, Fixture->Path), Before);
+		};
+		CheckRead(BlendDoc, TEXT("a pin expression"));
+		CheckRead(LocomotionDoc, TEXT("a rule"));
+	});
+
 	It("describes an anim graph node type's schema", [this]()
 	{
 		TValueOrError<FString, FGraphDslError> Schema = FGraphDslService::Get().NodeSchema(Domain(), Fixture->Path, TEXT("SequencePlayer"));

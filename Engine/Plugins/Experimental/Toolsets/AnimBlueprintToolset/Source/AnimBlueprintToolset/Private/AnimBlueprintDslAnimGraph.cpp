@@ -460,8 +460,9 @@ namespace UE::GraphDsl::AnimBlueprintDsl
 		}
 
 		// Spells what feeds every data pin of Nodes that is wired or bound. A pin whose wiring the dialect cannot spell reads as a marker, so one
-		// such pin does not stop the rest of the graph from reading.
-		void RaisePinExpressions(UEdGraph* Graph, const TArray<UAnimGraphNode_Base*>& Nodes, TMap<FString, FDslForm>& OutExpressions, TArray<FDslForm>& OutBinds)
+		// such pin does not stop the rest of the graph from reading. False after adding the reason to Diagnostics when a save keeps the pins from being read.
+		bool RaisePinExpressions(UEdGraph* Graph, const TArray<UAnimGraphNode_Base*>& Nodes, TMap<FString, FDslForm>& OutExpressions, TArray<FDslForm>& OutBinds,
+			FDiagnostics& Diagnostics, const FString& Context)
 		{
 			TArray<BlueprintDsl::FBlueprintDslExpressionInput> ExpressionInputs;
 			for (UAnimGraphNode_Base* Node : Nodes)
@@ -487,7 +488,7 @@ namespace UE::GraphDsl::AnimBlueprintDsl
 			}
 			if (ExpressionInputs.IsEmpty())
 			{
-				return;
+				return true;
 			}
 			// One call spells the pins together, and each pin carries its own result.
 			FGraphDslError Error;
@@ -498,12 +499,16 @@ namespace UE::GraphDsl::AnimBlueprintDsl
 				if (Input.bSpelled)
 				{
 					OutExpressions.Add(Key, Input.Expression);
+					continue;
 				}
-				else
+				const FGraphDslError& InputError = Input.Error.Items.IsEmpty() ? Error : Input.Error;
+				if (Diagnostics.AddProbeRefusal(InputError, Context))
 				{
-					OutExpressions.Add(Key, MakeOpaque(TEXT("unspellable"), OneLineOf(Input.Error.Items.IsEmpty() ? Error : Input.Error)));
+					return false;
 				}
+				OutExpressions.Add(Key, MakeOpaque(TEXT("unspellable"), OneLineOf(InputError)));
 			}
+			return true;
 		}
 	}
 
@@ -531,7 +536,10 @@ namespace UE::GraphDsl::AnimBlueprintDsl
 		});
 		// What feeds the data pins is spelled by the Blueprint dialect, and the sub-expressions it shares are bound ahead of the nodes.
 		TMap<FString, FDslForm> PinExpressions;
-		RaisePinExpressions(Graph, Nodes, PinExpressions, OutBinds);
+		if (!RaisePinExpressions(Graph, Nodes, PinExpressions, OutBinds, Diagnostics, Context))
+		{
+			return;
+		}
 
 		// Producers first so a bind never names something defined after it.
 		TSet<const UAnimGraphNode_Base*> Emitted;
@@ -1268,7 +1276,10 @@ namespace UE::GraphDsl::AnimBlueprintDsl
 			}
 			TMap<FString, FDslForm> Current;
 			TArray<FDslForm> CurrentBinds;
-			RaisePinExpressions(Graph, SpecNodes, Current, CurrentBinds);
+			if (!RaisePinExpressions(Graph, SpecNodes, Current, CurrentBinds, Diagnostics, Context))
+			{
+				return false;
+			}
 			const auto Spelled = [](const FDslForm& Form) { return FDslFormatter::Format(TArray<FDslForm>{ Form }); };
 			bool bBindsSame = CurrentBinds.Num() == ExpressionBinds.Num();
 			for (int32 Index = 0; bBindsSame && Index < CurrentBinds.Num(); ++Index)

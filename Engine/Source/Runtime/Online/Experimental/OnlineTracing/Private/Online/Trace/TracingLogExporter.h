@@ -41,11 +41,6 @@ public:
 
 	SIZE_T GetBytes() const;
 
-	int32 GetBufferBytes() const
-	{
-		return Buffer.Num();
-	}
-
 	virtual ETracingSink GetSink() const override
 	{
 		return ETracingSink::Log;
@@ -64,6 +59,11 @@ public:
 
 #if UE_ONLINE_TRACING_TEST_SEAMS
 	friend struct FTracingLogExporterTestAccess;
+
+	int32 GetBufferBytes() const
+	{
+		return Buffer.Num();
+	}
 
 	/** So a test measures the exporter's own work apart from the engine's. */
 	void SetSkipLogCallForTests(const bool bSkip)
@@ -103,7 +103,9 @@ private:
 	/** Since the last summary. */
 	uint64 SummarySpans = 0;
 	uint64 SummaryBytes = 0;
-	uint64 SummaryCut = 0;
+	uint64 SummaryResources = 0;
+	/** Span and Resource records alike. */
+	uint64 SummaryRecordsCut = 0;
 #if UE_ONLINE_TRACING_TEST_SEAMS
 	bool bSkipLogCall = false;
 #endif

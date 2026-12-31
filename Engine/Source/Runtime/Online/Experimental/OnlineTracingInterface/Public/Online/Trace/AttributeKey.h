@@ -52,7 +52,7 @@ public:
 		return MaxBytes;
 	}
 
-	/** The top of MaxValueBytesPerSpan's range. */
+	/** The largest byte cap a String key may declare. */
 	static constexpr int32 MaxStringBytes = 4096;
 
 protected:
@@ -107,6 +107,26 @@ namespace Private
 		}
 	}
 
+	/** error.type in any case: the exporter writes a span's error code under that name. */
+	constexpr bool IsReservedAttributeKeyName(const ANSICHAR* Name, const int32 Length)
+	{
+		constexpr ANSICHAR Reserved[] = "error.type";
+		if (Length != UE_ARRAY_COUNT(Reserved) - 1)
+		{
+			return false;
+		}
+		for (int32 Index = 0; Index < Length; ++Index)
+		{
+			const ANSICHAR Char = Name[Index];
+			const ANSICHAR Lower = Char >= 'A' && Char <= 'Z' ? static_cast<ANSICHAR>(Char - 'A' + 'a') : Char;
+			if (Lower != Reserved[Index])
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
 	/** Not constexpr: reaching it at compile time fails the compilation. */
 	inline void StringKeyMustHaveATextShapeAndACapOf1To4096()
 	{
@@ -158,12 +178,13 @@ namespace Private
 		|| std::is_same_v<ValueType, char8_t> || std::is_same_v<ValueType, char16_t> || std::is_same_v<ValueType, char32_t>;
 
 	/**
-	 * Integers that fit an int64 unchanged: not bool, not characters, nothing wider than 64 bits, such as a compiler's
-	 * 128-bit integers, and not a 64-bit unsigned type such as uint64, which could wrap.
+	 * Integers that fit an int64 unchanged, decided by type so a write compiles alike on every target: not bool, not
+	 * characters, nothing wider than 64 bits, and no unsigned type wider than unsigned int, as unsigned long is 64 bits
+	 * on some targets.
 	 */
 	template <typename ValueType, typename IntegerType = std::remove_cv_t<std::remove_reference_t<ValueType>>>
 	inline constexpr bool TIsAttributeInteger_V = std::is_integral_v<IntegerType> && !std::is_same_v<IntegerType, bool> && !TIsCharacter_V<IntegerType>
-		&& !(std::is_unsigned_v<IntegerType> && sizeof(IntegerType) >= sizeof(int64)) && sizeof(IntegerType) <= sizeof(int64);
+		&& !std::is_same_v<IntegerType, unsigned long> && !std::is_same_v<IntegerType, unsigned long long> && sizeof(IntegerType) <= sizeof(int64);
 
 	template <typename ValueType>
 	inline constexpr bool TIsAttributeString_V =
@@ -173,8 +194,8 @@ namespace Private
 /**
  * True when a value of ValueType can be written to a key of type Type: exactly bool for Bool, an integer that
  * fits an int64 for Int64, a floating-point value or such an integer for Double, and TCHAR, UTF-8 or narrow text
- * for String. A uint64 does not fit: cast it to int64 yourself, accepting that values above INT64_MAX wrap. An
- * integer written to a Double key is rounded above 2^53.
+ * for String. A uint64, unsigned long or size_t is refused: cast it to int64 yourself. An integer written to a
+ * Double key is rounded above 2^53.
  */
 template <typename ValueType, EAttributeType Type>
 concept CAttributeValueOf =
@@ -185,8 +206,8 @@ concept CAttributeValueOf =
 
 /**
  * An attribute value as a provider receives it. String values are not copied: they are valid only until the
- * write that carries them returns. Narrow text is passed on as UTF-8, so it must be ASCII, which builds with checks
- * ensure. Visit() reads any value; each Get function requires GetType() to match, and for String, call
+ * write that carries them returns. Narrow text is passed on as UTF-8, so it must be ASCII, which builds with ensures
+ * report. Visit() reads any value; each Get function requires GetType() to match, and for String, call
  * GetTcharString() when IsTcharString() is true, else GetUtf8String().
  */
 class FAttributeValue
@@ -360,7 +381,7 @@ namespace Private
 		{
 			// Tested before UTF-8, which narrow text also converts to: it is passed on as UTF-8, correct only for ASCII.
 			const FAnsiStringView Narrow(Value);
-#if DO_CHECK
+#if DO_ENSURE
 			ensureMsgf(Algo::AllOf(Narrow, [](const ANSICHAR Char) { return static_cast<uint8>(Char) < 0x80; }),
 				TEXT("Narrow attribute text must be ASCII; pass other text as UTF-8 or TCHAR."));
 #endif
@@ -523,6 +544,11 @@ namespace Private
 
 } // UE::Online::Trace
 
+/** Refuses error.type, in any case, which carries the code UE_ONLINE_TRACE_SET_ERROR sets. */
+#define UE_ONLINE_TRACE_PRIVATE_CHECK_KEY_NAME(Name) \
+	static_assert(!::UE::Online::Trace::Private::IsReservedAttributeKeyName(Name, sizeof(Name) - 1), \
+		"No attribute key may be named error.type, in any case: UE_ONLINE_TRACE_SET_ERROR sets it.")
+
 /**
  * Declares a typed, classified attribute key in a header, inside a namespace.
  * Type is Bool, Int64 or Double, and String does not compile: declare a String key with
@@ -532,6 +558,7 @@ namespace Private
 #define UE_ONLINE_TRACE_DECLARE_ATTRIBUTE(Key, Type, Name, Sensitivity) \
 	static_assert(::UE::Online::Trace::EAttributeType::Type != ::UE::Online::Trace::EAttributeType::String, \
 		"A String key is declared with UE_ONLINE_TRACE_DECLARE_STRING_ATTRIBUTE(Key, Name, Sensitivity, Shape, MaxBytes), which gives its shape and byte cap."); \
+	UE_ONLINE_TRACE_PRIVATE_CHECK_KEY_NAME(Name); \
 	inline constexpr ::UE::Online::Trace::TAttributeKey<::UE::Online::Trace::EAttributeType::Type> Key(Name, ::UE::Online::Trace::EAttributeSensitivity::Sensitivity)
 
 /**
@@ -539,5 +566,6 @@ namespace Private
  * 4096, caps a value's UTF-8 bytes; a FreeText key is dropped on every sink unless a schema keeps it.
  */
 #define UE_ONLINE_TRACE_DECLARE_STRING_ATTRIBUTE(Key, Name, Sensitivity, Shape, MaxBytes) \
+	UE_ONLINE_TRACE_PRIVATE_CHECK_KEY_NAME(Name); \
 	inline constexpr ::UE::Online::Trace::TAttributeKey<::UE::Online::Trace::EAttributeType::String> Key(Name, \
 		::UE::Online::Trace::EAttributeSensitivity::Sensitivity, ::UE::Online::Trace::EAttributeShape::Shape, MaxBytes)

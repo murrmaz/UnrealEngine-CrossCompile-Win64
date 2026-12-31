@@ -22,9 +22,13 @@
 #include "Kismet/KismetSystemLibrary.h"
 #include "Misc/PackageName.h"
 #include "Policies/CondensedJsonPrintPolicy.h"
+#include "ToolsetRegistry/ObjectAccess.h"
+#include "ToolsetRegistry/SoftObjectPathSafe.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 #include "UObject/Class.h"
+#include "UObject/GarbageCollection.h"
+#include "UObject/IsSavingPackageIgnoreScope.h"
 #include "UObject/UnrealType.h"
 #include "UObject/UObjectIterator.h"
 
@@ -325,6 +329,15 @@ namespace DataflowAgentToolset
 			UKismetSystemLibrary::RaiseScriptError(TEXT("ClassName must be provided"));
 			return nullptr;
 		}
+
+		if (IsGarbageCollectingAndLockingUObjectHashTables())
+		{
+			UKismetSystemLibrary::RaiseScriptError(UE::ToolsetRegistry::MakeUnsafeReadError(FString::Printf(TEXT("Class '%s'"), *ClassName), TEXT("found")));
+			return nullptr;
+		}
+
+		// Only loaded classes are found, never loaded, and the result is only read, so the find runs under FIsSavingPackageIgnoreScope during a package write
+		const UE::FIsSavingPackageIgnoreScope IsSavingPackageIgnoreScope;
 
 		// TryFindTypeSlow handles both full path names and short names without the U/A prefix
 		// (UClass::GetName() omits the prefix). FindClass below covers the "UChaosClothAsset"

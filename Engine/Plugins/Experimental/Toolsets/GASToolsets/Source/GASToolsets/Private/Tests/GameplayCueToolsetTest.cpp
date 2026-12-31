@@ -23,6 +23,7 @@
 #include "Kismet2/KismetEditorUtilities.h"
 #include "Misc/AutomationTest.h"
 #include "Selection.h"
+#include "Tests/ScopedFakePackageSave.h"
 #include "UObject/Package.h"
 #include "ToolsetRegistry/Tests/TestAssetSandbox.h"
 #include "ToolsetRegistry/ToolCallExceptionHandler.h"
@@ -479,6 +480,20 @@ void FGameplayCueToolsetSpec::Define()
 			TestFalse(TEXT("Beta dropped"), Tags.Contains(BetaTag));
 			TestTrue(TEXT("Beta.Child listed"), Tags.Contains(BetaChildTag));
 		});
+
+		It(TEXT("works while a package is saving once the ability system has started"), [this]()
+		{
+			AddCue(AlphaTag, TEXT("/Game/GASToolsetsTest/GCN_Fake.GCN_Fake_C"));
+			TArray<FString> Tags;
+			const FString Error = CaptureError([&Tags]()
+			{
+				UE::Automation::FScopedFakePackageSave SaveScope;
+				Tags = UGameplayCueToolset::FindCueTagsWithoutNotifies();
+			});
+			TestEqual(TEXT("No error"), Error, FString());
+			TestFalse(TEXT("Alpha has a notify"), Tags.Contains(AlphaTag));
+			TestTrue(TEXT("Beta.Child listed"), Tags.Contains(BetaChildTag));
+		});
 	});
 
 	// The tests search the sandbox through the toolset's path-taking versions, since the public functions
@@ -621,6 +636,20 @@ void FGameplayCueToolsetSpec::Define()
 			TestTrue(TEXT("Beta.Child listed"), Tags.Contains(BetaChildTag));
 			TestTrue(TEXT("Sorted"), Algo::IsSorted(Tags));
 			TestTrue(TEXT("FindCueTagsWithoutNotifies still lists Alpha"), UGameplayCueToolset::FindCueTagsWithoutNotifies().Contains(AlphaTag));
+		});
+
+		It(TEXT("refuses to search Blueprints while a package is saving"), [this]()
+		{
+			RegisterTestCueHandlerClass();
+			CreateCueEventHandler(AlphaTag);
+			TArray<FString> Tags;
+			const FString Error = CaptureError([this, &Tags]()
+			{
+				UE::Automation::FScopedFakePackageSave SaveScope;
+				Tags = UGameplayCueToolset::FindUnhandledCueTagsInPath(Sandbox->Folder());
+			});
+			TestTrue(TEXT("Raises"), Error.Contains(TEXT("while a package is saving")));
+			TestTrue(TEXT("No partial result"), Tags.IsEmpty());
 		});
 
 		It(TEXT("matches FindCueTagsWithoutNotifies when no class is registered as handling gameplay cue events"), [this]()

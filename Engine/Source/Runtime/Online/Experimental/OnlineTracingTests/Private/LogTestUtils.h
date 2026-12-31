@@ -35,6 +35,7 @@ public:
 		: Containing(InContaining)
 	{
 		GLog->AddOutputDevice(this);
+		// Drops what this flush delivers: lines from before it was made, and any racing its making.
 		GLog->Flush();
 		UE::TUniqueLock Lock(Mutex);
 		Lines.Empty();
@@ -82,7 +83,10 @@ private:
 	TArray<ELogVerbosity::Type> Verbosities;
 };
 
-/** Sets a log category's run-time verbosity while it lives, and restores the one it found. */
+/**
+ * Sets a log category's run-time verbosity while it lives, and restores the one it found. A break-on-log armed on the
+ * category is not kept: the engine gives no way to read it.
+ */
 class FScopedLogVerbosity
 {
 public:
@@ -90,6 +94,7 @@ public:
 		: Category(InCategory)
 		, Previous(InCategory.GetVerbosity())
 	{
+		// The engine's setter, which the log command calls while other threads log.
 		Category.SetVerbosity(Verbosity);
 	}
 

@@ -455,14 +455,7 @@ public:
 	 *
 	 * @param InTitle	The new title of the window
 	 */
-	void SetTitle( const FText& InTitle )
-	{
-		Title = InTitle;
-		if (NativeWindow.IsValid())
-		{
-			NativeWindow->SetText( *InTitle.ToString() );
-		}
-	}
+	SLATECORE_API void SetTitle( const FText& InTitle );
 
 	/** Paint the window and all of its contents. Not the same as Paint(). */
 	SLATECORE_API int32 PaintWindow( double CurrentTime, float DeltaTime, FSlateWindowElementList& OutDrawElements, const FWidgetStyle& InWidgetStyle, bool bParentEnabled );

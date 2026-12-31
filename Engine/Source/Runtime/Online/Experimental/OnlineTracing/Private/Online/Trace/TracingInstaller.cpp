@@ -31,6 +31,7 @@
 #include "Online/Trace/TracingVisibility.h"
 
 #include <atomic>
+#include <type_traits>
 
 // FTracingInstaller: install, shutdown, the kill switch and the modules it loads.
 #define UE_ONLINE_TRACE_INSTALLER_LOGFMT(Level, EventName, Fmt, ...) \
@@ -72,8 +73,8 @@ namespace
 	}
 
 
-	/** With one Warning when it lowers MaxLiveSpans; 0 when nothing fits, which disables tracing. */
-	void FitFixedBootBytes(FTracingBootConfig& Config, const bool bLogExport, const SIZE_T RegistryBytes, const SIZE_T MaxBytes)
+	/** The most live spans, up to Config's, whose fixed bytes fit beside RegistryBytes; 0 when none do. */
+	int32 GetFittingLiveSpans(const FTracingBootConfig& Config, const bool bLogExport, const SIZE_T RegistryBytes, const SIZE_T MaxBytes)
 	{
 		const auto Fits = [&Config, bLogExport, RegistryBytes, MaxBytes](const int32 MaxLiveSpans)
 		{
@@ -84,7 +85,7 @@ namespace
 		const int32 Given = Config.MaxLiveSpans;
 		if (Fits(Given))
 		{
-			return;
+			return Given;
 		}
 		int32 Low = 0;
 		int32 High = Given - 1;
@@ -100,9 +101,20 @@ namespace
 				High = Middle - 1;
 			}
 		}
-		Config.MaxLiveSpans = Fits(Low) ? Low : 0;
-		UE_ONLINE_TRACE_INSTALLER_LOGFMT(Warning, "boot_bytes_over_budget", "Keys=[MaxLiveSpans, MaxAttributesPerSpan, MaxEventsPerSpan, MaxValueBytesPerSpan, registry caps], Key=[MaxLiveSpans], Given=[{given}], Used=[{used}], RegistryBytes=[{registry_bytes}], MaxBytes=[{max_bytes}], DisablesTracing=[{disables_tracing}]",
-			Given, Config.MaxLiveSpans, static_cast<uint64>(RegistryBytes), static_cast<uint64>(MaxBytes), Config.MaxLiveSpans == 0);
+		return Fits(Low) ? Low : 0;
+	}
+
+	/** With one Warning when it lowers MaxLiveSpans; 0 when nothing fits, which disables tracing. */
+	void FitFixedBootBytes(FTracingBootConfig& Config, const bool bLogExport, const SIZE_T RegistryBytes, const SIZE_T MaxBytes)
+	{
+		const int32 Given = Config.MaxLiveSpans;
+		Config.MaxLiveSpans = GetFittingLiveSpans(Config, bLogExport, RegistryBytes, MaxBytes);
+		if (Config.MaxLiveSpans == Given)
+		{
+			return;
+		}
+		UE_ONLINE_TRACE_INSTALLER_LOGFMT(Warning, "boot_bytes_over_budget", "Key=[{key}], Given=[{given}], Used=[{used}], RegistryBytes=[{registry_bytes}], ReplayBufferBytes=[{replay_buffer_bytes}], MaxBytes=[{max_bytes}], DisablesTracing=[{disables_tracing}]",
+			TEXT("OnlineTracing.MaxLiveSpans"), Given, Config.MaxLiveSpans, static_cast<uint64>(RegistryBytes), Config.ReplayBufferBytes, static_cast<uint64>(MaxBytes), Config.MaxLiveSpans == 0);
 	}
 }
 
@@ -114,14 +126,21 @@ FTracingProcessHost::~FTracingProcessHost()
 
 void FTracingProcessHost::ApplyIniBootSettings()
 {
+	// In the engine's order, so the Editor ini's values win over the Engine ini's.
 	ApplyTracingBootSettingsFromIni(GEngineIni);
+#if WITH_EDITOR
+	ApplyTracingBootSettingsFromIni(GEditorIni);
+#endif
 }
 
 FTracingBootConfig FTracingProcessHost::ReadBootConfig()
 {
-	const FTracingBootConfig Read = ReadTracingBootConfig();
+	return ReadTracingBootConfig();
+}
+
+void FTracingProcessHost::NoteBootConfigRead(const FTracingBootConfig& Read)
+{
 	NoteTracingBootConfigRead(Read);
-	return Read;
 }
 
 ETracingTarget FTracingProcessHost::GetTarget() const
@@ -159,6 +178,7 @@ bool FTracingProcessHost::IsRegistryMade() const
 
 TArray<FString> FTracingProcessHost::ReadEnabledScopes() const
 {
+	// None yet: every scope stays off until per-scope settings exist; the drainer, forks and shutdown still run.
 	return {};
 }
 
@@ -242,6 +262,8 @@ void FTracingProcessHost::CancelDeferred()
 
 FRunnableThread* FTracingProcessHost::CreateDrainerThread(FRunnable& Runnable, bool& bOutCallerTicks)
 {
+	// In a forked child that runs threads, a forkable thread; otherwise a runnable thread, which the engine makes a
+	// fake one ticked on the game thread where the process runs no other thread.
 	bOutCallerTicks = false;
 	const uint32 StackSize = GetDrainerStackBytes();
 	if (FForkProcessHelper::IsForkedMultithreadInstance())
@@ -253,6 +275,7 @@ FRunnableThread* FTracingProcessHost::CreateDrainerThread(FRunnable& Runnable, b
 
 uint32 FTracingProcessHost::GetDrainerStackBytes() const
 {
+	// Snapshot sinks run on the drainer's thread.
 	return 128 * 1024;
 }
 
@@ -291,11 +314,11 @@ namespace
 	}
 }
 
-void FTracingInstaller::PublishFallbackResource()
+void FTracingInstaller::PublishFallbackResource(FTracingProvider& Target)
 {
 	const FTracingResourceFallback Fallback = Host.ReadResourceFallback();
 	bDedicatedServer = Fallback.bDedicatedServer;
-	Provider->PublishFallbackResource(Fallback.ProjectName + TEXT("-") + Fallback.TargetType, Fallback.EngineVersion);
+	Target.PublishFallbackResource(Fallback.ProjectName + TEXT("-") + Fallback.TargetType, Fallback.EngineVersion);
 }
 
 bool FTracingInstaller::SetTracingResource(const FTracingResource& Resource)
@@ -304,6 +327,7 @@ bool FTracingInstaller::SetTracingResource(const FTracingResource& Resource)
 	{
 		return false;
 	}
+	LLM_SCOPE_BYNAME(TEXT("OnlineTracing"));
 	if (!Provider || State != EState::Installed)
 	{
 		UE_ONLINE_TRACE_INTEGRATION_LOGFMT(Log, "no_provider", "Call=[{call}]", "SetTracingResource");
@@ -324,6 +348,7 @@ bool FTracingInstaller::RegisterTracingSchema(const FTracingSchema& Schema)
 	{
 		return false;
 	}
+	LLM_SCOPE_BYNAME(TEXT("OnlineTracing"));
 	if (!Provider || State != EState::Installed)
 	{
 		UE_ONLINE_TRACE_INTEGRATION_LOGFMT(Log, "no_provider", "Call=[{call}]", "RegisterTracingSchema");
@@ -334,7 +359,9 @@ bool FTracingInstaller::RegisterTracingSchema(const FTracingSchema& Schema)
 		UE_ONLINE_TRACE_INTEGRATION_LOGFMT(Warning, "schema_already_registered", "Call=[{call}]", "RegisterTracingSchema");
 		return false;
 	}
-	UE_ONLINE_TRACE_INTEGRATION_LOGFMT(Log, "schema_registered", "SchemaUrl=[{schema_url}], Overrides=[{overrides}]", Schema.SchemaUrl, Schema.Overrides.Num());
+	// As kept: a URL or override the redactor refused is not counted.
+	UE_ONLINE_TRACE_INTEGRATION_LOGFMT(Log, "schema_registered", "SchemaUrl=[{schema_url}], Overrides=[{overrides}], Submitted=[{submitted}]", Provider->GetSchemaUrl(),
+		Provider->Redactor->GetNumOverrides(), Schema.Overrides.Num());
 	return true;
 }
 
@@ -344,6 +371,7 @@ bool FTracingInstaller::SetPlayInEditorNetMode(const int32 InstanceId, const FAn
 	{
 		return false;
 	}
+	LLM_SCOPE_BYNAME(TEXT("OnlineTracing"));
 	if (!Provider || State != EState::Installed)
 	{
 		UE_ONLINE_TRACE_INTEGRATION_LOGFMT(Log, "no_provider", "Call=[{call}]", "SetPlayInEditorNetMode");
@@ -466,9 +494,11 @@ FTracingInstaller::FTracingInstaller(ITracingInstallHost& InHost, FTracingReplay
 
 FTracingReplayEntry& GetProcessTracingReplayEntry()
 {
-	// Never freed: a replay that races engine exit reads it after the module object is gone.
-	static FTracingReplayEntry* const Entry = new FTracingReplayEntry();
-	return *Entry;
+	// Constant-initialized and never destroyed, so it allocates nothing and a replay that races engine exit still
+	// reads it.
+	static_assert(std::is_trivially_destructible_v<FTracingReplayEntry>, "The process entry must outlive exit.");
+	static FTracingReplayEntry Entry;
+	return Entry;
 }
 
 FTracingInstaller::~FTracingInstaller()
@@ -480,9 +510,9 @@ FTracingInstaller::~FTracingInstaller()
 
 void FTracingInstaller::Startup()
 {
-	if (State != EState::NotStarted)
+	if (!ensureMsgf(State == EState::NotStarted, TEXT("FTracingInstaller::Startup runs once, before Shutdown.")))
 	{
-		checkf(false, TEXT("FTracingInstaller::Startup runs once, before Shutdown."));
+		UE_ONLINE_TRACE_INSTALLER_LOGFMT_EVENT(Warning, "startup_repeated");
 		return;
 	}
 	const bool bInstalled = Install();
@@ -504,12 +534,15 @@ bool FTracingInstaller::Install()
 	LLM_SCOPE_BYNAME(TEXT("OnlineTracing"));
 	// The engine applies [ConsoleVariables] only after the earliest loading phases.
 	Host.ApplyIniBootSettings();
-	BootConfig = SanitizeTracingBootConfig(Host.ReadBootConfig());
+	const FTracingBootConfig Read = Host.ReadBootConfig();
+	BootConfig = SanitizeTracingBootConfig(Read);
 	if (const ANSICHAR* const Reason = GetNotInstalledReason(BootConfig, Host.GetTarget()))
 	{
 		UE_ONLINE_TRACE_INSTALLER_LOGFMT(Log, "not_installed", "Reason=[{reason}]", Reason);
 		return false;
 	}
+	// Only a process that may install reports a boot setting changed after this read.
+	Host.NoteBootConfigRead(Read);
 	if (GetTraceProvider() != nullptr)
 	{
 		UE_ONLINE_TRACE_INSTALLER_LOGFMT_EVENT(Warning, "other_provider_installed");
@@ -517,11 +550,36 @@ bool FTracingInstaller::Install()
 	}
 
 	// Refused before the registry is made, so a refused install holds none of its bytes. One made already keeps its caps.
-	const SIZE_T RegistryBytes = Host.IsRegistryMade() ? Host.GetRegistry().GetAllocatedBytes() : FTraceNameRegistry::GetAllocatedBytes(BootConfig.Registry);
+	// Read once, so the bytes and the caps planned below are of the same registry. One made on another thread after this
+	// read is too late for this install, which refuses as if it ran first.
+	const bool bRegistryMade = Host.IsRegistryMade();
+	const SIZE_T RegistryBytes = bRegistryMade ? Host.GetRegistry().GetAllocatedBytes() : FTraceNameRegistry::GetAllocatedBytes(BootConfig.Registry);
 	if (RegistryBytes >= MaxFixedBootBytes)
 	{
 		UE_ONLINE_TRACE_INSTALLER_LOGFMT(Warning, "registry_over_budget", "RegistryBytes=[{registry_bytes}], MaxBytes=[{max_bytes}]",
 			static_cast<uint64>(RegistryBytes), static_cast<uint64>(MaxFixedBootBytes));
+		UE_ONLINE_TRACE_INSTALLER_LOGFMT(Log, "not_installed", "Reason=[{reason}]", "FixedBootBytes");
+		return false;
+	}
+
+	// With the config it installs, so the log exporter's bytes count.
+	FTracingProviderConfig ProviderConfig;
+	// Silent unless it refuses. A registry already made keeps its own caps, and the ring's size follows them.
+	FTracingBootConfig Planned = BootConfig;
+	if (bRegistryMade)
+	{
+		Planned.Registry = ReadTracingRegistryCaps(Host.GetRegistry());
+	}
+	if (Planned.ReplayBufferBytes > 0 && FTracingReplayRing::GetNumEntries(Planned) == 0)
+	{
+		Planned.ReplayBufferBytes = 0;
+	}
+	if (GetFittingLiveSpans(Planned, ProviderConfig.bLogExport, RegistryBytes, MaxFixedBootBytes) == 0)
+	{
+		// With the caps it was refused for, so its warning and its boot config agree with the refusal.
+		BootConfig.Registry = Planned.Registry;
+		ApplyTracingReplayRingFloor(BootConfig);
+		FitFixedBootBytes(BootConfig, ProviderConfig.bLogExport, RegistryBytes, MaxFixedBootBytes);
 		UE_ONLINE_TRACE_INSTALLER_LOGFMT(Log, "not_installed", "Reason=[{reason}]", "FixedBootBytes");
 		return false;
 	}
@@ -534,8 +592,6 @@ bool FTracingInstaller::Install()
 	}
 	// The ring's size depends on the scope-name cap now in effect.
 	ApplyTracingReplayRingFloor(BootConfig);
-	// With the config it installs, so the log exporter's bytes count.
-	FTracingProviderConfig ProviderConfig;
 	FitFixedBootBytes(BootConfig, ProviderConfig.bLogExport, Host.GetRegistry().GetAllocatedBytes(), MaxFixedBootBytes);
 	if (BootConfig.MaxLiveSpans == 0)
 	{
@@ -547,6 +603,8 @@ bool FTracingInstaller::Install()
 	ProviderConfig.EnabledScopes = Host.ReadEnabledScopes();
 	ProviderConfig.Registry = &Host.GetRegistry();
 	FTracingProvider* const Made = new FTracingProvider(MoveTemp(ProviderConfig));
+	// Before installing, so no span or replay sees the provider without it.
+	PublishFallbackResource(*Made);
 	// Before installing, so a scope is never enabled while the kill switch is off.
 	const bool bTracingEnabled = Host.ReadTracingEnabled();
 	Made->SetTracingEnabled(bTracingEnabled);
@@ -568,7 +626,6 @@ bool FTracingInstaller::Install()
 	}
 	Provider = Made;
 	ReplayEntry.Provider.store(Made, std::memory_order_release);
-	PublishFallbackResource();
 
 	ConfigSectionsChangedHandle = FCoreDelegates::TSOnConfigSectionsChanged().AddRaw(this, &FTracingInstaller::HandleConfigSectionsChanged);
 	// Again, now that it listens, so a change between the first read and the binding is not lost.
@@ -581,7 +638,7 @@ bool FTracingInstaller::Install()
 	PreForkHandle = FCoreDelegates::OnParentPreFork.AddRaw(this, &FTracingInstaller::HandlePreFork);
 	PostForkHandle = FCoreDelegates::OnPostFork.AddRaw(this, &FTracingInstaller::HandlePostFork);
 	ChildEndFramePostForkHandle = FCoreDelegates::OnChildEndFramePostFork.AddRaw(this, &FTracingInstaller::HandleChildEndFramePostFork);
-	// Not the thread-safe type: the engine broadcasts both on the game thread, and the handlers only set atomics.
+	// Not the thread-safe type: the engine broadcasts all three on the game thread, and the handlers only set atomics.
 	EnteredBackgroundHandle = FCoreDelegates::ApplicationWillEnterBackgroundDelegate.AddRaw(this, &FTracingInstaller::HandleEnteredBackground);
 	EnteredForegroundHandle = FCoreDelegates::ApplicationHasEnteredForegroundDelegate.AddRaw(this, &FTracingInstaller::HandleEnteredForeground);
 	WillDeactivateHandle = FCoreDelegates::ApplicationWillDeactivateDelegate.AddRaw(this, &FTracingInstaller::HandleWillDeactivate);
@@ -637,17 +694,17 @@ void FTracingInstaller::Shutdown()
 	{
 		return;
 	}
-	// One-way, apart from the kill switch. A running replay keeps the drain within a bounded wait and none starts
-	// after: this thread keeps the busy flag. Past that wait, a caller that read the provider earlier may still replay
-	// the ring alone, which its mutex keeps safe.
+	// One-way, apart from the kill switch. Waits a bounded time for a running replay, then keeps the busy flag. Past
+	// that wait, a caller that read the provider earlier may replay the ring alone once that replay ends, which the
+	// ring's mutex keeps safe.
 	ReplayEntry.bShutDown.store(true, std::memory_order_release);
 	ReplayEntry.Provider.store(nullptr, std::memory_order_release);
 	Provider->LatchShutdown();
 	if (!Provider->ClaimReplayForShutdown(ShutdownReplayWaitSeconds))
 	{
 		// Its counts may land after this line.
-		UE_ONLINE_TRACE_INSTALLER_LOGFMT(Warning, "shutdown_replay_in_flight", "ReplayInFlight=[true], WaitSeconds=[{wait_seconds}]",
-			ShutdownReplayWaitSeconds);
+		UE_ONLINE_TRACE_INSTALLER_LOGFMT(Warning, "shutdown_replay_in_flight", "ReplayInFlight=[{replay_in_flight}], WaitSeconds=[{wait_seconds}]",
+			true, ShutdownReplayWaitSeconds);
 	}
 	RefreshTraceScopes();
 	// The drainer stops so this thread is the only drainer when the last drain publishes the shutdown summary. Each
@@ -713,9 +770,10 @@ void FTracingInstaller::HandlePreFork()
 	{
 		return;
 	}
-	// As the HTTP thread is stopped before a fork: a forkable thread made real would initialize its loop again. The
-	// engine broadcasts no OnPostFork when fork() fails, so the drainer stays stopped until a fork succeeds.
+	LLM_SCOPE_BYNAME(TEXT("OnlineTracing"));
+	// As the HTTP thread is stopped before a fork: a forkable thread made real would initialize its loop again.
 	Provider->PrepareForFork();
+	// PrepareForFork latches shutdown when the drainer was abandoned; disable the scopes too.
 	if (Provider->IsShutDown())
 	{
 		RefreshTraceScopes();
@@ -728,6 +786,7 @@ void FTracingInstaller::HandlePostFork(const EForkProcessRole Role)
 	{
 		return;
 	}
+	LLM_SCOPE_BYNAME(TEXT("OnlineTracing"));
 	if (Role == EForkProcessRole::Child)
 	{
 		Provider->HandleForkedChild(Host.GetForkedChildIndex());
@@ -745,11 +804,13 @@ void FTracingInstaller::HandleChildEndFramePostFork()
 	{
 		return;
 	}
+	LLM_SCOPE_BYNAME(TEXT("OnlineTracing"));
 	StartDrainer();
 }
 
 void FTracingInstaller::HandleEnteredBackground()
 {
+	ensure(IsInGameThread());
 	if (Provider)
 	{
 		Provider->NoteEnteredBackground();
@@ -758,6 +819,7 @@ void FTracingInstaller::HandleEnteredBackground()
 
 void FTracingInstaller::HandleEnteredForeground()
 {
+	ensure(IsInGameThread());
 	if (Provider)
 	{
 		Provider->NoteEnteredForeground();
@@ -766,7 +828,8 @@ void FTracingInstaller::HandleEnteredForeground()
 
 void FTracingInstaller::HandleWillDeactivate()
 {
-	// Atomics only, whichever thread broadcasts: the provider pointer is set before the delegate is bound.
+	// Atomics only; the provider pointer is set before the delegate is bound.
+	ensure(IsInGameThread());
 	if (Provider && !Provider->IsShutDown())
 	{
 		Provider->RequestStatsSummary(ETracingStatsReason::Deactivate, FTracingProvider::ESummaryDrain::WakeDrainer);
@@ -786,10 +849,10 @@ void FTracingInstaller::HandleModuleLoadingComplete()
 	}
 	TArray<FString> Modules;
 	{
-		// What the modules allocate as they load is theirs.
 		LLM_SCOPE_BYNAME(TEXT("OnlineTracing"));
 		Modules = Host.ReadModulesToLoad();
 	}
+	// Loaded outside the scope: what a module allocates is its own.
 	for (const FString& Module : Modules)
 	{
 		if (!Host.LoadModule(Module))

@@ -21,6 +21,7 @@
 #include "Styling/SlateColor.h"
 #include "Templates/Function.h"
 #include "Templates/SharedPointer.h"
+#include "Templates/UnrealTemplate.h"
 #include "Textures/SlateIcon.h"
 #include "UObject/NameTypes.h"
 
@@ -182,6 +183,144 @@ namespace UE::Editor::ContentBrowser
 		UE_INTERNAL TOptional<FHierarchyParams> Hierarchy;
 	};
 
+	/**
+	 * The status of an edit of one or more items. An edit can first wait for the user (Pending). It then changes the data of the content
+	 * source outside TEDS (SourceChanged), and ends once the content source has changed its rows in TEDS to match (Done). Cancelled and
+	 * Failed end the edit early
+	 */
+	enum class UE_INTERNAL EItemEditStatus : uint8
+	{
+		/** In progress. The edit has changed no data yet, as it waits for the user or still runs */
+		Pending,
+
+		/** In progress. The edit has changed the data of some or all of the items, but the rows of the items have not changed yet */
+		SourceChanged,
+
+		/** In progress. The edit has changed the data of some or all of the items, but the change of their rows failed. A later change of the rows can still end the edit as Done */
+		RowChangeFailed,
+
+		/** Final. The edit has changed the data of some or all of the items, and the content source no longer waits for the change of their rows */
+		Done,
+
+		/** Final. The user stopped the edit before Done. The data already changed stays changed */
+		Cancelled,
+
+		/** Final. The edit ended before Done for a reason other than the user. The data already changed stays changed */
+		Failed,
+	};
+
+	/**
+	 * The result of a rename, a duplicate, a delete or a copy of items. The edit can end after the function which runs it returns,
+	 * as it can wait for the user and for the change of the rows. The content source sets each new status with the Set functions
+	 */
+	class UE_INTERNAL FItemEditResult
+	{
+	public:
+		DECLARE_MULTICAST_DELEGATE_OneParam(FOnStatusChanged, const FItemEditResult& /*Result*/);
+
+		FItemEditResult() = default;
+		UE_NONCOPYABLE(FItemEditResult);
+
+		/** Sets the status Failed if the edit has not ended, so each listener of OnStatusChanged gets a final status */
+		~FItemEditResult()
+		{
+			SetFailed(FText());
+		}
+
+		EItemEditStatus GetStatus() const
+		{
+			return Status;
+		}
+
+		/** Returns true if the status is Done, Cancelled or Failed. The status then never changes */
+		bool HasEnded() const
+		{
+			return Status == EItemEditStatus::Done || Status == EItemEditStatus::Cancelled || Status == EItemEditStatus::Failed;
+		}
+
+		/** Returns true once the status has been SourceChanged, RowChangeFailed or Done. A later Cancelled or Failed keeps it true */
+		bool HasChangedSource() const
+		{
+			return bHasChangedSource;
+		}
+
+		/** Returns the rows of the edited items once the status is Done. A row is missing when the content source stopped waiting for it */
+		TConstArrayView<DataStorage::RowHandle> GetRows() const
+		{
+			return Rows;
+		}
+
+		/**
+		 * Returns the reason of the failure, for the status RowChangeFailed or Failed. Empty when the content source already gave the reason to
+		 * the user, or when the result was destroyed before the edit ended
+		 */
+		const FText& GetError() const
+		{
+			return Error;
+		}
+
+		/** Returns the event broadcast after each change of the status. The status can change before the function which runs the edit returns, so a new listener also reads GetStatus */
+		FOnStatusChanged& OnStatusChanged()
+		{
+			return StatusChangedEvent;
+		}
+
+		/** Sets the status SourceChanged, if the status is Pending */
+		void SetSourceChanged()
+		{
+			SetStatus(EItemEditStatus::SourceChanged, FText());
+		}
+
+		/** Sets the status RowChangeFailed with the reason InError, if the status is Pending or SourceChanged */
+		void SetRowChangeFailed(FText InError)
+		{
+			SetStatus(EItemEditStatus::RowChangeFailed, MoveTemp(InError));
+		}
+
+		/** Sets the status Done with the rows InRows of the edited items, if the edit has not ended */
+		void SetDone(TArray<DataStorage::RowHandle> InRows)
+		{
+			if (!HasEnded())
+			{
+				Rows = MoveTemp(InRows);
+				SetStatus(EItemEditStatus::Done, FText());
+			}
+		}
+
+		/** Sets the status Cancelled, if the edit has not ended */
+		void SetCancelled()
+		{
+			SetStatus(EItemEditStatus::Cancelled, FText());
+		}
+
+		/** Sets the status Failed with the reason InError, if the edit has not ended */
+		void SetFailed(FText InError)
+		{
+			SetStatus(EItemEditStatus::Failed, MoveTemp(InError));
+		}
+
+	private:
+		void SetStatus(EItemEditStatus NewStatus, FText NewError)
+		{
+			// The values of EItemEditStatus are in the order of the steps of an edit
+			if (HasEnded() || NewStatus <= Status)
+			{
+				return;
+			}
+			Status = NewStatus;
+			bHasChangedSource |= NewStatus == EItemEditStatus::SourceChanged || NewStatus == EItemEditStatus::RowChangeFailed || NewStatus == EItemEditStatus::Done;
+			Error = MoveTemp(NewError);
+			StatusChangedEvent.Broadcast(*this);
+		}
+
+	private:
+		EItemEditStatus Status = EItemEditStatus::Pending;
+		bool bHasChangedSource = false;
+		TArray<DataStorage::RowHandle> Rows;
+		FText Error;
+		FOnStatusChanged StatusChangedEvent;
+	};
+
 	/*
 	 * A Content Source is a construct that can customize the look and behavior of the content browser through TEDS (Editor Data Storage) intended
 	 * to replace the legacy asset specific content browser.
@@ -226,6 +365,8 @@ namespace UE::Editor::ContentBrowser
 		}
 
 		// Adds the entries of the right-click menu of the rows selected at the moment of the click, navigable rows included.
+		// The command list of MenuBuilder maps the Rename, Duplicate, Delete, Copy and Paste commands of FGenericCommands to the
+		// edits of SelectedRows, so an entry of one of these commands runs the edit with the edit functions of this interface.
 		// Returns true if it added an entry. No menu shows when nothing is added
 		UE_INTERNAL virtual bool FillItemContextMenu(FMenuBuilder& MenuBuilder, TConstArrayView<DataStorage::RowHandle> SelectedRows)
 		{
@@ -276,6 +417,138 @@ namespace UE::Editor::ContentBrowser
 		UE_INTERNAL virtual bool RemoveRowsFromCollection(const FCollectionRef& Collection, TConstArrayView<DataStorage::RowHandle> Rows, int32* OutNumRemoved = nullptr, FText* OutError = nullptr) const
 		{
 			return false;
+		}
+
+		/**
+		 * Returns true if the item of InRow can be renamed to InNewName. Otherwise, returns false with OutError set
+		 *
+		 * @param InRow The row of the item
+		 * @param InNewName The name to check, or null to check only the item, before a name is known
+		 * @param OutError Optional. Gets the reason when the item cannot be renamed
+		 */
+		UE_INTERNAL virtual bool CanRenameItem(DataStorage::RowHandle InRow, const FString* InNewName, FText* OutError = nullptr) const
+		{
+			return false;
+		}
+
+		/**
+		 * Renames the item of InRow to InNewName
+		 *
+		 * @param InRow The row of the item
+		 * @param InNewName The new name of the item, accepted by CanRenameItem
+		 * @return The result of the rename. Once Done, GetRows gives the row of the renamed item
+		 */
+		UE_INTERNAL virtual TSharedRef<FItemEditResult> RenameItem(DataStorage::RowHandle InRow, const FString& InNewName) const
+		{
+			return MakeShared<FItemEditResult>();
+		}
+
+		/**
+		 * Returns true if a copy of the item of InRow, named InNewName, can be made in the location of the item. Otherwise, returns false with
+		 * OutError set
+		 *
+		 * @param InRow The row of the item to copy
+		 * @param InNewName The name of the copy to check, or null to check only the item, before a name is known
+		 * @param OutError Optional. Gets the reason when the item cannot be copied
+		 */
+		UE_INTERNAL virtual bool CanDuplicateItem(DataStorage::RowHandle InRow, const FString* InNewName, FText* OutError = nullptr) const
+		{
+			return false;
+		}
+
+		/**
+		 * Makes a copy of the item of InRow in the location of the item, with BulkDuplicateItems
+		 *
+		 * @param InRow The row of the item to copy
+		 * @param InNewName The name of the copy, accepted by CanDuplicateItem
+		 * @return The result of the duplicate. Once Done, GetRows gives the row of the copy
+		 */
+		UE_INTERNAL TSharedRef<FItemEditResult> DuplicateItem(DataStorage::RowHandle InRow, const FString& InNewName) const
+		{
+			return BulkDuplicateItems(MakeArrayView(&InRow, 1), MakeArrayView(&InNewName, 1));
+		}
+
+		/**
+		 * Makes a copy of each item of InRows in the location of the item
+		 *
+		 * @param InRows The rows of the items to copy, each accepted by CanDuplicateItem
+		 * @param InNewNames The name of the copy of each item, in the order of InRows, each accepted by CanDuplicateItem. When InNewNames is
+		 *        empty, or a name in it is empty, the content source picks a free name for the copy
+		 * @return The result of the duplicate. Once Done, GetRows gives the rows of the copies
+		 */
+		UE_INTERNAL virtual TSharedRef<FItemEditResult> BulkDuplicateItems(TConstArrayView<DataStorage::RowHandle> InRows, TConstArrayView<FString> InNewNames) const
+		{
+			return MakeShared<FItemEditResult>();
+		}
+
+		/**
+		 * Returns true if the item of InRow can be deleted. Otherwise, returns false with OutError set
+		 *
+		 * @param InRow The row of the item
+		 * @param OutError Optional. Gets the reason when the item cannot be deleted
+		 */
+		UE_INTERNAL virtual bool CanDeleteItem(DataStorage::RowHandle InRow, FText* OutError = nullptr) const
+		{
+			return false;
+		}
+
+		/**
+		 * Deletes the item of InRow, with BulkDeleteItems
+		 *
+		 * @param InRow The row of the item, accepted by CanDeleteItem
+		 * @return The result of the delete. GetRows stays empty
+		 */
+		UE_INTERNAL TSharedRef<FItemEditResult> DeleteItem(DataStorage::RowHandle InRow) const
+		{
+			return BulkDeleteItems(MakeArrayView(&InRow, 1));
+		}
+
+		/**
+		 * Deletes the items of InRows. The caller asks no confirmation, so the content source shows its own prompt when it needs one
+		 *
+		 * @param InRows The rows of the items, each accepted by CanDeleteItem
+		 * @return The result of the delete. GetRows stays empty
+		 */
+		UE_INTERNAL virtual TSharedRef<FItemEditResult> BulkDeleteItems(TConstArrayView<DataStorage::RowHandle> InRows) const
+		{
+			return MakeShared<FItemEditResult>();
+		}
+
+		/**
+		 * Returns true if a copy of the item of InRow can be made in InTargetLocation. Otherwise, returns false with OutError set
+		 *
+		 * @param InRow The row of the item
+		 * @param InTargetLocation The navigable row to copy the item into
+		 * @param OutError Optional. Gets the reason when the item cannot be copied there
+		 */
+		UE_INTERNAL virtual bool CanCopyItem(DataStorage::RowHandle InRow, DataStorage::RowHandle InTargetLocation, FText* OutError = nullptr) const
+		{
+			return false;
+		}
+
+		/**
+		 * Makes a copy of the item of InRow in InTargetLocation, with BulkCopyItems
+		 *
+		 * @param InRow The row of the item, accepted by CanCopyItem
+		 * @param InTargetLocation The navigable row to copy the item into
+		 * @return The result of the copy. Once Done, GetRows gives the row of the copy
+		 */
+		UE_INTERNAL TSharedRef<FItemEditResult> CopyItem(DataStorage::RowHandle InRow, DataStorage::RowHandle InTargetLocation) const
+		{
+			return BulkCopyItems(MakeArrayView(&InRow, 1), InTargetLocation);
+		}
+
+		/**
+		 * Makes copies of the items of InRows in InTargetLocation
+		 *
+		 * @param InRows The rows of the items, each accepted by CanCopyItem
+		 * @param InTargetLocation The navigable row to copy the items into
+		 * @return The result of the copy. It ends as Failed when the items cannot be copied together, even when CanCopyItem accepts each one.
+		 *         Once Done, GetRows gives the rows of the copies
+		 */
+		UE_INTERNAL virtual TSharedRef<FItemEditResult> BulkCopyItems(TConstArrayView<DataStorage::RowHandle> InRows, DataStorage::RowHandle InTargetLocation) const
+		{
+			return MakeShared<FItemEditResult>();
 		}
 
 		// Returns the search which the view shows for the dynamic collection, or unset to show its saved search as it is

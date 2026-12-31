@@ -2,7 +2,6 @@
 // Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
 
 #include "Highlight/WFHighlighter.h"
-#include "CoreGlobals.h"
 #include "Layout/Geometry.h"
 #include "Math/UnrealMathUtility.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
@@ -51,12 +50,6 @@ namespace UE::WidgetFinder::Private
 
 	void FHighlighter::HandleEndWindowPaint(const FSlateEndWindowPaintArgs& Args)
 	{
-		// The MoviePlayer loading screen paints on its own thread, and the selection is game thread state.
-		if (!IsInGameThread())
-		{
-			return;
-		}
-
 		if (SelectedWidgetsWeak.IsEmpty())
 		{
 			return;

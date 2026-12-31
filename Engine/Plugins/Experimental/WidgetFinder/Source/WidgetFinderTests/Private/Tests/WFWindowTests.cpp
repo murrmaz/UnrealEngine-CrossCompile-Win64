@@ -460,7 +460,7 @@ namespace UE::WidgetFinderTests::Windows
 		}
 
 		/**
-		 * Renaming a window invalidates nothing, so its row and content stay stored under its old title until it is extracted again.
+		 * The row and content of a renamed window stay stored under its old title until it is extracted again.
 		 * A window opened with that title meanwhile must get a row of its own, not the renamed window's.
 		 */
 		TEST_METHOD(RenamedWindow_KeepsItsRowWhenAnotherTakesItsOldTitle)
@@ -511,6 +511,37 @@ namespace UE::WidgetFinderTests::Windows
 					ASSERT_THAT(AreEqual(0, RunQuery(TEXT("and(windowtype(*), has(text(WFTestRenamedContent)), has(text(WFTestTakerContent)))")).TotalMatchCount,
 						TEXT("No window holds the content of both")));
 				});
+		}
+
+		TEST_METHOD(RenamedWindow_MovesToItsNewTitleWithItsContent)
+		{
+			if (SkipWithoutPainting(*TestRunner))
+			{
+				return;
+			}
+
+			OpenedByTest.Add(OpenTextWindow(RenamedWindowTitleBefore, TEXT("WFTestRenamedContent")));
+
+			TestCommandBuilder
+				.Until([]()
+				{
+					TickSlate();
+					return RunQuery(RenamedWindowQuery).TotalMatchCount == 1;
+				}, FTimespan::FromSeconds(10.0))
+				// Left in the background first, so that no activation change has the renamed window extracted again.
+				.Then([this]() { Activate(First); })
+				.Until([]()
+				{
+					TickSlate();
+					return CountWindows(RenamedWindowTitleBefore, TEXT("windowactive(false)")) == 1;
+				}, FTimespan::FromSeconds(10.0))
+				.Then([this]() { OpenedByTest[0]->SetTitle(FText::FromString(TEXT("WFTestRenamedAfter"))); })
+				.Until(TEXT("The window and its content are stored under the new title only"), []()
+				{
+					TickSlate();
+					return RunQuery(TEXT("and(text(WFTestRenamedContent), windowtitle(WFTestRenamedAfter))")).TotalMatchCount == 1
+						&& RunQuery(TEXT("windowtitle(WFTestRenamedBefore)")).TotalMatchCount == 0;
+				}, FTimespan::FromSeconds(10.0));
 		}
 
 		/**

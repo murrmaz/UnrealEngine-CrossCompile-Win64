@@ -7,6 +7,7 @@
 #include "WidgetBlueprintEditorSubsystem.h"
 #include "WidgetAnalysisTestFixtures.h"
 #include "UMGEditorTestFlags.h"
+#include "UMGEditorTestScriptCall.h"
 #include "WidgetAnalysisTestUtils.h"
 
 #include "Blueprint/UserWidget.h"
@@ -30,6 +31,9 @@
 #include "Kismet2/KismetEditorUtilities.h"
 #include "Kismet/KismetTextLibrary.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/ScopeExit.h"
+#include "Tests/ScopedFakePackageSave.h"
+#include "UObject/Package.h"
 #include "UObject/SoftObjectPath.h"
 #include "WidgetBlueprint.h"
 
@@ -1199,6 +1203,140 @@ void FWidgetPropertyTracerTest::Define()
 				TestEqual(TEXT("Conflict"), Result.Flags[0].Kind, EWidgetPropertyOverrideFlagKind::Conflict);
 				TestTrue(TEXT("recommendation names the variant resolver, not a branch condition"), Result.Flags[0].Recommendation.Contains(TEXT("IUserWidgetVariantResolver")));
 			}
+
+			{
+				// The variant class is native, so it is already loaded and is used while a package is saving.
+				UE::Automation::FScopedFakePackageSave Save;
+				const FWidgetPropertyOverrideResult ResultDuringSave = UWidgetBlueprintEditorSubsystem::Get()->TraceWidgetPropertyOverrides(TestBP, TEXT("Caption"));
+				TestEqual(TEXT("two Chains rows while a package is saving"), ResultDuringSave.Chains.Num(), 2);
+				if (ResultDuringSave.Chains.Num() == 2)
+				{
+					TestEqual(TEXT("Order 1 VariantResolver while a package is saving"), ResultDuringSave.Chains[1].Source, EWidgetPropertyAssignmentSource::VariantResolver);
+				}
+			}
+		});
+
+		It("skips the variant classes of a widget the widget name filter excludes while a package is saving", [this]()
+		{
+			TestBP = UE::UMGEditor::Tests::MakeEmptyWidgetBlueprintForTest(TEXT("WBP_TracerFilteredVariant_"), TestCounter);
+			UVerticalBox* Root = TestBP->WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("Root"));
+			TestBP->WidgetTree->RootWidget = Root;
+			Root->AddChild(TestBP->WidgetTree->ConstructWidget<UWidgetPropertyTracerTestVariantBaseWidget>(UWidgetPropertyTracerTestVariantBaseWidget::StaticClass(), TEXT("Excluded")));
+			Root->AddChild(TestBP->WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("Included")));
+
+			// A variant class that is not loaded cannot be resolved while a package is saving, which raises a script error.
+			UClass* VariantBaseClass = UWidgetPropertyTracerTestVariantBaseWidget::StaticClass();
+			const bool bHadVariantClasses = VariantBaseClass->HasMetaData(UMG_VARIANT_CLASSES_META);
+			const FString PreviousVariantClasses = VariantBaseClass->GetMetaData(UMG_VARIANT_CLASSES_META);
+			VariantBaseClass->SetMetaData(UMG_VARIANT_CLASSES_META, TEXT("/Script/UMGEditor.WidgetPropertyTracerTestUnloadedVariantWidget"));
+			ON_SCOPE_EXIT
+			{
+				if (bHadVariantClasses)
+				{
+					VariantBaseClass->SetMetaData(UMG_VARIANT_CLASSES_META, *PreviousVariantClasses);
+				}
+				else
+				{
+					VariantBaseClass->RemoveMetaData(UMG_VARIANT_CLASSES_META);
+				}
+			};
+
+			UE::Automation::FScopedFakePackageSave Save;
+			{
+				UE::UMGEditor::Tests::FScriptCall Call(UWidgetBlueprintEditorSubsystem::Get(), GET_FUNCTION_NAME_CHECKED(UWidgetBlueprintEditorSubsystem, TraceWidgetPropertyOverrides));
+				Call.Param<UWidgetBlueprint*>(TEXT("WidgetBlueprint")) = TestBP;
+				Call.Param<FString>(TEXT("PropertyNameFilter")) = TEXT("Visibility");
+				const FString Errors = Call.CallAndCaptureErrors();
+				TestTrue(TEXT("precondition: an unfiltered trace raises the unloaded variant class error"), Errors.Contains(TEXT("Variant class")));
+			}
+
+			UE::UMGEditor::Tests::FScriptCall Call(UWidgetBlueprintEditorSubsystem::Get(), GET_FUNCTION_NAME_CHECKED(UWidgetBlueprintEditorSubsystem, TraceWidgetPropertyOverrides));
+			Call.Param<UWidgetBlueprint*>(TEXT("WidgetBlueprint")) = TestBP;
+			Call.Param<FString>(TEXT("PropertyNameFilter")) = TEXT("Visibility");
+			Call.Param<FString>(TEXT("WidgetNameFilter")) = TEXT("Included");
+			const FString Errors = Call.CallAndCaptureErrors();
+			TestEqual(TEXT("a trace filtered to another widget raises no error"), Errors, FString());
+			const FWidgetPropertyOverrideResult& Result = Call.Param<FWidgetPropertyOverrideResult>(TEXT("ReturnValue"));
+			TestTrue(TEXT("the included widget is traced"), Result.Chains.Num() > 0);
+			for (const FWidgetPropertyOverrideEntry& Entry : Result.Chains)
+			{
+				TestEqual(TEXT("every row is for the included widget"), Entry.WidgetName, FName(TEXT("Included")));
+			}
+		});
+
+		It("refuses a Widget Blueprint whose own package is saving, on this thread or another", [this]()
+		{
+			TestBP = UE::UMGEditor::Tests::MakeEmptyWidgetBlueprintForTest(TEXT("WBP_TracerSavingPackage_"), TestCounter);
+			TestBP->WidgetTree->RootWidget = TestBP->WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("Solo"));
+
+			const auto CallTrace = [this](FWidgetPropertyOverrideResult& OutResult)
+			{
+				UE::UMGEditor::Tests::FScriptCall Call(UWidgetBlueprintEditorSubsystem::Get(), GET_FUNCTION_NAME_CHECKED(UWidgetBlueprintEditorSubsystem, TraceWidgetPropertyOverrides));
+				Call.Param<UWidgetBlueprint*>(TEXT("WidgetBlueprint")) = TestBP;
+				Call.Param<FString>(TEXT("PropertyNameFilter")) = TEXT("Visibility");
+				const FString Errors = Call.CallAndCaptureErrors();
+				OutResult = Call.Param<FWidgetPropertyOverrideResult>(TEXT("ReturnValue"));
+				return Errors;
+			};
+
+			UPackage* SavingPackage = TestBP->GetPackage();
+			{
+				// A save on another thread marks the package without setting this thread's saving flag.
+				SavingPackage->SetPackageFlags(PKG_IsSaving);
+				ON_SCOPE_EXIT
+				{
+					SavingPackage->ClearPackageFlags(PKG_IsSaving);
+				};
+				FWidgetPropertyOverrideResult Result;
+				const FString Errors = CallTrace(Result);
+				TestTrue(TEXT("the refusal says the package is saving, while another thread saves it"), Errors.Contains(TEXT("cannot be read while its package is saving")));
+				TestEqual(TEXT("no rows while another thread saves the package"), Result.Chains.Num(), 0);
+			}
+			{
+				UE::Automation::FScopedFakePackageSave Save(SavingPackage);
+				FWidgetPropertyOverrideResult Result;
+				const FString Errors = CallTrace(Result);
+				TestTrue(TEXT("the refusal says the package is saving, while this thread saves it"), Errors.Contains(TEXT("cannot be read while its package is saving")));
+				TestEqual(TEXT("no rows while this thread saves the package"), Result.Chains.Num(), 0);
+			}
+
+			FWidgetPropertyOverrideResult ResultAfterSave;
+			TestEqual(TEXT("no error once the save ends"), CallTrace(ResultAfterSave), FString());
+			TestTrue(TEXT("rows are traced once the save ends"), ResultAfterSave.Chains.Num() > 0);
+		});
+
+		It("refuses a child Widget Blueprint while its ancestor's package is saving", [this]()
+		{
+			BuildParentWithLabel();
+			UWidgetBlueprint* ChildBP = MakeChildWidgetBlueprint(TestBP);
+			TestNotNull(TEXT("child created"), ChildBP);
+			if (!ChildBP)
+			{
+				return;
+			}
+
+			const auto CallTrace = [ChildBP](FWidgetPropertyOverrideResult& OutResult)
+			{
+				UE::UMGEditor::Tests::FScriptCall Call(UWidgetBlueprintEditorSubsystem::Get(), GET_FUNCTION_NAME_CHECKED(UWidgetBlueprintEditorSubsystem, TraceWidgetPropertyOverrides));
+				Call.Param<UWidgetBlueprint*>(TEXT("WidgetBlueprint")) = ChildBP;
+				Call.Param<FString>(TEXT("PropertyNameFilter")) = TEXT("Visibility");
+				Call.Param<FString>(TEXT("WidgetNameFilter")) = TEXT("Label");
+				const FString Errors = Call.CallAndCaptureErrors();
+				OutResult = Call.Param<FWidgetPropertyOverrideResult>(TEXT("ReturnValue"));
+				return Errors;
+			};
+
+			{
+				UE::Automation::FScopedFakePackageSave Save(TestBP->GetPackage());
+				FWidgetPropertyOverrideResult Result;
+				const FString Errors = CallTrace(Result);
+				TestTrue(TEXT("the refusal names the saving ancestor"), Errors.Contains(TEXT("while the package of its ancestor")) && Errors.Contains(TestBP->GetPathName()));
+				TestEqual(TEXT("no rows while the ancestor's package is saving"), Result.Chains.Num(), 0);
+			}
+
+			FWidgetPropertyOverrideResult ResultAfterSave;
+			TestEqual(TEXT("no error once the save ends"), CallTrace(ResultAfterSave), FString());
+			TestTrue(TEXT("the inherited widget is traced once the save ends"), ResultAfterSave.Chains.Num() > 0);
 		});
 
 		It("reports LegacyBinding for a property with a legacy Blueprint property binding and no Blueprint-graph write", [this]()

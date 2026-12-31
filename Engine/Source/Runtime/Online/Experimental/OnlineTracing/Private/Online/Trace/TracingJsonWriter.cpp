@@ -14,10 +14,10 @@ namespace
 {
 	constexpr uint32 ReplacementCharacter = 0xFFFD;
 
-	/** Printable ASCII but the quote and the backslash. */
+	/** Printable ASCII but the quote, the backslash and '='. */
 	bool IsPlain(const uint8 Byte)
 	{
-		return Byte >= 0x20 && Byte < 0x7F && Byte != '"' && Byte != '\\';
+		return Byte >= 0x20 && Byte < 0x7F && Byte != '"' && Byte != '\\' && Byte != '=';
 	}
 	constexpr ANSICHAR HexDigits[] = "0123456789abcdef";
 }
@@ -62,6 +62,10 @@ void FTracingJsonWriter::PutCodePoint(const uint32 CodePoint)
 		return;
 	case '\t':
 		Raw(ANSITEXTVIEW("\\t"));
+		return;
+	case '=':
+		// So a value cannot put a key=value field, such as trace_id=, on its log line.
+		PutEscapedUnit(CodePoint);
 		return;
 	default:
 		break;
@@ -152,6 +156,7 @@ void FTracingJsonWriter::String(const FAnsiStringView Text)
 	Put('"');
 }
 
+#if !PLATFORM_TCHAR_IS_UTF8CHAR
 void FTracingJsonWriter::String(const FStringView Text)
 {
 	Put('"');
@@ -177,6 +182,7 @@ void FTracingJsonWriter::String(const FStringView Text)
 	}
 	Put('"');
 }
+#endif
 
 void FTracingJsonWriter::Hex(const TConstArrayView<uint8> Bytes)
 {
@@ -242,16 +248,17 @@ void FTracingJsonWriter::Double(const double Value)
 	Raw(FAnsiStringView(Text, FormatFiniteNumber(Text, Value, 17)));
 }
 
-int32 FTracingJsonWriter::FormatFiniteNumber(ANSICHAR (&Text)[MaxNumberChars], const double Value, const int32 Precision)
+int32 FTracingJsonWriter::FormatFiniteNumber(ANSICHAR (&OutText)[MaxNumberChars], const double Value, const int32 Precision)
 {
-	// MaxNumberChars holds seventeen digits; a longer text is cut short, and the formatter then returns -1.
 	check(Precision >= 1 && Precision <= 17);
-	const int32 Num = FMath::Clamp(FCStringAnsi::Snprintf(Text, MaxNumberChars, "%.*g", Precision, Value), 0, MaxNumberChars - 1);
+	// Seventeen significant digits fit MaxNumberChars with room to spare, so nothing is cut.
+	const int32 Num = FMath::Clamp(FCStringAnsi::Snprintf(OutText, MaxNumberChars, "%.*g", Precision, Value), 0, MaxNumberChars - 1);
+	checkSlow(Num > 0 && Num < MaxNumberChars - 1);
 	// The C library formats with the process's numeric locale, whose decimal separator may not be '.'.
-	return NormalizeFormattedNumber(Text, Num);
+	return NormalizeFormattedNumber(OutText, Num);
 }
 
-int32 FTracingJsonWriter::NormalizeFormattedNumber(ANSICHAR* const Text, const int32 Num)
+int32 FTracingJsonWriter::NormalizeFormattedNumber(ANSICHAR* const InOutText, const int32 Num)
 {
 	const auto IsDigit = [](const ANSICHAR Char)
 	{
@@ -260,42 +267,42 @@ int32 FTracingJsonWriter::NormalizeFormattedNumber(ANSICHAR* const Text, const i
 	// The exponent, if any, ends the text: 'e' or 'E', a sign, then digits.
 	int32 MantissaEnd = Num;
 	int32 ExponentDigits = Num;
-	while (ExponentDigits > 0 && IsDigit(Text[ExponentDigits - 1]))
+	while (ExponentDigits > 0 && IsDigit(InOutText[ExponentDigits - 1]))
 	{
 		--ExponentDigits;
 	}
-	if (ExponentDigits < Num && ExponentDigits >= 2 && (Text[ExponentDigits - 1] == '+' || Text[ExponentDigits - 1] == '-')
-		&& (Text[ExponentDigits - 2] == 'e' || Text[ExponentDigits - 2] == 'E'))
+	if (ExponentDigits < Num && ExponentDigits >= 2 && (InOutText[ExponentDigits - 1] == '+' || InOutText[ExponentDigits - 1] == '-')
+		&& (InOutText[ExponentDigits - 2] == 'e' || InOutText[ExponentDigits - 2] == 'E'))
 	{
 		MantissaEnd = ExponentDigits - 2;
 	}
 	// Rewritten in place: what is written never passes what is read.
 	int32 Out = 0;
 	int32 Index = 0;
-	if (Index < MantissaEnd && Text[Index] == '-')
+	if (Index < MantissaEnd && InOutText[Index] == '-')
 	{
-		Text[Out++] = Text[Index++];
+		InOutText[Out++] = InOutText[Index++];
 	}
-	while (Index < MantissaEnd && IsDigit(Text[Index]))
+	while (Index < MantissaEnd && IsDigit(InOutText[Index]))
 	{
-		Text[Out++] = Text[Index++];
+		InOutText[Out++] = InOutText[Index++];
 	}
 	// Every byte up to the fraction's first digit is the separator, of any length and value.
-	while (Index < MantissaEnd && !IsDigit(Text[Index]))
+	while (Index < MantissaEnd && !IsDigit(InOutText[Index]))
 	{
 		++Index;
 	}
 	if (Index < MantissaEnd)
 	{
-		Text[Out++] = '.';
-		while (Index < MantissaEnd && IsDigit(Text[Index]))
+		InOutText[Out++] = '.';
+		while (Index < MantissaEnd && IsDigit(InOutText[Index]))
 		{
-			Text[Out++] = Text[Index++];
+			InOutText[Out++] = InOutText[Index++];
 		}
 	}
 	for (Index = MantissaEnd; Index < Num; ++Index)
 	{
-		Text[Out++] = Text[Index];
+		InOutText[Out++] = InOutText[Index];
 	}
 	return Out;
 }

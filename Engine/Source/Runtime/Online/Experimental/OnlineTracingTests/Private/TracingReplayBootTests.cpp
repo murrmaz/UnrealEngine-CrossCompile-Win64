@@ -4,6 +4,7 @@
 #include "Containers/Array.h"
 #include "Containers/UnrealString.h"
 #include "CoreTypes.h"
+#include "HAL/IConsoleManager.h"
 #include "Misc/StringBuilder.h"
 #include "Online/Trace/TracingBootConfig.h"
 #include "Online/Trace/TracingVisibility.h"
@@ -14,6 +15,23 @@
 
 namespace UE::Online::Trace
 {
+
+TEST_CASE("Boot config - the replay keys' console variables hold their defaults while nothing has set them", "[OnlineTracing][BootConfig][Replay]")
+{
+	for (const TCHAR* const Name : { TEXT("OnlineTracing.ReplayBufferBytes"), TEXT("OnlineTracing.ReplayDepthPerScope") })
+	{
+		const IConsoleVariable* const Variable = IConsoleManager::Get().FindConsoleVariable(Name);
+		REQUIRE(Variable != nullptr);
+		if ((Variable->GetFlags() & ECVF_SetByMask) != ECVF_SetByConstructor)
+		{
+			SKIP("A config or the command line set a replay key.");
+		}
+	}
+	const FTracingBootConfig Defaults;
+	const FTracingBootConfig Read = ReadTracingBootConfig();
+	CHECK(Read.ReplayBufferBytes == Defaults.ReplayBufferBytes);
+	CHECK(Read.ReplayDepthPerScope == Defaults.ReplayDepthPerScope);
+}
 
 TEST_CASE("Boot config - the replay ring's bytes default to 256 KiB in 0 to 1 MiB and its depth per scope to 64 in 1 to 4096, clamped with one line each", "[OnlineTracing][BootConfig][Replay]")
 {
@@ -26,10 +44,6 @@ TEST_CASE("Boot config - the replay ring's bytes default to 256 KiB in 0 to 1 Mi
 	CHECK(FTracingBootConfig::ReplayDepthPerScopeRange.Max == 4096);
 	CHECK(IsTracingBootKey(TEXT("OnlineTracing.ReplayBufferBytes")));
 	CHECK(IsTracingBootKey(TEXT("onlinetracing.replaydepthperscope")));
-	// The console variables hold the defaults until something sets them.
-	const FTracingBootConfig Read = ReadTracingBootConfig();
-	CHECK(Read.ReplayBufferBytes == Defaults.ReplayBufferBytes);
-	CHECK(Read.ReplayDepthPerScope == Defaults.ReplayDepthPerScope);
 
 	FTracingBootConfig Given;
 	Given.ReplayBufferBytes = 2 * 1024 * 1024;

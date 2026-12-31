@@ -534,7 +534,6 @@ namespace UE::WidgetFinder::Private
 
 			// Both kinds of tag, as in Automation Driver: Slate's own (.Tag() argument) and FTagMetaData.
 			// Joined into one value, so `tag(x)` matches a widget carrying any tag containing x.
-			// Neither SetTag() nor AddMetadata() invalidates: a tag set after the first paint waits for the next invalidation.
 			{
 				TArray<FString, TInlineAllocator<2>> Tags;
 				const FName SlateTag = Widget.GetTag();

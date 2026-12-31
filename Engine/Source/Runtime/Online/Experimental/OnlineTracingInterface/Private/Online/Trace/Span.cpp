@@ -24,15 +24,11 @@ namespace
 
 FSpanHandle StartSpanInProvider(const FTraceScope& Scope, const FSpanName Name, const ESpanKind Kind, const FSpanContext& Parent)
 {
-	// Callers come here once Scope.bEnabled has read true in IsEnabled(), a relaxed load that keeps the disabled path
-	// free of ordering. The registry exchanges Provider (acq_rel), then stores bEnabled with release; an acquire fence
-	// after a load that read that store synchronizes with it ([atomics.fences]), so the acquire load of Provider below
-	// sees the provider that enabled Scope. Without the fence, weakly ordered hardware may read null here and pass the
-	// span through; strongly ordered hardware keeps loads in order, so no test there can show the difference.
+	// Pairs with the release store of bEnabled in ApplyProvider, so the provider that enabled Scope is visible after
+	// the relaxed IsEnabled(); without it, weakly ordered hardware may read null here.
 	std::atomic_thread_fence(std::memory_order_acquire);
 	ITraceProvider* const Provider = GetTraceProvider();
-	// IsEnabled() is read without the registry lock, so the provider that enabled Scope may since have been removed
-	// or replaced: a removal is handled here, and SetTraceProvider's contract forbids a replacement meanwhile.
+	// The provider that enabled Scope may have been removed since; SetTraceProvider forbids a replacement meanwhile.
 	if (!Provider)
 	{
 		return FSpanAccess::MakeUnrecordedHandle(Parent);
@@ -47,13 +43,9 @@ FSpanHandle StartSpanInProvider(const FTraceScope& Scope, const FSpanName Name, 
 		{
 			Started = Provider->StartSpan(Request);
 		};
-		if (FSpanAccess::IsRecorded(Started))
+		if (FSpanAccess::HasRecorder(Started))
 		{
-			AutoRTFM::PushOnAbortHandler(FSpanAccess::GetAbortKey(Started), [Started]()
-			{
-				FSpanAccess::AddEvent(Started, "aborted");
-				Started.End();
-			});
+			FSpanAccess::PushAbortHandler(Started);
 		}
 	}
 	else
@@ -61,13 +53,24 @@ FSpanHandle StartSpanInProvider(const FTraceScope& Scope, const FSpanName Name, 
 		Started = Provider->StartSpan(Request);
 	}
 	const FSpanContext& Context = Started.GetContext();
-	ensureMsgf(!FSpanAccess::IsRecorded(Started) || Context.IsValid(),
+	ensureMsgf(!FSpanAccess::HasRecorder(Started) || Context.IsValid(),
 		TEXT("A trace provider recorded span %s without a valid context, so nothing can be parented to it."), *DescribeSpan(Scope, Name));
 	ensureMsgf(!Parent.IsValid() || Context.GetTraceId() == Parent.GetTraceId(),
 		TEXT("A trace provider started span %s outside its parent's trace; the span must continue the parent's trace."), *DescribeSpan(Scope, Name));
 	ensureMsgf(!Parent.IsValid() || !(Context.GetSpanId() == Parent.GetSpanId()),
 		TEXT("A trace provider gave span %s its parent's span id; every started span needs a new one."), *DescribeSpan(Scope, Name));
 	return Started;
+}
+
+void FSpanAccess::PushAbortHandler(const FSpanHandle& Span)
+{
+	ISpanRecorder* const Recorder = Span.Recorder;
+	const uint64 PackedId = PackRecordId(Span.RecordId);
+	// Two words, within the inline storage of the runtime's task, so the push allocates nothing.
+	AutoRTFM::PushOnAbortHandler(GetAbortKey(Recorder, PackedId), [Recorder, PackedId]()
+	{
+		EndAborted(*Recorder, UnpackRecordId(PackedId));
+	});
 }
 
 } // UE::Online::Trace::Private

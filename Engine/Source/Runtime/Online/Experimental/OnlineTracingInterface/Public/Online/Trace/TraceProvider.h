@@ -4,6 +4,7 @@
 #pragma once
 
 #include "CoreTypes.h"
+#include "Misc/AssertionMacros.h"
 #include "Online/Trace/SpanContext.h"
 #include "Online/Trace/SpanHandle.h"
 #include "Online/Trace/SpanName.h"
@@ -26,14 +27,9 @@ struct FSpanStartRequest
 };
 
 /**
- * What records spans in this process. A provider, and the recorder its handles call, are never freed while a handle
- * may still reach them. In production the provider is installed once and never destroyed: removing it at shutdown
- * leaves it in memory, so a late write from any thread reaches a live recorder, which ignores it. A test keeps its
- * provider until its spans have ended and its threads have finished, then restores the previous one. Until a
- * provider is installed every scope stays disabled.
- *
- * Every name a provider is given views caller memory, often a module's literals that can unload: valid only during
- * the call. A provider copies what it keeps, or keeps a registry id, valid until the registry's next epoch.
+ * What records spans in this process. A provider and the recorder its handles call are never freed while a handle may
+ * still reach them, so a removed provider stays in memory. Every name it is given is valid only during the call: it
+ * copies what it keeps, or keeps a registry id, valid until the registry's next epoch.
  */
 class ITraceProvider
 {
@@ -41,19 +37,18 @@ public:
 	virtual ~ITraceProvider() = default;
 
 	/**
-	 * Whether spans from Scope should reach this provider. Asked for every listed scope when the provider is
-	 * installed, for each scope listed later, and again on RefreshTraceScopes(), on any thread. It may run during a
-	 * module's static initialization, so it must be quick and must not wait on other threads. Called with the scope
-	 * list locked, so it must not call SetTraceProvider, RefreshTraceScopes or ForEachTraceScope, nor load a module
-	 * that defines a scope: such a call fails an ensure and is refused, changing nothing. Unloading a module that
-	 * defines a scope from it is a fatal error.
+	 * Whether spans from Scope should reach this provider: asked on install, for each scope listed later and on
+	 * RefreshTraceScopes(), on any thread, maybe during static initialization, with the scope list locked. Be quick,
+	 * wait on no thread, and neither call SetTraceProvider, RefreshTraceScopes or ForEachTraceScope (refused with an
+	 * ensure) nor load or unload a module that defines a scope.
 	 */
 	virtual bool ShouldEnableScope(const FTraceScope& Scope) const = 0;
 
 	/**
 	 * Starts a span in an enabled scope, on any thread. Takes only short leaf locks that never call out, and allocates
 	 * and logs nothing but a name's first refusal. The handle's context is new and local, with a recorder only if this
-	 * provider records the span; a recorded handle whose context is invalid or outside the parent's trace ensures.
+	 * provider records the span. Under a valid parent, a handle outside the parent's trace or with its span id fails an
+	 * ensure, recorded or not; so does a recorded handle with an invalid context. An unrecorded one at a root need not.
 	 */
 	virtual FSpanHandle StartSpan(const FSpanStartRequest& Request) = 0;
 
@@ -66,10 +61,12 @@ protected:
 
 	/**
 	 * A handle to a span Recorder records under Id, with its own Context. Only a provider makes one, so only a handle
-	 * a provider made reaches a recorder.
+	 * a provider made reaches a recorder. An index or a generation above FSpanRecordId's bounds is a checked error.
 	 */
 	static FSpanHandle MakeSpanHandle(const FSpanContext& Context, ISpanRecorder& Recorder, const FSpanRecordId Id)
 	{
+		checkf(Id.Index <= FSpanRecordId::MaxIndex, TEXT("A span record index must fit 16 bits, so the span's packed id is unique."));
+		checkf(Id.Generation <= FSpanRecordId::MaxGeneration, TEXT("A span record generation must fit 48 bits, so the span's packed id names it."));
 		FSpanHandle Handle;
 		Handle.Context = Context;
 		Handle.Recorder = &Recorder;
@@ -82,12 +79,10 @@ protected:
 ONLINETRACINGINTERFACE_API ITraceProvider* GetTraceProvider();
 
 /**
- * Installs Provider, or none when null, and returns the provider it replaced. Every scope is enabled or disabled as
- * the new provider decides. Installing the first provider is safe while spans start on other threads; replacing or
- * removing one is not, so only single-threaded setup, such as a test installing its own, may do that. A provider and
- * its recorder must outlive every copy of every handle to a span it started, ended or not; in production that means
- * for the life of the process. Called from a provider callback or a scope visitor it fails an ensure and is refused:
- * it changes nothing and returns the installed provider.
+ * Installs Provider, or none when null, and returns the provider it replaced; scopes are enabled as it decides.
+ * Installing or removing is safe while spans start on other threads, as a removed provider stays in memory; replacing
+ * one is not. A provider and its recorder outlive every handle to a span they started. From a provider callback or a
+ * scope visitor it fails an ensure, changes nothing and returns the installed provider.
  */
 ONLINETRACINGINTERFACE_API ITraceProvider* SetTraceProvider(ITraceProvider* Provider);
 

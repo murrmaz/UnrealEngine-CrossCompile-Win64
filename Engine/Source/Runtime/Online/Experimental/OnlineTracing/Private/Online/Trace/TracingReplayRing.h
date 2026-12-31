@@ -97,6 +97,12 @@ public:
 		return NumProtectedEntries.load(std::memory_order_relaxed);
 	}
 
+	/** The most entries protected traces hold at once: half the ring. */
+	int32 GetMaxProtectedEntries() const
+	{
+		return MaxProtectedEntries;
+	}
+
 	virtual ETracingSink GetSink() const override
 	{
 		return ETracingSink::Log;
@@ -108,11 +114,13 @@ public:
 	/** Copies under the ring's lock, at most what Out's reserved capacity holds, so nothing allocates under it. */
 	int32 CopyEntries(ERingSelection Selection, TConstArrayView<FTraceId> TraceIds, TArray<uint8>& Out) const;
 
-	/** For tests; Out grows before the ring's lock is taken. */
+#if UE_ONLINE_TRACING_TEST_SEAMS
+	/** Out grows before the ring's lock is taken. */
 	void CollectEntries(ERingSelection Selection, TConstArrayView<FTraceId> TraceIds, TArray<FRingEntryRef>& Out) const;
 
-	/** False when the entry has been replaced. */
+	/** False when the entry has been replaced, or Ref is not from CollectEntries. */
 	bool CopyEntry(const FRingEntryRef& Ref, uint8* Out) const;
+#endif
 
 	/** In a forked child, before its drainer starts, so it never replays its parent's spans as its own. */
 	void Clear();
@@ -127,16 +135,18 @@ private:
 
 	static constexpr uint16 NotProtected = 0xFFFF;
 
-	/** An entry's lists: its owner (a scope's, a protected trace's or the free list), the age list and its bucket. */
+	/**
+	 * An entry's lists: its owner (a scope's, a protected trace's or the free list), the eviction list and its bucket.
+	 */
 	enum ELink : int32
 	{
 		OwnerLink,
-		AgeLink,
+		EvictionLink,
 		BucketLink,
 		NumLinks,
 	};
 
-	/** By index, oldest at its head. */
+	/** By index, first in at its head. */
 	struct FList
 	{
 		int32 Head = INDEX_NONE;
@@ -149,8 +159,8 @@ private:
 	{
 		/** From 1; 0 while the entry is free. */
 		uint64 Sequence = 0;
-		/** The trace id's first bytes, to find a trace's entries without reading them. */
-		uint64 TraceKey = 0;
+		/** The trace id's bucket hash, to pick its bucket; a match compares the full id. */
+		uint64 TraceHash = 0;
 		/** Per ELink, the previous and next entry on that list. */
 		int32 Prev[NumLinks] = { INDEX_NONE, INDEX_NONE, INDEX_NONE };
 		int32 Next[NumLinks] = { INDEX_NONE, INDEX_NONE, INDEX_NONE };
@@ -178,7 +188,8 @@ private:
 		EProtection Protection = EProtection::Free;
 	};
 
-	void InsertLocked(const FSpanSnapshot& Snapshot, const FTracingNetModeName* NetMode);
+	/** False when it found every entry protected, a broken invariant its caller reports outside the lock. */
+	bool InsertLocked(const FSpanSnapshot& Snapshot, const FTracingNetModeName* NetMode);
 
 	uint16 FindProtectedLocked(const FTraceId& TraceId) const;
 
@@ -188,13 +199,16 @@ private:
 	/** Newest first, up to what half the ring leaves. */
 	void ProtectHeldLocked(uint16 Slot);
 
-	/** Other traces go first, the oldest open one first; then the trace's own oldest but its root. False when none. */
+	/**
+	 * Other traces go first, the oldest open one first, then for a failed trace the oldest failed one; then the trace's
+	 * own oldest but its root. False when none.
+	 */
 	bool MakeProtectedRoomLocked(uint16 Slot);
 
 	/** In age order, trimming each scope to its depth. */
 	void ReleaseProtectedLocked(uint16 Slot);
 
-	/** It becomes the newest of its scope's and the age list. */
+	/** It becomes the newest of its scope's and the eviction list. */
 	void UnprotectEntryLocked(int32 Index);
 
 	void TrimScopeLocked(int32 ScopeIndex, int32 Depth);
@@ -207,12 +221,12 @@ private:
 	/** Zeroes it and takes it off its lists. */
 	void EvictEntryLocked(int32 Index);
 
-	bool IsReleasedLocked(uint64 TraceKey) const;
+	bool IsReleasedLocked(const FTraceId& TraceId) const;
 
-	/** The released list, then, on a miss, the trace's bucket. */
+	/** The trace's bucket, where a held failing root decides, then the released list. */
 	bool IsTraceReleasedLocked(const FTraceId& TraceId) const;
-	void AddReleasedLocked(uint64 TraceKey);
-	void RemoveReleasedLocked(uint64 TraceKey);
+	void AddReleasedLocked(const FTraceId& TraceId);
+	void RemoveReleasedLocked(const FTraceId& TraceId);
 
 	void PushBack(FList& List, int32 Index, ELink Link);
 	void PushFront(FList& List, int32 Index, ELink Link);
@@ -221,14 +235,14 @@ private:
 	/** The last list holds every id past the registry's. */
 	int32 GetScopeIndex(FScopeNameId Scope) const;
 
-	FList& GetBucket(const uint64 TraceKey)
+	FList& GetBucket(const uint64 TraceHash)
 	{
-		return Buckets[static_cast<int32>(TraceKey % static_cast<uint64>(Buckets.Num()))];
+		return Buckets[static_cast<int32>(TraceHash % static_cast<uint64>(Buckets.Num()))];
 	}
 
-	const FList& GetBucket(const uint64 TraceKey) const
+	const FList& GetBucket(const uint64 TraceHash) const
 	{
-		return Buckets[static_cast<int32>(TraceKey % static_cast<uint64>(Buckets.Num()))];
+		return Buckets[static_cast<int32>(TraceHash % static_cast<uint64>(Buckets.Num()))];
 	}
 
 	uint8* GetEntry(const int32 Index)
@@ -247,7 +261,7 @@ private:
 	template <typename VisitType>
 	void ForEachSelectedLocked(ERingSelection Selection, VisitType&& Visit) const;
 
-	static uint64 GetTraceKey(const FTraceId& TraceId);
+	static uint64 GetBucketHash(const FTraceId& TraceId);
 
 	static int32 GetNumBuckets(int32 NumEntries);
 	static int32 GetNumScopeLists(const FTracingBootConfig& Boot);
@@ -264,15 +278,15 @@ private:
 	TArray<FEntryMeta> Meta;
 	/** On the owner link. */
 	FList FreeList;
-	/** Unprotected entries, oldest first, on the age link. */
-	FList AgeList;
+	/** Unprotected entries in the order they became unprotected, on the eviction link; its head is evicted first. */
+	FList EvictionList;
 	/** On the owner link; the last holds every id past the registry's. */
 	TArray<FList> ScopeLists;
 	/** Newest first, on the bucket link. */
 	TArray<FList> Buckets;
 	TArray<FProtectedTrace> Protected;
 	/** Oldest first, with no holes; a full list forgets the oldest. */
-	TArray<uint64> Released;
+	TArray<FTraceId> Released;
 	int32 NumReleased = 0;
 	uint64 NextSequence = 1;
 	int32 NumProtectedTraces = 0;

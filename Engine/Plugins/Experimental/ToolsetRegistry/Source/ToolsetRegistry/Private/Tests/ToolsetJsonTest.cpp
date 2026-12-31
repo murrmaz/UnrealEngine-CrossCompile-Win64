@@ -17,6 +17,7 @@
 #include "Tests/ToolCallTestHelpers.h"
 
 #if WITH_EDITOR
+#include "Tests/ScopedFakePackageSave.h"
 
 namespace
 {
@@ -268,6 +269,29 @@ void FToolsetJsonSpec::Define()
 			Number = 0;
 			TestTrue(TEXT("Has inner.transientValue"), (*Inner)->TryGetNumberField(TEXT("transientValue"), Number));
 			TestEqual(TEXT("inner.transientValue"), Number, 3);
+		}
+	});
+
+	It(TEXT("Leaves defaults that hold object references out of a schema built during a package save"), [this]()
+	{
+		const TSharedPtr<FJsonObject> Schema = StructToJsonSchema(FToolsetReferenceStruct::StaticStruct());
+		TSharedPtr<FJsonObject> SchemaDuringSave;
+		{
+			const UE::Automation::FScopedFakePackageSave FakeSave;
+			SchemaDuringSave = StructToJsonSchema(FToolsetReferenceStruct::StaticStruct());
+		}
+		for (const TCHAR* Name : { TEXT("inner"), TEXT("classReferences"), TEXT("innerWithoutReference") })
+		{
+			TArray<FString> Path = { TEXT("properties"), Name };
+			const TSharedPtr<FJsonObject> Property = TestHasObjectField(*this, Schema, TEXT("Schema"), Path);
+			const TSharedPtr<FJsonObject> PropertyDuringSave = TestHasObjectField(*this, SchemaDuringSave, TEXT("Schema during a save"), Path);
+			if (!Property || !PropertyDuringSave)
+			{
+				return;
+			}
+			const bool bHoldsReference = FCString::Strcmp(Name, TEXT("innerWithoutReference")) != 0;
+			TestTrue(FString::Printf(TEXT("%s has a default"), Name), Property->HasField(TEXT("default")));
+			TestEqual(FString::Printf(TEXT("%s has a default during a save"), Name), PropertyDuringSave->HasField(TEXT("default")), !bHoldsReference);
 		}
 	});
 }

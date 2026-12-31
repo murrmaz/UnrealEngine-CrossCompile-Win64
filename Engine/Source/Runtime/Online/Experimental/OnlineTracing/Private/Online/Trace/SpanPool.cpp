@@ -7,7 +7,6 @@
 #include "Online/Trace/TracingRedactor.h"
 
 #include "Algo/Reverse.h"
-#include "AutoRTFM.h"
 #include "Async/UniqueLock.h"
 #include "Containers/StringConv.h"
 #include "HAL/PlatformProcess.h"
@@ -467,29 +466,16 @@ void FSpanPool::PushExport(const uint32 SlotIndex)
 	}
 	// Release, so the drainer that detaches the list with acquire sees each slot's link.
 	while (!ExportHead.compare_exchange_weak(Head, SlotIndex, std::memory_order_release, std::memory_order_relaxed));
-	// One wake per drain, never one per span.
+	// One wake per drain, never one per span. An end in a transaction wakes too: the span is listed already, so any
+	// drain takes it before the transaction resolves, woken or not.
 	if (Head == FSpanRecord::NoSlot && WakeHook)
 	{
-		if (AutoRTFM::IsTransactional())
-		{
-			// No wake from transactional code: it waits for the commit, or for the abort, whose handler ends the span.
-			AutoRTFM::OnCommit<AutoRTFM::EOpenBehavior::SameAsClosed>([this]()
-			{
-				WakeHook();
-			});
-			AutoRTFM::OnAbort<AutoRTFM::EOpenBehavior::SameAsClosed>([this]()
-			{
-				WakeHook();
-			});
-		}
-		else
-		{
-			WakeHook();
-		}
+		WakeHook();
 	}
 }
 
-bool FSpanPool::Start(const FSpanStartRequest& Request, const FSpanContext& Context, FSpanRecordId& OutId, const bool bRetained, const uint64 StartCycles)
+bool FSpanPool::Start(const FSpanStartRequest& Request, const FScopeNameId Scope, const FSpanContext& Context, FSpanRecordId& OutId, const bool bRetained,
+	const uint64 StartCycles)
 {
 	uint32 Index = 0;
 	if (!Claim(Index))
@@ -497,7 +483,6 @@ bool FSpanPool::Start(const FSpanStartRequest& Request, const FSpanContext& Cont
 		return false;
 	}
 	// Interned before the span is published, with no lock held.
-	const FScopeNameId Scope = FTraceNameCache::GetScopeName(Registry, Request.Scope);
 	const FSpanNameId FoundName = Registry.Find<ETraceNamePartition::SpanName>(Request.Name.GetLiteral());
 	const FSpanNameId Name = FoundName.IsValid() ? FoundName : Registry.RegisterSpanName(Request.Name.GetLiteral());
 
@@ -512,7 +497,7 @@ bool FSpanPool::Start(const FSpanStartRequest& Request, const FSpanContext& Cont
 	Record.Name = Name;
 	Record.Kind = Request.Kind;
 	Record.PlayInEditorId = Context.GetPlayInEditorId();
-	Record.ForkEpoch = ProcessEpoch.load(std::memory_order_relaxed);
+	Record.ProcessEpoch = ProcessEpoch.load(std::memory_order_relaxed);
 	Record.Flags = Context.IsSampled() ? ETraceFlags::Sampled : ETraceFlags::None;
 	Record.RecordFlags = ESpanRecordFlags::Recorded | (Request.Parent.IsValid() && Request.Parent.IsRemote() ? ESpanRecordFlags::RemoteParent : ESpanRecordFlags::None)
 		| (bRetained ? ESpanRecordFlags::Retained : ESpanRecordFlags::None) | (Context.IsWatched() ? ESpanRecordFlags::Watched : ESpanRecordFlags::None);
@@ -572,8 +557,11 @@ bool FSpanPool::CopySlot(const uint32 SlotIndex, FSpanSnapshot& Out) const
 	{
 		return false;
 	}
-	// Reserved first, so the copy never allocates under the lock.
+	// Scrubbed and reserved first, so a reused buffer keeps no earlier value and the copy never allocates under the
+	// lock.
+	ScrubSnapshot(Out);
 	ReserveSnapshot(Out);
+
 	const FSpanRecord& Record = GetRecord(SlotIndex);
 	UE::TUniqueLock Lock(Record.Lock);
 	CopyLocked(SlotIndex, Record, Out, ESnapshotCopy::ForInspection);
@@ -613,7 +601,7 @@ void FSpanPool::CopyLocked(const uint32 SlotIndex, const FSpanRecord& Record, FS
 	Out.ErrorCode = Source.ErrorCode;
 	Out.StartCycles = Source.StartCycles;
 	Out.EndCycles = Source.EndCycles;
-	Out.ForkEpoch = Source.ForkEpoch;
+	Out.ProcessEpoch = Source.ProcessEpoch;
 	Out.PlayInEditorId = Source.PlayInEditorId;
 	Out.NumDroppedAttributes = Source.NumDroppedAttributes;
 	Out.NumDroppedEvents = Source.NumDroppedEvents;
@@ -630,16 +618,29 @@ void FSpanPool::CopyLocked(const uint32 SlotIndex, const FSpanRecord& Record, FS
 	Out.Events.Append(GetEvents(SlotIndex), Source.NumEvents);
 	if (Copy == ESnapshotCopy::ForSinks || Copy == ESnapshotCopy::ForReplay)
 	{
-		CopyExportableLocked(SlotIndex, Source, Out, /*bCount*/ Copy == ESnapshotCopy::ForSinks);
+		CopyExportableLocked(SlotIndex, Source, Out, Copy);
 		return;
 	}
 	const FSpanAttributeSlot* const Attributes = GetAttributes(SlotIndex);
-	Out.Attributes.Append(Attributes, Source.NumAttributes);
+	const uint8* const SlotValues = GetValues(SlotIndex);
+	// Only the bytes a value refers to, never those a replaced value left.
+	const auto CopyWithBytes = [SlotValues, &Out](const FSpanAttributeSlot& From, TArray<FSpanAttributeSlot>& Into)
+	{
+		FSpanAttributeSlot& Copied = Into.Add_GetRef(From);
+		if (From.Type == EAttributeType::String)
+		{
+			Copied.ValueOffset = static_cast<uint16>(Out.Values.Num());
+			Out.Values.Append(SlotValues + From.ValueOffset, From.ValueLength);
+		}
+	};
+	for (int32 Index = 0; Index < Source.NumAttributes; ++Index)
+	{
+		CopyWithBytes(Attributes[Index], Out.Attributes);
+	}
 	for (int32 EventAttribute = 0; EventAttribute < Source.NumEventAttributes; ++EventAttribute)
 	{
-		Out.EventAttributes.Add(Attributes[GetEventAttributeIndex(EventAttribute)]);
+		CopyWithBytes(Attributes[GetEventAttributeIndex(EventAttribute)], Out.EventAttributes);
 	}
-	Out.Values.Append(GetValues(SlotIndex), Source.NumValueBytes);
 }
 
 FSpanPool::EDrainRemoval FSpanPool::GetDrainRemoval(const FAttributeKeyId Key) const
@@ -653,7 +654,7 @@ FSpanPool::EDrainRemoval FSpanPool::GetDrainRemoval(const FAttributeKeyId Key) c
 	return Sensitivity == EAttributeSensitivity::Sensitive ? EDrainRemoval::Sensitive : EDrainRemoval::None;
 }
 
-void FSpanPool::CopyExportableLocked(const uint32 SlotIndex, const FSpanRecord& Record, FSpanSnapshot& Out, const bool bCount) const
+void FSpanPool::CopyExportableLocked(const uint32 SlotIndex, const FSpanRecord& Record, FSpanSnapshot& Out, const ESnapshotCopy Copy) const
 {
 	const FSpanAttributeSlot* const Attributes = GetAttributes(SlotIndex);
 	const uint8* const SlotValues = GetValues(SlotIndex);
@@ -693,7 +694,7 @@ void FSpanPool::CopyExportableLocked(const uint32 SlotIndex, const FSpanRecord& 
 	}
 	Out.NumRemovedValues = static_cast<uint16>(FMath::Min<uint32>(NumSensitive + NumUnresolved, TNumericLimits<uint16>::Max()));
 	// A replay's copy counts nothing.
-	if (!bCount)
+	if (Copy != ESnapshotCopy::ForSinks)
 	{
 		return;
 	}
@@ -744,7 +745,7 @@ void FSpanPool::ResetLocked(const uint32 SlotIndex, FSpanRecord& Record)
 	Record.SpanId = FSpanId();
 	Record.ParentSpanId = FSpanId();
 	Record.StartCycles = 0;
-	Record.ForkEpoch = 0;
+	Record.ProcessEpoch = 0;
 	Record.Scope = FScopeNameId();
 	Record.Name = FSpanNameId();
 	Record.Kind = ESpanKind::Internal;
@@ -774,7 +775,12 @@ void FSpanPool::AddSnapshotSink(ISpanSnapshotSink& Sink)
 	{
 		return;
 	}
-	UE::TUniqueLock DrainGuard(DrainLock);
+	UE::TDynamicUniqueLock<UE::FMutex> DrainGuard(DrainLock, UE::DeferLock);
+	if (!DrainGuard.TryLock())
+	{
+		RunFaultHook(EFaultPoint::BeforeSinkLockWait, FSpanRecord::NoSlot);
+		DrainGuard.Lock();
+	}
 	Sinks.AddUnique(&Sink);
 }
 
@@ -815,15 +821,15 @@ void FSpanPool::SetClock(ITracingClock& InClock)
 
 void FSpanPool::ApplyClockRequests()
 {
-	// A return to the foreground ends a suspend. Only the anchor from before the last suspend is kept, which is right
-	// while re-syncs come only at a start, a fork or a suspend's end; a periodic re-sync would need the old anchor
-	// kept.
+	// A return to the foreground ends a suspend; only the anchor from before the last suspend is kept, so re-syncs at
+	// other times remap older counts.
 	const bool bForeground = bReturnedToForeground.exchange(false, std::memory_order_acquire);
 	if (bForeground)
 	{
 		// Ended suspends only: one still running is left for the drain after it ends.
 		uint64 Background = 0;
 		uint64 Earliest = 0;
+		uint64 Foreground = 0;
 		{
 			// Under the foreground note's lock, so a suspend that ends meanwhile is taken whole by this drain or the
 			// next.
@@ -831,15 +837,18 @@ void FSpanPool::ApplyClockRequests()
 			Background = EndedSuspendCycles.exchange(0, std::memory_order_relaxed);
 			RunFaultHook(EFaultPoint::BetweenSuspendTakes, FSpanRecord::NoSlot);
 			Earliest = EarliestEndedSuspendCycles.exchange(0, std::memory_order_relaxed);
+			Foreground = EndedForegroundCycles.load(std::memory_order_relaxed);
 		}
 		if (Background != 0)
 		{
 			PreviousSuspendCycles = SuspendCycles;
 			SuspendCycles = Background;
+			SuspendEndCycles = FMath::Max(Foreground, Background);
 			// With no clock read before the suspend, spans map with the anchor after it, and one that straddles it is
 			// flagged.
+			// Converted through the anchor itself first, so a backward re-sync after it still clamps to the boundary.
+			SuspendUnixNanoseconds = Anchor.IsValid() ? Anchor.Convert(Background) : 0;
 			SuspendAnchor = Anchor.IsValid() ? Anchor : FTracingTimeAnchor();
-			SuspendUnixNanoseconds = SuspendAnchor.IsValid() ? SuspendAnchor.Convert(Background) : 0;
 			// Several suspends since the last drain, or none anchored: a span started at or before the last crosses a
 			// suspend whose anchor is not kept, so it is flagged Clamped.
 			const bool bSeveral = Earliest != 0 && Earliest < Background;
@@ -851,10 +860,9 @@ void FSpanPool::ApplyClockRequests()
 		}
 	}
 	const bool bRequested = bResyncRequested.exchange(false, std::memory_order_acquire);
-	if ((bRequested || bForeground || !Anchor.IsValid()) && !Anchor.Resync(*Clock) && bRequested)
+	if ((bRequested || bForeground || !Anchor.IsValid()) && !Anchor.Resync(*Clock))
 	{
-		// Kept when the clock could not be read, so the next drain tries again. A failed re-sync that a return to the
-		// foreground asked for is not retried: later drains use the anchor from before the suspend.
+		// Kept when the clock could not be read, so the next drain tries again.
 		bResyncRequested.store(true, std::memory_order_relaxed);
 	}
 }
@@ -865,7 +873,7 @@ int64 FSpanPool::ConvertDrainCycles(const uint64 Cycles, const int64 Fallback) c
 	{
 		return Fallback;
 	}
-	return (SuspendCycles != 0 && Cycles <= SuspendCycles && SuspendAnchor.IsValid() ? SuspendAnchor : Anchor).Peek(Cycles);
+	return (SuspendCycles != 0 && Cycles <= SuspendEndCycles && SuspendAnchor.IsValid() ? SuspendAnchor : Anchor).Peek(Cycles);
 }
 
 void FSpanPool::StampTimes(FSpanSnapshot& Snapshot)
@@ -878,10 +886,11 @@ void FSpanPool::StampTimes(FSpanSnapshot& Snapshot)
 		Snapshot.TimeFlags = ESpanTimeFlags::NoWallClock;
 		return;
 	}
-	// Right whether or not the cycle counter stopped during the suspend.
+	// Through the foreground note, so a count the stopped counter shares with the time before the suspend maps with the
+	// anchor from before it; counts between the resume and the foreground note map early by the time suspended.
 	const auto AnchorFor = [this](const uint64 Cycles) -> FTracingTimeAnchor&
 	{
-		return SuspendCycles != 0 && Cycles <= SuspendCycles && SuspendAnchor.IsValid() ? SuspendAnchor : Anchor;
+		return SuspendCycles != 0 && Cycles <= SuspendEndCycles && SuspendAnchor.IsValid() ? SuspendAnchor : Anchor;
 	};
 	FTracingTimeAnchor& StartAnchor = AnchorFor(Snapshot.StartCycles);
 	FTracingTimeAnchor& EndAnchor = AnchorFor(Snapshot.EndCycles);
@@ -916,11 +925,14 @@ void FSpanPool::StampTimes(FSpanSnapshot& Snapshot)
 	{
 		Flags |= ESpanTimeFlags::Suspended;
 	}
-	if (SuspendCycles != 0 && Snapshot.StartCycles < SuspendCycles && SuspendCycles <= Snapshot.EndCycles)
+	// A span started after the background note and ended after the foreground note still straddles the suspend.
+	const bool bStraddles = SuspendCycles != 0 && Snapshot.StartCycles < SuspendEndCycles && SuspendCycles <= Snapshot.EndCycles
+		&& !(SuspendCycles <= Snapshot.StartCycles && Snapshot.EndCycles < SuspendEndCycles);
+	if (bStraddles)
 	{
-		if (!SuspendAnchor.IsValid() || EarliestSuspendCycles != 0)
+		if (!SuspendAnchor.IsValid() || EarliestSuspendCycles != 0 || SuspendCycles <= Snapshot.StartCycles)
 		{
-			// No anchor from before the suspend gives the event a time; the flags alone say the span straddles it.
+			// No event: no anchor from before the suspend gives it a time, or the span began after the background note.
 		}
 		else if (SuspendedEventName.IsValid())
 		{
@@ -946,21 +958,25 @@ void FSpanPool::DetachExportList()
 	uint32 Index = ExportHead.exchange(FSpanRecord::NoSlot, std::memory_order_acquire);
 	Batch.Reset();
 	BatchNext = 0;
-	while (Index != FSpanRecord::NoSlot && static_cast<uint32>(Batch.Num()) < NumSlots)
+	while (Index != FSpanRecord::NoSlot && Index < NumSlots && static_cast<uint32>(Batch.Num()) < NumSlots)
 	{
 		Batch.Add(Index);
 		Index = GetRecord(Index).Next.load(std::memory_order_relaxed);
 	}
 	if (Index != FSpanRecord::NoSlot)
 	{
-		// Bounded, since a corrupted link may make a cycle.
+		// Bounded, since a corrupted link may make a cycle. A link past the slots counts as left and ends the walk.
 		uint32 NumLeft = 0;
-		while (Index != FSpanRecord::NoSlot && Index < NumSlots && NumLeft < NumSlots)
+		while (Index != FSpanRecord::NoSlot && NumLeft < NumSlots)
 		{
 			++NumLeft;
+			if (Index >= NumSlots)
+			{
+				break;
+			}
 			Index = GetRecord(Index).Next.load(std::memory_order_relaxed);
 		}
-		ensureMsgf(false, TEXT("The export list holds more entries than the pool has slots; the rest are not drained."));
+		ensureMsgf(false, TEXT("The export list is corrupted; the rest are not drained."));
 		UE_ONLINE_TRACE_SPANPOOL_LOGFMT(Error, "export_list_corrupted", "NumSlots=[{num_slots}], Left=[{left}]",
 			NumSlots, NumLeft);
 	}
@@ -1007,7 +1023,7 @@ void FSpanPool::FreeBacklog()
 			const uint64 StateWord = Record.StateWord.load(std::memory_order_relaxed);
 			// Only what no export and no replay needs: neither sampled nor kept, or claimed in an earlier process
 			// epoch.
-			const bool bStale = Record.ForkEpoch != Epoch;
+			const bool bStale = Record.ProcessEpoch != Epoch;
 			if (FSpanRecord::GetState(StateWord) == ESpanSlotState::Ended
 				&& (bStale || (Record.Flags != ETraceFlags::Sampled && !EnumHasAnyFlags(Record.RecordFlags, ESpanRecordFlags::Retained))))
 			{
@@ -1045,23 +1061,26 @@ int32 FSpanPool::DrainEntries(const int32 BatchStart, const int32 BatchEnd)
 		const uint32 SlotIndex = Batch[BatchIndex];
 		FSpanRecord& Record = GetMutableRecord(SlotIndex);
 		{
-			UE::TUniqueLock Lock(Record.Lock);
+			UE::TDynamicUniqueLock Lock(Record.Lock);
 			const uint64 StateWord = Record.StateWord.load(std::memory_order_relaxed);
-			// Any other state means the list is broken: the slot is left as it is.
-			if (!ensureMsgf(FSpanRecord::GetState(StateWord) == ESpanSlotState::Ended, TEXT("Pump found a slot on the export list that has not ended; it is left as it is. Slot=[%u], State=[%d]"),
-				SlotIndex, static_cast<int32>(FSpanRecord::GetState(StateWord))))
+			// Any other state means the list is broken: the slot is left as it is, and reported once unlocked.
+			if (FSpanRecord::GetState(StateWord) != ESpanSlotState::Ended)
 			{
+				Lock.Unlock();
+				ensureMsgf(false, TEXT("Pump found a slot on the export list that has not ended; it is left as it is. Slot=[%u], State=[%d]"),
+					SlotIndex, static_cast<int32>(FSpanRecord::GetState(StateWord)));
 				continue;
 			}
 			// Claimed in an earlier process epoch: the parent records it, so this child discards it.
-			if (Record.ForkEpoch != Epoch)
+			if (Record.ProcessEpoch != Epoch)
 			{
 				Counters.AddDrain(ETracingDrainCounter::ForkDiscarded);
 			}
 			else
 			{
 				Counters.AddDrain(bHasSinks ? ETracingDrainCounter::Drained : ETracingDrainCounter::FreedNoSink);
-				Counters.NoteDrainedScope(Record.Scope, Record.Flags == ETraceFlags::Sampled, EnumHasAnyFlags(Record.RecordFlags, ESpanRecordFlags::Retained));
+				const bool bSampled = Record.Flags == ETraceFlags::Sampled;
+				Counters.NoteDrainedScope(Record.Scope, bSampled, bSampled || EnumHasAnyFlags(Record.RecordFlags, ESpanRecordFlags::Retained));
 				CopyLocked(SlotIndex, Record, Snapshots[NumCopied++], ESnapshotCopy::ForSinks);
 			}
 			FreeLocked(SlotIndex, Record, StateWord);
@@ -1117,7 +1136,7 @@ namespace
 		To.ErrorCode = From.ErrorCode;
 		To.StartCycles = From.StartCycles;
 		To.EndCycles = From.EndCycles;
-		To.ForkEpoch = From.ForkEpoch;
+		To.ProcessEpoch = From.ProcessEpoch;
 		To.NumDroppedAttributes = From.NumDroppedAttributes;
 		To.NumDroppedEvents = From.NumDroppedEvents;
 		To.NumTruncatedValues = From.NumTruncatedValues;
@@ -1186,8 +1205,9 @@ void FSpanPool::DeliverRedacted(const int32 Num)
 	}
 }
 
-int32 FSpanPool::Pump(const int32 MaxSpans)
+int32 FSpanPool::Pump(const int32 MaxSpans, int32& OutNumTaken)
 {
+	OutNumTaken = 0;
 	if (!ensureMsgf(!IsDrainingThread(), TEXT("Pump was called under the drain lock, from a snapshot sink or code it calls; it drains nothing.")))
 	{
 		return 0;
@@ -1195,10 +1215,15 @@ int32 FSpanPool::Pump(const int32 MaxSpans)
 	RunFaultHook(EFaultPoint::BeforeDrainLock, FSpanRecord::NoSlot);
 	UE::TUniqueLock DrainGuard(DrainLock);
 	DrainThreadId.store(FPlatformTLS::GetCurrentThreadId(), std::memory_order_relaxed);
-	const int32 NumDrained = DrainLocked(MaxSpans);
-	if (AfterDrainHook)
+	int32 NumDrained = 0;
 	{
-		AfterDrainHook();
+		// What the drain and its hook call, a log line's output device included, records nothing.
+		FTracingSuppressionScope Suppressed;
+		NumDrained = DrainLocked(MaxSpans, OutNumTaken);
+		if (AfterDrainHook)
+		{
+			AfterDrainHook();
+		}
 	}
 	DrainThreadId.store(0, std::memory_order_relaxed);
 	return NumDrained;
@@ -1222,7 +1247,9 @@ bool FSpanPool::TryPump(const double MaxWaitSeconds, int32& OutNumDrained)
 		DrainLock.Unlock();
 	};
 	DrainThreadId.store(FPlatformTLS::GetCurrentThreadId(), std::memory_order_relaxed);
-	OutNumDrained = DrainLocked(TNumericLimits<int32>::Max());
+	FTracingSuppressionScope Suppressed;
+	int32 NumTaken = 0;
+	OutNumDrained = DrainLocked(TNumericLimits<int32>::Max(), NumTaken);
 	if (AfterDrainHook)
 	{
 		AfterDrainHook();
@@ -1248,7 +1275,7 @@ bool FSpanPool::TryRunUnderDrainLock(const double MaxWaitSeconds, const TFunctio
 	return true;
 }
 
-int32 FSpanPool::DrainLocked(const int32 MaxSpans)
+int32 FSpanPool::DrainLocked(const int32 MaxSpans, int32& OutNumTaken)
 {
 	ApplyClockRequests();
 	if (AnchoredHook && Anchor.IsValid())
@@ -1268,6 +1295,11 @@ int32 FSpanPool::DrainLocked(const int32 MaxSpans)
 				break;
 			}
 			DetachExportList();
+			// A suspend that ended while the carried entries' sinks ran is taken before the new entries are stamped.
+			if (bReturnedToForeground.load(std::memory_order_relaxed))
+			{
+				ApplyClockRequests();
+			}
 			FreeBacklog();
 			bDetached = true;
 			if (Batch.IsEmpty())
@@ -1282,10 +1314,11 @@ int32 FSpanPool::DrainLocked(const int32 MaxSpans)
 		NumDrained += DrainEntries(BatchStart, BatchStart + Num);
 	}
 	NumCarried.store(static_cast<uint32>(Batch.Num() - BatchNext), std::memory_order_relaxed);
+	OutNumTaken = NumTaken;
 	return NumDrained;
 }
 
-bool FSpanPool::ReplayView(const double MaxWaitSeconds, const TFunctionRef<bool(const FTraceId& TraceId)> Match, const TFunctionRef<void(const FSpanSnapshot& Snapshot, bool bOpen)> Consume,
+bool FSpanPool::ReplayView(const double MaxWaitSeconds, const TFunctionRef<bool(const FTraceId& TraceId)> IsFailedOrOpenTrace, const TFunctionRef<void(const FSpanSnapshot& Snapshot, bool bOpen)> Consume,
 	const TFunctionRef<void()> UnderDrainLock)
 {
 	if (!ensureMsgf(!IsDrainingThread(), TEXT("ReplayView was called under the drain lock, from a snapshot sink or code it calls; it copies nothing.")))
@@ -1305,7 +1338,8 @@ bool FSpanPool::ReplayView(const double MaxWaitSeconds, const TFunctionRef<bool(
 	};
 	DrainThreadId.store(FPlatformTLS::GetCurrentThreadId(), std::memory_order_relaxed);
 	// Everything pending, so the newest ended spans are in the ring; the next drainer cycle publishes.
-	DrainLocked(TNumericLimits<int32>::Max());
+	int32 NumTaken = 0;
+	DrainLocked(TNumericLimits<int32>::Max(), NumTaken);
 	if (Snapshots.IsEmpty())
 	{
 		UnderDrainLock();
@@ -1328,7 +1362,7 @@ bool FSpanPool::ReplayView(const double MaxWaitSeconds, const TFunctionRef<bool(
 			UE::TUniqueLock Lock(Record.Lock);
 			const uint64 StateWord = Record.StateWord.load(std::memory_order_acquire);
 			const ESpanSlotState State = FSpanRecord::GetState(StateWord);
-			if ((State != ESpanSlotState::Building && State != ESpanSlotState::Ended) || !EnumHasAnyFlags(Record.RecordFlags, ESpanRecordFlags::Watched) || Record.ForkEpoch != Epoch)
+			if ((State != ESpanSlotState::Building && State != ESpanSlotState::Ended) || !EnumHasAnyFlags(Record.RecordFlags, ESpanRecordFlags::Watched) || Record.ProcessEpoch != Epoch)
 			{
 				continue;
 			}
@@ -1336,7 +1370,7 @@ bool FSpanPool::ReplayView(const double MaxWaitSeconds, const TFunctionRef<bool(
 			Generation = FSpanRecord::GetGeneration(StateWord);
 		}
 		// Caller code runs under no record lock.
-		if (!Match(TraceId))
+		if (!IsFailedOrOpenTrace(TraceId))
 		{
 			continue;
 		}
@@ -1375,6 +1409,23 @@ bool FSpanPool::IsRecording(const FSpanRecordId Id) const
 
 void FSpanPool::WriteValueLocked(FSpanRecord& Record, uint8* const Values, const FAttributeValue& Value, const uint16 MaxBytes, FSpanAttributeSlot& Attribute, FTracingCounterBlock* const Counts) const
 {
+	// A replaced String's bytes are wiped, and given back when they are the last written; a new String that fits them
+	// is written in their place.
+	const uint16 OldOffset = Attribute.ValueOffset;
+	const uint16 OldLength = Attribute.Type == EAttributeType::String ? Attribute.ValueLength : 0;
+	bool bInPlace = false;
+	if (OldLength > 0)
+	{
+		FMemory::Memzero(Values + OldOffset, OldLength);
+		if (OldOffset + OldLength == Record.NumValueBytes)
+		{
+			Record.NumValueBytes = OldOffset;
+		}
+		else
+		{
+			bInPlace = true;
+		}
+	}
 	Attribute.Type = Value.GetType();
 	Attribute.Bits = 0;
 	Attribute.ValueOffset = 0;
@@ -1395,18 +1446,37 @@ void FSpanPool::WriteValueLocked(FSpanRecord& Record, uint8* const Values, const
 	}
 	case EAttributeType::String:
 	{
-		// Only the cut by the limit reached first counts, on the block fetched before the lock. A replaced value's
-		// bytes stay used.
-		const int32 Room = MaxValueBytes - Record.NumValueBytes;
+		// Only the cut by the limit reached first counts, on the block fetched before the lock.
 		const int32 Cap = MaxBytes > 0 ? MaxBytes : FAttributeKey::MaxStringBytes;
-		uint8* const Out = Values + Record.NumValueBytes;
 		bool bCutByCap = false;
 		bool bCutByRoom = false;
-		const int32 Written = Value.IsTcharString() ? EncodeUtf8(Value.GetTcharString(), Out, Room, Cap, bCutByCap, bCutByRoom)
-			: CopyUtf8(Value.GetUtf8String(), Out, Room, Cap, bCutByCap, bCutByRoom);
-		Attribute.ValueOffset = Record.NumValueBytes;
-		Attribute.ValueLength = static_cast<uint16>(Written);
-		Record.NumValueBytes += static_cast<uint16>(Written);
+		const auto Write = [&Value, Cap, &bCutByCap, &bCutByRoom](uint8* const Out, const int32 Room)
+		{
+			bCutByCap = false;
+			bCutByRoom = false;
+			return Value.IsTcharString() ? EncodeUtf8(Value.GetTcharString(), Out, Room, Cap, bCutByCap, bCutByRoom)
+				: CopyUtf8(Value.GetUtf8String(), Out, Room, Cap, bCutByCap, bCutByRoom);
+		};
+		if (bInPlace)
+		{
+			const int32 Written = Write(Values + OldOffset, OldLength);
+			if (!bCutByRoom)
+			{
+				Attribute.ValueOffset = OldOffset;
+				Attribute.ValueLength = static_cast<uint16>(Written);
+			}
+			else
+			{
+				FMemory::Memzero(Values + OldOffset, OldLength);
+			}
+		}
+		if (!bInPlace || bCutByRoom)
+		{
+			const int32 Written = Write(Values + Record.NumValueBytes, MaxValueBytes - Record.NumValueBytes);
+			Attribute.ValueOffset = Record.NumValueBytes;
+			Attribute.ValueLength = static_cast<uint16>(Written);
+			Record.NumValueBytes += static_cast<uint16>(Written);
+		}
 		if (bCutByCap)
 		{
 			SaturatingIncrement(Record.NumTruncatedValues);
@@ -1438,8 +1508,8 @@ void FSpanPool::SetStatus(const FSpanRecordId Id, const ESpanStatus Status, cons
 	{
 		return;
 	}
-	// Error codes register before the lock, and not once the span is Ok, so codes never recorded do not fill the
-	// partition. The status is read under the lock, on this path only.
+	// Codes register before the lock, and not once the span is Ok; only a race with End registers one no span keeps.
+	// The status is read under the lock, on this path only.
 	FErrorCodeId Code;
 	if (Status == ESpanStatus::Error && !ErrorCode.IsEmpty())
 	{
@@ -1483,7 +1553,6 @@ void FSpanPool::End(const FSpanRecordId Id)
 	{
 		return;
 	}
-	const uint64 EndCycles = GetNowCycles();
 	RunFaultHook(EFaultPoint::BeforeRecordLock, Id.Index);
 	{
 		UE::TUniqueLock Lock(Record->Lock);
@@ -1492,7 +1561,8 @@ void FSpanPool::End(const FSpanRecordId Id)
 		{
 			return;
 		}
-		Record->EndCycles = EndCycles;
+		// Read under the lock, so a span's end is never before a write the lock ordered ahead of it.
+		Record->EndCycles = GetNowCycles();
 		Record->StateWord.store(FSpanRecord::PackState(Id.Generation, ESpanSlotState::Ended), std::memory_order_release);
 	}
 	PushExport(Id.Index);
@@ -1553,7 +1623,8 @@ void FSpanPool::AddEvent(const FSpanRecordId Id, const FSpanName Name, const TCo
 		return;
 	}
 	const uint64 Cycles = GetNowCycles();
-	// Interned before the lock. A refused name drops the event, counted there and on the span.
+	// Literal names intern once per process, before the lock, whether or not this event is kept. A refused name drops
+	// the event, counted there and on the span.
 	const FEventNameId FoundName = Registry.Find<ETraceNamePartition::EventName>(Name.GetLiteral());
 	const FEventNameId EventName = FoundName.IsValid() ? FoundName : Registry.RegisterEventName(Name.GetLiteral());
 	if (!EventName.IsValid())

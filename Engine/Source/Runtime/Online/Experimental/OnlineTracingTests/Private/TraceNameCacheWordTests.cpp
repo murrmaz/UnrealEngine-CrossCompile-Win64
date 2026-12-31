@@ -119,7 +119,22 @@ TEST_CASE("Name cache - a scope keeps its name's id in itself, tied to one regis
 	CHECK(Second.Get().GetNumEntries(ETraceNamePartition::ScopeName) == 2);
 }
 
-TEST_CASE("Span pool - span and event names are looked up without a lock and registered once: one entry each, however many spans", "[OnlineTracing][SpanPool][NameCache]")
+TEST_CASE("Name cache - a call-site cache used for another partition looks the name up again, never returning the first partition's id", "[OnlineTracing][NameCache]")
+{
+	FTraceNameRegistryHolder Holder;
+	FTraceNameRegistry& Registry = Holder.Get();
+	REQUIRE(Registry.RegisterEventName(ANSITEXTVIEW("cache.event.first")).GetValue() == 1);
+	REQUIRE(Registry.RegisterEventName(ANSITEXTVIEW("cache.event.second")).GetValue() == 2);
+	FTraceNameCache Cache;
+	const FSpanNameId SpanName = Cache.GetSpanName(Registry, ANSITEXTVIEW("cache.span"));
+	REQUIRE(SpanName.GetValue() == 2);
+	const FEventNameId EventName = Cache.GetEventName(Registry, ANSITEXTVIEW("cache.event"));
+	CHECK(EventName.GetValue() == 3);
+	CHECK(Registry.Resolve(EventName).Equals(ANSITEXTVIEW("cache.event"), ESearchCase::CaseSensitive));
+	CHECK(Cache.GetNumMisses() == 2);
+}
+
+TEST_CASE("Span pool - span and event names are registered once: one entry each, however many spans, with the key and scope cached", "[OnlineTracing][SpanPool][NameCache]")
 {
 	TestUtils::FScopedPoolProvider Provider;
 	for (int32 Index = 0; Index < 3; ++Index)
@@ -136,6 +151,8 @@ TEST_CASE("Span pool - span and event names are looked up without a lock and reg
 	CHECK(Registry.GetNumEntries(ETraceNamePartition::ScopeName) == 1);
 	CHECK(Registry.Find<ETraceNamePartition::SpanName>("Cache.Span").IsValid());
 	CHECK(Registry.Find<ETraceNamePartition::EventName>("cache.event").IsValid());
+	CHECK(FTraceNameCacheWordTestAccess::GetEpoch(CachedKey) == Registry.GetEpoch());
+	CHECK(FTraceNameCacheWordTestAccess::GetEpoch(OnlineTracingTestScope) == Registry.GetEpoch());
 }
 
 TEST_CASE("Span pool - a span whose name the registry refuses records under the unregistered name, and each such span is counted", "[OnlineTracing][SpanPool][NameCache]")

@@ -73,8 +73,11 @@ public:
 	/** Returns the Verse path of this item path, or nullptr for an object path */
 	const UE::Core::FVersePath* GetVersePath() const { return Path.TryGet<UE::Core::FVersePath>(); }
 
-	/** Returns the object path of each given item path, or of the asset at its Verse path. Returns a null path for a Verse path with no asset. Call on the game thread only */
-	static TArray<FSoftObjectPath> ResolveObjectPaths(TConstArrayView<FCollectionItemPath> ItemPaths);
+	/**
+	 * Returns the object path of each given item path, or of the asset at its Verse path. Returns a null path for a Verse path with no asset,
+	 * and skips each deleted asset and each asset of DeletedObjectPaths. Call on the game thread only
+	 */
+	static TArray<FSoftObjectPath> ResolveObjectPaths(TConstArrayView<FCollectionItemPath> ItemPaths, const TSet<FSoftObjectPath>& DeletedObjectPaths = {});
 
 	/** Returns the Verse path, or the Verse path of the asset at the object path. Returns unset for an object with no Verse path. Call on the game thread only */
 	TOptional<UE::Core::FVersePath> ResolveVersePath() const;

@@ -6,7 +6,9 @@
 #include "EdGraph/EdGraph.h"
 #include "EdGraph/EdGraphNode.h"
 #include "Kismet2/BlueprintEditorUtils.h"
+#include "ToolsetRegistry/ObjectAccess.h"
 #include "UObject/Package.h"
+#include "UObject/UObjectGlobals.h"
 
 namespace UE::BlueprintToolsets
 {
@@ -78,5 +80,17 @@ namespace UE::BlueprintToolsets
 		{
 			Package->SetDirtyFlag(bWasDirty);
 		}
+	}
+
+	FString ProbeRefusal(UObject& Object)
+	{
+		// Creating a node can find objects, which is fatal while this thread saves any package or garbage collection holds the
+		// object hash lock. Creating an object in a package that a worker is saving is also fatal.
+		if (!UE::IsFindObjectAllowed() || UE::IsSavingPackage(&Object))
+		{
+			return UE::ToolsetRegistry::MakeUnsafeReadError(
+				FString::Printf(TEXT("Node types in %s"), *Object.GetPackage()->GetName()), TEXT("probed"));
+		}
+		return FString();
 	}
 }

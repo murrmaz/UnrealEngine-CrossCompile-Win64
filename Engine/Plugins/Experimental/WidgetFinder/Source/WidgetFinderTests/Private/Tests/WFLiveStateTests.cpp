@@ -1,14 +1,22 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 // Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
 
+#include "Async/Async.h"
 #include "Containers/Set.h"
+#include "CoreGlobals.h"
 #include "CQTest.h"
 #include "Framework/Application/SlateApplication.h"
 #include "GenericPlatform/GenericApplication.h"
+#include "HAL/PlatformTLS.h"
 #include "Input/Events.h"
 #include "InputCoreTypes.h"
+#include "Internationalization/Text.h"
 #include "Layout/Visibility.h"
+#include "MoviePlayer.h"
 #include "Shared/WFTestScope.h"
+#include "Styling/SlateTypes.h"
+#include "Templates/UnrealTemplate.h"
+#include "Types/ISlateMetaData.h"
 #include "WFQueryTermTypes.h"
 #include "WFSubsystem.h"
 #include "WFWaitAsyncResult.h"
@@ -17,10 +25,8 @@
 namespace UE::WidgetFinderTests::LiveState
 {
 	/**
-	 * State changes that send no invalidation. SWidget registers EnabledState with EInvalidateWidgetReason::None,
-	 * so the store has to notice SetEnabled from the paint hook, or from the reconcile sweep when nothing paints.
-	 * Hovered is registered the same way. Driven on the panel's bare leaf, since several stock widgets override
-	 * those reasons and invalidate.
+	 * State changes that send no invalidation, which reach the store through FSlateCoreDelegates::OnWidgetStateChanged.
+	 * Driven on the panel's bare leaf, since several stock widgets invalidate when their enabled or hovered state changes.
 	 */
 	TEST_CLASS_WITH_FLAGS(WidgetFinderLiveState, "Editor.WidgetFinder.LiveState", WidgetFinderTestFlags)
 	{
@@ -37,6 +43,11 @@ namespace UE::WidgetFinderTests::LiveState
 		static int32 HoveredLeafCount(const TCHAR* HoveredValue)
 		{
 			return RunQuery(Scoped(*FString::Printf(TEXT("and(tag(WFTestLeaf), hovered(%s))"), HoveredValue))).TotalMatchCount;
+		}
+
+		static int32 MatchCount(const TCHAR* Query)
+		{
+			return RunQuery(Scoped(Query)).TotalMatchCount;
 		}
 
 		/**
@@ -141,7 +152,7 @@ namespace UE::WidgetFinderTests::LiveState
 					return RunQuery(Scoped(TEXT("and(tag(WFTestLeaf), visible(false))"))).TotalMatchCount == 1;
 				})
 				.Then([this]() { Scope.Panel->SetLeafEnabled(false); })
-				.Until(TEXT("The reconcile sweep stores the hidden leaf as disabled"), []()
+				.Until(TEXT("The hidden leaf is stored as disabled"), []()
 				{
 					TickSlate();
 					return LeafCount(TEXT("false")) == 1;
@@ -169,6 +180,170 @@ namespace UE::WidgetFinderTests::LiveState
 				{
 					TickSlate();
 					return HoveredLeafCount(TEXT("false")) == 1;
+				});
+		}
+
+		TEST_METHOD(SetTag_ReachesTheStore)
+		{
+			if (SkipWithoutPainting(*TestRunner))
+			{
+				return;
+			}
+
+			TestCommandBuilder
+				.StartWhen([]() { return IsPanelStored() && MatchCount(TEXT("tag([WFTestSlateLeaf])")) == 1; })
+				.Then([this]() { Scope.Panel->GetLeaf().SetTag("WFTestLateSlateTag"); })
+				.Until(TEXT("The new tag is stored, and the one it replaced is not"), []()
+				{
+					TickSlate();
+					return MatchCount(TEXT("tag([WFTestLateSlateTag])")) == 1 && MatchCount(TEXT("tag([WFTestSlateLeaf])")) == 0;
+				});
+		}
+
+		TEST_METHOD(TagMetaData_AddedThenRemovedReachesTheStore)
+		{
+			if (SkipWithoutPainting(*TestRunner))
+			{
+				return;
+			}
+
+			const TSharedRef<FTagMetaData> LateTag = MakeShared<FTagMetaData>("WFTestLateMetaTag");
+
+			TestCommandBuilder
+				.StartWhen([]() { return IsPanelStored() && LeafCount(TEXT("true")) == 1; })
+				.Then([this, LateTag]() { Scope.Panel->GetLeaf().AddMetadata(LateTag); })
+				.Until(TEXT("The added tag is stored"), []()
+				{
+					TickSlate();
+					return MatchCount(TEXT("tag([WFTestLateMetaTag])")) == 1;
+				})
+				.Then([this, LateTag]() { Scope.Panel->GetLeaf().RemoveMetaData(LateTag); })
+				.Until(TEXT("The removed tag is not"), []()
+				{
+					TickSlate();
+					return MatchCount(TEXT("tag([WFTestLateMetaTag])")) == 0 && LeafCount(TEXT("true")) == 1;
+				});
+		}
+
+		TEST_METHOD(ToolTipText_SetReplacedAndClearedReachesTheStore)
+		{
+			if (SkipWithoutPainting(*TestRunner))
+			{
+				return;
+			}
+
+			TestCommandBuilder
+				.StartWhen([]() { return IsPanelStored() && LeafCount(TEXT("true")) == 1; })
+				.Then([this]() { Scope.Panel->GetLeaf().SetToolTipText(FText::FromString(TEXT("WFTestLateTipA"))); })
+				.Until(TEXT("The tooltip is stored"), []()
+				{
+					TickSlate();
+					return MatchCount(TEXT("tooltiptext([WFTestLateTipA])")) == 1;
+				})
+				.Then([this]() { Scope.Panel->GetLeaf().SetToolTipText(FText::FromString(TEXT("WFTestLateTipB"))); })
+				.Until(TEXT("Its new text is stored"), []()
+				{
+					TickSlate();
+					return MatchCount(TEXT("tooltiptext([WFTestLateTipB])")) == 1 && MatchCount(TEXT("tooltiptext([WFTestLateTipA])")) == 0;
+				})
+				.Then([this]() { Scope.Panel->GetLeaf().SetToolTipText(FText::GetEmpty()); })
+				.Until(TEXT("The cleared tooltip is not stored"), []()
+				{
+					TickSlate();
+					return MatchCount(TEXT("tooltiptext([WFTestLateTipB])")) == 0 && LeafCount(TEXT("true")) == 1;
+				});
+		}
+
+		TEST_METHOD(SetIsChecked_ReachesTheStoreBothWays)
+		{
+			if (SkipWithoutPainting(*TestRunner))
+			{
+				return;
+			}
+
+			TestCommandBuilder
+				.StartWhen([]() { return IsPanelStored() && MatchCount(TEXT("and(tag(WFTestCheckBox), checked(checked))")) == 1; })
+				.Then([this]() { Scope.Panel->SetCheckedState(ECheckBoxState::Unchecked); })
+				.Until(TEXT("The check box is stored as unchecked"), []()
+				{
+					TickSlate();
+					return MatchCount(TEXT("and(tag(WFTestCheckBox), checked(unchecked))")) == 1;
+				})
+				.Then([this]() { Scope.Panel->SetCheckedState(ECheckBoxState::Checked); })
+				.Until(TEXT("The check box is stored as checked again"), []()
+				{
+					TickSlate();
+					return MatchCount(TEXT("and(tag(WFTestCheckBox), checked(checked))")) == 1;
+				});
+		}
+
+		TEST_METHOD(IgnoreTag_AppliesWhileTheStoreRuns)
+		{
+			if (SkipWithoutPainting(*TestRunner))
+			{
+				return;
+			}
+
+			TestCommandBuilder
+				.StartWhen([]() { return IsPanelStored() && LeafCount(TEXT("true")) == 1; })
+				.Then([this]() { Scope.Panel->SetIgnoredByFinder(true); })
+				.Until(TEXT("The ignored panel leaves the store with its content"), []()
+				{
+					TickSlate();
+					return MatchCount(TEXT("tag(WFTestPanel)")) == 0 && MatchCount(TEXT("tag(WFTestLeaf)")) == 0;
+				})
+				.Then([this]() { Scope.Panel->SetIgnoredByFinder(false); })
+				.Until(TEXT("Both come back once it no longer is"), []()
+				{
+					TickSlate();
+					return MatchCount(TEXT("tag(WFTestPanel)")) == 1 && MatchCount(TEXT("tag(WFTestLeaf)")) == 1;
+				});
+		}
+
+		/**
+		 * A loading screen drives Slate from its own thread, and what changes there is not reported.
+		 * The leaf disabled that way is read again once the movie player says the loading screen is over.
+		 */
+		TEST_METHOD(ChangeOnALoadingThread_ReachesTheStoreOnceTheScreenIsOver)
+		{
+			if (SkipWithoutPainting(*TestRunner))
+			{
+				return;
+			}
+
+			TestCommandBuilder
+				.StartWhen([]() { return IsPanelStored() && LeafCount(TEXT("true")) == 1; })
+				.Then([this]()
+				{
+					// Set up as a loading screen sets up its thread, while the game thread waits.
+					Async(EAsyncExecution::Thread, [this]()
+					{
+						const FTaskTagScope TagScope(ETaskTag::ESlateThread);
+						const TGuardValue<uint32> LoadingThreadId(GSlateLoadingThreadId, FPlatformTLS::GetCurrentThreadId());
+						Scope.Panel->SetLeafEnabled(false);
+					}).Wait();
+
+					// Reported, and later than the leaf, so once this is stored the leaf would have been too.
+					Scope.Panel->SetCheckedState(ECheckBoxState::Unchecked);
+				})
+				.Until(TEXT("The check box is stored as unchecked"), []()
+				{
+					TickSlate();
+					return MatchCount(TEXT("and(tag(WFTestCheckBox), checked(unchecked))")) == 1;
+				})
+				.Then([this]()
+				{
+					ASSERT_THAT(AreEqual(1, LeafCount(TEXT("true")), TEXT("The leaf is still stored as enabled")));
+
+					IGameMoviePlayer* MoviePlayer = GetMoviePlayer();
+					ASSERT_THAT(IsTrue(MoviePlayer != nullptr, TEXT("The editor has a movie player")));
+					CA_ASSUME(MoviePlayer != nullptr);
+					MoviePlayer->BroadcastMoviePlaybackFinished();
+				})
+				.Until(TEXT("The leaf is stored as disabled"), []()
+				{
+					TickSlate();
+					return LeafCount(TEXT("false")) == 1;
 				});
 		}
 	};

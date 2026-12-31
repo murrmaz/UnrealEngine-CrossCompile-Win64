@@ -51,6 +51,7 @@ class SWidget;
 struct FSlateBaseNamedArgs;
 struct FSlateBrush;
 struct FSlatePaintElementLists;
+struct FSlateWidgetStateChangedArgs;
 
 DECLARE_DWORD_COUNTER_STAT_EXTERN(TEXT("Widgets Created (Per Frame)"), STAT_SlateTotalWidgetsPerFrame, STATGROUP_Slate, UE_API);
 DECLARE_DWORD_COUNTER_STAT_EXTERN(TEXT("SWidget::Paint (Count)"), STAT_SlateNumPaintedWidgets, STATGROUP_Slate, UE_API);
@@ -1260,10 +1261,8 @@ public:
 		}
 	}
 
-	inline void SetTag(FName InTag)
-	{
-		Tag = InTag;
-	}
+	/** @param InTag The name GetTag returns from now on. */
+	SLATECORE_API void SetTag(FName InTag);
 
 	/** @return the render transform of the widget. */
 	inline const TOptional<FSlateRenderTransform>& GetRenderTransform() const
@@ -1506,7 +1505,7 @@ public:
 		checkf(Index != 0 || !HasRegisteredSlateAttribute(), TEXT("The first slot is reserved for SlateAttribute"));
 		MetaData.RemoveAtSwap(Index, 1);
 
-		OnRemovedMetadata(RemoveMe);
+		RemovedMetadataInternal(RemoveMe);
 		return 1;
 	}
 	
@@ -1536,9 +1535,19 @@ protected:
 	{
 	}
 
+	/**
+	 * Broadcasts FSlateCoreDelegates::OnWidgetStateChanged, on the game thread only and not under construction:
+	 * a declaration sets an initial state.
+	 * @param Args The state that changed, from UE::SlateCore::WidgetState or under a name of its own when only this class knows it.
+	 */
+	SLATECORE_API void NotifyStateChanged(const FSlateWidgetStateChangedArgs& Args) const;
+
 private:
 
 	UE_API void AddMetadataInternal(const TSharedRef<ISlateMetaData>& AddMe);
+
+	/** Reports a metadata that was just taken out of the array. */
+	SLATECORE_API void RemovedMetadataInternal(const TSharedRef<ISlateMetaData>& RemovedMetaData);
 
 	template<typename MetaDataType>
 	int32 RemoveAllMetaData()
@@ -1552,7 +1561,7 @@ private:
 			{
 				checkf(Index != 0 || !HasRegisteredSlateAttribute(), TEXT("The first slot is reserved for SlateAttribute"));
 				MetaData.RemoveAtSwap(Index);
-				OnRemovedMetadata(MetaDataEntry);
+				RemovedMetadataInternal(MetaDataEntry);
 			}
 		}
 		return NumBefore - MetaData.Num();
@@ -1569,7 +1578,7 @@ private:
 			{
 				checkf(Index != 0 || !HasRegisteredSlateAttribute(), TEXT("The first slot is reserved for SlateAttribute"));
 				MetaData.RemoveAtSwap(Index);
-				OnRemovedMetadata(MetaDataEntry);
+				RemovedMetadataInternal(MetaDataEntry);
 				return true;
 			}
 		}

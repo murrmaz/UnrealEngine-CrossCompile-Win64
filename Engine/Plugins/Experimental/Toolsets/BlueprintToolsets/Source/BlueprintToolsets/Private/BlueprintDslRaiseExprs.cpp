@@ -572,8 +572,9 @@ namespace UE::GraphDsl::BlueprintDsl
 		}
 	}
 
-	const FBlueprintDslNodeInfo* FBlueprintDslRaise::FreshTypeInfoFor(const FString& TypeId, EBpMemberOpKind Kind)
+	const FBlueprintDslNodeInfo* FBlueprintDslRaise::FreshTypeInfoFor(const FString& TypeId, EBpMemberOpKind Kind, FString& OutRefusal)
 	{
+		OutRefusal.Reset();
 		// Kinds share a reference spelling, so the cache key carries the kind itself.
 		const FDslName Key(Kind == EBpMemberOpKind::CallOrGet
 			? TypeId : FString::Printf(TEXT("%u %s"), static_cast<uint32>(Kind), *TypeId));
@@ -589,19 +590,26 @@ namespace UE::GraphDsl::BlueprintDsl
 			{
 				Fresh = MakeShared<FBlueprintDslNodeInfo>(MoveTemp(Result.NodeInfo));
 			}
+			else if (Result.bProbeRefused)
+			{
+				// Not cached: a refusal says nothing about the type.
+				OutRefusal = MoveTemp(Result.Error);
+				return nullptr;
+			}
 		}
 		return FreshTypeInfos.Add(Key, MoveTemp(Fresh)).Get();
 	}
 
-	const FBlueprintDslNodeInfo* FBlueprintDslRaise::FreshSplitCallInfo(const FBlueprintDslSplitCallId& Id, EBpMemberOpKind Kind)
+	const FBlueprintDslNodeInfo* FBlueprintDslRaise::FreshSplitCallInfo(const FBlueprintDslSplitCallId& Id, EBpMemberOpKind Kind, FString& OutRefusal)
 	{
+		OutRefusal.Reset();
 		if (Id.Id.IsEmpty())
 		{
 			return nullptr;
 		}
 		/** A struct-verb spelling resolves on the type alone; a table spelling is a member
 		 *  reference that resolves on its owner. Neither consults the palette. */
-		return FreshTypeInfoFor(Id.Id, Id.bStructVerb ? Kind : EBpMemberOpKind::CallOrGet);
+		return FreshTypeInfoFor(Id.Id, Id.bStructVerb ? Kind : EBpMemberOpKind::CallOrGet, OutRefusal);
 	}
 
 	TArray<FBlueprintDslRaise::FTopSlot> FBlueprintDslRaise::CollectTopDataOutputs(FNodeKey Node, const FBlueprintDslNodeInfo& Info)
@@ -673,7 +681,13 @@ namespace UE::GraphDsl::BlueprintDsl
 			FDslForm SrcForm = MoveTemp(Queue[QueueHead].Value);
 			++QueueHead;
 			FBlueprintDslSplitCallId BreakId = SplitCallId(*Parent, /*bBreak*/ true);
-			const FBlueprintDslNodeInfo* Fresh = FreshSplitCallInfo(BreakId, EBpMemberOpKind::BreakStruct);
+			FString Refusal;
+			const FBlueprintDslNodeInfo* Fresh = FreshSplitCallInfo(BreakId, EBpMemberOpKind::BreakStruct, Refusal);
+			if (!Refusal.IsEmpty())
+			{
+				Fail(ErrorCodes::NodeCreateFailed, EGraphDslErrorKind::ApplyFailed, Refusal);
+				return false;
+			}
 			if (!Fresh)
 			{
 				Fail(ErrorCodes::BreakUnspellable, EGraphDslErrorKind::Schema, FString::Printf(
@@ -863,7 +877,13 @@ namespace UE::GraphDsl::BlueprintDsl
 		{
 			// Make arguments follow the action template, matched by member name.
 			FBlueprintDslSplitCallId MakeId = SplitCallId(ParentPin, /*bBreak*/ false);
-			const FBlueprintDslNodeInfo* Fresh = FreshSplitCallInfo(MakeId, EBpMemberOpKind::MakeStruct);
+			FString Refusal;
+			const FBlueprintDslNodeInfo* Fresh = FreshSplitCallInfo(MakeId, EBpMemberOpKind::MakeStruct, Refusal);
+			if (!Refusal.IsEmpty())
+			{
+				Fail(ErrorCodes::NodeCreateFailed, EGraphDslErrorKind::ApplyFailed, Refusal);
+				return Placeholder();
+			}
 			if (!Fresh)
 			{
 				Fail(ErrorCodes::MakeUnspellable, EGraphDslErrorKind::Schema, FString::Printf(

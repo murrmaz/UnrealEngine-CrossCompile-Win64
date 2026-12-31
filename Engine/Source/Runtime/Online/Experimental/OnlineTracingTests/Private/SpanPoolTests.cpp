@@ -127,7 +127,7 @@ TEST_CASE("Span pool - a span in an enabled scope records into a free slot: its 
 	CHECK(Recorded.StartCycles >= Before);
 	CHECK(Recorded.StartCycles <= After);
 	CHECK(Recorded.EndCycles == 0);
-	CHECK(Recorded.ForkEpoch == 0);
+	CHECK(Recorded.ProcessEpoch == 0);
 	CHECK(Recorded.Status == ESpanStatus::Unset);
 	Span.End();
 }

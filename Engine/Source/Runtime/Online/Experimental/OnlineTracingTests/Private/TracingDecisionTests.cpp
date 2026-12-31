@@ -77,8 +77,10 @@ TEST_CASE("Sampler - a trace id's rightmost 56 bits against rate x 2^56: rate 0 
 	CHECK(FTraceIdRatioSampler::GetThreshold(0.5) == uint64(1) << 55);
 	CHECK(FTraceIdRatioSampler::GetThreshold(-1.0) == 0);
 	CHECK(FTraceIdRatioSampler::GetThreshold(2.0) == uint64(1) << 56);
-	CHECK(FTraceIdRatioSampler::GetRandomPart(MakeTraceId(Top, 0xFF)) == Top);
-	CHECK(FTraceIdRatioSampler::GetRandomPart(MakeTraceId(0x0102030405060708ull & Top)) == 0x02030405060708ull);
+	CHECK(FTraceIdRatioSampler::GetThreshold(std::numeric_limits<double>::quiet_NaN()) == 0);
+	CHECK_FALSE(FTraceIdRatioSampler(std::numeric_limits<double>::quiet_NaN()).IsSampled(MakeTraceId(0)));
+	CHECK(FTraceIdRatioSampler::GetLow56Bits(MakeTraceId(Top, 0xFF)) == Top);
+	CHECK(FTraceIdRatioSampler::GetLow56Bits(MakeTraceId(0x0102030405060708ull & Top)) == 0x02030405060708ull);
 
 	const FTraceIdRatioSampler None(0.0);
 	const FTraceIdRatioSampler Half(0.5);
