@@ -12,6 +12,7 @@
 #include "FleshGeneratorProperties.h"
 #include "Engine/SkeletalMesh.h"
 #include "Logging/LogMacros.h"
+#include "SkeletalMeshEngineData.h"
 #include "ChaosFlesh/FleshCollectionEngineUtility.h"
 
 DEFINE_LOG_CATEGORY(LogChaosFleshGeneratorSimulation);
@@ -98,7 +99,7 @@ namespace UE::Chaos::FleshGenerator
 
 		USkeletalMesh* SkeletalMesh = InSkeletalComponent.GetSkeletalMeshAsset();
 		FReferenceSkeleton* ReferenceSkeleton = &SkeletalMesh->GetRefSkeleton();
-		USkeleton* Skeleton = SkeletalMesh->GetSkeleton();
+		USkeleton* Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 		const int32 NumBones = ReferenceSkeleton ? ReferenceSkeleton->GetNum() : 0;
 	
 		TArray<uint16> BoneIndices;

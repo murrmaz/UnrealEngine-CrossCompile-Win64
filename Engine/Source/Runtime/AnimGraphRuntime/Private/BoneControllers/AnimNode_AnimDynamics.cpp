@@ -255,7 +255,7 @@ void FAnimNode_AnimDynamics::Initialize_AnyThread(const FAnimationInitializeCont
 
 	InitializeBoneReferences(RequiredBones);
 
-	if(BoundBone.IsValidToEvaluate(RequiredBones))
+	if(RequiredBones.ContainsBoneReference(BoundBone))
 	{
 		RequestInitialise(ETeleportType::ResetPhysics);
 	}
@@ -332,9 +332,9 @@ FTransform FAnimNode_AnimDynamics::GetSimToWorldSpaceTransform(AnimPhysSimSpaceT
 	case AnimPhysSimSpaceType::BoneRelative:
 	{
 		const FBoneContainer& RequiredBones = Output.Pose.GetPose().GetBoneContainer();
-		if (RelativeSpaceBone.IsValidToEvaluate(RequiredBones))
+		if (RequiredBones.ContainsBoneReference(RelativeSpaceBone))
 		{
-			FTransform RelativeBoneTransform = Output.Pose.GetComponentSpaceTransform(RelativeSpaceBone.GetCompactPoseIndex(RequiredBones));
+			FTransform RelativeBoneTransform = Output.Pose.GetComponentSpaceTransform(RequiredBones.GetCompactPoseIndexFromBoneReference(RelativeSpaceBone));
 			RelativeBoneTransform = Output.AnimInstanceProxy->GetComponentTransform() * RelativeBoneTransform;
 			OutTransform = RelativeBoneTransform;
 		}
@@ -480,7 +480,7 @@ void FAnimNode_AnimDynamics::EvaluateSkeletalControl_AnyThread(FComponentSpacePo
 					const FBoneReference& CurrentBoneRef = PhysicsBodyDef.BoundBone;
 
 					// If our bone isn't valid, move on
-					if (!CurrentBoneRef.IsValidToEvaluate(BoneContainer))
+					if (!BoneContainer.ContainsBoneReference(CurrentBoneRef))
 					{
 						continue;
 					}
@@ -488,7 +488,7 @@ void FAnimNode_AnimDynamics::EvaluateSkeletalControl_AnyThread(FComponentSpacePo
 					FAnimPhysLinkedBody& ChainBody = Bodies[ActiveIndex];
 					FAnimPhysRigidBody& RigidBody = Bodies[ActiveIndex].RigidBody.PhysBody;
 
-					FCompactPoseBoneIndex BoneIndex = CurrentBoneRef.GetCompactPoseIndex(BoneContainer);
+					FCompactPoseBoneIndex BoneIndex = BoneContainer.GetCompactPoseIndexFromBoneReference(CurrentBoneRef);
 					FTransform BoundBoneTransform = GetBoneTransformInSimSpace(Output, BoneIndex);
 
 					float Scale = BoundBoneTransform.GetScale3D().GetAbsMin();
@@ -528,9 +528,9 @@ void FAnimNode_AnimDynamics::EvaluateSkeletalControl_AnyThread(FComponentSpacePo
 		{
 			FAnimPhysLinkedBody* BodyToReset = BodiesToReset.Pop(EAllowShrinking::No);
 
-			if(BodyToReset && BodyToReset->RigidBody.BoundBone.IsValidToEvaluate(RequiredBones))
+			if(BodyToReset && RequiredBones.ContainsBoneReference(BodyToReset->RigidBody.BoundBone))
 			{
-				FTransform BoneTransform = GetBoneTransformInSimSpace(Output, BodyToReset->RigidBody.BoundBone.GetCompactPoseIndex(RequiredBones));
+				FTransform BoneTransform = GetBoneTransformInSimSpace(Output, RequiredBones.GetCompactPoseIndexFromBoneReference(BodyToReset->RigidBody.BoundBone));
 				FAnimPhysRigidBody& PhysBody = BodyToReset->RigidBody.PhysBody;
 
 				PhysBody.Pose.Position = BoneTransform.GetTranslation();
@@ -722,12 +722,12 @@ void FAnimNode_AnimDynamics::EvaluateSkeletalControl_AnyThread(FComponentSpacePo
 				FAnimPhysRigidBody& CurrentBody = Bodies[Idx].RigidBody.PhysBody;
 
 				// Skip invalid bones
-				if(!CurrentChainBone.IsValidToEvaluate(BoneContainer))
+				if(!BoneContainer.ContainsBoneReference(CurrentChainBone))
 				{
 					continue;
 				}
 
-				FCompactPoseBoneIndex BoneIndex = CurrentChainBone.GetCompactPoseIndex(BoneContainer);
+				FCompactPoseBoneIndex BoneIndex = BoneContainer.GetCompactPoseIndexFromBoneReference(CurrentChainBone);
 
 				// Calculate target bone transform from physics body.
 
@@ -869,26 +869,26 @@ void FAnimNode_AnimDynamics::UpdateChainPhysicsBodyDefinitions(const FReferenceS
 void FAnimNode_AnimDynamics::InitializeBoneReferences(const FBoneContainer& RequiredBones)
 {
 	DECLARE_SCOPE_HIERARCHICAL_COUNTER_ANIMNODE(InitializeBoneReferences)
-	BoundBone.Initialize(RequiredBones);
+	RequiredBones.InitializeBoneReference(BoundBone);
 
 	if (bChain)
 	{
-		ChainEnd.Initialize(RequiredBones);
+		RequiredBones.InitializeBoneReference(ChainEnd);
 	}
 
 	for (FAnimPhysPlanarLimit& PlanarLimit : PlanarLimits)
 	{
-		PlanarLimit.DrivingBone.Initialize(RequiredBones);
+		RequiredBones.InitializeBoneReference(PlanarLimit.DrivingBone);
 	}
 
 	for (FAnimPhysSphericalLimit& SphericalLimit : SphericalLimits)
 	{
-		SphericalLimit.DrivingBone.Initialize(RequiredBones);
+		RequiredBones.InitializeBoneReference(SphericalLimit.DrivingBone);
 	}
 
 	if (SimulationSpace == AnimPhysSimSpaceType::BoneRelative)
 	{
-		RelativeSpaceBone.Initialize(RequiredBones);
+		RequiredBones.InitializeBoneReference(RelativeSpaceBone);
 	}
 	
 	// If we're currently simulating (LOD change etc.)
@@ -898,11 +898,11 @@ void FAnimNode_AnimDynamics::InitializeBoneReferences(const FBoneContainer& Requ
 	for(int32 BoneRefIdx = 0; BoneRefIdx < NumRefs; ++BoneRefIdx)
 	{
 		FBoneReference& BoneRef = PhysicsBodyDefinitions[BoneRefIdx].BoundBone;
-		BoneRef.Initialize(RequiredBones);
+		RequiredBones.InitializeBoneReference(BoneRef);
 
 		if(bSimulating)
 		{
-			if(BoneRef.IsValidToEvaluate(RequiredBones) && !ActiveBoneIndices.Contains(BoneRefIdx))
+			if(RequiredBones.ContainsBoneReference(BoneRef) && !ActiveBoneIndices.Contains(BoneRefIdx))
 			{
 				// This body is inactive and needs to be reset to bone position
 				// as it is now required for the current LOD
@@ -916,10 +916,10 @@ void FAnimNode_AnimDynamics::InitializeBoneReferences(const FBoneContainer& Requ
 	for(int32 BodyIdx = 0; BodyIdx < NumBodies; ++BodyIdx)
 	{
 		FAnimPhysLinkedBody& LinkedBody = Bodies[BodyIdx];
-		LinkedBody.RigidBody.BoundBone.Initialize(RequiredBones);
+		RequiredBones.InitializeBoneReference(LinkedBody.RigidBody.BoundBone);
 
 		// If this bone is active in this LOD, add to the active list.
-		if(LinkedBody.RigidBody.BoundBone.IsValidToEvaluate(RequiredBones))
+		if(RequiredBones.ContainsBoneReference(LinkedBody.RigidBody.BoundBone))
 		{
 			ActiveBoneIndices.Add(BodyIdx);
 		}
@@ -940,11 +940,11 @@ void FAnimNode_AnimDynamics::GatherDebugData(FNodeDebugData& DebugData)
 
 bool FAnimNode_AnimDynamics::IsValidToEvaluate(const USkeleton* Skeleton, const FBoneContainer& RequiredBones)
 {
-	bool bValid = BoundBone.IsValidToEvaluate(RequiredBones);
+	bool bValid = RequiredBones.ContainsBoneReference(BoundBone);
 
 	if (bChain)
 	{
-		bool bChainEndValid = ChainEnd.IsValidToEvaluate(RequiredBones);
+		bool bChainEndValid = RequiredBones.ContainsBoneReference(ChainEnd);
 		bool bSubChainValid = false;
 
 		if(!bChainEndValid)
@@ -953,7 +953,7 @@ bool FAnimNode_AnimDynamics::IsValidToEvaluate(const USkeleton* Skeleton, const 
 			int32 NumValidBonesFromRoot = 0;
 			for(const FAnimPhysBodyDefinition& PhysicsBodyDef : PhysicsBodyDefinitions)
 			{
-				if(PhysicsBodyDef.BoundBone.IsValidToEvaluate(RequiredBones))
+				if(RequiredBones.ContainsBoneReference(PhysicsBodyDef.BoundBone))
 				{
 					bSubChainValid = true;
 					break;
@@ -1043,9 +1043,9 @@ void FAnimNode_AnimDynamics::InitPhysics(FComponentSpacePoseContext& Output)
 		{
 			TArray<FAnimPhysShape> BodyShapes;
 
-			PhysicsBodyDef.BoundBone.Initialize(BoneContainer);
+			BoneContainer.InitializeBoneReference(PhysicsBodyDef.BoundBone);
 
-			FTransform BodyTransform = GetBoneTransformInSimSpace(Output, PhysicsBodyDef.BoundBone.GetCompactPoseIndex(BoneContainer));
+			FTransform BodyTransform = GetBoneTransformInSimSpace(Output, BoneContainer.GetCompactPoseIndexFromBoneReference(PhysicsBodyDef.BoundBone));
 
 			float BodyScale = BodyTransform.GetScale3D().GetAbsMin();
 			BodyScale = BodyScale < UE_KINDA_SMALL_NUMBER ? UE_KINDA_SMALL_NUMBER : BodyScale;
@@ -1235,7 +1235,7 @@ void FAnimNode_AnimDynamics::UpdateLimits(FComponentSpacePoseContext& Output)
 		const FBoneReference& CurrentBoneRef = PhysicsBodyDef.BoundBone;
 
 		// If our bone isn't valid, move on
-		if(!CurrentBoneRef.IsValidToEvaluate(BoneContainer))
+		if(!BoneContainer.ContainsBoneReference(CurrentBoneRef))
 		{
 			continue;
 		}
@@ -1250,7 +1250,7 @@ void FAnimNode_AnimDynamics::UpdateLimits(FComponentSpacePoseContext& Output)
 		}
 
 		// Get joint transform
-		FCompactPoseBoneIndex BoneIndex = CurrentBoneRef.GetCompactPoseIndex(BoneContainer);
+		FCompactPoseBoneIndex BoneIndex = BoneContainer.GetCompactPoseIndexFromBoneReference(CurrentBoneRef);
 
 		FTransform BoundBoneComponentSpaceTransform = Output.Pose.GetComponentSpaceTransform(BoneIndex);
 		FTransform BoundBoneTransform = GetSimSpaceTransformFromComponentSpace(SimulationSpace, Output, BoundBoneComponentSpaceTransform);
@@ -1319,9 +1319,9 @@ void FAnimNode_AnimDynamics::UpdateLimits(FComponentSpacePoseContext& Output)
 			for(FAnimPhysPlanarLimit& PlanarLimit : PlanarLimits)
 			{
 				FTransform LimitPlaneTransform = PlanarLimit.PlaneTransform;
-				if(PlanarLimit.DrivingBone.IsValidToEvaluate(BoneContainer))
+				if(BoneContainer.ContainsBoneReference(PlanarLimit.DrivingBone))
 				{
-					FCompactPoseBoneIndex DrivingBoneIndex = PlanarLimit.DrivingBone.GetCompactPoseIndex(BoneContainer);
+					FCompactPoseBoneIndex DrivingBoneIndex = BoneContainer.GetCompactPoseIndexFromBoneReference(PlanarLimit.DrivingBone);
 
 					FTransform DrivingBoneTransform = GetBoneTransformInSimSpace(Output, DrivingBoneIndex);
 
@@ -1339,9 +1339,9 @@ void FAnimNode_AnimDynamics::UpdateLimits(FComponentSpacePoseContext& Output)
 				FTransform SphereTransform = FTransform::Identity;
 				SphereTransform.SetTranslation(SphericalLimit.SphereLocalOffset);
 
-				if(SphericalLimit.DrivingBone.IsValidToEvaluate(BoneContainer))
+				if(BoneContainer.ContainsBoneReference(SphericalLimit.DrivingBone))
 				{
-					FCompactPoseBoneIndex DrivingBoneIndex = SphericalLimit.DrivingBone.GetCompactPoseIndex(BoneContainer);
+					FCompactPoseBoneIndex DrivingBoneIndex = BoneContainer.GetCompactPoseIndexFromBoneReference(SphericalLimit.DrivingBone);
 
 					FTransform DrivingBoneTransform = GetBoneTransformInSimSpace(Output, DrivingBoneIndex);
 
@@ -1526,9 +1526,9 @@ FTransform FAnimNode_AnimDynamics::GetComponentSpaceTransformFromSimSpace(AnimPh
 	case AnimPhysSimSpaceType::BoneRelative:
 	{
 		const FBoneContainer& RequiredBones = Output.Pose.GetPose().GetBoneContainer();
-		if(RelativeSpaceBone.IsValidToEvaluate(RequiredBones))
+		if(RequiredBones.ContainsBoneReference(RelativeSpaceBone))
 		{
-			FTransform RelativeBoneTransform = Output.Pose.GetComponentSpaceTransform(RelativeSpaceBone.GetCompactPoseIndex(RequiredBones));
+			FTransform RelativeBoneTransform = Output.Pose.GetComponentSpaceTransform(RequiredBones.GetCompactPoseIndexFromBoneReference(RelativeSpaceBone));
 			OutTransform = OutTransform * RelativeBoneTransform;
 		}
 
@@ -1609,9 +1609,9 @@ FTransform FAnimNode_AnimDynamics::GetSimSpaceTransformFromComponentSpace(AnimPh
 	case AnimPhysSimSpaceType::BoneRelative:
 	{
 		const FBoneContainer& RequiredBones = Output.Pose.GetPose().GetBoneContainer();
-		if(RelativeSpaceBone.IsValidToEvaluate(RequiredBones))
+		if(RequiredBones.ContainsBoneReference(RelativeSpaceBone))
 		{
-			FTransform RelativeBoneTransform = Output.Pose.GetComponentSpaceTransform(RelativeSpaceBone.GetCompactPoseIndex(RequiredBones));
+			FTransform RelativeBoneTransform = Output.Pose.GetComponentSpaceTransform(RequiredBones.GetCompactPoseIndexFromBoneReference(RelativeSpaceBone));
 			ResultTransform = ResultTransform.GetRelativeTransform(RelativeBoneTransform);
 		}
 
@@ -1673,9 +1673,9 @@ FVector FAnimNode_AnimDynamics::TransformWorldVectorToSimSpace(FComponentSpacePo
 	case AnimPhysSimSpaceType::BoneRelative:
 	{
 		const FBoneContainer& RequiredBones = Output.Pose.GetPose().GetBoneContainer();
-		if(RelativeSpaceBone.IsValidToEvaluate(RequiredBones))
+		if(RequiredBones.ContainsBoneReference(RelativeSpaceBone))
 		{
-			FTransform RelativeBoneTransform = Output.Pose.GetComponentSpaceTransform(RelativeSpaceBone.GetCompactPoseIndex(RequiredBones));
+			FTransform RelativeBoneTransform = Output.Pose.GetComponentSpaceTransform(RequiredBones.GetCompactPoseIndexFromBoneReference(RelativeSpaceBone));
 			RelativeBoneTransform = Output.AnimInstanceProxy->GetComponentTransform() * RelativeBoneTransform;
 			OutVec = RelativeBoneTransform.InverseTransformVectorNoScale(OutVec);
 		}
@@ -1736,9 +1736,9 @@ FVector FAnimNode_AnimDynamics::TransformWorldVectorToSimSpaceScaled(FComponentS
 	case AnimPhysSimSpaceType::BoneRelative:
 	{
 		const FBoneContainer& RequiredBones = Output.Pose.GetPose().GetBoneContainer();
-		if (RelativeSpaceBone.IsValidToEvaluate(RequiredBones))
+		if (RequiredBones.ContainsBoneReference(RelativeSpaceBone))
 		{
-			FTransform RelativeBoneTransform = Output.Pose.GetComponentSpaceTransform(RelativeSpaceBone.GetCompactPoseIndex(RequiredBones));
+			FTransform RelativeBoneTransform = Output.Pose.GetComponentSpaceTransform(RequiredBones.GetCompactPoseIndexFromBoneReference(RelativeSpaceBone));
 			RelativeBoneTransform = Output.AnimInstanceProxy->GetComponentTransform() * RelativeBoneTransform;
 			OutVec = RelativeBoneTransform.InverseTransformVector(OutVec);
 		}

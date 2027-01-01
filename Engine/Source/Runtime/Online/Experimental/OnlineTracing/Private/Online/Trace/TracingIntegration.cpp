@@ -40,7 +40,7 @@ void FTracingResource::Set(FEntry&& Entry)
 
 const FString* FTracingResource::Find(const FAnsiStringView Name) const
 {
-	const FEntry* const Found = Entries.FindByPredicate([Name](const FEntry& Entry) { return Entry.Name.Equals(Name, ESearchCase::CaseSensitive); });
+	const FEntry* const Found = Entries.FindByPredicate([Name](const FEntry& Entry) { return Name.Equals(Entry.Name, ESearchCase::CaseSensitive); });
 	return Found ? &Found->Value : nullptr;
 }
 

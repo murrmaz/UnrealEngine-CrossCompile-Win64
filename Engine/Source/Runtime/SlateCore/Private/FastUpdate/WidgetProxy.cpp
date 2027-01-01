@@ -222,7 +222,7 @@ void FWidgetProxy::ProcessLayoutInvalidation(FSlateInvalidationWidgetPostHeap& U
 #if WITH_SLATE_DEBUGGING
 				FSlateDebugging::BroadcastWidgetInvalidate(ParentProxy.GetWidget(), WidgetPtr, EInvalidateWidgetReason::Layout);
 #endif
-				UE::SlateCore::Private::BroadcastWidgetInvalidated({ ParentProxy.GetWidget(), WidgetPtr, EInvalidateWidgetReason::Layout });
+				UE::SlateCore::Private::BroadcastWidgetInvalidated(ParentProxy.GetWidget(), { .Investigator = WidgetPtr, .WidgetReason = EInvalidateWidgetReason::Layout });
 				UE_TRACE_SLATE_WIDGET_INVALIDATED(ParentProxy.GetWidget(), WidgetPtr, EInvalidateWidgetReason::Layout);
 				UpdateList.PushBackOrHeapUnique(ParentProxy);
 			}
@@ -254,7 +254,7 @@ bool FWidgetProxy::ProcessPostInvalidation(FSlateInvalidationWidgetPostHeap& Upd
 #if WITH_SLATE_DEBUGGING
 			FSlateDebugging::BroadcastWidgetInvalidate(ParentWidgetPtr, WidgetPtr, EInvalidateWidgetReason::Layout);
 #endif
-			UE::SlateCore::Private::BroadcastWidgetInvalidated({ ParentWidgetPtr, WidgetPtr, EInvalidateWidgetReason::Layout });
+			UE::SlateCore::Private::BroadcastWidgetInvalidated(ParentWidgetPtr, { .Investigator = WidgetPtr, .WidgetReason = EInvalidateWidgetReason::Layout });
 			UE_TRACE_SLATE_WIDGET_INVALIDATED(ParentWidgetPtr, WidgetPtr, EInvalidateWidgetReason::Layout);
 			UpdateList.HeapPushUnique(ParentProxy);
 		}

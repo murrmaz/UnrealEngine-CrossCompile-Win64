@@ -21,6 +21,7 @@
 #include "MVVM/Extensions/ISectionDragOwnerExtension.h"
 #include "MVVM/ViewModels/SequencerEditorViewModel.h"
 #include "MVVM/ViewModels/ViewModelIterators.h"
+#include "SkeletalMeshEngineData.h"
 #include "Tests/AnimMixerSequenceParityFixture.h"
 #include "Tests/AutomationCommon.h"
 #include "UObject/Package.h"
@@ -152,7 +153,7 @@ bool FAnimMixerTrackModel_DropPutsSectionOnTargetLayer::RunTest(const FString&)
 		AddError(TEXT("The skeletal cube mesh could not be loaded."));
 		return false;
 	}
-	State->Animation.Reset(UE::MovieScene::Tests::MakeTestAnimSequence(Mesh->GetSkeleton(), 1.0f, 0));
+	State->Animation.Reset(UE::MovieScene::Tests::MakeTestAnimSequence(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), 1.0f, 0));
 
 	State->Dropped.Reset(State->Track->AddNewAnimationOnRow(FFrameNumber(0), State->Animation.Get(), 0));
 	State->Inserted.Reset(State->Track->AddNewAnimationOnRow(MovieScene->GetTickResolution().AsFrameNumber(10.0), State->Animation.Get(), 0));

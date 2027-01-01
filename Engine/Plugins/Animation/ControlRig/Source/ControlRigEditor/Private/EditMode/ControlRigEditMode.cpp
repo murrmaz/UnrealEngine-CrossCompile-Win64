@@ -3660,6 +3660,12 @@ void FControlRigEditMode::UpdatePivotTransformsIfNeeded(UControlRig* InControlRi
 
 void FControlRigEditMode::OnControlSelectionTimesChanged(const UControlRig* InControlRig, FName InControlName)
 {
+	// Anim Details shows the values and keyed state at the frames the control is selected at.
+	if (DetailKeyFrameCache.IsValid())
+	{
+		DetailKeyFrameCache->ResetCachedData();
+	}
+
 	for (const TWeakObjectPtr<UControlRig>& RuntimeRigPtr : RuntimeControlRigs)
 	{
 		UControlRig* ControlRig = RuntimeRigPtr.Get();
@@ -3926,9 +3932,14 @@ bool FControlRigEditMode::CanFrameSelection()
 	{
 		if (UControlRig* ControlRig = RuntimeRigPtr.Get())
 		{
-			if (GetSelectedRigElements(ControlRig).Num() > 0)
+			// A control selected at other frames is not framed.
+			for (const FRigElementKey& SelectedKey : GetSelectedRigElements(ControlRig))
 			{
-				return true;
+				if (SelectedKey.Type != ERigElementType::Control
+					|| !UE::ControlRigEditor::FControlRigSelectionTimes::Get().HasTimes(ControlRig, SelectedKey.Name))
+				{
+					return true;
+				}
 			}
 		}
 	}

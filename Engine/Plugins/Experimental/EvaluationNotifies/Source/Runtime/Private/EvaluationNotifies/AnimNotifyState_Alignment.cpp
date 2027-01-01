@@ -139,7 +139,7 @@ void FAlignmentNotifyInstance::Update(const UAnimSequenceBase* AnimationAsset, f
 		ActualStartTime = CurrentTime;
 		
 		const FBoneContainer& RequiredBones = Output.AnimInstanceProxy->GetRequiredBones();	
-		AlignBone.Initialize(RequiredBones);
+		RequiredBones.InitializeBoneReference(AlignBone);
 		
 		if (const FTransform* FoundTransform = NamedTransforms.Find(AlignmentNotify->TransformName))
 		{
@@ -154,7 +154,7 @@ void FAlignmentNotifyInstance::Update(const UAnimSequenceBase* AnimationAsset, f
 				// Alignment bone is expected to be at the alignment end point at the beginning of the Notify window  (we don't have a good way to prediuct the component space transform of it in the future)
 				
 				FTransform PredictedRootMotion = ExtractRootMotionHelper(AnimationAsset, MirrorDataTable, bIsMirrored, CurrentTime, PredictionDelta, false);
-				FCompactPoseBoneIndex AlignBoneIndex = AlignBone.GetCompactPoseIndex(RequiredBones);
+				FCompactPoseBoneIndex AlignBoneIndex = RequiredBones.GetCompactPoseIndexFromBoneReference(AlignBone);
 				if (AlignBoneIndex.IsValid())
 				{
 					TargetTransform = Output.Pose.GetComponentSpaceTransform(AlignBoneIndex).Inverse() * PredictedRootMotion * TargetTransform;

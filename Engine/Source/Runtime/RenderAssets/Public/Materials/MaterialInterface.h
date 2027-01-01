@@ -443,6 +443,20 @@ public:
 	/** A fence to track when the primitive is no longer used as a parent */
 	FRenderCommandFence ParentRefFence;
 
+	/** SubsurfaceProfile, for Screen Space Subsurface Scattering. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Material, meta = (DisplayName = "Subsurface Profile"))
+	TObjectPtr<USubsurfaceProfile> SubsurfaceProfile;
+
+	/** Subsurface Profiles. For internal usage, not editable/visible.
+	 * For Substrate, there can be many in a material similarly to SpecularProfile (even though only one can be specified per pixel due to the post processing)
+	 */
+	UPROPERTY()
+	TArray<TObjectPtr<USubsurfaceProfile>> SubsurfaceProfiles;
+
+	/** Specular Profile. For internal usage, not editable/visible */
+	UPROPERTY()
+	TArray<TObjectPtr<USpecularProfile>> SpecularProfiles;
+
 protected:
 	/** The Lightmass settings for this object. */
 	UPROPERTY(EditAnywhere, Category=Lightmass)
@@ -838,6 +852,14 @@ public:
 	/** Get the associated nanite override material. */
 	UFUNCTION(BlueprintCallable, Category = "Rendering|Material")
 	UMaterialInterface* GetNaniteOverideMaterial() const { return GetNaniteOverride(); }
+
+	virtual USubsurfaceProfile* GetSubsurfaceProfile_Internal() const { return nullptr; }
+	virtual uint32 NumSubsurfaceProfileRoot_Internal() const { return 0u; }
+	virtual USubsurfaceProfile* GetSubsurfaceProfileRoot_Internal(uint32 Index) const { return nullptr; }
+	virtual USubsurfaceProfile* GetSubsurfaceProfileOverride_Internal() const { return nullptr; }
+	virtual uint32 NumSpecularProfile_Internal() const { return 0u; }
+	virtual USpecularProfile* GetSpecularProfile_Internal(uint32 Index) const { return nullptr; }
+	virtual USpecularProfile* GetSpecularProfileOverride_Internal() const { return nullptr; }
 
 	/**
 	 * Precache PSOs which can be used for this material for the given vertex factory type and material paramaters

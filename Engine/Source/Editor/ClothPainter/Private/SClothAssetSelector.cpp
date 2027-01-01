@@ -51,7 +51,8 @@
 #include "SCopyVertexColorSettingsPanel.h"
 #include "SPositiveActionButton.h"
 #include "ScopedTransaction.h"
-#include "SkeletalMeshTypes.h"
+#include "SkeletalMeshEngineData.h"
+#include "SkinnedMeshComponentScopes.h"
 #include "SlotBase.h"
 #include "Styling/AppStyle.h"
 #include "Styling/ISlateStyle.h"
@@ -308,7 +309,7 @@ private:
 			{
 				FScopedSuspendAlternateSkinWeightPreview ScopedSuspendAlternateSkinnWeightPreview(SkelMesh);
 				int32 AssetIndex;
-				if(SkelMesh->GetMeshClothingAssets().Find(Asset, AssetIndex))
+				if(SkelMesh->GetPartial<FSkeletalMeshEngineData>().GetMeshClothingAssets().Find(Asset, AssetIndex))
 				{
 					FScopedTransaction CurrTransaction(LOCTEXT("DeleteClothingAsset_Transaction", "Delete Clothing Data."));
 					SkelMesh->Modify();
@@ -319,7 +320,7 @@ private:
 					SkelMesh->PreEditChange(nullptr);
 
 					Asset->UnbindFromSkeletalMesh(SkelMesh, INDEX_NONE, INDEX_NONE);
-					SkelMesh->GetMeshClothingAssets().RemoveAt(AssetIndex);
+					SkelMesh->GetPartial<FSkeletalMeshEngineData>().GetMeshClothingAssets().RemoveAt(AssetIndex);
 					Asset->Rename(nullptr, GetTransientPackage());  // Rename so that the old object name can be reused if needed
 					Asset = nullptr;
 
@@ -886,7 +887,7 @@ SClothAssetSelector::~SClothAssetSelector()
 {
 	if(Mesh)
 	{
-		Mesh->UnregisterOnClothingChange(MeshClothingChangedHandle);
+		Mesh->GetPartial<FSkeletalMeshEngineData>().UnregisterOnClothingChange(MeshClothingChangedHandle);
 	}
 
 	if(GEditor)
@@ -905,7 +906,7 @@ void SClothAssetSelector::Construct(const FArguments& InArgs, USkeletalMesh* InM
 	// Register callback for external changes to clothing items
 	if(Mesh)
 	{
-		MeshClothingChangedHandle = Mesh->RegisterOnClothingChange(FSimpleMulticastDelegate::FDelegate::CreateSP(this, &SClothAssetSelector::OnRefresh));
+		MeshClothingChangedHandle = Mesh->GetPartial<FSkeletalMeshEngineData>().RegisterOnClothingChange(FSimpleMulticastDelegate::FDelegate::CreateSP(this, &SClothAssetSelector::OnRefresh));
 	}
 
 	if(GEditor)
@@ -1343,7 +1344,7 @@ void SClothAssetSelector::OnCopyClothingAssetSelected(const FAssetData& AssetDat
 
 					for (UClothingAssetBase* const NewAsset : ClothingAssetFactory->CreateFromSourceAsset(Mesh, SourceAsset))
 					{
-						Mesh->AddClothingAsset(NewAsset);
+						Mesh->GetPartial<FSkeletalMeshEngineData>().AddClothingAsset(NewAsset);
 					}
 				}
 			}
@@ -1585,7 +1586,7 @@ void SClothAssetSelector::RefreshAssetList()
 
 	AssetListItems.Empty();
 
-	for(UClothingAssetBase* Asset : Mesh->GetMeshClothingAssets())
+	for(UClothingAssetBase* Asset : Mesh->GetPartial<FSkeletalMeshEngineData>().GetMeshClothingAssets())
 	{
 		TSharedPtr<FClothingAssetListItem> Entry = MakeShareable(new FClothingAssetListItem);
 

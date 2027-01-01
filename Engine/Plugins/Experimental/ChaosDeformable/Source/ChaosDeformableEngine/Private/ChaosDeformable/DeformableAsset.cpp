@@ -23,6 +23,7 @@
 #include "GeometryCollection/ManagedArrayCollection.h"
 #include "PhysicsEngine/PhysicsAsset.h"
 #include "Rendering/SkeletalMeshRenderData.h"
+#include "SkinnedMeshComponentScopes.h"
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
 

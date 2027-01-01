@@ -8,6 +8,7 @@
 #include "Engine/AssetManager.h"
 #include "Engine/SkeletalMesh.h"
 #include "PhysicsEngine/PhysicsAsset.h"
+#include "SkeletalMeshEngineData.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(MetaHumanComponentBase)
 
@@ -77,7 +78,7 @@ void UMetaHumanComponentBase::RunAndInitPostAnimBP(USkeletalMeshComponent* SkelM
 		}
 		else
 		{
-			SkeletalMesh->SetPostProcessAnimBlueprint(AnimInstance);
+			SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetPostProcessAnimBlueprint(AnimInstance);
 
 			// In case the skeletal mesh component was pre-existing, we need to re-initialize the AnimBPs,
 			// as the post-processing AnimBP on the skeletal mesh changed without informing the component.
@@ -119,7 +120,7 @@ void UMetaHumanComponentBase::LoadAndRunAnimBP(TSoftClassPtr<UAnimInstance> Anim
 			{
 				if (USkeletalMesh* SkeletalMesh = SkelMeshComponent->GetSkeletalMeshAsset(); IsValid(SkeletalMesh))
 				{
-					if (USkeleton* Skeleton = SkeletalMesh->GetSkeleton())
+					if (USkeleton* Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())
 					{
 						if (bIsPostProcessingAnimBP)
 						{

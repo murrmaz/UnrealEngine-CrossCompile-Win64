@@ -13,13 +13,15 @@
 #include "LevelEditorSequencerIntegration.h"
 
 #include "Modules/ModuleManager.h"
-#include "MotionTrailTool.h"
+#include "MotionTrailInteraction.h"
 #include "Tools/MotionTrailOptions.h"
 #include "Ghosts/GhostMenuHelpers.h"
 #include "Ghosts/SequencerGhostManager.h"
 
 
 #include "ToolMenus.h"
+#include "UObject/Package.h"
+#include "UObject/UObjectGlobals.h"
 
 #include "CurveEditor.h"
 #include "ICurveEditorModule.h"
@@ -152,6 +154,7 @@ void FSequencerAnimToolsModule::ShutdownModule()
 		MotionTrailOptions->OnDisplayPropertyChanged.RemoveAll(this);
 	}
 	*/
+	StopTrailInteraction();
 	FEditPivotCommands::Unregister();
 	FMotionTrailCommands::Unregister();
 	EditorLibraryToolsetRegistration.Reset();
@@ -223,29 +226,48 @@ void FSequencerAnimToolsModule::OnMotionTralOptionChanged(FName PropertyName)
 			if (bIsChangingTrail == false)
 			{
 				bIsChangingTrail = true;
-				if (FLevelEditorSequencerIntegration::Get().GetSequencers().Num() > 0)
+				if (!MotionTrailOptions->bShowTrails)
 				{
-					if (MotionTrailOptions->bShowTrails)
+					StopTrailInteraction();
+				}
+				else if (FLevelEditorSequencerIntegration::Get().GetSequencers().Num() > 0)
+				{
+					// An interaction that could not hook the tools context is started again.
+					if (TrailInteraction.IsValid() && !TrailInteraction->IsRunning())
 					{
-						LevelEditorPtr.Pin()->GetEditorModeManager().GetInteractiveToolsContext()->ToolManager->SelectActiveToolType(EToolSide::Left, TEXT("SequencerMotionTrail"));
-						LevelEditorPtr.Pin()->GetEditorModeManager().GetInteractiveToolsContext()->ToolManager->ActivateTool(EToolSide::Left);
+						StopTrailInteraction();
 					}
-					else
+					if (!TrailInteraction.IsValid())
 					{
-						if (Cast<UMotionTrailTool>(LevelEditorPtr.Pin()->GetEditorModeManager().GetInteractiveToolsContext()->ToolManager->ActiveLeftTool))
-						{
-							LevelEditorPtr.Pin()->GetEditorModeManager().GetInteractiveToolsContext()->ToolManager->DeactivateTool(EToolSide::Left, EToolShutdownType::Completed);
-						}
+						TrailInteraction.Reset(NewObject<UMotionTrailInteraction>(GetTransientPackage()));
+						TrailInteraction->Initialize();
 					}
-
 				}
 				else
 				{
 					MotionTrailOptions->bShowTrails = false;
+					StopTrailInteraction();
 				}
 				bIsChangingTrail = false;
 			}
 		}
+	}
+}
+
+UMotionTrailInteraction* FSequencerAnimToolsModule::GetTrailInteraction() const
+{
+	return TrailInteraction.Get();
+}
+
+void FSequencerAnimToolsModule::StopTrailInteraction()
+{
+	if (TrailInteraction.IsValid())
+	{
+		if (UObjectInitialized())
+		{
+			TrailInteraction->Shutdown();
+		}
+		TrailInteraction.Reset();
 	}
 }
 

@@ -36,6 +36,8 @@
 #include "Modules/ModuleManager.h"
 #include "Rendering/SkeletalMeshModel.h"
 #include "Rendering/SkeletalMeshRenderData.h"
+#include "SkeletalMeshEngineData.h"
+#include "SkinnedMeshComponentScopes.h"
 #include "SkinWeightsUtilities.h"
 #include "StaticMeshEngineData.h"
 #include "StaticMeshResources.h"
@@ -417,7 +419,7 @@ bool FFbxImportAssetsAutomationTest::RunTest(const FString& Parameters)
 					FbxSkeletalMeshReimportFactory->ImportUI = TestPlan->ImportUI;
 
 					USkeletalMesh *ReimportSkeletalMesh = Cast<USkeletalMesh>(GlobalImportedObjects[0]);
-					UFbxSkeletalMeshImportData* ImportData = Cast<UFbxSkeletalMeshImportData>(ReimportSkeletalMesh->GetAssetImportData());
+					UFbxSkeletalMeshImportData* ImportData = Cast<UFbxSkeletalMeshImportData>(ReimportSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetAssetImportData());
 
 					//Copy UFbxSkeletalMeshImportData
 					ImportData->ImportContentType = TestPlan->ImportUI->SkeletalMeshImportData->ImportContentType;
@@ -516,7 +518,7 @@ bool FFbxImportAssetsAutomationTest::RunTest(const FString& Parameters)
 				else if (GlobalImportedObjects[0]->IsA(USkeletalMesh::StaticClass()))
 				{
 					USkeletalMesh *ExistingSkeletalMesh = Cast<USkeletalMesh>(GlobalImportedObjects[0]);
-					UFbxSkeletalMeshImportData* ImportData = Cast<UFbxSkeletalMeshImportData>(ExistingSkeletalMesh->GetAssetImportData());
+					UFbxSkeletalMeshImportData* ImportData = Cast<UFbxSkeletalMeshImportData>(ExistingSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetAssetImportData());
 
 					//Copy UFbxSkeletalMeshImportData
 					ImportData->ImportContentType = TestPlan->ImportUI->SkeletalMeshImportData->ImportContentType;
@@ -1615,9 +1617,10 @@ bool FFbxImportAssetsAutomationTest::RunTest(const FString& Parameters)
 					if (Object->IsA(USkeletalMesh::StaticClass()))
 					{
 						USkeletalMesh *Mesh = Cast<USkeletalMesh>(Object);
-						if (Mesh->GetSkeleton() != nullptr)
+						const FSkeletalMeshEngineData& MeshEngineData = Mesh->GetPartial<FSkeletalMeshEngineData>();
+						if (MeshEngineData.GetSkeleton() != nullptr)
 						{
-							BoneNumber = Mesh->GetSkeleton()->GetReferenceSkeleton().GetNum();
+							BoneNumber = MeshEngineData.GetSkeleton()->GetReferenceSkeleton().GetNum();
 						}
 					}
 				}

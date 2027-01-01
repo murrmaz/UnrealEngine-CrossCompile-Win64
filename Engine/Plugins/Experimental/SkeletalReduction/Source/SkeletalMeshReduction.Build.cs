@@ -50,6 +50,7 @@ namespace UnrealBuildTool.Rules
                 {
 					"EditorFramework",
 					"AnimationBlueprintLibrary",
+					"DerivedDataCache",
                     "MeshBoneReduction",
                     "ClothingSystemRuntimeCommon",
 					"MeshDescription",

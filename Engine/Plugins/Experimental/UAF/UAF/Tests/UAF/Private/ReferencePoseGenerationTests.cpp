@@ -10,6 +10,7 @@
 #include "GenerationTools.h"
 #include "ReferencePose.h"
 #include "ReferencePoseTestUtils.h"
+#include "SkeletalMeshEngineData.h"
 #include "UObject/Package.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -25,7 +26,7 @@ TEST_CASE("UAF.GenerateReferencePose.MeshWithoutSkeleton", "[UAF][unit][MustPass
 	using namespace UE::UAF::ReferencePoseTests;
 
 	USkeletalMesh* SkeletalMesh = CreateSkeletalMesh({ FName(TEXT("Root")), FName(TEXT("Child")) });
-	REQUIRE(SkeletalMesh->GetSkeleton() == nullptr);
+	REQUIRE(SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() == nullptr);
 
 	UE::UAF::FReferencePose ReferencePose;
 	CHECK_FALSE(FGenerationTools::GenerateReferencePose(nullptr, SkeletalMesh, ReferencePose));
@@ -46,7 +47,7 @@ TEST_CASE("UAF.GenerateReferencePose.SkeletonMissingMeshBoneOffGameThread", "[UA
 	REQUIRE(Skeleton->GetReferenceSkeleton().GetNum() == 1);
 
 	USkeletalMesh* SkeletalMesh = CreateSkeletalMesh({ RootBoneName, ChildBoneName });
-	SkeletalMesh->SetSkeleton(Skeleton);
+	SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 
 	// Use a dedicated thread, because a task that the caller waits on can run inline on the game thread.
 	UE::UAF::FReferencePose ReferencePose;

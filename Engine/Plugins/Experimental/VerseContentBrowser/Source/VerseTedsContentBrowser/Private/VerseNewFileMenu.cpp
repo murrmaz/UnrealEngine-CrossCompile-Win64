@@ -6,9 +6,9 @@
 #include "VerseAssetUtils.h"
 #include "VerseContentBrowserStyle.h"
 #include "VerseContentSource.h"
+#include "VerseFileUtils.h"
 
 #include "Algo/AllOf.h"
-#include "AssetRegistry/IAssetRegistry.h"
 #include "ContentBrowserModule.h"
 #include "ContentSources/ContentSourceAddNewMenuContext.h"
 #include "Containers/Ticker.h"
@@ -21,7 +21,6 @@
 #include "ISolarisModule.h"
 #include "Misc/FileHelper.h"
 #include "Misc/MessageDialog.h"
-#include "Misc/PackageName.h"
 #include "Misc/Paths.h"
 #include "Modules/ModuleManager.h"
 #include "Internationalization/Regex.h"
@@ -400,19 +399,7 @@ namespace VerseContentBrowser
 		{
 			return IFileManager::Get().FileExists(*FilePath);
 		};
-		Sources.Disk.HasModuleFiles = [](const FString& PackageDir)
-		{
-			// The files of the asset registry, which the Verse build compiles for a content package
-			FString PackagePath;
-			if (!FPackageName::TryConvertFilenameToLongPackageName(PackageDir / TEXT(""), PackagePath))
-			{
-				return false;
-			}
-			PackagePath.RemoveFromEnd(TEXT("/"));
-			TArray<FName> VerseFiles;
-			IAssetRegistry::GetChecked().GetVerseFilesByPath(FName(PackagePath), VerseFiles, /*bRecursive*/ true);
-			return VerseFiles.ContainsByPredicate([](FName VerseFile) { return VerseFile.ToString().EndsWith(TEXT(".vmodule")); });
-		};
+		Sources.Disk.HasModuleFiles = &HoldsLegacyModuleFiles;
 		Sources.LoadText = [](const FString& FilePath)
 		{
 			FString Text;

@@ -33,6 +33,7 @@
 #include "ReferenceSkeleton.h"
 #include "Serialization/MemoryReader.h"
 #include "Serialization/MemoryWriter.h"
+#include "SkeletalMeshEngineData.h"
 #include "Templates/UnrealTemplate.h"
 #include "UObject/Package.h"
 #include "UObject/PackageFileSummary.h"
@@ -100,7 +101,7 @@ bool SaveMeshFixture(const FString& PackageName, const FString& BoneName, const 
 		FReferenceSkeletonModifier SkeletonBones(Skeleton);
 		SkeletonBones.Add(FMeshBoneInfo(*BoneName, BoneName, INDEX_NONE), FTransform::Identity);
 	}
-	Mesh->SetSkeleton(Skeleton);
+	Mesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 	return SavePackageBytes(Package, Mesh, Directory, OutBytes);
 }
 
@@ -504,7 +505,7 @@ bool FMetaHumanImportPreflightSharedDependencyTest::RunTest(const FString& Param
 				FReferenceSkeletonModifier MeshSkeleton(Meshes[Index]->GetRefSkeleton(), Skeleton);
 				MeshSkeleton.Add(FMeshBoneInfo(TEXT("root"), TEXT("root"), INDEX_NONE), FTransform::Identity);
 			}
-			Meshes[Index]->SetSkeleton(Skeleton);
+			Meshes[Index]->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 		}
 		ON_SCOPE_EXIT
 		{

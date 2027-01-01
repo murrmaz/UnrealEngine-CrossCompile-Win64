@@ -4,6 +4,7 @@
 #pragma once
 
 #include "CoreTypes.h"
+#include "Containers/ArrayView.h"
 #include "Containers/UnrealString.h"
 #include "HAL/CriticalSection.h"
 #include "Internationalization/Text.h"
@@ -21,9 +22,11 @@ enum EShaderFrequency : uint8;
 class FMaterialCompiler;
 class FShaderKeyGenerator;
 class UClass;
+class UMaterialExpression;
 class UMaterialInterface;
 enum EMaterialShadingModel : int;
 struct FMaterialShadingModelField;
+template <typename T> struct TObjectPtr;
 
 /**
  * Custom attribute blend functions
@@ -74,11 +77,22 @@ public:
 		return (AttributeID == Other.AttributeID);
 	}
 
-	/** The expression class of a built-in custom output is null until Engine registers it, which it does only in editor builds. */
-	UClass*				CustomOutputExpressionStaticClass;
+	/** Returns the class of the expressions that write this custom output, or null if its module isn't loaded. */
+	UClass* GetExpressionClass() const
+	{
+		return ExpressionClassFunction ? ExpressionClassFunction() : ExpressionClass;
+	}
+
 	FString				FunctionName; // Name of function used to access attribute in shader code
 	int32				OutputIndex;
 	bool				bNeedsPreviousFrameEvaluation;
+	UClass*				ExpressionClass; // Null for custom outputs whose expression class is in this module: read the class with GetExpressionClass
+
+private:
+	friend class FMaterialAttributeDefinitions;
+
+	// The StaticClass function of a class in this module. The definitions are created during static initialization, when classes don't exist yet.
+	UClass*				(*ExpressionClassFunction)() = nullptr;
 };
 
 /**
@@ -138,6 +152,14 @@ public:
 
 	/** Checks if the bit corresponding to the property/attribute is set in the bitmask */
 	static UE_API bool IsAttributeInBitmask(uint64 Bitmask, const FGuid& AttributeID);
+
+#if WITH_EDITOR
+	/** Returns a bitmask of all attributes/properties that are set via Set/MakeMaterialAttribute expressions, taking material function calls into account */
+	static UE_API uint64 GetConnectedMaterialAttributesBitmask(TConstArrayView<TObjectPtr<UMaterialExpression>> Expressions);
+
+	/** Returns a bitmask of all attributes/properties that are set via Set/MakeMaterialAttribute expressions, taking material function calls into account */
+	static UE_API uint64 GetConnectedMaterialAttributesBitmask(TConstArrayView<UMaterialExpression*> Expressions);
+#endif
 
 	/** Returns the attribute ID for a matching material property */
 	static UE_API FGuid GetID(EMaterialProperty Property);
@@ -224,6 +246,9 @@ private:
 	static UE_API uint64 GetBitmaskInLock(const FGuid& AttributeID);
 
 #if WITH_EDITOR
+	template<typename ExpressionsArrayType>
+	static uint64 GetConnectedMaterialAttributesBitmask_Internal(const ExpressionsArrayType& Expressions);
+
 	// Helper functions to determine display name based on shader model, material domain, etc.
 	static FText GetAttributeOverrideForMaterialInLock(const FGuid& AttributeID, const UMaterialInterface* Material);
 	static FString GetPinNameFromShadingModelFieldInLock(FMaterialShadingModelField InShadingModels,

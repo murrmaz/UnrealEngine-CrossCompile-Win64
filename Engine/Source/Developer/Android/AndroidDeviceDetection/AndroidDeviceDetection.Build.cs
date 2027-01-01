@@ -16,8 +16,6 @@ public class AndroidDeviceDetection : ModuleRules
 			{
 				"Core",
 				"Json",
-				"JsonUtilities",
-				"PIEPreviewDeviceSpecification",
 				"Zen"
 			}
 		);
@@ -34,19 +32,7 @@ public class AndroidDeviceDetection : ModuleRules
 			PrivateDependencyModuleNames.Add("Engine");
 		}
 		
-		if (Target.bBuildEditor)
-		{
-			PrivateDependencyModuleNames.AddRange(
-				new string[]
-				{
-					"DesktopPlatform",
-					"SlateCore",
-					"Slate",
-				}
-			);
-		}
-
-		// In editor builds TcpMessaging links settings pages that need Engine
+		// In editor builds with Slate TcpMessaging loads a settings page that needs Engine
 		if (Target.bCompileAgainstEngine || !Target.bCompileAgainstEditor)
 		{
 			DynamicallyLoadedModuleNames.Add("TcpMessaging");

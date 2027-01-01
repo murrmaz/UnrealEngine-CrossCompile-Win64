@@ -49,14 +49,15 @@ static MainLoop::FAutoStep GMapTestShaders({
 
 // The registered steps are taken as the cooker takes them, so RenderCooker brings shader compiling itself. Jobs compile
 // in process, and a memory cache keeps the shaders from coming out of a shared one. The process names no default material,
-// as a layer 1 game without one does: a new material then loads none.
+// as a layer 1 game without one does: a new material then loads none. It also targets shader model 6, because a cook for
+// platforms without it leaves out the Nanite data of a mesh.
 GROUP_BEFORE_GLOBAL(Catch::DefaultGroup)
 {
 	using namespace UE::MainLoop;
 	using namespace UE::Cook::Tests;
 
 	FApp::SetProjectName(TEXT("RenderCookerTests"));
-	GContext.Emplace(TEXTVIEW("-unattended -noshaderworker -DDC=(Memory(Type=Memory)) -ini:Editor:[EditorDomain]:CookAttachmentsEnabled=false -Cook.AllowLooseCookedPackageWriter=true -ini:Engine:[/Script/RenderAssets.MaterialInterface]:DefaultMaterialName="));
+	GContext.Emplace(TEXTVIEW("-unattended -noshaderworker -DDC=(Memory(Type=Memory)) -ini:Editor:[EditorDomain]:CookAttachmentsEnabled=false -Cook.AllowLooseCookedPackageWriter=true -ini:Engine:[/Script/Engine.Engine]:UseStaticMeshMinLODPerQualityLevels=true -ini:Engine:[/Script/WindowsTargetPlatform.WindowsTargetSettings]:+D3D12TargetedShaderFormats=PCD3D_SM6 -ini:Engine:[/Script/RenderAssets.MaterialInterface]:DefaultMaterialName="));
 	GLoop.Emplace(*GContext);
 	GLoop->Add(GetProcessSteps());
 	GLoop->Add(GetCoreSteps());

@@ -8,10 +8,13 @@
 #include "DataDrivenShaderPlatformInfo.h"
 #include "HAL/IConsoleManager.h"
 #include "MaterialDomain.h"
-#include "Materials/IMaterialBuildEngineHost.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialAttributeDefinitions.h"
+#include "Materials/MaterialEditorBuildData.h"
 #include "Materials/MaterialExpression.h"
+#include "Materials/MaterialExpressionAbsorptionMediumMaterialOutput.h"
+#include "Materials/MaterialExpressionSingleLayerWaterMaterialOutput.h"
+#include "Materials/MaterialExpressionThinTranslucentMaterialOutput.h"
 #include "Materials/Translation/MaterialEmitter.h"
 #include "MIR/MIRUserData.h"
 #include "MIR/MIRValues.h"
@@ -150,7 +153,7 @@ void FinalCompileValidation(
 	const bool bSubstrateHiddenConversionEnabled = Substrate::IsHiddenMaterialAssetConversionEnabled();
 	const bool bSubstrateFrontMaterialPluggedIn = bHasFrontMaterialExpr;
 	const EMaterialDomain Domain = Material->MaterialDomain;
-	const IMaterialBuildEngineHost& EngineHost = UE::MaterialBuild::GetEngineHost();
+	const FMaterialBuildData& BuildData = Material->GetPartial<FMaterialBuildData>();
 
 	// If Substrate is enabled or if this is a Substrate material cooked/used in non-Substrate mode,
 	// we disable this warning as Substrate supports 'colored transmittance only' mode (i.e, modulate).
@@ -244,7 +247,7 @@ void FinalCompileValidation(
 			OutErrors.Add(TEXT("SingleLayerWater materials cannot be combined with other shading models.")); // Simply untested for now
 		}
 
-		if (!EngineHost.HasMaterialOutputExpression(*Material, EMaterialOutputExpression::SingleLayerWater)
+		if (!BuildData.HasAnyExpressionsInMaterialAndFunctionsOfType<UMaterialExpressionSingleLayerWaterMaterialOutput>()
 			&& (!bSubstrateEnabled || (bSubstrateHiddenConversionEnabled && !bSubstrateFrontMaterialPluggedIn))
 			)
 		{
@@ -267,7 +270,7 @@ void FinalCompileValidation(
 		{
 			OutErrors.Add(TEXT("ThinTranslucent materials cannot be combined with other shading models.")); // Simply untested for now
 		}
-		if (!EngineHost.HasMaterialOutputExpression(*Material, EMaterialOutputExpression::ThinTranslucent))
+		if (!BuildData.HasAnyExpressionsInMaterialAndFunctionsOfType<UMaterialExpressionThinTranslucentMaterialOutput>())
 		{
 			OutErrors.Add(TEXT("ThinTranslucent materials requires the use of ThinTranslucentMaterial output node."));
 		}
@@ -278,7 +281,7 @@ void FinalCompileValidation(
 		}
 	}
 
-	if (EngineHost.HasMaterialOutputExpression(*Material, EMaterialOutputExpression::AbsorptionMedium))
+	if (BuildData.HasAnyExpressionsInMaterialAndFunctionsOfType<UMaterialExpressionAbsorptionMediumMaterialOutput>())
 	{
 		// User placed an AbsorptionMedium node, make sure default lit is being used
 		if (!MaterialShadingModels.HasShadingModel(MSM_DefaultLit))

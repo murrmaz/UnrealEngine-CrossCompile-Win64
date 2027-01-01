@@ -13,6 +13,7 @@
 #include "PhysicsEngine/SkeletalBodySetup.h"
 #include "AnimPreviewInstance.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "Misc/MessageDialog.h"
 #include "UObject/Package.h"
 
@@ -86,7 +87,7 @@ void FPhysicsControlAssetEditorData::CachePreviewMesh()
 			"Fix this by assigning a Preview Physics Asset/Mesh in the Physics Control Asset.")
 		);
 	}
-	else if (PreviewMesh->GetSkeleton() == nullptr)
+	else if (PreviewMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() == nullptr)
 	{
 		// Fall back in the case of a deleted skeleton
 		PreviewMesh = (USkeletalMesh*)StaticLoadObject(
@@ -159,7 +160,7 @@ void FPhysicsControlAssetEditorData::EnableSimulation(bool bEnableSimulation)
 
 			// make sure we enable the preview animation is any compatible with the skeleton
 			if (PreviewAnimationAsset && EditorSkelComp->GetSkeletalMeshAsset() && 
-				PreviewAnimationAsset->GetSkeleton() == EditorSkelComp->GetSkeletalMeshAsset()->GetSkeleton())
+				PreviewAnimationAsset->GetSkeleton() == EditorSkelComp->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())
 			{
 				EditorSkelComp->EnablePreview(true, PreviewAnimationAsset);
 				EditorSkelComp->Play(true);

@@ -13,6 +13,7 @@
 #include "GenerationTools.h"
 #include "Misc/ScopeExit.h"
 #include "ReferencePose.h"
+#include "SkeletalMeshEngineData.h"
 #include "UAF/AnimNodeCore/UAFAnimNodeUpdate.h"
 
 namespace UE::MovieScene
@@ -31,7 +32,7 @@ bool FAnimMixerStandaloneEvaluator::Evaluate(
 	}
 
 	USkeletalMesh* SkeletalMesh = MeshComponent->GetSkeletalMeshAsset();
-	USkeleton* Skeleton = SkeletalMesh ? SkeletalMesh->GetSkeleton() : nullptr;
+	USkeleton* Skeleton = SkeletalMesh ? SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr;
 	if (!Skeleton)
 	{
 		return false;

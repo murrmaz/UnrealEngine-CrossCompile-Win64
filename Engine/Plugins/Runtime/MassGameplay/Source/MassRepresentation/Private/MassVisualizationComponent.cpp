@@ -15,6 +15,7 @@
 #include "VisualLogger/VisualLogger.h"
 #include "Engine/SkeletalMeshSocket.h"
 #include "HAL/IConsoleManager.h"
+#include "SkinnedAssetEngineFunctions.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(MassVisualizationComponent)
 
@@ -331,7 +332,7 @@ namespace UE::Mass::Representation::Private
 		FTransform3f SocketOffset = FTransform3f::Identity;
 		if (const USkinnedAsset* ParentAsset = ParentComponent.GetSkinnedAsset())
 		{
-			if (const USkeletalMeshSocket* MeshSocket = ParentAsset->FindSocket(SocketName))
+			if (const USkeletalMeshSocket* MeshSocket = ParentAsset->GetPartial<FSkinnedAssetEngineFunctions>().FindSocket(SocketName))
 			{
 				SocketOffset = FTransform3f(FQuat4f(MeshSocket->RelativeRotation.Quaternion()), FVector3f(MeshSocket->RelativeLocation));
 			}

@@ -18,6 +18,9 @@ public class ClothingSystemRuntimeInterface : ModuleRules
             }
         );
 
+		PublicIncludePathModuleNames.Add("AnimationCore"); // GPUSkinPublicDefs.h (ClothVertBoneData.h)
+		PrivateIncludePathModuleNames.Add("Engine"); // USkeletalMeshComponent (ClothingSimulationInstance.cpp)
+
 		if (Target.bBuildEditor || Target.bCompileAgainstEditor)
 		{
 			PrivateDependencyModuleNames.Add("Slate");  // For editor notifications

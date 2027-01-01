@@ -23,7 +23,6 @@ class UMaterialFunctionInterface;
 class UMaterialParameterCollection;
 class UTexture;
 class UTextureCollection;
-struct FGraphActionMenuBuilder;
 struct FMaterialLayersFunctionsRuntimeData;
 struct FPropertyChangedEvent;
 struct FMaterialParameterMetadata;
@@ -35,7 +34,6 @@ class UMaterialExpression;
 class UMaterialExpressionComment;
 class FMaterialExpressionKey;
 
-enum EEdGraphPinDirection : int;
 enum class EMaterialParameterType : uint8;
 
 class FMaterialEmitter;
@@ -765,26 +763,19 @@ class UMaterialExpression : public UObject
 	virtual void PostCopyNode(const TArray<UMaterialExpression*>& CopiedExpressions) {}
 
 	/** 
-	 * Checks if a pin of specified PinDirection and PinIndex can be deleted 
-	 * @param PinDirection direction of the pin
-	 * @param PinIndex index of the pin 
+	 * Checks if an input or output pin can be deleted
+	 * @param bInputPin whether PinIndex is the index of an input or of an output
+	 * @param PinIndex index of the pin
 	 * @return returns true if the pin can be deleted
 	 */
-	virtual bool CanDeletePin(EEdGraphPinDirection PinDirection, int32 PinIndex) const { return false; }
+	virtual bool CanDeletePin(bool bInputPin, int32 PinIndex) const { return false; }
 
 	/**
-	 * Deletes the pin of specified PinDirection and PinIndex. Should only be used if CanDeletePin returns true for that pin
-	 * @param PinDirection direction of the pin
+	 * Deletes an input or output pin. Should only be used if CanDeletePin returns true for that pin
+	 * @param bInputPin whether PinIndex is the index of an input or of an output
 	 * @param PinIndex index of the pin
 	 */
-	virtual void DeletePin(EEdGraphPinDirection PinDirection, int32 PinIndex) {}
-
-	/**
-	 * Allows Material Expressions to register additional actions in the context menu
-	 * @param ActionMenuBuilder action menu builder to add actions to
-	 * @param CategoryName category name for actions
-	 */
-	virtual void RegisterAdditionalMenuActions(FGraphActionMenuBuilder& ActionMenuBuilder, const FText& CategoryName) {}
+	virtual void DeletePin(bool bInputPin, int32 PinIndex) {}
 
 protected:
 	/** Caches the list of fixed expression inputs this expression has. */
@@ -935,6 +926,12 @@ UE_API void SendPostEditChangeProperty(UObject* Object, const FName& Name);
 
 /** Whether two outputs are the same, including the case of their names, which the editor displays. */
 UE_API bool IsSameExpressionOutput(const FExpressionOutput& A, const FExpressionOutput& B);
+
+/**
+ * Makes Outputs hold NewOutputs. An array that already holds them is not written at all, so a getter that derives its
+ * outputs on every call does not disturb other readers of an expression whose outputs are current.
+ */
+UE_API void SetExpressionOutputs(TArray<FExpressionOutput>& Outputs, TConstArrayView<FExpressionOutput> NewOutputs);
 
 /** The value type of what Input connects to, seen through reroutes: material attributes, Substrate data or the output's own type. */
 UE_API EMaterialValueType GetRealInputValueType(const FExpressionInput& Input);

@@ -53,6 +53,7 @@
 #include "IContentBrowserSingleton.h"
 #include "ContentBrowserModule.h"
 #include "SequencerUtilities.h"
+#include "SkeletalMeshEngineData.h"
 #include "MVVM/Views/ViewUtilities.h"
 #include "ISectionLayoutBuilder.h"
 #include "Styling/AppStyle.h"
@@ -213,10 +214,10 @@ static USkeletalMeshComponent* AcquireSkeletalMeshFromObject(UObject* BoundObjec
 static USkeleton* GetSkeletonFromComponent(UActorComponent* InComponent)
 {
 	USkeletalMeshComponent* SkeletalMeshComp = Cast<USkeletalMeshComponent>(InComponent);
-	if (SkeletalMeshComp && SkeletalMeshComp->GetSkeletalMeshAsset() && SkeletalMeshComp->GetSkeletalMeshAsset()->GetSkeleton())
+	if (SkeletalMeshComp && SkeletalMeshComp->GetSkeletalMeshAsset() && SkeletalMeshComp->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())
 	{
 		// @todo Multiple actors, multiple components
-		return SkeletalMeshComp->GetSkeletalMeshAsset()->GetSkeleton();
+		return SkeletalMeshComp->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	}
 
 	return nullptr;
@@ -3059,6 +3060,118 @@ static TArray<FKeyHandle> AddKeysAtChannelValues(FMovieSceneChannel* Channel, FN
 
 } // namespace UE::ControlRigEditor::Private
 
+namespace UE::ControlRigEditor
+{
+
+namespace Private
+{
+
+// Keys the channels of one control at frames, with the channels' own values at those frames.
+static bool AddKeysOnSingleControlAtChannelValues(const UMovieSceneControlRigParameterTrack& Track, const URigHierarchy& Hierarchy, const FName ControlName,
+	TConstArrayView<FFrameNumber> Frames, uint32 ChannelsToKey, ISequencer& Sequencer)
+{
+	using namespace UE::MovieScene;
+
+	UMovieSceneControlRigParameterSection* Section = Cast<UMovieSceneControlRigParameterSection>(Track.GetSectionToKey(ControlName));
+	const FRigControlElement* ControlElement = Hierarchy.Find<FRigControlElement>(FRigElementKey(ControlName, ERigElementType::Control));
+	if (!Section || !ControlElement || Section->GetDoNotKey() || !Section->GetControlNameMask(ControlName) || !Section->ControlChannelMap.Contains(ControlName))
+	{
+		return false;
+	}
+
+	// Transform channel bit of the control's first float channel; negative when the channel mask does not apply.
+	int32 FirstChannelBit = INDEX_NONE;
+	switch (Hierarchy.GetControlType(ControlElement))
+	{
+	case ERigControlType::Position:
+	case ERigControlType::Vector2D:
+		FirstChannelBit = 0;
+		break;
+	case ERigControlType::TransformNoScale:
+	case ERigControlType::Transform:
+	case ERigControlType::EulerTransform:
+		// Transform controls only key the channels in the section's transform mask.
+		FirstChannelBit = 0;
+		ChannelsToKey &= static_cast<uint32>(Section->GetTransformMask().GetChannels());
+		break;
+	case ERigControlType::Rotator:
+		FirstChannelBit = 3;
+		break;
+	case ERigControlType::Scale:
+		FirstChannelBit = 6;
+		break;
+	default:
+		break;
+	}
+
+	if (!Section->TryModify())
+	{
+		return false;
+	}
+
+	// A bounded section grows to hold the frames; the keys go at the frames in the section's time.
+	TArray<FFrameNumber> KeyFrames;
+	KeyFrames.Reserve(Frames.Num());
+	for (const FFrameNumber& Frame : Frames)
+	{
+		if (!Section->GetRange().Contains(Frame))
+		{
+			Section->ExpandToFrame(Frame);
+		}
+		KeyFrames.Add(Section->RemapTime(FFrameTime(Frame)).GetFrame());
+	}
+
+	bool bAddedKeys = false;
+	for (const FMovieSceneChannelEntry& Entry : Section->GetChannelProxy().GetAllEntries())
+	{
+		const FName ChannelTypeName = Entry.GetChannelTypeName();
+		for (FMovieSceneChannel* SectionChannel : Entry.GetChannels())
+		{
+			const FControlRigChannelMetaData MetaData = Section->GetChannelMetaData(SectionChannel);
+			if (!MetaData || MetaData.GetControlName() != ControlName || MetaData.GetType() == EControlRigControlType::Space)
+			{
+				continue;
+			}
+			if (FirstChannelBit != INDEX_NONE && (ChannelsToKey & (1u << (FirstChannelBit + MetaData.GetChannelIndex()))) == 0)
+			{
+				continue;
+			}
+			bAddedKeys |= AddKeysAtChannelValues(SectionChannel, ChannelTypeName, KeyFrames, Sequencer).Num() > 0;
+		}
+	}
+	return bAddedKeys;
+}
+
+} // namespace Private
+
+bool AddKeysOnControlAtChannelValues(const UMovieSceneControlRigParameterTrack& Track, const URigHierarchy& Hierarchy, const FName ControlName,
+	TConstArrayView<FFrameNumber> Frames, const uint32 ChannelsToKey, ISequencer& Sequencer)
+{
+	const FRigControlElement* ControlElement = Hierarchy.Find<FRigControlElement>(FRigElementKey(ControlName, ERigElementType::Control));
+	if (Frames.IsEmpty() || !ControlElement)
+	{
+		return false;
+	}
+
+	bool bAddedKeys = Private::AddKeysOnSingleControlAtChannelValues(Track, Hierarchy, ControlName, Frames, ChannelsToKey, Sequencer);
+
+	// The controls it drives are keyed at the same frames, on all their transform channels.
+	if (ControlElement->CanDriveControls())
+	{
+		for (const FRigElementKey& DrivenKey : Hierarchy.GetControlSettingsData(ControlElement).DrivenControls)
+		{
+			if (DrivenKey.Type == ERigElementType::Control)
+			{
+				bAddedKeys |= Private::AddKeysOnSingleControlAtChannelValues(Track, Hierarchy, DrivenKey.Name, Frames,
+					static_cast<uint32>(EMovieSceneTransformChannel::AllTransform), Sequencer);
+			}
+		}
+	}
+	return bAddedKeys;
+}
+
+} // namespace UE::ControlRigEditor
+
 void FControlRigParameterTrackEditor::SetKeysOnControlsAtSelectionTimes(const TMap<UControlRig*, TArray<FRigElementKey>>& SelectedControls, EMovieSceneTransformChannel Channel)
 {
 	using namespace UE::MovieScene;
@@ -3083,97 +3196,10 @@ void FControlRigParameterTrackEditor::SetKeysOnControlsAtSelectionTimes(const TM
 			continue;
 		}
 
-		// Keys the channels of a control at frames, with the channels' own values at those frames.
-		auto KeyControlAtFrames = [Track, Hierarchy, &Sequencer, &bAddedKeys](const FName InControlName, TConstArrayView<FFrameNumber> InFrames, uint32 InChannelsToKey)
-		{
-			UMovieSceneControlRigParameterSection* Section = Cast<UMovieSceneControlRigParameterSection>(Track->GetSectionToKey(InControlName));
-			const FRigControlElement* ControlElement = Hierarchy->Find<FRigControlElement>(FRigElementKey(InControlName, ERigElementType::Control));
-			if (!Section || !ControlElement || Section->GetDoNotKey() || !Section->GetControlNameMask(InControlName) || !Section->ControlChannelMap.Contains(InControlName))
-			{
-				return;
-			}
-
-			// Transform channel bit of the control's first float channel; negative when the channel mask does not apply.
-			int32 FirstChannelBit = INDEX_NONE;
-			switch (Hierarchy->GetControlType(ControlElement))
-			{
-			case ERigControlType::Position:
-			case ERigControlType::Vector2D:
-				FirstChannelBit = 0;
-				break;
-			case ERigControlType::TransformNoScale:
-			case ERigControlType::Transform:
-			case ERigControlType::EulerTransform:
-				// Transform controls only key the channels in the section's transform mask.
-				FirstChannelBit = 0;
-				InChannelsToKey &= static_cast<uint32>(Section->GetTransformMask().GetChannels());
-				break;
-			case ERigControlType::Rotator:
-				FirstChannelBit = 3;
-				break;
-			case ERigControlType::Scale:
-				FirstChannelBit = 6;
-				break;
-			default:
-				break;
-			}
-
-			Section->Modify();
-
-			// The frames in the section's time; a bounded section grows to hold them.
-			TArray<FFrameNumber> KeyFrames;
-			KeyFrames.Reserve(InFrames.Num());
-			for (const FFrameNumber& Frame : InFrames)
-			{
-				const FFrameNumber KeyFrame = Section->RemapTime(FFrameTime(Frame)).GetFrame();
-				if (!Section->GetRange().Contains(KeyFrame))
-				{
-					Section->ExpandToFrame(KeyFrame);
-				}
-				KeyFrames.Add(KeyFrame);
-			}
-
-			for (const FMovieSceneChannelEntry& Entry : Section->GetChannelProxy().GetAllEntries())
-			{
-				const FName ChannelTypeName = Entry.GetChannelTypeName();
-				for (FMovieSceneChannel* SectionChannel : Entry.GetChannels())
-				{
-					const FControlRigChannelMetaData MetaData = Section->GetChannelMetaData(SectionChannel);
-					if (!MetaData || MetaData.GetControlName() != InControlName || MetaData.GetType() == EControlRigControlType::Space)
-					{
-						continue;
-					}
-					if (FirstChannelBit != INDEX_NONE && (InChannelsToKey & (1u << (FirstChannelBit + MetaData.GetChannelIndex()))) == 0)
-					{
-						continue;
-					}
-					bAddedKeys |= UE::ControlRigEditor::Private::AddKeysAtChannelValues(SectionChannel, ChannelTypeName, KeyFrames, *Sequencer).Num() > 0;
-				}
-			}
-		};
-
 		for (const FRigElementKey& ControlKey : Selection.Value)
 		{
 			const TConstArrayView<FFrameNumber> Frames = SelectionTimes.GetTimes(ControlRig, ControlKey.Name);
-			const FRigControlElement* ControlElement = Hierarchy->Find<FRigControlElement>(ControlKey);
-			if (Frames.IsEmpty() || !ControlElement)
-			{
-				continue;
-			}
-
-			KeyControlAtFrames(ControlKey.Name, Frames, ChannelsToKey);
-
-			// The controls it drives are keyed at the same frames, on all their transform channels.
-			if (ControlElement->CanDriveControls())
-			{
-				for (const FRigElementKey& DrivenKey : Hierarchy->GetControlSettingsData(ControlElement).DrivenControls)
-				{
-					if (DrivenKey.Type == ERigElementType::Control)
-					{
-						KeyControlAtFrames(DrivenKey.Name, Frames, static_cast<uint32>(EMovieSceneTransformChannel::AllTransform));
-					}
-				}
-			}
+			bAddedKeys |= UE::ControlRigEditor::AddKeysOnControlAtChannelValues(*Track, *Hierarchy, ControlKey.Name, Frames, ChannelsToKey, *Sequencer);
 		}
 	}
 

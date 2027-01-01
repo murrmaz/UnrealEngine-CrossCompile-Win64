@@ -212,6 +212,21 @@ TEST_CASE("MaterialBuild::MaterialShaderMapKey::KeyFollowsItsInputs", "[Material
 		Id.bUsingNewHLSLGenerator = !BaseId.bUsingNewHLSLGenerator;
 		CHECK(MakeKey(Id) != BaseKey);
 	}
+
+	SECTION("The neural network usage, with the MIR translator only")
+	{
+		// The shader types of the id are empty, so nothing but the version of the neural translation can tell the keys apart.
+		FConservativeShaderParameters NeuralParameters;
+		NeuralParameters.bIsUsedWithNeuralNetworks = true;
+		const auto MakeNeuralKey = [&NeuralParameters](const FMaterialShaderMapId& ShaderMapId)
+		{
+			return GetMaterialShaderMapKeyString(ShaderMapId, NeuralParameters, SP_PCD3D_SM6, false);
+		};
+		Id.bUsingNewHLSLGenerator = false;
+		CHECK(MakeNeuralKey(Id) == MakeKey(Id));
+		Id.bUsingNewHLSLGenerator = true;
+		CHECK(MakeNeuralKey(Id) != MakeKey(Id));
+	}
 }
 #endif // PLATFORM_WINDOWS
 

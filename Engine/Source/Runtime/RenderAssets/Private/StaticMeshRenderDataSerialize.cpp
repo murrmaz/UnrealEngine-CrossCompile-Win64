@@ -20,6 +20,7 @@
 
 #if WITH_EDITOR
 #include "Engine/StaticMeshBuildEditorEvents.h"
+#include "Engine/StaticMeshDerivedDataEvents.h"
 #include "Engine/StaticMeshInternal.h"
 #include "Misc/ConfigAccessTracking.h"
 #endif
@@ -36,7 +37,7 @@ static TAutoConsoleVariable<int32> CVarStripDistanceFieldDataDuringLoad(
 
 namespace UE::StaticMesh::Private
 {
-/** Decides how one LOD of the mesh is serialized. The cook decisions come from the mesh's build partial, in the editor. */
+/** Decides how one LOD of the mesh is serialized. The cook decisions come from the mesh's derived data partial, in the editor. */
 static FStaticMeshLODSerializeParams MakeLODSerializeParams(FArchive& Ar, UStaticMesh* OwnerStaticMesh, int32 Index)
 {
 	check(OwnerStaticMesh);
@@ -44,7 +45,7 @@ static FStaticMeshLODSerializeParams MakeLODSerializeParams(FArchive& Ar, UStati
 	Params.OwnerName = OwnerStaticMesh->GetFName();
 	Params.bAllowCPUAccess = OwnerStaticMesh->bAllowCPUAccess;
 #if WITH_EDITOR
-	IStaticMeshBuildEditorEvents::Get(OwnerStaticMesh).GetLODSerializeParams(Ar, Index, Params);
+	IStaticMeshDerivedDataEvents::Get(OwnerStaticMesh).GetLODSerializeParams(Ar, Index, Params);
 #endif
 	return Params;
 }
@@ -229,7 +230,7 @@ void FStaticMeshRenderData::Serialize(FArchive& Ar, UStaticMesh* Owner, bool bCo
 	const bool bHasEditorData = !Owner->GetOutermost()->bIsCookedForEditor;
 	if (Ar.IsSaving() && bHasEditorData)
 	{
-		IStaticMeshBuildEditorEvents::Get(Owner).ResolveSectionInfo(*this);
+		IStaticMeshDerivedDataEvents::Get(Owner).ResolveSectionInfo(*this);
 	}
 #endif
 #if WITH_EDITORONLY_DATA
@@ -250,7 +251,7 @@ void FStaticMeshRenderData::Serialize(FArchive& Ar, UStaticMesh* Owner, bool bCo
 #if WITH_EDITOR
 		if (Ar.IsSaving())
 		{
-			bShouldSerialize = IStaticMeshBuildEditorEvents::Get(Owner).GetCookedMobileMinLODIdx(Ar.CookingTarget(), MinMobileLODIdx);
+			bShouldSerialize = IStaticMeshDerivedDataEvents::Get(Owner).GetCookedMobileMinLODIdx(Ar.CookingTarget(), MinMobileLODIdx);
 		}
 #endif
 

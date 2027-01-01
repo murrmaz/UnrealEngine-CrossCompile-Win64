@@ -33,7 +33,7 @@
 
 namespace ThumbnailGeneratorImpl
 {
-    void RenderSceneToTexture(
+    bool RenderSceneToTexture(
 		FSceneInterface* Scene,
 		const FVector& ViewOrigin,
 		const FMatrix& ViewRotationMatrix,
@@ -74,11 +74,13 @@ namespace ThumbnailGeneratorImpl
 
 		// Copy the contents of the remote texture to system memory
 		OutSamples.SetNumUninitialized(TargetSize.X * TargetSize.Y);
-		RenderTargetResource->ReadPixelsPtr(OutSamples.GetData(), FReadSurfaceDataFlags(), FIntRect(0, 0, TargetSize.X, TargetSize.Y));
+		const bool bReadSuccess = RenderTargetResource->ReadPixelsPtr(OutSamples.GetData(), FReadSurfaceDataFlags(), FIntRect(0, 0, TargetSize.X, TargetSize.Y));
 		FlushRenderingCommands();
 
 		RenderTargetTexture->RemoveFromRoot();
 		RenderTargetTexture = nullptr;
+
+		return bReadSuccess;
 	}
 
 	bool IsPixelFormatResizeable( EPixelFormat PixelFormat )
@@ -207,10 +209,16 @@ UTexture2D* ThumbnailGenerator::GenerateThumbnailFromTexture(UTexture2D* Texture
 	// Copy the contents of the remote texture to system memory
 	TArray<FColor> CapturedImage;
 	CapturedImage.SetNumUninitialized(TargetWidth * TargetHeight);
-	RenderTargetResource->ReadPixelsPtr(CapturedImage.GetData(), FReadSurfaceDataFlags(), FIntRect(0, 0, TargetWidth, TargetHeight));
+	const bool bReadSuccess = RenderTargetResource->ReadPixelsPtr(CapturedImage.GetData(), FReadSurfaceDataFlags(), FIntRect(0, 0, TargetWidth, TargetHeight));
 
 	RenderTargetTexture->RemoveFromRoot();
 	RenderTargetTexture = nullptr;
+
+	if (!bReadSuccess)
+	{
+		UE_LOGF(LogVariantContent, Warning, "Failed to read back the thumbnail rendered from texture '%ls'", *Texture->GetName());
+		return nullptr;
+	}
 
 	const bool bSetSourceData = true;
 	UTexture2D* Thumbnail = ThumbnailGeneratorImpl::CreateTextureFromBulkData(
@@ -263,7 +271,7 @@ UTexture2D* ThumbnailGenerator::GenerateThumbnailFromCamera(UObject* WorldContex
 
 	FIntPoint Size{VARIANT_MANAGER_THUMBNAIL_SIZE, VARIANT_MANAGER_THUMBNAIL_SIZE};
 
-	ThumbnailGeneratorImpl::RenderSceneToTexture(
+	const bool bReadSuccess = ThumbnailGeneratorImpl::RenderSceneToTexture(
 		Scene,
 		CameraTransform.GetTranslation(),
 		FInverseRotationMatrix(CameraTransform.Rotator()) * FInverseRotationMatrix(FRotator(0, -90, 90)),
@@ -271,6 +279,12 @@ UTexture2D* ThumbnailGenerator::GenerateThumbnailFromCamera(UObject* WorldContex
 		Size,
 		Gamma,
 		CapturedImage);
+
+	if (!bReadSuccess)
+	{
+		UE_LOGF(LogVariantContent, Warning, "Failed to read back the thumbnail rendered from camera");
+		return nullptr;
+	}
 
 	const bool bSetSourceData = true;
 	UTexture2D* Thumbnail = ThumbnailGeneratorImpl::CreateTextureFromBulkData(
@@ -314,18 +328,21 @@ UTexture2D* ThumbnailGenerator::GenerateThumbnailFromEditorViewport()
 	uint32 SrcWidth = Viewport->GetSizeXY().X;
 	uint32 SrcHeight = Viewport->GetSizeXY().Y;
 	TArray<FColor> OrigBitmap;
-	if (!Viewport->ReadPixels(OrigBitmap) || OrigBitmap.Num() != SrcWidth * SrcHeight)
+	const bool bReadSuccess = Viewport->ReadPixels(OrigBitmap) && OrigBitmap.Num() == SrcWidth * SrcHeight;
+
+	// Redraw viewport to have the yellow highlight again
+	GCurrentLevelEditingViewportClient = OldViewportClient;
+	Viewport->DrawAndSubmit();
+
+	if (!bReadSuccess)
 	{
+		UE_LOGF(LogVariantContent, Warning, "Failed to read back the editor viewport for a thumbnail");
 		return nullptr;
 	}
 
 	// Pre-resize the image because we already it in FColor array form anyway, which should make SetThumbnailFromTexture skip most of its processing
 	TArray<FColor> ScaledBitmap;
 	FImageUtils::CropAndScaleImage(SrcWidth, SrcHeight, VARIANT_MANAGER_THUMBNAIL_SIZE, VARIANT_MANAGER_THUMBNAIL_SIZE, OrigBitmap, ScaledBitmap);
-
-	// Redraw viewport to have the yellow highlight again
-	GCurrentLevelEditingViewportClient = OldViewportClient;
-	Viewport->DrawAndSubmit();
 
 	const bool bSetSourceData = true;
 	UTexture2D* Thumbnail = ThumbnailGeneratorImpl::CreateTextureFromBulkData(

@@ -6,6 +6,7 @@
 #include "AutoRTFM.h"
 #include "Containers/StaticArray.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "IControlRigObjectBinding.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Units/Execution/RigUnit_PrepareForExecution.h"
@@ -1244,7 +1245,7 @@ void UFKControlRig::CreateRigElements(const USkeletalMesh* InReferenceMesh)
 {
 	if (InReferenceMesh)
 	{
-		const USkeleton* Skeleton = InReferenceMesh->GetSkeleton();
+		const USkeleton* Skeleton = InReferenceMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 		CreateRigElements(InReferenceMesh->GetRefSkeleton(), Skeleton);
 	}
 }

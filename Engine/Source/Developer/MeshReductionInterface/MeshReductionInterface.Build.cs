@@ -20,9 +20,5 @@ public class MeshReductionInterface : ModuleRules
 		// IMeshReduction.h, IMeshReductionModule.h and IMeshReductionManagerModule.h, which this module and the includers of
 		// IMeshReductionInterfaces.h use. Headers only: nothing here calls into MeshBuild, so it is no link dependency
 		PublicIncludePathModuleNames.Add("MeshBuild");
-
-		// MeshMerge/MeshProxySettings.h, for FMergeCompleteData in IMeshReductionInterfaces.h. Headers only: this module's own code
-		// doesn't use Engine
-		PublicIncludePathModuleNames.Add("Engine");
     }
 }

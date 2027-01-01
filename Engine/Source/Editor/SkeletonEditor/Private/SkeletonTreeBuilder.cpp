@@ -3,6 +3,7 @@
 
 #include "SkeletonTreeBuilder.h"
 #include "IPersonaPreviewScene.h"
+#include "SkeletalMeshEngineData.h"
 #include "SkeletonTreeBoneItem.h"
 #include "SkeletonTreeSocketItem.h"
 #include "SkeletonTreeAttachedAssetItem.h"
@@ -319,7 +320,7 @@ void FSkeletonTreeBuilder::AddSockets(FSkeletonTreeBuilderOutput& Output)
 		UDebugSkelMeshComponent* PreviewMeshComponent = PreviewScenePtr.Pin()->GetPreviewMeshComponent();
 		if (USkeletalMesh* const SkeletalMesh = PreviewMeshComponent->GetSkeletalMeshAsset())
 		{
-			AddSocketsFromData(SkeletalMesh->GetMeshOnlySocketList(), ESocketParentType::Mesh, Output);
+			AddSocketsFromData(SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetMeshOnlySocketList(), ESocketParentType::Mesh, Output);
 		}
 	}
 }
@@ -341,7 +342,7 @@ void FSkeletonTreeBuilder::AddAttachedAssets(FSkeletonTreeBuilderOutput& Output)
 		UDebugSkelMeshComponent* PreviewMeshComponent = PreviewScenePtr.Pin()->GetPreviewMeshComponent();
 		if (USkeletalMesh* const SkeletalMesh = PreviewMeshComponent->GetSkeletalMeshAsset())
 		{
-			AddAttachedAssetContainer(SkeletalMesh->GetPreviewAttachedAssetContainer(), Output);
+			AddAttachedAssetContainer(SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetPreviewAttachedAssetContainer(), Output);
 		}
 	}
 

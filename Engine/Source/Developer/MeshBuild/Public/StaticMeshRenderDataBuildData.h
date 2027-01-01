@@ -3,8 +3,7 @@
 
 #pragma once
 
-#include "Containers/Set.h"
-#include "Containers/UnrealString.h"
+#include "MeshPlatformRenderDataKey.h"
 #include "StaticMeshRenderData.h"
 #include "Templates/UniquePtr.h"
 
@@ -12,7 +11,6 @@
 
 #if WITH_EDITOR
 class FStaticMeshNaniteBuildData;
-class ITargetPlatform;
 
 /**
  * What caching a static mesh render data through the derived data cache produces next to the render data, for the editor
@@ -22,7 +20,7 @@ class ITargetPlatform;
  * Its Nanite build data may be loading streaming pages into the resources of the render data it belongs to, and its
  * destructor waits for that load: destroy or replace the build data before the render data it was made with.
  */
-struct FStaticMeshRenderDataBuildData
+struct FStaticMeshRenderDataBuildData : FMeshPlatformRenderDataKey
 {
 	UE_API FStaticMeshRenderDataBuildData();
 	UE_API ~FStaticMeshRenderDataBuildData();
@@ -36,12 +34,6 @@ struct FStaticMeshRenderDataBuildData
 	 */
 	TUniquePtr<FStaticMeshNaniteBuildData> NaniteBuildData;
 
-	/** The derived data key the render data was cached under. */
-	FString DerivedDataKey;
-
-	/** The platforms that use the render data. There may be more than one when platforms share the same key. */
-	TSet<const ITargetPlatform*> SupportedPlatforms;
-
 	/** The number of times the render data was cached. Used to log errors when it is cached repeatedly. */
 	int32 NumCacheAttempts = 0;
 
@@ -50,6 +42,13 @@ struct FStaticMeshRenderDataBuildData
 
 	/** Copies the data that has to persist when the render data is cached again for the same platform: the key, the platforms and the attempt count. */
 	UE_API void CopyCacheRetryData(const FStaticMeshRenderDataBuildData& Other);
+
+	/**
+	 * Replaces this Nanite build data and the Nanite data of RenderData, the render data this build data belongs to, with empty
+	 * ones, the state a fresh build starts from, so nothing of a discarded cache record survives. References into the old ones go stale.
+	 * Exported for tests.
+	 */
+	UE_API void ResetNaniteData(FStaticMeshRenderData& RenderData);
 
 	/**
 	 * Returns whether the editor reports a fallback mesh for a platform that doesn't build fallback meshes: the mesh's fallback

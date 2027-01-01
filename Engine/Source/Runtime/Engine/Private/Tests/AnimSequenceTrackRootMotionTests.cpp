@@ -11,6 +11,7 @@
 #include "Serialization/MemoryWriter.h"
 #include "Serialization/ObjectReader.h"
 #include "Serialization/ObjectWriter.h"
+#include "SkeletalMeshEngineData.h"
 #include "UObject/FortniteMainBranchObjectVersion.h"
 #include "UObject/Package.h"
 
@@ -577,12 +578,12 @@ bool FAnimSequenceRootTrackParityTest::RunTest(const FString& Parameters)
 	using namespace UE::AnimSequenceTrack::RootMotionTests;
 
 	USkeletalMesh* Mesh = LoadObject<USkeletalMesh>(nullptr, TEXT("/Engine/EngineMeshes/SkeletalCube.SkeletalCube"));
-	if (!TestNotNull(TEXT("Engine skeletal cube"), Mesh) || !TestNotNull(TEXT("Skeleton"), Mesh->GetSkeleton()))
+	if (!TestNotNull(TEXT("Engine skeletal cube"), Mesh) || !TestNotNull(TEXT("Skeleton"), Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()))
 	{
 		return false;
 	}
 
-	UAnimSequence* Sequence = MakeCompressedRootMotionSequence(Mesh->GetSkeleton(), 1.5f);
+	UAnimSequence* Sequence = MakeCompressedRootMotionSequence(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), 1.5f);
 	if (!TestTrue(TEXT("Compressed data is ready"), Sequence->IsBoneCompressedDataValid()))
 	{
 		return false;

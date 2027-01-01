@@ -23,6 +23,7 @@
 #include "Misc/ScopeExit.h"
 #include "Nanite/NaniteMeshDataSection.h"
 #include "Nanite/NaniteMeshDataStats.h"
+#include "NaniteHelper.h"
 #include "Rendering/NaniteResources.h"
 #include "Rendering/NaniteStreamingManager.h"
 #include "Rendering/SkeletalMeshLODModel.h"
@@ -595,7 +596,7 @@ bool FStaticMeshNaniteBuildDataTest::RunTest(const FString& Parameters)
 		BuildData.NaniteBuildData->EditorData.SetHasBuildFromDDCError(true);
 		BuildData.DerivedDataKey = TEXT("Kept");
 
-		UE::StaticMesh::FRenderDataEngine::ResetNaniteData(RenderData, BuildData);
+		BuildData.ResetNaniteData(RenderData);
 		UTEST_TRUE(TEXT("Nanite data after the reset"), RenderData.NaniteData.IsValid() && BuildData.NaniteBuildData.IsValid());
 		UTEST_FALSE(TEXT("The resources are empty"), RenderData.HasValidNaniteData());
 		UTEST_FALSE(TEXT("The fallback flag is reset"), RenderData.NaniteData->bHasNaniteFallbackMesh);

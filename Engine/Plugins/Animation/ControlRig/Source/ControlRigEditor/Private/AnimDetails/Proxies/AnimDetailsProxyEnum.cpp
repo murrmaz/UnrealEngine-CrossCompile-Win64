@@ -56,7 +56,7 @@ void UAnimDetailsProxyEnum::AdoptValues(const ERigControlValueType RigControlVal
 			{
 				UEnum& EnumType = *ControlElementSettings.ControlEnum;
 
-				const FRigControlValue ControlValue = ControlRig->GetControlValue(ControlElement, RigControlValueType);
+				const FRigControlValue ControlValue = GetControlValueToAdopt(ControlRig, ControlElement, RigControlValueType);
 
 				FAnimDetailsEnum EnumValue;
 				EnumValue.EnumType = &EnumType;

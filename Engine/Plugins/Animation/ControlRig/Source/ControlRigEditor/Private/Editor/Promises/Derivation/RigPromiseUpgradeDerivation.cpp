@@ -15,6 +15,7 @@
 #include "RigVMEditorAsset.h"
 #include "Rigs/RigHierarchy.h"
 #include "Rigs/RigHierarchyController.h"
+#include "SkeletalMeshEngineData.h"
 #include "UObject/ICookInfo.h"
 #include "UObject/Object.h"
 #include "UObject/WeakObjectPtrTemplates.h"
@@ -62,7 +63,7 @@ namespace UE::ControlRigEditor::Promises
 		}
 
 		// Register the preview mesh's skeleton as UControlRig::OwnerComponent, so a construction that imports bones from the skeleton finds them.
-		USkeleton* const PreviewSkeleton = PreviewMesh ? PreviewMesh->GetSkeleton() : nullptr;
+		USkeleton* const PreviewSkeleton = PreviewMesh ? PreviewMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr;
 		if (PreviewSkeleton)
 		{
 			ConstructedRig->GetDataSourceRegistry()->RegisterDataSource(UControlRig::OwnerComponent, PreviewSkeleton);

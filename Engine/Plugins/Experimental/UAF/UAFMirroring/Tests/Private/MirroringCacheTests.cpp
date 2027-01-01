@@ -5,6 +5,7 @@
 #include "TestHarness.h"
 
 #include "MirroringTestUtils.h"
+#include "SkeletalMeshEngineData.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -37,7 +38,7 @@ TEST_CASE("UAFMirroring.MirroringTask.RebuildsCacheAfterSkeletonUpdate", "[UAF][
 	}
 
 	// Add the bones to the skeleton, and update the pose in place like the registry does after a skeleton hierarchy change.
-	USkeleton* Skeleton = SkeletalMesh->GetSkeleton();
+	USkeleton* Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	REQUIRE(Skeleton->MergeAllBonesToBoneTree(SkeletalMesh));
 	REQUIRE(UE::UAF::FGenerationTools::UpdateSkeletonBoneIndices(ReferencePose));
 
@@ -81,7 +82,7 @@ TEST_CASE("UAFMirroring.MirroringTask.RebuildsAttributeMapAfterUpdateWhileChanne
 	REQUIRE_FALSE(Task.Cache.CompactPoseBoneIndexToMirroredCompactPoseBoneIndexMap[LeftLODBoneIndex].IsValid());
 
 	// Add the bones to the skeleton, and update the pose in place.
-	REQUIRE(SkeletalMesh->GetSkeleton()->MergeAllBonesToBoneTree(SkeletalMesh));
+	REQUIRE(SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()->MergeAllBonesToBoneTree(SkeletalMesh));
 	REQUIRE(UE::UAF::FGenerationTools::UpdateSkeletonBoneIndices(ReferencePose));
 
 	// The attribute channel is off when the cache rebuilds after the update.
@@ -114,7 +115,7 @@ TEST_CASE("UAFMirroring.MirroringTask.RebuildsBoneMapAfterUpdateWhileChannelOff"
 	REQUIRE(Task.Cache.MeshBoneIndexToMirroredMeshBoneIndexMap[1] == INVALID_BONE_INDEX);
 
 	// Add the bones to the skeleton, and update the pose in place.
-	REQUIRE(SkeletalMesh->GetSkeleton()->MergeAllBonesToBoneTree(SkeletalMesh));
+	REQUIRE(SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()->MergeAllBonesToBoneTree(SkeletalMesh));
 	REQUIRE(UE::UAF::FGenerationTools::UpdateSkeletonBoneIndices(ReferencePose));
 
 	// The bone channel is off when the cache rebuilds after the update.

@@ -727,12 +727,16 @@ namespace uba
 
 	UBA_TEST_IF(LibraryLookup, ServerFileNameCase, !IsWindows)
 	{
-		return CaseInsensitiveFs || CheckServerFileNameCase(logger, testRootDir, false); // CaseInsensitiveFs is set at runtime on Mac, after test registration
+		if (CaseInsensitiveFs) // CaseInsensitiveFs is set at runtime on Mac, after test registration
+			return true;
+		return CheckServerFileNameCase(logger, testRootDir, false);
 	}
 
 	UBA_TEST_IF(LibraryLookup, ServerFileNameCaseCustomCas, !IsWindows)
 	{
-		return CaseInsensitiveFs || CheckServerFileNameCase(logger, testRootDir, true); // CaseInsensitiveFs is set at runtime on Mac, after test registration
+		if (CaseInsensitiveFs) // CaseInsensitiveFs is set at runtime on Mac, after test registration
+			return true;
+		return CheckServerFileNameCase(logger, testRootDir, true);
 	}
 
 	UBA_TEST_IF(LibraryLookup, ServerFileNameCaseCustomCasCwd, IsLinux)
@@ -742,7 +746,9 @@ namespace uba
 
 	UBA_TEST_IF(LibraryLookup, ServerFileNameCaseCustomCasSearch, !IsWindows)
 	{
-		return CaseInsensitiveFs || CheckServerFileNameCase(logger, testRootDir, true, 2); // CaseInsensitiveFs is set at runtime on Mac, after test registration
+		if (CaseInsensitiveFs) // CaseInsensitiveFs is set at runtime on Mac, after test registration
+			return true;
+		return CheckServerFileNameCase(logger, testRootDir, true, 2);
 	}
 	UBA_TEST_IF(LibraryLookup, LongLoaderDirectory, IsLinux)
 	{

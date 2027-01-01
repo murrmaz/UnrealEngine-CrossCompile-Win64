@@ -7,32 +7,40 @@
 #include "Materials/MaterialFunctionInterface.h"
 #include "Templates/Casts.h"
 
+#define UE_API MATERIALBUILD_API
+
 class UMaterialExpression;
 
 namespace UE::MaterialBuild
 {
 
+/** Adds the functions Function depends on, directly or through nested calls, to OutFunctions, each once. */
+UE_API void GetDependentFunctions(const UMaterialFunctionInterface& Function, TArray<UMaterialFunctionInterface*>& OutFunctions);
+
+/** Returns the functions Function's base function depends on, each once, then the base function itself. Empty if Function has no base function. */
+UE_API TArray<UMaterialFunctionInterface*> GetDependenciesAndBaseFunction(UMaterialFunctionInterface& Function);
+
 /** Adds the expressions of ExpressionType in Function's base function, and with bRecursive in every function it depends on, to OutExpressions. */
 template<typename ExpressionType>
 void GetAllExpressionsOfType(UMaterialFunctionInterface& Function, TArray<ExpressionType*>& OutExpressions, const bool bRecursive = true)
 {
-	if (UMaterialFunctionInterface* BaseFunction = Function.GetBaseFunctionInterface())
+	TArray<UMaterialFunctionInterface*> Functions;
+	if (bRecursive)
 	{
-		TArray<UMaterialFunctionInterface*> Functions;
-		if (bRecursive)
-		{
-			BaseFunction->GetDependentFunctions(Functions);
-		}
-		Functions.AddUnique(BaseFunction);
+		Functions = GetDependenciesAndBaseFunction(Function);
+	}
+	else if (UMaterialFunctionInterface* BaseFunction = Function.GetBaseFunctionInterface())
+	{
+		Functions.Add(BaseFunction);
+	}
 
-		for (UMaterialFunctionInterface* SearchedFunction : Functions)
+	for (UMaterialFunctionInterface* SearchedFunction : Functions)
+	{
+		for (UMaterialExpression* Expression : SearchedFunction->GetExpressions())
 		{
-			for (UMaterialExpression* Expression : SearchedFunction->GetExpressions())
+			if (ExpressionType* ExpressionOfType = Cast<ExpressionType>(Expression))
 			{
-				if (ExpressionType* ExpressionOfType = Cast<ExpressionType>(Expression))
-				{
-					OutExpressions.Add(ExpressionOfType);
-				}
+				OutExpressions.Add(ExpressionOfType);
 			}
 		}
 	}
@@ -45,23 +53,16 @@ void GetAllExpressionsOfType(UMaterialFunctionInterface& Function, TArray<Expres
 template<typename ParameterType, typename ExpressionType>
 bool UpdateParameterSet(UMaterialFunctionInterface& Function, ParameterType& Parameter)
 {
-	if (UMaterialFunctionInterface* BaseFunction = Function.GetBaseFunctionInterface())
+	for (UMaterialFunctionInterface* SearchedFunction : GetDependenciesAndBaseFunction(Function))
 	{
-		TArray<UMaterialFunctionInterface*> Functions;
-		BaseFunction->GetDependentFunctions(Functions);
-		Functions.AddUnique(BaseFunction);
-
-		for (UMaterialFunctionInterface* SearchedFunction : Functions)
+		for (UMaterialExpression* Expression : SearchedFunction->GetExpressions())
 		{
-			for (UMaterialExpression* Expression : SearchedFunction->GetExpressions())
+			if (ExpressionType* ParameterExpression = Cast<ExpressionType>(Expression))
 			{
-				if (ExpressionType* ParameterExpression = Cast<ExpressionType>(Expression))
+				if (ParameterExpression->ParameterName == Parameter.ParameterInfo.Name)
 				{
-					if (ParameterExpression->ParameterName == Parameter.ParameterInfo.Name)
-					{
-						Parameter.ExpressionGUID = ParameterExpression->ExpressionGUID;
-						return true;
-					}
+					Parameter.ExpressionGUID = ParameterExpression->ExpressionGUID;
+					return true;
 				}
 			}
 		}
@@ -70,3 +71,5 @@ bool UpdateParameterSet(UMaterialFunctionInterface& Function, ParameterType& Par
 }
 
 } // namespace UE::MaterialBuild
+
+#undef UE_API

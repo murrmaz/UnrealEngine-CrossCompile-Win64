@@ -11,6 +11,7 @@
 #include "AnimationRuntime.h"
 #include "Animation/AnimRootMotionProvider.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "UAF/AnimOpCore/UAFAnimOpNotifyEvaluator.h"
 #include "UAF/AnimOpCore/UAFAnimOpValueEvaluator.h"
 #include "Logging/StructuredLog.h"
@@ -83,7 +84,7 @@ namespace UE::UAF
 		// Copy only now that we know we will mutate.
 		FPoseValueBundleCoWRef PoseRef = Evaluator.GetEvaluationStack().Pop();
 		FPoseValueBundle& MutablePose = PoseRef.GetMutable();
-		const USkeleton* Skeleton = SkeletalMesh ? SkeletalMesh->GetSkeleton() : EvalContext.GetSkeleton();
+		const USkeleton* Skeleton = SkeletalMesh ? SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : EvalContext.GetSkeleton();
 
 		if (bShouldMirrorBones && Skeleton)
 		{
@@ -156,7 +157,7 @@ namespace UE::UAF
 			return;
 		}
 
-		const USkeleton* Skeleton = SkeletalMesh->GetSkeleton();
+		const USkeleton* Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 		if (!Skeleton)
 		{
 			Cache.Clear();

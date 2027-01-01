@@ -13,9 +13,11 @@
 #include "MeshDescription.h"
 #include "Rendering/SkeletalMeshModel.h"
 #include "SkeletalMeshAttributes.h"
+#include "SkeletalMeshEngineData.h"
 #include "SkeletalSimplifier.h"
 #include "SkeletalMeshDescriptionReduction.h"
 #include "SkeletalMeshReductionSkinnedMesh.h"
+#include "SkinnedMeshComponentScopes.h"
 #include "ClothingAsset.h"
 #include "LODUtilities.h"
 #include "Animation/AnimSequence.h"
@@ -111,7 +113,8 @@ public:
 	*/
 	virtual bool ReduceSkeletalMesh( class USkeletalMesh* SkeletalMesh,
 		                             int32 LODIndex,
-									 const ITargetPlatform* TargetPlatform
+									 const ITargetPlatform* TargetPlatform,
+		                             const TFunction<void(FSkeletalMeshLODModel*)>& OnLODModelReplaced
 	                                ) override ;
 
 
@@ -168,9 +171,10 @@ private:
 	*  Reduce the skeletal mesh
 	*  @param SkeletalMesh      - the mesh to be reduced.
 	*  @param SkeletalMeshModel - the Model that belongs to the skeletal mesh, i.e. SkeletalMesh->GetImportedModel();
-	*  @param LODIndex          - target index for the LOD   
+	*  @param LODIndex          - target index for the LOD
+	*  @param OnLODModelReplaced - takes over the replaced LOD model if set, see IMeshReduction::ReduceSkeletalMesh
 	*/
-	bool ReduceSkeletalMesh( USkeletalMesh& SkeletalMesh, FSkeletalMeshModel& SkeletalMeshModel, int32 LODIndex, const ITargetPlatform* TargetPlatform) const ;
+	bool ReduceSkeletalMesh( USkeletalMesh& SkeletalMesh, FSkeletalMeshModel& SkeletalMeshModel, int32 LODIndex, const ITargetPlatform* TargetPlatform, const TFunction<void(FSkeletalMeshLODModel*)>& OnLODModelReplaced) const ;
 
 
 	/**
@@ -450,7 +454,7 @@ void FSkeletalMeshReduction::ShutdownModule()
 
 }
 
-bool FQuadricSkeletalMeshReduction::ReduceSkeletalMesh( USkeletalMesh* SkeletalMesh, int32 LODIndex, const ITargetPlatform* TargetPlatform)
+bool FQuadricSkeletalMeshReduction::ReduceSkeletalMesh( USkeletalMesh* SkeletalMesh, int32 LODIndex, const ITargetPlatform* TargetPlatform, const TFunction<void(FSkeletalMeshLODModel*)>& OnLODModelReplaced)
 {
 	check(SkeletalMesh);
 	check(LODIndex >= 0);
@@ -461,7 +465,7 @@ bool FQuadricSkeletalMeshReduction::ReduceSkeletalMesh( USkeletalMesh* SkeletalM
 	check(LODIndex <= SkeletalMeshResource->LODModels.Num());
 
 	FScopedSkeletalMeshPostEditChange ScopedPostEditChange(SkeletalMesh);
-	return ReduceSkeletalMesh(*SkeletalMesh, *SkeletalMeshResource, LODIndex, TargetPlatform);
+	return ReduceSkeletalMesh(*SkeletalMesh, *SkeletalMeshResource, LODIndex, TargetPlatform, OnLODModelReplaced);
 }
 
 bool FQuadricSkeletalMeshReduction::RemoveMeshSection(FSkeletalMeshLODModel& Model, int32 SectionIndex) const 
@@ -1610,7 +1614,7 @@ void  FQuadricSkeletalMeshReduction::AddSourceModelInfluences( const FSkeletalMe
 			}
 
 			// Pre-process the influences.  This is required for BuildSkeletalMesh to work correctly.
-			FLODUtilities::ProcessImportMeshInfluences(SkinnedMesh.NumIndices() /* = SkeletalMeshData.Wedges.Num()*/, RawBoneInfluences, SkeletalMeshName);
+			SkeletalMeshImportData::ProcessImportMeshInfluences(SkinnedMesh.NumIndices() /* = SkeletalMeshData.Wedges.Num()*/, RawBoneInfluences, SkeletalMeshName);
 
 
 			// Make an output array for this profile.
@@ -2150,7 +2154,7 @@ bool FQuadricSkeletalMeshReduction::ReduceSkeletalLODModel( const FSkeletalMeshL
 }
 
 
-bool FQuadricSkeletalMeshReduction::ReduceSkeletalMesh(USkeletalMesh& SkeletalMesh, FSkeletalMeshModel& SkeletalMeshResource, int32 LODIndex, const ITargetPlatform* TargetPlatform) const
+bool FQuadricSkeletalMeshReduction::ReduceSkeletalMesh(USkeletalMesh& SkeletalMesh, FSkeletalMeshModel& SkeletalMeshResource, int32 LODIndex, const ITargetPlatform* TargetPlatform, const TFunction<void(FSkeletalMeshLODModel*)>& OnLODModelReplaced) const
 {
 	check(LODIndex <= SkeletalMeshResource.LODModels.Num());
 
@@ -2425,7 +2429,7 @@ bool FQuadricSkeletalMeshReduction::ReduceSkeletalMesh(USkeletalMesh& SkeletalMe
 		FAnimationPoseData AnimPose(Pose, TempCurve, TempAttributes);
 
 		// Retrieve animated pose from anim sequence (including retargeting)
-		const USkeleton* Skeleton = SkeletalMesh.GetSkeleton();
+		const USkeleton* Skeleton = SkeletalMesh.GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 		const FName RetargetSource = Skeleton->GetRetargetSourceForMesh(&SkeletalMesh);
 		UE::Anim::BuildPoseFromModel(BakePoseAnim->GetDataModel(), AnimPose, 0.0, EAnimInterpolationType::Step, RetargetSource, Skeleton->GetRefLocalPoses(RetargetSource));
 		
@@ -2496,20 +2500,20 @@ bool FQuadricSkeletalMeshReduction::ReduceSkeletalMesh(USkeletalMesh& SkeletalMe
 				bPutBackRawMesh = true;
 			}
 
-			if (Settings.OnDeleteLODModelDelegate.IsBound())
+			if (OnLODModelReplaced)
 			{
-				Settings.OnDeleteLODModelDelegate.Execute(Old);
+				OnLODModelReplaced(Old);
 			}
 			else
 			{
 				// Make sure the deletion is happening on the game-thread.
 				// Deleting a structure containing bulkdata can crash when the bulkdata is detached from the archive.
 				if (IsInGameThread())
-			{
-				delete Old;
-			}
-			else
-			{
+				{
+					delete Old;
+				}
+				else
+				{
 					Async(EAsyncExecution::TaskGraphMainThread, [Old]() { delete Old; });
 				}
 			}
@@ -2624,9 +2628,9 @@ bool FQuadricSkeletalMeshReduction::ReduceSkeletalMesh(USkeletalMesh& SkeletalMe
 
 	if (ReplacedSourceModel != nullptr)
 	{
-		if (Settings.OnDeleteLODModelDelegate.IsBound())
+		if (OnLODModelReplaced)
 		{
-			Settings.OnDeleteLODModelDelegate.Execute(ReplacedSourceModel);
+			OnLODModelReplaced(ReplacedSourceModel);
 		}
 		else if (IsInGameThread())
 		{

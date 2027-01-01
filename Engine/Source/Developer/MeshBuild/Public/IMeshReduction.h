@@ -9,6 +9,7 @@
 
 #define UE_API MESHBUILD_API
 
+class FSkeletalMeshLODModel;
 struct FOverlappingCorners;
 struct FMeshDescription;
 struct FSkeletalMeshOptimizationSettings;
@@ -133,12 +134,15 @@ public:
 
 	/**
 	* Reduces the provided skeletal mesh.
+	* @param OnLODModelReplaced - Optional. Called with the LOD model that the reduced one replaces, on the calling thread. It then owns
+	*                             that model and has to delete it. Without it, the reduction deletes the model on the game thread.
 	* @returns true if reduction was successful.
 	*/
 	virtual bool ReduceSkeletalMesh(
 		class USkeletalMesh* SkeletalMesh,
 		int32 LODIndex,
-		const class ITargetPlatform* TargetPlatform
+		const class ITargetPlatform* TargetPlatform,
+		const TFunction<void(FSkeletalMeshLODModel*)>& OnLODModelReplaced = {}
 	) = 0;
 
 	/**

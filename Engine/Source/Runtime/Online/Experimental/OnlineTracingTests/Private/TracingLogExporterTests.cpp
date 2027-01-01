@@ -458,6 +458,41 @@ TEST_CASE("LogExport - a record whose fixed part does not fit is written short w
 #endif
 }
 
+TEST_CASE("LogExport - a record of a span from a play-in-editor instance names the instance; only an editor build stores and writes its net mode", "[OnlineTracing][LogExport][Bytes]")
+{
+#if WITH_EDITOR
+	constexpr SIZE_T MaxHeaderBytes = 96;
+#else
+	constexpr SIZE_T MaxHeaderBytes = 80;
+#endif
+	CHECK(sizeof(FPackedSpanHeader) <= MaxHeaderBytes);
+	TestUtils::FScopedPoolProvider Provider([](FTracingProviderConfig& Config) { WithExporter(Config); });
+	const FPackedSpanLayout Layout(Provider.Get().GetBootConfig());
+	const FSpanContext Context = TestUtils::MakeContext(0x5B, ETraceFlags::Sampled);
+	FSpanSnapshot Snapshot;
+	Snapshot.TraceId = Context.GetTraceId();
+	Snapshot.SpanId = Context.GetSpanId();
+	Snapshot.PlayInEditorId = 2;
+	FTracingNetModeName NetMode;
+	NetMode.Len = 6;
+	FMemory::Memcpy(NetMode.Text, "Client", 6);
+	TArray<uint8> Entry;
+	Entry.SetNumZeroed(Layout.GetEntryBytes());
+	Layout.Pack(Snapshot, &NetMode, EPackedSpanFlags::None, Entry.GetData());
+	TArray<ANSICHAR> Buffer;
+	Buffer.SetNumZeroed(GetTracingRecordBufferBytes(Provider.Get().GetBootConfig()));
+	FTracingRecordOutcome Outcome;
+	const int32 Len = WriteTracingSpanRecord(Layout, Entry.GetData(), Provider.GetRegistry(), true, Buffer.GetData(), Buffer.Num(), Outcome);
+	const TSharedPtr<FJsonObject> Record = ParseJson(FString(FAnsiStringView(Buffer.GetData(), Len)));
+	REQUIRE(Record.IsValid());
+	CHECK(Record->GetIntegerField(TEXT("playInEditorId")) == 2);
+#if WITH_EDITOR
+	CHECK(Record->GetStringField(TEXT("netMode")) == TEXT("Client"));
+#else
+	CHECK_FALSE(Record->HasField(TEXT("netMode")));
+#endif
+}
+
 TEST_CASE("LogExport - the writer escapes as JSON requires, writes ASCII only, replaces invalid UTF-8 and never writes past its buffer", "[OnlineTracing][LogExport]")
 {
 	const char Input[] = "q\"b\\c\x01\x1f\x7f\xc3\xa9\xf0\x9f\x98\x80\xff\xc0\xaf";
@@ -905,12 +940,12 @@ TEST_CASE("LogExport - the installer fits the exporter's bytes when the config i
 {
 	const FTracingBootConfig Boot;
 	const SIZE_T ExporterBytes = FTracingLogExporter::GetBytes(Boot, Boot.Registry.ScopeNames.MaxEntries + 1);
-	CHECK(FTracingProvider::GetFixedBytes(Boot, true) == FTracingProvider::GetFixedBytes(Boot, false) + ExporterBytes);
+	CHECK(FTracingProvider::GetCappedBytes(Boot, true) == FTracingProvider::GetCappedBytes(Boot, false) + ExporterBytes);
 	for (const bool bLogExport : { false, true })
 	{
 		CAPTURE(bLogExport);
 		TestUtils::FScopedPoolProvider Provider([bLogExport](FTracingProviderConfig& Config) { Config.bLogExport = bLogExport; });
-		CHECK(Provider.Get().GetFixedBytes() == FTracingProvider::GetFixedBytes(Provider.Get().GetBootConfig(), bLogExport));
+		CHECK(Provider.Get().GetCappedBytes() == FTracingProvider::GetCappedBytes(Provider.Get().GetBootConfig(), bLogExport));
 	}
 }
 

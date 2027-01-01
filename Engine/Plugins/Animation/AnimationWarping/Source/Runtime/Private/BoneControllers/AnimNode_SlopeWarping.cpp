@@ -287,7 +287,7 @@ void FAnimNode_SlopeWarping::EvaluateSkeletalControl_AnyThread(FComponentSpacePo
 	bShowDebug = (CVarAnimNodeSlopeWarpingDebug.GetValueOnAnyThread() == 1);
 #endif
 
-	const FCompactPoseBoneIndex IKFootRootBoneIndex = IKFootRootBone.GetCompactPoseIndex(RequiredBones);
+	const FCompactPoseBoneIndex IKFootRootBoneIndex = RequiredBones.GetCompactPoseIndexFromBoneReference(IKFootRootBone);
 	FTransform IKFootRootTransform = Output.Pose.GetComponentSpaceTransform(IKFootRootBoneIndex);
 	if (!ensureMsgf(IKFootRootTransform.ContainsNaN() == false, TEXT("FAnimNode_SlopeWarping, Incoming IKFootRootTransform contains NaN (%s)"), *IKFootRootTransform.ToString()))
 	{
@@ -413,7 +413,7 @@ void FAnimNode_SlopeWarping::EvaluateSkeletalControl_AnyThread(FComponentSpacePo
 	}
 
 	// Pelvis Adjustment
-	const FCompactPoseBoneIndex PelvisBoneIndex = PelvisBone.GetCompactPoseIndex(RequiredBones);
+	const FCompactPoseBoneIndex PelvisBoneIndex = RequiredBones.GetCompactPoseIndexFromBoneReference(PelvisBone);
 	FTransform PelvisTransform = Output.Pose.GetComponentSpaceTransform(PelvisBoneIndex);
 	if (!ensureMsgf(PelvisTransform.ContainsNaN() == false, TEXT("FAnimNode_SlopeWarping, Incoming PelvisTransform contains NaN (%s)"), *PelvisTransform.ToString()))
 	{
@@ -668,7 +668,7 @@ void FAnimNode_SlopeWarping::EvaluateSkeletalControl_AnyThread(FComponentSpacePo
 bool FAnimNode_SlopeWarping::IsValidToEvaluate(const USkeleton* Skeleton, const FBoneContainer& RequiredBones)
 {
 	const bool bIsEnabled = (CVarSlopeWarpingEnable.GetValueOnAnyThread() == 1);
-	return MyMovementComponent && bIsEnabled && (IKFootRootBone.GetCompactPoseIndex(RequiredBones) != INDEX_NONE) && (PelvisBone.GetCompactPoseIndex(RequiredBones) != INDEX_NONE) && (FeetData.Num() > 0);
+	return MyMovementComponent && bIsEnabled && (RequiredBones.GetCompactPoseIndexFromBoneReference(IKFootRootBone) != INDEX_NONE) && (RequiredBones.GetCompactPoseIndexFromBoneReference(PelvisBone) != INDEX_NONE) && (FeetData.Num() > 0);
 }
 
 static FCompactPoseBoneIndex FindHipBoneIndex(const FCompactPoseBoneIndex& InFootBoneIndex, const int32& NumBonesInLimb, const FBoneContainer& RequiredBones)
@@ -705,20 +705,20 @@ static void SetBoneIndexAndLocalTransformFromSocket(const FName& InSocketName, c
 
 void FAnimNode_SlopeWarping::InitializeBoneReferences(const FBoneContainer& RequiredBones)
 {
-	IKFootRootBone.Initialize(RequiredBones);
+	RequiredBones.InitializeBoneReference(IKFootRootBone);
 
-	PelvisBone.Initialize(RequiredBones);
+	RequiredBones.InitializeBoneReference(PelvisBone);
 
 	FeetData.Reset();
 	check(MySkelMeshComponent);
 	for (auto& FootDef : FeetDefinitions)
 	{
-		FootDef.IKFootBone.Initialize(RequiredBones);
-		FootDef.FKFootBone.Initialize(RequiredBones);
+		RequiredBones.InitializeBoneReference(FootDef.IKFootBone);
+		RequiredBones.InitializeBoneReference(FootDef.FKFootBone);
 
 		FSlopeWarpingFootData FootData;
-		FootData.IKFootBoneIndex = FootDef.IKFootBone.GetCompactPoseIndex(RequiredBones);
-		FootData.FKFootBoneIndex = FootDef.FKFootBone.GetCompactPoseIndex(RequiredBones);
+		FootData.IKFootBoneIndex = RequiredBones.GetCompactPoseIndexFromBoneReference(FootDef.IKFootBone);
+		FootData.FKFootBoneIndex = RequiredBones.GetCompactPoseIndexFromBoneReference(FootDef.FKFootBone);
 		FootData.HipBoneIndex = FindHipBoneIndex(FootData.FKFootBoneIndex, FMath::Max(FootDef.NumBonesInLimb, 1), RequiredBones);
 
 		if ((FootData.IKFootBoneIndex != INDEX_NONE)

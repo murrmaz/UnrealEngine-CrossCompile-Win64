@@ -27,6 +27,7 @@
 #include "MuCO/CustomizableObjectMipDataProvider.h"
 #include "MuT/UnrealPixelFormatOverride.h"
 #include "Rendering/SkeletalMeshModel.h"
+#include "SkeletalMeshEngineData.h"
 #include "MeshDescription.h"
 
 
@@ -1040,8 +1041,10 @@ bool BakeCustomizableObjectInstance(
 		TryRemovePrefix(SkeletalMeshData.ResourceName,{SkeletalMeshAssetPrefix});
 		SkeletalMeshData.MakeComposedResourceNameUnique(DuplicatedObjects);			// This ensures we get only one SKM per component
 
+		FSkeletalMeshEngineData& MeshEngineData = Mesh->GetPartial<FSkeletalMeshEngineData>();
+
 		// Skeletal Mesh's Skeleton
-		if (USkeleton* Skeleton = Mesh->GetSkeleton())
+		if (USkeleton* Skeleton = MeshEngineData.GetSkeleton())
 		{
 			const bool bTransient = Skeleton->GetPackage() == GetTransientPackage();
 			
@@ -1086,7 +1089,7 @@ bool BakeCustomizableObjectInstance(
 
 		// Skeletal Mesh's Physics Asset
 		bool bNewPhysicsAssetCreated = false;
-		if (UPhysicsAsset* PhysicsAsset = Mesh->GetPhysicsAsset())
+		if (UPhysicsAsset* PhysicsAsset = MeshEngineData.GetPhysicsAsset())
 		{
 			const bool bTransient = PhysicsAsset->GetPackage() == GetTransientPackage();
 
@@ -1204,10 +1207,12 @@ bool BakeCustomizableObjectInstance(
 				SkeletalMesh->SetLODSettings(nullptr);
 			}
 
+			FSkeletalMeshEngineData& SkeletalMeshEngineData = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
+
 			// Set the physics asset preview mesh if the SkeletalMesh physics assets has been generated as part of the bake.
-			if (SkeletalMesh->GetPhysicsAsset() && bNewPhysicsAssetCreated)
+			if (SkeletalMeshEngineData.GetPhysicsAsset() && bNewPhysicsAssetCreated)
 			{
-				SkeletalMesh->GetPhysicsAsset()->SetPreviewMesh(SkeletalMesh);
+				SkeletalMeshEngineData.GetPhysicsAsset()->SetPreviewMesh(SkeletalMesh);
 			}
 
 			// Copy MeshDescriptions

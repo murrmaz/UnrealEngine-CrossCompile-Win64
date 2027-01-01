@@ -13,6 +13,7 @@
 #include "GenerationTools.h"
 #include "ReferencePose.h"
 #include "ReferencePoseAutomationTestUtils.h"
+#include "SkeletalMeshEngineData.h"
 #include "UObject/Package.h"
 
 // Regression coverage for UE-305872.
@@ -40,7 +41,7 @@ namespace UE::UAF::Tests::ReferencePoseGeneration
 		UE_RETURN_ON_ERROR(Skeleton->GetReferenceSkeleton().GetNum() == 1, TEXT("Expected 1 bone in the test skeleton"));
 
 		USkeletalMesh* SkeletalMesh = CreateSkeletalMesh({ RootBoneName, ChildBoneName });
-		SkeletalMesh->SetSkeleton(Skeleton);
+		SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 
 		// The path that maps bones by name warns one time about the missing bone.
 		AddExpectedMessagePlain(TEXT("is missing 1 bones that SkeletalMesh"), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 1);
@@ -79,7 +80,7 @@ namespace UE::UAF::Tests::ReferencePoseGeneration
 		UE_RETURN_ON_ERROR(Skeleton->GetReferenceSkeleton().GetNum() == 1, TEXT("Expected 1 bone in the test skeleton"));
 
 		USkeletalMesh* SkeletalMesh = CreateSkeletalMesh({ RootBoneName, ChildBoneName });
-		SkeletalMesh->SetSkeleton(Skeleton);
+		SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 
 		// On the game thread, the linkup of the skeleton adds the child bone to the skeleton during the generation.
 		UE_RETURN_ON_ERROR(IsInGameThread(), TEXT("Expected the test to run on the game thread"));

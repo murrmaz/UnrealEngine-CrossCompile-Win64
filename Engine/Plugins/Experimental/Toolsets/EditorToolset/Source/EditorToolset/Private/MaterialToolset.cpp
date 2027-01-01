@@ -21,7 +21,10 @@
 #include "Materials/MaterialFunction.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "ToolsetRegistry/AssetHelpers.h"
+#include "ToolsetRegistry/ObjectAccess.h"
 #include "ToolsetRegistry/ToolsetLibrary.h"
+#include "UObject/IsSavingPackageIgnoreScope.h"
+#include "UObject/UObjectGlobals.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogMaterialToolset, Log, All);
 
@@ -90,6 +93,10 @@ UMaterialParameterCollection* UMaterialToolset::CreateParameterCollection(const 
 
 TArray<FSoftClassPath> UMaterialToolset::ListExpressionClasses(UObject* MaterialOrFunction, const FString& Search)
 {
+	if (UE::EditorToolset::RefuseWhileObjectHashLocked(TEXT("Expression classes"), TEXT("listed")))
+	{
+		return {};
+	}
 	const TArray<FSoftClassPath> AllDerived = UToolsetLibrary::GetDerivedClasses(UMaterialExpression::StaticClass());
 	const TArray<FSoftClassPath> Derived = Dispatch<TArray<FSoftClassPath>>(
 		MaterialOrFunction,
@@ -98,6 +105,8 @@ TArray<FSoftClassPath> UMaterialToolset::ListExpressionClasses(UObject* Material
 			// FunctionInput and FunctionOutput are only valid inside a MaterialFunction; adding
 			// them to a Material causes a compile error.
 			TArray<FSoftClassPath> Filtered;
+			// Resolving a class path finds the class, which resolves to nothing during a package save; the classes are native and only read.
+			UE::FIsSavingPackageIgnoreScope IsSavingPackageIgnoreScope;
 			for (const FSoftClassPath& ClassPath : AllDerived)
 			{
 				if (!IsFunctionOnlyExpression(ClassPath.ResolveClass()))
@@ -517,6 +526,12 @@ TMap<FString, int32> UMaterialToolset::GetStatistics(UMaterialInterface* Materia
 		UKismetSystemLibrary::RaiseScriptError(TEXT("Material must not be null."));
 		return {};
 	}
+	// Statistics compile the material's shaders and wait for the compilation to finish.
+	if (!UE::IsFindObjectAllowed())
+	{
+		UKismetSystemLibrary::RaiseScriptError(UE::ToolsetRegistry::MakeUnsafeReadError(Material->GetPathName(), TEXT("compiled for statistics")));
+		return {};
+	}
 	const FMaterialStatistics Stats = UMaterialEditingLibrary::GetStatistics(Material);
 	return {
 		{TEXT("num_pixel_shader_instructions"), Stats.NumPixelShaderInstructions},
@@ -537,7 +552,12 @@ TArray<FAssetData> UMaterialToolset::GetReferencingMaterials(UMaterialFunction* 
 		UKismetSystemLibrary::RaiseScriptError(TEXT("MaterialFunction must not be null."));
 		return {};
 	}
+	if (UE::EditorToolset::RefuseWhileObjectHashLocked(MaterialFunction->GetPathName(), TEXT("searched")))
+	{
+		return {};
+	}
 	TArray<FAssetData> Result;
+	UE::FIsSavingPackageIgnoreScope IsSavingPackageIgnoreScope;
 	UMaterialEditingLibrary::GetMaterialsReferencingFunction(MaterialFunction, Result);
 	return Result;
 }

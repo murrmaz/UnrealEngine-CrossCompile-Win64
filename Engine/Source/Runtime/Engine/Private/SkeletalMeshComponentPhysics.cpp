@@ -9,6 +9,7 @@
 #include "Misc/ConfigCacheIni.h"
 #include "ClothCollisionSource.h"
 #include "Components/InstancedStaticMeshComponent.h"
+#include "SkeletalMeshEngineData.h"
 #include "SkeletalMeshSceneProxy.h"
 #include "Engine/OverlapResult.h"
 #include "Engine/SkeletalMesh.h"
@@ -302,8 +303,8 @@ void USkeletalMeshComponent::CreateBodySetup()
 	if (GetSkeletalMeshAsset())
 	{
 		const USkeletalMesh* SkeletalMeshConst = GetSkeletalMeshAsset();
-		GetSkeletalMeshAsset()->CreateBodySetup();
-		UBodySetup* OriginalBodySetup = SkeletalMeshConst->GetBodySetup();
+		GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().CreateBodySetup();
+		UBodySetup* OriginalBodySetup = SkeletalMeshConst->GetPartial<FSkeletalMeshEngineData>().GetBodySetup();
 		BodySetup->CopyBodyPropertiesFrom(OriginalBodySetup);
 		BodySetup->CookedFormatProvider = SkeletalMeshConst;
 		BodySetup->bHasCookedFormatProvider = true;
@@ -2631,7 +2632,7 @@ FVector GetTypedSkinnedVertexPositionWithCloth(USkeletalMeshComponent* Component
 
 	// only if this component has clothing and is showing simulated results	
 	if (Component->GetSkeletalMeshAsset() &&
-		Component->GetSkeletalMeshAsset()->GetMeshClothingAssets().Num() > 0 &&
+		Component->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetMeshClothingAssets().Num() > 0 &&
 		!Component->bDisableClothSimulation &&
 		Component->ClothBlendWeight > 0.0f // if cloth blend weight is 0.0, only showing skinned vertices regardless of simulation positions
 		)
@@ -2691,7 +2692,7 @@ void USkeletalMeshComponent::ComputeSkinnedPositions(USkeletalMeshComponent* Com
 		return;
 	}
 
-	if (Component->GetSkeletalMeshAsset()->GetMeshClothingAssets().Num() > 0 &&
+	if (Component->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetMeshClothingAssets().Num() > 0 &&
 		!Component->bDisableClothSimulation &&
 		Component->ClothBlendWeight > 0.0f // if cloth blend weight is 0.0, only showing skinned vertices regardless of simulation positions
 		)
@@ -2726,7 +2727,7 @@ void USkeletalMeshComponent::ComputeSkinnedPositions(USkeletalMeshComponent* Com
 
 			if (bClothVertex)
 			{
-				int32 AssetIndex = Component->GetSkeletalMeshAsset()->GetClothingAssetIndex(ClothAssetGuid);
+				int32 AssetIndex = Component->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetClothingAssetIndex(ClothAssetGuid);
 				if (AssetIndex != INDEX_NONE)
 				{
 					const FClothSimulData* ActorData = ClothData.Find(AssetIndex);
@@ -3152,14 +3153,14 @@ void USkeletalMeshComponent::RecreateClothingActors()
 
 	if (bIsWorldReadyForSimulation && bAllowClothActors && CVarEnableClothPhysics.GetValueOnGameThread())
 	{
-		const TArray<UClothingAssetBase*>& MeshClothingAssets = SkelMesh->GetMeshClothingAssets();
+		const TArray<UClothingAssetBase*>& MeshClothingAssets = SkelMesh->GetPartial<FSkeletalMeshEngineData>().GetMeshClothingAssets();
 		if (MeshClothingAssets.Num())
 		{
 			UE_LOGF(LogSkeletalMesh, Log, "USkeletalMeshComponent: Recreating Clothing Actors for '%ls' with '%ls'", *GetName(), *SkelMesh->GetName());
 
 			// Group assets per factory, as to only create one simulation per asset of the same type
 			TArray<UClothingAssetBase*> ClothingAssetsInUse;
-			SkelMesh->GetClothingAssetsInUse(ClothingAssetsInUse);
+			SkelMesh->GetPartial<FSkeletalMeshEngineData>().GetClothingAssetsInUse(ClothingAssetsInUse);
 
 			TArray<FClothingSimulationInstance::FFactoryAssetGroup, TInlineAllocator<8>> FactoryAssetGroups;
 			FactoryAssetGroups.Reserve(ClothingAssetsInUse.Num());
@@ -3798,7 +3799,7 @@ bool USkeletalMeshComponent::GetClothSimulatedPosition_GameThread(const FGuid& A
 		
 	bool bSucceed = false;
 
-	int32 AssetIndex = GetSkeletalMeshAsset()->GetClothingAssetIndex(AssetGuid);
+	int32 AssetIndex = GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetClothingAssetIndex(AssetGuid);
 
 	if(AssetIndex != INDEX_NONE)
 	{

@@ -38,7 +38,7 @@ void FAnimNode_ObserveBone::EvaluateSkeletalControl_AnyThread(FComponentSpacePos
 
 	const FBoneContainer& BoneContainer = Output.Pose.GetPose().GetBoneContainer();
 
-	const FCompactPoseBoneIndex BoneIndex = BoneToObserve.GetCompactPoseIndex(BoneContainer);
+	const FCompactPoseBoneIndex BoneIndex = BoneContainer.GetCompactPoseIndexFromBoneReference(BoneToObserve);
 	FTransform BoneTM = Output.Pose.GetComponentSpaceTransform(BoneIndex);
 	
 	// Convert to the specific display space if necessary
@@ -64,12 +64,12 @@ void FAnimNode_ObserveBone::EvaluateSkeletalControl_AnyThread(FComponentSpacePos
 
 bool FAnimNode_ObserveBone::IsValidToEvaluate(const USkeleton* Skeleton, const FBoneContainer& RequiredBones)
 {
-	return (BoneToObserve.IsValidToEvaluate(RequiredBones));
+	return (RequiredBones.ContainsBoneReference(BoneToObserve));
 }
 
 void FAnimNode_ObserveBone::InitializeBoneReferences(const FBoneContainer& RequiredBones)
 {
 	DECLARE_SCOPE_HIERARCHICAL_COUNTER_ANIMNODE(InitializeBoneReferences)
-	BoneToObserve.Initialize(RequiredBones);
+	RequiredBones.InitializeBoneReference(BoneToObserve);
 }
 

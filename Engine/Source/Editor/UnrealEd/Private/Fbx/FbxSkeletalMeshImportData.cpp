@@ -3,6 +3,7 @@
 
 #include "Factories/FbxSkeletalMeshImportData.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "UObject/AssetRegistryTagsContext.h"
 #include "UObject/Package.h"
 #include "UObject/EditorObjectVersion.h"
@@ -37,18 +38,19 @@ UFbxSkeletalMeshImportData* UFbxSkeletalMeshImportData::GetImportDataForSkeletal
 {
 	check(SkeletalMesh);
 	
-	UFbxSkeletalMeshImportData* ImportData = Cast<UFbxSkeletalMeshImportData>(SkeletalMesh->GetAssetImportData());
+	FSkeletalMeshEngineData& MeshData = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
+	UFbxSkeletalMeshImportData* ImportData = Cast<UFbxSkeletalMeshImportData>(MeshData.GetAssetImportData());
 	if ( !ImportData )
 	{
 		ImportData = NewObject<UFbxSkeletalMeshImportData>(SkeletalMesh, NAME_None, RF_NoFlags, TemplateForCreation);
 
 		// Try to preserve the source file data if possible
-		if ( SkeletalMesh->GetAssetImportData() != NULL )
+		if ( MeshData.GetAssetImportData() != NULL )
 		{
-			ImportData->SourceData = SkeletalMesh->GetAssetImportData()->SourceData;
+			ImportData->SourceData = MeshData.GetAssetImportData()->SourceData;
 		}
 
-		SkeletalMesh->SetAssetImportData(ImportData);
+		MeshData.SetAssetImportData(ImportData);
 	}
 
 	return ImportData;

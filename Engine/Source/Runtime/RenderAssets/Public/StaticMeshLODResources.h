@@ -6,6 +6,7 @@
 #include "CoreMinimal.h"
 #include "Containers/IndirectArray.h"
 #include "Math/WeightedRandomSampler.h"
+#include "MeshLODSerializeParams.h"
 #include "RawIndexBuffer.h"
 #include "RayTracingGeometry.h"
 #include "Rendering/StaticMeshVertexBuffers.h"
@@ -20,11 +21,6 @@ class FCardRepresentationData;
 class FDistanceFieldVolumeData;
 struct FResourceSizeEx;
 struct FStaticMeshLODResources;
-
-namespace UE::StaticMesh
-{
-	struct FRenderDataEngine;
-}
 
 #if WITH_EDITOR
 class FStaticMeshLODSettings;
@@ -127,32 +123,15 @@ struct FStaticMeshLODEditorData
 };
 #endif
 
-/** What the owning mesh decided for serializing one LOD. The owner fills it; the LOD resources only read it. */
-struct FStaticMeshLODSerializeParams
+/** What the owning static mesh decided for serializing one LOD. ClassDataStripFlags comes from FStaticMeshLODResources::GenerateClassStripFlags. */
+struct FStaticMeshLODSerializeParams : public FMeshLODSerializeParams
 {
-	/** Owner name, for logging. */
-	FName OwnerName;
-
-	/** Class data strip flags, see FStaticMeshLODResources::GenerateClassStripFlags. */
-	uint8 ClassDataStripFlags = 0;
-
 	/** Keep the vertex and index data CPU accessible after init. */
 	bool bAllowCPUAccess = false;
 
-	/** Written when saving; when loading, the archive's values replace these. */
-	bool bIsLODCookedOut = false;
-	bool bInlined = false;
-
 #if WITH_EDITOR
-	/** Cooking, and the LOD is below the target platform's min LOD. */
-	bool bCookBelowMinLOD = false;
-
 	/** Cooking for a platform that doesn't use ray tracing. */
 	bool bStripRayTracingGeometry = false;
-
-	/** Cooking: the number of optional LODs the platform allows, and this LOD's index among them. */
-	int32 MaxNumOptionalLODs = 0;
-	int32 OptionalLODIdx = 0;
 #endif
 
 #if WITH_EDITORONLY_DATA
@@ -401,7 +380,6 @@ private:
 	friend class FStaticMeshStreamIn;
 	friend class FStaticMeshStreamIn_IO;
 	friend class FStaticMeshStreamOut;
-	friend struct UE::StaticMesh::FRenderDataEngine;
 #if WITH_EDITOR
 	friend bool UE::StaticMesh::Private::CacheRenderDataBuild(FStaticMeshRenderData&, FStaticMeshRenderDataBuildData&, const ITargetPlatform*, UStaticMesh*, const FStaticMeshLODSettings&);
 #endif

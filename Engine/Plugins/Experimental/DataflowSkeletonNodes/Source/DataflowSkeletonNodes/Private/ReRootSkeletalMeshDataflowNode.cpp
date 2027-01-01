@@ -10,6 +10,7 @@
 #include "Rendering/SkeletalMeshLODRenderData.h"
 #include "Rendering/SkeletalMeshModel.h"
 #include "Rendering/SkeletalMeshRenderData.h"
+#include "SkeletalMeshEngineData.h"
 #include "SkeletonDataflowUtils.h"
 #include "UObject/Package.h"
 
@@ -172,7 +173,7 @@ void FReRootSkeletalMeshDataflowNode::Evaluate(UE::Dataflow::FContext& Context, 
 	{
 		// Hand the modifier the source skeleton so it puts the input's virtual bones back,
 		// a null one here would quietly drop them.
-		FReferenceSkeletonModifier Mod(NewRef, In->GetSkeleton());
+		FReferenceSkeletonModifier Mod(NewRef, In->GetPartial<FSkeletalMeshEngineData>().GetSkeleton());
 		for (int32 NewIdx = 0; NewIdx < N; ++NewIdx)
 		{
 			const int32 OldIdx       = NewToOld[NewIdx];

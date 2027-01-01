@@ -163,9 +163,12 @@ public:
 	 * Press and release a key (eg: "Escape", "Ctrl+A", "Gamepad_DPad_Down"), optionally held for DurationSeconds or
 	 * with auto-repeats. It goes to whatever has focus, or to the widget Ref names, which is focused first. The press
 	 * is sent on the next frame and the release on a later one, as a keyboard does, and the call completes once the
-	 * key is released. Only BackSpace, Tab, Enter and Escape send a character, so use Type to enter text. In CommonUI
+	 * key is released. Repeat.Count sends repeats right after the press. Repeat.IntervalSeconds sends others spaced over
+	 * the hold, the first after Repeat.DelaySeconds, as a key kept down on a keyboard, and needs a DurationSeconds longer
+	 * than that delay. Only BackSpace, Tab, Enter and Escape send a character, so use Type to enter text. In CommonUI
 	 * menus a gamepad key press is what switches the UI to gamepad mode, stick input alone does not.
-	 * Eg: {"request": {"key": "Ctrl+A"}} or {"request": {"ref": "q_12", "key": "Enter"}}
+	 * Eg: {"request": {"key": "Ctrl+A"}} or {"request": {"ref": "q_12", "key": "Enter"}}, and for a key held two
+	 * seconds as on a keyboard {"request": {"key": "E", "durationSeconds": 2.0, "repeat": {"intervalSeconds": 0.033}}}
 	 */
 	UFUNCTION(meta = (PythonCallable, AIRuntimeCallable, AIAccessMode = "Execute"), Category = "WidgetExecutor")
 	UE_API UWidgetExecutorInputAsyncResult* PressKey(const FWidgetExecutorPressKeyRequest& Request);
@@ -184,15 +187,17 @@ public:
 	 * Debugging only: press a key and leave it held until KeyUp, to inspect the state between the two halves (eg:
 	 * focus moving on press). Prefer PressKey. Do not interleave unrelated tools while it is held. A held modifier
 	 * (eg: LeftShift) is down for the key and mouse input sent after it, as on a keyboard: KeyDown LeftShift then
-	 * Click is a Shift+click. Touch and typed text do not carry it.
-	 * Eg: {"request": {"key": "LeftShift"}}
+	 * Click is a Shift+click. Touch and typed text do not carry it. The key goes to whatever has focus, or to the
+	 * widget Ref names, which is focused first, the key following in the same call.
+	 * Eg: {"request": {"key": "LeftShift"}} or {"request": {"ref": "q_12", "key": "Tab"}}
 	 */
 	UFUNCTION(meta = (PythonCallable, AIRuntimeCallable, AIAccessMode = "Execute"), Category = "WidgetExecutor")
 	UE_API FWidgetExecutorInputResponse KeyDown(const FWidgetExecutorKeyRequest& Request);
 
 	/**
 	 * Release a key held by KeyDown, or one a running PressKey holds, which then ends. Refused, with nothing sent, when
-	 * the key is not held. Eg: {"request": {"key": "LeftShift"}}
+	 * the key is not held. The release goes to whatever has focus, or to the widget Ref names, which is focused first.
+	 * Eg: {"request": {"key": "LeftShift"}}
 	 */
 	UFUNCTION(meta = (PythonCallable, AIRuntimeCallable, AIAccessMode = "Execute"), Category = "WidgetExecutor")
 	UE_API FWidgetExecutorInputResponse KeyUp(const FWidgetExecutorKeyRequest& Request);
@@ -257,9 +262,17 @@ public:
 	UFUNCTION(meta = (PythonCallable, AIRuntimeCallable, AIAccessMode = "Read"), Category = "WidgetExecutor")
 	UE_API FWidgetExecutorInputStateResponse GetInputState() const;
 
-	/** Give a widget focus for a Slate user, eg: before PressKey or gamepad navigation. Eg: {"request": {"ref": "q_12"}} */
+	/**
+	 * Give a widget focus for a Slate user, eg: before PressKey or gamepad navigation. The target is a widget, or
+	 * the widget under a screen point when no widget is named. When the target does not take focus, the nearest
+	 * widget above it that does is focused instead (eg: the game viewport under a point of its HUD), unless
+	 * bFocusNearestAncestor is false, which refuses such a target and names that widget. Refused when no widget between
+	 * the target and its window takes focus, and for a screen point with no widget under it. The response names the
+	 * widget that ends up focused, so check it is the one meant.
+	 * Eg: {"request": {"target": {"ref": "q_12"}}} or {"request": {"target": {"screenPosition": {"x": 640, "y": 360}}}}
+	 */
 	UFUNCTION(meta = (PythonCallable, AIRuntimeCallable, AIAccessMode = "Write"), Category = "WidgetExecutor")
-	UE_API FWidgetExecutorResponseBase Focus(const FWidgetExecutorFocusRequest& Request);
+	UE_API FWidgetExecutorFocusResponse Focus(const FWidgetExecutorFocusRequest& Request);
 
 	/**
 	 * Pick an option from a combo box, or any widget that shows a list of options when clicked: clicks it, waits
@@ -295,7 +308,8 @@ public:
 
 	/**
 	 * Bring the window holding a widget (or the window itself) to front and give it focus, keeping the focus of a
-	 * widget already focused inside it. Eg: {"request": {"ref": "q_12"}}
+	 * widget already focused inside it. Use it when pointer input is refused because another window covers the widget,
+	 * eg: the windows of two PIE clients. Eg: {"request": {"ref": "q_12"}}
 	 */
 	UFUNCTION(meta = (PythonCallable, AIRuntimeCallable, AIAccessMode = "Write"), Category = "WidgetExecutor")
 	UE_API FWidgetExecutorResponseBase ActivateWindow(const FWidgetExecutorRefRequest& Request);

@@ -24,6 +24,7 @@
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
+#include "SkeletalMeshEngineData.h"
 #include "Subsystems/AssetEditorSubsystem.h"
 #include "Tools/NearestNeighborKMeansTool.h"
 #include "Tools/NearestNeighborStatsTool.h"
@@ -116,6 +117,7 @@ FString UNearestNeighborScriptingSubsystem::StartProcessing(
 	{
 		return Reject(TEXT("ModelInputsMissing"), TEXT("A skeletal mesh and at least one section are required."));
 	}
+	const FSkeletalMeshEngineData& EngineData = Mesh->GetPartial<FSkeletalMeshEngineData>();
 	if (bExtract)
 	{
 		const UNearestNeighborKMeansData* Data = Cast<UNearestNeighborKMeansData>(Settings);
@@ -140,7 +142,7 @@ FString UNearestNeighborScriptingSubsystem::StartProcessing(
 		for (const FNearestNeighborKMeansInputData& Input : Data->Inputs)
 		{
 			const UAnimSequence* Animation = Input.Poses.Get();
-			if (!Animation || Animation->GetSkeleton() != Mesh->GetSkeleton())
+			if (!Animation || Animation->GetSkeleton() != EngineData.GetSkeleton())
 			{
 				return Reject(TEXT("IncompatibleAnimation"), TEXT("Each input animation must use the model skeleton."));
 			}
@@ -179,7 +181,7 @@ FString UNearestNeighborScriptingSubsystem::StartProcessing(
 			return Reject(TEXT("InvalidSection"), TEXT("section_index must identify an existing section."));
 		}
 		const UAnimSequence* Animation = Data->TestAnim.Get();
-		if (!Animation || Animation->GetSkeleton() != Mesh->GetSkeleton() ||
+		if (!Animation || Animation->GetSkeleton() != EngineData.GetSkeleton() ||
 			UE::NearestNeighborModel::FHelpers::GetNumFrames(Animation) <= 0)
 		{
 			return Reject(TEXT("IncompatibleAnimation"), TEXT("A nonempty test animation using the model skeleton is required."));
@@ -196,7 +198,7 @@ FString UNearestNeighborScriptingSubsystem::StartProcessing(
 			const UNearestNeighborModelSection& Section = Model->GetSection(SectionIndex);
 			const UAnimSequence* Animation = Section.GetNeighborPoses();
 			const UGeometryCache* Cache = Section.GetNeighborMeshes();
-			if (!Animation || !Cache || Animation->GetSkeleton() != Mesh->GetSkeleton() ||
+			if (!Animation || !Cache || Animation->GetSkeleton() != EngineData.GetSkeleton() ||
 				UE::NearestNeighborModel::FHelpers::GetNumFrames(Animation) != UE::NearestNeighborModel::FHelpers::GetNumFrames(Cache))
 			{
 				return Reject(TEXT("NeighborInputsInvalid"), FString::Printf(TEXT("Section %d requires compatible paired neighbor animation and cache."), SectionIndex));

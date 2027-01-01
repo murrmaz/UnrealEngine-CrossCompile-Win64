@@ -41,6 +41,7 @@
 #include "AnimBlueprintEditorBridge.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "Interfaces/IMainFrameModule.h"
+#include "SkeletalMeshEngineData.h"
 
 #define LOCTEXT_NAMESPACE "AnimationEditorUtils"
 
@@ -478,7 +479,7 @@ namespace AnimationEditorUtils
 				SkeletalMesh = Cast<USkeletalMesh>(SkeletonOrSkeletalMeshObject);
 				if (SkeletalMesh)
 				{
-					Skeleton = SkeletalMesh->GetSkeleton();				
+					Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();				
 				}
 				else
 				{
@@ -605,7 +606,7 @@ namespace AnimationEditorUtils
 			if (Skeleton == nullptr)
 			{
 				SkeletalMesh = CastChecked<USkeletalMesh>(SkeletonOrSkeletalMeshObject);
-				Skeleton = SkeletalMesh->GetSkeleton();
+				Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 			}
 
 			if (Skeleton)
@@ -658,7 +659,7 @@ namespace AnimationEditorUtils
 				if (Skeleton == nullptr)
 				{
 					SkeletalMesh = CastChecked<USkeletalMesh>(ObjIt->Get());
-					Skeleton = SkeletalMesh->GetSkeleton();
+					Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 				}
 
 				if(Skeleton)

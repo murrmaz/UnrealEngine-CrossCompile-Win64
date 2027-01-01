@@ -151,6 +151,7 @@ namespace EpicGames.Core
 			GenerateEnumMaxValues = reader.ReadBool();
 			ValidateModuleDependencies = reader.ReadBool();
 			WithEditor = reader.ReadBool();
+			WithEditorOnlyData = reader.ReadBool();
 		}
 
 		public readonly void Write(BinaryArchiveWriter writer)
@@ -159,6 +160,7 @@ namespace EpicGames.Core
 			writer.WriteBool(GenerateEnumMaxValues);
 			writer.WriteBool(ValidateModuleDependencies);
 			writer.WriteBool(WithEditor);
+			writer.WriteBool(WithEditorOnlyData);
 		}
 
 		public readonly void Write(IMemoryWriter writer)
@@ -167,6 +169,7 @@ namespace EpicGames.Core
 			writer.WriteBoolean(GenerateEnumMaxValues);
 			writer.WriteBoolean(ValidateModuleDependencies);
 			writer.WriteBoolean(WithEditor);
+			writer.WriteBoolean(WithEditorOnlyData);
 		}
 
 		/// <summary>
@@ -188,9 +191,16 @@ namespace EpicGames.Core
 		public bool ValidateModuleDependencies { get; set; } = false;
 
 		/// <summary>
-		/// True if the target compiles with WITH_EDITOR=1. Classes declared inside #if WITH_EDITOR are only part of such targets.
+		/// True if the target compiles with WITH_EDITOR=1. Types and functions declared inside #if WITH_EDITOR are only part of such targets.
 		/// </summary>
 		public bool WithEditor { get; set; } = true;
+
+		/// <summary>
+		/// False if UBT compiles the target with WITH_EDITORONLY_DATA=0, except for programs without the engine. Properties and functions declared
+		/// inside #if WITH_EDITORONLY_DATA are not part of such targets. True doesn't mean the data is compiled: it can be off in some
+		/// configurations of a program and on some platforms.
+		/// </summary>
+		public bool WithEditorOnlyData { get; set; } = true;
 
 		/// <summary>
 		/// If true, enable the input cache read

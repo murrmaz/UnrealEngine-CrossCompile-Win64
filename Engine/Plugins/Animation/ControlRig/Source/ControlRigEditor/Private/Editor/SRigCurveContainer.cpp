@@ -19,6 +19,7 @@
 #include "Editor.h"
 #include "TimerManager.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "Animation/Skeleton.h"
 #include "ControlRigBlueprintLegacy.h"
 #include "ControlRigEditorStyle.h"
@@ -1051,7 +1052,7 @@ void SRigCurveContainer::ImportCurve(const FAssetData& InAssetData)
 		USkeletalMesh* Mesh = Cast<USkeletalMesh>(InAssetData.GetAsset());
 		if (Mesh)
 		{
-			Skeleton = Mesh->GetSkeleton();
+			Skeleton = Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 			ControlRigBlueprint->GetSourceCurveImport() = Skeleton;
 		}
 		else 

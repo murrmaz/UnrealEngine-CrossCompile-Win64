@@ -5,6 +5,7 @@
 #include "MetaHumanDefaultPipelineBase.h"
 
 #include "Modules/ModuleManager.h"
+#include "SkeletalMeshEngineData.h"
 #include "SubobjectDataSubsystem.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
@@ -96,7 +97,7 @@ public:
 			return false;
 		}
 		
-		SkeletalMesh->SetPostProcessAnimBlueprint(nullptr);
+		SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetPostProcessAnimBlueprint(nullptr);
 
 		if (UObject* PostProcessAnimGraph = StaticLoadObject(UObject::StaticClass(), nullptr, ObjectPath))
 		{

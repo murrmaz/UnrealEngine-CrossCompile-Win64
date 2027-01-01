@@ -56,11 +56,11 @@ void FAnimNode_ModularVehicleController::EvaluateSkeletalControl_AnyThread(FComp
 	const FBoneContainer& BoneContainer = Output.Pose.GetPose().GetBoneContainer();
 	for(const FModuleLookupData& Module : Modules)
 	{
-		if (Module.BoneReference.IsValidToEvaluate(BoneContainer))
+		if (BoneContainer.ContainsBoneReference(Module.BoneReference))
 		{
 			if (Module.ModuleIndex < ModuleAnimData.Num())
 			{
-				FCompactPoseBoneIndex ModuleSimBoneIndex = Module.BoneReference.GetCompactPoseIndex(BoneContainer);
+				FCompactPoseBoneIndex ModuleSimBoneIndex = BoneContainer.GetCompactPoseIndexFromBoneReference(Module.BoneReference);
 
 				// the way we apply transform is same as FMatrix or FTransform
 				// we apply scale first, and rotation, and translation
@@ -124,7 +124,7 @@ bool FAnimNode_ModularVehicleController::IsValidToEvaluate(const USkeleton* Skel
 	for (const FModuleLookupData& Module : Modules)
 	{
 		// if one of them is valid
-		if (Module.BoneReference.IsValidToEvaluate(RequiredBones) == true)
+		if (RequiredBones.ContainsBoneReference(Module.BoneReference) == true)
 		{
 			return true;
 		}
@@ -144,7 +144,7 @@ void FAnimNode_ModularVehicleController::InitializeBoneReferences(const FBoneCon
 		FModuleLookupData* Module = new(Modules)FModuleLookupData();
 		Module->ModuleIndex = ModuleIndex;
 		Module->BoneReference.BoneName = ModuleAnimData[ModuleIndex].BoneName;
-		Module->BoneReference.Initialize(RequiredBones);
+		RequiredBones.InitializeBoneReference(Module->BoneReference);
 	}
 
 	// sort by bone indices

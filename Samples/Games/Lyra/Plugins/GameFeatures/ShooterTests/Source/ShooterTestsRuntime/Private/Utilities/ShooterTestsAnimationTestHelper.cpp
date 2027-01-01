@@ -8,6 +8,7 @@
 #include "Animation/AnimMontage.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "UObject/UObjectIterator.h"
 
 namespace
@@ -35,7 +36,7 @@ UAnimationAsset* FShooterTestsAnimationTestHelper::FindAnimationAsset(USkeletalM
 
 	if (const USkeletalMesh* SkeletalMesh = SkeletalMeshComponent->GetSkeletalMeshAsset()) 
 	{
-		if (const USkeleton* Skeleton = SkeletalMesh->GetSkeleton()) 
+		if (const USkeleton* Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())
 		{
 			for (TObjectIterator<UAnimationAsset> Itr; Itr; ++Itr) 
 			{

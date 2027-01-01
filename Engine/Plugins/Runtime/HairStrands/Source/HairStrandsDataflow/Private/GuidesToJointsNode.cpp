@@ -10,6 +10,7 @@
 #include "Rendering/SkeletalMeshModel.h"
 #include "StaticToSkeletalMeshConverter.h"
 #include "SkeletalMeshAttributes.h"
+#include "SkeletalMeshEngineData.h"
 #include "Serialization/ObjectWriter.h"
 #include "Serialization/ObjectReader.h"
 #include "SkinnedAssetCompiler.h"
@@ -57,7 +58,7 @@ void FDataflowGuidesToJointsNode::Evaluate(UE::Dataflow::FContext& Context) cons
 	TObjectPtr<USkeletalMesh> OutSkeletalMesh = ::LoadObject<USkeletalMesh>(nullptr, InAssetPath);
 	SetValue(Context, OutSkeletalMesh, &SkeletalMeshAsset);
 
-	TObjectPtr<USkeleton> OutSkeleton = (OutSkeletalMesh)? OutSkeletalMesh->GetSkeleton(): nullptr;
+	TObjectPtr<USkeleton> OutSkeleton = (OutSkeletalMesh)? OutSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(): nullptr;
 	SetValue(Context, OutSkeleton, &SkeletonAsset);
 }
 
@@ -211,7 +212,7 @@ void FDataflowGuidesToJointsNode::ClearSkeleton(USkeleton* InOutSkeleton) const
 	// to fully clear a skeleton we need to const cast the reference skeleton 
 	FReferenceSkeleton& RefSkeleton = const_cast<FReferenceSkeleton&>(InOutSkeleton->GetReferenceSkeleton());
 	RefSkeleton.Empty();
-	RefSkeleton.RebuildRefSkeleton(InOutSkeleton, true);
+	USkeleton::RebuildRefSkeleton(RefSkeleton, InOutSkeleton, true);
 }
 
 namespace DataflowGuidesToJointsNode::Private
@@ -361,6 +362,7 @@ FName FDataflowGuidesToJointsNode::GenerateUniqueBoneName(FName BaseName, const 
 void FDataflowGuidesToJointsNode::UpdateSkeletalMesh(UE::Dataflow::FContext& Context, USkeletalMesh* InOutSkeletalMesh, USkeleton* InOutSkeleton) const
 {
 	InOutSkeletalMesh->PreEditChange(nullptr);
+	FSkeletalMeshEngineData& OutMeshEngineData = InOutSkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
 	{
 		InOutSkeletalMesh->Clear();
 		// Make sure that we create non-transient assets
@@ -379,7 +381,7 @@ void FDataflowGuidesToJointsNode::UpdateSkeletalMesh(UE::Dataflow::FContext& Con
 				FObjectReader Reader(Buffer);
 				InOutSkeletalMesh->Serialize(Reader);
 
-				InOutSkeletalMesh->SetSkeleton(InBaseSkeletalMesh->GetSkeleton());
+				OutMeshEngineData.SetSkeleton(InBaseSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton());
 				InOutSkeletalMesh->SetRefSkeleton(InBaseSkeletalMesh->GetRefSkeleton());
 				InOutSkeletalMesh->CalculateInvRefMatrices();
 				InOutSkeletalMesh->SetMaterials(InBaseSkeletalMesh->GetMaterials());
@@ -406,7 +408,7 @@ void FDataflowGuidesToJointsNode::UpdateSkeletalMesh(UE::Dataflow::FContext& Con
 			}
 		}
 
-		InOutSkeletalMesh->SetSkeleton(InOutSkeleton);
+		OutMeshEngineData.SetSkeleton(InOutSkeleton);
 		InOutSkeletalMesh->SetRefSkeleton(InOutSkeleton->GetReferenceSkeleton());
 		InOutSkeleton->RebuildLinkup(InOutSkeletalMesh);
 		InOutSkeletalMesh->CalculateInvRefMatrices();

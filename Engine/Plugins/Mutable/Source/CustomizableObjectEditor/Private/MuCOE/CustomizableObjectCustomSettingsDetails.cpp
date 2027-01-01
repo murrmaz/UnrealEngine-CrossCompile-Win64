@@ -9,6 +9,7 @@
 #include "IDetailsView.h"
 #include "PropertyCustomizationHelpers.h"
 #include "SCustomizableObjectEditorViewport.h"
+#include "SkeletalMeshEngineData.h"
 #include "SMutableScrubPanel.h"
 #include "Animation/DebugSkelMeshComponent.h"
 #include "MuCO/CustomizableObject.h"
@@ -82,7 +83,7 @@ void FCustomizableObjectCustomSettingsDetails::CustomizeDetails(IDetailLayoutBui
 						continue;
 					}
 
-					if (USkeleton* Skeleton = SkeletalMeshAsset->GetSkeleton())
+					if (USkeleton* Skeleton = SkeletalMeshAsset->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())
 					{
 						return !Skeleton->IsCompatibleForEditor(InAssetData);
 					}

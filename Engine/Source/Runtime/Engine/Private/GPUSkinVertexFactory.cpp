@@ -22,6 +22,7 @@
 #include "ShaderPlatformCachedIniValue.h"
 #include "Engine/RendererSettings.h"
 #include "Rendering/RenderCommandPipes.h"
+#include "Rendering/SkinBoneInfluencesConsoleVariables.h"
 
 #if INTEL_ISPC
 #include "GPUSkinVertexFactory.ispc.generated.h"
@@ -49,20 +50,6 @@ static TAutoConsoleVariable<int32> CVarGPUSkinLimit2BoneInfluences(
 	TEXT("r.GPUSkin.Limit2BoneInfluences"),
 	0,	
 	TEXT("Whether to use 2 bones influence instead of default 4/8 for GPU skinning. Cannot be changed at runtime."),
-	ECVF_ReadOnly);
-
-static int32 GCVarUnlimitedBoneInfluences = 0;
-static FAutoConsoleVariableRef CVarUnlimitedBoneInfluences(
-	TEXT("r.GPUSkin.UnlimitedBoneInfluences"),
-	GCVarUnlimitedBoneInfluences,
-	TEXT("Whether to use unlimited bone influences instead of default 4/8 for GPU skinning. Cannot be changed at runtime."),
-	ECVF_ReadOnly | ECVF_RenderThreadSafe);
-
-static int32 GCVarUnlimitedBoneInfluencesThreshold = EXTRA_BONE_INFLUENCES;
-static FAutoConsoleVariableRef CVarUnlimitedBoneInfluencesThreshold(
-	TEXT("r.GPUSkin.UnlimitedBoneInfluencesThreshold"),
-	GCVarUnlimitedBoneInfluencesThreshold,
-	TEXT("Unlimited Bone Influences Threshold to use unlimited bone influences buffer if r.GPUSkin.UnlimitedBoneInfluences is enabled. Should be unsigned int. Cannot be changed at runtime."),
 	ECVF_ReadOnly);
 
 static bool GCVarAlwaysUseDeformerForUnlimitedBoneInfluences = false;
@@ -408,24 +395,6 @@ FGPUBaseSkinVertexFactory::FGPUBaseSkinVertexFactory(const FInitializer& Initial
 }
 
 PRAGMA_DISABLE_DEPRECATION_WARNINGS
-int32 FGPUBaseSkinVertexFactory::GetMinimumPerPlatformMaxGPUSkinBonesValue()
-{
-	const bool bUseGlobalMaxGPUSkinBones = (GCVarMaxGPUSkinBones != FGPUBaseSkinVertexFactory::GHardwareMaxGPUSkinBones);
-	//Use the default value in case there is no valid target platform
-	int32 MaxGPUSkinBones = GetDefault<URendererSettings>()->MaxSkinBones.GetValue();
-#if WITH_EDITORONLY_DATA && WITH_EDITOR
-	for (const TPair<FName, int32>& PlatformData : GetDefault<URendererSettings>()->MaxSkinBones.PerPlatform)
-	{
-		MaxGPUSkinBones = FMath::Min(MaxGPUSkinBones, PlatformData.Value);
-	}
-#endif
-	if (bUseGlobalMaxGPUSkinBones)
-	{
-		MaxGPUSkinBones = FMath::Min(MaxGPUSkinBones, GCVarMaxGPUSkinBones);
-	}
-	return MaxGPUSkinBones;
-}
-
 int32 FGPUBaseSkinVertexFactory::GetMaxGPUSkinBones(const ITargetPlatform* TargetPlatform /*= nullptr*/)
 {
 	const bool bUseGlobalMaxGPUSkinBones = (GCVarMaxGPUSkinBones != FGPUBaseSkinVertexFactory::GHardwareMaxGPUSkinBones);
@@ -480,61 +449,39 @@ int32 FGPUBaseSkinVertexFactory::GetMaxGPUSkinBones(const ITargetPlatform* Targe
 }
 PRAGMA_ENABLE_DEPRECATION_WARNINGS
 
-bool FGPUBaseSkinVertexFactory::UseUnlimitedBoneInfluences(uint32 MaxBoneInfluences, const ITargetPlatform* TargetPlatform)
+static FUnlimitedBoneInfluencesSettings GetUnlimitedBoneInfluencesSettings(const ITargetPlatform* TargetPlatform)
 {
-	if (!GetUnlimitedBoneInfluences(TargetPlatform))
-	{
-		return false;
-	}
-
-	uint32 UnlimitedBoneInfluencesThreshold = (uint32)GCVarUnlimitedBoneInfluencesThreshold;
+	FUnlimitedBoneInfluencesSettings Settings = FUnlimitedBoneInfluencesSettings::GetForRunningProcess();
 
 #if ALLOW_OTHER_PLATFORM_CONFIG
-	if (TargetPlatform)
+	if (TargetPlatform && TargetPlatform != GetTargetPlatformManagerRef().GetRunningTargetPlatform())
 	{
-		const ITargetPlatform* RunningPlatform = GetTargetPlatformManagerRef().GetRunningTargetPlatform();
-		const bool bIsRunningPlatform = RunningPlatform == TargetPlatform;
-		if (bIsRunningPlatform)
+		const FString IniPlatformName = TargetPlatform->IniPlatformName();
+		if (TSharedPtr<IConsoleVariable> Enabled = UE::SkinBoneInfluences::Private::CVarUnlimitedBoneInfluences->GetPlatformValueVariable(*IniPlatformName))
 		{
-			UnlimitedBoneInfluencesThreshold = CVarUnlimitedBoneInfluencesThreshold->GetInt();
+			Settings.bEnabled = Enabled->GetBool();
 		}
-		else
+		if (Settings.bEnabled) // the threshold is not used otherwise
 		{
-			TSharedPtr<IConsoleVariable> VariablePtr = CVarUnlimitedBoneInfluencesThreshold->GetPlatformValueVariable(*TargetPlatform->IniPlatformName());
-			if (VariablePtr.IsValid())
+			if (TSharedPtr<IConsoleVariable> Threshold = UE::SkinBoneInfluences::Private::CVarUnlimitedBoneInfluencesThreshold->GetPlatformValueVariable(*IniPlatformName))
 			{
-				UnlimitedBoneInfluencesThreshold = (uint32)VariablePtr->GetInt();
+				Settings.Threshold = (uint32)Threshold->GetInt();
 			}
 		}
 	}
 #endif
-	
-	return MaxBoneInfluences > UnlimitedBoneInfluencesThreshold;
+
+	return Settings;
+}
+
+bool FGPUBaseSkinVertexFactory::UseUnlimitedBoneInfluences(uint32 MaxBoneInfluences, const ITargetPlatform* TargetPlatform)
+{
+	return GetUnlimitedBoneInfluencesSettings(TargetPlatform).UsesUnlimitedBoneInfluences(MaxBoneInfluences);
 }
 
 bool FGPUBaseSkinVertexFactory::GetUnlimitedBoneInfluences(const ITargetPlatform* TargetPlatform)
 {
-#if ALLOW_OTHER_PLATFORM_CONFIG
-	if (TargetPlatform)
-	{
-		const ITargetPlatform* RunningPlatform = GetTargetPlatformManagerRef().GetRunningTargetPlatform();
-		const bool bIsRunningPlatform = RunningPlatform == TargetPlatform;
-		if (bIsRunningPlatform)
-		{
-			return CVarUnlimitedBoneInfluences->GetBool();
-		}
-		else
-		{
-			TSharedPtr<IConsoleVariable> VariablePtr = CVarUnlimitedBoneInfluences->GetPlatformValueVariable(*TargetPlatform->IniPlatformName());
-			if (VariablePtr.IsValid())
-			{
-				return VariablePtr->GetBool();
-			}
-		}
-	}
-#endif
-	
-	return (GCVarUnlimitedBoneInfluences!=0);
+	return GetUnlimitedBoneInfluencesSettings(TargetPlatform).bEnabled;
 }
 
 int32 FGPUBaseSkinVertexFactory::GetBoneInfluenceLimitForAsset(int32 AssetProvidedLimit, const ITargetPlatform* TargetPlatform /*= nullptr*/)
@@ -1255,7 +1202,8 @@ void FGPUBaseSkinAPEXClothVertexFactory::ClothShaderType::UpdateClothSimulationD
 	SetCurrentRevisionNumber(RevisionNumber);
 	FVertexBufferAndSRV* CurrentClothBuffer = &GetClothBufferForWriting();
 
-	NumSimulVerts = FMath::Min(NumSimulVerts, (uint32)MAX_APEXCLOTH_VERTICES_FOR_VB);
+	constexpr uint32 MaxSimulVerts = 65536;
+	NumSimulVerts = FMath::Min(NumSimulVerts, MaxSimulVerts);
 
 	uint32 VectorArraySize = NumSimulVerts * sizeof(float) * 6;
 	if (bSupportNoOverwrite || CurrentClothBuffer->Size != GClothBufferPool.PooledSizeForCreationArguments(VectorArraySize))

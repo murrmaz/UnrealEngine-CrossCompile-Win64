@@ -9,7 +9,7 @@
 #include "EditorFramework/AssetImportData.h"
 #include "Engine/CollisionProfile.h"
 #include "Engine/StaticMesh.h"
-#include "Engine/StaticMeshBuildEditorEvents.h"
+#include "Engine/StaticMeshDerivedDataEvents.h"
 #include "Engine/StaticMeshExtension.h"
 #include "Engine/StaticMeshRenderResources.h"
 #include "HAL/PlatformProcess.h"
@@ -789,7 +789,7 @@ bool FStaticMeshExtensionCookedCookerCollisionTest::RunTest(const FString& Param
 /**
  * Every static mesh has an IStaticMeshRenderResources, which RenderScene implements in its partial of UStaticMesh: it makes and releases
  * the vertex factories and Nanite resources when the render data initializes and releases its resources, and frees the vertex factories.
- * The render data serializes itself, and the Engine render data code resolves the section info.
+ * The render data serializes itself, and the mesh's derived data partial resolves the section info.
  */
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStaticMeshRenderResourcesTest, "Editor.Meshes.StaticMesh.RenderResources", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
@@ -827,7 +827,7 @@ bool FStaticMeshRenderResourcesTest::RunTest(const FString& Parameters)
 	UTEST_TRUE(TEXT("The render data has a LOD"), RenderData->LODResources.Num() > 0);
 	const float ScreenSize = RenderData->ScreenSize[0].Default;
 	RenderData->ScreenSize[0].Default = -1.0f;
-	IStaticMeshBuildEditorEvents::Get(StaticMesh).ResolveSectionInfo(*RenderData);
+	IStaticMeshDerivedDataEvents::Get(StaticMesh).ResolveSectionInfo(*RenderData);
 	UTEST_EQUAL(TEXT("ResolveSectionInfo: the first LOD's screen size is set again"), RenderData->ScreenSize[0].Default, ScreenSize);
 
 	// Release and init

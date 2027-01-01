@@ -154,6 +154,7 @@
 #include "Nodes/CONodeTransformInMesh.h"
 #include "Nodes/CONodeSwitch.h"
 #include "UObject/Class.h"
+#include "UObject/UObjectIterator.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/SMutablePinTypeSelector.h"
 

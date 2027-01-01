@@ -23,10 +23,13 @@
 #include "Materials/Translation/MaterialTranslator.h"
 #include "Misc/OutputDevice.h"
 #include "Misc/ScopeLock.h"
+#include "RenderCooker/TextureBuildData.h"
 #include "RenderCookerTestShaders.h"
+#include "RenderUtils.h"
 #include "RHIStrings.h"
 #include "TestHarness.h"
 #include "UObject/Package.h"
+#include "UObject/StrongObjectPtr.h"
 #include "UObject/UObjectHash.h"
 
 namespace UE::Cook::Tests::MaterialTextureCook
@@ -257,6 +260,57 @@ TEST_CASE("RenderCooker::MaterialTextureCook::A texture expression saved with th
 	Host.GetCookedCacheMaterialResources(*Loaded, Resources);
 	CHECK_FALSE(Resources.IsEmpty());
 	Host.Material_ClearAllCachedCookedPlatformData(*Loaded);
+}
+
+// Virtual textures share a stack only if their source images have the same aspect ratio. Catches a translation that reads no
+// source size in this process, and so puts textures of different shapes in one stack.
+TEST_CASE("RenderCooker::MaterialTextureCook::Virtual textures share a stack only with the same aspect ratio", "[RenderCooker][Materials]")
+{
+	REQUIRE(GetTestTargetPlatform());
+	const TArray<FName> Formats = GetTestShaderFormats();
+	REQUIRE_FALSE(Formats.IsEmpty());
+	const EShaderPlatform Platform = ShaderFormatToLegacyShaderPlatform(Formats[0]);
+	REQUIRE(UseVirtualTexturing(Platform));
+
+	const auto CountLookups = [Platform](FIntPoint FirstSize, FIntPoint SecondSize)
+	{
+		const TStrongObjectPtr<UMaterial> Material(NewObject<UMaterial>(GetTransientPackage()));
+		UMaterialEditorOnlyData* EditorOnlyData = Material->GetEditorOnlyData();
+		const auto AddSample = [&Material, EditorOnlyData](FIntPoint Size, FExpressionInput& Input)
+		{
+			UTexture2D* Texture = NewObject<UTexture2D>(Material.Get());
+			Texture->GetPartial<FTextureBuildData>().Source.Init(Size.X, Size.Y, 1, 1, TSF_BGRA8);
+			Texture->SRGB = true;
+			Texture->VirtualTextureStreaming = true;
+			UMaterialExpressionTextureSample* Sample = NewObject<UMaterialExpressionTextureSample>(Material.Get());
+			Sample->Material = Material.Get();
+			Sample->Texture = Texture;
+			Sample->SamplerType = SAMPLERTYPE_VirtualColor;
+			EditorOnlyData->ExpressionCollection.AddExpression(Sample);
+			Input.Connect(0, Sample);
+		};
+		AddSample(FirstSize, EditorOnlyData->BaseColor);
+		AddSample(SecondSize, EditorOnlyData->EmissiveColor);
+		Material->UpdateCachedExpressionData();
+
+		FTranslatedMaterialResource Resource;
+		Resource.SetMaterial(Material.Get(), nullptr, Platform, EMaterialQualityLevel::High);
+		FStaticParameterSet StaticParameters;
+		Resource.GetStaticParameterSet(StaticParameters);
+		FMaterialShaderMapId ShaderMapId;
+		Resource.BuildShaderMapId(ShaderMapId, nullptr);
+		ShaderMapId.bUsingNewHLSLGenerator = true;
+		FMaterialCompilationOutput CompilationOutput;
+		TRefCountPtr<FSharedShaderCompilerEnvironment> MaterialEnvironment;
+		const bool bTranslated = MaterialTranslation::TranslateMaterial(Resource, ShaderMapId, StaticParameters, nullptr, CompilationOutput, MaterialEnvironment);
+		INFO(TCHAR_TO_UTF8(*FString::Join(Resource.GetCompileErrors(), TEXT(" | "))));
+		REQUIRE(bTranslated);
+		return int32(CompilationOutput.EstimatedNumVirtualTextureLookups);
+	};
+
+	// Each stack has one lookup for the pixel stage and one for the compute stage.
+	CHECK(CountLookups(FIntPoint(8, 8), FIntPoint(4, 4)) == 2);
+	CHECK(CountLookups(FIntPoint(8, 8), FIntPoint(8, 4)) == 4);
 }
 
 } // namespace UE::Cook::Tests::MaterialTextureCook

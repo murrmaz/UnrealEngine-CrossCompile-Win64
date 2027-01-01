@@ -2,6 +2,7 @@
 // Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
 
 #include "ChaosDeformableBase/DeformableAssetBase.h"
+#include "Animation/ReferenceSkeletonModifier.h"
 #include "ChaosDeformableBase/DeformableComponentBase.h"
 #include "ChaosDeformableBase/DeformableRenderDataMerge.h"
 #include "ChaosDeformableBase/DeformableSimulationModelBase.h"
@@ -16,7 +17,8 @@
 #include "Modules/ModuleManager.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/SkinnedAssetAsyncCompileUtils.h"
-#include "SkeletalMeshTypes.h"
+#include "SkeletalMeshEngineData.h"
+#include "SkinnedMeshComponentScopes.h"
 #include "UObject/UObjectIterator.h"
 #if WITH_EDITOR
 #include "CoreGlobals.h"
@@ -27,6 +29,7 @@
 #include "ProfilingDebugging/ScopedTimers.h"
 #include "Rendering/SkeletalMeshLODModel.h"
 #include "Rendering/SkeletalMeshModel.h"
+#include "Rendering/SkeletalMeshRenderDataBuild.h"
 #include "Serialization/LargeMemoryReader.h"
 #include "Serialization/LargeMemoryWriter.h"
 #include "SkinnedAssetCompiler.h"
@@ -40,6 +43,7 @@
 #include "Misc/App.h"
 #include "ProfilingDebugging/ResourceSize.h"
 #include "Rendering/SkeletalMeshRenderData.h"
+#include "Rendering/SkeletalMeshRenderDataInputs.h"
 #include "RenderingAvailable.h"
 #include "UObject/FortniteMainBranchObjectVersion.h"
 #include "UObject/UObjectGlobals.h"
@@ -265,7 +269,7 @@ void UChaosDeformableAssetBase::OnPropertyChanged(const bool bReregisterComponen
 		{
 			if (Component->GetSkeletalMeshAsset())
 			{
-				for (const TObjectPtr<UClothingAssetBase>& ClothingAsset : Component->GetSkeletalMeshAsset()->GetMeshClothingAssets())
+				for (const TObjectPtr<UClothingAssetBase>& ClothingAsset : Component->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetMeshClothingAssets())
 				{
 					if (const UDeformableSKMClothingAssetBase* const SKMClothingAsset = Cast<UDeformableSKMClothingAssetBase>(ClothingAsset))
 					{
@@ -415,7 +419,7 @@ bool UChaosDeformableAssetBase::SerializeCookedRenderData(FArchive& Ar)
 	if (Ar.IsLoading())
 	{
 		SetResourceForRendering(MakeUnique<FSkeletalMeshRenderData>());
-		GetResourceForRendering()->Serialize(Ar, this);
+		UE::SkeletalMeshRenderData::Serialize(*GetResourceForRendering(), Ar, *this);
 		PostSerializeCookedRenderData();
 #if WITH_EDITOR
 		EstablishCookedHeadKey();
@@ -431,14 +435,14 @@ bool UChaosDeformableAssetBase::SerializeCookedRenderData(FArchive& Ar)
 		{
 			return false;  // SetError already called inside GetSerializeRenderData
 		}
-		LocalRenderData->Serialize(Ar, this);
+		UE::SkeletalMeshRenderData::Serialize(*LocalRenderData, Ar, *this);
 #else
-		GetResourceForRendering()->Serialize(Ar, this);
+		UE::SkeletalMeshRenderData::Serialize(*GetResourceForRendering(), Ar, *this);
 #endif
 	}
 	else if (FSkeletalMeshRenderData* const RenderData = GetResourceForRendering())
 	{
-		RenderData->Serialize(Ar, this);
+		UE::SkeletalMeshRenderData::Serialize(*RenderData, Ar, *this);
 	}
 	return true;
 }
@@ -669,7 +673,7 @@ void UChaosDeformableAssetBase::InitResources()
 
 	if (SkeletalMeshRenderData.IsValid())
 	{
-		SkeletalMeshRenderData->InitResources(GetHasVertexColors(), this);
+		UE::SkeletalMeshRenderData::InitResources(*SkeletalMeshRenderData, GetHasVertexColors(), *this);
 	}
 }
 
@@ -700,7 +704,7 @@ void UChaosDeformableAssetBase::ReleaseResources()
 			FlushRenderingCommands();
 		}
 
-		SkeletalMeshRenderData->ReleaseResources();
+		UE::SkeletalMeshRenderData::ReleaseResources(*SkeletalMeshRenderData);
 
 		// Insert a fence to signal when these commands completed
 		ReleaseResourcesFence.BeginFence();
@@ -946,7 +950,7 @@ void UChaosDeformableAssetBase::CacheDerivedData(FSkinnedAssetCompilationContext
 	{
 		SetResourceForRendering(MakeUnique<FSkeletalMeshRenderData>());
 		FLargeMemoryReader Ar(static_cast<const uint8*>(DerivedData.GetData()), int64(DerivedData.GetSize()), ELargeMemoryReaderFlags::Persistent);
-		GetResourceForRendering()->Serialize(Ar, this);
+		UE::SkeletalMeshRenderData::Serialize(*GetResourceForRendering(), Ar, *this);
 		GetResourceForRendering()->DerivedDataKey = Key;
 		UE_LOGF(LogChaosDeformableBase, Display,
 			"[%ls] DDC hit: loaded %" INT64_FMT " bytes for [%ls] in %.1f ms (key=%ls).",
@@ -1046,10 +1050,10 @@ void UChaosDeformableAssetBase::StoreDerivedData()
 	double StoreSeconds = 0.0;
 	{
 		FScopedDurationTimer Timer(StoreSeconds);
-		// FLargeMemoryWriter matches FSkeletalMeshRenderData::Cache's archive choice, which is the
-		// engine's standard pattern for routing FSkeletalMeshRenderData::Serialize bytes through DDC.
+		// FLargeMemoryWriter matches UE::SkeletalMeshRenderData::Cache's archive choice, which is the
+		// engine's standard pattern for routing UE::SkeletalMeshRenderData::Serialize bytes through DDC.
 		FLargeMemoryWriter Ar(0, /*bIsPersistent=*/true);
-		GetResourceForRendering()->Serialize(Ar, this);
+		UE::SkeletalMeshRenderData::Serialize(*GetResourceForRendering(), Ar, *this);
 		DerivedDataSize = Ar.TotalSize();
 		using namespace UE::DerivedData;
 		FRequestOwner AsyncOwner(EPriority::Normal);
@@ -1065,7 +1069,7 @@ void UChaosDeformableAssetBase::StoreDerivedData()
 		StoreSeconds * 1000.0, *FormatDDCKeyTail(Key));
 }
 
-void UChaosDeformableAssetBase::BuildLODModel(FSkeletalMeshRenderData& RenderData, const ITargetPlatform* TargetPlatform, int32 LODIndex)
+bool UChaosDeformableAssetBase::BuildLODModel(FSkeletalMeshRenderData& RenderData, const ITargetPlatform* TargetPlatform, int32 LODIndex)
 {
 	UE_LOGF(LogChaosDeformableBase, Verbose,
 		"[%ls] BuildLODModel: LOD %d for [%ls].",
@@ -1080,6 +1084,7 @@ void UChaosDeformableAssetBase::BuildLODModel(FSkeletalMeshRenderData& RenderDat
 		GetImportedModel()->LODModels[LODIndex],
 		SourceRenderData->LODRenderData[LODIndex],
 		TargetPlatform);
+	return true;
 }
 
 void UChaosDeformableAssetBase::PrepareMeshModel()
@@ -1173,7 +1178,7 @@ FSkeletalMeshRenderData& UChaosDeformableAssetBase::GetPlatformSkeletalMeshRende
 			double CacheSeconds = 0.0;
 			{
 				FScopedDurationTimer Timer(CacheSeconds);
-				PlatformRenderData->Cache(TargetPlatform, this, &Context);
+				UE::SkeletalMeshRenderData::Cache(*PlatformRenderData, TargetPlatform, this, &Context);
 			}
 
 			check(PlatformRenderData->DerivedDataKey == PlatformDerivedDataKey);

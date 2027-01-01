@@ -17,6 +17,7 @@
 #include "Module/AnimNextModuleInstance.h"
 #include "Module/SystemReference.h"
 #include "RigVMFunctions/Animation/RigVMFunction_GetDeltaTime.h"
+#include "SkeletalMeshEngineData.h"
 #include "UAF/AnimNodes/UAFScalePlayRateNode.h"
 #include "UAFTestsUtilities.h"
 #include "Variables/UAFInputVariableContext.h"
@@ -57,7 +58,7 @@ namespace UE::UAF::Tests::ClockDeltaTime
 
 		const FUAFPropertyBinding Binding = UAFTestsUtilities::MakeSystemFunctionBinding(System, DeltaFunctionName);
 		TInstancedStruct<FUAFAnimNodeDesc> Tree = MakeModifyCurveDesc(FName(CurveName), Unwritten, &Binding,
-			MakeSequencePlayerDesc(MakeTestSequence(SkeletalMesh->GetSkeleton())));
+			MakeSequencePlayerDesc(MakeTestSequence(SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())));
 		if (InPlayRate.IsSet())
 		{
 			TInstancedStruct<FUAFAnimNodeDesc> ScalePlayRate;

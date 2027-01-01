@@ -31,6 +31,8 @@ static class UhtCodeGeneratorPartial
 					// Members of an exported struct can't be exported themselves (C2487)
 					builder.Append('\t').Append(partial.IsRequiredApi ? "" : module.Api).Append("static int32 PartialOffset; \\\r\n");
 				}
+				// GetPartial checks the object it's called on against this. An overriding partial hides the one of the partial it overrides
+				builder.Append("\tusing UhtOwnerType = ").Append(partial.OwnerClassName).Append("; \\\r\n");
 				// CA_ASSUME keeps the static analyzer from reporting the offset arithmetic as core.NullPointerArithm on paths where it
 				// failed to prove the caller's pointer valid. Calling a member on null is undefined anyway. The local avoids clang's
 				// -Wundefined-bool-conversion on a direct test of this.

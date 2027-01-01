@@ -12,7 +12,7 @@
 #include "UObject/Package.h"
 
 #if WITH_EDITOR
-#include "Engine/StaticMeshBuildEditorEvents.h"
+#include "Engine/StaticMeshDerivedDataEvents.h"
 #endif
 
 /*------------------------------------------------------------------------------
@@ -151,7 +151,7 @@ void FStaticMeshRenderData::InitResources(UStaticMesh* Owner)
 	// Cooked packages don't need this and don't want any LOD screen size changes that it applies.
 	if (Owner && !Owner->GetPackage()->HasAnyPackageFlags(PKG_FilterEditorOnly))
 	{
-		IStaticMeshBuildEditorEvents::Get(Owner).ResolveSectionInfo(*this);
+		IStaticMeshDerivedDataEvents::Get(Owner).ResolveSectionInfo(*this);
 	}
 #endif // #if WITH_EDITOR
 

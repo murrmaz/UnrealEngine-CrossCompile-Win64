@@ -25,7 +25,6 @@ class AActor;
 class UThumbnailInfo;
 class FText;
 struct FFolder;
-class FSkeletalMeshImportData;
 class FCompilerResultsLog;
 struct IHLODCreationFilter;
 struct FHierarchicalLODBuilder;
@@ -41,9 +40,6 @@ class IEditorMiscProvider
 {
 public:
 	virtual ~IEditorMiscProvider() = default;
-
-	/** SkeletalMeshImportUtils::ProcessImportMeshInfluences(ImportData, SkeletalMeshName). */
-	virtual void ProcessImportMeshInfluences(FSkeletalMeshImportData& ImportData, const FString& SkeletalMeshName) = 0;
 
 	/** FWorldPersistentFolders::GetActorFolder(FFolder(RootObject,FolderPath), World, bAllowCreate). */
 	virtual UActorFolder* GetActorFolder(const FFolder& InFolder, UWorld* InWorld, bool bAllowCreate) = 0;

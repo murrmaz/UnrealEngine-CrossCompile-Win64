@@ -1259,7 +1259,7 @@ bool ULandscapeComponent::IsLandscapeHoleMaterialValid() const
 		HoleMaterial = GetLandscapeMaterial();
 	}
 
-	return HoleMaterial ? HoleMaterial->GetMaterial()->GetPartial<FMaterialBuildEngineData>().HasAnyExpressionsInMaterialAndFunctionsOfType<UMaterialExpressionLandscapeVisibilityMask>() : false;
+	return HoleMaterial ? HoleMaterial->GetMaterial()->GetPartial<FMaterialBuildData>().HasAnyExpressionsInMaterialAndFunctionsOfType<UMaterialExpressionLandscapeVisibilityMask>() : false;
 }
 
 bool ULandscapeComponent::ComponentHasVisibilityPainted() const

@@ -860,14 +860,11 @@ static class UhtCodeGeneratorClass
 				}
 			}
 
-			// Only generate GetPartial<>() if parent is not partial (i.e., this is the first partial class in the hierarchy)
-			if (classObj.ClassFlags.HasAnyFlags(EClassFlags.Partial) && (classObj.SuperClass == null || !classObj.SuperClass.ClassFlags.HasAnyFlags(EClassFlags.Partial)))
+			// Every class that can have partials gets its own GetPartial<>(), since the one it would inherit rejects the partials that extend this class.
+			// The flag is inherited, so this includes derived classes that don't specify Partial themselves
+			if (classObj.ClassFlags.HasAnyFlags(EClassFlags.Partial))
 			{
-				// The analyzer can reach these with a null this from callers whose null checks it does not tie to the pointer (TObjectPtr, ensure-guarded getters),
-				// and reports the offset arithmetic as core.NullPointerArithm. Calling a member on null is undefined anyway, so tell it this is valid.
-				// The local avoids clang's -Wundefined-bool-conversion on a direct test of this.
-				builder.Append("\ttemplate<typename T> T& GetPartial() { const void* UhtThis = this; CA_ASSUME(UhtThis); return *reinterpret_cast<T*>((uint8*)this + T::PartialOffset); } \\\r\n");
-				builder.Append("\ttemplate<typename T> const T& GetPartial() const { const void* UhtThis = this; CA_ASSUME(UhtThis); return *reinterpret_cast<const T*>((const uint8*)this + T::PartialOffset); } \\\r\n");
+				builder.Append("\tDECLARE_GET_PARTIAL() \\\r\n");
 			}
 
 			return builder;

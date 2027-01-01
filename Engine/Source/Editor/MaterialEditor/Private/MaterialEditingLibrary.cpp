@@ -10,6 +10,8 @@
 #include "Materials/MaterialExpressionEditorFunctions.h"
 #include "Materials/MaterialExpressionGraphData.h"
 #include "Materials/MaterialFunctionBuildData.h"
+#include "Materials/MaterialFunctionInterfaceEditorFunctions.h"
+#include "Materials/MaterialFunctionInterfaceUtils.h"
 #include "Materials/MaterialInstanceConstantBuildData.h"
 #include "Materials/MaterialInterfaceEngineData.h"
 #include "MaterialShared.h"
@@ -26,6 +28,7 @@
 #include "Materials/MaterialInstanceConstant.h"
 #include "Materials/MaterialInstanceEngineData.h"
 #include "Materials/MaterialFunctionInstance.h"
+#include "Materials/MaterialFunctionInstanceBuildData.h"
 #include "Materials/MaterialExpressionTextureBase.h"
 #include "Materials/MaterialExpressionCollectionParameter.h"
 #include "Materials/MaterialExpressionCollectionTransform.h"
@@ -261,7 +264,7 @@ namespace MaterialEditingLibraryImpl
 			TArray< FFunctionExpressionInput > Inputs;
 			TArray< FFunctionExpressionOutput > Outputs;
 			
-			MaterialFunction->GetInputsAndOutputs( Inputs, Outputs );
+			MaterialFunction->GetPartial<FMaterialFunctionInterfaceEditorFunctions>().GetInputsAndOutputs( Inputs, Outputs );
 
 			int32 InputIndex = 0;
 
@@ -402,7 +405,7 @@ namespace MaterialEditingLibraryImpl
 			if (UMaterialFunctionInterface* ChangedFunction = Cast<UMaterialFunctionInterface>(ChangedAsset))
 			{
 				TArray<UMaterialFunctionInterface*> DependentFunctions;
-				EditedFunction->GetDependentFunctions(DependentFunctions);
+				UE::MaterialBuild::GetDependentFunctions(*EditedFunction, DependentFunctions);
 				return DependentFunctions.Contains(ChangedFunction);
 			}
 		}
@@ -1773,11 +1776,11 @@ void UMaterialEditingLibrary::UpdateMaterialFunctionInternal(FMaterialUpdateCont
 			UMaterialFunctionInstance* FunctionInstance = *It;
 
 			TArray<UMaterialFunctionInterface*> Functions;
-			FunctionInstance->GetDependentFunctions(Functions);
+			UE::MaterialBuild::GetDependentFunctions(*FunctionInstance, Functions);
 			if (Functions.Contains(MaterialFunction))
 			{
 				CancelPendingMaterialCachesForEdit(*FunctionInstance);
-				FunctionInstance->UpdateParameterSet();
+				FunctionInstance->GetPartial<FMaterialFunctionInstanceBuildData>().UpdateParameterSet();
 				FunctionInstance->ForceRecompileForRendering(UpdateContext, PreviewMaterial);
 
 				// ForceRecompileForRendering will update StateId, so need to mark the package as dirty
@@ -2002,7 +2005,7 @@ bool UMaterialEditingLibrary::ClearMaterialInstanceStashedFinalOverrides(UMateri
 
 bool UMaterialEditingLibrary::ClearMaterialFunctionInstanceStashedFinalOverrides(UMaterialFunctionInstance* InFunctionInstance)
 {
-	if (!InFunctionInstance || !InFunctionInstance->ClearStashedStaticPermutationOverrides())
+	if (!InFunctionInstance || !InFunctionInstance->GetPartial<FMaterialFunctionInstanceBuildData>().ClearStashedStaticPermutationOverrides())
 	{
 		return false;
 	}
@@ -3115,7 +3118,7 @@ UMaterialExpressionMaterialFunctionCall* UMaterialEditingLibrary::CreateMaterial
 
 	// Checked here because SetMaterialFunction reports a circular call with a modal dialog and leaves the node empty.
 	UMaterialFunction* CallingFunction = Cast<UMaterialFunction>(MaterialOrFunction);
-	if (CallingFunction && Function->IsDependent(CallingFunction))
+	if (CallingFunction && Function->GetPartial<FMaterialFunctionInterfaceEditorFunctions>().IsDependent(CallingFunction))
 	{
 		UKismetSystemLibrary::RaiseScriptError(FString::Printf(TEXT("MaterialFunction '%s' cannot call '%s': '%s' is that function, an instance of it, or already calls it, so the call would be circular."), *CallingFunction->GetPathName(), *Function->GetPathName(), *Function->GetPathName()));
 		return nullptr;
@@ -3146,7 +3149,7 @@ TArray<FMaterialFunctionInputInfo> UMaterialEditingLibrary::GetMaterialFunctionI
 
 	TArray<FFunctionExpressionInput> FunctionInputs;
 	TArray<FFunctionExpressionOutput> FunctionOutputs;
-	Function->GetInputsAndOutputs(FunctionInputs, FunctionOutputs);
+	Function->GetPartial<FMaterialFunctionInterfaceEditorFunctions>().GetInputsAndOutputs(FunctionInputs, FunctionOutputs);
 
 	for (const FFunctionExpressionInput& FunctionInput : FunctionInputs)
 	{
@@ -3175,7 +3178,7 @@ TArray<FMaterialFunctionOutputInfo> UMaterialEditingLibrary::GetMaterialFunction
 
 	TArray<FFunctionExpressionInput> FunctionInputs;
 	TArray<FFunctionExpressionOutput> FunctionOutputs;
-	Function->GetInputsAndOutputs(FunctionInputs, FunctionOutputs);
+	Function->GetPartial<FMaterialFunctionInterfaceEditorFunctions>().GetInputsAndOutputs(FunctionInputs, FunctionOutputs);
 
 	for (const FFunctionExpressionOutput& FunctionOutput : FunctionOutputs)
 	{

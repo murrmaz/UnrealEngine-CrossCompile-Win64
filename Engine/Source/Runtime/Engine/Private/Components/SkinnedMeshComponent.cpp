@@ -57,6 +57,8 @@
 #include "Animation/MeshDeformerGeometryReadback.h"
 #include "Misc/DataValidation.h"
 #include "Rendering/SkeletalMeshHalfEdgeBufferAccessor.h"
+#include "Rendering/SkinWeightProfileDefaults.h"
+#include "SkinnedAssetEngineFunctions.h"
 #include "SkinnedMeshComponentHelper.h"
 
 #if UE_WITH_REMOTE_OBJECT_HANDLE
@@ -2218,9 +2220,9 @@ class UPhysicsAsset* USkinnedMeshComponent::GetPhysicsAsset() const
 		return PhysicsAssetOverride;
 	}
 
-	if (GetSkinnedAsset() && GetSkinnedAsset()->GetPhysicsAsset())
+	if (GetSkinnedAsset() && GetSkinnedAsset()->GetPartial<FSkinnedAssetEngineFunctions>().GetPhysicsAsset())
 	{
-		return GetSkinnedAsset()->GetPhysicsAsset();
+		return GetSkinnedAsset()->GetPartial<FSkinnedAssetEngineFunctions>().GetPhysicsAsset();
 	}
 
 	return nullptr;
@@ -3420,7 +3422,7 @@ void USkinnedMeshComponent::UpdateLeaderBoneMap()
 					// Cache bones for any SOCKET bones that are missing in the leader.
 					// We assume that sockets will be potentially called more often, so we
 					// leave out missing BONE transforms here to try to balance memory & performance.
-					for(USkeletalMeshSocket* Socket : GetSkinnedAsset()->GetActiveSocketList())
+					for(USkeletalMeshSocket* Socket : GetSkinnedAsset()->GetPartial<FSkinnedAssetEngineFunctions>().GetActiveSocketList())
 					{
 						int32 BoneIndex = FollowerRefSkeleton.FindBoneIndex(Socket->BoneName);
 						int32 LeaderBoneIndex = LeaderRefSkeleton.FindBoneIndex(Socket->BoneName);
@@ -3517,7 +3519,7 @@ class USkeletalMeshSocket const* USkinnedMeshComponent::GetSocketInfoByName(FNam
 	if(GetSkinnedAsset())
 	{
 		int32 SocketIndex;
-		Socket = GetSkinnedAsset()->FindSocketInfo(OverrideSocketName, OutTransform, OutBoneIndex, SocketIndex);
+		Socket = GetSkinnedAsset()->GetPartial<FSkinnedAssetEngineFunctions>().FindSocketInfo(OverrideSocketName, OutTransform, OutBoneIndex, SocketIndex);
 	}
 	else
 	{
@@ -3545,7 +3547,7 @@ class USkeletalMeshSocket const* USkinnedMeshComponent::GetSocketByName(FName In
 
 	if(GetSkinnedAsset())
 	{
-		Socket = GetSkinnedAsset()->FindSocket(OverrideSocketName);
+		Socket = GetSkinnedAsset()->GetPartial<FSkinnedAssetEngineFunctions>().FindSocket(OverrideSocketName);
 	}
 	else
 	{
@@ -3641,7 +3643,7 @@ FName USkinnedMeshComponent::GetSocketBoneName(FName InSocketName) const
 	const FName OverrideSocketName = OverrideSocket ? *OverrideSocket : InSocketName;
 
 	// First check for a socket
-	USkeletalMeshSocket const* TmpSocket = GetSkinnedAsset()->FindSocket(OverrideSocketName);
+	USkeletalMeshSocket const* TmpSocket = GetSkinnedAsset()->GetPartial<FSkinnedAssetEngineFunctions>().FindSocket(OverrideSocketName);
 	if( TmpSocket )
 	{
 		return TmpSocket->BoneName;
@@ -3778,7 +3780,7 @@ bool USkinnedMeshComponent::HasAnySockets() const
 {
 	return (GetSkinnedAsset() != nullptr) && (
 #if WITH_EDITOR
-		(GetSkinnedAsset()->GetActiveSocketList().Num() > 0) ||
+		(GetSkinnedAsset()->GetPartial<FSkinnedAssetEngineFunctions>().GetActiveSocketList().Num() > 0) ||
 #endif
 		(GetSkinnedAsset()->GetRefSkeleton().GetNum() > 0));
 }
@@ -3788,7 +3790,7 @@ void USkinnedMeshComponent::QuerySupportedSockets(TArray<FComponentSocketDescrip
 	if (GetSkinnedAsset() != nullptr)
 	{
 		// Grab all the mesh and skeleton sockets
-		const TArray<USkeletalMeshSocket*> AllSockets = GetSkinnedAsset()->GetActiveSocketList();
+		const TArray<USkeletalMeshSocket*> AllSockets = GetSkinnedAsset()->GetPartial<FSkinnedAssetEngineFunctions>().GetActiveSocketList();
 
 		for (int32 SocketIdx = 0; SocketIdx < AllSockets.Num(); ++SocketIdx)
 		{
@@ -6076,7 +6078,7 @@ void USkinnedMeshComponent::GetSocketRequiredBones(const USkinnedAsset* SkinnedA
 	check(SkinnedAsset != nullptr);
 
 	TArray<FBoneIndexType> ForceAnimatedSocketBones;
-	const TArray<USkeletalMeshSocket*> ActiveSocketList = SkinnedAsset->GetActiveSocketList();
+	const TArray<USkeletalMeshSocket*> ActiveSocketList = SkinnedAsset->GetPartial<FSkinnedAssetEngineFunctions>().GetActiveSocketList();
 	ForceAnimatedSocketBones.Reserve(ActiveSocketList.Num());
 	for (const USkeletalMeshSocket* Socket : ActiveSocketList)
 	{

@@ -21,6 +21,7 @@
 #include "ScopedTransaction.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "ContentBrowserModule.h"
 #include "IContentBrowserSingleton.h"
 #include "AssetRegistry/AssetRegistryModule.h"
@@ -279,7 +280,7 @@ namespace UE::AnimGenOffline
 
 							const USkeletalMesh* GenerationMesh = FAnimGenOfflineEditorHelpers::GetGenerationSkeletalMesh(*Section);
 							const FText GenerationMeshName = GenerationMesh ? FText::FromName(GenerationMesh->GetFName()) : UnknownText;
-							const USkeleton* GenerationSkeleton = GenerationMesh ? GenerationMesh->GetSkeleton() : nullptr;
+							const USkeleton* GenerationSkeleton = GenerationMesh ? GenerationMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr;
 							const FText GenerationSkeletonName = GenerationSkeleton
 								? FText::FromName(GenerationSkeleton->GetFName())
 								: UnknownText;
@@ -465,7 +466,7 @@ namespace UE::AnimGenOffline
 			const USkeletalMeshComponent* SkelMeshComponent = FAnimGenOfflineEditorHelpers::FindSkeletalMeshComponent(GeneratorSection,
 				*PinnedSequencer);
 			Skeleton = SkelMeshComponent && SkelMeshComponent->GetSkeletalMeshAsset()
-				? SkelMeshComponent->GetSkeletalMeshAsset()->GetSkeleton()
+				? SkelMeshComponent->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()
 				: nullptr;
 		}
 

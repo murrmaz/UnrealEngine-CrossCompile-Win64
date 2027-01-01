@@ -11,7 +11,9 @@
 #include "StaticToSkeletalMeshConverter.h"
 #include "UObject/Package.h"
 #include "UObject/UObjectGlobals.h"
+#include "UObject/UObjectIterator.h"
 #include "SkeletalMeshAttributes.h"
+#include "SkeletalMeshEngineData.h"
 #include "Rendering/SkeletalMeshModel.h"
 #include "Components/SkeletalMeshComponent.h"
 
@@ -71,8 +73,9 @@ UE::AssetUtils::ECreateSkeletalMeshResult UE::AssetUtils::CreateSkeletalMeshAsse
 		NewSkeletalMesh->SetNumSourceModels(0);
 		NewSkeletalMesh->GetMaterials().Empty();
 		NewSkeletalMesh->GetRefSkeleton().Empty();
-		NewSkeletalMesh->SetSkeleton(nullptr);
-		NewSkeletalMesh->SetPhysicsAsset(nullptr);
+		FSkeletalMeshEngineData& MeshEngineData = NewSkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
+		MeshEngineData.SetSkeleton(nullptr);
+		MeshEngineData.SetPhysicsAsset(nullptr);
 
 		NewSkeletalMesh->ReleaseResources();
 		NewSkeletalMesh->InvalidateDeriveDataCacheGUID();
@@ -173,7 +176,7 @@ UE::AssetUtils::ECreateSkeletalMeshResult UE::AssetUtils::CreateSkeletalMeshAsse
 
 	// Update the skeletal mesh and the skeleton so that their ref skeletons are in sync and the skeleton's preview mesh
 	// is the one we just created.
-	NewSkeletalMesh->SetSkeleton(Options.Skeleton);
+	NewSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Options.Skeleton);
 	Options.Skeleton->MergeAllBonesToBoneTree(NewSkeletalMesh);
 	if (!Options.Skeleton->GetPreviewMesh())
 	{

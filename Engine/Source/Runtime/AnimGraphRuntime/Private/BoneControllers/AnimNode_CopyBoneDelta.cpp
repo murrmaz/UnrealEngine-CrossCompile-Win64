@@ -42,8 +42,8 @@ void FAnimNode_CopyBoneDelta::EvaluateSkeletalControl_AnyThread(FComponentSpaceP
 	ANIM_MT_SCOPE_CYCLE_COUNTER_VERBOSE(CopyBoneDelta, !IsInGameThread());
 
 	const FBoneContainer& BoneContainer = Output.Pose.GetPose().GetBoneContainer();
-	FCompactPoseBoneIndex SourceBoneIndex = SourceBone.GetCompactPoseIndex(BoneContainer);
-	FCompactPoseBoneIndex TargetBoneIndex = TargetBone.GetCompactPoseIndex(BoneContainer);
+	FCompactPoseBoneIndex SourceBoneIndex = BoneContainer.GetCompactPoseIndexFromBoneReference(SourceBone);
+	FCompactPoseBoneIndex TargetBoneIndex = BoneContainer.GetCompactPoseIndexFromBoneReference(TargetBone);
 
 	FTransform SourceTM = Output.Pose.GetComponentSpaceTransform(SourceBoneIndex);
 	FTransform TargetTM = Output.Pose.GetComponentSpaceTransform(TargetBoneIndex);
@@ -53,7 +53,7 @@ void FAnimNode_CopyBoneDelta::EvaluateSkeletalControl_AnyThread(FComponentSpaceP
 	FAnimationRuntime::ConvertCSTransformToBoneSpace(Output.AnimInstanceProxy->GetComponentTransform(), Output.Pose, TargetTM, TargetBoneIndex, BCS_ParentBoneSpace);
 
 	// Ref pose transform
-	FTransform RefLSTransform = BoneContainer.GetReferenceSkeleton().GetRefBonePose()[SourceBone.GetMeshPoseIndex(BoneContainer).GetInt()];
+	FTransform RefLSTransform = BoneContainer.GetReferenceSkeleton().GetRefBonePose()[BoneContainer.GetMeshPoseIndexFromBoneReference(SourceBone).GetInt()];
 
 	// Get transform relative to ref pose
 	SourceTM.SetToRelativeTransform(RefLSTransform);
@@ -107,13 +107,13 @@ void FAnimNode_CopyBoneDelta::EvaluateSkeletalControl_AnyThread(FComponentSpaceP
 
 bool FAnimNode_CopyBoneDelta::IsValidToEvaluate(const USkeleton* Skeleton, const FBoneContainer& RequiredBones)
 {
-	return (TargetBone.IsValidToEvaluate(RequiredBones) && (TargetBone == SourceBone || SourceBone.IsValidToEvaluate(RequiredBones)));
+	return (RequiredBones.ContainsBoneReference(TargetBone) && (TargetBone == SourceBone || RequiredBones.ContainsBoneReference(SourceBone)));
 }
 
 void FAnimNode_CopyBoneDelta::InitializeBoneReferences(const FBoneContainer& RequiredBones)
 {
 	DECLARE_SCOPE_HIERARCHICAL_COUNTER_ANIMNODE(InitializeBoneReferences)
-	SourceBone.Initialize(RequiredBones);
-	TargetBone.Initialize(RequiredBones);
+	RequiredBones.InitializeBoneReference(SourceBone);
+	RequiredBones.InitializeBoneReference(TargetBone);
 }
 

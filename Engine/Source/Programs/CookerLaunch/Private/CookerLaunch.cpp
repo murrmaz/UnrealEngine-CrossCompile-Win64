@@ -11,6 +11,7 @@
 #include "Cooker/CookRunner.h"
 #include "Cooker/DefaultCookHost.h"
 #include "Cooker/PackageDigest.h"
+#include "DerivedDataBuild.h"
 #include "DerivedDataCache.h"
 #include "Interfaces/ITargetPlatformManagerModule.h"
 #include "Logging/StructuredLog.h"
@@ -148,6 +149,12 @@ INT32_MAIN_INT32_ARGC_TCHAR_ARGV()
 	UE::EditorDomain::IPackageDigestCache::SetDefault();
 
 	FCookerErrorCounter ErrorCounter;
+
+	// Both must be created on the game thread. A CookWorker compiles no global shaders, so without this a texture build on a
+	// worker thread can be the first to ask for them.
+	UE::DerivedData::GetCache();
+	UE::DerivedData::GetBuild();
+
 	UE::Cook::FDefaultCookHost Host;
 	const bool bCooked = Context.HasParam(TEXT("CookWorker"))
 		? UE::Cook::RunCookWorker(Host, Context.CommandLine)

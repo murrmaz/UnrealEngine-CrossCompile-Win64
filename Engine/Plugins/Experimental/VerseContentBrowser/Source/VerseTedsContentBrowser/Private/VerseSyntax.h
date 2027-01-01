@@ -101,15 +101,15 @@ namespace VerseContentBrowser::Syntax
 	{
 		using namespace UE::Editor::DataStorage;
 
-		switch (GetVersePathKind(Storage, Row).GetValueOr(EVersePathKind::Undetermined))
+		switch (GetVersePathKind(Storage, Row).GetValueOr(UE::Editor::DataStorage::EVersePathKind::Undetermined))
 		{
-		case EVersePathKind::Domain:
+		case UE::Editor::DataStorage::EVersePathKind::Domain:
 			return EShownKind::Domain;
-		case EVersePathKind::Module:
+		case UE::Editor::DataStorage::EVersePathKind::Module:
 			return EShownKind::Module;
-		case EVersePathKind::Interface:
+		case UE::Editor::DataStorage::EVersePathKind::Interface:
 			return EShownKind::Interface;
-		case EVersePathKind::Field:
+		case UE::Editor::DataStorage::EVersePathKind::Field:
 			return HasVersePathFlag(Storage, Row, EVersePathFlag::Var).GetValueOr(false) ? EShownKind::Variable : EShownKind::Constant;
 		default:
 			return EShownKind::Class;

@@ -10,6 +10,7 @@
 #include "Module/UAFAbstractSkeletonBindingComponent.h"
 #include "Module/UAFNotifyDispatcherComponent.h"
 #include "Component/AnimNextComponent.h"
+#include "SkeletalMeshEngineData.h"
 #include "UAFLogging.h"
 #include "UAF/AbstractSkeleton/AbstractSkeletonUtils.h"
 #include "UAF/AnimNodeCore/UAFAnimNodeTrace.h"
@@ -190,7 +191,7 @@ FRigUnit_RunAnimNode_v2_Execute()
 		{
 			// Note that the skeletal mesh and skeleton can be null
 			USkeletalMesh* SkeletalMesh = OutputComponent.GetSkeletalMesh();
-			USkeleton* Skeleton = SkeletalMesh != nullptr ? SkeletalMesh->GetSkeleton() : nullptr;
+			USkeleton* Skeleton = SkeletalMesh != nullptr ? SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr;
 
 			if (Skeleton != nullptr)
 			{

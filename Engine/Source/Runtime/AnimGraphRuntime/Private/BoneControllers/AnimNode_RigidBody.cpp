@@ -34,6 +34,7 @@
 #include "PhysicsField/PhysicsFieldComponent.h"
 #include "PhysicsEngine/PhysicsSettings.h"
 #include "ProfilingDebugging/AssetMetadataTrace.h"
+#include "SkeletalMeshEngineData.h"
 #include "Logging/MessageLog.h"
 #include "Logging/LogMacros.h"
 
@@ -457,7 +458,7 @@ void FAnimNode_RigidBody::EvaluateSkeletalControl_AnyThread(FComponentSpacePoseC
 
 		// Remove any scaling from BaseBoneTM if we are intending to apply the bone transform scale to the output pose. This prevents the bone transform scale
 		// being applied to the physics simulation which means that when the scale is applied to the output pose it has not effectivly been applied twice.
-		const FTransform& BaseBoneComponentSpaceTM = Output.Pose.GetComponentSpaceTransform(BaseBoneRef.GetCompactPoseIndex(BoneContainer));
+		const FTransform& BaseBoneComponentSpaceTM = Output.Pose.GetComponentSpaceTransform(BoneContainer.GetCompactPoseIndexFromBoneReference(BaseBoneRef));
 		const FTransform BaseBoneTM(BaseBoneComponentSpaceTM.GetRotation(), BaseBoneComponentSpaceTM.GetTranslation(), bApplyBoneTransformScaleToOutputPose ? FVector(1.0f) : BaseBoneComponentSpaceTM.GetScale3D());
 
 		// Initialize potential new bodies because of LOD change.
@@ -894,7 +895,7 @@ void FAnimNode_RigidBody::InitPhysics(const UAnimInstance* InAnimInstance)
 	const FReferenceSkeleton& SkelMeshRefSkel = SkeletalMeshAsset->GetRefSkeleton();
 	UsePhysicsAsset = UE::Anim::RigidBody::GetPhysicsAssetToBeUsed(InAnimInstance, ToRawPtr(OverridePhysicsAsset), bDefaultToSkeletalMeshPhysicsAsset);
 
-	ensure(SkeletonAsset == SkeletalMeshAsset->GetSkeleton());
+	ensure(SkeletonAsset == SkeletalMeshAsset->GetPartial<FSkeletalMeshEngineData>().GetSkeleton());
 
 	const FSkeletonToMeshLinkup& LinkupTable = SkeletonAsset->FindOrAddMeshLinkupData(SkeletalMeshAsset);
 	const TArray<int32>& MeshToSkeletonBoneIndex = LinkupTable.MeshToSkeletonTable;
@@ -1652,7 +1653,7 @@ void FAnimNode_RigidBody::PostSerialize(const FArchive& Ar)
 
 bool FAnimNode_RigidBody::IsValidToEvaluate(const USkeleton* Skeleton, const FBoneContainer& RequiredBones)
 {
-	return BaseBoneRef.IsValidToEvaluate(RequiredBones);
+	return RequiredBones.ContainsBoneReference(BaseBoneRef);
 }
 
 bool RigidBodyNodeIsPoseScalePropagationEnabledGlobally()

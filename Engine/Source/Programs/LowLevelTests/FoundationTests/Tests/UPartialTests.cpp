@@ -30,6 +30,29 @@
 #define UE_WITH_CONSTINIT_UOBJECT_MAYFAIL_TAG ""
 #endif
 
+namespace UE::PartialTests
+{
+	template<typename ClassType, typename PartialType>
+	concept CCanGetPartial = requires(ClassType& Object) { Object.template GetPartial<PartialType>(); };
+
+	// GetPartial only compiles on an object of the class the partial extends, or of a class derived from it
+	static_assert(CCanGetPartial<UTestPartialObject, FTestObjectPartial>);
+	static_assert(CCanGetPartial<const UDerivedTestPartialObject, FTestObjectPartial>);
+	static_assert(CCanGetPartial<UDerivedDerivedTestPartialObject, FDerivedDerivedObjectPartial>);
+	static_assert(CCanGetPartial<const UDerivedDerivedTestPartialObject, FDerivedDerivedObjectPartial>);
+	static_assert(!CCanGetPartial<UTestPartialObject, FDerivedObjectPartial>);
+	static_assert(!CCanGetPartial<const UTestPartialObject, FDerivedObjectPartial>);
+	static_assert(!CCanGetPartial<UDerivedTestPartialObject, FDerivedDerivedObjectPartial>);
+	static_assert(!CCanGetPartial<UPartialTestObject, FTestObjectPartial>);
+	static_assert(!CCanGetPartial<const UPartialTestObject, FTestObjectPartial>);
+
+	// Partials in another module than the class. The overriding one shares the memory of the one it overrides, but belongs to the derived class
+	static_assert(CCanGetPartial<UCrossModulePartialOwnerObject, FCrossModulePartial>);
+	static_assert(CCanGetPartial<UCrossModuleDerivedPartialOwnerObject, FCrossModuleOwnerModulePartial>);
+	static_assert(CCanGetPartial<UCrossModuleDerivedPartialOwnerObject, FCrossModuleOverridingPartial>);
+	static_assert(!CCanGetPartial<UCrossModulePartialOwnerObject, FCrossModuleOverridingPartial>);
+}
+
 TEST_CASE("Partials BasicAccess", "[CoreUObject][Partials][UHT]")
 {
 	CollectGarbage(RF_NoFlags);
@@ -761,6 +784,14 @@ TEST_CASE("Partials InheritanceWithoutPartialAttribute", "[CoreUObject][Partials
 	{
 		FDerivedObjectPartial& DerivedPartial = DerivedDerivedObj->GetPartial<FDerivedObjectPartial>();
 		CHECK(DerivedPartial.DerivedPartialValue == 999);
+	}
+
+	SECTION("Partial of a class without the Partial attribute should be accessible")
+	{
+		CHECK(DerivedDerivedObj->GetPartial<FDerivedDerivedObjectPartial>().DerivedDerivedPartialValue == 777);
+
+		const TObjectPtr<UDerivedDerivedTestPartialObject> ObjectPtr = DerivedDerivedObj;
+		CHECK(&ObjectPtr->GetPartial<FDerivedDerivedObjectPartial>() == &DerivedDerivedObj->GetPartial<FDerivedDerivedObjectPartial>());
 	}
 
 	SECTION("Partial properties should appear in reflection")

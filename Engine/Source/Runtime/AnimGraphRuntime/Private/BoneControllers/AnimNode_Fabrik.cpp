@@ -72,8 +72,8 @@ void FAnimNode_Fabrik::EvaluateSkeletalControl_AnyThread(FComponentSpacePoseCont
 	TArray<FCompactPoseBoneIndex> BoneIndices;
 	
 	{
-		const FCompactPoseBoneIndex RootIndex = RootBone.GetCompactPoseIndex(BoneContainer);
-		FCompactPoseBoneIndex BoneIndex = TipBone.GetCompactPoseIndex(BoneContainer);
+		const FCompactPoseBoneIndex RootIndex = BoneContainer.GetCompactPoseIndexFromBoneReference(RootBone);
+		FCompactPoseBoneIndex BoneIndex = BoneContainer.GetCompactPoseIndexFromBoneReference(TipBone);
 		do
 		{
 			BoneIndices.Insert(BoneIndex, 0);
@@ -206,8 +206,8 @@ bool FAnimNode_Fabrik::IsValidToEvaluate(const USkeleton* Skeleton, const FBoneC
 	// Allow evaluation if all parameters are initialized and TipBone is child of RootBone
 	return
 		(
-		TipBone.IsValidToEvaluate(RequiredBones)
-		&& RootBone.IsValidToEvaluate(RequiredBones)
+		RequiredBones.ContainsBoneReference(TipBone)
+		&& RequiredBones.ContainsBoneReference(RootBone)
 		&& Precision > 0
 		&& RequiredBones.BoneIsChildOf(TipBone.BoneIndex, RootBone.BoneIndex)
 		);
@@ -231,8 +231,8 @@ void FAnimNode_Fabrik::ConditionalDebugDraw(FPrimitiveDrawInterface* PDI, USkele
 void FAnimNode_Fabrik::InitializeBoneReferences(const FBoneContainer& RequiredBones)
 {
 	DECLARE_SCOPE_HIERARCHICAL_COUNTER_ANIMNODE(InitializeBoneReferences)
-	TipBone.Initialize(RequiredBones);
-	RootBone.Initialize(RequiredBones);
+	RequiredBones.InitializeBoneReference(TipBone);
+	RequiredBones.InitializeBoneReference(RootBone);
 	EffectorTarget.InitializeBoneReferences(RequiredBones);
 }
 

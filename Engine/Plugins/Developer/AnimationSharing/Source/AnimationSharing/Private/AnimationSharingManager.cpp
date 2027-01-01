@@ -7,6 +7,7 @@
 #include "Engine/SkeletalMesh.h"
 #include "TransitionBlendInstance.h"
 #include "Animation/AnimSequence.h"
+#include "SkeletalMeshEngineData.h"
 #include "SignificanceManager.h"
 #include "AnimationSharingSetup.h"
 #include "AnimationSharingInstances.h"
@@ -521,7 +522,7 @@ bool UAnimationSharingManager::RegisterActor(AActor* InActor, FUpdateActorHandle
 			for (USkeletalMeshComponent* SkeletalMeshComponent : OwnedComponents)
 			{
 				const USkeletalMesh* Mesh = SkeletalMeshComponent->GetSkeletalMeshAsset();
-				const USkeleton* Skeleton = Mesh->GetSkeleton();
+				const USkeleton* Skeleton = Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 
 				if (CurrentSkeleton == nullptr)
 				{

@@ -23,7 +23,9 @@
 #include "PSOPrecache.h"
 #include "SceneGraph.has_skeletal_animation.gen.h"
 #include "SceneInterface.h"
+#include "SkeletalMeshEngineData.h"
 #include "SkeletalRenderPublic.h"
+#include "SkinnedAssetEngineFunctions.h"
 #include "SkinnedMeshComponentHelper.h"
 #include "SkinnedMeshSceneProxyDesc.h"
 #include "EntitySkeletalAnimation.h"
@@ -701,7 +703,7 @@ UPhysicsAsset* FMeshEntityComponentImpl_Skinned::GetPhysicsAsset() const
 {
 	if (USkeletalMesh* SkeletalMesh = Cast<USkeletalMesh>(GetSkinnedAsset()))
 	{
-		return SkeletalMesh->GetPhysicsAsset();
+		return SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetPhysicsAsset();
 	}
 
 	return nullptr;
@@ -711,7 +713,7 @@ UBodySetup* FMeshEntityComponentImpl_Skinned::GetBodySetup() const
 {
 	if (USkeletalMesh* SkeletalMesh = Cast<USkeletalMesh>(GetSkinnedAsset()))
 	{
-		return SkeletalMesh->GetBodySetup();
+		return SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetBodySetup();
 	}
 
 	return nullptr;
@@ -946,7 +948,7 @@ void FMeshEntityComponentImpl_Skinned::UpdateSkinning(bool bInRenderStateRecreat
 			// Calc bounds
 			auto CalcMeshBound = [this, SkeletalMesh](TConstArrayView<FTransform> InComponentTransforms, FBoxSphereBounds& OutLocalBounds)
 			{
-				const UPhysicsAsset* PhysicsAsset = SkeletalMesh->GetPhysicsAsset();
+				const UPhysicsAsset* PhysicsAsset = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetPhysicsAsset();
 
 				if(PhysicsAsset != nullptr && PhysicsAsset->SkeletalBodySetups.Num())
 				{
@@ -1247,7 +1249,7 @@ bool FMeshEntityComponentImpl_Skinned::GetSocketTransform(
 	bool bFound = false;
 
 	// 1. Try socket lookup first (sockets carry a local offset relative to their bone).
-	if (const USkeletalMeshSocket* Socket = SkinnedAsset->FindSocket(InSocketName))
+	if (const USkeletalMeshSocket* Socket = SkinnedAsset->GetPartial<FSkinnedAssetEngineFunctions>().FindSocket(InSocketName))
 	{
 		const int32 BoneIndex = RefSkel.FindBoneIndex(Socket->BoneName);
 		if (!IsCachedBoneValid(BoneIndex))
@@ -1284,7 +1286,7 @@ bool FMeshEntityComponentImpl_Skinned::HasSocket(FName InSocketName) const
 {
 	if (const USkinnedAsset* SkinnedAsset = GetSkinnedAsset())
 	{
-		return SkinnedAsset->FindSocket(InSocketName) != nullptr || SkinnedAsset->GetRefSkeleton().FindBoneIndex(InSocketName) != INDEX_NONE;
+		return SkinnedAsset->GetPartial<FSkinnedAssetEngineFunctions>().FindSocket(InSocketName) != nullptr || SkinnedAsset->GetRefSkeleton().FindBoneIndex(InSocketName) != INDEX_NONE;
 	}
 	return false;
 }

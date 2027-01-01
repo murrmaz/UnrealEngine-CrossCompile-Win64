@@ -214,6 +214,16 @@ public:
 		return EditableText->GetText();
 	}
 
+	/**
+	 * Returns the text in the editor, including typed text that a bound Text attribute does not hold yet
+	 *
+	 * @return  Text string
+	 */
+	FText GetPlainText() const
+	{
+		return EditableText->GetPlainText();
+	}
+
 	/** See attribute Style */
 	SLATE_API void SetStyle(const FEditableTextBoxStyle* InStyle);
 

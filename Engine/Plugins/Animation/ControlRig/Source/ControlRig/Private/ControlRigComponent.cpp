@@ -12,6 +12,7 @@
 #include "Misc/ScopeLock.h"
 
 #include "SkeletalDebugRendering.h"
+#include "SkeletalMeshEngineData.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "AnimCustomInstanceHelper.h"
 #include "ControlRigObjectBinding.h"
@@ -739,7 +740,7 @@ void UControlRigComponent::AddMappedSkeletalMesh(USkeletalMeshComponent* Skeleta
 	{
 		if (const USkeletalMesh* SkeletalMesh = SkeletalMeshComponent->GetSkeletalMeshAsset())
 		{
-			if (const USkeleton* Skeleton = SkeletalMesh->GetSkeleton())
+			if (const USkeleton* Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())
 			{
 				CR->GetHierarchy()->ForEach<FRigBoneElement>([SkeletalMeshComponent, &BonesToMap](FRigBoneElement* BoneElement) -> bool
 				{
@@ -765,7 +766,7 @@ void UControlRigComponent::AddMappedSkeletalMesh(USkeletalMeshComponent* Skeleta
 	{
 		if (USkeletalMesh* SkeletalMesh = SkeletalMeshComponent->GetSkeletalMeshAsset())
 		{
-			if (USkeleton* Skeleton = SkeletalMesh->GetSkeleton())
+			if (USkeleton* Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())
 			{
 				CR->GetHierarchy()->ForEach<FRigCurveElement>([Skeleton, &CurvesToMap](FRigCurveElement* CurveElement) -> bool
                 {
@@ -1465,7 +1466,7 @@ void UControlRigComponent::ValidateMappingData()
 				{
 					if (USkeletalMesh* SkeletalMesh = SkeletalMeshComponent->GetSkeletalMeshAsset())
 					{
-						if (USkeleton* Skeleton = SkeletalMesh->GetSkeleton())
+						if (USkeleton* Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())
 						{
 							if (MappedElement.ElementType != ERigElementType::Curve)
 							{

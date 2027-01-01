@@ -3,6 +3,7 @@
 
 #include "EditorToolsetHelpers.h"
 
+#include "AssetRegistry/IAssetRegistry.h"
 #include "AsyncFunctionResult/AsyncFunctionResultUtils.h"
 #include "BlueprintEditorLibrary.h"
 #include "Components/ActorComponent.h"
@@ -30,11 +31,48 @@
 #include "SubobjectDataHandle.h"
 #include "SubobjectDataSubsystem.h"
 #include "ToolsetRegistry/AssetHelpers.h"
+#include "ToolsetRegistry/ObjectAccess.h"
 #include "ToolsetRegistry/ToolCallExceptionHandler.h"
 #include "ToolsetRegistry/ToolsetLibrary.h"
+#include "UObject/GarbageCollection.h"
+#include "UObject/UObjectGlobals.h"
 
 namespace UE::EditorToolset
 {
+	bool RefuseWhileObjectHashLocked(const FString& Subject, const TCHAR* Action)
+	{
+		if (!IsGarbageCollectingAndLockingUObjectHashTables())
+		{
+			return false;
+		}
+		UKismetSystemLibrary::RaiseScriptError(UE::ToolsetRegistry::MakeUnsafeReadError(Subject, Action));
+		return true;
+	}
+
+	bool RefuseWhileRegistryUnready(const FString& Subject, const TCHAR* Action)
+	{
+		if (UE::IsSavingPackage())
+		{
+			const IAssetRegistry& AssetRegistry = IAssetRegistry::GetChecked();
+			if (AssetRegistry.IsGathering() || !AssetRegistry.IsSearchAllAssets())
+			{
+				UKismetSystemLibrary::RaiseScriptError(UE::ToolsetRegistry::MakeUnsafeReadError(Subject, Action));
+				return true;
+			}
+		}
+		return RefuseWhileObjectHashLocked(Subject, Action);
+	}
+
+	bool RefuseWhileComponentsUnlistable(const AActor* Actor)
+	{
+		if (!Actor || !Actor->IsTemplate() || UE::IsFindObjectAllowed())
+		{
+			return false;
+		}
+		UKismetSystemLibrary::RaiseScriptError(UE::ToolsetRegistry::MakeUnsafeReadError(FString::Printf(TEXT("Components of %s"), *Actor->GetClass()->GetPathName()), TEXT("listed")));
+		return true;
+	}
+
 	namespace
 	{
 		// --- Local helpers for SetActorTransform/AddComponent/DiffActors.
@@ -48,6 +86,10 @@ namespace UE::EditorToolset
 		void GatherSubobjectHandles(AActor* Actor, TArray<FSubobjectDataHandle>& OutHandles)
 		{
 			OutHandles.Reset();
+			if (RefuseWhileComponentsUnlistable(Actor))
+			{
+				return;
+			}
 			if (USubobjectDataSubsystem* Subsystem = USubobjectDataSubsystem::Get())
 			{
 				Subsystem->GatherSubobjectData(Actor, OutHandles);
@@ -223,6 +265,36 @@ namespace UE::EditorToolset
 		{
 			UpdateUnregisteredWorldTransform(SceneComponent, Updated);
 		}
+	}
+
+	bool RefuseWhileCompiling(const UObject* Asset)
+	{
+		if (!UE::ToolsetRegistry::IsCompilingWhileFindsAreUnsafe(Asset))
+		{
+			return false;
+		}
+		UKismetSystemLibrary::RaiseScriptError(UE::ToolsetRegistry::MakeUnsafeReadError(FString::Printf(TEXT("%s (still compiling)"), *Asset->GetPathName()), TEXT("read")));
+		return true;
+	}
+
+	FString GetActorLabel(const AActor& Actor)
+	{
+		if (UE::IsFindObjectAllowed())
+		{
+			return Actor.GetActorLabel();
+		}
+		FString Label = Actor.GetActorLabel(/*bCreateIfNone=*/false);
+		if (Label.IsEmpty())
+		{
+			// The label AActor::GetActorLabel would store.
+			Label = Actor.GetDefaultActorLabel();
+			const FName Name = Actor.GetFName();
+			if (Name.GetNumber() != NAME_NO_NUMBER_INTERNAL && !FActorSpawnUtils::IsGloballyUniqueName(Name))
+			{
+				Label.AppendInt(NAME_INTERNAL_TO_EXTERNAL(Name.GetNumber()));
+			}
+		}
+		return Label;
 	}
 
 	FBox GetActorBounds(AActor* Actor)

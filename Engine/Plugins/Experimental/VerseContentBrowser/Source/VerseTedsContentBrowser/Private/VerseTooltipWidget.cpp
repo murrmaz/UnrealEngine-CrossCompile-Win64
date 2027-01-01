@@ -288,13 +288,13 @@ TArray<UE::Editor::ContentBrowser::FItemDetailsProperty> VerseContentBrowser::Ma
 	// The values are attributes, because the details panel keeps its lines while its row stays selected, and the row can change:
 	// a recompile changes the type of a field, and the access editor changes its specifiers
 	TArray<UE::Editor::ContentBrowser::FItemDetailsProperty> Properties;
-	const EVersePathKind Kind = GetVersePathKind(*Storage, VersePathRow).GetValueOr(EVersePathKind::Undetermined);
-	if (Kind == EVersePathKind::Class || Kind == EVersePathKind::Interface || Kind == EVersePathKind::Field)
+	const UE::Editor::DataStorage::EVersePathKind Kind = GetVersePathKind(*Storage, VersePathRow).GetValueOr(UE::Editor::DataStorage::EVersePathKind::Undetermined);
+	if (Kind == UE::Editor::DataStorage::EVersePathKind::Class || Kind == UE::Editor::DataStorage::EVersePathKind::Interface || Kind == UE::Editor::DataStorage::EVersePathKind::Field)
 	{
 		// The value object of a field, which gives its type, can come after the tooltip opens
 		Properties.Add({
-			.Id = Kind == EVersePathKind::Field ? FName(TEXT("Verse.VerseType")) : FName(TEXT("Verse.BaseType")),
-			.Label = Kind == EVersePathKind::Field ? LOCTEXT("VerseType", "Verse Type") : LOCTEXT("BaseType", "Base Type"),
+			.Id = Kind == UE::Editor::DataStorage::EVersePathKind::Field ? FName(TEXT("Verse.VerseType")) : FName(TEXT("Verse.BaseType")),
+			.Label = Kind == UE::Editor::DataStorage::EVersePathKind::Field ? LOCTEXT("VerseType", "Verse Type") : LOCTEXT("BaseType", "Base Type"),
 			.Value = TAttribute<FText>::CreateLambda([Storage, VersePathRow]()
 			{
 				const TValueOrError<FName, UE::UnifiedError::FError> TypeName = GetVersePathName(*Storage, FindVerseTypeRow(*Storage, VersePathRow));
@@ -374,7 +374,7 @@ TSharedPtr<SWidget> FVerseTooltipWidgetConstructor::CreateWidget(
 		FText Subtitle;
 		if (DataStorage->HasColumns<FVerseVirtualModuleTag>(TargetRow))
 		{
-			// A virtual module has no Verse kind and no access level, so it shows the type of a folder
+			// A virtual module has no Verse kind and no access level, so it shows the type text of a module
 			Subtitle = VerseContentBrowser::GetVersePathTypeText(*DataStorage, TargetRow);
 		}
 		else

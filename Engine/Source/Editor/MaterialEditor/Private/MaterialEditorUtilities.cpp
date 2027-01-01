@@ -16,9 +16,11 @@
 #include "Materials/MaterialExpressionConstant3Vector.h"
 #include "Materials/MaterialExpressionConstant4Vector.h"
 #include "Materials/MaterialExpressionComponentMask.h"
+#include "Materials/MaterialExpressionConvert.h"
 #include "Materials/MaterialExpressionCurveAtlasRowParameter.h"
 #include "Materials/MaterialExpressionFunctionInput.h"
 #include "Materials/MaterialExpressionFunctionOutput.h"
+#include "Materials/MaterialExpressionGraphData.h"
 #include "Materials/MaterialExpressionParameter.h"
 #include "Materials/MaterialExpressionStaticBoolParameter.h"
 #include "Materials/MaterialExpressionStaticBool.h"
@@ -48,7 +50,6 @@
 #include "Materials/MaterialExpressionMaterialAttributeLayers.h"
 #include "Materials/MaterialExpressionRerouteBase.h"
 #include "Materials/MaterialExpressionSubstrate.h"
-#include "Materials/MaterialExpressionSubstrateEngineTypes.h"
 #include "Materials/MaterialFunction.h"
 #include "Materials/MaterialInstanceConstant.h"
 
@@ -416,7 +417,7 @@ void FMaterialEditorUtilities::GetVisibleMaterialParameters(const UMaterial* Mat
 	}
 
 	TArray<UMaterialExpressionCustomOutput*> CustomOutputExpressions;
-	Material->GetPartial<FMaterialBuildEngineData>().GetAllCustomOutputExpressions(CustomOutputExpressions);
+	Material->GetPartial<FMaterialBuildData>().GetAllCustomOutputExpressions(CustomOutputExpressions);
 	for (UMaterialExpressionCustomOutput* Expression : CustomOutputExpressions)
 	{
 		// A vertex interpolator only contributes if its output is consumed by the pixel graph
@@ -948,6 +949,95 @@ void FMaterialEditorUtilities::BringFocusAttentionOnObject(const UObject* Object
 	}
 }
 
+// Adds the actions that create a Convert node set up to make a vector from scalars, or to break one into scalars.
+static void AddConvertPresetActions(FGraphActionMenuBuilder& ActionMenuBuilder, const FText& CategoryName, EMaterialValueType FromPinType)
+{
+	const UEdGraphPin* FromPin = ActionMenuBuilder.FromPin;
+
+	// Mirrors FMaterialEditorUtilities::HasCompatibleConnection for a preset with a single input type and a single output type
+	auto CanConnectToFromPin = [FromPin, FromPinType](EMaterialValueType InputType, EMaterialValueType OutputType)
+	{
+		if (!FromPin)
+		{
+			return true;
+		}
+		if (FromPinType == 0)
+		{
+			return false;
+		}
+		return FromPin->Direction == EGPD_Output
+			? CanConnectMaterialValueTypes(InputType, FromPinType)
+			: CanConnectMaterialValueTypes(FromPinType, OutputType);
+	};
+
+	auto AddAction = [&ActionMenuBuilder, &CategoryName](const FText& Name, const FText& Tooltip, TFunction<void(UMaterialExpressionConvert&)> SetUpPins)
+	{
+		TSharedPtr<FMaterialGraphSchemaAction_NewNode> Action(new FMaterialGraphSchemaAction_NewNode(
+			CategoryName, Name, Tooltip, 0, GetDefault<UMaterialExpressionConvert>()->GetKeywords()));
+		Action->MaterialExpressionClass = UMaterialExpressionConvert::StaticClass();
+		Action->PostCreationDelegate = TDelegate<void(UMaterialExpression*)>::CreateLambda(
+			[Name, SetUpPins = MoveTemp(SetUpPins)](UMaterialExpression* NewExpression)
+			{
+				UMaterialExpressionConvert* Convert = CastChecked<UMaterialExpressionConvert>(NewExpression);
+				Convert->NodeName = Name.ToString();
+				SetUpPins(*Convert);
+				if (UEdGraphNode* GraphNode = Convert->GetPartial<FMaterialExpressionGraphData>().GraphNode)
+				{
+					GraphNode->ReconstructNode();
+				}
+			});
+		ActionMenuBuilder.AddAction(Action);
+	};
+
+	const EMaterialExpressionConvertType VectorTypes[] = { EMaterialExpressionConvertType::Vector2, EMaterialExpressionConvertType::Vector3, EMaterialExpressionConvertType::Vector4 };
+
+	for (const EMaterialExpressionConvertType VectorType : VectorTypes)
+	{
+		if (!CanConnectToFromPin(MCT_Float1, MaterialExpressionConvertType::ToMaterialValueType(VectorType)))
+		{
+			continue;
+		}
+
+		const int32 NumComponents = MaterialExpressionConvertType::GetComponentCount(VectorType);
+		AddAction(
+			FText::Format(NSLOCTEXT("MaterialExpression", "Convert_MakeNode_Name", "Make Vector{0}"), NumComponents),
+			FText::Format(NSLOCTEXT("MaterialExpression", "Convert_MakeNode_Tooltip", "Adds a Make Vector{0} Node"), NumComponents),
+			[VectorType, NumComponents](UMaterialExpressionConvert& Convert)
+			{
+				Convert.ConvertInputs.SetNum(NumComponents);
+				Convert.ConvertOutputs.SetNum(1);
+				Convert.ConvertOutputs[0].Type = VectorType;
+				for (int32 ComponentIndex = 0; ComponentIndex < NumComponents; ++ComponentIndex)
+				{
+					Convert.ConvertMappings.Emplace(ComponentIndex, 0, 0, ComponentIndex);
+				}
+			});
+	}
+
+	for (const EMaterialExpressionConvertType VectorType : VectorTypes)
+	{
+		if (!CanConnectToFromPin(MaterialExpressionConvertType::ToMaterialValueType(VectorType), MCT_Float1))
+		{
+			continue;
+		}
+
+		const int32 NumComponents = MaterialExpressionConvertType::GetComponentCount(VectorType);
+		AddAction(
+			FText::Format(NSLOCTEXT("MaterialExpression", "Convert_BreakNode_Name", "Break Float{0}"), NumComponents),
+			FText::Format(NSLOCTEXT("MaterialExpression", "Convert_BreakNode_Tooltip", "Adds a Break Float{0} Node"), NumComponents),
+			[VectorType, NumComponents](UMaterialExpressionConvert& Convert)
+			{
+				Convert.ConvertInputs.SetNum(1);
+				Convert.ConvertInputs[0].Type = VectorType;
+				Convert.ConvertOutputs.SetNum(NumComponents);
+				for (int32 ComponentIndex = 0; ComponentIndex < NumComponents; ++ComponentIndex)
+				{
+					Convert.ConvertMappings.Emplace(0, ComponentIndex, ComponentIndex, 0);
+				}
+			});
+	}
+}
+
 void FMaterialEditorUtilities::AddMaterialExpressionCategory(FGraphActionMenuBuilder& ActionMenuBuilder, FText CategoryName, TArray<struct FMaterialExpression>* MaterialExpressions, bool bMaterialFunction)
 {
 	UObject* MaterialOrFunction = bMaterialFunction ? UMaterialFunction::StaticClass()->GetDefaultObject() : UMaterial::StaticClass()->GetDefaultObject();
@@ -971,8 +1061,11 @@ void FMaterialEditorUtilities::AddMaterialExpressionCategory(FGraphActionMenuBui
 		UMaterialExpression* DefaultExpression = CastChecked<UMaterialExpression>(MaterialExpression.MaterialClass->GetDefaultObject());
 		if (DefaultExpression->IsAllowedIn(MaterialOrFunction) && MaterialExpression.MaterialClass != UMaterialExpressionComposite::StaticClass())
 		{
-			// Additional actions can configure pins the default object lacks, so they filter against FromPin themselves
-			DefaultExpression->RegisterAdditionalMenuActions(ActionMenuBuilder, CategoryName);
+			// The presets configure pins the default object lacks, so they filter against FromPin themselves
+			if (MaterialExpression.MaterialClass == UMaterialExpressionConvert::StaticClass())
+			{
+				AddConvertPresetActions(ActionMenuBuilder, CategoryName, FromPinType);
+			}
 
 			if (!ActionMenuBuilder.FromPin || HasCompatibleConnection(MaterialExpression.MaterialClass, FromPinType, ActionMenuBuilder.FromPin->Direction, bMaterialFunction))
 			{

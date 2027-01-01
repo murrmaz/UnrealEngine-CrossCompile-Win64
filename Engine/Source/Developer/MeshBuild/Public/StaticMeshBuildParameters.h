@@ -10,6 +10,7 @@ class FStaticMeshNaniteBuildData;
 class ITargetPlatform;
 class UStaticMesh;
 struct FStaticMeshBuildOutputs;
+namespace UE::DerivedData { struct FCacheKey; }
 
 /** What a mesh builder needs to build the render data of a static mesh for one target platform. */
 struct FStaticMeshBuildParameters
@@ -30,5 +31,11 @@ struct FStaticMeshBuildParameters
 
 	/** Receives the build output of the Nanite data: its cache state, size estimates and byte breakdown; null when the caller doesn't take it. */
 	FStaticMeshNaniteBuildData* NaniteBuildData = nullptr;
+
+	/**
+	 * The key of the mesh's Nanite build record in the derived data cache, which the build reads before it builds Nanite data
+	 * and writes after. Null when the mesh has no record for this platform, or the caller doesn't use the record.
+	 */
+	const UE::DerivedData::FCacheKey* NaniteMeshCacheKey = nullptr;
 #endif
 };

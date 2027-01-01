@@ -22,6 +22,7 @@
 #include "ControlRigEditorAsset.h"
 #include "ControlRigEditorModule.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "Animation/SkeletalMeshActor.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "LevelSequenceActor.h"
@@ -251,7 +252,7 @@ UControlRigRuntimeAsset* FControlRigAssetActions::CreateControlRigFromSkeletalMe
 
 	if(SkeletalMesh)
 	{
-		Skeleton = SkeletalMesh->GetSkeleton();
+		Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 		RefSkeleton = &SkeletalMesh->GetRefSkeleton();
 	}
 	else if (Skeleton)
@@ -507,7 +508,7 @@ void FControlRigAssetActions::OnSpawnedSkeletalMeshActorChanged(UObject* InObjec
 				if (!ControlRig || !ControlRigClass.IsSourceOf(ControlRig))
 				{
 					USkeletalMesh* SkeletalMesh = MeshActor->GetSkeletalMeshComponent()->GetSkeletalMeshAsset();
-					USkeleton* Skeleton = SkeletalMesh->GetSkeleton();
+					USkeleton* Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 
 					ObjectName.RemoveFromEnd(TEXT("_C"));
 

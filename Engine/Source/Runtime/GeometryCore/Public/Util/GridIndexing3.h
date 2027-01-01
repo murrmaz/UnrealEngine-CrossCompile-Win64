@@ -96,11 +96,9 @@ struct TWrapAroundGridIndexer3
 		{
 			double ModResult = FMath::Fmod(static_cast<double>(Real), WraparoundDistance);
 			ModResult = ModResult < 0 ? ModResult + WraparoundDistance : ModResult;
-			uint32 Truncated = static_cast<uint32>(ModResult);
-
-			// Seems that even with 2's complement being required in C++20, static_cast might theoretically still be
-			//  undefined outside representable range (?), hence the reinterpret here
-			return reinterpret_cast<int32&>(Truncated);
+			// Note: ModResult can round up to WraparoundDistance. Going through uint64 wraps that to 0.
+			uint32 Truncated = static_cast<uint32>(static_cast<uint64>(ModResult));
+			return static_cast<int32>(Truncated);
 		};
 
 		return FVector3i(

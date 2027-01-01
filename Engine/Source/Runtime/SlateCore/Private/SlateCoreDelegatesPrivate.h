@@ -14,42 +14,37 @@ namespace UE::SlateCore::Private
 	inline FSlateCoreDelegates::FOnBeginWidgetPaint OnBeginWidgetPaintDelegate;
 	inline FSlateCoreDelegates::FOnEndWindowPaint OnEndWindowPaintDelegate;
 
-	/** Whether to broadcast Delegate. It is not thread safe and IsBound reads its listeners, so the thread is checked first. */
-	template <typename DelegateType>
-	bool ShouldBroadcast(const DelegateType& Delegate)
+	/** Broadcasts on the game thread only. A delegate is not thread safe and IsBound reads its listeners, so the thread is checked first. */
+	template <typename DelegateType, typename WidgetType, typename ArgsType>
+	void Broadcast(const DelegateType& Delegate, const WidgetType& Widget, const ArgsType& Args)
 	{
-		return IsInGameThread() && Delegate.IsBound();
+		if (IsInGameThread() && Delegate.IsBound())
+		{
+			Delegate.Broadcast(Widget, Args);
+		}
 	}
 
-	inline void BroadcastWidgetInvalidated(const FSlateWidgetInvalidatedArgs& Args)
+	/** Widget is null when it comes from a proxy whose widget was destroyed. Nothing is reported then. */
+	inline void BroadcastWidgetInvalidated(const SWidget* Widget, const FSlateWidgetInvalidatedArgs& Args)
 	{
-		if (ShouldBroadcast(OnWidgetInvalidatedDelegate))
+		if (Widget != nullptr)
 		{
-			OnWidgetInvalidatedDelegate.Broadcast(Args);
+			Broadcast(OnWidgetInvalidatedDelegate, *Widget, Args);
 		}
 	}
 
 	inline void BroadcastWidgetStateChanged(const SWidget& Widget, const FSlateWidgetStateChangedArgs& Args)
 	{
-		if (ShouldBroadcast(OnWidgetStateChangedDelegate))
-		{
-			OnWidgetStateChangedDelegate.Broadcast(Widget, Args);
-		}
+		Broadcast(OnWidgetStateChangedDelegate, Widget, Args);
 	}
 
-	inline void BroadcastBeginWidgetPaint(const FSlateBeginWidgetPaintArgs& Args)
+	inline void BroadcastBeginWidgetPaint(const SWidget& Widget, const FSlateBeginWidgetPaintArgs& Args)
 	{
-		if (ShouldBroadcast(OnBeginWidgetPaintDelegate))
-		{
-			OnBeginWidgetPaintDelegate.Broadcast(Args);
-		}
+		Broadcast(OnBeginWidgetPaintDelegate, Widget, Args);
 	}
 
-	inline void BroadcastEndWindowPaint(const FSlateEndWindowPaintArgs& Args)
+	inline void BroadcastEndWindowPaint(const SWindow& Window, const FSlateEndWindowPaintArgs& Args)
 	{
-		if (ShouldBroadcast(OnEndWindowPaintDelegate))
-		{
-			OnEndWindowPaintDelegate.Broadcast(Args);
-		}
+		Broadcast(OnEndWindowPaintDelegate, Window, Args);
 	}
 }

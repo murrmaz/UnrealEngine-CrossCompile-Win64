@@ -811,7 +811,7 @@ namespace UE::WidgetFinder::Private
 		DisplayTextTerm.Aliases.Add(TEXT("dsptext"));
 		DisplayTextTerm.Aggregates.Add(Aggregate::Text);
 		RegisterQueryTermMeta(MoveTemp(DisplayTextTerm));
-		FQueryCallableTerm SourceTextTerm = StringMeta(Meta::SourceText, LOCTEXT("TermSourceText", "Authored source string of a text/editable widget, unchanged by the active culture."));
+		FQueryCallableTerm SourceTextTerm = StringMeta(Meta::SourceText, LOCTEXT("TermSourceText", "Authored source string of a text/editable widget, unchanged by the active culture. In a field whose text is bound, the bound value and not what is being typed. A password field has only its mask."));
 		SourceTextTerm.Aliases.Add(TEXT("srctext"));
 		SourceTextTerm.Aggregates.Add(Aggregate::Text);
 		RegisterQueryTermMeta(MoveTemp(SourceTextTerm));

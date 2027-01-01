@@ -17,6 +17,7 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/Blueprint.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "GameFramework/Actor.h"
 #include "Misc/PackageName.h"
 #include "UObject/UObjectGlobals.h"
@@ -516,7 +517,7 @@ namespace UE::AnimGenOffline
 		{
 			CharacterMesh = Cast<USkeletalMesh>(Options.SkeletalMeshPath.TryLoad());
 		}
-		if (!GenerationMesh || !CharacterMesh || !GenerationMesh->GetSkeleton() || !CharacterMesh->GetSkeleton())
+		if (!GenerationMesh || !CharacterMesh || !GenerationMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() || !CharacterMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())
 		{
 			RetargeterValidationError = LOCTEXT("RetargetMeshUnavailable", "The generation or character skeletal mesh could not be loaded to validate retargeting.");
 			return;
@@ -543,7 +544,7 @@ namespace UE::AnimGenOffline
 			}
 		}
 		const bool bNeedsAutomatic = OverridePaths[0].IsNull() || OverridePaths[1].IsNull();
-		if (!bNeedsAutomatic || (FAnimGenOfflineEditorHelpers::AreSkeletonsCompatible(CharacterMesh->GetSkeleton(), GenerationMesh->GetSkeleton()) &&
+		if (!bNeedsAutomatic || (FAnimGenOfflineEditorHelpers::AreSkeletonsCompatible(CharacterMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), GenerationMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()) &&
 			CanUseReferencePoseDirectly(GenerationMesh->GetRefSkeleton(), CharacterMesh->GetRefSkeleton())))
 		{
 			RetargeterValidationState = ECharacterValidationState::Passed;

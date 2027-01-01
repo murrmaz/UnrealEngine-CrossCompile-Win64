@@ -5,8 +5,9 @@
 
 #if WITH_EDITOR
 #include "MaterialExpressionIO.h"
-#include "Materials/IMaterialBuildEngineHost.h"
 #include "Materials/MaterialExpression.h"
+#include "Materials/MaterialExpressionMaterialAttributeLayers.h"
+#include "Materials/MaterialExpressionMaterialFunctionCall.h"
 
 namespace UE::Materials
 {
@@ -32,8 +33,13 @@ struct FInputLoopExpressionStack
 	}
 };
 
-/** BoundaryHost decides which expressions end the walk; null walks through every expression. */
-static bool ContainsInputLoopInternal(UMaterialExpression& Expression, const FInputLoopExpressionStack& ExpressionStack, TSet<UMaterialExpression*>& VisitedExpressions, const IMaterialBuildEngineHost* BoundaryHost)
+/** Whether Expression calls into a material function or a layer stack, whose inputs are strongly typed. */
+static bool IsMaterialFunctionBoundary(const UMaterialExpression& Expression)
+{
+	return Expression.IsA<UMaterialExpressionMaterialFunctionCall>() || Expression.IsA<UMaterialExpressionMaterialAttributeLayers>();
+}
+
+static bool ContainsInputLoopInternal(UMaterialExpression& Expression, const FInputLoopExpressionStack& ExpressionStack, TSet<UMaterialExpression*>& VisitedExpressions, bool bStopOnFunctionCall)
 {
 	for (FExpressionInputIterator It{ &Expression }; It; ++It)
 	{
@@ -45,7 +51,7 @@ static bool ContainsInputLoopInternal(UMaterialExpression& Expression, const FIn
 
 		// ContainsInputLoop primarily used to detect safe traversal path for IsResultMaterialAttributes.
 		// In those cases we can bail on a function as the inputs are strongly typed
-		if (BoundaryHost && BoundaryHost->IsMaterialFunctionBoundary(*InputExpression))
+		if (bStopOnFunctionCall && IsMaterialFunctionBoundary(*InputExpression))
 		{
 			continue;
 		}
@@ -66,7 +72,7 @@ static bool ContainsInputLoopInternal(UMaterialExpression& Expression, const FIn
 
 		// Push this expression onto the stack and carry on crawling through this expression.
 		const FInputLoopExpressionStack ExpressionStackWithThisInput{ InputExpression, &ExpressionStack };
-		if (ContainsInputLoopInternal(*InputExpression, ExpressionStackWithThisInput, VisitedExpressions, BoundaryHost))
+		if (ContainsInputLoopInternal(*InputExpression, ExpressionStackWithThisInput, VisitedExpressions, bStopOnFunctionCall))
 		{
 			return true;
 		}
@@ -75,15 +81,10 @@ static bool ContainsInputLoopInternal(UMaterialExpression& Expression, const FIn
 	return false;
 }
 
-static const IMaterialBuildEngineHost* GetBoundaryHost(bool bStopOnFunctionCall)
-{
-	return bStopOnFunctionCall ? &UE::MaterialBuild::GetEngineHost() : nullptr;
-}
-
 bool ContainsInputLoop(UMaterialExpression& Expression, bool bStopOnFunctionCall)
 {
 	TSet<UMaterialExpression*> VisitedExpressions;
-	return ContainsInputLoopInternal(Expression, FInputLoopExpressionStack{ nullptr, nullptr }, VisitedExpressions, GetBoundaryHost(bStopOnFunctionCall));
+	return ContainsInputLoopInternal(Expression, FInputLoopExpressionStack{ nullptr, nullptr }, VisitedExpressions, bStopOnFunctionCall);
 }
 
 bool ContainsInputLoop(UMaterialExpression& Expression, TSet<UMaterialExpression*>& VisitedExpressions, bool bStopOnFunctionCall)
@@ -92,7 +93,7 @@ bool ContainsInputLoop(UMaterialExpression& Expression, TSet<UMaterialExpression
 	{
 		return false;
 	}
-	return ContainsInputLoopInternal(Expression, FInputLoopExpressionStack{ nullptr, nullptr }, VisitedExpressions, GetBoundaryHost(bStopOnFunctionCall));
+	return ContainsInputLoopInternal(Expression, FInputLoopExpressionStack{ nullptr, nullptr }, VisitedExpressions, bStopOnFunctionCall);
 }
 
 } // namespace UE::Materials

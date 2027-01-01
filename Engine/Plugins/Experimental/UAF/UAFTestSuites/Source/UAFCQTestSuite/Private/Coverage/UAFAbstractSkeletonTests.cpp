@@ -9,6 +9,7 @@
 #include "UAFRigEvalHarness.h"
 
 #include "AnimNextTest.h"
+#include "SkeletalMeshEngineData.h"
 #include "UAF/AbstractSkeleton/AbstractSkeletonLabelBinding.h"
 #include "UAF/AbstractSkeleton/AbstractSkeletonSetBinding.h"
 #include "UAF/AbstractSkeleton/AbstractSkeletonUtils.h"
@@ -35,7 +36,7 @@ TEST_CLASS(FUAFAbstractSkeletonTests, "Animation.UAF.Coverage.AbstractSkeleton")
 
 		USkeletalMesh* Mesh = LoadCubeMesh();
 		ASSERT_THAT(IsNotNull(Mesh, TEXT("SkeletalCube must load")));
-		USkeleton* Skeleton = Mesh->GetSkeleton();
+		USkeleton* Skeleton = Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 		TStrongObjectPtr<UAnimSequence> Sequence(MakeAnimatedSequence(Skeleton, TEXT("UAFCovASDefaults")));
 
 		// The defaults the runtime falls back to must exist for the skeleton
@@ -73,7 +74,7 @@ TEST_CLASS(FUAFAbstractSkeletonTests, "Animation.UAF.Coverage.AbstractSkeleton")
 
 		USkeletalMesh* Mesh = LoadCubeMesh();
 		ASSERT_THAT(IsNotNull(Mesh, TEXT("SkeletalCube must load")));
-		TStrongObjectPtr<UAnimSequence> Sequence(MakeAnimatedSequence(Mesh->GetSkeleton(), TEXT("UAFCovASUnknownSet")));
+		TStrongObjectPtr<UAnimSequence> Sequence(MakeAnimatedSequence(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), TEXT("UAFCovASUnknownSet")));
 
 		TestRunner->AddExpectedMessagePlain(TEXT("Value evaluation could not resolve its named set, the bind pose will be used."), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 0);
 
@@ -105,7 +106,7 @@ TEST_CLASS(FUAFAbstractSkeletonTests, "Animation.UAF.Coverage.AbstractSkeleton")
 
 		USkeletalMesh* Mesh = LoadCubeMesh();
 		ASSERT_THAT(IsNotNull(Mesh, TEXT("SkeletalCube must load")));
-		USkeleton* Skeleton = Mesh->GetSkeleton();
+		USkeleton* Skeleton = Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 		const FReferenceSkeleton& RefSkeleton = Mesh->GetRefSkeleton();
 		ASSERT_THAT(IsTrue(RefSkeleton.GetNum() >= 2, TEXT("SkeletalCube has at least two bones")));
 		const FName BoneA = RefSkeleton.GetBoneName(0);

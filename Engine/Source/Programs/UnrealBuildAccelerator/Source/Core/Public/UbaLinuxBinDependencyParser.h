@@ -9,7 +9,9 @@
 #include "UbaPlatform.h"
 #include "UbaStringBuffer.h"
 
-#if PLATFORM_MAC
+#if PLATFORM_WINDOWS
+#include "UbaWinBinDependencyParser.h"
+#elif PLATFORM_MAC
 #include "UbaMacBinDependencyParser.h"
 #endif
 

@@ -19,6 +19,7 @@
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
 #include "ReferenceSkeleton.h"
+#include "SkeletalMeshEngineData.h"
 #include "UObject/Package.h"
 #include "UObject/StrongObjectPtr.h"
 #include "UObject/UnrealType.h"
@@ -113,7 +114,7 @@ namespace UE::IKRigEditor::Tests
 				Modifier.Add(FMeshBoneInfo(TEXT("Thigh"), TEXT("Thigh"), 1), FTransform(FVector(0.0, 10.0, -5.0)));
 				Modifier.Add(FMeshBoneInfo(TEXT("Foot"), TEXT("Foot"), 4), FTransform(FVector(0.0, 0.0, -95.0)));
 			}
-			Mesh->SetSkeleton(Skeleton.Get());
+			Mesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton.Get());
 			Skeleton->MergeAllBonesToBoneTree(Mesh.Get(), false);
 
 			IKRig.Reset(NewObject<UIKRigDefinition>(GetTransientPackage(), NAME_None, RF_Transient));

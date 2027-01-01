@@ -515,6 +515,43 @@ namespace UE::Editor::ContentBrowser
 		}
 
 		/**
+		 * Returns true if the item of InRow can move into InTargetLocation. Otherwise, returns false with OutError set
+		 *
+		 * @param InRow The row of the item
+		 * @param InTargetLocation The navigable row to move the item into
+		 * @param OutError Optional. Gets the reason when the item cannot move there
+		 */
+		UE_INTERNAL virtual bool CanMoveItem(DataStorage::RowHandle InRow, DataStorage::RowHandle InTargetLocation, FText* OutError = nullptr) const
+		{
+			return false;
+		}
+
+		/**
+		 * Moves the item of InRow into InTargetLocation, with BulkMoveItems
+		 *
+		 * @param InRow The row of the item, accepted by CanMoveItem
+		 * @param InTargetLocation The navigable row to move the item into
+		 * @return The result of the move. Once Done, GetRows gives the row of the moved item
+		 */
+		UE_INTERNAL TSharedRef<FItemEditResult> MoveItem(DataStorage::RowHandle InRow, DataStorage::RowHandle InTargetLocation) const
+		{
+			return BulkMoveItems(MakeArrayView(&InRow, 1), InTargetLocation);
+		}
+
+		/**
+		 * Moves the items of InRows into InTargetLocation
+		 *
+		 * @param InRows The rows of the items, each accepted by CanMoveItem
+		 * @param InTargetLocation The navigable row to move the items into
+		 * @return The result of the move. It ends as Failed when the items cannot move together, even when CanMoveItem accepts each one. Once
+		 *         Done, GetRows gives the rows of the moved items
+		 */
+		UE_INTERNAL virtual TSharedRef<FItemEditResult> BulkMoveItems(TConstArrayView<DataStorage::RowHandle> InRows, DataStorage::RowHandle InTargetLocation) const
+		{
+			return MakeShared<FItemEditResult>();
+		}
+
+		/**
 		 * Returns true if a copy of the item of InRow can be made in InTargetLocation. Otherwise, returns false with OutError set
 		 *
 		 * @param InRow The row of the item

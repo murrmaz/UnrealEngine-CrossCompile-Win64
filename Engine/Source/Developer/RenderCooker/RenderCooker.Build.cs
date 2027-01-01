@@ -36,6 +36,7 @@ public class RenderCooker : ModuleRules
 			"IoStoreUtilities",
 			"Json",
 			"MainLoop",
+			"MeshBuild", // The static mesh LOD settings, and the partial that holds the source data of a loaded mesh
 			"Projects",
 			"RenderCore",
 			"RenderScene",
@@ -68,10 +69,10 @@ public class RenderCooker : ModuleRules
 		AutoRTFM.DefaultMode = AutoRTFMMode.Enabled;
 	}
 
-	// The tests cook in the process Tests/RenderCookerTestSetup.cpp starts, with the shader and texture formats it builds for
+	// The tests cook in the process Tests/RenderCookerTestSetup.cpp starts, with the shader and texture formats it builds for and the mesh builder
 	public override void PrepareModuleForImplicitTests(TestModuleRules TestModule)
 	{
-		TestModule.PrivateDependencyModuleNames.AddRange(["ApplicationCore", "ShaderFormatD3D", "ShaderPreprocessor", "ShaderRuntime", "TextureFormatUncompressed", "WindowsTargetPlatform"]);
+		TestModule.PrivateDependencyModuleNames.AddRange(["ApplicationCore", "MeshBuild", "MeshBuilder", "MeshDescription", "ShaderFormatD3D", "ShaderPreprocessor", "ShaderRuntime", "StaticMeshDescription", "TextureFormatUncompressed", "WindowsTargetPlatform"]);
 
 		// The font build tests run the build inside AutoRTFM transactions
 		TestModule.AutoRTFM.DefaultMode = AutoRTFMMode.Enabled;

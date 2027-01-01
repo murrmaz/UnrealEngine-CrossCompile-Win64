@@ -29,6 +29,7 @@
 #include "IDetailsView.h"
 
 #include "ScopedTransaction.h"
+#include "SkeletalMeshEngineData.h"
 #include "BoneDragDropOp.h"
 #include "SocketDragDropOp.h"
 #include "SkeletonTreeCommands.h"
@@ -1595,7 +1596,7 @@ bool SSkeletonTree::CanRemoveAllAssets() const
 	USkeletalMesh* SkeletalMesh = GetPreviewScene().IsValid() ? ToRawPtr(GetPreviewScene()->GetPreviewMeshComponent()->GetSkeletalMeshAsset()) : nullptr;
 
 	const bool bHasPreviewAttachedObjects = GetEditableSkeletonInternal()->GetSkeleton().PreviewAttachedAssetContainer.Num() > 0;
-	const bool bHasMeshPreviewAttachedObjects = ( SkeletalMesh && SkeletalMesh->GetPreviewAttachedAssetContainer().Num() );
+	const bool bHasMeshPreviewAttachedObjects = ( SkeletalMesh && SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetPreviewAttachedAssetContainer().Num() );
 
 	return bHasPreviewAttachedObjects || bHasMeshPreviewAttachedObjects;
 }

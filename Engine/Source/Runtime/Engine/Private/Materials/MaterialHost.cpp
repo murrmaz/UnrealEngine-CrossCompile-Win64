@@ -78,12 +78,9 @@ extern void MarkFallbackProxyDependentDirtyImpl(UObject& Dependent);
 
 #if WITH_EDITORONLY_DATA
 extern void Material_AddBuildDataReferencedObjectsImpl(UMaterial& Material, FReferenceCollector& Collector);
-extern bool MaterialInstance_ConsumeLegacySavedCachedDataFlagImpl(UMaterialInstance& Instance);
-extern void MaterialInstance_SerializeLegacyOverrideFlagImpl(UMaterialInstance& Instance, FArchive& Ar);
 #endif // WITH_EDITORONLY_DATA
 
 #if WITH_EDITOR
-extern void FMaterialResource_GatherCustomOutputExpressionsImpl(const FMaterialResource& Resource, TArray<UMaterialExpressionCustomOutput*>& OutCustomOutputs);
 extern void FMaterialResource_GatherExpressionsForCustomInterpolatorsImpl(const FMaterialResource& Resource, TArray<UMaterialExpression*>& OutExpressions);
 
 extern bool FMaterial_GetMaterialExpressionSourceImpl(FMaterial& Material, FString& OutSource);
@@ -95,8 +92,6 @@ extern int32 FMaterialResource_CompileCustomAttributeImpl(const FMaterialResourc
 extern bool Material_CanEditChangeImpl(const UMaterial& Material, const FProperty* InProperty);
 extern void Material_PostEditChangePropertyImpl(UMaterial& Material, FPropertyChangedEvent& PropertyChangedEvent);
 extern void Material_PreSaveEditorImpl(UMaterial& Material, FObjectPreSaveContext ObjectSaveContext);
-extern void MaterialInstance_SerializeEditorImpl(UMaterialInstance& Instance, FArchive& Ar);
-extern void MaterialInstance_SerializeLegacyStaticParametersImpl(UMaterialInstance& Instance, FArchive& Ar);
 extern bool MaterialInstance_CanEditChangeImpl(const UMaterialInstance& Instance, const FProperty* InProperty);
 extern void MaterialInstance_PostEditChangePropertyImpl(UMaterialInstance& Instance, FPropertyChangedEvent& PropertyChangedEvent);
 extern void MaterialInstance_PreEditUndoImpl(UMaterialInstance& Instance);
@@ -427,23 +422,8 @@ static struct FEngineMaterialBuildHost final : IMaterialBuildHost
 	{
 		Material_AddBuildDataReferencedObjectsImpl(Material, Collector);
 	}
-
-	virtual bool MaterialInstance_ConsumeLegacySavedCachedDataFlag(UMaterialInstance& Instance) override
-	{
-		return MaterialInstance_ConsumeLegacySavedCachedDataFlagImpl(Instance);
-	}
-
-	virtual void MaterialInstance_SerializeLegacyOverrideFlag(UMaterialInstance& Instance, FArchive& Ar) override
-	{
-		MaterialInstance_SerializeLegacyOverrideFlagImpl(Instance, Ar);
-	}
 #endif
 #if WITH_EDITOR
-	virtual void FMaterialResource_GatherCustomOutputExpressions(const FMaterialResource& Resource, TArray<UMaterialExpressionCustomOutput*>& OutCustomOutputs) override
-	{
-		FMaterialResource_GatherCustomOutputExpressionsImpl(Resource, OutCustomOutputs);
-	}
-
 	virtual void FMaterialResource_GatherExpressionsForCustomInterpolators(const FMaterialResource& Resource, TArray<UMaterialExpression*>& OutExpressions) override
 	{
 		FMaterialResource_GatherExpressionsForCustomInterpolatorsImpl(Resource, OutExpressions);
@@ -451,8 +431,6 @@ static struct FEngineMaterialBuildHost final : IMaterialBuildHost
 
 	virtual void MaterialFunction_PostEditChangeProperty(UMaterialFunction& Function, FPropertyChangedEvent& PropertyChangedEvent) override { MaterialFunction_PostEditChangePropertyImpl(Function, PropertyChangedEvent); }
 	virtual UMaterialInterface* MaterialFunction_GetPreviewMaterial(UMaterialFunction& Function) override { return MaterialFunction_GetPreviewMaterialImpl(Function); }
-	virtual bool MaterialFunction_ValidateFunctionUsage(UMaterialFunction& Function, FMaterialCompiler* Compiler, const FFunctionExpressionOutput& Output) override { return MaterialFunction_ValidateFunctionUsageImpl(Function, Compiler, Output); }
-	virtual int32 MaterialFunction_Compile(UMaterialFunction& Function, FMaterialCompiler* Compiler, const FFunctionExpressionOutput& Output) override { return MaterialFunction_CompileImpl(Function, Compiler, Output); }
 
 	virtual bool FMaterial_GetMaterialExpressionSource(FMaterial& Material, FString& OutSource) override
 	{
@@ -633,16 +611,6 @@ static struct FEngineMaterialBuildHost final : IMaterialBuildHost
 	virtual void Material_PreSaveEditor(UMaterial& Material, FObjectPreSaveContext ObjectSaveContext) override
 	{
 		Material_PreSaveEditorImpl(Material, ObjectSaveContext);
-	}
-
-	virtual void MaterialInstance_SerializeEditor(UMaterialInstance& Instance, FArchive& Ar) override
-	{
-		MaterialInstance_SerializeEditorImpl(Instance, Ar);
-	}
-
-	virtual void MaterialInstance_SerializeLegacyStaticParameters(UMaterialInstance& Instance, FArchive& Ar) override
-	{
-		MaterialInstance_SerializeLegacyStaticParametersImpl(Instance, Ar);
 	}
 
 	virtual bool MaterialInstance_CanEditChange(const UMaterialInstance& Instance, const FProperty* InProperty) override

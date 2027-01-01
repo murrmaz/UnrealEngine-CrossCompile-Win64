@@ -6,7 +6,6 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "MeshDescription.h"
-#include "Modules/ModuleManager.h"
 #include "StaticMeshAttributes.h"
 #include "StaticMeshOperations.h"
 
@@ -14,9 +13,6 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMeshAutoUVSkippedTrianglesTest, "Plugins.Geome
 
 bool FMeshAutoUVSkippedTrianglesTest::RunTest(const FString& Parameters)
 {
-	// The AutoUV implementation is resolved through the GeometryProcessingInterfaces module, which is loaded on demand.
-	FModuleManager::Get().LoadModule(TEXT("GeometryProcessingInterfaces"));
-
 	FMeshDescription MeshDescription;
 	FStaticMeshAttributes Attributes(MeshDescription);
 	Attributes.Register();

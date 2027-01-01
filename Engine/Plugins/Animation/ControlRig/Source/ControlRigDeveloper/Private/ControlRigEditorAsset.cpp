@@ -6,6 +6,7 @@
 #include "EdGraph/EdGraph.h"
 #include "EdGraphNode_Comment.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "BlueprintActionDatabaseRegistrar.h"
 #include "ControlRig.h"
 #include "ControlRigAssetReferenceLibrary.h"
@@ -358,7 +359,7 @@ bool IControlRigEditorAssetInterface::TurnIntoControlRigModule(bool InAutoConver
 		URigHierarchy* PreviewMeshHierarchy = NewObject<URigHierarchy>(GetTransientPackage());
 		if(GetPreviewSkeletalMesh().IsLoaded())
 		{
-			PreviewMeshHierarchy->GetController(true)->ImportBones(GetPreviewSkeletalMesh()->GetSkeleton());
+			PreviewMeshHierarchy->GetController(true)->ImportBones(GetPreviewSkeletalMesh()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton());
 			PreviewMeshHierarchy->GetController(true)->ImportSocketsFromSkeletalMesh(GetPreviewSkeletalMesh().Get(), NAME_None, false, false, false, false, false);;
 		}
 
@@ -436,7 +437,7 @@ bool IControlRigEditorAssetInterface::TurnIntoStandaloneRig(FString* OutErrorMes
 		GetHierarchy()->Reset();
 		if (TSoftObjectPtr<USkeletalMesh> SkeletalMesh = GetPreviewSkeletalMesh(); SkeletalMesh.IsLoaded())
 		{
-			GetHierarchy()->GetController(true)->ImportBones(SkeletalMesh->GetSkeleton());
+			GetHierarchy()->GetController(true)->ImportBones(SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton());
 			GetHierarchy()->GetController(true)->ImportSocketsFromSkeletalMesh(SkeletalMesh.Get(), NAME_None, false, false, false, false, false);
 		}
 	}

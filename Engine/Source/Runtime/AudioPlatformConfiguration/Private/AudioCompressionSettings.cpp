@@ -2,7 +2,6 @@
 // Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
 
 #include "AudioCompressionSettings.h"
-#include "AudioCompressionSettingsUtils.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(AudioCompressionSettings)
 
@@ -33,38 +32,35 @@ void FPlatformAudioCookOverrides::GetHashSuffix(const FPlatformAudioCookOverride
 		return;
 	}	
 	
-	using FPCU = FPlatformCompressionUtilities;
-	FString SoundWaveHash;
-
 	// Starting Delim is important, as FSoundWaveData::FindRuntimeFormat, uses it determine format from the inline chunk name.
 	OutSuffix += TEXT("_");
 
 	// Start with StreamCache version.
-	FPCU::AppendHash(OutSuffix, TEXT("SCVER"), GetStreamCachingVersion());
+	AppendHash(OutSuffix, TEXT("SCVER"), GetStreamCachingVersion());
 	
 	// Each member in declaration order.
 	
 	// FPlatformAudioCookOverrides
-	FPCU::AppendHash(OutSuffix, TEXT("R4DV"), InOverrides->bResampleForDevice);
+	AppendHash(OutSuffix, TEXT("R4DV"), InOverrides->bResampleForDevice);
 
 	TArray<float> Rates;
 	InOverrides->PlatformSampleRates.GenerateValueArray(Rates);
 	for (int32 i = 0; i < Rates.Num(); ++i)
 	{
-		FPCU::AppendHash(OutSuffix, *FString::Printf(TEXT("SR%d"), i), Rates[i]);
+		AppendHash(OutSuffix, *FString::Printf(TEXT("SR%d"), i), Rates[i]);
 	}
 
-	FPCU::AppendHash(OutSuffix, TEXT("QMOD"), InOverrides->CompressionQualityModifier);
-	FPCU::AppendHash(OutSuffix, TEXT("CQLT"), InOverrides->SoundCueCookQualityIndex);
-	FPCU::AppendHash(OutSuffix, TEXT("ASTH"), InOverrides->AutoStreamingThreshold);
-	FPCU::AppendHash(OutSuffix, TEXT("INLC"), InOverrides->bInlineFirstAudioChunk);
-	FPCU::AppendHash(OutSuffix, TEXT("LCK1"), InOverrides->LengthOfFirstAudioChunkInSecs);
+	AppendHash(OutSuffix, TEXT("QMOD"), InOverrides->CompressionQualityModifier);
+	AppendHash(OutSuffix, TEXT("CQLT"), InOverrides->SoundCueCookQualityIndex);
+	AppendHash(OutSuffix, TEXT("ASTH"), InOverrides->AutoStreamingThreshold);
+	AppendHash(OutSuffix, TEXT("INLC"), InOverrides->bInlineFirstAudioChunk);
+	AppendHash(OutSuffix, TEXT("LCK1"), InOverrides->LengthOfFirstAudioChunkInSecs);
 	
 	// FAudioStreamCachingSettings
-	FPCU::AppendHash(OutSuffix, TEXT("CSZE"), InOverrides->StreamCachingSettings.CacheSizeKB);
-	FPCU::AppendHash(OutSuffix, TEXT("LCF"), InOverrides->StreamCachingSettings.bForceLegacyStreamChunking);
-	FPCU::AppendHash(OutSuffix, TEXT("ZCS"), InOverrides->StreamCachingSettings.ZerothChunkSizeForLegacyStreamChunkingKB);
-	FPCU::AppendHash(OutSuffix, TEXT("MCSO"), InOverrides->StreamCachingSettings.MaxChunkSizeOverrideKB);
+	AppendHash(OutSuffix, TEXT("CSZE"), InOverrides->StreamCachingSettings.CacheSizeKB);
+	AppendHash(OutSuffix, TEXT("LCF"), InOverrides->StreamCachingSettings.bForceLegacyStreamChunking);
+	AppendHash(OutSuffix, TEXT("ZCS"), InOverrides->StreamCachingSettings.ZerothChunkSizeForLegacyStreamChunkingKB);
+	AppendHash(OutSuffix, TEXT("MCSO"), InOverrides->StreamCachingSettings.MaxChunkSizeOverrideKB);
 	
 	OutSuffix += TEXT("END");
 }

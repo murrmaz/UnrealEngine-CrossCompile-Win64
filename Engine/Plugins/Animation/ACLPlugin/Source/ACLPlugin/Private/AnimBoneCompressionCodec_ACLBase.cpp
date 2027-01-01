@@ -14,6 +14,7 @@
 #include "Animation/AnimationSettings.h"
 #include "Engine/SkeletalMesh.h"
 #include "Rendering/SkeletalMeshModel.h"
+#include "SkeletalMeshEngineData.h"
 #include "Misc/EngineVersionComparison.h"
 
 #include "ACLImpl.h"
@@ -86,7 +87,7 @@ bool UAnimBoneCompressionCodec_ACLBase::IsHighFidelity(const FCompressibleAnimDa
 static void AppendMaxVertexDistances(USkeletalMesh* OptimizationTarget, TMap<FName, float>& BoneMaxVertexDistanceMap)
 {
 #if UE_VERSION_NEWER_THAN_OR_EQUAL(4, 27, 0)
-	USkeleton* Skeleton = OptimizationTarget != nullptr ? OptimizationTarget->GetSkeleton() : nullptr;
+	USkeleton* Skeleton = OptimizationTarget != nullptr ? OptimizationTarget->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr;
 #else
 	USkeleton* Skeleton = OptimizationTarget != nullptr ? OptimizationTarget->Skeleton : nullptr;
 #endif

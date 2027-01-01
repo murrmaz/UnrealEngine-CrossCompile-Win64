@@ -10,6 +10,7 @@
 #include "Curves/CurveVector.h"
 #include "Curves/CurveFloat.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "Misc/UObjectToken.h"
 #include "PoseSearch/AnimNode_PoseSearchHistoryCollector.h"
 
@@ -189,7 +190,7 @@ void FAnimNode_CopyBoneMotion::EvaluateSkeletalControl_AnyThread(FComponentSpace
 			BasePoseReference.EvaluateComponentSpace(ReferencePoseData);
 		}
 
-		const FCompactPoseBoneIndex CompactPoseSourceBoneIdx = SourceBone.GetCompactPoseIndex(BoneContainer);
+		const FCompactPoseBoneIndex CompactPoseSourceBoneIdx = BoneContainer.GetCompactPoseIndexFromBoneReference(SourceBone);
 
 		FTransform SourceToTransform;
 		const FAnimNode_PoseSearchHistoryCollector_Base* PoseHistoryNode = nullptr;
@@ -204,7 +205,7 @@ void FAnimNode_CopyBoneMotion::EvaluateSkeletalControl_AnyThread(FComponentSpace
 		}
 
 		// Helper to conditionally read base pose bone transforms from history
-		const USkeleton* Skeleton = BoneContainer.GetSkeletalMeshAsset()->GetSkeleton();
+		const USkeleton* Skeleton = BoneContainer.GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 		auto GetBasePoseTransformWithHistory = [this, PoseHistory, Skeleton, &BaseData, &BoneContainer, &Output](FCompactPoseBoneIndex CompactBoneIdx, FTransform & OutTransform)
 		{
 			if (PoseHistory)
@@ -223,9 +224,9 @@ void FAnimNode_CopyBoneMotion::EvaluateSkeletalControl_AnyThread(FComponentSpace
 		GetBasePoseTransformWithHistory(CompactPoseSourceBoneIdx, SourceToTransform);
 		FTransform SourceFromTransform = ReferencePoseData.Pose.GetComponentSpaceTransform(CompactPoseSourceBoneIdx);
 
-		if (CopySpace.IsValidToEvaluate(BoneContainer))
+		if (BoneContainer.ContainsBoneReference(CopySpace))
 		{
-			const FCompactPoseBoneIndex CompactPoseReferenceBoneIdx = CopySpace.GetCompactPoseIndex(BoneContainer);
+			const FCompactPoseBoneIndex CompactPoseReferenceBoneIdx = BoneContainer.GetCompactPoseIndexFromBoneReference(CopySpace);
 
 			FTransform BoneSpaceToTransform;
 			GetBasePoseTransformWithHistory(CompactPoseReferenceBoneIdx, BoneSpaceToTransform);
@@ -342,7 +343,7 @@ void FAnimNode_CopyBoneMotion::EvaluateSkeletalControl_AnyThread(FComponentSpace
 		TransformOffset.Rotation = FQuat(Axis, Angle * RotationScale);
 	}
 
-	const FCompactPoseBoneIndex CompactPoseBoneToModify = BoneToModify.GetCompactPoseIndex(BoneContainer);
+	const FCompactPoseBoneIndex CompactPoseBoneToModify = BoneContainer.GetCompactPoseIndexFromBoneReference(BoneToModify);
 	const FTransform InitialBoneToModifyTM = Output.Pose.GetComponentSpaceTransform(CompactPoseBoneToModify);
 	FTransform NewBoneTM = InitialBoneToModifyTM;
 
@@ -404,7 +405,7 @@ void FAnimNode_CopyBoneMotion::EvaluateSkeletalControl_AnyThread(FComponentSpace
 	if (UE::Anim::CopyBoneMotion::IsDebugEnabled())
 	{
 #if ENABLE_ANIM_DEBUG
-		const FQuat& DebugApplySpaceOrientation = (ApplySpace.IsValidToEvaluate(BoneContainer)) ? OriginalBoneWS.GetRotation() : ApplySpaceDebugTransform.GetRotation() * ComponentTransform.GetRotation();
+		const FQuat& DebugApplySpaceOrientation = (BoneContainer.ContainsBoneReference(ApplySpace)) ? OriginalBoneWS.GetRotation() : ApplySpaceDebugTransform.GetRotation() * ComponentTransform.GetRotation();
 		const FTransform TargetBoneTransformWS = NewBoneTM * ComponentTransform;
 		// Draw coordinate system at original bone location
 		Output.AnimInstanceProxy->AnimDrawDebugCoordinateSystem(OriginalBoneWS.GetLocation(), DebugApplySpaceOrientation.Rotator(), 15.0f, false, -1.0f, 2.0f, SDPG_Foreground);
@@ -445,7 +446,7 @@ void FAnimNode_CopyBoneMotion::EvaluateSkeletalControl_AnyThread(FComponentSpace
 #endif
 	}
 
-	OutBoneTransforms.Add( FBoneTransform(BoneToModify.GetCompactPoseIndex(BoneContainer), NewBoneTM) );
+	OutBoneTransforms.Add( FBoneTransform(BoneContainer.GetCompactPoseIndexFromBoneReference(BoneToModify), NewBoneTM) );
 	bIsFirstUpdate = false;
 }
 
@@ -483,19 +484,19 @@ bool FAnimNode_CopyBoneMotion::IsValidToEvaluate(const USkeleton* Skeleton, cons
 		return false;
 	}
 
-	if ((ApplySpace.BoneIndex != INDEX_NONE) && (ApplySpace.IsValidToEvaluate(RequiredBones) == false))
+	if ((ApplySpace.BoneIndex != INDEX_NONE) && (RequiredBones.ContainsBoneReference(ApplySpace) == false))
 	{
 		return false;
 	}
 
 	if (bUseBasePose)
 	{
-		if (SourceBone.IsValidToEvaluate(RequiredBones) == false)
+		if (RequiredBones.ContainsBoneReference(SourceBone) == false)
 		{
 			return false;
 		}
 
-		if ((CopySpace.BoneIndex != INDEX_NONE) && (CopySpace.IsValidToEvaluate(RequiredBones) == false))
+		if ((CopySpace.BoneIndex != INDEX_NONE) && (RequiredBones.ContainsBoneReference(CopySpace) == false))
 		{
 			return false;
 		}
@@ -508,10 +509,10 @@ void FAnimNode_CopyBoneMotion::InitializeBoneReferences(const FBoneContainer& Re
 {
 	Super::InitializeBoneReferences(RequiredBones);
 
-	BoneToModify.Initialize(RequiredBones);
-	SourceBone.Initialize(RequiredBones);
-	CopySpace.Initialize(RequiredBones);
-	ApplySpace.Initialize(RequiredBones);
+	RequiredBones.InitializeBoneReference(BoneToModify);
+	RequiredBones.InitializeBoneReference(SourceBone);
+	RequiredBones.InitializeBoneReference(CopySpace);
+	RequiredBones.InitializeBoneReference(ApplySpace);
 }
 
 float FAnimNode_CopyBoneMotion::GetTargetCurveValue(const FTransformNoScale& InTransformDelta, ECopyBoneMotion_Component MotionComponent)
@@ -530,7 +531,7 @@ float FAnimNode_CopyBoneMotion::GetTargetCurveValue(const FTransformNoScale& InT
 
 bool FAnimNode_CopyBoneMotion::HasTargetBone(const FBoneContainer& BoneContainer) const
 {
-	return BoneToModify.IsValidToEvaluate(BoneContainer);
+	return BoneContainer.ContainsBoneReference(BoneToModify);
 }
 
 bool FAnimNode_CopyBoneMotion::HasTargetCurve() const
@@ -548,11 +549,11 @@ void FAnimNode_CopyBoneMotion::UpdateApplySpace(FComponentSpacePoseContext& Outp
 	if ((InOutTransformOffset.Rotation.Rotator().IsNearlyZero() == false)
 		|| (InOutTransformOffset.Location.IsNearlyZero() == false))
 	{
-		const bool bUseApplySpace = ApplySpace.IsValidToEvaluate(BoneContainer);
+		const bool bUseApplySpace = BoneContainer.ContainsBoneReference(ApplySpace);
 	
 		if (bUseApplySpace)
 		{
-			const FCompactPoseBoneIndex CompactPoseApplySpaceIdx = ApplySpace.GetCompactPoseIndex(BoneContainer);
+			const FCompactPoseBoneIndex CompactPoseApplySpaceIdx = BoneContainer.GetCompactPoseIndexFromBoneReference(ApplySpace);
 			
 			const FTransform ApplySpaceBoneTransform = Output.Pose.GetComponentSpaceTransform(CompactPoseApplySpaceIdx);
 #if ENABLE_ANIM_DEBUG
@@ -612,7 +613,7 @@ void FAnimNode_CopyBoneMotion::LogRequestError(const FComponentSpacePoseContext&
 	const int32 NodePropertyIndex = Context.GetCurrentNodeId();
 
 	const FBoneContainer& BoneContainer = Context.Pose.GetPose().GetBoneContainer();
-	const USkeleton* Skeleton = BoneContainer.GetSkeletalMeshAsset()->GetSkeleton();
+	const USkeleton* Skeleton = BoneContainer.GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 
 	FName BoneName = Skeleton->GetReferenceSkeleton().GetBoneName(BoneIdx.GetInt());
 

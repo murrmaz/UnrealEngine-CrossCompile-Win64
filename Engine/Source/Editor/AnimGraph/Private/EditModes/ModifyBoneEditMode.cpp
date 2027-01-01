@@ -20,6 +20,7 @@
 #include "Math/Vector.h"
 #include "Math/VectorRegister.h"
 #include "Misc/AssertionMacros.h"
+#include "SkeletalMeshEngineData.h"
 #include "Templates/Casts.h"
 #include "UObject/ObjectPtr.h"
 
@@ -79,7 +80,7 @@ ECoordSystem FModifyBoneEditMode::GetWidgetCoordinateSystem() const
 FVector FModifyBoneEditMode::GetWidgetLocation() const
 {
 	USkeletalMeshComponent* SkelComp = GetAnimPreviewScene().GetPreviewMeshComponent();
-	USkeleton* Skeleton = SkelComp->GetSkeletalMeshAsset()->GetSkeleton();
+	USkeleton* Skeleton = SkelComp->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	FVector WidgetLoc = FVector::ZeroVector;
 
 	// if the current widget mode is translate, then shows the widget according to translation space

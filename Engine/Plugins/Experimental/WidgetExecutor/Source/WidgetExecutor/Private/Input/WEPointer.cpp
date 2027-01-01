@@ -43,7 +43,7 @@ namespace UE::WidgetExecutor::Private
 		return MakeValue(FPointerAim{ Widget, Window.ToSharedRef(), WidgetScreenPointAt(*Widget, Position) });
 	}
 
-	TValueOrError<FPointerAim, FString> AimAtTarget(const FWidgetExecutorPointerTarget& Target, const TCHAR* TargetName)
+	TValueOrError<FPointerAim, FString> AimAtTarget(const FWidgetExecutorPointerTarget& Target, const TCHAR* TargetName, int32 UserIndex)
 	{
 		if (!Target.Ref.IsNone())
 		{
@@ -54,8 +54,8 @@ namespace UE::WidgetExecutor::Private
 				return MakeError(MoveTemp(Reason));
 			}
 
-			const FString PositionName = FString::Printf(TEXT("%s.Position"), TargetName);
-			return AimAt(Widget.ToSharedRef(), Target.Position, *PositionName);
+			const FString PositionName = FString::Printf(TEXT("%s.NormalizedPosition"), TargetName);
+			return AimAt(Widget.ToSharedRef(), Target.NormalizedPosition, *PositionName);
 		}
 
 		if (!Target.IsSet())
@@ -77,10 +77,19 @@ namespace UE::WidgetExecutor::Private
 			return MakeError(MoveTemp(CursorWindowReason.GetValue()));
 		}
 
-		const FWidgetPath PathUnderPoint = SlateApp.LocateWindowUnderMouse(FVector2f(Target.ScreenPosition), SlateApp.GetInteractiveTopLevelWindows());
+		const FVector2f Point(Target.ScreenPosition);
+		const FWidgetPath PathUnderPoint = SlateApp.LocateWindowUnderMouse(Point, SlateApp.GetInteractiveTopLevelWindows());
 		if (!PathUnderPoint.IsValid())
 		{
 			return MakeError(FString::Printf(TEXT("(%g, %g) is not on any window"), Target.ScreenPosition.X, Target.ScreenPosition.Y));
+		}
+
+		// Looked up again in that window only: for a user its widget takes no input from, Slate goes on to the windows behind.
+		if (UserIndex != INDEX_NONE
+			&& !SlateApp.LocateWindowUnderMouse(Point, { PathUnderPoint.GetWindow() }, /*bIgnoreEnabledStatus*/ false, UserIndex).IsValid())
+		{
+			return MakeError(FString::Printf(TEXT("(%g, %g) is on a widget of another player, which takes no input from Slate user %d"),
+				Target.ScreenPosition.X, Target.ScreenPosition.Y, UserIndex));
 		}
 		return MakeValue(FPointerAim{ PathUnderPoint.GetLastWidget(), PathUnderPoint.GetWindow(), Target.ScreenPosition });
 	}

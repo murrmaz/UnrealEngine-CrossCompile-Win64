@@ -3,6 +3,7 @@
 
 #include "VerseExtraItems.h"
 
+#include "Algo/AnyOf.h"
 #include "AssetDefinition.h"
 #include "AssetDefinitionRegistry.h"
 #include "AssetRegistry/ARFilter.h"
@@ -133,8 +134,8 @@ namespace VerseContentBrowser::Private
 			return false;
 		}
 		// A row whose kind is not known yet, as during a Verse build, keeps the link
-		const EVersePathKind Kind = GetVersePathKind(Storage, FieldRow).GetValueOr(EVersePathKind::Undetermined);
-		return Kind != EVersePathKind::Field && Kind != EVersePathKind::Undetermined;
+		const UE::Editor::DataStorage::EVersePathKind Kind = GetVersePathKind(Storage, FieldRow).GetValueOr(UE::Editor::DataStorage::EVersePathKind::Undetermined);
+		return Kind != UE::Editor::DataStorage::EVersePathKind::Field && Kind != UE::Editor::DataStorage::EVersePathKind::Undetermined;
 	}
 } // namespace VerseContentBrowser::Private
 
@@ -506,10 +507,15 @@ void VerseContentBrowser::FVerseExtraItems::StartObserving()
 
 	// A Verse build changes the modules, which can replace a virtual module, and the links of the assets to their Verse definitions
 	RegistryUpdatedHandle = UE::VersePathRegistry::FVersePathRegistry::Get().OnRegistryUpdated().AddLambda(
-		[this](const UE::VersePathRegistry::FRegistryEvents&)
+		[this](const UE::VersePathRegistry::FRegistryEvents& Events)
 		{
 			bAreLocationRowsStale = true;
 			RequestRefresh();
+			for (const TPair<UE::VersePathRegistry::FPathHandle, UE::Core::FStrongVersePath>& RemovedPath : Events.RemovedPaths)
+			{
+				const FString Key = NormalizeVersePathForLookup(FString(RemovedPath.Value.ToString()));
+				bHasLostLocations |= ItemsByLocationKey.Contains(Key) && !VirtualModuleRowsByKey.Contains(Key);
+			}
 		});
 	// TEDS adds the asset rows over several frames after the asset registry scan, so the observers see each new asset. At editor start
 	// TEDS adds every asset of the project, and an asset added later also comes with the tags of a rename and of a change of the asset
@@ -830,6 +836,16 @@ void VerseContentBrowser::FVerseExtraItems::OnStorageUpdateCompleted()
 	{
 		return;
 	}
+	// A Verse build removes the module of a folder with assets, such as a folder of levels after a delete of its last .verse file, some
+	// updates before Refresh. The virtual module of the folder takes the place of the module at once, so a view in that folder stays there
+	if (bHasLostLocations && bIsBuilt)
+	{
+		// The registry removes the row of a module with its event, so one update of the virtual modules covers each module of the event
+		bHasLostLocations = false;
+		TArray<RowHandle> ChangedRows;
+		UpdateVirtualModules(ChangedRows);
+		BroadcastChanges(MoveTemp(ChangedRows));
+	}
 	// A Verse build changes its rows over several updates of the data storage, and no event marks its last change. Each step changes
 	// a row which an observer sees, so the build is done after an update with no such change. A refresh which runs too early only
 	// shows an asset until its link comes, as the observer of the links sees each new link
@@ -909,6 +925,7 @@ void VerseContentBrowser::FVerseExtraItems::ApplyChanges()
 void VerseContentBrowser::FVerseExtraItems::Refresh()
 {
 	bIsRefreshRequested = false;
+	bHasLostLocations = false;
 	if (!bIsBuilt)
 	{
 		return;
@@ -1019,6 +1036,35 @@ FAssetData VerseContentBrowser::FVerseExtraItems::FindExtraAssetData(UE::Editor:
 	// A Verse definition with no link to this asset can have its Verse path. The asset still gets its item, as each asset with a Verse
 	// path shows, and a collection or a palette which names that path lists both rows
 	return HasVerseDefinitionLink(AssetRow) ? FAssetData() : AssetDataColumn->AssetData;
+}
+
+bool VerseContentBrowser::FVerseExtraItems::MayHaveVerseDefinition(const FAssetData& AssetData) const
+{
+	using namespace UE::Editor::DataStorage;
+
+	// A link which waits for its asset row, as after a Verse build, is a link too. Before Build, no query lists such links. A Verse build
+	// makes its links over several updates of the data storage, after it removes the old ones, so an asset can have no link for some updates
+	const FSoftObjectPath AssetPath = AssetData.GetSoftObjectPath();
+	const RowHandle AssetRow = Storage.LookupMappedRow(UE::Editor::AssetData::MappingDomain, FMapKeyView(AssetPath));
+	return !Storage.IsRowAvailable(AssetRow) || PendingLinksQuery == InvalidQueryHandle || bIsRefreshRequested || HasVerseDefinitionLink(AssetRow) || IsLinkPending(AssetPath);
+}
+
+bool VerseContentBrowser::FVerseExtraItems::IsLinkPending(const FSoftObjectPath& AssetPath) const
+{
+	using namespace UE::Editor::DataStorage;
+
+	// Each call reads the link requests again, with no cache: a request can change its asset in place, which no observer sees, and the
+	// requests wait only for the asset rows of a Verse build, so the list is short
+	bool bIsPending = false;
+	Storage.RunQuery(PendingLinksQuery, Queries::CreateDirectQueryCallbackBinding(
+		[&AssetPath, &bIsPending](const IDirectQueryContext& Context, const FUnresolvedVerseAssetRelationColumn* PendingLinks)
+		{
+			bIsPending = bIsPending || Algo::AnyOf(MakeArrayView(PendingLinks, Context.GetRowCount()), [&AssetPath](const FUnresolvedVerseAssetRelationColumn& PendingLink)
+			{
+				return PendingLink.AssetPath == AssetPath;
+			});
+		}));
+	return bIsPending;
 }
 
 bool VerseContentBrowser::FVerseExtraItems::HasVerseDefinitionLink(UE::Editor::DataStorage::RowHandle AssetRow) const
@@ -1232,8 +1278,8 @@ UE::Editor::DataStorage::RowHandle VerseContentBrowser::FVerseExtraItems::FindVe
 	{
 		return InvalidRowHandle;
 	}
-	const EVersePathKind Kind = GetVersePathKind(Storage, Row).GetValueOr(EVersePathKind::Undetermined);
-	return Kind == EVersePathKind::Domain || Kind == EVersePathKind::Module ? Row : InvalidRowHandle;
+	const UE::Editor::DataStorage::EVersePathKind Kind = GetVersePathKind(Storage, Row).GetValueOr(UE::Editor::DataStorage::EVersePathKind::Undetermined);
+	return Kind == UE::Editor::DataStorage::EVersePathKind::Domain || Kind == UE::Editor::DataStorage::EVersePathKind::Module ? Row : InvalidRowHandle;
 }
 
 UE::Editor::DataStorage::RowHandle VerseContentBrowser::FVerseExtraItems::FindLocationRow(const FString& ParentKey) const
@@ -1286,6 +1332,7 @@ void VerseContentBrowser::FVerseExtraItems::Reset()
 	ChangedLinkRows.Reset();
 	bIsRefreshRequested = false;
 	bHaveVerseRowsChanged = false;
+	bHasLostLocations = false;
 	bUsesTestMounts = false;
 	bIsBuilt = false;
 	bAreLocationRowsStale = true;

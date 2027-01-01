@@ -17,6 +17,8 @@ namespace UnrealBuildTool.Rules
 				}
 			);
 
+			PublicIncludePathModuleNames.Add("Engine"); // PhysicsEngine/PhysicsObjectExternalInterface.h (ChaosUserDataPT.h)
+
 			SetupModulePhysicsSupport(Target);
 			PrivateDefinitions.Add("CHAOS_INCLUDE_LEVEL_1=1");
 		}

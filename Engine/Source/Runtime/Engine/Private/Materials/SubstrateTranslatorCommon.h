@@ -5,25 +5,22 @@
 
 #if WITH_EDITOR
 
-#include "CoreMinimal.h"
-#include "SubstrateMaterial.h"
-#include "MaterialShared.h"
-#include "MaterialExpressionIO.h"
 #include "Containers/Array.h"
+#include "Containers/Map.h"
+#include "CoreMinimal.h"
+#include "MaterialExpressionIO.h"
+#include "MaterialShared.h"
+#include "Materials/Translation/SubstrateMaterialComplexity.h"
+#include "SubstrateDefinitions.h"
 
 
 struct FEnvironmentDefines;
-class FMaterialCompiler;
 class UMaterialExpression;
-
-namespace MIR
-{
-	class FModule;
-	struct IFrontend;
-};
 
 // This limitation is required so that the operator array is never reallocated, invalidating references to it while parsing the Substrate tree within SubstrateGenerateMaterialTopologyTree for instance.
 #define SUBSTRATE_MAX_COMPILER_REGISTERED_OPERATOR_COUNT 128
+
+FString GetSubstrateBSDFName(uint8 BSDFType);
 
 void AssignOperatorIndexIfNotNull(int32& NextOperatorPin, FSubstrateOperator* Operator);
 
@@ -119,7 +116,6 @@ struct FSubstrateCompilationContext
 		* A normal code chunk hash can point to multiple shared info in case it is paired with different tangents. */
 	TMultiMap<uint64, FSubstrateSharedLocalBasesInfo> CodeChunkToSubstrateSharedLocalBasis;
 
-	TMap<FGuid, int32> SubstrateMaterialExpressionToOperatorIndex;
 	TArray<FSubstrateOperator> SubstrateMaterialExpressionRegisteredOperators;
 
 	FSubstrateOperator* SubstrateMaterialRootOperator;
@@ -131,26 +127,6 @@ struct FSubstrateCompilationContext
 
 	bool bSubstrateWritesEmissive;
 	bool bSubstrateWritesAmbientOcclusion;
-
-	/** Stack of unique id for each node of the Substrate tree
-	* This is transient and updated on the fly in the exact same way when parsing node for
-	*  1- SubstrateGenerateMaterialTopologyTree: generating a picture of the Substrate material tree for code generation and simplifications.
-	*  2- CompilePropertyAndSetMaterialProperty(MP_ShadingModel): compiling the code with some features enabled/disabled and accounting for tree simplification decided beforehand.
-	* It is not valid to use that information outside of those functions.
-	*/
-	TArray<FGuid> SubstrateNodeIdentifierStack;
-
-	/**
-		* This can be used to know if the Substrate tree we are trying to build is too deep and we should stop the compilation.
-		* True means that we have likely encountered node re-entry leading to cyclic graph we cannot handle and compile internally: we must fail the compilation.
-		*/
-	bool bSubstrateTreeOutOfStackDepthOccurred;
-
-	/** Stack of thickness input used for propagating thickness information from root node and vertical operation
-	* This is transient and updated when calling SubstrateGenerateMaterialTopologyTree. The information is then stored into the FStratOperator
-	*/
-	TArray<int32> SubstrateThicknessStack;
-	TArray<FSubstrateTranslatorDataInterface::FSubstrateThicknessExpression> SubstrateThicknessIndexToExpressionInput;
 
 	FSubstrateSimplificationStatus SubstrateSimplificationStatus;
 
@@ -165,17 +141,18 @@ private:
 };
 
 /**
-* This data is used to share common data and code between the legacy and new translator.
+* This data is used to share common data and code between the legacy and new translator: the material settings
+* (InitializeMaterial) and what works on the operators of the Substrate tree, which are the tree simplification
+* (SubstrateGenerateDerivedMaterialOperatorData), the Substrate tree HLSL, the shared local bases, the compilation output
+* and the defines. Each translator derives from it to report errors its own way.
 *
-* The legacy translator builds the Substrate tree of each compilation context by crawling the material expressions
-* (ProcessSubstrateTreeAndTopology), then compiles the expressions of the tree once per path leading to them.
+* The legacy translator builds the Substrate tree of each compilation context by crawling the material expressions, see
+* FLegacySubstrateTranslatorData.
 *
-* The new translator (SubstrateTranslation.cpp) only initializes the material settings (InitializeMaterial). It fills the
-* operators of the tree from the Substrate instructions the expressions emitted, and shares with the legacy translator what
-* works on those operators: the tree simplification (SubstrateGenerateDerivedMaterialOperatorData), the Substrate tree
-* HLSL, the shared local bases, the compilation output and the defines.
+* The new translator (SubstrateTranslation.cpp) fills the operators of the tree from the Substrate instructions the
+* expressions emitted.
 **/
-struct FSubstrateTranslatorData : public FSubstrateTranslatorDataInterface
+struct FSubstrateTranslatorData
 {
 	/** True whether Substrate is enabled */
 	uint32 bSubstrateEnabled : 1;
@@ -198,11 +175,6 @@ struct FSubstrateTranslatorData : public FSubstrateTranslatorDataInterface
 
 	Substrate::FSubstrateCompilationContext SubstrateCompilationContext[Substrate::ESubstrateCompilationContext::SCC_MAX];
 
-	Substrate::ESubstrateCompilationContext CurrentSubstrateCompilationContext = Substrate::ESubstrateCompilationContext::SCC_Default;
-	int32 FullySimplifiedSubstrateFrontMaterialCodeChunk = INDEX_NONE;
-	FString FullySimplifiedSubstrateFrontMaterialTranslatedCodeChunkDefinitions;
-	FString FullySimplifiedSubstrateFrontMaterialTranslatedCodeChunks;
-
 	FString SubstrateTreeHLSL;
 
 	bool bSubstrateWritesEmissive;
@@ -210,9 +182,6 @@ struct FSubstrateTranslatorData : public FSubstrateTranslatorDataInterface
 
 	bool bSubstrateUsesConversionFromLegacy;
 	bool bSubstrateMaterialOutputOpaqueRoughRefractions;
-
-	/** Scratch operator returned by GetOperatorOnError. */
-	FSubstrateOperator OperatorOnError;
 
 	// Some more data needed for defines
 	bool bSubstratePremultipliedAlphaOpacityOverridden = false;
@@ -238,16 +207,17 @@ struct FSubstrateTranslatorData : public FSubstrateTranslatorDataInterface
 	FSubstrateTranslatorData();
 	virtual ~FSubstrateTranslatorData();
 
-	/** The legacy translator passes its compiler, the new one its module, frontend and target quality level instead. */
+	/** Sets what the material is translated for. Each translator calls this before InitializeMaterial. */
 	void Initialize(
 		UMaterialInterface* MaterialInterface,
 		FMaterialCompilationOutput& MaterialCompilationOutput,
-		FMaterialCompiler* CompilerLegacy,
-		MIR::FModule* CompilerNewModule = nullptr,
-		MIR::IFrontend* CompilerNewFrontend = nullptr,
-		EMaterialQualityLevel::Type CompilerNewQualityLevel = EMaterialQualityLevel::Num);
+		EShaderPlatform ShaderPlatform,
+		EMaterialQualityLevel::Type CookTargetedMaterialQualityLevel);
 
-	EShaderPlatform GetShaderPlatform();
+	/** Reports an error that makes the translation of the material fail. */
+	virtual void Errorf(const FString& Format) = 0;
+
+	EShaderPlatform GetShaderPlatform() const { return ShaderPlatform; }
 
 	UMaterialInterface* GetMaterialInterface() { return MaterialInterface; }
 	FMaterialCompilationOutput& GetMaterialCompilationOutput() { return *MaterialCompilationOutput; }
@@ -261,13 +231,9 @@ struct FSubstrateTranslatorData : public FSubstrateTranslatorDataInterface
 	 */
 	int32 InitializeMaterial(const FMaterialShadingModelField& MaterialShadingModels, UMaterialExpression* ExpressionToPreview, bool bExpressionToPreviewIsSubstrate, int32 ExpressionPreviewOutputIndex = 0);
 
-	/** Initializes the material (see InitializeMaterial), then builds the Substrate tree of every compilation context from its expressions. */
-	void ProcessSubstrateTreeAndTopology(struct FMaterialShadingModelField& MaterialShadingModels, UMaterialExpression* ExpressionToPreview, bool& bDoClearFunctionStack, int32 ExpressionPreviewOutputIndex = 0);
-
 	bool GenerateSubstrateTreeHLSLCode(bool bSubstrateFrontMaterialProvided);
 
 	void GeneratePixelMemberDeclarationHLSLCode(FString& OutHLSLCode, const FString& FrontMaterialSubstrateDataHLSLType);
-	void GeneratePixelInputInitializerHLSLCode(FString& OutHLSLCode);
 	void GeneratePixelNormalInitializerHLSLCode(FString& OutHLSLCode);
 
 	void GenerateMaterialCompilationOutputAndDefines(
@@ -288,59 +254,26 @@ struct FSubstrateTranslatorData : public FSubstrateTranslatorDataInterface
 	FExpressionInput* GetClearCoatNormal()						{ return ClearCoatNormal; }
 	FExpressionInput* GetCustomTangent()						{ return CustomTangent; }
 
-	virtual FMaterialShadingModelField GetMaterialShadingModels() override;
-
-	// Common fonctions for all translators, that were specific to the legacy translator before.
-	virtual void Errorf(const FString& Format) override;
-
-	virtual FGuid SubstrateTreeStackGetPathUniqueId() override;
-	virtual FGuid SubstrateTreeStackGetParentPathUniqueId() override;
-	virtual bool GetSubstrateTreeOutOfStackDepthOccurred() override;
-
-	virtual int32 SubstrateThicknessStackGetThicknessIndex() override;
-	virtual int32 SubstrateThicknessStackPush(UMaterialExpression* Expression, FScalarMaterialInput* Input) override;
-	virtual int32 SubstrateThicknessStackPush(UMaterialExpression* Expression, FExpressionInput* Input) override;
-	virtual void SubstrateThicknessStackPop() override;
-	virtual FSubstrateTranslatorDataInterface::FSubstrateThicknessExpression* SubstrateThicknessStackGetExpression(int32 Index) override;
-
-	virtual FGuid SubstrateTreeStackPush(UMaterialExpression* Expression, uint32 InputIndex) override;
-	virtual void SubstrateTreeStackPop() override;
-
-	virtual FSubstrateOperator& SubstrateCompilationRegisterOperator(int32 OperatorType, FGuid SubstrateExpressionGuid, FGuid ChildMaterialExpressionGuid, UMaterialExpression* Parent, FGuid SubstrateParentExpressionGuid, bool bUseParameterBlending = false) override;
-	virtual FSubstrateOperator& SubstrateGetDefaultBSDFOperator(FGuid MaterialExpressionGuid, UMaterialExpression* Parent) override;
-	virtual FSubstrateOperator& SubstrateCompilationGetOperator(FGuid SubstrateExpressionGuid) override;
-	virtual FSubstrateOperator* SubstrateCompilationGetOperatorFromIndex(int32 OperatorIndex) override;
-
-	/** Operator handed back when a lookup fails. Callers write through the returned reference, so it belongs to this
-	* translation rather than being a shared static, and it is reset on every use so a failed lookup never reads state
-	* left by an earlier one.
-	*/
-	FSubstrateOperator& GetOperatorOnError();
-
-	virtual class FMaterialCompiler* GetCompilerLegacy() override;
-
-	virtual void PushFunction(class FMaterialFunctionCompileState* FunctionState) override;
-	virtual void PopFunction() override;
-
 	const FString& GetAssetName() { return AssetName; }
 	const FString& GetAssetPath() { return AssetPath; }
 
 	const EMaterialQualityLevel::Type GetCookTargetedMaterialQualityLevel() { return CookTargetedMaterialQualityLevel; }
 
+protected:
+
+	/** The shading models InitializeMaterial was given. */
+	FMaterialShadingModelField		MaterialShadingModels;
+
 private:
 
-	UMaterialInterface*				MaterialInterface;
-	FMaterialCompilationOutput*		MaterialCompilationOutput;
-	FMaterialCompiler*				CompilerLegacy;
-	MIR::FModule*					CompilerNewModule;
-	MIR::IFrontend*					CompilerNewFrontend;
+	UMaterialInterface*				MaterialInterface = nullptr;
+	FMaterialCompilationOutput*		MaterialCompilationOutput = nullptr;
 
-	EMaterialQualityLevel::Type		CookTargetedMaterialQualityLevel; // the cook targeted material quality level
+	EShaderPlatform					ShaderPlatform = SP_NumPlatforms;
+	EMaterialQualityLevel::Type		CookTargetedMaterialQualityLevel = EMaterialQualityLevel::Num; // the cook targeted material quality level
 
 	FString							AssetName;
 	FString							AssetPath;
-
-	FMaterialShadingModelField		MaterialShadingModels;
 
 	FExpressionInput				NullInput;
 	FExpressionInput*				ThinTranslucentTransmittanceColor = &NullInput;

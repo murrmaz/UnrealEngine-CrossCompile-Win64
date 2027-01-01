@@ -11,6 +11,7 @@
 #include "Widgets/SToolTip.h"
 #include "IDocumentation.h"
 #include "ScopedTransaction.h"
+#include "SkeletalMeshEngineData.h"
 #include "IContentBrowserSingleton.h"
 #include "ContentBrowserModule.h"
 #include "Engine/Blueprint.h"
@@ -197,7 +198,7 @@ void SControlRigMappingWindow::AddNodeMapping(UBlueprint* NewSourceControlRig)
 		// this all can get very messy, so for now, we just support one for each
 		// create new mapper object
 		USkeletalMesh* SkeletalMesh = EditableSkeletalMeshPtr.Get();
-		TArray<TObjectPtr<UNodeMappingContainer>>& NodeMappingData = SkeletalMesh->GetNodeMappingData();
+		TArray<TObjectPtr<UNodeMappingContainer>>& NodeMappingData = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetNodeMappingData();
 		for (int32 Index = 0; Index < NodeMappingData.Num(); ++Index)
 		{
 			if (NewSourceControlRig == NodeMappingData[Index]->GetSourceAsset())
@@ -217,7 +218,7 @@ void SControlRigMappingWindow::AddNodeMapping(UBlueprint* NewSourceControlRig)
 			NewMapperObject->SetTargetAsset(SkeletalMesh);
 			// add default mapping, this will map default settings
 			NewMapperObject->AddDefaultMapping();
-			CurrentlySelectedIndex = SkeletalMesh->GetNodeMappingData().Add(NewMapperObject);
+			CurrentlySelectedIndex = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetNodeMappingData().Add(NewMapperObject);
 
 			RefreshList();
 		}
@@ -230,7 +231,7 @@ FReply SControlRigMappingWindow::OnDeleteNodeMappingButtonClicked()
 
 	// create new mapper object
 	USkeletalMesh* SkeletalMesh = EditableSkeletalMeshPtr.Get();
-	TArray<TObjectPtr<UNodeMappingContainer>>& NodeMappingData = SkeletalMesh->GetNodeMappingData();
+	TArray<TObjectPtr<UNodeMappingContainer>>& NodeMappingData = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetNodeMappingData();
 	if (NodeMappingData.IsValidIndex(CurrentlySelectedIndex))
 	{
 		SkeletalMesh->Modify();
@@ -246,7 +247,7 @@ FReply SControlRigMappingWindow::OnRefreshNodeMappingButtonClicked()
 {
 	// create new mapper object
 	USkeletalMesh* SkeletalMesh = EditableSkeletalMeshPtr.Get();
-	if (SkeletalMesh->GetNodeMappingData().IsValidIndex(CurrentlySelectedIndex))
+	if (SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetNodeMappingData().IsValidIndex(CurrentlySelectedIndex))
 	{
 		const FScopedTransaction Transaction(LOCTEXT("ControlRigMapping_Refresh", "Refresh Node Mapping"));
 
@@ -341,7 +342,7 @@ void SControlRigMappingWindow::RefreshList()
 	// @todo: have to make sure there is no duplicated name. If so, we'll have to create fake name
 	// for now, do path name
 	MappingOptionBoxList.Empty();
-	TArray<TObjectPtr<UNodeMappingContainer>>& NodeMappingData = EditableSkeletalMeshPtr->GetNodeMappingData();
+	TArray<TObjectPtr<UNodeMappingContainer>>& NodeMappingData = EditableSkeletalMeshPtr->GetPartial<FSkeletalMeshEngineData>().GetNodeMappingData();
 	for (int32 Index = 0; Index < NodeMappingData.Num(); ++Index)
 	{
 		class UNodeMappingContainer* MappingData = NodeMappingData[Index];
@@ -368,7 +369,7 @@ class UNodeMappingContainer* SControlRigMappingWindow::GetCurrentBoneMappingCont
 	if (EditableSkeletalMeshPtr.IsValid())
 	{
 		USkeletalMesh* Mesh = EditableSkeletalMeshPtr.Get();
-		TArray<TObjectPtr<UNodeMappingContainer>>& NodeMappingData = Mesh->GetNodeMappingData();
+		TArray<TObjectPtr<UNodeMappingContainer>>& NodeMappingData = Mesh->GetPartial<FSkeletalMeshEngineData>().GetNodeMappingData();
 		if (NodeMappingData.IsValidIndex(CurrentlySelectedIndex))
 		{
 			return NodeMappingData[CurrentlySelectedIndex];

@@ -10,6 +10,7 @@
 #include "Styling/AppStyle.h"
 #include "AssetToolsModule.h"
 #include "Preferences/PersonaOptions.h"
+#include "SkeletalMeshEngineData.h"
 #include "UObject/UObjectIterator.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(PersonaAssetFamily)
@@ -429,7 +430,7 @@ void UAnimationEditorsAssetFamilyExtension_SkeletalMeshAsset::FindCounterpartAss
 {
 	const USkeletalMesh* SkeletalMesh = CastChecked<const USkeletalMesh>(InAsset);
 
-	AssetFamilyInterface.SetAssetOfType<USkeleton>(SkeletalMesh->GetSkeleton());
+	AssetFamilyInterface.SetAssetOfType<USkeleton>(SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton());
 
 };
 
@@ -606,7 +607,7 @@ void UAnimationEditorsAssetFamilyExtension_PhysicsAsset::FindAssetsOfType(TArray
 	// If we have a mesh and it has a physics asset, use it but only if its different from the one on the preview mesh
 	if (TObjectPtr<const USkeletalMesh> SkeletalMeshAsset = AssetFamilyInterface.GetAssetOfType<USkeletalMesh>())
 	{
-		if (UPhysicsAsset* MeshPhysicsAsset = SkeletalMeshAsset->GetPhysicsAsset())
+		if (UPhysicsAsset* MeshPhysicsAsset = SkeletalMeshAsset->GetPartial<FSkeletalMeshEngineData>().GetPhysicsAsset())
 		{
 			OutAssets.AddUnique(FAssetData(MeshPhysicsAsset));
 		}
@@ -618,7 +619,7 @@ bool UAnimationEditorsAssetFamilyExtension_PhysicsAsset::IsAssetCompatible(const
 	// If our mesh is valid and this is the physics asset used on it, we are compatible
 	TObjectPtr<const USkeletalMesh> SkeletalMeshAsset = AssetFamilyInterface.GetAssetOfType<USkeletalMesh>();
 
-	if (SkeletalMeshAsset && InAssetData.GetSoftObjectPath() == FSoftObjectPath(SkeletalMeshAsset->GetPhysicsAsset()))
+	if (SkeletalMeshAsset && InAssetData.GetSoftObjectPath() == FSoftObjectPath(SkeletalMeshAsset->GetPartial<FSkeletalMeshEngineData>().GetPhysicsAsset()))
 	{
 		return true;
 	}
@@ -642,7 +643,7 @@ void UAnimationEditorsAssetFamilyExtension_PhysicsAsset::FindCounterpartAssets(c
 	{
 		AssetFamilyInterface.SetAssetOfType<USkeletalMesh>(SkeletalMesh);
 
-		AssetFamilyInterface.SetAssetOfType<USkeleton>(SkeletalMesh->GetSkeleton());
+		AssetFamilyInterface.SetAssetOfType<USkeleton>(SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton());
 	}
 };
 

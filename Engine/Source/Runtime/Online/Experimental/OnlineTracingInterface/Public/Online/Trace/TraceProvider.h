@@ -39,8 +39,8 @@ public:
 	/**
 	 * Whether spans from Scope should reach this provider: asked on install, for each scope listed later and on
 	 * RefreshTraceScopes(), on any thread, maybe during static initialization, with the scope list locked. Be quick,
-	 * wait on no thread, and neither call SetTraceProvider, RefreshTraceScopes or ForEachTraceScope (refused with an
-	 * ensure) nor load or unload a module that defines a scope.
+	 * wait on no thread, and neither install a provider, nor call RefreshTraceScopes or ForEachTraceScope (each refused
+	 * with an ensure), nor load or unload a module that defines a scope.
 	 */
 	virtual bool ShouldEnableScope(const FTraceScope& Scope) const = 0;
 
@@ -86,12 +86,18 @@ ONLINETRACINGINTERFACE_API ITraceProvider* GetTraceProvider();
  */
 ONLINETRACINGINTERFACE_API ITraceProvider* SetTraceProvider(ITraceProvider* Provider);
 
+/**
+ * As SetTraceProvider, but only when no provider is installed: false, changing nothing, when one is, or from a callback
+ * or visitor. Of several threads calling it at once, one installs.
+ */
+ONLINETRACINGINTERFACE_API bool TrySetTraceProvider(ITraceProvider* Provider);
+
 /** Asks the installed provider again which scopes to enable, after its own settings changed. Refused, like SetTraceProvider, from a callback. */
 ONLINETRACINGINTERFACE_API void RefreshTraceScopes();
 
 /**
- * Calls Visitor for every listed scope, with the list locked. Visitor may call GetTraceProvider, but must not call
- * SetTraceProvider, RefreshTraceScopes or ForEachTraceScope, nor load a module that defines a scope: such a call fails
+ * Calls Visitor for every listed scope, with the list locked. Visitor may call GetTraceProvider, but must not install
+ * a provider, call RefreshTraceScopes or ForEachTraceScope, nor load a module that defines a scope: such a call fails
  * an ensure and is refused. Unloading a module that defines a scope from it is a fatal error.
  */
 ONLINETRACINGINTERFACE_API void ForEachTraceScope(TFunctionRef<void(const FTraceScope&)> Visitor);

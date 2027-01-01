@@ -6,6 +6,7 @@
 #include "AsyncFunctionResult/AsyncFunctionResultUtils.h"
 #include "BlueprintMaterialTextureNodesBPLibrary.h"
 #include "Editor.h"
+#include "EditorToolsetHelpers.h"
 #include "Engine/Canvas.h"
 #include "Engine/Texture2D.h"
 #include "Engine/TextureRenderTarget2D.h"
@@ -27,7 +28,10 @@
 #include "Subsystems/UnrealEditorSubsystem.h"
 #include "ToolsetRegistry/ToolCallExceptionHandler.h"
 #include "ToolsetRegistry/AssetHelpers.h"
+#include "ToolsetRegistry/ObjectAccess.h"
 #include "ToolsetRegistry/ToolsetImage.h"
+#include "UObject/IsSavingPackageIgnoreScope.h"
+#include "UObject/UObjectGlobals.h"
 
 UAsyncImportResult* UTextureToolset::ImportFile(
 	const FString& FolderPath, const FString& AssetName, const FString& SourceFile,
@@ -181,6 +185,10 @@ void UTextureToolset::ExportPng(UTexture2D* Texture, const FString& FilePath)
 
 bool UTextureToolset::GetImage(UTexture2D* Texture, FImage& OutImage)
 {
+	if (UE::EditorToolset::RefuseWhileRegistryUnready(Texture->GetPathName(), TEXT("read")))
+	{
+		return false;
+	}
 	if (HasValidSource(Texture) && FImageUtils::GetTexture2DSourceImage(Texture, OutImage))
 	{
 		return true;
@@ -197,7 +205,11 @@ bool UTextureToolset::HasValidSource(const UTexture2D* Texture)
 	}
 
 	const FString PackagePath = Texture->GetOutermost()->GetName();
-	const TMap<FName, FString> Tags = EditorAssetSubsystem->GetTagValues(PackagePath);
+	TMap<FName, FString> Tags;
+	{
+		UE::FIsSavingPackageIgnoreScope IsSavingPackageIgnoreScope;
+		Tags = EditorAssetSubsystem->GetTagValues(PackagePath);
+	}
 	const FString* Value = Tags.Find(FName(TEXT("IsSourceValid")));
 	return Value != nullptr && *Value == TEXT("True");
 }
@@ -218,6 +230,13 @@ bool UTextureToolset::GetImageFromGpu(UTexture2D* Texture, FImage& OutImage)
 {
 	if (!RequireCanRender())
 	{
+		return false;
+	}
+
+	// The render target is created in the editor world, whose level package may be the one saving.
+	if (!UE::IsFindObjectAllowed())
+	{
+		UKismetSystemLibrary::RaiseScriptError(UE::ToolsetRegistry::MakeUnsafeReadError(Texture->GetPathName(), TEXT("read")));
 		return false;
 	}
 

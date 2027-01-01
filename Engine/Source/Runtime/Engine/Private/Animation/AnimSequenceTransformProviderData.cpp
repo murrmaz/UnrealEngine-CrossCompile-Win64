@@ -3,6 +3,7 @@
 
 #include "Animation/AnimSequenceTransformProviderData.h"
 #include "Animation/AnimSequenceTrackRootMotion.h"
+#include "SkinnedAssetEngineFunctions.h"
 #include "Skinning/AnimSequenceTransformProviderCommon.h"
 #include "SkinningSceneExtensionProxy.h"
 #include "Components/InstancedSkinnedMeshComponent.h"
@@ -488,7 +489,7 @@ TConstArrayView<FBoneIndexType> UE::AnimSequenceTransformProvider::GatherLODBone
 	TArray<FBoneIndexType>& Scratch)
 {
 	const TConstArrayView<FBoneIndexType> RequiredBones = LODRenderData.RequiredBones;
-	const USkeleton* Skeleton = SkinnedAsset.GetSkeleton();
+	const USkeleton* Skeleton = SkinnedAsset.GetPartial<FSkinnedAssetEngineFunctions>().GetSkeleton();
 	const bool bIncludeMirrorPartners = MirrorSnapshot.IsValid() && Skeleton;
 	if (!bIncludeSocketBones && !bIncludeMirrorPartners)
 	{
@@ -948,7 +949,7 @@ bool UAnimSequenceTransformProviderData::IsValidFor(FInstancedSkinningSceneExten
 		}
 
 		const USkeleton* SourceSkeleton = Entry.Sequence->GetSkeleton();
-		const USkeleton* TargetSkeleton = SkinnedAsset->GetSkeleton();
+		const USkeleton* TargetSkeleton = SkinnedAsset->GetPartial<FSkinnedAssetEngineFunctions>().GetSkeleton();
 
 		if (SourceSkeleton == nullptr)
 		{
@@ -1833,7 +1834,7 @@ EDataValidationResult UAnimSequenceTransformProviderData::IsDataValid(FDataValid
 
 		if (SkinnedAsset)
 		{
-			const USkeleton* TargetSkeleton = SkinnedAsset->GetSkeleton();
+			const USkeleton* TargetSkeleton = SkinnedAsset->GetPartial<FSkinnedAssetEngineFunctions>().GetSkeleton();
 
 			if (TargetSkeleton == nullptr)
 			{
@@ -3098,7 +3099,7 @@ bool UAnimSequenceTransformProviderDataInstance::IsValidSequenceInput(const UAni
 	}
 
 	const USkeleton* SourceSkeleton = Sequence->GetSkeleton();
-	const USkeleton* TargetSkeleton = SkinnedAsset ? SkinnedAsset->GetSkeleton() : nullptr;
+	const USkeleton* TargetSkeleton = SkinnedAsset ? SkinnedAsset->GetPartial<FSkinnedAssetEngineFunctions>().GetSkeleton() : nullptr;
 	if (!SourceSkeleton || !TargetSkeleton || (SourceSkeleton != TargetSkeleton && !UE::Anim::FSkeletonRemappingRegistry::Get().GetRemapping(SourceSkeleton, TargetSkeleton).IsValid()))
 	{
 		UE_LOGF(LogAnimation, Warning, "AnimSequenceTransformProvider: rejected sequence '%ls' due to incompatible skeletons (source '%ls', target '%ls').",

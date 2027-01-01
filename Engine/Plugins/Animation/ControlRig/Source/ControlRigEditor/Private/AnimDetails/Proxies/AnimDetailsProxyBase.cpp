@@ -10,10 +10,13 @@
 #include "ConstraintsManager.h"
 #include "ControlRig.h"
 #include "EditMode/ControlRigEditMode.h"
+#include "EditMode/ControlRigSelectionTimes.h"
 #include "IDetailKeyframeHandler.h"
 #include "ISequencer.h"
 #include "LevelEditorViewport.h"
+#include "Misc/FrameRate.h"
 #include "MovieSceneCommonHelpers.h"
+#include "MovieSceneToolHelpers.h"
 #include "MVVM/SectionModelStorageExtension.h"
 #include "MVVM/ViewModels/ChannelModel.h"
 #include "MVVM/ViewModels/SectionModel.h"
@@ -24,9 +27,11 @@
 #include "ScopedTransaction.h"
 #include "Sequencer/ControlRigSequencerHelpers.h"
 #include "Sequencer/AnimLayers/AnimLayers.h"
+#include "Sequencer/ControlRigParameterTrackEditor.h"
 #include "Sequencer/MovieSceneControlRigParameterSection.h"
 #include "Sequencer/MovieSceneControlRigParameterTrack.h"
 #include "SequencerAddKeyOperation.h"
+#include "Tools/EvaluateSequencerTools.h"
 #include "Tracks/MovieScenePropertyTrack.h"
 #include "Units/RigUnitContext.h"
 
@@ -791,8 +796,15 @@ const FName& UAnimDetailsProxyBase::GetControlName() const
 	return GetControlElementKey().Name;
 }
 
-void UAnimDetailsProxyBase::PropagateValues()
+void UAnimDetailsProxyBase::PropagateValues(const EControlRigContextChannelToKey ChannelsToKey)
 {
+	const TArray<FFrameNumber> SelectionFrames(GetControlSelectionFrames());
+	if (SelectionFrames.Num() > 0)
+	{
+		PropagateValuesAtFrames(SelectionFrames, ChannelsToKey);
+		return;
+	}
+
 	FRigControlModifiedContext Context;
 	Context.SetKey = EControlRigSetKey::DoNotCare;
 
@@ -815,6 +827,178 @@ void UAnimDetailsProxyBase::PropagateValues()
 	{
 		SetSequencerBindingValueFromCurrent(Context);
 	}
+}
+
+TConstArrayView<FFrameNumber> UAnimDetailsProxyBase::GetControlSelectionFrames() const
+{
+	const UControlRig* ControlRig = GetControlRig();
+	const FRigElementKey& ControlElementKey = GetControlElementKey();
+	if (!ControlRig || !ControlElementKey.IsValid())
+	{
+		return TConstArrayView<FFrameNumber>();
+	}
+
+	return UE::ControlRigEditor::FControlRigSelectionTimes::Get().GetTimes(ControlRig, ControlElementKey.Name);
+}
+
+bool UAnimDetailsProxyBase::FindSelectionFrameSection(UMovieSceneControlRigParameterSection*& OutSection, FFrameTime& OutSectionTime) const
+{
+	const TConstArrayView<FFrameNumber> SelectionFrames = GetControlSelectionFrames();
+	if (SelectionFrames.Num() == 0)
+	{
+		return false;
+	}
+
+	const UAnimDetailsProxyManager* ProxyManager = GetTypedOuter<UAnimDetailsProxyManager>();
+	const TSharedPtr<ISequencer> Sequencer = ProxyManager ? ProxyManager->GetSequencer() : nullptr;
+	const UControlRig* ControlRig = GetControlRig();
+	if (!Sequencer.IsValid() || !Sequencer->GetFocusedMovieSceneSequence() || !ControlRig)
+	{
+		return false;
+	}
+
+	const UMovieSceneControlRigParameterTrack* Track = FControlRigSequencerHelpers::FindControlRigTrack(Sequencer->GetFocusedMovieSceneSequence(), ControlRig);
+	UMovieSceneControlRigParameterSection* Section = Track ? Cast<UMovieSceneControlRigParameterSection>(Track->GetSectionToKey(GetControlName())) : nullptr;
+	if (!Section)
+	{
+		return false;
+	}
+
+	// Brings the section's control channel map up to date before it is read.
+	Section->GetChannelProxy();
+
+	OutSection = Section;
+	OutSectionTime = Section->RemapTime(FFrameTime(SelectionFrames[0]));
+	return true;
+}
+
+FRigControlValue UAnimDetailsProxyBase::GetControlValueToAdopt(UControlRig* ControlRig, FRigControlElement* ControlElement, const ERigControlValueType ValueType) const
+{
+	FRigControlValue Value = ControlRig->GetControlValue(ControlElement, ValueType);
+
+	UMovieSceneControlRigParameterSection* Section = nullptr;
+	FFrameTime SectionTime;
+	if (ValueType != ERigControlValueType::Current || !FindSelectionFrameSection(Section, SectionTime))
+	{
+		return Value;
+	}
+
+	const FName ControlName = ControlElement->GetKey().Name;
+	const FControlSettingsTopology& ControlSettings = ControlRig->GetHierarchy()->GetControlSettingsTopology(ControlElement);
+	switch (ControlSettings.ControlType)
+	{
+	case ERigControlType::Bool:
+	{
+		const TOptional<bool> FrameValue = Section->EvaluateBoolParameter(SectionTime, ControlName);
+		if (FrameValue.IsSet())
+		{
+			Value = FRigControlValue::Make<bool>(FrameValue.GetValue());
+		}
+		break;
+	}
+	case ERigControlType::Integer:
+	{
+		if (ControlSettings.ControlEnum)
+		{
+			const TOptional<uint8> FrameValue = Section->EvaluateEnumParameter(SectionTime, ControlName);
+			if (FrameValue.IsSet())
+			{
+				Value = FRigControlValue::Make<int32>(static_cast<int32>(FrameValue.GetValue()));
+			}
+		}
+		else
+		{
+			const TOptional<int32> FrameValue = Section->EvaluateIntegerParameter(SectionTime, ControlName);
+			if (FrameValue.IsSet())
+			{
+				Value = FRigControlValue::Make<int32>(FrameValue.GetValue());
+			}
+		}
+		break;
+	}
+	case ERigControlType::Float:
+	case ERigControlType::ScaleFloat:
+	{
+		const TOptional<float> FrameValue = Section->EvaluateScalarParameter(SectionTime, ControlName);
+		if (FrameValue.IsSet())
+		{
+			Value = FRigControlValue::Make<float>(FrameValue.GetValue());
+		}
+		break;
+	}
+	case ERigControlType::Vector2D:
+	{
+		const TOptional<FVector2D> FrameValue = Section->EvaluateVector2DParameter(SectionTime, ControlName);
+		if (FrameValue.IsSet())
+		{
+			Value = FRigControlValue::Make<FVector3f>(FVector3f(static_cast<float>(FrameValue.GetValue().X), static_cast<float>(FrameValue.GetValue().Y), 0.f));
+		}
+		break;
+	}
+	case ERigControlType::Position:
+	case ERigControlType::Scale:
+	case ERigControlType::Rotator:
+	{
+		const TOptional<FVector> FrameValue = Section->EvaluateVectorParameter(SectionTime, ControlName);
+		if (FrameValue.IsSet())
+		{
+			Value = FRigControlValue::Make<FVector3f>(FVector3f(FrameValue.GetValue()));
+		}
+		break;
+	}
+	default:
+		break;
+	}
+
+	return Value;
+}
+
+void UAnimDetailsProxyBase::PropagateValuesAtFrames(const TConstArrayView<FFrameNumber> Frames, const EControlRigContextChannelToKey ChannelsToKey)
+{
+	const UAnimDetailsProxyManager* ProxyManager = GetTypedOuter<UAnimDetailsProxyManager>();
+	const TSharedPtr<ISequencer> Sequencer = ProxyManager ? ProxyManager->GetSequencer() : nullptr;
+	UControlRig* ControlRig = GetControlRig();
+	const FRigElementKey ControlElementKey = GetControlElementKey();
+	if (!Sequencer.IsValid() || !Sequencer->GetFocusedMovieSceneSequence() || !ControlRig || !ControlElementKey.IsValid())
+	{
+		return;
+	}
+
+	if (const UMovieSceneControlRigParameterTrack* Track = FControlRigSequencerHelpers::FindControlRigTrack(Sequencer->GetFocusedMovieSceneSequence(), ControlRig))
+	{
+		if (UMovieSceneSection* Section = Track->GetSectionToKey(ControlElementKey.Name))
+		{
+			Section->Modify();
+		}
+	}
+
+	const FFrameRate TickResolution = Sequencer->GetFocusedTickResolution();
+	{
+		const FControlRigEditMode::FTurnOffPosePoseUpdate TurnOffPostPoseUpdate;
+		const FAllSpawnableRestoreState SpawnableRestoreState(Sequencer->GetSharedPlaybackState().ToSharedPtr());
+
+		for (const FFrameNumber& Frame : Frames)
+		{
+			// Pose the rig at the frame, then key the proxy values there.
+			UE::AIE::FEvalHelpers::EvaluateControlRigAtFrame(Sequencer.Get(), ControlRig, Frame, /*bDoubleEvaluate*/ true);
+
+			FRigControlModifiedContext Context;
+			Context.SetKey = EControlRigSetKey::Always;
+			Context.LocalTime = static_cast<float>(TickResolution.AsSeconds(FFrameTime(Frame)));
+			Context.KeyMask = static_cast<uint32>(ChannelsToKey);
+			SetControlRigElementValueFromCurrent(Context);
+
+			ControlRig->Evaluate_AnyThread();
+
+			FRigControlModifiedContext NotifyDrivenContext;
+			NotifyDrivenContext.SetKey = EControlRigSetKey::Always;
+			NotifyDrivenContext.LocalTime = Context.LocalTime;
+			FControlRigEditMode::NotifyDrivenControls(ControlRig, ControlElementKey, NotifyDrivenContext);
+		}
+	}
+
+	// Back to the current time.
+	Sequencer->ForceEvaluate();
 }
 
 FText UAnimDetailsProxyBase::GetDisplayNameText(const EElementNameDisplayMode ElementNameDisplayMode) const
@@ -950,6 +1134,19 @@ void UAnimDetailsProxyBase::SetKey(const IPropertyHandle& KeyedPropertyHandle)
 		{
 			const FName PropertyName = KeyedPropertyHandle.GetProperty()->GetFName();
 
+			// A control selected at frames is keyed there, with its channels' own values at those frames.
+			const TArray<FFrameNumber> SelectionFrames(GetControlSelectionFrames());
+			if (SelectionFrames.Num() > 0)
+			{
+				const UMovieSceneControlRigParameterTrack* Track = FControlRigSequencerHelpers::FindControlRigTrack(Sequencer->GetFocusedMovieSceneSequence(), ControlRig);
+				const uint32 ChannelsToKey = static_cast<uint32>(GetChannelToKeyFromPropertyName(PropertyName));
+				if (Track && UE::ControlRigEditor::AddKeysOnControlAtChannelValues(*Track, *ControlRig->GetHierarchy(), ControlElement->GetKey().Name, SelectionFrames, ChannelsToKey, *Sequencer))
+				{
+					Sequencer->NotifyMovieSceneDataChanged(EMovieSceneDataChangeType::TrackValueChanged);
+				}
+				return;
+			}
+
 			FRigControlModifiedContext Context;
 			Context.SetKey = EControlRigSetKey::Always;
 			Context.KeyMask = (uint32)GetChannelToKeyFromPropertyName(PropertyName);
@@ -1030,7 +1227,9 @@ EPropertyKeyedStatus UAnimDetailsProxyBase::GetPropertyKeyedStatus(const IProper
 	const URigHierarchy* Hierarchy = ControlRig ? ControlRig->GetHierarchy() : nullptr;
 	const FRigElementKey ControlElementKey = GetControlElementKey();
 
-	const TRange<FFrameNumber> FrameRange = TRange<FFrameNumber>(Sequencer->GetLocalTime().Time.FrameNumber);
+	const TConstArrayView<FFrameNumber> SelectionFrames = GetControlSelectionFrames();
+	const FFrameNumber StatusFrame = SelectionFrames.Num() > 0 ? SelectionFrames[0] : Sequencer->GetLocalTime().Time.FrameNumber;
+	const TRange<FFrameNumber> FrameRange = TRange<FFrameNumber>(StatusFrame);
 	const FName PropertyName = PropertyHandle.GetProperty()->GetFName();
 	const EControlRigContextChannelToKey ChannelToKey = GetChannelToKeyFromPropertyName(PropertyName);
 
@@ -1146,10 +1345,21 @@ void UAnimDetailsProxyBase::PostEditChangeChainProperty(FPropertyChangedChainEve
 
 			// Let the control rig know it's interacted with
 			EControlRigContextChannelToKey ChannelToKeyContext = GetChannelToKeyFromPropertyName(Property->GetFName());
-			AddControlRigInteractionScope(ChannelToKeyContext, PropertyChangedEvent.ChangeType);
+			if (GetControlSelectionFrames().Num() > 0)
+			{
+				// A control selected at frames is keyed there when the edit is committed.
+				if (PropertyChangedEvent.ChangeType == EPropertyChangeType::Interactive)
+				{
+					return;
+				}
+			}
+			else
+			{
+				AddControlRigInteractionScope(ChannelToKeyContext, PropertyChangedEvent.ChangeType);
+			}
 
 			// Propagate the values to the control rig
-			PropagateValues();
+			PropagateValues(ChannelToKeyContext);
 
 			if (PropertyChangedEvent.ChangeType != EPropertyChangeType::Interactive)
 			{

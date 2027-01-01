@@ -10,8 +10,11 @@
 #include "SkeletalMeshAttributes.h"
 #include "Animation/AnimSequence.h"
 #include "Engine/SkeletalMesh.h"
-#include "Rendering/SkeletalMeshModel.h"
+
+#if WITH_EDITOR
 #include "Rendering/SkeletalMeshLODModel.h"
+#include "Rendering/SkeletalMeshModel.h"
+#endif
 
 #define LOCTEXT_NAMESPACE "MLDeformerGeomCacheHelpers"
 

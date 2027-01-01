@@ -13,6 +13,7 @@
 #include "IAssetTools.h"
 #include "Misc/NamePermissionList.h"
 #include "RigMapperAssetAccess.h"
+#include "SkeletalMeshEngineData.h"
 #include "Subsystems/ImportSubsystem.h"
 #include "UObject/UnrealType.h"
 
@@ -210,9 +211,10 @@ namespace UE::RigMapper::PoseAuthoring
 	 */
 	static uint32 ComputeMeshDefaultsFingerprint(const USkeletalMesh& InMesh)
 	{
-		uint32 Hash = GetTypeHash(InMesh.GetDefaultAnimatingRig().ToSoftObjectPath());
-		Hash = HashCombine(Hash, GetTypeHash(InMesh.GetPostProcessAnimBlueprint().Get()));
-		const FPreviewAssetAttachContainer& Attached = InMesh.GetPreviewAttachedAssetContainer();
+		const FSkeletalMeshEngineData& EngineData = InMesh.GetPartial<FSkeletalMeshEngineData>();
+		uint32 Hash = GetTypeHash(EngineData.GetDefaultAnimatingRig().ToSoftObjectPath());
+		Hash = HashCombine(Hash, GetTypeHash(EngineData.GetPostProcessAnimBlueprint().Get()));
+		const FPreviewAssetAttachContainer& Attached = EngineData.GetPreviewAttachedAssetContainer();
 		Hash = HashCombine(Hash, GetTypeHash(Attached.Num()));
 		for (int32 Index = 0; Index < Attached.Num(); ++Index)
 		{
@@ -246,22 +248,23 @@ namespace UE::RigMapper::PoseAuthoring
 			return Defaults;
 		}
 
-		const TSoftObjectPtr<UObject> DefaultRig = InMesh->GetDefaultAnimatingRig();
+		const FSkeletalMeshEngineData& EngineData = InMesh->GetPartial<FSkeletalMeshEngineData>();
+		const TSoftObjectPtr<UObject> DefaultRig = EngineData.GetDefaultAnimatingRig();
 		if (!DefaultRig.IsNull())
 		{
 			Defaults.ControlRig = DefaultRig.ToSoftObjectPath();
 		}
 
-		Defaults.PostProcessAnimBlueprint = AnimBlueprintPathFromClass(InMesh->GetPostProcessAnimBlueprint());
+		Defaults.PostProcessAnimBlueprint = AnimBlueprintPathFromClass(EngineData.GetPostProcessAnimBlueprint());
 
 		TSet<FSoftObjectPath> UniquePoseAssets;
-		const FPreviewAssetAttachContainer& Attached = InMesh->GetPreviewAttachedAssetContainer();
+		const FPreviewAssetAttachContainer& Attached = EngineData.GetPreviewAttachedAssetContainer();
 		for (int32 Index = 0; Index < Attached.Num(); ++Index)
 		{
 			if (UPoseAsset* PoseAsset = Cast<UPoseAsset>(Attached[Index].GetAttachedObject()))
 			{
-				if (PoseAsset->GetSkeleton() && InMesh->GetSkeleton()
-					&& InMesh->GetSkeleton()->IsCompatibleForEditor(PoseAsset->GetSkeleton()))
+				if (PoseAsset->GetSkeleton() && EngineData.GetSkeleton()
+					&& EngineData.GetSkeleton()->IsCompatibleForEditor(PoseAsset->GetSkeleton()))
 				{
 					UniquePoseAssets.Add(FSoftObjectPath(PoseAsset));
 				}

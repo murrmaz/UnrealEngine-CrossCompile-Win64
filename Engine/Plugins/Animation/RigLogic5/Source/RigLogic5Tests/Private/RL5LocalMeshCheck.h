@@ -30,6 +30,7 @@
 #include "HAL/PlatformTime.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/MemStack.h"
+#include "SkeletalMeshEngineData.h"
 #include "Templates/Casts.h"
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UnrealType.h"
@@ -90,7 +91,7 @@ namespace UE::RL5Module::Tests
 		Component->SetUpdateAnimationInEditor(true);
 		// A mesh's post process anim blueprint runs after the component's anim instance and may hold another
 		// rig node that writes the same bones and curves: the component is asked not to run it.
-		Test.AddInfo(FString::Printf(TEXT("the mesh has %s post process anim blueprint"), Mesh->GetPostProcessAnimBlueprint() != nullptr ? TEXT("a") : TEXT("no")));
+		Test.AddInfo(FString::Printf(TEXT("the mesh has %s post process anim blueprint"), Mesh->GetPartial<FSkeletalMeshEngineData>().GetPostProcessAnimBlueprint() != nullptr ? TEXT("a") : TEXT("no")));
 		Component->SetDisablePostProcessBlueprint(true);
 
 		const TArray<FTransform>& ReferencePose = Mesh->GetRefSkeleton().GetRefBonePose();

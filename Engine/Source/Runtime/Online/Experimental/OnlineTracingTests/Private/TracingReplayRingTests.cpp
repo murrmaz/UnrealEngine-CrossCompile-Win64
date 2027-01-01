@@ -252,7 +252,7 @@ TEST_CASE("Ring - at the defaults its fixed entries fit the largest span the cap
 	FTracingReplayRing& Ring = RequireRing(Provider);
 	const SIZE_T RingBytes = Ring.GetBytes();
 	CHECK(RingBytes == FTracingReplayRing::GetBytes(Defaults));
-	CHECK(Provider.Get().GetFixedBytes() == Provider.GetPool().GetFixedBytes() + RingBytes);
+	CHECK(Provider.Get().GetCappedBytes() == Provider.GetPool().GetFixedBytes() + RingBytes);
 	UE_ONLINE_TRACE_BENCHMARK_LOGFMT(Display, "ring_sizes", "Case=[defaults], EntryBytes=[{entry_bytes}], Entries=[{entries}], ProtectedTraces=[{protected_traces}], RingBytes=[{ring_bytes}]",
 		Layout.GetEntryBytes(), NumEntries, FTracingReplayRing::GetNumProtectedTraces(NumEntries), static_cast<uint64>(RingBytes));
 
@@ -267,7 +267,7 @@ TEST_CASE("Ring - at the defaults its fixed entries fit the largest span the cap
 
 	Provider.Remake([](FTracingProviderConfig& Config) { Config.Boot.ReplayBufferBytes = 0; });
 	CHECK(FTracingProviderTestAccess::GetRing(Provider.Get()) == nullptr);
-	CHECK(Provider.Get().GetFixedBytes() == Provider.GetPool().GetFixedBytes());
+	CHECK(Provider.Get().GetCappedBytes() == Provider.GetPool().GetFixedBytes());
 }
 
 TEST_CASE("Ring - every drained span enters it packed as the pool hands it over, with its ids, names, times and status", "[OnlineTracing][Ring]")

@@ -110,6 +110,9 @@ public:
 	/** Called from OnAnalogValueChanged, for tests that act while an analog event is being handled. */
 	TFunction<void()> OnAnalog;
 
+	/** Called from OnKeyDown, repeats included, for tests that act while a key press is being handled. */
+	TFunction<void()> OnKeyPressed;
+
 	/** Called from OnMouseButtonDown, OnMouseButtonUp and an OnMouseMove with a button held, for tests that act while one is being handled. */
 	TFunction<void()> OnButtonDown;
 	TFunction<void()> OnButtonUp;

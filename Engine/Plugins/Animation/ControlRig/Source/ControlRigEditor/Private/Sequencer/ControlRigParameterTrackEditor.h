@@ -46,6 +46,18 @@ class ISequencer;
 class UMovieSceneTrack;
 class IStructureDetailsView;
 class UConstraintCreationOptions;
+class URigHierarchy;
+
+namespace UE::ControlRigEditor
+{
+/**
+ * Keys the channels of a control, and all transform channels of the controls it drives, at frames,
+ * with the channels' own values at those frames. ChannelsToKey holds EMovieSceneTransformChannel bits.
+ * Returns whether a key was added.
+ */
+bool AddKeysOnControlAtChannelValues(const UMovieSceneControlRigParameterTrack& Track, const URigHierarchy& Hierarchy, FName ControlName,
+	TConstArrayView<FFrameNumber> Frames, uint32 ChannelsToKey, ISequencer& Sequencer);
+} // namespace UE::ControlRigEditor
 
 namespace UE::MovieScene
 {

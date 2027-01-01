@@ -13,6 +13,7 @@
 #include "Materials/MaterialExpressionMaterialFunctionCall.h"
 #include "Materials/MaterialExpressionNamedReroute.h"
 #include "Materials/MaterialFunctionInterface.h"
+#include "Materials/MaterialFunctionInterfaceEditorFunctions.h"
 #include "MaterialExpressionIO.h"
 #include "MIR/MIREmitter.h"
 #include "MIR/MIRValues.h"
@@ -790,7 +791,7 @@ void FMaterialGraph::ApplySubgraphParameterOverride(FName ParameterName, FMateri
 	FMaterialParameterMetadata OverrideMeta;
 	for (int32 Index = Chain.Num() - 1; Index >= 0; --Index)
 	{
-		if (Chain[Index]->GetParameterOverrideValue(InOutMeta.Value.Type, ParameterName, OverrideMeta))
+		if (Chain[Index]->GetPartial<FMaterialFunctionInterfaceEditorFunctions>().GetParameterOverrideValue(InOutMeta.Value.Type, ParameterName, OverrideMeta))
 		{
 			InOutMeta.Value = OverrideMeta.Value;
 			return;

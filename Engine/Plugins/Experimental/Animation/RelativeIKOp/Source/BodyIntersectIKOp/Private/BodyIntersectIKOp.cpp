@@ -7,6 +7,7 @@
 #include "RelativeBodyPhysicsHelpers.h"
 #include "Animation/Skeleton.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "PhysicsEngine/PhysicsAsset.h"
 #include "PhysicsEngine/SkeletalBodySetup.h"
 #include "Retargeter/IKRetargetProcessor.h"
@@ -159,7 +160,7 @@ void FIKRetargetBodyIntersectIKOp::Run(
 		
 		if (GoalSettings.bIncludeParentBodyIntersect)
 		{
-			const USkeleton* Skeleton = PhysicsAsset->GetPreviewMesh() ? PhysicsAsset->GetPreviewMesh()->GetSkeleton() : nullptr;
+			const USkeleton* Skeleton = PhysicsAsset->GetPreviewMesh() ? PhysicsAsset->GetPreviewMesh()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr;
 			if (Skeleton)
 			{
 				const FReferenceSkeleton& RefSkeleton = Skeleton->GetReferenceSkeleton();
@@ -316,7 +317,7 @@ void FIKRetargetBodyIntersectIKOp::Run(
 			LocalDebugInfo.GoalIntersectTfms.Emplace(IKGoal->BoneName, DebugShapeTfm);
 			if (Settings.IntersectGoalSettings[i].bIncludeParentBodyIntersect)
 			{
-				const USkeleton* Skeleton = PhysicsAsset->GetPreviewMesh() ? PhysicsAsset->GetPreviewMesh()->GetSkeleton() : nullptr;
+				const USkeleton* Skeleton = PhysicsAsset->GetPreviewMesh() ? PhysicsAsset->GetPreviewMesh()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr;
 				if (Skeleton)
 				{
 					const FReferenceSkeleton& RefSkeleton = Skeleton->GetReferenceSkeleton();

@@ -7,6 +7,8 @@
 #include "Math/Transform.h"
 #include "Internationalization/Text.h"
 
+#define UE_API MODELINGCOMPONENTS_API
+
 class USceneComponent;
 class UStaticMesh;
 struct FMeshDescription;
@@ -71,7 +73,7 @@ namespace Conversion {
 	 * 
 	 * @return a mapping from polygon groups to material indices for the given LODType and LODIndex, or an empty array if the identity map should be used
 	 */
-	TArray<int32> MODELINGCOMPONENTS_API GetPolygonGroupToMaterialIndexMap(const UStaticMesh* StaticMesh, EMeshLODType LODType, int32 LODIndex);
+	TArray<int32> UE_API GetPolygonGroupToMaterialIndexMap(const UStaticMesh* StaticMesh, EMeshLODType LODType, int32 LODIndex);
 
 	/**
 	* Converts geometry from various types of Scene Component to Dynamic Mesh, or reports that it cannot.
@@ -85,7 +87,7 @@ namespace Conversion {
 	* @param OutAssetMaterials		Stores materials used on asset, if non-null and applicable
 	* @return true if the component could be converted, false otherwise
 	*/
-	bool MODELINGCOMPONENTS_API SceneComponentToDynamicMesh(
+	bool UE_API SceneComponentToDynamicMesh(
 		USceneComponent* SceneComponent, const FToMeshOptions& ConversionOptions, bool bTransformToWorld, 
 		Geometry::FDynamicMesh3& OutMesh, FTransform& OutTransform, FText& OutErrorMessage, 
 		TArray<UMaterialInterface*>* OutComponentMaterials = nullptr, TArray<UMaterialInterface*>* OutAssetMaterials = nullptr);
@@ -112,13 +114,15 @@ namespace Conversion {
 		bool bIncludeNonManifoldSrcInfo = false;
 	};
 
+#if WITH_EDITOR
 	/** Converts owned source data without accessing UObjects; safe to call on a worker thread. */
-	MODELINGCOMPONENTS_API void ConvertStaticMeshSourceToDynamicMesh(
+	UE_API void ConvertStaticMeshSourceToDynamicMesh(
 		const FMeshDescription& MeshDescription,
 		const FMeshBuildSettings& BuildSettings,
 		const FStaticMeshConversionOptions& ConversionOptions,
 		const TArray<int32>& PolygonGroupToMaterialMap,
 		Geometry::FDynamicMesh3& OutMesh);
+#endif
 
 	/**
 	 * Converts geometry from Static Mesh to Dynamic Mesh
@@ -131,7 +135,7 @@ namespace Conversion {
 	 * @param LODIndex			LOD index to convert
 	 * @param bUseClosestLOD	Whether to remap to the most similar available LOD rather than fail, if the requested LOD type is not available
 	 */
-	bool MODELINGCOMPONENTS_API StaticMeshToDynamicMesh(
+	bool UE_API StaticMeshToDynamicMesh(
 		UStaticMesh* InMesh, Geometry::FDynamicMesh3& OutMesh, FText& OutErrorMessage, const FStaticMeshConversionOptions& ConversionOptions,
 		EMeshLODType LODType = EMeshLODType::SourceModel, int32 LODIndex = 0, bool bUseClosestLOD = true);
 	
@@ -140,7 +144,9 @@ namespace Conversion {
 	 * 
 	 * @return true if we expect SceneComponentToDynamicMesh to be able to convert this component to a dynamic mesh
 	 */
-	bool MODELINGCOMPONENTS_API CanConvertSceneComponentToDynamicMesh(USceneComponent* SceneComponent);
+	bool UE_API CanConvertSceneComponentToDynamicMesh(USceneComponent* SceneComponent);
 
 } // end namespace Conversion
 } // end namespace UE
+
+#undef UE_API

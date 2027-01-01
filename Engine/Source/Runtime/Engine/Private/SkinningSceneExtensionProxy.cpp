@@ -8,6 +8,7 @@
 #include "Animation/Skeleton.h"
 #include "Engine/SkeletalMeshSocket.h"
 #include "Rendering/SkeletalMeshRenderData.h"
+#include "SkinnedAssetEngineFunctions.h"
 #include "SkinnedMeshSceneProxyDesc.h"
 #include "InstancedSkinnedMeshSceneProxyDesc.h"
 #include "SkinningSceneExtensionInterface.h"
@@ -51,7 +52,7 @@ void FSkinningSceneExtensionProxy::GetSocketBoneIndices(const USkinnedAsset* InS
 
 	const FReferenceSkeleton& RefSkeleton = InSkinnedAsset->GetRefSkeleton();
 	const int32 NumRawBones = RefSkeleton.GetRawBoneNum();
-	const TArray<USkeletalMeshSocket*> Sockets = InSkinnedAsset->GetActiveSocketList();
+	const TArray<USkeletalMeshSocket*> Sockets = InSkinnedAsset->GetPartial<FSkinnedAssetEngineFunctions>().GetActiveSocketList();
 
 	for (const USkeletalMeshSocket* Socket : Sockets)
 	{

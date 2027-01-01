@@ -88,7 +88,7 @@ void FAnimNode_LookAt::EvaluateSkeletalControl_AnyThread(FComponentSpacePoseCont
 	check(OutBoneTransforms.Num() == 0);
 
 	const FBoneContainer& BoneContainer = Output.Pose.GetPose().GetBoneContainer();
-	const FCompactPoseBoneIndex ModifyBoneIndex = BoneToModify.GetCompactPoseIndex(BoneContainer);
+	const FCompactPoseBoneIndex ModifyBoneIndex = BoneContainer.GetCompactPoseIndexFromBoneReference(BoneToModify);
 	FTransform ComponentBoneTransform = Output.Pose.GetComponentSpaceTransform(ModifyBoneIndex);
 
 	// get target location
@@ -181,7 +181,7 @@ void FAnimNode_LookAt::EvaluateComponentSpaceInternal(FComponentSpacePoseContext
 bool FAnimNode_LookAt::IsValidToEvaluate(const USkeleton* Skeleton, const FBoneContainer& RequiredBones) 
 {
 	// if both bones are valid
-	return (BoneToModify.IsValidToEvaluate(RequiredBones) &&
+	return (RequiredBones.ContainsBoneReference(BoneToModify) &&
 		// or if name isn't set (use Look At Location) or Look at bone is valid 
 		// do not call isValid since that means if look at bone isn't in LOD, we won't evaluate
 		// we still should evaluate as long as the BoneToModify is valid even LookAtBone isn't included in required bones
@@ -256,7 +256,7 @@ void FAnimNode_LookAt::ConditionalDebugDraw(FPrimitiveDrawInterface* PDI, USkele
 void FAnimNode_LookAt::InitializeBoneReferences(const FBoneContainer& RequiredBones)
 {
 	DECLARE_SCOPE_HIERARCHICAL_COUNTER_ANIMNODE(InitializeBoneReferences)
-	BoneToModify.Initialize(RequiredBones);
+	RequiredBones.InitializeBoneReference(BoneToModify);
 	LookAtTarget.InitializeBoneReferences(RequiredBones);
 }
 
@@ -293,7 +293,7 @@ void FAnimNode_LookAt::Initialize_AnyThread(const FAnimationInitializeContext& C
 void FAnimNode_LookAt::ModifyPoseFromDeltaRotation(FComponentSpacePoseContext& Output, TArray<FBoneTransform>& OutBoneTransforms, FTransform& InOutBoneToModifyTransform, const FQuat& DeltaRotation)
 {
 	InOutBoneToModifyTransform.SetRotation(DeltaRotation * InOutBoneToModifyTransform.GetRotation());
-	const FCompactPoseBoneIndex BoneToModifyIndex = BoneToModify.GetCompactPoseIndex(Output.Pose.GetPose().GetBoneContainer());
+	const FCompactPoseBoneIndex BoneToModifyIndex = Output.Pose.GetPose().GetBoneContainer().GetCompactPoseIndexFromBoneReference(BoneToModify);
 	OutBoneTransforms.Add(FBoneTransform(BoneToModifyIndex, InOutBoneToModifyTransform));
 }
 

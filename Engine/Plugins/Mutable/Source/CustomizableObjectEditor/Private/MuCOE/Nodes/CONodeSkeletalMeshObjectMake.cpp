@@ -17,6 +17,7 @@
 #include "MuCOE/GraphTraversal.h"
 #include "MuCOE/SkeletalMeshLODSettingsAccess.h"
 #include "MuR/Operations.h"
+#include "SkeletalMeshEngineData.h"
 
 #include "ScopedTransaction.h"
 #include "MuCO/CustomizableObjectCustomVersion.h"
@@ -158,9 +159,10 @@ void UCONodeSkeletalMeshObjectMake::BackwardsCompatibleFixup(int32 CustomizableO
 		{
 			if (const USkeletalMesh* ReferenceSkeletalMesh = ComponentNode->ReferenceSkeletalMesh)
 			{
-				PhysicsAsset = ReferenceSkeletalMesh->GetPhysicsAsset();
-				ShadowPhysicsAsset = ReferenceSkeletalMesh->GetShadowPhysicsAsset();
-				bEnablePerPolyCollision = ReferenceSkeletalMesh->GetEnablePerPolyCollision();
+				const FSkeletalMeshEngineData& MeshEngineData = ReferenceSkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
+				PhysicsAsset = MeshEngineData.GetPhysicsAsset();
+				ShadowPhysicsAsset = MeshEngineData.GetShadowPhysicsAsset();
+				bEnablePerPolyCollision = MeshEngineData.GetEnablePerPolyCollision();
 			}
 		}
 		else
@@ -223,7 +225,7 @@ void UCONodeSkeletalMeshObjectMake::BackwardsCompatibleFixup(int32 CustomizableO
 		{
 			if (const USkeletalMesh* ReferenceSkeletalMesh = ComponentNode->ReferenceSkeletalMesh)
 			{
-				Skeleton = ReferenceSkeletalMesh->GetSkeleton();
+				Skeleton = ReferenceSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 
 				for (int32 LODIndex = 0; LODIndex < LODInfo.Num(); ++LODIndex)
 				{

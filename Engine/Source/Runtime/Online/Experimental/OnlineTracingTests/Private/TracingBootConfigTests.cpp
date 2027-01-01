@@ -3,6 +3,8 @@
 
 #include "Containers/UnrealString.h"
 #include "HAL/IConsoleManager.h"
+#include "LogTestUtils.h"
+#include "Logging/LogVerbosity.h"
 #include "Math/NumericLimits.h"
 #include "Misc/CString.h"
 #include "Misc/ConfigCacheIni.h"
@@ -174,6 +176,28 @@ TEST_CASE("Boot config - every key is a console variable saved for the next boot
 	CHECK(IConsoleManager::Get().FindConsoleVariable(TEXT("OnlineTracing.bEnabled")) == nullptr);
 }
 
+TEST_CASE("Boot config - every key's help ends by saying it is read once at boot, and a cap's names its range", "[OnlineTracing][BootConfig]")
+{
+	int32 NumKeys = 0;
+	IConsoleManager::Get().ForEachConsoleObjectThatStartsWith(FConsoleObjectVisitor::CreateLambda([&NumKeys](const TCHAR* const Name, IConsoleObject* const Object)
+	{
+		if (IsTracingBootKey(Name))
+		{
+			++NumKeys;
+			CAPTURE(Name);
+			CHECK(FString(Object->GetHelp()).EndsWith(TEXT(". Read once at boot."), ESearchCase::CaseSensitive));
+		}
+	}), TEXT("OnlineTracing."));
+	CHECK(NumKeys == 25);
+	for (const FBootCap& Cap : BootCaps)
+	{
+		CAPTURE(Cap.Key);
+		const IConsoleVariable* const Variable = IConsoleManager::Get().FindConsoleVariable(Cap.Key);
+		REQUIRE(Variable != nullptr);
+		CHECK(FString(Variable->GetHelp()).Contains(FString(WriteToString<64>(TEXT(", from "), Cap.Range.Min, TEXT(" to "), Cap.Range.Max))));
+	}
+}
+
 TEST_CASE("Boot config - reads each console variable, which hold their defaults while nothing sets them", "[OnlineTracing][BootConfig]")
 {
 	if (!GetKeysSetOutside().IsEmpty())
@@ -238,6 +262,31 @@ TEST_CASE("Boot config - a cap outside its range is clamped with one Warning nam
 			CHECK(IsSameBootConfig(Used, Expected));
 		}
 	}
+}
+
+TEST_CASE("Boot config - a per-span cap clamped to 0 says in its Warning that it does not disable tracing", "[OnlineTracing][BootConfig]")
+{
+	FTracingBootConfig Given;
+	Given.MaxEventsPerSpan = -1;
+	TestUtils::FScopedWarningCapture Warnings;
+	const FTracingBootConfig Used = SanitizeTracingBootConfig(Given);
+	CHECK(Used.MaxEventsPerSpan == 0);
+	REQUIRE(Warnings.GetLines().Num() == 1);
+	CHECK(Warnings.CountLinesWith(TEXT("Key=[OnlineTracing.MaxEventsPerSpan], Given=[-1], Used=[0]")) == 1);
+	CHECK(Warnings.CountLinesWith(TEXT("DisablesTracing=[false]")) == 1);
+}
+
+TEST_CASE("Boot config - a clamp's Warning is captured while the module's log is below Warning, and the capture puts that level back", "[OnlineTracing][BootConfig]")
+{
+	TestUtils::FScopedLogVerbosity Lowered(LogOnlineTracing, ELogVerbosity::Error);
+	{
+		FTracingBootConfig Given;
+		Given.MaxLiveSpans = -1;
+		TestUtils::FScopedWarningCapture Warnings;
+		CHECK(SanitizeTracingBootConfig(Given).MaxLiveSpans == 0);
+		CHECK(Warnings.CountLinesWith(TEXT("Key=[OnlineTracing.MaxLiveSpans]")) == 1);
+	}
+	CHECK(LogOnlineTracing.GetVerbosity() == ELogVerbosity::Error);
 }
 
 TEST_CASE("Boot config - only the module's own boot keys are taken from [ConsoleVariables], ignoring case as console variable names do", "[OnlineTracing][BootConfig]")

@@ -12,7 +12,6 @@
 #include "Rendering/SkeletalMeshModel.h"
 #include "Components/SkinnedMeshComponent.h"
 #include "Animation/DebugSkelMeshComponent.h"
-#include "SkeletalMeshTypes.h"
 
 #include "PropertyHandle.h"
 #include "DetailWidgetRow.h"
@@ -20,7 +19,8 @@
 #include "PropertyCustomizationHelpers.h"
 #include "LODUtilities.h"
 #include "ComponentReregisterContext.h"
-#include "SkeletalMeshTypes.h"
+#include "SkeletalMeshBuildData.h"
+#include "SkinnedMeshComponentScopes.h"
 #include "SkinWeightProfileHelpers.h"
 #include "SkinWeightProfileDetailsEditLock.h"
 #include "ScopedTransaction.h"
@@ -324,7 +324,7 @@ void FSkinWeightProfileCustomization::OnProfileNameCommitted(const FText& InNewT
 
 			const FName OldName = LastKnownProfileName;
 			constexpr bool bInRebuildRenderMesh = true;
-			if (SkeletalMesh->RenameSkinWeightProfile(OldName, NewName, bInRebuildRenderMesh))
+			if (SkeletalMesh->GetPartial<FSkeletalMeshBuildData>().RenameSkinWeightProfile(OldName, NewName, bInRebuildRenderMesh))
 			{
 				LastKnownProfileName = NewName;
 				if (PropertyUtilities.IsValid())

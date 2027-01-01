@@ -55,11 +55,11 @@ void FAnimNode_WheelController::EvaluateSkeletalControl_AnyThread(FComponentSpac
 	const FBoneContainer& BoneContainer = Output.Pose.GetPose().GetBoneContainer();
 	for(const FWheelLookupData& Wheel : Wheels)
 	{
-		if (Wheel.BoneReference.IsValidToEvaluate(BoneContainer))
+		if (BoneContainer.ContainsBoneReference(Wheel.BoneReference))
 		{
 			if (Wheel.WheelIndex < WheelAnimData.Num())
 			{
-				FCompactPoseBoneIndex WheelSimBoneIndex = Wheel.BoneReference.GetCompactPoseIndex(BoneContainer);
+				FCompactPoseBoneIndex WheelSimBoneIndex = BoneContainer.GetCompactPoseIndexFromBoneReference(Wheel.BoneReference);
 
 				// the way we apply transform is same as FMatrix or FTransform
 				// we apply scale first, and rotation, and translation
@@ -111,7 +111,7 @@ bool FAnimNode_WheelController::IsValidToEvaluate(const USkeleton* Skeleton, con
 	for (const FWheelLookupData& Wheel : Wheels)
 	{
 		// if one of them is valid
-		if (Wheel.BoneReference.IsValidToEvaluate(RequiredBones) == true)
+		if (RequiredBones.ContainsBoneReference(Wheel.BoneReference) == true)
 		{
 			return true;
 		}
@@ -131,7 +131,7 @@ void FAnimNode_WheelController::InitializeBoneReferences(const FBoneContainer& R
 		FWheelLookupData* Wheel = new(Wheels)FWheelLookupData();
 		Wheel->WheelIndex = WheelIndex;
 		Wheel->BoneReference.BoneName = WheelAnimData[WheelIndex].BoneName;
-		Wheel->BoneReference.Initialize(RequiredBones);
+		RequiredBones.InitializeBoneReference(Wheel->BoneReference);
 	}
 
 	// sort by bone indices

@@ -17,6 +17,7 @@
 #include "Templates/Casts.h"
 #include "Templates/Function.h"
 #include "Traits/WFBrushMaterial.h"
+#include "Traits/WFEditedText.h"
 #include "Traits/WFWidgetWatcher.h"
 #include "Traits/WFWindowState.h"
 #include "Types/ISlateMetaData.h"
@@ -41,6 +42,7 @@
 #include "Widgets/SlateControlledConstruction.h"
 #include "Widgets/SToolTip.h"
 #include "Widgets/SWidget.h"
+#include "Widgets/Text/SMultiLineEditableText.h"
 #include "Widgets/Text/STextBlock.h"
 #include "Widgets/Views/STableViewBase.h"
 
@@ -161,21 +163,22 @@ namespace UE::WidgetFinder::Private
 		/**
 		 * Both values of a widget's text: the displayed (localized) string a user reads, and the authored source
 		 * string a script can rely on across cultures.
+		 * An editable widget shows what is typed in it before the text it is bound to changes, so it passes the two apart.
 		 *
 		 * A password field stores what it draws, one bullet per typed character, so the store mirrors the view
 		 * and never holds what was typed. Mirrors FSlatePasswordRun::GetPasswordChar, which is protected.
 		 */
-		static void EmitText(const FText& Text, bool bIsPassword, FTraitOutput& Out)
+		static void EmitText(FString ShownText, const FText& Text, bool bIsPassword, FTraitOutput& Out)
 		{
 			if (bIsPassword)
 			{
 				constexpr TCHAR PasswordChar = TEXT('\u2022');
-				const FString Masked = FString::ChrN(Text.ToString().Len(), PasswordChar);
+				const FString Masked = FString::ChrN(ShownText.Len(), PasswordChar);
 				Out.Emplace(Meta::DisplayText, Masked);
 				Out.Emplace(Meta::SourceText, Masked);
 				return;
 			}
-			Out.Emplace(Meta::DisplayText, Text.ToString());
+			Out.Emplace(Meta::DisplayText, MoveTemp(ShownText));
 			Out.Emplace(Meta::SourceText, FTextInspector::GetSourceStringRef(Text));
 		}
 
@@ -522,6 +525,7 @@ namespace UE::WidgetFinder::Private
 		using namespace Traits;
 
 		RegisterWatcher(GetBrushMaterialWatcher());
+		RegisterWatcher(GetEditedTextWatcher());
 		RegisterWatcher(GetWindowStateWatcher());
 
 		// SWidget is the root declared widget class, so this runs for every widget, covering the generic data
@@ -612,25 +616,31 @@ namespace UE::WidgetFinder::Private
 		Register(TEXT("SEditableTextBox"), [](const SWidget& Widget, FTraitOutput& Out)
 		{
 			const SEditableTextBox& Typed = static_cast<const SEditableTextBox&>(Widget);
-			EmitText(Typed.GetText(), Typed.IsPassword(), Out);
+			EmitText(GetShownText(Typed, Typed.IsReadOnly()), Typed.GetText(), Typed.IsPassword(), Out);
 		});
 
 		// No password mode on the multi-line box.
 		Register(TEXT("SMultiLineEditableTextBox"), [](const SWidget& Widget, FTraitOutput& Out)
 		{
 			const SMultiLineEditableTextBox& Typed = static_cast<const SMultiLineEditableTextBox&>(Widget);
-			EmitText(Typed.GetText(), /*bIsPassword*/ false, Out);
+			EmitText(GetShownText(Typed, Typed.IsReadOnly()), Typed.GetText(), /*bIsPassword*/ false, Out);
+		});
+
+		Register<SMultiLineEditableText>([](const SMultiLineEditableText& Typed, FTraitOutput& Out)
+		{
+			EmitText(GetShownText(Typed, Typed.IsTextReadOnly()), Typed.GetText(), Typed.IsTextPassword(), Out);
 		});
 
 		// The inner widget of a password box is one too, so it masks as well or the box's mask is pointless.
 		Register<SEditableText>([](const SEditableText& Typed, FTraitOutput& Out)
 		{
-			EmitText(Typed.GetText(), Typed.IsTextPassword(), Out);
+			EmitText(GetShownText(Typed, Typed.IsTextReadOnly()), Typed.GetText(), Typed.IsTextPassword(), Out);
 		});
 
 		Register<STextBlock>([](const STextBlock& Typed, FTraitOutput& Out)
 		{
-			EmitText(Typed.GetText(), /*bIsPassword*/ false, Out);
+			const FText Text = Typed.GetText();
+			EmitText(Text.ToString(), Text, /*bIsPassword*/ false, Out);
 		});
 
 		// Buttons and toggles: their interactive state.

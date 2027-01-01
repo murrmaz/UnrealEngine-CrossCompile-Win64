@@ -35,6 +35,7 @@
 #include "PoseSearchDatabasePreviewScene.h"
 #include "PoseSearchEditor.h"
 #include "PropertyEditorModule.h"
+#include "SkeletalMeshEngineData.h"
 
 namespace UE::PoseSearch
 {
@@ -116,7 +117,7 @@ namespace
 		// Reapply attachments declared on the skeletal mesh asset...
 		if (USkeletalMesh* SkeletalMesh = Mesh->GetSkeletalMeshAsset())
 		{
-			FPreviewAssetAttachContainer& Container = SkeletalMesh->GetPreviewAttachedAssetContainer();
+			FPreviewAssetAttachContainer& Container = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetPreviewAttachedAssetContainer();
 			for (int32 Index = 0; Index < Container.Num(); ++Index)
 			{
 				const FPreviewAttachedObjectPair& Pair = Container[Index];
@@ -124,7 +125,7 @@ namespace
 			}
 
 			// ...and on the skeleton.
-			if (const USkeleton* Skeleton = SkeletalMesh->GetSkeleton())
+			if (const USkeleton* Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())
 			{
 				for (int32 Index = 0; Index < Skeleton->PreviewAttachedAssetContainer.Num(); ++Index)
 				{

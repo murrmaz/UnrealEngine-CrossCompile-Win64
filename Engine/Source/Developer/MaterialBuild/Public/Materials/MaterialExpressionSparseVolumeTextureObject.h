@@ -37,6 +37,8 @@ class UMaterialExpressionSparseVolumeTextureObjectParameter : public UMaterialEx
 	virtual void GetCaption(TArray<FString>& OutCaptions) const override;
 	virtual void Build(FMaterialEmitter& Em) override;
 	virtual EMaterialValueType GetOutputValueType(int32 OutputIndex) override;
+	// This node doesn't sample, so it needs no shader map key for the sampling code.
+	virtual void GetIncludeFilePaths(TSet<FString>& OutIncludeFilePaths) const override {}
 	//~ End UMaterialExpression Interface
 };
 #endif // WITH_EDITOR

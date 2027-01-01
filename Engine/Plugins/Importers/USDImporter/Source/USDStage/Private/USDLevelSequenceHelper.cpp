@@ -79,6 +79,7 @@
 #include "Sections/MovieSceneSubSection.h"
 #include "Sequencer/MovieSceneControlRigParameterSection.h"
 #include "Sequencer/MovieSceneControlRigParameterTrack.h"
+#include "SkeletalMeshEngineData.h"
 #include "Sound/SoundAttenuation.h"
 #include "Sound/SoundBase.h"
 #include "SparseVolumeTexture/SparseVolumeTexture.h"
@@ -294,7 +295,7 @@ namespace UE::USDLevelSequenceHelper::Private
 	)
 	{
 		UMovieScene* MovieScene = LevelSequence->GetMovieScene();
-		if (!MovieScene || !SkeletalMeshComp || !SkeletalMeshComp->GetSkeletalMeshAsset() || !SkeletalMeshComp->GetSkeletalMeshAsset()->GetSkeleton())
+		if (!MovieScene || !SkeletalMeshComp || !SkeletalMeshComp->GetSkeletalMeshAsset() || !SkeletalMeshComp->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())
 		{
 			return false;
 		}
@@ -334,7 +335,7 @@ namespace UE::USDLevelSequenceHelper::Private
 		{
 			bCreatedTempSequence = true;
 			AnimSequence = NewObject<UAnimSequence>();
-			AnimSequence->SetSkeleton(SkeletalMeshComp->GetSkeletalMeshAsset()->GetSkeleton());
+			AnimSequence->SetSkeleton(SkeletalMeshComp->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton());
 
 			ExportOptions->bTransactRecording = false;
 
@@ -4792,7 +4793,7 @@ void FUsdLevelSequenceHelperImpl::HandleControlRigSectionChange(UMovieSceneContr
 	}
 	ensure(BoundComponent->Mobility != EComponentMobility::Static);
 
-	USkeleton* Skeleton = BoundComponent->GetSkeletalMeshAsset() ? BoundComponent->GetSkeletalMeshAsset()->GetSkeleton() : nullptr;
+	USkeleton* Skeleton = BoundComponent->GetSkeletalMeshAsset() ? BoundComponent->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr;
 	if (!Skeleton)
 	{
 		return;

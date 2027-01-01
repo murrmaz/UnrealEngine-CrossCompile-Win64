@@ -6,6 +6,7 @@
 #include "Modules/ModuleManager.h"
 #include "Animation/Skeleton.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "AssetRegistry/AssetData.h"
 #include "EdGraph/EdGraphSchema.h"
 #include "AssetRegistry/ARFilter.h"
@@ -35,10 +36,10 @@ bool FMeshHierarchyCmd::Exec_Editor(UWorld*, const TCHAR* Cmd, FOutputDevice& Ar
 			GWarn->StatusUpdate(MeshIdx, SkeletalMeshes.Num(), StatusUpdate);
 
 			USkeletalMesh* Mesh = Cast<USkeletalMesh>(SkeletalMeshes[MeshIdx].GetAsset());
-			if (Mesh->GetSkeleton())
+			if (Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())
 			{
 				FName MeshRoot = Mesh->GetRefSkeleton().GetBoneName(0);
-				FName SkelRoot = Mesh->GetSkeleton()->GetReferenceSkeleton().GetBoneName(0);
+				FName SkelRoot = Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()->GetReferenceSkeleton().GetBoneName(0);
 
 				if (MeshRoot != SkelRoot)
 				{

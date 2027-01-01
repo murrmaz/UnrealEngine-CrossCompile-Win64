@@ -5,6 +5,7 @@
 
 #include "Materials/Translation/MaterialSubstrateBSDF.h"
 
+#include "Engine/SubsurfaceProfile.h"
 #include "MaterialDomain.h"
 #include "MaterialExpressionIO.h"
 #include "Materials/Material.h"
@@ -13,6 +14,7 @@
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialInterface.h"
 #include "Materials/Translation/MaterialBuiltins.h"
+#include "Materials/Translation/MaterialModuleData.h"
 
 using FValueRef = MIR::FValueRef;
 
@@ -251,6 +253,16 @@ TOptional<EMaterialShadingModel> GetInstanceShadingModelOverride(const FMaterial
 	return {};
 }
 
+FValueRef EmitProfileIdParameter(FMaterialEmitter& Em, FName ParameterName)
+{
+	return Em.CastToFloat(Em.NamedPrimitiveUniform(ParameterName, Em.ConstantFloat(1.0f)), 1);
+}
+
+FValueRef EmitSubsurfaceProfileParameter(FMaterialEmitter& Em, const USubsurfaceProfile* Profile)
+{
+	return EmitProfileIdParameter(Em, Profile ? SubsurfaceProfile::CreateSubsurfaceProfileParameterName(Profile) : UE::Materials::GetSubsurfaceProfileParameterName());
+}
+
 /*------------------------------------------------------------------------------------------------------------------*/
 /*                                                  Substrate BSDFs                                                 */
 /*------------------------------------------------------------------------------------------------------------------*/
@@ -297,6 +309,142 @@ FSubstrateArguments MakeSubstrateSlabArguments(FMaterialEmitter& Em, const UMate
 	Argument(ESubstrateSlabArgument::Thickness) = Em.ConstantFloat(SUBSTRATE_LAYER_DEFAULT_THICKNESS_CM);
 	Argument(ESubstrateSlabArgument::IsThin) = Material && Material->IsThinSurface() ? Em.ConstantTrue() : Em.ConstantFalse();
 	return Arguments;
+}
+
+/*------------------------------------------------------------------------------------------------------------------*/
+/*                                  Conversion of materials authored without Substrate                              */
+/*------------------------------------------------------------------------------------------------------------------*/
+
+void Substrate::AppendLegacyShadingModelToBSDFFeature(const FMaterialShadingModelField& ShadingModels, const bool bAnisotropyEnabled, ESubstrateBsdfFeature& BsdfFeatures)
+{
+	if (ShadingModels.HasShadingModel(MSM_Eye))			{ BsdfFeatures |= ESubstrateBsdfFeature::Eye; }
+	if (ShadingModels.HasShadingModel(MSM_Hair))		{ BsdfFeatures |= ESubstrateBsdfFeature::Hair; }
+	if (ShadingModels.HasShadingModel(MSM_Cloth))		{ BsdfFeatures |= ESubstrateBsdfFeature::Fuzz; }
+	if (ShadingModels.HasShadingModel(MSM_ClearCoat))	{ BsdfFeatures |= ESubstrateBsdfFeature::SecondRoughnessOrSimpleClearCoat; }
+
+	if (ShadingModels.HasShadingModel(MSM_Subsurface) || ShadingModels.HasShadingModel(MSM_SubsurfaceProfile) ||
+		ShadingModels.HasShadingModel(MSM_TwoSidedFoliage) || ShadingModels.HasShadingModel(MSM_Eye) ||
+		ShadingModels.HasShadingModel(MSM_PreintegratedSkin))
+	{
+		BsdfFeatures |= ESubstrateBsdfFeature::SSS;
+	}
+
+	if (bAnisotropyEnabled && (ShadingModels.HasShadingModel(MSM_DefaultLit) || ShadingModels.HasShadingModel(MSM_ClearCoat)))
+	{
+		BsdfFeatures |= ESubstrateBsdfFeature::Anisotropy;
+	}
+}
+
+// Describes the BSDF a material authored without Substrate converts to, from the shading models of the material.
+static void SetSubstrateLegacyConversionBSDF(FSubstrateBSDFExtern& BSDF, FMaterialShadingModelField ShadingModels, bool bShadingModelFromExpression, bool bHasAnisotropy, bool bFromAttributes)
+{
+	const ESubstrateBsdfFeature Anisotropy = bHasAnisotropy ? ESubstrateBsdfFeature::Anisotropy : ESubstrateBsdfFeature::None;
+	BSDF.bLegacyConversion = true;
+
+	// Several shading models convert to the slab having the features of them all.
+	if (ShadingModels.CountShadingModels() > 1 || bShadingModelFromExpression)
+	{
+		// Unlit only materials get the fast path.
+		if (!bFromAttributes && ShadingModels.HasOnlyShadingModel(MSM_Unlit))
+		{
+			BSDF.BSDFType = SUBSTRATE_BSDF_TYPE_UNLIT;
+			return;
+		}
+
+		// Eye and hair are tracked even though they are no slab features: they need the complex material packing.
+		// Anisotropy applies to every shading model here, so it isn't left to the append function, which limits it to default lit and clear coat.
+		BSDF.Features = Anisotropy;
+		Substrate::AppendLegacyShadingModelToBSDFFeature(ShadingModels, false, BSDF.Features);
+		return;
+	}
+
+	switch (ShadingModels.GetFirstShadingModel())
+	{
+		case MSM_Unlit:
+			BSDF.BSDFType = SUBSTRATE_BSDF_TYPE_UNLIT;
+			break;
+		case MSM_ThinTranslucent:
+			BSDF.Features = Anisotropy | (bFromAttributes ? ESubstrateBsdfFeature::None : ESubstrateBsdfFeature::MFPPluggedIn);
+			break;
+		case MSM_SubsurfaceProfile:
+		case MSM_Subsurface:
+		case MSM_TwoSidedFoliage:
+		case MSM_PreintegratedSkin:
+			BSDF.Features = Anisotropy | ESubstrateBsdfFeature::SSS;
+			break;
+		case MSM_Cloth:
+			BSDF.Features = Anisotropy | ESubstrateBsdfFeature::Fuzz;
+			break;
+		case MSM_ClearCoat:
+			BSDF.Features = Anisotropy | ESubstrateBsdfFeature::SecondRoughnessOrSimpleClearCoat;
+			break;
+		case MSM_Hair:
+			BSDF.BSDFType = SUBSTRATE_BSDF_TYPE_HAIR;
+			BSDF.Features = ESubstrateBsdfFeature::Hair;
+			break;
+		case MSM_Eye:
+			BSDF.BSDFType = SUBSTRATE_BSDF_TYPE_EYE;
+			BSDF.Features = ESubstrateBsdfFeature::Eye;
+			break;
+		case MSM_SingleLayerWater:
+			BSDF.BSDFType = SUBSTRATE_BSDF_TYPE_SINGLELAYERWATER;
+			break;
+		default:
+			// Default lit, and MSM_Strata with toon shading when a Select node picks either material attributes or a toon BSDF.
+			BSDF.Features = Anisotropy;
+			break;
+	}
+}
+
+// Call converting the properties of a material authored without Substrate, taking the arguments listed at MakeSubstrateLegacyConversionBSDF.
+#define UE_SUBSTRATE_LEGACY_CONVERSION_CODE(Function) TEXT(Function \
+	"(Parameters.SubstratePixelFootprint, $0, $1, $2, $3, $4, $5, ExtractSubsurfaceProfileInt($6), $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $B, $C, $T)")
+
+static const TCHAR* const GSubstrateLegacyConversionStaticCode = UE_SUBSTRATE_LEGACY_CONVERSION_CODE("SubstrateConvertLegacyMaterialStatic");
+static const TCHAR* const GSubstrateLegacyConversionDynamicCode = UE_SUBSTRATE_LEGACY_CONVERSION_CODE("SubstrateConvertLegacyMaterialDynamic");
+
+#undef UE_SUBSTRATE_LEGACY_CONVERSION_CODE
+
+static constexpr int8 GSubstrateLegacyConversionNormalArgument = 18;
+static constexpr int8 GSubstrateLegacyConversionTangentArgument = 19;
+
+FSubstrateBSDFExtern MakeSubstrateLegacyConversionBSDF(FMaterialEmitter& Em, bool bShadingModelFromExpression, bool bHasAnisotropy, bool bFromAttributes, TOptional<EMaterialShadingModel>& OutShadingModel)
+{
+	const UMaterialInterface* MaterialInterface = Em.GetMaterialInterface();
+	const FMaterialShadingModelField MaterialShadingModels = MaterialInterface ? MaterialInterface->GetShadingModels() : FMaterialShadingModelField(MSM_DefaultLit);
+
+	// A material instance overriding the shading model converts that single one.
+	OutShadingModel = GetInstanceShadingModelOverride(Em);
+	const bool bHasDynamicShadingModels = MaterialShadingModels.CountShadingModels() > 1 && !OutShadingModel.IsSet();
+
+	FSubstrateBSDFExtern BSDF = MakeSubstrateBSDF(Em, SUBSTRATE_BSDF_TYPE_SLAB, bHasDynamicShadingModels ? GSubstrateLegacyConversionDynamicCode : GSubstrateLegacyConversionStaticCode);
+	SetSubstrateLegacyConversionBSDF(BSDF, Em.GetModuleParams().GetSubstrateShadingModels(), bShadingModelFromExpression, bHasAnisotropy, bFromAttributes);
+	BSDF.NormalArgument = GSubstrateLegacyConversionNormalArgument;
+	BSDF.TangentArgument = GSubstrateLegacyConversionTangentArgument;
+	return BSDF;
+}
+
+bool SubstrateSkipsOpacityEvaluation(const FMaterialEmitter& Em)
+{
+	const UMaterialInterface* MaterialInterface = Em.GetMaterialInterface();
+	if (!MaterialInterface || IsTranslucentBlendMode(*MaterialInterface))
+	{
+		return false;
+	}
+
+	// Exports and node previews always read the opacity.
+	if (Em.IsMaterialExport() || Em.IsLightmassExport() || Em.GetModuleParams().PreviewExpression)
+	{
+		return false;
+	}
+
+	const FMaterialShadingModelField ShadingModels = MaterialInterface->GetShadingModels();
+	return ShadingModels.CountShadingModels() == 1
+		&& !ShadingModels.HasShadingModel(MSM_SingleLayerWater)
+		&& !ShadingModels.HasShadingModel(MSM_Subsurface)
+		&& !ShadingModels.HasShadingModel(MSM_SubsurfaceProfile)
+		&& !ShadingModels.HasShadingModel(MSM_TwoSidedFoliage)
+		&& !ShadingModels.HasShadingModel(MSM_PreintegratedSkin);
 }
 
 #endif // WITH_EDITOR

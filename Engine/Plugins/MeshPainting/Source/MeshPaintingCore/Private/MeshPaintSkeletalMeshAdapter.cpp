@@ -15,6 +15,8 @@
 #include "Rendering/SkeletalMeshLODModel.h"
 #include "Rendering/SkeletalMeshModel.h"
 #include "Rendering/SkeletalMeshRenderData.h"
+#include "SkeletalMeshEngineData.h"
+#include "SkinnedMeshComponentScopes.h"
 #include "StaticMeshAttributes.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogMeshPaintSkeletalMeshAdapter, Log, All);
@@ -436,9 +438,10 @@ void FMeshPaintSkeletalMeshComponentAdapter::PreEdit()
 		BeginInitResource(&LODData->StaticVertexBuffers.ColorVertexBuffer, &UE::RenderCommandPipe::SkeletalMesh);
 	}
 	//Make sure we change the import data so the re-import do not replace the new data
-	if (ReferencedSkeletalMesh->GetAssetImportData())
+	FSkeletalMeshEngineData& MeshEngineData = ReferencedSkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
+	if (MeshEngineData.GetAssetImportData())
 	{
-		UFbxSkeletalMeshImportData* ImportData = Cast<UFbxSkeletalMeshImportData>(ReferencedSkeletalMesh->GetAssetImportData());
+		UFbxSkeletalMeshImportData* ImportData = Cast<UFbxSkeletalMeshImportData>(MeshEngineData.GetAssetImportData());
 		if (ImportData && ImportData->VertexColorImportOption != EVertexColorImportOption::Ignore)
 		{
 			ImportData->SetFlags(RF_Transactional);
@@ -446,7 +449,7 @@ void FMeshPaintSkeletalMeshComponentAdapter::PreEdit()
 			ImportData->VertexColorImportOption = EVertexColorImportOption::Ignore;
 		}
 
-		UInterchangeAssetImportData* InterchangeAssetImportData = Cast<UInterchangeAssetImportData>(ReferencedSkeletalMesh->GetAssetImportData());
+		UInterchangeAssetImportData* InterchangeAssetImportData = Cast<UInterchangeAssetImportData>(MeshEngineData.GetAssetImportData());
 		if (InterchangeAssetImportData)
 		{
 			TArray<UObject*> Pipelines = InterchangeAssetImportData->GetPipelines();

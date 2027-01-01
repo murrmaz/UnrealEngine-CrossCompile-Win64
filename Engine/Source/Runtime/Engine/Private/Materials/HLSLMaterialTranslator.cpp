@@ -13,9 +13,7 @@
 #include "Engine/Texture.h"
 #include "Engine/TextureCollection.h"
 #include "Field/FieldSystemTypes.h"
-#include "Materials/MaterialExpressionCustom.h"
 #include "Interfaces/ITargetPlatformManagerModule.h"
-#include "Materials/MaterialExpressionMaterialAttributeLayers.h"
 #include "Materials/HLSLMaterialDerivativeAutogen.h"
 #include "Materials/MaterialFunction.h"
 #include "MaterialExpressionSettings.h"
@@ -23,7 +21,6 @@
 #include "Engine/RendererSettings.h"
 #include "DataDrivenShaderPlatformInfo.h"
 #include "Materials/Material.h"
-#include "Materials/MaterialInterfaceEngineData.h"
 #if WITH_EDITOR
 #include "Materials/MaterialAttributeDefinitionMap.h"
 #include "Materials/MaterialBuildData.h"
@@ -37,6 +34,7 @@
 #include "Materials/MaterialExpressionFunctionInput.h"
 #include "Materials/MaterialExpressionFunctionOutput.h"
 #include "Materials/MaterialExpressionInputLoop.h"
+#include "Materials/MaterialExpressionMaterialAttributeLayers.h"
 #include "Materials/MaterialExpressionMaterialFunctionCall.h"
 #include "Materials/MaterialExpressionNoise.h"
 #include "Materials/MaterialExpressionSingleLayerWaterMaterialOutput.h"
@@ -48,7 +46,9 @@
 #include "Materials/MaterialExpressionViewProperty.h"
 #include "Materials/MaterialExpressionVolumetricAdvancedMaterialOutput.h"
 #include "Materials/MaterialExpressionWorldPosition.h"
+#include "Materials/MaterialFunctionInterfaceEditorFunctions.h"
 #include "Materials/Translation/MaterialCompatibility.h"
+#include "Materials/Translation/MaterialSceneTextureTranslation.h"
 #include "Materials/Translation/MaterialTextureKindTranslation.h"
 #include "Materials/Translation/MaterialTranslationQueries.h"
 #endif
@@ -89,9 +89,9 @@
 #include "PostProcess/PostProcessMaterialInputs.h"
 #include "Engine/SubsurfaceProfile.h"
 #include "MaterialCache/MaterialCacheAttribute.h"
-#include "MaterialCache/MaterialCacheCodeGen.h"
 
 #if WITH_EDITOR
+#include "MaterialCache/MaterialCacheCodeGen.h"
 #include "Materials/MaterialExpressionSubstrate.h"
 #include "Materials/SubstrateExpressionTranslation.h"
 #include "ShaderPlatformCachedIniValue.h"
@@ -708,7 +708,7 @@ FHLSLMaterialTranslator::FHLSLMaterialTranslator(FMaterial* InMaterial,
 	{
 		SubstrateTranslatorData.SubstrateCompilationConfig = *InSubstrateCompilationConfig;
 	}
-	SubstrateTranslatorData.Initialize(Material->GetMaterialInterface(), MaterialCompilationOutput, this);
+	SubstrateTranslatorData.Initialize(Material->GetMaterialInterface(), MaterialCompilationOutput, *this);
 
 	EnvironmentDefines.Reset(new FEnvironmentDefines);
 
@@ -793,7 +793,7 @@ void FHLSLMaterialTranslator::GatherCustomVertexInterpolators(const ExpressionsA
 
 			// Compile node and store those successfully translated
 			LastCustomOutputCode.Reset();
-			int32 Ret = Interpolator->CompileInput(this, NextVertexInterpolatorIndex);
+			int32 Ret = Interpolator->GetPartial<FMaterialExpressionVertexInterpolatorTranslation>().CompileInput(this, NextVertexInterpolatorIndex);
 			NextSymbolIndex = FMath::Max(SavedSymbolIndex, NextSymbolIndex);
 			if (Ret != INDEX_NONE)
 			{
@@ -1598,9 +1598,9 @@ void FHLSLMaterialTranslator::TranslateMaterial()
 				if (BaseMaterial && BaseMaterial->bUseMaterialAttributes)
 				{
 					// Need to root subsurface profile for the uniform scalar numeric parameter name to be correct.
-					USubsurfaceProfile* SSSProfile = MaterialInterface ? MaterialInterface->GetPartial<FMaterialInterfaceEngineData>().GetSubsurfaceProfileRoot_Internal() : nullptr;
+					USubsurfaceProfile* SSSProfile = BaseMaterial->SubsurfaceProfile;
 					const bool bHasSSS = SSSProfile != nullptr;
-					
+
 					return FMaterialExpressionSubstrateConvertMaterialAttributesTranslation::CompileCommon(this, 0,
 						FMaterialAttributeDefinitionMap::GetConnectedMaterialAttributesBitmask(BaseMaterial->GetPartial<FMaterialBuildData>().GetExpressions()), EditorOnlyData->MaterialAttributes, MaterialInterface->GetShadingModels().GetFirstShadingModel(),
 						*SubstrateTranslatorData.GetWaterScatteringCoefficients(), *SubstrateTranslatorData.GetWaterAbsorptionCoefficients(), *SubstrateTranslatorData.GetWaterPhaseG(), *SubstrateTranslatorData.GetColorScaleBehindWater(),
@@ -1610,7 +1610,7 @@ void FHLSLMaterialTranslator::TranslateMaterial()
 				}
 				else if ((Material->GetMaterialDomain() == MD_Surface || Material->GetMaterialDomain() == MD_RuntimeVirtualTexture || Material->GetMaterialDomain() == MD_DeferredDecal) && EditorOnlyData)
 				{
-					USubsurfaceProfile* SSSProfile = MaterialInterface ? MaterialInterface->GetPartial<FMaterialInterfaceEngineData>().GetSubsurfaceProfileRoot_Internal() : nullptr;
+					USubsurfaceProfile* SSSProfile = BaseMaterial->SubsurfaceProfile;
 					const bool bHasSSS = SSSProfile != nullptr;
 					const bool bHasAnisotropy = EditorOnlyData->Anisotropy.IsConnected();
 
@@ -5264,7 +5264,7 @@ bool FHLSLMaterialTranslator::GetParameterOverrideValueForCurrentFunction(EMater
 		const UMaterialFunctionInterface* CurrentFunction = (FunctionState && FunctionState->FunctionCall) ? FunctionState->FunctionCall->MaterialFunction.Get() : nullptr;
 		if (CurrentFunction)
 		{
-			if (CurrentFunction->GetParameterOverrideValue(ParameterType, ParameterName, OutResult))
+			if (CurrentFunction->GetPartial<FMaterialFunctionInterfaceEditorFunctions>().GetParameterOverrideValue(ParameterType, ParameterName, OutResult))
 			{
 				bResult = true;
 				break;

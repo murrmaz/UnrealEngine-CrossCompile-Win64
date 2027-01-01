@@ -14,6 +14,7 @@ struct FMeshSectionInfo;
 struct FMeshSectionInfoMap;
 struct FStaticMaterial;
 
+#if WITH_EDITORONLY_DATA
 USTRUCT()
 struct FDatasmithMeshBuildSettingsTemplate
 {
@@ -57,6 +58,7 @@ public:
 	UE_API void Load( const FMeshBuildSettings& Source );
 	UE_API bool Equals( const FDatasmithMeshBuildSettingsTemplate& Other ) const;
 };
+#endif
 
 USTRUCT()
 struct FDatasmithStaticMaterialTemplate
@@ -125,8 +127,10 @@ public:
 	UPROPERTY( VisibleAnywhere, Category = StaticMesh )
 	int32 LightMapResolution = 0;
 
+#if WITH_EDITORONLY_DATA
 	UPROPERTY( VisibleAnywhere, Category = StaticMesh )
 	TArray< FDatasmithMeshBuildSettingsTemplate > BuildSettings;
+#endif
 
 	UPROPERTY( VisibleAnywhere, Category = StaticMesh )
 	TArray< FDatasmithStaticMaterialTemplate > StaticMaterials;

@@ -115,7 +115,10 @@ private:
 	/** On the loop: a carried-over drain runs at once, else a wake arms the flush timer. */
 	void HandleSignal();
 
-	/** On the loop: triggers the signal again when spans are left over. */
+	/** On the loop: unless one is armed already. */
+	void ArmFlushTimer();
+
+	/** On the loop: triggers the signal again when spans are left over, or arms the flush timer when Pump stepped aside. */
 	void Drain();
 
 	/** Once no wake is in flight; ShutdownComplete is notified when the loop completes it. */

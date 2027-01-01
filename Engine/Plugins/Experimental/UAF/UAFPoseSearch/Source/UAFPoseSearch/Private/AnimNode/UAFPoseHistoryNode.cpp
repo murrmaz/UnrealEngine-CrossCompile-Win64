@@ -6,6 +6,7 @@
 #include "Algo/Compare.h"
 #include "Animation/AnimCurveUtils.h"
 #include "Animation/BoneReference.h"
+#include "Animation/Skeleton.h"
 #include "Animation/TrajectoryTypes.h"
 #include "Containers/ArrayView.h"
 #include "PoseHistoryEvaluation.h"
@@ -234,7 +235,7 @@ void FUAFHistoryCollectorPostAnimOp::EvaluateValues(FUAFAnimOpValueEvaluator& Ev
 			else
 			{
 				FBoneReference TempCollectedBone(BindingDesc->AttributeName);
-				TempCollectedBone.Initialize(Skeleton);
+				USkeleton::InitializeBoneReference(TempCollectedBone, Skeleton);
 				if (TempCollectedBone.HasValidSetup())
 				{
 					BoneIndicesWithParents.AddUnique(TempCollectedBone.BoneIndex);

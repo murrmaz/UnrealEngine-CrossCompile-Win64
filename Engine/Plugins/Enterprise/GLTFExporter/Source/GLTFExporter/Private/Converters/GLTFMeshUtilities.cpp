@@ -9,12 +9,15 @@
 #include "MaterialDomain.h"
 #include "Materials/Material.h"
 #include "Rendering/SkeletalMeshRenderData.h"
-#include "Rendering/SkeletalMeshModel.h"
 #include "StaticMeshCompiler.h"
 #include "SkinnedAssetCompiler.h"
 #include "LandscapeComponent.h"
 #include "Components/SplineMeshComponent.h"
 #include "Converters/GLTFMeshAttributesArray.h"
+
+#if WITH_EDITOR
+#include "Rendering/SkeletalMeshModel.h"
+#endif
 
 void FGLTFMeshUtilities::FullyLoad(const UStaticMesh* InStaticMesh)
 {

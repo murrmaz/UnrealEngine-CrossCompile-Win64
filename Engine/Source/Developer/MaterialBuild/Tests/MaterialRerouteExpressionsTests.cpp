@@ -2,15 +2,15 @@
 // Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
 
 // The reroute expressions without Engine: reroutes pass their input through and stop at loops, named reroute declarations
-// get unique names, a pasted usage finds its declaration by GUID, and the input loop check runs with the default engine host.
+// get unique names, a pasted usage finds its declaration by GUID, and the input loop check can stop at function calls and layers.
 
 #if WITH_LOW_LEVEL_TESTS && UE_LLT_WITH_OWN_TEST_INITIALIZATION && WITH_EDITOR
 
-#include "Materials/IMaterialBuildEngineHost.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialEditorOnlyData.h"
 #include "Materials/MaterialExpressionConstant.h"
 #include "Materials/MaterialExpressionInputLoop.h"
+#include "Materials/MaterialExpressionMaterialAttributeLayers.h"
 #include "Materials/MaterialExpressionMaterialFunctionCall.h"
 #include "Materials/MaterialExpressionMultiply.h"
 #include "Materials/MaterialExpressionNamedReroute.h"
@@ -80,14 +80,9 @@ TEST_CASE("MaterialBuild::RerouteExpressions::Reroutes, named reroutes and input
 	CHECK_FALSE(Looped->IsResultMaterialAttributes(0, {}));
 	CHECK_FALSE(Looped->IsResultSubstrateMaterial(0, {}));
 
-	// Without Engine, the input loop check stops at function calls only.
-	const IMaterialBuildEngineHost& Host = UE::MaterialBuild::GetEngineHost();
-	CHECK_FALSE(Host.IsMaterialFunctionBoundary(*Multiply));
-
 	// A loop through a function call is found only when the check walks into function calls.
 	UMaterialExpressionReroute* BeforeCall = AddExpression<UMaterialExpressionReroute>(*Material);
 	UMaterialExpressionMaterialFunctionCall* Call = AddExpression<UMaterialExpressionMaterialFunctionCall>(*Material);
-	CHECK(Host.IsMaterialFunctionBoundary(*Call));
 	// A call without a function has no outputs for Connect to pick, so the test points the input at it directly.
 	BeforeCall->Input.Expression = Call;
 	Call->FunctionInputs.AddDefaulted_GetRef().Input.Connect(0, BeforeCall);
@@ -95,6 +90,16 @@ TEST_CASE("MaterialBuild::RerouteExpressions::Reroutes, named reroutes and input
 	CHECK(UE::Materials::ContainsInputLoop(*BeforeCall, VisitedExpressions, false));
 	VisitedExpressions.Reset();
 	CHECK_FALSE(UE::Materials::ContainsInputLoop(*BeforeCall, VisitedExpressions, true));
+
+	// So is a loop through a layers expression.
+	UMaterialExpressionReroute* BeforeLayers = AddExpression<UMaterialExpressionReroute>(*Material);
+	UMaterialExpressionMaterialAttributeLayers* Layers = AddExpression<UMaterialExpressionMaterialAttributeLayers>(*Material);
+	BeforeLayers->Input.Connect(0, Layers);
+	Layers->Input.Connect(0, BeforeLayers);
+	VisitedExpressions.Reset();
+	CHECK(UE::Materials::ContainsInputLoop(*BeforeLayers, VisitedExpressions, false));
+	VisitedExpressions.Reset();
+	CHECK_FALSE(UE::Materials::ContainsInputLoop(*BeforeLayers, VisitedExpressions, true));
 
 	// A second declaration with a name in use gets the next free number.
 	UMaterialExpressionNamedRerouteDeclaration* Declaration = AddExpression<UMaterialExpressionNamedRerouteDeclaration>(*Material);

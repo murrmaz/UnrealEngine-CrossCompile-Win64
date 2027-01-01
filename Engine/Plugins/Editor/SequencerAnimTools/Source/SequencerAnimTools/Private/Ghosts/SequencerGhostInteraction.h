@@ -4,22 +4,31 @@
 #pragma once
 
 #include "BaseBehaviors/BehaviorTargetInterfaces.h"
+#include "Containers/Array.h"
 #include "Containers/ArrayView.h"
 #include "Containers/Map.h"
 #include "Containers/Set.h"
 #include "Delegates/IDelegateInstance.h"
 #include "Ghosts/SequencerGhostTracker.h"
 #include "InputBehaviorSet.h"
+#include "InputCoreTypes.h"
 #include "Math/IntPoint.h"
+#include "Misc/FrameNumber.h"
 #include "Misc/Guid.h"
 #include "Misc/Optional.h"
 #include "ScopedTransaction.h"
+#include "Templates/SharedPointer.h"
 #include "Templates/UniquePtr.h"
+#include "UObject/NameTypes.h"
 #include "UObject/Object.h"
 #include "UObject/ObjectPtr.h"
+#include "UObject/WeakObjectPtr.h"
+#include "UObject/WeakObjectPtrTemplates.h"
 #include "SequencerGhostInteraction.generated.h"
 
+class FUICommandList;
 class UCombinedTransformGizmo;
+class UControlRig;
 class UEditorInteractiveToolsContext;
 class USingleClickInputBehavior;
 class USingleKeyCaptureBehavior;
@@ -30,14 +39,6 @@ namespace UE::SequencerAnimTools
 {
 class FSequencerGhostManager;
 
-/** A selected ghost in an undo record, with its control so the ghost is found again when its item is no longer tracked. */
-struct FGhostSelectionEntry
-{
-	FGhostKey Ghost;
-	TWeakObjectPtr<UControlRig> ControlRig;
-	FName ControlName;
-};
-
 /** How a ghost selection change treats the control selection. */
 enum class EGhostSelectionMode : uint8
 {
@@ -45,10 +46,43 @@ enum class EGhostSelectionMode : uint8
 	NoUndo,
 	/** Records the control selection changes in the open transaction. */
 	RecordUndo,
-	/** Applied after an undo or redo: controls that leave the ghost selection keep the selection the transaction gave them. */
+	/** Leaves controls that are no longer selected at ghost frames as the undo or redo left them. */
 	AfterUndo
 };
 }
+
+/** A selected ghost in the transacted selection, with its control so the ghost is found again when its item is no longer tracked. */
+USTRUCT()
+struct FSequencerGhostSelectionEntry
+{
+	GENERATED_BODY()
+
+	UPROPERTY()
+	FGuid ItemGuid;
+
+	UPROPERTY()
+	FFrameNumber Frame;
+
+	UPROPERTY()
+	TWeakObjectPtr<UControlRig> ControlRig;
+
+	UPROPERTY()
+	FName ControlName;
+};
+
+/** Transacted copy of the ghost selection; an undo or redo that restores it has the interaction select those ghosts again. */
+UCLASS(Transient)
+class USequencerGhostSelectionProxy : public UObject
+{
+	GENERATED_BODY()
+
+public:
+	UPROPERTY()
+	TArray<FSequencerGhostSelectionEntry> Selection;
+
+	// UObject interface
+	virtual void PostEditUndo() override;
+};
 
 /**
  * Viewport interaction for control-shape ghosts: click to select ghosts, move them with a transform
@@ -67,14 +101,20 @@ public:
 	/** Deregisters input, destroys the gizmo and clears the selection. */
 	void Shutdown();
 
-	/** Validates the selection and keeps the gizmo on the selected ghosts; called by the ghost manager each tick. */
+	/** Validates a selection marked dirty and keeps the gizmo on the selected ghosts; called by the ghost manager each tick. */
 	void Tick();
 
-	/** Clears the ghost selection without an undo record. */
+	/** The selection is validated on the next tick. */
+	void MarkSelectionDirty() { bSelectionDirty = true; }
+
+	/** The selection the transacted proxy holds is applied on the next tick. */
+	void MarkSelectionRestorePending() { bSelectionRestorePending = true; }
+
+	/** Clears the ghost selection. */
 	void ClearSelection();
 
-	/** Replaces the ghost selection with the one an undo record holds, a few ticks after the undo or redo. */
-	void RestoreSelection(TConstArrayView<UE::SequencerAnimTools::FGhostSelectionEntry> InSelection);
+	/** Runs the ghost command bound to a key; returns whether one ran. */
+	bool ProcessCommandBindings(const FKey Key, const bool bRepeat) const;
 
 	// IInputBehaviorSource interface
 	virtual const UInputBehaviorSet* GetInputBehaviors() const override { return BehaviorSet; }
@@ -102,16 +142,21 @@ private:
 	void SetSelection(const TSet<UE::SequencerAnimTools::FGhostKey>& InSelection, bool bKeepLiveSelection,
 		UE::SequencerAnimTools::EGhostSelectionMode Mode = UE::SequencerAnimTools::EGhostSelectionMode::NoUndo);
 
-	/** Replaces the selection in a transaction that undoes and redoes the ghost selection and the control selection. */
+	/** Changes the selection in a transaction, together with the control selection changes it makes. */
 	void SelectWithUndo(const TSet<UE::SequencerAnimTools::FGhostKey>& InSelection, bool bKeepLiveSelection);
 
-	/** The selected ghosts as undo record entries. */
-	TArray<UE::SequencerAnimTools::FGhostSelectionEntry> MakeSelectionEntries() const;
+	/** The selected ghosts as transacted selection entries. */
+	TArray<FSequencerGhostSelectionEntry> MakeSelectionEntries() const;
 
-	/** The ghosts undo record entries refer to now; an entry whose control is no longer ghosted is skipped. */
-	TSet<UE::SequencerAnimTools::FGhostKey> ResolveSelectionEntries(TConstArrayView<UE::SequencerAnimTools::FGhostSelectionEntry> Entries) const;
+	/** The ghosts transacted selection entries refer to now; an entry whose control is no longer ghosted is skipped. */
+	TSet<UE::SequencerAnimTools::FGhostKey> ResolveSelectionEntries(TConstArrayView<FSequencerGhostSelectionEntry> Entries) const;
 
-	void OnPostUndoRedo(TConstArrayView<UObject*> InRestoredObjects);
+	/** Drops ghosts that no longer take clicks, and ghosts whose controls are no longer selected at their frames. */
+	void ValidateSelection();
+
+	/** Frames the viewport camera on the selected ghosts. */
+	void FrameSelection();
+	bool HasSelectedGhosts() const { return SelectedGhosts.Num() > 0; }
 
 	void EnsureGizmo();
 	void UpdateGizmo();
@@ -126,15 +171,21 @@ private:
 
 	TSet<UE::SequencerAnimTools::FGhostKey> SelectedGhosts;
 
+	UPROPERTY()
+	TObjectPtr<USequencerGhostSelectionProxy> SelectionProxy;
+
+	/** Set by an undo or redo that restored the selection proxy, until the next tick applies it. */
+	bool bSelectionRestorePending = false;
+
+	/** Set when the ghosts, a control selection or the selected frames changed since the selection was validated. */
+	bool bSelectionDirty = false;
+	FDelegateHandle SelectionTimesChangedHandle;
+
+	/** Key commands that act on the selected ghosts. */
+	TSharedPtr<FUICommandList> CommandBindings;
+
 	/** Controls this interaction selected at ghost frames. */
 	TArray<TPair<TWeakObjectPtr<UControlRig>, FName>> TimedControls;
-
-	/** Ticks left after an undo or redo before the selected ghosts' controls are selected again and the selection is validated. */
-	int32 UndoReselectTicks = 0;
-	FDelegateHandle PostUndoRedoHandle;
-
-	/** The ghost selection of an undo record, applied when UndoReselectTicks runs out. */
-	TOptional<TArray<UE::SequencerAnimTools::FGhostSelectionEntry>> PendingUndoSelection;
 
 	/** The ghost under the cursor, the cursor position it was found at, and ticks left to test again without cursor movement. */
 	TOptional<UE::SequencerAnimTools::FGhostKey> HoveredGhost;

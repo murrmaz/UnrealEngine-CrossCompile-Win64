@@ -17,7 +17,6 @@
 #include "DerivedDataRequestOwner.h"
 #include "DerivedDataRequestTypes.h"
 #include "Engine/StaticMeshExtension.h"
-#include "HAL/IConsoleManager.h"
 #include "IMeshReduction.h"
 #include "Interfaces/ITargetPlatform.h"
 #include "Interfaces/ITargetPlatformManagerModule.h"
@@ -29,6 +28,7 @@
 #include "StaticMeshLODGroup.h"
 #include "StaticMeshOperations.h"
 #include "StaticMeshRenderData.h"
+#include "Streaming/MeshStreamingConsoleVariables.h"
 #endif
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(StaticMeshEditorData)
@@ -222,13 +222,9 @@ bool FStaticMeshEditorData::GetEnableLODStreaming(const ITargetPlatform* TargetP
 		return false;
 	}
 
-	static auto* VarMeshStreaming = IConsoleManager::Get().FindConsoleVariable(TEXT("r.MeshStreaming"));
-	const bool bMeshStreamingDisabled = VarMeshStreaming && VarMeshStreaming->GetInt() == 0;
-
-	if (bMeshStreamingDisabled)
+	if (UE::MeshStreaming::Private::CVarMeshStreaming.GetValueOnAnyThread() == 0)
 	{
 		return false;
-
 	}
 
 	check(TargetPlatform);

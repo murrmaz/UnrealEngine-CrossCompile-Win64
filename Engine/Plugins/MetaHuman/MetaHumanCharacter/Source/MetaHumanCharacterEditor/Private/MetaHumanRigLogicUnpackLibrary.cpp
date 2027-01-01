@@ -19,6 +19,7 @@
 #include "Kismet2/KismetEditorUtilities.h"
 #include "Rigs/RigHierarchyController.h"
 #include "MetaHumanSDKEditor.h"
+#include "SkeletalMeshEngineData.h"
 
 #define LOCTEXT_NAMESPACE "MetaHumanCharacterEditorRigLogicUnpackLibrary"
 
@@ -52,7 +53,8 @@ bool UMetaHumanRigLogicUnpackLibrary::UnpackRBFEvaluation(
 	const TSharedPtr<IDNAReader> DNAReader = ReloadDNAInUESpace(BehaviorReader);
 
 	// Get the neutral joint transforms for the skeleton
-	const FReferenceSkeleton& RefSkeleton = SkeletalMesh->GetSkeleton()->GetReferenceSkeleton();
+	FSkeletalMeshEngineData& MeshEngineData = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
+	const FReferenceSkeleton& RefSkeleton = MeshEngineData.GetSkeleton()->GetReferenceSkeleton();
 	TArray<FTransform> NeutralJointTransforms = RefSkeleton.GetRefBonePose();
 
 	// Get the neutral joint translation/rotation from the dna file
@@ -97,7 +99,7 @@ bool UMetaHumanRigLogicUnpackLibrary::UnpackRBFEvaluation(
 		FMetaHumanBodyRigLogicGeneratedAsset GeneratedAsset;
 		GeneratedAsset.SolverName = SolverName;
 		UAnimSequence* AnimSequence = NewObject<UAnimSequence>(GeneratedAssetOuter);
-		AnimSequence->SetSkeleton(SkeletalMesh->GetSkeleton());
+		AnimSequence->SetSkeleton(MeshEngineData.GetSkeleton());
 		GeneratedAsset.AnimSequence = AnimSequence;
 		
 		// Construct the animation curve data from the transforms stored inside the dna file
@@ -295,7 +297,7 @@ bool UMetaHumanRigLogicUnpackLibrary::UnpackRBFEvaluation(
 			continue;
 		}
 		
-		PoseAsset->SetSkeleton(SkeletalMesh->GetSkeleton());
+		PoseAsset->SetSkeleton(MeshEngineData.GetSkeleton());
 		PoseAsset->SetRetargetSourceAsset(SkeletalMesh);
 		GeneratedAsset.PoseAsset = PoseAsset;
 
@@ -422,7 +424,7 @@ TObjectPtr<UControlRigBlueprint> UMetaHumanRigLogicUnpackLibrary::UnpackControlR
 	
 	URigHierarchyController* HierarchyController = ControlRig->GetHierarchyController();
 	// Ensure that the hierarchy matches the incoming skeleton
-	HierarchyController->ImportBonesFromAsset(SkeletalMesh->GetSkeleton()->GetPathName(), "None");
+	HierarchyController->ImportBonesFromAsset(SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()->GetPathName(), "None");
 
 	// Gather the existing nodes in the graph
 	URigVMGraph* TopLevelGraph = RigController->GetTopLevelGraph();

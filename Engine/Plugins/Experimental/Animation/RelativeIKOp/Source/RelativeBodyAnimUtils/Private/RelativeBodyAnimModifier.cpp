@@ -9,6 +9,7 @@
 #include "Animation/AnimSequence.h"
 #include "RelativeBodyAnimNotifies.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "Logging/MessageLog.h"
 #include "PhysicsEngine/PhysicsAsset.h"
 
@@ -75,7 +76,7 @@ UPhysicsAsset* URelativeBodyAnimModifier::GetPhysicsAsset() const
 	if (PhysicsAssetOverride)
 		return PhysicsAssetOverride;
 	if (SkeletalMeshAsset)
-		return SkeletalMeshAsset->GetPhysicsAsset();
+		return SkeletalMeshAsset->GetPartial<FSkeletalMeshEngineData>().GetPhysicsAsset();
 	return nullptr;
 }
 

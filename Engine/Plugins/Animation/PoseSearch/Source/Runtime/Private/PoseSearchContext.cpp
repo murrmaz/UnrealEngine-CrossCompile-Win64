@@ -10,6 +10,7 @@
 #include "BoneContainer.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
+#include "Engine/World.h"
 #include "Features/IModularFeatures.h"
 #include "PoseSearch/PoseSearchAnimContextProvider.h"
 #include "PoseSearch/PoseSearchDatabase.h"
@@ -19,11 +20,12 @@
 #include "PoseSearch/PoseSearchHistory.h"
 #include "PoseSearch/PoseSearchSchema.h"
 #include "PoseSearchIndex.inl"
+#include "SkeletalMeshEngineData.h"
 #include "UObject/WeakObjectPtrTemplates.h"
 
 namespace UE::PoseSearch
 {
-	
+
 const UObject* GetAnimContext(const FChooserEvaluationContext* Context)
 {
 	check(Context);
@@ -94,7 +96,7 @@ const USkeleton* GetContextSkeleton(const UObject* AnimContext, bool bCheckIsInG
 		{
 			if (const USkeletalMesh* SkeletalMesh = SkeletalMeshComponent->GetSkeletalMeshAsset())
 			{
-				Skeleton = SkeletalMesh->GetSkeleton();
+				Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 			}
 		}
 	}
@@ -104,7 +106,7 @@ const USkeleton* GetContextSkeleton(const UObject* AnimContext, bool bCheckIsInG
 		{
 			if (const USkeletalMesh* SkeletalMesh = SkeletalMeshComponent->GetSkeletalMeshAsset())
 			{
-				Skeleton = SkeletalMesh->GetSkeleton();
+				Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 			}
 		}
 	}
@@ -156,7 +158,7 @@ const FBoneContainer GetBoneContainer(const UObject* AnimContext, bool bCheckIsI
 		{
 			if (USkeletalMesh* SkeletalMesh = SkeletalMeshComponent->GetSkeletalMeshAsset())
 			{
-				return FBoneContainer(SkeletalMeshComponent->RequiredBones, UE::Anim::FCurveFilterSettings(UE::Anim::ECurveFilterMode::DisallowAll), *SkeletalMesh->GetSkeleton());
+				return FBoneContainer(SkeletalMeshComponent->RequiredBones, UE::Anim::FCurveFilterSettings(UE::Anim::ECurveFilterMode::DisallowAll), *SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton());
 			}
 		}
 		return FBoneContainer();
@@ -168,7 +170,7 @@ const FBoneContainer GetBoneContainer(const UObject* AnimContext, bool bCheckIsI
 		{
 			if (USkeletalMesh* SkeletalMesh = SkeletalMeshComponent->GetSkeletalMeshAsset())
 			{
-				return FBoneContainer(SkeletalMeshComponent->RequiredBones, UE::Anim::FCurveFilterSettings(UE::Anim::ECurveFilterMode::DisallowAll), *SkeletalMesh->GetSkeleton());
+				return FBoneContainer(SkeletalMeshComponent->RequiredBones, UE::Anim::FCurveFilterSettings(UE::Anim::ECurveFilterMode::DisallowAll), *SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton());
 			}
 		}
 		return FBoneContainer();

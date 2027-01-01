@@ -4,6 +4,7 @@
 #include "MirroringTestUtils.h"
 
 #include "AnimOps/UAFMirrorAnimOp.h"
+#include "SkeletalMeshEngineData.h"
 
 // The mirror anim op caches data indexed by skeleton bone, which a skeleton hierarchy change moves. The change regenerates
 // the skeleton GUIDs, so the cache compares them.
@@ -34,7 +35,7 @@ namespace UE::UAF::MirrorAnimOpCacheTests
 
 		USkeleton* Skeleton = NewObject<USkeleton>(GetTransientPackage());
 		REQUIRE(Skeleton->MergeAllBonesToBoneTree(SkeletalMesh));
-		SkeletalMesh->SetSkeleton(Skeleton);
+		SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 
 		return SkeletalMesh;
 	}
@@ -155,8 +156,9 @@ TEST_CASE("UAFMirroring.MirrorAnimOpCache.SkeletonWithNoBonesLeavesCacheInvalid"
 
 	// The skeleton has no bones, because no mesh merged its bones into the skeleton.
 	USkeletalMesh* SkeletalMesh = CreateSkeletalMesh({ RootBoneName });
-	SkeletalMesh->SetSkeleton(NewObject<USkeleton>(GetTransientPackage()));
-	REQUIRE(SkeletalMesh->GetSkeleton()->GetReferenceSkeleton().GetNum() == 0);
+	FSkeletalMeshEngineData& EngineData = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
+	EngineData.SetSkeleton(NewObject<USkeleton>(GetTransientPackage()));
+	REQUIRE(EngineData.GetSkeleton()->GetReferenceSkeleton().GetNum() == 0);
 
 	// The bone and attribute channels are off, so only the curve channel uses the cache.
 	FTestMirrorAnimOp AnimOp;

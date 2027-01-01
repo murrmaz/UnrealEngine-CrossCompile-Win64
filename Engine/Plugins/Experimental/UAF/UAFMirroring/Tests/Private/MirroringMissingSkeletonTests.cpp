@@ -7,6 +7,7 @@
 #include "Logging/LogVerbosity.h"
 #include "MirroringTestUtils.h"
 #include "Misc/CString.h"
+#include "SkeletalMeshEngineData.h"
 #include "Tests/WarnFilterScope.h"
 #include "UObject/StrongObjectPtr.h"
 
@@ -29,8 +30,9 @@ TEST_CASE("UAFMirroring.MirroringTask.MeshWithoutSkeletonMapsNoBones", "[UAF][UA
 	USkeletalMesh* SkeletalMesh = CreateSkeletalMeshAndReferencePose({ RootBoneName, LeftBoneName, RightBoneName }, { RootBoneName, LeftBoneName, RightBoneName }, ReferencePose);
 
 	// Nothing else references the skeleton while the mesh is without it.
-	const TStrongObjectPtr<USkeleton> Skeleton(SkeletalMesh->GetSkeleton());
-	SkeletalMesh->SetSkeleton(nullptr);
+	FSkeletalMeshEngineData& EngineData = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
+	const TStrongObjectPtr<USkeleton> Skeleton(EngineData.GetSkeleton());
+	EngineData.SetSkeleton(nullptr);
 
 	UMirrorDataTable* MirrorDataTable = CreateMirrorDataTable(LeftBoneName, RightBoneName);
 	MirrorDataTable->CurveToMirrorCurveMap.Add(LeftCurveName, RightCurveName);
@@ -101,7 +103,7 @@ TEST_CASE("UAFMirroring.MirroringTask.MeshWithoutSkeletonMapsNoBones", "[UAF][UA
 	CheckNoBoneHasMirrorPartner();
 
 	// Restoring the skeleton of the same mesh invalidates the cache, so the next evaluation mirrors the bones and the curves again.
-	SkeletalMesh->SetSkeleton(Skeleton.Get());
+	EngineData.SetSkeleton(Skeleton.Get());
 	CHECK_FALSE(Task.Cache.IsValid(ReferencePose, Task.Setup.MirrorDataTable, true, true));
 
 	CHECK(RunTaskAndGetLeftCurve() == RightCurveValue);
@@ -117,7 +119,7 @@ TEST_CASE("UAFMirroring.MirroringTask.MeshWithoutSkeletonMapsNoBones", "[UAF][UA
 	CHECK(CompactPoseMirrorMap[RightLODBoneIndex] == LeftLODBoneIndex);
 
 	// Losing the skeleton after the maps were built with it invalidates the cache, so the next evaluation drops the mirror partners.
-	SkeletalMesh->SetSkeleton(nullptr);
+	EngineData.SetSkeleton(nullptr);
 	CHECK_FALSE(Task.Cache.IsValid(ReferencePose, Task.Setup.MirrorDataTable, true, true));
 
 	NumMissingSkeletonWarnings = 0;
@@ -133,6 +135,6 @@ TEST_CASE("UAFMirroring.MirroringTask.MeshWithoutSkeletonMapsNoBones", "[UAF][UA
 
 	// The reference pose holds bone indices of the skeleton it was generated with, so a replacement skeleton counts as missing and the cache stays valid.
 	const TStrongObjectPtr<USkeleton> OtherSkeleton(NewObject<USkeleton>(GetTransientPackage()));
-	SkeletalMesh->SetSkeleton(OtherSkeleton.Get());
+	EngineData.SetSkeleton(OtherSkeleton.Get());
 	CHECK(Task.Cache.IsValid(ReferencePose, Task.Setup.MirrorDataTable, true, true));
 }

@@ -19,6 +19,7 @@
 #include "Components/BrushComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "SkeletalMeshBuildData.h"
 #include "StaticMeshAttributes.h"
 #include "StaticMeshComponentLODInfo.h"
 #include "StaticMeshEngineData.h"
@@ -710,7 +711,7 @@ namespace UnFbx
 		}
 		else if (SkeletalMesh && SkeletalMesh->GetImportedModel()->LODModels.IsValidIndex(LODIndex))
 		{
-			SkeletalMesh->GetImportedModel()->LODModels[LODIndex].GetMeshDescription(SkeletalMesh, LODIndex, Description);
+			SkeletalMesh->GetPartial<FSkeletalMeshBuildData>().GetMeshDescriptionFromLODModel(LODIndex, Description);
 			bRetrievedMeshDescription = Description.Triangles().Num() != 0;
 		}
 

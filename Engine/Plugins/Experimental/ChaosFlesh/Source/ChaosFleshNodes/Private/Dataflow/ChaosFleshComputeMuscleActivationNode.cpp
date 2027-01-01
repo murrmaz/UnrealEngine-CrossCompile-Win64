@@ -19,6 +19,7 @@
 #include "GeometryCollection/Facades/CollectionTransformFacade.h"
 #include "GeometryCollection/Facades/CollectionTransformSourceFacade.h"
 #include "GeometryCollection/Facades/CollectionVertexBoneWeightsFacade.h"
+#include "SkeletalMeshEngineData.h"
 #if WITH_EDITOR
 #include "Framework/Notifications/NotificationManager.h"
 #include "Widgets/Notifications/SNotificationList.h"
@@ -104,7 +105,7 @@ bool FindLowestMuscleLengthRatio(const FManagedArrayCollection& InCollection, co
 		return false;
 	}
 	TSet<int32> Roots;
-	const USkeleton* Skeleton = InSkeletalMesh.GetSkeleton();
+	const USkeleton* Skeleton = InSkeletalMesh.GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	const FReferenceSkeleton& ReferenceSkeleton = InSkeletalMesh.GetRefSkeleton();
 	if (Skeleton)
 	{

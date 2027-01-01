@@ -369,6 +369,22 @@ void UMaterialExpressionTextureSample::GetConnectorToolTip(int32 InputIndex, int
 	Super::GetConnectorToolTip(AbsoluteIndex, OutputIndex, OutToolTip);
 }
 
+void UMaterialExpressionTextureSample::GetIncludeFilePaths(TSet<FString>& OutIncludeFilePaths) const
+{
+	// The material template includes this file, so the shader map key covers it already. Listing it here changes the key of the
+	// materials that sample a virtual texture with explicit gradients only: their shaders from before samples with different
+	// gradients each requested their pages are not reused, and no other material is compiled again.
+	if (MipValueMode == TMVM_Derivative)
+	{
+		// A connected texture node gives its own sampler type.
+		const UMaterialExpressionTextureBase* ConnectedTexture = Cast<UMaterialExpressionTextureBase>(TextureObject.GetTracedInput().Expression);
+		if (IsVirtualSamplerType(SamplerType) || (ConnectedTexture && IsVirtualSamplerType(ConnectedTexture->SamplerType)))
+		{
+			OutIncludeFilePaths.Add(TEXT("/Engine/Private/VirtualTextureCommon.ush"));
+		}
+	}
+}
+
 void UMaterialExpressionTextureSample::GetCaption(TArray<FString>& OutCaptions) const
 {
 	OutCaptions.Add(TEXT("Texture Sample"));

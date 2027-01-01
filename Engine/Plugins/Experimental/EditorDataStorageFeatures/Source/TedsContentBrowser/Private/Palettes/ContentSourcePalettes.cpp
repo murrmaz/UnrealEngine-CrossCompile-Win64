@@ -720,6 +720,16 @@ namespace TedsContentBrowser::Private::Palettes
 		return BaseSource->BulkDeleteItems(InRows);
 	}
 
+	bool FPaletteContentSource::CanMoveItem(UE::Editor::DataStorage::RowHandle InRow, UE::Editor::DataStorage::RowHandle InTargetLocation, FText* OutError) const
+	{
+		return BaseSource->CanMoveItem(InRow, InTargetLocation, OutError);
+	}
+
+	TSharedRef<UE::Editor::ContentBrowser::FItemEditResult> FPaletteContentSource::BulkMoveItems(TConstArrayView<UE::Editor::DataStorage::RowHandle> InRows, UE::Editor::DataStorage::RowHandle InTargetLocation) const
+	{
+		return BaseSource->BulkMoveItems(InRows, InTargetLocation);
+	}
+
 	bool FPaletteContentSource::CanCopyItem(UE::Editor::DataStorage::RowHandle InRow, UE::Editor::DataStorage::RowHandle InTargetLocation, FText* OutError) const
 	{
 		return BaseSource->CanCopyItem(InRow, InTargetLocation, OutError);
@@ -1258,11 +1268,13 @@ namespace TedsContentBrowser::Private
 		Storage->BatchRemoveRows(Rows);
 	}
 
-	TSharedRef<FContentSourceDragDropOp> FContentSourceDragDropOp::New(TArray<FAssetData> Assets, FName BaseSource, TArray<FString> PathKeys)
+	TSharedRef<FContentSourceAssetDragDropOp> FContentSourceAssetDragDropOp::New(TArray<FAssetData> Assets, FName BaseSource, TArray<FString> PathKeys,
+		FContentSourceDraggedRows DraggedRows)
 	{
-		TSharedRef<FContentSourceDragDropOp> Operation = MakeShared<FContentSourceDragDropOp>();
+		TSharedRef<FContentSourceAssetDragDropOp> Operation = MakeShared<FContentSourceAssetDragDropOp>();
 		Operation->BaseSource = BaseSource;
 		Operation->PathKeys = MoveTemp(PathKeys);
+		Operation->DraggedRows = MoveTemp(DraggedRows);
 		// The drop operations of the viewports read the dragged asset from its TEDS asset row, which a class has not
 		Operation->AddedAssetRows = MakeUnique<FScopedAssetRows>(Assets);
 		Operation->Init(MoveTemp(Assets), TArray<FString>(), TScriptInterface<IAssetFactoryInterface>());
@@ -1270,15 +1282,70 @@ namespace TedsContentBrowser::Private
 		return Operation;
 	}
 
-	FContentSourceDragDropOp::~FContentSourceDragDropOp() = default;
+	FContentSourceAssetDragDropOp::~FContentSourceAssetDragDropOp() = default;
 
-	void FContentSourceDragDropOp::OnDrop(bool bDropWasHandled, const FPointerEvent& MouseEvent)
+	void FContentSourceAssetDragDropOp::OnDrop(bool bDropWasHandled, const FPointerEvent& MouseEvent)
 	{
 		FAssetDragDropOp::OnDrop(bDropWasHandled, MouseEvent);
 		if (bDropWasHandled && !PathKeys.IsEmpty())
 		{
 			Palettes::AddRecent(BaseSource, PathKeys);
 		}
+	}
+
+	bool FContentSourceAssetDragDropOp::HasFolders() const
+	{
+		return !DraggedRows.LocationNames.IsEmpty() || FAssetDragDropOp::HasFolders();
+	}
+
+	int32 FContentSourceAssetDragDropOp::GetTotalCount() const
+	{
+		// The count holds the rows with no asset, which a level viewport does not place, as FAssetDragDropOp::GetTotalCount holds the folders
+		return FAssetDragDropOp::GetTotalCount() + DraggedRows.LocationNames.Num() + DraggedRows.ItemNames.Num();
+	}
+
+	FText FContentSourceAssetDragDropOp::GetFirstItemText() const
+	{
+		if (HasAssets())
+		{
+			return FAssetDragDropOp::GetFirstItemText();
+		}
+		if (!DraggedRows.LocationNames.IsEmpty())
+		{
+			return DraggedRows.LocationNames[0];
+		}
+		return DraggedRows.ItemNames.IsEmpty() ? FAssetDragDropOp::GetFirstItemText() : DraggedRows.ItemNames[0];
+	}
+
+	TSharedRef<FContentSourceRowDragDropOp> FContentSourceRowDragDropOp::New(FName BaseSource, FContentSourceDraggedRows DraggedRows)
+	{
+		TSharedRef<FContentSourceRowDragDropOp> Operation = MakeShared<FContentSourceRowDragDropOp>();
+		Operation->BaseSource = BaseSource;
+		Operation->DraggedRows = MoveTemp(DraggedRows);
+		// The text names a location before an item, as FContentSourceAssetDragDropOp::GetFirstItemText does
+		TArray<FText> Names = Operation->DraggedRows.LocationNames;
+		Names.Append(Operation->DraggedRows.ItemNames);
+		if (Names.Num() > 1)
+		{
+			Operation->CurrentHoverText = FText::Format(LOCTEXT("ContentSourceRowDragText_Fmt", "{0} and {1} more"), Names[0], Names.Num() - 1);
+		}
+		else if (Names.Num() == 1)
+		{
+			Operation->CurrentHoverText = Names[0];
+		}
+		Operation->SetupDefaults();
+		Operation->Construct();
+		return Operation;
+	}
+
+	TSharedRef<FDragDropOperation> MakeContentSourceDragDropOp(TArray<FAssetData> Assets, FName BaseSource, TArray<FString> PathKeys,
+		FContentSourceDraggedRows DraggedRows)
+	{
+		if (Assets.IsEmpty())
+		{
+			return FContentSourceRowDragDropOp::New(BaseSource, MoveTemp(DraggedRows));
+		}
+		return FContentSourceAssetDragDropOp::New(MoveTemp(Assets), BaseSource, MoveTemp(PathKeys), MoveTemp(DraggedRows));
 	}
 }
 

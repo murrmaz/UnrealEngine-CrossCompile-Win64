@@ -8,6 +8,7 @@
 #include "Components/PrimitiveComponent.h"
 #include "Components/RuntimeVirtualTextureComponent.h"
 #include "Engine/Texture.h"
+#include "HAL/IConsoleManager.h"
 #include "MaterialCache/MaterialCacheVirtualTexture.h"
 #include "TextureResource.h"
 #include "UObject/UObjectIterator.h"
@@ -15,9 +16,36 @@
 #include "Engine/VirtualTextureCollection.h"
 #include "MaterialCache/IMaterialCacheTagProvider.h"
 #include "VT/RuntimeVirtualTexture.h"
+#include "VT/VirtualTextureScalability.h"
 
 namespace VirtualTexture
 {
+	/** The scalability settings that the resources of virtual textures are created with. */
+	struct FResourceScalability
+	{
+		int32 MaxAnisotropy = VirtualTextureScalability::GetMaxAnisotropy();
+		int32 SizeBias0 = VirtualTextureScalability::GetRuntimeVirtualTextureSizeBias(0);
+		int32 SizeBias1 = VirtualTextureScalability::GetRuntimeVirtualTextureSizeBias(1);
+		int32 SizeBias2 = VirtualTextureScalability::GetRuntimeVirtualTextureSizeBias(2);
+
+		bool operator==(const FResourceScalability&) const = default;
+	};
+
+	/** Recreates the virtual textures when a setting that their resources depend on changes. */
+	static void OnConsoleVariablesChanged()
+	{
+		static FResourceScalability Last;
+
+		const FResourceScalability Current;
+		if (Current != Last)
+		{
+			Last = Current;
+			Recreate();
+		}
+	}
+
+	static FAutoConsoleVariableSink GScalabilitySink(FConsoleCommandDelegate::CreateStatic(&OnConsoleVariablesChanged));
+
 	// Release all VT render resources here.
 	// Assuming all virtual textures are released, then virtual texture pools will reach a zero ref count and release, which is needed for any pool size scale to be effective.
 	// Note that for pool size scale changes, there will be a transition period (with high memory watermark) where new pools are created before old pools are released.

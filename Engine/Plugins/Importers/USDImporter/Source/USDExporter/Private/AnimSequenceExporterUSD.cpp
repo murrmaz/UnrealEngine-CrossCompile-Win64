@@ -26,6 +26,7 @@
 #include "Engine/SkeletalMesh.h"
 #include "EngineAnalytics.h"
 #include "Misc/EngineVersion.h"
+#include "SkeletalMeshEngineData.h"
 #include "UObject/GCObjectScopeGuard.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(AnimSequenceExporterUSD)
@@ -146,7 +147,7 @@ bool UAnimSequenceExporterUSD::ExportBinary(
 		bExportAsSkeletal = !Options->PreviewMeshOptions.bConvertSkeletalToNonSkeletal;
 
 		SkeletalMesh = AnimSequence->GetPreviewMesh();
-		USkeleton* AnimSkeleton = SkeletalMesh ? SkeletalMesh->GetSkeleton() : nullptr;
+		USkeleton* AnimSkeleton = SkeletalMesh ? SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr;
 
 		if (!AnimSkeleton && !SkeletalMesh)
 		{

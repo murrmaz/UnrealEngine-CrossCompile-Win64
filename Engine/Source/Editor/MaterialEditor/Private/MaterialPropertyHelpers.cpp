@@ -56,6 +56,7 @@
 #include "ScopedTransaction.h"
 #include "Materials/MaterialInstanceConstant.h"
 #include "Materials/MaterialFunctionInstance.h"
+#include "Materials/MaterialFunctionInstanceBuildData.h"
 #include "Materials/MaterialFunction.h"
 #include "Misc/PackageName.h"
 #include "Materials/MaterialFunctionInterface.h"
@@ -556,7 +557,7 @@ FReply FMaterialPropertyHelpers::OnClickedSaveNewFunctionInstance(class UMateria
 					const FStaticParameterSet& StaticParameters = EditedInstance->GetStaticParameters();
 					ChildInstance->StaticSwitchParameterValues = StaticParameters.StaticSwitchParameters;
 					ChildInstance->StaticComponentMaskParameterValues = StaticParameters.EditorOnly.StaticComponentMaskParameters;
-					ChildInstance->EnforceFinal();
+					ChildInstance->GetPartial<FMaterialFunctionInstanceBuildData>().EnforceFinal();
 				}
 			}
 		}
@@ -652,7 +653,7 @@ FReply FMaterialPropertyHelpers::OnClickedSaveNewLayerInstance(class UMaterialFu
 					const FStaticParameterSet& StaticParameters = EditedInstance->GetStaticParameters();
 					ChildInstance->StaticSwitchParameterValues = StaticParameters.StaticSwitchParameters;
 					ChildInstance->StaticComponentMaskParameterValues = StaticParameters.EditorOnly.StaticComponentMaskParameters;
-					ChildInstance->EnforceFinal();
+					ChildInstance->GetPartial<FMaterialFunctionInstanceBuildData>().EnforceFinal();
 				}
 			}
 		}
@@ -1444,7 +1445,7 @@ TSharedRef<SWidget> FMaterialPropertyHelpers::CreateParameterNameWidget(UDEditor
 			}
 			if (LocalMaterialEditorInstance->bIsFunctionPreviewMaterial)
 			{
-				return LocalMaterialEditorInstance->SourceFunction && LocalMaterialEditorInstance->SourceFunction->IsStaticParameterStashedForFinal(ParameterInfo.Name);
+				return LocalMaterialEditorInstance->SourceFunction && LocalMaterialEditorInstance->SourceFunction->GetPartial<FMaterialFunctionInstanceBuildData>().IsStaticParameterStashedForFinal(ParameterInfo.Name);
 			}
 			return LocalMaterialEditorInstance->SourceInstance && LocalMaterialEditorInstance->SourceInstance->GetPartial<FMaterialInstanceBuildData>().IsStaticParameterStashedForFinal(ParameterInfo);
 		}));
@@ -1461,7 +1462,7 @@ UObject const* FMaterialPropertyHelpers::FindFinalAncestorOfEditedAsset(UMateria
 	if (InMaterialEditorInstance->bIsFunctionPreviewMaterial)
 	{
 		UMaterialFunctionInstance const* SourceFunction = InMaterialEditorInstance->SourceFunction;
-		return SourceFunction ? SourceFunction->FindFinalAncestor() : nullptr;
+		return SourceFunction ? SourceFunction->GetPartial<FMaterialFunctionInstanceBuildData>().FindFinalAncestor() : nullptr;
 	}
 
 	UMaterialInstance const* SourceInstance = InMaterialEditorInstance->SourceInstance;
@@ -1502,7 +1503,7 @@ bool FMaterialPropertyHelpers::HasStashedFinalOverrides(UMaterialEditorInstanceC
 	// The overrides are stashed on the edited asset, the editor instance only holds what the asset renders with
 	if (InMaterialEditorInstance->bIsFunctionPreviewMaterial)
 	{
-		return InMaterialEditorInstance->SourceFunction && InMaterialEditorInstance->SourceFunction->HasStashedStaticPermutationOverrides();
+		return InMaterialEditorInstance->SourceFunction && InMaterialEditorInstance->SourceFunction->GetPartial<FMaterialFunctionInstanceBuildData>().HasStashedStaticPermutationOverrides();
 	}
 	return InMaterialEditorInstance->SourceInstance && InMaterialEditorInstance->SourceInstance->HasStashedStaticPermutationOverrides();
 }
@@ -1517,7 +1518,7 @@ void FMaterialPropertyHelpers::ClearStashedFinalOverrides(UMaterialEditorInstanc
 	const FScopedTransaction Transaction(LOCTEXT("ClearStashedFinalOverrides", "Clear Blocked Overrides"));
 	if (InOutMaterialEditorInstance->bIsFunctionPreviewMaterial)
 	{
-		InOutMaterialEditorInstance->SourceFunction->ClearStashedStaticPermutationOverrides();
+		InOutMaterialEditorInstance->SourceFunction->GetPartial<FMaterialFunctionInstanceBuildData>().ClearStashedStaticPermutationOverrides();
 	}
 	else
 	{

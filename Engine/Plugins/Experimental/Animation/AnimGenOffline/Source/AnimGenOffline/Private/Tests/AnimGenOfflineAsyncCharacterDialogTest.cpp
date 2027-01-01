@@ -16,6 +16,7 @@
 #include "AssetRegistry/AssetData.h"
 #include "AnimGenOfflineCharacterSource.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "Engine/AssetManager.h"
 #include "Engine/StreamableManager.h"
 #include "Framework/Application/SlateApplication.h"
@@ -438,7 +439,7 @@ namespace UE::AnimGenOffline
 			AddError(TEXT("Refresh isolation requires a transient skeleton fixture."));
 			return false;
 		}
-		Mesh->SetSkeleton(Skeleton);
+		Mesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 		{
 			FReferenceSkeletonModifier Modifier(Mesh->GetRefSkeleton(), Skeleton);
 			Modifier.Add(FMeshBoneInfo("RootJoint", TEXT("RootJoint"), INDEX_NONE), FTransform::Identity);

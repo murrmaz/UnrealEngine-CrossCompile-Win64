@@ -163,22 +163,6 @@ private:
 #endif
 	/** Convert async property from enum value to string. */
 	UE_API virtual FString GetAsyncPropertyName(uint64 Property) const override;
-
-	virtual UPhysicsAsset* GetPhysicsAsset() const override
-	{
-		return nullptr;  // There isn't a single Physics Asset anymore, this could return the first one but that wouldn't be accurate
-	}
-	virtual USkeleton* GetSkeleton() override
-	{
-		return nullptr;  // Note: The USkeleton isn't a reliable source of reference skeleton
-	}
-	virtual const USkeleton* GetSkeleton() const override
-	{
-		return nullptr;
-	}
-	// No-op: the merged ref skeleton is built by Build() from pieces, not from a USkeleton.
-	virtual void SetSkeleton(USkeleton* InSkeleton) override {}
-
 	//~ End USkinnedAsset interface
 
 	//~ Begin UChaosDeformableAssetBase interface

@@ -40,7 +40,7 @@ public:
 	template<typename HashType>
 	static void AppendHash(FString& OutString, const TCHAR* InName, const HashType& InValueToHash)
 	{
-		OutString += FString::Printf(TEXT("%s_%s_"), InName, ToCStr(LexToString(InValueToHash)));
+		FPlatformAudioCookOverrides::AppendHash(OutString, InName, InValueToHash);
 	}
 
 private:

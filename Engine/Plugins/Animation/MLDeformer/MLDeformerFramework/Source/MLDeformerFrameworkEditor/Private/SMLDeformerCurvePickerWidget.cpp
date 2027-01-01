@@ -11,6 +11,7 @@
 #include "Widgets/Layout/SBox.h"
 #include "Animation/Skeleton.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 
 #define LOCTEXT_NAMESPACE "SCurvePickerWidget"
 
@@ -87,10 +88,11 @@ namespace UE::MLDeformer
 			}
 		}
 		
-		if (SkeletalMesh->GetSkeleton())
+		const FSkeletalMeshEngineData& EngineData = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
+		if (EngineData.GetSkeleton())
 		{
 			TArray<FName> SkeletonCurveNames;
-			SkeletalMesh->GetSkeleton()->GetCurveMetaDataNames(SkeletonCurveNames);
+			EngineData.GetSkeleton()->GetCurveMetaDataNames(SkeletonCurveNames);
 			for (const FName& CurveName : SkeletonCurveNames)
 			{
 				UniqueCurveNames.Add(CurveName.ToString());

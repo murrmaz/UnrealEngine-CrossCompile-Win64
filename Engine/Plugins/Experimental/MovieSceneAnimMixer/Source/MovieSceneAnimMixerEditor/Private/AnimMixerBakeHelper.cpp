@@ -24,6 +24,7 @@
 #include "MovieSceneAnimationMixerLayer.h"
 #include "MovieSceneAnimationMixerTrack.h"
 #include "MovieSceneSequence.h"
+#include "SkeletalMeshEngineData.h"
 #include "Evaluation/MovieSceneEvaluationTemplateInstance.h"
 #include "Framework/MultiBox/MultiBoxBuilder.h"
 #include "Subsystems/AssetEditorSubsystem.h"
@@ -385,7 +386,7 @@ UMovieSceneTrack* BakeToControlRig(
 		return Fail(LOCTEXT("BakeNoBinding", "The mixer track is not bound to an object in the focused sequence."));
 	}
 	USkeletalMeshComponent* SkelMeshComp = FCommonAnimationTrackEditor::AcquireSkeletalMeshFromObjectGuid(ObjectBinding, Sequencer);
-	USkeleton* Skeleton = SkelMeshComp && SkelMeshComp->GetSkeletalMeshAsset() ? SkelMeshComp->GetSkeletalMeshAsset()->GetSkeleton() : nullptr;
+	USkeleton* Skeleton = SkelMeshComp && SkelMeshComp->GetSkeletalMeshAsset() ? SkelMeshComp->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr;
 	if (!Skeleton)
 	{
 		return Fail(LOCTEXT("BakeNoSkeleton", "The mixer track's binding has no skeletal mesh with a skeleton."));

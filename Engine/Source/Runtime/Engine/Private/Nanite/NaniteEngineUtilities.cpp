@@ -4,6 +4,7 @@
 #include "Nanite/NaniteEngineUtilities.h"
 
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 
 namespace Nanite
 {
@@ -13,7 +14,7 @@ namespace Nanite
 bool IsFallbackPotentiallyReduced(USkeletalMesh* SkeletalMesh)
 {
 	const bool bIsNaniteEnabled = SkeletalMesh->IsNaniteEnabled();
-	const bool bHasClothing = SkeletalMesh->GetMeshClothingAssets().Num() > 0;
+	const bool bHasClothing = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetMeshClothingAssets().Num() > 0;
 	const bool bHasMorphTargets = SkeletalMesh->GetNumMorphTargets() > 0;
 	const bool bIsAssembly = SkeletalMesh->IsNaniteAssembly();
 

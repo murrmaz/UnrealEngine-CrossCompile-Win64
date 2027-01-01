@@ -39,6 +39,7 @@
 #include "SubobjectDataHandle.h"
 #include "SubobjectDataSubsystem.h"
 #include "Subsystems/EditorActorSubsystem.h"
+#include "Tests/ScopedFakePackageSave.h"
 #include "ToolsetRegistry/Tests/TestAssetSandbox.h"
 #include "ToolsetRegistry/ToolCallExceptionHandler.h"
 #include "UObject/Package.h"
@@ -309,6 +310,19 @@ void FActorToolsetSpec::Define()
 			{
 				UActorToolset::SetLabel(Actor, TEXT("MyLabel"));
 				TestEqual(TEXT("Label matches"), UActorToolset::GetLabel(Actor), FString(TEXT("MyLabel")));
+			}
+		});
+
+		It(TEXT("reads the default label of an unlabelled actor without storing it while a package is saving"), [this]()
+		{
+			AActor* Actor = SpawnTestActor();
+			if (TestNotNull(TEXT("Actor spawned"), Actor))
+			{
+				Actor->Rename(TEXT("Unlabelled_3"));
+				Actor->ClearActorLabel();
+				UE::Automation::FScopedFakePackageSave Save;
+				TestEqual(TEXT("Default label"), UActorToolset::GetLabel(Actor), Actor->GetDefaultActorLabel() + TEXT("3"));
+				TestTrue(TEXT("Not stored"), Actor->GetActorLabel(/*bCreateIfNone=*/false).IsEmpty());
 			}
 		});
 	});

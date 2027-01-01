@@ -37,9 +37,9 @@
 #include "Physics/Experimental/ChaosInterfaceUtils.h"
 #include "PhysicsEngine/BodySetup.h"
 #include "Rendering/SkeletalMeshRenderData.h"
-#include "Rendering/SkeletalMeshModel.h"
 #include "ReferenceSkeleton.h"
 #include "SkeletalMeshAttributes.h"
+#include "SkeletalMeshEngineData.h"
 #include "StaticMeshAttributes.h"
 #include "StaticMeshEngineData.h"
 #include "StaticMeshOperations.h"
@@ -49,6 +49,7 @@
 #include "GeometryCollection/Facades/CollectionVertexBoneWeightsFacade.h"
 
 #if WITH_EDITOR
+#include "Rendering/SkeletalMeshModel.h"
 #include "StaticToSkeletalMeshConverter.h"
 #endif
 #if WITH_EDITORONLY_DATA
@@ -450,6 +451,7 @@ void FGeometryCollectionEngineConversion::AppendMeshDescription(
 
 }
 
+#if WITH_EDITORONLY_DATA
 namespace
 {
 	// Based on FStaticMeshOperations::AreNormalsAndTangentsValid but tests if *any* are valid instead of if *all* are valid to avoid forcing a recomputes for any small degen tri
@@ -515,6 +517,7 @@ namespace
 		}
 	}
 }
+#endif //WITH_EDITORONLY_DATA
 
 FMeshDescription* FGeometryCollectionEngineConversion::GetMaxResMeshDescriptionWithNormalsAndTangents(const UStaticMesh* StaticMesh)
 {
@@ -1191,7 +1194,7 @@ bool FGeometryCollectionEngineConversion::AppendSkeletalMesh(const USkeletalMesh
 	//
 	int32 RootIndex = INDEX_NONE;
 	int32 TransformBaseIndex = INDEX_NONE;
-	const USkeleton* Skeleton = InSkeletalMesh->GetSkeleton();
+	const USkeleton* Skeleton = InSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	const FReferenceSkeleton& ReferenceSkeleton = InSkeletalMesh->GetRefSkeleton();
 
 	if (Skeleton && ReferenceSkeleton.GetNum())
@@ -1518,7 +1521,7 @@ void FGeometryCollectionEngineConversion::AppendSkeleton(const USkeleton* InSkel
 
 const FSkeletalMeshLODRenderData* FGeometryCollectionEngineConversion::GetSkeletalMeshLOD(const USkeletalMesh* SkeletalMesh, int32 LOD)
 {
-	if (const USkeleton* Skeleton = SkeletalMesh->GetSkeleton())
+	if (const USkeleton* Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())
 	{
 		if (const FSkeletalMeshRenderData* SkelMeshRenderData = SkeletalMesh->GetResourceForRendering())
 		{
@@ -2145,7 +2148,7 @@ void FGeometryCollectionEngineConversion::ConvertCollectionToSkeletalMesh(const 
 		Parameters);
 
 	// finalize skeletal mesh binding to skeleton 
-	OutSkeletalMesh.SetSkeleton(&OutSkeleton);
+	OutSkeletalMesh.GetPartial<FSkeletalMeshEngineData>().SetSkeleton(&OutSkeleton);
 	OutSkeleton.SetPreviewMesh(&OutSkeletalMesh);
 	OutSkeleton.RecreateBoneTree(&OutSkeletalMesh);
 

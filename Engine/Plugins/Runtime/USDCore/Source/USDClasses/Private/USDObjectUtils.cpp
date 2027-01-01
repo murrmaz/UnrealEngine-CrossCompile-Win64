@@ -3,6 +3,7 @@
 
 #include "USDObjectUtils.h"
 
+#include "SkeletalMeshEngineData.h"
 #include "StaticMeshEngineData.h"
 #include "USDAssetImportData.h"
 #include "USDAssetUserData.h"
@@ -43,14 +44,14 @@ UAssetImportData* UsdUnreal::ObjectUtils::GetBaseAssetImportData(UObject* Asset)
 	{
 		if (USkeletalMesh* SkelMesh = Skeleton->GetPreviewMesh())
 		{
-			ImportData = SkelMesh->GetAssetImportData();
+			ImportData = SkelMesh->GetPartial<FSkeletalMeshEngineData>().GetAssetImportData();
 		}
 	}
 	else if (UPhysicsAsset* PhysicsAsset = Cast<UPhysicsAsset>(Asset))
 	{
 		if (USkeletalMesh* SkelMesh = PhysicsAsset->GetPreviewMesh())
 		{
-			ImportData = SkelMesh->GetAssetImportData();
+			ImportData = SkelMesh->GetPartial<FSkeletalMeshEngineData>().GetAssetImportData();
 		}
 	}
 	else if (UAnimBlueprint* AnimBP = Cast<UAnimBlueprint>(Asset))
@@ -61,13 +62,13 @@ UAssetImportData* UsdUnreal::ObjectUtils::GetBaseAssetImportData(UObject* Asset)
 		{
 			if (USkeletalMesh* SkelMesh = AnimBPSkeleton->GetPreviewMesh())
 			{
-				ImportData = SkelMesh->GetAssetImportData();
+				ImportData = SkelMesh->GetPartial<FSkeletalMeshEngineData>().GetAssetImportData();
 			}
 		}
 	}
 	else if (USkeletalMesh* SkelMesh = Cast<USkeletalMesh>(Asset))
 	{
-		ImportData = SkelMesh->GetAssetImportData();
+		ImportData = SkelMesh->GetPartial<FSkeletalMeshEngineData>().GetAssetImportData();
 	}
 	else if (UAnimSequence* SkelAnim = Cast<UAnimSequence>(Asset))
 	{
@@ -121,7 +122,7 @@ void UsdUnreal::ObjectUtils::SetAssetImportData(UObject* Asset, UAssetImportData
 	}
 	else if (USkeletalMesh* SkelMesh = Cast<USkeletalMesh>(Asset))
 	{
-		SkelMesh->SetAssetImportData(ImportData);
+		SkelMesh->GetPartial<FSkeletalMeshEngineData>().SetAssetImportData(ImportData);
 	}
 	else if (UAnimSequence* SkelAnim = Cast<UAnimSequence>(Asset))
 	{

@@ -10,6 +10,7 @@
 #include "Graph/AnimNext_LODPose.h"
 #include "RemapPoseDataPool.h"
 #include "ReferencePose.h"
+#include "SkeletalMeshEngineData.h"
 #include "UAF/Attributes/TypedSetSchema.h"
 #include "UAF/Attributes/EngineAttributes.h"
 #include "UAF/ValueRuntime/InteropUtils.h"
@@ -495,7 +496,7 @@ namespace UE::UAF
 		{
 			const USkeletalMesh* SourceMesh = SourceRefPose.SkeletalMesh.Get();
 			const USkeletalMesh* TargetMesh = TargetRefPose.SkeletalMesh.Get();
-			if (SourceMesh == nullptr || SourceMesh->GetSkeleton() == nullptr || TargetMesh == nullptr
+			if (SourceMesh == nullptr || SourceMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() == nullptr || TargetMesh == nullptr
 				|| SourceBones.LODLevel >= SourceMesh->GetLODNum() || TargetLOD >= TargetMesh->GetLODNum())
 			{
 				return false;

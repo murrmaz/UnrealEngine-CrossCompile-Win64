@@ -40,9 +40,11 @@
 #include "Materials/MaterialExpressionConstant3Vector.h"
 #include "Materials/MaterialExpressionConstant4Vector.h"
 #include "Materials/MaterialExpressionConstantBiasScale.h"
+#include "Materials/MaterialExpressionConvert.h"
 #include "Materials/MaterialExpressionCosine.h"
 #include "Materials/MaterialExpressionCrossProduct.h"
 #include "Materials/MaterialExpressionCurveAtlasRowParameter.h"
+#include "Materials/MaterialExpressionCustom.h"
 #include "Materials/MaterialExpressionDBufferTexture.h"
 #include "Materials/MaterialExpressionDDX.h"
 #include "Materials/MaterialExpressionDDY.h"
@@ -91,6 +93,8 @@
 #include "Materials/MaterialExpressionLogarithm2.h"
 #include "Materials/MaterialExpressionLoop.h"
 #include "Materials/MaterialExpressionMakeMaterialAttributes.h"
+#include "Materials/MaterialExpressionMaterialAttributeLayers.h"
+#include "Materials/MaterialExpressionMaterialCacheFieldParameter.h"
 #include "Materials/MaterialExpressionMaterialFunctionCall.h"
 #include "Materials/MaterialExpressionMaterialProxyReplace.h"
 #include "Materials/MaterialExpressionMax.h"
@@ -101,6 +105,7 @@
 #include "Materials/MaterialExpressionMultiply.h"
 #include "Materials/MaterialExpressionNamedReroute.h"
 #include "Materials/MaterialExpressionNaniteReplace.h"
+#include "Materials/MaterialExpressionNeuralPostProcessNode.h"
 #include "Materials/MaterialExpressionNoise.h"
 #include "Materials/MaterialExpressionNormalize.h"
 #include "Materials/MaterialExpressionOneMinus.h"
@@ -147,6 +152,7 @@
 #include "Materials/MaterialExpressionSobol.h"
 #include "Materials/MaterialExpressionSparseVolumeTextureObject.h"
 #include "Materials/MaterialExpressionSparseVolumeTextureSample.h"
+#include "Materials/MaterialExpressionSpeedTree.h"
 #include "Materials/MaterialExpressionSphereMask.h"
 #include "Materials/MaterialExpressionSphericalParticleOpacity.h"
 #include "Materials/MaterialExpressionSquareRoot.h"
@@ -189,6 +195,7 @@
 #include "Materials/MaterialExpressionVectorNoise.h"
 #include "Materials/MaterialExpressionVectorParameter.h"
 #include "Materials/MaterialExpressionVertexColor.h"
+#include "Materials/MaterialExpressionVertexInterpolator.h"
 #include "Materials/MaterialExpressionVertexNormalWS.h"
 #include "Materials/MaterialExpressionVertexTangentWS.h"
 #include "Materials/MaterialExpressionVirtualTextureFeatureSwitch.h"
@@ -226,6 +233,38 @@ struct FMaterialExpressionDistanceFieldGradientTranslation : public FMaterialExp
 
 UPARTIAL(UMaterialExpressionDistanceToNearestSurface)
 struct FMaterialExpressionDistanceToNearestSurfaceTranslation : public FMaterialExpressionTranslation
+{
+	GENERATED_BODY()
+
+	virtual int32 Compile(FMaterialCompiler* Compiler, int32 OutputIndex) override;
+};
+
+UPARTIAL(UMaterialExpressionMaterialCacheFieldParameter)
+struct FMaterialExpressionMaterialCacheFieldParameterTranslation : public FMaterialExpressionTranslation
+{
+	GENERATED_BODY()
+
+	virtual int32 Compile(FMaterialCompiler* Compiler, int32 OutputIndex) override;
+};
+
+UPARTIAL(UMaterialExpressionNeuralNetworkInput)
+struct FMaterialExpressionNeuralNetworkInputTranslation : public FMaterialExpressionTranslation
+{
+	GENERATED_BODY()
+
+	virtual int32 Compile(FMaterialCompiler* Compiler, int32 OutputIndex) override;
+};
+
+UPARTIAL(UMaterialExpressionNeuralNetworkOutput)
+struct FMaterialExpressionNeuralNetworkOutputTranslation : public FMaterialExpressionTranslation
+{
+	GENERATED_BODY()
+
+	virtual int32 Compile(FMaterialCompiler* Compiler, int32 OutputIndex) override;
+};
+
+UPARTIAL(UMaterialExpressionSpeedTree)
+struct FMaterialExpressionSpeedTreeTranslation : public FMaterialExpressionTranslation
 {
 	GENERATED_BODY()
 
@@ -1898,6 +1937,26 @@ struct FMaterialExpressionOutlineLerpTranslation : public FMaterialExpressionTra
 	virtual int32 Compile(FMaterialCompiler* Compiler, int32 OutputIndex) override;
 };
 
+UPARTIAL(UMaterialExpressionCustom)
+struct FMaterialExpressionCustomTranslation : public FMaterialExpressionTranslation
+{
+	GENERATED_BODY()
+
+	virtual int32 Compile(FMaterialCompiler* Compiler, int32 OutputIndex) override;
+	virtual int32 CompilePreview(FMaterialCompiler* Compiler, int32 OutputIndex) override;
+};
+
+UPARTIAL(UMaterialExpressionVertexInterpolator)
+struct FMaterialExpressionVertexInterpolatorTranslation : public FMaterialExpressionTranslation
+{
+	GENERATED_BODY()
+
+	virtual int32 Compile(FMaterialCompiler* Compiler, int32 OutputIndex) override;
+
+	/** Compiles the input as the custom output AssignedInterpolatorIndex, which Compile then reads. Returns its code, or INDEX_NONE. */
+	int32 CompileInput(FMaterialCompiler* Compiler, int32 AssignedInterpolatorIndex);
+};
+
 UPARTIAL(UMaterialExpressionBentNormalCustomOutput)
 struct FMaterialExpressionBentNormalCustomOutputTranslation : public FMaterialExpressionTranslation
 {
@@ -2131,6 +2190,14 @@ struct FMaterialExpressionColorRampTranslation : public FMaterialExpressionTrans
 	virtual int32 Compile(FMaterialCompiler* Compiler, int32 OutputIndex) override;
 };
 
+UPARTIAL(UMaterialExpressionConvert)
+struct FMaterialExpressionConvertTranslation : public FMaterialExpressionTranslation
+{
+	GENERATED_BODY()
+
+	virtual int32 Compile(FMaterialCompiler* Compiler, int32 OutputIndex) override;
+};
+
 UPARTIAL(UMaterialExpressionCurveAtlasRowParameter)
 struct FMaterialExpressionCurveAtlasRowParameterTranslation : public FMaterialExpressionScalarParameterTranslation
 {
@@ -2157,6 +2224,14 @@ struct FMaterialExpressionDynamicParameterTranslation : public FMaterialExpressi
 
 UPARTIAL(UMaterialExpressionGetMaterialAttributes)
 struct FMaterialExpressionGetMaterialAttributesTranslation : public FMaterialExpressionTranslation
+{
+	GENERATED_BODY()
+
+	virtual int32 Compile(FMaterialCompiler* Compiler, int32 OutputIndex) override;
+};
+
+UPARTIAL(UMaterialExpressionMaterialAttributeLayers)
+struct FMaterialExpressionMaterialAttributeLayersTranslation : public FMaterialExpressionTranslation
 {
 	GENERATED_BODY()
 

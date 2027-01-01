@@ -26,6 +26,12 @@ namespace UE::WidgetExecutor::Private
 	/** True when Slate is running, else false with OutReason filled. */
 	bool IsSlateRunning(FString& OutReason);
 
+	/**
+	 * Why Widget takes no input while a modal window is open, or unset when none is open, the widget is in the modal
+	 * window, a window the modal window owns or an interactive tooltip's window, or the widget is in no window.
+	 */
+	TOptional<FString> CheckNotBehindModalWindow(const TSharedRef<const SWidget>& Widget);
+
 	/** The longest a tool holds an input or waits, in seconds. */
 	constexpr double MaxHoldSeconds = 60.0;
 

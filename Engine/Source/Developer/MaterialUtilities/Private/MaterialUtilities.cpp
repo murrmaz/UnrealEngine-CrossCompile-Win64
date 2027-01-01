@@ -1,6 +1,7 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 // Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
 #include "MaterialUtilities.h"
+#include "Engine/MaterialMerging.h"
 #include "EngineDefines.h"
 #include "Materials/MaterialInstanceConstantBuildData.h"
 #include "ShowFlags.h"
@@ -36,6 +37,7 @@
 #include "StaticParameterSet.h"
 #include "DeviceProfiles/DeviceProfileManager.h"
 #include "Engine/StaticMesh.h"
+#include "MeshMerge/MeshProxySettings.h"
 #include "MeshUtilities.h"
 #include "MeshRendering.h"
 #include "MeshMergeData.h"

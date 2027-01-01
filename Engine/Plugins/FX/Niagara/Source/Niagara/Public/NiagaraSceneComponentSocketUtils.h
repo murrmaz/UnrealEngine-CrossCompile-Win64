@@ -17,6 +17,8 @@
 #include "Engine/SkinnedAsset.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshSocket.h"
+#include "SkeletalMeshEngineData.h"
+#include "SkinnedAssetEngineFunctions.h"
 
 // A socket or bone resolved once by name so it can be evaluated every frame without another lookup
 // (implementations that can only read a live pose by name, such as entity meshes, still look the name up per evaluation)
@@ -259,7 +261,7 @@ protected:
 		FTransform SocketLocalTransform;
 		int32 BoneIndex = INDEX_NONE;
 		int32 SocketIndex = INDEX_NONE;
-		if (SkinnedAsset->FindSocketInfo(SocketName, SocketLocalTransform, BoneIndex, SocketIndex) != nullptr)
+		if (SkinnedAsset->GetPartial<FSkinnedAssetEngineFunctions>().FindSocketInfo(SocketName, SocketLocalTransform, BoneIndex, SocketIndex) != nullptr)
 		{
 			// A skeleton socket can name a bone this mesh lacks; its local transform is bone-relative, so like the engine skip it rather than
 			// pass it off as component space
@@ -394,7 +396,8 @@ protected:
 		const FReferenceSkeleton& RefSkeleton = SkeletalMesh->GetRefSkeleton();
 		const TArray<FMeshBoneInfo>& RefBoneInfo = RefSkeleton.GetRefBoneInfo();
 		const int32 NumBones = RefBoneInfo.Num();
-		const int32 NumSockets = SkeletalMesh->NumSockets();
+		const FSkeletalMeshEngineData& MeshEngineData = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
+		const int32 NumSockets = MeshEngineData.NumSockets();
 
 		SocketNames.Reserve(NumBones + NumSockets);
 		for (int i = 0; i < NumBones; ++i)
@@ -404,7 +407,7 @@ protected:
 
 		for (int i = 0; i < NumSockets; ++i)
 		{
-			const USkeletalMeshSocket* Socket = SkeletalMesh->GetSocketByIndex(i);
+			const USkeletalMeshSocket* Socket = MeshEngineData.GetSocketByIndex(i);
 			SocketNames.Add(Socket ? Socket->SocketName : NAME_None);
 		}
 	}
@@ -487,7 +490,7 @@ protected:
 			return GetRefPoseBoneTransform(SkeletalMesh, BoneSocketIndex, OutTransform);
 		}
 
-		const USkeletalMeshSocket* Socket = SkeletalMesh->GetSocketByIndex(BoneSocketIndex - NumBones);
+		const USkeletalMeshSocket* Socket = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSocketByIndex(BoneSocketIndex - NumBones);
 		if (Socket == nullptr)
 		{
 			return false;
@@ -521,7 +524,7 @@ protected:
 				SocketTransform = FTransform3f(RefBonePose[iSocketIndex]);
 				ParentIndex = RefSkeleton.GetParentIndex(iSocketIndex);
 			}
-			else if (const USkeletalMeshSocket* Socket = SkeletalMesh->GetSocketByIndex(iSocketIndex - NumBones))
+			else if (const USkeletalMeshSocket* Socket = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSocketByIndex(iSocketIndex - NumBones))
 			{
 				// A socket on a bone this mesh lacks only has a bone-relative transform, so it stays at identity
 				ParentIndex = RefSkeleton.FindBoneIndex(Socket->BoneName);

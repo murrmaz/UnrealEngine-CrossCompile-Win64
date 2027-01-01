@@ -106,13 +106,11 @@ struct FTracingInstallerTestAccess
 		return FTracingInstaller::MaxFixedBootBytes;
 	}
 
-	/** Frees the providers it made, which production never does; call it only once neither is installed. */
+	/** Frees the provider it installed, which production never does; call it only once it is no longer installed. */
 	static void FreeProvider(FTracingInstaller& Installer)
 	{
 		delete Installer.Provider;
 		Installer.Provider = nullptr;
-		delete Installer.RefusedProvider;
-		Installer.RefusedProvider = nullptr;
 	}
 };
 

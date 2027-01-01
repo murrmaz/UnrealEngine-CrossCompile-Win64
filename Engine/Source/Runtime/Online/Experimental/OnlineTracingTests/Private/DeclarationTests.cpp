@@ -265,6 +265,7 @@ TEST_CASE("FTraceScope - registering a scope twice is refused and leaves the lis
 	const Private::FTraceScopeRegistration First(Scope);
 	{
 		TOptional<Private::FTraceScopeRegistration> Second;
+		const TestUtils::FScopedIgnoreDebugger IgnoreDebugger;
 		ResetEnsureState();
 		CHECK_ENSURE(Second.Emplace(Scope));
 		CHECK(Private::CountRegistrations(Scope) == 1);
@@ -293,10 +294,7 @@ TEST_CASE("FTraceScope - a refused registration is reported once the registry lo
 	FTraceScope Scope("OnlineTracing.ReportedUnlocked");
 	const Private::FTraceScopeRegistration First(Scope);
 	int32 NumListedInHandler = -1;
-#if !UE_BUILD_SHIPPING
-	// The ensure is expected, and a handled ensure still stops an attached debugger.
-	const TGuardValue<bool> IgnoreDebugger(GIgnoreDebugger, true);
-#endif
+	const TestUtils::FScopedIgnoreDebugger IgnoreDebugger;
 	// On another thread, so a report raised under the lock stops the run instead of hanging it.
 	TestUtils::RunOnOtherThread([&Scope, &NumListedInHandler]()
 	{
@@ -320,6 +318,7 @@ TEST_CASE("FTraceScope - a scope named like a listed one, in any case, is report
 	const Private::FTraceScopeRegistration FirstRegistration(First);
 
 	TOptional<Private::FTraceScopeRegistration> SecondRegistration;
+	const TestUtils::FScopedIgnoreDebugger IgnoreDebugger;
 	ResetEnsureState();
 	CHECK_ENSURE(SecondRegistration.Emplace(Second));
 	TOptional<Private::FTraceScopeRegistration> OtherCaseRegistration;
@@ -640,6 +639,7 @@ TEST_CASE("FSpanAttribute - narrow text must be ASCII; UTF-8 and TCHAR text may 
 	FAttributeInspector Inspector;
 #if DO_CHECK
 	const ANSICHAR* const NotAscii = "caf\xC3\xA9";
+	const TestUtils::FScopedIgnoreDebugger IgnoreDebugger;
 	ResetEnsureState();
 	CHECK_ENSURE(Inspector.Write(TestAttributes::Label, NotAscii, [](const FSpanAttribute& Attribute) {}));
 #if DO_ENSURE

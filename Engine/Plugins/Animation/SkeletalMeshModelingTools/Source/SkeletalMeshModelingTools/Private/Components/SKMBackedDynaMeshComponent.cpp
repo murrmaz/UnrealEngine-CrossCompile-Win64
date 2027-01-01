@@ -13,7 +13,7 @@
 #include "DynamicMesh/DynamicVertexSkinWeightsAttribute.h"
 #include "SkeletalMeshAttributes.h"
 #include "SkeletonModifier.h"
-#include "SkeletalMeshTypes.h"
+#include "SkinnedMeshComponentScopes.h"
 #include "Misc/ITransaction.h"
 #include "Editor.h"
 #include "Editor/TransBuffer.h"

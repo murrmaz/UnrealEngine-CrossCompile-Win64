@@ -226,7 +226,7 @@ void FAnimNode_SkeletalControlBase::InitializeAndValidateBoneRef(FBoneReference&
 {
 	if (BoneRef.BoneName != NAME_None)
 	{
-		BoneRef.Initialize(RequiredBones);
+		RequiredBones.InitializeBoneReference(BoneRef);
 	}
 
 	if (!BoneRef.HasValidSetup())

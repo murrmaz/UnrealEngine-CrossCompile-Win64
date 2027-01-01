@@ -217,7 +217,7 @@ private:
 
 /**
  * The provider the OnlineTracing module installs: decides each start, records it in the span pool and drains it to
- * the sinks. Never freed in production.
+ * the sinks. Never freed in production once installed.
  */
 class FTracingProvider final : public ITraceProvider
 {
@@ -335,10 +335,10 @@ public:
 	 * The pool's, ring's and log exporter's bytes: what counts in the installer's cap. The counters, stats and redactor
 	 * tables are reported beside it.
 	 */
-	ONLINETRACING_API SIZE_T GetFixedBytes() const;
+	ONLINETRACING_API SIZE_T GetCappedBytes() const;
 
-	/** As GetFixedBytes, before a provider is made: what the installer fits within its cap. */
-	ONLINETRACING_API static SIZE_T GetFixedBytes(const FTracingBootConfig& Boot, bool bLogExport);
+	/** As GetCappedBytes, before a provider is made. */
+	ONLINETRACING_API static SIZE_T GetCappedBytes(const FTracingBootConfig& Boot, bool bLogExport);
 
 	/** 0 without a ring. */
 	ONLINETRACING_API SIZE_T GetRingBytes() const;
@@ -373,7 +373,10 @@ private:
 	 */
 	void PrepareForFork();
 
-	/** After LatchShutdown: takes and keeps replay's busy flag, waiting at most MaxWaitSeconds; whether it did. */
+	/**
+	 * After LatchShutdown: a replay that starts from now on writes nothing. Takes and keeps replay's busy flag, waiting
+	 * at most MaxWaitSeconds for a running one; whether it did.
+	 */
 	bool ClaimReplayForShutdown(double MaxWaitSeconds);
 
 	/** Latches shutdown when a stop has abandoned the drainer's loop; whether it had. */
@@ -461,8 +464,14 @@ private:
 		RecordAndSample,
 	};
 
-	/** Before any slot is claimed or lock taken. bOutRetained: whether the trace is kept if it fails. */
-	ESpanDecision Decide(const FSpanStartRequest& Request, FScopeNameId ScopeId, const FTraceId& TraceId, FStartDraws& Draws, FTracingCounterBlock& Counts, bool& bOutRetained);
+	/**
+	 * Before any slot is claimed or lock taken. bOutRetained: whether the trace is kept if it fails. OutTakeId: the take
+	 * ReturnToken gives back.
+	 */
+	ESpanDecision Decide(const FSpanStartRequest& Request, FScopeNameId ScopeId, const FTraceId& TraceId, FStartDraws& Draws, FTracingCounterBlock& Counts, bool& bOutRetained, uint64& OutTakeId);
+
+	/** For a start the pool refused: gives back the token Decide took, if it took one. */
+	void ReturnToken(const FSpanContext& Parent, ESpanDecision Decision, bool bRetained, uint64 TakeId);
 
 	/** The sampled bit kept when something other than sampling refuses a span: never an untrusted peer's. */
 	static ETraceFlags GetInheritedFlags(const FSpanContext& Parent);
@@ -494,7 +503,11 @@ private:
 	/** Null when the config asks for none. */
 	const TUniquePtr<FTracingLogExporter> LogExporter;
 	/** Set while a failure replay runs, so a second returns at once. */
-	std::atomic<bool> bReplaying = false;
+	static constexpr uint8 ReplayBusy = 1 << 0;
+	/** Set by the installer's shutdown, not by an abandoned drainer, after which replay still writes the ring. */
+	static constexpr uint8 ReplayClosed = 1 << 1;
+	/** One word for both, so a replay that takes Busy after shutdown's claim sees Closed. */
+	std::atomic<uint8> ReplayState = 0;
 #if UE_ONLINE_TRACING_TEST_SEAMS
 	/** Runs in a replay once it holds the busy flag, so a test can call again while one runs. */
 	TFunction<void()> ReplayHook;

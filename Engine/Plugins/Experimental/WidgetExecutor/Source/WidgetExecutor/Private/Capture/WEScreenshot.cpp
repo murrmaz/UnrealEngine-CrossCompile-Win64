@@ -156,7 +156,8 @@ FWidgetExecutorScreenshotResponse UWidgetExecutorSubsystem::Screenshot(const FWi
 	// Arranging and painting widgets runs arbitrary widget code, which can find and load objects.
 	if (!UE::IsFindObjectAllowed())
 	{
-		return FailScreenshot(Request.Ref, UE::ToolsetRegistry::MakeUnsafeReadError(TEXT("Widget"), TEXT("captured")));
+		return FailScreenshot(Request.Ref, UE::ToolsetRegistry::MakeUnsafeReadError(
+			Request.Ref.IsNone() ? TEXT("The screen") : TEXT("The widget"), TEXT("captured")));
 	}
 
 	TSharedPtr<SWidget> Widget;

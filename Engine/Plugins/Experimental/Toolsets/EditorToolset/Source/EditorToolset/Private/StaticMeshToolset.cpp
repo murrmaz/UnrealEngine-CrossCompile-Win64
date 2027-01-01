@@ -21,6 +21,18 @@
 
 namespace
 {
+	// Raises for a null mesh, and for one still compiling while a package is saving or garbage collection is running: reading
+	// it would finish its compilation, whose PostCompilation broadcasts property changes to listeners that find objects.
+	bool RequireReadableMesh(const UStaticMesh* Mesh)
+	{
+		if (!Mesh)
+		{
+			UKismetSystemLibrary::RaiseScriptError(TEXT("Mesh must not be null."));
+			return false;
+		}
+		return !UE::EditorToolset::RefuseWhileCompiling(Mesh);
+	}
+
 	// Sentinel accepted by SetQualityLevelMinLod to clear a quality level's override.
 	constexpr int32 GClearQualityLevelMinLod = -1;
 
@@ -96,9 +108,8 @@ UAsyncImportResult* UStaticMeshToolset::ImportFile(
 
 int32 UStaticMeshToolset::GetLodCount(UStaticMesh* Mesh)
 {
-	if (!Mesh)
+	if (!RequireReadableMesh(Mesh))
 	{
-		UKismetSystemLibrary::RaiseScriptError(TEXT("Mesh must not be null."));
 		return 0;
 	}
 	return Mesh->GetNumLODs();
@@ -106,9 +117,8 @@ int32 UStaticMeshToolset::GetLodCount(UStaticMesh* Mesh)
 
 int32 UStaticMeshToolset::GetTriangleCount(UStaticMesh* Mesh, int32 LodIndex)
 {
-	if (!Mesh)
+	if (!RequireReadableMesh(Mesh))
 	{
-		UKismetSystemLibrary::RaiseScriptError(TEXT("Mesh must not be null."));
 		return 0;
 	}
 	if (!ValidateLodIndex(Mesh, LodIndex))
@@ -120,9 +130,8 @@ int32 UStaticMeshToolset::GetTriangleCount(UStaticMesh* Mesh, int32 LodIndex)
 
 int32 UStaticMeshToolset::GetVertexCount(UStaticMesh* Mesh, int32 LodIndex)
 {
-	if (!Mesh)
+	if (!RequireReadableMesh(Mesh))
 	{
-		UKismetSystemLibrary::RaiseScriptError(TEXT("Mesh must not be null."));
 		return 0;
 	}
 	if (!ValidateLodIndex(Mesh, LodIndex))
@@ -134,9 +143,8 @@ int32 UStaticMeshToolset::GetVertexCount(UStaticMesh* Mesh, int32 LodIndex)
 
 FBox UStaticMeshToolset::GetBounds(UStaticMesh* Mesh)
 {
-	if (!Mesh)
+	if (!RequireReadableMesh(Mesh))
 	{
-		UKismetSystemLibrary::RaiseScriptError(TEXT("Mesh must not be null."));
 		return FBox(ForceInit);
 	}
 	return Mesh->GetBoundingBox();
@@ -144,9 +152,8 @@ FBox UStaticMeshToolset::GetBounds(UStaticMesh* Mesh)
 
 TArray<FString> UStaticMeshToolset::GetMaterialSlots(UStaticMesh* Mesh)
 {
-	if (!Mesh)
+	if (!RequireReadableMesh(Mesh))
 	{
-		UKismetSystemLibrary::RaiseScriptError(TEXT("Mesh must not be null."));
 		return {};
 	}
 	TArray<FString> Result;
@@ -160,9 +167,8 @@ TArray<FString> UStaticMeshToolset::GetMaterialSlots(UStaticMesh* Mesh)
 
 UMaterialInterface* UStaticMeshToolset::GetMaterial(UStaticMesh* Mesh, const FString& SlotName)
 {
-	if (!Mesh)
+	if (!RequireReadableMesh(Mesh))
 	{
-		UKismetSystemLibrary::RaiseScriptError(TEXT("Mesh must not be null."));
 		return nullptr;
 	}
 	const int32 SlotIndex = GetMaterialSlotIndex(Mesh, SlotName);
@@ -203,9 +209,8 @@ bool UStaticMeshToolset::SetMaterial(UStaticMesh* Mesh, const FString& SlotName,
 
 TArray<float> UStaticMeshToolset::GetLodThresholds(UStaticMesh* Mesh)
 {
-	if (!Mesh)
+	if (!RequireReadableMesh(Mesh))
 	{
-		UKismetSystemLibrary::RaiseScriptError(TEXT("Mesh must not be null."));
 		return {};
 	}
 	UStaticMeshEditorSubsystem* Smes = GetSmes();
@@ -371,9 +376,8 @@ bool UStaticMeshToolset::RemoveCollisions(UStaticMesh* Mesh)
 
 TEnumAsByte<ECollisionTraceFlag> UStaticMeshToolset::GetCollisionComplexity(UStaticMesh* Mesh)
 {
-	if (!Mesh)
+	if (!RequireReadableMesh(Mesh))
 	{
-		UKismetSystemLibrary::RaiseScriptError(TEXT("Mesh must not be null."));
 		return ECollisionTraceFlag::CTF_UseDefault;
 	}
 	UStaticMeshEditorSubsystem* Smes = GetSmes();
@@ -409,9 +413,8 @@ void UStaticMeshToolset::SetCollisionComplexity(UStaticMesh* Mesh, TEnumAsByte<E
 
 TMap<EPerQualityLevels, int32> UStaticMeshToolset::GetQualityLevelMinLod(UStaticMesh* Mesh)
 {
-	if (!Mesh)
+	if (!RequireReadableMesh(Mesh))
 	{
-		UKismetSystemLibrary::RaiseScriptError(TEXT("Mesh must not be null."));
 		return {};
 	}
 	TMap<EPerQualityLevels, int32> Overrides;
@@ -422,9 +425,8 @@ TMap<EPerQualityLevels, int32> UStaticMeshToolset::GetQualityLevelMinLod(UStatic
 
 int32 UStaticMeshToolset::GetQualityLevelMinLodDefault(UStaticMesh* Mesh)
 {
-	if (!Mesh)
+	if (!RequireReadableMesh(Mesh))
 	{
-		UKismetSystemLibrary::RaiseScriptError(TEXT("Mesh must not be null."));
 		return 0;
 	}
 	TMap<EPerQualityLevels, int32> Overrides;
@@ -495,9 +497,8 @@ void UStaticMeshToolset::SetQualityLevelMinLodDefault(UStaticMesh* Mesh, int32 D
 
 bool UStaticMeshToolset::IsNaniteMesh(UStaticMesh* Mesh)
 {
-	if (!Mesh)
+	if (!RequireReadableMesh(Mesh))
 	{
-		UKismetSystemLibrary::RaiseScriptError(TEXT("Mesh must not be null."));
 		return false;
 	}
 	return Mesh->HasValidNaniteData();

@@ -25,13 +25,10 @@ enum class ESlateInvalidationRootReason : uint8
 
 ENUM_CLASS_FLAGS(ESlateInvalidationRootReason)
 
-/** Payload of FSlateCoreDelegates::OnWidgetInvalidated. */
+/** What FSlateCoreDelegates::OnWidgetInvalidated reports about a widget. */
 struct FSlateWidgetInvalidatedArgs
 {
-	/** The invalidated widget, or the root's widget when RootReason is set. */
-	const SWidget* Widget = nullptr;
-
-	/** The widget whose change caused the invalidation, when it is not Widget itself. */
+	/** The widget whose change caused the invalidation, when it is not the invalidated widget itself. */
 	const SWidget* Investigator = nullptr;
 
 	/** Set when a single widget was invalidated. */
@@ -79,17 +76,15 @@ struct FSlateWidgetStateChangedArgs
 	FName State;
 };
 
-/** Payload of FSlateCoreDelegates::OnBeginWidgetPaint, valid only during the broadcast. */
+/** What FSlateCoreDelegates::OnBeginWidgetPaint reports about a widget, valid only during the broadcast. */
 struct FSlateBeginWidgetPaintArgs
 {
-	const SWidget& Widget;
 	const FGeometry& AllottedGeometry;
 };
 
-/** Payload of FSlateCoreDelegates::OnEndWindowPaint, valid only during the broadcast. */
+/** What FSlateCoreDelegates::OnEndWindowPaint reports about a window, valid only during the broadcast. */
 struct FSlateEndWindowPaintArgs
 {
-	const SWindow& Window;
 	const FGeometry& WindowGeometry;
 
 	/** Elements added here draw over the window's content. */
@@ -106,8 +101,8 @@ struct FSlateEndWindowPaintArgs
  */
 struct FSlateCoreDelegates
 {
-	/** A widget, or an invalidation root as a whole, was invalidated. */
-	DECLARE_MULTICAST_DELEGATE_OneParam(FOnWidgetInvalidated, const FSlateWidgetInvalidatedArgs&);
+	/** A widget, or an invalidation root as a whole, was invalidated. Widget is the root's own when RootReason is set. */
+	DECLARE_MULTICAST_DELEGATE_TwoParams(FOnWidgetInvalidated, const SWidget& /*Widget*/, const FSlateWidgetInvalidatedArgs& /*Args*/);
 
 	/**
 	 * A constructed widget changed a state that may not invalidate it, and already holds the new one.
@@ -116,10 +111,10 @@ struct FSlateCoreDelegates
 	DECLARE_MULTICAST_DELEGATE_TwoParams(FOnWidgetStateChanged, const SWidget& /*Widget*/, const FSlateWidgetStateChangedArgs& /*Args*/);
 
 	/** A widget is about to paint. Fires for every painted widget on every frame it paints, so keep listeners cheap. */
-	DECLARE_MULTICAST_DELEGATE_OneParam(FOnBeginWidgetPaint, const FSlateBeginWidgetPaintArgs&);
+	DECLARE_MULTICAST_DELEGATE_TwoParams(FOnBeginWidgetPaint, const SWidget& /*Widget*/, const FSlateBeginWidgetPaintArgs& /*Args*/);
 
 	/** A window painted its content and is ending its paint, so a listener can add elements drawn over it. */
-	DECLARE_MULTICAST_DELEGATE_OneParam(FOnEndWindowPaint, const FSlateEndWindowPaintArgs&);
+	DECLARE_MULTICAST_DELEGATE_TwoParams(FOnEndWindowPaint, const SWindow& /*Window*/, const FSlateEndWindowPaintArgs& /*Args*/);
 
 	/** Internal, since paint listeners run for every widget every frame and game code should not pay for that casually. */
 	UE_INTERNAL static SLATECORE_API FOnWidgetInvalidated::RegistrationType& OnWidgetInvalidated();

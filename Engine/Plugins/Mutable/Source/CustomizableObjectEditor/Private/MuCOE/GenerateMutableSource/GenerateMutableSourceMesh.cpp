@@ -53,6 +53,7 @@
 #include "MuR/ConvertData.h"
 #include "MuR/SkeletalMeshConversionUtils.h"
 #include "PhysicsEngine/PhysicsAsset.h"
+#include "SkeletalMeshEngineData.h"
 #include "Engine/SkinnedAssetCommon.h"
 #include "Engine/SkeletalMeshSocket.h"
 #include "Hash/CityHash.h"
@@ -806,6 +807,8 @@ UE::Tasks::FTask ConvertSkeletalMeshToMutable(TSharedRef<FMeshConversionContext>
 		return UE::Tasks::MakeCompletedTask<void>();
 	}
 
+	const FSkeletalMeshEngineData& MeshEngineData = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
+
 	const FSkeletalMeshModel* ImportedModel = SkeletalMesh->GetImportedModel();
 	if (!ImportedModel)
 	{
@@ -902,7 +905,7 @@ UE::Tasks::FTask ConvertSkeletalMeshToMutable(TSharedRef<FMeshConversionContext>
 	// Check if the Skeleton is valid and build the UE::Mutable::Private::FSkeleton
 	if (!bIgnoreSkinning)
 	{
-		const USkeleton* Skeleton = SkeletalMesh->GetSkeleton();
+		const USkeleton* Skeleton = MeshEngineData.GetSkeleton();
 		if (!Skeleton)
 		{
 			FString Msg = FString::Printf(TEXT("No skeleton provided when converting SkeletalMesh [%s]."), *MeshName);
@@ -1038,9 +1041,9 @@ UE::Tasks::FTask ConvertSkeletalMeshToMutable(TSharedRef<FMeshConversionContext>
 
 	if (!bIgnoreSkinning)
 	{
-		for (int32 SocketIndex = 0; SocketIndex < SkeletalMesh->NumSockets(); ++SocketIndex)
+		for (int32 SocketIndex = 0; SocketIndex < MeshEngineData.NumSockets(); ++SocketIndex)
 		{
-			const USkeletalMeshSocket* Socket = SkeletalMesh->GetSocketByIndex(SocketIndex);
+			const USkeletalMeshSocket* Socket = MeshEngineData.GetSocketByIndex(SocketIndex);
 			check(Socket);
 
 			UE::Mutable::Private::FMeshSocket MutableSocket;
@@ -1220,9 +1223,9 @@ UE::Tasks::FTask ConvertSkeletalMeshToMutable(TSharedRef<FMeshConversionContext>
 	}
 
 
-	if (!bIgnorePhysics && SkeletalMesh->GetPhysicsAsset() && MutableMesh->GetSkeleton() && Context.Options.bPhysicsAssetMergeEnabled)
+	if (!bIgnorePhysics && MeshEngineData.GetPhysicsAsset() && MutableMesh->GetSkeleton() && Context.Options.bPhysicsAssetMergeEnabled)
 	{
-		UPhysicsAsset& PhysicsAsset = *SkeletalMesh->GetPhysicsAsset();
+		UPhysicsAsset& PhysicsAsset = *MeshEngineData.GetPhysicsAsset();
 
 		UE::Mutable::Private::TManagedPtr<UE::Mutable::Private::FPhysicsBody> PhysicsBody = UnrealConversionUtils::CreatePhysicsBodyForMesh(PhysicsAsset, *MutableMesh);
 
@@ -1266,7 +1269,7 @@ UE::Tasks::FTask ConvertSkeletalMeshToMutable(TSharedRef<FMeshConversionContext>
 	{
 		const bool bHasClothData = MeshSection.ClothMappingDataLODs.IsValidIndex(0) && MeshSection.ClothMappingDataLODs[0].Num();
 					
-		UClothingAssetBase* ClothingAsset = SkeletalMesh->GetClothingAsset(Section.ClothingData.AssetGuid);
+		UClothingAssetBase* ClothingAsset = MeshEngineData.GetClothingAsset(Section.ClothingData.AssetGuid);
 		if (bHasClothData && ClothingAsset)
 		{
 			MutableMesh->ClothSections[0].ClothingAssetId = Context.PassthroughObjectFactory.Add(*ClothingAsset, true);

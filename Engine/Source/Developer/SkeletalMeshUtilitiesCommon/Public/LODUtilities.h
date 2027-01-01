@@ -50,15 +50,6 @@ class FLODUtilities
 {
 public:
 
-	/**
-	* Process and update the vertex Influences using the predefined wedges
-	* 
-	* @param VertexCount - The number of wedges in the corresponding mesh.
-	* @param Influences - BoneWeights and Ids for the corresponding vertices. 
-	* @param MeshName	- Name of mesh, used for warning messages
-	*/
-	static SKELETALMESHUTILITIESCOMMON_API void ProcessImportMeshInfluences(const int32 VertexCount, TArray<SkeletalMeshImportData::FRawBoneInfluence>& Influences, const FString& MeshName);
-
 	/** Regenerate LODs of the mesh
 	*
 	* @param SkeletalMesh : the mesh that will regenerate LOD
@@ -370,14 +361,16 @@ private:
 	 *
 	 * @param SkeletalMesh - The skeletal mesh and actor components to operate on.
 	 * @param DesiredLOD - Desired LOD
+	 * @param OnLODModelReplaced - Optional. Takes over the LOD model that the reduced one replaces, see IMeshReduction::ReduceSkeletalMesh
 	 */
 	static SKELETALMESHUTILITIESCOMMON_API void SimplifySkeletalMeshLOD(
-		USkeletalMesh* SkeletalMesh, 
-		int32 DesiredLOD, 
+		USkeletalMesh* SkeletalMesh,
+		int32 DesiredLOD,
 		const ITargetPlatform* TargetPlatform,
-		bool bRestoreClothing, 
+		bool bRestoreClothing,
 		TArray<FMorphTargetUpdateRequest>& OutMorphRequests,
-		std::atomic<bool>* OutNeedsPackageDirtied = nullptr
+		std::atomic<bool>* OutNeedsPackageDirtied = nullptr,
+		const TFunction<void(FSkeletalMeshLODModel*)>& OnLODModelReplaced = {}
 		);
 
 	/**

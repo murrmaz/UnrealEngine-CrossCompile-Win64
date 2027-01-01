@@ -13,6 +13,13 @@ namespace Nanite
 {
 	UE_API void CorrectFallbackSettings(FMeshNaniteSettings& NaniteSettings, int32 NumTris, bool bIsAssembly, bool bIsRayTracing);
 	UE_API void InheritAssemblySettings(FMeshNaniteSettings& PartMeshSettings, const FMeshNaniteSettings& AssemblyMeshSettings);
+
+#if WITH_EDITOR
+	struct FResources;
+
+	/** Frees the streaming pages of resources that can fetch them again from the derived data cache. */
+	UE_API void DropBulkData(FResources& Resources);
+#endif
 }
 
 #undef UE_API

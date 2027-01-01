@@ -14,6 +14,7 @@
 #include "GPUSkinCache.h"
 #include "SkinningCacheEligibility.h"
 #include "SkinningSceneExtensionInterface.h"
+#include "Rendering/MorphTargetVertexInfoBuffers.h"
 #include "Rendering/RenderCommandPipes.h"
 #include "ShaderParameterUtils.h"
 #include "SceneInterface.h"
@@ -83,16 +84,6 @@ bool UE::SkeletalRender::Settings::IsClothEnabled(EShaderPlatform ShaderPlatform
 	return GEnableCloth && FGPUBaseSkinAPEXClothVertexFactory::IsClothEnabled(ShaderPlatform);
 }
 
-int32 GUseGPUMorphTargets = 1;
-static FAutoConsoleVariableRef CVarUseGPUMorphTargets(
-	TEXT("r.MorphTarget.Mode"),
-	GUseGPUMorphTargets,
-	TEXT("Use GPU for computing morph targets.\n")
-	TEXT(" 0: Use original CPU method (loop per morph then by vertex)\n")
-	TEXT(" 1: Enable GPU method (default)\n"),
-	ECVF_ReadOnly
-	);
-
 static int32 GForceUpdateMorphTargets = 0;
 static FAutoConsoleVariableRef CVarForceUpdateMorphTargets(
 	TEXT("r.MorphTarget.ForceUpdate"),
@@ -133,7 +124,7 @@ static FAutoConsoleVariableRef CVarSkeletalMeshThrottleGPUSkinRayTracingUpdates(
 
 bool UseGPUMorphTargets(ERHIFeatureLevel::Type FeatureLevel)
 {
-	return GUseGPUMorphTargets != 0 && FeatureLevel >= ERHIFeatureLevel::SM5;
+	return FMorphTargetVertexInfoBuffers::IsGPUMorphTargetModeSelected() && FeatureLevel >= ERHIFeatureLevel::SM5;
 }
 
 static float GMorphTargetWeightThreshold = UE_SMALL_NUMBER;

@@ -15,6 +15,7 @@
 #include "Misc/NamePermissionList.h"
 #include "Misc/ScopeExit.h"
 #include "ReferenceSkeleton.h"
+#include "SkeletalMeshEngineData.h"
 #include "StructUtils/PropertyBag.h"
 #include "UObject/Package.h"
 
@@ -248,7 +249,7 @@ namespace UE::IKRigEditor::Tests::ControllerVisibility
 				Modifier.Add(FMeshBoneInfo(TEXT("Thigh"), TEXT("Thigh"), 1), FTransform(FVector(0.0, 10.0, -5.0)));
 				Modifier.Add(FMeshBoneInfo(TEXT("Foot"), TEXT("Foot"), 4), FTransform(FVector(0.0, 0.0, -95.0)));
 			}
-			Mesh->SetSkeleton(Skeleton.Get());
+			Mesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton.Get());
 			Skeleton->MergeAllBonesToBoneTree(Mesh.Get(), false);
 
 			IKRig.Reset(NewAssetIn<UIKRigDefinition>(InIKRigFolder, TEXT("IK"), RF_Public | RF_Transactional));

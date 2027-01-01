@@ -778,8 +778,12 @@ class UMaterialInstance : public UMaterialInterface
 
 	const FMaterialInstanceCachedData& GetCachedInstanceData() const { return CachedData ? *CachedData : FMaterialInstanceCachedData::EmptyData; }
 
+	/** Defines SpecularProfile override used by this instance. If not set, it uses the parent ones. */
+	UPROPERTY()
+	TObjectPtr<USpecularProfile> SpecularProfileOverride;
+
 	/**
-	 * Indicates whether the instance has static permutation resources (which are required when static parameters are present) 
+	 * Indicates whether the instance has static permutation resources (which are required when static parameters are present)
 	 * Read directly from the rendering thread, can only be modified with the use of a FMaterialUpdateContext.
 	 * When true, StaticPermutationMaterialResources will always be valid and non-null.
 	 */
@@ -1148,6 +1152,13 @@ public:
 	UE_API FMaterialInstanceRenderProxy* PrepareRenderProxyForParameterUpdate(bool bSingleOverrideRedundant);
 
 	virtual UE_API UMaterialInterface* GetNaniteOverride(TMicRecursionGuard RecursionGuard = TMicRecursionGuard()) const override;
+	virtual UE_API USubsurfaceProfile* GetSubsurfaceProfile_Internal() const override;
+	virtual UE_API uint32 NumSubsurfaceProfileRoot_Internal() const override;
+	virtual UE_API USubsurfaceProfile* GetSubsurfaceProfileRoot_Internal(uint32 Index) const override;
+	virtual UE_API USubsurfaceProfile* GetSubsurfaceProfileOverride_Internal() const override;
+	virtual UE_API uint32 NumSpecularProfile_Internal() const override;
+	virtual UE_API USpecularProfile* GetSpecularProfile_Internal(uint32 Index) const override;
+	virtual UE_API USpecularProfile* GetSpecularProfileOverride_Internal() const override;
 	virtual UE_API bool UpdateLightmassTextureTracking() override;
 	virtual UE_API bool GetCastShadowAsMasked() const override;
 	virtual UE_API float GetEmissiveBoost() const override;
@@ -1544,6 +1555,7 @@ protected:
 	friend class FMaterialInstanceParameterUpdateContext;
 	friend struct FMaterialInstanceBuildData;
 	friend struct FMaterialInstanceConstantBuildData;
+	friend struct FMaterialInstanceEditorEvents;
 	friend struct FMaterialInstanceEngineData;
 	friend struct FMaterialInstanceEngineExtension;
 	friend struct FMaterialInstanceEngineProperties;

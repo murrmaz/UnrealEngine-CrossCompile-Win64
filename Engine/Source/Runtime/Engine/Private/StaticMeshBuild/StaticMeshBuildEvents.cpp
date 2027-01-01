@@ -24,9 +24,11 @@
 #include "Engine/StaticMeshSourceData.h"
 #include "Framework/Docking/TabManager.h"
 #include "Framework/Notifications/NotificationManager.h"
+#include "HAL/IConsoleManager.h"
 #include "IMeshReductionManagerModule.h"
 #include "Interfaces/ITargetPlatform.h"
 #include "Interfaces/ITargetPlatformManagerModule.h"
+#include "Logging/StructuredLog.h"
 #include "MeshUtilities.h"
 #include "MeshUtilitiesCommon.h"
 #include "Misc/PackageAccessTracking.h"
@@ -44,6 +46,7 @@
 #include "StaticMeshEngineRenderData.h"
 #include "StaticMeshLODGroup.h"
 #include "Styling/AppStyle.h"
+#include "UObject/SoftObjectPath.h"
 #include "Widgets/Notifications/SNotificationList.h"
 #endif // WITH_EDITOR
 
@@ -480,17 +483,18 @@ bool FStaticMeshBuildEvents::ExecuteBuild(const UStaticMesh::FBuildParameters& B
 	StaticMeshBuildingSlowTask.EnterProgressFrame(1);
 
 	// Remember the derived data key of our current render data if any.
-	FString ExistingDerivedDataKey = Mesh.GetPartial<FStaticMeshDerivedData>().GetRenderDataDerivedDataKey();
+	FStaticMeshDerivedData& DerivedData = Mesh.GetPartial<FStaticMeshDerivedData>();
+	FString ExistingDerivedDataKey = DerivedData.GetRenderDataDerivedDataKey();
 
 	// Free existing render data and recache.
-	CacheDerivedData();
+	DerivedData.CacheDerivedData();
 
 	if (UE::Tasks::FCancellationTokenScope::IsCurrentWorkCanceled())
 	{
 		return false;
 	}
 
-	PrepareDerivedDataForActiveTargetPlatforms();
+	DerivedData.PrepareDerivedDataForActiveTargetPlatforms();
 
 	if (UE::Tasks::FCancellationTokenScope::IsCurrentWorkCanceled())
 	{
@@ -673,7 +677,7 @@ bool FStaticMeshBuildEvents::ComputeDeterministicLightingGuid()
 
 	for (int32 LODIndex = 0; LODIndex < LocalRenderData->LODResources.Num(); ++LODIndex)
 	{
-		// Same generated-LOD rule as FStaticMeshRenderData::ResolveSectionInfo: generated LODs inherit the
+		// Same generated-LOD rule as FStaticMeshDerivedData::ResolveSectionInfo: generated LODs inherit the
 		// base LOD's section flags, so their SectionInfoMap entries (seeded only on a DDC miss) do not apply.
 		const bool bIsGeneratedLOD = LODIndex > 0 && (!Mesh.GetPartial<FStaticMeshEditorData>().IsMeshDescriptionValid(LODIndex) || Mesh.GetPartial<FStaticMeshEditorData>().IsReductionActive(LODIndex));
 		const int32 FlagLODIndex = bIsGeneratedLOD ? 0 : LODIndex;
@@ -690,24 +694,9 @@ bool FStaticMeshBuildEvents::ComputeDeterministicLightingGuid()
 	return true;
 }
 
-void FStaticMeshBuildEvents::ResolveSectionInfo(FStaticMeshRenderData& RenderData)
-{
-	UE::StaticMesh::FRenderDataEngine::ResolveSectionInfo(RenderData, &GetOwner());
-}
-
 bool FStaticMeshBuildEvents::HasNaniteFallbackMesh(const FStaticMeshRenderData& RenderData, EShaderPlatform ShaderPlatform) const
 {
 	return UE::StaticMesh::FRenderDataEngine::HasNaniteFallbackMesh(RenderData, ShaderPlatform, GetOwner().GetPartial<FStaticMeshDerivedData>().FindBuildData(RenderData));
-}
-
-void FStaticMeshBuildEvents::GetLODSerializeParams(FArchive& Ar, int32 LODIndex, FStaticMeshLODSerializeParams& InOutParams)
-{
-	UE::StaticMesh::FRenderDataEngine::GetLODSerializeParams(Ar, &GetOwner(), LODIndex, InOutParams);
-}
-
-bool FStaticMeshBuildEvents::GetCookedMobileMinLODIdx(const ITargetPlatform* TargetPlatform, int32& OutMinMobileLODIdx) const
-{
-	return UE::StaticMesh::FRenderDataEngine::GetCookedMobileMinLODIdx(&GetOwner(), TargetPlatform, OutMinMobileLODIdx);
 }
 
 void FStaticMeshBuildEvents::BlockUntilCardRepresentationBuilt()
@@ -796,7 +785,7 @@ void FStaticMeshBuildEvents::PostInitProperties()
 	}
 }
 
-void FStaticMeshBuildEvents::BeginBuildFromMeshDescriptions()
+void FStaticMeshBuildEvents::CancelDistanceFieldAndCardBuilds()
 {
 	UStaticMesh& Mesh = GetOwner();
 
@@ -808,6 +797,78 @@ void FStaticMeshBuildEvents::BeginBuildFromMeshDescriptions()
 	if (GCardRepresentationAsyncQueue)
 	{
 		GCardRepresentationAsyncQueue->CancelBuild(&Mesh);
+	}
+}
+
+bool FStaticMeshBuildEvents::HasOutstandingDistanceFieldOrCardBuilds() const
+{
+	const UStaticMesh* Mesh = &GetOwner();
+	return (GDistanceFieldAsyncQueue != nullptr && GDistanceFieldAsyncQueue->GetNumOutstandingTasks(Mesh) > 0) ||
+		(GCardRepresentationAsyncQueue != nullptr && GCardRepresentationAsyncQueue->GetNumOutstandingTasks(Mesh) > 0);
+}
+
+void FStaticMeshBuildEvents::BeginDistanceFieldAndCardBuilds(FStaticMeshRenderData& RenderData, const ITargetPlatform* TargetPlatform)
+{
+	UStaticMesh* Owner = &GetOwner();
+
+	static const auto CVar = IConsoleManager::Get().FindTConsoleVariableDataInt(TEXT("r.GenerateMeshDistanceFields"));
+
+	if (CVar->GetValueOnAnyThread(true) != 0 || Owner->bGenerateMeshDistanceField)
+	{
+		if (RenderData.LODResources.IsValidIndex(0))
+		{
+			if (!RenderData.LODResources[0].DistanceFieldData)
+			{
+				RenderData.LODResources[0].DistanceFieldData = new FDistanceFieldVolumeData();
+				RenderData.LODResources[0].DistanceFieldData->AssetName = Owner->GetFName();
+			}
+
+			// Only generate distance fields and card representations for the base render data, not platform render data.
+			if (&RenderData == Owner->GetRenderData())
+			{
+				const FMeshBuildSettings& BuildSettings = Owner->GetPartial<FStaticMeshEditorData>().GetSourceModel(0).BuildSettings;
+				UStaticMesh* MeshToGenerateFrom = BuildSettings.DistanceFieldReplacementMesh ? ToRawPtr(BuildSettings.DistanceFieldReplacementMesh) : Owner;
+
+				if (BuildSettings.DistanceFieldReplacementMesh)
+				{
+					// Make sure dependency is postloaded
+					BuildSettings.DistanceFieldReplacementMesh->ConditionalPostLoad();
+				}
+
+				CacheDistanceFieldDerivedData(*RenderData.LODResources[0].DistanceFieldData, Owner, MeshToGenerateFrom, BuildSettings.DistanceFieldResolutionScale, BuildSettings.bGenerateDistanceFieldAsIfTwoSided);
+			}
+			else
+			{
+				// If base data is already built (implying it was loaded from DDC), copy that to platform data, otherwise
+				// it will be copied later when the async queue finishes generating it.
+				if (Owner->GetRenderData()->LODResources.IsValidIndex(0))
+				{
+					FDistanceFieldVolumeData* BaseDistanceFieldData = Owner->GetRenderData()->LODResources[0].DistanceFieldData;
+					if (BaseDistanceFieldData && BaseDistanceFieldData->bAsyncBuilding == false)
+					{
+						*RenderData.LODResources[0].DistanceFieldData = *BaseDistanceFieldData;
+					}
+				}
+				else
+				{
+					UE_LOGFMT(LogStaticMesh, Error, "{StaticMesh}: Failed to fetch distance field data from LOD 0 on base render data for platform {PlatformName}",
+						FSoftObjectPath(Owner), TargetPlatform->PlatformName());
+				}
+
+				// For platform data, this either copies the base render data, or allocates a placeholder structure for data to be copied into
+				// later when the distance field task of the base render data completes.  For base render data (the
+				// "if" case above), this call is deferred until after distance fields are built.
+				BeginCacheMeshCardRepresentation(Owner, RenderData, FString());
+			}
+		}
+		else
+		{
+			UE_LOGF(LogStaticMesh, Error, "Failed to generate distance field data for %ls due to missing LODResource for LOD 0.", *Owner->GetPathName());
+		}
+	}
+	else
+	{
+		BeginCacheMeshCardRepresentation(Owner, RenderData, Owner->GetPartial<FStaticMeshDerivedData>().GetRenderDataDerivedDataKey());
 	}
 }
 
@@ -952,10 +1013,6 @@ bool FStaticMeshBuildEvents::IsReadyForFinishDestroy()
 	{
 		return false;
 	}
-
-	// No async build writes the build data anymore. Drop it before the render data is freed with the mesh, since it may be
-	// loading Nanite streaming pages into it.
-	Mesh.GetPartial<FStaticMeshDerivedData>().ResetRunningRenderDataBuildData();
 
 	if (Mesh.GetRenderData())
 	{

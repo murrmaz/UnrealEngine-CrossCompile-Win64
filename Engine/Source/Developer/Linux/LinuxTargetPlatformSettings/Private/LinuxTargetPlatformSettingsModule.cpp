@@ -8,10 +8,13 @@
 #include "ILinuxTargetPlatformSettingsModule.h"
 #include "LinuxTargetSettings.h"
 #include "LinuxTargetPlatformSettings.h"
-#include "ISettingsModule.h"
 
 #if WITH_ENGINE
 #include "CookedEditorTargetPlatformSettings.h"
+#endif
+
+#if LINUX_TARGET_WITH_SETTINGS_PAGE
+#include "ISettingsModule.h"
 #endif
 
 
@@ -85,6 +88,7 @@ public:
 		TargetSettings = NewObject<ULinuxTargetSettings>(GetTransientPackage(), "LinuxTargetSettings", RF_Standalone);
 		TargetSettings->AddToRoot();
 
+#if LINUX_TARGET_WITH_SETTINGS_PAGE
 		ISettingsModule* SettingsModule = FModuleManager::GetModulePtr<ISettingsModule>("Settings");
 
 		if (SettingsModule != nullptr)
@@ -95,6 +99,7 @@ public:
 				TargetSettings
 			);
 		}
+#endif
 	}
 
 	virtual void ShutdownModule() override
@@ -102,11 +107,13 @@ public:
 		// use TargetSettings validity to check if we have run PostStartupModuleUObjects() and created/registered everything
 		if (TargetSettings != nullptr)
 		{
+#if LINUX_TARGET_WITH_SETTINGS_PAGE
 			ISettingsModule* SettingsModule = FModuleManager::GetModulePtr<ISettingsModule>("Settings");
 		    if (SettingsModule != nullptr)
 		    {
 			    SettingsModule->UnregisterSettings("Project", "Platforms", "Linux");
 		    }
+#endif
     
 		    if (!GExitPurge)
 		    {

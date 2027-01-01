@@ -33,6 +33,7 @@
 #include "RigVMModel/RigVMController.h"
 #include "RigVMModel/Nodes/RigVMUnitNode.h"
 #include "RigVMModel/Nodes/RigVMVariableNode.h"
+#include "SkeletalMeshEngineData.h"
 #include "UAF/AnimNodeCore/UAFAnimNodeDescEx.h"
 #include "UAF/AnimNodeCore/UAFAnimTree.h"
 #include "UAF/AnimNodes/UAFAnimTreeNode.h"
@@ -89,7 +90,7 @@ namespace UE::UAF::Tests::AnimNodeEval
 	static FString BuildAnimNodeTestSystem(TFunctionRef<TInstancedStruct<UE::UAF::FUAFAnimNodeDesc>(UUAFSystem*)> InMakeRootDesc, UUAFSystem*& OutSystem)
 	{
 		USkeletalMesh* SkeletalMesh = LoadTestSkeletalMesh();
-		if (SkeletalMesh == nullptr || SkeletalMesh->GetSkeleton() == nullptr)
+		if (SkeletalMesh == nullptr || SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() == nullptr)
 		{
 			return TEXT("SkeletalCube mesh/skeleton failed to load");
 		}
@@ -322,7 +323,7 @@ TEST_CLASS(FUAFAnimNodeEvalCQTests, "Animation.UAF.AnimNode")
 
 		USkeletalMesh* SkeletalMesh = LoadTestSkeletalMesh();
 		ASSERT_THAT(IsNotNull(SkeletalMesh));
-		UAnimSequence* Sequence = MakeTestSequence(SkeletalMesh->GetSkeleton());
+		UAnimSequence* Sequence = MakeTestSequence(SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton());
 		ASSERT_THAT(IsNotNull(Sequence));
 
 		const FName TestCurveName(TEXT("TestCurve"));
@@ -351,7 +352,7 @@ TEST_CLASS(FUAFAnimNodeEvalCQTests, "Animation.UAF.AnimNode")
 
 		USkeletalMesh* SkeletalMesh = LoadTestSkeletalMesh();
 		ASSERT_THAT(IsNotNull(SkeletalMesh));
-		UAnimSequence* Sequence = MakeTestSequence(SkeletalMesh->GetSkeleton());
+		UAnimSequence* Sequence = MakeTestSequence(SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton());
 		ASSERT_THAT(IsNotNull(Sequence));
 
 		const FName TestCurveName(TEXT("TestCurve"));
@@ -383,7 +384,7 @@ TEST_CLASS(FUAFAnimNodeEvalCQTests, "Animation.UAF.AnimNode")
 
 		USkeletalMesh* SkeletalMesh = LoadTestSkeletalMesh();
 		ASSERT_THAT(IsNotNull(SkeletalMesh));
-		UAnimSequence* Sequence = MakeTestSequence(SkeletalMesh->GetSkeleton());
+		UAnimSequence* Sequence = MakeTestSequence(SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton());
 		ASSERT_THAT(IsNotNull(Sequence));
 
 		const FName TestCurveName(TEXT("TestCurve"));
@@ -415,7 +416,7 @@ TEST_CLASS(FUAFAnimNodeEvalCQTests, "Animation.UAF.AnimNode")
 
 		USkeletalMesh* SkeletalMesh = LoadTestSkeletalMesh();
 		ASSERT_THAT(IsNotNull(SkeletalMesh));
-		UAnimSequence* Sequence = MakeTestSequence(SkeletalMesh->GetSkeleton());
+		UAnimSequence* Sequence = MakeTestSequence(SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton());
 		ASSERT_THAT(IsNotNull(Sequence));
 
 		const FName TestCurveName(TEXT("TestCurve"));
@@ -455,8 +456,9 @@ TEST_CLASS(FUAFAnimNodeEvalCQTests, "Animation.UAF.AnimNode")
 
 		USkeletalMesh* SkeletalMesh = LoadTestSkeletalMesh();
 		ASSERT_THAT(IsNotNull(SkeletalMesh));
-		UAnimSequence* BaseSequence = MakeTestSequence(SkeletalMesh->GetSkeleton());
-		UAnimSequence* LayerSequence = MakeTestSequence(SkeletalMesh->GetSkeleton());
+		FSkeletalMeshEngineData& EngineData = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
+		UAnimSequence* BaseSequence = MakeTestSequence(EngineData.GetSkeleton());
+		UAnimSequence* LayerSequence = MakeTestSequence(EngineData.GetSkeleton());
 		ASSERT_THAT(IsNotNull(BaseSequence));
 		ASSERT_THAT(IsNotNull(LayerSequence));
 
@@ -493,7 +495,7 @@ TEST_CLASS(FUAFAnimNodeEvalCQTests, "Animation.UAF.AnimNode")
 		using namespace UE::UAF::Tests::AnimNodeEval;
 
 		USkeletalMesh* SkeletalMesh = LoadTestSkeletalMesh();
-		UAnimSequence* Sequence = SkeletalMesh != nullptr ? MakeTestSequence(SkeletalMesh->GetSkeleton()) : nullptr;
+		UAnimSequence* Sequence = SkeletalMesh != nullptr ? MakeTestSequence(SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()) : nullptr;
 		if (Sequence == nullptr)
 		{
 			return TEXT("Test mesh or sequence creation failed");

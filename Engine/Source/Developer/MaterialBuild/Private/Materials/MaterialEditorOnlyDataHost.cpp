@@ -4,6 +4,7 @@
 #include "Materials/IMaterialEditorOnlyDataHost.h"
 
 #include "Materials/Material.h"
+#include "Materials/MaterialEditorBuildData.h"
 #include "Materials/MaterialEditorOnlyData.h"
 #include "Materials/MaterialFunction.h"
 #include "Materials/MaterialFunctionEditorOnlyData.h"
@@ -92,6 +93,11 @@ static struct FMaterialEditorOnlyDataHost final : IMaterialEditorOnlyDataHost
 	virtual TConstArrayView<TObjectPtr<UMaterialExpression>> GetMaterialFunctionExpressions(const UMaterialFunctionEditorOnlyData& EditorOnlyData) override
 	{
 		return EditorOnlyData.ExpressionCollection.Expressions;
+	}
+
+	virtual void GatherCustomOutputExpressions(const UMaterial& Owner, TArray<UMaterialExpressionCustomOutput*>& OutCustomOutputs) override
+	{
+		Owner.GetPartial<FMaterialBuildData>().GetAllCustomOutputExpressions(OutCustomOutputs);
 	}
 } GMaterialEditorOnlyDataHost;
 

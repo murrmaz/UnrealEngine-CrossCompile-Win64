@@ -13,6 +13,7 @@
 #include "Materials/MaterialBuildData.h"
 #include "Materials/MaterialFunction.h"
 #include "Materials/MaterialFunctionInstance.h"
+#include "Materials/MaterialFunctionInterfaceEditorFunctions.h"
 #include "Materials/MaterialInstanceBuildData.h"
 #include "Materials/MaterialInstanceConstant.h"
 #include "Materials/MaterialFunctionMaterialLayerBlend.h"
@@ -71,7 +72,7 @@ UMaterialExpressionMaterialFunctionCall* AddMaterialFunction(bool IsBlend, int I
 	Expression->FunctionParameterInfo.Association = (IsBlend ? EMaterialParameterAssociation::BlendParameter : EMaterialParameterAssociation::LayerParameter);
 	Expression->FunctionParameterInfo.Index = InIndex;
 
-	InAddedFunction->GetInputsAndOutputs(Expression->FunctionInputs, Expression->FunctionOutputs);
+	InAddedFunction->GetPartial<FMaterialFunctionInterfaceEditorFunctions>().GetInputsAndOutputs(Expression->FunctionInputs, Expression->FunctionOutputs);
 	for (FFunctionExpressionOutput& FunctionOutput : Expression->FunctionOutputs)
 	{
 		Expression->Outputs.Add(FunctionOutput.Output);

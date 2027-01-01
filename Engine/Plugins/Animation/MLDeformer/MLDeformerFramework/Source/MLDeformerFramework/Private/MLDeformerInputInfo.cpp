@@ -9,6 +9,7 @@
 #include "Animation/Skeleton.h"
 #include "ReferenceSkeleton.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "UObject/AssetRegistryTagsContext.h"
 
@@ -179,7 +180,7 @@ void UMLDeformerInputInfo::BuildCurveList(USkeletalMesh* InSkeletalMesh, TArray<
 	if (InSkeletalMesh)
 	{
 		// Collect all curves on the skeleton.
-		const USkeleton* Skeleton = InSkeletalMesh->GetSkeleton();
+		const USkeleton* Skeleton = InSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 		if (Skeleton)
 		{
 			TArray<FName> SkeletonCurveNames;

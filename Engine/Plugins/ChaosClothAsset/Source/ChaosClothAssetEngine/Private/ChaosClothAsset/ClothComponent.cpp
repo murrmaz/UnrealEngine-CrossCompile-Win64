@@ -11,11 +11,14 @@
 #include "Chaos/CollectionPropertyFacade.h"
 #include "GeometryCollection/ManagedArrayCollection.h"
 #include "PSOPrecache.h"
-#include "Rendering/SkeletalMeshModel.h"
 #include "Rendering/SkeletalMeshRenderData.h"
 #include "SkeletalRenderPublic.h"
 #include "PhysicsEngine/PhysicsAsset.h"
 #include "Stats/Stats.h"
+
+#if WITH_EDITOR
+#include "Rendering/SkeletalMeshModel.h"
+#endif
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(ClothComponent)
 

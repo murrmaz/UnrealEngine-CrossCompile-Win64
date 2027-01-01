@@ -12,6 +12,8 @@
 #include "Engine/SkinnedAssetCommon.h"
 #include "EditorFramework/AssetImportData.h"
 #include "MeshUtilities.h"
+#include "SkeletalMeshEngineData.h"
+#include "SkinnedMeshComponentScopes.h"
 
 #include "IAssetTools.h"
 #include "AssetToolsModule.h"
@@ -110,11 +112,11 @@ bool FSkinWeightsUtilities::ImportAlternateSkinWeight(USkeletalMesh* SkeletalMes
 	const bool bInterchangeCanImportSourceData = InterchangeManager.CanTranslateSourceData(SourceData);
 	if (bInterchangeCanImportSourceData)
 	{
-		UInterchangeAssetImportData* SelectedInterchangeAssetImportData = Cast<UInterchangeAssetImportData>(SkeletalMesh->GetAssetImportData());
+		UInterchangeAssetImportData* SelectedInterchangeAssetImportData = Cast<UInterchangeAssetImportData>(SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetAssetImportData());
 		if (!SelectedInterchangeAssetImportData)
 		{
 			//Try to convert the asset import data
-			InterchangeManager.ConvertImportData(SkeletalMesh->GetAssetImportData(), UInterchangeAssetImportData::StaticClass(), reinterpret_cast<UObject**>(&SelectedInterchangeAssetImportData));
+			InterchangeManager.ConvertImportData(SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetAssetImportData(), UInterchangeAssetImportData::StaticClass(), reinterpret_cast<UObject**>(&SelectedInterchangeAssetImportData));
 		}
 
 		UE::Interchange::FScopedSourceData ScopedSourceData(AbsoluteFilePath);
@@ -166,11 +168,11 @@ bool FSkinWeightsUtilities::ImportAlternateSkinWeight(USkeletalMesh* SkeletalMes
 	}
 	else if(FileExtension.Equals(TEXT("fbx"), ESearchCase::IgnoreCase))
 	{
-		UFbxSkeletalMeshImportData* OriginalSkeletalMeshImportData = Cast<UFbxSkeletalMeshImportData>(SkeletalMesh->GetAssetImportData());
+		UFbxSkeletalMeshImportData* OriginalSkeletalMeshImportData = Cast<UFbxSkeletalMeshImportData>(SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetAssetImportData());
 		if (!OriginalSkeletalMeshImportData)
 		{
 			//Convert the data if its Interchange import data
-			if (UInterchangeAssetImportData* InterchangeAssetImportData = Cast<UInterchangeAssetImportData>(SkeletalMesh->GetAssetImportData()))
+			if (UInterchangeAssetImportData* InterchangeAssetImportData = Cast<UInterchangeAssetImportData>(SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetAssetImportData()))
 			{
 				InterchangeManager.ConvertImportData(InterchangeAssetImportData, UFbxSkeletalMeshImportData::StaticClass(), reinterpret_cast<UObject**>(&OriginalSkeletalMeshImportData));
 			}
@@ -260,7 +262,7 @@ bool FSkinWeightsUtilities::ImportAlternateSkinWeight(USkeletalMesh* SkeletalMes
 	}
 
 	USkeletalMesh* TmpSkeletalMesh = Cast<USkeletalMesh>(ImportedObject);
-	if (TmpSkeletalMesh == nullptr || TmpSkeletalMesh->GetSkeleton() == nullptr)
+	if (TmpSkeletalMesh == nullptr || TmpSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() == nullptr)
 	{
 		UE_LOGF(LogSkinWeightsUtilities, Error, "Failed to import Skin Weight Profile from provided file (%ls).", *Path);
 		DeletePathAssets();
@@ -486,7 +488,7 @@ FString FSkinWeightsUtilities::PickSkinWeightPath(int32 LODIndex, USkeletalMesh*
 	FString PickedFileName("");
 	
 	bool bUseInterchangeFramework = UInterchangeManager::IsInterchangeImportEnabled();
-	const UInterchangeAssetImportData* SelectedInterchangeAssetImportData = Cast<UInterchangeAssetImportData>(SkeletalMesh->GetAssetImportData());
+	const UInterchangeAssetImportData* SelectedInterchangeAssetImportData = Cast<UInterchangeAssetImportData>(SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetAssetImportData());
 
 	if (bUseInterchangeFramework && SelectedInterchangeAssetImportData)
 	{
@@ -545,7 +547,7 @@ FString FSkinWeightsUtilities::PickSkinWeightPath(int32 LODIndex, USkeletalMesh*
 		if (DesktopPlatform)
 		{
 			// Try and retrieve the path containing the original skeletal mesh source data, and set it as default path for the file dialog
-			UFbxSkeletalMeshImportData* ImportData = SkeletalMesh ? Cast<UFbxSkeletalMeshImportData>(SkeletalMesh->GetAssetImportData()) : nullptr;
+			UFbxSkeletalMeshImportData* ImportData = SkeletalMesh ? Cast<UFbxSkeletalMeshImportData>(SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetAssetImportData()) : nullptr;
 			FString DefaultPath;
 			FString TempString;
 			if (ImportData)

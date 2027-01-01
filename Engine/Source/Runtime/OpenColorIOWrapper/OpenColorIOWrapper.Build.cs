@@ -11,7 +11,7 @@ namespace UnrealBuildTool.Rules
 
 			PrivateIncludePathModuleNames.AddRange(new string[]
 			{
-				"Engine", // for TextureDefines.h
+				"RenderAssets", // for TextureDefines.h
 			});
 
 			PublicDependencyModuleNames.AddRange(new string[]

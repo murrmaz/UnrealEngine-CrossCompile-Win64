@@ -5,6 +5,10 @@
 #include "Engine/MeshNaniteSettings.h"
 #include "HAL/IConsoleManager.h"
 
+#if WITH_EDITOR
+#include "Rendering/NaniteResourceData.h"
+#endif
+
 namespace Nanite
 {
 
@@ -48,5 +52,20 @@ void InheritAssemblySettings(FMeshNaniteSettings& PartMeshSettings, const FMeshN
 	PartMeshSettings.bVoxelNDF				= AssemblyMeshSettings.bVoxelNDF;
 	PartMeshSettings.bVoxelOpacity			= AssemblyMeshSettings.bVoxelOpacity;
 }
+
+#if WITH_EDITOR
+void DropBulkData(FResources& Resources)
+{
+	if (!Resources.HasStreamingData())
+	{
+		return;
+	}
+
+	if (Resources.ResourceFlags & NANITE_RESOURCE_FLAG_STREAMING_DATA_IN_DDC)
+	{
+		Resources.StreamablePages.RemoveBulkData();
+	}
+}
+#endif
 
 }

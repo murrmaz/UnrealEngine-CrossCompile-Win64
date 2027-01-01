@@ -16,6 +16,7 @@
 #include "Animation/AnimSequence.h"
 #include "Animation/Skeleton.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(TrajectoryExportOperation)
 
@@ -233,7 +234,7 @@ void UTrajectoryExportOperation::GenerateAssets(const FTrajectoryExportContext& 
 	
 	if (!bIsSkeletonValid && bIsSkeletalMeshValid)
 	{
-		Skeleton = SkeletalMesh->GetSkeleton();
+		Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	}
 	else if (!bIsSkeletalMeshValid && bIsSkeletonValid)
 	{

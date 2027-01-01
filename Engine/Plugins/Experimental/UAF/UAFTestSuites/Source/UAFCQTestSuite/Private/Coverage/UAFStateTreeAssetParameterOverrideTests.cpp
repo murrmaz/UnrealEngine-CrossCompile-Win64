@@ -26,6 +26,7 @@
 #include "Factories/Factory.h"
 #include "ObjectTools.h"
 #include "Param/ParamType.h"
+#include "SkeletalMeshEngineData.h"
 #include "StateTree.h"
 #include "StateTreeEditorData.h"
 #include "StateTreeState.h"
@@ -315,7 +316,7 @@ TEST_CLASS(FUAFStateTreeAssetParameterOverrideTests, "Animation.UAF.StateTree.As
 
 		USkeletalMesh* Mesh = LoadCube();
 		ASSERT_THAT(IsNotNull(Mesh));
-		UAnimSequence* Sequence = MakeMarkerSequence(Mesh->GetSkeleton(), 1.0f, 1.0f, true);
+		UAnimSequence* Sequence = MakeMarkerSequence(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), 1.0f, 1.0f, true);
 
 		FOverrideStateTree Tree = MakeStateTree(nullptr, TEXT("ST_CovOverrideStateTree"));
 		ASSERT_THAT(IsTrue(Tree.IsValid()));
@@ -339,7 +340,7 @@ TEST_CLASS(FUAFStateTreeAssetParameterOverrideTests, "Animation.UAF.StateTree.As
 
 		USkeletalMesh* Mesh = LoadCube();
 		ASSERT_THAT(IsNotNull(Mesh));
-		UAnimSequence* Sequence = MakeMarkerSequence(Mesh->GetSkeleton(), 1.0f, 1.0f, true);
+		UAnimSequence* Sequence = MakeMarkerSequence(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), 1.0f, 1.0f, true);
 		UE::UAF::UUAFAnimTree* AnimTree = MakeAnimTree(Sequence);
 		ASSERT_THAT(IsNotNull(AnimTree));
 
@@ -371,7 +372,7 @@ TEST_CLASS(FUAFStateTreeAssetParameterOverrideTests, "Animation.UAF.StateTree.As
 
 		USkeletalMesh* Mesh = LoadCube();
 		ASSERT_THAT(IsNotNull(Mesh));
-		UAnimSequence* Sequence = MakeMarkerSequence(Mesh->GetSkeleton(), 1.0f, 1.0f, true);
+		UAnimSequence* Sequence = MakeMarkerSequence(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), 1.0f, 1.0f, true);
 		UE::UAF::UUAFAnimTree* AnimTree = MakeAnimTree(Sequence);
 		ASSERT_THAT(IsNotNull(AnimTree));
 

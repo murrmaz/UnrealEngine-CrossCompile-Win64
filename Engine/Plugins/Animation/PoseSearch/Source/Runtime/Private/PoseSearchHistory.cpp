@@ -18,6 +18,7 @@
 #include "PoseSearch/PoseSearchDatabase.h"
 #include "PoseSearch/PoseSearchDefines.h"
 #include "PoseSearch/PoseSearchResult.h"
+#include "SkeletalMeshEngineData.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(PoseSearchHistory)
 
@@ -366,7 +367,7 @@ FSKMCComponentSpacePoseProvider::FSKMCComponentSpacePoseProvider(const USkeletal
 		USkeletalMesh* SkeletalMeshAsset = SkeletalMeshComponent->GetSkeletalMeshAsset();
 		if (ensure(SkeletalMeshAsset))
 		{
-			Skeleton = SkeletalMeshAsset->GetSkeleton();
+			Skeleton = SkeletalMeshAsset->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 			if (ensure(Skeleton))
 			{
 				const FSkeletonToMeshLinkup& SkeletonToMeshLinkupTable = Skeleton->FindOrAddMeshLinkupData(SkeletalMeshAsset);

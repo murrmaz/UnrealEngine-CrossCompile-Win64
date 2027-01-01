@@ -248,10 +248,6 @@
 
 	#include "ShaderPipelineCache.h"
 
-#if !(UE_BUILD_SHIPPING || UE_BUILD_TEST)
-	#include "ProfileVisualizerModule.h"
-#endif
-
 #if WITH_AUTOMATION_WORKER
 	#include "IAutomationWorkerModule.h"
 #endif

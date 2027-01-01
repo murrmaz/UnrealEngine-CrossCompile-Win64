@@ -33,6 +33,7 @@
 #include "PhysicsEngine/SkeletalBodySetup.h"
 #include "Preferences/PersonaOptions.h"
 #include "PropertyEditorModule.h"
+#include "SkeletalMeshEngineData.h"
 #include "SkeletonTreePhysicsControlBodyItem.h"
 #include "SkeletonTreePhysicsControlShapeItem.h"
 #include "SkeletonTreeSelection.h"
@@ -78,7 +79,7 @@ void FPhysicsControlAssetEditor::InitAssetEditor(
 	}
 
 	USkeletalMesh* SkeletalMesh = InPhysicsControlAsset->GetPreviewMesh();
-	USkeleton* Skeleton = SkeletalMesh ? SkeletalMesh->GetSkeleton() : nullptr;
+	USkeleton* Skeleton = SkeletalMesh ? SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr;
 
 	// Create Persona toolkit
 	FPersonaToolkitArgs PersonaToolkitArgs;
@@ -111,7 +112,7 @@ void FPhysicsControlAssetEditor::InitAssetEditor(
 
 		if (SkeletalMesh)
 		{
-			if (UPhysicsAsset* PhysicsAsset = SkeletalMesh->GetPhysicsAsset())
+			if (UPhysicsAsset* PhysicsAsset = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetPhysicsAsset())
 			{
 				SkeletonTreeArgs.Builder = SkeletonTreeBuilder = 
 					MakeShared<FPhysicsControlAssetEditorSkeletonTreeBuilder>(PhysicsAsset);

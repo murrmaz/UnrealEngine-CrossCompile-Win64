@@ -18,6 +18,7 @@
 #include "PersonaPreviewSceneDescription.h"
 #include "PersonaUtils.h"
 #include "ScopedTransaction.h"
+#include "SkeletalMeshEngineData.h"
 #include "UICommandList_Pinnable.h"
 #include "Animation/AnimBlueprint.h"
 #include "Animation/PreviewCollectionInterface.h"
@@ -208,7 +209,7 @@ void FAnimationEditorPreviewScene::SetPreviewMesh(USkeletalMesh* NewPreviewMesh,
 	{
 		const USkeleton& Skeleton = GetEditableSkeleton()->GetSkeleton();
 		const bool bSkipSkeletonCompatibility = PersonaToolkit.IsValid() && PersonaToolkit.Pin()->CanPreviewMeshUseDifferentSkeleton(); 
-		if (NewPreviewMesh->GetSkeleton() && (bSkipSkeletonCompatibility || Skeleton.IsCompatibleForEditor(NewPreviewMesh->GetSkeleton())))
+		if (NewPreviewMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() && (bSkipSkeletonCompatibility || Skeleton.IsCompatibleForEditor(NewPreviewMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())))
 		{
 			SetPreviewMeshInternal(NewPreviewMesh);
 		}	
@@ -512,7 +513,7 @@ void FAnimationEditorPreviewScene::AddPreviewAttachedObjects()
 
 		if ( Mesh )
 		{
-			FPreviewAssetAttachContainer& PreviewAssetAttachContainer = Mesh->GetPreviewAttachedAssetContainer();
+			FPreviewAssetAttachContainer& PreviewAssetAttachContainer = Mesh->GetPartial<FSkeletalMeshEngineData>().GetPreviewAttachedAssetContainer();
 			for(int32 Index = 0; Index < PreviewAssetAttachContainer.Num(); Index++)
 			{
 				FPreviewAttachedObjectPair& PreviewAttachedObject = PreviewAssetAttachContainer[Index];
@@ -630,7 +631,7 @@ void FAnimationEditorPreviewScene::RemoveAttachedComponent( bool bRemovePreviewA
 
 		if ( USkeletalMesh* PreviewMesh = PersonaToolkit.Pin()->GetMesh() )
 		{
-			for(auto Iter = PreviewMesh->GetPreviewAttachedAssetContainer().CreateConstIterator(); Iter; ++Iter)
+			for(auto Iter = PreviewMesh->GetPartial<FSkeletalMeshEngineData>().GetPreviewAttachedAssetContainer().CreateConstIterator(); Iter; ++Iter)
 			{
 				PreviewAttachedObjects.FindOrAdd(Iter->GetAttachedObject()).Add(Iter->AttachedTo);
 			}

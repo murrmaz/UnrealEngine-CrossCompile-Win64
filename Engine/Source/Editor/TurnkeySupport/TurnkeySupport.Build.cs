@@ -35,6 +35,7 @@ public class TurnkeySupport : ModuleRules
 		PrivateIncludePathModuleNames.AddRange(
 			new string[] {
 				"DerivedDataCache",
+				"LauncherPlatform",
 			}
 		);
 

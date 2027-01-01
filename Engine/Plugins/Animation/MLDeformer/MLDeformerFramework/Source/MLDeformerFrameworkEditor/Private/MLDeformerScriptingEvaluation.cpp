@@ -28,6 +28,7 @@
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
+#include "SkeletalMeshEngineData.h"
 #include "UObject/StrongObjectPtr.h"
 
 namespace UE::MLDeformer
@@ -100,7 +101,7 @@ FString UMLDeformerScriptingSubsystem::StartEvaluation(UMLDeformerAsset* Asset, 
 		return RejectEvaluation(TEXT("InputsMissing"), TEXT("animation and output_file are required."));
 	}
 	UAnimSequence* Animation = LoadObject<UAnimSequence>(nullptr, *AnimationPath);
-	if (!Animation || Animation->GetSkeleton() != SkeletalMesh->GetSkeleton())
+	if (!Animation || Animation->GetSkeleton() != SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())
 	{
 		return RejectEvaluation(TEXT("IncompatibleAnimation"), TEXT("The animation must use the model skeleton."));
 	}

@@ -47,13 +47,13 @@ bool FAnimNodePoseDriverStrippedSourceBoneTest::RunTest(const FString& Parameter
 	PoseDriver.SourceBones = { FBoneReference(PresentBoneName), FBoneReference(StrippedBoneName) };
 	for (FBoneReference& SourceBone : PoseDriver.SourceBones)
 	{
-		SourceBone.Initialize(BoneContainer);
+		BoneContainer.InitializeBoneReference(SourceBone);
 	}
 
 	// Confirm the setup that triggers the crash: the stripped bone is in the skeleton but not in the compact pose
-	TestTrue(TEXT("Present bone is valid to evaluate"), PoseDriver.SourceBones[0].IsValidToEvaluate(BoneContainer));
+	TestTrue(TEXT("Present bone is valid to evaluate"), BoneContainer.ContainsBoneReference(PoseDriver.SourceBones[0]));
 	TestTrue(TEXT("Stripped bone has a valid setup"), PoseDriver.SourceBones[1].HasValidSetup());
-	TestFalse(TEXT("Stripped bone is not valid to evaluate"), PoseDriver.SourceBones[1].IsValidToEvaluate(BoneContainer));
+	TestFalse(TEXT("Stripped bone is not valid to evaluate"), BoneContainer.ContainsBoneReference(PoseDriver.SourceBones[1]));
 
 	FPoseDriverTarget PoseTarget;
 	PoseTarget.BoneTransforms.SetNum(2);

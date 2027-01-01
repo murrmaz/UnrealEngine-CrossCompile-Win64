@@ -9,6 +9,7 @@
 #include "Elements/Columns/TypedElementUIColumns.h"
 #include "Elements/Framework/TypedElementSearcher.h"
 #include "Elements/Interfaces/TypedElementDataStorageInterface.h"
+#include "Internationalization/LocKeyFuncs.h"
 
 namespace TedsContentBrowser::Private
 {
@@ -17,6 +18,16 @@ namespace TedsContentBrowser::Private
 	// The most rows BuildPathFromRoot walks up, far deeper than a real folder tree. A corrupt hierarchy can hold a cycle, and TEDS
 	// limits its own walks of a hierarchy for the same reason
 	static constexpr int32 MaxRowTreeDepth = 1024;
+
+	struct FContentSourceRowTree::FChildRowsByName
+	{
+		/** The children of one kind of one location by name, with its case, in the order of GetChildRows */
+		using FNamedChildren = TMap<FString, TArray<RowHandle>, FDefaultSetAllocator, FLocKeyMapFuncs<TArray<RowHandle>>>;
+
+		/** The location children of each location, then the item children of each location */
+		TMap<RowHandle, FNamedChildren> LocationChildren;
+		TMap<RowHandle, FNamedChildren> ItemChildren;
+	};
 
 	FString ReadCellText(const ICoreProvider& Storage, TConstArrayView<TSharedPtr<const FColumnSearcherInterface>> Searchers, RowHandle Row)
 	{
@@ -162,14 +173,23 @@ namespace TedsContentBrowser::Private
 		{
 			return Rows;
 		}
+		FChildRowsByName ChildRows;
+		// One call can take the path keys of many items
+		TSet<RowHandle> AddedRows;
 		for (const FString& Key : Keys)
 		{
-			for (const RowHandle Row : MatchPathKey(Key).Rows)
+			for (const RowHandle Row : MatchPathKey(Key, Keys.Num() > 1 ? &ChildRows : nullptr).Rows)
 			{
 				// An extra item which two locations list has the path of one of them only
-				if (GetItemPathKey(Row).Equals(Key, ESearchCase::CaseSensitive))
+				if (!GetItemPathKey(Row).Equals(Key, ESearchCase::CaseSensitive))
 				{
-					Rows.AddUnique(Row);
+					continue;
+				}
+				bool bIsAdded = false;
+				AddedRows.Add(Row, &bIsAdded);
+				if (!bIsAdded)
+				{
+					Rows.Add(Row);
 				}
 			}
 		}
@@ -200,9 +220,10 @@ namespace TedsContentBrowser::Private
 		{
 			return Locations;
 		}
+		FChildRowsByName ChildRows;
 		for (const FString& Key : Keys)
 		{
-			for (const TPair<RowHandle, RowHandle>& ItemLocation : MatchPathKey(Key).ExtraItemLocations)
+			for (const TPair<RowHandle, RowHandle>& ItemLocation : MatchPathKey(Key, Keys.Num() > 1 ? &ChildRows : nullptr).ExtraItemLocations)
 			{
 				// An item which two locations list keeps the location found first
 				if (!Locations.Contains(ItemLocation.Key))
@@ -214,7 +235,7 @@ namespace TedsContentBrowser::Private
 		return Locations;
 	}
 
-	FContentSourceRowTree::FPathKeyMatch FContentSourceRowTree::MatchPathKey(const FString& Key) const
+	FContentSourceRowTree::FPathKeyMatch FContentSourceRowTree::MatchPathKey(const FString& Key, FChildRowsByName* InOutChildRows) const
 	{
 		FPathKeyMatch Match;
 		bool bIsFolder = false;
@@ -230,16 +251,47 @@ namespace TedsContentBrowser::Private
 			TArray<RowHandle> MatchedChildren;
 			for (const RowHandle Parent : Match.Rows)
 			{
-				for (const RowHandle Child : GetChildRows(Parent))
+				auto AddMatchedChild = [this, &MatchedChildren, &Match, Parent](RowHandle Child)
 				{
-					if (IsNavigableRow(Child) == bIsLocation && GetItemName(Child).Equals(Names[Index], ESearchCase::CaseSensitive))
+					MatchedChildren.AddUnique(Child);
+					// GetChildRows lists the extra items after the children, so a row with no parent in the relation is an extra item
+					if (Storage.GetRelationObject(Hierarchy.NavigationHierarchy, Child) == InvalidRowHandle && !Match.ExtraItemLocations.Contains(Child))
 					{
-						MatchedChildren.AddUnique(Child);
-						// GetChildRows lists the extra items after the children, so a row with no parent in the relation is an extra item
-						if (Storage.GetRelationObject(Hierarchy.NavigationHierarchy, Child) == InvalidRowHandle && !Match.ExtraItemLocations.Contains(Child))
+						Match.ExtraItemLocations.Add(Child, Parent);
+					}
+				};
+				// A walk down one key reads each location once, so it reads the children with no index
+				if (!InOutChildRows)
+				{
+					for (const RowHandle Child : GetChildRows(Parent))
+					{
+						if (IsNavigableRow(Child) == bIsLocation && GetItemName(Child).Equals(Names[Index], ESearchCase::CaseSensitive))
 						{
-							Match.ExtraItemLocations.Add(Child, Parent);
+							AddMatchedChild(Child);
 						}
+					}
+					continue;
+				}
+				// The keys of one call can share a location of many children, such as the items of one menu. Only the children of the kind of
+				// the name get their name read
+				TMap<RowHandle, FChildRowsByName::FNamedChildren>& KindChildren = bIsLocation ? InOutChildRows->LocationChildren : InOutChildRows->ItemChildren;
+				FChildRowsByName::FNamedChildren* ChildrenByName = KindChildren.Find(Parent);
+				if (!ChildrenByName)
+				{
+					ChildrenByName = &KindChildren.Add(Parent);
+					for (const RowHandle Child : GetChildRows(Parent))
+					{
+						if (IsNavigableRow(Child) == bIsLocation)
+						{
+							ChildrenByName->FindOrAdd(GetItemName(Child)).Add(Child);
+						}
+					}
+				}
+				if (const TArray<RowHandle>* NamedChildren = ChildrenByName->Find(Names[Index]))
+				{
+					for (const RowHandle Child : *NamedChildren)
+					{
+						AddMatchedChild(Child);
 					}
 				}
 			}

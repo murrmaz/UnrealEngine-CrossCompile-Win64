@@ -22,14 +22,16 @@
 #include "Engine/SkinnedAssetAsyncCompileUtils.h"
 #include "GeometryCollection/ManagedArrayCollection.h"
 #include "PhysicsEngine/PhysicsAsset.h"
-#include "Rendering/SkeletalMeshModel.h"
 #include "Rendering/SkeletalMeshRenderData.h"
+#include "SkeletalMeshEngineData.h"
 #include "UObject/Package.h"
 #include "UObject/SoftObjectPath.h"
 #include "UObject/FortniteMainBranchObjectVersion.h"
 #include "EngineUtils.h"
 #if WITH_EDITOR
 #include "Interfaces/ITargetPlatformManagerModule.h"
+#include "Rendering/SkeletalMeshModel.h"
+#include "Rendering/SkeletalMeshRenderDataBuild.h"
 #endif
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(ClothAsset)
@@ -488,7 +490,7 @@ void UChaosClothAsset::Build(
 			}
 
 			// Set reference skeleton
-			SetSkeleton(SkeletalMesh ? SkeletalMesh->GetSkeleton() : nullptr);  // For completion only, this is not being used and might mismatch the skeletal mesh's reference skeleton
+			SetSkeleton(SkeletalMesh ? SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr);  // For completion only, this is not being used and might mismatch the skeletal mesh's reference skeleton
 			Super::SetReferenceSkeleton(SkeletalMesh ? &SkeletalMesh->GetRefSkeleton() : nullptr);  // When nullptr is specified a single root bone skeleton is created
 		}
 
@@ -628,7 +630,7 @@ void UChaosClothAsset::CacheDerivedData(FSkinnedAssetCompilationContext* Context
 		return;
 	}
 
-	// FSkeletalMeshRenderData::Cache writes a richer blob than the base's bare Serialize.
+	// UE::SkeletalMeshRenderData::Cache writes a richer blob than the base's bare Serialize.
 	// Use it for both fetch and store so the cloth DDC format stays consistent.
 	SetResourceForRendering(MakeUnique<FSkeletalMeshRenderData>());
 	if (ShouldStripRenderData())
@@ -642,7 +644,7 @@ void UChaosClothAsset::CacheDerivedData(FSkinnedAssetCompilationContext* Context
 
 		// The cloth key needs no built sections; seed it so Cache() can query DDC instead of always rebuilding
 		GetResourceForRendering()->DerivedDataKey = BuildDerivedDataKey(RunningPlatform);
-		GetResourceForRendering()->Cache(RunningPlatform, this, Context);
+		UE::SkeletalMeshRenderData::Cache(*GetResourceForRendering(), RunningPlatform, this, Context);
 	}
 }
 
@@ -676,10 +678,11 @@ void UChaosClothAsset::PrepareMeshModel()
 	UE_LOGF(LogChaosClothAsset, Verbose, "[%ls] PrepareMeshModel: NumLODs=%d.", *GetName(), NumLods);
 }
 
-void UChaosClothAsset::BuildLODModel(FSkeletalMeshRenderData& RenderData, const ITargetPlatform* TargetPlatform, int32 LODIndex)
+bool UChaosClothAsset::BuildLODModel(FSkeletalMeshRenderData& RenderData, const ITargetPlatform* TargetPlatform, int32 LODIndex)
 {
 	check(GetImportedModel() && GetImportedModel()->LODModels.IsValidIndex(LODIndex));
 	FBuilder::BuildLod(GetImportedModel()->LODModels[LODIndex], *this, LODIndex, TargetPlatform);
+	return true;
 }
 
 FString UChaosClothAsset::BuildDerivedDataKey(const ITargetPlatform* TargetPlatform)
@@ -743,7 +746,7 @@ void UChaosClothAsset::UpdateSkeletonFromCollection(bool /*bRebuildModels*/)
 	const FSoftObjectPath& SkeletalMeshPathName = ClothFacade.GetSkeletalMeshSoftObjectPathName();
 	USkeletalMesh* const SkeletalMesh = Cast<USkeletalMesh>(SkeletalMeshPathName.TryLoad());
 
-	SetSkeleton(SkeletalMesh ? SkeletalMesh->GetSkeleton() : nullptr); // For completion only, this is not being used and might mismatch the skeletal mesh's reference skeleton
+	SetSkeleton(SkeletalMesh ? SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr); // For completion only, this is not being used and might mismatch the skeletal mesh's reference skeleton
 	Super::SetReferenceSkeleton(SkeletalMesh ? &SkeletalMesh->GetRefSkeleton() : nullptr);
 }
 

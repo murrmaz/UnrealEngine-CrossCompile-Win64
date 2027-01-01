@@ -542,6 +542,69 @@ TEST_CASE("Drainer - a stop that times out leaves its loop on a member never fre
 	CHECK(Warnings.GetLines().Num() == 2);
 }
 
+TEST_CASE("Drainer - a drain that stepped aside for a bounded drain that then gave up drains again on its timer, with no other wake", "[OnlineTracing][Drainer][Threads]")
+{
+	if (!FPlatformProcess::SupportsMultithreading())
+	{
+		SKIP("This platform runs no other threads.");
+	}
+#if UE_ONLINE_TRACING_TEST_SEAMS
+	// Woken by a span that ended, or by a request with nothing to export, as a requested stats summary makes.
+	for (const bool bSpanEnded : { true, false })
+	{
+		CAPTURE(bSpanEnded);
+		TestUtils::FScopedPoolProvider Provider(DrainAtOnce);
+		FHeldSink Sink;
+		TestUtils::FScopedSnapshotSink SinkRegistration(Provider.GetPool(), Sink);
+		FSpanPool& Pool = Provider.GetPool();
+		FTracingProviderTestAccess::StartDrainer(Provider.Get(), /*bOwnThread*/ false);
+		FTracingDrainer& Drainer = FTracingProviderTestAccess::GetDrainer(Provider.Get());
+		REQUIRE(TickUntil(Drainer, [&Drainer]() { return FTracingDrainerTestAccess::GetNumDrains(Drainer) >= 1; }));
+		EndSpans(1, "Drainer.Held");
+		bool bSteppedAside = false;
+		bool bBoundedDrainRan = true;
+		uint64 DrainsAfterStepAside = 0;
+		{
+			// Its drain holds the drain lock in the sink, so the bounded drain gives up.
+			TestUtils::FJoinedThread Holder([&Pool]() { Pool.Pump(); });
+			ON_SCOPE_EXIT
+			{
+				Pool.SetFaultHook(nullptr);
+				Sink.Release.Notify();
+			};
+			REQUIRE(TestUtils::WaitUntil([&Sink]() { return Sink.bEntered.load(); }));
+			// After the holder's drain took its list; its wake is the one the stepped-aside drain uses.
+			if (bSpanEnded)
+			{
+				EndSpans(1, "Drainer.Woken");
+			}
+			else
+			{
+				Drainer.RequestDrain();
+			}
+			const uint64 DrainsBefore = FTracingDrainerTestAccess::GetNumDrains(Drainer);
+			Pool.SetFaultHook([&Drainer, DrainsBefore, &bSteppedAside](const FSpanPool::EFaultPoint Point, uint32)
+			{
+				if (Point == FSpanPool::EFaultPoint::BeforeDrainLock && !bSteppedAside)
+				{
+					bSteppedAside = TickUntil(Drainer, [&Drainer, DrainsBefore]() { return FTracingDrainerTestAccess::GetNumDrains(Drainer) > DrainsBefore; });
+				}
+			});
+			int32 NumDrained = 0;
+			bBoundedDrainRan = Pool.TryPump(0.05, NumDrained);
+			DrainsAfterStepAside = FTracingDrainerTestAccess::GetNumDrains(Drainer);
+		}
+		REQUIRE(bSteppedAside);
+		CHECK_FALSE(bBoundedDrainRan);
+		CHECK(TickUntil(Drainer, [&Drainer, DrainsAfterStepAside]() { return FTracingDrainerTestAccess::GetNumDrains(Drainer) > DrainsAfterStepAside; }));
+		CHECK(TickUntil(Drainer, [&Sink, bSpanEnded]() { return Sink.NumReceived.load() == (bSpanEnded ? 2 : 1); }));
+		FTracingProviderTestAccess::StopDrainer(Provider.Get());
+	}
+#else
+	SKIP("Only test targets have the fault seam.");
+#endif
+}
+
 TEST_CASE("Drainer - a ticked stop ticks its loop until the loop's shutdown completes, however short its wait bound", "[OnlineTracing][Drainer]")
 {
 	TestUtils::FScopedWarningCapture Warnings;

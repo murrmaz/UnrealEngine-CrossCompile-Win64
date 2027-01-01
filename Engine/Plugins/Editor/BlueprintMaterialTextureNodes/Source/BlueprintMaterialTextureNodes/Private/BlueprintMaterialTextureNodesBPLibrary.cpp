@@ -161,7 +161,11 @@ TArray<FLinearColor> UBlueprintMaterialTextureNodesBPLibrary::RenderTarget_Sampl
 
 			if (!ishdr)
 			{
-				RTResource->ReadPixels(OutLDR, ReadPixelFlags, Rect);
+				if (!RTResource->ReadPixels(OutLDR, ReadPixelFlags, Rect))
+				{
+					FMessageLog("Blueprint").Warning(LOCTEXT("RenderTarget_SampleRectangle_ReadFailed", "RenderTarget_SampleRectangle_EditorOnly: Reading the render target failed. If its size was changed, call UpdateResource first."));
+					return { FLinearColor(0, 0, 0, 0) };
+				}
 				for (auto i : OutLDR)
 				{
 					OutVals.Add(FLinearColor(float(i.R), float(i.G), float(i.B), float(i.A)) / 255.0f);
@@ -169,7 +173,11 @@ TArray<FLinearColor> UBlueprintMaterialTextureNodesBPLibrary::RenderTarget_Sampl
 			}
 			else
 			{
-				RTResource->ReadLinearColorPixels(OutHDR, ReadPixelFlags, Rect);
+				if (!RTResource->ReadLinearColorPixels(OutHDR, ReadPixelFlags, Rect))
+				{
+					FMessageLog("Blueprint").Warning(LOCTEXT("RenderTarget_SampleRectangle_ReadFailed", "RenderTarget_SampleRectangle_EditorOnly: Reading the render target failed. If its size was changed, call UpdateResource first."));
+					return { FLinearColor(0, 0, 0, 0) };
+				}
 				return OutHDR;
 			}
 
@@ -221,7 +229,11 @@ FLinearColor UBlueprintMaterialTextureNodesBPLibrary::RenderTarget_SampleUV_Edit
 
 			if (!ishdr)
 			{
-				RTResource->ReadPixels(OutLDR, ReadPixelFlags, Rect);
+				if (!RTResource->ReadPixels(OutLDR, ReadPixelFlags, Rect))
+				{
+					FMessageLog("Blueprint").Warning(LOCTEXT("RenderTarget_SampleUV_ReadFailed", "RenderTarget_SampleUV_EditorOnly: Reading the render target failed. If its size was changed, call UpdateResource first."));
+					return FLinearColor(0, 0, 0, 0);
+				}
 				for (auto i : OutLDR)
 				{
 					OutVals.Add(FLinearColor(float(i.R), float(i.G), float(i.B), float(i.A)) / 255.0f);
@@ -229,7 +241,11 @@ FLinearColor UBlueprintMaterialTextureNodesBPLibrary::RenderTarget_SampleUV_Edit
 			}
 			else
 			{
-				RTResource->ReadLinearColorPixels(OutHDR, ReadPixelFlags, Rect);
+				if (!RTResource->ReadLinearColorPixels(OutHDR, ReadPixelFlags, Rect))
+				{
+					FMessageLog("Blueprint").Warning(LOCTEXT("RenderTarget_SampleUV_ReadFailed", "RenderTarget_SampleUV_EditorOnly: Reading the render target failed. If its size was changed, call UpdateResource first."));
+					return FLinearColor(0, 0, 0, 0);
+				}
 				return OutHDR[0];
 			}
 

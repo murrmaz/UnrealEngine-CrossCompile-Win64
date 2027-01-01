@@ -28,7 +28,7 @@ static class UhtClassGeneratorPackage
 			bool wrapPackage = sharedTypes != null && AreAllScoped(sharedTypes);
 			if (wrapPackage)
 			{
-				AppendIfAnyTypeScope(builder, sharedTypes!);
+				builder.AppendIfAnyScope(new UhtUsedDefineScopes<UhtType>(sharedTypes!));
 			}
 
 			// Entire loop body is #if/#else/#endif
@@ -226,7 +226,7 @@ static class UhtClassGeneratorPackage
 			{
 				if (wrapRegistration)
 				{
-					AppendIfAnyTypeScope(builder, sharedTypes!);
+					builder.AppendIfAnyScope(new UhtUsedDefineScopes<UhtType>(sharedTypes!));
 				}
 				builder.Append($"static FRegisterCompiledInInfo {name}_{combinedHash}{{\r\n\tTEXT(\"{package.EngineName}\"),\r\n");
 				if (package.IsSharedScriptPackage)
@@ -288,7 +288,7 @@ static class UhtClassGeneratorPackage
 				{
 					List<UhtType> allSharedTypes = [.. sharedPackages.SelectMany(RegisteredTypes)];
 					bool wrapSharedArray = AreAllScoped(allSharedTypes);
-					string sharedPackagesIf = wrapSharedArray ? AppendIfAnyTypeScope(new StringBuilder(), allSharedTypes).ToString() : String.Empty;
+					string sharedPackagesIf = wrapSharedArray ? new StringBuilder().AppendIfAnyScope(new UhtUsedDefineScopes<UhtType>(allSharedTypes)).ToString() : String.Empty;
 					builder.Append(sharedPackagesIf);
 					builder.AppendLine($"static UPackage* const Z_SharedPackages_{module.ShortName}[] = {{");
 					foreach (UhtPackage package in sharedPackages)
@@ -298,7 +298,7 @@ static class UhtClassGeneratorPackage
 						bool scopePackage = sharedPackages.Count > 1 && AreAllScoped(packageTypes);
 						if (scopePackage)
 						{
-							AppendIfAnyTypeScope(builder, packageTypes);
+							builder.AppendIfAnyScope(new UhtUsedDefineScopes<UhtType>(packageTypes));
 						}
 						builder.AppendLine($"\t{linker.ConstInitSingletonRef(package)}, ");
 						if (scopePackage)
@@ -355,21 +355,6 @@ static class UhtClassGeneratorPackage
 	private static bool AreAllScoped(IReadOnlyCollection<UhtType> types)
 	{
 		return types.Count != 0 && types.All(x => x.DefineScope != UhtDefineScope.None);
-	}
-
-	/// <summary>
-	/// Append an #if line that is true when one of the types is compiled. Each type's whole scope is one term, so a type
-	/// under WITH_EDITOR and WITH_TESTS gives (WITH_EDITOR &amp;&amp; WITH_TESTS), not either of them alone.
-	/// </summary>
-	private static StringBuilder AppendIfAnyTypeScope(StringBuilder builder, IEnumerable<UhtType> types)
-	{
-		builder.Append("#if ");
-		UhtFirstCheck firstCheck = new();
-		foreach (UhtDefineScope defineScope in types.Select(x => x.DefineScope).Distinct())
-		{
-			builder.Append($"{(firstCheck.CheckNotFirst() ? " || " : null)}({defineScope.Expression})");
-		}
-		return builder.Append("\r\n");
 	}
 
 	/// <summary>

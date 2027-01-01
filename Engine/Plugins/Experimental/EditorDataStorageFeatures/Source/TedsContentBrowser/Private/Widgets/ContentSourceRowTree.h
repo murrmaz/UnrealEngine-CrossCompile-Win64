@@ -119,7 +119,13 @@ namespace TedsContentBrowser::Private
 			TMap<UE::Editor::DataStorage::RowHandle, UE::Editor::DataStorage::RowHandle> ExtraItemLocations;
 		};
 
-		/** Returns the rows which the names of Key match, each a folder or an item as Key says, with their case */
-		FPathKeyMatch MatchPathKey(const FString& Key) const;
+		/** The children of each location which the walks of one call listed, by name */
+		struct FChildRowsByName;
+
+		/**
+		 * Returns the rows which the names of Key match, each a folder or an item as Key says, with their case. InOutChildRows, when set,
+		 * keeps the children of each location of the walk, so the walks of the other keys of one call list each location once
+		 */
+		FPathKeyMatch MatchPathKey(const FString& Key, FChildRowsByName* InOutChildRows) const;
 	};
 }

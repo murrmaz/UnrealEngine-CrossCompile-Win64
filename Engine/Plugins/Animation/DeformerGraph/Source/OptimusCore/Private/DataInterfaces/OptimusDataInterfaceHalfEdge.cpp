@@ -35,7 +35,7 @@ public:
 		TResourceArray<int32> VertexToEdgeData;
 		TResourceArray<int32> EdgeToTwinEdgeData;
 
-		SkeletalMeshHalfEdgeUtility::BuildHalfEdgeBuffers(InLodRenderData, VertexToEdgeData, EdgeToTwinEdgeData);	
+		SkeletalMeshHalfEdgeUtility::BuildHalfEdgeBuffers(*InLodRenderData.MultiSizeIndexContainer.GetIndexBuffer(), InLodRenderData.StaticVertexBuffers.PositionVertexBuffer, VertexToEdgeData, EdgeToTwinEdgeData);
 		
 		FRDGBuffer* VertexToEdgeBuffer = GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(sizeof(uint32), VertexToEdgeData.Num()), TEXT("Optimus.VertexToEdge"));
 		GraphBuilder.QueueBufferUpload(VertexToEdgeBuffer, VertexToEdgeData.GetData(), VertexToEdgeData.Num() * sizeof(int32));

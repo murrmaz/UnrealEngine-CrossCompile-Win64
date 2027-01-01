@@ -41,6 +41,7 @@ namespace UnrealBuildTool.Rules
 				new string[]
 				{
 					"DeveloperSettings",
+					"GeometryCore",
 					"ImageCore",
 					"ImageWrapper",
 					"InterchangeCommonParser",

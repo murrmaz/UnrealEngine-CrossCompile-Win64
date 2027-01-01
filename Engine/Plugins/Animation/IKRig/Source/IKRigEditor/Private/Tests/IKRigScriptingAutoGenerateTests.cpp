@@ -5,6 +5,7 @@
 
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
+#include "SkeletalMeshEngineData.h"
 #include "UObject/Package.h"
 #include "UObject/StrongObjectPtr.h"
 
@@ -65,7 +66,7 @@ namespace UE::IKRigEditor::Tests::AutoGenerate
 					Modifier.Add(FMeshBoneInfo(BoneNames[BoneIndex], BoneNames[BoneIndex].ToString(), ParentIndices[BoneIndex]), Offset);
 				}
 			}
-			Mesh->SetSkeleton(Skeleton.Get());
+			Mesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton.Get());
 			Skeleton->MergeAllBonesToBoneTree(Mesh.Get(), false);
 		}
 	};

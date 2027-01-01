@@ -23,10 +23,13 @@
 #include "NearestNeighborModelVizSettings.h"
 #include "NearestNeighborOptimizedNetwork.h"
 #include "Rendering/MorphTargetVertexInfoBuffers.h"
-#include "Rendering/SkeletalMeshModel.h"
 #include "ShaderCore.h"
 #include "SkeletalMeshAttributes.h"
 #include "UObject/AssetRegistryTagsContext.h"
+
+#if WITH_EDITOR
+#include "Rendering/SkeletalMeshModel.h"
+#endif
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(NearestNeighborModel)
 

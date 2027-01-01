@@ -5,6 +5,7 @@
 #include "Animation/Skeleton.h"
 #include "AssetRegistry/AssetData.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "TrackRecorders/MovieSceneAnimationTrackRecorderSettings.h"
 #include "TakesUtils.h"
 #include "TakeMetaData.h"
@@ -172,7 +173,7 @@ UAnimSequence* UMovieSceneAnimationTrackRecorder::CreateAnimationAssetAndSequenc
 	}
 
 	USkeletalMesh* const SkeletalMesh = StrongSkeletalMeshComponent->GetSkeletalMeshAsset();
-	USkeleton* const Skeleton = SkeletalMesh ? SkeletalMesh->GetSkeleton() : nullptr;
+	USkeleton* const Skeleton = SkeletalMesh ? SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr;
 
 	// The Anim Sequence asset will have a specific skeleton assigned to it. Early-out if that skeleton is invalid. 
 	if (!Skeleton)
@@ -861,7 +862,7 @@ void UMovieSceneAnimationTrackRecorder::StartSectionRecording(FFrameNumber InSta
 	SectionRecording.Recorder->BeginRecording();
 
 	USkeletalMesh* const SkelMesh = SkeletalMeshComponent->GetSkeletalMeshAsset();
-	const USkeleton* const Skeleton = SkelMesh ? SkelMesh->GetSkeleton() : nullptr;
+	const USkeleton* const Skeleton = SkelMesh ? SkelMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr;
 
 	// Capture the skeletal mesh the Animation Recorder actually bound to rather than the one the section was created
 	// with, because a retry can happen several samples later and HasRecordingBecomeInvalid compares against this to
@@ -957,7 +958,7 @@ void UMovieSceneAnimationTrackRecorder::FinishSectionRecorder(FSkeletalAnimation
 const USkeleton* UMovieSceneAnimationTrackRecorder::GetRecordedComponentSkeleton() const
 {
 	const USkeletalMesh* const SkelMesh = SkeletalMeshComponent.IsValid() ? SkeletalMeshComponent->GetSkeletalMeshAsset() : nullptr;
-	return SkelMesh ? SkelMesh->GetSkeleton() : nullptr;
+	return SkelMesh ? SkelMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr;
 }
 
 bool UMovieSceneAnimationTrackRecorder::MatchesLastSectionRecording(const USkeletalMesh* InSkeletalMesh, const USkeleton* InSkeleton) const

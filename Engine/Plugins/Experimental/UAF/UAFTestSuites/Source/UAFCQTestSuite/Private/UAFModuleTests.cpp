@@ -43,6 +43,7 @@
 #include "UObject/SavePackage.h"
 #include "UncookedOnlyUtils.h"
 #include "RigVMModel/Nodes/RigVMCollapseNode.h"
+#include "SkeletalMeshEngineData.h"
 
 TEST_CLASS(FAnimNextModuleTests, "Animation.UAF.Functional")
 {
@@ -423,7 +424,7 @@ TEST_CLASS(FUAFSystemTests, "Animation.UAF.System")
 
 		UPackage* SkeletalMeshPackage = CreateUniquePackage("NewSkeletalMesh");
 		SkeletalMesh = TStrongObjectPtr(NewObject<USkeletalMesh>(SkeletalMeshPackage, FName(), RF_Public | RF_Standalone | RF_Transient));
-		SkeletalMesh->SetSkeleton(Skeleton.Get());
+		SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton.Get());
 
 		UPackage* AnimSequencePackage = CreateUniquePackage("NewAnimSequence");
 		AnimSequence = TStrongObjectPtr(NewObject<UAnimSequence>(AnimSequencePackage, FName(), RF_Public | RF_Standalone | RF_Transient));

@@ -41,6 +41,7 @@
 #include "MassVisualizationComponent.h"
 #include "Net/Iris/ReplicationSystem/EngineReplicationBridge.h"
 #include "Net/Iris/ReplicationSystem/ReplicationSystemUtil.h"
+#include "SkinnedAssetEngineFunctions.h"
 #include "Templates/Function.h"
 
 // Register the FMassSystem wrapper so Mass processor subsystem requirements resolve to it.
@@ -1049,7 +1050,7 @@ static bool ValidateAttachmentEntry(const FMassCharacterISKMAttachmentEntry& Ent
 	{
 		return false;
 	}
-	const USkeletalMeshSocket* const ParentSocket = ParentAsset->FindSocket(Entry.Mesh.AttachSocketName);
+	const USkeletalMeshSocket* const ParentSocket = ParentAsset->GetPartial<FSkinnedAssetEngineFunctions>().FindSocket(Entry.Mesh.AttachSocketName);
 	const FName ParentBoneName = ParentSocket ? ParentSocket->BoneName : Entry.Mesh.AttachSocketName;
 	const int32 ParentBoneIndex = ParentAsset->GetRefSkeleton().FindBoneIndex(ParentBoneName);
 	if (ParentBoneIndex == INDEX_NONE)

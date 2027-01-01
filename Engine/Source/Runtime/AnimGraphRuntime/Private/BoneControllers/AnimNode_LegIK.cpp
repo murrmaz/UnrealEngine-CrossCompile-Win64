@@ -1029,12 +1029,12 @@ void FAnimNode_LegIK::InitializeBoneReferences(const FBoneContainer& RequiredBon
 	LegsData.Reset();
 	for (FAnimLegIKDefinition& LegDef : LegsDefinition)
 	{
-		LegDef.IKFootBone.Initialize(RequiredBones);
-		LegDef.FKFootBone.Initialize(RequiredBones);
+		RequiredBones.InitializeBoneReference(LegDef.IKFootBone);
+		RequiredBones.InitializeBoneReference(LegDef.FKFootBone);
 
 		FAnimLegIKData LegData;
-		LegData.IKFootBoneIndex = LegDef.IKFootBone.GetCompactPoseIndex(RequiredBones);
-		const FCompactPoseBoneIndex FKFootBoneIndex = LegDef.FKFootBone.GetCompactPoseIndex(RequiredBones);
+		LegData.IKFootBoneIndex = RequiredBones.GetCompactPoseIndexFromBoneReference(LegDef.IKFootBone);
+		const FCompactPoseBoneIndex FKFootBoneIndex = RequiredBones.GetCompactPoseIndexFromBoneReference(LegDef.FKFootBone);
 
 		if ((LegData.IKFootBoneIndex != INDEX_NONE) && (FKFootBoneIndex != INDEX_NONE))
 		{

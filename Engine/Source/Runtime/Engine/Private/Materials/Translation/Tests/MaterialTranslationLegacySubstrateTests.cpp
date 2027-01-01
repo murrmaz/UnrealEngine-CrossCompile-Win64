@@ -6,13 +6,18 @@
 #if WITH_DEV_AUTOMATION_TESTS && WITH_EDITOR
 
 #include "DataDrivenShaderPlatformInfo.h"
+#include "Engine/EngineTypes.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialBuildData.h"
 #include "Materials/MaterialEditorOnlyData.h"
 #include "Materials/MaterialExpressionConstant.h"
 #include "Materials/MaterialExpressionConstant3Vector.h"
+#include "Materials/MaterialExpressionFunctionInput.h"
+#include "Materials/MaterialExpressionFunctionOutput.h"
+#include "Materials/MaterialExpressionMaterialFunctionCall.h"
 #include "Materials/MaterialExpressionSubstrate.h"
-#include "Materials/MaterialExpressionSubstrateEngineTypes.h"
+#include "Materials/MaterialFunction.h"
+#include "Materials/MaterialFunctionBuildData.h"
 #include "Materials/SubstrateTranslatorCommon.h"
 #include "Materials/Translation/MaterialTranslator.h"
 #include "MaterialShared.h"
@@ -58,8 +63,9 @@ namespace MaterialTranslationLegacySubstrateTests
 	}
 
 	// Translates the material with the legacy translator, which runs the Compile and the Substrate topology of each Substrate expression
-	// through FHLSLMaterialTranslator, and fills OutOutput with the compilation output. Returns false when the translation fails.
-	static bool TranslateLegacy(FAutomationTestBase& Test, UMaterial& Material, FMaterialCompilationOutput& OutOutput)
+	// through FHLSLMaterialTranslator, and fills OutOutput with the compilation output. Returns false when the translation fails, which
+	// fails the test unless it passes OutErrors to receive the errors. OutSource receives the generated Material.ush.
+	static bool TranslateLegacy(FAutomationTestBase& Test, UMaterial& Material, FMaterialCompilationOutput& OutOutput, TArray<FString>* OutErrors = nullptr, FString* OutSource = nullptr)
 	{
 		Material.UpdateCachedExpressionData();
 
@@ -86,14 +92,24 @@ namespace MaterialTranslationLegacySubstrateTests
 		{
 			CompileErrors.AddUnique(Error);
 		}
-		for (const FString& Error : CompileErrors)
+		if (OutSource && Environment.IsValid())
 		{
-			Test.AddError(Error);
+			const FString* Source = Environment->IncludeVirtualPathToContentsMap.Find(TEXT("/Engine/Generated/Material.ush"));
+			*OutSource = Source ? *Source : FString();
 		}
 		if (ShaderMapId.bUsingNewHLSLGenerator)
 		{
 			Test.AddError(TEXT("The legacy translation of the test material ran the new translator."));
 			return false;
+		}
+		if (OutErrors)
+		{
+			*OutErrors = MoveTemp(CompileErrors);
+			return bTranslated;
+		}
+		for (const FString& Error : CompileErrors)
+		{
+			Test.AddError(Error);
 		}
 		if (!bTranslated)
 		{
@@ -252,6 +268,37 @@ bool FMaterialTranslationLegacySubstrateClassesTest::RunTest(const FString& Para
 		{ TEXT("Hair"), [](UMaterial& M) -> UMaterialExpression* { return AddExpression<UMaterialExpressionSubstrateHairBSDF>(M); }, ESubstrateBsdfFeature::Hair },
 		{ TEXT("Eye"), [](UMaterial& M) -> UMaterialExpression* { return AddExpression<UMaterialExpressionSubstrateEyeBSDF>(M); }, ESubstrateBsdfFeature::Eye },
 		{ TEXT("Toon"), [](UMaterial& M) -> UMaterialExpression* { return AddExpression<UMaterialExpressionSubstrateToonBSDF>(M); }, ESubstrateBsdfFeature::Toon },
+		// A function input nothing is connected to stands for a default slab.
+		{ TEXT("UnconnectedFunctionInput"), [](UMaterial& M) -> UMaterialExpression*
+			{
+				UMaterialExpressionFunctionInput* Input = AddExpression<UMaterialExpressionFunctionInput>(M);
+				Input->InputType = FunctionInput_Substrate;
+				return Input;
+			}, ESubstrateBsdfFeature::None },
+		// The tree continues inside the function a call enters.
+		{ TEXT("FunctionCall"), [](UMaterial& M) -> UMaterialExpression*
+			{
+				UMaterialFunction* Function = NewObject<UMaterialFunction>(GetTransientPackage(), NAME_None, RF_Transient);
+				auto AddToFunction = [Function](UMaterialExpression* Expression)
+				{
+					Function->GetPartial<FMaterialFunctionBuildData>().GetExpressionCollection().AddExpression(Expression);
+					Expression->Function = Function;
+				};
+				UMaterialExpressionConstant* Anisotropy = NewObject<UMaterialExpressionConstant>(Function);
+				Anisotropy->R = 0.5f;
+				AddToFunction(Anisotropy);
+				UMaterialExpressionSubstrateSlabBSDF* Slab = NewObject<UMaterialExpressionSubstrateSlabBSDF>(Function);
+				Slab->Anisotropy.Connect(0, Anisotropy);
+				AddToFunction(Slab);
+				UMaterialExpressionFunctionOutput* Output = NewObject<UMaterialExpressionFunctionOutput>(Function);
+				Output->A.Connect(0, Slab);
+				Output->ConditionallyGenerateId(true);
+				AddToFunction(Output);
+
+				UMaterialExpressionMaterialFunctionCall* Call = AddExpression<UMaterialExpressionMaterialFunctionCall>(M);
+				Call->SetMaterialFunction(Function);
+				return Call;
+			}, ESubstrateBsdfFeature::Anisotropy },
 	};
 	for (const FLeafCase& Case : LeafCases)
 	{
@@ -362,6 +409,179 @@ bool FMaterialTranslationLegacySubstrateClassesTest::RunTest(const FString& Para
 		const TArray<const FSubstrateOperator*> Operators = GetOperators(Output);
 		UTEST_EQUAL(TEXT("The slab registers one operator"), Operators.Num(), 1);
 		UTEST_TRUE(TEXT("The slab reports its plugged in mean free path"), EnumHasAnyFlags(Operators[0]->BSDFFeatures, ESubstrateBsdfFeature::MFPPluggedIn));
+	}
+	return true;
+}
+
+// Catches: an error of the code both translators share that does not reach the legacy translator. The material would then translate
+// with a broken tree, or fail without telling why. A metallic correction only has a meaning for a single BSDF, so one over two added
+// slabs is refused.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMaterialTranslationLegacySubstrateTreeErrorTest,
+	"System.Engine.Materials.Translation.Legacy.SubstrateTreeError",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FMaterialTranslationLegacySubstrateTreeErrorTest::RunTest(const FString& Parameters)
+{
+	using namespace MaterialTranslationLegacySubstrateTests;
+
+	if (!Substrate::IsSubstrateEnabled())
+	{
+		AddInfo(TEXT("Skipped: Substrate is disabled (r.Substrate=0)."));
+		return true;
+	}
+
+	const TStrongObjectPtr<UMaterial> Material = NewLegacyMaterial();
+	UMaterialExpressionSubstrateAdd* Add = AddExpression<UMaterialExpressionSubstrateAdd>(*Material);
+	Add->A.Connect(0, AddSlab(*Material, FLinearColor::Red));
+	Add->B.Connect(0, AddSlab(*Material, FLinearColor::Green));
+	UMaterialExpressionSubstrateMetallicCorrection* Correction = AddExpression<UMaterialExpressionSubstrateMetallicCorrection>(*Material);
+	Correction->A.Connect(0, Add);
+	Correction->Metallic.Connect(0, AddScalar(*Material, 1.0f));
+	Material->GetEditorOnlyData()->FrontMaterial.Connect(0, Correction);
+
+	FMaterialCompilationOutput Output;
+	TArray<FString> Errors;
+	UTEST_FALSE(TEXT("The translation fails"), TranslateLegacy(*this, *Material, Output, &Errors));
+	UTEST_TRUE(TEXT("The error tells the correction must be fed a single BSDF"),
+		Errors.ContainsByPredicate([](const FString& Error) { return Error.Contains(TEXT("must be fed a single BSDF")); }));
+	return true;
+}
+
+// Catches: a tree deeper than the translator supports that is not refused. A graph with a cycle is found by its depth, so the crawl of
+// one would never end.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMaterialTranslationLegacySubstrateTreeDepthTest,
+	"System.Engine.Materials.Translation.Legacy.SubstrateTreeDepth",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FMaterialTranslationLegacySubstrateTreeDepthTest::RunTest(const FString& Parameters)
+{
+	using namespace MaterialTranslationLegacySubstrateTests;
+
+	if (!Substrate::IsSubstrateEnabled())
+	{
+		AddInfo(TEXT("Skipped: Substrate is disabled (r.Substrate=0)."));
+		return true;
+	}
+
+	const TStrongObjectPtr<UMaterial> Material = NewLegacyMaterial();
+	UMaterialExpression* Top = AddSlab(*Material, FLinearColor::Red);
+	for (int32 Depth = 0; Depth <= SUBSTRATE_TREE_MAX_DEPTH; ++Depth)
+	{
+		UMaterialExpressionSubstrateWeight* Weight = AddExpression<UMaterialExpressionSubstrateWeight>(*Material);
+		Weight->A.Connect(0, Top);
+		Top = Weight;
+	}
+	Material->GetEditorOnlyData()->FrontMaterial.Connect(0, Top);
+
+	FMaterialCompilationOutput Output;
+	TArray<FString> Errors;
+	UTEST_FALSE(TEXT("The translation fails"), TranslateLegacy(*this, *Material, Output, &Errors));
+	UTEST_TRUE(TEXT("The error tells only acyclic graphs are supported"),
+		Errors.ContainsByPredicate([](const FString& Error) { return Error.Contains(TEXT("Cyclic graph detected")); }));
+	return true;
+}
+
+// Catches: the thickness of a thin surface that does not reach the slab it applies to. The slab would then get the default thickness.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMaterialTranslationLegacySubstrateThicknessTest,
+	"System.Engine.Materials.Translation.Legacy.SubstrateThickness",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FMaterialTranslationLegacySubstrateThicknessTest::RunTest(const FString& Parameters)
+{
+	using namespace MaterialTranslationLegacySubstrateTests;
+
+	if (!Substrate::IsSubstrateEnabled())
+	{
+		AddInfo(TEXT("Skipped: Substrate is disabled (r.Substrate=0)."));
+		return true;
+	}
+
+	for (const bool bConnected : { true, false })
+	{
+		const TStrongObjectPtr<UMaterial> Material = NewLegacyMaterial();
+		Material->bIsThinSurface = true;
+		Material->GetEditorOnlyData()->FrontMaterial.Connect(0, AddSlab(*Material, FLinearColor::Red));
+		FScalarMaterialInput& Thickness = Material->GetEditorOnlyData()->SurfaceThickness;
+		Thickness.UseConstant = !bConnected;
+		if (bConnected)
+		{
+			Thickness.Connect(0, AddScalar(*Material, 7.25f));
+		}
+		else
+		{
+			Thickness.Constant = 7.25f;
+		}
+
+		const TCHAR* CaseName = bConnected ? TEXT("connected") : TEXT("constant");
+		FMaterialCompilationOutput Output;
+		FString Source;
+		UTEST_TRUE(*FString::Printf(TEXT("The thin surface with a %s thickness translates"), CaseName), TranslateLegacy(*this, *Material, Output, nullptr, &Source));
+
+		TArray<FString> Lines;
+		Source.ParseIntoArrayLines(Lines);
+		UTEST_TRUE(*FString::Printf(TEXT("The slab gets the %s thickness"), CaseName),
+			Lines.ContainsByPredicate([](const FString& Line) { return Line.Contains(TEXT("Thickness*/")) && Line.Contains(TEXT("7.25")); }));
+	}
+	return true;
+}
+
+// Catches: a material without a front material that is converted to the wrong BSDF, or not at all. Each domain converts its root node to
+// an operator of its own. With a blendable GBuffer there is no conversion, and the material must pass its GBuffer data through instead.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMaterialTranslationLegacySubstrateRootNodeTest,
+	"System.Engine.Materials.Translation.Legacy.SubstrateRootNode",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FMaterialTranslationLegacySubstrateRootNodeTest::RunTest(const FString& Parameters)
+{
+	using namespace MaterialTranslationLegacySubstrateTests;
+
+	if (!Substrate::IsSubstrateEnabled() || !Substrate::IsHiddenMaterialAssetConversionEnabled())
+	{
+		AddInfo(TEXT("Skipped: Substrate or its conversion of root nodes is disabled."));
+		return true;
+	}
+
+	struct FRootCase
+	{
+		const TCHAR* Name;
+		EMaterialDomain Domain;
+		EBlendMode BlendMode;
+		bool bUseMaterialAttributes;
+		int32 BSDFType;
+		int32 SubUsage;
+	};
+	const FRootCase Cases[] =
+	{
+		{ TEXT("Surface"), MD_Surface, BLEND_Opaque, false, SUBSTRATE_BSDF_TYPE_SLAB, SUBSTRATE_OPERATOR_SUBUSAGE_NONE },
+		{ TEXT("Material attributes"), MD_Surface, BLEND_Opaque, true, SUBSTRATE_BSDF_TYPE_SLAB, SUBSTRATE_OPERATOR_SUBUSAGE_NONE },
+		{ TEXT("Decal"), MD_DeferredDecal, BLEND_Translucent, false, SUBSTRATE_BSDF_TYPE_SLAB, SUBSTRATE_OPERATOR_SUBUSAGE_DECAL },
+		{ TEXT("Volume"), MD_Volume, BLEND_Additive, false, SUBSTRATE_BSDF_TYPE_VOLUMETRICFOGCLOUD, SUBSTRATE_OPERATOR_SUBUSAGE_NONE },
+		{ TEXT("Light function"), MD_LightFunction, BLEND_Opaque, false, SUBSTRATE_BSDF_TYPE_UNLIT, SUBSTRATE_OPERATOR_SUBUSAGE_LIGHTFUNCTION },
+		{ TEXT("Post process"), MD_PostProcess, BLEND_Opaque, false, SUBSTRATE_BSDF_TYPE_UNLIT, SUBSTRATE_OPERATOR_SUBUSAGE_POSTPROCESS },
+		{ TEXT("UI"), MD_UI, BLEND_Opaque, false, SUBSTRATE_BSDF_TYPE_UNLIT, SUBSTRATE_OPERATOR_SUBUSAGE_UI },
+	};
+	const bool bConverts = !Substrate::IsSubstrateBlendableGBufferEnabled(GMaxRHIShaderPlatform);
+	AddInfo(bConverts ? TEXT("Root nodes convert to Substrate.") : TEXT("Root nodes do not convert: the GBuffer is blendable (r.Substrate.ProjectGBufferFormat=0)."));
+	for (const FRootCase& Case : Cases)
+	{
+		const TStrongObjectPtr<UMaterial> Material = NewLegacyMaterial();
+		Material->MaterialDomain = Case.Domain;
+		Material->BlendMode = Case.BlendMode;
+		Material->bUseMaterialAttributes = Case.bUseMaterialAttributes;
+
+		FMaterialCompilationOutput Output;
+		if (!TranslateLegacy(*this, *Material, Output))
+		{
+			AddError(FString::Printf(TEXT("%s does not translate"), Case.Name));
+			continue;
+		}
+		TestEqual(*FString::Printf(TEXT("%s passes its GBuffer data through only without a conversion"), Case.Name),
+			Output.SubstrateMaterialCompilationOutput.bMaterialUsesLegacyGBufferDataPassThrough != 0, !bConverts);
+
+		const TArray<const FSubstrateOperator*> Operators = GetOperators(Output);
+		if (!TestEqual(*FString::Printf(TEXT("%s registers one operator when it converts"), Case.Name), Operators.Num(), bConverts ? 1 : 0) || !bConverts)
+		{
+			continue;
+		}
+		TestEqual(*FString::Printf(TEXT("%s registers a BSDF operator"), Case.Name), Operators[0]->OperatorType, SUBSTRATE_OPERATOR_BSDF);
+		TestEqual(*FString::Printf(TEXT("%s converts to its BSDF"), Case.Name), int32(Operators[0]->BSDFType), Case.BSDFType);
+		TestEqual(*FString::Printf(TEXT("%s marks what the BSDF is used for"), Case.Name), int32(Operators[0]->SubUsage), Case.SubUsage);
 	}
 	return true;
 }

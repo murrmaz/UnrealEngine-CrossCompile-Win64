@@ -3,13 +3,13 @@
 
 #if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
 
-#include "Engine/EngineTypes.h"
 #include "Engine/MeshNaniteSettings.h"
 #include "Engine/Texture2D.h"
 #include "Misc/AutomationTest.h"
 #include "RenderCooker/TextureBuildData.h"
 #include "RenderCooker/TextureSource.h"
 #include "Serialization/MemoryWriter.h"
+#include "StaticMeshBuildDDCKey.h"
 #include "UObject/Package.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FNaniteSettingsDisplacementKeyTest, "Editor.Meshes.StaticMesh.NaniteSettingsDisplacementKey",
@@ -40,7 +40,7 @@ bool FNaniteSettingsDisplacementKeyTest::RunTest(const FString& Parameters)
 	{
 		TArray<uint8> Bytes;
 		FMemoryWriter Writer(Bytes, /*bIsPersistent=*/ true);
-		SerializeNaniteSettingsForDDC(Writer, Settings, bForceEnabled);
+		UE::MeshBuild::SerializeNaniteSettingsForDDC(Writer, Settings, bForceEnabled);
 		return Bytes;
 	};
 

@@ -47,6 +47,7 @@
 #include "Nodes/InterchangeSourceNode.h"
 #include "Nodes/InterchangeUserDefinedAttribute.h"
 #include "PhysicsEngine/PhysicsAsset.h"
+#include "SkeletalMeshEngineData.h"
 #include "SparseVolumeTexture/SparseVolumeTexture.h"
 #include "Styling/AppStyle.h"
 #include "Templates/SubclassOf.h"
@@ -956,7 +957,7 @@ void UInterchangeGenericAssetsPipeline::CreateSkeletonConflict(USkeleton* Specif
 			return;
 		}
 
-		if (!SpecifiedSkeleton && !(SkeletalMesh && SkeletalMesh->GetSkeleton()))
+		if (!SpecifiedSkeleton && !(SkeletalMesh && SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()))
 		{
 			return;
 		}
@@ -964,7 +965,7 @@ void UInterchangeGenericAssetsPipeline::CreateSkeletonConflict(USkeleton* Specif
 		const bool bConvertStaticToSkeletalActive = CommonMeshesProperties->bConvertStaticsWithMorphTargetsToSkeletals || CommonMeshesProperties->ForceAllMeshAsType == EInterchangeForceMeshType::IFMT_SkeletalMesh;
 		//If we have a compatible skeleton we do not need to create a conflict, for stricter comparisons we check for identical skeletons to report any deviations.
 		constexpr bool bCheckForIdenticalSkeleton = true;
-		if (UE::Interchange::Private::FSkeletonHelper::IsCompatibleSkeleton(SpecifiedSkeleton ? SpecifiedSkeleton : SkeletalMesh->GetSkeleton()
+		if (UE::Interchange::Private::FSkeletonHelper::IsCompatibleSkeleton(SpecifiedSkeleton ? SpecifiedSkeleton : SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()
 			, RootJointNodeId
 			, TransientBaseNodeContainer
 			, bConvertStaticToSkeletalActive
@@ -977,7 +978,7 @@ void UInterchangeGenericAssetsPipeline::CreateSkeletonConflict(USkeleton* Specif
 	}
 
 	//Get the current asset reference skeleton
-	const FReferenceSkeleton& ReferenceSkeleton = SpecifiedSkeleton ? SpecifiedSkeleton->GetReferenceSkeleton() : SkeletalMesh->GetSkeleton()->GetReferenceSkeleton();
+	const FReferenceSkeleton& ReferenceSkeleton = SpecifiedSkeleton ? SpecifiedSkeleton->GetReferenceSkeleton() : SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()->GetReferenceSkeleton();
 	const TArray<FMeshBoneInfo>& BoneInfos = ReferenceSkeleton.GetRawRefBoneInfo();
 
 	for (int32 BoneIndex = 0; BoneIndex < BoneInfos.Num(); ++BoneIndex)
@@ -1116,7 +1117,7 @@ void UInterchangeGenericAssetsPipeline::ShowConflictDialog(const FGuid& Conflict
 
 						if (ReimportSkeletalMesh)
 						{
-							return ReimportSkeletalMesh->GetSkeleton();
+							return ReimportSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 						}
 						
 						return nullptr;

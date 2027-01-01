@@ -14,6 +14,7 @@
 #include "AlphaBlend.h"
 #include "Engine/SkeletalMesh.h"
 #include "ReferenceSkeleton.h"
+#include "SkeletalMeshEngineData.h"
 #include "UAF/AnimNodeCore/UAFTransitionDesc.h"
 #include "UAF/AnimNodes/UAFAssetPlayerNode.h"
 #include "UAF/AnimNodes/UAFBlendByBoolNode.h"
@@ -101,8 +102,9 @@ TEST_CLASS_WITH_FLAGS(FUAFTransitionsTests, "Animation.UAF.Coverage.Transitions"
 	// CovID: G2-113 - New transition mid-blend makes running one the source
 	TEST_METHOD(Simple_RetransitionMidBlend_IsContinuousAndSettles)
 	{
-		UAnimSequence* ClipA = MakeConstantSequence(Mesh->GetSkeleton(), ProbeBone, FVector(ClipAX, 0.0, 0.0));
-		UAnimSequence* ClipB = MakeConstantSequence(Mesh->GetSkeleton(), ProbeBone, FVector(ClipBX, 0.0, 0.0));
+		FSkeletalMeshEngineData& EngineData = Mesh->GetPartial<FSkeletalMeshEngineData>();
+		UAnimSequence* ClipA = MakeConstantSequence(EngineData.GetSkeleton(), ProbeBone, FVector(ClipAX, 0.0, 0.0));
+		UAnimSequence* ClipB = MakeConstantSequence(EngineData.GetSkeleton(), ProbeBone, FVector(ClipBX, 0.0, 0.0));
 
 		const float DeltaTime = 0.025f;
 		const float Duration = 0.3f;
@@ -206,8 +208,9 @@ TEST_CLASS_WITH_FLAGS(FUAFTransitionsTests, "Animation.UAF.Coverage.Transitions"
 	// CovID: G2-020 - Asset Player bound to object variable swaps clip with Transition
 	TEST_METHOD(AssetPlayer_BoundClipVariable_SwapsWithDefaultTransition)
 	{
-		UAnimSequence* ClipA = MakeConstantSequence(Mesh->GetSkeleton(), ProbeBone, FVector(ClipAX, 0.0, 0.0));
-		UAnimSequence* ClipB = MakeConstantSequence(Mesh->GetSkeleton(), ProbeBone, FVector(ClipBX, 0.0, 0.0));
+		FSkeletalMeshEngineData& EngineData = Mesh->GetPartial<FSkeletalMeshEngineData>();
+		UAnimSequence* ClipA = MakeConstantSequence(EngineData.GetSkeleton(), ProbeBone, FVector(ClipAX, 0.0, 0.0));
+		UAnimSequence* ClipB = MakeConstantSequence(EngineData.GetSkeleton(), ProbeBone, FVector(ClipBX, 0.0, 0.0));
 		const TCHAR* const ClipVar = TEXT("CovClip");
 		const float DeltaTime = 0.025f;
 		// The default transition matches the Anim Blueprint Blend Poses by Bool default: 0.1 s through Hermite-Cubic.
@@ -308,8 +311,9 @@ TEST_CLASS_WITH_FLAGS(FUAFTransitionsTests, "Animation.UAF.Coverage.Transitions"
 		const int32 PreTicks = 14;
 		const int32 PostTicks = 10;
 
-		UAnimSequence* Source = MakeTimeProbeSequence(Mesh->GetSkeleton(), ProbeBone, 1.0f, 100.0f, true);
-		UAnimSequence* Target = MakeKeyedSequence(Mesh->GetSkeleton(), 21, 30,
+		FSkeletalMeshEngineData& EngineData = Mesh->GetPartial<FSkeletalMeshEngineData>();
+		UAnimSequence* Source = MakeTimeProbeSequence(EngineData.GetSkeleton(), ProbeBone, 1.0f, 100.0f, true);
+		UAnimSequence* Target = MakeKeyedSequence(EngineData.GetSkeleton(), 21, 30,
 			{ FBoneKeySpec{ ProbeBone, [](float InAlpha) { return FVector(100.0 * InAlpha, 0.0, 0.0); }, nullptr } });
 
 		auto MakeSimple = [](UE::UAF::EUAFTimedTransitionPhaseSync InSync)

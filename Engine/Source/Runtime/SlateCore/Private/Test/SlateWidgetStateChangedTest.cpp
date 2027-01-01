@@ -10,7 +10,10 @@
 #include "Internationalization/Text.h"
 #include "Layout/Geometry.h"
 #include "Misc/AutomationTest.h"
+#include "Rendering/DrawElements.h"
 #include "SlateCoreDelegates.h"
+#include "SlateCoreDelegatesPrivate.h"
+#include "Styling/WidgetStyle.h"
 #include "Templates/UnrealTemplate.h"
 #include "Types/ISlateMetaData.h"
 #include "Types/SlateToolTipMetaData.h"
@@ -214,9 +217,9 @@ bool FSlateCoreDelegatesThreadTest::RunTest(const FString& /*Parameters*/)
 	const TSharedRef<SStateChangedTestLeaf> Leaf = SNew(SStateChangedTestLeaf);
 	FStateChangeListener Listener(&Leaf.Get());
 	int32 NumInvalidated = 0;
-	const FDelegateHandle InvalidatedHandle = FSlateCoreDelegates::OnWidgetInvalidated().AddLambda([&NumInvalidated, &Leaf](const FSlateWidgetInvalidatedArgs& Args)
+	const FDelegateHandle InvalidatedHandle = FSlateCoreDelegates::OnWidgetInvalidated().AddLambda([&NumInvalidated, &Leaf](const SWidget& Widget, const FSlateWidgetInvalidatedArgs& /*Args*/)
 	{
-		NumInvalidated += Args.Widget == &Leaf.Get() ? 1 : 0;
+		NumInvalidated += &Widget == &Leaf.Get() ? 1 : 0;
 	});
 
 	// Set up as a loading screen sets up its thread, while the game thread waits.
@@ -237,6 +240,70 @@ bool FSlateCoreDelegatesThreadTest::RunTest(const FString& /*Parameters*/)
 	TestTrue(TEXT("An invalidation on the game thread"), NumInvalidated > 0);
 
 	FSlateCoreDelegates::OnWidgetInvalidated().Remove(InvalidatedHandle);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSlateCoreDelegatesWidgetTest, "Slate.CoreDelegates.ReportTheirWidget",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+
+bool FSlateCoreDelegatesWidgetTest::RunTest(const FString& /*Parameters*/)
+{
+	using namespace UE::SlateCore::Tests;
+
+	if (!FSlateApplicationBase::IsInitialized())
+	{
+		return true;
+	}
+
+	const TSharedRef<SStateChangedTestLeaf> Leaf = SNew(SStateChangedTestLeaf);
+	// Without a screen, the window would be clamped to no size and its content would not be painted.
+	const TSharedRef<SWindow> Window = SNew(SWindow).ClientSize(FVector2f(100.f, 100.f)).SaneWindowPlacement(false);
+	Window->SetContent(Leaf);
+	// Without it, every invalidation also asks for a prepass.
+	Window->SlatePrepass(1.0f);
+
+	const SWidget* Invalidated = nullptr;
+	FSlateWidgetInvalidatedArgs InvalidatedArgs;
+	int32 NumInvalidated = 0;
+	const FDelegateHandle InvalidatedHandle = FSlateCoreDelegates::OnWidgetInvalidated().AddLambda([&Invalidated, &InvalidatedArgs, &NumInvalidated](const SWidget& Widget, const FSlateWidgetInvalidatedArgs& Args)
+	{
+		Invalidated = &Widget;
+		InvalidatedArgs = Args;
+		++NumInvalidated;
+	});
+
+	Leaf->Invalidate(EInvalidateWidgetReason::Paint);
+	TestTrue(TEXT("An invalidated widget, with its reason"), Invalidated == &Leaf.Get() && InvalidatedArgs.WidgetReason == EInvalidateWidgetReason::Paint);
+	Window->InvalidateRootChildOrder(&Leaf.Get());
+	TestTrue(TEXT("An invalidated root, with its own widget"), Invalidated == &Window.Get() && InvalidatedArgs.RootReason == ESlateInvalidationRootReason::ChildOrder);
+	TestTrue(TEXT("The widget that caused it"), InvalidatedArgs.Investigator == &Leaf.Get());
+
+	NumInvalidated = 0;
+	UE::SlateCore::Private::BroadcastWidgetInvalidated(nullptr, { .WidgetReason = EInvalidateWidgetReason::Paint });
+	TestEqual(TEXT("A widget that is gone is not reported"), NumInvalidated, 0);
+	FSlateCoreDelegates::OnWidgetInvalidated().Remove(InvalidatedHandle);
+
+	int32 NumLeafPaints = 0;
+	const FDelegateHandle BeginPaintHandle = FSlateCoreDelegates::OnBeginWidgetPaint().AddLambda([&NumLeafPaints, &Leaf](const SWidget& Widget, const FSlateBeginWidgetPaintArgs& /*Args*/)
+	{
+		NumLeafPaints += &Widget == &Leaf.Get() ? 1 : 0;
+	});
+	int32 NumWindowPaints = 0;
+	int32 RaisedLayerId = 0;
+	const FDelegateHandle EndPaintHandle = FSlateCoreDelegates::OnEndWindowPaint().AddLambda([&NumWindowPaints, &RaisedLayerId, &Window](const SWindow& PaintedWindow, const FSlateEndWindowPaintArgs& Args)
+	{
+		NumWindowPaints += &PaintedWindow == &Window.Get() ? 1 : 0;
+		RaisedLayerId = ++Args.InOutLayerId;
+	});
+
+	FSlateWindowElementList ElementList(Window);
+	const int32 MaxLayerId = Window->PaintWindow(0.0, 0.0f, ElementList, FWidgetStyle(), true);
+	FSlateCoreDelegates::OnBeginWidgetPaint().Remove(BeginPaintHandle);
+	FSlateCoreDelegates::OnEndWindowPaint().Remove(EndPaintHandle);
+
+	TestEqual(TEXT("The painted widget"), NumLeafPaints, 1);
+	TestEqual(TEXT("The painted window"), NumWindowPaints, 1);
+	TestEqual(TEXT("The layer the listener raised is kept"), MaxLayerId, RaisedLayerId);
 	return true;
 }
 

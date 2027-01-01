@@ -3,6 +3,7 @@
 
 #include "MuCOE/Nodes/CustomizableObjectNodeSkeletalMeshParameter.h"
 
+#include "Materials/MaterialInterface.h"
 #include "MuCOE/EdGraphSchema_CustomizableObject.h"
 #include "MuCOE/CustomizableObjectLayout.h"
 #include "MuCO/CustomizableObjectCustomVersion.h"

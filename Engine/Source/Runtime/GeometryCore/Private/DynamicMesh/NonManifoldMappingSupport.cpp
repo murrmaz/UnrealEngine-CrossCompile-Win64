@@ -15,11 +15,14 @@ class FNonManifoldSourceVertexIdAttributeChange final :
 	friend class FNonManifoldSourceVertexIdAttribute;
 	TArray<TPair<int32, int32>> OldSourceVertexIds, NewSourceVertexIds;
 
-	bool bOldInvalidState = false;
-	bool bNewInvalidState = false;
+	bool bOldValid = false;
+	bool bNewValid = false;
 
 public:
-	FNonManifoldSourceVertexIdAttributeChange() = default;
+	explicit FNonManifoldSourceVertexIdAttributeChange(bool bInOldValid)
+		: bOldValid(bInOldValid)
+	{
+	}
 
 	virtual ~FNonManifoldSourceVertexIdAttributeChange() override = default;
 
@@ -136,7 +139,7 @@ public:
 	
 	TUniquePtr<TDynamicAttributeChangeBase<FDynamicMesh3>> NewBlankChange() const override
 	{
-		return MakeUnique<FNonManifoldSourceVertexIdAttributeChange>();
+		return MakeUnique<FNonManifoldSourceVertexIdAttributeChange>(bValid);
 	}
 	
 	void Initialize()
@@ -250,11 +253,6 @@ public:
 void FNonManifoldSourceVertexIdAttributeChange::SaveInitialVertex(const FDynamicMeshAttributeBase* Attribute, int VertexID)
 {
 	const FNonManifoldSourceVertexIdAttribute* NonManifoldAttribute = static_cast<const FNonManifoldSourceVertexIdAttribute*>(Attribute);
-	if (OldSourceVertexIds.IsEmpty())
-	{
-		bOldInvalidState = NonManifoldAttribute->IsValid();
-	}
-	
 	OldSourceVertexIds.Emplace(VertexID, NonManifoldAttribute->GetValue(VertexID));
 }
 
@@ -268,7 +266,7 @@ void FNonManifoldSourceVertexIdAttributeChange::StoreAllFinalVertices(const FDyn
 	}
 
 	// Store the last known valid state.  
-	bNewInvalidState = NonManifoldAttribute->IsValid();
+	bNewValid = NonManifoldAttribute->IsValid();
 }
 
 bool FNonManifoldSourceVertexIdAttributeChange::Apply(FDynamicMeshAttributeBase* Attribute, bool bRevert) const
@@ -284,7 +282,7 @@ bool FNonManifoldSourceVertexIdAttributeChange::Apply(FDynamicMeshAttributeBase*
 	}
 
 	// Restore the valid state as well.
-	NonManifoldAttribute->bValid = bRevert ? bOldInvalidState : bNewInvalidState;
+	NonManifoldAttribute->bValid = bRevert ? bOldValid : bNewValid;
 	
 	return true;
 }

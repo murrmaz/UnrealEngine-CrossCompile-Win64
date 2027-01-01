@@ -13,6 +13,7 @@
 #include "Online/Trace/Test/RecordingTraceProvider.h"
 #include "Online/Trace/TraceNameRegistry.h"
 #include "Online/Trace/TraceProvider.h"
+#include "Online/Trace/TraceScope.h"
 #include "Online/Trace/TracingBootConfig.h"
 #include "Online/Trace/TracingInstaller.h"
 #include "Online/Trace/TracingProvider.h"
@@ -23,6 +24,8 @@
 #include "TestMacros/Assertions.h"
 #include "Tests/EnsureScope.h"
 #include "TracingInstallTestUtils.h"
+
+#include <atomic>
 #include <type_traits>
 
 // The module's install path: which programs install, the main enable, and what a boot that installs nothing makes.
@@ -38,6 +41,24 @@ namespace
 		return FCoreDelegates::OnAllModuleLoadingPhasesComplete.IsBoundToObject(&Installer)
 			|| FCoreDelegates::TSOnConfigSectionsChanged().IsBoundToObject(&Installer);
 	}
+
+	/** Enables no scope, and counts the scopes it is asked about. */
+	class FAskCountingProvider final : public ITraceProvider
+	{
+	public:
+		virtual bool ShouldEnableScope(const FTraceScope& Scope) const override
+		{
+			NumAsked.fetch_add(1);
+			return false;
+		}
+
+		virtual FSpanHandle StartSpan(const FSpanStartRequest& Request) override
+		{
+			return MakeSpanHandle(Request.Parent);
+		}
+
+		mutable std::atomic<int32> NumAsked = 0;
+	};
 }
 
 TEST_CASE("Install - a game installs the provider, after configuring the registry with the boot caps", "[OnlineTracing][Install]")
@@ -217,11 +238,11 @@ TEST_CASE("Install - at every per-span cap's maximum and the most live spans, th
 	CHECK(Used < FTracingBootConfig::LiveSpansRange.Max);
 	CHECK(Install.Installer.GetBootConfig().MaxLiveSpans == Used);
 	const SIZE_T RegistryBytes = Install.Host.Registry.Get().GetAllocatedBytes();
-	CHECK(Provider.GetFixedBytes() + RegistryBytes <= FTracingInstallerTestAccess::GetMaxFixedBootBytes());
+	CHECK(Provider.GetCappedBytes() + RegistryBytes <= FTracingInstallerTestAccess::GetMaxFixedBootBytes());
 	// One more slot would not fit.
 	FTracingBootConfig OneMore = Provider.GetBootConfig();
 	++OneMore.MaxLiveSpans;
-	CHECK(FTracingProvider::GetFixedBytes(OneMore, FTracingProviderConfig().bLogExport) + RegistryBytes > FTracingInstallerTestAccess::GetMaxFixedBootBytes());
+	CHECK(FTracingProvider::GetCappedBytes(OneMore, FTracingProviderConfig().bLogExport) + RegistryBytes > FTracingInstallerTestAccess::GetMaxFixedBootBytes());
 	REQUIRE(Warnings.GetLines().Num() == 1);
 	CHECK(Warnings.CountLinesWith(FString::Printf(TEXT("Given=[%d], Used=[%d]"), FTracingBootConfig::LiveSpansRange.Max, Used)) == 1);
 	CHECK(Warnings.CountLinesWith(TEXT("[Installer][boot_bytes_over_budget]")) == 1);
@@ -236,8 +257,8 @@ TEST_CASE("Install - at the default caps the fixed bytes fit, so MaxLiveSpans is
 	Install.StartupWithTestScope();
 	FTracingProvider& Provider = Install.GetInstalledProvider();
 	CHECK(Provider.GetBootConfig().MaxLiveSpans == FTracingBootConfig().MaxLiveSpans);
-	CHECK(Provider.GetFixedBytes() > Provider.GetPoolBytes());
-	CHECK(Provider.GetFixedBytes() + Install.Host.Registry.Get().GetAllocatedBytes() <= FTracingInstallerTestAccess::GetMaxFixedBootBytes());
+	CHECK(Provider.GetCappedBytes() > Provider.GetPoolBytes());
+	CHECK(Provider.GetCappedBytes() + Install.Host.Registry.Get().GetAllocatedBytes() <= FTracingInstallerTestAccess::GetMaxFixedBootBytes());
 	CHECK(Warnings.GetLines().IsEmpty());
 }
 
@@ -317,10 +338,10 @@ TEST_CASE("Install - the process host reads the kill switch and the modules to l
 	CHECK(Host.ReadModulesToLoad() == Modules);
 }
 
-TEST_CASE("Install - a provider installed while it starts is never replaced: the installer puts it back, keeps none and logs one Warning", "[OnlineTracing][Install]")
+TEST_CASE("Install - a provider installed while it starts is never replaced, not even for a moment: the installer keeps none and logs one Warning", "[OnlineTracing][Install]")
 {
 	TestUtils::FScopedTracingInstall Install;
-	Test::FRecordingTraceProvider Other;
+	FAskCountingProvider Other;
 	Install.Host.InstallWhileStarting = &Other;
 	{
 		TestUtils::FScopedWarningCapture Warnings;
@@ -329,6 +350,10 @@ TEST_CASE("Install - a provider installed while it starts is never replaced: the
 		CHECK(Warnings.CountLinesWith(TEXT("[Installer][other_provider_installed]")) == 1);
 	}
 	CHECK(GetTraceProvider() == &Other);
+	// Asked about each scope once, when it was installed: had it been put back, it would have been asked again.
+	int32 NumScopes = 0;
+	ForEachTraceScope([&NumScopes](const FTraceScope& Scope) { ++NumScopes; });
+	CHECK(Other.NumAsked.load() == NumScopes);
 	CHECK(Install.Installer.GetProvider() == nullptr);
 	CHECK_FALSE(IsListening(Install.Installer));
 	CHECK(SetTraceProvider(nullptr) == &Other);

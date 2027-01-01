@@ -26,6 +26,7 @@
 #include "Engine/SkinnedAssetCommon.h"
 #include "Rendering/SkeletalMeshLODModel.h"
 #include "Rendering/SkeletalMeshModel.h"
+#include "SkinnedMeshComponentScopes.h"
 
 namespace PersonaUtils
 {

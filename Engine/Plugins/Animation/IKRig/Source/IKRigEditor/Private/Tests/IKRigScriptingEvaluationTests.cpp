@@ -6,6 +6,7 @@
 #include "AnimPose.h"
 #include "Misc/AutomationTest.h"
 #include "ObjectTools.h"
+#include "SkeletalMeshEngineData.h"
 #include "UObject/StrongObjectPtr.h"
 
 #include "Animation/AnimSequence.h"
@@ -70,7 +71,7 @@ namespace UE::IKRigEditor::Tests
 			Modifier.Add(FMeshBoneInfo(TEXT("Root"), TEXT("Root"), INDEX_NONE), FTransform::Identity);
 			Modifier.Add(FMeshBoneInfo(TEXT("Pelvis"), TEXT("Pelvis"), 0), FTransform(FVector(0.0, 0.0, 100.0)));
 		}
-		Mesh->SetSkeleton(Skeleton);
+		Mesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 		return Mesh;
 	}
 
@@ -460,9 +461,9 @@ bool FIKRetargetEvaluationSkeletonOnlyBonesTest::RunTest(const FString& Paramete
 		Modifier.Add(FMeshBoneInfo(TEXT("Thigh"), TEXT("Thigh"), 1), FTransform(FVector(0.0, 10.0, -5.0)));
 		Modifier.Add(FMeshBoneInfo(TEXT("Foot"), TEXT("Foot"), 5), FTransform(FVector(0.0, 0.0, -95.0)));
 	}
-	MeshWithExtraBone->SetSkeleton(SkeletonWithExtraBone.Get());
+	MeshWithExtraBone->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(SkeletonWithExtraBone.Get());
 	SkeletonWithExtraBone->MergeAllBonesToBoneTree(MeshWithExtraBone.Get(), false);
-	Fixture.Target.Mesh->SetSkeleton(SkeletonWithExtraBone.Get());
+	Fixture.Target.Mesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(SkeletonWithExtraBone.Get());
 
 	// the characters are the same, so the reference pose retargets to the target mesh's reference pose: the returned pose must place every
 	// mesh bone where the mesh has it, not offset by the extra bone's reference transform
@@ -494,8 +495,9 @@ bool FIKRetargetEvaluationMeshWithNoSkeletonTest::RunTest(const FString& Paramet
 	}
 
 	// a mesh with the target's bones but no USkeleton: the IK Rigs and the retargeter still validate on its bones, but no pose can be made for it
-	USkeleton* TargetSkeleton = Fixture.Target.Mesh->GetSkeleton();
-	Fixture.Target.Mesh->SetSkeleton(nullptr);
+	FSkeletalMeshEngineData& TargetEngineData = Fixture.Target.Mesh->GetPartial<FSkeletalMeshEngineData>();
+	USkeleton* TargetSkeleton = TargetEngineData.GetSkeleton();
+	TargetEngineData.SetSkeleton(nullptr);
 	const FAnimPose SourceRefPose = ReferencePose(Fixture.Source.Skeleton.Get());
 	TStrongObjectPtr<UAnimSequence> Sequence(MakeSequence(Fixture.Source.Skeleton.Get()));
 
@@ -515,7 +517,7 @@ bool FIKRetargetEvaluationMeshWithNoSkeletonTest::RunTest(const FString& Paramet
 	TestTrue(TEXT("SolveIKRig raises for a mesh with no skeleton"), Raised.Contains(TEXT("SolveIKRig")) && Raised.Contains(TEXT("has no skeleton")));
 	TestFalse(TEXT("SolveIKRig returns an empty pose for a mesh with no skeleton"), UAnimPoseExtensions::IsValid(RefusedPose));
 
-	Fixture.Target.Mesh->SetSkeleton(TargetSkeleton);
+	TargetEngineData.SetSkeleton(TargetSkeleton);
 	return true;
 }
 

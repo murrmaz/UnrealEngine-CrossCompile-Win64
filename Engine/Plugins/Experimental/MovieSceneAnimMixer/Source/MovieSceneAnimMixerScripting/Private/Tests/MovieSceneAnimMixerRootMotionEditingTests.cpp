@@ -28,6 +28,7 @@
 #include "MovieSceneAnimationMixerTrack.h"
 #include "MovieSceneSection.h"
 #include "SequencerAsyncEvaluation.h"
+#include "SkeletalMeshEngineData.h"
 #include "Templates/UnrealTemplate.h"
 #include "Tests/AnimMixerSequenceParityFixture.h"
 #include "ToolsetCore/ToolsetProvider.h"
@@ -77,7 +78,7 @@ namespace UE::MovieSceneAnimMixerScripting::RootMotionEditingTests
 
 			Mesh = LoadObject<USkeletalMesh>(nullptr, TEXT("/Engine/EngineMeshes/SkeletalCube.SkeletalCube"));
 			UWorld* World = GEditor->GetEditorWorldContext().World();
-			if (!Mesh || !Mesh->GetSkeleton() || !World)
+			if (!Mesh || !Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() || !World)
 			{
 				return;
 			}
@@ -95,7 +96,7 @@ namespace UE::MovieSceneAnimMixerScripting::RootMotionEditingTests
 			Track.Reset(MovieScene->AddTrack<UMovieSceneAnimationMixerTrack>(Binding));
 			for (int32 Layer = 0; Layer < NumLayers; ++Layer)
 			{
-				UAnimSequence* Animation = UE::MovieScene::Tests::MakeTestAnimSequence(Mesh->GetSkeleton(), 1.0f, Layer);
+				UAnimSequence* Animation = UE::MovieScene::Tests::MakeTestAnimSequence(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), 1.0f, Layer);
 				Animations.Emplace(Animation);
 				Sections.Add(Track->AddNewAnimationOnRow(FFrameNumber(0), Animation, Layer));
 			}
@@ -138,7 +139,7 @@ namespace UE::MovieSceneAnimMixerScripting::RootMotionEditingTests
 		{
 			UPackage* AssetPackage = CreatePackage(*(Folder + TEXT("/") + Name));
 			UAnimSequence* Asset = NewObject<UAnimSequence>(AssetPackage, Name, RF_Public | RF_Standalone | RF_Transactional);
-			Asset->SetSkeleton(Skeleton ? Skeleton : Mesh->GetSkeleton());
+			Asset->SetSkeleton(Skeleton ? Skeleton : Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton());
 			BakeTargets.Emplace(Asset);
 			return Asset;
 		}
@@ -321,7 +322,7 @@ void FMovieSceneAnimMixerRootMotionEditingSpec::Define()
 			{
 				const IAnimationDataModel* DataModel = Target->GetDataModel();
 				TestTrue(TEXT("Baked a second at thirty frames per second"), DataModel && DataModel->GetNumberOfFrames() == 30);
-				TestTrue(TEXT("Every bone has a track"), DataModel && DataModel->GetNumBoneTracks() == Fixture->Mesh->GetSkeleton()->GetReferenceSkeleton().GetNum());
+				TestTrue(TEXT("Every bone has a track"), DataModel && DataModel->GetNumBoneTracks() == Fixture->Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()->GetReferenceSkeleton().GetNum());
 				TestEqual(TEXT("The baked layers are left as they are"), Fixture->Track->GetLayers().Num(), 2);
 				Done.Execute();
 			});

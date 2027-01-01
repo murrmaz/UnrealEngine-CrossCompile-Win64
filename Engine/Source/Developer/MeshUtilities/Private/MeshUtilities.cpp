@@ -40,7 +40,7 @@
 #include "IMeshReduction.h"
 #include "IndexBufferOptimization.h"
 #include "StaticMeshBuildVersion.h"
-#include "ThirdPartyBuildOptimizationHelper.h"
+#include "SkeletalMeshBuildData.h"
 #include "SkeletalMeshTools.h"
 #include "Engine/SkeletalMesh.h"
 #include "Components/SkinnedMeshComponent.h"
@@ -68,8 +68,10 @@
 #include "Widgets/Text/STextBlock.h"
 #include "Widgets/Input/SComboButton.h"
 #include "Algo/Transform.h"
+#include "Rendering/MorphTargetBuild.h"
 #include "Rendering/SkeletalMeshModel.h"
 #include "Rendering/SkeletalMeshRenderData.h"
+#include "Rendering/SkeletalMeshRenderDataBuild.h"
 #include "Math/Bounds.h"
 #include "Containers/BitArray.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
@@ -262,16 +264,6 @@ void FMeshUtilities::CacheOptimizeIndexBuffer(TArray<uint16>& Indices)
 void FMeshUtilities::CacheOptimizeIndexBuffer(TArray<uint32>& Indices)
 {
 	BuildOptimizationThirdParty::CacheOptimizeIndexBuffer(Indices);
-}
-
-void FMeshUtilities::BuildSkeletalAdjacencyIndexBuffer(
-	const TArray<FSoftSkinVertex>& VertexBuffer,
-	const uint32 TexCoordCount,
-	const TArray<uint32>& Indices,
-	TArray<uint32>& OutPnAenIndices
-	)
-{
-	BuildOptimizationThirdParty::NvTriStripHelper::BuildSkeletalAdjacencyIndexBuffer(VertexBuffer, TexCoordCount, Indices, OutPnAenIndices);
 }
 
 void CalculateTriangleTangentInternal(const FVector3f& VertexPosA, const FVector2f& VertexUVA
@@ -3288,7 +3280,7 @@ public:
 		const TArray<SkeletalMeshImportData::FMeshFace>& InFaces,
 		const TArray<FVector3f>& InPoints,
 		const TArray<int32>& InPointToOriginalMap,
-		const IMeshUtilities::MeshBuildOptions& InBuildOptions,
+		const FSkeletalMeshBuildOptions& InBuildOptions,
 		TArray<FText>* InWarningMessages,
 		TArray<FName>* InWarningNames)
 		: MikkTUserData(InWedges, InFaces, InPoints, InBuildOptions.bComputeNormals, TangentX, TangentY, TangentZ)
@@ -3438,7 +3430,7 @@ public:
 	const TArray<FVector3f>& Points;
 	const TArray<int32>& PointToOriginalMap;
 
-	const IMeshUtilities::MeshBuildOptions& BuildOptions;
+	const FSkeletalMeshBuildOptions& BuildOptions;
 	TArray<FText>* OutWarningMessages;
 	TArray<FName>* OutWarningNames;
 	bool bTooManyVerts;
@@ -4415,7 +4407,7 @@ bool FMeshUtilities::BuildSkeletalMesh(
 	const TArray<SkeletalMeshImportData::FMeshFace>& Faces,
 	const TArray<FVector3f>& Points,
 	const TArray<int32>& PointToOriginalMap,
-	const MeshBuildOptions& BuildOptions,
+	const FSkeletalMeshBuildOptions& BuildOptions,
 	TArray<FText>* OutWarningMessages,
 	TArray<FName>* OutWarningNames
 )
@@ -5505,7 +5497,7 @@ void FMeshUtilities::GenerateRuntimeSkinWeightData(
 					FSoftSkinVertex Vertex;
 					FMemory::Memcpy(Vertex.InfluenceBones, SectionSkinWeight.InfluenceBones, sizeof(Vertex.InfluenceBones));
 					FMemory::Memcpy(Vertex.InfluenceWeights, SectionSkinWeight.InfluenceWeights, sizeof(Vertex.InfluenceWeights));
-					UnifiedBoneIndices->RemapVertex(Section.BoneMap, Vertex);
+					Vertex.RemapToUnifiedBones(Section.BoneMap, *UnifiedBoneIndices);
 
 					FRawSkinWeight& UnifiedSkinWeight = UnifiedRawSkinWeights.AddZeroed_GetRef();
 					FMemory::Memcpy(UnifiedSkinWeight.InfluenceBones, Vertex.InfluenceBones, sizeof(UnifiedSkinWeight.InfluenceBones));
@@ -5585,12 +5577,12 @@ void FMeshUtilities::GenerateRuntimeSkinWeightData(
 				int32 OverrideIndex;
 				if (OverrideIndexPtr == nullptr)
 				{
-					// Normalize the same way as the base skin weight buffer, see FSkeletalMeshLODRenderData::BuildFromLODModel.
+					// Normalize the same way as the base skin weight buffer, see UE::SkeletalMeshRenderData::BuildFromLODModel.
 					const bool bNormalizeEightBitWeights = !bInUseHighPrecisionWeights && bInNormalizeEightBitWeights;
 					FRawSkinWeight NormalizedSkinWeight = SourceSkinWeight;
 					if (bNormalizeEightBitWeights)
 					{
-						FSkeletalMeshLODRenderData::NormalizeEightBitSkinWeights(NormalizedSkinWeight.InfluenceBones, NormalizedSkinWeight.InfluenceWeights, NumInfluences);
+						UE::SkeletalMeshRenderData::NormalizeEightBitSkinWeights(NormalizedSkinWeight.InfluenceBones, NormalizedSkinWeight.InfluenceWeights, NumInfluences);
 					}
 					const FRawSkinWeight& OutputSkinWeight = bNormalizeEightBitWeights ? NormalizedSkinWeight : SourceSkinWeight;
 
@@ -5682,7 +5674,7 @@ void FMeshUtilities::CreateImportDataFromLODModel(USkeletalMesh* SkeletalMesh, b
 			TMap<FString, TArray<FMorphTargetDelta>> LODMorphTargetData;
 			
 			//Old inline reduced assets do not have the original imported skin weight data, it must be re-import if we want to convert it to import data
-			SkeletalMesh->GetImportedModel()->OriginalReductionSourceMeshData_DEPRECATED[LodIndex]->LoadReductionData(TempLODModel, LODMorphTargetData, SkeletalMesh);
+			SkeletalMesh->GetImportedModel()->OriginalReductionSourceMeshData_DEPRECATED[LodIndex]->LoadReductionData(TempLODModel, LODMorphTargetData, SkeletalMesh, SkeletalMesh->GetHasVertexColors());
 
 			if (TempLODModel.NumVertices > 0)
 			{
@@ -5700,7 +5692,7 @@ void FMeshUtilities::CreateImportDataFromLODModel(USkeletalMesh* SkeletalMesh, b
 				FLODUtilities::RestoreClothingFromBackup(SkeletalMesh, ClothingBindings, LodIndex);
 
 				//Since we load the reduction LODModel we have to validate the material indexes.
-				SkeletalMesh->ValidateAllLodMaterialIndexes();
+				SkeletalMesh->GetPartial<FSkeletalMeshBuildData>().ValidateAllLodMaterialIndexes();
 
 				for (const TPair<FString, TArray<FMorphTargetDelta>>& MorphTargetChannel : LODMorphTargetData)
 				{
@@ -5711,13 +5703,13 @@ void FMeshUtilities::CreateImportDataFromLODModel(USkeletalMesh* SkeletalMesh, b
 					}
 
 					FMorphTargetLODModel& MorphModel = UpdatedLodMorphs.FindOrAdd(MorphTargetName);
-					MorphModel.PopulateDeltas(MorphTargetChannel.Value, ToUpdateLODModel.Sections, ThisLODInfo->BuildSettings.bRecomputeNormals, false, ThisLODInfo->BuildSettings.MorphThresholdPosition);
+					UE::MorphTargetBuild::PopulateDeltas(MorphModel, MorphTargetChannel.Value, ToUpdateLODModel.Sections, ThisLODInfo->BuildSettings.bRecomputeNormals, false, ThisLODInfo->BuildSettings.MorphThresholdPosition);
 					if (MorphModel.Vertices.IsEmpty() && MorphModel.SourceFilename.IsEmpty())
 					{
 						UpdatedLodMorphs.Remove(MorphTargetName);
 					}
 				}
-				SkeletalMesh->SetMorphTargetsForLOD(LodIndex, MoveTemp(UpdatedLodMorphs), false);
+				SkeletalMesh->GetPartial<FSkeletalMeshBuildData>().SetMorphTargetsForLOD(LodIndex, MoveTemp(UpdatedLodMorphs));
 			}
 			
 			// The model got pulled out of the reduction storage, don't reset the LOD reduction settings,

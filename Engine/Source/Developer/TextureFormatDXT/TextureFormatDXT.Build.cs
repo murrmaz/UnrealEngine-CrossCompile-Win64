@@ -10,8 +10,8 @@ public class TextureFormatDXT : ModuleRules
 		PrivateIncludePathModuleNames.AddRange(new string[]
 		{
 			"DerivedDataCache",
-			"Engine",
 			"TextureCompressor",
+			"TextureFormat",
 		});
 
 		PrivateDependencyModuleNames.AddRange(new string[]

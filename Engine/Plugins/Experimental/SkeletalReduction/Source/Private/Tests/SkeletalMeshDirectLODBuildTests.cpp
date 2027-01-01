@@ -1,6 +1,7 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 // Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
 
+#include "Animation/AnimSequence.h"
 #include "Animation/MorphTarget.h"
 #include "BoneContainer.h"
 #include "ClothingAsset.h"
@@ -11,6 +12,8 @@
 #include "Engine/SkinnedAssetCommon.h"
 #include "HAL/FileManager.h"
 #include "HAL/IConsoleManager.h"
+#include "IMeshReduction.h"
+#include "IMeshReductionManagerModule.h"
 #include "Interfaces/ITargetPlatformManagerModule.h"
 #include "LODUtilities.h"
 #include "Math/UnrealMathUtility.h"
@@ -21,6 +24,7 @@
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
 #include "Misc/ScopeExit.h"
+#include "Modules/ModuleManager.h"
 #include "ReferenceSkeleton.h"
 #include "Rendering/MorphTargetVertexInfoBuffers.h"
 #include "Rendering/SkeletalMeshLODModel.h"
@@ -28,12 +32,15 @@
 #include "Rendering/SkeletalMeshModel.h"
 #include "Rendering/SkeletalMeshRenderData.h"
 #include "SkeletalMeshAttributes.h"
+#include "SkeletalMeshEngineData.h"
 #include "SkeletalMeshOperations.h"
 #include "SkeletalMeshReductionSettings.h"
 #include "SkinnedAssetCompiler.h"
+#include "SkinnedMeshComponentScopes.h"
 #include "StaticMeshAttributes.h"
 #include "StaticMeshOperations.h"
 #include "Templates/Tuple.h"
+#include "UObject/Linker.h"
 #include "UObject/Package.h"
 #include "UObject/SavePackage.h"
 #include "UObject/UObjectGlobals.h"
@@ -280,6 +287,194 @@ bool FSkeletalMeshDirectLODBuildTest::RunTest(const FString& Parameters)
 	LODInfo->ReductionSettings.bInterpolateSkinWeights = false;
 	TestNotEqual(TEXT("The skin weight setting changes the build key of a directly built mesh"), LODInfo->ComputeDeriveDataCacheKey(nullptr, true), InterpolatedDirectKey);
 	TestEqual(TEXT("The skin weight setting leaves the build key of other meshes alone"), LODInfo->ComputeDeriveDataCacheKey(nullptr, false), InterpolatedKey);
+
+	return true;
+}
+
+// Regenerating dependent LODs reduces them in parallel, and collects the LOD models they replace from all of the reductions.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSkeletalMeshRegenerateDependentLODsTest, "System.SkeletalMeshReduction.RegenerateDependentLODs", SkeletalSimplifier::Tests::DirectLODBuildTestFlags)
+bool FSkeletalMeshRegenerateDependentLODsTest::RunTest(const FString& Parameters)
+{
+	using namespace SkeletalSimplifier::Tests;
+
+	USkeletalMesh* SourceMesh = LoadObject<USkeletalMesh>(nullptr, TEXT("/Engine/Tutorial/SubEditors/TutorialAssets/Character/TutorialTPP.TutorialTPP"));
+	if (!TestNotNull(TEXT("The source mesh loads"), SourceMesh))
+	{
+		return false;
+	}
+
+	USkeletalMesh* SkeletalMesh = DuplicateObject<USkeletalMesh>(SourceMesh, GetTransientPackage());
+	USkinnedAsset* SkinnedAssets[] = { SkeletalMesh };
+	FSkinnedAssetCompilingManager::Get().FinishCompilation(SkinnedAssets);
+
+	const ITargetPlatform* TargetPlatform = GetTargetPlatformManagerRef().GetRunningTargetPlatform();
+	constexpr int32 NumLODs = 8;
+	constexpr bool bRegenerateEvenIfImported = true;
+	constexpr bool bGenerateBaseLOD = false;
+	FLODUtilities::RegenerateLOD(SkeletalMesh, TargetPlatform, NumLODs, bRegenerateEvenIfImported, bGenerateBaseLOD);
+	FSkinnedAssetCompilingManager::Get().FinishCompilation(SkinnedAssets);
+	if (!TestEqual(TEXT("LOD count"), SkeletalMesh->GetLODNum(), NumLODs))
+	{
+		return false;
+	}
+
+	const int32 NumSourceTriangles = GetNumLODTriangles(*SkeletalMesh, 0);
+	constexpr int32 NumPasses = 4;
+	for (int32 PassIndex = 0; PassIndex < NumPasses; ++PassIndex)
+	{
+		// Every LOD is reduced from LOD 0, so all of them are reduced at the same time. The targets differ in each pass, so that
+		// a LOD that is left as it was does not go unnoticed.
+		float TrianglePercentages[NumLODs] = {};
+		for (int32 LODIndex = 1; LODIndex < NumLODs; ++LODIndex)
+		{
+			TrianglePercentages[LODIndex] = 0.8f - 0.08f * ((LODIndex + PassIndex * 2) % NumLODs);
+			FSkeletalMeshOptimizationSettings& Settings = SkeletalMesh->GetLODInfo(LODIndex)->ReductionSettings;
+			Settings.TerminationCriterion = SMTC_NumOfTriangles;
+			Settings.NumOfTrianglesPercentage = TrianglePercentages[LODIndex];
+			Settings.BaseLOD = 0;
+		}
+
+		FLODUtilities::RegenerateDependentLODs(SkeletalMesh, 0, TargetPlatform);
+		FSkinnedAssetCompilingManager::Get().FinishCompilation(SkinnedAssets);
+
+		for (int32 LODIndex = 1; LODIndex < NumLODs; ++LODIndex)
+		{
+			TestTrue(*FString::Printf(TEXT("LOD %d is reduced to its new target in pass %d"), LODIndex, PassIndex),
+				IsNearTriangleTarget(GetNumLODTriangles(*SkeletalMesh, LODIndex), TrianglePercentages[LODIndex] * NumSourceTriangles));
+		}
+	}
+
+	// The reduction hands the replaced LOD model over to its caller, once, and leaves it alive.
+	const IMeshReductionManagerModule& ReductionModule = FModuleManager::Get().LoadModuleChecked<IMeshReductionManagerModule>("MeshReductionInterface");
+	IMeshReduction* MeshReduction = ReductionModule.GetSkeletalMeshReductionInterface();
+	if (!TestNotNull(TEXT("There is a skeletal mesh reduction"), MeshReduction))
+	{
+		return false;
+	}
+
+	// LOD 1 is reduced from LOD 0 first, and then in place, where the replaced LOD model is also the source of the reduction.
+	constexpr int32 ReducedLODIndex = 1;
+	for (int32 BaseLOD = 0; BaseLOD <= ReducedLODIndex; ++BaseLOD)
+	{
+		SkeletalMesh->GetLODInfo(ReducedLODIndex)->ReductionSettings.BaseLOD = BaseLOD;
+
+		const FSkeletalMeshLODModel* OldLODModel = &SkeletalMesh->GetImportedModel()->LODModels[ReducedLODIndex];
+		const int32 NumOldVertices = OldLODModel->NumVertices;
+		TArray<FSkeletalMeshLODModel*> ReplacedLODModels;
+		const bool bReduced = MeshReduction->ReduceSkeletalMesh(SkeletalMesh, ReducedLODIndex, TargetPlatform, [&ReplacedLODModels](FSkeletalMeshLODModel* LODModel)
+		{
+			ReplacedLODModels.Add(LODModel);
+		});
+		FSkinnedAssetCompilingManager::Get().FinishCompilation(SkinnedAssets);
+
+		TestTrue(*FString::Printf(TEXT("The LOD is reduced from LOD %d"), BaseLOD), bReduced);
+		if (TestEqual(*FString::Printf(TEXT("One LOD model is handed over when reducing from LOD %d"), BaseLOD), ReplacedLODModels.Num(), 1))
+		{
+			TestTrue(*FString::Printf(TEXT("It is the one that was replaced when reducing from LOD %d"), BaseLOD), ReplacedLODModels[0] == OldLODModel);
+			TestEqual(*FString::Printf(TEXT("It still has its vertices when reducing from LOD %d"), BaseLOD), static_cast<int32>(ReplacedLODModels[0]->NumVertices), NumOldVertices);
+		}
+		for (FSkeletalMeshLODModel* LODModel : ReplacedLODModels)
+		{
+			delete LODModel;
+		}
+	}
+
+	return true;
+}
+
+// The bake poses and the bones to remove of a LOD are kept when a mesh is saved, loaded, and saved and loaded again.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSkeletalMeshReductionSettingsSaveLoadTest, "System.SkeletalMeshReduction.SettingsSaveAndLoad", SkeletalSimplifier::Tests::DirectLODBuildTestFlags)
+bool FSkeletalMeshReductionSettingsSaveLoadTest::RunTest(const FString& Parameters)
+{
+	const TCHAR* BakePosePath = TEXT("/Engine/Tutorial/SubEditors/TutorialAssets/Character/Tutorial_Idle.Tutorial_Idle");
+	const TCHAR* BakePoseOverridePath = TEXT("/Engine/Tutorial/SubEditors/TutorialAssets/Character/Tutorial_Walk_Fwd.Tutorial_Walk_Fwd");
+
+	// The editor doesn't validate the assets that are saved under /Temp/.
+	const FString ObjectName = TEXT("SKM_ReductionSettings");
+	const FString PackagePath = FString::Printf(TEXT("/Temp/SkeletalReductionSettingsTest_%s/%s"), *FGuid::NewGuid().ToString(), *ObjectName);
+	const FString PackageFilename = FPackageName::LongPackageNameToFilename(PackagePath, FPackageName::GetAssetPackageExtension());
+	ON_SCOPE_EXIT
+	{
+		// The loaded package keeps its file open.
+		if (UPackage* Package = FindObject<UPackage>(nullptr, *PackagePath))
+		{
+			ResetLoaders(Package);
+		}
+		IFileManager::Get().DeleteDirectory(*FPaths::GetPath(PackageFilename), /*RequireExists*/ false, /*Tree*/ true);
+	};
+
+	FName RemovedBoneName;
+
+	// The first round saves a new mesh, the second one saves the mesh that was loaded.
+	constexpr int32 NumRounds = 2;
+	for (int32 RoundIndex = 0; RoundIndex < NumRounds; ++RoundIndex)
+	{
+		{
+			USkeletalMesh* SkeletalMesh = nullptr;
+			if (RoundIndex == 0)
+			{
+				USkeletalMesh* SourceMesh = LoadObject<USkeletalMesh>(nullptr, TEXT("/Engine/Tutorial/SubEditors/TutorialAssets/Character/TutorialTPP.TutorialTPP"));
+				UAnimSequence* BakePose = LoadObject<UAnimSequence>(nullptr, BakePosePath);
+				UAnimSequence* BakePoseOverride = LoadObject<UAnimSequence>(nullptr, BakePoseOverridePath);
+				if (!TestNotNull(TEXT("The source mesh loads"), SourceMesh)
+					|| !TestNotNull(TEXT("The bake pose loads"), BakePose)
+					|| !TestNotNull(TEXT("The bake pose override loads"), BakePoseOverride))
+				{
+					return false;
+				}
+
+				SkeletalMesh = Cast<USkeletalMesh>(StaticDuplicateObject(SourceMesh, CreatePackage(*PackagePath), *ObjectName));
+				SkeletalMesh->SetFlags(RF_Public | RF_Standalone);
+				USkinnedAsset* SkinnedAssets[] = { SkeletalMesh };
+				FSkinnedAssetCompilingManager::Get().FinishCompilation(SkinnedAssets);
+
+				RemovedBoneName = SkeletalMesh->GetRefSkeleton().GetBoneName(SkeletalMesh->GetRefSkeleton().GetNum() - 1);
+				FSkeletalMeshLODInfo* LODInfo = SkeletalMesh->GetLODInfo(0);
+				LODInfo->BakePose = BakePose;
+				LODInfo->BakePoseOverride = BakePoseOverride;
+				LODInfo->BonesToRemove = { FBoneReference(RemovedBoneName) };
+			}
+			else
+			{
+				SkeletalMesh = FindObject<USkeletalMesh>(nullptr, *(PackagePath + TEXT(".") + ObjectName));
+			}
+
+			UPackage* Package = SkeletalMesh->GetPackage();
+			Package->MarkAsFullyLoaded();
+			const bool bSaved = UPackage::SavePackage(Package, SkeletalMesh, *PackageFilename, FSavePackageArgs());
+			SkeletalMesh->ClearFlags(RF_Standalone);
+			if (!TestTrue(TEXT("The mesh saves"), bSaved))
+			{
+				return false;
+			}
+		}
+
+		CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
+		if (!TestNull(TEXT("The saved mesh is gone before it is loaded"), FindObject<UPackage>(nullptr, *PackagePath)))
+		{
+			return false;
+		}
+
+		USkeletalMesh* LoadedMesh = LoadObject<USkeletalMesh>(nullptr, *(PackagePath + TEXT(".") + ObjectName));
+		if (!TestNotNull(TEXT("The mesh loads"), LoadedMesh))
+		{
+			return false;
+		}
+		USkinnedAsset* LoadedAssets[] = { LoadedMesh };
+		FSkinnedAssetCompilingManager::Get().FinishCompilation(LoadedAssets);
+
+		const FSkeletalMeshLODInfo* LODInfo = LoadedMesh->GetLODInfo(0);
+		TestEqual(*FString::Printf(TEXT("The bake pose is kept in round %d"), RoundIndex), GetPathNameSafe(LODInfo->BakePose), FString(BakePosePath));
+		TestEqual(*FString::Printf(TEXT("The bake pose override is kept in round %d"), RoundIndex), GetPathNameSafe(LODInfo->BakePoseOverride), FString(BakePoseOverridePath));
+		if (TestEqual(*FString::Printf(TEXT("There is one bone to remove in round %d"), RoundIndex), LODInfo->BonesToRemove.Num(), 1))
+		{
+			TestEqual(*FString::Printf(TEXT("The bone to remove is kept in round %d"), RoundIndex), LODInfo->BonesToRemove[0].BoneName, RemovedBoneName);
+		}
+		if (RoundIndex == NumRounds - 1)
+		{
+			LoadedMesh->ClearFlags(RF_Standalone);
+		}
+	}
 
 	return true;
 }
@@ -1748,7 +1943,7 @@ bool FSkeletalMeshPostLoadRecoverSectionSanitizationTest::RunTest(const FString&
 			FScopedSkeletalMeshPostEditChange ScopedBind(TestMesh);
 			LODModel.Sections[2].bCastShadow = false;
 			LODModel.UserSectionsData.FindOrAdd(2).bCastShadow = false;
-			TestMesh->GetMeshClothingAssets().Add(ClothAsset);
+			TestMesh->GetPartial<FSkeletalMeshEngineData>().GetMeshClothingAssets().Add(ClothAsset);
 			bBoundCloth = ClothAsset->BindToSkeletalMesh(TestMesh, 0, 0, 0);
 			if (bBoundCloth)
 			{

@@ -119,13 +119,6 @@ public:
 	 */
 	UE_API bool IsPlatformMissingRequiredFile(const FString& PlatformName) const;
 
-	/**
-	 * Attempts to open the Launcher to the Installer options so that additional platforms can be downloaded
-	 *
-	 * @return false if the engine is not a stock release, user cancels action or launcher fails to load
-	 */
-	static UE_API bool OpenInstallerOptions();
-
 private:
 	/**
 	 * Constructor

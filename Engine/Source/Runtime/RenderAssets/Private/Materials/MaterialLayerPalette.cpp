@@ -6,6 +6,7 @@
 #include "Algo/StableSort.h"
 #include "Containers/UnrealString.h"
 #include "Materials/MaterialFunctionInterface.h"
+#include "Materials/MaterialFunctionInterfaceEditorFunctions.h"
 #include "Templates/TypeHash.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(MaterialLayerPalette)
@@ -75,7 +76,7 @@ bool FMaterialLayerPalette::IterateDependentFunctions(TFunctionRef<bool(UMateria
 			{
 				continue;
 			}
-			if (!Entry->IterateDependentFunctions(InPredicate))
+			if (!Entry->GetPartial<FMaterialFunctionInterfaceEditorFunctions>().IterateDependentFunctions(InPredicate))
 			{
 				return false;
 			}

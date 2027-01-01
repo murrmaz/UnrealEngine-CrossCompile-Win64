@@ -20,6 +20,7 @@
 
 #include "GeometryCache.h"
 #include "RenderingThread.h"
+#include "SkeletalMeshEngineData.h"
 #include "StaticMeshEngineData.h"
 #include "Subsystems/AssetEditorSubsystem.h"
 
@@ -351,12 +352,13 @@ TArray<UObject*> UAlembicImportFactory::ImportSkeletalMesh(FAbcImporter& Importe
 		if (SkeletalMesh)
 		{
 			// Setup asset import data
-			if (!SkeletalMesh->GetAssetImportData() || !SkeletalMesh->GetAssetImportData()->IsA<UAbcAssetImportData>())
+			FSkeletalMeshEngineData& MeshEngineData = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
+			if (!MeshEngineData.GetAssetImportData() || !MeshEngineData.GetAssetImportData()->IsA<UAbcAssetImportData>())
 			{
-				SkeletalMesh->SetAssetImportData(NewObject<UAbcAssetImportData>(SkeletalMesh));
+				MeshEngineData.SetAssetImportData(NewObject<UAbcAssetImportData>(SkeletalMesh));
 			}
-			SkeletalMesh->GetAssetImportData()->Update(UFactory::CurrentFilename);
-			UAbcAssetImportData* AssetImportData = Cast<UAbcAssetImportData>(SkeletalMesh->GetAssetImportData());
+			MeshEngineData.GetAssetImportData()->Update(UFactory::CurrentFilename);
+			UAbcAssetImportData* AssetImportData = Cast<UAbcAssetImportData>(MeshEngineData.GetAssetImportData());
 			if (AssetImportData)
 			{
 				Importer.UpdateAssetImportData(AssetImportData);
@@ -410,7 +412,7 @@ bool UAlembicImportFactory::CanReimport(UObject* Obj, TArray<FString>& OutFilena
 	else if (Obj->GetClass() == USkeletalMesh::StaticClass())
 	{
 		USkeletalMesh* Cache = Cast<USkeletalMesh>(Obj);
-		ImportData = Cache->GetAssetImportData();
+		ImportData = Cache->GetPartial<FSkeletalMeshEngineData>().GetAssetImportData();
 	}
 	else if (Obj->GetClass() == UAnimSequence::StaticClass())
 	{
@@ -438,9 +440,9 @@ void UAlembicImportFactory::SetReimportPaths(UObject* Obj, const TArray<FString>
 	}
 
 	USkeletalMesh* SkeletalMesh = Cast<USkeletalMesh>(Obj);
-	if (SkeletalMesh && SkeletalMesh->GetAssetImportData() && ensure(NewReimportPaths.Num() == 1))
+	if (SkeletalMesh && SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetAssetImportData() && ensure(NewReimportPaths.Num() == 1))
 	{
-		SkeletalMesh->GetAssetImportData()->UpdateFilenameOnly(NewReimportPaths[0]);
+		SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetAssetImportData()->UpdateFilenameOnly(NewReimportPaths[0]);
 	}
 
 	UAnimSequence* Sequence = Cast<UAnimSequence>(Obj);
@@ -521,7 +523,7 @@ EReimportResult::Type UAlembicImportFactory::Reimport(UObject* Obj)
 			return EReimportResult::Failed;
 		}
 
-		CurrentFilename = SkeletalMesh->GetAssetImportData()->GetFirstFilename();
+		CurrentFilename = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetAssetImportData()->GetFirstFilename();
 
 		EReimportResult::Type Result = ReimportSkeletalMesh(SkeletalMesh);
 
@@ -553,7 +555,7 @@ EReimportResult::Type UAlembicImportFactory::Reimport(UObject* Obj)
 		for (TObjectIterator<USkeletalMesh> It; It; ++It)
 		{
 			// This works because the skeleton is unique for every imported alembic cache
-			if (It->GetSkeleton() == AnimSequence->GetSkeleton())
+			if (It->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() == AnimSequence->GetSkeleton())
 			{
 				SkeletalMesh = *It;
 				break;
@@ -721,9 +723,10 @@ EReimportResult::Type UAlembicImportFactory::ReimportSkeletalMesh(USkeletalMesh*
 		return EReimportResult::Failed;
 	}
 
-	if (SkeletalMesh->GetAssetImportData() && SkeletalMesh->GetAssetImportData()->IsA<UAbcAssetImportData>())
+	FSkeletalMeshEngineData& MeshEngineData = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
+	if (MeshEngineData.GetAssetImportData() && MeshEngineData.GetAssetImportData()->IsA<UAbcAssetImportData>())
 	{
-		UAbcAssetImportData* ImportData = Cast<UAbcAssetImportData>(SkeletalMesh->GetAssetImportData());
+		UAbcAssetImportData* ImportData = Cast<UAbcAssetImportData>(MeshEngineData.GetAssetImportData());
 		PopulateOptionsWithImportData(ImportData);
 		Importer.RetrieveAssetImportData(ImportData);
 	}
@@ -782,13 +785,14 @@ EReimportResult::Type UAlembicImportFactory::ReimportSkeletalMesh(USkeletalMesh*
 	else
 	{
 		// Update file path/timestamp (Path could change if user has to browse for it manually)
-		if (!NewSkeletalMesh->GetAssetImportData() || !NewSkeletalMesh->GetAssetImportData()->IsA<UAbcAssetImportData>())
+		FSkeletalMeshEngineData& NewMeshEngineData = NewSkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
+		if (!NewMeshEngineData.GetAssetImportData() || !NewMeshEngineData.GetAssetImportData()->IsA<UAbcAssetImportData>())
 		{
-			NewSkeletalMesh->SetAssetImportData(NewObject<UAbcAssetImportData>(NewSkeletalMesh));
+			NewMeshEngineData.SetAssetImportData(NewObject<UAbcAssetImportData>(NewSkeletalMesh));
 		}
 
-		NewSkeletalMesh->GetAssetImportData()->Update(CurrentFilename);
-		UAbcAssetImportData* AssetImportData = Cast<UAbcAssetImportData>(NewSkeletalMesh->GetAssetImportData());
+		NewMeshEngineData.GetAssetImportData()->Update(CurrentFilename);
+		UAbcAssetImportData* AssetImportData = Cast<UAbcAssetImportData>(NewMeshEngineData.GetAssetImportData());
 		if (AssetImportData)
 		{
 			Importer.UpdateAssetImportData(AssetImportData);

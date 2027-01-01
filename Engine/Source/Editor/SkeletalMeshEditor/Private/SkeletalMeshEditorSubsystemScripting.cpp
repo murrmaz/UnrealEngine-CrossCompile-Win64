@@ -48,8 +48,11 @@
 #include "Rendering/SkeletalMeshModel.h"
 #include "Rendering/SkeletalMeshRenderData.h"
 #include "ScopedTransaction.h"
+#include "SkeletalMeshBuildData.h"
+#include "SkeletalMeshEngineData.h"
 #include "SkeletalMeshNotifier.h"
 #include "SkeletalMeshTypes.h"
+#include "SkinnedMeshComponentScopes.h"
 #include "SkinWeightProfileHelpers.h"
 #include "SkinWeightsUtilities.h"
 #include "Subsystems/AssetEditorSubsystem.h"
@@ -275,14 +278,14 @@ namespace UE::SkeletalMeshEditorScripting::Private
 	TArray<USkeletalMeshSocket*> GetSockets(USkeletalMesh* SkeletalMesh)
 	{
 		TArray<USkeletalMeshSocket*> Sockets;
-		for (USkeletalMeshSocket* Socket : SkeletalMesh->GetMeshOnlySocketList())
+		for (USkeletalMeshSocket* Socket : SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetMeshOnlySocketList())
 		{
 			if (Socket)
 			{
 				Sockets.Add(Socket);
 			}
 		}
-		if (const USkeleton* Skeleton = SkeletalMesh->GetSkeleton())
+		if (const USkeleton* Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())
 		{
 			const int32 NumMeshSockets = Sockets.Num();
 			for (USkeletalMeshSocket* Socket : Skeleton->Sockets)
@@ -310,7 +313,7 @@ namespace UE::SkeletalMeshEditorScripting::Private
 
 	USkeletalMeshSocket* ResolveSocket(USkeletalMesh* SkeletalMesh, const FString& SocketName, const TCHAR* ArgumentName = TEXT("SocketName"))
 	{
-		USkeletalMeshSocket* Socket = SkeletalMesh->FindSocket(FName(*SocketName));
+		USkeletalMeshSocket* Socket = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().FindSocket(FName(*SocketName));
 		if (!Socket)
 		{
 			RaiseError(ErrorCode::NotFound, ArgumentName, FString::Printf(TEXT("No socket '%s'. Sockets: %s."), *SocketName, *JoinNames(GetSocketNames(SkeletalMesh))));
@@ -320,13 +323,13 @@ namespace UE::SkeletalMeshEditorScripting::Private
 
 	bool IsOnSkeleton(const USkeletalMesh* SkeletalMesh, const USkeletalMeshSocket* Socket)
 	{
-		return SkeletalMesh->GetSkeleton() && Socket->GetOuter() == SkeletalMesh->GetSkeleton();
+		return SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() && Socket->GetOuter() == SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	}
 
 	/** Raises if the socket is on the skeleton and the user cannot edit the skeleton. */
 	bool ValidateSocketForWrite(const USkeletalMesh* SkeletalMesh, const USkeletalMeshSocket* Socket)
 	{
-		return !IsOnSkeleton(SkeletalMesh, Socket) || ValidateAsset(SkeletalMesh->GetSkeleton(), TEXT("SocketName"), true);
+		return !IsOnSkeleton(SkeletalMesh, Socket) || ValidateAsset(SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), TEXT("SocketName"), true);
 	}
 
 	TArray<FString> GetMaterialSlotNames(const USkeletalMesh* SkeletalMesh)
@@ -496,9 +499,10 @@ namespace UE::SkeletalMeshEditorScripting::Private
 		{
 			return Info;
 		}
-		Info.Skeleton = GetObjectPath(SkeletalMesh->GetSkeleton());
-		Info.PhysicsAsset = GetObjectPath(SkeletalMesh->GetPhysicsAsset());
-		Info.ShadowPhysicsAsset = GetObjectPath(SkeletalMesh->GetShadowPhysicsAsset());
+		FSkeletalMeshEngineData& MeshData = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
+		Info.Skeleton = GetObjectPath(MeshData.GetSkeleton());
+		Info.PhysicsAsset = GetObjectPath(MeshData.GetPhysicsAsset());
+		Info.ShadowPhysicsAsset = GetObjectPath(MeshData.GetShadowPhysicsAsset());
 		Info.NumBones = SkeletalMesh->GetRefSkeleton().GetRawBoneNum();
 		Info.NumLODs = SkeletalMesh->GetLODNum();
 		Info.MaterialSlotNames = GetMaterialSlotNames(SkeletalMesh);
@@ -560,7 +564,7 @@ namespace UE::SkeletalMeshEditorScripting::Private
 		}
 		if (Section.ClothingData.AssetGuid.IsValid())
 		{
-			for (const UClothingAssetBase* ClothingAsset : SkeletalMesh->GetMeshClothingAssets())
+			for (const UClothingAssetBase* ClothingAsset : SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetMeshClothingAssets())
 			{
 				if (ClothingAsset && ClothingAsset->GetAssetGuid() == Section.ClothingData.AssetGuid)
 				{
@@ -1026,7 +1030,7 @@ FString USkeletalMeshEditorSubsystem::CreatePhysicsAssetAtPath(USkeletalMesh* Sk
 		FScopedTransaction Transaction(LOCTEXT("AssignPhysicsAsset", "Assign Physics Asset"));
 		SkeletalMesh->Modify();
 		FScopedPropertyEdit Edit(SkeletalMesh, { PhysicsAssetProperty }, {});
-		SkeletalMesh->SetPhysicsAsset(PhysicsAsset);
+		SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetPhysicsAsset(PhysicsAsset);
 	}
 	return GetObjectPath(PhysicsAsset);
 }
@@ -1162,17 +1166,17 @@ TArray<FString> USkeletalMeshEditorSubsystem::AssignSkeleton(USkeletalMesh* Skel
 			return {};
 		}
 	}
-	if (SkeletalMesh->GetSkeleton() != Skeleton)
+	if (SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() != Skeleton)
 	{
-		FProperty* SkeletonProperty = FindFProperty<FProperty>(USkeletalMesh::StaticClass(), USkeletalMesh::GetSkeletonMemberName());
+		FProperty* SkeletonProperty = FindFProperty<FProperty>(USkeletalMesh::StaticClass(), FSkeletalMeshEngineData::GetSkeletonMemberName());
 		check(SkeletonProperty);
 		SkeletalMesh->Modify();
 		FScopedPropertyEdit Edit(SkeletalMesh, { SkeletonProperty }, {});
-		SkeletalMesh->SetSkeleton(Skeleton);
+		SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 		// The reference skeleton of the mesh holds the virtual bones of its skeleton, which the setter does not update
 		// (only loading and undo do), before the post edit change builds the mesh
 		constexpr bool bRebuildNameMap = true;
-		SkeletalMesh->GetRefSkeleton().RebuildRefSkeleton(Skeleton, bRebuildNameMap);
+		USkeleton::RebuildRefSkeleton(SkeletalMesh->GetRefSkeleton(), Skeleton, bRebuildNameMap);
 	}
 	return MissingBoneNames;
 }
@@ -1256,7 +1260,7 @@ void USkeletalMeshEditorSubsystem::SetSelectedBones(USkeletalMesh* SkeletalMesh,
 		return;
 	}
 	// The editor lists the bones of the skeleton, which can have more than the mesh
-	const USkeleton* Skeleton = SkeletalMesh->GetSkeleton();
+	const USkeleton* Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	const FReferenceSkeleton& RefSkeleton = Skeleton ? Skeleton->GetReferenceSkeleton() : SkeletalMesh->GetRefSkeleton();
 	TArray<FName> Names;
 	for (const FString& BoneName : BoneNames)
@@ -1420,7 +1424,8 @@ FSkeletalMeshEditorSocketInfo USkeletalMeshEditorSubsystem::AddSocket(USkeletalM
 	{
 		return FSkeletalMeshEditorSocketInfo();
 	}
-	USkeleton* Skeleton = SkeletalMesh->GetSkeleton();
+	FSkeletalMeshEngineData& MeshData = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
+	USkeleton* Skeleton = MeshData.GetSkeleton();
 	if (bAddToSkeleton && (!Skeleton || !ValidateAsset(Skeleton, TEXT("bAddToSkeleton"), bForWrite)))
 	{
 		if (!Skeleton)
@@ -1433,7 +1438,7 @@ FSkeletalMeshEditorSocketInfo USkeletalMeshEditorSubsystem::AddSocket(USkeletalM
 	{
 		return FSkeletalMeshEditorSocketInfo();
 	}
-	if (SkeletalMesh->FindSocket(FName(*SocketName)))
+	if (MeshData.FindSocket(FName(*SocketName)))
 	{
 		RaiseError(ErrorCode::InvalidArgument, TEXT("SocketName"), FString::Printf(TEXT("A socket named '%s' already exists."), *SocketName));
 		return FSkeletalMeshEditorSocketInfo();
@@ -1460,7 +1465,7 @@ FSkeletalMeshEditorSocketInfo USkeletalMeshEditorSubsystem::AddSocket(USkeletalM
 		Socket->SocketName = FName(*SocketName);
 		Socket->BoneName = FName(*BoneName);
 		constexpr bool bAddToSkeletonToo = false;
-		SkeletalMesh->AddSocket(Socket, bAddToSkeletonToo);
+		MeshData.AddSocket(Socket, bAddToSkeletonToo);
 	}
 	Socket->SetSocketLocalTransform(Transform);
 	return MakeSocketInfo(SkeletalMesh, *Socket);
@@ -1487,7 +1492,7 @@ FSkeletalMeshEditorSocketInfo USkeletalMeshEditorSubsystem::SetSocketProperties(
 	{
 		return FSkeletalMeshEditorSocketInfo();
 	}
-	const UObject* ReferencingAsset = IsOnSkeleton(SkeletalMesh, Socket) ? static_cast<const UObject*>(SkeletalMesh->GetSkeleton()) : SkeletalMesh;
+	const UObject* ReferencingAsset = IsOnSkeleton(SkeletalMesh, Socket) ? static_cast<const UObject*>(SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()) : SkeletalMesh;
 	if (!SetPropertyValues(MakeSocketTarget(Socket), Properties, ReferencingAsset, LOCTEXT("SetSocketProperties", "Set Socket Properties"), AcceptAnyValue))
 	{
 		return FSkeletalMeshEditorSocketInfo();
@@ -1504,7 +1509,7 @@ FSkeletalMeshEditorSocketInfo USkeletalMeshEditorSubsystem::SetSocketBone(USkele
 	{
 		return FSkeletalMeshEditorSocketInfo();
 	}
-	USkeleton* Skeleton = SkeletalMesh->GetSkeleton();
+	USkeleton* Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	if (!Skeleton)
 	{
 		RaiseError(ErrorCode::InvalidArgument, TEXT("SkeletalMesh"), TEXT("The mesh has no skeleton."));
@@ -1532,7 +1537,7 @@ FSkeletalMeshEditorSocketInfo USkeletalMeshEditorSubsystem::SetSocketName(USkele
 		return FSkeletalMeshEditorSocketInfo();
 	}
 	// A mesh socket overriding a skeleton socket is renamed with it
-	USkeleton* Skeleton = SkeletalMesh->GetSkeleton();
+	USkeleton* Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	if (Skeleton && Skeleton->FindSocket(Socket->SocketName) && !ValidateAsset(Skeleton, TEXT("SocketName"), bForWrite))
 	{
 		return FSkeletalMeshEditorSocketInfo();
@@ -1541,7 +1546,7 @@ FSkeletalMeshEditorSocketInfo USkeletalMeshEditorSubsystem::SetSocketName(USkele
 	{
 		return MakeSocketInfo(SkeletalMesh, *Socket);
 	}
-	if (SkeletalMesh->FindSocket(FName(*NewName)))
+	if (SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().FindSocket(FName(*NewName)))
 	{
 		RaiseError(ErrorCode::InvalidArgument, TEXT("NewName"), FString::Printf(TEXT("A socket named '%s' already exists."), *NewName));
 		return FSkeletalMeshEditorSocketInfo();
@@ -1563,7 +1568,7 @@ void USkeletalMeshEditorSubsystem::RemoveSockets(USkeletalMesh* SkeletalMesh, co
 	{
 		return;
 	}
-	USkeleton* Skeleton = SkeletalMesh->GetSkeleton();
+	USkeleton* Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	TArray<FName> Names;
 	for (const FString& SocketName : SocketNames)
 	{
@@ -1960,7 +1965,7 @@ void USkeletalMeshEditorSubsystem::RenameMorphTarget(USkeletalMesh* SkeletalMesh
 	}
 	FScopedTransaction Transaction(LOCTEXT("RenameMorphTarget", "Rename Morph Target"));
 	FScopedSkeletalMeshPostEditChange ScopedPostEditChange(SkeletalMesh);
-	if (!SkeletalMesh->RenameMorphTarget(FName(*MorphTargetName), FName(*NewName)))
+	if (!SkeletalMesh->GetPartial<FSkeletalMeshBuildData>().RenameMorphTarget(FName(*MorphTargetName), FName(*NewName)))
 	{
 		RaiseError(ErrorCode::OperationFailed, TEXT("MorphTargetName"), FString::Printf(TEXT("Could not rename morph target '%s'."), *MorphTargetName));
 	}
@@ -1985,7 +1990,7 @@ void USkeletalMeshEditorSubsystem::RemoveMorphTargets(USkeletalMesh* SkeletalMes
 	}
 	FScopedTransaction Transaction(LOCTEXT("RemoveMorphTargets", "Remove Morph Targets"));
 	FScopedSkeletalMeshPostEditChange ScopedPostEditChange(SkeletalMesh);
-	SkeletalMesh->RemoveMorphTargets(Names);
+	SkeletalMesh->GetPartial<FSkeletalMeshBuildData>().RemoveMorphTargets(Names);
 }
 
 // Skin weight profiles

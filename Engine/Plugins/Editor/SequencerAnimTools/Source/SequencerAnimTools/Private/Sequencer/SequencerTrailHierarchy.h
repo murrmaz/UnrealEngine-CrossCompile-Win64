@@ -4,9 +4,14 @@
 #pragma once
 
 #include "TrailHierarchy.h"
+#include "Containers/Array.h"
 #include "ISequencer.h"
+#include "Misc/FrameNumber.h"
 #include "TimePosing/TimePosingOffFrameEdit.h"
 #include "Tools/EvaluateSequencerTools.h"
+#include "UObject/NameTypes.h"
+#include "UObject/WeakObjectPtr.h"
+#include "UObject/WeakObjectPtrTemplates.h"
 #include "UnrealWidgetFwd.h"
 
 namespace UE::SequencerAnimTools { class FTrail; }
@@ -34,6 +39,17 @@ namespace UE
 {
 namespace SequencerAnimTools
 {
+
+/** A selected trail key: the control or component it keys and its frame. */
+struct FTrailKeyTarget
+{
+	TWeakObjectPtr<UControlRig> ControlRig;
+	FName ControlName;
+	TWeakObjectPtr<USceneComponent> Component;
+
+	/** The key's frame, in the tick resolution of the focused sequence. */
+	FFrameNumber Frame;
+};
 
 enum class EBindingVisibilityState
 {
@@ -90,6 +106,9 @@ public:
 
 	/** @return the guid of the live trail for a component's socket or bone, or an invalid guid. */
 	FGuid FindSocketTrail(USceneComponent* InComponent, FName InSocketName) const;
+
+	/** Adds the selected keys of the control and component trails to OutTargets, every key of a trail selected as a whole; socket trails have none. */
+	void GetSelectedKeyTargets(TArray<FTrailKeyTarget>& OutTargets) const;
 
 	/**
 	 * Pin a component's trail without changing the selection, reusing its live trail or adding one.

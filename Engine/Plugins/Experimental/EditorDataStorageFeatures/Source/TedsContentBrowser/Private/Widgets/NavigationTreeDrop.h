@@ -3,7 +3,9 @@
 
 #pragma once
 
+#include "Containers/Set.h"
 #include "DataStorage/Handles.h"
+#include "Templates/Function.h"
 #include "Templates/SharedPointer.h"
 #include "Templates/UniquePtr.h"
 
@@ -26,10 +28,10 @@ namespace TedsContentBrowser::Private
 	/**
 	 * Returns the drop handler of the collections dragged in the given navigation tree, as in SCollectionView: a drop on a collection makes
 	 * them its children, and a drop on the given Collections heading row, on the heading of a container or below the rows moves them to the
-	 * top level
+	 * top level. A drop leaves out the dragged rows which FindHiddenRows returns
 	 */
 	TUniquePtr<UE::Editor::FWidgetDropHandler> MakeCollectionDropHandler(UE::Editor::DataStorage::RowHandle CollectionsHeadingRow,
-		TWeakPtr<UE::Editor::DataStorage::SHierarchyViewer> Tree);
+		TWeakPtr<UE::Editor::DataStorage::SHierarchyViewer> Tree, TFunction<TSet<UE::Editor::DataStorage::RowHandle>()> FindHiddenRows);
 
 	/**
 	 * Returns the given content, which passes its drag events to the given navigation tree as a drag over the given row, for a copy of a

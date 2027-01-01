@@ -12,6 +12,7 @@
 #include "ReferencePose.h"
 #include "ReferencePoseTestUtils.h"
 #include "RemapPoseData.h"
+#include "SkeletalMeshEngineData.h"
 #include "UObject/Package.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -28,7 +29,7 @@ namespace UE::UAF::RemapPoseDataTests
 		REQUIRE(Skeleton->MergeAllBonesToBoneTree(ReferencePoseTests::CreateSkeletalMesh(SkeletonBoneNames, bParentToRoot)));
 
 		USkeletalMesh* SkeletalMesh = ReferencePoseTests::CreateSkeletalMesh(MeshBoneNames, bParentToRoot);
-		SkeletalMesh->SetSkeleton(Skeleton);
+		SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 		REQUIRE(FGenerationTools::GenerateReferencePose(nullptr, SkeletalMesh, OutReferencePose));
 	}
 
@@ -40,7 +41,7 @@ namespace UE::UAF::RemapPoseDataTests
 		USkeletalMesh* SkeletalMesh = ReferencePoseTests::CreateSkeletalMesh(BoneNames, bParentToRoot);
 		USkeleton* Skeleton = NewObject<USkeleton>(GetTransientPackage());
 		REQUIRE(Skeleton->MergeAllBonesToBoneTree(SkeletalMesh));
-		SkeletalMesh->SetSkeleton(Skeleton);
+		SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 		return SkeletalMesh;
 	}
 
@@ -198,7 +199,7 @@ TEST_CASE("UAF.RemapPoseData.ReinitAfterTargetSkeletonUpdate", "[UAF][unit][Must
 	CHECK_FALSE(RemapData.ShouldReinit(SourceReferencePose, TargetReferencePose));
 
 	// Add the child bone to the target skeleton, and update the target pose in place.
-	REQUIRE(TargetSkeletalMesh->GetSkeleton()->MergeAllBonesToBoneTree(TargetSkeletalMesh));
+	REQUIRE(TargetSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()->MergeAllBonesToBoneTree(TargetSkeletalMesh));
 	REQUIRE(FGenerationTools::UpdateSkeletonBoneIndices(TargetReferencePose));
 
 	CHECK(RemapData.ShouldReinit(SourceReferencePose, TargetReferencePose));
@@ -221,7 +222,7 @@ TEST_CASE("UAF.RemapPoseData.ReinitIgnoresBonesAddedAfterGeneration", "[UAF][uni
 
 	// A game thread generation can add the child bone to the source skeleton in the middle of a frame.
 	// The registry updates the source pose only at the start of the next frame, so the pose does not have the new skeleton bone index yet.
-	REQUIRE(SourceSkeletalMesh->GetSkeleton()->MergeAllBonesToBoneTree(SourceSkeletalMesh));
+	REQUIRE(SourceSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()->MergeAllBonesToBoneTree(SourceSkeletalMesh));
 	REQUIRE(SourceReferencePose.GetSkeletonBoneIndexToLODBoneIndexMap().Num() == 1);
 
 	FRemapPoseData RemapData;
@@ -452,7 +453,7 @@ TEST_CASE("UAF.RemapPoseData.ReinitSkipsSourceBoneMovedInSourceSkeleton", "[UAF]
 	// The skeleton adds each virtual bone to the meshes that use it.
 	UE::UAF::FReferencePose SourceReferencePose;
 	USkeletalMesh* SourceSkeletalMesh = CreateSkeletalMeshWithSkeleton({ RootBoneName, ChildBoneName });
-	USkeleton* SourceSkeleton = SourceSkeletalMesh->GetSkeleton();
+	USkeleton* SourceSkeleton = SourceSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	REQUIRE(SourceSkeleton->AddNewNamedVirtualBone(RootBoneName, ChildBoneName, FirstVirtualBoneName));
 	REQUIRE(SourceSkeleton->AddNewNamedVirtualBone(ChildBoneName, RootBoneName, SecondVirtualBoneName));
 	REQUIRE(FGenerationTools::GenerateReferencePose(nullptr, SourceSkeletalMesh, SourceReferencePose));

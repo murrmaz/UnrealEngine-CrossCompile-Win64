@@ -14,6 +14,7 @@
 #include "ReferenceSkeleton.h"
 #include "Rendering/SkeletalMeshLODRenderData.h"
 #include "Rendering/SkeletalMeshRenderData.h"
+#include "SkeletalMeshEngineData.h"
 #include "UObject/Package.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -55,7 +56,7 @@ namespace UE::UAF::ReferencePoseTests
 		USkeletalMesh* SkeletalMesh = CreateSkeletalMesh(BoneNames);
 		USkeleton* Skeleton = NewObject<USkeleton>(GetTransientPackage());
 		REQUIRE(Skeleton->MergeAllBonesToBoneTree(SkeletalMesh));
-		SkeletalMesh->SetSkeleton(Skeleton);
+		SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 		return SkeletalMesh;
 	}
 
@@ -67,7 +68,7 @@ namespace UE::UAF::ReferencePoseTests
 		REQUIRE(Skeleton->MergeAllBonesToBoneTree(CreateSkeletalMesh(SkeletonBoneNames)));
 
 		USkeletalMesh* SkeletalMesh = CreateSkeletalMesh(MeshBoneNames);
-		SkeletalMesh->SetSkeleton(Skeleton);
+		SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 
 		// Use a dedicated thread, because a task that the caller waits on can run inline on the game thread.
 		const bool bGenerated = Async(EAsyncExecution::Thread, [SkeletalMesh, &OutReferencePose]()

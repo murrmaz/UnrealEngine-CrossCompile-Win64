@@ -25,6 +25,7 @@ public class MaterialBuild : ModuleRules
 		PublicDependencyModuleNames.AddRange([
 			"Core",
 			"CoreUObject",
+			"EngineCore",
 			"RHI",
 			"RenderCore",
 			"RenderAssets",

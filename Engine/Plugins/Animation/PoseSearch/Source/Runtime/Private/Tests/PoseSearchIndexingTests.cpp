@@ -38,6 +38,7 @@
 #include "PoseSearch/PoseSearchFeatureChannel_Position.h"
 #include "PoseSearch/PoseSearchSchema.h"
 #include "ReferenceSkeleton.h"
+#include "SkeletalMeshEngineData.h"
 #include "StructUtils/InstancedStruct.h"
 #include "Templates/Function.h"
 #include "Templates/SharedPointer.h"
@@ -146,7 +147,7 @@ namespace UE::PoseSearch::Private
 		{
 			if (USkeletalMesh* CubeMesh = LoadObject<USkeletalMesh>(nullptr, TEXT("/Engine/EngineMeshes/SkeletalCube.SkeletalCube")))
 			{
-				Skeleton = CubeMesh->GetSkeleton();
+				Skeleton = CubeMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 			}
 
 			if (Skeleton)

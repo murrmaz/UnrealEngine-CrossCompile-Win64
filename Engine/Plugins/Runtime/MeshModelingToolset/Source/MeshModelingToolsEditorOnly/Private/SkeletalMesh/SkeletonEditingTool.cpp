@@ -32,6 +32,7 @@
 #include "SkeletalMesh/SReferenceSkeletonTree.h"
 #include "SkeletalMesh/SkeletalMeshModelingToolsEditorSettings.h"
 #include "SkeletalMesh/SkeletalMeshToolsHelper.h"
+#include "SkeletalMeshEngineData.h"
 #include "Components/DynamicMeshComponent.h"
 #include "TargetInterfaces/PrimitiveComponentBackedTarget.h"
 #include "TargetInterfaces/SkeletonProvider.h"
@@ -2376,7 +2377,7 @@ bool USkeletonEditingTool::CanImportBonesFromAssignedSkeleton() const
 		return false;
 	}
 
-	const USkeleton* AssignedSkeleton = Mesh->GetSkeleton();
+	const USkeleton* AssignedSkeleton = Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	return AssignedSkeleton != nullptr && AssignedSkeleton->GetReferenceSkeleton().GetRawBoneNum() > 0;
 }
 
@@ -2387,7 +2388,7 @@ void USkeletonEditingTool::HandleImportBonesFromAssignedSkeleton()
 		return;
 	}
 
-	const USkeleton* AssignedSkeleton = WeakMesh->GetSkeleton();
+	const USkeleton* AssignedSkeleton = WeakMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	if (!AssignedSkeleton)
 	{
 		return;

@@ -237,7 +237,7 @@ namespace UE::WidgetExecutor::Private
 	}
 
 	/**
-	 * The point a held pointer tool aims at: inside the widget Target names at its Position, or its ScreenPosition
+	 * The point a held pointer tool aims at: inside the widget Target names at its NormalizedPosition, or its ScreenPosition
 	 * when it names none. OutWidget is the resolved widget, null for a screen point. TargetName is the request field,
 	 * for the reason given back.
 	 */
@@ -266,12 +266,12 @@ namespace UE::WidgetExecutor::Private
 		{
 			return MakeError(MoveTemp(Reason));
 		}
-		const FString PositionName = FString::Printf(TEXT("%s.Position"), TargetName);
-		if (!IsNormalizedPoint(Target.Position, *PositionName, Reason) || !HasArrangedSize(*OutWidget, Reason))
+		const FString PositionName = FString::Printf(TEXT("%s.NormalizedPosition"), TargetName);
+		if (!IsNormalizedPoint(Target.NormalizedPosition, *PositionName, Reason) || !HasArrangedSize(*OutWidget, Reason))
 		{
 			return MakeError(MoveTemp(Reason));
 		}
-		return MakeValue(WidgetScreenPointAt(*OutWidget, Target.Position));
+		return MakeValue(WidgetScreenPointAt(*OutWidget, Target.NormalizedPosition));
 	}
 
 	/** The widget path under a desktop point. The lookup consults the window under the OS cursor first, so the cursor moves there. */
@@ -718,7 +718,7 @@ FWidgetExecutorPointerResponse UWidgetExecutorSubsystem::MouseDown(const FWidget
 	// The widget under a screen point is reached by definition. A named one is aimed at, then hit-tested.
 	if (!bScreenPoint)
 	{
-		TValueOrError<FPointerAim, FString> Aim = AimAt(Widget.ToSharedRef(), Request.Target.Position, TEXT("Target.Position"));
+		TValueOrError<FPointerAim, FString> Aim = AimAt(Widget.ToSharedRef(), Request.Target.NormalizedPosition, TEXT("Target.NormalizedPosition"));
 		if (Aim.HasError())
 		{
 			return Refuse<FWidgetExecutorPointerResponse>(Tool, Request.Target.Ref, Aim.GetError());
@@ -1500,13 +1500,21 @@ FWidgetExecutorInputResponse UWidgetExecutorSubsystem::KeyDown(const FWidgetExec
 	FString Reason;
 	if (!IsReady(HeldInput, Reason))
 	{
-		return Refuse<FWidgetExecutorInputResponse>(Tool, NAME_None, Reason);
+		return Refuse<FWidgetExecutorInputResponse>(Tool, Request.Ref, Reason);
 	}
 
 	TValueOrError<FResolvedKey, FString> Key = ResolveKey(Request.Key, Request.UserIndex);
 	if (Key.HasError())
 	{
-		return Refuse<FWidgetExecutorInputResponse>(Tool, NAME_None, Key.GetError());
+		return Refuse<FWidgetExecutorInputResponse>(Tool, Request.Ref, Key.GetError());
+	}
+
+	// The key follows in this call, unlike PressKey's, which waits a frame for a widget still passing focus on.
+	const TValueOrError<FFocusedInputTarget, FString> Target = FocusInputTarget(Request.Ref, Key.GetValue().SlateUserIndex,
+		Key.GetValue().Key.IsGamepadKey());
+	if (Target.HasError())
+	{
+		return Refuse<FWidgetExecutorInputResponse>(Tool, Request.Ref, Target.GetError());
 	}
 
 	/**
@@ -1535,21 +1543,41 @@ FWidgetExecutorInputResponse UWidgetExecutorSubsystem::KeyUp(const FWidgetExecut
 	FString Reason;
 	if (!IsReady(HeldInput, Reason))
 	{
-		return Refuse<FWidgetExecutorInputResponse>(Tool, NAME_None, Reason);
+		return Refuse<FWidgetExecutorInputResponse>(Tool, Request.Ref, Reason);
 	}
 
 	TValueOrError<FResolvedKey, FString> Key = ResolveKey(Request.Key, Request.UserIndex);
 	if (Key.HasError())
 	{
-		return Refuse<FWidgetExecutorInputResponse>(Tool, NAME_None, Key.GetError());
+		return Refuse<FWidgetExecutorInputResponse>(Tool, Request.Ref, Key.GetError());
 	}
 
-	// Forgotten before routing, so a modifier's own release reports it up. A release nothing pairs with is not sent.
-	if (!HeldInput->ForgetKey(Key.GetValue()))
+	// A release nothing pairs with is not sent, and moves no focus either.
+	if (FHeldInput::FindKey(HeldInput->Keys, Key.GetValue()) == INDEX_NONE)
 	{
-		return Refuse<FWidgetExecutorInputResponse>(Tool, NAME_None, FString::Printf(
+		return Refuse<FWidgetExecutorInputResponse>(Tool, Request.Ref, FString::Printf(
 			TEXT("'%s' is not held by KeyDown or PressKey for this user, so nothing was sent; ReleaseHeldInput or the hold watchdog ")
 			TEXT("may have released it (see GetInputState)"), *Request.Key));
+	}
+
+	// A widget that does not take focus or is behind a modal window refuses the call with the key still held. Without
+	// Ref nothing is checked, so a key held before the modal window opened can always be released.
+	if (!Request.Ref.IsNone())
+	{
+		const TValueOrError<FFocusedInputTarget, FString> Target = FocusInputTarget(Request.Ref, Key.GetValue().SlateUserIndex,
+			Key.GetValue().Key.IsGamepadKey());
+		if (Target.HasError())
+		{
+			return Refuse<FWidgetExecutorInputResponse>(Tool, Request.Ref, Target.GetError());
+		}
+	}
+
+	// Forgotten before routing, so a modifier's own release reports it up. A handler of the focus moving may have
+	// released it since. One that pressed it again gets that hold released: the request names a key, not a hold.
+	if (!HeldInput->ForgetKey(Key.GetValue()))
+	{
+		return Refuse<FWidgetExecutorInputResponse>(Tool, Request.Ref, FString::Printf(
+			TEXT("'%s' was released while the widget took focus, so no second release was sent"), *Request.Key));
 	}
 
 	FInputCaptureLog Log;
@@ -1613,7 +1641,7 @@ int32 UWidgetExecutorSubsystem::StartAnalogInput(const FWidgetExecutorAnalogInpu
 	}
 
 	// Before anything is sent, the 0 ending a hold still running included.
-	TValueOrError<FFocusedInputTarget, FString> Target = FocusInputTarget(Request.Ref, Axis.SlateUserIndex);
+	TValueOrError<FFocusedInputTarget, FString> Target = FocusInputTarget(Request.Ref, Axis.SlateUserIndex, Axis.Key.IsGamepadKey());
 	if (Target.HasError())
 	{
 		return RefuseNow(Target.GetError());

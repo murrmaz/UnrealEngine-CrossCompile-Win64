@@ -1551,7 +1551,10 @@ namespace uba
 			{
 				reader.ReadString(directory.Clear());
 				fullPath.Clear();
-				if (!IsLinux || directory[0] != '/')
+				bool isRelativeDirectory = true;
+				if constexpr (IsLinux)
+					isRelativeDirectory = directory[0] != '/';
+				if (isRelativeDirectory)
 				{
 					if (applicationDir.empty())
 						return m_logger.Error(TC("Missing application directory for remote library %s"), fileName.data);

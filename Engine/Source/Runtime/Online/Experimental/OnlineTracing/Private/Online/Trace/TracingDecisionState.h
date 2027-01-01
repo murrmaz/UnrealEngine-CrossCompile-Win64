@@ -39,9 +39,16 @@ public:
 
 	/**
 	 * False, changing nothing, when the bucket is empty. NowCycles must never run back: after a step back it refuses
-	 * until the count passes the old time.
+	 * until the count passes the old time. OutTakeId names the take for Return.
 	 */
+	bool TryTake(uint64 NowCycles, uint64& OutTakeId);
 	bool TryTake(uint64 NowCycles);
+
+	/**
+	 * Gives back the token of a take its caller did not use, only while that take is still the bucket's last change:
+	 * after another take or return, giving it back could let more through than the rate, so it stays spent.
+	 */
+	void Return(uint64 TakeId);
 
 	/** Only while no other thread takes from it, as in a real fork's child. */
 	void Reset()
@@ -120,19 +127,33 @@ public:
 	EQuotaRefusal GetQuotaRefusal(FScopeNameId ScopeId, const FTraceScope& Scope, EParentWatch ParentWatch);
 
 	/** At the end of each drain, under its lock; stores only the flags that changed. Allocates nothing. */
-	void PublishQuotaFlags(const FSpanPool& Pool, const FTraceNameRegistry& Registry);
+	void PublishDrainQuotaFlags(const FSpanPool& Pool, const FTraceNameRegistry& Registry);
 
 	/** Resolved from the name once per scope id, then one relaxed load; racing first starts store the same answer. */
 	bool IsFailureWatchScope(FScopeNameId ScopeId, const FTraceScope& Scope);
 
 	/** For a span recorded unsampled: against the rate, then the limit; bOutRefused when the limit refused. */
-	bool RollKept(uint64 Random, uint64 NowCycles, bool& bOutRefused);
+	bool RollKept(uint64 Random, uint64 NowCycles, bool& bOutRefused, uint64& OutTakeId);
 
 	/** The caller counts a refusal. */
-	bool TryTakeSampledRoot(uint64 NowCycles);
+	bool TryTakeSampledRoot(uint64 NowCycles, uint64& OutTakeId);
 
 	/** The caller counts a refusal. */
-	bool TryTakeRemoteSampled(uint64 NowCycles);
+	bool TryTakeRemoteSampled(uint64 NowCycles, uint64& OutTakeId);
+
+	/** Each only after the take it undoes, for a start the pool refused. */
+	void ReturnSampledRoot(const uint64 TakeId)
+	{
+		SampledRoots.Return(TakeId);
+	}
+	void ReturnRemoteSampled(const uint64 TakeId)
+	{
+		RemoteSampledSpans.Return(TakeId);
+	}
+	void ReturnKept(const uint64 TakeId)
+	{
+		KeptRoots.Return(TakeId);
+	}
 
 private:
 #if UE_ONLINE_TRACING_TEST_SEAMS
@@ -195,8 +216,8 @@ private:
 	FTracingTokenBucket RemoteSampledSpans;
 	FTracingTokenBucket KeptRoots;
 
-	/** As of the last drain; stored only when it changes. */
-	alignas(PLATFORM_CACHE_LINE_SIZE) std::atomic<bool> bReserveOnly = false;
+	/** Stored only when it changes. */
+	alignas(PLATFORM_CACHE_LINE_SIZE) std::atomic<bool> bReserveOnlyAtLastDrain = false;
 };
 
 } // UE::Online::Trace

@@ -52,6 +52,7 @@
 #include "Sequencer/MovieSceneControlRigParameterSection.h"
 #include "Sequencer/MovieSceneControlRigParameterTrack.h"
 #include "Sequencer/MovieSceneControlRigSpaceChannel.h"
+#include "SkeletalMeshEngineData.h"
 #include "Templates/Function.h"
 #include "Tools/ControlRigWorldPose.h"
 #include "Tracks/MovieScene3DAttachTrack.h"
@@ -1222,7 +1223,7 @@ namespace UE::SequencerAnimUSD
 							continue;
 						}
 						Identity.SkeletalMeshPaths.AddUnique(Mesh->GetPathName());
-						if (const USkeleton* Skeleton = Mesh->GetSkeleton())
+						if (const USkeleton* Skeleton = Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())
 						{
 							Identity.SkeletonPaths.AddUnique(Skeleton->GetPathName());
 						}

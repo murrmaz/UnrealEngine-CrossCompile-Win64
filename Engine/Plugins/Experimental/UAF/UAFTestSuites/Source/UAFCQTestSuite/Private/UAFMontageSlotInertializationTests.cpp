@@ -23,6 +23,7 @@
 #include "Features/IModularFeatures.h"
 #include "GameFramework/Actor.h"
 #include "GameFramework/WorldSettings.h"
+#include "SkeletalMeshEngineData.h"
 #include "UAF/AnimNodeCore/UAFAnimNodeDescEx.h"
 #include "UAF/AnimNodes/UAFSequencePlayerNode.h"
 #include "UAF/AnimNodes/Montage/UAFMontageSlotNode.h"
@@ -187,10 +188,11 @@ TEST_CLASS(FUAFMontageSlotInertializationTests, "Animation.UAF.Montage")
 
 		USkeletalMesh* SkeletalMesh = LoadObject<USkeletalMesh>(nullptr, TEXT("/Engine/EngineMeshes/SkeletalCube.SkeletalCube"));
 		ASSERT_THAT(IsNotNull(SkeletalMesh));
-		ASSERT_THAT(IsNotNull(SkeletalMesh->GetSkeleton()));
+		FSkeletalMeshEngineData& EngineData = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
+		ASSERT_THAT(IsNotNull(EngineData.GetSkeleton()));
 
-		InputSequence.Reset(CreateOffsetPoseSequence(SkeletalMesh->GetSkeleton(), InputPoseOffset, 1.0f));
-		UAnimSequence* MontageSequence = CreateOffsetPoseSequence(SkeletalMesh->GetSkeleton(), MontagePoseOffset, 10.0f);
+		InputSequence.Reset(CreateOffsetPoseSequence(EngineData.GetSkeleton(), InputPoseOffset, 1.0f));
+		UAnimSequence* MontageSequence = CreateOffsetPoseSequence(EngineData.GetSkeleton(), MontagePoseOffset, 10.0f);
 		Montage.Reset(UAnimMontage::CreateSlotAnimationAsDynamicMontage(MontageSequence, FAnimSlotGroup::DefaultSlotName, 0.0f, 0.0f));
 		ASSERT_THAT(IsNotNull(Montage.Get()));
 
@@ -515,7 +517,7 @@ TEST_CLASS(FUAFMontageSlotInertializationTests, "Animation.UAF.Montage")
 
 		// The input rises, away from the montage pose, long enough not to loop during the test.
 		const FVector InputVelocity(0.0, 0.0, 300.0);
-		InputSequence.Reset(CreateOffsetPoseSequence(MeshComponent->GetSkeletalMeshAsset()->GetSkeleton(), InputPoseOffset, 10.0f, InputVelocity));
+		InputSequence.Reset(CreateOffsetPoseSequence(MeshComponent->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), InputPoseOffset, 10.0f, InputVelocity));
 
 		ASSERT_THAT(IsTrue(StartSystem(/*bSupportInertialization*/ true, UE::UAF::EUAFMontageSlotInertializationMode::DeadBlend)));
 		const FVector LastInputTranslation = UE::UAF::FUAFTestMontageSlotProbeAnimOp::RecordedTranslations.Last();
@@ -539,7 +541,7 @@ TEST_CLASS(FUAFMontageSlotInertializationTests, "Animation.UAF.Montage")
 		using namespace UE::UAF::Tests::MontageSlotInertialization;
 
 		const FVector InputVelocity(0.0, 0.0, 300.0);
-		InputSequence.Reset(CreateOffsetPoseSequence(MeshComponent->GetSkeletalMeshAsset()->GetSkeleton(), InputPoseOffset, 10.0f, InputVelocity));
+		InputSequence.Reset(CreateOffsetPoseSequence(MeshComponent->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), InputPoseOffset, 10.0f, InputVelocity));
 
 		// Without any translation velocity the slot output is not extrapolated, only cross-faded.
 		UE::UAF::FUAFExtrapolateTowardsSettings Frozen;
@@ -726,7 +728,7 @@ TEST_CLASS(FUAFMontageSlotInertializationTests, "Animation.UAF.Montage")
 
 		// A montage that moves like locomotion, replayed into itself while each long inertialization still runs, as in the reported contortion.
 		const FVector MontageVelocity(0.0, 300.0, 0.0);
-		UAnimSequence* MovingSequence = CreateOffsetPoseSequence(MeshComponent->GetSkeletalMeshAsset()->GetSkeleton(), MontagePoseOffset, 10.0f, MontageVelocity);
+		UAnimSequence* MovingSequence = CreateOffsetPoseSequence(MeshComponent->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), MontagePoseOffset, 10.0f, MontageVelocity);
 		Montage.Reset(UAnimMontage::CreateSlotAnimationAsDynamicMontage(MovingSequence, FAnimSlotGroup::DefaultSlotName, 0.0f, 0.0f));
 		ASSERT_THAT(IsNotNull(Montage.Get()));
 

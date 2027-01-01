@@ -7,7 +7,8 @@
 #include "ImageCore.h"
 #include "IntVectorTypes.h"
 #include "SkeletalMeshAttributes.h"
-#include "SkeletalMeshTypes.h"
+#include "SkeletalMeshEngineData.h"
+#include "SkinnedMeshComponentScopes.h"
 #include "StaticMeshAttributes.h"
 #include "StaticMeshEditorData.h"
 #include "Animation/Skeleton.h"
@@ -55,7 +56,8 @@ bool UDynamicWindBlueprintLibrary::ConvertPivotPainterTreeToSkeletalMesh(
 		UE_LOGF(LogDynamicWindBlueprintLibrary, Error, "No target skeleton given");
 		return false;
 	}
-	if (TargetSkeletalMesh->GetLODNum() != 0 || TargetSkeletalMesh->GetSkeleton() || TargetSkeletalMesh->GetRefSkeleton().GetNum() != 0)
+	FSkeletalMeshEngineData& EngineData = TargetSkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
+	if (TargetSkeletalMesh->GetLODNum() != 0 || EngineData.GetSkeleton() || TargetSkeletalMesh->GetRefSkeleton().GetNum() != 0)
 	{
 		UE_LOGF(LogDynamicWindBlueprintLibrary, Error, "Target skeletal mesh is not empty");
 		return false;
@@ -331,7 +333,7 @@ bool UDynamicWindBlueprintLibrary::ConvertPivotPainterTreeToSkeletalMesh(
 		TargetSkeletalMesh->SetNegativeBoundsExtension(TreeStaticMesh->GetNegativeBoundsExtension());
 	}
 
-	TargetSkeletalMesh->SetSkeleton(TargetSkeleton);
+	EngineData.SetSkeleton(TargetSkeleton);
 	TargetSkeleton->MergeAllBonesToBoneTree(TargetSkeletalMesh);
 	TargetSkeleton->SetPreviewMesh(TargetSkeletalMesh);
 	return true;
@@ -346,7 +348,7 @@ bool UDynamicWindBlueprintLibrary::ImportDynamicWindSkeletalDataFromFile(USkelet
 	}
 
 	FString DefaultDirectory;
-	if (auto AssetImportData = TargetSkeletalMesh->GetAssetImportData())
+	if (auto AssetImportData = TargetSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetAssetImportData())
 	{
 		DefaultDirectory = FPaths::GetPath(AssetImportData->GetFirstFilename());
 	}

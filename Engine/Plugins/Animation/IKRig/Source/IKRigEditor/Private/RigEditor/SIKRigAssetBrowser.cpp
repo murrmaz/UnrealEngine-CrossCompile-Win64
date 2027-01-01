@@ -14,6 +14,7 @@
 #include "RigEditor/IKRigController.h"
 #include "RigEditor/IKRigEditorController.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "Toolkits/GlobalEditorCommonCommands.h"
 #include "UObject/AssetRegistryTagsContext.h"
 
@@ -175,7 +176,7 @@ bool SIKRigAssetBrowser::OnShouldFilterAsset(const struct FAssetData& AssetData)
 	}
 	
 	// get skeleton
-	USkeleton* DesiredSkeleton = SkeletalMesh->GetSkeleton();
+	USkeleton* DesiredSkeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	if (!DesiredSkeleton)
 	{
 		return true;

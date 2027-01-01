@@ -24,6 +24,7 @@
 #include "HAL/IConsoleManager.h"
 #include "ProfilingDebugging/ResourceSize.h"
 #include "Rendering/SkeletalMeshRenderData.h"
+#include "SkinnedMeshComponentScopes.h"
 #if WITH_EDITORONLY_DATA
 #include "StructUtils/PropertyBag.h"
 #endif

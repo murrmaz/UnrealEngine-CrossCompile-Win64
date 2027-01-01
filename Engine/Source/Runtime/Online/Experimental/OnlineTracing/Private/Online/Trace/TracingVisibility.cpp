@@ -16,6 +16,7 @@
 #include "Online/Trace/SpanPool.h"
 #include "Online/Trace/TracingClock.h"
 #include "Online/Trace/TracingJsonWriter.h"
+#include "Serialization/CompactBinaryWriter.h"
 
 #include <atomic>
 
@@ -25,6 +26,17 @@
 
 namespace UE::Online::Trace
 {
+
+// Found by the enum's namespace, so not in the unnamed one.
+static void SerializeForLog(FCbWriter& Writer, const ETracingCounter Counter)
+{
+	Writer.AddString(LexToString(Counter));
+}
+
+static void SerializeForLog(FCbWriter& Writer, const ETracingDrainCounter Counter)
+{
+	Writer.AddString(LexToString(Counter));
+}
 
 namespace
 {
@@ -133,7 +145,7 @@ void AppendTracingCounters(FStringBuilderBase& Out, const FTracingCounterTotals&
 	AppendCounters(Out, Totals, /*bWithOwnFields*/ true);
 }
 
-void AppendUnwarnedTracingCounters(FStringBuilderBase& Out, const FTracingCounterTotals& Totals)
+void AppendTracingCountersWithoutOwnFields(FStringBuilderBase& Out, const FTracingCounterTotals& Totals)
 {
 	AppendCounters(Out, Totals, /*bWithOwnFields*/ false);
 }
@@ -201,7 +213,7 @@ bool FTracingVisibility::AfterDrain()
 {
 	const FTracingCounterTotals Totals = Pool.GetCounters().Sum();
 	const uint64 Freed = Totals.GetFreedSpans();
-	const uint64 Held = Totals.GetHeldSlots();
+	const uint64 Held = Totals.GetRecordedLessFreed();
 	// Published whole, so Status never sums the counters mid-drain.
 	HeldSlots.store(Held, std::memory_order_relaxed);
 	// Held now plus what this drain freed. A span recorded into a slot this drain freed, before the sum, counts in
@@ -270,7 +282,7 @@ void FTracingVisibility::WarnFirstDrops(const FTracingCounterTotals& Totals)
 		if (Count > CounterBaselines[static_cast<int32>(Counter)].load(std::memory_order_relaxed) && (WarnedCounterBits.load(std::memory_order_relaxed) & Bit) == 0 && (WarnedCounterBits.fetch_or(Bit, std::memory_order_relaxed) & Bit) == 0)
 		{
 			UE_ONLINE_TRACE_VISIBILITY_LOGFMT(Warning, "first_drop", "Cause=[{cause}], Count=[{count}]",
-				LexToString(Counter), Count);
+				Counter, Count);
 		}
 	}
 	for (const ETracingDrainCounter Counter : WarnedDrainCounters)
@@ -280,7 +292,7 @@ void FTracingVisibility::WarnFirstDrops(const FTracingCounterTotals& Totals)
 		if (Count > DrainBaselines[static_cast<int32>(Counter)].load(std::memory_order_relaxed) && (WarnedDrainBits.load(std::memory_order_relaxed) & Bit) == 0 && (WarnedDrainBits.fetch_or(Bit, std::memory_order_relaxed) & Bit) == 0)
 		{
 			UE_ONLINE_TRACE_VISIBILITY_LOGFMT(Warning, "first_drop", "Cause=[{cause}], Count=[{count}]",
-				LexToString(Counter), Count);
+				Counter, Count);
 		}
 	}
 }
@@ -316,7 +328,7 @@ void FTracingVisibility::CloseWindow(const FTracingCounterTotals& Totals, const 
 	{
 		LastWindowEndNanoseconds = NowNanoseconds;
 	}
-	WindowPeak.store(Totals.GetHeldSlots(), std::memory_order_relaxed);
+	WindowPeak.store(Totals.GetRecordedLessFreed(), std::memory_order_relaxed);
 	PoolFullAtWindowStart = PoolFull;
 }
 
@@ -328,7 +340,7 @@ void FTracingVisibility::Publish(const uint8 ReasonBits, const FTracingCounterTo
 	Stats.WindowStartUnixNanoseconds = WindowStart;
 	Stats.WindowEndUnixNanoseconds = WindowEnd;
 	Stats.Counters = Totals;
-	Stats.HeldSlots = Totals.GetHeldSlots();
+	Stats.HeldSlots = Totals.GetRecordedLessFreed();
 	Stats.WindowPeakHeldSlots = Peak;
 	Stats.MaxLiveSpans = Pool.GetNumSlots();
 	Stats.ProcessEpoch = Pool.GetProcessEpoch();

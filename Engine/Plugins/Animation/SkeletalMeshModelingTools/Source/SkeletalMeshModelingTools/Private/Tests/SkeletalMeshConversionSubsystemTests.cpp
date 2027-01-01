@@ -21,6 +21,7 @@
 #include "ReferenceSkeleton.h"
 #include "Settings/ContentBrowserSettings.h"
 #include "SkeletalMeshConversionSubsystem.h"
+#include "SkeletalMeshEngineData.h"
 #include "StaticMeshAttributes.h"
 #include "StaticMeshCompiler.h"
 #include "StaticMeshEditorData.h"
@@ -160,7 +161,7 @@ bool FSkeletalMeshConversionTest::RunTest(const FString& Parameters)
 	const FReferenceSkeleton& RefSkeleton = SkeletalMesh->GetRefSkeleton();
 	TestEqual(TEXT("A new skeleton has a single bone"), RefSkeleton.GetRawBoneNum(), 1);
 	TestEqual(TEXT("The root bone is at the bottom center of the static mesh"), RefSkeleton.GetRefBonePose()[0].GetTranslation(), FVector(0.0, 0.0, 20.0));
-	TestEqual(TEXT("The skeletal mesh uses the new skeleton"), SkeletalMesh->GetSkeleton()->GetPathName(), NewSkeleton.Skeleton);
+	TestEqual(TEXT("The skeletal mesh uses the new skeleton"), SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()->GetPathName(), NewSkeleton.Skeleton);
 	TestEqual(TEXT("The material slots are converted"), SkeletalMesh->GetMaterials().Num(), 1);
 
 	FSkeletalMeshConversionOptions Options;

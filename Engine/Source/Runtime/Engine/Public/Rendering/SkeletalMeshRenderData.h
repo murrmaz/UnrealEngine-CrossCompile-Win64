@@ -3,19 +3,36 @@
 
 #pragma once
 
-#include "RHIDefinitions.h"
 #include "Containers/IndirectArray.h"
-#include "Rendering/SkeletalMeshLODRenderData.h"
 #include "Rendering/NaniteInterface.h"
 #include "Rendering/NaniteResources.h"
+#include "Rendering/SkeletalMeshLODRenderData.h"
+#include "RHIDefinitions.h"
+#include "Templates/FunctionFwd.h"
+
+#define UE_API ENGINE_API
 
 struct FMeshUVChannelInfo;
-class USkeletalMesh;
-class USkinnedAsset;
-struct FSkeletalMaterial;
 struct FResourceSizeEx;
 namespace Nanite { struct FNaniteMeshDataStats; }
 
+/** What the owning asset decided for serializing the render data of the whole mesh. */
+struct FSkeletalMeshRenderDataSerializeParams
+{
+	/** Cooked data for desktop has the min LOD of mobile, as a bias to the desktop min LOD. The bias is only read when saving. */
+	bool bSerializeMobileMinLOD = false;
+	int32 MobileMinLODBias = 0;
+
+	/** Loading data cooked for the editor: the first LOD to use. */
+	int32 MinLODIndex = 0;
+
+	bool bSupportRayTracing = true;
+};
+
+/**
+ * The render data of a skeletal mesh. It doesn't know its asset: the functions in SkeletalMeshRenderDataInputs.h serialize it and
+ * init its resources with the asset's settings, and those in SkeletalMeshRenderDataBuild.h build it.
+ */
 class FSkeletalMeshRenderData
 {
 public:
@@ -48,7 +65,7 @@ public:
 	/** Runtime LOD bias modifier for this skeletal mesh */
 	uint8 LODBiasModifier;
 
-	/** Whether ray tracing acceleration structures should be created for this mesh. Derived from owner USkinnedAsset. */
+	/** Whether ray tracing acceleration structures should be created for this mesh. Decided by the owning asset. */
 	bool bSupportRayTracing;
 
 	/** Optional, name of the owning skeletal mesh */
@@ -69,63 +86,62 @@ public:
 	TUniquePtr<class FSkeletalMeshRenderData> NextCachedRenderData;
 #endif
 
-	ENGINE_API FSkeletalMeshRenderData();
-	ENGINE_API ~FSkeletalMeshRenderData();
+	UE_API FSkeletalMeshRenderData();
+	UE_API ~FSkeletalMeshRenderData();
 
 #if WITH_EDITOR
-	ENGINE_API void Cache(const ITargetPlatform* TargetPlatform, USkinnedAsset* Owner, class FSkinnedAssetCompilationContext* ContextPtr);
-	FString GetDerivedDataKey(const ITargetPlatform* TargetPlatform, USkinnedAsset* Owner);
-
-	ENGINE_API void SyncUVChannelData(const TArray<FSkeletalMaterial>& ObjectData);
+	/** Replaces the UV data of the materials, one entry per material, on the render thread when it can already read them. */
+	UE_API void SyncUVChannelData(TArray<FMeshUVChannelInfo>&& InUVChannelDataPerMaterial);
 #endif
 
-	/** Serialize to/from the specified archive.. 
-	 *  When calling in a DDC context using USkinnedMesh::BuildDerivedDataKey, a call to this function should be wrapped with 
-	 *  FSkeletalMeshBuildVersionDDCSerializationScope, or the DDC key augmented/bumped, since otherwise the data format won't be correct.
+	/**
+	 * Serialize to/from the specified archive.
+	 *
+	 * @param Owner The object the bulk data belongs to
+	 * @param GetLODParams Called for each LOD, right before it is serialized
+	 * @param OnSkinWeightProfilesLoaded Called for each LOD that loads skin weight profiles, before their render resources exist
 	 */
-	ENGINE_API void Serialize(FArchive& Ar, USkinnedAsset* Owner);
+	void Serialize(
+		FArchive& Ar,
+		UObject* Owner,
+		const FSkeletalMeshRenderDataSerializeParams& Params,
+		TFunctionRef<FSkeletalMeshLODSerializeParams(int32 LODIndex)> GetLODParams,
+		TFunctionRef<void(int32 LODIndex, FSkinWeightProfilesData& SkinWeightProfilesData)> OnSkinWeightProfilesLoaded);
 
-	/** Initializes rendering resources. */
-	ENGINE_API void InitResources(bool bNeedsVertexColors, USkinnedAsset* Owner);
+	/**
+	 * Initializes the rendering resources of the LODs. The caller inits the Nanite resources first, since streaming can start once this is done.
+	 *
+	 * @param DebugName The owning asset, for the debug names of ray tracing geometry
+	 * @param GetLODOwnerName Returns the owning asset and LOD, for resource tracking
+	 */
+	void InitLODResources(bool bNeedsVertexColors, FName DebugName, TFunctionRef<FName(int32 LODIndex)> GetLODOwnerName);
 
-	/** Releases rendering resources. */
-	ENGINE_API void ReleaseResources();
+	/** Releases the rendering resources of the LODs. The caller releases the Nanite resources. */
+	void ReleaseLODResources();
 
 	/** Return the resource size */
-	ENGINE_API void GetResourceSizeEx(FResourceSizeEx& CumulativeResourceSize);
+	UE_API void GetResourceSizeEx(FResourceSizeEx& CumulativeResourceSize);
 
 	/** Initializes the static ray tracing geometry for the specified LOD (if necessary). */
-	ENGINE_API void InitStaticRayTracingGeometry(int32 LODIndex);
+	UE_API void InitStaticRayTracingGeometry(int32 LODIndex);
 
 	/** Releases the static ray tracing geometry for the specified LOD (if it's the last reference). */
-	ENGINE_API void ReleaseStaticRayTracingGeometry(int32 LODIndex);
+	UE_API void ReleaseStaticRayTracingGeometry(int32 LODIndex);
 
 	/** Get the estimated memory overhead of buffers marked as NeedsCPUAccess. */
-	ENGINE_API SIZE_T GetCPUAccessMemoryOverhead() const;
-
-	UE_DEPRECATED(5.8, "Always returns false. All platforms support 16-bit bone indices and sections are no longer split by bone count.")
-	ENGINE_API bool RequiresCPUSkinning(ERHIFeatureLevel::Type FeatureLevel) const;
-
-	UE_DEPRECATED(5.8, "Always returns false. All platforms support 16-bit bone indices and sections are no longer split by bone count.")
-	ENGINE_API bool RequiresCPUSkinning(ERHIFeatureLevel::Type FeatureLevel, int32 MinLODIdx) const;
+	UE_API SIZE_T GetCPUAccessMemoryOverhead() const;
 
 	/** Returns the number of bone influences per vertex. */
-	ENGINE_API uint32 GetNumBoneInfluences() const;
+	UE_API uint32 GetNumBoneInfluences() const;
 
 	/** Returns the number of bone influences per vertex starting at MinLODIdx. */
-	ENGINE_API uint32 GetNumBoneInfluences(int32 MinLODIdx) const;
-	
-	UE_DEPRECATED(5.8, "Sections are no longer split by bone count. Use BoneMap.Num() on individual sections if needed.")
-	ENGINE_API int32 GetMaxBonesPerSection() const;
+	UE_API uint32 GetNumBoneInfluences(int32 MinLODIdx) const;
 
-	UE_DEPRECATED(5.8, "Sections are no longer split by bone count. Use BoneMap.Num() on individual sections if needed.")
-	ENGINE_API int32 GetMaxBonesPerSection(int32 MinLODIdx) const;
-	
 	/** Return first valid LOD index starting at MinLODIdx. */
-	ENGINE_API int32 GetFirstValidLODIdx(int32 MinLODIdx) const;
+	UE_API int32 GetFirstValidLODIdx(int32 MinLODIdx) const;
 
 	/** Return the last LOD index with vertices, or INDEX_NONE. */
-	ENGINE_API int32 GetLastValidLODIdx() const;
+	UE_API int32 GetLastValidLODIdx() const;
 
 	/** Return the pending first LODIdx that can be used. */
 	inline int32 GetPendingFirstLODIdx(int32 MinLODIdx) const
@@ -134,7 +150,7 @@ public:
 	}
 
 	/** Check if any render section casts shadows */
-	ENGINE_API bool AnyRenderSectionCastsShadows(int32 MinLODIdx) const;
+	UE_API bool AnyRenderSectionCastsShadows(int32 MinLODIdx) const;
 
 	/** 
 	 * Return the pending first LOD that can be used for rendering starting at MinLODIdx.
@@ -162,15 +178,21 @@ public:
 		return UnifiedBoneMap;
 	}
 
+	/** Sets the unified bone map of a mesh that is being built. Its sections must be built with the same map. */
+	void SetUnifiedBoneMap(const FSkelMeshBoneMap& InUnifiedBoneMap)
+	{
+		UnifiedBoneMap = InUnifiedBoneMap;
+	}
+
 	/** Populate the shared unified bone map from LOD sections and alias every section to it. */
-	ENGINE_API void InitUnifiedBoneMapFromLODs();
+	UE_API void InitUnifiedBoneMapFromLODs();
 
 	/** Remaps bone indices across all LOD sections, keeping unified bone maps shared. */
-	ENGINE_API void RemapBoneMaps(TFunctionRef<FBoneIndexType(FBoneIndexType)> RemapFunc);
+	UE_API void RemapBoneMaps(TFunctionRef<FBoneIndexType(FBoneIndexType)> RemapFunc);
 
-	ENGINE_API bool HasValidNaniteData() const;
+	UE_API bool HasValidNaniteData() const;
 
-	ENGINE_API bool IsLODDataReady() const;
+	UE_API bool IsLODDataReady() const;
 
 private:
 	/** When populated, all sections share the same unified bone map across LODs. */
@@ -184,3 +206,5 @@ private:
 	/** True if the resource has been initialized. */
 	bool bInitialized = false;
 };
+
+#undef UE_API

@@ -84,6 +84,7 @@
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
 #include "SkeletalMeshDeformerHelpers.h"
+#include "SkeletalMeshEngineData.h"
 #include "SkeletalRenderPublic.h"
 #include "Subsystems/AssetEditorSubsystem.h"
 #include "Tools/TrainingDataProcessor/TrainingDataProcessor.h"
@@ -2309,19 +2310,20 @@ UAsyncFunctionResultString* UMLDeformerScriptingSubsystem::GenerateTrainingData(
 	}
 	const UMLDeformerTrainingDataProcessorSettings* Settings = Model->GetTrainingDataProcessorSettings();
 	USkeletalMesh* Mesh = Model->GetSkeletalMesh();
-	if (!Settings || !Mesh || !Mesh->GetSkeleton())
+	if (!Settings || !Mesh || !Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())
 	{
 		return MakeErrorResult<UAsyncFunctionResultString>(TEXT("[InvalidArgument:Asset] Processor settings and a skeletal mesh with a skeleton are required."));
 	}
+	FSkeletalMeshEngineData& EngineData = Mesh->GetPartial<FSkeletalMeshEngineData>();
 	FString Error;
-	if (!CanAccessAsset(Asset, false, Error) || !CanAccessAsset(Mesh, false, Error) || !CanAccessAsset(Mesh->GetSkeleton(), false, Error))
+	if (!CanAccessAsset(Asset, false, Error) || !CanAccessAsset(Mesh, false, Error) || !CanAccessAsset(EngineData.GetSkeleton(), false, Error))
 	{
 		return MakeErrorResult<UAsyncFunctionResultString>(TEXT("[PermissionDenied:Asset] ") + Error);
 	}
 	const TSharedRef<FTrainingDataGeneration, ESPMode::ThreadSafe> State = MakeShared<FTrainingDataGeneration, ESPMode::ThreadSafe>();
 	State->Asset.Reset(Asset);
 	State->Settings.Reset(DuplicateObject<UMLDeformerTrainingDataProcessorSettings>(Settings, GetTransientPackage()));
-	State->Skeleton.Reset(Mesh->GetSkeleton());
+	State->Skeleton.Reset(EngineData.GetSkeleton());
 	State->Result.Reset(NewObject<UAsyncFunctionResultString>());
 	State->bSaveOutput = bSaveOutput;
 	const TWeakObjectPtr<UMLDeformerScriptingSubsystem> WeakSubsystem(this);

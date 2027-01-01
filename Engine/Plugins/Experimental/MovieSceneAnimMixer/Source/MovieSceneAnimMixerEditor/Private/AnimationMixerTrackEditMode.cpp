@@ -18,6 +18,7 @@
 #include "ILevelEditor.h"
 #include "InteractiveToolManager.h"
 #include "LevelEditor.h"
+#include "MotionTrailInteraction.h"
 #include "TrailHierarchy.h"
 #include "Tools/EdModeInteractiveToolsContext.h"
 #include "SequencerToolsEditMode.h"
@@ -412,10 +413,8 @@ void UAnimationMixerTrackEditMode::Enter()
 		LOCTEXT("MixerTrailsTooltip", "Toggle animation mixer root motion trails"),
 		ETrailCategory::AnimMixer);
 
-	// Activate the SequencerToolsEditMode so the motion trail tool infrastructure
-	// is available. This is the same mode ControlRig activates — it registers the
-	// "SequencerMotionTrail" tool type with the interactive tools context and is
-	// compatible with all other modes.
+	// Activate the SequencerToolsEditMode, which routes hotkeys to the motion trails.
+	// This is the same mode ControlRig activates and it is compatible with all other modes.
 	Owner->ActivateMode(USequencerToolsEditMode::ModeName);
 
 	// Subscribe after activating SequencerToolsEditMode so its broadcast doesn't
@@ -477,20 +476,10 @@ void UAnimationMixerTrackEditMode::Tick(FEditorViewportClient* ViewportClient, f
 {
 	UBaseLegacyWidgetEdMode::Tick(ViewportClient, DeltaTime);
 
-	// Tick the tool manager so the motion trail tool updates even when no
-	// other edit mode (e.g. ControlRig) drives the tool manager.
-	FLevelEditorModule* LevelEditorModule = FModuleManager::GetModulePtr<FLevelEditorModule>(TEXT("LevelEditor"));
-	if (LevelEditorModule)
+	// Tick the motion trails so they update even when no level viewport has had focus.
+	if (UMotionTrailInteraction* Trails = UMotionTrailInteraction::Get())
 	{
-		TSharedPtr<ILevelEditor> LevelEditor = LevelEditorModule->GetLevelEditorInstance().Pin();
-		if (LevelEditor.IsValid())
-		{
-			UInteractiveToolManager* ToolManager = LevelEditor->GetEditorModeManager().GetInteractiveToolsContext()->ToolManager;
-			if (ToolManager->GetActiveTool(EToolSide::Left))
-			{
-				ToolManager->Tick(DeltaTime);
-			}
-		}
+		Trails->Tick(DeltaTime);
 	}
 }
 

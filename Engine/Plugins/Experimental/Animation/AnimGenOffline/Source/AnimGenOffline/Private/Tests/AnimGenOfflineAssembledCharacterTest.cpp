@@ -45,6 +45,7 @@
 #include "Components/SceneComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "Engine/StaticMeshActor.h"
 #include "Animation/SkeletalMeshActor.h"
 #include "Engine/World.h"
@@ -309,7 +310,7 @@ bool FAnimGenOfflineVirtualBoneIdentityTest::RunTest(const FString& Parameters)
 		Modifier.Add(FMeshBoneInfo("target_a", TEXT("target_a"), 0), FTransform(FVector(10.0, 0.0, 10.0)));
 		Modifier.Add(FMeshBoneInfo("target_b", TEXT("target_b"), 0), FTransform(FVector(10.0, 0.0, 10.0)));
 	}
-	Mesh->SetSkeleton(Skeleton);
+	Mesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 	Mesh->SetRefSkeleton(Skeleton->GetReferenceSkeleton());
 	AActor* Actor = SpawnAssembledTestActor(*World);
 	if (!Actor)
@@ -1142,7 +1143,7 @@ bool FAnimGenOfflineMeshRecommendationTest::RunTest(const FString& Parameters)
 				RemappedBoneIndices[BoneIndex] = NumAddedBones++;
 			}
 		}
-		Mesh->SetSkeleton(Skeleton);
+		Mesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 		Mesh->SetRefSkeleton(Skeleton->GetReferenceSkeleton());
 		return Mesh;
 	};

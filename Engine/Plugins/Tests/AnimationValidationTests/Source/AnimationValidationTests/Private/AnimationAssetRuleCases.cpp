@@ -10,6 +10,7 @@
 #include "AnimationAsset.catalogue.h"
 #include "AnimationValidationTestUserData.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "TestHandles/AnimationAssetTestHandle.h"
 #include "TestHandles/SkeletonTestHandle.h"
 #include "UObject/Class.h"
@@ -99,7 +100,7 @@ namespace UE::AnimationValidation::Tests::AnimationAsset
 			{
 				FSkeletonHandle Other = F.Add<USkeleton>(TEXT("SK_Other")).SingleBone();
 				TTestHandle<USkeletalMesh> Mesh = F.Add<USkeletalMesh>(TEXT("SKM_Other"));
-				Mesh->SetSkeleton(Other);
+				Mesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Other);
 				F.GetAsset<UAnimationAsset>()->SetPreviewMesh(Mesh);
 				return true;
 			});

@@ -46,7 +46,6 @@ struct FStaticMeshSection;
 struct FStaticMeshSourceModel;
 struct FVertexInstanceID;
 enum class EStaticMeshSerializePoint : uint8;
-namespace UE::StaticMesh { struct FRenderDataEngine; }
 namespace UE::StaticMesh::Private { struct FStaticMeshBuildHost; }
 
 /*-----------------------------------------------------------------------------
@@ -1449,12 +1448,12 @@ protected:
 	friend class FStaticMeshCompilingManager;
 	friend class FStaticMeshAsyncBuildWorker;
 	friend struct FStaticMeshBuildEvents;
+	friend struct FStaticMeshDerivedData;
 	friend struct FStaticMeshEditorData;
 	friend struct FStaticMeshEngineData;
 	friend struct FStaticMeshUpdateContext;
 	friend class FStaticMeshUpdate;
 	friend class FStaticMeshRenderData; // Serialize calls SerializeExtension at the CookedPlatformData point
-	friend struct UE::StaticMesh::FRenderDataEngine;
 	friend struct UE::StaticMesh::Private::FStaticMeshBuildHost;
 
 #if WITH_EDITORONLY_DATA

@@ -3,6 +3,8 @@
 
 #include "SkeletalMeshBuilder.h"
 
+#if WITH_ENGINE // the skeletal mesh render data is in Engine
+
 #include "Algo/Sort.h"
 #include "Algo/Unique.h"
 #include "Animation/AnimSequence.h"
@@ -14,7 +16,7 @@
 #include "Async/ParallelFor.h"
 #include "BonePose.h"
 #include "BoneWeights.h"
-#include "IMeshReductionInterfaces.h"
+#include "IMeshReduction.h"
 #include "IMeshReductionManagerModule.h"
 #include "Misc/MemStack.h"
 #include "Modules/ModuleManager.h"
@@ -29,6 +31,9 @@
 #include "MeshDescriptionHelper.h"
 #include "MeshBuild.h"
 #include "SkeletalMeshAttributes.h"
+#include "SkeletalMeshEngineData.h"
+#include "SkeletalMeshLODBuildContext.h"
+#include "Rendering/MorphTargetBuild.h"
 #include "Rendering/SkeletalMeshModel.h"
 #include "Rendering/SkeletalMeshLODModel.h"
 #include "Rendering/SkeletalMeshRenderData.h"
@@ -46,6 +51,7 @@
 #include "OverlappingCorners.h"
 #include "NaniteHelper.h"
 #include "SkeletalMeshOperations.h"
+#include "SkinnedMeshComponentScopes.h"
 #include "StaticMeshOperations.h"
 #include "Tasks/Task.h"
 #include "IndexBufferOptimization.h"
@@ -142,7 +148,7 @@ public:
 
 
 static int32 GetMaxBoneInfluences(
-	const IMeshUtilities::MeshBuildOptions& InBuildOptions
+	const FSkeletalMeshBuildOptions& InBuildOptions
 	)
 {
 	const int32 MaxBoneInfluencesFromProjectSettings = FGPUBaseSkinVertexFactory::UseUnlimitedBoneInfluences(MAX_TOTAL_INFLUENCES, InBuildOptions.TargetPlatform) ? MAX_TOTAL_INFLUENCES : EXTRA_BONE_INFLUENCES;
@@ -155,7 +161,7 @@ static int32 GetMaxBoneInfluences(
 static void EnsureMeshHasValidNormals(
 	FMutableMeshDescription &InOutMutableMesh,
 	const FString& InMeshPath,
-	const IMeshUtilities::MeshBuildOptions& InBuildOptions,
+	const FSkeletalMeshBuildOptions& InBuildOptions,
 	bool& bOutMorphNormalsNeedRebuilding
 	)
 {
@@ -294,7 +300,7 @@ static void EnsureMeshHasValidNormals(
 
 static void EnsureMorphsHaveValidNormals(
 	FMutableMeshDescription &InOutMutableMesh,
-	const IMeshUtilities::MeshBuildOptions& InBuildOptions,
+	const FSkeletalMeshBuildOptions& InBuildOptions,
 	bool bForceFullRebuild
 	)
 {
@@ -464,7 +470,7 @@ static void EnsureBoneWeightsAreValid(
 
 static void EnsureBoneWeightsAreNormalizedAndPruned(
 	FMutableMeshDescription &InOutMutableMesh,
-	const IMeshUtilities::MeshBuildOptions& InBuildOptions
+	const FSkeletalMeshBuildOptions& InBuildOptions
 	)
 {
 	const int32 BoneInfluenceLimit = GetMaxBoneInfluences(InBuildOptions);
@@ -565,7 +571,7 @@ static void PrepareMesh(
 	TArray<int32>& OutMeshBoneToRefSkelBoneIndexMap,
 	const FString& InMeshPath,
 	const FReferenceSkeleton& InRefSkeleton,
-	const IMeshUtilities::MeshBuildOptions& InBuildOptions,
+	const FSkeletalMeshBuildOptions& InBuildOptions,
 	const bool bInMorphNormalsNeedRebuilding
 	)
 {
@@ -993,7 +999,7 @@ static bool BuildSkeletalMesh(
 	TConstArrayView<FSkeletalMaterial> InMaterials,
 	const FReferenceSkeleton& InRefSkeleton,
 	const TArray<FSkeletalMeshVertexAttributeInfo>& InAttributeInfos,
-	const IMeshUtilities::MeshBuildOptions& InBuildOptions,
+	const FSkeletalMeshBuildOptions& InBuildOptions,
 	TConstArrayView<FSectionPolygonGroups> InSourceSections = {},
 	const ESectionNumbering InSectionNumbering = ESectionNumbering::SourceMesh,
 	const UE::SkeletalMeshBuilder::EMorphTargetSource InMorphTargetSource = UE::SkeletalMeshBuilder::EMorphTargetSource::Authored,
@@ -2073,7 +2079,7 @@ static bool BuildSkeletalMesh(
 				}
 
 				constexpr bool bCompareNormal = true;
-				BuiltMorphModels[InMorphIndex].PopulateDeltas(MorphDeltas, OutLODModel.Sections, bCompareNormal, bMorphTargetsGeneratedByReduction, PositionThreshold);
+				UE::MorphTargetBuild::PopulateDeltas(BuiltMorphModels[InMorphIndex], MorphDeltas, OutLODModel.Sections, bCompareNormal, bMorphTargetsGeneratedByReduction, PositionThreshold);
 			});
 
 		OutLODModel.MorphTargets.Reserve(MorphTargetNames.Num());
@@ -2495,913 +2501,738 @@ static FNaniteDeformationUVTest TestNaniteDeformationUVs(const FMeshDescription&
 	return Test;
 }
 
-/** Context data for a skeletal mesh build */
-class FContext
+} // namespace SkeletalMeshBuilderPrivate
+
+FSkeletalMeshLODBuildContext::FSkeletalMeshLODBuildContext(
+	const FSkeletalMeshBuildParameters& InBuildParameters,
+	const FMeshDescription* InSourceMeshDescription,
+	FMeshDescription* OutFallbackMeshDescription,
+	bool bInBuildNaniteResources,
+	bool bInBuildNaniteFallback,
+	Nanite::FMeshDataSectionArray&& InNaniteFallbackMeshSections,
+	TConstArrayView<uint16> UnifiedBoneMap
+)
+	: SkeletalMesh(InBuildParameters.SkeletalMesh)
+	, SourceMeshDescription(InSourceMeshDescription)
+	, FallbackMeshDescription(OutFallbackMeshDescription)
+	, TargetPlatform(InBuildParameters.TargetPlatform)
+	, LODIndex(InBuildParameters.LODIndex)
+	, bRegenDepLODs(InBuildParameters.bRegenDepLODs)
+	, bBuildNaniteResources(bInBuildNaniteResources)
+	, bBuildNaniteFallback(bInBuildNaniteFallback)
+	, NaniteFallbackMeshSections(InNaniteFallbackMeshSections)
+	, UnifiedBoneIndices(UnifiedBoneMap)
 {
-public:
-	USkeletalMesh*						SkeletalMesh			= nullptr;
-	IMeshUtilities*						MeshUtilities			= nullptr;
-	Nanite::IBuilderModule*				NaniteBuilder			= nullptr;
-	const FSkeletalMeshLODInfo*			LODInfo					= nullptr;
-	const FMeshDescription* 			SourceMeshDescription	= nullptr;
-	FMeshDescription*					FallbackMeshDescription	= nullptr;
-	const ITargetPlatform*				TargetPlatform			= nullptr;
-	FSkeletalMeshImportData 			ImportData;
-	IMeshUtilities::MeshBuildOptions	Options;
-	Nanite::FInputAssemblyData			NaniteAssemblyData;
-	FMeshNaniteSettings 				NaniteSettings;
-	TUniquePtr<FSkeletalMeshLODModel>	LODModelClone;
-	/** The source with the UV channel generated for the Nanite deformation atlas, when the build continues from it (InitNaniteDeformationUVs). */
-	TUniquePtr<FMeshDescription>		NaniteDeformationMeshDescription;
-	/** The UV channel the Nanite deformation atlas is laid out over; INDEX_NONE on meshes that don't use it. */
-	int32								NaniteDeformationUVChannel = INDEX_NONE;
-	int32 								LODIndex				= INDEX_NONE;
-	bool								bNaniteAssembly 		= false;
-	bool								bNaniteAssemblyPart		= false;
-	bool								bRegenDepLODs			= false;
-	bool								bBuildNaniteResources 	= false;
-	bool								bBuildNaniteFallback	= false;
-	Nanite::FMeshDataSectionArray		NaniteFallbackMeshSections;
-	const FSkeletalMeshUnifiedBoneIndices UnifiedBoneIndices;
-
-	FContext(
-		const FSkeletalMeshBuildParameters& InBuildParameters,
-		const FMeshDescription* InSourceMeshDescription,
-		FMeshDescription* OutFallbackMeshDescription,
-		bool bInBuildNaniteResources,
-		bool bInBuildNaniteFallback,
-		Nanite::FMeshDataSectionArray&& InNaniteFallbackMeshSections = {},
-		TConstArrayView<uint16> UnifiedBoneMap = {}
-	)
-		: SkeletalMesh(InBuildParameters.SkeletalMesh)
-		, MeshUtilities(&FModuleManager::Get().LoadModuleChecked<IMeshUtilities>("MeshUtilities"))
-		, SourceMeshDescription(InSourceMeshDescription)
-		, FallbackMeshDescription(OutFallbackMeshDescription)
-		, TargetPlatform(InBuildParameters.TargetPlatform)
-		, LODIndex(InBuildParameters.LODIndex)
-		, bRegenDepLODs(InBuildParameters.bRegenDepLODs)
-		, bBuildNaniteResources(bInBuildNaniteResources)
-		, bBuildNaniteFallback(bInBuildNaniteFallback)
-		, NaniteFallbackMeshSections(InNaniteFallbackMeshSections)
-		, UnifiedBoneIndices(UnifiedBoneMap)
+	if ((bInBuildNaniteResources || bInBuildNaniteFallback) && SkeletalMesh->IsNaniteEnabled())
 	{
-		if ((bInBuildNaniteResources || bInBuildNaniteFallback) && SkeletalMesh->IsNaniteEnabled())
-		{
-			NaniteBuilder = &Nanite::IBuilderModule::Get();
-			bNaniteAssembly = SkeletalMesh->IsNaniteAssembly();
+		NaniteBuilder = &Nanite::IBuilderModule::Get();
+		bNaniteAssembly = SkeletalMesh->IsNaniteAssembly();
 
-			if (SkeletalMesh->BuildsNaniteDeformationData())
-			{
-				InitNaniteDeformationUVs();
-			}
+		if (SkeletalMesh->BuildsNaniteDeformationData())
+		{
+			InitNaniteDeformationUVs();
 		}
-
-		Init();
 	}
 
-	FContext(const FContext& ParentContext, USkeletalMesh& AssemblyPartMesh)
-		: SkeletalMesh(&AssemblyPartMesh)
-		, MeshUtilities(ParentContext.MeshUtilities)
-		, NaniteBuilder(ParentContext.NaniteBuilder)
-		, TargetPlatform(ParentContext.TargetPlatform)
-		, LODIndex(0)
-		, bNaniteAssemblyPart(true)
-		, UnifiedBoneIndices(ParentContext.UnifiedBoneIndices)
+	Init();
+}
+
+FSkeletalMeshLODBuildContext::FSkeletalMeshLODBuildContext(const FSkeletalMeshLODBuildContext& ParentContext, USkeletalMesh& AssemblyPartMesh)
+	: SkeletalMesh(&AssemblyPartMesh)
+	, NaniteBuilder(ParentContext.NaniteBuilder)
+	, TargetPlatform(ParentContext.TargetPlatform)
+	, LODIndex(0)
+	, bNaniteAssemblyPart(true)
+	, UnifiedBoneIndices(ParentContext.UnifiedBoneIndices)
+{
+	SourceMeshDescription = AssemblyPartMesh.GetMeshDescription(LODIndex);
+	Init(&ParentContext);
+}
+
+FSkeletalMeshLODModel& FSkeletalMeshLODBuildContext::GetLODModel()
+{
+	if (LODModelClone.IsValid())
 	{
-		SourceMeshDescription = AssemblyPartMesh.GetMeshDescription(LODIndex);
-		Init(&ParentContext);
+		return *LODModelClone;
 	}
 
-	bool IsNaniteBuildEnabled() const		{ return NaniteBuilder != nullptr; }
-	bool IsNaniteAssemblyBuild() const		{ return bNaniteAssembly; }
-	bool IsNaniteAssemblyPartBuild() const	{ return bNaniteAssemblyPart; }
-	
-	FSkeletalMeshLODModel& GetLODModel()
+	// NOTE: We don't cache this because some build steps (like reductions) might cause it to be reallocated
+	return SkeletalMesh->GetImportedModel()->LODModels[LODIndex];
+}
+
+void FSkeletalMeshLODBuildContext::BuildLODModel()
+{
+	FSkeletalMeshLODModel& LODModel = GetLODModel();
+
+	if (SkeletalMesh->ShouldUseDirectConversion())
 	{
-		if (LODModelClone.IsValid())
-		{
-			return *LODModelClone;
-		}
-
-		// NOTE: We don't cache this because some build steps (like reductions) might cause it to be reallocated
-		return SkeletalMesh->GetImportedModel()->LODModels[LODIndex];
-	}
-
-	int32 GetNumTexCoords() const
-	{
-		//We need to send rendering at least one tex coord buffer
-		return FMath::Max<int32>(1, ImportData.NumTexCoords);
-	}
-
-	void UnbindClothingAndBackup()
-	{
-		//We want to backup in case the LODModel is regenerated, this data is use to validate in the UI if the ddc must be rebuild
-		BackupBuildStringID = SkeletalMesh->GetImportedModel()->LODModels[LODIndex].BuildStringID;
-		constexpr bool bBackupUnmappedBindings = true;  // Repair the partially bound sections during the rebuild
-		FLODUtilities::UnbindClothingAndBackup(SkeletalMesh, ClothingBindings, LODIndex, bBackupUnmappedBindings);
-	}
-
-	void BuildLODModel()
-	{
-		FSkeletalMeshLODModel& LODModel = GetLODModel();
-
-		if (SkeletalMesh->ShouldUseDirectConversion())
-		{
-			// When building into a temporary LODModelClone (e.g. Nanite assembly part) or a pre-fallback Nanite pass
-			// (where LOD 0 will be rebuilt from the fallback mesh), do not overwrite the asset's real morph targets.
-			const TConstArrayView<FName> TargetMorphTargetNames = (LODModelClone.IsValid() || bBuildNaniteFallback)
-				? TConstArrayView<FName>()
-				: SkeletalMesh->GetMorphTargetNames();
-			BuildSkeletalMesh(
-				LODModel,
-				TargetMorphTargetNames,
-				FString::Printf(TEXT("%s (LOD %d)"), *SkeletalMesh->GetPackage()->GetPathName(), LODIndex),
-				LODIndex,
-				*SourceMeshDescription,
-				SkeletalMesh->GetMaterials(),
-				SkeletalMesh->GetRefSkeleton(),
-				SkeletalMesh->GetSourceModel(LODIndex).VertexAttributes,
-				Options
-				);
-		}
-		else
-		{
-			TArray<FVector3f> LODPoints;
-			TArray<SkeletalMeshImportData::FMeshWedge> LODWedges;
-			TArray<SkeletalMeshImportData::FMeshFace> LODFaces;
-			TArray<SkeletalMeshImportData::FVertInfluence> LODInfluences;
-			TArray<int32> LODPointToRawMap;
-			ImportData.CopyLODImportData(LODPoints, LODWedges, LODFaces, LODInfluences, LODPointToRawMap);
-
-			// BaseLOD needs to make sure the source data fit with the skeletal mesh materials array before using MeshUtilities.BuildSkeletalMesh
-			FLODUtilities::AdjustImportDataFaceMaterialIndex(SkeletalMesh->GetMaterials(), ImportData.Materials, LODFaces, LODIndex);
-
-			// Create skinning streams for NewModel.
-			MeshUtilities->BuildSkeletalMesh(
-				LODModel, 
-				SkeletalMesh->GetPathName(),
-				SkeletalMesh->GetRefSkeleton(),
-				LODInfluences,
-				LODWedges,
-				LODFaces,
-				LODPoints,
-				LODPointToRawMap,
-				Options
+		// When building into a temporary LODModelClone (e.g. Nanite assembly part) or a pre-fallback Nanite pass
+		// (where LOD 0 will be rebuilt from the fallback mesh), do not overwrite the asset's real morph targets.
+		const TConstArrayView<FName> TargetMorphTargetNames = (LODModelClone.IsValid() || bBuildNaniteFallback)
+			? TConstArrayView<FName>()
+			: SkeletalMesh->GetMorphTargetNames();
+		BuildSkeletalMesh(
+			LODModel,
+			TargetMorphTargetNames,
+			FString::Printf(TEXT("%s (LOD %d)"), *SkeletalMesh->GetPackage()->GetPathName(), LODIndex),
+			LODIndex,
+			*SourceMeshDescription,
+			SkeletalMesh->GetMaterials(),
+			SkeletalMesh->GetRefSkeleton(),
+			SkeletalMesh->GetSourceModel(LODIndex).VertexAttributes,
+			Options
 			);
-
-			// Ensure consistent output for DDC determinism
-			if (!ImportData.bHasVertexColors)
-			{
-				for (FSkelMeshSection& Section : LODModel.Sections)
-				{
-					for (FSoftSkinVertex& Vertex : Section.SoftVertices)
-					{
-						Vertex.Color = FColor::White;
-					}
-				}
-			}
-			// Set texture coordinate count on the new model.
-			LODModel.NumTexCoords = GetNumTexCoords();
-		}
-
-
-		// Cache the vertex/triangle count in the InlineReductionCacheData so we can know if the LODModel need reduction or not.
-		TArray<FInlineReductionCacheData>& InlineReductionCacheDatas = SkeletalMesh->GetImportedModel()->InlineReductionCacheDatas;
-		if (!InlineReductionCacheDatas.IsValidIndex(LODIndex))
-		{
-			InlineReductionCacheDatas.AddDefaulted((LODIndex + 1) - InlineReductionCacheDatas.Num());
-		}
-		if (ensure(InlineReductionCacheDatas.IsValidIndex(LODIndex)))
-		{
-			InlineReductionCacheDatas[LODIndex].SetCacheGeometryInfo(LODModel);
-		}
-
-		AddEmptySectionsForMissingNaniteFallbackMaterials(LODModel, NaniteFallbackMeshSections);
-		
-		// Re-Apply the user section changes, the UserSectionsData is map to original section and should match the built LODModel
-		LODModel.SyncronizeUserSectionsDataArray();
 	}
-
-	bool BuildNaniteAssemblyData()
+	else
 	{
-		if (!NaniteAssembliesSupported())
+		TArray<FVector3f> LODPoints;
+		TArray<SkeletalMeshImportData::FMeshWedge> LODWedges;
+		TArray<SkeletalMeshImportData::FMeshFace> LODFaces;
+		TArray<SkeletalMeshImportData::FVertInfluence> LODInfluences;
+		TArray<int32> LODPointToRawMap;
+		ImportData.CopyLODImportData(LODPoints, LODWedges, LODFaces, LODInfluences, LODPointToRawMap);
+
+		// BaseLOD needs to make sure the source data fit with the skeletal mesh materials array before using MeshUtilities.BuildSkeletalMesh
+		FLODUtilities::AdjustImportDataFaceMaterialIndex(SkeletalMesh->GetMaterials(), ImportData.Materials, LODFaces, LODIndex);
+
+		// Create skinning streams for NewModel. MeshUtilities links this module, so it is reached by name.
+		FModuleManager::Get().LoadModuleChecked<IMeshUtilities>("MeshUtilities").BuildSkeletalMesh(
+			LODModel, 
+			SkeletalMesh->GetPathName(),
+			SkeletalMesh->GetRefSkeleton(),
+			LODInfluences,
+			LODWedges,
+			LODFaces,
+			LODPoints,
+			LODPointToRawMap,
+			Options
+		);
+
+		// Ensure consistent output for DDC determinism
+		if (!ImportData.bHasVertexColors)
 		{
-			UE_LOGF(LogSkeletalMesh, Warning,
-				"Failed to build Nanite Assembly skeletal mesh %ls. Nanite assemblies are not enabled for the project. "
-				"Enable Nanite Foliage in the project settings or configure r.Nanite.AllowAssemblies=1 to enable support.",
-				*SkeletalMesh->GetPathName());
-			return false;
-		}
-		if (!SkeletalMesh->HasCachedNaniteAssemblyReferences())
-		{
-			UE_LOGF(LogSkeletalMesh, Warning,
-				"Failed to build Nanite Assembly skeletal mesh %ls. The referenced skeletal meshes were not cached before build.",
-				*SkeletalMesh->GetPathName());
-			return false;
-		}
-
-		// Get the assembly references that should have been resolved before build
-		const FNaniteAssemblyData& InAssemblyData = NaniteSettings.NaniteAssemblyData;
-		const TArray<TObjectPtr<USkeletalMesh>>& PartReferences = SkeletalMesh->GetCachedNaniteAssemblyReferences();
-		check(PartReferences.Num() == InAssemblyData.Parts.Num());
-
-		TMap<USkeletalMesh*, Nanite::FAssemblyPartResourceRef> ResourceLookup;
-		ResourceLookup.Reserve(PartReferences.Num());
-
-		for (int32 PartIndex = 0; PartIndex < InAssemblyData.Parts.Num(); ++PartIndex)
-		{
-			Nanite::FAssemblyPartResourceRef Resource;
-
-			if (USkeletalMesh* PartMesh = PartReferences[PartIndex])
+			for (FSkelMeshSection& Section : LODModel.Sections)
 			{
-				if (Nanite::FAssemblyPartResourceRef* ExistingResource = ResourceLookup.Find(PartMesh))
+				for (FSoftSkinVertex& Vertex : Section.SoftVertices)
 				{
-					Resource = *ExistingResource;
-				}
-				else
-				{
-					FContext ChildContext(*this, *PartMesh);
-					
-					// HACK: We need this LOD model to be updated from source mesh description in case it's been reduced.
-					// TODO: Eliminate the need for this by building Nanite input data from the import data instead
-					ChildContext.BuildLODModel();
-					
-					Resource = ChildContext.BuildNaniteAssemblyPart();
-					ResourceLookup.Add(PartMesh, Resource);
-				}
-			}
-
-			if (!Resource.IsValid())
-			{
-				UE_LOGF(LogSkeletalMesh, Warning, 
-					"Failed to build Nanite Assembly part from skeletal mesh (%ls). See previous line(s) for details.",
-					*InAssemblyData.Parts[PartIndex].MeshObjectPath.GetAssetName());
-				return false;
-			}
-
-			auto& OutPart = NaniteAssemblyData.Parts.AddDefaulted_GetRef();
-			OutPart.Resource = Resource;
-		
-			// Apply the material remap
-			const TArray<int32>& MaterialRemap = InAssemblyData.Parts[PartIndex].MaterialRemap;
-			for (int32 i = 0; i < Nanite::MaxSectionArraySize; ++i)
-			{
-				if (MaterialRemap.Num() == 0)
-				{
-					// No remaps = match indices
-					OutPart.MaterialRemap[i] = i;
-				}
-				else if (MaterialRemap.IsValidIndex(i))
-				{
-					OutPart.MaterialRemap[i] = MaterialRemap[i];
-				}
-				else
-				{
-					// Index is unrepresented in the remap (may not be a valid index). Fallback on a valid material index
-					OutPart.MaterialRemap[i] = 0;
+					Vertex.Color = FColor::White;
 				}
 			}
 		}
-
-		NaniteAssemblyData.Nodes = InAssemblyData.Nodes;
-
-		return true;
-	}
-
-	bool BuildNanite(FSkeletalMeshRenderData& OutRenderData)
-	{
-		check(IsNaniteBuildEnabled());
-		check(!IsNaniteAssemblyBuild() || NaniteAssemblyData.IsValid());
-	
-		Nanite::IBuilderModule::FInputMeshData InputMeshData;
-		InitNaniteBuildInput(InputMeshData);
-
-		const bool bGenerateFallback = AllowFallbackGeneration();
-		Nanite::IBuilderModule::FOutputMeshData FallbackMeshData;
-
-		Nanite::FResources& NaniteResources = *OutRenderData.NaniteResourcesPtr.Get();
-
-		// Decide if we need to build the resources or if we can skip them, as an optimization.
-		bool bBuildSucceeded;
-		if (bBuildNaniteResources)
-		{
-		#if WITH_EDITORONLY_DATA
-			// Diagnostic byte breakdown (in-memory only; read by DumpNaniteMeshStats after a rebuild).
-			// Only a resource build fills it. Each one starts from a new breakdown, so a failed build leaves no data from an earlier one.
-			OutRenderData.NaniteMeshDataStats = MakePimpl<Nanite::FNaniteMeshDataStats>();
-		#endif
-			bBuildSucceeded = NaniteBuilder->Build(
-				NaniteResources,
-				InputMeshData,
-				bGenerateFallback ? &FallbackMeshData : nullptr,
-				nullptr, // OutRayTracingFallbackMeshData
-				nullptr, // RayTracingFallbackBuildSettings
-				NaniteSettings,
-				IsNaniteAssemblyBuild() ? &NaniteAssemblyData : nullptr,
-			#if WITH_EDITORONLY_DATA
-				OutRenderData.NaniteMeshDataStats.Get());
-			#else
-				nullptr);
-			#endif
-		}
-		else
-		{
-			// We only need Nanite builder for generating a reduced fallback
-			check(bGenerateFallback);
-			bBuildSucceeded = NaniteBuilder->BuildFallbackMesh(
-				InputMeshData,
-				FallbackMeshData,
-				nullptr, // OutRayTracingFallbackMeshData
-				nullptr, // RayTracingFallbackBuildSettings
-				NaniteSettings,
-				IsNaniteAssemblyBuild() ? &NaniteAssemblyData : nullptr);
-		}
-
-		// Fill out the mesh description for non-Nanite build/reduction
-		if (bBuildSucceeded && bGenerateFallback)
-		{
-			check(FallbackMeshDescription);
-			BuildNaniteFallbackMeshDescription(SkeletalMesh, FallbackMeshData, *FallbackMeshDescription, UnifiedBoneIndices);
-
-			NaniteFallbackMeshSections = MoveTemp(FallbackMeshData.Sections);
-		}
-
-		return bBuildSucceeded;
-	}
-
-	Nanite::FAssemblyPartResourceRef BuildNaniteAssemblyPart()
-	{
-		check(IsNaniteAssemblyPartBuild());
-		check(NaniteAssembliesSupported());
-
-		Nanite::IBuilderModule::FInputMeshData InputMeshData;
-		InitNaniteBuildInput(InputMeshData);
-
-		return NaniteBuilder->BuildAssemblyPart(InputMeshData, NaniteSettings);
-	}
-
-	void RestoreClothingFromBackup()
-	{
-		FLODUtilities::RestoreClothingFromBackup(SkeletalMesh, ClothingBindings, LODIndex);
-
-		FSkeletalMeshLODModel& LODModel = GetLODModel();
-		LODModel.SyncronizeUserSectionsDataArray();
+		// Set texture coordinate count on the new model.
 		LODModel.NumTexCoords = GetNumTexCoords();
-		LODModel.BuildStringID = BackupBuildStringID;
 	}
 
-	void BuildMorphTargets()
+
+	// Cache the vertex/triangle count in the InlineReductionCacheData so we can know if the LODModel need reduction or not.
+	TArray<FInlineReductionCacheData>& InlineReductionCacheDatas = SkeletalMesh->GetImportedModel()->InlineReductionCacheDatas;
+	if (!InlineReductionCacheDatas.IsValidIndex(LODIndex))
 	{
-		if (ImportData.MorphTargetNames.Num() > 0)
-		{
-			FLODUtilities::BuildMorphTargets(SkeletalMesh, *SourceMeshDescription, ImportData, LODIndex, !Options.bComputeNormals, !Options.bComputeTangents, Options.bUseMikkTSpace, Options.OverlappingThresholds);
-		}
+		InlineReductionCacheDatas.AddDefaulted((LODIndex + 1) - InlineReductionCacheDatas.Num());
+	}
+	if (ensure(InlineReductionCacheDatas.IsValidIndex(LODIndex)))
+	{
+		InlineReductionCacheDatas[LODIndex].SetCacheGeometryInfo(LODModel);
 	}
 
-	void UpdateAlternateSkinWeights()
+	AddEmptySectionsForMissingNaniteFallbackMaterials(LODModel, NaniteFallbackMeshSections);
+
+	// Re-Apply the user section changes, the UserSectionsData is map to original section and should match the built LODModel
+	LODModel.SyncronizeUserSectionsDataArray();
+}
+
+bool FSkeletalMeshLODBuildContext::BuildNaniteAssemblyData()
+{
+	if (!NaniteAssembliesSupported())
 	{
-		// Clear out any existing alternate skin weights from the working LOD model. We will be fully rebuilding them below.
-		GetLODModel().SkinWeightProfiles.Reset();
-		
-		for (const FSkinWeightProfileInfo& ProfileInfo : SkeletalMesh->GetSkinWeightProfiles())
-		{			
-			FLODUtilities::UpdateAlternateSkinWeights(SkeletalMesh, ProfileInfo.Name, LODIndex, Options);
-		}
+		UE_LOGF(LogSkeletalMesh, Warning,
+			"Failed to build Nanite Assembly skeletal mesh %ls. Nanite assemblies are not enabled for the project. "
+			"Enable Nanite Foliage in the project settings or configure r.Nanite.AllowAssemblies=1 to enable support.",
+			*SkeletalMesh->GetPathName());
+		return false;
+	}
+	if (!SkeletalMesh->HasCachedNaniteAssemblyReferences())
+	{
+		UE_LOGF(LogSkeletalMesh, Warning,
+			"Failed to build Nanite Assembly skeletal mesh %ls. The referenced skeletal meshes were not cached before build.",
+			*SkeletalMesh->GetPathName());
+		return false;
 	}
 
-	void UpdateLODInfoVertexAttributes()
+	// Get the assembly references that should have been resolved before build
+	const FNaniteAssemblyData& InAssemblyData = NaniteSettings.NaniteAssemblyData;
+	const TArray<TObjectPtr<USkeletalMesh>>& PartReferences = SkeletalMesh->GetCachedNaniteAssemblyReferences();
+	check(PartReferences.Num() == InAssemblyData.Parts.Num());
+
+	TMap<USkeletalMesh*, Nanite::FAssemblyPartResourceRef> ResourceLookup;
+	ResourceLookup.Reserve(PartReferences.Num());
+
+	for (int32 PartIndex = 0; PartIndex < InAssemblyData.Parts.Num(); ++PartIndex)
 	{
-		FLODUtilities::UpdateLODInfoVertexAttributes(SkeletalMesh, LODIndex, LODIndex, /*CopyAttributeValues*/true);
-	}
+		Nanite::FAssemblyPartResourceRef Resource;
 
-	void PerformReductions()
-	{
-		FSkeletalMeshUpdateContext UpdateContext;
-		UpdateContext.SkeletalMesh = SkeletalMesh;
-
-		// We are reduce ourself in this case we reduce ourself from the original data and return true.
-		if (SkeletalMesh->IsReductionActive(LODIndex))
+		if (USkeletalMesh* PartMesh = PartReferences[PartIndex])
 		{
-			// Update the original reduction data since we just build a new LODModel.
-			if (LODInfo->ReductionSettings.BaseLOD == LODIndex && SkeletalMesh->HasMeshDescription(LODIndex))
+			if (Nanite::FAssemblyPartResourceRef* ExistingResource = ResourceLookup.Find(PartMesh))
 			{
-#if WITH_EDITORONLY_DATA
-				if (LODIndex == 0)
-				{
-					if (const UAssetImportData* AssetImportData = SkeletalMesh->GetAssetImportData())
-					{
-						SkeletalMesh->GetLODInfo(LODIndex)->SourceImportFilename = AssetImportData->GetFirstFilename();
-					}
-				}
-#endif
-			}
-			FLODUtilities::SimplifySkeletalMeshLOD(UpdateContext, LODIndex, TargetPlatform, false);
-		}
-		else
-		{
-			if (LODInfo->BonesToRemove.Num() > 0 && SkeletalMesh->GetSkeleton())
-			{
-				TArray<FName> BonesToRemove;
-				BonesToRemove.Reserve(LODInfo->BonesToRemove.Num());
-				for (const FBoneReference& BoneReference : LODInfo->BonesToRemove)
-				{
-					BonesToRemove.Add(BoneReference.BoneName);
-				}
-				MeshUtilities->RemoveBonesFromMesh(SkeletalMesh, LODIndex, &BonesToRemove);
-			}
-		}
-	}
-
-	void RegenerateDependentLODs()
-	{
-		if (bRegenDepLODs)
-		{
-			FLODUtilities::RegenerateDependentLODs(SkeletalMesh, LODIndex, TargetPlatform);
-		}
-	}
-
-	inline bool AllowFallbackGeneration() const
-	{
-		return IsNaniteBuildEnabled() && bBuildNaniteFallback && FallbackMeshDescription != nullptr;
-	}
-
-private:
-	/**
-	 * Picks the UV channel the Nanite deformation atlas is laid out over, which deformers reach Nanite vertices through. Channel 0 is
-	 * used when its triangles don't overlap where the mesh deforms. Otherwise the build continues from a copy of the source with a channel
-	 * added that repacks the charts of channel 0, as the lightmap UVs of a static mesh are generated: the LOD model, the Nanite data and
-	 * the fallback mesh all carry it.
-	 */
-	void InitNaniteDeformationUVs()
-	{
-		// Charts are packed on a grid of this size, with at least a cell between them: a few texels of an atlas tile, which the atlas is
-		// sampled and its curvature measured across
-		constexpr int32 PackingResolution = 128;
-
-		NaniteDeformationUVChannel = 0;
-
-		static const IConsoleVariable* CVarUniqueUVs = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Nanite.Skinning.MorphTargets.UniqueUVs"));
-		const int32 UniqueUVs = CVarUniqueUVs ? CVarUniqueUVs->GetInt() : 1;
-		if (UniqueUVs <= 0)
-		{
-			return;
-		}
-
-		const ENaniteDeformingTriangles DeformingTriangles = SkeletalMesh->GetSupportNaniteDeformation()
-			? ENaniteDeformingTriangles::All
-			: ENaniteDeformingTriangles::Morphed;
-
-		const FNaniteDeformationUVTest SourceTest = TestNaniteDeformationUVs(*SourceMeshDescription, NaniteDeformationUVChannel, DeformingTriangles);
-		if (SourceTest.IsUnique() && UniqueUVs == 1)
-		{
-			return;
-		}
-
-		const FSkeletalMeshConstAttributes SourceAttributes(*SourceMeshDescription);
-		const int32 NumUVChannels = SourceAttributes.GetVertexInstanceUVs().IsValid() ? SourceAttributes.GetVertexInstanceUVs().GetNumChannels() : 0;
-		if (NumUVChannels == 0 || NumUVChannels >= FMath::Min<int32>(MAX_TEXCOORDS, NANITE_MAX_UVS))
-		{
-			UE_LOGF(LogSkeletalMesh, Warning,
-				"Skeletal mesh %ls: the triangles of UV channel 0 overlap where the mesh deforms (%d of %d texels%ls) and the mesh has no "
-				"free UV channel to generate unique UVs in. Deformation will be wrong on the Nanite mesh where triangles share UVs.",
-				*SkeletalMesh->GetPathName(), SourceTest.NumOverlappedTexels, SourceTest.NumDeformingTexels,
-				SourceTest.bInRange ? TEXT("") : TEXT(", UVs outside 0-1"));
-			return;
-		}
-
-		TUniquePtr<FMeshDescription> MeshDescription = MakeUnique<FMeshDescription>(*SourceMeshDescription);
-		FSkeletalMeshAttributes(*MeshDescription).GetVertexInstanceUVs().SetNumChannels(NumUVChannels + 1);
-
-		FOverlappingCorners OverlappingCorners;
-		FStaticMeshOperations::FindOverlappingCorners(OverlappingCorners, *MeshDescription, THRESH_POINTS_ARE_SAME);
-
-		if (!FStaticMeshOperations::CreateLightMapUVLayout(*MeshDescription, 0, NumUVChannels, PackingResolution, ELightmapUVVersion::Latest, OverlappingCorners))
-		{
-			UE_LOGF(LogSkeletalMesh, Warning,
-				"Skeletal mesh %ls: failed to generate unique UVs for the Nanite deformation atlas from UV channel 0. Deformation will be "
-				"wrong on the Nanite mesh where triangles share UVs.",
-				*SkeletalMesh->GetPathName());
-			return;
-		}
-
-		// Charts keep their shape: one that folds over itself still does
-		const FNaniteDeformationUVTest GeneratedTest = TestNaniteDeformationUVs(*MeshDescription, NumUVChannels, DeformingTriangles);
-		UE_CLOGF(!GeneratedTest.IsUnique(), LogSkeletalMesh, Warning,
-			"Skeletal mesh %ls: the UVs generated for the Nanite deformation atlas still overlap where the mesh deforms (%d of %d texels). "
-			"UV channel 0 has charts that overlap themselves.",
-			*SkeletalMesh->GetPathName(), GeneratedTest.NumOverlappedTexels, GeneratedTest.NumDeformingTexels);
-
-		UE_LOGF(LogSkeletalMesh, Log,
-			"Skeletal mesh %ls: generated UV channel %d for the Nanite deformation atlas (UV channel 0: %d of %d deforming texels overlapped%ls)",
-			*SkeletalMesh->GetPathName(), NumUVChannels, SourceTest.NumOverlappedTexels, SourceTest.NumDeformingTexels,
-			SourceTest.bInRange ? TEXT("") : TEXT(", UVs outside 0-1"));
-
-		NaniteDeformationUVChannel = NumUVChannels;
-		NaniteDeformationMeshDescription = MoveTemp(MeshDescription);
-		SourceMeshDescription = NaniteDeformationMeshDescription.Get();
-	}
-
-	void Init(const FContext* ParentContext = nullptr)
-	{
-		check(SkeletalMesh->GetImportedModel());
-		check(SkeletalMesh->GetImportedModel()->LODModels.IsValidIndex(LODIndex));
-
-		LODInfo = SkeletalMesh->GetLODInfo(LODIndex);
-		check(LODInfo);
-
-		check(SourceMeshDescription);
-
-		if (IsNaniteAssemblyPartBuild())
-		{
-			// HACK: For assembly part builds, we work on a copy
-			// TODO: Remove this when we no longer have a dependency on it for Nanite build input
-			LODModelClone = MakeUnique<FSkeletalMeshLODModel>();
-			FSkeletalMeshLODModel::CopyStructure(LODModelClone.Get(), &SkeletalMesh->GetImportedModel()->LODModels[LODIndex]);
-		}
-		ImportData = FSkeletalMeshImportData::CreateFromMeshDescription(*SourceMeshDescription);
-		
-		// Build the skeletal mesh using mesh utilities module
-		Options.FillOptions(LODInfo->BuildSettings);
-		Options.TargetPlatform = TargetPlatform;
-		
-		// Force the normals or tangent in case the data is missing
-		Options.bComputeNormals |= !ImportData.bHasNormals;
-		Options.bComputeTangents |= !ImportData.bHasTangents;
-		
-		// Retain polygon wireframe outlines, if any, when building the mesh
-		Options.bKeepPolygons = ImportData.bHasPolygons && SkeletalMesh->GetBuildVersion() >= ESkeletalMeshBuildVersion::PolygonWireframe;
-
-		if (IsNaniteBuildEnabled() || !NaniteFallbackMeshSections.IsEmpty())
-		{
-			NaniteSettings = SkeletalMesh->NaniteSettings;
-			Nanite::CorrectFallbackSettings(NaniteSettings, SourceMeshDescription->Triangles().Num(), IsNaniteAssemblyBuild(), /* bIsRayTracing */ false);
-			if (IsNaniteAssemblyPartBuild())
-			{
-				check(ParentContext != nullptr);
-				Nanite::InheritAssemblySettings(NaniteSettings, ParentContext->NaniteSettings);
-			}
-
-			// Disable voxelization and warn about it if voxels are not supported
-			if (NaniteSettings.ShapePreservation == ENaniteShapePreservation::Voxelize && !NaniteVoxelsSupported())
-			{
-				UE_LOGF(LogSkeletalMesh, Warning,
-					"Skeletal mesh %ls has Shape Preservation set to \"Voxelize\", but voxels aren't enabled for the project. "
-					"Voxelization will be disabled for the mesh. Enable Nanite Foliage in the project settings or configure "
-					"r.Nanite.AllowVoxels=1 to enable support.",
-					*SkeletalMesh->GetFullName());
-				NaniteSettings.ShapePreservation = ENaniteShapePreservation::None;
-			}
-
-			if (Options.bComputeNormals && ImportData.bHasNormals)
-			{
-				// Import data has normals, so we always disallow recomputation
-				// TODO: Desired behavior?
-				Options.bComputeNormals = false;
-			}
-
-			// Never recompute tangents
-			Options.bComputeTangents = false;
-
-			// Do not cache optimize the index buffer
-			Options.bCacheOptimize = false;
-		}
-
-		const int32 NumVertexInstances = SourceMeshDescription->VertexInstances().GetArraySize();
-		if (NumVertexInstances >= 100000 * 3)
-		{
-			// Just like static mesh, we disable cache optimization on very high poly 
-			// meshes because they are likely not for game rendering, or they are intended
-			// for rendering with Nanite.
-			Options.bCacheOptimize = false;
-		}
-
-		if (IsNaniteAssemblyBuild())
-		{
-			// Compute the composed ref pose matrices if they are in need of updating
-			SkeletalMesh->CalculateInvRefMatrices();
-
-			// The assembly data needs the skeleton's composed ref pose
-			const uint32 NumBones = SkeletalMesh->GetRefSkeleton().GetRawBoneNum();
-			NaniteAssemblyData.ComposedRefPose.SetNumUninitialized(NumBones);
-			for (uint32 i = 0; i < NumBones; ++i)
-			{
-				NaniteAssemblyData.ComposedRefPose[i] = FMatrix44f(SkeletalMesh->GetComposedRefPoseMatrix(i));
-			}
-
-			// When the skeletal mesh uses unified bone indices, give the Nanite builder a remap
-			// table so it can convert assembly bone influences from skeleton space to unified
-			// space. Without this, vertex bone indices produced from assembly data end up in a
-			// different index space than vertex bone indices encoded by InitNaniteBuildInput,
-			// and the fallback decode path mis-interprets them.
-			if (UnifiedBoneIndices.IsValid())
-			{
-				NaniteAssemblyData.SkeletonToUnifiedBoneIndex.SetNumUninitialized(NumBones);
-				for (uint32 i = 0; i < NumBones; ++i)
-				{
-					NaniteAssemblyData.SkeletonToUnifiedBoneIndex[i] = UnifiedBoneIndices.GetSkeletonToUnifiedIndex(i);
-				}
-			}
-		}
-	}
-
-	void InitNaniteBuildInput(Nanite::IBuilderModule::FInputMeshData& InputMeshData)
-	{
-		check(IsNaniteBuildEnabled());
-
-		const FSkeletalMeshLODModel& LODModel = GetLODModel();
-
-		// Capture the asset path so the Nanite builder can identify this mesh in any build warnings it emits.
-		InputMeshData.DebugName = SkeletalMesh->GetPathName();
-
-		// Build new vertex buffers
-		InputMeshData.NumTexCoords = LODModel.NumTexCoords;
-
-		InputMeshData.MaterialIndices.SetNumUninitialized(LODModel.IndexBuffer.Num() / 3);
-
-		InputMeshData.Vertices.Position.SetNumUninitialized(LODModel.NumVertices);
-		InputMeshData.Vertices.TangentX.SetNumUninitialized(LODModel.NumVertices);
-		InputMeshData.Vertices.TangentY.SetNumUninitialized(LODModel.NumVertices);
-		InputMeshData.Vertices.TangentZ.SetNumUninitialized(LODModel.NumVertices);
-
-		InputMeshData.Vertices.UVs.SetNum(LODModel.NumTexCoords);
-		for (uint32 UVCoord = 0; UVCoord < LODModel.NumTexCoords; ++UVCoord)
-		{
-			InputMeshData.Vertices.UVs[UVCoord].SetNumUninitialized(LODModel.NumVertices);
-		}
-		
-		InputMeshData.Vertices.Color.SetNumUninitialized(LODModel.NumVertices);
-
-		// We can save memory by figuring out the max number of influences across all sections instead of allocating MAX_TOTAL_INFLUENCES
-		// Also check if any of the sections actually require 16bit, or if 8bit will suffice
-		bool b16BitSkinning = false;
-		InputMeshData.NumBoneInfluences = 0;
-		for (const FSkelMeshSection& Section : LODModel.Sections)
-		{
-			InputMeshData.NumBoneInfluences = FMath::Max< uint8 >(InputMeshData.NumBoneInfluences, uint32(Section.MaxBoneInfluences));
-			b16BitSkinning |= Section.Use16BitBoneIndex();
-		}
-
-		InputMeshData.Vertices.BoneIndices.SetNum(InputMeshData.NumBoneInfluences);
-		InputMeshData.Vertices.BoneWeights.SetNum(InputMeshData.NumBoneInfluences);
-		for (uint32 Influence = 0; Influence < InputMeshData.NumBoneInfluences; ++Influence)
-		{
-			InputMeshData.Vertices.BoneIndices[Influence].SetNumZeroed(LODModel.NumVertices);
-			InputMeshData.Vertices.BoneWeights[Influence].SetNumZeroed(LODModel.NumVertices);
-		}
-
-		InputMeshData.TriangleIndices = LODModel.IndexBuffer;
-
-		uint32 CheckIndices = 0;
-		uint32 CheckVertices = 0;
-
-		bool bLogOnce = false;
-
-		for (int32 SectionIndex = 0; SectionIndex < LODModel.Sections.Num(); ++SectionIndex)
-		{
-			const FSkelMeshSection& Section = LODModel.Sections[SectionIndex];
-
-			check(CheckIndices  == Section.BaseIndex);
-			check(CheckVertices == Section.BaseVertexIndex);
-
-			for (int32 VertIndex = 0; VertIndex < Section.SoftVertices.Num(); ++VertIndex)
-			{
-				const FSoftSkinVertex& SoftVertex = Section.SoftVertices[VertIndex];
-
-				InputMeshData.Vertices.Position[Section.BaseVertexIndex + VertIndex] = SoftVertex.Position;
-				InputMeshData.Vertices.TangentX[Section.BaseVertexIndex + VertIndex] = SoftVertex.TangentX;
-				InputMeshData.Vertices.TangentY[Section.BaseVertexIndex + VertIndex] = SoftVertex.TangentY;
-				InputMeshData.Vertices.TangentZ[Section.BaseVertexIndex + VertIndex] = SoftVertex.TangentZ;
-
-				InputMeshData.VertexBounds += SoftVertex.Position;
-
-				for (uint32 UVCoord = 0; UVCoord < LODModel.NumTexCoords; ++UVCoord)
-				{
-					InputMeshData.Vertices.UVs[UVCoord][Section.BaseVertexIndex + VertIndex] = SoftVertex.UVs[UVCoord];
-				}
-
-				for (int32 Influence = 0; Influence < Section.MaxBoneInfluences; ++Influence)
-				{
-					FBoneIndexType BoneIndex = Section.BoneMap[SoftVertex.InfluenceBones[Influence]];
-
-					if (UnifiedBoneIndices.IsValid())
-					{
-						const FBoneIndexType PreRemapBoneIndex = BoneIndex;
-						const FBoneIndexType PreRemapLocalIndex = SoftVertex.InfluenceBones[Influence];
-						const uint16 InfluenceWeight = SoftVertex.InfluenceWeights[Influence];
-
-						// Remap the skeleton index into unified bone index space.
-						BoneIndex = UnifiedBoneIndices.GetSkeletonToUnifiedIndex(PreRemapBoneIndex);
-
-						if (BoneIndex == INVALID_BONE_INDEX && InfluenceWeight != 0)
-						{
-							if (!bLogOnce)
-							{
-								UE_LOGF(LogSkeletalMesh, Error,
-									"Nanite ISKM encode: skeleton bone %u (from Section.BoneMap[%u]) has no unified mapping "
-									"but vertex has non-zero weight %u. Nanite vertex would reference an invalid transform slot. "
-									"Falling back to bone 0 (root) with zero weight for this influence.",
-									(uint32)PreRemapBoneIndex,
-									(uint32)PreRemapLocalIndex,
-									(uint32)InfluenceWeight);
-								bLogOnce = true;
-							}
-							InputMeshData.Vertices.BoneIndices[Influence][Section.BaseVertexIndex + VertIndex] = 0;
-							InputMeshData.Vertices.BoneWeights[Influence][Section.BaseVertexIndex + VertIndex] = 0;
-							continue;
-						}
-					}
-
-					InputMeshData.Vertices.BoneIndices[Influence][Section.BaseVertexIndex + VertIndex] = BoneIndex;
-					InputMeshData.Vertices.BoneWeights[Influence][Section.BaseVertexIndex + VertIndex] = SoftVertex.InfluenceWeights[Influence];
-				}
-
-				InputMeshData.Vertices.Color[Section.BaseVertexIndex + VertIndex] = SoftVertex.Color;
-			}
-
-			for (uint32 MaterialIndex = 0; MaterialIndex < Section.NumTriangles; ++MaterialIndex)
-			{
-				InputMeshData.MaterialIndices[(CheckIndices / 3) + MaterialIndex] = Section.MaterialIndex;
-			}
-
-			CheckIndices += Section.NumTriangles * 3;
-			CheckVertices += Section.NumVertices;
-		}
-
-		check(CheckVertices == LODModel.NumVertices);
-		check(CheckIndices == LODModel.IndexBuffer.Num());
-
-		InputMeshData.TriangleCounts.Add(LODModel.IndexBuffer.Num() / 3);
-
-		InputMeshData.Sections = Nanite::BuildMeshSections(LODModel.Sections);
-
-		InitNaniteClothInput(InputMeshData);
-
-		InputMeshData.DeformationUVChannel = NaniteDeformationUVChannel;
-	}
-
-	// Tags the vertices of cloth bound sections with their cloth domain (the clothing asset index on the mesh) and passes the
-	// sim meshes, so the Nanite build maps them onto the sim mesh. Clothing is unbound before the Nanite build, so the bindings
-	// come from the backup taken by UnbindClothingAndBackup.
-	void InitNaniteClothInput(Nanite::IBuilderModule::FInputMeshData& InputMeshData)
-	{
-		const FSkeletalMeshLODModel& LODModel = GetLODModel();
-		const TArray<TObjectPtr<UClothingAssetBase>>& MeshClothingAssets = SkeletalMesh->GetMeshClothingAssets();
-
-		// Cloth domains (clothing asset indices) are build-time int8 vertex attributes
-		constexpr int32 MaxClothDomains = MAX_int8;
-
-		// Per triangle, the cloth domain of its section or INDEX_NONE
-		TArray<int8> TriangleClothDomains;
-		bool bAnyCloth = false;
-		for (const ClothingAssetUtils::FClothingAssetMeshBinding& Binding : ClothingBindings)
-		{
-			if (Binding.LODIndex != LODIndex || !Binding.Asset)
-			{
-				continue;
-			}
-
-			const int32 Domain = MeshClothingAssets.IndexOfByKey(Binding.Asset);
-			const UClothingAssetCommon* ClothingAsset = Cast<UClothingAssetCommon>(Binding.Asset);
-			if (Domain == INDEX_NONE || Domain >= MaxClothDomains || !ClothingAsset || ClothingAsset->LodData.IsEmpty())
-			{
-				UE_LOGF(LogSkeletalMesh, Warning, "Nanite cloth: '%ls' clothing asset '%ls' can't be used by Nanite (index %d, max %d); it renders skinned.",
-					*SkeletalMesh->GetPathName(), *GetNameSafe(Binding.Asset), Domain, MaxClothDomains);
-				continue;
-			}
-
-			// Nanite always maps onto the finest sim LOD; coarser sim LODs are upsampled to it at runtime
-			if (InputMeshData.ClothDomains.Num() <= Domain)
-			{
-				InputMeshData.ClothDomains.SetNum(Domain + 1);
-			}
-			Nanite::FClothDomainInput& DomainInput = InputMeshData.ClothDomains[Domain];
-			if (DomainInput.Positions.IsEmpty())
-			{
-				const FClothPhysicalMeshData& PhysicalMesh = ClothingAsset->LodData[0].PhysicalMeshData;
-				DomainInput.Positions	= PhysicalMesh.Vertices;
-				DomainInput.Indices		= PhysicalMesh.Indices;
-			}
-
-			for (const FSkelMeshSection& Section : LODModel.Sections)
-			{
-				if (Section.OriginalDataSectionIndex != Binding.SectionIndex)
-				{
-					continue;
-				}
-
-				if (!bAnyCloth)
-				{
-					TriangleClothDomains.Init(INDEX_NONE, InputMeshData.TriangleIndices.Num() / 3);
-					bAnyCloth = true;
-				}
-
-				const uint32 FirstTriangle = Section.BaseIndex / 3;
-				for (uint32 TriIndex = 0; TriIndex < Section.NumTriangles; ++TriIndex)
-				{
-					TriangleClothDomains[FirstTriangle + TriIndex] = int8(Domain);
-				}
-			}
-		}
-
-		if (!bAnyCloth)
-		{
-			InputMeshData.ClothDomains.Empty();
-			return;
-		}
-
-		// A vertex is cloth when every triangle touching its position belongs to the same clothing asset. Vertices shared with the
-		// rest of the mesh (or another clothing asset), such as where cloth is stitched to the body, stay skinned so the seams don't crack.
-		const TArray<uint32>& Indices = InputMeshData.TriangleIndices;
-		const TArray<FVector3f>& Positions = InputMeshData.Vertices.Position;
-
-		// Keyed by the position's bits with -0 as +0, which compare equal but hash differently
-		const auto GetPositionKey = [](const FVector3f& Position)
-		{
-			return FUintVector3(
-				Position.X == 0.0f ? 0u : FMath::AsUInt(Position.X),
-				Position.Y == 0.0f ? 0u : FMath::AsUInt(Position.Y),
-				Position.Z == 0.0f ? 0u : FMath::AsUInt(Position.Z));
-		};
-
-		TMap<FUintVector3, int32> PositionDomains;
-		PositionDomains.Reserve(Positions.Num());
-		for (int32 Index = 0; Index < Indices.Num(); ++Index)
-		{
-			const int32 Domain = TriangleClothDomains[Index / 3];
-			const FUintVector3 Position = GetPositionKey(Positions[Indices[Index]]);
-			if (int32* Existing = PositionDomains.Find(Position))
-			{
-				*Existing = *Existing == Domain ? Domain : INDEX_NONE;
+				Resource = *ExistingResource;
 			}
 			else
 			{
-				PositionDomains.Add(Position, Domain);
+				FSkeletalMeshLODBuildContext ChildContext(*this, *PartMesh);
+
+				// HACK: We need this LOD model to be updated from source mesh description in case it's been reduced.
+				// TODO: Eliminate the need for this by building Nanite input data from the import data instead
+				ChildContext.BuildLODModel();
+
+				Resource = ChildContext.BuildNaniteAssemblyPart();
+				ResourceLookup.Add(PartMesh, Resource);
 			}
 		}
 
-		TArray<int8>& VertClothDomains = InputMeshData.Vertices.ClothDomain;
-		VertClothDomains.Init(INDEX_NONE, Positions.Num());
-		for (const uint32 VertIndex : Indices)
+		if (!Resource.IsValid())
 		{
-			VertClothDomains[VertIndex] = int8(PositionDomains.FindChecked(GetPositionKey(Positions[VertIndex])));
+			UE_LOGF(LogSkeletalMesh, Warning, 
+				"Failed to build Nanite Assembly part from skeletal mesh (%ls) for skeletal mesh %ls. See previous line(s) for details.",
+				*InAssemblyData.Parts[PartIndex].MeshObjectPath.GetAssetName(), *SkeletalMesh->GetPathName());
+			return false;
+		}
+
+		auto& OutPart = NaniteAssemblyData.Parts.AddDefaulted_GetRef();
+		OutPart.Resource = Resource;
+		
+		// Apply the material remap
+		const TArray<int32>& MaterialRemap = InAssemblyData.Parts[PartIndex].MaterialRemap;
+		for (int32 i = 0; i < Nanite::MaxSectionArraySize; ++i)
+		{
+			if (MaterialRemap.Num() == 0)
+			{
+				// No remaps = match indices
+				OutPart.MaterialRemap[i] = i;
+			}
+			else if (MaterialRemap.IsValidIndex(i))
+			{
+				OutPart.MaterialRemap[i] = MaterialRemap[i];
+			}
+			else
+			{
+				// Index is unrepresented in the remap (may not be a valid index). Fallback on a valid material index
+				OutPart.MaterialRemap[i] = 0;
+			}
 		}
 	}
 
-	FString BackupBuildStringID;
-	TArray<ClothingAssetUtils::FClothingAssetMeshBinding> ClothingBindings;
-};
-
-} // namespace SkeletalMeshBuilderPrivate
-
-
-FSkeletalMeshBuilder::FSkeletalMeshBuilder()
-{
-}
-
-static bool FinalizeContext(FScopedSlowTask& SlowTask, SkeletalMeshBuilderPrivate::FContext& Context)
-{
-	if (!Context.SkeletalMesh->ShouldUseDirectConversion())
-	{
-		// Re-apply the morph target
-		SlowTask.EnterProgressFrame(1.0f, LOCTEXT("RebuildMorphTarget", "Rebuilding morph targets..."));
-		Context.BuildMorphTargets();
-
-		// Re-apply the alternate skinning it must be after the inline reduction
-		SlowTask.EnterProgressFrame(1.0f, LOCTEXT("RebuildAlternateSkinning", "Rebuilding alternate skinning..."));
-		Context.UpdateAlternateSkinWeights();
-
-		// Copy vertex attribute definitions and their values from the import model.
-		Context.UpdateLODInfoVertexAttributes();
-	}
-
-	SlowTask.EnterProgressFrame(1.0f, LOCTEXT("RegenerateLOD", "Regenerate LOD..."));
-	Context.PerformReductions();
-
-	// Re-apply the clothing using the UserSectionsData, this will ensure we remap correctly the cloth if the reduction has change the number of sections
-	SlowTask.EnterProgressFrame(1.0f, LOCTEXT("RebuildClothing", "Rebuilding clothing..."));
-	Context.RestoreClothingFromBackup();
-
-	if (!Context.SkeletalMesh->ShouldUseDirectConversion())
-	{
-		SlowTask.EnterProgressFrame(1.0f, LOCTEXT("RegenerateDependentLODs", "Regenerate Dependent LODs..."));
-		Context.RegenerateDependentLODs();
-	}
+	NaniteAssemblyData.Nodes = InAssemblyData.Nodes;
 
 	return true;
 }
 
-static bool BuildNanite(FScopedSlowTask& SlowTask, SkeletalMeshBuilderPrivate::FContext& Context, FSkeletalMeshRenderData& OutRenderData)
+bool FSkeletalMeshLODBuildContext::BuildNaniteMesh(FSkeletalMeshRenderData& OutRenderData)
+{
+	check(IsNaniteBuildEnabled());
+	check(!IsNaniteAssemblyBuild() || NaniteAssemblyData.IsValid());
+
+	Nanite::IBuilderModule::FInputMeshData InputMeshData;
+	InitNaniteBuildInput(InputMeshData);
+
+	const bool bGenerateFallback = AllowFallbackGeneration();
+	Nanite::IBuilderModule::FOutputMeshData FallbackMeshData;
+
+	Nanite::FResources& NaniteResources = *OutRenderData.NaniteResourcesPtr.Get();
+
+	// Decide if we need to build the resources or if we can skip them, as an optimization.
+	bool bBuildSucceeded;
+	if (bBuildNaniteResources)
+	{
+	#if WITH_EDITORONLY_DATA
+		// Diagnostic byte breakdown (in-memory only; read by DumpNaniteMeshStats after a rebuild).
+		// Only a resource build fills it. Each one starts from a new breakdown, so a failed build leaves no data from an earlier one.
+		OutRenderData.NaniteMeshDataStats = MakePimpl<Nanite::FNaniteMeshDataStats>();
+	#endif
+		bBuildSucceeded = NaniteBuilder->Build(
+			NaniteResources,
+			InputMeshData,
+			bGenerateFallback ? &FallbackMeshData : nullptr,
+			nullptr, // OutRayTracingFallbackMeshData
+			nullptr, // RayTracingFallbackBuildSettings
+			NaniteSettings,
+			IsNaniteAssemblyBuild() ? &NaniteAssemblyData : nullptr,
+		#if WITH_EDITORONLY_DATA
+			OutRenderData.NaniteMeshDataStats.Get());
+		#else
+			nullptr);
+		#endif
+	}
+	else
+	{
+		// We only need Nanite builder for generating a reduced fallback
+		check(bGenerateFallback);
+		bBuildSucceeded = NaniteBuilder->BuildFallbackMesh(
+			InputMeshData,
+			FallbackMeshData,
+			nullptr, // OutRayTracingFallbackMeshData
+			nullptr, // RayTracingFallbackBuildSettings
+			NaniteSettings,
+			IsNaniteAssemblyBuild() ? &NaniteAssemblyData : nullptr);
+	}
+
+	// Fill out the mesh description for non-Nanite build/reduction
+	if (bBuildSucceeded && bGenerateFallback)
+	{
+		check(FallbackMeshDescription);
+		BuildNaniteFallbackMeshDescription(SkeletalMesh, FallbackMeshData, *FallbackMeshDescription, UnifiedBoneIndices);
+
+		NaniteFallbackMeshSections = MoveTemp(FallbackMeshData.Sections);
+	}
+
+	return bBuildSucceeded;
+}
+
+Nanite::FAssemblyPartResourceRef FSkeletalMeshLODBuildContext::BuildNaniteAssemblyPart()
+{
+	check(IsNaniteAssemblyPartBuild());
+	check(NaniteAssembliesSupported());
+
+	Nanite::IBuilderModule::FInputMeshData InputMeshData;
+	InitNaniteBuildInput(InputMeshData);
+
+	return NaniteBuilder->BuildAssemblyPart(InputMeshData, NaniteSettings);
+}
+
+/**
+ * Picks the UV channel the Nanite deformation atlas is laid out over, which deformers reach Nanite vertices through. Channel 0 is
+ * used when its triangles don't overlap where the mesh deforms. Otherwise the build continues from a copy of the source with a channel
+ * added that repacks the charts of channel 0, as the lightmap UVs of a static mesh are generated: the LOD model, the Nanite data and
+ * the fallback mesh all carry it.
+ */
+void FSkeletalMeshLODBuildContext::InitNaniteDeformationUVs()
+{
+	using namespace SkeletalMeshBuilderPrivate;
+
+	// Charts are packed on a grid of this size, with at least a cell between them: a few texels of an atlas tile, which the atlas is
+	// sampled and its curvature measured across
+	constexpr int32 PackingResolution = 128;
+
+	NaniteDeformationUVChannel = 0;
+
+	static const IConsoleVariable* CVarUniqueUVs = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Nanite.Skinning.MorphTargets.UniqueUVs"));
+	const int32 UniqueUVs = CVarUniqueUVs ? CVarUniqueUVs->GetInt() : 1;
+	if (UniqueUVs <= 0)
+	{
+		return;
+	}
+
+	const ENaniteDeformingTriangles DeformingTriangles = SkeletalMesh->GetSupportNaniteDeformation()
+		? ENaniteDeformingTriangles::All
+		: ENaniteDeformingTriangles::Morphed;
+
+	const FNaniteDeformationUVTest SourceTest = TestNaniteDeformationUVs(*SourceMeshDescription, NaniteDeformationUVChannel, DeformingTriangles);
+	if (SourceTest.IsUnique() && UniqueUVs == 1)
+	{
+		return;
+	}
+
+	const FSkeletalMeshConstAttributes SourceAttributes(*SourceMeshDescription);
+	const int32 NumUVChannels = SourceAttributes.GetVertexInstanceUVs().IsValid() ? SourceAttributes.GetVertexInstanceUVs().GetNumChannels() : 0;
+	if (NumUVChannels == 0 || NumUVChannels >= FMath::Min<int32>(MAX_TEXCOORDS, NANITE_MAX_UVS))
+	{
+		UE_LOGF(LogSkeletalMesh, Warning,
+			"Skeletal mesh %ls: the triangles of UV channel 0 overlap where the mesh deforms (%d of %d texels%ls) and the mesh has no "
+			"free UV channel to generate unique UVs in. Deformation will be wrong on the Nanite mesh where triangles share UVs.",
+			*SkeletalMesh->GetPathName(), SourceTest.NumOverlappedTexels, SourceTest.NumDeformingTexels,
+			SourceTest.bInRange ? TEXT("") : TEXT(", UVs outside 0-1"));
+		return;
+	}
+
+	TUniquePtr<FMeshDescription> MeshDescription = MakeUnique<FMeshDescription>(*SourceMeshDescription);
+	FSkeletalMeshAttributes(*MeshDescription).GetVertexInstanceUVs().SetNumChannels(NumUVChannels + 1);
+
+	FOverlappingCorners OverlappingCorners;
+	FStaticMeshOperations::FindOverlappingCorners(OverlappingCorners, *MeshDescription, THRESH_POINTS_ARE_SAME);
+
+	if (!FStaticMeshOperations::CreateLightMapUVLayout(*MeshDescription, 0, NumUVChannels, PackingResolution, ELightmapUVVersion::Latest, OverlappingCorners))
+	{
+		UE_LOGF(LogSkeletalMesh, Warning,
+			"Skeletal mesh %ls: failed to generate unique UVs for the Nanite deformation atlas from UV channel 0. Deformation will be "
+			"wrong on the Nanite mesh where triangles share UVs.",
+			*SkeletalMesh->GetPathName());
+		return;
+	}
+
+	// Charts keep their shape: one that folds over itself still does
+	const FNaniteDeformationUVTest GeneratedTest = TestNaniteDeformationUVs(*MeshDescription, NumUVChannels, DeformingTriangles);
+	UE_CLOGF(!GeneratedTest.IsUnique(), LogSkeletalMesh, Warning,
+		"Skeletal mesh %ls: the UVs generated for the Nanite deformation atlas still overlap where the mesh deforms (%d of %d texels). "
+		"UV channel 0 has charts that overlap themselves.",
+		*SkeletalMesh->GetPathName(), GeneratedTest.NumOverlappedTexels, GeneratedTest.NumDeformingTexels);
+
+	UE_LOGF(LogSkeletalMesh, Log,
+		"Skeletal mesh %ls: generated UV channel %d for the Nanite deformation atlas (UV channel 0: %d of %d deforming texels overlapped%ls)",
+		*SkeletalMesh->GetPathName(), NumUVChannels, SourceTest.NumOverlappedTexels, SourceTest.NumDeformingTexels,
+		SourceTest.bInRange ? TEXT("") : TEXT(", UVs outside 0-1"));
+
+	NaniteDeformationUVChannel = NumUVChannels;
+	NaniteDeformationMeshDescription = MoveTemp(MeshDescription);
+	SourceMeshDescription = NaniteDeformationMeshDescription.Get();
+}
+
+void FSkeletalMeshLODBuildContext::Init(const FSkeletalMeshLODBuildContext* ParentContext)
+{
+	check(SkeletalMesh->GetImportedModel());
+	check(SkeletalMesh->GetImportedModel()->LODModels.IsValidIndex(LODIndex));
+
+	LODInfo = SkeletalMesh->GetLODInfo(LODIndex);
+	check(LODInfo);
+
+	check(SourceMeshDescription);
+
+	if (IsNaniteAssemblyPartBuild())
+	{
+		// HACK: For assembly part builds, we work on a copy
+		// TODO: Remove this when we no longer have a dependency on it for Nanite build input
+		LODModelClone = MakeUnique<FSkeletalMeshLODModel>();
+		FSkeletalMeshLODModel::CopyStructure(LODModelClone.Get(), &SkeletalMesh->GetImportedModel()->LODModels[LODIndex]);
+	}
+	ImportData = FSkeletalMeshImportData::CreateFromMeshDescription(*SourceMeshDescription);
+
+	Options.FillOptions(LODInfo->BuildSettings);
+	Options.TargetPlatform = TargetPlatform;
+
+	// Force the normals or tangent in case the data is missing
+	Options.bComputeNormals |= !ImportData.bHasNormals;
+	Options.bComputeTangents |= !ImportData.bHasTangents;
+
+	// Retain polygon wireframe outlines, if any, when building the mesh
+	Options.bKeepPolygons = ImportData.bHasPolygons && SkeletalMesh->GetBuildVersion() >= ESkeletalMeshBuildVersion::PolygonWireframe;
+
+	if (IsNaniteBuildEnabled() || !NaniteFallbackMeshSections.IsEmpty())
+	{
+		NaniteSettings = SkeletalMesh->NaniteSettings;
+		Nanite::CorrectFallbackSettings(NaniteSettings, SourceMeshDescription->Triangles().Num(), IsNaniteAssemblyBuild(), /* bIsRayTracing */ false);
+		if (IsNaniteAssemblyPartBuild())
+		{
+			check(ParentContext != nullptr);
+			Nanite::InheritAssemblySettings(NaniteSettings, ParentContext->NaniteSettings);
+		}
+
+		// Disable voxelization and warn about it if voxels are not supported
+		if (NaniteSettings.ShapePreservation == ENaniteShapePreservation::Voxelize && !NaniteVoxelsSupported())
+		{
+			UE_LOGF(LogSkeletalMesh, Warning,
+				"Skeletal mesh %ls has Shape Preservation set to \"Voxelize\", but voxels aren't enabled for the project. "
+				"Voxelization will be disabled for the mesh. Enable Nanite Foliage in the project settings or configure "
+				"r.Nanite.AllowVoxels=1 to enable support.",
+				*SkeletalMesh->GetFullName());
+			NaniteSettings.ShapePreservation = ENaniteShapePreservation::None;
+		}
+
+		if (Options.bComputeNormals && ImportData.bHasNormals)
+		{
+			// Import data has normals, so we always disallow recomputation
+			// TODO: Desired behavior?
+			Options.bComputeNormals = false;
+		}
+
+		// Never recompute tangents
+		Options.bComputeTangents = false;
+
+		// Do not cache optimize the index buffer
+		Options.bCacheOptimize = false;
+	}
+
+	const int32 NumVertexInstances = SourceMeshDescription->VertexInstances().GetArraySize();
+	if (NumVertexInstances >= 100000 * 3)
+	{
+		// Just like static mesh, we disable cache optimization on very high poly
+		// meshes because they are likely not for game rendering, or they are intended
+		// for rendering with Nanite.
+		Options.bCacheOptimize = false;
+	}
+
+	if (IsNaniteAssemblyBuild())
+	{
+		// Compute the composed ref pose matrices if they are in need of updating
+		SkeletalMesh->CalculateInvRefMatrices();
+
+		// The assembly data needs the skeleton's composed ref pose
+		const uint32 NumBones = SkeletalMesh->GetRefSkeleton().GetRawBoneNum();
+		NaniteAssemblyData.ComposedRefPose.SetNumUninitialized(NumBones);
+		for (uint32 i = 0; i < NumBones; ++i)
+		{
+			NaniteAssemblyData.ComposedRefPose[i] = FMatrix44f(SkeletalMesh->GetComposedRefPoseMatrix(i));
+		}
+
+		// When the skeletal mesh uses unified bone indices, give the Nanite builder a remap
+		// table so it can convert assembly bone influences from skeleton space to unified
+		// space. Without this, vertex bone indices produced from assembly data end up in a
+		// different index space than vertex bone indices encoded by InitNaniteBuildInput,
+		// and the fallback decode path mis-interprets them.
+		if (UnifiedBoneIndices.IsValid())
+		{
+			NaniteAssemblyData.SkeletonToUnifiedBoneIndex.SetNumUninitialized(NumBones);
+			for (uint32 i = 0; i < NumBones; ++i)
+			{
+				NaniteAssemblyData.SkeletonToUnifiedBoneIndex[i] = UnifiedBoneIndices.GetSkeletonToUnifiedIndex(i);
+			}
+		}
+	}
+}
+
+void FSkeletalMeshLODBuildContext::InitNaniteBuildInput(Nanite::IBuilderModule::FInputMeshData& InputMeshData)
+{
+	check(IsNaniteBuildEnabled());
+
+	const FSkeletalMeshLODModel& LODModel = GetLODModel();
+
+	// Capture the asset path so the Nanite builder can identify this mesh in any build warnings it emits.
+	InputMeshData.DebugName = SkeletalMesh->GetPathName();
+
+	// Build new vertex buffers
+	InputMeshData.NumTexCoords = LODModel.NumTexCoords;
+
+	InputMeshData.MaterialIndices.SetNumUninitialized(LODModel.IndexBuffer.Num() / 3);
+
+	InputMeshData.Vertices.Position.SetNumUninitialized(LODModel.NumVertices);
+	InputMeshData.Vertices.TangentX.SetNumUninitialized(LODModel.NumVertices);
+	InputMeshData.Vertices.TangentY.SetNumUninitialized(LODModel.NumVertices);
+	InputMeshData.Vertices.TangentZ.SetNumUninitialized(LODModel.NumVertices);
+
+	InputMeshData.Vertices.UVs.SetNum(LODModel.NumTexCoords);
+	for (uint32 UVCoord = 0; UVCoord < LODModel.NumTexCoords; ++UVCoord)
+	{
+		InputMeshData.Vertices.UVs[UVCoord].SetNumUninitialized(LODModel.NumVertices);
+	}
+
+	InputMeshData.Vertices.Color.SetNumUninitialized(LODModel.NumVertices);
+
+	// We can save memory by figuring out the max number of influences across all sections instead of allocating MAX_TOTAL_INFLUENCES
+	// Also check if any of the sections actually require 16bit, or if 8bit will suffice
+	bool b16BitSkinning = false;
+	InputMeshData.NumBoneInfluences = 0;
+	for (const FSkelMeshSection& Section : LODModel.Sections)
+	{
+		InputMeshData.NumBoneInfluences = FMath::Max< uint8 >(InputMeshData.NumBoneInfluences, uint32(Section.MaxBoneInfluences));
+		b16BitSkinning |= Section.Use16BitBoneIndex();
+	}
+
+	InputMeshData.Vertices.BoneIndices.SetNum(InputMeshData.NumBoneInfluences);
+	InputMeshData.Vertices.BoneWeights.SetNum(InputMeshData.NumBoneInfluences);
+	for (uint32 Influence = 0; Influence < InputMeshData.NumBoneInfluences; ++Influence)
+	{
+		InputMeshData.Vertices.BoneIndices[Influence].SetNumZeroed(LODModel.NumVertices);
+		InputMeshData.Vertices.BoneWeights[Influence].SetNumZeroed(LODModel.NumVertices);
+	}
+
+	InputMeshData.TriangleIndices = LODModel.IndexBuffer;
+
+	uint32 CheckIndices = 0;
+	uint32 CheckVertices = 0;
+
+	bool bLogOnce = false;
+
+	for (int32 SectionIndex = 0; SectionIndex < LODModel.Sections.Num(); ++SectionIndex)
+	{
+		const FSkelMeshSection& Section = LODModel.Sections[SectionIndex];
+
+		check(CheckIndices  == Section.BaseIndex);
+		check(CheckVertices == Section.BaseVertexIndex);
+
+		for (int32 VertIndex = 0; VertIndex < Section.SoftVertices.Num(); ++VertIndex)
+		{
+			const FSoftSkinVertex& SoftVertex = Section.SoftVertices[VertIndex];
+
+			InputMeshData.Vertices.Position[Section.BaseVertexIndex + VertIndex] = SoftVertex.Position;
+			InputMeshData.Vertices.TangentX[Section.BaseVertexIndex + VertIndex] = SoftVertex.TangentX;
+			InputMeshData.Vertices.TangentY[Section.BaseVertexIndex + VertIndex] = SoftVertex.TangentY;
+			InputMeshData.Vertices.TangentZ[Section.BaseVertexIndex + VertIndex] = SoftVertex.TangentZ;
+
+			InputMeshData.VertexBounds += SoftVertex.Position;
+
+			for (uint32 UVCoord = 0; UVCoord < LODModel.NumTexCoords; ++UVCoord)
+			{
+				InputMeshData.Vertices.UVs[UVCoord][Section.BaseVertexIndex + VertIndex] = SoftVertex.UVs[UVCoord];
+			}
+
+			for (int32 Influence = 0; Influence < Section.MaxBoneInfluences; ++Influence)
+			{
+				FBoneIndexType BoneIndex = Section.BoneMap[SoftVertex.InfluenceBones[Influence]];
+
+				if (UnifiedBoneIndices.IsValid())
+				{
+					const FBoneIndexType PreRemapBoneIndex = BoneIndex;
+					const FBoneIndexType PreRemapLocalIndex = SoftVertex.InfluenceBones[Influence];
+					const uint16 InfluenceWeight = SoftVertex.InfluenceWeights[Influence];
+
+					// Remap the skeleton index into unified bone index space.
+					BoneIndex = UnifiedBoneIndices.GetSkeletonToUnifiedIndex(PreRemapBoneIndex);
+
+					if (BoneIndex == INVALID_BONE_INDEX && InfluenceWeight != 0)
+					{
+						if (!bLogOnce)
+						{
+							UE_LOGF(LogSkeletalMesh, Error,
+								"Nanite ISKM encode: skeleton bone %u (from Section.BoneMap[%u]) has no unified mapping "
+								"but vertex has non-zero weight %u. Nanite vertex would reference an invalid transform slot. "
+								"Falling back to bone 0 (root) with zero weight for this influence.",
+								(uint32)PreRemapBoneIndex,
+								(uint32)PreRemapLocalIndex,
+								(uint32)InfluenceWeight);
+							bLogOnce = true;
+						}
+						InputMeshData.Vertices.BoneIndices[Influence][Section.BaseVertexIndex + VertIndex] = 0;
+						InputMeshData.Vertices.BoneWeights[Influence][Section.BaseVertexIndex + VertIndex] = 0;
+						continue;
+					}
+				}
+
+				InputMeshData.Vertices.BoneIndices[Influence][Section.BaseVertexIndex + VertIndex] = BoneIndex;
+				InputMeshData.Vertices.BoneWeights[Influence][Section.BaseVertexIndex + VertIndex] = SoftVertex.InfluenceWeights[Influence];
+			}
+
+			InputMeshData.Vertices.Color[Section.BaseVertexIndex + VertIndex] = SoftVertex.Color;
+		}
+
+		for (uint32 MaterialIndex = 0; MaterialIndex < Section.NumTriangles; ++MaterialIndex)
+		{
+			InputMeshData.MaterialIndices[(CheckIndices / 3) + MaterialIndex] = Section.MaterialIndex;
+		}
+
+		CheckIndices += Section.NumTriangles * 3;
+		CheckVertices += Section.NumVertices;
+	}
+
+	check(CheckVertices == LODModel.NumVertices);
+	check(CheckIndices == LODModel.IndexBuffer.Num());
+
+	InputMeshData.TriangleCounts.Add(LODModel.IndexBuffer.Num() / 3);
+
+	InputMeshData.Sections = Nanite::BuildMeshSections(LODModel.Sections);
+
+	InitNaniteClothInput(InputMeshData);
+
+	InputMeshData.DeformationUVChannel = NaniteDeformationUVChannel;
+}
+
+// Tags the vertices of cloth bound sections with their cloth domain (the clothing asset index on the mesh) and passes the
+// sim meshes, so the Nanite build maps them onto the sim mesh. Clothing is unbound before the Nanite build, so the bindings
+// come from the backup taken when it was unbound (ClothingBindings).
+void FSkeletalMeshLODBuildContext::InitNaniteClothInput(Nanite::IBuilderModule::FInputMeshData& InputMeshData)
+{
+	const FSkeletalMeshLODModel& LODModel = GetLODModel();
+	const TArray<TObjectPtr<UClothingAssetBase>>& MeshClothingAssets = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetMeshClothingAssets();
+
+	// Cloth domains (clothing asset indices) are build-time int8 vertex attributes
+	constexpr int32 MaxClothDomains = MAX_int8;
+
+	// Per triangle, the cloth domain of its section or INDEX_NONE
+	TArray<int8> TriangleClothDomains;
+	bool bAnyCloth = false;
+	for (const ClothingAssetUtils::FClothingAssetMeshBinding& Binding : ClothingBindings)
+	{
+		if (Binding.LODIndex != LODIndex || !Binding.Asset)
+		{
+			continue;
+		}
+
+		const int32 Domain = MeshClothingAssets.IndexOfByKey(Binding.Asset);
+		const UClothingAssetCommon* ClothingAsset = Cast<UClothingAssetCommon>(Binding.Asset);
+		if (Domain == INDEX_NONE || Domain >= MaxClothDomains || !ClothingAsset || ClothingAsset->LodData.IsEmpty())
+		{
+			UE_LOGF(LogSkeletalMesh, Warning, "Nanite cloth: '%ls' clothing asset '%ls' can't be used by Nanite (index %d, max %d); it renders skinned.",
+				*SkeletalMesh->GetPathName(), *GetNameSafe(Binding.Asset), Domain, MaxClothDomains);
+			continue;
+		}
+
+		// Nanite always maps onto the finest sim LOD; coarser sim LODs are upsampled to it at runtime
+		if (InputMeshData.ClothDomains.Num() <= Domain)
+		{
+			InputMeshData.ClothDomains.SetNum(Domain + 1);
+		}
+		Nanite::FClothDomainInput& DomainInput = InputMeshData.ClothDomains[Domain];
+		if (DomainInput.Positions.IsEmpty())
+		{
+			const FClothPhysicalMeshData& PhysicalMesh = ClothingAsset->LodData[0].PhysicalMeshData;
+			DomainInput.Positions	= PhysicalMesh.Vertices;
+			DomainInput.Indices		= PhysicalMesh.Indices;
+		}
+
+		for (const FSkelMeshSection& Section : LODModel.Sections)
+		{
+			if (Section.OriginalDataSectionIndex != Binding.SectionIndex)
+			{
+				continue;
+			}
+
+			if (!bAnyCloth)
+			{
+				TriangleClothDomains.Init(INDEX_NONE, InputMeshData.TriangleIndices.Num() / 3);
+				bAnyCloth = true;
+			}
+
+			const uint32 FirstTriangle = Section.BaseIndex / 3;
+			for (uint32 TriIndex = 0; TriIndex < Section.NumTriangles; ++TriIndex)
+			{
+				TriangleClothDomains[FirstTriangle + TriIndex] = int8(Domain);
+			}
+		}
+	}
+
+	if (!bAnyCloth)
+	{
+		InputMeshData.ClothDomains.Empty();
+		return;
+	}
+
+	// A vertex is cloth when every triangle touching its position belongs to the same clothing asset. Vertices shared with the
+	// rest of the mesh (or another clothing asset), such as where cloth is stitched to the body, stay skinned so the seams don't crack.
+	const TArray<uint32>& Indices = InputMeshData.TriangleIndices;
+	const TArray<FVector3f>& Positions = InputMeshData.Vertices.Position;
+
+	// Keyed by the position's bits with -0 as +0, which compare equal but hash differently
+	const auto GetPositionKey = [](const FVector3f& Position)
+	{
+		return FUintVector3(
+			Position.X == 0.0f ? 0u : FMath::AsUInt(Position.X),
+			Position.Y == 0.0f ? 0u : FMath::AsUInt(Position.Y),
+			Position.Z == 0.0f ? 0u : FMath::AsUInt(Position.Z));
+	};
+
+	TMap<FUintVector3, int32> PositionDomains;
+	PositionDomains.Reserve(Positions.Num());
+	for (int32 Index = 0; Index < Indices.Num(); ++Index)
+	{
+		const int32 Domain = TriangleClothDomains[Index / 3];
+		const FUintVector3 Position = GetPositionKey(Positions[Indices[Index]]);
+		if (int32* Existing = PositionDomains.Find(Position))
+		{
+			*Existing = *Existing == Domain ? Domain : INDEX_NONE;
+		}
+		else
+		{
+			PositionDomains.Add(Position, Domain);
+		}
+	}
+
+	TArray<int8>& VertClothDomains = InputMeshData.Vertices.ClothDomain;
+	VertClothDomains.Init(INDEX_NONE, Positions.Num());
+	for (const uint32 VertIndex : Indices)
+	{
+		VertClothDomains[VertIndex] = int8(PositionDomains.FindChecked(GetPositionKey(Positions[VertIndex])));
+	}
+}
+
+bool FSkeletalMeshLODBuildContext::BuildNanite(FScopedSlowTask& SlowTask, FSkeletalMeshRenderData& OutRenderData)
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(FSkeletalMeshBuilder::BuildNanite);
 
-	check(Context.IsNaniteBuildEnabled());
+	check(IsNaniteBuildEnabled());
 
 	ClearNaniteResources(OutRenderData.NaniteResourcesPtr);
 
-	if (Context.IsNaniteAssemblyBuild())
+	if (IsNaniteAssemblyBuild())
 	{
 		SlowTask.EnterProgressFrame(1.0f, LOCTEXT( "BuildingNaniteAssembly", "Building Nanite assembly parts..."));
-		if (!Context.BuildNaniteAssemblyData())
+		if (!BuildNaniteAssemblyData())
 		{
 			return false;
 		}
@@ -3409,124 +3240,24 @@ static bool BuildNanite(FScopedSlowTask& SlowTask, SkeletalMeshBuilderPrivate::F
 
 	SlowTask.EnterProgressFrame(1.0f, LOCTEXT("BuildingNaniteData", "Building Nanite data..."));
 
-	bool bBuildSuccess = Context.BuildNanite(OutRenderData);
+	bool bBuildSuccess = BuildNaniteMesh(OutRenderData);
 	if (!bBuildSuccess)
 	{
-		UE_LOGF(LogSkeletalMesh, Error, "Failed to build Nanite for skeletal mesh. See previous line(s) for details.");
+		// A warning, because the import data build completes the mesh without Nanite data. The direct build fails, and its caller logs the error.
+		UE_LOGF(LogSkeletalMesh, Warning, "Failed to build Nanite for skeletal mesh %ls. See previous line(s) for details.", *SkeletalMesh->GetPathName());
 	}
 
 	return bBuildSuccess;
 }
 
+FSkeletalMeshBuilder::FSkeletalMeshBuilder()
+{
+}
+
 bool FSkeletalMeshBuilder::Build(FSkeletalMeshRenderData& OutRenderData, const FSkeletalMeshBuildParameters& SkeletalMeshBuildParameters)
 {
-	TRACE_CPUPROFILER_EVENT_SCOPE(FSkeletalMeshBuilder::Build);
-
-	FMeshDescription* MeshDescriptionPtr = SkeletalMeshBuildParameters.SkeletalMesh->GetMeshDescription(SkeletalMeshBuildParameters.LODIndex);
-	if (!MeshDescriptionPtr)
-	{
-		UE_LOGF(LogSkeletalMesh, Error, "Failed to build skeletal mesh. Invalid Mesh Description at LODIndex %d", SkeletalMeshBuildParameters.LODIndex);
-		return false;
-	}
-
-	const bool bIsAssembly = SkeletalMeshBuildParameters.SkeletalMesh->IsNaniteAssembly();
-	const bool bTargetSupportsNanite = DoesTargetPlatformSupportNanite(SkeletalMeshBuildParameters.TargetPlatform);
-	const bool bFallbackPotentiallyReduced = Nanite::IsFallbackPotentiallyReduced(SkeletalMeshBuildParameters.SkeletalMesh);
-	const bool bBuildNanite = SkeletalMeshBuildParameters.SkeletalMesh->IsNaniteEnabled() && SkeletalMeshBuildParameters.LODIndex == 0;
-	
-	// Optimization: We know that Nanite platforms do not share DDC cache with non-Nanite platforms for skeletal meshes
-	// that have unreduced fallbacks (see USkeletalMesh::BuildDerivedDataKey), so building Nanite for this mesh is
-	// unnecessary. It's not used to generate the non-Nanite mesh and the Nanite resources would be stripped at cook
-	// time and remain unused by any consumer of the built cache.
-	const bool bBuildNaniteResources = bBuildNanite && (bTargetSupportsNanite || bFallbackPotentiallyReduced);
-	const bool bBuildNaniteFallback = bBuildNanite && bFallbackPotentiallyReduced;
-
-	const float TaskTotal = 
-		5.01f /*FinalizeContext*/ + 
-		1.0f /* BuildLODModel */ +
-		(bBuildNanite ? 1.0f : 0.0f) +
-		(bBuildNanite && bIsAssembly ? 1.0f : 0.0f);
-
-	FScopedSlowTask SlowTask(TaskTotal, NSLOCTEXT("SkeletalMeshBuilder", "BuildingSkeletalMeshLOD", "Building skeletal mesh LOD"));
-	SlowTask.MakeDialog();
-
-	// Prevent any PostEdit change during the build
-	FScopedSkeletalMeshPostEditChange ScopedPostEditChange(SkeletalMeshBuildParameters.SkeletalMesh, false, false);
-
-	if (bBuildNaniteFallback)
-	{
-		TRACE_CPUPROFILER_EVENT_SCOPE(FSkeletalMeshBuilder::BuildNanite);
-
-		FMeshDescription FallbackMeshDescription;
-		Nanite::FMeshDataSectionArray NaniteFallbackMeshSections;
-		{
-			SkeletalMeshBuilderPrivate::FContext NaniteContext(
-				SkeletalMeshBuildParameters,
-				MeshDescriptionPtr,
-				&FallbackMeshDescription,
-				bBuildNaniteResources,
-				bBuildNaniteFallback,
-				{},
-				OutRenderData.GetUnifiedBoneMap()
-			);
-			check(NaniteContext.IsNaniteBuildEnabled());
-
-			// Unbind any existing clothing assets before we reimport the geometry
-			NaniteContext.UnbindClothingAndBackup();
-
-			NaniteContext.BuildLODModel();
-
-			if (!BuildNanite(SlowTask, NaniteContext, OutRenderData))
-			{
-				return false;
-			}
-
-			NaniteFallbackMeshSections = MoveTemp(NaniteContext.NaniteFallbackMeshSections);
-		}
-
-		SkeletalMeshBuilderPrivate::FContext Context(
-			SkeletalMeshBuildParameters,
-			&FallbackMeshDescription,
-			nullptr /* FallbackMeshDescription */,
-			false /* bBuildNanite */,
-			false /* bBuildNaniteFallback */,
-			MoveTemp(NaniteFallbackMeshSections),
-			OutRenderData.GetUnifiedBoneMap()
-		);
-
-		SlowTask.EnterProgressFrame(1.0f);
-		Context.BuildLODModel();
-
-		return FinalizeContext(SlowTask, Context);
-	}
-	else
-	{
-		SkeletalMeshBuilderPrivate::FContext Context(
-			SkeletalMeshBuildParameters,
-			MeshDescriptionPtr,
-			nullptr /* FallbackMeshDescription */,
-			bBuildNaniteResources,
-			false /* bBuildNaniteFallback */,
-			{},
-			OutRenderData.GetUnifiedBoneMap()
-		);
-
-		// Unbind any existing clothing assets before we reimport the geometry
-		Context.UnbindClothingAndBackup();
-
-		SlowTask.EnterProgressFrame(1.0f);
-		Context.BuildLODModel();
-
-		if (bBuildNaniteResources)
-		{
-			if (!BuildNanite(SlowTask, Context, OutRenderData))
-			{
-				return false;
-			}
-		}
-
-		return FinalizeContext(SlowTask, Context);
-	}
+	// The build from import data is in MeshUtilities, which links this module, so it is reached by name.
+	return FModuleManager::Get().LoadModuleChecked<IMeshUtilities>("MeshUtilities").BuildSkeletalMeshLOD(OutRenderData, SkeletalMeshBuildParameters);
 }
 
 namespace UE::SkeletalMeshBuilder
@@ -3596,7 +3327,7 @@ struct FLODBuildState
 	bool bMeshWasReduced = false;
 
 	FString MeshPath;
-	IMeshUtilities::MeshBuildOptions BuildOptions;
+	FSkeletalMeshBuildOptions BuildOptions;
 	const TArray<FSkeletalMeshVertexAttributeInfo>* VertexAttributeInfos = nullptr;
 
 	FSkeletalMeshOptimizationSettings ReductionSettings;
@@ -3674,7 +3405,7 @@ static TArray<FMatrix> ComputeBakePoseTransforms(USkeletalMesh& SkeletalMesh, co
 	UE::Anim::FStackAttributeContainer Attributes;
 	FAnimationPoseData AnimationPoseData(Pose, Curve, Attributes);
 
-	const USkeleton* Skeleton = SkeletalMesh.GetSkeleton();
+	const USkeleton* Skeleton = SkeletalMesh.GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	const FName RetargetSource = Skeleton->GetRetargetSourceForMesh(&SkeletalMesh);
 	UE::Anim::BuildPoseFromModel(BakePoseAnim->GetDataModel(), AnimationPoseData, 0.0, EAnimInterpolationType::Step, RetargetSource, Skeleton->GetRefLocalPoses(RetargetSource));
 
@@ -3876,7 +3607,7 @@ static void InitLODBuildStates(USkeletalMesh& SkeletalMesh, const ITargetPlatfor
 			State.BuildOptions.bComputeTangents = false;
 		}
 
-		// Use each LOD's own vertex attribute definitions so they match what FSkeletalMeshLODRenderData::BuildFromLODModel checks.
+		// Use each LOD's own vertex attribute definitions so they match what UE::SkeletalMeshRenderData::BuildFromLODModel checks.
 		State.VertexAttributeInfos = &SkeletalMesh.GetSourceModel(LODIndex).VertexAttributes;
 
 		UE_LOGF(LogSkeletalMeshBuilder, Verbose, "%ls: %ls, base LOD %d, %ls, %d bones to remove, %d sections left out.",
@@ -4226,7 +3957,7 @@ static void BuildLODModelFromLODMesh(
 		return;
 	}
 
-	IMeshUtilities::MeshBuildOptions BuildOptions = State.BuildOptions;
+	FSkeletalMeshBuildOptions BuildOptions = State.BuildOptions;
 	if (State.ResultMesh->VertexInstances().GetArraySize() >= 100000 * 3)
 	{
 		// Just like static mesh, we disable cache optimization on very high poly
@@ -4389,7 +4120,7 @@ static bool BuildNaniteFromLOD0(
 	if (bBuildNaniteFallback)
 	{
 		{
-			SkeletalMeshBuilderPrivate::FContext NaniteContext(
+			FSkeletalMeshLODBuildContext NaniteContext(
 				BuildParameters,
 				InOutState.SourceMesh,
 				&OutFallbackMesh,
@@ -4402,7 +4133,7 @@ static bool BuildNaniteFromLOD0(
 
 			NaniteContext.BuildLODModel();
 
-			if (!BuildNanite(SlowTask, NaniteContext, OutRenderData))
+			if (!NaniteContext.BuildNanite(SlowTask, OutRenderData))
 			{
 				return false;
 			}
@@ -4411,7 +4142,7 @@ static bool BuildNaniteFromLOD0(
 		}
 
 		// Only made for the build options that a fallback mesh is built with.
-		const SkeletalMeshBuilderPrivate::FContext FallbackContext(
+		const FSkeletalMeshLODBuildContext FallbackContext(
 			BuildParameters,
 			&OutFallbackMesh,
 			nullptr /* FallbackMeshDescription */,
@@ -4475,7 +4206,7 @@ static bool BuildNaniteFromLOD0(
 	}
 	else
 	{
-		SkeletalMeshBuilderPrivate::FContext Context(
+		FSkeletalMeshLODBuildContext Context(
 			BuildParameters,
 			InOutState.SourceMesh,
 			nullptr /* FallbackMeshDescription */,
@@ -4487,7 +4218,7 @@ static bool BuildNaniteFromLOD0(
 
 		Context.BuildLODModel();
 
-		if (!BuildNanite(SlowTask, Context, OutRenderData))
+		if (!Context.BuildNanite(SlowTask, OutRenderData))
 		{
 			return false;
 		}
@@ -4532,7 +4263,7 @@ bool FSkeletalMeshBuilder::BuildLODs(FSkeletalMeshRenderData& OutRenderData, USk
 	const bool bFallbackPotentiallyReduced = Nanite::IsFallbackPotentiallyReduced(SkeletalMesh);
 	const bool bBuildNanite = SkeletalMesh->IsNaniteEnabled() && NumLODs > 0 && States[0].Kind == ELODBuildKind::Source;
 
-	// See FSkeletalMeshBuilder::Build for when the Nanite resources can be left out.
+	// See FMeshUtilities::BuildSkeletalMeshLOD for when the Nanite resources can be left out.
 	const bool bBuildNaniteResources = bBuildNanite && (DoesTargetPlatformSupportNanite(TargetPlatform) || bFallbackPotentiallyReduced);
 	const bool bBuildNaniteFallback = bBuildNanite && bFallbackPotentiallyReduced;
 	const bool bRunNaniteBuilder = bBuildNaniteResources || bBuildNaniteFallback;
@@ -4870,7 +4601,7 @@ bool FSkeletalMeshBuilder::BuildLODs(FSkeletalMeshRenderData& OutRenderData, USk
 #if WITH_EDITORONLY_DATA
 				if (bSource && LODIndex == 0)
 				{
-					if (const UAssetImportData* AssetImportData = SkeletalMesh->GetAssetImportData())
+					if (const UAssetImportData* AssetImportData = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetAssetImportData())
 					{
 						LODInfo->SourceImportFilename = AssetImportData->GetFirstFilename();
 					}
@@ -4893,3 +4624,5 @@ bool FSkeletalMeshBuilder::BuildLODs(FSkeletalMeshRenderData& OutRenderData, USk
 }
 
 #undef LOCTEXT_NAMESPACE
+
+#endif // WITH_ENGINE

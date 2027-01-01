@@ -4,6 +4,7 @@
 #include "RigMapperEditorSubsystem.h"
 
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "Animation/AnimSequence.h"
 #include "Misc/FrameNumber.h"
 #include "AssetScriptingUtils.h"
@@ -88,7 +89,7 @@ UAnimSequence* CreateNewAnimSequence(const FString& BaseName, const FString& Pat
 		bOutCreatedSequence = true;
 	}
 
-	AnimSequence->SetSkeleton(TargetMesh->GetSkeleton());
+	AnimSequence->SetSkeleton(TargetMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton());
 	AnimSequence->SetPreviewMesh(TargetMesh);
 
 	FAssetRegistryModule::AssetCreated(AnimSequence);

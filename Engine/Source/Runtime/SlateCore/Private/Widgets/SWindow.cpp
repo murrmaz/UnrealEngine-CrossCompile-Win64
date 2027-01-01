@@ -2224,7 +2224,7 @@ int32 SWindow::PaintWindow( double CurrentTime, float DeltaTime, FSlateWindowEle
 #if WITH_SLATE_DEBUGGING
 	FSlateDebugging::PaintDebugElements.Broadcast(PaintArgs, GetWindowGeometryInWindow(), OutDrawElements, Result.MaxLayerIdPainted);
 #endif
-	UE::SlateCore::Private::BroadcastEndWindowPaint({ *this, GetWindowGeometryInWindow(), OutDrawElements, Result.MaxLayerIdPainted });
+	UE::SlateCore::Private::BroadcastEndWindowPaint(*this, { GetWindowGeometryInWindow(), OutDrawElements, Result.MaxLayerIdPainted });
 
 	return Result.MaxLayerIdPainted;
 

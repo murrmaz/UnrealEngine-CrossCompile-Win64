@@ -88,7 +88,7 @@ TEST_CASE("MeshBuild::StaticMeshVersion::The build version string is stable", "[
 
 // Catches: a change to the triangle order CacheOptimizeIndexBuffer gives for each r.TriangleOrderOptimization value.
 // The order is in every built static and skeletal mesh, so a change rebuilds them all with no key change unless the
-// version GUID is bumped. The expected orders were taken from this code as moved, unchanged, from MeshBuilderCommon.
+// version GUID is bumped.
 TEST_CASE("MeshBuild::IndexBufferOptimization::The optimized triangle order is stable", "[MeshBuild][DDCKey]")
 {
 	using namespace UE::MeshBuild::Tests;

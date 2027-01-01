@@ -11,6 +11,7 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/ExternalMorphSet.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimBlueprintGeneratedClass.h"
 #include "Animation/AnimNode_SequencePlayer.h"
@@ -568,7 +569,7 @@ void FAnimTrace::OutputSkeletalMesh(const USkeletalMesh* InMesh)
 	}
 
 	TRACE_OBJECT(InMesh);
-	TRACE_OBJECT(InMesh->GetSkeleton());
+	TRACE_OBJECT(InMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton());
 
 	uint32 BoneCount = (uint32)InMesh->GetRefSkeleton().GetNum();
 
@@ -584,7 +585,7 @@ void FAnimTrace::OutputSkeletalMesh(const USkeletalMesh* InMesh)
 
 	UE_TRACE_LOG(Animation, SkeletalMesh3, AnimationChannel, ParentIndices.Num() * sizeof(int32))
 		<< SkeletalMesh3.Id(FObjectTrace::GetObjectId(InMesh))
-		<< SkeletalMesh3.SkeletonId(FObjectTrace::GetObjectId(InMesh->GetSkeleton()))
+		<< SkeletalMesh3.SkeletonId(FObjectTrace::GetObjectId(InMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()))
 		<< SkeletalMesh3.ParentIndices(ParentIndices.GetData(), ParentIndices.Num());
 
 	GSkeletalMeshTraceAnnotations.Set(InMesh);

@@ -37,6 +37,11 @@ namespace UE::Editor::DataStorage
 		class FRowArrayNode;
 		class IRowNode;
 	}
+
+	namespace Widgets
+	{
+		class FTedsDragDropOp;
+	}
 }
 
 namespace TedsContentBrowser::Private
@@ -77,6 +82,12 @@ namespace TedsContentBrowser::Private
 		// SWidget
 		virtual void Tick(const FGeometry& AllottedGeometry, const double InCurrentTime, const float InDeltaTime) override;
 		virtual FReply OnKeyDown(const FGeometry& MyGeometry, const FKeyEvent& InKeyEvent) override;
+		virtual FReply OnPreviewMouseButtonDown(const FGeometry& MyGeometry, const FPointerEvent& MouseEvent) override;
+		virtual void OnDragEnter(const FGeometry& MyGeometry, const FDragDropEvent& DragDropEvent) override;
+		// A drop of items of the content source on a location of the tree opens the Move Here and Copy Here menu, as in SPathView
+		virtual FReply OnDragOver(const FGeometry& MyGeometry, const FDragDropEvent& DragDropEvent) override;
+		virtual FReply OnDrop(const FGeometry& MyGeometry, const FDragDropEvent& DragDropEvent) override;
+		virtual void OnDragLeave(const FDragDropEvent& DragDropEvent) override;
 		// ~SWidget
 
 		// Shows only the rows whose names contain Text, with their parents, expanded. An empty text shows every row, with the expansion
@@ -111,6 +122,13 @@ namespace TedsContentBrowser::Private
 		// Returns the item rows of the selected tree rows. A favorite row gives its item row, and a heading or a collection row gives none
 		TArray<UE::Editor::DataStorage::RowHandle> GetSelectedItemRows() const;
 
+		// Removes from Operation each selected tree row which the search of the tree hides, as GetSelectedItemRows leaves them out, if
+		// Operation drags the selected tree rows, as the drag of a row of the tree does
+		void RemoveRowsHiddenBySearch(UE::Editor::DataStorage::Widgets::FTedsDragDropOp& Operation) const;
+
+		// Returns the selected tree rows which the search of the tree hides
+		TSet<UE::Editor::DataStorage::RowHandle> FindSelectedRowsHiddenBySearch() const;
+
 		// Starts the inline rename of ItemRow in place of the name of its selected tree row, else of the first tree row which shows ItemRow, as
 		// F2 does in SPathView. A valid name renames ItemRow. Does nothing when no tree row is ItemRow or a favorite of ItemRow, or when the
 		// content source cannot rename ItemRow
@@ -124,6 +142,10 @@ namespace TedsContentBrowser::Private
 
 		// Calls EndItemRename when a refresh removed the row of the inline rename or its item
 		void EndItemRenameOfRemovedRow();
+
+		// Returns the location under the cursor of a drag. A favorite row gives its location. Returns InvalidRowHandle for a heading, a
+		// collection row, or no row
+		UE::Editor::DataStorage::RowHandle FindDropLocation(const FDragDropEvent& DragDropEvent);
 
 		// Returns the heading of Section, with the number of rows which match the search
 		FText GetSectionTitle(ESourcesSection Section) const;
@@ -270,6 +292,8 @@ namespace TedsContentBrowser::Private
 		// The item edit commands for the rows of GetSelectedItemRows
 		TSharedRef<FUICommandList> ItemCommands = MakeShared<FUICommandList>();
 
+		FItemDropTarget ItemDropTarget;
+
 		// The collection row which waits for the tree to scroll it into view to start a rename
 		UE::Editor::DataStorage::RowHandle PendingRenameRow = UE::Editor::DataStorage::InvalidRowHandle;
 
@@ -334,6 +358,9 @@ namespace TedsContentBrowser::Private
 
 		// True while a selection in the tree changes the current folders
 		bool bIsNavigatingFromTree = false;
+
+		// True from a press of the left button in the tree until its release, or until the drag of that press enters the tree
+		bool bCanStartTreeDrag = false;
 	};
 }
 

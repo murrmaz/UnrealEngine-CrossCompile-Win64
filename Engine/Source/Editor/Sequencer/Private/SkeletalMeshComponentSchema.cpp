@@ -15,6 +15,7 @@
 #include "ISequencer.h"
 #include "ISequencerModule.h"
 #include "ScopedTransaction.h"
+#include "SkeletalMeshEngineData.h"
 
 #include "Textures/SlateIcon.h"
 #include "Framework/MultiBox/MultiBoxBuilder.h"
@@ -93,7 +94,7 @@ void FSkeletalMeshComponentSchema::HandleTrackMenuExtensionAddTrack(FMenuBuilder
 		}
 		if (USkeletalMesh* SkelMesh = Component->GetSkeletalMeshAsset())
 		{
-			TSubclassOf<UAnimInstance> PostProcessAnimBlueprint = SkelMesh->GetPostProcessAnimBlueprint();
+			TSubclassOf<UAnimInstance> PostProcessAnimBlueprint = SkelMesh->GetPartial<FSkeletalMeshEngineData>().GetPostProcessAnimBlueprint();
 			if (UClass* PPAnimInstanceClass = PostProcessAnimBlueprint.Get())
 			{
 				AnyPostProcessAnimBP = PPAnimInstanceClass;
@@ -226,7 +227,7 @@ void FSkeletalMeshComponentSchema::BindAnimationInstance(TWeakPtr<ISequencer> We
 		{
 			if (USkeletalMesh* SkeletalMesh = Pair.Value->GetSkeletalMeshAsset())
 			{
-				AnimClass = SkeletalMesh->GetPostProcessAnimBlueprint().Get();
+				AnimClass = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetPostProcessAnimBlueprint().Get();
 			}
 
 			if (AnimClass)

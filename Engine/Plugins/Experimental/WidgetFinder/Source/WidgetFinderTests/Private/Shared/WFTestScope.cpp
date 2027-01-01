@@ -5,6 +5,7 @@
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
 #include "Framework/Application/SlateApplication.h"
+#include "HAL/IConsoleManager.h"
 #include "Internationalization/Text.h"
 #include "Math/Vector2D.h"
 #include "Misc/App.h"
@@ -129,9 +130,26 @@ namespace UE::WidgetFinderTests
 		Finder().StartService();
 	}
 
+	/**
+	 * Well above the default, at which a debug editor can take most of a test's time limit just to store its own UI
+	 * before the test panel.
+	 */
+	static constexpr float TestFlushBudgetSeconds = 0.05f;
+
+	static IConsoleVariable& GetFlushBudgetVariable()
+	{
+		IConsoleVariable* Variable = IConsoleManager::Get().FindConsoleVariable(TEXT("WidgetFinder.FlushBudgetSeconds"));
+		check(Variable);
+		return *Variable;
+	}
+
 	void FTestScope::Setup()
 	{
 		bServiceWasRunning = Finder().GetServiceStatus().bRunning;
+
+		IConsoleVariable& FlushBudget = GetFlushBudgetVariable();
+		SavedFlushBudget = FlushBudget.GetFloat();
+		FlushBudget.SetWithCurrentPriority(TestFlushBudgetSeconds);
 
 		Panel = SNew(SWFTestPanel);
 		Window = SNew(SWindow)
@@ -165,6 +183,8 @@ namespace UE::WidgetFinderTests
 			Window.Reset();
 		}
 		Panel.Reset();
+
+		GetFlushBudgetVariable().SetWithCurrentPriority(SavedFlushBudget);
 
 		// Restarted after the window goes, so the re-prime mirrors the user's tree without the test panel in it.
 		if (bServiceWasRunning)

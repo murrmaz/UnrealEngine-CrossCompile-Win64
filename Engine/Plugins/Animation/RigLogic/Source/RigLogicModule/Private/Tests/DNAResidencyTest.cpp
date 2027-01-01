@@ -17,6 +17,7 @@
 #include "RigResidency.h"
 #include "RigResidency.h"
 #include "SharedRigRuntimeContext.h"
+#include "SkeletalMeshEngineData.h"
 
 // Editor-loaded (eager) assets are never evicted, so these assert on request bookkeeping and
 // snapshot identity rather than ResidencyState.
@@ -269,7 +270,7 @@ bool FDNAResidencyMappingLivesOnSnapshot::RunTest(const FString& Parameters)
 
 	USkeleton* Skeleton = BuildSkeletonForDNA(*FirstContext->DNAReader);
 	USkeletalMesh* Mesh = NewObject<USkeletalMesh>(GetTransientPackage(), NAME_None, RF_Transient);
-	Mesh->SetSkeleton(Skeleton);
+	Mesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 	Mesh->SetRefSkeleton(Skeleton->GetReferenceSkeleton());
 
 	TSharedPtr<FDNAIndexMapping> MappingA = DNA->GetDNAIndexMapping(Skeleton, Mesh);

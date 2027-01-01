@@ -1327,6 +1327,24 @@ int wmain(int argc, wchar_t* argv[])
 			if (WriteTestFile("", 0, fileName) == -1)
 				return -1;
 		}
+		else if (wcscmp(arg, L"-wsplitpath") == 0)
+		{
+			// The detour is in ucrtbase.dll, the static crt of this app has its own copy
+			HMODULE ucrtHandle = GetModuleHandleW(L"ucrtbase.dll");
+			if (!ucrtHandle)
+				return LogError(L"ucrtbase.dll is not loaded");
+			using WsplitpathFunc = errno_t(const wchar_t* path, wchar_t* drive, size_t driveSize, wchar_t* dir, size_t dirSize, wchar_t* fname, size_t fnameSize, wchar_t* ext, size_t extSize);
+			WsplitpathFunc* wsplitpath = (WsplitpathFunc*)(void*)GetProcAddress(ucrtHandle, "_wsplitpath_s");
+			if (!wsplitpath)
+				return LogError(L"Couldn't find _wsplitpath_s in ucrtbase.dll");
+			wchar_t path[] = L"C:\\x\\Foo.dllXYZ"; // Trailing characters after the extension, like the paths pvs-studio passes
+			wchar_t fname[16];
+			wchar_t ext[16];
+			if (wsplitpath(path, nullptr, 0, nullptr, 0, fname, sizeof(fname)/sizeof(fname[0]), ext, sizeof(ext)/sizeof(ext[0])) != 0)
+				return LogError(L"_wsplitpath_s failed on %s", path);
+			if (wcscmp(fname, L"Foo") != 0 || wcscmp(ext, L".dll") != 0)
+				return LogError(L"_wsplitpath_s returned file name %s and extension %s", fname, ext);
+		}
 		else
 		{
 			if (!detoursHandle)

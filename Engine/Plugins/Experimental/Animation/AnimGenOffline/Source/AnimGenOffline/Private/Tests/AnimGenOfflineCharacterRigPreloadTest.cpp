@@ -19,6 +19,7 @@
 #include "Units/Execution/RigUnit_InverseExecution.h"
 #include "ControlRigRuntimeAsset.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/Guid.h"
 #include "Modules/ModuleManager.h"
@@ -89,9 +90,9 @@ namespace UE::AnimGenOffline
 			AddError(TEXT("Control Rig preload requires fixture meshes."));
 			return false;
 		}
-		Mesh->SetSkeleton(Skeleton);
-		SiblingMesh->SetSkeleton(Skeleton);
-		UnrelatedMesh->SetSkeleton(UnrelatedSkeleton);
+		Mesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
+		SiblingMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
+		UnrelatedMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(UnrelatedSkeleton);
 		RegisterAsset(Mesh);
 		RegisterAsset(SiblingMesh);
 		RegisterAsset(UnrelatedMesh);
@@ -284,7 +285,7 @@ namespace UE::AnimGenOffline
 			AddError(TEXT("Partial rig preload requires skeleton, mesh, and rig fixtures."));
 			return false;
 		}
-		Mesh->SetSkeleton(Skeleton);
+		Mesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 		{
 			FReferenceSkeletonModifier Modifier(Mesh->GetRefSkeleton(), Skeleton);
 			Modifier.Add(FMeshBoneInfo("RootJoint", TEXT("RootJoint"), INDEX_NONE), FTransform::Identity);
@@ -396,7 +397,7 @@ namespace UE::AnimGenOffline
 			AddError(TEXT("Incremental rig resolution requires skeleton, mesh, and rig fixtures."));
 			return false;
 		}
-		Mesh->SetSkeleton(Skeleton);
+		Mesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 		{
 			FReferenceSkeletonModifier Modifier(Mesh->GetRefSkeleton(), Skeleton);
 			Modifier.Add(FMeshBoneInfo("RootJoint", TEXT("RootJoint"), INDEX_NONE), FTransform::Identity);

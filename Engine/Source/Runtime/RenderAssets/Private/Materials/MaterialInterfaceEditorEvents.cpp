@@ -5,6 +5,7 @@
 
 #include "MaterialDomain.h"
 #include "Materials/Material.h"
+#include "Materials/MaterialInstance.h"
 #include "Serialization/Archive.h"
 #include "UObject/ObjectVersion.h"
 #include "UObject/RenderingObjectVersion.h"
@@ -22,6 +23,13 @@ void FMaterialInterfaceEditorEvents::SerializeEditor(FArchive& Ar)
 		Ar.CustomVer(FUE5ReleaseStreamObjectVersion::GUID) < FUE5ReleaseStreamObjectVersion::MaterialInterfaceSavedCachedData;
 	checkf(!bLegacySavedCachedData && (!Ar.IsLoading() || Ar.UEVer() >= VER_UE4_ADD_LINEAR_COLOR_SAMPLER),
 		TEXT("Loading a legacy material archive needs MaterialBuild, which reads its editor data"));
+	checkf(!Ar.IsLoading() || !GetOwner().IsA<UMaterialInstance>() || Ar.CustomVer(FUE5ReleaseStreamObjectVersion::GUID) >= FUE5ReleaseStreamObjectVersion::MaterialLayerStacksAreNotParameters,
+		TEXT("Loading a legacy material instance archive needs MaterialBuild, which reads its static parameters"));
+}
+
+void FMaterialInterfaceEditorEvents::SerializeLegacyStaticParameters(FArchive& Ar)
+{
+	checkf(false, TEXT("Loading a legacy material instance archive needs MaterialBuild, which reads its static parameters"));
 }
 
 void FMaterialInterfaceEditorEvents::SerializeEditorOnly(FArchive& Ar)

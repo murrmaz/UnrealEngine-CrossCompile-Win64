@@ -26,6 +26,7 @@
 #include "Misc/ScopeExit.h"
 #include "Rigs/RigHierarchy.h"
 #include "ScopedTransaction.h"
+#include "SkeletalMeshEngineData.h"
 #include "Rigs/FKControlRig.h"
 #include "Templates/UnrealTemplate.h"
 #include "UObject/UObjectHash.h"
@@ -455,7 +456,7 @@ bool FControlRigEditorSequencerAutoBakeWithAnimSequencesTest::RunTest(const FStr
 	{
 		return false;
 	}
-	USkeleton* Skeleton = Fixture.Actor->GetSkeletalMeshComponent()->GetSkeletalMeshAsset()->GetSkeleton();
+	USkeleton* Skeleton = Fixture.Actor->GetSkeletalMeshComponent()->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	const FString Folder = FString::Printf(TEXT("/Game/Automation/ControlRigEditorSequencer/%s"), *FGuid::NewGuid().ToString());
 	UAnimSequence* FirstAnim = NewAnimSequence(Folder, TEXT("AutoBakeFirst"));
 	UAnimSequence* SecondAnim = NewAnimSequence(Folder, TEXT("AutoBakeSecond"));
@@ -631,7 +632,7 @@ bool FControlRigEditorSequencerLinkedAnimTracksTest::RunTest(const FString& Para
 	}
 	TestEqual(TEXT("The anim sequence is created at the path"), Created->GetPathName(), Folder / TEXT("CreatedLinked.CreatedLinked"));
 	TestTrue(TEXT("The anim sequence uses the binding's skeleton"),
-		Created->GetSkeleton() && Created->GetSkeleton() == Fixture.Actor->GetSkeletalMeshComponent()->GetSkeletalMeshAsset()->GetSkeleton());
+		Created->GetSkeleton() && Created->GetSkeleton() == Fixture.Actor->GetSkeletalMeshComponent()->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton());
 	const TArray<FLevelSequenceAnimSequenceLinkItem> Links = UControlRigSequencerEditorLibrary::GetLinkedAnimSequences(Binding);
 	TestTrue(TEXT("The binding links the anim sequence"), Links.Num() == 1 && Links[0].PathToAnimSequence == FSoftObjectPath(Created));
 
@@ -1160,7 +1161,7 @@ bool FControlRigEditorSequencerBakePoseAssetTest::RunTest(const FString& Paramet
 	TestEqual(TEXT("The pose asset is created at the path"), PoseAsset->GetPathName(), Folder / TEXT("BakedPose.BakedPose"));
 	TestEqual(TEXT("The pose asset has the one baked pose"), PoseAsset->GetNumPoses(), 1);
 	TestTrue(TEXT("The pose asset uses the binding's skeleton"),
-		PoseAsset->GetSkeleton() && PoseAsset->GetSkeleton() == Fixture.Actor->GetSkeletalMeshComponent()->GetSkeletalMeshAsset()->GetSkeleton());
+		PoseAsset->GetSkeleton() && PoseAsset->GetSkeleton() == Fixture.Actor->GetSkeletalMeshComponent()->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton());
 
 	UPoseAsset* Duplicate = nullptr;
 	Errors = CaptureScriptErrors([&Duplicate, &Binding, &Folder]()

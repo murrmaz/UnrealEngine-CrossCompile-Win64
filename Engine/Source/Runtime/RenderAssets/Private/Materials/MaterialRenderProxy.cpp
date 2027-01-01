@@ -924,6 +924,42 @@ void FMaterialRenderProxy::CacheUniformExpressions_GameThread(bool bRecreateUnif
 	}
 }
 
+bool FMaterialRenderProxy::GetProfileIdByParameterName(const FHashedMaterialParameterInfo& ParameterInfo, float& OutProfileId) const
+{
+	// Only the name matters: a profile used inside a material layer has a parameter that belongs to the layer.
+
+	// The parameter without a profile's name
+	static const FName NameSubsurfaceProfile = UE::Materials::GetSubsurfaceProfileParameterName();
+	if (ParameterInfo.Name == NameSubsurfaceProfile)
+	{
+		// With Substrate, materials with hidden conversion still use this parameter. SubsurfaceProfileRT is then only the override,
+		// so without one the profile is the first of the list.
+		const bool bUseList = Substrate::IsSubstrateEnabled() && !SubsurfaceProfileRT.Profile;
+		const UE::Materials::FMaterialProfileRef FirstProfile = SubsurfaceProfilesRT.Num() > 0 ? SubsurfaceProfilesRT[0] : UE::Materials::FMaterialProfileRef();
+		OutProfileId = (bUseList ? FirstProfile : SubsurfaceProfileRT).GetProfileId();
+		return true;
+	}
+
+	// A material can have both kinds of profile, so a name that isn't a subsurface profile can still be a specular one.
+	for (int32 It = 0; It < SubsurfaceProfilesRT.Num(); ++It)
+	{
+		if (ParameterInfo.Name == SubsurfaceProfilesParameterNamesRT[It])
+		{
+			OutProfileId = (SubsurfaceProfileRT.Profile ? SubsurfaceProfileRT : SubsurfaceProfilesRT[It]).GetProfileId();
+			return true;
+		}
+	}
+	for (int32 It = 0; It < SpecularProfilesRT.Num(); ++It)
+	{
+		if (ParameterInfo.Name == SpecularProfilesParameterNamesRT[It])
+		{
+			OutProfileId = (SpecularProfileOverrideRT.Profile ? SpecularProfileOverrideRT : SpecularProfilesRT[It]).GetProfileId();
+			return true;
+		}
+	}
+	return false;
+}
+
 void FMaterialRenderProxy::InvalidateUniformExpressionCache(bool bRecreateUniformBuffer, uint64 MaterialUpdateID)
 {
 	GUniformExpressionCacheAsyncUpdateTask.Wait();

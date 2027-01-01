@@ -11,6 +11,7 @@
 #include "Framework/Application/SlateApplication.h"
 #include "EngineUtils.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 
 #include "MovieSceneSequence.h"
 #include "MovieScene.h"
@@ -165,7 +166,7 @@ static void DrawBonesFromCompactPose(const FCompactPose& Pose, USkeletalMeshComp
 		// we could cache parent bones as we calculate, but right now I'm not worried about perf issue of this
 		for (FCompactPoseBoneIndex BoneIndex : Pose.ForEachBoneIndex())
 		{
-			if (IsVirtualBone(MeshComponent->GetSkeletalMeshAsset()->GetSkeleton(), RefSkeleton.GetBoneName(BoneIndex.GetInt())))
+			if (IsVirtualBone(MeshComponent->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), RefSkeleton.GetBoneName(BoneIndex.GetInt())))
 			{
 				continue;
 			}

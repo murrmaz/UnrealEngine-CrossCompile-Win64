@@ -12,6 +12,7 @@
 #include "AnimDatabaseFrameRanges.h"
 #include "AnimNextTest.h"
 #include "Animation/AnimSequence.h"
+#include "SkeletalMeshEngineData.h"
 #include "UObject/StrongObjectPtr.h"
 
 namespace UE::UAF::Coverage::AnimDatabase
@@ -68,13 +69,14 @@ TEST_CLASS(FUAFAnimDatabaseTests, "Animation.UAF.Coverage.AnimGen.AnimDatabase")
 
 		USkeletalMesh* Mesh = LoadCubeMesh();
 		ASSERT_THAT(IsNotNull(Mesh, TEXT("SkeletalCube must load")));
-		TStrongObjectPtr<UAnimSequence> SeqA(MakeAnimatedSequence(Mesh->GetSkeleton(), TEXT("UAFCovDB_A")));
-		TStrongObjectPtr<UAnimSequence> SeqB(MakeAnimatedSequence(Mesh->GetSkeleton(), TEXT("UAFCovDB_B")));
+		FSkeletalMeshEngineData& EngineData = Mesh->GetPartial<FSkeletalMeshEngineData>();
+		TStrongObjectPtr<UAnimSequence> SeqA(MakeAnimatedSequence(EngineData.GetSkeleton(), TEXT("UAFCovDB_A")));
+		TStrongObjectPtr<UAnimSequence> SeqB(MakeAnimatedSequence(EngineData.GetSkeleton(), TEXT("UAFCovDB_B")));
 		AddStringAnnotation(SeqA.Get(), TEXT("CovWalk"), 0.2f, 0.5f);
 		AddSyncMarker(SeqA.Get(), TEXT("CovFoot"), 0.4f);
 
 		TStrongObjectPtr<UAnimDatabase> Database(NewObject<UAnimDatabase>(GetTransientPackage(), NAME_None, RF_Transient));
-		Database->Skeleton = Mesh->GetSkeleton();
+		Database->Skeleton = EngineData.GetSkeleton();
 		Database->FrameRate = FFrameRate(30, 1);
 		Database->Entries = { SeqA.Get(), SeqB.Get() };
 

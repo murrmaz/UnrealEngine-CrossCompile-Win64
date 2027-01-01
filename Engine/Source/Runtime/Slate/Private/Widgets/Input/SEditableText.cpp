@@ -148,6 +148,11 @@ FText SEditableText::GetText() const
 	return SlateEditableTextLayout.GetText();
 }
 
+FText SEditableText::GetPlainText() const
+{
+	return SlateEditableTextLayout.GetPlainText();
+}
+
 bool SEditableText::SetEditableText(const FText& InNewText)
 {
 	return SlateEditableTextLayout.SetEditableText(InNewText);

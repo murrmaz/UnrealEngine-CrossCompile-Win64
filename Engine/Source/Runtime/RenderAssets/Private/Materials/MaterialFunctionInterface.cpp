@@ -14,6 +14,11 @@
 #include "Serialization/ObjectWriter.h"
 #include "UObject/AssetRegistryTagsContext.h"
 #include "UObject/Package.h"
+#include "UObject/UObjectPartials.h"
+
+#if WITH_EDITOR
+#include "Misc/DataValidation.h"
+#endif
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(MaterialFunctionInterface)
 
@@ -103,6 +108,9 @@ void UMaterialFunctionInterface::GetAssetRegistryTags(FAssetRegistryTagsContext 
 		}
 	}
 #endif
+#if WITH_EDITOR
+	UE::CoreUObject::Partials::GetAssetRegistryTags(*StaticClass(), *this, Context);
+#endif
 }
 
 bool UMaterialFunctionInterface::Rename(const TCHAR* NewName, UObject* NewOuter, ERenameFlags Flags)
@@ -185,6 +193,12 @@ void UMaterialFunctionInterface::PostEditChangeProperty(FPropertyChangedEvent& P
 	}
 	#endif
 	Super::PostEditChangeProperty(PropertyChangedEvent);
+	UE::CoreUObject::Partials::PostEditChangeProperty(*StaticClass(), *this, PropertyChangedEvent);
+}
+
+EDataValidationResult UMaterialFunctionInterface::IsDataValid(FDataValidationContext& Context) const
+{
+	return CombineDataValidationResults(Super::IsDataValid(Context), UE::CoreUObject::Partials::IsDataValid(*StaticClass(), *this, Context));
 }
 
 void UMaterialFunctionInterface::PreEditChange(FProperty* PropertyAboutToChange)
@@ -209,11 +223,6 @@ bool UMaterialFunctionInterface::Modify(bool bAlwaysMarkDirty)
 void UMaterialFunctionInterface::ForceRecompileForRendering(FMaterialUpdateContext& UpdateContext, UMaterial* InPreviewMaterial)
 {
 	UE::Materials::GetMaterialBuildHost().MaterialFunctionInterface_ForceRecompileForRendering(*this, UpdateContext, InPreviewMaterial);
-}
-
-bool UMaterialFunctionInterface::GetParameterOverrideValue(EMaterialParameterType Type, const FName& ParameterName, FMaterialParameterMetadata& OutValue, FMFRecursionGuard RecursionGuard) const
-{
-	return false;
 }
 
 #endif // WITH_EDITOR

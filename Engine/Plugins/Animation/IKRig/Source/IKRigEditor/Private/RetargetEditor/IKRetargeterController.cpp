@@ -17,6 +17,7 @@
 #include "IContentBrowserDataModule.h"
 #include "Misc/PackageName.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "Misc/NamePermissionList.h"
 #include "Misc/OutputDeviceNull.h"
@@ -2658,7 +2659,7 @@ FName UIKRetargeterController::ImportRetargetPoseFromPoseAsset(
 		return NAME_None;
 	}
 	USkeletalMesh* Mesh = GetPreviewMesh(SourceOrTarget);
-	if (!Mesh || !Mesh->GetSkeleton())
+	if (!Mesh || !Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())
 	{
 		RefuseScriptCall(FunctionName, TEXT("There is no preview mesh to import the pose onto."));
 		return NAME_None;
@@ -2669,7 +2670,7 @@ FName UIKRetargeterController::ImportRetargetPoseFromPoseAsset(
 		RefuseScriptCall(FunctionName, TEXT("There is no IK Rig, which names the pelvis bone the pose's translation offset is read from."));
 		return NAME_None;
 	}
-	if (!Mesh->GetSkeleton()->IsCompatibleForEditor(FAssetData(PoseAsset)))
+	if (!Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()->IsCompatibleForEditor(FAssetData(PoseAsset)))
 	{
 		RefuseScriptCall(FunctionName, FString::Printf(TEXT("Pose Asset %s uses a skeleton that is not compatible with the preview mesh's skeleton."), *PoseAsset->GetName()));
 		return NAME_None;
@@ -2754,12 +2755,12 @@ FName UIKRetargeterController::ImportRetargetPoseFromAnimSequence(
 		return NAME_None;
 	}
 	USkeletalMesh* Mesh = GetPreviewMesh(SourceOrTarget);
-	if (!Mesh || !Mesh->GetSkeleton())
+	if (!Mesh || !Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())
 	{
 		RefuseScriptCall(FunctionName, TEXT("There is no preview mesh to import the pose onto."));
 		return NAME_None;
 	}
-	if (!Mesh->GetSkeleton()->IsCompatibleForEditor(FAssetData(Sequence)))
+	if (!Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()->IsCompatibleForEditor(FAssetData(Sequence)))
 	{
 		RefuseScriptCall(FunctionName, FString::Printf(TEXT("Animation sequence %s uses a skeleton that is not compatible with the preview mesh's skeleton."), *Sequence->GetName()));
 		return NAME_None;
@@ -2857,7 +2858,7 @@ UPoseAsset* UIKRetargeterController::ExportRetargetPoseToPoseAsset(
 		return nullptr;
 	}
 	USkeletalMesh* Mesh = GetPreviewMesh(SourceOrTarget);
-	if (!Mesh || !Mesh->GetSkeleton())
+	if (!Mesh || !Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())
 	{
 		RefuseScriptCall(FunctionName, TEXT("There is no preview mesh to export the pose from."));
 		return nullptr;
@@ -2931,7 +2932,7 @@ UPoseAsset* UIKRetargeterController::ExportRetargetPoseToPoseAsset(
 	// create new pose asset, as the editor's Export Retarget Pose does
 	UPackage* Package = CreatePackage(*PackageName);
 	UPoseAsset* NewPoseAsset = NewObject<UPoseAsset>(Package, UPoseAsset::StaticClass(), FName(AssetName), RF_Public | RF_Standalone);
-	NewPoseAsset->SetSkeleton(const_cast<USkeleton*>(Mesh->GetSkeleton()));
+	NewPoseAsset->SetSkeleton(const_cast<USkeleton*>(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()));
 	NewPoseAsset->SetPreviewMesh(Mesh);
 
 	// fill it through the same Pose Asset function the editor uses, from a mesh component that holds the pose; the component is never

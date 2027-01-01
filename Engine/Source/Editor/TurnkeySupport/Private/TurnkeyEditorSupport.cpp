@@ -5,9 +5,14 @@
 
 #if UE_WITH_TURNKEY_SUPPORT
 
+#include "DesktopPlatformModule.h"
+#include "IDesktopPlatform.h"
+#include "ILauncherPlatform.h"
 #include "Internationalization/Text.h"
 #include "ITurnkeyIOModule.h"
+#include "LauncherPlatformModule.h"
 #include "Misc/AssertionMacros.h"
+#include "Misc/MessageDialog.h"
 
 #if WITH_EDITOR
 #include "UnrealEdMisc.h"
@@ -18,7 +23,6 @@
 #include "UnrealEdGlobals.h"
 #include "PlatformInfo.h"
 #include "InstalledPlatformInfo.h"
-#include "Misc/MessageDialog.h"
 #include "IUATHelperModule.h"
 #include "Interfaces/IProjectTargetPlatformEditorModule.h"
 #include "Dialogs/Dialogs.h"
@@ -78,6 +82,32 @@ void FTurnkeyEditorSupport::AddEditorOptions(FToolMenuSection& Section)
 #endif
 }
 
+bool FTurnkeyEditorSupport::OpenInstallerOptions()
+{
+	IDesktopPlatform* DesktopPlatform = FDesktopPlatformModule::Get();
+	ILauncherPlatform* LauncherPlatform = FLauncherPlatformModule::Get();
+
+	if (DesktopPlatform != nullptr && LauncherPlatform != nullptr)
+	{
+		FString CurrentIdentifier = DesktopPlatform->GetCurrentEngineIdentifier();
+		if (DesktopPlatform->IsStockEngineRelease(CurrentIdentifier))
+		{
+			// The namespace is the one that the existing translations of this text use
+			if (FMessageDialog::Open(EAppMsgType::YesNo, NSLOCTEXT("InstalledPlatformInfo", "NotInstalled_SelectedPlatform", "The Binaries for this Target Platform are not currently installed, would you like to use the Launcher to download them?")) == EAppReturnType::Yes)
+			{
+				// TODO: Ensure that this URL opens the launcher correctly before this is included in a release
+				FString InstallerURL = FString::Printf(TEXT("ue/library/engines/UE_%s/installer"), *DesktopPlatform->GetEngineDescription(CurrentIdentifier));
+				FOpenLauncherOptions OpenOptions(InstallerURL);
+				if (LauncherPlatform->OpenLauncher(OpenOptions))
+				{
+					return true;
+				}
+			}
+		}
+	}
+	return false;
+}
+
 void FTurnkeyEditorSupport::PrepareToLaunchRunningMap(const FString& DeviceId, const FString& DeviceName)
 {
 #if WITH_EDITOR
@@ -116,7 +146,7 @@ void FTurnkeyEditorSupport::LaunchRunningMap(const FString& DeviceId, const FStr
 
 		if (FInstalledPlatformInfo::Get().IsPlatformMissingRequiredFile(UBTPlatformName))
 		{
-			if (!FInstalledPlatformInfo::OpenInstallerOptions())
+			if (!OpenInstallerOptions())
 			{
 				FMessageDialog::Open(EAppMsgType::Ok, LOCTEXT("MissingPlatformFilesLaunch", "Missing required files to launch on this platform."));
 			}

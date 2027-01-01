@@ -20,6 +20,7 @@
 #include "Materials/MaterialExpressionFunctionOutput.h"
 #include "Materials/MaterialExpressionMaterialFunctionCall.h"
 #include "Materials/MaterialFunctionInterface.h"
+#include "Materials/MaterialFunctionInterfaceEditorFunctions.h"
 #include "MaterialValueType.h"
 #include "Model/DMMaterialBuildState.h"
 #include "Model/DynamicMaterialModelEditorOnlyData.h"
@@ -432,7 +433,7 @@ bool UDMMaterialEffectFunction::NeedsFunctionInit() const
 
 	TArray<FFunctionExpressionInput> Inputs;
 	TArray<FFunctionExpressionOutput> Outputs;
-	MaterialFunctionPtr->GetInputsAndOutputs(Inputs, Outputs);
+	MaterialFunctionPtr->GetPartial<FMaterialFunctionInterfaceEditorFunctions>().GetInputsAndOutputs(Inputs, Outputs);
 
 	if (Outputs.IsEmpty())
 	{
@@ -559,7 +560,7 @@ void UDMMaterialEffectFunction::InitFunction()
 
 	TArray<FFunctionExpressionInput> Inputs;
 	TArray<FFunctionExpressionOutput> Outputs;
-	MaterialFunctionPtr->GetInputsAndOutputs(Inputs, Outputs);
+	MaterialFunctionPtr->GetPartial<FMaterialFunctionInterfaceEditorFunctions>().GetInputsAndOutputs(Inputs, Outputs);
 
 	if (Inputs.IsEmpty())
 	{

@@ -5,6 +5,7 @@
 	FleshAsset.cpp: UFleshAsset methods.
 =============================================================================*/
 #include "ChaosFlesh/FleshAsset.h"
+#include "Animation/ReferenceSkeletonModifier.h"
 #include "ChaosFlesh/FleshCollection.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Dataflow/DataflowContent.h"
@@ -13,7 +14,6 @@
 #include "GeometryCollection/Facades/CollectionVertexBoneWeightsFacade.h"
 #include "GeometryCollection/TransformCollection.h"
 #include "Rendering/SkeletalMeshRenderData.h"
-#include "Rendering/SkeletalMeshModel.h"
 #include "ChaosFlesh/ChaosFleshCollectionFacade.h"
 #include "ChaosFlesh/FleshCollectionUtility.h"
 #include "Materials/Material.h"
@@ -23,6 +23,9 @@
 #include "BoneWeights.h"
 #include "ChaosFlesh/FleshComponent.h"
 #include "MeshUtilities.h"
+#include "Rendering/SkeletalMeshModel.h"
+#include "Rendering/SkeletalMeshRenderDataBuild.h"
+#include "SkeletalMeshEngineData.h"
 #include "UObject/UObjectIterator.h"
 #include "Utils/ClothingMeshUtils.h"
 #endif
@@ -473,7 +476,7 @@ void UFleshAsset::BuildResourceForRendering(FSkeletalMeshRenderData& OutSkeletal
 		FSkeletalMeshLODRenderData* LODData = new FSkeletalMeshLODRenderData();
 		OutSkeletalMeshRenderData.LODRenderData.Add(LODData);
 		
-		LODData->BuildFromLODModel(LODModel);
+		UE::SkeletalMeshRenderData::BuildFromLODModel(*LODData, *LODModel);
 	}
 }
 #endif  // #if WITH_EDITOR
@@ -648,15 +651,15 @@ void UFleshAsset::PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedE
     
 	if (PropertyName == GET_MEMBER_NAME_CHECKED(UFleshAsset, SkeletalMesh))
 	{
-		if(SkeletalMesh && (SkeletalMesh->GetSkeleton() != Skeleton))
+		if(SkeletalMesh && (SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() != Skeleton))
 		{
-			Skeleton = SkeletalMesh->GetSkeleton();
+			Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 		}
 	}
 
 	if (PropertyName == GET_MEMBER_NAME_CHECKED(UFleshAsset, Skeleton))
 	{
-		if(SkeletalMesh && (SkeletalMesh->GetSkeleton() != Skeleton))
+		if(SkeletalMesh && (SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() != Skeleton))
 		{
 			SkeletalMesh = nullptr;
 		}

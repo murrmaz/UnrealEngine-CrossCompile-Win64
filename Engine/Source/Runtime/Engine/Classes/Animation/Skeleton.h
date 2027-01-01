@@ -16,6 +16,7 @@
 #include "Misc/TransactionallySafeRWLock.h"
 #include "ReferenceSkeleton.h"
 #include "Animation/PreviewAssetAttachComponent.h"
+#include "Animation/ReferenceSkeletonModifier.h"
 #include "Animation/SmartName.h"
 #include "Engine/AssetUserData.h"
 #if UE_ENABLE_INCLUDE_ORDER_DEPRECATED_IN_5_9
@@ -27,6 +28,8 @@
 #include "UObject/ObjectKey.h"
 #include "Skeleton.generated.h"
 
+#define UE_API ENGINE_API
+
 class UAnimCurveMetaData;
 class UAnimSequence;
 class UBlendProfile;
@@ -35,6 +38,7 @@ class USkeletalMeshSocket;
 class USkinnedAsset;
 class FPackageReloadedEvent;
 struct FAssetData;
+struct FBoneReference;
 enum class EPackageReloadPhase : uint8;
 class USkeleton;
 typedef SmartName::UID_Type SkeletonAnimCurveUID;
@@ -224,8 +228,8 @@ struct FAnimSlotGroup
 	GENERATED_USTRUCT_BODY()
 
 public:
-	static ENGINE_API const FName DefaultGroupName;
-	static ENGINE_API const FName DefaultSlotName;
+	static UE_API const FName DefaultGroupName;
+	static UE_API const FName DefaultSlotName;
 
 	UPROPERTY()
 	FName GroupName;
@@ -246,11 +250,11 @@ public:
 
 namespace VirtualBoneNameHelpers
 {
-	extern ENGINE_API const FString VirtualBonePrefix;
+	extern UE_API const FString VirtualBonePrefix;
 
-	ENGINE_API FString AddVirtualBonePrefix(const FString& InName);
-	ENGINE_API FName RemoveVirtualBonePrefix(const FString& InName);
-	ENGINE_API bool CheckVirtualBonePrefix(const FString& InName);
+	UE_API FString AddVirtualBonePrefix(const FString& InName);
+	UE_API FName RemoveVirtualBonePrefix(const FString& InName);
+	UE_API bool CheckVirtualBonePrefix(const FString& InName);
 }
 
 USTRUCT()
@@ -359,11 +363,11 @@ protected:
 public:
 	//~ Begin UObject Interface.
 #if WITH_EDITOR
-	ENGINE_API virtual void PreEditUndo() override;
-	ENGINE_API virtual void PostEditUndo() override;
+	UE_API virtual void PreEditUndo() override;
+	UE_API virtual void PostEditUndo() override;
 	EAxis::Type GetPreviewForwardAxis() const { return PreviewForwardAxis; }
 #endif
-	ENGINE_API virtual void BeginDestroy() override;
+	UE_API virtual void BeginDestroy() override;
 
 	/** Accessor to Reference Skeleton to make data read only */
 	const FReferenceSkeleton& GetReferenceSkeleton() const
@@ -371,8 +375,24 @@ public:
 		return ReferenceSkeleton;
 	}
 
+	/**
+	 * Rebuilds a reference skeleton with the virtual bones of a skeleton, or with none if Skeleton is null.
+	 * RefSkeleton can be the skeleton's own, or the one of a mesh that uses the skeleton. For its own, this also
+	 * refreshes the skeleton remappings and, in the editor, notifies OnReferenceSkeletonChanged.
+	 */
+	static UE_API void RebuildRefSkeleton(FReferenceSkeleton& RefSkeleton, const USkeleton* Skeleton, bool bRebuildNameMap);
+
 	/** Accessor for the array of virtual bones on this skeleton */
 	const TArray<FVirtualBone>& GetVirtualBones() const { return VirtualBones; }
+
+	/** The virtual bones in the form that FReferenceSkeleton takes, or none if Skeleton is null. */
+	static TArray<FDerivedBoneInfo, TInlineAllocator<8>> GetDerivedBones(const USkeleton* Skeleton);
+
+	/**
+	 * Looks up the bone of BoneReference by name in Skeleton and caches its skeleton index in it. Returns false if it wasn't found or Skeleton is null.
+	 * The reference has no cached compact pose index then: FBoneContainer looks it up on each call.
+	 */
+	static UE_API bool InitializeBoneReference(FBoneReference& BoneReference, const USkeleton* Skeleton);
 
 	/** 
 	 *	Array of named socket locations, set up in editor and used as a shortcut instead of specifying 
@@ -387,17 +407,17 @@ public:
 	UE_DEPRECATED(5.7, "AnimCurveUID is deprecated and no longer used.")
 	typedef SmartName::UID_Type AnimCurveUID;
 
-	ENGINE_API FCurveMetaData* GetCurveMetaData(FName CurveName);
-	ENGINE_API const FCurveMetaData* GetCurveMetaData(FName CurveName) const;
+	UE_API FCurveMetaData* GetCurveMetaData(FName CurveName);
+	UE_API const FCurveMetaData* GetCurveMetaData(FName CurveName) const;
 
 	/**
 	 * Iterate over all curve metadata entries, calling InFunction on each
 	 * @param	InFunction	The function to call
 	 **/
-	ENGINE_API void ForEachCurveMetaData(TFunctionRef<void(FName, const FCurveMetaData&)> InFunction) const;
+	UE_API void ForEachCurveMetaData(TFunctionRef<void(FName, const FCurveMetaData&)> InFunction) const;
 	
 	/** @return the number of curve metadata entries **/
-	ENGINE_API int32 GetNumCurveMetaData() const;
+	UE_API int32 GetNumCurveMetaData() const;
 
 	/**
 	 * Adds a curve metadata entry with the specified name
@@ -405,13 +425,13 @@ public:
 	 * @param   bTransact           If true record a new transaction
 	 * @return true if an entry was added, false if an entry already existed
 	 */
-	ENGINE_API bool AddCurveMetaData(FName CurveName, bool bTransact = true);
+	UE_API bool AddCurveMetaData(FName CurveName, bool bTransact = true);
 
 	/**
 	 * Get an array of all curve metadata names
 	 * @param	OutNames		The array to receive the metadata names 
 	 */
-	ENGINE_API void GetCurveMetaDataNames(TArray<FName>& OutNames) const;
+	UE_API void GetCurveMetaDataNames(TArray<FName>& OutNames) const;
 
 #if WITH_EDITOR
 	/**
@@ -421,63 +441,63 @@ public:
 	 * @return			true if the rename was successful (the old name was found and the new name didnt collide with an
 	 *					existing entry)
 	 */	
-	ENGINE_API bool RenameCurveMetaData(FName OldName, FName NewName);
+	UE_API bool RenameCurveMetaData(FName OldName, FName NewName);
 
 	/**
 	 * Removes a curve metadata entry for the specified name.
 	 * @param CurveName	The name of the curve to remove the metadata for
 	 * @return true if the entry was successfully removed (i.e. it existed)
 	 */
-	ENGINE_API bool RemoveCurveMetaData(FName CurveName);
+	UE_API bool RemoveCurveMetaData(FName CurveName);
 
 	/**
 	 * Removes a group of curve metadata entries for the specified names.
 	 * @param CurveNames	The names of the curves to remove the metadata for
 	 * @return true if any of the entries were successfully removed (i.e. something changed)
 	 */
-	ENGINE_API bool RemoveCurveMetaData(TArrayView<FName> CurveNames);
+	UE_API bool RemoveCurveMetaData(TArrayView<FName> CurveNames);
 
 	/**
 	 * Gets the material flag for a curve's metadata
 	 * @param	CurveName	The name of the curve to check
 	 * @return true if the flag has been set
 	 */
-	ENGINE_API bool GetCurveMetaDataMaterial(FName CurveName) const;
+	UE_API bool GetCurveMetaDataMaterial(FName CurveName) const;
 
 	/**
 	 * Gets the morph target flag for a curve's metadata
 	 * @param	CurveName	The name of the curve to check
 	 * @return true if the flag has been set
 	 */
-	ENGINE_API bool GetCurveMetaDataMorphTarget(FName CurveName) const;
+	UE_API bool GetCurveMetaDataMorphTarget(FName CurveName) const;
 
 	/**
 	 * Set the material flag for a curve's metadata
 	 * @param	CurveName			The name of the curve to set
 	 * @param	bOverrideMaterial	Whether to set the material flag
 	 */
-	ENGINE_API void SetCurveMetaDataMaterial(FName CurveName, bool bOverrideMaterial);
+	UE_API void SetCurveMetaDataMaterial(FName CurveName, bool bOverrideMaterial);
 
 	/**
 	 * Set the morph target flag for a curve's metadata
 	 * @param	CurveName				The name of the curve to set
 	 * @param	bOverrideMorphTarget	Whether to set the morph target flag
 	 */
-	ENGINE_API void SetCurveMetaDataMorphTarget(FName CurveName, bool bOverrideMorphTarget);
+	UE_API void SetCurveMetaDataMorphTarget(FName CurveName, bool bOverrideMorphTarget);
 #endif
 
 	// this is called when you know both flags - called by post serialize and import
-	ENGINE_API void AccumulateCurveMetaData(FName CurveName, bool bMaterialSet, bool bMorphtargetSet);
+	UE_API void AccumulateCurveMetaData(FName CurveName, bool bMaterialSet, bool bMorphtargetSet);
 
-	ENGINE_API bool AddNewVirtualBone(const FName SourceBoneName, const FName TargetBoneName);
+	UE_API bool AddNewVirtualBone(const FName SourceBoneName, const FName TargetBoneName);
 
-	ENGINE_API bool AddNewVirtualBone(const FName SourceBoneName, const FName TargetBoneName, FName& NewVirtualBoneName);
+	UE_API bool AddNewVirtualBone(const FName SourceBoneName, const FName TargetBoneName, FName& NewVirtualBoneName);
 
-	ENGINE_API bool AddNewNamedVirtualBone(const FName SourceBoneName, const FName TargetBoneName, const FName NewVirtualBoneName);
+	UE_API bool AddNewNamedVirtualBone(const FName SourceBoneName, const FName TargetBoneName, const FName NewVirtualBoneName);
 	
-	ENGINE_API void RemoveVirtualBones(const TArray<FName>& BonesToRemove);
+	UE_API void RemoveVirtualBones(const TArray<FName>& BonesToRemove);
 
-	ENGINE_API void RenameVirtualBone(const FName OriginalBoneName, const FName NewBoneName);
+	UE_API void RenameVirtualBone(const FName OriginalBoneName, const FName NewBoneName);
 	
 	void HandleVirtualBoneChanges();
 
@@ -486,8 +506,8 @@ public:
 
 	const TArray<TSoftObjectPtr<USkeleton>>& GetCompatibleSkeletons() const { return CompatibleSkeletons; }
 
-	ENGINE_API bool GetUseRetargetModesFromCompatibleSkeleton() const;
-	ENGINE_API void SetUseRetargetModesFromCompatibleSkeleton(bool bUse);
+	UE_API bool GetUseRetargetModesFromCompatibleSkeleton() const;
+	UE_API void SetUseRetargetModesFromCompatibleSkeleton(bool bUse);
 
 #if WITH_EDITOR
 	// Get existing (seen) sync marker names for this Skeleton
@@ -497,10 +517,10 @@ public:
 	void RegisterMarkerName(FName MarkerName) { ExistingMarkerNames.AddUnique(MarkerName); ExistingMarkerNames.Sort(FNameLexicalLess()); }
 
 	// Remove a sync marker name
-	ENGINE_API bool RemoveMarkerName(FName MarkerName);
+	UE_API bool RemoveMarkerName(FName MarkerName);
 
 	// Rename a sync marker name
-	ENGINE_API bool RenameMarkerName(FName InOldName, FName InNewName);
+	UE_API bool RenameMarkerName(FName InOldName, FName InNewName);
 #endif
 
 protected:
@@ -530,13 +550,13 @@ public:
 
 	/** Get the specified blend profile by name */
 	UFUNCTION(BlueprintPure, Category = Skeleton, meta = (BlueprintThreadSafe))
-	ENGINE_API UBlendProfile* GetBlendProfile(const FName& InProfileName);
+	UE_API UBlendProfile* GetBlendProfile(const FName& InProfileName);
 
 	/** Create a new blend profile with the specified name */
-	ENGINE_API UBlendProfile* CreateNewBlendProfile(const FName& InProfileName);
+	UE_API UBlendProfile* CreateNewBlendProfile(const FName& InProfileName);
 
 	/** Rename an existing blend profile with the specified name. Returns the pointer if success, nullptr on failure */
-	ENGINE_API UBlendProfile* RenameBlendProfile(const FName& InProfileName, const FName& InNewProfileName);
+	UE_API UBlendProfile* RenameBlendProfile(const FName& InProfileName, const FName& InNewProfileName);
 
 	//////////////////////////////////////////////////////////////////////////
 
@@ -554,25 +574,25 @@ private:
 	void BuildSlotToGroupMap(bool bInRemoveDuplicates = false);
 
 public:
-	ENGINE_API FAnimSlotGroup* FindAnimSlotGroup(const FName& InGroupName);
-	ENGINE_API const FAnimSlotGroup* FindAnimSlotGroup(const FName& InGroupName) const;
-	ENGINE_API const TArray<FAnimSlotGroup>& GetSlotGroups() const;
-	ENGINE_API bool ContainsSlotName(const FName& InSlotName) const;
+	UE_API FAnimSlotGroup* FindAnimSlotGroup(const FName& InGroupName);
+	UE_API const FAnimSlotGroup* FindAnimSlotGroup(const FName& InGroupName) const;
+	UE_API const TArray<FAnimSlotGroup>& GetSlotGroups() const;
+	UE_API bool ContainsSlotName(const FName& InSlotName) const;
 
 	/** Register a slot name. Return true if a slot was registered, false if it was already registered. */
-	ENGINE_API bool RegisterSlotNode(const FName& InSlotName);
+	UE_API bool RegisterSlotNode(const FName& InSlotName);
 
-	ENGINE_API void SetSlotGroupName(const FName& InSlotName, const FName& InGroupName);
+	UE_API void SetSlotGroupName(const FName& InSlotName, const FName& InGroupName);
 	/** Returns true if Group is added, false if it already exists */
-	ENGINE_API bool AddSlotGroupName(const FName& InNewGroupName);
-	ENGINE_API FName GetSlotGroupName(const FName& InSlotName) const;
+	UE_API bool AddSlotGroupName(const FName& InNewGroupName);
+	UE_API FName GetSlotGroupName(const FName& InSlotName) const;
 
 	// Edits/removes slot group data
 	// WARNING: Does not verify that the names aren't used anywhere - if it isn't checked
 	// by the caller the names will be recreated when referencing assets load again.
-	ENGINE_API void RemoveSlotName(const FName& InSlotName);
-	ENGINE_API void RemoveSlotGroup(const FName& InSlotName);
-	ENGINE_API void RenameSlotName(const FName& OldName, const FName& NewName);
+	UE_API void RemoveSlotName(const FName& InSlotName);
+	UE_API void RemoveSlotGroup(const FName& InSlotName);
+	UE_API void RenameSlotName(const FName& OldName, const FName& NewName);
 
 #if WITH_EDITORONLY_DATA
 private:
@@ -585,7 +605,7 @@ private:
 	TSoftObjectPtr<class UDataAsset> AdditionalPreviewSkeletalMeshes;
 
 	/** rig property will be saved separately */
-	ENGINE_API virtual void GetAssetRegistryTags(FAssetRegistryTagsContext Context) const override;
+	UE_API virtual void GetAssetRegistryTags(FAssetRegistryTagsContext Context) const override;
 
 public:
 
@@ -657,37 +677,37 @@ public:
 	 * Collect animation notifies that are referenced in all animations that use this skeleton (uses the asset registry).
 	 * @param	OutNotifies		All the notifies that were found
 	 */
-	ENGINE_API void CollectAnimationNotifies(TArray<FName>& OutNotifies) const;
+	UE_API void CollectAnimationNotifies(TArray<FName>& OutNotifies) const;
 
 	// Adds a new anim notify to the cached AnimationNotifies array.
-	ENGINE_API void AddNewAnimationNotify(FName NewAnimNotifyName);
+	UE_API void AddNewAnimationNotify(FName NewAnimNotifyName);
 
 	// Removes an anim notify from the cached AnimationNotifies array.
-	ENGINE_API void RemoveAnimationNotify(FName AnimNotifyName);
+	UE_API void RemoveAnimationNotify(FName AnimNotifyName);
 
 	// Renames an anim notify
-	ENGINE_API void RenameAnimationNotify(FName OldAnimNotifyName, FName NewAnimNotifyName);
+	UE_API void RenameAnimationNotify(FName OldAnimNotifyName, FName NewAnimNotifyName);
 
-	ENGINE_API USkeletalMesh* GetAssetPreviewMesh(UObject* InAsset);
+	UE_API USkeletalMesh* GetAssetPreviewMesh(UObject* InAsset);
 
 	/** Find the first compatible mesh for this skeleton */
-	ENGINE_API USkeletalMesh* FindCompatibleMesh() const;
+	UE_API USkeletalMesh* FindCompatibleMesh() const;
 
 	/** Load any additional meshes we may have */
-	ENGINE_API void LoadAdditionalPreviewSkeletalMeshes();
+	UE_API void LoadAdditionalPreviewSkeletalMeshes();
 
 	/** Get the additional skeletal meshes we use when previewing this skeleton */
-	ENGINE_API UDataAsset* GetAdditionalPreviewSkeletalMeshes() const;
+	UE_API UDataAsset* GetAdditionalPreviewSkeletalMeshes() const;
 
 	/** Set the additional skeletal meshes we use when previewing this skeleton */
-	ENGINE_API void SetAdditionalPreviewSkeletalMeshes(UDataAsset* InPreviewCollectionAsset);
+	UE_API void SetAdditionalPreviewSkeletalMeshes(UDataAsset* InPreviewCollectionAsset);
 
 	/**
 	 * Makes sure all attached objects are valid and removes any that aren't.
 	 *
 	 * @return		NumberOfBrokenAssets
 	 */
-	ENGINE_API int32 ValidatePreviewAttachedObjects();
+	UE_API int32 ValidatePreviewAttachedObjects();
 
 	/**
 	 * Get List of Child Bones of the ParentBoneIndex
@@ -695,7 +715,7 @@ public:
 	 * @param	Parent Bone Index
 	 * @param	(out) List of Direct Children
 	 */
-	ENGINE_API int32 GetChildBones(int32 ParentBoneIndex, TArray<int32> & Children) const;
+	UE_API int32 GetChildBones(int32 ParentBoneIndex, TArray<int32> & Children) const;
 	
 	/**
 	 * Check if animation content authored on the supplied skeleton may be played on this skeleton.
@@ -703,30 +723,30 @@ public:
 	 * retargeting or other fixup.
 	 * The editor can accept every skeleton when it allows incompatible selection.
 	 */
-	ENGINE_API bool IsCompatibleForEditor(const USkeleton* InSkeleton) const;
+	UE_API bool IsCompatibleForEditor(const USkeleton* InSkeleton) const;
 
 	/** Compatibility by the skeletons' own data alone: the same asset, or either skeleton lists the other among its compatible skeletons. */
-	ENGINE_API bool IsCompatibleForRuntime(const USkeleton* InSkeleton) const;
+	UE_API bool IsCompatibleForRuntime(const USkeleton* InSkeleton) const;
 
 	/**
 	 * Check if this skeleton is compatible with a given other asset, if that is a skeleton.
 	 * The editor can accept every asset when it allows incompatible selection.
 	 */
-	ENGINE_API bool IsCompatibleForEditor(const FAssetData& AssetData, const TCHAR* InTag = TEXT("Skeleton")) const;
+	UE_API bool IsCompatibleForEditor(const FAssetData& AssetData, const TCHAR* InTag = TEXT("Skeleton")) const;
 
 	/**
 	 * Check if this skeleton is compatible with another skeleton asset that is identified by the string returned by AssetData(SkeletonPtr).GetExportTextName().
 	 */
-	ENGINE_API bool IsCompatibleForEditor(const FString& SkeletonAssetString) const;
+	UE_API bool IsCompatibleForEditor(const FString& SkeletonAssetString) const;
 
 	/** Wrapper for !IsCompatibleForEditor, used as a convenience function for binding to FOnShouldFilterAsset in asset pickers. */
-	ENGINE_API bool ShouldFilterAsset(const FAssetData& InAssetData, const TCHAR* InTag = TEXT("Skeleton")) const;
+	UE_API bool ShouldFilterAsset(const FAssetData& InAssetData, const TCHAR* InTag = TEXT("Skeleton")) const;
 	
 	/** Get all skeleton assets that are compatible with this skeleton (not just the internal list, but also reciprocally and implicitly compatible skeletons) */
-	ENGINE_API void GetCompatibleSkeletonAssets(TArray<FAssetData>& OutAssets) const;
+	UE_API void GetCompatibleSkeletonAssets(TArray<FAssetData>& OutAssets) const;
 
 	/** Get compatible assets given the asset's class and skeleton tag.*/
-	ENGINE_API void GetCompatibleAssets(UClass* AssetClass, const TCHAR* InTag, TArray<FAssetData>& OutAssets) const;
+	UE_API void GetCompatibleAssets(UClass* AssetClass, const TCHAR* InTag, TArray<FAssetData>& OutAssets) const;
 #endif
 
 	DECLARE_EVENT(USkeleton, FSmartNamesChangedEvent);
@@ -736,18 +756,18 @@ public:
 	 * Global compatibility delegate, used to override skeleton compatibility. If this returns true, no additional
 	 * compatibility checks are made.
 	 */
-	ENGINE_API static FAreAllSkeletonsCompatible AreAllSkeletonsCompatibleDelegate;
+	UE_API static FAreAllSkeletonsCompatible AreAllSkeletonsCompatibleDelegate;
 #endif
 
 public:
 	UFUNCTION(BlueprintCallable, Category=Skeleton)
-	ENGINE_API void AddCompatibleSkeleton(const USkeleton* SourceSkeleton);
+	UE_API void AddCompatibleSkeleton(const USkeleton* SourceSkeleton);
 
 	UFUNCTION(BlueprintCallable, Category = Skeleton, DisplayName = "AddCompatibleSkeleton")
-	ENGINE_API void AddCompatibleSkeletonSoft(const TSoftObjectPtr<USkeleton>& SourceSkeleton);
+	UE_API void AddCompatibleSkeletonSoft(const TSoftObjectPtr<USkeleton>& SourceSkeleton);
 
-	ENGINE_API void RemoveCompatibleSkeleton(const USkeleton* SourceSkeleton);
-	ENGINE_API void RemoveCompatibleSkeleton(const TSoftObjectPtr<USkeleton>& SourceSkeleton);
+	UE_API void RemoveCompatibleSkeleton(const USkeleton* SourceSkeleton);
+	UE_API void RemoveCompatibleSkeleton(const TSoftObjectPtr<USkeleton>& SourceSkeleton);
 
 	/** 
 	 * Indexing naming convention
@@ -771,16 +791,16 @@ public:
 	 * 
 	 * @return				true if animation set can play on supplied SkinnedAsset, false if not.
 	 */
-	ENGINE_API bool IsCompatibleMesh(const USkinnedAsset* InSkinnedAsset, bool bDoParentChainCheck=true) const;
+	UE_API bool IsCompatibleMesh(const USkinnedAsset* InSkinnedAsset, bool bDoParentChainCheck=true) const;
 
 	/** Clears all cache data **/
-	ENGINE_API void ClearCacheData();
+	UE_API void ClearCacheData();
 
 	/**
 	 * Find a mesh linkup table (mapping of skeleton bone tree indices to refpose indices) for a particular SkinnedAsset
 	 * If one does not already exist, create it now.
 	 */
-	ENGINE_API const FSkeletonToMeshLinkup& FindOrAddMeshLinkupData(const USkinnedAsset* InSkinnedAsset);
+	UE_API const FSkeletonToMeshLinkup& FindOrAddMeshLinkupData(const USkinnedAsset* InSkinnedAsset);
 
 	/**
 	 * Adds a new Mesh Linkup Table to the map  for a particular SkinnedAsset
@@ -788,7 +808,7 @@ public:
 	 * @param	InSkinnedAsset	: SkinnedAsset to build look up for
 	 * @return	Const ref to the added FSkeletonToMeshLinkup unique ptr
 	 */
-	ENGINE_API const FSkeletonToMeshLinkup& AddMeshLinkupData(const USkinnedAsset* InSkinnedAsset);
+	UE_API const FSkeletonToMeshLinkup& AddMeshLinkupData(const USkinnedAsset* InSkinnedAsset);
 
 	/** 
 	 * Merge Bones (RequiredBones from InSkinnedAsset) to BoneTrees if not exists
@@ -802,7 +822,7 @@ public:
 	 * 
 	 * @return true if success
 	 */
-	ENGINE_API bool MergeBonesToBoneTree(const USkinnedAsset* InSkinnedAsset, const TArray<int32> &RequiredRefBones, bool bShowProgress = true);
+	UE_API bool MergeBonesToBoneTree(const USkinnedAsset* InSkinnedAsset, const TArray<int32> &RequiredRefBones, bool bShowProgress = true);
 
 	/** 
 	 * Merge all Bones to BoneTrees if not exists
@@ -814,7 +834,7 @@ public:
 	 * 
 	 * @return true if success
 	 */
-	ENGINE_API bool MergeAllBonesToBoneTree(const USkinnedAsset* InSkinnedAsset, bool bShowProgress = true);
+	UE_API bool MergeAllBonesToBoneTree(const USkinnedAsset* InSkinnedAsset, bool bShowProgress = true);
 
 	/** 
 	 * Merge has failed, then Recreate BoneTree
@@ -825,7 +845,7 @@ public:
 	 * 
 	 * @return true if success
 	 */
-	ENGINE_API bool RecreateBoneTree(USkinnedAsset* InSkinnedAsset);
+	UE_API bool RecreateBoneTree(USkinnedAsset* InSkinnedAsset);
 
 	
 	/**
@@ -833,7 +853,7 @@ public:
 	 * @param	RetargetSource	The name of the retarget source to find
 	 * @return the transforms for the retarget source reference pose. If the retarget source is not found, this returns the skeleton's reference pose.
 	 */
-	ENGINE_API const TArray<FTransform>& GetRefLocalPoses( FName RetargetSource = NAME_None ) const;
+	UE_API const TArray<FTransform>& GetRefLocalPoses( FName RetargetSource = NAME_None ) const;
 
 #if WITH_EDITORONLY_DATA
 	/**
@@ -841,13 +861,13 @@ public:
 	 * @param	InSkinnedAsset	The skinned asset mesh to find a source for
 	 * @return NAME_None if a retarget source was not found, or a valid name if it was
 	 */
-	ENGINE_API FName GetRetargetSourceForMesh(USkinnedAsset* InSkinnedAsset) const;
+	UE_API FName GetRetargetSourceForMesh(USkinnedAsset* InSkinnedAsset) const;
 
 	/**
 	 * Get all the retarget source names for this skeleton.
 	 * @param	OutRetargetSources	The retarget source names array to be filled
 	 */
-	ENGINE_API void GetRetargetSources(TArray<FName>& OutRetargetSources) const;
+	UE_API void GetRetargetSources(TArray<FName>& OutRetargetSources) const;
 #endif
 
 	/** 
@@ -856,7 +876,7 @@ public:
 	 * @param	InRefBoneIdx	Reference Bone Index to look for - index of USkinnedAsset.RefSkeleton
 	 * @return	Index of BoneTree Index
 	 */
-	ENGINE_API int32 GetSkeletonBoneIndexFromMeshBoneIndex(const USkinnedAsset* InSkinnedAsset, const int32 MeshBoneIndex);
+	UE_API int32 GetSkeletonBoneIndexFromMeshBoneIndex(const USkinnedAsset* InSkinnedAsset, const int32 MeshBoneIndex);
 
 	/** 
 	 * Get Reference Bone Index from Bone Tree Index
@@ -864,7 +884,7 @@ public:
 	 * @param	InBoneTreeIdx	Bone Tree Index to look for - index of USkeleton.BoneTree
 	 * @return	Index of BoneTree Index
 	 */
-	ENGINE_API int32 GetMeshBoneIndexFromSkeletonBoneIndex(const USkinnedAsset* InSkinnedAsset, const int32 SkeletonBoneIndex);
+	UE_API int32 GetMeshBoneIndexFromSkeletonBoneIndex(const USkinnedAsset* InSkinnedAsset, const int32 SkeletonBoneIndex);
 
 	EBoneTranslationRetargetingMode::Type GetBoneTranslationRetargetingMode(const int32 BoneTreeIdx, bool bDisableRetargeting = false) const
 	{
@@ -880,7 +900,7 @@ public:
 	 *
 	 * @param	InSkinnedAsset	: SkinnedAsset to build look up for
 	 */
-	ENGINE_API void RebuildLinkup(const USkinnedAsset* InSkinnedAsset);
+	UE_API void RebuildLinkup(const USkinnedAsset* InSkinnedAsset);
 
 	/**
 	 * Remove Link up cache for the SkelMesh
@@ -889,18 +909,18 @@ public:
 	 */
 	void RemoveLinkup(const USkinnedAsset* InSkinnedAsset);
 
-	ENGINE_API void SetBoneTranslationRetargetingMode(const int32 BoneIndex, EBoneTranslationRetargetingMode::Type NewRetargetingMode, bool bChildrenToo=false);
+	UE_API void SetBoneTranslationRetargetingMode(const int32 BoneIndex, EBoneTranslationRetargetingMode::Type NewRetargetingMode, bool bChildrenToo=false);
 
 	/**
 	 * Ensure the BoneTree has one entry per raw bone of the reference skeleton, adding default initialized nodes for the missing ones.
 	 */
-	ENGINE_API void EnsureBoneTreeMatchesReferenceSkeleton();
+	UE_API void EnsureBoneTreeMatchesReferenceSkeleton();
 
 	virtual bool IsPostLoadThreadSafe() const override;
-	ENGINE_API virtual void PostLoad() override;
-	ENGINE_API virtual void PostDuplicate(bool bDuplicateForPIE) override;
-	ENGINE_API virtual void PostInitProperties() override;
-	ENGINE_API virtual void Serialize(FArchive& Ar) override;
+	UE_API virtual void PostLoad() override;
+	UE_API virtual void PostDuplicate(bool bDuplicateForPIE) override;
+	UE_API virtual void PostInitProperties() override;
+	UE_API virtual void Serialize(FArchive& Ar) override;
 
 	/** 
 	 * Create RefLocalPoses from InSkinnedAsset. Note InSkinnedAsset cannot be null and this function will assert if it is.
@@ -911,7 +931,7 @@ public:
 	 *
 	 * @return true if successful. false if InSkinnedAsset wasn't compatible with the bone hierarchy
 	 */
-	ENGINE_API void UpdateReferencePoseFromMesh(const USkinnedAsset* InSkinnedAsset);
+	UE_API void UpdateReferencePoseFromMesh(const USkinnedAsset* InSkinnedAsset);
 
 #if WITH_EDITORONLY_DATA
 	/**
@@ -919,7 +939,7 @@ public:
 	 *
 	 * @param Name	Name of pose to update
 	 */
-	ENGINE_API void UpdateRetargetSource( const FName InName );
+	UE_API void UpdateRetargetSource( const FName InName );
 #endif
 protected:
 	/** 
@@ -967,65 +987,68 @@ protected:
 	FOnReferenceSkeletonChangedMulticaster OnReferenceSkeletonChanged;
 
 	/** Call this when the skeleton has changed to fix dependent assets */
-	ENGINE_API void HandleSkeletonHierarchyChange(bool bShowProgress = true);
+	UE_API void HandleSkeletonHierarchyChange(bool bShowProgress = true);
 
 	/** Call this when the reference skeleton has changed to fix dependent assets */
-	ENGINE_API void HandleReferenceSkeletonChange() const;
+	UE_API void HandleReferenceSkeletonChange() const;
 
 public:
 	typedef FOnSkeletonHierarchyChangedMulticaster::FDelegate FOnSkeletonHierarchyChanged;
 	typedef FOnReferenceSkeletonChangedMulticaster::FDelegate FOnReferenceSkeletonChanged;
 
 	/** Registers a delegate to be called after the skeleton hierarchy has changed */
-	ENGINE_API void RegisterOnSkeletonHierarchyChanged(const FOnSkeletonHierarchyChanged& Delegate);
-	ENGINE_API void UnregisterOnSkeletonHierarchyChanged(FDelegateUserObject Unregister);
+	UE_API void RegisterOnSkeletonHierarchyChanged(const FOnSkeletonHierarchyChanged& Delegate);
+	UE_API void UnregisterOnSkeletonHierarchyChanged(FDelegateUserObject Unregister);
 
 	/** Registers a delegate to be called after the reference skeleton has changed */
-	ENGINE_API void RegisterOnReferenceSkeletonChanged(const FOnReferenceSkeletonChanged& Delegate);
-	ENGINE_API void UnregisterOnReferenceSkeletonChanged(FDelegateUserObject Unregister);
+	UE_API void RegisterOnReferenceSkeletonChanged(const FOnReferenceSkeletonChanged& Delegate);
+	UE_API void UnregisterOnReferenceSkeletonChanged(FDelegateUserObject Unregister);
 
 	/** Removes the supplied bones from the skeleton */
-	ENGINE_API void RemoveBonesFromSkeleton(const TArray<FName>& BonesToRemove, bool bRemoveChildBones);
+	UE_API void RemoveBonesFromSkeleton(const TArray<FName>& BonesToRemove, bool bRemoveChildBones);
 
 	// Asset registry information for animation notifies
-	ENGINE_API static const FName AnimNotifyTag;
-	ENGINE_API static const FString AnimNotifyTagDelimiter;
+	UE_API static const FName AnimNotifyTag;
+	UE_API static const FString AnimNotifyTagDelimiter;
 
 	// Asset registry information for animation sync markers
-	ENGINE_API static const FName AnimSyncMarkerTag;
-	ENGINE_API static const FString AnimSyncMarkerTagDelimiter;
+	UE_API static const FName AnimSyncMarkerTag;
+	UE_API static const FString AnimSyncMarkerTagDelimiter;
 	
 	// Asset registry information for animation curves
-	ENGINE_API static const FName CurveNameTag;
-	ENGINE_API static const FString CurveTagDelimiter;
+	UE_API static const FName CurveNameTag;
+	UE_API static const FString CurveTagDelimiter;
 
 	// Asset registry information for animation attributes
-	ENGINE_API static const FName AttributeTag;
+	UE_API static const FName AttributeTag;
 
 	// Asset registry information for compatible skeletons
-	ENGINE_API static const FName CompatibleSkeletonsNameTag;
-	ENGINE_API static const FString CompatibleSkeletonsTagDelimiter;
+	UE_API static const FName CompatibleSkeletonsNameTag;
+	UE_API static const FString CompatibleSkeletonsTagDelimiter;
 
 #endif
 
 public:
-	ENGINE_API USkeletalMeshSocket* FindSocketAndIndex(FName InSocketName, int32& OutIndex) const;
-	ENGINE_API USkeletalMeshSocket* FindSocket(FName InSocketName) const;
+	UE_API USkeletalMeshSocket* FindSocketAndIndex(FName InSocketName, int32& OutIndex) const;
+	UE_API USkeletalMeshSocket* FindSocket(FName InSocketName) const;
 
 private:
 	/** Regenerate new Guid */
 	void RegenerateGuid();
 	void RegenerateVirtualBoneGuid();
 
+	/** Updates what depends on ReferenceSkeleton. Call it after each rebuild of ReferenceSkeleton. */
+	void HandleReferenceSkeletonRebuilt() const;
+
 	// Handle skeletons being reloaded via the content browser
 	static void HandlePackageReloaded(const EPackageReloadPhase InPackageReloadPhase, FPackageReloadedEvent* InPackageReloadedEvent);
 
 public:
 	//~ Begin IInterface_AssetUserData Interface
-	ENGINE_API virtual void AddAssetUserData(UAssetUserData* InUserData) override;
-	ENGINE_API virtual void RemoveUserDataOfClass(TSubclassOf<UAssetUserData> InUserDataClass) override;
-	ENGINE_API virtual UAssetUserData* GetAssetUserDataOfClass(TSubclassOf<UAssetUserData> InUserDataClass) override;
-	ENGINE_API virtual const TArray<UAssetUserData*>* GetAssetUserDataArray() const override;
+	UE_API virtual void AddAssetUserData(UAssetUserData* InUserData) override;
+	UE_API virtual void RemoveUserDataOfClass(TSubclassOf<UAssetUserData> InUserDataClass) override;
+	UE_API virtual UAssetUserData* GetAssetUserDataOfClass(TSubclassOf<UAssetUserData> InUserDataClass) override;
+	UE_API virtual const TArray<UAssetUserData*>* GetAssetUserDataArray() const override;
 	//~ End IInterface_AssetUserData Interface
 protected:
 	/** Array of user data stored with the asset */
@@ -1038,8 +1061,9 @@ protected:
 	TArray<TObjectPtr<UAssetUserData>> AssetUserDataEditorOnly;
 #endif
 
-	friend FReferenceSkeleton;
 	friend struct FReferenceSkeletonModifier;
 	friend class FEditableSkeleton;
 };
+
+#undef UE_API
 

@@ -11,7 +11,7 @@
 #include "Widgets/Views/STableViewBase.h"
 #include "Widgets/Views/STableRow.h"
 #include "Widgets/Views/STreeView.h"
-#include "VisualizerEvents.h"
+#include "ProfileVisualizerEvents.h"
 
 #define UE_API PROFILEVISUALIZER_API
 

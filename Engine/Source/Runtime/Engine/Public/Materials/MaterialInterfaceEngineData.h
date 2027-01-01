@@ -20,8 +20,6 @@ class UPhysicalMaterial;
 class UPhysicalMaterialMask;
 class URuntimeVirtualTexture;
 class USparseVolumeTexture;
-class USpecularProfile;
-class USubsurfaceProfile;
 class UTextureCollection;
 class UToonProfile;
 struct FMaterialCachedTexturesSamplingInfo;
@@ -52,7 +50,7 @@ struct FDefaultToonProfileEntry
 
 /**
  * Engine-layer partial for UMaterialInterface: post-process blendable interface, physical material accessors,
- * profile accessors, and Engine-type material parameter getters.
+ * toon and neural profiles, and Engine-type material parameter getters.
  */
 UPARTIAL(UMaterialInterface)
 struct FMaterialInterfaceEngineData : public IBlendableInterface
@@ -64,20 +62,6 @@ struct FMaterialInterfaceEngineData : public IBlendableInterface
 
 	/** Tells the editor's object cache the material is going away. Called by the partial lifecycle, also from modules with material subclasses. */
 	UE_API void BeginDestroy();
-
-	/** SubsurfaceProfile, for Screen Space Subsurface Scattering.. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Material, meta = (DisplayName = "Subsurface Profile"))
-	TObjectPtr<class USubsurfaceProfile> SubsurfaceProfile;
-
-	/** Subsurface Profiles. For internal usage, not editable/visible.
-	 * For Substrate, there can be many in a material similarly to SpecularProfile (even though only one can be specified per pixel due to the post processing)
-	 */
-	UPROPERTY()
-	TArray<TObjectPtr<class USubsurfaceProfile>> SubsurfaceProfiles;
-
-	/** Specular Profile. For internal usage, not editable/visible */
-	UPROPERTY()
-	TArray<TObjectPtr<class USpecularProfile>> SpecularProfiles;
 
 	/** Toon Profile. For internal usage, not editable/visible */
 	UPROPERTY()
@@ -111,15 +95,6 @@ struct FMaterialInterfaceEngineData : public IBlendableInterface
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Physics|Material")
 	UE_API virtual UPhysicalMaterial* GetPhysicalMaterialFromMap(int32 Index) const;
-
-	UE_API virtual USubsurfaceProfile* GetSubsurfaceProfile_Internal() const;
-	UE_API virtual USubsurfaceProfile* GetSubsurfaceProfileRoot_Internal() const;
-	UE_API virtual uint32 NumSubsurfaceProfileRoot_Internal() const;
-	UE_API virtual USubsurfaceProfile* GetSubsurfaceProfileRoot_Internal(uint32 Index) const;
-	UE_API virtual USubsurfaceProfile* GetSubsurfaceProfileOverride_Internal() const;
-	UE_API virtual uint32 NumSpecularProfile_Internal() const;
-	UE_API virtual USpecularProfile* GetSpecularProfile_Internal(uint32 Index) const;
-	UE_API virtual USpecularProfile* GetSpecularProfileOverride_Internal() const;
 
 	UE_API virtual uint32 NumToonProfile_Internal() const;
 	UE_API virtual UToonProfile* GetToonProfile_Internal(uint32 Index) const; // This could be deprecated in favor of GetToonProfileEntry_Internal.

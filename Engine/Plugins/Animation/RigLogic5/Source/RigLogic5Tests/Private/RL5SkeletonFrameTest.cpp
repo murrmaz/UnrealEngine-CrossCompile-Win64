@@ -43,6 +43,7 @@
 #include "Misc/UObjectToken.h"
 #include "Modules/ModuleManager.h"
 #include "ReferenceSkeleton.h"
+#include "SkeletalMeshEngineData.h"
 #include "UObject/Package.h"
 #include "UObject/StrongObjectPtr.h"
 #include "UObject/UObjectGlobals.h"
@@ -247,7 +248,7 @@ namespace UE::RL5Module::SkeletonFrameTests
 				}
 			}
 			Mesh.Reset(NewObject<USkeletalMesh>(GetTransientPackage(), NAME_None, RF_Transient));
-			Mesh->SetSkeleton(Skeleton.Get());
+			Mesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton.Get());
 			Mesh->SetRefSkeleton(Skeleton->GetReferenceSkeleton());
 
 			Asset.Reset(NewObject<UDNA3Asset>(GetTransientPackage(), NAME_None, RF_Transient));

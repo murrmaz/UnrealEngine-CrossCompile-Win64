@@ -9,6 +9,7 @@
 #include "Engine/AssetManager.h"
 #include "Engine/SkeletalMesh.h"
 #include "PhysicsEngine/PhysicsAsset.h"
+#include "SkeletalMeshEngineData.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(MetaHumanComponentUE)
 
@@ -60,7 +61,7 @@ void UMetaHumanComponentUE::SetupCustomizableBodyPart(FMetaHumanCustomizableBody
 	TSubclassOf<UControlRig> SkelMeshControlRigClass = nullptr;
 	if (USkeletalMesh* SkeletalMeshAsset = BodyPartSkelMeshComponent->GetSkeletalMeshAsset())
 	{
-		if (TSubclassOf<UAnimInstance> PostProcessAnimBPClass = SkeletalMeshAsset->GetPostProcessAnimBlueprint())
+		if (TSubclassOf<UAnimInstance> PostProcessAnimBPClass = SkeletalMeshAsset->GetPartial<FSkeletalMeshEngineData>().GetPostProcessAnimBlueprint())
 		{
 			if (UAnimInstance* DefaultAnimBP = PostProcessAnimBPClass.GetDefaultObject())
 			{
@@ -93,7 +94,7 @@ void UMetaHumanComponentUE::SetupCustomizableBodyPart(FMetaHumanCustomizableBody
 
 		if (USkeletalMesh* SkeletalMesh = BodyPartSkelMeshComponent->GetSkeletalMeshAsset(); IsValid(SkeletalMesh))
 		{
-			if (!SkeletalMesh->GetPostProcessAnimBlueprint() && !BodyPartSkelMeshComponent->GetAnimInstance())
+			if (!SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetPostProcessAnimBlueprint() && !BodyPartSkelMeshComponent->GetAnimInstance())
 			{
 				// Didn't have a post-processing AnimBP and AnimBP running, use leader-follower pose.
 				SetFollowBody(BodyPartSkelMeshComponent);

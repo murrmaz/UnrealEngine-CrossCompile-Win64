@@ -38,6 +38,7 @@
 #include "HAL/PlatformTime.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/MemStack.h"
+#include "SkeletalMeshEngineData.h"
 #include "UObject/StrongObjectPtr.h"
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UnrealType.h"
@@ -92,7 +93,7 @@ bool FRL5ALocalMeshIsTimedUnderBothRigNodes::RunTest(const FString& Parameters)
 	USkeletalMesh* Mesh = LoadObject<USkeletalMesh>(nullptr, *MeshPath);
 	UAnimSequenceBase* Animation = LoadObject<UAnimSequenceBase>(nullptr, *AnimationPath);
 	UClass* LegacyNode = LoadClass<UAnimGraphNode_Base>(nullptr, TEXT("/Script/RigLogicDeveloper.AnimGraphNode_RigLogic"));
-	if (Mesh == nullptr || Animation == nullptr || LegacyNode == nullptr || Mesh->GetSkeleton() == nullptr || Mesh->GetAssetUserData<UDNA3AssetUserData>() != nullptr)
+	if (Mesh == nullptr || Animation == nullptr || LegacyNode == nullptr || Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() == nullptr || Mesh->GetAssetUserData<UDNA3AssetUserData>() != nullptr)
 	{
 		AddError(TEXT("the mesh, the animation or the legacy graph node does not load, or the mesh already carries DNA3 data"));
 		return false;
@@ -112,7 +113,7 @@ bool FRL5ALocalMeshIsTimedUnderBothRigNodes::RunTest(const FString& Parameters)
 	bool bCompiled = true;
 	for (int32 Node = 0; Node < 3; ++Node)
 	{
-		Blueprints[Node].Reset(MakeBlueprint(*this, Mesh->GetSkeleton(), NodeClasses[Node]));
+		Blueprints[Node].Reset(MakeBlueprint(*this, Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), NodeClasses[Node]));
 		bCompiled = bCompiled && Blueprints[Node].IsValid();
 	}
 

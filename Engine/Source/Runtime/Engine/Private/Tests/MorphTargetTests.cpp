@@ -20,6 +20,7 @@
 #include "Math/Vector2D.h"
 #include "Math/Vector4.h"
 #include "Misc/AutomationTest.h"
+#include "Rendering/MorphTargetBuild.h"
 #include "Rendering/MorphTargetVertexCodec.h"
 #include "Rendering/MorphTargetVertexInfoBuffers.h"
 #include "Rendering/SkeletalMeshLODRenderData.h"
@@ -41,6 +42,8 @@
 #include "Engine/SkinnedAssetCommon.h"
 #include "EngineUtils.h"
 #include "HAL/FileManager.h"
+#include "Interfaces/ITargetPlatform.h"
+#include "Interfaces/ITargetPlatformManagerModule.h"
 #include "MeshDescription.h"
 #include "Misc/Guid.h"
 #include "Misc/PackageName.h"
@@ -54,6 +57,8 @@
 #include "Serialization/MemoryWriter.h"
 #include "Serialization/ObjectAndNameAsStringProxyArchive.h"
 #include "SkeletalMeshAttributes.h"
+#include "SkeletalMeshBuildData.h"
+#include "SkeletalMeshEngineData.h"
 #include "SkinnedAssetCompiler.h"
 #include "UObject/EditorObjectVersion.h"
 #include "UObject/FortniteMainBranchObjectVersion.h"
@@ -146,7 +151,7 @@ namespace UE::MorphTarget::Tests
 
 		USkeletalMesh* Mesh = NewObject<USkeletalMesh>(GetTransientPackage(), NAME_None, RF_Transient | RF_Transactional);
 		Mesh->PreEditChange(nullptr);
-		Mesh->SetSkeleton(Skeleton);
+		Mesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 		Mesh->SetRefSkeleton(RefSkeleton);
 		Mesh->CalculateInvRefMatrices();
 		Mesh->SetMaterials(MoveTemp(Materials));
@@ -319,7 +324,7 @@ bool FMorphTargetCodecGpuCpuRoundTripTest::RunTest(const FString& Parameters)
 	if (bSupportsGpuMorphs)
 	{
 		GpuBuffers.SetEmptyMorphCPUDataOnInitRHI(false);
-		GpuBuffers.InitMorphResourcesStreaming(GMaxRHIShaderPlatform, RenderSections, MorphPtrs, NumVertices, ErrorTolerance);
+		GpuBuffers.InitMorphResourcesStreaming(GMaxRHIShaderPlatform, UE::MorphTargetBuild::GetVertexRanges(RenderSections), MorphPtrs, NumVertices, ErrorTolerance);
 
 		TestTrue(TEXT("GPU morph buffer CPU data is valid"), GpuBuffers.IsMorphCPUDataValid());
 		TestTrue(TEXT("GPU morph buffer ResourceArray retains CPU access"), GpuBuffers.GetAllowCPUAccess());
@@ -338,15 +343,7 @@ bool FMorphTargetCodecGpuCpuRoundTripTest::RunTest(const FString& Parameters)
 		Encode(MorphPtrs[MorphIndex]->Vertices, nullptr, PositionPrecision, TangentPrecision, CpuHeaders, CpuBitstream);
 
 		TArray<FMorphTargetDelta> CpuDecoded;
-		if (!CpuHeaders.IsEmpty() && !CpuBitstream.IsEmpty())
-		{
-			uint64 Token = 0;
-			FMorphTargetDelta IteratedDelta;
-			while (IterativeDecode(Token, CpuHeaders, CpuBitstream, PositionPrecision, TangentPrecision, IteratedDelta))
-			{
-				CpuDecoded.Add(IteratedDelta);
-			}
-		}
+		Decode(CpuHeaders, CpuBitstream, PositionPrecision, TangentPrecision, CpuDecoded);
 
 		if (!TestEqual(TEXT("CPU decoded delta count matches source morph vertex count"), CpuDecoded.Num(), MorphPtrs[MorphIndex]->Vertices.Num()))
 		{
@@ -444,21 +441,15 @@ bool FMorphTargetCodecGpuCpuRoundTripTest::RunTest(const FString& Parameters)
 			TestTrue(TEXT("Short batch PositionDelta within precision"), Decoded.PositionDelta.Equals(SecondShortBatch[ElementIndex].PositionDelta, PositionPrecision * 1.01f));
 		}
 
-		TArray<FMorphTargetDelta> ShortBatchIterated;
-		uint64 ShortBatchToken = 0;
-		FMorphTargetDelta ShortBatchDelta;
-		while (IterativeDecode(ShortBatchToken, Headers, PackedPayload, PositionPrecision, TangentPrecision, ShortBatchDelta))
-		{
-			ShortBatchIterated.Add(ShortBatchDelta);
-		}
-		TestEqual(TEXT("IterativeDecode seeks across dword-padded short batches"), ShortBatchIterated.Num(), FirstShortBatch.Num() + SecondShortBatch.Num());
-		if (ShortBatchIterated.Num() == FirstShortBatch.Num() + SecondShortBatch.Num())
+		TArray<FMorphTargetDelta> ShortBatchDecoded;
+		Decode(Headers, PackedPayload, PositionPrecision, TangentPrecision, ShortBatchDecoded);
+		if (TestEqual(TEXT("Decode seeks across dword-padded short batches"), ShortBatchDecoded.Num(), FirstShortBatch.Num() + SecondShortBatch.Num()))
 		{
 			for (int32 ElementIndex = 0; ElementIndex < SecondShortBatch.Num(); ++ElementIndex)
 			{
-				const FMorphTargetDelta& IteratedDelta = ShortBatchIterated[FirstShortBatch.Num() + ElementIndex];
-				TestEqual(TEXT("Second short batch SourceIdx preserved in IterativeDecode"), IteratedDelta.SourceIdx, SecondShortBatch[ElementIndex].SourceIdx);
-				TestTrue(TEXT("Second short batch PositionDelta within precision in IterativeDecode"), IteratedDelta.PositionDelta.Equals(SecondShortBatch[ElementIndex].PositionDelta, PositionPrecision * 1.01f));
+				const FMorphTargetDelta& Decoded = ShortBatchDecoded[FirstShortBatch.Num() + ElementIndex];
+				TestEqual(TEXT("Second short batch SourceIdx preserved in Decode"), Decoded.SourceIdx, SecondShortBatch[ElementIndex].SourceIdx);
+				TestTrue(TEXT("Second short batch PositionDelta within precision in Decode"), Decoded.PositionDelta.Equals(SecondShortBatch[ElementIndex].PositionDelta, PositionPrecision * 1.01f));
 			}
 		}
 	}
@@ -487,7 +478,7 @@ bool FMorphTargetCodecGpuCpuRoundTripTest::RunTest(const FString& Parameters)
 		{
 			FMorphTargetVertexInfoBuffers Es31CpuBuffers;
 			Es31CpuBuffers.SetEmptyMorphCPUDataOnInitRHI(false);
-			Es31CpuBuffers.InitMorphResourcesStreaming(Es31ShaderPlatform, RenderSections, MorphPtrs, NumVertices, ErrorTolerance);
+			Es31CpuBuffers.InitMorphResourcesStreaming(Es31ShaderPlatform, UE::MorphTargetBuild::GetVertexRanges(RenderSections), MorphPtrs, NumVertices, ErrorTolerance);
 			TestTrue(TEXT("ES3_1 CPU-only morph buffer keeps valid CPU data"), Es31CpuBuffers.IsMorphCPUDataValid());
 			TestTrue(TEXT("ES3_1 CPU-only morph buffer marks ResourceArray for CPU access"), Es31CpuBuffers.GetAllowCPUAccess());
 			TestFalse(TEXT("ES3_1 CPU-only morph buffer creates no RHI resource"), Es31CpuBuffers.IsRHIInitialized());
@@ -516,7 +507,7 @@ bool FMorphTargetCodecGpuCpuRoundTripTest::RunTest(const FString& Parameters)
 			MaskedRecompute.RecomputeTangentsVertexMaskChannel = ESkinVertexColorChannel::Red;
 		}
 
-		TestTrue(TEXT("Vertex-color-masked recompute section preserves morph tangents"), FMorphTargetVertexInfoBuffers::NeedsTangents(true, ESkinVertexColorChannel::Red));
+		TestTrue(TEXT("Vertex-color-masked recompute section preserves morph tangents"), UE::MorphTargetBuild::NeedsTangents(true, ESkinVertexColorChannel::Red));
 
 		if (bSupportsGpuMorphs)
 		{
@@ -530,7 +521,7 @@ bool FMorphTargetCodecGpuCpuRoundTripTest::RunTest(const FString& Parameters)
 
 			FMorphTargetVertexInfoBuffers HybridBuffers;
 			HybridBuffers.SetEmptyMorphCPUDataOnInitRHI(false);
-			HybridBuffers.InitMorphResourcesStreaming(GMaxRHIShaderPlatform, TangentTestSections, HybridMorphPtrs, 128, ErrorTolerance, true);
+			HybridBuffers.InitMorphResourcesStreaming(GMaxRHIShaderPlatform, UE::MorphTargetBuild::GetVertexRanges(TangentTestSections), HybridMorphPtrs, 128, ErrorTolerance, true);
 			if (TestEqual(TEXT("Hybrid Mobile+SM5 morph buffer encoded 2 batches"), HybridBuffers.GetNumBatches(0), 2u))
 			{
 				const TConstArrayView<uint32> HybridData = HybridBuffers.GetDataView();
@@ -556,6 +547,120 @@ bool FMorphTargetCodecGpuCpuRoundTripTest::RunTest(const FString& Parameters)
 
 	return true;
 }
+
+/** Verifies which section vertices keep morph tangents, and which ones the GPU may skip, for each value of r.SkinCache.RecomputeTangents. */
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMorphTargetVertexRangesTest,
+	"System.Engine.SkinnedMesh.MorphTarget.VertexRanges",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::EngineFilter)
+
+bool FMorphTargetVertexRangesTest::RunTest(const FString& Parameters)
+{
+	// No recompute, recompute everywhere, recompute where the vertex color says so, and a color channel without recompute
+	TArray<FSkelMeshRenderSection> Sections;
+	Sections.SetNum(4);
+	for (int32 SectionIndex = 0; SectionIndex < Sections.Num(); ++SectionIndex)
+	{
+		Sections[SectionIndex].BaseVertexIndex = SectionIndex * 10;
+		Sections[SectionIndex].NumVertices = SectionIndex + 1;
+		Sections[SectionIndex].bRecomputeTangent = SectionIndex == 1 || SectionIndex == 2;
+		Sections[SectionIndex].RecomputeTangentsVertexMaskChannel = SectionIndex >= 2 ? ESkinVertexColorChannel::Green : ESkinVertexColorChannel::None;
+	}
+
+	struct FCase
+	{
+		int32 RecomputeTangents;
+		bool bNeedsTangents[4];
+	};
+	const FCase Cases[] = {
+		{ 0, { true, true, true, true } },
+		{ 1, { false, false, true, true } },
+		{ 2, { true, false, true, true } },
+	};
+	const bool bCanSkipTangentsOnGPU[4] = { false, true, false, false };
+
+	// The render thread reads the setting too
+	FlushRenderingCommands();
+	for (const FCase& Case : Cases)
+	{
+		const TGuardValue<int32> RecomputeTangentsGuard(GSkinCacheRecomputeTangents, Case.RecomputeTangents);
+		const TArray<FMorphTargetVertexRange, TInlineAllocator<16>> Ranges = UE::MorphTargetBuild::GetVertexRanges(Sections);
+		if (!TestEqual(TEXT("One range per section"), Ranges.Num(), Sections.Num()))
+		{
+			return false;
+		}
+		for (int32 SectionIndex = 0; SectionIndex < Sections.Num(); ++SectionIndex)
+		{
+			const FString What = FString::Printf(TEXT("r.SkinCache.RecomputeTangents %d, section %d: "), Case.RecomputeTangents, SectionIndex);
+			TestEqual(What + TEXT("first vertex"), Ranges[SectionIndex].FirstVertex, static_cast<uint32>(SectionIndex * 10));
+			TestEqual(What + TEXT("vertex count"), Ranges[SectionIndex].NumVertices, static_cast<uint32>(SectionIndex + 1));
+			TestEqual(What + TEXT("needs tangents"), Ranges[SectionIndex].bNeedsTangents, Case.bNeedsTangents[SectionIndex]);
+			TestEqual(What + TEXT("can skip tangents on the GPU"), Ranges[SectionIndex].bCanSkipTangentsOnGPU, bCanSkipTangentsOnGPU[SectionIndex]);
+		}
+	}
+
+	return true;
+}
+
+#if WITH_EDITOR
+/** Verifies that a cook for Windows packs morphs for its GPU morph shaders, and that a cook for a mobile platform keeps the tangents for the CPU. */
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMorphTargetCookTargetTest,
+	"System.Engine.SkinnedMesh.MorphTarget.CookTarget",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMorphTargetCookTargetTest::RunTest(const FString& Parameters)
+{
+	ITargetPlatformManagerModule* PlatformManager = GetTargetPlatformManager();
+	if (!TestNotNull(TEXT("Target platform manager"), PlatformManager))
+	{
+		return false;
+	}
+
+	if (const ITargetPlatform* Windows = PlatformManager->FindTargetPlatform(TEXT("Windows")))
+	{
+		const EShaderPlatform ShaderPlatform = UE::MorphTargetBuild::GetCookTargetMorphShaderPlatform(*Windows);
+		TestTrue(TEXT("Windows cooks morphs for a shader platform with GPU morphs"), FMorphTargetVertexInfoBuffers::IsPlatformShaderSupported(ShaderPlatform));
+	}
+	else
+	{
+		AddInfo(TEXT("Skipped Windows: the target platform is not available."));
+	}
+
+	if (const ITargetPlatform* Android = PlatformManager->FindTargetPlatform(TEXT("Android")))
+	{
+		TestTrue(TEXT("Android needs morph tangents on the CPU"), UE::MorphTargetBuild::DoesCookTargetRequireCPUMorphTangents(*Android));
+	}
+	else
+	{
+		AddInfo(TEXT("Skipped Android: the target platform is not available."));
+	}
+
+	return true;
+}
+
+/** Verifies that the source file info of an imported morph target tells a generated one from one with a file. */
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMorphTargetImportedSourceFileInfoTest,
+	"System.Engine.SkinnedMesh.MorphTarget.ImportedSourceFileInfo",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMorphTargetImportedSourceFileInfoTest::RunTest(const FString& Parameters)
+{
+	FMorphTargetImportedSourceFileInfo Info;
+	TestFalse(TEXT("A new info is not generated"), Info.IsGeneratedByEngine());
+
+	Info.SetSourceFilename(TEXT("Smile.fbx"));
+	TestFalse(TEXT("An info with a file is not generated"), Info.IsGeneratedByEngine());
+	TestEqual(TEXT("The file"), Info.GetSourceFilename(), FString(TEXT("Smile.fbx")));
+
+	Info.SetGeneratedByEngine(true);
+	TestTrue(TEXT("The info is generated"), Info.IsGeneratedByEngine());
+	TestTrue(TEXT("A generated info has no file"), Info.GetSourceFilename().IsEmpty());
+
+	return true;
+}
+#endif // WITH_EDITOR
 
 /**
  * Verifies that negative morph weights swap Min/Max contributions in CalculateMorphDeltaBoundsIncludingExternalMorphs
@@ -592,7 +697,7 @@ bool FMorphTargetNegativeWeightBoundsTest::RunTest(const FString& Parameters)
 	const FMorphTargetLODModel* MorphPtrs[2] = { &PositiveMorph, &NegativeMorph };
 	FMorphTargetVertexInfoBuffers Buffers;
 	Buffers.SetEmptyMorphCPUDataOnInitRHI(false);
-	Buffers.InitMorphResourcesStreaming(GMaxRHIShaderPlatform, Sections, MorphPtrs, 4, 20.0f);
+	Buffers.InitMorphResourcesStreaming(GMaxRHIShaderPlatform, UE::MorphTargetBuild::GetVertexRanges(Sections), MorphPtrs, 4, 20.0f);
 
 	const float Weights[] = { 2.0f, -2.0f };
 	const FExternalMorphSets NoExternalSets;
@@ -727,7 +832,7 @@ bool FMorphTargetDdcAndCpuSkinningCharacterizationTest::RunTest(const FString& P
 
 	{
 		FMeshDescription ExtractedLod0Description;
-		ImportedModel->LODModels[0].GetMeshDescription(Mesh, 0, ExtractedLod0Description);
+		Mesh->GetPartial<FSkeletalMeshBuildData>().GetMeshDescriptionFromLODModel(0, ExtractedLod0Description);
 		FSkeletalMeshConstAttributes ExtractedAttributes(ExtractedLod0Description);
 		TestTrue(TEXT("GetMeshDescription reconstructed Smile attribute from LODModel"), ExtractedAttributes.HasMorphTargetPositionsAttribute(FName("Smile")));
 		TestTrue(TEXT("GetMeshDescription reconstructed Blink attribute from LODModel"), ExtractedAttributes.HasMorphTargetPositionsAttribute(FName("Blink")));
@@ -821,7 +926,7 @@ bool FMorphTargetDdcAndCpuSkinningCharacterizationTest::RunTest(const FString& P
 		TestTrue(TEXT("Section 1 vertex deformed by negative-weighted Blink morph"), bFoundNegativeBlinkDisplacement);
 	}
 
-	TestTrue(TEXT("RenameMorphTarget succeeds across LODs"), Mesh->RenameMorphTarget(FName("Smile"), FName("Grin")));
+	TestTrue(TEXT("RenameMorphTarget succeeds across LODs"), Mesh->GetPartial<FSkeletalMeshBuildData>().RenameMorphTarget(FName("Smile"), FName("Grin")));
 	FSkinnedAssetCompilingManager::Get().FinishCompilation({ Mesh });
 	TestEqual(TEXT("Old Smile index is INDEX_NONE"), Mesh->FindMorphTargetIndex(FName("Smile")), INDEX_NONE);
 	const int32 GrinIndex = Mesh->FindMorphTargetIndex(FName("Grin"));
@@ -834,7 +939,7 @@ bool FMorphTargetDdcAndCpuSkinningCharacterizationTest::RunTest(const FString& P
 	}
 
 	const FName MorphsToRemove[] = { FName("Blink") };
-	TestTrue(TEXT("RemoveMorphTargets succeeds"), Mesh->RemoveMorphTargets(MorphsToRemove, true));
+	TestTrue(TEXT("RemoveMorphTargets succeeds"), Mesh->GetPartial<FSkeletalMeshBuildData>().RemoveMorphTargets(MorphsToRemove, true));
 	FSkinnedAssetCompilingManager::Get().FinishCompilation({ Mesh });
 	TestEqual(TEXT("1 morph target remains after removing Blink"), Mesh->GetNumMorphTargets(), 1);
 	TestEqual(TEXT("GetMorphTargetNames count matches"), Mesh->GetMorphTargetNames().Num(), 1);
@@ -859,7 +964,7 @@ bool FMorphTargetDdcAndCpuSkinningCharacterizationTest::RunTest(const FString& P
 }
 
 /**
- * Verifies FMorphTargetLODModel::PopulateDeltas (sorting, section attribution, stale-section reset)
+ * Verifies UE::MorphTargetBuild::PopulateDeltas (sorting, section attribution, stale-section reset)
  * and FAnimationRuntime::AppendActiveMorphTargets curve weight evaluation.
  */
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
@@ -891,7 +996,7 @@ bool FMorphTargetPopulateDeltasAndCurveEvalTest::RunTest(const FString& Paramete
 		{ FVector3f::ZeroVector, FVector3f::ZeroVector, 1u },
 		{ FVector3f(2.0f, 0.0f, 0.0f), FVector3f::ZeroVector, 4u },
 	};
-	LodModel.PopulateDeltas(UnsortedDeltas, Sections, false, true);
+	UE::MorphTargetBuild::PopulateDeltas(LodModel, UnsortedDeltas, Sections, false, true);
 
 	TestEqual(TEXT("Threshold filtered out zero delta"), LodModel.Vertices.Num(), 2);
 	TestEqual(TEXT("NumVertices matches filtered delta count"), LodModel.NumVertices, 2);
@@ -908,7 +1013,7 @@ bool FMorphTargetPopulateDeltasAndCurveEvalTest::RunTest(const FString& Paramete
 	}
 
 	// Self-aliasing: repopulating from a view into LodModel.Vertices must remain valid and preserve NumBaseMeshVerts.
-	LodModel.PopulateDeltas(LodModel.Vertices, Sections, false, false);
+	UE::MorphTargetBuild::PopulateDeltas(LodModel, LodModel.Vertices, Sections, false, false);
 	TestEqual(TEXT("Self-aliased PopulateDeltas preserves filtered vertex count"), LodModel.Vertices.Num(), 2);
 	TestEqual(TEXT("Self-aliased PopulateDeltas preserves NumBaseMeshVerts"), LodModel.NumBaseMeshVerts, 3);
 	if (LodModel.Vertices.Num() == 2)
@@ -1133,10 +1238,10 @@ bool FMorphTargetLegacyPackageMigrationAndSaveTest::RunTest(const FString& Param
 	CheckMorphDeltasMatch(TEXT("MigratedBlinkLod0"), ImportedModel->LODModels[0].MorphTargets.Find(FName("Blink")), BlinkLegacyModels[0], true);
 	TestFalse(TEXT("Migrated LOD 1 omits Blink"), ImportedModel->LODModels[1].MorphTargets.Contains(FName("Blink")));
 
-	TestFalse(TEXT("RenameMorphTarget rejects semicolon delimiter"), Mesh->RenameMorphTarget(FName("Smile"), FName("Smile;Left")));
+	TestFalse(TEXT("RenameMorphTarget rejects semicolon delimiter"), Mesh->GetPartial<FSkeletalMeshBuildData>().RenameMorphTarget(FName("Smile"), FName("Smile;Left")));
 	// Verify RenameMorphTarget accepts punctuation previously rejected by UObject::IsValidObjectName.
 	const FName PunctuatedSmileName("Smile.Left:01");
-	TestTrue(TEXT("RenameMorphTarget accepts non-UObject name"), Mesh->RenameMorphTarget(FName("Smile"), PunctuatedSmileName));
+	TestTrue(TEXT("RenameMorphTarget accepts non-UObject name"), Mesh->GetPartial<FSkeletalMeshBuildData>().RenameMorphTarget(FName("Smile"), PunctuatedSmileName));
 	FSkinnedAssetCompilingManager::Get().FinishCompilation({ Mesh });
 	TestEqual(TEXT("Punctuated morph target preserved index 0"), Mesh->FindMorphTargetIndex(PunctuatedSmileName), 0);
 
@@ -1167,7 +1272,7 @@ bool FMorphTargetLegacyPackageMigrationAndSaveTest::RunTest(const FString& Param
 
 	UPackage* SavePkg = CreatePackage(*PackagePath);
 	SavePkg->MarkAsFullyLoaded();
-	USkeleton* Skeleton = Mesh->GetSkeleton();
+	USkeleton* Skeleton = Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	Skeleton->Rename(TEXT("SavedSkeleton"), SavePkg, REN_DontCreateRedirectors | REN_NonTransactional);
 	Skeleton->ClearFlags(RF_Transient);
 	Skeleton->SetFlags(RF_Public);

@@ -34,8 +34,11 @@
 #include "Mesh/InterchangeMeshHelper.h"
 #include "Nodes/InterchangeBaseNodeContainer.h"
 
-#include "Rendering/SkeletalMeshLODImporterData.h"
 #include "StaticMeshAttributes.h"
+
+#if WITH_EDITOR
+#include "Rendering/SkeletalMeshLODImporterData.h"
+#endif	  // WITH_EDITOR
 
 #define LOCTEXT_NAMESPACE "GprimSchemaHandler"
 

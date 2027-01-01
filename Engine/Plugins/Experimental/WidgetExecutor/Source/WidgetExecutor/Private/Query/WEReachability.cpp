@@ -8,6 +8,7 @@
 #include "GenericPlatform/ICursor.h"
 #include "Layout/Clipping.h"
 #include "Layout/Geometry.h"
+#include "Layout/SlateRect.h"
 #include "Layout/WidgetPath.h"
 #include "Math/UnrealMathUtility.h"
 #include "WECommon.h"
@@ -30,6 +31,76 @@ namespace UE::WidgetExecutor::Private
 			return false;
 		}
 		return true;
+	}
+
+	/**
+	 * Whether Point is on Window. Under -RenderOffScreen a native window answers that every point is in it, so the window's
+	 * rectangle is checked too.
+	 */
+	static bool IsPointOnWindow(const FVector2D& Point, const SWindow& Window)
+	{
+		return Window.GetRectInScreen().ContainsPoint(FVector2f(Point)) && Window.IsScreenspaceMouseWithin(FVector2f(Point));
+	}
+
+	/**
+	 * The window Point is on by window order alone, as Slate finds it where the platform reports no window under the
+	 * cursor. Null when it is on none.
+	 */
+	static TSharedPtr<SWindow> FindWindowByWindowOrder(const FVector2D& Point, const TArray<TSharedRef<SWindow>>& Windows)
+	{
+		for (int32 WindowIndex = Windows.Num() - 1; WindowIndex >= 0; --WindowIndex)
+		{
+			const TSharedRef<SWindow>& Window = Windows[WindowIndex];
+			if (!Window->IsVisible() || Window->IsWindowMinimized())
+			{
+				continue;
+			}
+
+			if (const TSharedPtr<SWindow> ChildWindow = FindWindowByWindowOrder(Point, Window->GetChildWindows()))
+			{
+				return ChildWindow;
+			}
+			if (Window->AcceptsInput() && IsPointOnWindow(Point, *Window))
+			{
+				return Window;
+			}
+		}
+		return nullptr;
+	}
+
+	/**
+	 * What brings Widget in front of the window covering it at Point, to end a reason with. Empty when no window covers it, or
+	 * when ActivateWindow would not help: a child window, a popup (eg: a notification) or a topmost window stays in front, and
+	 * while a modal window is open only that one and its children take input.
+	 *
+	 * @param HitWindow  The window Slate finds at Point.
+	 * @param Windows    Interactive top-level windows, from FSlateApplication::GetInteractiveTopLevelWindows.
+	 */
+	static FString DescribeHowToUncover(const SWidget& Widget, const FVector2D& Point, const TSharedRef<SWindow>& HitWindow,
+		const TArray<TSharedRef<SWindow>>& Windows)
+	{
+		const TSharedPtr<SWindow> WidgetWindow = FSlateApplication::Get().FindWidgetWindow(Widget.AsShared());
+		const TSharedPtr<SWindow> FrontWindow = FindWindowByWindowOrder(Point, Windows);
+		if (!WidgetWindow.IsValid() || !FrontWindow.IsValid() || HitWindow == WidgetWindow || FrontWindow == WidgetWindow
+			|| !FrontWindow->IsRegularWindow() || FrontWindow->IsTopmostWindow() || FrontWindow->IsDescendantOf(WidgetWindow))
+		{
+			return FString();
+		}
+
+		TSharedRef<SWindow> RootWindow = WidgetWindow.ToSharedRef();
+		while (const TSharedPtr<SWindow> ParentWindow = RootWindow->GetParentWindow())
+		{
+			RootWindow = ParentWindow.ToSharedRef();
+		}
+
+		// A point past the edge of the widget's own window stays off it in front too.
+		if (!Windows.Contains(RootWindow) || !IsPointOnWindow(Point, *WidgetWindow))
+		{
+			return FString();
+		}
+		return FString::Printf(
+			TEXT(". Window '%s' covers the widget's, '%s': ActivateWindow on the widget brings its window to front, then retry"),
+			*FrontWindow->GetTitle().ToString(), *WidgetWindow->GetTitle().ToString());
 	}
 
 	bool PointReachesWidget(const TSharedRef<SWidget>& Widget, const FVector2D& Point, const TArray<TSharedRef<SWindow>>& Windows, FString* OutReason)
@@ -140,8 +211,9 @@ namespace UE::WidgetExecutor::Private
 					TEXT("-- the widget is not under that point, so it is clipped, culled or scrolled out of view"),
 					Point.X, Point.Y, *DescribeWidget(*Widget), *DescribeWidget(*HitWidget), *WindowTitle)
 				: FString::Printf(
-					TEXT("(%g, %g) belongs to %s in window '%s', not to %s"),
-					Point.X, Point.Y, *DescribeWidget(*HitWidget), *WindowTitle, *DescribeWidget(*Widget));
+					TEXT("(%g, %g) belongs to %s in window '%s', not to %s%s"),
+					Point.X, Point.Y, *DescribeWidget(*HitWidget), *WindowTitle, *DescribeWidget(*Widget),
+					*DescribeHowToUncover(*Widget, Point, PathUnderPoint.GetWindow(), Windows));
 		}
 		return false;
 	}
@@ -175,32 +247,6 @@ namespace UE::WidgetExecutor::Private
 		}
 		AppendCursorWindowHint(*Widget, OutReason);
 		return false;
-	}
-
-	/**
-	 * The window Point is on by window order alone, as Slate finds it where the platform reports no window under the
-	 * cursor. Null when it is on none.
-	 */
-	static TSharedPtr<SWindow> FindWindowByWindowOrder(const FVector2D& Point, const TArray<TSharedRef<SWindow>>& Windows)
-	{
-		for (int32 WindowIndex = Windows.Num() - 1; WindowIndex >= 0; --WindowIndex)
-		{
-			const TSharedRef<SWindow>& Window = Windows[WindowIndex];
-			if (!Window->IsVisible() || Window->IsWindowMinimized())
-			{
-				continue;
-			}
-
-			if (const TSharedPtr<SWindow> ChildWindow = FindWindowByWindowOrder(Point, Window->GetChildWindows()))
-			{
-				return ChildWindow;
-			}
-			if (Window->AcceptsInput() && Window->IsScreenspaceMouseWithin(FVector2f(Point)))
-			{
-				return Window;
-			}
-		}
-		return nullptr;
 	}
 
 	TOptional<FString> CheckCursorWindowForPoint(const FVector2D& Point)
@@ -287,15 +333,15 @@ FWidgetExecutorHitTestResponse UWidgetExecutorSubsystem::HitTest(const FWidgetEx
 		return Response;
 	}
 
-	// A lattice ignores Position, so only a single sample validates it.
+	// A lattice ignores NormalizedPosition, so only a single sample validates it.
 	constexpr int32 MaxGridSide = 16;
 	const int32 Side = FMath::Clamp(Request.Grid, 1, MaxGridSide);
-	if (Side == 1 && !IsNormalizedPoint(Request.Position, TEXT("Position"), Reason))
+	if (Side == 1 && !IsNormalizedPoint(Request.NormalizedPosition, TEXT("NormalizedPosition"), Reason))
 	{
 		Response.ErrorMessage = FText::AsCultureInvariant(Reason);
 		return Response;
 	}
-	const FVector2D DefaultPoint = WidgetScreenPointAt(*Widget, Side == 1 ? Request.Position : FWidgetExecutorNormalizedPoint());
+	const FVector2D DefaultPoint = WidgetScreenPointAt(*Widget, Side == 1 ? Request.NormalizedPosition : FWidgetExecutorNormalizedPoint());
 
 	Response.bSuccess = true;
 	Response.Samples = Side * Side;
@@ -314,8 +360,8 @@ FWidgetExecutorHitTestResponse UWidgetExecutorSubsystem::HitTest(const FWidgetEx
 		for (int32 Column = 0; Column < Side; ++Column)
 		{
 			// A lattice samples cell centers, inset half a cell from each edge.
-			const double SampleX = Side == 1 ? Request.Position.X : (Column + 0.5) / Side;
-			const double SampleY = Side == 1 ? Request.Position.Y : (Row + 0.5) / Side;
+			const double SampleX = Side == 1 ? Request.NormalizedPosition.X : (Column + 0.5) / Side;
+			const double SampleY = Side == 1 ? Request.NormalizedPosition.Y : (Row + 0.5) / Side;
 			const FVector2D Point = WidgetScreenPointAt(*Widget, SampleX, SampleY);
 
 			// Only the first miss is reported, so later ones skip building a reason.

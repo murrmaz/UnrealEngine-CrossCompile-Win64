@@ -5,6 +5,7 @@
 
 #include "Animation/AnimSequence.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "IKRigAssetVisibility.h"
 #include "IKRigEditor.h"
 #include "Kismet/KismetSystemLibrary.h"
@@ -94,7 +95,7 @@ namespace IKRetargetEvaluationPrivate
 		const TArray<FTransform>& InComponentPose)
 	{
 		FAnimPose Pose;
-		const USkeleton* Skeleton = InMesh.GetSkeleton();
+		const USkeleton* Skeleton = InMesh.GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 		if (!Skeleton)
 		{
 			return Pose; // the callers refuse a mesh with no skeleton first
@@ -277,7 +278,7 @@ namespace IKRetargetEvaluationPrivate
 		}
 		for (const USkeletalMesh* Mesh : { OutSourceMesh, OutTargetMesh })
 		{
-			if (!Mesh->GetSkeleton())
+			if (!Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())
 			{
 				RefuseScriptCall(InFunctionName, FString::Printf(TEXT("The skeletal mesh %s has no skeleton, so a pose cannot be made for it."), *Mesh->GetName()));
 				return false;
@@ -558,7 +559,7 @@ FAnimPose UIKRetargetEvaluationSubsystem::SolveIKRig(
 		RefuseScriptCall(FunctionName, FString::Printf(TEXT("IK Rig, '%s' has no skeletal mesh to solve on. Pass one in."), *InIKRig->GetName()));
 		return FAnimPose();
 	}
-	if (!Mesh->GetSkeleton())
+	if (!Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())
 	{
 		RefuseScriptCall(FunctionName, FString::Printf(TEXT("The skeletal mesh %s has no skeleton, so a pose cannot be made for it."), *Mesh->GetName()));
 		return FAnimPose();

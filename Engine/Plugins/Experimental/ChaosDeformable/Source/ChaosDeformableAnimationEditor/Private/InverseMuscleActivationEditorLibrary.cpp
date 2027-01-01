@@ -36,6 +36,7 @@
 #include "ReferenceSkeleton.h"
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
+#include "SkeletalMeshEngineData.h"
 #include "Templates/Function.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(InverseMuscleActivationEditorLibrary)
@@ -90,14 +91,14 @@ namespace UE::Chaos::Deformable::InverseMuscleActivationEditorPrivate
 		}
 
 		USkeletalMesh* const SkeletalMesh = Settings.SkeletalMesh ? Settings.SkeletalMesh.Get() : Skeleton->GetPreviewMesh();
-		if (SkeletalMesh && !SkeletalMesh->GetSkeleton())
+		if (SkeletalMesh && !SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())
 		{
 			OutError = FString::Printf(TEXT("'%s' has no skeleton."), *SkeletalMesh->GetPathName());
 			return false;
 		}
-		UE_CLOGF(SkeletalMesh && SkeletalMesh->GetSkeleton() != Skeleton, LogInverseMuscleActivationEditor, Warning,
+		UE_CLOGF(SkeletalMesh && SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() != Skeleton, LogInverseMuscleActivationEditor, Warning,
 			"Inverse muscle activation: '%ls' uses skeleton '%ls', the sequence uses '%ls'; the pose is retargeted as at runtime.",
-			*SkeletalMesh->GetPathName(), *SkeletalMesh->GetSkeleton()->GetPathName(), *Skeleton->GetPathName());
+			*SkeletalMesh->GetPathName(), *SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()->GetPathName(), *Skeleton->GetPathName());
 		UObject& BoneAsset = SkeletalMesh ? static_cast<UObject&>(*SkeletalMesh) : static_cast<UObject&>(*Skeleton);
 		const int32 NumRequiredBones = SkeletalMesh ? SkeletalMesh->GetRefSkeleton().GetNum() : Skeleton->GetReferenceSkeleton().GetNum();
 

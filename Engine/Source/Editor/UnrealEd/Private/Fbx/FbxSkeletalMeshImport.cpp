@@ -36,6 +36,9 @@
 #include "Rendering/SkeletalMeshModel.h"
 #include "Rendering/SkeletalMeshRenderData.h"
 #include "Rendering/SkeletalMeshLODRenderData.h"
+#include "SkeletalMeshBuildData.h"
+#include "SkeletalMeshEngineData.h"
+#include "SkinnedMeshComponentScopes.h"
 #include "Misc/ScopedSlowTask.h"
 
 #include "ImportUtils/SkeletalMeshImportUtils.h"
@@ -1572,12 +1575,84 @@ bool UnFbx::FFbxImporter::FillSkeletalMeshImportData(TArray<FbxNode*>& NodeArray
 
 bool UnFbx::FFbxImporter::ReplaceSkeletalMeshGeometryImportData(const USkeletalMesh* SkeletalMesh, FSkeletalMeshImportData* ImportData, int32 LodIndex)
 {
-	return FSkeletalMeshImportData::ReplaceSkeletalMeshGeometryImportData(SkeletalMesh, ImportData, LodIndex);
+	FSkeletalMeshModel* ImportedResource = SkeletalMesh->GetImportedModel();
+	check(ImportedResource && ImportedResource->LODModels.IsValidIndex(LodIndex));
+
+	const FSkeletalMeshLODInfo* LodInfo = SkeletalMesh->GetLODInfo(LodIndex);
+	check(LodInfo);
+
+	//Load the original skeletal mesh import data
+	FSkeletalMeshImportData OriginalSkeletalMeshImportData;
+	PRAGMA_DISABLE_DEPRECATION_WARNINGS
+	SkeletalMesh->LoadLODImportedData(LodIndex, OriginalSkeletalMeshImportData);
+	PRAGMA_ENABLE_DEPRECATION_WARNINGS
+
+	//Backup the new geometry and rig to be able to apply the rig to the old geometry
+	FSkeletalMeshImportData NewGeometryAndRigData = *ImportData;
+
+	ImportData->bHasNormals = OriginalSkeletalMeshImportData.bHasNormals;
+	ImportData->bHasTangents = OriginalSkeletalMeshImportData.bHasTangents;
+	ImportData->bHasVertexColors = OriginalSkeletalMeshImportData.bHasVertexColors;
+	ImportData->bHasPolygons = OriginalSkeletalMeshImportData.bHasPolygons;
+	ImportData->NumTexCoords = OriginalSkeletalMeshImportData.NumTexCoords;
+
+	ImportData->Materials.Reset();
+	ImportData->Points.Reset();
+	ImportData->Faces.Reset();
+	ImportData->Wedges.Reset();
+	ImportData->PointToRawMap.Reset();
+	ImportData->MorphTargetNames.Reset();
+	ImportData->MorphTargets.Reset();
+	ImportData->MorphTargetModifiedPoints.Reset();
+	ImportData->MeshInfos.Reset();
+	ImportData->VertexAttributes.Reset();
+	ImportData->VertexAttributeNames.Reset();
+
+	//Material is a special case since we cannot serialize the UMaterialInstance when saving the RawSkeletalMeshBulkData
+	//So it has to be reconstructed.
+	ImportData->MaxMaterialIndex = 0;
+	for (const FSkeletalMaterial& SkeletalMaterial : SkeletalMesh->GetMaterials())
+	{
+		SkeletalMeshImportData::FMaterial NewMaterial;
+		NewMaterial.MaterialImportName = SkeletalMaterial.ImportedMaterialSlotName.ToString();
+		NewMaterial.Material = SkeletalMaterial.MaterialInterface;
+		// Add an entry for each unique material
+		ImportData->MaxMaterialIndex = FMath::Max(ImportData->MaxMaterialIndex, (uint32)(ImportData->Materials.Add(NewMaterial)));
+	}
+
+	ImportData->Points += OriginalSkeletalMeshImportData.Points;
+	ImportData->Faces += OriginalSkeletalMeshImportData.Faces;
+	ImportData->Wedges += OriginalSkeletalMeshImportData.Wedges;
+	ImportData->PointToRawMap += OriginalSkeletalMeshImportData.PointToRawMap;
+	ImportData->MorphTargetNames += OriginalSkeletalMeshImportData.MorphTargetNames;
+	ImportData->MorphTargets += OriginalSkeletalMeshImportData.MorphTargets;
+	ImportData->MorphTargetModifiedPoints += OriginalSkeletalMeshImportData.MorphTargetModifiedPoints;
+	ImportData->MeshInfos += OriginalSkeletalMeshImportData.MeshInfos;
+	ImportData->VertexAttributes += OriginalSkeletalMeshImportData.VertexAttributes;
+	ImportData->VertexAttributeNames += OriginalSkeletalMeshImportData.VertexAttributeNames;
+
+	return ImportData->ApplyRigToGeo(NewGeometryAndRigData);
 }
 
 bool UnFbx::FFbxImporter::ReplaceSkeletalMeshSkinningImportData(const USkeletalMesh* SkeletalMesh, FSkeletalMeshImportData* ImportData, int32 LodIndex)
 {
-	return FSkeletalMeshImportData::ReplaceSkeletalMeshRigImportData(SkeletalMesh, ImportData, LodIndex);
+	FSkeletalMeshModel* ImportedResource = SkeletalMesh->GetImportedModel();
+	check(ImportedResource && ImportedResource->LODModels.IsValidIndex(LodIndex));
+
+	const FSkeletalMeshLODInfo* LodInfo = SkeletalMesh->GetLODInfo(LodIndex);
+	check(LodInfo);
+
+	//Load the original skeletal mesh import data
+	FSkeletalMeshImportData OriginalSkeletalMeshImportData;
+	PRAGMA_DISABLE_DEPRECATION_WARNINGS
+	SkeletalMesh->LoadLODImportedData(LodIndex, OriginalSkeletalMeshImportData);
+	PRAGMA_ENABLE_DEPRECATION_WARNINGS
+
+	ImportData->RefBonesBinary.Reset();
+	ImportData->RefBonesBinary += OriginalSkeletalMeshImportData.RefBonesBinary;
+
+	//Fix the old rig to match the new geometry
+	return ImportData->ApplyRigToGeo(OriginalSkeletalMeshImportData);
 }
 
 bool UnFbx::FFbxImporter::FillSkeletalMeshImportPoints(FSkeletalMeshImportData* OutData, FbxNode* RootNode, FbxNode* Node, FbxShape* FbxShape)
@@ -1833,7 +1908,7 @@ USkeletalMesh* UnFbx::FFbxImporter::ImportSkeletalMesh(FImportSkeletalMeshArgs &
 	}
 	else
 	{
-		ExistingVertexColorData = ExistingSkelMesh->GetVertexColorData();
+		ExistingVertexColorData = ExistingSkelMesh->GetPartial<FSkeletalMeshBuildData>().GetVertexColorData();
 	}
 
 	FSkeletalMeshImportData TempData;
@@ -1985,8 +2060,9 @@ USkeletalMesh* UnFbx::FFbxImporter::ImportSkeletalMesh(FImportSkeletalMeshArgs &
 		SkeletalMesh->SetNumSourceModels(0);
 		SkeletalMesh->GetMaterials().Empty();
 		SkeletalMesh->GetRefSkeleton().Empty();
-		SkeletalMesh->SetSkeleton(nullptr);
-		SkeletalMesh->SetPhysicsAsset(nullptr);
+		FSkeletalMeshEngineData& EngineData = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
+		EngineData.SetSkeleton(nullptr);
+		EngineData.SetPhysicsAsset(nullptr);
 		SkeletalMesh->UnregisterAllMorphTarget();
 
 		SkeletalMesh->ReleaseResources();
@@ -2023,7 +2099,7 @@ USkeletalMesh* UnFbx::FFbxImporter::ImportSkeletalMesh(FImportSkeletalMeshArgs &
 	}
 
 	// process bone influences from import data
-	SkeletalMeshImportUtils::ProcessImportMeshInfluences(*SkelMeshImportDataPtr, SkeletalMesh->GetPathName());
+	SkeletalMeshImportData::ProcessImportMeshInfluences(SkelMeshImportDataPtr->Points.Num(), SkelMeshImportDataPtr->Influences, SkeletalMesh->GetPathName());
 
 	// Clean out all LODs.
 	SkeletalMesh->SetNumSourceModels(0);
@@ -2153,22 +2229,23 @@ USkeletalMesh* UnFbx::FFbxImporter::ImportSkeletalMesh(FImportSkeletalMeshArgs &
 		// Store the current file path and timestamp for re-import purposes
 		UFbxSkeletalMeshImportData* ImportData = UFbxSkeletalMeshImportData::GetImportDataForSkeletalMesh(SkeletalMesh, ImportSkeletalMeshArgs.TemplateImportData);
 
+		UAssetImportData* AssetImportData = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetAssetImportData();
 		if (ExistingSkelMesh)
 		{
 			//In case of a re-import we update only the type we re-import
-			SkeletalMesh->GetAssetImportData()->AddFileName(UFactory::GetCurrentFilename(), ImportOptions->bImportAsSkeletalGeometry ? 1 : ImportOptions->bImportAsSkeletalSkinning ? 2 : 0);
+			AssetImportData->AddFileName(UFactory::GetCurrentFilename(), ImportOptions->bImportAsSkeletalGeometry ? 1 : ImportOptions->bImportAsSkeletalSkinning ? 2 : 0);
 		}
 		else
 		{
 			//When we create a new skeletal mesh asset we create 1 or 3 source files. 1 in case we import all the content, 3 in case we import geo or skinning
 			int32 SourceFileIndex = ImportOptions->bImportAsSkeletalGeometry ? 1 : ImportOptions->bImportAsSkeletalSkinning ? 2 : 0;
 			//Always add the base sourcefile
-			SkeletalMesh->GetAssetImportData()->AddFileName(UFactory::GetCurrentFilename(), 0, NSSkeletalMeshSourceFileLabels::GeoAndSkinningText().ToString());
+			AssetImportData->AddFileName(UFactory::GetCurrentFilename(), 0, NSSkeletalMeshSourceFileLabels::GeoAndSkinningText().ToString());
 			if (SourceFileIndex != 0)
 			{
 				//If the user import geo or skinning, we add both entries to allow reimport of them
-				SkeletalMesh->GetAssetImportData()->AddFileName(UFactory::GetCurrentFilename(), 1, NSSkeletalMeshSourceFileLabels::GeometryText().ToString());
-				SkeletalMesh->GetAssetImportData()->AddFileName(UFactory::GetCurrentFilename(), 2, NSSkeletalMeshSourceFileLabels::SkinningText().ToString());
+				AssetImportData->AddFileName(UFactory::GetCurrentFilename(), 1, NSSkeletalMeshSourceFileLabels::GeometryText().ToString());
+				AssetImportData->AddFileName(UFactory::GetCurrentFilename(), 2, NSSkeletalMeshSourceFileLabels::SkinningText().ToString());
 			}
 		}
 
@@ -2292,16 +2369,17 @@ USkeletalMesh* UnFbx::FFbxImporter::ImportSkeletalMesh(FImportSkeletalMeshArgs &
 
 		EARLY_RETURN_ON_CANCEL(false, CancelCleanup);
 
-		if (SkeletalMesh->GetSkeleton() != Skeleton)
+		FSkeletalMeshEngineData& EngineData = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
+		if (EngineData.GetSkeleton() != Skeleton)
 		{
-			SkeletalMesh->SetSkeleton(Skeleton);
+			EngineData.SetSkeleton(Skeleton);
 			SkeletalMesh->MarkPackageDirty();
 		}
 		// Create PhysicsAsset if requested and if physics asset is null
 		// We create the physic asset after we create the skeleton since we need the skeleton to correctly build it
 		if (ImportOptions->bCreatePhysicsAsset)
 		{
-			if (SkeletalMesh->GetPhysicsAsset() == NULL && CanImportClass(UPhysicsAsset::StaticClass()))
+			if (EngineData.GetPhysicsAsset() == nullptr && CanImportClass(UPhysicsAsset::StaticClass()))
 			{
 				FString ObjectName = FString::Printf(TEXT("%s_PhysicsAsset"), *SkeletalMesh->GetName());
 				UPhysicsAsset * NewPhysicsAsset = CreateAsset<UPhysicsAsset>(ImportSkeletalMeshArgs.InParent->GetName(), ObjectName, true);
@@ -2329,7 +2407,7 @@ USkeletalMesh* UnFbx::FFbxImporter::ImportSkeletalMesh(FImportSkeletalMeshArgs &
 		// if physics asset is selected
 		else if (ImportOptions->PhysicsAsset)
 		{
-			SkeletalMesh->SetPhysicsAsset(ImportOptions->PhysicsAsset);
+			EngineData.SetPhysicsAsset(ImportOptions->PhysicsAsset);
 		}
 	}
 
@@ -2342,7 +2420,7 @@ USkeletalMesh* UnFbx::FFbxImporter::ImportSkeletalMesh(FImportSkeletalMeshArgs &
 	// Import bone metadata to Skeleton
 	for (FbxNode* SkeletonNode : ImportedSkeletonLinkNodes)
 	{
-		ImportNodeCustomProperties(SkeletalMesh->GetSkeleton(), SkeletonNode, true);
+		ImportNodeCustomProperties(SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), SkeletonNode, true);
 	}
 
 	return SkeletalMesh;
@@ -2356,7 +2434,7 @@ void UnFbx::FFbxImporter::UpdateSkeletalMeshImportData(USkeletalMesh *SkeletalMe
 		return;
 	}
 
-	UFbxSkeletalMeshImportData* ImportData = Cast<UFbxSkeletalMeshImportData>(SkeletalMesh->GetAssetImportData());
+	UFbxSkeletalMeshImportData* ImportData = Cast<UFbxSkeletalMeshImportData>(SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetAssetImportData());
 	if (!ImportData && SkeletalMeshImportData)
 	{
 		ImportData = UFbxSkeletalMeshImportData::GetImportDataForSkeletalMesh(SkeletalMesh, SkeletalMeshImportData);
@@ -2514,14 +2592,14 @@ void UnFbx::FFbxImporter::SetupAnimationDataFromMesh(USkeletalMesh* SkeletalMesh
 		return;
 	}
 
-	USkeleton* Skeleton = SkeletalMesh->GetSkeleton();
+	USkeleton* Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 
 	if (Scene->GetSrcObjectCount<FbxAnimStack>() > 0)
 	{
 		if ( ensure ( Skeleton != NULL ) )
 		{
 			TArray<FbxNode*> FBXMeshNodeArray;
-			FbxNode* SkeletonRoot = FindFBXMeshesByBone(SkeletalMesh->GetSkeleton()->GetReferenceSkeleton().GetBoneName(0), true, FBXMeshNodeArray);
+			FbxNode* SkeletonRoot = FindFBXMeshesByBone(Skeleton->GetReferenceSkeleton().GetBoneName(0), true, FBXMeshNodeArray);
 
 			if (SkeletonRoot != nullptr)
 			{
@@ -2578,7 +2656,7 @@ USkeletalMesh* UnFbx::FFbxImporter::ReimportSkeletalMesh(USkeletalMesh* Mesh, UF
 	// support to update rigid animation mesh
 	ImportOptions->bImportRigidMesh = true;
 
-	UFbxSkeletalMeshImportData* SKImportData = Cast<UFbxSkeletalMeshImportData>(Mesh->GetAssetImportData());
+	UFbxSkeletalMeshImportData* SKImportData = Cast<UFbxSkeletalMeshImportData>(Mesh->GetPartial<FSkeletalMeshEngineData>().GetAssetImportData());
 	if (SKImportData)
 	{
 		constexpr int32 LODIndex = 0;
@@ -4523,7 +4601,7 @@ bool UnFbx::FFbxImporter::ImportSkeletalMeshLOD(USkeletalMesh* InSkeletalMesh, U
 	if (DesiredLOD == DestImportedResource->LODModels.Num() ||
 		DesiredLOD == DestImportedResource->LODModels.Num() - 1)
 	{
-		const TArray<USkeletalMeshSocket*>& Sockets = BaseSkeletalMesh->GetMeshOnlySocketList();
+		const TArray<USkeletalMeshSocket*>& Sockets = BaseSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetMeshOnlySocketList();
 
 		for (int32 i = 0; i < Sockets.Num(); i++)
 		{
@@ -4841,7 +4919,7 @@ void UnFbx::FFbxImporter::ImportMorphTargetsInternal( TArray<FbxNode*>& SkelMesh
 		FName CurveName = *ShapeName;
 		if(ImportOptions->bAddCurveMetadataToSkeleton)
 		{
-			if(USkeleton* Skeleton = BaseSkelMesh->GetSkeleton())
+			if(USkeleton* Skeleton = BaseSkelMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())
 			{
 				Skeleton->AddCurveMetaData(CurveName);
 

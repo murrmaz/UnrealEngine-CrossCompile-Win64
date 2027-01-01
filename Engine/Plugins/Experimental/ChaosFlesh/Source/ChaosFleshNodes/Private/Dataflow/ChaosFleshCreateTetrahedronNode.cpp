@@ -27,8 +27,6 @@
 #include "GeometryCollection/GeometryCollectionAlgo.h"
 #include "MeshDescription.h"
 #include "MeshDescriptionToDynamicMesh.h"
-#include "Rendering/SkeletalMeshLODImporterData.h"
-#include "Rendering/SkeletalMeshModel.h"
 #include "SkeletalMeshLODModelToDynamicMesh.h" // MeshModelingBlueprints
 #include "Spatial/FastWinding.h"
 #include "Spatial/MeshAABBTree3.h"

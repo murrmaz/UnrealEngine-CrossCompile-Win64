@@ -20,6 +20,7 @@
 #include "GeometryCollection/TransformCollection.h"
 #include "Materials/MaterialInterface.h"
 #include "Misc/PackageName.h"
+#include "SkeletalMeshEngineData.h"
 #include "UObject/Package.h"
 #include "UObject/UObjectGlobals.h"
 
@@ -398,7 +399,7 @@ namespace UE::ChaosCachingEditor
 				}
 
 				FGeometryCollectionEngineConversion::ConvertCollectionToSkeletalMesh(*Collection, RestCollection->Materials, *SkeletalAssets.SkeletalMesh, *SkeletalAssets.Skeleton);
-				SkeletalAssets.SkeletalMesh->SetSkeleton(SkeletalAssets.Skeleton);
+				SkeletalAssets.SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(SkeletalAssets.Skeleton);
 
 				bSkeletonWasCreated = true;
 			}

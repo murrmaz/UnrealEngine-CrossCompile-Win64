@@ -14,6 +14,7 @@
 #include "Mirroring.h"
 #include "BoneContainer.h"
 #include "MirroringTask.h"
+#include "SkeletalMeshEngineData.h"
 
 namespace UE::UAF
 {
@@ -37,7 +38,7 @@ namespace UE::UAF
 
 		// Maps built without a skeleton give no bone a mirror partner, so they are stale once the mesh loses or regains its skeleton.
 		const USkeletalMesh* ReferencePoseMesh = InReferencePose.SkeletalMesh.Get();
-		const USkeleton* MeshSkeleton = ReferencePoseMesh != nullptr ? ReferencePoseMesh->GetSkeleton() : nullptr;
+		const USkeleton* MeshSkeleton = ReferencePoseMesh != nullptr ? ReferencePoseMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr;
 		const bool bHasNoSkeleton = MeshSkeleton == nullptr || MeshSkeleton != InReferencePose.GetSkeletonAsset();
 		if (bHasNoSkeleton != bBuiltWithoutSkeleton)
 		{

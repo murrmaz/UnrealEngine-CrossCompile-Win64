@@ -236,6 +236,12 @@ namespace Gauntlet
 		void CleanupTest();
 
 		/// <summary>
+		/// Called when the test ended without CleanupTest: it failed to start, or stopping or restarting it threw. Release state that
+		/// all tests in the process share, so it does not affect the next test. Can be called more than once.
+		/// </summary>
+		void ReleaseSharedState() { }
+
+		/// <summary>
 		/// Output all defined commandline information for this test to the gauntlet window and exit test early.
 		/// </summary>
 		void DisplayCommandlineHelp();

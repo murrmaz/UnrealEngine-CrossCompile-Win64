@@ -14,6 +14,7 @@
 #include "ContentSources/IContentSource.h"
 #include "DataStorage/Features.h"
 #include "DataStorage/MapKey.h"
+#include "DragAndDrop/TedsDragDropOp.h"
 #include "Elements/Columns/TypedElementFolderColumns.h"
 #include "Elements/Columns/TypedElementLabelColumns.h"
 #include "Elements/Columns/TypedElementSlateWidgetColumns.h"
@@ -24,6 +25,7 @@
 #include "Framework/Application/SlateApplication.h"
 #include "Framework/Commands/GenericCommands.h"
 #include "Framework/Commands/UICommandList.h"
+#include "Framework/MultiBox/MultiBox.h"
 #include "Framework/MultiBox/MultiBoxBuilder.h"
 #include "HAL/FileManager.h"
 #include "HAL/PlatformProcess.h"
@@ -89,6 +91,7 @@ namespace TedsContentBrowser::Tests
 		Rename,
 		Duplicate,
 		Delete,
+		Move,
 		Copy,
 	};
 
@@ -356,6 +359,16 @@ namespace TedsContentBrowser::Tests
 		virtual TSharedRef<UE::Editor::ContentBrowser::FItemEditResult> BulkDeleteItems(TConstArrayView<RowHandle> InRows) const override
 		{
 			return RunFixtureEdit({ .Kind = EFixtureEditKind::Delete, .Rows = InRows });
+		}
+
+		virtual bool CanMoveItem(RowHandle InRow, RowHandle InTargetLocation, FText* OutError = nullptr) const override
+		{
+			return !!MakeFixtureEdit({ .Kind = EFixtureEditKind::Move, .Rows = MakeArrayView(&InRow, 1), .TargetLocation = InTargetLocation }, OutError);
+		}
+
+		virtual TSharedRef<UE::Editor::ContentBrowser::FItemEditResult> BulkMoveItems(TConstArrayView<RowHandle> InRows, RowHandle InTargetLocation) const override
+		{
+			return RunFixtureEdit({ .Kind = EFixtureEditKind::Move, .Rows = InRows, .TargetLocation = InTargetLocation });
 		}
 
 		virtual bool CanCopyItem(RowHandle InRow, RowHandle InTargetLocation, FText* OutError = nullptr) const override
@@ -1250,6 +1263,23 @@ static void RemoveFixtureFavorites(UE::Editor::DataStorage::ICoreProvider& Stora
 	{
 		Settings->SaveConfig();
 	}
+}
+
+// Registers a factory under SourceName which makes a fixture content source with InitParams. An open bar can make a content source from
+// the factory too, so the factory holds no pointer to the fixture of the test
+static void RegisterFixtureSourceFactory(FName SourceName, UE::Editor::DataStorage::ICoreProvider* Storage,
+	const UE::Editor::ContentBrowser::FTableViewerInitParams& InitParams)
+{
+	IContentBrowserSingleton::Get().RegisterContentSourceFactory(SourceName, IContentBrowserSingleton::FContentSourceFactory::CreateLambda(
+		[Storage, InitParams]() -> TSharedRef<UE::Editor::ContentBrowser::IContentSource>
+		{
+			const TSharedRef<TedsContentBrowser::Tests::FFixtureContentSource> Source = MakeShared<TedsContentBrowser::Tests::FFixtureContentSource>(*Storage);
+			Source->MakeInitParams = [InitParams]()
+			{
+				return InitParams;
+			};
+			return Source;
+		}));
 }
 
 void FNavigableContentViewSpec::Define()
@@ -4503,6 +4533,30 @@ void FNavigableContentViewSpec::Define()
 			TestEqual(TEXT("The extra item before OnItemsChanged"), GetShownRows(*View), TArray<RowHandle>({ Apple, Pear }));
 		});
 
+		It("Gives no path key to a kept extra item whose path key a child item shares once the content source stops giving it", [this]()
+		{
+			const RowHandle Fruits = Fixture->AddFolder(TEXT("Fruits"), Fixture->Root);
+			const RowHandle Apple = Fixture->AddItem(TEXT("Apple"), Fruits);
+			const RowHandle ExtraApple = Fixture->AddItem(TEXT("Apple"), InvalidRowHandle);
+			const TSharedRef<TArray<RowHandle>> FruitsExtraItems = MakeShared<TArray<RowHandle>>(TArray<RowHandle>({ ExtraApple }));
+			Fixture->FindExtraItems = [Fruits, FruitsExtraItems](RowHandle Location)
+			{
+				return Location == Fruits ? *FruitsExtraItems : TArray<RowHandle>();
+			};
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
+			View->NavigateTo(Fruits);
+			UpdateShownRows(*View);
+			FruitsExtraItems->Reset();
+			UpdateShownRows(*View);
+			if (!TestEqualSensitive(TEXT("The view keeps the path key of the extra item until OnItemsChanged"), View->GetItemPathKey(ExtraApple), View->GetItemPathKey(Apple))
+				|| !TestFalse(TEXT("A path key for the child item"), View->GetItemPathKey(Apple).IsEmpty()))
+			{
+				return;
+			}
+			TestEqualStringsSensitive(TEXT("No path key for the extra item, which the view keeps until OnItemsChanged"), View->GetPathKeysToResolve({ ExtraApple }),
+				TArray<FString>({ FString() }));
+		});
+
 		It("Hides an extra item which the query of the content source leaves out", [this]()
 		{
 			const RowHandle Fruits = Fixture->AddFolder(TEXT("Fruits"), Fixture->Root);
@@ -5395,19 +5449,8 @@ void FNavigableContentViewSpec::Define()
 				AskedLocations->Add(Location);
 				return Location == Fruits ? TArray<RowHandle>({ Apricot }) : TArray<RowHandle>();
 			};
-			// The Add menu makes the content source of a palette from the factories of the bar. An open bar can make one too, so the
-			// factory holds no pointer to the fixture of the test
 			const FName SourceName(TEXT("NavigableContentViewTestSource"));
-			IContentBrowserSingleton::Get().RegisterContentSourceFactory(SourceName, IContentBrowserSingleton::FContentSourceFactory::CreateLambda(
-				[TestStorage = Storage, InitParams = Fixture->MakeInitParams()]() -> TSharedRef<UE::Editor::ContentBrowser::IContentSource>
-				{
-					const TSharedRef<TedsContentBrowser::Tests::FFixtureContentSource> Source = MakeShared<TedsContentBrowser::Tests::FFixtureContentSource>(*TestStorage);
-					Source->MakeInitParams = [InitParams]()
-					{
-						return InitParams;
-					};
-					return Source;
-				}));
+			RegisterFixtureSourceFactory(SourceName, Storage, Fixture->MakeInitParams());
 			const TArray<FContentSourcePalette> SavedPalettes = UContentSourcePaletteSettings::Get()->Palettes;
 			ON_SCOPE_EXIT
 			{
@@ -5451,6 +5494,61 @@ void FNavigableContentViewSpec::Define()
 			{
 				TestEqual(TEXT("The name of the first entry, which a hidden entry of the menu editing keeps"), Section->Blocks[0].Name, FName(SearchItems[1].PathKey));
 			}
+		});
+
+		It("Drags the current row of the path of an entry of the Add menu", [this]()
+		{
+			using namespace TedsContentBrowser::Private::Palettes;
+			const RowHandle Fruits = Fixture->AddFolder(TEXT("Fruits"), Fixture->Root);
+			const RowHandle Apple = Fixture->AddItem(TEXT("Apple"), Fruits);
+			const FName SourceName(TEXT("NavigableContentViewTestSource"));
+			RegisterFixtureSourceFactory(SourceName, Storage, Fixture->MakeInitParams());
+			const TArray<FContentSourcePalette> SavedPalettes = UContentSourcePaletteSettings::Get()->Palettes;
+			ON_SCOPE_EXIT
+			{
+				UContentSourcePaletteSettings::Get()->Palettes = SavedPalettes;
+				UContentSourcePaletteSettings::Get()->SaveConfig();
+				SyncWithSettings();
+				IContentBrowserSingleton::Get().UnregisterContentSourceFactory(SourceName);
+			};
+			UToolMenu* Menu = NewObject<UToolMenu>();
+			FillPaletteMenu(Menu, CreatePalette(SourceName, TEXT("Apples"), {}, TEXT("apple"), {}));
+			const FToolMenuSection* Section = Menu->FindSection(TEXT("PaletteItems"));
+			if (!TestNotNull(TEXT("The section of the palette items"), Section) || !TestEqual(TEXT("One entry"), Section->Blocks.Num(), 1)
+				|| !TestTrue(TEXT("The entry of the item, not the entry of no item"), Section->Blocks[0].MakeCustomWidget.IsBound()))
+			{
+				return;
+			}
+			const TSharedRef<SWidget> Entry = Section->Blocks[0].MakeCustomWidget.Execute(FToolMenuContext(), FToolMenuCustomWidgetContext());
+			// A view moves or copies the rows of the drag on a drop, as "Takes a drag of its items over a location" checks
+			auto GetDraggedRows = [&Entry]()
+			{
+				const TSharedPtr<FDragDropOperation> Operation = Entry->OnDragDetected(FGeometry(), FPointerEvent()).GetDragDropContent();
+				return Operation && Operation->IsOfType<TedsContentBrowser::Private::FContentSourceRowDragDropOp>()
+					? StaticCastSharedPtr<TedsContentBrowser::Private::FContentSourceRowDragDropOp>(Operation)->GetDraggedRows().Rows : TArray<RowHandle>();
+			};
+			TestEqual(TEXT("A drag of the entry of an item with no asset carries the row of the item"), GetDraggedRows(), TArray<RowHandle>({ Apple }));
+			// The Size Map and the other drop targets of assets take each FAssetDragDropOp, even one with no asset
+			const TSharedPtr<FDragDropOperation> RowOperation = Entry->OnDragDetected(FGeometry(), FPointerEvent()).GetDragDropContent();
+			TestTrue(TEXT("A drag of the entry of an item with no asset is no asset drag"), RowOperation && !RowOperation->IsOfType<FAssetDragDropOp>());
+
+			// As a refresh of the content source which replaces its rows while the menu is open
+			Storage->RemoveRow(Apple);
+			const RowHandle NewApple = Fixture->AddItem(TEXT("Apple"), Fruits);
+			TestEqual(TEXT("After a refresh, the drag carries the new row of the path of the item"), GetDraggedRows(), TArray<RowHandle>({ NewApple }));
+
+			// As a refresh which also hides the location of the item, below which the search of the palette lists no row
+			Storage->RemoveRow(NewApple);
+			Storage->ChangeColumns(Fruits).AddZeroed<FHideRowFromUITag>().Commit();
+			Fixture->AddItem(TEXT("Apple"), Fruits);
+			TestTrue(TEXT("After a refresh which hides the location of the item, the drag carries no row"), GetDraggedRows().IsEmpty());
+		});
+
+		It("Makes an asset drag for a drag with an asset, which the viewports place", [this]()
+		{
+			const TSharedRef<FDragDropOperation> Operation = TedsContentBrowser::Private::MakeContentSourceDragDropOp({ FAssetData(UObject::StaticClass()) },
+				TEXT("NavigableContentViewTestSource"), {}, {});
+			TestTrue(TEXT("A drag with an asset is an FContentSourceAssetDragDropOp"), Operation->IsOfType<TedsContentBrowser::Private::FContentSourceAssetDragDropOp>());
 		});
 	});
 
@@ -7300,12 +7398,29 @@ void FNavigableContentViewSpec::Define()
 			{
 				return;
 			}
-			Storage->RemoveRow(NewApple);
-			Fixture->AddItem(TEXT("Apple"), Fruits);
 			Setup.ContentSource->OnItemsChanged().Broadcast({});
-			TestFalse(TEXT("No row once the path key has more items than the menu"), OneRowMenuCommands->CanExecuteAction(Delete));
+			TestTrue(TEXT("Delete runs on the row of the item while the row stays"), OneRowMenuCommands->CanExecuteAction(Delete));
+			Storage->RemoveRow(NewApple);
+			Setup.ContentSource->OnItemsChanged().Broadcast({});
+			TestFalse(TEXT("No row once the item is gone while another item of its path key stays, as the path key cannot tell the two items apart"),
+				OneRowMenuCommands->CanExecuteAction(Delete));
+
+			// A menu of the one item of a path key, which gets a second item after the menu opens
+			const RowHandle Cherry = Fixture->AddItem(TEXT("Cherry"), Fruits);
+			Setup.View->MakeItemContextMenu({ Cherry });
+			const TSharedPtr<const FUICommandList> CherryMenuCommands = Setup.ContentSource->MenuCommands;
+			if (!TestTrue(TEXT("The menu of the cherry has its commands"), CherryMenuCommands.IsValid()))
+			{
+				return;
+			}
+			Storage->RemoveRow(Cherry);
+			Fixture->AddItem(TEXT("Cherry"), Fruits);
+			Fixture->AddItem(TEXT("Cherry"), Fruits);
+			Setup.ContentSource->OnItemsChanged().Broadcast({});
+			TestFalse(TEXT("No row once the path key has more items than the menu"), CherryMenuCommands->CanExecuteAction(Delete));
 
 			// A menu of two of the three items of the path key, which loses one of them
+			Fixture->AddItem(TEXT("Apple"), Fruits);
 			const RowHandle ThirdApple = Fixture->AddItem(TEXT("Apple"), Fruits);
 			const TArray<RowHandle> MenuApples = Setup.View->FindListedItemsByPath(TEXT("/Fruits/Apple")).FilterByPredicate([ThirdApple](RowHandle Row)
 			{
@@ -7428,6 +7543,623 @@ void FNavigableContentViewSpec::Define()
 			FSlateApplication::Get().ProcessKeyDownEvent(DeleteKey);
 			FSlateApplication::Get().ProcessKeyUpEvent(DeleteKey);
 			TestEqual(TEXT("Delete edits the selected item when the item list has the focus"), *Edits, TArray<EFixtureEditKind>({ EFixtureEditKind::Delete }));
+		});
+
+		It("Takes a drag of its items over a location", [this]()
+		{
+			using TedsContentBrowser::Tests::EFixtureEditKind;
+			using TedsContentBrowser::Tests::FFixtureEdit;
+			const RowHandle Fruits = Fixture->AddFolder(TEXT("Fruits"), Fixture->Root);
+			const RowHandle Vegetables = Fixture->AddFolder(TEXT("Vegetables"), Fixture->Root);
+			const RowHandle Apple = Fixture->AddItem(TEXT("Apple"), Fruits);
+			const RowHandle Banana = Fixture->AddItem(TEXT("Banana"), Fruits);
+			const TSharedRef<TedsContentBrowser::Tests::FFixtureContentSource> ContentSource = MakeShared<TedsContentBrowser::Tests::FFixtureContentSource>(*Storage);
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView(EAssetViewType::Column, NAME_None, ContentSource);
+			const TSharedRef<TedsContentBrowser::Private::FContentSourceRowDragDropOp> Operation = TedsContentBrowser::Private::FContentSourceRowDragDropOp::New(
+				View->GetFavoritesSourceName(), { .Rows = { Apple, Banana } });
+			const FDragDropEvent Event(FPointerEvent(), Operation);
+			TedsContentBrowser::Private::FItemDropTarget DropTarget;
+
+			ContentSource->MakeEdit = [](const FFixtureEdit& Edit, FText* OutReason) -> TFunction<void()>
+			{
+				return Edit.Kind == EFixtureEditKind::Move ? TFunction<void()>([]() {}) : TFunction<void()>();
+			};
+			// The test checks which drags the view takes, and not the text of the drag, as "Moves or copies the dropped items from the menu of
+			// the drop" checks which edit the drop runs
+			TestTrue(TEXT("A drag of the items over a location where they can move is a drop of the view"),
+				DropTarget.DragOver(*View, Event, [Vegetables]() { return Vegetables; }).IsEventHandled());
+			TestFalse(TEXT("A drag over an item is no drop of the view"), DropTarget.DragOver(*View, Event, [Banana]() { return Banana; }).IsEventHandled());
+
+			ContentSource->MakeEdit = [](const FFixtureEdit& Edit, FText* OutReason) -> TFunction<void()>
+			{
+				if (OutReason)
+				{
+					*OutReason = INVTEXT("Refused");
+				}
+				return {};
+			};
+			TestTrue(TEXT("A drag over a location which refuses the items with a reason is a drop of the view, which shows the reason"),
+				DropTarget.DragOver(*View, Event, [Fruits]() { return Fruits; }).IsEventHandled());
+			FMenuBuilder MenuBuilder(/*bInShouldCloseWindowAfterMenuSelection=*/ true, /*InCommandList=*/ nullptr);
+			TestFalse(TEXT("With no menu on a drop"), TedsContentBrowser::Private::AddMoveCopyEntries(MenuBuilder, *View, { Apple, Banana }, Fruits));
+			// A content source with no move and no copy gives no reason, and the drag keeps its own text, such as for a drop in a viewport
+			ContentSource->MakeEdit = nullptr;
+			TestFalse(TEXT("A drag over a location which refuses the items with no reason is no drop of the view"),
+				DropTarget.DragOver(*View, Event, [Vegetables]() { return Vegetables; }).IsEventHandled());
+
+			// The content source moves the items, so only the content source of the drag refuses it
+			ContentSource->MakeEdit = [](const FFixtureEdit& Edit, FText* OutReason) -> TFunction<void()>
+			{
+				return Edit.Kind == EFixtureEditKind::Move ? TFunction<void()>([]() {}) : TFunction<void()>();
+			};
+			const TSharedRef<TedsContentBrowser::Private::FContentSourceRowDragDropOp> OtherOperation = TedsContentBrowser::Private::FContentSourceRowDragDropOp::New(
+				TEXT("Other"), { .Rows = { Apple } });
+			TestFalse(TEXT("A drag of another content source is no drop of the view"),
+				DropTarget.DragOver(*View, FDragDropEvent(FPointerEvent(), OtherOperation), [Vegetables]() { return Vegetables; }).IsEventHandled());
+		});
+
+		It("Finds the dragged rows again when a refresh replaces them during the drag", [this]()
+		{
+			using TedsContentBrowser::Tests::EFixtureEditKind;
+			using TedsContentBrowser::Tests::FFixtureEdit;
+			const RowHandle Fruits = Fixture->AddFolder(TEXT("Fruits"), Fixture->Root);
+			const RowHandle Vegetables = Fixture->AddFolder(TEXT("Vegetables"), Fixture->Root);
+			const RowHandle Apple = Fixture->AddItem(TEXT("Apple"), Fruits);
+			const TSharedRef<TedsContentBrowser::Tests::FFixtureContentSource> ContentSource = MakeShared<TedsContentBrowser::Tests::FFixtureContentSource>(*Storage);
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView(EAssetViewType::Column, NAME_None, ContentSource);
+			// The rows which the content source is asked to move
+			const TSharedRef<TArray<RowHandle>> AskedRows = MakeShared<TArray<RowHandle>>();
+			ContentSource->MakeEdit = [AskedRows](const FFixtureEdit& Edit, FText* OutReason) -> TFunction<void()>
+			{
+				if (Edit.Kind != EFixtureEditKind::Move)
+				{
+					return {};
+				}
+				AskedRows->Append(Edit.Rows);
+				return []() {};
+			};
+			const TSharedRef<TedsContentBrowser::Private::FContentSourceRowDragDropOp> Operation = TedsContentBrowser::Private::FContentSourceRowDragDropOp::New(
+				View->GetFavoritesSourceName(), { .Rows = { Apple }, .PathKeys = { View->GetItemPathKey(Apple) } });
+			const FDragDropEvent Event(FPointerEvent(), Operation);
+			TedsContentBrowser::Private::FItemDropTarget DropTarget;
+			TestTrue(TEXT("The drag is a drop of the view"), DropTarget.DragOver(*View, Event, [Vegetables]() { return Vegetables; }).IsEventHandled());
+
+			// As a refresh of the content source, with no OnItemsChanged
+			Storage->RemoveRow(Apple);
+			const RowHandle NewApple = Fixture->AddItem(TEXT("Apple"), Fruits);
+			AskedRows->Reset();
+			TestTrue(TEXT("The drag stays a drop of the view after a refresh which replaces the dragged row"),
+				DropTarget.DragOver(*View, Event, [Vegetables]() { return Vegetables; }).IsEventHandled());
+			TestEqual(TEXT("Of the new row of the dragged item"), *AskedRows, TArray<RowHandle>({ NewApple }));
+
+			// A drag of the List view or of the navigation tree carries no path key. Slate sends OnDragEnter first to the view which starts the
+			// drag, and the view reads the path keys of the rows then
+			UE::Editor::DataStorage::FRowHandleArray ListRows;
+			ListRows.Add(NewApple);
+			const FDragDropEvent ListEvent(FPointerEvent(), UE::Editor::DataStorage::Widgets::FTedsDragDropOp::New(MoveTemp(ListRows)));
+			SWidget& ViewWidget = *View;
+			ViewWidget.OnDragEnter(FGeometry(), ListEvent);
+			TedsContentBrowser::Private::FItemDropTarget ListDropTarget;
+			TestTrue(TEXT("A drag of the List view is a drop of the view"), ListDropTarget.DragOver(*View, ListEvent, [Vegetables]() { return Vegetables; }).IsEventHandled());
+			Storage->RemoveRow(NewApple);
+			const RowHandle NewerApple = Fixture->AddItem(TEXT("Apple"), Fruits);
+			AskedRows->Reset();
+			TestTrue(TEXT("The drag of the List view stays a drop of the view after a refresh which replaces the dragged row"),
+				ListDropTarget.DragOver(*View, ListEvent, [Vegetables]() { return Vegetables; }).IsEventHandled());
+			TestEqual(TEXT("Of the new row of the item dragged from the List view"), *AskedRows, TArray<RowHandle>({ NewerApple }));
+
+			// The navigation tree is another drop target of the view, which the drag can enter only after the refresh
+			Storage->RemoveRow(NewerApple);
+			const RowHandle NewestApple = Fixture->AddItem(TEXT("Apple"), Fruits);
+			AskedRows->Reset();
+			TedsContentBrowser::Private::FItemDropTarget TreeDropTarget;
+			TestTrue(TEXT("The drag of the List view is a drop of another target of the view which it enters after a refresh"),
+				TreeDropTarget.DragOver(*View, ListEvent, [Vegetables]() { return Vegetables; }).IsEventHandled());
+			TestEqual(TEXT("Of the new row of the item dragged from the List view, from the path keys which the view read"), *AskedRows,
+				TArray<RowHandle>({ NewestApple }));
+
+			// A refresh can replace the row of a drag of the List view before the drag enters a drop target
+			UE::Editor::DataStorage::FRowHandleArray StartRows;
+			StartRows.Add(NewestApple);
+			const FDragDropEvent StartEvent(FPointerEvent(), UE::Editor::DataStorage::Widgets::FTedsDragDropOp::New(MoveTemp(StartRows)));
+			ViewWidget.OnDragEnter(FGeometry(), StartEvent);
+			Storage->RemoveRow(NewestApple);
+			const RowHandle LastApple = Fixture->AddItem(TEXT("Apple"), Fruits);
+			AskedRows->Reset();
+			const TSharedRef<SNavigableContentView> OtherView = Fixture->MakeView(EAssetViewType::Column, NAME_None, ContentSource);
+			TedsContentBrowser::Private::FItemDropTarget OtherViewDropTarget;
+			TestTrue(TEXT("The drag of the List view is a drop of another view which it enters after a refresh"),
+				OtherViewDropTarget.DragOver(*OtherView, StartEvent, [Vegetables]() { return Vegetables; }).IsEventHandled());
+			TestEqual(TEXT("Of the new row of the item dragged from the List view, from the path keys of the view which starts the drag"), *AskedRows,
+				TArray<RowHandle>({ LastApple }));
+
+			// As a drag which started before a rename of Cherry to Apple
+			const RowHandle Cherry = Fixture->AddItem(TEXT("Cherry"), Fruits);
+			const TSharedRef<TedsContentBrowser::Private::FContentSourceRowDragDropOp> RenamedOperation = TedsContentBrowser::Private::FContentSourceRowDragDropOp::New(
+				View->GetFavoritesSourceName(), { .Rows = { LastApple }, .PathKeys = { View->GetItemPathKey(Cherry) } });
+			TedsContentBrowser::Private::FItemDropTarget RenamedDropTarget;
+			TestFalse(TEXT("A drag of a row which has another path key than the drag is no drop of the view, as the menu of the drop refuses it"),
+				RenamedDropTarget.DragOver(*View, FDragDropEvent(FPointerEvent(), RenamedOperation), [Vegetables]() { return Vegetables; }).IsEventHandled());
+		});
+
+		It("Drops no other item of a shared path key when a refresh removes the dragged item during the drag", [this]()
+		{
+			using TedsContentBrowser::Tests::EFixtureEditKind;
+			using TedsContentBrowser::Tests::FFixtureEdit;
+			const RowHandle Fruits = Fixture->AddFolder(TEXT("Fruits"), Fixture->Root);
+			const RowHandle Vegetables = Fixture->AddFolder(TEXT("Vegetables"), Fixture->Root);
+			const RowHandle Apple = Fixture->AddItem(TEXT("Apple"), Fruits);
+			const RowHandle OtherApple = Fixture->AddItem(TEXT("Apple"), Fruits);
+			const TSharedRef<TedsContentBrowser::Tests::FFixtureContentSource> ContentSource = MakeShared<TedsContentBrowser::Tests::FFixtureContentSource>(*Storage);
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView(EAssetViewType::Column, NAME_None, ContentSource);
+			// The rows which the content source is asked to move
+			const TSharedRef<TArray<RowHandle>> AskedRows = MakeShared<TArray<RowHandle>>();
+			ContentSource->MakeEdit = [AskedRows](const FFixtureEdit& Edit, FText* OutReason) -> TFunction<void()>
+			{
+				if (Edit.Kind != EFixtureEditKind::Move)
+				{
+					return {};
+				}
+				AskedRows->Append(Edit.Rows);
+				return []() {};
+			};
+			TestEqualStringsSensitive(TEXT("No path key for an item whose path key another item shares"), View->GetPathKeysToResolve({ Apple }), TArray<FString>({ FString() }));
+			TestEqualStringsSensitive(TEXT("The path key of each item when the rows hold every item of the path key"), View->GetPathKeysToResolve({ Apple, OtherApple }),
+				TArray<FString>({ View->GetItemPathKey(Apple), View->GetItemPathKey(OtherApple) }));
+
+			// A drag of the List view carries no path key, and the view reads the path keys of the rows on OnDragEnter
+			UE::Editor::DataStorage::FRowHandleArray ListRows;
+			ListRows.Add(Apple);
+			const FDragDropEvent ListEvent(FPointerEvent(), UE::Editor::DataStorage::Widgets::FTedsDragDropOp::New(MoveTemp(ListRows)));
+			SWidget& ViewWidget = *View;
+			ViewWidget.OnDragEnter(FGeometry(), ListEvent);
+			TedsContentBrowser::Private::FItemDropTarget DropTarget;
+			TestTrue(TEXT("The drag is a drop of the view"), DropTarget.DragOver(*View, ListEvent, [Vegetables]() { return Vegetables; }).IsEventHandled());
+			TestEqual(TEXT("Of the dragged item"), *AskedRows, TArray<RowHandle>({ Apple }));
+
+			// As a refresh of the content source which removes the dragged item and keeps the other item of its path key
+			Storage->RemoveRow(Apple);
+			AskedRows->Reset();
+			TestFalse(TEXT("The drag is no drop of the view once the dragged item is gone"),
+				DropTarget.DragOver(*View, ListEvent, [Vegetables]() { return Vegetables; }).IsEventHandled());
+			TestTrue(TEXT("The content source is never asked to move the other item of the path key"), AskedRows->IsEmpty());
+		});
+
+		It("Finds again two replaced extra items whose path keys differ only by case", [this]()
+		{
+			const RowHandle Fruits = Fixture->AddFolder(TEXT("Fruits"), Fixture->Root);
+			// The rows of the two extra items which the content source gives for Fruits
+			const TSharedRef<TArray<RowHandle>> Kiwis = MakeShared<TArray<RowHandle>>(TArray<RowHandle>({ Fixture->AddItem(TEXT("Kiwi"), InvalidRowHandle),
+				Fixture->AddItem(TEXT("kiwi"), InvalidRowHandle) }));
+			Fixture->FindExtraItems = [Fruits, Kiwis](RowHandle Location)
+			{
+				return Location == Fruits ? *Kiwis : TArray<RowHandle>();
+			};
+			const TSharedRef<TedsContentBrowser::Tests::FFixtureContentSource> ContentSource = MakeShared<TedsContentBrowser::Tests::FFixtureContentSource>(*Storage);
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView(EAssetViewType::Column, NAME_None, ContentSource);
+			const TArray<RowHandle> OldKiwis = *Kiwis;
+			const TArray<FString> PathKeys = { View->GetItemPathKey(OldKiwis[0]), View->GetItemPathKey(OldKiwis[1]) };
+			if (!TestTrue(TEXT("The two extra items have path keys which differ only by case"), !PathKeys[0].IsEmpty()
+				&& PathKeys[0].Equals(PathKeys[1], ESearchCase::IgnoreCase) && !PathKeys[0].Equals(PathKeys[1], ESearchCase::CaseSensitive)))
+			{
+				return;
+			}
+
+			// As a refresh of the content source, which sends OnItemsChanged later
+			Storage->RemoveRow(OldKiwis[0]);
+			Storage->RemoveRow(OldKiwis[1]);
+			*Kiwis = { Fixture->AddItem(TEXT("Kiwi"), InvalidRowHandle), Fixture->AddItem(TEXT("kiwi"), InvalidRowHandle) };
+			TestEqual(TEXT("ResolveRows gives the new row of each extra item"), View->ResolveRows(OldKiwis, PathKeys), *Kiwis);
+		});
+
+		It("Finds again a replaced row below an extra location when the refresh also replaced the location of the extra location", [this]()
+		{
+			const TSharedRef<RowHandle> Fruits = MakeShared<RowHandle>(Fixture->AddFolder(TEXT("Fruits"), Fixture->Root));
+			// The extra location which the content source gives for Fruits, and its child
+			const RowHandle Kiwi = Fixture->AddFolder(TEXT("Kiwi"), InvalidRowHandle);
+			const RowHandle Seed = Fixture->AddItem(TEXT("Seed"), Kiwi);
+			Fixture->FindExtraItems = [Fruits, Kiwi](RowHandle Location)
+			{
+				return Location == *Fruits ? TArray<RowHandle>({ Kiwi }) : TArray<RowHandle>();
+			};
+			const TSharedRef<TedsContentBrowser::Tests::FFixtureContentSource> ContentSource = MakeShared<TedsContentBrowser::Tests::FFixtureContentSource>(*Storage);
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView(EAssetViewType::Column, NAME_None, ContentSource);
+			const FString SeedPathKey = View->GetItemPathKey(Seed);
+			if (!TestFalse(TEXT("The child of the extra location has a path key"), SeedPathKey.IsEmpty()))
+			{
+				return;
+			}
+
+			// As a refresh of the content source which replaces Fruits and the child of the extra location, and sends OnItemsChanged later
+			Storage->RemoveRow(*Fruits);
+			*Fruits = Fixture->AddFolder(TEXT("Fruits"), Fixture->Root);
+			Storage->RemoveRow(Seed);
+			const RowHandle NewSeed = Fixture->AddItem(TEXT("Seed"), Kiwi);
+			TestEqual(TEXT("ResolveRows gives the new row of the child, below the new row of the location of the extra location"),
+				View->ResolveRows({ Seed }, { SeedPathKey }), TArray<RowHandle>({ NewSeed }));
+		});
+
+		It("Finds a dragged extra item again when the content source replaces it before OnItemsChanged", [this]()
+		{
+			using TedsContentBrowser::Tests::EFixtureEditKind;
+			using TedsContentBrowser::Tests::FFixtureEdit;
+			const RowHandle Fruits = Fixture->AddFolder(TEXT("Fruits"), Fixture->Root);
+			const RowHandle Vegetables = Fixture->AddFolder(TEXT("Vegetables"), Fixture->Root);
+			// The row of the extra item which the content source gives for Fruits
+			const TSharedRef<RowHandle> Kiwi = MakeShared<RowHandle>(Fixture->AddItem(TEXT("Kiwi"), InvalidRowHandle));
+			Fixture->FindExtraItems = [Fruits, Kiwi](RowHandle Location)
+			{
+				return Location == Fruits ? TArray<RowHandle>({ *Kiwi }) : TArray<RowHandle>();
+			};
+			const TSharedRef<TedsContentBrowser::Tests::FFixtureContentSource> ContentSource = MakeShared<TedsContentBrowser::Tests::FFixtureContentSource>(*Storage);
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView(EAssetViewType::Column, NAME_None, ContentSource);
+			// The rows which the content source is asked to move
+			const TSharedRef<TArray<RowHandle>> AskedRows = MakeShared<TArray<RowHandle>>();
+			ContentSource->MakeEdit = [AskedRows](const FFixtureEdit& Edit, FText* OutReason) -> TFunction<void()>
+			{
+				if (Edit.Kind != EFixtureEditKind::Move)
+				{
+					return {};
+				}
+				AskedRows->Append(Edit.Rows);
+				return []() {};
+			};
+			const FString KiwiPathKey = View->GetItemPathKey(*Kiwi);
+			if (!TestFalse(TEXT("The extra item has a path key"), KiwiPathKey.IsEmpty()))
+			{
+				return;
+			}
+			const TSharedRef<TedsContentBrowser::Private::FContentSourceRowDragDropOp> Operation = TedsContentBrowser::Private::FContentSourceRowDragDropOp::New(
+				View->GetFavoritesSourceName(), { .Rows = { *Kiwi }, .PathKeys = { KiwiPathKey } });
+			const FDragDropEvent Event(FPointerEvent(), Operation);
+			TedsContentBrowser::Private::FItemDropTarget DropTarget;
+			TestTrue(TEXT("The drag of the extra item is a drop of the view"), DropTarget.DragOver(*View, Event, [Vegetables]() { return Vegetables; }).IsEventHandled());
+
+			// As a refresh of the content source, which sends OnItemsChanged later
+			const RowHandle OldKiwi = *Kiwi;
+			Storage->RemoveRow(OldKiwi);
+			*Kiwi = Fixture->AddItem(TEXT("Kiwi"), InvalidRowHandle);
+			AskedRows->Reset();
+			TestTrue(TEXT("The drag stays a drop of the view before the view knows the new row of the extra item"),
+				DropTarget.DragOver(*View, Event, [Vegetables]() { return Vegetables; }).IsEventHandled());
+			TestEqual(TEXT("Of the new row of the extra item"), *AskedRows, TArray<RowHandle>({ *Kiwi }));
+			TestEqual(TEXT("ResolveRows gives the new row of the extra item, as the menus read it"), View->ResolveRows({ OldKiwi }, { KiwiPathKey }), TArray<RowHandle>({ *Kiwi }));
+			FMenuBuilder MenuBuilder(/*bInShouldCloseWindowAfterMenuSelection=*/ true, /*InCommandList=*/ nullptr);
+			TestTrue(TEXT("The menu of the drop finds the new row of the extra item from the path key of the drag"),
+				TedsContentBrowser::Private::AddMoveCopyEntries(MenuBuilder, *View, { OldKiwi }, Vegetables, { KiwiPathKey }));
+		});
+
+		It("Moves or copies the dropped items from the menu of the drop", [this]()
+		{
+			using TedsContentBrowser::Tests::EFixtureEditKind;
+			using TedsContentBrowser::Tests::FFixtureEdit;
+			const RowHandle Fruits = Fixture->AddFolder(TEXT("Fruits"), Fixture->Root);
+			const RowHandle Vegetables = Fixture->AddFolder(TEXT("Vegetables"), Fixture->Root);
+			const RowHandle Apple = Fixture->AddItem(TEXT("Apple"), Fruits);
+			const RowHandle Banana = Fixture->AddItem(TEXT("Banana"), Fruits);
+			const TSharedRef<TedsContentBrowser::Tests::FFixtureContentSource> ContentSource = MakeShared<TedsContentBrowser::Tests::FFixtureContentSource>(*Storage);
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView(EAssetViewType::Column, NAME_None, ContentSource);
+			// The rows and the target location of each move which runs
+			const TSharedRef<TArray<RowHandle>> MovedRows = MakeShared<TArray<RowHandle>>();
+			const TSharedRef<TArray<RowHandle>> MoveTargets = MakeShared<TArray<RowHandle>>();
+			// The content source moves any rows and copies none
+			auto MoveAnyRows = [MovedRows, MoveTargets](const FFixtureEdit& Edit, FText* OutReason) -> TFunction<void()>
+			{
+				if (Edit.Kind != EFixtureEditKind::Move)
+				{
+					return {};
+				}
+				return [MovedRows, MoveTargets, Rows = TArray<RowHandle>(Edit.Rows), TargetLocation = Edit.TargetLocation]()
+				{
+					MovedRows->Append(Rows);
+					MoveTargets->Add(TargetLocation);
+				};
+			};
+			ContentSource->MakeEdit = MoveAnyRows;
+			// Returns the action of the entry of MenuBuilder under the extension hook Name, else null
+			auto FindEntryAction = [](FMenuBuilder& MenuBuilder, FName Name) -> const FUIAction*
+			{
+				for (const TSharedRef<const FMultiBlock>& Block : MenuBuilder.GetMultiBox()->GetBlocks())
+				{
+					if (Block->GetExtensionHook() == Name)
+					{
+						return &Block->GetDirectActions();
+					}
+				}
+				return nullptr;
+			};
+
+			FMenuBuilder MenuBuilder(/*bInShouldCloseWindowAfterMenuSelection=*/ true, /*InCommandList=*/ nullptr);
+			TestTrue(TEXT("A drop of items which can move has a menu"), TedsContentBrowser::Private::AddMoveCopyEntries(MenuBuilder, *View, { Apple, Banana }, Vegetables));
+			const FUIAction* MoveHere = FindEntryAction(MenuBuilder, "MoveHere");
+			const FUIAction* CopyHere = FindEntryAction(MenuBuilder, "CopyHere");
+			if (!TestTrue(TEXT("With Move Here"), MoveHere != nullptr) || !TestTrue(TEXT("And Copy Here"), CopyHere != nullptr))
+			{
+				return;
+			}
+			CA_ASSUME(MoveHere != nullptr);
+			CA_ASSUME(CopyHere != nullptr);
+			TestTrue(TEXT("Move Here runs"), MoveHere->CanExecute());
+			TestFalse(TEXT("Copy Here does not, as the content source copies no rows"), CopyHere->CanExecute());
+			MoveHere->Execute();
+			TestEqual(TEXT("Move Here moves the dropped rows"), *MovedRows, TArray<RowHandle>({ Apple, Banana }));
+			TestEqual(TEXT("Into the target location"), *MoveTargets, TArray<RowHandle>({ Vegetables }));
+
+			MovedRows->Reset();
+			ContentSource->MakeEdit = [MovedRows, Banana](const FFixtureEdit& Edit, FText* OutReason) -> TFunction<void()>
+			{
+				if (Edit.Kind != EFixtureEditKind::Move || Edit.Rows.Contains(Banana))
+				{
+					return {};
+				}
+				return [MovedRows, Rows = TArray<RowHandle>(Edit.Rows)]() { MovedRows->Append(Rows); };
+			};
+			MoveHere->Execute();
+			TestEqual(TEXT("Move Here moves the items which the content source can move when it runs"), *MovedRows, TArray<RowHandle>({ Apple }));
+
+			MovedRows->Reset();
+			ContentSource->MakeEdit = MoveAnyRows;
+			// A refresh of the content source replaces the row of an item with a new row of the same name while the menu is open
+			Storage->RemoveRow(Banana);
+			const RowHandle NewBanana = Fixture->AddItem(TEXT("Banana"), Fruits);
+			ContentSource->OnItemsChanged().Broadcast({});
+			MoveHere->Execute();
+			TestEqual(TEXT("Move Here moves the new row of an item after a refresh"), *MovedRows, TArray<RowHandle>({ Apple, NewBanana }));
+
+			MovedRows->Reset();
+			ContentSource->MakeEdit = nullptr;
+			MoveHere->Execute();
+			TestTrue(TEXT("Move Here moves nothing once the content source refuses the move, as the items can change while the menu is open"), MovedRows->IsEmpty());
+			FMenuBuilder RefusedMenuBuilder(/*bInShouldCloseWindowAfterMenuSelection=*/ true, /*InCommandList=*/ nullptr);
+			TestFalse(TEXT("A drop of items which can neither move nor copy has no menu"),
+				TedsContentBrowser::Private::AddMoveCopyEntries(RefusedMenuBuilder, *View, { Apple, NewBanana }, Vegetables));
+			TestTrue(TEXT("Nor any entry"), RefusedMenuBuilder.GetMultiBox()->GetBlocks().IsEmpty());
+
+			// The target location can be one of the dropped rows, and the content source decides if it takes the move
+			ContentSource->MakeEdit = MoveAnyRows;
+			MovedRows->Reset();
+			MoveTargets->Reset();
+			FMenuBuilder SelfMenuBuilder(/*bInShouldCloseWindowAfterMenuSelection=*/ true, /*InCommandList=*/ nullptr);
+			TedsContentBrowser::Private::AddMoveCopyEntries(SelfMenuBuilder, *View, { Vegetables, Apple }, Vegetables);
+			if (const FUIAction* SelfMoveHere = FindEntryAction(SelfMenuBuilder, "MoveHere"))
+			{
+				SelfMoveHere->Execute();
+			}
+			TestEqual(TEXT("A drop on a dropped location moves into that location"), *MoveTargets, TArray<RowHandle>({ Vegetables }));
+			TestEqual(TEXT("With that location among the moved items"), *MovedRows, TArray<RowHandle>({ Vegetables, Apple }));
+
+			// The content source copies and moves any rows, so a Copy Here which ran a move would show in MovedRows
+			MovedRows->Reset();
+			const TSharedRef<TArray<RowHandle>> CopiedRows = MakeShared<TArray<RowHandle>>();
+			const TSharedRef<TArray<RowHandle>> CopyTargets = MakeShared<TArray<RowHandle>>();
+			ContentSource->MakeEdit = [MoveAnyRows, CopiedRows, CopyTargets](const FFixtureEdit& Edit, FText* OutReason) -> TFunction<void()>
+			{
+				if (Edit.Kind != EFixtureEditKind::Copy)
+				{
+					return MoveAnyRows(Edit, OutReason);
+				}
+				return [CopiedRows, CopyTargets, Rows = TArray<RowHandle>(Edit.Rows), TargetLocation = Edit.TargetLocation]()
+				{
+					CopiedRows->Append(Rows);
+					CopyTargets->Add(TargetLocation);
+				};
+			};
+			FMenuBuilder CopyMenuBuilder(/*bInShouldCloseWindowAfterMenuSelection=*/ true, /*InCommandList=*/ nullptr);
+			TestTrue(TEXT("A drop of items which can copy has a menu"), TedsContentBrowser::Private::AddMoveCopyEntries(CopyMenuBuilder, *View, { Apple, NewBanana }, Vegetables));
+			const FUIAction* CopyMenuCopyHere = FindEntryAction(CopyMenuBuilder, "CopyHere");
+			if (!TestTrue(TEXT("With Copy Here"), CopyMenuCopyHere != nullptr))
+			{
+				return;
+			}
+			CA_ASSUME(CopyMenuCopyHere != nullptr);
+			TestTrue(TEXT("Copy Here runs"), CopyMenuCopyHere->CanExecute());
+			CopyMenuCopyHere->Execute();
+			TestEqual(TEXT("Copy Here copies the dropped rows"), *CopiedRows, TArray<RowHandle>({ Apple, NewBanana }));
+			TestEqual(TEXT("Into the target location"), *CopyTargets, TArray<RowHandle>({ Vegetables }));
+			TestTrue(TEXT("Copy Here moves no row"), MovedRows->IsEmpty());
+		});
+
+		It("Takes a drag of a favorite of the navigation tree or of a location as a drop of its location", [this]()
+		{
+			using TedsContentBrowser::Tests::EFixtureEditKind;
+			using TedsContentBrowser::Tests::FFixtureEdit;
+			const RowHandle Fruits = Fixture->AddFolder(TEXT("Fruits"), Fixture->Root);
+			const RowHandle Vegetables = Fixture->AddFolder(TEXT("Vegetables"), Fixture->Root);
+			const TSharedRef<TedsContentBrowser::Tests::FFixtureContentSource> ContentSource = MakeShared<TedsContentBrowser::Tests::FFixtureContentSource>(*Storage);
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView(EAssetViewType::Column, NAME_None, ContentSource);
+			const TSharedRef<TArray<RowHandle>> MovedRows = MakeShared<TArray<RowHandle>>();
+			// The content source moves any rows and copies none
+			ContentSource->MakeEdit = [MovedRows](const FFixtureEdit& Edit, FText* OutReason) -> TFunction<void()>
+			{
+				if (Edit.Kind != EFixtureEditKind::Move)
+				{
+					return {};
+				}
+				*MovedRows = TArray<RowHandle>(Edit.Rows);
+				return []() {};
+			};
+			TedsContentBrowser::Private::FItemDropTarget DropTarget;
+			auto MakeTreeDrag = [](RowHandle Row)
+			{
+				UE::Editor::DataStorage::FRowHandleArray Rows;
+				Rows.Add(Row);
+				return UE::Editor::DataStorage::Widgets::FTedsDragDropOp::New(MoveTemp(Rows));
+			};
+			auto DragOverVegetables = [&DropTarget, &View, Vegetables](const TSharedRef<FDragDropOperation>& Operation)
+			{
+				return DropTarget.DragOver(*View, FDragDropEvent(FPointerEvent(), Operation), [Vegetables]() { return Vegetables; }).IsEventHandled();
+			};
+
+			// The navigation tree drags a favorite as its favorite row
+			const RowHandle Favorite = Fixture->AddItem(TEXT("Fruits"), InvalidRowHandle);
+			Storage->ChangeColumns(Favorite)
+				.AddData(FContentSourceFavoriteColumn{ .ContentSourceName = ContentSource->GetName() })
+				.AddData(FTypedElementRowReferenceColumn{ .Row = Fruits })
+				.Commit();
+			TestTrue(TEXT("A drag of a favorite of the tree is a drop of the view"), DragOverVegetables(MakeTreeDrag(Favorite)));
+			TestEqual(TEXT("Of the location of the favorite"), *MovedRows, TArray<RowHandle>({ Fruits }));
+
+			const RowHandle Unlisted = Fixture->AddItem(TEXT("Loose"), InvalidRowHandle);
+			TestFalse(TEXT("A row which no location of the view lists is no drop of the view"), DragOverVegetables(MakeTreeDrag(Unlisted)));
+
+			const TSharedRef<TedsContentBrowser::Private::FContentSourceRowDragDropOp> LocationOperation = TedsContentBrowser::Private::FContentSourceRowDragDropOp::New(
+				View->GetFavoritesSourceName(), { .Rows = { Fruits }, .LocationNames = { INVTEXT("Fruits") } });
+			TestTrue(TEXT("A drag of a location alone from the item list is a drop of the view"), DragOverVegetables(LocationOperation));
+		});
+
+		It("Leaves out of a drag of the navigation tree the selected locations which the search of the tree hides", [this]()
+		{
+			const RowHandle Fruits = Fixture->AddFolder(TEXT("Fruits"), Fixture->Root);
+			const RowHandle Beet = Fixture->AddFolder(TEXT("Beet"), Fixture->Root);
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView();
+			const TSharedPtr<TedsContentBrowser::Private::SContentSourceNavigationTree> Tree = GetUpdatedNavigationTree(*View);
+			if (!TestTrue(TEXT("The tree shows every location"), UpdateTreeUntilItHolds(Tree, { Fruits, Beet })))
+			{
+				return;
+			}
+			Tree->SetSearchText(TEXT("Fruits"));
+			if (!TestTrue(TEXT("The search hides a location"), UpdateTreeUntil(Tree, [&Tree, Beet]() { return !Tree->NavigationTreeRows->GetRows().Contains(Beet); })))
+			{
+				return;
+			}
+			Tree->NavigationTree->SetSelection(Fruits, /*bSelected=*/ true, ESelectInfo::Direct);
+			Tree->NavigationTree->SetSelection(Beet, /*bSelected=*/ true, ESelectInfo::Direct);
+			// A drag of the tree holds each selected row, as STedsTableViewerRow starts it
+			UE::Editor::DataStorage::FRowHandleArray SelectedRows;
+			Tree->NavigationTree->ForEachSelectedRow([&SelectedRows](RowHandle Row)
+			{
+				SelectedRows.Add(Row);
+			});
+			if (!TestEqual(TEXT("The tree keeps the selection of the location which its search hides"), SelectedRows.Num(), 2))
+			{
+				return;
+			}
+			// The drop of the collections of the tree reads the same rows, as it prepares its rows before the tree leaves them out of the drag
+			TestEqual(TEXT("The tree finds the selected location which its search hides"), Tree->FindSelectedRowsHiddenBySearch().Array(), TArray<RowHandle>({ Beet }));
+			const TSharedRef<UE::Editor::DataStorage::Widgets::FTedsDragDropOp> TreeOperation = UE::Editor::DataStorage::Widgets::FTedsDragDropOp::New(MoveTemp(SelectedRows));
+			Tree->RemoveRowsHiddenBySearch(*TreeOperation);
+			TestEqual(TEXT("The drag of the tree holds one location"), TreeOperation->GetRows().Num(), 1);
+			TestTrue(TEXT("The location which the tree shows"), TreeOperation->GetRows().Contains(Fruits));
+
+			// A press in the tree can start no drag, and the next drag can come from another widget, such as the item list
+			UE::Editor::DataStorage::FRowHandleArray OtherRows;
+			OtherRows.Add(Beet);
+			const TSharedRef<UE::Editor::DataStorage::Widgets::FTedsDragDropOp> OtherOperation = UE::Editor::DataStorage::Widgets::FTedsDragDropOp::New(MoveTemp(OtherRows));
+			Tree->RemoveRowsHiddenBySearch(*OtherOperation);
+			TestEqual(TEXT("A drag of other rows than the selection of the tree keeps its rows"), OtherOperation->GetRows().Num(), 1);
+		});
+
+		It("Drops on the current location when the drag is over the item list and not over a location", [this]()
+		{
+			using TedsContentBrowser::Tests::EFixtureEditKind;
+			using TedsContentBrowser::Tests::FFixtureEdit;
+			const RowHandle Fruits = Fixture->AddFolder(TEXT("Fruits"), Fixture->Root);
+			const RowHandle Vegetables = Fixture->AddFolder(TEXT("Vegetables"), Fixture->Root);
+			const RowHandle Apple = Fixture->AddItem(TEXT("Apple"), Fruits);
+			const TSharedRef<TedsContentBrowser::Tests::FFixtureContentSource> ContentSource = MakeShared<TedsContentBrowser::Tests::FFixtureContentSource>(*Storage);
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView(EAssetViewType::List, NAME_None, ContentSource);
+			// The target location of each move which the content source is asked about
+			const TSharedRef<TArray<RowHandle>> AskedTargets = MakeShared<TArray<RowHandle>>();
+			ContentSource->MakeEdit = [AskedTargets](const FFixtureEdit& Edit, FText* OutReason) -> TFunction<void()>
+			{
+				if (Edit.Kind != EFixtureEditKind::Move)
+				{
+					return {};
+				}
+				AskedTargets->AddUnique(Edit.TargetLocation);
+				return []() {};
+			};
+			View->NavigateToFolders({ Vegetables });
+			UpdateShownRows(*View);
+			const TSharedRef<SWindow> Window = SNew(SWindow).ClientSize(FVector2f(800.f, 600.f))
+			[
+				View
+			];
+			FSlateApplication::Get().AddWindow(Window);
+			ON_SCOPE_EXIT
+			{
+				Window->RequestDestroyWindow();
+			};
+			Window->SlatePrepass(1.f);
+			FWidgetPath ItemListPath;
+			if (!TestTrue(TEXT("The item list is in the window"), FSlateApplication::Get().GeneratePathToWidgetUnchecked(View->TableViewer->AsWidget(), ItemListPath)))
+			{
+				return;
+			}
+			const TSharedRef<TedsContentBrowser::Private::FContentSourceRowDragDropOp> Operation = TedsContentBrowser::Private::FContentSourceRowDragDropOp::New(
+				View->GetFavoritesSourceName(), { .Rows = { Apple } });
+			FDragDropEvent ItemListEvent(FPointerEvent(), Operation);
+			ItemListEvent.SetEventPath(ItemListPath);
+			TestTrue(TEXT("A drag over the empty item list is a drop of the view"), View->OnDragOver(FGeometry(), ItemListEvent).IsEventHandled());
+			TestEqual(TEXT("On the current location"), *AskedTargets, TArray<RowHandle>({ Vegetables }));
+			View->OnDragLeave(ItemListEvent);
+
+			AskedTargets->Reset();
+			const TSharedPtr<SHeaderRow> HeaderRow = FindHeaderRow(*View);
+			FWidgetPath HeaderPath;
+			if (!TestTrue(TEXT("The column header of the item list is in the window"),
+				HeaderRow && FSlateApplication::Get().GeneratePathToWidgetUnchecked(HeaderRow.ToSharedRef(), HeaderPath)))
+			{
+				return;
+			}
+			FDragDropEvent HeaderEvent(FPointerEvent(), Operation);
+			HeaderEvent.SetEventPath(HeaderPath);
+			TestFalse(TEXT("A drag over the column header of the item list is no drop of the view"), View->OnDragOver(FGeometry(), HeaderEvent).IsEventHandled());
+			TestTrue(TEXT("And asks about no location over the column header"), AskedTargets->IsEmpty());
+			View->OnDragLeave(HeaderEvent);
+
+			AskedTargets->Reset();
+			FWidgetPath ViewPath;
+			FSlateApplication::Get().GeneratePathToWidgetUnchecked(View, ViewPath);
+			FDragDropEvent ViewEvent(FPointerEvent(), Operation);
+			ViewEvent.SetEventPath(ViewPath);
+			TestFalse(TEXT("A drag over another part of the view, such as its panels, is no drop of the view"), View->OnDragOver(FGeometry(), ViewEvent).IsEventHandled());
+			TestTrue(TEXT("And asks about no location"), AskedTargets->IsEmpty());
+		});
+
+		It("Opens no menu for a release over another widget than the last drag over the view", [this]()
+		{
+			const RowHandle Fruits = Fixture->AddFolder(TEXT("Fruits"), Fixture->Root);
+			const RowHandle Vegetables = Fixture->AddFolder(TEXT("Vegetables"), Fixture->Root);
+			const RowHandle Apple = Fixture->AddItem(TEXT("Apple"), Fruits);
+			const TSharedRef<TedsContentBrowser::Tests::FFixtureContentSource> ContentSource = MakeShared<TedsContentBrowser::Tests::FFixtureContentSource>(*Storage);
+			const TSharedRef<SNavigableContentView> View = Fixture->MakeView(EAssetViewType::List, NAME_None, ContentSource);
+			// Each move can run, so a release over the item list opens the menu of Move Here and Copy Here
+			ContentSource->MakeEdit = [](const TedsContentBrowser::Tests::FFixtureEdit& Edit, FText* OutReason) -> TFunction<void()>
+			{
+				return Edit.Kind == TedsContentBrowser::Tests::EFixtureEditKind::Move ? TFunction<void()>([]() {}) : TFunction<void()>();
+			};
+			View->NavigateToFolders({ Vegetables });
+			UpdateShownRows(*View);
+			const TSharedRef<SWindow> Window = SNew(SWindow).ClientSize(FVector2f(800.f, 600.f))
+			[
+				View
+			];
+			FSlateApplication::Get().AddWindow(Window);
+			ON_SCOPE_EXIT
+			{
+				Window->RequestDestroyWindow();
+			};
+			Window->SlatePrepass(1.f);
+			FWidgetPath ItemListPath;
+			FWidgetPath ViewPath;
+			if (!TestTrue(TEXT("The item list is in the window"), FSlateApplication::Get().GeneratePathToWidgetUnchecked(View->TableViewer->AsWidget(), ItemListPath))
+				|| !TestTrue(TEXT("The view is in the window"), FSlateApplication::Get().GeneratePathToWidgetUnchecked(View, ViewPath)))
+			{
+				return;
+			}
+			const TSharedRef<TedsContentBrowser::Private::FContentSourceRowDragDropOp> Operation = TedsContentBrowser::Private::FContentSourceRowDragDropOp::New(
+				View->GetFavoritesSourceName(), { .Rows = { Apple } });
+			FDragDropEvent ItemListEvent(FPointerEvent(), Operation);
+			ItemListEvent.SetEventPath(ItemListPath);
+			if (!TestTrue(TEXT("A drag over the empty item list is a drop of the view"), View->OnDragOver(FGeometry(), ItemListEvent).IsEventHandled()))
+			{
+				return;
+			}
+			// A refresh can put another widget under a cursor which does not move, and the release then comes with no DragOver over that widget
+			FDragDropEvent ViewEvent(FPointerEvent(), Operation);
+			ViewEvent.SetEventPath(ViewPath);
+			TestFalse(TEXT("The release is no drop of the view"), View->OnDrop(FGeometry(), ViewEvent).IsEventHandled());
 		});
 	});
 }

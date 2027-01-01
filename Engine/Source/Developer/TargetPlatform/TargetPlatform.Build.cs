@@ -24,8 +24,6 @@ public class TargetPlatform : ModuleRules
 		PublicIncludePathModuleNames.Add("TextureFormat");
 		PublicDependencyModuleNames.Add("TextureFormat");
 
-		PrivateIncludePathModuleNames.Add("PhysicsCore");
-
 		// The platforms add their shader format modules to ShaderBuild, so loading it brings in the shader formats.
 		// Every shader format module depends on ShaderBuild, so this only excludes targets that cannot build them.
 		if (Target.bBuildWithEditorOnlyData &&

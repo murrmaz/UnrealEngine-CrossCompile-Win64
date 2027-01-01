@@ -38,6 +38,7 @@
 #include "Modules/ModuleManager.h"
 #include "PhysicsEngine/PhysicsAsset.h"
 #include "Serialization/JsonSerializer.h"
+#include "SkeletalMeshEngineData.h"
 #include "Sound/SoundBase.h"
 #include "SparseVolumeTexture/SparseVolumeTexture.h"
 #include "UObject/NameTypes.h"
@@ -587,8 +588,9 @@ TSet<UObject*> IUsdClassesModule::GetAssetDependencies(UObject* Asset)
 	}
 	else if (USkeletalMesh* SkeletalMesh = Cast<USkeletalMesh>(Asset))
 	{
-		Result.Add(SkeletalMesh->GetSkeleton());
-		Result.Add(SkeletalMesh->GetPhysicsAsset());
+		FSkeletalMeshEngineData& MeshEngineData = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
+		Result.Add(MeshEngineData.GetSkeleton());
+		Result.Add(MeshEngineData.GetPhysicsAsset());
 
 		Result.Reserve(Result.Num() + SkeletalMesh->GetMaterials().Num());
 		for (const FSkeletalMaterial& SkeletalMaterial : SkeletalMesh->GetMaterials())

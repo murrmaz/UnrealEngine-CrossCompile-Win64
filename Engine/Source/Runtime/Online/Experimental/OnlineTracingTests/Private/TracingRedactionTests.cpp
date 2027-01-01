@@ -2,6 +2,7 @@
 // Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
 
 #include "Containers/Array.h"
+#include "Containers/AnsiString.h"
 #include "Containers/ArrayView.h"
 #include "CoreTypes.h"
 #include "Online/Trace/OnlineTracingMacros.h"
@@ -278,7 +279,7 @@ TEST_CASE("Redaction - every class and shape on both sinks, before and after the
 	for (const bool bShippingRule : { false, true })
 	{
 		FTraceNameRegistryHolder Holder;
-		FTracingRedactor Redactor(Holder.Get(), bShippingRule);
+		FTracingRedactor Redactor(Holder.Get(), bShippingRule ? ELogPii::Drop : ELogPii::Keep);
 		for (const bool bSchema : { false, true })
 		{
 			if (bSchema)
@@ -318,7 +319,7 @@ TEST_CASE("Redaction - every class and shape on both sinks, before and after the
 TEST_CASE("Redaction - before the schema a project key named service.x drops with cause DenyAll on both sinks", "[OnlineTracing][Redaction]")
 {
 	FTraceNameRegistryHolder Holder;
-	FTracingRedactor Redactor(Holder.Get(), /*bInDropPiiFromLog*/ false);
+	FTracingRedactor Redactor(Holder.Get(), ELogPii::Keep);
 	const FAnsiStringView Names[] = { ANSITEXTVIEW("service.player_id"), ANSITEXTVIEW("service.version"), ANSITEXTVIEW("telemetry.sdk.extra"), ANSITEXTVIEW("service.name") };
 	for (const FAnsiStringView Name : Names)
 	{
@@ -345,7 +346,7 @@ TEST_CASE("Redaction - schema overrides are checked as registered: a bad key, a 
 {
 	TestUtils::FScopedWarningCapture Warnings;
 	FTraceNameRegistryHolder Holder;
-	FTracingRedactor Redactor(Holder.Get(), /*bInDropPiiFromLog*/ true);
+	FTracingRedactor Redactor(Holder.Get(), ELogPii::Drop);
 	FTracingSchema Schema;
 	Schema.Overrides = {
 		{ TEXT("redaction.id"), ETracingSink::Otlp, ETracingDisposition::Drop },
@@ -387,7 +388,7 @@ TEST_CASE("Redaction - a refused override key is logged by its index and length,
 {
 	TestUtils::FScopedWarningCapture Warnings;
 	FTraceNameRegistryHolder Holder;
-	FTracingRedactor Redactor(Holder.Get(), /*bInDropPiiFromLog*/ true);
+	FTracingRedactor Redactor(Holder.Get(), ELogPii::Drop);
 	FTracingSchema Schema;
 	Schema.Overrides = {
 		{ TEXT("redaction.id"), ETracingSink::Otlp, ETracingDisposition::Drop },
@@ -407,7 +408,7 @@ TEST_CASE("Redaction - a schema URL that is not printable text within its cap is
 	{
 		TestUtils::FScopedWarningCapture Warnings;
 		FTraceNameRegistryHolder Holder;
-		FTracingRedactor Redactor(Holder.Get(), /*bInDropPiiFromLog*/ true);
+		FTracingRedactor Redactor(Holder.Get(), ELogPii::Drop);
 		FTracingSchema Schema;
 		Schema.SchemaUrl = Url;
 		REQUIRE(Redactor.PublishSchema(Schema));
@@ -418,14 +419,14 @@ TEST_CASE("Redaction - a schema URL that is not printable text within its cap is
 		CHECK(Warnings.CountLinesWith(TEXT("Forged")) == 0);
 	}
 	FTraceNameRegistryHolder Holder;
-	FTracingRedactor Redactor(Holder.Get(), /*bInDropPiiFromLog*/ true);
+	FTracingRedactor Redactor(Holder.Get(), ELogPii::Drop);
 	FTracingSchema Schema;
 	Schema.SchemaUrl = AtCap;
 	REQUIRE(Redactor.PublishSchema(Schema));
 	CHECK(Redactor.GetSchemaUrl() == AtCap);
 }
 
-TEST_CASE("Redaction - an error code with a character outside the identifier set drops on every sink, counted as the shape's; an identifier code is kept", "[OnlineTracing][Redaction]")
+TEST_CASE("Redaction - an error code with a character outside the identifier set takes no registry entry and drops on every sink, counted as the shape's; an identifier code is kept", "[OnlineTracing][Redaction]")
 {
 	TestUtils::FScopedPoolProvider Provider(TestUtils::FScopedPoolProvider::ESchema::None, [](FTracingProviderConfig& Config)
 	{
@@ -444,14 +445,35 @@ TEST_CASE("Redaction - an error code with a character outside the identifier set
 		FOwnedSpan Span = StartSpan(OnlineTracingTestScope, "Redaction.Code", { .Parent = FSpanParent::Root() });
 		UE_ONLINE_TRACE_SET_ERROR(Span, "Auth.Login:E_TIMEOUT-2");
 	}
+	{
+		// A code that replaces a message is kept, and the message is no longer there to drop.
+		FOwnedSpan Span = StartSpan(OnlineTracingTestScope, "Redaction.Replaced", { .Parent = FSpanParent::Root() });
+		UE_ONLINE_TRACE_SET_ERROR(Span, "Second message");
+		UE_ONLINE_TRACE_SET_ERROR(Span, "E_SECOND");
+	}
+	{
+		// Past error.type's cap, where its text would pass once cut: checked whole, and no cut is counted.
+		FOwnedSpan Span = StartSpan(OnlineTracingTestScope, "Redaction.LongMessage", { .Parent = FSpanParent::Root() });
+		const FAnsiString Long = FAnsiString::ChrN(200, 'e') + " jane";
+		::UE::Online::Trace::Private::FSpanAccess::SetStatus(Span.GetHandle(), ESpanStatus::Error, Long);
+	}
+	const FTraceNameRegistry& Registry = Provider.GetRegistry();
+	CHECK_FALSE(Registry.Find<ETraceNamePartition::ErrorCode>("Login failed for jane@example.com").IsValid());
+	CHECK_FALSE(Registry.Find<ETraceNamePartition::ErrorCode>("Second message").IsValid());
+	CHECK_FALSE(Registry.Find<ETraceNamePartition::ErrorCode>(FAnsiString::ChrN(128, 'e')).IsValid());
+	CHECK(Registry.Find<ETraceNamePartition::ErrorCode>("Auth.Login:E_TIMEOUT-2").IsValid());
+	REQUIRE(Registry.Find<ETraceNamePartition::ErrorCode>("E_SECOND").IsValid());
+	CHECK(Provider.Get().GetCounterTotals().Get(ETracingCounter::ByteCapCut) == 0);
 	Provider.Pump();
 	for (const FRedactingSink* const Sink : { &Log, &Otlp })
 	{
-		REQUIRE(Sink->Received.Num() == 2);
+		REQUIRE(Sink->Received.Num() == 4);
 		CHECK_FALSE(Sink->Received[0].ErrorCode.IsValid());
 		CHECK(Sink->Received[0].Status == ESpanStatus::Error);
 		CHECK(Sink->Received[1].ErrorCode.IsValid());
-		CHECK(GetDrops(Provider.Get(), Sink->Sink, ETracingRedactionCause::Shape) == 1u);
+		CHECK(Sink->Received[2].ErrorCode == Registry.Find<ETraceNamePartition::ErrorCode>("E_SECOND"));
+		CHECK_FALSE(Sink->Received[3].ErrorCode.IsValid());
+		CHECK(GetDrops(Provider.Get(), Sink->Sink, ETracingRedactionCause::Shape) == 2u);
 	}
 }
 
@@ -462,7 +484,7 @@ TEST_CASE("Redaction - a schema override drops a key or keeps a free-text key on
 	{
 		CAPTURE(bShippingRule);
 		FTraceNameRegistryHolder Holder;
-		FTracingRedactor Redactor(Holder.Get(), bShippingRule);
+		FTracingRedactor Redactor(Holder.Get(), bShippingRule ? ELogPii::Drop : ELogPii::Keep);
 		REQUIRE(Redactor.PublishSchema(MakeTestSchema()));
 		CHECK(Redactor.GetSchemaUrl() == TEXT("https://schemas.example.invalid/onlinetracing/1.0.0"));
 		CHECK_FALSE(Redactor.PublishSchema(FTracingSchema()));
@@ -624,6 +646,25 @@ TEST_CASE("Redaction - the pool hands each sink kind a copy redacted for it: no 
 	Provider.Pump();
 	CHECK(GetDrops(Provider.Get(), ETracingSink::Log, ETracingRedactionCause::Class) + GetDrops(Provider.Get(), ETracingSink::Log, ETracingRedactionCause::Shape) == LogDrops);
 	CHECK(Otlp.NumReceived == 3);
+}
+
+TEST_CASE("Redaction - a drain with an Otlp sink alone redacts for Otlp only: it counts no drop for the Log sink", "[OnlineTracing][Redaction]")
+{
+	TestUtils::FScopedPoolProvider Provider;
+	FRedactingSink Otlp(ETracingSink::Otlp);
+	TestUtils::FScopedSnapshotSink OtlpRegistration(Provider.GetPool(), Otlp);
+	{
+		FOwnedSpan Span = StartSpan(OnlineTracingTestScope, "Redaction.OtlpOnly", { .Parent = FSpanParent::Root() });
+		UE_ONLINE_TRACE_SET_ATTR(Span, RedactFree, TEXT("free text"));
+	}
+	CHECK(Provider.Pump() == 1);
+	CHECK(Otlp.Received.Num() == 1);
+	CHECK(GetDrops(Provider.Get(), ETracingSink::Otlp, ETracingRedactionCause::Shape) == 1);
+	for (int32 Cause = 0; Cause < static_cast<int32>(ETracingRedactionCause::Count); ++Cause)
+	{
+		CAPTURE(Cause);
+		CHECK(GetDrops(Provider.Get(), ETracingSink::Log, static_cast<ETracingRedactionCause>(Cause)) == 0);
+	}
 }
 
 TEST_CASE("Redaction - the event names the module owns pass the redactor and the deny-all state unchanged", "[OnlineTracing][Redaction]")

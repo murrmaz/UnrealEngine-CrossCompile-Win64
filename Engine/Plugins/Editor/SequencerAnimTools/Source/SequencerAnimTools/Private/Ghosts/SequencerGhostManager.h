@@ -33,9 +33,7 @@ struct FSavedGhostPin;
  * FSequencerGhostTracker per open sequencer, and ticks them so dirty state coalesces into at
  * most one evaluation per editor frame.
  *
- * Deliberately NOT an interactive (ITF) tool: motion trails run as the exclusive left-side
- * "SequencerMotionTrail" tool, and activating another tool would shut trails down. Driving
- * ghosts from a tickable object lets both features run at once.
+ * Driven from a tickable object, not an interactive (ITF) tool.
  */
 class FSequencerGhostManager : public FTickableEditorObject
 {

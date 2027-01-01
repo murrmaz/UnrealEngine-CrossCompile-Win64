@@ -523,6 +523,35 @@ TEST_CASE("Time - across a suspend the cycle counter stopped through, a span's s
 	CHECK_FALSE(EnumHasAnyFlags(Sink.Received[2].TimeFlags, ESpanTimeFlags::Clamped));
 }
 
+TEST_CASE("Time - replay ranks a span started before a suspend the counter stopped through by the wall time it started at", "[OnlineTracing][Time][Replay]")
+{
+	FFixedClock Clock;
+	TestUtils::FScopedPoolProvider Provider([&Clock](FTracingProviderConfig& Config)
+	{
+		Config.Clock = &Clock;
+		Config.FailureWatchScopes = { TEXT("OnlineTracing.Test") };
+	});
+	const int64 Wall = Clock.UnixNanoseconds;
+	// One cycle is 100 ns: the anchor pairs cycle 1,000,000 with Wall.
+	Provider.Pump();
+	Clock.Cycles += 1000;
+	FOwnedSpan Before = StartSpan(OnlineTracingTestScope, "Time.BeforeSuspend", { .Parent = FSpanParent::Root() });
+	FTracingProviderTestAccess::NoteEnteredBackground(Provider.Get());
+	FTracingProviderTestAccess::NoteEnteredForeground(Provider.Get());
+	Clock.Cycles += 1000;
+	Clock.UnixNanoseconds = Wall + 3600ll * 1000000000ll + 200000;
+	int64 LastActive = 0;
+	TArray<FSpanPool::FReplaySpan> Spans;
+	REQUIRE(Provider.GetPool().ReplayView(1.0, Spans, [&LastActive](TArray<FSpanPool::FReplaySpan>& InSlots)
+	{
+		LastActive = InSlots.Num() == 1 ? InSlots[0].LastActiveUnixNanoseconds : 0;
+	},
+	[](const FSpanSnapshot& Snapshot, const bool bOpen) {}));
+	CHECK(LastActive == Wall + 100000);
+	Before.End();
+	Provider.Pump();
+}
+
 TEST_CASE("Time - a span started after the background note, before a suspend the counter stopped through, maps its start with the anchor from before it and is flagged Suspended", "[OnlineTracing][Time]")
 {
 	FFixedClock Clock;
@@ -886,14 +915,18 @@ TEST_CASE("Time - a suspend that ends while a drain takes the last one is handed
 
 	Clock.Cycles = 7000;
 	Across.End();
-	Clock.Cycles = 8000;
-	Pool.NoteEnteredBackground();
-	Clock.Cycles = 9000;
-	Pool.NoteEnteredForeground();
+	// A drain looks for ended suspends twice, so B may be taken already. Suspend C would then replace it, not hide it.
+	if (FSpanPoolTestAccess::HasEndedSuspendToTake(Pool))
+	{
+		Clock.Cycles = 8000;
+		Pool.NoteEnteredBackground();
+		Clock.Cycles = 9000;
+		Pool.NoteEnteredForeground();
+	}
 	Provider.Pump();
 	const FSpanSnapshot* const Snapshot = Sink.Received.FindByPredicate([&AcrossId](const FSpanSnapshot& Each) { return Each.SpanId == AcrossId; });
 	REQUIRE(Snapshot != nullptr);
-	// B and C ended before this drain: the span overlaps the range from B to C, so it is flagged.
+	// The span overlaps B, whether this drain or the last took it, so it is flagged.
 	CHECK(EnumHasAnyFlags(Snapshot->TimeFlags, ESpanTimeFlags::Suspended));
 }
 } // UE::Online::Trace

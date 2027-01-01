@@ -9,6 +9,8 @@
 #include "Rendering/SkeletalMeshLODModel.h"
 #include "Rendering/SkeletalMeshModel.h"
 #include "ScopedTransaction.h"
+#include "SkeletalMeshEngineData.h"
+#include "SkinnedMeshComponentScopes.h"
 
 #define LOCTEXT_NAMESPACE "FSkeletalMeshClothingSystemUtilities"
 
@@ -57,7 +59,7 @@ bool FSkeletalMeshClothingSystemUtilities::AssignClothingToSection(USkeletalMesh
 			OriginalSectionData.ClothingData.AssetLodIndex = INDEX_NONE;
 		};
 
-	if (UClothingAssetBase* CurrentAsset = SkeletalMesh->GetSectionClothingAsset(SkeletalMeshLodIndex, SkeletalMeshSection))
+	if (UClothingAssetBase* CurrentAsset = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSectionClothingAsset(SkeletalMeshLodIndex, SkeletalMeshSection))
 	{
 		CurrentAsset->Modify();
 		CurrentAsset->UnbindFromSkeletalMesh(SkeletalMesh, SkeletalMeshLodIndex, SkeletalMeshSection);
@@ -67,7 +69,7 @@ bool FSkeletalMeshClothingSystemUtilities::AssignClothingToSection(USkeletalMesh
 	if (ClothingAsset->BindToSkeletalMesh(SkeletalMesh, SkeletalMeshLodIndex, SkeletalMeshSection, ClothingLodIndex))
 	{
 		int32 AssetIndex = INDEX_NONE;
-		verify(SkeletalMesh->GetMeshClothingAssets().Find(ClothingAsset, AssetIndex));
+		verify(SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetMeshClothingAssets().Find(ClothingAsset, AssetIndex));
 		OriginalSectionData.CorrespondClothAssetIndex = static_cast<int16>(AssetIndex);
 		OriginalSectionData.ClothingData.AssetGuid = ClothingAsset->GetAssetGuid();
 		OriginalSectionData.ClothingData.AssetLodIndex = ClothingLodIndex;
@@ -109,7 +111,7 @@ bool FSkeletalMeshClothingSystemUtilities::RemoveClothingFromSection(USkeletalMe
 	FSkelMeshSourceSectionUserData& OriginalSectionData =
 		LODModel.UserSectionsData.FindOrAdd(Section.OriginalDataSectionIndex);
 
-	if (UClothingAssetBase* CurrentAsset = SkeletalMesh->GetSectionClothingAsset(LodIndex, SectionIndex))
+	if (UClothingAssetBase* CurrentAsset = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSectionClothingAsset(LodIndex, SectionIndex))
 	{
 		CurrentAsset->Modify();
 		CurrentAsset->UnbindFromSkeletalMesh(SkeletalMesh, LodIndex, SectionIndex);

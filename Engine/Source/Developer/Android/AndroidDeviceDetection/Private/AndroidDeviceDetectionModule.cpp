@@ -33,23 +33,10 @@
 #include "ITcpMessagingModule.h"
 #include "Experimental/ZenServerInterface.h"
 
-#include "PIEPreviewDeviceSpecification.h"
-#include "JsonObjectConverter.h"
-#include "Dom/JsonObject.h"
 #include "Misc/FileHelper.h"
-#include "Misc/MessageDialog.h"
 #include "Internationalization/Regex.h"
 
-#if WITH_EDITOR
-#include "IDesktopPlatform.h"
-#include "DesktopPlatformModule.h"
-#include "Framework/Application/SlateApplication.h"
-#include "Framework/MultiBox/MultiBoxBuilder.h"
-#include "Styling/AppStyle.h"
-#endif
 #include "String/ParseLines.h"
-
-#define LOCTEXT_NAMESPACE "FAndroidDeviceDetectionModule" 
 
 DEFINE_LOG_CATEGORY_STATIC(AndroidDeviceDetectionLog, Log, All);
 
@@ -1175,97 +1162,6 @@ public:
 		DetectionThreadRunnable->UpdatePaths(ADBPath, AvdHomePath, GetPropCommand, bGetExtensionsViaSurfaceFlinger);
 	}
 
-	virtual void ExportDeviceProfile(const FString& OutPath, const FString& DeviceName) override
-	{
-		// instantiate an FPIEPreviewDeviceSpecifications instance and its values
-		FPIEPreviewDeviceSpecifications DeviceSpecs;
-
-		bool bOpenGL3x = false;
-		{
-			FScopeLock ExportLock(GetDeviceMapLock());
-
-			const FAndroidDeviceInfo* DeviceInfo = GetDeviceMap().Find(DeviceName);
-			if (DeviceInfo == nullptr)
-			{
-				FMessageDialog::Open(EAppMsgType::Ok, EAppReturnType::Ok, LOCTEXT("loc_ExportError_Message", "Device disconnected!"), LOCTEXT("loc_ExportError_Title", "File export error."));
-				return;
-			}
-
-			// generic values
-			DeviceSpecs.DevicePlatform = EPIEPreviewDeviceType::Android;
-			DeviceSpecs.ResolutionX = DeviceInfo->ResolutionX;
-			DeviceSpecs.ResolutionY = DeviceInfo->ResolutionY;
-			DeviceSpecs.InsetsLeft = DeviceInfo->InsetsLeft;
-			DeviceSpecs.InsetsTop = DeviceInfo->InsetsTop;
-			DeviceSpecs.InsetsRight = DeviceInfo->InsetsRight;
-			DeviceSpecs.InsetsBottom = DeviceInfo->InsetsBottom;
-			DeviceSpecs.ResolutionYImmersiveMode = 0;
-			DeviceSpecs.PPI = DeviceInfo->DeviceDPI;
-			DeviceSpecs.ScaleFactors = { 0.25f, 0.5f, 0.75f, 1.0f };
-
-			// Physical screen geometry for the preview overlay, when the device reported it.
-			for (const FAndroidDeviceRoundedCorner& Corner : DeviceInfo->RoundedCorners)
-			{
-				FPIEPreviewDeviceRoundedCorner& OutCorner = DeviceSpecs.RoundedCorners.AddDefaulted_GetRef();
-				OutCorner.Position = Corner.Position;
-				OutCorner.Radius = Corner.Radius;
-				OutCorner.CenterX = Corner.CenterX;
-				OutCorner.CenterY = Corner.CenterY;
-			}
-			for (const FAndroidDeviceCutout& Cutout : DeviceInfo->Cutouts)
-			{
-				FPIEPreviewDeviceCutout& OutCutout = DeviceSpecs.Cutouts.AddDefaulted_GetRef();
-				OutCutout.Left = Cutout.Left;
-				OutCutout.Top = Cutout.Top;
-				OutCutout.Right = Cutout.Right;
-				OutCutout.Bottom = Cutout.Bottom;
-			}
-			PIEPreviewDeviceGeometry::NormalizeCutoutRects(DeviceSpecs.Cutouts, (float)DeviceSpecs.ResolutionX, (float)DeviceSpecs.ResolutionY);
-
-			// Android specific values
-			DeviceSpecs.AndroidProperties.Version = ANDROID_DEVICE_PROPERTIES_VERSION;
-			DeviceSpecs.AndroidProperties.AndroidVersion = DeviceInfo->HumanAndroidVersion;
-			DeviceSpecs.AndroidProperties.DeviceModel = DeviceInfo->Model;
-			DeviceSpecs.AndroidProperties.DeviceMake = DeviceInfo->DeviceBrand;
-			DeviceSpecs.AndroidProperties.GLVersion = DeviceInfo->OpenGLVersionString;
-			DeviceSpecs.AndroidProperties.GPUFamily = DeviceInfo->GPUFamilyString;
-			DeviceSpecs.AndroidProperties.VulkanVersion = DeviceInfo->VulkanVersion;
-			DeviceSpecs.AndroidProperties.Hardware = DeviceInfo->Hardware;
-			DeviceSpecs.AndroidProperties.SocModel = DeviceInfo->SocModel;
-			DeviceSpecs.AndroidProperties.DeviceBuildNumber = DeviceInfo->BuildNumber;
-			// this is used in the same way as PlatformMemoryBucket..
-			// to establish the nearest GB Android has a different rounding algo (hence 384 used here). See GenericPlatformMemory::GetMemorySizeBucket.
-			DeviceSpecs.AndroidProperties.TotalPhysicalGB = FString::Printf(TEXT("%" UINT64_FMT),(((uint64)DeviceInfo->TotalPhysicalKB + 384 * 1024 - 1) / 1024 / 1024));
-			
-			DeviceSpecs.AndroidProperties.UsingHoudini = false;
-			DeviceSpecs.AndroidProperties.VulkanAvailable = !(DeviceInfo->VulkanVersion.IsEmpty() || DeviceInfo->VulkanVersion.Contains(TEXT("0.0.0")));
-
-			// OpenGL ES 3.x
-			bOpenGL3x = DeviceInfo->OpenGLVersionString.Contains(TEXT("OpenGL ES 3"));
-			// OpenGL ES 2.0 devices are no longer supported.
-			if (!bOpenGL3x)
-			{
-				UE_LOGF(LogCore, Warning, "Cannot export device info, a minimum of OpenGL ES 3 is required.");
-				return;
-			}
-		} // FScopeLock ExportLock released
-
-		// create a JSon object from the above structure
-		TSharedPtr<FJsonObject> JsonObject = FJsonObjectConverter::UStructToJsonObject<FPIEPreviewDeviceSpecifications>(DeviceSpecs);
-
-		// remove IOS and switch fields
-		JsonObject->RemoveField(TEXT("IOSProperties"));
-		JsonObject->RemoveField(TEXT("switchProperties"));
-
-		// serialize the JSon object to string
-		FString OutputString;
-		TSharedRef<TJsonWriter<>> Writer = TJsonWriterFactory<>::Create(&OutputString);
-		FJsonSerializer::Serialize(JsonObject.ToSharedRef(), Writer);
-
-		// export file to disk
-		FFileHelper::SaveStringToFile(OutputString, *OutPath);
-	} // end of virtual void ExportDeviceProfile(...)
-
 private:
 
 	// path to the adb command (local)
@@ -1283,92 +1179,6 @@ private:
 	TMap<FString,FAndroidDeviceInfo> DeviceMap;
 	FCriticalSection DeviceMapLock;
 	FCriticalSection ADBPathCheckLock;
-
-
-#if WITH_EDITOR
-	FDelegateHandle DelegateHandle;
-
-	// function will enumerate available Android devices that can export their profile to a json file
-	// called (below) from AddAndroidConfigExportMenu()
-	void AddAndroidConfigExportSubMenus(FMenuBuilder& InMenuBuilder)
-	{
-		TMap<FString, FAndroidDeviceInfo> AndroidDeviceMap;
-
-		// lock device map and copy its contents
-		{
-			FCriticalSection* DeviceLock = GetDeviceMapLock();
-			FScopeLock Lock(DeviceLock);
-			AndroidDeviceMap = GetDeviceMap();
-		}
-
-		for (auto& Pair : AndroidDeviceMap)
-		{
-			FAndroidDeviceInfo& DeviceInfo = Pair.Value;
-
-			FString ModelName = DeviceInfo.Model + TEXT("[") + DeviceInfo.DeviceBrand + TEXT("]");
-
-			// lambda function called to open the save dialog and trigger device export
-			auto LambdaSaveConfigFile = [DeviceName = Pair.Key, DefaultFileName = ModelName, this]()
-			{
-				TArray<FString> OutputFileName;
-				FString DefaultFolder = FPaths::EngineContentDir() + TEXT("Editor/PIEPreviewDeviceSpecs/Android/");
-
-				bool bResult = FDesktopPlatformModule::Get()->SaveFileDialog(
-					FSlateApplication::Get().FindBestParentWindowHandleForDialogs(nullptr),
-					LOCTEXT("PackagePluginDialogTitle", "Save platform configuration...").ToString(),
-					DefaultFolder,
-					DefaultFileName,
-					TEXT("Json config file (*.json)|*.json"),
-					0,
-					OutputFileName);
-
-				if (bResult && OutputFileName.Num())
-				{
-					ExportDeviceProfile(OutputFileName[0], DeviceName);
-				}
-			};
-
-			InMenuBuilder.AddMenuEntry(
-				FText::FromString(ModelName),
-				FText(),
-				FSlateIcon(FAppStyle::GetAppStyleSetName(), "AssetEditor.SaveAsset"),
-				FUIAction(FExecuteAction::CreateLambda(LambdaSaveConfigFile))
-			);
-		}
-	}
-
-	// function adds a sub-menu that will enumerate Android devices whose profiles can be exported json files
-	void AddAndroidConfigExportMenu(FMenuBuilder& MenuBuilder)
-	{
-		MenuBuilder.AddMenuSeparator();
-
-		MenuBuilder.AddSubMenu(
-			LOCTEXT("loc_AddAndroidConfigExportMenu", "Export device settings"),
-			LOCTEXT("loc_tip_AddAndroidConfigExportMenu", "Export device settings to a Json file."),
-			FNewMenuDelegate::CreateLambda([this](FMenuBuilder& Builder) { AddAndroidConfigExportSubMenus(Builder); }),
-			false,
-			FSlateIcon(FAppStyle::GetAppStyleSetName(), "MainFrame.SaveAll")
-		);
-	}
-
-	// Android devices can export their profile to a json file which then can be used for PIE device simulations
-	void CreatePIEPreviewMenu(FMenuBuilder& MenuBuilder)
-	{
-		// check to see if we have any connected devices
-		bool bHasAndroidDevices = false;
-		{
-			FCriticalSection* DeviceLock = GetDeviceMapLock();
-			FScopeLock Lock(DeviceLock);
-			bHasAndroidDevices = GetDeviceMap().Num() > 0;
-		}
-
-		// add the config. export menu
-		if (bHasAndroidDevices)
-		{
-			AddAndroidConfigExportMenu(MenuBuilder);
-		}
-	}
-#endif
 };
 
 
@@ -1407,9 +1217,6 @@ public:
 		return Value;
 	}
 };
-
-
-#undef LOCTEXT_NAMESPACE
 
 
 IMPLEMENT_MODULE( FAndroidDeviceDetectionModule, AndroidDeviceDetection);

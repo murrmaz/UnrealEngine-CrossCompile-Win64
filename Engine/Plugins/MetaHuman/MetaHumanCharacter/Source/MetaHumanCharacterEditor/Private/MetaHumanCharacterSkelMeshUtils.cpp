@@ -32,6 +32,8 @@
 #include "ControlRigBlueprintLegacy.h"
 #include "PhysicsEngine/PhysicsAsset.h"
 #include "SkeletalMeshAttributes.h"
+#include "SkeletalMeshBuildData.h"
+#include "SkeletalMeshEngineData.h"
 #include "StaticMeshEditorData.h"
 #include "Async/ParallelFor.h"
 #include "VectorUtil.h"
@@ -276,7 +278,7 @@ namespace UE::MetaHuman
 	static void UpdateJoints(USkeletalMesh* InSkelMesh, IDNAReader* InDNAReader, FDNAToSkelMeshMap* InDNAToSkelMeshMap, EMetaHumanCharacterOrientation InCharacterOrientation)
 	{
 		{	// Scoping of RefSkelModifier
-			FReferenceSkeletonModifier RefSkelModifier(InSkelMesh->GetRefSkeleton(), InSkelMesh->GetSkeleton());
+			FReferenceSkeletonModifier RefSkelModifier(InSkelMesh->GetRefSkeleton(), InSkelMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton());
 
 			// copy here
 			TArray<FTransform> RawBonePose = InSkelMesh->GetRefSkeleton().GetRawRefBonePose();
@@ -796,9 +798,8 @@ void FMetaHumanCharacterSkelMeshUtils::UpdateMeshDescriptionFromLODModel(TNotNul
 {
 	for (int32 LODIndex = 0; LODIndex < InSkeletalMesh->GetImportedModel()->LODModels.Num(); ++LODIndex)
 	{
-		const FSkeletalMeshLODModel& LODModel = InSkeletalMesh->GetImportedModel()->LODModels[LODIndex];
 		FMeshDescription MeshDescription;
-		LODModel.GetMeshDescription(InSkeletalMesh, LODIndex, MeshDescription);
+		InSkeletalMesh->GetPartial<FSkeletalMeshBuildData>().GetMeshDescriptionFromLODModel(LODIndex, MeshDescription);
 		InSkeletalMesh->CreateMeshDescription(LODIndex, MoveTemp(MeshDescription));
 		InSkeletalMesh->CommitMeshDescription(LODIndex);
 	}
@@ -806,7 +807,7 @@ void FMetaHumanCharacterSkelMeshUtils::UpdateMeshDescriptionFromLODModel(TNotNul
 
 void FMetaHumanCharacterSkelMeshUtils::UpdateMeshDescriptionFromLODModelVerticesNormalsAndTangents(TNotNull<USkeletalMesh*> InSkeletalMesh)
 {
-	// based on void FSkeletalMeshLODModel::GetMeshDescription(const USkeletalMesh * InSkeletalMesh, const int32 InLODIndex, FMeshDescription & OutMeshDescription) const
+	// based on FSkeletalMeshLODModel::GetMeshDescription
 
 	TArray<bool> IsUpdated;
 	IsUpdated.AddDefaulted(InSkeletalMesh->GetImportedModel()->LODModels.Num());
@@ -927,9 +928,8 @@ void FMetaHumanCharacterSkelMeshUtils::UpdateMeshDescriptionFromLODModelVertices
 		if (!IsUpdated[LODIndex])
 		{
 			UE_LOGF(LogMetaHumanCharacterEditor, Warning, "Full mesh description update for lod %d", LODIndex);
-			const FSkeletalMeshLODModel& LODModel = InSkeletalMesh->GetImportedModel()->LODModels[LODIndex];
 			FMeshDescription MeshDescription;
-			LODModel.GetMeshDescription(InSkeletalMesh, LODIndex, MeshDescription);
+			InSkeletalMesh->GetPartial<FSkeletalMeshBuildData>().GetMeshDescriptionFromLODModel(LODIndex, MeshDescription);
 			InSkeletalMesh->CreateMeshDescription(LODIndex, MoveTemp(MeshDescription));
 			InSkeletalMesh->CommitMeshDescription(LODIndex);
 		}
@@ -1292,7 +1292,7 @@ void FMetaHumanCharacterSkelMeshUtils::UpdateBindPoseFromSource(TNotNull<USkelet
 {
 	// Scoping of RefSkelModifier
 	{
-		FReferenceSkeletonModifier RefSkelModifier(InTargetSkelMesh->GetRefSkeleton(), InTargetSkelMesh->GetSkeleton());
+		FReferenceSkeletonModifier RefSkelModifier(InTargetSkelMesh->GetRefSkeleton(), InTargetSkelMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton());
 
 		TArray<FTransform> SourceRawBonePose = InSourceSkelMesh->GetRefSkeleton().GetRawRefBonePose();
 		TArray<FMeshBoneInfo> SourceBoneInfo = InSourceSkelMesh->GetRefSkeleton().GetRefBoneInfo();
@@ -1361,17 +1361,18 @@ void FMetaHumanCharacterSkelMeshUtils::PopulateSkelMeshData(TNotNull<USkeletalMe
 {
 	FInterchangeDnaModule::GetModule().CreateAndAttachDNAToSkeletalMesh(InSkelMesh, InDNAReader);
 	constexpr EMetaHumanCharacterTemplateType TemplateType = EMetaHumanCharacterTemplateType::MetaHuman;
+	FSkeletalMeshEngineData& MeshEngineData = InSkelMesh->GetPartial<FSkeletalMeshEngineData>();
 
 	if (bIsFaceMesh)
 	{
 		// Assign the physics asset to the newly create skeletal mesh
-		InSkelMesh->SetPhysicsAsset(GetFaceArchetypePhysicsAsset(TemplateType));
+		MeshEngineData.SetPhysicsAsset(GetFaceArchetypePhysicsAsset(TemplateType));
 
 		// Assign the LOD Settings to the face mesh
 		InSkelMesh->SetLODSettings(GetFaceArchetypeLODSettings(TemplateType));
 
 		// Assign the Face Board Control Rig
-		InSkelMesh->SetDefaultAnimatingRig(GetFaceArchetypeDefaultAnimatingRig(TemplateType));
+		MeshEngineData.SetDefaultAnimatingRig(GetFaceArchetypeDefaultAnimatingRig(TemplateType));
 
 		TArray<FSkeletalMaterial>& MeshMaterials = InSkelMesh->GetMaterials();
 		for (FSkeletalMaterial& Material : MeshMaterials)
@@ -1395,7 +1396,7 @@ void FMetaHumanCharacterSkelMeshUtils::PopulateSkelMeshData(TNotNull<USkeletalMe
 	else
 	{
 		InSkelMesh->SetLODSettings(GetBodyArchetypeLODSettings(TemplateType));
-		InSkelMesh->SetDefaultAnimatingRig(GetBodyArchetypeDefaultAnimatingRig(TemplateType));
+		MeshEngineData.SetDefaultAnimatingRig(GetBodyArchetypeDefaultAnimatingRig(TemplateType));
 		InSkelMesh->PostEditChange();
 	}
 }
@@ -1545,7 +1546,7 @@ bool FMetaHumanCharacterSkelMeshUtils::GetUVCorrespondingSkeletalMeshVertices(
 	const FSkeletalMeshLODModel& LODModel = ImportedModel->LODModels[InLodIndex];
 	
 	FMeshDescription MeshDescription;
-	LODModel.GetMeshDescription(InTemplateSkelMesh, InLodIndex, MeshDescription);
+	InTemplateSkelMesh->GetPartial<FSkeletalMeshBuildData>().GetMeshDescriptionFromLODModel(InLodIndex, MeshDescription);
 
 	// Create a vertex id filter to only check vertices that map to the input DNA mesh index
 	TSet<FVertexID> VertexIdsFilter;

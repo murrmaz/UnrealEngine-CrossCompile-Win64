@@ -38,7 +38,11 @@
 #include "ObjectTools.h"
 #include "PackageTools.h"
 #include "RenderMath.h"
+#include "Rendering/MorphTargetBuild.h"
 #include "Rendering/SkeletalMeshModel.h"
+#include "SkeletalMeshBuildData.h"
+#include "SkeletalMeshEngineData.h"
+#include "SkinnedMeshComponentScopes.h"
 #include "StaticMeshAttributes.h"
 #include "StaticMeshEditorData.h"
 #include "StaticMeshEngineData.h"
@@ -663,7 +667,7 @@ TArray<UObject*> FAbcImporter::ImportAsSkeletalMesh(UObject* InParent, EObjectFl
 		const FMeshBoneInfo BoneInfo(FName(TEXT("RootBone"), FNAME_Add), TEXT("RootBone_Export"), INDEX_NONE);
 		const FTransform BoneTransform;
 		{
-			FReferenceSkeletonModifier RefSkelModifier(SkeletalMesh->GetRefSkeleton(), SkeletalMesh->GetSkeleton());
+			FReferenceSkeletonModifier RefSkelModifier(SkeletalMesh->GetRefSkeleton(), SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton());
 			if (RefSkelModifier.FindBoneIndex(BoneInfo.Name) == INDEX_NONE)
 			{
 				RefSkelModifier.Add(BoneInfo, BoneTransform);
@@ -710,9 +714,10 @@ TArray<UObject*> FAbcImporter::ImportAsSkeletalMesh(UObject* InParent, EObjectFl
 		// Merge bones to the selected skeleton
 		ensure(Skeleton->MergeAllBonesToBoneTree(SkeletalMesh));
 		Skeleton->MarkPackageDirty();
-		if (SkeletalMesh->GetSkeleton() != Skeleton)
+		FSkeletalMeshEngineData& EngineData = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
+		if (EngineData.GetSkeleton() != Skeleton)
 		{
-			SkeletalMesh->SetSkeleton(Skeleton);
+			EngineData.SetSkeleton(Skeleton);
 			SkeletalMesh->MarkPackageDirty();
 		}
 
@@ -767,7 +772,7 @@ TArray<UObject*> FAbcImporter::ImportAsSkeletalMesh(UObject* InParent, EObjectFl
 
 						const bool bCompareNormals = true;
 						FMorphTargetLODModel MorphModel;
-						MorphModel.PopulateDeltas(MorphDeltas, LODModel.Sections, bCompareNormals);
+						UE::MorphTargetBuild::PopulateDeltas(MorphModel, MorphDeltas, LODModel.Sections, bCompareNormals);
 
 						const float PercentageOfVerticesInfluences = (static_cast<float>(MorphModel.Vertices.Num()) / static_cast<float>(NumIndices)) * 100.0f;
 						if (PercentageOfVerticesInfluences > ImportSettings->CompressionSettings.MinimumNumberOfVertexInfluencePercentage)
@@ -790,7 +795,7 @@ TArray<UObject*> FAbcImporter::ImportAsSkeletalMesh(UObject* InParent, EObjectFl
 			}
 
 			TMap<FName, FMorphTargetLODModel> BuiltLodMorphs = MoveTemp(LODModel.MorphTargets);
-			SkeletalMesh->SetMorphTargetsForLOD(0, MoveTemp(BuiltLodMorphs), false);
+			SkeletalMesh->GetPartial<FSkeletalMeshBuildData>().SetMorphTargetsForLOD(0, MoveTemp(BuiltLodMorphs));
 
 			// Add a track for translating the RootBone by the samples centers
 			// Each mesh has the same samples centers so use the first one
@@ -856,7 +861,7 @@ TArray<UObject*> FAbcImporter::ImportAsSkeletalMesh(UObject* InParent, EObjectFl
 			// they're loaded, without that ever being saved. This needs the material slots, as their names are
 			// used for the polygon groups
 			FMeshDescription MeshDescription;
-			LODModel.GetMeshDescription(SkeletalMesh, 0, MeshDescription);
+			SkeletalMesh->GetPartial<FSkeletalMeshBuildData>().GetMeshDescriptionFromLODModel(0, MeshDescription);
 			SkeletalMesh->CreateMeshDescription(0, MoveTemp(MeshDescription));
 			SkeletalMesh->CommitMeshDescription(0);
 

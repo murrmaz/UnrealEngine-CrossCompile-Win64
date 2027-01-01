@@ -13,6 +13,7 @@
 #include "HAL/IConsoleManager.h"
 #include "Rendering/SkeletalMeshRenderData.h"
 #include "SceneInterface.h"
+#include "SkinnedAssetEngineFunctions.h"
 
 extern TAutoConsoleVariable<int32> CVarMeshDeformerMaxLod;
 
@@ -31,7 +32,7 @@ namespace UE::MeshDeformer
 			return FMeshDeformerSet();
 		}
 
-		UMeshDeformer* ActiveDeformer = InParams.bUseHostDeformer ? InParams.HostDeformer : SkinnedAsset->GetDefaultMeshDeformer();
+		UMeshDeformer* ActiveDeformer = InParams.bUseHostDeformer ? InParams.HostDeformer : SkinnedAsset->GetPartial<FSkinnedAssetEngineFunctions>().GetDefaultMeshDeformer();
 
 		const bool bIsDeformerRequestedByUser = ActiveDeformer != nullptr;
 

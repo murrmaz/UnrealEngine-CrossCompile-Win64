@@ -16,6 +16,7 @@
 #include "RemapPoseData.h"
 #include "RemapPoseDataPool.h"
 #include "RetargetingTools.h"
+#include "SkeletalMeshEngineData.h"
 #include "UAF/ValueRuntime/PoseValueBundleRetargetingTools.h"
 #include "UAF/ValueRuntime/Transformers/TransformerTestUtil.h"
 
@@ -37,7 +38,7 @@ TEST_CASE("UAF.UpdateSkeletonBoneIndices.MapsBoneAddedToSkeleton", "[UAF][unit][
 
 	UE::UAF::FReferencePose ReferencePose;
 	USkeletalMesh* SkeletalMesh = CreateSkeletalMeshAndReferencePose({ RootBoneName, ChildBoneName }, { RootBoneName }, ReferencePose);
-	USkeleton* Skeleton = SkeletalMesh->GetSkeleton();
+	USkeleton* Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 
 	const FBoneIndexType ChildLODBoneIndex = ReferencePose.GetLODBoneIndexFromMeshBoneIndex(1);
 	const int32 NumLODBones = ReferencePose.GetNumBonesForLOD(0);
@@ -127,7 +128,7 @@ TEST_CASE("UAF.UpdateSkeletonBoneIndices.IgnoresUnsupportedPose", "[UAF][unit][M
 		}
 
 		// Add the child bone to the skeleton, so that an update that writes the pose would map the child bone.
-		REQUIRE(SkeletalMesh->GetSkeleton()->MergeAllBonesToBoneTree(CreateSkeletalMesh({ RootBoneName, ChildBoneName })));
+		REQUIRE(SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()->MergeAllBonesToBoneTree(CreateSkeletalMesh({ RootBoneName, ChildBoneName })));
 
 		CHECK_FALSE(FGenerationTools::UpdateSkeletonBoneIndices(ReferencePose));
 		CHECK(ReferencePose.GetSerialNumber() == SerialNumber);
@@ -143,7 +144,7 @@ TEST_CASE("UAF.UpdateSkeletonBoneIndices.IgnoresUnsupportedPose", "[UAF][unit][M
 			RefSkeletonModifier.Rename(ChildBoneName, RenamedBoneName);
 		}
 
-		REQUIRE(SkeletalMesh->GetSkeleton()->MergeAllBonesToBoneTree(CreateSkeletalMesh({ RootBoneName, ChildBoneName })));
+		REQUIRE(SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()->MergeAllBonesToBoneTree(CreateSkeletalMesh({ RootBoneName, ChildBoneName })));
 
 		CHECK_FALSE(FGenerationTools::UpdateSkeletonBoneIndices(ReferencePose));
 		CHECK(ReferencePose.GetSerialNumber() == SerialNumber);
@@ -153,10 +154,11 @@ TEST_CASE("UAF.UpdateSkeletonBoneIndices.IgnoresUnsupportedPose", "[UAF][unit][M
 	SECTION("Mesh uses another skeleton")
 	{
 		// The caches of the pose read the skeleton of the mesh, so an update must not pair the mesh bones with the old skeleton of the pose.
-		USkeleton* Skeleton = SkeletalMesh->GetSkeleton();
+		FSkeletalMeshEngineData& EngineData = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
+		USkeleton* Skeleton = EngineData.GetSkeleton();
 		USkeleton* OtherSkeleton = NewObject<USkeleton>(GetTransientPackage());
 		REQUIRE(OtherSkeleton->MergeAllBonesToBoneTree(CreateSkeletalMesh({ RootBoneName, ChildBoneName })));
-		SkeletalMesh->SetSkeleton(OtherSkeleton);
+		EngineData.SetSkeleton(OtherSkeleton);
 
 		// Add the child bone to the old skeleton, so that an update that writes the pose would map the child bone.
 		REQUIRE(Skeleton->MergeAllBonesToBoneTree(CreateSkeletalMesh({ RootBoneName, ChildBoneName })));
@@ -168,8 +170,9 @@ TEST_CASE("UAF.UpdateSkeletonBoneIndices.IgnoresUnsupportedPose", "[UAF][unit][M
 
 	SECTION("Mesh has no skeleton")
 	{
-		USkeleton* Skeleton = SkeletalMesh->GetSkeleton();
-		SkeletalMesh->SetSkeleton(nullptr);
+		FSkeletalMeshEngineData& EngineData = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
+		USkeleton* Skeleton = EngineData.GetSkeleton();
+		EngineData.SetSkeleton(nullptr);
 
 		REQUIRE(Skeleton->MergeAllBonesToBoneTree(CreateSkeletalMesh({ RootBoneName, ChildBoneName })));
 
@@ -203,7 +206,7 @@ TEST_CASE("UAF.RemapPoseData.RebuildsAfterSkeletonUpdate", "[UAF][unit][MustPass
 	}
 
 	// Add the child bone to the source skeleton, and update the source pose in place.
-	REQUIRE(SourceSkeletalMesh->GetSkeleton()->MergeAllBonesToBoneTree(SourceSkeletalMesh));
+	REQUIRE(SourceSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()->MergeAllBonesToBoneTree(SourceSkeletalMesh));
 	REQUIRE(FGenerationTools::UpdateSkeletonBoneIndices(SourceReferencePose));
 
 	// The pool must rebuild the mapping, even though the poses keep their address and their mesh.
@@ -276,7 +279,7 @@ TEST_CASE("UAF.PoseValueBundleRetarget.RebuildsAfterSkeletonUpdate", "[UAF][unit
 	REQUIRE_FALSE(HasSkeletonEntryForChild(RetargetData));
 
 	// Add the child bone to the source skeleton with the Skeleton retarget mode, and update the source pose in place.
-	USkeleton* SourceSkeleton = SourceSkeletalMesh->GetSkeleton();
+	USkeleton* SourceSkeleton = SourceSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	REQUIRE(SourceSkeleton->MergeAllBonesToBoneTree(SourceSkeletalMesh));
 	SourceSkeleton->SetBoneTranslationRetargetingMode(SourceSkeleton->GetReferenceSkeleton().FindBoneIndex(ChildBoneName), EBoneTranslationRetargetingMode::Skeleton);
 	REQUIRE(FGenerationTools::UpdateSkeletonBoneIndices(SourceReferencePose));
@@ -301,13 +304,13 @@ TEST_CASE("UAF.RetargetingTools.ReferencePoseRetargetSkipsBoneMissingFromSkeleto
 	// An update after a bone removal from the skeleton gives the same map.
 	UE::UAF::FReferencePose TargetReferencePose;
 	USkeletalMesh* TargetSkeletalMesh = CreateSkeletalMeshAndReferencePose({ RootBoneName, ChildBoneName }, { RootBoneName }, TargetReferencePose);
-	const USkeleton* TargetSkeleton = TargetSkeletalMesh->GetSkeleton();
+	const USkeleton* TargetSkeleton = TargetSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 
 	const FBoneIndexType ChildLODBoneIndex = TargetReferencePose.GetLODBoneIndexFromMeshBoneIndex(1);
 	REQUIRE(TargetReferencePose.GetSkeletonBoneIndexFromLODBoneIndex(ChildLODBoneIndex) == INVALID_BONE_INDEX);
 
 	// The retargeting table of the remapping has one entry for each target skeleton bone.
-	const USkeleton* SourceSkeleton = CreateSkeletalMeshWithSkeleton({ RootBoneName, ChildBoneName })->GetSkeleton();
+	const USkeleton* SourceSkeleton = CreateSkeletalMeshWithSkeleton({ RootBoneName, ChildBoneName })->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	const FSkeletonRemapping SkeletonRemapping(SourceSkeleton, TargetSkeleton);
 	REQUIRE(SkeletonRemapping.RequiresReferencePoseRetarget());
 
@@ -337,14 +340,14 @@ TEST_CASE("UAF.RetargetingTools.BuildRetargetingPairsKeepsBoneMissingFromTargetS
 	// The target skeleton does not have the child bone, so the target pose maps the child bone to INVALID_BONE_INDEX.
 	UE::UAF::FReferencePose TargetReferencePose;
 	USkeletalMesh* TargetSkeletalMesh = CreateSkeletalMeshAndReferencePose({ RootBoneName, ChildBoneName }, { RootBoneName }, TargetReferencePose);
-	const USkeleton* TargetSkeleton = TargetSkeletalMesh->GetSkeleton();
+	const USkeleton* TargetSkeleton = TargetSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 
 	const int32 ChildTargetLODBoneIndex = TargetReferencePose.GetLODBoneIndexFromMeshBoneIndex(1);
 	REQUIRE(TargetReferencePose.GetSkeletonBoneIndexFromLODBoneIndex(static_cast<FBoneIndexType>(ChildTargetLODBoneIndex)) == INVALID_BONE_INDEX);
 
 	// The source skeleton has the child bone, with the Skeleton retarget mode.
 	USkeletalMesh* SourceSkeletalMesh = CreateSkeletalMeshWithSkeleton({ RootBoneName, ChildBoneName });
-	USkeleton* SourceSkeleton = SourceSkeletalMesh->GetSkeleton();
+	USkeleton* SourceSkeleton = SourceSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	const int32 ChildSourceSkeletonBoneIndex = SourceSkeleton->GetReferenceSkeleton().FindBoneIndex(ChildBoneName);
 	SourceSkeleton->SetBoneTranslationRetargetingMode(ChildSourceSkeletonBoneIndex, EBoneTranslationRetargetingMode::Skeleton);
 
@@ -398,11 +401,11 @@ TEST_CASE("UAF.RetargetPoseData.RebuildsPairsAfterSkeletonUpdate", "[UAF][unit][
 	// The source skeleton has only the root bone.
 	UE::UAF::FReferencePose SourceReferencePose;
 	USkeletalMesh* SourceSkeletalMesh = CreateSkeletalMeshAndReferencePose({ RootBoneName, ChildBoneName }, { RootBoneName }, SourceReferencePose);
-	USkeleton* SourceSkeleton = SourceSkeletalMesh->GetSkeleton();
+	USkeleton* SourceSkeleton = SourceSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 
 	// The target skeleton gives the child bone the Skeleton retarget mode, so a mapped child bone gets a skeleton pair.
 	USkeletalMesh* TargetSkeletalMesh = CreateSkeletalMeshWithSkeleton({ RootBoneName, ChildBoneName });
-	USkeleton* TargetSkeleton = TargetSkeletalMesh->GetSkeleton();
+	USkeleton* TargetSkeleton = TargetSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	TargetSkeleton->SetBoneTranslationRetargetingMode(TargetSkeleton->GetReferenceSkeleton().FindBoneIndex(ChildBoneName), EBoneTranslationRetargetingMode::Skeleton);
 
 	UE::UAF::FReferencePose TargetReferencePose;

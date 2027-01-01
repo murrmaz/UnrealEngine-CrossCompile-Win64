@@ -19,6 +19,7 @@
 #include "Animation/BlendSpace1D.h"
 #include "BlendSpaceController.h"
 #include "BlendSpaceScriptingLibrary.h"
+#include "SkeletalMeshEngineData.h"
 #include "UAF/AnimNodeCore/UAFAnimNodeConfig.h"
 #include "UAF/AnimNodes/UAFApplyAdditiveNode.h"
 #include "UAF/AnimNodes/UAFBlendByBoolNode.h"
@@ -163,7 +164,7 @@ TEST_CLASS(FUAFNodeEvalTests, "Animation.UAF.Coverage.NodeEval")
 	TEST_METHOD(SequencePlayer_TimeAccumulatesAcrossFrames_AndSamplesKeyedPose)
 	{
 		// pelvis X encodes sampled time (100 cm/s); spine_01 yaws 0 -> 90 deg over the 1 s clip
-		UAnimSequence* Sequence = MakeKeyedSequence(Mesh->GetSkeleton(), 30, 30,
+		UAnimSequence* Sequence = MakeKeyedSequence(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), 30, 30,
 			{
 				FBoneKeySpec{ ProbeBone, [](float A) { return FVector(A * 100.0, 0.0, 0.0); }, nullptr },
 				FBoneKeySpec{ RotBone, nullptr, [](float A) { return FQuat(FVector::UpVector, FMath::DegreesToRadians(90.0f * A)); } }
@@ -211,7 +212,7 @@ TEST_CLASS(FUAFNodeEvalTests, "Animation.UAF.Coverage.NodeEval")
 
 		for (const FCase& Case : Cases)
 		{
-			UAnimSequence* Sequence = MakeTimeProbeSequence(Mesh->GetSkeleton(), ProbeBone, 1.0f, 100.0f, Case.bClipLoop);
+			UAnimSequence* Sequence = MakeTimeProbeSequence(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), ProbeBone, 1.0f, 100.0f, Case.bClipLoop);
 			FCoveragePose Pose;
 			// 1.5 x clip length
 			const FString Error = EvaluateDesc(MakeSequencePlayer(Sequence, Case.Mode), Mesh, 0.05f, 30, Pose);
@@ -224,7 +225,7 @@ TEST_CLASS(FUAFNodeEvalTests, "Animation.UAF.Coverage.NodeEval")
 	// CovID: G2-044 - Scale Play Rate 2x/0/-1 on inner node
 	TEST_METHOD(ScalePlayRate_ScalesFreezesAndReversesInnerTime)
 	{
-		UAnimSequence* Sequence = MakeTimeProbeSequence(Mesh->GetSkeleton(), ProbeBone, 1.0f, 100.0f, true);
+		UAnimSequence* Sequence = MakeTimeProbeSequence(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), ProbeBone, 1.0f, 100.0f, true);
 
 		// 2x for 0.3 s -> 0.6 s
 		{
@@ -260,8 +261,9 @@ TEST_CLASS(FUAFNodeEvalTests, "Animation.UAF.Coverage.NodeEval")
 	TEST_METHOD(TwoWayBlend_AlphaMapsThroughHermiteCubic)
 	{
 		// Translation is interpolated linearly, so the B weight is read directly off the pelvis X (A = 0 cm, B = 100 cm)
-		UAnimSequence* SeqA = MakeConstantSequence(Mesh->GetSkeleton(), ProbeBone, FVector(0.0, 0.0, 0.0));
-		UAnimSequence* SeqB = MakeConstantSequence(Mesh->GetSkeleton(), ProbeBone, FVector(100.0, 0.0, 0.0));
+		FSkeletalMeshEngineData& EngineData = Mesh->GetPartial<FSkeletalMeshEngineData>();
+		UAnimSequence* SeqA = MakeConstantSequence(EngineData.GetSkeleton(), ProbeBone, FVector(0.0, 0.0, 0.0));
+		UAnimSequence* SeqB = MakeConstantSequence(EngineData.GetSkeleton(), ProbeBone, FVector(100.0, 0.0, 0.0));
 
 		for (const float Alpha : { 0.25f, 0.35f, 0.5f, 0.75f })
 		{
@@ -276,7 +278,7 @@ TEST_CLASS(FUAFNodeEvalTests, "Animation.UAF.Coverage.NodeEval")
 	// CovID: G2-089 - Forcing each bone transform type yields equal pose
 	TEST_METHOD(ForceBoneTransformType_AllTypesProduceEqualPose)
 	{
-		USkeleton* Skeleton = Mesh->GetSkeleton();
+		USkeleton* Skeleton = Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 		UAnimSequence* SeqA = MakeKeyedSequence(Skeleton, 30, 30,
 			{ FBoneKeySpec{ ProbeBone, [](float A) { return FVector(10.0 + 50.0 * A, 5.0, 90.0); }, [](float A) { return FQuat(FVector::UpVector, A); } } });
 		UAnimSequence* SeqB = MakeKeyedSequence(Skeleton, 30, 30,
@@ -350,7 +352,7 @@ TEST_CLASS(FUAFNodeEvalTests, "Animation.UAF.Coverage.NodeEval")
 	// Registered only while clusters are compiled in, so a build without them reports no result instead of a pass
 	TEST_METHOD(AnimNodeClusters_OnOffProduceIdenticalPoseAndCurves)
 	{
-		USkeleton* Skeleton = Mesh->GetSkeleton();
+		USkeleton* Skeleton = Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 		const FName Curve(TEXT("CovCurve"));
 		UAnimSequence* SeqA = MakeKeyedSequence(Skeleton, 30, 30,
 			{ FBoneKeySpec{ ProbeBone, [](float A) { return FVector(100.0 * A, 0.0, 90.0); }, nullptr } },
@@ -411,7 +413,7 @@ TEST_CLASS(FUAFNodeEvalTests, "Animation.UAF.Coverage.NodeEval")
 	// CovID: G2-024 - Blend Space Player X/Y produces correct sample weights (numeric)
 	TEST_METHOD(BlendSpacePlayer_1D_SampleWeightsAreLinearInX)
 	{
-		USkeleton* Skeleton = Mesh->GetSkeleton();
+		USkeleton* Skeleton = Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 		UAnimSequence* Idle = MakeConstantSequence(Skeleton, ProbeBone, FVector(0.0, 0.0, 0.0));
 		UAnimSequence* Walk = MakeConstantSequence(Skeleton, ProbeBone, FVector(100.0, 0.0, 0.0));
 		UBlendSpace1D* BlendSpace = MakeBlendSpace1D(Skeleton, { { Idle, 0.0f }, { Walk, 100.0f } });
@@ -432,7 +434,7 @@ TEST_CLASS(FUAFNodeEvalTests, "Animation.UAF.Coverage.NodeEval")
 	// CovID: G2-025 - Blend Space Player does not sync samples of different lengths
 	TEST_METHOD(BlendSpacePlayer_SamplesOfDifferentLengthAdvanceIndependently)
 	{
-		USkeleton* Skeleton = Mesh->GetSkeleton();
+		USkeleton* Skeleton = Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 		// Sample A (1.0 s) drives pelvis X, sample B (1.3 s) drives spine_01 Y; each = 100 * its own normalized time
 		UAnimSequence* SampleA = MakeKeyedSequence(Skeleton, 30, 30,
 			{ FBoneKeySpec{ ProbeBone, [](float A) { return FVector(100.0 * A, 0.0, 0.0); }, nullptr },
@@ -462,7 +464,7 @@ TEST_CLASS(FUAFNodeEvalTests, "Animation.UAF.Coverage.NodeEval")
 	// CovID: G2-004 - Attribute Set = None computes everything; unknown set name -> warning + bind pose
 	TEST_METHOD(RunAnimNode_AttributeSet_NoneAnimates_UnknownFallsBackToBindPose)
 	{
-		USkeleton* Skeleton = Mesh->GetSkeleton();
+		USkeleton* Skeleton = Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 		UAnimSequence* Sequence = MakeConstantSequence(Skeleton, ProbeBone, FVector(42.0, 0.0, 0.0));
 		// An unresolved set falls back to the mesh reference pose (SetRefPose in EvaluateValues), not the USkeleton one
 		const FReferenceSkeleton& RefSkeleton = Mesh->GetRefSkeleton();
@@ -496,7 +498,7 @@ TEST_CLASS(FUAFNodeEvalTests, "Animation.UAF.Coverage.NodeEval")
 	// CovID: G2-018 - Clip Rate Scale=2 is ignored by Sequence Player; Scale Play Rate 2x gives 2.0 s
 	TEST_METHOD(SequencePlayer_IgnoresClipRateScale_ScalePlayRateApplies)
 	{
-		UAnimSequence* Sequence = MakeTimeProbeSequence(Mesh->GetSkeleton(), ProbeBone, 2.0f, 100.0f, true);
+		UAnimSequence* Sequence = MakeTimeProbeSequence(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), ProbeBone, 2.0f, 100.0f, true);
 		Sequence->RateScale = 2.0f;
 
 		FCoveragePose Plain;
@@ -513,7 +515,7 @@ TEST_CLASS(FUAFNodeEvalTests, "Animation.UAF.Coverage.NodeEval")
 	// CovID: G2-026 - Changing bound Blend Space variable mid-play has no effect until re-entry
 	TEST_METHOD(BlendSpacePlayer_BoundBlendSpaceChange_AppliesOnlyOnReentry)
 	{
-		USkeleton* Skeleton = Mesh->GetSkeleton();
+		USkeleton* Skeleton = Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 		UBlendSpace1D* BlendSpaceA = MakeBlendSpace1D(Skeleton, {
 			{ MakeConstantSequence(Skeleton, ProbeBone, FVector(0.0, 0.0, 0.0)), 0.0f },
 			{ MakeConstantSequence(Skeleton, ProbeBone, FVector(100.0, 0.0, 0.0)), 100.0f } });

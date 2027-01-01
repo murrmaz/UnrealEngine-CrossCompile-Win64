@@ -12,6 +12,7 @@
 #include "MeshEntityComponent.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopedCVar.h"
+#include "SkeletalMeshEngineData.h"
 #include "SkinnedMeshTestUtils.h"
 #include "TransformEntityComponent.h"
 #include "UObject/UObjectGlobals.h"
@@ -73,8 +74,9 @@ namespace FMeshEntityDeformerHostTests
 			if (SkeletalMesh)
 			{
 				Deformer = NewObject<UMeshEntityDeformerHostTestDeformer>(GetTransientPackage(), NAME_None, RF_Transient);
-				PreviousDefaultDeformer = SkeletalMesh->GetDefaultMeshDeformer();
-				SkeletalMesh->SetDefaultMeshDeformer(Deformer);
+				FSkeletalMeshEngineData& MeshEngineData = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
+				PreviousDefaultDeformer = MeshEngineData.GetDefaultMeshDeformer();
+				MeshEngineData.SetDefaultMeshDeformer(Deformer);
 			}
 		});
 
@@ -87,7 +89,7 @@ namespace FMeshEntityDeformerHostTests
 			}
 			if (SkeletalMesh != nullptr)
 			{
-				SkeletalMesh->SetDefaultMeshDeformer(PreviousDefaultDeformer);
+				SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetDefaultMeshDeformer(PreviousDefaultDeformer);
 			}
 			Entity = nullptr;
 			MeshComponent = nullptr;
@@ -120,7 +122,7 @@ namespace FMeshEntityDeformerHostTests
 		It("CreatesNoInstanceForAMeshWithoutADefaultDeformer", [this]()
 		{
 			ENTITY_TEST_NOT_NULL(TEXT("Skeletal cube loaded"), SkeletalMesh);
-			SkeletalMesh->SetDefaultMeshDeformer(nullptr);
+			SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetDefaultMeshDeformer(nullptr);
 			MakeEntity(true);
 			ENTITY_TEST_EQUAL(TEXT("The deformer is not asked for an instance"), 0, Deformer->NumCreateInstanceCalls);
 			ENTITY_TEST_NULL(TEXT("The host runs no instance"), GetHostInstance());

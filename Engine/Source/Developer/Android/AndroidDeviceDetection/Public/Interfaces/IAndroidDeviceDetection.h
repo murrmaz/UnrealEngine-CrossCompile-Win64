@@ -119,7 +119,6 @@ public:
 	virtual void UpdateADBPath() = 0;
 	virtual FString GetADBPath() = 0;
 
-	virtual void ExportDeviceProfile(const FString& OutPath, const FString& DeviceName) = 0;
 protected:
 
 	/**

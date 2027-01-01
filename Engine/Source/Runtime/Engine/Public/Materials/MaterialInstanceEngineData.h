@@ -17,12 +17,10 @@
 
 class UPhysicalMaterial;
 class UPhysicalMaterialMask;
-class USpecularProfile;
-class USubsurfaceProfile;
 class UToonProfile;
 
 /**
- * Standalone Engine-layer property partial for UMaterialInstance (physical materials and profile overrides).
+ * Standalone Engine-layer property partial for UMaterialInstance (physical materials and toon profiles).
  * Separate from FMaterialInstanceEngineData because overriding partials cannot declare UPROPERTYs.
  */
 UPARTIAL(UMaterialInstance)
@@ -46,10 +44,6 @@ struct FMaterialInstanceEngineProperties
 	/** Physical material map used with physical material mask, when it exists. */
 	UPROPERTY(EditAnywhere, Category = PhysicalMaterialMask)
 	TObjectPtr<class UPhysicalMaterial> PhysicalMaterialMap[EPhysicalMaterialMaskColor::MAX];
-
-	/** Defines SpecularProfile override used by this instance. If not set, it uses the parent ones. */
-	UPROPERTY()
-	TObjectPtr<class USpecularProfile> SpecularProfileOverride;
 
 	/** Defines ToonProfile override used by this instance. If not set, it uses the parent ones. */
 	UPROPERTY()
@@ -75,15 +69,6 @@ struct FMaterialInstanceEngineData : public FMaterialInterfaceEngineData
 	UE_API virtual UPhysicalMaterial* GetPhysicalMaterial() const override;
 	UE_API virtual UPhysicalMaterialMask* GetPhysicalMaterialMask() const override;
 	UE_API virtual UPhysicalMaterial* GetPhysicalMaterialFromMap(int32 Index) const override;
-
-	UE_API virtual USubsurfaceProfile* GetSubsurfaceProfile_Internal() const override;
-	UE_API virtual USubsurfaceProfile* GetSubsurfaceProfileRoot_Internal() const override;
-	UE_API virtual uint32 NumSubsurfaceProfileRoot_Internal() const override;
-	UE_API virtual USubsurfaceProfile* GetSubsurfaceProfileRoot_Internal(uint32 Index) const override;
-	UE_API virtual USubsurfaceProfile* GetSubsurfaceProfileOverride_Internal() const override;
-	UE_API virtual uint32 NumSpecularProfile_Internal() const override;
-	UE_API virtual USpecularProfile* GetSpecularProfile_Internal(uint32 Index) const override;
-	UE_API virtual USpecularProfile* GetSpecularProfileOverride_Internal() const override;
 
 	UE_API virtual uint32 NumToonProfile_Internal() const override;
 	UE_API virtual UToonProfile* GetToonProfile_Internal(uint32 Index) const override;

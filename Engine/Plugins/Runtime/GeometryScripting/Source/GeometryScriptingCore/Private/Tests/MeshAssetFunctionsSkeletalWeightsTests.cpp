@@ -22,6 +22,7 @@
 #include "Misc/AutomationTest.h"
 #include "ReferenceSkeleton.h"
 #include "SkeletalMeshAttributes.h"
+#include "SkeletalMeshEngineData.h"
 #include "UDynamicMesh.h"
 #include "UObject/Package.h"
 
@@ -93,7 +94,7 @@ static USkeletalMesh* MakeEmptySkeletalMesh()
 
 	USkeleton* const Skeleton = NewObject<USkeleton>(Package, NAME_None, RF_Transient);
 	USkeletalMesh* const SkeletalMesh = NewObject<USkeletalMesh>(Package, NAME_None, RF_Transient);
-	SkeletalMesh->SetSkeleton(Skeleton);
+	SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 	{
 		FReferenceSkeletonModifier SkeletonModifier(Skeleton);
 		FReferenceSkeletonModifier MeshModifier(SkeletalMesh->GetRefSkeleton(), Skeleton);

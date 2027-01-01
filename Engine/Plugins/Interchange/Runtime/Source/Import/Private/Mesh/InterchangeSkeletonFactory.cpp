@@ -9,7 +9,6 @@
 #include "InterchangeSourceData.h"
 #include "Nodes/InterchangeBaseNode.h"
 #include "Nodes/InterchangeBaseNodeContainer.h"
-#include "Rendering/SkeletalMeshLODImporterData.h"
 
 #if WITH_EDITORONLY_DATA
 #include "Engine/SkeletalMesh.h"

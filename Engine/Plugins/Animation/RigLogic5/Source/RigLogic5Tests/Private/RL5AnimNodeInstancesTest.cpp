@@ -55,6 +55,7 @@
 #include "Misc/ScopeLock.h"
 #include "Misc/StringOutputDevice.h"
 #include "ReferenceSkeleton.h"
+#include "SkeletalMeshEngineData.h"
 #include "UObject/Package.h"
 #include "UObject/StrongObjectPtr.h"
 #include "UObject/UObjectGlobals.h"
@@ -99,7 +100,7 @@ namespace UE::RL5Module::InstanceTests
 				}
 			}
 			Mesh.Reset(NewObject<USkeletalMesh>(GetTransientPackage(), NAME_None, RF_Transient));
-			Mesh->SetSkeleton(Skeleton.Get());
+			Mesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton.Get());
 			Mesh->SetRefSkeleton(Skeleton->GetReferenceSkeleton());
 			Mesh->SetMorphTargetNames(FAuthoredRig::MorphTargetCurves());
 			if (NumRenderLODs > 0)
@@ -1220,7 +1221,7 @@ bool FRL5AnimNodeAKeyedBindLooksUpOnEachChangeItFollows::RunTest(const FString& 
 	const auto MeshOn = [Mesh, Asset](USkeleton& Skeleton)
 	{
 		TStrongObjectPtr<USkeletalMesh> Made(NewObject<USkeletalMesh>(GetTransientPackage(), NAME_None, RF_Transient));
-		Made->SetSkeleton(&Skeleton);
+		Made->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(&Skeleton);
 		Made->SetRefSkeleton(Skeleton.GetReferenceSkeleton());
 		Made->SetMorphTargetNames(Mesh->GetMorphTargetNames());
 		UDNA3AssetUserData* UserData = NewObject<UDNA3AssetUserData>(Made.Get(), NAME_None, RF_Transient);
@@ -1360,7 +1361,7 @@ bool FRL5AnimNodeAMeshSwappedWithoutAnInitializationPassesThrough::RunTest(const
 			}
 		}
 		const TStrongObjectPtr<USkeletalMesh> Second(NewObject<USkeletalMesh>(GetTransientPackage(), NAME_None, RF_Transient));
-		Second->SetSkeleton(Traded.Get());
+		Second->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Traded.Get());
 		Second->SetRefSkeleton(Traded->GetReferenceSkeleton());
 		Second->SetMorphTargetNames(FAuthoredRig::MorphTargetCurves());
 		UDNA3AssetUserData* UserData = NewObject<UDNA3AssetUserData>(Second.Get(), NAME_None, RF_Transient);
@@ -2162,7 +2163,7 @@ bool FRL5AnimNodeASteadyFrameReadsNoMeshCapture::RunTest(const FString& Paramete
 		}
 		Modifier.Add(FMeshBoneInfo(FName(TEXT("AddedBone")), FString(TEXT("AddedBone")), 0), FTransform::Identity);
 	}
-	Fixture.Mesh->SetSkeleton(Grown.Get());
+	Fixture.Mesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Grown.Get());
 	Fixture.Mesh->SetRefSkeleton(Grown->GetReferenceSkeleton());
 	TArray<FName> MorphTargetNames(Fixture.Mesh->GetMorphTargetNames());
 	MorphTargetNames.Add(FName(TEXT("AddedMorphTarget")));

@@ -217,7 +217,7 @@ TEST_CASE("Span pool - its fixed bytes are its slots, the drain's batch of one i
 	const SIZE_T Expected = FMemory::QuantizeSize(Pool.GetAllocatedBytes(), PLATFORM_CACHE_LINE_SIZE) + GetTracingArrayBytes<uint32>(Pool.GetNumSlots(), Reserve) + (1 + NumTracingSinks) * Batch;
 	CHECK(FSpanPool::GetFixedBytes(Boot) == Expected);
 	CHECK(Pool.GetFixedBytes() == Expected);
-	CHECK(Provider.Get().GetFixedBytes() == Pool.GetFixedBytes());
+	CHECK(Provider.Get().GetCappedBytes() == Pool.GetFixedBytes());
 	FTracingBootConfig NoSlots = Boot;
 	NoSlots.MaxLiveSpans = 0;
 	CHECK(FSpanPool::GetFixedBytes(NoSlots) == 0);

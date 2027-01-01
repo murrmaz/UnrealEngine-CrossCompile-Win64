@@ -22,6 +22,7 @@
 #include "Rendering/SkeletalMeshLODModel.h"
 #include "Rendering/SkeletalMeshModel.h"
 #include "SkeletalMeshTypes.h"
+#include "SkinnedMeshComponentScopes.h"
 #endif // WITH_EDITOR
 
 #define LOCTEXT_NAMESPACE "MetaHumanGeometryRemoval"
@@ -912,7 +913,7 @@ bool RemoveAndShrinkGeometry(
 
 			FMeshDescription MeshDescription;
 			bool bUpdatedMeshDescription = StrippedImportedData.GetMeshDescription(
-				nullptr, &SkeletalMesh->GetLODInfo(LODIndex)->BuildSettings, MeshDescription);
+				nullptr, {}, &SkeletalMesh->GetLODInfo(LODIndex)->BuildSettings, MeshDescription);
 			if (bUpdatedMeshDescription)
 			{
 				bUpdatedMeshDescription = SkeletalMesh->CreateMeshDescription(LODIndex, MoveTemp(MeshDescription)) != nullptr;

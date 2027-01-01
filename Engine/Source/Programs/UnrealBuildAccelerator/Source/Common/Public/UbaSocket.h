@@ -3,7 +3,11 @@
 
 #pragma once
 
-struct sockaddr;
+#include "UbaPlatform.h"
+
+#if !PLATFORM_WINDOWS
+#include <netinet/in.h>
+#endif
 
 namespace uba
 {

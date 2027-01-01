@@ -81,7 +81,7 @@ public class TextureFormatOodle : ModuleRules
 		PrivateIncludePathModuleNames.AddRange(new string[]
 		{
 			"CoreUObject",
-			"Engine",
+			"RenderAssets", // Engine/TextureDefines.h
 			"TargetPlatform",
 			"TextureCompressor",
 		});

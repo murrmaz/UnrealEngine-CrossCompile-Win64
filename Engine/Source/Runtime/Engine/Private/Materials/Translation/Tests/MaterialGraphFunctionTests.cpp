@@ -7,6 +7,7 @@
 
 #include "Materials/Material.h"
 #include "Materials/Translation/MaterialEmitter.h"
+#include "Materials/Translation/MaterialUniforms.h"
 #include "Materials/Translation/Tests/MaterialTranslationTestHarness.h"
 #include "MIR/MIREmitter.h"
 #include "MIR/MIRModule.h"

@@ -29,6 +29,7 @@
 #include "ScenePrivate.h"
 #include "SceneView.h"
 #include "SkeletalRenderPublic.h"
+#include "SkinnedAssetEngineFunctions.h"
 #include "SkinningDefinitions.h"
 #include "GPUSceneWriter.h"
 #include "GPUScene.h"
@@ -498,7 +499,7 @@ void FAnimSequenceTransformProvider::BuildBoneTables(
 	const FAnimSequenceMirrorSnapshot& MirrorSnapshot)
 {
 	const FReferenceSkeleton& MeshRefSkeleton = SkinnedMesh->GetRefSkeleton();
-	const FReferenceSkeleton& TargetSkeletonRefSkeleton = SkinnedMesh->GetSkeleton()->GetReferenceSkeleton();
+	const FReferenceSkeleton& TargetSkeletonRefSkeleton = SkinnedMesh->GetPartial<FSkinnedAssetEngineFunctions>().GetSkeleton()->GetReferenceSkeleton();
 	const uint32 NumMeshBones = MeshRefSkeleton.GetNum();
 
 	TArray<FBoneIndexType> RequiredBonesScratch;
@@ -542,7 +543,7 @@ void FAnimSequenceTransformProvider::BuildRetargetingTables(
 	FAnimCompactBoneTable& AnimCompactBoneTable,
 	EAnimSequenceRootMotionMode RootMotionMode)
 {
-	const USkeleton* TargetSkeleton = MeshAsset->GetSkeleton();
+	const USkeleton* TargetSkeleton = MeshAsset->GetPartial<FSkinnedAssetEngineFunctions>().GetSkeleton();
 	const FReferenceSkeleton& MeshRefSkeleton = MeshAsset->GetRefSkeleton();
 	const FReferenceSkeleton& TargetSkeletonRefSkeleton = TargetSkeleton->GetReferenceSkeleton();
 
@@ -916,7 +917,7 @@ void FAnimSequenceTransformProvider::BuildLODMirrorTables(
 		return;
 	}
 
-	const USkeleton* Skeleton = SkinnedAsset->GetSkeleton();
+	const USkeleton* Skeleton = SkinnedAsset->GetPartial<FSkinnedAssetEngineFunctions>().GetSkeleton();
 	const FReferenceSkeleton& MeshRefSkeleton = SkinnedAsset->GetRefSkeleton();
 	const FReferenceSkeleton& SkeletonRefSkeleton = Skeleton->GetReferenceSkeleton();
 	TConstArrayView<int32> MirrorBoneIndices = MirrorSnapshot.SkeletonMirrorBoneIndices;
@@ -1063,7 +1064,7 @@ void FAnimSequenceTransformProvider::RegisterProxy(FAnimSequenceTransformProvide
 		}
 	}
 
-	const USkeleton* Skeleton = SkinnedAsset->GetSkeleton();
+	const USkeleton* Skeleton = SkinnedAsset->GetPartial<FSkinnedAssetEngineFunctions>().GetSkeleton();
 	FAnimSequenceTransformProviderRenderData& RenderData = *ProxyUserData->GetRenderData();
 	const int32 NumLayers = RenderData.GetNumLayers();
 
@@ -3112,7 +3113,7 @@ FAnimSequenceTransformProvider::FBoundsShapeSet FAnimSequenceTransformProvider::
 {
 	FBoundsShapeSet ShapeSet;
 
-	const UPhysicsAsset* PhysicsAsset = Mapping.SkinnedAsset ? Mapping.SkinnedAsset->GetPhysicsAsset() : nullptr;
+	const UPhysicsAsset* PhysicsAsset = Mapping.SkinnedAsset ? Mapping.SkinnedAsset->GetPartial<FSkinnedAssetEngineFunctions>().GetPhysicsAsset() : nullptr;
 	int32 NumShapes = 0;
 	TArray<FAnimSequenceBoundsShape> Shapes;
 	ShapeSet.bCanFitBounds = PhysicsAsset

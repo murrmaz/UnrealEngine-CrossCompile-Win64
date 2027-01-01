@@ -121,18 +121,12 @@ struct FMaterialInstanceLayerValueKeys
 #if WITH_EDITORONLY_DATA
 
 /**
- * Editor-only build, final-stash, enumeration, and legacy data for UMaterialInstance.
+ * Editor-only build, final-stash and enumeration data for UMaterialInstance.
  */
 UPARTIAL(UMaterialInstance)
 struct FMaterialInstanceBuildData
 {
 	GENERATED_BODY()
-
-	FMaterialInstanceBuildData()
-		: bOverrideBaseProperties_DEPRECATED(false)
-		, bSavedCachedData_DEPRECATED(false)
-	{
-	}
 
 	UE_API void SetStaticSwitchParameterValueEditorOnly(const FMaterialParameterInfo& ParameterInfo, bool Value);
 	UE_API void SetStaticComponentMaskParameterValueEditorOnly(const FMaterialParameterInfo& ParameterInfo, FStaticComponentMaskValue Value);
@@ -170,9 +164,6 @@ struct FMaterialInstanceBuildData
 	UE_API void UpdateParameterNames();
 #endif // WITH_EDITOR
 
-	UPROPERTY()
-	bool bOverrideBaseProperties_DEPRECATED;
-
 	/** Array of enumeration objects for use by scalar parameter enumeration indices. */
 	UPROPERTY()
 	TArray<TSoftObjectPtr<UObject>> EnumerationObjects;
@@ -187,12 +178,6 @@ struct FMaterialInstanceBuildData
 
 	UPROPERTY()
 	TArray<FGuid> ReferencedTextureGuids;
-
-	UPROPERTY()
-	FStaticParameterSet StaticParameters_DEPRECATED;
-
-	UPROPERTY()
-	bool bSavedCachedData_DEPRECATED;
 };
 
 #endif // WITH_EDITORONLY_DATA

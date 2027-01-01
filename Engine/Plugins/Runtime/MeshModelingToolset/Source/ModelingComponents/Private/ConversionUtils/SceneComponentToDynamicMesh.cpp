@@ -98,6 +98,7 @@ bool CanConvertSceneComponentToDynamicMesh(USceneComponent* Component)
 	return false;
 }
 
+#if WITH_EDITOR
 void ConvertStaticMeshSourceToDynamicMesh(const FMeshDescription& MeshDescription, const FMeshBuildSettings& BuildSettings, const FStaticMeshConversionOptions& AssetOptions, const TArray<int32>& PolygonGroupToMaterialMap, FDynamicMesh3& OutMesh)
 {
 	const FMeshDescription* SourceMesh = &MeshDescription;
@@ -163,6 +164,7 @@ void ConvertStaticMeshSourceToDynamicMesh(const FMeshDescription& MeshDescriptio
 
 	Converter.Convert(SourceMesh, OutMesh, AssetOptions.bRequestTangents);
 }
+#endif
 
 // Conversion helpers
 namespace Private::ConversionHelper

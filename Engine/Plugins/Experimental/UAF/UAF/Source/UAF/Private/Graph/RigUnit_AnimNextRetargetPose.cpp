@@ -11,6 +11,7 @@
 #include "Animation/SkeletonRemappingRegistry.h"
 #include "Animation/Skeleton.h"
 #include "Animation/SkeletonRemapping.h"
+#include "SkeletalMeshEngineData.h"
 #include "UAFLogging.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(RigUnit_AnimNextRetargetPose)
@@ -85,8 +86,8 @@ FRigUnit_AnimNextRetargetPose_Execute()
 		return;
 	}
 
-	const USkeleton* SourceSkeleton = SourceMesh->GetSkeleton();
-	const USkeleton* TargetSkeleton = TargetMesh->GetSkeleton();
+	const USkeleton* SourceSkeleton = SourceMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
+	const USkeleton* TargetSkeleton = TargetMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	
 	const FSkeletonRemapping& SkeletonRemapping = UE::Anim::FSkeletonRemappingRegistry::Get().GetRemapping(SourceSkeleton, TargetSkeleton);
 	const bool bUseSourceRetargetModes = TargetSkeleton->GetUseRetargetModesFromCompatibleSkeleton();

@@ -16,6 +16,7 @@
 #include "Materials/MaterialBuildData.h"
 #include "Materials/MaterialExpressionParameter.h"
 #include "Materials/MaterialInterface.h"
+#include "SkeletalMeshBuildData.h"
 #include "String/ParseTokens.h"
 #include "ToolMenuSection.h"
 
@@ -567,7 +568,7 @@ void UAnimAssetFindReplaceCurves::ReplaceInAsset(const FAssetData& InAssetData) 
 
 					const FName FindMorphName(GetFindString());
 					const FName ReplaceMorphName(GetReplaceString());
-					SkeletalMesh->RenameMorphTarget(FindMorphName, ReplaceMorphName);
+					SkeletalMesh->GetPartial<FSkeletalMeshBuildData>().RenameMorphTarget(FindMorphName, ReplaceMorphName);
 				}
 				else
 				{
@@ -591,7 +592,7 @@ void UAnimAssetFindReplaceCurves::ReplaceInAsset(const FAssetData& InAssetData) 
 
 						for(const TPair<FName, FName>& FindReplacePair : FindReplacePairs)
 						{
-							SkeletalMesh->RenameMorphTarget(FindReplacePair.Key, FindReplacePair.Value);
+							SkeletalMesh->GetPartial<FSkeletalMeshBuildData>().RenameMorphTarget(FindReplacePair.Key, FindReplacePair.Value);
 						}
 					}
 				}
@@ -780,7 +781,7 @@ void UAnimAssetFindReplaceCurves::RemoveInAsset(const FAssetData& InAssetData) c
 				if(GetFindWholeWord())
 				{
 					Asset->Modify();
-					SkeletalMesh->RemoveMorphTargets({FName(GetFindString())});
+					SkeletalMesh->GetPartial<FSkeletalMeshBuildData>().RemoveMorphTargets({FName(GetFindString())});
 				}
 				else
 				{
@@ -796,7 +797,7 @@ void UAnimAssetFindReplaceCurves::RemoveInAsset(const FAssetData& InAssetData) c
 					if(MorphsToRemove.Num() > 0)
 					{
 						Asset->Modify();
-						SkeletalMesh->RemoveMorphTargets(MorphsToRemove);
+						SkeletalMesh->GetPartial<FSkeletalMeshBuildData>().RemoveMorphTargets(MorphsToRemove);
 					}
 				}
 			}

@@ -31,6 +31,7 @@
 #include "Materials/MaterialFunction.h"
 #include "Materials/MaterialFunctionBuildData.h"
 #include "Materials/MaterialFunctionInstance.h"
+#include "Materials/MaterialFunctionInstanceBuildData.h"
 #include "Materials/MaterialInstance.h"
 #include "Materials/MaterialInstanceBuildData.h"
 #include "Materials/MaterialInstanceConstant.h"
@@ -977,8 +978,8 @@ bool FMaterialAsyncCacheTranslationKeyReuseTest::RunTest(const FString& Paramete
 	return true;
 }
 
-// With Engine's Substrate and texture kind translators installed, the MIR DDC key is the shader map key, the MIR suffix
-// and the MIR translation version, with nothing added: only translations with the default translators get their own keys.
+// With Engine's Substrate translator installed, the MIR DDC key is the shader map key, the MIR suffix and the MIR
+// translation version, with nothing added: only translations with the default Substrate translator get their own keys.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMaterialTranslationKeyWithEngineTranslatorsTest,
 	"System.Engine.Materials.AsyncCacheRecovery.TranslationKeyWithEngineTranslators",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -998,7 +999,7 @@ bool FMaterialTranslationKeyWithEngineTranslatorsTest::RunTest(const FString& Pa
 	ExpectedKey << UTF8TEXTVIEW("_MIR_");
 	GMaterialIRTranslationDDCVersion.AppendString(ExpectedKey, EGuidFormats::Digits);
 
-	UTEST_TRUE(TEXT("The key has nothing added for default translators"),
+	UTEST_TRUE(TEXT("The key has nothing added for the default Substrate translator"),
 		MaterialTranslation::FindOrComputeMIRTranslationDDCKeyHash(Resource, ShaderMapId) == FIoHash::HashBuffer(MakeMemoryView(ExpectedKey)));
 	return true;
 }
@@ -3976,8 +3977,8 @@ bool FMaterialAsyncCacheFunctionApplyTest::RunTest(const FString& Parameters)
 			CancelPendingMaterialCachesForEdit(*Instance);
 			TestFalse(FString::Printf(TEXT("%s: the cancellation before the write ends the material's pending cache"), VariantName), Tracker.IsPending(*Resource));
 			Instance->bFinal = true;
-			Instance->EnforceFinal();
-			Instance->EnforceFinalOnDescendants();
+			Instance->GetPartial<FMaterialFunctionInstanceBuildData>().EnforceFinal();
+			Instance->GetPartial<FMaterialFunctionInstanceBuildData>().EnforceFinalOnDescendants();
 			Updated = Instance.Get();
 			break;
 		}

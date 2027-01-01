@@ -16,6 +16,7 @@
 #include "PhysicsEngine/SkinnedLevelSetElem.h"
 #include "Animation/SkeletalMeshActor.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "SkeletalMeshEngineData.h"
 #include "Rendering/SkeletalMeshRenderData.h"
 #include "PhysicsEngine/PhysicsAsset.h"
 #include "PhysicsEngine/PhysicsConstraintTemplate.h"
@@ -652,7 +653,7 @@ bool CreateFromSkeletalMesh(UPhysicsAsset* PhysicsAsset, USkeletalMesh* SkelMesh
 
 	if(bSuccess && bSetToMesh)
 	{
-		SkelMesh->SetPhysicsAsset(PhysicsAsset);
+		SkelMesh->GetPartial<FSkeletalMeshEngineData>().SetPhysicsAsset(PhysicsAsset);
 		SkelMesh->MarkPackageDirty();
 	}
 

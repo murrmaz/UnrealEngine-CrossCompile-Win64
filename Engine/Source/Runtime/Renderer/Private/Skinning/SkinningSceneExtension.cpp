@@ -19,6 +19,7 @@
 #include "RenderUtils.h"
 #include "DataDrivenShaderPlatformInfo.h"
 #include "GPUSkinCache.h"
+#include "SkinnedAssetEngineFunctions.h"
 #include "SkinningSceneExtensionInterface.h"
 #include "SkeletalRenderPublic.h"
 #include "SkinningDefinitions.h"
@@ -1938,7 +1939,7 @@ void FSkinningSceneExtension::FUpdater::PostMeshUpdate(
 			#if DO_CHECK
 				{
 					const FString SkinnedAssetName = Data.Proxy->GetSkinnedAsset()->GetName();
-					const FString SkeletonName = Data.Proxy->GetSkinnedAsset()->GetSkeleton()->GetName();
+					const FString SkeletonName = Data.Proxy->GetSkinnedAsset()->GetPartial<FSkinnedAssetEngineFunctions>().GetSkeleton()->GetName();
 
 					const uint32 ObjectSpaceFloatCount = Data.Proxy->GetObjectSpaceFloatCount();
 

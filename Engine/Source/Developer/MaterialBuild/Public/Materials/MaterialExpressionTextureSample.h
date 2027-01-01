@@ -116,6 +116,7 @@ public:
 	virtual int32 GetLabelPadding() override { return 8; }
 	UE_API virtual void GetCaption(TArray<FString>& OutCaptions) const override;
 	UE_API virtual EMaterialValueType GetInputValueType(int32 InputIndex) override;
+	UE_API virtual void GetIncludeFilePaths(TSet<FString>& OutIncludeFilePaths) const override;
 	virtual bool CanIgnoreOutputIndex() override { return true; }
 	//~ End UMaterialExpression Interface
 

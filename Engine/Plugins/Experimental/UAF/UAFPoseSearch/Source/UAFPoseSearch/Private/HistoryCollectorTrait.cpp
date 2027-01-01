@@ -154,7 +154,7 @@ void FAnimNextHistoryCollectorTask::Execute(UE::UAF::FEvaluationVM& VM) const
 					if (CollectedBone.BoneName != NAME_None)
 					{
 						FBoneReference TempCollectedBone = CollectedBone;
-						TempCollectedBone.Initialize(Skeleton);
+						USkeleton::InitializeBoneReference(TempCollectedBone, Skeleton);
 						if (TempCollectedBone.HasValidSetup())
 						{
 							BoneIndicesWithParents.AddUnique(TempCollectedBone.BoneIndex);

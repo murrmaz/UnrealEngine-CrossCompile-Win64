@@ -18,13 +18,13 @@
 #define UE_API MATERIALBUILD_API
 
 class UMaterial;
+class USubsurfaceProfile;
 struct FColorMaterialInput;
 struct FExpressionInput;
 struct FScalarMaterialInput;
 
 // Substrate BSDF and operator nodes shared by the expressions emitting them and the Substrate translation, which places
-// them in the tree of the material. The expressions are in MaterialBuild, the translation and the BSDFs needing Engine
-// types are in Engine.
+// them in the tree of the material. The expressions are in MaterialBuild, the translation is in Engine.
 
 /*------------------------------------------------------------------------------------------------------------------*/
 /*                                                Substrate externs                                                 */
@@ -222,7 +222,7 @@ UE_API FSubstrateBSDFExtern MakeSubstrateBSDF(const FMaterialEmitter& Em, uint8 
 
 // Normals and tangents are stored in the shared local bases normalized and in world space, so that nothing has to
 // normalize them later.
-UE_API MIR::FValueRef TransformNormalFromRequestedBasisToWorld(FMaterialEmitter& Em, MIR::FValueRef NormalArg);
+MIR::FValueRef TransformNormalFromRequestedBasisToWorld(FMaterialEmitter& Em, MIR::FValueRef NormalArg);
 
 UE_API MIR::FValueRef SelectRootPinMaterialAttribute(FMaterialEmitter& Em, MIR::FValueRef Value, const FExpressionInput& Input);
 
@@ -230,10 +230,10 @@ UE_API MIR::FValueRef SelectRootPinMaterialAttribute(FMaterialEmitter& Em, MIR::
 UE_API MIR::FValueRef TryRootPinInput(FMaterialEmitter& Em, const FExpressionInput& Input);
 
 // The RootNodeInput overloads take their default from the constant of a root node pin when it has one.
-UE_API MIR::FValueRef CompileWithDefaultFloat1(FMaterialEmitter& Em, FExpressionInput& Input, float X, const FScalarMaterialInput* RootNodeInput = nullptr);
-UE_API MIR::FValueRef CompileWithDefaultFloat2(FMaterialEmitter& Em, FExpressionInput& Input, float X, float Y);
-UE_API MIR::FValueRef CompileWithDefaultFloat3(FMaterialEmitter& Em, FExpressionInput& Input, MIR::FValueRef Default, const FColorMaterialInput* RootNodeInput = nullptr);
-UE_API MIR::FValueRef CompileWithDefaultFloat3(FMaterialEmitter& Em, FExpressionInput& Input, float X, float Y, float Z, const FColorMaterialInput* RootNodeInput = nullptr);
+MIR::FValueRef CompileWithDefaultFloat1(FMaterialEmitter& Em, FExpressionInput& Input, float X, const FScalarMaterialInput* RootNodeInput = nullptr);
+MIR::FValueRef CompileWithDefaultFloat2(FMaterialEmitter& Em, FExpressionInput& Input, float X, float Y);
+MIR::FValueRef CompileWithDefaultFloat3(FMaterialEmitter& Em, FExpressionInput& Input, MIR::FValueRef Default, const FColorMaterialInput* RootNodeInput = nullptr);
+MIR::FValueRef CompileWithDefaultFloat3(FMaterialEmitter& Em, FExpressionInput& Input, float X, float Y, float Z, const FColorMaterialInput* RootNodeInput = nullptr);
 
 enum class ESubstrateDefaultDirection
 {
@@ -243,13 +243,20 @@ enum class ESubstrateDefaultDirection
 
 // Reads DirectionInput as a world space direction, the vertex normal or tangent when it is unconnected or has no valid
 // value. Substrate needs a valid normal and tangent on every BSDF to deduplicate their shared local bases.
-UE_API MIR::FValueRef CompileWithDefaultDirectionWS(FMaterialEmitter& Em, FExpressionInput& DirectionInput, ESubstrateDefaultDirection DefaultDirection, bool bConvertToRequestedSpace = true);
-UE_API MIR::FValueRef CompileWithDefaultNormalWS(FMaterialEmitter& Em, FExpressionInput& NormalInput, bool bConvertToRequestedSpace = true);
-UE_API MIR::FValueRef CompileWithDefaultTangentWS(FMaterialEmitter& Em, FExpressionInput& TangentInput);
+MIR::FValueRef CompileWithDefaultDirectionWS(FMaterialEmitter& Em, FExpressionInput& DirectionInput, ESubstrateDefaultDirection DefaultDirection, bool bConvertToRequestedSpace = true);
+MIR::FValueRef CompileWithDefaultNormalWS(FMaterialEmitter& Em, FExpressionInput& NormalInput, bool bConvertToRequestedSpace = true);
+MIR::FValueRef CompileWithDefaultTangentWS(FMaterialEmitter& Em, FExpressionInput& TangentInput);
 
 // Shading models of a material instance overriding the single shading model of its base material, unset otherwise. From
 // the UI only a single shading model is selectable on an instance, which then applies whatever the graph selects.
-UE_API TOptional<EMaterialShadingModel> GetInstanceShadingModelOverride(const FMaterialEmitter& Em);
+TOptional<EMaterialShadingModel> GetInstanceShadingModelOverride(const FMaterialEmitter& Em);
+
+// Emits the id of a subsurface or specular profile: a parameter the material sets to the id of its profile when
+// rendering. Like legacy, it defaults to 1, a profile not in use.
+MIR::FValueRef EmitProfileIdParameter(FMaterialEmitter& Em, FName ParameterName);
+
+// Emits the id of a subsurface profile, that of the profile of the material when Profile is null.
+MIR::FValueRef EmitSubsurfaceProfileParameter(FMaterialEmitter& Em, const USubsurfaceProfile* Profile);
 
 /*------------------------------------------------------------------------------------------------------------------*/
 /*                                                  Substrate BSDFs                                                 */
@@ -296,7 +303,34 @@ inline constexpr const TCHAR* GSubstrateSlabCode = TEXT(
 	"/*Thickness*/ $23, /*IsThin*/ $24, /*IsAtBottom*/ $L, /*LocalBasisIndex*/ $B, $T)");
 
 // Returns the arguments of a slab left at the values GetSubstrateSlabBSDF ignores, for the caller to fill what it has.
-UE_API FSubstrateArguments MakeSubstrateSlabArguments(FMaterialEmitter& Em, const UMaterial* Material);
+FSubstrateArguments MakeSubstrateSlabArguments(FMaterialEmitter& Em, const UMaterial* Material);
+
+/*------------------------------------------------------------------------------------------------------------------*/
+/*                                  Conversion of materials authored without Substrate                              */
+/*------------------------------------------------------------------------------------------------------------------*/
+
+namespace Substrate
+{
+	// Adds to BsdfFeatures the features of a slab standing for all of ShadingModels.
+	void AppendLegacyShadingModelToBSDFFeature(const FMaterialShadingModelField& ShadingModels, const bool bAnisotropyEnabled, ESubstrateBsdfFeature& BsdfFeatures);
+}
+
+// Returns the BSDF converting a material authored without Substrate, and the shading model it converts when the shading
+// model is not selected per pixel. bFromAttributes selects the conversion of a MaterialAttributes value (the
+// ConvertMaterialAttributes node), which differs a little from that of the root node pins (the ShadingModels node).
+//
+// The arguments of the BSDF are, in order: BaseColor, Specular, Metallic, Roughness, Anisotropy, SubSurfaceColor,
+// SubSurfaceProfileId, ClearCoat, ClearCoatRoughness, EmissiveColor, Opacity, ThinTranslucentTransmittanceColor,
+// ThinTranslucentSurfaceCoverage, WaterScatteringCoefficients, WaterAbsorptionCoefficients, WaterPhaseG,
+// ColorScaleBehindWater, ShadingModel, Normal, Tangent, ClearCoatNormal, CustomTangent.
+FSubstrateBSDFExtern MakeSubstrateLegacyConversionBSDF(FMaterialEmitter& Em, bool bShadingModelFromExpression, bool bHasAnisotropy, bool bFromAttributes, TOptional<EMaterialShadingModel>& OutShadingModel);
+
+inline constexpr int8 GSubstrateLegacyConversionCoatNormalArgument = 20;
+
+// Whether the conversion of a material authored without Substrate reads an opacity of 1 instead of its opacity input, like
+// the legacy translator (FHLSLMaterialTranslator::SubstrateSkipsOpacityEvaluation). For instance, a material instance
+// forcing an opaque blend mode does not pay for the opacity its translucent parent computes.
+UE_API bool SubstrateSkipsOpacityEvaluation(const FMaterialEmitter& Em);
 
 #undef UE_API
 

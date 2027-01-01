@@ -14,17 +14,21 @@
 #include "Containers/UnrealString.h"
 #include "CoreGlobals.h"
 #include "CoreTypes.h"
+#include "HAL/PlatformMisc.h"
 #include "HAL/PlatformProcess.h"
 #include "HAL/PlatformTLS.h"
 #include "HAL/PlatformTime.h"
 #include "HAL/Thread.h"
+#include "LogTestUtils.h"
 #include "Logging/LogCategory.h"
 #include "Logging/LogVerbosity.h"
 #include "Logging/StructuredLog.h"
 #include "Misc/AssertionMacros.h"
 #include "Misc/FeedbackContext.h"
+#include "Misc/Optional.h"
 #include "Misc/StringBuilder.h"
 #include "Misc/Timespan.h"
+#include "Online/Trace/OnlineTracingLog.h"
 #include "Online/Trace/SpanContext.h"
 #include "Online/Trace/SpanHandle.h"
 #include "Online/Trace/TraceIds.h"
@@ -255,16 +259,21 @@ inline void RunOnOtherThread(TUniqueFunction<void()>&& Work)
 
 /**
  * Keeps an expected ensure from stopping an attached debugger, which a handled ensure still does, so one on a thread the
- * test waits for cannot outlast MaxWait. Make it before that thread starts: the flag it sets is not atomic.
+ * test waits for cannot outlast MaxWait; a same-thread test uses it only to spare the debugger those breaks. The flag
+ * is not atomic, so it is set only with a debugger attached, where the test gives up being race-free for that: make it
+ * before that thread starts.
  */
 class FScopedIgnoreDebugger
 {
 public:
 	FScopedIgnoreDebugger()
-#if !UE_BUILD_SHIPPING
-		: IgnoreDebugger(GIgnoreDebugger, true)
-#endif
 	{
+#if !UE_BUILD_SHIPPING
+		if (FPlatformMisc::IsDebuggerPresent())
+		{
+			IgnoreDebugger.Emplace(GIgnoreDebugger, true);
+		}
+#endif
 	}
 
 	FScopedIgnoreDebugger(const FScopedIgnoreDebugger&) = delete;
@@ -272,7 +281,7 @@ public:
 
 private:
 #if !UE_BUILD_SHIPPING
-	TGuardValue<bool> IgnoreDebugger;
+	TOptional<TGuardValue<bool>> IgnoreDebugger;
 #endif
 };
 
@@ -290,6 +299,10 @@ public:
 		, OnlyContaining(InOnlyContaining)
 	{
 		GWarn = this;
+		if (LogOnlineTracing.GetVerbosity() < ELogVerbosity::Warning)
+		{
+			RaisedVerbosity.Emplace(LogOnlineTracing, ELogVerbosity::Warning);
+		}
 	}
 
 	virtual ~FScopedWarningCapture() override
@@ -408,6 +421,8 @@ private:
 
 	FFeedbackContext* Previous;
 	const TCHAR* OnlyContaining;
+	/** Set when an ini or the command line had the module's log below Warning. */
+	TOptional<FScopedLogVerbosity> RaisedVerbosity;
 	UE::FMutex LinesMutex;
 	TArray<FString> Lines;
 	TArray<FName> Categories;

@@ -16,6 +16,7 @@
 #include "HierarchyTable.h"
 #include "HierarchyTableDefaultTypes.h"
 #include "MaskProfile/HierarchyTableTypeMask.h"
+#include "SkeletalMeshEngineData.h"
 #include "SkeletonHierarchyTableType.h"
 #include "StructUtils/InstancedStruct.h"
 #include "Subsystems/AssetEditorSubsystem.h"
@@ -44,7 +45,7 @@ namespace UE::UAF::Tests::OpenMultipleAssets
 	USkeleton* LoadEngineSkeleton()
 	{
 		USkeletalMesh* SkeletalMesh = LoadObject<USkeletalMesh>(nullptr, TEXT("/Engine/EngineMeshes/SkeletalCube.SkeletalCube"));
-		return SkeletalMesh != nullptr ? SkeletalMesh->GetSkeleton() : nullptr;
+		return SkeletalMesh != nullptr ? SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr;
 	}
 
 	// The blend profile and blend mask factories show modal dialogs to pick a skeleton, so a test cannot use them.

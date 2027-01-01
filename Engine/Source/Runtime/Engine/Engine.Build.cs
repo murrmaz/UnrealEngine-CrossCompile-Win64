@@ -21,7 +21,6 @@ public class Engine : ModuleRules
 		SharedPCHHeaderFile = "Public/EngineSharedPCH.h";
 
 		PublicIncludePathModuleNames.AddRange([
-			"AnimationCore",
 			"AudioExtensions",
 			"AudioMixerCore",
 			"InputCore",
@@ -70,6 +69,7 @@ public class Engine : ModuleRules
 		}
 
 		PublicDependencyModuleNames.AddRange([
+				"AnimationCore",
 				"Core",
 				"CoreOnline",
 				"CoreUObject",
@@ -116,6 +116,7 @@ public class Engine : ModuleRules
 
 		// Dependents of Engine keep linking what moved to these modules.
 		PublicLinkDependencyModuleNames.AddRange([
+			"AnimationCore", // FBoneReference
 			"Curves",
 			"EngineCore",
 			"RenderAssets",
@@ -164,7 +165,6 @@ public class Engine : ModuleRules
 		]);
 
 		PrivateDependencyModuleNames.AddRange([
-				"AnimationCore",
 				"AutoRTFM",
 				"AppFramework",
 				"BuildSettings",

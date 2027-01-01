@@ -13,6 +13,7 @@
 #include "ReferenceSkeleton.h"
 #include "Serialization/ObjectReader.h"
 #include "Serialization/ObjectWriter.h"
+#include "SkeletalMeshEngineData.h"
 #include "UObject/UObjectGlobals.h"
 #if WITH_EDITOR
 #include "Async/Async.h"
@@ -36,7 +37,7 @@ namespace UE::AnimSequenceTransformProvider::Tests
 		}
 
 		USkeletalMesh* Mesh = NewObject<USkeletalMesh>();
-		Mesh->SetSkeleton(Skeleton);
+		Mesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 		return Mesh;
 	}
 
@@ -820,7 +821,7 @@ bool FAnimSequenceTransformProviderBoundsMatrixTest::RunTest(const FString& Para
 	EntryB.bMirrored = true;
 	// Runtime allocation checks skeleton compatibility, unlike declarations.
 	UAnimSequence* UserSequence = NewObject<UAnimSequence>();
-	UserSequence->SetSkeleton(Mesh->GetSkeleton());
+	UserSequence->SetSkeleton(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton());
 	FAnimSequenceTransformProviderSequence UserEntry;
 	UserEntry.Sequence = UserSequence;
 	UserEntry.bMirrored = true;

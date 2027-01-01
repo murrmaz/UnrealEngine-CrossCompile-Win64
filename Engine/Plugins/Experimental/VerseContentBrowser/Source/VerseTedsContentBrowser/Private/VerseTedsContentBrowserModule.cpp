@@ -14,6 +14,13 @@ class FVerseTedsContentBrowserModule : public IModuleInterface
 public:
 	virtual void StartupModule() override
 	{
+		// The edits of the Verse content source call these modules of the VerseCodeModel plugin, which VerseContentBrowser.uplugin enables
+		// and which loads in the same phase as this module, so the modules load here before any edit
+		FModuleManager::Get().LoadModuleChecked("VerseCodeModel");
+		FModuleManager::Get().LoadModuleChecked("VerseCodeModelTextEditor");
+		FModuleManager::Get().LoadModuleChecked("VerseCodeModelTransactions");
+		FModuleManager::Get().LoadModuleChecked("VerseCodeModelUtilities");
+
 		// UVerseContentBrowserFactory registers the Verse content source after TEDS registers its factories
 		FVerseContentBrowserStyle::Register();
 	}

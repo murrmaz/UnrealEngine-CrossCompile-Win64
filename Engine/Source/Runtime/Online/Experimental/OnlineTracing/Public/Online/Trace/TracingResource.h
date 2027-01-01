@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "Containers/AnsiString.h"
 #include "Containers/Array.h"
 #include "Containers/ArrayView.h"
 #include "Containers/StringView.h"
@@ -38,18 +39,18 @@ namespace ResourceAttributes
 class FTracingResource
 {
 public:
-	/**
-	 * One key and its value. In a Resource a project builds, Name views the declared key's literal, so the Resource
-	 * must not outlive the modules that declare its keys; the provider keeps copies.
-	 */
 	struct FEntry
 	{
-		FAnsiStringView Name;
+		FAnsiString Name;
 		FAttributeKeyId Id;
 		EAttributeSensitivity Sensitivity = EAttributeSensitivity::Unclassified;
 		EAttributeShape Shape = EAttributeShape::Identifier;
 		uint16 MaxBytes = 0;
 		FString Value;
+		/**
+		 * Views the declaring module's literal, so only until SetTracingResource resolves it; unset in a published
+		 * Resource.
+		 */
 		TOptional<TAttributeKey<EAttributeType::String>> DeclaredKey;
 	};
 

@@ -313,7 +313,7 @@ public:
 		{
 			if (FInstalledPlatformInfo::Get().IsPlatformMissingRequiredFile(UBTPlatformString))
 			{
-				if (!FInstalledPlatformInfo::OpenInstallerOptions())
+				if (!FTurnkeyEditorSupport::OpenInstallerOptions())
 				{
 					FMessageDialog::Open(EAppMsgType::Ok, LOCTEXT("MissingPlatformFilesCook", "Missing required files to cook for this platform."));
 				}

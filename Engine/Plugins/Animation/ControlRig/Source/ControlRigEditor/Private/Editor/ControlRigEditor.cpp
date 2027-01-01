@@ -124,6 +124,7 @@
 #include "Widgets/SRigVMBulkEditDialog.h"
 #include "ControlRigTestData.h"
 #include "SEditorViewport.h"
+#include "SkeletalMeshEngineData.h"
 #include "Editor/Persona/Private/SAnimationEditorViewport.h"
 #include "ViewportToolbar/UnrealEdViewportToolbar.h"
 #include "ViewportToolbar/UnrealEdViewportToolbarContext.h"
@@ -450,7 +451,7 @@ void FControlRigBaseEditor::CreatePersonaToolKitIfRequired()
 	USkeleton* Skeleton = nullptr;
 	if(USkeletalMesh* PreviewMesh = ControlRigBlueprint->GetPreviewMesh())
 	{
-		Skeleton = PreviewMesh->GetSkeleton();
+		Skeleton = PreviewMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	}
 	PersonaToolkit = PersonaModule.CreatePersonaToolkit(ControlRigBlueprint.GetObject(), PersonaToolkitArgs, Skeleton);
 
@@ -3774,7 +3775,7 @@ void FControlRigBaseEditor::HandlePreviewMeshChanged(USkeletalMesh* InOldSkeleta
 							(void)Controller->RemoveElement(Key, bTransact, true);
 						}
 						
-						USkeleton* Skeleton = InNewSkeletalMesh ? InNewSkeletalMesh->GetSkeleton() : nullptr;
+						USkeleton* Skeleton = InNewSkeletalMesh ? InNewSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr;
 						if (InNewSkeletalMesh)
 						{
 							// Import from the mesh's own reference skeleton, not the shared skeleton. Bones

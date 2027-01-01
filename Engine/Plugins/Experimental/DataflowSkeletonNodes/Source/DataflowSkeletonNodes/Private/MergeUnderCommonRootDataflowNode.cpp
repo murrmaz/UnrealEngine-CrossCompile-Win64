@@ -10,6 +10,7 @@
 #include "Rendering/SkeletalMeshLODRenderData.h"
 #include "Rendering/SkeletalMeshModel.h"
 #include "Rendering/SkeletalMeshRenderData.h"
+#include "SkeletalMeshEngineData.h"
 #include "SkeletalMeshMerge.h"
 #include "SkeletalMeshMergeUtils.h"
 #include "SkeletonDataflowUtils.h"
@@ -53,7 +54,7 @@ namespace
 		FReferenceSkeleton NewRef;
 		{
 			// Pass the source skeleton so the modifier puts this mesh's virtual bones back.
-			FReferenceSkeletonModifier Mod(NewRef, Copy->GetSkeleton());
+			FReferenceSkeletonModifier Mod(NewRef, Copy->GetPartial<FSkeletalMeshEngineData>().GetSkeleton());
 
 			// Index 0: synthetic pelvis root, local == world (no parent).
 			const FMeshBoneInfo PelvisInfo(PelvisName, PelvisName.ToString(), INDEX_NONE);

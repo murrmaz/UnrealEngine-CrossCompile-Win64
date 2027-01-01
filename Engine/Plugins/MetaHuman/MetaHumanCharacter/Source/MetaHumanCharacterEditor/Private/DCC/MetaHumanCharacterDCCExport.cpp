@@ -946,6 +946,15 @@ namespace UE::MetaHuman
 			// Thumbnail rendering enqueues a rendering command, wait until it's complete
 			FlushRenderingCommands();
 
+			// Restore the camera position
+			ThumbnailRenderer->CameraPosition = CurrentCameraPosition;
+
+			if (CharacterThumbnail.IsEmpty())
+			{
+				FMessageLog(UE::MetaHuman::MessageLogName).Error(LOCTEXT("DCCExportFailure_GenerateThumbnail", "Failed to generate thumbnail"));
+				return false;
+			}
+
 			FImage ThumbnailImage;
 			CharacterThumbnail.GetImage().CopyTo(ThumbnailImage);
 
@@ -958,9 +967,6 @@ namespace UE::MetaHuman
 					OutManifest.Thumbnail = ThumbnailFileName;
 				};
 			OutPendingWrites.Add(MoveTemp(Pending));
-
-			// Restore the camera position
-			ThumbnailRenderer->CameraPosition = CurrentCameraPosition;
 
 			return true;
 		}

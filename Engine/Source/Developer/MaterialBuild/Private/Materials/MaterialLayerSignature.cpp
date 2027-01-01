@@ -12,6 +12,7 @@
 #include "Materials/MaterialExpressionFunctionOutput.h"
 #include "Materials/MaterialExpressionMaterialFunctionCall.h"
 #include "Materials/MaterialFunctionInterface.h"
+#include "Materials/MaterialFunctionInterfaceEditorFunctions.h"
 #include "UObject/Package.h"
 
 #define LOCTEXT_NAMESPACE "MaterialLayerSignature"
@@ -196,7 +197,7 @@ namespace UE::MaterialLayers
 
 		TArray<FFunctionExpressionInput> Inputs;
 		TArray<FFunctionExpressionOutput> Outputs;
-		InFunction->GetInputsAndOutputs(Inputs, Outputs);
+		InFunction->GetPartial<FMaterialFunctionInterfaceEditorFunctions>().GetInputsAndOutputs(Inputs, Outputs);
 
 		FFormatNamedArguments Arguments;
 		Arguments.Add(TEXT("Kind"), bInIsBlend ? LOCTEXT("Blend", "blend") : LOCTEXT("Layer", "layer"));

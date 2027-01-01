@@ -7,7 +7,6 @@
 #include "DynamicMesh/DynamicMesh3.h"
 #include "Engine/SkeletalMesh.h"
 #include "Rendering/SkeletalMeshRenderData.h"
-#include "Rendering/SkeletalMeshModel.h"
 #include "MeshDescriptionToDynamicMesh.h"
 #include "SkeletalMeshLODModelToDynamicMesh.h"
 #include "SkeletalMeshLODRenderDataToDynamicMesh.h"

@@ -48,14 +48,13 @@ namespace UE::WidgetFinder::Private
 		SelectedWidgetsWeak.Reset();
 	}
 
-	void FHighlighter::HandleEndWindowPaint(const FSlateEndWindowPaintArgs& Args)
+	void FHighlighter::HandleEndWindowPaint(const SWindow& Window, const FSlateEndWindowPaintArgs& Args)
 	{
 		if (SelectedWidgetsWeak.IsEmpty())
 		{
 			return;
 		}
 
-		const SWindow* PaintWindow = &Args.Window;
 		FSlateWindowElementList& OutDrawElements = Args.OutDrawElements;
 		int32& LayerId = Args.InOutLayerId;
 
@@ -80,14 +79,14 @@ namespace UE::WidgetFinder::Private
 			{
 				Root = Parent;
 			}
-			if (Root != PaintWindow)
+			if (Root != &Window)
 			{
 				continue;
 			}
 
 			FPaintGeometry WindowSpaceGeometry = Widget->GetCachedGeometry().ToPaintGeometry();
 			WindowSpaceGeometry.AppendTransform(
-				TransformCast<FSlateLayoutTransform>(Inverse(PaintWindow->GetPositionInScreen())));
+				TransformCast<FSlateLayoutTransform>(Inverse(Window.GetPositionInScreen())));
 
 			// A zero-sized widget still occupies a position (a collapsed spacer, an empty box),
 			// so draw it as a line rather than nothing, like the Widget Reflector does.

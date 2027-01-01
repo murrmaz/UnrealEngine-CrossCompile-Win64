@@ -12,6 +12,7 @@
 #include "RigMapperDefinition.h"
 #include "RigMapperEditorGraphUtils.h"
 #include "RigMapperGraph/RigMapperDefinitionEditorGraph.h"
+#include "SkeletalMeshEngineData.h"
 
 namespace UE::RigMapper::CrossRig::Preview
 {
@@ -627,7 +628,7 @@ FString FRigMapperPreviewViewModel::GetSetupWarning() const
 	// Output curves can be written correctly with nothing consuming them; deliberately does not name
 	// RigLogic specifically, since other rig types use a PoseAsset, morph targets, or curve-driven bones.
 	const USkeletalMesh* TargetMesh = GetTargetMesh();
-	if (TargetMesh && !TargetMesh->GetPostProcessAnimBlueprint())
+	if (TargetMesh && !TargetMesh->GetPartial<FSkeletalMeshEngineData>().GetPostProcessAnimBlueprint())
 	{
 		return TEXT("Target has no post-process AnimBP; outputs won't deform it.");
 	}

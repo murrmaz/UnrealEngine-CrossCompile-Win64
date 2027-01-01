@@ -114,42 +114,10 @@ public:
 		return DescriptionText;
 	}
 
-	/** Recursively update all function call expressions in this function, or in nested functions. */
-	virtual void UpdateFromFunctionResource() override;
-
-	/** Get the inputs and outputs that this function exposes, for a function call expression to use. */
-	virtual void GetInputsAndOutputs(TArray<struct FFunctionExpressionInput>& OutInputs, TArray<struct FFunctionExpressionOutput>& OutOutputs) const override;
-
 	virtual void ForceRecompileForRendering(FMaterialUpdateContext& UpdateContext, UMaterial* InPreviewMaterial) override;
 #endif
 
-	virtual bool ValidateFunctionUsage(class FMaterialCompiler* Compiler, const FFunctionExpressionOutput& Output) override;
-
-#if WITH_EDITOR
-	virtual int32 Compile(class FMaterialCompiler* Compiler, const struct FFunctionExpressionOutput& Output) override;
-
-	/** Called during compilation before entering the function. */
-	virtual void LinkIntoCaller(const TArray<FFunctionExpressionInput>& CallerInputs) override;
-
-	virtual void UnlinkFromCaller() override;
-#endif
-
 #if WITH_EDITORONLY_DATA
-	/** @return true if this function is dependent on the passed in function, directly or indirectly. */
-	virtual bool IsDependent(UMaterialFunctionInterface* OtherFunction) override;
-
-	/**
-	 * Iterates all functions that this function is dependent on, directly or indrectly.
-	 *
-	 * @param Predicate a visitor predicate returning true to continue iteration, false to break
-	 *
-	 * @return true if all dependent functions were visited, false if the Predicate did break iteration
-	 */
-	UE_API virtual bool IterateDependentFunctions(TFunctionRef<bool(UMaterialFunctionInterface*)> Predicate) const override;
-
-	/** Returns an array of the functions that this function is dependent on, directly or indirectly. */
-	UE_API virtual void GetDependentFunctions(TArray<UMaterialFunctionInterface*>& DependentFunctions) const override;
-
 	/** Returns If returns an empty string, use the default class name for the material function. Otherwise, the string will be the name shown when the function is exposed to users in the material graph as a node, or from the contextual menu when searching for nodes. */
 	virtual FString GetUserExposedCaption() const override { return UserExposedCaption; }
 
@@ -157,13 +125,6 @@ public:
 
 #if WITH_EDITOR
 	virtual UMaterialInterface* GetPreviewMaterial() override;
-
-	virtual void UpdateInputOutputTypes() override;
-
-	/**
-	 * Checks whether a Material Function is arranged in the old style, with inputs flowing from right to left
-	 */
-	virtual bool HasFlippedCoordinates() const override;
 #endif
 
 	virtual UMaterialFunction* GetBaseFunction(FMFRecursionGuard RecursionGuard = FMFRecursionGuard()) override { return this; }

@@ -32,10 +32,10 @@ void FAnimNode_BlendBoneByChannel::CacheBones_AnyThread(const FAnimationCacheBon
 	const FBoneContainer& BoneContainer = Context.AnimInstanceProxy->GetRequiredBones();
 	for (FBlendBoneByChannelEntry& Entry : BoneDefinitions)
 	{
-		Entry.SourceBone.Initialize(BoneContainer);
-		Entry.TargetBone.Initialize(BoneContainer);
+		BoneContainer.InitializeBoneReference(Entry.SourceBone);
+		BoneContainer.InitializeBoneReference(Entry.TargetBone);
 
-		if (Entry.SourceBone.IsValidToEvaluate(BoneContainer) && Entry.TargetBone.IsValidToEvaluate(BoneContainer)
+		if (BoneContainer.ContainsBoneReference(Entry.SourceBone) && BoneContainer.ContainsBoneReference(Entry.TargetBone)
 			&& (Entry.bBlendTranslation || Entry.bBlendRotation || Entry.bBlendScale))
 		{
 			ValidBoneEntries.Add(Entry);
@@ -89,8 +89,8 @@ void FAnimNode_BlendBoneByChannel::Evaluate_AnyThread(FPoseContext& Output)
 
 			for (const FBlendBoneByChannelEntry& Entry : ValidBoneEntries)
 			{
-				const FCompactPoseBoneIndex SourceBoneIndex = Entry.SourceBone.GetCompactPoseIndex(BoneContainer);
-				const FCompactPoseBoneIndex TargetBoneIndex = Entry.TargetBone.GetCompactPoseIndex(BoneContainer);
+				const FCompactPoseBoneIndex SourceBoneIndex = BoneContainer.GetCompactPoseIndexFromBoneReference(Entry.SourceBone);
+				const FCompactPoseBoneIndex TargetBoneIndex = BoneContainer.GetCompactPoseIndexFromBoneReference(Entry.TargetBone);
 
 				const FTransform SourceTransform = SourcePose[SourceBoneIndex];
 				FTransform& TargetTransform = TargetPose[TargetBoneIndex];
@@ -134,8 +134,8 @@ void FAnimNode_BlendBoneByChannel::Evaluate_AnyThread(FPoseContext& Output)
 
 			for (const FBlendBoneByChannelEntry& Entry : ValidBoneEntries)
 			{
-				const FCompactPoseBoneIndex SourceBoneIndex = Entry.SourceBone.GetCompactPoseIndex(BoneContainer);
-				const FCompactPoseBoneIndex TargetBoneIndex = Entry.TargetBone.GetCompactPoseIndex(BoneContainer);
+				const FCompactPoseBoneIndex SourceBoneIndex = BoneContainer.GetCompactPoseIndexFromBoneReference(Entry.SourceBone);
+				const FCompactPoseBoneIndex TargetBoneIndex = BoneContainer.GetCompactPoseIndexFromBoneReference(Entry.TargetBone);
 
 				FTransform SourceTransform = SourcePoseCmpntSpace.GetComponentSpaceTransform(SourceBoneIndex);
 				FTransform TargetTransform = TargetPoseCmpntSpace.GetComponentSpaceTransform(TargetBoneIndex);

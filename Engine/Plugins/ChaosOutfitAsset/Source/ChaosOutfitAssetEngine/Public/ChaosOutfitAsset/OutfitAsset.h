@@ -71,19 +71,6 @@ private:
 	//~ End UChaosClothAssetBase interface
 
 	//~ Begin USkinnedAsset interface
-	virtual UPhysicsAsset* GetPhysicsAsset() const override
-	{
-		return nullptr;  // There isn't a single Physics Asset anymore, this could return the first one but that wouldn't be accurate
-	}
-	virtual USkeleton* GetSkeleton() override
-	{
-		return nullptr;  // Note: The USkeleton isn't a reliable source of reference skeleton
-	}
-	virtual const USkeleton* GetSkeleton() const override
-	{
-		return nullptr;
-	}
-	virtual void SetSkeleton(USkeleton* InSkeleton) override {}
 #if WITH_EDITOR
 	UE_API virtual FString BuildDerivedDataKey(const ITargetPlatform* TargetPlatform) override;
 	virtual const TCHAR* GetDerivedDataPrefix() const override

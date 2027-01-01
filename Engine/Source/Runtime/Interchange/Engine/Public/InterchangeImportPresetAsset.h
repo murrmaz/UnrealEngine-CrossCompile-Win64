@@ -60,6 +60,7 @@ enum class EImportPresetType : uint8
 };
 ENUM_CLASS_FLAGS(EImportPresetType)
 
+#if WITH_EDITOR
 USTRUCT(BlueprintType)
 struct FInterchangeStaticMeshBuildSettings
 {
@@ -71,6 +72,7 @@ struct FInterchangeStaticMeshBuildSettings
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = NaniteSettings, meta = (ShowOnlyInnerProperties))
 	FMeshNaniteSettings NaniteSettings;
 };
+#endif
 
 USTRUCT(BlueprintType)
 struct FInterchangeSkeletalMeshBuildSettings

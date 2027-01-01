@@ -49,6 +49,7 @@
 #include "PrimitiveUniformShaderParametersBuilder.h"
 #include "GroomVisualizationData.h"
 #include "NaniteGroomAsset.h"
+#include "SkeletalMeshEngineData.h"
 
 #if WITH_EDITORONLY_DATA
 #include "DerivedDataCache.h"
@@ -2863,14 +2864,14 @@ void UGroomComponent::InitResources(bool bIsBindingReloading)
 	// Grab deformed mesh if it exists 
 	if(GroomAsset && GroomAsset->GetRiggedSkeletalMesh())
 	{
-		const USkeleton* TargetSkeleton = GroomAsset->GetRiggedSkeletalMesh()->GetSkeleton();
+		const USkeleton* TargetSkeleton = GroomAsset->GetRiggedSkeletalMesh()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 		
 		DeformedMeshComponent = nullptr;
 		// Try to find the first component by walking the attachment hierarchy
 		for (USceneComponent* Curr = this; Curr; Curr = Curr->GetAttachParent())
 		{
 			USkeletalMeshComponent* SkelMeshComp = Cast<USkeletalMeshComponent>(Curr);
-			if (SkelMeshComp && SkelMeshComp->GetSkeletalMeshAsset() && SkelMeshComp->GetSkeletalMeshAsset()->GetSkeleton() == TargetSkeleton)
+			if (SkelMeshComp && SkelMeshComp->GetSkeletalMeshAsset() && SkelMeshComp->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() == TargetSkeleton)
 			{
 				DeformedMeshComponent = SkelMeshComp;
 				break;

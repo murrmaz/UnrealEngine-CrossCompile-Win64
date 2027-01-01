@@ -13,6 +13,7 @@
 #include "ModelingToolTargetEditorOnlyUtil.h"
 #include "ModelingToolTargetUtil.h"
 #include "SkeletalMeshAttributes.h"
+#include "SkinnedMeshComponentScopes.h"
 #include "Misc/SlowTask.h"
 #include "UObject/Package.h"
 

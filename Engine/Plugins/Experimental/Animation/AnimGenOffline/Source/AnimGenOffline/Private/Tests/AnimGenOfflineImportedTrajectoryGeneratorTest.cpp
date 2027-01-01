@@ -24,6 +24,7 @@
 #include "Components/SplineComponent.h"
 #include "Editor.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "GameFramework/Actor.h"
 #include "ISequencer.h"
 #include "Math/UnrealMathUtility.h"
@@ -235,8 +236,9 @@ namespace UE::AnimGenOffline::Tests::ImportedTrajectory
 	// The root keeps one rotation when no rotations are given.
 	UAnimSequence* MakeRootAnimation(USkeletalMesh& Mesh, FFrameRate FrameRate, TConstArrayView<FVector> RootPositions, TConstArrayView<FQuat> RootRotations)
 	{
+		FSkeletalMeshEngineData& EngineData = Mesh.GetPartial<FSkeletalMeshEngineData>();
 		UAnimSequence* Animation = NewObject<UAnimSequence>(GetTransientPackage(), NAME_None, RF_Transient);
-		Animation->SetSkeleton(Mesh.GetSkeleton());
+		Animation->SetSkeleton(EngineData.GetSkeleton());
 		TArray<FVector> Positions(RootPositions);
 		TArray<FQuat> Rotations(RootRotations);
 		TArray<FVector> Scales;
@@ -250,7 +252,7 @@ namespace UE::AnimGenOffline::Tests::ImportedTrajectory
 		IAnimationDataController& Controller = Animation->GetController();
 		Controller.OpenBracket(FText::FromString(TEXT("Building an imported trajectory test animation")), bShouldTransact);
 		Controller.InitializeModel();
-		Controller.UpdateWithSkeleton(Mesh.GetSkeleton(), bShouldTransact);
+		Controller.UpdateWithSkeleton(EngineData.GetSkeleton(), bShouldTransact);
 		Controller.SetFrameRate(FrameRate, bShouldTransact);
 		Controller.SetNumberOfFrames(FMath::Max(Positions.Num() - 1, 1), bShouldTransact);
 		Controller.AddBoneCurve(RootBoneName, bShouldTransact);
@@ -807,7 +809,7 @@ bool FAnimGenOfflineImportedTrajectoryGenerateTest::RunTest(const FString& Param
 	using namespace UE::AnimGenOffline::Tests::ImportedTrajectory;
 
 	USkeletalMesh* Mesh = LoadObject<USkeletalMesh>(nullptr, TestAssetPaths::MannyMesh);
-	if (!TestNotNull(TEXT("Plugin mesh loads"), Mesh) || !Mesh || !TestNotNull(TEXT("Plugin mesh has a skeleton"), Mesh->GetSkeleton()))
+	if (!TestNotNull(TEXT("Plugin mesh loads"), Mesh) || !Mesh || !TestNotNull(TEXT("Plugin mesh has a skeleton"), Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()))
 	{
 		return false;
 	}
@@ -1118,7 +1120,7 @@ bool FAnimGenOfflineImportedTrajectoryUndoTest::RunTest(const FString& Parameter
 	using namespace UE::AnimGenOffline::Tests::ImportedTrajectory;
 
 	USkeletalMesh* Mesh = LoadObject<USkeletalMesh>(nullptr, TestAssetPaths::MannyMesh);
-	if (!TestNotNull(TEXT("Plugin mesh loads"), Mesh) || !Mesh || !TestNotNull(TEXT("Plugin mesh has a skeleton"), Mesh->GetSkeleton()))
+	if (!TestNotNull(TEXT("Plugin mesh loads"), Mesh) || !Mesh || !TestNotNull(TEXT("Plugin mesh has a skeleton"), Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()))
 	{
 		return false;
 	}

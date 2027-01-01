@@ -16,6 +16,7 @@
 #include "ChaosSolversModule.h"
 #include "ChaosStats.h"
 #include "ComponentRecreateRenderStateContext.h"
+#include "ComponentReregisterContext.h"
 #include "Components/BoxComponent.h"
 #include "CoreGlobals.h"
 #include "Engine/CollisionProfile.h"

@@ -29,7 +29,6 @@ public class TVOSTargetPlatformControls : ModuleRules
 		PrivateIncludePathModuleNames.AddRange(
 			new string[] {
 			"Messaging",
-			"TargetDeviceServices",
 		}
 		);
 

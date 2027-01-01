@@ -53,8 +53,8 @@ void FAnimNode_CopyBoneAdvanced::EvaluateSkeletalControl_AnyThread(FComponentSpa
 
 	// Get component space transform for source and target bone.
 	const FBoneContainer& BoneContainer = Output.Pose.GetPose().GetBoneContainer();
-	FCompactPoseBoneIndex SourceBoneIndex = SourceBone.GetCompactPoseIndex(BoneContainer);
-	FCompactPoseBoneIndex TargetBoneIndex = TargetBone.GetCompactPoseIndex(BoneContainer);
+	FCompactPoseBoneIndex SourceBoneIndex = BoneContainer.GetCompactPoseIndexFromBoneReference(SourceBone);
+	FCompactPoseBoneIndex TargetBoneIndex = BoneContainer.GetCompactPoseIndexFromBoneReference(TargetBone);
 
 	FTransform SourceBoneTM = Output.Pose.GetComponentSpaceTransform(SourceBoneIndex);
 	FTransform TargetBoneTM = Output.Pose.GetComponentSpaceTransform(TargetBoneIndex);
@@ -71,7 +71,7 @@ void FAnimNode_CopyBoneAdvanced::EvaluateSkeletalControl_AnyThread(FComponentSpa
 		}
 		else
 		{
-			FCompactPoseBoneIndex TranslationBoneIndex = TranslationSpaceBone.GetCompactPoseIndex(BoneContainer);
+			FCompactPoseBoneIndex TranslationBoneIndex = BoneContainer.GetCompactPoseIndexFromBoneReference(TranslationSpaceBone);
 			TranslationBoneSpaceTM = Output.Pose.GetComponentSpaceTransform(TranslationBoneIndex);
 		}
 		// Convert our reference frame to the specified control space.
@@ -152,27 +152,27 @@ bool FAnimNode_CopyBoneAdvanced::IsValidToEvaluate(const USkeleton* Skeleton, co
 {
 	if ((TranslationSpaceBone.BoneIndex != INDEX_NONE) && bTranslationInCustomBoneSpace)
 	{
-		if (TranslationSpaceBone.IsValidToEvaluate(RequiredBones) == false)
+		if (RequiredBones.ContainsBoneReference(TranslationSpaceBone) == false)
 		{
 			return false;
 		}
 	}
 
-	return (TargetBone.IsValidToEvaluate(RequiredBones) && (TargetBone==SourceBone || SourceBone.IsValidToEvaluate(RequiredBones)));
+	return (RequiredBones.ContainsBoneReference(TargetBone) && (TargetBone==SourceBone || RequiredBones.ContainsBoneReference(SourceBone)));
 }
 
 void FAnimNode_CopyBoneAdvanced::InitializeBoneReferences(const FBoneContainer& RequiredBones) 
 {
 	DECLARE_SCOPE_HIERARCHICAL_COUNTER_ANIMNODE(InitializeBoneReferences)
-	SourceBone.Initialize(RequiredBones);
-	TargetBone.Initialize(RequiredBones);
-	TranslationSpaceBone.Initialize(RequiredBones);
+	RequiredBones.InitializeBoneReference(SourceBone);
+	RequiredBones.InitializeBoneReference(TargetBone);
+	RequiredBones.InitializeBoneReference(TranslationSpaceBone);
 
-	if ((bPropagateToChildren == false) && TargetBone.IsValidToEvaluate(RequiredBones))
+	if ((bPropagateToChildren == false) && RequiredBones.ContainsBoneReference(TargetBone))
 	{
 		// If we're not propagating our transform to children, 
 		// cache our  direct children indices, so we can calculate their component space transforms during eval.
-		const FMeshPoseBoneIndex TargetBoneMeshPoseIdx = TargetBone.GetMeshPoseIndex(RequiredBones);
+		const FMeshPoseBoneIndex TargetBoneMeshPoseIdx = RequiredBones.GetMeshPoseIndexFromBoneReference(TargetBone);
 		TArray<int32> ChildBoneIndicesAsInt;
 		RequiredBones.GetReferenceSkeleton().GetDirectChildBones(TargetBoneMeshPoseIdx.GetInt(), ChildBoneIndicesAsInt);
 		ChildBoneIndices.Reserve(ChildBoneIndicesAsInt.Num());

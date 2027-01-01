@@ -1,11 +1,17 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 // Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
 
-// A material and a function with expressions, a comment and material inputs, saved to a package and loaded back in a process
-// without Engine. Saving a material needs the cook host this module registers.
+// A material, a function with expressions, a comment and material inputs, and instances of the function, saved to a package and
+// loaded back in a process without Engine. Saving a material needs the cook host this module registers.
 
 #if WITH_LOW_LEVEL_TESTS && UE_LLT_WITH_OWN_TEST_INITIALIZATION && WITH_EDITOR
 
+#include "Curves/CurveLinearColor.h"
+#include "Curves/CurveLinearColorAtlas.h"
+#include "Engine/Font.h"
+#include "Engine/TextureCollection.h"
+#include "Engine/ToonProfile.h"
+#include "HAL/CriticalSection.h"
 #include "HAL/FileManager.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialEditorOnlyData.h"
@@ -16,9 +22,14 @@
 #include "Materials/MaterialExpressionMultiply.h"
 #include "Materials/MaterialFunction.h"
 #include "Materials/MaterialFunctionEditorOnlyData.h"
+#include "Materials/MaterialFunctionInstance.h"
+#include "Materials/MaterialFunctionInstanceBuildData.h"
+#include "Misc/OutputDevice.h"
+#include "Misc/OutputDeviceRedirector.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
 #include "Misc/ScopeExit.h"
+#include "Misc/ScopeLock.h"
 #include "TestHarness.h"
 #include "UObject/GarbageCollection.h"
 #include "UObject/Package.h"
@@ -26,6 +37,7 @@
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectHash.h"
 #include "UObject/WeakObjectPtrTemplates.h"
+#include "VT/RuntimeVirtualTexture.h"
 
 namespace UE::Cook::Tests::MaterialExpressionSaveLoad
 {
@@ -46,6 +58,49 @@ static void ReleasePackage(UPackage& Package)
 			return true;
 		});
 }
+
+// Collects the warnings about a missing StateId logged while it lives.
+class FMissingStateIdWarnings final : public FOutputDevice
+{
+public:
+	FMissingStateIdWarnings()
+	{
+		// Lines queued before it lives belong to earlier work.
+		GLog->FlushThreadedLogs();
+		GLog->AddOutputDevice(this);
+	}
+
+	virtual ~FMissingStateIdWarnings() override
+	{
+		GLog->RemoveOutputDevice(this);
+	}
+
+	virtual void Serialize(const TCHAR* Text, ELogVerbosity::Type Verbosity, const FName& Category) override
+	{
+		const FStringView Line(Text);
+		if (Line.Contains(TEXTVIEW("was saved without a valid StateId")))
+		{
+			FScopeLock Lock(&Mutex);
+			Lines.Emplace(Line);
+		}
+	}
+
+	virtual bool CanBeUsedOnAnyThread() const override
+	{
+		return true;
+	}
+
+	TArray<FString> Get() const
+	{
+		GLog->FlushThreadedLogs();
+		FScopeLock Lock(&Mutex);
+		return Lines;
+	}
+
+private:
+	mutable FCriticalSection Mutex;
+	TArray<FString> Lines;
+};
 
 TEST_CASE("RenderCooker::A material and a function keep their expressions through save and load", "[RenderCooker][Materials]")
 {
@@ -86,6 +141,27 @@ TEST_CASE("RenderCooker::A material and a function keep their expressions throug
 	UMaterialExpressionConstant* FunctionConstant = AddExpression<UMaterialExpressionConstant>(*Function, FunctionExpressions, TEXT("FunctionConstant"));
 	FunctionConstant->R = 0.75f;
 
+	// Two instances below a final one: the switch override of the first is already blocked when it is saved, of the second it isn't.
+	UMaterialFunctionInstance* FinalInstance = NewObject<UMaterialFunctionInstance>(Package, TEXT("FinalInstance"), RF_Public | RF_Standalone);
+	FinalInstance->SetParent(Function);
+	FinalInstance->bFinal = true;
+	const FGuid InstanceStateId = FinalInstance->StateId;
+	// Loading an instance finishes loading the objects its values name.
+	FinalInstance->ScalarParameterValues.AddDefaulted_GetRef().AtlasData.Curve = NewObject<UCurveLinearColor>(Package, TEXT("Curve"), RF_Public | RF_Standalone);
+	FinalInstance->TextureCollectionParameterValues.AddDefaulted_GetRef().ParameterValue = NewObject<UTextureCollection>(Package, TEXT("Collection"), RF_Public | RF_Standalone);
+	FinalInstance->FontParameterValues.AddDefaulted_GetRef().FontValue = NewObject<UFont>(Package, TEXT("Font"), RF_Public | RF_Standalone);
+	FinalInstance->RuntimeVirtualTextureParameterValues.AddDefaulted_GetRef().ParameterValue = NewObject<URuntimeVirtualTexture>(Package, TEXT("VirtualTexture"), RF_Public | RF_Standalone);
+	FinalInstance->ToonProfileParameterValues.AddDefaulted_GetRef().ParameterValue = NewObject<UToonProfile>(Package, TEXT("Profile"), RF_Public | RF_Standalone);
+	for (const TCHAR* Name : { TEXT("Blocked"), TEXT("NotBlocked") })
+	{
+		UMaterialFunctionInstance* Child = NewObject<UMaterialFunctionInstance>(Package, Name, RF_Public | RF_Standalone);
+		Child->SetParent(FinalInstance);
+		Child->StaticSwitchParameterValues.Emplace(FMaterialParameterInfo(TEXT("Switch")), true, true, FGuid(1, 2, 3, 4));
+		// An instance saved without a StateId gets one when it loads.
+		Child->StateId.Invalidate();
+	}
+	CHECK(FindObject<UMaterialFunctionInstance>(Package, TEXT("Blocked"))->GetPartial<FMaterialFunctionInstanceBuildData>().EnforceFinal());
+
 	const FString Filename = FPackageName::LongPackageNameToFilename(PackageName, FPackageName::GetAssetPackageExtension());
 	FSavePackageArgs SaveArgs;
 	SaveArgs.TopLevelFlags = RF_Standalone;
@@ -98,6 +174,7 @@ TEST_CASE("RenderCooker::A material and a function keep their expressions throug
 	CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
 	REQUIRE(!Saved.IsValid());
 
+	const FMissingStateIdWarnings MissingStateIdWarnings;
 	UMaterial* LoadedMaterial = LoadObject<UMaterial>(nullptr, *(PackageName + TEXT(".Material")));
 	REQUIRE(LoadedMaterial);
 	// Runs before the mount point and folder go away, so a rerun in this process starts without the package.
@@ -160,6 +237,51 @@ TEST_CASE("RenderCooker::A material and a function keep their expressions throug
 	CHECK(LoadedFunctionConstant->R == 0.75f);
 	CHECK(LoadedFunctionConstant->Function == LoadedFunction);
 	CHECK(LoadedFunctionConstant->Material == nullptr);
+
+	UMaterialFunctionInstance* LoadedFinal = FindObject<UMaterialFunctionInstance>(LoadedMaterial->GetPackage(), TEXT("FinalInstance"));
+	REQUIRE(LoadedFinal);
+	CHECK(LoadedFinal->Parent == LoadedFunction);
+	CHECK(LoadedFinal->Base == LoadedFunction);
+	CHECK(LoadedFinal->bFinal);
+	CHECK(LoadedFinal->StateId == InstanceStateId);
+	REQUIRE(LoadedFinal->ScalarParameterValues.Num() == 1);
+	REQUIRE(LoadedFinal->TextureCollectionParameterValues.Num() == 1);
+	REQUIRE(LoadedFinal->FontParameterValues.Num() == 1);
+	REQUIRE(LoadedFinal->RuntimeVirtualTextureParameterValues.Num() == 1);
+	REQUIRE(LoadedFinal->ToonProfileParameterValues.Num() == 1);
+	const UObject* const LoadedValues[] =
+	{
+		LoadedFinal->ScalarParameterValues[0].AtlasData.Curve.Get(),
+		LoadedFinal->TextureCollectionParameterValues[0].ParameterValue,
+		LoadedFinal->FontParameterValues[0].FontValue,
+		LoadedFinal->RuntimeVirtualTextureParameterValues[0].ParameterValue,
+		LoadedFinal->ToonProfileParameterValues[0].ParameterValue,
+	};
+	for (const UObject* LoadedValue : LoadedValues)
+	{
+		REQUIRE(LoadedValue);
+		CHECK_FALSE(LoadedValue->HasAnyFlags(RF_NeedPostLoad));
+	}
+	// Only the two instances saved without a StateId are reported.
+	CHECK(MissingStateIdWarnings.Get().Num() == 2);
+	for (const TCHAR* Name : { TEXT("Blocked"), TEXT("NotBlocked") })
+	{
+		UMaterialFunctionInstance* LoadedChild = FindObject<UMaterialFunctionInstance>(LoadedMaterial->GetPackage(), Name);
+		REQUIRE(LoadedChild);
+		CHECK(LoadedChild->Parent == LoadedFinal);
+		CHECK(LoadedChild->StateId.IsValid());
+
+		// Loading blocks the override that was saved with the instance and keeps the one that was already blocked.
+		FMaterialFunctionInstanceBuildData& LoadedChildData = LoadedChild->GetPartial<FMaterialFunctionInstanceBuildData>();
+		CHECK(LoadedChild->StaticSwitchParameterValues.IsEmpty());
+		CHECK(LoadedChildData.IsStaticParameterStashedForFinal(TEXT("Switch")));
+		LoadedFinal->bFinal = false;
+		CHECK(LoadedChildData.EnforceFinal());
+		LoadedFinal->bFinal = true;
+		REQUIRE(LoadedChild->StaticSwitchParameterValues.Num() == 1);
+		CHECK(LoadedChild->StaticSwitchParameterValues[0].Value);
+		CHECK(LoadedChild->StaticSwitchParameterValues[0].bOverride);
+	}
 }
 
 } // namespace UE::Cook::Tests::MaterialExpressionSaveLoad

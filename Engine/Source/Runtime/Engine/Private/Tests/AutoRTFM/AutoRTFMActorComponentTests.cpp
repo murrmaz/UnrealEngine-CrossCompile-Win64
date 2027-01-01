@@ -22,6 +22,7 @@
 #include "Physics/Experimental/PhysScene_Chaos.h"
 #include "PhysicsProxy/SingleParticlePhysicsProxy.h"
 #include "Rendering/SkeletalMeshRenderData.h"
+#include "SkeletalMeshEngineData.h"
 #include "UObject/Package.h"
 #include "UObject/UObjectArray.h"
 #include "UObject/UObjectGlobals.h"
@@ -407,7 +408,7 @@ AUTORTFM_ACTOR_COMPONENT_TEST(USkeletalMeshComponent)
 {
 	USkeleton* Skeleton = NewObject<USkeleton>();
 	USkeletalMesh* SkeletalMesh = NewObject<USkeletalMesh>();
-	SkeletalMesh->SetSkeleton(Skeleton);
+	SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 	SkeletalMesh->AllocateResourceForRendering();
 	FSkeletalMeshRenderData* RenderData = SkeletalMesh->GetResourceForRendering();
 	TRefCountPtr<FSkeletalMeshLODRenderData> LODRenderData = MakeRefCount<FSkeletalMeshLODRenderData>();

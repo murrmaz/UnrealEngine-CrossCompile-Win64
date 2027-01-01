@@ -10,6 +10,7 @@
 #include "Animation/AnimSequence.h"
 #include "Distance/DistTriangle3Triangle3.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "Engine/SkeletalMeshSocket.h"
 #include "Logging/MessageLog.h"
 #include "Misc/ScopedSlowTask.h"
@@ -783,7 +784,7 @@ int32 AppendPropToBakeData(
 	// Resolve attach: socket first, then direct bone match.
 	FName AttachBone = NAME_None;
 	FTransform AttachTfm  = FTransform::Identity;
-	if (const USkeletalMeshSocket* Socket = CharSkelMesh->FindSocket(PropInfo.SocketName))
+	if (const USkeletalMeshSocket* Socket = CharSkelMesh->GetPartial<FSkeletalMeshEngineData>().FindSocket(PropInfo.SocketName))
 	{
 		AttachTfm = PropInfo.AttachTransform * FTransform(Socket->RelativeRotation, Socket->RelativeLocation, Socket->RelativeScale);
 		AttachBone = Socket->BoneName;

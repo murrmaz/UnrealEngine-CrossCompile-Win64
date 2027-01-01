@@ -7,7 +7,6 @@
 #include "Modules/ModuleManager.h"
 
 #include "GeometryProcessingInterfaces/ApproximateActors.h"
-#include "GeometryProcessingInterfaces/MeshAutoUV.h"
 
 
 IMPLEMENT_MODULE(FGeometryProcessingInterfacesModule, GeometryProcessingInterfaces);
@@ -22,7 +21,6 @@ void FGeometryProcessingInterfacesModule::ShutdownModule()
 {
 	ApproximateActors = nullptr;
 	CombineMeshInstances = nullptr;
-	MeshAutoUV = nullptr;
 }
 
 namespace
@@ -44,15 +42,6 @@ IGeometryProcessing_ApproximateActors* FGeometryProcessingInterfacesModule::GetA
 		ApproximateActors = GetModularFeatureImplementation<IGeometryProcessing_ApproximateActors>();
 	}
 	return ApproximateActors;
-}
-
-IGeometryProcessing_MeshAutoUV* FGeometryProcessingInterfacesModule::GetMeshAutoUVImplementation()
-{
-	if (MeshAutoUV == nullptr)
-	{
-		MeshAutoUV = GetModularFeatureImplementation<IGeometryProcessing_MeshAutoUV>();
-	}
-	return MeshAutoUV;
 }
 
 

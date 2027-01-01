@@ -992,6 +992,36 @@ namespace uba
 		return RunLocal(logger, testRootDir, config, RunExtractExportsFromMemoryOutput);
 	}
 
+	// Run as "pvs-studio.exe" to get the rules that repair the paths it passes to _wsplitpath_s
+	bool RunWsplitpathRepairsMalformedPvsStudioPath(LoggerWithWriter& logger, SessionServer& session, const tchar* workingDir, const RunProcessFunction& runProcess, uintptr_t extraData)
+	{
+		StringBuffer<> testApp;
+		GetTestAppPath(logger, testApp);
+		StringBuffer<MaxPath> pvsApp;
+		pvsApp.Append(workingDir).Append(TCV("pvs-studio.exe"));
+		CHECK_TRUE(CopyFileW(testApp.data, pvsApp.data, false));
+
+		ProcessStartInfo processInfo;
+		processInfo.application = pvsApp.data;
+		processInfo.workingDir = workingDir;
+		processInfo.arguments = TC("-wsplitpath");
+		processInfo.logLineFunc = [](void* userData, const tchar* line, u32 length, LogEntryType type)
+			{
+				LoggerWithWriter(g_consoleLogWriter, TC("")).Info(line);
+			};
+		ProcessHandle process = runProcess(processInfo);
+		CHECK_TRUEF(process.IsValid(), TC("Failed to run UbaTestApp"));
+		CHECK_TRUEF(process.WaitForExit(GetTimeoutTime()), TC("UbaTestApp timed out"));
+		u32 exitCode = process.GetExitCode();
+		CHECK_TRUEF(exitCode == 0, TC("UbaTestApp returned exit code %u"), exitCode);
+		return true;
+	}
+
+	UBA_TEST_IF(Session, WsplitpathRepairsMalformedPvsStudioPath, IsWindows)
+	{
+		return RunLocal(logger, testRootDir, RunWsplitpathRepairsMalformedPvsStudioPath);
+	}
+
 	// Session does not compress, only the processes ask for it
 	bool RunCompressedIntermediateFileWriteProcess(LoggerWithWriter& logger, SessionServer& session, const tchar* workingDir, const RunProcessFunction& runProcess, uintptr_t readBackDetoured)
 	{

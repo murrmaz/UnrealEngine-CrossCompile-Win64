@@ -27,6 +27,7 @@
 #include "StructUtils/UserDefinedStruct.h"
 #include "ToolsetRegistry/AssetHelpers.h"
 #include "ToolsetRegistry/ToolsetLibrary.h"
+#include "UObject/IsSavingPackageIgnoreScope.h"
 #include "UObject/Package.h"
 
 namespace
@@ -89,8 +90,15 @@ TArray<FSoftObjectPath> UDataTableToolset::SearchRowStructs(const FString& Struc
 	FAssetRegistryModule& AssetRegistryModule =
 		FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry"));
 	TArray<FAssetData> UserStructAssets;
-	AssetRegistryModule.Get().GetAssetsByClass(
-		UUserDefinedStruct::StaticClass()->GetClassPathName(), UserStructAssets, /*bSearchSubClasses=*/true);
+	if (UE::EditorToolset::RefuseWhileObjectHashLocked(TEXT("Row structs"), TEXT("searched")))
+	{
+		return TArray<FSoftObjectPath>();
+	}
+	{
+		UE::FIsSavingPackageIgnoreScope IsSavingPackageIgnoreScope;
+		AssetRegistryModule.Get().GetAssetsByClass(
+			UUserDefinedStruct::StaticClass()->GetClassPathName(), UserStructAssets, /*bSearchSubClasses=*/true);
+	}
 	for (const FAssetData& AssetData : UserStructAssets)
 	{
 		if (AssetData.AssetName.ToString().MatchesWildcard(StructName))

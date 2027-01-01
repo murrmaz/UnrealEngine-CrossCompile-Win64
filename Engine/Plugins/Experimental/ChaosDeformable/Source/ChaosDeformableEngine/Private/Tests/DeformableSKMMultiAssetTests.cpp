@@ -23,7 +23,9 @@
 #include "Misc/ScopeExit.h"
 #include "Rendering/SkeletalMeshLODModel.h"
 #include "Rendering/SkeletalMeshModel.h"
+#include "SkeletalMeshEngineData.h"
 #include "SkinnedAssetCompiler.h"
+#include "SkinnedMeshComponentScopes.h"
 #include "Tests/DeformableEngineTestUtils.h"
 #include "UObject/Package.h"
 #include "UObject/StrongObjectPtr.h"
@@ -60,7 +62,8 @@ namespace UE::Chaos::Deformable::Private::SKMMultiAssetTests
 	/** Bind the clothing data to LOD0 section 0 the way the Persona section clothing picker does, the rebuild restores it from the section user data. */
 	bool BindToFirstSection(FAutomationTestBase& Test, USkeletalMesh& Mesh, UDeformableSKMClothingAsset& ClothingAsset)
 	{
-		Mesh.AddClothingAsset(&ClothingAsset);
+		FSkeletalMeshEngineData& EngineData = Mesh.GetPartial<FSkeletalMeshEngineData>();
+		EngineData.AddClothingAsset(&ClothingAsset);
 		{
 			FScopedSkeletalMeshPostEditChange ScopedPostEditChange(&Mesh);
 			// Through the base interface, the clothing data keeps its overrides protected
@@ -70,7 +73,7 @@ namespace UE::Chaos::Deformable::Private::SKMMultiAssetTests
 			}
 			FSkeletalMeshLODModel& LODModel = Mesh.GetImportedModel()->LODModels[0];
 			FSkelMeshSourceSectionUserData& SectionUserData = LODModel.UserSectionsData.FindOrAdd(LODModel.Sections[0].OriginalDataSectionIndex);
-			SectionUserData.CorrespondClothAssetIndex = (int16)Mesh.GetMeshClothingAssets().Find(&ClothingAsset);
+			SectionUserData.CorrespondClothAssetIndex = (int16)EngineData.GetMeshClothingAssets().Find(&ClothingAsset);
 			SectionUserData.ClothingData.AssetGuid = ClothingAsset.GetAssetGuid();
 			SectionUserData.ClothingData.AssetLodIndex = 0;
 		}

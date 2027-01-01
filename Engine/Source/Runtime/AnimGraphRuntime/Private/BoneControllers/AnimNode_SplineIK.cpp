@@ -80,12 +80,12 @@ void FAnimNode_SplineIK::EvaluateSkeletalControl_AnyThread(FComponentSpacePoseCo
 		for (int32 BoneIndex = 0; BoneIndex < BoneCount; BoneIndex++)
 		{
 			const FSplineIKCachedBoneData& BoneData = CachedBoneReferences[BoneIndex];
-			if (!BoneData.Bone.IsValidToEvaluate(BoneContainer))
+			if (!BoneContainer.ContainsBoneReference(BoneData.Bone))
 			{
 				break;
 			}
 
-			int32 CompactPoseIndexIndex = CompactPoseBoneIndices.Add(BoneData.Bone.GetCompactPoseIndex(BoneContainer));
+			int32 CompactPoseIndexIndex = CompactPoseBoneIndices.Add(BoneContainer.GetCompactPoseIndexFromBoneReference(BoneData.Bone));
 			InTransforms.Add(Output.Pose.GetComponentSpaceTransform(CompactPoseBoneIndices[CompactPoseIndexIndex]));
 		}
 
@@ -112,7 +112,7 @@ bool FAnimNode_SplineIK::IsValidToEvaluate(const USkeleton* Skeleton, const FBon
 	{
 		for (FSplineIKCachedBoneData& CachedBoneData : CachedBoneReferences)
 		{
-			if (CachedBoneData.Bone.IsValidToEvaluate(RequiredBones))
+			if (RequiredBones.ContainsBoneReference(CachedBoneData.Bone))
 			{
 				return true;
 			}
@@ -125,14 +125,14 @@ bool FAnimNode_SplineIK::IsValidToEvaluate(const USkeleton* Skeleton, const FBon
 void FAnimNode_SplineIK::InitializeBoneReferences(const FBoneContainer& RequiredBones) 
 {
 	DECLARE_SCOPE_HIERARCHICAL_COUNTER_ANIMNODE(InitializeBoneReferences)
-	StartBone.Initialize(RequiredBones);
-	EndBone.Initialize(RequiredBones);
+	RequiredBones.InitializeBoneReference(StartBone);
+	RequiredBones.InitializeBoneReference(EndBone);
 
 	GatherBoneReferences(RequiredBones.GetReferenceSkeleton());
 
 	for (FSplineIKCachedBoneData& CachedBoneData : CachedBoneReferences)
 	{
-		CachedBoneData.Bone.Initialize(RequiredBones);
+		RequiredBones.InitializeBoneReference(CachedBoneData.Bone);
 	}
 }
 

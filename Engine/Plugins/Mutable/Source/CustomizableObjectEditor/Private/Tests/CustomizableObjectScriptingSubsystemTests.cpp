@@ -55,6 +55,7 @@
 #include "StructUtils/InstancedStruct.h"
 #include "UObject/Package.h"
 #include "UObject/StrongObjectPtr.h"
+#include "UObject/UObjectIterator.h"
 #include "Tests/ScopedFakePackageSave.h"
 
 #if WITH_DEV_AUTOMATION_TESTS

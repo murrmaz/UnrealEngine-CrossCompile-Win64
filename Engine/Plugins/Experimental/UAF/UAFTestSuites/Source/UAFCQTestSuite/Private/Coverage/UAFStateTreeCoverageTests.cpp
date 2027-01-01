@@ -70,6 +70,7 @@
 #include "Misc/PackageName.h"
 #include "Misc/ScopeExit.h"
 #include "PackageTools.h"
+#include "SkeletalMeshEngineData.h"
 #include "UObject/SavePackage.h"
 
 namespace UE::UAF::Coverage::StateTree
@@ -498,7 +499,7 @@ TEST_CLASS(FUAFStateTreeTests, "Animation.UAF.Coverage.StateTree")
 		{
 			return TEXT("No test mesh");
 		}
-		OutSetup.Seq = MakeMarkerSequence(OutSetup.Mesh->GetSkeleton(), 1.0f, 1.0f, true);
+		OutSetup.Seq = MakeMarkerSequence(OutSetup.Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), 1.0f, 1.0f, true);
 		UAnimSequence* Seq = OutSetup.Seq;
 		const FString SVName = FString(TEXT("SV_CovST_")) + InName;
 		OutSetup.SV = MakeFloatSV(*SVName, { TEXT("Go"), TEXT("InIdle"), TEXT("Failed") });
@@ -704,8 +705,9 @@ TEST_CLASS(FUAFStateTreeTests, "Animation.UAF.Coverage.StateTree")
 
 		USkeletalMesh* Mesh = LoadCube();
 		ASSERT_THAT(IsNotNull(Mesh));
-		UAnimSequence* IdleSeq = MakeMarkerSequence(Mesh->GetSkeleton(), 1.0f, 1.0f, true);
-		UAnimSequence* MoveSeq = MakeMarkerSequence(Mesh->GetSkeleton(), 1.0f, 2.0f, true);
+		FSkeletalMeshEngineData& EngineData = Mesh->GetPartial<FSkeletalMeshEngineData>();
+		UAnimSequence* IdleSeq = MakeMarkerSequence(EngineData.GetSkeleton(), 1.0f, 1.0f, true);
+		UAnimSequence* MoveSeq = MakeMarkerSequence(EngineData.GetSkeleton(), 1.0f, 2.0f, true);
 
 		UUAFSharedVariables* SV = Track(CreateSharedVariables(TEXT("SV_CovST_OnTick")));
 		ASSERT_THAT(IsNotNull(SV));
@@ -760,9 +762,10 @@ TEST_CLASS(FUAFStateTreeTests, "Animation.UAF.Coverage.StateTree")
 
 		USkeletalMesh* Mesh = LoadCube();
 		ASSERT_THAT(IsNotNull(Mesh));
-		UAnimSequence* IdleSeq = MakeMarkerSequence(Mesh->GetSkeleton(), 1.0f, 1.0f, true);
-		UAnimSequence* StartSeq = MakeMarkerSequence(Mesh->GetSkeleton(), 1.0f, 2.0f, false);
-		UAnimSequence* LoopSeq = MakeMarkerSequence(Mesh->GetSkeleton(), 1.0f, 3.0f, true);
+		FSkeletalMeshEngineData& EngineData = Mesh->GetPartial<FSkeletalMeshEngineData>();
+		UAnimSequence* IdleSeq = MakeMarkerSequence(EngineData.GetSkeleton(), 1.0f, 1.0f, true);
+		UAnimSequence* StartSeq = MakeMarkerSequence(EngineData.GetSkeleton(), 1.0f, 2.0f, false);
+		UAnimSequence* LoopSeq = MakeMarkerSequence(EngineData.GetSkeleton(), 1.0f, 3.0f, true);
 
 		// Returns the number of frames spent in Start (StateId == 2 after the tick), -1 on setup failure, -2 if Loop was never reached
 		auto RunVariant = [&](bool bGuard, float InStartBlend) -> int32
@@ -829,9 +832,10 @@ TEST_CLASS(FUAFStateTreeTests, "Animation.UAF.Coverage.StateTree")
 
 		USkeletalMesh* Mesh = LoadCube();
 		ASSERT_THAT(IsNotNull(Mesh));
-		UAnimSequence* IdleSeq = MakeMarkerSequence(Mesh->GetSkeleton(), 1.0f, 1.0f, true);
-		UAnimSequence* PlaySeq = MakeMarkerSequence(Mesh->GetSkeleton(), 4.0f, 2.0f, false);
-		UAnimSequence* NextSeq = MakeMarkerSequence(Mesh->GetSkeleton(), 1.0f, 3.0f, true);
+		FSkeletalMeshEngineData& EngineData = Mesh->GetPartial<FSkeletalMeshEngineData>();
+		UAnimSequence* IdleSeq = MakeMarkerSequence(EngineData.GetSkeleton(), 1.0f, 1.0f, true);
+		UAnimSequence* PlaySeq = MakeMarkerSequence(EngineData.GetSkeleton(), 4.0f, 2.0f, false);
+		UAnimSequence* NextSeq = MakeMarkerSequence(EngineData.GetSkeleton(), 1.0f, 3.0f, true);
 
 		// Returns the number of frames spent in Play, -1 on setup failure, -2 if Next was never reached
 		auto RunVariant = [&](bool bTimeline, float InBlend) -> int32
@@ -911,7 +915,7 @@ TEST_CLASS(FUAFStateTreeTests, "Animation.UAF.Coverage.StateTree")
 
 		USkeletalMesh* Mesh = LoadCube();
 		ASSERT_THAT(IsNotNull(Mesh));
-		UAnimSequence* IdleSeq = MakeMarkerSequence(Mesh->GetSkeleton(), 1.0f, 1.0f, true);
+		UAnimSequence* IdleSeq = MakeMarkerSequence(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), 1.0f, 1.0f, true);
 
 		// Returns the frame Break was entered at, INDEX_NONE if never, -2 on setup failure or a missed read
 		auto RunVariant = [&](bool bDelay) -> int32
@@ -971,9 +975,10 @@ TEST_CLASS(FUAFStateTreeTests, "Animation.UAF.Coverage.StateTree")
 
 		USkeletalMesh* Mesh = LoadCube();
 		ASSERT_THAT(IsNotNull(Mesh));
-		UAnimSequence* IdleSeq = MakeMarkerSequence(Mesh->GetSkeleton(), 1.0f, 1.0f, true);
-		UAnimSequence* WalkSeq = MakeMarkerSequence(Mesh->GetSkeleton(), 1.0f, 10.0f, true);
-		UAnimSequence* RunSeq = MakeMarkerSequence(Mesh->GetSkeleton(), 1.0f, 11.0f, true);
+		FSkeletalMeshEngineData& EngineData = Mesh->GetPartial<FSkeletalMeshEngineData>();
+		UAnimSequence* IdleSeq = MakeMarkerSequence(EngineData.GetSkeleton(), 1.0f, 1.0f, true);
+		UAnimSequence* WalkSeq = MakeMarkerSequence(EngineData.GetSkeleton(), 1.0f, 10.0f, true);
+		UAnimSequence* RunSeq = MakeMarkerSequence(EngineData.GetSkeleton(), 1.0f, 11.0f, true);
 
 		UUAFSharedVariables* SV = Track(CreateSharedVariables(TEXT("SV_CovST_EnterCond")));
 		ASSERT_THAT(IsNotNull(SV));
@@ -1034,7 +1039,7 @@ TEST_CLASS(FUAFStateTreeTests, "Animation.UAF.Coverage.StateTree")
 
 		USkeletalMesh* Mesh = LoadCube();
 		ASSERT_THAT(IsNotNull(Mesh));
-		UAnimSequence* IdleSeq = MakeMarkerSequence(Mesh->GetSkeleton(), 1.0f, 1.0f, true);
+		UAnimSequence* IdleSeq = MakeMarkerSequence(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), 1.0f, 1.0f, true);
 
 		UUAFSharedVariables* SV = MakeFloatSV(TEXT("SV_CovST_ActivePath"), { TEXT("RootTick"), TEXT("LoopTick"), TEXT("BreakTick") });
 		ASSERT_THAT(IsNotNull(SV));
@@ -1074,8 +1079,9 @@ TEST_CLASS(FUAFStateTreeTests, "Animation.UAF.Coverage.StateTree")
 
 		USkeletalMesh* Mesh = LoadCube();
 		ASSERT_THAT(IsNotNull(Mesh));
-		UAnimSequence* LoopSeq = MakeMarkerSequence(Mesh->GetSkeleton(), 1.0f, 1.0f, true);
-		UAnimSequence* BreakSeq = MakeMarkerSequence(Mesh->GetSkeleton(), 1.0f, 2.0f, true);
+		FSkeletalMeshEngineData& EngineData = Mesh->GetPartial<FSkeletalMeshEngineData>();
+		UAnimSequence* LoopSeq = MakeMarkerSequence(EngineData.GetSkeleton(), 1.0f, 1.0f, true);
+		UAnimSequence* BreakSeq = MakeMarkerSequence(EngineData.GetSkeleton(), 1.0f, 2.0f, true);
 
 		auto EntryState = [&](bool bBreakFirst) -> float
 		{
@@ -1111,8 +1117,9 @@ TEST_CLASS(FUAFStateTreeTests, "Animation.UAF.Coverage.StateTree")
 
 		USkeletalMesh* Mesh = LoadCube();
 		ASSERT_THAT(IsNotNull(Mesh));
-		UAnimSequence* IdleSeq = MakeMarkerSequence(Mesh->GetSkeleton(), 1.0f, 1.0f, true);
-		UAnimSequence* MoveSeq = MakeMarkerSequence(Mesh->GetSkeleton(), 1.0f, 3.0f, true);
+		FSkeletalMeshEngineData& EngineData = Mesh->GetPartial<FSkeletalMeshEngineData>();
+		UAnimSequence* IdleSeq = MakeMarkerSequence(EngineData.GetSkeleton(), 1.0f, 1.0f, true);
+		UAnimSequence* MoveSeq = MakeMarkerSequence(EngineData.GetSkeleton(), 1.0f, 3.0f, true);
 
 		UUAFSharedVariables* SV = MakeFloatSV(TEXT("SV_CovST_ParentTransition"), { TEXT("InputAmount"), TEXT("Break"), TEXT("StateId") });
 		ASSERT_THAT(IsNotNull(SV));
@@ -1165,7 +1172,7 @@ TEST_CLASS(FUAFStateTreeTests, "Animation.UAF.Coverage.StateTree")
 
 		USkeletalMesh* Mesh = LoadCube();
 		ASSERT_THAT(IsNotNull(Mesh));
-		UAnimSequence* IdleSeq = MakeMarkerSequence(Mesh->GetSkeleton(), 1.0f, 1.0f, true);
+		UAnimSequence* IdleSeq = MakeMarkerSequence(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), 1.0f, 1.0f, true);
 
 		enum class EVariant : uint8 { ParentCritical, LeafVsParentEqual, SameStateEqual };
 		auto Winner = [&](EVariant InVariant) -> float
@@ -1229,7 +1236,7 @@ TEST_CLASS(FUAFStateTreeTests, "Animation.UAF.Coverage.StateTree")
 
 		USkeletalMesh* Mesh = LoadCube();
 		ASSERT_THAT(IsNotNull(Mesh));
-		UAnimSequence* IdleSeq = MakeMarkerSequence(Mesh->GetSkeleton(), 1.0f, 1.0f, true);
+		UAnimSequence* IdleSeq = MakeMarkerSequence(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), 1.0f, 1.0f, true);
 
 		UUAFSharedVariables* SV = MakeFloatSV(TEXT("SV_CovST_Delay"), { TEXT("Go"), TEXT("StateId") });
 		ASSERT_THAT(IsNotNull(SV));
@@ -1313,8 +1320,9 @@ TEST_CLASS(FUAFStateTreeTests, "Animation.UAF.Coverage.StateTree")
 
 		USkeletalMesh* Mesh = LoadCube();
 		ASSERT_THAT(IsNotNull(Mesh));
-		UAnimSequence* SeqA = MakeMarkerSequence(Mesh->GetSkeleton(), 2.0f, 0.0f, true);
-		UAnimSequence* SeqB = MakeMarkerSequence(Mesh->GetSkeleton(), 2.0f, 1.0f, true);
+		FSkeletalMeshEngineData& EngineData = Mesh->GetPartial<FSkeletalMeshEngineData>();
+		UAnimSequence* SeqA = MakeMarkerSequence(EngineData.GetSkeleton(), 2.0f, 0.0f, true);
+		UAnimSequence* SeqB = MakeMarkerSequence(EngineData.GetSkeleton(), 2.0f, 1.0f, true);
 
 		UUAFSharedVariables* SV = MakeFloatSV(TEXT("SV_CovST_TaskBlend"), { TEXT("Go") });
 		ASSERT_THAT(IsNotNull(SV));
@@ -1355,7 +1363,7 @@ TEST_CLASS(FUAFStateTreeTests, "Animation.UAF.Coverage.StateTree")
 
 		USkeletalMesh* Mesh = LoadCube();
 		ASSERT_THAT(IsNotNull(Mesh));
-		UAnimSequence* OneShot = MakeMarkerSequence(Mesh->GetSkeleton(), 0.5f, 1.0f, /*bLoop=*/false);
+		UAnimSequence* OneShot = MakeMarkerSequence(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), 0.5f, 1.0f, /*bLoop=*/false);
 
 		UUAFSharedVariables* SV = MakeFloatSV(TEXT("SV_CovST_NeverCompletes"), { TEXT("StateId") });
 		ASSERT_THAT(IsNotNull(SV));
@@ -1387,7 +1395,7 @@ TEST_CLASS(FUAFStateTreeTests, "Animation.UAF.Coverage.StateTree")
 
 		USkeletalMesh* Mesh = LoadCube();
 		ASSERT_THAT(IsNotNull(Mesh));
-		UAnimSequence* SeqA = MakeMarkerSequence(Mesh->GetSkeleton(), 3.0f, 1.0f, true);
+		UAnimSequence* SeqA = MakeMarkerSequence(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), 3.0f, 1.0f, true);
 
 		UUAFSharedVariables* SV = MakeFloatSV(TEXT("SV_CovST_LeaveState"), { TEXT("Go"), TEXT("StateId") });
 		ASSERT_THAT(IsNotNull(SV));
@@ -1421,8 +1429,9 @@ TEST_CLASS(FUAFStateTreeTests, "Animation.UAF.Coverage.StateTree")
 
 		USkeletalMesh* Mesh = LoadCube();
 		ASSERT_THAT(IsNotNull(Mesh));
-		UAnimSequence* WalkSeq = MakeMarkerSequence(Mesh->GetSkeleton(), 1.0f, 1.0f, true);
-		UAnimSequence* RunSeq = MakeMarkerSequence(Mesh->GetSkeleton(), 1.0f, 2.0f, true);
+		FSkeletalMeshEngineData& EngineData = Mesh->GetPartial<FSkeletalMeshEngineData>();
+		UAnimSequence* WalkSeq = MakeMarkerSequence(EngineData.GetSkeleton(), 1.0f, 1.0f, true);
+		UAnimSequence* RunSeq = MakeMarkerSequence(EngineData.GetSkeleton(), 1.0f, 2.0f, true);
 
 		auto Picked = [&](bool bSetVariableFirst) -> float
 		{
@@ -1477,7 +1486,7 @@ TEST_CLASS(FUAFStateTreeTests, "Animation.UAF.Coverage.StateTree")
 
 		USkeletalMesh* Mesh = LoadCube();
 		ASSERT_THAT(IsNotNull(Mesh));
-		UAnimSequence* Seq = MakeMarkerSequence(Mesh->GetSkeleton(), 1.0f, 1.0f, true);
+		UAnimSequence* Seq = MakeMarkerSequence(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), 1.0f, 1.0f, true);
 
 		UUAFSharedVariables* SV = MakeFloatSV(TEXT("SV_CovST_SetVarTimings"), { TEXT("Leave"), TEXT("EnterW"), TEXT("TickW"), TEXT("CompletedW"), TEXT("ExitW") });
 		ASSERT_THAT(IsNotNull(SV));
@@ -1622,7 +1631,7 @@ TEST_CLASS(FUAFStateTreeTests, "Animation.UAF.Coverage.StateTree")
 
 		USkeletalMesh* Mesh = LoadCube();
 		ASSERT_THAT(IsNotNull(Mesh));
-		UAnimSequence* Seq = MakeMarkerSequence(Mesh->GetSkeleton(), 1.0f, 1.0f, true);
+		UAnimSequence* Seq = MakeMarkerSequence(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), 1.0f, 1.0f, true);
 		UUAFSharedVariables* SV = MakeFloatSV(TEXT("SV_CovST_SetVarStale"), { TEXT("StateId") });
 		ASSERT_THAT(IsNotNull(SV));
 		FCoverageStateTree Tree = CreateStateTree(SV);
@@ -1807,7 +1816,7 @@ TEST_CLASS(FUAFStateTreeTests, "Animation.UAF.Coverage.StateTree")
 
 		USkeletalMesh* Mesh = LoadCube();
 		ASSERT_THAT(IsNotNull(Mesh));
-		UAnimSequence* Seq = MakeMarkerSequence(Mesh->GetSkeleton(), 1.0f, 1.0f, true);
+		UAnimSequence* Seq = MakeMarkerSequence(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), 1.0f, 1.0f, true);
 		UUAFSharedVariables* SV = MakeFloatSV(TEXT("SV_CovST_SetVarDisabled"), { TEXT("StateId") });
 		UUAFSharedVariables* OrphanSV = MakeFloatSV(TEXT("SV_CovST_SetVarDisabledOrphan"), { TEXT("Unreachable") });
 		ASSERT_THAT(IsNotNull(SV));
@@ -1908,7 +1917,7 @@ TEST_CLASS(FUAFStateTreeTests, "Animation.UAF.Coverage.StateTree")
 
 		USkeletalMesh* Mesh = LoadCube();
 		ASSERT_THAT(IsNotNull(Mesh));
-		UAnimSequence* Seq = MakeMarkerSequence(Mesh->GetSkeleton(), 1.0f, 1.0f, true);
+		UAnimSequence* Seq = MakeMarkerSequence(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), 1.0f, 1.0f, true);
 		UUAFSharedVariables* SV = MakeFloatSV(TEXT("SV_CovST_SetVarSubtree"), { TEXT("StateId") });
 		UUAFSharedVariables* OrphanSV = MakeFloatSV(TEXT("SV_CovST_SetVarSubtreeOrphan"), { TEXT("Unreachable") });
 		ASSERT_THAT(IsNotNull(SV));
@@ -2106,7 +2115,7 @@ TEST_CLASS(FUAFStateTreeTests, "Animation.UAF.Coverage.StateTree")
 
 		USkeletalMesh* Mesh = LoadCube();
 		ASSERT_THAT(IsNotNull(Mesh));
-		UAnimSequence* Seq = MakeMarkerSequence(Mesh->GetSkeleton(), 1.0f, 1.0f, true);
+		UAnimSequence* Seq = MakeMarkerSequence(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), 1.0f, 1.0f, true);
 		UUAFSharedVariables* SV = MakeFloatSV(TEXT("SV_CovST_SetVarNoProvider"), { TEXT("Go") });
 		ASSERT_THAT(IsNotNull(SV));
 
@@ -2152,7 +2161,7 @@ TEST_CLASS(FUAFStateTreeTests, "Animation.UAF.Coverage.StateTree")
 
 		USkeletalMesh* Mesh = LoadCube();
 		ASSERT_THAT(IsNotNull(Mesh));
-		UAnimSequence* Seq = MakeMarkerSequence(Mesh->GetSkeleton(), 1.0f, 1.0f, true);
+		UAnimSequence* Seq = MakeMarkerSequence(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), 1.0f, 1.0f, true);
 		UUAFSharedVariables* HostSV = MakeFloatSV(TEXT("SV_CovST_SetVarFailHost"), { TEXT("Go"), TEXT("Failed") });
 		UUAFSharedVariables* OrphanSV = MakeFloatSV(TEXT("SV_CovST_SetVarFailOrphan"), { TEXT("Unreachable"), TEXT("ExitUnreachable") });
 		ASSERT_THAT(IsNotNull(HostSV));
@@ -2207,7 +2216,7 @@ TEST_CLASS(FUAFStateTreeTests, "Animation.UAF.Coverage.StateTree")
 
 		USkeletalMesh* Mesh = LoadCube();
 		ASSERT_THAT(IsNotNull(Mesh));
-		UAnimSequence* Seq = MakeMarkerSequence(Mesh->GetSkeleton(), 1.0f, 1.0f, true);
+		UAnimSequence* Seq = MakeMarkerSequence(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), 1.0f, 1.0f, true);
 		UUAFSharedVariables* SV = MakeFloatSV(TEXT("SV_CovST_SetVarInput"), { TEXT("Go") });
 		ASSERT_THAT(IsNotNull(SV));
 		ASSERT_THAT(IsTrue(AddVar(SV, TEXT("GameplayInput"), FAnimNextParamType::GetType<float>(), TEXT("0.0"), EUAFVariableScope::Input)));
@@ -2254,7 +2263,7 @@ TEST_CLASS(FUAFStateTreeTests, "Animation.UAF.Coverage.StateTree")
 
 		USkeletalMesh* Mesh = LoadCube();
 		ASSERT_THAT(IsNotNull(Mesh));
-		UAnimSequence* Seq = MakeMarkerSequence(Mesh->GetSkeleton(), 1.0f, 1.0f, true);
+		UAnimSequence* Seq = MakeMarkerSequence(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), 1.0f, 1.0f, true);
 		UUAFSharedVariables* SV = MakeFloatSV(TEXT("SV_CovST_SetVarStaleInput"), { TEXT("Go") });
 		ASSERT_THAT(IsNotNull(SV));
 		ASSERT_THAT(IsTrue(AddVar(SV, TEXT("GameplayInput"), FAnimNextParamType::GetType<float>(), TEXT("0.0"), EUAFVariableScope::Input)));
@@ -2314,7 +2323,7 @@ TEST_CLASS(FUAFStateTreeTests, "Animation.UAF.Coverage.StateTree")
 
 		USkeletalMesh* Mesh = LoadCube();
 		ASSERT_THAT(IsNotNull(Mesh));
-		UAnimSequence* Seq = MakeMarkerSequence(Mesh->GetSkeleton(), 1.0f, 1.0f, true);
+		UAnimSequence* Seq = MakeMarkerSequence(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), 1.0f, 1.0f, true);
 		UUAFSharedVariables* HostSV = MakeFloatSV(TEXT("SV_CovST_SetVarIgnoredHost"), { TEXT("Go"), TEXT("Failed") });
 		UUAFSharedVariables* OrphanSV = MakeFloatSV(TEXT("SV_CovST_SetVarIgnoredOrphan"), { TEXT("Ignored") });
 		ASSERT_THAT(IsNotNull(HostSV));
@@ -2393,7 +2402,7 @@ TEST_CLASS(FUAFStateTreeTests, "Animation.UAF.Coverage.StateTree")
 
 		USkeletalMesh* Mesh = LoadCube();
 		ASSERT_THAT(IsNotNull(Mesh));
-		UAnimSequence* Seq = MakeMarkerSequence(Mesh->GetSkeleton(), 1.0f, 1.0f, true);
+		UAnimSequence* Seq = MakeMarkerSequence(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), 1.0f, 1.0f, true);
 		UUAFSharedVariables* SV = MakeFloatSV(TEXT("SV_CovST_SetVarGlobal"), { TEXT("StateId") });
 		UUAFSharedVariables* OrphanSV = MakeFloatSV(TEXT("SV_CovST_SetVarGlobalOrphan"), { TEXT("GlobalUnreachable") });
 		ASSERT_THAT(IsNotNull(SV));
@@ -2461,7 +2470,7 @@ TEST_CLASS(FUAFStateTreeTests, "Animation.UAF.Coverage.StateTree")
 
 		USkeletalMesh* Mesh = LoadCube();
 		ASSERT_THAT(IsNotNull(Mesh));
-		UAnimSequence* Seq = MakeMarkerSequence(Mesh->GetSkeleton(), 1.0f, 1.0f, true);
+		UAnimSequence* Seq = MakeMarkerSequence(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), 1.0f, 1.0f, true);
 		UUAFSharedVariables* SV = MakeFloatSV(TEXT("SV_CovST_SetVarRename"), { TEXT("StateWrite"), TEXT("GlobalWrite") });
 		ASSERT_THAT(IsNotNull(SV));
 		FCoverageStateTree Tree = CreateStateTree(SV);
@@ -2754,9 +2763,10 @@ TEST_CLASS(FUAFStateTreeTests, "Animation.UAF.Coverage.StateTree")
 		const FGameplayTag ExitStopLeftInner = CovTag(TEXT("Cov.Exit.Stop.Left.Inner"));
 		ASSERT_THAT(IsTrue(ExitStop.IsValid() && ExitStopLeft.IsValid() && ExitStopLeftInner.IsValid()));
 
-		UAnimSequence* WindowSeq = MakeMarkerSequence(Mesh->GetSkeleton(), 2.0f, 1.0f, true);
+		FSkeletalMeshEngineData& EngineData = Mesh->GetPartial<FSkeletalMeshEngineData>();
+		UAnimSequence* WindowSeq = MakeMarkerSequence(EngineData.GetSkeleton(), 2.0f, 1.0f, true);
 		AddBranchWindow(WindowSeq, ExitStopLeft, 0.5f, 0.5f);
-		UAnimSequence* OtherSeq = MakeMarkerSequence(Mesh->GetSkeleton(), 2.0f, 2.0f, true);
+		UAnimSequence* OtherSeq = MakeMarkerSequence(EngineData.GetSkeleton(), 2.0f, 2.0f, true);
 
 		UUAFSharedVariables* SV = MakeFloatSV(TEXT("SV_CovST_BranchWindow"), { TEXT("Go"), TEXT("HitParent"), TEXT("HitChild") });
 		ASSERT_THAT(IsNotNull(SV));
@@ -2849,9 +2859,10 @@ TEST_CLASS(FUAFStateTreeTests, "Animation.UAF.Coverage.StateTree")
 
 		USkeletalMesh* Mesh = LoadCube();
 		ASSERT_THAT(IsNotNull(Mesh));
-		UAnimSequence* InnerSeqA = MakeMarkerSequence(Mesh->GetSkeleton(), 1.0f, 5.0f, true);
-		UAnimSequence* InnerSeqB = MakeMarkerSequence(Mesh->GetSkeleton(), 1.0f, 6.0f, true);
-		UAnimSequence* OuterOther = MakeMarkerSequence(Mesh->GetSkeleton(), 1.0f, 9.0f, true);
+		FSkeletalMeshEngineData& EngineData = Mesh->GetPartial<FSkeletalMeshEngineData>();
+		UAnimSequence* InnerSeqA = MakeMarkerSequence(EngineData.GetSkeleton(), 1.0f, 5.0f, true);
+		UAnimSequence* InnerSeqB = MakeMarkerSequence(EngineData.GetSkeleton(), 1.0f, 6.0f, true);
+		UAnimSequence* OuterOther = MakeMarkerSequence(EngineData.GetSkeleton(), 1.0f, 9.0f, true);
 
 		// The probes let each tree report what its own Local holds: a tree's Local lives on that tree's own instance, which the
 		// test cannot read from outside, so a transition that tests Local and then writes a shared variable makes it observable
@@ -2994,7 +3005,7 @@ TEST_CLASS(FUAFStateTreeTests, "Animation.UAF.Coverage.StateTree")
 
 		USkeletalMesh* Mesh = LoadCube();
 		ASSERT_THAT(IsNotNull(Mesh));
-		UAnimSequence* Seq = MakeMarkerSequence(Mesh->GetSkeleton(), 1.0f, 1.0f, true);
+		UAnimSequence* Seq = MakeMarkerSequence(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), 1.0f, 1.0f, true);
 		UUAFSharedVariables* SV = MakeFloatSV(TEXT("SV_CovST_Import"), { TEXT("Input"), TEXT("StateId") });
 		ASSERT_THAT(IsNotNull(SV));
 
@@ -3142,7 +3153,7 @@ TEST_CLASS(FUAFStateTreeTests, "Animation.UAF.Coverage.StateTree")
 
 		USkeletalMesh* Mesh = LoadCube();
 		ASSERT_THAT(IsNotNull(Mesh));
-		UAnimSequence* Seq = MakeMarkerSequence(Mesh->GetSkeleton(), 1.0f, 1.0f, true);
+		UAnimSequence* Seq = MakeMarkerSequence(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), 1.0f, 1.0f, true);
 		const FGameplayTag GoEvent = CovTag(TEXT("Cov.StateTree.Go"));
 		ASSERT_THAT(IsTrue(GoEvent.IsValid()));
 

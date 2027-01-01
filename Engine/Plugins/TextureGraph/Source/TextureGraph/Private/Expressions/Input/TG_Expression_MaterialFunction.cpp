@@ -34,6 +34,7 @@
 #include "Materials/MaterialExpressionScalarParameter.h"
 #include "Materials/MaterialExpressionTextureObjectParameter.h"
 #include "Materials/MaterialExpressionVectorParameter.h"
+#include "Materials/MaterialFunctionInterfaceEditorFunctions.h"
 #endif
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(TG_Expression_MaterialFunction)
@@ -273,7 +274,7 @@ UMaterialInterface* UTG_Expression_MaterialFunction::CreateMaterialReference()
 	// Now collect the inputs and outputs info from the function
 	TArray<struct FFunctionExpressionInput> FunctionInputs;
 	TArray<struct FFunctionExpressionOutput> FunctionOutputs;
-	MaterialFunction->GetInputsAndOutputs(FunctionInputs, FunctionOutputs);
+	MaterialFunction->GetPartial<FMaterialFunctionInterfaceEditorFunctions>().GetInputsAndOutputs(FunctionInputs, FunctionOutputs);
 	UE_LOGF(LogTextureGraph, Log, "Function <%ls>\n", *MaterialFunction->GetName());
 
 	// For all the inputs of the function, create a matching material parameter that can be exposed as an input pin of the texture graph 

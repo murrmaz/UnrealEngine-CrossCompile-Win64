@@ -51,8 +51,9 @@ namespace UE::WidgetFinder::Private
 	 *
 	 * Rather than re-walk the tree every tick, it primes once on Start, from the flat widget registry where
 	 * available and else a window walk, then listens to FSlateCoreDelegates invalidation, state change and paint
-	 * events to re-extract only what changed. A slow-cadence reconcile picks up arranged widgets that fell quiet,
-	 * refreshes each row's `detached` state, and prunes rows for destroyed widgets.
+	 * events to re-extract only what changed. Each row's `detached` state is refreshed once a child order or the
+	 * visible windows change. A slow-cadence reconcile refreshes it too, picks up arranged widgets that fell quiet,
+	 * and prunes rows for destroyed widgets.
 	 *
 	 * The store admits every widget arranged at least once and seen under a window Slate can paint, never the
 	 * pooled never-laid-out population, and never drops an arranged widget merely for detaching. A widget that
@@ -169,11 +170,12 @@ namespace UE::WidgetFinder::Private
 		bool PruneDead();
 
 		/**
-		 * Keep each row's `detached` current. No event reports a widget leaving the visible tree (an inactive dock
-		 * tab, a tooltip parked in a hidden window) or a same-id reattach, so this sweep re-enqueues what flipped.
-		 * Enqueue-only, since ProcessDirty owns the writes, so the result must not feed the flush broadcast.
+		 * Keep each row's `detached` current: re-enqueues the widgets that left the visible windows (an inactive dock
+		 * tab, a closed menu, a hidden tooltip) or came back. Checks every stored widget, so only once a child order or
+		 * the visible windows changed, or the reconcile cadence asked.
+		 * True if it enqueued any. ProcessDirty owns the writes, so that must not feed the flush broadcast.
 		 */
-		bool ReconcileDetached();
+		bool ReconcileDetached(double Now);
 
 		/**
 		 * Delete store rows no longer tracked in LiveById, enforcing that every stored id is a LiveById key.
@@ -194,8 +196,11 @@ namespace UE::WidgetFinder::Private
 		/** Drop entries describing no row, whose widget died or whose id left LiveById while it was not waiting. Both block discovery. */
 		void SweepKnown();
 
-		/** The visible top-level windows reachability is judged against. Empty when Slate is down. */
-		void CollectVisibleRoots(TSet<const SWidget*>& OutRoots) const;
+		/**
+		 * The visible top-level windows reachability is judged against. Empty when Slate is down.
+		 * Asks for a detached check when they differ from the ones last collected.
+		 */
+		void CollectVisibleRoots(TSet<const SWidget*>& OutRoots);
 
 		/**
 		 * Widget's topmost ancestor, memoized so shared ancestry costs O(1) amortized.
@@ -264,9 +269,9 @@ namespace UE::WidgetFinder::Private
 			TMap<const SWidget*, const SWidget*>& RootMemo,
 			FRecord& OutRecord) const;
 
-		void HandleWidgetInvalidated(const FSlateWidgetInvalidatedArgs& Args);
+		void HandleWidgetInvalidated(const SWidget& Widget, const FSlateWidgetInvalidatedArgs& Args);
 		void HandleWidgetStateChanged(const SWidget& Widget, const FSlateWidgetStateChangedArgs& Args);
-		void HandleBeginWidgetPaint(const FSlateBeginWidgetPaintArgs& Args);
+		void HandleBeginWidgetPaint(const SWidget& Widget, const FSlateBeginWidgetPaintArgs& Args);
 
 		/**
 		 * Queues every stored widget to be read again: a loading screen drives Slate from its own thread,
@@ -366,6 +371,15 @@ namespace UE::WidgetFinder::Private
 
 		/** Orphans only form during structural ops, so the sweep is skipped while this is false. */
 		bool bStructuralSinceReconcile = false;
+
+		/** A child order or the visible windows changed since the last detached check, or the reconcile cadence asks for one. */
+		bool bDetachedCheckPending = false;
+
+		/** When the detached check last ran, to space it while the cache flushes every frame. */
+		double LastDetachedCheckSeconds = 0.0;
+
+		/** The visible windows last collected. */
+		TArray<TWeakPtr<const SWidget>> LastVisibleWindows;
 
 		/** Everything written since the last broadcast, which hands it over. */
 		FStoreUpdate PendingUpdate;

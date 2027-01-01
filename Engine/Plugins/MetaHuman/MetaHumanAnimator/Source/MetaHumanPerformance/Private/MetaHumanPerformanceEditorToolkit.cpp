@@ -59,6 +59,7 @@
 #include "Widgets/Docking/SDockTab.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/SkinnedAssetCommon.h"
+#include "SkeletalMeshEngineData.h"
 #include "Components/StaticMeshComponent.h"
 #include "IDetailsView.h"
 #include "RigVMBlueprintGeneratedClass.h"
@@ -387,7 +388,7 @@ void FMetaHumanPerformanceEditorToolkit::UpdateVisualizationObject(UObject* InVi
 
 		if (Mesh)
 		{
-			if (Mesh->GetPostProcessAnimBlueprint() == nullptr)
+			if (Mesh->GetPartial<FSkeletalMeshEngineData>().GetPostProcessAnimBlueprint() == nullptr)
 			{
 				// If the Skeletal Mesh doesn't have a post process animation blueprint set,
 				// use the Face_PostProcess_AnimBP to make sure animation will play in the preview mesh

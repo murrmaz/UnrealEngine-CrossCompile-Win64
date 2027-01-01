@@ -51,6 +51,7 @@
 #include "ReferenceSkeleton.h"
 #include "Rendering/SkeletalMeshLODRenderData.h"
 #include "Rendering/SkeletalMeshRenderData.h"
+#include "SkeletalMeshEngineData.h"
 #include "Templates/Casts.h"
 #include "Templates/Function.h"
 #include "Templates/SharedPointer.h"
@@ -154,7 +155,7 @@ namespace UE::RL5Module::Tests
 			}
 
 			Mesh.Reset(NewObject<USkeletalMesh>(GetTransientPackage(), NAME_None, RF_Transient));
-			Mesh->SetSkeleton(Skeleton.Get());
+			Mesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton.Get());
 			Mesh->SetRefSkeleton(Skeleton->GetReferenceSkeleton());
 			// Empty morph targets, kept: only their names matter to the mapping.
 			TArray<FName> MorphTargetNames(Mesh->GetMorphTargetNames());

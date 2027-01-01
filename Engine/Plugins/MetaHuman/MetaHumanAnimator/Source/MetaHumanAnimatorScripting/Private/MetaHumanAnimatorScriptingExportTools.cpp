@@ -23,6 +23,7 @@
 #include "Misc/PackageName.h"
 #include "ReferenceSkeleton.h"
 #include "Retargeter/IKRetargeter.h"
+#include "SkeletalMeshEngineData.h"
 #include "ToolsetRegistry/ToolsetLibrary.h"
 #include "UObject/Package.h"
 #include "UObject/SavePackage.h"
@@ -484,7 +485,7 @@ namespace UE::MetaHumanAnimatorScripting::Private
 				TargetMesh = Cast<USkeletalMesh>(Options.TargetSkeletonOrSkeletalMesh);
 				if (TargetMesh != nullptr)
 				{
-					ResolvedSkeleton = TargetMesh->GetSkeleton();
+					ResolvedSkeleton = TargetMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 				}
 			}
 

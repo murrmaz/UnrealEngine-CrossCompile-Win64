@@ -17,6 +17,7 @@
 
 #if WITH_EDITOR
 #include "ControlRigBlueprintLegacy.h" // to get the preview skeleton
+#include "SkeletalMeshEngineData.h"
 #endif
 
 #define LOCTEXT_NAMESPACE "UAFControlRigNode"
@@ -111,7 +112,7 @@ namespace UE::UAF
 			{
 				if (USkeletalMesh* SkeletalMesh = RigVMBlueprint->GetPreviewMesh())
 				{
-					PreviewSkeleton = SkeletalMesh->GetSkeleton();
+					PreviewSkeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 				}
 			}
 		}

@@ -171,11 +171,11 @@ static FIoHash ComputeMIRTranslationDDCKeyHash(const FMaterialShaderMapId& Shade
 	MirKeyBuilder << GetMaterialShaderMapKeyString(ShaderMapId, ShaderParameters, ShaderPlatform, false);
 	MirKeyBuilder << UTF8TEXTVIEW("_MIR_");
 	GMaterialIRTranslationDDCVersion.AppendString(MirKeyBuilder, EGuidFormats::Digits);
-	// Translations with a default translator can produce different results, so they get their own keys. Keys of
-	// translations with the installed translators have no suffix.
-	if (Private::IsUsingDefaultTranslators())
+	// Translations with the default Substrate translator can produce different results, so they get their own keys. Keys
+	// of translations with an installed translator have no suffix.
+	if (Private::IsUsingDefaultSubstrateTranslator())
 	{
-		MirKeyBuilder << UTF8TEXTVIEW("_DefaultTranslators");
+		MirKeyBuilder << UTF8TEXTVIEW("_DefaultSubstrateTranslator");
 	}
 	return FIoHash::HashBuffer(MakeMemoryView(MirKeyBuilder));
 }

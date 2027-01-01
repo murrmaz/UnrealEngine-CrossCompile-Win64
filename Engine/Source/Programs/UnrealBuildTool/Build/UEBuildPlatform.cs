@@ -974,6 +974,44 @@ namespace UnrealBuildTool
 		}
 
 		/// <summary>
+		/// The platforms whose PGO directories are searched for the profile data of the target, in order.
+		/// </summary>
+		/// <param name="target">The target being built</param>
+		/// <returns>The platforms to search</returns>
+		private static IEnumerable<UnrealTargetPlatform> GetPGOSearchPlatforms(ReadOnlyTargetRules target)
+		{
+			yield return target.Platform;
+			// Platforms in the IOS group also need to check the IOS directory
+			if (target.Platform != UnrealTargetPlatform.IOS && target.Platform.IsInGroup(UnrealPlatformGroup.IOS))
+			{
+				yield return UnrealTargetPlatform.IOS;
+			}
+		}
+
+		/// <summary>
+		/// The configured pre-merged MSVC profile of the target.
+		/// </summary>
+		/// <param name="target">The target being built</param>
+		/// <returns>The profile, which may not exist, or null if none is configured</returns>
+		private static FileReference? GetPreMergedPgdFile(ReadOnlyTargetRules target)
+		{
+			if (!IsMsvcPGO(target) || String.IsNullOrEmpty(target.WindowsPlatform.PreMergedPgdFilename))
+			{
+				return null;
+			}
+			string merged = Path.HasExtension(target.WindowsPlatform.PreMergedPgdFilename) ? target.WindowsPlatform.PreMergedPgdFilename : $"{target.WindowsPlatform.PreMergedPgdFilename}.pgd";
+			return FileReference.Combine(GetPGODirectory(target, target.Platform), merged);
+		}
+
+		/// <summary>
+		/// The directories that are searched for the profile data of the target.
+		/// </summary>
+		/// <param name="target">The target being built</param>
+		/// <returns>The directories, which may not exist</returns>
+		private static IEnumerable<DirectoryReference> GetPGOSearchDirectories(ReadOnlyTargetRules target)
+			=> GetPreMergedPgdFile(target) is FileReference merged ? [merged.Directory] : GetPGOSearchPlatforms(target).Select(x => GetPGODirectory(target, x));
+
+		/// <summary>
 		/// The single usable PGO profile-data file for this target, or null if none resolves. Searches the platform's
 		/// own PGO folder (and the IOS folder for IOS-group platforms), trying the architecture-suffixed
 		/// {Name}-{Platform}-{Config} and {Name}, then {Name}-{Platform}-{Config}, {Name}-{Config}, {Name}-{Platform},
@@ -981,33 +1019,21 @@ namespace UnrealBuildTool
 		/// </summary>
 		private static FileReference? FindPGOProfileData(ReadOnlyTargetRules target, ILogger logger)
 		{
-			static IEnumerable<UnrealTargetPlatform> SearchPlatforms(ReadOnlyTargetRules target)
-			{
-				yield return target.Platform;
-				// Platforms in the IOS group also need to check the IOS directory
-				if (target.Platform != UnrealTargetPlatform.IOS && target.Platform.IsInGroup(UnrealPlatformGroup.IOS))
-				{
-					yield return UnrealTargetPlatform.IOS;
-				}
-			}
-
 			static FileReference? ExistingFile(FileReference file)
 			{
 				FileItem item = FileItem.GetItemByFileReference(file);
 				return item.Exists ? file : null;
 			}
 
-			bool msvcPGO = IsMsvcPGO(target);
-			string ext = msvcPGO ? ".pgd" : ".profdata";
+			string ext = IsMsvcPGO(target) ? ".pgd" : ".profdata";
 
 			// A pre-merged MSVC .pgd needs no .pgc and resolves unambiguously.
-			if (msvcPGO && !String.IsNullOrEmpty(target.WindowsPlatform.PreMergedPgdFilename))
+			if (GetPreMergedPgdFile(target) is FileReference merged)
 			{
-				string merged = Path.HasExtension(target.WindowsPlatform.PreMergedPgdFilename) ? target.WindowsPlatform.PreMergedPgdFilename : $"{target.WindowsPlatform.PreMergedPgdFilename}{ext}";
-				return ExistingFile(FileReference.Combine(GetPGODirectory(target, target.Platform), merged));
+				return ExistingFile(merged);
 			}
 
-			foreach (UnrealTargetPlatform platform in SearchPlatforms(target))
+			foreach (UnrealTargetPlatform platform in GetPGOSearchPlatforms(target))
 			{
 				DirectoryReference dir = GetPGODirectory(target, platform);
 				// The undecorated configuration drops the platform and configuration from its binary names.
@@ -1099,6 +1125,8 @@ namespace UnrealBuildTool
 			{
 				return;
 			}
+
+			target._pgoProfiles = [.. GetPGOSearchDirectories(readOnlyTarget).Select(x => new TargetMakefilePGOProfiles(DirectoryItem.GetItemByDirectoryReference(x)))];
 
 			if (resolvedFile == null)
 			{

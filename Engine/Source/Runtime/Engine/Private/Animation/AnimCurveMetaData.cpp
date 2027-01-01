@@ -118,7 +118,7 @@ void UAnimCurveMetaData::RefreshBoneIndices(USkeleton* InSkeleton)
 	{
 		for (FBoneReference& LinkedBone : CurveMetaDataPair.Value.LinkedBones)
 		{
-			LinkedBone.Initialize(InSkeleton);
+			USkeleton::InitializeBoneReference(LinkedBone, InSkeleton);
 		}
 	}
 
@@ -263,7 +263,7 @@ void UAnimCurveMetaData::SetCurveMetaDataBoneLinks(FName CurveName, const TArray
 		{
 			for (FBoneReference& BoneReference : MetaData->LinkedBones)
 			{
-				BoneReference.Initialize(InSkeleton);
+				USkeleton::InitializeBoneReference(BoneReference, InSkeleton);
 			}
 		}
 

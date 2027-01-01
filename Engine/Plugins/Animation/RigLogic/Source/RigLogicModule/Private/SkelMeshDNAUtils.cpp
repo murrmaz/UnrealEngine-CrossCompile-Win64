@@ -17,13 +17,16 @@
 #include "Engine/SkeletalMesh.h"
 #include "AssetCompilingManager.h"
 #include "ComponentReregisterContext.h"
-#include "Rendering/SkeletalMeshModel.h"
-#include "Rendering/SkeletalMeshLODModel.h"
 #include "Rendering/SkeletalMeshRenderData.h"
 #include "Rendering/SkeletalMeshLODRenderData.h"
+#include "SkeletalMeshEngineData.h"
+#include "SkinnedMeshComponentScopes.h"
 #if WITH_EDITORONLY_DATA
 #include "MeshUtilities.h"
 #include "LODUtilities.h"
+#include "Rendering/SkeletalMeshRenderDataBuild.h"
+#include "Rendering/SkeletalMeshRenderDataInputs.h"
+#include "SkeletalMeshBuildData.h"
 #endif // WITH_EDITORONLY_DATA
 #include "Modules/ModuleManager.h"
 
@@ -31,6 +34,11 @@
 #include "BoneWeights.h"
 
 #include "riglogic/RigLogic.h"
+
+#if WITH_EDITOR
+#include "Rendering/SkeletalMeshLODModel.h"
+#include "Rendering/SkeletalMeshModel.h"
+#endif
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(SkelMeshDNAUtils)
 
@@ -81,7 +89,7 @@ FDNAToSkelMeshMap* USkelMeshDNAUtils::CreateMapForUpdatingNeutralMesh(USkeletalM
 void USkelMeshDNAUtils::UpdateJoints(USkeletalMesh* InSkelMesh, IDNAReader* InDNAReader, FDNAToSkelMeshMap* InDNAToSkelMeshMap)
 {
 	{	// Scoping of RefSkelModifier
-		FReferenceSkeletonModifier RefSkelModifier(InSkelMesh->GetRefSkeleton(), InSkelMesh->GetSkeleton());
+		FReferenceSkeletonModifier RefSkelModifier(InSkelMesh->GetRefSkeleton(), InSkelMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton());
 
 		// copy here
 		TArray<FTransform> RawBonePose = InSkelMesh->GetRefSkeleton().GetRawRefBonePose();
@@ -329,7 +337,7 @@ void USkelMeshDNAUtils::UpdateMorphTargets(USkeletalMesh* InSkelMesh, IDNAReader
 			}
 		}
 
-		InSkelMesh->SetMorphTargetsForLOD(LODIndex, MoveTemp(LodMorphs), false);
+		InSkelMesh->GetPartial<FSkeletalMeshBuildData>().SetMorphTargetsForLOD(LODIndex, MoveTemp(LodMorphs));
 	}
 
 	// Preserve the mesh's registered morph name order so FDNAToSkelMeshMap indices remain stable even when a blend shape has 0 deltas.
@@ -438,14 +446,13 @@ void USkelMeshDNAUtils::RebuildRenderData(USkeletalMesh* InSkelMesh)
 				ModelSection.CalcUse16BitBoneIndex();
 			}
 
-			// Match the normalization used when the mesh's render data was cached, see FSkeletalMeshRenderData::Cache.
-			FSkeletalMeshLODRenderData::FBuildSettings BuildSettings;
+			// Match the normalization used when the mesh's render data was cached, see UE::SkeletalMeshRenderData::Cache.
+			UE::SkeletalMeshRenderData::FLODBuildSettings BuildSettings;
 			BuildSettings.bNormalizeEightBitSkinWeights = InSkelMesh->GetBuildVersion() >= ESkeletalMeshBuildVersion::NormalizedEightBitSkinWeights;
 
-			const FSkeletalMeshLODModel* LODModelPtr = &LODModelRef;
-			LODRenderData.BuildFromLODModel(LODModelPtr, {}, BuildSettings);
+			UE::SkeletalMeshRenderData::BuildFromLODModel(LODRenderData, LODModelRef, {}, BuildSettings);
 			LODRenderData.MorphTargetVertexInfoBuffers.ResetCPUData();
-			LODRenderData.SyncMorphTargetMetadataFromOwner(InSkelMesh, LODIndex);
+			UE::SkeletalMeshRenderData::SyncMorphTargetMetadata(LODRenderData, *InSkelMesh, LODIndex);
 			LODIndex++;
 		}
 	}

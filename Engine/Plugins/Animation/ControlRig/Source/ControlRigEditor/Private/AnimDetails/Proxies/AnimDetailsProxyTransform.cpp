@@ -11,8 +11,11 @@
 #include "EditMode/ControlRigEditMode.h"
 #include "Editor/UnrealEdEngine.h"
 #include "IControlRigObjectBinding.h"
+#include "Misc/FrameTime.h"
+#include "Misc/Optional.h"
 #include "MovieSceneCommonHelpers.h"
 #include "Rigs/RigHierarchy.h"
+#include "Sequencer/MovieSceneControlRigParameterSection.h"
 #include "Units/Execution/RigUnit_BeginExecution.h"
 #include "UnrealEdGlobals.h"
 
@@ -214,6 +217,8 @@ namespace UE::ControlRigEditor
 
 			Context.bConstraintUpdate = false;
 			Context.SetKey = InContext.SetKey;
+			// The value in constraint space is keyed on all transform channels.
+			Context.KeyMask = static_cast<uint32>(EControlRigContextChannelToKey::AllTransform);
 			ControlRig->SetControlLocalTransform(ControlElement->GetKey().Name, LocalTransform, bNotify, Context, bUndo, bFixEuler);
 			ControlRig->Evaluate_AnyThread();
 			Controller.EvaluateAllConstraints();
@@ -345,6 +350,18 @@ void UAnimDetailsProxyTransform::AdoptValues(const ERigControlValueType RigContr
 	if (ControlRig && ControlElement)
 	{
 		Value = TransformUtils::GetValue(ControlRig, ControlElement, RigControlValueType);
+
+		// The current value of a control selected at frames is read from its channels at the first frame.
+		UMovieSceneControlRigParameterSection* Section = nullptr;
+		FFrameTime SectionTime;
+		if (RigControlValueType == ERigControlValueType::Current && FindSelectionFrameSection(Section, SectionTime))
+		{
+			const TOptional<FEulerTransform> FrameValue = Section->EvaluateTransformParameter(SectionTime, ControlElement->GetKey().Name);
+			if (FrameValue.IsSet())
+			{
+				Value = FrameValue.GetValue();
+			}
+		}
 	}
 	else if (SequencerItem.IsValid())
 	{

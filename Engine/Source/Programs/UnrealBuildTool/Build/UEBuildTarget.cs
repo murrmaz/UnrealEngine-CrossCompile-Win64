@@ -3266,6 +3266,9 @@ namespace UnrealBuildTool
 			}
 
 			makefile.UHTTargetSettings.WithEditor = WithEditor;
+			// The configurations of a target share their generated code. Some programs without the engine only have editor-only data in some
+			// configurations, so the generated code of such programs always has it, inside #if WITH_EDITORONLY_DATA.
+			makefile.UHTTargetSettings.WithEditorOnlyData = Rules.bBuildWithEditorOnlyData || (Rules.Type == TargetType.Program && !Rules.bCompileAgainstEngine);
 
 			bool enabledUHTInputCache = buildConfiguration.EnableUHTInputCache || Unreal.IsBuildMachine();
 			makefile.UHTTargetSettings.EnableInputCacheRead = enabledUHTInputCache && !buildConfiguration.ForceHeaderGeneration;
@@ -8651,6 +8654,20 @@ namespace UnrealBuildTool
 		}
 
 		/// <summary>
+		/// Throws an exception if the target does not allow a module. Every kind of reference creates the module, so this finds modules that are
+		/// only used for their headers or loaded by name too.
+		/// </summary>
+		/// <param name="rulesObject">Rules of the module</param>
+		/// <param name="referenceChain">Chain of references causing this module to be instantiated, for display in the error message</param>
+		private void ThrowIfModuleIsDisallowed(ModuleRules rulesObject, ReferenceChain referenceChain)
+		{
+			if (Rules.DisallowedModules.Contains(rulesObject.Name) || Rules.DisallowedModuleDirectories.Any(disallowed => rulesObject.GetAllModuleDirectories().Any(x => x.IsUnderDirectory(disallowed))))
+			{
+				throw new BuildLogEventException("Target '{TargetName}' does not allow module '{ModuleName}' (referenced via {ReferenceChain}), not even for its headers or to load it by name. Remove \"{ModuleName}\" from the last .Build.cs file in that chain, or remove that module from the target. The .Target.cs file lists what is not allowed in DisallowedModules and DisallowedModuleDirectories.", TargetName, rulesObject.Name, referenceChain.Format(), rulesObject.Name);
+			}
+		}
+
+		/// <summary>
 		/// Finds a module given its name.  Throws an exception if the module couldn't be found.
 		/// </summary>
 		/// <param name="moduleName">Name of the module</param>
@@ -8661,6 +8678,7 @@ namespace UnrealBuildTool
 			// @todo projectfiles: Cross-platform modules can appear here during project generation, but they may have already
 			//   been filtered out by the project generator.  This causes the projects to not be added to directories properly.
 			ModuleRules rulesObject = CreateModuleRulesAndSetDefaults(moduleName, referenceChain, logger);
+			ThrowIfModuleIsDisallowed(rulesObject, referenceChain);
 
 			// Clear the bUsePrecompiled flag if we're compiling a foreign plugin; since it's treated like an engine module, it will default to true in an installed build.
 			if (rulesObject._plugin != null && rulesObject._plugin.File == ForeignPlugin)

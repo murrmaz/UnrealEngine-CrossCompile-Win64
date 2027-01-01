@@ -53,6 +53,7 @@
 #include "Materials/MaterialExpressionCurveAtlasRowParameter.h"
 #include "Materials/MaterialExpressionSubstrate.h"
 #include "Materials/MaterialFunction.h"
+#include "Materials/MaterialFunctionInterfaceEditorFunctions.h"
 #include "MaterialEditorUtilities.h"
 #include "MaterialEditorActions.h"
 #include "GraphEditorActions.h"
@@ -183,7 +184,7 @@ bool UMaterialGraphNode::CanPasteHere(const UEdGraph* TargetGraph) const
 			if (MaterialGraph->MaterialFunction 
 				&& FunctionExpression 
 				&& FunctionExpression->MaterialFunction
-				&& FunctionExpression->MaterialFunction->IsDependent(MaterialGraph->MaterialFunction))
+				&& FunctionExpression->MaterialFunction->GetPartial<FMaterialFunctionInterfaceEditorFunctions>().IsDependent(MaterialGraph->MaterialFunction))
 			{
 				bIsValidFunctionExpression = false;
 			}

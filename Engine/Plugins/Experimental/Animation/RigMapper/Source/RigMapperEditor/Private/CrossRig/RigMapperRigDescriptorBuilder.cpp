@@ -12,6 +12,7 @@
 #include "Rigs/RigHierarchy.h"
 #include "Rigs/RigHierarchyDefines.h"
 #include "Rigs/RigHierarchyElements.h"
+#include "SkeletalMeshEngineData.h"
 
 namespace UE::RigMapper::CrossRig::Private
 {
@@ -130,7 +131,7 @@ void FRigMapperRigDescriptorBuilder::AppendSkeletonCurves(
 {
 	using namespace UE::RigMapper::CrossRig::Private;
 
-	USkeleton* Skeleton = InSkeletalMesh.GetSkeleton();
+	USkeleton* Skeleton = InSkeletalMesh.GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	if (!Skeleton)
 	{
 		return;
@@ -165,7 +166,7 @@ void FRigMapperRigDescriptorBuilder::AppendMeshCurves(
 
 const URigHierarchy* FRigMapperRigDescriptorBuilder::GetDefaultRigHierarchy(USkeletalMesh& InSkeletalMesh)
 {
-	UObject* DefaultAnimatingRig = InSkeletalMesh.GetDefaultAnimatingRig().LoadSynchronous();
+	UObject* DefaultAnimatingRig = InSkeletalMesh.GetPartial<FSkeletalMeshEngineData>().GetDefaultAnimatingRig().LoadSynchronous();
 	if (!DefaultAnimatingRig)
 	{
 		return nullptr;

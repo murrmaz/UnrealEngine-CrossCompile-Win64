@@ -1,12 +1,16 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 // Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
 
+#include "Application/SlateWindowHelper.h"
+#include "Containers/Array.h"
 #include "Framework/Application/SlateApplication.h"
 #include "GenericPlatform/GenericApplication.h"
+#include "Input/Events.h"
 #include "Layout/Visibility.h"
 #include "Layout/WidgetPath.h"
 #include "Math/UnrealMathUtility.h"
 #include "Math/Vector2D.h"
+#include "Misc/App.h"
 #include "Types/SlateEnums.h"
 #include "WECommon.h"
 #include "WESubsystem.h"
@@ -29,22 +33,77 @@ namespace UE::WidgetExecutor::Private
 			return nullptr;
 		}
 
-		TSharedPtr<SWindow> Window = FSlateApplication::Get().FindWidgetWindow(Widget.ToSharedRef());
+		FSlateApplication& SlateApp = FSlateApplication::Get();
+		TSharedPtr<SWindow> Window = SlateApp.FindWidgetWindow(Widget.ToSharedRef());
 		if (!Window.IsValid())
 		{
 			OutReason = FString::Printf(TEXT("%s is not in any window"), *DescribeWidget(*Widget));
 			return nullptr;
 		}
 
-		// A closed window something still holds keeps its widgets parented to it, so it is looked up among the live ones.
+		// A closed window something still holds keeps its widgets parented to it, so it is looked up among the live ones:
+		// all of them, the ones behind a modal window included. A path is not enough: outside the editor Slate finds one
+		// to any window, closed or not. Virtual windows are in a list of their own.
 		FWidgetPath WindowPath;
-		if (!FSlateApplication::Get().FindPathToWidget(Window.ToSharedRef(), WindowPath, EVisibility::All))
+		const bool bIsOpen = Window->IsVirtualWindow()
+			? SlateApp.GeneratePathToWidgetUnchecked(Window.ToSharedRef(), WindowPath, EVisibility::All)
+			: FSlateWindowHelper::ContainsWindow(SlateApp.GetTopLevelWindows(), Window.ToSharedRef());
+		if (!bIsOpen)
 		{
 			OutReason = FString::Printf(TEXT("%s is not in any window: its window '%s' is closed"), *DescribeWidget(*Widget),
 				*Window->GetTitle().ToString());
 			return nullptr;
 		}
+
+		if (TOptional<FString> ModalReason = CheckNotBehindModalWindow(Widget.ToSharedRef()))
+		{
+			OutReason = MoveTemp(ModalReason.GetValue());
+			return nullptr;
+		}
 		return Window;
+	}
+
+	/** True when bringing Window to front would leave Slate's window order as it is, at every level of its parents. */
+	static bool IsInFront(const TSharedRef<SWindow>& Window)
+	{
+		for (TSharedPtr<SWindow> Current = Window; Current.IsValid(); Current = Current->GetParentWindow())
+		{
+			const TSharedPtr<SWindow> Parent = Current->GetParentWindow();
+			const TArray<TSharedRef<SWindow>> Siblings = Parent.IsValid() ? Parent->GetChildWindows() : FSlateApplication::Get().GetTopLevelWindows();
+			TArray<TSharedRef<SWindow>> Reordered = Siblings;
+			FSlateWindowHelper::ArrangeWindowToFront(Reordered, Current.ToSharedRef());
+			if (Reordered != Siblings)
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * Sends Slate the events an OS answers with when a window is brought to front, which is what reorders Slate's windows.
+	 * For windows with no OS behind them, where nothing sends any for a window brought to front.
+	 */
+	static void ActivateWithoutOS(const TSharedRef<SWindow>& Window)
+	{
+		// A popup brought to front is not activated, and a window already active gets no event, which would close its menus.
+		FSlateApplication& SlateApp = FSlateApplication::Get();
+		const TSharedPtr<SWindow> ActiveWindow = SlateApp.GetActiveTopLevelRegularWindow();
+		if (!Window->IsRegularWindow() || (ActiveWindow == Window && IsInFront(Window)))
+		{
+			return;
+		}
+
+		if (ActiveWindow.IsValid() && ActiveWindow != Window)
+		{
+			SlateApp.ProcessWindowActivatedEvent(FWindowActivateEvent(FWindowActivateEvent::EA_Deactivate, ActiveWindow.ToSharedRef()));
+		}
+
+		// A handler of the first event may have closed Window, which the second would put back among Slate's windows.
+		if (FSlateWindowHelper::ContainsWindow(SlateApp.GetTopLevelWindows(), Window))
+		{
+			SlateApp.ProcessWindowActivatedEvent(FWindowActivateEvent(FWindowActivateEvent::EA_Activate, Window));
+		}
 	}
 }
 
@@ -59,16 +118,23 @@ FWidgetExecutorResponseBase UWidgetExecutorSubsystem::ActivateWindow(const FWidg
 		return Refuse<FWidgetExecutorResponseBase>(TEXT("ActivateWindow"), Request.Ref, Reason);
 	}
 
-	// Focus already inside the window stays where it is, eg: in a text box being edited.
+	FSlateApplication& SlateApp = FSlateApplication::Get();
 	Window->BringToFront();
+	if (SlateApp.IsRenderingOffScreen() || !FApp::CanEverRender())
+	{
+		ActivateWithoutOS(Window.ToSharedRef());
+	}
+
+	// Focus already inside the window stays where it is, eg: in a text box being edited.
 	if (!Window->HasAnyUserFocusOrFocusedDescendants())
 	{
-		FSlateApplication::Get().SetAllUserFocus(Window, EFocusCause::SetDirectly);
+		SlateApp.SetAllUserFocus(Window, EFocusCause::SetDirectly);
 	}
 	if (!Window->HasAnyUserFocusOrFocusedDescendants())
 	{
 		return Refuse<FWidgetExecutorResponseBase>(TEXT("ActivateWindow"), Request.Ref, FString::Printf(
-			TEXT("Slate did not give focus to window '%s' -- a modal window may be open in front of it"), *Window->GetTitle().ToString()));
+			TEXT("Slate did not give focus to window '%s' -- it may take none, as a tooltip, or a handler moved the focus or closed it"),
+			*Window->GetTitle().ToString()));
 	}
 
 	FWidgetExecutorResponseBase Response;

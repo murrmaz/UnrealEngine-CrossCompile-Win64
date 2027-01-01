@@ -46,7 +46,6 @@ namespace UnrealBuildTool.Rules
 						"DerivedDataCache",
 						"ImageCore",
 						"MeshBuilder",
-						"MeshBuilderCommon",
 						"MeshDescription",
 						"MeshUtilities",
 						"MeshUtilitiesCommon",

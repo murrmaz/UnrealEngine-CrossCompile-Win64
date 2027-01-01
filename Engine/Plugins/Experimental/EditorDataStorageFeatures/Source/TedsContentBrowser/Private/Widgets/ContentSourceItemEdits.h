@@ -7,12 +7,24 @@
 #include "Containers/ArrayView.h"
 #include "Containers/UnrealString.h"
 #include "DataStorage/Handles.h"
+#include "Input/Reply.h"
 #include "Internationalization/Text.h"
+#include "Misc/Optional.h"
 #include "Templates/Function.h"
 #include "Templates/SharedPointer.h"
 
+class FDragDropEvent;
+class FDragDropOperation;
+class FMenuBuilder;
 class FUICommandList;
 class SNavigableContentView;
+class SWidget;
+struct FSlateBrush;
+
+namespace UE::Editor::DataStorage
+{
+	class ICoreProvider;
+}
 
 namespace TedsContentBrowser::Private
 {
@@ -64,4 +76,93 @@ namespace TedsContentBrowser::Private
 	 * the name of FindDuplicateName
 	 */
 	void DuplicateItems(SNavigableContentView& View, TConstArrayView<UE::Editor::DataStorage::RowHandle> Rows);
+
+	/**
+	 * Adds the Move Here and Copy Here entries of a drop of Rows on TargetLocation to MenuBuilder, under the extension hooks MoveHere and
+	 * CopyHere, if the content source of View can move or copy one of Rows there. An entry which cannot run is disabled. Each entry checks the
+	 * items again when the user picks it, and shows in a notification the reason of each item which it skips. Returns false and adds nothing
+	 * when neither edit can run
+	 * @param PathKeys The path key of each of Rows from SNavigableContentView::GetPathKeysToResolve, which finds a row again after a refresh
+	 * replaced it. Empty reads the path keys of Rows from View
+	 */
+	bool AddMoveCopyEntries(FMenuBuilder& MenuBuilder, const SNavigableContentView& View, TConstArrayView<UE::Editor::DataStorage::RowHandle> Rows,
+		UE::Editor::DataStorage::RowHandle TargetLocation, TConstArrayView<FString> PathKeys = {});
+
+	/**
+	 * Records the path key of each row of the drag of Event, if the drag carries no path key, View lists each of its rows and no view recorded
+	 * them yet. A TEDS list or tree drags its rows with no path key, and a drop target of any view finds the rows again by these path keys
+	 * after a refresh of the content source replaced them. Call it as the drag enters View, which Slate does first for the view which starts
+	 * the drag
+	 */
+	void RecordDragPathKeys(const SNavigableContentView& View, const FDragDropEvent& Event);
+
+	/** The drop target for the items of a content source on a location of its view. A drop opens a menu with Move Here and Copy Here */
+	class FItemDropTarget final
+	{
+	public:
+		/**
+		 * Returns Handled and shows on the decorator of the drag what a drop on the location of FindTargetLocation does, if the drag holds rows
+		 * listed in View and the content source of View can move or copy one of them there or gives a reason. Else returns Unhandled and
+		 * restores the default tooltip of the decorator
+		 */
+		FReply DragOver(const SNavigableContentView& View, const FDragDropEvent& Event, TFunctionRef<UE::Editor::DataStorage::RowHandle()> FindTargetLocation);
+
+		/**
+		 * Opens the menu of Move Here and Copy Here at the cursor when the content source can move or copy the dragged rows to the location of
+		 * FindTargetLocation. Returns Unhandled for a drop which DragOver does not handle, or a drop over another widget than the last DragOver
+		 */
+		FReply Drop(const TSharedRef<SWidget>& MenuParent, const SNavigableContentView& View, const FDragDropEvent& Event,
+			TFunctionRef<UE::Editor::DataStorage::RowHandle()> FindTargetLocation);
+
+		/** Restores the default tooltip of the decorator after DragOver changed it, and forgets the location of the last DragOver */
+		void DragLeave(const FDragDropEvent& Event);
+
+		/**
+		 * Returns the row under the cursor of Event in the table viewer of ViewerWidgetRow, else InvalidRowHandle. Call it on each DragOver, so
+		 * a Drop finds the row after the table viewer removed its drop target
+		 */
+		UE::Editor::DataStorage::RowHandle FindRowUnderDrag(const UE::Editor::DataStorage::ICoreProvider& Storage,
+			UE::Editor::DataStorage::RowHandle ViewerWidgetRow, const FDragDropEvent& Event);
+
+	private:
+		/** A drag over a location: the rows of the drag, and whether the content source can move or copy them into the location */
+		struct FItemDrop
+		{
+			TWeakPtr<FDragDropOperation> Operation;
+			uint32 ItemEditRevision = 0;
+			TArray<UE::Editor::DataStorage::RowHandle> DraggedRows;
+			/** The rows which Operation drags, with the path key of each when the drag has them, from which DraggedRows comes */
+			TArray<UE::Editor::DataStorage::RowHandle> OperationRows;
+			TArray<FString> OperationPathKeys;
+			UE::Editor::DataStorage::RowHandle TargetLocation = UE::Editor::DataStorage::InvalidRowHandle;
+			/** The text and the icon of the decorator of the drag over the location: what a drop does, else why no item can go there */
+			FText ToolTip;
+			const FSlateBrush* ToolTipIcon = nullptr;
+			/** Whether a row of the drag is gone and has a path key, which a later search can find again after a refresh */
+			bool bCanFindRowsAgain = false;
+			/** The time of the search of DraggedRows, in seconds of FPlatformTime */
+			double SearchSeconds = 0.0;
+			/** The innermost widget under the cursor at the last DragOver */
+			TWeakPtr<SWidget> HoveredWidget;
+		};
+
+		void ResetToolTip(const FDragDropEvent& Event);
+
+		/**
+		 * Returns the drop of the rows of Event on the location of FindTargetLocation, else null. Asks the content source again only when the
+		 * location or the edit revision of View changes, or a dragged row is gone, because a drag calls DragOver on each move of the mouse. A
+		 * search which found no row runs again while bCanFindRowsAgain is true: at most every half second, else at once for a drop when
+		 * bIsDrop is true
+		 */
+		FItemDrop* FindDrop(const SNavigableContentView& View, const FDragDropEvent& Event, TFunctionRef<UE::Editor::DataStorage::RowHandle()> FindTargetLocation,
+			bool bIsDrop);
+
+		TOptional<FItemDrop> LastDrop;
+		bool bShowsToolTip = false;
+
+		/** The widget under the cursor at the last FindRowUnderDrag, with its viewer and the row found */
+		TWeakPtr<SWidget> LastHoveredWidget;
+		UE::Editor::DataStorage::RowHandle LastViewerWidgetRow = UE::Editor::DataStorage::InvalidRowHandle;
+		UE::Editor::DataStorage::RowHandle LastRowUnderDrag = UE::Editor::DataStorage::InvalidRowHandle;
+	};
 }

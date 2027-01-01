@@ -3,8 +3,9 @@
 
 #if WITH_LOW_LEVEL_TESTS
 
+#include "Animation/SkeletalMeshVertexAttribute.h"
 #include "Engine/DepthFieldGlowInfo.h"
-#include "Engine/MeshBuildSettings.h"
+#include "Engine/SkeletalMeshBuildSettings.h"
 #include "Engine/StaticMaterial.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshBuildEditorEvents.h"
@@ -12,7 +13,10 @@
 #include "Engine/StaticMeshDescriptionBulkData.h"
 #include "Engine/StaticMeshSocket.h"
 #include "Engine/Texture.h"
+#include "OverlappingVerticesCustomVersion.h"
 #include "ScriptPackageLowLevelTestTypes.h"
+#include "Serialization/CustomVersion.h"
+#include "SkeletalMeshReductionSettings.h"
 #include "TestHarness.h"
 #include "UObject/Package.h"
 #include "UObject/UObjectGlobals.h"
@@ -107,6 +111,79 @@ TEST_CASE("RenderAssets::ScriptPackage::DepthFieldGlowInfo", "[RenderAssets][Scr
 	CHECK(A != B);
 }
 
+// Saved skeletal meshes, LOD settings, Blueprints and pins name the skeletal mesh build settings by their Engine path
+TEST_CASE("RenderAssets::ScriptPackage::SkeletalMeshBuildSettings", "[RenderAssets][ScriptPackage]")
+{
+	UScriptStruct* Struct = FSkeletalMeshBuildSettings::StaticStruct();
+	REQUIRE(Struct);
+	CHECK(Struct->GetPathName() == TEXT("/Script/Engine.SkeletalMeshBuildSettings"));
+	CHECK(FindObject<UScriptStruct>(nullptr, TEXT("/Script/Engine.SkeletalMeshBuildSettings")) == Struct);
+	CHECK(FindObject<UScriptStruct>(nullptr, TEXT("/Script/RenderAssets.SkeletalMeshBuildSettings")) == nullptr);
+}
+
+// Saved skeletal meshes, LOD settings and property permission lists name the reduction settings by their Engine path
+TEST_CASE("RenderAssets::ScriptPackage::SkeletalMeshReductionSettings", "[RenderAssets][ScriptPackage]")
+{
+	const auto CheckEnginePath = [](const UField* Type, const TCHAR* Name)
+	{
+		REQUIRE(Type);
+		INFO(Name);
+		CHECK(Type->GetPathName() == FString::Printf(TEXT("/Script/Engine.%s"), Name));
+		CHECK(FindObject<UField>(nullptr, *FString::Printf(TEXT("/Script/Engine.%s"), Name)) == Type);
+		CHECK(FindObject<UField>(nullptr, *FString::Printf(TEXT("/Script/RenderAssets.%s"), Name)) == nullptr);
+	};
+
+	CheckEnginePath(FSkeletalMeshOptimizationSettings::StaticStruct(), TEXT("SkeletalMeshOptimizationSettings"));
+	CheckEnginePath(StaticEnum<SkeletalMeshTerminationCriterion>(), TEXT("SkeletalMeshTerminationCriterion"));
+	CheckEnginePath(StaticEnum<SkeletalMeshOptimizationType>(), TEXT("SkeletalMeshOptimizationType"));
+	CheckEnginePath(StaticEnum<SkeletalMeshOptimizationImportance>(), TEXT("SkeletalMeshOptimizationImportance"));
+
+	// The LODGroups config sets only some values; the rest keep their defaults
+	FSkeletalMeshOptimizationSettings Settings;
+	UScriptStruct* Struct = FSkeletalMeshOptimizationSettings::StaticStruct();
+	REQUIRE(Struct->ImportText(TEXT("(TerminationCriterion=SMTC_NumOfVerts,NumOfTrianglesPercentage=.25)"), &Settings, nullptr, PPF_None, GLog, Struct->GetName()));
+	CHECK(Settings.TerminationCriterion == SMTC_NumOfVerts);
+	CHECK(Settings.NumOfTrianglesPercentage == 0.25f);
+	CHECK(Settings.NumOfVertPercentage == 0.5f);
+	CHECK(Settings.SilhouetteImportance == SMOI_Normal);
+}
+
+// The LOD settings of saved skeletal meshes name the vertex attribute settings by their Engine path
+TEST_CASE("RenderAssets::ScriptPackage::SkeletalMeshVertexAttribute", "[RenderAssets][ScriptPackage]")
+{
+	UScriptStruct* Struct = FSkeletalMeshVertexAttributeInfo::StaticStruct();
+	REQUIRE(Struct);
+	CHECK(Struct->GetPathName() == TEXT("/Script/Engine.SkeletalMeshVertexAttributeInfo"));
+	CHECK(FindObject<UScriptStruct>(nullptr, TEXT("/Script/RenderAssets.SkeletalMeshVertexAttributeInfo")) == nullptr);
+
+	UEnum* Enum = StaticEnum<ESkeletalMeshVertexAttributeDataType>();
+	REQUIRE(Enum);
+	CHECK(Enum->GetPathName() == TEXT("/Script/Engine.ESkeletalMeshVertexAttributeDataType"));
+	CHECK(FindObject<UEnum>(nullptr, TEXT("/Script/RenderAssets.ESkeletalMeshVertexAttributeDataType")) == nullptr);
+
+	const FEnumProperty* DataTypeProperty = CastField<FEnumProperty>(Struct->FindPropertyByName(TEXT("DataType")));
+	REQUIRE(DataTypeProperty);
+	CHECK(DataTypeProperty->GetEnum() == Enum);
+
+	FSkeletalMeshVertexAttributeInfo Info;
+	for (const bool bEnabled : { false, true })
+	{
+		Info.EnabledForRender.Default = bEnabled;
+		CHECK(Info.IsEnabledForRender() == bEnabled);
+	}
+}
+
+// Skeletal meshes are saved with this version, and loading a package warns about a version that isn't registered
+TEST_CASE("RenderAssets::OverlappingVerticesCustomVersion", "[RenderAssets]")
+{
+	CHECK(FOverlappingVerticesCustomVersion::GUID == FGuid(0x612FBE52, 0xDA53400B, 0x910D4F91, 0x9FB1857C));
+
+	const TOptional<FCustomVersion> Version = FCurrentCustomVersions::Get(FOverlappingVerticesCustomVersion::GUID);
+	REQUIRE(Version.IsSet());
+	CHECK(Version->Version == 1);
+	CHECK(Version->GetFriendlyName() == FName(TEXT("OverlappingVerticeDetectionVer")));
+}
+
 // Saved static meshes, the components and Blueprints that refer to them, and cooked packages name the static mesh types by their Engine paths
 TEST_CASE("RenderAssets::ScriptPackage::StaticMesh", "[RenderAssets][ScriptPackage]")
 {
@@ -134,7 +211,6 @@ TEST_CASE("RenderAssets::ScriptPackage::StaticMesh", "[RenderAssets][ScriptPacka
 	CheckEnginePath(FAssetEditorOrbitCameraPosition::StaticStruct(), TEXT("AssetEditorOrbitCameraPosition"));
 	CheckEnginePath(FStaticMaterialMinimalInfo::StaticStruct(), TEXT("StaticMaterialMinimalInfo"));
 	CheckEnginePath(FMaterialRemapIndex::StaticStruct(), TEXT("MaterialRemapIndex"));
-	CheckEnginePath(FMeshBuildSettings::StaticStruct(), TEXT("MeshBuildSettings"));
 
 	CheckEnginePath(StaticEnum<ENormalMode>(), TEXT("ENormalMode"));
 	CheckEnginePath(StaticEnum<EImportanceLevel>(), TEXT("EImportanceLevel"));
@@ -152,14 +228,7 @@ TEST_CASE("RenderAssets::ScriptPackage::StaticMesh", "[RenderAssets][ScriptPacka
 	const FEnumProperty* PaintSupportProperty = CastField<FEnumProperty>(Class->FindPropertyByName(TEXT("StaticMeshPaintSupport")));
 	REQUIRE(PaintSupportProperty);
 	CHECK(PaintSupportProperty->GetEnum() == StaticEnum<EStaticMeshPaintSupport>());
-	const FObjectPropertyBase* ReplacementMeshProperty = CastField<FObjectPropertyBase>(FMeshBuildSettings::StaticStruct()->FindPropertyByName(TEXT("DistanceFieldReplacementMesh")));
-	REQUIRE(ReplacementMeshProperty);
-	CHECK(ReplacementMeshProperty->PropertyClass == Class);
 	CHECK(UStaticMeshDescriptionBulkData::StaticClass()->GetSuperClass()->GetPathName() == TEXT("/Script/MeshDescription.MeshDescriptionBaseBulkData"));
-#if WITH_METADATA
-	// Blueprints make and break the build settings
-	CHECK(FMeshBuildSettings::StaticStruct()->HasMetaData(TEXT("BlueprintType")));
-#endif
 #if WITH_EDITORONLY_DATA
 	const FStructProperty* SectionInfoMapProperty = CastField<FStructProperty>(Class->FindPropertyByName(UStaticMesh::GetSectionInfoMapName()));
 	REQUIRE(SectionInfoMapProperty);

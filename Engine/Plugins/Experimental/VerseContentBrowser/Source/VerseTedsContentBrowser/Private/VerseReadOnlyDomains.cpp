@@ -4,6 +4,7 @@
 #include "VerseReadOnlyDomains.h"
 
 #include "VerseAssetUtils.h"
+#include "VerseFileUtils.h"
 
 #include "ContentSources/Columns/ContentSourcesColumns.h"
 #include "Elements/Interfaces/TypedElementDataStorageInterface.h"
@@ -39,7 +40,8 @@ namespace VerseContentBrowser
 			Packages.Add({
 				.VersePath = Package.Settings.VersePath,
 				.bIsReadOnly = Package.Settings.VerseRole != EVersePackageRole::Source || bIsAPI,
-				.DirPath = Package.DirPath });
+				.DirPath = Package.DirPath,
+				.Name = Package.Name });
 		}
 #endif
 		return Packages;
@@ -57,7 +59,8 @@ namespace VerseContentBrowser
 				PluginPaths.Add({
 					.VersePath = Plugin->GetVersePath(),
 					.bIsReadOnly = Scope == EVerseScope::PublicAPI || Scope == EVerseScope::InternalAPI,
-					.DirPath = FPaths::ConvertRelativePathToFull(Plugin->GetContentDir()) });
+					.DirPath = FPaths::ConvertRelativePathToFull(Plugin->GetContentDir()),
+					.Name = Plugin->GetName() });
 			}
 		}
 		return PluginPaths;
@@ -99,19 +102,33 @@ namespace VerseContentBrowser
 			});
 			if (!bHasPackage)
 			{
-				// A plugin of Epic with no Verse scope is editable, and its domain of read-only packages, such as /Fortnite.com, tells
-				// that it is not the user's
-				FStringView Domain(Plugin.VersePath);
-				int32 DomainEnd = INDEX_NONE;
-				if (Domain.RightChop(1).FindChar(TEXT('/'), DomainEnd))
-				{
-					Domain.LeftInline(DomainEnd + 1);
-				}
 				FVersePackagePath& Added = PluginsWithNoPackage.Add_GetRef(Plugin);
-				Added.bIsReadOnly = Added.bIsReadOnly || IsReadOnlyVerseDomain(Domain, Packages);
+				Added.bIsReadOnly = IsReadOnlyVersePlugin(Plugin, Packages);
 			}
 		}
 		return PluginsWithNoPackage;
+	}
+
+	bool IsReadOnlyVersePlugin(const FVersePackagePath& Plugin, TConstArrayView<FVersePackagePath> Packages)
+	{
+		// A plugin of Epic with no Verse scope is editable, and its domain of read-only packages, such as /Fortnite.com, tells that it is
+		// not the user's
+		FStringView Domain(Plugin.VersePath);
+		int32 DomainEnd = INDEX_NONE;
+		if (Domain.RightChop(1).FindChar(TEXT('/'), DomainEnd))
+		{
+			Domain.LeftInline(DomainEnd + 1);
+		}
+		// The package of a plugin with Verse code has the folder of the plugin, and is read-only with only a digest
+		FString PluginDir = Plugin.DirPath;
+		FPaths::NormalizeDirectoryName(PluginDir);
+		const bool bHasReadOnlyPackage = Packages.ContainsByPredicate([&PluginDir](const FVersePackagePath& Package)
+		{
+			FString PackageDir = Package.DirPath;
+			FPaths::NormalizeDirectoryName(PackageDir);
+			return Package.bIsReadOnly && !PackageDir.IsEmpty() && IsSameFolder(PackageDir, PluginDir);
+		});
+		return Plugin.bIsReadOnly || bHasReadOnlyPackage || IsReadOnlyVerseDomain(Domain, Packages);
 	}
 
 	bool IsReadOnlyVerseDomain(FStringView VersePath, TConstArrayView<FVersePackagePath> Packages)

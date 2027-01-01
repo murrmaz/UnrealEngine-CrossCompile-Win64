@@ -6,10 +6,14 @@
 #include "Engine/DataAsset.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/SkinnedAssetCommon.h"
+#include "SkeletalMeshEngineData.h"
 #include "UObject/UObjectIterator.h"
 #include "Animation/AnimSequence.h"
 #include "UObject/FortniteMainBranchObjectVersion.h"
+
+#if WITH_EDITOR
 #include "Rendering/SkeletalMeshModel.h"
+#endif
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(SkeletalMeshLODSettings)
 
@@ -69,7 +73,7 @@ bool USkeletalMeshLODSettings::SetLODSettingsToMesh(USkeletalMesh* InMesh, int32
 		// if we have available bake pose
 		// it's possible for skeleton to be null if this happens in the middle of importing
 		// so if skeleton is null, we allow copy (the GetBakePose will check correct skeleton when get it)
-		if (Setting.BakePose && (!InMesh->GetSkeleton() || !Setting.BakePose->GetSkeleton()))
+		if (Setting.BakePose && (!InMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() || !Setting.BakePose->GetSkeleton()))
 		{
 			LODInfo->BakePose = Setting.BakePose;
 		}

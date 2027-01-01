@@ -22,6 +22,7 @@
 #include "MovieSceneRootMotionDecorationEvaluation.h"
 #include "MovieSceneSequence.h"
 #include "ScopedTransaction.h"
+#include "SkeletalMeshEngineData.h"
 #include "UObject/Package.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(MovieSceneAnimMixerBakeExtensions)
@@ -89,7 +90,7 @@ UAsyncFunctionResultVoid* UMovieSceneAnimMixerBakeExtensions::BakeToAnimSequence
 		Result->SetError(Error);
 		return Result;
 	}
-	const USkeleton* MeshSkeleton = SkeletalMesh && SkeletalMesh->GetSkeletalMeshAsset() ? SkeletalMesh->GetSkeletalMeshAsset()->GetSkeleton() : nullptr;
+	const USkeleton* MeshSkeleton = SkeletalMesh && SkeletalMesh->GetSkeletalMeshAsset() ? SkeletalMesh->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr;
 	if (!MeshSkeleton)
 	{
 		Result->SetError(TEXT("BakeToAnimSequence: the track's binding has no skeletal mesh with a skeleton"));

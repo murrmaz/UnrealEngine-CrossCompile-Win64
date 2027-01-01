@@ -706,9 +706,6 @@ public:
 	 */
 	UE_API bool StartCookOnTheFly(FCookOnTheFlyStartupOptions InCookOnTheFlyOptions);
 
-	/** Broadcast the fileserver's presence on the network */
-	UE_API bool BroadcastFileserverPresence( const FGuid &InstanceId );
-	
 	/** Shutdown *this from running in CookOnTheFly mode */
 	UE_API void ShutdownCookOnTheFly();
 

@@ -12,7 +12,8 @@ public class GeometryCore : ModuleRules
 		PublicIncludePathModuleNames.AddRange(
 			[
 				"AnimationCore",			// For the BoneWeights.h include
-				"Engine",					// For GPUSkinPublicDefs.h
+				"EngineCore",				// For WorldSizeDefines.h
+				"RenderAssets",				// For Engine/TextureDefines.h
 			]
 		);
 

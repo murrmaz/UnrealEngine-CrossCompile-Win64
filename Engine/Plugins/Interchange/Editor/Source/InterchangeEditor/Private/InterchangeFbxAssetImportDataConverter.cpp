@@ -8,6 +8,7 @@
 #include "Engine/SkeletalMesh.h"
 #include "Engine/SkinnedAssetCommon.h"
 #include "Engine/StaticMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "StaticMeshEngineData.h"
 #include "StaticMeshResources.h"
 #include "Factories/FbxAnimSequenceImportData.h"
@@ -1055,10 +1056,11 @@ bool UInterchangeFbxAssetImportDataConverter::ConvertImportData(UObject* Asset, 
 		}
 		else if (USkeletalMesh* SkeletalMesh = Cast<USkeletalMesh>(Asset))
 		{
-			if (UAssetImportData* ConvertedAssetData = UE::Interchange::Private::ConvertData(SkeletalMesh, SkeletalMesh->GetAssetImportData(), bInterchangeSupportTargetExtension))
+			FSkeletalMeshEngineData& MeshEngineData = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
+			if (UAssetImportData* ConvertedAssetData = UE::Interchange::Private::ConvertData(SkeletalMesh, MeshEngineData.GetAssetImportData(), bInterchangeSupportTargetExtension))
 			{
-				OldAssetData = SkeletalMesh->GetAssetImportData();
-				SkeletalMesh->SetAssetImportData(ConvertedAssetData);
+				OldAssetData = MeshEngineData.GetAssetImportData();
+				MeshEngineData.SetAssetImportData(ConvertedAssetData);
 				bResult = true;
 			}
 		}

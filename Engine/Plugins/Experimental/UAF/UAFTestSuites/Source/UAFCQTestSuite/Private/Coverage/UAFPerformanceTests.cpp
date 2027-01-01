@@ -12,6 +12,7 @@
 
 #include "AnimNextTest.h"
 #include "Module/UAFWeakSystemReference.h"
+#include "SkeletalMeshEngineData.h"
 #include "UObject/StrongObjectPtr.h"
 #include "UObject/UObjectGlobals.h"
 
@@ -49,7 +50,7 @@ TEST_CLASS(FUAFPerformanceTests, "Animation.UAF.Coverage.Performance")
 		TArray<FAnimatedActor> Characters;
 		for (int32 Index = 0; Index < NumCharacters; ++Index)
 		{
-			UAnimSequence* Sequence = MakeAnimatedSequence(Mesh->GetSkeleton(), *FString::Printf(TEXT("UAFCovGCSeq_%d"), Index));
+			UAnimSequence* Sequence = MakeAnimatedSequence(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), *FString::Printf(TEXT("UAFCovGCSeq_%d"), Index));
 			WeakSequences.Add(Sequence);
 			Characters.Add(EvalWorld.Spawn(Mesh, MakeSequencePlayer(Sequence, 0.0f)));
 			ASSERT_THAT(IsNotNull(Characters.Last().UAF, TEXT("Character spawned")));

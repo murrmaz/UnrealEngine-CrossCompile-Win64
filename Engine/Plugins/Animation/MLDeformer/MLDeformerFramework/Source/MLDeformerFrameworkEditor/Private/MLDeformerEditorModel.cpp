@@ -50,6 +50,7 @@
 #include "EditorViewportClient.h"
 #include "DrawDebugHelpers.h"
 #include "SkeletalMeshAttributes.h"
+#include "SkeletalMeshEngineData.h"
 #include "Slate/SceneViewport.h"
 #include "Rendering/SkeletalMeshLODModel.h"
 #include "Async/ParallelFor.h"
@@ -1639,7 +1640,7 @@ namespace UE::MLDeformer
 		FText Result;
 		if (InSkelMesh && InAnimSeq)
 		{
-			const USkeleton* MeshSkeleton = InSkelMesh->GetSkeleton();
+			const USkeleton* MeshSkeleton = InSkelMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 			const USkeleton* AnimSkeleton = InAnimSeq->GetSkeleton();
 			if (!MeshSkeleton || !AnimSkeleton)
 			{
@@ -1689,7 +1690,7 @@ namespace UE::MLDeformer
 		}
 
 		check(Model->GetSkeletalMesh());
-		USkeleton* Skeleton = Model->GetSkeletalMesh()->GetSkeleton();
+		USkeleton* Skeleton = Model->GetSkeletalMesh()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 		check(Skeleton);
 
 		// Iterate over all bones that are both in the skeleton and the animation.
@@ -1753,7 +1754,7 @@ namespace UE::MLDeformer
 			return;
 		}
 
-		USkeleton* Skeleton = Model->GetSkeletalMesh()->GetSkeleton();
+		USkeleton* Skeleton = Model->GetSkeletalMesh()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 		if (!Skeleton)
 		{
 			UE_LOGF(LogMLDeformer, Warning, "Skeletal Mesh has no skeleton.");
@@ -1795,7 +1796,7 @@ namespace UE::MLDeformer
 		TArray<FName> CurveList;
 		UMLDeformerInputInfo::BuildCurveList(Model->GetSkeletalMesh(), CurveList);
 		
-		const USkeleton* Skeleton = Model->GetSkeletalMesh()->GetSkeleton();
+		const USkeleton* Skeleton = Model->GetSkeletalMesh()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 		check(Skeleton);
 
 		TArray<FName> AnimatedCurveList;
@@ -1842,7 +1843,7 @@ namespace UE::MLDeformer
 			return;
 		}
 
-		USkeleton* Skeleton = Model->GetSkeletalMesh()->GetSkeleton();
+		USkeleton* Skeleton = Model->GetSkeletalMesh()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 		if (!Skeleton)
 		{
 			UE_LOGF(LogMLDeformer, Warning, "Skeletal Mesh has no skeleton.");
@@ -1880,7 +1881,7 @@ namespace UE::MLDeformer
 		InputInfo->SetNumBaseVertices(Model->GetNumBaseMeshVerts());
 		InputInfo->SetNumTargetVertices(Model->GetNumTargetMeshVerts());
 
-		const USkeleton* Skeleton = Model->GetSkeletalMesh() ? Model->GetSkeletalMesh()->GetSkeleton() : nullptr;
+		const USkeleton* Skeleton = Model->GetSkeletalMesh() ? Model->GetSkeletalMesh()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr;
 
 		// Handle bones.
 		if (SkeletalMesh)
@@ -2449,7 +2450,7 @@ namespace UE::MLDeformer
 	{
 		if (SkelMesh)
 		{
-			const USkeleton* Skeleton = SkelMesh->GetSkeleton();
+			const USkeleton* Skeleton = SkelMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 			if (Skeleton)
 			{
 				return Skeleton->GetNumCurveMetaData();

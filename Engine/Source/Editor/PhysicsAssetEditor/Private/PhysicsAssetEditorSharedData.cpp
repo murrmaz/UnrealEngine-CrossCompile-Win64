@@ -55,6 +55,7 @@
 #include "Exporters/Exporter.h"
 #include "Factories.h"
 #include "HAL/PlatformApplicationMisc.h"
+#include "SkeletalMeshEngineData.h"
 #include "SPrimaryButton.h"
 #include "Templates/Greater.h"
 
@@ -420,7 +421,7 @@ void FPhysicsAssetEditorSharedData::CachePreviewMesh()
 				LOCTEXT("Error_PhysicsAssetHasNoSkelMesh", "Warning: Physics Asset has no skeletal mesh assigned.\nFor now, a simple default skeletal mesh ({0}) will be used.\nYou can fix this by opening the asset and choosing another skeletal mesh from the toolbar."),
 				FText::FromString(PreviewMesh->GetFullName())));
 	}
-	else if(PreviewMesh->GetSkeleton() == nullptr)
+	else if(PreviewMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() == nullptr)
 	{
 		// Fall back in the case of a deleted skeleton
 		PreviewMesh = (USkeletalMesh*)StaticLoadObject(USkeletalMesh::StaticClass(), NULL, TEXT("/Engine/EngineMeshes/SkeletalCube.SkeletalCube"), NULL, LOAD_None, NULL);
@@ -3654,7 +3655,7 @@ void FPhysicsAssetEditorSharedData::EnableSimulation(bool bEnableSimulation)
 			// Enable the preview animation if it is compatible with the skeleton.
 			{
 				const USkeleton* AnimationSkeleton = PreviewAnimationAsset ? PreviewAnimationAsset->GetSkeleton() : nullptr;
-				const USkeleton* MeshSkeleton = EditorSkelComp->GetSkeletalMeshAsset() ? EditorSkelComp->GetSkeletalMeshAsset()->GetSkeleton() : nullptr;
+				const USkeleton* MeshSkeleton = EditorSkelComp->GetSkeletalMeshAsset() ? EditorSkelComp->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr;
 				if (AnimationSkeleton && MeshSkeleton && MeshSkeleton->IsCompatibleForEditor(AnimationSkeleton))
 				{
 					EditorSkelComp->EnablePreview(true, PreviewAnimationAsset);

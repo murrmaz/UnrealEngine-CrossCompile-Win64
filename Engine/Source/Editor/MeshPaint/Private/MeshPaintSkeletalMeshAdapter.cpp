@@ -8,6 +8,8 @@
 #include "MeshPaintHelpers.h"
 #include "MeshPaintTypes.h"
 #include "ComponentReregisterContext.h"
+#include "SkeletalMeshEngineData.h"
+#include "SkinnedMeshComponentScopes.h"
 #include "StaticMeshAttributes.h"
 #include "Rendering/SkeletalMeshRenderData.h"
 #include "Rendering/SkeletalMeshModel.h"
@@ -210,7 +212,7 @@ void FMeshPaintGeometryAdapterForSkeletalMeshes::CleanupGlobals()
 	{
 		if (Pair.Key && Pair.Value.RestoreBodySetup)
 		{
-			Pair.Key->SetBodySetup(Pair.Value.RestoreBodySetup);
+			Pair.Key->GetPartial<FSkeletalMeshEngineData>().SetBodySetup(Pair.Value.RestoreBodySetup);
 		}
 	}
 
@@ -236,13 +238,13 @@ void FMeshPaintGeometryAdapterForSkeletalMeshes::OnAdded()
 	{
 		// Remember the old body setup (this will be added as a GC reference so that it doesn't get destroyed)
 		const USkeletalMesh* ReferencedSkeletalMeshConst = ReferencedSkeletalMesh;
-		SkeletalMeshReferencers.RestoreBodySetup = ReferencedSkeletalMeshConst->GetBodySetup();
+		SkeletalMeshReferencers.RestoreBodySetup = ReferencedSkeletalMeshConst->GetPartial<FSkeletalMeshEngineData>().GetBodySetup();
 
 		if (SkeletalMeshReferencers.RestoreBodySetup)
 		{
 			// Create a new body setup from the mesh's main body setup. This has to have the skeletal mesh as its outer,
 			// otherwise the body instance will not be created correctly.
-			UBodySetup* TempBodySetupRaw = DuplicateObject<UBodySetup>(ReferencedSkeletalMeshConst->GetBodySetup(), ReferencedSkeletalMesh);
+			UBodySetup* TempBodySetupRaw = DuplicateObject<UBodySetup>(ReferencedSkeletalMeshConst->GetPartial<FSkeletalMeshEngineData>().GetBodySetup(), ReferencedSkeletalMesh);
 			TempBodySetupRaw->ClearFlags(RF_Transactional);
 
 			// Set collide all flag so that the body creates physics meshes using ALL elements from the mesh not just the collision mesh.
@@ -256,7 +258,7 @@ void FMeshPaintGeometryAdapterForSkeletalMeshes::OnAdded()
 			TempBodySetupRaw->AggGeom.ConvexElems.Empty();
 
 			// Set as new body setup
-			ReferencedSkeletalMesh->SetBodySetup(TempBodySetupRaw);
+			ReferencedSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetBodySetup(TempBodySetupRaw);
 		}
 	}
 
@@ -313,7 +315,7 @@ void FMeshPaintGeometryAdapterForSkeletalMeshes::OnRemoved()
 	{
 		if (SkeletalMeshReferencers->RestoreBodySetup != nullptr)
 		{
-			ReferencedSkeletalMesh->SetBodySetup(SkeletalMeshReferencers->RestoreBodySetup);
+			ReferencedSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetBodySetup(SkeletalMeshReferencers->RestoreBodySetup);
 		}
 		
 		verify(MeshToComponentMap.Remove(ReferencedSkeletalMesh) == 1);
@@ -466,9 +468,9 @@ void FMeshPaintGeometryAdapterForSkeletalMeshes::PreEdit()
 		BeginInitResource(&LODData->StaticVertexBuffers.ColorVertexBuffer, &UE::RenderCommandPipe::SkeletalMesh);
 	}
 	//Make sure we change the import data so the re-import do not replace the new data
-	if (ReferencedSkeletalMesh->GetAssetImportData())
+	if (ReferencedSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetAssetImportData())
 	{
-		UFbxSkeletalMeshImportData* ImportData = Cast<UFbxSkeletalMeshImportData>(ReferencedSkeletalMesh->GetAssetImportData());
+		UFbxSkeletalMeshImportData* ImportData = Cast<UFbxSkeletalMeshImportData>(ReferencedSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetAssetImportData());
 		if (ImportData && ImportData->VertexColorImportOption != EVertexColorImportOption::Ignore)
 		{
 			ImportData->SetFlags(RF_Transactional);

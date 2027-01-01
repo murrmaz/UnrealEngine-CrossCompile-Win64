@@ -406,6 +406,7 @@ namespace ConflictingKeys
 TEST_CASE_METHOD(FScopedTestTraceProvider, "Recorder - a key named like a stored one but declared otherwise is reported", "[OnlineTracing][Recorder]")
 {
 #if DO_ENSURE
+	const TestUtils::FScopedIgnoreDebugger IgnoreDebugger;
 	FOwnedSpan Span = StartSpan(OnlineTracingTestScope, "Recorder.Conflict");
 	UE_ONLINE_TRACE_SET_ATTR(Span, TestAttributes::Count, 1);
 
@@ -708,6 +709,7 @@ TEST_CASE_METHOD(FScopedTestTraceProvider, "Recorder - at most MaxStoredSpans ar
 TEST_CASE_METHOD(FScopedTestTraceProvider, "Recorder - a negative capacity is reported and taken as zero", "[OnlineTracing][Recorder]")
 {
 #if DO_ENSURE
+	const TestUtils::FScopedIgnoreDebugger IgnoreDebugger;
 	int32 NumReported = 0;
 	FEnsureScope Ensures([&NumReported](const FEnsureHandlerArgs& Args)
 	{

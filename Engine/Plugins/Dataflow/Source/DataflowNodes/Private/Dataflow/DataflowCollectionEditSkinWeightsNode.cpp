@@ -13,7 +13,6 @@
 #include "SkeletalMeshAttributes.h"
 #include "DynamicMesh/DynamicMesh3.h"
 #include "GeometryCollection/Facades/CollectionRenderingFacade.h"
-#include "Rendering/SkeletalMeshModel.h"
 #include "Engine/SkeletalMesh.h"
 #include "Animation/Skeleton.h"
 #include "Components/DynamicMeshComponent.h"

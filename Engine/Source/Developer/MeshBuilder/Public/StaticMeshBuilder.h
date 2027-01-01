@@ -21,10 +21,10 @@ struct FMeshBuildSettings;
 class FStaticMeshBuilder : public FMeshBuilder
 {
 public:
-	UE_API FStaticMeshBuilder();
+	FStaticMeshBuilder();
 	virtual ~FStaticMeshBuilder() = default;
 
-	UE_API virtual bool Build(FStaticMeshRenderData& OutRenderData, const FStaticMeshBuildParameters& BuildParameters) override;
+	virtual bool Build(FStaticMeshRenderData& OutRenderData, const FStaticMeshBuildParameters& BuildParameters) override;
 
 	//No support for skeletal mesh build in this class
 	virtual bool Build(FSkeletalMeshRenderData& OutRenderData, const struct FSkeletalMeshBuildParameters& SkeletalMeshBuildParameters) override
@@ -34,25 +34,17 @@ public:
 		return false;
 	}
 
-	UE_API virtual bool BuildMeshVertexPositions(
+	virtual bool BuildMeshVertexPositions(
 		UStaticMesh* StaticMesh,
 		TArray<uint32>& Indices,
 		TArray<FVector3f>& Vertices,
 		FStaticMeshSectionArray& Sections) override;
-
-private:
-
-	UE_API void OnBuildRenderMeshStart(class UStaticMesh* StaticMesh, const bool bInvalidateLighting);
-	UE_API void OnBuildRenderMeshFinish(class UStaticMesh* StaticMesh, const bool bRebuildBoundsAndCollision);
-
-	/** Used to refresh all components in the scene that may be using a mesh we're editing */
-	TSharedPtr<class FStaticMeshComponentRecreateRenderStateContext> RecreateRenderStateContext;
 };
 
 namespace UE::Private::StaticMeshBuilder
 {
 
-	MESHBUILDER_API void BuildVertexBuffer(
+	UE_API void BuildVertexBuffer(
 		const UStaticMesh* StaticMesh,
 		const FMeshDescription& MeshDescription,
 		const FMeshBuildSettings& BuildSettings,
@@ -67,7 +59,7 @@ namespace UE::Private::StaticMeshBuilder
 		bool bNeedWedgeMap
 	);
 
-	MESHBUILDER_API void BuildCombinedSectionIndices(
+	UE_API void BuildCombinedSectionIndices(
 		const TArray<TArray<uint32>>& PerSectionIndices,
 		FStaticMeshSectionArray& SectionsOut,
 		TArray<uint32>& CombinedIndicesOut,

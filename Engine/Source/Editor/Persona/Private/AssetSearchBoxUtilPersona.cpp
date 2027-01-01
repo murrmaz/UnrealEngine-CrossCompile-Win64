@@ -6,6 +6,7 @@
 #include "Animation/Skeleton.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/SkeletalMeshSocket.h"
+#include "SkeletalMeshEngineData.h"
 #include "Editor.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "Animation/AnimSequence.h"
@@ -42,12 +43,12 @@ void SAssetSearchBoxForBones::Construct( const FArguments& InArgs, const class U
 	{
 		if( InArgs._IncludeSocketsForSuggestions.Get() )
 		{
-			for( auto SocketIt=const_cast<USkeletalMesh*>(SkeletalMesh)->GetMeshOnlySocketList().CreateConstIterator(); SocketIt; ++SocketIt )
+			for( auto SocketIt=const_cast<USkeletalMesh*>(SkeletalMesh)->GetPartial<FSkeletalMeshEngineData>().GetMeshOnlySocketList().CreateConstIterator(); SocketIt; ++SocketIt )
 			{
 				PossibleSuggestions.Add(FAssetSearchBoxSuggestion::MakeSimpleSuggestion((*SocketIt)->SocketName.ToString()));
 			}
 		}
-		Skeleton = SkeletalMesh->GetSkeleton();
+		Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	}
 	else
 	{

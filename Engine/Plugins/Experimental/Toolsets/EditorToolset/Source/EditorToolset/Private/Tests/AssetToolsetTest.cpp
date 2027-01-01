@@ -26,6 +26,7 @@
 #include "Misc/ScopeExit.h"
 #include "ISourceControlModule.h"
 #include "Subsystems/EditorAssetSubsystem.h"
+#include "Tests/ScopedFakePackageSave.h"
 #include "ToolsetRegistry/Tests/TestAssetSandbox.h"
 #include "ToolsetRegistry/AssetHelpers.h"
 #include "ToolsetRegistry/ToolCallExceptionHandler.h"
@@ -1417,6 +1418,20 @@ void FAssetToolsetSpec::Define()
 			TestEqual(TEXT("generated class"), UAssetToolset::GetAssetClass(Path), FString(TEXT("TestBP_C")));
 		});
 
+		It(TEXT("reads the registry while a package is saving"), [this]()
+		{
+			const FString Folder = Sandbox->UniqueSubfolder(TEXT("ClassSaving"));
+			Sandbox->CreateSavedAssetIn(Folder, TEXT("Solo"));
+			Sandbox->CreateAssetIn(Folder / TEXT("Nested/"), TEXT("NeverSaved"));
+			const FString Path = Folder / TEXT("Solo");
+			const TMap<FString, FString> Tags = UAssetToolset::GetAssetTags(Path);
+			const TArray<FString> Folders = UAssetToolset::ListFolders(Folder, /*bRecursive=*/true);
+			UE::Automation::FScopedFakePackageSave Save;
+			TestEqual(TEXT("class"), UAssetToolset::GetAssetClass(Path), FString(TEXT("AssetToolsetTestAsset")));
+			TestTrue(TEXT("same tags"), UAssetToolset::GetAssetTags(Path).OrderIndependentCompareEqual(Tags));
+			TestEqual(TEXT("same folders"), UAssetToolset::ListFolders(Folder, /*bRecursive=*/true), Folders);
+		});
+
 		It(TEXT("raises for a non-existent asset"), [this]()
 		{
 			const FString Error = CaptureError([&]()
@@ -1454,6 +1469,18 @@ void FAssetToolsetSpec::Define()
 				UAssetToolset::LoadAsset(Folder);
 			});
 			TestFalse(TEXT("rejected"), Error.IsEmpty());
+		});
+
+		It(TEXT("LoadAsset raises while a package is saving"), [this]()
+		{
+			const FString Folder = Sandbox->UniqueSubfolder(TEXT("LoadSaving"));
+			Sandbox->CreateSavedAssetIn(Folder, TEXT("Solo"));
+			UE::Automation::FScopedFakePackageSave Save;
+			const FString Error = CaptureError([&]()
+			{
+				UAssetToolset::LoadAsset(Folder / TEXT("Solo"));
+			});
+			TestTrue(TEXT("retryable error"), Error.Contains(TEXT("while a package is saving")));
 		});
 
 		It(TEXT("LoadAsset raises rather than crashing when the object name doesn't match the package's actual asset"), [this]()

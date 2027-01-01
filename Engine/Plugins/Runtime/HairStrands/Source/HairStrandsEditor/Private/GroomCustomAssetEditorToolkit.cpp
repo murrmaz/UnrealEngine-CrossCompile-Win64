@@ -30,6 +30,7 @@
 
 #include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMesh.h"
+#include "SkeletalMeshEngineData.h"
 
 #define GROOMEDITOR_ENABLE_COMPONENT_PANEL 0
 #define LOCTEXT_NAMESPACE "GroomCustomAssetEditor"
@@ -185,7 +186,7 @@ bool FGroomCustomAssetEditorToolkit::OnShouldFilterAnimAsset(const FAssetData& A
 	// Check the compatible skeletons.
 	if (PreviewSkeletalMeshComponent != nullptr && PreviewSkeletalMeshComponent->GetSkeletalMeshAsset() != nullptr)
 	{
-		USkeleton* Skeleton = PreviewSkeletalMeshComponent->GetSkeletalMeshAsset()->GetSkeleton();
+		USkeleton* Skeleton = PreviewSkeletalMeshComponent->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 		if (Skeleton && Skeleton->IsCompatibleForEditor(AssetData))
 		{
 			return false;
@@ -434,7 +435,7 @@ static UAnimationAsset* GetFirstCompatibleAnimAsset(const USkeletalMeshComponent
 		return nullptr;
 	}
 
-	USkeleton* InSkeleton = InComponent->GetSkeletalMeshAsset()->GetSkeleton();
+	USkeleton* InSkeleton = InComponent->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	if (!InSkeleton)
 	{
 		return nullptr;

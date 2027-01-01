@@ -8,6 +8,8 @@
 
 #include "AssetRegistry/AssetData.h"
 #include "Materials/MaterialFunction.h"
+#include "Materials/MaterialFunctionInstance.h"
+#include "Materials/MaterialFunctionInterfaceEditorFunctions.h"
 #include "Materials/MaterialFunctionMaterialLayer.h"
 #include "Materials/MaterialFunctionMaterialLayerBlend.h"
 #include "TestHarness.h"
@@ -56,15 +58,39 @@ TEST_CASE("RenderAssets::MaterialFunction::A function without Engine", "[RenderA
 		Function->Modify();
 
 		CHECK(Function->GetExpressions().IsEmpty());
-		CHECK_FALSE(Function->IsDependent(nullptr));
-		CHECK(Function->IsDependent(Function));
-		CHECK_FALSE(Function->IsDependent(Layer.Get()));
-
-		TArray<UMaterialFunctionInterface*> Dependents;
-		Function->GetDependentFunctions(Dependents);
-		CHECK(Dependents.IsEmpty());
+		FMaterialFunctionInterfaceEditorFunctions& EditorFunctions = Function->GetPartial<FMaterialFunctionInterfaceEditorFunctions>();
+		CHECK_FALSE(EditorFunctions.IsDependent(nullptr));
+		CHECK(EditorFunctions.IsDependent(Function));
+		CHECK_FALSE(EditorFunctions.IsDependent(Layer.Get()));
 
 		CHECK(Function->LibraryCategoriesText.Num() == 1);
+	}
+
+	SECTION("A function instance depends on its parents")
+	{
+		TStrongObjectPtr<UMaterialFunctionInstance> Parent(NewObject<UMaterialFunctionInstance>(GetTransientPackage(), NAME_None, RF_Transient));
+		TStrongObjectPtr<UMaterialFunctionInstance> Child(NewObject<UMaterialFunctionInstance>(GetTransientPackage(), NAME_None, RF_Transient));
+		Parent->Parent = Function;
+		Child->Parent = Parent.Get();
+
+		TArray<UMaterialFunctionInterface*> Visited;
+		FMaterialFunctionInterfaceEditorFunctions& ChildEditorFunctions = Child->GetPartial<FMaterialFunctionInterfaceEditorFunctions>();
+		CHECK(ChildEditorFunctions.IterateDependentFunctions([&Visited](UMaterialFunctionInterface* Dependency) { Visited.Add(Dependency); return true; }));
+		REQUIRE(Visited.Num() == 2);
+		CHECK(Visited[0] == Function);
+		CHECK(Visited[1] == Parent.Get());
+
+		Visited.Reset();
+		CHECK_FALSE(ChildEditorFunctions.IterateDependentFunctions([&Visited](UMaterialFunctionInterface* Dependency) { Visited.Add(Dependency); return false; }));
+		CHECK(Visited.Num() == 1);
+
+		// An instance answers for the function its parents lead to, so instances themselves do not count
+		CHECK(ChildEditorFunctions.IsDependent(Function));
+		CHECK_FALSE(ChildEditorFunctions.IsDependent(Parent.Get()));
+		CHECK_FALSE(ChildEditorFunctions.IsDependent(Child.Get()));
+		CHECK_FALSE(ChildEditorFunctions.IsDependent(Layer.Get()));
+		Child->Parent = nullptr;
+		CHECK_FALSE(ChildEditorFunctions.IsDependent(Child.Get()));
 	}
 
 	SECTION("The legacy description moves to the localized description on load")
@@ -86,12 +112,13 @@ TEST_CASE("RenderAssets::MaterialFunction::A function without Engine", "[RenderA
 	SECTION("Editor queries answer as an empty graph")
 	{
 		CHECK(Function->GetDescriptionText().IsEmpty());
-		CHECK(Function->IterateDependentFunctions([](UMaterialFunctionInterface*) { return false; }));
-		CHECK_FALSE(Function->HasFlippedCoordinates());
+		FMaterialFunctionInterfaceEditorFunctions& EditorFunctions = Function->GetPartial<FMaterialFunctionInterfaceEditorFunctions>();
+		CHECK(EditorFunctions.IterateDependentFunctions([](UMaterialFunctionInterface*) { return false; }));
+		CHECK_FALSE(EditorFunctions.HasFlippedCoordinates());
 		CHECK(Function->GetPreviewMaterial() == nullptr);
 
 		Function->CombinedInputTypes = 1;
-		Function->UpdateInputOutputTypes();
+		EditorFunctions.UpdateInputOutputTypes();
 		CHECK(Function->CombinedInputTypes == 1);
 	}
 #endif // WITH_EDITOR

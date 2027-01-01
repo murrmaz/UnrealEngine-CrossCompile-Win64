@@ -52,6 +52,7 @@
 #include "MovieSceneTranslatorEDL.h"
 #include "SequencerScriptingAccess.h"
 #include "SequencerScriptingRange.h"
+#include "SkeletalMeshEngineData.h"
 #include "Tracks/MovieSceneCinematicShotTrack.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(SequencerTools)
@@ -811,10 +812,10 @@ bool USequencerToolsFunctionLibrary::ExportAnimSequenceWaitForDelegate(UWorld* W
 
 		bool bExported = false;
 		USkeletalMeshComponent* SkeletalMeshComp = GetSkelMeshComponent(Player, Binding);
-		const bool bHasSkeleton = SkeletalMeshComp && SkeletalMeshComp->GetSkeletalMeshAsset() && SkeletalMeshComp->GetSkeletalMeshAsset()->GetSkeleton();
+		const bool bHasSkeleton = SkeletalMeshComp && SkeletalMeshComp->GetSkeletalMeshAsset() && SkeletalMeshComp->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 		if (bHasSkeleton)
 		{
-			AnimSequence->SetSkeleton(SkeletalMeshComp->GetSkeletalMeshAsset()->GetSkeleton());
+			AnimSequence->SetSkeleton(SkeletalMeshComp->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton());
 			FAnimExportSequenceParameters AESQ;
 			AESQ.Player = Player;
 			AESQ.RootToLocalTransform = RootToLocalTransform;

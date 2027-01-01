@@ -5,10 +5,12 @@
 
 #include "AnimationGhostingSubsystem.h"
 #include "BaseBehaviors/SingleClickBehavior.h"
+#include "SequencerAnimEditPivotTool.h"
 #include "BaseBehaviors/SingleKeyCaptureBehavior.h"
 #include "BaseGizmos/CombinedTransformGizmo.h"
 #include "BaseGizmos/TransformProxy.h"
 #include "BaseSequencerAnimTool.h"
+#include "Containers/ArrayView.h"
 #include "ControlRig.h"
 #include "CoreGlobals.h"
 #include "EditMode/ControlRigEditMode.h"
@@ -18,20 +20,17 @@
 #include "EditorModeManager.h"
 #include "EngineUtils.h"
 #include "Framework/Application/SlateApplication.h"
+#include "Framework/Commands/UICommandList.h"
 #include "Ghosts/SequencerGhostManager.h"
-#include "Ghosts/SequencerGhostOptions.h"
 #include "HitProxies.h"
 #include "ISequencer.h"
 #include "InputRouter.h"
 #include "InteractiveGizmoManager.h"
 #include "InteractiveToolManager.h"
 #include "MVVM/Selection/Selection.h"
+#include "MotionTrailInteraction.h"
 #include "MVVM/ViewModels/SequencerEditorViewModel.h"
-#include "Misc/Change.h"
-#include "Misc/ITransaction.h"
-#include "Modules/ModuleManager.h"
 #include "ScopedTransaction.h"
-#include "SequencerAnimToolsModule.h"
 #include "Templates/Tuple.h"
 #include "Tools/EdModeInteractiveToolsContext.h"
 #include "UnrealClient.h"
@@ -54,9 +53,6 @@ const TCHAR* GizmoInstanceIdentifier = TEXT("SequencerGhostTransformGizmo");
 // Ticks the hover is tested again after it changes, while the ghosts it changed are drawn.
 constexpr int32 HoverRetestTickCount = 3;
 
-// Ticks after an undo or redo before the ghost selection is applied to the controls again.
-constexpr int32 UndoReselectTickCount = 2;
-
 // Control rigs active in the Control Rig edit mode.
 TArray<UControlRig*> GetEditModeControlRigs()
 {
@@ -67,53 +63,25 @@ TArray<UControlRig*> GetEditModeControlRigs()
 	return TArray<UControlRig*>();
 }
 
-// Undo record of a ghost selection change: the selected ghosts before and after it.
-class FGhostSelectionChange : public FCommandChange
-{
-public:
-	FGhostSelectionChange(TArray<FGhostSelectionEntry> InSelectionBefore, TArray<FGhostSelectionEntry> InSelectionAfter)
-		: SelectionBefore(MoveTemp(InSelectionBefore))
-		, SelectionAfter(MoveTemp(InSelectionAfter))
-	{
-	}
-
-	virtual void Apply(UObject* Object) override
-	{
-		Restore(SelectionAfter);
-	}
-
-	virtual void Revert(UObject* Object) override
-	{
-		Restore(SelectionBefore);
-	}
-
-	virtual FString ToString() const override
-	{
-		return TEXT("Ghost Selection Change");
-	}
-
-private:
-	static void Restore(TConstArrayView<FGhostSelectionEntry> Selection)
-	{
-		const FSequencerAnimToolsModule* Module = FModuleManager::GetModulePtr<FSequencerAnimToolsModule>("SequencerAnimTools");
-		const FSequencerGhostManager* GhostManager = Module ? Module->GetGhostManager() : nullptr;
-		if (USequencerGhostInteraction* Interaction = GhostManager ? GhostManager->GetInteraction() : nullptr)
-		{
-			Interaction->RestoreSelection(Selection);
-		}
-	}
-
-	TArray<FGhostSelectionEntry> SelectionBefore;
-	TArray<FGhostSelectionEntry> SelectionAfter;
-};
-
 } // namespace UE::SequencerAnimTools::GhostInteractionPrivate
+
+void USequencerGhostSelectionProxy::PostEditUndo()
+{
+	Super::PostEditUndo();
+
+	if (USequencerGhostInteraction* Interaction = GetTypedOuter<USequencerGhostInteraction>())
+	{
+		Interaction->MarkSelectionRestorePending();
+	}
+}
 
 void USequencerGhostInteraction::Initialize(UE::SequencerAnimTools::FSequencerGhostManager* InManager)
 {
 	using namespace UE::SequencerAnimTools::GhostInteractionPrivate;
 
 	Manager = InManager;
+
+	SelectionProxy = NewObject<USequencerGhostSelectionProxy>(this, NAME_None, RF_Transactional);
 
 	BehaviorSet = NewObject<UInputBehaviorSet>(this);
 
@@ -122,6 +90,8 @@ void USequencerGhostInteraction::Initialize(UE::SequencerAnimTools::FSequencerGh
 	ClickBehavior->Initialize(this);
 	ClickBehavior->Modifiers.RegisterModifier(ShiftModifierId, FInputDeviceState::IsShiftKeyDown);
 	ClickBehavior->Modifiers.RegisterModifier(CtrlModifierId, FInputDeviceState::IsCtrlKeyDown);
+	// A click on a ghost is taken before a tool's click.
+	ClickBehavior->SetDefaultPriority(FInputCapturePriority(FInputCapturePriority::DEFAULT_TOOL_PRIORITY - 1));
 	BehaviorSet->Add(ClickBehavior, this);
 
 	// Escape clears the ghost selection; only captured while ghosts are selected.
@@ -133,45 +103,36 @@ void USequencerGhostInteraction::Initialize(UE::SequencerAnimTools::FSequencerGh
 	};
 	BehaviorSet->Add(EscapeBehavior, this);
 
+	SelectionTimesChangedHandle = UE::ControlRigEditor::FControlRigSelectionTimes::Get().OnChanged().AddWeakLambda(this, [this](const UControlRig*, FName)
+	{
+		bSelectionDirty = true;
+	});
+
+	// The trail Frame Selection command frames the selected ghosts.
+	CommandBindings = MakeShared<FUICommandList>();
+	CommandBindings->MapAction(
+		FMotionTrailCommands::Get().FrameSelection,
+		FExecuteAction::CreateUObject(this, &USequencerGhostInteraction::FrameSelection),
+		FCanExecuteAction::CreateUObject(this, &USequencerGhostInteraction::HasSelectedGhosts));
+
 	if (UEditorInteractiveToolsContext* Context = GLevelEditorModeTools().GetInteractiveToolsContext())
 	{
 		ToolsContext = Context;
 		Context->InputRouter->RegisterSource(this);
 	}
-
-	PostUndoRedoHandle = FEditorDelegates::PostUndoRedo.AddUObject(this, &USequencerGhostInteraction::OnPostUndoRedo);
-}
-
-void USequencerGhostInteraction::OnPostUndoRedo(TConstArrayView<UObject*> InRestoredObjects)
-{
-	using namespace UE::SequencerAnimTools::GhostInteractionPrivate;
-
-	if (SelectedGhosts.Num() > 0 || PendingUndoSelection.IsSet())
-	{
-		UndoReselectTicks = UndoReselectTickCount;
-	}
-}
-
-void USequencerGhostInteraction::RestoreSelection(TConstArrayView<UE::SequencerAnimTools::FGhostSelectionEntry> InSelection)
-{
-	using namespace UE::SequencerAnimTools;
-	using namespace UE::SequencerAnimTools::GhostInteractionPrivate;
-
-	PendingUndoSelection = TArray<FGhostSelectionEntry>(InSelection);
-	UndoReselectTicks = UndoReselectTickCount;
 }
 
 void USequencerGhostInteraction::Shutdown()
 {
-	FEditorDelegates::PostUndoRedo.Remove(PostUndoRedoHandle);
-	PostUndoRedoHandle.Reset();
-	UndoReselectTicks = 0;
-	PendingUndoSelection.Reset();
-
+	UE::ControlRigEditor::FControlRigSelectionTimes::Get().OnChanged().Remove(SelectionTimesChangedHandle);
+	SelectionTimesChangedHandle.Reset();
 	ClearSelection();
 	HoveredGhost.Reset();
 	DragTransaction.Reset();
 	bDragging = false;
+	bSelectionDirty = false;
+	bSelectionRestorePending = false;
+	CommandBindings.Reset();
 
 	if (UEditorInteractiveToolsContext* Context = ToolsContext.Get())
 	{
@@ -199,6 +160,12 @@ void USequencerGhostInteraction::Tick()
 		return;
 	}
 
+	// A click that grabbed the Edit Pivot gizmo does not clear the selection.
+	if (USequencerPivotTool::IsDragging())
+	{
+		bPendingClearSelection = false;
+	}
+
 	UpdateHover();
 
 	if (bPendingClearSelection)
@@ -211,57 +178,65 @@ void USequencerGhostInteraction::Tick()
 		SetGizmoVisible(false);
 	}
 
-	if (UndoReselectTicks > 0)
+	if (bSelectionRestorePending)
 	{
-		// After an undo or redo the selection is the one its record holds, or else the selected ghosts stay selected.
-		if (--UndoReselectTicks == 0)
+		// Selects the ghosts an undo or redo restored, after the trackers refreshed their items.
+		bSelectionRestorePending = false;
+		if (SelectionProxy)
 		{
-			if (PendingUndoSelection.IsSet())
-			{
-				const TSet<FGhostKey> RestoredGhosts = ResolveSelectionEntries(PendingUndoSelection.GetValue());
-				PendingUndoSelection.Reset();
-				SetSelection(RestoredGhosts, /*bKeepLiveSelection*/ true, EGhostSelectionMode::AfterUndo);
-			}
-			else
-			{
-				SetSelection(TSet<FGhostKey>(SelectedGhosts), /*bKeepLiveSelection*/ true);
-			}
-			if (SelectedGhosts.Num() == 0)
-			{
-				SetGizmoVisible(false);
-			}
+			const TArray<FSequencerGhostSelectionEntry> RestoredEntries = SelectionProxy->Selection;
+			SetSelection(ResolveSelectionEntries(RestoredEntries), /*bKeepLiveSelection*/ true, EGhostSelectionMode::AfterUndo);
+			bSelectionDirty = true;
+		}
+		if (SelectedGhosts.Num() == 0)
+		{
+			SetGizmoVisible(false);
 		}
 	}
-	else if (SelectedGhosts.Num() > 0)
-	{
-		// Drop ghosts that no longer take clicks, and ghosts whose controls are no longer selected at their frames.
-		const UE::ControlRigEditor::FControlRigSelectionTimes& SelectionTimes = UE::ControlRigEditor::FControlRigSelectionTimes::Get();
-		TSet<FGhostKey> ValidGhosts;
-		for (const FGhostKey& Ghost : SelectedGhosts)
-		{
-			const FSequencerGhostTracker* Tracker = Manager ? Manager->FindTrackerForItem(Ghost.ItemGuid) : nullptr;
-			const UControlRig* ControlRig = Tracker ? Tracker->GetControlItemRig(Ghost.ItemGuid) : nullptr;
-			const FName ControlName = Tracker ? Tracker->GetControlItemName(Ghost.ItemGuid) : FName();
-			const bool bSelectable = Tracker && Tracker->IsGhostSelectable(Ghost);
-			const bool bSelectedAtFrame = ControlRig && ControlRig->IsControlSelected(ControlName) && SelectionTimes.GetTimes(ControlRig, ControlName).Contains(Ghost.Frame);
-			if (bSelectable && bSelectedAtFrame)
-			{
-				ValidGhosts.Add(Ghost);
-			}
-			else
-			{
-				UE_LOGF(LogSequencerGhostInteraction, Verbose, "Dropped ghost %ls frame %d: selectable %d, selected at frame %d",
-					*ControlName.ToString(), Ghost.Frame.Value, bSelectable ? 1 : 0, bSelectedAtFrame ? 1 : 0);
-			}
-		}
 
-		if (ValidGhosts.Num() != SelectedGhosts.Num())
-		{
-			SetSelection(ValidGhosts, /*bKeepLiveSelection*/ true);
-		}
+	if (bSelectionDirty)
+	{
+		bSelectionDirty = false;
+		ValidateSelection();
 	}
 
 	UpdateGizmo();
+}
+
+void USequencerGhostInteraction::ValidateSelection()
+{
+	using namespace UE::SequencerAnimTools;
+
+	if (SelectedGhosts.Num() == 0)
+	{
+		return;
+	}
+
+	const UE::ControlRigEditor::FControlRigSelectionTimes& SelectionTimes = UE::ControlRigEditor::FControlRigSelectionTimes::Get();
+	TSet<FGhostKey> ValidGhosts;
+	for (const FGhostKey& Ghost : SelectedGhosts)
+	{
+		const FSequencerGhostTracker* Tracker = Manager ? Manager->FindTrackerForItem(Ghost.ItemGuid) : nullptr;
+		const UControlRig* ControlRig = Tracker ? Tracker->GetControlItemRig(Ghost.ItemGuid) : nullptr;
+		const FName ControlName = Tracker ? Tracker->GetControlItemName(Ghost.ItemGuid) : FName();
+		const bool bSelectable = Tracker && Tracker->IsGhostSelectable(Ghost);
+		const bool bControlSelected = ControlRig && ControlRig->IsControlSelected(ControlName);
+		const bool bSelectedAtFrame = bControlSelected && SelectionTimes.GetTimes(ControlRig, ControlName).Contains(Ghost.Frame);
+		if (bSelectable && bSelectedAtFrame)
+		{
+			ValidGhosts.Add(Ghost);
+		}
+		else
+		{
+			UE_LOGF(LogSequencerGhostInteraction, Verbose, "Dropped ghost %ls frame %d: selectable %d, control selected %d, selected at frame %d",
+				*ControlName.ToString(), Ghost.Frame.Value, bSelectable ? 1 : 0, bControlSelected ? 1 : 0, bSelectedAtFrame ? 1 : 0);
+		}
+	}
+
+	if (ValidGhosts.Num() != SelectedGhosts.Num())
+	{
+		SetSelection(ValidGhosts, /*bKeepLiveSelection*/ true);
+	}
 }
 
 void USequencerGhostInteraction::UpdateHover()
@@ -331,6 +306,36 @@ void USequencerGhostInteraction::SetHoveredGhost(const TOptional<UE::SequencerAn
 	}
 }
 
+bool USequencerGhostInteraction::ProcessCommandBindings(const FKey Key, const bool bRepeat) const
+{
+	const bool bRan = CommandBindings.IsValid() && CommandBindings->ProcessCommandBindings(Key, FSlateApplication::Get().GetModifierKeys(), bRepeat);
+	UE_LOGF(LogSequencerGhostInteraction, Verbose, "Key %ls: ghost command ran %d", *Key.ToString(), bRan ? 1 : 0);
+	return bRan;
+}
+
+void USequencerGhostInteraction::FrameSelection()
+{
+	using namespace UE::SequencerAnimTools;
+
+	FBox Bounds(ForceInit);
+	if (Manager)
+	{
+		for (const FGhostKey& Ghost : SelectedGhosts)
+		{
+			if (const FSequencerGhostTracker* Tracker = Manager->FindTrackerForItem(Ghost.ItemGuid))
+			{
+				Tracker->GetGhostBounds(Ghost, Bounds);
+			}
+		}
+	}
+	UE_LOGF(LogSequencerGhostInteraction, Verbose, "Frame selection: %d ghosts, bounds valid %d, center %ls",
+		SelectedGhosts.Num(), Bounds.IsValid ? 1 : 0, *Bounds.GetCenter().ToString());
+	if (Bounds.IsValid && GEditor)
+	{
+		GEditor->MoveViewportCamerasToBox(Bounds, /*bActiveViewportOnly*/ true);
+	}
+}
+
 void USequencerGhostInteraction::ClearSelection()
 {
 	if (SelectedGhosts.Num() > 0)
@@ -343,7 +348,6 @@ void USequencerGhostInteraction::ClearSelection()
 void USequencerGhostInteraction::SelectWithUndo(const TSet<UE::SequencerAnimTools::FGhostKey>& InSelection, bool bKeepLiveSelection)
 {
 	using namespace UE::SequencerAnimTools;
-	using namespace UE::SequencerAnimTools::GhostInteractionPrivate;
 
 	// A selection that changes nothing is not recorded.
 	if (bKeepLiveSelection && InSelection.Num() == SelectedGhosts.Num() && InSelection.Includes(SelectedGhosts))
@@ -351,29 +355,27 @@ void USequencerGhostInteraction::SelectWithUndo(const TSet<UE::SequencerAnimTool
 		return;
 	}
 
-	PendingUndoSelection.Reset();
-	UndoReselectTicks = 0;
+	bSelectionRestorePending = false;
 
 	const FScopedTransaction Transaction(LOCTEXT("SelectControlGhost", "Select Control Ghost"), !GIsTransacting);
-	TArray<FGhostSelectionEntry> SelectionBefore = MakeSelectionEntries();
-	SetSelection(InSelection, bKeepLiveSelection, EGhostSelectionMode::RecordUndo);
-	if (GUndo)
+	if (SelectionProxy)
 	{
-		GUndo->StoreUndo(USequencerGhostToolOptions::GetGhostOptions(),
-			MakeUnique<FGhostSelectionChange>(MoveTemp(SelectionBefore), MakeSelectionEntries()));
+		SelectionProxy->Modify();
 	}
+	SetSelection(InSelection, bKeepLiveSelection, EGhostSelectionMode::RecordUndo);
 }
 
-TArray<UE::SequencerAnimTools::FGhostSelectionEntry> USequencerGhostInteraction::MakeSelectionEntries() const
+TArray<FSequencerGhostSelectionEntry> USequencerGhostInteraction::MakeSelectionEntries() const
 {
 	using namespace UE::SequencerAnimTools;
 
-	TArray<FGhostSelectionEntry> Entries;
+	TArray<FSequencerGhostSelectionEntry> Entries;
 	Entries.Reserve(SelectedGhosts.Num());
 	for (const FGhostKey& Ghost : SelectedGhosts)
 	{
-		FGhostSelectionEntry& Entry = Entries.AddDefaulted_GetRef();
-		Entry.Ghost = Ghost;
+		FSequencerGhostSelectionEntry& Entry = Entries.AddDefaulted_GetRef();
+		Entry.ItemGuid = Ghost.ItemGuid;
+		Entry.Frame = Ghost.Frame;
 		if (const FSequencerGhostTracker* Tracker = Manager ? Manager->FindTrackerForItem(Ghost.ItemGuid) : nullptr)
 		{
 			Entry.ControlRig = Tracker->GetControlItemRig(Ghost.ItemGuid);
@@ -383,7 +385,7 @@ TArray<UE::SequencerAnimTools::FGhostSelectionEntry> USequencerGhostInteraction:
 	return Entries;
 }
 
-TSet<UE::SequencerAnimTools::FGhostKey> USequencerGhostInteraction::ResolveSelectionEntries(TConstArrayView<UE::SequencerAnimTools::FGhostSelectionEntry> Entries) const
+TSet<UE::SequencerAnimTools::FGhostKey> USequencerGhostInteraction::ResolveSelectionEntries(TConstArrayView<FSequencerGhostSelectionEntry> Entries) const
 {
 	using namespace UE::SequencerAnimTools;
 
@@ -393,20 +395,20 @@ TSet<UE::SequencerAnimTools::FGhostKey> USequencerGhostInteraction::ResolveSelec
 		return Ghosts;
 	}
 
-	for (const FGhostSelectionEntry& Entry : Entries)
+	for (const FSequencerGhostSelectionEntry& Entry : Entries)
 	{
 		// The entry's item when it is still a tracked control item, else the item now tracked for its control.
-		const FSequencerGhostTracker* Tracker = Manager->FindTrackerForItem(Entry.Ghost.ItemGuid);
-		if (Tracker && Tracker->GetControlItemRig(Entry.Ghost.ItemGuid))
+		const FSequencerGhostTracker* Tracker = Manager->FindTrackerForItem(Entry.ItemGuid);
+		if (Tracker && Tracker->GetControlItemRig(Entry.ItemGuid))
 		{
-			Ghosts.Add(Entry.Ghost);
+			Ghosts.Add(FGhostKey{ Entry.ItemGuid, Entry.Frame });
 		}
 		else if (const UControlRig* ControlRig = Entry.ControlRig.Get())
 		{
 			const FGuid ItemGuid = Manager->FindControlItem(ControlRig, Entry.ControlName);
 			if (ItemGuid.IsValid())
 			{
-				Ghosts.Add(FGhostKey{ ItemGuid, Entry.Ghost.Frame });
+				Ghosts.Add(FGhostKey{ ItemGuid, Entry.Frame });
 			}
 		}
 	}
@@ -420,6 +422,10 @@ void USequencerGhostInteraction::SetSelection(const TSet<UE::SequencerAnimTools:
 	using namespace UE::SequencerAnimTools::GhostInteractionPrivate;
 
 	const bool bSetupUndo = Mode == EGhostSelectionMode::RecordUndo;
+
+	// The Edit Pivot tool stays on through the control selection changes below.
+	const FPivotToolSelectionScope PivotToolScope;
+
 	SelectedGhosts = InSelection;
 
 	// The frames each ghosted control is selected at.
@@ -494,6 +500,11 @@ void USequencerGhostInteraction::SetSelection(const TSet<UE::SequencerAnimTools:
 			ControlRig->SelectControl(ControlName, true, bSetupUndo);
 		}
 		TimedControls.Emplace(ControlRig, ControlName);
+	}
+
+	if (SelectionProxy)
+	{
+		SelectionProxy->Selection = MakeSelectionEntries();
 	}
 	UpdateGizmo();
 }
@@ -706,7 +717,8 @@ void USequencerGhostInteraction::UpdateGizmo()
 		}
 	}
 
-	if (!bHasTransform)
+	// The Edit Pivot tool's gizmo moves the selected ghosts while that tool is on.
+	if (!bHasTransform || USequencerPivotTool::IsActive())
 	{
 		SetGizmoVisible(false);
 		return;

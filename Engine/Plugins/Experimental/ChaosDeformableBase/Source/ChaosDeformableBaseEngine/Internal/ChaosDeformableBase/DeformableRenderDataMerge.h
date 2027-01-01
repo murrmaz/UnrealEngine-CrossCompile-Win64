@@ -139,7 +139,7 @@ namespace UE::Chaos::DeformableAssetBase
 		if (MergeLODRenderData(MakeConstLODRenderDataRef(LODRenderData), AssetGuids, PieceIndexOffset, MaterialOffset, ReferenceSkeleton, BoneMap, MakeLODRenderDataRef(OutLODRenderData)))
 		{
 			OutLODRenderData.HalfEdgeBuffer.CleanUp();
-			OutLODRenderData.HalfEdgeBuffer.Init(OutLODRenderData);
+			OutLODRenderData.HalfEdgeBuffer.Init(*OutLODRenderData.MultiSizeIndexContainer.GetIndexBuffer(), OutLODRenderData.StaticVertexBuffers.PositionVertexBuffer);
 		}
 	}
 

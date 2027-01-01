@@ -12,6 +12,7 @@
 #include "GameFramework/Actor.h"
 #include "Misc/PackageName.h"
 #include "PreviewScene.h"
+#include "SkeletalMeshEngineData.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(DataflowContent)
 
@@ -488,12 +489,12 @@ void UDataflowSkeletalContent::SetActorProperties(TObjectPtr<AActor>& PreviewAct
 #if WITH_EDITOR
 bool UDataflowSkeletalContent::ShouldFilterAnimation(const FAssetData& AssetData) const
 {
-	if (!SkeletalMesh || !SkeletalMesh->GetSkeleton() || !bListCompatibleAnimationsOnly)
+	if (!SkeletalMesh || !SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() || !bListCompatibleAnimationsOnly)
 	{
 		return false; // nothing to filter against — show everything
 	}
 
-	const FString TargetSkeleton = FAssetData(SkeletalMesh->GetSkeleton()).GetExportTextName();
+	const FString TargetSkeleton = FAssetData(SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()).GetExportTextName();
 	const FString AssetSkeleton = AssetData.GetTagValueRef<FString>(TEXT("Skeleton"));
 	return AssetSkeleton != TargetSkeleton; // true = exclude
 }

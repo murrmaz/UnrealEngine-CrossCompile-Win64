@@ -736,21 +736,21 @@ bool FAnimNode_OrientationWarping::IsValidToEvaluate(const USkeleton* Skeleton, 
 
 void FAnimNode_OrientationWarping::InitializeBoneReferences(const FBoneContainer& RequiredBones)
 {
-	IKFootRootBone.Initialize(RequiredBones);
-	IKFootData.IKFootRootBoneIndex = IKFootRootBone.GetCompactPoseIndex(RequiredBones);
+	RequiredBones.InitializeBoneReference(IKFootRootBone);
+	IKFootData.IKFootRootBoneIndex = RequiredBones.GetCompactPoseIndexFromBoneReference(IKFootRootBone);
 
 	IKFootData.IKFootBoneIndexArray.Reset();
 	for (auto& Bone : IKFootBones)
 	{
-		Bone.Initialize(RequiredBones);
-		IKFootData.IKFootBoneIndexArray.Add(Bone.GetCompactPoseIndex(RequiredBones));
+		RequiredBones.InitializeBoneReference(Bone);
+		IKFootData.IKFootBoneIndexArray.Add(RequiredBones.GetCompactPoseIndexFromBoneReference(Bone));
 	}
 
 	SpineBoneDataArray.Reset();
 	for (auto& Bone : SpineBones)
 	{
-		Bone.Initialize(RequiredBones);
-		SpineBoneDataArray.Add(FOrientationWarpingSpineBoneData(Bone.GetCompactPoseIndex(RequiredBones)));
+		RequiredBones.InitializeBoneReference(Bone);
+		SpineBoneDataArray.Add(FOrientationWarpingSpineBoneData(RequiredBones.GetCompactPoseIndexFromBoneReference(Bone)));
 	}
 
 	if (SpineBoneDataArray.Num() > 0)

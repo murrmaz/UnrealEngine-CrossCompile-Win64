@@ -15,6 +15,7 @@
 #include "RenderingThread.h"
 #include "RenderUtils.h"
 #include "SkeletalMeshAttributes.h"
+#include "SkeletalMeshEngineData.h"
 #include "StaticMeshEditorData.h"
 
 #include "Animation/Skeleton.h"
@@ -817,7 +818,7 @@ namespace PV::Export
 			}
 		}
 
-		ExportMesh->GetSkeleton()->RecreateBoneTree(ExportMesh);
+		ExportMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()->RecreateBoneTree(ExportMesh);
 
 		ExportProgress.UpdateStage(EExportMeshStage::BuildingNaniteAssemblies);
 		{
@@ -1123,7 +1124,8 @@ namespace PV::Export
 				Utilities::NewObjectFlags
 			);
 
-			ExportMesh->SetSkeleton(ExportSkeleton);
+			FSkeletalMeshEngineData& EngineData = ExportMesh->GetPartial<FSkeletalMeshEngineData>();
+			EngineData.SetSkeleton(ExportSkeleton);
 
 			FString PhysicsAssetName = ExportParams.GetOutputPhysicsAssetName();
 			FString PhysicsPackageName = ExportParams.GetOutputPhysicsAssetPackagePath();
@@ -1142,7 +1144,7 @@ namespace PV::Export
 			if (ExportParams.IsCollisionEnable())
 			{
 				PhysicsAsset = NewObject<UPhysicsAsset>(PV::Utilities::CreateAssetPackage(PhysicsPackageName), NAME_None, Utilities::NewObjectFlags);
-				ExportMesh->SetPhysicsAsset(PhysicsAsset);
+				EngineData.SetPhysicsAsset(PhysicsAsset);
 				PhysicsAsset->SetPreviewMesh(ExportMesh, false);
 			}
 
@@ -1153,10 +1155,10 @@ namespace PV::Export
 
 			if (!PV::Export::ExportToSkeletalMesh(ExportMesh, Source, Options, ModifiedPackages, OutWarnings, ExportProgress))
 			{
-				ExportMesh->SetSkeleton(nullptr);
+				EngineData.SetSkeleton(nullptr);
 				if (PhysicsAsset)
 				{
-					ExportMesh->SetPhysicsAsset(nullptr);
+					EngineData.SetPhysicsAsset(nullptr);
 					PhysicsAsset->MarkAsGarbage();
 				}
 

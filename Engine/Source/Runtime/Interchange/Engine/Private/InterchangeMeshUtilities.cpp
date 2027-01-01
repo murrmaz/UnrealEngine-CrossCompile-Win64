@@ -26,6 +26,8 @@
 #include "MeshDescription.h"
 #include "Misc/ScopedSlowTask.h"
 #include "SkeletalMeshAttributes.h"
+#include "SkeletalMeshEngineData.h"
+#include "SkinnedMeshComponentScopes.h"
 #include "StaticMeshAttributes.h"
 #include "StaticMeshEngineData.h"
 #include "StructUtils/InstancedStruct.h"
@@ -323,7 +325,7 @@ TFuture<bool> UInterchangeMeshUtilities::InternalImportCustomLod(TSharedPtr<TPro
 	UClass* ObjectType = nullptr;
 	if (SkeletalMesh)
 	{
-		SourceImportData = SkeletalMesh->GetAssetImportData();
+		SourceImportData = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetAssetImportData();
 		InterchangeAssetImportData = Cast<UInterchangeAssetImportData>(SourceImportData);
 		if (SkeletalMesh->GetLODNum() > LodIndex)
 		{
@@ -509,7 +511,7 @@ TFuture<bool> UInterchangeMeshUtilities::ImportMorphTarget(USkeletalMesh* Skelet
 	UInterchangeAssetImportData* InterchangeAssetImportData = nullptr;
 	EInterchangePipelineContext ImportType = MorphTargetName.IsEmpty() ? EInterchangePipelineContext::AssetCustomMorphTargetImport : EInterchangePipelineContext::AssetCustomMorphTargetReImport;
 	UObject* SourceImportData = nullptr;
-	SourceImportData = SkeletalMesh->GetAssetImportData();
+	SourceImportData = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetAssetImportData();
 	InterchangeAssetImportData = Cast<UInterchangeAssetImportData>(SourceImportData);
 	if (LodIndex > SkeletalMesh->GetLODNum())
 	{

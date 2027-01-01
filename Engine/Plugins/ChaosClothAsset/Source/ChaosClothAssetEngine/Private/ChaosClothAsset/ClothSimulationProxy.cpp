@@ -18,6 +18,7 @@
 #include "ChaosCloth/ChaosClothingSimulationSolver.h"
 #include "ChaosCloth/ChaosClothVisualization.h"
 #include "Engine/SkinnedAssetCommon.h"
+#include "Engine/World.h"
 #include "Misc/ScopeExit.h"
 #include "PhysicsField/PhysicsFieldComponent.h"
 #include "ReferenceSkeleton.h"

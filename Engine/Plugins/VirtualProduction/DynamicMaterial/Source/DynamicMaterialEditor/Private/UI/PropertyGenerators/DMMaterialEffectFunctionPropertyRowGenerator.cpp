@@ -10,6 +10,7 @@
 #include "Materials/MaterialExpressionFunctionInput.h"
 #include "Materials/MaterialExpressionMaterialFunctionCall.h"
 #include "Materials/MaterialFunctionInterface.h"
+#include "Materials/MaterialFunctionInterfaceEditorFunctions.h"
 #include "Utils/DMMaterialFunctionFunctionLibrary.h"
 
 #define LOCTEXT_NAMESPACE "DMMaterialEffectFunctionPropertyRowGenerator"
@@ -50,7 +51,7 @@ void FDMMaterialEffectFunctionPropertyRowGenerator::AddComponentProperties(FDMCo
 
 	TArray<FFunctionExpressionInput> Inputs;
 	TArray<FFunctionExpressionOutput> Outputs;
-	MaterialFunction->GetInputsAndOutputs(Inputs, Outputs);
+	MaterialFunction->GetPartial<FMaterialFunctionInterfaceEditorFunctions>().GetInputsAndOutputs(Inputs, Outputs);
 
 	if (Inputs.Num() != EffectFunction->GetInputValues().Num())
 	{

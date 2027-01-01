@@ -43,6 +43,7 @@
 #include "Sequencer/MovieSceneControlRigParameterTrack.h"
 #include "Sequencer/MovieSceneControlRigSpaceChannel.h"
 #include "SequencerAnimUSDLog.h"
+#include "SkeletalMeshEngineData.h"
 #include "Tracks/MovieScene3DAttachTrack.h"
 #include "Tracks/MovieScene3DTransformTrack.h"
 #include "Tracks/MovieSceneTimeWarpTrack.h"
@@ -665,7 +666,8 @@ namespace UE::SequencerAnimUSD
 				if (Mesh && Component.SkeletalMeshPath.IsEmpty())
 				{
 					Component.SkeletalMeshPath = Mesh->GetPathName();
-					Component.SkeletonPath = Mesh->GetSkeleton() ? Mesh->GetSkeleton()->GetPathName() : FString();
+					const FSkeletalMeshEngineData& EngineData = Mesh->GetPartial<FSkeletalMeshEngineData>();
+					Component.SkeletonPath = EngineData.GetSkeleton() ? EngineData.GetSkeleton()->GetPathName() : FString();
 				}
 			}
 

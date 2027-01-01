@@ -3,7 +3,7 @@
 
 // Material translation without Engine: the dispatcher translates a graph of MaterialBuild's expressions with the MIR
 // translator, the legacy translator reports that it is missing unless an engine host provides it, and the default
-// Substrate and texture kind translators stand in for Engine's. TranslateMaterial translates a material for its shader map id.
+// Substrate translator stands in for Engine's. TranslateMaterial translates a material for its shader map id.
 
 #if WITH_LOW_LEVEL_TESTS && UE_LLT_WITH_OWN_TEST_INITIALIZATION && WITH_EDITOR
 
@@ -28,7 +28,6 @@
 #include "Materials/MaterialFunctionEditorOnlyData.h"
 #include "Materials/MaterialInsights.h"
 #include "Materials/MaterialShaderMapKey.h"
-#include "Materials/Translation/MaterialTextureKindTranslation.h"
 #include "Materials/Translation/MaterialTranslator.h"
 #include "Materials/Translation/MaterialTranslatorDDC.h"
 #include "Materials/Translation/MaterialSubstrateTranslation.h"
@@ -123,31 +122,24 @@ static FDispatchedTranslation TranslateThroughDispatcher(UMaterial& Material, bo
 	return Result;
 }
 
-// Installs the default Substrate and texture kind translators for the scope, putting back the installed ones after. When
-// none was installed, the getter returned the default, and null is put back so the default is not seen as installed.
+// Installs the default Substrate translator for the scope, putting back the installed one after. When none was installed, the
+// getter returned the default, and null is put back so the default is not seen as installed.
 struct FDefaultTranslatorsScope
 {
 	const MaterialTranslation::ISubstrateTranslator* PreviousSubstrate = &MaterialTranslation::GetSubstrateTranslator();
-	const MaterialTranslation::ITextureKindTranslator* PreviousTextureKind = &MaterialTranslation::GetTextureKindTranslator();
 
 	FDefaultTranslatorsScope()
 	{
 		MaterialTranslation::SetSubstrateTranslator(nullptr);
-		MaterialTranslation::SetTextureKindTranslator(nullptr);
 		if (PreviousSubstrate == &MaterialTranslation::GetSubstrateTranslator())
 		{
 			PreviousSubstrate = nullptr;
-		}
-		if (PreviousTextureKind == &MaterialTranslation::GetTextureKindTranslator())
-		{
-			PreviousTextureKind = nullptr;
 		}
 	}
 
 	~FDefaultTranslatorsScope()
 	{
 		MaterialTranslation::SetSubstrateTranslator(PreviousSubstrate);
-		MaterialTranslation::SetTextureKindTranslator(PreviousTextureKind);
 	}
 };
 
@@ -295,7 +287,7 @@ TEST_CASE("MaterialBuild::Translation::The dispatcher hands legacy translation t
 	}
 }
 
-TEST_CASE("MaterialBuild::Translation::Translations with the default translators have their own DDC keys", "[MaterialBuild][Translation]")
+TEST_CASE("MaterialBuild::Translation::Translations with the default Substrate translator have their own DDC keys", "[MaterialBuild][Translation]")
 {
 	FDefaultTranslatorsScope DefaultTranslators;
 
@@ -309,13 +301,13 @@ TEST_CASE("MaterialBuild::Translation::Translations with the default translators
 	Resource.BuildShaderMapId(ShaderMapId, nullptr);
 	ShaderMapId.bUsingNewHLSLGenerator = true;
 
-	// The key with the installed translators is the shader map key, the MIR suffix and the MIR translation version.
+	// The key with an installed translator is the shader map key, the MIR suffix and the MIR translation version.
 	TUtf8StringBuilder<2048> InstalledKey;
 	InstalledKey << GetMaterialShaderMapKeyString(ShaderMapId, FConservativeShaderParameters(&Resource), SP_PCD3D_SM6, false);
 	InstalledKey << UTF8TEXTVIEW("_MIR_");
 	GMaterialIRTranslationDDCVersion.AppendString(InstalledKey, EGuidFormats::Digits);
 	TUtf8StringBuilder<2048> DefaultKey;
-	DefaultKey << InstalledKey << UTF8TEXTVIEW("_DefaultTranslators");
+	DefaultKey << InstalledKey << UTF8TEXTVIEW("_DefaultSubstrateTranslator");
 
 	const FIoHash Key = MaterialTranslation::FindOrComputeMIRTranslationDDCKeyHash(Resource, ShaderMapId);
 	CHECK(Key == FIoHash::HashBuffer(MakeMemoryView(DefaultKey)));
@@ -388,7 +380,7 @@ TEST_CASE("MaterialBuild::Translation::Without a Substrate translator an aggrega
 	}));
 }
 
-TEST_CASE("MaterialBuild::Translation::The default translators stand in for Engine's", "[MaterialBuild][Translation]")
+TEST_CASE("MaterialBuild::Translation::The default Substrate translator stands in for Engine's", "[MaterialBuild][Translation]")
 {
 	FDefaultTranslatorsScope DefaultTranslators;
 
@@ -433,15 +425,6 @@ TEST_CASE("MaterialBuild::Translation::The default translators stand in for Engi
 		CHECK_FALSE(SubstrateTranslation.bSucceeded);
 		CHECK(SubstrateTranslation.HasError(TEXT("Substrate is not available: no Substrate translator is installed.")));
 	}
-
-	// The default texture kind translator knows no texture kinds.
-	const MaterialTranslation::ITextureKindTranslator& TextureKinds = MaterialTranslation::GetTextureKindTranslator();
-	CHECK(TextureKinds.GetType(MCT_TextureVirtual).IsPoison());
-	CHECK(TextureKinds.GetType(MCT_TextureCollection).IsPoison());
-	CHECK_FALSE(TextureKinds.IsTexture(MIR::FType::MakeTexture2D()));
-	CHECK_FALSE(TextureKinds.IsCollection(MIR::FType::MakeTexture2D()));
-	CHECK(TextureKinds.GetMaterialValueType(MIR::FType::MakeTexture2D()) == MCT_Unknown);
-	CHECK(TextureKinds.GetMaterialValueType(static_cast<const UObject*>(Material.Get())) == MCT_Unknown);
 }
 
 // A material resource kept out of the translation DDC, so every translation runs the translator.

@@ -2562,9 +2562,8 @@ namespace EpicGames.UHT.Types
 
 		/// <summary>
 		/// A struct or enum declared inside #if WITH_EDITOR is missing from targets without the editor, including those with editor-only
-		/// data. So outside editor and uncooked-only modules only what also exists only with the editor may use it: a class, partial
-		/// or struct inside #if WITH_EDITOR. A function inside #if WITH_EDITOR doesn't count, because UHT keeps it in every target,
-		/// so its parameters must still resolve there. Classes inside #if WITH_EDITOR aren't checked here.
+		/// data. So outside editor and uncooked-only modules only what also exists only with the editor may use it: a class, partial,
+		/// struct or function inside #if WITH_EDITOR. Classes inside #if WITH_EDITOR aren't checked here.
 		/// </summary>
 		private void ValidateEditorScopeReferences()
 		{
@@ -2574,7 +2573,7 @@ namespace EpicGames.UHT.Types
 			}
 			for (UhtType? outer = Outer; outer != null; outer = outer.Outer)
 			{
-				if (outer is not UhtFunction && outer.DefineScope.HasAnyFlags(UhtDefineScope.Editor))
+				if (outer.DefineScope.HasAnyFlags(UhtDefineScope.Editor))
 				{
 					return;
 				}
@@ -2584,7 +2583,7 @@ namespace EpicGames.UHT.Types
 			if (field != null)
 			{
 				this.LogError($"'{SourceName}' uses '{field.SourceName}', which is declared inside #if WITH_EDITOR, so it must be inside #if WITH_EDITOR too " +
-					"(in a class, struct or partial declared there)");
+					"(in a class, struct, partial or function declared there)");
 			}
 		}
 

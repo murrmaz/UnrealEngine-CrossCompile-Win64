@@ -3,6 +3,7 @@
 
 #include "ControlRig.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
 #include "Misc/RuntimeErrors.h"
@@ -4024,7 +4025,7 @@ const TArray<UAssetUserData*>* UControlRig::GetAssetUserDataArray() const
 		{
 			if(USkeletalMesh* SkeletalMesh = SkeletalMeshComponent->GetSkeletalMeshAsset())
 			{
-				if(const USkeleton* Skeleton = SkeletalMesh->GetSkeleton())
+				if(const USkeleton* Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())
 				{
 					if(const TArray<UAssetUserData*>* SkeletonUserDataArray = Skeleton->GetAssetUserDataArray())
 					{

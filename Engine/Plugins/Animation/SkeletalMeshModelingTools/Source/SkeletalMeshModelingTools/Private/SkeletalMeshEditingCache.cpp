@@ -5,6 +5,7 @@
 
 #include "CanvasItem.h"
 #include "CanvasTypes.h"
+#include "ComponentReregisterContext.h"
 #include "PreviewMesh.h"
 #include "SkeletalDebugRendering.h"
 #include "SkeletalMeshEditorContextObject.h"

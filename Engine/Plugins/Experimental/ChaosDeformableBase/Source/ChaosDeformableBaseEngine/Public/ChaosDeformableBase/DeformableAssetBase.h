@@ -19,6 +19,7 @@ class UDataflow;
 class UActorComponent;
 class UMaterialInterface;
 class UPhysicsAsset;
+class USkeleton;
 struct FChaosDeformableSimulationModelBase;
 struct FManagedArrayCollection;
 namespace UE::RenderCore { struct FOnRenderingAvailableRegistration; }
@@ -47,7 +48,7 @@ ENUM_CLASS_FLAGS(EChaosDeformableAssetBaseAsyncProperties);
  * Shared skinned-asset base for the Chaos cloth and deformable asset families.
  * Hosts the render-data lifecycle, async-build property machinery, and DDC/cook pipeline.
  */
-UCLASS(MinimalAPI, Abstract, BlueprintType)
+UCLASS(Partial, MinimalAPI, Abstract, BlueprintType)
 class UChaosDeformableAssetBase
 	: public USkinnedAsset
 	, public IDataflowContentOwner
@@ -85,6 +86,32 @@ public:
 	/** Return the physics asset used for the simulation by this asset model. */
 	virtual const UPhysicsAsset* GetPhysicsAssetForModel(int32 ModelIndex) const
 	PURE_VIRTUAL(UChaosDeformableAssetBase::GetPhysicsAssetForModel, return nullptr;);
+
+	/** Return the physics asset for collision and bounds, or null if the asset doesn't have a single one. */
+	virtual UPhysicsAsset* GetPhysicsAsset() const
+	{
+		return nullptr;
+	}
+
+	/** Return the physics asset whose shapes are used for capsule shadows. */
+	UFUNCTION(BlueprintGetter)
+	UPhysicsAsset* GetShadowPhysicsAsset() const
+	{
+		return ShadowPhysicsAsset;
+	}
+
+	/** Return the skeleton, or null if the asset has none. It isn't a reliable source of the reference skeleton, use GetRefSkeleton for that. */
+	virtual USkeleton* GetSkeleton()
+	{
+		return nullptr;
+	}
+	virtual const USkeleton* GetSkeleton() const
+	{
+		return nullptr;
+	}
+
+	/** Set the skeleton. Does nothing if the asset type has none. */
+	virtual void SetSkeleton(USkeleton* InSkeleton) {}
 
 	/** Return the asset GUID used to match the render sections for this asset model. */
 	virtual FGuid GetAssetGuid(int32 ModelIndex) const
@@ -144,11 +171,6 @@ public:
 	UE_API virtual const FReferenceSkeleton& GetRefSkeleton() const override;
 	UE_API virtual FSkeletalMeshLODInfo* GetLODInfo(int32 Index) override;
 	UE_API virtual const FSkeletalMeshLODInfo* GetLODInfo(int32 Index) const override;
-	UFUNCTION(BlueprintGetter)
-	virtual class UPhysicsAsset* GetShadowPhysicsAsset() const override
-	{
-		return ShadowPhysicsAsset;
-	}
 	virtual FMatrix GetComposedRefPoseMatrix(FName BoneName) const override
 	{
 		return FMatrix::Identity;
@@ -213,26 +235,6 @@ public:
 	{
 		return Bounds;
 	}
-	virtual TArray<class USkeletalMeshSocket*> GetActiveSocketList() const override
-	{
-		return TArray<class USkeletalMeshSocket*>();
-	}
-	virtual USkeletalMeshSocket* FindSocket(FName InSocketName) const override
-	{
-		return nullptr;
-	}
-	virtual USkeletalMeshSocket* FindSocketInfo(FName InSocketName, FTransform& OutTransform, int32& OutBoneIndex, int32& OutIndex) const override
-	{
-		return nullptr;
-	}
-	virtual UMeshDeformer* GetDefaultMeshDeformer() const override
-	{
-		return nullptr;
-	}
-	virtual UMeshDeformerCollection* GetTargetMeshDeformers() const override
-	{
-		return nullptr;
-	}
 	virtual bool HasHalfEdgeBuffer(int32 LODIndex) const override
 	{
 		return false;
@@ -276,7 +278,7 @@ public:
 	}
 
 	/** Build the LOD model of the imported model from the running-platform render data, for assets that are merged from already built pieces. */
-	UE_API virtual void BuildLODModel(FSkeletalMeshRenderData& RenderData, const ITargetPlatform* TargetPlatform, int32 LODIndex) override;
+	UE_API virtual bool BuildLODModel(FSkeletalMeshRenderData& RenderData, const ITargetPlatform* TargetPlatform, int32 LODIndex) override;
 #endif
 #if WITH_EDITORONLY_DATA
 	/** Default GetImportedModel returns the inherited MeshModel; derived classes override to add async-property waits. */

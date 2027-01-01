@@ -84,7 +84,6 @@
 #include "Engine/Blueprint.h"
 #include "Editor/EditorEngineDelegates.h"
 #include "ImportUtils/PlayInEditorImportPrompt.h"
-#include "ImportUtils/SkeletalMeshImportUtils.h"
 #include "WorldPersistentFolders.h"
 #include "ReferencedAssetsUtils.h"
 #include "WorldPartition/WorldPartitionHLODsBuilder.h"
@@ -989,11 +988,6 @@ public:
 class FEditorMiscProviderImpl final : public IEditorMiscProvider
 {
 public:
-	virtual void ProcessImportMeshInfluences(FSkeletalMeshImportData& ImportData, const FString& SkeletalMeshName) override
-	{
-		SkeletalMeshImportUtils::ProcessImportMeshInfluences(ImportData, SkeletalMeshName);
-	}
-
 	virtual UActorFolder* GetActorFolder(const FFolder& InFolder, UWorld* InWorld, bool bAllowCreate) override
 	{
 		return FWorldPersistentFolders::GetActorFolder(InFolder, InWorld, bAllowCreate);

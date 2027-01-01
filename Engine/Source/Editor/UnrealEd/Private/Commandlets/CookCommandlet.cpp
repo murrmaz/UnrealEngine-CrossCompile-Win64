@@ -89,14 +89,6 @@ bool UCookCommandlet::CookOnTheFly( FGuid InstanceId, int32 Port, int32 Timeout,
 		return false;
 	}
 
-	if ( InstanceId.IsValid() )
-	{
-		if ( Cooker->BroadcastFileserverPresence(InstanceId) == false )
-		{
-			return false;
-		}
-	}
-
 	FDateTime LastConnectionTime = FDateTime::UtcNow();
 	bool bHadConnection = false;
 

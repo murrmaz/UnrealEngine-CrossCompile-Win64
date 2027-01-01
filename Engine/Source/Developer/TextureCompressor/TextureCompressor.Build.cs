@@ -9,7 +9,7 @@ public class TextureCompressor : ModuleRules
 	{
 		PrivateIncludePathModuleNames.AddRange(new string[]
 		{
-			"Engine",
+			"RenderAssets", // Engine/TextureDefines.h
 		});
 
 		PrivateDependencyModuleNames.AddRange(

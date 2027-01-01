@@ -22,6 +22,7 @@
 #include "Materials/MaterialInterfaceBuildData.h"
 #include "MaterialEditingLibrary.h"
 #include "Misc/ScopedSlowTask.h"
+#include "SkeletalMeshEngineData.h"
 #include "StaticMeshEditorData.h"
 #include "StaticMeshEngineData.h"
 
@@ -380,7 +381,8 @@ bool UAnimToTextureBPLibrary::CheckDataAsset(const UAnimToTextureDataAsset* Data
 	}
 
 	// Check Skeleton
-	if (!DataAsset->GetSkeletalMesh()->GetSkeleton())
+	FSkeletalMeshEngineData& EngineData = DataAsset->GetSkeletalMesh()->GetPartial<FSkeletalMeshEngineData>();
+	if (!EngineData.GetSkeleton())
 	{
 		UE_LOGF(LogAnimToTextureEditor, Warning, "Invalid SkeletalMesh. No valid Skeleton found");
 		return false;
@@ -447,7 +449,7 @@ bool UAnimToTextureBPLibrary::CheckDataAsset(const UAnimToTextureDataAsset* Data
 		if (AnimSequenceInfo.bEnabled && AnimSequence)
 		{
 			// Make sure SkeletalMesh is compatible with AnimSequence
-			if (!DataAsset->GetSkeletalMesh()->GetSkeleton()->IsCompatibleForEditor(AnimSequence->GetSkeleton()))
+			if (!EngineData.GetSkeleton()->IsCompatibleForEditor(AnimSequence->GetSkeleton()))
 			{
 				UE_LOGF(LogAnimToTextureEditor, Warning, "Invalid AnimSequence: %ls for given SkeletalMesh: %ls", *AnimSequence->GetFName().ToString(), *DataAsset->GetSkeletalMesh()->GetFName().ToString());
 				return false;

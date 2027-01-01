@@ -7,8 +7,11 @@
 #include "SkeletalMeshDeformerHelpers.h"
 #include "StaticMeshAttributes.h"
 #include "Animation/MeshDeformerGeometryReadback.h"
-#include "Rendering/SkeletalMeshModel.h"
 #include "Async/ParallelFor.h"
+
+#if WITH_EDITOR
+#include "Rendering/SkeletalMeshModel.h"
+#endif
 
 #if WITH_EDITORONLY_DATA
 

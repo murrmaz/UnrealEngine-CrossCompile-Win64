@@ -19,6 +19,25 @@ struct FSubobjectDataHandle;
 namespace UE::EditorToolset
 {
 	/**
+	 * Raises UE::ToolsetRegistry::MakeUnsafeReadError and returns true while garbage collection holds the object hash lock,
+	 * when a find is fatal even under FIsSavingPackageIgnoreScope. Call it before an FIsSavingPackageIgnoreScope.
+	 */
+	bool RefuseWhileObjectHashLocked(const FString& Subject, const TCHAR* Action);
+
+	/**
+	 * RefuseWhileObjectHashLocked, which also refuses during a package save while the asset registry has not gathered every
+	 * asset: UEditorAssetSubsystem then waits for it or scans, which broadcasts asset events to listeners that find objects.
+	 */
+	bool RefuseWhileRegistryUnready(const FString& Subject, const TCHAR* Action);
+
+	/**
+	 * Raises and returns true for a template actor, such as a class default object, while a package is saving or garbage
+	 * collection is running: gathering a Blueprint template's subobjects creates its missing component override templates.
+	 * Actor may be null.
+	 */
+	bool RefuseWhileComponentsUnlistable(const AActor* Actor);
+
+	/**
 	 * Returns whether a write to Object is allowed. Object may be an actor, or an actor component
 	 * (in which case its owning actor is checked).
 	 *
@@ -50,6 +69,20 @@ namespace UE::EditorToolset
 	 * registered (see ReconcileWorldTransform), counting the components that registering would.
 	 */
 	FBox GetActorBounds(AActor* Actor);
+
+	/**
+	 * Actor's label, as AActor::GetActorLabel returns it. An actor without one, such as a class default object, is given its
+	 * default label and the label change is broadcast; while a package is saving or garbage collection is running, whose
+	 * listeners find objects, that label is returned without being stored or broadcast.
+	 */
+	FString GetActorLabel(const AActor& Actor);
+
+	/**
+	 * Raises and returns true for an asset still compiling asynchronously while a package is saving or garbage collection is
+	 * running: reading it would finish its compilation, whose PostCompilation broadcasts property changes to listeners that
+	 * find objects.
+	 */
+	bool RefuseWhileCompiling(const UObject* Asset);
 
 	/**
 	 * Updates the position, rotation, and/or scale of an actor.

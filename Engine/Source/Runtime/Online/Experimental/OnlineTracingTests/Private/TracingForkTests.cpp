@@ -6,6 +6,7 @@
 #include "Misc/CoreDelegates.h"
 #include "Misc/Fork.h"
 #include "Misc/ScopeExit.h"
+#include "Online/Trace/OnlineTracingLog.h"
 #include "Online/Trace/OnlineTracingMacros.h"
 #include "Online/Trace/Span.h"
 #include "Online/Trace/SpanHandle.h"
@@ -144,22 +145,43 @@ TEST_CASE("Fork - a child warns first_drop for a drain counter only past the cou
 	CHECK(Warnings.CountLinesWith(TEXT("[Visibility][first_drop]")) == 1);
 }
 
-TEST_CASE("Fork - a fake fork's child draws a new instance id, as a real fork's does", "[OnlineTracing][Fork]")
+TEST_CASE("Fork - a child of either kind has its new instance id before its handler lets go of the drain lock", "[OnlineTracing][Fork]")
 {
-	TestUtils::FScopedTracingInstall Install;
-	Install.StartupWithTestScope();
-	FTracingProvider& Provider = Install.GetInstalledProvider();
-	const FTracingResource* Effective = FTracingProviderTestAccess::GetEffectiveResource(Provider);
-	REQUIRE(Effective != nullptr);
-	const FString* const ParentId = Effective->Find(ANSITEXTVIEW("service.instance.id"));
-	REQUIRE(ParentId != nullptr);
-	const FString Parent = *ParentId;
-	FTracingProviderTestAccess::HandleForkedChild(Provider, /*ChildIndex*/ 1, ETracingForkedChild::ContinuesParent);
-	Effective = FTracingProviderTestAccess::GetEffectiveResource(Provider);
-	REQUIRE(Effective != nullptr);
-	const FString* const ChildId = Effective->Find(ANSITEXTVIEW("service.instance.id"));
-	REQUIRE(ChildId != nullptr);
-	CHECK(*ChildId != Parent);
+#if UE_ONLINE_TRACING_TEST_SEAMS
+	for (const ETracingForkedChild ForkedChild : { ETracingForkedChild::CopyOfParent, ETracingForkedChild::ContinuesParent })
+	{
+		CAPTURE(static_cast<int32>(ForkedChild));
+		TestUtils::FScopedTracingInstall Install;
+		Install.StartupWithTestScope();
+		FTracingProvider& Provider = Install.GetInstalledProvider();
+		const auto GetInstanceId = [&Provider]() -> FString
+		{
+			const FTracingResource* const Effective = FTracingProviderTestAccess::GetEffectiveResource(Provider);
+			const FString* const Id = Effective ? Effective->Find(ANSITEXTVIEW("service.instance.id")) : nullptr;
+			return Id ? *Id : FString();
+		};
+		const FString Parent = GetInstanceId();
+		REQUIRE_FALSE(Parent.IsEmpty());
+		// A drain or a replay on another thread sees the child's epoch and its id together.
+		FString UnderLock;
+		FSpanPool& Pool = FTracingProviderTestAccess::GetPool(Provider);
+		Pool.SetFaultHook([&UnderLock, &GetInstanceId](const FSpanPool::EFaultPoint Point, uint32)
+		{
+			if (Point == FSpanPool::EFaultPoint::BeforeRunUnlock)
+			{
+				UnderLock = GetInstanceId();
+			}
+		});
+		FTracingProviderTestAccess::HandleForkedChild(Provider, /*ChildIndex*/ 1, ForkedChild);
+		Pool.SetFaultHook(nullptr);
+		const FString Child = GetInstanceId();
+		CHECK_FALSE(Child.IsEmpty());
+		CHECK(Child != Parent);
+		CHECK(UnderLock == Child);
+	}
+#else
+	SKIP("Only test targets have the fault seam.");
+#endif
 }
 
 TEST_CASE("Fork - a test's fork is a real fork's unless asked; asked, a child in the process that prepared the fork is a fake fork's, and one in another process a real fork's", "[OnlineTracing][Fork]")
@@ -366,6 +388,10 @@ TEST_CASE("Fork - a replay on another thread while the child's handler runs cann
 	{
 		SKIP("This platform runs no other threads.");
 	}
+	if (!UE_LOG_ACTIVE(LogOnlineTracing, Log))
+	{
+		SKIP("A replay writes nothing with the module's log below Log.");
+	}
 	TestUtils::FFixedSampler Always(true);
 	TestUtils::FScopedPoolProvider Provider([&Always](FTracingProviderConfig& Config)
 	{
@@ -378,9 +404,10 @@ TEST_CASE("Fork - a replay on another thread while the child's handler runs cann
 	FTraceId ChildFailure;
 	bool bHookRan = false;
 	bool bReplayFinished = false;
+	FTracingReplayResult Replay;
 	// Between the child's new epoch and the ring's clear: a failed root of the child ends, and a replay on another
 	// thread, for another trace, drains what is pending. The hook waits for that replay, bounded, either way.
-	FTracingProviderTestAccess::SetForkChildHook(Provider.Get(), [&Provider, &ChildFailure, &bHookRan, &bReplayFinished]()
+	FTracingProviderTestAccess::SetForkChildHook(Provider.Get(), [&Provider, &ChildFailure, &bHookRan, &bReplayFinished, &Replay]()
 	{
 		bHookRan = true;
 		FOwnedSpan Root = StartSpan(OnlineTracingTestScope, "Fork.ChildFailure", { .Parent = FSpanParent::Root() });
@@ -388,11 +415,11 @@ TEST_CASE("Fork - a replay on another thread while the child's handler runs cann
 		UE_ONLINE_TRACE_SET_ERROR(Root, "fork_child_failed");
 		Root.End();
 		std::atomic<bool> bDone = false;
-		TestUtils::FJoinedThread Worker([&Provider, &bDone]()
+		TestUtils::FJoinedThread Worker([&Provider, &bDone, &Replay]()
 		{
 			FTracingReplayFilter Other;
 			Other.TraceIds = { TestValues::MakeExampleTraceId() };
-			Provider.Get().FlushFailureReplay(Other, 64 * 1024);
+			Replay = Provider.Get().FlushFailureReplay(Other, 64 * 1024);
 			bDone = true;
 		});
 		bReplayFinished = TestUtils::WaitUntil([&bDone]() { return bDone.load(); });
@@ -405,6 +432,8 @@ TEST_CASE("Fork - a replay on another thread while the child's handler runs cann
 	FTracingProviderTestAccess::HandleForkedChild(Provider.Get(), /*ChildIndex*/ 1);
 	REQUIRE(bHookRan);
 	CHECK(bReplayFinished);
+	CHECK_FALSE(Replay.bRefusedBusy);
+	CHECK(Provider.Get().GetCounterTotals().Get(ETracingDrainCounter::ReplayCalls) == 1);
 	Provider.Pump();
 	// The child's only failure is kept, protected, wherever the replay drained it.
 	TArray<FRingEntryRef> Refs;
@@ -429,8 +458,9 @@ TEST_CASE("Fork - a child's handler that cannot take the drain lock in time stil
 		virtual void ReceiveSnapshots(const TConstArrayView<FSpanSnapshot> Snapshots) override
 		{
 			bEntered = true;
-			const double GiveUpAt = FPlatformTime::Seconds() + TestUtils::MaxWait.GetTotalSeconds() / 3;
-			while (!bRelease.load() && FPlatformTime::Seconds() < GiveUpAt)
+			// No time limit, so the lock is held however late the handlers run: the test's scope exit releases it on any
+			// path.
+			while (!bRelease.load())
 			{
 				FPlatformProcess::Sleep(0.001f);
 			}
@@ -461,7 +491,7 @@ TEST_CASE("Fork - a child's handler that cannot take the drain lock in time stil
 	FHoldingSink Sink;
 	TestUtils::FScopedSnapshotSink SinkRegistration(Provider.GetPool(), Sink);
 	StartSpan(OnlineTracingTestScope, "Fork.Pending", { .Parent = FSpanParent::Root() }).End();
-	TestUtils::FScopedWarningCapture Warnings(TEXT("[Provider][child_epoch_without_drain_lock]"));
+	TestUtils::FScopedWarningCapture Warnings(TEXT("[Provider][child_handler_without_drain_lock]"));
 	{
 		TestUtils::FJoinedThread Drain([&Provider]()
 		{
@@ -479,8 +509,11 @@ TEST_CASE("Fork - a child's handler that cannot take the drain lock in time stil
 		Refs.Reset();
 		Ring->CollectEntries(ERingSelection::All, { ParentFailure }, Refs);
 		CHECK(Refs.Num() == 0);
+		// A fake fork's child waits as long, and keeps the epoch.
+		FTracingProviderTestAccess::HandleForkedChild(Provider.Get(), /*ChildIndex*/ 1, ETracingForkedChild::ContinuesParent);
+		CHECK(Provider.GetPool().GetProcessEpoch() == 1);
 	}
-	CHECK(Warnings.CountLinesWith(TEXT("[Provider][child_epoch_without_drain_lock]")) == 1);
+	CHECK(Warnings.CountLinesWith(TEXT("[Provider][child_handler_without_drain_lock]")) == 2);
 }
 
 TEST_CASE("Fork - a child that gets threads at the end of the fork's frame starts the drainer then; one that never does starts it at once", "[OnlineTracing][Fork]")

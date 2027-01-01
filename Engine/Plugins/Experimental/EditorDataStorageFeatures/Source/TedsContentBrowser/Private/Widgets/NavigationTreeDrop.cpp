@@ -4,6 +4,7 @@
 #include "NavigationTreeDrop.h"
 
 #include "Algo/AllOf.h"
+#include "Algo/AnyOf.h"
 #include "ContentSourceCollections.h"
 #include "DataStorage/Features.h"
 #include "DragAndDrop/DropOperationSystem.h"
@@ -28,10 +29,12 @@ namespace TedsContentBrowser::Private
 	class FCollectionReparentDropHandler final : public UE::Editor::FWidgetDropHandler
 	{
 	public:
-		FCollectionReparentDropHandler(UE::Editor::DataStorage::RowHandle InCollectionsHeadingRow, TWeakPtr<UE::Editor::DataStorage::SHierarchyViewer> InTree)
+		FCollectionReparentDropHandler(UE::Editor::DataStorage::RowHandle InCollectionsHeadingRow, TWeakPtr<UE::Editor::DataStorage::SHierarchyViewer> InTree,
+			TFunction<TSet<UE::Editor::DataStorage::RowHandle>()> InFindHiddenRows)
 			: FWidgetDropHandler(nullptr)
 			, CollectionsHeadingRow(InCollectionsHeadingRow)
 			, Tree(MoveTemp(InTree))
+			, FindHiddenRows(MoveTemp(InFindHiddenRows))
 		{
 		}
 
@@ -70,13 +73,32 @@ namespace TedsContentBrowser::Private
 			CurrentOperation = &Operation;
 			// A drag of rows other than collections gets no drop. The rows are tested before PrepareInput, which adds an input row for each
 			// dragged row, such as for each asset of a large drag out of the view
-			const FRowHandleArrayView DraggedRows = Operation.IsOfType<Widgets::FTedsDragDropOp>()
+			const FRowHandleArrayView OperationRows = Operation.IsOfType<Widgets::FTedsDragDropOp>()
 				? static_cast<const Widgets::FTedsDragDropOp&>(Operation).GetRows() : FRowHandleArrayView();
-			const bool bDragsCollections = !DraggedRows.IsEmpty() && Algo::AllOf(DraggedRows, [&InStorage](RowHandle DraggedRow)
+			auto IsCollection = [&InStorage](RowHandle DraggedRow)
 			{
 				return FindSourcesTreeCollection(InStorage, DraggedRow).IsSet();
-			});
-			if (!bDragsCollections || !PrepareInput(InStorage, DropSystem, DraggedRows))
+			};
+			// A drag with no collection, such as a large drag of assets, ends before the search of the hidden rows
+			if (!Algo::AnyOf(OperationRows, IsCollection))
+			{
+				Stop(InStorage, DropSystem);
+				return {};
+			}
+			// The tree keeps the selection of a row which its search hides, and a row of the tree drags each selected row, so the drop leaves
+			// out the rows which the user cannot see, also a hidden row which is no collection. The tree removes them from the drag only after
+			// this Start, as Slate sends OnDragEnter to the tree after its children
+			const TSet<RowHandle> HiddenRows = FindHiddenRows ? FindHiddenRows() : TSet<RowHandle>();
+			TArray<RowHandle> ShownRows;
+			for (const RowHandle Row : OperationRows)
+			{
+				if (!HiddenRows.Contains(Row))
+				{
+					ShownRows.Add(Row);
+				}
+			}
+			if (ShownRows.IsEmpty() || !Algo::AllOf(ShownRows, IsCollection)
+				|| !PrepareInput(InStorage, DropSystem, FRowHandleArrayView(ShownRows, FRowHandleArrayView::EFlags::None)))
 			{
 				Stop(InStorage, DropSystem);
 				return {};
@@ -249,6 +271,8 @@ namespace TedsContentBrowser::Private
 
 		UE::Editor::DataStorage::RowHandle CollectionsHeadingRow = UE::Editor::DataStorage::InvalidRowHandle;
 		TWeakPtr<UE::Editor::DataStorage::SHierarchyViewer> Tree;
+		// Returns the selected rows of Tree which its search hides
+		TFunction<TSet<UE::Editor::DataStorage::RowHandle>()> FindHiddenRows;
 
 		// The row under the mouse, or no row below the rows of the tree
 		UE::Editor::DataStorage::RowHandle TargetRow = UE::Editor::DataStorage::InvalidRowHandle;
@@ -344,9 +368,9 @@ struct TWidgetTypeTraits<TedsContentBrowser::Private::SSourcesTreeDropForwarder>
 namespace TedsContentBrowser::Private
 {
 	TUniquePtr<UE::Editor::FWidgetDropHandler> MakeCollectionDropHandler(UE::Editor::DataStorage::RowHandle CollectionsHeadingRow,
-		TWeakPtr<UE::Editor::DataStorage::SHierarchyViewer> Tree)
+		TWeakPtr<UE::Editor::DataStorage::SHierarchyViewer> Tree, TFunction<TSet<UE::Editor::DataStorage::RowHandle>()> FindHiddenRows)
 	{
-		return MakeUnique<FCollectionReparentDropHandler>(CollectionsHeadingRow, MoveTemp(Tree));
+		return MakeUnique<FCollectionReparentDropHandler>(CollectionsHeadingRow, MoveTemp(Tree), MoveTemp(FindHiddenRows));
 	}
 
 	TSharedRef<SWidget> MakeTreeDropForwarder(UE::Editor::DataStorage::ICoreProvider& Storage, const TSharedRef<UE::Editor::DataStorage::SHierarchyViewer>& Tree,

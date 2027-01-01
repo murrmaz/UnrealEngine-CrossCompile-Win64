@@ -4,6 +4,7 @@
 #pragma once
 
 #include "Engine/Texture.h"
+#include "Engine/TextureCollection.h"
 #include "MaterialValueType.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
 #include "Materials/MaterialExpressionTextureSampleParameter.h"
@@ -57,4 +58,17 @@ public:
 		}
 		return true;
 	}
+};
+
+/**
+ * A texture collection of virtual textures, for the MaterialBuild tests. Outside these tests Engine's virtual texture
+ * collection is one, and the tests don't link Engine.
+ */
+UCLASS()
+class UMaterialBuildTestVirtualTextureCollection : public UTextureCollection
+{
+	GENERATED_BODY()
+
+public:
+	virtual bool IsVirtualCollection() const override { return true; }
 };

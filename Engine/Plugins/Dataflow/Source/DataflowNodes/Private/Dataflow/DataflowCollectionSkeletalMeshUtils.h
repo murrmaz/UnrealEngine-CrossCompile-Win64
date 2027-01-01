@@ -8,7 +8,6 @@
 #include "SkeletalMeshAttributes.h"
 #include "DynamicMesh/DynamicMesh3.h"
 #include "GeometryCollection/Facades/CollectionRenderingFacade.h"
-#include "Rendering/SkeletalMeshModel.h"
 #include "Engine/SkeletalMesh.h"
 #include "Animation/Skeleton.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -16,6 +15,7 @@
 #include "MaterialDomain.h"
 
 #if WITH_EDITOR
+#include "Rendering/SkeletalMeshModel.h"
 #include "StaticToSkeletalMeshConverter.h"
 #endif
 

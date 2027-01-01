@@ -27,6 +27,7 @@
 #include "PlayInEditorDataTypes.h"
 #include "RigVMModel/RigVMFunctionLibrary.h"
 #include "RigVMModel/Nodes/RigVMFunctionReferenceNode.h"
+#include "SkeletalMeshEngineData.h"
 #include "StateTreeNodeBase.h"
 #include "StructUtils/InstancedStruct.h"
 #include "UObject/UnrealType.h"
@@ -489,7 +490,7 @@ TEST_CLASS(FUAFCompileTests, "Animation.UAF.Coverage.Compile")
 	{
 		USkeletalMesh* Mesh = LoadTestSkeletalMesh();
 		ASSERT_THAT(IsNotNull(Mesh));
-		UAnimSequence* Sequence = MakeTestSequence(Mesh->GetSkeleton());
+		UAnimSequence* Sequence = MakeTestSequence(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton());
 
 		UUAFSharedVariables* Loco = Track(CreateSharedVariables(TEXT("SV_CovBrokenLoco")));
 		ASSERT_THAT(IsNotNull(AddFloat(Loco, TEXT("Speed"), TEXT("1.0"), EUAFVariableScope::Internal)));

@@ -31,6 +31,7 @@
 #include "Animation/AnimSingleNodeInstance.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "SkeletalMeshRestoreState.h"
 
 #include "Rendering/MotionVectorSimulation.h"
@@ -158,9 +159,9 @@ struct FPreAnimatedSkeletalAnimationTraits : FBoundObjectPreAnimatedStateTraits
 			if (Component->AnimScriptInstance)
 			{
 				//the skeleton may have changed so need to recalc required bones as needed.
-				if (Component->GetSkeletalMeshAsset() && Component->AnimScriptInstance->CurrentSkeleton != Component->GetSkeletalMeshAsset()->GetSkeleton())
+				if (Component->GetSkeletalMeshAsset() && Component->AnimScriptInstance->CurrentSkeleton != Component->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())
 				{
-					Component->AnimScriptInstance->CurrentSkeleton = Component->GetSkeletalMeshAsset()->GetSkeleton();
+					Component->AnimScriptInstance->CurrentSkeleton = Component->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 					bNeedsReInit = true;
 				}
 			}
@@ -766,7 +767,7 @@ private:
 	static bool CanPlayAnimation(USkeletalMeshComponent* SkeletalMeshComponent, UAnimSequenceBase* AnimAssetBase)
 	{
 		return (SkeletalMeshComponent->GetSkeletalMeshAsset() &&
-			SkeletalMeshComponent->GetSkeletalMeshAsset()->GetSkeleton() &&
+			SkeletalMeshComponent->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() &&
 			AnimAssetBase != nullptr &&
 			AnimAssetBase->GetSkeleton() != nullptr);
 	}

@@ -19,6 +19,7 @@
 #include "Rendering/SkeletalMeshRenderData.h"
 #include "Engine/SkeletalMesh.h"
 #include "SceneInterface.h"
+#include "SkeletalMeshEngineData.h"
 
 #include "SAnimationScrubPanel.h"
 #include "SAnimMontageScrubPanel.h"
@@ -3043,9 +3044,13 @@ void SAnimationEditorViewportTabBody::AddPostProcessNotification()
 	{
 		if (UDebugSkelMeshComponent* PreviewComponent = GetPreviewScene()->GetPreviewMeshComponent())
 		{
-			if(PreviewComponent->GetSkeletalMeshAsset() && PreviewComponent->GetSkeletalMeshAsset()->GetPostProcessAnimBlueprint() && PreviewComponent->GetSkeletalMeshAsset()->GetPostProcessAnimBlueprint()->ClassGeneratedBy)
+			if (USkeletalMesh* PreviewMesh = PreviewComponent->GetSkeletalMeshAsset())
 			{
-				return FText::FromString(PreviewComponent->GetSkeletalMeshAsset()->GetPostProcessAnimBlueprint()->ClassGeneratedBy->GetName());
+				const UClass* PostProcessClass = PreviewMesh->GetPartial<FSkeletalMeshEngineData>().GetPostProcessAnimBlueprint();
+				if (PostProcessClass && PostProcessClass->ClassGeneratedBy)
+				{
+					return FText::FromString(PostProcessClass->ClassGeneratedBy->GetName());
+				}
 			}
 		}
 
@@ -3094,9 +3099,13 @@ void SAnimationEditorViewportTabBody::AddPostProcessNotification()
 	{
 		if (UDebugSkelMeshComponent* PreviewComponent = GetPreviewScene()->GetPreviewMeshComponent())
 		{
-			if(PreviewComponent->GetSkeletalMeshAsset() && !PreviewComponent->GetSkeletalMeshAsset()->IsCompiling() && PreviewComponent->GetSkeletalMeshAsset()->GetPostProcessAnimBlueprint())
+			USkeletalMesh* PreviewMesh = PreviewComponent->GetSkeletalMeshAsset();
+			if (PreviewMesh && !PreviewMesh->IsCompiling())
 			{
-				GEditor->GetEditorSubsystem<UAssetEditorSubsystem>()->OpenEditorForAssets(TArray<UObject*>({ PreviewComponent->GetSkeletalMeshAsset()->GetPostProcessAnimBlueprint()->ClassGeneratedBy }));
+				if (const UClass* PostProcessClass = PreviewMesh->GetPartial<FSkeletalMeshEngineData>().GetPostProcessAnimBlueprint())
+				{
+					GEditor->GetEditorSubsystem<UAssetEditorSubsystem>()->OpenEditorForAssets(TArray<UObject*>({ PostProcessClass->ClassGeneratedBy }));
+				}
 			}
 		}
 

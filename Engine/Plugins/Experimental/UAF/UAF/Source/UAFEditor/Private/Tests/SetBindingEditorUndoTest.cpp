@@ -15,6 +15,7 @@
 #include "IPersonaToolkit.h"
 #include "Misc/ScopeExit.h"
 #include "PropertyHandle.h"
+#include "SkeletalMeshEngineData.h"
 #include "Subsystems/AssetEditorSubsystem.h"
 #include "Toolkits/AssetEditorToolkit.h"
 #include "UAF/AbstractSkeleton/AbstractSkeletonSetBinding.h"
@@ -67,7 +68,7 @@ bool FSetBindingEditorUndoSkeletonAssignmentTest::RunTest(const FString& InParam
 	}
 
 	USkeletalMesh* SkeletalMesh = LoadObject<USkeletalMesh>(nullptr, TEXT("/Engine/EngineMeshes/SkeletalCube.SkeletalCube"));
-	USkeleton* Skeleton = SkeletalMesh != nullptr ? SkeletalMesh->GetSkeleton() : nullptr;
+	USkeleton* Skeleton = SkeletalMesh != nullptr ? SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr;
 	if (!TestNotNull(TEXT("Engine skeleton"), Skeleton))
 	{
 		return false;

@@ -10,6 +10,8 @@
 #include "UObject/ScriptMacros.h"
 #include "SkeletalMeshSocket.generated.h"
 
+#define UE_API ENGINE_API
+
 UCLASS(hidecategories=Object, hidecategories=Actor, BlueprintType, MinimalAPI)
 class USkeletalMeshSocket : public UObject
 {
@@ -45,31 +47,31 @@ public:
 #if WITH_EDITOR
 	/** Change the sockets parent to a new bone. The skeleton is used to validate that the bone exists */
 	UFUNCTION(BlueprintCallable, Category="Socket Parameters")
-	ENGINE_API void SetSocketParent(USkeletalMesh* InSkeletalMesh, FName InBoneName);
+	void SetSocketParent(USkeletalMesh* InSkeletalMesh, FName InBoneName);
 #endif
 	
 	UFUNCTION(BlueprintCallable, Category="Components|SkeletalMesh")
-	ENGINE_API FVector GetSocketLocation(const class USkeletalMeshComponent* SkelComp) const;
+	UE_API FVector GetSocketLocation(const class USkeletalMeshComponent* SkelComp) const;
 
 	/** Sets BoneName, RelativeLocation and RelativeRotation based on closest bone to WorldLocation and WorldNormal */
 	UFUNCTION(BlueprintCallable, Category="Components|SkeletalMesh")
-	ENGINE_API void InitializeSocketFromLocation(const class USkeletalMeshComponent* SkelComp, FVector WorldLocation, FVector WorldNormal);
+	UE_API void InitializeSocketFromLocation(const class USkeletalMeshComponent* SkelComp, FVector WorldLocation, FVector WorldNormal);
 
 	/** Utility that returns the current matrix for this socket. Returns false if socket was not valid (bone not found etc) */
-	ENGINE_API bool GetSocketMatrix(FMatrix& OutMatrix, const class USkeletalMeshComponent* SkelComp) const;
+	UE_API bool GetSocketMatrix(FMatrix& OutMatrix, const class USkeletalMeshComponent* SkelComp) const;
 
 	/** returns FTransform of Socket local transform */
 	UFUNCTION(BlueprintCallable, Category="Socket Parameters")
-	ENGINE_API FTransform GetSocketLocalTransform() const;
+	UE_API FTransform GetSocketLocalTransform() const;
 
 #if WITH_EDITOR
 	/** Sets the relative transform parameters of the socket to the given local FTransform */
 	UFUNCTION(BlueprintCallable, Category="Socket Parameters")
-	ENGINE_API void SetSocketLocalTransform(FTransform InTransform);
+	UE_API void SetSocketLocalTransform(FTransform InTransform);
 #endif
 
 	/** Utility that returns the current transform for this socket. */
-	ENGINE_API FTransform GetSocketTransform( const class USkeletalMeshComponent* SkelComp ) const;
+	UE_API FTransform GetSocketTransform( const class USkeletalMeshComponent* SkelComp ) const;
 
 	/** 
 	 *	Utility that returns the current matrix for this socket with an offset. Returns false if socket was not valid (bone not found etc) 
@@ -81,19 +83,7 @@ public:
 	 *
 	 *	@return	bool			true if successful, false if not
 	 */
-	ENGINE_API bool GetSocketMatrixWithOffset(FMatrix& OutMatrix, class USkeletalMeshComponent* SkelComp, const FVector& InOffset, const FRotator& InRotation) const;
-
-	/** 
-	 *	Utility that returns the current position of this socket with an offset. Returns false if socket was not valid (bone not found etc)
-	 *	
-	 *	@param	OutPosition		The resulting position
-	 *	@param	SkelComp		The skeletal mesh component that the socket comes from
-	 *	@param	InOffset		The additional offset to apply to the socket location
-	 *	@param	InRotation		The additional rotation to apply to the socket rotation
-	 *
-	 *	@return	bool			true if successful, false if not
-	 */
-	bool GetSocketPositionWithOffset(FVector& OutPosition, class USkeletalMeshComponent* SkelComp, const FVector& InOffset, const FRotator& InRotation) const;
+	UE_API bool GetSocketMatrixWithOffset(FMatrix& OutMatrix, class USkeletalMeshComponent* SkelComp, const FVector& InOffset, const FRotator& InRotation) const;
 
 	/** 
 	 *	Utility to associate an actor with a socket
@@ -103,7 +93,7 @@ public:
 	 *
 	 *	@return	bool			true if successful, false if not
 	 */
-	ENGINE_API bool AttachActor (class AActor* Actor, class USkeletalMeshComponent* SkelComp) const;
+	bool AttachActor (class AActor* Actor, class USkeletalMeshComponent* SkelComp) const;
 
 	virtual void Serialize(FArchive& Ar) override;
 
@@ -117,7 +107,7 @@ public:
 	//~ End UObject Interface
 
 	// Utility function to copy socket 
-	ENGINE_API void CopyFrom(const class USkeletalMeshSocket* OtherSocket);
+	void CopyFrom(const class USkeletalMeshSocket* OtherSocket);
 
 private: 
 	/** Broadcasts a notification whenever the socket property has changed. */
@@ -126,5 +116,5 @@ private:
 #endif // WITH_EDITOR
 };
 
-
+#undef UE_API
 

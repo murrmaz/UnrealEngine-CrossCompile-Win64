@@ -28,6 +28,7 @@
 #include "MovieScene.h"
 #include "Sequencer/MovieSceneControlRigParameterTrack.h"
 #include "SequencerTools.h"
+#include "SkeletalMeshEngineData.h"
 #include "Tests/ControlRigEditorSequencerTestUtilities.h"
 #include "UObject/Package.h"
 
@@ -128,7 +129,7 @@ bool FControlRigEditorSequencerUEFNReferencesTest::RunTest(const FString& Parame
 	const FString Folder = FString::Printf(TEXT("/Game/Automation/ControlRigEditorSequencer/%s"), *FGuid::NewGuid().ToString());
 	UAnimSequence* AnimSequence = NewObject<UAnimSequence>(CreatePackage(*(Folder / TEXT("UEFNLinked"))), TEXT("UEFNLinked"), RF_Public | RF_Standalone | RF_Transactional);
 	UAnimSequence* OtherAnimSequence = NewObject<UAnimSequence>(CreatePackage(*(Folder / TEXT("UEFNOther"))), TEXT("UEFNOther"), RF_Public | RF_Standalone | RF_Transactional);
-	AnimSequence->SetSkeleton(Fixture.Actor->GetSkeletalMeshComponent()->GetSkeletalMeshAsset()->GetSkeleton());
+	AnimSequence->SetSkeleton(Fixture.Actor->GetSkeletalMeshComponent()->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton());
 	ON_SCOPE_EXIT
 	{
 		for (UAnimSequence* Animation : { AnimSequence, OtherAnimSequence })

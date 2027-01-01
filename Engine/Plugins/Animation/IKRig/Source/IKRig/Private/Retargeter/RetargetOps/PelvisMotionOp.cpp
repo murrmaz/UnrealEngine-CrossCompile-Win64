@@ -9,6 +9,7 @@
 #if WITH_EDITOR
 #include "PrimitiveDrawInterface.h"
 #include "PrimitiveDrawingUtils.h"
+#include "SkeletalMeshEngineData.h"
 #endif
 
 #include "Retargeter/RetargetOps/AdditivePoseOp.h"
@@ -109,8 +110,8 @@ bool FIKRetargetPelvisMotionOp::Initialize(
 
 #if WITH_EDITOR
 	// record skeletons for UI bone selector widgets
-	Settings.SourceSkeletonAsset = SourceSkeleton.SkeletalMesh->GetSkeleton();
-	Settings.TargetSkeletonAsset = TargetSkeleton.SkeletalMesh->GetSkeleton();
+	Settings.SourceSkeletonAsset = SourceSkeleton.SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
+	Settings.TargetSkeletonAsset = TargetSkeleton.SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 #endif
 
 	bIsInitialized = bPelvisEncoderInit && bPelvisDecoderInit;

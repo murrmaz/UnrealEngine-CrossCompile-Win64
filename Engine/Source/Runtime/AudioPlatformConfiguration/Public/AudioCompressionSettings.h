@@ -107,6 +107,13 @@ struct FPlatformAudioCookOverrides
 
 	// This is used to invalidate compressed audio for a specific platform.
 	static AUDIOPLATFORMCONFIGURATION_API void GetHashSuffix(const FPlatformAudioCookOverrides* InOverrides, FString& OutSuffix);
+
+	// Adds one named value to a hash string. The result ends up in derived data keys, so changing the format rebuilds the audio.
+	template<typename HashType>
+	static void AppendHash(FString& OutString, const TCHAR* InName, const HashType& InValueToHash)
+	{
+		OutString += FString::Printf(TEXT("%s_%s_"), InName, ToCStr(LexToString(InValueToHash)));
+	}
 };
 
 USTRUCT()

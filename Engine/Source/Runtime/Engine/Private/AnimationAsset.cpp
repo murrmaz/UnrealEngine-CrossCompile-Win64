@@ -6,6 +6,7 @@
 #include "Animation/AnimMontage.h"
 #include "Engine/AssetUserData.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "Animation/AssetMappingTable.h"
 #include "Animation/AnimMetaData.h"
 #include "Animation/AnimSequence.h"
@@ -427,7 +428,7 @@ USkeletalMesh* UAnimationAsset::GetPreviewMesh(bool bFindIfNotSet)
 #if WITH_EDITORONLY_DATA
 	USkeletalMesh* PreviewMesh = PreviewSkeletalMesh.LoadSynchronous();
 	// if somehow skeleton changes, just nullify it. 
-	if (PreviewMesh && (PreviewMesh->GetSkeleton() == nullptr || !PreviewMesh->GetSkeleton()->IsCompatibleForEditor(Skeleton)))
+	if (PreviewMesh && (PreviewMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() == nullptr || !PreviewMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()->IsCompatibleForEditor(Skeleton)))
 	{
 		PreviewMesh = nullptr;
 		SetPreviewMesh(nullptr);

@@ -10,6 +10,7 @@
 #include "RelativeBodyAnimNotifies.h"
 #include "Animation/AnimSequence.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "Logging/MessageLog.h"
 #include "PhysicsEngine/PhysicsAsset.h"
 #include "Animation/AnimData/AttributeIdentifier.h"
@@ -182,7 +183,7 @@ UPhysicsAsset* URelativeGraphAnimModifier::GetPhysicsAsset() const
 	if (PhysicsAssetOverride)
 		return PhysicsAssetOverride;
 	if (SkeletalMeshAsset)
-		return SkeletalMeshAsset->GetPhysicsAsset();
+		return SkeletalMeshAsset->GetPartial<FSkeletalMeshEngineData>().GetPhysicsAsset();
 	return nullptr;
 }
 

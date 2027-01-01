@@ -119,7 +119,7 @@ void UBlendProfile::RefreshBoneEntry(int32 InBoneIndex)
 	if (FoundEntry)
 	{
 		FoundEntry->BoneReference.BoneName = OwningSkeleton->GetReferenceSkeleton().GetBoneName(InBoneIndex);
-		FoundEntry->BoneReference.Initialize(OwningSkeleton);
+		USkeleton::InitializeBoneReference(FoundEntry->BoneReference, OwningSkeleton);
 	}
 }
 
@@ -127,7 +127,7 @@ void UBlendProfile::RefreshBoneEntriesFromName()
 {
 	for (FBlendProfileBoneEntry& Entry : ProfileEntries)
 	{
-		Entry.BoneReference.Initialize(OwningSkeleton);
+		USkeleton::InitializeBoneReference(Entry.BoneReference, OwningSkeleton);
 	}
 }
 
@@ -183,7 +183,7 @@ void UBlendProfile::SetSkeleton(USkeleton* InSkeleton)
 		// Initialise Current profile entries
 		for(FBlendProfileBoneEntry& Entry : ProfileEntries)
 		{
-			Entry.BoneReference.Initialize(OwningSkeleton);
+			USkeleton::InitializeBoneReference(Entry.BoneReference, OwningSkeleton);
 		}
 	}
 
@@ -203,7 +203,7 @@ void UBlendProfile::PostLoad()
 		// Initialise Current profile entries
 		for(FBlendProfileBoneEntry& Entry : ProfileEntries)
 		{
-			Entry.BoneReference.Initialize(OwningSkeleton);
+			USkeleton::InitializeBoneReference(Entry.BoneReference, OwningSkeleton);
 		}
 	}
 
@@ -273,7 +273,7 @@ void UBlendProfile::SetSingleBoneBlendScale(int32 InBoneIdx, float InScale, bool
 	{
 		Entry = &ProfileEntries[ProfileEntries.AddZeroed()];
 		Entry->BoneReference.BoneName = OwningSkeleton->GetReferenceSkeleton().GetBoneName(InBoneIdx);
-		Entry->BoneReference.Initialize(OwningSkeleton);
+		USkeleton::InitializeBoneReference(Entry->BoneReference, OwningSkeleton);
 		Entry->BlendScale = InScale;
 	}
 

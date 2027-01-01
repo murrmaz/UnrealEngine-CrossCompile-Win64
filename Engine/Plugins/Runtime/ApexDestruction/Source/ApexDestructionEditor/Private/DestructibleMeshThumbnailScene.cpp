@@ -5,6 +5,7 @@
 #include "DestructibleActor.h"
 #include "DestructibleComponent.h"
 #include "DestructibleMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "ThumbnailRendering/SceneThumbnailInfo.h"
 
 /*
@@ -67,7 +68,7 @@ PRAGMA_DISABLE_DEPRECATION_WARNINGS
 	const float BoundsZOffset = GetBoundsZOffset(PreviewActor->GetDestructibleComponent()->Bounds);
 	const float TargetDistance = HalfMeshSize / FMath::Tan(HalfFOVRadians);
 
-	USceneThumbnailInfo* ThumbnailInfo = Cast<USceneThumbnailInfo>(PreviewActor->GetDestructibleComponent()->DestructibleMesh_DEPRECATED->GetThumbnailInfo());
+	USceneThumbnailInfo* ThumbnailInfo = Cast<USceneThumbnailInfo>(PreviewActor->GetDestructibleComponent()->DestructibleMesh_DEPRECATED->GetPartial<FSkeletalMeshEngineData>().GetThumbnailInfo());
 PRAGMA_ENABLE_DEPRECATION_WARNINGS
 
 	if (ThumbnailInfo)

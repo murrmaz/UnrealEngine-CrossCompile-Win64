@@ -6,6 +6,7 @@
 #include "AssetRegistry/AssetData.h"
 #include "Engine/SkeletalMesh.h"
 #include "EngineLogs.h"
+#include "SkeletalMeshEngineData.h"
 #include "Animation/AnimCurveTypes.h"
 #include "Animation/SkeletonRemappingRegistry.h"
 #include "Animation/SkeletonRemapping.h"
@@ -122,6 +123,99 @@ void FBoneContainer::Reset()
 	RegenerateSerialNumber();
 }
 
+bool FBoneContainer::InitializeBoneReference(FBoneReference& BoneReference) const
+{
+#if WITH_EDITOR
+	BoneReference.BoneName = *BoneReference.BoneName.ToString().TrimStartAndEnd();
+#endif
+
+	if (IsValid())
+	{
+		BoneReference.BoneIndex = GetPoseBoneIndexForBoneName(BoneReference.BoneName);
+		BoneReference.bUseSkeletonIndex = false;
+
+		// If bone name is not found, look into the leader skeleton to see if it's found there.
+		// SkeletalMeshes can exclude bones from the leader skeleton, and that's OK.
+		// If it's not found in the leader skeleton, the bone does not exist at all! so we should log it.
+		if (BoneReference.BoneIndex == INDEX_NONE && BoneReference.BoneName != NAME_None)
+		{
+			if (USkeleton* SkeletonAsset = GetSkeletonAsset())
+			{
+				if (SkeletonAsset->GetReferenceSkeleton().FindBoneIndex(BoneReference.BoneName) == INDEX_NONE)
+				{
+					UE_LOGF(LogAnimation, Log, "FBoneReference::Initialize BoneIndex for Bone '%ls' does not exist in Skeleton '%ls'",
+						*BoneReference.BoneName.ToString(), *GetNameSafe(SkeletonAsset));
+				}
+			}
+		}
+
+		BoneReference.CachedCompactPoseIndex = MakeCompactPoseIndex(GetMeshPoseIndexFromBoneReference(BoneReference));
+	}
+	else
+	{
+		BoneReference.InvalidateCachedBoneIndex();
+	}
+
+	return BoneReference.HasValidSetup();
+}
+
+bool FBoneContainer::ContainsBoneReference(const FBoneReference& BoneReference) const
+{
+	return BoneReference.HasValidSetup() && IsValid() && Contains(BoneReference.BoneIndex);
+}
+
+FSkeletonPoseBoneIndex FBoneContainer::GetSkeletonPoseIndexFromBoneReference(const FBoneReference& BoneReference) const
+{
+	// accessing array with invalid index would cause crash, so we have to check here
+	if (BoneReference.HasValidSetup())
+	{
+		if (BoneReference.bUseSkeletonIndex)
+		{
+			return FSkeletonPoseBoneIndex(BoneReference.BoneIndex);
+		}
+		else
+		{
+			return GetSkeletonPoseIndexFromMeshPoseIndex(FMeshPoseBoneIndex(BoneReference.BoneIndex));
+		}
+	}
+
+	return FSkeletonPoseBoneIndex(INDEX_NONE);
+}
+
+FMeshPoseBoneIndex FBoneContainer::GetMeshPoseIndexFromBoneReference(const FBoneReference& BoneReference) const
+{
+	// accessing array with invalid index would cause crash, so we have to check here
+	if (BoneReference.HasValidSetup())
+	{
+		if (BoneReference.bUseSkeletonIndex)
+		{
+			return GetMeshPoseIndexFromSkeletonPoseIndex(FSkeletonPoseBoneIndex(BoneReference.BoneIndex));
+		}
+		else
+		{
+			return FMeshPoseBoneIndex(BoneReference.BoneIndex);
+		}
+	}
+
+	return FMeshPoseBoneIndex(INDEX_NONE);
+}
+
+FCompactPoseBoneIndex FBoneContainer::GetCompactPoseIndexFromBoneReference(const FBoneReference& BoneReference) const
+{
+	if (BoneReference.bUseSkeletonIndex)
+	{
+		// A reference that was initialized with a skeleton has no cached index
+		if (BoneReference.HasValidSetup())
+		{
+			// accessing array with invalid index would cause crash, so we have to check here
+			return GetCompactPoseIndexFromSkeletonPoseIndex(FSkeletonPoseBoneIndex(BoneReference.BoneIndex));
+		}
+		return FCompactPoseBoneIndex(INDEX_NONE);
+	}
+
+	return BoneReference.CachedCompactPoseIndex;
+}
+
 struct FBoneContainerScratchArea : public TThreadSingleton<FBoneContainerScratchArea>
 {
 	TArray<int32> MeshIndexToCompactPoseIndex;
@@ -149,7 +243,7 @@ void FBoneContainer::Initialize(const UE::Anim::FCurveFilterSettings& InCurveFil
 	if (AssetSkeletalMeshObj)
 	{
 		RefSkeleton = &AssetSkeletalMeshObj->GetRefSkeleton();
-		AssetSkeletonObj = AssetSkeletalMeshObj->GetSkeleton();
+		AssetSkeletonObj = AssetSkeletalMeshObj->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	}
 	else
 	{
@@ -522,13 +616,6 @@ FCompactPoseBoneIndex FBoneContainer::GetParentBoneIndex(const FCompactPoseBoneI
 	checkSlow(IsValid());
 	checkSlow(BoneIndex != INDEX_NONE);
 	return CompactPoseParentBones[BoneIndex.GetInt()];
-}
-
-int32 FBoneContainer::GetDepthBetweenBones(const int32 BoneIndex, const int32 ParentBoneIndex) const
-{
-	checkSlow( IsValid() );
-	checkSlow( BoneIndex != INDEX_NONE );
-	return RefSkeleton->GetDepthBetweenBones(BoneIndex, ParentBoneIndex);
 }
 
 bool FBoneContainer::BoneIsChildOf(const int32 BoneIndex, const int32 ParentBoneIndex) const

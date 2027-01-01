@@ -5,6 +5,7 @@
 #include "AnimCustomInstanceHelper.h"
 #include "Animation/Skeleton.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 
 /////////////////////////////////////////////////////
 // FAnimCustomInstanceHelper
@@ -14,7 +15,7 @@
 bool FAnimCustomInstanceHelper::ShouldCreateCustomInstancePlayer(const USkeletalMeshComponent* SkeletalMeshComponent)
 {
 	const USkeletalMesh* SkeletalMesh = SkeletalMeshComponent->GetSkeletalMeshAsset();
-	const USkeleton*     Skeleton     = SkeletalMesh ? SkeletalMesh->GetSkeleton() : nullptr;
+	const USkeleton*     Skeleton     = SkeletalMesh ? SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr;
 
 	// create proper anim instance to animate
 	UAnimInstance* AnimInstance = SkeletalMeshComponent->GetAnimInstance();

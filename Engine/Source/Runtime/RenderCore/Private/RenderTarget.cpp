@@ -2,13 +2,38 @@
 // Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
 
 #include "RenderTarget.h"
+#include "HAL/PlatformTime.h"
 #include "Math/Float16Color.h"
+#include "RenderCore.h"
 #include "RenderGraphUtils.h"
 #include "RenderingThread.h"
 #include "RHICommandList.h"
+#include "RHIResources.h"
 #include <atomic>
 
 static std::atomic<const float*> GDefaultDisplayGammaSource = nullptr;
+
+static bool IsReadRectInsideTexture(const FRHITexture* Texture, const FIntRect& Rect, const FReadSurfaceDataFlags& Flags)
+{
+	const uint32 MipIndex = Flags.GetMip();
+	const bool bHasMip = Texture && MipIndex < Texture->GetNumMips();
+	const int32 Width = bHasMip ? FMath::Max(Texture->GetSizeX() >> MipIndex, 1u) : 0;
+	const int32 Height = bHasMip ? FMath::Max(Texture->GetSizeY() >> MipIndex, 1u) : 0;
+	if (bHasMip && Rect.Min.X >= 0 && Rect.Min.Y >= 0 && Rect.Min.X < Rect.Max.X && Rect.Min.Y < Rect.Max.Y && Rect.Max.X <= Width && Rect.Max.Y <= Height)
+	{
+		return true;
+	}
+
+	// A minimized window can retain its viewport size after its back buffer shrinks.
+	static double NextWarningTime = 0.0;
+	const double CurrentTime = FPlatformTime::Seconds();
+	if (CurrentTime >= NextWarningTime)
+	{
+		NextWarningTime = CurrentTime + 5.0;
+		UE_LOGF(LogRendererCore, Warning, "Skipping pixel read for texture '%ls', mip %u (%dx%d): rect (%d,%d)-(%d,%d) does not fit", Texture ? *Texture->GetName().ToString() : TEXT("None"), MipIndex, Width, Height, Rect.Min.X, Rect.Min.Y, Rect.Max.X, Rect.Max.Y);
+	}
+	return false;
+}
 
 bool FRenderTarget::ReadPixels(TArray< FColor >& OutImageData, FReadSurfaceDataFlags InFlags, FIntRect InSrcRect)
 {
@@ -27,6 +52,10 @@ bool FRenderTarget::ReadPixels(TArray< FColor >& OutImageData, FReadSurfaceDataF
 			if (!Texture)
 			{
 				// No target (e.g. NullRHI viewport), OutImageData stays empty and ReadPixels returns false
+				return;
+			}
+			if (!IsReadRectInsideTexture(Texture, SrcRect_RT, Flags_RT))
+			{
 				return;
 			}
 
@@ -79,6 +108,10 @@ bool FRenderTarget::ReadFloat16Pixels(TArray<FFloat16Color>& OutImageData, FRead
 		[RenderTarget_RT = this, SrcRect_RT = InSrcRect, OutData_RT = &OutImageData, Flags_RT = InFlags](FRHICommandListImmediate& RHICmdList)
 	{
 		FRHITexture* Texture = RenderTarget_RT->GetShaderResourceTexture();
+		if (!IsReadRectInsideTexture(Texture, SrcRect_RT, Flags_RT))
+		{
+			return;
+		}
 		RHICmdList.Transition(FRHITransitionInfo(Texture, ERHIAccess::SRVMask, ERHIAccess::CopySrc));
 		RHICmdList.ReadSurfaceFloatData(Texture, SrcRect_RT, *OutData_RT, Flags_RT);
 		RHICmdList.Transition(FRHITransitionInfo(Texture, ERHIAccess::CopySrc, ERHIAccess::SRVMask));
@@ -102,6 +135,10 @@ bool FRenderTarget::ReadLinearColorPixels(TArray<FLinearColor> &OutImageData, FR
 		[RenderTarget_RT = this, SrcRect_RT = InSrcRect, OutData_RT = &OutImageData, Flags_RT = InFlags](FRHICommandListImmediate& RHICmdList)
 	{
 		FRHITexture* Texture = RenderTarget_RT->GetShaderResourceTexture();
+		if (!IsReadRectInsideTexture(Texture, SrcRect_RT, Flags_RT))
+		{
+			return;
+		}
 		RHICmdList.Transition(FRHITransitionInfo(Texture, ERHIAccess::SRVMask, ERHIAccess::CopySrc));
 		RHICmdList.ReadSurfaceData(Texture, SrcRect_RT, *OutData_RT, Flags_RT);
 		RHICmdList.Transition(FRHITransitionInfo(Texture, ERHIAccess::CopySrc, ERHIAccess::SRVMask));

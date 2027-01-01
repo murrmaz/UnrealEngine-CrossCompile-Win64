@@ -27,11 +27,13 @@ public class VerseTedsContentBrowser : ModuleRules
 			"ContentBrowserData",
 			"Engine",
 			"Entity",
+			"InputCore",
 			"Projects",
 			"Slate",
 			"SlateCore",
 			"Solaris",
 			"SolarisEditor",
+			"SourceControl",
 			"TedsAssetData",
 			"TedsContentBrowser",
 			"TedsTableViewer",
@@ -41,6 +43,11 @@ public class VerseTedsContentBrowser : ModuleRules
 			"ToolMenus",
 			"TypedElementFramework",
 			"UnrealEd",
+			// The Verse Content Browser plugin enables the VerseCodeModel plugin, which holds these four modules
+			"VerseCodeModel",
+			"VerseCodeModelTextEditor",
+			"VerseCodeModelTransactions",
+			"VerseCodeModelUtilities",
 		});
 	}
 }

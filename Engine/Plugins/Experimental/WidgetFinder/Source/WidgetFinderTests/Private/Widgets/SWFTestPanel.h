@@ -8,6 +8,7 @@
 #include "CoreTypes.h"
 #include "Internationalization/Text.h"
 #include "Layout/Visibility.h"
+#include "Misc/Attribute.h"
 #include "Styling/SlateTypes.h"
 #include "Templates/SharedPointer.h"
 #include "UObject/NameTypes.h"
@@ -21,6 +22,7 @@ class SCheckBox;
 class SEditableTextBox;
 class SImage;
 class SLayeredImage;
+class SMultiLineEditableTextBox;
 class SVerticalBox;
 struct FSlateBrush;
 
@@ -33,6 +35,7 @@ namespace UE::WidgetFinderTests
 		inline const FName Box(TEXT("WFTestBox"));
 		inline const FName Label(TEXT("WFTestLabel"));
 		inline const FName Editable(TEXT("WFTestEditable"));
+		inline const FName MultiLineEditable(TEXT("WFTestMultiLineEditable"));
 		inline const FName Image(TEXT("WFTestImage"));
 		inline const FName LayeredImage(TEXT("WFTestLayeredImage"));
 		inline const FName Button(TEXT("WFTestButton"));
@@ -101,12 +104,27 @@ public:
 	/** Focuses the editable box, so focused(true) has exactly one widget to find. */
 	void FocusEditableText();
 
+	/** Focuses the editable box for one Slate user, leaving the focus of the others. */
+	void FocusEditableText(int32 UserIndex);
+
 	ECheckBoxState GetCheckedState() const;
 
 	/** SCheckBox::SetIsChecked on the check box, as code does, with no click. */
 	void SetCheckedState(ECheckBoxState InState);
 
 	FText GetEditableText() const;
+
+	/** SEditableTextBox::SetText on the editable box, to bind its text. */
+	void SetEditableText(TAttribute<FText> InText);
+
+	/** SEditableTextBox::SetIsPassword on the editable box. */
+	void SetEditableIsPassword(bool bIsPassword);
+
+	/** SMultiLineEditableTextBox::SetText on the multi-line box, to bind its text. */
+	void SetMultiLineEditableText(TAttribute<FText> InText);
+
+	void FocusMultiLineEditableText();
+
 	bool IsEditableTextFocused() const;
 
 	/** Appends a row, which reaches the store as a tagged widget once generated. */
@@ -134,6 +152,7 @@ private:
 
 	TSharedPtr<SVerticalBox> Box;
 	TSharedPtr<SEditableTextBox> Editable;
+	TSharedPtr<SMultiLineEditableTextBox> MultiLineEditable;
 	TSharedPtr<SImage> Image;
 	TSharedPtr<SWFTestLeaf> Leaf;
 	TSharedPtr<SLayeredImage> LayeredImage;

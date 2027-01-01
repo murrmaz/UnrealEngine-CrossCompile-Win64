@@ -9,6 +9,7 @@
 #include "AnimationRuntime.h"
 #include "Engine/BlueprintGeneratedClass.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "Units/Execution/RigUnit_BeginExecution.h"
 #include "Units/Execution/RigUnit_PrepareForExecution.h"
 #include "Algo/Transform.h"
@@ -68,7 +69,7 @@ void FAnimNode_ControlRigBase::OnInitializeAnimInstance(const FAnimInstanceProxy
 		{
 			UBlueprint* Blueprint = Cast<UBlueprint>(BlueprintClass->ClassGeneratedBy);
 			// node mapping container will be saved on the initialization part
-			NodeMappingContainer = Component->GetSkeletalMeshAsset()->GetNodeMappingContainer(Blueprint);
+			NodeMappingContainer = Component->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetNodeMappingContainer(Blueprint);
 		}
 #endif
 

@@ -14,6 +14,7 @@
 #include "Editor/TransBuffer.h"
 #include "EdGraph/EdGraphPin.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "HAL/FileManager.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/Guid.h"
@@ -168,13 +169,13 @@ bool FRigMapperMappingProposalCommitTest::RunTest(const FString& Parameters)
 	USkeletalMesh* TargetMesh = LoadObject<USkeletalMesh>(nullptr,
 		TEXT("/Engine/Tutorial/SubEditors/TutorialAssets/Character/TutorialTPP.TutorialTPP"));
 	if (!TestNotNull(TEXT("Authoring subsystem exists in the editor"), Subsystem)
-		|| !TestTrue(TEXT("Engine source mesh loads with a skeleton"), SourceMesh && SourceMesh->GetSkeleton())
-		|| !TestTrue(TEXT("Engine target mesh loads with a skeleton"), TargetMesh && TargetMesh->GetSkeleton()))
+		|| !TestTrue(TEXT("Engine source mesh loads with a skeleton"), SourceMesh && SourceMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())
+		|| !TestTrue(TEXT("Engine target mesh loads with a skeleton"), TargetMesh && TargetMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()))
 	{
 		return false;
 	}
-	USkeleton* SourceSkeleton = SourceMesh->GetSkeleton();
-	USkeleton* TargetSkeleton = TargetMesh->GetSkeleton();
+	USkeleton* SourceSkeleton = SourceMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
+	USkeleton* TargetSkeleton = TargetMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	// A loaded mirror data table for either skeleton can add rows for the test curves that removing them does not take out.
 	for (TObjectIterator<UMirrorDataTable> It; It; ++It)
 	{

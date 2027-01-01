@@ -8,6 +8,8 @@
 #include "EngineDefines.h"
 #include "AnimNode_Constraint.generated.h"
 
+#define UE_API ANIMGRAPHRUNTIME_API
+
 /** 
  * Enum value to describe how you'd like to maintain offset
  */
@@ -55,12 +57,12 @@ struct FConstraint
 
 	void Initialize(const FBoneContainer& RequiredBones)
 	{
-		TargetBone.Initialize(RequiredBones);
+		RequiredBones.InitializeBoneReference(TargetBone);
 	}
 
 	bool IsValidToEvaluate(const FBoneContainer& RequiredBones) const
 	{
-		return TargetBone.IsValidToEvaluate(RequiredBones) && PerAxis.IsValid();
+		return RequiredBones.ContainsBoneReference(TargetBone) && PerAxis.IsValid();
 	}
 
 	FConstraint()
@@ -89,24 +91,24 @@ struct FAnimNode_Constraint : public FAnimNode_SkeletalControlBase
 	UPROPERTY(EditAnywhere, editfixedsize, Category = Runtime, meta = (PinShownByDefault))
 	TArray<float> ConstraintWeights;
 
-	ANIMGRAPHRUNTIME_API FAnimNode_Constraint();
+	UE_API FAnimNode_Constraint();
 
 	// FAnimNode_Base interface
-	ANIMGRAPHRUNTIME_API virtual void GatherDebugData(FNodeDebugData& DebugData) override;
+	UE_API virtual void GatherDebugData(FNodeDebugData& DebugData) override;
 	// End of FAnimNode_Base interface
 
 	// FAnimNode_SkeletalControlBase interface
-	ANIMGRAPHRUNTIME_API virtual void EvaluateSkeletalControl_AnyThread(FComponentSpacePoseContext& Output, TArray<FBoneTransform>& OutBoneTransforms) override;
-	ANIMGRAPHRUNTIME_API virtual bool IsValidToEvaluate(const USkeleton* Skeleton, const FBoneContainer& RequiredBones) override;
+	UE_API virtual void EvaluateSkeletalControl_AnyThread(FComponentSpacePoseContext& Output, TArray<FBoneTransform>& OutBoneTransforms) override;
+	UE_API virtual bool IsValidToEvaluate(const USkeleton* Skeleton, const FBoneContainer& RequiredBones) override;
 	// End of FAnimNode_SkeletalControlBase interface
 
 #if WITH_EDITOR
-	ANIMGRAPHRUNTIME_API void ConditionalDebugDraw(FPrimitiveDrawInterface* PDI, USkeletalMeshComponent* MeshComp) const;
+	UE_API void ConditionalDebugDraw(FPrimitiveDrawInterface* PDI, USkeletalMeshComponent* MeshComp) const;
 #endif // WITH_EDITOR
 
 private:
 	// FAnimNode_SkeletalControlBase interface
-	ANIMGRAPHRUNTIME_API virtual void InitializeBoneReferences(const FBoneContainer& RequiredBones) override;
+	UE_API virtual void InitializeBoneReferences(const FBoneContainer& RequiredBones) override;
 	// End of FAnimNode_SkeletalControlBase interface
 
 	TArray<FConstraintData>	ConstraintData;
@@ -118,3 +120,5 @@ private:
 	TArray<FTransform> CachedTargetTransforms;
 #endif // UE_BUILD_SHIPPING
 };
+
+#undef UE_API

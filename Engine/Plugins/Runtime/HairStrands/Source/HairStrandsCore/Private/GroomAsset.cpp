@@ -61,6 +61,7 @@
 #if WITH_EDITOR
 #include "Interfaces/ITargetPlatform.h"
 #include "Interfaces/ITargetPlatformManagerModule.h"
+#include "NaniteHelper.h"
 #include "PlatformInfo.h"
 #endif
 

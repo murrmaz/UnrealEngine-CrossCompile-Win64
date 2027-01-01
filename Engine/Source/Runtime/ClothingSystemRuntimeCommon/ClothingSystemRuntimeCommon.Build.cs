@@ -10,6 +10,7 @@ public class ClothingSystemRuntimeCommon : ModuleRules
 		SetupModulePhysicsSupport(Target);
 
 		PublicIncludePathModuleNames.Add("ClothingSystemRuntimeInterface");
+		PublicIncludePathModuleNames.Add("Engine"); // SkeletalMeshTypes.h (Utils/ClothingMeshUtils.h)
 
 		PublicDependencyModuleNames.AddRange(
 		new string[] {

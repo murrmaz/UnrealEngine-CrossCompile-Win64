@@ -30,6 +30,7 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/World.h"
 #include "GeometryCache.h"
 #include "GeometryCacheHelpers.h"
 #include "GeometryCacheMeshData.h"

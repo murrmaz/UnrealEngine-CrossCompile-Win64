@@ -5,17 +5,7 @@
 #include "UObject/UnrealType.h"
 #include "GameFramework/Actor.h"
 #include "Engine/CollisionProfile.h"
-#include "Hash/xxhash.h"
 #include "RenderSceneDefines.h"
-#include "Serialization/MemoryHasher.h"
-
-#if WITH_EDITORONLY_DATA
-#include "RenderCooker/TextureBuildData.h"
-#endif
-
-#if WITH_EDITOR
-#include "Engine/Texture2D.h"
-#endif
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(EngineTypes)
 
@@ -169,65 +159,5 @@ const TCHAR* LexToString(const EWorldType::Type Value)
 		return TEXT("Unknown");
 	}
 }
-
-#if WITH_EDITOR
-
-void SerializeNaniteSettingsForDDC(FArchive& Ar, FMeshNaniteSettings& NaniteSettings, bool bIsNaniteForceEnabled)
-{
-	bool bIsEnabled = NaniteSettings.bEnabled || bIsNaniteForceEnabled;
-
-	// Note: this serializer is only used to build the mesh DDC key, no versioning is required
-	FArchive_Serialize_BitfieldBool(Ar, bIsEnabled);
-	FArchive_Serialize_BitfieldBool(Ar, NaniteSettings.bExplicitTangents);
-	FArchive_Serialize_BitfieldBool(Ar, NaniteSettings.bLerpUVs);
-	Ar << NaniteSettings.ShapePreservation;
-	Ar << NaniteSettings.PositionPrecision;
-	Ar << NaniteSettings.NormalPrecision;
-	Ar << NaniteSettings.TangentPrecision;
-	Ar << NaniteSettings.BoneWeightPrecision;
-	Ar << NaniteSettings.TargetMinimumResidencyInKB;
-	Ar << NaniteSettings.KeepPercentTriangles;
-	Ar << NaniteSettings.TrimRelativeError;
-	Ar << NaniteSettings.FallbackTarget;
-	Ar << NaniteSettings.FallbackPercentTriangles;
-	Ar << NaniteSettings.FallbackRelativeError;
-	Ar << NaniteSettings.MaxEdgeLengthFactor;
-	Ar << NaniteSettings.DisplacementUVChannel;
-	
-	{
-		TMemoryHasher<FXxHash64Builder, FXxHash64> HashAr;
-		HashAr.SetIsPersistent(true);
-		NaniteSettings.NaniteAssemblyData.SerializeForDDC(HashAr);
-		
-		uint64 AssemblyDataHash = HashAr.Finalize().Hash;
-		Ar << AssemblyDataHash;
-	}
-
-	if (NaniteSettings.ShapePreservation == ENaniteShapePreservation::Voxelize)
-	{
-		Ar << NaniteSettings.NumRays;
-		Ar << NaniteSettings.VoxelLevel;
-		Ar << NaniteSettings.RayBackUp;
-		FArchive_Serialize_BitfieldBool(Ar, NaniteSettings.bSeparable);
-		FArchive_Serialize_BitfieldBool(Ar, NaniteSettings.bVoxelNDF);
-		FArchive_Serialize_BitfieldBool(Ar, NaniteSettings.bVoxelOpacity);
-	}
-
-	for (auto& DisplacementMap : NaniteSettings.DisplacementMaps)
-	{
-		if (IsValid(DisplacementMap.Texture))
-		{
-			FGuid TextureId = DisplacementMap.Texture->GetPartial<FTextureBuildData>().Source.GetId();
-			Ar << TextureId;
-			Ar << DisplacementMap.Texture->AddressX;
-			Ar << DisplacementMap.Texture->AddressY;
-		}
-
-		Ar << DisplacementMap.Magnitude;
-		Ar << DisplacementMap.Center;
-	}
-}
-
-#endif
 
 /// @endcond

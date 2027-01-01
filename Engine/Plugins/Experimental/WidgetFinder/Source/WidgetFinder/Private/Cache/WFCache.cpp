@@ -2,6 +2,7 @@
 // Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
 
 #include "Cache/WFCache.h"
+#include "Algo/AllOf.h"
 #include "Cache/WFIdentity.h"
 #include "Debugging/SlateDebugging.h"
 #include "Framework/Application/PopupOwnerMetaData.h"
@@ -244,6 +245,8 @@ namespace UE::WidgetFinder::Private
 		RootSlots.Reset();
 		FlushesSinceReconcile = 0;
 		bStructuralSinceReconcile = false;
+		bDetachedCheckPending = false;
+		LastVisibleWindows.Reset();
 		PendingUpdate = FStoreUpdate();
 		bDrainingBacklog = false;
 		// Else the next Start's own prime is immediately repeated by the first tick after it.
@@ -295,7 +298,8 @@ namespace UE::WidgetFinder::Private
 		const int32 ReconcileEveryNFlushes = UE::WidgetFinder::Private::Cache::GetReconcileEveryNFlushes();
 		const double ReconcileIntervalSeconds = ReconcileEveryNFlushes * UE::WidgetFinder::Private::Cache::GetFlushIntervalSeconds();
 		++FlushesSinceReconcile;
-		if (FlushesSinceReconcile >= ReconcileEveryNFlushes && Now - LastReconcileSeconds >= ReconcileIntervalSeconds)
+		const bool bReconcile = FlushesSinceReconcile >= ReconcileEveryNFlushes && Now - LastReconcileSeconds >= ReconcileIntervalSeconds;
+		if (bReconcile)
 		{
 			FlushesSinceReconcile = 0;
 			LastReconcileSeconds = Now;
@@ -303,9 +307,8 @@ namespace UE::WidgetFinder::Private
 			// First, so the sweeps below read a clean map: PruneDead only cleans it when a widget died.
 			SweepKnown();
 
-			// Detached changes, that no event reports. NOT folded into bSwept:
-			// it only enqueues, and ProcessDirty stores and broadcasts them later.
-			ReconcileDetached();
+			// For a detached change that nothing announced.
+			bDetachedCheckPending = true;
 
 			// Orphan rows PruneDead cannot see. Skipping the O(N) sweep when nothing structural happened
 			// keeps idle and attribute-only churn free.
@@ -322,10 +325,16 @@ namespace UE::WidgetFinder::Private
 #endif
 		}
 
+		// After the reads, which already update most of what moved, and at most once per flush interval: what it finds
+		// makes the next frame flush, which would check again. The reconcile cadence waits for neither: a UI that
+		// changes faster than the budget reads it always has some waiting.
+		const bool bMayCheckDetached = !bBudgetExhausted && Now - LastDetachedCheckSeconds >= UE::WidgetFinder::Private::Cache::GetFlushIntervalSeconds();
+		const bool bFoundDetached = (bReconcile || bMayCheckDetached) && ReconcileDetached(Now);
+
 		DB.CommitTransaction();
 
-		// A cut-short flush resumes next frame, so a burst drains in frames rather than cadences.
-		bDrainingBacklog = bBudgetExhausted;
+		// The rest is read from the next frame on, so a burst drains in frames rather than cadences.
+		bDrainingBacklog = bBudgetExhausted || bFoundDetached;
 
 		// Only when something changed: a no-op sweep triggering RebuildVisibleRows would flicker and steal an open combo's focus.
 		// Every write records its id, so pending ids are the change test. The structural flag lets the UI skip list rebuilds on attribute-only churn.
@@ -521,7 +530,7 @@ namespace UE::WidgetFinder::Private
 		TMap<const SWidget*, bool> UMGOwnerGoneMemo;
 
 		// Back each record's `detached` state and window title. Built once per flush and shared, after the
-		// early-return above so idle flushes stay free.
+		// early-return above since an idle flush writes no record.
 		TSet<const SWidget*> VisibleRoots;
 		CollectVisibleRoots(VisibleRoots);
 		TMap<const SWidget*, const SWidget*> RootMemo;
@@ -894,7 +903,7 @@ namespace UE::WidgetFinder::Private
 		}
 	}
 
-	void FCache::CollectVisibleRoots(TSet<const SWidget*>& OutRoots) const
+	void FCache::CollectVisibleRoots(TSet<const SWidget*>& OutRoots)
 	{
 		TRACE_CPUPROFILER_EVENT_SCOPE(WidgetFinder::FCache::CollectVisibleRoots);
 
@@ -911,6 +920,21 @@ namespace UE::WidgetFinder::Private
 		for (const TSharedRef<SWindow>& Window : VisibleWindows)
 		{
 			OutRoots.Add(&Window.Get());
+		}
+
+		// Slate does not say when a window is hidden, minimized or shown again, so the visible ones are compared.
+		// Each time, since rows are stored from this list and the windows can be back to what they were by the next check.
+		// Through weak pointers: a new window can take the address of a closed one.
+		const bool bSameWindows = LastVisibleWindows.Num() == OutRoots.Num()
+			&& Algo::AllOf(LastVisibleWindows, [&OutRoots](const TWeakPtr<const SWidget>& Window) { return OutRoots.Contains(Window.Pin().Get()); });
+		if (!bSameWindows)
+		{
+			bDetachedCheckPending = true;
+			LastVisibleWindows.Reset(OutRoots.Num());
+			for (const SWidget* Window : OutRoots)
+			{
+				LastVisibleWindows.Add(Window->AsWeak());
+			}
 		}
 	}
 
@@ -962,22 +986,30 @@ namespace UE::WidgetFinder::Private
 		return Root;
 	}
 
-	bool FCache::ReconcileDetached()
+	bool FCache::ReconcileDetached(double Now)
 	{
 		if (LiveById.IsEmpty() || !FSlateApplication::IsInitialized())
 		{
 			return false;
 		}
 
-		TRACE_CPUPROFILER_EVENT_SCOPE(WidgetFinder::FCache::ReconcileDetached);
-
+		// First, as it asks for a check when the windows changed.
 		TSet<const SWidget*> VisibleRoots;
 		CollectVisibleRoots(VisibleRoots);
+		if (!bDetachedCheckPending)
+		{
+			return false;
+		}
+
+		TRACE_CPUPROFILER_EVENT_SCOPE(WidgetFinder::FCache::ReconcileDetached);
+
+		bDetachedCheckPending = false;
+		LastDetachedCheckSeconds = Now;
 
 		TMap<const SWidget*, const SWidget*> RootMemo;
 
-		// Re-enqueue every widget whose live state differs from the last extracted one. No event reports a departing
-		// tab subtree or a same-id reattach, so walking all of LiveById is the only way to converge.
+		// Re-enqueue every widget whose live state differs from the last extracted one. Slate names the parent that
+		// lost a child, not the child nor what it took along, so all of LiveById is walked.
 		// Uses the SAME root primitive ExtractRecord does, or a re-extract would disagree and re-enqueue forever.
 		int32 Enqueued = 0;
 		for (const TPair<FWidgetId, TWeakPtr<const SWidget>>& Entry : LiveById)
@@ -1449,24 +1481,26 @@ namespace UE::WidgetFinder::Private
 		return Owner != nullptr && Owner->HasSameObject(&Widget) ? Known->Id : FWidgetId();
 	}
 
-	void FCache::HandleWidgetInvalidated(const FSlateWidgetInvalidatedArgs& Args)
+	void FCache::HandleWidgetInvalidated(const SWidget& Widget, const FSlateWidgetInvalidatedArgs& Args)
 	{
 		// Any invalidation may have moved this widget's metadata or geometry. Not for a widget that never painted:
 		// it has no row, and the paint hook reports it once it does. A menu being built invalidates each of its
 		// widgets many times before that, most of them never shown, and a flush would read each one only to drop it.
-		if (Args.Widget && UE::WidgetFinder::Private::Cache::HasBeenArranged(*Args.Widget))
+		if (UE::WidgetFinder::Private::Cache::HasBeenArranged(Widget))
 		{
-			EnqueueDirty(Args.Widget);
+			EnqueueDirty(&Widget);
 		}
 
 		// A reparented child (eg: a docked tab) keeps its pointer and never self-invalidates, so only re-reading
 		// the parent's children refreshes its row. Not here though: AssignParentWidget sends this while the slot
 		// is still being built, when Num() can count a child GetChildAt() cannot return yet.
-		if (Args.Widget 
-			&& Args.Widget->DoesSharedInstanceExist() 
+		if (Widget.DoesSharedInstanceExist()
 			&& EnumHasAnyFlags(Args.WidgetReason, EInvalidateWidgetReason::ChildOrder))
 		{
-			PendingChildOrder.Add(Args.Widget->AsWeak());
+			PendingChildOrder.Add(Widget.AsWeak());
+
+			// A child may have left with all it holds, or come back.
+			bDetachedCheckPending = true;
 		}
 	}
 
@@ -1485,16 +1519,16 @@ namespace UE::WidgetFinder::Private
 		}
 	}
 
-	void FCache::HandleBeginWidgetPaint(const FSlateBeginWidgetPaintArgs& Args)
+	void FCache::HandleBeginWidgetPaint(const SWidget& Widget, const FSlateBeginWidgetPaintArgs& /*Args*/)
 	{
 		// Paint fires for every visible widget every frame, so it enqueues newly seen widgets: enough to
 		// discover what appeared since the last prime, without re-extracting the visible tree each frame.
 		// Invalidation aside, this is the only discovery most widgets get, so a widget wrongly read as known
 		// here never reaches the store at all. Hence FindKnown, never a bare Contains.
 		// What a watcher follows (IWidgetWatcher) is left to the flush.
-		if (FindKnown(&Args.Widget) == nullptr)
+		if (FindKnown(&Widget) == nullptr)
 		{
-			EnqueueNew(Args.Widget);
+			EnqueueNew(Widget);
 		}
 	}
 

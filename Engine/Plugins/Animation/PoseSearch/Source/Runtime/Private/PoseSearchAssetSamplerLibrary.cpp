@@ -3,6 +3,7 @@
 
 #include "PoseSearch/PoseSearchAssetSamplerLibrary.h"
 #include "Animation/AnimInstance.h"
+#include "Animation/Skeleton.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "DrawDebugHelpers.h"
 #include "Engine/SkinnedAsset.h"
@@ -102,7 +103,7 @@ FTransform UPoseSearchAssetSamplerLibrary::GetTransformByName(UPARAM(ref) FPoseS
 
 	FBoneReference BoneReference;
 	BoneReference.BoneName = BoneName;
-	BoneReference.Initialize(Skeleton);
+	USkeleton::InitializeBoneReference(BoneReference, Skeleton);
 	if (!BoneReference.HasValidSetup())
 	{
 		UE_LOGF(LogPoseSearch, Error, "UPoseSearchAssetSamplerLibrary::GetTransformByName invalid BoneName %ls for Skeleton %ls", *BoneName.ToString(), *GetNameSafe(Skeleton));

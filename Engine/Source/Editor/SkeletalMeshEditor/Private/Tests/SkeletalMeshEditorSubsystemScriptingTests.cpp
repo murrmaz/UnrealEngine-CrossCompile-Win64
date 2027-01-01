@@ -37,8 +37,9 @@
 #include "ScopedTransaction.h"
 #include "SkeletalMeshAttributes.h"
 #include "SkeletalMeshEditorSubsystem.h"
-#include "SkeletalMeshTypes.h"
+#include "SkeletalMeshEngineData.h"
 #include "SkinnedAssetCompiler.h"
+#include "SkinnedMeshComponentScopes.h"
 #include "StaticMeshEditorData.h"
 #include "StaticToSkeletalMeshConverter.h"
 #include "Subsystems/AssetEditorSubsystem.h"
@@ -142,7 +143,7 @@ namespace UE::SkeletalMeshEditorScripting::Tests
 			TArray<const FMeshDescription*> MeshDescriptions({ &MeshDescription });
 			FStaticToSkeletalMeshConverter::InitializeSkeletalMeshFromMeshDescriptions(Mesh, MeshDescriptions, Skeleton->GetReferenceSkeleton(), Parameters);
 		}
-		Mesh->SetSkeleton(Skeleton);
+		Mesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 		Mesh->Build();
 		FSkinnedAssetCompilingManager::Get().FinishCompilation({ Mesh });
 		if (Options.Package)
@@ -240,7 +241,7 @@ bool FSkeletalMeshEditorScriptingMeshTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("SetMeshProperties is one undo step"), Mesh->GetPositiveBoundsExtension(), FVector::ZeroVector);
 
 	const FString PhysicsAssetPath = Subsystem->CreatePhysicsAssetAtPath(Mesh, TestFolder / TEXT("PA_Mesh"));
-	UPhysicsAsset* PhysicsAsset = Mesh->GetPhysicsAsset();
+	UPhysicsAsset* PhysicsAsset = Mesh->GetPartial<FSkeletalMeshEngineData>().GetPhysicsAsset();
 	ON_SCOPE_EXIT
 	{
 		DeleteAsset(PhysicsAsset);
@@ -263,7 +264,7 @@ bool FSkeletalMeshEditorScriptingMeshTest::RunTest(const FString& Parameters)
 	AddExpectedErrorPlain(TEXT("IsPhysicsAssetCompatible failed: bone NotABone"), EAutomationExpectedErrorFlags::Contains, 1);
 	AddExpectedErrorPlain(TEXT("[InvalidArgument:PhysicsAsset] Physics asset"), EAutomationExpectedErrorFlags::Contains, 1);
 	Subsystem->SetMeshProperties(Mesh, { { TEXT("PhysicsAsset"), Incompatible->GetPathName() } });
-	TestEqual(TEXT("An incompatible physics asset is not assigned"), Mesh->GetPhysicsAsset(), PhysicsAsset);
+	TestEqual(TEXT("An incompatible physics asset is not assigned"), Mesh->GetPartial<FSkeletalMeshEngineData>().GetPhysicsAsset(), PhysicsAsset);
 
 	AddExpectedErrorPlain(TEXT("[InvalidArgument:AssetPath] Invalid asset path 'NotAPath'"), EAutomationExpectedErrorFlags::Contains, 1);
 	Subsystem->CreatePhysicsAssetAtPath(Mesh, TEXT("NotAPath"));
@@ -411,16 +412,17 @@ bool FSkeletalMeshEditorScriptingSkeletonTest::RunTest(const FString& Parameters
 		return false;
 	}
 	USkeletalMesh* Mesh = NewTestMesh();
-	USkeleton* PreviousSkeleton = Mesh->GetSkeleton();
+	FSkeletalMeshEngineData& MeshData = Mesh->GetPartial<FSkeletalMeshEngineData>();
+	USkeleton* PreviousSkeleton = MeshData.GetSkeleton();
 	const FName Root(TEXT("Root"));
 	const FName Spine(TEXT("Spine"));
 	const FName Head(TEXT("Head"));
 
 	USkeleton* Complete = NewTestSkeleton({ Root, Spine, Head });
 	TestEqual(TEXT("AssignSkeleton adds no bone to a skeleton that has them all"), Subsystem->AssignSkeleton(Mesh, Complete->GetPathName(), false), TArray<FString>());
-	TestEqual(TEXT("AssignSkeleton assigns the skeleton"), Mesh->GetSkeleton(), Complete);
+	TestEqual(TEXT("AssignSkeleton assigns the skeleton"), MeshData.GetSkeleton(), Complete);
 	GEditor->UndoTransaction();
-	TestEqual(TEXT("AssignSkeleton is one undo step"), Mesh->GetSkeleton(), PreviousSkeleton);
+	TestEqual(TEXT("AssignSkeleton is one undo step"), MeshData.GetSkeleton(), PreviousSkeleton);
 
 	USkeleton* WithVirtualBone = NewTestSkeleton({ Root, Spine, Head });
 	FName VirtualBoneName;
@@ -433,16 +435,16 @@ bool FSkeletalMeshEditorScriptingSkeletonTest::RunTest(const FString& Parameters
 	// As skeleton assets often are
 	Partial->ClearFlags(RF_Transactional);
 	TestEqual(TEXT("AssignSkeleton returns the bones it adds"), Subsystem->AssignSkeleton(Mesh, Partial->GetPathName()), TArray<FString>({ TEXT("Head") }));
-	TestEqual(TEXT("AssignSkeleton assigns the skeleton it adds bones to"), Mesh->GetSkeleton(), Partial);
+	TestEqual(TEXT("AssignSkeleton assigns the skeleton it adds bones to"), MeshData.GetSkeleton(), Partial);
 	TestEqual(TEXT("AssignSkeleton adds the missing bones to the skeleton"), Partial->GetReferenceSkeleton().GetRawBoneNum(), 3);
 	TestEqual(TEXT("The added bone keeps its parent"), Partial->GetReferenceSkeleton().GetRawParentIndex(Partial->GetReferenceSkeleton().FindRawBoneIndex(Head)),
 		Partial->GetReferenceSkeleton().FindRawBoneIndex(Spine));
 	GEditor->UndoTransaction();
 	TestEqual(TEXT("Undoing AssignSkeleton removes the added bones from a skeleton that was not transactional"), Partial->GetReferenceSkeleton().GetRawBoneNum(), 2);
-	TestEqual(TEXT("Undoing AssignSkeleton restores the skeleton of the mesh"), Mesh->GetSkeleton(), PreviousSkeleton);
+	TestEqual(TEXT("Undoing AssignSkeleton restores the skeleton of the mesh"), MeshData.GetSkeleton(), PreviousSkeleton);
 	GEditor->RedoTransaction();
 	TestEqual(TEXT("Redoing AssignSkeleton adds the bones again"), Partial->GetReferenceSkeleton().GetRawBoneNum(), 3);
-	TestEqual(TEXT("Redoing AssignSkeleton assigns the skeleton again"), Mesh->GetSkeleton(), Partial);
+	TestEqual(TEXT("Redoing AssignSkeleton assigns the skeleton again"), MeshData.GetSkeleton(), Partial);
 
 	AddExpectedErrorPlain(TEXT("[NotFound:SkeletonPath] No Skeleton at"), EAutomationExpectedErrorFlags::Contains, 1);
 	Subsystem->AssignSkeleton(Mesh, TestFolder / TEXT("NotASkeleton"));
@@ -451,14 +453,14 @@ bool FSkeletalMeshEditorScriptingSkeletonTest::RunTest(const FString& Parameters
 	AddExpectedErrorPlain(TEXT("[InvalidArgument:bMergeMissingBones] The skeleton lacks bones of the mesh: Head."), EAutomationExpectedErrorFlags::Contains, 1);
 	Subsystem->AssignSkeleton(Mesh, Lacking->GetPathName(), false);
 	TestEqual(TEXT("A skeleton lacking bones is not edited without a merge"), Lacking->GetReferenceSkeleton().GetRawBoneNum(), 2);
-	TestEqual(TEXT("A skeleton lacking bones is not assigned without a merge"), Mesh->GetSkeleton(), Partial);
+	TestEqual(TEXT("A skeleton lacking bones is not assigned without a merge"), MeshData.GetSkeleton(), Partial);
 
 	// Spine is the child of Head here, of Root in the mesh. Refused whatever a.Skeleton.AllowIncompatibleSkeletalMeshMerge
 	// says, as nothing is merged.
 	USkeleton* Reordered = NewTestSkeleton({ Root, Head, Spine });
 	AddExpectedErrorPlain(TEXT("[OperationFailed:SkeletonPath] The hierarchy of the mesh does not match"), EAutomationExpectedErrorFlags::Contains, 1);
 	Subsystem->AssignSkeleton(Mesh, Reordered->GetPathName());
-	TestEqual(TEXT("A skeleton of another hierarchy is not assigned"), Mesh->GetSkeleton(), Partial);
+	TestEqual(TEXT("A skeleton of another hierarchy is not assigned"), MeshData.GetSkeleton(), Partial);
 
 	// The merge refuses a bone inserted in the hierarchy unless this allows it
 	IConsoleVariable* AllowIncompatibleMerge = IConsoleManager::Get().FindConsoleVariable(TEXT("a.Skeleton.AllowIncompatibleSkeletalMeshMerge"));
@@ -478,7 +480,7 @@ bool FSkeletalMeshEditorScriptingSkeletonTest::RunTest(const FString& Parameters
 	AddExpectedErrorPlain(TEXT("[OperationFailed:SkeletonPath] Could not add the bones"), EAutomationExpectedErrorFlags::Contains, 1);
 	Subsystem->AssignSkeleton(Mesh, Inserted->GetPathName());
 	TestEqual(TEXT("A skeleton the bones cannot be merged into is not edited"), Inserted->GetReferenceSkeleton().GetRawBoneNum(), 3);
-	TestEqual(TEXT("A skeleton the bones cannot be merged into is not assigned"), Mesh->GetSkeleton(), Partial);
+	TestEqual(TEXT("A skeleton the bones cannot be merged into is not assigned"), MeshData.GetSkeleton(), Partial);
 
 	// A failed merge in a transaction the caller opened leaves that transaction, and the caller's edits in it, undoable
 	{
@@ -585,7 +587,7 @@ bool FSkeletalMeshEditorScriptingPermissionsTest::RunTest(const FString& Paramet
 
 	AddExpectedErrorPlain(TEXT("[InvalidArgument:AssetPath] Cannot reference"), EAutomationExpectedErrorFlags::Contains, 1);
 	Subsystem->CreatePhysicsAssetAtPath(Mesh, TestFolder / TEXT("PA_Refused"));
-	TestNull(TEXT("A refused physics asset is not assigned"), Mesh->GetPhysicsAsset());
+	TestNull(TEXT("A refused physics asset is not assigned"), Mesh->GetPartial<FSkeletalMeshEngineData>().GetPhysicsAsset());
 	TestNull(TEXT("A refused physics asset is not created"), FindObject<UPhysicsAsset>(nullptr, *(TestFolder / TEXT("PA_Refused.PA_Refused"))));
 	return true;
 }
@@ -618,10 +620,10 @@ bool FSkeletalMeshEditorScriptingBonesTest::RunTest(const FString& Parameters)
 
 	// The reference pose of the mesh, not the one of its skeleton
 	USkeletalMesh* MovedHeadMesh = NewTestMesh();
-	FReferenceSkeletonModifier(MovedHeadMesh->GetRefSkeleton(), MovedHeadMesh->GetSkeleton()).UpdateRefPoseTransform(2, FTransform(FVector(0.0, 0.0, 60.0)));
+	FReferenceSkeletonModifier(MovedHeadMesh->GetRefSkeleton(), MovedHeadMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()).UpdateRefPoseTransform(2, FTransform(FVector(0.0, 0.0, 60.0)));
 	TestEqual(TEXT("ListBones reads the reference pose of the mesh"), Subsystem->ListBones(MovedHeadMesh).Last().ComponentTransform.GetLocation(), FVector(0.0, 0.0, 110.0));
 	TestEqual(TEXT("GetReferencePoseBoneTransform reads the reference pose of the mesh"), Subsystem->GetReferencePoseBoneTransform(MovedHeadMesh, TEXT("Head"), bComponentSpace).GetLocation(), FVector(0.0, 0.0, 110.0));
-	TestEqual(TEXT("The skeleton keeps its reference pose"), MovedHeadMesh->GetSkeleton()->GetReferenceSkeleton().GetRefBonePose()[2].GetLocation(), FVector(0.0, 0.0, 50.0));
+	TestEqual(TEXT("The skeleton keeps its reference pose"), MovedHeadMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()->GetReferenceSkeleton().GetRefBonePose()[2].GetLocation(), FVector(0.0, 0.0, 50.0));
 
 	TestFalse(TEXT("ListOpenMeshes leaves out a mesh no editor shows"), Subsystem->ListOpenMeshes().Contains(Mesh));
 	AddExpectedErrorPlain(TEXT("[NotFound:SkeletalMesh] "), EAutomationExpectedErrorFlags::Contains, 3);
@@ -687,14 +689,14 @@ bool FSkeletalMeshEditorScriptingSocketsTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("AddSocket adds a socket to the mesh"), Hand.Name == TEXT("Hand") && Hand.BoneName == TEXT("Spine") && !Hand.bIsOnSkeleton);
 	TestEqual(TEXT("AddSocket sets the transform"), Hand.RelativeLocation, FVector(1.0, 2.0, 3.0));
 	const FSkeletalMeshEditorSocketInfo Hat = Subsystem->AddSocket(Mesh, TEXT("Hat"), TEXT("Head"), FTransform::Identity, true);
-	TestTrue(TEXT("AddSocket adds a socket to the skeleton"), Hat.bIsOnSkeleton && Mesh->GetSkeleton()->FindSocket(TEXT("Hat")) != nullptr);
+	TestTrue(TEXT("AddSocket adds a socket to the skeleton"), Hat.bIsOnSkeleton && Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()->FindSocket(TEXT("Hat")) != nullptr);
 	TestEqual(TEXT("ListSockets lists the mesh and skeleton sockets"), Subsystem->ListSockets(Mesh).Num(), 2);
 
 	TestTrue(TEXT("GetSocketProperties lists the transform"), Subsystem->GetSocketProperties(Mesh, TEXT("Hand")).Contains(TEXT("RelativeScale")));
 	const FSkeletalMeshEditorSocketInfo Scaled = Subsystem->SetSocketProperties(Mesh, TEXT("Hand"), { { TEXT("RelativeScale"), TEXT("(X=2.000000,Y=2.000000,Z=2.000000)") } });
 	TestEqual(TEXT("SetSocketProperties sets the property"), Scaled.RelativeScale, FVector(2.0));
 	GEditor->UndoTransaction();
-	TestEqual(TEXT("SetSocketProperties is one undo step"), Mesh->FindSocket(TEXT("Hand"))->RelativeScale, FVector(1.0));
+	TestEqual(TEXT("SetSocketProperties is one undo step"), Mesh->GetPartial<FSkeletalMeshEngineData>().FindSocket(TEXT("Hand"))->RelativeScale, FVector(1.0));
 
 	const FSkeletalMeshEditorSocketInfo Moved = Subsystem->SetSocketBone(Mesh, TEXT("Hand"), TEXT("Head"));
 	TestTrue(TEXT("SetSocketBone keeps the transform relative to the bone"), Moved.BoneName == TEXT("Head") && Moved.RelativeLocation == FVector(1.0, 2.0, 3.0));

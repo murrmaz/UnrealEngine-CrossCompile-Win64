@@ -18,6 +18,7 @@
 #include "ChaosUnifiedDeformableSolver/ChaosUnifiedDeformableInputBuffer.h"
 #include "Components/SkinnedMeshComponent.h"
 #include "Engine/SkinnedAssetCommon.h"
+#include "Engine/World.h"
 #include "GeometryCollection/Facades/CollectionMuscleActivationFacade.h"
 #include "PhysicsField/PhysicsFieldComponent.h"
 #include "Rendering/SkeletalMeshRenderData.h"

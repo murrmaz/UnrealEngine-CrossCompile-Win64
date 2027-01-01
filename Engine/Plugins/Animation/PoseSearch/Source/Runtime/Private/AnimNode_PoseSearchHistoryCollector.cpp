@@ -6,11 +6,13 @@
 #include "Animation/AnimInstanceProxy.h"
 #include "Animation/AnimNodeMessages.h"
 #include "Animation/AnimStats.h"
+#include "Animation/Skeleton.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkinnedAsset.h"
 #include "PoseSearch/PoseSearchContext.h"
 #include "PoseSearch/PoseSearchHistoryAttribute.h"
 #include "PoseSearch/PoseSearchInteractionValidator.h"
+#include "SkinnedAssetEngineFunctions.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(AnimNode_PoseSearchHistoryCollector)
 
@@ -82,13 +84,13 @@ TArray<FBoneIndexType> FAnimNode_PoseSearchHistoryCollector_Base::GetRequiredBon
 	{
 		if (const USkinnedAsset* SkinnedAsset = SkeletalMeshComponent->GetSkinnedAsset())
 		{
-			if (const USkeleton* Skeleton = SkinnedAsset->GetSkeleton())
+			if (const USkeleton* Skeleton = SkinnedAsset->GetPartial<FSkinnedAssetEngineFunctions>().GetSkeleton())
 			{
 				RequiredBones.Reserve(CollectedBones.Num());
 				for (const FBoneReference& BoneReference : CollectedBones)
 				{
 					FBoneReference BoneReferenceCopy = BoneReference;
-					if (BoneReferenceCopy.Initialize(Skeleton))
+					if (USkeleton::InitializeBoneReference(BoneReferenceCopy, Skeleton))
 					{
 						RequiredBones.AddUnique(BoneReferenceCopy.BoneIndex);
 					}

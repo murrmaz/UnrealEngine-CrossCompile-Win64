@@ -48,6 +48,7 @@
 #include "Factories/FbxStaticMeshImportData.h"
 
 //Skeletal mesh includes
+#include "SkeletalMeshEngineData.h"
 #include "Animation/Skeleton.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/SkinnedAssetCommon.h"
@@ -115,7 +116,7 @@ void FFbxImporter::ShowFbxSkeletonConflictWindow(USkeletalMesh* SkeletalMesh, US
 	
 	if (Skeleton == nullptr)
 	{
-		Skeleton = SkeletalMesh->GetSkeleton();
+		Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	}
 
 	FCompMesh SourceData;

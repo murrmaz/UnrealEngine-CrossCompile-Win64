@@ -1,12 +1,6 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 // Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
 
-#if defined( __clang_analyzer__ )
-#include <corecrt.h>
-#undef __DEFINE_CPP_OVERLOAD_SECURE_FUNC_SPLITPATH
-#define __DEFINE_CPP_OVERLOAD_SECURE_FUNC_SPLITPATH(_ReturnType, _FuncName, _DstType, _Src)
-#endif
-
 #include "UbaProtocol.h"
 #include "UbaProcessStats.h"
 #include "UbaDefinitions.h"

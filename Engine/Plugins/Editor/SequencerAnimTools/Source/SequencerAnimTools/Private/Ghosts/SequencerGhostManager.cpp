@@ -176,13 +176,19 @@ void FSequencerGhostManager::Tick(float DeltaTime)
 		RebuildTrackers();
 	}
 
+	bool bGhostsChanged = false;
 	for (const TUniquePtr<FSequencerGhostTracker>& Tracker : Trackers)
 	{
 		Tracker->UpdateIfDirty();
+		bGhostsChanged |= Tracker->ConsumeGhostsChanged();
 	}
 
 	if (Interaction.IsValid())
 	{
+		if (bGhostsChanged)
+		{
+			Interaction->MarkSelectionDirty();
+		}
 		Interaction->Tick();
 	}
 }

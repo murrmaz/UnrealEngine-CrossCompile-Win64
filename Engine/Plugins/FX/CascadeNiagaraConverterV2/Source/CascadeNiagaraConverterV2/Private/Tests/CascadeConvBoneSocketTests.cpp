@@ -25,6 +25,7 @@
 #include "Particles/ParticleSystem.h"
 #include "Particles/Spawn/ParticleModuleSpawn.h"
 #include "PreviewScene.h"
+#include "SkeletalMeshEngineData.h"
 #include "UObject/Package.h"
 
 namespace CascadeConvBoneSocketTestsPrivate
@@ -221,7 +222,8 @@ bool FCascadeConvSocketMeshTest::RunTest(const FString& Parameters)
 	Socket->BoneName = Mesh->GetRefSkeleton().GetBoneName(0);
 	Socket->RelativeLocation = FVector(0.0, 0.0, 10.0);
 	Socket->RelativeRotation = FRotator(0.0, 90.0, 0.0);
-	Mesh->GetMeshOnlySocketList().Add(Socket);
+	FSkeletalMeshEngineData& MeshEngineData = Mesh->GetPartial<FSkeletalMeshEngineData>();
+	MeshEngineData.GetMeshOnlySocketList().Add(Socket);
 
 	const FTransform MeshTransform(FRotator(0.0, 30.0, 0.0), FVector(100.0, 50.0, 20.0));
 	for (const bool bKnownSocket : { true, false })
@@ -281,7 +283,7 @@ bool FCascadeConvSocketMeshTest::RunTest(const FString& Parameters)
 		CascadeConvMaterialTests::CleanupAssets(Folder);
 	}
 
-	Mesh->GetMeshOnlySocketList().Remove(Socket);
+	MeshEngineData.GetMeshOnlySocketList().Remove(Socket);
 	return true;
 }
 

@@ -18,12 +18,15 @@ FSkeletalMeshMerge
 
 #include "SkeletalMeshMerge.generated.h"
 
+#define UE_API ENGINE_API
+
 class UMaterialInterface;
 class USkeletalMesh;
 class USkeletalMeshSocket;
 class USkeleton;
 class FSkeletalMeshLODRenderData;
 class FSkelMeshBoneMap;
+struct FReferenceSkeletonModifier;
 struct FSkelMeshRenderSection;
 
 struct FRefPoseOverride
@@ -139,7 +142,7 @@ public:
     * @param bMeshNeedsCPUAccess - (optional) if the resulting mesh needs to be accessed by the CPU for any reason (e.g. for spawning particle effects).
 	* @param UVTransforms - optional array to transform the UVs in each mesh
 	*/
-	ENGINE_API FSkeletalMeshMerge( 
+	UE_API FSkeletalMeshMerge( 
 		USkeletalMesh* InMergeMesh, 
 		const TArray<USkeletalMesh*>& InSrcMeshList, 
 		const TArray<FSkelMeshMergeSectionMapping>& InForceSectionMapping,
@@ -149,7 +152,7 @@ public:
 		);
 
 	UE_DEPRECATED(5.0, "FSkelMeshMergeUVTransforms has been replaced with FSkelMeshMergeMeshUVTransforms, use different signature")
-	ENGINE_API FSkeletalMeshMerge( 
+	UE_API FSkeletalMeshMerge( 
     		USkeletalMesh* InMergeMesh, 
     		const TArray<USkeletalMesh*>& InSrcMeshList, 
     		const TArray<FSkelMeshMergeSectionMapping>& InForceSectionMapping,
@@ -162,7 +165,7 @@ public:
 
 	PRAGMA_DISABLE_DEPRECATION_WARNINGS
 	FSkeletalMeshMerge(const FSkeletalMeshMerge&) = default;
-	ENGINE_API PRAGMA_ENABLE_DEPRECATION_WARNINGS
+	UE_API PRAGMA_ENABLE_DEPRECATION_WARNINGS
 
 	/**
 	 * Merge/Composite skeleton and meshes together from the list of source meshes.
@@ -176,14 +179,14 @@ public:
 	 * Use when the reference skeleton is needed prior to finalizing the merged meshes (do not use with DoMerge()).
 	 * @param RefPoseOverrides - An optional override for the merged skeleton's reference pose.
 	 */
-	ENGINE_API void MergeSkeleton(const TArray<FRefPoseOverride>* RefPoseOverrides = nullptr);
+	UE_API void MergeSkeleton(const TArray<FRefPoseOverride>* RefPoseOverrides = nullptr);
 
 	/**
 	 * Creates the merged mesh from the 'SrcMeshList' (note, this should only be called after MergeSkeleton()).
  	 * Use when the reference skeleton is needed prior to finalizing the merged meshes (do not use with DoMerge()).
 	 * @return 'true' if successful; 'false' otherwise.
 	 */
-	ENGINE_API bool FinalizeMesh();
+	UE_API bool FinalizeMesh();
 
 private:
 	/** Destination merged mesh */
@@ -279,7 +282,7 @@ private:
 	* @param BoneMapToMergedBoneMap - out of mapping from original bonemap to new merged bonemap 
 	* @param BoneMap - input bonemap to merge
 	*/
-	ENGINE_API void MergeBoneMap( TArray<FBoneIndexType>& MergedBoneMap, TArray<FBoneIndexType>& BoneMapToMergedBoneMap, const TArray<FBoneIndexType>& BoneMap );
+	UE_API void MergeBoneMap( TArray<FBoneIndexType>& MergedBoneMap, TArray<FBoneIndexType>& BoneMapToMergedBoneMap, const TArray<FBoneIndexType>& BoneMap );
 
 	/**
 	* Creates a new LOD model and adds the new merged sections to it. Modifies the MergedMesh.
@@ -293,72 +296,72 @@ private:
 	* @param NewSectionArray - out array to populate
 	* @param LODIdx - current LOD to process
 	*/
-	ENGINE_API void GenerateNewSectionArray( TArray<FNewSectionInfo>& NewSectionArray, int32 LODIdx );
+	UE_API void GenerateNewSectionArray( TArray<FNewSectionInfo>& NewSectionArray, int32 LODIdx );
 
 	/**
 	* (Re)initialize and merge skeletal mesh info from the list of source meshes to the merge mesh
 	* @return true if succeeded
 	*/
-	ENGINE_API bool ProcessMergeMesh();
+	UE_API bool ProcessMergeMesh();
 
 	/**
 	 * Returns the number of LODs that can be supported by the meshes in 'SourceMeshList'.
 	 */
-	ENGINE_API int32 CalculateLodCount(const TArray<USkeletalMesh*>& SourceMeshList) const;
+	UE_API int32 CalculateLodCount(const TArray<USkeletalMesh*>& SourceMeshList) const;
 
 	/**
 	 * Builds a new 'RefSkeleton' from the reference skeletons in the 'SourceMeshList'.
 	 */
-	static ENGINE_API void BuildReferenceSkeleton(const TArray<USkeletalMesh*>& SourceMeshList, FReferenceSkeleton& RefSkeleton, const USkeleton* SkeletonAsset);
+	static UE_API void BuildReferenceSkeleton(const TArray<USkeletalMesh*>& SourceMeshList, FReferenceSkeleton& RefSkeleton, const USkeleton* SkeletonAsset);
 
 	/**
 	 * Overrides the 'TargetSkeleton' bone poses with the bone poses specified in the 'PoseOverrides' array.
 	 */
-	static ENGINE_API void OverrideReferenceSkeletonPose(const TArray<FRefPoseOverride>& PoseOverrides, FReferenceSkeleton& TargetSkeleton, const USkeleton* SkeletonAsset);
+	static UE_API void OverrideReferenceSkeletonPose(const TArray<FRefPoseOverride>& PoseOverrides, FReferenceSkeleton& TargetSkeleton, const USkeleton* SkeletonAsset);
 
 	/**
 	 * Override the 'TargetSkeleton' bone pose with the pose from from the 'SourceSkeleton'.
 	 * @return 'true' if the override was successful; 'false' otherwise.
 	 */
-	static ENGINE_API bool OverrideReferenceBonePose(int32 SourceBoneIndex, const FReferenceSkeleton& SourceSkeleton, FReferenceSkeletonModifier& TargetSkeleton);
+	static UE_API bool OverrideReferenceBonePose(int32 SourceBoneIndex, const FReferenceSkeleton& SourceSkeleton, FReferenceSkeletonModifier& TargetSkeleton);
 
 	/**
 	 * Releases any resources the 'MergeMesh' is currently holding.
 	 */
-	ENGINE_API void ReleaseResources(int32 Slack = 0);
+	UE_API void ReleaseResources(int32 Slack = 0);
 
 	/**
 	 * Copies and adds the 'NewSocket' to the MergeMesh's MeshOnlySocketList only if the socket does not already exist.
 	 * @return 'true' if the socket is added; 'false' otherwise.
 	 */
-	ENGINE_API bool AddSocket(const USkeletalMeshSocket* NewSocket, bool bIsSkeletonSocket);
+	UE_API bool AddSocket(const USkeletalMeshSocket* NewSocket, bool bIsSkeletonSocket);
 
 	/**
 	 * Adds only the new sockets from the 'NewSockets' array to the 'ExistingSocketList'.
 	 */
-	ENGINE_API void AddSockets(const TArray<USkeletalMeshSocket*>& NewSockets, bool bAreSkeletonSockets);
+	UE_API void AddSockets(const TArray<USkeletalMeshSocket*>& NewSockets, bool bAreSkeletonSockets);
 
 	/**
 	 * Builds a new 'SocketList' from the sockets in the 'SourceMeshList'.
 	 */
-	ENGINE_API void BuildSockets(const TArray<USkeletalMesh*>& SourceMeshList);
+	UE_API void BuildSockets(const TArray<USkeletalMesh*>& SourceMeshList);
 
 	//void OverrideSockets(const TArray<FRefPoseOverride>& PoseOverrides);
 
 	/**
 	 * Override the corresponding 'MergeMesh' socket with 'SourceSocket'.
 	 */
-	ENGINE_API void OverrideSocket(const USkeletalMeshSocket* SourceSocket);
+	UE_API void OverrideSocket(const USkeletalMeshSocket* SourceSocket);
 
 	/**
 	 * Overrides the sockets attached to 'BoneName' with the corresponding socket in the 'SourceSocketList'.
 	 */
-	ENGINE_API void OverrideBoneSockets(const FName& BoneName, const TArray<USkeletalMeshSocket*>& SourceSocketList);
+	UE_API void OverrideBoneSockets(const FName& BoneName, const TArray<USkeletalMeshSocket*>& SourceSocketList);
 
 	/**
 	 * Overrides the sockets of overridden bones.
 	 */
-	ENGINE_API void OverrideMergedSockets(const TArray<FRefPoseOverride>& PoseOverrides);
+	UE_API void OverrideMergedSockets(const TArray<FRefPoseOverride>& PoseOverrides);
 
 	/*
 	 * Copy Vertex Buffer from Source LOD Model
@@ -366,3 +369,5 @@ private:
 	template<typename VertexDataType>
 	void CopyVertexFromSource(VertexDataType& DestVert, const FSkeletalMeshLODRenderData& SrcLODData, int32 SourceVertIdx, const FMergeSectionInfo& MergeSectionInfo);
 };
+
+#undef UE_API

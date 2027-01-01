@@ -140,9 +140,9 @@ void PublishTranslationFeedback(FTranslationFeedback&& Feedback, const FMaterial
 // translation is not stored in the DDC.
 EMaterialTranslationResult TranslateMaterialToHLSL_MIR(const FTranslateMaterialParams& Params, FMaterialCompilationOutput& OutCompilationOutput, TRefCountPtr<FSharedShaderCompilerEnvironment>& OutMaterialEnvironment, bool& bOutWasCacheHit);
 
-// Whether the default Substrate or texture kind translator stands in for a missing one, as in a process without Engine.
-// Such translations can differ from those with the installed translators, so they are cached under their own DDC keys.
-bool IsUsingDefaultTranslators();
+// Whether the default Substrate translator stands in for a missing one, as in a process without Engine. Such translations
+// can differ from those with an installed translator, so they are cached under their own DDC keys.
+bool IsUsingDefaultSubstrateTranslator();
 
 // Brings the function call expressions nested in the layer and blend functions of the material up to date with the
 // functions they call, as the layers expression builds those functions without a call expression of its own that would.

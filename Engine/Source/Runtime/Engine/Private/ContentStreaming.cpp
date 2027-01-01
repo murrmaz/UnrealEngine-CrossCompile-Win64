@@ -23,6 +23,7 @@
 #include "AutoRTFM.h"
 #include "HAL/LowLevelMemStats.h"
 #include "ProfilingDebugging/MetadataTrace.h"
+#include "Streaming/MeshStreamingConsoleVariables.h"
 #include "Streaming/SimpleStreamableAssetManager.h"
 
 #if WITH_EDITOR
@@ -34,12 +35,6 @@
 /*-----------------------------------------------------------------------------
 	Globals.
 -----------------------------------------------------------------------------*/
-
-static TAutoConsoleVariable<int32> CVarMeshStreaming(
-	TEXT("r.MeshStreaming"),
-	0,
-	TEXT("When enabled mesh LODs will stream in based on what is visible on screen."),
-	ECVF_ReadOnly | ECVF_RenderThreadSafe);
 
 /** Collection of views that need to be taken into account for streaming. */
 TArray<FStreamingViewInfo> IStreamingManager::CurrentViewInfos;
@@ -990,7 +985,7 @@ bool FStreamingManagerCollection::IsRenderAssetStreamingEnabled(EStreamableRende
 			return FPlatformProperties::SupportsTextureStreaming();
 		case EStreamableRenderAssetType::StaticMesh:
 		case EStreamableRenderAssetType::SkeletalMesh:
-			return FPlatformProperties::SupportsMeshLODStreaming() && CVarMeshStreaming.GetValueOnAnyThread() != 0;
+			return FPlatformProperties::SupportsMeshLODStreaming() && UE::MeshStreaming::Private::CVarMeshStreaming.GetValueOnAnyThread() != 0;
 		default:
 			break;
 		}

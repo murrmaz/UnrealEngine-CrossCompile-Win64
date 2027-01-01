@@ -74,7 +74,11 @@ protected:
 	UE_API virtual void GetCaption(TArray<FString>& OutCaptions) const override;
 	UE_API virtual EMaterialValueType GetOutputValueType(int32 OutputIndex) override;
 	UE_API virtual EMaterialValueType GetInputValueType(int32 InputIndex) override;
+	UE_API virtual void GetIncludeFilePaths(TSet<FString>& OutIncludeFilePaths) const override;
 public:
+#if WITH_EDITORONLY_DATA
+	static void AppendToClassSchema(FAppendToClassSchemaContext& Context);
+#endif
 	UE_API virtual void PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent) override;
 	//~ End UMaterialExpression Interface
 };

@@ -38,6 +38,7 @@
 #include "Rendering/SkeletalMeshModel.h"
 #include "Rendering/SkeletalMeshRenderData.h"
 #include "SkeletalMeshAttributes.h"
+#include "SkeletalMeshEngineData.h"
 #include "SkinnedAssetCompiler.h"
 
 #if WITH_EDITORONLY_DATA
@@ -576,7 +577,7 @@ namespace UE::CharacterEditTools::Tattoo::Tests
 
 		USkeletalMesh* Mesh = NewObject<USkeletalMesh>(GetTransientPackage(), NAME_None, RF_Transient);
 		Mesh->PreEditChange(nullptr);
-		Mesh->SetSkeleton(Skeleton);
+		Mesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 		Mesh->SetRefSkeleton(RefSkeleton);
 		Mesh->CalculateInvRefMatrices();
 		Mesh->GetMaterials().Emplace(nullptr, FName(TEXT("Skin")), FName(TEXT("Skin")));

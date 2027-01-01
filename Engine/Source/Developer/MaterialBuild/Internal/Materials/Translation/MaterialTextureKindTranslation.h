@@ -139,12 +139,8 @@ public:
 	virtual void ModifyCompilationEnvironment(const FMaterial* Material, const MIR::FModule* Module, FShaderCompilerEnvironment& OutEnvironment) const = 0;
 };
 
-// Returns the installed texture kind translator, or the default one, which knows no texture kinds.
+// Returns the translator of the texture kinds.
 UE_API const ITextureKindTranslator& GetTextureKindTranslator();
-
-// Installs Translator; null puts back the default. Engine installs its translator during its static initialization,
-// before any material translates; reads don't synchronize with installs.
-UE_API void SetTextureKindTranslator(const ITextureKindTranslator* Translator);
 
 // Converts a TextureAddress enum to its corresponding virtual texture HLSL address mode string.
 UE_API const TCHAR* GetVTAddressMode(TextureAddress Address);

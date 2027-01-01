@@ -6,6 +6,7 @@
 #include "Engine/SkeletalMesh.h"
 #include "Engine/SkeletalMeshSampling.h"
 #include "Engine/SkinnedAssetCommon.h"
+#include "SkeletalMeshEngineData.h"
 #include "UObject/ObjectMacros.h"
 #include "UObject/Class.h"
 #include "IDetailsView.h"
@@ -109,10 +110,10 @@ void FNiagaraSkeletalMeshRegionBoneFilterDetails::HandleBoneNameComboBoxSelectio
 void FNiagaraSkeletalMeshRegionBoneFilterDetails::OnComboOpening()
 {
 	PossibleBoneNames.Reset();
-	if (MeshObject->GetSkeleton() != nullptr)
+	if (MeshObject->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() != nullptr)
 	{
 		//Populate PossibleBonesNames
-		for (FMeshBoneInfo Bone : MeshObject->GetSkeleton()->GetReferenceSkeleton().GetRefBoneInfo())
+		for (FMeshBoneInfo Bone : MeshObject->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()->GetReferenceSkeleton().GetRefBoneInfo())
 		{
 			PossibleBoneNames.Add(Bone.Name);
 		}
@@ -201,7 +202,7 @@ void FNiagaraSkeletalMeshRegionMaterialFilterDetails::HandleMaterialNameComboBox
 void FNiagaraSkeletalMeshRegionMaterialFilterDetails::OnComboOpening()
 {
 	PossibleMaterialNames.Reset();
-	if (MeshObject->GetSkeleton() != nullptr)
+	if (MeshObject->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() != nullptr)
 	{
 		//Populate PossibleMaterialsNames
 		for (FSkeletalMaterial Material : MeshObject->GetMaterials())

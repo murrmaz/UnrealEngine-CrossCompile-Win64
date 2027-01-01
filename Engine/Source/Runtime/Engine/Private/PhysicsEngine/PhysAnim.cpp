@@ -17,6 +17,7 @@
 #include "PhysicsEngine/PhysicsConstraintTemplate.h"
 #include "PhysicsEngine/PhysicsAsset.h"
 #include "PhysicsEngine/SkeletalBodySetup.h"
+#include "SkeletalMeshEngineData.h"
 
 CSV_DECLARE_CATEGORY_MODULE_EXTERN(CORE_API, Basic);
 
@@ -821,7 +822,7 @@ void USkeletalMeshComponent::UpdateRBJointMotors()
 #else
 			const bool bDebugForceVisible = false;
 #endif
-			const bool bForceVisible = bDebugForceVisible || GetSkeletalMeshAsset()->GetAlwaysAnimateHiddenBones();
+			const bool bForceVisible = bDebugForceVisible || GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetAlwaysAnimateHiddenBones();
 			if( (BoneIndex != INDEX_NONE) && (BoneIndex != 0) &&
 				(bForceVisible || GetBoneVisibilityStates()[BoneIndex] == BVS_Visible) &&
 				(CI->IsAngularOrientationDriveEnabled()) )

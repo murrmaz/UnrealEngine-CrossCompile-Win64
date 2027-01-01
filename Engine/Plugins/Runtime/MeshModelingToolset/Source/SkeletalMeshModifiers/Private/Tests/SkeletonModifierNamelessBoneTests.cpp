@@ -3,6 +3,7 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 
+#include "Animation/ReferenceSkeletonModifier.h"
 #include "Misc/AutomationTest.h"
 #include "ReferenceSkeleton.h"
 #include "SkeletonModifier.h"

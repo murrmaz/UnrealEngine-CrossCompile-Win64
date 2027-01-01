@@ -20,6 +20,7 @@
 #include "HAL/PlatformProcess.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/SkinnedAssetCommon.h"
+#include "Engine/World.h"
 #include "GeometryCache.h"
 #include "GeometryCacheCodecV1.h"
 #include "GeometryCacheMeshData.h"
@@ -34,6 +35,7 @@
 #include "Rendering/SkeletalMeshModel.h"
 #include "SkeletalMeshAttributes.h"
 #include "SkeletalRenderPublic.h"
+#include "SkinnedAssetEngineFunctions.h"
 #include "Tasks/Pipe.h"
 #include "UObject/SavePackage.h"
 
@@ -1173,7 +1175,7 @@ namespace UE::Chaos::ClothGenerator
 			return TEXT("TimeStep, NumSteps and NumThreads must be positive and finite.");
 		}
 		const USkeleton* Skeleton = Settings->AnimationSequence->GetSkeleton();
-		if (!Skeleton || Settings->ClothAsset->GetSkeleton() != Skeleton || Settings->SkeletalMeshAsset->GetSkeleton() != Skeleton)
+		if (!Skeleton || Settings->ClothAsset->GetSkeleton() != Skeleton || Settings->SkeletalMeshAsset->GetPartial<FSkinnedAssetEngineFunctions>().GetSkeleton() != Skeleton)
 		{
 			return TEXT("Animation, skeletal mesh and cloth must share a skeleton.");
 		}

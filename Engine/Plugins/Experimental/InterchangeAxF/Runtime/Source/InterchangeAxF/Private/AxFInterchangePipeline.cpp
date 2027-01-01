@@ -13,7 +13,6 @@
 #include "Material/InterchangeMaterialFactory.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialInstanceConstant.h"
-#include "Materials/MaterialInstanceEngineData.h"
 #include "Nodes/InterchangeSourceNode.h"
 
 #if WITH_EDITORONLY_DATA
@@ -308,7 +307,7 @@ void UAxFInterchangePipeline::ExecutePostImportPipeline(
 		if (SpecularProfile != nullptr)
 		{
 			Instance->bOverrideSpecularProfile = true;
-			Instance->GetPartial<FMaterialInstanceEngineProperties>().SpecularProfileOverride = SpecularProfile;
+			Instance->SpecularProfileOverride = SpecularProfile;
 			SpecularProfile = nullptr;
 		}
 

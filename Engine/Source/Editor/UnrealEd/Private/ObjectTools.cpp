@@ -6263,7 +6263,12 @@ namespace ThumbnailTools
 
 		// Copy the contents of the remote texture to system memory
 		// prefer GetRenderTargetImage()
-		RenderTargetResource->ReadPixelsPtr((FColor*)OutData.GetData(), FReadSurfaceDataFlags(), InSrcRect);
+		if (!RenderTargetResource->ReadPixelsPtr((FColor*)OutData.GetData(), FReadSurfaceDataFlags(), InSrcRect))
+		{
+			// Leave an empty thumbnail, as when nothing was rendered, instead of uninitialized pixels.
+			OutThumbnail.SetImageSize(0, 0);
+			OutData.Empty();
+		}
 	}
 
 	FAsyncObjectThumbnail ReadbackThumbnailAsync(FTextureRenderTargetResource* RenderTargetResource, const int32 ImageWidth, const int32 ImageHeight)

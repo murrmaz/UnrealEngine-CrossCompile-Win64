@@ -18,8 +18,6 @@
 #include "Rendering/NaniteStreamingManager.h"
 #include "Rendering/RayTracingWPO.h"
 #include "Rendering/SkeletalMeshRenderData.h"
-#include "Rendering/SkeletalMeshLODModel.h"
-#include "Rendering/SkeletalMeshModel.h"
 #include "Components/HierarchicalInstancedStaticMeshComponent.h"
 #include "EngineUtils.h"
 #include "Engine/MapBuildDataRegistry.h"
@@ -64,6 +62,7 @@
 #include "MeshComponentDebugRendering.h"
 
 #if WITH_EDITOR
+#include "Rendering/SkeletalMeshLODModel.h"
 #include "Rendering/StaticLightingSystemInterface.h"
 #endif
 
@@ -118,30 +117,6 @@ static TAutoConsoleVariable<int32> CVarNaniteAllowSkinnedMeshes(
 	TEXT("r.Nanite.AllowSkinnedMeshes"),
 	1,
 	TEXT("Whether to enable support for Nanite skinned meshes"),
-	ECVF_RenderThreadSafe | ECVF_ReadOnly);
-
-static TAutoConsoleVariable<int32> CVarNaniteFoliageEnabled(
-	TEXT("r.Nanite.Foliage"),
-	0,
-	TEXT("Whether to enable support for Nanite Foliage"),
-	ECVF_RenderThreadSafe | ECVF_ReadOnly);
-
-static TAutoConsoleVariable<int32> CVarNaniteAllowAssemblies(
-	TEXT("r.Nanite.AllowAssemblies"),
-	0,
-	TEXT("Whether to enable support for Nanite Assemblies"),
-	ECVF_RenderThreadSafe | ECVF_ReadOnly);
-
-static TAutoConsoleVariable<int32> CVarNaniteAllowVoxels(
-	TEXT("r.Nanite.AllowVoxels"),
-	0,
-	TEXT("Whether to enable support for Nanite voxel rasterization"),
-	ECVF_RenderThreadSafe | ECVF_ReadOnly);
-
-static TAutoConsoleVariable<int32> CVarNaniteAllowCurves(
-	TEXT("r.Nanite.AllowCurves"),
-	0,
-	TEXT("Whether to enable support for Nanite curve rasterization"),
 	ECVF_RenderThreadSafe | ECVF_ReadOnly);
 
 int32 GNaniteAllowMaskedMaterials = 1;
@@ -365,21 +340,6 @@ void SerializeResources(FArchive& Ar, FResources& Resources, UObject* Owner, boo
 #endif
 	Resources.Serialize(Ar, Owner, bCooked, bCookStreamablePagesAsOptional);
 }
-
-#if WITH_EDITOR
-void DropBulkData(FResources& Resources)
-{
-	if (!Resources.HasStreamingData())
-	{
-		return;
-	}
-
-	if (Resources.ResourceFlags & NANITE_RESOURCE_FLAG_STREAMING_DATA_IN_DDC)
-	{
-		Resources.StreamablePages.RemoveBulkData();
-	}
-}
-#endif
 
 void FSceneProxyBase::FMaterialSection::ResetToDefaultMaterial(bool bShading, bool bRaster)
 {

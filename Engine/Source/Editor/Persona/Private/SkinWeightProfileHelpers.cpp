@@ -13,6 +13,7 @@
 #include "Interfaces/IMainFrameModule.h"
 #include "Rendering/SkeletalMeshModel.h"
 #include "LODUtilities.h"
+#include "SkinnedMeshComponentScopes.h"
 #include "SkinWeightsUtilities.h"
 #include "IMeshReductionInterfaces.h"
 #include "ComponentReregisterContext.h"

@@ -12,7 +12,6 @@
 #include "Misc/Guid.h"
 #include "MaterialShared.h"
 #include "Materials/MaterialExpressionKey.h"
-#include "Materials/MaterialExpressionSpeedTree.h"
 #include "Materials/MaterialExposedTextureProperty.h"
 #include "VT/RuntimeVirtualTexture.h"
 

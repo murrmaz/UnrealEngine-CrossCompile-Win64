@@ -13,6 +13,7 @@ SkeletalMeshUpdate.cpp: Helpers to stream in and out skeletal mesh LODs.
 #include "Serialization/MemoryReader.h"
 #include "Rendering/RenderCommandPipes.h"
 #include "Rendering/SkeletalMeshRenderData.h"
+#include "Rendering/SkeletalMeshRenderDataInputs.h"
 #include "RayTracingGeometryManagerInterface.h"
 #include "Components/SkinnedMeshComponent.h"
 #include "Streaming/RenderAssetUpdate.inl"
@@ -601,10 +602,10 @@ void FSkeletalMeshStreamIn_IO::SerializeLODData(const FContext& Context)
 		for (int32 LODIndex = PendingFirstLODIdx; LODIndex < CurrentFirstLODIdx; ++LODIndex)
 		{
 			FSkeletalMeshLODRenderData& LODResource = *Context.LODResourcesView[LODIndex];
-			const bool bForceKeepCPUResources = FSkeletalMeshLODRenderData::ShouldForceKeepCPUResources();
-			const bool bNeedsCPUAccess = FSkeletalMeshLODRenderData::ShouldKeepCPUResources(Mesh, LODIndex + Context.AssetLODBias, bForceKeepCPUResources);
-			constexpr uint8 DummyStripFlags = 0;
-			LODResource.SerializeStreamedData(Ar, const_cast<USkeletalMesh*>(Mesh), LODIndex + Context.AssetLODBias, DummyStripFlags, bNeedsCPUAccess, bForceKeepCPUResources);
+			const int32 AssetLODIndex = LODIndex + Context.AssetLODBias;
+			const bool bForceKeepCPUResources = UE::SkeletalMeshRenderData::ShouldForceKeepCPUResources();
+			const bool bNeedsCPUAccess = UE::SkeletalMeshRenderData::NeedsCPUAccess(*Mesh, AssetLODIndex);
+			UE::SkeletalMeshRenderData::SerializeStreamedLOD(LODResource, Ar, *const_cast<USkeletalMesh*>(Mesh), AssetLODIndex, bNeedsCPUAccess);
 
 			// Attempt to recover from possibly corrupted data
 			if (Ar.IsError())

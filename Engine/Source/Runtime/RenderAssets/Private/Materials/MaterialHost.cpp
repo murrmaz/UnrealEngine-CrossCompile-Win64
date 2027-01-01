@@ -15,7 +15,6 @@
 #include "MaterialShared.h"
 #include "RHI.h"
 #include "UObject/ObjectSaveContext.h"
-#include "UObject/UE5ReleaseStreamObjectVersion.h"
 #include "VirtualTexturing.h"
 #if WITH_EDITOR
 #include "UObject/ObjectMacros.h"
@@ -112,22 +111,13 @@ static struct FDefaultMaterialBuildHost final : IMaterialBuildHost
 
 #if WITH_EDITORONLY_DATA
 	virtual void Material_AddBuildDataReferencedObjects(UMaterial&, FReferenceCollector&) override {}
-
-	virtual bool MaterialInstance_ConsumeLegacySavedCachedDataFlag(UMaterialInstance&) override { return false; }
-	virtual void MaterialInstance_SerializeLegacyOverrideFlag(UMaterialInstance&, FArchive&) override
-	{
-		checkf(false, TEXT("MaterialInstance_SerializeLegacyOverrideFlag requires a registered IMaterialBuildHost"));
-	}
 #endif // WITH_EDITORONLY_DATA
 
 #if WITH_EDITOR
-	virtual void FMaterialResource_GatherCustomOutputExpressions(const FMaterialResource&, TArray<UMaterialExpressionCustomOutput*>&) override {}
 	virtual void FMaterialResource_GatherExpressionsForCustomInterpolators(const FMaterialResource&, TArray<UMaterialExpression*>&) override {}
 
 	virtual void MaterialFunction_PostEditChangeProperty(UMaterialFunction&, FPropertyChangedEvent&) override {}
 	virtual UMaterialInterface* MaterialFunction_GetPreviewMaterial(UMaterialFunction&) override { return nullptr; }
-	virtual bool MaterialFunction_ValidateFunctionUsage(UMaterialFunction&, FMaterialCompiler*, const FFunctionExpressionOutput&) override { return true; }
-	virtual int32 MaterialFunction_Compile(UMaterialFunction&, FMaterialCompiler*, const FFunctionExpressionOutput&) override { return INDEX_NONE; }
 
 	virtual bool FMaterial_GetMaterialExpressionSource(FMaterial&, FString&) override { return false; }
 	virtual void FMaterial_GetPreshaderStats(const FMaterial&, FPreshaderStats&) override {}
@@ -164,16 +154,6 @@ static struct FDefaultMaterialBuildHost final : IMaterialBuildHost
 	virtual void Material_PostEditChangeProperty(UMaterial&, FPropertyChangedEvent&) override {}
 	virtual void Material_PreSaveEditor(UMaterial&, FObjectPreSaveContext) override {}
 
-	virtual void MaterialInstance_SerializeEditor(UMaterialInstance&, FArchive& Ar) override
-	{
-		// Modern saves and CDO DeclareCustomVersions serialize no additional data here; only legacy loading requires the build host.
-		checkf(!Ar.IsLoading() || Ar.CustomVer(FUE5ReleaseStreamObjectVersion::GUID) >= FUE5ReleaseStreamObjectVersion::MaterialLayerStacksAreNotParameters,
-			TEXT("MaterialInstance_SerializeEditor requires a registered IMaterialBuildHost for legacy material instance archives"));
-	}
-	virtual void MaterialInstance_SerializeLegacyStaticParameters(UMaterialInstance&, FArchive&) override
-	{
-		checkf(false, TEXT("MaterialInstance_SerializeLegacyStaticParameters requires a registered IMaterialBuildHost"));
-	}
 	virtual bool MaterialInstance_CanEditChange(const UMaterialInstance&, const FProperty*) override { return true; }
 	virtual void MaterialInstance_PostEditChangeProperty(UMaterialInstance&, FPropertyChangedEvent&) override {}
 	virtual void MaterialInstance_PreEditUndo(UMaterialInstance&) override {}
@@ -226,6 +206,7 @@ static struct FDefaultMaterialEditorOnlyDataHost final : IMaterialEditorOnlyData
 	virtual FStaticParameterSetEditorOnlyData* GetMaterialInstanceStaticParameters(const UMaterialInstance&) override { return nullptr; }
 	virtual void SetCachedExpressionData(UMaterialInterface&, const TSharedPtr<FMaterialCachedExpressionEditorOnlyData>&) override {}
 	virtual TConstArrayView<TObjectPtr<UMaterialExpression>> GetMaterialFunctionExpressions(const UMaterialFunctionEditorOnlyData&) override { return {}; }
+	virtual void GatherCustomOutputExpressions(const UMaterial&, TArray<UMaterialExpressionCustomOutput*>&) override {}
 } GDefaultMaterialEditorOnlyDataHost;
 
 static IMaterialEditorOnlyDataHost* GMaterialEditorOnlyDataHost = &GDefaultMaterialEditorOnlyDataHost;

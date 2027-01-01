@@ -15,6 +15,7 @@
 #include "Animation/Skeleton.h"
 #include "Engine/SkeletalMesh.h"
 #include "Editor.h"
+#include "SkeletalMeshEngineData.h"
 
 #include "IContentBrowserSingleton.h"
 #include "ContentBrowserModule.h"
@@ -95,9 +96,9 @@ UObject* USkeletonFactory::FactoryCreateNew(UClass* Class, UObject* InParent, FN
 			NewAsset = NULL;
 		}
 
-		if (TargetSkeletalMesh->GetSkeleton() != NewAsset)
+		if (TargetSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() != NewAsset)
 		{
-			TargetSkeletalMesh->SetSkeleton(NewAsset);
+			TargetSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(NewAsset);
 			TargetSkeletalMesh->MarkPackageDirty();
 		}
 	}

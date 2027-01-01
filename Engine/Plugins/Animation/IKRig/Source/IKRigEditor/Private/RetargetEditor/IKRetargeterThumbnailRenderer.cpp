@@ -11,6 +11,7 @@
 #include "Engine/SkeletalMesh.h"
 #include "RetargetEditor/IKRetargeterController.h"
 #include "Retargeter/IKRetargeter.h"
+#include "SkeletalMeshEngineData.h"
 #include "ThumbnailRendering/SceneThumbnailInfo.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(IKRetargeterThumbnailRenderer)
@@ -99,11 +100,11 @@ void FIKRetargeterThumbnailScene::GetViewMatrixParameters(
 	const USceneThumbnailInfo* ThumbnailInfo = nullptr;
 	if(const USkeletalMesh* TargetMesh = TargetComponent->GetSkeletalMeshAsset())
 	{
-		ThumbnailInfo = Cast<USceneThumbnailInfo>(TargetMesh->GetThumbnailInfo());
+		ThumbnailInfo = Cast<USceneThumbnailInfo>(TargetMesh->GetPartial<FSkeletalMeshEngineData>().GetThumbnailInfo());
 	}
 	else if (const USkeletalMesh* SourceMesh = SourceComponent->GetSkeletalMeshAsset())
 	{
-		ThumbnailInfo = Cast<USceneThumbnailInfo>(SourceMesh->GetThumbnailInfo());
+		ThumbnailInfo = Cast<USceneThumbnailInfo>(SourceMesh->GetPartial<FSkeletalMeshEngineData>().GetThumbnailInfo());
 	}
 	else
 	{

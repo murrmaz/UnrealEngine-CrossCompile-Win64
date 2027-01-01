@@ -17,6 +17,7 @@
 #include "AssetSearchBoxUtilPersona.h"
 #include "IEditableSkeleton.h"
 #include "ISkeletonEditorModule.h"
+#include "SkeletalMeshEngineData.h"
 
 TSharedRef<IDetailCustomization> FSkeletalMeshSocketDetails::MakeInstance()
 {
@@ -120,7 +121,7 @@ void FSkeletalMeshSocketDetails::OnParentBoneNameCommitted(const FText& InSearch
 	{
 		if( SkeletalMesh )
 		{
-			Skeleton = SkeletalMesh->GetSkeleton();
+			Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 		}
 	}
 	if( Skeleton )
@@ -146,7 +147,7 @@ void FSkeletalMeshSocketDetails::OnSocketNameChanged(const FText& InSearchText)
 	{
 		if (SkeletalMesh)
 		{
-			Skeleton = SkeletalMesh->GetSkeleton();
+			Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 		}
 	}
 	if (Skeleton)
@@ -175,7 +176,7 @@ void FSkeletalMeshSocketDetails::OnSocketNameCommitted(const FText& InSearchText
 	{
 		if (SkeletalMesh)
 		{
-			Skeleton = SkeletalMesh->GetSkeleton();
+			Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 		}
 	}
 	if (Skeleton)

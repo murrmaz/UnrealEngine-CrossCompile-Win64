@@ -29,8 +29,14 @@ namespace VerseContentBrowser
 		const UE::Editor::DataStorage::ICoreProvider& Storage,
 		UE::Editor::DataStorage::RowHandle Row);
 
-	/** Returns true when Path is Prefix or below it. Verse paths ignore the case of their domain only */
+	/** Returns true when Path is Prefix or below it, with no regard to the spaces and the slash at their ends. Verse paths ignore the case of their domain only */
 	bool IsAtOrBelowVersePath(FStringView Path, FStringView Prefix);
+
+	/** Returns true when A and B are the same Verse path. The domains compare without case, and the other levels compare with case */
+	bool IsSameVersePath(FStringView A, FStringView B);
+
+	/** Returns VersePath without its spaces and its slash at the end, such as /MyGame for "/MyGame/ " */
+	FStringView TrimVersePathEnd(FStringView VersePath);
 
 	/** Returns the name of a Verse path row or of an extra item, or an empty string for another row */
 	FString GetVersePathNameString(const UE::Editor::DataStorage::ICoreProvider& DataStorage, UE::Editor::DataStorage::RowHandle Row);

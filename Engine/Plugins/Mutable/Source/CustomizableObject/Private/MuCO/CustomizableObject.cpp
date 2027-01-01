@@ -39,6 +39,7 @@
 #include "Serialization/ObjectAndNameAsStringProxyArchive.h"
 #include "UObject/AssetRegistryTagsContext.h"
 #include "UObject/ObjectSaveContext.h"
+#include "UObject/UObjectIterator.h"
 #include "MuCO/ICustomizableObjectEditorModule.h"
 #include "Misc/MessageDialog.h"
 

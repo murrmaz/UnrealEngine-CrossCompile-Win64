@@ -16,6 +16,7 @@
 #include "AssetRegistry/AssetData.h"
 #include "Engine/SkeletalMesh.h"
 #include "Factory/AnimGraphFactory.h"
+#include "SkeletalMeshEngineData.h"
 #include "Traits/SequencePlayerTraitData.h"
 #include "UAF/UAFAssetData.h"
 #include "UAF/UAFAssetFactory.h"
@@ -39,7 +40,7 @@ TEST_CLASS(FUAFAssetDataTests, "Animation.UAF.Functional")
 		}
 
 		GSkeletalMesh = NewObject<USkeletalMesh>();
-		GSkeletalMesh->SetSkeleton(GSkeleton);
+		GSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(GSkeleton);
 	}
 
 	AFTER_ALL()

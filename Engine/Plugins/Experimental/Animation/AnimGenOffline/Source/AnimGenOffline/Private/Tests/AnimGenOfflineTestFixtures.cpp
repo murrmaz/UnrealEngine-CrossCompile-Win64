@@ -53,6 +53,7 @@
 #include "EditorModeManager.h"
 #include "Animation/Skeleton.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "Engine/Blueprint.h"
 #include "Engine/BlueprintGeneratedClass.h"
 #include "Engine/SCS_Node.h"
@@ -571,7 +572,7 @@ namespace UE::AnimGenOffline::Tests
 			OutError = FString::Printf(TEXT("The character shows '%s' instead of '%s'."), *SkeletalMesh->GetPathName(), *ExpectedMeshPath.ToString());
 			return false;
 		}
-		if (!SkeletalMesh->GetSkeleton())
+		if (!SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())
 		{
 			OutError = FString::Printf(TEXT("The mesh '%s' has no skeleton."), *SkeletalMesh->GetPathName());
 			return false;

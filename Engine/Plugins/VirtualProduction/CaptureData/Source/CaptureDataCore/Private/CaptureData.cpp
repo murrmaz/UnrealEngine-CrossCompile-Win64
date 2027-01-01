@@ -12,8 +12,6 @@
 
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
-#include "Rendering/SkeletalMeshModel.h"
-#include "Rendering/SkeletalMeshLODModel.h"
 #include "StaticMeshAttributes.h"
 #include "MeshAttributes.h"
 #include "Engine/StaticMesh.h"
@@ -31,6 +29,8 @@
 #include "DirectoryWatcherModule.h"
 #include "CaptureDataEditorBridge.h"
 #include "Misc/DataValidation.h"
+#include "Rendering/SkeletalMeshLODModel.h"
+#include "Rendering/SkeletalMeshModel.h"
 #include "StaticMeshEditorData.h"
 #endif
 

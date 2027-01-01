@@ -14,6 +14,7 @@
 #include "Editor.h"
 #include "Engine/Blueprint.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "GameFramework/Actor.h"
 #include "ReferenceSkeleton.h"
 #include "Retargeter/IKRetargeter.h"
@@ -81,11 +82,11 @@ namespace UE::AnimGenOffline
 			{
 				return {ECharacterValidationState::Unverified, LOCTEXT("SkeletonNeedsMesh", "Select a valid skeletal mesh to check its skeleton and bones.")};
 			}
-			return IsValid(Mesh->GetSkeleton()) && Mesh->GetRefSkeleton().GetNum() > 0
+			return IsValid(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()) && Mesh->GetRefSkeleton().GetNum() > 0
 				? FCharacterValidationResult{ECharacterValidationState::Passed, LOCTEXT("SkeletonValid", "A skeleton is assigned and the mesh contains bones.")}
 				: FCharacterValidationResult{ECharacterValidationState::Failed, LOCTEXT("SkeletonRequired", "The mesh needs a valid skeleton and at least one bone.")};
 		case ECharacterValidationCheck::AnimationTarget:
-			if (Mesh && bValidMesh && IsValid(Mesh->GetSkeleton()) && Mesh->GetRefSkeleton().GetNum() > 0 && IsCharacterSourceReady())
+			if (Mesh && bValidMesh && IsValid(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()) && Mesh->GetRefSkeleton().GetNum() > 0 && IsCharacterSourceReady())
 			{
 				return {ECharacterValidationState::Passed, LOCTEXT("TargetSupported", "The animation target can receive generated animation.")};
 			}
@@ -94,7 +95,7 @@ namespace UE::AnimGenOffline
 		case ECharacterValidationCheck::BackwardsSolve:
 		case ECharacterValidationCheck::RigCompatibility:
 		{
-			if (!Mesh || !bValidMesh || !IsValid(Mesh->GetSkeleton()) || Mesh->GetRefSkeleton().GetNum() == 0 || !IsCharacterSourceReady())
+			if (!Mesh || !bValidMesh || !IsValid(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()) || Mesh->GetRefSkeleton().GetNum() == 0 || !IsCharacterSourceReady())
 			{
 				return {ECharacterValidationState::Unverified, LOCTEXT("RigNeedsTarget", "Select a valid animation target before checking the rig.")};
 			}
@@ -291,8 +292,8 @@ namespace UE::AnimGenOffline
 		const USkeletalMesh* GenerationMesh = Generator ? Cast<USkeletalMesh>(Generator->GetGenerationSkeletalMeshPath().ResolveObject()) : nullptr;
 		const UIKRetargeter* ForwardRetargeter = Cast<UIKRetargeter>(Options.ForwardRetargeterPath.ResolveObject());
 		const UIKRetargeter* ReverseRetargeter = Cast<UIKRetargeter>(Options.ReverseRetargeterPath.ResolveObject());
-		const UObject* ObservedObjects[] = {Mesh, Mesh && !Mesh->IsCompiling() ? Mesh->GetSkeleton() : nullptr,
-			GenerationMesh && !GenerationMesh->IsCompiling() ? GenerationMesh->GetSkeleton() : nullptr,
+		const UObject* ObservedObjects[] = {Mesh, Mesh && !Mesh->IsCompiling() ? Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr,
+			GenerationMesh && !GenerationMesh->IsCompiling() ? GenerationMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr,
 			ForwardRetargeter ? ForwardRetargeter->GetIKRig(ERetargetSourceOrTarget::Source) : nullptr,
 			ForwardRetargeter ? ForwardRetargeter->GetIKRig(ERetargetSourceOrTarget::Target) : nullptr,
 			ReverseRetargeter ? ReverseRetargeter->GetIKRig(ERetargetSourceOrTarget::Source) : nullptr,
@@ -311,7 +312,7 @@ namespace UE::AnimGenOffline
 				}
 				const UIKRigDefinition* ObservedRig = Cast<UIKRigDefinition>(Observed);
 				const USkeletalMesh* PreviewMesh = ObservedRig ? ObservedRig->PreviewSkeletalMesh.Get() : nullptr;
-				if (PreviewMesh && (Outer == PreviewMesh || (!PreviewMesh->IsCompiling() && Outer == PreviewMesh->GetSkeleton())))
+				if (PreviewMesh && (Outer == PreviewMesh || (!PreviewMesh->IsCompiling() && Outer == PreviewMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())))
 				{
 					return true;
 				}

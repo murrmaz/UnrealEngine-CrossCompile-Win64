@@ -10,7 +10,6 @@ public class BaseTextureBuildWorker : TextureBuildWorker
 		PrivateIncludePathModuleNames.AddRange(new string[]
 		{
 			"CoreUObject",
-			"Engine",
 		});
 
 		PrivateDependencyModuleNames.AddRange(new string[]

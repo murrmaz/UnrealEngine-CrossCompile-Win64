@@ -23,6 +23,7 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "DrawDebugHelpers.h"
 #include "GameFramework/WorldSettings.h"
 #include "Animation/AnimNode_Root.h"
@@ -761,7 +762,7 @@ void FAnimInstanceProxy::InitializeObjects(UAnimInstance* InAnimInstance)
 
 	if (SkeletalMeshComponent->GetSkeletalMeshAsset() != nullptr)
 	{
-		Skeleton = SkeletalMeshComponent->GetSkeletalMeshAsset()->GetSkeleton();
+		Skeleton = SkeletalMeshComponent->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	}
 	else
 	{

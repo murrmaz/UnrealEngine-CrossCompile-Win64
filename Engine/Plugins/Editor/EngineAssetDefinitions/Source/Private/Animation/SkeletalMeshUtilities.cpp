@@ -4,6 +4,7 @@
 #include "Animation/SkeletalMeshUtilities.h"
 #include "Engine/SkeletalMesh.h"
 #include "Misc/MessageDialog.h"
+#include "SkeletalMeshEngineData.h"
 #include "SlateOptMacros.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Widgets/Layout/SSeparator.h"
@@ -460,9 +461,10 @@ namespace UE::SkeletalMeshUtilities
 					bool bSuccess = SelectedSkeleton->MergeBonesToBoneTree( SkelMesh, RequiredBones );
 					if ( bSuccess )
 					{
-						if (SkelMesh->GetSkeleton() != SelectedSkeleton)
+						FSkeletalMeshEngineData& MeshEngineData = SkelMesh->GetPartial<FSkeletalMeshEngineData>();
+						if (MeshEngineData.GetSkeleton() != SelectedSkeleton)
 						{
-							SkelMesh->SetSkeleton(SelectedSkeleton);
+							MeshEngineData.SetSkeleton(SelectedSkeleton);
 							SkelMesh->MarkPackageDirty();
 						}
 						FAssetNotifications::SkeletonNeedsToBeSaved(SelectedSkeleton);

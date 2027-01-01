@@ -8,7 +8,9 @@
 #include "ChooserAnimTestUtils.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
+#include "Engine/World.h"
 #include "Misc/AutomationTest.h"
+#include "SkeletalMeshEngineData.h"
 
 namespace UE::ChooserCQTests
 {
@@ -49,7 +51,7 @@ namespace UE::ChooserCQTests
 		}
 		if (Out.Mesh && Out.Skeleton)
 		{
-			Test.TestTrue(TEXT("SKM_Quinn uses the SK_Mannequin skeleton"), Out.Mesh->GetSkeleton() == Out.Skeleton);
+			Test.TestTrue(TEXT("SKM_Quinn uses the SK_Mannequin skeleton"), Out.Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() == Out.Skeleton);
 		}
 		return Out.Skeleton && Out.Mesh && Out.Idle && Out.Run;
 	}

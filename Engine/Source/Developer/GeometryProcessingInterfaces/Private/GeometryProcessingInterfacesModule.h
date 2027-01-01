@@ -8,7 +8,6 @@
 
 class IGeometryProcessing_ApproximateActors;
 class IGeometryProcessing_CombineMeshInstances;
-class IGeometryProcessing_MeshAutoUV;
 
 
 /**
@@ -28,13 +27,7 @@ public:
 	 */
 	virtual IGeometryProcessing_ApproximateActors* GetApproximateActorsImplementation() override;
 
-	/**
-	 * @return implementation of IGeometryProcessing_MeshAutoUV, if available, or nullptr (result is cached internally)
-	 */
-	virtual IGeometryProcessing_MeshAutoUV* GetMeshAutoUVImplementation() override;
-
 private:
 	IGeometryProcessing_ApproximateActors* ApproximateActors = nullptr;
 	IGeometryProcessing_CombineMeshInstances* CombineMeshInstances = nullptr;
-	IGeometryProcessing_MeshAutoUV* MeshAutoUV = nullptr;
 };

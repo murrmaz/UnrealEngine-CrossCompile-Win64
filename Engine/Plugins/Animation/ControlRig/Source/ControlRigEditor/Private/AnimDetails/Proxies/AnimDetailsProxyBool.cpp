@@ -44,7 +44,7 @@ void UAnimDetailsProxyBool::AdoptValues(const ERigControlValueType RigControlVal
 			FRigControlElement* ControlElement = GetControlElement();
 			if (ControlRig && ControlElement)
 			{
-				const FRigControlValue ControlValue = ControlRig->GetControlValue(ControlElement, RigControlValueType);
+				const FRigControlValue ControlValue = GetControlValueToAdopt(ControlRig, ControlElement, RigControlValueType);
 				return ControlValue.Get<bool>();
 			}
 			else if (SequencerItem.IsValid())

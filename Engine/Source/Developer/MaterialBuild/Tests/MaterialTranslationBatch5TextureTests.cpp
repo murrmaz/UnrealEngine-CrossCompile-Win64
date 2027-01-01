@@ -2,7 +2,7 @@
 // Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
 
 // The texture property, streaming info, mesh paint, runtime virtual texture and sparse volume texture expressions,
-// which a cooker without Engine loads. The test program has no Engine, so the translations that need it report an error.
+// which a cooker without Engine loads. MaterialTranslationVirtualTextureTests.cpp translates the virtual textures.
 
 #if WITH_LOW_LEVEL_TESTS && UE_LLT_WITH_OWN_TEST_INITIALIZATION && WITH_EDITOR
 
@@ -12,6 +12,7 @@
 #include "Materials/IMaterialCachedExpressionAnalysis.h"
 #include "Materials/MaterialExposedTextureProperty.h"
 #include "Materials/MaterialExpressionConstant.h"
+#include "Materials/MaterialExpressionEnums.h"
 #include "Materials/MaterialExpressionMeshPaintTextureCoordinateIndex.h"
 #include "Materials/MaterialExpressionMeshPaintTextureObject.h"
 #include "Materials/MaterialExpressionMeshPaintTextureReplace.h"
@@ -109,38 +110,6 @@ TEST_CASE("MaterialBuild::Batch5Texture::The sparse volume texture and mesh pain
 	CHECK_FALSE(B5Caption(AddExpression<UMaterialExpressionMeshPaintTextureCoordinateIndex>(*Material)).IsEmpty());
 	CHECK_FALSE(B5Caption(AddExpression<UMaterialExpressionRecordTextureStreamingInfo>(*Material)).IsEmpty());
 	CHECK(B5Caption(AddExpression<UMaterialExpressionRuntimeVirtualTextureCustomData>(*Material)) == TEXT("RuntimeVirtualTextureCustomData"));
-}
-
-// The runtime virtual texture, the sparse volume texture and the mesh paint texture are translated by Engine only. Without it the
-// default translator reports them unavailable, and each of these materials reaches it, with a texture bound where the node takes one.
-TEST_CASE("MaterialBuild::Batch5Texture::The samples that need Engine report them unavailable without it", "[MaterialBuild][Batch5Texture]")
-{
-	const auto RequireUnavailable = [](UMaterial& Material, UMaterialExpression* Expression, TFunctionRef<FExpressionInput&(UMaterial&)> Input, const TCHAR* Message)
-	{
-		Input(Material).Connect(0, Expression);
-		const FTranslation Translation = Translate(Material);
-		INFO(Translation.AllErrors());
-		CHECK_FALSE(Translation.bSucceeded);
-		CHECK(Translation.AllErrors().Contains(Message));
-	};
-
-	{
-		const TStrongObjectPtr<UMaterial> Material = NewMaterial();
-		UMaterialExpressionRuntimeVirtualTextureSample* Sample = AddExpression<UMaterialExpressionRuntimeVirtualTextureSample>(*Material);
-		Sample->VirtualTexture = NewObject<URuntimeVirtualTexture>(GetTransientPackage());
-		Sample->MaterialType = Sample->VirtualTexture->GetMaterialType();
-		RequireUnavailable(*Material, Sample, [](UMaterial& M) -> FExpressionInput& { return M.GetEditorOnlyData()->BaseColor; }, TEXT("Runtime virtual texture samples are not available"));
-	}
-	{
-		const TStrongObjectPtr<UMaterial> Material = NewMaterial();
-		UMaterialExpressionSparseVolumeTextureSample* Sample = AddExpression<UMaterialExpressionSparseVolumeTextureSample>(*Material);
-		Sample->SparseVolumeTexture = NewObject<USparseVolumeTextureFrame>(GetTransientPackage());
-		RequireUnavailable(*Material, Sample, [](UMaterial& M) -> FExpressionInput& { return M.GetEditorOnlyData()->Roughness; }, TEXT("Sparse volume texture samples are not available"));
-	}
-	{
-		const TStrongObjectPtr<UMaterial> Material = NewMaterial();
-		RequireUnavailable(*Material, AddExpression<UMaterialExpressionMeshPaintTextureObject>(*Material), [](UMaterial& M) -> FExpressionInput& { return M.GetEditorOnlyData()->BaseColor; }, TEXT("Virtual textures and material caches are not available"));
-	}
 }
 
 // An analysis that only keeps the data the expression fills.
@@ -271,7 +240,7 @@ TEST_CASE("MaterialBuild::Batch5Texture::The runtime virtual texture sample foll
 // Catches a sparse volume texture object or parameter that no longer builds the texture its sample reads.
 TEST_CASE("MaterialBuild::Batch5Texture::The sparse volume texture objects feed the sample", "[MaterialBuild][Batch5Texture]")
 {
-	USparseVolumeTexture* Volume = NewObject<USparseVolumeTextureFrame>(GetTransientPackage());
+	USparseVolumeTexture* Volume = NewObject<UStaticSparseVolumeTexture>(GetTransientPackage());
 	const TStrongObjectPtr<UMaterial> Material = NewMaterial();
 
 	UMaterialExpressionSparseVolumeTextureObject* Object = AddExpression<UMaterialExpressionSparseVolumeTextureObject>(*Material);
@@ -291,8 +260,8 @@ TEST_CASE("MaterialBuild::Batch5Texture::The sparse volume texture objects feed 
 		Material->GetEditorOnlyData()->Roughness.Connect(0, Sample);
 		const FTranslation Translation = Translate(*Material);
 		INFO(Translation.AllErrors());
-		CHECK_FALSE(Translation.bSucceeded);
-		CHECK(Translation.AllErrors().Contains(TEXT("Sparse volume texture samples are not available")));
+		CHECK(Translation.bSucceeded);
+		CHECK(Translation.MaterialSource.Contains(TEXT("SparseVolumeTextureSamplePageTable(")));
 	}
 }
 

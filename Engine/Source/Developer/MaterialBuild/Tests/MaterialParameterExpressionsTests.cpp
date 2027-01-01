@@ -68,7 +68,6 @@ public:
 	virtual void OnMaterialUsageFlagsChanged(UMaterial& Material, int32 Usage) override { Inner.OnMaterialUsageFlagsChanged(Material, Usage); }
 	virtual TOptional<bool> IsUserModulePackage(const UPackage* Package) const override { return Inner.IsUserModulePackage(Package); }
 	virtual void FlushVirtualTextureCache() override { Inner.FlushVirtualTextureCache(); }
-	virtual bool HasMaterialOutputExpression(const UMaterial& Material, EMaterialOutputExpression Output) const override { return Inner.HasMaterialOutputExpression(Material, Output); }
 	virtual void PublishToRenderState(TArrayView<UMaterialInterface*> Owners) override { Inner.PublishToRenderState(Owners); }
 	virtual void RedrawViewports() override { Inner.RedrawViewports(); }
 	virtual void OnMaterialAggregateCycleCleared(const UMaterialAggregate& Aggregate, FName AttributeName) override { Inner.OnMaterialAggregateCycleCleared(Aggregate, AttributeName); }
@@ -88,6 +87,8 @@ public:
 	{
 		Inner.RemapExpressionGraphPins(Expression, OldToNewPin, bInputPins, bOutputPins);
 	}
+	virtual void RenameCompositeGraph(UMaterialExpression& Expression, const FString& Name) override { Inner.RenameCompositeGraph(Expression, Name); }
+	virtual void EditExpressionGraphNodes(UMaterial& Material, TConstArrayView<UMaterialExpression*> Expressions, TFunctionRef<void()> Edit) override { Inner.EditExpressionGraphNodes(Material, Expressions, Edit); }
 	virtual void RefreshExpressionPropertyPin(UMaterialExpression& Expression, FName PropertyName) override { Inner.RefreshExpressionPropertyPin(Expression, PropertyName); }
 	virtual void RefreshExpressionGraphNode(UMaterialExpression& Expression) override { Inner.RefreshExpressionGraphNode(Expression); }
 	virtual void ForcePropertyWindowRebuild(UObject& Object) override { Inner.ForcePropertyWindowRebuild(Object); }
@@ -95,7 +96,6 @@ public:
 	{
 		return Inner.IsMaterialCacheExpressionNonUVDerived(Expression, UVChannelsUsedMask);
 	}
-	virtual bool IsMaterialFunctionBoundary(const UMaterialExpression& Expression) const override { return Inner.IsMaterialFunctionBoundary(Expression); }
 	virtual UTexture* GetDefaultTexture() const override { return Inner.GetDefaultTexture(); }
 	virtual UTexture* GetMaterialExpressionDefaultTexture(EMaterialExpressionDefaultTexture Kind) override { return Inner.GetMaterialExpressionDefaultTexture(Kind); }
 	virtual void LoadMaterialExpressionDefaultTextures() override { Inner.LoadMaterialExpressionDefaultTextures(); }

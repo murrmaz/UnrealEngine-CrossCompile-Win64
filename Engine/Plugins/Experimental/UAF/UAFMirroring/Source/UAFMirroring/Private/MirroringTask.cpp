@@ -13,6 +13,7 @@
 #include "AnimationRuntime.h"
 #include "Mirroring.h"
 #include "BoneContainer.h"
+#include "SkeletalMeshEngineData.h"
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // FAnimNextEvaluationMirroringTask
@@ -88,7 +89,7 @@ void FAnimNextEvaluationMirroringTask::EnsureCache(const UE::UAF::FEvaluationVM&
 {
 	// Read the skeleton once, so the mirror maps and the flag that records how they were built agree.
 	const USkeletalMesh* SkeletalMesh = InReferencePose.SkeletalMesh.Get();
-	const USkeleton* Skeleton = SkeletalMesh != nullptr ? SkeletalMesh->GetSkeleton() : nullptr;
+	const USkeleton* Skeleton = SkeletalMesh != nullptr ? SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr;
 
 	// The reference pose holds bone indices of the skeleton it was generated with, so treat any other skeleton as missing.
 	if (Skeleton != InReferencePose.GetSkeletonAsset())

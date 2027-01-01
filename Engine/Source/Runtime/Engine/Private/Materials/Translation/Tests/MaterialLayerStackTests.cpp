@@ -29,6 +29,7 @@
 #include "Materials/MaterialFunctionBuildData.h"
 #include "Materials/MaterialFunctionInstance.h"
 #include "Materials/MaterialFunctionInterface.h"
+#include "Materials/MaterialFunctionInterfaceEditorFunctions.h"
 #include "Materials/MaterialInstanceConstant.h"
 #include "Materials/MaterialInstanceConstantBuildData.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -514,7 +515,7 @@ namespace MaterialLayerStackTests
 	{
 		TArray<FFunctionExpressionInput> Inputs;
 		TArray<FFunctionExpressionOutput> Outputs;
-		InFunction.GetInputsAndOutputs(Inputs, Outputs);
+		InFunction.GetPartial<FMaterialFunctionInterfaceEditorFunctions>().GetInputsAndOutputs(Inputs, Outputs);
 		return Inputs;
 	}
 
@@ -1248,6 +1249,39 @@ bool FMaterialLayerStackBlendWithReadOnlyPassesValidationTest::RunTest(const FSt
 	return !HasAnyErrors();
 }
 
+/** An instance is judged by its parent: its inputs aren't counted, and without a parent it is neither a layer nor a blend. */
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMaterialLayerStackInstanceValidationTest,
+	"Engine.Materials.LayerStack.InstanceValidation",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMaterialLayerStackInstanceValidationTest::RunTest(const FString& Parameters)
+{
+	using namespace MaterialLayerStackTests;
+
+	// A layer with two inputs isn't valid on its own, so the instance only passes when it is seen as an instance.
+	TStrongObjectPtr<UMaterialFunction> Layer = CreateLayer(0.125f);
+	AddBlendInput(*Layer, TEXT("First"), EBlendInputRelevance::General, 0);
+	AddBlendInput(*Layer, TEXT("Second"), EBlendInputRelevance::General, 1);
+	TStrongObjectPtr<UMaterialFunction> Blend = CreateBlend(0.75f);
+	TStrongObjectPtr<UMaterialFunctionInstance> LayerInstance(NewObject<UMaterialFunctionInstance>(GetTransientPackage(), NAME_None, RF_Transient));
+	TStrongObjectPtr<UMaterialFunctionInstance> BlendInstance(NewObject<UMaterialFunctionInstance>(GetTransientPackage(), NAME_None, RF_Transient));
+	const FMaterialLayersFunctions Stack = MakeStack({ LayerInstance.Get(), LayerInstance.Get() }, { BlendInstance.Get() });
+	TStrongObjectPtr<UMaterialExpressionMaterialAttributeLayers> Node(NewObject<UMaterialExpressionMaterialAttributeLayers>(GetTransientPackage(), NAME_None, RF_Transient));
+
+	TArray<FString> Errors;
+	TestFalse(TEXT("Instances without a parent fail validation"), Node->ValidateLayerConfiguration(Stack, nullptr, false, &Errors));
+	TestTrue(TEXT("The error names the layer"), Errors.Contains(FString::Printf(TEXT("Layer 0, %s, not set for layer usage."), *LayerInstance->GetName())));
+	TestTrue(TEXT("The error names the blend"), Errors.Contains(FString::Printf(TEXT("Blend 0, %s, not set for layer blend usage."), *BlendInstance->GetName())));
+
+	LayerInstance->SetParent(Layer.Get());
+	BlendInstance->SetParent(Blend.Get());
+	Errors.Reset();
+	TestTrue(TEXT("Instances of a layer and a blend pass validation"), Node->ValidateLayerConfiguration(Stack, nullptr, false, &Errors));
+	TestTrue(TEXT("There are no errors"), Errors.IsEmpty());
+	TestFalse(TEXT("The layer itself has too many inputs"), Node->ValidateLayerConfiguration(MakeStack({ Layer.Get() }, {}), nullptr, false));
+	return !HasAnyErrors();
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMaterialLayerStackReadOnlyMismatchFailsValidationTest,
 	"Engine.Materials.LayerStack.ReadOnlyMismatchFailsValidation",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -1291,7 +1325,7 @@ bool FMaterialLayerStackBlendResolveSkipsReadOnlyTest::RunTest(const FString& Pa
 
 	TStrongObjectPtr<UMaterialExpressionMaterialFunctionCall> Caller(NewObject<UMaterialExpressionMaterialFunctionCall>(GetTransientPackage(), NAME_None, RF_Transient));
 	Caller->MaterialFunction = Blend.Get();
-	Blend->GetInputsAndOutputs(Caller->FunctionInputs, Caller->FunctionOutputs);
+	Blend->GetPartial<FMaterialFunctionInterfaceEditorFunctions>().GetInputsAndOutputs(Caller->FunctionInputs, Caller->FunctionOutputs);
 
 	const UMaterialExpressionMaterialAttributeLayers::FBlendCallerMAInputs Slots = UMaterialExpressionMaterialAttributeLayers::ResolveBlendCallerMAInputs(Caller.Get());
 	TestTrue(TEXT("Bottom is the first untagged input"), Slots.Bottom && Slots.Bottom->ExpressionInput == FirstInput);

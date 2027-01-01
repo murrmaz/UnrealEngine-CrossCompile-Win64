@@ -1649,7 +1649,7 @@ void SWidget::Invalidate(EInvalidateWidgetReason InvalidateReason)
 #if WITH_SLATE_DEBUGGING
 		FSlateDebugging::BroadcastWidgetInvalidate(this, nullptr, InvalidateReason);
 #endif
-		UE::SlateCore::Private::BroadcastWidgetInvalidated({ this, nullptr, InvalidateReason });
+		UE::SlateCore::Private::BroadcastWidgetInvalidated(this, { .WidgetReason = InvalidateReason });
 		UE_TRACE_SLATE_WIDGET_INVALIDATED(this, nullptr, InvalidateReason);
 	}
 }
@@ -1889,7 +1889,7 @@ int32 SWidget::Paint(const FPaintArgs& Args, const FGeometry& AllottedGeometry, 
 #if WITH_SLATE_DEBUGGING
 	FSlateDebugging::BeginWidgetPaint.Broadcast(this, UpdatedArgs, AllottedGeometry, CullingBounds, OutDrawElements, LayerId);
 #endif
-	UE::SlateCore::Private::BroadcastBeginWidgetPaint({ *this, AllottedGeometry });
+	UE::SlateCore::Private::BroadcastBeginWidgetPaint(*this, { AllottedGeometry });
 
 	// Establish the flow direction if we're changing from inherit.
 	// FOR RB mode, this should first set GSlateFlowDirection to the incoming state that was cached for the widget, then paint

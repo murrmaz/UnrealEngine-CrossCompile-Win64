@@ -18,6 +18,7 @@
 #include "PhysicsEngine/PhysicsAsset.h"
 #include "ReferenceSkeleton.h"
 #include "SkeletalMeshEditorSubsystem.h"
+#include "SkeletalMeshEngineData.h"
 #include "ToolsetRegistry/AssetHelpers.h"
 
 namespace SkeletalMeshToolsetPrivate
@@ -25,12 +26,13 @@ namespace SkeletalMeshToolsetPrivate
 	// Socket edits also change the skeleton when it holds a socket of the same name.
 	bool RequireSocketEditable(USkeletalMesh* Mesh, FName SocketName)
 	{
-		USkeletalMeshSocket* Socket = Mesh->FindSocket(SocketName);
+		FSkeletalMeshEngineData& EngineData = Mesh->GetPartial<FSkeletalMeshEngineData>();
+		USkeletalMeshSocket* Socket = EngineData.FindSocket(SocketName);
 		if (Socket && !UE::EditorToolset::RequireEditable(Socket))
 		{
 			return false;
 		}
-		USkeleton* Skeleton = Mesh->GetSkeleton();
+		USkeleton* Skeleton = EngineData.GetSkeleton();
 		return !Skeleton || !Skeleton->FindSocket(SocketName) || UE::EditorToolset::RequireEditable(Skeleton);
 	}
 }
@@ -100,6 +102,10 @@ int32 USkeletalMeshToolset::GetLodCount(USkeletalMesh* Mesh)
 		UKismetSystemLibrary::RaiseScriptError(TEXT("Mesh must not be null."));
 		return 0;
 	}
+	if (UE::EditorToolset::RefuseWhileCompiling(Mesh))
+	{
+		return 0;
+	}
 	return USkeletalMeshEditorSubsystem::GetLODCount(Mesh);
 }
 
@@ -108,6 +114,10 @@ int32 USkeletalMeshToolset::GetVertexCount(USkeletalMesh* Mesh, int32 LodIndex)
 	if (!Mesh)
 	{
 		UKismetSystemLibrary::RaiseScriptError(TEXT("Mesh must not be null."));
+		return 0;
+	}
+	if (UE::EditorToolset::RefuseWhileCompiling(Mesh))
+	{
 		return 0;
 	}
 	if (!ValidateLodIndex(Mesh, LodIndex))
@@ -129,6 +139,10 @@ int32 USkeletalMeshToolset::GetSectionCount(USkeletalMesh* Mesh, int32 LodIndex)
 		UKismetSystemLibrary::RaiseScriptError(TEXT("Mesh must not be null."));
 		return 0;
 	}
+	if (UE::EditorToolset::RefuseWhileCompiling(Mesh))
+	{
+		return 0;
+	}
 	if (!ValidateLodIndex(Mesh, LodIndex))
 	{
 		return 0;
@@ -148,6 +162,10 @@ FBoxSphereBounds USkeletalMeshToolset::GetBounds(USkeletalMesh* Mesh)
 		UKismetSystemLibrary::RaiseScriptError(TEXT("Mesh must not be null."));
 		return FBoxSphereBounds(ForceInit);
 	}
+	if (UE::EditorToolset::RefuseWhileCompiling(Mesh))
+	{
+		return FBoxSphereBounds(ForceInit);
+	}
 	return Mesh->GetBounds();
 }
 
@@ -158,7 +176,11 @@ USkeleton* USkeletalMeshToolset::GetSkeleton(USkeletalMesh* Mesh)
 		UKismetSystemLibrary::RaiseScriptError(TEXT("Mesh must not be null."));
 		return nullptr;
 	}
-	USkeleton* Skeleton = Mesh->GetSkeleton();
+	if (UE::EditorToolset::RefuseWhileCompiling(Mesh))
+	{
+		return nullptr;
+	}
+	USkeleton* Skeleton = Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	if (!Skeleton)
 	{
 		UKismetSystemLibrary::RaiseScriptError(
@@ -197,6 +219,10 @@ FString USkeletalMeshToolset::GetBoneParent(USkeletalMesh* Mesh, const FString& 
 		UKismetSystemLibrary::RaiseScriptError(TEXT("Mesh must not be null."));
 		return FString();
 	}
+	if (UE::EditorToolset::RefuseWhileCompiling(Mesh))
+	{
+		return FString();
+	}
 	if (!ValidateBoneName(Mesh, BoneName))
 	{
 		return FString();
@@ -210,6 +236,10 @@ TArray<FString> USkeletalMeshToolset::GetBoneChildren(USkeletalMesh* Mesh, const
 	if (!Mesh)
 	{
 		UKismetSystemLibrary::RaiseScriptError(TEXT("Mesh must not be null."));
+		return {};
+	}
+	if (UE::EditorToolset::RefuseWhileCompiling(Mesh))
+	{
 		return {};
 	}
 	if (!ValidateBoneName(Mesh, BoneName))
@@ -231,6 +261,10 @@ TArray<FString> USkeletalMeshToolset::GetMaterialSlots(USkeletalMesh* Mesh)
 		UKismetSystemLibrary::RaiseScriptError(TEXT("Mesh must not be null."));
 		return {};
 	}
+	if (UE::EditorToolset::RefuseWhileCompiling(Mesh))
+	{
+		return {};
+	}
 	TArray<FString> Result;
 	Result.Reserve(Mesh->GetMaterials().Num());
 	for (const FSkeletalMaterial& Material : Mesh->GetMaterials())
@@ -245,6 +279,10 @@ UMaterialInterface* USkeletalMeshToolset::GetMaterial(USkeletalMesh* Mesh, const
 	if (!Mesh)
 	{
 		UKismetSystemLibrary::RaiseScriptError(TEXT("Mesh must not be null."));
+		return nullptr;
+	}
+	if (UE::EditorToolset::RefuseWhileCompiling(Mesh))
+	{
 		return nullptr;
 	}
 	const int32 SlotIndex = GetMaterialSlotIndex(Mesh, SlotName);
@@ -290,7 +328,11 @@ UPhysicsAsset* USkeletalMeshToolset::GetPhysicsAsset(USkeletalMesh* Mesh)
 		UKismetSystemLibrary::RaiseScriptError(TEXT("Mesh must not be null."));
 		return nullptr;
 	}
-	UPhysicsAsset* PhysicsAsset = Mesh->GetPhysicsAsset();
+	if (UE::EditorToolset::RefuseWhileCompiling(Mesh))
+	{
+		return nullptr;
+	}
+	UPhysicsAsset* PhysicsAsset = Mesh->GetPartial<FSkeletalMeshEngineData>().GetPhysicsAsset();
 	if (!PhysicsAsset)
 	{
 		UKismetSystemLibrary::RaiseScriptError(
@@ -321,6 +363,10 @@ TArray<FString> USkeletalMeshToolset::GetMorphTargetNames(USkeletalMesh* Mesh)
 		UKismetSystemLibrary::RaiseScriptError(TEXT("Mesh must not be null."));
 		return {};
 	}
+	if (UE::EditorToolset::RefuseWhileCompiling(Mesh))
+	{
+		return {};
+	}
 	return Mesh->K2_GetAllMorphTargetNames();
 }
 
@@ -344,7 +390,7 @@ USkeletalMeshSocket* USkeletalMeshToolset::AddSocket(
 	NewSocket->SocketName = FName(*SocketName);
 	NewSocket->BoneName = FName(*BoneName);
 	Mesh->Modify();
-	Mesh->AddSocket(NewSocket, false);
+	Mesh->GetPartial<FSkeletalMeshEngineData>().AddSocket(NewSocket, false);
 	return NewSocket;
 }
 
@@ -355,12 +401,17 @@ TArray<FString> USkeletalMeshToolset::GetSocketNames(USkeletalMesh* Mesh)
 		UKismetSystemLibrary::RaiseScriptError(TEXT("Mesh must not be null."));
 		return {};
 	}
+	if (UE::EditorToolset::RefuseWhileCompiling(Mesh))
+	{
+		return {};
+	}
 	TArray<FString> Result;
-	const int32 SocketCount = Mesh->NumSockets();
+	const FSkeletalMeshEngineData& EngineData = Mesh->GetPartial<FSkeletalMeshEngineData>();
+	const int32 SocketCount = EngineData.NumSockets();
 	Result.Reserve(SocketCount);
 	for (int32 Index = 0; Index < SocketCount; ++Index)
 	{
-		if (USkeletalMeshSocket* Socket = Mesh->GetSocketByIndex(Index))
+		if (USkeletalMeshSocket* Socket = EngineData.GetSocketByIndex(Index))
 		{
 			Result.Add(Socket->SocketName.ToString());
 		}
@@ -375,6 +426,10 @@ FString USkeletalMeshToolset::GetSocketBone(USkeletalMesh* Mesh, const FString& 
 		UKismetSystemLibrary::RaiseScriptError(TEXT("Mesh must not be null."));
 		return FString();
 	}
+	if (UE::EditorToolset::RefuseWhileCompiling(Mesh))
+	{
+		return FString();
+	}
 	USkeletalMeshSocket* Socket = FindSocket(Mesh, SocketName);
 	return Socket ? Socket->BoneName.ToString() : FString();
 }
@@ -384,6 +439,10 @@ FTransform USkeletalMeshToolset::GetSocketTransform(USkeletalMesh* Mesh, const F
 	if (!Mesh)
 	{
 		UKismetSystemLibrary::RaiseScriptError(TEXT("Mesh must not be null."));
+		return FTransform::Identity;
+	}
+	if (UE::EditorToolset::RefuseWhileCompiling(Mesh))
+	{
 		return FTransform::Identity;
 	}
 	USkeletalMeshSocket* Socket = FindSocket(Mesh, SocketName);
@@ -511,7 +570,7 @@ bool USkeletalMeshToolset::ValidateBoneName(USkeletalMesh* Mesh, const FString& 
 
 USkeletalMeshSocket* USkeletalMeshToolset::FindSocket(USkeletalMesh* Mesh, const FString& SocketName)
 {
-	USkeletalMeshSocket* Socket = Mesh->FindSocket(FName(*SocketName));
+	USkeletalMeshSocket* Socket = Mesh->GetPartial<FSkeletalMeshEngineData>().FindSocket(FName(*SocketName));
 	if (!Socket)
 	{
 		UKismetSystemLibrary::RaiseScriptError(FString::Printf(

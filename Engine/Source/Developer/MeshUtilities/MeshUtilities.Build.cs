@@ -34,7 +34,6 @@ public class MeshUtilities : ModuleRules
 				"PropertyEditor",
 				
                 "GraphColor",
-                "MeshBuilderCommon",
                 "MeshUtilitiesCommon",
                 "MeshDescription",
 				"StaticMeshDescription",
@@ -44,13 +43,16 @@ public class MeshUtilities : ModuleRules
 				"ClothingSystemRuntimeCommon",
 				"Persona",
 				"MeshBuild", // CacheOptimizeIndexBuffer, GetBuildVersionString
+				"MeshBuilder", // FSkeletalMeshLODBuildContext
+				"RenderAssets", // FMeshNaniteSettings (SkeletalMeshLODBuildContext.h)
+				"ClothingSystemRuntimeInterface", // UClothingAssetBase (SkeletalMeshLODBuildContext.h)
 			}
 		);
 
         PublicIncludePathModuleNames.AddRange(
             new string[] {
                 "MeshMergeUtilities",
-                "MeshBuild", // FOverlappingThresholds (MeshUtilities.h)
+                "MeshBuild", // FOverlappingThresholds, FSkeletalMeshBuildOptions (MeshUtilities.h)
             }
         );
 
@@ -59,6 +61,7 @@ public class MeshUtilities : ModuleRules
 				"AnimationBlueprintEditor",
 				"AnimationEditor",
                 "MaterialBaking",
+				"NaniteBuilder", // Nanite::IBuilderModule (SkeletalMeshLODBuildContext.h)
 				"SkeletalMeshEditor",
           }
       );
@@ -75,7 +78,6 @@ public class MeshUtilities : ModuleRules
 
         AddEngineThirdPartyPrivateStaticDependencies(Target, "QuadricMeshReduction");
         AddEngineThirdPartyPrivateStaticDependencies(Target, "MikkTSpace");
-		AddEngineThirdPartyPrivateStaticDependencies(Target, "nvTessLib");
 		AddEngineThirdPartyPrivateStaticDependencies(Target, "Embree");
 	}
 }

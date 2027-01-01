@@ -23,6 +23,7 @@
 #include "Editor.h"
 #include "Editor/EditorEngineDelegates.h"
 #include "EditorAssetLibrary.h"
+#include "EditorToolsetHelpers.h"
 #include "FileHelpers.h"
 #include "EditorModeManager.h"
 #include "EditorShowObject.h"
@@ -86,10 +87,12 @@
 #include "Templates/ValueOrError.h"
 #include "AsyncFunctionResult/AsyncFunctionResultVoid.h"
 #include "ToolsetRegistry/DelegateHandle.h"
+#include "ToolsetRegistry/ObjectAccess.h"
 #include "ToolsetRegistry/ToolCallAsyncResultImage.h"
 #include "ToolsetRegistry/ToolCallAsyncResultImageArray.h"
 #include "ToolsetRegistry/ToolsetImage.h"
 #include "ToolsetRegistry/ToolsetLibrary.h"
+#include "UObject/IsSavingPackageIgnoreScope.h"
 #include "UObject/StrongObjectPtr.h"
 #include "UObject/UObjectGlobals.h"
 
@@ -167,6 +170,7 @@ namespace
 		{
 			return FAssetData();
 		}
+		UE::FIsSavingPackageIgnoreScope IsSavingPackageIgnoreScope;
 		return IAssetRegistry::GetChecked().GetAssetByObjectPath(FSoftObjectPath(ObjectPath));
 	}
 
@@ -384,7 +388,11 @@ namespace
 			for (const FString& AssetPath : AssetPaths)
 			{
 				const FString ObjectPath = NormalizeAssetPath(AssetPath).ToString();
-				FAssetData AssetData = AssetRegistry.GetAssetByObjectPath(FSoftObjectPath(ObjectPath));
+				FAssetData AssetData;
+				{
+					UE::FIsSavingPackageIgnoreScope IsSavingPackageIgnoreScope;
+					AssetData = AssetRegistry.GetAssetByObjectPath(FSoftObjectPath(ObjectPath));
+				}
 				if (!AssetData.IsValid())
 				{
 					NotFound.Add(AssetPath);
@@ -498,6 +506,17 @@ UToolCallAsyncResultImage* UEditorAppToolset::CaptureAssetImage(const FString& A
 	using namespace UE::AsyncFunctionResult;
 
 	const FString ObjectPath = NormalizeAssetPath(AssetPath).ToString();
+	// Creating an object asserts while garbage collection holds the object hash lock, so no error result can be
+	// made then: raise the error and return no result instead.
+	if (UE::EditorToolset::RefuseWhileObjectHashLocked(ObjectPath, TEXT("captured")))
+	{
+		return nullptr;
+	}
+	// The capture loads the asset.
+	if (UE::IsSavingPackage())
+	{
+		return MakeErrorResult<UToolCallAsyncResultImage>(UE::ToolsetRegistry::MakeUnsafeReadError(ObjectPath, TEXT("captured")));
+	}
 	// A loaded level that was never saved (no asset registry entry) is still a level.
 	if (UPackage* LoadedPackage = FindPackage(nullptr, *FSoftObjectPath(ObjectPath).GetLongPackageName());
 		LoadedPackage && UWorld::FindWorldInPackage(LoadedPackage))
@@ -540,6 +559,12 @@ UToolCallAsyncResultImage* UEditorAppToolset::CaptureAssetImage(const FString& A
 
 UToolCallAsyncResultImageArray* UEditorAppToolset::GetAssetThumbnails(const TArray<FString>& AssetPaths)
 {
+	// The batch creates its result object up front, which asserts while garbage collection holds the object hash
+	// lock, so refuse before starting it.
+	if (UE::EditorToolset::RefuseWhileObjectHashLocked(TEXT("Asset thumbnails"), TEXT("read")))
+	{
+		return nullptr;
+	}
 	return FAssetThumbnailBatch::Start(AssetPaths).Get();
 }
 

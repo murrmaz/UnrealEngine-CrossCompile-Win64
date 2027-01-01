@@ -22,6 +22,8 @@
 #include "Rendering/SkeletalMeshLODImporterData.h"
 #include "Rendering/SkeletalMeshModel.h"
 #include "SkeletalMeshAttributes.h"
+#include "SkeletalMeshEngineData.h"
+#include "SkinnedMeshComponentScopes.h"
 #include "StaticMeshEditorData.h"
 #include "StaticMeshEngineData.h"
 
@@ -470,7 +472,7 @@ bool FStaticToSkeletalMeshConverter::InitializeSkeletalMeshFromStaticMesh(
 	{
 		UAssetImportData* DuplicateAssetImportData = DuplicateObject<UAssetImportData>(OriginalAssetImportData, InSkeletalMesh);
 		DuplicateAssetImportData->ConvertAssetImportDataToNewOwner(InSkeletalMesh);
-		InSkeletalMesh->SetAssetImportData(DuplicateAssetImportData);
+		InSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetAssetImportData(DuplicateAssetImportData);
 	}
 	return true;
 }

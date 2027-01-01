@@ -30,6 +30,7 @@
 #include "ScopedTransaction.h"
 #include "SEnumCombo.h"
 #include "Sequencer/ControlRigLayerInstance.h"
+#include "SkeletalMeshEngineData.h"
 #include "Styling/AppStyle.h"
 #include "ToolMenus.h"
 #include "Types/WidgetActiveTimerDelegate.h"
@@ -1961,7 +1962,7 @@ void SRigHierarchy::RefreshHierarchy(const FAssetData& InAssetData, bool bOnlyRe
 			}
 			else
 			{
-				Controller->ImportBones(Mesh->GetSkeleton(), NAME_None, true, true, bSelectBones, true, true);
+				Controller->ImportBones(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), NAME_None, true, true, bSelectBones, true, true);
 			}
 			Controller->ImportCurvesFromSkeletalMesh(Mesh, NAME_None, false, true, true);
 			Controller->ImportSocketsFromSkeletalMesh(Mesh, NAME_None, true, true, false, true, true);
@@ -2054,8 +2055,10 @@ void SRigHierarchy::ImportHierarchy(const FAssetData& InAssetData)
 	const TSharedPtr<IControlRigBaseEditor> EditorSharedPtr = ControlRigEditor.Pin();
 	if (URigHierarchy* Hierarchy = GetDefaultHierarchy())
 	{
+		FSkeletalMeshEngineData& EngineData = Mesh->GetPartial<FSkeletalMeshEngineData>();
+
 		// filter out meshes that don't contain a skeleton
-		if(Mesh->GetSkeleton() == nullptr)
+		if(EngineData.GetSkeleton() == nullptr)
 		{
 			FNotificationInfo Info(LOCTEXT("SkeletalMeshHasNoSkeleton", "Chosen Skeletal Mesh has no assigned skeleton. This needs to fixed before the mesh can be used for a Control Rig."));
 			Info.bUseSuccessFailIcons = true;
@@ -2092,12 +2095,12 @@ void SRigHierarchy::ImportHierarchy(const FAssetData& InAssetData)
 		URigHierarchyController* Controller = Hierarchy->GetController(true);
 		check(Controller);
 
-		const TArray<FRigElementKey> ImportedBones = Controller->ImportBones(Mesh->GetSkeleton(), NAME_None, false, false, bSelectBones, true, true);
+		const TArray<FRigElementKey> ImportedBones = Controller->ImportBones(EngineData.GetSkeleton(), NAME_None, false, false, bSelectBones, true, true);
 		Controller->ImportCurvesFromSkeletalMesh(Mesh, NAME_None, false, true, true);
 		Controller->ImportSocketsFromSkeletalMesh(Mesh, NAME_None, false, false, false, true, true);
 
-		ControlRigBlueprint->GetSourceHierarchyImport() = Mesh->GetSkeleton();
-		ControlRigBlueprint->GetSourceCurveImport() = Mesh->GetSkeleton();
+		ControlRigBlueprint->GetSourceHierarchyImport() = EngineData.GetSkeleton();
+		ControlRigBlueprint->GetSourceCurveImport() = EngineData.GetSkeleton();
 
 		if (ImportedBones.Num() > 0)
 		{

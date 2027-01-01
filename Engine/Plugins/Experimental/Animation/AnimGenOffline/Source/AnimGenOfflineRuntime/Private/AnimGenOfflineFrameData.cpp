@@ -8,6 +8,7 @@
 #include "AnimGenOfflineLog.h"
 #include "ReferenceSkeleton.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "Animation/AnimSequence.h"
 
 #if WITH_EDITOR
@@ -243,7 +244,7 @@ void FAnimGenOfflineFrameData::ToAnimSequence(USkeletalMesh* SkeletalMesh, UAnim
 
 	constexpr bool bShouldTransact = false;
 
-	USkeleton* TargetSkeleton = SkeletalMesh->GetSkeleton();
+	USkeleton* TargetSkeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	const bool bSkeletonChanged = (OutAnimSequence.GetSkeleton() != TargetSkeleton);
 	OutAnimSequence.SetSkeleton(TargetSkeleton);
 	OutAnimSequence.SetPreviewMesh(SkeletalMesh, false);

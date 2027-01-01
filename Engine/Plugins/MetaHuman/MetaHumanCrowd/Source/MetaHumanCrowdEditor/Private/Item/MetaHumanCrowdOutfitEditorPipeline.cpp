@@ -24,6 +24,7 @@
 #include "DerivedDataValueId.h"
 #include "Engine/Texture2D.h"
 #include "Serialization/MemoryReader.h"
+#include "SkeletalMeshEngineData.h"
 #include "IO/IoHash.h"
 #include "MeshDescription.h"
 #include "UObject/Package.h"
@@ -431,7 +432,7 @@ UE::Tasks::TTask<FMetaHumanPaletteBuiltData> UMetaHumanCrowdOutfitEditorPipeline
 					continue;
 				}
 
-				TransientOutfitMesh->SetSkeleton(Pair.Value.MergedHeadAndBodyMesh->GetSkeleton());
+				TransientOutfitMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Pair.Value.MergedHeadAndBodyMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton());
 			}
 
 			// Extract the geometry bundle from the transient mesh.

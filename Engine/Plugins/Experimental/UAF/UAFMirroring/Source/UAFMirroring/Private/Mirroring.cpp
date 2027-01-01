@@ -11,6 +11,7 @@
 #include "Engine/DataTable.h"
 #include "Logging/StructuredLog.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 
 namespace UE::UAF
 {
@@ -108,7 +109,7 @@ namespace UE::UAF
 		checkf(SkeletalMesh != nullptr, TEXT("UAF::FillMirrorBoneIndices - SkeletalMesh is null"));
 		const FReferenceSkeleton& ReferenceSkeleton = SkeletalMesh->GetRefSkeleton();
 		
-		const USkeleton* Skeleton = SkeletalMesh->GetSkeleton(); 
+		const USkeleton* Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(); 
 		if (Skeleton == nullptr || Skeleton != InReferencePose.GetSkeletonAsset())
 		{
 			// A reference pose can outlive the skeleton of its mesh, for example after the skeleton is force deleted or replaced.

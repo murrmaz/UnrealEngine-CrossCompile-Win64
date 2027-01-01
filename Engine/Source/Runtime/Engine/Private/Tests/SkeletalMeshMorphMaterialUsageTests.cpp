@@ -23,6 +23,7 @@
 #include "Rendering/SkeletalMeshRenderData.h"
 #include "RenderingThread.h"
 #include "SkeletalMeshAttributes.h"
+#include "SkeletalMeshEngineData.h"
 #include "SkeletalMeshSceneProxy.h"
 #include "SkinnedAssetCompiler.h"
 #include "Tests/AutomationCommon.h"
@@ -116,7 +117,7 @@ namespace UE::SkeletalMesh::MorphMaterialUsageTests
 
 		USkeletalMesh* Mesh = NewObject<USkeletalMesh>(GetTransientPackage(), NAME_None, RF_Transient);
 		Mesh->PreEditChange(nullptr);
-		Mesh->SetSkeleton(Skeleton);
+		Mesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 		Mesh->SetRefSkeleton(RefSkeleton);
 		Mesh->CalculateInvRefMatrices();
 		Mesh->SetMaterials(MoveTemp(Materials));

@@ -279,6 +279,11 @@ void FTracingDrainer::HandleSignal()
 		Drain();
 		return;
 	}
+	ArmFlushTimer();
+}
+
+void FTracingDrainer::ArmFlushTimer()
+{
 	// The one allocation of a drain cycle: at most one wake, and one timer, per cycle.
 	if (!FlushTimer.IsValid())
 	{
@@ -301,12 +306,19 @@ void FTracingDrainer::Drain()
 	}
 	NumDrains.store(NumDrains.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
 	int32 NumTaken = 0;
-	Pool.Pump(Budget, NumTaken);
+	bool bSteppedAside = false;
+	Pool.Pump(Budget, NumTaken, bSteppedAside);
 	// Carried entries, or, when the budget ran out, spans that ended since the detach, whose wake the drain consumed.
 	// By entries taken, discarded ones included, since a budget spent on discards drained no snapshot. The backlog freed
 	// unseen takes none of it, so an overloaded pool drains on its timer, not at once.
 	bDrainAtOnce = Pool.GetNumCarried() > 0 || (NumTaken >= Budget && Pool.HasExports());
-	if (bDrainAtOnce)
+	if (bSteppedAside)
+	{
+		// The bounded drain it stepped aside for may give up, and this drain used the wake its spans or a requested
+		// summary were waiting on. On the timer, so it does not spin while that drain waits.
+		ArmFlushTimer();
+	}
+	else if (bDrainAtOnce)
 	{
 		Signal.Trigger();
 	}

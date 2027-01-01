@@ -9,6 +9,7 @@
 #include "Animation/AnimSequence.h"
 #include "AssetRegistry/AssetData.h"
 #include "AssetRegistry/AssetRegistryModule.h"
+#include "SkeletalMeshEngineData.h"
 #include "UObject/StrongObjectPtr.h"
 
 #include "RetargetEditor/IKRetargetBatchOperation.h"
@@ -215,7 +216,7 @@ namespace UE::IKRigEditor::Tests::BatchBlocker
 				Modifier.Add(FMeshBoneInfo(TEXT("Haunch"), TEXT("Haunch"), 1), FTransform(FVector(-10.0, 10.0, -5.0)));
 				Modifier.Add(FMeshBoneInfo(TEXT("Hoof"), TEXT("Hoof"), 4), FTransform(FVector(0.0, 0.0, -75.0)));
 			}
-			Mesh->SetSkeleton(Skeleton.Get());
+			Mesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton.Get());
 			Skeleton->MergeAllBonesToBoneTree(Mesh.Get(), false);
 		}
 	};

@@ -107,7 +107,7 @@ TEST_CASE("Decision - a root is sampled and recorded when its trace id passes th
 		const FOwnedSpan Root = StartSpan(OnlineTracingTestScope, "Decision.SampledRoot", { .Parent = FSpanParent::Root() });
 		CHECK(Root.IsRecording());
 		CHECK(Root.IsSampled());
-		CHECK(Root.GetContext().IsRecorded());
+		CHECK(Root.GetContext().HasRecordedFlag());
 		REQUIRE(Always.Asked.Num() == 1);
 		CHECK(Always.Asked[0] == Root.GetContext().GetTraceId());
 		CHECK(Provider.RequireSlot(Root.GetContext()).Flags == ETraceFlags::Sampled);
@@ -118,7 +118,7 @@ TEST_CASE("Decision - a root is sampled and recorded when its trace id passes th
 	CHECK(Root.IsValid());
 	CHECK_FALSE(Root.IsRecording());
 	CHECK_FALSE(Root.IsSampled());
-	CHECK_FALSE(Root.GetContext().IsRecorded());
+	CHECK_FALSE(Root.GetContext().HasRecordedFlag());
 	CHECK(Provider.Get().GetNumLiveSpans() == 0);
 }
 
@@ -214,13 +214,13 @@ TEST_CASE("Context - the recorded bit is local: a recorded span's context has it
 	TestUtils::FFixedSampler Always(true);
 	TestUtils::FScopedPoolProvider Provider(WithSampler(Always));
 	const FOwnedSpan Root = StartSpan(OnlineTracingTestScope, "Decision.Recorded", { .Parent = FSpanParent::Root() });
-	REQUIRE(Root.GetContext().IsRecorded());
+	REQUIRE(Root.GetContext().HasRecordedFlag());
 	TStringBuilder<64> Header;
 	FormatTraceparent(Root.GetContext(), Header);
 	const FSpanContext Extracted = ParseTraceparent(Header.ToView(), EPeerTrust::Trusted);
 	CHECK(Extracted.IsValid());
-	CHECK_FALSE(Extracted.IsRecorded());
-	CHECK_FALSE(Private::FSpanAccess::WithLocalFlags(Extracted, ESpanLocalFlags::Recorded).IsRecorded());
+	CHECK_FALSE(Extracted.HasRecordedFlag());
+	CHECK_FALSE(Private::FSpanAccess::WithLocalFlags(Extracted, ESpanLocalFlags::Recorded).HasRecordedFlag());
 	// Equality compares every field, the local flags with them; the public constructor sets none.
 	const FSpanContext& Context = Root.GetContext();
 	CHECK_FALSE(Context == FSpanContext(Context.GetTraceId(), Context.GetSpanId(), ETraceFlags::Sampled));
@@ -233,7 +233,7 @@ TEST_CASE("Context - the kept bit is local too: inject never writes it, extract 
 {
 	const FSpanContext Kept = TestUtils::MakeContext(66, ETraceFlags::Sampled, ESpanContextOrigin::Local, ESpanLocalFlags::Recorded | ESpanLocalFlags::Kept);
 	REQUIRE(Kept.IsKept());
-	REQUIRE(Kept.IsRecorded());
+	REQUIRE(Kept.HasRecordedFlag());
 	TStringBuilder<64> Header;
 	FormatTraceparent(Kept, Header);
 	TStringBuilder<64> Unkept;
@@ -250,7 +250,7 @@ TEST_CASE("Context - the kept bit is local too: inject never writes it, extract 
 	// The public constructor makes a context with no local flags, and equality tells the two apart.
 	const FSpanContext Public(Kept.GetTraceId(), Kept.GetSpanId(), ETraceFlags::Sampled);
 	CHECK_FALSE(Public.IsKept());
-	CHECK_FALSE(Public.IsRecorded());
+	CHECK_FALSE(Public.HasRecordedFlag());
 	CHECK_FALSE(Public == Kept);
 }
 

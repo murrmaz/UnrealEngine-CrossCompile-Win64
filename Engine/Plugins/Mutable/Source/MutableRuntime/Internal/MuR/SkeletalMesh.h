@@ -13,6 +13,7 @@
 #include "MuR/MutableMeshUVChannelInfo.h"
 #include "MuR/Mesh.h"
 
+#include "Engine/AssetUserData.h"
 #include "Math/Matrix.h"
 #include "UObject/NameTypes.h"
 

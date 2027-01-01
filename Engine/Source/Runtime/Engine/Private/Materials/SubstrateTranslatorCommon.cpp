@@ -4,25 +4,45 @@
 #if WITH_EDITOR
 
 #include "SubstrateTranslatorCommon.h"
-#include "HLSLMaterialTranslator.h"
-#include "Materials/Translation/MaterialModuleData.h"
-#include "Materials/Translation/MaterialSubstrateBSDF.h"
-#include "MIR/MIRModule.h"
-#include "MaterialShared.h"
-#include "Materials/MaterialEditorOnlyData.h"
-#if WITH_EDITORONLY_DATA
-#include "Materials/MaterialBuildData.h"
-#endif
-#include "Materials/MaterialExpressionClearCoatNormalCustomOutput.h"
-#include "Materials/MaterialExpressionTangentOutput.h"
-#include "Materials/MaterialExpressionSubstrate.h"
-#include "Materials/MaterialExpressionSubstrateEngineTypes.h"
-#include "Materials/MaterialAttributeDefinitionMap.h"
 #include "MaterialDomain.h"
-#include "Engine/EngineTypes.h"
-#include "Materials/MaterialExpressionStaticSwitchParameter.h"
+#include "Materials/Material.h"
+#include "Materials/MaterialEditorOnlyData.h"
+#include "Materials/MaterialExpressionClearCoatNormalCustomOutput.h"
+#include "Materials/MaterialExpressionSingleLayerWaterMaterialOutput.h"
+#include "Materials/MaterialExpressionTangentOutput.h"
+#include "Materials/MaterialExpressionThinTranslucentMaterialOutput.h"
+#include "Materials/Translation/MaterialSubstrateBSDF.h"
+#include "RenderUtils.h"
+#if WITH_EDITORONLY_DATA
+#include "Materials/MaterialEditorBuildData.h"
+#endif
 
 #include <functional>
+
+FString GetSubstrateBSDFName(uint8 BSDFType)
+{
+	switch (BSDFType)
+	{
+	case SUBSTRATE_BSDF_TYPE_SLAB:
+		return TEXT("SLAB");
+	case SUBSTRATE_BSDF_TYPE_VOLUMETRICFOGCLOUD:
+		return TEXT("VOLUMETRICFOGCLOUD");
+	case SUBSTRATE_BSDF_TYPE_UNLIT:
+		return TEXT("UNLIT");
+	case SUBSTRATE_BSDF_TYPE_HAIR:
+		return TEXT("HAIR");
+	case SUBSTRATE_BSDF_TYPE_EYE:
+		return TEXT("EYE");
+	case SUBSTRATE_BSDF_TYPE_SINGLELAYERWATER:
+		return TEXT("SINGLELAYERWATER");
+	case SUBSTRATE_BSDF_TYPE_TOON:
+		return TEXT("TOON");
+	case SUBSTRATE_BSDF_TYPE_VOLUMETRIC6AXIS:
+		return TEXT("VOLUMETRIC6AXIS");
+	}
+	check(false);
+	return "";
+}
 
 void AssignOperatorIndexIfNotNull(int32& NextOperatorPin, FSubstrateOperator* Operator)
 {
@@ -242,20 +262,12 @@ void FSubstrateCompilationContext::Initialise()
 	FinalUsedSharedLocalBasesCount = 0;
 	SubstrateMaterialRootOperator = nullptr;
 	SubstrateMaterialExpressionRegisteredOperators.Reserve(SUBSTRATE_MAX_COMPILER_REGISTERED_OPERATOR_COUNT);
-	SubstrateMaterialExpressionToOperatorIndex.Reserve(SUBSTRATE_MAX_COMPILER_REGISTERED_OPERATOR_COUNT);
 	SubstrateMaterialEffectiveClosureCount = 0;
 	SubstrateMaterialRequestedSizeByte = 0;
 	SubstrateMaterialComplexity.Reset();
 	bSubstrateMaterialIsUnlitNode = false;
 	bSubstrateWritesEmissive = false;
 	bSubstrateWritesAmbientOcclusion = false;
-	bSubstrateTreeOutOfStackDepthOccurred = false;
-
-	// Default value used as the root of the tree for the first path (when a node parent==nullptr).
-	SubstrateNodeIdentifierStack.Push(FGuid(0x7AEE, 0xBAD, 0xDEAD, 0xBEEF));
-
-	SubstrateThicknessIndexToExpressionInput.SetNum(0);
-	SubstrateThicknessStack.SetNum(0);
 }
 
 
@@ -1647,10 +1659,6 @@ FSubstrateTranslatorData::FSubstrateTranslatorData()
 , bSubstrateUsesConversionFromLegacy(false)
 , bSubstrateMaterialOutputOpaqueRoughRefractions(false)
 , SubstrateCompilationConfig()
-, MaterialCompilationOutput(nullptr)
-, CompilerLegacy(nullptr)
-, CompilerNewModule(nullptr)
-, CompilerNewFrontend(nullptr)
 {
 }
 
@@ -1663,21 +1671,14 @@ FSubstrateTranslatorData::~FSubstrateTranslatorData()
 void FSubstrateTranslatorData::Initialize(
 	UMaterialInterface* InMaterialInterface,
 	FMaterialCompilationOutput& InMaterialCompilationOutput,
-	FMaterialCompiler* InCompilerLegacy,
-	MIR::FModule* InCompilerNewModule,
-	MIR::IFrontend* InCompilerNewFrontend,
-	EMaterialQualityLevel::Type InCompilerNewQualityLevel)
+	EShaderPlatform InShaderPlatform,
+	EMaterialQualityLevel::Type InCookTargetedMaterialQualityLevel)
 {
-	check(!!InCompilerLegacy != !!InCompilerNewModule); // XOR
-	check(!InCompilerNewModule || InCompilerNewFrontend);
-
 	FrontMaterialExpr = nullptr;
 
 	MaterialCompilationOutput = &InMaterialCompilationOutput;
-	CompilerLegacy = InCompilerLegacy;
-	CompilerNewModule = InCompilerNewModule;
-	CompilerNewFrontend = InCompilerNewFrontend;
-	CookTargetedMaterialQualityLevel = CompilerLegacy ? CompilerLegacy->GetQualityLevel() : InCompilerNewQualityLevel;
+	ShaderPlatform = InShaderPlatform;
+	CookTargetedMaterialQualityLevel = InCookTargetedMaterialQualityLevel;
 
 	MaterialInterface = InMaterialInterface;
 
@@ -1686,34 +1687,6 @@ void FSubstrateTranslatorData::Initialize(
 		AssetName = MaterialInterface->GetName();
 		AssetPath = MaterialInterface->GetPathName();
 	}
-}
-
-void FSubstrateTranslatorData::Errorf(const FString& Format)
-{
-	if (CompilerLegacy)
-	{
-		CompilerLegacy->Errorf(*Format);
-	}
-	else if (CompilerNewFrontend)
-	{
-		// Material-fatal errors (broken Substrate topology) must never be dropped: report right away, in both profiles.
-		CompilerNewFrontend->ReportError(Format, nullptr, MAX_uint32);
-	}
-}
-
-EShaderPlatform FSubstrateTranslatorData::GetShaderPlatform()
-{
-	if (CompilerLegacy)
-	{
-		return CompilerLegacy->GetShaderPlatform();
-	}
-	check(CompilerNewModule);
-	return FMaterialModuleData::Get(*CompilerNewModule).ShaderPlatform;
-}
-
-FMaterialShadingModelField FSubstrateTranslatorData::GetMaterialShadingModels()
-{
-	return MaterialShadingModels;
 }
 
 int32 FSubstrateTranslatorData::InitializeMaterial(const FMaterialShadingModelField& InMaterialShadingModels, UMaterialExpression* ExpressionToPreview, bool bExpressionToPreviewIsSubstrate, int32 ExpressionPreviewOutputIndex)
@@ -1810,7 +1783,7 @@ int32 FSubstrateTranslatorData::InitializeMaterial(const FMaterialShadingModelFi
 			TArray<class UMaterialExpressionCustomOutput*> CustomOutputExpressions;
 			if (BaseMaterial)
 			{
-				BaseMaterial->GetPartial<FMaterialBuildEngineData>().GetAllCustomOutputExpressions(CustomOutputExpressions);
+				BaseMaterial->GetPartial<FMaterialBuildData>().GetAllCustomOutputExpressions(CustomOutputExpressions);
 			}
 
 			for (UMaterialExpressionCustomOutput* Expression : CustomOutputExpressions)
@@ -1862,143 +1835,6 @@ int32 FSubstrateTranslatorData::InitializeMaterial(const FMaterialShadingModelFi
 	}
 
 	return FrontMaterialOutputIndex;
-}
-
-void FSubstrateTranslatorData::ProcessSubstrateTreeAndTopology(struct FMaterialShadingModelField& InMaterialShadingModels, UMaterialExpression* ExpressionToPreview, bool& bDoClearFunctionStack, int32 ExpressionPreviewOutputIndex)
-{
-	const bool bExpressionToPreviewIsSubstrate = ExpressionToPreview && ExpressionToPreview->IsResultSubstrateMaterial(ExpressionPreviewOutputIndex, {});
-	const int32 FrontMaterialOutputIndex = InitializeMaterial(InMaterialShadingModels, ExpressionToPreview, bExpressionToPreviewIsSubstrate, ExpressionPreviewOutputIndex);
-
-	if (bMaterialUsesRootNodeToSubstrateHiddenConversion)
-	{
-		UMaterial* BaseMaterial = MaterialInterface ? MaterialInterface->GetMaterial() : nullptr;
-		UMaterialEditorOnlyData* EditorOnlyData = BaseMaterial ? BaseMaterial->GetEditorOnlyData() : nullptr;
-
-		for (uint32 SubstrateCompilationContextIndex = 0; SubstrateCompilationContextIndex < ESubstrateCompilationContext::SCC_MAX; ++SubstrateCompilationContextIndex)
-		{
-			// This is needed because SubstrateGenerateMaterialTopologyTree will call some compiler context though material expressions.
-			CurrentSubstrateCompilationContext = ESubstrateCompilationContext(SubstrateCompilationContextIndex);
-
-			FSubstrateCompilationContext& SubstrateCtx = SubstrateCompilationContext[SubstrateCompilationContextIndex];
-			SubstrateCtx = FSubstrateCompilationContext(ESubstrateCompilationContext(SubstrateCompilationContextIndex));
-
-			if (EditorOnlyData)
-			{
-				FGuid RootNodeConversionGUID = FGuid(0, 1, 2, 3); // This dummy GUID is the root node.
-				bSubstrateWritesEmissive |= EditorOnlyData->EmissiveColor.IsConnected();
-				bSubstrateWritesAmbientOcclusion |= EditorOnlyData->AmbientOcclusion.IsConnected();
-
-				FExpressionInput* SurfaceThickness = nullptr;
-
-				SubstrateThicknessStackPush(nullptr, SurfaceThickness);
-
-				if (BaseMaterial && BaseMaterial->bUseMaterialAttributes)
-				{
-					UMaterialExpressionSubstrateConvertMaterialAttributes::SubstrateGenerateMaterialTopologyTreeCommon(
-						*this, RootNodeConversionGUID, nullptr /*Parent*/, 0,
-						BaseMaterial ? FMaterialAttributeDefinitionMap::GetConnectedMaterialAttributesBitmask(BaseMaterial->GetPartial<FMaterialBuildData>().GetExpressions()) : 0,
-						EditorOnlyData->ShadingModelFromMaterialExpression.IsConnected(),
-						// Connected attributes always carry an emissive color, the default one when no expression sets it.
-						EditorOnlyData->MaterialAttributes.IsConnected());
-				}
-				else if (BaseMaterial &&  (BaseMaterial->MaterialDomain == MD_Surface || BaseMaterial->MaterialDomain == MD_RuntimeVirtualTexture || BaseMaterial->MaterialDomain == MD_DeferredDecal) && EditorOnlyData)
-				{
-					FSubstrateOperator* Op = UMaterialExpressionSubstrateShadingModels::SubstrateGenerateMaterialTopologyTreeCommon(
-						*this, RootNodeConversionGUID, nullptr /*Parent*/, 0,
-						EditorOnlyData->EmissiveColor,
-						EditorOnlyData->Anisotropy,
-						*ClearCoatNormal,
-						*CustomTangent,
-						EditorOnlyData->ShadingModelFromMaterialExpression);
-
-					if (BaseMaterial && BaseMaterial->MaterialDomain == MD_DeferredDecal)
-					{
-						// We notify that this is for decal using this usage flag.
-						// Otherwise, we do not need to do anything else, the ConvertToDecal node is only here to enforce parameter blending.
-						// This in order to get a signle BSDF as input to convert as a decal.
-						Op->SubUsage |= SUBSTRATE_OPERATOR_SUBUSAGE_DECAL;
-					}
-				}
-				else if (BaseMaterial && BaseMaterial->MaterialDomain == MD_Volume && EditorOnlyData)
-				{
-					UMaterialExpressionSubstrateVolumetricFogCloudBSDF::SubstrateGenerateMaterialTopologyTreeCommon(
-						*this, RootNodeConversionGUID, nullptr /*Parent*/, 0,
-						EditorOnlyData->EmissiveColor,
-						EditorOnlyData->AmbientOcclusion);
-				}
-				else if (BaseMaterial && BaseMaterial->MaterialDomain == MD_LightFunction && EditorOnlyData)
-				{
-					UMaterialExpressionSubstrateLightFunction::SubstrateGenerateMaterialTopologyTreeCommon(
-						*this, RootNodeConversionGUID, nullptr /*Parent*/, 0);
-				}
-				else if (BaseMaterial && BaseMaterial->MaterialDomain == MD_PostProcess && EditorOnlyData)
-				{
-					UMaterialExpressionSubstratePostProcess::SubstrateGenerateMaterialTopologyTreeCommon(
-						*this, RootNodeConversionGUID, nullptr /*Parent*/, 0);
-				}
-				else if (BaseMaterial && BaseMaterial->MaterialDomain == MD_UI && EditorOnlyData)
-				{
-					UMaterialExpressionSubstrateUI::SubstrateGenerateMaterialTopologyTreeCommon(
-						*this, RootNodeConversionGUID, nullptr /*Parent*/, 0);
-				}
-
-				SubstrateThicknessStackPop();
-
-				check(SubstrateCtx.SubstrateThicknessStack.Num() == 0);
-
-				if (SubstrateCtx.bSubstrateTreeOutOfStackDepthOccurred)
-				{
-					Errorf(FString::Printf(TEXT(" %s [%s]: Substrate - Cyclic graph detected when we only support acyclic graph."), *GetAssetName(), *GetAssetPath()));
-					return;
-				}
-				if (!SubstrateCtx.SubstrateGenerateDerivedMaterialOperatorData(*this))
-				{
-					Errorf(FString::Printf(TEXT("Substrate material errors encountered.")));
-					return;
-				}
-			}
-
-		}
-		CurrentSubstrateCompilationContext = ESubstrateCompilationContext::SCC_Default;
-	}
-	else if (bSubstrateEnabled && FrontMaterialExpr)
-	{
-		for (uint32 SubstrateCompilationContextIndex = 0; SubstrateCompilationContextIndex < ESubstrateCompilationContext::SCC_MAX; ++SubstrateCompilationContextIndex)
-		{
-			// This is needed because SubstrateGenerateMaterialTopologyTree will call some compiler context though material expressions.
-			CurrentSubstrateCompilationContext = ESubstrateCompilationContext(SubstrateCompilationContextIndex);
-
-			FSubstrateCompilationContext& SubstrateCtx = SubstrateCompilationContext[SubstrateCompilationContextIndex];
-			SubstrateCtx = FSubstrateCompilationContext(ESubstrateCompilationContext(SubstrateCompilationContextIndex));
-
-			UMaterial* Material = MaterialInterface ? MaterialInterface->GetMaterial() : nullptr;
-			FScalarMaterialInput* SurfaceThickness = Material && Material->IsThinSurface() ? &Material->GetEditorOnlyData()->SurfaceThickness : nullptr;
-
-			SubstrateThicknessStackPush(nullptr, SurfaceThickness);
-
-			FrontMaterialExpr->SubstrateGenerateMaterialTopologyTree(*this, nullptr, FrontMaterialOutputIndex);
-			SubstrateThicknessStackPop();
-
-			check(SubstrateCtx.SubstrateThicknessStack.Num() == 0);
-
-			if (SubstrateCtx.bSubstrateTreeOutOfStackDepthOccurred)
-			{
-				Errorf(FString::Printf(TEXT(" %s [%s]: Substrate - Cyclic graph detected when we only support acyclic graph."), *GetAssetName(), *GetAssetPath()));
-				return;
-			}
-			if (!SubstrateCtx.SubstrateGenerateDerivedMaterialOperatorData(*this))
-			{
-				Errorf(FString::Printf(TEXT("Substrate material errors encountered.")));
-				return;
-			}
-
-			bSubstrateWritesEmissive |= SubstrateCtx.bSubstrateWritesEmissive;
-			bSubstrateWritesAmbientOcclusion |= SubstrateCtx.bSubstrateWritesAmbientOcclusion;
-		}
-		CurrentSubstrateCompilationContext = ESubstrateCompilationContext::SCC_Default;
-
-		bDoClearFunctionStack = true;
-	}
 }
 
 bool FSubstrateTranslatorData::GenerateSubstrateTreeHLSLCode(bool bSubstrateFrontMaterialProvided)
@@ -2327,18 +2163,6 @@ void FSubstrateTranslatorData::GeneratePixelMemberDeclarationHLSLCode(FString& O
 	OutHLSLCode += FString::Printf(TEXT("\t#endif\n"));
 }
 
-void FSubstrateTranslatorData::GeneratePixelInputInitializerHLSLCode(FString& OutHLSLCode)
-{
-	// The new translator initializes the front materials from its custom outputs, see SubstrateTranslation.cpp.
-	check(CompilerLegacy);
-	if (!FullySimplifiedSubstrateFrontMaterialTranslatedCodeChunks.IsEmpty())
-	{
-		OutHLSLCode += FString::Printf(TEXT("\t#if SUBSTRATE_USE_FULLYSIMPLIFIED_MATERIAL == 1\n"));
-		OutHLSLCode += FString::Printf(TEXT("\tPixelMaterialInputs.FullySimplifiedFrontMaterial = %s;\n"), *FullySimplifiedSubstrateFrontMaterialTranslatedCodeChunks);
-		OutHLSLCode += FString::Printf(TEXT("\t#endif\n"));
-	}
-}
-
 void FSubstrateTranslatorData::GeneratePixelNormalInitializerHLSLCode(FString& OutHLSLCode)
 {
 	for (uint32 SubstrateCompilationContextIndex = 0; SubstrateCompilationContextIndex < ESubstrateCompilationContext::SCC_MAX; ++SubstrateCompilationContextIndex)
@@ -2548,245 +2372,6 @@ void FSubstrateTranslatorData::GenerateMaterialCompilationOutputAndDefines(
 			OutSubstrateDefines->Add(TPair<FString, int32>(TEXT("SUBSTRATE_CLAMPED_CLOSURE_COUNT"),						(int32)SubstrateClampedClosureCount));
 			OutSubstrateDefines->Add(TPair<FString, int32>(TEXT("SUBSTRATE_COMPLEXSPECIALPATH"),						bSubstrateComplexSpecialPath ? 1 : 0));
 		}
-	}
-}
-
-int32 FSubstrateTranslatorData::SubstrateThicknessStackGetThicknessIndex()
-{
-	FSubstrateCompilationContext& SubstrateCtx = SubstrateCompilationContext[CurrentSubstrateCompilationContext];
-	return SubstrateCtx.SubstrateThicknessStack.Top();
-}
-
-
-FGuid FSubstrateTranslatorData::SubstrateTreeStackGetPathUniqueId()
-{
-	FSubstrateCompilationContext& SubstrateCtx = SubstrateCompilationContext[CurrentSubstrateCompilationContext];
-	return SubstrateCtx.SubstrateNodeIdentifierStack.Top();
-}
-
-FGuid FSubstrateTranslatorData::SubstrateTreeStackGetParentPathUniqueId()
-{
-	FSubstrateCompilationContext& SubstrateCtx = SubstrateCompilationContext[CurrentSubstrateCompilationContext];
-	if (SubstrateCtx.SubstrateNodeIdentifierStack.Num() < 2)
-	{
-		// return some default when Substrate tree stack unique guid cannot be found
-		FGuid NullParent;
-		return NullParent;
-	}
-	return SubstrateCtx.SubstrateNodeIdentifierStack.Last(1);
-}
-
-bool FSubstrateTranslatorData::GetSubstrateTreeOutOfStackDepthOccurred()
-{
-	FSubstrateCompilationContext& SubstrateCtx = SubstrateCompilationContext[CurrentSubstrateCompilationContext];
-	return SubstrateCtx.bSubstrateTreeOutOfStackDepthOccurred;
-}
-
-FSubstrateOperator& FSubstrateTranslatorData::SubstrateCompilationRegisterOperator(int32 OperatorType, FGuid SubstrateExpressionGuid, FGuid ChildMaterialExpressionGuid, UMaterialExpression* Parent, FGuid SubstrateParentExpressionGuid, bool bUseParameterBlending)
-{
-	FSubstrateCompilationContext& SubstrateCtx = SubstrateCompilationContext[CurrentSubstrateCompilationContext];
-
-	if (OperatorType == SUBSTRATE_OPERATOR_BSDF_LEGACY)
-	{
-		// We register the fact that a legacy material conversion is used and register a simple BSDF
-		bSubstrateUsesConversionFromLegacy = true;
-		OperatorType = SUBSTRATE_OPERATOR_BSDF;
-	}
-
-	FSubstrateOperator& DefaultOperatorOnError = GetOperatorOnError();
-
-	if (SubstrateCtx.SubstrateMaterialExpressionToOperatorIndex.Find(SubstrateExpressionGuid))
-	{
-		// It is not possible to register/use a Substrate BSDF multiple times with this same exact graph path. (that would break the Substrate tree code generation)
-		Errorf(FString::Printf(TEXT("Material %s: It is not possible to uses a Substrate BSDF (or any ouput of type SubstrateData) multiple times within a Substrate material topology with the same graph path GUID (asset: %s).\r\n"), *GetAssetName(), *GetAssetPath()));
-		return DefaultOperatorOnError;
-	}
-
-	const uint32 NewOperatorIndex = SubstrateCtx.SubstrateMaterialExpressionToOperatorIndex.Num();
-	if (NewOperatorIndex >= SUBSTRATE_MAX_COMPILER_REGISTERED_OPERATOR_COUNT)
-	{
-		Errorf(FString::Printf(TEXT("Material %s have too many Substrate Operators: the compiler is failing (asset: %s).\r\n"), *GetAssetName(), *GetAssetPath()));
-		return DefaultOperatorOnError;
-	}
-
-	int32* ParentOperatorIndex = SubstrateCtx.SubstrateMaterialExpressionToOperatorIndex.Find(SubstrateParentExpressionGuid);
-	if (Parent != nullptr && ParentOperatorIndex == nullptr)
-	{
-		Errorf(FString::Printf(TEXT("Material %s tries to register unknown operator parents (asset: %s).\r\n"), *GetAssetName(), *GetAssetPath()));
-		return DefaultOperatorOnError;
-	}
-
-	SubstrateCtx.SubstrateMaterialExpressionToOperatorIndex.Add(SubstrateExpressionGuid, NewOperatorIndex);
-
-	FSubstrateOperator& NewOperator = SubstrateCtx.SubstrateMaterialExpressionRegisteredOperators.AddDefaulted_GetRef();
-
-	NewOperator.OperatorType = OperatorType;
-	NewOperator.bNodeRequestParameterBlending = bUseParameterBlending;
-	NewOperator.Index = NewOperatorIndex;
-	NewOperator.ParentIndex = ParentOperatorIndex != nullptr ? *ParentOperatorIndex : INDEX_NONE;
-	NewOperator.LeftIndex = INDEX_NONE;
-	NewOperator.RightIndex = INDEX_NONE;
-
-	NewOperator.BSDFIndex = INDEX_NONE;	// Allocated later to be able to account for inline
-	NewOperator.SubUsage = SUBSTRATE_OPERATOR_SUBUSAGE_NONE;
-
-	NewOperator.MaxDistanceFromLeaves = 0;
-	NewOperator.bIsBottom = false;
-	NewOperator.bIsTop = false;
-	NewOperator.MaterialExpressionGuid = ChildMaterialExpressionGuid;
-
-	return NewOperator;
-}
-
-FSubstrateOperator& FSubstrateTranslatorData::SubstrateGetDefaultBSDFOperator(FGuid MaterialExpressionGuid, UMaterialExpression* Parent)
-{
-	// Only the legacy translator builds the Substrate tree from the material expressions.
-	check(CompilerLegacy);
-	int32 NormalCodeChunk = CompilerLegacy->VertexNormal();
-	const int32 NullTangentCodeChunk = INDEX_NONE;
-	FSubstrateRegisteredSharedLocalBasis NewRegisteredSharedLocalBasis = SubstrateCompilationInfoCreateSharedLocalBasis(CompilerLegacy, NormalCodeChunk, NullTangentCodeChunk);
-
-	FSubstrateOperator& SlabOperator = SubstrateCompilationRegisterOperator(SUBSTRATE_OPERATOR_BSDF, SubstrateTreeStackGetPathUniqueId(), MaterialExpressionGuid, Parent, SubstrateTreeStackGetParentPathUniqueId());
-	SlabOperator.BSDFRegisteredSharedLocalBasis = NewRegisteredSharedLocalBasis;
-	SlabOperator.BSDFType = SUBSTRATE_BSDF_TYPE_SLAB;
-	SlabOperator.ThicknessIndex = SubstrateThicknessStackGetThicknessIndex();
-
-	return SlabOperator;
-}
-
-FSubstrateOperator& FSubstrateTranslatorData::SubstrateCompilationGetOperator(FGuid SubstrateExpressionGuid)
-{
-	FSubstrateCompilationContext& SubstrateCtx = SubstrateCompilationContext[CurrentSubstrateCompilationContext];
-	auto* OperatorIndex = SubstrateCtx.SubstrateMaterialExpressionToOperatorIndex.Find(SubstrateExpressionGuid);
-	if (!(OperatorIndex && *OperatorIndex >= 0 && *OperatorIndex < SUBSTRATE_MAX_COMPILER_REGISTERED_OPERATOR_COUNT))
-	{
-		return GetOperatorOnError();
-	};
-	return SubstrateCtx.SubstrateMaterialExpressionRegisteredOperators[*OperatorIndex];
-}
-
-FSubstrateOperator& FSubstrateTranslatorData::GetOperatorOnError()
-{
-	OperatorOnError = FSubstrateOperator();
-	return OperatorOnError;
-}
-
-FSubstrateOperator* FSubstrateTranslatorData::SubstrateCompilationGetOperatorFromIndex(int32 OperatorIndex)
-{
-	FSubstrateCompilationContext& SubstrateCtx = SubstrateCompilationContext[CurrentSubstrateCompilationContext];
-	int32 OperatorCount = SubstrateCtx.SubstrateMaterialExpressionToOperatorIndex.Num();
-	if (OperatorIndex < 0 || OperatorIndex >= OperatorCount)
-	{
-		Errorf(FString::Printf(TEXT("SubstrateCompilationGetOperatorFromIndex - OperatorIndex out of range %s (asset: %s).\r\n"), *GetAssetName(), *GetAssetPath()));
-		return nullptr;
-	};
-	return &SubstrateCtx.SubstrateMaterialExpressionRegisteredOperators[OperatorIndex];
-}
-
-int32 FSubstrateTranslatorData::SubstrateThicknessStackPush(UMaterialExpression* Expression, FScalarMaterialInput* Input)
-{
-	// If the input is actually not a constant, reroute it to the Expression overload to that the expression can be traced.
-	if (Input && !Input->UseConstant)
-	{
-		return SubstrateThicknessStackPush(Expression, (FExpressionInput*)Input);
-	}
-
-	FSubstrateCompilationContext& SubstrateCtx = SubstrateCompilationContext[CurrentSubstrateCompilationContext];
-	int32 Index = SubstrateCtx.SubstrateThicknessIndexToExpressionInput.Num();
-	FSubstrateTranslatorDataInterface::FSubstrateThicknessExpression& Entry = SubstrateCtx.SubstrateThicknessIndexToExpressionInput.AddDefaulted_GetRef();
-	Entry.MaterialInput = Input;
-	SubstrateCtx.SubstrateThicknessStack.Push(Index);
-	return Index;
-}
-
-int32 FSubstrateTranslatorData::SubstrateThicknessStackPush(UMaterialExpression* Expression, FExpressionInput* Input)
-{
-	FSubstrateCompilationContext& SubstrateCtx = SubstrateCompilationContext[CurrentSubstrateCompilationContext];
-	int32 Index = SubstrateCtx.SubstrateThicknessIndexToExpressionInput.Num();
-	FSubstrateTranslatorDataInterface::FSubstrateThicknessExpression& Entry = SubstrateCtx.SubstrateThicknessIndexToExpressionInput.AddDefaulted_GetRef();
-	Entry.ExpressionInput = Input;
-	SubstrateCtx.SubstrateThicknessStack.Push(Index);
-	return Index;
-}
-
-void FSubstrateTranslatorData::SubstrateThicknessStackPop()
-{
-	FSubstrateCompilationContext& SubstrateCtx = SubstrateCompilationContext[CurrentSubstrateCompilationContext];
-	check(SubstrateCtx.SubstrateThicknessStack.Num() >= 1);
-	SubstrateCtx.SubstrateThicknessStack.Pop();
-}
-
-FSubstrateTranslatorDataInterface::FSubstrateThicknessExpression* FSubstrateTranslatorData::SubstrateThicknessStackGetExpression(int32 Index)
-{
-	FSubstrateTranslatorDataInterface::FSubstrateThicknessExpression* ThicknessExpression = nullptr;
-	FSubstrateCompilationContext& SubstrateCtx = SubstrateCompilationContext[CurrentSubstrateCompilationContext];
-	if (Index == INDEX_NONE || Index >= SubstrateCtx.SubstrateThicknessIndexToExpressionInput.Num())
-	{
-		Errorf(*FString::Printf(TEXT(" SubstrateThichkness: %i could not be found)"), Index));
-	}
-	else
-	{
-		ThicknessExpression = &SubstrateCtx.SubstrateThicknessIndexToExpressionInput[Index];
-	}
-	return ThicknessExpression;
-}
-
-FGuid FSubstrateTranslatorData::SubstrateTreeStackPush(UMaterialExpression* Expression, uint32 InputIndex)
-{
-	FSubstrateCompilationContext& SubstrateCtx = SubstrateCompilationContext[CurrentSubstrateCompilationContext];
-
-	// Create an md5 hash for the parent, its input pin index and current node to represent the path.
-	uint32 IntputHashBuffer[9];
-	FGuid PreviousNodeGuid = SubstrateTreeStackGetPathUniqueId();
-	FGuid NodeGuid = Expression->MaterialExpressionGuid;
-	IntputHashBuffer[0] = PreviousNodeGuid.A;
-	IntputHashBuffer[1] = PreviousNodeGuid.B;
-	IntputHashBuffer[2] = PreviousNodeGuid.C;
-	IntputHashBuffer[3] = PreviousNodeGuid.D;
-	IntputHashBuffer[4] = InputIndex;
-	IntputHashBuffer[5] = NodeGuid.A;
-	IntputHashBuffer[6] = NodeGuid.B;
-	IntputHashBuffer[7] = NodeGuid.C;
-	IntputHashBuffer[8] = NodeGuid.D;
-
-	uint32 OutputHashBuffer[]{ 0, 0, 0, 0 };
-	FMD5 IdentifierStringHash;
-	IdentifierStringHash.Update((uint8*)IntputHashBuffer, sizeof(IntputHashBuffer));
-	IdentifierStringHash.Final((uint8*)&OutputHashBuffer);
-
-	SubstrateCtx.SubstrateNodeIdentifierStack.Push(FGuid(OutputHashBuffer[0], OutputHashBuffer[1], OutputHashBuffer[2], OutputHashBuffer[3]));
-
-	SubstrateCtx.bSubstrateTreeOutOfStackDepthOccurred = SubstrateCtx.bSubstrateTreeOutOfStackDepthOccurred || (SubstrateCtx.SubstrateNodeIdentifierStack.Num() > SUBSTRATE_TREE_MAX_DEPTH);
-
-
-	return SubstrateCtx.SubstrateNodeIdentifierStack.Top();
-}
-
-void FSubstrateTranslatorData::SubstrateTreeStackPop()
-{
-	FSubstrateCompilationContext& SubstrateCtx = SubstrateCompilationContext[CurrentSubstrateCompilationContext];
-	check(SubstrateCtx.SubstrateNodeIdentifierStack.Num() >= 2);// 2 because there must always be the root remaining.
-	SubstrateCtx.SubstrateNodeIdentifierStack.Pop();
-}
-
-class FMaterialCompiler* FSubstrateTranslatorData::GetCompilerLegacy()
-{
-	return CompilerLegacy;
-}
-
-void FSubstrateTranslatorData::PushFunction(class FMaterialFunctionCompileState* FunctionState)
-{
-	if (CompilerLegacy)
-	{
-		CompilerLegacy->PushFunction(FunctionState);
-	}
-}
-
-void FSubstrateTranslatorData::PopFunction()
-{
-	if (CompilerLegacy)
-	{
-		CompilerLegacy->PopFunction();
 	}
 }
 

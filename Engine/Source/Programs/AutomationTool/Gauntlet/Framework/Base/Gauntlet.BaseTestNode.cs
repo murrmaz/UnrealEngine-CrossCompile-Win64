@@ -171,6 +171,11 @@ namespace Gauntlet
 		/// <returns></returns>
 		public abstract void CleanupTest();
 
+		/// <inheritdoc/>
+		public virtual void ReleaseSharedState()
+		{
+		}
+
 		/// <summary>
 		/// Called if TestResult returns WantRetry. Can be overridden for something
 		/// more elegant than a hard shutdown/launch

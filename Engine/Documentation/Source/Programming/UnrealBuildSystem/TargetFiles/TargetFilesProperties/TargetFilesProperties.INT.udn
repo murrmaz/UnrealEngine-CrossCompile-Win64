@@ -26,6 +26,10 @@ $ EmbedPluginDescriptors (List&lt;String&gt;): Plugins whose descriptors are emb
 
 $ DisablePluginModules (Dictionary&lt;String, HashSet&lt;String&gt;&gt;): Mapping of plugin name to set of modules to disable. Can be used to disable individual modules in a target that otherwise needs the rest of the plugin.
 
+$ DisallowedModules (HashSet&lt;String&gt;): Names of modules that no module of this target may use, whether to link them, to load them by name or only for their headers. The build fails and prints the chain of references when one does.
+
+$ DisallowedModuleDirectories (HashSet&lt;DirectoryReference&gt;): Directories whose modules are disallowed in the same way as those in . A module with only a part below the directory, such as its platform extension, is disallowed too.
+
 $ bIWYU (Boolean): Enables "include what you use" by default for modules in this target. Changes the default PCH mode for any module in this project to PCHUsageMode.UseExplicitOrSharedPCHs.
 
 $ DisableDebugInfoModules (HashSet&lt;String&gt;): Modules that should have debug info disabled

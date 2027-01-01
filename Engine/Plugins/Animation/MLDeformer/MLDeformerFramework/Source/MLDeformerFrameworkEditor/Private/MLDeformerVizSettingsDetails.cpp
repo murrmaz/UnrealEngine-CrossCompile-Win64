@@ -33,6 +33,7 @@
 #include "Animation/AnimSequence.h"
 #include "Animation/MeshDeformer.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "HAL/PlatformTime.h"
 
 #define LOCTEXT_NAMESPACE "MLDeformerVizSettingsDetails"
@@ -121,7 +122,7 @@ namespace UE::MLDeformer
 			.OnShouldFilterAsset(
 				this, 
 				&FMLDeformerVizSettingsDetails::FilterAnimSequences, 
-				Model->GetSkeletalMesh() ? Model->GetSkeletalMesh()->GetSkeleton() : nullptr
+				Model->GetSkeletalMesh() ? Model->GetSkeletalMesh()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr
 			)
 		];
 

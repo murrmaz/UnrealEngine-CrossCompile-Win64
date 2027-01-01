@@ -11,6 +11,7 @@
 #include "Rendering/SkeletalMeshRenderData.h"
 #include "RenderUtils.h"
 #include "SkinnedAssetCompiler.h"
+#include "SkinnedMeshComponentScopes.h"
 #include "UObject/Package.h"
 
 #if WITH_DEV_AUTOMATION_TESTS && WITH_EDITORONLY_DATA

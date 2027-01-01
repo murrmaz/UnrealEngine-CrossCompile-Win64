@@ -11,6 +11,7 @@
 #include "DNAAssetUserData.h"
 #include "LODPose.h"
 #include "SharedRigRuntimeContext.h"
+#include "SkeletalMeshEngineData.h"
 #include "UAF/Attributes/EngineAttributes.h"
 
 namespace UE::UAF
@@ -23,12 +24,12 @@ namespace UE::UAF
 		MappingNamedSet = &NamedSet;
 		MappingAttributeSchema = NamedSet.GetAttributeSchema().Get();
 
-		if (!InSkeletalMesh || !InSkeletalMesh->GetSkeleton())
+		if (!InSkeletalMesh || !InSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())
 		{
 			return;
 		}
 
-		DNAContext.DNAIndexMapping = Context->GetOrCreateIndexMapping(InSkeletalMesh->GetSkeleton(), InSkeletalMesh);
+		DNAContext.DNAIndexMapping = Context->GetOrCreateIndexMapping(InSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), InSkeletalMesh);
 		if (!DNAContext.DNAIndexMapping.IsValid())
 		{
 			return;
@@ -234,7 +235,7 @@ namespace UE::UAF
 			return;
 		}
 
-		const USkeleton* Skeleton = SkeletalMesh->GetSkeleton();
+		const USkeleton* Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 		if (!Skeleton)
 		{
 			UE_LOGF(LogRigLogicUAF, Verbose, "No skeleton assigned to the skeletal mesh.");

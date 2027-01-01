@@ -887,7 +887,15 @@ namespace EpicGames.UHT.Parsers
 
 		private static void PropertyParsed(UhtPropertyParseArgs args, UhtProperty property, ref UhtToken nameToken)
 		{
-			property.Outer!.AddChild(property);
+			if (property.Session.IsScopeCompiled(property.DefineScope))
+			{
+				property.Outer!.AddChild(property);
+			}
+			else if (property.Outer is UhtClass classObj && property.PropertyFlags.HasAnyFlags(EPropertyFlags.Config))
+			{
+				// The class is a config class in every target, so a partial in another module can have config properties in every target
+				classObj.AddClassFlags(EClassFlags.Config);
+			}
 
 			// Only look for a default value when we aren't part of a macro.  Macros will have the default value embedded in them.
 			if (property.MacroType == UhtPropertyMacroType.None)

@@ -106,6 +106,7 @@ static struct FDefaultTextureBuildHost final : ITextureBuildHost
 	virtual void GetDefaultTextureFormatNamePerLayer(const UTexture&, TArray<FName>&, const ITargetPlatformSettings*, const ITargetPlatformControls*, bool, bool) override {}
 	virtual void GetSourceDiskAndMemorySize(const UTexture&, int64&, int64&) override {}
 	virtual FString GetSourceIdString(const UTexture&) override { return {}; }
+	virtual FGuid GetSourceId(const UTexture&) override { return {}; }
 	virtual bool ComputeTextureSourceChannelMinMax(const UTexture&, FLinearColor&, FLinearColor&) override { return false; }
 	virtual bool RequiresVirtualTexturing(const UTexture&) override { return false; }
 	virtual ETextureEncodeSpeed GetDesiredEncodeSpeed(const UTexture&) override { return ETextureEncodeSpeed::Final; }

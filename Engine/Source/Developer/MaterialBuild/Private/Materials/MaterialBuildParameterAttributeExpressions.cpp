@@ -573,6 +573,14 @@ void UMaterialExpressionCurveAtlasRowParameter::Build(FMaterialEmitter& Em)
 		UE_MIR_ERROR(Em, TEXT("The curve is not currently set."));
 	}
 
+	// The row is a scalar parameter, which material function instances and layers can override.
+	auto EmitRowParameter = [this, &Em](float Row)
+	{
+		FMaterialParameterMetadata Metadata;
+		Metadata.Value = Row;
+		return Em.Parameter(ParameterName, Metadata);
+	};
+
 	FValueRef Slot;
 	int32 CurveIndex = 0;
 
@@ -584,12 +592,12 @@ void UMaterialExpressionCurveAtlasRowParameter::Build(FMaterialEmitter& Em)
 	else if (Curve && Atlas->GetEditorCurveIndex(Curve, CurveIndex))
 	{
 		// Retrieve the curve index directly from the atlas rather than relying on the scalar parameter defaults
-		Slot = Em.NamedPrimitiveUniform(ParameterName, Em.ConstantFloat((float)CurveIndex));
+		Slot = EmitRowParameter((float)CurveIndex);
 	}
 	else if (Em.IsCompatibilityMode())
 	{
 		// Compatibility: fall back to the serialized scalar default so content with a curve not in the atlas keeps compiling, matching the legacy translator.
-		Slot = Em.NamedPrimitiveUniform(ParameterName, Em.ConstantFloat(DefaultValue));
+		Slot = EmitRowParameter(DefaultValue);
 	}
 	else
 	{
@@ -1509,12 +1517,12 @@ void UMaterialExpressionSetMaterialAttributes::Build(FMaterialEmitter& Em)
 {
 	UE_MIR_CHECK(Em, CheckMaterialAttributesExpression(Em, AttributeSetTypes));
 
-	// The translator emits custom outputs by their expression class, which Engine registers. Without it, the output would be missing
-	// from the shader, so report it.
+	// The translator emits custom outputs by their expression class. If the module of the class isn't loaded, the output would be
+	// missing from the shader, so report it.
 	for (int32 i = 0; i < AttributeSetTypes.Num(); ++i)
 	{
 		const FMaterialCustomOutputAttributeDefinition* Custom = FMaterialAttributeDefinitions::GetCustomAttribute(AttributeSetTypes[i]);
-		if (Custom && !Custom->CustomOutputExpressionStaticClass && Inputs[i + 1].IsConnected())
+		if (Custom && !Custom->GetExpressionClass() && Inputs[i + 1].IsConnected())
 		{
 			UE_MIR_ERROR(Em, TEXT("The custom output attribute %s is unavailable without Engine."), *Custom->AttributeName);
 		}
@@ -1591,9 +1599,9 @@ void UMaterialExpressionSetMaterialAttributes::Build(FMaterialEmitter& Em)
 
 			if (FMaterialCustomOutputAttributeDefinition const* Custom = FMaterialAttributeDefinitions::GetCustomAttribute(AttributeID))
 			{
-				if (Custom->CustomOutputExpressionStaticClass)
+				if (UClass* ExpressionClass = Custom->GetExpressionClass())
 				{
-					TouchedClasses.Add(Custom->CustomOutputExpressionStaticClass);
+					TouchedClasses.Add(ExpressionClass);
 				}
 			}
 		}
@@ -1607,7 +1615,7 @@ void UMaterialExpressionSetMaterialAttributes::Build(FMaterialEmitter& Em)
 		for (int32 i = 0; i < AllCustomAttribs.Num(); ++i)
 		{
 			FMaterialCustomOutputAttributeDefinition const& Sibling = AllCustomAttribs[i];
-			if (!TouchedClasses.Contains(Sibling.CustomOutputExpressionStaticClass))
+			if (!TouchedClasses.Contains(Sibling.GetExpressionClass()))
 			{
 				continue;
 			}

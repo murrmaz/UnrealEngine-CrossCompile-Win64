@@ -52,7 +52,7 @@ namespace Gauntlet
 	/// <summary>
 	/// iOS implementation of a device to run applications
 	/// </summary>
-	public class TargetDeviceIOS : ITargetDevice, IDeviceOSVersion
+	public partial class TargetDeviceIOS : ITargetDevice, IDeviceOSVersion, IDeviceCtlTeardownHost
 	{
 		public class ConnectedDevice
 		{
@@ -209,6 +209,11 @@ namespace Gauntlet
 		/// </summary>
 		private IOSAppInstall InstallCache = null;
 
+		/// <summary>
+		/// Serializes devicectl launches and per-bundle cleanup ownership for this device.
+		/// </summary>
+		private readonly DeviceCtlAppTracker DeviceCtlApps;
+
 		public AppiumContainer AppiumContainer { get; private set; } = null;
 
 		private static readonly IIOSDeviceFarmProvider DeviceFarmProvider =
@@ -291,6 +296,7 @@ namespace Gauntlet
 				}
 			}
 
+			DeviceCtlApps = GetOrCreateDeviceCtlAppTracker(UUID);
 			IPAddress = ConnectedDevices[UUID].IPAddress;
 
 			// If IP address is not available from device list, try to query it directly
@@ -575,7 +581,7 @@ namespace Gauntlet
 						// reports (storage, thermal, etc.) available for diagnosing connection failures later.
 						Log.Verbose("Device info details for {0} (attempt {1}): {2}", UUID, attempt, DetailsJsonText);
 
-						JsonDevice = JsonObject.Parse(DetailsJsonText).GetObjectField("result");
+						JsonDevice = JsonObject.Parse(DetailsJsonText).GetObjectField(DeviceCtlResultField);
 						Log.Verbose("Successfully retrieved device details for {0} on attempt {1}", UUID, attempt);
 
 						// Validate connection state immediately while data is fresh
@@ -1326,19 +1332,29 @@ namespace Gauntlet
 			Log.Info("Launching {0} on {1}", Install.Name, this);
 			Log.Verbose(IOSInstall.CommandLine);
 
-			ILongProcessResult AppProcess;
-			if (UseDeviceCtl)
+			IOSAppInstance Instance;
+			bool bLaunchedWithDeviceCtl = UseDeviceCtl;
+			if (bLaunchedWithDeviceCtl)
 			{
 				// device process launch	base command
 				// --terminate-existing		exit any existing forms of the app
 				// --console				pipe process stdout to devicectl, also holds onto the process until exit instead of immediate exit
 				// --device					device to run on
 				string LaunchCommand = $"device process launch --terminate-existing --console --environment-variables {{\"OS_ACTIVITY_DT_MODE\":\"enable\"}} --device {UUID} {IOSInstall.PackageName}";
-				AppProcess = ExecuteDevicectlCommandNoWait(LaunchCommand, AdditionalOptions: ERunOptions.SpewIsVerbose, LocalCache: IOSInstall.Device.LocalCachePath);
+				Instance = DeviceCtlApps.RegisterLaunch(() =>
+				{
+					ILongProcessResult AppProcess = ExecuteDevicectlCommandNoWait(LaunchCommand,
+						AdditionalOptions: ERunOptions.SpewIsVerbose, LocalCache: IOSInstall.Device.LocalCachePath);
+					if (AppProcess is null)
+					{
+						throw new DeviceException("Failed to start devicectl on {0}.", Name);
+					}
+					return new IOSAppInstance(IOSInstall, AppProcess, IOSInstall.CommandLine, DeviceCtlApps, this);
+				});
 			}
 			else
 			{
-				if (IOSInstall.AppPath == null)
+				if (IOSInstall.AppPath is null)
 				{
 					// Sanity check, this should never happen, but it would be tricky to debug without an explicit message if it did!
 					throw new AutomationException("The provided install to run has a null app path, this likely means the install was designed " +
@@ -1349,22 +1365,38 @@ namespace Gauntlet
 				// -I		Non-interactive mode, just launch and end launch process when app process ends
 				// -b		path to bundle to run
 				string LaunchCommand = string.Format("-m -I -b \"{0}\"", IOSInstall.AppPath);
-				AppProcess = ExecuteIOSDeployCommandNoWait(LaunchCommand, LocalCache: IOSInstall.Device.LocalCachePath);
+				ILongProcessResult AppProcess = ExecuteIOSDeployCommandNoWait(LaunchCommand, LocalCache: IOSInstall.Device.LocalCachePath);
+				Instance = new IOSAppInstance(IOSInstall, AppProcess, IOSInstall.CommandLine, InDeviceCtlApps: null, InTeardownHost: null);
 			}
 
-			if (AppProcess.HasExited)
+			try
 			{
-				throw new DeviceException("Failed to launch on {0}. {1}", Name, AppProcess.Output);
-			}
+				if (Instance.LaunchProcess is null || Instance.HasExited)
+				{
+					throw new DeviceException("Failed to launch on {0}. {1}", Name, Instance.LaunchProcess?.Output);
+				}
 
-			if (AppiumContainer != null)
+				if (AppiumContainer is not null)
+				{
+					AppiumContainer.ConnectAppium(IOSInstall.PackageName, IPAddress, OSMajorVersionString);
+					AppiumContainer.StartMonitorThread();
+				}
+				return Instance;
+			}
+			catch
 			{
-				AppiumContainer.ConnectAppium(IOSInstall.PackageName, IPAddress, OSMajorVersionString);
-				AppiumContainer.StartMonitorThread();
+				// The session does not have the app instance yet, so it cannot clean it up.
+				if (bLaunchedWithDeviceCtl)
+				{
+					Instance.Kill();
+				}
+				throw;
 			}
-
-			return new IOSAppInstance(IOSInstall, AppProcess, IOSInstall.CommandLine);
 		}
+
+		/// <inheritdoc/>
+		IProcessResult IDeviceCtlTeardownHost.RunDeviceCtlCommand(string CommandLine, int WaitTimeSeconds)
+			=> ExecuteDevicectlCommand(CommandLine, WaitTimeSeconds, WarnOnTimeout: false, bQuiet: true);
 
 		public static IProcessResult ExecuteIOSDeployCommand(string CommandLine, string Device, int WaitTime = 60, bool WarnOnTimeout = true, ERunOptions AdditionalOptions = ERunOptions.None, bool bQuiet = false)
 		{
@@ -1586,6 +1618,11 @@ namespace Gauntlet
 		private const int DeviceDiscoveryRetries = 3;
 		private const int DeviceDiscoveryRetryDelaySeconds = 5;
 
+		/// <summary>
+		/// Top-level field that holds the payload of a devicectl JSON output file.
+		/// </summary>
+		internal const string DeviceCtlResultField = "result";
+
 		/// <summary>Pairs UUID via the farm provider, then re-enumerates, retrying until UUID shows up (not just until the list is non-empty).</summary>
 		private static void TryMakeDeviceDiscoverable(string UUID)
 		{
@@ -1708,7 +1745,7 @@ namespace Gauntlet
 					}
 
 					JsonObject[] JsonDevices = JsonObject.Parse(File.ReadAllText(ListFile))
-						.GetObjectField("result")
+						.GetObjectField(DeviceCtlResultField)
 						.GetObjectArrayField("devices");
 
 					foreach (JsonObject JsonDevice in JsonDevices)
@@ -1861,7 +1898,7 @@ namespace Gauntlet
 		}
 	}
 
-	class IOSAppInstance : IAppInstance
+	partial class IOSAppInstance : IAppInstance
 	{
 		public ITargetDevice Device => Install.Device;
 		public TargetDeviceIOS IOSDevice => Device as TargetDeviceIOS;
@@ -1869,6 +1906,7 @@ namespace Gauntlet
 		public string CommandLine { get; private set; }
 		public bool WasKilled { get; protected set; }
 		public int ExitCode => LaunchProcess.ExitCode;
+		// Keep log/crash polling tied to the console process. Kill and WaitForExit verify the device separately.
 		public bool HasExited => LaunchProcess.HasExited;
 
 		public string ArtifactPath
@@ -1927,31 +1965,46 @@ namespace Gauntlet
 		protected bool bHaveSavedArtifacts = false;
 		protected bool bWasCheckedForCrash = false;
 
-		public IOSAppInstance(IOSAppInstall InInstall, ILongProcessResult InProcess, string InCommandLine)
-		{
-			Install = InInstall;
-			this.CommandLine = InCommandLine;
-			this.LaunchProcess = InProcess;
-		}
-
+		/// <inheritdoc/>
+		/// <remarks>
+		/// Waits for the devicectl console unless teardown already ran, then removes any app left on the device.
+		/// This cleanup never sets <see cref="WasKilled"/>, so the console exit code is preserved.
+		/// </remarks>
 		public int WaitForExit()
 		{
-			if (!HasExited)
+			if (!bTeardownAttempted && !HasExited)
 			{
 				LaunchProcess.WaitForExit();
+			}
+
+			// Session shutdown calls WaitForExit even if it skipped Kill because the console had already exited.
+			if (DeviceCtlApps is not null && TeardownHost is not null)
+			{
+				DeviceCtlApps.Teardown(TeardownHost, this, bKillRequested: false);
 			}
 
 			return ExitCode;
 		}
 
+		/// <inheritdoc/>
+		/// <remarks>
+		/// For a devicectl launch, the role counts as killed when its console is still running at teardown,
+		/// whether or not the device accepts the signal. Failures to verify the exit are logged as device warnings.
+		/// </remarks>
 		public void Kill(bool bGenerateDump = false)
 		{
+			if (DeviceCtlApps is not null && TeardownHost is not null)
+			{
+				DeviceCtlApps.Teardown(TeardownHost, this, bKillRequested: true);
+				return;
+			}
+
 			if (!HasExited)
 			{
 				// A null handle means the process was released elsewhere and may still be running, so don't
 				// record a kill that never happened.
 				Process LaunchedProcess = LaunchProcess.ProcessObject;
-				if (LaunchedProcess == null)
+				if (LaunchedProcess is null)
 				{
 					Log.Warning(KnownLogEvents.Gauntlet_DeviceEvent, "Unable to kill process: the handle was already released. It may still be running.");
 					return;
@@ -2028,7 +2081,7 @@ namespace Gauntlet
 					{
 						try
 						{
-							JsonObject ListResultJson = JsonObject.Parse(File.ReadAllText(ListFile)).GetObjectField("result");
+							JsonObject ListResultJson = JsonObject.Parse(File.ReadAllText(ListFile)).GetObjectField(TargetDeviceIOS.DeviceCtlResultField);
 							foreach (JsonObject Entry in ListResultJson.GetObjectArrayField("files"))
 							{
 								if (!Entry.GetObjectField("resources").GetBoolField("isDirectory"))

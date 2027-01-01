@@ -6,6 +6,7 @@
 #include "MaterialAsyncCacheTracker.h"
 #include "Materials/MaterialExpressionMaterialFunctionCall.h"
 #include "Materials/MaterialFunctionEditorOnlyData.h"
+#include "Materials/MaterialFunctionInterfaceUtils.h"
 #include "Materials/MaterialParameters.h"
 
 #if WITH_EDITOR
@@ -62,7 +63,7 @@ bool FMaterialFunctionBuildData::SetParameterValueEditorOnly(const FName& Parame
 			{
 				TArray<UMaterialFunctionInterface*> Functions;
 				Functions.Add(FunctionCall->MaterialFunction);
-				FunctionCall->MaterialFunction->GetDependentFunctions(Functions);
+				UE::MaterialBuild::GetDependentFunctions(*FunctionCall->MaterialFunction, Functions);
 
 				// All of them before the first write: a function instance holds the expressions of its base function, which
 				// comes after it in the list.

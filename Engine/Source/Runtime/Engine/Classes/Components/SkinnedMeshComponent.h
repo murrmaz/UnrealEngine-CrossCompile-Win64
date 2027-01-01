@@ -18,6 +18,7 @@
 #include "LODSyncInterface.h"
 #include "BoneContainer.h"
 #include "ClothingSystemRuntimeTypes.h"
+#include "Materials/MaterialInterface.h"
 #include "Rendering/SkinWeightProfile.h"
 #include "Async/RecursiveMutex.h"
 #include "Misc/ScopeLock.h"
@@ -28,6 +29,8 @@
 #endif // WITH_EDITORONLY_DATA
 
 #include "SkinnedMeshComponent.generated.h"
+
+#define UE_API ENGINE_API
 
 enum class ESkinCacheUsage : uint8;
 enum class EPreviousBoneTransformUpdateMode;
@@ -58,14 +61,14 @@ namespace Nanite
 namespace UE::Anim
 {
 	struct FSkinnedMeshComponentExtensions;
-	ENGINE_API extern bool bUseSafeMeshPoseIndices;
+	UE_API extern bool bUseSafeMeshPoseIndices;
 	/** When true, keeps hidden bones in the animation required-bone set so the anim graph still evaluates them, and lets physics constraint drive treat them as visible. Does not unhide bones on the render thread. Toggleable at runtime via a.AlwaysAnimateHiddenBones. */
-	ENGINE_API extern bool GAlwaysAnimateHiddenBones;
+	UE_API extern bool GAlwaysAnimateHiddenBones;
 }
 
 #if !UE_BUILD_SHIPPING
 /** When true, overrides bones hidden via USkinnedMeshComponent::HideBone so they render and animate as visible. Toggleable at runtime via r.SkinnedMesh.ForceShowHiddenBones. */
-extern ENGINE_API bool GSkinnedMeshForceShowHiddenBones;
+extern UE_API bool GSkinnedMeshForceShowHiddenBones;
 #endif // !UE_BUILD_SHIPPING
 
 DECLARE_DELEGATE_OneParam(FOnAnimUpdateRateParamsCreated, FAnimUpdateRateParameters*)
@@ -203,23 +206,23 @@ struct FSkelMeshComponentLODInfo
 	/** Profile stack OverrideProfileSkinWeights was retrieved for, to validate that raw pointer against the profile data before use */
 	FSkinWeightProfileStack OverrideProfileSkinWeightsStack;
 	
-	ENGINE_API FSkelMeshComponentLODInfo();
-	ENGINE_API ~FSkelMeshComponentLODInfo();
+	UE_API FSkelMeshComponentLODInfo();
+	UE_API ~FSkelMeshComponentLODInfo();
 
-	ENGINE_API void SetActiveSkinWeightProfileStack(const FSkinWeightProfileStack& InProfileStack);
-	ENGINE_API bool GetActiveSkinWeightProfileStack(FSkinWeightProfileStack& OutProfileStack) const;
+	UE_API void SetActiveSkinWeightProfileStack(const FSkinWeightProfileStack& InProfileStack);
+	UE_API bool GetActiveSkinWeightProfileStack(FSkinWeightProfileStack& OutProfileStack) const;
 
-	ENGINE_API void ReleaseOverrideVertexColorsAndBlock();
-	ENGINE_API bool BeginReleaseOverrideVertexColors();
-	ENGINE_API void EndReleaseOverrideVertexColors();
+	UE_API void ReleaseOverrideVertexColorsAndBlock();
+	UE_API bool BeginReleaseOverrideVertexColors();
+	UE_API void EndReleaseOverrideVertexColors();
 
 private:
 	void CleanUpOverrideVertexColors();
 
 public:
-	ENGINE_API void ReleaseOverrideSkinWeightsAndBlock();
-	ENGINE_API bool BeginReleaseOverrideSkinWeights();
-	ENGINE_API void EndReleaseOverrideSkinWeights();
+	UE_API void ReleaseOverrideSkinWeightsAndBlock();
+	UE_API bool BeginReleaseOverrideSkinWeights();
+	UE_API void EndReleaseOverrideSkinWeights();
 
 private:
 	void CleanUpOverrideSkinWeights();
@@ -291,18 +294,18 @@ private:
 
 #if WITH_EDITOR
 	/** Called when the SkinnedAsset property gets overwritten without us knowing about it */
-	ENGINE_API void OutdatedKnownSkinnedAssetDetected() const;
+	UE_API void OutdatedKnownSkinnedAssetDetected() const;
 #endif
 
 protected:
-	ENGINE_API void NotifyIfSkinnedAssetChanged();
+	UE_API void NotifyIfSkinnedAssetChanged();
 
 	friend struct FSkinnedMeshComponentDescriptor;
 	friend struct FSoftSkinnedMeshComponentDescriptor;
 
 public:
-	ENGINE_API USkinnedMeshComponent(FVTableHelper& Helper);
-	ENGINE_API ~USkinnedMeshComponent();
+	UE_API USkinnedMeshComponent(FVTableHelper& Helper);
+	UE_API ~USkinnedMeshComponent();
 
 	//
 	// LeaderPoseComponent.
@@ -353,10 +356,10 @@ protected:
 	float ExternalDeltaTime;
 
 	/** Set the MeshDeformer and update the internal MeshDeformerInstance. */
-	ENGINE_API void SetMeshDeformer(bool bInSetMeshDeformer, UMeshDeformer* InMeshDeformer);
+	UE_API void SetMeshDeformer(bool bInSetMeshDeformer, UMeshDeformer* InMeshDeformer);
 
 	/** Get the currently active MeshDeformer. This may come from the SkeletalMesh default or the Component override. */
-	ENGINE_API FMeshDeformerSet GetActiveMeshDeformers() const;
+	UE_API FMeshDeformerSet GetActiveMeshDeformers() const;
 
 	/** Object containing instance settings for the bound MeshDeformer. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Instanced, Category = "Deformer", meta = (DisplayName = "Deformer Settings", EditCondition = "MeshDeformerInstanceSettings!=nullptr", ShowOnlyInnerProperties))
@@ -383,10 +386,10 @@ private:
 
 public:
 	UFUNCTION(BlueprintPure, Category = "Components|SkinnedMesh")
-	ENGINE_API UMeshDeformerInstance* GetMeshDeformerInstance() const;
+	UE_API UMeshDeformerInstance* GetMeshDeformerInstance() const;
 
 	/** Returns the MeshDeformerInstanceSettings pointer. (can be nullptr) */
-	ENGINE_API UMeshDeformerInstanceSettings* GetMeshDeformerInstanceSettings() const;
+	UE_API UMeshDeformerInstanceSettings* GetMeshDeformerInstanceSettings() const;
 	
 	/** 
 	 * Gets the MeshDeformer for the given LOD.
@@ -395,10 +398,10 @@ public:
 	 * 
 	 * This function takes GetMeshDeformerMaxLOD() into account, so there's no need to call both.
 	 */
-	ENGINE_API UMeshDeformerInstance* GetMeshDeformerInstanceForLOD(int32 LODIndex) const;
+	UE_API UMeshDeformerInstance* GetMeshDeformerInstanceForLOD(int32 LODIndex) const;
 
 	/** Max LOD at which to update or apply the MeshDeformer. */
-	ENGINE_API virtual int32 GetMeshDeformerMaxLOD() const;
+	UE_API virtual int32 GetMeshDeformerMaxLOD() const;
 
 #if WITH_EDITORONLY_DATA
 protected:
@@ -408,7 +411,7 @@ public:
 	 * Readback the render geometry async, a FMeshDescription will be generated on a background thread for additional operation
 	 * Note: currently it only supports mesh deformed by a MeshDeformer
 	 */
-	ENGINE_API bool RequestReadbackRenderGeometry(TUniquePtr<FMeshDeformerGeometryReadbackRequest> InRequest);
+	UE_API bool RequestReadbackRenderGeometry(TUniquePtr<FMeshDeformerGeometryReadbackRequest> InRequest);
 #endif // WITH_EDITORONLY_DATA
 	
 public:
@@ -443,10 +446,10 @@ public:
 	}
 
 	/* this update renderer with new revision number twice so to clear bone velocity for motion blur or temporal AA */
-	ENGINE_API void ClearMotionVector();
+	UE_API void ClearMotionVector();
 	
 	/* Forcibly update the renderer with a new revision number to assign the current bone velocity for motion blur or temporal AA */
-	ENGINE_API void ForceMotionVector();
+	UE_API void ForceMotionVector();
 
 private:
 	/** Latches a teleport until the pose-history provider can send current bones as previous bones. */
@@ -454,9 +457,9 @@ private:
 	void ApplyPendingBoneTransformTeleport();
 	USkinnedMeshComponent* GetBoneTransformHistoryProvider();
 
-	ENGINE_API void UpdateSkinWeightProfileReadbackIfNeeded(int32 LODIndex);
-	ENGINE_API void UpdateBoneTransformRevisionNumber();
-	ENGINE_API EPreviousBoneTransformUpdateMode GetPreviousBoneTransformUpdateMode();
+	UE_API void UpdateSkinWeightProfileReadbackIfNeeded(int32 LODIndex);
+	UE_API void UpdateBoneTransformRevisionNumber();
+	UE_API EPreviousBoneTransformUpdateMode GetPreviousBoneTransformUpdateMode();
 
 	enum class EBoneTransformUpdateMethod
 	{
@@ -581,10 +584,10 @@ public:
 	const TArray<int32>& GetMasterBoneMap() const { return GetLeaderBoneMap(); }
 
 	/** Get the weights in read-only mode for a given external morph target set at a specific LOD. */
-	ENGINE_API const FExternalMorphWeightData& GetExternalMorphWeights(int32 LOD) const;
+	UE_API const FExternalMorphWeightData& GetExternalMorphWeights(int32 LOD) const;
 
 	/** Get the weights for a given external morph target set at a specific LOD. */
-	ENGINE_API FExternalMorphWeightData& GetExternalMorphWeights(int32 LOD);
+	UE_API FExternalMorphWeightData& GetExternalMorphWeights(int32 LOD);
 
 	/**
 	 * Register an external set of GPU compressed morph targets.
@@ -594,19 +597,19 @@ public:
 	 * @param ID The unique ID for this set of morph targets.
 	 * @param MorphSet A shared pointer to a morph set, which basically contains a GPU friendly morph buffer. This buffer should be owned by an external system that calls this method.
 	 */
-	ENGINE_API void AddExternalMorphSet(int32 LOD, int32 ID, TSharedPtr<FExternalMorphSet> MorphSet);
+	UE_API void AddExternalMorphSet(int32 LOD, int32 ID, TSharedPtr<FExternalMorphSet> MorphSet);
 
 	/** Remove a given set of external GPU based morph targets. */
-	ENGINE_API void RemoveExternalMorphSet(int32 LOD, int32 ID);
+	UE_API void RemoveExternalMorphSet(int32 LOD, int32 ID);
 
 	/** Clear all externally registered morph target buffers. */
-	ENGINE_API void ClearExternalMorphSets(int32 LOD);
+	UE_API void ClearExternalMorphSets(int32 LOD);
 
 	/** Do we have a given set of external morph targets? */
-	ENGINE_API bool HasExternalMorphSet(int32 LOD, int32 ID) const;
+	UE_API bool HasExternalMorphSet(int32 LOD, int32 ID) const;
 
 	/** Check whether a given LOD index is valid for the external morph sets. */
-	ENGINE_API bool IsValidExternalMorphSetLODIndex(int32 LOD) const;
+	UE_API bool IsValidExternalMorphSetLODIndex(int32 LOD) const;
 
 	/** Get the external morph sets for a given LOD. */
 	const FExternalMorphSets& GetExternalMorphSets(int32 LOD) const { return ExternalMorphSets[LOD]; }
@@ -621,22 +624,22 @@ public:
 	 * @param	OutVertices		The skinned vertices
 	 * @param	InLODIndex		The LOD we want to export
 	 */
-	ENGINE_API void GetCPUSkinnedVertices(TArray<struct FFinalSkinVertex>& OutVertices, int32 InLODIndex) const;
+	UE_API void GetCPUSkinnedVertices(TArray<struct FFinalSkinVertex>& OutVertices, int32 InLODIndex) const;
 
 	/** CPU skins the current pose at the render LOD (GetRenderLODIndex), every call. */
-	ENGINE_API void GetCPUSkinnedCachedFinalVertices(TArray<FFinalSkinVertex>& OutVertices) const;
+	UE_API void GetCPUSkinnedCachedFinalVertices(TArray<FFinalSkinVertex>& OutVertices) const;
 
 private:
 	void SkinCurrentPoseCPU(int32 LODIndex, TArray<FFinalSkinVertex>& OutVertices) const;
 
 public:
 
-	ENGINE_API virtual const Nanite::FResources* GetNaniteResources() const;
+	UE_API virtual const Nanite::FResources* GetNaniteResources() const;
 
 	/**
 	 * Returns true if the component has valid Nanite render data.
 	 */
-	ENGINE_API virtual bool HasValidNaniteData() const;
+	UE_API virtual bool HasValidNaniteData() const;
 
 
 #if WITH_EDITOR
@@ -1078,10 +1081,10 @@ public:
 	FSkeletalMeshObject* PreviousMeshObject;
 
 	/** Gets the skeletal mesh resource used for rendering the component. */
-	ENGINE_API FSkeletalMeshRenderData* GetSkeletalMeshRenderData() const;
+	UE_API FSkeletalMeshRenderData* GetSkeletalMeshRenderData() const;
 
 	/** Override this function to pass on cloth simulation data (or any deformable using the cloth pipeline) to the skeletal renderer. */
-	ENGINE_API virtual void GetUpdateClothSimulationData_AnyThread(TMap<int32, FClothSimulData>& OutClothSimulData, FMatrix& OutLocalToWorld, float& OutClothBlendWeight) const override;
+	UE_API virtual void GetUpdateClothSimulationData_AnyThread(TMap<int32, FClothSimulData>& OutClothSimulData, FMatrix& OutLocalToWorld, float& OutClothBlendWeight) const override;
 
 	/** 
 	 * Override the Physics Asset of the mesh. It uses SkeletalMesh.PhysicsAsset, but if you'd like to override use this function
@@ -1090,11 +1093,11 @@ public:
 	 * @param	bForceReInit	Force reinitialize
 	 */
 	UFUNCTION(BlueprintCallable, Category="Components|SkinnedMesh")
-	ENGINE_API virtual void SetPhysicsAsset(class UPhysicsAsset* NewPhysicsAsset, bool bForceReInit = false);
+	UE_API virtual void SetPhysicsAsset(class UPhysicsAsset* NewPhysicsAsset, bool bForceReInit = false);
 
 	/** Get the number of LODs on this component */
 	UFUNCTION(BlueprintCallable, Category = "Components|SkinnedMesh", meta=(ScriptName="GetNumLods;GetNumLODs"))
-	ENGINE_API int32 GetNumLODs() const;
+	UE_API int32 GetNumLODs() const;
 
 	/**
 	 * Set MinLodModel of the mesh component
@@ -1103,7 +1106,7 @@ public:
 	 */
 	UE_DEPRECATED(5.5, "Use USkinnedMeshComponent::OverrideMinLOD() instead.")
 	UFUNCTION(BlueprintCallable, Category="Components|SkinnedMesh", meta = (DeprecatedFunction, DeprecationMessage = "Use USkinnedMeshComponent::OverrideMinLOD() instead."))
-	ENGINE_API void SetMinLOD(int32 InNewMinLOD);
+	UE_API void SetMinLOD(int32 InNewMinLOD);
 
 	/**
 	 * Override the Min LOD of the mesh component
@@ -1111,7 +1114,7 @@ public:
 	 * @param	InNewMinLOD	Override new MinLodModel that make sure the LOD does not go below of this value. Range from [0, Max Number of LOD - 1]. This will affect in the next tick update.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Components|SkinnedMesh")
-	ENGINE_API void OverrideMinLOD(int32 InNewMinLOD);
+	UE_API void OverrideMinLOD(int32 InNewMinLOD);
 
 	/**
 	 * Set ForcedLodModel of the mesh component
@@ -1119,11 +1122,11 @@ public:
 	 * @param	InNewForcedLOD	Set new ForcedLODModel that forces to set the incoming LOD. Range from [1, Max Number of LOD]. This will affect in the next tick update. 
 	 */
 	UFUNCTION(BlueprintCallable, Category="Components|SkinnedMesh")
-	ENGINE_API void SetForcedLOD(int32 InNewForcedLOD);
+	UE_API void SetForcedLOD(int32 InNewForcedLOD);
 
 	/** Get ForcedLodModel of the mesh component. Note that the actual forced LOD level is the return value minus one and zero means no forced LOD */
 	UFUNCTION(BlueprintCallable, Category="Components|SkinnedMesh")
-	ENGINE_API int32 GetForcedLOD() const;
+	UE_API int32 GetForcedLOD() const;
 
 #if WITH_EDITOR
 	/**
@@ -1131,35 +1134,35 @@ public:
 	 *
 	 * @return	The LOD bias of this component. Derived classes can override this to ignore or override LOD bias settings.
 	 */
-	ENGINE_API virtual int32 GetLODBias() const;
+	UE_API virtual int32 GetLODBias() const;
 #endif
 
 	UFUNCTION(BlueprintCallable, Category="Lighting")
-	ENGINE_API void SetCastCapsuleDirectShadow(bool bNewValue);
+	UE_API void SetCastCapsuleDirectShadow(bool bNewValue);
 
 	UFUNCTION(BlueprintCallable, Category="Lighting")
-	ENGINE_API void SetCastCapsuleIndirectShadow(bool bNewValue);
+	UE_API void SetCastCapsuleIndirectShadow(bool bNewValue);
 
 	UFUNCTION(BlueprintCallable, Category="Lighting")
-	ENGINE_API void SetCapsuleIndirectShadowMinVisibility(float NewValue);
+	UE_API void SetCapsuleIndirectShadowMinVisibility(float NewValue);
 
 	/** Set whether World Position Offset is evaluated for this component. Toggles WPO on/off without rebuilding the proxy. */
 	UFUNCTION(BlueprintCallable, Category = "Rendering|LOD")
-	ENGINE_API void SetEvaluateWorldPositionOffset(bool bNewValue);
+	UE_API void SetEvaluateWorldPositionOffset(bool bNewValue);
 
 	/** Set the distance beyond which World Position Offset is suppressed for this component (0 disables). */
 	UFUNCTION(BlueprintCallable, Category = "Rendering|LOD")
-	ENGINE_API void SetWorldPositionOffsetDisableDistance(int32 NewValue);
+	UE_API void SetWorldPositionOffsetDisableDistance(int32 NewValue);
 
 	/** Force disable Nanite for this component at runtime. When true, the component renders via the classic skinned path. */
 	UFUNCTION(BlueprintCallable, Category = "Rendering")
-	ENGINE_API void SetForceDisableNanite(bool bInForceDisableNanite);
+	UE_API void SetForceDisableNanite(bool bInForceDisableNanite);
 
 	/**
 	*  Returns the number of bones in the skeleton.
 	*/
 	UFUNCTION(BlueprintCallable, Category = "Components|SkinnedMesh")
-	ENGINE_API int32 GetNumBones() const;
+	UE_API int32 GetNumBones() const;
 
 	/**
 	 * Find the index of bone by name. Looks in the current SkeletalMesh being used by this SkeletalMeshComponent.
@@ -1171,7 +1174,7 @@ public:
 	 * @see USkeletalMesh::GetBoneIndex.
 	 */
 	UFUNCTION(BlueprintCallable, Category="Components|SkinnedMesh")
-	ENGINE_API int32 GetBoneIndex( FName BoneName ) const;
+	UE_API int32 GetBoneIndex( FName BoneName ) const;
 
 	/** 
 	 * Get Bone Name from index
@@ -1180,7 +1183,7 @@ public:
 	 * @return the name of the bone at the specified index 
 	 */
 	UFUNCTION(BlueprintCallable, Category="Components|SkinnedMesh")
-	ENGINE_API FName GetBoneName(int32 BoneIndex) const;
+	UE_API FName GetBoneName(int32 BoneIndex) const;
 
 	/**
 	 * Returns bone name linked to a given named socket on the skeletal mesh component.
@@ -1191,7 +1194,7 @@ public:
 	 * @return	bone name
 	 */
 	UFUNCTION(BlueprintCallable, Category="Components|SkinnedMesh")
-	ENGINE_API FName GetSocketBoneName(FName InSocketName) const;
+	UE_API FName GetSocketBoneName(FName InSocketName) const;
 
 	/** 
 	 * Change the SkeletalMesh that is rendered for this Component. Will re-initialize the animation tree etc. 
@@ -1200,7 +1203,7 @@ public:
 	 * @param bReinitPose Whether we should keep current pose or reinitialize.
 	 */
 	UE_DEPRECATED(5.1, "Use USkeletalMeshComponent::SetSkeletalMesh() or SetSkinnedAssetAndUpdate() instead.")
-	ENGINE_API virtual void SetSkeletalMesh(class USkeletalMesh* NewMesh, bool bReinitPose = true);
+	UE_API virtual void SetSkeletalMesh(class USkeletalMesh* NewMesh, bool bReinitPose = true);
 
 	/**
 	 * Get the SkeletalMesh rendered for this mesh.
@@ -1211,10 +1214,10 @@ public:
 	 */
 	UE_DEPRECATED(5.1, "Use USkeletalMeshComponent::GetSkeletalMeshAsset() or GetSkinnedAsset() instead.")
 	UFUNCTION(BlueprintPure, Category = "Components|SkinnedMesh", DisplayName = "Get Skeletal Mesh", meta = (DeprecatedFunction, DeprecationMessage = "Use USkeletalMeshComponent::GetSkeletalMeshAsset() or GetSkinnedAsset() instead."))
-	ENGINE_API class USkeletalMesh* GetSkeletalMesh_DEPRECATED() const;
+	UE_API class USkeletalMesh* GetSkeletalMesh_DEPRECATED() const;
 
 	UE_DEPRECATED(5.1, "Use USkeletalMeshComponent::SetSkinnedAssetAndUpdate() instead.")
-	ENGINE_API void SetSkeletalMesh_DEPRECATED(USkeletalMesh* NewMesh);
+	UE_API void SetSkeletalMesh_DEPRECATED(USkeletalMesh* NewMesh);
 
 	/**
 	 * Change the SkinnedAsset that is rendered for this Component. Will re-initialize the animation tree etc.
@@ -1223,14 +1226,14 @@ public:
 	 * @param bReinitPose Whether we should keep current pose or reinitialize.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Components|SkinnedMesh")
-	ENGINE_API virtual void SetSkinnedAssetAndUpdate(class USkinnedAsset* NewMesh, bool bReinitPose = true);
+	UE_API virtual void SetSkinnedAssetAndUpdate(class USkinnedAsset* NewMesh, bool bReinitPose = true);
 
 	/**
 	 * Change the SkinnedAsset that is rendered without reinitializing this Component.
 	 *
 	 * @param InSkinnedAsset New mesh to set for this component
 	 */
-	ENGINE_API void SetSkinnedAsset(class USkinnedAsset* InSkinnedAsset);
+	UE_API void SetSkinnedAsset(class USkinnedAsset* InSkinnedAsset);
 
 	/**
 	 * Get the SkinnedAsset rendered for this mesh.
@@ -1238,7 +1241,7 @@ public:
 	 * @return the SkinnedAsset set to this mesh.
 	 */
 	UFUNCTION(BlueprintPure, Category = "Components|SkinnedMesh")
-	ENGINE_API USkinnedAsset* GetSkinnedAsset() const;
+	UE_API USkinnedAsset* GetSkinnedAsset() const;
 
 	/**
 	 * Change the MeshDeformer that is used for this Component.
@@ -1246,7 +1249,7 @@ public:
 	 * @param InMeshDeformer New mesh deformer to set for this component
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Components|SkinnedMesh")
-	ENGINE_API void SetMeshDeformer(UMeshDeformer* InMeshDeformer);
+	UE_API void SetMeshDeformer(UMeshDeformer* InMeshDeformer);
 
 	/**
 	 * Unset any MeshDeformer applied to this Component.
@@ -1254,7 +1257,7 @@ public:
 	 * @param InMeshDeformer New mesh deformer to set for this component
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Components|SkinnedMesh")
-	ENGINE_API void UnsetMeshDeformer();
+	UE_API void UnsetMeshDeformer();
 
 	/**
 	 * Always use a MeshDeformer as long as one can be found in the project settings
@@ -1262,13 +1265,13 @@ public:
 	 * @param bShouldAlwaysUseMeshDeformer Always use mesh deformer for this component
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Components|SkinnedMesh")
-	ENGINE_API void SetAlwaysUseMeshDeformer(bool bShouldAlwaysUseMeshDeformer);
+	UE_API void SetAlwaysUseMeshDeformer(bool bShouldAlwaysUseMeshDeformer);
 
 	/**
 	 * Returns whether the component is set to always use a mesh deformer if one can be found in the project settings
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Components|SkinnedMesh")
-	ENGINE_API bool GetAlwaysUseMeshDeformer() const;
+	UE_API bool GetAlwaysUseMeshDeformer() const;
 	
 	/** 
 	 * Get Parent Bone of the input bone
@@ -1278,7 +1281,7 @@ public:
 	 * @return the name of the parent bone for the specified bone. Returns 'None' if the bone does not exist or it is the root bone 
 	 */
 	UFUNCTION(BlueprintCallable, Category="Components|SkinnedMesh")
-	ENGINE_API FName GetParentBone(FName BoneName) const;
+	UE_API FName GetParentBone(FName BoneName) const;
 
 	/**
 	* Get delta transform from reference pose based on BaseNode.
@@ -1290,7 +1293,7 @@ public:
 	* @return the delta transform from refpose in that given space (BaseName)
 	*/
 	UFUNCTION(BlueprintCallable, Category = "Components|SkinnedMesh")
-	ENGINE_API FTransform GetDeltaTransformFromRefPose(FName BoneName, FName BaseName = NAME_None) const;
+	UE_API FTransform GetDeltaTransformFromRefPose(FName BoneName, FName BaseName = NAME_None) const;
 
 	/** 
 	 * Get Twist and Swing Angle in Degree of Delta Rotation from Reference Pose in Local space 
@@ -1305,13 +1308,13 @@ public:
 	 * @return true if succeed. False otherwise. Often due to incorrect bone name. 
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Components|SkinnedMesh")
-	ENGINE_API bool GetTwistAndSwingAngleOfDeltaRotationFromRefPose(FName BoneName, float& OutTwistAngle, float& OutSwingAngle) const;
+	UE_API bool GetTwistAndSwingAngleOfDeltaRotationFromRefPose(FName BoneName, float& OutTwistAngle, float& OutSwingAngle) const;
 
-	ENGINE_API bool IsSkinCacheAllowed(int32 LodIdx) const;
-	ENGINE_API bool IsSkinCacheAllowed(int32 LodIdx, ERHIFeatureLevel::Type FeatureLevel) const;
+	UE_API bool IsSkinCacheAllowed(int32 LodIdx) const;
+	UE_API bool IsSkinCacheAllowed(int32 LodIdx, ERHIFeatureLevel::Type FeatureLevel) const;
 
-	ENGINE_API bool HasMeshDeformer() const;
-	ENGINE_API bool HasMeshDeformer(int32 LodIdx) const;
+	UE_API bool HasMeshDeformer() const;
+	UE_API bool HasMeshDeformer(int32 LodIdx) const;
 
 	UE_DEPRECATED(5.5, "This is no longer relevant. Dynamic data is always updated immediately.")
 	bool GetForceUpdateDynamicDataImmediately() const { return true; }
@@ -1322,10 +1325,10 @@ public:
 	/**
 	 *	Compute SkeletalMesh MinLOD that will be used by this component
 	 */
-	ENGINE_API int32 ComputeMinLOD() const;
+	UE_API int32 ComputeMinLOD() const;
 
 	/** The predicted LOD clamped to the min LOD and the resident render data: the LOD the mesh object renders. INDEX_NONE without a mesh object. */
-	ENGINE_API int32 GetRenderLODIndex() const;
+	UE_API int32 GetRenderLODIndex() const;
 
 	/**
 	 * Validate the min LOD value of the mesh component by iterating over render data to make sure we get something usable.
@@ -1336,132 +1339,132 @@ public:
 
 public:
 	//~ Begin UObject Interface
-	ENGINE_API virtual void BeginDestroy() override;
-	ENGINE_API virtual void Serialize(FArchive& Ar) override;
+	UE_API virtual void BeginDestroy() override;
+	UE_API virtual void Serialize(FArchive& Ar) override;
 #if WITH_EDITOR
 	UE_INTERNAL_OVERRIDE
-	ENGINE_API virtual void PostSerializeDefaultObject(FArchive& Ar) override;
+	UE_API virtual void PostSerializeDefaultObject(FArchive& Ar) override;
 #endif
-	ENGINE_API virtual void PostLoad() override;
-	ENGINE_API virtual void PostApplyToComponent() override;
-	ENGINE_API virtual void PostReinitProperties() override;
-	ENGINE_API virtual void PostInitProperties() override;
+	UE_API virtual void PostLoad() override;
+	UE_API virtual void PostApplyToComponent() override;
+	UE_API virtual void PostReinitProperties() override;
+	UE_API virtual void PostInitProperties() override;
 #if UE_WITH_REMOTE_OBJECT_HANDLE
-	ENGINE_API virtual void PostMigrate(const struct FUObjectMigrationContext& MigrationContext) override;
+	UE_API virtual void PostMigrate(const struct FUObjectMigrationContext& MigrationContext) override;
 #endif
-	ENGINE_API virtual void GetResourceSizeEx(FResourceSizeEx& CumulativeResourceSize) override;
-	ENGINE_API virtual FString GetDetailedInfoInternal() const override;
+	UE_API virtual void GetResourceSizeEx(FResourceSizeEx& CumulativeResourceSize) override;
+	UE_API virtual FString GetDetailedInfoInternal() const override;
 #if WITH_EDITOR
-	ENGINE_API virtual bool CanEditChange(const FProperty* InProperty) const override;
-	ENGINE_API virtual void PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent) override;
-	ENGINE_API virtual void PostEditUndo() override;
-	ENGINE_API virtual void PostDuplicate(bool bDuplicateForPIE) override;
-	ENGINE_API virtual void PostEditImport() override;
-	ENGINE_API virtual EDataValidationResult IsDataValid(class FDataValidationContext& Context) const override;
+	UE_API virtual bool CanEditChange(const FProperty* InProperty) const override;
+	UE_API virtual void PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent) override;
+	UE_API virtual void PostEditUndo() override;
+	UE_API virtual void PostDuplicate(bool bDuplicateForPIE) override;
+	UE_API virtual void PostEditImport() override;
+	UE_API virtual EDataValidationResult IsDataValid(class FDataValidationContext& Context) const override;
 #endif // WITH_EDITOR
 
 protected:
 	//~ Begin UActorComponent Interface
-	ENGINE_API virtual void InitializeComponent() override;
-	ENGINE_API virtual void OnPreRegister() override;
-	ENGINE_API virtual void OnRegister() override;
-	ENGINE_API virtual void OnUnregister() override;
-	ENGINE_API virtual void BeginPlay() override;
-	ENGINE_API virtual void CreateRenderState_Concurrent(FRegisterComponentContext* Context) override;
-	ENGINE_API virtual void SendRenderDynamicData_Concurrent() override;
-	ENGINE_API virtual void DestroyRenderState_Concurrent() override;
-	ENGINE_API virtual bool RequiresGameThreadEndOfFrameRecreate() const override;
-	ENGINE_API virtual void TickComponent(float DeltaTime, enum ELevelTick TickType, FActorComponentTickFunction *ThisTickFunction) override;
-	ENGINE_API virtual UObject const* AdditionalStatObject() const override;
+	UE_API virtual void InitializeComponent() override;
+	UE_API virtual void OnPreRegister() override;
+	UE_API virtual void OnRegister() override;
+	UE_API virtual void OnUnregister() override;
+	UE_API virtual void BeginPlay() override;
+	UE_API virtual void CreateRenderState_Concurrent(FRegisterComponentContext* Context) override;
+	UE_API virtual void SendRenderDynamicData_Concurrent() override;
+	UE_API virtual void DestroyRenderState_Concurrent() override;
+	UE_API virtual bool RequiresGameThreadEndOfFrameRecreate() const override;
+	UE_API virtual void TickComponent(float DeltaTime, enum ELevelTick TickType, FActorComponentTickFunction *ThisTickFunction) override;
+	UE_API virtual UObject const* AdditionalStatObject() const override;
 	//~ End UActorComponent Interface
 
 public:
 	//~ Begin USceneComponent Interface
 #if WITH_EDITOR
-	ENGINE_API virtual bool GetMaterialPropertyPath(int32 ElementIndex, UObject*& OutOwner, FString& OutPropertyPath, FProperty*& OutProperty) override;
+	UE_API virtual bool GetMaterialPropertyPath(int32 ElementIndex, UObject*& OutOwner, FString& OutPropertyPath, FProperty*& OutProperty) override;
 #endif // WITH_EDITOR
-	ENGINE_API virtual FBoxSphereBounds CalcBounds(const FTransform& LocalToWorld) const override;
-	ENGINE_API virtual void OnUpdateTransform(EUpdateTransformFlags UpdateTransformFlags, ETeleportType Teleport = ETeleportType::None) override;
-	ENGINE_API virtual void UpdateBounds() override;
-	ENGINE_API virtual FTransform GetSocketTransform(FName InSocketName, ERelativeTransformSpace TransformSpace = RTS_World) const override;
-	ENGINE_API virtual bool DoesSocketExist(FName InSocketName) const override;
-	ENGINE_API virtual bool HasAnySockets() const override;
-	ENGINE_API virtual void QuerySupportedSockets(TArray<FComponentSocketDescription>& OutSockets) const override;
-	ENGINE_API virtual bool UpdateOverlapsImpl(const TOverlapArrayView* PendingOverlaps=nullptr, bool bDoNotifies=true, const TOverlapArrayView* OverlapsAtEndLocation=nullptr) override;
-	ENGINE_API virtual void OnChildAttached(USceneComponent* ChildComponent) override;
-	ENGINE_API virtual void OnChildDetached(USceneComponent* ChildComponent) override;
+	UE_API virtual FBoxSphereBounds CalcBounds(const FTransform& LocalToWorld) const override;
+	UE_API virtual void OnUpdateTransform(EUpdateTransformFlags UpdateTransformFlags, ETeleportType Teleport = ETeleportType::None) override;
+	UE_API virtual void UpdateBounds() override;
+	UE_API virtual FTransform GetSocketTransform(FName InSocketName, ERelativeTransformSpace TransformSpace = RTS_World) const override;
+	UE_API virtual bool DoesSocketExist(FName InSocketName) const override;
+	UE_API virtual bool HasAnySockets() const override;
+	UE_API virtual void QuerySupportedSockets(TArray<FComponentSocketDescription>& OutSockets) const override;
+	UE_API virtual bool UpdateOverlapsImpl(const TOverlapArrayView* PendingOverlaps=nullptr, bool bDoNotifies=true, const TOverlapArrayView* OverlapsAtEndLocation=nullptr) override;
+	UE_API virtual void OnChildAttached(USceneComponent* ChildComponent) override;
+	UE_API virtual void OnChildDetached(USceneComponent* ChildComponent) override;
 	//~ End USceneComponent Interface
 
 	//~ Begin UPrimitiveComponent Interface
-	ENGINE_API virtual UMaterialInterface* GetMaterial(int32 MaterialIndex) const override;
-	ENGINE_API virtual int32 GetMaterialIndex(FName MaterialSlotName) const override;
-	ENGINE_API virtual TArray<FName> GetMaterialSlotNames() const override;
-	ENGINE_API virtual bool IsMaterialSlotNameValid(FName MaterialSlotName) const override;
-	ENGINE_API virtual FPrimitiveSceneProxy* CreateSceneProxy() override;
-	ENGINE_API virtual void GetUsedMaterials(TArray<UMaterialInterface*>& OutMaterials, bool bGetDebugMaterials = false) const override;
-	ENGINE_API virtual bool GetMaterialStreamingData(int32 MaterialIndex, FPrimitiveMaterialInfo& MaterialData) const override;
-	ENGINE_API virtual void GetStreamingRenderAssetInfo(FStreamingTextureLevelContext& LevelContext, TArray<FStreamingRenderAssetPrimitiveInfo>& OutStreamingRenderAssets) const override;
-	ENGINE_API virtual void OnRenderAssetFirstLodChange(const UStreamableRenderAsset* RenderAsset, int32 FirstLodIndex) override;
-	ENGINE_API virtual int32 GetNumMaterials() const override;
+	UE_API virtual UMaterialInterface* GetMaterial(int32 MaterialIndex) const override;
+	UE_API virtual int32 GetMaterialIndex(FName MaterialSlotName) const override;
+	UE_API virtual TArray<FName> GetMaterialSlotNames() const override;
+	UE_API virtual bool IsMaterialSlotNameValid(FName MaterialSlotName) const override;
+	UE_API virtual FPrimitiveSceneProxy* CreateSceneProxy() override;
+	UE_API virtual void GetUsedMaterials(TArray<UMaterialInterface*>& OutMaterials, bool bGetDebugMaterials = false) const override;
+	UE_API virtual bool GetMaterialStreamingData(int32 MaterialIndex, FPrimitiveMaterialInfo& MaterialData) const override;
+	UE_API virtual void GetStreamingRenderAssetInfo(FStreamingTextureLevelContext& LevelContext, TArray<FStreamingRenderAssetPrimitiveInfo>& OutStreamingRenderAssets) const override;
+	UE_API virtual void OnRenderAssetFirstLodChange(const UStreamableRenderAsset* RenderAsset, int32 FirstLodIndex) override;
+	UE_API virtual int32 GetNumMaterials() const override;
 	virtual float GetStreamingScale() const override { return GetComponentTransform().GetMaximumAxisScale(); }
-	ENGINE_API virtual void GetPrimitiveStats(FPrimitiveStats& PrimitiveStats) const override;
+	UE_API virtual void GetPrimitiveStats(FPrimitiveStats& PrimitiveStats) const override;
 	//~ End UPrimitiveComponent Interface
 
 	//~ Begin UMeshComponent Interface
-	ENGINE_API virtual void RegisterLODStreamingCallback(FLODStreamingCallback&& Callback, int32 LODIdx, float TimeoutSecs, bool bOnStreamIn) override;
-	ENGINE_API virtual void RegisterLODStreamingCallback(FLODStreamingCallback&& CallbackStreamingStart, FLODStreamingCallback&& CallbackStreamingDone, float TimeoutStartSecs, float TimeoutDoneSecs) override;
-	ENGINE_API virtual bool PrestreamMeshLODs(float Seconds) override;
+	UE_API virtual void RegisterLODStreamingCallback(FLODStreamingCallback&& Callback, int32 LODIdx, float TimeoutSecs, bool bOnStreamIn) override;
+	UE_API virtual void RegisterLODStreamingCallback(FLODStreamingCallback&& CallbackStreamingStart, FLODStreamingCallback&& CallbackStreamingDone, float TimeoutStartSecs, float TimeoutDoneSecs) override;
+	UE_API virtual bool PrestreamMeshLODs(float Seconds) override;
 	//~ End UMeshComponent Interface
 
 	/** Get the pre-skinning local space bounds for this component. */
-	ENGINE_API void GetPreSkinnedLocalBounds(FBoxSphereBounds& OutBounds) const;
+	UE_API void GetPreSkinnedLocalBounds(FBoxSphereBounds& OutBounds) const;
 
 	/** Resize the morph target sets array to the number of LODs. */
-	ENGINE_API void ResizeExternalMorphTargetSets();
+	UE_API void ResizeExternalMorphTargetSets();
 
 	/** Refresh the external morph target weight buffers. This makes sure the amount of morph sets and number of weights are valid. */
-	ENGINE_API void RefreshExternalMorphTargetWeights(bool bZeroOldWeights = true);
+	UE_API void RefreshExternalMorphTargetWeights(bool bZeroOldWeights = true);
 
 	/**
 	 *	Sets the value of the bForceWireframe flag and reattaches the component as necessary.
 	 *
 	 *	@param	InForceWireframe		New value of bForceWireframe.
 	 */
-	ENGINE_API void SetForceWireframe(bool InForceWireframe);
+	UE_API void SetForceWireframe(bool InForceWireframe);
 	
 	/** Precache all PSOs which can be used by the component */
-	ENGINE_API virtual void CollectPSOPrecacheData(const FPSOPrecacheParams& BasePrecachePSOParams, FMaterialInterfacePSOPrecacheParamsList& OutParams) override;
+	UE_API virtual void CollectPSOPrecacheData(const FPSOPrecacheParams& BasePrecachePSOParams, FMaterialInterfacePSOPrecacheParamsList& OutParams) override;
 	
 #if WITH_EDITOR
-	ENGINE_API void SetPreferTrianglesForWireframe(const bool bInPreferTrianglesForWireframe);
+	UE_API void SetPreferTrianglesForWireframe(const bool bInPreferTrianglesForWireframe);
 	
 	/** Return value of SectionIndexPreview  */
 	int32 GetSectionPreview() const { return SectionIndexPreview;  }
 	/** Sets the value of the SectionIndexPreview option. */
-	ENGINE_API void SetSectionPreview(int32 InSectionIndexPreview);
+	UE_API void SetSectionPreview(int32 InSectionIndexPreview);
 
 	/** Return value of MaterialIndexPreview  */
 	int32 GetMaterialPreview() const { return MaterialIndexPreview; }
 	/** Sets the value of the MaterialIndexPreview option. */
-	ENGINE_API void SetMaterialPreview(int32 InMaterialIndexPreview);
+	UE_API void SetMaterialPreview(int32 InMaterialIndexPreview);
 
 	/** Return value of SelectedEditorSection  */
 	int32 GetSelectedEditorSection() const { return SelectedEditorSection; }
 	/** Sets the value of the SelectedEditorSection option. */
-	ENGINE_API void SetSelectedEditorSection(int32 NewSelectedEditorSection);
+	UE_API void SetSelectedEditorSection(int32 NewSelectedEditorSection);
 
 	/** Return value of SelectedEditorMaterial  */
 	int32 GetSelectedEditorMaterial() const { return SelectedEditorMaterial; }
 	/** Sets the value of the SelectedEditorMaterial option. */
-	ENGINE_API void SetSelectedEditorMaterial(int32 NewSelectedEditorMaterial);
+	UE_API void SetSelectedEditorMaterial(int32 NewSelectedEditorMaterial);
 
 #endif // WITH_EDITOR
 
 	/** Returns true if skinned meshes are allowed to be rendered as Nanite when enabled on the mesh. */
-	static ENGINE_API bool ShouldRenderNaniteSkinnedMeshes();
+	static UE_API bool ShouldRenderNaniteSkinnedMeshes();
 
 	/** Function returns whether Nanite should be used to render and skin this mesh. */
-	ENGINE_API virtual bool ShouldNaniteSkin() const;
+	UE_API virtual bool ShouldNaniteSkin() const;
 
 	/** 
 	 * Function to operate on mesh object after its created, 
@@ -1479,7 +1482,7 @@ public:
 	* @param SkinWeightBuffer The SkinWeightBuffer to use.
 	* @param CachedRefToLocals Cached RefToLocal matrices.
 	*/
-	static ENGINE_API FVector3f GetSkinnedVertexPosition(USkinnedMeshComponent* Component, int32 VertexIndex, const FSkeletalMeshLODRenderData& LODDatal, FSkinWeightVertexBuffer& SkinWeightBuffer);
+	static UE_API FVector3f GetSkinnedVertexPosition(USkinnedMeshComponent* Component, int32 VertexIndex, const FSkeletalMeshLODRenderData& LODDatal, FSkinWeightVertexBuffer& SkinWeightBuffer);
 
 	/**
 	 * Simple, CPU evaluation of a vertex's skinned position (returned in component space)
@@ -1489,7 +1492,7 @@ public:
 	 * @param SkinWeightBuffer The SkinWeightBuffer to use.
 	 * @param CachedRefToLocals Cached RefToLocal matrices.
 	*/
-	static ENGINE_API FVector3f GetSkinnedVertexPosition(USkinnedMeshComponent* Component, int32 VertexIndex, const FSkeletalMeshLODRenderData& LODData, FSkinWeightVertexBuffer& SkinWeightBuffer, TArray<FMatrix44f>& CachedRefToLocals);
+	static UE_API FVector3f GetSkinnedVertexPosition(USkinnedMeshComponent* Component, int32 VertexIndex, const FSkeletalMeshLODRenderData& LODData, FSkinWeightVertexBuffer& SkinWeightBuffer, TArray<FMatrix44f>& CachedRefToLocals);
 
 	/**
 	* CPU evaluation of the positions of all vertices (returned in component space)
@@ -1499,13 +1502,13 @@ public:
 	* @param Model The Model to use.
 	* @param SkinWeightBuffer The SkinWeightBuffer to use.
 	*/
-	static ENGINE_API void ComputeSkinnedPositions(USkinnedMeshComponent* Component, TArray<FVector3f> & OutPositions, TArray<FMatrix44f>& CachedRefToLocals, const FSkeletalMeshLODRenderData& LODData, const FSkinWeightVertexBuffer& SkinWeightBuffer);
+	static UE_API void ComputeSkinnedPositions(USkinnedMeshComponent* Component, TArray<FVector3f> & OutPositions, TArray<FMatrix44f>& CachedRefToLocals, const FSkeletalMeshLODRenderData& LODData, const FSkinWeightVertexBuffer& SkinWeightBuffer);
 
 	/** Caches the RefToLocal matrices. */
-	ENGINE_API void CacheRefToLocalMatrices(TArray<FMatrix44f>& OutRefToLocal) const;
+	UE_API void CacheRefToLocalMatrices(TArray<FMatrix44f>& OutRefToLocal) const;
 
 	/** Return the skinning matrices used for rendering. */
-	ENGINE_API void GetCurrentRefToLocalMatrices(TArray<FMatrix44f>& OutRefToLocals, int32 InLodIdx, const TArray<FBoneIndexType>* ExtraRequiredBoneIndices = nullptr) const;
+	UE_API void GetCurrentRefToLocalMatrices(TArray<FMatrix44f>& OutRefToLocals, int32 InLodIdx, const TArray<FBoneIndexType>* ExtraRequiredBoneIndices = nullptr) const;
 
 	inline	const USkinnedMeshComponent* GetBaseComponent()const
 	{
@@ -1525,33 +1528,33 @@ public:
 	*
 	* @param VertexIndex Vertex Index. If compressed, this will be slow.
 	*/
-	ENGINE_API FColor GetVertexColor(int32 VertexIndex) const;
+	UE_API FColor GetVertexColor(int32 VertexIndex) const;
 
 	/** Allow override of vertex colors on a per-component basis. */
-	ENGINE_API void SetVertexColorOverride(int32 LODIndex, const TArray<FColor>& VertexColors);
+	UE_API void SetVertexColorOverride(int32 LODIndex, const TArray<FColor>& VertexColors);
 
 	/** Allow override of vertex colors on a per-component basis, taking array of Blueprint-friendly LinearColors. */
 	UFUNCTION(BlueprintCallable, Category = "Components|SkinnedMesh", meta = (DisplayName = "Set Vertex Color Override"))
-	ENGINE_API void SetVertexColorOverride_LinearColor(int32 LODIndex, const TArray<FLinearColor>& VertexColors);
+	UE_API void SetVertexColorOverride_LinearColor(int32 LODIndex, const TArray<FLinearColor>& VertexColors);
 
 	/** Clear any applied vertex color override */
 	UFUNCTION(BlueprintCallable, Category = "Components|SkinnedMesh")
-	ENGINE_API void ClearVertexColorOverride(int32 LODIndex);
+	UE_API void ClearVertexColorOverride(int32 LODIndex);
 	/**
 	* Returns texture coordinates of the vertex.
 	*
 	* @param VertexIndex		Vertex Index. If compressed, this will be slow.
 	* @param TexCoordChannel	Texture coordinate channel Index.
 	*/
-	ENGINE_API FVector2D GetVertexUV(int32 VertexIndex, uint32 UVChannel) const;
+	UE_API FVector2D GetVertexUV(int32 VertexIndex, uint32 UVChannel) const;
 
 	/** Allow override of skin weights on a per-component basis. */
 	UFUNCTION(BlueprintCallable, Category = "Components|SkinnedMesh")
-	ENGINE_API void SetSkinWeightOverride(int32 LODIndex, const TArray<FSkelMeshSkinWeightInfo>& SkinWeights);
+	UE_API void SetSkinWeightOverride(int32 LODIndex, const TArray<FSkelMeshSkinWeightInfo>& SkinWeights);
 
 	/** Clear any applied skin weight override */
 	UFUNCTION(BlueprintCallable, Category = "Components|SkinnedMesh")
-	ENGINE_API void ClearSkinWeightOverride(int32 LODIndex);
+	UE_API void ClearSkinWeightOverride(int32 LODIndex);
 
 	/** Set up an override skin weight profile for this component on the given layer.
 	 *  The values from the secondary layer (if set to have a profile) are applied first, followed by the values from the primary layer.
@@ -1559,38 +1562,38 @@ public:
 	 *  possible to set up layers such that they don't interfere with one another.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Components|SkinnedMesh")
-	ENGINE_API bool SetSkinWeightProfile(FName InProfileName, ESkinWeightProfileLayer InLayer = ESkinWeightProfileLayer::Primary);
+	UE_API bool SetSkinWeightProfile(FName InProfileName, ESkinWeightProfileLayer InLayer = ESkinWeightProfileLayer::Primary);
 
 	/** Clear the skin weight profile from the given layer on this component, in case it is set. If no profile is set for the layer,
 	 *  then this call does nothing. */
 	UFUNCTION(BlueprintCallable, Category = "Components|SkinnedMesh")
-	ENGINE_API void ClearSkinWeightProfile(ESkinWeightProfileLayer InLayer = ESkinWeightProfileLayer::Primary);
+	UE_API void ClearSkinWeightProfile(ESkinWeightProfileLayer InLayer = ESkinWeightProfileLayer::Primary);
 
 	/** Clear the skin Weight Profile from all layers on this component. If no profiles are set for any layer, then this call does nothing. */
 	UFUNCTION(BlueprintCallable, Category = "Components|SkinnedMesh")
-	ENGINE_API void ClearAllSkinWeightProfiles();
+	UE_API void ClearAllSkinWeightProfiles();
 	
 	/** Called before the skinned asset releases its skin weight profile buffers: clears this component's active profiles and references to those buffers, and returns the cleared stack to pass to RestoreSkinWeightProfileStack once they are released. */
-	ENGINE_API FSkinWeightProfileStack PrepareForSkinWeightProfileBufferRelease();
+	UE_API FSkinWeightProfileStack PrepareForSkinWeightProfileBufferRelease();
 
 	/** Requests InProfileStack again after PrepareForSkinWeightProfileBufferRelease, does nothing for an empty stack. */
-	ENGINE_API void RestoreSkinWeightProfileStack(const FSkinWeightProfileStack& InProfileStack);
+	UE_API void RestoreSkinWeightProfileStack(const FSkinWeightProfileStack& InProfileStack);
 
 	/** Unload a Skin Weight Profile's skin weight buffer (if created) */
 	UFUNCTION(BlueprintCallable, Category = "Components|SkinnedMesh")
-	ENGINE_API void UnloadSkinWeightProfile(FName InProfileName);
+	UE_API void UnloadSkinWeightProfile(FName InProfileName);
 
 	/** Return the name of the skin weight profile that is currently set on the given layer, otherwise returns 'None' */
 	UFUNCTION(BlueprintCallable, Category = "Components|SkinnedMesh")
-	ENGINE_API FName GetCurrentSkinWeightProfileName(ESkinWeightProfileLayer InLayer = ESkinWeightProfileLayer::Primary) const;
+	UE_API FName GetCurrentSkinWeightProfileName(ESkinWeightProfileLayer InLayer = ESkinWeightProfileLayer::Primary) const;
 
 	/** Return the names of the skin weight profiles for all the layers */
 	UFUNCTION(BlueprintCallable, Category = "Components|SkinnedMesh")
-	ENGINE_API TArray<FName> GetCurrentSkinWeightProfileLayerNames() const;
+	UE_API TArray<FName> GetCurrentSkinWeightProfileLayerNames() const;
 	
 	/** Check whether a skin weight profile is currently set on any layer. */
 	UFUNCTION(BlueprintCallable, Category = "Components|SkinnedMesh")
-	ENGINE_API bool IsUsingSkinWeightProfile() const;
+	UE_API bool IsUsingSkinWeightProfile() const;
 
 	/** Check whether a skin weight profile is currently pending load / create */
 	bool IsSkinWeightProfilePending() const { return bSkinWeightProfilePending; }
@@ -1598,7 +1601,7 @@ public:
 	bool IsSkinWeightProfileManagementOnRenderThread() const;
 
 	/** Queues an update of the Skin Weight Buffer used by the current MeshObject */
-	ENGINE_API void UpdateSkinWeightOverrideBuffer();
+	UE_API void UpdateSkinWeightOverrideBuffer();
 protected:
 	/** Set the currently active skin weight profile stack to the given stack. If the stack is empty, then the skin weight profile buffer
 	  * will be set to the base buffer for this mesh.
@@ -1609,16 +1612,16 @@ protected:
 	FName CurrentSkinWeightProfileLayers[2] = {NAME_None};
 public:
 	/** Returns skin weight vertex buffer to use for specific LOD (will look at override) */
-	ENGINE_API FSkinWeightVertexBuffer* GetSkinWeightBuffer(int32 LODIndex) const;
+	UE_API FSkinWeightVertexBuffer* GetSkinWeightBuffer(int32 LODIndex) const;
 
 	/** Apply an override for the current mesh ref pose */
-	ENGINE_API virtual void SetRefPoseOverride(const TArray<FTransform>& NewRefPoseTransforms);
+	UE_API virtual void SetRefPoseOverride(const TArray<FTransform>& NewRefPoseTransforms);
 
 	/** Accessor for RefPoseOverride */
 	virtual const TSharedPtr<FSkelMeshRefPoseOverride>& GetRefPoseOverride() const { return RefPoseOverride; }
 
 	/** Clear any applied ref pose override */
-	ENGINE_API virtual void ClearRefPoseOverride();
+	UE_API virtual void ClearRefPoseOverride();
 
 	/**
 	 * Update functions
@@ -1646,7 +1649,7 @@ protected:
 	virtual void DispatchParallelTickPose(FActorComponentTickFunction* TickFunction) {}
 
 	/** Helper function for UpdateLODStatus, called with a valid index for InLeaderPoseComponentPredictedLODLevel when updating LOD status for follower components */
-	ENGINE_API bool UpdateLODStatus_Internal(int32 InLeaderPoseComponentPredictedLODLevel, bool bRequestedByLeaderPoseComponent = false);
+	UE_API bool UpdateLODStatus_Internal(int32 InLeaderPoseComponentPredictedLODLevel, bool bRequestedByLeaderPoseComponent = false);
 
 	/** Traverse the attachment tree and compute the highest streaming LOD index clamp among components with SyncAttachParentLOD enabled */
 	uint8 ComputeMaxFirstLODIdxInAttachmentTree() const;
@@ -1668,7 +1671,7 @@ public:
 	 * @return	Return true if anything modified. Return false otherwise
 	 * @param bNeedsValidRootMotion - Networked games care more about this, but if false we can do less calculations
 	 */
-	ENGINE_API virtual void TickPose(float DeltaTime, bool bNeedsValidRootMotion);
+	UE_API virtual void TickPose(float DeltaTime, bool bNeedsValidRootMotion);
 
 	/**
 	 * Invoked at the beginning of TickPose before doing the bulk of the tick work
@@ -1679,7 +1682,7 @@ public:
 	 * Update Follower Component. This gets called when LeaderPoseComponent!=nullptr
 	 * 
 	 */
-	ENGINE_API virtual void UpdateFollowerComponent();
+	UE_API virtual void UpdateFollowerComponent();
 
 	UE_DEPRECATED(5.1, "This method has been deprecated. Please use UpdateFollowerComponent instead.")
 	virtual void UpdateSlaveComponent() { UpdateFollowerComponent(); }
@@ -1689,7 +1692,7 @@ public:
 	 * 
 	 * @return true if LOD has been changed. false otherwise.
 	 */
-	ENGINE_API virtual bool UpdateLODStatus();
+	UE_API virtual bool UpdateLODStatus();
 
 	/** Get predicted LOD level. This value is usually calculated in UpdateLODStatus, but can be modified by skeletal mesh streaming. */
 	UFUNCTION(BlueprintPure, Category = "Components|SkinnedMesh")
@@ -1720,26 +1723,26 @@ public:
 	 * Finalize bone transform of this current tick
 	 * After this function, any query to bone transform should be latest of the data
 	 */
-	ENGINE_API virtual void FinalizeBoneTransform();
+	UE_API virtual void FinalizeBoneTransform();
 
 	/** Initialize the LOD entries for the component */
-	ENGINE_API void InitLODInfos();
+	UE_API void InitLODInfos();
 
 	/**
 	 * Rebuild BoneVisibilityStates array. Mostly refresh information of bones for BVS_HiddenByParent 
 	 */
-	ENGINE_API void RebuildVisibilityArray();
+	UE_API void RebuildVisibilityArray();
 
 	/**
 	 * Checks/updates material usage on proxy based on current morph target usage
 	 */
-	ENGINE_API void UpdateMorphMaterialUsageOnProxy();
+	UE_API void UpdateMorphMaterialUsageOnProxy();
 
 	/**
 	 * Toggles whether this skinned mesh component can issue duplicate transform updates
 	 */
 	UE_DEPRECATED(5.8, "Duplicate transform control will be removed.")
-	ENGINE_API void AllowDuplicateTransformUpdates(bool bAllow);
+	UE_API void AllowDuplicateTransformUpdates(bool bAllow);
 
 	/** Access ComponentSpaceTransforms for reading */
 	const TArray<FTransform>& GetComponentSpaceTransforms() const 
@@ -1782,7 +1785,7 @@ public:
 		return BoneVisibilityStates[CurrentEditableComponentTransforms];
 	}
 
-	ENGINE_API void SetComponentSpaceTransformsDoubleBuffering(bool bInDoubleBufferedComponentSpaceTransforms);
+	UE_API void SetComponentSpaceTransformsDoubleBuffering(bool bInDoubleBufferedComponentSpaceTransforms);
 
 	FBoxSphereBounds GetCachedLocalBounds()  const
 	{ 
@@ -1804,7 +1807,7 @@ public:
 	*
 	* @return : return true if need transform update. false otherwise.
 	*/
-	ENGINE_API virtual bool ShouldUpdateTransform(bool bLODHasChanged) const;
+	UE_API virtual bool ShouldUpdateTransform(bool bLODHasChanged) const;
 
 	class FRenderStateLockScope
 	{
@@ -1822,7 +1825,7 @@ protected:
 	UE::FRecursiveMutex RenderStateLock;
 
 	/** Flip the editable space base buffer */
-	ENGINE_API void FlipEditableSpaceBases();
+	UE_API void FlipEditableSpaceBases();
 
 public:
 	/** 
@@ -1830,15 +1833,15 @@ public:
 	 * 
 	 * @return : return true if should Tick. false otherwise.
 	 */
-	ENGINE_API virtual bool ShouldTickPose() const;
+	UE_API virtual bool ShouldTickPose() const;
 protected:
 
 	/**
 	 * Allocate Transform Data array including SpaceBases, BoneVisibilityStates 
 	 *
 	 */	
-	ENGINE_API virtual bool AllocateTransformData();
-	ENGINE_API virtual void DeallocateTransformData();
+	UE_API virtual bool AllocateTransformData();
+	UE_API virtual void DeallocateTransformData();
 
 	/** Bounds cached, so they're computed just once, either in local or worldspace depending on cvar 'a.CacheLocalSpaceBounds'. */
 	UPROPERTY(Transient)
@@ -1849,12 +1852,12 @@ protected:
 public:
 #if WITH_EDITOR
 	//~ Begin IInterface_AsyncCompilation Interface.
-	ENGINE_API virtual bool IsCompiling() const override;
+	UE_API virtual bool IsCompiling() const override;
 	//~ End IInterface_AsyncCompilation Interface.
 #endif
 
 	/** Invalidate Cached Bounds, when Mesh Component has been updated. */
-	ENGINE_API void InvalidateCachedBounds();
+	UE_API void InvalidateCachedBounds();
 
 protected:
 
@@ -1864,24 +1867,24 @@ protected:
 	 *						  If LeaderPoseComponent exists, it will applied to LeaderPoseComponent's bound
 	 * @param UsePhysicsAsset	: Whether or not to use PhysicsAsset for calculating bound of mesh
 	 */
-	ENGINE_API FBoxSphereBounds CalcMeshBound(const FVector3f& RootOffset, bool UsePhysicsAsset, const FTransform& Transform) const;
+	UE_API FBoxSphereBounds CalcMeshBound(const FVector3f& RootOffset, bool UsePhysicsAsset, const FTransform& Transform) const;
 
 	/**
 	 * return true if it needs update. Return false if not
 	 */
-	ENGINE_API bool ShouldUpdateBoneVisibility() const;
+	UE_API bool ShouldUpdateBoneVisibility() const;
 
 protected:
 
 	/** Removes update rate params and internal tracker data */
-	ENGINE_API void ReleaseUpdateRateParams();
+	UE_API void ReleaseUpdateRateParams();
 
 	/** Recreates update rate params and internal tracker data */
-	ENGINE_API void RefreshUpdateRateParams();
+	UE_API void RefreshUpdateRateParams();
 
 private:
 	/** Update Rate Optimization ticking. */
-	ENGINE_API void TickUpdateRate(float DeltaTime, bool bNeedsValidRootMotion);
+	UE_API void TickUpdateRate(float DeltaTime, bool bNeedsValidRootMotion);
 	
 public:
 	/**
@@ -1892,43 +1895,43 @@ public:
 	 * @param bInFollowerShouldTickPose If false, Follower components will not execute TickPose (default)
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Components|SkinnedMesh")
-	ENGINE_API void SetLeaderPoseComponent(USkinnedMeshComponent* NewLeaderBoneComponent, bool bForceUpdate = false, bool bInFollowerShouldTickPose = false);
+	UE_API void SetLeaderPoseComponent(USkinnedMeshComponent* NewLeaderBoneComponent, bool bForceUpdate = false, bool bInFollowerShouldTickPose = false);
 
 	UE_DEPRECATED(5.1, "This method has been deprecated. Please use SetLeaderPoseComponent instead.")
 	void SetMasterPoseComponent(USkinnedMeshComponent* NewMasterBoneComponent, bool bForceUpdate = false) { SetLeaderPoseComponent(NewMasterBoneComponent, bForceUpdate); }
 
 	/** Return current active list of follower components */
-	ENGINE_API const TArray< TWeakObjectPtr<USkinnedMeshComponent> >& GetFollowerPoseComponents() const;
+	UE_API const TArray< TWeakObjectPtr<USkinnedMeshComponent> >& GetFollowerPoseComponents() const;
 
 	UE_DEPRECATED(5.1, "This method has been deprecated. Please use GetFollowerPoseComponents instead.")
 	const TArray< TWeakObjectPtr<USkinnedMeshComponent> >& GetSlavePoseComponents() const { return GetFollowerPoseComponents(); }
 
 protected:
 	/** Add a follower component to the FollowerPoseComponents array */
-	ENGINE_API virtual void AddFollowerPoseComponent(USkinnedMeshComponent* SkinnedMeshComponent);
+	UE_API virtual void AddFollowerPoseComponent(USkinnedMeshComponent* SkinnedMeshComponent);
 
 	UE_DEPRECATED(5.1, "This method has been deprecated. Please use AddFollowerPoseComponent instead.")
 	virtual void AddSlavePoseComponent(USkinnedMeshComponent* SkinnedMeshComponent) { AddFollowerPoseComponent(SkinnedMeshComponent); }
 
 	/** Remove a follower component from the FollowerPoseComponents array */
-	ENGINE_API virtual void RemoveFollowerPoseComponent(USkinnedMeshComponent* SkinnedMeshComponent);
+	UE_API virtual void RemoveFollowerPoseComponent(USkinnedMeshComponent* SkinnedMeshComponent);
 
 	UE_DEPRECATED(5.1, "This method has been deprecated. Please use RemoveFollowerPoseComponent instead.")
 	virtual void RemoveSlavePoseComponent(USkinnedMeshComponent* SkinnedMeshComponent) { RemoveFollowerPoseComponent(SkinnedMeshComponent); }
 
 protected:
 	/** Get the default overlay material used by a mesh */
-	ENGINE_API virtual UMaterialInterface* GetDefaultOverlayMaterial() const override;
+	UE_API virtual UMaterialInterface* GetDefaultOverlayMaterial() const override;
 
 	/** Get the default overlay material max draw distance */
-	ENGINE_API virtual float GetDefaultOverlayMaterialMaxDrawDistance() const override;
+	UE_API virtual float GetDefaultOverlayMaterialMaxDrawDistance() const override;
 	
 	/*
 	 * Get all default LOD sections overlay materials used by a mesh.
 	 * The implementer must add all LOD sections and set them to null if there is no value.
 	 * We need all sections in case they are all active we wont add the global mesh MaterialOverlay in GetUseMaterials or GetMaterialRelevance.
 	 */
-	ENGINE_API virtual void GetDefaultMaterialSlotsOverlayMaterial(TArray<TObjectPtr<UMaterialInterface>>& OutMaterialSlotOverlayMaterials) const override;
+	UE_API virtual void GetDefaultMaterialSlotsOverlayMaterial(TArray<TObjectPtr<UMaterialInterface>>& OutMaterialSlotOverlayMaterials) const override;
 
 	void UpdateCachedSocketAttachmentFlag();
 	
@@ -1938,7 +1941,7 @@ public:
 	 * 
 	 * This isn't necessary in any other case except in editor where you need to mark them as dirty for rendering
 	 */
-	ENGINE_API void RefreshFollowerComponents();
+	UE_API void RefreshFollowerComponents();
 
 	UE_DEPRECATED(5.1, "This method has been deprecated. Please use RefreshFollowerComponents instead.")
 	void RefreshSlaveComponents() { RefreshFollowerComponents(); }
@@ -1946,7 +1949,7 @@ public:
 	/**
 	 * Update LeaderBoneMap for LeaderPoseComponent and this component
 	 */
-	ENGINE_API void UpdateLeaderBoneMap();
+	UE_API void UpdateLeaderBoneMap();
 
 	UE_DEPRECATED(5.1, "This method has been deprecated. Please use UpdateLeaderBoneMap instead.")
 	void UpdateMasterBoneMap() { UpdateLeaderBoneMap(); }
@@ -1957,26 +1960,26 @@ public:
 	 * @param OutTransform	The socket local transform, or identity if the socket is not found.
 	 * @return SkeletalMeshSocket of named socket on the skeletal mesh component, or nullptr if not found.
 	 */
-	ENGINE_API class USkeletalMeshSocket const* GetSocketInfoByName(FName InSocketName, FTransform& OutTransform, int32& OutBoneIndex) const;
+	UE_API class USkeletalMeshSocket const* GetSocketInfoByName(FName InSocketName, FTransform& OutTransform, int32& OutBoneIndex) const;
 
 	/**
 	 * @param InSocketName	The name of the socket to find
 	 * @return SkeletalMeshSocket of named socket on the skeletal mesh component, or nullptr if not found.
 	 */
-	ENGINE_API class USkeletalMeshSocket const* GetSocketByName( FName InSocketName ) const;
+	UE_API class USkeletalMeshSocket const* GetSocketByName( FName InSocketName ) const;
 
-	ENGINE_API void AddSocketOverride(FName SourceSocketName, FName OverrideSocketName, bool bWarnHasOverrided = true);
-	ENGINE_API void RemoveSocketOverrides(FName SourceSocketName);
-	ENGINE_API void RemoveAllSocketOverrides();
+	UE_API void AddSocketOverride(FName SourceSocketName, FName OverrideSocketName, bool bWarnHasOverrided = true);
+	UE_API void RemoveSocketOverrides(FName SourceSocketName);
+	UE_API void RemoveAllSocketOverrides();
 
 	/** @return true if this component has any attach children that are attached via sockets */
-	ENGINE_API bool HasAnyAttachedSockets() const;
+	UE_API bool HasAnyAttachedSockets() const;
 
 protected:
 	/**
 	 * Returns whether the bone transforms are valid.
 	 */
-	ENGINE_API virtual bool AreBoneTransformsValid() const;
+	UE_API virtual bool AreBoneTransformsValid() const;
 
 public:
 	/** 
@@ -1986,7 +1989,7 @@ public:
 	 * 
 	 * @return the matrix of the bone at the specified index 
 	 */
-	ENGINE_API FMatrix GetBoneMatrix( int32 BoneIndex ) const;
+	UE_API FMatrix GetBoneMatrix( int32 BoneIndex ) const;
 
 	/** 
 	 * Get world space bone transform from bone index, also specifying the component transform to use
@@ -1995,7 +1998,7 @@ public:
 	 *
 	 * @return the transform of the bone at the specified index 
 	 */
-	ENGINE_API FTransform GetBoneTransform( int32 BoneIndex, const FTransform& LocalToWorld ) const;
+	UE_API FTransform GetBoneTransform( int32 BoneIndex, const FTransform& LocalToWorld ) const;
 
 	/** 
 	 * Get Bone Transform from index
@@ -2004,7 +2007,7 @@ public:
 	 *
 	 * @return the transform of the bone at the specified index 
 	 */
-	ENGINE_API FTransform GetBoneTransform( int32 BoneIndex ) const;
+	UE_API FTransform GetBoneTransform( int32 BoneIndex ) const;
 
 	/** Get Bone Rotation in Quaternion
 	 *
@@ -2013,7 +2016,7 @@ public:
 	 * 
 	 * @return Quaternion of the bone
 	 */
-	ENGINE_API FQuat GetBoneQuaternion(FName BoneName, EBoneSpaces::Type Space = EBoneSpaces::WorldSpace) const;
+	UE_API FQuat GetBoneQuaternion(FName BoneName, EBoneSpaces::Type Space = EBoneSpaces::WorldSpace) const;
 
 	/** Get Bone Location
 	 *
@@ -2022,14 +2025,14 @@ public:
 	 * 
 	 * @return Vector of the bone
 	 */
-	ENGINE_API FVector GetBoneLocation( FName BoneName, EBoneSpaces::Type Space = EBoneSpaces::WorldSpace) const; 
+	UE_API FVector GetBoneLocation( FName BoneName, EBoneSpaces::Type Space = EBoneSpaces::WorldSpace) const; 
 
 	/** 
 	 * Fills the given array with the names of all the bones in this component's current SkeletalMesh 
 	 * 
 	 * @param (out) Array to fill the names of the bones
 	 */
-	ENGINE_API void GetBoneNames(TArray<FName>& BoneNames);
+	UE_API void GetBoneNames(TArray<FName>& BoneNames);
 
 	/**
 	 * Tests if BoneName is child of ParentBoneName.
@@ -2041,7 +2044,7 @@ public:
 	 * Note - will return false if ChildBoneIndex is the same as ParentBoneIndex i.e. must be strictly a child.
 	 */
 	UFUNCTION(BlueprintCallable, Category="Components|SkinnedMesh")
-	ENGINE_API bool BoneIsChildOf(FName BoneName, FName ParentBoneName) const;
+	UE_API bool BoneIsChildOf(FName BoneName, FName ParentBoneName) const;
 
 	/** 
 	 * Gets the local-space position of a bone in the reference pose. 
@@ -2051,7 +2054,7 @@ public:
 	 * @return Local space reference position 
 	 */
 	UFUNCTION(BlueprintPure, Category = "Components|SkinnedMesh")
-	ENGINE_API FVector GetRefPosePosition(int32 BoneIndex) const;
+	UE_API FVector GetRefPosePosition(int32 BoneIndex) const;
 
 	/** 
 	 * Gets the local-space transform of a bone in the reference pose. 
@@ -2061,7 +2064,7 @@ public:
 	 * @return Local space reference transform 
 	 */
 	UFUNCTION(BlueprintPure, Category = "Components|SkinnedMesh")
-	ENGINE_API FTransform GetRefPoseTransform(int32 BoneIndex) const;
+	UE_API FTransform GetRefPoseTransform(int32 BoneIndex) const;
 
 	/** finds a vector pointing along the given axis of the given bone
 	 *
@@ -2070,7 +2073,7 @@ public:
 	 *
 	 * @return the direction of the specified axis, or (0,0,0) if the specified bone was not found
 	 */
-	ENGINE_API FVector GetBoneAxis(FName BoneName, EAxis::Type Axis) const;
+	UE_API FVector GetBoneAxis(FName BoneName, EAxis::Type Axis) const;
 
 	/**
 	 *	Transform a location/rotation from world space to bone relative space.
@@ -2083,7 +2086,7 @@ public:
 	 * @param OutRotation (out) Transformed rotation
 	 */
 	UFUNCTION(BlueprintCallable, Category="Components|SkinnedMesh")
-	ENGINE_API void TransformToBoneSpace( FName BoneName, FVector InPosition, FRotator InRotation, FVector& OutPosition, FRotator& OutRotation ) const;
+	UE_API void TransformToBoneSpace( FName BoneName, FVector InPosition, FRotator InRotation, FVector& OutPosition, FRotator& OutRotation ) const;
 
 	/**
 	 *	Transform a location/rotation in bone relative space to world space.
@@ -2095,7 +2098,7 @@ public:
 	 * @param OutRotation (out) Transformed rotation
 	 */
 	UFUNCTION(BlueprintCallable, Category="Components|SkinnedMesh")
-	ENGINE_API void TransformFromBoneSpace( FName BoneName, FVector InPosition, FRotator InRotation, FVector& OutPosition, FRotator& OutRotation );
+	UE_API void TransformFromBoneSpace( FName BoneName, FVector InPosition, FRotator InRotation, FVector& OutPosition, FRotator& OutRotation );
 
 	/** finds the closest bone to the given location
 	 *
@@ -2106,7 +2109,7 @@ public:
 	 *
 	 * @return the name of the bone that was found, or 'None' if no bone was found
 	 */
-	ENGINE_API FName FindClosestBone(FVector TestLocation, FVector* BoneLocation = nullptr, float IgnoreScale = 0.f, bool bRequirePhysicsAsset = false) const;
+	UE_API FName FindClosestBone(FVector TestLocation, FVector* BoneLocation = nullptr, float IgnoreScale = 0.f, bool bRequirePhysicsAsset = false) const;
 
 	/** finds the closest bone to the given location
 	*
@@ -2118,7 +2121,7 @@ public:
 	* @return the name of the bone that was found, or 'None' if no bone was found
 	*/
 	UFUNCTION(BlueprintCallable, Category = "Components|SkinnedMesh", meta=(DisplayName="Find Closest Bone", AdvancedDisplay="bRequirePhysicsAsset"))
-	ENGINE_API FName FindClosestBone_K2(FVector TestLocation, FVector& BoneLocation, float IgnoreScale = 0.f, bool bRequirePhysicsAsset = false) const;
+	UE_API FName FindClosestBone_K2(FVector TestLocation, FVector& BoneLocation, float IgnoreScale = 0.f, bool bRequirePhysicsAsset = false) const;
 
 	/**
 	 *	Hides the specified bone. You can also set option for physics body.
@@ -2126,14 +2129,14 @@ public:
 	 *	@param	BoneIndex			Index of the bone
 	 *	@param	PhysBodyOption		Option for physics bodies that attach to the bones to be hidden
 	 */
-	ENGINE_API virtual void HideBone( int32 BoneIndex, EPhysBodyOp PhysBodyOption );
+	UE_API virtual void HideBone( int32 BoneIndex, EPhysBodyOp PhysBodyOption );
 
 	/**
 	 *	Unhides the specified bone.  
 	 *
 	 *	@param	BoneIndex			Index of the bone
 	 */
-	ENGINE_API virtual void UnHideBone( int32 BoneIndex );
+	UE_API virtual void UnHideBone( int32 BoneIndex );
 
 	/** 
 	 *	Determines if the specified bone is hidden. 
@@ -2142,7 +2145,7 @@ public:
 	 *
 	 *	@return true if hidden
 	 */
-	ENGINE_API bool IsBoneHidden( int32 BoneIndex ) const;
+	UE_API bool IsBoneHidden( int32 BoneIndex ) const;
 
 	/**
 	 *	Hides the specified bone with name.  Currently this just enforces a scale of 0 for the hidden bones.
@@ -2152,7 +2155,7 @@ public:
 	 *	@param	PhysBodyOption		Option for physics bodies that attach to the bones to be hidden
 	 */
 	UFUNCTION(BlueprintCallable, Category="Components|SkinnedMesh")
-	ENGINE_API void HideBoneByName( FName BoneName, EPhysBodyOp PhysBodyOption );
+	UE_API void HideBoneByName( FName BoneName, EPhysBodyOp PhysBodyOption );
 
 	/**
 	 *	UnHide the specified bone with name.  Currently this just enforces a scale of 0 for the hidden bones.
@@ -2160,7 +2163,7 @@ public:
 	 *	@param  BoneName            Name of bone to unhide
 	 */
 	UFUNCTION(BlueprintCallable, Category="Components|SkinnedMesh")
-	ENGINE_API void UnHideBoneByName( FName BoneName );
+	UE_API void UnHideBoneByName( FName BoneName );
 
 	/** 
 	 *	Determines if the specified bone is hidden. 
@@ -2170,7 +2173,7 @@ public:
 	 *	@return true if hidden
 	 */
 	UFUNCTION(BlueprintCallable, Category="Components|SkinnedMesh")
-	ENGINE_API bool IsBoneHiddenByName( FName BoneName );
+	UE_API bool IsBoneHiddenByName( FName BoneName );
 
 	/**
 	 *	Allows hiding of a particular material (by ID) on this instance of a SkeletalMesh.
@@ -2180,15 +2183,15 @@ public:
 	 * @param LODIndex - Index of the LOD to modify material visibility within
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Components|SkinnedMesh")
-	ENGINE_API void ShowMaterialSection(int32 MaterialID, int32 SectionIndex, bool bShow, int32 LODIndex);
+	UE_API void ShowMaterialSection(int32 MaterialID, int32 SectionIndex, bool bShow, int32 LODIndex);
 
 	/** Clear any material visibility modifications made by ShowMaterialSection */
 	UFUNCTION(BlueprintCallable, Category = "Components|SkinnedMesh")
-	ENGINE_API void ShowAllMaterialSections(int32 LODIndex);
+	UE_API void ShowAllMaterialSections(int32 LODIndex);
 
 	/** Returns whether a specific material section is currently hidden on this component (by using ShowMaterialSection) */
 	UFUNCTION(BlueprintCallable, Category = "Components|SkinnedMesh")
-	ENGINE_API bool IsMaterialSectionShown(int32 MaterialID, int32 LODIndex);
+	UE_API bool IsMaterialSectionShown(int32 MaterialID, int32 LODIndex);
 
 	/**
 	 * Set whether this skinned mesh should be rendered as static mesh in a reference pose
@@ -2196,7 +2199,7 @@ public:
 	 * @param	whether this skinned mesh should be rendered as static
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Components|SkinnedMesh")
-	ENGINE_API void SetRenderStatic(bool bNewValue);
+	UE_API void SetRenderStatic(bool bNewValue);
 
 	/**
 	 * Set whether this skinned mesh should be rendered as static mesh in a reference pose in shadow depths
@@ -2204,7 +2207,7 @@ public:
 	 * @param	whether this skinned mesh should be rendered as static in shadow depths
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Components|SkinnedMesh")
-	ENGINE_API void SetRenderShadowStatic(bool bNewValue);
+	UE_API void SetRenderShadowStatic(bool bNewValue);
 
 	/** 
 	 * Return PhysicsAsset for this SkeletalMeshComponent
@@ -2212,7 +2215,7 @@ public:
 	 *
 	 * @return : PhysicsAsset that's used by this component
 	 */
-	ENGINE_API class UPhysicsAsset* GetPhysicsAsset() const;
+	UE_API class UPhysicsAsset* GetPhysicsAsset() const;
 
 private:
 	/**
@@ -2224,16 +2227,16 @@ private:
 	 * When bones are not resent in a leader mesh when using leader-pose, we call this to evaluate 
 	 * relative transforms.
 	 */
-	ENGINE_API bool GetMissingLeaderBoneRelativeTransform(int32 InBoneIndex, FMissingLeaderBoneCacheEntry& OutInfo) const;
+	UE_API bool GetMissingLeaderBoneRelativeTransform(int32 InBoneIndex, FMissingLeaderBoneCacheEntry& OutInfo) const;
 
 	// BEGIN ILODSyncComponent
-	ENGINE_API virtual int32 GetDesiredSyncLOD() const override;
-	ENGINE_API virtual int32 GetBestAvailableLOD() const override;
-	ENGINE_API virtual void SetForceStreamedLOD(int32 LODIndex) override;
-	ENGINE_API virtual void SetForceRenderedLOD(int32 LODIndex) override;
-	ENGINE_API virtual int32 GetNumSyncLODs() const override;
-	ENGINE_API virtual int32 GetForceStreamedLOD() const override;
-	ENGINE_API virtual int32 GetForceRenderedLOD() const override;
+	UE_API virtual int32 GetDesiredSyncLOD() const override;
+	UE_API virtual int32 GetBestAvailableLOD() const override;
+	UE_API virtual void SetForceStreamedLOD(int32 LODIndex) override;
+	UE_API virtual void SetForceRenderedLOD(int32 LODIndex) override;
+	UE_API virtual int32 GetNumSyncLODs() const override;
+	UE_API virtual int32 GetForceStreamedLOD() const override;
+	UE_API virtual int32 GetForceRenderedLOD() const override;
 	// END ILODSyncComponent
 
 	// Animation update rate control.
@@ -2248,16 +2251,16 @@ public:
 	virtual bool IsPlayingNetworkedRootMotionMontage() const { return false; }
 	virtual bool IsPlayingRootMotionFromEverything() const { return false; }
 
-	ENGINE_API bool ShouldUseUpdateRateOptimizations() const;
+	UE_API bool ShouldUseUpdateRateOptimizations() const;
 
 	/** Release any rendering resources owned by this component */
-	ENGINE_API void ReleaseResources();
+	UE_API void ReleaseResources();
 
 #if WITH_EDITOR
 	/** Helpers allowing us to cache feature level */
-	static ENGINE_API void BindWorldDelegates();
-	static ENGINE_API void HandlePostWorldCreation(UWorld* InWorld);
-	static ENGINE_API void HandleFeatureLevelChanged(ERHIFeatureLevel::Type InFeatureLevel, TWeakObjectPtr<UWorld> InWorld);
+	static UE_API void BindWorldDelegates();
+	static UE_API void HandlePostWorldCreation(UWorld* InWorld);
+	static UE_API void HandleFeatureLevelChanged(ERHIFeatureLevel::Type InFeatureLevel, TWeakObjectPtr<UWorld> InWorld);
 #endif
 
 	friend class FSkinnedMeshComponentHelper;
@@ -2270,20 +2273,20 @@ public:
 	//
 
 	/** Get the bones used by the physics asset (if any), as these have to be updated even if LODed out. */
-	static ENGINE_API void GetPhysicsRequiredBones(const USkinnedAsset* SkinnedAsset, const UPhysicsAsset* PhysicsAsset, TArray<FBoneIndexType>& OutRequiredBones);
+	static UE_API void GetPhysicsRequiredBones(const USkinnedAsset* SkinnedAsset, const UPhysicsAsset* PhysicsAsset, TArray<FBoneIndexType>& OutRequiredBones);
 
 	/**
 	 * Get the bones that are used by sockets.
 	 * @param OutRequiredBones - the bones used by sockets that are set as always animate
 	 * @param NeededBonesForFillComponentSpaceTransforms - the rest of bones used by sockets (that are not set to always animate)
 	 */ 
-	static ENGINE_API void GetSocketRequiredBones(const USkinnedAsset* SkinnedAsset, TArray<FBoneIndexType>& OutRequiredBones, TArray<FBoneIndexType>& NeededBonesForFillComponentSpaceTransforms);
+	static UE_API void GetSocketRequiredBones(const USkinnedAsset* SkinnedAsset, TArray<FBoneIndexType>& OutRequiredBones, TArray<FBoneIndexType>& NeededBonesForFillComponentSpaceTransforms);
 
 	/** 
 	 * Takes sorted array Base and then adds any elements from sorted array Insert which is missing from it, preserving order.
 	 * This assumes both arrays are sorted and contain unique bone indices.
 	 */
-	static ENGINE_API void MergeInBoneIndexArrays(TArray<FBoneIndexType>& BaseArray, const TArray<FBoneIndexType>& InsertArray);
+	static UE_API void MergeInBoneIndexArrays(TArray<FBoneIndexType>& BaseArray, const TArray<FBoneIndexType>& InsertArray);
 
 	/**
 	 * Override this function to add any additional required bones from followers to functions such as USkeletalMeshComponent::ComputeRequiredBones().
@@ -2372,4 +2375,6 @@ FVector3f GetTypedSkinnedVertexPosition(
 	const int32 VertIndex,
 	const TArray<FMatrix44f> & RefToLocals = TArray<FMatrix44f>()
 );
+
+#undef UE_API
 

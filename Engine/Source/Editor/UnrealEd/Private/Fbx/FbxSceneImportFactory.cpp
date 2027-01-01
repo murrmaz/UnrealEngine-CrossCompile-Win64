@@ -46,6 +46,7 @@
 #include "FileHelpers.h"
 #include "CineCameraComponent.h"
 #include "Rendering/SkeletalMeshModel.h"
+#include "SkinnedMeshComponentScopes.h"
 
 #include "AssetSelection.h"
 

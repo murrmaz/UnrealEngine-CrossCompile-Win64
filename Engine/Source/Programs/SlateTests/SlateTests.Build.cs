@@ -45,6 +45,7 @@ public class SlateTests : TestModuleRules
 				"CoreUObject",
 				"Slate",
 				"SlateCore",
+				"SlateNullRenderer",
 			});
 
 		if (Target.bBuildWithEditorOnlyData)

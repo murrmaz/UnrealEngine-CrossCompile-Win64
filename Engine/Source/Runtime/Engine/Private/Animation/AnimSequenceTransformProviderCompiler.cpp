@@ -16,6 +16,7 @@
 #include "DerivedDataRequestOwner.h"
 #include "AssetCompilingManager.h"
 #include "SkinnedAssetCompiler.h"
+#include "SkinnedAssetEngineFunctions.h"
 #include "AnimationRuntime.h"
 #include "AnimSequenceBoundsSweep.h"
 #include "Algo/NoneOf.h"
@@ -612,7 +613,7 @@ bool FAnimSequenceTransformProviderBuildAsyncCacheTask::ShouldWaitForCompilation
 {
 	if (IsValid(SkinnedAsset))
 	{
-		const USkeleton* Skeleton = SkinnedAsset->GetSkeleton();
+		const USkeleton* Skeleton = SkinnedAsset->GetPartial<FSkinnedAssetEngineFunctions>().GetSkeleton();
 		if (SkinnedAsset->HasAnyFlags(RF_NeedPostLoad) || SkinnedAsset->IsCompiling() || (Skeleton && Skeleton->HasAnyFlags(RF_NeedPostLoad)))
 		{
 			return true;
@@ -662,7 +663,7 @@ void FAnimSequenceTransformProviderBuildAsyncCacheTask::WaitForDependenciesAndBe
 
 		FSkinnedAssetCompilingManager::Get().FinishCompilation({ SkinnedAsset });
 
-		if (USkeleton* Skeleton = SkinnedAsset->GetSkeleton(); Skeleton && Skeleton->HasAnyFlags(RF_NeedPostLoad))
+		if (USkeleton* Skeleton = SkinnedAsset->GetPartial<FSkinnedAssetEngineFunctions>().GetSkeleton(); Skeleton && Skeleton->HasAnyFlags(RF_NeedPostLoad))
 		{
 			Skeleton->ConditionalPostLoad();
 		}
@@ -856,7 +857,7 @@ FIoHash UAnimSequenceTransformProviderData::CreateDerivedDataKeyHash(const ITarg
 		MirrorDataTable->ConditionalPostLoad();
 	}
 
-	if (USkeleton* Skeleton = SkinnedAsset ? SkinnedAsset->GetSkeleton() : nullptr; Skeleton && Skeleton->HasAnyFlags(RF_NeedPostLoad))
+	if (USkeleton* Skeleton = SkinnedAsset ? SkinnedAsset->GetPartial<FSkinnedAssetEngineFunctions>().GetSkeleton() : nullptr; Skeleton && Skeleton->HasAnyFlags(RF_NeedPostLoad))
 	{
 		Skeleton->ConditionalPostLoad();
 	}

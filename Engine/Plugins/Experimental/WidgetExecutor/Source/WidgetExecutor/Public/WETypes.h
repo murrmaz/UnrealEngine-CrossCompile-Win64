@@ -90,9 +90,9 @@ struct FWidgetExecutorPointerTarget
 	UPROPERTY(meta = (PythonReadWrite))
 	FName Ref;
 
-	/** Optional. Default the center. Where in Ref to act. Ignored when Ref is None. */
+	/** Optional. Default the center. Where in Ref to act, each axis from 0 to 1 across the widget. Ignored when Ref is None. */
 	UPROPERTY(meta = (PythonReadWrite))
-	FWidgetExecutorNormalizedPoint Position;
+	FWidgetExecutorNormalizedPoint NormalizedPosition;
 
 	/**
 	 * Optional. Default (0, 0). Desktop-space point in screen pixels, used when Ref is None. It must be on a window,
@@ -338,7 +338,7 @@ struct FWidgetExecutorDragRequest : public FWidgetExecutorPointerRequestBase
 
 	/**
 	 * Optional. Default unset, which drags Start itself by MoveBy and Waypoints (eg: a splitter or slider). Where to
-	 * drop, eg: Position.Y = 0.1 against the top edge of a widget.
+	 * drop, eg: NormalizedPosition.Y = 0.1 against the top edge of a widget.
 	 */
 	UPROPERTY(meta = (PythonReadWrite))
 	FWidgetExecutorPointerTarget End;
@@ -392,7 +392,10 @@ struct FWidgetExecutorTypeRequest
 {
 	GENERATED_BODY()
 
-	/** Required. Widget to type into, focused first unless it or a descendant already has the user's focus. */
+	/**
+	 * Required. Widget to type into, focused first unless it or a descendant already has the user's focus. Refused when
+	 * the widget does not take focus or is behind an open modal window.
+	 */
 	UPROPERTY(meta = (PythonReadWrite))
 	FName Ref;
 
@@ -412,9 +415,59 @@ struct FWidgetExecutorTypeRequest
 	int32 UserIndex = 0;
 };
 
+/** What every request that sends a key or an axis shares: who receives it. */
+USTRUCT(meta = (PythonType))
+struct FWidgetExecutorKeyRequestBase
+{
+	GENERATED_BODY()
+
+	/**
+	 * Optional. Default None, which sends to whatever has the user's focus. Widget to focus first, so that it receives
+	 * the input. Focus already inside it stays where it is. Refused when the widget does not take focus or is behind an
+	 * open modal window. With None, input other than a gamepad's is refused when the focus is behind one, except KeyUp's.
+	 */
+	UPROPERTY(meta = (PythonReadWrite))
+	FName Ref;
+
+	/**
+	 * Optional. Default -1, which picks the keyboard's user, or for a gamepad key or an axis the default controller's.
+	 * Slate user to send to. An explicit index must name an existing user.
+	 */
+	UPROPERTY(meta = (PythonReadWrite))
+	int32 UserIndex = -1;
+};
+
+/** Auto-repeats of a key that stays down, as a keyboard sends them: none to a focus left behind a modal window that opens meanwhile. */
+USTRUCT(meta = (PythonType))
+struct FWidgetExecutorRepeatOptions
+{
+	GENERATED_BODY()
+
+	/**
+	 * Optional. Default 0, at most 1000. Repeats sent right after the press, without waiting (eg: 4 moves a list
+	 * selection five rows with Down).
+	 */
+	UPROPERTY(meta = (PythonReadWrite))
+	int32 Count = 0;
+
+	/**
+	 * Optional. Default 0, which sends none. Seconds between the repeats sent while the key is held, 0.01 to 60 (a
+	 * keyboard repeats every 0.033 or so). Needs a hold longer than DelaySeconds.
+	 */
+	UPROPERTY(meta = (PythonReadWrite))
+	double IntervalSeconds = 0.0;
+
+	/**
+	 * Optional. Default 0.5, at most 60. Seconds the key is held before the first of the repeats IntervalSeconds
+	 * spaces, as a keyboard waits. Ignored when IntervalSeconds is 0.
+	 */
+	UPROPERTY(meta = (PythonReadWrite))
+	double DelaySeconds = 0.5;
+};
+
 /** Inputs to PressKey. */
 USTRUCT(meta = (PythonType))
-struct FWidgetExecutorPressKeyRequest
+struct FWidgetExecutorPressKeyRequest : public FWidgetExecutorKeyRequestBase
 {
 	GENERATED_BODY()
 
@@ -426,55 +479,35 @@ struct FWidgetExecutorPressKeyRequest
 	FString Key;
 
 	/**
-	 * Optional. Default None, which sends to whatever has the user's focus. Widget to focus first, so that it receives
-	 * the key. Focus already inside it stays where it is. Refused when the widget does not take focus.
-	 */
-	UPROPERTY(meta = (PythonReadWrite))
-	FName Ref;
-
-	/**
-	 * Optional. Default -1, which picks the keyboard's user, or for a gamepad key the default controller's. Slate user
-	 * to send to. An explicit index must name an existing user.
-	 */
-	UPROPERTY(meta = (PythonReadWrite))
-	int32 UserIndex = -1;
-
-	/**
 	 * Optional. Default 0, at most 60. Seconds to hold the key between the press and the release. 0 releases it on
 	 * the frame after the press.
 	 */
 	UPROPERTY(meta = (PythonReadWrite))
 	double DurationSeconds = 0.0;
 
-	/**
-	 * Optional. Default 0, at most 1000. Auto-repeat presses sent right after the press, as a keyboard sends while a
-	 * key stays down (eg: 4 moves a list selection five rows with Down). Holding for DurationSeconds sends none.
-	 */
+	/** Optional. Default none. Auto-repeats sent while the key is down. */
 	UPROPERTY(meta = (PythonReadWrite))
-	int32 RepeatCount = 0;
+	FWidgetExecutorRepeatOptions Repeat;
 };
 
 /** Inputs to KeyDown and KeyUp. */
 USTRUCT(meta = (PythonType))
-struct FWidgetExecutorKeyRequest
+struct FWidgetExecutorKeyRequest : public FWidgetExecutorKeyRequestBase
 {
 	GENERATED_BODY()
 
 	/**
 	 * Required. Key name with optional modifier prefixes, as for PressKey. KeyUp must name a key that is held, by
-	 * KeyDown or by a PressKey still running, and is refused otherwise.
+	 * KeyDown or by a PressKey still running, and is refused otherwise. To release a key held since before a modal window
+	 * opened, call KeyUp without Ref.
 	 */
 	UPROPERTY(meta = (PythonReadWrite))
 	FString Key;
-
-	/** Optional. Default -1, which picks the keyboard's user, or for a gamepad key the default controller's. Slate user to send to. */
-	UPROPERTY(meta = (PythonReadWrite))
-	int32 UserIndex = -1;
 };
 
 /** Inputs to AnalogInput. */
 USTRUCT(meta = (PythonType))
-struct FWidgetExecutorAnalogInputRequest
+struct FWidgetExecutorAnalogInputRequest : public FWidgetExecutorKeyRequestBase
 {
 	GENERATED_BODY()
 
@@ -485,18 +518,6 @@ struct FWidgetExecutorAnalogInputRequest
 	/** Optional. Default 0. Axis value, sent unclamped. Hardware reports sticks in -1..1 and triggers in 0..1. */
 	UPROPERTY(meta = (PythonReadWrite))
 	float Value = 0.0f;
-
-	/**
-	 * Optional. Default None, which sends to whatever has the user's focus. Widget to focus first, so that it receives
-	 * the axis. Focus already inside it stays where it is. Refused when the widget does not take focus. The first value
-	 * is then sent on the next frame.
-	 */
-	UPROPERTY(meta = (PythonReadWrite))
-	FName Ref;
-
-	/** Optional. Default -1, which picks the default controller's user. Slate user to send to. An explicit index must name an existing user. */
-	UPROPERTY(meta = (PythonReadWrite))
-	int32 UserIndex = -1;
 
 	/**
 	 * Optional. Default 0.25, at most 60. Seconds to hold Value, resent every frame as a held stick is, before sending
@@ -796,13 +817,43 @@ struct FWidgetExecutorFocusRequest
 {
 	GENERATED_BODY()
 
-	/** Required. Widget to focus. */
+	/**
+	 * Required. The widget to focus: the one Target.Ref names, or the one under Target.ScreenPosition when no widget
+	 * is named. Target.NormalizedPosition is not used, since focus goes to a widget and not to a point in it. Refused
+	 * when the widget is not shown in an open window or is behind an open modal window.
+	 */
 	UPROPERTY(meta = (PythonReadWrite))
-	FName Ref;
+	FWidgetExecutorPointerTarget Target;
 
-	/** Optional. Default 0, the keyboard and mouse user. Slate user to give focus to, which must exist. */
+	/**
+	 * Optional. Default true: when the target does not take focus, the nearest widget above it that does is focused
+	 * instead (eg: the game viewport under a point of a HUD image). When false, such a target is refused, as is one
+	 * with no such widget below its window.
+	 */
+	UPROPERTY(meta = (PythonReadWrite))
+	bool bFocusNearestAncestor = true;
+
+	/**
+	 * Optional. Default 0, the keyboard and mouse user. Slate user to give focus to, which must exist. In split screen,
+	 * a point on a widget of another player is refused, except in the editor, where every player's widgets take input
+	 * from every user.
+	 */
 	UPROPERTY(meta = (PythonReadWrite))
 	int32 UserIndex = 0;
+};
+
+/** Outcome of Focus. */
+USTRUCT(meta = (PythonType))
+struct FWidgetExecutorFocusResponse : public FWidgetExecutorResponseBase
+{
+	GENERATED_BODY()
+
+	/**
+	 * The widget with the user's focus once the call ends: the target, a child it hands focus to (eg: the text field of
+	 * a spin box), or a widget above it when it takes no focus.
+	 */
+	UPROPERTY(meta = (PythonReadOnly))
+	FWidgetExecutorInputRecipient FocusedWidget;
 };
 
 /** Inputs to SelectOption. */
@@ -849,11 +900,11 @@ struct FWidgetExecutorHitTestRequest
 	UPROPERTY(meta = (PythonReadWrite))
 	FName Ref;
 
-	/** Optional. Default the center. Point to test when Grid is 1. Ignored otherwise. */
+	/** Optional. Default the center. Point to test when Grid is 1, each axis from 0 to 1 across the widget. Ignored otherwise. */
 	UPROPERTY(meta = (PythonReadWrite))
-	FWidgetExecutorNormalizedPoint Position;
+	FWidgetExecutorNormalizedPoint NormalizedPosition;
 
-	/** Optional. Default 1, clamped to 1..16. Sample an N x N lattice across the widget instead of Position. */
+	/** Optional. Default 1, clamped to 1..16. Sample an N x N lattice across the widget instead of NormalizedPosition. */
 	UPROPERTY(meta = (PythonReadWrite))
 	int32 Grid = 1;
 };

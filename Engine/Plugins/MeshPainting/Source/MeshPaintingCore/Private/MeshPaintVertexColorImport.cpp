@@ -16,6 +16,8 @@
 #include "Rendering/SkeletalMeshLODModel.h"
 #include "Rendering/SkeletalMeshModel.h"
 #include "Rendering/SkeletalMeshRenderData.h"
+#include "SkeletalMeshEngineData.h"
+#include "SkinnedMeshComponentScopes.h"
 #include "StaticMeshComponentLODInfo.h"
 #include "StaticMeshResources.h"
 
@@ -186,12 +188,13 @@ namespace UE::MeshPaintingCore
 		}
 
 		//Make sure we change the import data so the re-import do not replace the new data
-		if (SkeletalMesh->GetAssetImportData() == nullptr)
+		FSkeletalMeshEngineData& MeshEngineData = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
+		if (MeshEngineData.GetAssetImportData() == nullptr)
 		{
 			return;
 		}
 
-		UFbxSkeletalMeshImportData* ImportData = Cast<UFbxSkeletalMeshImportData>(SkeletalMesh->GetAssetImportData());
+		UFbxSkeletalMeshImportData* ImportData = Cast<UFbxSkeletalMeshImportData>(MeshEngineData.GetAssetImportData());
 		if (ImportData && ImportData->VertexColorImportOption != EVertexColorImportOption::Ignore)
 		{
 			ImportData->SetFlags(RF_Transactional);
@@ -199,7 +202,7 @@ namespace UE::MeshPaintingCore
 			ImportData->VertexColorImportOption = EVertexColorImportOption::Ignore;
 		}
 
-		UInterchangeAssetImportData* InterchangeAssetImportData = Cast<UInterchangeAssetImportData>(SkeletalMesh->GetAssetImportData());
+		UInterchangeAssetImportData* InterchangeAssetImportData = Cast<UInterchangeAssetImportData>(MeshEngineData.GetAssetImportData());
 		if (InterchangeAssetImportData == nullptr)
 		{
 			return;

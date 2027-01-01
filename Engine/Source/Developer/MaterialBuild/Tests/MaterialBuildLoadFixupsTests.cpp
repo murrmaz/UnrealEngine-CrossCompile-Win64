@@ -11,6 +11,7 @@
 #include "Materials/IMaterialBuildEngineHost.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialBuildLoadFixups.h"
+#include "Materials/MaterialEditorBuildData.h"
 #include "Materials/MaterialEditorOnlyData.h"
 #include "Materials/MaterialExpressionBreakMaterialAttributes.h"
 #include "Materials/MaterialExpressionConstant.h"
@@ -97,7 +98,7 @@ TEST_CASE("MaterialBuild::LoadFixups::RefractionThroughFunctionCall", "[Material
 	EditorOnly->MaterialAttributes.Expression = Call;   // a call without a loaded function has no outputs to Connect to
 	REQUIRE(Function->GetExpressions().Num() == 2);
 	int32 NumVisited = 0;
-	UE::MaterialBuild::ForEachExpressionInMaterialAndFunctionCalls(*Material, [&NumVisited](UMaterialExpression*) { ++NumVisited; return true; });
+	Material->GetPartial<FMaterialBuildData>().ForEachExpressionInMaterialAndFunctions([&NumVisited](UMaterialExpression*) { ++NumVisited; return true; });
 	CHECK(NumVisited == 3);
 	CHECK(GetEngineHost().IsRefractionPinPluggedIn(*Material));
 }

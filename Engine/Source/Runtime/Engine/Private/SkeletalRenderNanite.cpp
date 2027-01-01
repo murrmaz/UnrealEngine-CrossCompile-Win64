@@ -22,6 +22,7 @@
 #include "SkinningCacheEligibility.h"
 #include "ClothingAssetBase.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "Async/ParallelFor.h"
 #include "ComponentRecreateRenderStateContext.h"
 #include <algorithm>
@@ -977,7 +978,7 @@ void FSkeletalMeshObjectNanite::InitNaniteCloth(const FSkinnedMeshSceneProxyDesc
 		return;
 	}
 
-	const TArray<UClothingAssetBase*>& ClothingAssets = SkeletalMesh->GetMeshClothingAssets();
+	const TArray<UClothingAssetBase*>& ClothingAssets = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetMeshClothingAssets();
 	const TArray<FSkelMeshRenderSection>& Sections = SkeletalMeshRenderData->LODRenderData[0].RenderSections;
 	const int32 NumAssets = FMath::Min(ClothingAssets.Num(), MaxClothAssets);
 

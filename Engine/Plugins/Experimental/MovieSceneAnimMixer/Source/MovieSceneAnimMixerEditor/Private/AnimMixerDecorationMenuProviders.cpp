@@ -15,6 +15,7 @@
 #include "MovieSceneAnimMixerMaskSection.h"
 #include "ScopedTransaction.h"
 #include "SequencerSettings.h"
+#include "SkeletalMeshEngineData.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Decorations/MovieSceneDecorationContainer.h"
 #include "Engine/SkeletalMesh.h"
@@ -24,6 +25,7 @@
 #include "Framework/MultiBox/MultiBoxBuilder.h"
 #include "GameFramework/Actor.h"
 #include "UAF/BlendMask/UAFBlendMask.h"
+#include "UObject/UObjectIterator.h"
 
 #define LOCTEXT_NAMESPACE "AnimmixerDecorationMenuProviders"
 
@@ -69,7 +71,7 @@ const USkeleton* FMaskDecorationMenuProvider::FindSkeletonForObject(const TObjec
 		SkeletalMesh = Cast<USkeletalMeshComponent>(Object);
 	}
 
-	return SkeletalMesh && SkeletalMesh->GetSkeletalMeshAsset() ? SkeletalMesh->GetSkeletalMeshAsset()->GetSkeleton() : nullptr;
+	return SkeletalMesh && SkeletalMesh->GetSkeletalMeshAsset() ? SkeletalMesh->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr;
 }
 
 void FMaskDecorationMenuProvider::OnCreateNewBlendMask(UMovieSceneDecorationContainerObject* DecorationContainer, TWeakPtr<ISequencer> WeakSequencer)

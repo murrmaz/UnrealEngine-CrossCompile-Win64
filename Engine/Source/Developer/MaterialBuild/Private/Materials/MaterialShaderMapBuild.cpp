@@ -111,7 +111,11 @@ int32 GetMaxNumParameterCollectionsPerMaterial(EShaderPlatform ShaderPlatform)
 
 // MIR translator DDC versioning: an MIR-specific cache invalidation lever, independent of MaterialTranslationDDCVersion.
 // When MIR is no longer experimental, promote this to FDevSystemGuids::MaterialIRTranslationDDCVersion for branch-overridable versioning.
-const FGuid GMaterialIRTranslationDDCVersion(0x9BF9651E, 0x67154179, 0x9B3B2DBA, 0x300D7FBA);
+const FGuid GMaterialIRTranslationDDCVersion(0xA6440DAE, 0x2B304B5F, 0x9DBF070E, 0xAC210176);
+
+// Covers how MIR translates the neural network expressions. It is keyed only for materials used with neural networks, so
+// changing it leaves the shader maps of all other materials valid.
+const FGuid GMaterialIRNeuralNetworkTranslationVersion(0x09FFDD6B, 0x9F934021, 0x84AEF90B, 0xC65BCD82);
 
 static const FGuid& GetMaterialShaderMapDDCGuid()
 {
@@ -470,6 +474,13 @@ void RecordOrEmitMaterialShaderMapKey(FMaterialKeyGeneratorContext& Context,
 		if (ShaderMapId.bUsingNewHLSLGenerator)
 		{
 			AppendMaterialIRTranslationVersion(KeyGen);
+
+			if (ShaderParameters.bIsUsedWithNeuralNetworks)
+			{
+				KeyGen.AppendDebugText(TEXTVIEW("_MIRNeuralVer_"));
+				KeyGen.Append(GMaterialIRNeuralNetworkTranslationVersion);
+				KeyGen.AppendSeparator();
+			}
 
 			// Loop iterations are validated against this setting, so whether a translation succeeds depends on it.
 			KeyGen.AppendDebugText(TEXTVIEW("_MaxLoopIterations_"));

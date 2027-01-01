@@ -3419,7 +3419,7 @@ void UE::Cook::FShaderCooker::SaveShaderLibrary(const ITargetPlatform* TargetPla
 	}
 }
 
-void UE::Cook::FShaderCooker::ShutdownShaderLibraryCookerAndCompilers(const FString& ProjectShaderLibraryName)
+void UE::Cook::FShaderCooker::ShutdownShaderLibraryCooker(const FString& ProjectShaderLibraryName)
 {
 	FShaderLibraryCooker::EndCookingLibrary(ProjectShaderLibraryName);
 	FShaderLibraryCooker::Shutdown();
@@ -3427,6 +3427,11 @@ void UE::Cook::FShaderCooker::ShutdownShaderLibraryCookerAndCompilers(const FStr
 	{
 		ShaderLibraryArtifact->ResetZenShaderCookState(false /* bZenShaderOutput */);
 	}
+}
+
+void UE::Cook::FShaderCooker::ShutdownShaderLibraryCookerAndCompilers(const FString& ProjectShaderLibraryName)
+{
+	ShutdownShaderLibraryCooker(ProjectShaderLibraryName);
 
 	TConstArrayView<const ITargetPlatform*> SessionPlatforms = FCookInternalsAccess::GetPlatformManager(Cooker).GetSessionPlatforms();
 	const FString MetadataDirectory = FCookInternalsAccess::GetMetadataDirectory(Cooker);
@@ -3602,6 +3607,12 @@ void FShaderCooker::OnEndCookShutdown()
 
 void FShaderCooker::OnShutdownCookByTheBook()
 {
+	// A cancelled cook doesn't get OnEndCookShutdown. The collection reads through the artifact reader of this cook, so it must not
+	// outlive the cook.
+	if (FShaderLibraryCooker::IsShaderLibraryEnabled())
+	{
+		ShutdownShaderLibraryCooker(GetProjectShaderLibraryName());
+	}
 	if (IsMaterialShaderCompilationDisabled())
 	{
 		GetShaderCookHost().SkipShaderCompilation(false);

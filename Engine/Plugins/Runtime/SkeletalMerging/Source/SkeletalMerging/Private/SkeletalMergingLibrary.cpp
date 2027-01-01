@@ -6,7 +6,9 @@
 #include "Engine/SkeletalMesh.h"
 #include "Algo/Accumulate.h"
 #include "Animation/BlendProfile.h"
+#include "Animation/Skeleton.h"
 #include "Modules/ModuleManager.h"
+#include "SkeletalMeshEngineData.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(SkeletalMergingLibrary)
 
@@ -371,7 +373,7 @@ void USkeletalMergingLibrary::AddCurveNames(USkeleton* InSkeleton, const TMap<FN
 			SkeletonCurveMetaData = *CurveMetaDataPair.Value;
 			for (FBoneReference& BoneReference : SkeletonCurveMetaData.LinkedBones)
 			{
-				BoneReference.Initialize(InSkeleton);
+				USkeleton::InitializeBoneReference(BoneReference, InSkeleton);
 			}
 		}
 	}
@@ -438,13 +440,14 @@ USkeletalMesh* USkeletalMergingLibrary::MergeMeshes(const FSkeletalMeshMergePara
 	
 	bool bRunDuplicateCheck = false;
 	USkeletalMesh* BaseMesh = NewObject<USkeletalMesh>();
-	
+	FSkeletalMeshEngineData& MeshEngineData = BaseMesh->GetPartial<FSkeletalMeshEngineData>();
+
 	if (Params.Skeleton && Params.bSkeletonBefore)
 	{
-		BaseMesh->SetSkeleton(Params.Skeleton);
+		MeshEngineData.SetSkeleton(Params.Skeleton);
 		bRunDuplicateCheck = true;
 
-		for (USkeletalMeshSocket* Socket : BaseMesh->GetMeshOnlySocketList())
+		for (USkeletalMeshSocket* Socket : MeshEngineData.GetMeshOnlySocketList())
 		{
 			if (Socket)
 			{
@@ -452,7 +455,7 @@ USkeletalMesh* USkeletalMergingLibrary::MergeMeshes(const FSkeletalMeshMergePara
 			}
 		}
 
-		for (USkeletalMeshSocket* Socket : BaseMesh->GetSkeleton()->Sockets)
+		for (USkeletalMeshSocket* Socket : MeshEngineData.GetSkeleton()->Sockets)
 		{
 			if (Socket)
 			{
@@ -472,7 +475,7 @@ USkeletalMesh* USkeletalMergingLibrary::MergeMeshes(const FSkeletalMeshMergePara
 
 	if (Params.Skeleton && !Params.bSkeletonBefore)
 	{
-		BaseMesh->SetSkeleton(Params.Skeleton);
+		MeshEngineData.SetSkeleton(Params.Skeleton);
 	}
 
 	if (bRunDuplicateCheck)
@@ -480,7 +483,7 @@ USkeletalMesh* USkeletalMergingLibrary::MergeMeshes(const FSkeletalMeshMergePara
 		TArray<FName> SkelMeshSockets;
 		TArray<FName> SkelSockets;
 
-		for (USkeletalMeshSocket* Socket : BaseMesh->GetMeshOnlySocketList())
+		for (USkeletalMeshSocket* Socket : MeshEngineData.GetMeshOnlySocketList())
 		{
 			if (Socket)
 			{
@@ -489,7 +492,7 @@ USkeletalMesh* USkeletalMergingLibrary::MergeMeshes(const FSkeletalMeshMergePara
 			}
 		}
 
-		for (USkeletalMeshSocket* Socket : BaseMesh->GetSkeleton()->Sockets)
+		for (USkeletalMeshSocket* Socket : MeshEngineData.GetSkeleton()->Sockets)
 		{
 			if (Socket)
 			{

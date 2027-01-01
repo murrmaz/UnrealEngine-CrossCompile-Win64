@@ -4,6 +4,7 @@
 #include "FastGeoSkinnedMeshComponent.h"
 #include "ContentStreaming.h"
 #include "Engine/MaterialOverlayHelper.h"
+#include "Engine/World.h"
 #include "FastGeoHLOD.h"
 #include "FastGeoLog.h"
 #include "HAL/LowLevelMemStats.h"

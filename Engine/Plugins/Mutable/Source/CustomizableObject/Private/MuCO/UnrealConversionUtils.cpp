@@ -26,8 +26,10 @@
 #include "Engine/TextureStreamingTypes.h"
 #include "UObject/StrongObjectPtr.h"
 #include "GPUSkinVertexFactory.h"
+#include "SkeletalMeshEngineData.h"
 #include "SkinnedAssetCompiler.h"
 #include "Rendering/SkeletalMeshRenderData.h"
+#include "Rendering/SkeletalMeshRenderDataInputs.h"
 #include "Rendering/MorphTargetVertexCodec.h"
 #include "PhysicsEngine/PhysicsAsset.h"
 #include "PhysicsEngine/SkeletalBodySetup.h"
@@ -721,7 +723,8 @@ namespace UnrealConversionUtils
 		}
 	
 		const FSkelMeshRenderSection& Section = Context->OriginalLOD->RenderSections[SectionIndex];
-		
+		FSkeletalMeshEngineData& MeshEngineData = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
+
 		const bool bIgnoreSkinning = EnumHasAnyFlags(ConversionFlags, EMutableMeshConversionFlags::IgnoreSkinning);
 		const bool bIgnorePhysics = bIgnoreSkinning || EnumHasAnyFlags(ConversionFlags, EMutableMeshConversionFlags::IgnorePhysics);
 		const bool bIgnoreMorphs = EnumHasAnyFlags(ConversionFlags, EMutableMeshConversionFlags::IgnoreMorphs);
@@ -732,7 +735,7 @@ namespace UnrealConversionUtils
 		if (!bIgnoreSkinning)
 		{
 			MUTABLE_CPUPROFILER_SCOPE(MeshConversion_Skeleton)
-			USkeleton* Skeleton = SkeletalMesh->GetSkeleton();
+			USkeleton* Skeleton = MeshEngineData.GetSkeleton();
 			if (!Skeleton)
 			{
 				ensure(false);
@@ -833,9 +836,9 @@ namespace UnrealConversionUtils
 
 		if (!bIgnoreSkinning)
 		{
-			for (int32 SocketIndex = 0; SocketIndex < SkeletalMesh->NumSockets(); ++SocketIndex)
+			for (int32 SocketIndex = 0; SocketIndex < MeshEngineData.NumSockets(); ++SocketIndex)
 			{
-				const USkeletalMeshSocket* Socket = SkeletalMesh->GetSocketByIndex(SocketIndex);
+				const USkeletalMeshSocket* Socket = MeshEngineData.GetSocketByIndex(SocketIndex);
 				check(Socket);
 
 				FMeshSocket MutableSocket;
@@ -851,7 +854,7 @@ namespace UnrealConversionUtils
 		}
 
 		// Physics
-		TObjectPtr<UPhysicsAsset> PhysicsAsset = SkeletalMesh->GetPhysicsAsset();
+		TObjectPtr<UPhysicsAsset> PhysicsAsset = MeshEngineData.GetPhysicsAsset();
 		if (!bIgnorePhysics && PhysicsAsset && OutResult->GetSkeleton())
 		{
 			TManagedPtr<FPhysicsBody> PhysicsBody = UnrealConversionUtils::CreatePhysicsBodyForMesh(*PhysicsAsset, *OutResult);
@@ -1195,7 +1198,7 @@ namespace UnrealConversionUtils
 
 				const bool bHasClothData = SectionClothIndexMappings.IsValidIndex(SectionIndex);
 				
-				UClothingAssetBase* ClothingAsset = SkeletalMesh->GetClothingAsset(Section.ClothingData.AssetGuid);
+				UClothingAssetBase* ClothingAsset = MeshEngineData.GetClothingAsset(Section.ClothingData.AssetGuid);
 				if (bHasClothData && ClothingAsset)
 				{
 					OutResult->ClothSections[0].ClothingAsset = UE::Tasks::MakeCompletedTask<TStrongObjectPtr<UClothingAssetBase>>(TStrongObjectPtr<UClothingAssetBase>(ClothingAsset));
@@ -1320,10 +1323,8 @@ namespace UnrealConversionUtils
 
 							FMemoryReaderView Ar(TArrayView<uint8>(BulkData, IORequest->GetSize()), true);
 
-							constexpr uint8 DummyStripFlags = 0;
-							const bool bForceKeepCPUResources = false;
 							const bool bNeedsCPUAccess = false;
-							Context->StreamedLOD.SerializeStreamedData(Ar, SkeletalMesh, LODIndex, DummyStripFlags, bNeedsCPUAccess, bForceKeepCPUResources);
+							UE::SkeletalMeshRenderData::SerializeStreamedLOD(Context->StreamedLOD, Ar, *SkeletalMesh, LODIndex, bNeedsCPUAccess);
 
 							if (!Ar.IsError() && !Ar.IsCriticalError())
 							{
@@ -1529,8 +1530,9 @@ namespace UnrealConversionUtils
 			
 			// Post process animation blueprint
 			{
+				FSkeletalMeshEngineData& MeshEngineData = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
 				TManagedPtr<const UE::Mutable::Private::FAnimClass> PostProcessAnimClass;
-				if (UClass* PostProcessAnimBlueprint = SkeletalMesh->GetPostProcessAnimBlueprint())
+				if (UClass* PostProcessAnimBlueprint = MeshEngineData.GetPostProcessAnimBlueprint())
 				{
 					TManagedPtr<UE::Mutable::Private::FAnimClass> PassthroughPostProcessAnimClass = MakeManaged<UE::Mutable::Private::FAnimClass>();
 					PassthroughPostProcessAnimClass->PassthroughObject = UE::Tasks::MakeCompletedTask<TStrongObjectPtr<UClass>>(TStrongObjectPtr<UClass>(PostProcessAnimBlueprint));
@@ -1538,7 +1540,7 @@ namespace UnrealConversionUtils
 				}
 
 				Result->PostProcessAnimClass.Set<TManagedPtr<const UE::Mutable::Private::FAnimClass>>(PostProcessAnimClass);
-				Result->PostProcessAnimLODThreshold = SkeletalMesh->GetPostProcessAnimGraphLODThreshold();
+				Result->PostProcessAnimLODThreshold = MeshEngineData.GetPostProcessAnimGraphLODThreshold();
 			}
 
 			Result->LODs.SetNum(LODEnd);

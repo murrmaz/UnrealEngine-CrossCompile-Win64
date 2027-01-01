@@ -92,7 +92,8 @@ public:
 
 	virtual void StartupModule() override
 	{
-		// Register any modular features here
+		// Meshes build on many threads, so the string is complete before any of them can ask for it.
+		VersionString = MakeVersionString();
 	}
 
 	virtual void ShutdownModule() override
@@ -100,7 +101,7 @@ public:
 		// Unregister any modular features here
 	}
 
-	virtual const FString& GetVersionString() const override;
+	virtual const FString& GetVersionString() const override { return VersionString; }
 
 	virtual FAssemblyPartResourceRef BuildAssemblyPart(
 		FInputMeshData& InputMeshData,
@@ -135,6 +136,11 @@ private:
 		FInputAssemblyData* InputAssemblyData,
 		FNaniteMeshDataStats* OutStats = nullptr);
 
+	static FString MakeVersionString();
+
+	/** The Nanite part of derived data keys. It has the values of console variables and project settings from when the module loaded. */
+	FString VersionString;
+
 public:
 	virtual bool BuildMaterialIndices(
 		const FMeshDataSectionArray& SectionArray,
@@ -143,69 +149,64 @@ public:
 		const FString& DebugName = FString()) override;
 };
 
-const FString& FBuilderModule::GetVersionString() const
+FString FBuilderModule::MakeVersionString()
 {
-	static FString VersionString;
+	const bool bVoxelsSupported = NaniteVoxelsSupported();
+	const bool bCurvesSupported = NaniteCurvesSupported();
+	const bool bAssembliesSupported = NaniteAssembliesSupported();
+	FString Version = FString::Printf(TEXT("%s_CONSTRAINED%s%s%s%s"), *FDevSystemGuids::GetSystemGuid(FDevSystemGuids::Get().NANITE_DERIVEDDATA_VER).ToString(EGuidFormats::DigitsWithHyphens),
+									NANITE_USE_UNCOMPRESSED_VERTEX_DATA ? TEXT("_UNCOMPRESSED") : TEXT(""),
+									bVoxelsSupported ? TEXT("_VOXEL2") : TEXT(""),
+									bCurvesSupported ? TEXT("_CURVE") : TEXT(""),
+									bAssembliesSupported ? TEXT("_ASSEMBLIES5") : TEXT(""));
 
-	if (VersionString.IsEmpty())
+	Version.Appendf(TEXT("_METIS_%d_%d_%d"), METIS_VER_MAJOR, METIS_VER_MINOR, METIS_VER_SUBMINOR);
+
+	Version.Appendf( TEXT("%i"), CVarFallbackThreshold.GetValueOnAnyThread() );
+	if (bVoxelsSupported)
 	{
-		const bool bVoxelsSupported = NaniteVoxelsSupported();
-		const bool bCurvesSupported = NaniteCurvesSupported();
-		const bool bAssembliesSupported = NaniteAssembliesSupported();
-		VersionString = FString::Printf(TEXT("%s_CONSTRAINED%s%s%s%s"), *FDevSystemGuids::GetSystemGuid(FDevSystemGuids::Get().NANITE_DERIVEDDATA_VER).ToString(EGuidFormats::DigitsWithHyphens),
-										NANITE_USE_UNCOMPRESSED_VERTEX_DATA ? TEXT("_UNCOMPRESSED") : TEXT(""),
-										bVoxelsSupported ? TEXT("_VOXEL2") : TEXT(""),
-										bCurvesSupported ? TEXT("_CURVE") : TEXT(""),
-										bAssembliesSupported ? TEXT("_ASSEMBLIES5") : TEXT(""));
-
-		VersionString.Appendf(TEXT("_METIS_%d_%d_%d"), METIS_VER_MAJOR, METIS_VER_MINOR, METIS_VER_SUBMINOR);
-
-		VersionString.Appendf( TEXT("%i"), CVarFallbackThreshold.GetValueOnAnyThread() );
-		if (bVoxelsSupported)
-		{
-			VersionString.Appendf( TEXT("_VOXELBONES%d"), NANITE_MAX_VOXEL_ANIMATION_BONE_INFLUENCES );
-		}
-
-		const float AutoRelativeError = CVarFallbackTargetAutoRelativeError.GetValueOnAnyThread();
-		if (AutoRelativeError != GFallbackDefaultAutoRelativeError)
-		{
-			VersionString.Appendf(TEXT("_FRE%.3f"), AutoRelativeError);
-		}
-
-		const float RayTracingProxyAutoRelativeError = CVarRayTracingProxyFallbackTargetAutoRelativeError.GetValueOnAnyThread();
-		if (RayTracingProxyAutoRelativeError != GRayTracingProxyDefaultAutoRelativeError)
-		{
-			VersionString.Appendf(TEXT("_RRE%.3f"), RayTracingProxyAutoRelativeError);
-		}
-
-		const int32 VertexDegreeCutoff = CVarVertexDegreeCutoff.GetValueOnAnyThread();
-		if (VertexDegreeCutoff > 0)
-		{
-			VersionString.Appendf(TEXT("_VDC%d"), VertexDegreeCutoff);
-		}
-
-		// TODO: If you're bumping the Nanite version, please uncomment this and remove its equivalent found in
-		// BuildStaticMeshDerivedDataKeySuffix
-		//static const auto CVarAdaptiveTessellationMode = IConsoleManager::Get().FindTConsoleVariableDataInt(TEXT("r.Nanite.AdaptiveTessellation.Mode"));
-		//static const int32 AdaptiveTessellationMode = CVarAdaptiveTessellationMode ? CVarAdaptiveTessellationMode->GetValueOnAnyThread() : 0;
-		//if (AdaptiveTessellationMode != 0)
-		//{			
-		//	VersionString.Appendf(TEXT("_AT%d"), AdaptiveTessellationMode);
-		//}		
-
-	#if NANITE_STRIP_DATA
-		VersionString.Append(TEXT("_STRIP"));
-	#endif
-
-	#if PLATFORM_CPU_ARM_FAMILY
-		// Separate out arm keys as x64 and arm64 clang do not generate the same data for a given
-		// input. Add the arm specifically so that a) we avoid rebuilding the current DDC and
-		// b) we can remove it once we get arm64 to be consistent.
-		VersionString.Append(TEXT("_arm64"));
-	#endif
+		Version.Appendf( TEXT("_VOXELBONES%d"), NANITE_MAX_VOXEL_ANIMATION_BONE_INFLUENCES );
 	}
 
-	return VersionString;
+	const float AutoRelativeError = CVarFallbackTargetAutoRelativeError.GetValueOnAnyThread();
+	if (AutoRelativeError != GFallbackDefaultAutoRelativeError)
+	{
+		Version.Appendf(TEXT("_FRE%.3f"), AutoRelativeError);
+	}
+
+	const float RayTracingProxyAutoRelativeError = CVarRayTracingProxyFallbackTargetAutoRelativeError.GetValueOnAnyThread();
+	if (RayTracingProxyAutoRelativeError != GRayTracingProxyDefaultAutoRelativeError)
+	{
+		Version.Appendf(TEXT("_RRE%.3f"), RayTracingProxyAutoRelativeError);
+	}
+
+	const int32 VertexDegreeCutoff = CVarVertexDegreeCutoff.GetValueOnAnyThread();
+	if (VertexDegreeCutoff > 0)
+	{
+		Version.Appendf(TEXT("_VDC%d"), VertexDegreeCutoff);
+	}
+
+	// TODO: If you're bumping the Nanite version, please uncomment this and remove its equivalent found in
+	// BuildStaticMeshDerivedDataKeySuffix
+	//static const auto CVarAdaptiveTessellationMode = IConsoleManager::Get().FindTConsoleVariableDataInt(TEXT("r.Nanite.AdaptiveTessellation.Mode"));
+	//static const int32 AdaptiveTessellationMode = CVarAdaptiveTessellationMode ? CVarAdaptiveTessellationMode->GetValueOnAnyThread() : 0;
+	//if (AdaptiveTessellationMode != 0)
+	//{
+	//	Version.Appendf(TEXT("_AT%d"), AdaptiveTessellationMode);
+	//}
+
+#if NANITE_STRIP_DATA
+	Version.Append(TEXT("_STRIP"));
+#endif
+
+#if PLATFORM_CPU_ARM_FAMILY
+	// Separate out arm keys as x64 and arm64 clang do not generate the same data for a given
+	// input. Add the arm specifically so that a) we avoid rebuilding the current DDC and
+	// b) we can remove it once we get arm64 to be consistent.
+	Version.Append(TEXT("_arm64"));
+#endif
+
+	return Version;
 }
 
 } // namespace Nanite

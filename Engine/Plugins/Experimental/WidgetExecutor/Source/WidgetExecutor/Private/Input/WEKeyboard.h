@@ -46,6 +46,13 @@ namespace UE::WidgetExecutor::Private
 	 */
 	bool SendKey(const FResolvedKey& Key, bool bDown, bool bRepeat = false);
 
+	/**
+	 * Why input sent to the focus of Slate user SlateUserIndex must be refused: the focus is in a window behind an open
+	 * modal window, where a synthesized key still goes although a real one never would. Unset otherwise, and always
+	 * for gamepad input, which an analog cursor may route by the cursor's position, into the modal window, instead.
+	 */
+	TOptional<FString> CheckFocusNotBehindModalWindow(int32 SlateUserIndex, bool bGamepadInput);
+
 	/** The widget a key or axis call named with Ref, which had the user's focus when the call started. */
 	struct FFocusedInputTarget
 	{
@@ -53,17 +60,21 @@ namespace UE::WidgetExecutor::Private
 		TOptional<TWeakPtr<SWidget>> Widget;
 		int32 SlateUserIndex = INDEX_NONE;
 
+		/** Whether the input comes from a gamepad key or axis, not refused for focus behind a modal window when no widget was named. */
+		bool bGamepadInput = false;
+
 		/**
-		 * Why the input must not be sent any more: the widget is gone or no longer has the user's focus. Unset
-		 * while it has it, and when no widget was named.
+		 * Why the input must not be sent any more: the widget is gone or no longer has the user's focus, or the widget or
+		 * the focus is now behind a modal window. Unset otherwise.
 		 */
 		TOptional<FString> CheckStillFocused() const;
 	};
 
 	/**
 	 * Gives the focus of Slate user SlateUserIndex to the widget Ref names, so the key or axis sent on the next frame
-	 * is routed to it. Focus already inside the widget stays where it is, and a None Ref does nothing. The error is
-	 * why the input must be refused: Ref names no widget, or the widget does not take focus.
+	 * is routed to it. Focus already inside the widget stays where it is, and a None Ref leaves focus where it is. The
+	 * error is why the input must be refused: Ref names no widget, the widget does not take focus, or a modal window is
+	 * open in front of the widget or the focus. With a None Ref, a gamepad's input is not refused for the focus.
 	 */
-	TValueOrError<FFocusedInputTarget, FString> FocusInputTarget(FName Ref, int32 SlateUserIndex);
+	TValueOrError<FFocusedInputTarget, FString> FocusInputTarget(FName Ref, int32 SlateUserIndex, bool bGamepadInput);
 }

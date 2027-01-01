@@ -46,8 +46,10 @@
 #include "HttpManager.h"
 #include "Engine/AssetManager.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "Engine/Texture.h"
 #include "TextureCompiler.h"
+#include "ComponentReregisterContext.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "GroomComponent.h"
 #include "Materials/MaterialInstance.h"
@@ -2322,7 +2324,7 @@ bool UMetaHumanCharacterEditorSubsystem::TryGenerateCharacterAssets(
 	{
 		// Set preview mesh on physics asset after it has been moved
 		OutGeneratedAssets.PhysicsAsset->SetPreviewMesh(OutGeneratedAssets.BodyMesh);
-		OutGeneratedAssets.BodyMesh->SetPhysicsAsset(OutGeneratedAssets.PhysicsAsset);
+		OutGeneratedAssets.BodyMesh->GetPartial<FSkeletalMeshEngineData>().SetPhysicsAsset(OutGeneratedAssets.PhysicsAsset);
 	}
 
 	if (InOptions.bGenerateBodyMeasurements)
@@ -5895,13 +5897,14 @@ void UMetaHumanCharacterEditorSubsystem::UpdateBodyMeshInternal(
 			TArray<int32> RLJointToUEBoneIndices;
 			const dna::Reader* DNAReader = BodyDNAReader->Unwrap();
 			UE::MetaHuman::MapJoints(InSkelMesh, DNAReader, RLJointToUEBoneIndices);
+			FSkeletalMeshEngineData& MeshEngineData = InSkelMesh->GetPartial<FSkeletalMeshEngineData>();
 
 			TArray<FTransform> RawBonePose;
 
 			const EMetaHumanCharacterOrientation InCharacterOrientation = EMetaHumanCharacterOrientation::Y_UP;
 
 			{	// Scoping of RefSkelModifier
-				FReferenceSkeletonModifier RefSkelModifier(InSkelMesh->GetRefSkeleton(), InSkelMesh->GetSkeleton());
+				FReferenceSkeletonModifier RefSkelModifier(InSkelMesh->GetRefSkeleton(), MeshEngineData.GetSkeleton());
 
 				// copy here
 				RawBonePose = InSkelMesh->GetRefSkeleton().GetRawRefBonePose();
@@ -5994,7 +5997,7 @@ void UMetaHumanCharacterEditorSubsystem::UpdateBodyMeshInternal(
 			// revert back the body, only the head is required for grooms
 			{
 				// Scoping of RefSkelModifier
-				FReferenceSkeletonModifier RefSkelModifier(InSkelMesh->GetRefSkeleton(), InSkelMesh->GetSkeleton());
+				FReferenceSkeletonModifier RefSkelModifier(InSkelMesh->GetRefSkeleton(), MeshEngineData.GetSkeleton());
 
 				for (uint16 BoneIndex = 0; BoneIndex < RawBonePose.Num(); BoneIndex++)
 				{

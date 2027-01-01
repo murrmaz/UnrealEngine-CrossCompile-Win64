@@ -19,6 +19,7 @@
 #include "Widgets/Text/STextBlock.h"
 #include "Framework/MultiBox/MultiBoxBuilder.h"
 #include "PhysicsEngine/PhysicsAsset.h"
+#include "SkeletalMeshEngineData.h"
 
 #define LOCTEXT_NAMESPACE "CreateClothSettings"
 
@@ -63,7 +64,7 @@ void SCreateClothingSettingsPanel::Construct(const FArguments& InArgs)
 	StructureDetailsView->GetDetailsView()->SetGenericLayoutDetailsDelegate(FOnGetDetailCustomizationInstance::CreateStatic(&FClothCreateSettingsCustomization::MakeInstance, InArgs._Mesh, InArgs._bIsSubImport));
 
 	BuildParams.AssetName = InArgs._MeshName + TEXT("_Clothing");
-	BuildParams.PhysicsAsset = InArgs._Mesh->GetPhysicsAsset();
+	BuildParams.PhysicsAsset = InArgs._Mesh->GetPartial<FSkeletalMeshEngineData>().GetPhysicsAsset();
 
 	FStructOnScope* Struct = new FStructOnScope(FSkeletalMeshClothBuildParams::StaticStruct(), (uint8*)&BuildParams);
 	StructureDetailsView->SetStructureData(MakeShareable(Struct));
@@ -150,10 +151,11 @@ TSharedRef<SWidget> FClothCreateSettingsCustomization::OnGetTargetAssetMenu()
 	{
 		if (const USkeletalMesh* const Mesh = MeshPtr.Get())
 		{
-			const int32 NumCloths = Mesh->GetMeshClothingAssets().Num();
+			const FSkeletalMeshEngineData& MeshData = Mesh->GetPartial<FSkeletalMeshEngineData>();
+			const int32 NumCloths = MeshData.GetMeshClothingAssets().Num();
 			for (int32 ClothIndex = 0; ClothIndex < NumCloths; ++ClothIndex)
 			{
-				if (const UClothingAssetCommon* const ClothingAsset = Cast<const UClothingAssetCommon>(Mesh->GetMeshClothingAssets()[ClothIndex]))
+				if (const UClothingAssetCommon* const ClothingAsset = Cast<const UClothingAssetCommon>(MeshData.GetMeshClothingAssets()[ClothIndex]))
 				{
 					FUIAction Action;
 					Action.ExecuteAction = FExecuteAction::CreateSP(this, &FClothCreateSettingsCustomization::OnAssetSelected, ClothIndex);
@@ -187,12 +189,13 @@ void FClothCreateSettingsCustomization::OnAssetSelected(int32 InMeshClothingInde
 
 	if(USkeletalMesh* Mesh = MeshPtr.Get())
 	{
-		if(Mesh->GetMeshClothingAssets().IsValidIndex(InMeshClothingIndex) &&
-		   Mesh->GetMeshClothingAssets()[InMeshClothingIndex])
+		FSkeletalMeshEngineData& MeshData = Mesh->GetPartial<FSkeletalMeshEngineData>();
+		if(MeshData.GetMeshClothingAssets().IsValidIndex(InMeshClothingIndex) &&
+		   MeshData.GetMeshClothingAssets()[InMeshClothingIndex])
 		{
-			if(ParamsStruct->TargetAsset != Mesh->GetMeshClothingAssets()[InMeshClothingIndex])
+			if(ParamsStruct->TargetAsset != MeshData.GetMeshClothingAssets()[InMeshClothingIndex])
 			{
-				ParamsStruct->TargetAsset = Mesh->GetMeshClothingAssets()[InMeshClothingIndex];
+				ParamsStruct->TargetAsset = MeshData.GetMeshClothingAssets()[InMeshClothingIndex];
 				ParamsStruct->TargetLod = INDEX_NONE;
 			}
 		}

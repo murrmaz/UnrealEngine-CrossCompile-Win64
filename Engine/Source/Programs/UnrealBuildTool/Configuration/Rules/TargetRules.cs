@@ -987,6 +987,18 @@ namespace UnrealBuildTool
 		public Dictionary<string, HashSet<string>> DisablePluginModules { get; } = new(StringComparer.OrdinalIgnoreCase);
 
 		/// <summary>
+		/// Names of modules that no module of this target may use, whether to link them, to load them by name or only for their headers. The
+		/// build fails and prints the chain of references when one does.
+		/// </summary>
+		public HashSet<string> DisallowedModules { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+		/// <summary>
+		/// Directories whose modules are disallowed in the same way as those in <see cref="DisallowedModules"/>. A module with only a part below
+		/// the directory, such as its platform extension, is disallowed too.
+		/// </summary>
+		public HashSet<DirectoryReference> DisallowedModuleDirectories { get; } = [];
+
+		/// <summary>
 		/// Additional plugins that should be included for this target if they are found.
 		/// </summary>
 		[CommandLine("-OptionalPlugins=", ListSeparator = '+')]
@@ -2652,6 +2664,11 @@ namespace UnrealBuildTool
 		/// PGO profile-data inputs.
 		/// </summary>
 		internal List<FileReference>? _pgoProfileDataFiles;
+
+		/// <summary>
+		/// The profiles in each PGO directory that was searched. Kept when PGO is downgraded.
+		/// </summary>
+		internal List<TargetMakefilePGOProfiles> _pgoProfiles = [];
 
 		/// <summary>
 		/// Whether the target requires code coverage compilation and linking.

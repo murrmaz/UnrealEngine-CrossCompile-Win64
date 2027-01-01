@@ -164,6 +164,7 @@ protected:
 	virtual FName GetInputName(int32 InputIndex) const override;
 	virtual void Build(FMaterialEmitter& Emitter) override;
 	virtual void GetCaption(TArray<FString>& OutCaptions) const override;
+	virtual void GetIncludeFilePaths(TSet<FString>& OutIncludeFilePaths) const override;
 	virtual bool CanEditChange(const FProperty* InProperty) const override;
 
 public:

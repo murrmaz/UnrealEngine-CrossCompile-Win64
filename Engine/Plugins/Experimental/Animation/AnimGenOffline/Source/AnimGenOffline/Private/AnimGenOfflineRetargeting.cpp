@@ -22,6 +22,7 @@
 #include "Containers/Set.h"
 #include "ContentBrowserModule.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "IAssetTools.h"
 #include "IContentBrowserSingleton.h"
 #include "ISequencer.h"
@@ -1291,7 +1292,7 @@ namespace UE::AnimGenOffline
 		TRACE_CPUPROFILER_EVENT_SCOPE(AnimGenOffline_BuildCharacterRetargeters);
 		check(IsInGameThread());
 		OutComplete = true;
-		if (!GenerationMesh || !CharacterMesh || !GenerationMesh->GetSkeleton() || !CharacterMesh->GetSkeleton())
+		if (!GenerationMesh || !CharacterMesh || !GenerationMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() || !CharacterMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())
 		{
 			return nullptr;
 		}
@@ -1453,7 +1454,7 @@ namespace UE::AnimGenOffline
 		const USkeletalMeshComponent* MeshComponent =
 			FAnimGenOfflineEditorHelpers::FindSkeletalMeshComponent(&Section, Sequencer);
 		USkeletalMesh* CharacterMesh = MeshComponent ? MeshComponent->GetSkeletalMeshAsset() : nullptr;
-		return (CharacterMesh && CharacterMesh->GetSkeleton()) ? CharacterMesh : nullptr;
+		return (CharacterMesh && CharacterMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()) ? CharacterMesh : nullptr;
 	}
 
 	USkeletalMesh* GetCharacterSkeletalMesh(UAnimGenOfflineGeneratorSection& Section)
@@ -1490,8 +1491,9 @@ namespace UE::AnimGenOffline
 			const UIKRigDefinition* Rig = Retargeter.GetIKRig(Direction);
 			const USkeletalMesh& Mesh = Direction == ERetargetSourceOrTarget::Source ? SourceMesh : TargetMesh;
 			const USkeletalMesh* PreviewMesh = Rig ? Rig->GetPreviewMesh() : nullptr;
-			if (!Rig || !PreviewMesh || !Mesh.GetSkeleton() ||
-				!FAnimGenOfflineEditorHelpers::AreSkeletonsCompatible(Mesh.GetSkeleton(), PreviewMesh->GetSkeleton()))
+			const FSkeletalMeshEngineData& EngineData = Mesh.GetPartial<FSkeletalMeshEngineData>();
+			if (!Rig || !PreviewMesh || !EngineData.GetSkeleton() ||
+				!FAnimGenOfflineEditorHelpers::AreSkeletonsCompatible(EngineData.GetSkeleton(), PreviewMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()))
 			{
 				OutError = FText::Format(LOCTEXT("RetargetMeshDirection", "Retargeter '{0}' does not accept '{1}' on its {2} side. Select a retargeter for the generation and Main Mesh skeletons in that direction."),
 					FText::FromName(Retargeter.GetFName()), FText::FromName(Mesh.GetFName()),
@@ -1538,7 +1540,7 @@ namespace UE::AnimGenOffline
 			return nullptr;
 		}
 
-		if (FAnimGenOfflineEditorHelpers::AreSkeletonsCompatible(CharacterMesh->GetSkeleton(), GenerationMesh->GetSkeleton()) &&
+		if (FAnimGenOfflineEditorHelpers::AreSkeletonsCompatible(CharacterMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), GenerationMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()) &&
 			(!Section.HasExplicitMainMesh() || CanUseReferencePoseDirectly(GenerationMesh->GetRefSkeleton(), CharacterMesh->GetRefSkeleton())))
 		{
 			return nullptr;

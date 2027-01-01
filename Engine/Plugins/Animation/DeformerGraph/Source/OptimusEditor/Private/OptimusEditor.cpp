@@ -49,6 +49,7 @@
 #include "OptimusEditorMode.h"
 #include "PersonaModule.h"
 #include "PersonaTabs.h"
+#include "SkeletalMeshEngineData.h"
 #include "SkeletalRenderPublic.h"
 #include "ToolMenus.h"
 #include "OptimusShaderText.h"
@@ -1040,7 +1041,7 @@ void FOptimusEditor::HandlePreviewMeshChanged(
 {
 	InstallDataProviders();
 
-	USkeleton* Skeleton = InNewPreviewMesh ? InNewPreviewMesh->GetSkeleton() : nullptr;
+	USkeleton* Skeleton = InNewPreviewMesh ? InNewPreviewMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr;
 
 	if (Skeleton)
 	{

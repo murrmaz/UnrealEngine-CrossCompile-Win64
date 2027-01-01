@@ -6,6 +6,7 @@
 #include "Materials/MaterialExpressionFunctionInput.h"
 #include "Materials/MaterialExpressionMaterialFunctionCall.h"
 #include "Materials/MaterialFunctionInterface.h"
+#include "Materials/MaterialFunctionInterfaceEditorFunctions.h"
 #include "Model/DMMaterialBuildState.h"
 #include "Model/DMMaterialBuildUtils.h"
 #include "Utils/DMMaterialFunctionLibrary.h"
@@ -74,7 +75,7 @@ void UDMMaterialStageBlendFunction::ConnectOutputToInput(const TSharedRef<FDMMat
 
 	TArray<FFunctionExpressionInput> Inputs;
 	TArray<FFunctionExpressionOutput> Outputs;
-	MaterialFunction->GetInputsAndOutputs(Inputs, Outputs);
+	MaterialFunction->GetPartial<FMaterialFunctionInterfaceEditorFunctions>().GetInputsAndOutputs(Inputs, Outputs);
 
 	int32 InputAlphaIndex = INDEX_NONE;
 	int32 InputAIndex = INDEX_NONE;

@@ -20,7 +20,8 @@ IEditorMeshBuilderProvider* GetEditorMeshBuilderProvider()
 	if (!GEditorMeshBuilderProvider)
 	{
 		// Registers the provider synchronously in FMeshBuilderModule::StartupModule. Engine lists MeshBuilder as a
-		// dynamically loaded module, so the editor builds it; this module doesn't, as MeshBuilder links Engine.
+		// dynamically loaded module, so the editor builds it. A program without Engine that builds meshes must add
+		// MeshBuilder to its own modules.
 		FModuleManager::Get().LoadModuleChecked(TEXT("MeshBuilder"));
 		checkf(GEditorMeshBuilderProvider, TEXT("MeshBuilder module loaded without registering the editor mesh builder provider"));
 	}

@@ -21,6 +21,7 @@
 #include "Animation/Skeleton.h"
 #include "DynamicRHI.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "Framework/Notifications/NotificationManager.h"
 #include "ISequencer.h"
 #include "Misc/ScopeExit.h"
@@ -960,7 +961,7 @@ namespace UE::AnimGenOffline
 		}
 
 		USkeletalMesh* GenerationMesh = Editor->ResolveGenerationMesh(*Sequencer);
-		USkeleton* GenerationSkeleton = GenerationMesh != nullptr ? GenerationMesh->GetSkeleton() : nullptr;
+		USkeleton* GenerationSkeleton = GenerationMesh != nullptr ? GenerationMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr;
 		if (GenerationSkeleton == nullptr)
 		{
 			if (Request.bInteractive)
@@ -1056,7 +1057,7 @@ namespace UE::AnimGenOffline
 
 		// Re-validate the targets survived the async window. A batch job still closes its slot: a dead
 		// section drops from the totals, any other lost target counts as a failure.
-		if (Editor == nullptr || Section == nullptr || !Sequencer.IsValid() || GenerationMesh == nullptr || GenerationMesh->GetSkeleton() == nullptr)
+		if (Editor == nullptr || Section == nullptr || !Sequencer.IsValid() || GenerationMesh == nullptr || GenerationMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() == nullptr)
 		{
 			if (Section != nullptr)
 			{
@@ -1108,7 +1109,7 @@ namespace UE::AnimGenOffline
 			Editor->GetPoseGenerator()->Modify();
 		}
 
-		const FReferenceSkeleton& RefSkeleton = GenerationMesh->GetSkeleton()->GetReferenceSkeleton();
+		const FReferenceSkeleton& RefSkeleton = GenerationMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()->GetReferenceSkeleton();
 		const FAnimGenOfflineFootContactDebugData PreviousFootContactData = Section->GetFootContactDebugData();
 
 		// Finalize each variation through the single-variation path, then store the set on the section with the

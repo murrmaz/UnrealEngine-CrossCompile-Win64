@@ -10,6 +10,7 @@
 #include "Components/InstancedSkinnedMeshComponent.h"
 #include "Engine/SkinnedAsset.h"
 #include "Rendering/SkeletalMeshRenderData.h"
+#include "SkinnedAssetEngineFunctions.h"
 #include "Skinning/AnimSequenceTransformProviderCommon.h"
 
 #define LOCTEXT_NAMESPACE "AnimSequenceTransformProviderBuilder"
@@ -159,7 +160,7 @@ void UAnimSequenceTransformProviderBuilder::ValidateContents(TArray<FText>& OutE
 	for (const FAnimSequenceTransformProviderSequence& Pending : PendingSequences)
 	{
 		const USkeleton* SourceSkeleton = Pending.Sequence ? Pending.Sequence->GetSkeleton() : nullptr;
-		const USkeleton* TargetSkeleton = TargetSkinnedAsset ? TargetSkinnedAsset->GetSkeleton() : nullptr;
+		const USkeleton* TargetSkeleton = TargetSkinnedAsset ? TargetSkinnedAsset->GetPartial<FSkinnedAssetEngineFunctions>().GetSkeleton() : nullptr;
 		const bool bHasCompatibleSkeleton = SourceSkeleton && TargetSkeleton &&
 			(SourceSkeleton == TargetSkeleton || UE::Anim::FSkeletonRemappingRegistry::Get().GetRemapping(SourceSkeleton, TargetSkeleton).IsValid());
 

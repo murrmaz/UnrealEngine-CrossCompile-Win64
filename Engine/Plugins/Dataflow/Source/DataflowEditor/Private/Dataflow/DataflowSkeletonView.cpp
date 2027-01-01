@@ -13,6 +13,7 @@
 #include "ISkeletonTreeItem.h"
 #include "ISkeletonEditorModule.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 
 const FName FDataflowSkeletonView::SkeletonName("DataflowSkeleton");
 FDataflowSkeletonView::FDataflowSkeletonView(TObjectPtr<UDataflowBaseContent> InContent)
@@ -55,7 +56,7 @@ void FDataflowSkeletonView::UpdateSkeleton()
 	{
 		Skeleton = NewObject<USkeleton>(SkeletalMesh, SkeletonName);
 	}
-	SkeletalMesh->SetSkeleton(Skeleton);
+	SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 	SkeletalMesh->SetRefSkeleton(Skeleton->GetReferenceSkeleton());
 
 	if (SkeletonEditor)
@@ -70,7 +71,7 @@ USkeleton* FDataflowSkeletonView::GetSkeleton()
 {
 	if (SkeletalMesh)
 	{
-		return SkeletalMesh->GetSkeleton();
+		return SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	}
 	return nullptr;
 }

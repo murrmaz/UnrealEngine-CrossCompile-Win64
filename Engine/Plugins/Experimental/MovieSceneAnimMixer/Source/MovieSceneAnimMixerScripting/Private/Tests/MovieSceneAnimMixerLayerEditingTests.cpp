@@ -33,6 +33,7 @@
 #include "ScopedTransaction.h"
 #include "Sections/MovieSceneSkeletalAnimationSection.h"
 #include "SequencerAsyncEvaluation.h"
+#include "SkeletalMeshEngineData.h"
 #include "Tests/AnimMixerSequenceParityFixture.h"
 #include "Tracks/MovieSceneFloatTrack.h"
 #include "UObject/Package.h"
@@ -74,7 +75,7 @@ namespace UE::MovieSceneAnimMixerScripting::LayerEditingTests
 			Track.Reset(MovieScene->AddTrack<UMovieSceneAnimationMixerTrack>(Binding));
 			if (USkeletalMesh* Mesh = LoadObject<USkeletalMesh>(nullptr, TEXT("/Engine/EngineMeshes/SkeletalCube.SkeletalCube")))
 			{
-				Animation.Reset(UE::MovieScene::Tests::MakeTestAnimSequence(Mesh->GetSkeleton(), 1.0f, 0));
+				Animation.Reset(UE::MovieScene::Tests::MakeTestAnimSequence(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), 1.0f, 0));
 			}
 			Package->SetDirtyFlag(false);
 		}

@@ -12,7 +12,6 @@
 #include "Materials/MaterialInstanceConstant.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInstanceEngineData.h"
-#include "Materials/MaterialInterfaceEngineData.h"
 #include "Materials/MaterialInterfaceExtension.h"
 #include "PhysicalMaterials/PhysicalMaterial.h"
 #include "Serialization/MemoryReader.h"
@@ -88,7 +87,7 @@ bool FMaterialInterfaceExtensionRedundancyTest::RunTest(const FString& Parameter
 	Instance->bOverridePhysMaterial = false;
 	Instance->GetPartial<FMaterialInstanceEngineProperties>().PhysMaterial = nullptr;
 	Instance->bOverrideSubsurfaceProfile = true;
-	Instance->GetPartial<FMaterialInterfaceEngineData>().SubsurfaceProfile = Profile.Get();
+	Instance->SubsurfaceProfile = Profile.Get();
 	TestFalse(TEXT("A subsurface profile override is not render redundant"), Instance->AreRenderRelevantNonParameterOverridesRedundant());
 	TestFalse(TEXT("A subsurface profile override is not redundant"), Instance->AreNonParameterOverridesRedundant());
 
@@ -101,7 +100,7 @@ bool FMaterialInterfaceExtensionRedundancyTest::RunTest(const FString& Parameter
 	return true;
 }
 
-// Legacy fixups run only for data saved before the version that introduced each field.
+// The physical material override flag is set only for data saved before the version that introduced it.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMaterialInterfaceExtensionLegacyDataTest,
 	"System.Engine.Materials.InterfaceExtension.LegacyDataIsFixedUpOnLoad",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -109,19 +108,8 @@ bool FMaterialInterfaceExtensionLegacyDataTest::RunTest(const FString& Parameter
 {
 	using namespace MaterialInterfaceExtensionTests;
 
-	TStrongObjectPtr<UMaterial> Material = NewTransient<UMaterial>();
 	TStrongObjectPtr<UMaterialInstanceConstant> Instance = NewTransient<UMaterialInstanceConstant>();
 	TStrongObjectPtr<UPhysicalMaterial> PhysicalMaterial = NewTransient<UPhysicalMaterial>();
-	TStrongObjectPtr<USubsurfaceProfile> Profile = NewTransient<USubsurfaceProfile>();
-
-	FMaterialInterfaceEngineData& MaterialData = Material->GetPartial<FMaterialInterfaceEngineData>();
-	MaterialData.SubsurfaceProfile = Profile.Get();
-	SerializeLegacyAsLoadBefore(*Material, FFortniteMainBranchObjectVersion::SubsurfaceProfileGuid);
-	TestEqual(TEXT("The legacy subsurface profile joins the profile list"), MaterialData.SubsurfaceProfiles.Num(), 1);
-	TestTrue(TEXT("The profile list holds the legacy profile"), MaterialData.SubsurfaceProfiles.Num() == 1 && MaterialData.SubsurfaceProfiles[0] == Profile.Get());
-
-	SerializeLegacyAsLoadBefore(*Material, FFortniteMainBranchObjectVersion::SubsurfaceProfileGuid);
-	TestEqual(TEXT("A second legacy load adds nothing"), MaterialData.SubsurfaceProfiles.Num(), 1);
 
 	Instance->bOverridePhysMaterial = false;
 	Instance->GetPartial<FMaterialInstanceEngineProperties>().PhysMaterial = PhysicalMaterial.Get();

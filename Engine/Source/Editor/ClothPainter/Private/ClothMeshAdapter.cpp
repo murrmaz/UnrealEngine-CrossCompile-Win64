@@ -23,6 +23,7 @@
 #include "Misc/AssertionMacros.h"
 #include "Misc/Guid.h"
 #include "Serialization/StructuredArchiveAdapters.h"
+#include "SkeletalMeshEngineData.h"
 #include "Templates/Casts.h"
 #include "UObject/ObjectPtr.h"
 #include "UObject/WeakObjectPtr.h"
@@ -213,7 +214,7 @@ void FClothMeshPaintAdapter::SetSelectedClothingAsset(const FGuid& InAssetGuid, 
 	SelectedAsset = nullptr;
 	if(InAssetGuid.IsValid() && ReferencedSkeletalMesh)
 	{
-		for(UClothingAssetBase* Asset : ReferencedSkeletalMesh->GetMeshClothingAssets())
+		for(UClothingAssetBase* Asset : ReferencedSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetMeshClothingAssets())
 		{
 			if(const UClothingAssetCommon* const ConcreteAsset = Cast<const UClothingAssetCommon>(Asset))
 			{

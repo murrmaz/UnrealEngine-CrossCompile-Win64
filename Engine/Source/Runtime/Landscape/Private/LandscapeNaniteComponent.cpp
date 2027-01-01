@@ -433,7 +433,7 @@ FGraphEventRef ULandscapeNaniteComponent::InitializeForLandscapeAsync(ALandscape
 
 				// Apply the mesh description cleanup/optimization here instead of during DDC build (avoids expensive large mesh copies)
 				FOverlappingCorners OverlappingCorners;
-				UE::MeshBuilderCommon::SetupRenderMeshDescription(AsyncBuildData->SourceModel->BuildSettings, AsyncBuildData->NaniteStaticMesh.Get(), *AsyncBuildData->NaniteMeshDescription, true /* Is Nanite */, false /* bNeedTangents */, OverlappingCorners);
+				UE::MeshBuild::SetupRenderMeshDescription(AsyncBuildData->SourceModel->BuildSettings, AsyncBuildData->NaniteStaticMesh.Get(), *AsyncBuildData->NaniteMeshDescription, true /* Is Nanite */, false /* bNeedTangents */, OverlappingCorners);
 
 				// cache mesh description, only if we succeeded (failure may be non-deterministic)
 				if (bUseNaniteExportCache && bSuccess)

@@ -21,6 +21,7 @@
 #include "Misc/DataValidation.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
+#include "SkeletalMeshEngineData.h"
 #include "UObject/Package.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(MetaHumanSkeletalMeshEditToolConfig)
@@ -98,7 +99,7 @@ namespace UE::MetaHuman::Private
 	{
 		// Load the archetype mesh to read its skeleton.
 		USkeletalMesh* ArchetypeMesh = InArchetype.LoadSynchronous();
-		USkeleton* Skeleton = ArchetypeMesh ? ArchetypeMesh->GetSkeleton() : nullptr;
+		USkeleton* Skeleton = ArchetypeMesh ? ArchetypeMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr;
 		if (!Skeleton)
 		{
 			UE_LOGF(LogMetaHumanTechEditTools, Warning,

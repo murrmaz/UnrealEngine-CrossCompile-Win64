@@ -2,6 +2,7 @@
 // Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
 
 #include "CreateAndroidPreviewDataFromADBCommandlet.h"
+#include "AndroidPreviewDeviceExport.h"
 #include "PIEPreviewDeviceSpecification.h"
 #include "JsonObjectConverter.h"
 #include "Misc/FileHelper.h"
@@ -133,7 +134,7 @@ int32 UCreateAndroidPreviewDataFromADBCommandlet::Main(const FString& RawCommand
 				{
 					FString ExportPath = ParamDeviceSpecsFolder / (DeviceName + TEXT(".json"));
 					UE_LOGF(LogCreateAndroidPreviewDataFromADB, Log, "Found new device '%ls' Exporting to %ls", *DeviceName, *ExportPath);
-					DeviceDetection->ExportDeviceProfile(ExportPath, DeviceTuple.Key);
+					UE::AndroidDeviceProfile::ExportPreviewDevice(DeviceInfo, ExportPath);
 					AlreadyExported.Add(DeviceName);
 
 					UpdateJSONWithConfigrules(HardwareToGPUName, ExportPath);

@@ -43,7 +43,6 @@ public class Launch : ModuleRules
 		{
 			PrivateIncludePathModuleNames.AddRange(new string[] {
 					"AutomationController",
-					"ProfileVisualizer",
 			});
 		}
 

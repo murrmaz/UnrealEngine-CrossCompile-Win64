@@ -5,21 +5,17 @@
 
 #include "CoreTypes.h"
 
-class FMaterialCompiler;
 class UMaterialFunction;
 class UMaterialInterface;
-struct FFunctionExpressionOutput;
 struct FPropertyChangedEvent;
 
-// The parts of UMaterialFunction that need Engine: the preview material, the material graph the editor shows, and the legacy
-// translator's compile. They are defined in MaterialExpressions.cpp, and the Engine material build host forwards to them.
-// MaterialBuild's FMaterialFunctionEditorEvents reads the rest of the expression graph.
+// The parts of UMaterialFunction that need Engine: the preview material and the material graph the editor shows. They are defined in
+// MaterialExpressions.cpp, and the Engine material build host forwards to them. MaterialBuild's FMaterialFunctionEditorFunctions reads
+// the function's expressions.
 namespace UE::Materials::Private
 {
 #if WITH_EDITOR
 	void MaterialFunction_PostEditChangePropertyImpl(UMaterialFunction& Function, FPropertyChangedEvent& PropertyChangedEvent);
 	UMaterialInterface* MaterialFunction_GetPreviewMaterialImpl(UMaterialFunction& Function);
-	bool MaterialFunction_ValidateFunctionUsageImpl(UMaterialFunction& Function, FMaterialCompiler* Compiler, const FFunctionExpressionOutput& Output);
-	int32 MaterialFunction_CompileImpl(UMaterialFunction& Function, FMaterialCompiler* Compiler, const FFunctionExpressionOutput& Output);
 #endif // WITH_EDITOR
 }

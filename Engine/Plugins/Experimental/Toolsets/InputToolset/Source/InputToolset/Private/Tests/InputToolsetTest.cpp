@@ -1437,14 +1437,16 @@ void FInputToolsetSpec::Define()
 					return nullptr;
 				}
 
-				BindCountingHandler(Worlds[0], LateAction.Get());
+				TSharedRef<int32> LateCalls = BindCountingHandler(Worlds[0], LateAction.Get());
 
 				// NumPadFive maps to nothing when the press starts. The context mapping it arrives during the hold.
 				TStrongObjectPtr<UInputToolsetApplyInputResult> Result(
-					Toolset->ApplyInput(MakeApplyRequest({ MakeKeyEntry(EKeys::NumPadFive) }, 2.0f)));
+					Toolset->ApplyInput(MakeApplyRequest({ MakeKeyEntry(EKeys::NumPadFive) }, 4.0f)));
 				TSharedRef<int32> Polls = MakeShared<int32>(0);
+				TSharedRef<int32> CallsAtFlush = MakeShared<int32>(0);
 
-				return [this, Result, LateAction, MappingContext, Polls,
+				return [this, Result, LateAction, MappingContext, LateCalls, Polls, CallsAtFlush,
+					WeakPlayer = TWeakObjectPtr<ULocalPlayer>(LocalPlayer),
 					WeakSubsystem = TWeakObjectPtr<UEnhancedInputLocalPlayerSubsystem>(Subsystem)]() -> bool
 				{
 					UEnhancedInputLocalPlayerSubsystem* EnhancedInputSubsystem = WeakSubsystem.Get();
@@ -1456,6 +1458,16 @@ void FInputToolsetSpec::Define()
 						Options.bForceImmediately = true;
 						Options.bIgnoreAllPressedKeysUntilRelease = false;
 						EnhancedInputSubsystem->AddMappingContext(MappingContext.Get(), 0, Options);
+					}
+					else if (*Polls == 15)
+					{
+						ULocalPlayer* Player = WeakPlayer.Get();
+						APlayerController* PC = Player ? Player->GetPlayerController(nullptr) : nullptr;
+						if (PC && PC->PlayerInput)
+						{
+							PC->PlayerInput->FlushPressedKeys();
+							*CallsAtFlush = *LateCalls;
+						}
 					}
 					if (!Result->bIsComplete)
 					{
@@ -1469,7 +1481,8 @@ void FInputToolsetSpec::Define()
 					if (Value && TestEqual(TEXT("One result per entry"), Value->Entries.Num(), 1))
 					{
 						TestTrue(TEXT("The key lists the action mapped during the hold"), Value->Entries[0].MappedTo.Contains(LateAction->GetPathName()));
-						TestTrue(TEXT("The late mapping's handler counts"), Value->Entries[0].HandledTicks >= 1);
+						TestTrue(TEXT("The late mapping's handler counts"), *CallsAtFlush >= 1 && Value->Entries[0].HandledTicks >= *CallsAtFlush);
+						TestTrue(TEXT("It goes on after the player's keys are flushed"), *LateCalls >= *CallsAtFlush + 3);
 					}
 					return true;
 				};
@@ -2402,6 +2415,464 @@ void FInputToolsetSpec::Define()
 					{
 						TestTrue(TEXT("The handler ran up to the flush"), *HandlerCalls >= 3);
 						TestEqual(TEXT("Every run counts, the one that flushed included"), Value->Entries[0].HandledTicks, *HandlerCalls);
+					}
+					return true;
+				};
+			});
+		});
+
+		It(TEXT("keeps a key held after the player's keys are flushed, while PIE plays or is paused from the editor"), [this]()
+		{
+			if (!CanRunLivePIE())
+			{
+				return;
+			}
+
+			TStrongObjectPtr<UInputAction> HeldAction(NewObject<UInputAction>(GetTransientPackage()));
+			TStrongObjectPtr<UInputMappingContext> MappingContext(NewObject<UInputMappingContext>(GetTransientPackage()));
+			MappingContext->MapKey(HeldAction.Get(), EKeys::Multiply);
+
+			AddLivePIECommands(1, [this, HeldAction, MappingContext](const TArray<UWorld*>& Worlds) -> TFunction<bool()>
+			{
+				ULocalPlayer* LocalPlayer = Worlds[0]->GetFirstLocalPlayerFromController();
+				APlayerController* PC = LocalPlayer ? LocalPlayer->GetPlayerController(nullptr) : nullptr;
+				UEnhancedInputLocalPlayerSubsystem* Subsystem = LocalPlayer ? LocalPlayer->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>() : nullptr;
+				UInputToolset* Toolset = GetToolset(Worlds[0]);
+				if (!PC || !Subsystem || !Toolset)
+				{
+					TestNotNull(TEXT("Player controller"), PC);
+					TestNotNull(TEXT("Enhanced Input subsystem"), Subsystem);
+					TestNotNull(TEXT("InputToolset subsystem"), Toolset);
+					return nullptr;
+				}
+
+				FModifyContextOptions Options;
+				Options.bForceImmediately = true;
+				Subsystem->AddMappingContext(MappingContext.Get(), 0, Options);
+
+				TSharedRef<int32> HandlerCalls = MakeShared<int32>(0);
+				UEnhancedInputComponent* InputComponent = NewObject<UEnhancedInputComponent>(PC);
+				InputComponent->BindActionInstanceLambda(HeldAction.Get(), ETriggerEvent::Triggered,
+					[HandlerCalls](const FInputActionInstance&) { ++*HandlerCalls; });
+				PC->PushInputComponent(InputComponent);
+
+				TWeakObjectPtr<UWorld> WeakWorld(Worlds[0]);
+				TSharedRef<FDeferredCleanup> Restore = MakeShared<FDeferredCleanup>(
+					[WeakWorld, MappingContext, WeakSubsystem = TWeakObjectPtr<UEnhancedInputLocalPlayerSubsystem>(Subsystem)]()
+					{
+						if (UWorld* World = WeakWorld.Get())
+						{
+							World->bDebugPauseExecution = false;
+						}
+						if (UEnhancedInputLocalPlayerSubsystem* EnhancedInputSubsystem = WeakSubsystem.Get())
+						{
+							EnhancedInputSubsystem->RemoveMappingContext(MappingContext.Get());
+						}
+					});
+
+				// Polls 5 and 10 flush the keys between two ticks, as the game viewport losing focus does. The second
+				// flush comes with a pause from the editor, as its Pause button does, which poll 15 ends. Poll 20 flushes
+				// them inside a tick, before the player processes input, so the game sees the key up on that tick.
+				TStrongObjectPtr<UInputToolsetApplyInputResult> Result(
+					Toolset->ApplyInput(MakeApplyRequest({ MakeKeyEntry(EKeys::Multiply) }, 4.0f)));
+				TSharedRef<int32> Polls = MakeShared<int32>(0);
+				TSharedRef<int32> CallsAtFlush = MakeShared<int32>(0);
+				TSharedRef<int32> CallsAtResume = MakeShared<int32>(0);
+				TSharedRef<int32> CallsAtFlushInTick = MakeShared<int32>(0);
+				TSharedRef<TSharedPtr<FDeferredCleanup>> FlushInTick = MakeShared<TSharedPtr<FDeferredCleanup>>();
+
+				return [this, Result, Restore, Polls, HandlerCalls, CallsAtFlush, CallsAtResume, CallsAtFlushInTick, FlushInTick, WeakWorld,
+					WeakPC = TWeakObjectPtr<APlayerController>(PC), WeakToolset = TWeakObjectPtr<UInputToolset>(Toolset)]() -> bool
+				{
+					UWorld* World = WeakWorld.Get();
+					APlayerController* Controller = WeakPC.Get();
+					UInputToolset* Tool = WeakToolset.Get();
+					if (!World || !Controller || !Controller->PlayerInput || !Tool)
+					{
+						AddError(TEXT("The player went away during the test."));
+						return true;
+					}
+					++*Polls;
+					if (*Polls == 5 || *Polls == 10)
+					{
+						TestFalse(TEXT("The keys are flushed while the key is still held"), Result->bIsComplete);
+						Controller->PlayerInput->FlushPressedKeys();
+						if (*Polls == 5)
+						{
+							*CallsAtFlush = *HandlerCalls;
+						}
+						else
+						{
+							TestTrue(TEXT("The handler ran again after the flush"), *HandlerCalls >= *CallsAtFlush + 3);
+							World->bDebugPauseExecution = true;
+						}
+					}
+					else if (*Polls == 15)
+					{
+						TestTrue(TEXT("The key is held again while PIE is paused from the editor"),
+							HasSingleState(Tool->IsInputApplied(MakeIsAppliedRequest({ MakeKeyEntry(EKeys::Multiply) })), true));
+						*CallsAtResume = *HandlerCalls;
+						World->bDebugPauseExecution = false;
+					}
+					else if (*Polls == 20)
+					{
+						*FlushInTick = RunOnceBeforeActorTick(World, [WeakPC, HandlerCalls, CallsAtFlushInTick]()
+						{
+							APlayerController* TickingController = WeakPC.Get();
+							if (TickingController && TickingController->PlayerInput)
+							{
+								TickingController->PlayerInput->FlushPressedKeys();
+								*CallsAtFlushInTick = *HandlerCalls;
+							}
+						});
+					}
+					if (!Result->bIsComplete)
+					{
+						return false;
+					}
+					const FInputToolsetApplyResult* Value = GetCompletedValue(Result.Get());
+					if (Value && TestEqual(TEXT("One result per entry"), Value->Entries.Num(), 1))
+					{
+						TestTrue(TEXT("The flushes and the pause happened during the hold"), *Polls > 20);
+						TestTrue(TEXT("The handler ran again once play resumed"), *CallsAtFlushInTick >= *CallsAtResume + 3);
+						TestTrue(TEXT("And again after the flush inside a tick"), *HandlerCalls >= *CallsAtFlushInTick + 3);
+						TestEqual(TEXT("Every run counts"), Value->Entries[0].HandledTicks, *HandlerCalls);
+					}
+					return true;
+				};
+			});
+		});
+
+		It(TEXT("presses and releases a key once when the player's keys are flushed, even by the key's own handler"), [this]()
+		{
+			if (!CanRunLivePIE())
+			{
+				return;
+			}
+
+			AddLivePIECommands(1, [this](const TArray<UWorld*>& Worlds) -> TFunction<bool()>
+			{
+				ULocalPlayer* LocalPlayer = Worlds[0]->GetFirstLocalPlayerFromController();
+				APlayerController* PC = LocalPlayer ? LocalPlayer->GetPlayerController(nullptr) : nullptr;
+				UInputToolset* Toolset = GetToolset(Worlds[0]);
+				if (!PC || !PC->PlayerInput || !Toolset)
+				{
+					TestNotNull(TEXT("Player controller"), PC);
+					TestNotNull(TEXT("InputToolset subsystem"), Toolset);
+					return nullptr;
+				}
+
+				// Like a legacy key that opens a menu: its press flushes the player's keys, so another press would close it.
+				TSharedRef<int32> Presses = MakeShared<int32>(0);
+				TSharedRef<int32> DoubleClicks = MakeShared<int32>(0);
+				TSharedRef<int32> Releases = MakeShared<int32>(0);
+				UInputComponent* InputComponent = NewObject<UInputComponent>(PC);
+				InputComponent->KeyBindings.Emplace_GetRef(FInputChord(EKeys::NumPadThree), IE_Pressed)
+					.KeyDelegate.GetDelegateForManualSet().BindLambda([Presses, WeakPC = TWeakObjectPtr<APlayerController>(PC)]()
+					{
+						++*Presses;
+						APlayerController* Controller = WeakPC.Get();
+						if (Controller && Controller->PlayerInput)
+						{
+							Controller->PlayerInput->FlushPressedKeys();
+						}
+					});
+				InputComponent->KeyBindings.Emplace_GetRef(FInputChord(EKeys::NumPadThree), IE_DoubleClick)
+					.KeyDelegate.GetDelegateForManualSet().BindLambda([DoubleClicks]() { ++*DoubleClicks; });
+				InputComponent->KeyBindings.Emplace_GetRef(FInputChord(EKeys::NumPadThree), IE_Released)
+					.KeyDelegate.GetDelegateForManualSet().BindLambda([Releases]() { ++*Releases; });
+				PC->PushInputComponent(InputComponent);
+
+				TSharedRef<TStrongObjectPtr<UInputToolsetApplyInputResult>> Hold =
+					MakeShared<TStrongObjectPtr<UInputToolsetApplyInputResult>>();
+				TSharedRef<TStrongObjectPtr<UInputToolsetApplyInputResult>> Tap =
+					MakeShared<TStrongObjectPtr<UInputToolsetApplyInputResult>>();
+				TSharedRef<int32> Polls = MakeShared<int32>(0);
+				TSharedRef<double> HoldEndTime = MakeShared<double>(0.0);
+				return [this, Hold, Tap, Polls, HoldEndTime, Presses, DoubleClicks, Releases, WeakWorld = TWeakObjectPtr<UWorld>(Worlds[0]),
+					WeakPC = TWeakObjectPtr<APlayerController>(PC), WeakToolset = TWeakObjectPtr<UInputToolset>(Toolset)]() -> bool
+				{
+					UWorld* World = WeakWorld.Get();
+					APlayerController* Controller = WeakPC.Get();
+					UInputToolset* Tool = WeakToolset.Get();
+					if (!World || !Controller || !Controller->PlayerInput || !Tool)
+					{
+						AddError(TEXT("The player went away during the test."));
+						return true;
+					}
+					// A press this early in the session, or this soon after the last press or flush, counts as a double click.
+					const bool bWouldDoubleClick = World->GetRealTimeSeconds() - *HoldEndTime <= GetDefault<UInputSettings>()->DoubleClickTime;
+					if (!Hold->IsValid())
+					{
+						if (bWouldDoubleClick)
+						{
+							return false;
+						}
+						// Flushed at once too, while the press still waits for the player to process it.
+						*Hold = TStrongObjectPtr<UInputToolsetApplyInputResult>(
+							Tool->ApplyInput(MakeApplyRequest({ MakeKeyEntry(EKeys::NumPadThree) }, 3.0f)));
+						Controller->PlayerInput->FlushPressedKeys();
+						return false;
+					}
+					++*Polls;
+					if (*Polls == 5)
+					{
+						TestFalse(TEXT("The keys are flushed while the key is still held"), (*Hold)->bIsComplete);
+						Controller->PlayerInput->FlushPressedKeys();
+					}
+					else if (*Polls == 10)
+					{
+						TestTrue(TEXT("The key is still held after the flushes"),
+							HasSingleState(Tool->IsInputApplied(MakeIsAppliedRequest({ MakeKeyEntry(EKeys::NumPadThree) })), true));
+						TestEqual(TEXT("The game has not seen a release yet"), *Releases, 0);
+					}
+					if (!(*Hold)->bIsComplete)
+					{
+						return false;
+					}
+					if (*HoldEndTime == 0.0)
+					{
+						*HoldEndTime = World->GetRealTimeSeconds();
+						const FInputToolsetApplyResult* Value = GetCompletedValue(Hold->Get());
+						if (Value && TestEqual(TEXT("One result per entry"), Value->Entries.Num(), 1))
+						{
+							TestTrue(TEXT("Every flush happened during the hold"), *Polls > 10);
+							TestEqual(TEXT("The game sees one press"), *Presses, 1);
+							TestEqual(TEXT("And one release"), *Releases, 1);
+							TestEqual(TEXT("Both count"), Value->Entries[0].HandledTicks, 2);
+						}
+						return false;
+					}
+					if (!Tap->IsValid())
+					{
+						if (!bWouldDoubleClick)
+						{
+							// Released at the end of the tick whose handler flushes the keys, which releases the key too.
+							*Tap = TStrongObjectPtr<UInputToolsetApplyInputResult>(
+								Tool->ApplyInput(MakeApplyRequest({ MakeKeyEntry(EKeys::NumPadThree) }, 0.0f)));
+						}
+						return false;
+					}
+					if (!(*Tap)->bIsComplete)
+					{
+						return false;
+					}
+					TestEqual(TEXT("A tap is one more press"), *Presses, 2);
+					TestEqual(TEXT("And one more release"), *Releases, 2);
+					TestEqual(TEXT("No double click"), *DoubleClicks, 0);
+					return true;
+				};
+			});
+		});
+
+		It(TEXT("keeps ignoring an action mapped to a held key during the hold after the player's keys are flushed"), [this]()
+		{
+			if (!CanRunLivePIE())
+			{
+				return;
+			}
+
+			TStrongObjectPtr<UInputAction> OpenAction(NewObject<UInputAction>(GetTransientPackage()));
+			TStrongObjectPtr<UInputMappingContext> GameContext(NewObject<UInputMappingContext>(GetTransientPackage()));
+			GameContext->MapKey(OpenAction.Get(), EKeys::NumPadFour);
+			TStrongObjectPtr<UInputAction> CloseAction(NewObject<UInputAction>(GetTransientPackage()));
+			TStrongObjectPtr<UInputMappingContext> MenuContext(NewObject<UInputMappingContext>(GetTransientPackage()));
+			MenuContext->MapKey(CloseAction.Get(), EKeys::NumPadFour);
+			TStrongObjectPtr<UInputAction> StickAction(NewObject<UInputAction>(GetTransientPackage()));
+			MenuContext->MapKey(StickAction.Get(), EKeys::Gamepad_Left2D);
+			// Both contexts map this one, the game's to run once for a press of the stick.
+			TStrongObjectPtr<UInputAction> SharedAction(NewObject<UInputAction>(GetTransientPackage()));
+			GameContext->MapKey(SharedAction.Get(), EKeys::Gamepad_LeftX).Triggers.Add(NewObject<UInputTriggerPressed>(GameContext.Get()));
+			MenuContext->MapKey(SharedAction.Get(), EKeys::Gamepad_Left2D);
+
+			AddLivePIECommands(1, [this, OpenAction, GameContext, CloseAction, StickAction, SharedAction, MenuContext](const TArray<UWorld*>& Worlds) -> TFunction<bool()>
+			{
+				ULocalPlayer* LocalPlayer = Worlds[0]->GetFirstLocalPlayerFromController();
+				APlayerController* PC = LocalPlayer ? LocalPlayer->GetPlayerController(nullptr) : nullptr;
+				UEnhancedInputLocalPlayerSubsystem* Subsystem = LocalPlayer ? LocalPlayer->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>() : nullptr;
+				UInputToolset* Toolset = GetToolset(Worlds[0]);
+				if (!PC || !Subsystem || !Toolset)
+				{
+					TestNotNull(TEXT("Player controller"), PC);
+					TestNotNull(TEXT("Enhanced Input subsystem"), Subsystem);
+					TestNotNull(TEXT("InputToolset subsystem"), Toolset);
+					return nullptr;
+				}
+
+				FModifyContextOptions Options;
+				Options.bForceImmediately = true;
+				Subsystem->AddMappingContext(GameContext.Get(), 0, Options);
+				TWeakObjectPtr<UEnhancedInputLocalPlayerSubsystem> WeakSubsystem(Subsystem);
+				TSharedRef<FDeferredCleanup> RemoveContexts = MakeShared<FDeferredCleanup>([WeakSubsystem, GameContext, MenuContext]()
+				{
+					if (UEnhancedInputLocalPlayerSubsystem* EnhancedInputSubsystem = WeakSubsystem.Get())
+					{
+						EnhancedInputSubsystem->RemoveMappingContext(GameContext.Get());
+						EnhancedInputSubsystem->RemoveMappingContext(MenuContext.Get());
+					}
+				});
+
+				// A key that opens a menu, which adds its own context, closed by the same key, and flushes the player's keys.
+				TSharedRef<int32> Opens = MakeShared<int32>(0);
+				UEnhancedInputComponent* InputComponent = NewObject<UEnhancedInputComponent>(PC);
+				InputComponent->BindActionInstanceLambda(OpenAction.Get(), ETriggerEvent::Started,
+					[Opens, WeakSubsystem, MenuContext, WeakPC = TWeakObjectPtr<APlayerController>(PC)](const FInputActionInstance&)
+					{
+						++*Opens;
+						if (UEnhancedInputLocalPlayerSubsystem* EnhancedInputSubsystem = WeakSubsystem.Get())
+						{
+							EnhancedInputSubsystem->AddMappingContext(MenuContext.Get(), 1);
+						}
+						APlayerController* Controller = WeakPC.Get();
+						if (Controller && Controller->PlayerInput)
+						{
+							Controller->PlayerInput->FlushPressedKeys();
+						}
+					});
+				PC->PushInputComponent(InputComponent);
+				TSharedRef<int32> Closes = BindCountingHandler(Worlds[0], CloseAction.Get(), ETriggerEvent::Started);
+				TSharedRef<int32> StickMoves = BindCountingHandler(Worlds[0], StickAction.Get(), ETriggerEvent::Started);
+				TSharedRef<int32> SharedRuns = BindCountingHandler(Worlds[0], SharedAction.Get());
+
+				TStrongObjectPtr<UInputToolsetApplyInputResult> Hold(Toolset->ApplyInput(
+					MakeApplyRequest({ MakeKeyEntry(EKeys::NumPadFour), MakeKeyEntry(EKeys::Gamepad_LeftX) }, 3.0f)));
+				TSharedRef<TStrongObjectPtr<UInputToolsetApplyInputResult>> Tap =
+					MakeShared<TStrongObjectPtr<UInputToolsetApplyInputResult>>();
+				TSharedRef<int32> Polls = MakeShared<int32>(0);
+				return [this, Hold, Tap, Polls, Opens, Closes, StickMoves, SharedRuns, RemoveContexts, WeakPC = TWeakObjectPtr<APlayerController>(PC),
+					WeakToolset = TWeakObjectPtr<UInputToolset>(Toolset)]() -> bool
+				{
+					APlayerController* Controller = WeakPC.Get();
+					UInputToolset* Tool = WeakToolset.Get();
+					if (!Controller || !Controller->PlayerInput || !Tool)
+					{
+						AddError(TEXT("The player went away during the test."));
+						return true;
+					}
+					if (++*Polls == 5)
+					{
+						// The menu's context is active by now. The game viewport loses focus to the menu.
+						TestFalse(TEXT("The keys are flushed again while the key is still held"), Hold->bIsComplete);
+						Controller->PlayerInput->FlushPressedKeys();
+					}
+					else if (*Polls == 10)
+					{
+						TestTrue(TEXT("The key is still held after the flushes"),
+							HasSingleState(Tool->IsInputApplied(MakeIsAppliedRequest({ MakeKeyEntry(EKeys::NumPadFour) })), true));
+					}
+					if (!Hold->bIsComplete)
+					{
+						return false;
+					}
+					if (!Tap->IsValid())
+					{
+						TestTrue(TEXT("Both flushes happened during the hold"), *Polls > 10);
+						TestEqual(TEXT("The hold opens the menu once"), *Opens, 1);
+						TestEqual(TEXT("And does not close it"), *Closes, 0);
+						TestEqual(TEXT("Nor does its stick move the menu"), *StickMoves, 0);
+						TestEqual(TEXT("Or keep an action it ran once in the game running through the menu"), *SharedRuns, 1);
+						// A new press reaches the menu's context.
+						*Tap = TStrongObjectPtr<UInputToolsetApplyInputResult>(Tool->ApplyInput(
+							MakeApplyRequest({ MakeKeyEntry(EKeys::NumPadFour), MakeKeyEntry(EKeys::Gamepad_LeftX) }, 0.0f)));
+						return false;
+					}
+					if (!(*Tap)->bIsComplete)
+					{
+						return false;
+					}
+					TestEqual(TEXT("The next press closes it"), *Closes, 1);
+					TestEqual(TEXT("And the next stick move reaches it"), *StickMoves, 1);
+					return true;
+				};
+			});
+		});
+
+		It(TEXT("keeps a stick at its value after the player's keys are flushed, without scrolling the mouse wheel again"), [this]()
+		{
+			if (!CanRunLivePIE())
+			{
+				return;
+			}
+
+			AddLivePIECommands(1, [this](const TArray<UWorld*>& Worlds) -> TFunction<bool()>
+			{
+				ULocalPlayer* LocalPlayer = Worlds[0]->GetFirstLocalPlayerFromController();
+				APlayerController* PC = LocalPlayer ? LocalPlayer->GetPlayerController(nullptr) : nullptr;
+				UInputToolset* Toolset = GetToolset(Worlds[0]);
+				if (!PC || !PC->PlayerInput || !Toolset)
+				{
+					TestNotNull(TEXT("Player controller"), PC);
+					TestNotNull(TEXT("InputToolset subsystem"), Toolset);
+					return nullptr;
+				}
+
+				// Axis bindings run on every tick. A stick keeps its value until it moves, a wheel reads 0 again on the next tick.
+				TSharedRef<int32> StickTicks = MakeShared<int32>(0);
+				TSharedRef<FVector> PairedValue = MakeShared<FVector>(FVector::ZeroVector);
+				TSharedRef<double> LargestStickValue = MakeShared<double>(0.0);
+				TSharedRef<double> WheelTravel = MakeShared<double>(0.0);
+				UInputComponent* InputComponent = NewObject<UInputComponent>(PC);
+				InputComponent->BindAxisKey(EKeys::Gamepad_LeftX).AxisDelegate.GetDelegateForManualSet().BindLambda(
+					[StickTicks, LargestStickValue](float Value)
+					{
+						*StickTicks += FMath::IsNearlyZero(Value) ? 0 : 1;
+						*LargestStickValue = FMath::Max<double>(*LargestStickValue, Value);
+					});
+				InputComponent->BindVectorAxis(EKeys::Gamepad_Left2D).AxisDelegate.GetDelegateForManualSet().BindLambda(
+					[PairedValue, LargestStickValue](FVector Value)
+					{
+						*PairedValue = Value;
+						*LargestStickValue = FMath::Max(*LargestStickValue, Value.X);
+					});
+				InputComponent->BindAxisKey(EKeys::MouseWheelAxis).AxisDelegate.GetDelegateForManualSet().BindLambda(
+					[WheelTravel](float Value) { *WheelTravel += Value; });
+				PC->PushInputComponent(InputComponent);
+
+				TStrongObjectPtr<UInputToolsetApplyInputResult> Result(Toolset->ApplyInput(
+					MakeApplyRequest({ MakeKeyEntry(EKeys::Gamepad_LeftX), MakeKeyEntry(EKeys::MouseWheelAxis) }, 3.0f)));
+				TSharedRef<int32> Polls = MakeShared<int32>(0);
+				TSharedRef<int32> StickTicksAtFlush = MakeShared<int32>(0);
+				TSharedRef<double> WheelTravelAtFlush = MakeShared<double>(0.0);
+				return [this, Result, Polls, StickTicks, PairedValue, LargestStickValue, WheelTravel, StickTicksAtFlush, WheelTravelAtFlush,
+					WeakPC = TWeakObjectPtr<APlayerController>(PC), WeakToolset = TWeakObjectPtr<UInputToolset>(Toolset)]() -> bool
+				{
+					APlayerController* Controller = WeakPC.Get();
+					UInputToolset* Tool = WeakToolset.Get();
+					if (!Controller || !Controller->PlayerInput || !Tool)
+					{
+						AddError(TEXT("The player went away during the test."));
+						return true;
+					}
+					++*Polls;
+					if (*Polls == 5)
+					{
+						TestFalse(TEXT("The keys are flushed while the axes are still held"), Result->bIsComplete);
+						*StickTicksAtFlush = *StickTicks;
+						*WheelTravelAtFlush = *WheelTravel;
+						TestTrue(TEXT("The wheel scrolled"), *WheelTravelAtFlush > 0.0);
+						// A gamepad's sample, which still waits for the player to process it.
+						Controller->PlayerInput->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::Gamepad_LeftX, IE_Axis, 1.0f, 1,
+							IPlatformInputDeviceMapper::Get().GetPrimaryInputDeviceForUser(Controller->GetPlatformUserId())));
+						Controller->PlayerInput->FlushPressedKeys();
+					}
+					else if (*Polls == 10)
+					{
+						TestTrue(TEXT("The stick is still held after the flush"),
+							HasSingleState(Tool->IsInputApplied(MakeIsAppliedRequest({ MakeKeyEntry(EKeys::Gamepad_LeftX) })), true));
+						TestTrue(TEXT("Its handler goes on getting its value"), *StickTicks >= *StickTicksAtFlush + 3);
+						TestTrue(TEXT("And so does the 2D stick's"), PairedValue->X > 0.5);
+					}
+					if (!Result->bIsComplete)
+					{
+						return false;
+					}
+					const FInputToolsetApplyResult* Value = GetCompletedValue(Result.Get());
+					if (Value && TestEqual(TEXT("One result per entry"), Value->Entries.Num(), 2))
+					{
+						TestTrue(TEXT("The flush happened during the hold"), *Polls > 10);
+						TestEqual(TEXT("Every tick with a stick value counts"), Value->Entries[0].HandledTicks, *StickTicks);
+						TestEqual(TEXT("The sample does not add to the stick's value"), *LargestStickValue, 1.0, 0.01);
+						TestEqual(TEXT("The wheel did not scroll again"), *WheelTravel, *WheelTravelAtFlush);
 					}
 					return true;
 				};

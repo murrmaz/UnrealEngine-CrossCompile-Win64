@@ -14,6 +14,7 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/Selection.h"
 #include "Engine/World.h"
+#include "SkeletalMeshEngineData.h"
 #if WITH_EDITOR
 #include "Editor.h"
 #endif
@@ -88,7 +89,7 @@ const USkeletalMesh* FGLTFExporterUtilities::GetPreviewMesh(const UAnimSequence*
 
 const USkeletalMesh* FGLTFExporterUtilities::FindCompatibleMesh(const USkeleton *Skeleton)
 {
-	const FName SkeletonMemberName = USkeletalMesh::GetSkeletonMemberName();
+	const FName SkeletonMemberName = FSkeletalMeshEngineData::GetSkeletonMemberName();
 
 	FARFilter Filter;
 	Filter.ClassPaths.Add(USkeletalMesh::StaticClass()->GetClassPathName());

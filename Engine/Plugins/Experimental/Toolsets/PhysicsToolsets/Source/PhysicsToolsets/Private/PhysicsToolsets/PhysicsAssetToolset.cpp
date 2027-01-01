@@ -13,6 +13,7 @@
 #include "PhysicsAssetEditorSubsystem.h"
 #include "PhysicsEngine/PhysicsAsset.h"
 #include "PhysicsEngine/ShapeElem.h"
+#include "SkeletalMeshEngineData.h"
 #include "ToolsetRegistry/ToolsetLibrary.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(PhysicsAssetToolset)
@@ -158,7 +159,7 @@ UPhysicsAsset* UPhysicsAssetToolset::CreateFromMesh(
 	if (bAssignToMesh)
 	{
 		Mesh->Modify();
-		Mesh->SetPhysicsAsset(PhysicsAsset);
+		Mesh->GetPartial<FSkeletalMeshEngineData>().SetPhysicsAsset(PhysicsAsset);
 		Mesh->MarkPackageDirty();
 	}
 

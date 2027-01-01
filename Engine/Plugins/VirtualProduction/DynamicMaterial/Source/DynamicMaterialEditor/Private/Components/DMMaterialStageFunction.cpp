@@ -18,6 +18,7 @@
 #include "Materials/MaterialExpressionFunctionOutput.h"
 #include "Materials/MaterialExpressionMaterialFunctionCall.h"
 #include "Materials/MaterialFunctionInterface.h"
+#include "Materials/MaterialFunctionInterfaceEditorFunctions.h"
 #include "MaterialValueType.h"
 #include "Model/DMMaterialBuildState.h"
 #include "Model/DMMaterialBuildUtils.h"
@@ -311,7 +312,7 @@ bool UDMMaterialStageFunction::NeedsFunctionInit() const
 
 	TArray<FFunctionExpressionInput> Inputs;
 	TArray<FFunctionExpressionOutput> Outputs;
-	MaterialFunctionInterface->GetInputsAndOutputs(Inputs, Outputs);
+	MaterialFunctionInterface->GetPartial<FMaterialFunctionInterfaceEditorFunctions>().GetInputsAndOutputs(Inputs, Outputs);
 
 	if (Outputs.IsEmpty())
 	{
@@ -444,7 +445,7 @@ void UDMMaterialStageFunction::InitFunction()
 
 	TArray<FFunctionExpressionInput> Inputs;
 	TArray<FFunctionExpressionOutput> Outputs;
-	MaterialFunction->GetInputsAndOutputs(Inputs, Outputs);
+	MaterialFunction->GetPartial<FMaterialFunctionInterfaceEditorFunctions>().GetInputsAndOutputs(Inputs, Outputs);
 
 	if (Inputs.IsEmpty())
 	{

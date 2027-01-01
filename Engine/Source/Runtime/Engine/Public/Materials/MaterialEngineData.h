@@ -17,8 +17,6 @@
 class UNeuralProfile;
 class UPhysicalMaterial;
 class UPhysicalMaterialMask;
-class USpecularProfile;
-class USubsurfaceProfile;
 class UToonProfile;
 
 /**
@@ -67,13 +65,6 @@ struct FMaterialEngineData : public FMaterialInterfaceEngineData
 	UE_API virtual UPhysicalMaterialMask* GetPhysicalMaterialMask() const override;
 	UE_API virtual UPhysicalMaterial* GetPhysicalMaterialFromMap(int32 Index) const override;
 
-	UE_API virtual USubsurfaceProfile* GetSubsurfaceProfile_Internal() const override;
-	UE_API virtual USubsurfaceProfile* GetSubsurfaceProfileRoot_Internal() const override;
-	UE_API virtual uint32 NumSubsurfaceProfileRoot_Internal() const override;
-	UE_API virtual USubsurfaceProfile* GetSubsurfaceProfileRoot_Internal(uint32 Index) const override;
-	UE_API virtual USubsurfaceProfile* GetSubsurfaceProfileOverride_Internal() const override;
-	UE_API virtual uint32 NumSpecularProfile_Internal() const override;
-	UE_API virtual USpecularProfile* GetSpecularProfile_Internal(uint32 Index) const override;
 	UE_API virtual UNeuralProfile* GetNeuralProfile_Internal() const override;
 	UE_API virtual uint32 NumToonProfile_Internal() const override;
 	UE_API virtual UToonProfile* GetToonProfile_Internal(uint32 Index) const override;
@@ -91,7 +82,7 @@ struct FMaterialEngineData : public FMaterialInterfaceEngineData
 	UE_API void SetRenderTracePhysicalMaterialOutputs(TArrayView<TObjectPtr<UPhysicalMaterial>> PhysicalMaterials);
 };
 
-/** The work RenderAssets asks of the Engine data of a material: render trace outputs, render proxy profiles, legacy fixups and editor notifications. */
+/** The work RenderAssets asks of the Engine data of a material: render trace outputs, render proxy profiles and editor notifications. */
 UPARTIAL(UMaterial)
 struct FMaterialEngineExtension : public FMaterialInterfaceExtension
 {
@@ -99,7 +90,6 @@ struct FMaterialEngineExtension : public FMaterialInterfaceExtension
 
 	virtual bool HasRenderTraceOutputs() const override;
 	virtual void SyncRenderProxyProfiles(FMaterialRenderProxy& Proxy) override;
-	virtual void SerializeLegacyExtensionData(FArchive& Ar) override;
 #if WITH_EDITORONLY_DATA
 	virtual bool IsTextureStreamingDataOutdated(int32 CurrentVersion) const override;
 	virtual bool IsTextureStreamingDataSorted() const override;

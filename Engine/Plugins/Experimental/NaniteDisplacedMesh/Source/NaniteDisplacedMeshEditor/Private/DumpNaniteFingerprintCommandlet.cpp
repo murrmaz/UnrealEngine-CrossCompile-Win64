@@ -34,7 +34,6 @@
 #include "Rendering/NaniteResources.h"
 #include "RenderUtils.h"
 #include "Serialization/MemoryWriter.h"
-#include "StaticMeshBuild/StaticMeshBuildEvents.h"
 #include "StaticMeshDerivedData.h"
 #include "StaticMeshEngineRenderData.h"
 #include "StaticMeshNaniteBuildData.h"
@@ -1019,7 +1018,7 @@ namespace UE::NaniteDisplacedMesh::Private::DumpFingerprint
 			{
 				// Replace RenderData wholesale. Cache() mediates through DDC; pair with
 				// -DDC-Verify=StaticMesh to force the underlying builder to actually run.
-				StaticMesh->GetPartial<FStaticMeshBuildEvents>().CacheDerivedData();
+				StaticMesh->GetPartial<FStaticMeshDerivedData>().CacheDerivedData();
 				RenderData = StaticMesh->GetRenderData();
 			}
 			else
@@ -1030,7 +1029,7 @@ namespace UE::NaniteDisplacedMesh::Private::DumpFingerprint
 				// returning a previously-cached entry on subsequent iterations.
 				if (!StaticMesh->GetRenderData())
 				{
-					StaticMesh->GetPartial<FStaticMeshBuildEvents>().CacheDerivedData();
+					StaticMesh->GetPartial<FStaticMeshDerivedData>().CacheDerivedData();
 				}
 				StaticMesh->ClearAllCachedCookedPlatformData();
 				RenderData = &UStaticMesh::GetPlatformStaticMeshRenderData(StaticMesh, &TargetPlatform);

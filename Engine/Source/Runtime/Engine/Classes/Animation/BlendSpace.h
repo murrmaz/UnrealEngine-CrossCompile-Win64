@@ -20,6 +20,8 @@
 #include "Animation/BlendSpaceNotifications.h"
 #include "BlendSpace.generated.h"
 
+#define UE_API ENGINE_API
+
 class UCachedAnalysisProperties;
 class UBlendSpace;
 class UBlendSpaceController;
@@ -244,7 +246,7 @@ struct FBlendSample
 		return (Other.Animation == Animation && Other.SampleValue == SampleValue && Other.bUseSingleFrameForBlending == bUseSingleFrameForBlending && bMirror == Other.bMirror && Other.FrameIndexToSample == FrameIndexToSample && FMath::IsNearlyEqual(Other.RateScale, RateScale));
 	}
 
-	ENGINE_API float GetSamplePlayLength() const;
+	UE_API float GetSamplePlayLength() const;
 
 	// The rate this sample actually contributes to the blend. A single frame sample holds a static pose, so its authored RateScale is ignored.
 	float GetEffectiveRateScale() const { return bUseSingleFrameForBlending ? 1.0f : RateScale; }
@@ -498,10 +500,7 @@ struct FPerBoneInterpolation
 		: InterpolationSpeedPerSec(6.f)
 	{}
 
-	void Initialize(const USkeleton* Skeleton)
-	{
-		BoneReference.Initialize(Skeleton);
-	}
+	void Initialize(const USkeleton* Skeleton);
 };
 
 UENUM()
@@ -562,7 +561,8 @@ public:
 #endif
 	//~ End UAnimationAsset Interface
 	
-	ENGINE_API TConstArrayView<FAnimSyncMarker> GetAuthoredSyncMarkers() const;
+	/** Exported for tests. */
+	UE_API TConstArrayView<FAnimSyncMarker> GetAuthoredSyncMarkers() const;
 	
 	// Begin IInterpolationIndexProvider Overrides
 
@@ -585,20 +585,20 @@ public:
 	// End IInterpolationIndexProvider Overrides
 
 	/** Returns whether or not the given additive animation type is compatible with the blendspace type */
-	ENGINE_API virtual bool IsValidAdditiveType(EAdditiveAnimationType AdditiveType) const;
+	UE_API virtual bool IsValidAdditiveType(EAdditiveAnimationType AdditiveType) const;
 
 	/**
 	 * BlendSpace Get Animation Pose function
 	 */
 	UE_DEPRECATED(4.26, "Use GetAnimationPose with other signature")
-	ENGINE_API void GetAnimationPose(TArray<FBlendSampleData>& BlendSampleDataCache, /*out*/ FCompactPose& OutPose, /*out*/ FBlendedCurve& OutCurve) const;
+	UE_API void GetAnimationPose(TArray<FBlendSampleData>& BlendSampleDataCache, /*out*/ FCompactPose& OutPose, /*out*/ FBlendedCurve& OutCurve) const;
 	
-	ENGINE_API void GetAnimationPose(TArray<FBlendSampleData>& BlendSampleDataCache, const FAnimExtractContext& ExtractionContext, /*out*/ FAnimationPoseData& OutAnimationPoseData, IBlendSpacePoseCache* InPoseCache = nullptr) const;
+	UE_API void GetAnimationPose(TArray<FBlendSampleData>& BlendSampleDataCache, const FAnimExtractContext& ExtractionContext, /*out*/ FAnimationPoseData& OutAnimationPoseData, IBlendSpacePoseCache* InPoseCache = nullptr) const;
 
-	ENGINE_API void GetAnimationPose(TArray<FBlendSampleData>& BlendSampleDataCache, TArrayView<FPoseLink> InPoseLinks, const FAnimExtractContext& ExtractionContext, /*out*/ FPoseContext& Output, IBlendSpacePoseCache* InPoseCache = nullptr) const;
+	UE_API void GetAnimationPose(TArray<FBlendSampleData>& BlendSampleDataCache, TArrayView<FPoseLink> InPoseLinks, const FAnimExtractContext& ExtractionContext, /*out*/ FPoseContext& Output, IBlendSpacePoseCache* InPoseCache = nullptr) const;
 
 	/** Accessor for blend parameter **/
-	ENGINE_API const FBlendParameter& GetBlendParameter(const int32 Index) const;
+	UE_API const FBlendParameter& GetBlendParameter(const int32 Index) const;
 
 	/** Number of axes this blend space type uses */
 	virtual int32 GetNumAxes() const { return 2; }
@@ -607,7 +607,7 @@ public:
 	const TArray<struct FBlendSample>& GetBlendSamples() const { return SampleData; }
 
 	/** Returns the Blend Sample at the given index, will assert on invalid indices */
-	ENGINE_API const struct FBlendSample& GetBlendSample(const int32 SampleIndex) const;
+	UE_API const struct FBlendSample& GetBlendSample(const int32 SampleIndex) const;
 
 	/**
 	* Get Grid Samples from BlendInput
@@ -619,23 +619,23 @@ public:
 	*
 	* @return	true if it has valid OutSampleDataList, false otherwise
 	*/
-	ENGINE_API bool GetSamplesFromBlendInput(const FVector &BlendInput, TArray<FBlendSampleData> & OutSampleDataList, int32& InOutCachedTriangulationIndex, bool bCombineAnimations) const;
+	UE_API bool GetSamplesFromBlendInput(const FVector &BlendInput, TArray<FBlendSampleData> & OutSampleDataList, int32& InOutCachedTriangulationIndex, bool bCombineAnimations) const;
 
 	/** Utility function to calculate animation length from sample data list **/
-	ENGINE_API float GetAnimationLengthFromSampleData(const TArray<FBlendSampleData>& SampleDataList) const;
+	UE_API float GetAnimationLengthFromSampleData(const TArray<FBlendSampleData>& SampleDataList) const;
 
 	/** 
 	 * Initialize BlendSpace filtering for runtime. Filtering supports multiple dimensions, defaulting to
 	 * two (since we don't have 3D BlendSpaces yet) 
 	**/
-	ENGINE_API void InitializeFilter(FBlendFilter* Filter, int NumDimensions = 2) const;
+	UE_API void InitializeFilter(FBlendFilter* Filter, int NumDimensions = 2) const;
 
 	/** Update BlendSpace filtering parameters - values that don't require a full initialization **/
-	ENGINE_API void UpdateFilterParams(FBlendFilter* Filter) const;
+	void UpdateFilterParams(FBlendFilter* Filter) const;
 
 	/** Returns the blend input after clamping and/or wrapping */
 	UFUNCTION(BlueprintPure, Category = "Blend Space")
-	ENGINE_API FVector GetClampedAndWrappedBlendInput(const FVector& BlendInput) const;
+	UE_API FVector GetClampedAndWrappedBlendInput(const FVector& BlendInput) const;
 
 	/** 
 	 * Updates a cached set of blend samples according to internal parameters, blendspace position and a delta time. Used internally to GetAnimationPose().
@@ -644,7 +644,7 @@ public:
 	 * @param	InOutSampleDataCache	The sample data cache. Previous frames samples are re-used in the case of target weight interpolation
 	 * @param	InDeltaTime				The tick time for this update
 	 */
-	ENGINE_API bool UpdateBlendSamples(const FVector& InBlendSpacePosition, float InDeltaTime, TArray<FBlendSampleData>& InOutSampleDataCache, int32& InOutCachedTriangulationIndex) const;
+	UE_API bool UpdateBlendSamples(const FVector& InBlendSpacePosition, float InDeltaTime, TArray<FBlendSampleData>& InOutSampleDataCache, int32& InOutCachedTriangulationIndex) const;
 	
 	/**
 	 * Resets a cached set of blend samples to match a given input time. All samples will be advanced using sync marker if possible, otherwise, their time will just be set match the input normalized time.
@@ -654,114 +654,114 @@ public:
 	 * @param	bLooping						If true, advance samples as a looping blend space would.
 	 * @param	bMatchSyncPhases				If true, all follower samples will pass the same amount of markers the leader sample has passed to match its sync phase. Otherwise, followers samples will only match their next valid sync position.  
 	 */
-	ENGINE_API void ResetBlendSamples(TArray<FBlendSampleData>& InOutSampleDataCache, float InNormalizedCurrentTime, bool bLooping, bool bMatchSyncPhases = true) const;
+	UE_API void ResetBlendSamples(TArray<FBlendSampleData>& InOutSampleDataCache, float InNormalizedCurrentTime, bool bLooping, bool bMatchSyncPhases = true) const;
 
 	/**
 	 * Allows the user to iterate through all the data samples available in the blend space.
 	 * @param Func The function to run for each blend sample
 	 */
-	ENGINE_API void ForEachImmutableSample(const TFunctionRef<void(const FBlendSample&)> Func) const;
+	UE_API void ForEachImmutableSample(const TFunctionRef<void(const FBlendSample&)> Func) const;
 	
 	/** Interpolate BlendInput based on Filter data **/
-	ENGINE_API FVector FilterInput(FBlendFilter* Filter, const FVector& BlendInput, float DeltaTime) const;
+	UE_API FVector FilterInput(FBlendFilter* Filter, const FVector& BlendInput, float DeltaTime) const;
 
 	/** Computes the axis scale factor. See AxisToScaleAnimation. */
-	ENGINE_API float ComputeAxisScaleFactor(const FVector& BlendSpacePosition, const FVector& FilteredBlendInput) const;
+	UE_API float ComputeAxisScaleFactor(const FVector& BlendSpacePosition, const FVector& FilteredBlendInput) const;
 
 #if WITH_EDITOR	
 	/** Validates sample data for blendspaces using the given animation sequence */
-	ENGINE_API static void UpdateBlendSpacesUsingAnimSequence(UAnimSequenceBase* Sequence);
+	UE_API static void UpdateBlendSpacesUsingAnimSequence(UAnimSequenceBase* Sequence);
 
 	/** Validates the contained data */
-	ENGINE_API void ValidateSampleData();
+	UE_API void ValidateSampleData();
 
 	/** Add samples */
 	UE_DEPRECATED(6.0, "Use UBlendSpaceController::AddSample instead.")
-	ENGINE_API int32 AddSample(const FVector& SampleValue);
+	UE_API int32 AddSample(const FVector& SampleValue);
 	UE_DEPRECATED(6.0, "Use UBlendSpaceController::AddSample or AddAnimationSample instead.")
-	ENGINE_API int32 AddSample(const UAnimSequence* AnimationSequence, const FVector& SampleValue);
+	UE_API int32 AddSample(const UAnimSequence* AnimationSequence, const FVector& SampleValue);
 
-	ENGINE_API void ExpandRangeForSample(const FVector& SampleValue);
+	void ExpandRangeForSample(const FVector& SampleValue);
 
 	/** edit samples */
 	UE_DEPRECATED(6.0, "Use UBlendSpaceController::MoveSample instead.")
-	ENGINE_API bool	EditSampleValue(const int32 BlendSampleIndex, const FVector& NewValue);
+	UE_API bool	EditSampleValue(const int32 BlendSampleIndex, const FVector& NewValue);
 
 	/** update animation on grid sample */
 	UE_DEPRECATED(6.0, "Use UBlendSpaceController::ReplaceSampleAnimation instead.")
-	ENGINE_API bool	ReplaceSampleAnimation(const int32 BlendSampleIndex, const UAnimSequence* AnimationSequence);
+	UE_API bool	ReplaceSampleAnimation(const int32 BlendSampleIndex, const UAnimSequence* AnimationSequence);
 
 	/** delete samples */
 	UE_DEPRECATED(6.0, "Use UBlendSpaceController::RemoveSample instead.")
-	ENGINE_API bool	DeleteSample(const int32 BlendSampleIndex);
+	UE_API bool	DeleteSample(const int32 BlendSampleIndex);
 
 	/** Whether this blend space belongs to a blend space graph node, whose samples play sample graphs instead of animations */
-	ENGINE_API bool IsAnimGraphBlendSpace() const;
+	UE_API bool IsAnimGraphBlendSpace() const;
 	
 	/** Get the number of sample points for this blend space */
 	int32 GetNumberOfBlendSamples()  const { return SampleData.Num(); }
 
 	/** Check whether or not the sample index is valid in combination with the stored sample data */
 	UFUNCTION(BlueprintPure, Category = "Blend Space")
-	ENGINE_API bool IsValidBlendSampleIndex(const int32 SampleIndex) const;
+	UE_API bool IsValidBlendSampleIndex(const int32 SampleIndex) const;
 
 	/** Number of samples, valid or not */
 	UFUNCTION(BlueprintPure, Category = "Blend Space")
-	ENGINE_API int32 GetNumSamples() const;
+	UE_API int32 GetNumSamples() const; // Exported for tests
 
 	/** Whether or not the current sample data at provied index is valid; embedded blend spaces require only a valid position. */
 	UFUNCTION(BlueprintPure, Category = "Blend Space")
-	ENGINE_API bool IsSampleValid(int32 SampleIndex) const;
+	UE_API bool IsSampleValid(int32 SampleIndex) const;
 
 	/** Writes a copy of the sample at the provided index returning true; false when the index is out-of-range */
 	UFUNCTION(BlueprintPure, Category = "Blend Space")
-	ENGINE_API bool GetSample(int32 SampleIndex, FBlendSample& OutSample) const;
+	UE_API bool GetSample(int32 SampleIndex, FBlendSample& OutSample) const; // Exported for tests
 
 	/** Returns axis settings; a default parameter when the axis-index is out of range */
 	UFUNCTION(BlueprintPure, Category = "Blend Space")
-	ENGINE_API FBlendParameter GetAxisParameter(int32 AxisIndex) const;
+	UE_API FBlendParameter GetAxisParameter(int32 AxisIndex) const; // Exported for tests
 
 	/** The axes the runtime lookup reads [0,1] for a valid 2D blendspace */
 	UFUNCTION(BlueprintPure, Category = "Blend Space")
-	ENGINE_API TArray<int32> GetDimensionIndices() const;
+	UE_API TArray<int32> GetDimensionIndices() const;
 
 	/** The samples a blend input resolves to and their weights, as the runtime evaluates them before any smoothing */
 	UFUNCTION(BlueprintPure, Category = "Blend Space")
-	ENGINE_API TArray<FWeightedBlendSample> GetSampleWeightsAtPosition(const FVector& BlendInput) const;
+	UE_API TArray<FWeightedBlendSample> GetSampleWeightsAtPosition(const FVector& BlendInput) const;
 
 	/** The sample indices the runtime data references (segments, triangles, then grid cells), in storage order; an index appears once per reference */
 	UFUNCTION(BlueprintPure, Category = "Blend Space")
-	ENGINE_API TArray<int32> GetRuntimeDataSampleIndices() const;
+	UE_API TArray<int32> GetRuntimeDataSampleIndices() const; // Exported for tests
 
 	/** Number of grid cells; zero unless the blend space interpolates over its grid */
 	UFUNCTION(BlueprintPure, Category = "Blend Space")
-	ENGINE_API int32 GetNumGridSamples() const;
+	UE_API int32 GetNumGridSamples() const; // Exported for tests
 
 	/** Whether the samples are mesh-space rotation additives (cached value from last rebuild) */
 	UFUNCTION(BlueprintPure, Category = "Blend Space")
-	ENGINE_API bool ContainsRotationOffsetMeshSpaceSamples() const;
+	UE_API bool ContainsRotationOffsetMeshSpaceSamples() const; // Exported for tests
 
 	/** 'Length' of the blendspace: playlength of the longest contained sample (cached value from last rebuild) */
 	UFUNCTION(BlueprintPure, Category = "Blend Space")
-	ENGINE_API float GetCachedAnimLength() const;
+	UE_API float GetCachedAnimLength() const; // Exported for tests
 
 	/** The sample marker-based sync reads its markers from, or INDEX_NONE when the samples cannot sync on markers */
 	UFUNCTION(BlueprintPure, Category = "Blend Space")
-	ENGINE_API int32 GetSampleIndexWithMarkers() const;
+	UE_API int32 GetSampleIndexWithMarkers() const;
 
 	/** Returns true when the active runtime data references valid samples; returns false after a failed rebuild. */
 	UFUNCTION(BlueprintPure, Category = "Blend Space")
-	ENGINE_API bool IsRuntimeDataValidForSampleCount() const;
+	UE_API bool IsRuntimeDataValidForSampleCount() const; // Exported for tests
 
 	/** Returns false when an axis has an invalid grid count, range, or step. */
 	UFUNCTION(BlueprintPure, Category = "Blend Space")
-	ENGINE_API bool CanRebuildRuntimeData() const;
+	UE_API bool CanRebuildRuntimeData() const;
 
 	/** Rebuilds the runtime data when CanRebuildRuntimeData allows it */
-	ENGINE_API void RebuildRuntimeDataIfPossible();
+	void RebuildRuntimeDataIfPossible();
 
-	/** Resets any axis this class does not use to the defaults when its grid or range is invalid (such an axis blocks a rebuild). Returns true when an axis was reset. */
-	ENGINE_API bool ResetUnusedAxes();
+	/** Resets any axis this class does not use to the defaults when its grid or range is invalid (such an axis blocks a rebuild). Returns true when an axis was reset. Exported for tests. */
+	UE_API bool ResetUnusedAxes();
 
 	/** Broadcast by UBlendSpaceController for every operation it performs, and by the blend space itself after an undo or redo */
 	FOnBlendSpaceModified& GetModifiedEvent()
@@ -771,7 +771,7 @@ public:
 
 	/** Whether a modified event bracket is open */
 	UFUNCTION(BlueprintPure, Category = "Blend Space")
-	ENGINE_API bool IsModifiedBracketOpen() const;
+	UE_API bool IsModifiedBracketOpen() const;
 
 	/**
 	* return GridSamples from this BlendSpace
@@ -780,52 +780,49 @@ public:
 	*
 	* @return	Number of OutGridElements
 	*/
-	ENGINE_API const TArray<FEditorElement>& GetGridSamples() const;
+	UE_API const TArray<FEditorElement>& GetGridSamples() const;
 
 	/** Returns the sample position associated with the elements returned by GetGridSamples */
-	ENGINE_API FVector GetGridPosition(int32 GridIndex) const;
+	UE_API FVector GetGridPosition(int32 GridIndex) const;
 
 	/** Returns the sample position associated with the coordinates */
-	ENGINE_API FVector GetGridPosition(int32 GridX, int32 GridY) const;
+	UE_API FVector GetGridPosition(int32 GridX, int32 GridY) const;
 
 	/**
 	 * Returns the runtime triangulation etc data
 	 */
-	ENGINE_API const FBlendSpaceData& GetBlendSpaceData() const;
+	UE_API const FBlendSpaceData& GetBlendSpaceData() const;
 
 	/**
 	 * Runs triangulation/segmentation to update our grid and BlendSpaceData structures
 	 */
-	ENGINE_API void ResampleData();
+	UE_API void ResampleData();
 
 	/**
 	 * Sets up BlendSpaceData based on Line elements
 	 */
-	ENGINE_API void SetBlendSpaceData(const TArray<FBlendSpaceSegment>& Segments);
+	void SetBlendSpaceData(const TArray<FBlendSpaceSegment>& Segments);
 
 	/** Validate that the given animation sequence and contained blendspace data */
-	ENGINE_API bool ValidateAnimationSequence(const UAnimSequence* AnimationSequence) const;
+	UE_API bool ValidateAnimationSequence(const UAnimSequence* AnimationSequence) const;
 
 	/** Check if the blend spaces contains samples whos additive type match that of the animation sequence */
-	ENGINE_API bool DoesAnimationMatchExistingSamples(const UAnimSequence* AnimationSequence) const;
+	UE_API bool DoesAnimationMatchExistingSamples(const UAnimSequence* AnimationSequence) const;
 	
-	/** Check if the the blendspace contains additive samples only */	
-	ENGINE_API bool ShouldAnimationBeAdditive() const;
-
 	/** Check if the animation sequence's skeleton is compatible with this blendspace */
-	ENGINE_API bool IsAnimationCompatibleWithSkeleton(const UAnimSequence* AnimationSequence) const;
+	UE_API bool IsAnimationCompatibleWithSkeleton(const UAnimSequence* AnimationSequence) const;
 
 	/** Whether the animation can be added as a sample: its skeleton passes IsAnimationCompatibleWithSkeleton and its additive type suits this class. False for a null animation. */
 	UFUNCTION(BlueprintPure, Category = "Blend Space")
-	ENGINE_API bool IsAnimationCompatible(const UAnimSequence* AnimationSequence) const;
+	UE_API bool IsAnimationCompatible(const UAnimSequence* AnimationSequence) const; // Exported for tests
 
 	/** Validates supplied blend sample against current contents of blendspace */
-	ENGINE_API bool ValidateSampleValue(const FVector& SampleValue, int32 OriginalIndex = INDEX_NONE) const;
+	bool ValidateSampleValue(const FVector& SampleValue, int32 OriginalIndex = INDEX_NONE) const;
 
-	ENGINE_API bool IsSampleWithinBounds(const FVector &SampleValue) const;
+	UE_API bool IsSampleWithinBounds(const FVector &SampleValue) const;
 
 	/** Check if given sample value isn't too close to existing sample point **/
-	ENGINE_API bool IsTooCloseToExistingSamplePoint(const FVector& SampleValue, int32 OriginalIndex) const;
+	UE_API bool IsTooCloseToExistingSamplePoint(const FVector& SampleValue, int32 OriginalIndex) const;
 #endif
 
 protected:
@@ -872,18 +869,17 @@ protected:
 	bool ContainsMatchingSamples(EAdditiveAnimationType AdditiveType) const;
 
 	/** Checks if the given samples points overlap */
-	ENGINE_API bool IsSameSamplePoint(const FVector& SamplePointA, const FVector& SamplePointB) const;
+	UE_API bool IsSameSamplePoint(const FVector& SamplePointA, const FVector& SamplePointB) const;
 
 #if WITH_EDITOR
-	bool ContainsNonAdditiveSamples() const;
-	ENGINE_API void UpdatePreviewBasePose();
+	UE_API void UpdatePreviewBasePose();
 	/** If around border, snap to the border to avoid empty hole of data that is not valid **/
-	ENGINE_API virtual void SnapSamplesToClosestGridPoint();
+	UE_API virtual void SnapSamplesToClosestGridPoint();
 	/** The position SnapSamplesToClosestGridPoint gives each sample, one per sample, without moving any; a sample it leaves in place keeps its position */
-	ENGINE_API virtual void GetSnappedSampleValues(TArray<FVector>& OutSampleValues) const;
+	UE_API virtual void GetSnappedSampleValues(TArray<FVector>& OutSampleValues) const;
 #endif // WITH_EDITOR
 
-	ENGINE_API static bool IsSingleFrameBlendingIndexInBounds(const FBlendSample& BlendSample);
+	UE_API static bool IsSingleFrameBlendingIndexInBounds(const FBlendSample& BlendSample);
 private:
 	// Internal helper function for GetAnimationPose variants
 	void GetAnimationPose_Internal(TArray<FBlendSampleData>& BlendSampleDataCache, TArrayView<FPoseLink> InPoseLinks, FAnimInstanceProxy* InProxy, bool bInExpectsAdditivePose, const FAnimExtractContext& ExtractionContext, /*out*/ FAnimationPoseData& OutAnimationPoseData, IBlendSpacePoseCache* InPoseCache = nullptr) const;
@@ -1108,7 +1104,7 @@ private:
 		NotifyModified_Internal(NotifyType, Payload);
 	}
 
-	ENGINE_API void NotifyModified_Internal(const EBlendSpaceNotifyType NotifyType, const FBlendSpaceNotifyPayload& Payload);
+	UE_API void NotifyModified_Internal(const EBlendSpaceNotifyType NotifyType, const FBlendSpaceNotifyPayload& Payload);
 
 	void HandleModified(UBlendSpace* InBlendSpace, const EBlendSpaceNotifyType NotifyType, const FBlendSpaceNotifyPayload& Payload);
 
@@ -1159,3 +1155,5 @@ private:
 	*/
 	const FEditorElement* GetEditorElement(int32 XIndex, int32 YIndex) const;
 };
+
+#undef UE_API

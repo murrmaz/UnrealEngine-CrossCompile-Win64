@@ -18,6 +18,7 @@
 #include "Misc/Guid.h"
 #include "MovieScene.h"
 #include "MovieSceneBindingProxy.h"
+#include "SkeletalMeshEngineData.h"
 #include "UObject/Package.h"
 #include "UObject/StrongObjectPtr.h"
 #include "UObject/UObjectGlobals.h"
@@ -28,7 +29,7 @@ namespace UE::SequencerScripting::Tests
 	UAnimSequence* MakeRootBoneAnimation()
 	{
 		USkeletalMesh* Mesh = LoadObject<USkeletalMesh>(nullptr, TEXT("/Engine/EngineMeshes/SkeletalCube.SkeletalCube"));
-		USkeleton* Skeleton = Mesh ? Mesh->GetSkeleton() : nullptr;
+		USkeleton* Skeleton = Mesh ? Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr;
 		if (!Skeleton)
 		{
 			return nullptr;

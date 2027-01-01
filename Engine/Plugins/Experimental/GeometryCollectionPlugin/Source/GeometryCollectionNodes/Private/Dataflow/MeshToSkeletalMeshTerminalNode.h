@@ -14,6 +14,7 @@
 
 class UClass;
 class UDataflowMesh;
+class USkeleton;
 
 /*
 * Terminal node to a save a skeletal mesh asset, as converted from a dynamic mesh.

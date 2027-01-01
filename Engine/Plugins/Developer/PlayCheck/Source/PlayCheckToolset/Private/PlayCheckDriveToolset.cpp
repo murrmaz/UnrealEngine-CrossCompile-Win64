@@ -21,6 +21,7 @@
 #include "InputAction.h"
 #include "Kismet/GameplayStatics.h"
 #include "Kismet/KismetSystemLibrary.h"
+#include "SkeletalMeshEngineData.h"
 #include "UObject/StrongObjectPtr.h"
 #include "Algo/AnyOf.h"
 #include "Algo/Count.h"
@@ -1626,7 +1627,7 @@ float UPlayCheckDriveToolset::PlayMontage(UAnimMontage* const Montage, const flo
 			return 0.0f;
 		}
 		const USkeletalMesh* const SkeletalMesh = Character->GetMesh()->GetSkeletalMeshAsset();
-		if (SkeletalMesh == nullptr || SkeletalMesh->GetSkeleton() == nullptr)
+		if (SkeletalMesh == nullptr || SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() == nullptr)
 		{
 			UE::PlayCheckToolset::RaiseToolError(FString::Printf(TEXT("%s's mesh has no skeleton, so no montage can play on player %d."), *Character->GetName(), Player.Number));
 			return 0.0f;

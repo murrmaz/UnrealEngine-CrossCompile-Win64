@@ -10,6 +10,7 @@
 #include "IDetailGroup.h"
 #include "NiagaraComponent.h"
 #include "Engine/SkeletalMeshSocket.h"
+#include "SkeletalMeshEngineData.h"
 #include "SNiagaraNamePropertySelector.h"
 
 #define LOCTEXT_NAMESPACE "FNiagaraDataInterfaceSkeletalMeshDetails"
@@ -210,9 +211,10 @@ void FNiagaraDataInterfaceSkeletalMeshDetails::GenerateSocketsArray(TArray<TShar
 		UNiagaraDataInterfaceSkeletalMesh* Interface = MeshInterface.Get();
 		if (USkeletalMesh* Mesh = Cast<USkeletalMesh>(Interface->GetSkinnedMesh(Cast<UNiagaraComponent>(Interface->GetOuter()))))
 		{
-			for (int32 SocketIdx = 0; SocketIdx < Mesh->NumSockets(); ++SocketIdx)
+			FSkeletalMeshEngineData& MeshEngineData = Mesh->GetPartial<FSkeletalMeshEngineData>();
+			for (int32 SocketIdx = 0; SocketIdx < MeshEngineData.NumSockets(); ++SocketIdx)
 			{
-				const USkeletalMeshSocket* SocketInfo = Mesh->GetSocketByIndex(SocketIdx);
+				const USkeletalMeshSocket* SocketInfo = MeshEngineData.GetSocketByIndex(SocketIdx);
 				SourceArray.Add(MakeShared<FName>(SocketInfo->SocketName));
 			}
 		}

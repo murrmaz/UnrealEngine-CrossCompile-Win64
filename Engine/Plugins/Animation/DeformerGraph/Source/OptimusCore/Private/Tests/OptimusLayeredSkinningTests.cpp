@@ -7,6 +7,7 @@
 
 #include "DataInterfaces/OptimusDataInterfaceAdvancedSkeleton.h"
 #include "OptimusDeformerInstance.h"
+#include "Animation/ReferenceSkeletonModifier.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Misc/AutomationTest.h"
 #include "ReferenceSkeleton.h"

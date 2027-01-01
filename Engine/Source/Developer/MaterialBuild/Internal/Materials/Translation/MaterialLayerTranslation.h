@@ -110,14 +110,14 @@ UE_API bool EndMaterialLayer(FMaterialEmitter& InOutEm, MIR::FFunction* InLayer,
 UE_API bool SupportsMaterialLayerDispatch(EShaderPlatform InShaderPlatform);
 
 // Records the root-scope Dynamic Layers expression of the material. Returns false when a different Dynamic Layers
-// expression already registered in this translation. Exported for the Dynamic Layers expression, which builds in Engine.
-UE_API bool RegisterDynamicLayersExpression(FMaterialEmitter& InOutEm, UMaterialExpression const& InExpression);
+// expression already registered in this translation.
+bool RegisterDynamicLayersExpression(FMaterialEmitter& InOutEm, UMaterialExpression const& InExpression);
 
 // Returns the value of the stack of layers of the material layer palette over InInput, a value of the aggregate
 // InPayloadAggregate, passing InReadOnly to the layers that read a value of InReadOnlyAggregate. Builds the palette
 // entries on demand against InSignature. Returns null when the material has no palette to dispatch to, or a poison value
-// on error. Exported for the Dynamic Layers expression, which builds in Engine.
-UE_API MIR::FValueRef EmitMaterialLayerDispatch(FMaterialEmitter& InOutEm, UE::MaterialLayers::FLayerSignature const& InSignature, MIR::FAggregate const* InPayloadAggregate, MIR::FValueRef InInput, MIR::FValueRef InReadOnly, MIR::FAggregate const* InReadOnlyAggregate);
+// on error.
+MIR::FValueRef EmitMaterialLayerDispatch(FMaterialEmitter& InOutEm, UE::MaterialLayers::FLayerSignature const& InSignature, MIR::FAggregate const* InPayloadAggregate, MIR::FValueRef InInput, MIR::FValueRef InReadOnly, MIR::FAggregate const* InReadOnlyAggregate);
 
 } // namespace MaterialTranslation
 

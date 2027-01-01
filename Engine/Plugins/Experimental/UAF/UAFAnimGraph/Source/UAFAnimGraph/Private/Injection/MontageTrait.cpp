@@ -23,6 +23,7 @@
 #include "EvaluationVM/Tasks/ApplyAdditiveKeyframePerBone.h"
 #include "UAFLogging.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "Traits/Inertialization.h"
 
 namespace UE::UAF
@@ -108,7 +109,7 @@ namespace UE::UAF
 		if (MontageComponent->HasActiveInertializationRequests())
 		{
 			const USkeleton* Skeleton =	Context.GetBindingObject().IsValid() && Context.GetBindingObject()->GetSkeletalMeshAsset() 
-										? Context.GetBindingObject()->GetSkeletalMeshAsset()->GetSkeleton() 
+										? Context.GetBindingObject()->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() 
 										: nullptr;
 			
 			if (Skeleton)

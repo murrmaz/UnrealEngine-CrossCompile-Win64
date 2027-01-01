@@ -47,6 +47,7 @@
 #include "Sections/MovieSceneCinematicShotSection.h"
 #include "Sections/MovieSceneColorSection.h"
 #include "Sections/MovieSceneVectorSection.h"
+#include "SkeletalMeshEngineData.h"
 #include "Tracks/MovieScene3DTransformTrack.h"
 #include "Tracks/MovieSceneCinematicShotTrack.h"
 #include "Tracks/MovieSceneColorTrack.h"
@@ -158,7 +159,7 @@ namespace UE::SequencerScripting::SequencerToolsTests
 			// Specs report the missing mesh themselves; an empty animation keeps their other assertions from dereferencing null.
 			return NewObject<UAnimSequence>(Outer, Name, Flags);
 		}
-		return MakeMotionAnimation(Outer, Name, Flags, Mesh->GetSkeleton(), Mesh->GetRefSkeleton().GetBoneName(0));
+		return MakeMotionAnimation(Outer, Name, Flags, Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), Mesh->GetRefSkeleton().GetBoneName(0));
 	}
 
 	struct FSequencerToolsAssetFixture
@@ -924,7 +925,7 @@ void FSequencerToolsSpec::Define()
 	It("exports a valid custom range when the playback range is empty", [this]()
 	{
 		USkeletalMesh* Mesh = UE::SequencerScripting::SequencerToolsTests::LoadFixtureMesh();
-		if (!TestNotNull(TEXT("Engine skeletal mesh fixture loads"), Mesh) || !TestNotNull(TEXT("Fixture mesh has a skeleton"), Mesh->GetSkeleton()))
+		if (!TestNotNull(TEXT("Engine skeletal mesh fixture loads"), Mesh) || !TestNotNull(TEXT("Fixture mesh has a skeleton"), Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()))
 		{
 			return;
 		}
@@ -958,7 +959,7 @@ void FSequencerToolsSpec::Define()
 		{
 			return USequencerToolsFunctionLibrary::ExportAnimSequence(World, Sequence.Get(), Anim.Get(), Options.Get(), Binding, false);
 		});
-		TestEqual(TEXT("Export assigns binding skeleton"), Anim->GetSkeleton(), Mesh->GetSkeleton());
+		TestEqual(TEXT("Export assigns binding skeleton"), Anim->GetSkeleton(), Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton());
 		// The baker converts the custom range to ticks (start floored, end ceiled), samples one key per display frame of that
 		// span, and records one more key at the start.
 		const FFrameRate TickResolution = Scene->GetTickResolution();
@@ -1192,7 +1193,7 @@ void FSequencerToolsSpec::Define()
 	It("exports a custom range inside a normal playback range", [this]()
 	{
 		USkeletalMesh* Mesh = UE::SequencerScripting::SequencerToolsTests::LoadFixtureMesh();
-		if (!TestNotNull(TEXT("Engine skeletal mesh fixture loads"), Mesh) || !TestNotNull(TEXT("Fixture mesh has a skeleton"), Mesh->GetSkeleton()))
+		if (!TestNotNull(TEXT("Engine skeletal mesh fixture loads"), Mesh) || !TestNotNull(TEXT("Fixture mesh has a skeleton"), Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()))
 		{
 			return;
 		}
@@ -1221,7 +1222,7 @@ void FSequencerToolsSpec::Define()
 		{
 			return USequencerToolsFunctionLibrary::ExportAnimSequence(World, Sequence.Get(), Anim.Get(), Options.Get(), Binding, false);
 		});
-		TestEqual(TEXT("Export assigns binding skeleton"), Anim->GetSkeleton(), Mesh->GetSkeleton());
+		TestEqual(TEXT("Export assigns binding skeleton"), Anim->GetSkeleton(), Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton());
 		// The baker samples one key per scene display frame of the custom span and records one more key at the start.
 		const FFrameRate TickResolution = Scene->GetTickResolution();
 		const FFrameNumber StartTick = FFrameRate::TransformTime(FFrameTime(Options->CustomStartFrame), Options->CustomDisplayRate, TickResolution).FloorToFrame();
@@ -1254,7 +1255,7 @@ void FSequencerToolsSpec::Define()
 	It("exports with default options into an animation with no initial skeleton and creates reciprocal links", [this]()
 	{
 		USkeletalMesh* Mesh = UE::SequencerScripting::SequencerToolsTests::LoadFixtureMesh();
-		if (!TestNotNull(TEXT("Engine skeletal mesh fixture loads"), Mesh) || !TestNotNull(TEXT("Fixture mesh has a skeleton"), Mesh->GetSkeleton()))
+		if (!TestNotNull(TEXT("Engine skeletal mesh fixture loads"), Mesh) || !TestNotNull(TEXT("Fixture mesh has a skeleton"), Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()))
 		{
 			return;
 		}
@@ -1282,7 +1283,7 @@ void FSequencerToolsSpec::Define()
 		// The actor plays an authored animation, so the export has real bone motion to reproduce.
 		Scene->SetDisplayRate(FFrameRate(30, 1));
 		const FName RootBone = Mesh->GetRefSkeleton().GetBoneName(0);
-		const TStrongObjectPtr<UAnimSequence> SourceAnimation(UE::SequencerScripting::SequencerToolsTests::MakeMotionAnimation(GetTransientPackage(), NAME_None, RF_Transient, Mesh->GetSkeleton(), RootBone));
+		const TStrongObjectPtr<UAnimSequence> SourceAnimation(UE::SequencerScripting::SequencerToolsTests::MakeMotionAnimation(GetTransientPackage(), NAME_None, RF_Transient, Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), RootBone));
 		UMovieSceneSkeletalAnimationTrack* AnimationTrack = Cast<UMovieSceneSkeletalAnimationTrack>(Scene->AddTrack(UMovieSceneSkeletalAnimationTrack::StaticClass(), BindingID));
 		UMovieSceneSkeletalAnimationSection* AnimationSection = AnimationTrack ? Cast<UMovieSceneSkeletalAnimationSection>(AnimationTrack->CreateNewSection()) : nullptr;
 		if (!TestNotNull(TEXT("Animation section"), AnimationSection))
@@ -1301,7 +1302,7 @@ void FSequencerToolsSpec::Define()
 		{
 			return USequencerToolsFunctionLibrary::ExportAnimSequence(World, Sequence.Get(), Anim.Get(), nullptr, Binding, true);
 		});
-		TestEqual(TEXT("Export assigns binding skeleton"), Anim->GetSkeleton(), Mesh->GetSkeleton());
+		TestEqual(TEXT("Export assigns binding skeleton"), Anim->GetSkeleton(), Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton());
 		// The playback range spans one second of ticks; the baker samples one key per display frame of it, plus the start key.
 		const int32 ExpectedFrames = FFrameRate::TransformTime(FFrameTime(UE::MovieScene::DiscreteSize(Scene->GetPlaybackRange())), Scene->GetTickResolution(), Scene->GetDisplayRate()).RoundToFrame().Value;
 		TestEqual(TEXT("Animation key count matches the playback range"), Anim->GetNumberOfSampledKeys(), ExpectedFrames + 1);
@@ -1336,7 +1337,7 @@ void FSequencerToolsSpec::Define()
 	It("exports keyed actor motion onto the root bone in world space", [this]()
 	{
 		USkeletalMesh* Mesh = UE::SequencerScripting::SequencerToolsTests::LoadFixtureMesh();
-		if (!TestNotNull(TEXT("Engine skeletal mesh fixture loads"), Mesh) || !TestNotNull(TEXT("Fixture mesh has a skeleton"), Mesh->GetSkeleton()))
+		if (!TestNotNull(TEXT("Engine skeletal mesh fixture loads"), Mesh) || !TestNotNull(TEXT("Fixture mesh has a skeleton"), Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()))
 		{
 			return;
 		}

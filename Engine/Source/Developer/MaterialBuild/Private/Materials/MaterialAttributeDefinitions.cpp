@@ -14,6 +14,19 @@
 #include "RHIDefinitions.h"
 #include "Serialization/ShaderKeyGenerator.h"
 #include "SubstrateDefinitions.h"
+#if WITH_EDITOR
+#include "Materials/MaterialExpressionBentNormalCustomOutput.h"
+#include "Materials/MaterialExpressionClearCoatNormalCustomOutput.h"
+#include "Materials/MaterialExpressionFirstPersonOutput.h"
+#include "Materials/MaterialExpressionMakeMaterialAttributes.h"
+#include "Materials/MaterialExpressionMaterialFunctionCall.h"
+#include "Materials/MaterialExpressionMotionVectorWorldOffsetOutput.h"
+#include "Materials/MaterialExpressionSetMaterialAttributes.h"
+#include "Materials/MaterialExpressionTangentOutput.h"
+#include "Materials/MaterialExpressionTemporalResponsivenessOutput.h"
+#include "Materials/MaterialExpressionThinTranslucentMaterialOutput.h"
+#include "Materials/MaterialFunctionInterface.h"
+#endif
 
 FMaterialAttributeDefinition::FMaterialAttributeDefinition(
 	const FGuid& InAttributeID, const FString& InAttributeName, EMaterialProperty InProperty,
@@ -38,10 +51,10 @@ FMaterialCustomOutputAttributeDefinition::FMaterialCustomOutputAttributeDefiniti
 	const FGuid& InAttributeID, UClass* InExpressionClass, const FString& InAttributeName, const FString& InFunctionName, int32 InOutputIndex, bool bInNeedsPreviousFrameEvaluation, EMaterialProperty InProperty,
 	EMaterialValueType InValueType, const FVector4& InDefaultValue, EShaderFrequency InShaderFrequency, MaterialAttributeBlendFunction InBlendFunction /*= nullptr*/)
 	: FMaterialAttributeDefinition(InAttributeID, InAttributeName, InProperty, InValueType, InDefaultValue, InShaderFrequency, INDEX_NONE, false, InBlendFunction)
-	, CustomOutputExpressionStaticClass(InExpressionClass)
 	, FunctionName(InFunctionName)
 	, OutputIndex(InOutputIndex)
 	, bNeedsPreviousFrameEvaluation(bInNeedsPreviousFrameEvaluation)
+	, ExpressionClass(InExpressionClass)
 {
 }
 
@@ -223,6 +236,43 @@ bool FMaterialAttributeDefinitions::IsAttributeInBitmask(uint64 Bitmask, const F
 	return (AttributeMask & Bitmask) != 0;
 }
 
+#if WITH_EDITOR
+uint64 FMaterialAttributeDefinitions::GetConnectedMaterialAttributesBitmask(TConstArrayView<TObjectPtr<UMaterialExpression>> Expressions)
+{
+	return GetConnectedMaterialAttributesBitmask_Internal(Expressions);
+}
+
+uint64 FMaterialAttributeDefinitions::GetConnectedMaterialAttributesBitmask(TConstArrayView<UMaterialExpression*> Expressions)
+{
+	return GetConnectedMaterialAttributesBitmask_Internal(Expressions);
+}
+
+template<typename ExpressionsArrayType>
+uint64 FMaterialAttributeDefinitions::GetConnectedMaterialAttributesBitmask_Internal(const ExpressionsArrayType& Expressions)
+{
+	uint64 Out = 0ull;
+	for (const UMaterialExpression* Expression : Expressions)
+	{
+		if (const UMaterialExpressionSetMaterialAttributes* SetAttributes = Cast<UMaterialExpressionSetMaterialAttributes>(Expression))
+		{
+			Out |= SetAttributes->GetConnectedInputs();
+		}
+		else if (const UMaterialExpressionMakeMaterialAttributes* MakeAttributes = Cast<UMaterialExpressionMakeMaterialAttributes>(Expression))
+		{
+			Out |= MakeAttributes->GetConnectedInputs();
+		}
+		else if (const UMaterialExpressionMaterialFunctionCall* FunctionCall = Cast<UMaterialExpressionMaterialFunctionCall>(Expression))
+		{
+			if (FunctionCall->MaterialFunction)
+			{
+				Out |= GetConnectedMaterialAttributesBitmask(FunctionCall->MaterialFunction->GetExpressions());
+			}
+		}
+	}
+	return Out;
+}
+#endif
+
 FGuid FMaterialAttributeDefinitions::GetID(EMaterialProperty Property)
 {
 	FReadScopeLock ReadScopeLock(UE::MaterialAttributeDefinitionMap::GlobalDDCStringLock);
@@ -316,7 +366,7 @@ void FMaterialAttributeDefinitions::InitializeAttributeMap()
 	Add(FGuid(0x2091ECA2, 0xB59248EE, 0x8E2CD578, 0xD371926D), TEXT("WorldDisplacement"), MP_WorldDisplacement_DEPRECATED, MCT_Float3, FVector4(0, 0, 0, 0), SF_Vertex, INDEX_NONE, bHideAttribute);
 	Add(FGuid(0xA0119D44, 0xC456450D, 0x9C39C933, 0x1F72D8D1), TEXT("TessellationMultiplier"), MP_TessellationMultiplier_DEPRECATED, MCT_Float, FVector4(1, 0, 0, 0), SF_Vertex, INDEX_NONE, bHideAttribute);
 
-	// UMaterialExpression custom outputs; Engine registers their expression classes
+	// UMaterialExpression custom outputs
 	AddCustomAttributeInner(FGuid(0xfbd7b46e, 0xb1234824, 0xbde76b23, 0x609f984c), nullptr, "BentNormal", "GetBentNormal", 0, MCT_Float3, FVector4(0, 0, 1, 0), SF_Pixel);
 	AddCustomAttributeInner(FGuid(0xAA3D5C04, 0x16294716, 0xBBDEC869, 0x6A27DD72), nullptr, "ClearCoatBottomNormal", "GetClearCoatBottomNormal", 0, MCT_Float3, FVector4(0, 0, 1, 0), SF_Pixel);
 	AddCustomAttributeInner(FGuid(0x8EAB2CB2, 0x73634A24, 0x8CD14F47, 0x3F9C8E55), nullptr, "CustomEyeTangent", "GetTangentOutput", 0, MCT_Float3, FVector4(0, 0, 0, 0), SF_Pixel);
@@ -326,6 +376,25 @@ void FMaterialAttributeDefinitions::InitializeAttributeMap()
 	AddCustomAttributeInner(FGuid(0x6B1237CA, 0x1B8C43C2, 0xA9C8A020, 0x430F1258), nullptr, "MaterialCache", "MaterialCache", 0, MCT_Float4, FVector4(0, 0, 0, 0), SF_Pixel);
 	AddCustomAttributeInner(FGuid(0xB58CD3FB, 0x8CB4411D, 0x83C4C11E, 0xF89953AD), nullptr, "TemporalResponsiveness", "GetTemporalResponsivenessOutput", 0, MCT_Float, FVector4(0, 0, 0, 0), SF_Pixel);
 	AddCustomAttributeInner(FGuid(0x48A2CEAB, 0x8E63473F, 0x821345BC, 0x6FA907F7), nullptr, "MotionVectorWorldOffset", "GetMotionVectorWorldOffsetOutput", 0, MCT_Float3, FVector4(0, 0, 0, 0), SF_Pixel);
+
+#if WITH_EDITOR
+	// The expressions exist only in the editor. MaterialCache isn't here: its expression class is in Engine, which sets it.
+	auto SetClassFunction = [this](FStringView AttributeName, UClass* (*ExpressionClassFunction)())
+	{
+		FMaterialCustomOutputAttributeDefinition* Attribute = CustomAttributes.FindByPredicate(
+			[AttributeName](const FMaterialCustomOutputAttributeDefinition& Candidate) { return Candidate.AttributeName == AttributeName; });
+		check(Attribute);
+		Attribute->ExpressionClassFunction = ExpressionClassFunction;
+	};
+	SetClassFunction(TEXTVIEW("BentNormal"), &UMaterialExpressionBentNormalCustomOutput::StaticClass);
+	SetClassFunction(TEXTVIEW("ClearCoatBottomNormal"), &UMaterialExpressionClearCoatNormalCustomOutput::StaticClass);
+	SetClassFunction(TEXTVIEW("CustomEyeTangent"), &UMaterialExpressionTangentOutput::StaticClass);
+	SetClassFunction(TEXTVIEW("TransmittanceColor"), &UMaterialExpressionThinTranslucentMaterialOutput::StaticClass);
+	SetClassFunction(TEXTVIEW("ThinTranslucentSurfaceCoverage"), &UMaterialExpressionThinTranslucentMaterialOutput::StaticClass);
+	SetClassFunction(TEXTVIEW("FirstPersonInterpolationAlpha"), &UMaterialExpressionFirstPersonOutput::StaticClass);
+	SetClassFunction(TEXTVIEW("TemporalResponsiveness"), &UMaterialExpressionTemporalResponsivenessOutput::StaticClass);
+	SetClassFunction(TEXTVIEW("MotionVectorWorldOffset"), &UMaterialExpressionMotionVectorWorldOffsetOutput::StaticClass);
+#endif
 }
 
 void FMaterialAttributeDefinitions::Add(const FGuid& AttributeID, const FString& AttributeName, EMaterialProperty Property,
@@ -746,7 +815,8 @@ FText FMaterialAttributeDefinitions::GetAttributeOverrideForMaterialInLock(const
 	case MP_FrontMaterial:
 		return LOCTEXT("FrontMaterial", "Front Material");
 	case MP_CustomOutput:
-		return FText::FromString(GetAttributeName(AttributeID));
+		// The caller holds the lock, which GetAttributeName would take again.
+		return FText::FromString(GMaterialPropertyAttributesMap.Find(AttributeID)->AttributeName);
 
 	}
 	return  LOCTEXT("Missing", "Missing");

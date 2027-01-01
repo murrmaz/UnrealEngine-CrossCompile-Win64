@@ -20,6 +20,7 @@
 #include "UObject/GCObjectScopeGuard.h"
 #include "ImageCore.h"
 #include "DNA.h"
+#include "SkeletalMeshEngineData.h"
 
 #if WITH_AUTOMATION_TESTS
 
@@ -35,11 +36,11 @@ BEGIN_DEFINE_SPEC(FMetaHumanDefaultEditorPipelineBaseTest, TEXT("MetaHumanCreato
 
 		if (!InPipeline->FaceSkeleton.IsNull())
 		{
-			TestEqual(TEXT("Face Skeleton"), FaceMesh->GetSkeleton(), InPipeline->FaceSkeleton.LoadSynchronous());
+			TestEqual(TEXT("Face Skeleton"), FaceMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), InPipeline->FaceSkeleton.LoadSynchronous());
 		}
 		if (!InPipeline->BodySkeleton.IsNull())
 		{
-			TestEqual(TEXT("Body Skeleton"), BodyMesh->GetSkeleton(), InPipeline->BodySkeleton.LoadSynchronous());
+			TestEqual(TEXT("Body Skeleton"), BodyMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), InPipeline->BodySkeleton.LoadSynchronous());
 		}
 
 		ValidateMaterials(FaceMesh->GetMaterials());

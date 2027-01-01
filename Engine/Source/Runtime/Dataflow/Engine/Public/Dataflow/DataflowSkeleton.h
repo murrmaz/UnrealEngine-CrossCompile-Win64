@@ -3,9 +3,12 @@
 
 #pragma once
 
+#include "Animation/ReferenceSkeletonModifier.h"
 #include "ReferenceSkeleton.h"
 
 #include "DataflowSkeleton.generated.h"
+
+#define UE_API DATAFLOWENGINE_API
 
 namespace UE::Geometry
 {
@@ -21,15 +24,15 @@ struct FDataflowSkeleton
 	GENERATED_USTRUCT_BODY()
 
 	// read-only access to the underlying skeleton object
-	DATAFLOWENGINE_API const FReferenceSkeleton& GetRefSkeleton() const;
+	UE_API const FReferenceSkeleton& GetRefSkeleton() const;
 
-	DATAFLOWENGINE_API FReferenceSkeletonModifier ModifySkeleton();
+	UE_API FReferenceSkeletonModifier ModifySkeleton();
 
-	DATAFLOWENGINE_API void Empty();
+	UE_API void Empty();
 	
-	DATAFLOWENGINE_API void Copy(const FReferenceSkeleton& ToCopy);
+	UE_API void Copy(const FReferenceSkeleton& ToCopy);
 
-	DATAFLOWENGINE_API bool Serialize(FArchive& Ar);
+	UE_API bool Serialize(FArchive& Ar);
 
 private:
 	FReferenceSkeleton RefSkeleton;
@@ -42,3 +45,5 @@ template<> struct TStructOpsTypeTraits<FDataflowSkeleton> : public TStructOpsTyp
 		WithSerializer = true,
 	};
 };
+
+#undef UE_API

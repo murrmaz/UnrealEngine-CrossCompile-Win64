@@ -15,6 +15,7 @@
 #if WITH_EDITOR
 #include "Materials/MaterialExpressionMaterialFunctionCall.h"
 #include "Materials/MaterialExpressionStaticBoolParameter.h"
+#include "Materials/MaterialFunctionInterfaceEditorFunctions.h"
 #endif // WITH_EDITOR
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(InterchangeMaterialXPipeline)
@@ -1100,7 +1101,7 @@ bool UMaterialXPipelineSettings::ShouldFilterAssets(UMaterialFunction* Asset, co
 	{
 		TArray<FFunctionExpressionInput> ExpressionInputs;
 		TArray<FFunctionExpressionOutput> ExpressionOutputs;
-		Asset->GetInputsAndOutputs(ExpressionInputs, ExpressionOutputs);
+		Asset->GetPartial<FMaterialFunctionInterfaceEditorFunctions>().GetInputsAndOutputs(ExpressionInputs, ExpressionOutputs);
 
 		for (const FFunctionExpressionInput& ExpressionInput : ExpressionInputs)
 		{

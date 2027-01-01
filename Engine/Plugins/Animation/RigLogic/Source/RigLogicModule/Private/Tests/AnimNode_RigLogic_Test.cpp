@@ -30,6 +30,7 @@
 #include "DNAReader.h"
 #include "DNAUtils.h"
 #include "SharedRigRuntimeContext.h"
+#include "SkeletalMeshEngineData.h"
 
 namespace UE::RigLogic::Tests
 {
@@ -82,7 +83,7 @@ namespace UE::RigLogic::Tests
 	static USkeletalMesh* BuildSkeletalMeshForDNA(USkeleton* Skeleton, const IDNAReader& DNAReader)
 	{
 		USkeletalMesh* Mesh = NewObject<USkeletalMesh>(GetTransientPackage(), NAME_None, RF_Transient);
-		Mesh->SetSkeleton(Skeleton);
+		Mesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 		Mesh->SetRefSkeleton(Skeleton->GetReferenceSkeleton());
 
 		const uint16 LODCount = DNAReader.GetLODCount();

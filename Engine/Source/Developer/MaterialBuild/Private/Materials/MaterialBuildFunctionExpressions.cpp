@@ -18,6 +18,7 @@
 #include "Materials/MaterialEditorOnlyData.h"
 #include "Materials/MaterialFunction.h"
 #include "Materials/MaterialFunctionInterface.h"
+#include "Materials/MaterialFunctionInterfaceEditorFunctions.h"
 #include "Materials/MaterialProperty.h"
 #include "Materials/SubstrateTranslatorDataInterface.h"
 #include "Materials/Translation/MaterialTextureKindTranslation.h"
@@ -91,7 +92,7 @@ static bool IsFunctionCallUpToDate(UMaterialExpressionMaterialFunctionCall& Func
 	TArray<FFunctionExpressionOutput> Outputs;
 	if (FunctionCall.MaterialFunction)
 	{
-		FunctionCall.MaterialFunction->GetInputsAndOutputs(Inputs, Outputs);
+		FunctionCall.MaterialFunction->GetPartial<FMaterialFunctionInterfaceEditorFunctions>().GetInputsAndOutputs(Inputs, Outputs);
 	}
 
 	if (Inputs.Num() != FunctionCall.FunctionInputs.Num()
@@ -203,7 +204,7 @@ bool UMaterialExpressionMaterialFunctionCall::IterateDependentFunctions(TFunctio
 {
 	if (UMaterialFunctionInterface* MaterialFunctionInterface = MaterialFunction)
 	{
-		if (!MaterialFunctionInterface->IterateDependentFunctions(Predicate))
+		if (!MaterialFunctionInterface->GetPartial<FMaterialFunctionInterfaceEditorFunctions>().IterateDependentFunctions(Predicate))
 		{
 			return false;
 		}
@@ -486,7 +487,7 @@ bool UMaterialExpressionMaterialFunctionCall::SetMaterialFunctionEx(
 
 	if (NewFunctionResource 
 		&& ThisFunctionResource
-		&& NewFunctionResource->IsDependent(ThisFunctionResource))
+		&& NewFunctionResource->GetPartial<FMaterialFunctionInterfaceEditorFunctions>().IsDependent(ThisFunctionResource))
 	{
 		// Prevent recursive function call graphs
 		FMessageDialog::Open( EAppMsgType::Ok, NSLOCTEXT("MaterialExpressions", "Error_CircularFunctionDependency", "Can't use that material function as it would cause a circular dependency.") );
@@ -506,7 +507,7 @@ bool UMaterialExpressionMaterialFunctionCall::SetMaterialFunctionEx(
 	if (NewFunctionResource)
 	{
 		// Get the current inputs and outputs
-		NewFunctionResource->GetInputsAndOutputs(FunctionInputs, FunctionOutputs);
+		NewFunctionResource->GetPartial<FMaterialFunctionInterfaceEditorFunctions>().GetInputsAndOutputs(FunctionInputs, FunctionOutputs);
 
 		for (int32 InputIndex = 0; InputIndex < FunctionInputs.Num(); InputIndex++)
 		{
@@ -565,7 +566,7 @@ void UMaterialExpressionMaterialFunctionCall::UpdateFromFunctionResource(bool bR
 	if (MaterialFunction && bUpdateCalledFunction)
 	{
 		// Recursively update any function call nodes in the function
-		MaterialFunction->UpdateFromFunctionResource();
+		MaterialFunction->GetPartial<FMaterialFunctionInterfaceEditorFunctions>().UpdateFromFunctionResource();
 	}
 
 	// Refreshes reach call nodes in objects that other threads may be reading or saving (called functions, a material
@@ -585,7 +586,7 @@ void UMaterialExpressionMaterialFunctionCall::UpdateFromFunctionResource(bool bR
 	if (MaterialFunction)
 	{
 		// Get the function's current inputs and outputs
-		MaterialFunction->GetInputsAndOutputs(FunctionInputs, FunctionOutputs);
+		MaterialFunction->GetPartial<FMaterialFunctionInterfaceEditorFunctions>().GetInputsAndOutputs(FunctionInputs, FunctionOutputs);
 
 		for (int32 InputIndex = 0; InputIndex < FunctionInputs.Num(); InputIndex++)
 		{
@@ -962,8 +963,7 @@ void UMaterialExpressionFunctionInput::Build(FMaterialEmitter& Em)
 		// In strict mode we error and require explicit type matching for function inputs.
 		const bool bSkipMaterialAttributesCast = Em.IsCompatibilityMode() && Em.IsMaterialAttributes(Type) && !Em.IsMaterialAttributes(OutputValue->Type);
 
-		// A virtual texture flows into a Texture2D input as is. The installed texture kind translator knows the virtual
-		// texture types; without one there are none.
+		// A virtual texture flows into a Texture2D input as is.
 		const bool bSkipVirtualTextureCast = MaterialTranslation::IsTextureKindTexture(OutputValue->Type) && Type == MIR::FType::MakeTexture2D();
 
 		if (!bSkipMaterialAttributesCast && !bSkipPolymorphicScalarCast && !bSkipVirtualTextureCast)

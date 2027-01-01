@@ -19,12 +19,12 @@ struct FStaticParameterSet;
 
 #if WITH_EDITORONLY_DATA
 /**
- * The editor build steps that UMaterial::Serialize and UMaterial::PostLoad run between their own steps, and the analysis
- * and check of cached expression data. A partial PostLoad runs after the owner's whole PostLoad, too late for these, so
- * the owner calls them where they belong.
+ * The editor build steps that UMaterial and UMaterialInstance run between their own steps of Serialize and PostLoad, and the
+ * analysis and check of cached expression data. A partial PostLoad runs after the owner's whole PostLoad, too late for these,
+ * so the owner calls them where they belong.
  * These defaults leave a material without its editor build: no cached expression data is built when it loads.
- * MaterialBuild overrides them in a partial of UMaterial that derives from this one, and overrides the check for material
- * instances in a partial of UMaterialInstance.
+ * MaterialBuild overrides them in a partial of UMaterial that derives from this one, and overrides the steps of Serialize and
+ * the check for material instances in a partial of UMaterialInstance.
  */
 UPARTIAL(UMaterialInterface)
 struct FMaterialInterfaceEditorEvents
@@ -41,6 +41,12 @@ struct FMaterialInterfaceEditorEvents
 
 	/** Upgrades legacy editor-only data being loaded. Runs at the end of Serialize. The default asserts on data that needs upgrading. */
 	UE_API virtual void SerializeEditorOnly(FArchive& Ar);
+
+	/**
+	 * Reads the static parameters that old archives store after the properties of the owner, a material instance. The default
+	 * asserts, it can't read them.
+	 */
+	UE_API virtual void SerializeLegacyStaticParameters(FArchive& Ar);
 
 	/** Moves legacy inputs, expressions and groups into the editor-only data. First step of PostLoad's editor build. */
 	virtual void PostLoadEditorOnlyPre() {}

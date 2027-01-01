@@ -30,6 +30,7 @@
 // Ensure FLocalVertexFactory is fully defined before the skeletal-render headers below
 // pull in GPUSkinVertexFactory.h (whose FGPUSkinPassthroughVertexFactory derives from it).
 #include "LocalVertexFactory.h"
+#include "SkeletalMeshEngineData.h"
 #include "SkeletalRender.h"
 #include "SkinnedAssetCompiler.h"
 #include "Rendering/SkeletalMeshRenderData.h"
@@ -1004,9 +1005,9 @@ bool USkeletalMeshComponent::NeedToSpawnAnimScriptInstance() const
 	if(AnimSkeleton == nullptr)
 	{
 		// Fall back to mesh skeleton (anim BP could have been a template)
-		AnimSkeleton = MeshAsset ? MeshAsset->GetSkeleton() : nullptr;
+		AnimSkeleton = MeshAsset ? MeshAsset->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr;
 	}
-	const bool bSkeletonsExist = (MeshAsset && AnimSkeleton && MeshAsset->GetSkeleton());
+	const bool bSkeletonsExist = (MeshAsset && AnimSkeleton && MeshAsset->GetPartial<FSkeletalMeshEngineData>().GetSkeleton());
 	const bool bSkelMeshCompatible = (MeshAsset && AnimSkeleton) ? AnimSkeleton->IsCompatibleMesh(MeshAsset, false) : false;
 	const bool bAnimSkelValid = !AnimClassInterface || (bSkeletonsExist && bSkelMeshCompatible);
 
@@ -1039,7 +1040,7 @@ bool USkeletalMeshComponent::NeedToSpawnPostPhysicsInstance(bool bForceReinit) c
 		{
 			const USkeletalMesh* MeshAsset = GetSkeletalMeshAsset();
 			// Fall back to mesh skeleton (post-process anim BP could have been a template)
-			AnimSkeleton = MeshAsset ? MeshAsset->GetSkeleton() : nullptr;
+			AnimSkeleton = MeshAsset ? MeshAsset->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr;
 		}
 
 		// We need to have an instance, and we have the wrong class (different or null)
@@ -1235,8 +1236,8 @@ void USkeletalMeshComponent::InitAnim(bool bForceReinit)
 		const USkeleton* AnimSkeleton = (AnimScriptInstance)? AnimScriptInstance->CurrentSkeleton : nullptr;
 
 		const bool bClearAnimInstance = AnimScriptInstance && !AnimSkeleton;
-		const bool bSkeletonMismatch = AnimSkeleton && (AnimScriptInstance->CurrentSkeleton!=GetSkeletalMeshAsset()->GetSkeleton());
-		const bool bSkeletonsExist = AnimSkeleton && GetSkeletalMeshAsset()->GetSkeleton() && !bSkeletonMismatch;
+		const bool bSkeletonMismatch = AnimSkeleton && (AnimScriptInstance->CurrentSkeleton!=GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton());
+		const bool bSkeletonsExist = AnimSkeleton && GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() && !bSkeletonMismatch;
 
 		LastPoseTickFrame = 0;
 
@@ -1359,7 +1360,7 @@ bool USkeletalMeshComponent::InitializeAnimScriptInstance(bool bForceReinit, boo
 		}
 		else 
 		{
-			bool bShouldSpawnSingleNodeInstance = SkelMesh && SkelMesh->GetSkeleton() && AnimationMode == EAnimationMode::AnimationSingleNode;
+			bool bShouldSpawnSingleNodeInstance = SkelMesh && SkelMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() && AnimationMode == EAnimationMode::AnimationSingleNode;
 			if (bShouldSpawnSingleNodeInstance)
 			{
 				SCOPE_CYCLE_COUNTER(STAT_AnimSpawnTime);
@@ -1424,7 +1425,7 @@ bool USkeletalMeshComponent::InitializeAnimScriptInstance(bool bForceReinit, boo
 
 		// May need to clear out the post physics instance
 		UClass* NewMeshInstanceClass = *GetPostProcessAnimBPClassToBeUsed();
-		if(!NewMeshInstanceClass || NewMeshInstanceClass == *AnimClass || (PostProcessAnimInstance && PostProcessAnimInstance->CurrentSkeleton != GetSkeletalMeshAsset()->GetSkeleton()) || !GetSkeletalMeshAsset()->GetSkeleton())
+		if(!NewMeshInstanceClass || NewMeshInstanceClass == *AnimClass || (PostProcessAnimInstance && PostProcessAnimInstance->CurrentSkeleton != GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()) || !GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())
 		{
 			PostProcessAnimInstance = nullptr;
 		}
@@ -1705,7 +1706,7 @@ TSoftObjectPtr<UObject> USkeletalMeshComponent::GetDefaultAnimatingRig() const
 	}
 	if (GetSkeletalMeshAsset())
 	{
-		return GetSkeletalMeshAsset()->GetDefaultAnimatingRig();
+		return GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetDefaultAnimatingRig();
 	}
 	return nullptr;
 }
@@ -2355,7 +2356,7 @@ void USkeletalMeshComponent::ComputeValidMeshPoseTransforms(TArray<FBoneIndexTyp
 		return;
 	}
 #endif
-	if (SkeletalMesh->GetAlwaysAnimateHiddenBones())
+	if (SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetAlwaysAnimateHiddenBones())
 	{
 		return;
 	}
@@ -2473,9 +2474,9 @@ void USkeletalMeshComponent::MarkRequiredCurveUpToDate()
 {
 	if(USkeletalMesh* Mesh = GetSkeletalMeshAsset())
 	{
-		if(USkeleton* Skeleton = Mesh->GetSkeleton())
+		if(USkeleton* Skeleton = Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())
 		{
-			CachedAnimCurveUidVersion = GetSkeletalMeshAsset()->GetSkeleton()->GetAnimCurveUidVersion();
+			CachedAnimCurveUidVersion = GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()->GetAnimCurveUidVersion();
 		}
 
 		if(UAnimCurveMetaData* AnimCurveMetaData = Mesh->GetAssetUserData<UAnimCurveMetaData>())
@@ -2500,7 +2501,7 @@ bool USkeletalMeshComponent::AreRequiredCurvesUpToDate() const
 		}
 
 		uint16 SkeletonVersion = 0;
-		if(USkeleton* Skeleton = Mesh->GetSkeleton())
+		if(USkeleton* Skeleton = Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())
 		{
 			SkeletonVersion = Skeleton->GetAnimCurveUidVersion();
 		}
@@ -2521,7 +2522,7 @@ void USkeletalMeshComponent::EvaluateAnimation(const USkeletalMesh* InSkeletalMe
 	}
 
 	// We can only evaluate animation if RequiredBones is properly setup for the right mesh!
-	if( InSkeletalMesh->GetSkeleton() && 
+	if( InSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() && 
 		InAnimInstance &&
 		InAnimInstance->ParallelCanEvaluate(InSkeletalMesh))
 	{
@@ -2531,7 +2532,7 @@ void USkeletalMeshComponent::EvaluateAnimation(const USkeletalMesh* InSkeletalMe
 				TEXT("SkeletalMeshComponent='%s' SkeletalMesh='%s' Skeleton='%s' AnimInstance='%s' bForceRefPose=%s"),
 				*GetNameSafe(this),
 				*GetNameSafe(InSkeletalMesh),
-				*GetNameSafe(InSkeletalMesh ? InSkeletalMesh->GetSkeleton() : nullptr),
+				*GetNameSafe(InSkeletalMesh ? InSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr),
 				*GetNameSafe(InAnimInstance),
 				bInForceRefPose ? TEXT("true") : TEXT("false")
 			);
@@ -4770,7 +4771,7 @@ void USkeletalMeshComponent::UnregisterOnSkeletalMeshPropertyChanged( FDelegateH
 void USkeletalMeshComponent::ValidateAnimation()
 {
 	USkeletalMesh* SkelMesh = GetSkeletalMeshAsset();
-	if (SkelMesh && SkelMesh->GetSkeleton() == nullptr)
+	if (SkelMesh && SkelMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() == nullptr)
 	{
 		UE_LOGF(LogAnimation, Warning, "SkeletalMesh %ls has no skeleton. This needs to fixed before an animation can be set", *SkelMesh->GetFullName());
 		if (AnimationMode == EAnimationMode::AnimationSingleNode)
@@ -4804,7 +4805,7 @@ void USkeletalMeshComponent::ValidateAnimation()
 		IAnimClassInterface* AnimClassInterface = IAnimClassInterface::GetFromClass(AnimClass);
 		if (AnimClassInterface && SkelMesh)
 		{
-			if (SkelMesh->GetSkeleton() == nullptr)
+			if (SkelMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() == nullptr)
 			{
 				UE_LOGF(LogAnimation, Warning, "AnimBP %ls is incompatible because mesh %ls has no skeleton, removing AnimBP from actor.", *AnimClass->GetName(), *SkelMesh->GetName());
 				AnimClass = nullptr;
@@ -5249,7 +5250,7 @@ bool USkeletalMeshComponent::ShouldEvaluatePostProcessAnimBP() const
 
 	if (USkeletalMesh* SkelMesh = GetSkeletalMeshAsset())
 	{
-		if (!SkelMesh->ShouldEvaluatePostProcessAnimGraph(LODLevel))
+		if (!SkelMesh->GetPartial<FSkeletalMeshEngineData>().ShouldEvaluatePostProcessAnimGraph(LODLevel))
 		{
 			return false;
 		}
@@ -5297,7 +5298,7 @@ TSubclassOf<UAnimInstance> USkeletalMeshComponent::GetPostProcessAnimBPClassToBe
 
 	if (USkeletalMesh* SkelMesh = GetSkeletalMeshAsset())
 	{
-		return SkelMesh->GetPostProcessAnimBlueprint();
+		return SkelMesh->GetPartial<FSkeletalMeshEngineData>().GetPostProcessAnimBlueprint();
 	}
 
 	return nullptr;

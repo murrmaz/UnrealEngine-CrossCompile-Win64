@@ -12,6 +12,8 @@
 #include "MaterialEditingLibrary.h"
 #include "Materials/MaterialInstanceConstant.h"
 #include "ToolsetRegistry/AssetHelpers.h"
+#include "ToolsetRegistry/ObjectAccess.h"
+#include "UObject/UObjectGlobals.h"
 
 namespace
 {
@@ -125,6 +127,12 @@ UTexture* UMaterialInstanceToolset::GetTextureParameter(UMaterialInstanceConstan
 {
 	if (!RequireParameter(Instance, Name, EMaterialInstanceParameterType::Texture))
 	{
+		return nullptr;
+	}
+	// A value inherited from the base material is a soft reference, which finds or loads the texture.
+	if (!UE::IsFindObjectAllowed())
+	{
+		UKismetSystemLibrary::RaiseScriptError(UE::ToolsetRegistry::MakeUnsafeReadError(FString::Printf(TEXT("Texture parameter %s of %s"), *Name, *Instance->GetPathName()), TEXT("read")));
 		return nullptr;
 	}
 	return UMaterialEditingLibrary::GetMaterialInstanceTextureParameterValue(Instance, FName(*Name));

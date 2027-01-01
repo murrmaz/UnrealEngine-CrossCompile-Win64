@@ -7,15 +7,19 @@
 
 #include "Animation/SkeletalMeshActor.h"
 #include "AnimationGhostingSettings.h"
+#include "BaseGizmos/TransformProxy.h"
 #include "Blueprint/BlueprintExceptionInfo.h"
 #include "Channels/MovieSceneDoubleChannel.h"
+#include "Channels/MovieSceneFloatChannel.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "ControlRig.h"
 #include "ControlRigAssetReference.h"
 #include "ControlRigSequencerEditorLibrary.h"
 #include "EditMode/ControlRigEditMode.h"
+#include "EditMode/ControlRigSelectionTimes.h"
 #include "Editor.h"
+#include "Editor/Transactor.h"
 #include "EditorModeManager.h"
 #include "Engine/Selection.h"
 #include "Engine/SkeletalMesh.h"
@@ -25,6 +29,7 @@
 #include "Ghosts/SequencerGhostOptions.h"
 #include "Ghosts/SequencerGhostPins.h"
 #include "ISequencer.h"
+#include "InteractiveToolManager.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "LevelEditorSequencerIntegration.h"
 #include "LevelSequence.h"
@@ -33,14 +38,21 @@
 #include "Misc/FrameRate.h"
 #include "Misc/Optional.h"
 #include "Misc/ScopeExit.h"
+#include "MotionTrailInteraction.h"
 #include "MovieScene.h"
 #include "MovieSceneBindingProxy.h"
 #include "MovieSceneMarkedFrame.h"
 #include "Rigs/RigHierarchy.h"
 #include "Sections/MovieScene3DTransformSection.h"
+#include "Sequencer/MovieSceneControlRigParameterSection.h"
 #include "Sequencer/MovieSceneControlRigParameterTrack.h"
+#include "SequencerAnimEditPivotTool.h"
+#include "SequencerFrameKeying.h"
+#include "SequencerPivotFrameItems.h"
 #include "Tests/ScopedConfigRestore.h"
+#include "Tests/ScopedTestTransactionBuffer.h"
 #include "TimePosing/TimePosingSettings.h"
+#include "Tools/EdModeInteractiveToolsContext.h"
 #include "Tools/MotionTrailMenuHelpers.h"
 #include "Tools/MotionTrailOptions.h"
 #include "Tools/TrailCategory.h"
@@ -138,7 +150,7 @@ namespace UE::SequencerAnimTools::Tests
 			: PreviousSequence(ULevelSequenceEditorBlueprintLibrary::GetCurrentLevelSequence())
 			, bAnimationModeWasActive(GLevelEditorModeTools().IsModeActive(FControlRigEditMode::ModeName))
 			, TrailCategoriesBefore(FTrailCategoryRegistry::GetVisibleCategories() & (ETrailCategory::Transform | ETrailCategory::ControlRig))
-			, bTrailToolWasRunning(USequencerAnimToolsEditorLibrary::AreMotionTrailsVisible())
+			, bTrailsWereRunning(USequencerAnimToolsEditorLibrary::AreMotionTrailsVisible())
 		{
 			World = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
 			bWorldWasDirty = World && World->GetOutermost()->IsDirty();
@@ -157,15 +169,6 @@ namespace UE::SequencerAnimTools::Tests
 			Sequence->Initialize();
 			UMovieScene* MovieScene = Sequence->GetMovieScene();
 			MovieScene->SetPlaybackRange(FFrameNumber(0), MovieScene->GetTickResolution().AsFrameNumber(4.0).Value);
-			Package->SetDirtyFlag(false);
-
-			bOpened = ULevelSequenceEditorBlueprintLibrary::OpenLevelSequence(Sequence.Get());
-			const TSharedPtr<ISequencer> Sequencer = ULevelSequenceEditorBlueprintLibrary::GetCurrentSequencer();
-			if (!bOpened || !Sequencer)
-			{
-				SetupMissing.Add(TEXT("the sequence open in Sequencer"));
-				return;
-			}
 
 			Cube = World->SpawnActor<AStaticMeshActor>(FVector(0.0, 0.0, 100.0), FRotator::ZeroRotator);
 			SkeletalActor = World->SpawnActor<ASkeletalMeshActor>(FVector(300.0, 0.0, 0.0), FRotator::ZeroRotator);
@@ -179,27 +182,32 @@ namespace UE::SequencerAnimTools::Tests
 			SkeletalActor->GetRootComponent()->SetMobility(EComponentMobility::Movable);
 			SkeletalActor->GetSkeletalMeshComponent()->SetSkeletalMeshAsset(RigMesh);
 
-			TArray<TWeakObjectPtr<AActor>> Actors;
-			Actors.Add(Cube.Get());
-			Actors.Add(SkeletalActor.Get());
-			const TArray<FGuid> Guids = Sequencer->AddActors(Actors, false);
-			if (Guids.Num() != 2)
-			{
-				SetupMissing.Add(TEXT("bindings for the cube and skeletal actor"));
-				return;
-			}
+			// Binds and keys both actors before the sequence opens.
+			const FGuid CubeGuid = MovieScene->AddPossessable(Cube->GetActorLabel(), Cube->GetClass());
+			Sequence->BindPossessableObject(CubeGuid, *Cube, World);
+			const FGuid SkeletalGuid = MovieScene->AddPossessable(SkeletalActor->GetActorLabel(), SkeletalActor->GetClass());
+			Sequence->BindPossessableObject(SkeletalGuid, *SkeletalActor, World);
 			for (const int32 Frame : KeyedFrames)
 			{
-				KeyTransform(Sequence.Get(), Guids[0], Frame, FTransform(FVector(10.0 * Frame, 0.0, 100.0)));
-				KeyTransform(Sequence.Get(), Guids[1], Frame, FTransform(FVector(300.0, 5.0 * Frame, 0.0)));
+				KeyTransform(Sequence.Get(), CubeGuid, Frame, FTransform(FVector(10.0 * Frame, 0.0, 100.0)));
+				KeyTransform(Sequence.Get(), SkeletalGuid, Frame, FTransform(FVector(300.0, 5.0 * Frame, 0.0)));
 			}
-			Sequencer->NotifyMovieSceneDataChanged(EMovieSceneDataChangeType::MovieSceneStructureItemsChanged);
+			Package->SetDirtyFlag(false);
+
+			bOpened = ULevelSequenceEditorBlueprintLibrary::OpenLevelSequence(Sequence.Get());
+			const TSharedPtr<ISequencer> Sequencer = ULevelSequenceEditorBlueprintLibrary::GetCurrentSequencer();
+			if (!bOpened || !Sequencer)
+			{
+				SetupMissing.Add(TEXT("the sequence open in Sequencer"));
+				return;
+			}
 
 			if (RigAsset)
 			{
-				const UMovieSceneControlRigParameterTrack* Track = Cast<UMovieSceneControlRigParameterTrack>(UControlRigSequencerEditorLibrary::FindOrCreateControlRigTrackFromReference(
-					World, Sequence.Get(), FControlRigAssetStrongReference(RigAsset), FMovieSceneBindingProxy(Guids[1], Sequence.Get())));
+				UMovieSceneControlRigParameterTrack* Track = Cast<UMovieSceneControlRigParameterTrack>(UControlRigSequencerEditorLibrary::FindOrCreateControlRigTrackFromReference(
+					World, Sequence.Get(), FControlRigAssetStrongReference(RigAsset), FMovieSceneBindingProxy(SkeletalGuid, Sequence.Get())));
 				ControlRig = Track ? Track->GetControlRig() : nullptr;
+				ControlRigTrack = Track;
 			}
 			if (ControlRig)
 			{
@@ -244,8 +252,13 @@ namespace UE::SequencerAnimTools::Tests
 			{
 				GLevelEditorModeTools().DeactivateMode(FControlRigEditMode::ModeName);
 			}
-			// Restarts the motion trail tool if another tool shut it down during the test.
-			if (bTrailToolWasRunning && !FLevelEditorSequencerIntegration::Get().GetSequencers().IsEmpty())
+			// Shows the trail categories the test hid, and restarts motion trails if they stopped during the test.
+			const ETrailCategory RemovedTrailCategories = TrailCategoriesBefore & ~FTrailCategoryRegistry::GetVisibleCategories();
+			if (RemovedTrailCategories != ETrailCategory::None)
+			{
+				FTrailCategoryRegistry::SetCategoryVisible(RemovedTrailCategories, true);
+			}
+			if (bTrailsWereRunning && !FLevelEditorSequencerIntegration::Get().GetSequencers().IsEmpty())
 			{
 				USequencerAnimToolsEditorLibrary::SetMotionTrailsVisible(true);
 			}
@@ -311,15 +324,51 @@ namespace UE::SequencerAnimTools::Tests
 		TWeakObjectPtr<AStaticMeshActor> Cube;
 		TWeakObjectPtr<ASkeletalMeshActor> SkeletalActor;
 		UControlRig* ControlRig = nullptr;
+		TWeakObjectPtr<UMovieSceneControlRigParameterTrack> ControlRigTrack;
 		FName ControlName = NAME_None;
 		TArray<FString> SetupMissing;
 		TWeakObjectPtr<ULevelSequence> PreviousSequence;
 		bool bAnimationModeWasActive = false;
 		ETrailCategory TrailCategoriesBefore = ETrailCategory::None;
-		bool bTrailToolWasRunning = false;
+		bool bTrailsWereRunning = false;
 		bool bOpened = false;
 		bool bWorldWasDirty = false;
 	};
+
+	/** A display-rate frame of the sequence in its tick resolution. */
+	FFrameNumber DisplayFrameToTick(const ULevelSequence* InSequence, int32 InDisplayFrame)
+	{
+		const UMovieScene* MovieScene = InSequence->GetMovieScene();
+		return FFrameRate::TransformTime(FFrameTime(InDisplayFrame), MovieScene->GetDisplayRate(), MovieScene->GetTickResolution()).RoundToFrame();
+	}
+
+	/** Key counts of the control's translation X/Y/Z then rotation X/Y/Z channels; empty when the control has none. */
+	TArray<int32> ControlKeyCounts(const UMovieSceneControlRigParameterTrack* InTrack, const FName& InControlName)
+	{
+		TArray<int32> Counts;
+		UMovieSceneControlRigParameterSection* Section = InTrack ? Cast<UMovieSceneControlRigParameterSection>(InTrack->GetSectionToKey(InControlName)) : nullptr;
+		if (!Section)
+		{
+			return Counts;
+		}
+		// The channel proxy is read before the control channel map, which it rebuilds.
+		const TArrayView<FMovieSceneFloatChannel*> Channels = Section->GetChannelProxy().GetChannels<FMovieSceneFloatChannel>();
+		if (const FChannelMapInfo* ChannelInfo = Section->ControlChannelMap.Find(InControlName))
+		{
+			for (int32 Index = ChannelInfo->ChannelIndex; Index < ChannelInfo->ChannelIndex + 6 && Channels.IsValidIndex(Index); ++Index)
+			{
+				Counts.Add(Channels[Index]->GetNumKeys());
+			}
+		}
+		return Counts;
+	}
+
+	/** Keys every transform channel of the control at display-rate frames to the value it has there. */
+	void KeyControlWhereItIs(ULevelSequence* InSequence, UControlRig* InControlRig, const FName& InControlName, const TArray<FFrameNumber>& InDisplayFrames)
+	{
+		const TArray<FTransform> World = UControlRigSequencerEditorLibrary::GetControlRigWorldTransforms(InSequence, InControlRig, InControlName, InDisplayFrames);
+		UControlRigSequencerEditorLibrary::SetControlRigWorldTransforms(InSequence, InControlRig, InControlName, InDisplayFrames, World);
+	}
 
 	/** The pinned trail with the id, copied out of InPinned. */
 	TOptional<FSequencerPinnedMotionTrail> FindPinned(const TArray<FSequencerPinnedMotionTrail>& InPinned, const FGuid& InTrailId)
@@ -455,7 +504,7 @@ bool FSequencerAnimToolsLibraryMotionTrailsTest::RunTest(const FString& Paramete
 	}
 	ULevelSequence* Sequence = Fixture.Sequence.Get();
 	TArray<FGuid> TrailIds;
-	ON_SCOPE_EXIT
+	auto UnpinTestTrails = [&TrailIds]()
 	{
 		for (const FGuid& TrailId : TrailIds)
 		{
@@ -464,6 +513,10 @@ bool FSequencerAnimToolsLibraryMotionTrailsTest::RunTest(const FString& Paramete
 				USequencerAnimToolsEditorLibrary::UnpinMotionTrail(TrailId);
 			}
 		}
+	};
+	ON_SCOPE_EXIT
+	{
+		UnpinTestTrails();
 	};
 
 	if (!USequencerAnimToolsEditorLibrary::AreMotionTrailsVisible())
@@ -531,6 +584,16 @@ bool FSequencerAnimToolsLibraryMotionTrailsTest::RunTest(const FString& Paramete
 		USequencerAnimToolsEditorLibrary::PinSocketMotionTrail(Sequence, Fixture.SkeletalActor->GetSkeletalMeshComponent(), TEXT("NoSuchSocket"));
 	});
 	TestTrue(TEXT("Pinning a missing socket raises"), HasError(MissingSocketErrors, TEXT("has no socket or bone")));
+
+	TestNotNull(TEXT("The trail interaction runs while trails are visible"), UMotionTrailInteraction::Get());
+	UnpinTestTrails();
+	USequencerAnimToolsEditorLibrary::SetMotionTrailsVisible(false);
+	TestFalse(TEXT("Trails are hidden"), USequencerAnimToolsEditorLibrary::AreMotionTrailsVisible());
+	// A category of another plugin can still be visible, and it keeps the interaction running.
+	if (FTrailCategoryRegistry::GetVisibleCategories() == ETrailCategory::None)
+	{
+		TestNull(TEXT("The trail interaction stops when trails are hidden"), UMotionTrailInteraction::Get());
+	}
 	return true;
 }
 
@@ -957,15 +1020,17 @@ bool FSequencerAnimToolsLibraryPivotTest::RunTest(const FString& Parameters)
 		AddInfo(FString::Join(Errors, TEXT(" | ")));
 	}
 
-	// The Edit Pivot tool works on the selection, and turning it on takes the level editor tool slot from motion trails.
+	// The Edit Pivot tool works on the selection, and motion trails stay on beside it.
 	TArray<AActor*> PreviousSelection;
 	GEditor->GetSelectedActors()->GetSelectedObjects<AActor>(PreviousSelection);
 	TArray<TWeakObjectPtr<AActor>> PreviousActors(PreviousSelection);
+	const FLastSelectedObjects PreviousLastSelectedObjects = USequencerPivotTool::LastSelectedObjects;
 	GEditor->SelectNone(false, true);
 	GEditor->SelectActor(Cube, true, true);
 	ON_SCOPE_EXIT
 	{
 		USequencerAnimToolsEditorLibrary::SetEditPivotToolActive(false);
+		USequencerPivotTool::LastSelectedObjects = PreviousLastSelectedObjects;
 		// Restores the actor selection from before the test.
 		GEditor->SelectNone(false, true);
 		for (const TWeakObjectPtr<AActor>& Actor : PreviousActors)
@@ -979,16 +1044,370 @@ bool FSequencerAnimToolsLibraryPivotTest::RunTest(const FString& Parameters)
 	};
 	const TArray<FString> ToolErrors = CaptureScriptErrors([this]()
 	{
+		USequencerAnimToolsEditorLibrary::SetMotionTrailsVisible(true);
 		USequencerAnimToolsEditorLibrary::SetEditPivotToolActive(true);
 		TestTrue(TEXT("The Edit Pivot tool is on"), USequencerAnimToolsEditorLibrary::IsEditPivotToolActive());
-		TestFalse(TEXT("Motion trails are off while the Edit Pivot tool is on"), USequencerAnimToolsEditorLibrary::AreMotionTrailsVisible());
+		TestTrue(TEXT("Motion trails stay on while the Edit Pivot tool is on"), USequencerAnimToolsEditorLibrary::AreMotionTrailsVisible());
 		USequencerAnimToolsEditorLibrary::SetEditPivotToolActive(false);
 		TestFalse(TEXT("The Edit Pivot tool is off"), USequencerAnimToolsEditorLibrary::IsEditPivotToolActive());
+		TestTrue(TEXT("Motion trails stay on after the Edit Pivot tool ends"), USequencerAnimToolsEditorLibrary::AreMotionTrailsVisible());
 	});
 	if (!TestEqual(TEXT("Edit Pivot tool calls raise nothing"), ToolErrors.Num(), 0))
 	{
 		AddInfo(FString::Join(ToolErrors, TEXT(" | ")));
 	}
+
+	// With nothing selected the Edit Pivot tool cannot start, and motion trails stay on.
+	GEditor->SelectNone(false, true);
+	if (Fixture.ControlRig)
+	{
+		Fixture.ControlRig->ClearControlSelection();
+	}
+	USequencerPivotTool::LastSelectedObjects = FLastSelectedObjects();
+	const TArray<FString> StartErrors = CaptureScriptErrors([]()
+	{
+		USequencerAnimToolsEditorLibrary::SetEditPivotToolActive(true);
+	});
+	TestEqual(TEXT("Starting the Edit Pivot tool with nothing selected raises once"), StartErrors.Num(), 1);
+	TestFalse(TEXT("The Edit Pivot tool did not start"), USequencerAnimToolsEditorLibrary::IsEditPivotToolActive());
+	TestTrue(TEXT("Motion trails stay on when the Edit Pivot tool cannot start"), USequencerAnimToolsEditorLibrary::AreMotionTrailsVisible());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSequencerAnimToolsPivotMathTest,
+	"AI.SequencerAnimTools.PivotMath",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FSequencerAnimToolsPivotMathTest::RunTest(const FString& Parameters)
+{
+	using namespace UE::SequencerAnimTools;
+
+	const FTransform Start(FQuat::Identity, FVector(100.0, 0.0, 50.0));
+	const FTransform Yaw90(FRotator(0.0, 90.0, 0.0));
+	const FTransform Orbited = TransformAboutPivot(Start, FTransform::Identity, Yaw90, /*bKeepOrientation*/ false);
+	TestTrue(TEXT("Rotating the pivot orbits the item"), Orbited.GetLocation().Equals(FVector(0.0, 100.0, 50.0), 0.01));
+	TestEqual(TEXT("The item turns with the pivot"), Orbited.Rotator().Yaw, 90.0, 0.01);
+	const FTransform Kept = TransformAboutPivot(Start, FTransform::Identity, Yaw90, /*bKeepOrientation*/ true);
+	TestTrue(TEXT("Keep orientation still orbits"), Kept.GetLocation().Equals(FVector(0.0, 100.0, 50.0), 0.01));
+	TestEqual(TEXT("Keep orientation keeps the rotation"), Kept.Rotator().Yaw, 0.0, 0.01);
+	const FTransform Moved = TransformAboutPivot(Start, FTransform::Identity, FTransform(FVector(10.0, 20.0, 30.0)), /*bKeepOrientation*/ false);
+	TestTrue(TEXT("Moving the pivot moves the item"), Moved.GetLocation().Equals(FVector(110.0, 20.0, 80.0), 0.01));
+	const FTransform Scaled(FQuat::Identity, FVector(100.0, 0.0, 50.0), FVector(2.0));
+	TestTrue(TEXT("Scale is unchanged"), TransformAboutPivot(Scaled, FTransform::Identity, Yaw90, /*bKeepOrientation*/ false).GetScale3D().Equals(FVector(2.0)));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSequencerAnimToolsFrameKeyingTest,
+	"AI.SequencerAnimTools.FrameKeying",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FSequencerAnimToolsFrameKeyingTest::RunTest(const FString& Parameters)
+{
+	using namespace UE::SequencerAnimTools;
+	using namespace UE::SequencerAnimTools::Tests;
+
+	FSequencerAnimToolsFixture Fixture;
+	if (!Fixture.CheckValid(*this, /*bNeedControlRig*/ true))
+	{
+		return false;
+	}
+	ULevelSequence* Sequence = Fixture.Sequence.Get();
+	UControlRig* ControlRig = Fixture.ControlRig;
+	const UMovieSceneControlRigParameterTrack* Track = Fixture.ControlRigTrack.Get();
+	const TSharedPtr<ISequencer> Sequencer = ULevelSequenceEditorBlueprintLibrary::GetCurrentSequencer();
+	if (!Sequence || !ControlRig || !Track || !TestTrue(TEXT("The sequence has a Sequencer"), Sequencer.IsValid()))
+	{
+		return false;
+	}
+
+	// Keys at frames 0 and 30 hold the control there, so the frames between them interpolate.
+	KeyControlWhereItIs(Sequence, ControlRig, Fixture.ControlName, { FFrameNumber(0), FFrameNumber(30) });
+	Sequencer->SetLocalTime(FFrameTime(DisplayFrameToTick(Sequence, 0)));
+
+	const TArray<FFrameNumber> ReadFrames = { FFrameNumber(0), FFrameNumber(10), FFrameNumber(20) };
+	const TArray<FTransform> Before = UControlRigSequencerEditorLibrary::GetControlRigWorldTransforms(Sequence, ControlRig, Fixture.ControlName, ReadFrames);
+	const TArray<int32> KeysBefore = ControlKeyCounts(Track, Fixture.ControlName);
+	if (!TestEqual(TEXT("The control has a transform at each frame"), Before.Num(), 3)
+		|| !TestEqual(TEXT("The control has translation and rotation channels"), KeysBefore.Num(), 6))
+	{
+		return false;
+	}
+
+	TArray<FControlFrameEdit> Edits;
+	const TPair<int32, double> Moves[] = { TPair<int32, double>(1, 25.0), TPair<int32, double>(2, 40.0) };
+	for (const TPair<int32, double>& Move : Moves)
+	{
+		FControlFrameEdit& Edit = Edits.AddDefaulted_GetRef();
+		Edit.ControlRig = ControlRig;
+		Edit.ControlName = Fixture.ControlName;
+		Edit.Frame = DisplayFrameToTick(Sequence, ReadFrames[Move.Key].Value);
+		Edit.NewControlWorld = Before[Move.Key];
+		Edit.NewControlWorld.AddToTranslation(FVector(0.0, 0.0, Move.Value));
+	}
+	KeyControlsAtFrames(Sequencer, Edits);
+
+	const TArray<FTransform> After = UControlRigSequencerEditorLibrary::GetControlRigWorldTransforms(Sequence, ControlRig, Fixture.ControlName, ReadFrames);
+	const TArray<int32> KeysAfter = ControlKeyCounts(Track, Fixture.ControlName);
+	if (!TestEqual(TEXT("The control still has a transform at each frame"), After.Num(), 3)
+		|| !TestEqual(TEXT("The control still has its channels"), KeysAfter.Num(), 6))
+	{
+		return false;
+	}
+	TestTrue(TEXT("Frame 10 reached its transform"), After[1].GetLocation().Equals(Before[1].GetLocation() + FVector(0.0, 0.0, 25.0), 0.05));
+	TestTrue(TEXT("Frame 20 reached its transform"), After[2].GetLocation().Equals(Before[2].GetLocation() + FVector(0.0, 0.0, 40.0), 0.05));
+	TestTrue(TEXT("The current time is unchanged"), After[0].Equals(Before[0], 0.05));
+
+	const int32 TranslationKeysGained = (KeysAfter[0] + KeysAfter[1] + KeysAfter[2]) - (KeysBefore[0] + KeysBefore[1] + KeysBefore[2]);
+	const int32 RotationKeysGained = (KeysAfter[3] + KeysAfter[4] + KeysAfter[5]) - (KeysBefore[3] + KeysBefore[4] + KeysBefore[5]);
+	TestTrue(TEXT("Translation gained a key at each frame"), TranslationKeysGained >= 2);
+	TestEqual(TEXT("Rotation gained no key"), RotationKeysGained, 0);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSequencerAnimToolsPivotFrameItemsTest,
+	"AI.SequencerAnimTools.PivotFrameItems",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FSequencerAnimToolsPivotFrameItemsTest::RunTest(const FString& Parameters)
+{
+	using namespace UE::SequencerAnimTools;
+	using namespace UE::SequencerAnimTools::Tests;
+
+	FSequencerAnimToolsFixture Fixture;
+	if (!Fixture.CheckValid(*this, /*bNeedControlRig*/ true))
+	{
+		return false;
+	}
+	ULevelSequence* Sequence = Fixture.Sequence.Get();
+	UControlRig* ControlRig = Fixture.ControlRig;
+	const FName ControlName = Fixture.ControlName;
+	const TSharedPtr<ISequencer> Sequencer = ULevelSequenceEditorBlueprintLibrary::GetCurrentSequencer();
+	if (!Sequence || !ControlRig || !TestTrue(TEXT("The sequence has a Sequencer"), Sequencer.IsValid()))
+	{
+		return false;
+	}
+
+	KeyControlWhereItIs(Sequence, ControlRig, ControlName, { FFrameNumber(0), FFrameNumber(30) });
+	Sequencer->SetLocalTime(FFrameTime(DisplayFrameToTick(Sequence, 0)));
+	const TArray<FTransform> World = UControlRigSequencerEditorLibrary::GetControlRigWorldTransforms(Sequence, ControlRig, ControlName, { FFrameNumber(10), FFrameNumber(20) });
+	if (!TestEqual(TEXT("The control has a transform at each frame"), World.Num(), 2))
+	{
+		return false;
+	}
+
+	const TArray<TWeakObjectPtr<UControlRig>> Rigs = { TWeakObjectPtr<UControlRig>(ControlRig) };
+	const FFrameNumber Frame10 = DisplayFrameToTick(Sequence, 10);
+	const FFrameNumber Frame20 = DisplayFrameToTick(Sequence, 20);
+	const TArray<FFrameNumber> SelectedFrames = { Frame20, Frame10 };
+	UE::ControlRigEditor::FControlRigSelectionTimes& SelectionTimes = UE::ControlRigEditor::FControlRigSelectionTimes::Get();
+	ON_SCOPE_EXIT
+	{
+		SelectionTimes.SetTimes(ControlRig, ControlName, TConstArrayView<FFrameNumber>());
+		ControlRig->ClearControlSelection();
+	};
+	ControlRig->ClearControlSelection();
+	ControlRig->SelectControl(ControlName, true);
+	SelectionTimes.SetTimes(ControlRig, ControlName, SelectedFrames);
+
+	TArray<FPivotFrameItem> Items;
+	GatherPivotFrameItems(Sequencer, Sequence, Rigs, Items);
+	if (!TestEqual(TEXT("One item per selected frame"), Items.Num(), 2))
+	{
+		return false;
+	}
+	TestEqual(TEXT("First item is at the first frame"), Items[0].Frame.Value, Frame10.Value);
+	TestEqual(TEXT("Second item is at the second frame"), Items[1].Frame.Value, Frame20.Value);
+	TestTrue(TEXT("The items are the control"), Items[0].ControlRig.Get() == ControlRig && Items[0].ControlName == ControlName && !Items[0].Actor.IsValid());
+	TestTrue(TEXT("The items have their transforms"), Items[0].bHasTransform && Items[1].bHasTransform);
+	TestTrue(TEXT("The item starts at the control's transform at its frame"), Items[0].StartWorld.Equals(World[0], 0.05));
+	TestTrue(TEXT("The second item starts at the control's transform at its frame"), Items[1].StartWorld.Equals(World[1], 0.05));
+	TestTrue(TEXT("HasPivotFrameSelection sees the frames"), HasPivotFrameSelection(Sequencer, Rigs));
+
+	TArray<FPivotFrameItem> Targets;
+	GatherPivotFrameTargets(Sequencer, Rigs, Targets);
+	TestTrue(TEXT("The targets match the items"), HaveSamePivotFrameTargets(Targets, Items));
+
+	SelectionTimes.SetTimes(ControlRig, ControlName, TConstArrayView<FFrameNumber>());
+	GatherPivotFrameItems(Sequencer, Sequence, Rigs, Items);
+	TestEqual(TEXT("A control selected at the current time is no frame item"), Items.Num(), 0);
+	TestFalse(TEXT("HasPivotFrameSelection sees no frames"), HasPivotFrameSelection(Sequencer, Rigs));
+	TestFalse(TEXT("The targets changed"), HaveSamePivotFrameTargets(Targets, Items));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSequencerAnimToolsPivotFramesTest,
+	"AI.SequencerAnimTools.PivotFrames",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FSequencerAnimToolsPivotFramesTest::RunTest(const FString& Parameters)
+{
+	using namespace UE::SequencerAnimTools;
+	using namespace UE::SequencerAnimTools::Tests;
+
+	FSequencerAnimToolsFixture Fixture;
+	if (!Fixture.CheckValid(*this, /*bNeedControlRig*/ true))
+	{
+		return false;
+	}
+	ULevelSequence* Sequence = Fixture.Sequence.Get();
+	UControlRig* ControlRig = Fixture.ControlRig;
+	const FName ControlName = Fixture.ControlName;
+	const UMovieSceneControlRigParameterTrack* Track = Fixture.ControlRigTrack.Get();
+	const TSharedPtr<ISequencer> Sequencer = ULevelSequenceEditorBlueprintLibrary::GetCurrentSequencer();
+	if (!Sequence || !ControlRig || !Track || !TestTrue(TEXT("The sequence has a Sequencer"), Sequencer.IsValid()))
+	{
+		return false;
+	}
+
+	// A private undo history holds the test's transactions.
+	FScopedTestTransactionBuffer TransactionBuffer;
+	if (!TestTrue(TEXT("No transaction is open"), TransactionBuffer.IsActive()))
+	{
+		return false;
+	}
+
+	// The Edit Pivot tool reads its Control Rigs from Animation Mode.
+	if (!GLevelEditorModeTools().IsModeActive(FControlRigEditMode::ModeName))
+	{
+		GLevelEditorModeTools().ActivateMode(FControlRigEditMode::ModeName);
+	}
+	FControlRigEditMode* EditMode = static_cast<FControlRigEditMode*>(GLevelEditorModeTools().GetActiveMode(FControlRigEditMode::ModeName));
+	TestNotNull(TEXT("Animation Mode is active"), EditMode);
+	if (!EditMode || !TestTrue(TEXT("Animation Mode has the Control Rig"), EditMode->GetControlRigsArray(/*bIsVisible*/ false).Contains(ControlRig)))
+	{
+		return false;
+	}
+
+	// Keys at frames 0 and 30 hold the control there, so the frames between them interpolate.
+	KeyControlWhereItIs(Sequence, ControlRig, ControlName, { FFrameNumber(0), FFrameNumber(30) });
+	Sequencer->SetLocalTime(FFrameTime(DisplayFrameToTick(Sequence, 0)));
+
+	// The control is selected at frames 10 and 20, and nothing else is selected.
+	TArray<AActor*> PreviousSelection;
+	GEditor->GetSelectedActors()->GetSelectedObjects<AActor>(PreviousSelection);
+	TArray<TWeakObjectPtr<AActor>> PreviousActors(PreviousSelection);
+	const FLastSelectedObjects PreviousLastSelectedObjects = USequencerPivotTool::LastSelectedObjects;
+	const FFrameNumber Frame10 = DisplayFrameToTick(Sequence, 10);
+	const FFrameNumber Frame20 = DisplayFrameToTick(Sequence, 20);
+	const TArray<FFrameNumber> SelectedFrames = { Frame10, Frame20 };
+	const TArray<FFrameNumber> OneSelectedFrame = { Frame10 };
+	UE::ControlRigEditor::FControlRigSelectionTimes& SelectionTimes = UE::ControlRigEditor::FControlRigSelectionTimes::Get();
+	ON_SCOPE_EXIT
+	{
+		USequencerAnimToolsEditorLibrary::SetEditPivotToolActive(false);
+		USequencerPivotTool::LastSelectedObjects = PreviousLastSelectedObjects;
+		SelectionTimes.SetTimes(ControlRig, ControlName, TConstArrayView<FFrameNumber>());
+		ControlRig->ClearControlSelection();
+		// Restores the actor selection from before the test.
+		GEditor->SelectNone(false, true);
+		for (const TWeakObjectPtr<AActor>& Actor : PreviousActors)
+		{
+			if (Actor.IsValid())
+			{
+				GEditor->SelectActor(Actor.Get(), true, false);
+			}
+		}
+		GEditor->NoteSelectionChange();
+		// Cancels a transaction the test left open.
+		if (GEditor->IsTransactionActive())
+		{
+			AddError(TEXT("A transaction is still open at the end of the test"));
+			GEditor->CancelTransaction(0);
+		}
+	};
+	GEditor->SelectNone(false, true);
+	ControlRig->ClearControlSelection();
+	ControlRig->SelectControl(ControlName, true);
+	SelectionTimes.SetTimes(ControlRig, ControlName, SelectedFrames);
+
+	const TArray<FFrameNumber> ReadFrames = { FFrameNumber(0), FFrameNumber(10), FFrameNumber(20) };
+	const TArray<FTransform> Before = UControlRigSequencerEditorLibrary::GetControlRigWorldTransforms(Sequence, ControlRig, ControlName, ReadFrames);
+	const TArray<int32> KeysBefore = ControlKeyCounts(Track, ControlName);
+	if (!TestEqual(TEXT("The control has a transform at each frame"), Before.Num(), 3)
+		|| !TestEqual(TEXT("The control has translation and rotation channels"), KeysBefore.Num(), 6))
+	{
+		return false;
+	}
+
+	const TArray<FString> ToolErrors = CaptureScriptErrors([]()
+	{
+		USequencerAnimToolsEditorLibrary::SetEditPivotToolActive(true);
+	});
+	if (!TestEqual(TEXT("Starting the Edit Pivot tool raises nothing"), ToolErrors.Num(), 0))
+	{
+		AddInfo(FString::Join(ToolErrors, TEXT(" | ")));
+	}
+	const UEditorInteractiveToolsContext* ToolsContext = GLevelEditorModeTools().GetInteractiveToolsContext();
+	UInteractiveToolManager* ToolManager = ToolsContext ? ToolsContext->ToolManager.Get() : nullptr;
+	USequencerPivotTool* Tool = ToolManager ? Cast<USequencerPivotTool>(ToolManager->GetActiveTool(EToolSide::Left)) : nullptr;
+	UTransformProxy* Proxy = Tool ? Tool->GetTransformProxy() : nullptr;
+	TestNotNull(TEXT("The Edit Pivot tool is the active tool"), Tool);
+	TestNotNull(TEXT("The Edit Pivot tool has a transform proxy"), Proxy);
+	if (!Tool || !Proxy)
+	{
+		return false;
+	}
+	TestTrue(TEXT("The Edit Pivot tool reports it is on"), USequencerPivotTool::IsActive());
+	if (!TestEqual(TEXT("The tool has an item per selected frame"), Tool->GetFrameItems().Num(), 2))
+	{
+		return false;
+	}
+
+	// The drag is one step in the undo history.
+	const int32 UndoStepsBefore = GEditor->Trans->GetQueueLength();
+
+	// One drag turns the pivot 90 degrees.
+	Tool->SetPivotMode(true);
+	const FTransform Pivot = Proxy->GetTransform();
+	const FTransform PivotNow = FTransform(FRotator(0.0, 90.0, 0.0)) * Pivot;
+	Proxy->BeginTransformEditSequence();
+	Proxy->SetTransform(PivotNow);
+	Proxy->EndTransformEditSequence();
+	TestTrue(TEXT("The Edit Pivot tool stays on after the drag"), USequencerAnimToolsEditorLibrary::IsEditPivotToolActive());
+	TestFalse(TEXT("No transaction is open after the drag"), GEditor->IsTransactionActive());
+	TestEqual(TEXT("The drag adds one undo step"), GEditor->Trans->GetQueueLength(), UndoStepsBefore + 1);
+
+	const TArray<FTransform> After = UControlRigSequencerEditorLibrary::GetControlRigWorldTransforms(Sequence, ControlRig, ControlName, ReadFrames);
+	const TArray<int32> KeysAfter = ControlKeyCounts(Track, ControlName);
+	if (!TestEqual(TEXT("The control still has a transform at each frame"), After.Num(), 3)
+		|| !TestEqual(TEXT("The control still has its channels"), KeysAfter.Num(), 6))
+	{
+		return false;
+	}
+	TestTrue(TEXT("Frame 10 turned about the pivot"), After[1].Equals(TransformAboutPivot(Before[1], Pivot, PivotNow, /*bKeepOrientation*/ false), 0.05));
+	TestTrue(TEXT("Frame 20 turned about the pivot"), After[2].Equals(TransformAboutPivot(Before[2], Pivot, PivotNow, /*bKeepOrientation*/ false), 0.05));
+	TestTrue(TEXT("The current time did not move"), After[0].Equals(Before[0], 0.05));
+	const int32 RotationKeysGained = (KeysAfter[3] + KeysAfter[4] + KeysAfter[5]) - (KeysBefore[3] + KeysBefore[4] + KeysBefore[5]);
+	TestTrue(TEXT("Rotation gained a key at each frame"), RotationKeysGained >= 2);
+	TestTrue(TEXT("The Edit Pivot tool stays on after the sequence is read"), USequencerAnimToolsEditorLibrary::IsEditPivotToolActive());
+
+	// One undo step takes the drag back.
+	FText UndoBlockedReason;
+	if (!GEditor->Trans->CanUndo(&UndoBlockedReason))
+	{
+		AddError(FString::Printf(TEXT("Undo is blocked: %s"), *UndoBlockedReason.ToString()));
+	}
+	TestTrue(TEXT("The drag can be undone"), GEditor->UndoTransaction());
+	TestTrue(TEXT("Undo removes the keys"), ControlKeyCounts(Track, ControlName) == KeysBefore);
+	const TArray<FTransform> Undone = UControlRigSequencerEditorLibrary::GetControlRigWorldTransforms(Sequence, ControlRig, ControlName, ReadFrames);
+	if (TestEqual(TEXT("The control has a transform at each frame after undo"), Undone.Num(), 3))
+	{
+		TestTrue(TEXT("Undo puts frame 10 back"), Undone[1].Equals(Before[1], 0.05));
+		TestTrue(TEXT("Undo puts frame 20 back"), Undone[2].Equals(Before[2], 0.05));
+	}
+	TestTrue(TEXT("The Edit Pivot tool stays on after undo"), USequencerAnimToolsEditorLibrary::IsEditPivotToolActive());
+
+	// A scoped selection change keeps the tool on; a plain one ends it.
+	{
+		const FPivotToolSelectionScope Scope;
+		ControlRig->ClearControlSelection();
+		ControlRig->SelectControl(ControlName, true);
+		SelectionTimes.SetTimes(ControlRig, ControlName, OneSelectedFrame);
+	}
+	TestTrue(TEXT("A scoped selection change keeps the Edit Pivot tool on"), USequencerAnimToolsEditorLibrary::IsEditPivotToolActive());
+	ControlRig->ClearControlSelection();
+	TestFalse(TEXT("A plain selection change ends the Edit Pivot tool"), USequencerAnimToolsEditorLibrary::IsEditPivotToolActive());
+	TestFalse(TEXT("The Edit Pivot tool reports it is off"), USequencerPivotTool::IsActive());
 	return true;
 }
 

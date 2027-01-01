@@ -4,9 +4,11 @@
 #if WITH_LOW_LEVEL_TESTS
 
 #include "Engine/MeshBuildSettings.h"
+#include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshSourceData.h"
-
 #include "TestHarness.h"
+#include "UObject/UObjectGlobals.h"
+#include "UObject/UnrealType.h"
 
 #if WITH_EDITOR
 #include "RawMesh.h"
@@ -15,8 +17,25 @@
 namespace UE::MeshBuild::Tests
 {
 
+// Saved static meshes, Blueprints and their pins name the build settings by their Engine path.
+TEST_CASE("MeshBuild::StaticMeshSourceModel::BuildSettingsScriptPath", "[MeshBuild][StaticMeshSourceModel]")
+{
+	const UScriptStruct* const Struct = FMeshBuildSettings::StaticStruct();
+	REQUIRE(Struct);
+	CHECK(Struct->GetPathName() == TEXT("/Script/Engine.MeshBuildSettings"));
+	CHECK(FindObject<UScriptStruct>(nullptr, TEXT("/Script/Engine.MeshBuildSettings")) == Struct);
+	CHECK(FindObject<UScriptStruct>(nullptr, TEXT("/Script/MeshBuild.MeshBuildSettings")) == nullptr);
+
+	const FObjectPropertyBase* const ReplacementMeshProperty = CastField<FObjectPropertyBase>(Struct->FindPropertyByName(TEXT("DistanceFieldReplacementMesh")));
+	REQUIRE(ReplacementMeshProperty);
+	CHECK(ReplacementMeshProperty->PropertyClass == UStaticMesh::StaticClass());
+#if WITH_METADATA
+	// Blueprints make and break the build settings
+	CHECK(Struct->HasMetaData(TEXT("BlueprintType")));
+#endif
+}
+
 // The static mesh build and its derived data key read these defaults for every source model that was never edited.
-// Editor.Meshes.StaticMesh.SourceModelTypes covers the struct's script path, which needs UObjects.
 TEST_CASE("MeshBuild::StaticMeshSourceModel::BuildSettingsDefaults", "[MeshBuild][StaticMeshSourceModel]")
 {
 	const FMeshBuildSettings Settings;

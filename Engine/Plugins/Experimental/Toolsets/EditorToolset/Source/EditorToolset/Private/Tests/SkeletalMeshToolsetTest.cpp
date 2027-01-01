@@ -23,6 +23,7 @@
 #include "ReadOnlyAssetTestHelpers.h"
 #include "ReferenceSkeleton.h"
 #include "SkeletalMeshEditorSubsystem.h"
+#include "SkeletalMeshEngineData.h"
 #include "SkeletalMeshToolset.h"
 #include "Subsystems/EditorAssetSubsystem.h"
 #include "ToolsetRegistry/Tests/TestAssetSandbox.h"
@@ -88,7 +89,8 @@ namespace SkeletalMeshToolsetTest
 		USkeletalMesh* CreateMeshWithBoneChain(const TArray<FName>& ChainNames, FName& OutRootName)
 		{
 			USkeletalMesh* Mesh = CreateMeshCopy();
-			USkeleton* OriginalSkeleton = Mesh->GetSkeleton();
+			FSkeletalMeshEngineData& EngineData = Mesh->GetPartial<FSkeletalMeshEngineData>();
+			USkeleton* OriginalSkeleton = EngineData.GetSkeleton();
 			check(OriginalSkeleton);
 
 			UEditorAssetSubsystem* Eas = GetEas();
@@ -96,7 +98,7 @@ namespace SkeletalMeshToolsetTest
 			const FString SkeletonDestPath = Folder() / UniqueName(TEXT("Skeleton"));
 			USkeleton* NewSkeleton = Cast<USkeleton>(
 				Eas->DuplicateAsset(OriginalSkeleton->GetPathName(), SkeletonDestPath));
-			Mesh->SetSkeleton(NewSkeleton);
+			EngineData.SetSkeleton(NewSkeleton);
 
 			OutRootName = Mesh->GetRefSkeleton().GetRawRefBoneNames()[0];
 
@@ -137,7 +139,7 @@ namespace SkeletalMeshToolsetTest
 		USkeletalMesh* CreateMeshWithNoSkeleton()
 		{
 			USkeletalMesh* Mesh = CreateMeshCopy();
-			Mesh->SetSkeleton(nullptr);
+			Mesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(nullptr);
 			return Mesh;
 		}
 
@@ -508,7 +510,7 @@ void FSkeletalMeshToolsetSpec::Define()
 						return;
 					}
 					// The import also creates the mesh's Skeleton, in its own package, which must be saved too.
-					USkeleton* Skeleton = Saved->GetSkeleton();
+					USkeleton* Skeleton = Saved->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 					if (TestNotNull(TEXT("Has a Skeleton"), Skeleton))
 					{
 						TestTrue(TEXT("Skeleton is among the imported assets"), Result->Value.Contains(Skeleton));
@@ -982,7 +984,7 @@ void FSkeletalMeshToolsetSpec::Define()
 			Socket->SocketName = TEXT("SkeletonSocket");
 			Skeleton->Sockets.Add(Socket);
 			USkeletalMesh* Mesh = NewObject<USkeletalMesh>(GetTransientPackage());
-			Mesh->SetSkeleton(Skeleton);
+			Mesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 
 			bool bResult = true;
 			const FString Error = CaptureError([&]()

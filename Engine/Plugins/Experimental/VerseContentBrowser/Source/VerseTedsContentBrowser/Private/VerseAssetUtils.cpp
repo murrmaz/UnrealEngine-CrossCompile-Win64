@@ -61,7 +61,7 @@ UE::Editor::DataStorage::RowHandle VerseContentBrowser::FindVerseAssetRow(
 	// A field row reaches its asset through the value row of its module-level constant, and a class or interface row
 	// through its type info row. The kind of the row picks the relation, because a value row keeps its link to a field row
 	// which a recompile changed into a class, until the old value object is destroyed
-	if (GetVersePathKind(Storage, VersePathRow).GetValueOr(EVersePathKind::Undetermined) == EVersePathKind::Field)
+	if (GetVersePathKind(Storage, VersePathRow).GetValueOr(UE::Editor::DataStorage::EVersePathKind::Undetermined) == UE::Editor::DataStorage::EVersePathKind::Field)
 	{
 		return FindFieldAssetRow(Storage, VersePathRow);
 	}
@@ -212,11 +212,8 @@ FString VerseContentBrowser::GetItemVersePath(const UE::Editor::DataStorage::ICo
 
 bool VerseContentBrowser::IsAtOrBelowVersePath(FStringView Path, FStringView Prefix)
 {
-	Prefix.TrimEndInline();
-	if (Prefix.EndsWith(TEXT('/')))
-	{
-		Prefix.LeftChopInline(1);
-	}
+	Path = TrimVersePathEnd(Path);
+	Prefix = TrimVersePathEnd(Prefix);
 	if (Prefix.IsEmpty() || Path.Len() < Prefix.Len() || (Path.Len() > Prefix.Len() && Path[Prefix.Len()] != TEXT('/')))
 	{
 		return false;
@@ -226,6 +223,21 @@ bool VerseContentBrowser::IsAtOrBelowVersePath(FStringView Path, FStringView Pre
 	const int32 DomainLen = DomainEnd == INDEX_NONE ? Prefix.Len() : DomainEnd + 1;
 	return Path.Left(DomainLen).Equals(Prefix.Left(DomainLen), ESearchCase::IgnoreCase)
 		&& Path.Mid(DomainLen, Prefix.Len() - DomainLen).Equals(Prefix.RightChop(DomainLen), ESearchCase::CaseSensitive);
+}
+
+bool VerseContentBrowser::IsSameVersePath(FStringView A, FStringView B)
+{
+	return IsAtOrBelowVersePath(A, B) && IsAtOrBelowVersePath(B, A);
+}
+
+FStringView VerseContentBrowser::TrimVersePathEnd(FStringView VersePath)
+{
+	VersePath.TrimEndInline();
+	if (VersePath.EndsWith(TEXT('/')))
+	{
+		VersePath.LeftChopInline(1);
+	}
+	return VersePath;
 }
 
 bool VerseContentBrowser::IsVerseFolder(const UE::Editor::DataStorage::ICoreProvider& Storage, UE::Editor::DataStorage::RowHandle Row)
@@ -317,18 +329,18 @@ bool VerseContentBrowser::IsShownVersePathRow(const UE::Editor::DataStorage::ICo
 {
 	using namespace UE::Editor::DataStorage;
 
-	const EVersePathKind Kind = GetVersePathKind(Storage, Row).GetValueOr(EVersePathKind::Undetermined);
+	const UE::Editor::DataStorage::EVersePathKind Kind = GetVersePathKind(Storage, Row).GetValueOr(UE::Editor::DataStorage::EVersePathKind::Undetermined);
 	// The view shows no function and no alias
-	if (Kind == EVersePathKind::Function || Kind == EVersePathKind::Alias)
+	if (Kind == UE::Editor::DataStorage::EVersePathKind::Function || Kind == UE::Editor::DataStorage::EVersePathKind::Alias)
 	{
 		return false;
 	}
-	if (Kind == EVersePathKind::Field)
+	if (Kind == UE::Editor::DataStorage::EVersePathKind::Field)
 	{
 		// A field with no Verse asset is hidden, such as a color of /Verse.org/Colors/NamedColors written in Verse code
 		return Storage.IsRowAvailable(FindFieldAssetRow(Storage, Row));
 	}
-	if (Kind != EVersePathKind::Class)
+	if (Kind != UE::Editor::DataStorage::EVersePathKind::Class)
 	{
 		return true;
 	}
@@ -359,12 +371,12 @@ UE::Editor::DataStorage::RowHandle VerseContentBrowser::FindVerseTypeRow(
 {
 	using namespace UE::Editor::DataStorage;
 
-	const EVersePathKind Kind = GetVersePathKind(Storage, VersePathRow).GetValueOr(EVersePathKind::Undetermined);
-	if (Kind == EVersePathKind::Class || Kind == EVersePathKind::Interface)
+	const UE::Editor::DataStorage::EVersePathKind Kind = GetVersePathKind(Storage, VersePathRow).GetValueOr(UE::Editor::DataStorage::EVersePathKind::Undetermined);
+	if (Kind == UE::Editor::DataStorage::EVersePathKind::Class || Kind == UE::Editor::DataStorage::EVersePathKind::Interface)
 	{
 		return Private::FindShownClassRow(Storage, GetVersePathSuperClassRow(Storage, VersePathRow).GetValueOr(FTedsRowHandle{}));
 	}
-	if (Kind != EVersePathKind::Field)
+	if (Kind != UE::Editor::DataStorage::EVersePathKind::Field)
 	{
 		return InvalidRowHandle;
 	}
@@ -436,10 +448,10 @@ FText VerseContentBrowser::GetVersePathTypeText(
 	{
 		return ExtraAsset->TypeText;
 	}
-	// No Verse module exists at the path of a virtual module, so it takes the type name of a folder of the Content Browser
+	// No Verse module exists at the path of a virtual module, so it takes the kind word of a module
 	if (Storage.HasColumns<FVerseVirtualModuleTag>(VersePathRow))
 	{
-		return NSLOCTEXT("VerseAssetUtils", "VirtualModuleType", "Folder");
+		return FText::AsCultureInvariant(Syntax::GetKindWord(Syntax::EShownKind::Module));
 	}
 	if (const TValueOrError<FName, UE::UnifiedError::FError> TypeName = GetVersePathName(Storage, FindVerseTypeRow(Storage, VersePathRow));
 		TypeName.HasValue())

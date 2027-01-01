@@ -6,12 +6,17 @@
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
 #include "Framework/Application/IInputProcessor.h"
+#include "Framework/Application/MenuStack.h"
 #include "Framework/Application/SlateApplication.h"
 #include "GenericPlatform/GenericApplication.h"
+#include "Internationalization/Text.h"
+#include "Layout/WidgetPath.h"
 #include "Misc/App.h"
 #include "Misc/Optional.h"
 #include "Misc/ScopeExit.h"
 #include "SWETestPanel.h"
+#include "SlateGlobals.h"
+#include "Templates/UnrealTemplate.h"
 #include "UObject/StrongObjectPtr.h"
 #include "WEAsyncResult.h"
 #include "WESubsystem.h"
@@ -28,6 +33,7 @@
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/SCanvas.h"
 #include "Widgets/SInvalidationPanel.h"
+#include "Widgets/SVirtualWindow.h"
 #include "Widgets/SWindow.h"
 #include "Widgets/Text/STextBlock.h"
 
@@ -312,10 +318,10 @@ TEST_CLASS_WITH_FLAGS(WidgetExecutorActions, "Editor.WidgetExecutor.Actions", Wi
 			.Then([this]()
 			{
 				FWidgetExecutorClickRequest Request = ClickOn(TestPanel->Button);
-				Request.Target.Position.X = 1.5f;
+				Request.Target.NormalizedPosition.X = 1.5f;
 				const FWidgetExecutorPointerResponse Response = ClickNow(Request);
 				ASSERT_THAT(IsTrue(Response.WasRefused()));
-				ASSERT_THAT(IsTrue(Response.ErrorMessage.ToString().Contains(TEXT("Position"))));
+				ASSERT_THAT(IsTrue(Response.ErrorMessage.ToString().Contains(TEXT("NormalizedPosition"))));
 				ASSERT_THAT(AreEqual(0, TestPanel->ButtonClickCount));
 			});
 	}
@@ -667,7 +673,7 @@ TEST_CLASS_WITH_FLAGS(WidgetExecutorActions, "Editor.WidgetExecutor.Actions", Wi
 
 				FWidgetExecutorDragRequest Request;
 				Request.Start.Ref = RefOf(TestPanel->Slider);
-				Request.Start.Position.X = 0.0f;
+				Request.Start.NormalizedPosition.X = 0.0f;
 				Request.MoveBy.X = 150.0;
 				StartDrag(Request, Result);
 			})
@@ -693,7 +699,7 @@ TEST_CLASS_WITH_FLAGS(WidgetExecutorActions, "Editor.WidgetExecutor.Actions", Wi
 			{
 				FWidgetExecutorDragRequest Request;
 				Request.Start.Ref = RefOf(TestPanel->Slider);
-				Request.Start.Position.X = 0.0f;
+				Request.Start.NormalizedPosition.X = 0.0f;
 				Request.MoveBy.X = 150.0;
 				const int32 DragId = StartDrag(Request, Result);
 				ASSERT_THAT(IsTrue(DragId != INDEX_NONE));
@@ -1043,7 +1049,7 @@ TEST_CLASS_WITH_FLAGS(WidgetExecutorActions, "Editor.WidgetExecutor.Actions", Wi
 			.Then([this]()
 			{
 				FWidgetExecutorFocusRequest Request;
-				Request.Ref = RefOf(TestPanel->TextBox);
+				Request.Target.Ref = RefOf(TestPanel->TextBox);
 				ASSERT_THAT(IsTrue(Executor().Focus(Request).bSuccess));
 				ASSERT_THAT(IsTrue(TestPanel->TextBox->HasKeyboardFocus() || TestPanel->TextBox->HasFocusedDescendants()));
 			});
@@ -1487,6 +1493,45 @@ TEST_CLASS_WITH_FLAGS(WidgetExecutorActions, "Editor.WidgetExecutor.Actions", Wi
 			});
 	}
 
+	TEST_METHOD(CloseWindow_RefusesAWindowBehindTheOpenModalWindow)
+	{
+		if (SkipWithoutModalWindow(*TestRunner))
+		{
+			return;
+		}
+
+		const TSharedRef<TSharedPtr<SButton>> ModalButton = MakeShared<TSharedPtr<SButton>>();
+		ExtraWindow = OpenModalTestWindow(SAssignNew(*ModalButton, SButton).Text(FText::FromString(TEXT("Modal Button"))));
+		const TWeakPtr<SWindow> WeakModalWindow = ExtraWindow;
+
+		TestCommandBuilder
+			.StartWhen([this]() { return SlateComponent->HaveTicksElapsed(3); })
+			.Then([this, ModalButton]()
+			{
+				FWidgetExecutorRefRequest Behind;
+				Behind.Ref = RefOf(TestPanel->Button);
+				const FWidgetExecutorResponseBase Refused = Executor().CloseWindow(Behind);
+				ASSERT_THAT(IsTrue(!Refused.bSuccess));
+				ASSERT_THAT(IsTrue(Refused.ErrorMessage.ToString().Contains(TEXT("modal"))));
+
+				// The modal window itself takes input, so it can be closed.
+				FWidgetExecutorRefRequest Inside;
+				Inside.Ref = RefOf(*ModalButton);
+				ASSERT_THAT(IsTrue(Executor().CloseWindow(Inside).bSuccess));
+			})
+			.Until([WeakModalWindow]()
+			{
+				const TSharedPtr<SWindow> ModalWindow = WeakModalWindow.Pin();
+				return !ModalWindow.IsValid() || FSlateApplication::Get().GetActiveModalWindow() != ModalWindow;
+			})
+			.Then([this]()
+			{
+				ExtraWindow.Reset();
+				ASSERT_THAT(IsTrue(!FSlateApplication::Get().GetActiveModalWindow().IsValid()));
+				ASSERT_THAT(IsTrue(FSlateApplication::Get().GetInteractiveTopLevelWindows().Contains(TestWindow.ToSharedRef())));
+			});
+	}
+
 	TEST_METHOD(ActivateWindow_KeepsTheFocusOfAWidgetInsideTheWindow)
 	{
 		FSlateApplication& SlateApp = FSlateApplication::Get();
@@ -1515,6 +1560,128 @@ TEST_CLASS_WITH_FLAGS(WidgetExecutorActions, "Editor.WidgetExecutor.Actions", Wi
 		const TSharedPtr<SWidget> Focused = SlateApp.GetKeyboardFocusedWidget();
 		ASSERT_THAT(IsTrue(Focused.IsValid()));
 		ASSERT_THAT(IsTrue(SlateApp.FindWidgetWindow(Focused.ToSharedRef()) == TestWindow));
+	}
+
+	TEST_METHOD(ActivateWindow_KeepsAMenuOfTheActiveWindowOpen)
+	{
+		// As the suggestions of a search box: the menu is open while focus is in the widget being edited.
+		FSlateApplication& SlateApp = FSlateApplication::Get();
+		SlateApp.PushMenu(TestPanel->Button.ToSharedRef(), FWidgetPath(), SNew(SBox).WidthOverride(50.f).HeightOverride(50.f),
+			TestWindow->GetPositionInScreen(), FPopupTransitionEffect(FPopupTransitionEffect::None), /*bFocusImmediately*/ false);
+
+		// Off screen a menu takes focus whatever it asks for.
+		SlateApp.SetKeyboardFocus(TestPanel->Button);
+		ASSERT_THAT(IsTrue(SlateApp.AnyMenusVisible()));
+		ASSERT_THAT(IsTrue(SlateApp.GetKeyboardFocusedWidget() == TestPanel->Button));
+
+		ASSERT_THAT(IsTrue(ActivateWindowOf(TestPanel->StaticLabel)));
+		ASSERT_THAT(IsTrue(SlateApp.AnyMenusVisible()));
+		ASSERT_THAT(IsTrue(SlateApp.GetKeyboardFocusedWidget() == TestPanel->Button));
+	}
+
+	TEST_METHOD(ActivateWindow_DeactivatesTheWindowActiveBefore)
+	{
+		if (SkipWithOSWindows(*TestRunner))
+		{
+			return;
+		}
+
+		const TSharedRef<TSharedPtr<SButton>> CanvasButton = MakeShared<TSharedPtr<SButton>>();
+		ExtraWindow = AddCanvasWindow(FVector2D(10.0, 10.0), FVector2D(50.0, 30.0), *CanvasButton);
+		FSlateApplication& SlateApp = FSlateApplication::Get();
+		SlateApp.SetKeyboardFocus(*CanvasButton);
+
+		const TSharedRef<TArray<FString>> Events = MakeShared<TArray<FString>>();
+		ExtraWindow->GetOnWindowDeactivatedEvent().AddLambda([Events]() { Events->Add(TEXT("Deactivated")); });
+		TestWindow->GetOnWindowActivatedEvent().AddLambda([Events]() { Events->Add(TEXT("Activated")); });
+		ASSERT_THAT(IsTrue(ActivateWindowOf(TestPanel->Button)));
+		ASSERT_THAT(AreEqual(FString(TEXT("Deactivated, Activated")), FString::Join(*Events, TEXT(", "))));
+
+		// A window gives focus back to the widget that had it when it was deactivated.
+		ASSERT_THAT(IsTrue(ActivateWindowOf(ExtraWindow)));
+		ASSERT_THAT(IsTrue(SlateApp.GetKeyboardFocusedWidget() == *CanvasButton));
+	}
+
+	TEST_METHOD(ActivateWindow_ClosedByAHandlerOfTheChangeStaysClosed)
+	{
+		if (SkipWithOSWindows(*TestRunner))
+		{
+			return;
+		}
+
+		const TSharedRef<TSharedPtr<SButton>> CanvasButton = MakeShared<TSharedPtr<SButton>>();
+		ExtraWindow = AddCanvasWindow(FVector2D(10.0, 10.0), FVector2D(50.0, 30.0), *CanvasButton);
+		FSlateApplication& SlateApp = FSlateApplication::Get();
+		SlateApp.SetKeyboardFocus(*CanvasButton);
+		const TSharedRef<SWindow> ClosedWindow = TestWindow.ToSharedRef();
+		ExtraWindow->GetOnWindowDeactivatedEvent().AddLambda([ClosedWindow]() { ClosedWindow->RequestDestroyWindow(); });
+
+		// Closed already, so not to be closed again after the test.
+		TestWindow.Reset();
+		ASSERT_THAT(IsTrue(!ActivateWindowOf(TestPanel->Button)));
+		ASSERT_THAT(IsTrue(!SlateApp.GetTopLevelWindows().Contains(ClosedWindow)));
+	}
+
+	TEST_METHOD(ActivateWindow_OfAVirtualWindowAddsItToNoScreen)
+	{
+		// The window of a widget drawn in the world, which Slate keeps apart from those on screen.
+		FSlateApplication& SlateApp = FSlateApplication::Get();
+		const TSharedRef<SVirtualWindow> VirtualWindow = SNew(SVirtualWindow);
+		SlateApp.RegisterVirtualWindow(VirtualWindow);
+		ON_SCOPE_EXIT
+		{
+			SlateApp.UnregisterVirtualWindow(VirtualWindow);
+		};
+
+		ASSERT_THAT(IsTrue(!ActivateWindowOf(VirtualWindow)));
+		ASSERT_THAT(IsTrue(!SlateApp.GetTopLevelWindows().Contains(VirtualWindow)));
+	}
+
+	TEST_METHOD(WindowTools_ClosedWindowRefused)
+	{
+		const TSharedRef<TSharedPtr<SButton>> CanvasButton = MakeShared<TSharedPtr<SButton>>();
+		ExtraWindow = AddCanvasWindow(FVector2D(10.0, 10.0), FVector2D(50.0, 30.0), *CanvasButton);
+
+		// Held here, so the button is still in it once closed.
+		const TSharedRef<SWindow> ClosedWindow = ExtraWindow.ToSharedRef();
+		FSlateApplication::Get().DestroyWindowImmediately(ClosedWindow);
+		ExtraWindow.Reset();
+
+		FWidgetExecutorRefRequest Request;
+		Request.Ref = RefOf(*CanvasButton);
+		for (const bool bFastWidgetPath : { false, true })
+		{
+			// On in games, where Slate finds a path to a closed window.
+			const TGuardValue<bool> FastWidgetPath(GSlateFastWidgetPath, bFastWidgetPath);
+			const FString Reason = Executor().ActivateWindow(Request).ErrorMessage.ToString();
+			ASSERT_THAT(IsTrue(Reason.Contains(TEXT("is closed")), *Reason));
+		}
+	}
+
+	TEST_METHOD(WindowTools_WindowBehindAModalOneRefused)
+	{
+		if (SkipWithoutModalWindow(*TestRunner))
+		{
+			return;
+		}
+
+		FSlateApplication& SlateApp = FSlateApplication::Get();
+		ExtraWindow = OpenModalTestWindow(SNew(SBox));
+		ASSERT_THAT(IsTrue(SlateApp.GetActiveModalWindow() == ExtraWindow));
+
+		const TArray<TSharedRef<SWindow>> WindowsBefore = SlateApp.GetTopLevelWindows();
+		FWidgetExecutorRefRequest Request;
+		Request.Ref = RefOf(TestPanel->Button);
+		FWidgetExecutorResizeWindowRequest Resize;
+		Resize.Ref = Request.Ref;
+		Resize.Width = 300;
+		Resize.Height = 300;
+		for (const FText& Reason : { Executor().ActivateWindow(Request).ErrorMessage, Executor().ResizeWindow(Resize).ErrorMessage,
+			Executor().CloseWindow(Request).ErrorMessage })
+		{
+			ASSERT_THAT(IsTrue(Reason.ToString().Contains(TEXT("behind the open modal window 'WidgetExecutor Modal Test Window'")), *Reason.ToString()));
+		}
+		ASSERT_THAT(IsTrue(SlateApp.GetTopLevelWindows() == WindowsBefore));
 	}
 
 	// -- Screenshot ----------------------------------------------------

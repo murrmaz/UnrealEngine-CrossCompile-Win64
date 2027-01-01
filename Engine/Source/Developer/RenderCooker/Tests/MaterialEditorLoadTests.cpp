@@ -41,7 +41,7 @@
 #include "Materials/MaterialExpressionVolumetricAdvancedMaterialOutput.h"
 #include "Materials/MaterialFunction.h"
 #include "Materials/MaterialFunctionEditorOnlyData.h"
-#include "Materials/MaterialFunctionInterfaceEditorEvents.h"
+#include "Materials/MaterialFunctionInterfaceEditorFunctions.h"
 #include "Materials/MaterialInterfaceEditorEvents.h"
 #include "Misc/Guid.h"
 #include "Misc/ScopeExit.h"
@@ -96,7 +96,6 @@ public:
 	virtual void OnMaterialUsageFlagsChanged(UMaterial& Material, int32 Usage) override { Inner.OnMaterialUsageFlagsChanged(Material, Usage); }
 	virtual TOptional<bool> IsUserModulePackage(const UPackage* Package) const override { return Inner.IsUserModulePackage(Package); }
 	virtual void FlushVirtualTextureCache() override { Inner.FlushVirtualTextureCache(); }
-	virtual bool HasMaterialOutputExpression(const UMaterial& Material, EMaterialOutputExpression Output) const override { return Inner.HasMaterialOutputExpression(Material, Output); }
 	virtual void PublishToRenderState(TArrayView<UMaterialInterface*> Owners) override { Inner.PublishToRenderState(Owners); }
 	virtual void RedrawViewports() override { Inner.RedrawViewports(); }
 	virtual void OnMaterialAggregateCycleCleared(const UMaterialAggregate& Aggregate, FName AttributeName) override { Inner.OnMaterialAggregateCycleCleared(Aggregate, AttributeName); }
@@ -111,6 +110,8 @@ public:
 	{
 		Inner.RemapExpressionGraphPins(Expression, OldToNewPin, bInputPins, bOutputPins);
 	}
+	virtual void RenameCompositeGraph(UMaterialExpression& Expression, const FString& Name) override { Inner.RenameCompositeGraph(Expression, Name); }
+	virtual void EditExpressionGraphNodes(UMaterial& Material, TConstArrayView<UMaterialExpression*> Expressions, TFunctionRef<void()> Edit) override { Inner.EditExpressionGraphNodes(Material, Expressions, Edit); }
 	virtual void RefreshExpressionPropertyPin(UMaterialExpression& Expression, FName PropertyName) override { Inner.RefreshExpressionPropertyPin(Expression, PropertyName); }
 	virtual void RefreshExpressionGraphNode(UMaterialExpression& Expression) override { Inner.RefreshExpressionGraphNode(Expression); }
 	virtual void ForcePropertyWindowRebuild(UObject& Object) override { Inner.ForcePropertyWindowRebuild(Object); }
@@ -118,7 +119,6 @@ public:
 	{
 		return Inner.IsMaterialCacheExpressionNonUVDerived(Expression, UVChannelsUsedMask);
 	}
-	virtual bool IsMaterialFunctionBoundary(const UMaterialExpression& Expression) const override { return Inner.IsMaterialFunctionBoundary(Expression); }
 	virtual UTexture* GetDefaultTexture() const override { return Inner.GetDefaultTexture(); }
 	virtual UTexture* GetMaterialExpressionDefaultTexture(EMaterialExpressionDefaultTexture Kind) override { return Inner.GetMaterialExpressionDefaultTexture(Kind); }
 	virtual void LoadMaterialExpressionDefaultTextures() override { Inner.LoadMaterialExpressionDefaultTextures(); }
@@ -711,7 +711,7 @@ TEST_CASE("RenderCooker::MaterialEditorLoad::A material loads through MaterialBu
 		{
 			EditorEvents.UpdateUsedWithVolumetricCloud(UE5MainVer, [Material](TFunctionRef<bool(UMaterialExpression*)> Predicate)
 			{
-				UE::MaterialBuild::ForEachExpressionInMaterialAndFunctionCalls(*Material, Predicate);
+				Material->GetPartial<FMaterialBuildData>().ForEachExpressionInMaterialAndFunctions(Predicate);
 			});
 		};
 		PRAGMA_DISABLE_DEPRECATION_WARNINGS
@@ -1008,7 +1008,7 @@ TEST_CASE("RenderCooker::MaterialEditorLoad::A material function from before the
 	REQUIRE(Function);
 	UMaterialFunctionEditorOnlyData* EditorOnly = Function->GetEditorOnlyData();
 	REQUIRE(EditorOnly);
-	FMaterialFunctionInterfaceEditorEvents& Events = Function->GetPartial<FMaterialFunctionInterfaceEditorEvents>();
+	FMaterialFunctionInterfaceEditorFunctions& EditorFunctions = Function->GetPartial<FMaterialFunctionInterfaceEditorFunctions>();
 
 	// A linear masks texture and a linear grayscale one, both sampled as color.
 	UTexture2D* Masks = NewObject<UTexture2D>(Package, TEXT("T_Masks"));
@@ -1032,25 +1032,25 @@ TEST_CASE("RenderCooker::MaterialEditorLoad::A material function from before the
 		TArray<uint8> Empty;
 		FMemoryReader Reader(Empty);
 		Reader.SetUEVer(FPackageFileVersion::CreateUE4Version(UE4Version));
-		Events.SerializeEditor(Reader);
+		EditorFunctions.SerializeEditor(Reader);
 	};
 
 	// An archive of the current versions keeps the sampler types.
 	SampleAsColor();
 	SerializeFrom(VER_UE4_AUTOMATIC_VERSION);
-	Events.PostLoadEditorOnly();
+	EditorFunctions.PostLoadEditorOnly();
 	CHECK(MasksSample->SamplerType == SAMPLERTYPE_Color);
 	CHECK(GrayscaleSample->SamplerType == SAMPLERTYPE_Color);
 
 	// An older one sets them from the textures.
 	SerializeFrom(VER_UE4_ADD_LINEAR_COLOR_SAMPLER - 1);
-	Events.PostLoadEditorOnly();
+	EditorFunctions.PostLoadEditorOnly();
 	CHECK(MasksSample->SamplerType == SAMPLERTYPE_Masks);
 	CHECK(GrayscaleSample->SamplerType == SAMPLERTYPE_LinearGrayscale);
 
 	// The fixup is recorded for one load only.
 	SampleAsColor();
-	Events.PostLoadEditorOnly();
+	EditorFunctions.PostLoadEditorOnly();
 	CHECK(MasksSample->SamplerType == SAMPLERTYPE_Color);
 	CHECK(GrayscaleSample->SamplerType == SAMPLERTYPE_Color);
 }

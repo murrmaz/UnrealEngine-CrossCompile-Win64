@@ -18,6 +18,7 @@
 #include "Animation/AnimSingleNodeInstance.h"
 #include "Animation/AnimationAsset.h"
 #include "Animation/MorphTarget.h"
+#include "Rendering/MorphTargetBuild.h"
 #include "Rendering/SkeletalMeshModel.h"
 #include "Rendering/SkeletalMeshLODModel.h"
 #include "Rendering/SkeletalMeshRenderData.h"
@@ -852,7 +853,7 @@ namespace UE::MLDeformer
 
 		OutMorphBuffers.InitMorphResourcesStreaming(
 			GMaxRHIShaderPlatform,
-			RenderData->LODRenderData[LOD].RenderSections,
+			UE::MorphTargetBuild::GetVertexRanges(RenderData->LODRenderData[LOD].RenderSections),
 			MorphModelPtrs,
 			NumRenderVertices,
 			MorphErrorTolerance);

@@ -2,10 +2,13 @@
 // Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
 
 #include "SkeletalMeshLODModelToDynamicMesh.h"
-#include "Rendering/SkeletalMeshLODModel.h"
 #include "ReferenceSkeleton.h"
 #include "SkeletalMeshAttributes.h"
 #include "ToDynamicMesh.h"
+
+#if WITH_EDITOR
+#include "Rendering/SkeletalMeshLODModel.h"
+#endif
 
 using namespace UE::Geometry;
 

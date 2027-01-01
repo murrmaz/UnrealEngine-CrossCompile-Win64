@@ -9,6 +9,7 @@
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimSequence.h"
 #include "Animation/BlendSpace.h"
+#include "Animation/Skeleton.h"
 #include "AssetRegistry/ARFilter.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "Cooker/CookDependency.h"
@@ -1188,7 +1189,7 @@ static void InitRoledBoneContainers(TMap<FRole, FBoneContainer>& RoledBoneContai
 					if (const UAnimNotifyState_PoseSearchSamplingAttribute* SamplingAttribute = Cast<UAnimNotifyState_PoseSearchSamplingAttribute>(AnimNotifyEvent.NotifyStateClass))
 					{
 						FBoneReference TempBoneReference = SamplingAttribute->Bone;
-						TempBoneReference.Initialize(RoledSkeleton.Skeleton);
+						USkeleton::InitializeBoneReference(TempBoneReference, RoledSkeleton.Skeleton);
 						if (TempBoneReference.HasValidSetup())
 						{
 							AddBoneIndex(TempBoneReference.BoneIndex, BoneIndicesWithParents, RoledSkeleton.MirrorDataTable);

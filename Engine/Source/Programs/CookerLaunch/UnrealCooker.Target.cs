@@ -1,6 +1,8 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 // Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
 
+using EpicGames.Core;
+using UnrealBuildBase;
 using UnrealBuildTool;
 
 // Cooks the packages of a project without Engine or an editor. The cooker knows no asset type: a project derives its
@@ -45,5 +47,16 @@ public class UnrealCookerTarget : TargetRules
 		// Required by IConsoleManager.h when using bCompileAgainstEditor.
 		GlobalDefinitions.Add("ALLOW_OTHER_PLATFORM_CONFIG=1");
 		GlobalDefinitions.Add("NOINITCRASHREPORTER=1");
+
+		DisallowEngineModules(this);
+	}
+
+	// Makes the build fail when a module of the target uses Engine, or one of the UI, physics and editor modules that belong
+	// with it, in any way. Also for the game targets of projects that don't use Engine.
+	public static void DisallowEngineModules(TargetRules Rules)
+	{
+		Rules.DisallowedModules.UnionWith(["Engine", "Slate", "SlateCore", "SlateFileDialogs", "SlateFontDialog", "Settings", "PhysicsCore", "Chaos",
+			"D3D11RHI", "GeometryProcessingInterfaces", "LauncherPlatform", "ProfileVisualizer", "TargetDeviceServices"]);
+		Rules.DisallowedModuleDirectories.Add(DirectoryReference.Combine(Unreal.EngineDirectory, "Source", "Editor"));
 	}
 }

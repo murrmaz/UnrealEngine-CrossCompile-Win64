@@ -139,8 +139,8 @@ void FAnimNode_RotationMultiplier::EvaluateSkeletalControl_AnyThread(FComponentS
 	{
 		// Reference bone
 		const FBoneContainer& BoneContainer = Output.Pose.GetPose().GetBoneContainer();
-		const FCompactPoseBoneIndex TargetBoneIndex = TargetBone.GetCompactPoseIndex(BoneContainer);
-		const FCompactPoseBoneIndex SourceBoneIndex = SourceBone.GetCompactPoseIndex(BoneContainer);
+		const FCompactPoseBoneIndex TargetBoneIndex = BoneContainer.GetCompactPoseIndexFromBoneReference(TargetBone);
+		const FCompactPoseBoneIndex SourceBoneIndex = BoneContainer.GetCompactPoseIndexFromBoneReference(SourceBone);
 
 		const FQuat RefQuat = Output.Pose.GetPose().GetRefPose(TargetBoneIndex).GetRotation();
 		const FTransform& SourceRefPose = Output.Pose.GetPose().GetRefPose(SourceBoneIndex);
@@ -176,12 +176,12 @@ void FAnimNode_RotationMultiplier::EvaluateSkeletalControl_AnyThread(FComponentS
 bool FAnimNode_RotationMultiplier::IsValidToEvaluate(const USkeleton* Skeleton, const FBoneContainer& RequiredBones) 
 {
 	// if both bones are valid
-	return (TargetBone.IsValidToEvaluate(RequiredBones) && (TargetBone==SourceBone || SourceBone.IsValidToEvaluate(RequiredBones)));
+	return (RequiredBones.ContainsBoneReference(TargetBone) && (TargetBone==SourceBone || RequiredBones.ContainsBoneReference(SourceBone)));
 }
 
 void FAnimNode_RotationMultiplier::InitializeBoneReferences(const FBoneContainer& RequiredBones) 
 {
 	DECLARE_SCOPE_HIERARCHICAL_COUNTER_ANIMNODE(InitializeBoneReferences)
-	SourceBone.Initialize(RequiredBones);
-	TargetBone.Initialize(RequiredBones);
+	RequiredBones.InitializeBoneReference(SourceBone);
+	RequiredBones.InitializeBoneReference(TargetBone);
 }

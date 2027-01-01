@@ -94,5 +94,8 @@ namespace UE::WidgetFinderTests
 
 		/** Whether the user had the service running, so TearDown hands the editor back as it found it. */
 		bool bServiceWasRunning = false;
+
+		/** The user's flush budget, which TearDown puts back. */
+		float SavedFlushBudget = 0.f;
 	};
 }

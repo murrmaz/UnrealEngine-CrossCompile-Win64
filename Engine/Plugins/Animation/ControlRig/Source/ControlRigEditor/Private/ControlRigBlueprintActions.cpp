@@ -19,6 +19,7 @@
 #include "ToolMenus.h"
 #include "ContentBrowserMenuContexts.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "Animation/SkeletalMeshActor.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "LevelSequenceActor.h"
@@ -255,7 +256,7 @@ UControlRigBlueprint* FControlRigBlueprintActions::CreateControlRigFromSkeletalM
 
 	if(SkeletalMesh)
 	{
-		Skeleton = SkeletalMesh->GetSkeleton();
+		Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 		RefSkeleton = &SkeletalMesh->GetRefSkeleton();
 	}
 	else if (Skeleton)
@@ -513,7 +514,7 @@ void FControlRigBlueprintActions::OnSpawnedSkeletalMeshActorChanged(UObject* InO
 				if (!ControlRig || ControlRig->GetAssetReference() != ControlRigClass)
 				{
 					USkeletalMesh* SkeletalMesh = MeshActor->GetSkeletalMeshComponent()->GetSkeletalMeshAsset();
-					USkeleton* Skeleton = SkeletalMesh->GetSkeleton();
+					USkeleton* Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 
 					ObjectName.RemoveFromEnd(TEXT("_C"));
 

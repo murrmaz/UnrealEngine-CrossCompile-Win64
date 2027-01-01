@@ -32,11 +32,9 @@
 #include "RenderUtils.h"
 #include "ShaderCodeLibrary.h"
 #include "Stats/StatsMisc.h"
-#include "UObject/FortniteMainBranchObjectVersion.h"
 #include "UObject/ObjectSaveContext.h"
 #include "UObject/Package.h"
 #include "UObject/UE5MainStreamObjectVersion.h"
-#include "UObject/UE5ReleaseStreamObjectVersion.h"
 #include "UObject/UObjectIterator.h"
 #include "UObject/UObjectThreadContext.h"
 
@@ -524,54 +522,7 @@ namespace UE::Materials::Private
 
 struct FMaterialInstanceBuildAccess
 {
-#if WITH_EDITORONLY_DATA
-	static bool ConsumeLegacySavedCachedDataFlag(UMaterialInstance& Instance)
-	{
-		FMaterialInstanceBuildData& BuildData = Instance.GetPartial<FMaterialInstanceBuildData>();
-		if (BuildData.bSavedCachedData_DEPRECATED)
-		{
-			BuildData.bSavedCachedData_DEPRECATED = false;
-			return true;
-		}
-		return false;
-	}
-
-	static void SerializeLegacyOverrideFlag(UMaterialInstance& Instance, FArchive& Ar)
-	{
-		Ar << Instance.GetPartial<FMaterialInstanceBuildData>().bOverrideBaseProperties_DEPRECATED;
-	}
-#endif // WITH_EDITORONLY_DATA
-
 #if WITH_EDITOR
-	static void SerializeEditor(UMaterialInstance& Instance, FArchive& Ar)
-	{
-		FMaterialInstanceBuildData& BuildData = Instance.GetPartial<FMaterialInstanceBuildData>();
-		if (Ar.CustomVer(FUE5ReleaseStreamObjectVersion::GUID) < FUE5ReleaseStreamObjectVersion::MaterialLayerStacksAreNotParameters)
-		{
-			BuildData.StaticParameters_DEPRECATED.UpdateLegacyMaterialLayersData();
-		}
-
-		if (Ar.CustomVer(FFortniteMainBranchObjectVersion::GUID) < FFortniteMainBranchObjectVersion::TerrainLayerWeightsAreNotParameters)
-		{
-			BuildData.StaticParameters_DEPRECATED.UpdateLegacyTerrainLayerWeightData();
-		}
-
-		if (Ar.IsLoading() && !BuildData.StaticParameters_DEPRECATED.IsEmpty())
-		{
-			Instance.StaticParametersRuntime = MoveTemp(BuildData.StaticParameters_DEPRECATED.GetRuntime());
-			Instance.GetEditorOnlyData()->StaticParameters = MoveTemp(BuildData.StaticParameters_DEPRECATED.EditorOnly);
-			BuildData.StaticParameters_DEPRECATED.Empty();
-		}
-	}
-
-	static void SerializeLegacyStaticParameters(UMaterialInstance& Instance, FArchive& Ar)
-	{
-		FStaticParameterSet& StaticParametersDeprecated = Instance.GetPartial<FMaterialInstanceBuildData>().StaticParameters_DEPRECATED;
-		StaticParametersDeprecated.SerializeLegacy(Ar);
-		Instance.StaticParametersRuntime = MoveTemp(StaticParametersDeprecated.GetRuntime());
-		Instance.GetEditorOnlyData()->StaticParameters = MoveTemp(StaticParametersDeprecated.EditorOnly);
-	}
-
 	static bool SetMaterialLayers(UMaterialInstance& Instance, const FMaterialLayersFunctions& LayersValue)
 	{
 		// Changes the shader map ids of this instance and of the instances inheriting from it, see FMaterialAsyncCacheTracker::CancelForEdit.
@@ -1061,29 +1012,7 @@ struct FMaterialInstanceBuildAccess
 #endif // WITH_EDITOR
 };
 
-#if WITH_EDITORONLY_DATA
-bool MaterialInstance_ConsumeLegacySavedCachedDataFlagImpl(UMaterialInstance& Instance)
-{
-	return FMaterialInstanceBuildAccess::ConsumeLegacySavedCachedDataFlag(Instance);
-}
-
-void MaterialInstance_SerializeLegacyOverrideFlagImpl(UMaterialInstance& Instance, FArchive& Ar)
-{
-	FMaterialInstanceBuildAccess::SerializeLegacyOverrideFlag(Instance, Ar);
-}
-#endif // WITH_EDITORONLY_DATA
-
 #if WITH_EDITOR
-void MaterialInstance_SerializeEditorImpl(UMaterialInstance& Instance, FArchive& Ar)
-{
-	FMaterialInstanceBuildAccess::SerializeEditor(Instance, Ar);
-}
-
-void MaterialInstance_SerializeLegacyStaticParametersImpl(UMaterialInstance& Instance, FArchive& Ar)
-{
-	FMaterialInstanceBuildAccess::SerializeLegacyStaticParameters(Instance, Ar);
-}
-
 bool MaterialInstance_CanEditChangeImpl(const UMaterialInstance& Instance, const FProperty* InProperty)
 {
 	return FMaterialInstanceBuildAccess::CanEditChange(Instance, InProperty);

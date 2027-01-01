@@ -292,7 +292,7 @@ namespace UnrealBuildTool
 		/// <summary>
 		/// The version number to write
 		/// </summary>
-		public const int CurrentVersion = 49;
+		public const int CurrentVersion = 50;
 
 		/// <summary>
 		/// The time at which the makefile was created
@@ -457,6 +457,11 @@ namespace UnrealBuildTool
 		public List<TargetMakefileSourceHashScan> SourceHashScans;
 
 		/// <summary>
+		/// The profiles in each PGO directory that was searched. Any profile being added, removed or modified will invalidate the makefile.
+		/// </summary>
+		public List<TargetMakefilePGOProfiles> PGOProfiles;
+
+		/// <summary>
 		/// Set of all known header files, changes will not invalidate the makefile but are used to determine if a header is included in the target.
 		/// </summary>
 		public HashSet<FileItem> HeaderFiles;
@@ -600,6 +605,7 @@ namespace UnrealBuildTool
 			SourceDirectories = [];
 			DirectoryToSourceFiles = [];
 			SourceHashScans = [];
+			PGOProfiles = [];
 			HeaderFiles = [];
 			WorkingSet = [];
 			CandidatesForWorkingSet = [];
@@ -657,6 +663,7 @@ namespace UnrealBuildTool
 			SourceDirectories = reader.ReadList(() => reader.ReadDirectoryItem())!;
 			DirectoryToSourceFiles = reader.ReadDictionary(() => reader.ReadDirectoryItem()!, () => reader.ReadArray(() => new TargetMakefileSourceFileInfo(reader)))!;
 			SourceHashScans = reader.ReadList(() => new TargetMakefileSourceHashScan(reader))!;
+			PGOProfiles = reader.ReadList(() => new TargetMakefilePGOProfiles(reader))!;
 			HeaderFiles = reader.ReadHashSet(() => reader.ReadFileItem())!;
 			WorkingSet = reader.ReadHashSet(() => reader.ReadFileItem())!;
 			CandidatesForWorkingSet = reader.ReadHashSet(() => reader.ReadFileItem())!;
@@ -756,6 +763,7 @@ namespace UnrealBuildTool
 			writer.WriteList(SourceDirectories, x => writer.WriteDirectoryItem(x));
 			writer.WriteDictionary(DirectoryToSourceFiles, k => writer.WriteDirectoryItem(k), v => writer.WriteArray(v, e => e.Write(writer)));
 			writer.WriteList(SourceHashScans, x => x.Write(writer));
+			writer.WriteList(PGOProfiles, x => x.Write(writer));
 			writer.WriteHashSet(HeaderFiles, x => writer.WriteFileItem(x));
 			writer.WriteHashSet(WorkingSet, x => writer.WriteFileItem(x));
 			writer.WriteHashSet(CandidatesForWorkingSet, x => writer.WriteFileItem(x));
@@ -1109,6 +1117,12 @@ namespace UnrealBuildTool
 					if (!makefile.SourceHashScans.AsParallel().All(x => x.IsUpToDate(excludedFolderNames, logger)))
 					{
 						reasonNotLoaded1 = "source hash file added or removed";
+						return false;
+					}
+
+					if (!makefile.PGOProfiles.All(x => x.IsUpToDate()))
+					{
+						reasonNotLoaded1 = "PGO profile added, removed or modified";
 						return false;
 					}
 

@@ -12,6 +12,7 @@
 #include "RenderGraphUtils.h"
 #include "RenderingThread.h"
 #include "RHIGPUReadback.h"
+#include "Rendering/MorphTargetBuild.h"
 #include "Rendering/MorphTargetVertexCodec.h"
 #include "Rendering/MorphTargetVertexInfoBuffers.h"
 #include "Rendering/SkeletalMeshLODRenderData.h"
@@ -235,7 +236,7 @@ bool FSkinningDeformationInputsBlendMorphTargetDeltasTest::RunTest(const FString
 	LODData.MorphTargetMetadata[2].NumDeltas = Unweighted.Vertices.Num();
 
 	LODData.MorphTargetVertexInfoBuffers.SetEmptyMorphCPUDataOnInitRHI(false);
-	LODData.MorphTargetVertexInfoBuffers.InitMorphResourcesStreaming(GMaxRHIShaderPlatform, LODData.RenderSections, MorphPtrs, NumVertices + 1, ErrorTolerance, true);
+	LODData.MorphTargetVertexInfoBuffers.InitMorphResourcesStreaming(GMaxRHIShaderPlatform, UE::MorphTargetBuild::GetVertexRanges(LODData.RenderSections), MorphPtrs, NumVertices + 1, ErrorTolerance, true);
 
 	FMorphTargetWeightMap ActiveMorphTargets;
 	ActiveMorphTargets.Add(0, 0);

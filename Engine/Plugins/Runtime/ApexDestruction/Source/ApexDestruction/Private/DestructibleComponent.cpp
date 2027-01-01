@@ -13,6 +13,7 @@
 #include "DestructibleMesh.h"
 #include "Engine/SkinnedAsset.h"
 #include "ObjectEditorUtils.h"
+#include "SkeletalMeshEngineData.h"
 #include "UObject/UObjectThreadContext.h"
 #include "Engine/DamageEvents.h"
 
@@ -170,7 +171,7 @@ UBodySetup* UDestructibleComponent::GetBodySetup()
 		if (TheDestructibleMesh != NULL)
 		{
 			const UDestructibleMesh* TheDestructibleMeshConst = TheDestructibleMesh;
-			return TheDestructibleMeshConst->GetBodySetup();
+			return TheDestructibleMeshConst->GetPartial<FSkeletalMeshEngineData>().GetBodySetup();
 		}
 	}
 

@@ -288,6 +288,7 @@ bool UInterchangePresetProjectSettings::ResolveBuildSettingsFromTranslatorIntern
 	return false;
 }
 
+#if WITH_EDITOR
 bool UInterchangePresetProjectSettings::ResolveStaticMeshBuildSettingsFromTranslator(const UInterchangeTranslatorBase* Translator, bool bImportScene, FMeshBuildSettings& OutBuildSettings, FMeshNaniteSettings& OutNaniteSettings) const
 {
 	if (FInstancedStruct Settings; ResolveBuildSettingsFromTranslatorInternal(Translator, UStaticMesh::StaticClass(), bImportScene, Settings))
@@ -302,6 +303,7 @@ bool UInterchangePresetProjectSettings::ResolveStaticMeshBuildSettingsFromTransl
 
 	return false;
 }
+#endif
 
 bool UInterchangePresetProjectSettings::ResolveSkeletalMeshBuildSettingsFromTranslator(const UInterchangeTranslatorBase* Translator, bool bImportScene, FSkeletalMeshBuildSettings& OutBuildSettings, FMeshNaniteSettings& OutNaniteSettings) const
 {	

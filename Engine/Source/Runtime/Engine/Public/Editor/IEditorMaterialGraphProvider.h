@@ -5,22 +5,13 @@
 
 #include "HAL/Platform.h"
 #include "Containers/UnrealString.h"
-#include "Delegates/Delegate.h"
-#include "MaterialValueType.h"
-#include "UObject/NameTypes.h"
 
 #if WITH_EDITOR
 
-class UClass;
-class UEdGraph;
 class UEdGraphNode;
-class UEdGraphPin;
 class UMaterial;
 class UMaterialFunction;
-class UMaterialExpression;
-struct FGraphActionMenuBuilder;
 struct FLinearColor;
-class FText;
 
 /**
  * Editor-side material-graph operations callable from the runtime Engine module
@@ -72,22 +63,6 @@ public:
 
 	/** UMaterialFunction::MaterialGraph->NotifyGraphChanged(). */
 	virtual void NotifyMaterialFunctionGraphChanged(UMaterialFunction* MaterialFunction) const = 0;
-
-	/**
-	 * Builds + registers a FMaterialGraphSchemaAction_NewNode (MaterialExpressionClass + PostCreationDelegate)
-	 * into the given action menu builder. Used by UMaterialExpressionConvert::RegisterAdditionalMenuActions.
-	 */
-	virtual void AddMaterialNewNodeAction(
-		FGraphActionMenuBuilder& ActionMenuBuilder,
-		const FText& Category,
-		const FText& MenuDesc,
-		const FText& Tooltip,
-		const FText& Keywords,
-		UClass* MaterialExpressionClass,
-		TDelegate<void(UMaterialExpression*)> PostCreationDelegate) const = 0;
-
-	/** Returns the material value type of a pin on a material graph node, such as the pin being dragged when the context menu opens. */
-	virtual EMaterialValueType GetMaterialPinValueType(UEdGraphPin const* MaterialPin) const = 0;
 };
 
 extern ENGINE_API IEditorMaterialGraphProvider* GEditorMaterialGraphProvider;

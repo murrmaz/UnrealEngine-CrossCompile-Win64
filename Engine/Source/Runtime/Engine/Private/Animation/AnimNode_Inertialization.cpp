@@ -360,8 +360,8 @@ void FAnimNode_Inertialization::CacheBones_AnyThread(const FAnimationCacheBonesC
 	BoneFilter.Init(FCompactPoseBoneIndex(INDEX_NONE), FilteredBones.Num());
 	for (int32 FilterBoneIdx = 0; FilterBoneIdx < FilteredBones.Num(); FilterBoneIdx++)
 	{
-		FilteredBones[FilterBoneIdx].Initialize(Context.AnimInstanceProxy->GetSkeleton());
-		BoneFilter[FilterBoneIdx] = FilteredBones[FilterBoneIdx].GetCompactPoseIndex(RequiredBones);
+		USkeleton::InitializeBoneReference(FilteredBones[FilterBoneIdx], Context.AnimInstanceProxy->GetSkeleton());
+		BoneFilter[FilterBoneIdx] = RequiredBones.GetCompactPoseIndexFromBoneReference(FilteredBones[FilterBoneIdx]);
 	}
 }
 

@@ -15,6 +15,7 @@
 #include "Engine/SkeletalMeshSocket.h"
 #include "Engine/SkeletalMeshLODSettings.h"
 #include "Engine/TextureStreamingTypes.h"
+#include "Engine/World.h"
 #include "MaterialDomain.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialInstance.h"
@@ -37,6 +38,8 @@
 #include "MuCO/CustomizableObjectInstanceUsage.h"
 #if WITH_EDITOR
 #include "Interfaces/ITargetPlatformManagerModule.h"
+#include "Rendering/SkeletalMeshModel.h"
+#include "SkeletalMeshBuildData.h"
 #endif
 #include "MuCO/CustomizableObjectInstanceAssetUserData.h"
 #include "MuCO/CustomizableObjectExternalAssetCollector.h"
@@ -52,6 +55,7 @@
 #include "Rendering/Texture2DResource.h"
 #include "RenderingThread.h"
 #include "SkeletalMergingLibrary.h"
+#include "SkeletalMeshEngineData.h"
 #include "MuCO/ICustomizableObjectEditorModule.h"
 #include "Widgets/Notifications/SNotificationList.h"
 #include "PhysicsEngine/AggregateGeom.h"
@@ -62,7 +66,7 @@
 #include "MuCO/SkeletonCompatibility.h"
 #include "Serialization/BulkData.h"
 
-#include "Rendering/SkeletalMeshModel.h"
+#include "Rendering/MorphTargetBuild.h"
 
 #include "MuR/AnimClass.h"
 #include "MuR/MutableMeshUVChannelInfo.h"
@@ -1476,7 +1480,7 @@ bool UCustomizableInstancePrivate::UpdateSkeletalMesh_PostBeginUpdate0(UCustomiz
 			UPhysicsAsset* PhysicsAssetResult = GetOrBuildMainPhysicsAsset(
 				UE::Mutable::Private::GetPassthroughObject(MutableSkeletalMesh.PhysicsAsset).Get(), MutableSkeletalMesh, bDisallowCollisionBetweenAssets);
 
-			SkeletalMesh->SetPhysicsAsset(PhysicsAssetResult);
+			SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetPhysicsAsset(PhysicsAssetResult);
 
 #if WITH_EDITORONLY_DATA
 			if (PhysicsAssetResult && PhysicsAssetResult->GetPackage() == GetTransientPackage())
@@ -2553,19 +2557,21 @@ void InitSkeletalMeshData(USkeletalMesh& SkeletalMesh, const UE::Mutable::Privat
 
 	SkeletalMesh.SetImportedBounds(MutableSkeletalMesh.Bounds);
 
+	FSkeletalMeshEngineData& EngineData = SkeletalMesh.GetPartial<FSkeletalMeshEngineData>();
+
 	// Post Process Anim Blueprint, resolved by SKO_CONVERT.
 	using FAnimClassPtr = UE::Mutable::Private::TManagedPtr<const UE::Mutable::Private::FAnimClass>;
 	check(MutableSkeletalMesh.PostProcessAnimClass.IsType<FAnimClassPtr>());
 
 	if (const FAnimClassPtr& PostProcessAnimClass = MutableSkeletalMesh.PostProcessAnimClass.Get<FAnimClassPtr>())
 	{
-		SkeletalMesh.SetPostProcessAnimBlueprint(UE::Mutable::Private::GetPassthroughObject(PostProcessAnimClass->PassthroughObject).Get());
+		EngineData.SetPostProcessAnimBlueprint(UE::Mutable::Private::GetPassthroughObject(PostProcessAnimClass->PassthroughObject).Get());
 	}
 
 	// Also without an anim class, as the overlay distance: it also limits the update (not the evaluation) of the component override.
-	SkeletalMesh.SetPostProcessAnimGraphLODThreshold(MutableSkeletalMesh.PostProcessAnimLODThreshold);
+	EngineData.SetPostProcessAnimGraphLODThreshold(MutableSkeletalMesh.PostProcessAnimLODThreshold);
 
-	SkeletalMesh.SetShadowPhysicsAsset(UE::Mutable::Private::GetPassthroughObject(MutableSkeletalMesh.ShadowPhysicsAsset).Get());
+	EngineData.SetShadowPhysicsAsset(UE::Mutable::Private::GetPassthroughObject(MutableSkeletalMesh.ShadowPhysicsAsset).Get());
 
 	const bool bEnableRayTracingFix = EnableRayTracingFix == 2 || (EnableRayTracingFix == 1 && !SkeletalMesh.NeverStream);
 	if (bEnableRayTracingFix)
@@ -2576,8 +2582,8 @@ void InitSkeletalMeshData(USkeletalMesh& SkeletalMesh, const UE::Mutable::Privat
 	SkeletalMesh.SetHasVertexColors(false);
 
 	// Set the default Physics Assets
-	SkeletalMesh.SetPhysicsAsset(UE::Mutable::Private::GetPassthroughObject(MutableSkeletalMesh.PhysicsAsset).Get());
-	SkeletalMesh.SetEnablePerPolyCollision(MutableSkeletalMesh.bEnablePerPolyCollision);
+	EngineData.SetPhysicsAsset(UE::Mutable::Private::GetPassthroughObject(MutableSkeletalMesh.PhysicsAsset).Get());
+	EngineData.SetEnablePerPolyCollision(MutableSkeletalMesh.bEnablePerPolyCollision);
 	
 	// Asset User Data
 	{
@@ -2787,7 +2793,7 @@ bool BuildSkeletonData(UCustomizableObject& CustomizableObject, UE::Mutable::Pri
 		return false;
 	}
 
-	SkeletalMesh.SetSkeleton(Skeleton);
+	SkeletalMesh.GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 
 	SkeletalMesh.SetRefSkeleton(Skeleton->GetReferenceSkeleton());
 	FReferenceSkeleton& ReferenceSkeleton = SkeletalMesh.GetRefSkeleton();
@@ -2855,7 +2861,7 @@ void BuildMeshSockets(USkeletalMesh& SkeletalMesh, const UE::Mutable::Private::F
 
 	const TArray<UE::Mutable::Private::FMeshSocket>& MutableSockets = MutableSkeletalMesh.InitialGenerationData.Sockets;
 
-	TArray<TObjectPtr<USkeletalMeshSocket>>& Sockets = SkeletalMesh.GetMeshOnlySocketList();
+	TArray<TObjectPtr<USkeletalMeshSocket>>& Sockets = SkeletalMesh.GetPartial<FSkeletalMeshEngineData>().GetMeshOnlySocketList();
 	Sockets.Reserve(MutableSockets.Num());
 
 	// Add Mutable mesh sockets.
@@ -2875,7 +2881,7 @@ void BuildMeshSockets(USkeletalMesh& SkeletalMesh, const UE::Mutable::Private::F
 	}
 
 #if !WITH_EDITOR
-	SkeletalMesh.RebuildSocketMap();
+	SkeletalMesh.GetPartial<FSkeletalMeshEngineData>().RebuildSocketMap();
 #endif // !WITH_EDITOR
 }
 
@@ -3041,7 +3047,7 @@ void BuildOrCopyMorphTargetsData(const TSharedRef<FUpdateContextPrivate>& Contex
 			const float ErrorTolerance = LODInfo ? LODInfo->MorphTargetPositionErrorTolerance : 20.0f;
 			LODResource.MorphTargetVertexInfoBuffers.InitMorphResourcesStreaming(
 				GMaxRHIShaderPlatform,
-				LODResource.RenderSections,
+				UE::MorphTargetBuild::GetVertexRanges(LODResource.RenderSections),
 				MorphsToInit,
 				LODResource.GetNumVertices(),
 				ErrorTolerance,
@@ -3225,7 +3231,7 @@ void BuildOrCopyClothingData(USkeletalMesh& SkeletalMesh, const UE::Mutable::Pri
 		}
 	}
 
-	SkeletalMesh.SetMeshClothingAssets(ClothingAssets);
+	SkeletalMesh.GetPartial<FSkeletalMeshEngineData>().SetMeshClothingAssets(ClothingAssets);
 	SkeletalMesh.SetHasActiveClothingAssets(!ClothingAssets.IsEmpty());
 }
 
@@ -3575,7 +3581,7 @@ bool UCustomizableObjectInstance::ApplyToSkeletalMeshComponent(const FName& Comp
 		const IAnimClassInterface* AnimInstanceClassInterface = IAnimClassInterface::GetFromClass(AnimInstanceClass.Get());
 		USkeleton* TargetSkeleton = AnimInstanceClassInterface ? AnimInstanceClassInterface->GetTargetSkeleton() : nullptr;
 
-		USkeleton* CurrentSkeleton = SkeletalMesh ? SkeletalMesh->GetSkeleton() : nullptr;
+		USkeleton* CurrentSkeleton = SkeletalMesh ? SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr;
 		if (CurrentSkeleton && TargetSkeleton && CurrentSkeleton != TargetSkeleton)
 		{
 			CurrentSkeleton->AddCompatibleSkeleton(TargetSkeleton);
@@ -3681,7 +3687,7 @@ bool UCustomizableObjectInstance::ApplyToSkeletalMeshComponent(const FName& Comp
 	// Physics asset: only with ReplacePhysicsAssets, then the generated mesh's (or none). Otherwise left alone.
 	if (PrivateData->HasCOInstanceFlags(ReplacePhysicsAssets) && Component.GetWorld())
 	{
-		UPhysicsAsset* PhysicsAsset = SkeletalMesh ? SkeletalMesh->GetPhysicsAsset() : nullptr;
+		UPhysicsAsset* PhysicsAsset = SkeletalMesh ? SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetPhysicsAsset() : nullptr;
 		if (PhysicsAsset != Component.GetPhysicsAsset())
 		{
 			Component.SetPhysicsAsset(PhysicsAsset, true);
@@ -4975,7 +4981,7 @@ void UCustomizableInstancePrivate::RegenerateImportedModels(const TSharedRef<FUp
 			continue;
 		}
 
-		for (UClothingAssetBase* ClothingAssetBase : SkeletalMesh->GetMeshClothingAssets())
+		for (UClothingAssetBase* ClothingAssetBase : SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetMeshClothingAssets())
 		{
 			if (!ClothingAssetBase)
 			{
@@ -5466,10 +5472,9 @@ void UCustomizableInstancePrivate::RegenerateImportedModels(const TSharedRef<FUp
 					[StrongMesh, LODIndex]()
 					{
 						USkeletalMesh* SkeletalMesh = StrongMesh.Get();
-						const FSkeletalMeshLODModel& LODModel = SkeletalMesh->GetImportedModel()->LODModels[LODIndex];
 
 						FMeshDescription MeshDescription;
-						LODModel.GetMeshDescription(SkeletalMesh, LODIndex, MeshDescription);
+						SkeletalMesh->GetPartial<FSkeletalMeshBuildData>().GetMeshDescriptionFromLODModel(LODIndex, MeshDescription);
 						SkeletalMesh->CreateMeshDescription(LODIndex, MoveTemp(MeshDescription));
 					}));
 			}

@@ -109,6 +109,9 @@ struct FMaterialModuleParams
 
 	// Returns the shading models of ShadingModels the target platform compiles, unlit for a node preview.
 	UE_API FMaterialShadingModelField GetPlatformShadingModels() const;
+
+	// Returns the shading models the Substrate conversion of the material gives a BSDF to.
+	UE_API FMaterialShadingModelField GetSubstrateShadingModels() const;
 };
 
 // The entry points of a material module, declared by the material graph builder.

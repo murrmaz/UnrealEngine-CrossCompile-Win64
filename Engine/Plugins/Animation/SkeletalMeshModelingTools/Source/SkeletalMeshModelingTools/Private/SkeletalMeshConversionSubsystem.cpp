@@ -15,6 +15,7 @@
 #include "Materials/MaterialInterface.h"
 #include "Misc/PackageName.h"
 #include "ReferenceSkeleton.h"
+#include "SkeletalMeshEngineData.h"
 #include "StaticMeshEditorData.h"
 #include "UObject/Package.h"
 #include "UObject/Stack.h"
@@ -312,7 +313,7 @@ FSkeletalMeshConversionResult USkeletalMeshConversionSubsystem::ConvertStaticMes
 			{
 				return {};
 			}
-			ExistingSkeleton = ExistingMesh->GetSkeleton();
+			ExistingSkeleton = ExistingMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 			if (!ExistingSkeleton)
 			{
 				RaiseError(ErrorCode::InvalidArgument, ExistingArgumentName, FString::Printf(TEXT("'%s' has no skeleton."), *GetDisplayPath(*ExistingMesh)));
@@ -347,7 +348,7 @@ FSkeletalMeshConversionResult USkeletalMeshConversionSubsystem::ConvertStaticMes
 		// skeleton, and when it merges in bones of the mesh the skeleton does not have. The const accessor leaves the
 		// preview mesh as it is.
 		const USkeletalMesh* PreviewMesh = static_cast<const USkeleton*>(ExistingSkeleton)->GetPreviewMesh();
-		bSetsPreviewMesh = !PreviewMesh || !ExistingSkeleton->IsCompatibleForEditor(PreviewMesh->GetSkeleton());
+		bSetsPreviewMesh = !PreviewMesh || !ExistingSkeleton->IsCompatibleForEditor(PreviewMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton());
 		const bool bEditsSkeleton = bSetsPreviewMesh || !HasMatchingBones(ExistingSkeleton->GetReferenceSkeleton(), *ExistingRefSkeleton);
 		if (!ValidateAsset(*ExistingSkeleton, ExistingArgumentName, bEditsSkeleton ? bForWrite : bForRead))
 		{
@@ -405,7 +406,7 @@ FSkeletalMeshConversionResult USkeletalMeshConversionSubsystem::ConvertStaticMes
 			}
 		}
 	}
-	if (!NewMesh || !NewMesh->GetSkeleton())
+	if (!NewMesh || !NewMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())
 	{
 		DeleteConvertedAssets(ObjectsAdded);
 		RaiseError(ErrorCode::OperationFailed, TEXT("StaticMesh"), FString::Printf(TEXT("Could not convert '%s'."), *GetDisplayPath(*StaticMesh)));
@@ -414,6 +415,6 @@ FSkeletalMeshConversionResult USkeletalMeshConversionSubsystem::ConvertStaticMes
 
 	FSkeletalMeshConversionResult Result;
 	Result.SkeletalMesh = NewMesh->GetPathName();
-	Result.Skeleton = NewMesh->GetSkeleton()->GetPathName();
+	Result.Skeleton = NewMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()->GetPathName();
 	return Result;
 }

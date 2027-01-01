@@ -33,6 +33,7 @@
 #include "Misc/NotNull.h"
 #include "Templates/Casts.h"
 #include "Templates/Function.h"
+#include "Templates/Tuple.h"
 #include "UObject/StrongObjectPtr.h"
 #include "UObject/UObjectGlobals.h"
 #include "UObject/WeakObjectPtr.h"
@@ -55,9 +56,10 @@
  * editor, a world that stops ticking, a debugger break or a long hitch, and goes on once play resumes. The player still
  * processes input on ticks paused from the editor, as paused input, so a press or release that lands on one reaches
  * only bindings that run when paused. Pausing the game itself (SetPause) does not stop a hold. It ends early only if
- * the world is destroyed or the player's subsystem shuts down. With EnhancedInput.ApplyForcedInputAtConsumeTime off
- * (not the default), Enhanced Input queues a held action's value on every engine frame, and a world that does not tick
- * drains that queue only once it ticks again.
+ * the world is destroyed or the player's subsystem shuts down. OnTickStart runs when each tick of the hold starts,
+ * before the player processes input, so the hold can restore input the game dropped since the tick before. With
+ * EnhancedInput.ApplyForcedInputAtConsumeTime off (not the default), Enhanced Input queues a held action's value on
+ * every engine frame, and a world that does not tick drains that queue only once it ticks again.
  *
  * Not in an anonymous namespace: UInputToolset needs to forward-declare it to track and cancel
  * pending watchers from Deinitialize.
@@ -66,6 +68,7 @@ class FDelayedHoldWatcher : public TSharedFromThis<FDelayedHoldWatcher>
 {
 public:
 	/**
+	 * OnTickStart runs at the start of each target world tick until the release.
 	 * OnSample runs at the end of each target world tick, given that world and whether the input was held on that tick,
 	 * and returns whether the game is still processing the input, which keeps a released hold sampling.
 	 * OnRelease stops the input. OnComplete completes the result once the ticks after the release have been sampled.
@@ -76,6 +79,7 @@ public:
 		double InDurationSeconds,
 		int32 InMinHeldTicks,
 		TNotNull<UWorld*> InTargetWorld,
+		TFunction<void()> InOnTickStart,
 		TFunction<bool(const UWorld&, bool)> InOnSample,
 		TFunction<void()> InOnRelease,
 		TFunction<void()> InOnComplete,
@@ -86,6 +90,7 @@ public:
 		Watcher->TargetWorld = InTargetWorld;
 		Watcher->DurationSeconds = InDurationSeconds;
 		Watcher->MinHeldTicks = InMinHeldTicks;
+		Watcher->OnTickStart = MoveTemp(InOnTickStart);
 		Watcher->OnSample = MoveTemp(InOnSample);
 		Watcher->OnRelease = MoveTemp(InOnRelease);
 		Watcher->OnComplete = MoveTemp(InOnComplete);
@@ -133,6 +138,10 @@ private:
 		if (World == TargetWorld.Get())
 		{
 			bHasSeenTickStart = true;
+			if (!bIsReleased && !bIsDone)
+			{
+				OnTickStart();
+			}
 		}
 	}
 
@@ -220,6 +229,7 @@ private:
 	 */
 	void ReleaseCallbacks()
 	{
+		OnTickStart = nullptr;
 		OnSample = nullptr;
 		OnRelease = nullptr;
 		OnComplete = nullptr;
@@ -243,6 +253,7 @@ private:
 	bool bHasSeenTickStart = false;
 	bool bIsReleased = false;
 	bool bIsDone = false;
+	TFunction<void()> OnTickStart;
 	TFunction<bool(const UWorld&, bool)> OnSample;
 	TFunction<void()> OnRelease;
 	TFunction<void()> OnComplete;
@@ -267,6 +278,26 @@ namespace
 	/** Per-entry lookups made while starting a hold. Kept on the stack for the usual few bindings. */
 	using FActionList = TArray<const UInputAction*, TInlineAllocator<4>>;
 	using FLegacyNameList = TArray<FName, TInlineAllocator<8>>;
+
+	/** A mapped key and its action. Enhanced Input ignores a mapping until its key's release by these two. */
+	using FMappedAction = TPair<FKey, TWeakObjectPtr<const UInputAction>>;
+
+	/** A key a hold pressed, with what it takes to keep it held when the player's keys are flushed. */
+	struct FHeldKey
+	{
+		FKey Key;
+		/** The 2D key that mirrors a stick axis, e.g. Gamepad_Left2D for Gamepad_LeftX. Invalid for other keys. */
+		FKey PairedAxisKey;
+		float Value = 0.0f;
+		/** The Enhanced Input actions the two keys drove when the current tick started, each with the key that drove it. */
+		TArray<FMappedAction> DrivenActions;
+
+		/** Whether Mapping maps an action to one of the two keys. */
+		bool IsMappedBy(const FEnhancedActionKeyMapping& Mapping) const
+		{
+			return Mapping.Action && Mapping.Key.IsValid() && (Mapping.Key == Key || Mapping.Key == PairedAxisKey);
+		}
+	};
 
 	/**
 	 * Finds the local player to dispatch to: prefers a live PIE world, falls back to Game, skips
@@ -484,6 +515,91 @@ namespace
 		{
 			OutIgnoredActions->RemoveAll(
 				[&NotIgnoredActions](const UInputAction* Action) { return NotIgnoredActions.Contains(Action); });
+		}
+	}
+
+	/**
+	 * Whether a flush of the player's keys marked Key up and nothing pressed it since. A flush leaves a press the player
+	 * has not processed yet queued, so that one still brings the key down.
+	 */
+	bool IsKeyFlushed(const UPlayerInput& Input, const FKey& Key)
+	{
+		const FKeyState* KeyState = Input.GetKeyState(Key);
+		return KeyState && KeyState->bWasJustFlushed && !KeyState->bDown && KeyState->EventAccumulator[IE_Pressed].IsEmpty();
+	}
+
+	/** Updates the actions HeldKey drives: those mapped to it, without those Enhanced Input ignores until its release. */
+	void UpdateDrivenActions(const UEnhancedPlayerInput& Input, FHeldKey& HeldKey)
+	{
+		HeldKey.DrivenActions.Reset();
+		for (const FEnhancedActionKeyMapping& Mapping : Input.GetEnhancedActionMappingsView())
+		{
+			if (HeldKey.IsMappedBy(Mapping) && !Input.IsKeyIgnored(Mapping.Key, Mapping.Action.Get()))
+			{
+				HeldKey.DrivenActions.Emplace(Mapping.Key, Mapping.Action.Get());
+			}
+		}
+	}
+
+	/**
+	 * Keeps HeldKey held through a flush of the player's keys, which marks every key up, e.g. when the game viewport loses
+	 * focus or a menu opens. Runs when a tick starts, before the player processes input. A key held on a keyboard comes
+	 * back with its next repeat, as a new press. Here that press would come on every tick for a key whose handler
+	 * flushes, e.g. to open a menu, so the flush is undone for the key instead: the game sees one press and one release.
+	 * As on a keyboard, the time the key has been down (GetInputKeyTimeDown) starts again at the flush. Known limit: input
+	 * that PhysicsAsyncInput evaluates on the physics thread gets the flush's release, and no new press after it.
+	 */
+	void KeepKeyHeld(const APlayerController& PC, UPlayerInput& Input, FHeldKey& HeldKey)
+	{
+		UEnhancedPlayerInput* EnhancedInput = Cast<UEnhancedPlayerInput>(&Input);
+		if (!IsKeyFlushed(Input, HeldKey.Key))
+		{
+			if (EnhancedInput)
+			{
+				UpdateDrivenActions(*EnhancedInput, HeldKey);
+			}
+			return;
+		}
+
+		// Take back the release the flush queued for the key, and for the paired axis key that mirrors it. One the game sent
+		// itself just before the flush, e.g. with FlushPressedActionBindingKeys, goes too, since a key held on a keyboard
+		// comes back after a flush whatever released it.
+		for (const FKey& Key : { HeldKey.Key, HeldKey.PairedAxisKey })
+		{
+			FKeyState* FlushedState = Input.GetKeyState(Key);
+			if (FlushedState && !FlushedState->EventAccumulator[IE_Released].IsEmpty())
+			{
+				FlushedState->EventAccumulator[IE_Released].Reset();
+				FlushedState->bDown = true;
+				FlushedState->bDownPrevious = true;
+				FlushedState->bWasJustFlushed = false;
+			}
+		}
+		// An axis adds up its samples, and the flush leaves one the player has not processed yet, e.g. from a gamepad.
+		if (FKeyState* KeyState = Input.GetKeyState(HeldKey.Key))
+		{
+			KeyState->RawValueAccumulator.X = 0.0;
+		}
+		// Gives the key its value again. After a flush during a tick, whose release the game has seen, it also presses the
+		// key: a digital one through Input.AutoReconcilePressedEventsOnFirstRepeat, on by default, which unlike a press
+		// sent from here never makes a double click. With that off the key stays up, as one held on a keyboard does. A
+		// repeat also runs the game's repeat bindings, as the repeats of a key held on a keyboard do.
+		InjectLegacyKeyEvent(PC, Input, HeldKey.Key, IE_Repeat, HeldKey.Value);
+
+		// The flush also ended Enhanced Input's wait for the key's release in contexts added while it was down, e.g. a
+		// menu's, where the key that opened it closes it. Only Boolean actions wait. A context added since the last tick
+		// with bIgnoreAllPressedKeysUntilRelease off waits too, since Enhanced Input does not keep that option. An action
+		// the key drove already goes on, also when such a context maps it to the same key with other triggers.
+		if (EnhancedInput)
+		{
+			for (const FEnhancedActionKeyMapping& Mapping : EnhancedInput->GetEnhancedActionMappingsView())
+			{
+				if (HeldKey.IsMappedBy(Mapping) && Mapping.Action->ValueType == EInputActionValueType::Boolean
+					&& !HeldKey.DrivenActions.Contains(FMappedAction(Mapping.Key, Mapping.Action.Get())))
+				{
+					EnhancedInput->AddIgnoredKey(Mapping.Key, Mapping.Action.Get());
+				}
+			}
 		}
 	}
 
@@ -1370,8 +1486,10 @@ UInputToolsetApplyInputResult* UInputToolset::StartHold(const TArray<FInputTools
 	TArray<UInputTrigger*> Triggers;
 	TArray<TWeakObjectPtr<const UInputAction>> WeakActions;
 	TArray<FKey> Keys;
+	TArray<FHeldKey> PressedKeys;
 	WeakActions.Reserve(Entries.Num());
 	Keys.Reserve(Entries.Num());
+	PressedKeys.Reserve(Entries.Num());
 	for (const FInputToolsetEntry& Entry : Entries)
 	{
 		if (Entry.Action)
@@ -1381,8 +1499,21 @@ UInputToolsetApplyInputResult* UInputToolset::StartHold(const TArray<FInputTools
 		}
 		else
 		{
-			InjectLegacyKeyEvent(*PC, *Input, Entry.Key, IE_Pressed, Entry.Value.X);
+			const float KeyValue = static_cast<float>(Entry.Value.X);
+			InjectLegacyKeyEvent(*PC, *Input, Entry.Key, IE_Pressed, KeyValue);
 			Keys.Add(Entry.Key);
+			// A mouse axis or a pinch reads 0 on the tick after its sample, so it does not stay held.
+			if (!Entry.Key.ShouldUpdateAxisWithoutSamples() && !Entry.Key.ShouldZeroAxisWithoutSamples())
+			{
+				FHeldKey& PressedKey = PressedKeys.AddDefaulted_GetRef();
+				PressedKey.Key = Entry.Key;
+				PressedKey.PairedAxisKey = Entry.Key.GetPairedAxisKey();
+				PressedKey.Value = KeyValue;
+				if (EnhancedInput)
+				{
+					UpdateDrivenActions(*EnhancedInput, PressedKey);
+				}
+			}
 		}
 	}
 	TArray<TObjectKey<UInputAction>> ActionKeys;
@@ -1431,6 +1562,18 @@ UInputToolsetApplyInputResult* UInputToolset::StartHold(const TArray<FInputTools
 	const int32 MinHeldTicks = bActionsConsumedNextTick ? 2 : 1;
 
 	TWeakPtr<FDelayedHoldWatcher> Watcher = FDelayedHoldWatcher::Start(Result, DurationSeconds, MinHeldTicks, TargetWorld,
+		[WeakPC, WeakInput, PressedKeys = MoveTemp(PressedKeys)]() mutable
+		{
+			APlayerController* Controller = WeakPC.Get();
+			UPlayerInput* PlayerInput = WeakInput.Get();
+			if (Controller && PlayerInput)
+			{
+				for (FHeldKey& PressedKey : PressedKeys)
+				{
+					KeepKeyHeld(*Controller, *PlayerInput, PressedKey);
+				}
+			}
+		},
 		[Report, EntryKeys = MoveTemp(EntryKeys), EntryActions = MoveTemp(EntryActions), WeakEnhancedInput, Counter](
 			const UWorld& World, bool bIsHeld)
 		{
@@ -1500,7 +1643,11 @@ UInputToolsetApplyInputResult* UInputToolset::StartHold(const TArray<FInputTools
 				{
 					for (const FKey& Key : Keys)
 					{
-						InjectLegacyKeyEvent(*Controller, *PlayerInput, Key, IE_Released, 0.0f);
+						// A flush, e.g. by the handler of a tap, already released the key.
+						if (!IsKeyFlushed(*PlayerInput, Key))
+						{
+							InjectLegacyKeyEvent(*Controller, *PlayerInput, Key, IE_Released, 0.0f);
+						}
 					}
 				}
 			}

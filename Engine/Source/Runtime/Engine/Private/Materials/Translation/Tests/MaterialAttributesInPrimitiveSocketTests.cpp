@@ -39,11 +39,12 @@
 #include "Materials/MaterialExpressionSetMaterialAttributes.h"
 #include "Materials/MaterialExpressionStaticSwitch.h"
 #include "Materials/MaterialExpressionSubstrate.h"
-#include "Materials/MaterialExpressionSubstrateEngineTypes.h"
 #include "Materials/MaterialExpressionSubtract.h"
 #include "Materials/MaterialExpressionTextureCoordinate.h"
 #include "Materials/MaterialExpressionVertexInterpolator.h"
 #include "Materials/MaterialFunction.h"
+#include "Materials/MaterialFunctionInstance.h"
+#include "Materials/MaterialFunctionInterfaceEditorFunctions.h"
 #include "Materials/Translation/MaterialTranslator.h"
 #include "RHIShaderPlatform.h"
 #include "StaticParameterSet.h"
@@ -295,11 +296,11 @@ namespace MaterialAttributesInPrimitiveSocketTests
 			Output->A.Connect(0, Input);
 		}
 
-		Function->UpdateFromFunctionResource();
+		Function->GetPartial<FMaterialFunctionInterfaceEditorFunctions>().UpdateFromFunctionResource();
 		return Function;
 	}
 
-	static UMaterialExpressionMaterialFunctionCall* AddCall(UMaterial& Material, UMaterialFunction& Function, UMaterialExpression* Argument)
+	static UMaterialExpressionMaterialFunctionCall* AddCall(UMaterial& Material, UMaterialFunctionInterface& Function, UMaterialExpression* Argument)
 	{
 		UMaterialExpressionMaterialFunctionCall* Call = AddExpression<UMaterialExpressionMaterialFunctionCall>(Material);
 		Call->SetMaterialFunction(&Function);
@@ -794,7 +795,7 @@ bool FMaterialAttributesInPrimitiveSocketNestedFunctionTest::RunTest(const FStri
 	Output->OutputName = TEXT("Out");
 	Output->A.Connect(0, InnerCall);
 	Output->ConditionallyGenerateId(true);
-	Outer->UpdateFromFunctionResource();
+	Outer->GetPartial<FMaterialFunctionInterfaceEditorFunctions>().UpdateFromFunctionResource();
 
 	TestReadAttributesLikeLegacy(*this, [&Outer](UMaterial& Material) -> UMaterialExpression*
 	{
@@ -803,6 +804,43 @@ bool FMaterialAttributesInPrimitiveSocketNestedFunctionTest::RunTest(const FStri
 		Material.GetEditorOnlyData()->Specular.Connect(0, AddCall(Material, *Outer, Make));
 		return nullptr;
 	}, { MP_BaseColor, MP_Specular });
+	return !HasAnyErrors();
+}
+
+// A call to an instance of a function links its inputs into, and compiles, the function at the root of the instance's parents.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMaterialAttributesInPrimitiveSocketFunctionInstanceTest,
+	"System.Engine.Materials.Translation.MaterialAttributesInPrimitiveSocket.FunctionInstance",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FMaterialAttributesInPrimitiveSocketFunctionInstanceTest::RunTest(const FString& Parameters)
+{
+	using namespace MaterialAttributesInPrimitiveSocketTests;
+
+	TStrongObjectPtr<UMaterialFunction> Function = CreateFunction(FunctionInput_Vector3, true);
+	TStrongObjectPtr<UMaterialFunctionInstance> Parent(NewObject<UMaterialFunctionInstance>(GetTransientPackage(), NAME_None, RF_Transient));
+	Parent->SetParent(Function.Get());
+	TStrongObjectPtr<UMaterialFunctionInstance> Instance(NewObject<UMaterialFunctionInstance>(GetTransientPackage(), NAME_None, RF_Transient));
+	Instance->SetParent(Parent.Get());
+
+	const auto BuildGraph = [&Instance](UMaterial& Material) -> UMaterialExpression*
+	{
+		Material.GetEditorOnlyData()->BaseColor.Connect(0, AddCall(Material, *Instance, AddSignatureMake(Material)));
+		return nullptr;
+	};
+	TestReadAttributesLikeLegacy(*this, BuildGraph, { MP_BaseColor });
+
+	// An instance that lost its parent has no inputs and outputs. Translating refreshes the call, which disconnects BaseColor, so the
+	// attribute's default is used.
+	TStrongObjectPtr<UMaterialExpressionMaterialFunctionCall> Call;
+	TestReadAttributes(*this, ETranslator::Legacy, [&Call, &Instance, &Parent](UMaterial& Material) -> UMaterialExpression*
+	{
+		Instance->Parent = Parent.Get();
+		Call.Reset(AddCall(Material, *Instance, AddSignatureMake(Material)));
+		Material.GetEditorOnlyData()->BaseColor.Connect(0, Call.Get());
+		Instance->Parent = nullptr;
+		return nullptr;
+	}, {});
+	TestEqual(TEXT("The number of inputs of a call to an instance without a parent"), Call->FunctionInputs.Num(), 0);
+	TestEqual(TEXT("The number of outputs of a call to an instance without a parent"), Call->FunctionOutputs.Num(), 0);
 	return !HasAnyErrors();
 }
 

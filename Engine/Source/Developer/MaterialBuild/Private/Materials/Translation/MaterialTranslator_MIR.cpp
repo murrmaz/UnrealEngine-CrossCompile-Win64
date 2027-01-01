@@ -22,6 +22,7 @@
 #include "MaterialCachedData.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialFunctionInterface.h"
+#include "Materials/MaterialFunctionInterfaceEditorFunctions.h"
 #include "Materials/MaterialAggregate.h"
 #include "Materials/MaterialAttributeDefinitions.h"
 #include "Materials/MaterialAttributesAggregate.h"
@@ -689,7 +690,7 @@ static void EmitMaterialAttributesCustomOutputs(Private::FTranslation& T, MIR::F
 	TArray<UClass*, TInlineAllocator<8>> SeenClasses;
 	for (int32 First = 0; First < CustomAttribs.Num(); ++First)
 	{
-		UClass* GroupClass = CustomAttribs[First].CustomOutputExpressionStaticClass;
+		UClass* GroupClass = CustomAttribs[First].GetExpressionClass();
 		if (!GroupClass || SeenClasses.Contains(GroupClass))
 		{
 			continue;
@@ -702,7 +703,7 @@ static void EmitMaterialAttributesCustomOutputs(Private::FTranslation& T, MIR::F
 		bool bAnyConnected = false;
 		for (int32 i = First; i < CustomAttribs.Num(); ++i)
 		{
-			if (CustomAttribs[i].CustomOutputExpressionStaticClass != GroupClass)
+			if (CustomAttribs[i].GetExpressionClass() != GroupClass)
 			{
 				continue;
 			}
@@ -1288,6 +1289,17 @@ static void FinishSetupMaterialCompilationOutput(Private::FTranslation& T, const
 	CompilationOutput.bUsesDisplacement 	 |= DoesPlatformSupportNanite(T.Params.ShaderPlatform) && T.Params.MaterialInterface->IsTessellationEnabled() && bDisplacementConnected;
 	CompilationOutput.bModifiesMeshPosition  |= CompilationOutput.bUsesPixelDepthOffset || CompilationOutput.bUsesWorldPositionOffset || CompilationOutput.bUsesDisplacement;
 
+	// Custom outputs that the renderer must know about, whether a node or the material attributes set them.
+	for (const FMaterialCustomOutputGroup& Group : MaterialTranslation::GetCustomOutputGroups(*T.Module))
+	{
+		if (Group.NumEmittedOutputs > 0)
+		{
+			CompilationOutput.bModifiesMeshPosition        |= Group.Name == TEXTVIEW("FirstPersonOutput");
+			CompilationOutput.bUsesTemporalResponsiveness  |= Group.Name == TEXTVIEW("TemporalResponsivenessOutput");
+			CompilationOutput.bUsesMotionVectorWorldOffset |= Group.Name == TEXTVIEW("MotionVectorWorldOffsetOutput");
+		}
+	}
+
 	// A material is atlas-compatible if it doesn't sample vertex position, scene depth, scene textures, or manipulate UVs, OR if the artist forced compatibility.
 	UMaterial const* const BaseMaterial = T.Params.MaterialInterface->GetMaterial();
 	const bool bForceAtlasCompatible = BaseMaterial && BaseMaterial->bForceCompatibleWithLightFunctionAtlas;
@@ -1822,7 +1834,7 @@ void Private::UpdateMaterialLayerFunctions(const FMaterialModuleParams& Params)
 	checkf(IsInGameThread(), TEXT("The layer functions of %s would be brought up to date off the game thread."), *Params.MaterialInterface->GetPathName());
 	for (UMaterialFunctionInterface* Function : Functions)
 	{
-		Function->UpdateFromFunctionResource();
+		Function->GetPartial<FMaterialFunctionInterfaceEditorFunctions>().UpdateFromFunctionResource();
 	}
 }
 

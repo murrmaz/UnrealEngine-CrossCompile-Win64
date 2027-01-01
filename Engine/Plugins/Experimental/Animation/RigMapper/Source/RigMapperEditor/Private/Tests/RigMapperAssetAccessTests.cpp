@@ -38,6 +38,7 @@
 #include "RigMapperGraph/RigMapperGraphEditService.h"
 #include "RigMapperGraphScriptTypes.h"
 #include "RigMapperGraphService.h"
+#include "SkeletalMeshEngineData.h"
 #include "UObject/ObjectRedirector.h"
 #include "UObject/Package.h"
 #include "UObject/SavePackage.h"
@@ -308,7 +309,7 @@ namespace UE::RigMapper::EditorGraph::Tests::AssetAccess
 			Package,
 			*FPackageName::GetLongPackageAssetName(InPackageName),
 			RF_Public | RF_Standalone);
-		Mesh->SetDefaultAnimatingRig(TSoftObjectPtr<UObject>(InDefaultRig));
+		Mesh->GetPartial<FSkeletalMeshEngineData>().SetDefaultAnimatingRig(TSoftObjectPtr<UObject>(InDefaultRig));
 		return Mesh;
 	}
 
@@ -1152,7 +1153,7 @@ namespace UE::RigMapper::EditorGraph::Tests::AssetAccess
 			Package,
 			*FPackageName::GetLongPackageAssetName(InPackageName),
 			RF_Public | RF_Standalone);
-		Sequence->SetSkeleton(InMesh.GetSkeleton());
+		Sequence->SetSkeleton(InMesh.GetPartial<FSkeletalMeshEngineData>().GetSkeleton());
 		Sequence->SetPreviewMesh(&InMesh);
 		URigMapperEditorSubsystem::SetAnimSequenceRate(Sequence, FFrameRate(30, 1), false);
 		Package->SetDirtyFlag(false);
@@ -1176,7 +1177,7 @@ bool FRigMapperAssetAccessEditorEntryPointsTest::RunTest(const FString& Paramete
 	}
 	// A real skeleton: a sequence created with a boneless one would assert in async compression.
 	USkeletalMesh* Mesh = LoadObject<USkeletalMesh>(nullptr, SkeletalCubePath);
-	if (!Mesh || !Mesh->GetSkeleton())
+	if (!Mesh || !Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())
 	{
 		AddError(TEXT("The engine skeletal cube with a skeleton is required."));
 		return false;

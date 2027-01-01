@@ -10,6 +10,7 @@
 
 class FMeshMergeDataTracker;
 class FMaterialUpdateContext;
+struct FMaterialProxySettings;
 struct FMeshLODKey;
 
 typedef TPair<uint32, uint32> MaterialRemapPair;

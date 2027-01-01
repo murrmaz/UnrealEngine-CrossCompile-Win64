@@ -144,9 +144,8 @@ namespace EpicGames.UHT.Parsers
 				}
 			}
 
-			// In a target without the editor an editor partial isn't compiled, and its owner class and the types it uses may be in
-			// modules the target doesn't have, so it isn't added: nothing resolves, validates or generates code for it
-			if (!partial.DefineScope.HasAnyFlags(UhtDefineScope.Editor) || (topScope.Session.TargetSettings?.WithEditor ?? true))
+			// The owner class of a partial that isn't compiled may also be in a module the target doesn't have
+			if (topScope.Session.IsScopeCompiled(partial.DefineScope))
 			{
 				partial.Outer?.AddChild(partial);
 			}

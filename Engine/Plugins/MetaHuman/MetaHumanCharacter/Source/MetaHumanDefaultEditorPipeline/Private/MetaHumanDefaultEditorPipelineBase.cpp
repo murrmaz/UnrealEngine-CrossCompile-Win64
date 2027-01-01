@@ -59,6 +59,7 @@
 #include "MetaHumanSDKEditor.h"
 #include "Misc/ScopedSlowTask.h"
 #include "Misc/UObjectToken.h"
+#include "SkeletalMeshEngineData.h"
 #include "Engine/Texture2D.h"
 #include "PackageTools.h"
 #include "Internationalization/Regex.h"
@@ -513,8 +514,8 @@ void UMetaHumanDefaultEditorPipelineBase::BuildCollection(const FBuildCollection
 				TNotNull<USkeleton*> GeneratedFaceSkeleton = GenerateSkeleton(GeneratedAssets, FaceSkeleton.LoadSynchronous(), TEXT("Face"), Params.OuterForGeneratedAssets);
 				TNotNull<USkeleton*> GeneratedBodySkeleton = GenerateSkeleton(GeneratedAssets, BodySkeleton.LoadSynchronous(), TEXT("Body"), Params.OuterForGeneratedAssets);
 
-				GeneratedAssets.FaceMesh->SetSkeleton(GeneratedFaceSkeleton);
-				GeneratedAssets.BodyMesh->SetSkeleton(GeneratedBodySkeleton);
+				GeneratedAssets.FaceMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(GeneratedFaceSkeleton);
+				GeneratedAssets.BodyMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(GeneratedBodySkeleton);
 
 				// Set the MH asset version to the assets that will be exported as is
 				FMetaHumanCharacterEditorBuild::SetMetaHumanVersionMetadata(GeneratedAssets.FaceMesh);
@@ -831,7 +832,7 @@ void UMetaHumanDefaultEditorPipelineBase::BuildCollection(const FBuildCollection
 				// Set the post process anim blueprint
 				if (IsValid(BodyProperties.PostProcessAnimBp.Get()))
 				{
-					GeneratedAssets.BodyMesh->SetPostProcessAnimBlueprint(BodyProperties.PostProcessAnimBp.Get());
+					GeneratedAssets.BodyMesh->GetPartial<FSkeletalMeshEngineData>().SetPostProcessAnimBlueprint(BodyProperties.PostProcessAnimBp.Get());
 				}
 
 				if (BodyProperties.bUnpackRigLogic)
@@ -1538,7 +1539,7 @@ bool UMetaHumanDefaultEditorPipelineBase::ProcessGroomAndClothSlots(
 							.bTransferSkinWeights = Pair.Value.bTransferSkinWeights,
 							.bGenerateLOD0Only = !Pair.Value.bTransferSkinWeights,
 							.bStripSimMesh = Pair.Value.bStripSimMesh,
-							.SkeletonForOutputMesh = Pair.Value.BodyMesh->GetSkeleton()
+							.SkeletonForOutputMesh = Pair.Value.BodyMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()
 						});
 				}
 			}

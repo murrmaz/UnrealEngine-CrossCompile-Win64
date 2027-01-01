@@ -26,6 +26,7 @@
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Kismet2/CompilerResultsLog.h"
 #include "Kismet2/KismetEditorUtilities.h"
+#include "SkeletalMeshEngineData.h"
 #include "UAFLayerStackFactory.h"
 #include "UncookedOnlyUtils.h"
 #include "Variables/K2Node_AnimNextComponentSetVariable.h"
@@ -566,7 +567,7 @@ TEST_CLASS(FUAFVariablesTests, "Animation.UAF.Coverage.Variables")
 	{
 		USkeletalMesh* Mesh = LoadTestSkeletalMesh();
 		ASSERT_THAT(IsNotNull(Mesh));
-		UAnimSequence* Sequence = MakeTestSequence(Mesh->GetSkeleton());
+		UAnimSequence* Sequence = MakeTestSequence(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton());
 
 		Provider = Track(CreateSharedVariables(TEXT("SV_CovBinding")));
 		ASSERT_THAT(IsNotNull(AddFloat(Provider, TEXT("CurveVar"), TEXT("0.75"), EUAFVariableScope::Internal)));

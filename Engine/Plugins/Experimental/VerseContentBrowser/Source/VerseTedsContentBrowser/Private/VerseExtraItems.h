@@ -18,6 +18,7 @@
 #include "Elements/Interfaces/TypedElementDataStorageFactory.h"
 #include "Internationalization/Text.h"
 #include "Misc/Crc.h"
+#include "Misc/Optional.h"
 #include "Tasks/Task.h"
 #include "Templates/Function.h"
 #include "Templates/SharedPointer.h"
@@ -162,6 +163,13 @@ namespace VerseContentBrowser
 
 		/** Returns the extra items at VersePath: an asset and a virtual module can share one. Calls Build */
 		TArray<UE::Editor::DataStorage::RowHandle> FindItemsByVersePath(FStringView VersePath);
+
+		/**
+		 * Returns true when a Verse definition links to the asset of AssetData, or waits to link to it, so its edit changes the Verse program.
+		 * Also returns true when the asset has no TEDS row yet, before Build, or while the rows of a Verse build change, as the link is then
+		 * unknown
+		 */
+		bool MayHaveVerseDefinition(const FAssetData& AssetData) const;
 
 		/**
 		 * Returns true while the items of the listed assets are made, over several frames after the editor start, a plugin mount or a new
@@ -319,6 +327,9 @@ namespace VerseContentBrowser
 		/** Returns the assets of the links to Verse definitions which are not resolved yet */
 		TSet<FSoftObjectPath> FindPendingAssetPaths() const;
 
+		/** Returns true when a link to a Verse definition which is not resolved yet names the asset at AssetPath */
+		bool IsLinkPending(const FSoftObjectPath& AssetPath) const;
+
 		/** HasAssetForItem with PendingAssetPaths from FindPendingAssetPaths */
 		bool HasAssetForItem(FStringView PackagePath, FStringView VersePath, const TSet<FSoftObjectPath>& PendingAssetPaths) const;
 
@@ -374,6 +385,9 @@ namespace VerseContentBrowser
 
 		/** True if a Verse row changed in the current update of the data storage */
 		bool bHaveVerseRowsChanged = false;
+
+		/** True from a Verse build which removed the module of a key of ItemsByLocationKey until the next update of the virtual modules */
+		bool bHasLostLocations = false;
 
 		/** True if Build took the test mount points of SetVerseMountsForTesting, which the plugins do not change */
 		bool bUsesTestMounts = false;

@@ -134,7 +134,7 @@ void FAnimNode_LayeredBoneBlend::UpdateCachedBoneData(const FBoneContainer& Requ
 		{
 			for (const FBoneReference& LinkedBone : InMetaData.LinkedBones)
 			{
-				FCompactPoseBoneIndex CompactPoseIndex = LinkedBone.GetCompactPoseIndex(RequiredBones);
+				FCompactPoseBoneIndex CompactPoseIndex = RequiredBones.GetCompactPoseIndexFromBoneReference(LinkedBone);
 				if (CompactPoseIndex != INDEX_NONE)
 				{
 					if (DesiredBoneBlendWeights[CompactPoseIndex.GetInt()].BlendWeight > 0.f)

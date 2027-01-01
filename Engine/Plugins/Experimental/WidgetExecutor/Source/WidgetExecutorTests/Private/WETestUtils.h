@@ -166,6 +166,69 @@ namespace UE::WidgetExecutorTests
 		return Window;
 	}
 
+	/**
+	 * True, after saying why, when the test cannot open a modal window: Slate's renderer is not ready, or one is open already.
+	 */
+	inline bool SkipWithoutModalWindow(FAutomationTestBase& TestRunner)
+	{
+		const FSlateApplication& SlateApp = FSlateApplication::Get();
+		if (!SlateApp.CanAddModalWindow() || SlateApp.GetActiveModalWindow().IsValid())
+		{
+			TestRunner.AddInfo(TEXT("Skipped: needs to open a modal window, with none open and Slate able to display one."));
+			return true;
+		}
+		return false;
+	}
+
+	/**
+	 * Opens a modal window holding Content in front of every other window. It is opened as a slow task's window, which
+	 * returns at once and leaves the game thread running instead of blocking in the modal loop; Slate keeps it hidden.
+	 */
+	inline TSharedRef<SWindow> OpenModalTestWindow(const TSharedRef<SWidget>& Content)
+	{
+		const TSharedRef<SWindow> Window = SNew(SWindow)
+			.Title(FText::FromString(TEXT("WidgetExecutor Modal Test Window")))
+			.ClientSize(FVector2f(200.f, 100.f))
+			.SupportsMaximize(false)
+			.SupportsMinimize(false)
+			[
+				Content
+			];
+
+		FSlateApplication::Get().AddModalWindow(Window, nullptr, /*bSlowTaskWindow*/ true);
+		return Window;
+	}
+
+	/**
+	 * True when no OS decides which window is in front (-RenderOffScreen, -nullrhi), so ActivateWindow takes effect at once.
+	 * On a desktop it depends on the platform, and on the application in front.
+	 */
+	inline bool AreWindowsWithoutOS()
+	{
+		return FSlateApplication::Get().IsRenderingOffScreen() || !FApp::CanEverRender();
+	}
+
+	/** True, after saying why, when an OS decides which window is in front: tests of the window order then return early. */
+	inline bool SkipWithOSWindows(FAutomationTestBase& TestRunner)
+	{
+		if (!AreWindowsWithoutOS())
+		{
+			TestRunner.AddInfo(TEXT("Skipped: the OS decides which window is in front. Runs with -RenderOffScreen."));
+			return true;
+		}
+		return false;
+	}
+
+	/** Runs ActivateWindow on Widget, and ticks Slate for the activation an OS may answer with. */
+	inline bool ActivateWindowOf(const TSharedPtr<SWidget>& Widget)
+	{
+		FWidgetExecutorRefRequest Request;
+		Request.Ref = RefOf(Widget);
+		const bool bActivated = Executor().ActivateWindow(Request).bSuccess;
+		FSlateApplication::Get().Tick();
+		return bActivated;
+	}
+
 	/** A Slate user index nothing uses, for the refusals that name a missing user. */
 	inline int32 FindUnusedSlateUserIndex()
 	{

@@ -43,11 +43,13 @@ void FPackedSpanLayout::Pack(const FSpanSnapshot& Snapshot, const FTracingNetMod
 	Header.Status = Snapshot.Status;
 	Header.TimeFlags = Snapshot.TimeFlags;
 	Header.PackedFlags = PackedFlags;
+#if WITH_EDITOR
 	if (NetMode)
 	{
 		Header.NetModeLen = static_cast<uint8>(FMath::Clamp(NetMode->Len, 0, static_cast<int32>(UE_ARRAY_COUNT(Header.NetMode))));
 		FMemory::Memcpy(Header.NetMode, NetMode->Text, Header.NetModeLen);
 	}
+#endif
 
 	// The bounds only keep a malformed snapshot from writing past the entry.
 	const int32 NumAttributes = FMath::Min(Snapshot.Attributes.Num(), MaxAttributes);

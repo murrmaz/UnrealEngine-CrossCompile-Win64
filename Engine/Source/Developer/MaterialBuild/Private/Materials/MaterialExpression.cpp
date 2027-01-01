@@ -7,6 +7,7 @@
 
 #include "Materials/MaterialExpression.h"
 
+#include "Algo/Compare.h"
 #include "MaterialShared.h"
 #include "Materials/IMaterialBuildHost.h"
 #include "Materials/Material.h"
@@ -1000,6 +1001,15 @@ void UE::Materials::SendPostEditChangeProperty(UObject* Object, const FName& Nam
 bool UE::Materials::IsSameExpressionOutput(const FExpressionOutput& A, const FExpressionOutput& B)
 {
 	return A.OutputName.IsEqual(B.OutputName, ENameCase::CaseSensitive) && A.Mask == B.Mask && A.MaskR == B.MaskR && A.MaskG == B.MaskG && A.MaskB == B.MaskB && A.MaskA == B.MaskA;
+}
+
+void UE::Materials::SetExpressionOutputs(TArray<FExpressionOutput>& Outputs, TConstArrayView<FExpressionOutput> NewOutputs)
+{
+	if (!Algo::Compare(Outputs, NewOutputs, &UE::Materials::IsSameExpressionOutput))
+	{
+		Outputs.Reset(NewOutputs.Num());
+		Outputs.Append(NewOutputs);
+	}
 }
 
 EMaterialValueType UE::Materials::GetRealInputValueType(const FExpressionInput& Input)

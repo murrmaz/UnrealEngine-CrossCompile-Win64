@@ -9,7 +9,7 @@ public class TextureBuild : ModuleRules
 	{
 		PrivateIncludePathModuleNames.AddRange(new string[]
 		{
-			"Engine",
+			"RenderAssets", // Engine/TextureDefines.h
 		});
 
 		PrivateDependencyModuleNames.AddRange(new string[]

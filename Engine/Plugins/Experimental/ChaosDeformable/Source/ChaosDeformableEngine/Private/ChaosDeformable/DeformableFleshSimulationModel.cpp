@@ -4,6 +4,7 @@
 #include "ChaosDeformable/DeformableFleshSimulationModel.h"
 #include "ChaosDeformable/DeformableAssetPrivate.h"
 #include "Algo/Unique.h"
+#include "Animation/ReferenceSkeletonModifier.h"
 #include "ChaosFlesh/FleshAsset.h"
 #include "ChaosFlesh/FleshCollection.h"
 #include "Containers/Set.h"

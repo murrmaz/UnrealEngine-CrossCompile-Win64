@@ -6,6 +6,7 @@
 #include "AssetToolsModule.h"
 #include "Animation/Skeleton.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "Engine/StaticMesh.h"
 #include "PropertyEditorModule.h"
 #include "StaticToSkeletalMeshConverter.h"
@@ -129,7 +130,7 @@ UObject* USkeletalMeshFromStaticMeshFactory::FactoryCreateNew(
 	
 	// Update the skeletal mesh and the skeleton so that their ref skeletons are in sync and the skeleton's preview mesh
 	// is the one we just created.
-	SkeletalMesh->SetSkeleton(Skeleton);
+	SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 	Skeleton->MergeAllBonesToBoneTree(SkeletalMesh);
 	if (!Skeleton->GetPreviewMesh())
 	{
@@ -156,7 +157,7 @@ USkeleton* UStaticMeshToSkeletalMeshConvertOptions::GetSkeleton(
 	case EReferenceSkeletonImportOption::UseExistingSkeletalMesh:
 		{
 			USkeletalMesh* SkeletalMeshPtr = Cast<USkeletalMesh>(SkeletalMesh.ResolveObject());
-			return SkeletalMeshPtr ? SkeletalMeshPtr->GetSkeleton() : nullptr;
+			return SkeletalMeshPtr ? SkeletalMeshPtr->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr;
 		}
 	}
 }
@@ -305,7 +306,7 @@ bool ConvertSingleMeshToSkeletalMesh(
 				UE_LOGF(LogSkeletalMeshModelingToolsMeshConverter, Error, "No valid skeletal mesh given as reference. Aborting conversion.");
 				return false;
 			}
-			Skeleton = SkeletalMesh->GetSkeleton();
+			Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 			ReferenceSkeleton = SkeletalMesh->GetRefSkeleton();
 			BindBoneName = InOptions->BindingBoneName.BoneName;
 		}

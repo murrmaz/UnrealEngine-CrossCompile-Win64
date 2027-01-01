@@ -31,6 +31,7 @@
 #include "PhysicsAssetRenderUtils.h"
 #include "PhysicsAssetEditorSkeletalMeshComponent.h"
 #include "PhysicsAssetEditorToolMenuContext.h"
+#include "SkeletalMeshEngineData.h"
 #include "StaticMeshEngineData.h"
 #include "Templates/TypeHash.h"
 #include "ToolMenus.h"
@@ -2484,7 +2485,7 @@ bool FPhysicsAssetEditor::ShouldFilterAssetBasedOnSkeleton( const FAssetData& As
 		USkeletalMesh* EditorSkelMesh = SharedData->PhysicsAsset->GetPreviewMesh();
 		if(EditorSkelMesh != nullptr)
 		{
-			USkeleton* Skeleton = EditorSkelMesh->GetSkeleton();
+			USkeleton* Skeleton = EditorSkelMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 
 			if ( Skeleton && (*SkeletonName) == FObjectPropertyBase::GetExportPath(Skeleton) )
 			{

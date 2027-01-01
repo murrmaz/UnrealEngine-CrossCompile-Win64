@@ -17,9 +17,6 @@ namespace
 	constexpr int32 MinRecordBufferBytes = 8 * 1024;
 	constexpr int32 MaxRecordBufferBytes = 64 * 1024;
 
-	/** The registry refuses it as an attribute key, so the attribute loop never writes it a second time. */
-	constexpr FAnsiStringView ErrorTypeKey = ANSITEXTVIEW("error.type");
-
 	/** Unset 0, ok 1, error 2. */
 	int32 ToOtlpStatusCode(const ESpanStatus Status)
 	{
@@ -144,7 +141,7 @@ namespace
 		{
 			// The cut keeps error.type with the fixed part.
 			Writer.Raw(ANSITEXTVIEW("{\"key\":\""));
-			Writer.Raw(ErrorTypeKey);
+			Writer.Raw(Private::ReservedErrorTypeKey);
 			Writer.Raw(ANSITEXTVIEW("\",\"value\":{\"stringValue\":"));
 			Writer.String(Registry.Resolve(Header.ErrorCode));
 			Writer.Raw(ANSITEXTVIEW("}}"));
@@ -161,7 +158,8 @@ namespace
 				Writer.Raw(ANSITEXTVIEW(","));
 			}
 			bFirst = false;
-			checkSlow(!Attributes[Index].Key.IsValid() || !Registry.Resolve(Attributes[Index].Key).Equals(ErrorTypeKey, ESearchCase::CaseSensitive));
+			// The registry refuses the reserved key, so it is never written a second time.
+			checkSlow(!Attributes[Index].Key.IsValid() || !Registry.Resolve(Attributes[Index].Key).Equals(Private::ReservedErrorTypeKey, ESearchCase::CaseSensitive));
 			WriteAttribute(Writer, Layout, Entry, Registry, Attributes[Index]);
 			if (Offsets)
 			{
@@ -217,11 +215,13 @@ namespace
 		{
 			Writer.Raw(ANSITEXTVIEW(",\"playInEditorId\":"));
 			Writer.Number(Header.PlayInEditorId);
+#if WITH_EDITOR
 			if (Header.NetModeLen > 0)
 			{
 				Writer.Raw(ANSITEXTVIEW(",\"netMode\":"));
 				Writer.String(FAnsiStringView(Header.NetMode, Header.NetModeLen));
 			}
+#endif
 		}
 		if (bCut)
 		{
@@ -336,7 +336,7 @@ namespace
 		for (int32 Index = 0; Index < NumEntries; ++Index)
 		{
 			Writer.Raw(Index == 0 ? ANSITEXTVIEW("{\"key\":") : ANSITEXTVIEW(",{\"key\":"));
-			Writer.String(Entries[Index].Name);
+			Writer.String(FAnsiStringView(Entries[Index].Name));
 			Writer.Raw(ANSITEXTVIEW(",\"value\":{\"stringValue\":"));
 			Writer.String(FStringView(Entries[Index].Value));
 			Writer.Raw(ANSITEXTVIEW("}}"));

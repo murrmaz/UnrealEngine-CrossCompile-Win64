@@ -19,6 +19,8 @@ public class ProfileVisualizer : ModuleRules
 			}
 		);
 
+		PublicIncludePathModuleNames.Add("RHI"); // FVisualizerEvent
+
 		if ((Target.bCompileAgainstEditor && (Target.Type == TargetType.Editor || Target.Type == TargetType.Program)))
 		{
 			PrivateDependencyModuleNames.AddRange(

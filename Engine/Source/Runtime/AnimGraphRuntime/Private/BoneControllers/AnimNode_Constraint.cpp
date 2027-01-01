@@ -101,19 +101,19 @@ bool FAnimNode_Constraint::IsValidToEvaluate(const USkeleton* Skeleton, const FB
 		}
 	}
 
-	return (bHaveValidConstraint && BoneToModify.IsValidToEvaluate(RequiredBones));
+	return (bHaveValidConstraint && RequiredBones.ContainsBoneReference(BoneToModify));
 }
 
 void FAnimNode_Constraint::InitializeBoneReferences(const FBoneContainer& RequiredBones) 
 {
 	DECLARE_SCOPE_HIERARCHICAL_COUNTER_ANIMNODE(InitializeBoneReferences)
-	BoneToModify.Initialize(RequiredBones);
+	RequiredBones.InitializeBoneReference(BoneToModify);
 
 	ConstraintData.Reset(ConstraintSetup.Num());
 
 	const int32 ConstraintNum = ConstraintSetup.Num();
 
-	if (BoneToModify.IsValidToEvaluate(RequiredBones))
+	if (RequiredBones.ContainsBoneReference(BoneToModify))
 	{
 		FTransform SourceTransform = FAnimationRuntime::GetComponentSpaceRefPose(BoneToModify.CachedCompactPoseIndex, RequiredBones);
 		
@@ -122,7 +122,7 @@ void FAnimNode_Constraint::InitializeBoneReferences(const FBoneContainer& Requir
 			FConstraint& Constraint = ConstraintSetup[ConstraintIndex];
 			Constraint.Initialize(RequiredBones);
 
-			if (Constraint.TargetBone.IsValidToEvaluate(RequiredBones))
+			if (RequiredBones.ContainsBoneReference(Constraint.TargetBone))
 			{
 				FConstraintData NewConstraintData(FTransformConstraintDescription(Constraint.TransformType), Constraint.TargetBone.BoneName, 0.f, Constraint.OffsetOption != EConstraintOffsetOption::None);
 				// copy the axes filter options, later figure out cleaner way to do this (constructor)

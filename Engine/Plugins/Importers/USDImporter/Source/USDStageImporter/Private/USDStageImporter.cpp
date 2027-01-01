@@ -66,6 +66,7 @@
 #include "PhysicsEngine/PhysicsAsset.h"
 #include "Sections/MovieSceneSubSection.h"
 #include "Serialization/ArchiveReplaceObjectRef.h"
+#include "SkeletalMeshEngineData.h"
 #include "Sound/SoundBase.h"
 #include "Sound/SoundWave.h"
 #include "SparseVolumeTexture/SparseVolumeTexture.h"
@@ -1393,16 +1394,19 @@ namespace UE::USDStageImporter::Private
 		USkeletalMesh* NewSkeletalMesh = Cast<USkeletalMesh>(NewAsset);
 		if (ExistingSkeletalMesh && NewSkeletalMesh)
 		{
+			FSkeletalMeshEngineData& ExistingMeshEngineData = ExistingSkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
+
 			// Never assign a transient skeleton
-			if (ExistingSkeletalMesh->GetSkeleton() && ExistingSkeletalMesh->GetSkeleton()->GetOutermost() == GetTransientPackage())
+			if (ExistingMeshEngineData.GetSkeleton() && ExistingMeshEngineData.GetSkeleton()->GetOutermost() == GetTransientPackage())
 			{
 				return;
 			}
 
 			// Assign even if ExistingSkeletalMesh has nullptr skeleton because we must be able to cleanup the
 			// abandoned Skeleton in the transient package
-			NewSkeletalMesh->SetSkeleton(ExistingSkeletalMesh->GetSkeleton());
-			NewSkeletalMesh->SetPhysicsAsset(ExistingSkeletalMesh->GetPhysicsAsset());
+			FSkeletalMeshEngineData& NewMeshEngineData = NewSkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
+			NewMeshEngineData.SetSkeleton(ExistingMeshEngineData.GetSkeleton());
+			NewMeshEngineData.SetPhysicsAsset(ExistingMeshEngineData.GetPhysicsAsset());
 		}
 
 		UAnimSequence* ExistingAnimSequence = Cast<UAnimSequence>(ExistingAsset);

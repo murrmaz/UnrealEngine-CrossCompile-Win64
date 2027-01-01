@@ -412,6 +412,21 @@ public:
 	// items stay the same
 	void AskItemEditsAgain();
 
+	// Returns the key of Row from MakeItemPathKey, which the selections of the history hold. Empty for the root and for a row with no
+	// path
+	FString GetItemPathKey(UE::Editor::DataStorage::RowHandle Row) const;
+
+	// Returns the path key of each of Rows for ResolveRows, from GetItemPathKey. Empty for a row whose path key another item shares when
+	// Rows does not hold that item, also an item which the view hides, as the path key cannot tell the two items apart
+	TArray<FString> GetPathKeysToResolve(TConstArrayView<UE::Editor::DataStorage::RowHandle> Rows) const;
+
+	// Returns the current row of each item of Rows, with PathKeys as the path keys of Rows from GetPathKeysToResolve: the same row while
+	// its path key is the same. Once every row of a path key is gone, returns each row of that path key which IsListedAndNotExcluded
+	// accepts, when their number is the number of rows of that path key in Rows, with an extra item which the content source gives before
+	// its next OnItemsChanged. Returns an empty array when one of Rows lives under another path key, when a row with an empty path key is
+	// gone, when a row is gone while another row of its path key still exists, or when the numbers differ
+	TArray<UE::Editor::DataStorage::RowHandle> ResolveRows(TConstArrayView<UE::Editor::DataStorage::RowHandle> Rows, TConstArrayView<FString> PathKeys) const;
+
 	// Returns the name of Row, from the searchers of NameColumn
 	FString GetItemName(UE::Editor::DataStorage::RowHandle Row) const;
 
@@ -608,6 +623,14 @@ protected:
 	virtual FReply OnMouseWheel(const FGeometry& MyGeometry, const FPointerEvent& MouseEvent) override;
 	// Ctrl+L or F4 edits the path, as the Edit Path command of the Content Browser. F2, Ctrl+D, Delete and Ctrl+C run on the selected items, and Ctrl+V pastes into the current location
 	virtual FReply OnKeyDown(const FGeometry& MyGeometry, const FKeyEvent& InKeyEvent) override;
+	// Slate sends OnDragEnter first to the widgets which start a drag, so the drag of a row of the item list or of the sources tree gets the
+	// path keys of its rows while the rows live
+	virtual void OnDragEnter(const FGeometry& MyGeometry, const FDragDropEvent& DragDropEvent) override;
+	// A drop of items of the content source on the item list opens the Move Here and Copy Here menu for the location under the cursor, else
+	// for the current location, as in SAssetView
+	virtual FReply OnDragOver(const FGeometry& MyGeometry, const FDragDropEvent& DragDropEvent) override;
+	virtual FReply OnDrop(const FGeometry& MyGeometry, const FDragDropEvent& DragDropEvent) override;
+	virtual void OnDragLeave(const FDragDropEvent& DragDropEvent) override;
 	// The mouse thumb buttons go back and forward, as in SContentBrowser
 	virtual FReply OnMouseButtonDown(const FGeometry& MyGeometry, const FPointerEvent& MouseEvent) override;
 	virtual FReply OnMouseButtonDoubleClick(const FGeometry& MyGeometry, const FPointerEvent& MouseEvent) override;
@@ -623,6 +646,9 @@ private:
 
 	// The navigation tree of the rows, for a view with a hierarchy
 	TedsContentBrowser::Private::FContentSourceRowTree GetRowTree() const;
+
+	// IsListedAndNotExcluded, with the locations of the extra items of Tree
+	bool IsListedAndNotExcluded(const TedsContentBrowser::Private::FContentSourceRowTree& Tree, UE::Editor::DataStorage::RowHandle Row) const;
 
 	// Updates ExtraItemLocations with FContentSourceRowTree::FindExtraItemLocations below each location of ChangedItems, or below
 	// RootLocation for no changed item. Returns the extra items which gained, lost or changed their location, for which the caller
@@ -711,8 +737,12 @@ private:
 	void BindCollectionEvents();
 	void UnbindCollectionEvents();
 
-	// Starts a drag of the selected rows which have an asset, such as into a viewport. A drop which a target takes adds them to Recent
+	// Starts a drag of the selected rows: the assets of the rows which have one, such as into a viewport, and every row, which a drop on a
+	// location of the content source moves or copies. A drop which a target takes adds the rows with an asset to Recent
 	FReply OnTileDragDetected(const FGeometry& MyGeometry, const FPointerEvent& MouseEvent);
+
+	// Returns the location of the item list under the cursor of a drag, else the first current location, else InvalidRowHandle
+	UE::Editor::DataStorage::RowHandle FindDropLocation(const FDragDropEvent& DragDropEvent);
 
 	// Returns the text of Row which TextSearch tests: its name, its path when the search tests paths, and the text of each column
 	// which the search names
@@ -881,19 +911,14 @@ private:
 	// Returns the child rows of Rows of Kind with Name in the same case, or in any case when none has the same case
 	TArray<UE::Editor::DataStorage::RowHandle> FindChildRowsByName(TConstArrayView<UE::Editor::DataStorage::RowHandle> Rows, const FString& Name, TedsContentBrowser::Private::EChildRowKind Kind) const;
 
-	// Returns the key of Row from MakeItemPathKey, which the selections of the history hold. Empty for the root and for a row with no
-	// path
-	FString GetItemPathKey(UE::Editor::DataStorage::RowHandle Row) const;
-
-	// Returns the current row of each item of Rows, with PathKeys as the path keys of Rows: the same row while its path key is the same.
-	// Once every row of a path key is gone, returns each row of that path key which IsListedAndNotExcluded accepts, when their number is
-	// the number of rows of that path key in Rows. Returns an empty array when one of Rows lives under another path key, when a row is gone
-	// while another row of its path key still exists, or when the numbers differ
-	TArray<UE::Editor::DataStorage::RowHandle> ResolveRows(TConstArrayView<UE::Editor::DataStorage::RowHandle> Rows, TConstArrayView<FString> PathKeys) const;
-
 	// Returns the rows of Keys from GetItemPathKey, each a folder or an item as its key says, with the case of its key. A key which two
 	// rows share gives both
 	TArray<UE::Editor::DataStorage::RowHandle> FindItemsByPathKey(TConstArrayView<FString> Keys) const;
+
+	// Returns the location of each extra item on the paths of PathKeys, from a walk down each path key, with the location which the view
+	// knows for an extra item which two locations list. A content source can replace an extra item before the OnItemsChanged which
+	// updates ExtraItemLocations, and the walk finds the new row
+	TMap<UE::Editor::DataStorage::RowHandle, UE::Editor::DataStorage::RowHandle> FindPathExtraItemLocations(TConstArrayView<FString> PathKeys) const;
 
 	// Returns the index of the nearest entry of NavigationHistory in the Direction (-1 for back, 1 for forward) from HistoryIndex
 	// whose first folder is still in the navigation tree, with other folders than the current ones, or INDEX_NONE
@@ -1146,6 +1171,8 @@ private:
 
 	// The number returned by GetItemEditRevision
 	uint32 ItemEditRevision = 0;
+
+	TedsContentBrowser::Private::FItemDropTarget ItemDropTarget;
 
 	// The path key of the current folder of NewItemRow, which keeps the row when a refresh replaces the folder row
 	FString NewItemFolderKey;

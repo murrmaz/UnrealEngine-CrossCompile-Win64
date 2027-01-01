@@ -7,6 +7,7 @@
 
 #include "ImportUtils/SkeletalMeshImportUtils.h"
 
+#include "Animation/ReferenceSkeletonModifier.h"
 #include "ClothingAssetBase.h"
 #include "CoreMinimal.h"
 #include "EditorFramework/ThumbnailInfo.h"
@@ -30,6 +31,7 @@
 #include "Rendering/SkeletalMeshLODImporterData.h"
 #include "Rendering/SkeletalMeshLODModel.h"
 #include "Rendering/SkeletalMeshModel.h"
+#include "SkeletalMeshEngineData.h"
 #include "UObject/MetaData.h"
 #include "UObject/Package.h"
 #include "UObject/UObjectIterator.h"
@@ -216,16 +218,6 @@ bool SkeletalMeshImportUtils::ProcessImportMeshSkeleton(const USkeleton* Skeleto
 	return true;
 }
 
-/**
-* Process and update the vertex Influences using the raw binary import data
-*
-* @param ImportData - raw binary import data to process
-*/
-void SkeletalMeshImportUtils::ProcessImportMeshInfluences(FSkeletalMeshImportData& ImportData, const FString& SkeletalMeshName)
-{
-	FLODUtilities::ProcessImportMeshInfluences(ImportData.Points.Num(), ImportData.Influences, SkeletalMeshName);
-}
-
 void SkeletalMesUtilsImpl::SaveSkeletalMeshLODModelSections(USkeletalMesh* SourceSkeletalMesh, TSharedPtr<FExistingSkelMeshData>& ExistingMeshDataPtr, int32 LodIndex, bool bSaveNonReducedMeshData)
 {
 	const FSkeletalMeshModel* SourceMeshModel = SourceSkeletalMesh->GetImportedModel();
@@ -255,7 +247,7 @@ void SkeletalMesUtilsImpl::SaveSkeletalMeshLODModelSections(USkeletalMesh* Sourc
 
 void SkeletalMesUtilsImpl::SaveSkeletalMeshMaterialNameWorkflowData(TSharedPtr<FExistingSkelMeshData>& ExistingMeshDataPtr, const USkeletalMesh* SourceSkeletalMesh)
 {
-	const UFbxSkeletalMeshImportData* ImportData = Cast<UFbxSkeletalMeshImportData>(SourceSkeletalMesh->GetAssetImportData());
+	const UFbxSkeletalMeshImportData* ImportData = Cast<UFbxSkeletalMeshImportData>(SourceSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetAssetImportData());
 	if (!ImportData)
 	{
 		return;
@@ -320,7 +312,9 @@ TSharedPtr<FExistingSkelMeshData> SkeletalMeshImportUtils::SaveExistingSkelMeshD
 		ExistingMeshDataPtr->ExistingUMetaDataTagValues = *MetaDataTagValues;
 	}
 	
-	ExistingMeshDataPtr->UseMaterialNameSlotWorkflow = InternalImportUtils::IsUsingMaterialSlotNameWorkflow(SourceSkeletalMesh->GetAssetImportData());
+	FSkeletalMeshEngineData& SourceEngineData = SourceSkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
+
+	ExistingMeshDataPtr->UseMaterialNameSlotWorkflow = InternalImportUtils::IsUsingMaterialSlotNameWorkflow(SourceEngineData.GetAssetImportData());
 	ExistingMeshDataPtr->MinLOD = SourceSkeletalMesh->GetMinLod();
 	ExistingMeshDataPtr->QualityLevelMinLOD = SourceSkeletalMesh->GetQualityLevelMinLod();
 	ExistingMeshDataPtr->DisableBelowMinLodStripping = SourceSkeletalMesh->GetDisableBelowMinLodStripping();
@@ -345,7 +339,7 @@ TSharedPtr<FExistingSkelMeshData> SkeletalMeshImportUtils::SaveExistingSkelMeshD
 		SaveSkeletalMeshLODModelSections(SourceSkeletalMesh, ExistingMeshDataPtr, LodIndex, bImportNonReducedData);
 	}
 
-	ExistingMeshDataPtr->ExistingSockets = SourceSkeletalMesh->GetMeshOnlySocketList();
+	ExistingMeshDataPtr->ExistingSockets = SourceEngineData.GetMeshOnlySocketList();
 	ExistingMeshDataPtr->bSaveRestoreMaterials = bSaveMaterials;
 	if (ExistingMeshDataPtr->bSaveRestoreMaterials)
 	{
@@ -380,30 +374,30 @@ TSharedPtr<FExistingSkelMeshData> SkeletalMeshImportUtils::SaveExistingSkelMeshD
 
 	// First asset should be the one that the skeletal mesh should point too
 	ExistingMeshDataPtr->ExistingPhysicsAssets.Empty();
-	ExistingMeshDataPtr->ExistingPhysicsAssets.Add(SourceSkeletalMesh->GetPhysicsAsset());
+	ExistingMeshDataPtr->ExistingPhysicsAssets.Add(SourceEngineData.GetPhysicsAsset());
 	for (TObjectIterator<UPhysicsAsset> It; It; ++It)
 	{
 		UPhysicsAsset* PhysicsAsset = *It;
-		if (PhysicsAsset->PreviewSkeletalMesh == SourceSkeletalMesh && SourceSkeletalMesh->GetPhysicsAsset() != PhysicsAsset)
+		if (PhysicsAsset->PreviewSkeletalMesh == SourceSkeletalMesh && SourceEngineData.GetPhysicsAsset() != PhysicsAsset)
 		{
 			ExistingMeshDataPtr->ExistingPhysicsAssets.Add(PhysicsAsset);
 		}
 	}
 
-	ExistingMeshDataPtr->ExistingShadowPhysicsAsset = SourceSkeletalMesh->GetShadowPhysicsAsset();
-	ExistingMeshDataPtr->ExistingSkeleton = SourceSkeletalMesh->GetSkeleton();
+	ExistingMeshDataPtr->ExistingShadowPhysicsAsset = SourceEngineData.GetShadowPhysicsAsset();
+	ExistingMeshDataPtr->ExistingSkeleton = SourceEngineData.GetSkeleton();
 	// since copying back original skeleton, this should be safe to do
-	ExistingMeshDataPtr->ExistingPostProcessAnimBlueprint = SourceSkeletalMesh->GetPostProcessAnimBlueprint();
+	ExistingMeshDataPtr->ExistingPostProcessAnimBlueprint = SourceEngineData.GetPostProcessAnimBlueprint();
 	ExistingMeshDataPtr->ExistingLODSettings = SourceSkeletalMesh->GetLODSettings();
 
 	ExistingMeshDataPtr->ExistingMorphTargetNames = TArray<FName>(SourceSkeletalMesh->GetMorphTargetNames());
-	ExistingMeshDataPtr->ExistingAssetImportData = SourceSkeletalMesh->GetAssetImportData();
-	ExistingMeshDataPtr->ExistingThumbnailInfo = SourceSkeletalMesh->GetThumbnailInfo();
-	ExistingMeshDataPtr->ExistingClothingAssets = SourceSkeletalMesh->GetMeshClothingAssets();
+	ExistingMeshDataPtr->ExistingAssetImportData = SourceEngineData.GetAssetImportData();
+	ExistingMeshDataPtr->ExistingThumbnailInfo = SourceEngineData.GetThumbnailInfo();
+	ExistingMeshDataPtr->ExistingClothingAssets = SourceEngineData.GetMeshClothingAssets();
 	ExistingMeshDataPtr->ExistingSamplingInfo = SourceSkeletalMesh->GetSamplingInfo();
-	ExistingMeshDataPtr->ExistingDefaultAnimatingRig = SourceSkeletalMesh->GetDefaultAnimatingRig();
-	ExistingMeshDataPtr->ExistingDefaultMeshDeformer = SourceSkeletalMesh->GetDefaultMeshDeformer();
-	ExistingMeshDataPtr->ExistingTargetMeshDeformers = SourceSkeletalMesh->GetTargetMeshDeformers();
+	ExistingMeshDataPtr->ExistingDefaultAnimatingRig = SourceEngineData.GetDefaultAnimatingRig();
+	ExistingMeshDataPtr->ExistingDefaultMeshDeformer = SourceEngineData.GetDefaultMeshDeformer();
+	ExistingMeshDataPtr->ExistingTargetMeshDeformers = SourceEngineData.GetTargetMeshDeformers();
 
 	if (ExistingMeshDataPtr->UseMaterialNameSlotWorkflow)
 	{
@@ -713,16 +707,18 @@ void SkeletalMeshImportUtils::RestoreExistingSkelMeshData(const TSharedPtr<const
 	//Do everything we need for base LOD re-import
 	if (SafeReimportLODIndex == 0)
 	{
+		FSkeletalMeshEngineData& EngineData = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
+
 		// Assign sockets from old version of this SkeletalMesh.
 		// Only copy ones for bones that exist in the new mesh.
-		SkeletalMesh->GetMeshOnlySocketList().Empty();
+		EngineData.GetMeshOnlySocketList().Empty();
 
 		for (int32 i = 0; i < MeshData->ExistingSockets.Num(); i++)
 		{
 			const int32 BoneIndex = SkeletalMesh->GetRefSkeleton().FindBoneIndex(MeshData->ExistingSockets[i]->BoneName);
 			if (BoneIndex != INDEX_NONE)
 			{
-				SkeletalMesh->GetMeshOnlySocketList().Add(MeshData->ExistingSockets[i]);
+				EngineData.GetMeshOnlySocketList().Add(MeshData->ExistingSockets[i]);
 			}
 		}
 		if (!ensure(SkeletalMeshImportedModel->InlineReductionCacheDatas.IsValidIndex(0)))
@@ -894,7 +890,7 @@ void SkeletalMeshImportUtils::RestoreExistingSkelMeshData(const TSharedPtr<const
 			if (AssetIndex == 0)
 			{
 				// First asset is the one that the skeletal mesh should point too
-				SkeletalMesh->SetPhysicsAsset(PhysicsAsset);
+				EngineData.SetPhysicsAsset(PhysicsAsset);
 			}
 			// No need to mark as modified here, because the asset hasn't actually changed
 			if (PhysicsAsset)
@@ -903,12 +899,12 @@ void SkeletalMeshImportUtils::RestoreExistingSkelMeshData(const TSharedPtr<const
 			}
 		}
 
-		SkeletalMesh->SetShadowPhysicsAsset(MeshData->ExistingShadowPhysicsAsset);
-		SkeletalMesh->SetSkeleton(MeshData->ExistingSkeleton);
-		SkeletalMesh->SetPostProcessAnimBlueprint(MeshData->ExistingPostProcessAnimBlueprint);
-		SkeletalMesh->SetDefaultAnimatingRig(MeshData->ExistingDefaultAnimatingRig);
-		SkeletalMesh->SetDefaultMeshDeformer(MeshData->ExistingDefaultMeshDeformer);
-		SkeletalMesh->SetTargetMeshDeformers(MeshData->ExistingTargetMeshDeformers);
+		EngineData.SetShadowPhysicsAsset(MeshData->ExistingShadowPhysicsAsset);
+		EngineData.SetSkeleton(MeshData->ExistingSkeleton);
+		EngineData.SetPostProcessAnimBlueprint(MeshData->ExistingPostProcessAnimBlueprint);
+		EngineData.SetDefaultAnimatingRig(MeshData->ExistingDefaultAnimatingRig);
+		EngineData.SetDefaultMeshDeformer(MeshData->ExistingDefaultMeshDeformer);
+		EngineData.SetTargetMeshDeformers(MeshData->ExistingTargetMeshDeformers);
 
 		for (int32 LODIndex = 0; LODIndex < SkeletalMeshImportedModel->LODModels.Num() && LODIndex < MeshData->ExistingLODModels.Num(); ++LODIndex)
 		{
@@ -934,11 +930,11 @@ void SkeletalMeshImportUtils::RestoreExistingSkelMeshData(const TSharedPtr<const
 			}
 		}
 		SkeletalMesh->SetMorphTargetNames(MeshData->ExistingMorphTargetNames);
-		SkeletalMesh->SetAssetImportData(MeshData->ExistingAssetImportData.Get());
-		SkeletalMesh->SetThumbnailInfo(MeshData->ExistingThumbnailInfo.Get());
-		SkeletalMesh->SetMeshClothingAssets(MeshData->ExistingClothingAssets);
+		EngineData.SetAssetImportData(MeshData->ExistingAssetImportData.Get());
+		EngineData.SetThumbnailInfo(MeshData->ExistingThumbnailInfo.Get());
+		EngineData.SetMeshClothingAssets(MeshData->ExistingClothingAssets);
 
-		for (UClothingAssetBase* ClothingAsset : SkeletalMesh->GetMeshClothingAssets())
+		for (UClothingAssetBase* ClothingAsset : EngineData.GetMeshClothingAssets())
 		{
 			if (ClothingAsset)
 			{

@@ -3,6 +3,7 @@
 
 #include "CoreTypes.h"
 #include "HAL/PlatformTime.h"
+#include "Misc/Optional.h"
 #include "Misc/OutputDeviceRedirector.h"
 #include "Online/Trace/Span.h"
 #include "Online/Trace/SpanContext.h"
@@ -183,6 +184,38 @@ TEST_CASE("Caps - a token bucket at its cap refuses a take whose time is older t
 	}
 }
 
+TEST_CASE("Caps - a token bucket takes back only a take that is still its last change", "[OnlineTracing][Caps]")
+{
+	FTracingTokenBucket Bucket(/*Rate*/ 2, /*SecondsPerCycle*/ 1e-3);
+	constexpr uint64 Now = 1000000;
+	uint64 First = 0;
+	uint64 Second = 0;
+	CHECK(Bucket.TryTake(Now, First));
+	CHECK(Bucket.TryTake(Now, Second));
+	CHECK_FALSE(Bucket.TryTake(Now));
+	Bucket.Return(First);
+	CHECK_FALSE(Bucket.TryTake(Now));
+	Bucket.Return(Second);
+	Bucket.Return(Second);
+	CHECK(Bucket.TryTake(Now));
+	CHECK_FALSE(Bucket.TryTake(Now));
+
+	// The later take found the bucket full again, so the earlier token was already gone.
+	FTracingTokenBucket Refilled(/*Rate*/ 1, 1e-3);
+	uint64 Late = 0;
+	CHECK(Refilled.TryTake(1000, Late));
+	CHECK(Refilled.TryTake(2000));
+	Refilled.Return(Late);
+	CHECK_FALSE(Refilled.TryTake(2000));
+	CHECK(Refilled.TryTake(3000));
+
+	FTracingTokenBucket Closed(/*Rate*/ 0, 1e-3);
+	uint64 None = 0;
+	CHECK_FALSE(Closed.TryTake(Now, None));
+	Closed.Return(None);
+	CHECK_FALSE(Closed.TryTake(Now));
+}
+
 TEST_CASE("Failures - a failure-watch scope's root is recorded unsampled when the sampler says no, and its children follow it", "[OnlineTracing][Failures][Decision]")
 {
 	FAlwaysSampler Never(false);
@@ -194,7 +227,7 @@ TEST_CASE("Failures - a failure-watch scope's root is recorded unsampled when th
 	const FOwnedSpan Root = StartRoot("Failures.WatchedRoot");
 	CHECK(Root.IsRecording());
 	CHECK_FALSE(Root.IsSampled());
-	CHECK(Root.GetContext().IsRecorded());
+	CHECK(Root.GetContext().HasRecordedFlag());
 	const FOwnedSpan Child = StartSpan(OnlineTracingTestScope, "Failures.WatchedChild", { .Parent = Root });
 	CHECK(Child.IsRecording());
 	CHECK_FALSE(Child.IsSampled());
@@ -372,6 +405,112 @@ TEST_CASE("Caps - spans inheriting a trusted peer's sampled bit past their bucke
 	CHECK(Provider.Get().GetNumCapRefusals() == 1);
 }
 
+TEST_CASE("Caps - a start the full pool refuses leaves its cap's token for the next start once a slot frees", "[OnlineTracing][Caps][Decision]")
+{
+	struct FCase
+	{
+		const char* Name;
+		/** The parent each start gives; unset for a root. */
+		TOptional<FSpanContext> Parent;
+		bool bSampled;
+	};
+	const FCase Cases[] = {
+		{ "sampled root", {}, true },
+		{ "untrusted peer", TestUtils::MakeContext(73, ETraceFlags::None, ESpanContextOrigin::UntrustedRemote), true },
+		{ "trusted peer", TestUtils::MakeContext(74, ETraceFlags::Sampled, ESpanContextOrigin::TrustedRemote), true },
+		{ "kept root", {}, false } };
+	for (const FCase& Case : Cases)
+	{
+		CAPTURE(Case.Name);
+		FStoppedClock Clock;
+		FAlwaysSampler Sampler(Case.bSampled);
+		TestUtils::FScopedPoolProvider Provider([&Clock, &Sampler](FTracingProviderConfig& Config)
+		{
+			Config.Clock = &Clock;
+			Config.Sampler = &Sampler;
+			Config.FailureWatchScopes = { TEXT("OnlineTracing.Test") };
+			Config.Boot.MaxLiveSpans = 1;
+			Config.Boot.ErrorKeepRate = 1.0f;
+			Config.Boot.MaxSampledRootsPerSecond = 1;
+			Config.Boot.MaxRemoteSampledSpansPerSecond = 1;
+			Config.Boot.MaxKeptRootsPerSecond = 1;
+		});
+		const auto Start = [&Case]()
+		{
+			return StartSpan(OnlineTracingTestScope, "Caps.OneToken", { .Parent = Case.Parent ? FSpanParent(*Case.Parent) : FSpanParent::Root() });
+		};
+		FOwnedSpan Held = Start();
+		REQUIRE(Held.IsRecording());
+		// The token it took is back, and it holds the one slot.
+		Clock.Cycles += 1000000;
+		const FOwnedSpan Refused = Start();
+		REQUIRE_FALSE(Refused.IsRecording());
+		REQUIRE(Provider.Get().GetNumDroppedSpans() == 1);
+		Held.End();
+		REQUIRE(Provider.Pump() == 1);
+		const FOwnedSpan Next = Start();
+		REQUIRE(Next.IsRecording());
+		CHECK(Next.IsSampled() == Case.bSampled);
+		CHECK(Next.GetContext().IsKept() == !Case.bSampled);
+		CHECK(Provider.Get().GetNumCapRefusals() == 0);
+		CHECK(Provider.Get().GetNumKeepRefusals() == 0);
+	}
+}
+
+TEST_CASE("Caps - a local child the full pool refuses returns no token, since it took none", "[OnlineTracing][Caps][Decision]")
+{
+	FStoppedClock Clock;
+	for (const bool bSampled : { true, false })
+	{
+		CAPTURE(bSampled);
+		FAlwaysSampler Sampler(bSampled);
+		TestUtils::FScopedPoolProvider Provider([&Clock, &Sampler](FTracingProviderConfig& Config)
+		{
+			Config.Clock = &Clock;
+			Config.Sampler = &Sampler;
+			Config.FailureWatchScopes = { TEXT("OnlineTracing.Test") };
+			Config.Boot.MaxLiveSpans = 1;
+			Config.Boot.ErrorKeepRate = 1.0f;
+			Config.Boot.MaxSampledRootsPerSecond = 1;
+			Config.Boot.MaxKeptRootsPerSecond = 1;
+		});
+		FOwnedSpan Held = StartRoot("Caps.ChildParent");
+		REQUIRE(Held.IsRecording());
+		REQUIRE_FALSE(StartSpan(OnlineTracingTestScope, "Caps.RefusedChild", { .Parent = Held }).IsRecording());
+		Held.End();
+		Provider.Pump();
+		const FOwnedSpan Next = StartRoot("Caps.AfterChild");
+		CHECK_FALSE(Next.IsSampled());
+		CHECK_FALSE((Next.IsRecording() && Next.GetContext().IsKept() != bSampled));
+		CHECK(Provider.Get().GetNumCapRefusals() == (bSampled ? 1 : 0));
+		CHECK(Provider.Get().GetNumKeepRefusals() == (bSampled ? 0 : 1));
+	}
+}
+
+TEST_CASE("Caps - a root the keep cap refused and then the full pool returns no token, since it took none", "[OnlineTracing][Caps][Decision]")
+{
+	FStoppedClock Clock;
+	FAlwaysSampler Never(false);
+	TestUtils::FScopedPoolProvider Provider([&Clock, &Never](FTracingProviderConfig& Config)
+	{
+		Config.Clock = &Clock;
+		Config.Sampler = &Never;
+		Config.FailureWatchScopes = { TEXT("OnlineTracing.Test") };
+		Config.Boot.MaxLiveSpans = 1;
+		Config.Boot.ErrorKeepRate = 1.0f;
+		Config.Boot.MaxKeptRootsPerSecond = 1;
+	});
+	FOwnedSpan Held = StartRoot("Caps.TookTheToken");
+	REQUIRE(Held.GetContext().IsKept());
+	REQUIRE_FALSE(StartRoot("Caps.RefusedTwice").IsRecording());
+	Held.End();
+	REQUIRE(Provider.Pump() == 1);
+	const FOwnedSpan Next = StartRoot("Caps.AfterRefused");
+	REQUIRE(Next.IsRecording());
+	CHECK_FALSE(Next.GetContext().IsKept());
+	CHECK(Provider.Get().GetNumKeepRefusals() == 2);
+}
+
 TEST_CASE("Quotas - a scope its last drain found at its quota drops its spans, counted, until a drain finds room; other scopes record", "[OnlineTracing][Quotas]")
 {
 	TestUtils::FScopedPoolProvider Provider([](FTracingProviderConfig& Config)
@@ -485,6 +624,24 @@ TEST_CASE("Quotas - a quota that sets none neither turns the quota path on nor h
 	Provider.Pump();
 	const FOwnedSpan Refused = StartRoot("Quota.Refused");
 	CHECK_FALSE(Refused.IsRecording());
+	CHECK(Provider.Get().GetNumQuotaDrops() == 1);
+}
+
+TEST_CASE("Quotas - the first of two quotas for one scope, spelled in two cases, holds, and the second is not kept", "[OnlineTracing][Quotas]")
+{
+	TestUtils::FScopedPoolProvider Provider([](FTracingProviderConfig& Config)
+	{
+		Config.ScopeQuotas = { { TEXT("onlinetracing.TEST"), 2 }, { TEXT("OnlineTracing.Test"), 1 } };
+	});
+	CHECK(FTracingDecisionStateTestAccess::GetNumQuotas(FTracingProviderTestAccess::GetDecisionState(Provider.Get())) == 1);
+	const FOwnedSpan First = StartRoot("Quota.First");
+	REQUIRE(First.IsRecording());
+	Provider.Pump();
+	const FOwnedSpan Second = StartRoot("Quota.Second");
+	CHECK(Second.IsRecording());
+	Provider.Pump();
+	const FOwnedSpan Third = StartRoot("Quota.Third");
+	CHECK_FALSE(Third.IsRecording());
 	CHECK(Provider.Get().GetNumQuotaDrops() == 1);
 }
 
@@ -814,6 +971,9 @@ TEST_CASE("Failures - a scope's failure watch is resolved by name once, by the f
 	// Asked again, the answers come from the scope states.
 	const FOwnedSpan Again = StartRoot("Failures.Again");
 	CHECK(Again.IsRecording());
+	FTracingDecisionStateTestAccess::SetFailureWatch(State, WatchedId, FTracingDecisionStateTestAccess::EFailureWatch::No);
+	const FOwnedSpan Stored = StartRoot("Failures.Stored");
+	CHECK_FALSE(Stored.IsRecording());
 }
 
 namespace

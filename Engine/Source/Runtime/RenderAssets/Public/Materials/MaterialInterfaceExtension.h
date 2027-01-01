@@ -48,9 +48,9 @@ struct FMaterialInterfaceExtension
 	virtual void PropagateInstanceToonProfiles() {}
 	/** True when the material writes render trace outputs. */
 	virtual bool HasRenderTraceOutputs() const { return false; }
-	/** Sends the profiles the material uses to Proxy on the render thread. */
+	/** Sends the profiles in the extension data to Proxy on the render thread. The material sends its subsurface and specular profiles itself. */
 	virtual void SyncRenderProxyProfiles(FMaterialRenderProxy& Proxy) {}
-	/** Fixes up extension data loaded from an older version, at the point where the material serializes its own data. */
+	/** Fixes up extension data of an instance loaded from an older version, at the point where the instance serializes its own data. */
 	virtual void SerializeLegacyExtensionData(FArchive& Ar) {}
 
 #if WITH_EDITORONLY_DATA

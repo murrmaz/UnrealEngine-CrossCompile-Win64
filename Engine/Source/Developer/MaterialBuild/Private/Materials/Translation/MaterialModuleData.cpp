@@ -54,6 +54,14 @@ FMaterialShadingModelField FMaterialModuleParams::GetPlatformShadingModels() con
 	return Result;
 }
 
+FMaterialShadingModelField FMaterialModuleParams::GetSubstrateShadingModels() const
+{
+	// A material getting its shading models from its expressions uses all the declared ones, unfiltered: the material
+	// rebuilds its ShadingModels field from the shading models of its graphs.
+	// SUBSTRATE_TODO It would be better to use FMaterialModuleData::ShadingModelsFromCompilation gathered from the graph using static evaluation/switches but it is evaluated later.
+	return !PreviewExpression && bIsShadingModelFromMaterialExpression ? ShadingModels : GetPlatformShadingModels();
+}
+
 void FMaterialModuleData::AddShadingModel(EMaterialShadingModel ShadingModel)
 {
 	ShadingModelsFromCompilation.AddShadingModel(ShadingModel);

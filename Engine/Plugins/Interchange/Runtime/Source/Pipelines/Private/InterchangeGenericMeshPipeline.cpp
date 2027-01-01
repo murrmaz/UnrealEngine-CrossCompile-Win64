@@ -26,6 +26,7 @@
 #include "Nodes/InterchangeBaseNodeContainer.h"
 #include "PhysicsEngine/PhysicsAsset.h"
 #include "InterchangeCustomVersion.h"
+#include "SkeletalMeshEngineData.h"
 
 #if WITH_EDITOR
 #include "StaticMeshEditorData.h"
@@ -223,8 +224,9 @@ void UInterchangeGenericMeshPipeline::AdjustSettingsForContext(const FInterchang
 		if (USkeletalMesh* SkeletalMesh = Cast<USkeletalMesh>(ContextParams.ReimportAsset))
 		{
 			//Set the skeleton to the current asset skeleton
-			CommonSkeletalMeshesAndAnimationsProperties->Skeleton = SkeletalMesh->GetSkeleton();
-			PhysicsAsset = SkeletalMesh->GetPhysicsAsset();
+			FSkeletalMeshEngineData& MeshEngineData = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
+			CommonSkeletalMeshesAndAnimationsProperties->Skeleton = MeshEngineData.GetSkeleton();
+			PhysicsAsset = MeshEngineData.GetPhysicsAsset();
 			if (PhysicsAsset.IsLoaded())
 			{
 				bCreatePhysicsAsset = false;
@@ -559,10 +561,10 @@ void UInterchangeGenericMeshPipeline::ExecutePostImportPipeline(const UInterchan
 			if (SkeletalMeshFactoryNode && SkeletalMeshFactoryNode->GetCustomReferenceObject(ReferenceObject))
 			{
 				USkeletalMesh* SkeletalMesh = Cast<USkeletalMesh>(ReferenceObject.TryLoad());
-				if (SkeletalMesh && !SkeletalMesh->GetPhysicsAsset())
+				if (SkeletalMesh && !SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetPhysicsAsset())
 				{
 					SkeletalMesh->Modify();
-					SkeletalMesh->SetPhysicsAsset(CreatedPhysicsAsset);
+					SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetPhysicsAsset(CreatedPhysicsAsset);
 				}
 			}
 		}

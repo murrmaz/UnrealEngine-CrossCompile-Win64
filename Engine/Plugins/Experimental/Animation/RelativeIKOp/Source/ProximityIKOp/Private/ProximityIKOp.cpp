@@ -8,6 +8,7 @@
 #include "Rig/IKRigDataTypes.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "Engine/SkeletalMeshSocket.h"
 #include "Misc/FileHelper.h"
 
@@ -5519,7 +5520,7 @@ void FIKRetargetProximityIKOp::Run(
 			}
 			if (const USkeletalMesh* Mesh = Skel.SkeletalMesh)
 			{
-				if (const USkeletalMeshSocket* Socket = Mesh->FindSocket(BoneName))
+				if (const USkeletalMeshSocket* Socket = Mesh->GetPartial<FSkeletalMeshEngineData>().FindSocket(BoneName))
 				{
 					Idx = Skel.FindBoneIndexByName(Socket->BoneName);
 					if (Idx != INDEX_NONE)

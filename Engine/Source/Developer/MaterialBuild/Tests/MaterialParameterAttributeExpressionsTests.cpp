@@ -20,6 +20,7 @@
 #include "Materials/MaterialExpressionCurveAtlasRowParameter.h"
 #include "Materials/MaterialExpressionDoubleVectorParameter.h"
 #include "Materials/MaterialExpressionDynamicParameter.h"
+#include "Materials/MaterialExpressionFirstPersonOutput.h"
 #include "Materials/MaterialExpressionGetMaterialAttributes.h"
 #include "Materials/MaterialExpressionSetMaterialAttributes.h"
 #include "Misc/ScopeExit.h"
@@ -161,6 +162,9 @@ TEST_CASE("MaterialBuild::ParameterAttributes::Attribute names follow the materi
 	Material->MaterialDomain = MD_UI;
 	CHECK(NameOf(MP_EmissiveColor) == TEXT("Final Color"));
 
+	// A custom output has its own name for every material.
+	CHECK(FMaterialAttributeDefinitions::GetDisplayNameForMaterial(FMaterialAttributeDefinitions::GetCustomAttributeID(TEXT("BentNormal")), Material.Get()).ToString() == TEXT("BentNormal"));
+
 	// Without a material, the attribute has its own name.
 	CHECK(FMaterialAttributeDefinitions::GetDisplayNameForMaterial(MP_BaseColor, nullptr).ToString() == TEXT("BaseColor"));
 }
@@ -297,6 +301,27 @@ TEST_CASE("MaterialBuild::ParameterAttributes::The expressions translate without
 		CHECK(HasParameter(TEXT("Wide"), EMaterialParameterType::DoubleVector));
 	}
 
+	SECTION("A curve atlas row is a scalar parameter with the row of its curve")
+	{
+		const TStrongObjectPtr<UCurveLinearColorAtlas> Atlas(NewObject<UCurveLinearColorAtlas>(GetTransientPackage(), NAME_None, RF_Transient));
+		UCurveLinearColor* Curve = NewObject<UCurveLinearColor>(Atlas.Get());
+		Atlas->GetGradientCurves() = { NewObject<UCurveLinearColor>(Atlas.Get()), NewObject<UCurveLinearColor>(Atlas.Get()), Curve };
+		UMaterialExpressionCurveAtlasRowParameter* Row = AddExpression<UMaterialExpressionCurveAtlasRowParameter>(*Material);
+		Row->ParameterName = TEXT("Row");
+		Row->Atlas = Atlas.Get();
+		Row->Curve = Curve;
+		Inputs.EmissiveColor.Connect(0, Row);
+		const FTranslation Translation = Translate(*Material);
+		INFO(Translation.AllErrors());
+		REQUIRE(Translation.bSucceeded);
+		const FMaterialNumericParameterInfo* Parameter = Translation.UniformTable.NumericParameters.FindByPredicate([](const FMaterialNumericParameterInfo& Candidate)
+		{
+			return Candidate.ParameterType == EMaterialParameterType::Scalar && Candidate.ParameterInfo.GetName() == FName(TEXT("Row"));
+		});
+		REQUIRE(Parameter);
+		CHECK(Translation.UniformTable.GetDefaultParameterValue(Parameter->ParameterType, Parameter->DefaultValueOffset).AsFloatScalar() == 2.0f);
+	}
+
 	SECTION("A curve atlas row without an atlas reports it")
 	{
 		Inputs.EmissiveColor.Connect(0, AddExpression<UMaterialExpressionCurveAtlasRowParameter>(*Material));
@@ -307,7 +332,8 @@ TEST_CASE("MaterialBuild::ParameterAttributes::The expressions translate without
 }
 
 // Catches a material that cooks without Engine and silently loses what a Set Material Attributes node sets: the refraction of an
-// old material, which the load turns off when it finds no refraction pin, or a custom output, which the translator skips.
+// old material, which the load turns off when it finds no refraction pin, or a custom output, which the translator skips when it
+// has no expression class.
 TEST_CASE("MaterialBuild::ParameterAttributes::Without Engine, SetMaterialAttributes loses no attribute silently", "[MaterialBuild][ParameterAttributes]")
 {
 	const TStrongObjectPtr<UMaterial> Material = NewMaterial();
@@ -324,14 +350,68 @@ TEST_CASE("MaterialBuild::ParameterAttributes::Without Engine, SetMaterialAttrib
 		CHECK(GetEngineHost().IsRefractionPinPluggedIn(*Material));
 	}
 
-	SECTION("Custom output")
+	const auto TranslateCustomOutput = [&](const TCHAR* AttributeName)
 	{
-		Set->AttributeSetTypes.Add(FMaterialAttributeDefinitions::GetCustomAttributeID(TEXT("BentNormal")));
+		const FGuid AttributeID = FMaterialAttributeDefinitions::GetCustomAttributeID(AttributeName);
+		REQUIRE(FMaterialAttributeDefinitions::GetCustomAttribute(AttributeID));
+		Set->AttributeSetTypes = { AttributeID };
+		Set->Inputs.SetNum(1);
 		Set->Inputs.AddDefaulted_GetRef().Connect(0, Value);
+		return Translate(*Material);
+	};
+
+	SECTION("Custom outputs")
+	{
+		// The translation defines HAVE_<getter> for each getter that it writes. The shader template only tests these defines.
+		const TPair<const TCHAR*, TArray<const TCHAR*>> AttributeGetters[] =
+		{
+			{ TEXT("BentNormal"), { TEXT("GetBentNormal0") } },
+			{ TEXT("ClearCoatBottomNormal"), { TEXT("GetClearCoatBottomNormal0") } },
+			{ TEXT("CustomEyeTangent"), { TEXT("GetTangentOutput0") } },
+			{ TEXT("TemporalResponsiveness"), { TEXT("GetTemporalResponsivenessOutput0") } },
+			{ TEXT("MotionVectorWorldOffset"), { TEXT("GetMotionVectorWorldOffsetOutput0") } },
+			{ TEXT("FirstPersonInterpolationAlpha"), { TEXT("GetFirstPersonOutput0") } },
+			// The transmittance and the coverage come from one expression, so setting either writes both.
+			{ TEXT("TransmittanceColor"), { TEXT("GetThinTranslucentMaterialOutput0"), TEXT("GetThinTranslucentMaterialOutput1") } },
+			{ TEXT("ThinTranslucentSurfaceCoverage"), { TEXT("GetThinTranslucentMaterialOutput0"), TEXT("GetThinTranslucentMaterialOutput1") } },
+		};
+		for (const TPair<const TCHAR*, TArray<const TCHAR*>>& AttributeGetter : AttributeGetters)
+		{
+			const FTranslation Translation = TranslateCustomOutput(AttributeGetter.Key);
+			INFO(TCHAR_TO_UTF8(AttributeGetter.Key));
+			INFO(Translation.AllErrors());
+			REQUIRE(Translation.bSucceeded);
+			for (const TCHAR* Getter : AttributeGetter.Value)
+			{
+				INFO(TCHAR_TO_UTF8(Getter));
+				CHECK(Translation.MaterialSource.Contains(FString::Printf(TEXT("#define HAVE_%s 1"), Getter), ESearchCase::CaseSensitive));
+			}
+
+			// The renderer picks its passes and shaders by these.
+			const FStringView AttributeName(AttributeGetter.Key);
+			CHECK(Translation.bModifiesMeshPosition == (AttributeName == TEXTVIEW("FirstPersonInterpolationAlpha")));
+			CHECK(Translation.bUsesTemporalResponsiveness == (AttributeName == TEXTVIEW("TemporalResponsiveness")));
+			CHECK(Translation.bUsesMotionVectorWorldOffset == (AttributeName == TEXTVIEW("MotionVectorWorldOffset")));
+		}
+	}
+
+	// Nothing connects to a custom output node, so the translation only finds it by looking for it in the graph.
+	SECTION("A first person output node writes its output and moves the mesh")
+	{
+		AddExpression<UMaterialExpressionFirstPersonOutput>(*Material);
 		const FTranslation Translation = Translate(*Material);
 		INFO(Translation.AllErrors());
+		REQUIRE(Translation.bSucceeded);
+		CHECK(Translation.MaterialSource.Contains(TEXT("#define HAVE_GetFirstPersonOutput0 1"), ESearchCase::CaseSensitive));
+		CHECK(Translation.bModifiesMeshPosition);
+	}
+
+	SECTION("A custom output whose expression class isn't loaded")
+	{
+		const FTranslation Translation = TranslateCustomOutput(TEXT("MaterialCache"));
+		INFO(Translation.AllErrors());
 		CHECK_FALSE(Translation.bSucceeded);
-		CHECK(Translation.HasError(TEXT("The custom output attribute BentNormal is unavailable without Engine.")));
+		CHECK(Translation.HasError(TEXT("The custom output attribute MaterialCache is unavailable without Engine.")));
 	}
 }
 

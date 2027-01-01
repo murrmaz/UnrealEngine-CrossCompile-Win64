@@ -3,7 +3,8 @@
 
 using UnrealBuildTool;
 
-// The assets that game and render code share: textures and what streams them, and the static mesh vertex and index buffers.
+// The assets that game and render code share: textures and what streams them, the static mesh vertex and index buffers, and
+// the skeletal mesh bone maps and index, skin weight, cloth, duplicated vertex, half edge, vertex attribute and morph target buffers.
 [FileSetWatch("ShaderCacheCode", "Public/Shader/**/*.h", "Public/Shader/**/*.inl", "Internal/Shader/**/*.h", "Private/Shader/**/*.cpp")]
 [FileSetWatch("ShaderCacheCode", "Private/Materials/**/*.h", "Private/Materials/**/*.cpp")]
 [FileSetWatch("ShaderCacheCode", "Internal/Materials/**/*.h")]
@@ -20,6 +21,7 @@ public class RenderAssets : ModuleRules
 		bForceIncludeTestsFolder = false;
 
 		PublicDependencyModuleNames.AddRange([
+			"AnimationCore", // FBoneIndexType (ReferenceSkeleton.h) and the bone influence limits (GPUSkinPublicDefs.h)
 			"Core",
 			"CoreUObject",
 			"Curves",

@@ -7,7 +7,6 @@
 
 #include "MaterialShared.h"
 #include "Materials/IMaterialBuildEngineHost.h"
-#include "Materials/MaterialExpressionMaterialFunctionCall.h"
 #include "Materials/MaterialUpdateScope.h"
 #include "Materials/Translation/MaterialTranslator.h"
 #include "TestHarness.h"
@@ -42,6 +41,8 @@ public:
 		bool bOutputPins;
 	};
 	TArray<FPinRemap> PinRemaps;
+	TArray<FString> CompositeGraphNames;
+	TArray<UMaterialExpression*> RebuiltNodes;
 	TArray<FName> RefreshedPropertyPins;
 	int32 NumPropertyWindowRebuilds = 0;
 	UTexture* DefaultTexture = nullptr;
@@ -96,10 +97,6 @@ public:
 	virtual void OnMaterialUsageFlagsChanged(UMaterial&, int32) override { ++NumUsageChanges; }
 	virtual TOptional<bool> IsUserModulePackage(const UPackage*) const override { return false; }
 	virtual void FlushVirtualTextureCache() override {}
-	virtual bool HasMaterialOutputExpression(const UMaterial&, EMaterialOutputExpression Output) const override
-	{
-		return Output == EMaterialOutputExpression::ThinTranslucent;
-	}
 	virtual void PublishToRenderState(TArrayView<UMaterialInterface*> Owners) override { Published.Append(Owners); }
 	virtual void RedrawViewports() override { ++NumRedraws; }
 	virtual void OnMaterialAggregateCycleCleared(const UMaterialAggregate&, FName AttributeName) override
@@ -117,11 +114,17 @@ public:
 	{
 		PinRemaps.Add({ TArray<int32>(OldToNewPin), bInputPins, bOutputPins });
 	}
+	virtual void RenameCompositeGraph(UMaterialExpression&, const FString& Name) override { CompositeGraphNames.Add(Name); }
+	// Acts as if every expression has a node.
+	virtual void EditExpressionGraphNodes(UMaterial&, TConstArrayView<UMaterialExpression*> Expressions, TFunctionRef<void()> Edit) override
+	{
+		Edit();
+		RebuiltNodes.Append(Expressions);
+	}
 	virtual void RefreshExpressionPropertyPin(UMaterialExpression&, FName PropertyName) override { RefreshedPropertyPins.Add(PropertyName); }
 	virtual void RefreshExpressionGraphNode(UMaterialExpression&) override { ++NumRefreshedNodes; }
 	virtual void ForcePropertyWindowRebuild(UObject&) override { ++NumPropertyWindowRebuilds; }
 	virtual bool IsMaterialCacheExpressionNonUVDerived(const UMaterialExpression&, uint64&) const override { return false; }
-	virtual bool IsMaterialFunctionBoundary(const UMaterialExpression& Expression) const override { return Expression.IsA<UMaterialExpressionMaterialFunctionCall>(); }
 	virtual UTexture* GetDefaultTexture() const override { return DefaultTexture; }
 	virtual UTexture* GetMaterialExpressionDefaultTexture(EMaterialExpressionDefaultTexture Kind) override
 	{

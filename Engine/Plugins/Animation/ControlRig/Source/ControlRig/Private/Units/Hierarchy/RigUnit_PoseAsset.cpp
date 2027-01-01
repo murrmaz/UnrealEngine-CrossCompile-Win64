@@ -6,6 +6,7 @@
 #include "Rigs/RigHierarchyController.h"
 #include "AnimationRuntime.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "ControlRig.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(RigUnit_PoseAsset)
@@ -247,7 +248,7 @@ const USkeleton* FRigUnit_PoseAsset_WorkData::GetTargetSkeleton(const FRigVMExec
 	{
 		if (const USkeletalMesh* SkeletalMesh = Cast<USkeletalMesh>(SkeletalMeshComponent->GetSkinnedAsset()))
 		{
-			return SkeletalMesh->GetSkeleton();
+			return SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 		}
 	}
 	return nullptr;

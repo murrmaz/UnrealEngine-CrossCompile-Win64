@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "Animation/ReferenceSkeletonModifier.h"
 #include "CoreMinimal.h"
 #include "ReferenceSkeleton.h"
 

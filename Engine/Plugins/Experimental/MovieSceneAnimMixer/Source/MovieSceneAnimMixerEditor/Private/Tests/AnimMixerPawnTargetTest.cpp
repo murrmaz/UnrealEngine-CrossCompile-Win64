@@ -31,6 +31,7 @@
 #include "RigVMModel/RigVMController.h"
 #include "RigVMModel/Nodes/RigVMUnitNode.h"
 #include "Sections/MovieScene3DTransformSection.h"
+#include "SkeletalMeshEngineData.h"
 #include "Systems/MovieSceneAnimBlueprintTargetSystem.h"
 #include "Systems/MovieSceneAnimNextTargetSystem.h"
 #include "UAF/AnimNodeCore/UAFAnimNodeDescEx.h"
@@ -81,7 +82,7 @@ struct FScopedBackend
 static USkeleton* LoadTestSkeleton()
 {
 	USkeletalMesh* Mesh = LoadObject<USkeletalMesh>(nullptr, TEXT("/Engine/EngineMeshes/SkeletalCube.SkeletalCube"));
-	return Mesh ? Mesh->GetSkeleton() : nullptr;
+	return Mesh ? Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr;
 }
 
 /** The pose an animation alone produces at a time, in the mesh's bone order. */

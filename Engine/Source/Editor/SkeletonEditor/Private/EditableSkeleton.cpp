@@ -15,6 +15,7 @@
 #include "Animation/AnimSequence.h"
 #include "Animation/PoseAsset.h"
 #include "Engine/SkeletalMeshSocket.h"
+#include "SkeletalMeshEngineData.h"
 #include "Framework/Notifications/NotificationManager.h"
 #include "Widgets/Notifications/SNotificationList.h"
 #include "ISkeletonTree.h"
@@ -74,7 +75,7 @@ private:
 
 		if (USkeletalMesh* SocketMesh = Cast<USkeletalMesh>(NewSocket->GetOuter()))
 		{
-			SocketMesh->GetMeshOnlySocketList().Add(NewSocket);
+			SocketMesh->GetPartial<FSkeletalMeshEngineData>().GetMeshOnlySocketList().Add(NewSocket);
 			RefSkel = &SocketMesh->GetRefSkeleton();
 		}
 		else if (USkeleton* SocketSkeleton = Cast<USkeleton>(NewSocket->GetOuter()))
@@ -286,7 +287,7 @@ bool FEditableSkeleton::DoesSocketAlreadyExist(const USkeletalMeshSocket* InSock
 	TArray<TObjectPtr<USkeletalMeshSocket>>* SocketArrayPtr = nullptr;
 	if (SocketParentType == ESocketParentType::Mesh && InSkeletalMesh)
 	{
-		SocketArrayPtr = &InSkeletalMesh->GetMeshOnlySocketList();
+		SocketArrayPtr = &InSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetMeshOnlySocketList();
 	}
 	else if(SocketParentType == ESocketParentType::Skeleton)
 	{
@@ -402,7 +403,7 @@ static USkeletalMeshSocket* FindSocket(const FName& InSocketName, USkeletalMesh*
 	// first check the skeletal mesh as that is the behavior of USkinnedMeshComponent
 	if (InSkeletalMesh != nullptr)
 	{
-		Socket = InSkeletalMesh->FindSocket(InSocketName);
+		Socket = InSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().FindSocket(InSocketName);
 	}
 
 	if (Socket == nullptr && InSkeleton != nullptr)
@@ -452,7 +453,7 @@ void FEditableSkeleton::RenameSocket(const FName OldSocketName, const FName NewS
 
 		if (InSkeletalMesh != nullptr)
 		{
-			FPreviewAssetAttachContainer& PreviewAttachedAssetContainer = InSkeletalMesh->GetPreviewAttachedAssetContainer();
+			FPreviewAssetAttachContainer& PreviewAttachedAssetContainer = InSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetPreviewAttachedAssetContainer();
 			bool bMeshModified = false;
 			for (int AttachedObjectIndex = 0; AttachedObjectIndex < PreviewAttachedAssetContainer.Num(); ++AttachedObjectIndex)
 			{
@@ -495,7 +496,7 @@ void FEditableSkeleton::SetSocketParent(const FName& SocketName, const FName& Ne
 
 	if (InSkeletalMesh)
 	{
-		Socket = InSkeletalMesh->FindSocket(SocketName);
+		Socket = InSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().FindSocket(SocketName);
 		ReferenceSkeleton = &InSkeletalMesh->GetRefSkeleton();
 	}
 	if (!Socket && Skeleton)
@@ -642,7 +643,7 @@ void FEditableSkeleton::HandleCustomizeSocket(USkeletalMeshSocket* InSocketToCus
 		NewSocket->RelativeRotation = InSocketToCustomize->RelativeRotation;
 		NewSocket->RelativeScale = InSocketToCustomize->RelativeScale;
 
-		InSkeletalMesh->GetMeshOnlySocketList().Add(NewSocket);
+		InSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetMeshOnlySocketList().Add(NewSocket);
 	}
 }
 
@@ -682,7 +683,7 @@ void FEditableSkeleton::HandleRemoveAllAssets(TSharedPtr<IPersonaPreviewScene> I
 	if (SkeletalMesh)
 	{
 		SkeletalMesh->Modify();
-		DeleteAttachedObjects(SkeletalMesh->GetPreviewAttachedAssetContainer(), InPreviewScene);
+		DeleteAttachedObjects(SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetPreviewAttachedAssetContainer(), InPreviewScene);
 	}
 }
 
@@ -744,7 +745,7 @@ USkeletalMeshSocket* FEditableSkeleton::DuplicateSocket(const FSelectedSocketInf
 	}
 	else if (InSkeletalMesh)
 	{
-		InSkeletalMesh->GetMeshOnlySocketList().Add(NewSocket);
+		InSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetMeshOnlySocketList().Add(NewSocket);
 	}
 
 	// Duplicated attached assets
@@ -813,7 +814,7 @@ void FEditableSkeleton::HandleAttachAssets(const TArray<UObject*>& InObjects, co
 				{
 					InPreviewScene->AttachObjectToPreviewComponent(Object, InAttachToName);
 				}
-				SkeletalMesh->GetPreviewAttachedAssetContainer().AddAttachedObject(Object, InAttachToName);
+				SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetPreviewAttachedAssetContainer().AddAttachedObject(Object, InAttachToName);
 			}
 		}
 		else if (Skeleton)
@@ -863,7 +864,7 @@ void FEditableSkeleton::HandleDeleteAttachedAssets(const TArray<FPreviewAttached
 
 			if (SkeletalMesh != nullptr)
 			{
-				SkeletalMesh->GetPreviewAttachedAssetContainer().RemoveAttachedObject(AttachedObject.GetAttachedObject(), AttachedObject.AttachedTo);
+				SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetPreviewAttachedAssetContainer().RemoveAttachedObject(AttachedObject.GetAttachedObject(), AttachedObject.AttachedTo);
 
 				if (InPreviewScene.IsValid())
 				{
@@ -894,11 +895,12 @@ void FEditableSkeleton::HandleDeleteSockets(const TArray<FSelectedSocketInfo>& I
 			USkeletalMesh* SkeletalMesh = InPreviewScene->GetPreviewMeshComponent()->GetSkeletalMeshAsset();
 			if (SkeletalMesh != nullptr)
 			{
-				UObject* Object = SkeletalMesh->GetPreviewAttachedAssetContainer().GetAttachedObjectByAttachName(SocketName);
+				FSkeletalMeshEngineData& MeshData = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
+				UObject* Object = MeshData.GetPreviewAttachedAssetContainer().GetAttachedObjectByAttachName(SocketName);
 				if (Object)
 				{
 					SkeletalMesh->Modify();
-					SkeletalMesh->GetPreviewAttachedAssetContainer().RemoveAttachedObject(Object, SocketName);
+					MeshData.GetPreviewAttachedAssetContainer().RemoveAttachedObject(Object, SocketName);
 					if (InPreviewScene.IsValid())
 					{
 						InPreviewScene->RemoveAttachedObjectFromPreviewComponent(Object, SocketName);
@@ -906,7 +908,7 @@ void FEditableSkeleton::HandleDeleteSockets(const TArray<FSelectedSocketInfo>& I
 				}
 
 				SkeletalMesh->Modify();
-				SkeletalMesh->GetMeshOnlySocketList().Remove(SocketInfo.Socket);
+				MeshData.GetMeshOnlySocketList().Remove(SocketInfo.Socket);
 			}
 		}
 
@@ -1647,7 +1649,7 @@ void FEditableSkeleton::FindUnusedBones(TArray<FName>& OutSkeletonBones, bool bS
 		Filter.ClassPaths.Add(USkeletalMesh::StaticClass()->GetClassPathName());
 
 		FString SkeletonString = FAssetData(Skeleton).GetExportTextName();
-		Filter.TagsAndValues.Add(USkeletalMesh::GetSkeletonMemberName(), SkeletonString);
+		Filter.TagsAndValues.Add(FSkeletalMeshEngineData::GetSkeletonMemberName(), SkeletonString);
 
 		TArray<FAssetData> SkeletalMeshes;
 		FAssetRegistryModule& AssetRegistryModule = FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry"));
@@ -1672,7 +1674,7 @@ void FEditableSkeleton::FindUnusedBones(TArray<FName>& OutSkeletonBones, bool bS
 	Filter.ClassPaths.Add(USkeletalMesh::StaticClass()->GetClassPathName());
 	
 	FString SkeletonString = FAssetData(Skeleton).GetExportTextName();
-	Filter.TagsAndValues.Add(USkeletalMesh::GetSkeletonMemberName(), SkeletonString);
+	Filter.TagsAndValues.Add(FSkeletalMeshEngineData::GetSkeletonMemberName(), SkeletonString);
 	
 	TArray<FAssetData> SkeletalMeshes;
 	FAssetRegistryModule& AssetRegistryModule = FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry"));

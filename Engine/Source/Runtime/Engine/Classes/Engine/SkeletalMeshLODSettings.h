@@ -13,6 +13,8 @@
 #include "PerQualityLevelProperties.h"
 #include "SkeletalMeshLODSettings.generated.h"
 
+class USkeletalMesh;
+
 UENUM()
 enum class EBoneFilterActionOption : uint8
 {

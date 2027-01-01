@@ -22,11 +22,13 @@
 #include "DNA.h"
 #include "DNAReader.h"
 #include "DNAUtils.h"
+#include "SkeletalMeshEngineData.h"
 #include "SkelMeshDNAUtils.h"
 #include "DNAToSkelMeshMap.h"
 #include "SkelMeshDNAReader.h"
 
 #include "Algo/AllOf.h"
+#include "Algo/Transform.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/SkeletalMesh.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -68,7 +70,6 @@
 #if WITH_EDITOR
 #include "ControlRigBlueprintLegacy.h"
 #include "AssetRegistry/IAssetRegistry.h"
-#include "LODUtilities.h"
 #include "PackageTools.h"
 #include "AssetToolsModule.h"
 #include "Exporters/StaticMeshExporterOBJ.h"
@@ -125,7 +126,7 @@ namespace
 	static void UpdateJoints(USkeletalMesh* InSkelMesh, IDNAReader* InDNAReader, FDNAToSkelMeshMap* InDNAToSkelMeshMap)
 	{
 		{	// Scoping of RefSkelModifier
-			FReferenceSkeletonModifier RefSkelModifier(InSkelMesh->GetRefSkeleton(), InSkelMesh->GetSkeleton());
+			FReferenceSkeletonModifier RefSkelModifier(InSkelMesh->GetRefSkeleton(), InSkelMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton());
 
 			// copy here
 			TArray<FTransform> RawBonePose = InSkelMesh->GetRefSkeleton().GetRawRefBonePose();
@@ -428,7 +429,7 @@ void UMetaHumanIdentityFace::PostLoad()
 	if (IsConformalRigValid())
 	{
 		// Get rig of the physics asset as they interfere with the skeletal mesh bounding box
-		RigComponent->GetSkeletalMeshAsset()->SetPhysicsAsset(nullptr);
+		RigComponent->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().SetPhysicsAsset(nullptr);
 		RigComponent->UpdateBounds();
 	}
 }
@@ -1483,7 +1484,7 @@ void UMetaHumanIdentityFace::UpdateSourceData(USkeletalMesh* SkelMesh, IDNAReade
 		}
 		ImportData.Influences.Append(NewInfluences);
 		// Sort influences by vertex index.
-		FLODUtilities::ProcessImportMeshInfluences(ImportData.Wedges.Num(), ImportData.Influences, SkelMesh->GetPathName());
+		SkeletalMeshImportData::ProcessImportMeshInfluences(ImportData.Wedges.Num(), ImportData.Influences, SkelMesh->GetPathName());
 
 		// Update reference pose.
 		const int32 JointCount = LODModel.RequiredBones.Num();
@@ -1531,7 +1532,9 @@ void UMetaHumanIdentityFace::UpdateSourceData(USkeletalMesh* SkelMesh, IDNAReade
 			}
 		}
 
-		ImportData.GetMeshDescription(SkelMesh, &SkelMesh->GetLODInfo(LODIndex)->BuildSettings, *MeshDescription);
+		TArray<FName> MaterialSlotNames;
+		Algo::Transform(SkelMesh->GetMaterials(), MaterialSlotNames, &FSkeletalMaterial::ImportedMaterialSlotName);
+		ImportData.GetMeshDescription(SkelMesh, MaterialSlotNames, &SkelMesh->GetLODInfo(LODIndex)->BuildSettings, *MeshDescription);
 		SkelMesh->CommitMeshDescription(LODIndex);
 	}
 }
@@ -1579,7 +1582,7 @@ void UMetaHumanIdentityFace::UpdateCaptureDataConfigName()
 
 void UMetaHumanIdentityFace::ApplyDNAToRigComponent(TSharedPtr<class IDNAReader>  InDNAReader, bool bInUpdateBlendShapes, bool bInUpdateSkinWeights)
 {
-	if (RigComponent != nullptr && RigComponent->GetSkeletalMeshAsset() != nullptr && RigComponent->GetSkeletalMeshAsset()->GetSkeleton() != nullptr)
+	if (RigComponent != nullptr && RigComponent->GetSkeletalMeshAsset() != nullptr && RigComponent->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() != nullptr)
 	{
 		double ApplyDNADuration = 0.0;
 		FDurationTimer Timer{ ApplyDNADuration };
@@ -2173,7 +2176,7 @@ EIdentityErrorCode UMetaHumanIdentityFace::InitializeRig()
 		NewRigPath = FPackageName::GetLongPackagePath(NewRigPath);
 
 		USkeletalMesh* RigSkeletalMesh = CreateFaceArchetypeSkelmesh(NewRigAssetName, NewRigPath);
-		if (RigSkeletalMesh == nullptr || RigSkeletalMesh->GetSkeleton() == nullptr)
+		if (RigSkeletalMesh == nullptr || RigSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() == nullptr)
 		{
 			return EIdentityErrorCode::CreateRigFromDNA;
 		}
@@ -2183,7 +2186,7 @@ EIdentityErrorCode UMetaHumanIdentityFace::InitializeRig()
 			TSoftObjectPtr<UObject> FaceboardControlRigAsset = FMetaHumanCommonDataUtils::GetDefaultControlRigFromRegistry(FMetaHumanCommonDataUtils::GetAnimatorPluginFaceControlRigPath());
 			if (!FaceboardControlRigAsset.IsNull())
 			{
-				RigSkeletalMesh->SetDefaultAnimatingRig(FaceboardControlRigAsset);
+				RigSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetDefaultAnimatingRig(FaceboardControlRigAsset);
 			}
 			else
 			{
@@ -2192,7 +2195,7 @@ EIdentityErrorCode UMetaHumanIdentityFace::InitializeRig()
 		}
 
 		// Get rid of the physics asset as it interferes with how bounding boxes are calculated
-		RigSkeletalMesh->SetPhysicsAsset(nullptr);
+		RigSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetPhysicsAsset(nullptr);
 
 		if (UDNA* DNAAsset = USkelMeshDNAUtils::GetMeshDNAAsset(RigSkeletalMesh))
 		{

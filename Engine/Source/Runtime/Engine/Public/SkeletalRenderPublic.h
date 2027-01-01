@@ -40,6 +40,12 @@ namespace Nanite
 	struct FMaterialAudit;
 }
 
+enum class ESkinVertexFactoryMode
+{
+	Default,
+	RayTracing
+};
+
 struct FSkinWeightVertexBufferInfo
 {
 	FShaderResourceViewRHIRef InputWeightStreamSRV;

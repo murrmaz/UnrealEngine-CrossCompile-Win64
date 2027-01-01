@@ -19,6 +19,7 @@
 #include "RigMapperEditorGraphUtils.h"
 #include "RigMapperGraph/RigMapperDefinitionEditorGraph.h"
 #include "RigMapperGraphService.h"
+#include "SkeletalMeshEngineData.h"
 #include "UObject/Package.h"
 #include "UObject/StrongObjectPtr.h"
 #include "UObject/UObjectIterator.h"
@@ -35,11 +36,11 @@ bool FRigMapperCandidateReviewTest::RunTest(const FString& Parameters)
 	}
 	URigMapperAuthoringSubsystem* Subsystem = GEditor->GetEditorSubsystem<URigMapperAuthoringSubsystem>();
 	USkeletalMesh* Mesh = LoadObject<USkeletalMesh>(nullptr, TEXT("/Engine/EngineMeshes/SkeletalCube.SkeletalCube"));
-	if (!TestNotNull(TEXT("Authoring subsystem"), Subsystem) || !TestTrue(TEXT("Engine skeleton available"), Mesh && Mesh->GetSkeleton()))
+	if (!TestNotNull(TEXT("Authoring subsystem"), Subsystem) || !TestTrue(TEXT("Engine skeleton available"), Mesh && Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()))
 	{
 		return false;
 	}
-	USkeleton* Skeleton = Mesh->GetSkeleton();
+	USkeleton* Skeleton = Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	for (TObjectIterator<UMirrorDataTable> It; It; ++It)
 	{
 		if (It->Skeleton == Skeleton)

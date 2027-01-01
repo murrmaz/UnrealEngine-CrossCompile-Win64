@@ -14,6 +14,8 @@
 #include "Animation/AnimCurveMetadata.h"
 #include "Animation/AnimBulkCurves.h"
 
+#define UE_API ENGINE_API
+
 class USkeletalMesh;
 struct FBoneContainer;
 struct FSkeletonRemapping;
@@ -114,16 +116,6 @@ struct FOrientAndScaleRetargetingCachedData
 		, TargetTranslation(InTargetTranslation)
 	{
 	}
-};
-
-/**
- * An array of cached curve remappings. This is used to remap curves between skeletons.
- * It is used in the FBoneContainer and is generated using a lazy approach. 
- */
-struct FCachedSkeletonCurveMapping
-{
-	TArray<SmartName::UID_Type>	UIDToArrayIndices; /** The mapping table used for mapping curves. This is indexed by UID and returns the curve index, or MAX_uint16 in case its not used. */
-	bool bIsDirty = true; /** Specifies whether we need to rebuild this cached data or not. */
 };
 
 /** Retargeting cached data for a specific Retarget Source */
@@ -252,20 +244,20 @@ private:
 
 public:
 
-	ENGINE_API FBoneContainer();
+	UE_API FBoneContainer();
 
-	ENGINE_API FBoneContainer(const TArrayView<const FBoneIndexType>& InRequiredBoneIndexArray, const UE::Anim::FCurveFilterSettings& InCurveFilterSettings, UObject& InAsset);
+	UE_API FBoneContainer(const TArrayView<const FBoneIndexType>& InRequiredBoneIndexArray, const UE::Anim::FCurveFilterSettings& InCurveFilterSettings, UObject& InAsset);
 	
-	ENGINE_API void InitializeTo(const TArrayView<const FBoneIndexType>& InRequiredBoneIndexArray, const UE::Anim::FCurveFilterSettings& InCurveFilterSettings, const UObject& InAsset);
+	UE_API void InitializeTo(const TArrayView<const FBoneIndexType>& InRequiredBoneIndexArray, const UE::Anim::FCurveFilterSettings& InCurveFilterSettings, const UObject& InAsset);
 	
 	UE_DEPRECATED(5.3, "Please use the constructor that takes a FCurveFilterSettings.")
-	ENGINE_API FBoneContainer(const TArrayView<const FBoneIndexType>& InRequiredBoneIndexArray, const FCurveEvaluationOption& CurveEvalOption, UObject& InAsset);
+	UE_API FBoneContainer(const TArrayView<const FBoneIndexType>& InRequiredBoneIndexArray, const FCurveEvaluationOption& CurveEvalOption, UObject& InAsset);
 
 	UE_DEPRECATED(5.3, "Please use InitializeTo that takes a FCurveFilterSettings.")
-	ENGINE_API void InitializeTo(const TArrayView<const FBoneIndexType>& InRequiredBoneIndexArray, const FCurveEvaluationOption& CurveEvalOption, const UObject& InAsset);
+	UE_API void InitializeTo(const TArrayView<const FBoneIndexType>& InRequiredBoneIndexArray, const FCurveEvaluationOption& CurveEvalOption, const UObject& InAsset);
 
 	/** Resets the container and reclaims all allocated memory but preserve the serial number. */
-	ENGINE_API void Reset();
+	UE_API void Reset();
 
 	/** Returns true if FBoneContainer is Valid. Needs an Asset, a RefPoseArray, and a RequiredBonesArray. */
 	const bool IsValid() const
@@ -417,22 +409,19 @@ public:
 	}
 
 	/** Get BoneIndex for BoneName for current Asset. */
-	ENGINE_API int32 GetPoseBoneIndexForBoneName(const FName& BoneName) const;
+	UE_API int32 GetPoseBoneIndexForBoneName(const FName& BoneName) const;
 
 	/** Get ParentBoneIndex for current Asset. */
-	ENGINE_API int32 GetParentBoneIndex(const int32 BoneIndex) const;
+	UE_API int32 GetParentBoneIndex(const int32 BoneIndex) const;
 
 	/** Get ParentBoneIndex for current Asset. */
-	ENGINE_API FCompactPoseBoneIndex GetParentBoneIndex(const FCompactPoseBoneIndex& BoneIndex) const;
-
-	/** Get Depth between bones for current asset. */
-	ENGINE_API int32 GetDepthBetweenBones(const int32 BoneIndex, const int32 ParentBoneIndex) const;
+	UE_API FCompactPoseBoneIndex GetParentBoneIndex(const FCompactPoseBoneIndex& BoneIndex) const;
 
 	/** Returns true if bone is child of for current asset. */
-	ENGINE_API bool BoneIsChildOf(const int32 BoneIndex, const int32 ParentBoneIndex) const;
+	UE_API bool BoneIsChildOf(const int32 BoneIndex, const int32 ParentBoneIndex) const;
 
 	/** Returns true if bone is child of for current asset. */
-	ENGINE_API bool BoneIsChildOf(const FCompactPoseBoneIndex& BoneIndex, const FCompactPoseBoneIndex& ParentBoneIndex) const;
+	UE_API bool BoneIsChildOf(const FCompactPoseBoneIndex& BoneIndex, const FCompactPoseBoneIndex& ParentBoneIndex) const;
 
 	/** Get filter used for filtering by LOD/bone */
 	const UE::Anim::FCurveFilter& GetCurveFilter() const
@@ -447,10 +436,10 @@ public:
 	}
 
 	UE_DEPRECATED(5.3, "GetUIDToArrayLookupTable is deprecated, it is no longer used.")
-	ENGINE_API TArray<uint16> const& GetUIDToArrayLookupTable() const;
+	UE_API TArray<uint16> const& GetUIDToArrayLookupTable() const;
 
 	UE_DEPRECATED(5.3, "GetUIDToArrayIndexLookupTableValidCount is deprecated, it is no longer used.")
-	ENGINE_API int32 GetUIDToArrayIndexLookupTableValidCount() const;
+	UE_API int32 GetUIDToArrayIndexLookupTableValidCount() const;
 
 	UE_DEPRECATED(5.0, "GetUIDToNameLookupTable is deprecated, please access from the SmartNameMapping directly via GetSkeletonAsset()->GetSmartNameContainer(USkeleton::AnimCurveMappingName)")
 	TArray<FName> const& GetUIDToNameLookupTable() const
@@ -460,10 +449,10 @@ public:
 	}
 
 	UE_DEPRECATED(5.0, "GetUIDToCurveTypeLookupTable is deprecated, please access from the SmartNameMapping directly via GetSkeletonAsset()->GetSmartNameContainer(USkeleton::AnimCurveMappingName)")
-	ENGINE_API TArray<FAnimCurveType> const& GetUIDToCurveTypeLookupTable() const;
+	UE_API TArray<FAnimCurveType> const& GetUIDToCurveTypeLookupTable() const;
 
 	UE_DEPRECATED(5.3, "GetUIDToArrayLookupTableBackup is deprecated, it is no longer used.")
-	ENGINE_API TArray<SmartName::UID_Type> const& GetUIDToArrayLookupTableBackup() const;
+	UE_API TArray<SmartName::UID_Type> const& GetUIDToArrayLookupTableBackup() const;
 
 	/**
 	* Serializes the bones
@@ -657,6 +646,20 @@ public:
 		return FCompactPoseBoneIndex(GetBoneIndicesArray().IndexOfByKey(BoneIndex.GetInt()));
 	}
 
+	/** Looks up the bone of BoneReference by name in this container and caches its indices in it. Returns false if it wasn't found. */
+	UE_API bool InitializeBoneReference(FBoneReference& BoneReference) const;
+
+	/** Returns true if BoneReference has a bone index and the bone is one of the required bones. */
+	UE_API bool ContainsBoneReference(const FBoneReference& BoneReference) const;
+
+	/**
+	 * The bone's index in the skeleton, the mesh or the compact pose. An invalid index if BoneReference isn't initialized or the bone isn't in it.
+	 * BoneReference must be initialized with this container or with a skeleton. With a container, the compact pose index is the one cached then.
+	 */
+	UE_API FSkeletonPoseBoneIndex GetSkeletonPoseIndexFromBoneReference(const FBoneReference& BoneReference) const;
+	UE_API FMeshPoseBoneIndex GetMeshPoseIndexFromBoneReference(const FBoneReference& BoneReference) const;
+	UE_API FCompactPoseBoneIndex GetCompactPoseIndexFromBoneReference(const FBoneReference& BoneReference) const;
+
 	UE_DEPRECATED(5.3, "Please use CacheRequiredAnimCurves with a FCurveFilterSettings.")
 	void CacheRequiredAnimCurveUids(const FCurveEvaluationOption& CurveEvalOption)
 	{
@@ -665,19 +668,15 @@ public:
 	}
 
 	/** Cache required Anim Curves */
-	ENGINE_API void CacheRequiredAnimCurves(const UE::Anim::FCurveFilterSettings& InCurveFilterSettings);
+	UE_API void CacheRequiredAnimCurves(const UE::Anim::FCurveFilterSettings& InCurveFilterSettings);
 	
-	ENGINE_API const FRetargetSourceCachedData& GetRetargetSourceCachedData(const FName& InRetargetSource) const;
-	ENGINE_API const FRetargetSourceCachedData& GetRetargetSourceCachedData(const FName& InSourceName, const FSkeletonRemapping& InRemapping, const TArray<FTransform>& InRetargetTransforms) const;
+	const FRetargetSourceCachedData& GetRetargetSourceCachedData(const FName& InRetargetSource) const;
+	const FRetargetSourceCachedData& GetRetargetSourceCachedData(const FName& InSourceName, const FSkeletonRemapping& InRemapping, const TArray<FTransform>& InRetargetTransforms) const;
 
 #if DO_CHECK
 	/** Get the LOD that we calculated required bones when regenerated */
 	int32 GetCalculatedForLOD() const { return CalculatedForLOD; }
 #endif
-	
-	// Curve remapping
-	ENGINE_API const FCachedSkeletonCurveMapping& GetOrCreateCachedCurveMapping(const FSkeletonRemapping* SkeletonRemapping);
-	ENGINE_API void MarkAllCachedCurveMappingsDirty();
 
 	// Get the serial number of this bone container. @see SerialNumber
 	uint16 GetSerialNumber() const { return SerialNumber; }
@@ -690,16 +689,18 @@ private:
 	mutable TMap<FRetargetSourceCachedDataKey, FRetargetSourceCachedData> RetargetSourceCachedDataLUT;
 
 	/** Initialize FBoneContainer. */
-	ENGINE_API void Initialize(const UE::Anim::FCurveFilterSettings& CurveFilterSettings);
+	void Initialize(const UE::Anim::FCurveFilterSettings& CurveFilterSettings);
 
 	/** Cache remapping data if current Asset is a SkeletalMesh, with all compatible Skeletons. */
-	ENGINE_API void RemapFromSkelMesh(USkeletalMesh const & SourceSkeletalMesh, USkeleton& TargetSkeleton);
+	void RemapFromSkelMesh(USkeletalMesh const & SourceSkeletalMesh, USkeleton& TargetSkeleton);
 
 	/** Cache remapping data if current Asset is a Skeleton, with all compatible Skeletons. */
-	ENGINE_API void RemapFromSkeleton(USkeleton const & SourceSkeleton);
+	void RemapFromSkeleton(USkeleton const & SourceSkeleton);
 
 	// Regenerate the serial number after internal data is updated
-	ENGINE_API void RegenerateSerialNumber();
+	void RegenerateSerialNumber();
 };
+
+#undef UE_API
 
 

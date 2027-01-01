@@ -18,7 +18,7 @@
 #include "MeshResizing/CustomRegionResizing.h"
 #include "MeshResizing/RBFInterpolation.h"
 #include "PropertyHandle.h"
-#include "ReferenceSkeleton.h"
+#include "Animation/ReferenceSkeletonModifier.h"
 #include "SkeletalMeshAttributes.h"
 #include "ToDynamicMesh.h"
 
@@ -620,7 +620,7 @@ namespace UE::Chaos::ClothAsset
 		FMeshBoneInfo RootBoneInfo;
 		RootBoneInfo.Name = FName("Root");
 		SkeletonModifier.Add(RootBoneInfo, FTransform());
-		RootBoneRefSkeleton.RebuildRefSkeleton(nullptr, true);
+		RootBoneRefSkeleton.RebuildRefSkeleton({}, true);
 
 		IMeshUtilities& MeshUtilities = FModuleManager::Get().LoadModuleChecked<IMeshUtilities>("MeshUtilities");
 		TArray<FText> WarningMessages;

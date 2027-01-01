@@ -10,6 +10,7 @@
 #include "Async/ParallelFor.h"
 #include "Engine/SkinnedAsset.h"
 #include "ProfilingDebugging/CsvProfiler.h"
+#include "SkinnedAssetEngineFunctions.h"
 #include "Skinning/AnimSequenceTransformProviderCommon.h"
 
 CSV_DEFINE_CATEGORY(AnimSequenceTransformProvider, true);
@@ -30,7 +31,7 @@ void UAnimSequenceTransformProviderDataInstance::BuildRootMotionState()
 		UpdateRootMotionSlot(SlotIndex);
 	}
 
-	const USkeleton* Skeleton = SkinnedAsset ? SkinnedAsset->GetSkeleton() : nullptr;
+	const USkeleton* Skeleton = SkinnedAsset ? SkinnedAsset->GetPartial<FSkinnedAssetEngineFunctions>().GetSkeleton() : nullptr;
 	State.LayerRootWeights.SetNum(Layers.Num());
 	for (int32 LayerIndex = 0; LayerIndex < Layers.Num(); ++LayerIndex)
 	{

@@ -9,6 +9,7 @@
 #include "Engine/SkeletalMesh.h"
 #include "Animation/AnimBlueprint.h"
 #include "Animation/AnimBlueprintGeneratedClass.h"
+#include "SkeletalMeshEngineData.h"
 
 static constexpr const TCHAR* FaceDNAPath = TEXT("/ArchetypeDNA/SKM_Face.dna");
 static constexpr const TCHAR* BodyDNAPath = TEXT("/ArchetypeDNA/SKM_Body.dna");
@@ -52,7 +53,8 @@ void FMetaHumanCommonDataUtils::SetPostProcessAnimBP(TNotNull<USkeletalMesh*> In
 {
 	FSoftObjectPath SoftPath(InAssetPath);
 	const FName FaceRigLongPackageName = FName(*SoftPath.GetLongPackageName());
-	
+	FSkeletalMeshEngineData& MeshEngineData = InSkelMesh->GetPartial<FSkeletalMeshEngineData>();
+
 	FAssetData AnimBPAsset = GetFirstAssetData(FaceRigLongPackageName);
 	if (AnimBPAsset.IsValid())
 	{
@@ -60,18 +62,18 @@ void FMetaHumanCommonDataUtils::SetPostProcessAnimBP(TNotNull<USkeletalMesh*> In
 		{
 			// UE editor is going through this route
 			UAnimBlueprint* LoadedAnimBP = Cast<UAnimBlueprint>(AnimBPAsset.GetAsset());
-			InSkelMesh->SetPostProcessAnimBlueprint(LoadedAnimBP->GetAnimBlueprintGeneratedClass());
+			MeshEngineData.SetPostProcessAnimBlueprint(LoadedAnimBP->GetAnimBlueprintGeneratedClass());
 		}
 		else if (AnimBPAsset.IsInstanceOf(UAnimBlueprintGeneratedClass::StaticClass()))
 		{
 			// Cooked UEFN seems to be going via this route
 			UAnimBlueprintGeneratedClass* LoadedAnimBP = Cast<UAnimBlueprintGeneratedClass>(AnimBPAsset.GetAsset());
-			InSkelMesh->SetPostProcessAnimBlueprint(LoadedAnimBP);
+			MeshEngineData.SetPostProcessAnimBlueprint(LoadedAnimBP);
 		}
 	}
 	else
 	{
-		InSkelMesh->SetPostProcessAnimBlueprint(nullptr);
+		MeshEngineData.SetPostProcessAnimBlueprint(nullptr);
 	}
 }
 

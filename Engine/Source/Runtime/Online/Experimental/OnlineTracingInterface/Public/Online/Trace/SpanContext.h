@@ -45,7 +45,10 @@ enum class ESpanContextOrigin : uint8
 enum class ESpanLocalFlags : uint8
 {
 	None = 0,
-	/** This process records the span. A child of a local parent records only when its parent has this. */
+	/**
+	 * Set by the OnlineTracing provider on a span it records; a child of a local parent records only when its parent
+	 * has it.
+	 */
 	Recorded = 1 << 0,
 	/** This process keeps the span's trace past normal eviction, should it fail; a local child inherits it. */
 	Kept = 1 << 1,
@@ -103,8 +106,8 @@ public:
 		return Origin != ESpanContextOrigin::Local;
 	}
 
-	/** A local flag only the OnlineTracing provider sets; a child of a local parent records only when it is set. */
-	bool IsRecorded() const
+	/** A local flag: see ESpanLocalFlags::Recorded. False for a span another provider records. */
+	bool HasRecordedFlag() const
 	{
 		return EnumHasAnyFlags(LocalFlags, ESpanLocalFlags::Recorded);
 	}

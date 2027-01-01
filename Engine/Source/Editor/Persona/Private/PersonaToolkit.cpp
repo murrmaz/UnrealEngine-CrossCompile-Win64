@@ -15,6 +15,7 @@
 #include "PersonaAssetFamily.h"
 #include "Interfaces/Interface_PreviewMeshProvider.h"
 #include "AnimationEditorPreviewActor.h"
+#include "SkeletalMeshEngineData.h"
 #include "Subsystems/AssetEditorSubsystem.h"
 
 FPersonaToolkit::FPersonaToolkit()
@@ -237,7 +238,7 @@ void FPersonaToolkit::SetMesh(class USkeletalMesh* InSkeletalMesh)
 {
 	if (InSkeletalMesh != nullptr && Skeleton.IsValid())
 	{
-		check(InSkeletalMesh->GetSkeleton() == Skeleton);
+		check(InSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() == Skeleton);
 	}
 
 	Mesh = InSkeletalMesh;
@@ -330,7 +331,7 @@ void FPersonaToolkit::SetPreviewMesh(class USkeletalMesh* InSkeletalMesh, bool b
 	{
 		// If the skeleton itself is changing, then we need to re-open the asset editor
 		bool bReOpenEditor = false;
-		if(InSkeletalMesh != nullptr && EditableSkeleton.IsValid() && InSkeletalMesh->GetSkeleton() != &EditableSkeleton->GetSkeleton())
+		if(InSkeletalMesh != nullptr && EditableSkeleton.IsValid() && InSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() != &EditableSkeleton->GetSkeleton())
 		{
 			bReOpenEditor = true;
 			bSetPreviewMeshInAsset = true;

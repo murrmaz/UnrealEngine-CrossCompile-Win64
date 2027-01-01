@@ -310,6 +310,7 @@ namespace Gauntlet
 								{
 									Log.Error(GetReadyCheckEventId(ex), "Test {Name} threw an exception during ready check. Ex: {Exception}", Node, ex);
 									Node.AddTestEvent(new UnrealTestEvent(EventSeverity.Error, "Test Failed to Start", new List<string> { ex.Message }));
+									ReleaseSharedState(Node);
 									PendingTests[i] = null;
 									NodeInfo.TimeSetupBegan = NodeInfo.TimeSetupEnded = NodeInfo.TimeTestEnded = DateTime.Now;
 									Horde.ReportInvalidatingIssue(Horde.GauntletHordeStepMessage.FailedToStart, "The test encountered a failure on startup.");
@@ -704,7 +705,25 @@ namespace Gauntlet
 				Log.Error(KnownLogEvents.Horde_BuildHealth_Ignore, "Test {Name} threw an exception during launch. Skipping test. Ex: {Exception}", Name, Ex);
 			}
 
+			ReleaseSharedState(TestInfo.TestNode);
+
 			return false;			
+		}
+
+		/// <summary>
+		/// Lets a test that ends without CleanupTest release the state it shares with other tests
+		/// </summary>
+		/// <param name="Node"></param>
+		private static void ReleaseSharedState(ITestNode Node)
+		{
+			try
+			{
+				Node.ReleaseSharedState();
+			}
+			catch (Exception Ex)
+			{
+				Log.Warning(KnownLogEvents.Gauntlet, "Test {Name} threw an exception while releasing shared state. Ex: {Exception}", Node.Name, Ex);
+			}
 		}
 
 		/// <summary>
@@ -987,6 +1006,7 @@ namespace Gauntlet
 						Log.Error(KnownLogEvents.Horde_BuildHealth_Ignore, "Test {Name} threw an exception while stopping. Ex: {Exception}",
 							TestInfo.TestNode.Name, ex);
 					}
+					ReleaseSharedState(TestInfo.TestNode);
 
 					TestInfo.FinalResult = TestResult.Failed;
 				}

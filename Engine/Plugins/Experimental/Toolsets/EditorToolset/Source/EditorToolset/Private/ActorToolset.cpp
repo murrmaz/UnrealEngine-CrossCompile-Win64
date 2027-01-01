@@ -27,6 +27,7 @@
 #include "SubobjectDataHandle.h"
 #include "SubobjectDataSubsystem.h"
 #include "ToolsetRegistry/AssetHelpers.h"
+#include "ToolsetRegistry/ObjectAccess.h"
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UnrealType.h"
 
@@ -89,7 +90,7 @@ FString UActorToolset::GetLabel(AActor* Actor)
 		UKismetSystemLibrary::RaiseScriptError(TEXT("Actor must not be null."));
 		return FString();
 	}
-	return Actor->GetActorLabel();
+	return UE::EditorToolset::GetActorLabel(*Actor);
 }
 
 void UActorToolset::SetLabel(AActor* Actor, const FString& Label)
@@ -794,6 +795,12 @@ TArray<UMaterialInterface*> UActorToolset::GetUsedMaterials(UPrimitiveComponent*
 			TEXT("%s is a class default object, pass a component instance or template."), *Component->GetPathName()));
 		return {};
 	}
+	// Some overrides load materials, a geometry collection component loads its rest collection's materials.
+	if (!UE::IsFindObjectAllowed())
+	{
+		UKismetSystemLibrary::RaiseScriptError(UE::ToolsetRegistry::MakeUnsafeReadError(Component->GetPathName(), TEXT("queried for materials")));
+		return {};
+	}
 	TArray<UMaterialInterface*> Materials;
 	Component->GetUsedMaterials(Materials);
 
@@ -948,6 +955,10 @@ USubobjectDataSubsystem* UActorToolset::Sds()
 void UActorToolset::GetSubobjectHandles(AActor* Actor, TArray<FSubobjectDataHandle>& OutHandles)
 {
 	OutHandles.Reset();
+	if (UE::EditorToolset::RefuseWhileComponentsUnlistable(Actor))
+	{
+		return;
+	}
 	if (USubobjectDataSubsystem* Subsystem = Sds())
 	{
 		Subsystem->GatherSubobjectData(Actor, OutHandles);

@@ -3,6 +3,7 @@
 
 #include "PoseSearch/PoseSearchSchema.h"
 #include "Animation/MirrorDataTable.h"
+#include "Animation/Skeleton.h"
 #include "AnimationRuntime.h"
 #include "PoseSearch/PoseSearchContext.h"
 #include "PoseSearch/PoseSearchDefines.h"
@@ -210,7 +211,7 @@ int8 UPoseSearchSchema::AddBoneReference(const FBoneReference& BoneReference, co
 	FBoneReference TempBoneReference = BoneReference;
 	if (TempBoneReference.BoneName != NAME_None)
 	{
-		TempBoneReference.Initialize(Skeleton);
+		USkeleton::InitializeBoneReference(TempBoneReference, Skeleton);
 		if (!TempBoneReference.HasValidSetup())
 		{
 			UE_LOGF(LogPoseSearch, Error, "UPoseSearchSchema::AddBoneReference: couldn't initialize FBoneReference '%ls' with Skeleton '%ls' with Role '%ls' in UPoseSearchSchema '%ls'",
@@ -221,7 +222,7 @@ int8 UPoseSearchSchema::AddBoneReference(const FBoneReference& BoneReference, co
 	else if (bDefaultWithRootBone)
 	{
 		TempBoneReference.BoneName = Skeleton->GetReferenceSkeleton().GetBoneName(int32(RootBoneIndexType));
-		TempBoneReference.Initialize(Skeleton);
+		USkeleton::InitializeBoneReference(TempBoneReference, Skeleton);
 		check(TempBoneReference.HasValidSetup());
 	}
 	else

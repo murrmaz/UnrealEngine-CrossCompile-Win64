@@ -32,7 +32,8 @@ struct FSkeletalMeshSourceModel :
 	GENERATED_BODY()
 
 	friend class USkeletalMesh;
-	
+	friend struct FSkeletalMeshSourceModelTestAccess;
+
 	ENGINE_API FSkeletalMeshSourceModel();
 
 	// No copying allowed.

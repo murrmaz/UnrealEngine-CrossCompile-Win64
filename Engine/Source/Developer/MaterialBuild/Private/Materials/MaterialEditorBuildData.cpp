@@ -13,12 +13,16 @@
 #include "Materials/Material.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionComment.h"
+#include "Materials/MaterialExpressionCustomOutput.h"
 #include "Materials/MaterialFunctionInterface.h"
 #include "RenderAssetsLogs.h"
 #include "UObject/LinkerLoad.h"
 
 #if WITH_EDITOR
 #include "Materials/MaterialEditorOnlyData.h"
+#include "Materials/MaterialExpressionMaterialAttributeLayers.h"
+#include "Materials/MaterialExpressionMaterialFunctionCall.h"
+#include "Materials/MaterialFunctionInterfaceUtils.h"
 #include "Materials/MaterialStaticSwitchBranchOverrideRegistry.h"
 #endif
 
@@ -58,6 +62,75 @@ TArray<TObjectPtr<UMaterialExpression>> FMaterialBuildData::GetAllExpressions() 
 
 	return Expressions;
 }
+
+#if WITH_EDITOR
+static bool ForEachExpressionInFunction(UMaterialFunctionInterface* MaterialFunction, TFunctionRef<bool(UMaterialExpression*)> Predicate)
+{
+	if (MaterialFunction)
+	{
+		for (UMaterialFunctionInterface* Function : UE::MaterialBuild::GetDependenciesAndBaseFunction(*MaterialFunction))
+		{
+			for (UMaterialExpression* FunctionExpression : Function->GetExpressions())
+			{
+				if (!Predicate(FunctionExpression))
+				{
+					return false;
+				}
+			}
+		}
+	}
+	return true;
+}
+
+bool FMaterialBuildData::ForEachExpressionInMaterialAndFunctions(TFunctionRef<bool(UMaterialExpression*)> Predicate) const
+{
+	for (UMaterialExpression* Expression : GetExpressions())
+	{
+		if (!Predicate(Expression))
+		{
+			return false;
+		}
+
+		if (const UMaterialExpressionMaterialFunctionCall* FunctionCall = Cast<UMaterialExpressionMaterialFunctionCall>(Expression))
+		{
+			if (!ForEachExpressionInFunction(FunctionCall->MaterialFunction, Predicate))
+			{
+				return false;
+			}
+		}
+		else if (const UMaterialExpressionMaterialAttributeLayers* LayersExpression = Cast<UMaterialExpressionMaterialAttributeLayers>(Expression))
+		{
+			for (UMaterialFunctionInterface* Layer : LayersExpression->GetLayers())
+			{
+				if (!ForEachExpressionInFunction(Layer, Predicate))
+				{
+					return false;
+				}
+			}
+
+			for (UMaterialFunctionInterface* Blend : LayersExpression->GetBlends())
+			{
+				if (!ForEachExpressionInFunction(Blend, Predicate))
+				{
+					return false;
+				}
+			}
+		}
+	}
+	return true;
+}
+
+void FMaterialBuildData::GetAllCustomOutputExpressions(TArray<UMaterialExpressionCustomOutput*>& OutCustomOutputs) const
+{
+	for (UMaterialExpression* Expression : GetExpressions())
+	{
+		if (UMaterialExpressionCustomOutput* CustomOutput = Cast<UMaterialExpressionCustomOutput>(Expression))
+		{
+			OutCustomOutputs.Add(CustomOutput);
+		}
+	}
+}
+#endif // WITH_EDITOR
 
 const FParameterGroupData* FMaterialBuildData::GetSortingGroup(const FString& InGroupName)
 {

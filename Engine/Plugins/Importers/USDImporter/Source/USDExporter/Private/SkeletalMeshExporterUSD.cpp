@@ -29,6 +29,7 @@
 #include "MaterialExporterUSD.h"
 #include "Misc/EngineVersion.h"
 #include "Rendering/SkeletalMeshRenderData.h"
+#include "SkeletalMeshEngineData.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(SkeletalMeshExporterUSD)
 
@@ -359,7 +360,7 @@ bool USkeletalMeshExporterUsd::ExportBinary(
 				);
 			}
 
-			if (USkeleton* Skeleton = SkeletalMesh->GetSkeleton())
+			if (USkeleton* Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())
 			{
 				if (UUsdAssetUserData* UserData = UsdUnreal::ObjectUtils::GetAssetUserData(Skeleton))
 				{

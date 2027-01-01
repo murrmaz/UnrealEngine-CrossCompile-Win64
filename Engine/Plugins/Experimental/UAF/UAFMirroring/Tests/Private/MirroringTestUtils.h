@@ -19,6 +19,7 @@
 #include "ReferenceSkeleton.h"
 #include "Rendering/SkeletalMeshLODRenderData.h"
 #include "Rendering/SkeletalMeshRenderData.h"
+#include "SkeletalMeshEngineData.h"
 #include "UObject/Package.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -64,7 +65,7 @@ namespace UE::UAF::MirroringTests
 		REQUIRE(Skeleton->MergeAllBonesToBoneTree(CreateSkeletalMesh(SkeletonBoneNames)));
 
 		USkeletalMesh* SkeletalMesh = CreateSkeletalMesh(MeshBoneNames);
-		SkeletalMesh->SetSkeleton(Skeleton);
+		SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 
 		const bool bGenerated = Async(EAsyncExecution::Thread, [SkeletalMesh, &OutReferencePose]()
 			{

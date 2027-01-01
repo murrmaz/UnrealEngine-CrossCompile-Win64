@@ -2,6 +2,7 @@
 // Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
 
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Diagnostics;
 using System.Globalization;
@@ -10,7 +11,9 @@ using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Gauntlet;
@@ -39,11 +42,33 @@ namespace AutomationTool.Tests.Gauntlet
 		/// </summary>
 		private const int MinimumWorkerThreads = 32;
 
+		private const string SendMessageRoute = "/sendmessage";
+		private const string UpdateIpRoute = "/updateip";
+		private const string UpdateIpTargetField = "target";
+		private const string UpdateIpNewIpField = "newip";
+		private const string UpdateIpExtraField = "extra";
+
+		/// <summary>Documentation IP addresses from RFC 5737 TEST-NET-1.</summary>
+		private const string DocumentationIp = "192.0.2.1";
+		private const string SecondDocumentationIp = "192.0.2.2";
+		private const string SmokeClientId = "SmokeClient";
+		private const string SmokeCategory = "SmokeEvent";
+
 		private static readonly TimeSpan HttpTimeout = TimeSpan.FromSeconds(10);
+
+		/// <summary>
+		/// Time a call is given to complete before a test treats it as blocked.
+		/// </summary>
+		private static readonly TimeSpan BlockedCallDelay = TimeSpan.FromMilliseconds(250);
 
 		private const string LostConnectionRoute = "/lost-connection-post";
 		private const string FailingRoute = "/failing-post";
 		private RpcExecutor? Executor;
+
+		/// <summary>
+		/// Test context supplied by MSTest, used for the cancellation token.
+		/// </summary>
+		public required TestContext TestContext { get; set; }
 
 		[ClassInitialize]
 		public static void ClassSetup(TestContext Context)
@@ -68,8 +93,13 @@ namespace AutomationTool.Tests.Gauntlet
 		[TestCleanup]
 		public void Cleanup()
 		{
-			Executor?.ShutdownListenThread();
-			Executor = null;
+			if (Executor is not null)
+			{
+				Executor.InboundRpcTimestamp = Stopwatch.GetTimestamp;
+				Executor.InboundRpcRetireTimeout = null;
+				Executor.ShutdownListenThread();
+				Executor = null;
+			}
 		}
 
 		[TestMethod]
@@ -298,6 +328,759 @@ namespace AutomationTool.Tests.Gauntlet
 			Assert.AreEqual("client-α", Messages[0].SenderId);
 			Assert.AreEqual("automation", Messages[0].Category);
 			Assert.AreEqual("payload-雪", Messages[0].Payload);
+		}
+
+		/// <summary>
+		/// Prefix-sharing IDs use both legacy routes until enrolled, when only their wire IDs are accepted.
+		/// </summary>
+		/// <param name="LogicalId">Legacy sender without a complete execution prefix.</param>
+		/// <returns>A task that completes after checking message delivery and IP routing.</returns>
+		[TestMethod]
+		[DataRow("GauntletRpc_Editor")]
+		[DataRow("GauntletRpc_0123456789abcdef0123456789abcdeg_Editor")]
+		[DataRow("GauntletRpc_0123456789abcdef0123456789abcdef-Editor")]
+		public async Task PrefixSharingSender_UsesLegacyRoutesUntilEnrolled(string LogicalId)
+		{
+			const string Category = "EditorEvent";
+			RpcExecutor TestExecutor = CreateExecutor(new IPEndPoint(IPAddress.Loopback, 0));
+			int DelegateCalls = 0;
+			int ScopedUpdates = 0;
+			string? LegacyBody = null;
+			TestExecutor.RegisterMessageDelegate(_ => Interlocked.Increment(ref DelegateCalls), LogicalId, Category);
+			TestExecutor.RegisterHttpRoute(new RouteMapping(UpdateIpRoute), (Body, _) => LegacyBody = Body);
+			using HttpClient Client = StartAndCreateClient(TestExecutor);
+
+			string Message(string Sender) => $$"""{"senderid":"{{Sender}}","category":"{{Category}}","payload":"ready"}""";
+			string LegacyUpdate = CreateUpdateIpBody(LogicalId, "192.0.2.1");
+			async Task CheckLegacyRoutesAsync(int ExpectedCalls)
+			{
+				Assert.AreEqual(HttpStatusCode.OK, (await PostAsync(Client, SendMessageRoute, Message(LogicalId), TestContext.CancellationToken)).StatusCode);
+				Assert.AreEqual(LogicalId, TestExecutor.GetNewMessages().Single().SenderId);
+				Assert.AreEqual(ExpectedCalls, Volatile.Read(ref DelegateCalls));
+				LegacyBody = null;
+				Assert.AreEqual(HttpStatusCode.OK, (await PostAsync(Client, UpdateIpRoute, LegacyUpdate, TestContext.CancellationToken)).StatusCode);
+				Assert.AreEqual(LegacyUpdate, LegacyBody);
+				Assert.AreEqual(0, Volatile.Read(ref ScopedUpdates));
+			}
+
+			await CheckLegacyRoutesAsync(1);
+			RpcExecutor.InboundRpcExecution Unrelated = new(["OtherClient"], (_, _) => Interlocked.Increment(ref ScopedUpdates));
+			TestExecutor.ActivateInboundRpcExecution(Unrelated);
+			await CheckLegacyRoutesAsync(2);
+
+			RpcExecutor.InboundRpcExecution Enrolled = new([LogicalId], (_, _) => Interlocked.Increment(ref ScopedUpdates));
+			TestExecutor.ActivateInboundRpcExecution(Enrolled);
+			LegacyBody = null;
+			Assert.AreEqual(HttpStatusCode.Conflict, (await PostAsync(Client, SendMessageRoute, Message(LogicalId), TestContext.CancellationToken)).StatusCode);
+			Assert.AreEqual(HttpStatusCode.Conflict, (await PostAsync(Client, UpdateIpRoute, LegacyUpdate, TestContext.CancellationToken)).StatusCode);
+			Assert.AreEqual(0, TestExecutor.GetNewMessages().Count);
+			Assert.AreEqual(2, Volatile.Read(ref DelegateCalls));
+			Assert.AreEqual(0, Volatile.Read(ref ScopedUpdates));
+			Assert.IsNull(LegacyBody);
+
+			string WireId = TestExecutor.IssueInboundRpcSenderId(Enrolled, LogicalId);
+			Assert.AreEqual(HttpStatusCode.OK, (await PostAsync(Client, SendMessageRoute, Message(WireId), TestContext.CancellationToken)).StatusCode);
+			Assert.AreEqual(LogicalId, TestExecutor.GetNewMessages().Single().SenderId);
+			Assert.AreEqual(3, Volatile.Read(ref DelegateCalls));
+			Assert.AreEqual(HttpStatusCode.OK, (await PostAsync(Client, UpdateIpRoute, CreateUpdateIpBody(WireId, "192.0.2.1"), TestContext.CancellationToken)).StatusCode);
+			Assert.AreEqual(1, Volatile.Read(ref ScopedUpdates));
+			Assert.IsNull(LegacyBody);
+		}
+
+		/// <summary>
+		/// Replacing an execution rejects stale and raw messages. Cleanup by the previous owner leaves the replacement active.
+		/// Deactivation blocks delivery until reactivation restores the logical sender for the delegate and queue.
+		/// </summary>
+		/// <returns>A task that completes after checking message responses, delegate calls and queued senders.</returns>
+		[TestMethod]
+		public async Task SendMessage_OnlyCurrentClientCanTriggerMatchmakingErrorDelegateOrEnqueue()
+		{
+			const string ClientId = "SmokeClient";
+			const string Category = "MatchmakingEvents.MatchmakingError";
+			const string Payload = "Error Code: Canceled | Description: Matchmaking was canceled";
+			RpcExecutor TestExecutor = CreateExecutor(new IPEndPoint(IPAddress.Loopback, 0));
+			RpcExecutor.InboundRpcExecution Previous = new([ClientId], (_, _) => { });
+			RpcExecutor.InboundRpcExecution Current = new([ClientId], (_, _) => { });
+			TestExecutor.ActivateInboundRpcExecution(Previous);
+			string PreviousSender = TestExecutor.IssueInboundRpcSenderId(Previous, ClientId);
+			TestExecutor.ActivateInboundRpcExecution(Current);
+			TestExecutor.DeactivateInboundRpcExecution(Previous);
+			string CurrentSender = TestExecutor.IssueInboundRpcSenderId(Current, ClientId);
+			int DelegateCalls = 0;
+			TestExecutor.RegisterMessageDelegate(_ => Interlocked.Increment(ref DelegateCalls), ClientId, Category);
+			using HttpClient Client = StartAndCreateClient(TestExecutor);
+
+			string Message(string Sender) => CreateMessageBody(Sender, Category, Payload);
+			Assert.AreNotEqual(PreviousSender, CurrentSender);
+			Assert.AreEqual(HttpStatusCode.Conflict, (await PostAsync(Client, SendMessageRoute, Message(PreviousSender), TestContext.CancellationToken)).StatusCode);
+			Assert.AreEqual(HttpStatusCode.Conflict, (await PostAsync(Client, SendMessageRoute, Message(ClientId), TestContext.CancellationToken)).StatusCode);
+			Assert.AreEqual(0, Volatile.Read(ref DelegateCalls));
+			Assert.AreEqual(0, TestExecutor.GetNewMessages().Count);
+
+			TestExecutor.DeactivateInboundRpcExecution(Current);
+			Assert.AreEqual(HttpStatusCode.Conflict, (await PostAsync(Client, SendMessageRoute, Message(CurrentSender), TestContext.CancellationToken)).StatusCode);
+			Assert.AreEqual(0, Volatile.Read(ref DelegateCalls));
+			Assert.AreEqual(0, TestExecutor.GetNewMessages().Count);
+			TestExecutor.ActivateInboundRpcExecution(Current);
+			Assert.AreEqual(HttpStatusCode.OK, (await PostAsync(Client, SendMessageRoute, Message(CurrentSender), TestContext.CancellationToken)).StatusCode);
+			Assert.AreEqual(1, Volatile.Read(ref DelegateCalls));
+			Assert.AreEqual(ClientId, TestExecutor.GetNewMessages().Single().SenderId);
+		}
+
+		/// <summary>
+		/// After replacement only the current scoped client can update its logical target. Legacy updates pass through unchanged.
+		/// Deactivation prevents further updates from the scoped client.
+		/// </summary>
+		/// <returns>A task that completes after checking IP responses and both update handlers.</returns>
+		[TestMethod]
+		public async Task UpdateIp_OnlyCurrentClientCanChangeAddress()
+		{
+			const string ClientId = "ClientRpcTarget_0";
+			const string ExtraValue = "extra-value";
+			RpcExecutor TestExecutor = CreateExecutor(new IPEndPoint(IPAddress.Loopback, 0));
+			string? UpdatedIp = null;
+			string? UpdatedExtra = null;
+			string? LegacyBody = null;
+			TestExecutor.RegisterHttpRoute(new RouteMapping(UpdateIpRoute), (Body, _) => LegacyBody = Body);
+			RpcExecutor.InboundRpcExecution Previous = new(
+				[ClientId], (_, _) => Assert.Fail("A previous registry must not handle the update."));
+			TestExecutor.ActivateInboundRpcExecution(Previous);
+			string PreviousSender = TestExecutor.IssueInboundRpcSenderId(Previous, ClientId);
+			RpcExecutor.InboundRpcExecution Current = new([ClientId], (Message, _) =>
+			{
+				Assert.AreEqual(ClientId, Message[UpdateIpTargetField]);
+				UpdatedIp = Message[UpdateIpNewIpField];
+				UpdatedExtra = Message.GetValueOrDefault(UpdateIpExtraField);
+			});
+			TestExecutor.ActivateInboundRpcExecution(Current);
+			string CurrentSender = TestExecutor.IssueInboundRpcSenderId(Current, ClientId);
+			using HttpClient Client = StartAndCreateClient(TestExecutor);
+
+			Assert.AreEqual(HttpStatusCode.Conflict, (await PostAsync(Client, "/UpdateIP", CreateUpdateIpBody(PreviousSender, "192.0.2.1"), TestContext.CancellationToken)).StatusCode);
+			Assert.AreEqual(HttpStatusCode.Conflict, (await PostAsync(Client, UpdateIpRoute, CreateUpdateIpBody(ClientId, "192.0.2.1"), TestContext.CancellationToken)).StatusCode);
+			Assert.IsNull(UpdatedIp);
+			Assert.IsNull(LegacyBody);
+
+			Assert.AreEqual(HttpStatusCode.OK, (await PostAsync(Client, UpdateIpRoute, CreateUpdateIpBody(CurrentSender, "192.0.2.2", ExtraValue), TestContext.CancellationToken)).StatusCode);
+			Assert.AreEqual("192.0.2.2", UpdatedIp);
+			Assert.AreEqual(ExtraValue, UpdatedExtra);
+			Assert.IsNull(LegacyBody);
+
+			string UnscopedMessage = CreateUpdateIpBody("EditorRpcTarget_0", "192.0.2.3");
+			Assert.AreEqual(HttpStatusCode.OK, (await PostAsync(Client, UpdateIpRoute, UnscopedMessage, TestContext.CancellationToken)).StatusCode);
+			Assert.AreEqual(UnscopedMessage, LegacyBody);
+			TestExecutor.DeactivateInboundRpcExecution(Current);
+			Assert.AreEqual(HttpStatusCode.Conflict, (await PostAsync(Client, UpdateIpRoute, CreateUpdateIpBody(CurrentSender, "192.0.2.4"), TestContext.CancellationToken)).StatusCode);
+			Assert.AreEqual("192.0.2.2", UpdatedIp);
+			Assert.AreEqual(UnscopedMessage, LegacyBody);
+		}
+
+		/// <summary>
+		/// Reissuing one sender's wire ID rejects only that sender's previous ID on both routes.
+		/// </summary>
+		/// <returns>A task that completes after checking responses before and after a replacement and reactivation.</returns>
+		[TestMethod]
+		public async Task IssueInboundRpcSenderId_ReplacesOnlyReissuedSender()
+		{
+			const string ClientA = "ClientA";
+			const string ClientB = "ClientB";
+			const string Category = "ReissueEvent";
+			RpcExecutor TestExecutor = CreateExecutor(new IPEndPoint(IPAddress.Loopback, 0));
+			TestExecutor.RegisterHttpRoute(new RouteMapping(UpdateIpRoute), (_, _) => { });
+			RpcExecutor.InboundRpcExecution Execution = new([ClientA, ClientB], (_, _) => { });
+			TestExecutor.ActivateInboundRpcExecution(Execution);
+			string WireA1 = TestExecutor.IssueInboundRpcSenderId(Execution, ClientA);
+			string WireB1 = TestExecutor.IssueInboundRpcSenderId(Execution, ClientB);
+			string WireA2 = TestExecutor.IssueInboundRpcSenderId(Execution, ClientA);
+			using HttpClient Client = StartAndCreateClient(TestExecutor);
+
+			async Task<HttpStatusCode> SendMessageAsync(string WireId) =>
+				(await PostAsync(Client, SendMessageRoute, CreateMessageBody(WireId, Category), TestContext.CancellationToken)).StatusCode;
+			async Task<HttpStatusCode> UpdateIpAsync(string WireId) =>
+				(await PostAsync(Client, UpdateIpRoute, CreateUpdateIpBody(WireId, "192.0.2.1"), TestContext.CancellationToken)).StatusCode;
+
+			Assert.AreNotEqual(WireA1, WireA2);
+			Assert.AreEqual(HttpStatusCode.Conflict, await SendMessageAsync(WireA1));
+			Assert.AreEqual(HttpStatusCode.Conflict, await UpdateIpAsync(WireA1));
+			Assert.AreEqual(HttpStatusCode.OK, await SendMessageAsync(WireA2));
+			Assert.AreEqual(HttpStatusCode.OK, await UpdateIpAsync(WireA2));
+			Assert.AreEqual(HttpStatusCode.OK, await SendMessageAsync(WireB1));
+			Assert.AreEqual(HttpStatusCode.OK, await UpdateIpAsync(WireB1));
+
+			TestExecutor.DeactivateInboundRpcExecution(Execution);
+			TestExecutor.ActivateInboundRpcExecution(Execution);
+			Assert.AreEqual(HttpStatusCode.OK, await SendMessageAsync(WireA2));
+			Assert.AreEqual(HttpStatusCode.OK, await UpdateIpAsync(WireA2));
+			Assert.AreEqual(HttpStatusCode.OK, await SendMessageAsync(WireB1));
+			Assert.AreEqual(HttpStatusCode.OK, await UpdateIpAsync(WireB1));
+			Assert.AreEqual(HttpStatusCode.Conflict, await SendMessageAsync(WireA1));
+		}
+
+		/// <summary>Starts a request that blocks in its delegate or handler, runs a call on another task, checks that the call is still waiting after <see cref="BlockedCallDelay"/>, then releases the request.</summary>
+		/// <param name="StartRequest">Starts the request; its delegate or handler sets <paramref name="Entered"/> and waits on <paramref name="Release"/>.</param>
+		/// <param name="CallThatMustWait">Call that must not return while the request is blocked.</param>
+		/// <param name="Entered">Set when the request reaches its delegate or handler.</param>
+		/// <param name="Release">Set by this helper once the check is done, also on failure.</param>
+		/// <param name="WaitDescription">Assertion message naming what the call waits for.</param>
+		/// <returns>The status code of the released request, after the call has also returned.</returns>
+		private async Task<HttpStatusCode> AssertCallWaitsForBlockedRequestAsync(Func<Task<(HttpStatusCode StatusCode, string Body, string ContentType)>> StartRequest, Action CallThatMustWait, ManualResetEventSlim Entered, ManualResetEventSlim Release, string WaitDescription)
+		{
+			Task<(HttpStatusCode StatusCode, string Body, string ContentType)>? RequestTask = null;
+			Task? CallTask = null;
+			using ManualResetEventSlim CallWaiting = new(false);
+			try
+			{
+				RequestTask = StartRequest();
+				Assert.IsTrue(Entered.Wait(HttpTimeout, TestContext.CancellationToken), "The request should reach its delegate or handler.");
+				Assert.IsNotNull(Executor);
+				Executor.InboundRpcWaitStarting = CallWaiting.Set;
+				CallTask = Task.Run(CallThatMustWait, TestContext.CancellationToken);
+				Assert.IsTrue(CallWaiting.Wait(HttpTimeout, TestContext.CancellationToken), WaitDescription);
+				await Task.Delay(BlockedCallDelay, TestContext.CancellationToken);
+				Assert.IsFalse(CallTask.IsCompleted, WaitDescription);
+			}
+			finally
+			{
+				Release.Set();
+			}
+
+			Assert.IsNotNull(RequestTask);
+			Assert.IsNotNull(CallTask);
+			HttpStatusCode StatusCode = (await RequestTask).StatusCode;
+			await CallTask.WaitAsync(HttpTimeout, TestContext.CancellationToken);
+			Executor.InboundRpcWaitStarting = null;
+			return StatusCode;
+		}
+
+		/// <summary>
+		/// Reissuing a wire ID returns only after a message that was accepted under the previous ID has finished queueing.
+		/// </summary>
+		/// <returns>A task that completes after the blocked message and the reissue have both finished.</returns>
+		[TestMethod]
+		public async Task IssueInboundRpcSenderId_WaitsForInFlightMessageFromPreviousId()
+		{
+			RpcExecutor TestExecutor = CreateExecutor(new IPEndPoint(IPAddress.Loopback, 0));
+			using ManualResetEventSlim Entered = new(false);
+			using ManualResetEventSlim Release = new(false);
+			RegisterBlockingMessageDelegate(TestExecutor, SmokeClientId, SmokeCategory, Entered, Release);
+			RpcExecutor.InboundRpcExecution Execution = new([SmokeClientId], (_, _) => { });
+			TestExecutor.ActivateInboundRpcExecution(Execution);
+			string FirstWireId = TestExecutor.IssueInboundRpcSenderId(Execution, SmokeClientId);
+			using HttpClient Client = StartAndCreateClient(TestExecutor);
+			string SecondWireId = string.Empty;
+			int QueuedAtIssue = -1;
+
+			HttpStatusCode Status = await AssertCallWaitsForBlockedRequestAsync(
+				() => PostAsync(Client, SendMessageRoute, CreateMessageBody(FirstWireId, SmokeCategory), TestContext.CancellationToken),
+				() =>
+				{
+					SecondWireId = TestExecutor.IssueInboundRpcSenderId(Execution, SmokeClientId);
+					QueuedAtIssue = TestExecutor.GetAllMessageStrings().Count;
+				},
+				Entered, Release, "Reissuing must wait for the in-flight message.");
+
+			Assert.AreEqual(HttpStatusCode.OK, Status);
+			Assert.AreEqual(1, QueuedAtIssue);
+			Assert.AreNotEqual(FirstWireId, SecondWireId);
+			Assert.AreEqual(HttpStatusCode.Conflict, (await PostAsync(Client, SendMessageRoute, CreateMessageBody(FirstWireId, SmokeCategory), TestContext.CancellationToken)).StatusCode);
+		}
+
+		/// <summary>
+		/// Activating a new execution returns only after a scoped message accepted under the previous one has finished queueing.
+		/// </summary>
+		/// <returns>A task that completes after the blocked message and the activation have both finished.</returns>
+		[TestMethod]
+		public async Task ActivateInboundRpcExecution_WaitsForInFlightScopedMessage()
+		{
+			RpcExecutor TestExecutor = CreateExecutor(new IPEndPoint(IPAddress.Loopback, 0));
+			using ManualResetEventSlim Entered = new(false);
+			using ManualResetEventSlim Release = new(false);
+			RegisterBlockingMessageDelegate(TestExecutor, SmokeClientId, SmokeCategory, Entered, Release);
+			RpcExecutor.InboundRpcExecution Current = new([SmokeClientId], (_, _) => { });
+			RpcExecutor.InboundRpcExecution Next = new([SmokeClientId], (_, _) => { });
+			TestExecutor.ActivateInboundRpcExecution(Current);
+			string WireId = TestExecutor.IssueInboundRpcSenderId(Current, SmokeClientId);
+			using HttpClient Client = StartAndCreateClient(TestExecutor);
+			int QueuedAtActivation = -1;
+
+			HttpStatusCode Status = await AssertCallWaitsForBlockedRequestAsync(
+				() => PostAsync(Client, SendMessageRoute, CreateMessageBody(WireId, SmokeCategory), TestContext.CancellationToken),
+				() =>
+				{
+					TestExecutor.ActivateInboundRpcExecution(Next);
+					QueuedAtActivation = TestExecutor.GetAllMessageStrings().Count;
+				},
+				Entered, Release, "Activation must wait for the in-flight message.");
+
+			Assert.AreEqual(HttpStatusCode.OK, Status);
+			Assert.AreEqual(1, QueuedAtActivation);
+			Assert.AreEqual(HttpStatusCode.Conflict, (await PostAsync(Client, SendMessageRoute, CreateMessageBody(WireId, SmokeCategory), TestContext.CancellationToken)).StatusCode);
+		}
+
+		/// <summary>
+		/// Activating an execution that enrols a raw sender returns only after a legacy message from that sender has finished queueing.
+		/// </summary>
+		/// <returns>A task that completes after the blocked message and the activation have both finished.</returns>
+		[TestMethod]
+		public async Task ActivateInboundRpcExecution_WaitsForInFlightLegacyMessage()
+		{
+			RpcExecutor TestExecutor = CreateExecutor(new IPEndPoint(IPAddress.Loopback, 0));
+			using ManualResetEventSlim Entered = new(false);
+			using ManualResetEventSlim Release = new(false);
+			RegisterBlockingMessageDelegate(TestExecutor, SmokeClientId, SmokeCategory, Entered, Release);
+			RpcExecutor.InboundRpcExecution Next = new([SmokeClientId], (_, _) => { });
+			using HttpClient Client = StartAndCreateClient(TestExecutor);
+			int QueuedAtActivation = -1;
+
+			HttpStatusCode Status = await AssertCallWaitsForBlockedRequestAsync(
+				() => PostAsync(Client, SendMessageRoute, CreateMessageBody(SmokeClientId, SmokeCategory), TestContext.CancellationToken),
+				() =>
+				{
+					TestExecutor.ActivateInboundRpcExecution(Next);
+					QueuedAtActivation = TestExecutor.GetAllMessageStrings().Count;
+				},
+				Entered, Release, "Activation must wait for the in-flight legacy message.");
+
+			Assert.AreEqual(HttpStatusCode.OK, Status);
+			Assert.AreEqual(1, QueuedAtActivation);
+			Assert.AreEqual(HttpStatusCode.Conflict, (await PostAsync(Client, SendMessageRoute, CreateMessageBody(SmokeClientId, SmokeCategory), TestContext.CancellationToken)).StatusCode);
+		}
+
+		/// <summary>
+		/// Deactivating the current execution returns only after an IP update accepted under it has finished.
+		/// </summary>
+		/// <returns>A task that completes after the blocked update and the deactivation have both finished.</returns>
+		[TestMethod]
+		public async Task DeactivateInboundRpcExecution_WaitsForInFlightIpUpdate()
+		{
+			const string ClientId = "ClientRpcTarget_0";
+			RpcExecutor TestExecutor = CreateExecutor(new IPEndPoint(IPAddress.Loopback, 0));
+			TestExecutor.RegisterHttpRoute(new RouteMapping(UpdateIpRoute), (_, _) => { });
+			using ManualResetEventSlim Entered = new(false);
+			using ManualResetEventSlim Release = new(false);
+			int Sequence = 0;
+			int HandlerCompletedAt = 0;
+			int DeactivateReturnedAt = 0;
+			RpcExecutor.InboundRpcExecution Current = new([ClientId], (_, _) =>
+			{
+				Entered.Set();
+				if (!Release.Wait(HttpTimeout))
+				{
+					throw new TimeoutException("The blocked IP update handler was not released before the test timeout.");
+				}
+				HandlerCompletedAt = Interlocked.Increment(ref Sequence);
+			});
+			TestExecutor.ActivateInboundRpcExecution(Current);
+			string WireId = TestExecutor.IssueInboundRpcSenderId(Current, ClientId);
+			using HttpClient Client = StartAndCreateClient(TestExecutor);
+
+			HttpStatusCode Status = await AssertCallWaitsForBlockedRequestAsync(
+				() => PostAsync(Client, UpdateIpRoute, CreateUpdateIpBody(WireId, DocumentationIp), TestContext.CancellationToken),
+				() =>
+				{
+					TestExecutor.DeactivateInboundRpcExecution(Current);
+					DeactivateReturnedAt = Interlocked.Increment(ref Sequence);
+				},
+				Entered, Release, "Deactivation must wait for the in-flight IP update.");
+
+			Assert.AreEqual(HttpStatusCode.OK, Status);
+			Assert.AreEqual(1, HandlerCompletedAt);
+			Assert.AreEqual(2, DeactivateReturnedAt);
+			Assert.AreEqual(HttpStatusCode.Conflict, (await PostAsync(Client, UpdateIpRoute, CreateUpdateIpBody(WireId, SecondDocumentationIp), TestContext.CancellationToken)).StatusCode);
+		}
+
+		/// <summary>
+		/// A stuck message whose retired phase passes its timeout is abandoned, not queued, and gets HTTP 409.
+		/// </summary>
+		/// <returns>A task that completes after the abandoned request finishes and a later request is waited for.</returns>
+		[TestMethod]
+		public async Task ActivateInboundRpcExecution_StuckMessagePastTimeout_IsAbandonedAndNotQueued()
+		{
+			RpcExecutor TestExecutor = CreateExecutor(new IPEndPoint(IPAddress.Loopback, 0));
+			TestExecutor.InboundRpcRetireTimeout = TimeSpan.Zero;
+			using ManualResetEventSlim Entered = new(false);
+			using ManualResetEventSlim Release = new(false);
+			RegisterBlockingMessageDelegate(TestExecutor, SmokeClientId, SmokeCategory, Entered, Release);
+			RpcExecutor.InboundRpcExecution Current = new([SmokeClientId], (_, _) => { });
+			RpcExecutor.InboundRpcExecution Next = new([SmokeClientId], (_, _) => { });
+			await Task.Run(() => TestExecutor.ActivateInboundRpcExecution(Current), TestContext.CancellationToken).WaitAsync(HttpTimeout, TestContext.CancellationToken);
+			string CurrentWireId = await Task.Run(() => TestExecutor.IssueInboundRpcSenderId(Current, SmokeClientId), TestContext.CancellationToken).WaitAsync(HttpTimeout, TestContext.CancellationToken);
+			using HttpClient Client = StartAndCreateClient(TestExecutor);
+
+			Task<(HttpStatusCode StatusCode, string Body, string ContentType)>? MessageTask = null;
+			try
+			{
+				MessageTask = PostAsync(Client, SendMessageRoute, CreateMessageBody(CurrentWireId, SmokeCategory), TestContext.CancellationToken);
+				Assert.IsTrue(Entered.Wait(HttpTimeout, TestContext.CancellationToken), "The message should reach its delegate.");
+				await Task.Run(() => TestExecutor.ActivateInboundRpcExecution(Next), TestContext.CancellationToken).WaitAsync(HttpTimeout, TestContext.CancellationToken);
+				Assert.IsFalse(MessageTask.IsCompleted, "Activation should have abandoned the stuck phase before the delegate was released.");
+			}
+			finally
+			{
+				Release.Set();
+			}
+
+			Assert.IsNotNull(MessageTask);
+			(HttpStatusCode AbandonedStatus, string AbandonedBody, _) = await MessageTask;
+			Assert.AreEqual(HttpStatusCode.Conflict, AbandonedStatus);
+			Assert.AreEqual(RpcExecutor.AbandonedRpcMessageResponseBody, AbandonedBody);
+			Assert.AreEqual(0, TestExecutor.GetNewMessages().Count);
+
+			// Longer than the test waits for the activation, but bounded so a failed test does not leave its task blocked.
+			TestExecutor.InboundRpcRetireTimeout = HttpTimeout * 2;
+			Entered.Reset();
+			Release.Reset();
+			string NextWireId = await Task.Run(() => TestExecutor.IssueInboundRpcSenderId(Next, SmokeClientId), TestContext.CancellationToken).WaitAsync(HttpTimeout, TestContext.CancellationToken);
+			RpcExecutor.InboundRpcExecution Final = new([SmokeClientId], (_, _) => { });
+			HttpStatusCode LaterStatus = await AssertCallWaitsForBlockedRequestAsync(
+				() => PostAsync(Client, SendMessageRoute, CreateMessageBody(NextWireId, SmokeCategory), TestContext.CancellationToken),
+				() => TestExecutor.ActivateInboundRpcExecution(Final),
+				Entered, Release, "A new blocked request under Next must still be waited for.");
+			Assert.AreEqual(HttpStatusCode.OK, LaterStatus);
+		}
+
+		/// <summary>
+		/// A message accepted into a phase that is abandoned before it is dispatched runs no delegate, is not queued and gets HTTP 409.
+		/// </summary>
+		/// <returns>A task that completes after the held message finishes.</returns>
+		[TestMethod]
+		public async Task SendMessage_PhaseAbandonedBeforeDispatch_RunsNoDelegateAndIsNotQueued()
+		{
+			RpcExecutor TestExecutor = CreateExecutor(new IPEndPoint(IPAddress.Loopback, 0));
+			TestExecutor.InboundRpcRetireTimeout = TimeSpan.Zero;
+			int DelegateCalls = 0;
+			TestExecutor.RegisterMessageDelegate(_ => Interlocked.Increment(ref DelegateCalls), SmokeClientId, SmokeCategory);
+			RpcExecutor.InboundRpcExecution Current = new([SmokeClientId], (_, _) => { });
+			RpcExecutor.InboundRpcExecution Next = new([SmokeClientId], (_, _) => { });
+			await Task.Run(() => TestExecutor.ActivateInboundRpcExecution(Current), TestContext.CancellationToken).WaitAsync(HttpTimeout, TestContext.CancellationToken);
+			string WireId = await Task.Run(() => TestExecutor.IssueInboundRpcSenderId(Current, SmokeClientId), TestContext.CancellationToken).WaitAsync(HttpTimeout, TestContext.CancellationToken);
+			using ManualResetEventSlim Accepted = new(false);
+			using ManualResetEventSlim Release = new(false);
+			HoldAcceptedRequests(TestExecutor, Accepted, Release);
+			using HttpClient Client = StartAndCreateClient(TestExecutor);
+
+			Task<(HttpStatusCode StatusCode, string Body, string ContentType)>? MessageTask = null;
+			try
+			{
+				MessageTask = PostAsync(Client, SendMessageRoute, CreateMessageBody(WireId, SmokeCategory), TestContext.CancellationToken);
+				Assert.IsTrue(Accepted.Wait(HttpTimeout, TestContext.CancellationToken), "The message should be accepted into the current phase.");
+				await Task.Run(() => TestExecutor.ActivateInboundRpcExecution(Next), TestContext.CancellationToken).WaitAsync(HttpTimeout, TestContext.CancellationToken);
+			}
+			finally
+			{
+				Release.Set();
+			}
+
+			Assert.IsNotNull(MessageTask);
+			(HttpStatusCode Status, string Body, _) = await MessageTask;
+			Assert.AreEqual(HttpStatusCode.Conflict, Status);
+			Assert.AreEqual(RpcExecutor.AbandonedRpcMessageResponseBody, Body);
+			Assert.AreEqual(0, Volatile.Read(ref DelegateCalls), "A message of an abandoned phase must not run its delegates.");
+			Assert.AreEqual(0, TestExecutor.GetNewMessages().Count);
+		}
+
+		/// <summary>
+		/// An IP update accepted into a phase that is abandoned before it is dispatched never reaches the execution's handler and gets HTTP 409.
+		/// </summary>
+		/// <returns>A task that completes after the held update finishes.</returns>
+		[TestMethod]
+		public async Task UpdateIp_PhaseAbandonedBeforeDispatch_DoesNotReachHandler()
+		{
+			const string ClientId = "ClientRpcTarget_0";
+			RpcExecutor TestExecutor = CreateExecutor(new IPEndPoint(IPAddress.Loopback, 0));
+			TestExecutor.InboundRpcRetireTimeout = TimeSpan.Zero;
+			TestExecutor.RegisterHttpRoute(new RouteMapping(UpdateIpRoute), (_, _) => { });
+			int HandlerCalls = 0;
+			RpcExecutor.InboundRpcExecution Current = new([ClientId], (_, _) => Interlocked.Increment(ref HandlerCalls));
+			RpcExecutor.InboundRpcExecution Next = new([ClientId], (_, _) => { });
+			await Task.Run(() => TestExecutor.ActivateInboundRpcExecution(Current), TestContext.CancellationToken).WaitAsync(HttpTimeout, TestContext.CancellationToken);
+			string WireId = await Task.Run(() => TestExecutor.IssueInboundRpcSenderId(Current, ClientId), TestContext.CancellationToken).WaitAsync(HttpTimeout, TestContext.CancellationToken);
+			using ManualResetEventSlim Accepted = new(false);
+			using ManualResetEventSlim Release = new(false);
+			HoldAcceptedRequests(TestExecutor, Accepted, Release);
+			using HttpClient Client = StartAndCreateClient(TestExecutor);
+
+			Task<(HttpStatusCode StatusCode, string Body, string ContentType)>? UpdateTask = null;
+			try
+			{
+				UpdateTask = PostAsync(Client, UpdateIpRoute, CreateUpdateIpBody(WireId, DocumentationIp), TestContext.CancellationToken);
+				Assert.IsTrue(Accepted.Wait(HttpTimeout, TestContext.CancellationToken), "The IP update should be accepted into the current phase.");
+				await Task.Run(() => TestExecutor.ActivateInboundRpcExecution(Next), TestContext.CancellationToken).WaitAsync(HttpTimeout, TestContext.CancellationToken);
+			}
+			finally
+			{
+				Release.Set();
+			}
+
+			Assert.IsNotNull(UpdateTask);
+			(HttpStatusCode Status, string Body, _) = await UpdateTask;
+			Assert.AreEqual(HttpStatusCode.Conflict, Status);
+			Assert.AreEqual(RpcExecutor.AbandonedRpcIpUpdateResponseBody, Body);
+			Assert.AreEqual(0, Volatile.Read(ref HandlerCalls), "An IP update of an abandoned phase must not reach its handler.");
+		}
+
+		/// <summary>
+		/// Expiring an earlier retired phase abandons only that phase and keeps waiting for a later phase still within its own deadline.
+		/// </summary>
+		/// <returns>A task that completes after both phases finish.</returns>
+		[TestMethod]
+		public async Task ActivateInboundRpcExecution_EarlierPhaseExpires_LaterPhaseStillWaitedFor()
+		{
+			const string Category1 = "PhaseOneEvent";
+			const string Category2 = "PhaseTwoEvent";
+			TimeSpan PhaseTimeout = TimeSpan.FromSeconds(10);
+			long TimeoutTicks = (long)(PhaseTimeout.TotalSeconds * Stopwatch.Frequency);
+			long Now = 0;
+
+			RpcExecutor TestExecutor = CreateExecutor(new IPEndPoint(IPAddress.Loopback, 0));
+			TestExecutor.InboundRpcTimestamp = () => Interlocked.Read(ref Now);
+			TestExecutor.InboundRpcRetireTimeout = PhaseTimeout;
+			using ManualResetEventSlim Entered1 = new(false);
+			using ManualResetEventSlim Release1 = new(false);
+			using ManualResetEventSlim Entered2 = new(false);
+			using ManualResetEventSlim Release2 = new(false);
+			RegisterBlockingMessageDelegate(TestExecutor, SmokeClientId, Category1, Entered1, Release1);
+			RegisterBlockingMessageDelegate(TestExecutor, SmokeClientId, Category2, Entered2, Release2);
+
+			RpcExecutor.InboundRpcExecution Start = new([SmokeClientId], (_, _) => { });
+			RpcExecutor.InboundRpcExecution Next1 = new([SmokeClientId], (_, _) => { });
+			RpcExecutor.InboundRpcExecution Next2 = new([SmokeClientId], (_, _) => { });
+			await Task.Run(() => TestExecutor.ActivateInboundRpcExecution(Start), TestContext.CancellationToken).WaitAsync(HttpTimeout, TestContext.CancellationToken);
+			string StartWireId = await Task.Run(() => TestExecutor.IssueInboundRpcSenderId(Start, SmokeClientId), TestContext.CancellationToken).WaitAsync(HttpTimeout, TestContext.CancellationToken);
+			string Next1WireId = await Task.Run(() => TestExecutor.IssueInboundRpcSenderId(Next1, SmokeClientId), TestContext.CancellationToken).WaitAsync(HttpTimeout, TestContext.CancellationToken);
+			Assert.AreEqual(0, TestExecutor.RetiredInboundRpcPhaseCount);
+			using HttpClient Client = StartAndCreateClient(TestExecutor);
+
+			Task<(HttpStatusCode StatusCode, string Body, string ContentType)>? Message1Task = null;
+			Task<(HttpStatusCode StatusCode, string Body, string ContentType)>? Message2Task = null;
+			Task? WaiterA = null;
+			Task? WaiterB = null;
+			try
+			{
+				Message1Task = PostAsync(Client, SendMessageRoute, CreateMessageBody(StartWireId, Category1), TestContext.CancellationToken);
+				Assert.IsTrue(Entered1.Wait(HttpTimeout, TestContext.CancellationToken), "Message 1 should reach its delegate.");
+				WaiterA = Task.Run(() => TestExecutor.ActivateInboundRpcExecution(Next1), TestContext.CancellationToken);
+				Assert.IsTrue(SpinWait.SpinUntil(() => TestExecutor.RetiredInboundRpcPhaseCount == 1, HttpTimeout), "Phase 0 should be retired.");
+
+				Interlocked.Exchange(ref Now, TimeoutTicks / 2);
+				Message2Task = PostAsync(Client, SendMessageRoute, CreateMessageBody(Next1WireId, Category2), TestContext.CancellationToken);
+				Assert.IsTrue(Entered2.Wait(HttpTimeout, TestContext.CancellationToken), "Message 2 should reach its delegate.");
+				WaiterB = Task.Run(() => TestExecutor.ActivateInboundRpcExecution(Next2), TestContext.CancellationToken);
+				Assert.IsTrue(SpinWait.SpinUntil(() => TestExecutor.RetiredInboundRpcPhaseCount == 2, HttpTimeout), "Phase 1 should also be retired.");
+
+				Interlocked.Exchange(ref Now, TimeoutTicks + 1);
+				Release1.Set();
+				(HttpStatusCode Status1, string Body1, _) = await Message1Task;
+				Assert.AreEqual(HttpStatusCode.Conflict, Status1);
+				Assert.AreEqual(RpcExecutor.AbandonedRpcMessageResponseBody, Body1);
+				Assert.AreEqual(0, TestExecutor.GetNewMessages().Count);
+
+				await Task.Delay(BlockedCallDelay, TestContext.CancellationToken);
+				Assert.IsFalse(WaiterA.IsCompleted, "Waiter A must keep waiting for unexpired phase 1.");
+				Assert.IsFalse(WaiterB.IsCompleted, "Waiter B must keep waiting for unexpired phase 1.");
+				Assert.AreEqual(1, TestExecutor.RetiredInboundRpcPhaseCount);
+			}
+			finally
+			{
+				Release1.Set();
+				Release2.Set();
+			}
+
+			Assert.IsNotNull(Message2Task);
+			Assert.IsNotNull(WaiterA);
+			Assert.IsNotNull(WaiterB);
+			Assert.AreEqual(HttpStatusCode.OK, (await Message2Task).StatusCode);
+			Assert.AreEqual(1, TestExecutor.GetNewMessages().Count);
+			await WaiterA.WaitAsync(HttpTimeout, TestContext.CancellationToken);
+			await WaiterB.WaitAsync(HttpTimeout, TestContext.CancellationToken);
+			Assert.AreEqual(0, TestExecutor.RetiredInboundRpcPhaseCount);
+		}
+
+		/// <summary>
+		/// Verifies that <see cref="RpcExecutor.GetLogicalRpcSenderId"/> unwraps valid scoped wire IDs and leaves raw IDs unchanged.
+		/// </summary>
+		/// <param name="SenderId">Raw or wire sender ID.</param>
+		/// <param name="Expected">Expected logical sender ID.</param>
+		[TestMethod]
+		[DataRow("SmokeClient", "SmokeClient")]
+		[DataRow("GauntletRpc_0123456789abcdef0123456789abcdef_SmokeClient", "SmokeClient")]
+		[DataRow("GauntletRpc_SmokeClient", "GauntletRpc_SmokeClient")]
+		[DataRow(null, null)]
+		public void GetLogicalRpcSenderId_UnwrapsScopedAndPreservesRaw(string? SenderId, string? Expected)
+		{
+			Assert.AreEqual(Expected, RpcExecutor.GetLogicalRpcSenderId(SenderId));
+		}
+
+		/// <summary>
+		/// Verifies that <see cref="RpcExecutor.IsRpcSenderOf"/> matches raw and scoped forms of a logical sender ID.
+		/// </summary>
+		/// <param name="SenderId">Candidate sender ID.</param>
+		/// <param name="LogicalSenderId">Logical sender ID to match.</param>
+		/// <param name="Expected">Whether the candidate belongs to the logical sender.</param>
+		[TestMethod]
+		[DataRow("SmokeClient", "SmokeClient", true)]
+		[DataRow("GauntletRpc_0123456789abcdef0123456789abcdef_SmokeClient", "SmokeClient", true)]
+		[DataRow("smokeclient", "SmokeClient", true)]
+		[DataRow("GauntletRpc_SmokeClient", "SmokeClient", false)]
+		[DataRow("GauntletRpc_0123456789abcdef0123456789abcdeg_SmokeClient", "SmokeClient", false)]
+		[DataRow("GauntletRpc_0123456789abcdef0123456789abcdef-SmokeClient", "SmokeClient", false)]
+		[DataRow("GauntletRpc_0123456789abcdef0123456789abcde_SmokeClient", "SmokeClient", false)]
+		[DataRow("SmokeClient2", "SmokeClient", false)]
+		[DataRow("XSmokeClient", "SmokeClient", false)]
+		[DataRow("GauntletRpc_0123456789abcdef0123456789abcdef_SmokeClient2", "SmokeClient", false)]
+		[DataRow("GauntletRpc_0123456789abcdef0123456789abcdef__SmokeClient", "SmokeClient", false)]
+		[DataRow(null, "SmokeClient", false)]
+		[DataRow("SmokeClient", "", false)]
+		public void IsRpcSenderOf_MatchesRawAndScopedForms(string? SenderId, string LogicalSenderId, bool Expected)
+		{
+			Assert.AreEqual(Expected, RpcExecutor.IsRpcSenderOf(SenderId, LogicalSenderId));
+		}
+
+		/// <summary>
+		/// Verifies that wire IDs issued by <see cref="RpcExecutor.IssueInboundRpcSenderId"/> match their logical sender via <see cref="RpcExecutor.IsRpcSenderOf"/>.
+		/// </summary>
+		[TestMethod]
+		public void IsRpcSenderOf_MatchesIssuedWireSenderId()
+		{
+			RpcExecutor TestExecutor = CreateExecutor(new IPEndPoint(IPAddress.Loopback, 0));
+			RpcExecutor.InboundRpcExecution Execution = new([SmokeClientId], (_, _) => { });
+			string WireId = TestExecutor.IssueInboundRpcSenderId(Execution, SmokeClientId);
+			Assert.IsTrue(RpcExecutor.IsRpcSenderOf(WireId, SmokeClientId));
+			Assert.AreEqual(SmokeClientId, RpcExecutor.GetLogicalRpcSenderId(WireId));
+		}
+
+		/// <summary>
+		/// Verifies that <see cref="RpcExecutor.CommandLineHasRpcSender"/> finds raw and scoped -rpcsenderid arguments.
+		/// </summary>
+		/// <param name="CommandLine">Command line to search.</param>
+		/// <param name="LogicalSenderId">Logical sender ID to match.</param>
+		/// <param name="Expected">Whether the command line carries the sender.</param>
+		[TestMethod]
+		[DataRow("-a -rpcsenderid=SmokeClient -b", "SmokeClient", true)]
+		[DataRow("-a -rpcsenderid=GauntletRpc_0123456789abcdef0123456789abcdef_SmokeClient", "SmokeClient", true)]
+		[DataRow("-RpcSenderId=SmokeClient", "SmokeClient", true)]
+		[DataRow("-rpcsenderid=SmokeClient2", "SmokeClient", false)]
+		[DataRow("-rpcsenderid=GauntletRpc_0123456789abcdef0123456789abcdef_SmokeClient2", "SmokeClient", false)]
+		[DataRow("-rpcsenderid=GauntletRpc_SmokeClient", "SmokeClient", false)]
+		[DataRow("-otherid=SmokeClient", "SmokeClient", false)]
+		public void CommandLineHasRpcSender_FindsRawAndScopedArgument(string CommandLine, string LogicalSenderId, bool Expected)
+		{
+			Assert.AreEqual(Expected, RpcExecutor.CommandLineHasRpcSender(CommandLine, LogicalSenderId));
+		}
+
+		/// <summary>
+		/// Verifies that overriding <see cref="RpcTargetRegistry.ApplyTargetIpUpdate"/> receives both unscoped and scoped IP updates.
+		/// </summary>
+		/// <returns>A task that completes after both updates are observed.</returns>
+		[TestMethod]
+		public async Task ApplyTargetIpUpdateOverride_ReceivesScopedAndUnscopedUpdates()
+		{
+			Assert.IsTrue(typeof(RpcTargetRegistry).GetMethod(nameof(RpcTargetRegistry.ApplyTargetIpUpdate))!.IsVirtual);
+			RecordingTargetRegistry Registry = (RecordingTargetRegistry)RuntimeHelpers.GetUninitializedObject(typeof(RecordingTargetRegistry));
+			GC.SuppressFinalize(Registry);
+			Registry.RecordedTargets = [];
+
+			RpcExecutor TestExecutor = CreateExecutor(new IPEndPoint(IPAddress.Loopback, 0));
+			TestExecutor.RegisterHttpRoute(RpcExecutor.UpdateIpRoute, Registry.UpdateTargetIp, true);
+			RpcExecutor.InboundRpcExecution Execution = new([SmokeClientId], Registry.ApplyTargetIpUpdate);
+			TestExecutor.ActivateInboundRpcExecution(Execution);
+			string WireId = TestExecutor.IssueInboundRpcSenderId(Execution, SmokeClientId);
+			using HttpClient Client = StartAndCreateClient(TestExecutor);
+
+			Assert.AreEqual(HttpStatusCode.OK, (await PostAsync(Client, UpdateIpRoute, CreateUpdateIpBody("EditorRpcTarget_0", DocumentationIp), TestContext.CancellationToken)).StatusCode);
+			Assert.AreEqual(HttpStatusCode.OK, (await PostAsync(Client, UpdateIpRoute, CreateUpdateIpBody(WireId, SecondDocumentationIp), TestContext.CancellationToken)).StatusCode);
+			Assert.IsTrue(Registry.RecordedTargets.SequenceEqual(["EditorRpcTarget_0", SmokeClientId]));
+		}
+
+		private sealed class RecordingTargetRegistry : RpcTargetRegistry
+		{
+			public List<string> RecordedTargets = [];
+
+			public override void ApplyTargetIpUpdate(IReadOnlyDictionary<string, string> Message, ResponseData CallResponse)
+			{
+				RecordedTargets.Add(Message[UpdateIpTargetField]);
+				CallResponse.ResponseCode = (int)HttpStatusCode.OK;
+			}
+		}
+
+		/// <summary>
+		/// A request for the new execution is served while activation is still waiting for a request of the previous one.
+		/// </summary>
+		/// <returns>A task that completes after the new request is served and the blocked one has finished.</returns>
+		[TestMethod]
+		public async Task ActivateInboundRpcExecution_DoesNotBlockRequestsForNewExecution()
+		{
+			const string ClientId = "SmokeClient";
+			const string BlockedCategory = "BlockedEvent";
+			const string FreeCategory = "FreeEvent";
+			RpcExecutor TestExecutor = CreateExecutor(new IPEndPoint(IPAddress.Loopback, 0));
+			using ManualResetEventSlim Entered = new(false);
+			using ManualResetEventSlim Release = new(false);
+			RegisterBlockingMessageDelegate(TestExecutor, ClientId, BlockedCategory, Entered, Release);
+			int FreeDelegateCalls = 0;
+			TestExecutor.RegisterMessageDelegate(_ => Interlocked.Increment(ref FreeDelegateCalls), ClientId, FreeCategory);
+			RpcExecutor.InboundRpcExecution Current = new([ClientId], (_, _) => { });
+			RpcExecutor.InboundRpcExecution Next = new([ClientId], (_, _) => { });
+			string CurrentWireId = TestExecutor.IssueInboundRpcSenderId(Current, ClientId);
+			string NextWireId = TestExecutor.IssueInboundRpcSenderId(Next, ClientId);
+			TestExecutor.ActivateInboundRpcExecution(Current);
+			using HttpClient Client = StartAndCreateClient(TestExecutor);
+			Task<(HttpStatusCode StatusCode, string Body, string ContentType)>? BlockedTask = null;
+			Task? ActivationTask = null;
+
+			try
+			{
+				BlockedTask = PostAsync(Client, SendMessageRoute, CreateMessageBody(CurrentWireId, BlockedCategory), TestContext.CancellationToken);
+				Assert.IsTrue(Entered.Wait(HttpTimeout, TestContext.CancellationToken), "The message should reach its delegate.");
+				ActivationTask = Task.Run(() => TestExecutor.ActivateInboundRpcExecution(Next), TestContext.CancellationToken);
+
+				// The new ID is rejected until the activation has replaced the current execution.
+				HttpStatusCode Status = HttpStatusCode.Conflict;
+				Stopwatch Timer = Stopwatch.StartNew();
+				while (Status == HttpStatusCode.Conflict && Timer.Elapsed < HttpTimeout)
+				{
+					Status = (await PostAsync(Client, SendMessageRoute, CreateMessageBody(NextWireId, FreeCategory), TestContext.CancellationToken)).StatusCode;
+					if (Status == HttpStatusCode.Conflict)
+					{
+						await Task.Delay(10, TestContext.CancellationToken);
+					}
+				}
+
+				Assert.AreEqual(HttpStatusCode.OK, Status);
+				Assert.AreEqual(1, Volatile.Read(ref FreeDelegateCalls));
+				Assert.IsFalse(ActivationTask.IsCompleted, "Activation must still be waiting for the blocked message.");
+			}
+			finally
+			{
+				Release.Set();
+			}
+
+			Assert.IsNotNull(BlockedTask);
+			Assert.IsNotNull(ActivationTask);
+			Assert.AreEqual(HttpStatusCode.OK, (await BlockedTask).StatusCode);
+			await ActivationTask.WaitAsync(HttpTimeout, TestContext.CancellationToken);
+		}
+
+		/// <summary>
+		/// A message delegate that throws must not leave a later activation waiting for it.
+		/// </summary>
+		/// <returns>A task that completes after the failed request and the activation have both finished.</returns>
+		[TestMethod]
+		public async Task MessageDelegateThatThrows_DoesNotBlockLaterActivation()
+		{
+			const string ClientId = "SmokeClient";
+			const string Category = "ThrowingEvent";
+			RpcExecutor TestExecutor = CreateExecutor(new IPEndPoint(IPAddress.Loopback, 0));
+			TestExecutor.RegisterMessageDelegate(_ => throw new InvalidOperationException("Expected test failure."), ClientId, Category);
+			RpcExecutor.InboundRpcExecution Current = new([ClientId], (_, _) => { });
+			RpcExecutor.InboundRpcExecution Next = new([ClientId], (_, _) => { });
+			TestExecutor.ActivateInboundRpcExecution(Current);
+			string WireId = TestExecutor.IssueInboundRpcSenderId(Current, ClientId);
+			using HttpClient Client = StartAndCreateClient(TestExecutor);
+			using GauntletLogCapture Capture = new("Call to " + SendMessageRoute);
+
+			Assert.AreEqual(HttpStatusCode.InternalServerError, (await PostAsync(Client, SendMessageRoute, CreateMessageBody(WireId, Category), TestContext.CancellationToken)).StatusCode);
+			await Task.Run(() => TestExecutor.ActivateInboundRpcExecution(Next), TestContext.CancellationToken).WaitAsync(HttpTimeout, TestContext.CancellationToken);
 		}
 
 		[TestMethod]
@@ -599,13 +1382,87 @@ namespace AutomationTool.Tests.Gauntlet
 			};
 		}
 
-		private static async Task<(HttpStatusCode StatusCode, string Body, string ContentType)> PostAsync(HttpClient Client, string Path, string Body)
+		private static async Task<(HttpStatusCode StatusCode, string Body, string ContentType)> PostAsync(HttpClient Client, string Path, string Body, CancellationToken CancelToken = default)
 		{
 			using var Content = new StringContent(Body, Encoding.UTF8, "text/plain");
-			using HttpResponseMessage Response = await Client.PostAsync(Path, Content);
-			string ResponseBody = await Response.Content.ReadAsStringAsync();
+			using HttpResponseMessage Response = await Client.PostAsync(Path, Content, CancelToken);
+			string ResponseBody = await Response.Content.ReadAsStringAsync(CancelToken);
 			string ContentType = Response.Content.Headers.ContentType?.ToString() ?? string.Empty;
 			return (Response.StatusCode, ResponseBody, ContentType);
+		}
+
+		/// <summary>
+		/// Builds a JSON IP update body.
+		/// </summary>
+		/// <param name="Target">Target ID, either a logical or a wire ID.</param>
+		/// <param name="NewIp">New IP address for the target.</param>
+		/// <param name="Extra">Optional additional field value, included only when not null.</param>
+		/// <returns>The JSON body.</returns>
+		private static string CreateUpdateIpBody(string Target, string NewIp, string? Extra = null)
+		{
+			Dictionary<string, string> Body = new()
+			{
+				[UpdateIpTargetField] = Target,
+				[UpdateIpNewIpField] = NewIp,
+			};
+			if (Extra is not null)
+			{
+				Body[UpdateIpExtraField] = Extra;
+			}
+			return JsonSerializer.Serialize(Body);
+		}
+
+		/// <summary>
+		/// Builds a JSON RPC message body.
+		/// </summary>
+		/// <param name="SenderId">Sender ID, either a logical or a wire ID.</param>
+		/// <param name="Category">Message category.</param>
+		/// <param name="Payload">Message payload.</param>
+		/// <returns>The JSON body.</returns>
+		private static string CreateMessageBody(string SenderId, string Category, string Payload = "ready") =>
+			JsonSerializer.Serialize(new Dictionary<string, string>
+			{
+				["senderid"] = SenderId,
+				["category"] = Category,
+				["payload"] = Payload,
+			});
+
+		/// <summary>
+		/// Holds every accepted request after it enters its phase and before it is dispatched, until released.
+		/// </summary>
+		/// <param name="TestExecutor">Executor whose accepted requests are held.</param>
+		/// <param name="Accepted">Set when a request is accepted.</param>
+		/// <param name="Release">Event the held request waits on.</param>
+		private static void HoldAcceptedRequests(RpcExecutor TestExecutor, ManualResetEventSlim Accepted, ManualResetEventSlim Release)
+		{
+			TestExecutor.InboundRpcRequestAccepted = () =>
+			{
+				Accepted.Set();
+				if (!Release.Wait(HttpTimeout))
+				{
+					throw new TimeoutException("The held request was not released before the test timeout.");
+				}
+			};
+		}
+
+		/// <summary>
+		/// Registers a message delegate that signals when it is entered and then blocks until released.
+		/// </summary>
+		/// <param name="TestExecutor">Executor to register the delegate on.</param>
+		/// <param name="SenderId">Logical sender the delegate filters on.</param>
+		/// <param name="Category">Category the delegate filters on.</param>
+		/// <param name="Entered">Set when the delegate starts.</param>
+		/// <param name="Release">Event the delegate waits on.</param>
+		private static void RegisterBlockingMessageDelegate(RpcExecutor TestExecutor, string SenderId, string Category, ManualResetEventSlim Entered, ManualResetEventSlim Release)
+		{
+			TestExecutor.RegisterMessageDelegate(_ =>
+			{
+				Entered.Set();
+				if (!Release.Wait(HttpTimeout))
+				{
+					throw new TimeoutException("The blocked message delegate was not released before the test timeout.");
+				}
+			}, SenderId, Category);
 		}
 
 		/// <summary>

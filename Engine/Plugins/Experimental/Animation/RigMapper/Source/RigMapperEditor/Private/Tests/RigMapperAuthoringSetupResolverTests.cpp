@@ -11,6 +11,7 @@
 #include "Animation/Skeleton.h"
 #include "CrossRig/RigMapperPoseAuthoringTypes.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
 #include "Misc/TransactionObjectEvent.h"
@@ -104,11 +105,12 @@ bool FRigMapperAuthoringSetupMeshDefaultsCacheTest::RunTest(const FString& Param
 		return false;
 	}
 
-	Mesh->SetSkeleton(Skeleton);
+	FSkeletalMeshEngineData& EngineData = Mesh->GetPartial<FSkeletalMeshEngineData>();
+	EngineData.SetSkeleton(Skeleton);
 	PoseA->SetSkeleton(Skeleton);
 	PoseB->SetSkeleton(Skeleton);
 
-	FPreviewAssetAttachContainer& Attached = Mesh->GetPreviewAttachedAssetContainer();
+	FPreviewAssetAttachContainer& Attached = EngineData.GetPreviewAttachedAssetContainer();
 	Attached.AddAttachedObject(PoseA, TEXT("face"));
 
 	const FSoftObjectPath MeshPath(Mesh);
@@ -168,14 +170,15 @@ bool FRigMapperAuthoringSetupPostProcessAutoFillTest::RunTest(const FString& Par
 	{
 		return false;
 	}
-	WithPostProcess->SetSkeleton(Skeleton);
-	WithoutPostProcess->SetSkeleton(Skeleton);
+	FSkeletalMeshEngineData& EngineData = WithPostProcess->GetPartial<FSkeletalMeshEngineData>();
+	EngineData.SetSkeleton(Skeleton);
+	WithoutPostProcess->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 	Pose->SetSkeleton(Skeleton);
-	WithPostProcess->SetPostProcessAnimBlueprint(UAnimInstance::StaticClass());
+	EngineData.SetPostProcessAnimBlueprint(UAnimInstance::StaticClass());
 	const FSoftObjectPath MeshRig(TEXT("/Game/Test/MeshRig.MeshRig"));
-	WithPostProcess->SetDefaultAnimatingRig(TSoftObjectPtr<UObject>(MeshRig));
+	EngineData.SetDefaultAnimatingRig(TSoftObjectPtr<UObject>(MeshRig));
 	// The mesh with a post-process also carries a PoseAsset: the post-process must win.
-	WithPostProcess->GetPreviewAttachedAssetContainer().AddAttachedObject(Pose, TEXT("face"));
+	EngineData.GetPreviewAttachedAssetContainer().AddAttachedObject(Pose, TEXT("face"));
 
 	const FSoftObjectPath WithPath(WithPostProcess);
 	const FSoftObjectPath WithoutPath(WithoutPostProcess);
@@ -213,14 +216,14 @@ bool FRigMapperAuthoringSetupPostProcessAutoFillTest::RunTest(const FString& Par
 	// A second compatible PoseAsset: the hint must still say to clear the auto-filled post-process first.
 	UPoseAsset* SecondPose = NewObject<UPoseAsset>((UObject*)GetTransientPackage(), NAME_None, RF_Transient);
 	SecondPose->SetSkeleton(Skeleton);
-	WithPostProcess->GetPreviewAttachedAssetContainer().AddAttachedObject(SecondPose, TEXT("jaw"));
+	EngineData.GetPreviewAttachedAssetContainer().AddAttachedObject(SecondPose, TEXT("jaw"));
 	InvalidateMeshDefaults(WithPath);
 	const FString MultipleSummary = DescribeDeformationSetup(Settings);
 	TestTrue(TEXT("With several PoseAssets and a post-process, the hint says to clear the post-process"),
 		MultipleSummary.Contains(TEXT("2 compatible PoseAssets")) && MultipleSummary.Contains(TEXT("clear the post-process")));
 	TestFalse(TEXT("The bare choose-one hint is not shown while a post-process is selected"),
 		MultipleSummary.Contains(TEXT("choose one")));
-	WithPostProcess->GetPreviewAttachedAssetContainer().RemoveAttachedObject(SecondPose, TEXT("jaw"));
+	EngineData.GetPreviewAttachedAssetContainer().RemoveAttachedObject(SecondPose, TEXT("jaw"));
 	InvalidateMeshDefaults(WithPath);
 
 	Settings.Mesh = WithoutPath;
@@ -315,7 +318,7 @@ bool FRigMapperAuthoringSetupPostProcessAutoFillTest::RunTest(const FString& Par
 	};
 	UPackage* Package = CreatePackage(*PackageName);
 	USkeletalMesh* OnDisk = NewObject<USkeletalMesh>(Package, TEXT("OnDiskMesh"), RF_Public | RF_Standalone);
-	OnDisk->SetPostProcessAnimBlueprint(UAnimInstance::StaticClass());
+	OnDisk->GetPartial<FSkeletalMeshEngineData>().SetPostProcessAnimBlueprint(UAnimInstance::StaticClass());
 	FSavePackageArgs SaveArgs;
 	SaveArgs.TopLevelFlags = RF_Public | RF_Standalone;
 	const bool bSaved = UPackage::SavePackage(Package, OnDisk, *Filename, SaveArgs);

@@ -28,6 +28,7 @@
 #include "HAL/PlatformTime.h"
 #include "ISequencer.h"
 #include "Misc/AutomationTest.h"
+#include "SkeletalMeshEngineData.h"
 #include "SkinnedAssetCompiler.h"
 #include "Widgets/Notifications/SNotificationList.h"
 
@@ -338,10 +339,11 @@ namespace UE::AnimGenOffline::Tests
 		FSkinnedAssetCompilingManager::Get().FinishCompilation({Mesh});
 		const TStrongObjectPtr<USkeletalMesh> MeshGuard(Mesh);
 		const FSoftObjectPath DefaultRigPath(TestAssetPaths::MannequinBodyControlRig);
-		const TSoftObjectPtr<UObject> PreviousRig = Mesh->GetDefaultAnimatingRig();
+		FSkeletalMeshEngineData& EngineData = Mesh->GetPartial<FSkeletalMeshEngineData>();
+		const TSoftObjectPtr<UObject> PreviousRig = EngineData.GetDefaultAnimatingRig();
 		const int32 PreviousAutoRig = AutoRig->GetInt();
 		const EConsoleVariableFlags PreviousFlags = AutoRig->GetFlags();
-		Mesh->SetDefaultAnimatingRig(TSoftObjectPtr<UObject>(DefaultRigPath));
+		EngineData.SetDefaultAnimatingRig(TSoftObjectPtr<UObject>(DefaultRigPath));
 		AutoRig->Set(1, ECVF_SetByConsole);
 		int32 NumDefaultRigLoads = 0;
 		const FDelegateHandle LoadedHandle = FCoreUObjectDelegates::OnAssetLoaded.AddLambda([&NumDefaultRigLoads, DefaultRigPath](UObject* Asset)
@@ -354,7 +356,7 @@ namespace UE::AnimGenOffline::Tests
 		ON_SCOPE_EXIT
 		{
 			FCoreUObjectDelegates::OnAssetLoaded.Remove(LoadedHandle);
-			Mesh->SetDefaultAnimatingRig(PreviousRig);
+			EngineData.SetDefaultAnimatingRig(PreviousRig);
 			AutoRig->Set(PreviousAutoRig, ECVF_SetByConsole);
 			AutoRig->SetFlags(PreviousFlags);
 			FAnimGenOfflineMenuActions::CancelPendingCharacterRigSetups();

@@ -31,6 +31,7 @@
 #include "StaticMeshAttributes.h"
 #include "StaticMeshEditorData.h"
 #include "SkeletalMeshAttributes.h"
+#include "SkeletalMeshEngineData.h"
 #include "Math/NumericLimits.h"
 #include "Async/ParallelFor.h"
 #include "Templates/Function.h"
@@ -1116,7 +1117,7 @@ namespace UE::MetaHuman::Private
 		TConstArrayView<FGroomCardConversionParams> InPerLODParams,
 		FMetaHumanCrowdMeshGeometryBundle& OutBundle)
 	{
-		if (!InSourceSkelMesh->GetSkeleton())
+		if (!InSourceSkelMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())
 		{
 			return false;
 		}

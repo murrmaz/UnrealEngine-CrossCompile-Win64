@@ -3,6 +3,7 @@
 
 #include "Units/Execution/RigUnit_DynamicHierarchy.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "Rigs/RigHierarchyController.h"
 #include "Units/RigUnitContext.h"
 #include "ControlRig.h"
@@ -425,7 +426,7 @@ FRigUnit_HierarchyImportFromSkeleton_Execute()
 			if (SkelMeshComponent->GetSkeletalMeshAsset())
 			{
 				SkeletalMesh = SkelMeshComponent->GetSkeletalMeshAsset();
-				Skeleton = SkeletalMesh->GetSkeleton();
+				Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 				ReferenceSkeleton = &SkeletalMesh->GetRefSkeleton();
 			}
 		}

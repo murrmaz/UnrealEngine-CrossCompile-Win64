@@ -55,7 +55,7 @@ bool FPoseExtractorUtilityLibrary::AddBone(const FBoneReference& Bone)
 	check(ReducedIndexMap.IsEmpty());
 
 	FBoneReference TempBone = Bone;
-	TempBone.Initialize(Skeleton);
+	USkeleton::InitializeBoneReference(TempBone, Skeleton);
 	if (!TempBone.HasValidSetup())
 	{
 		UE_LOGF(LogAnimation, Error, "FPoseExtractorUtilityLibrary::AddBone failed. Reason: Bone %ls has invalid setup", *TempBone.BoneName.ToString());

@@ -133,8 +133,8 @@ struct FTracingCounterTotals
 		return Get(ETracingDrainCounter::Drained) + Get(ETracingDrainCounter::FreedNoSink) + Get(ETracingDrainCounter::BacklogFreed) + Get(ETracingDrainCounter::ForkDiscarded);
 	}
 
-	/** Recorded less freed. Exact in a payload; read off the drain, the sum may straddle a drain. */
-	uint64 GetHeldSlots() const
+	/** The held slots, exactly, in a payload; read off the drain, the sum may straddle a drain. */
+	uint64 GetRecordedLessFreed() const
 	{
 		const uint64 Freed = GetFreedSpans();
 		const uint64 Recorded = Get(ETracingCounter::Recorded);

@@ -68,13 +68,13 @@ void FTwoBoneIKNotifyInstance::Update(const UAnimSequenceBase* AnimationAsset, f
 
 	if (!IKBone.IsValidToEvaluate())
 	{
-		IKBone.Initialize(BoneContainer);
-		RelativeToBone.Initialize(BoneContainer);
+		BoneContainer.InitializeBoneReference(IKBone);
+		BoneContainer.InitializeBoneReference(RelativeToBone);
 
 		EffectorTarget.InitializeBoneReferences(BoneContainer);
 		JointTarget.InitializeBoneReferences(BoneContainer);
 
-		FCompactPoseBoneIndex IKBoneCompactPoseIndex = IKBone.GetCompactPoseIndex(BoneContainer);
+		FCompactPoseBoneIndex IKBoneCompactPoseIndex = BoneContainer.GetCompactPoseIndexFromBoneReference(IKBone);
 		CachedLowerLimbIndex = FCompactPoseBoneIndex(INDEX_NONE);
 		CachedUpperLimbIndex = FCompactPoseBoneIndex(INDEX_NONE);
 		if (IKBoneCompactPoseIndex != INDEX_NONE)
@@ -90,8 +90,8 @@ void FTwoBoneIKNotifyInstance::Update(const UAnimSequenceBase* AnimationAsset, f
 	// Get indices of the lower and upper limb bones and check validity.
 	bool bInvalidLimb = false;
 
-	FCompactPoseBoneIndex IKBoneCompactPoseIndex = IKBone.GetCompactPoseIndex(BoneContainer);
-	FCompactPoseBoneIndex RelativeToBoneCompactPoseIndex = RelativeToBone.GetCompactPoseIndex(BoneContainer);
+	FCompactPoseBoneIndex IKBoneCompactPoseIndex = BoneContainer.GetCompactPoseIndexFromBoneReference(IKBone);
+	FCompactPoseBoneIndex RelativeToBoneCompactPoseIndex = BoneContainer.GetCompactPoseIndexFromBoneReference(RelativeToBone);
 
 	const bool bInBoneSpace = (Data->EffectorLocationSpace == BCS_ParentBoneSpace) || (Data->EffectorLocationSpace == BCS_BoneSpace);
 

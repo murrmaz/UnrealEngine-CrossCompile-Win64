@@ -307,6 +307,9 @@ public:
 protected:
 	UE_API virtual void EvaluateParameterCollections(FRHICommandListBase& RHICmdList, FUniformExpressionCache& OutUniformExpressionCache, const FMaterialRenderContext& Context, FUniformExpressionCacheAsyncUpdater* Updater) const;
 
+	/** Finds the subsurface or specular profile that a scalar parameter is named after, and returns the id of it or of its override. */
+	bool GetProfileIdByParameterName(const FHashedMaterialParameterInfo& ParameterInfo, float& OutProfileId) const;
+
 private:
 	UE_API IAllocatedVirtualTexture* GetPreallocatedVTStack(const FMaterialRenderContext& Context, const FMaterialUniformView& Uniforms, const FMaterialVirtualTextureStack& VTStack, TArray<uint32>& InOutWatchedProducers) const;
 

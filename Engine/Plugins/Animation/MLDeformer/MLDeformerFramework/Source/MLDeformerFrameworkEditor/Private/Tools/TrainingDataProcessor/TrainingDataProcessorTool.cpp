@@ -9,6 +9,7 @@
 #include "IDocumentation.h"
 #include "Widgets/Docking/SDockTab.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "Animation/Skeleton.h"
 #include "PropertyHandle.h"
 
@@ -125,7 +126,7 @@ namespace UE::MLDeformer::TrainingDataProcessor
 			{
 				if (USkeletalMesh* SkeletalMesh = Cast<USkeletalMesh>(InObject))
 				{
-					return SkeletalMesh->GetSkeleton();
+					return SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 				}
 
 				if (const UAnimationAsset* AnimationAsset = Cast<UAnimationAsset>(InObject))

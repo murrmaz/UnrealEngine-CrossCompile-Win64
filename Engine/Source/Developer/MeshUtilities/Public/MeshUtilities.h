@@ -8,6 +8,7 @@
 #include "Modules/ModuleInterface.h"
 #include "Components.h"
 #include "MeshBuild.h"
+#include "SkeletalMeshBuildOptions.h"
 
 #include "DerivedMeshDataTaskUtils.h"
 
@@ -22,9 +23,12 @@ struct FReferenceSkeleton;
 struct FBoneVertInfo;
 struct FRawMesh;
 struct FRawSkinWeight;
+struct FSkeletalMeshBuildParameters;
+struct FSoftSkinVertex;
 struct FStaticMeshLODResources;
 class FSkeletalMeshUnifiedBoneIndices;
 class FSkeletalMeshLODModel;
+class FSkeletalMeshRenderData;
 class FSourceMeshDataForDerivedDataTask;
 
 typedef FIntPoint FMeshIdAndLOD;
@@ -204,48 +208,15 @@ public:
 		return GenerateCardRepresentationData(MeshName, MeshData, DistanceFieldVolumeData, MaxLumenMeshCards, bGenerateAsIfTwoSided, OutData);
 	}
 
-	/** Helper structure for skeletal mesh import options */
-	struct MeshBuildOptions
-	{
-		MeshBuildOptions()
-		: BoneInfluenceLimit(0)
-		, bRemoveDegenerateTriangles(false)
-		, bComputeNormals(true)
-		, bComputeTangents(true)
-		, bUseMikkTSpace(false)
-		, bComputeWeightedNormals(false)
-		, bCacheOptimize(true)
-		, bKeepPolygons(false)
-		, TargetPlatform(nullptr)
-		{
-		}
+	using MeshBuildOptions = FSkeletalMeshBuildOptions;
 
-		int32 BoneInfluenceLimit;
-		bool bRemoveDegenerateTriangles;
-		bool bComputeNormals;
-		bool bComputeTangents;
-		bool bUseMikkTSpace;
-		bool bComputeWeightedNormals;
-		bool bCacheOptimize;
-		bool bKeepPolygons;
-		FOverlappingThresholds OverlappingThresholds;
-		const class ITargetPlatform* TargetPlatform;
+	/**
+	 * Builds one LOD of a skeletal mesh from its import data: the LOD model, its reduction, and the Nanite data on LOD 0.
+	 * Meshes with a newer build version build all their LODs at once instead, in the mesh builder module.
+	 * @returns true if the LOD was built successfully.
+	 */
+	virtual bool BuildSkeletalMeshLOD(FSkeletalMeshRenderData& OutRenderData, const FSkeletalMeshBuildParameters& SkeletalMeshBuildParameters) = 0;
 
-		void FillOptions(const FSkeletalMeshBuildSettings& SkeletalMeshBuildSettings)
-		{
-			OverlappingThresholds.ThresholdPosition = SkeletalMeshBuildSettings.ThresholdPosition;
-			OverlappingThresholds.ThresholdTangentNormal = SkeletalMeshBuildSettings.ThresholdTangentNormal;
-			OverlappingThresholds.ThresholdUV = SkeletalMeshBuildSettings.ThresholdUV;
-			OverlappingThresholds.MorphThresholdPosition = SkeletalMeshBuildSettings.MorphThresholdPosition;
-			BoneInfluenceLimit = SkeletalMeshBuildSettings.BoneInfluenceLimit;
-			bComputeNormals = SkeletalMeshBuildSettings.bRecomputeNormals;
-			bComputeTangents = SkeletalMeshBuildSettings.bRecomputeTangents;
-			bUseMikkTSpace = SkeletalMeshBuildSettings.bUseMikkTSpace;
-			bComputeWeightedNormals = SkeletalMeshBuildSettings.bComputeWeightedNormals;
-			bRemoveDegenerateTriangles = SkeletalMeshBuildSettings.bRemoveDegenerates;
-		}
-	};
-	
 	/**
 	 * Create all render specific data for a skeletal mesh LOD model
 	 * @returns true if the mesh was built successfully.
@@ -259,7 +230,7 @@ public:
 		const TArray<SkeletalMeshImportData::FMeshFace>& Faces,
 		const TArray<FVector3f>& Points,
 		const TArray<int32>& PointToOriginalMap,
-		const MeshBuildOptions& BuildOptions = MeshBuildOptions(),
+		const FSkeletalMeshBuildOptions& BuildOptions = FSkeletalMeshBuildOptions(),
 		TArray<FText> * OutWarningMessages = NULL,
 		TArray<FName> * OutWarningNames = NULL
 		) = 0;
@@ -270,14 +241,6 @@ public:
 
 	/** Cache optimize the index buffer. */
 	virtual void CacheOptimizeIndexBuffer(TArray<uint32>& Indices) = 0;
-
-	/** Build adjacency information for the skeletal mesh used for tessellation. */
-	virtual void BuildSkeletalAdjacencyIndexBuffer(
-		const TArray<struct FSoftSkinVertex>& VertexBuffer,
-		const uint32 TexCoordCount,
-		const TArray<uint32>& Indices,
-		TArray<uint32>& OutPnAenIndices
-		) = 0;
 
 	/**
 	 *  Calculate The tangent, bi normal and normal for the triangle define by the tree SoftSkinVertex.
@@ -414,7 +377,7 @@ public:
 	 * @param bInUseHighPrecisionWeights Store the override weights as 16 bits instead of 8 bits.
 	 * @param InOutSkinWeightOverrideData Receives the unique override bone indices and weights, and the vertex to override mapping.
 	 * @param UnifiedBoneIndices Optional unified bone map, used when the LOD shares a single bone map across sections.
-	 * @param bInNormalizeEightBitWeights When storing 8-bit weights, use FSkeletalMeshLODRenderData::NormalizeEightBitSkinWeights instead of the legacy normalization.
+	 * @param bInNormalizeEightBitWeights When storing 8-bit weights, use UE::SkeletalMeshRenderData::NormalizeEightBitSkinWeights instead of the legacy normalization.
 	 */
 	virtual void GenerateRuntimeSkinWeightData(
 		const FSkeletalMeshLODModel* ImportedModel,

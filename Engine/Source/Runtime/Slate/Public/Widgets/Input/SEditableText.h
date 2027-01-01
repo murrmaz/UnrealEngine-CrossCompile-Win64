@@ -241,6 +241,13 @@ public:
 	SLATE_API FText GetText() const;
 
 	/**
+	 * Returns the text in the editor, including typed text that a bound Text attribute does not hold yet
+	 *
+	 * @return  Text string
+	 */
+	SLATE_API FText GetPlainText() const;
+
+	/**
 	 * Sets the text currently being edited
 	 * Note: Doesn't override the bound Text attribute, nor does it call OnTextChanged
 	 *

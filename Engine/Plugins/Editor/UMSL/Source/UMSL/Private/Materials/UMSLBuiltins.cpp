@@ -7,6 +7,7 @@
 #include "Curves/CurveLinearColorAtlas.h"
 #include "DataDrivenShaderPlatformInfo.h"
 #include "MaterialCache/MaterialCacheAttribute.h"
+#include "MaterialCache/MaterialCacheCodeGen.h"
 #include "MaterialCache/MaterialCacheVirtualTextureTag.h"
 #include "Materials/MaterialExpressionDBufferTexture.h"
 #include "Materials/MaterialExpressionMaterialCache.h"

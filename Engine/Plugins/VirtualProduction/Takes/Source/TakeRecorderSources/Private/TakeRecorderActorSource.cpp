@@ -50,6 +50,7 @@
 #include "Templates/Casts.h"
 #include "UObject/Object.h"
 #include "UObject/UObjectBaseUtility.h"
+#include "UObject/UObjectIterator.h"
 #include "UObject/UnrealType.h"
 
 #include "TrackRecorders/IMovieSceneTrackRecorderFactory.h"

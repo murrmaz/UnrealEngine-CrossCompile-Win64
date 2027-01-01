@@ -28,6 +28,7 @@
 #include "Dom/JsonObject.h"
 #include "Editor.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "GameFramework/Actor.h"
 #include "ISequencer.h"
 #include "Math/UnrealMathUtility.h"
@@ -164,8 +165,9 @@ namespace UE::AnimGenOffline::Tests::TrajectoryTurn
 	// Builds an animation in memory on the skeleton of the mesh, with one root key per given position and rotation at 30 per second.
 	UAnimSequence* MakeRootAnimation(USkeletalMesh& Mesh, TConstArrayView<FVector> RootPositions, TConstArrayView<FQuat> RootRotations)
 	{
+		FSkeletalMeshEngineData& EngineData = Mesh.GetPartial<FSkeletalMeshEngineData>();
 		UAnimSequence* Animation = NewObject<UAnimSequence>(GetTransientPackage(), NAME_None, RF_Transient);
-		Animation->SetSkeleton(Mesh.GetSkeleton());
+		Animation->SetSkeleton(EngineData.GetSkeleton());
 		TArray<FVector> Positions(RootPositions);
 		TArray<FQuat> Rotations(RootRotations);
 		TArray<FVector> Scales;
@@ -175,7 +177,7 @@ namespace UE::AnimGenOffline::Tests::TrajectoryTurn
 		IAnimationDataController& Controller = Animation->GetController();
 		Controller.OpenBracket(FText::FromString(TEXT("Building a trajectory turn test animation")), bShouldTransact);
 		Controller.InitializeModel();
-		Controller.UpdateWithSkeleton(Mesh.GetSkeleton(), bShouldTransact);
+		Controller.UpdateWithSkeleton(EngineData.GetSkeleton(), bShouldTransact);
 		Controller.SetFrameRate(FFrameRate(30, 1), bShouldTransact);
 		Controller.SetNumberOfFrames(FMath::Max(Positions.Num() - 1, 1), bShouldTransact);
 		Controller.AddBoneCurve(RootBoneName, bShouldTransact);
@@ -1199,7 +1201,7 @@ bool FAnimGenOfflineTrajectoryImportedTurnTest::RunTest(const FString& Parameter
 	using namespace UE::AnimGenOffline::Tests::TrajectoryTurn;
 
 	USkeletalMesh* Mesh = LoadObject<USkeletalMesh>(nullptr, TestAssetPaths::MannyMesh);
-	if (!TestNotNull(TEXT("Plugin mesh loads"), Mesh) || !Mesh || !TestNotNull(TEXT("Plugin mesh has a skeleton"), Mesh->GetSkeleton()))
+	if (!TestNotNull(TEXT("Plugin mesh loads"), Mesh) || !Mesh || !TestNotNull(TEXT("Plugin mesh has a skeleton"), Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()))
 	{
 		return false;
 	}

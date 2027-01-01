@@ -9,6 +9,7 @@
 #include "ClothCollisionSource.h"
 #include "Engine/OverlapResult.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "GameFramework/Pawn.h"
 #include "HAL/Event.h"
 #include "HAL/LowLevelMemTracker.h"
@@ -440,7 +441,7 @@ void FAnimNode_RigidBodyWithControl::EvaluateSkeletalControl_AnyThread(FComponen
 			return;
 		}
 
-		const FTransform BaseBoneTM = Output.Pose.GetComponentSpaceTransform(BaseBoneRef.GetCompactPoseIndex(BoneContainer));
+		const FTransform BaseBoneTM = Output.Pose.GetComponentSpaceTransform(BoneContainer.GetCompactPoseIndexFromBoneReference(BaseBoneRef));
 
 		// Now we know the base bone, we can calculate the simulation space transform
 		SimulationSpaceTransform = SpaceToWorldTransform(SimulationSpace, CompWorldSpaceTM, BaseBoneTM);
@@ -798,7 +799,7 @@ void FAnimNode_RigidBodyWithControl::InitPhysics(const UAnimInstance* InAnimInst
 	const FReferenceSkeleton& SkelMeshRefSkel = SkeletalMeshAsset->GetRefSkeleton();
 	PhysicsAssetToUse = UE::Anim::RigidBody::GetPhysicsAssetToBeUsed(InAnimInstance, ToRawPtr(OverridePhysicsAsset), bDefaultToSkeletalMeshPhysicsAsset);
 
-	ensure(SkeletonAsset == SkeletalMeshAsset->GetSkeleton());
+	ensure(SkeletonAsset == SkeletalMeshAsset->GetPartial<FSkeletalMeshEngineData>().GetSkeleton());
 
 	const FSkeletonToMeshLinkup& SkeletonToMeshLinkupTable = SkeletonAsset->FindOrAddMeshLinkupData(SkeletalMeshAsset);
 	const TArray<int32>& MeshToSkeletonBoneIndex = SkeletonToMeshLinkupTable.MeshToSkeletonTable;
@@ -1541,7 +1542,7 @@ void FAnimNode_RigidBodyWithControl::InitializeBoneReferences(const FBoneContain
 
 	if (BaseBoneRef.BoneName != NAME_None)
 	{
-		BaseBoneRef.Initialize(RequiredBones);
+		RequiredBones.InitializeBoneReference(BaseBoneRef);
 	}
 
 	if (!BaseBoneRef.HasValidSetup())
@@ -1661,7 +1662,7 @@ void FAnimNode_RigidBodyWithControl::PostSerialize(const FArchive& Ar)
 
 bool FAnimNode_RigidBodyWithControl::IsValidToEvaluate(const USkeleton* Skeleton, const FBoneContainer& RequiredBones)
 {
-	return BaseBoneRef.IsValidToEvaluate(RequiredBones);
+	return RequiredBones.ContainsBoneReference(BaseBoneRef);
 }
 
 const int32 FAnimNode_RigidBodyWithControl::GetNumBodies() const

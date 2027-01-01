@@ -123,7 +123,7 @@ void UAnimDetailsProxyScale::AdoptValues(const ERigControlValueType RigControlVa
 	FRigControlElement* ControlElement = GetControlElement();
 	if (ControlRig && ControlElement)
 	{
-		FRigControlValue ControlValue = ControlRig->GetControlValue(ControlElement, RigControlValueType);
+		FRigControlValue ControlValue = GetControlValueToAdopt(ControlRig, ControlElement, RigControlValueType);
 		const FVector3f Value = ControlValue.Get<FVector3f>();
 
 		const FAnimDetailsScale AnimDetailProxyScale(Value);

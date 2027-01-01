@@ -518,6 +518,15 @@ bool UMaterialExpressionRuntimeVirtualTextureSample::GetRVTUnpackProperties(int3
 	return MaterialExpressionUtils::GetRuntimeVirtualTextureUnpackProperties(MaterialType, OutputIndex, bIsVirtualTextureValid, Output);
 }
 
+void UMaterialExpressionRuntimeVirtualTextureSample::GetIncludeFilePaths(TSet<FString>& OutIncludeFilePaths) const
+{
+	// For the shader map key, as in UMaterialExpressionTextureSample::GetIncludeFilePaths.
+	if (MipValueMode == RVTMVM_DerivativeUV || MipValueMode == RVTMVM_DerivativeWorld)
+	{
+		OutIncludeFilePaths.Add(TEXT("/Engine/Private/VirtualTextureCommon.ush"));
+	}
+}
+
 void UMaterialExpressionRuntimeVirtualTextureSample::GetCaption(TArray<FString>& OutCaptions) const
 {
 	OutCaptions.Add(FString("Runtime Virtual Texture Sample"));
@@ -944,6 +953,26 @@ EMaterialValueType UMaterialExpressionSparseVolumeTextureSample::GetInputValueTy
 
 	return MCT_Unknown;
 }
+
+void UMaterialExpressionSparseVolumeTextureSample::GetIncludeFilePaths(TSet<FString>& OutIncludeFilePaths) const
+{
+	// The material template includes this file for the code of the node, so the shader map key covers it already. Listing it here
+	// changes the key of the materials with the node only: their shaders from before the mip selection in the compute stage was
+	// fixed are not reused, and no other material is compiled again.
+	OutIncludeFilePaths.Add(TEXT("/Engine/Private/SparseVolumeTexture/SparseVolumeTextureCommon.ush"));
+}
+
+#if WITH_EDITORONLY_DATA
+void UMaterialExpressionSparseVolumeTextureSample::AppendToClassSchema(FAppendToClassSchemaContext& Context)
+{
+	Super::AppendToClassSchema(Context);
+
+	// Change this when the translation of the node changes: it recooks the materials that have one. An incremental cook compares
+	// with the include files recorded by the earlier cook, so a file that GetIncludeFilePaths adds later does not recook them.
+	constexpr FGuid TranslationVersion(0x5A0E6C1D, 0x94B74F32, 0x8D23E1F6, 0x3BC7A958);
+	Context.Update(&TranslationVersion, sizeof(TranslationVersion));
+}
+#endif // WITH_EDITORONLY_DATA
 
 void UMaterialExpressionSparseVolumeTextureSample::GetCaption(TArray<FString>& OutCaptions) const
 {

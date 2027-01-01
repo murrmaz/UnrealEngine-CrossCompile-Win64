@@ -639,6 +639,66 @@ namespace UE::WidgetFinderTests::FlushOrder
 		}
 
 		/**
+		 * A box dies that still named the vertical box as its parent without being in it, and what it held stays alive.
+		 * Nothing reports that, so only the reconcile cadence finds it, and it must run after flushes cut short too.
+		 */
+		TEST_METHOD(ParentLostUnreportedWhileEveryFlushIsCutShort_LeavesItsContentDetached)
+		{
+			if (SkipWithoutPainting(*TestRunner))
+			{
+				return;
+			}
+
+			TestCommandBuilder
+				.Do([this]()
+				{
+					ClosedContent = SNew(SBox)
+						[
+							SNew(STextBlock).Text(FText::FromString(TEXT("WFClosedLabel")))
+						];
+					Wrapper = SNew(SBox)[ClosedContent.ToSharedRef()];
+					MovedLabel = SNew(STextBlock).Text(FText::FromString(TEXT("WFMovedLabel")));
+					Box->AddSlot().AutoHeight()[Wrapper.ToSharedRef()];
+					Box->AddSlot().AutoHeight()[MovedLabel.ToSharedRef()];
+				})
+				.Until([]()
+				{
+					TickSlate();
+					return Count(TEXT("text(WFKnownBefore)")) == NumKnownLabels
+						&& Count(TEXT("and(text(WFClosedLabel), detached(false))")) == 1
+						&& Count(TEXT("text(WFMovedLabel)")) == 1;
+				}, FTimespan::FromSeconds(10.0))
+				.Then([this]()
+				{
+					ASSERT_THAT(IsTrue(SetFlushBudget(OneRowBudgetSeconds, 0.f), TEXT("The flush budget variables exist")));
+
+					// Out of the child list, which is reported, and still under the window for who asks for its parent.
+					Box->RemoveSlot(Wrapper.ToSharedRef());
+					Wrapper->AssignParentWidget(Box);
+					Box->RemoveSlot(MovedLabel.ToSharedRef());
+				})
+				.Until([]()
+				{
+					// Once the label is found, so was everything reported so far.
+					TickSlate();
+					return RunQuery(TEXT("and(text(WFMovedLabel), detached(true))")).TotalMatchCount == 1;
+				}, FTimespan::FromSeconds(60.0))
+				.Then([this]()
+				{
+					ASSERT_THAT(AreEqual(1, RunQuery(TEXT("and(text(WFClosedLabel), detached(false))")).TotalMatchCount, TEXT("Its content is still stored as attached")));
+					KnownLabels[0]->SetText(FText::AsNumber(++NumTextChanges));
+					Wrapper.Reset();
+				})
+				.Until([this]()
+				{
+					// One label is enough: the flush that reads it is cut short.
+					KnownLabels[0]->SetText(FText::AsNumber(++NumTextChanges));
+					TickSlate();
+					return RunQuery(TEXT("and(text(WFClosedLabel), detached(true))")).TotalMatchCount == 1;
+				}, FTimespan::FromSeconds(60.0));
+		}
+
+		/**
 		 * A stored box moves to another parent and waits behind the labels. Meanwhile another box takes its old
 		 * id, then dies. The moved box must still be read as moved, or its image keeps the old parent.
 		 * An image, since a text block reports itself when laid out again.

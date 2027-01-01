@@ -11,6 +11,7 @@
 #include "Containers/Map.h"
 #include "Engine/AssetUserData.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(AnimationValidator_AnimationAsset)
 
@@ -109,10 +110,11 @@ void UAnimationValidator_AnimationAsset::ValidatePreviewAssets(const UAnimationA
 
 	if (const USkeletalMesh* PreviewMesh = Asset.GetPreviewMesh())
 	{
-		const USkeleton* MeshSkeleton = PreviewMesh->GetSkeleton();
+		const FSkeletalMeshEngineData& EngineData = PreviewMesh->GetPartial<FSkeletalMeshEngineData>();
+		const USkeleton* MeshSkeleton = EngineData.GetSkeleton();
 		if (MeshSkeleton == nullptr || !MeshSkeleton->IsCompatibleForEditor(Skeleton))
 		{
-			UE::AnimationValidation::Report(Validator, Asset, AnimationAsset_0104, FText::Format(LOCTEXT("PreviewMeshIncompatible", "preview mesh {0} uses skeleton {1}, which is not compatible with {2}; the editor drops it"), FText::FromName(PreviewMesh->GetFName()), FText::FromString(GetNameSafe(PreviewMesh->GetSkeleton())), FText::FromName(Skeleton->GetFName())));
+			UE::AnimationValidation::Report(Validator, Asset, AnimationAsset_0104, FText::Format(LOCTEXT("PreviewMeshIncompatible", "preview mesh {0} uses skeleton {1}, which is not compatible with {2}; the editor drops it"), FText::FromName(PreviewMesh->GetFName()), FText::FromString(GetNameSafe(EngineData.GetSkeleton())), FText::FromName(Skeleton->GetFName())));
 		}
 	}
 

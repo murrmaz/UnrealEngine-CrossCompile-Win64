@@ -15,6 +15,7 @@
 #include "Misc/MessageDialog.h"
 #include "Tools/TrainingDataProcessor/TrainingDataProcessor.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "Animation/Skeleton.h"
 #include "UObject/UObjectGlobals.h"
 
@@ -133,8 +134,8 @@ namespace UE::MLDeformer::TrainingDataProcessor
 			return false;
 		}
 
-		const USkeleton* Skeleton = (Model && Model->GetSkeletalMesh() && Model->GetSkeletalMesh()->GetSkeleton())
-			                            ? Model->GetSkeletalMesh()->GetSkeleton()
+		const USkeleton* Skeleton = (Model && Model->GetSkeletalMesh() && Model->GetSkeletalMesh()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())
+			                            ? Model->GetSkeletalMesh()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()
 			                            : nullptr;
 		return TrainingDataProcessorSettings->IsValid(Skeleton);
 	}
@@ -155,7 +156,7 @@ namespace UE::MLDeformer::TrainingDataProcessor
 
 		// Make sure we only trigger when our skeletal mesh or skeleton changes.
 		const USkeletalMesh* SkeletalMesh = Model->GetSkeletalMesh();
-		const USkeleton* Skeleton = SkeletalMesh ? SkeletalMesh->GetSkeleton() : nullptr;
+		const USkeleton* Skeleton = SkeletalMesh ? SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr;
 		if (Object == Model || Object == SkeletalMesh || Object == Skeleton)
 		{
 			return true;
@@ -183,7 +184,7 @@ namespace UE::MLDeformer::TrainingDataProcessor
 		// Run the actual algorithm to process the training data.
 		// This will update the output animation sequence.
 		FTrainingDataProcessor ProcessorAlgo;
-		const USkeleton* Skeleton = Model && Model->GetSkeletalMesh() ? Model->GetSkeletalMesh()->GetSkeleton() : nullptr;
+		const USkeleton* Skeleton = Model && Model->GetSkeletalMesh() ? Model->GetSkeletalMesh()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr;
 		if (!ProcessorAlgo.Execute(*TrainingDataProcessorSettings, Skeleton))
 		{
 			FMessageDialog::Open(EAppMsgCategory::Error, EAppMsgType::Ok, LOCTEXT("FailMessage", "Operation failed or canceled by user."),

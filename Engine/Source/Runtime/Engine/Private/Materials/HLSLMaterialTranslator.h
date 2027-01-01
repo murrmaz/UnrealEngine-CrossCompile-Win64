@@ -30,7 +30,7 @@
 #include "Shader/ShaderTypes.h"
 #include "SparseVolumeTexture/SparseVolumeTexture.h"
 #include "Runtime/RenderCore/Internal/ShaderCompilerDefinitions.h"
-#include "Runtime/Engine/Internal/MaterialCache/MaterialCacheAttribute.h"
+#include "Runtime/RenderAssets/Internal/MaterialCache/MaterialCacheAttribute.h"
 
 #if WITH_EDITOR
 #include "MaterialCompiler.h"
@@ -55,7 +55,7 @@
 #include "Containers/HashTable.h"
 #include "Engine/Texture2D.h"
 #include "HLSLMaterialDerivativeAutogen.h"
-#include "SubstrateTranslatorCommon.h"
+#include "LegacySubstrateTranslatorData.h"
 #endif
 
 class Error;
@@ -521,7 +521,7 @@ protected:
 	struct FEnvironmentDefines;
 
 	/** Substrate data for a Translator*/
-	Substrate::FSubstrateTranslatorData SubstrateTranslatorData;
+	Substrate::FLegacySubstrateTranslatorData SubstrateTranslatorData;
 
 	/** Tracks the total number of vt samples in the shader. */
 	uint32 NumVtSamples;

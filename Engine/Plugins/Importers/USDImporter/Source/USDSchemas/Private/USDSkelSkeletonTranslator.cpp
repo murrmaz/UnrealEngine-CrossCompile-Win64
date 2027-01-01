@@ -42,8 +42,7 @@
 #include "GroomComponent.h"
 #include "MaterialDomain.h"
 #include "Materials/Material.h"
-#include "Rendering/SkeletalMeshLODImporterData.h"
-#include "Rendering/SkeletalMeshModel.h"
+#include "SkeletalMeshEngineData.h"
 
 #if WITH_EDITOR
 #include "AnimGraphNode_LiveLinkPose.h"
@@ -55,6 +54,8 @@
 #include "Kismet2/CompilerResultsLog.h"
 #include "ObjectTools.h"
 #include "PhysicsAssetUtils.h"
+#include "Rendering/SkeletalMeshLODImporterData.h"
+#include "Rendering/SkeletalMeshModel.h"
 #endif	  // WITH_EDITOR
 
 #include "USDIncludesStart.h"
@@ -956,7 +957,7 @@ namespace UsdSkelSkeletonTranslatorImpl
 			return nullptr;
 		}
 
-		USkeleton* Skeleton = SkeletalMesh->GetSkeleton();
+		USkeleton* Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 		if (!Skeleton)
 		{
 			return nullptr;
@@ -1108,7 +1109,7 @@ namespace UsdSkelSkeletonTranslatorImpl
 
 		FString PrimName = UsdToUnreal::ConvertString(SkeletonPrim.GetName());
 
-		USkeleton* Skeleton = Component->GetSkeletalMeshAsset()->GetSkeleton();
+		USkeleton* Skeleton = Component->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 		if (!Skeleton)
 		{
 			return;
@@ -1520,7 +1521,7 @@ namespace UsdSkelSkeletonTranslatorImpl
 					);
 
 					Skeleton->SetPreviewMesh(SkeletalMesh);
-					SkeletalMesh->SetSkeleton(Skeleton);
+					SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 
 					bool bSuccess = UsdToUnreal::ConvertSkeletalImportData(
 						LODIndexToSkeletalMeshImportData,
@@ -1551,6 +1552,8 @@ namespace UsdSkelSkeletonTranslatorImpl
 
 				if (SkeletalMesh)
 				{
+					FSkeletalMeshEngineData& MeshEngineData = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
+
 					// Handle the SkeletalMesh AssetUserData
 					if (UUsdMeshAssetUserData* UserData = UsdUnreal::ObjectUtils::GetOrCreateAssetUserData<UUsdMeshAssetUserData>(SkeletalMesh))
 					{
@@ -1577,7 +1580,7 @@ namespace UsdSkelSkeletonTranslatorImpl
 					}
 
 					// Handle the Skeleton AssetUserData
-					if (USkeleton* Skeleton = SkeletalMesh->GetSkeleton())
+					if (USkeleton* Skeleton = MeshEngineData.GetSkeleton())
 					{
 						if (UUsdAssetUserData* UserData = UsdUnreal::ObjectUtils::GetOrCreateAssetUserData(Skeleton))
 						{
@@ -1630,7 +1633,7 @@ namespace UsdSkelSkeletonTranslatorImpl
 
 					if (bGeneratePhysicsAssets)
 					{
-						UPhysicsAsset* PhysicsAsset = SkeletalMesh->GetPhysicsAsset();
+						UPhysicsAsset* PhysicsAsset = MeshEngineData.GetPhysicsAsset();
 
 #if WITH_EDITOR
 						if (!PhysicsAsset)
@@ -1682,13 +1685,13 @@ namespace UsdSkelSkeletonTranslatorImpl
 					else
 					{
 						// Actively clear this so that if we toggle the cvar and reload we'll clear our physics assets
-						SkeletalMesh->SetPhysicsAsset(nullptr);
+						MeshEngineData.SetPhysicsAsset(nullptr);
 					}
 
 					Context->PrimLinkCache->LinkAssetToPrim(SkeletonPrimPath, SkeletalMesh);
 
 					// Track our Skeleton by the source skeleton prim path
-					if (USkeleton* Skeleton = SkeletalMesh->GetSkeleton())
+					if (USkeleton* Skeleton = MeshEngineData.GetSkeleton())
 					{
 						Context->PrimLinkCache->LinkAssetToPrim(SkeletonPrimPath, Skeleton);
 						Context->UsdAssetCache->TouchAssetPath(Skeleton);
@@ -1839,14 +1842,15 @@ namespace UsdSkelSkeletonTranslatorImpl
 
 				TOptional<float> StageStartOffsetSeconds;
 				TOptional<float> StageScaleSeconds;
-				if (bAnimSequenceIsNew || AnimSequence->GetSkeleton() != SkeletalMesh->GetSkeleton())
+				FSkeletalMeshEngineData& MeshEngineData = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
+				if (bAnimSequenceIsNew || AnimSequence->GetSkeleton() != MeshEngineData.GetSkeleton())
 				{
 					FScopedUnrealAllocs UEAllocs;
 
 					// This is read back in the USDImporter, so that if we ever import this AnimSequence we will always also import the
 					// SkeletalMesh for it
 					AnimSequence->SetPreviewMesh(SkeletalMesh);
-					AnimSequence->SetSkeleton(SkeletalMesh->GetSkeleton());
+					AnimSequence->SetSkeleton(MeshEngineData.GetSkeleton());
 
 					TUsdStore<pxr::VtArray<pxr::UsdSkelSkinningQuery>> SkinningTargets = SkeletonBinding.Get().GetSkinningTargets();
 					StageStartOffsetSeconds = 0.0f;

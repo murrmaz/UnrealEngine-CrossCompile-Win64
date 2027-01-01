@@ -4,9 +4,13 @@
 #if WITH_LOW_LEVEL_TESTS && UE_LLT_WITH_OWN_TEST_INITIALIZATION && WITH_EDITOR
 
 #include "MaterialTranslationTestHelpers.h"
+#include "Materials/MaterialExpressionAbsorptionMediumMaterialOutput.h"
+#include "Materials/MaterialExpressionConstant3Vector.h"
 #include "Materials/MaterialExpressionFunctionInput.h"
 #include "Materials/MaterialExpressionFunctionOutput.h"
 #include "Materials/MaterialExpressionMaterialFunctionCall.h"
+#include "Materials/MaterialExpressionSingleLayerWaterMaterialOutput.h"
+#include "Materials/MaterialExpressionThinTranslucentMaterialOutput.h"
 #include "TestHarness.h"
 
 namespace UE::MaterialBuild::Tests::Translation
@@ -68,6 +72,57 @@ TEST_CASE("MaterialBuild::TranslationErrors::A function cannot call itself", "[M
 	CHECK(!Translation.bSucceeded);
 	CHECK(Translation.HasError(TEXT("Missing")));
 	CHECK(Translation.HasError(TEXT("MF_TestSelfCall")));
+}
+
+// Regression: without Engine, a water or thin translucent material fails for a node it has, or an absorption medium node is not checked.
+TEST_CASE("MaterialBuild::TranslationErrors::Shading models need their output node", "[MaterialBuild][Translation]")
+{
+	FDefaultTranslatorsGuard DefaultTranslators;
+
+	static const TCHAR* const WaterError = TEXT("requires the use of SingleLayerWaterMaterial output node");
+	static const TCHAR* const ThinTranslucentError = TEXT("requires the use of ThinTranslucentMaterial output node");
+	static const TCHAR* const AbsorptionError = TEXT("AbsorptionMedium custom output requires Default Lit shading model");
+
+	const TStrongObjectPtr<UMaterial> Material = NewMaterial();
+
+	SECTION("Single layer water")
+	{
+		Material->SetShadingModel(MSM_SingleLayerWater);
+		const FTranslation Without = Translate(*Material);
+		CHECK(!Without.bSucceeded);
+		CHECK(Without.HasError(WaterError));
+
+		UMaterialExpressionSingleLayerWaterMaterialOutput* Output = AddExpression<UMaterialExpressionSingleLayerWaterMaterialOutput>(*Material);
+		Output->ScatteringCoefficients.Connect(0, AddExpression<UMaterialExpressionConstant3Vector>(*Material));
+		const FTranslation With = Translate(*Material);
+		INFO(With.AllErrors());
+		CHECK(With.bSucceeded);
+	}
+
+	SECTION("Thin translucent")
+	{
+		Material->BlendMode = BLEND_Translucent;
+		Material->TranslucencyLightingMode = TLM_SurfacePerPixelLighting;
+		Material->SetShadingModel(MSM_ThinTranslucent);
+		const FTranslation Without = Translate(*Material);
+		CHECK(!Without.bSucceeded);
+		CHECK(Without.HasError(ThinTranslucentError));
+
+		AddExpression<UMaterialExpressionThinTranslucentMaterialOutput>(*Material);
+		const FTranslation With = Translate(*Material);
+		INFO(With.AllErrors());
+		CHECK(With.bSucceeded);
+	}
+
+	SECTION("An absorption medium needs default lit")
+	{
+		Material->SetShadingModel(MSM_Unlit);
+		CHECK(!Translate(*Material).HasError(AbsorptionError));
+		AddExpression<UMaterialExpressionAbsorptionMediumMaterialOutput>(*Material);
+		const FTranslation Unlit = Translate(*Material);
+		CHECK(!Unlit.bSucceeded);
+		CHECK(Unlit.HasError(AbsorptionError));
+	}
 }
 
 TEST_CASE("MaterialBuild::TranslationFunctionInputs::An open function input reads its preview value", "[MaterialBuild][Translation]")

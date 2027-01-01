@@ -49,6 +49,7 @@
 #include "GroomBindingAsset.h"
 #include "Rendering/SkeletalMeshLODModel.h"
 #include "Rendering/SkeletalMeshModel.h"
+#include "SkeletalMeshEngineData.h"
 #include "Logging/LogMacros.h"
 #include "Misc/App.h"
 #include "Misc/NotNull.h"
@@ -1468,15 +1469,18 @@ void UMetaHumanCrowdEditorPipeline::BuildCollection(const FBuildCollectionParams
 
 		if (SourceDNAMesh)
 		{
+			FSkeletalMeshEngineData& SourceMeshEngineData = SourceDNAMesh->GetPartial<FSkeletalMeshEngineData>();
+			FSkeletalMeshEngineData& ActorMeshEngineData = HeadBuildOutput.ActorFaceMesh->GetPartial<FSkeletalMeshEngineData>();
+
 			if (FacialAnimationLODThreshold >= 0)
 			{
-				HeadBuildOutput.ActorFaceMesh->SetPostProcessAnimBlueprint(SourceDNAMesh->GetPostProcessAnimBlueprint());
-				HeadBuildOutput.ActorFaceMesh->SetPostProcessAnimGraphLODThreshold(FacialAnimationLODThreshold);
+				ActorMeshEngineData.SetPostProcessAnimBlueprint(SourceMeshEngineData.GetPostProcessAnimBlueprint());
+				ActorMeshEngineData.SetPostProcessAnimGraphLODThreshold(FacialAnimationLODThreshold);
 			}
 
-			if (UPhysicsAsset* SourcePhysicsAsset = SourceDNAMesh->GetPhysicsAsset())
+			if (UPhysicsAsset* SourcePhysicsAsset = SourceMeshEngineData.GetPhysicsAsset())
 			{
-				HeadBuildOutput.ActorFaceMesh->SetPhysicsAsset(SourcePhysicsAsset);
+				ActorMeshEngineData.SetPhysicsAsset(SourcePhysicsAsset);
 			}
 		}
 	}
@@ -1721,15 +1725,18 @@ void UMetaHumanCrowdEditorPipeline::BuildCollection(const FBuildCollectionParams
 
 		if (SourceDNAMesh)
 		{
+			FSkeletalMeshEngineData& SourceMeshEngineData = SourceDNAMesh->GetPartial<FSkeletalMeshEngineData>();
+			FSkeletalMeshEngineData& ActorMeshEngineData = BodyBuildOutput.ActorBodyMesh->GetPartial<FSkeletalMeshEngineData>();
+
 			if (BodyCorrectivesLODThreshold >= 0)
 			{
-				BodyBuildOutput.ActorBodyMesh->SetPostProcessAnimBlueprint(SourceDNAMesh->GetPostProcessAnimBlueprint());
-				BodyBuildOutput.ActorBodyMesh->SetPostProcessAnimGraphLODThreshold(BodyCorrectivesLODThreshold);
+				ActorMeshEngineData.SetPostProcessAnimBlueprint(SourceMeshEngineData.GetPostProcessAnimBlueprint());
+				ActorMeshEngineData.SetPostProcessAnimGraphLODThreshold(BodyCorrectivesLODThreshold);
 			}
 
-			if (UPhysicsAsset* SourcePhysicsAsset = SourceDNAMesh->GetPhysicsAsset())
+			if (UPhysicsAsset* SourcePhysicsAsset = SourceMeshEngineData.GetPhysicsAsset())
 			{
-				BodyBuildOutput.ActorBodyMesh->SetPhysicsAsset(SourcePhysicsAsset);
+				ActorMeshEngineData.SetPhysicsAsset(SourcePhysicsAsset);
 			}
 		}
 	}
@@ -1899,8 +1906,10 @@ void UMetaHumanCrowdEditorPipeline::BuildCollection(const FBuildCollectionParams
 			// ConstructMeshFromBundle builds a fresh skeletal mesh and doesn't carry this over.
 			if (SourceDNAMesh)
 			{
-				TransientBakeMesh->SetPostProcessAnimBlueprint(SourceDNAMesh->GetPostProcessAnimBlueprint());
-				TransientBakeMesh->SetPostProcessAnimGraphLODThreshold(SourceDNAMesh->GetPostProcessAnimGraphLODThreshold());
+				FSkeletalMeshEngineData& SourceMeshEngineData = SourceDNAMesh->GetPartial<FSkeletalMeshEngineData>();
+				FSkeletalMeshEngineData& BakeMeshEngineData = TransientBakeMesh->GetPartial<FSkeletalMeshEngineData>();
+				BakeMeshEngineData.SetPostProcessAnimBlueprint(SourceMeshEngineData.GetPostProcessAnimBlueprint());
+				BakeMeshEngineData.SetPostProcessAnimGraphLODThreshold(SourceMeshEngineData.GetPostProcessAnimGraphLODThreshold());
 			}
 
 			const FString HeadCharacterName = HeadGroomFitTarget.Value.OptionalCharacter.IsLoaded()
@@ -2557,7 +2566,7 @@ TArray<USkeleton*> UMetaHumanCrowdEditorPipeline::GetCollectionMeshSkeletons(TNo
 	{
 		if (Mesh)
 		{
-			if (USkeleton* MeshSkeleton = Mesh->GetSkeleton())
+			if (USkeleton* MeshSkeleton = Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())
 			{
 				Skeletons.AddUnique(MeshSkeleton);
 			}

@@ -13,7 +13,9 @@ namespace UnrealBuildTool.Rules
                 "CoreUObject",
 				"Chaos"
 				}
-            ); 
+            );
+
+			PublicIncludePathModuleNames.Add("PhysicsCore"); // Chaos/ChaosEngineInterface.h (SimModule/SuspensionBaseInterface.h)
 
 			PrivateDefinitions.Add("CHAOS_INCLUDE_LEVEL_1=1");
 		}

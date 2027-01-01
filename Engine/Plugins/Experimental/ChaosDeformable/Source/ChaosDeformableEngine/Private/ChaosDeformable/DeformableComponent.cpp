@@ -13,10 +13,13 @@
 #include "Chaos/CollectionPropertyFacade.h"
 #include "GeometryCollection/GeometryCollection.h"
 #include "GeometryCollection/Facades/CollectionTetrahedralBindingsFacade.h"
-#include "Rendering/SkeletalMeshModel.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "GeometryCollection/ManagedArrayCollection.h"
 #include "Stats/Stats.h"
+
+#if WITH_EDITOR
+#include "Rendering/SkeletalMeshModel.h"
+#endif
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(DeformableComponent)
 

@@ -11,7 +11,9 @@
 #include "Animation/MorphTarget.h"
 #endif //WITH_EDITOR
 #include "Async/AsyncWork.h"
-#include "SkeletalMeshTypes.h"
+#include "SkinnedMeshComponentScopes.h"
+
+#define UE_API ENGINE_API
 
 class USkinnedAsset;
 
@@ -61,9 +63,9 @@ public:
 class FSkinnedAssetAsyncBuildScope
 {
 public:
-	ENGINE_API FSkinnedAssetAsyncBuildScope(const USkinnedAsset* SkinnedAsset);
-	ENGINE_API ~FSkinnedAssetAsyncBuildScope();
-	ENGINE_API static bool ShouldWaitOnLockedProperties(const USkinnedAsset* SkinnedAsset);
+	UE_API FSkinnedAssetAsyncBuildScope(const USkinnedAsset* SkinnedAsset);
+	UE_API ~FSkinnedAssetAsyncBuildScope();
+	UE_API static bool ShouldWaitOnLockedProperties(const USkinnedAsset* SkinnedAsset);
 
 private:
 	const USkinnedAsset* PreviousScope = nullptr;
@@ -113,7 +115,7 @@ public:
 		RETURN_QUICK_DECLARE_CYCLE_STAT(FSkinnedAssetAsyncBuildWorker, STATGROUP_ThreadPoolAsyncTasks);
 	}
 
-	void ENGINE_API DoWork();
+	UE_API void DoWork();
 };
 
 struct FSkinnedAssetAsyncBuildTask : public FAsyncTask<FSkinnedAssetAsyncBuildWorker>
@@ -146,3 +148,5 @@ struct FSkinnedAssetAsyncBuildTask : public FAsyncTask<FSkinnedAssetAsyncBuildWo
 };
 
 #endif // #if WITH_EDITOR
+
+#undef UE_API

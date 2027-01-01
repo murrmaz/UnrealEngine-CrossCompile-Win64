@@ -9,6 +9,7 @@
 #include "PhysicsEngine/PhysicsAsset.h"
 #include "PhysicsEngine/SkeletalBodySetup.h"
 #include "PhysicsEngine/SphylElem.h"
+#include "SkeletalMeshEngineData.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(ChaosFleshCollisionBodyConstraintNode)
 
@@ -22,7 +23,7 @@ void FKinematicBodySetupInitializationDataflowNode::Evaluate(UE::Dataflow::FCont
 		{	
 			if (TObjectPtr<USkeletalMesh> SkeletalMesh = GetValue<TObjectPtr<USkeletalMesh>>(Context, &SkeletalMeshIn))
 			{
-				if (UPhysicsAsset* PhysicsAsset = SkeletalMesh->GetPhysicsAsset())
+				if (UPhysicsAsset* PhysicsAsset = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetPhysicsAsset())
 				{
 					TArray<TObjectPtr<USkeletalBodySetup>> SkeletalBodySetups = PhysicsAsset->SkeletalBodySetups;
 					TArray<FTransform> ComponentPose;

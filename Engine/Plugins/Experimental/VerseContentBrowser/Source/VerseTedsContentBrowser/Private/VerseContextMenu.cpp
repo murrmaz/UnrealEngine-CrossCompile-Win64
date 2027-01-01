@@ -7,6 +7,7 @@
 #include "VerseContentBrowserClassOpener.h"
 #include "VerseExtraItems.h"
 #include "VerseFileUtils.h"
+#include "VerseItemActions.h"
 
 #include "Algo/AllOf.h"
 #include "Algo/AnyOf.h"
@@ -14,6 +15,7 @@
 #include "DataStorage/MapKey.h"
 #include "Features/IModularFeatures.h"
 #include "Elements/Interfaces/TypedElementDataStorageInterface.h"
+#include "Framework/Commands/GenericCommands.h"
 #include "Framework/MultiBox/MultiBoxBuilder.h"
 #include "HAL/FileManager.h"
 #include "HAL/PlatformApplicationMisc.h"
@@ -32,6 +34,63 @@ namespace VerseContentBrowser
 {
 	namespace Private
 	{
+		/**
+		 * Returns why the edit of EditKind cannot run on Rows, or an empty text when the edit can run. Checks a delete on each row alone, as the
+		 * view deletes the rows which can be deleted
+		 */
+		static FText FindEditReason(
+			const UE::Editor::DataStorage::ICoreProvider& Storage,
+			TConstArrayView<UE::Editor::DataStorage::RowHandle> Rows,
+			EVerseEditKind EditKind)
+		{
+			// The checks of sibling modules read the same parent folder, and the menu changes nothing on disk while it opens
+			const FScopedFolderQueryCache FolderQueryCache;
+			FText FirstReason;
+			if (EditKind != EVerseEditKind::Delete)
+			{
+				if (MakeVerseItemEdit(Storage, FVerseEdit{ .Kind = EditKind, .Rows = Rows }, &FirstReason))
+				{
+					return FText();
+				}
+			}
+			else
+			{
+				for (const UE::Editor::DataStorage::RowHandle Row : Rows)
+				{
+					FText Reason;
+					if (MakeVerseItemEdit(Storage, FVerseEdit{ .Kind = EditKind, .Rows = MakeArrayView(&Row, 1) }, &Reason))
+					{
+						return FText();
+					}
+					if (FirstReason.IsEmpty())
+					{
+						FirstReason = MoveTemp(Reason);
+					}
+				}
+			}
+			// A check can refuse with no reason, such as the check of a Content Browser data source, or a row which a refresh removed
+			return FirstReason.IsEmpty() ? FText::Format(LOCTEXT("EditRefused", "Cannot {0} the selected items."), GetVerseEditVerb(EditKind)) : FirstReason;
+		}
+
+		/**
+		 * Adds the menu entry of Command with Label and ToolTip. When the edit of EditKind cannot run on Rows, the entry shows the reason in
+		 * place of ToolTip
+		 */
+		static void AddEditEntry(
+			FMenuBuilder& MenuBuilder,
+			const UE::Editor::DataStorage::ICoreProvider& Storage,
+			TConstArrayView<UE::Editor::DataStorage::RowHandle> Rows,
+			EVerseEditKind EditKind,
+			const TSharedPtr<FUICommandInfo>& Command,
+			const FText& Label,
+			const FText& ToolTip)
+		{
+			// The reason is read when the menu opens, as each check reads the disk. A Verse build which ends while the menu is open shows in the
+			// next menu
+			const FText Reason = FindEditReason(Storage, Rows, EditKind);
+			MenuBuilder.AddMenuEntry(Command, Command->GetCommandName(), Label, Reason.IsEmpty() ? ToolTip : Reason);
+		}
+
 		/** Returns false for the root, whose Verse path is "/", and for a row which is neither a live Verse path row nor an extra item */
 		static bool HasVersePath(UE::Editor::DataStorage::ICoreProvider& Storage, UE::Editor::DataStorage::RowHandle Row)
 		{
@@ -102,6 +161,8 @@ namespace VerseContentBrowser
 			/** Returns the path on disk of each of Sources which has one */
 			TArray<FString> FindPaths(const UE::Editor::DataStorage::ICoreProvider& Storage) const
 			{
+				// The paths of sibling modules read the same parent folder, and the search changes nothing on disk
+				const FScopedFolderQueryCache FolderQueryCache;
 				TArray<FString> Paths;
 				for (const FVerseItemDiskSource& Source : Sources)
 				{
@@ -217,8 +278,11 @@ namespace VerseContentBrowser
 		// The section names are those of the asset menu of the Content Browser. Open keeps the Verse path of each selected Verse path
 		// row, also of a row with no asset yet, and finds the rows again on a click, because a compile can replace the rows while the
 		// menu is open
-		const bool bHasOpenEntry = !RowsWithAsset.IsEmpty() || !ClassPaths.IsEmpty();
-		if (bHasOpenEntry)
+		const bool bIsFolderSelection = Algo::AllOf(Rows, [&Storage](RowHandle Row)
+		{
+			return IsVerseFolder(Storage, Row);
+		});
+		if (!bIsFolderSelection)
 		{
 			MenuBuilder.BeginSection("CommonAssetActions", LOCTEXT("CommonAssetActionsSection", "Common"));
 		}
@@ -253,8 +317,15 @@ namespace VerseContentBrowser
 				})),
 				"OpenInVerseClassEditor");
 		}
-		if (bHasOpenEntry)
+		if (!bIsFolderSelection)
 		{
+			// The Rename command takes the rows of the whole selection, as the root row selected with an item makes two rows. The checks of
+			// Rename and Delete read the same folders
+			const FScopedFolderQueryCache FolderQueryCache;
+			Private::AddEditEntry(MenuBuilder, Storage, SelectedRows, EVerseEditKind::Rename, FGenericCommands::Get().Rename,
+				LOCTEXT("Rename", "Rename"), LOCTEXT("RenameToolTip", "Rename the selected item."));
+			Private::AddEditEntry(MenuBuilder, Storage, Rows, EVerseEditKind::Delete, FGenericCommands::Get().Delete,
+				LOCTEXT("Delete", "Delete"), LOCTEXT("DeleteToolTip", "Delete the selected items."));
 			MenuBuilder.EndSection();
 		}
 
@@ -290,16 +361,21 @@ namespace VerseContentBrowser
 		const TArray<FString> VersePaths = Private::GetVersePaths(Storage, Rows);
 
 		// A selection of folders gets the entries of the folder menu of the Content Browser, in its one section
-		const bool bIsFolderSelection = Algo::AllOf(DiskLookup->Sources, IsFolder);
 		if (bIsFolderSelection)
 		{
-			MenuBuilder.BeginSection("PathViewFolderOptions", LOCTEXT("FolderOptionsSection", "Folder Options"));
+			MenuBuilder.BeginSection("PathViewFolderOptions", LOCTEXT("ModuleOptionsSection", "Module Options"));
 			MenuBuilder.AddMenuEntry(
 				Private::GetExploreFolderText(),
-				LOCTEXT("ExploreToolTip", "Finds this folder on disk."),
+				LOCTEXT("ExploreToolTip", "Finds the folder of this module on disk."),
 				FSlateIcon(FAppStyle::GetAppStyleSetName(), "Icons.BrowseContent"),
 				FUIAction(Explore, CanRunWithPathOnDisk),
 				"Explore");
+			// The checks of Rename and Delete read the same folders
+			const FScopedFolderQueryCache FolderQueryCache;
+			Private::AddEditEntry(MenuBuilder, Storage, SelectedRows, EVerseEditKind::Rename, FGenericCommands::Get().Rename,
+				LOCTEXT("RenameModule", "Rename"), LOCTEXT("RenameModuleToolTip", "Rename the selected module."));
+			Private::AddEditEntry(MenuBuilder, Storage, Rows, EVerseEditKind::Delete, FGenericCommands::Get().Delete,
+				LOCTEXT("DeleteModule", "Delete"), LOCTEXT("DeleteModuleToolTip", "Delete the selected modules."));
 		}
 		else
 		{
@@ -358,8 +434,8 @@ namespace VerseContentBrowser
 		TArray<RowHandle> ClassRows(Rows);
 		ClassRows.RemoveAll([&Storage](RowHandle Row)
 		{
-			const EVersePathKind Kind = GetVersePathKind(Storage, Row).GetValueOr(EVersePathKind::Undetermined);
-			return Kind != EVersePathKind::Class && Kind != EVersePathKind::Interface;
+			const UE::Editor::DataStorage::EVersePathKind Kind = GetVersePathKind(Storage, Row).GetValueOr(UE::Editor::DataStorage::EVersePathKind::Undetermined);
+			return Kind != UE::Editor::DataStorage::EVersePathKind::Class && Kind != UE::Editor::DataStorage::EVersePathKind::Interface;
 		});
 		return Private::GetVersePaths(Storage, ClassRows);
 	}

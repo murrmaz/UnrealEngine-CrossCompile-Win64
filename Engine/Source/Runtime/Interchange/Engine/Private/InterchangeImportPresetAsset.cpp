@@ -675,7 +675,9 @@ void UInterchangeImportPresetAsset::InitializeBuildSettings()
 
 	if (EnumHasAnyFlags(TranslatorAssetType, EInterchangeTranslatorAssetType::Meshes) && !bWasLoaded)
 	{
+#if WITH_EDITOR
 		BuildSettings.FindOrAdd(UStaticMesh::StaticClass(), FInstancedStruct::Make(FInterchangeStaticMeshBuildSettings{}));
+#endif
 		BuildSettings.FindOrAdd(USkeletalMesh::StaticClass(), FInstancedStruct::Make(FInterchangeSkeletalMeshBuildSettings{}));
 	}
 }
@@ -694,13 +696,16 @@ void UInterchangeImportPresetAsset::ConvertLegacyBuildSettings()
 		// Older presets stored the raw engine build-settings struct directly in the FInstancedStruct.
 		// Wrap it into the new type so its data lives under the wrapper's BuildSettings member while
 		// NaniteSettings keeps its default value. The type checks make this a no-op for new-format entries.
+#if WITH_EDITOR
 		if (InnerType == FMeshBuildSettings::StaticStruct())
 		{
 			FInterchangeStaticMeshBuildSettings Wrapper;
 			Wrapper.BuildSettings = Value.Get<FMeshBuildSettings>();
 			Value.InitializeAs<FInterchangeStaticMeshBuildSettings>(Wrapper);
+			continue;
 		}
-		else if (InnerType == FSkeletalMeshBuildSettings::StaticStruct())
+#endif
+		if (InnerType == FSkeletalMeshBuildSettings::StaticStruct())
 		{
 			FInterchangeSkeletalMeshBuildSettings Wrapper;
 			Wrapper.BuildSettings = Value.Get<FSkeletalMeshBuildSettings>();

@@ -16,6 +16,7 @@
 #include "Math/Transform.h"
 #include "Math/UnrealMathSSE.h"
 #include "Math/Vector.h"
+#include "SkeletalMeshEngineData.h"
 #include "Templates/Casts.h"
 #include "UObject/ObjectPtr.h"
 
@@ -56,7 +57,7 @@ ECoordSystem FObserveBoneEditMode::GetWidgetCoordinateSystem() const
 FVector FObserveBoneEditMode::GetWidgetLocation() const
 {
 	USkeletalMeshComponent* SkelComp = GetAnimPreviewScene().GetPreviewMeshComponent();
-	USkeleton* Skeleton = SkelComp->GetSkeletalMeshAsset()->GetSkeleton();
+	USkeleton* Skeleton = SkelComp->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	FVector WidgetLoc = FVector::ZeroVector;
 
 	int32 MeshBoneIndex = SkelComp->GetBoneIndex(GraphNode->Node.BoneToObserve.BoneName);

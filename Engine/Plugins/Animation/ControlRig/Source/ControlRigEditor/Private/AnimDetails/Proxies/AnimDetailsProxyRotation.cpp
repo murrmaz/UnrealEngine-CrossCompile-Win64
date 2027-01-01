@@ -137,7 +137,7 @@ void UAnimDetailsProxyRotation::AdoptValues(const ERigControlValueType RigContro
 	FRigControlElement* ControlElement = GetControlElement();
 	if (ControlRig && ControlElement)
 	{
-		FRigControlValue ControlValue = ControlRig->GetControlValue(ControlElement, RigControlValueType);
+		FRigControlValue ControlValue = GetControlValueToAdopt(ControlRig, ControlElement, RigControlValueType);
 		const FVector3f Value = ControlValue.Get<FVector3f>();
 
 		const FAnimDetailsRotation AnimDetailProxyRotation(Value);

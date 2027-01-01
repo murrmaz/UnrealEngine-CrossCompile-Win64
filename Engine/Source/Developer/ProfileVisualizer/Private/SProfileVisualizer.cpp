@@ -2,6 +2,7 @@
 // Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
 
 #include "SProfileVisualizer.h"
+#include "ProfileVisualizerFile.h"
 #include "ProfileVisualizerModule.h"
 #include "Widgets/SBoxPanel.h"
 #include "Layout/WidgetPath.h"
@@ -230,7 +231,7 @@ FReply SProfileVisualizer::OnSaveClicked()
 
 	if (ProfileFile)
 	{
-		FVisualizerEvent::SaveVisualizerEventRecursively(ProfileFile, ProfileData);
+		UE::ProfileVisualizer::SaveVisualizerEventRecursively(ProfileFile, ProfileData);
 
 		// Close and delete archive.
 		ProfileFile->Close();
@@ -297,7 +298,7 @@ FReply SProfileVisualizer::OnLoadClicked()
 			if (ProfileFile)
 			{
 				TSharedPtr< FVisualizerEvent > InVisualizerData;
-				InVisualizerData = FVisualizerEvent::LoadVisualizerEvent(ProfileFile);
+				InVisualizerData = UE::ProfileVisualizer::LoadVisualizerEvent(ProfileFile);
 								
 				static FName ProfileVisualizerModule(TEXT("ProfileVisualizer"));
 				if (FModuleManager::Get().IsModuleLoaded(ProfileVisualizerModule))

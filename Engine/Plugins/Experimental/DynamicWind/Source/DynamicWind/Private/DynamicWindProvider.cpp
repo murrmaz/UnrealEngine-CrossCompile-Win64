@@ -28,6 +28,7 @@
 #include "SceneRendering.h"
 #include "SceneUniformBuffer.h"
 #include "RendererPrivateUtils.h"
+#include "SkeletalMeshEngineData.h"
 #include "SkeletalMeshTypes.h"
 #include "SkeletalRenderPublic.h"
 #include "SkinningDefinitions.h"
@@ -1770,7 +1771,7 @@ void FDynamicWindTransformProvider::RegisterProxy(
 	const USkeletalMesh* SkeletalMesh = CastChecked<USkeletalMesh>(ExtensionProxy->GetSkinnedAsset());
 	check(InSkeletalData != nullptr);
 
-	const USkeleton* Skeleton = SkeletalMesh->GetSkeleton();
+	const USkeleton* Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	const FReferenceSkeleton& RefSkeleton = Skeleton->GetReferenceSkeleton();
 
 	const UDynamicWindSkeletalData* Data = InSkeletalData;

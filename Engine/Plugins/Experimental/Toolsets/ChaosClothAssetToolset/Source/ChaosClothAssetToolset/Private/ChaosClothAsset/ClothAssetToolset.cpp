@@ -25,6 +25,7 @@
 #include "Rendering/SkeletalMeshModel.h"
 #include "ScopedTransaction.h"
 #include "SkeletalMeshClothingSystemUtilities.h"
+#include "SkeletalMeshEngineData.h"
 #include "SkeletalMeshTypes.h"
 #include "ToolsetRegistry/ToolsetLibrary.h"
 #include "UObject/IsSavingPackageIgnoreScope.h"
@@ -127,11 +128,12 @@ TArray<FString> UChaosClothAssetToolset::CreateClothingAsset(
 	}
 
 	Result.Reserve(CreatedAssets.Num());
+	FSkeletalMeshEngineData& EngineData = Mesh->GetPartial<FSkeletalMeshEngineData>();
 	for (UClothingAssetBase* Asset : CreatedAssets)
 	{
 		if (Asset)
 		{
-			Mesh->AddClothingAsset(Asset);
+			EngineData.AddClothingAsset(Asset);
 			Result.Add(Asset->GetName());
 		}
 	}
@@ -151,7 +153,7 @@ bool UChaosClothAssetToolset::AssignClothingToSection(
 	}
 
 	UClothingAssetBase* Asset = nullptr;
-	for (UClothingAssetBase* Candidate : Mesh->GetMeshClothingAssets())
+	for (UClothingAssetBase* Candidate : Mesh->GetPartial<FSkeletalMeshEngineData>().GetMeshClothingAssets())
 	{
 		if (Candidate && Candidate->GetName() == ClothingAssetName)
 		{
@@ -201,7 +203,7 @@ TArray<FClothingAssetInfo> UChaosClothAssetToolset::ListClothingAssets(const FSt
 		return Result;
 	}
 
-	for (const UClothingAssetBase* Asset : Mesh->GetMeshClothingAssets())
+	for (const UClothingAssetBase* Asset : Mesh->GetPartial<FSkeletalMeshEngineData>().GetMeshClothingAssets())
 	{
 		if (Asset)
 		{
@@ -238,7 +240,7 @@ FString UChaosClothAssetToolset::GetSectionClothing(
 		return Result;
 	}
 
-	if (const UClothingAssetBase* Asset = Mesh->GetSectionClothingAsset(LodIndex, SectionIndex))
+	if (const UClothingAssetBase* Asset = Mesh->GetPartial<FSkeletalMeshEngineData>().GetSectionClothingAsset(LodIndex, SectionIndex))
 	{
 		Result = Asset->GetName();
 	}
@@ -261,7 +263,7 @@ FString UChaosClothAssetToolset::ConvertClothingAssetCommonToChaosClothAsset(
 	}
 
 	const UClothingAssetCommon* SourceAsset = nullptr;
-	for (const UClothingAssetBase* Candidate : Mesh->GetMeshClothingAssets())
+	for (const UClothingAssetBase* Candidate : Mesh->GetPartial<FSkeletalMeshEngineData>().GetMeshClothingAssets())
 	{
 		if (Candidate && Candidate->GetName() == ClothingAssetName)
 		{

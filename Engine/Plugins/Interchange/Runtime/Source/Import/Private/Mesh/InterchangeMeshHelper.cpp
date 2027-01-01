@@ -5,6 +5,7 @@
 
 #if WITH_EDITOR
 #include "BSPOps.h"
+#include "Rendering/SkeletalMeshModel.h"
 #endif
 #include "Engine/NaniteAssemblyData.h"
 #include "Engine/Polys.h"
@@ -28,8 +29,8 @@
 #include "PhysicsEngine/AggregateGeom.h"
 #include "PhysicsEngine/BodySetup.h"
 #include "PhysicsEngine/ConvexElem.h"
-#include "Rendering/SkeletalMeshModel.h"
 #include "SkeletalMeshAttributes.h"
+#include "SkeletalMeshEngineData.h"
 #include "SkeletalMeshTypes.h"
 #include "StaticMeshAttributes.h"
 #include "StaticMeshEngineData.h"
@@ -1751,6 +1752,7 @@ namespace UE::Interchange::Private::MeshHelper
 		}
 	}
 
+#if WITH_EDITOR
 /** Helper struct for the mesh component vert position octree */
 	struct FSkeletalMeshVertPosOctreeSemantics
 	{
@@ -1793,7 +1795,6 @@ namespace UE::Interchange::Private::MeshHelper
 	};
 	typedef TOctree2<FSoftSkinVertex, FSkeletalMeshVertPosOctreeSemantics> TSKCVertPosOctree;
 
-#if WITH_EDITOR
 	void RemapSkeletalMeshVertexColorToMeshDescription(const USkeletalMesh* SkeletalMesh, const int32 LODIndex, FMeshDescription& MeshDescription)
 	{
 		TRACE_CPUPROFILER_EVENT_SCOPE(RemapSkeletalMeshVertexColorToMeshDescription)
@@ -2379,7 +2380,7 @@ namespace UE::Interchange::Private::MeshHelper
 					}
 					else
 					{
-						ImportDataPtr = PartObject->GetAssetImportData();
+						ImportDataPtr = PartObject->template GetPartial<FSkeletalMeshEngineData>().GetAssetImportData();
 					}
 					if (ImportDataPtr)
 					{

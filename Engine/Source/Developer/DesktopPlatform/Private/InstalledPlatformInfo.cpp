@@ -2,17 +2,10 @@
 // Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
 
 #include "InstalledPlatformInfo.h"
-#include "Misc/MessageDialog.h"
 #include "Misc/Paths.h"
 #include "Misc/ConfigCacheIni.h"
 #include "Misc/App.h"
 #include "PlatformInfo.h"
-#include "IDesktopPlatform.h"
-#include "DesktopPlatformModule.h"
-#include "ILauncherPlatform.h"
-#include "LauncherPlatformModule.h"
-
-#define LOCTEXT_NAMESPACE "InstalledPlatformInfo"
 
 DEFINE_LOG_CATEGORY_STATIC(LogInstalledPlatforms, Log, All);
 
@@ -239,31 +232,6 @@ bool FInstalledPlatformInfo::IsPlatformMissingRequiredFile(const FString& Platfo
 	return false;
 }
 
-bool FInstalledPlatformInfo::OpenInstallerOptions()
-{
-	IDesktopPlatform* DesktopPlatform = FDesktopPlatformModule::Get();
-	ILauncherPlatform* LauncherPlatform = FLauncherPlatformModule::Get();
-
-	if (DesktopPlatform != nullptr && LauncherPlatform != nullptr)
-	{
-		FString CurrentIdentifier = DesktopPlatform->GetCurrentEngineIdentifier();
-		if (DesktopPlatform->IsStockEngineRelease(CurrentIdentifier))
-		{
-			if (FMessageDialog::Open(EAppMsgType::YesNo, LOCTEXT("NotInstalled_SelectedPlatform", "The Binaries for this Target Platform are not currently installed, would you like to use the Launcher to download them?")) == EAppReturnType::Yes)
-			{
-				// TODO: Ensure that this URL opens the launcher correctly before this is included in a release
-				FString InstallerURL = FString::Printf(TEXT("ue/library/engines/UE_%s/installer"), *DesktopPlatform->GetEngineDescription(CurrentIdentifier));
-				FOpenLauncherOptions OpenOptions(InstallerURL);
-				if (LauncherPlatform->OpenLauncher(OpenOptions))
-				{
-					return true;
-				}
-			}
-		}
-	}
-	return false;
-}
-
 bool FInstalledPlatformInfo::ContainsValidConfiguration(TFunctionRef<bool(const FInstalledPlatformConfiguration)> ConfigFilter) const
 {
 	if (FApp::IsEngineInstalled())
@@ -299,5 +267,3 @@ bool FInstalledPlatformInfo::ContainsMatchingConfiguration(TFunctionRef<bool(con
 	}
 	return true;
 }
-
-#undef LOCTEXT_NAMESPACE

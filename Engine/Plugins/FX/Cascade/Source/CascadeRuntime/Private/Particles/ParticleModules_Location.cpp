@@ -43,6 +43,7 @@
 #include "Rendering/SkeletalMeshRenderData.h"
 #include "Particles/TypeData/ParticleModuleTypeDataBase.h"
 #include "PrimitiveDrawingUtils.h"
+#include "SkeletalMeshEngineData.h"
 #include "UObject/UnrealType.h"
 
 
@@ -1495,7 +1496,7 @@ void UParticleModuleLocationBoneSocket::RegeneratePreSelectedIndices(FModuleLoca
 {
 	if (SourceIndexMode == EBoneSocketSourceIndexMode::PreSelectedIndices)
 	{
-		int32 MaxIndex = SourceType == BONESOCKETSOURCE_Sockets ? SourceComponent->GetSkeletalMeshAsset()->NumSockets() : SourceComponent->GetNumBones();
+		int32 MaxIndex = SourceType == BONESOCKETSOURCE_Sockets ? SourceComponent->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().NumSockets() : SourceComponent->GetNumBones();
 		for (int32 i = 0; i < NumPreSelectedIndices; ++i)
 		{
 			//Should we provide sequential selection here? Does that make sense for the pre selected list?
@@ -1871,7 +1872,7 @@ bool UParticleModuleLocationBoneSocket::PerformCustomMenuEntry(int32 InEntryInde
 			{
 				if (SourceType == BONESOCKETSOURCE_Sockets)
 				{
-					const TArray<USkeletalMeshSocket*>& Sockets = EditorSkelMesh->GetActiveSocketList();
+					const TArray<USkeletalMeshSocket*>& Sockets = EditorSkelMesh->GetPartial<FSkeletalMeshEngineData>().GetActiveSocketList();
 
 					// Retrieve all the sockets
 					if (Sockets.Num() > 0)
@@ -1948,7 +1949,7 @@ int32 UParticleModuleLocationBoneSocket::GetMaxSourceIndex(FModuleLocationBoneSo
 			{
 				if (ensure(SourceComponent->GetSkeletalMeshAsset()))
 				{
-					return SourceComponent->GetSkeletalMeshAsset()->NumSockets();
+					return SourceComponent->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().NumSockets();
 				}
 				return 0;
 			}
@@ -2038,7 +2039,7 @@ bool UParticleModuleLocationBoneSocket::GetSocketInfoForSourceIndex(FModuleLocat
 		{
 			if (ensureMsgf(SourceLocations.IsValidIndex(SourceIndex), TEXT("Invalid index of %d for %s"), SourceIndex, *GetPathName()))
 			{
-				OutSocket = SourceComponent->GetSkeletalMeshAsset()->FindSocket(SourceLocations[SourceIndex].BoneSocketName);
+				OutSocket = SourceComponent->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().FindSocket(SourceLocations[SourceIndex].BoneSocketName);
 				OutOffset = SourceLocations[SourceIndex].Offset + UniversalOffset;
 			}
 			else
@@ -2052,7 +2053,7 @@ bool UParticleModuleLocationBoneSocket::GetSocketInfoForSourceIndex(FModuleLocat
 			if (ensureMsgf(InstancePayload, TEXT("Invalid instance payload parameter on GetSocketInfoForSourceIndex %d for %s"), SourceIndex, *GetPathName()) &&
 				ensureMsgf(SourceIndex >= 0 && SourceIndex < InstancePayload->PreSelectedBoneSocketIndices.Num(), TEXT("Invalid index of %d for %s"), SourceIndex, *GetPathName()))
 			{
-				OutSocket = SourceComponent->GetSkeletalMeshAsset()->GetSocketByIndex(InstancePayload->PreSelectedBoneSocketIndices[SourceIndex]);
+				OutSocket = SourceComponent->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSocketByIndex(InstancePayload->PreSelectedBoneSocketIndices[SourceIndex]);
 				OutOffset = UniversalOffset;
 			} 
 			else
@@ -2064,7 +2065,7 @@ bool UParticleModuleLocationBoneSocket::GetSocketInfoForSourceIndex(FModuleLocat
 		break;
 		case EBoneSocketSourceIndexMode::Direct:
 		{
-			OutSocket = SourceComponent->GetSkeletalMeshAsset()->GetSocketByIndex(SourceIndex);
+			OutSocket = SourceComponent->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSocketByIndex(SourceIndex);
 			OutOffset = UniversalOffset;
 		}
 		break;

@@ -11,12 +11,15 @@
 #include "Misc/Paths.h"
 #include "Misc/FileHelper.h"
 #include "UObject/UObjectGlobals.h"
-#include "Rendering/SkeletalMeshModel.h"
-#include "Rendering/SkeletalMeshLODModel.h"
 #include "Animation/SmartName.h"
 #include "Engine/SkeletalMesh.h"
 
 #include "riglogic/RigLogic.h"
+
+#if WITH_EDITOR
+#include "Rendering/SkeletalMeshLODModel.h"
+#include "Rendering/SkeletalMeshModel.h"
+#endif
 
 DEFINE_LOG_CATEGORY(LogDNAToSkelMeshMap);
 

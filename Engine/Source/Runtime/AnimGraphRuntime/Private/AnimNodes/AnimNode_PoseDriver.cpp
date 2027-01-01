@@ -73,20 +73,20 @@ void FAnimNode_PoseDriver::CacheBones_AnyThread(const FAnimationCacheBonesContex
 	// Init bone refs
 	for (FBoneReference& SourceBoneRef : SourceBones)
 	{
-		SourceBoneRef.Initialize(BoneContainer);
+		BoneContainer.InitializeBoneReference(SourceBoneRef);
 	}
 
 	for (FBoneReference& OnlyDriveBoneRef : OnlyDriveBones)
 	{
-		OnlyDriveBoneRef.Initialize(BoneContainer);
+		BoneContainer.InitializeBoneReference(OnlyDriveBoneRef);
 	}
 
-	EvalSpaceBone.Initialize(BoneContainer);
+	BoneContainer.InitializeBoneReference(EvalSpaceBone);
 
 	// Don't want to modify SourceBones, set weight to zero (if weight array is allocated)
 	for (FBoneReference& SourceBoneRef : SourceBones)
 	{
-		const FCompactPoseBoneIndex SourceCompactIndex = SourceBoneRef.GetCompactPoseIndex(BoneContainer);
+		const FCompactPoseBoneIndex SourceCompactIndex = BoneContainer.GetCompactPoseIndexFromBoneReference(SourceBoneRef);
 		if (BoneBlendWeights.IsValidIndex(SourceCompactIndex.GetInt()))
 		{
 			BoneBlendWeights[SourceCompactIndex.GetInt()] = 0.f;
@@ -280,16 +280,16 @@ void FAnimNode_PoseDriver::Evaluate_AnyThread(FPoseContext& Output)
 	{
 		FTransform SourceBoneTM = FTransform::Identity;
 
-		const FCompactPoseBoneIndex SourceCompactIndex = SourceBoneRef.GetCompactPoseIndex(BoneContainer);
+		const FCompactPoseBoneIndex SourceCompactIndex = BoneContainer.GetCompactPoseIndexFromBoneReference(SourceBoneRef);
 		if (SourceCompactIndex.GetInt() != INDEX_NONE)
 		{
 			// If evaluating in alternative bone space, have to build component space pose
-			if (EvalSpaceBone.IsValidToEvaluate(BoneContainer))
+			if (BoneContainer.ContainsBoneReference(EvalSpaceBone))
 			{
 				FCSPose<FCompactPose> CSPose;
 				CSPose.InitPose(SourceData.Pose);
 
-				const FCompactPoseBoneIndex EvalSpaceCompactIndex = EvalSpaceBone.GetCompactPoseIndex(BoneContainer);
+				const FCompactPoseBoneIndex EvalSpaceCompactIndex = BoneContainer.GetCompactPoseIndexFromBoneReference(EvalSpaceBone);
 				FTransform EvalSpaceCompSpace = CSPose.GetComponentSpaceTransform(EvalSpaceCompactIndex);
 				FTransform SourceBoneCompSpace = CSPose.GetComponentSpaceTransform(SourceCompactIndex);
 
@@ -406,7 +406,7 @@ void FAnimNode_PoseDriver::Evaluate_AnyThread(FPoseContext& Output)
 						for (const FBoneReference& SourceBoneRef : SourceBones)
 						{
 							// Skip source bones that the current LOD strips
-							const FCompactPoseBoneIndex SourceCompactIndex = SourceBoneRef.GetCompactPoseIndex(BoneContainer);
+							const FCompactPoseBoneIndex SourceCompactIndex = BoneContainer.GetCompactPoseIndexFromBoneReference(SourceBoneRef);
 							if (SourceCompactIndex.IsValid())
 							{
 								CurrentPose.Pose[SourceCompactIndex] = AdditiveIdentity;
@@ -488,7 +488,7 @@ void FAnimNode_PoseDriver::Evaluate_AnyThread(FPoseContext& Output)
 		for (int32 SourceIdx = 0; SourceIdx < SourceBones.Num(); SourceIdx++)
 		{
 			const FBoneReference& SourceBoneRef = SourceBones[SourceIdx];
-			const FCompactPoseBoneIndex SourceCompactIndex = SourceBoneRef.GetCompactPoseIndex(BoneContainer);
+			const FCompactPoseBoneIndex SourceCompactIndex = BoneContainer.GetCompactPoseIndexFromBoneReference(SourceBoneRef);
 
 			if (PoseTarget.BoneTransforms.IsValidIndex(SourceIdx) && SourceCompactIndex.GetInt() != INDEX_NONE)
 			{

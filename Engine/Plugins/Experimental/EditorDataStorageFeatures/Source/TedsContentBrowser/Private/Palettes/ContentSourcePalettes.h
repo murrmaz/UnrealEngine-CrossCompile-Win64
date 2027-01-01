@@ -10,6 +10,7 @@
 #include "Containers/UnrealString.h"
 #include "ContentSources/IContentSource.h"
 #include "DragAndDrop/AssetDragDropOp.h"
+#include "DragAndDrop/DecoratedDragDropOp.h"
 #include "Delegates/Delegate.h"
 #include "Misc/Optional.h"
 #include "Templates/SharedPointer.h"
@@ -157,6 +158,8 @@ namespace TedsContentBrowser::Private::Palettes
 		virtual TSharedRef<UE::Editor::ContentBrowser::FItemEditResult> BulkDuplicateItems(TConstArrayView<UE::Editor::DataStorage::RowHandle> InRows, TConstArrayView<FString> InNewNames) const override;
 		virtual bool CanDeleteItem(UE::Editor::DataStorage::RowHandle InRow, FText* OutError = nullptr) const override;
 		virtual TSharedRef<UE::Editor::ContentBrowser::FItemEditResult> BulkDeleteItems(TConstArrayView<UE::Editor::DataStorage::RowHandle> InRows) const override;
+		virtual bool CanMoveItem(UE::Editor::DataStorage::RowHandle InRow, UE::Editor::DataStorage::RowHandle InTargetLocation, FText* OutError = nullptr) const override;
+		virtual TSharedRef<UE::Editor::ContentBrowser::FItemEditResult> BulkMoveItems(TConstArrayView<UE::Editor::DataStorage::RowHandle> InRows, UE::Editor::DataStorage::RowHandle InTargetLocation) const override;
 		virtual bool CanCopyItem(UE::Editor::DataStorage::RowHandle InRow, UE::Editor::DataStorage::RowHandle InTargetLocation, FText* OutError = nullptr) const override;
 		virtual TSharedRef<UE::Editor::ContentBrowser::FItemEditResult> BulkCopyItems(TConstArrayView<UE::Editor::DataStorage::RowHandle> InRows, UE::Editor::DataStorage::RowHandle InTargetLocation) const override;
 		virtual FName GetSourceBarGroup() const override { return TEXT("Palettes"); }
@@ -264,22 +267,101 @@ namespace TedsContentBrowser::Private
 		TArray<TPair<FSoftObjectPath, UE::Editor::DataStorage::RowHandle>> AddedRows;
 	};
 
-	/** A drag of items out of a content source view. A drop which a target takes puts the items in the Recent palette */
-	class FContentSourceDragDropOp final : public FAssetDragDropOp
+	/** The rows of a drag out of a content source view, which a view of the same content source moves or copies on a drop */
+	struct FContentSourceDraggedRows
+	{
+		/** The dragged rows */
+		TArray<UE::Editor::DataStorage::RowHandle> Rows;
+		/** The path key of each of Rows from SNavigableContentView::GetPathKeysToResolve, which finds the row again after a refresh replaced it */
+		TArray<FString> PathKeys;
+		/** The names of the dragged locations */
+		TArray<FText> LocationNames;
+		/** The names of the dragged items which have no asset */
+		TArray<FText> ItemNames;
+	};
+
+	/**
+	 * A drag out of a content source view with at least one asset, which the viewports place. A drop which a target takes puts the items in
+	 * the Recent palette. The name differs from the FContentSourceDragDropOp of the Add Content dialog, as DRAG_DROP_OPERATOR_TYPE tells the
+	 * types of drag apart by name
+	 */
+	class FContentSourceAssetDragDropOp final : public FAssetDragDropOp
 	{
 	public:
-		DRAG_DROP_OPERATOR_TYPE(FContentSourceDragDropOp, FAssetDragDropOp)
+		DRAG_DROP_OPERATOR_TYPE(FContentSourceAssetDragDropOp, FAssetDragDropOp)
 
-		/** PathKeys are the keys of the dragged items in BaseSource, for Recent */
-		static TSharedRef<FContentSourceDragDropOp> New(TArray<FAssetData> Assets, FName BaseSource, TArray<FString> PathKeys);
-		virtual ~FContentSourceDragDropOp() override;
+		/**
+		 * @param PathKeys The path keys of the dragged items in BaseSource. A handled drop adds them to Recent
+		 * @param DraggedRows The dragged rows of BaseSource, with their path keys and names
+		 */
+		static TSharedRef<FContentSourceAssetDragDropOp> New(TArray<FAssetData> Assets, FName BaseSource, TArray<FString> PathKeys,
+			FContentSourceDraggedRows DraggedRows = {});
+		virtual ~FContentSourceAssetDragDropOp() override;
 
 		virtual void OnDrop(bool bDropWasHandled, const FPointerEvent& MouseEvent) override;
+
+		FName GetBaseSource() const
+		{
+			return BaseSource;
+		}
+
+		const FContentSourceDraggedRows& GetDraggedRows() const
+		{
+			return DraggedRows;
+		}
+
+		/** Keeps the dragged items out of Recent after the drop */
+		void ClearPathKeys()
+		{
+			PathKeys.Reset();
+		}
+
+	protected:
+		// FAssetDragDropOp
+		virtual bool HasFolders() const override;
+		virtual int32 GetTotalCount() const override;
+		virtual FText GetFirstItemText() const override;
+		// ~FAssetDragDropOp
 
 	private:
 		FName BaseSource;
 		TArray<FString> PathKeys;
+		FContentSourceDraggedRows DraggedRows;
 		// The asset rows added for the drag, for a class with no asset row, which the drop operations of the viewports read
 		TUniquePtr<FScopedAssetRows> AddedAssetRows;
 	};
+
+	/**
+	 * A drag out of a content source view with no asset, such as a drag of locations. It is no FAssetDragDropOp, so the drop targets of
+	 * assets do not take it
+	 */
+	class FContentSourceRowDragDropOp final : public FDecoratedDragDropOp
+	{
+	public:
+		DRAG_DROP_OPERATOR_TYPE(FContentSourceRowDragDropOp, FDecoratedDragDropOp)
+
+		/** @param DraggedRows The dragged rows of BaseSource, with their path keys and names */
+		static TSharedRef<FContentSourceRowDragDropOp> New(FName BaseSource, FContentSourceDraggedRows DraggedRows);
+
+		FName GetBaseSource() const
+		{
+			return BaseSource;
+		}
+
+		const FContentSourceDraggedRows& GetDraggedRows() const
+		{
+			return DraggedRows;
+		}
+
+	private:
+		FName BaseSource;
+		FContentSourceDraggedRows DraggedRows;
+	};
+
+	/**
+	 * Returns an FContentSourceAssetDragDropOp when Assets holds an asset, else an FContentSourceRowDragDropOp
+	 * @param PathKeys The path keys of the dragged items in BaseSource which a handled drop adds to Recent, for a drag with an asset
+	 */
+	TSharedRef<FDragDropOperation> MakeContentSourceDragDropOp(TArray<FAssetData> Assets, FName BaseSource, TArray<FString> PathKeys,
+		FContentSourceDraggedRows DraggedRows);
 }

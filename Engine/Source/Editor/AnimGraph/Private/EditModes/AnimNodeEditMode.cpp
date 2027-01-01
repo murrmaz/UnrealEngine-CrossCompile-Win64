@@ -34,6 +34,7 @@
 #include "Math/VectorRegister.h"
 #include "Misc/AssertionMacros.h"
 #include "ReferenceSkeleton.h"
+#include "SkeletalMeshEngineData.h"
 #include "Templates/Casts.h"
 #include "Templates/Tuple.h"
 #include "Trace/Detail/Channel.h"
@@ -543,7 +544,7 @@ FAnimNode_Base* FAnimNodeEditMode::GetActiveWidgetRuntimeAnimNode() const
 void FAnimNodeEditMode::ConvertToComponentSpaceTransform(const USkeletalMeshComponent* SkelComp, const FTransform & InTransform, FTransform & OutCSTransform, int32 BoneIndex, EBoneControlSpace Space)
 {
 	USkeletalMesh* SkelMesh = SkelComp->GetSkeletalMeshAsset();
-	USkeleton* Skeleton = SkelMesh->GetSkeleton();
+	USkeleton* Skeleton = SkelMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 
 	switch (Space)
 	{
@@ -614,7 +615,7 @@ void FAnimNodeEditMode::ConvertToComponentSpaceTransform(const USkeletalMeshComp
 void FAnimNodeEditMode::ConvertToBoneSpaceTransform(const USkeletalMeshComponent* SkelComp, const FTransform & InCSTransform, FTransform & OutBSTransform, int32 BoneIndex, EBoneControlSpace Space)
 {
 	USkeletalMesh* SkelMesh = SkelComp->GetSkeletalMeshAsset();
-	USkeleton* Skeleton = SkelMesh->GetSkeleton();
+	USkeleton* Skeleton = SkelMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 
 	switch(Space)
 	{
@@ -884,7 +885,7 @@ FVector FAnimNodeEditMode::ConvertWidgetLocation(const USkeletalMeshComponent* S
 	{
 		if (InMeshBases.GetPose().IsValid())
 		{
-			USkeleton* Skeleton = InSkelComp->GetSkeletalMeshAsset()->GetSkeleton();
+			USkeleton* Skeleton = InSkelComp->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 			const int32 MeshBoneIndex = InSkelComp->GetBoneIndex(InBoneName);
 			if (MeshBoneIndex != INDEX_NONE)
 			{

@@ -13,6 +13,8 @@ Engine.
   paths the same way.
 - Cached config reads for cooks (`Misc/CachedConfigReads.h`).
 - World size defines.
+- The graph pin direction (`EdGraph/EdGraphPinDirection.h`), which Engine's graph pins and MaterialBuild's
+  saved composite expressions share. The rest of the graph types stay in Engine.
 
 ## What does not belong here
 - Anything that needs RenderAssets, Engine, editor or Developer modules, including texture types:

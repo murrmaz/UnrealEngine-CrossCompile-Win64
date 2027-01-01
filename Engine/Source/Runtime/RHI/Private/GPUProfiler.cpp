@@ -16,10 +16,10 @@
 #include "Containers/AnsiString.h"
 #include "Stats/StatsData.h"
 
-#if !UE_BUILD_SHIPPING
-#include "VisualizerEvents.h"
-#include "ProfileVisualizerModule.h"
+#if WITH_EDITOR && !UE_BUILD_SHIPPING
 #include "Modules/ModuleManager.h"
+#include "ProfileVisualizerModule.h"
+#include "VisualizerEvents.h"
 #endif
 
 #define LOCTEXT_NAMESPACE "GpuProfiler"
@@ -1627,8 +1627,8 @@ namespace UE::RHI::GPUProfiler
 						}
 					}
 
-				#if !UE_BUILD_SHIPPING
-					// Create and display profile visualizer data for the graphics queue
+				#if WITH_EDITOR && !UE_BUILD_SHIPPING
+					// Create and display profile visualizer data for the graphics queue. Only editors have the window.
 					if (GCVarProfileGPU_ShowUI.GetValueOnAnyThread() && bGraphicsPipeline && bShowQueue)
 					{
 						// Count the total number of exclusive cycles in the frame. Needed to draw the horizontal bars in the visualizer.

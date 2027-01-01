@@ -19,7 +19,6 @@
 #include "Engine/SkeletalMesh.h"
 #include "MeshDescriptionToDynamicMesh.h"
 #include "Operations/TransferBoneWeights.h"
-#include "Rendering/SkeletalMeshLODImporterData.h"
 #include "Rendering/SkeletalMeshModel.h"
 #include "SkeletalMeshAttributes.h"
 #include "Selections/MeshConnectedComponents.h"

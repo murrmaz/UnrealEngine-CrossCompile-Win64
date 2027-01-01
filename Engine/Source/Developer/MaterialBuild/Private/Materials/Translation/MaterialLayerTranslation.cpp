@@ -16,6 +16,7 @@
 #include "Materials/MaterialExpressionMaterialFunctionCall.h"
 #include "Materials/MaterialExpressionFunctionInput.h"
 #include "Materials/MaterialFunctionInterface.h"
+#include "Materials/MaterialFunctionInterfaceEditorFunctions.h"
 #include "Materials/MaterialLayerSignature.h"
 #include "Materials/MaterialLayerSlotTable.h"
 #include "Materials/Translation/MaterialTextureKindTranslation.h"
@@ -331,7 +332,7 @@ bool Private::BuildMaterialLayerBody(FMaterialEmitter& InOutEm, UMaterialFunctio
 
 	TArray<FFunctionExpressionInput> FunctionInputs;
 	TArray<FFunctionExpressionOutput> FunctionOutputs;
-	InLayerRoot.GetInputsAndOutputs(FunctionInputs, FunctionOutputs);
+	InLayerRoot.GetPartial<FMaterialFunctionInterfaceEditorFunctions>().GetInputsAndOutputs(FunctionInputs, FunctionOutputs);
 	if (FunctionOutputs.Num() != 1)
 	{
 		Frontend.AddError(nullptr, FString::Printf(TEXT("Layer root '%s' must have exactly one output (it has %d)."), *LayerRootName, FunctionOutputs.Num()));

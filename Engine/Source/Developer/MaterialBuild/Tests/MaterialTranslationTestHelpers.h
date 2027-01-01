@@ -10,7 +10,6 @@
 #include "Materials/MaterialEditorOnlyData.h"
 #include "Materials/MaterialFunction.h"
 #include "Materials/MaterialFunctionEditorOnlyData.h"
-#include "Materials/Translation/MaterialTextureKindTranslation.h"
 #include "Materials/Translation/MaterialTranslator.h"
 #include "Materials/Translation/MaterialSubstrateTranslation.h"
 #include "RHIShaderPlatform.h"
@@ -65,6 +64,12 @@ struct FTranslation
 	FMaterialUniformTable UniformTable;
 	// Whether the material runs a pixel discard of its own, which the shader compile must know.
 	bool bUsesCustomHLSLPixelDiscard = false;
+	// Whether the material may move the mesh, and whether it writes these custom outputs, which the renderer must know.
+	bool bModifiesMeshPosition = false;
+	bool bUsesTemporalResponsiveness = false;
+	bool bUsesMotionVectorWorldOffset = false;
+	// Whether the material reads the output of a neural network.
+	bool bUsedWithNeuralNetworks = false;
 
 	bool HasError(const TCHAR* Text) const
 	{
@@ -93,13 +98,16 @@ struct FTranslation
 };
 
 // Translates the material for SM6 at high quality through MaterialTranslation::TranslateMaterialToHLSL, without the
-// translation DDC, with the MIR translator. A translation that generated no Material.ush counts as failed.
-inline FTranslation Translate(UMaterial& Material)
+// translation DDC, with the MIR translator. A translation that generated no Material.ush counts as failed. Instance is an
+// optional instance of the material to translate, Usage what the translation is for, such as a material bake (but not
+// MaterialExportCustomOutput, which also needs the name of the output), and PreviewExpression the expression to preview, if any.
+inline FTranslation Translate(UMaterial& Material, UMaterialInstance* Instance = nullptr, EMaterialShaderMapUsage::Type Usage = EMaterialShaderMapUsage::Default,
+	UMaterialExpression* PreviewExpression = nullptr)
 {
 	Material.UpdateCachedExpressionData();
 
 	FMaterialResource Resource;
-	Resource.SetMaterial(&Material, nullptr, SP_PCD3D_SM6, EMaterialQualityLevel::High);
+	Resource.SetMaterial(&Material, Instance, SP_PCD3D_SM6, EMaterialQualityLevel::High);
 
 	FStaticParameterSet StaticParameters;
 	Resource.GetStaticParameterSet(StaticParameters);
@@ -107,6 +115,7 @@ inline FTranslation Translate(UMaterial& Material)
 	FMaterialShaderMapId ShaderMapId;
 	Resource.BuildShaderMapId(ShaderMapId, nullptr);
 	ShaderMapId.bUsingNewHLSLGenerator = true;
+	ShaderMapId.Usage = Usage;
 
 	FTranslation Result;
 	FTranslateMaterialParams Params;
@@ -117,12 +126,17 @@ inline FTranslation Translate(UMaterial& Material)
 	Params.ShaderMapId = &ShaderMapId;
 	Params.OutCompileErrors = &Result.Errors;
 	Params.bForceDisableTranslationDDC = true;
+	Params.PreviewExpression = PreviewExpression;
 
 	FMaterialCompilationOutput CompilationOutput;
 	TRefCountPtr<FSharedShaderCompilerEnvironment> MaterialEnvironment;
 	Result.bSucceeded = MaterialTranslation::TranslateMaterialToHLSL(Params, CompilationOutput, MaterialEnvironment) == MaterialTranslation::EMaterialTranslationResult::Succeeded;
 	Result.UniformTable = CompilationOutput.UniformTable;
 	Result.bUsesCustomHLSLPixelDiscard = CompilationOutput.bUsesCustomHLSLPixelDiscard;
+	Result.bModifiesMeshPosition = CompilationOutput.bModifiesMeshPosition;
+	Result.bUsesTemporalResponsiveness = CompilationOutput.bUsesTemporalResponsiveness;
+	Result.bUsesMotionVectorWorldOffset = CompilationOutput.bUsesMotionVectorWorldOffset;
+	Result.bUsedWithNeuralNetworks = CompilationOutput.bUsedWithNeuralNetworks;
 	for (const FString& Error : Resource.GetCompileErrors())
 	{
 		Result.Errors.AddUnique(Error);
@@ -142,32 +156,25 @@ inline FTranslation Translate(UMaterial& Material)
 	return Result;
 }
 
-// Installs the default Substrate and texture kind translators for the scope, which are the ones a process without Engine has,
-// and puts back the installed ones after. When none was installed, the getter returned the default, and null is put back so the
-// default is not seen as installed.
+// Installs the default Substrate translator for the scope, which is the one a process without Engine has, and puts back the
+// installed one after. When none was installed, the getter returned the default, and null is put back so the default is not
+// seen as installed.
 struct FDefaultTranslatorsGuard
 {
 	const MaterialTranslation::ISubstrateTranslator* PreviousSubstrate = &MaterialTranslation::GetSubstrateTranslator();
-	const MaterialTranslation::ITextureKindTranslator* PreviousTextureKind = &MaterialTranslation::GetTextureKindTranslator();
 
 	FDefaultTranslatorsGuard()
 	{
 		MaterialTranslation::SetSubstrateTranslator(nullptr);
-		MaterialTranslation::SetTextureKindTranslator(nullptr);
 		if (PreviousSubstrate == &MaterialTranslation::GetSubstrateTranslator())
 		{
 			PreviousSubstrate = nullptr;
-		}
-		if (PreviousTextureKind == &MaterialTranslation::GetTextureKindTranslator())
-		{
-			PreviousTextureKind = nullptr;
 		}
 	}
 
 	~FDefaultTranslatorsGuard()
 	{
 		MaterialTranslation::SetSubstrateTranslator(PreviousSubstrate);
-		MaterialTranslation::SetTextureKindTranslator(PreviousTextureKind);
 	}
 
 	UE_NONCOPYABLE(FDefaultTranslatorsGuard);

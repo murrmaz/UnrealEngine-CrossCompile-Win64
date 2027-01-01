@@ -29,6 +29,7 @@
 #include "Filters/GenericFilter.h"
 #include "Filters/SBasicFilterBar.h"
 #include "Misc/ScopedSlowTask.h"
+#include "SkeletalMeshEngineData.h"
 #include "SPositiveActionButton.h"
 #include "Widgets/Docking/SDockTab.h"
 
@@ -1036,7 +1037,7 @@ USkeleton* SAnimCurveMetadataEditor::GetSkeleton() const
 	}
 	else if(USkeletalMesh* SkeletalMesh = Cast<USkeletalMesh>(AnimCurveMetaDataHost.Get()))
 	{
-		return SkeletalMesh->GetSkeleton();
+		return SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	}
 
 	return nullptr;

@@ -22,7 +22,7 @@ namespace VerseContentBrowser
 	inline UE::Editor::DataStorage::Queries::FConditions MakeFolderConditions()
 	{
 		using namespace UE::Editor::DataStorage;
-		return MatchVersePathKind(EVersePathKind::Domain) || MatchVersePathKind(EVersePathKind::Module);
+		return MatchVersePathKind(UE::Editor::DataStorage::EVersePathKind::Domain) || MatchVersePathKind(UE::Editor::DataStorage::EVersePathKind::Module);
 	}
 
 	/**
@@ -32,8 +32,8 @@ namespace VerseContentBrowser
 	inline UE::Editor::DataStorage::Queries::FConditions MakeAssetConditions()
 	{
 		using namespace UE::Editor::DataStorage;
-		return MatchVersePathKind(EVersePathKind::Class)
-			|| MatchVersePathKind(EVersePathKind::Interface)
-			|| MatchVersePathKind(EVersePathKind::Field);
+		return MatchVersePathKind(UE::Editor::DataStorage::EVersePathKind::Class)
+			|| MatchVersePathKind(UE::Editor::DataStorage::EVersePathKind::Interface)
+			|| MatchVersePathKind(UE::Editor::DataStorage::EVersePathKind::Field);
 	}
 } // namespace VerseContentBrowser

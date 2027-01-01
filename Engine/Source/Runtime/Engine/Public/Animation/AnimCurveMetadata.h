@@ -11,6 +11,8 @@
 #include "UObject/Interface.h"
 #include "AnimCurveMetadata.generated.h"
 
+class USkeleton;
+
 UINTERFACE()
 class UInterface_AnimCurveMetaData : public UInterface
 {

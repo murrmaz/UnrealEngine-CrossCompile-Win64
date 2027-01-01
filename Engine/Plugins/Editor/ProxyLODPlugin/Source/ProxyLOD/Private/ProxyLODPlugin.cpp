@@ -5,6 +5,7 @@
 #include "Modules/ModuleManager.h"
 #include "Features/IModularFeatures.h"
 #include "IProxyLODPlugin.h"
+#include "MeshMerge/MeshProxySettings.h"
 #include "MeshMergeData.h"
 #include "MaterialUtilities.h" // for FFlattenMaterial 
 #include "Engine/StaticMesh.h"

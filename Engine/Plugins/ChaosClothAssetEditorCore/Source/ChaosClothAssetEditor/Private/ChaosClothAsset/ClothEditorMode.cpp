@@ -59,6 +59,7 @@
 #include "Materials/Material.h"
 #include "MaterialDomain.h"
 #include "Dataflow/DataflowGraphSchemaAction.h"
+#include "ComponentReregisterContext.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "ChaosClothAsset/ClothGeometryTools.h"
 #include "DynamicMesh/NonManifoldMappingSupport.h"

@@ -6,32 +6,13 @@
 #include "ComponentRecreateRenderStateContext.h"
 #include "MaterialCache/IMaterialCacheTagProvider.h"
 #include "MaterialCache/MaterialCacheVirtualTexture.h"
-#include "UObject/PropertyTag.h"
 #include "UObject/UObjectIterator.h"
 
+#if WITH_EDITOR
+#include "MaterialCache/MaterialCacheCodeGen.h"
+#endif
+
 #include UE_INLINE_GENERATED_CPP_BY_NAME(MaterialCacheVirtualTextureTag)
-
-bool FMaterialCacheAttributeDecl::SerializeFromMismatchedTag(const FPropertyTag& Tag, FStructuredArchive::FSlot Slot)
-{
-	const bool bTaggedEnum = Tag.Type == NAME_EnumProperty || (Tag.Type == NAME_ByteProperty && Tag.GetType().GetParameterCount() > 0);
-	if (!bTaggedEnum)
-	{
-		return false;
-	}
-
-	FName ValueName;
-	Slot << ValueName;
-
-	const int64 Value = StaticEnum<EMaterialCacheAttribute>()->GetValueByName(ValueName);
-	if (Value == INDEX_NONE)
-	{
-		return false;
-	}
-
-	Attribute = static_cast<EMaterialCacheAttribute>(Value);
-	Name = NAME_None;
-	return true;
-}
 
 UMaterialCacheVirtualTextureTag::UMaterialCacheVirtualTextureTag(const FObjectInitializer& ObjectInitializer) : Super(ObjectInitializer)
 {
@@ -141,10 +122,12 @@ void UMaterialCacheVirtualTextureTag::PackRuntimeLayers()
 		RuntimeLayers.Empty();
 	}
 
+#if WITH_EDITOR
 	// Reported here as well as at material compile
 	const FString SurfaceDistanceError = GetMaterialCacheSurfaceDistanceError(RuntimeLayers);
 	if (!SurfaceDistanceError.IsEmpty())
 	{
 		UE_LOGF(LogVirtualTexturing, Error, "Invalid material cache tag '%ls', %ls", *GetName(), *SurfaceDistanceError);
 	}
+#endif // WITH_EDITOR
 }

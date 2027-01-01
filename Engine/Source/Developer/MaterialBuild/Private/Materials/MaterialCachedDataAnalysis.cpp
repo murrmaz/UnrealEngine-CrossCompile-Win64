@@ -20,6 +20,7 @@
 #include "Materials/MaterialEditorBuildData.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialFunctionInterface.h"
+#include "Materials/MaterialFunctionInterfaceEditorFunctions.h"
 #include "Materials/MaterialGrassDataProvider.h"
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialLayersFunctions.h"
@@ -95,7 +96,7 @@ bool TryAddParameter(
 void ApplyFunctionParameterOverride(const FMaterialCachedExpressionContext& Context, FName Name, FMaterialParameterMetadata& InOutMeta)
 {
 	FMaterialParameterMetadata OverrideMeta;
-	if (!Context.CurrentFunction || !Context.CurrentFunction->GetParameterOverrideValue(InOutMeta.Value.Type, Name, OverrideMeta))
+	if (!Context.CurrentFunction || !Context.CurrentFunction->GetPartial<FMaterialFunctionInterfaceEditorFunctions>().GetParameterOverrideValue(InOutMeta.Value.Type, Name, OverrideMeta))
 	{
 		return;
 	}
@@ -444,7 +445,7 @@ struct FMaterialCachedExpressionDataBuilder
 
 			return true;
 		};
-		Function->IterateDependentFunctions(ProcessFunction);
+		Function->GetPartial<FMaterialFunctionInterfaceEditorFunctions>().IterateDependentFunctions(ProcessFunction);
 
 		ProcessFunction(Function);
 	}

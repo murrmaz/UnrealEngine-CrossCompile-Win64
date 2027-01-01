@@ -27,7 +27,7 @@ namespace UE::WidgetExecutor::Private
 	 * Assumes Widget has an arranged size.
 	 *
 	 * @param Windows    Interactive top-level windows, from FSlateApplication::GetInteractiveTopLevelWindows.
-	 * @param OutReason  When not null, filled in with what is in the way.
+	 * @param OutReason  When not null, filled in with what is in the way, and how to get past another window.
 	 */
 	bool PointReachesWidget(const TSharedRef<SWidget>& Widget, const FVector2D& Point, const TArray<TSharedRef<SWindow>>& Windows,
 		FString* OutReason);
@@ -48,7 +48,7 @@ namespace UE::WidgetExecutor::Private
 	/**
 	 * True when both coordinates are in [0, 1].
 	 *
-	 * @param Name  Parameter name for the reason, eg: "Position" or "Start.Position".
+	 * @param Name  Parameter name for the reason, eg: "NormalizedPosition" or "Start.NormalizedPosition".
 	 */
 	bool IsNormalizedPoint(const FWidgetExecutorNormalizedPoint& Point, const TCHAR* Name, FString& OutReason);
 

@@ -7,6 +7,7 @@
 #include "Containers/Map.h"
 #include "GhostTypes.h"
 #include "Ghosts/SequencerGhostOptions.h"
+#include "Math/Box.h"
 #include "Misc/Guid.h"
 #include "Misc/Optional.h"
 #include "MovieSceneSequenceID.h"
@@ -169,6 +170,9 @@ public:
 	/** True once after the sequencer focused another sequence. */
 	bool ConsumeSequenceActivated();
 
+	/** True once after the drawn ghosts changed or a control of a bound rig was selected or deselected. */
+	bool ConsumeGhostsChanged();
+
 
 	/** Whether a ghost last submitted for drawing takes clicks. */
 	bool IsGhostSelectable(const FGhostKey& Ghost) const;
@@ -185,11 +189,20 @@ public:
 	/** World transform of a control item's control at a cached ghost frame. */
 	bool GetGhostControlWorldTransform(const FGhostKey& Ghost, FTransform& OutControlWorld) const;
 
+	/** True when the cached ghost frames hold what the focused sequence evaluates to now. */
+	bool IsFrameCacheCurrent() const;
+
 	/** World offset Screen Space Expand last moved a ghost by; zero when it did not move. */
 	FVector GetGhostExpandOffset(const FGhostKey& Ghost) const;
 
+	/** Adds the world bounds of a ghost last submitted for drawing, where it is drawn, to OutBounds; false when it has none. */
+	bool GetGhostBounds(const FGhostKey& Ghost, FBox& OutBounds) const;
+
 	/** Moves a control ghost's drawn shape to a new control world transform without keying (drag preview). */
 	void PreviewGhostControlTransform(const FGhostKey& Ghost, const FTransform& NewControlWorld);
+
+	/** Moves the drawn shapes of several control ghosts to new control world transforms without keying (drag preview). */
+	void PreviewGhostControlTransforms(TArrayView<const FGhostControlEdit> Edits);
 
 	/** Keys each control at its ghost's frame to the new world transform, keying only the channels that changed. */
 	void KeyGhostControls(TArrayView<const FGhostControlEdit> Edits);
@@ -381,6 +394,9 @@ private:
 	 * Returns false, leaving OutGhosts empty, when no ghost moves.
 	 */
 	bool ExpandGhostsInScreenSpace(TArray<UE::AnimationGhosting::FGhostInstanceDesc>& OutGhosts);
+
+	/** Moves a control ghost's cached shape to a new control world transform without submitting it; false when the ghost has no shape. */
+	bool SetGhostPreviewTransform(const FGhostKey& Ghost, const FTransform& NewControlWorld);
 	void SubmitGhosts();
 	void ClearGhosts();
 
@@ -489,6 +505,13 @@ private:
 
 	/** Set when the sequencer focused another sequence, until the ghost manager reads it. */
 	bool bSequenceActivated = false;
+
+	/** Set when the drawn ghosts or a control selection changed, until the ghost manager reads it. */
+	bool bGhostsChanged = false;
+
+	/** The sequence and sequence instance the sequencer had focused when this tracker was created. */
+	TWeakObjectPtr<UMovieSceneSequence> ActivatedSequence;
+	FMovieSceneSequenceID ActivatedSequenceId;
 
 	FDelegateHandle OnMovieSceneDataChangedHandle;
 	FDelegateHandle OnSelectionChangedHandle;

@@ -22,6 +22,7 @@
 #include "Misc/CoreMiscDefines.h"
 #include "Misc/Guid.h"
 #include "ShowFlags.h"
+#include "SkeletalMeshEngineData.h"
 #include "Templates/Casts.h"
 #include "UObject/ObjectPtr.h"
 #include "UObject/UObjectGlobals.h"
@@ -106,7 +107,7 @@ void FClothingPaintEditMode::Exit()
 
 			if(USkeletalMesh* SkelMesh = MeshComponent->GetSkeletalMeshAsset())
 			{
-				for(UClothingAssetBase* AssetBase : SkelMesh->GetMeshClothingAssets())
+				for(UClothingAssetBase* AssetBase : SkelMesh->GetPartial<FSkeletalMeshEngineData>().GetMeshClothingAssets())
 				{
 					if (UClothingAssetCommon* const ConcreteAsset = Cast<UClothingAssetCommon>(AssetBase))
 					{

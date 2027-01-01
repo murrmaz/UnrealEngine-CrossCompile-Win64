@@ -314,6 +314,11 @@ static struct FTextureBuildHost final : ITextureBuildHost
 		return Texture.GetPartial<FTextureBuildData>().Source.GetIdString();
 	}
 
+	virtual FGuid GetSourceId(const UTexture& Texture) override
+	{
+		return Texture.GetPartial<FTextureBuildData>().Source.GetId();
+	}
+
 	virtual bool ComputeTextureSourceChannelMinMax(const UTexture& Texture, FLinearColor& OutColorMin, FLinearColor& OutColorMax) override
 	{
 		return Texture.GetPartial<FTextureBuildData>().ComputeTextureSourceChannelMinMax(OutColorMin, OutColorMax);

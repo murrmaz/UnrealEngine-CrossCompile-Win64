@@ -731,8 +731,8 @@ void FSpeedTreeExtern::ToHLSL(MIR::FExternPrinterHLSL& Printer) const
 {
 	// Only generate previous frame's computations if required and opted-in
 	Printer << (bAccurateWindVelocities
-		? TEXTVIEW("GetSpeedTreeVertexOffset(Parameters, $0, $1, $2, $3, $4, $5)")
-		: TEXTVIEW("Get<PREV>SpeedTreeVertexOffset(Parameters, $0, $1, $2, $3, $4, $5)"));
+		? TEXTVIEW("Get<PREV>SpeedTreeVertexOffset(Parameters, $0, $1, $2, $3, $4, $5)")
+		: TEXTVIEW("GetSpeedTreeVertexOffset(Parameters, $0, $1, $2, $3, $4, $5)"));
 }
 
 /*--------------------------------------- FShadingModelExtern --------------------------------------*/

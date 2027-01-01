@@ -2,7 +2,10 @@
 // Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
 
 #include "Widgets/SWFTestPanel.h"
+#include "Containers/Array.h"
 #include "Framework/Application/SlateApplication.h"
+#include "Framework/Text/ITextDecorator.h"
+#include "Framework/Text/RichTextLayoutMarshaller.h"
 #include "Math/Color.h"
 #include "Rendering/DrawElements.h"
 #include "Styling/AppStyle.h"
@@ -13,6 +16,7 @@
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Input/SCheckBox.h"
 #include "Widgets/Input/SEditableTextBox.h"
+#include "Widgets/Input/SMultiLineEditableTextBox.h"
 #include "Widgets/Input/SSpinBox.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/SBoxPanel.h"
@@ -114,6 +118,15 @@ void SWFTestPanel::Construct(const FArguments& InArgs)
 				Tagged(SAssignNew(Leaf, SWFTestLeaf).Tag(TestTags::SlateLeaf), TestTags::Leaf)
 			]
 		]
+
+		// After the leaf, for the same reason.
+		+ SVerticalBox::Slot()
+		.AutoHeight()
+		[
+			// Rich text, whose markup is in its text and not on screen.
+			Tagged(SAssignNew(MultiLineEditable, SMultiLineEditableTextBox)
+				.Marshaller(FRichTextLayoutMarshaller::Create(TArray<TSharedRef<ITextDecorator>>(), &FAppStyle::Get())), TestTags::MultiLineEditable)
+		]
 	];
 
 	// An overlay on the base image, so a brush field returns one key per layer. The brush is irrelevant here.
@@ -140,9 +153,34 @@ FText SWFTestPanel::GetEditableText() const
 	return Editable->GetText();
 }
 
+void SWFTestPanel::SetEditableText(TAttribute<FText> InText)
+{
+	Editable->SetText(MoveTemp(InText));
+}
+
+void SWFTestPanel::SetEditableIsPassword(bool bIsPassword)
+{
+	Editable->SetIsPassword(bIsPassword);
+}
+
+void SWFTestPanel::SetMultiLineEditableText(TAttribute<FText> InText)
+{
+	MultiLineEditable->SetText(MoveTemp(InText));
+}
+
+void SWFTestPanel::FocusMultiLineEditableText()
+{
+	FSlateApplication::Get().SetKeyboardFocus(MultiLineEditable);
+}
+
 void SWFTestPanel::FocusEditableText()
 {
 	FSlateApplication::Get().SetKeyboardFocus(Editable);
+}
+
+void SWFTestPanel::FocusEditableText(int32 UserIndex)
+{
+	FSlateApplication::Get().SetUserFocus(UserIndex, Editable);
 }
 
 bool SWFTestPanel::IsEditableTextFocused() const

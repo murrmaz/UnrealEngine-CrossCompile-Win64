@@ -12,6 +12,7 @@
 #include "Engine/SkeletalMesh.h"
 #include "Engine/SkeletalMeshSocket.h"
 #include "Particles/Location/ParticleModuleLocationBoneSocket.h"
+#include "SkeletalMeshEngineData.h"
 
 namespace CascadeLocationBoneSocketConverterPrivate
 {
@@ -95,7 +96,7 @@ public:
 #if WITH_EDITORONLY_DATA
 			if (Module->EditorSkelMesh != nullptr)
 			{
-				for (const USkeletalMeshSocket* Socket : Module->EditorSkelMesh->GetActiveSocketList())
+				for (const USkeletalMeshSocket* Socket : Module->EditorSkelMesh->GetPartial<FSkeletalMeshEngineData>().GetActiveSocketList())
 				{
 					if (Socket != nullptr) { SkelDI->FilteredSockets.Add(Socket->SocketName); }
 				}

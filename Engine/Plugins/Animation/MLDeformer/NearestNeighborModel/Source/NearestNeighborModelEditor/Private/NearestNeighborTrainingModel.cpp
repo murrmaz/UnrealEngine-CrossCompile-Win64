@@ -9,6 +9,7 @@
 #include "NearestNeighborEditorModel.h"
 #include "NearestNeighborModel.h"
 #include "NearestNeighborModelInstance.h"
+#include "SkeletalMeshEngineData.h"
 #include "Tools/NearestNeighborKMeansTool.h"
 #include "Tools/NearestNeighborStatsTool.h"
 
@@ -57,7 +58,7 @@ const USkeleton* UNearestNeighborTrainingModel::GetModelSkeleton(const UMLDeform
 	{
 		if (const USkeletalMesh* const SkeletalMesh = Model->GetSkeletalMesh())
 		{
-			return SkeletalMesh->GetSkeleton();
+			return SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 		}
 	}
 	return nullptr;

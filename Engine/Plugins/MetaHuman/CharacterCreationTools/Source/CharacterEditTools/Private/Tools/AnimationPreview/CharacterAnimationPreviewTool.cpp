@@ -12,6 +12,7 @@
 #include "Math/UnrealMathUtility.h"
 #include "Retargeter/IKRetargeter.h"
 #include "RigMapperDefinition.h"
+#include "SkeletalMeshEngineData.h"
 #include "Tools/AnimationPreview/CharacterAnimationPreviewAnimInstance.h"
 #include "Tools/AnimationPreview/CharacterAnimationPreviewConfig.h"
 #include "Tools/AnimationPreview/CharacterAnimationPreviewDrivingActor.h"
@@ -318,7 +319,7 @@ void UCharacterAnimationPreviewTool::SetAnimation(UAnimSequenceBase* InPrimaryAn
 #if WITH_EDITORONLY_DATA
 		// A skeleton mismatch makes the Animation Blueprint output the reference pose without any other error.
 		const USkeletalMesh* DrivingMesh = DrivingActor->GetSkeletalMeshComponent()->GetSkeletalMeshAsset();
-		const USkeleton* DrivingSkeleton = DrivingMesh ? DrivingMesh->GetSkeleton() : nullptr;
+		const USkeleton* DrivingSkeleton = DrivingMesh ? DrivingMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr;
 		for (const UAnimSequenceBase* Animation : { PrimaryAnimation.Get(), SecondaryAnimation.Get() })
 		{
 			if (Animation && DrivingSkeleton && !DrivingSkeleton->IsCompatibleForEditor(Animation->GetSkeleton()))
@@ -341,7 +342,7 @@ void UCharacterAnimationPreviewTool::SetAnimation(UAnimSequenceBase* InPrimaryAn
 bool UCharacterAnimationPreviewTool::ShouldFilterAnimation(const FAssetData& InAssetData) const
 {
 	const USkeletalMesh* DrivingMesh = IsValid(Config) ? Config->DrivingSkeletalMesh.Get() : nullptr;
-	const USkeleton* DrivingSkeleton = DrivingMesh ? DrivingMesh->GetSkeleton() : nullptr;
+	const USkeleton* DrivingSkeleton = DrivingMesh ? DrivingMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr;
 	return DrivingSkeleton && DrivingSkeleton->ShouldFilterAsset(InAssetData);
 }
 #endif

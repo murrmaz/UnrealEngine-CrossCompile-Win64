@@ -45,6 +45,7 @@
 #include "ScopedTransaction.h"
 #include "Sections/MovieSceneFloatSection.h"
 #include "Sections/MovieSceneSkeletalAnimationSection.h"
+#include "SkeletalMeshEngineData.h"
 #include "Algo/AllOf.h"
 #include "Tasks/Task.h"
 #include "Templates/UniquePtr.h"
@@ -106,7 +107,7 @@ namespace UE::MovieSceneAnimMixerScripting::Tests
 	UAnimSequence* MakeTimedAnimation(int32 NumFrames, int32 Variant = 0)
 	{
 		USkeletalMesh* Mesh = LoadObject<USkeletalMesh>(nullptr, TEXT("/Engine/EngineMeshes/SkeletalCube.SkeletalCube"));
-		USkeleton* Skeleton = Mesh ? Mesh->GetSkeleton() : nullptr;
+		USkeleton* Skeleton = Mesh ? Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr;
 		if (!Skeleton)
 		{
 			return nullptr;

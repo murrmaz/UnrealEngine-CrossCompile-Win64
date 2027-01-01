@@ -2,6 +2,7 @@
 // Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
 
 #include "Concepts/SameAs.h"
+#include "Containers/Array.h"
 #include "Containers/ArrayView.h"
 #include "Containers/Set.h"
 #include "Containers/StringView.h"
@@ -332,6 +333,69 @@ TEST_CASE("Provider seam - installing returns the previous provider and removing
 	CHECK(GetTraceProvider() == nullptr);
 }
 
+TEST_CASE("Provider seam - TrySetTraceProvider installs only when no provider is installed", "[OnlineTracing][Provider]")
+{
+	REQUIRE(GetTraceProvider() == nullptr);
+	FCountingProvider First;
+	FCountingProvider Second;
+	CHECK(TrySetTraceProvider(&First));
+	CHECK(GetTraceProvider() == &First);
+	CHECK(OnlineTracingTestScope.IsEnabled());
+	{
+		// Refused even where it is the one installed, and no scope is asked again.
+		Test::FFakeTraceProvider EnablesNone;
+		CHECK_FALSE(TrySetTraceProvider(&Second));
+		CHECK(GetTraceProvider() == &EnablesNone);
+		CHECK_FALSE(OnlineTracingTestScope.IsEnabled());
+	}
+	CHECK_FALSE(TrySetTraceProvider(&First));
+	CHECK(SetTraceProvider(nullptr) == &First);
+	CHECK_FALSE(OnlineTracingTestScope.IsEnabled());
+	CHECK(TrySetTraceProvider(&Second));
+	CHECK(SetTraceProvider(nullptr) == &Second);
+}
+
+TEST_CASE("Provider seam - of several threads that call TrySetTraceProvider at once, one installs", "[OnlineTracing][Provider][Threads]")
+{
+	REQUIRE(GetTraceProvider() == nullptr);
+	if (!FPlatformProcess::SupportsMultithreading())
+	{
+		SKIP("This platform runs no other threads.");
+	}
+	constexpr int32 NumThreads = 4;
+	constexpr int32 NumRounds = 50;
+	for (int32 Round = 0; Round < NumRounds; ++Round)
+	{
+		FCountingProvider Providers[NumThreads];
+		std::atomic<int32> NumInstalled = 0;
+		std::atomic<ITraceProvider*> Winner = nullptr;
+		TestUtils::FStartBarrier Barrier(NumThreads);
+		{
+			TArray<TestUtils::FJoinedThread> Threads;
+			for (FCountingProvider& Provider : Providers)
+			{
+				Threads.Emplace([&Provider, &NumInstalled, &Winner, &Barrier]()
+				{
+					Barrier.Arrive();
+					if (TrySetTraceProvider(&Provider))
+					{
+						NumInstalled.fetch_add(1);
+						Winner.store(&Provider);
+					}
+				});
+			}
+			for (TestUtils::FJoinedThread& Thread : Threads)
+			{
+				Thread.Join();
+			}
+		}
+		ITraceProvider* const Installed = SetTraceProvider(nullptr);
+		REQUIRE(Barrier.AllArrived());
+		REQUIRE(NumInstalled.load() == 1);
+		REQUIRE(Installed == Winner.load());
+	}
+}
+
 TEST_CASE("Provider seam - scopes are enabled only as the installed provider decides", "[OnlineTracing][Provider]")
 {
 	REQUIRE_FALSE(OnlineTracingTestScope.IsEnabled());
@@ -523,6 +587,7 @@ TEST_CASE("Provider seam - a provider callback that calls back into the registry
 
 TEST_CASE("Provider seam - a scope visitor that installs a provider is refused and changes nothing", "[OnlineTracing][Provider]")
 {
+	const TestUtils::FScopedIgnoreDebugger IgnoreDebugger;
 	Test::FFakeTraceProvider Provider;
 	Provider.EnableScope(OnlineTracingTestScope);
 	REQUIRE(OnlineTracingTestScope.IsEnabled());
@@ -543,6 +608,22 @@ TEST_CASE("Provider seam - a scope visitor that installs a provider is refused a
 	CHECK(Returned == &Provider);
 	CHECK(GetTraceProvider() == &Provider);
 	CHECK(OnlineTracingTestScope.IsEnabled());
+
+	// Refused before the installed provider is looked at, since the lock is held.
+	NumVisited = 0;
+	bool bTryReturned = true;
+	const auto TryVisitor = [&NumVisited, &bTryReturned](const FTraceScope& Scope)
+	{
+		if (NumVisited++ == 0)
+		{
+			bTryReturned = TrySetTraceProvider(nullptr);
+		}
+	};
+	ResetEnsureState();
+	CHECK_ENSURE(ForEachTraceScope(TryVisitor));
+	CHECK(NumVisited > 1);
+	CHECK_FALSE(bTryReturned);
+	CHECK(GetTraceProvider() == &Provider);
 }
 
 TEST_CASE("Provider seam - a scope visitor that lists scopes again is refused", "[OnlineTracing][Provider][Threads]")
@@ -579,6 +660,7 @@ TEST_CASE("Provider seam - a scope visitor that lists scopes again is refused", 
 
 TEST_CASE("Provider seam - a scope registered from a provider callback is refused and stays unlisted", "[OnlineTracing][Provider]")
 {
+	const TestUtils::FScopedIgnoreDebugger IgnoreDebugger;
 	REQUIRE(GetTraceProvider() == nullptr);
 	FRegisteringProvider Registering;
 	{
@@ -599,6 +681,7 @@ TEST_CASE("Provider seam - a scope registered from a provider callback is refuse
 
 TEST_CASE("Provider seam - a provider whose span leaves the parent's trace is reported", "[OnlineTracing][Provider]")
 {
+	const TestUtils::FScopedIgnoreDebugger IgnoreDebugger;
 	FTraceBreakingProvider Breaking;
 	const Test::FScopedProviderInstall Install(Breaking);
 	REQUIRE(OnlineTracingTestScope.IsEnabled());
@@ -617,6 +700,7 @@ TEST_CASE("Provider seam - a provider whose span leaves the parent's trace is re
 
 TEST_CASE("Provider seam - a recorded span without a context is reported", "[OnlineTracing][Provider]")
 {
+	const TestUtils::FScopedIgnoreDebugger IgnoreDebugger;
 	FMisbehavingProvider Misbehaving(FMisbehavingProvider::EMode::RecordedWithoutContext);
 	const Test::FScopedProviderInstall Install(Misbehaving);
 	REQUIRE(OnlineTracingTestScope.IsEnabled());
@@ -641,6 +725,7 @@ TEST_CASE("Provider seam - an unrecorded span without a context, at a root, is n
 
 TEST_CASE("Provider seam - an unrecorded span without a context, under a valid parent, is reported", "[OnlineTracing][Provider]")
 {
+	const TestUtils::FScopedIgnoreDebugger IgnoreDebugger;
 	FContextlessProvider Contextless;
 	const Test::FScopedProviderInstall Install(Contextless);
 	REQUIRE(OnlineTracingTestScope.IsEnabled());
@@ -680,6 +765,7 @@ TEST_CASE("Provider seam - a scope still read enabled after its provider went pa
 TEST_CASE("Provider seam - a span given its parent's span id is reported, naming the scope and the span", "[OnlineTracing][Provider]")
 {
 #if DO_ENSURE
+	const TestUtils::FScopedIgnoreDebugger IgnoreDebugger;
 	FMisbehavingProvider Misbehaving(FMisbehavingProvider::EMode::ParentsOwnContext);
 	const Test::FScopedProviderInstall Install(Misbehaving);
 	REQUIRE(OnlineTracingTestScope.IsEnabled());

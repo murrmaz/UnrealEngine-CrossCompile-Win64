@@ -67,26 +67,26 @@ void FAnimNode_HandIKRetargeting::EvaluateSkeletalControl_AnyThread(FComponentSp
 
 	if (FAnimWeight::IsFullWeight(HandFKWeight))
 	{
-		const FCompactPoseBoneIndex RightHandFKBoneIndex = RightHandFK.GetCompactPoseIndex(BoneContainer);
-		const FCompactPoseBoneIndex RightHandIKBoneIndex = RightHandIK.GetCompactPoseIndex(BoneContainer);
+		const FCompactPoseBoneIndex RightHandFKBoneIndex = BoneContainer.GetCompactPoseIndexFromBoneReference(RightHandFK);
+		const FCompactPoseBoneIndex RightHandIKBoneIndex = BoneContainer.GetCompactPoseIndexFromBoneReference(RightHandIK);
 
 		FKLocation = Output.Pose.GetComponentSpaceTransform(RightHandFKBoneIndex).GetTranslation();
 		IKLocation = Output.Pose.GetComponentSpaceTransform(RightHandIKBoneIndex).GetTranslation();
 	}
 	else if (!FAnimWeight::IsRelevant(HandFKWeight))
 	{
-		const FCompactPoseBoneIndex LeftHandFKBoneIndex = LeftHandFK.GetCompactPoseIndex(BoneContainer);
-		const FCompactPoseBoneIndex LeftHandIKBoneIndex = LeftHandIK.GetCompactPoseIndex(BoneContainer);
+		const FCompactPoseBoneIndex LeftHandFKBoneIndex = BoneContainer.GetCompactPoseIndexFromBoneReference(LeftHandFK);
+		const FCompactPoseBoneIndex LeftHandIKBoneIndex = BoneContainer.GetCompactPoseIndexFromBoneReference(LeftHandIK);
 
 		FKLocation = Output.Pose.GetComponentSpaceTransform(LeftHandFKBoneIndex).GetTranslation();
 		IKLocation = Output.Pose.GetComponentSpaceTransform(LeftHandIKBoneIndex).GetTranslation();
 	}
 	else
 	{
-		const FCompactPoseBoneIndex RightHandFKBoneIndex = RightHandFK.GetCompactPoseIndex(BoneContainer);
-		const FCompactPoseBoneIndex RightHandIKBoneIndex = RightHandIK.GetCompactPoseIndex(BoneContainer);
-		const FCompactPoseBoneIndex LeftHandFKBoneIndex = LeftHandFK.GetCompactPoseIndex(BoneContainer);
-		const FCompactPoseBoneIndex LeftHandIKBoneIndex = LeftHandIK.GetCompactPoseIndex(BoneContainer);
+		const FCompactPoseBoneIndex RightHandFKBoneIndex = BoneContainer.GetCompactPoseIndexFromBoneReference(RightHandFK);
+		const FCompactPoseBoneIndex RightHandIKBoneIndex = BoneContainer.GetCompactPoseIndexFromBoneReference(RightHandIK);
+		const FCompactPoseBoneIndex LeftHandFKBoneIndex = BoneContainer.GetCompactPoseIndexFromBoneReference(LeftHandFK);
+		const FCompactPoseBoneIndex LeftHandIKBoneIndex = BoneContainer.GetCompactPoseIndexFromBoneReference(LeftHandIK);
 
 		const FVector RightHandFKLocation = Output.Pose.GetComponentSpaceTransform(RightHandFKBoneIndex).GetTranslation();
 		const FVector RightHandIKLocation = Output.Pose.GetComponentSpaceTransform(RightHandIKBoneIndex).GetTranslation();
@@ -106,9 +106,9 @@ void FAnimNode_HandIKRetargeting::EvaluateSkeletalControl_AnyThread(FComponentSp
 		// Move desired bones
 		for (const FBoneReference& BoneReference : IKBonesToMove)
 		{
-			if (BoneReference.IsValidToEvaluate(BoneContainer))
+			if (BoneContainer.ContainsBoneReference(BoneReference))
 			{
-				const FCompactPoseBoneIndex BoneIndex = BoneReference.GetCompactPoseIndex(BoneContainer);
+				const FCompactPoseBoneIndex BoneIndex = BoneContainer.GetCompactPoseIndexFromBoneReference(BoneReference);
 				FTransform BoneTransform = Output.Pose.GetComponentSpaceTransform(BoneIndex);
 				BoneTransform.AddToTranslation(IK_To_FK_Translation);
 
@@ -129,15 +129,15 @@ void FAnimNode_HandIKRetargeting::EvaluateSkeletalControl_AnyThread(FComponentSp
 
 bool FAnimNode_HandIKRetargeting::IsValidToEvaluate(const USkeleton* Skeleton, const FBoneContainer& RequiredBones)
 {
-	if (RightHandFK.IsValidToEvaluate(RequiredBones)
-		&& LeftHandFK.IsValidToEvaluate(RequiredBones)
-		&& RightHandIK.IsValidToEvaluate(RequiredBones)
-		&& LeftHandIK.IsValidToEvaluate(RequiredBones))
+	if (RequiredBones.ContainsBoneReference(RightHandFK)
+		&& RequiredBones.ContainsBoneReference(LeftHandFK)
+		&& RequiredBones.ContainsBoneReference(RightHandIK)
+		&& RequiredBones.ContainsBoneReference(LeftHandIK))
 	{
 		// we need at least one bone to move valid.
 		for (int32 BoneIndex = 0; BoneIndex < IKBonesToMove.Num(); BoneIndex++)
 		{
-			if (IKBonesToMove[BoneIndex].IsValidToEvaluate(RequiredBones))
+			if (RequiredBones.ContainsBoneReference(IKBonesToMove[BoneIndex]))
 			{
 				return true;
 			}
@@ -150,14 +150,14 @@ bool FAnimNode_HandIKRetargeting::IsValidToEvaluate(const USkeleton* Skeleton, c
 void FAnimNode_HandIKRetargeting::InitializeBoneReferences(const FBoneContainer& RequiredBones)
 {
 	DECLARE_SCOPE_HIERARCHICAL_COUNTER_ANIMNODE(InitializeBoneReferences)
-	RightHandFK.Initialize(RequiredBones);
-	LeftHandFK.Initialize(RequiredBones);
-	RightHandIK.Initialize(RequiredBones);
-	LeftHandIK.Initialize(RequiredBones);
+	RequiredBones.InitializeBoneReference(RightHandFK);
+	RequiredBones.InitializeBoneReference(LeftHandFK);
+	RequiredBones.InitializeBoneReference(RightHandIK);
+	RequiredBones.InitializeBoneReference(LeftHandIK);
 
 	for (int32 BoneIndex = 0; BoneIndex < IKBonesToMove.Num(); BoneIndex++)
 	{
-		IKBonesToMove[BoneIndex].Initialize(RequiredBones);
+		RequiredBones.InitializeBoneReference(IKBonesToMove[BoneIndex]);
 	}
 }
 

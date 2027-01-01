@@ -13,6 +13,7 @@
 #include "Animation/Skeleton.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Misc/MessageDialog.h"
 #include "UObject/SavePackage.h"
@@ -267,7 +268,7 @@ namespace UE::MLDeformer::TrainingDataProcessor
 		UMLDeformerModel* Model = Cast<UMLDeformerModel>(StrongSettings->GetOuter());
 		if (Model)
 		{
-			Skeleton = Model->GetSkeletalMesh() ? Model->GetSkeletalMesh()->GetSkeleton() : nullptr;
+			Skeleton = Model->GetSkeletalMesh() ? Model->GetSkeletalMesh()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr;
 		}
 
 		// We need a skeleton.

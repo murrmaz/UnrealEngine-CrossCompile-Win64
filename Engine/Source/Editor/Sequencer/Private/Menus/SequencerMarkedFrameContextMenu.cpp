@@ -34,6 +34,7 @@
 #include "SequencerTimeSliderController.h"
 #include "SequencerToolMenuContext.h"
 #include "SequencerUtilities.h"
+#include "SkeletalMeshEngineData.h"
 #include "ToolMenus.h"
 #include "UObject/StructOnScope.h"
 #include "Widgets/Input/SButton.h"
@@ -463,7 +464,7 @@ static TArray<FSelectedSkeletonMarkRangeActionContext> GetSelectedSkeletonMarkRa
 
 		USkeletalMeshComponent* const SkeletalMeshComponent = ToolsProvider->AcquireSkeletalMeshFromObjectGuid(ObjectBinding, InSequencer);
 		USkeletalMesh* const SkeletalMeshAsset = SkeletalMeshComponent ? SkeletalMeshComponent->GetSkeletalMeshAsset() : nullptr;
-		USkeleton* const Skeleton = SkeletalMeshAsset ? SkeletalMeshAsset->GetSkeleton() : nullptr;
+		USkeleton* const Skeleton = SkeletalMeshAsset ? SkeletalMeshAsset->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr;
 		if (!SkeletalMeshComponent || !Skeleton)
 		{
 			continue;

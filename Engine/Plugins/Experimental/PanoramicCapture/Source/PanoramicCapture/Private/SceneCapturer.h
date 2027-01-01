@@ -222,6 +222,8 @@ private:
     const float ForcedInitialYaw;
     const FString OutputDir;
 	bool ErrorFound;
+	// Limits the failed strip warning to one per capture.
+	bool bStripReadFailureReported = false;
 	// UseCameraRotation will be used for gathering selected rotational axis of user's camera.
 	const int32 UseCameraRotation;
 

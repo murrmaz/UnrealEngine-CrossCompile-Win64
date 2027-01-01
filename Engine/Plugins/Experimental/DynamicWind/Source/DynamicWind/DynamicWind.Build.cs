@@ -59,7 +59,6 @@ namespace UnrealBuildTool.Rules
 						"TargetPlatform",
 						"ImageCore",
 						"MeshBuilder",
-						"MeshBuilderCommon",
 						"MeshDescription",
 						"MeshUtilities",
 						"MeshUtilitiesCommon",

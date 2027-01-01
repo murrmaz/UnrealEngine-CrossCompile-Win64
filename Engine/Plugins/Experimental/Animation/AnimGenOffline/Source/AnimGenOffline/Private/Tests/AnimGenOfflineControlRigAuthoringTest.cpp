@@ -70,6 +70,7 @@
 #include "Editor.h"
 #include "Editor/TransBuffer.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "ReferenceSkeleton.h"
 #include "Units/Execution/RigUnit_BeginExecution.h"
 #include "Units/Execution/RigUnit_InverseExecution.h"
@@ -4680,7 +4681,7 @@ namespace UE::AnimGenOffline
 		{
 			return false;
 		}
-		Mesh->SetSkeleton(NewObject<USkeleton>(Package, "SelectionSkeleton"));
+		Mesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(NewObject<USkeleton>(Package, "SelectionSkeleton"));
 		Mesh->SetFlags(RF_Public);
 		FAssetRegistryModule::AssetCreated(Mesh);
 		ON_SCOPE_EXIT

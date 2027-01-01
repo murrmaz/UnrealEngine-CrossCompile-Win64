@@ -32,6 +32,7 @@
 #include "AsyncFunctionResult/AsyncFunctionResultVoid.h"
 #include "ToolsetRegistry/ToolsetLibrary.h"
 #include "UObject/StrongObjectPtr.h"
+#include "UObject/UObjectIterator.h"
 
 #include <exception>
 

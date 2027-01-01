@@ -4,7 +4,11 @@
 #pragma once
 
 #include "AnimDetailsSequencerProxyItem.h"
+#include "Containers/ArrayView.h"
+#include "Misc/FrameNumber.h"
+#include "Misc/FrameTime.h"
 #include "Rigs/RigHierarchyCache.h"
+#include "Rigs/RigHierarchyDefines.h"
 #include "Misc/Optional.h"
 #include "Units/Execution/RigUnit_DynamicHierarchy.h"
 
@@ -15,6 +19,7 @@ class FTrackInstancePropertyBindings;
 class IDetailLayoutBuilder;
 class IPropertyHandle;
 class UControlRig;
+class UMovieSceneControlRigParameterSection;
 class UMovieSceneTrack;
 enum class EPropertyKeyedStatus : uint8;
 
@@ -57,8 +62,11 @@ public:
 	/** Returns the sequencer binding, or nullptr if this proxy is not assigned to a seqeuncer object, const version */
 	const FAnimDetailsSequencerProxyItem& GetSequencerItem() const { return SequencerItem; }
 
-	/** Propagates the current proxy values to control rig or the bound sequencer object */
-	void PropagateValues();
+	/**
+	 * Propagates the current proxy values to control rig or the bound sequencer object.
+	 * A control selected at frames is keyed at those frames instead, on the channels in ChannelsToKey.
+	 */
+	void PropagateValues(EControlRigContextChannelToKey ChannelsToKey = EControlRigContextChannelToKey::AllTransform);
 
 	/** Returns the display name for this proxy as text */
 	FText GetDisplayNameText(const EElementNameDisplayMode ElementNameDisplayMode = EElementNameDisplayMode::Auto) const;
@@ -167,6 +175,15 @@ protected:
 	/** Sets the sequencer binding value from the current proxy value */
 	virtual void SetSequencerBindingValueFromCurrent(const FRigControlModifiedContext & Context) {}
 
+	/** Returns the frames the control is selected at, empty when it is selected at the current time. */
+	TConstArrayView<FFrameNumber> GetControlSelectionFrames() const;
+
+	/** Finds the section the control keys to and the section time of its first selection frame; false when the control has no selection frames. */
+	bool FindSelectionFrameSection(UMovieSceneControlRigParameterSection*& OutSection, FFrameTime& OutSectionTime) const;
+
+	/** Returns the value of the control. The current value of a control selected at frames is read from its channels at the first frame. */
+	FRigControlValue GetControlValueToAdopt(UControlRig* ControlRig, FRigControlElement* ControlElement, ERigControlValueType ValueType) const;
+
 	/** The control rig that holds the control or nullptr if there is no control rig. */
 	TWeakObjectPtr<UControlRig> WeakControlRig;
 
@@ -177,6 +194,9 @@ protected:
 	FAnimDetailsSequencerProxyItem SequencerItem;
 
 private:
+	/** Keys the current proxy values on the control at each frame, on the channels in ChannelsToKey. */
+	void PropagateValuesAtFrames(TConstArrayView<FFrameNumber> Frames, EControlRigContextChannelToKey ChannelsToKey);
+
 	/** Adds a control rig interaction scope to the interaction scopes array */
 	void AddControlRigInteractionScope(EControlRigContextChannelToKey ChannelsToKey, EPropertyChangeType::Type ChangeType);
 

@@ -14,6 +14,7 @@
 #include "Framework/Notifications/NotificationManager.h"
 #include "RetargetEditor/IKRetargetAnimInstance.h"
 #include "RetargetEditor/IKRetargetEditorController.h"
+#include "SkeletalMeshEngineData.h"
 #include "UObject/AssetRegistryTagsContext.h"
 #include "UObject/SavePackage.h"
 #include "Widgets/Input/SComboBox.h"
@@ -583,7 +584,7 @@ void FIKRetargetPoseExporter::HandleExportPoseAsset()
 	UPoseAsset* NewPoseAsset = NewObject<UPoseAsset>(Package, UPoseAsset::StaticClass(), FName(AssetName), RF_Public | RF_Standalone);
 
 	// fill new pose asset with current pose
-	NewPoseAsset->SetSkeleton(const_cast<USkeleton*>(Mesh->GetSkeleton()));
+	NewPoseAsset->SetSkeleton(const_cast<USkeleton*>(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()));
 	NewPoseAsset->SetPreviewMesh(Mesh);
 	const FName NewPoseName = NewPoseAsset->AddPoseWithUniqueName(MeshComponent);
 

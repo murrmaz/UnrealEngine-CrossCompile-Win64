@@ -40,12 +40,6 @@ namespace UE::MaterialBuild
 	UE_API bool FixFeatureLevelNodesForSM6(TConstArrayView<TObjectPtr<UMaterialExpression>> InExpressions);
 
 	/**
-	 * Visits the expressions of Material and, through its function call expressions, of the material functions it uses. Stops
-	 * early when Predicate returns false, and then returns false.
-	 */
-	UE_API bool ForEachExpressionInMaterialAndFunctionCalls(const UMaterial& Material, TFunctionRef<bool(UMaterialExpression*)> Predicate);
-
-	/**
 	 * Whether the refraction input of EditorOnly is connected: an expression, or a constant other than the default of 1. Or,
 	 * when its material attributes input is connected, whether a Make Material Attributes node among the expressions that
 	 * ForEachExpression visits connects refraction. The visit can be over conservative: it does not check that the node is connected.

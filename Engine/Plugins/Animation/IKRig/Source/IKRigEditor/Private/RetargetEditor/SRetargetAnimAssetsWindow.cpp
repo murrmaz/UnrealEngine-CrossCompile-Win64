@@ -34,6 +34,7 @@
 #include "RigEditor/IKRigAutoCharacterizer.h"
 #include "RigEditor/IKRigController.h"
 #include "Settings/SkeletalMeshEditorSettings.h"
+#include "SkeletalMeshEngineData.h"
 #include "UObject/AssetRegistryTagsContext.h"
 #include "UObject/SavePackage.h"
 #include "Widgets/Input/SEditableTextBox.h"
@@ -885,7 +886,7 @@ bool SRetargetExporterAssetBrowser::OnShouldFilterAsset(const FAssetData& AssetD
 		return true;
 	}
 
-	const USkeleton* DesiredSkeleton = BatchRetargetSettings->SourceSkeletalMesh->GetSkeleton();
+	const USkeleton* DesiredSkeleton = BatchRetargetSettings->SourceSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	if (!DesiredSkeleton)
 	{
 		return true;

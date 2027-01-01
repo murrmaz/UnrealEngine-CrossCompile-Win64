@@ -85,7 +85,7 @@ void FAnimNode_TwoBoneIK::EvaluateSkeletalControl_AnyThread(FComponentSpacePoseC
 	// Get indices of the lower and upper limb bones and check validity.
 	bool bInvalidLimb = false;
 
-	FCompactPoseBoneIndex IKBoneCompactPoseIndex = IKBone.GetCompactPoseIndex(BoneContainer);
+	FCompactPoseBoneIndex IKBoneCompactPoseIndex = BoneContainer.GetCompactPoseIndexFromBoneReference(IKBone);
 
 	const bool bInBoneSpace = (EffectorLocationSpace == BCS_ParentBoneSpace) || (EffectorLocationSpace == BCS_BoneSpace);
 
@@ -199,7 +199,7 @@ void FAnimNode_TwoBoneIK::EvaluateSkeletalControl_AnyThread(FComponentSpacePoseC
 
 bool FAnimNode_TwoBoneIK::IsValidToEvaluate(const USkeleton* Skeleton, const FBoneContainer& RequiredBones) 
 {
-	if (!IKBone.IsValidToEvaluate(RequiredBones))
+	if (!RequiredBones.ContainsBoneReference(IKBone))
 	{
 		return false;
 	}
@@ -232,12 +232,12 @@ bool FAnimNode_TwoBoneIK::IsValidToEvaluate(const USkeleton* Skeleton, const FBo
 void FAnimNode_TwoBoneIK::InitializeBoneReferences(const FBoneContainer& RequiredBones) 
 {
 	DECLARE_SCOPE_HIERARCHICAL_COUNTER_ANIMNODE(InitializeBoneReferences)
-	IKBone.Initialize(RequiredBones);
+	RequiredBones.InitializeBoneReference(IKBone);
 
 	EffectorTarget.InitializeBoneReferences(RequiredBones);
 	JointTarget.InitializeBoneReferences(RequiredBones);
 
-	FCompactPoseBoneIndex IKBoneCompactPoseIndex = IKBone.GetCompactPoseIndex(RequiredBones);
+	FCompactPoseBoneIndex IKBoneCompactPoseIndex = RequiredBones.GetCompactPoseIndexFromBoneReference(IKBone);
 	CachedLowerLimbIndex = FCompactPoseBoneIndex(INDEX_NONE);
 	CachedUpperLimbIndex = FCompactPoseBoneIndex(INDEX_NONE);
 	if (IKBoneCompactPoseIndex != INDEX_NONE)

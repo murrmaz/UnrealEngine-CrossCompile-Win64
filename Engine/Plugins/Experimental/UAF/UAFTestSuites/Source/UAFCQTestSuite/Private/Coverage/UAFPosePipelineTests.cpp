@@ -17,6 +17,7 @@
 #include "RigVMModel/RigVMPin.h"
 #include "Serialization/MemoryWriter.h"
 #include "Serialization/ObjectAndNameAsStringProxyArchive.h"
+#include "SkeletalMeshEngineData.h"
 #include "UObject/UObjectGlobals.h"
 #include "UObject/WeakObjectPtrTemplates.h"
 
@@ -90,8 +91,9 @@ TEST_CLASS(FUAFPosePipelineTests, "Animation.UAF.Coverage.PosePipeline")
 	// CovID: G2-086 - Authored desc immutable at runtime; instances per character
 	TEST_METHOD(SharedSystem_TwoInstances_DriveIndependentAlphas)
 	{
-		UAnimSequence* ClipA = MakeConstantSequence(Mesh->GetSkeleton(), ProbeBone, FVector(0.0, 0.0, 0.0));
-		UAnimSequence* ClipB = MakeConstantSequence(Mesh->GetSkeleton(), ProbeBone, FVector(100.0, 0.0, 0.0));
+		FSkeletalMeshEngineData& EngineData = Mesh->GetPartial<FSkeletalMeshEngineData>();
+		UAnimSequence* ClipA = MakeConstantSequence(EngineData.GetSkeleton(), ProbeBone, FVector(0.0, 0.0, 0.0));
+		UAnimSequence* ClipB = MakeConstantSequence(EngineData.GetSkeleton(), ProbeBone, FVector(100.0, 0.0, 0.0));
 
 		UUAFSystem* System = nullptr;
 		bool bVarsOk = false;
@@ -195,8 +197,9 @@ TEST_CLASS(FUAFPosePipelineTests, "Animation.UAF.Coverage.PosePipeline")
 	// CovID: G2-097 - Force GC between updates (every 10 frames)
 	TEST_METHOD(GarbageCollectionBetweenUpdates_KeepsPoseValid)
 	{
-		UAnimSequence* ClipA = MakeTimeProbeSequence(Mesh->GetSkeleton(), ProbeBone, 1.0f, 100.0f, true);
-		UAnimSequence* ClipB = MakeConstantSequence(Mesh->GetSkeleton(), ProbeBone, FVector(0.0, 0.0, 0.0));
+		FSkeletalMeshEngineData& EngineData = Mesh->GetPartial<FSkeletalMeshEngineData>();
+		UAnimSequence* ClipA = MakeTimeProbeSequence(EngineData.GetSkeleton(), ProbeBone, 1.0f, 100.0f, true);
+		UAnimSequence* ClipB = MakeConstantSequence(EngineData.GetSkeleton(), ProbeBone, FVector(0.0, 0.0, 0.0));
 		// Only the Systems may keep the clips alive, or the survival check below proves nothing.
 		ForgetTestObject(ClipA);
 		ForgetTestObject(ClipB);
@@ -270,7 +273,7 @@ TEST_CLASS(FUAFPosePipelineTests, "Animation.UAF.Coverage.PosePipeline")
 	TEST_METHOD(OutputPose_CarriesBonesCurvesAndRootMotion)
 	{
 		const FName Curve(TEXT("CovCurve"));
-		UAnimSequence* Clip = MakeKeyedSequence(Mesh->GetSkeleton(), 30, 30,
+		UAnimSequence* Clip = MakeKeyedSequence(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), 30, 30,
 			{
 				FBoneKeySpec{ TEXT("root"), [](float A) { return FVector(130.0 * A, 0.0, 0.0); }, nullptr },
 				FBoneKeySpec{ ProbeBone, [](float A) { return FVector(0.0, 0.0, 50.0 + 10.0 * A); }, nullptr }

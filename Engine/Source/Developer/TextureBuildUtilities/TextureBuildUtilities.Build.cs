@@ -10,11 +10,8 @@ public class TextureBuildUtilities : ModuleRules
 		// TextureBuildUtilities can be used in TBW so cannot depend on Engine
 
 		// Include only , no link :
-		PrivateIncludePathModuleNames.AddRange(new string[]
-		{
-			"TextureCompressor",
-			"Engine"
-		});
+		PublicIncludePathModuleNames.Add("RenderAssets"); // Engine/TextureDefines.h (TextureBuildUtilities.h)
+		PrivateIncludePathModuleNames.Add("TextureCompressor");
 
 		PrivateDependencyModuleNames.AddRange(
 			new string[] {

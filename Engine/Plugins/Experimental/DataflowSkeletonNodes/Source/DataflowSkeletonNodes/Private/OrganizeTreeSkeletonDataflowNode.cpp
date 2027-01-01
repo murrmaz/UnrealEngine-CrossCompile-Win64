@@ -8,6 +8,7 @@
 #include "ReferenceSkeleton.h"
 #include "Rendering/SkeletalMeshLODModel.h"
 #include "Rendering/SkeletalMeshModel.h"
+#include "SkeletalMeshEngineData.h"
 #include "SkeletonDataflowUtils.h"
 #include "UObject/Package.h"
 
@@ -158,7 +159,7 @@ void FOrganizeTreeSkeletonDataflowNode::Evaluate(UE::Dataflow::FContext& Context
 	FReferenceSkeleton NewRef;
 	{
 		// Pass the source skeleton so the modifier puts the mesh's virtual bones back.
-		FReferenceSkeletonModifier Mod(NewRef, In->GetSkeleton());
+		FReferenceSkeletonModifier Mod(NewRef, In->GetPartial<FSkeletalMeshEngineData>().GetSkeleton());
 		for (int32 NewIdx = 0; NewIdx < NewToOld.Num(); ++NewIdx)
 		{
 			const int32 OldIdx       = NewToOld[NewIdx];

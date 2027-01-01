@@ -11,6 +11,7 @@
 #include "Misc/Guid.h"
 #include "Misc/ScopeExit.h"
 #include "ScopedTransaction.h"
+#include "SkeletalMeshEngineData.h"
 #include "UObject/Package.h"
 #include "UObject/StrongObjectPtr.h"
 
@@ -78,7 +79,7 @@ namespace UE::IKRigEditor::Tests
 				Modifier.Add(FMeshBoneInfo(TEXT("RightThigh"), TEXT("RightThigh"), 1), FTransform(FVector(-10.0, 0.0, -5.0)));
 				Modifier.Add(FMeshBoneInfo(TEXT("RightFoot"), TEXT("RightFoot"), 6), FTransform(FVector(0.0, 0.0, -95.0)));
 			}
-			Mesh->SetSkeleton(Skeleton.Get());
+			Mesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton.Get());
 			Skeleton->MergeAllBonesToBoneTree(Mesh.Get(), false);
 
 			IKRig.Reset(NewObject<UIKRigDefinition>(GetTransientPackage(), NAME_None, RF_Transient));
@@ -652,7 +653,7 @@ bool FIKRigControllerValidateTest::RunTest(const FString& Parameters)
 		Modifier.Add(FMeshBoneInfo(TEXT("Root"), TEXT("Root"), INDEX_NONE), FTransform::Identity);
 		Modifier.Add(FMeshBoneInfo(TEXT("Pelvis"), TEXT("Pelvis"), 0), FTransform(FVector(0.0, 0.0, 100.0)));
 	}
-	BareMesh->SetSkeleton(BareSkeleton.Get());
+	BareMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(BareSkeleton.Get());
 	BareSkeleton->MergeAllBonesToBoneTree(BareMesh.Get(), false);
 
 	Raised = CaptureScriptErrors([&]() { Report = Controller->ValidateIKRig(BareMesh.Get()); });
@@ -989,7 +990,7 @@ bool FIKRigControllerInvalidInputRaisesTest::RunTest(const FString& Parameters)
 		FReferenceSkeletonModifier Modifier(RootOnlyMesh->GetRefSkeleton(), RootOnlySkeleton.Get());
 		Modifier.Add(FMeshBoneInfo(TEXT("Root"), TEXT("Root"), INDEX_NONE), FTransform::Identity);
 	}
-	RootOnlyMesh->SetSkeleton(RootOnlySkeleton.Get());
+	RootOnlyMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(RootOnlySkeleton.Get());
 	RootOnlySkeleton->MergeAllBonesToBoneTree(RootOnlyMesh.Get(), false);
 	USkeletalMesh* IncompatibleMesh = RootOnlyMesh.Get();
 

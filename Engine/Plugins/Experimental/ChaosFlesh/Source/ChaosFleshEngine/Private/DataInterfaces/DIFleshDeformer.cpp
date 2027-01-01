@@ -14,7 +14,6 @@
 #include "ShaderParameterMetadataBuilder.h"
 #include "RenderGraphBuilder.h"
 #include "Rendering/SkeletalMeshLODRenderData.h"
-#include "Rendering/SkeletalMeshModel.h"
 #include "Rendering/SkeletalMeshRenderData.h"
 #include "ShaderCompilerCore.h"
 #include "SkeletalMeshDeformerHelpers.h"

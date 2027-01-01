@@ -12,8 +12,6 @@
 #include "Materials/Material.h"
 #include "Materials/MaterialBuildData.h"
 #include "Materials/MaterialEngineData.h"
-#include "Materials/MaterialExpressionMaterialCacheFieldParameter.h"
-#include "Materials/MaterialExpressionSubstrateEngineTypes.h"
 #include "Materials/MaterialFunction.h"
 #include "Materials/MaterialInstance.h"
 #include "Materials/MaterialInstanceEngineData.h"
@@ -34,6 +32,7 @@
 #include "Materials/MaterialExpressionCustomOutput.h"
 #include "Materials/MaterialExpressionDoubleVectorParameter.h"
 #include "Materials/MaterialExpressionFontSampleParameter.h"
+#include "Materials/MaterialExpressionMaterialCacheFieldParameter.h"
 #include "Materials/MaterialExpressionMaterialFunctionCall.h"
 #include "Materials/MaterialExpressionRuntimeVirtualTextureSampleParameter.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
@@ -49,6 +48,7 @@
 #include "Materials/MaterialExpressionTextureSampleParameter.h"
 #include "Materials/MaterialExpressionThinTranslucentMaterialOutput.h"
 #include "Materials/MaterialExpressionVectorParameter.h"
+#include "Materials/MaterialFunctionInterfaceEditorFunctions.h"
 #include "Materials/MaterialInterfaceEditorOnlyData.h"
 #endif
 
@@ -198,7 +198,7 @@ static void ConvertSlabExpressionGlintDensity(UMaterial* InMaterial)
 				UMaterialFunction* ConversionMF = LoadObject<UMaterialFunction>(nullptr, TEXT("/Engine/Functions/Substrate/SMF_GlintConversion.SMF_GlintConversion"));
 				if (ConversionMF)
 				{
-					ConversionMF->UpdateFromFunctionResource();
+					ConversionMF->GetPartial<FMaterialFunctionInterfaceEditorFunctions>().UpdateFromFunctionResource();
 					ConversionMF->PostEditChange();
 					ConversionMF->ConditionalPostLoad();
 
@@ -238,7 +238,7 @@ bool FMaterialBuildEngineFixups::IsMaterialAlreadyConvertedToSubstrate(const UMa
 {
 	return
 		InEditorOnly->FrontMaterial.IsConnected() ||
-		InMaterial->GetPartial<FMaterialBuildEngineData>().HasAnyExpressionsInMaterialAndFunctionsOfType<UMaterialExpressionSubstrateBSDF>();
+		InMaterial->GetPartial<FMaterialBuildData>().HasAnyExpressionsInMaterialAndFunctionsOfType<UMaterialExpressionSubstrateBSDF>();
 }
 
 bool FMaterialBuildEngineFixups::ShouldAllowSubstrateReset(const UMaterialEditorOnlyData* EditorOnly)
@@ -511,7 +511,7 @@ bool FMaterialBuildEngineFixups::ConvertToSubstrate(UMaterial& Material, bool bA
 		{
 			bCustomNodesGathered = true;
 			TArray<class UMaterialExpressionCustomOutput*> CustomOutputExpressions;
-			Material.GetPartial<FMaterialBuildEngineData>().GetAllCustomOutputExpressions(CustomOutputExpressions);
+			Material.GetPartial<FMaterialBuildData>().GetAllCustomOutputExpressions(CustomOutputExpressions);
 			for (UMaterialExpressionCustomOutput* Expression : CustomOutputExpressions)
 			{
 				// Gather custom output for thin translucency
@@ -566,14 +566,14 @@ bool FMaterialBuildEngineFixups::ConvertToSubstrate(UMaterial& Material, bool bA
 		UMaterialExpressionSubstrateShadingModels* ConvertNode = nullptr;
 		// Connect all the legacy pin into the conversion node
 		{
-			const bool bHasAnySubstrateNodes = Material.GetPartial<FMaterialBuildEngineData>().HasAnyExpressionsInMaterialAndFunctionsOfType<UMaterialExpressionSubstrateBSDF>();
+			const bool bHasAnySubstrateNodes = Material.GetPartial<FMaterialBuildData>().HasAnyExpressionsInMaterialAndFunctionsOfType<UMaterialExpressionSubstrateBSDF>();
 			if (Material.bUseMaterialAttributes && EditorOnly->MaterialAttributes.Expression && !EditorOnly->FrontMaterial.IsConnected() && !EditorOnly->MaterialAttributes.Expression->IsResultSubstrateMaterial(EditorOnly->MaterialAttributes.OutputIndex, {}) && !bHasAnySubstrateNodes) // M_Rifle cause issues there
 			{
 				UMaterialExpressionSubstrateConvertMaterialAttributes* ConvertAttributeNode = NewObject<UMaterialExpressionSubstrateConvertMaterialAttributes>(&Material);
 				EditorOnly->ExpressionCollection.AddExpression(ConvertAttributeNode);
 				ConvertAttributeNode->Material = &Material;
 				SetPosXAndMoveReferenceToTheRight(ConvertAttributeNode);
-				ConvertAttributeNode->SubsurfaceProfile = bRequireNoSubsurfaceProfile ? nullptr : Material.GetPartial<FMaterialInterfaceEngineData>().SubsurfaceProfile;
+				ConvertAttributeNode->SubsurfaceProfile = bRequireNoSubsurfaceProfile ? nullptr : Material.SubsurfaceProfile;
 
 				// * Copy the material attribute connection to the conversion node.
 				// * Leave the material attribute existing connection plugged to the root node, 
@@ -664,7 +664,7 @@ bool FMaterialBuildEngineFixups::ConvertToSubstrate(UMaterial& Material, bool bA
 				UMaterialFunction* DefaultMF = LoadObject<UMaterialFunction>(nullptr, TEXT("/Engine/Functions/Substrate/SMF_UE4Legacy.SMF_UE4Legacy")); 
 				if (DefaultMF)
 				{
-					DefaultMF->UpdateFromFunctionResource();
+					DefaultMF->GetPartial<FMaterialFunctionInterfaceEditorFunctions>().UpdateFromFunctionResource();
 					DefaultMF->PostEditChange();
 					DefaultMF->ConditionalPostLoad();
 
@@ -711,7 +711,7 @@ bool FMaterialBuildEngineFixups::ConvertToSubstrate(UMaterial& Material, bool bA
 					EditorOnly->ExpressionCollection.AddExpression(ConvertNode); // Add the SetAttributesNode to ensure the MaterialAttribute input are correctly tracked & cached
 					ConvertNode->Material = &Material;
 					SetPosXAndMoveReferenceToTheRight(ConvertNode);
-					ConvertNode->SubsurfaceProfile = bRequireNoSubsurfaceProfile ? nullptr : Material.GetPartial<FMaterialInterfaceEngineData>().SubsurfaceProfile;
+					ConvertNode->SubsurfaceProfile = bRequireNoSubsurfaceProfile ? nullptr : Material.SubsurfaceProfile;
 					ColorMatInputConnectionTo(EditorOnly->BaseColor,			ConvertNode->BaseColor,			MP_BaseColor);
 					ScalarMatInputConnectionTo(EditorOnly->Metallic,			ConvertNode->Metallic,			MP_Metallic);
 					ScalarMatInputConnectionTo(EditorOnly->Specular,			ConvertNode->Specular,			MP_Specular);
@@ -1349,30 +1349,29 @@ void FMaterialBuildEngineFixups::RebuildShadingModelField(UMaterial& Owner)
 			Owner.ShadingModels.AddShadingModel(Owner.ShadingModel);
 		}
 
-		FMaterialInterfaceEngineData& EngineData = Owner.GetPartial<FMaterialInterfaceEngineData>();
-
 		// Now, reset the subsurface profile (in case it has been removed from any slab before) and set it only if needed.
-		EngineData.SubsurfaceProfile = nullptr;
+		Owner.SubsurfaceProfile = nullptr;
 		if ((SubstrateMaterialInfo.HasShadingModel(SSM_Eye) || SubstrateMaterialInfo.HasShadingModel(SSM_SubsurfaceProfile)) && SubstrateMaterialInfo.CountSubsurfaceProfiles() > 0)
 		{
-			EngineData.SubsurfaceProfile = SubstrateMaterialInfo.GetSubsurfaceProfile(0);
+			Owner.SubsurfaceProfile = SubstrateMaterialInfo.GetSubsurfaceProfile(0);
 		}
 
 		// Set subsurface profiles if any
-		EngineData.SubsurfaceProfiles.SetNum(SubstrateMaterialInfo.CountSubsurfaceProfiles());
+		Owner.SubsurfaceProfiles.SetNum(SubstrateMaterialInfo.CountSubsurfaceProfiles());
 		for (int32 It = 0, Count = SubstrateMaterialInfo.CountSubsurfaceProfiles(); It < Count; ++It)
 		{
-			EngineData.SubsurfaceProfiles[It] = SubstrateMaterialInfo.GetSubsurfaceProfile(It);
+			Owner.SubsurfaceProfiles[It] = SubstrateMaterialInfo.GetSubsurfaceProfile(It);
 		}
 
 		// Set specular profile if any
-		EngineData.SpecularProfiles.SetNum(SubstrateMaterialInfo.CountSpecularProfiles());
+		Owner.SpecularProfiles.SetNum(SubstrateMaterialInfo.CountSpecularProfiles());
 		for (int32 It = 0, Count = SubstrateMaterialInfo.CountSpecularProfiles(); It < Count; ++It)
 		{
-			EngineData.SpecularProfiles[It] = SubstrateMaterialInfo.GetSpecularProfile(It);
+			Owner.SpecularProfiles[It] = SubstrateMaterialInfo.GetSpecularProfile(It);
 		}
 
 		// Set Toon profile if any
+		FMaterialInterfaceEngineData& EngineData = Owner.GetPartial<FMaterialInterfaceEngineData>();
 		EngineData.ToonProfiles.SetNum(SubstrateMaterialInfo.CountToonProfiles());
 		for (int32 It = 0, Count = SubstrateMaterialInfo.CountToonProfiles(); It < Count; ++It)
 		{
@@ -1619,7 +1618,7 @@ bool FMaterialBuildEngineFixups::CanEditChange(const UMaterial& Material, const 
 				|| (bSubstrateEnabled && (Material.MaterialDomain != MD_DeferredDecal && IsTranslucentBlendMode(Material.BlendMode)));
 		}
 
-		if (PropertyName == GET_MEMBER_NAME_STRING_CHECKED(FMaterialInterfaceEngineData, SubsurfaceProfile))
+		if (PropertyName == GET_MEMBER_NAME_STRING_CHECKED(UMaterial, SubsurfaceProfile))
 		{
 			return Material.MaterialDomain == MD_Surface && UseSubsurfaceProfile(Material.GetShadingModels()) && IsOpaqueOrMaskedBlendMode(Material.BlendMode);
 		}
@@ -1659,7 +1658,7 @@ bool FMaterialBuildEngineFixups::IsRefractionPinPluggedIn(UMaterial& Material, c
 	// The refraction input and the Make Material Attributes nodes, which MaterialBuild checks, through every function and layer.
 	if (UE::MaterialBuild::IsRefractionPinPluggedIn(*EditorOnly, [&Material](TFunctionRef<bool(UMaterialExpression*)> Predicate)
 		{
-			Material.GetPartial<FMaterialBuildEngineData>().ForEachExpressionInMaterialAndFunctions(Predicate);
+			Material.GetPartial<FMaterialBuildData>().ForEachExpressionInMaterialAndFunctions(Predicate);
 		}))
 	{
 		return true;

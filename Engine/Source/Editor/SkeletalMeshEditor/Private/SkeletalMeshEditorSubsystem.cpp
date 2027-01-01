@@ -29,7 +29,9 @@
 #include "ScopedTransaction.h"
 #include "EditorScriptingHelpers.h"
 #include "SkeletalMeshClothingSystemUtilities.h"
+#include "SkeletalMeshEngineData.h"
 #include "SkeletalMeshTypes.h"
+#include "SkinnedMeshComponentScopes.h"
 #include "Subsystems/AssetEditorSubsystem.h"
 #include "Subsystems/ImportSubsystem.h"
 
@@ -615,7 +617,9 @@ bool USkeletalMeshEditorSubsystem::RenameSocket(USkeletalMesh* SkeletalMesh, FNa
 		return false;
 	}
 
-	if (SkeletalMesh->GetSkeleton() == nullptr)
+	FSkeletalMeshEngineData& MeshData = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
+
+	if (MeshData.GetSkeleton() == nullptr)
 	{
 		UE_LOGF(LogSkeletalMeshEditorSubsystem, Error, "RenameSocket: The SkeletalMesh's Skeleton is null.");
 		return false;
@@ -632,14 +636,14 @@ bool USkeletalMeshEditorSubsystem::RenameSocket(USkeletalMesh* SkeletalMesh, FNa
 		return false;
 	}
 
-	USkeletalMeshSocket* MeshSocket = SkeletalMesh->FindSocket(OldName);
+	USkeletalMeshSocket* MeshSocket = MeshData.FindSocket(OldName);
 	if (MeshSocket == nullptr)
 	{
 		UE_LOGF(LogSkeletalMeshEditorSubsystem, Error, "RenameSocket: The socket named '%ls' does not exist on the SkeletalMesh.", *OldName.ToString());
 		return false;
 	}
 
-	USkeletalMeshSocket* SkeletonSocket = SkeletalMesh->GetSkeleton()->FindSocket(OldName);
+	USkeletalMeshSocket* SkeletonSocket = MeshData.GetSkeleton()->FindSocket(OldName);
 	// If they're one and the same socket, it's because the USkeletalMesh::FindSocket falls back on searching the skeleton if it can't find the
 	// socket on the mesh itself. 
 	if (SkeletonSocket == MeshSocket)
@@ -659,7 +663,7 @@ bool USkeletalMeshEditorSubsystem::RenameSocket(USkeletalMesh* SkeletalMesh, FNa
 		SkeletonSocket->SocketName = NewName;
 	}
 
-	FPreviewAssetAttachContainer& PreviewAssetAttachContainer = SkeletalMesh->GetPreviewAttachedAssetContainer();
+	FPreviewAssetAttachContainer& PreviewAssetAttachContainer = MeshData.GetPreviewAttachedAssetContainer();
 	bool bMeshModified = false;
 	for (int AttachedObjectIndex = 0; AttachedObjectIndex < PreviewAssetAttachContainer.Num(); ++AttachedObjectIndex)
 	{
@@ -678,15 +682,15 @@ bool USkeletalMeshEditorSubsystem::RenameSocket(USkeletalMesh* SkeletalMesh, FNa
 	}
 
 	bool bSkeletonModified = false;
-	for (int AttachedObjectIndex = 0; AttachedObjectIndex < SkeletalMesh->GetSkeleton()->PreviewAttachedAssetContainer.Num(); ++AttachedObjectIndex)
+	for (int AttachedObjectIndex = 0; AttachedObjectIndex < MeshData.GetSkeleton()->PreviewAttachedAssetContainer.Num(); ++AttachedObjectIndex)
 	{
-		FPreviewAttachedObjectPair& Pair = SkeletalMesh->GetSkeleton()->PreviewAttachedAssetContainer[AttachedObjectIndex];
+		FPreviewAttachedObjectPair& Pair = MeshData.GetSkeleton()->PreviewAttachedAssetContainer[AttachedObjectIndex];
 		if (Pair.AttachedTo == OldName)
 		{
 			// Only modify the skeleton if we actually intend to change something.
 			if (!bSkeletonModified)
 			{
-				SkeletalMesh->GetSkeleton()->Modify();
+				MeshData.GetSkeleton()->Modify();
 				bSkeletonModified = true;
 			}
 			Pair.AttachedTo = NewName;
@@ -704,7 +708,9 @@ bool USkeletalMeshEditorSubsystem::RemoveSocket(USkeletalMesh* SkeletalMesh, FNa
 		return false;
 	}
 
-	if (SkeletalMesh->GetSkeleton() == nullptr)
+	FSkeletalMeshEngineData& MeshData = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
+
+	if (MeshData.GetSkeleton() == nullptr)
 	{
 		UE_LOGF(LogSkeletalMeshEditorSubsystem, Error, "RemoveSocket: The SkeletalMesh's Skeleton is null.");
 		return false;
@@ -716,14 +722,14 @@ bool USkeletalMeshEditorSubsystem::RemoveSocket(USkeletalMesh* SkeletalMesh, FNa
 		return false;
 	}
 
-	USkeletalMeshSocket* FoundSocket = SkeletalMesh->FindSocket(SocketName);
+	USkeletalMeshSocket* FoundSocket = MeshData.FindSocket(SocketName);
 	if (FoundSocket == nullptr)
 	{
 		UE_LOGF(LogSkeletalMeshEditorSubsystem, Error, "RemoveSocket: The socket named '%ls' does not exist on the SkeletalMesh.", *SocketName.ToString());
 		return false;
 	}
 
-	USkeletalMeshSocket* SkeletonSocket = SkeletalMesh->GetSkeleton()->FindSocket(SocketName);
+	USkeletalMeshSocket* SkeletonSocket = MeshData.GetSkeleton()->FindSocket(SocketName);
 	// If they're the same pointer, FindSocket fell back to the skeleton — there is no mesh-specific socket.
 	if (SkeletonSocket == FoundSocket)
 	{
@@ -732,7 +738,7 @@ bool USkeletalMeshEditorSubsystem::RemoveSocket(USkeletalMesh* SkeletalMesh, FNa
 
 	FScopedTransaction Transaction(LOCTEXT("RemoveSocket", "Remove Socket"));
 
-	TArray<TObjectPtr<USkeletalMeshSocket>>& MeshSocketList = SkeletalMesh->GetMeshOnlySocketList();
+	TArray<TObjectPtr<USkeletalMeshSocket>>& MeshSocketList = MeshData.GetMeshOnlySocketList();
 	if (MeshSocketList.Contains(FoundSocket))
 	{
 		FoundSocket->SetFlags(RF_Transactional);
@@ -745,21 +751,21 @@ bool USkeletalMeshEditorSubsystem::RemoveSocket(USkeletalMesh* SkeletalMesh, FNa
 		// Socket exists only on the skeleton (FindSocket fell through to it).
 		FoundSocket->SetFlags(RF_Transactional);
 		FoundSocket->Modify();
-		SkeletalMesh->GetSkeleton()->Modify();
-		SkeletalMesh->GetSkeleton()->Sockets.Remove(FoundSocket);
+		MeshData.GetSkeleton()->Modify();
+		MeshData.GetSkeleton()->Sockets.Remove(FoundSocket);
 	}
 
 	if (SkeletonSocket != nullptr)
 	{
 		SkeletonSocket->SetFlags(RF_Transactional);
 		SkeletonSocket->Modify();
-		SkeletalMesh->GetSkeleton()->Modify();
-		SkeletalMesh->GetSkeleton()->Sockets.Remove(SkeletonSocket);
+		MeshData.GetSkeleton()->Modify();
+		MeshData.GetSkeleton()->Sockets.Remove(SkeletonSocket);
 	}
 
 	// Clean up any preview-attached assets referencing the removed socket on the mesh.
 	bool bMeshModified = false;
-	FPreviewAssetAttachContainer& MeshPreviewContainer = SkeletalMesh->GetPreviewAttachedAssetContainer();
+	FPreviewAssetAttachContainer& MeshPreviewContainer = MeshData.GetPreviewAttachedAssetContainer();
 	for (int32 Index = MeshPreviewContainer.Num() - 1; Index >= 0; --Index)
 	{
 		if (MeshPreviewContainer[Index].AttachedTo == SocketName)
@@ -775,14 +781,14 @@ bool USkeletalMeshEditorSubsystem::RemoveSocket(USkeletalMesh* SkeletalMesh, FNa
 
 	// Clean up any preview-attached assets referencing the removed socket on the skeleton.
 	bool bSkeletonModified = false;
-	FPreviewAssetAttachContainer& SkeletonPreviewContainer = SkeletalMesh->GetSkeleton()->PreviewAttachedAssetContainer;
+	FPreviewAssetAttachContainer& SkeletonPreviewContainer = MeshData.GetSkeleton()->PreviewAttachedAssetContainer;
 	for (int32 Index = SkeletonPreviewContainer.Num() - 1; Index >= 0; --Index)
 	{
 		if (SkeletonPreviewContainer[Index].AttachedTo == SocketName)
 		{
 			if (!bSkeletonModified)
 			{
-				SkeletalMesh->GetSkeleton()->Modify();
+				MeshData.GetSkeleton()->Modify();
 				bSkeletonModified = true;
 			}
 			SkeletonPreviewContainer.RemoveAtSwap(Index);
@@ -1217,7 +1223,7 @@ bool USkeletalMeshEditorSubsystem::AssignPhysicsAsset(USkeletalMesh* TargetMesh,
 	{
 		FScopedTransaction Transaction(LOCTEXT("SetSkeletalMeshPhysicsAsset", "Set skeletal mesh physics asset"));
 		TargetMesh->Modify();
-		TargetMesh->SetPhysicsAsset(PhysicsAsset);
+		TargetMesh->GetPartial<FSkeletalMeshEngineData>().SetPhysicsAsset(PhysicsAsset);
 	}
 
 	// Refresh all currently active skeletal mesh components that may have used the old setup
@@ -1413,7 +1419,7 @@ namespace UE::SkeletalMeshEditor::Private
 		{
 			return nullptr;
 		}
-		for (UClothingAssetBase* const Entry : SkeletalMesh->GetMeshClothingAssets())
+		for (UClothingAssetBase* const Entry : SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetMeshClothingAssets())
 		{
 			if (Entry && Entry->GetFName() == ClothingDataName)
 			{
@@ -1476,7 +1482,7 @@ bool USkeletalMeshEditorSubsystem::AddClothingData(
 	}
 
 	// finally add the clothing data to the SkeletalMesh
-	SkeletalMesh->AddClothingAsset(ClothingData);
+	SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().AddClothingAsset(ClothingData);
 
 	OutAssignedName = ClothingData->GetFName();
 	return true;
@@ -1538,7 +1544,7 @@ bool USkeletalMeshEditorSubsystem::RemoveClothingData(
 	}
 
 	// Now remove the unbound clothing data 
-	SkeletalMesh->GetMeshClothingAssets().Remove(ClothingData);
+	SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetMeshClothingAssets().Remove(ClothingData);
 
 	// Rename to make sure the name is available again for a future add/bind operation
 	ClothingData->Rename(nullptr, GetTransientPackage(), REN_DontCreateRedirectors);
@@ -1599,7 +1605,7 @@ bool USkeletalMeshEditorSubsystem::UnbindClothingDataFromSection(
 		return false;
 	}
 
-	if (UClothingAssetBase* ClothingData = SkeletalMesh->GetSectionClothingAsset(LODIndex, SectionIndex))
+	if (UClothingAssetBase* ClothingData = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSectionClothingAsset(LODIndex, SectionIndex))
 	{
 		if (!FSkeletalMeshClothingSystemUtilities::RemoveClothingFromSection(SkeletalMesh, LODIndex, SectionIndex, &OutErrorMessage))
 		{

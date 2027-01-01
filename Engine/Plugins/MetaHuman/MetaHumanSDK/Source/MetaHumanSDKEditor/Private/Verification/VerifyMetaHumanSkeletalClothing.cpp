@@ -18,6 +18,7 @@
 #include "Materials/Material.h"
 #include "Misc/Paths.h"
 #include "Misc/RuntimeErrors.h"
+#include "SkeletalMeshEngineData.h"
 #include "StaticMeshEditorData.h"
 #include "TextureCompiler.h"
 
@@ -42,7 +43,7 @@ void VerifySkeletalMeshClothing(TNotNull<const USkeletalMesh*> InSkeletalMesh, T
 	}
 
 	// 2002 Contains correct skeleton
-	if (const USkeleton* TargetSkeleton = InSkeletalMesh->GetSkeleton())
+	if (const USkeleton* TargetSkeleton = InSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())
 	{
 		Args.Add(TEXT("SkeletonName"), FText::FromName(TargetSkeleton->GetFName()));
 		if (!UMetaHumanAssetManager::IsMetaHumanBodyCompatibleSkeleton(TargetSkeleton))

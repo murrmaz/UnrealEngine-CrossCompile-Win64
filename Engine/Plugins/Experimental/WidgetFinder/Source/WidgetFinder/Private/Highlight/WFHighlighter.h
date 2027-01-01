@@ -9,6 +9,7 @@
 #include "Templates/SharedPointer.h"
 
 class SWidget;
+class SWindow;
 struct FSlateEndWindowPaintArgs;
 
 namespace UE::WidgetFinder::Private
@@ -42,7 +43,7 @@ namespace UE::WidgetFinder::Private
 		void ClearSelection();
 
 	private:
-		void HandleEndWindowPaint(const FSlateEndWindowPaintArgs& Args);
+		void HandleEndWindowPaint(const SWindow& Window, const FSlateEndWindowPaintArgs& Args);
 		FDelegateHandle PaintHandle;
 
 		TArray<TWeakPtr<const SWidget>> SelectedWidgetsWeak;

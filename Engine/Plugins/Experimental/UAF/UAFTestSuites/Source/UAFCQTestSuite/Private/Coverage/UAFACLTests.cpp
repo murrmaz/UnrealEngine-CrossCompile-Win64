@@ -17,6 +17,7 @@
 #include "Animation/AnimCompressionTypes.h"
 #include "Misc/ScopeExit.h"
 #include "Modules/ModuleManager.h"
+#include "SkeletalMeshEngineData.h"
 #include "UObject/StrongObjectPtr.h"
 #include "UAFTestsUtilities.h"
 
@@ -84,7 +85,7 @@ TEST_CLASS(FUAFACLTests, "Animation.UAF.Coverage.ACL")
 
 		USkeletalMesh* Mesh = LoadCubeMesh();
 		ASSERT_THAT(IsNotNull(Mesh, TEXT("SkeletalCube must load")));
-		TStrongObjectPtr<UAnimSequence> Sequence(MakeAnimatedSequence(Mesh->GetSkeleton(), FName(FString(TEXT("UAFCovACL_")) + InLabel)));
+		TStrongObjectPtr<UAnimSequence> Sequence(MakeAnimatedSequence(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), FName(FString(TEXT("UAFCovACL_")) + InLabel)));
 
 		UAnimBoneCompressionCodec* Codec = CompressWith<CodecType>(Sequence.Get());
 		ASSERT_THAT(IsTrue(Sequence->IsCompressedDataValid(), FString::Printf(TEXT("%s: compressed data is valid"), InLabel)));

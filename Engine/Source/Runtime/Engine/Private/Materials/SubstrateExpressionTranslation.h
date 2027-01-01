@@ -7,7 +7,6 @@
 
 #if WITH_EDITOR
 #include "Materials/MaterialExpressionSubstrate.h"
-#include "Materials/MaterialExpressionSubstrateEngineTypes.h"
 #include "Materials/MaterialExpressionTranslation.h"
 #endif
 

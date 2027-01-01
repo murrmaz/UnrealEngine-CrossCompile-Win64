@@ -75,6 +75,7 @@
 #include "MuR/External/MeshAdapter.h"
 #include "MuR/External/Operation.h"
 #include "MuR/External/VectorAdapter.h"
+#include "SkeletalMeshEngineData.h"
 #include "StructUtils/InstancedStruct.h"
 #include "Templates/Tuple.h"
 
@@ -7692,7 +7693,7 @@ namespace UE::Mutable::Private
 						break;
 					}
 
-					UClass* PostProcessAnimBlueprint = EngineSkeletalMesh->GetPostProcessAnimBlueprint();
+					UClass* PostProcessAnimBlueprint = EngineSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetPostProcessAnimBlueprint();
 					if (!PostProcessAnimBlueprint)
 					{
 						StoreAnimClass(Item, nullptr);

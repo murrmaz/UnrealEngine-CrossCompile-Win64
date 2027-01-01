@@ -8,6 +8,7 @@
 
 #include "Animation/AnimRootMotionProvider.h"
 #include "Animation/AnimSequence.h"
+#include "Animation/Skeleton.h"
 #include "Engine/World.h"
 #include "EvaluationNotifies/AnimNotifyState_Alignment.h"
 #include "EvaluationVM/EvaluationVM.h"
@@ -278,7 +279,7 @@ void FEvaluationNotify_AlignmentInstance::Update(UE::UAF::FEvaluationNotifiesTra
 			RoundedEndTime = ActualStartTime + FMath::CeilToDouble((EndTime - ActualStartTime) / UE::UAF::Alignment::FrameTime) * UE::UAF::Alignment::FrameTime;
 			
 			const UE::UAF::FLODPoseStack& Pose = Keyframe->Get()->Pose;
-			AlignBone.Initialize(Pose.GetSkeletonAsset());
+			USkeleton::InitializeBoneReference(AlignBone, Pose.GetSkeletonAsset());
 
 			if (GetTargetTransform(TraitInstanceData, TargetTransform))
 			{

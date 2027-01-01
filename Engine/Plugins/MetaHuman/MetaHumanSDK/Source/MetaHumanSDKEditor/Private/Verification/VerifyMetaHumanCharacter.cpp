@@ -22,6 +22,7 @@
 #include "Engine/SCS_Node.h"
 #include "Engine/SimpleConstructionScript.h"
 #include "Misc/RuntimeErrors.h"
+#include "SkeletalMeshEngineData.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(VerifyMetaHumanCharacter)
 
@@ -326,7 +327,8 @@ void UVerifyMetaHumanCharacter::Verify_Implementation(const UObject* ToVerify, U
 		if (USkeletalMesh* BodySkelMesh = BodyComponent->GetSkeletalMeshAsset())
 		{
 			Args.Add(TEXT("BodySkelMeshName"), FText::FromString(BodySkelMesh->GetName()));
-			if (USkeleton* BodySkeleton = BodySkelMesh->GetSkeleton())
+			FSkeletalMeshEngineData& BodyMeshEngineData = BodySkelMesh->GetPartial<FSkeletalMeshEngineData>();
+			if (USkeleton* BodySkeleton = BodyMeshEngineData.GetSkeleton())
 			{
 				Args.Add(TEXT("SkeletonName"), FText::FromString(BodySkeleton->GetName()));
 				if (BodySkeleton->GetName() != "metahuman_base_skel")
@@ -347,14 +349,14 @@ void UVerifyMetaHumanCharacter::Verify_Implementation(const UObject* ToVerify, U
 				Report->AddError({FText::Format(LOCTEXT("MissingBodySkeleton", "The SkelMesh {BodySkelMeshName} does not have a skeleton assigned"), Args), ToVerify});
 			}
 
-			if (!BodySkelMesh->GetPostProcessAnimBlueprint())
+			if (!BodyMeshEngineData.GetPostProcessAnimBlueprint())
 			{
 				// 1017	Body post process animBP	Asset exists	No body post process animBP
 				Report->AddError({FText::Format(LOCTEXT("MissingBodyAnimBP", "The SkelMesh {BodySkelMeshName} does not have a post-process AnimBP and will not animate correctly"), Args), ToVerify});
 			}
 
 			// 1015	Body Control Rig	Asset exists	No body control rig detected Common/Common/MetaHuman_ControlRig.MetaHuman_ControlRig
-			if (BodySkelMesh->GetDefaultAnimatingRig().IsNull() || !BodySkelMesh->GetDefaultAnimatingRig().GetLongPackageName().EndsWith(TEXT("MetaHuman_ControlRig")))
+			if (BodyMeshEngineData.GetDefaultAnimatingRig().IsNull() || !BodyMeshEngineData.GetDefaultAnimatingRig().GetLongPackageName().EndsWith(TEXT("MetaHuman_ControlRig")))
 			{
 				Report->AddWarning({FText::Format(LOCTEXT("MissingBodyControlRig", "The SkelMesh {BodySkelMeshName} does not have a control rig."), Args), BodySkelMesh});
 			}
@@ -386,7 +388,8 @@ void UVerifyMetaHumanCharacter::Verify_Implementation(const UObject* ToVerify, U
 		if (USkeletalMesh* FaceSkelMesh = FaceComponent->GetSkeletalMeshAsset())
 		{
 			Args.Add(TEXT("FaceSkelMeshName"), FText::FromString(FaceSkelMesh->GetName()));
-			if (USkeleton* FaceSkeleton = FaceSkelMesh->GetSkeleton())
+			FSkeletalMeshEngineData& FaceMeshEngineData = FaceSkelMesh->GetPartial<FSkeletalMeshEngineData>();
+			if (USkeleton* FaceSkeleton = FaceMeshEngineData.GetSkeleton())
 			{
 				Args.Add(TEXT("SkeletonName"), FText::FromString(FaceSkeleton->GetName()));
 				if (FaceSkeleton->GetName() != "Face_Archetype_Skeleton")
@@ -419,7 +422,7 @@ void UVerifyMetaHumanCharacter::Verify_Implementation(const UObject* ToVerify, U
 				Report->AddError({FText::Format(LOCTEXT("MissingFaceSkeleton", "The SkelMesh {FaceSkelMeshName} does not have a skeleton assigned"), Args), FaceSkelMesh});
 			}
 
-			if (TSubclassOf<UAnimInstance> GeneratedAnimInstance = FaceSkelMesh->GetPostProcessAnimBlueprint())
+			if (TSubclassOf<UAnimInstance> GeneratedAnimInstance = FaceMeshEngineData.GetPostProcessAnimBlueprint())
 			{
 				if (UAnimBlueprint* FaceAnimBP = Cast<UAnimBlueprint>(GeneratedAnimInstance->ClassGeneratedBy))
 				{
@@ -457,7 +460,7 @@ void UVerifyMetaHumanCharacter::Verify_Implementation(const UObject* ToVerify, U
 			}
 
 			// 1013	Control Rig Face Board	Asset exists	No Face board detected, animation will have to be baked to face bones Common/Face/Face_ControlBoard_CtrlRig.Face_ControlBoard_CtrlRig
-			if (FaceSkelMesh->GetDefaultAnimatingRig().IsNull() || !FaceSkelMesh->GetDefaultAnimatingRig().GetLongPackageName().EndsWith(TEXT("Face_ControlBoard_CtrlRig")))
+			if (FaceMeshEngineData.GetDefaultAnimatingRig().IsNull() || !FaceMeshEngineData.GetDefaultAnimatingRig().GetLongPackageName().EndsWith(TEXT("Face_ControlBoard_CtrlRig")))
 			{
 				Report->AddWarning({FText::Format(LOCTEXT("MissingFaceBoard", "The SkelMesh {FaceSkelMeshName} does not have a Face board, animation will have to be baked to face bones."), Args), FaceSkelMesh});
 			}

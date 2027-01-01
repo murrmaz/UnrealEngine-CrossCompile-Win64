@@ -197,6 +197,8 @@ public:
 	void PruneShaderLibrary(const ITargetPlatform* TargetPlatform, const FString& Name);
 	/** Saves and closes the named library. */
 	void SaveShaderLibrary(const ITargetPlatform* TargetPlatform, FString const& Name);
+	/** Closes the project's library and ends the shader library collection of the cook. */
+	void ShutdownShaderLibraryCooker(const FString& ProjectShaderLibraryName);
 	void ShutdownShaderLibraryCookerAndCompilers(const FString& ProjectShaderLibraryName);
 	void DumpShaderTypeStats(const ITargetPlatform* TargetPlatform, const FString& PlatformNameString);
 

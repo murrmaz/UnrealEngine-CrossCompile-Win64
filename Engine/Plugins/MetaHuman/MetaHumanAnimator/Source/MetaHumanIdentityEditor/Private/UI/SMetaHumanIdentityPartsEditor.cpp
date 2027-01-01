@@ -23,6 +23,7 @@
 #include "Components/PrimitiveComponent.h"
 #include "Components/DynamicMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "ScopedTransaction.h"
 #include "Editor/Transactor.h"
 #include "PreviewScene.h"
@@ -109,7 +110,7 @@ FIdentityTreeNode::FIdentityTreeNode(class UMetaHumanIdentityPart* InIdentityPar
 			}
 
 			//3. Add Rig Node
-			if (Face->RigComponent != nullptr && Face->RigComponent->GetSkeletalMeshAsset() != nullptr && Face->RigComponent->GetSkeletalMeshAsset()->GetSkeleton() != nullptr)
+			if (Face->RigComponent != nullptr && Face->RigComponent->GetSkeletalMeshAsset() != nullptr && Face->RigComponent->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() != nullptr)
 			{
 				Children.Add(MakeShared<FIdentityTreeNode>(Face, InIdentityActor, GET_MEMBER_NAME_CHECKED(UMetaHumanIdentityFace, RigComponent), Face->RigComponent, EIdentityTreeNodeIdentifier::SkeletalMesh));
 			}

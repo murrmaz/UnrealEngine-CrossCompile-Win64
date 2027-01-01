@@ -66,19 +66,19 @@ void FAnimNode_ScaleChainLength::Evaluate_AnyThread(FPoseContext& Output)
 	{
 		bBoneIndicesCached = true;
 
-		ChainStartBone.Initialize(BoneContainer);
-		ChainEndBone.Initialize(BoneContainer);
+		BoneContainer.InitializeBoneReference(ChainStartBone);
+		BoneContainer.InitializeBoneReference(ChainEndBone);
 		ChainBoneIndices.Reset();
 
 		// Make sure we have valid start/end bones, and that end is a child of start.
 		// Cache this, so we only evaluate on init and LOD changes.
-		const bool bBoneSetupIsValid = ChainStartBone.IsValidToEvaluate(BoneContainer) && ChainEndBone.IsValidToEvaluate(BoneContainer) &&
-			BoneContainer.BoneIsChildOf(ChainEndBone.GetCompactPoseIndex(BoneContainer), ChainStartBone.GetCompactPoseIndex(BoneContainer));
+		const bool bBoneSetupIsValid = BoneContainer.ContainsBoneReference(ChainStartBone) && BoneContainer.ContainsBoneReference(ChainEndBone) &&
+			BoneContainer.BoneIsChildOf(BoneContainer.GetCompactPoseIndexFromBoneReference(ChainEndBone), BoneContainer.GetCompactPoseIndexFromBoneReference(ChainStartBone));
 
 		if (bBoneSetupIsValid)
 		{
-			const FCompactPoseBoneIndex StartBoneIndex = ChainStartBone.GetCompactPoseIndex(BoneContainer);
-			FCompactPoseBoneIndex BoneIndex = ChainEndBone.GetCompactPoseIndex(BoneContainer);
+			const FCompactPoseBoneIndex StartBoneIndex = BoneContainer.GetCompactPoseIndexFromBoneReference(ChainStartBone);
+			FCompactPoseBoneIndex BoneIndex = BoneContainer.GetCompactPoseIndexFromBoneReference(ChainEndBone);
 			ChainBoneIndices.Add(BoneIndex);
 			if (BoneIndex != INDEX_NONE)
 			{

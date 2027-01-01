@@ -19,7 +19,8 @@
 #include "ReferencePoseAutomationTestUtils.h"
 #include "RemapPoseData.h"
 #include "RemapPoseDataPool.h"
-#include "SkeletalMeshTypes.h"
+#include "SkeletalMeshEngineData.h"
+#include "SkinnedMeshComponentScopes.h"
 #include "UObject/Package.h"
 #include "UObject/StrongObjectPtr.h"
 #include "UObject/UObjectGlobals.h"
@@ -143,7 +144,7 @@ namespace UE::UAF::Tests::ReferencePoseUpdate
 		UE_RETURN_ON_ERROR(Skeleton->GetReferenceSkeleton().GetNum() == 1, TEXT("Failed to build the test skeleton"));
 
 		USkeletalMesh* SkeletalMesh = CreateSkeletalMesh({ RootBoneName, ChildBoneName });
-		SkeletalMesh->SetSkeleton(Skeleton);
+		SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 
 		AddExpectedMessagePlain(TEXT("is missing 1 bones that SkeletalMesh"), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 1);
 		FDataHandle ReferencePoseHandle = GetOrGenerateReferencePoseOffGameThread(SkeletalMesh);
@@ -196,7 +197,7 @@ namespace UE::UAF::Tests::ReferencePoseUpdate
 		// The latent command runs on later frames, so keep the assets alive until it finishes.
 		TStrongObjectPtr<USkeleton> Skeleton(CreateSkeleton({ RootBoneName }));
 		TStrongObjectPtr<USkeletalMesh> SkeletalMesh(CreateSkeletalMesh({ RootBoneName, ChildBoneName }));
-		SkeletalMesh->SetSkeleton(Skeleton.Get());
+		SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton.Get());
 
 		AddExpectedMessagePlain(TEXT("is missing 1 bones that SkeletalMesh"), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 1);
 		FDataHandle ReferencePoseHandle = GetOrGenerateReferencePoseOffGameThread(SkeletalMesh.Get());
@@ -242,7 +243,7 @@ namespace UE::UAF::Tests::ReferencePoseUpdate
 
 		USkeleton* Skeleton = CreateSkeleton({ RootBoneName, ChildBoneName });
 		USkeletalMesh* SkeletalMesh = CreateSkeletalMesh({ RootBoneName, ChildBoneName });
-		SkeletalMesh->SetSkeleton(Skeleton);
+		SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 		ON_SCOPE_EXIT{ FDataRegistry::Get()->RemoveReferencePose(SkeletalMesh); };
 
 		// The skeleton adds each virtual bone to the meshes that use it.
@@ -290,7 +291,7 @@ namespace UE::UAF::Tests::ReferencePoseUpdate
 
 		USkeleton* Skeleton = CreateSkeleton({ RootBoneName, ChildBoneName });
 		USkeletalMesh* SkeletalMesh = CreateSkeletalMesh({ RootBoneName, ChildBoneName });
-		SkeletalMesh->SetSkeleton(Skeleton);
+		SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 		ON_SCOPE_EXIT{ FDataRegistry::Get()->RemoveReferencePose(SkeletalMesh); };
 
 		UE_RETURN_ON_ERROR(Skeleton->AddNewNamedVirtualBone(RootBoneName, ChildBoneName, FirstVirtualBoneName), TEXT("Failed to add the first virtual bone"));
@@ -337,7 +338,7 @@ namespace UE::UAF::Tests::ReferencePoseUpdate
 
 		USkeleton* Skeleton = CreateSkeleton({ RootBoneName, ChildBoneName });
 		USkeletalMesh* SkeletalMesh = CreateSkeletalMesh({ RootBoneName, ChildBoneName });
-		SkeletalMesh->SetSkeleton(Skeleton);
+		SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 		ON_SCOPE_EXIT{ FDataRegistry::Get()->RemoveReferencePose(SkeletalMesh); };
 
 		UE_RETURN_ON_ERROR(Skeleton->AddNewNamedVirtualBone(RootBoneName, ChildBoneName, FirstVirtualBoneName), TEXT("Failed to add the first virtual bone"));
@@ -397,7 +398,8 @@ namespace UE::UAF::Tests::ReferencePoseUpdate
 
 		USkeleton* Skeleton = CreateSkeleton({ RootBoneName, ChildBoneName });
 		USkeletalMesh* SkeletalMesh = CreateSkeletalMesh({ RootBoneName, ChildBoneName });
-		SkeletalMesh->SetSkeleton(Skeleton);
+		FSkeletalMeshEngineData& EngineData = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
+		EngineData.SetSkeleton(Skeleton);
 		ON_SCOPE_EXIT{ FDataRegistry::Get()->RemoveReferencePose(SkeletalMesh); };
 
 		UE_RETURN_ON_ERROR(Skeleton->AddNewNamedVirtualBone(RootBoneName, ChildBoneName, FirstVirtualBoneName), TEXT("Failed to add the first virtual bone"));
@@ -420,7 +422,7 @@ namespace UE::UAF::Tests::ReferencePoseUpdate
 		FDataRegistry::Get()->UpdateReferencePosesOfChangedSkeletons();
 
 		// The generation fails for a mesh with no skeleton, and the registry stores an empty reference pose.
-		SkeletalMesh->SetSkeleton(nullptr);
+		EngineData.SetSkeleton(nullptr);
 		AddExpectedMessagePlain(TEXT("No Skeleton."), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 1);
 
 		const int32 NumTrackedReferencePoses = FDataRegistry::Get()->GetNumTrackedReferencePoses();
@@ -440,7 +442,7 @@ namespace UE::UAF::Tests::ReferencePoseUpdate
 		// The registry drops the empty pose, and the mesh gets its skeleton back, so the next request generates a valid pose.
 		// The output component then holds the only handle to the empty pose, and the output pose still points to the empty pose.
 		FDataRegistry::Get()->RemoveReferencePose(SkeletalMesh);
-		SkeletalMesh->SetSkeleton(Skeleton);
+		EngineData.SetSkeleton(Skeleton);
 
 		FUAFSystemOutputReferencePoseTests::BeginExecution(SystemOutputComponent);
 		const UE::UAF::FReferencePose* NewReferencePose = SystemOutputComponent.GetRefPose().ReferencePose.GetPtr<UE::UAF::FReferencePose>();
@@ -475,7 +477,8 @@ namespace UE::UAF::Tests::ReferencePoseUpdate
 
 		USkeleton* Skeleton = CreateSkeleton({ RootBoneName, ChildBoneName });
 		USkeletalMesh* SkeletalMesh = CreateSkeletalMesh({ RootBoneName, ChildBoneName });
-		SkeletalMesh->SetSkeleton(Skeleton);
+		FSkeletalMeshEngineData& EngineData = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
+		EngineData.SetSkeleton(Skeleton);
 		ON_SCOPE_EXIT{ FDataRegistry::Get()->RemoveReferencePose(SkeletalMesh); };
 
 		UE_RETURN_ON_ERROR(Skeleton->AddNewNamedVirtualBone(RootBoneName, ChildBoneName, FirstVirtualBoneName), TEXT("Failed to add the first virtual bone"));
@@ -513,7 +516,7 @@ namespace UE::UAF::Tests::ReferencePoseUpdate
 
 		// The registry drops the second pose, and the generation fails for a mesh with no skeleton, so the next request gets an empty pose.
 		FDataRegistry::Get()->RemoveReferencePose(SkeletalMesh);
-		SkeletalMesh->SetSkeleton(nullptr);
+		EngineData.SetSkeleton(nullptr);
 		AddExpectedMessagePlain(TEXT("No Skeleton."), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 1);
 
 		const int32 NumTrackedReferencePoses = FDataRegistry::Get()->GetNumTrackedReferencePoses();
@@ -553,7 +556,7 @@ namespace UE::UAF::Tests::ReferencePoseUpdate
 
 		USkeleton* Skeleton = CreateSkeleton({ RootBoneName });
 		USkeletalMesh* SkeletalMesh = CreateSkeletalMesh({ RootBoneName, ChildBoneName });
-		SkeletalMesh->SetSkeleton(Skeleton);
+		SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 		ON_SCOPE_EXIT{ FDataRegistry::Get()->RemoveReferencePose(SkeletalMesh); };
 
 		UE_RETURN_ON_ERROR(IsInGameThread(), TEXT("Expected the test to run on the game thread"));
@@ -594,7 +597,7 @@ namespace UE::UAF::Tests::ReferencePoseUpdate
 		UE_RETURN_ON_ERROR(Skeleton->MergeAllBonesToBoneTree(CreateSkeletalMesh({ RootBoneName }), false), TEXT("Failed to build the test skeleton"));
 
 		USkeletalMesh* SkeletalMesh = CreateSkeletalMesh({ RootBoneName, ChildBoneName });
-		SkeletalMesh->SetSkeleton(Skeleton);
+		SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 		ON_SCOPE_EXIT{ FDataRegistry::Get()->RemoveReferencePose(SkeletalMesh); };
 
 		// The registry subscribes to the skeleton when it tracks the pose.
@@ -634,11 +637,11 @@ namespace UE::UAF::Tests::ReferencePoseUpdate
 		USkeleton* Skeleton = CreateSkeleton({ RootBoneName });
 
 		USkeletalMesh* FirstSkeletalMesh = CreateSkeletalMesh({ RootBoneName, ChildBoneName });
-		FirstSkeletalMesh->SetSkeleton(Skeleton);
+		FirstSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 		ON_SCOPE_EXIT{ FDataRegistry::Get()->RemoveReferencePose(FirstSkeletalMesh); };
 
 		USkeletalMesh* SecondSkeletalMesh = CreateSkeletalMesh({ RootBoneName, ChildBoneName });
-		SecondSkeletalMesh->SetSkeleton(Skeleton);
+		SecondSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 		ON_SCOPE_EXIT{ FDataRegistry::Get()->RemoveReferencePose(SecondSkeletalMesh); };
 
 		AddExpectedMessagePlain(TEXT("is missing 1 bones that SkeletalMesh"), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 1);
@@ -697,7 +700,7 @@ namespace UE::UAF::Tests::ReferencePoseUpdate
 		UE_RETURN_ON_ERROR(Skeleton->GetReferenceSkeleton().FindBoneIndex(KeptBoneName) == 2, TEXT("Failed to build the test skeleton"));
 
 		USkeletalMesh* SkeletalMesh = CreateSkeletalMesh({ RootBoneName, KeptBoneName });
-		SkeletalMesh->SetSkeleton(Skeleton);
+		SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 		ON_SCOPE_EXIT{ FDataRegistry::Get()->RemoveReferencePose(SkeletalMesh); };
 
 		FDataHandle ReferencePoseHandle = GetOrGenerateReferencePoseOffGameThread(SkeletalMesh);
@@ -732,15 +735,15 @@ namespace UE::UAF::Tests::ReferencePoseUpdate
 		USkeleton* UnchangedSkeleton = CreateSkeleton({ RootBoneName });
 
 		USkeletalMesh* FirstSkeletalMesh = CreateSkeletalMesh({ RootBoneName, ChildBoneName });
-		FirstSkeletalMesh->SetSkeleton(ChangedSkeleton);
+		FirstSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(ChangedSkeleton);
 		ON_SCOPE_EXIT{ FDataRegistry::Get()->RemoveReferencePose(FirstSkeletalMesh); };
 
 		USkeletalMesh* SecondSkeletalMesh = CreateSkeletalMesh({ RootBoneName, ChildBoneName });
-		SecondSkeletalMesh->SetSkeleton(ChangedSkeleton);
+		SecondSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(ChangedSkeleton);
 		ON_SCOPE_EXIT{ FDataRegistry::Get()->RemoveReferencePose(SecondSkeletalMesh); };
 
 		USkeletalMesh* OtherSkeletalMesh = CreateSkeletalMesh({ RootBoneName, ChildBoneName });
-		OtherSkeletalMesh->SetSkeleton(UnchangedSkeleton);
+		OtherSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(UnchangedSkeleton);
 		ON_SCOPE_EXIT{ FDataRegistry::Get()->RemoveReferencePose(OtherSkeletalMesh); };
 
 		AddExpectedMessagePlain(TEXT("is missing 1 bones that SkeletalMesh"), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 3);
@@ -777,7 +780,7 @@ namespace UE::UAF::Tests::ReferencePoseUpdate
 
 		USkeleton* Skeleton = CreateSkeleton({ RootBoneName });
 		USkeletalMesh* SkeletalMesh = CreateSkeletalMesh({ RootBoneName, ChildBoneName });
-		SkeletalMesh->SetSkeleton(Skeleton);
+		SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 
 		// The component is not registered, so the generation reads the render data of the skeletal mesh.
 		USkeletalMeshComponent* SkeletalMeshComponent = NewObject<USkeletalMeshComponent>(GetTransientPackage());
@@ -815,7 +818,7 @@ namespace UE::UAF::Tests::ReferencePoseUpdate
 
 		USkeleton* Skeleton = CreateSkeleton({ RootBoneName, ChildBoneName });
 		USkeletalMesh* SkeletalMesh = CreateSkeletalMesh({ RootBoneName, ChildBoneName });
-		SkeletalMesh->SetSkeleton(Skeleton);
+		SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 
 		USkeletalMeshComponent* SkeletalMeshComponent = NewObject<USkeletalMeshComponent>(GetTransientPackage());
 		SkeletalMeshComponent->SetSkeletalMeshAsset(SkeletalMesh);
@@ -856,7 +859,7 @@ namespace UE::UAF::Tests::ReferencePoseUpdate
 
 		USkeleton* Skeleton = CreateSkeleton({ RootBoneName });
 		USkeletalMesh* SkeletalMesh = CreateSkeletalMesh({ RootBoneName, FirstBoneName, SecondBoneName });
-		SkeletalMesh->SetSkeleton(Skeleton);
+		SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 		ON_SCOPE_EXIT{ FDataRegistry::Get()->RemoveReferencePose(SkeletalMesh); };
 
 		AddExpectedMessagePlain(TEXT("is missing 2 bones that SkeletalMesh"), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 1);
@@ -893,7 +896,7 @@ namespace UE::UAF::Tests::ReferencePoseUpdate
 
 		USkeleton* Skeleton = CreateSkeleton({ RootBoneName, ChildBoneName });
 		USkeletalMesh* SkeletalMesh = CreateSkeletalMesh({ RootBoneName, ChildBoneName });
-		SkeletalMesh->SetSkeleton(Skeleton);
+		SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 
 		const int32 NumTrackedReferencePoses = FDataRegistry::Get()->GetNumTrackedReferencePoses();
 
@@ -928,7 +931,7 @@ namespace UE::UAF::Tests::ReferencePoseUpdate
 		{
 			USkeleton* Skeleton = CreateSkeleton({ RootBoneName });
 			USkeletalMesh* SkeletalMesh = CreateSkeletalMesh({ RootBoneName, ChildBoneName });
-			SkeletalMesh->SetSkeleton(Skeleton);
+			SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 
 			AddExpectedMessagePlain(TEXT("is missing 1 bones that SkeletalMesh"), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 1);
 			FDataHandle ReferencePoseHandle = GetOrGenerateReferencePoseOffGameThread(SkeletalMesh);
@@ -965,7 +968,7 @@ namespace UE::UAF::Tests::ReferencePoseUpdate
 
 		USkeleton* Skeleton = CreateSkeleton({ RootBoneName });
 		USkeletalMesh* SkeletalMesh = CreateSkeletalMesh({ RootBoneName, ChildBoneName });
-		SkeletalMesh->SetSkeleton(Skeleton);
+		SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 
 		const int32 NumTrackedReferencePoses = FDataRegistry::Get()->GetNumTrackedReferencePoses();
 
@@ -1003,7 +1006,7 @@ namespace UE::UAF::Tests::ReferencePoseUpdate
 
 		USkeleton* Skeleton = CreateSkeleton({ RootBoneName, ChildBoneName });
 		USkeletalMesh* SkeletalMesh = CreateSkeletalMesh({ RootBoneName, ChildBoneName });
-		SkeletalMesh->SetSkeleton(Skeleton);
+		SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 
 		const int32 NumTrackedReferencePoses = FDataRegistry::Get()->GetNumTrackedReferencePoses();
 
@@ -1136,9 +1139,9 @@ namespace UE::UAF::Tests::ReferencePoseUpdate
 
 		USkeleton* Skeleton = CreateSkeleton({ RootBoneName, ChildBoneName, LeafBoneName });
 		USkeletalMesh* FirstSkeletalMesh = CreateSkeletalMesh({ RootBoneName, ChildBoneName });
-		FirstSkeletalMesh->SetSkeleton(Skeleton);
+		FirstSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 		USkeletalMesh* SecondSkeletalMesh = CreateSkeletalMesh({ RootBoneName, ChildBoneName, LeafBoneName });
-		SecondSkeletalMesh->SetSkeleton(Skeleton);
+		SecondSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 
 		FMeshChangeTestWorld TestWorld;
 		UE_RETURN_ON_ERROR(TestWorld.IsValid(), TEXT("Failed to create the test world"));
@@ -1174,7 +1177,7 @@ namespace UE::UAF::Tests::ReferencePoseUpdate
 
 		USkeleton* Skeleton = CreateSkeleton({ RootBoneName, ChildBoneName, LeafBoneName });
 		USkeletalMesh* SkeletalMesh = CreateSkeletalMesh({ RootBoneName, ChildBoneName, LeafBoneName });
-		SkeletalMesh->SetSkeleton(Skeleton);
+		SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 
 		FMeshChangeTestWorld TestWorld;
 		UE_RETURN_ON_ERROR(TestWorld.IsValid(), TEXT("Failed to create the test world"));
@@ -1209,7 +1212,7 @@ namespace UE::UAF::Tests::ReferencePoseUpdate
 
 		USkeleton* Skeleton = CreateSkeleton({ RootBoneName, ChildBoneName, LeafBoneName });
 		USkeletalMesh* SkeletalMesh = CreateSkeletalMesh({ RootBoneName, ChildBoneName, LeafBoneName });
-		SkeletalMesh->SetSkeleton(Skeleton);
+		SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 		ON_SCOPE_EXIT{ FDataRegistry::Get()->RemoveReferencePose(SkeletalMesh); };
 
 		FDataHandle ReferencePoseHandle = GetOrGenerateReferencePoseOffGameThread(SkeletalMesh);
@@ -1240,7 +1243,7 @@ namespace UE::UAF::Tests::ReferencePoseUpdate
 
 		USkeleton* Skeleton = CreateSkeleton({ RootBoneName, ChildBoneName, LeafBoneName });
 		USkeletalMesh* SkeletalMesh = CreateSkeletalMesh({ RootBoneName, ChildBoneName, LeafBoneName });
-		SkeletalMesh->SetSkeleton(Skeleton);
+		SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 		ON_SCOPE_EXIT{ FDataRegistry::Get()->RemoveReferencePose(SkeletalMesh); };
 
 		FDataHandle ReferencePoseHandle = GetOrGenerateReferencePoseOffGameThread(SkeletalMesh);
@@ -1279,7 +1282,7 @@ namespace UE::UAF::Tests::ReferencePoseUpdate
 		constexpr bool bParentToRoot = false;
 		constexpr bool bAddRenderData = false;
 		USkeletalMesh* SkeletalMesh = CreateSkeletalMesh({ RootBoneName, ChildBoneName }, bParentToRoot, bAddRenderData);
-		SkeletalMesh->SetSkeleton(Skeleton);
+		SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 
 		USkeletalMeshComponent* SkeletalMeshComponent = NewObject<USkeletalMeshComponent>(GetTransientPackage());
 		SkeletalMeshComponent->SetSkeletalMeshAsset(SkeletalMesh);
@@ -1331,7 +1334,7 @@ namespace UE::UAF::Tests::ReferencePoseUpdate
 
 		USkeleton* Skeleton = CreateSkeleton({ RootBoneName });
 		USkeletalMesh* SkeletalMesh = CreateSkeletalMesh({ RootBoneName, ChildBoneName });
-		SkeletalMesh->SetSkeleton(Skeleton);
+		SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 		ON_SCOPE_EXIT{ FDataRegistry::Get()->RemoveReferencePose(SkeletalMesh); };
 
 		FMeshChangeOnSkeletonHierarchyChange MeshChange;

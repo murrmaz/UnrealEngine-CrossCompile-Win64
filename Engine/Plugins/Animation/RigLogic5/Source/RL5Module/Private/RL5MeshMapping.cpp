@@ -16,6 +16,7 @@
 #include "RL5MeshNames.h"
 #include "RL5Module.h"
 #include "RL5RigLogic.h"
+#include "SkeletalMeshEngineData.h"
 
 #include <dna3/DNA.h>
 #include <dna3/Fragment.h>
@@ -474,7 +475,7 @@ const UDNA3AssetUserData* FRL5MeshCapture::UserDataOf(const USkeletalMesh& Mesh)
 TSharedRef<const FRL5MeshCapture> FRL5MeshCapture::Read(const USkeletalMesh& Mesh)
 {
 	TSharedRef<FRL5MeshCapture> Result = MakeShared<FRL5MeshCapture>();
-	const USkeleton* Skeleton = Mesh.GetSkeleton();
+	const USkeleton* Skeleton = Mesh.GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	Result->SkeletonGuid = Skeleton != nullptr ? Skeleton->GetGuid() : FGuid();
 	const FReferenceSkeleton& RefSkeleton = Mesh.GetRefSkeleton();
 	const TArray<FTransform>& ReferencePose = RefSkeleton.GetRefBonePose();
@@ -509,7 +510,7 @@ TSharedRef<const FRL5MeshCapture> FRL5MeshCapture::Read(const USkeletalMesh& Mes
 
 bool FRL5MeshCapture::IsCurrent(const USkeletalMesh& Mesh, ERL5NameCheck NameCheck) const
 {
-	const USkeleton* Skeleton = Mesh.GetSkeleton();
+	const USkeleton* Skeleton = Mesh.GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	return SkeletonGuid == (Skeleton != nullptr ? Skeleton->GetGuid() : FGuid())
 		&& BoneNames.Num() == Mesh.GetRefSkeleton().GetNum()
 		&& MorphTargets.Num() == Mesh.GetMorphTargetNames().Num()

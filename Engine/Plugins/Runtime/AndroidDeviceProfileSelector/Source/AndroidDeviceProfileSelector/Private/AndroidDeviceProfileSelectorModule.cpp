@@ -3,6 +3,7 @@
 
 #include "AndroidDeviceProfileSelectorModule.h"
 #include "AndroidDeviceProfileSelector.h"
+#include "AndroidPreviewDeviceExport.h"
 #include "Modules/ModuleManager.h"
 #if WITH_EDITOR
 #include "GenericPlatform/GenericConfigRules.h"
@@ -78,7 +79,7 @@ void FAndroidDeviceProfileSelectorModule::ExportDeviceParametersToJson(FString& 
 					{
 						FString ExportPath = FolderLocation / (DeviceName + TEXT(".json"));
 						OutExportedFiles.Add(ExportPath);
-						DeviceDetection->ExportDeviceProfile(ExportPath, DeviceTuple.Key);
+						UE::AndroidDeviceProfile::ExportPreviewDevice(DeviceInfo, ExportPath);
 						AlreadyExported.Add(DeviceName);
 					}
 				}

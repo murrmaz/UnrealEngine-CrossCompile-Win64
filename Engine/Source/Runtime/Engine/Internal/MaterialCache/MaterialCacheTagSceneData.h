@@ -4,7 +4,7 @@
 #pragma once
 
 #include "RHIResources.h"
-#include "MaterialCacheAttribute.h"
+#include "MaterialCache/MaterialCacheAttribute.h"
 
 struct FMaterialCacheTagBindingData
 {

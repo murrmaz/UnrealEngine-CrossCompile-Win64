@@ -54,9 +54,11 @@ struct FPackedSpanHeader
 	uint8 NumAttributes = 0;
 	uint8 NumEventAttributes = 0;
 	uint8 NumEvents = 0;
+#if WITH_EDITOR
 	uint8 NetModeLen = 0;
 	/** Resolved when the span was drained; no terminator. */
 	ANSICHAR NetMode[16] = {};
+#endif
 
 	/** A root, or a span under a remote parent. */
 	bool IsLocalRoot() const
@@ -65,7 +67,11 @@ struct FPackedSpanHeader
 	}
 };
 
-static_assert(sizeof(FPackedSpanHeader) <= 96, "A packed span's fixed part stays within 96 bytes.");
+#if WITH_EDITOR
+static_assert(sizeof(FPackedSpanHeader) <= 96);
+#else
+static_assert(sizeof(FPackedSpanHeader) <= 80);
+#endif
 
 /** Its time as epoch nanoseconds instead of cycles. */
 struct FPackedSpanEvent
@@ -91,7 +97,7 @@ public:
 		return EntryBytes;
 	}
 
-	/** What exceeds the caps is left out. */
+	/** What exceeds the caps is left out, and NetMode in a build without the editor. */
 	void Pack(const FSpanSnapshot& Snapshot, const FTracingNetModeName* NetMode, EPackedSpanFlags PackedFlags, uint8* Entry) const;
 
 	static const FPackedSpanHeader& GetHeader(const uint8* const Entry)

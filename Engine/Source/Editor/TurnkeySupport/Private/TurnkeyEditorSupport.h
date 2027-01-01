@@ -27,6 +27,14 @@ public:
 	static void ShowRebuildToast();
 	static bool CheckSupportedPlatforms(FName IniPlatformName);
 	static void ShowInstallationHelp(FName IniPlatformName, FString DocLink);
+
+	/**
+	 * Attempts to open the Launcher to the Installer options so that additional platforms can be downloaded
+	 *
+	 * @return false if the engine is not a stock release, user cancels action or launcher fails to load
+	 */
+	static bool OpenInstallerOptions();
+
 	static bool IsPIERunning();
 };
 

@@ -36,6 +36,12 @@ public class EdGraphStandalone : ModuleRules
 		PublicIncludePaths.Add(Path.Combine(EngineDirectory, "Classes"));
 		PublicDefinitions.Add("ENGINE_API=");
 
+		// The pin direction is EngineCore's, in the same way. A dependency on EngineCore would make the programs create its
+		// device profile manager at startup.
+		string EngineCoreDirectory = GetModuleDirectory("EngineCore");
+		ConditionalAddModuleDirectory(new DirectoryReference(Path.Combine(EngineCoreDirectory, "Public", "EdGraph")));
+		PublicIncludePaths.Add(Path.Combine(EngineCoreDirectory, "Public"));
+
 		// What the node classes of BlueprintGraph store after the pins is BlueprintGraph's, in the
 		// same way.
 		string BlueprintGraphDirectory = GetModuleDirectory("BlueprintGraph");

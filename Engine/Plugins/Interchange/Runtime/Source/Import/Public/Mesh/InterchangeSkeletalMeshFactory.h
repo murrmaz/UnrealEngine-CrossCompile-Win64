@@ -9,10 +9,13 @@
 #include "InterchangeFactoryBase.h"
 #include "InterchangeMeshNode.h"
 #include "Mesh/InterchangeMeshPayload.h"
-#include "Rendering/SkeletalMeshLODImporterData.h"
-#include "SkeletalMeshTypes.h"
+#include "SkinnedMeshComponentScopes.h"
 #include "UObject/Object.h"
 #include "UObject/ObjectMacros.h"
+
+#if WITH_EDITOR
+#include "Rendering/SkeletalMeshLODImporterData.h"
+#endif
 
 #include "InterchangeSkeletalMeshFactory.generated.h"
 

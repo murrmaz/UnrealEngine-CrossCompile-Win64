@@ -19,6 +19,7 @@
 #include "Async/SharedLock.h"
 #include "Async/UniqueLock.h"
 #include "EngineLogs.h"
+#include "SkeletalMeshEngineData.h"
 #include "UObject/UnrealType.h"
 #endif
 
@@ -48,7 +49,7 @@ FGuid GetSkeletonHierarchyGuid(const USkeleton* Skeleton)
 
 FGuid GetSkeletonHierarchyGuid(const USkeletalMesh* SkeletalMesh)
 {
-	return SkeletalMesh != nullptr ? GetSkeletonHierarchyGuid(SkeletalMesh->GetSkeleton()) : FGuid();
+	return SkeletalMesh != nullptr ? GetSkeletonHierarchyGuid(SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()) : FGuid();
 }
 #endif
 

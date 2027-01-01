@@ -7,6 +7,7 @@
 #include "Graph/AnimNext_LODPose.h"
 #include "Graph/UAFSystemOutputComponent.h"
 #include "Module/AnimNextModuleInstance.h"
+#include "SkeletalMeshEngineData.h"
 #include "UAF/AbstractSkeleton/AbstractSkeletonSetBinding.h"
 #include "UAF/AbstractSkeleton/AbstractSkeletonUtils.h"
 #include "UAF/Attributes/UAFAttributeSchema.h"
@@ -167,7 +168,7 @@ void FUAFUseExternalPoseNode::PreUpdate(FUAFAnimGraphUpdateContext& Context)
 			{
 				UAbstractSkeletonSetBinding* SetBinding = nullptr;
 				UAbstractSkeletonLabelBinding* LabelBinding = nullptr;
-				AbstractSkeleton::FUtils::GetOrCreateDefaultBindings(const_cast<USkeleton*>(SourceMesh->GetSkeleton()), SetBinding, LabelBinding);
+				AbstractSkeleton::FUtils::GetOrCreateDefaultBindings(const_cast<USkeleton*>(SourceMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()), SetBinding, LabelBinding);
 				if (SetBinding != nullptr)
 				{
 					// Requery the cache so binding edits take effect on the next update.

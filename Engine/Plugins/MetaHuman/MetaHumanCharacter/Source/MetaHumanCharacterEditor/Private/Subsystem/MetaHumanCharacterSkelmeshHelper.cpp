@@ -22,6 +22,7 @@
 #include "Engine/SkinnedAssetCommon.h"
 #include "Rendering/SkeletalMeshModel.h"
 #include "SkeletalMeshAttributes.h"
+#include "SkeletalMeshEngineData.h"
 #include "MeshConversionOptions.h"
 #include "DynamicMeshToMeshDescription.h"
 #include "BoneWeights.h"
@@ -323,7 +324,7 @@ namespace UE::MetaHuman::Build
 		
 		// Update the skeletal mesh and the skeleton so that their ref skeletons are in sync and the skeleton's preview mesh
 		// is the one we just created.
-		NewSkeletalMesh->SetSkeleton(Options.Skeleton);
+		NewSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Options.Skeleton);
 		Options.Skeleton->MergeAllBonesToBoneTree(NewSkeletalMesh);
 		if (!Options.Skeleton->GetPreviewMesh())
 		{

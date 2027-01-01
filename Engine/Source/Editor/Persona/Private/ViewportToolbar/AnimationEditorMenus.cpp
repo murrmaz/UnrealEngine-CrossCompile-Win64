@@ -30,6 +30,7 @@
 #include "SAnimationEditorViewport.h"
 #include "ShowFlagMenuCommands.h"
 #include "SimulationEditorExtender.h"
+#include "SkeletalMeshEngineData.h"
 #include "ToolMenus.h"
 #include "UICommandList_Pinnable.h"
 #include "Rendering/SkinWeightProfile.h"
@@ -691,7 +692,7 @@ void FillCharacterMirrorMenu(UToolMenu* InMenu)
 	UAnimPreviewInstance* PreviewInstance = PreviewComp->PreviewInstance;
 	if (Mesh && PreviewInstance)
 	{
-		USkeleton* Skeleton = Mesh->GetSkeleton();
+		USkeleton* Skeleton = Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 
 		FAssetPickerConfig AssetPickerConfig;
 		AssetPickerConfig.Filter.ClassPaths.Add(UMirrorDataTable::StaticClass()->GetClassPathName());

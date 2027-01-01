@@ -20,6 +20,7 @@
 #include "Rendering/SkeletalMeshLODModel.h"
 #include "MeshDescription.h"
 #include "SkeletalMeshAttributes.h"
+#include "SkeletalMeshEngineData.h"
 #include "MetaHumanRigEvaluatedState.h"
 #include "MetaHumanCharacterSkelMeshUtils.h"
 #include "MetaHumanCommonDataUtils.h"
@@ -52,9 +53,10 @@ BEGIN_DEFINE_SPEC(FMetaHumanCharacterEditorSubsystemTest, "MetaHumanCreator.Edit
 
 		if (FaceMesh)
 		{
-			TestNotNull(TEXT("Face SKM Skeleton"), FaceMesh->GetSkeleton());
-			TestNotNull(TEXT("Face SKM Post Process ABP"), FaceMesh->GetPostProcessAnimBlueprint().Get());
-			TestNotNull(TEXT("Face SKM Physics Asset"), FaceMesh->GetPhysicsAsset());
+			FSkeletalMeshEngineData& FaceMeshEngineData = FaceMesh->GetPartial<FSkeletalMeshEngineData>();
+			TestNotNull(TEXT("Face SKM Skeleton"), FaceMeshEngineData.GetSkeleton());
+			TestNotNull(TEXT("Face SKM Post Process ABP"), FaceMeshEngineData.GetPostProcessAnimBlueprint().Get());
+			TestNotNull(TEXT("Face SKM Physics Asset"), FaceMeshEngineData.GetPhysicsAsset());
 
 			UDNA* DNAUserData = USkelMeshDNAUtils::GetMeshDNAAsset(FaceMesh);
 			TestNotNull(TEXT("Face SKM DNA"), DNAUserData);

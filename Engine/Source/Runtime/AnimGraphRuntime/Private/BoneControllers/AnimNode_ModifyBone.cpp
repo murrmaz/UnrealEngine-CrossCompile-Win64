@@ -50,7 +50,7 @@ void FAnimNode_ModifyBone::EvaluateSkeletalControl_AnyThread(FComponentSpacePose
 	// if you'd like to translate first, you'll need two nodes that first node does translate and second nodes to rotate.
 	const FBoneContainer& BoneContainer = Output.Pose.GetPose().GetBoneContainer();
 
-	FCompactPoseBoneIndex CompactPoseBoneToModify = BoneToModify.GetCompactPoseIndex(BoneContainer);
+	FCompactPoseBoneIndex CompactPoseBoneToModify = BoneContainer.GetCompactPoseIndexFromBoneReference(BoneToModify);
 	FTransform NewBoneTM = Output.Pose.GetComponentSpaceTransform(CompactPoseBoneToModify);
 	FTransform ComponentTransform = Output.AnimInstanceProxy->GetComponentTransform();
 
@@ -109,7 +109,7 @@ void FAnimNode_ModifyBone::EvaluateSkeletalControl_AnyThread(FComponentSpacePose
 		FAnimationRuntime::ConvertBoneSpaceTransformToCS(ComponentTransform, Output.Pose, NewBoneTM, CompactPoseBoneToModify, TranslationSpace);
 	}
 	
-	OutBoneTransforms.Add( FBoneTransform(BoneToModify.GetCompactPoseIndex(BoneContainer), NewBoneTM) );
+	OutBoneTransforms.Add( FBoneTransform(BoneContainer.GetCompactPoseIndexFromBoneReference(BoneToModify), NewBoneTM) );
 
 	TRACE_ANIM_NODE_VALUE(Output, TEXT("Target"), BoneToModify.BoneName);
 }
@@ -117,11 +117,11 @@ void FAnimNode_ModifyBone::EvaluateSkeletalControl_AnyThread(FComponentSpacePose
 bool FAnimNode_ModifyBone::IsValidToEvaluate(const USkeleton* Skeleton, const FBoneContainer& RequiredBones) 
 {
 	// if both bones are valid
-	return (BoneToModify.IsValidToEvaluate(RequiredBones));
+	return (RequiredBones.ContainsBoneReference(BoneToModify));
 }
 
 void FAnimNode_ModifyBone::InitializeBoneReferences(const FBoneContainer& RequiredBones) 
 {
 	DECLARE_SCOPE_HIERARCHICAL_COUNTER_ANIMNODE(InitializeBoneReferences)
-	BoneToModify.Initialize(RequiredBones);
+	RequiredBones.InitializeBoneReference(BoneToModify);
 }

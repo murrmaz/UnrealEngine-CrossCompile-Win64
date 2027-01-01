@@ -92,7 +92,7 @@ void UAnimDetailsProxyVector2D::AdoptValues(const ERigControlValueType RigContro
 			const FControlSettingsTopology& ControlElementSettings = ControlRig->GetHierarchy()->GetControlSettingsTopology(ControlElement);
 			if (ControlElementSettings.ControlType == ERigControlType::Vector2D)
 			{
-				const FRigControlValue ControlValue = ControlRig->GetControlValue(ControlElement, RigControlValueType);
+				const FRigControlValue ControlValue = GetControlValueToAdopt(ControlRig, ControlElement, RigControlValueType);
 				const FVector3f Vec3Value = ControlValue.Get<FVector3f>();
 				Value = FVector2D(Vec3Value.X, Vec3Value.Y);
 			}

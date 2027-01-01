@@ -21,13 +21,13 @@
 #include "Serialization/ObjectAndNameAsStringProxyArchive.h"
 #include "Serialization/ObjectReader.h"
 #include "Serialization/ObjectWriter.h"
-#include "StaticMeshBuild/StaticMeshBuildEvents.h"
 #include "StaticMeshResources.h"
 #include "UObject/ObjectRedirector.h"
 #include "UObject/Package.h"
 
 #if WITH_EDITORONLY_DATA
 #include "RenderCooker/TextureBuildData.h"
+#include "StaticMeshDerivedData.h"
 #endif
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(USDAssetCache2)
@@ -543,7 +543,7 @@ namespace UE::AssetCache::Private
 				ITargetPlatformManagerModule& TargetPlatformManager = GetTargetPlatformManagerRef();
 				ITargetPlatform* RunningPlatform = TargetPlatformManager.GetRunningTargetPlatform();
 				const FStaticMeshLODSettings& LODSettings = RunningPlatform->GetStaticMeshLODSettings();
-				StaticMesh->GetPartial<FStaticMeshBuildEvents>().CacheRunningRenderData(RunningPlatform, LODSettings);
+				StaticMesh->GetPartial<FStaticMeshDerivedData>().CacheRunningRenderData(RunningPlatform, LODSettings);
 				StaticMesh->InitResources();
 			}
 		}

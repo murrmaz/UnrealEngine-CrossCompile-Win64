@@ -10,7 +10,7 @@
 #include "InteractiveToolManager.h"
 #include "ILevelEditor.h"
 #include "LevelEditor.h"
-#include "MotionTrailTool.h"
+#include "MotionTrailInteraction.h"
 #include "Tools/EdModeInteractiveToolsContext.h"
 #include "AnimationMixerTrackEditMode.h"
 #include "EditorModeManager.h"
@@ -54,6 +54,7 @@
 #include "SequencerCommonHelpers.h"
 #include "SequencerSectionPainter.h"
 #include "SequencerUtilities.h"
+#include "SkeletalMeshEngineData.h"
 #include "TimeToPixel.h"
 #include "Widgets/Input/SComboButton.h"
 #include "Widgets/Images/SImage.h"
@@ -526,32 +527,24 @@ void FAnimationMixerTrackEditor::OnInitialize()
 			MixerEditMode->SetSequencer(Sequencer);
 		}
 
-		// Register to add mixer trail hierarchies when the motion trail tool sets up
-		AdditionalTrailHierarchiesHandle = UMotionTrailTool::OnCreateAdditionalTrailHierarchies.AddRaw(
+		// Register to add mixer trail hierarchies when the motion trails set up
+		AdditionalTrailHierarchiesHandle = UMotionTrailInteraction::OnCreateAdditionalTrailHierarchies.AddRaw(
 			this, &FAnimationMixerTrackEditor::OnCreateAdditionalTrailHierarchies);
 
-		// If the motion trail tool is already active, add the mixer hierarchy now
+		// If the motion trails are already running, add the mixer hierarchy now
 		// since SetupIntegration already broadcast before we registered.
-		FLevelEditorModule* LevelEditorModule = FModuleManager::GetModulePtr<FLevelEditorModule>(TEXT("LevelEditor"));
-		if (LevelEditorModule)
+		UMotionTrailInteraction* Trails = UMotionTrailInteraction::Get();
+		if (Trails && Trails->IsRunning())
 		{
-			TSharedPtr<ILevelEditor> LevelEditor = LevelEditorModule->GetLevelEditorInstance().Pin();
-			if (LevelEditor.IsValid())
-			{
-				if (UMotionTrailTool* TrailTool = Cast<UMotionTrailTool>(
-						LevelEditor->GetEditorModeManager().GetInteractiveToolsContext()->ToolManager->GetActiveTool(EToolSide::Left)))
-				{
-					TWeakPtr<ISequencer> WeakSeq = Sequencer;
-					MixerTrailHierarchy = MakeShared<FAnimMixerTrailHierarchy>(WeakSeq);
-					MixerTrailHierarchy->Initialize();
-					TrailTool->AddTrailHierarchy(MixerTrailHierarchy);
+			TWeakPtr<ISequencer> WeakSeq = Sequencer;
+			MixerTrailHierarchy = MakeShared<FAnimMixerTrailHierarchy>(WeakSeq);
+			MixerTrailHierarchy->Initialize();
+			Trails->AddTrailHierarchy(MixerTrailHierarchy);
 
-					if (UAnimationMixerTrackEditMode* MixerEditMode = Cast<UAnimationMixerTrackEditMode>(
-							GLevelEditorModeTools().GetActiveScriptableMode(UAnimationMixerTrackEditMode::ModeName)))
-					{
-						MixerEditMode->SetTrailHierarchy(MixerTrailHierarchy);
-					}
-				}
+			if (UAnimationMixerTrackEditMode* MixerEditMode = Cast<UAnimationMixerTrackEditMode>(
+					GLevelEditorModeTools().GetActiveScriptableMode(UAnimationMixerTrackEditMode::ModeName)))
+			{
+				MixerEditMode->SetTrailHierarchy(MixerTrailHierarchy);
 			}
 		}
 	}
@@ -572,7 +565,7 @@ void FAnimationMixerTrackEditor::OnRelease()
 
 	if (bRegisteredLevelEditorMode)
 	{
-		UMotionTrailTool::OnCreateAdditionalTrailHierarchies.Remove(AdditionalTrailHierarchiesHandle);
+		UMotionTrailInteraction::OnCreateAdditionalTrailHierarchies.Remove(AdditionalTrailHierarchiesHandle);
 		MixerTrailHierarchy.Reset();
 
 		if (--MixerEditModeRefCount == 0)
@@ -1405,7 +1398,7 @@ void FAnimationMixerTrackEditor::BuildTrackContextMenu(FMenuBuilder& MenuBuilder
 	USkeletalMeshComponent* SkelMeshComp = AcquireSkeletalMeshFromObjectGuid(ObjectBinding, SequencerPtr);
 	if (!SkelMeshComp || !SkelMeshComp->GetSkeletalMeshAsset()) return;
 
-	USkeleton* Skeleton = SkelMeshComp->GetSkeletalMeshAsset()->GetSkeleton();
+	USkeleton* Skeleton = SkelMeshComp->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	if (!Skeleton) return;
 
 	UObject* BoundObject = SequencerPtr->FindSpawnedObjectOrTemplate(ObjectBinding);

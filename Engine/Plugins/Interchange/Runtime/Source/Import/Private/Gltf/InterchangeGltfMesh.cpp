@@ -19,6 +19,7 @@
 #include "InterchangeImportLog.h"
 
 #include "GPUSkinVertexFactory.h"
+#include "Rendering/SkinBoneInfluences.h"
 
 #define LOCTEXT_NAMESPACE "InterchangeGltfMesh"
 
@@ -255,7 +256,7 @@ namespace UE::Interchange::Gltf::Private
 		auto GetBuiltInfluenceCount = [ProjectInfluenceLimit](int32 ImportedInfluenceCount)
 		{
 			const int32 BuiltInfluenceCount = FMath::Min(ImportedInfluenceCount, ProjectInfluenceLimit);
-			return BuiltInfluenceCount > EXTRA_BONE_INFLUENCES && !FGPUBaseSkinVertexFactory::UseUnlimitedBoneInfluences(static_cast<uint32>(BuiltInfluenceCount))
+			return BuiltInfluenceCount > EXTRA_BONE_INFLUENCES && !FUnlimitedBoneInfluencesSettings::GetForRunningProcess().UsesUnlimitedBoneInfluences(static_cast<uint32>(BuiltInfluenceCount))
 				? EXTRA_BONE_INFLUENCES
 				: BuiltInfluenceCount;
 		};

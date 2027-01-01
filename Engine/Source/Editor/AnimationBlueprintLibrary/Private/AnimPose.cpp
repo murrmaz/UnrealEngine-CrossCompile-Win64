@@ -32,6 +32,7 @@
 #include "Misc/MemStack.h"
 #include "PreviewScene.h"
 #include "ReferenceSkeleton.h"
+#include "SkeletalMeshEngineData.h"
 #include "Engine/SkeletalMeshSocket.h"
 #include "Templates/Casts.h"
 #include "Trace/Detail/Channel.h"
@@ -213,7 +214,7 @@ void FAnimPose::SetPose(const FAnimationPoseData& PoseData)
 		const USkeletalMesh* SkeletalMesh = ContextBoneContainer.GetSkeletalMeshAsset();
 		if (SkeletalMesh)
 		{
-			Sockets = SkeletalMesh->GetActiveSocketList();
+			Sockets = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetActiveSocketList();
 		}
 		else if (Skeleton)
 		{
@@ -484,7 +485,7 @@ void UAnimPoseExtensions::EvaluateAnimationBlueprintWithInputPose(const FAnimPos
 				UAnimBlueprintGeneratedClass* AnimGeneratedClass = AnimationBlueprint->GetAnimBlueprintGeneratedClass();
 				if (AnimGeneratedClass)
 				{
-					if (AnimGeneratedClass->TargetSkeleton == TargetSkeletalMesh->GetSkeleton())
+					if (AnimGeneratedClass->TargetSkeleton == TargetSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())
 					{
 						FMemMark Mark(FMemStack::Get());
 						
@@ -537,7 +538,7 @@ void UAnimPoseExtensions::EvaluateAnimationBlueprintWithInputPose(const FAnimPos
 					}
 					else
 					{
-						UE_LOGF(LogAnimationPoseScripting, Error, "Animation Blueprint target Skeleton %ls does not match Target Skeletal Mesh its Skeleton %ls", *AnimGeneratedClass->TargetSkeleton->GetName(), *TargetSkeletalMesh->GetSkeleton()->GetName());	
+						UE_LOGF(LogAnimationPoseScripting, Error, "Animation Blueprint target Skeleton %ls does not match Target Skeletal Mesh its Skeleton %ls", *AnimGeneratedClass->TargetSkeleton->GetName(), *TargetSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()->GetName());	
 					}
 				
 				}

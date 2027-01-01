@@ -1,12 +1,13 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 // Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
 
-// This file is also compiled into programs that do not link Engine. It may include only Core
-// and CoreUObject.
+// This file is also compiled into programs that do not link Engine. It may include only Core,
+// CoreUObject and the EdGraph directory of EngineCore.
 
 #pragma once
 
 #include "CoreMinimal.h"
+#include "EdGraph/EdGraphPinDirection.h"
 #include "Misc/Guid.h"
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
@@ -16,6 +17,23 @@
 #include "EdGraphPinType.generated.h"
 
 struct FEdGraphPinType;
+
+inline const TCHAR* const LexToString(const EEdGraphPinDirection State)
+{
+	switch (State)
+	{
+	case EEdGraphPinDirection::EGPD_Input:
+		return TEXT("Input");
+	case EEdGraphPinDirection::EGPD_Output:
+		return TEXT("Output");
+	case EEdGraphPinDirection::EGPD_MAX:
+	default:
+		break;
+	}
+
+	checkf(false, TEXT("Missing EEdGraphPinDirection Type: %d"), static_cast<const int32>(State));
+	return TEXT("");
+}
 
 /**
   * Struct used to define information for terminal types, e.g. types that can be contained
@@ -81,32 +99,6 @@ struct FEdGraphTerminalType
 		return !(A != B);
 	}
 };
-
-/** Enum used to define which way data flows into or out of this pin. */
-UENUM()
-enum EEdGraphPinDirection : int
-{
-	EGPD_Input,
-	EGPD_Output,
-	EGPD_MAX,
-};
-
-inline const TCHAR* const LexToString(const EEdGraphPinDirection State)
-{
-	switch (State)
-	{
-	case EEdGraphPinDirection::EGPD_Input:
-		return TEXT("Input");
-	case EEdGraphPinDirection::EGPD_Output:
-		return TEXT("Output");
-	case EEdGraphPinDirection::EGPD_MAX:
-	default:
-		break;
-	}
-
-	checkf(false, TEXT("Missing EEdGraphPinDirection Type: %d"), static_cast<const int32>(State));
-	return TEXT("");
-}
 
 /** Enum used to define what container type a pin represents. */
 UENUM()

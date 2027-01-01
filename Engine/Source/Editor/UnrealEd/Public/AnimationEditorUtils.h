@@ -18,7 +18,10 @@
 #include "IAssetTools.h"
 #include "AssetToolsModule.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "UObject/SoftObjectPtr.h"
+
+#define UE_API UNREALED_API
 
 class FMenuBuilder;
 class UAnimBlueprint;
@@ -100,13 +103,13 @@ public:
 
 	SLATE_END_ARGS()
 
-	UNREALED_API SAnimationCompressionSelectionDialog();
-	UNREALED_API virtual ~SAnimationCompressionSelectionDialog();
+	UE_API SAnimationCompressionSelectionDialog();
+	UE_API virtual ~SAnimationCompressionSelectionDialog();
 
-	UNREALED_API virtual void Construct(const FArguments& InArgs, const FAnimationCompressionSelectionDialogConfig& InConfig);
+	UE_API virtual void Construct(const FArguments& InArgs, const FAnimationCompressionSelectionDialogConfig& InConfig);
 
 	/** Sets the delegate handler for when an open operation is committed */
-	UNREALED_API void SetOnAssetSelected(const FOnAssetSelected& InHandler);
+	UE_API void SetOnAssetSelected(const FOnAssetSelected& InHandler);
 
 private:
 	void DoSelectAsset(const FAssetData& SelectedAsset);
@@ -139,17 +142,17 @@ DECLARE_DELEGATE_RetVal_OneParam(bool, FAnimAssetCreated, TArray<class UObject*>
 //Animation editor utility functions
 namespace AnimationEditorUtils
 {
-	UNREALED_API FAssetData CreateModalAnimationCompressionSelectionDialog(const FAnimationCompressionSelectionDialogConfig& InConfig);
+	UE_API FAssetData CreateModalAnimationCompressionSelectionDialog(const FAnimationCompressionSelectionDialogConfig& InConfig);
 
-	UNREALED_API void CreateAnimationAssets(const TArray<TSoftObjectPtr<UObject>>& SkeletonsOrSkeletalMeshes, TSubclassOf<UAnimationAsset> AssetClass, const FString& InPrefix, FAnimAssetCreated AssetCreated, UObject* NameBaseObject = nullptr, bool bDoNotShowNameDialog = false, bool bAllowReplaceExisting = false);
+	UE_API void CreateAnimationAssets(const TArray<TSoftObjectPtr<UObject>>& SkeletonsOrSkeletalMeshes, TSubclassOf<UAnimationAsset> AssetClass, const FString& InPrefix, FAnimAssetCreated AssetCreated, UObject* NameBaseObject = nullptr, bool bDoNotShowNameDialog = false, bool bAllowReplaceExisting = false);
 	
-	UNREALED_API void CreateNewAnimBlueprint(TArray<TWeakObjectPtr<UObject>> SkeletonsOrSkeletalMeshes, FAnimAssetCreated AssetCreated, bool bInContentBrowser);
-	UNREALED_API void CreateNewAnimBlueprint(TArray<TSoftObjectPtr<UObject>> SkeletonsOrSkeletalMeshes, FAnimAssetCreated AssetCreated, bool bInContentBrowser);
-	UNREALED_API void FillCreateAssetMenu(FMenuBuilder& MenuBuilder, const TArray<TSoftObjectPtr<UObject>>& SkeletonsOrSkeletalMeshes, FAnimAssetCreated AssetCreated, bool bInContentBrowser=true);
-	UNREALED_API void CreateUniqueAssetName(const FString& InBasePackageName, const FString& InSuffix, FString& OutPackageName, FString& OutAssetName);
+	UE_API void CreateNewAnimBlueprint(TArray<TWeakObjectPtr<UObject>> SkeletonsOrSkeletalMeshes, FAnimAssetCreated AssetCreated, bool bInContentBrowser);
+	UE_API void CreateNewAnimBlueprint(TArray<TSoftObjectPtr<UObject>> SkeletonsOrSkeletalMeshes, FAnimAssetCreated AssetCreated, bool bInContentBrowser);
+	UE_API void FillCreateAssetMenu(FMenuBuilder& MenuBuilder, const TArray<TSoftObjectPtr<UObject>>& SkeletonsOrSkeletalMeshes, FAnimAssetCreated AssetCreated, bool bInContentBrowser=true);
+	UE_API void CreateUniqueAssetName(const FString& InBasePackageName, const FString& InSuffix, FString& OutPackageName, FString& OutAssetName);
 
 	/** Applies the animation compression codecs to the sequence list with optional override settings */
-	UNREALED_API bool ApplyCompressionAlgorithm(TArray<UAnimSequence*>& AnimSequencePtrs, UAnimBoneCompressionSettings* OverrideSettings);
+	UE_API bool ApplyCompressionAlgorithm(TArray<UAnimSequence*>& AnimSequencePtrs, UAnimBoneCompressionSettings* OverrideSettings);
 
 	// template version of simple creating animation asset
 	template< class T >
@@ -160,7 +163,7 @@ namespace AnimationEditorUtils
 		if (Skeleton == nullptr)
 		{
 			SkeletalMesh = CastChecked<USkeletalMesh>(SkeletonOrSkeletalMesh);
-			Skeleton = SkeletalMesh->GetSkeleton();
+			Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 		}
 
 		if (Skeleton)
@@ -190,13 +193,13 @@ namespace AnimationEditorUtils
 		return nullptr;
 	}
 	
-	UNREALED_API void RemovePoseWatch(UPoseWatch* PoseWatch, UAnimBlueprint* AnimBlueprintIfKnown=nullptr);
+	UE_API void RemovePoseWatch(UPoseWatch* PoseWatch, UAnimBlueprint* AnimBlueprintIfKnown=nullptr);
 
 	// Delegate fired when a pose watch is added or removed
 	DECLARE_MULTICAST_DELEGATE_TwoParams(FOnPoseWatchesChanged, UAnimBlueprint* /*InAnimBlueprint*/, UEdGraphNode* /*InNode*/);
-	UNREALED_API FOnPoseWatchesChanged& OnPoseWatchesChanged();
+	UE_API FOnPoseWatchesChanged& OnPoseWatchesChanged();
 
-	UNREALED_API void SetupDebugLinkedAnimInstances(UAnimBlueprint* InAnimBlueprint, UObject* InRootObjectBeingDebugged);
+	UE_API void SetupDebugLinkedAnimInstances(UAnimBlueprint* InAnimBlueprint, UObject* InRootObjectBeingDebugged);
 
 	//////////////////////////////////////////////////////////////////////////////////////////
 
@@ -210,7 +213,7 @@ namespace AnimationEditorUtils
 			if (Skeleton == nullptr)
 			{
 				SkeletalMesh = CastChecked<USkeletalMesh>(SkeletonsOrSkeletalMeshes[0].LoadSynchronous());
-				Skeleton = SkeletalMesh->GetSkeleton();
+				Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 			}
 
 			if(Skeleton)
@@ -261,3 +264,5 @@ namespace AnimationEditorUtils
 		}
 	}
 } // namespace AnimationEditorUtils
+
+#undef UE_API

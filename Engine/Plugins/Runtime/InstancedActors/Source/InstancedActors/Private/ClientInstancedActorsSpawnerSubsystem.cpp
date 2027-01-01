@@ -6,6 +6,7 @@
 #include "InstancedActorsDebug.h"
 #include "MassEntitySubsystem.h"
 #include "Engine/Level.h"
+#include "Engine/World.h"
 #include "InstancedActorsSettings.h"
 
 

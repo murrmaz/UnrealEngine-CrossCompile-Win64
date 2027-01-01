@@ -4014,9 +4014,9 @@ void FTextLayoutJustify::Define()
 		// and only an invalidation for layout prepasses it again
 		TGuardValue<bool> FastUpdatePath(GSlateIsOnFastUpdatePath, true);
 		bool bInvalidatesLayout = false;
-		const FDelegateHandle InvalidatedHandle = FSlateCoreDelegates::OnWidgetInvalidated().AddLambda([&bInvalidatesLayout, &Widget](const FSlateWidgetInvalidatedArgs& Args)
+		const FDelegateHandle InvalidatedHandle = FSlateCoreDelegates::OnWidgetInvalidated().AddLambda([&bInvalidatesLayout, &Widget](const SWidget& InvalidatedWidget, const FSlateWidgetInvalidatedArgs& Args)
 		{
-			bInvalidatesLayout |= Args.Widget == &Widget.Get() && EnumHasAnyFlags(Args.WidgetReason, EInvalidateWidgetReason::Layout);
+			bInvalidatesLayout |= &InvalidatedWidget == &Widget.Get() && EnumHasAnyFlags(Args.WidgetReason, EInvalidateWidgetReason::Layout);
 		});
 		auto PaintNextFrame = [&bInvalidatesLayout, &Widget]()
 		{

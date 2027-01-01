@@ -10,9 +10,11 @@
 #include "Templates/UniquePtr.h"
 #include "Delegates/IDelegateInstance.h"
 #include "ToolsetCore/ToolsetRegistration.h"
+#include "UObject/StrongObjectPtr.h"
 
 class FExtender;
 class FUICommandList;
+class UMotionTrailInteraction;
 
 namespace UE
 {
@@ -32,6 +34,9 @@ public:
 
 	/** The Toggle Ghosts manager, or null while the module is shut down. */
 	FSequencerGhostManager* GetGhostManager() const { return GhostManager.Get(); }
+
+	/** The running motion trails, or null while trails are hidden. */
+	UMotionTrailInteraction* GetTrailInteraction() const;
 
 private:
 	TSharedPtr<FUICommandList> CommandBindings;
@@ -66,6 +71,12 @@ private:
 
 	//delegates
 	void OnMotionTralOptionChanged(FName PropertyName);
+
+	/** Shuts the motion trails down and releases them. */
+	void StopTrailInteraction();
+
+	/** Motion trails in the level viewport, alive while trails are shown. */
+	TStrongObjectPtr<UMotionTrailInteraction> TrailInteraction;
 
 	/** Toggle Ghosts feature lifecycle (tracker creation, evaluation ticking). */
 	TUniquePtr<FSequencerGhostManager> GhostManager;

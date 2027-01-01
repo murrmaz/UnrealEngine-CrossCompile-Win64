@@ -11,10 +11,10 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/SkeletalMeshSocket.h"
+#include "SkeletalMeshEngineData.h"
 #include "SkeletalMeshSceneProxy.h"
 #include "Engine/SkinnedAssetCommon.h"
 #include "PhysicsEngine/PhysicsAsset.h"
-#include "Rendering/SkeletalMeshModel.h"
 #include "Rendering/SkeletalMeshRenderData.h"
 #include "AssetRegistry/AssetData.h"
 #include "AssetRegistry/AssetRegistryModule.h"
@@ -186,7 +186,7 @@ static void BuildSkeletonBoneIndexMaps(TConstArrayView<int32> MeshToSkeletonTabl
 	}
 
 	// The skeleton is null when its package failed to load.
-	const USkeleton* Skeleton = SkeletalMesh->GetSkeleton();
+	const USkeleton* Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	if (Skeleton == nullptr)
 	{
 		UE_LOGF(LogAnimGenerationTools, Warning, "Error generating CanonicalBoneSet for SkeletalMesh %ls. No Skeleton.", *SkeletalMesh->GetPathName());
@@ -404,7 +404,7 @@ static void BuildSkeletonBoneIndexMaps(TConstArrayView<int32> MeshToSkeletonTabl
 	}
 
 	// The caches of the pose read the skeleton of the mesh, so the update must not pair the mesh bones with another skeleton.
-	if (SkeletalMesh->GetSkeleton() != Skeleton)
+	if (SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() != Skeleton)
 	{
 		return false;
 	}
@@ -447,7 +447,7 @@ static void BuildSkeletonBoneIndexMaps(TConstArrayView<int32> MeshToSkeletonTabl
 		USkeletalMeshComponent::GetRequiredVirtualBones(SkeletalMesh, OutRequiredBones);
 
 		// Add any bones used by physics SkeletalBodySetups
-		const UPhysicsAsset* const PhysicsAsset = SkeletalMeshComponent != nullptr ? SkeletalMeshComponent->GetPhysicsAsset() : SkeletalMesh->GetPhysicsAsset();
+		const UPhysicsAsset* const PhysicsAsset = SkeletalMeshComponent != nullptr ? SkeletalMeshComponent->GetPhysicsAsset() : SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetPhysicsAsset();
 		// If we have a PhysicsAsset, we also need to make sure that all the bones used by it are always updated, as its used
 		// by line checks etc. We might also want to kick in the physics, which means having valid bone transforms.
 		if (PhysicsAsset)
@@ -529,7 +529,7 @@ static FString GetBoneNameSafe(const USkeletalMesh* SkeletalMesh, const uint32 B
 {
 	FString BoneName;
 
-	if (const USkeleton* Skeleton = SkeletalMesh->GetSkeleton())
+	if (const USkeleton* Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())
 	{
 		if (Skeleton->GetReferenceSkeleton().IsValidIndex(BoneIndex))
 		{
@@ -727,7 +727,7 @@ void FGenerationTools::FixLODRequiredBones(const int32 NumLODs
 {
 	bool bAllSocketsAlwaysAnimate = true;
 
-	TArray<USkeletalMeshSocket*> ActiveSocketList = SkeletalMesh->GetActiveSocketList();
+	TArray<USkeletalMeshSocket*> ActiveSocketList = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetActiveSocketList();
 	for (const USkeletalMeshSocket* Socket : ActiveSocketList)
 	{
 		const int32 BoneIndex = SkeletalMesh->GetRefSkeleton().FindBoneIndex(Socket->BoneName);

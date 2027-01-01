@@ -11,10 +11,12 @@
 #include "Engine/SkeletalMesh.h"
 #include "Engine/SkinnedAssetCommon.h"
 #include "GeometryCollection/ManagedArrayCollection.h"
+#include "Materials/MaterialInterface.h"
 #include "MeshDescriptionToDynamicMesh.h"
 #include "PhysicsEngine/PhysicsAsset.h"
 #include "Rendering/SkeletalMeshLODModel.h"
 #include "Rendering/SkeletalMeshModel.h"
+#include "SkeletalMeshEngineData.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(SkeletalMeshImportNode)
 
@@ -204,7 +206,7 @@ void FChaosClothAssetSkeletalMeshImportNode_v2::Evaluate(UE::Dataflow::FContext&
 
 			FClothGeometryTools::CleanupAndCompactMesh(ClothCollection);
 
-			if (const UPhysicsAsset* PhysicsAsset = bSetPhysicsAsset ? InSkeletalMesh->GetPhysicsAsset() : nullptr)
+			if (const UPhysicsAsset* PhysicsAsset = bSetPhysicsAsset ? InSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetPhysicsAsset() : nullptr)
 			{
 				ClothFacade.SetPhysicsAssetSoftObjectPathName(PhysicsAsset->GetPathName());
 			}
@@ -287,7 +289,7 @@ void FChaosClothAssetSkeletalMeshImportNode::Evaluate(UE::Dataflow::FContext& Co
 				}
 			}
 
-			if (const UPhysicsAsset* PhysicsAsset = bSetPhysicsAsset ? InSkeletalMesh->GetPhysicsAsset() : nullptr)
+			if (const UPhysicsAsset* PhysicsAsset = bSetPhysicsAsset ? InSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetPhysicsAsset() : nullptr)
 			{
 				ClothFacade.SetPhysicsAssetSoftObjectPathName(PhysicsAsset->GetPathName());
 			}

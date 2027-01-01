@@ -6,6 +6,7 @@
 #include "AnimationUtils.h"
 #include "Engine/SkeletalMesh.h"
 #include "Misc/PackageName.h"
+#include "SkeletalMeshEngineData.h"
 #include "UObject/Package.h"
 #include "UObject/SavePackage.h"
 
@@ -62,7 +63,8 @@ void FCurveSamplingAnimationAssetTerminalNode::SetAssetValue(TObjectPtr<UObject>
 #if WITH_EDITOR
 		if (AssetToSet)
 		{
-			if (!InSkeletalMesh->GetSkeleton())
+			FSkeletalMeshEngineData& EngineData = InSkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
+			if (!EngineData.GetSkeleton())
 			{
 				Context.Error(FString::Printf(
 					TEXT("Input skeletal Mesh [%s] has no skeleton."),
@@ -73,7 +75,7 @@ void FCurveSamplingAnimationAssetTerminalNode::SetAssetValue(TObjectPtr<UObject>
 			static bool bTransactRecording = false;
 
 			// set skeleton
-			AssetToSet->SetSkeleton(InSkeletalMesh->GetSkeleton());
+			AssetToSet->SetSkeleton(EngineData.GetSkeleton());
 
 			if (!AssetToSet->BoneCompressionSettings)
 			{

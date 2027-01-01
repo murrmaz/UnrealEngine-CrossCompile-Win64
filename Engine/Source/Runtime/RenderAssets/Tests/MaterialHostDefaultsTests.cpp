@@ -134,10 +134,6 @@ TEST_CASE("RenderAssets::MaterialHostDefaults::The hosts without Engine answer n
 		CHECK_FALSE(Host.AreShaderErrorsFatal());
 		Host.FinishAllShaderCompilation();
 
-#if WITH_EDITORONLY_DATA
-		CHECK_FALSE(Host.MaterialInstance_ConsumeLegacySavedCachedDataFlag(Instance));
-#endif
-
 		UE::Materials::SetMaterialBuildHost(nullptr);
 		CHECK(&UE::Materials::GetMaterialBuildHost() == &Host);
 	}
@@ -211,6 +207,9 @@ TEST_CASE("RenderAssets::MaterialHostDefaults::The hosts without Engine answer n
 		CHECK(Host.GetMaterialFunctionInterfaceEditorOnlyData(*Objects.Function) == nullptr);
 		CHECK(Host.GetMaterialFunctionEditorOnlyData(*Objects.Function) == nullptr);
 		CHECK(Host.GetMaterialInstanceStaticParameters(Instance) == nullptr);
+		TArray<UMaterialExpressionCustomOutput*> CustomOutputs;
+		Host.GatherCustomOutputExpressions(Material, CustomOutputs);
+		CHECK(CustomOutputs.IsEmpty());
 
 		// The name editor-only data objects get comes from their owner's name.
 		CHECK(UE::Materials::GetEditorOnlyDataName(TEXT("Material")) == TEXT("MaterialEditorOnlyData"));

@@ -28,6 +28,7 @@
 #include "AnimGenOfflineRetargetTask.h"
 #include "Editor.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
 #include "Tasks/Task.h"
@@ -169,7 +170,8 @@ bool FAnimGenOfflineBackgroundRetargetTaskTest::RunTest(const FString& Parameter
 	{
 		return false;
 	}
-	TestEqual(TEXT("Fresh commit uses the target skeleton"), Sequence->GetSkeleton(), TargetMesh->GetSkeleton());
+	FSkeletalMeshEngineData& EngineData = TargetMesh->GetPartial<FSkeletalMeshEngineData>();
+	TestEqual(TEXT("Fresh commit uses the target skeleton"), Sequence->GetSkeleton(), EngineData.GetSkeleton());
 	TestEqual(TEXT("Background bake caches the target mesh reference pose"),
 		Sequence->GetRetargetTransformsSourceName(), Sequence->GetOutermost()->GetFName());
 	TStrongObjectPtr<UAnimSequence> SynchronousSequence(NewObject<UAnimSequence>());
@@ -238,7 +240,7 @@ bool FAnimGenOfflineBackgroundRetargetTaskTest::RunTest(const FString& Parameter
 		if (PreviousSequence)
 		{
 			RetiredSequences.Add(PreviousSequence.Get());
-			TestEqual(TEXT("Retired animation keeps its target skeleton"), PreviousSequence->GetSkeleton(), TargetMesh->GetSkeleton());
+			TestEqual(TEXT("Retired animation keeps its target skeleton"), PreviousSequence->GetSkeleton(), EngineData.GetSkeleton());
 			FTransform PreviousRoot;
 			PreviousSequence->GetBoneTransform(PreviousRoot, FSkeletonPoseBoneIndex(TargetRootIndex), ExtractContext, false);
 			TestTrue(TEXT("Retired animation remains sampleable"), PreviousRoot.Equals(CompressedRoot));
@@ -355,7 +357,8 @@ namespace UE::AnimGenOffline::Tests
 			Test.AddError(TEXT("Fresh sequence fixture mesh cannot be duplicated"));
 			return false;
 		}
-		USkeleton* FixtureSkeleton = TargetMesh->GetSkeleton();
+		FSkeletalMeshEngineData& EngineData = TargetMesh->GetPartial<FSkeletalMeshEngineData>();
+		USkeleton* FixtureSkeleton = EngineData.GetSkeleton();
 		if (FixtureSkeleton == nullptr)
 		{
 			Test.AddError(TEXT("Fresh sequence fixture skeleton is missing"));
@@ -367,7 +370,7 @@ namespace UE::AnimGenOffline::Tests
 			Test.AddError(TEXT("Fresh sequence fixture skeleton cannot be duplicated"));
 			return false;
 		}
-		TargetMesh->SetSkeleton(TargetSkeleton.Get());
+		EngineData.SetSkeleton(TargetSkeleton.Get());
 		const int32 PelvisBoneIndex = TargetMesh->GetRefSkeleton().FindBoneIndex(FName("pelvis"));
 		const int32 SkeletonPelvisIndex = TargetSkeleton->GetReferenceSkeleton().FindBoneIndex(FName("pelvis"));
 		if (!Test.TestTrue(TEXT("Fixture mesh and skeleton have a pelvis"),

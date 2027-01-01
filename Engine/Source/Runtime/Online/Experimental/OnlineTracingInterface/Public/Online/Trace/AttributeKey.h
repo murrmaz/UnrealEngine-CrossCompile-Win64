@@ -107,11 +107,13 @@ namespace Private
 		}
 	}
 
-	/** error.type in any case: the exporter writes a span's error code under that name. */
+	/** The key a span's error code is exported under, which no declared key may take. */
+	inline constexpr ANSICHAR ReservedErrorTypeKey[] = "error.type";
+
+	/** In any case. */
 	constexpr bool IsReservedAttributeKeyName(const ANSICHAR* Name, const int32 Length)
 	{
-		constexpr ANSICHAR Reserved[] = "error.type";
-		if (Length != UE_ARRAY_COUNT(Reserved) - 1)
+		if (Length != UE_ARRAY_COUNT(ReservedErrorTypeKey) - 1)
 		{
 			return false;
 		}
@@ -119,7 +121,7 @@ namespace Private
 		{
 			const ANSICHAR Char = Name[Index];
 			const ANSICHAR Lower = Char >= 'A' && Char <= 'Z' ? static_cast<ANSICHAR>(Char - 'A' + 'a') : Char;
-			if (Lower != Reserved[Index])
+			if (Lower != ReservedErrorTypeKey[Index])
 			{
 				return false;
 			}

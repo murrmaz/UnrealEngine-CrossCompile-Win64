@@ -6,6 +6,7 @@
 #include "PoseSearch/PoseSearchAssetIndexer.h"
 #include "AnimationRuntime.h"
 #include "Animation/MirrorDataTable.h"
+#include "Animation/Skeleton.h"
 #include "PoseSearch/PoseSearchAnimNotifies.h"
 #include "PoseSearch/PoseSearchAssetSampler.h"
 #include "PoseSearch/PoseSearchContext.h"
@@ -469,7 +470,7 @@ bool FAssetIndexer::GetSampleRotation(FQuat& OutSampleRotation, float SampleTime
 			{
 				FBoneReference TempBoneReference = SamplingAttribute->Bone;
 				const int32 SampleRoleIndex = RoleToIndex[SampleRole];
-				TempBoneReference.Initialize(BoneContainers[SampleRoleIndex].GetSkeletonAsset());
+				USkeleton::InitializeBoneReference(TempBoneReference, BoneContainers[SampleRoleIndex].GetSkeletonAsset());
 				if (TempBoneReference.HasValidSetup())
 				{
 					const float SamplingAttributeTime = TimedNotifiesItem.Time;
@@ -545,7 +546,7 @@ bool FAssetIndexer::GetSamplePositionInternal(FVector& OutSamplePosition, float 
 			{
 				FBoneReference TempBoneReference = SamplingAttribute->Bone;
 				const int32 SampleRoleIndex = RoleToIndex[SampleRole];
-				TempBoneReference.Initialize(BoneContainers[SampleRoleIndex].GetSkeletonAsset());
+				USkeleton::InitializeBoneReference(TempBoneReference, BoneContainers[SampleRoleIndex].GetSkeletonAsset());
 				if (TempBoneReference.HasValidSetup())
 				{
 					const float SamplingAttributeTime = TimedNotifiesItem.Time;
@@ -613,7 +614,7 @@ bool FAssetIndexer::GetSampleVelocity(FVector& OutSampleVelocity, float SampleTi
 			{
 				FBoneReference TempBoneReference = SamplingAttribute->Bone;
 				const int32 SampleRoleIndex = RoleToIndex[SampleRole];
-				TempBoneReference.Initialize(BoneContainers[SampleRoleIndex].GetSkeletonAsset());
+				USkeleton::InitializeBoneReference(TempBoneReference, BoneContainers[SampleRoleIndex].GetSkeletonAsset());
 				if (TempBoneReference.HasValidSetup())
 				{
 					const float SamplingAttributeTime = TimedNotifiesItem.Time;

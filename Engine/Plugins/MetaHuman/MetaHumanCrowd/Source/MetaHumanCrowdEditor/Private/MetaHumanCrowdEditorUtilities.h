@@ -8,6 +8,7 @@
 #include "Misc/NotNull.h"
 #include "PerQualityLevelProperties.h"
 #include "SkeletalMeshTypes.h"
+#include "SkinnedMeshComponentScopes.h"
 #include "UObject/NameTypes.h"
 #include "UObject/PerPlatformProperties.h"
 

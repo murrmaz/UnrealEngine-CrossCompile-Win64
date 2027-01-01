@@ -12,11 +12,10 @@
 #include "Misc/SecureHash.h"
 #include "OverlappingCorners.h"
 #include "RawMesh.h"
-#include "Modules/ModuleManager.h"
 
 #if WITH_EDITOR
-#include "IGeometryProcessingInterfacesModule.h"
-#include "GeometryProcessingInterfaces/MeshAutoUV.h"
+#include "Features/IModularFeatures.h"
+#include "MeshAutoUV.h"
 #endif
 
 #if WITH_MIKKTSPACE
@@ -2368,8 +2367,13 @@ bool FStaticMeshOperations::GenerateUV(const FMeshDescription& MeshDescription, 
 	// Missing/invalid UVs, use the AutoUV interface
 	if (OutTexCoords.IsEmpty())
 	{
-		IGeometryProcessingInterfacesModule* GeomProcInterfaces = FModuleManager::Get().GetModulePtr<IGeometryProcessingInterfacesModule>("GeometryProcessingInterfaces");
-		IGeometryProcessing_MeshAutoUV* MeshAutoUV = GeomProcInterfaces ? GeomProcInterfaces->GetMeshAutoUVImplementation() : nullptr;
+		IGeometryProcessing_MeshAutoUV* MeshAutoUV = nullptr;
+		{
+			// Mesh builds get here on worker threads, where the feature list needs the lock
+			IModularFeatures::FScopedLockModularFeatureList ScopedLock;
+			MeshAutoUV = static_cast<IGeometryProcessing_MeshAutoUV*>(
+				IModularFeatures::Get().GetModularFeatureImplementation(IGeometryProcessing_MeshAutoUV::GetModularFeatureName(), 0));
+		}
 		if (MeshAutoUV)
 		{
 		    FMeshDescription MeshCopy = MeshDescription;

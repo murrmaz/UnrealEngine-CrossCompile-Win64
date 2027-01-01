@@ -38,6 +38,7 @@
 #include "Sections/MovieSceneTimeWarpSection.h"
 #include "SequencerBakingSetupRestore.h"
 #include "SequencerSettings.h"
+#include "SkeletalMeshEngineData.h"
 #include "Subsystems/AssetEditorSubsystem.h"
 #include "Templates/UnrealTemplate.h"
 #include "Tests/AutomationEditorCommon.h"
@@ -452,7 +453,7 @@ struct FSubSequenceFixture
 	{
 		UMovieScene* const MovieScene = Sequencer->GetFocusedMovieSceneSequence()->GetMovieScene();
 		UMovieSceneSkeletalAnimationTrack* const AnimTrack = MovieScene->AddTrack<UMovieSceneSkeletalAnimationTrack>(InBinding);
-		AnimTrack->AddNewAnimation(FFrameNumber(0), MakeMovingRootAnimSequence(Mesh->GetSkeleton()));
+		AnimTrack->AddNewAnimation(FFrameNumber(0), MakeMovingRootAnimSequence(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()));
 		Sequencer->NotifyMovieSceneDataChanged(EMovieSceneDataChangeType::MovieSceneStructureItemAdded);
 		Sequencer->ForceEvaluate();
 	}
@@ -461,7 +462,7 @@ struct FSubSequenceFixture
 	bool Bake(const FGuid& InBinding, UAnimSequence*& OutAnimSequence, TOptional<bool>& bOutEvaluatedInIsolation)
 	{
 		OutAnimSequence = NewObject<UAnimSequence>(GetTransientPackage(), NAME_None, RF_Transient);
-		OutAnimSequence->SetSkeleton(Mesh->GetSkeleton());
+		OutAnimSequence->SetSkeleton(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton());
 
 		const FIsolationRecordingBakeScope BakeScope(Sequencer.ToSharedRef());
 		const TSharedRef<FTestSkeletalAnimationTrackEditor> TrackEditor = MakeShared<FTestSkeletalAnimationTrackEditor>(Sequencer.ToSharedRef());
@@ -478,7 +479,7 @@ struct FSubSequenceFixture
 		TArray<FTransform> RootTransforms;
 		if (Model)
 		{
-			Model->GetBoneTrackTransforms(Mesh->GetSkeleton()->GetReferenceSkeleton().GetBoneName(0), RootTransforms);
+			Model->GetBoneTrackTransforms(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()->GetReferenceSkeleton().GetBoneName(0), RootTransforms);
 		}
 		if (RootTransforms.Num() == 0)
 		{
@@ -679,7 +680,7 @@ bool FAnimSequenceBakeSaveLinkedProxyAndSpawnableTest::RunTest(const FString& In
 	for (const FGuid& Binding : { ProxyGuid, SpawnableGuid })
 	{
 		UAnimSequence* const AnimSequence = NewObject<UAnimSequence>(AnimPackage.Get(), *FString::Printf(TEXT("Linked_%s"), *Binding.ToString()), RF_Public | RF_Standalone);
-		AnimSequence->SetSkeleton(Fixture.Mesh->GetSkeleton());
+		AnimSequence->SetSkeleton(Fixture.Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton());
 		LinkedAnimSequences.Emplace(AnimSequence);
 		FLevelSequenceAnimSequenceLinkItem& Item = LevelAnimLink->AnimSequenceLinks.AddDefaulted_GetRef();
 		Item.SkelTrackGuid = Binding;
@@ -922,7 +923,7 @@ bool FAnimSequenceBakeProxyInRepeatedTimeWarpedSubSequenceTest::RunTest(const FS
 	UTEST_TRUE(TEXT("The proxy binds to the root's spawnable"), ProxyGuid.IsValid());
 	Fixture.AddMovingRootAnimation(ProxyGuid);
 
-	const FName RootBoneName = Fixture.Mesh->GetSkeleton()->GetReferenceSkeleton().GetBoneName(0);
+	const FName RootBoneName = Fixture.Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()->GetReferenceSkeleton().GetBoneName(0);
 	for (UMovieSceneSubSection* const Section : { Fixture.SubSection, ShortSubSection })
 	{
 		const TCHAR* const InstanceName = Section == ShortSubSection ? TEXT("short instance") : TEXT("full instance");
@@ -1059,7 +1060,7 @@ bool FAnimSequenceBakeProxyUnderTimeWarpedParentTest::RunTest(const FString& InP
 		TArray<FTransform> RootKeys;
 		if (const IAnimationDataModel* const Model = BakedAnimSequence->GetDataModel())
 		{
-			Model->GetBoneTrackTransforms(Fixture.Mesh->GetSkeleton()->GetReferenceSkeleton().GetBoneName(0), RootKeys);
+			Model->GetBoneTrackTransforms(Fixture.Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()->GetReferenceSkeleton().GetBoneName(0), RootKeys);
 		}
 		const int32 ExpectedKeyCount = FMath::RoundToInt32(ExpectedLength * DisplayRate) + 1;
 		TestEqual(FString::Printf(TEXT("The bake has one root key per frame of the parent instance (%s)"), CaseName), RootKeys.Num(), ExpectedKeyCount);
@@ -1164,7 +1165,7 @@ bool FAnimSequenceBakeProxyAtOtherTickResolutionAutoBakeTest::RunTest(const FStr
 	const FString AnimPackagePath = FString::Printf(TEXT("/Temp/Automation/AnimSequenceBakeSubSequence/Anims_%s"), *FGuid::NewGuid().ToString());
 	const TStrongObjectPtr<UPackage> AnimPackage(CreatePackage(*AnimPackagePath));
 	const TStrongObjectPtr<UAnimSequence> LinkedAnimSequence(NewObject<UAnimSequence>(AnimPackage.Get(), TEXT("AutoBaked"), RF_Public | RF_Standalone | RF_Transactional));
-	LinkedAnimSequence->SetSkeleton(Fixture.Mesh->GetSkeleton());
+	LinkedAnimSequence->SetSkeleton(Fixture.Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton());
 	ON_SCOPE_EXIT
 	{
 		LinkedAnimSequence->ClearFlags(RF_Public | RF_Standalone);

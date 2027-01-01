@@ -12,6 +12,7 @@
 #include "Engine/World.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
+#include "SkeletalMeshEngineData.h"
 #include "UObject/Package.h"
 #include "UObject/StrongObjectPtr.h"
 
@@ -24,15 +25,15 @@ bool FAnimationRecorderSkipsVirtualBonesTest::RunTest(const FString& Parameters)
 {
 	UWorld* const World = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
 	const USkeletalMesh* const SourceMesh = LoadObject<USkeletalMesh>(nullptr, TEXT("/Engine/EngineMeshes/SkeletalCube.SkeletalCube"));
-	if (!TestNotNull(TEXT("Editor world"), World) || !TestNotNull(TEXT("SkeletalCube mesh"), SourceMesh) || !TestNotNull(TEXT("SkeletalCube skeleton"), SourceMesh->GetSkeleton()))
+	if (!TestNotNull(TEXT("Editor world"), World) || !TestNotNull(TEXT("SkeletalCube mesh"), SourceMesh) || !TestNotNull(TEXT("SkeletalCube skeleton"), SourceMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()))
 	{
 		return false;
 	}
 
 	// Work on transient copies so the virtual bone does not touch the engine assets
-	const TStrongObjectPtr<USkeleton> Skeleton(DuplicateObject<USkeleton>(SourceMesh->GetSkeleton(), GetTransientPackage()));
+	const TStrongObjectPtr<USkeleton> Skeleton(DuplicateObject<USkeleton>(SourceMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), GetTransientPackage()));
 	const TStrongObjectPtr<USkeletalMesh> Mesh(DuplicateObject<USkeletalMesh>(SourceMesh, GetTransientPackage()));
-	Mesh->SetSkeleton(Skeleton.Get());
+	Mesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton.Get());
 
 	const FReferenceSkeleton& SkeletonRefSkeleton = Skeleton->GetReferenceSkeleton();
 	const int32 NumRawBones = SkeletonRefSkeleton.GetRawBoneNum();

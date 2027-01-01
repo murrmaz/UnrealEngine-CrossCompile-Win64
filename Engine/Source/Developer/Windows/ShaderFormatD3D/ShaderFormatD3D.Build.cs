@@ -19,7 +19,6 @@ public class ShaderFormatD3D : ModuleRules
 		PrivateIncludePathModuleNames.AddRange(
 			new string[]
 			{
-				"D3D11RHI",
 				"D3D12RHI",
 				"Shaders",
 				"TargetPlatform",

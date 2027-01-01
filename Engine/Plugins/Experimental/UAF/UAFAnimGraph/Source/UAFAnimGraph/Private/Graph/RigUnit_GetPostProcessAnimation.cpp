@@ -8,6 +8,7 @@
 #include "Graph/PostProcessAnimationAssetUserData.h"
 #include "Module/AnimNextModuleInstance.h"
 #include "Module/AnimNextSkeletalMeshComponentReferenceComponent.h"
+#include "SkeletalMeshEngineData.h"
 #include "UAFLogging.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(RigUnit_GetPostProcessAnimation)
@@ -38,8 +39,9 @@ FRigUnit_GetPostProcessAnimation_Execute()
 				Graph.Asset = UserAssetData->AnimationAsset;
 			}
 
-			LODThreshold = SkeletalMesh->GetPostProcessAnimGraphLODThreshold();
-			bShouldEvaluate = SkeletalMesh->ShouldEvaluatePostProcessAnimGraph(LODLevel);
+			const FSkeletalMeshEngineData& EngineData = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
+			LODThreshold = EngineData.GetPostProcessAnimGraphLODThreshold();
+			bShouldEvaluate = EngineData.ShouldEvaluatePostProcessAnimGraph(LODLevel);
 		}
 	}
 	else

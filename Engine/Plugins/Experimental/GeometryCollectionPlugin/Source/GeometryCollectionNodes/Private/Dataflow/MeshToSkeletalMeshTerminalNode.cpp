@@ -8,8 +8,8 @@
 #include "DynamicMesh/DynamicBoneAttribute.h"
 #include "DynamicMesh/DynamicMeshAttributeSet.h"
 #include "UDynamicMesh.h"
-#include "Rendering/SkeletalMeshModel.h"
 #include "SkeletalMeshAttributes.h"
+#include "SkeletalMeshEngineData.h"
 
 #include "AssetRegistry/AssetData.h"
 #include "AssetRegistry/AssetRegistryModule.h"
@@ -18,7 +18,7 @@
 #include "Engine/SkeletalMesh.h"
 #include "Animation/Skeleton.h"
 #include "Engine/SkinnedAssetCommon.h"
-#include "SkeletalMeshTypes.h"
+#include "SkinnedMeshComponentScopes.h"
 
 #include "Dataflow/DataflowMesh.h"
 
@@ -105,7 +105,7 @@ namespace MeshToSkeletalMeshAssetLocals
 			OutSkeleton->GetReferenceSkeleton(),
 			Parameters);
 
-		OutSkeletalMesh->SetSkeleton(OutSkeleton);
+		OutSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(OutSkeleton);
 		OutSkeleton->SetPreviewMesh(OutSkeletalMesh);
 		OutSkeleton->RecreateBoneTree(OutSkeletalMesh);
 	}
@@ -403,7 +403,7 @@ void FMeshToSkeletalMeshTerminalNode::Evaluate(UE::Dataflow::FContext& Context) 
 	TObjectPtr<USkeleton> OutSkeleton = nullptr;
 	if (OutSkeletalMesh)
 	{
-		OutSkeleton = OutSkeletalMesh->GetSkeleton();
+		OutSkeleton = OutSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	}
 	SetValue(Context, OutSkeleton, &SkeletonAsset);
 }
@@ -620,7 +620,8 @@ void FSkeletalMeshTerminalNode::SetAssetValue(TObjectPtr<UObject> Asset, UE::Dat
 		return;
 	}
 
-	USkeleton* Skeleton = OutSkeletalMesh->GetSkeleton();
+	FSkeletalMeshEngineData& EngineData = OutSkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
+	USkeleton* Skeleton = EngineData.GetSkeleton();
 	if (!Skeleton)
 	{
 		Context.Error(FText::Format(
@@ -693,7 +694,7 @@ void FSkeletalMeshTerminalNode::SetAssetValue(TObjectPtr<UObject> Asset, UE::Dat
 	OutSkeletalMesh->ClearFlags(RF_Transient);
 
 	// set back a few things since Clear is quite thorough :)
-	OutSkeletalMesh->SetSkeleton(Skeleton);
+	EngineData.SetSkeleton(Skeleton);
 	OutSkeletalMesh->SetRefSkeleton(Builder.RefSkeleton);
 
 	TArray<FMeshDescription> MeshDescriptions;
@@ -744,7 +745,7 @@ void FMeshToSkeletalMeshTerminalNode_v2::Evaluate(UE::Dataflow::FContext& Contex
 	TObjectPtr<USkeleton> OutSkeleton = nullptr;
 	if (OutSkeletalMesh)
 	{
-		OutSkeleton = OutSkeletalMesh->GetSkeleton();
+		OutSkeleton = OutSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	}
 	SetValue(Context, OutSkeleton, &SkeletonAsset);
 }

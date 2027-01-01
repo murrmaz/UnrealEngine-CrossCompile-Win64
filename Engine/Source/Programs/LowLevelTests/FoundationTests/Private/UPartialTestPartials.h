@@ -63,6 +63,16 @@ struct FDerivedObjectPartial
 	TSoftObjectPtr<UObject> SomeTexture;
 };
 
+// Its owner gets the Partial flag from the base class
+UPARTIAL(UDerivedDerivedTestPartialObject)
+struct FDerivedDerivedObjectPartial
+{
+	GENERATED_BODY()
+
+	UPROPERTY()
+	int32 DerivedDerivedPartialValue = 777;
+};
+
 UENUM()
 enum class ETestPartialEnum : uint8
 {

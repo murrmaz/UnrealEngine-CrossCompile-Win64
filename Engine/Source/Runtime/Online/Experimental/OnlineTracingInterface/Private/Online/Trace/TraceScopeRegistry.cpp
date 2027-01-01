@@ -92,6 +92,23 @@ public:
 		return PreviousProvider;
 	}
 
+	static bool TrySetProvider(ITraceProvider* const NewProvider)
+	{
+		if (!EnsureNotInCallback())
+		{
+			return false;
+		}
+		UE::TUniqueLock Lock(Mutex);
+		// The lock orders every store, so a compare-exchange would add nothing.
+		if (Provider.load(std::memory_order_relaxed) != nullptr)
+		{
+			return false;
+		}
+		Provider.store(NewProvider, std::memory_order_release);
+		ApplyProviderToAll(NewProvider);
+		return true;
+	}
+
 	static void Refresh()
 	{
 		if (!EnsureNotInCallback())
@@ -130,8 +147,8 @@ private:
 	{
 		TGuardValue<bool> InCallback(bInCallback, true);
 		const bool bEnable = ScopeProvider && ScopeProvider->ShouldEnableScope(Scope);
-		// Release, after the Provider exchange (acq_rel): a thread whose relaxed IsEnabled() reads this true and then
-		// fences with acquire, as StartSpanInProvider does, also sees that exchange, so it never finds a null provider.
+		// Release, after the provider is stored: a thread whose relaxed IsEnabled() reads this true and then fences
+		// with acquire, as StartSpanInProvider does, also sees that store, so it never finds a null provider.
 		Scope.bEnabled.store(bEnable, std::memory_order_release);
 	}
 
@@ -178,6 +195,11 @@ ITraceProvider* GetTraceProvider()
 ITraceProvider* SetTraceProvider(ITraceProvider* const Provider)
 {
 	return Private::FTraceScopeRegistry::SetProvider(Provider);
+}
+
+bool TrySetTraceProvider(ITraceProvider* const Provider)
+{
+	return Private::FTraceScopeRegistry::TrySetProvider(Provider);
 }
 
 void RefreshTraceScopes()

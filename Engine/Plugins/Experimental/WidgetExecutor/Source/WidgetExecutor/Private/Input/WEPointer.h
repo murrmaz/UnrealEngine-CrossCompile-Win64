@@ -42,12 +42,17 @@ namespace UE::WidgetExecutor::Private
 		const TCHAR* PositionName);
 
 	/**
-	 * Finds what Target aims at: the widget it names, at its Position, or whatever lies under its ScreenPosition when
+	 * Finds what Target aims at: the widget it names, at its NormalizedPosition, or whatever lies under its ScreenPosition when
 	 * it names none. TargetName is the request field, for the reason given back. No side effects, except for a screen
 	 * point on Mac, where the OS cursor moves there. See MovePlatformCursorForPointerInput. A screen point on another
 	 * window than the one under the real cursor is refused where the platform would send the input to that one, as on Linux.
+	 *
+	 * @param UserIndex  Slate user a screen point must take input from, else it is refused: in split screen, each player's
+	 *                   widgets take input from that player only, except in the editor. INDEX_NONE accepts the widgets of
+	 *                   every player.
 	 */
-	TValueOrError<FPointerAim, FString> AimAtTarget(const FWidgetExecutorPointerTarget& Target, const TCHAR* TargetName);
+	TValueOrError<FPointerAim, FString> AimAtTarget(const FWidgetExecutorPointerTarget& Target, const TCHAR* TargetName,
+		int32 UserIndex = INDEX_NONE);
 
 	FKey ToKey(EWidgetExecutorMouseButton Button);
 

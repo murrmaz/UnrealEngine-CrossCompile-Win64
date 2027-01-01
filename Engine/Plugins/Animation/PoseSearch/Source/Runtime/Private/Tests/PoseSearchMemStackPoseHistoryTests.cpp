@@ -18,6 +18,7 @@
 #include "Misc/MemStack.h"
 #include "PoseSearch/PoseSearchDefines.h"
 #include "PoseSearch/PoseSearchHistory.h"
+#include "SkeletalMeshEngineData.h"
 #include "Templates/Tuple.h"
 #include "UObject/UObjectGlobals.h"
 
@@ -67,7 +68,7 @@ namespace UE::PoseSearch::MemStackPoseHistoryTests
 	static const USkeleton* LoadCubeSkeleton()
 	{
 		const USkeletalMesh* CubeMesh = LoadObject<USkeletalMesh>(nullptr, TEXT("/Engine/EngineMeshes/SkeletalCube.SkeletalCube"));
-		return CubeMesh ? CubeMesh->GetSkeleton() : nullptr;
+		return CubeMesh ? CubeMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr;
 	}
 
 	// A straight line through the origin at InVelocity, facing along it, from one second in the past to one second in the future

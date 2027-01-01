@@ -35,6 +35,7 @@
 #include "Sections/MovieSceneFloatSection.h"
 #include "Sections/MovieSceneSkeletalAnimationSection.h"
 #include "Misc/ScopeExit.h"
+#include "SkeletalMeshEngineData.h"
 #include "Templates/UnrealTemplate.h"
 #include "Tracks/MovieSceneFloatTrack.h"
 #include "UObject/Package.h"
@@ -123,7 +124,7 @@ namespace UE::MovieSceneAnimMixerScripting::HardeningTests
 	UAnimSequence* MakeTimedAnimation(int32 NumFrames, float TravelDistance = 100.0f)
 	{
 		USkeletalMesh* Mesh = LoadObject<USkeletalMesh>(nullptr, TEXT("/Engine/EngineMeshes/SkeletalCube.SkeletalCube"));
-		USkeleton* Skeleton = Mesh ? Mesh->GetSkeleton() : nullptr;
+		USkeleton* Skeleton = Mesh ? Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr;
 		if (!Skeleton)
 		{
 			return nullptr;

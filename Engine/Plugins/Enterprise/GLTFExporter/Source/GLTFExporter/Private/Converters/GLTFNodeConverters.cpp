@@ -25,6 +25,7 @@
 #include "LevelInstance/LevelInstanceActor.h"
 #include "LevelInstance/LevelInstanceEditorInstanceActor.h"
 #include "Engine/Level.h"
+#include "SkeletalMeshEngineData.h"
 
 FGLTFJsonNode* FGLTFActorConverter::Convert(const AActor* Actor)
 {
@@ -367,7 +368,7 @@ FGLTFJsonNode* FGLTFSkeletalSocketConverter::Convert(FGLTFJsonNode* RootNode, co
 {
 	const FReferenceSkeleton& ReferenceSkeleton = SkeletalMesh->GetRefSkeleton();
 
-	const USkeletalMeshSocket* Socket = SkeletalMesh->FindSocket(SocketName);
+	const USkeletalMeshSocket* Socket = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().FindSocket(SocketName);
 	if (Socket != nullptr)
 	{
 		FGLTFJsonNode* Node = Builder.AddNode();

@@ -6,6 +6,8 @@
 #include "GPUSkinPublicDefs.h"
 #include "ReferenceSkeleton.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshBuildData.h"
+#include "SkeletalMeshEngineData.h"
 #include "Engine/SkinnedAssetCommon.h"
 #include "Components/SkinnedMeshComponent.h"
 #include "UObject/UObjectHash.h"
@@ -13,6 +15,7 @@
 #include "Templates/UniquePtr.h"
 #include "Rendering/SkeletalMeshModel.h"
 #include "Rendering/SkeletalMeshRenderData.h"
+#include "SkinnedMeshComponentScopes.h"
 #include "AnimationBlueprintLibrary.h"
 #include "BoneWeights.h"
 #include "Async/ParallelFor.h"
@@ -340,7 +343,7 @@ public:
 			FAnimationRuntime::FillUpComponentSpaceTransforms(SkeletalMesh->GetRefSkeleton(), SkeletalMesh->GetRefSkeleton().GetRefBonePose(), ComponentSpaceRefPose);
 			
 			// Retrieve animated pose from anim sequence (including retargeting)
-			const USkeleton* Skeleton = SkeletalMesh->GetSkeleton();
+			const USkeleton* Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 			const FName RetargetSource = Skeleton->GetRetargetSourceForMesh(SkeletalMesh);
 			UE::Anim::BuildPoseFromModel(BakePoseAnim->GetDataModel(), AnimPoseData, 0.0, EAnimInterpolationType::Step, RetargetSource, Skeleton->GetRefLocalPoses(RetargetSource));
 			
@@ -548,7 +551,7 @@ public:
 		// 2. Bone removal
 		for (const FName& BoneName : BonesToRemove)
 		{
-			SkeletalMesh->AddBoneToReductionSetting(LODIndex, BoneName);
+			SkeletalMesh->GetPartial<FSkeletalMeshBuildData>().AddBoneToReductionSetting(LODIndex, BoneName);
 		}
 	
 		constexpr bool bCallPostEditChange = false;
@@ -558,7 +561,7 @@ public:
 			const int32 TotalLOD = SkeletalMesh->GetLODNum();
 			for (int32 Index = LODIndex + 1; Index < TotalLOD; ++Index)
 			{
-				SkeletalMesh->AddBoneToReductionSetting(Index, BonesToRemove);
+				SkeletalMesh->GetPartial<FSkeletalMeshBuildData>().AddBoneToReductionSetting(Index, BonesToRemove);
 				ReduceBoneCounts(SkeletalMesh, Index, nullptr, bCallPostEditChange);
 			}
 		}
@@ -618,7 +621,7 @@ public:
 			return false;
 		}
 
-		if(!SkeletalMesh->GetSkeleton())
+		if(!SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())
 		{
 			UE_LOGF(LogMeshBoneReduction, Error, "Failed to remove bones from LOD %i in %ls, as its Skeleton is invalid.", DesiredLOD, *SkeletalMesh->GetPathName());
 			return false;

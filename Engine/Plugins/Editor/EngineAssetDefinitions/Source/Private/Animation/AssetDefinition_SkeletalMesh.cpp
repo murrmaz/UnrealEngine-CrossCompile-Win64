@@ -14,6 +14,7 @@
 #include "Animation/SkeletalMeshUtilities.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "Factories/SkeletonFactory.h"
+#include "SkeletalMeshEngineData.h"
 #include "ThumbnailRendering/SceneThumbnailInfo.h"
 #include "Misc/MessageDialog.h"
 #include "Factories/FbxSkeletalMeshImportData.h"
@@ -40,7 +41,8 @@ EAssetCommandResult UAssetDefinition_SkeletalMesh::OpenAssets(const FAssetOpenAr
 {
 	for (USkeletalMesh* Mesh : OpenArgs.LoadObjects<USkeletalMesh>())
 	{
-		if (Mesh->GetSkeleton() == nullptr)
+		FSkeletalMeshEngineData& MeshEngineData = Mesh->GetPartial<FSkeletalMeshEngineData>();
+		if (MeshEngineData.GetSkeleton() == nullptr)
 		{
 			if ( FMessageDialog::Open(EAppMsgType::YesNo, LOCTEXT("MissingSkeleton", "This mesh currently has no valid Skeleton. Would you like to create a new Skeleton?")) == EAppReturnType::Yes )
 			{
@@ -63,14 +65,14 @@ EAssetCommandResult UAssetDefinition_SkeletalMesh::OpenAssets(const FAssetOpenAr
 				UE::SkeletalMeshUtilities::AssignSkeletonToMesh(Mesh);
 			}
 
-			if( Mesh->GetSkeleton() == nullptr )
+			if( MeshEngineData.GetSkeleton() == nullptr )
 			{
 				// error message
 				FMessageDialog::Open( EAppMsgType::Ok, LOCTEXT("CreateSkeletonOrAssign", "You need to create a Skeleton or assign one in order to open this in Persona."));
 			}
 		}
 
-		if ( Mesh->GetSkeleton() != nullptr )
+		if ( MeshEngineData.GetSkeleton() != nullptr )
 		{
 			ISkeletalMeshEditorModule& SkeletalMeshEditorModule = FModuleManager::LoadModuleChecked<ISkeletalMeshEditorModule>("SkeletalMeshEditor");
 			SkeletalMeshEditorModule.CreateSkeletalMeshEditor(OpenArgs.GetToolkitMode(), OpenArgs.ToolkitHost, Mesh);
@@ -271,7 +273,7 @@ namespace MenuExtension_SkeletalMesh
     	for (auto& Asset : TypeAssets)
     	{
     		const auto SkeletalMesh = CastChecked<USkeletalMesh>(Asset);
-    		SkeletalMesh->GetAssetImportData()->ExtractFilenames(OutSourceFilePaths);
+    		SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetAssetImportData()->ExtractFilenames(OutSourceFilePaths);
     	}
     }
     
@@ -281,7 +283,7 @@ namespace MenuExtension_SkeletalMesh
     	{
     		const auto SkeletalMesh = CastChecked<USkeletalMesh>(Asset);
     		TArray<FString> SourceFilePaths;
-    		SkeletalMesh->GetAssetImportData()->ExtractFilenames(SourceFilePaths);
+    		SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetAssetImportData()->ExtractFilenames(SourceFilePaths);
     		for (int32 SourceIndex = 0; SourceIndex < SourceFilePaths.Num(); ++SourceIndex)
     		{
     			FText SourceIndexLabel = USkeletalMesh::GetSourceFileLabelFromIndex(SourceIndex);
@@ -508,7 +510,7 @@ namespace MenuExtension_SkeletalMesh
     	TArray<UObject*> ObjectsToSync;
     	for (USkeletalMesh* SkeletalMesh : Context->LoadSelectedObjects<USkeletalMesh>())
     	{
-	        if (USkeleton* Skeleton = SkeletalMesh->GetSkeleton())
+	        if (USkeleton* Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())
     		{
     			ObjectsToSync.AddUnique(Skeleton);
     		}

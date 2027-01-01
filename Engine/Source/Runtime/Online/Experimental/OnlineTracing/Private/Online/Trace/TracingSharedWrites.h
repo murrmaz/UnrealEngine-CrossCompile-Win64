@@ -79,11 +79,8 @@ struct FTracingSharedWrites
 	}
 
 private:
-	static uint64* GetCounts()
-	{
-		static thread_local uint64 Counts[static_cast<int32>(ETracingSharedWrite::Count)] = {};
-		return Counts;
-	}
+	/** This thread's, one per site. */
+	static uint64* GetCounts();
 };
 
 /** Counts a shared-line write at Site, in test targets only; compiled out elsewhere. */

@@ -5,28 +5,20 @@
 
 #include "Materials/Translation/MaterialSubstrateTranslation.h"
 
-#include "Engine/SpecularProfile.h"
 #include "Engine/SubsurfaceProfile.h"
+#include "MaterialCompiler.h"
 #include "MaterialDomain.h"
 #include "MaterialExpressionIO.h"
 #include "MaterialShared.h"
 #include "Delegates/IntegerSequence.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialEditorOnlyData.h"
-#if WITH_EDITORONLY_DATA
-#include "Materials/MaterialBuildData.h"
-#endif
 #include "Materials/MaterialAggregate.h"
-#include "Materials/MaterialAttributeDefinitionMap.h"
-#include "Materials/MaterialAttributesAggregate.h"
 #include "Materials/MaterialExpressionSubstrate.h"
-#include "Materials/MaterialExpressionSubstrateEngineTypes.h"
 #include "Materials/MaterialInterface.h"
-#include "Materials/MaterialInterfaceEngineData.h"
 #include "Materials/SubstrateTranslatorCommon.h"
 #include "Materials/Translation/MaterialEmitter.h"
 #include "Materials/Translation/MaterialModuleData.h"
-#include "Materials/Translation/MaterialCompatibility.h"
 #include "Materials/Translation/MaterialSubstrateBSDF.h"
 #include "MIR/MIRExtern.h"
 #include "MIR/MIRModule.h"
@@ -49,12 +41,24 @@ static const TCHAR* const GSubstrateFrontMaterialOutputNames[Substrate::SCC_MAX]
 // Suffix of the pixel parameters members holding the Substrate tree and shared local bases of each compilation context.
 static const TCHAR* const GSubstrateContextSuffixes[Substrate::SCC_MAX] = { TEXT(""), TEXT("FullySimplified") };
 
+// The Substrate settings and trees of a material, reporting errors to the front end of the translation.
+struct FFrontendSubstrateTranslatorData final : Substrate::FSubstrateTranslatorData
+{
+	MIR::IFrontend* Frontend = nullptr;
+
+	virtual void Errorf(const FString& Format) override
+	{
+		// Material-fatal errors (broken Substrate topology) must never be dropped: report right away, in both profiles.
+		Frontend->ReportError(Format, nullptr, MAX_uint32);
+	}
+};
+
 // Substrate state of a material translation, kept in the build user data from emission to the end of the analysis.
 struct FSubstrateTranslation
 {
 	// The Substrate settings of the material and the operator tree of each compilation context, which the tree
 	// simplification and the compilation output shared with the legacy translator work on.
-	Substrate::FSubstrateTranslatorData TranslatorData;
+	FFrontendSubstrateTranslatorData TranslatorData;
 
 	// The node each operator of the tree was registered from, by operator index. The same in every compilation context.
 	TArray<MIR::FValue*> OperatorNodes;
@@ -122,16 +126,12 @@ void FEngineSubstrateTranslator::Initialize(FMaterialEmitter& Em, const FMateria
 	FSubstrateTranslation& Translation = GetSubstrateTranslation(Em.BuildUserData());
 
 	// SUBSTRATE_TODO: forward the FSubstrateCompilationConfig of the compilation step to make the Substrate tab simplification preview work.
-	Translation.TranslatorData.Initialize(Params.MaterialInterface, FMaterialModuleData::Get(Em.GetModule()).CompilationOutput, nullptr, &Em.GetModule(), Em.GetFrontend(), Em.GetQualityLevel());
+	FMaterialModuleData& ModuleData = FMaterialModuleData::Get(Em.GetModule());
+	check(Em.GetFrontend());
+	Translation.TranslatorData.Frontend = Em.GetFrontend();
+	Translation.TranslatorData.Initialize(Params.MaterialInterface, ModuleData.CompilationOutput, ModuleData.ShaderPlatform, Em.GetQualityLevel());
 
-	// A material getting its shading models from its expressions uses all the declared ones, unfiltered: the material
-	// rebuilds its ShadingModels field from the shading models of its graphs.
-	// SUBSTRATE_TODO It would be better to use FMaterialModuleData::ShadingModelsFromCompilation gathered from the graph using static evaluation/switches but it is evaluated later.
-	const FMaterialShadingModelField ShadingModels = !Params.PreviewExpression && Params.bIsShadingModelFromMaterialExpression
-		? Params.ShadingModels
-		: Params.GetPlatformShadingModels();
-
-	Translation.TranslatorData.InitializeMaterial(ShadingModels, Params.PreviewExpression, Params.bPreviewExpressionIsSubstrate, Params.PreviewOutputIndex);
+	Translation.TranslatorData.InitializeMaterial(Params.GetSubstrateShadingModels(), Params.PreviewExpression, Params.bPreviewExpressionIsSubstrate, Params.PreviewOutputIndex);
 
 	if (Params.PreviewExpression)
 	{
@@ -403,469 +403,6 @@ struct FSubstratePromoteExtern
 MIR::FValueRef FEngineSubstrateTranslator::EmitDefaultSlab(MIR::FEmitter& Em) const
 {
 	return Em.Extern<FSubstrateDefaultSlabExtern>({});
-}
-
-/*------------------------------------------------------------------------------------------------------------------*/
-/*                                            Substrate expression inputs                                           */
-/*------------------------------------------------------------------------------------------------------------------*/
-
-// Emits the id of a subsurface or specular profile: a parameter the material sets to the id of its profile when
-// rendering. Like legacy, it defaults to 1, a profile not in use.
-static FValueRef EmitProfileIdParameter(FMaterialEmitter& Em, FName ParameterName)
-{
-	return Em.CastToFloat(Em.NamedPrimitiveUniform(ParameterName, Em.ConstantFloat(1.0f)), 1);
-}
-
-static FValueRef EmitSubsurfaceProfileParameter(FMaterialEmitter& Em, const USubsurfaceProfile* Profile)
-{
-	return EmitProfileIdParameter(Em, Profile ? SubsurfaceProfile::CreateSubsurfaceProfileParameterName(Profile) : UE::Materials::GetSubsurfaceProfileParameterName());
-}
-
-/*------------------------------------------------------------------------------------------------------------------*/
-/*                                                  Substrate BSDFs                                                 */
-/*------------------------------------------------------------------------------------------------------------------*/
-
-// Gives the arguments of the features the slab lost the value turning each feature off.
-static void ReduceSubstrateSlabFeatures(FMaterialEmitter& Em, TArrayView<FValueRef> Arguments, ESubstrateBsdfFeature Features)
-{
-	auto Reduce = [&Arguments, Features](ESubstrateBsdfFeature Feature, ESubstrateSlabArgument Index, FValueRef Off)
-	{
-		if (!EnumHasAnyFlags(Features, Feature))
-		{
-			Arguments[(int32)Index] = Off;
-		}
-	};
-
-	Reduce(ESubstrateBsdfFeature::SSS, ESubstrateSlabArgument::SSSProfileId, EmitSubsurfaceProfileParameter(Em, nullptr));
-	Reduce(ESubstrateBsdfFeature::MFPPluggedIn, ESubstrateSlabArgument::SSSMFP, Em.ConstantFloat3(FVector3f::ZeroVector));
-	Reduce(ESubstrateBsdfFeature::EdgeColor, ESubstrateSlabArgument::F90, Em.ConstantFloat3(FVector3f::OneVector));
-	Reduce(ESubstrateBsdfFeature::Fuzz, ESubstrateSlabArgument::FuzzAmount, Em.ConstantFloat(0.0f));
-	Reduce(ESubstrateBsdfFeature::SecondRoughnessOrSimpleClearCoat, ESubstrateSlabArgument::SecondRoughnessWeight, Em.ConstantFloat(0.0f));
-	Reduce(ESubstrateBsdfFeature::Anisotropy, ESubstrateSlabArgument::Anisotropy, Em.ConstantFloat(0.0f));
-	Reduce(ESubstrateBsdfFeature::Glint, ESubstrateSlabArgument::GlintValue, Em.ConstantFloat(1.0f));
-	Reduce(ESubstrateBsdfFeature::SpecularProfile, ESubstrateSlabArgument::SpecularProfileId, Em.ConstantFloat(0.0f));
-}
-
-void UMaterialExpressionSubstrateSlabBSDF::Build(FMaterialEmitter& Em)
-{
-	FSubstrateBSDFExtern BSDF = MakeSubstrateBSDF(Em, SUBSTRATE_BSDF_TYPE_SLAB, GSubstrateSlabCode);
-	BSDF.ReduceFeatures = &ReduceSubstrateSlabFeatures;
-	BSDF.SubSurfaceType = SubSurfaceType;
-	BSDF.bWritesEmissive = EmissiveColor.IsConnected();
-	BSDF.NormalArgument = (int8)ESubstrateSlabArgument::Normal;
-	BSDF.ThicknessArgument = (int8)ESubstrateSlabArgument::Thickness;
-
-	if (HasEdgeColor())			{ BSDF.Features |= ESubstrateBsdfFeature::EdgeColor; }
-	if (HasFuzz())				{ BSDF.Features |= ESubstrateBsdfFeature::Fuzz; }
-	if (HasSecondRoughness())	{ BSDF.Features |= ESubstrateBsdfFeature::SecondRoughnessOrSimpleClearCoat; }
-	if (HasSSS())				{ BSDF.Features |= ESubstrateBsdfFeature::SSS; }
-	if (HasMFPPluggedIn())		{ BSDF.Features |= ESubstrateBsdfFeature::MFPPluggedIn; }
-	if (HasAnisotropy())		{ BSDF.Features |= ESubstrateBsdfFeature::Anisotropy; }
-	if (HasGlint())				{ BSDF.Features |= ESubstrateBsdfFeature::Glint; }
-	if (HasSpecularProfile())	{ BSDF.Features |= ESubstrateBsdfFeature::SpecularProfile; }
-	// A slab with a subsurface profile has haziness to support the dual specular lobe of the profile.
-	if (HasSSSProfile())		{ BSDF.Features |= ESubstrateBsdfFeature::SecondRoughnessOrSimpleClearCoat; }
-
-	const float DefaultF0 = DielectricSpecularToF0(0.5f);
-
-	FSubstrateArguments Arguments = MakeSubstrateSlabArguments(Em, Material);
-	auto Argument = [&Arguments](ESubstrateSlabArgument Index) -> FValueRef&
-	{
-		return Arguments[(int32)Index];
-	};
-
-	Argument(ESubstrateSlabArgument::Normal) = CompileWithDefaultNormalWS(Em, Normal);
-	Argument(ESubstrateSlabArgument::DiffuseAlbedo) = CompileWithDefaultFloat3(Em, DiffuseAlbedo, 0.18f, 0.18f, 0.18f);
-	Argument(ESubstrateSlabArgument::F0) = CompileWithDefaultFloat3(Em, F0, DefaultF0, DefaultF0, DefaultF0);
-	Argument(ESubstrateSlabArgument::F90) = CompileWithDefaultFloat3(Em, F90, 1.0f, 1.0f, 1.0f);
-	Argument(ESubstrateSlabArgument::Roughness) = CompileWithDefaultFloat1(Em, Roughness, 0.5f);
-	Argument(ESubstrateSlabArgument::Anisotropy) = CompileWithDefaultFloat1(Em, Anisotropy, 0.0f);
-	Argument(ESubstrateSlabArgument::SSSProfileId) = EmitSubsurfaceProfileParameter(Em, SubsurfaceProfile);
-	if (SubSurfaceType != MSS_None)
-	{
-		Argument(ESubstrateSlabArgument::SSSMFP) = CompileWithDefaultFloat3(Em, SSSMFP, 0.0f, 0.0f, 0.0f);
-	}
-	Argument(ESubstrateSlabArgument::SSSMFPScale) = CompileWithDefaultFloat1(Em, SSSMFPScale, 1.0f);
-	Argument(ESubstrateSlabArgument::SSSPhaseAnisotropy) = CompileWithDefaultFloat1(Em, SSSPhaseAnisotropy, 0.0f);
-	Argument(ESubstrateSlabArgument::SSSType) = Em.ConstantFloat(float(SubSurfaceType));
-	Argument(ESubstrateSlabArgument::EmissiveColor) = CompileWithDefaultFloat3(Em, EmissiveColor, 0.0f, 0.0f, 0.0f);
-	Argument(ESubstrateSlabArgument::SecondRoughness) = CompileWithDefaultFloat1(Em, SecondRoughness, 0.0f);
-	Argument(ESubstrateSlabArgument::SecondRoughnessWeight) = CompileWithDefaultFloat1(Em, SecondRoughnessWeight, 0.0f);
-	Argument(ESubstrateSlabArgument::FuzzAmount) = CompileWithDefaultFloat1(Em, FuzzAmount, 0.0f);
-	Argument(ESubstrateSlabArgument::FuzzColor) = CompileWithDefaultFloat3(Em, FuzzColor, 0.0f, 0.0f, 0.0f);
-	Argument(ESubstrateSlabArgument::FuzzRoughness) = HasFuzzRoughness() ? CompileWithDefaultFloat1(Em, FuzzRoughness, 0.5f) : Argument(ESubstrateSlabArgument::Roughness);
-	Argument(ESubstrateSlabArgument::GlintValue) = CompileWithDefaultFloat1(Em, GlintValue, 1.0f);
-	Argument(ESubstrateSlabArgument::GlintUV) = CompileWithDefaultFloat2(Em, GlintUV, 0.0f, 0.0f);
-	if (SpecularProfile)
-	{
-		Argument(ESubstrateSlabArgument::SpecularProfileId) = EmitProfileIdParameter(Em, SpecularProfile::CreateSpecularProfileParameterName(SpecularProfile));
-	}
-
-	// The default tangent cannot be left out either: the tangent basis SubstrateGetBSDFSharedBasis derives from the
-	// normal alone is not smooth enough to light any mesh with.
-	if (HasAnisotropy())
-	{
-		BSDF.TangentArgument = (int8)Arguments.Add(CompileWithDefaultTangentWS(Em, Tangent));
-	}
-
-	UE_MIR_CHECK(Em);
-	Em.Output(0, EmitSubstrateBSDF(Em, BSDF, Arguments));
-}
-
-// Describes the BSDF a material authored without Substrate converts to, from the shading models of the material.
-// bFromAttributes selects the conversion of a MaterialAttributes value (the ConvertMaterialAttributes node), which
-// differs a little from that of the root node pins (the ShadingModels node).
-static void SetSubstrateLegacyConversionBSDF(FSubstrateBSDFExtern& BSDF, FMaterialShadingModelField ShadingModels, bool bShadingModelFromExpression, bool bHasAnisotropy, bool bFromAttributes)
-{
-	const ESubstrateBsdfFeature Anisotropy = bHasAnisotropy ? ESubstrateBsdfFeature::Anisotropy : ESubstrateBsdfFeature::None;
-	BSDF.bLegacyConversion = true;
-
-	// Several shading models convert to the slab having the features of them all.
-	if (ShadingModels.CountShadingModels() > 1 || bShadingModelFromExpression)
-	{
-		// Unlit only materials get the fast path.
-		if (!bFromAttributes && ShadingModels.HasOnlyShadingModel(MSM_Unlit))
-		{
-			BSDF.BSDFType = SUBSTRATE_BSDF_TYPE_UNLIT;
-			return;
-		}
-
-		// Eye and hair are tracked even though they are no slab features: they need the complex material packing.
-		BSDF.Features = Anisotropy;
-		if (ShadingModels.HasShadingModel(MSM_Eye))			{ BSDF.Features |= ESubstrateBsdfFeature::Eye; }
-		if (ShadingModels.HasShadingModel(MSM_Hair))		{ BSDF.Features |= ESubstrateBsdfFeature::Hair; }
-		if (ShadingModels.HasShadingModel(MSM_Cloth))		{ BSDF.Features |= ESubstrateBsdfFeature::Fuzz; }
-		if (ShadingModels.HasShadingModel(MSM_ClearCoat))	{ BSDF.Features |= ESubstrateBsdfFeature::SecondRoughnessOrSimpleClearCoat; }
-		if (ShadingModels.HasAnyShadingModel({ MSM_Subsurface, MSM_SubsurfaceProfile, MSM_TwoSidedFoliage, MSM_Eye, MSM_PreintegratedSkin }))
-		{
-			BSDF.Features |= ESubstrateBsdfFeature::SSS;
-		}
-		return;
-	}
-
-	switch (ShadingModels.GetFirstShadingModel())
-	{
-		case MSM_Unlit:
-			BSDF.BSDFType = SUBSTRATE_BSDF_TYPE_UNLIT;
-			break;
-		case MSM_ThinTranslucent:
-			BSDF.Features = Anisotropy | (bFromAttributes ? ESubstrateBsdfFeature::None : ESubstrateBsdfFeature::MFPPluggedIn);
-			break;
-		case MSM_SubsurfaceProfile:
-		case MSM_Subsurface:
-		case MSM_TwoSidedFoliage:
-		case MSM_PreintegratedSkin:
-			BSDF.Features = Anisotropy | ESubstrateBsdfFeature::SSS;
-			break;
-		case MSM_Cloth:
-			BSDF.Features = Anisotropy | ESubstrateBsdfFeature::Fuzz;
-			break;
-		case MSM_ClearCoat:
-			BSDF.Features = Anisotropy | ESubstrateBsdfFeature::SecondRoughnessOrSimpleClearCoat;
-			break;
-		case MSM_Hair:
-			BSDF.BSDFType = SUBSTRATE_BSDF_TYPE_HAIR;
-			BSDF.Features = ESubstrateBsdfFeature::Hair;
-			break;
-		case MSM_Eye:
-			BSDF.BSDFType = SUBSTRATE_BSDF_TYPE_EYE;
-			BSDF.Features = ESubstrateBsdfFeature::Eye;
-			break;
-		case MSM_SingleLayerWater:
-			BSDF.BSDFType = SUBSTRATE_BSDF_TYPE_SINGLELAYERWATER;
-			break;
-		default:
-			// Default lit, and MSM_Strata with toon shading when a Select node picks either material attributes or a toon BSDF.
-			BSDF.Features = Anisotropy;
-			break;
-	}
-}
-
-// Call converting the properties of a material authored without Substrate. The arguments are, in order: BaseColor,
-// Specular, Metallic, Roughness, Anisotropy, SubSurfaceColor, SubSurfaceProfileId, ClearCoat, ClearCoatRoughness,
-// EmissiveColor, Opacity, ThinTranslucentTransmittanceColor, ThinTranslucentSurfaceCoverage, WaterScatteringCoefficients,
-// WaterAbsorptionCoefficients, WaterPhaseG, ColorScaleBehindWater, ShadingModel, Normal, Tangent, ClearCoatNormal, CustomTangent.
-#define UE_SUBSTRATE_LEGACY_CONVERSION_CODE(Function) TEXT(Function \
-	"(Parameters.SubstratePixelFootprint, $0, $1, $2, $3, $4, $5, ExtractSubsurfaceProfileInt($6), $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $B, $C, $T)")
-
-static const TCHAR* const GSubstrateLegacyConversionStaticCode = UE_SUBSTRATE_LEGACY_CONVERSION_CODE("SubstrateConvertLegacyMaterialStatic");
-static const TCHAR* const GSubstrateLegacyConversionDynamicCode = UE_SUBSTRATE_LEGACY_CONVERSION_CODE("SubstrateConvertLegacyMaterialDynamic");
-
-#undef UE_SUBSTRATE_LEGACY_CONVERSION_CODE
-
-static constexpr int8 GSubstrateLegacyConversionNormalArgument = 18;
-static constexpr int8 GSubstrateLegacyConversionTangentArgument = 19;
-static constexpr int8 GSubstrateLegacyConversionCoatNormalArgument = 20;
-
-// Returns the BSDF converting a material authored without Substrate, and the shading model it converts when the shading
-// model is not selected per pixel.
-static FSubstrateBSDFExtern MakeSubstrateLegacyConversionBSDF(FMaterialEmitter& Em, bool bShadingModelFromExpression, bool bHasAnisotropy, bool bFromAttributes, TOptional<EMaterialShadingModel>& OutShadingModel)
-{
-	const UMaterialInterface* MaterialInterface = Em.GetMaterialInterface();
-	const FMaterialShadingModelField MaterialShadingModels = MaterialInterface ? MaterialInterface->GetShadingModels() : FMaterialShadingModelField(MSM_DefaultLit);
-
-	// A material instance overriding the shading model converts that single one.
-	OutShadingModel = GetInstanceShadingModelOverride(Em);
-	const bool bHasDynamicShadingModels = MaterialShadingModels.CountShadingModels() > 1 && !OutShadingModel.IsSet();
-
-	FSubstrateBSDFExtern BSDF = MakeSubstrateBSDF(Em, SUBSTRATE_BSDF_TYPE_SLAB, bHasDynamicShadingModels ? GSubstrateLegacyConversionDynamicCode : GSubstrateLegacyConversionStaticCode);
-	SetSubstrateLegacyConversionBSDF(BSDF, GetSubstrateTranslatorData(Em.BuildUserData()).GetMaterialShadingModels(), bShadingModelFromExpression, bHasAnisotropy, bFromAttributes);
-	BSDF.NormalArgument = GSubstrateLegacyConversionNormalArgument;
-	BSDF.TangentArgument = GSubstrateLegacyConversionTangentArgument;
-	return BSDF;
-}
-
-// Whether the conversion of a material authored without Substrate reads an opacity of 1 instead of its opacity input, like
-// the legacy translator (FHLSLMaterialTranslator::SubstrateSkipsOpacityEvaluation). For instance, a material instance
-// forcing an opaque blend mode does not pay for the opacity its translucent parent computes.
-static bool SubstrateSkipsOpacityEvaluation(FMaterialEmitter& Em)
-{
-	const UMaterialInterface* MaterialInterface = Em.GetMaterialInterface();
-	if (!MaterialInterface || IsTranslucentBlendMode(*MaterialInterface))
-	{
-		return false;
-	}
-
-	// Exports and node previews always read the opacity.
-	if (Em.IsMaterialExport() || Em.IsLightmassExport() || GetSubstrateTranslation(Em.BuildUserData()).PreviewInput.IsSet())
-	{
-		return false;
-	}
-
-	const FMaterialShadingModelField ShadingModels = MaterialInterface->GetShadingModels();
-	return ShadingModels.CountShadingModels() == 1
-		&& !ShadingModels.HasShadingModel(MSM_SingleLayerWater)
-		&& !ShadingModels.HasShadingModel(MSM_Subsurface)
-		&& !ShadingModels.HasShadingModel(MSM_SubsurfaceProfile)
-		&& !ShadingModels.HasShadingModel(MSM_TwoSidedFoliage)
-		&& !ShadingModels.HasShadingModel(MSM_PreintegratedSkin);
-}
-
-MIR::FValueRef UMaterialExpressionSubstrateShadingModels::BuildCommon(FMaterialEmitter& Em, UMaterial* Material,
-	FExpressionInput& BaseColor, FExpressionInput& Specular, FExpressionInput& Metallic, FExpressionInput& Roughness, FExpressionInput& EmissiveColor,
-	FExpressionInput& Opacity, FExpressionInput& SubSurfaceColor, FExpressionInput& ClearCoat, FExpressionInput& ClearCoatRoughness,
-	FExpressionInput& ShadingModel, TEnumAsByte<enum EMaterialShadingModel> ShadingModelOverride,
-	FExpressionInput& TransmittanceColor, FExpressionInput& ThinTranslucentSurfaceCoverage,
-	FExpressionInput& WaterScatteringCoefficients, FExpressionInput& WaterAbsorptionCoefficients, FExpressionInput& WaterPhaseG, FExpressionInput& ColorScaleBehindWater,
-	const bool bHasAnisotropy, FExpressionInput& Anisotropy,
-	FExpressionInput& Normal, FExpressionInput& Tangent,
-	FExpressionInput& ClearCoatNormal, FExpressionInput& CustomTangent,
-	const bool bHasSSS, USubsurfaceProfile* SSSProfile,
-	const class UMaterialEditorOnlyData* EditorOnlyData)
-{
-	const FMaterialShadingModelField ShadingModels = GetSubstrateTranslatorData(Em.BuildUserData()).GetMaterialShadingModels();
-
-	TOptional<EMaterialShadingModel> InstanceShadingModel;
-	FSubstrateBSDFExtern BSDF = MakeSubstrateLegacyConversionBSDF(Em, ShadingModel.IsConnected(), bHasAnisotropy, false, InstanceShadingModel);
-	if (BSDF.BSDFType == SUBSTRATE_BSDF_TYPE_UNLIT)
-	{
-		// The unlit shading model writes emissive, while the unlit fast path of several shading models does not.
-		BSDF.bWritesEmissive = ShadingModels.CountShadingModels() <= 1 && !ShadingModel.IsConnected();
-	}
-	else
-	{
-		BSDF.bWritesEmissive = EmissiveColor.IsConnected();
-
-		// The eye shading model reads the iris normal and tangent from the clear coat normal and custom tangent.
-		if (ShadingModels.HasShadingModel(MSM_Eye) || ShadingModel.IsConnected())
-		{
-			if (ClearCoatNormal.IsConnected())	{ BSDF.Features |= ESubstrateBsdfFeature::EyeIrisNormalPluggedIn; }
-			if (CustomTangent.IsConnected())	{ BSDF.Features |= ESubstrateBsdfFeature::EyeIrisTangentPluggedIn; }
-		}
-	}
-
-	// Converting the root node of a decal material makes a decal.
-	if (EditorOnlyData && Em.GetMaterialDomain() == MD_DeferredDecal)
-	{
-		BSDF.SubUsage = SUBSTRATE_OPERATOR_SUBUSAGE_DECAL;
-	}
-
-	const FValueRef NormalArg = CompileWithDefaultNormalWS(Em, Normal);
-	const FValueRef TangentArg = CompileWithDefaultTangentWS(Em, Tangent);
-
-	// The clear coat has its own shared local basis when it has its own normal.
-	FValueRef ClearCoatNormalArg = NormalArg;
-	if (ClearCoatNormal.IsConnected())
-	{
-		ClearCoatNormalArg = CompileWithDefaultNormalWS(Em, ClearCoatNormal);
-		BSDF.CoatNormalArgument = GSubstrateLegacyConversionCoatNormalArgument;
-	}
-
-	FValueRef ShadingModelArg = ShadingModel.IsConnected() ? CompileWithDefaultFloat1(Em, ShadingModel, float(MSM_DefaultLit)) : Em.ConstantFloat(float(ShadingModelOverride));
-	if (InstanceShadingModel.IsSet())
-	{
-		ShadingModelArg = Em.ConstantFloat(float(InstanceShadingModel.GetValue()));
-	}
-
-	const FSubstrateArguments Arguments =
-	{
-		CompileWithDefaultFloat3(Em, BaseColor, 0.0f, 0.0f, 0.0f, EditorOnlyData ? &EditorOnlyData->BaseColor : nullptr),
-		CompileWithDefaultFloat1(Em, Specular, 0.5f, EditorOnlyData ? &EditorOnlyData->Specular : nullptr),
-		CompileWithDefaultFloat1(Em, Metallic, 0.0f, EditorOnlyData ? &EditorOnlyData->Metallic : nullptr),
-		CompileWithDefaultFloat1(Em, Roughness, 0.5f, EditorOnlyData ? &EditorOnlyData->Roughness : nullptr),
-		CompileWithDefaultFloat1(Em, Anisotropy, 0.0f, EditorOnlyData ? &EditorOnlyData->Anisotropy : nullptr),
-		CompileWithDefaultFloat3(Em, SubSurfaceColor, Em.SubsurfaceColorDefault(), EditorOnlyData ? &EditorOnlyData->SubsurfaceColor : nullptr),
-		EmitSubsurfaceProfileParameter(Em, bHasSSS ? SSSProfile : nullptr),
-		CompileWithDefaultFloat1(Em, ClearCoat, 1.0f, EditorOnlyData ? &EditorOnlyData->ClearCoat : nullptr),
-		CompileWithDefaultFloat1(Em, ClearCoatRoughness, 0.1f, EditorOnlyData ? &EditorOnlyData->ClearCoatRoughness : nullptr),
-		CompileWithDefaultFloat3(Em, EmissiveColor, 0.0f, 0.0f, 0.0f, EditorOnlyData ? &EditorOnlyData->EmissiveColor : nullptr),
-		SubstrateSkipsOpacityEvaluation(Em) ? FValueRef(Em.ConstantFloat(1.0f)) : CompileWithDefaultFloat1(Em, Opacity, 1.0f, EditorOnlyData ? &EditorOnlyData->Opacity : nullptr),
-		CompileWithDefaultFloat3(Em, TransmittanceColor, 0.5f, 0.5f, 0.5f),
-		CompileWithDefaultFloat1(Em, ThinTranslucentSurfaceCoverage, 1.0f),
-		CompileWithDefaultFloat3(Em, WaterScatteringCoefficients, 0.0f, 0.0f, 0.0f),
-		CompileWithDefaultFloat3(Em, WaterAbsorptionCoefficients, 0.0f, 0.0f, 0.0f),
-		CompileWithDefaultFloat1(Em, WaterPhaseG, 0.0f),
-		CompileWithDefaultFloat3(Em, ColorScaleBehindWater, 1.0f, 1.0f, 1.0f),
-		ShadingModelArg,
-		NormalArg,
-		TangentArg,
-		ClearCoatNormalArg,
-		// Like legacy, a custom tangent is not converted between tangent and world space, and defaults to the normal.
-		CustomTangent.IsConnected() ? CompileWithDefaultNormalWS(Em, CustomTangent, false) : NormalArg,
-	};
-	return EmitSubstrateBSDF(Em, BSDF, Arguments);
-}
-
-void UMaterialExpressionSubstrateShadingModels::Build(FMaterialEmitter& Em)
-{
-	Em.Output(0, BuildCommon(Em, Material.Get(),
-		BaseColor, Specular, Metallic, Roughness, EmissiveColor,
-		Opacity, SubSurfaceColor, ClearCoat, ClearCoatRoughness,
-		ShadingModel, ShadingModelOverride,
-		TransmittanceColor, ThinTranslucentSurfaceCoverage,
-		WaterScatteringCoefficients, WaterAbsorptionCoefficients, WaterPhaseG, ColorScaleBehindWater,
-		Anisotropy.IsConnected(), Anisotropy,
-		Normal, Tangent,
-		ClearCoatNormal, CustomTangent,
-		HasSSS(), SubsurfaceProfile));
-}
-
-MIR::FValueRef UMaterialExpressionSubstrateConvertMaterialAttributes::BuildCommon(FMaterialEmitter& Em, UMaterial* Material,
-	MIR::FValueRef AttrValue, TEnumAsByte<enum EMaterialShadingModel> ShadingModelOverride,
-	FExpressionInput& WaterScatteringCoefficients, FExpressionInput& WaterAbsorptionCoefficients, FExpressionInput& WaterPhaseG, FExpressionInput& ColorScaleBehindWater,
-	const bool bHasSSS, USubsurfaceProfile* SubsurfaceProfile,
-	const bool bShadingModelFromExpression)
-{
-	auto GetAttribute = [&Em, AttrValue](EMaterialProperty Property) -> FValueRef
-	{
-		return Em.Subscript(AttrValue, MaterialAttributesAggregate::MaterialPropertyToAttributeIndex(Property));
-	};
-
-	// World space direction of a normal or tangent attribute.
-	auto GetDirection = [&Em, &GetAttribute](EMaterialProperty Property, FValueRef Default) -> FValueRef
-	{
-		FValueRef Direction = Em.CastToFloatKind(Em.Cast(GetAttribute(Property), MIR::FType::MakeFloatVector(3)));
-		return TransformNormalFromRequestedBasisToWorld(Em, Direction.IsValid() ? Direction : Default);
-	};
-
-	const uint64 ConnectedAttributes = Material ? FMaterialAttributeDefinitionMap::GetConnectedMaterialAttributesBitmask(Material->GetPartial<FMaterialBuildData>().GetExpressions()) : 0;
-	const bool bHasAnisotropy = FMaterialAttributeDefinitionMap::IsAttributeInBitmask(ConnectedAttributes, MP_Anisotropy);
-	const bool bHasShadingModelFromExpression = bShadingModelFromExpression || FMaterialAttributeDefinitionMap::IsAttributeInBitmask(ConnectedAttributes, MP_ShadingModel);
-
-	TOptional<EMaterialShadingModel> InstanceShadingModel;
-	FSubstrateBSDFExtern BSDF = MakeSubstrateLegacyConversionBSDF(Em, bHasShadingModelFromExpression, bHasAnisotropy, true, InstanceShadingModel);
-
-	// Material attributes always carry an emissive color, the default one when no expression sets it, so water converted
-	// from them writes emissive. Legacy does too, for any connected attributes input.
-	const FValueRef EmissiveArg = GetAttribute(MP_EmissiveColor);
-	BSDF.bWritesEmissive = BSDF.BSDFType == SUBSTRATE_BSDF_TYPE_SINGLELAYERWATER && EmissiveArg.IsValid();
-
-	const FValueRef NormalArg = GetDirection(MP_Normal, Em.Builtin(MaterialBuiltins::VertexNormal));
-	const FValueRef TangentArg = GetDirection(MP_Tangent, Em.Builtin(MaterialBuiltins::VertexTangent));
-
-	FValueRef OpacityArg = SubstrateSkipsOpacityEvaluation(Em) ? FValueRef() : GetAttribute(MP_Opacity);
-	if (!OpacityArg.IsValid())
-	{
-		OpacityArg = Em.ConstantFloat(1.0f);
-	}
-
-	// The shading model attribute is read when it is selected per pixel or the node asks for it.
-	const UMaterialInterface* MaterialInterface = Em.GetMaterialInterface();
-	const bool bHasSeveralShadingModels = MaterialInterface && MaterialInterface->GetShadingModels().CountShadingModels() > 1;
-	FValueRef ShadingModelArg = bHasSeveralShadingModels || ShadingModelOverride == MSM_FromMaterialExpression
-		? GetAttribute(MP_ShadingModel)
-		: Em.ConstantFloat(float(ShadingModelOverride));
-	if (InstanceShadingModel.IsSet())
-	{
-		ShadingModelArg = Em.ConstantFloat(float(InstanceShadingModel.GetValue()));
-	}
-
-	const FSubstrateArguments Arguments =
-	{
-		GetAttribute(MP_BaseColor),
-		GetAttribute(MP_Specular),
-		GetAttribute(MP_Metallic),
-		GetAttribute(MP_Roughness),
-		GetAttribute(MP_Anisotropy),
-		GetAttribute(MP_SubsurfaceColor),
-		EmitSubsurfaceProfileParameter(Em, bHasSSS ? SubsurfaceProfile : nullptr),
-		GetAttribute(MP_CustomData0),
-		GetAttribute(MP_CustomData1),
-		EmissiveArg,
-		OpacityArg,
-		// The thin translucent attributes are not material attributes, so they take the defaults legacy gives them unconnected.
-		Em.ConstantFloat3(FVector3f(0.5f, 0.5f, 0.5f)),
-		Em.ConstantFloat(1.0f),
-		CompileWithDefaultFloat3(Em, WaterScatteringCoefficients, 0.0f, 0.0f, 0.0f),
-		CompileWithDefaultFloat3(Em, WaterAbsorptionCoefficients, 0.0f, 0.0f, 0.0f),
-		CompileWithDefaultFloat1(Em, WaterPhaseG, 0.0f),
-		CompileWithDefaultFloat3(Em, ColorScaleBehindWater, 1.0f, 1.0f, 1.0f),
-		ShadingModelArg,
-		NormalArg,
-		TangentArg,
-		// Material attributes have no clear coat normal nor custom tangent.
-		NormalArg,
-		NormalArg,
-	};
-	return EmitSubstrateBSDF(Em, BSDF, Arguments);
-}
-
-void UMaterialExpressionSubstrateConvertMaterialAttributes::Build(FMaterialEmitter& Em)
-{
-	FValueRef AttrValue = Em.Input(&MaterialAttributes);
-
-	// Compatibility mode: legacy reads each attribute with CompileWithDefault, so a connected input with no value
-	// gives the default attributes.
-	if (!AttrValue && Em.IsCompatibilityMode())
-	{
-		AttrValue = Em.DefaultMaterialAttributes();
-	}
-
-	// Compatibility mode: a primitive passed through by a static switch yielding MaterialAttributes only sets BaseColor.
-	MaterialTranslation::ApplyStaticSwitchPrimitive(Em, AttrValue);
-
-	AttrValue = Em.CheckIsAggregate(AttrValue, Em.GetMaterialAttributesAggregate());
-	UE_MIR_CHECK(Em, AttrValue);
-
-	Em.Output(0, BuildCommon(Em, Material.Get(), AttrValue, ShadingModelOverride,
-		WaterScatteringCoefficients, WaterAbsorptionCoefficients, WaterPhaseG, ColorScaleBehindWater,
-		HasSSS(), SubsurfaceProfile,
-		ShadingModelOverride == MSM_FromMaterialExpression));
-}
-
-void UMaterialExpressionSubstrateEyeBSDF::Build(FMaterialEmitter& Em)
-{
-	FSubstrateBSDFExtern BSDF = MakeSubstrateBSDF(Em, SUBSTRATE_BSDF_TYPE_EYE, TEXT("GetSubstrateEyeBSDF($0, $1, $2, $3, $4, $5, ExtractSubsurfaceProfileInt($6), $7, $B)"));
-	BSDF.Features = ESubstrateBsdfFeature::Eye;
-	if (IrisNormal.IsConnected())		{ BSDF.Features |= ESubstrateBsdfFeature::EyeIrisNormalPluggedIn; }
-	if (IrisPlaneNormal.IsConnected())	{ BSDF.Features |= ESubstrateBsdfFeature::EyeIrisTangentPluggedIn; }
-	BSDF.bWritesEmissive = EmissiveColor.IsConnected();
-	BSDF.NormalArgument = 8;
-
-	const FSubstrateArguments Arguments =
-	{
-		CompileWithDefaultFloat3(Em, DiffuseColor, 0.0f, 0.0f, 0.0f),
-		CompileWithDefaultFloat1(Em, Roughness, 0.5f),
-		CompileWithDefaultFloat1(Em, IrisMask, 0.0f),
-		CompileWithDefaultFloat1(Em, IrisDistance, 0.0f),
-		CompileWithDefaultNormalWS(Em, IrisNormal),
-		CompileWithDefaultNormalWS(Em, IrisPlaneNormal),
-		EmitSubsurfaceProfileParameter(Em, SubsurfaceProfile),
-		CompileWithDefaultFloat3(Em, EmissiveColor, 0.0f, 0.0f, 0.0f),
-		// Like legacy, the cornea normal defaults to the vertex tangent.
-		CompileWithDefaultTangentWS(Em, CorneaNormal),
-	};
-	Em.Output(0, EmitSubstrateBSDF(Em, BSDF, Arguments));
 }
 
 /*------------------------------------------------------------------------------------------------------------------*/
@@ -1320,7 +857,7 @@ static FValueRef EmitSubstrateHiddenConversion(FMaterialEmitter& Em, FValueRef M
 		return MaterialTranslation::GetSubstrateTranslator().EmitDefaultSlab(Em);
 	}
 
-	USubsurfaceProfile* SSSProfile = MaterialInterface->GetPartial<FMaterialInterfaceEngineData>().GetSubsurfaceProfileRoot_Internal();
+	USubsurfaceProfile* SSSProfile = Material->SubsurfaceProfile;
 	const EMaterialShadingModel ShadingModel = MaterialInterface->GetShadingModels().GetFirstShadingModel();
 	const EMaterialDomain Domain = Em.GetMaterialDomain();
 

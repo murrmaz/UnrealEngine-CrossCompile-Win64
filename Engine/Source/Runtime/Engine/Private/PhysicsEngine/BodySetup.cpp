@@ -10,6 +10,7 @@
 #include "Engine/Engine.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "Components/SkinnedMeshComponent.h"
 #include "Engine/World.h"
 #include "PhysicsEngine/PhysicsSettings.h"
@@ -1577,7 +1578,7 @@ UBodySetup::FBodySetupTryCookResult UBodySetup::TryGetCookedData(FName Format)
 		const USkeletalMesh* SkeletalMeshWithFormat = CookedFormatProvider.Get();
 		if (SkeletalMeshWithFormat)
 		{
-			UBodySetup* BodySetupWithFormat = SkeletalMeshWithFormat->GetBodySetup();
+			UBodySetup* BodySetupWithFormat = SkeletalMeshWithFormat->GetPartial<FSkeletalMeshEngineData>().GetBodySetup();
 			if (BodySetupWithFormat)
 			{
 				UsedFormatData = &BodySetupWithFormat->CookedFormatData;

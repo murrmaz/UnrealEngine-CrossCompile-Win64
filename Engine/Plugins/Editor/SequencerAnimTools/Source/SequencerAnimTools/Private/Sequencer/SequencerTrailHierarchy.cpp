@@ -4,6 +4,7 @@
 #include "SequencerTrailHierarchy.h"
 
 #include "Editor.h"
+#include "Engine/World.h"
 #include "Tracks/MovieScene3DTransformTrack.h"
 #include "Evaluation/MovieSceneEvaluationTemplateInstance.h"
 #include "LevelEditorViewport.h"
@@ -11,7 +12,7 @@
 #include "Tracks/MovieSceneSkeletalAnimationTrack.h"
 #include "Sequencer/MovieSceneControlRigParameterTrack.h"
 #include "LevelSequence.h"
-#include "MotionTrailTool.h"
+#include "MotionTrailInteraction.h"
 #include "Tools/MotionTrailOptions.h"
 #include "LevelSequenceCameraSettings.h"
 #include "MovieSceneTransformTrail.h"
@@ -25,6 +26,7 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
 #include "Selection.h"
+#include "SkeletalMeshEngineData.h"
 #include "Editor/UnrealEdEngine.h"
 #include "Editor.h"
 #include "EditorModeManager.h"
@@ -672,7 +674,7 @@ void FSequencerTrailHierarchy::UpdateSequencerBindings(const TArray<FGuid>& Sequ
 						BoundComponent = BoundActor->FindComponentByClass<USkeletalMeshComponent>();
 					}
 
-					if (!BoundComponent || !BoundComponent->GetSkeletalMeshAsset() || !BoundComponent->GetSkeletalMeshAsset()->GetSkeleton())
+					if (!BoundComponent || !BoundComponent->GetSkeletalMeshAsset() || !BoundComponent->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())
 					{
 						continue;
 					};
@@ -776,7 +778,7 @@ void FSequencerTrailHierarchy::UpdateSequencerBindings(const TArray<FGuid>& Sequ
 					continue;
 				}
 
-				if (!BoundComponent || !BoundComponent->GetSkeletalMeshAsset() || !BoundComponent->GetSkeletalMeshAsset()->GetSkeleton())
+				if (!BoundComponent || !BoundComponent->GetSkeletalMeshAsset() || !BoundComponent->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())
 				{
 					continue;
 				}
@@ -1157,6 +1159,49 @@ FGuid FSequencerTrailHierarchy::FindSocketTrail(USceneComponent* InComponent, FN
 	const TMap<FName, FGuid>* Sockets = SocketsTracked.Find(InComponent);
 	const FGuid* Guid = Sockets ? Sockets->Find(InSocketName) : nullptr;
 	return (Guid && AllTrails.Contains(*Guid)) ? *Guid : FGuid();
+}
+
+void FSequencerTrailHierarchy::GetSelectedKeyTargets(TArray<FTrailKeyTarget>& OutTargets) const
+{
+	for (const TPair<UControlRig*, FControlMapAndTransforms>& RigPair : ControlsTracked)
+	{
+		for (const TPair<FName, FGuid>& ControlPair : RigPair.Value.NameToTrail)
+		{
+			const TUniquePtr<FTrail>* Trail = AllTrails.Find(ControlPair.Value);
+			if (!Trail || !Trail->IsValid())
+			{
+				continue;
+			}
+			// A whole selected trail gives all its keys, unless it is being offset.
+			const bool bWholeTrail = (*Trail)->IsTrailSelected() && !(*Trail)->GetOffsetMode();
+			const TArray<FFrameNumber> Frames = bWholeTrail ? (*Trail)->GetKeyTimes() : (*Trail)->GetSelectedKeyTimes();
+			for (const FFrameNumber& Frame : Frames)
+			{
+				FTrailKeyTarget& Target = OutTargets.AddDefaulted_GetRef();
+				Target.ControlRig = RigPair.Key;
+				Target.ControlName = ControlPair.Key;
+				Target.Frame = Frame;
+			}
+		}
+	}
+
+	for (const TPair<UObject*, FGuid>& ObjectPair : ObjectsTracked)
+	{
+		const TUniquePtr<FTrail>* Trail = AllTrails.Find(ObjectPair.Value);
+		if (!Trail || !Trail->IsValid())
+		{
+			continue;
+		}
+		const bool bWholeTrail = (*Trail)->IsTrailSelected() && !(*Trail)->GetOffsetMode();
+		const TArray<FFrameNumber> Frames = bWholeTrail ? (*Trail)->GetKeyTimes() : (*Trail)->GetSelectedKeyTimes();
+		USceneComponent* Component = Frames.Num() > 0 ? Cast<USceneComponent>((*Trail)->GetOwner()) : nullptr;
+		for (int32 Index = 0; Component && Index < Frames.Num(); ++Index)
+		{
+			FTrailKeyTarget& Target = OutTargets.AddDefaulted_GetRef();
+			Target.Component = Component;
+			Target.Frame = Frames[Index];
+		}
+	}
 }
 
 FGuid FSequencerTrailHierarchy::PinComponentTrail(const FGuid& InBindingGuid, USceneComponent* InComponent, UMovieScene3DTransformTrack* InTransformTrack)

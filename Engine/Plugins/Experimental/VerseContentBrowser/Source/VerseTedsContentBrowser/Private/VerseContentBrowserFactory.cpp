@@ -3,8 +3,11 @@
 
 #include "VerseContentBrowserFactory.h"
 
+#include "VerseAssetUtils.h"
+#include "VerseCodeActions.h"
 #include "VerseContentSource.h"
 #include "VerseExtraItems.h"
+#include "VerseItemActions.h"
 
 #include "AssetRegistry/AssetData.h"
 #include "AssetRegistry/IAssetRegistry.h"
@@ -115,6 +118,21 @@ void UVerseContentBrowserFactory::OnAssetRenamed(const FAssetData& AssetData, co
 		for (const TPair<FString, FString>* Keys : { bClassMovesToVariable ? &VariableKeys : &ClassKeys, bClassMovesToVariable ? &ClassKeys : &VariableKeys })
 		{
 			UE::Editor::ContentBrowser::RenameFavorites(*Storage, FVerseContentSource::ContentSourceName, Keys->Key, Keys->Value);
+		}
+		// The engine rename moves the collection lines of the asset itself, and a collection holds the variable only as a Verse path. A field of
+		// a .verse file can have the Verse path of a variable, so the line moves only when the row at that path links to the renamed asset, and
+		// no .verse file declares it. After a failed Verse build, the Verse Code Model cannot tell the file, and before the data storage resolves
+		// the link of the row, the row cannot tell the asset. The line then moves as the favorite does
+		const FString OldVariableVersePath = OldVersePath.ToString() + TEXT("_asset");
+		const RowHandle VariableRow = ResolveVersePathRow(*Storage, OldVariableVersePath).GetValueOr(FTedsRowHandle{});
+		const FSoftObjectPath VariableAssetPath = Storage->IsRowAvailable(VariableRow) ? VerseContentBrowser::FindVerseAssetData(*Storage, VariableRow).GetSoftObjectPath() : FSoftObjectPath();
+		const bool bMayLinkToAsset = Storage->IsRowAvailable(VariableRow) && (VariableAssetPath.IsNull() || VariableAssetPath == OldAssetPath || VariableAssetPath == NewAssetPath);
+		// An asset renamed to the name of its variable, as Foo to Foo_asset, has the old Verse path of the variable, and the engine moved its line
+		// there already
+		const bool bIsRenamedToVariable = VerseContentBrowser::IsSameVersePath(NewVersePath.ToString(), OldVariableVersePath);
+		if (!bIsRenamedToVariable && bMayLinkToAsset && !VerseContentBrowser::IsDefinedInVerseFile(OldVariableVersePath))
+		{
+			VerseContentBrowser::RenameCollectionVersePaths({ .OldVersePath = OldVariableVersePath, .NewVersePath = NewVersePath.ToString() + TEXT("_asset") });
 		}
 	}
 }

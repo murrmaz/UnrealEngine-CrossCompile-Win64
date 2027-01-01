@@ -21,6 +21,7 @@
 #include "ControlRig.h"
 #include "ControlRigRuntimeAsset.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "Animation/SkeletalMeshActor.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
@@ -69,7 +70,7 @@ namespace UE::AnimGenOffline
 				{
 					return false;
 				}
-				TargetMesh->SetSkeleton(TargetSkeleton);
+				TargetMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(TargetSkeleton);
 				URigHierarchy* Hierarchy = TargetRig->GetHierarchy();
 				if (!Hierarchy)
 				{
@@ -207,7 +208,7 @@ namespace UE::AnimGenOffline
 
 		FAnimGenOfflineControlRigCompatibilityValidator ChangedSkeleton(*Rig, *Mesh);
 		ChangedSkeleton.Tick(1);
-		Mesh->SetSkeleton(nullptr);
+		Mesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(nullptr);
 		ChangedSkeleton.Tick();
 		TestTrue(TEXT("Skeleton replacement invalidates work already performed"), ChangedSkeleton.IsMetadataUnavailable());
 		return true;
@@ -583,14 +584,14 @@ namespace UE::AnimGenOffline
 		TestTrue(TEXT("Compatible skeletons pass without creating retargeters"), Dialog->GetCharacterValidationResult(ECheck::Retargeters).State == EState::Passed);
 		const TStrongObjectPtr<USkeletalMesh> ChangedPoseMeshGuard(NewObject<USkeletalMesh>(Package, "ChangedPoseMesh", RF_Public));
 		USkeletalMesh* ChangedPoseMesh = ChangedPoseMeshGuard.Get();
-		USkeleton* GenerationSkeleton = GenerationMesh->GetSkeleton();
+		USkeleton* GenerationSkeleton = GenerationMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 		if (!ChangedPoseMesh || !GenerationSkeleton)
 		{
 			AddError(TEXT("Reference pose validation requires a mesh and generation skeleton."));
 			Dialog->CancelInitialization();
 			return false;
 		}
-		ChangedPoseMesh->SetSkeleton(GenerationSkeleton);
+		ChangedPoseMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(GenerationSkeleton);
 		ChangedPoseMesh->GetRefSkeleton() = GenerationMesh->GetRefSkeleton();
 		FTransform ChangedRootPose = ChangedPoseMesh->GetRefSkeleton().GetRefBonePose()[0];
 		ChangedRootPose.AddToTranslation(FVector(0.0, 0.0, 1.0));
@@ -842,13 +843,14 @@ namespace UE::AnimGenOffline
 		Dialog->Options.bSetupLayeredControlRig = false;
 		TestTrue(TEXT("Disabled rig checks are not applicable"), Dialog->GetCharacterValidationResult(ECheck::RigCompatibility).State == EState::NotApplicable);
 
-		Mesh->SetSkeleton(nullptr);
+		FSkeletalMeshEngineData& EngineData = Mesh->GetPartial<FSkeletalMeshEngineData>();
+		EngineData.SetSkeleton(nullptr);
 		FCoreUObjectDelegates::OnObjectPropertyChanged.Broadcast(Mesh, PropertyChanged);
 		TestTrue(TEXT("Mesh edits invalidate the retargeter cache"), Dialog->bRetargetCacheInvalidationQueued);
 		TestTrue(TEXT("Mesh edits immediately invalidate displayed validation"), Dialog->GetCharacterValidationResult(ECheck::Skeleton).State == EState::Checking);
 		FinishValidation();
 		TestTrue(TEXT("Missing skeleton fails"), Dialog->GetCharacterValidationResult(ECheck::Skeleton).State == EState::Failed);
-		Mesh->SetSkeleton(Skeleton);
+		EngineData.SetSkeleton(Skeleton);
 		FCoreUObjectDelegates::OnObjectPropertyChanged.Broadcast(Mesh, PropertyChanged);
 		FinishValidation();
 		TestTrue(TEXT("Restoring the skeleton recovers validation"), Dialog->GetCharacterValidationResult(ECheck::Skeleton).State == EState::Passed);

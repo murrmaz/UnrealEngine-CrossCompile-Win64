@@ -99,16 +99,6 @@ FSkinWeightProfileManager* FSkinWeightProfileManager::Get(UWorld* World)
 	return nullptr;
 }
 
-bool FSkinWeightProfileManager::AllowCPU()
-{
-	return FSkinWeightProfilesData::AllowCPU();
-}
-
-bool FSkinWeightProfileManager::HandleDelayedLoads()
-{
-	return FSkinWeightProfilesData::HandleDelayedLoads();
-}
-
 void FSkinWeightProfileManager::OnStartup()
 {
 	FWorldDelegates::OnPreWorldInitialization.AddStatic(&OnWorldInit);
@@ -570,15 +560,15 @@ void FSkinWeightProfileManagerAsyncTask::DoTask(ENamedThreads::Type CurrentThrea
 					FSkinWeightProfilesData& SkinweightData = LODRenderData.SkinWeightProfilesData;
 
 					// Don't try to initialize or do a GPU readback for a profile that's already completed.
-					if (FSkinWeightProfileManager::HandleDelayedLoads() && SkinweightData.HasProfileStack(Request.ProfileStack))
+					if (FSkinWeightProfilesData::HandleDelayedLoads() && SkinweightData.HasProfileStack(Request.ProfileStack))
 					{
 						continue;
 					}
 					
 					// If we have CPU-side weights available, use them right away.
-					if (FSkinWeightProfileManager::AllowCPU() &&
-						((FSkinWeightProfileManager::HandleDelayedLoads() && LODRenderData.SkinWeightVertexBuffer.GetDataVertexBuffer()->IsWeightDataValid()) ||
-						(!FSkinWeightProfileManager::HandleDelayedLoads() && LODRenderData.SkinWeightVertexBuffer.GetNeedsCPUAccess())))
+					if (FSkinWeightProfilesData::AllowCPU() &&
+						((FSkinWeightProfilesData::HandleDelayedLoads() && LODRenderData.SkinWeightVertexBuffer.GetDataVertexBuffer()->IsWeightDataValid()) ||
+						(!FSkinWeightProfilesData::HandleDelayedLoads() && LODRenderData.SkinWeightVertexBuffer.GetNeedsCPUAccess())))
 					{
 						SkinweightData.InitialiseProfileBuffer(Request.ProfileStack);
 					}

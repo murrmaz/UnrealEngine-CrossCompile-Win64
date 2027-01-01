@@ -12,6 +12,7 @@
 #include "Animation/AnimSequence.h"
 #include "AnimationRuntime.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "Retargeter/IKRetargeter.h"
 #include "Rig/IKRigDefinition.h"
 #include "UObject/Package.h"
@@ -59,7 +60,7 @@ namespace UE::AnimGenOffline
 		USkeletalMesh* SourceMesh = ActualSourceMesh ? ActualSourceMesh : (SourceIKRig ? SourceIKRig->GetPreviewMesh() : nullptr);
 		USkeletalMesh* TargetMesh = ActualTargetMesh ? ActualTargetMesh : (TargetIKRig ? TargetIKRig->GetPreviewMesh() : nullptr);
 		if (SourceMesh == nullptr || TargetMesh == nullptr ||
-			SourceMesh->GetSkeleton() == nullptr || TargetMesh->GetSkeleton() == nullptr)
+			SourceMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() == nullptr || TargetMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() == nullptr)
 		{
 			OutError = LOCTEXT("MissingRetargetMesh", "The IK Retargeter is missing a valid source or target preview mesh.");
 			return EAnimGenOfflineRetargetPreparationResult::Failed;
@@ -272,7 +273,7 @@ namespace UE::AnimGenOffline
 		TGuardValue<ITransaction*> TransactionGuard(GUndo, nullptr);
 		const IAnimationDataModel* DataModel = AnimSequence.GetDataModel();
 		if (!Context.bSucceeded || !Context.SourceFrameData.IsValid() ||
-			Context.TargetMesh.Get() == nullptr || Context.TargetMesh->GetSkeleton() == nullptr ||
+			Context.TargetMesh.Get() == nullptr || Context.TargetMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() == nullptr ||
 			DataModel == nullptr || DataModel->HasBeenPopulated() ||
 			Context.NumFrames != Context.SourceFrameData.GetNumFrames() + 1 ||
 			Context.TargetBoneNames.IsEmpty() || Context.TargetBoneNames.Num() != Context.TargetBoneTracks.Num())
@@ -288,7 +289,7 @@ namespace UE::AnimGenOffline
 			}
 		}
 
-		USkeleton* TargetSkeleton = Context.TargetMesh->GetSkeleton();
+		USkeleton* TargetSkeleton = Context.TargetMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 		AnimSequence.SetSkeleton(TargetSkeleton);
 		AnimSequence.SetPreviewMesh(Context.TargetMesh.Get(), false);
 		AnimSequence.bEnableRootMotion = true;

@@ -5,6 +5,7 @@
 
 #include "Animation/Skeleton.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "UObject/Package.h"
 
 namespace DataflowSkeletonNodes
@@ -83,7 +84,7 @@ namespace DataflowSkeletonNodes
 
 		USkeleton* Skeleton = NewObject<USkeleton>(GetTransientPackage(), USkeleton::StaticClass(), NAME_None, RF_Transient);
 		Skeleton->MergeAllBonesToBoneTree(Mesh, /*bShowProgress=*/false);
-		Mesh->SetSkeleton(Skeleton);
+		Mesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 	}
 
 	bool HasVirtualBones(const FReferenceSkeleton& Skeleton)

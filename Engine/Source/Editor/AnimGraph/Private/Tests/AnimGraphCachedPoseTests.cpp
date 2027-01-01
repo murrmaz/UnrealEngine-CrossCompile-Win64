@@ -27,6 +27,7 @@
 #include "Misc/CoreDelegates.h"
 #include "Misc/CString.h"
 #include "PreviewScene.h"
+#include "SkeletalMeshEngineData.h"
 #include "UObject/NameTypes.h"
 #include "UObject/Package.h"
 #include "UObject/UnrealType.h"
@@ -278,7 +279,7 @@ bool FAnimGraphCachedPoseCircularLinkEvaluationTest::RunTest(const FString& Para
 		return false;
 	}
 	Blueprint->bIsTemplate = false;
-	Blueprint->TargetSkeleton = SkeletalMesh->GetSkeleton();
+	Blueprint->TargetSkeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 
 	UEdGraph* AnimGraph = FindAnimGraph(*Blueprint);
 	if (!TestNotNull(TEXT("Anim graph exists"), AnimGraph))

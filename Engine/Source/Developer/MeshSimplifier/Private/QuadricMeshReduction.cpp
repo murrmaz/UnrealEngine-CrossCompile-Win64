@@ -511,7 +511,8 @@ public:
 	virtual bool ReduceSkeletalMesh(
 		USkeletalMesh* SkeletalMesh,
 		int32 LODIndex,
-		const class ITargetPlatform* TargetPlatform
+		const class ITargetPlatform* TargetPlatform,
+		const TFunction<void(FSkeletalMeshLODModel*)>& OnLODModelReplaced
 		) override
 	{
 		return false;

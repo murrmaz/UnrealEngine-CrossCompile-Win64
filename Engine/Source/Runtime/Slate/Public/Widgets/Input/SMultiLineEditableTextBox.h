@@ -429,6 +429,8 @@ public:
 	/** Set the ReadOnly attribute */
 	SLATE_API void SetIsReadOnly(TAttribute<bool> InIsReadOnly);
 
+	bool IsReadOnly() const { return EditableText->IsTextReadOnly(); }
+
 	/** Set the FontFacesLoadingPaintPolicy argument */
 	SLATE_API void SetFontFacesLoadingPaintPolicy(EFontFacesLoadingPaintPolicy InFontFacesLoadingPaintPolicy);
 

@@ -5,45 +5,43 @@
 
 #include "BuildOptimizationHelper.h"
 #include "Components.h"
-#include "Engine/StaticMesh.h"
-#include "Engine/StaticMeshSourceData.h"
-#include "HAL/LowLevelMemTracker.h"
-#include "IMeshReduction.h"
-#include "IMeshReductionManagerModule.h"
-#include "Logging/StructuredLog.h"
-#include "MeshBuild.h"
-#include "MeshDescriptionHelper.h"
-#include "Misc/ScopedSlowTask.h"
-#include "Modules/ModuleManager.h"
-#include "Nanite/NaniteMeshDataSection.h"
-#include "RenderAssetsLogs.h"
-#include "StaticMeshAttributes.h"
-#include "StaticMeshEditorData.h"
-#include "StaticMeshLODGroup.h"
-#include "StaticMeshLODResources.h"
-#include "StaticMeshOperations.h"
-#include "StaticMeshRenderData.h"
-#include "Math/Bounds.h"
-#include "NaniteBuilder.h"
-#include "NaniteHelper.h"
-#include "Rendering/NaniteResourceData.h"
-#include "Interfaces/ITargetPlatform.h"
-#include "RenderMath.h"
-
 #include "DerivedDataCache.h"
 #include "DerivedDataCachePolicy.h"
 #include "DerivedDataCacheRecord.h"
 #include "DerivedDataRequestOwner.h"
 #include "DerivedDataValue.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/StaticMeshSourceData.h"
+#include "HAL/LowLevelMemTracker.h"
+#include "IMeshReduction.h"
+#include "IMeshReductionManagerModule.h"
+#include "Interfaces/ITargetPlatform.h"
+#include "Logging/StructuredLog.h"
+#include "Math/Bounds.h"
+#include "MeshBuild.h"
+#include "MeshDescriptionHelper.h"
+#include "Misc/ScopedSlowTask.h"
+#include "Modules/ModuleManager.h"
+#include "Nanite/NaniteMeshDataSection.h"
+#include "NaniteBuilder.h"
+#include "NaniteHelper.h"
+#include "RenderAssetsLogs.h"
+#include "RenderMath.h"
+#include "Rendering/NaniteResourceData.h"
 #include "Serialization/CompactBinary.h"
 #include "Serialization/CompactBinaryWriter.h"
 #include "Serialization/LargeMemoryWriter.h"
 #include "Serialization/MemoryReader.h"
+#include "StaticMeshAttributes.h"
 #include "StaticMeshBuildParameters.h"
+#include "StaticMeshEditorData.h"
+#include "StaticMeshLODGroup.h"
+#include "StaticMeshLODResources.h"
 #include "StaticMeshNaniteBuildData.h"
 #include "StaticMeshNaniteCacheIds.h"
 #include "StaticMeshNaniteData.h"
-#include "StaticMeshNaniteDataCache.h"
+#include "StaticMeshOperations.h"
+#include "StaticMeshRenderData.h"
 
 DEFINE_LOG_CATEGORY(LogStaticMeshBuilder);
 
@@ -1045,7 +1043,8 @@ static bool BuildNanite(
 	FMeshDescription& LOD0MeshDescription,
 	FStaticMeshNaniteData& NaniteData,
 	FStaticMeshNaniteBuildData& NaniteBuildData,
-	FRayTracingFallbackBuildContext& RayTracingFallbackBuildContext
+	FRayTracingFallbackBuildContext& RayTracingFallbackBuildContext,
+	const UE::DerivedData::FCacheKey* NaniteMeshCacheKey
 )
 {
 	if (!ensure(Context.IsValid()))
@@ -1071,13 +1070,12 @@ static bool BuildNanite(
 	// Try to satisfy the entire Nanite build — assembly part builds, input preparation, and the
 	// encode — from the NaniteMesh cache record. A chunk-fetch failure on a previous load
 	// (HasBuildFromDDCError) disables the probe so the rebuild genuinely re-puts fresh bytes.
-	UE::DerivedData::FCacheKey CacheKey;
 	const bool bUseCacheRecord = CVarNaniteMeshCacheRecord.GetValueOnAnyThread()
 		&& !NaniteBuildData.EditorData.HasBuildFromDDCError()
-		&& UE::StaticMesh::TryMakeNaniteMeshCacheKey(Context.TargetPlatform, Context.StaticMesh, CacheKey);
+		&& NaniteMeshCacheKey;
 
 	if (bUseCacheRecord
-		&& TryFetchNaniteMeshCacheRecord(Context, CacheKey, bShouldBuildNaniteResources, bGenerateFallback, bGenerateRayTracingFallback,
+		&& TryFetchNaniteMeshCacheRecord(Context, *NaniteMeshCacheKey, bShouldBuildNaniteResources, bGenerateFallback, bGenerateRayTracingFallback,
 			LOD0Resources, LOD0MeshDescription, NaniteData, NaniteBuildData, RayTracingFallbackBuildContext))
 	{
 		return true;
@@ -1186,7 +1184,7 @@ static bool BuildNanite(
 
 	if (bUseCacheRecord)
 	{
-		PutNaniteMeshCacheRecord(Context, CacheKey, NaniteData, NaniteBuildData, bShouldBuildNaniteResources,
+		PutNaniteMeshCacheRecord(Context, *NaniteMeshCacheKey, NaniteData, NaniteBuildData, bShouldBuildNaniteResources,
 			bGenerateFallback ? &FallbackMeshData : nullptr,
 			bGenerateRayTracingFallback ? &RayTracingFallbackMeshData : nullptr,
 			LOD0Resources.SourceMeshBounds);
@@ -1347,7 +1345,8 @@ bool FStaticMeshBuilder::Build(FStaticMeshRenderData& StaticMeshRenderData, cons
 			MeshDescriptions[0],
 			*StaticMeshRenderData.NaniteData,
 			BuildParameters.NaniteBuildData ? *BuildParameters.NaniteBuildData : DiscardedNaniteBuildData,
-			RayTracingFallbackBuildContext);
+			RayTracingFallbackBuildContext,
+			BuildParameters.NaniteMeshCacheKey);
 
 		if (bBuildSuccess)
 		{

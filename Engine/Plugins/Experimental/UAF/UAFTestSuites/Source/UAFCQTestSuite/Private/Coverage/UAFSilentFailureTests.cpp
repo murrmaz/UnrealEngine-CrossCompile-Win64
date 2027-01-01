@@ -27,6 +27,7 @@
 #include "GameFramework/Actor.h"
 #include "Misc/OutputDevice.h"
 #include "Module/UAFSystemAssetData.h"
+#include "SkeletalMeshEngineData.h"
 #include "StructUtils/InstancedStruct.h"
 #include "UAF/AnimNodeCore/UAFAnimNodeDesc.h"
 #include "UAF/AnimNodeCore/UAFAnimNodeDescEx.h"
@@ -169,8 +170,8 @@ TEST_CLASS(FUAFSilentFailureTests, "Animation.UAF.Coverage.Debugging")
 	TEST_METHOD(EnableAnimation_BlocksUAFPose_TurningOffRestores)
 	{
 		USkeletalMesh* CubeMesh = LoadCubeMesh();
-		ASSERT_THAT(IsTrue(CubeMesh != nullptr && CubeMesh->GetSkeleton() != nullptr, TEXT("SkeletalCube failed to load")));
-		UAnimSequence* Sequence = MakeAnimatedSequence(CubeMesh->GetSkeleton());
+		ASSERT_THAT(IsTrue(CubeMesh != nullptr && CubeMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() != nullptr, TEXT("SkeletalCube failed to load")));
+		UAnimSequence* Sequence = MakeAnimatedSequence(CubeMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton());
 
 		FEvalWorld World;
 		ASSERT_THAT(IsTrue(World.Init(TEXT("UAFCovEnableAnimation"))));
@@ -201,8 +202,8 @@ TEST_CLASS(FUAFSilentFailureTests, "Animation.UAF.Coverage.Debugging")
 	TEST_METHOD(OutputComponent_DrivesTheSelectedMeshOnly)
 	{
 		USkeletalMesh* CubeMesh = LoadCubeMesh();
-		ASSERT_THAT(IsTrue(CubeMesh != nullptr && CubeMesh->GetSkeleton() != nullptr, TEXT("SkeletalCube failed to load")));
-		UAnimSequence* Sequence = MakeAnimatedSequence(CubeMesh->GetSkeleton());
+		ASSERT_THAT(IsTrue(CubeMesh != nullptr && CubeMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() != nullptr, TEXT("SkeletalCube failed to load")));
+		UAnimSequence* Sequence = MakeAnimatedSequence(CubeMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton());
 
 		FEvalWorld World;
 		ASSERT_THAT(IsTrue(World.Init(TEXT("UAFCovOutputComponent"))));

@@ -12,6 +12,7 @@
 #include "Retargeter/RetargetOps/PelvisMotionOp.h"
 
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "ProfilingDebugging/CsvProfiler.h"
 #include "Retargeter/RetargetOps/CopyBasePoseOp.h"
 #include "Retargeter/RetargetOps/ScaleSourceOp.h"
@@ -1132,8 +1133,8 @@ void FIKRetargetProcessor::InitialOpStackSetup(
 		NewOp.Timer.Reset();
 		// references the skeletons are used for bone selector widgets in the details panel
 		AssetOpSettings->AssignSkeletonAssets(
-			SourceSkeleton.SkeletalMesh->GetSkeleton(),
-			TargetSkeleton.SkeletalMesh->GetSkeleton());
+			SourceSkeleton.SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(),
+			TargetSkeleton.SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton());
 #endif
 
 	}

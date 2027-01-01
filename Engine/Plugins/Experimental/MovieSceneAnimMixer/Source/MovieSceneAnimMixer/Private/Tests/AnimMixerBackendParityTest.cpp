@@ -33,9 +33,11 @@
 #include "Misc/ScopeExit.h"
 #include "MovieSceneAnimationMixerLayer.h"
 #include "MovieSceneRootMotionSection.h"
+#include "SkeletalMeshEngineData.h"
 #include "Systems/MovieSceneAnimMixerSystem.h"
 #include "Systems/MovieSceneRootMotionSystem.h"
 #include "Systems/MovieSceneMixedSkeletalAnimationSystem.h"
+#include "UObject/UObjectIterator.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -356,7 +358,7 @@ static bool EvaluateMaskedBlend(
 
 	FMovieSceneMaskedLayerBlendOpDesc MaskedDesc;
 	MaskedDesc.BoneWeights = BoneWeights;
-	MaskedDesc.MaskSkeleton = Component->GetSkeletalMeshAsset()->GetSkeleton();
+	MaskedDesc.MaskSkeleton = Component->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	MaskedDesc.LayerWeight = LayerWeight;
 	MaskedDesc.Input.InitializeAs<FMovieSceneReferencePoseDesc>();
 
@@ -644,7 +646,7 @@ static USkeletalMeshComponent* MakeTestMeshComponent()
 {
 	// Shipped with the engine, so the test does not depend on project content.
 	USkeletalMesh* Mesh = LoadObject<USkeletalMesh>(nullptr, TEXT("/Engine/EngineMeshes/SkeletalCube.SkeletalCube"));
-	if (!Mesh || !Mesh->GetSkeleton())
+	if (!Mesh || !Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())
 	{
 		return nullptr;
 	}
@@ -874,7 +876,7 @@ bool FAnimMixerParity_MaskedBlendPose::RunTest(const FString&)
 		return false;
 	}
 
-	const USkeleton* Skeleton = Component->GetSkeletalMeshAsset()->GetSkeleton();
+	const USkeleton* Skeleton = Component->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	const int32 NumSkeletonBones = Skeleton->GetReferenceSkeleton().GetNum();
 
 	TArray<FTransform> Base, Layer, Result;
@@ -978,7 +980,7 @@ bool FAnimMixerParity_BackendsAgreeOnPose::RunTest(const FString&)
 		return false;
 	}
 
-	const USkeleton* Skeleton = Component->GetSkeletalMeshAsset()->GetSkeleton();
+	const USkeleton* Skeleton = Component->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	const int32 NumSkeletonBones = Skeleton->GetReferenceSkeleton().GetNum();
 
 	TArray<FTransform> TaskPose;
@@ -1452,7 +1454,7 @@ bool FAnimMixerParity_MaskedBlendPerBone::RunTest(const FString&)
 		return false;
 	}
 
-	const USkeleton* Skeleton = Component->GetSkeletalMeshAsset()->GetSkeleton();
+	const USkeleton* Skeleton = Component->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	const FReferenceSkeleton& RefSkeleton = Skeleton->GetReferenceSkeleton();
 	const int32 NumSkeletonBones = RefSkeleton.GetNum();
 
@@ -1549,7 +1551,7 @@ bool FAnimMixerParity_MaskedBlendUncoveredBones::RunTest(const FString&)
 		return false;
 	}
 
-	const USkeleton* Skeleton = Component->GetSkeletalMeshAsset()->GetSkeleton();
+	const USkeleton* Skeleton = Component->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	const FReferenceSkeleton& RefSkeleton = Skeleton->GetReferenceSkeleton();
 	const int32 NumSkeletonBones = RefSkeleton.GetNum();
 
@@ -1668,7 +1670,8 @@ bool FAnimMixerParity_MaskedBlendKeepsRootMotionBeneath::RunTest(const FString&)
 		return false;
 	}
 
-	const int32 NumSkeletonBones = Component->GetSkeletalMeshAsset()->GetSkeleton()->GetReferenceSkeleton().GetNum();
+	FSkeletalMeshEngineData& EngineData = Component->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>();
+	const int32 NumSkeletonBones = EngineData.GetSkeleton()->GetReferenceSkeleton().GetNum();
 	if (NumSkeletonBones < 2)
 	{
 		AddError(TEXT("The test mesh has too few bones to mask the root and not another."));
@@ -1718,7 +1721,7 @@ bool FAnimMixerParity_MaskedBlendKeepsRootMotionBeneath::RunTest(const FString&)
 
 	FMovieSceneMaskedLayerBlendOpDesc MaskedDesc;
 	MaskedDesc.BoneWeights = Weights;
-	MaskedDesc.MaskSkeleton = Component->GetSkeletalMeshAsset()->GetSkeleton();
+	MaskedDesc.MaskSkeleton = EngineData.GetSkeleton();
 	MaskedDesc.LayerWeight = 1.0f;
 	MaskedDesc.Input.InitializeAs<FMovieSceneExtractRootMotionOpDesc>(MoveTemp(LayerExtractDesc));
 

@@ -16,6 +16,7 @@
 #include "Misc/MemStack.h"
 #include "Misc/Paths.h"
 #include "ReferenceSkeleton.h"
+#include "SkeletalMeshEngineData.h"
 #include "UObject/Package.h"
 #include "UObject/StrongObjectPtr.h"
 
@@ -76,7 +77,7 @@ namespace UE::UAF::Tests
 	static USkeletalMesh* BuildSkeletalMeshForDNA(USkeleton* Skeleton, const IDNAReader& DNAReader)
 	{
 		USkeletalMesh* Mesh = NewObject<USkeletalMesh>(GetTransientPackage(), NAME_None, RF_Transient);
-		Mesh->SetSkeleton(Skeleton);
+		Mesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 		Mesh->SetRefSkeleton(Skeleton->GetReferenceSkeleton());
 
 		const uint16 LODCount = DNAReader.GetLODCount();

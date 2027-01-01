@@ -5,7 +5,7 @@
 
 #include "GeometryBase.h"
 #include "HAL/Platform.h"
-#include "EngineDefines.h"
+#include "WorldSizeDefines.h"
 
 #include <cmath>
 #include <cfloat>

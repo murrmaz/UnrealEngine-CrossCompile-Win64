@@ -4,13 +4,14 @@
 #include "Engine/SkeletalMeshSourceModel.h"
 
 #include "Async/ParallelFor.h"
-#include "Rendering/SkeletalMeshModel.h"
 
 #if WITH_EDITOR
+#include "Algo/Transform.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/SkinnedAssetCommon.h"
 #include "SkeletalMeshDescription.h"
 #include "Rendering/SkeletalMeshLODImporterData.h"
+#include "Rendering/SkeletalMeshModel.h"
 #endif
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(SkeletalMeshSourceModel)
@@ -403,9 +404,9 @@ void FSkeletalMeshSourceModel::ConvertRawMeshToMeshDescriptionBulkData()
 	if (SkeletalMesh && SkeletalMesh->GetImportedModel() && SkeletalMesh->GetImportedModel()->LODModels.IsValidIndex(RawMeshBulkDataLODIndex))
 	{
 		const FSkeletalMeshLODModel& Model = SkeletalMesh->GetImportedModel()->LODModels[RawMeshBulkDataLODIndex];
-		if (!Model.ImportedMeshInfos.IsEmpty() && ImportData.MeshInfos.IsEmpty())
+		if (ImportData.MeshInfos.IsEmpty())
 		{
-			for (const FSkeletalMeshLODModel::FSkelMeshImportedMeshInfo& SourceInfo: Model.ImportedMeshInfos)
+			for (const FSkeletalMeshLODModel::FSkelMeshImportedMeshInfo& SourceInfo: Model.GetImportedMeshInfos())
 			{
 				SkeletalMeshImportData::FMeshInfo& TargetInfo = ImportData.MeshInfos.AddDefaulted_GetRef();
 				TargetInfo.Name = SourceInfo.Name;
@@ -416,7 +417,9 @@ void FSkeletalMeshSourceModel::ConvertRawMeshToMeshDescriptionBulkData()
 	}
 	
 	FMeshDescription& MeshDescription = MeshDescriptionBulkData->CreateMeshDescription()->GetMeshDescription(); 
-	ImportData.GetMeshDescription(SkeletalMesh, &SkeletalMesh->GetLODInfo(RawMeshBulkDataLODIndex)->BuildSettings, MeshDescription);
+	TArray<FName> MaterialSlotNames;
+	Algo::Transform(SkeletalMesh->GetMaterials(), MaterialSlotNames, &FSkeletalMaterial::ImportedMaterialSlotName);
+	ImportData.GetMeshDescription(SkeletalMesh, MaterialSlotNames, &SkeletalMesh->GetLODInfo(RawMeshBulkDataLODIndex)->BuildSettings, MeshDescription);
 
 	UpdateCachedMeshStatistics(&MeshDescription);
 

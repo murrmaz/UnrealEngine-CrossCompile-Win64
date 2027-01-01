@@ -12,9 +12,19 @@ RenderAssetUpdate.cpp: Base class of helpers to stream in and out texture/mesh L
 #include "UObject/UObjectIterator.h"
 #include "HAL/LowLevelMemStats.h"
 #include "ProfilingDebugging/AssetMetadataTrace.h"
+#include "Streaming/MeshStreamingConsoleVariables.h"
 #include "UObject/Package.h"
 
 DEFINE_LOG_CATEGORY(LogContentStreaming);
+
+namespace UE::MeshStreaming::Private
+{
+TAutoConsoleVariable<int32> CVarMeshStreaming(
+	TEXT("r.MeshStreaming"),
+	0,
+	TEXT("When enabled mesh LODs will stream in based on what is visible on screen."),
+	ECVF_ReadOnly | ECVF_RenderThreadSafe);
+}
 
 float GStreamingFlushTimeOut = 3.00f;
 static FAutoConsoleVariableRef CVarStreamingFlushTimeOut(

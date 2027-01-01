@@ -134,7 +134,7 @@ void FAnimNode_StrideWarping::EvaluateSkeletalControl_AnyThread(FComponentSpaceP
 	}
 
 	const FBoneContainer& RequiredBones = Output.Pose.GetPose().GetBoneContainer();
-	const FTransform IKFootRootTransform = Output.Pose.GetComponentSpaceTransform(IKFootRootBone.GetCompactPoseIndex(RequiredBones));
+	const FTransform IKFootRootTransform = Output.Pose.GetComponentSpaceTransform(RequiredBones.GetCompactPoseIndexFromBoneReference(IKFootRootBone));
 	FVector ResolvedFloorNormal = FloorNormalDirection.AsComponentSpaceDirection(AnimInstanceProxy, IKFootRootTransform);
 	if (ResolvedFloorNormal.ContainsNaN())
 	{
@@ -267,7 +267,7 @@ void FAnimNode_StrideWarping::EvaluateSkeletalControl_AnyThread(FComponentSpaceP
 	}
 
 	FVector PelvisOffset = FVector::ZeroVector;
-	const FCompactPoseBoneIndex PelvisBoneIndex = PelvisBone.GetCompactPoseIndex(RequiredBones);
+	const FCompactPoseBoneIndex PelvisBoneIndex = RequiredBones.GetCompactPoseIndexFromBoneReference(PelvisBone);
 
 	FTransform PelvisTransform = Output.Pose.GetComponentSpaceTransform(PelvisBoneIndex);
 	const FVector InitialPelvisLocation = PelvisTransform.GetLocation();
@@ -430,12 +430,12 @@ bool FAnimNode_StrideWarping::IsValidToEvaluate(const USkeleton* Skeleton, const
 		return false;
 	}
 #endif
-	if (!PelvisBone.IsValidToEvaluate(RequiredBones))
+	if (!RequiredBones.ContainsBoneReference(PelvisBone))
 	{
 		return false;
 	}
 
-	if (!IKFootRootBone.IsValidToEvaluate(RequiredBones))
+	if (!RequiredBones.ContainsBoneReference(IKFootRootBone))
 	{
 		return false;
 	}
@@ -460,20 +460,20 @@ bool FAnimNode_StrideWarping::IsValidToEvaluate(const USkeleton* Skeleton, const
 
 void FAnimNode_StrideWarping::InitializeBoneReferences(const FBoneContainer& RequiredBones)
 {
-	IKFootRootBone.Initialize(RequiredBones);
-	PelvisBone.Initialize(RequiredBones);
+	RequiredBones.InitializeBoneReference(IKFootRootBone);
+	RequiredBones.InitializeBoneReference(PelvisBone);
 	FootData.Empty();
 
 	for (auto& Foot : FootDefinitions)
 	{
-		Foot.IKFootBone.Initialize(RequiredBones);
-		Foot.FKFootBone.Initialize(RequiredBones);
-		Foot.ThighBone.Initialize(RequiredBones);
+		RequiredBones.InitializeBoneReference(Foot.IKFootBone);
+		RequiredBones.InitializeBoneReference(Foot.FKFootBone);
+		RequiredBones.InitializeBoneReference(Foot.ThighBone);
 
 		FStrideWarpingFootData StrideFootData;
-		StrideFootData.IKFootBoneIndex = Foot.IKFootBone.GetCompactPoseIndex(RequiredBones);
-		StrideFootData.FKFootBoneIndex = Foot.FKFootBone.GetCompactPoseIndex(RequiredBones);
-		StrideFootData.ThighBoneIndex = Foot.ThighBone.GetCompactPoseIndex(RequiredBones);
+		StrideFootData.IKFootBoneIndex = RequiredBones.GetCompactPoseIndexFromBoneReference(Foot.IKFootBone);
+		StrideFootData.FKFootBoneIndex = RequiredBones.GetCompactPoseIndexFromBoneReference(Foot.FKFootBone);
+		StrideFootData.ThighBoneIndex = RequiredBones.GetCompactPoseIndexFromBoneReference(Foot.ThighBone);
 
 		if ((StrideFootData.IKFootBoneIndex != INDEX_NONE) && (StrideFootData.FKFootBoneIndex != INDEX_NONE) && (StrideFootData.ThighBoneIndex != INDEX_NONE))
 		{

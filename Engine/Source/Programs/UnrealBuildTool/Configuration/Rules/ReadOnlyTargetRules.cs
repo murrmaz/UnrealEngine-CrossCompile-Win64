@@ -35,6 +35,8 @@ namespace UnrealBuildTool
 
 		internal List<FileReference>? PGOProfileDataFiles => Inner._pgoProfileDataFiles;
 
+		internal IReadOnlyList<TargetMakefilePGOProfiles> PGOProfiles => Inner._pgoProfiles;
+
 		internal bool NoManifestChanges => Inner.NoManifestChanges;
 
 		// Renamed: drops the 'b' prefix of the wrapped field.

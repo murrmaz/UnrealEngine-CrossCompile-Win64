@@ -85,8 +85,11 @@ namespace CubemapHelpers
 			case PF_FloatRGBA:
 				{
 					TArray<FFloat16Color> FloatColors;
-					bReadSuccess = RenderTarget->ReadFloat16Pixels(FloatColors);
-					FMemory::Memcpy(BitsOUT.GetData(), FloatColors.GetData(), ImageBytes);
+					bReadSuccess = RenderTarget->ReadFloat16Pixels(FloatColors) && FloatColors.NumBytes() == ImageBytes;
+					if (bReadSuccess)
+					{
+						FMemory::Memcpy(BitsOUT.GetData(), FloatColors.GetData(), ImageBytes);
+					}
 				}
 			break;
 		}

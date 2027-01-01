@@ -26,6 +26,7 @@
 #include "ChaosVDRuntimeModule.h"
 #include "UObject/Package.h"
 #include "Dataflow/DataflowContextObject.h"
+#include "SkeletalMeshEngineData.h"
 
 #if WITH_EDITOR
 #include "Editor.h"
@@ -872,7 +873,7 @@ void FDataflowNewBoneSelection::Evaluate(UE::Dataflow::FContext& Context, const 
 		{
 			if(TObjectPtr<UPhysicsAsset> PhysAsset = GetAttachmentOwnerAs<UPhysicsAsset>(Context))
 			{
-				InSkeleton = PhysAsset->GetPreviewMesh() ? PhysAsset->GetPreviewMesh()->GetSkeleton() : nullptr;
+				InSkeleton = PhysAsset->GetPreviewMesh() ? PhysAsset->GetPreviewMesh()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr;
 			}
 			else
 			{
@@ -904,7 +905,7 @@ void FDataflowNewBoneSelection::Evaluate(UE::Dataflow::FContext& Context, const 
 			return;
 		}
 
-		if(InSkeleton != InMesh->GetSkeleton())
+		if(InSkeleton != InMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())
 		{
 			Context.Error(TEXT("Specified mesh is not compatible with the specified skeleton"), this);
 			SetValue(Context, FRigidAssetBoneSelection{}, &Selection);
@@ -956,7 +957,7 @@ void FDataflowPhysicsAssetMakeState::Evaluate(UE::Dataflow::FContext& Context, c
 		// Make sure we have initialised the mesh in order to get vertex data
 		InTarget->CalculateInvRefMatrices();
 
-		SetValue(Context, FPhysicsAssetDataflowState{ InTarget->GetSkeleton(), InTarget }, &State);
+		SetValue(Context, FPhysicsAssetDataflowState{ InTarget->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), InTarget }, &State);
 	}
 }
 
@@ -989,7 +990,7 @@ void FDataflowPhysicsAssetToState::Evaluate(UE::Dataflow::FContext& Context, con
 		}
 
 		USkeletalMesh* Mesh = InAsset ? InAsset->GetPreviewMesh() : nullptr;
-		if(!Mesh || !Mesh->GetSkeleton())
+		if(!Mesh || !Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())
 		{
 			Context.Error(TEXT("Attempted to make a state from a physics asset without a valid preview mesh"), this);
 			SetValue(Context, FPhysicsAssetDataflowState{}, &State);
@@ -999,8 +1000,9 @@ void FDataflowPhysicsAssetToState::Evaluate(UE::Dataflow::FContext& Context, con
 		// Make sure we have initialised the mesh in order to get vertex data
 		Mesh->CalculateInvRefMatrices();
 
-		FPhysicsAssetDataflowState NewState{ Mesh->GetSkeleton(), Mesh };
-		const FReferenceSkeleton& RefSkel = Mesh->GetSkeleton()->GetReferenceSkeleton();
+		FSkeletalMeshEngineData& EngineData = Mesh->GetPartial<FSkeletalMeshEngineData>();
+		FPhysicsAssetDataflowState NewState{ EngineData.GetSkeleton(), Mesh };
+		const FReferenceSkeleton& RefSkel = EngineData.GetSkeleton()->GetReferenceSkeleton();
 
 		// we need copies as the terminal moves the setups it is given into the target asset, which may be this one
 		TArray<FName> MissingBoneNames;
@@ -1021,7 +1023,7 @@ void FDataflowPhysicsAssetToState::Evaluate(UE::Dataflow::FContext& Context, con
 		if(!MissingBoneNames.IsEmpty())
 		{
 			const FString MissingList = FString::JoinBy(MissingBoneNames, TEXT(", "), [](const FName MissingName) { return MissingName.ToString(); });
-			Context.Warning(FString::Printf(TEXT("Bodies skipped as their bones are not in %s: %s"), *Mesh->GetSkeleton()->GetName(), *MissingList), this);
+			Context.Warning(FString::Printf(TEXT("Bodies skipped as their bones are not in %s: %s"), *EngineData.GetSkeleton()->GetName(), *MissingList), this);
 		}
 
 		for(const TObjectPtr<UPhysicsConstraintTemplate>& Constraint : InAsset->ConstraintSetup)

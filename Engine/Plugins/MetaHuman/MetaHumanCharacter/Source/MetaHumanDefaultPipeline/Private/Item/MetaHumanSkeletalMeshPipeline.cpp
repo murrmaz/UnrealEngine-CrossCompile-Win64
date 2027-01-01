@@ -14,6 +14,7 @@
 #include "Engine/Texture.h"
 #include "Animation/AnimBlueprint.h"
 #include "Animation/AnimInstance.h"
+#include "SkeletalMeshEngineData.h"
 
 UMetaHumanSkeletalMeshPipeline::UMetaHumanSkeletalMeshPipeline()
 {
@@ -160,7 +161,7 @@ void UMetaHumanSkeletalMeshPipeline::ApplySkeletalMeshAssemblyOutputToSkeletalMe
 		InComponent->SetAnimInstanceClass(AnimBlueprint->GetClass());
 	}
 	// If there is post process AnimBP on the skeletal mesh, use that
-	else if (InAssemblyOutput.SkelMesh && InAssemblyOutput.SkelMesh->GetPostProcessAnimBlueprint() != nullptr)
+	else if (InAssemblyOutput.SkelMesh && InAssemblyOutput.SkelMesh->GetPartial<FSkeletalMeshEngineData>().GetPostProcessAnimBlueprint() != nullptr)
 	{
 		InComponent->SetLeaderPoseComponent(nullptr);
 		InComponent->SetAnimInstanceClass(nullptr);

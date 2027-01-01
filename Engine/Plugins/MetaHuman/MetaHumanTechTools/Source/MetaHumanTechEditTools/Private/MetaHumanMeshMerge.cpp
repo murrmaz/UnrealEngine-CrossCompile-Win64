@@ -32,6 +32,7 @@
 #include "Engine/SkinnedAssetCommon.h"
 #include "Rendering/SkeletalMeshModel.h"
 #include "SkeletalMeshAttributes.h"
+#include "SkeletalMeshEngineData.h"
 #include "MeshConversionOptions.h"
 #include "BoneWeights.h"
 #include "SkeletalMeshOperations.h"
@@ -302,7 +303,7 @@ namespace UE::MetaHuman::MeshMerge
 		}
 		
 		// Update the skeletal mesh and the skeleton so that their ref skeletons are in sync.
-		NewSkeletalMesh->SetSkeleton(Options.Skeleton);
+		NewSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Options.Skeleton);
 		Options.Skeleton->MergeAllBonesToBoneTree(NewSkeletalMesh);
 
 		ResultsOut.SkeletalMesh = NewSkeletalMesh;
@@ -638,7 +639,7 @@ namespace UE::MetaHuman::MeshMerge
 			};
 
 		// Use body skeleton as target skeleton
-		USkeleton* TargetSkeleton = InBodyMesh->GetSkeleton();
+		USkeleton* TargetSkeleton = InBodyMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 
 		// List of merged dynamic meshes per LOD
 		TArray<UDynamicMesh*> MergedLODs;

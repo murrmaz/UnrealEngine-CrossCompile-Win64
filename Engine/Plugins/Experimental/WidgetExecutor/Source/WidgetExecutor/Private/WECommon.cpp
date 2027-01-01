@@ -7,6 +7,7 @@
 #include "WELog.h"
 #include "WHRefCache.h"
 #include "Widgets/SWidget.h"
+#include "Widgets/SWindow.h"
 #include "Widgets/Text/STextBlock.h"
 
 namespace UE::WidgetExecutor::Private
@@ -57,6 +58,30 @@ namespace UE::WidgetExecutor::Private
 			return false;
 		}
 		return true;
+	}
+
+	TOptional<FString> CheckNotBehindModalWindow(const TSharedRef<const SWidget>& Widget)
+	{
+		const FSlateApplication& SlateApp = FSlateApplication::Get();
+		const TSharedPtr<SWindow> ModalWindow = SlateApp.GetActiveModalWindow();
+		if (!ModalWindow.IsValid())
+		{
+			return {};
+		}
+
+		// The test FSlateApplication::SetUserFocus applies before it gives focus to a window while a modal one is open.
+		const TSharedPtr<SWindow> Window = SlateApp.FindWidgetWindow(Widget);
+		// A tooltip window that takes input stays reachable over a modal window, as FindPathToWidget finds it too.
+		if (!Window.IsValid() || Window == ModalWindow || Window->IsDescendantOf(ModalWindow)
+			|| SlateApp.IsWindowHousingInteractiveTooltip(Window.ToSharedRef()))
+		{
+			return {};
+		}
+		const FString Location = Widget->Advanced_IsWindow()
+			? FString::Printf(TEXT("window '%s' is"), *Window->GetTitle().ToString())
+			: FString::Printf(TEXT("%s is in window '%s',"), *DescribeWidget(*Widget), *Window->GetTitle().ToString());
+		return FString::Printf(TEXT("%s behind the open modal window '%s', which takes all input until it closes"),
+			*Location, *ModalWindow->GetTitle().ToString());
 	}
 
 	TOptional<FString> CheckSecondsInRange(const TCHAR* FieldName, double Seconds, double MaxSeconds)

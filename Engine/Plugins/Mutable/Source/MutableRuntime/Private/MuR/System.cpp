@@ -7,6 +7,7 @@
 #include "BitWriterResourceKey.h"
 #include "Containers/Array.h"
 #include "Containers/Map.h"
+#include "Containers/Ticker.h"
 #include "Serialization/BitWriter.h"
 #include "HAL/IConsoleManager.h"
 #include "HAL/LowLevelMemTracker.h"

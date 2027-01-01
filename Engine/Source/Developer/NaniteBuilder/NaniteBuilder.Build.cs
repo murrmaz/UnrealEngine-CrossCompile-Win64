@@ -3,7 +3,8 @@
 
 namespace UnrealBuildTool.Rules
 {
-    // NaniteBuilder module is an editor module
+    // Builds Nanite data. It must not link Engine, so that programs without Engine can build Nanite meshes.
+    [SupportedTargetTypes(TargetType.Editor, TargetType.Program)]
     public class NaniteBuilder : ModuleRules
 	{
 		public NaniteBuilder(ReadOnlyTargetRules Target) : base(Target)
@@ -21,7 +22,6 @@ namespace UnrealBuildTool.Rules
 				{
 					"Core",
 					"CoreUObject",
-					"Engine",
 					"GeometryCore",
 					"ImageCore",
 					"RenderAssets", // FMeshBuildVertexData (Components.h), FMeshNaniteSettings, FNaniteAssemblyNode, LogStaticMesh (RenderAssetsLogs.h)

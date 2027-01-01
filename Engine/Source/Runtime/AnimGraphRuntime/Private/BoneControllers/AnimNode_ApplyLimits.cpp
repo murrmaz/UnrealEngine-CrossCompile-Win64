@@ -55,7 +55,7 @@ void FAnimNode_ApplyLimits::EvaluateSkeletalControl_AnyThread(FComponentSpacePos
 	for (int32 AngularLimitIndex = 0; AngularLimitIndex < AngularLimitCount; ++AngularLimitIndex)
 	{
 		const FAngularRangeLimit& AngularLimit = AngularRangeLimits[AngularLimitIndex];
-		const FCompactPoseBoneIndex BoneIndex = AngularLimit.Bone.GetCompactPoseIndex(BoneContainer);
+		const FCompactPoseBoneIndex BoneIndex = BoneContainer.GetCompactPoseIndexFromBoneReference(AngularLimit.Bone);
 
 		FTransform& BoneTransform = LocalPose0.Pose[BoneIndex];
 
@@ -89,7 +89,7 @@ bool FAnimNode_ApplyLimits::IsValidToEvaluate(const USkeleton* Skeleton, const F
 {
 	for (FAngularRangeLimit& AngularLimit : AngularRangeLimits)
 	{
-		if (AngularLimit.Bone.IsValidToEvaluate(RequiredBones))
+		if (RequiredBones.ContainsBoneReference(AngularLimit.Bone))
 		{
 			return true;
 		}
@@ -113,7 +113,7 @@ void FAnimNode_ApplyLimits::InitializeBoneReferences(const FBoneContainer& Requi
 	DECLARE_SCOPE_HIERARCHICAL_COUNTER_ANIMNODE(InitializeBoneReferences)
 	for (FAngularRangeLimit& AngularLimit : AngularRangeLimits)
 	{
-		AngularLimit.Bone.Initialize(RequiredBones);
+		RequiredBones.InitializeBoneReference(AngularLimit.Bone);
 	}
 
 	RecalcLimits();

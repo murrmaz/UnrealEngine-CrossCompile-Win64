@@ -465,8 +465,8 @@ class UMaterialExpressionUMSL : public UMaterialExpression
 	virtual int32 GetWidth() const override;
 	virtual TArray<FExpressionOutput>& GetOutputs() override;
 	virtual EMaterialValueType GetOutputValueType(int32 OutputIndex) override;
-	virtual bool CanDeletePin(EEdGraphPinDirection PinDirection, int32 PinIndex) const override;
-	virtual void DeletePin(EEdGraphPinDirection PinDirection, int32 PinIndex) override;
+	virtual bool CanDeletePin(bool bInputPin, int32 PinIndex) const override;
+	virtual void DeletePin(bool bInputPin, int32 PinIndex) override;
 #endif // WITH_EDITOR
 	//~ End UMaterialExpression Interface
 	

@@ -91,7 +91,7 @@ void FAnimNode_Trail::EvaluateSkeletalControl_AnyThread(FComponentSpacePoseConte
 	const FBoneContainer& BoneContainer = Output.Pose.GetPose().GetBoneContainer();
 	const FTransform& ComponentTransform = Output.AnimInstanceProxy->GetComponentTransform();
 	FTransform BaseTransform;
- 	if (BaseJoint.IsValidToEvaluate(BoneContainer))
+ 	if (BoneContainer.ContainsBoneReference(BaseJoint))
  	{
 		FCompactPoseBoneIndex BasePoseIndex = BoneContainer.MakeCompactPoseIndex(FMeshPoseBoneIndex(BaseJoint.BoneIndex));
 		FTransform BaseBoneTransform = Output.Pose.GetComponentSpaceTransform(BasePoseIndex);
@@ -105,7 +105,7 @@ void FAnimNode_Trail::EvaluateSkeletalControl_AnyThread(FComponentSpacePoseConte
 	OutBoneTransforms.AddZeroed(ChainLength);
 
 	// this should be checked outside
-	checkSlow (TrailBone.IsValidToEvaluate(BoneContainer));
+	checkSlow (BoneContainer.ContainsBoneReference(TrailBone));
 
 	// If we have >0 this frame, but didn't last time, record positions of all the bones.
 	// Also do this if number has changed or array is zero.
@@ -223,9 +223,9 @@ void FAnimNode_Trail::EvaluateSkeletalControl_AnyThread(FComponentSpacePoseConte
 				const FAnimPhysPlanarLimit& PlanarLimit = PlanarLimits[Index];
 				FTransform LimitPlaneTransform = PlanarLimit.PlaneTransform;
 
-				if (PlanarLimit.DrivingBone.IsValidToEvaluate(BoneContainer))
+				if (BoneContainer.ContainsBoneReference(PlanarLimit.DrivingBone))
 				{
-					FCompactPoseBoneIndex DrivingBoneIndex = PlanarLimit.DrivingBone.GetCompactPoseIndex(BoneContainer);
+					FCompactPoseBoneIndex DrivingBoneIndex = BoneContainer.GetCompactPoseIndexFromBoneReference(PlanarLimit.DrivingBone);
 
 					FTransform DrivingBoneTransform = Output.Pose.GetComponentSpaceTransform(DrivingBoneIndex);
 					LimitPlaneTransform *= DrivingBoneTransform;
@@ -380,7 +380,7 @@ void FAnimNode_Trail::EvaluateSkeletalControl_AnyThread(FComponentSpacePoseConte
 bool FAnimNode_Trail::IsValidToEvaluate(const USkeleton* Skeleton, const FBoneContainer& RequiredBones) 
 {
 	// if bones are valid
-	if (TrailBone.IsValidToEvaluate(RequiredBones))
+	if (RequiredBones.ContainsBoneReference(TrailBone))
 	{
 		for (auto& ChainIndex : ChainBoneIndices)
 		{
@@ -403,12 +403,12 @@ bool FAnimNode_Trail::IsValidToEvaluate(const USkeleton* Skeleton, const FBoneCo
 void FAnimNode_Trail::InitializeBoneReferences(const FBoneContainer& RequiredBones) 
 {
 	DECLARE_SCOPE_HIERARCHICAL_COUNTER_ANIMNODE(InitializeBoneReferences)
-	TrailBone.Initialize(RequiredBones);
-	BaseJoint.Initialize(RequiredBones);
+	RequiredBones.InitializeBoneReference(TrailBone);
+	RequiredBones.InitializeBoneReference(BaseJoint);
 
 	// initialize chain bone indices
 	ChainBoneIndices.Reset();
-	if (ChainLength > 1 && TrailBone.IsValidToEvaluate(RequiredBones))
+	if (ChainLength > 1 && RequiredBones.ContainsBoneReference(TrailBone))
 	{
 		ChainBoneIndices.AddZeroed(ChainLength);
 
@@ -436,7 +436,7 @@ void FAnimNode_Trail::InitializeBoneReferences(const FBoneContainer& RequiredBon
 
 	for (FAnimPhysPlanarLimit& PlanarLimit : PlanarLimits)
 	{
-		PlanarLimit.DrivingBone.Initialize(RequiredBones);
+		RequiredBones.InitializeBoneReference(PlanarLimit.DrivingBone);
 	}
 }
 

@@ -16,6 +16,7 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/Blueprint.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "Kismet2/KismetEditorUtilities.h"
 #include "ReferenceSkeleton.h"
 #include "UObject/Package.h"
@@ -217,7 +218,7 @@ namespace UE::AnimGenOffline
 			AddError(TEXT("Character source performance requires transient skeletal fixtures."));
 			return false;
 		}
-		Mesh->SetSkeleton(Skeleton);
+		Mesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 		{
 			FReferenceSkeletonModifier Modifier(Mesh->GetRefSkeleton(), Skeleton);
 			Modifier.Add(FMeshBoneInfo("RootJoint", TEXT("RootJoint"), INDEX_NONE), FTransform::Identity);

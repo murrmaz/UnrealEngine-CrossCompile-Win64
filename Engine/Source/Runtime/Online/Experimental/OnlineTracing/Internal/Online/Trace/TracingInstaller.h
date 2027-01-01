@@ -366,8 +366,6 @@ private:
 	ITracingInstallHost& Host;
 	FTracingBootConfig BootConfig;
 	FTracingProvider* Provider = nullptr;
-	/** A provider made but not kept because another was installed first; never freed in production. */
-	FTracingProvider* RefusedProvider = nullptr;
 	FDelegateHandle ModuleLoadingCompleteHandle;
 	FDelegateHandle ConfigSectionsChangedHandle;
 	FDelegateHandle PreForkHandle;

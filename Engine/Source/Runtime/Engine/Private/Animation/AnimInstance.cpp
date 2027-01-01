@@ -25,6 +25,7 @@
 #include "Engine/Canvas.h"
 #include "Animation/AnimInstanceProxy.h"
 #include "Animation/AnimNode_StateMachine.h"
+#include "SkeletalMeshEngineData.h"
 #include "SkeletalRenderPublic.h"
 #include "Rendering/SkeletalMeshRenderData.h"
 #include "Animation/AnimNode_LinkedInputPose.h"
@@ -401,7 +402,7 @@ void UAnimInstance::InitializeMontageOnly()
 	USkeletalMeshComponent* OwnerComponent = GetSkelMeshComponent();
 	if (OwnerComponent->GetSkeletalMeshAsset() != NULL)
 	{
-		CurrentSkeleton = OwnerComponent->GetSkeletalMeshAsset()->GetSkeleton();
+		CurrentSkeleton = OwnerComponent->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	}
 	else
 	{
@@ -429,7 +430,7 @@ void UAnimInstance::InitializeAnimation(bool bInDeferRootNodeInitialization)
 	USkeletalMeshComponent* OwnerComponent = GetSkelMeshComponent();
 	if (OwnerComponent->GetSkeletalMeshAsset() != NULL)
 	{
-		CurrentSkeleton = OwnerComponent->GetSkeletalMeshAsset()->GetSkeleton();
+		CurrentSkeleton = OwnerComponent->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	}
 	else
 	{
@@ -1713,7 +1714,7 @@ void UAnimInstance::RecalcRequiredBones()
 	USkeletalMeshComponent* SkelMeshComp = GetSkelMeshComponent();
 	check( SkelMeshComp )
 
-	if( SkelMeshComp->GetSkeletalMeshAsset() && SkelMeshComp->GetSkeletalMeshAsset()->GetSkeleton() )
+	if( SkelMeshComp->GetSkeletalMeshAsset() && SkelMeshComp->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() )
 	{
 		GetProxyOnGameThread<FAnimInstanceProxy>().RecalcRequiredBones(SkelMeshComp, SkelMeshComp->GetSkeletalMeshAsset());
 	}

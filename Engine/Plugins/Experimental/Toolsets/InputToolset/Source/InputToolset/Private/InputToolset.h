@@ -89,8 +89,9 @@ struct FInputToolsetApplyInputRequest : public FInputToolsetRequestBase
 	 * ticks it does not play (PIE paused from the editor, a world that stops ticking) and at most 0.5 s a tick, so a
 	 * debugger break or a long hitch does not use it up. The hold waits through those and goes on once play resumes.
 	 * A press, or the release, that lands on a tick paused from the editor still reaches only bindings that run when
-	 * paused, so start a tap with play running. Pausing the game itself (SetPause) does not stop the hold. 0, the
-	 * default, holds for a single real tick, as a discrete tap. Must be finite and not negative.
+	 * paused, so start a tap with play running. Pausing the game itself (SetPause) does not stop the hold, nor does a
+	 * flush of the player's keys, e.g. when the game window loses focus or a menu opens. 0, the default, holds for a
+	 * single real tick, as a discrete tap. Must be finite and not negative.
 	 */
 	UPROPERTY(meta = (PythonReadWrite))
 	float DurationSeconds = 0.0f;

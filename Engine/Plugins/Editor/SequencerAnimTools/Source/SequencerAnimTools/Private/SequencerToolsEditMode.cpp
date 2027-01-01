@@ -10,8 +10,11 @@
 #include "EditorModeManager.h"
 #include "InteractiveToolManager.h"
 #include "BaseGizmos/TransformGizmoUtil.h"
-#include "MotionTrailTool.h"
+#include "Ghosts/SequencerGhostInteraction.h"
+#include "Ghosts/SequencerGhostManager.h"
+#include "MotionTrailInteraction.h"
 #include "SequencerAnimEditPivotTool.h"
+#include "SequencerAnimToolsModule.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(SequencerToolsEditMode)
 
@@ -53,7 +56,6 @@ void USequencerToolsEditMode::Enter()
 		
 		if (LevelEditorPtr.IsValid())
 		{
-			LevelEditorPtr.Pin()->GetEditorModeManager().GetInteractiveToolsContext()->ToolManager->RegisterToolType(TEXT("SequencerMotionTrail"), NewObject<UMotionTrailToolBuilder>(this));
 			LevelEditorPtr.Pin()->GetEditorModeManager().GetInteractiveToolsContext()->ToolManager->RegisterToolType(TEXT("SequencerPivotTool"), NewObject<USequencerPivotToolBuilder>(this));
 			LevelEditorPtr.Pin()->GetEditorModeManager().GetInteractiveToolsContext()->ToolManager->ConfigureChangeTrackingMode(EToolChangeTrackingMode::FullUndoRedo);
 			// Currently there are some issues when the gizmo context object is shared among modes, so make sure to
@@ -73,7 +75,6 @@ void USequencerToolsEditMode::Exit()
 		
 		if (LevelEditorPtr.IsValid())
 		{
-			LevelEditorPtr.Pin()->GetEditorModeManager().GetInteractiveToolsContext()->ToolManager->UnregisterToolType(TEXT("SequencerMotionTrail"));
 			LevelEditorPtr.Pin()->GetEditorModeManager().GetInteractiveToolsContext()->ToolManager->UnregisterToolType(TEXT("SequencerPivotTool"));
 
 			UE::TransformGizmoUtil::DeregisterTransformGizmoContextObject(GetInteractiveToolsContext(EToolsContextScope::EdMode));
@@ -111,7 +112,7 @@ bool USequencerToolsEditMode::IsCompatibleWith(FEditorModeID OtherModeID) const
 	return true;
 }
 
-//If we have one of our own active tools we pass input to it's commands.
+//If we have one of our own active tools we pass input to it's commands, then to the ghosts, then to the motion trails.
 bool USequencerToolsEditMode::InputKey(FEditorViewportClient* InViewportClient, FViewport* InViewport, FKey InKey, EInputEvent InEvent) 
 {
 	if (InEvent != IE_Released)
@@ -130,6 +131,23 @@ bool USequencerToolsEditMode::InputKey(FEditorViewportClient* InViewportClient, 
 						return true;
 					}
 				}
+			}
+		}
+		if (const UE::SequencerAnimTools::FSequencerAnimToolsModule* Module =
+			FModuleManager::GetModulePtr<UE::SequencerAnimTools::FSequencerAnimToolsModule>(TEXT("SequencerAnimTools")))
+		{
+			const UE::SequencerAnimTools::FSequencerGhostManager* GhostManager = Module->GetGhostManager();
+			const USequencerGhostInteraction* GhostInteraction = GhostManager ? GhostManager->GetInteraction() : nullptr;
+			if (GhostInteraction && GhostInteraction->ProcessCommandBindings(InKey, (InEvent == IE_Repeat)))
+			{
+				return true;
+			}
+		}
+		if (const UMotionTrailInteraction* TrailInteraction = UMotionTrailInteraction::Get())
+		{
+			if (TrailInteraction->ProcessCommandBindings(InKey, (InEvent == IE_Repeat)))
+			{
+				return true;
 			}
 		}
 	}	

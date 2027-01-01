@@ -53,7 +53,7 @@ void FBlendedCurveUtils::LerpToPerBoneEx(FBlendedCurve& InOutCurve, const FBlend
 				{
 					for (const FBoneReference& LinkedBone : CurveMetaData->LinkedBones)
 					{
-						const FCompactPoseBoneIndex CompactPoseIndex = LinkedBone.GetCompactPoseIndex(BoneContainer);
+						const FCompactPoseBoneIndex CompactPoseIndex = BoneContainer.GetCompactPoseIndexFromBoneReference(LinkedBone);
 						if (CompactPoseIndex != INDEX_NONE)
 						{
 							Weight = OtherCurveBoneWeights[CompactPoseIndex.GetInt()];

@@ -4,7 +4,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "GeometryProcessingInterfaces/MeshAutoUV.h"
+#include "MeshAutoUV.h"
 
 #define UE_API GEOMETRYPROCESSINGADAPTERS_API
 

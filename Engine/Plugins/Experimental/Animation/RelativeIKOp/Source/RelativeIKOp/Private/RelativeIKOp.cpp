@@ -15,6 +15,7 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "Engine/StaticMesh.h"
 #include "PhysicsEngine/PhysicsAsset.h"
 #include "PhysicsEngine/SkeletalBodySetup.h"
@@ -2594,7 +2595,7 @@ void FIKRetargetRelativeIKOp::UpdateAttachPinData(const USkeletalMeshComponent& 
 		if (const USkeletalMeshComponent* SkelMesh = Cast<USkeletalMeshComponent>(Component))
 		{
 			const USkeletalMesh* SkelMeshAsset = SkelMesh->GetSkeletalMeshAsset();
-			const UPhysicsAsset* BasePhysAsset = (SkelMeshAsset) ? SkelMeshAsset->GetPhysicsAsset() : nullptr;
+			const UPhysicsAsset* BasePhysAsset = (SkelMeshAsset) ? SkelMeshAsset->GetPartial<FSkeletalMeshEngineData>().GetPhysicsAsset() : nullptr;
 			const UPhysicsAsset* PhysAsset = (SkelMesh->PhysicsAssetOverride) ? SkelMesh->PhysicsAssetOverride.Get() : BasePhysAsset;
 			bool bFoundShape = false;
 			if (PhysAsset)

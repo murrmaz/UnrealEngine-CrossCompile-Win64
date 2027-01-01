@@ -12,6 +12,7 @@
 #include "Animation/Skeleton.h"
 #include "Engine/SkeletalMesh.h"
 #include "SkeletalDebugRendering.h"
+#include "SkeletalMeshEngineData.h"
 #include "Dataflow/DataflowDebugDrawInterface.h"
 #include "Dataflow/DataflowElement.h"
 #include "PhysicsEngine/PhysicsAsset.h"
@@ -389,7 +390,7 @@ void FGetPhysicsAssetFromSkeletalMeshDataflowNode::Evaluate(UE::Dataflow::FConte
 	if (Out->IsA(&PhysicsAsset))
 	{
 		TObjectPtr<const USkeletalMesh> InSkeletalMesh = GetValue(Context, &SkeletalMesh);
-		UPhysicsAsset* OutPhysicsAsset = InSkeletalMesh ? InSkeletalMesh->GetPhysicsAsset() : nullptr;
+		UPhysicsAsset* OutPhysicsAsset = InSkeletalMesh ? InSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetPhysicsAsset() : nullptr;
 		SetValue(Context, TObjectPtr<const UPhysicsAsset>(OutPhysicsAsset), &PhysicsAsset);
 	}
 }

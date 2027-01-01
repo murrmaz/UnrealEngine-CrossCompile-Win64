@@ -28,7 +28,7 @@ void FAnimNode_TwistCorrectiveNode::GatherDebugData(FNodeDebugData& DebugData)
 FVector FAnimNode_TwistCorrectiveNode::GetReferenceAxis(FCSPose<FCompactPose>& MeshBases, const FReferenceBoneFrame& Reference) const
 {
 	const FBoneContainer& BoneContainer = MeshBases.GetPose().GetBoneContainer();
-	const FTransform ReferencetBoneTransform = MeshBases.GetComponentSpaceTransform(Reference.Bone.GetCompactPoseIndex(BoneContainer));
+	const FTransform ReferencetBoneTransform = MeshBases.GetComponentSpaceTransform(BoneContainer.GetCompactPoseIndexFromBoneReference(Reference.Bone));
 
 	return Reference.Axis.GetTransformedAxis(ReferencetBoneTransform);
 }
@@ -43,7 +43,7 @@ void FAnimNode_TwistCorrectiveNode::EvaluateComponentSpaceInternal(FComponentSpa
 	const FVector BaseDirVector = GetReferenceAxis(Context.Pose, BaseFrame);
 	const FVector TwistDirVector = GetReferenceAxis(Context.Pose, TwistFrame);
 
-	const FTransform ReferencetBoneTransform = Context.Pose.GetComponentSpaceTransform(BaseFrame.Bone.GetCompactPoseIndex(BoneContainer));
+	const FTransform ReferencetBoneTransform = Context.Pose.GetComponentSpaceTransform(BoneContainer.GetCompactPoseIndexFromBoneReference(BaseFrame.Bone));
 	const float CurAngle = GetAngle(BaseDirVector, TwistDirVector, ReferencetBoneTransform);
 
 	// mapping part, [InitialDotValue, MaxDotValue] -> [RemappedMin, RemappedMax]
@@ -56,15 +56,15 @@ void FAnimNode_TwistCorrectiveNode::EvaluateComponentSpaceInternal(FComponentSpa
 
 bool FAnimNode_TwistCorrectiveNode::IsValidToEvaluate(const USkeleton* Skeleton, const FBoneContainer& RequiredBones)
 {
-	return BaseFrame.Bone.IsValidToEvaluate(RequiredBones) && BaseFrame.Axis.IsValid() &&
-		TwistFrame.Bone.IsValidToEvaluate(RequiredBones) && TwistFrame.Axis.IsValid();
+	return RequiredBones.ContainsBoneReference(BaseFrame.Bone) && BaseFrame.Axis.IsValid() &&
+		RequiredBones.ContainsBoneReference(TwistFrame.Bone) && TwistFrame.Axis.IsValid();
 }
 
 void FAnimNode_TwistCorrectiveNode::InitializeBoneReferences(const FBoneContainer& RequiredBones)
 {
 	DECLARE_SCOPE_HIERARCHICAL_COUNTER_ANIMNODE(InitializeBoneReferences)
-	BaseFrame.Bone.Initialize(RequiredBones);
-	TwistFrame.Bone.Initialize(RequiredBones);
+	RequiredBones.InitializeBoneReference(BaseFrame.Bone);
+	RequiredBones.InitializeBoneReference(TwistFrame.Bone);
 
 	BaseFrame.Axis.Initialize();
 	TwistFrame.Axis.Initialize();
@@ -86,8 +86,8 @@ void FAnimNode_TwistCorrectiveNode::CacheBones_AnyThread(const FAnimationCacheBo
 
 	const FTransform ComponentToWorld = Context.AnimInstanceProxy->GetSkelMeshComponent()->GetComponentToWorld();
 	const FBoneContainer& BoneContainer = Context.AnimInstanceProxy->GetRequiredBones();
-	const FTransform BaseFrameTransform = FAnimationRuntime::GetComponentSpaceRefPose(BaseFrame.Bone.GetCompactPoseIndex(BoneContainer), BoneContainer) * ComponentToWorld;
-	const FTransform TwistFrameTransform = FAnimationRuntime::GetComponentSpaceRefPose(TwistFrame.Bone.GetCompactPoseIndex(BoneContainer), BoneContainer) * ComponentToWorld;
+	const FTransform BaseFrameTransform = FAnimationRuntime::GetComponentSpaceRefPose(BoneContainer.GetCompactPoseIndexFromBoneReference(BaseFrame.Bone), BoneContainer) * ComponentToWorld;
+	const FTransform TwistFrameTransform = FAnimationRuntime::GetComponentSpaceRefPose(BoneContainer.GetCompactPoseIndexFromBoneReference(TwistFrame.Bone), BoneContainer) * ComponentToWorld;
 
 	// get 
 	const FVector BaseAxis = BaseFrame.Axis.GetTransformedAxis(BaseFrameTransform);

@@ -14,7 +14,6 @@
 #include "Framework/Notifications/NotificationManager.h"
 #include "Logging/MessageLog.h"
 #include "Logging/TokenizedMessage.h"
-#include "MaterialSlotNames.h"
 #include "MeshBudgetProjectSettings.h"
 #include "Misc/ConfigCacheIni.h"
 #include "Misc/DataDrivenPlatformInfoRegistry.h"
@@ -26,13 +25,13 @@
 #include "RawMesh.h"
 #include "RHI.h"
 #include "StaticMeshBuild/StaticMeshDerivedDataKey.h"
+#include "StaticMeshDerivedData.h"
 #include "StaticMeshEditorData.h"
 #include "StaticMeshEngineData.h"
 #include "StaticMeshResources.h"
 #include "Tasks/Task.h"
 #include "UObject/ObjectVersion.h"
 #include "UObject/Package.h"
-#include "UObject/ReleaseObjectVersion.h"
 #include "UObject/StrongObjectPtr.h"
 #include "Widgets/Notifications/SNotificationList.h"
 
@@ -412,19 +411,15 @@ void FStaticMeshBuildEvents::BeginPostLoad(FStaticMeshPostLoadContext& Context)
 		}
 
 		// The LODGroup update on load must happen before CacheDerivedData so we don't have to rebuild it after
-		if (UE::StaticMesh::Private::GUpdateMeshLODGroupSettingsAtLoad && Mesh.GetLODGroup() != NAME_None)
-		{
-			EditorData.SetLODGroup(Mesh.GetLODGroup());
-		}
+		FStaticMeshDerivedData& DerivedData = Mesh.GetPartial<FStaticMeshDerivedData>();
+		DerivedData.PrepareSettingsForBuild();
 
 		// The async part of the load may build the mesh, which uses these modules, and modules can only be loaded on the
 		// game thread: load them here, where nothing else in post-load needs them.
 		FModuleManager::Get().LoadModule("NaniteBuilder");
 		FModuleManager::Get().LoadModuleChecked<IModuleInterface>("MeshUtilities");
-		UE::MeshBuild::FMaterialSlotNames::Fixup(Mesh.GetStaticMaterials());
 
-		const int32 CustomVersion = Mesh.GetLinkerCustomVersion(FReleaseObjectVersion::GUID);
-		if (Mesh.GetLinkerUEVersion() < VER_UE4_STATIC_MESH_EXTENDED_BOUNDS || CustomVersion < FReleaseObjectVersion::StaticMeshExtendedBoundsFix)
+		if (DerivedData.NeedsExtendedBounds())
 		{
 			// A stall is almost guaranteed during async build because mesh bounds are used extensively from many different places.
 			Context.bShouldComputeExtendedBounds = true;
@@ -451,7 +446,7 @@ bool FStaticMeshBuildEvents::ExecutePostLoad(FStaticMeshPostLoadContext& Context
 	if (!Context.bIsCookedForEditor)
 	{
 		// Generate and cache render data
-		CacheDerivedData();
+		Mesh.GetPartial<FStaticMeshDerivedData>().CacheDerivedData();
 		if (Mesh.IsNaniteAssembly())
 		{
 			Mesh.CalculateExtendedBounds(); // in case of changes due to references
@@ -722,7 +717,7 @@ void FStaticMeshBuildEvents::FinishExecutePostLoad(FStaticMeshPostLoadContext& C
 	// the one the cooker will generate during save.
 	if (!Context.bIsCookedForEditor)
 	{
-		PrepareDerivedDataForActiveTargetPlatforms();
+		Mesh.GetPartial<FStaticMeshDerivedData>().PrepareDerivedDataForActiveTargetPlatforms();
 	}
 
 	Mesh.ReleaseAsyncProperty(EStaticMeshAsyncProperties::SectionInfoMap);

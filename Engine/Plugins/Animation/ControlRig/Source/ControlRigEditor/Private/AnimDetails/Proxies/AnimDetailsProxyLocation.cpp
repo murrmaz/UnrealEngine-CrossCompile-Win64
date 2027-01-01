@@ -114,7 +114,7 @@ void UAnimDetailsProxyLocation::AdoptValues(const ERigControlValueType RigContro
 	FRigControlElement* ControlElement = GetControlElement();
 	if (ControlRig && ControlElement)
 	{
-		const FRigControlValue ControlValue = ControlRig->GetControlValue(ControlElement, RigControlValueType);
+		const FRigControlValue ControlValue = GetControlValueToAdopt(ControlRig, ControlElement, RigControlValueType);
 		const FVector3f Value = ControlValue.Get<FVector3f>();
 
 		// Alwasys set the value, even if it's the default

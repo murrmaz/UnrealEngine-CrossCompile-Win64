@@ -23,6 +23,7 @@
 #include "IMeshMergeUtilities.h"
 #include "LevelSequence.h"
 #include "Materials/MaterialInstance.h"
+#include "MeshMerge/MeshProxySettings.h"
 #include "MeshMergeModule.h"
 #include "ObjectTools.h"
 #include "StaticMeshAttributes.h"

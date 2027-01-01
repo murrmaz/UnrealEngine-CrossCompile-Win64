@@ -286,7 +286,7 @@ namespace
 		VulkanVersion.TrimStartAndEndInline();
 		GLVersion.TrimStartAndEndInline();
 
-		// OpenGL ES 2.0 devices are no longer supported (mirrors ExportDeviceProfile's gate).
+		// OpenGL ES 2.0 devices are no longer supported (mirrors ExportPreviewDevice's gate).
 		if (!GLVersion.Contains(TEXT("OpenGL ES 3")))
 		{
 			return false;
@@ -315,7 +315,7 @@ namespace
 			return false;
 		}
 
-		// Round to nearest GB with Android's 384MB margin, same as ExportDeviceProfile.
+		// Round to nearest GB with Android's 384MB margin, same as ExportPreviewDevice.
 		const uint64 TotalPhysicalKB = (uint64)FCString::Atoi64(*GetCell(Row, HeaderMap, Columns.MemoryMB)) * 1024;
 		const uint64 TotalPhysicalGB = (TotalPhysicalKB + 384 * 1024 - 1) / 1024 / 1024;
 
@@ -479,7 +479,7 @@ namespace
 			return false;
 		}
 
-		// Strip the platform fields that don't apply to Android (matches ExportDeviceProfile).
+		// Strip the platform fields that don't apply to Android (matches ExportPreviewDevice).
 		JsonObject->RemoveField(TEXT("IOSProperties"));
 		JsonObject->RemoveField(TEXT("switchProperties"));
 		// The deprecated bezel block is never populated; do not emit it.

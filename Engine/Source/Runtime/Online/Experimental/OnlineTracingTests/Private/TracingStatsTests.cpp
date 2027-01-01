@@ -507,6 +507,9 @@ TEST_CASE("Stats - the state fingerprint hashes the boot settings, the kill swit
 		TestUtils::FScopedPoolProvider Other(8);
 		CHECK(Other.Get().GetFingerprint() != First);
 	}
+	// A provider's propagation is always off, so only the hash itself can show it.
+	const FTracingBootConfig Boot;
+	CHECK(ComputeTracingFingerprint(Boot, ETracingSwitch::On, ETracingSwitch::On) != ComputeTracingFingerprint(Boot, ETracingSwitch::On, ETracingSwitch::Off));
 }
 
 namespace
@@ -1036,7 +1039,7 @@ TEST_CASE("Status - the install host registers OnlineTracing.Status, its text ho
 		CHECK(Text.Contains(FString::Printf(TEXT("Fingerprint=[%016llx]"), Provider.GetFingerprint())));
 		CHECK(Text.Contains(TEXT("Schema=[none], SchemaReady=[false]")));
 		CHECK(Text.Contains(TEXT("Mode=[Ticked], State=[Running]")));
-		CHECK(Text.Contains(FString::Printf(TEXT("FixedBytes=[%llu]"), static_cast<uint64>(Provider.GetFixedBytes()))));
+		CHECK(Text.Contains(FString::Printf(TEXT("FixedBytes=[%llu]"), static_cast<uint64>(Provider.GetCappedBytes()))));
 		CHECK(Text.Contains(TEXT("DrainerStackBytes=[4096]")));
 		CHECK(Text.Contains(FString::Printf(TEXT("CounterBytes=[%llu]"), static_cast<uint64>(Provider.GetCounterBytes()))));
 		CHECK(Text.Contains(FString::Printf(TEXT("StatsBytes=[%llu], RedactorBytes=[%llu]"), static_cast<uint64>(Provider.GetStatsBytes()), static_cast<uint64>(Provider.GetRedactorBytes()))));

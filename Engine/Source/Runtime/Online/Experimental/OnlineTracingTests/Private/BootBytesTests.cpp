@@ -38,7 +38,7 @@ namespace
 		const SIZE_T Registry = Install.Host.Registry.Get().GetAllocatedBytes();
 		const SIZE_T Ring = Provider.GetRingBytes();
 		const SIZE_T Exporter = Provider.GetLogExporterBytes();
-		const SIZE_T Capped = Provider.GetFixedBytes() + Registry;
+		const SIZE_T Capped = Provider.GetCappedBytes() + Registry;
 		// The process host's stack, which the module makes the drainer's thread with; the test host makes none.
 		const uint32 DrainerStackBytes = FTracingProcessHost().GetDrainerStackBytes();
 		const SIZE_T Beside = Provider.GetCounterBytes() + Provider.GetStatsBytes() + Provider.GetRedactorBytes() + DrainerStackBytes;
@@ -65,8 +65,8 @@ TEST_CASE("Bytes - B6: at the defaults the capped bytes, the ring included, fit 
 	const SIZE_T Capped = LogBootBytes(TEXT("defaults"), Install);
 	CHECK(Provider.GetBootConfig().MaxLiveSpans == FTracingBootConfig().MaxLiveSpans);
 	CHECK(Capped <= FTracingInstallerTestAccess::GetMaxFixedBootBytes());
-	CHECK(Provider.GetFixedBytes() == FTracingProviderTestAccess::GetPool(Provider).GetFixedBytes() + Provider.GetRingBytes() + Provider.GetLogExporterBytes());
-	CHECK(Provider.GetFixedBytes() == FTracingProvider::GetFixedBytes(Provider.GetBootConfig(), Provider.GetLogExporterBytes() > 0));
+	CHECK(Provider.GetCappedBytes() == FTracingProviderTestAccess::GetPool(Provider).GetFixedBytes() + Provider.GetRingBytes() + Provider.GetLogExporterBytes());
+	CHECK(Provider.GetCappedBytes() == FTracingProvider::GetCappedBytes(Provider.GetBootConfig(), Provider.GetLogExporterBytes() > 0));
 	// The pool and its drain's buffers at the defaults; the ring and the exporter's buffer come on top. The figure is
 	// the estimate, which counts the allocator's rounding: 1,133,568 where the allocator rounds no size.
 	const SIZE_T PoolBytes = FTracingProviderTestAccess::GetPool(Provider).GetFixedBytes();
@@ -148,7 +148,7 @@ TEST_CASE("Bytes - a registry under the cap that leaves no room for one live spa
 		const int32 Middle = Low + (High - Low + 1) / 2;
 		FTracingBootConfig NoRing = MakeBoot(Middle, 0);
 		NoRing.MaxLiveSpans = 1;
-		if (FTraceNameRegistry::GetAllocatedBytes(NoRing.Registry) + FTracingProvider::GetFixedBytes(NoRing, FTracingProviderConfig().bLogExport) <= MaxBytes)
+		if (FTraceNameRegistry::GetAllocatedBytes(NoRing.Registry) + FTracingProvider::GetCappedBytes(NoRing, FTracingProviderConfig().bLogExport) <= MaxBytes)
 		{
 			Low = Middle;
 		}
@@ -163,7 +163,7 @@ TEST_CASE("Bytes - a registry under the cap that leaves no room for one live spa
 	const SIZE_T RegistryBytes = FTraceNameRegistry::GetAllocatedBytes(OneSlot.Registry);
 	CAPTURE(Low, RegistryBytes);
 	REQUIRE(RegistryBytes < MaxBytes);
-	REQUIRE(RegistryBytes + FTracingProvider::GetFixedBytes(OneSlot, FTracingProviderConfig().bLogExport) > MaxBytes);
+	REQUIRE(RegistryBytes + FTracingProvider::GetCappedBytes(OneSlot, FTracingProviderConfig().bLogExport) > MaxBytes);
 	{
 		TestUtils::FScopedLogVerbosity Level(LogOnlineTracing, ELogVerbosity::Log);
 		TestUtils::FScopedWarningCapture Warnings;
@@ -245,7 +245,7 @@ TEST_CASE("Bytes - the pool's, the ring's and the exporter's fixed-byte estimate
 		Case.Edit(Boot);
 		FTraceNameRegistryHolder Registry;
 		REQUIRE(Registry.Configure(Boot.Registry));
-		const FTracingRedactor Redactor(Registry.Get(), /*bInDropPiiFromLog*/ false);
+		const FTracingRedactor Redactor(Registry.Get(), ELogPii::Keep);
 		const FSpanPool Pool(Boot, Registry.Get(), Redactor);
 		FTracingCounters Counters(Boot.Registry.ScopeNames.MaxEntries + 1);
 		const int32 NumRingEntries = FTracingReplayRing::GetNumEntries(Boot);
@@ -309,7 +309,7 @@ TEST_CASE("Bytes - the pool's, the ring's, the exporter's and the registry's fix
 		FTraceNameRegistry Registry(Boot.Registry);
 		const SIZE_T RegistryReserved = TestUtils::FCountingMalloc::DisarmReserved(NumReleased);
 		CHECK(NumReleased == 0);
-		const FTracingRedactor Redactor(Registry, /*bInDropPiiFromLog*/ false);
+		const FTracingRedactor Redactor(Registry, ELogPii::Keep);
 		// The pool makes its counters too, which are outside its fixed bytes: what the same counters reserve comes off.
 		const int32 NumScopeIds = Registry.GetMaxEntries(ETraceNamePartition::ScopeName) + 1;
 		TestUtils::FCountingMalloc::ArmReserved();

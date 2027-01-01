@@ -45,14 +45,14 @@
 #include "Modules/ModuleManager.h"
 #include "MovieScene.h"
 #include "MovieSceneTimeHelpers.h"
-#include "Rendering/SkeletalMeshLODImporterData.h"
-#include "Rendering/SkeletalMeshLODModel.h"
 #include "Rendering/SkeletalMeshLODRenderData.h"
-#include "Rendering/SkeletalMeshModel.h"
 #include "Rendering/SkeletalMeshRenderData.h"
+#include "Rendering/SkinBoneInfluences.h"
 #include "Rigs/RigHierarchyElements.h"
 #include "Sequencer/MovieSceneControlRigParameterSection.h"
 #include "SkeletalMeshAttributes.h"
+#include "SkeletalMeshEngineData.h"
+#include "SkinnedMeshComponentScopes.h"
 #include "StaticMeshAttributes.h"
 #include "UObject/Package.h"
 
@@ -61,6 +61,9 @@
 #include "Factories/FbxSkeletalMeshImportData.h"
 #include "ImportUtils/SkeletalMeshImportUtils.h"
 #include "MeshUtilities.h"
+#include "Rendering/SkeletalMeshLODImporterData.h"
+#include "Rendering/SkeletalMeshLODModel.h"
+#include "Rendering/SkeletalMeshModel.h"
 #endif	  // WITH_EDITOR
 
 #if USE_USD_SDK
@@ -2348,7 +2351,7 @@ bool UsdToUnreal::ConvertSkinnedMesh(
 	// Recompute the joint influences if we need to
 	uint32 NumInfluencesPerComponent = SkinningQuery.GetNumInfluencesPerComponent();
 	const uint32 MaxAllowedInfluences = EXTRA_BONE_INFLUENCES;
-	const bool bUseUnlimitedBoneInfluences = FGPUBaseSkinVertexFactory::UseUnlimitedBoneInfluences(NumInfluencesPerComponent);
+	const bool bUseUnlimitedBoneInfluences = FUnlimitedBoneInfluencesSettings::GetForRunningProcess().UsesUnlimitedBoneInfluences(NumInfluencesPerComponent);
 	if (NumInfluencesPerComponent > MaxAllowedInfluences && !bUseUnlimitedBoneInfluences)
 	{
 		UsdSkelResizeInfluences(&JointIndices, NumInfluencesPerComponent, MaxAllowedInfluences);
@@ -3069,7 +3072,8 @@ bool UsdToUnreal::ConvertSkeletalImportData(
 		return false;
 	}
 
-	USkeleton* Skeleton = InOutSkeletalMesh->GetSkeleton();
+	FSkeletalMeshEngineData& EngineData = InOutSkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
+	USkeleton* Skeleton = EngineData.GetSkeleton();
 	if (!Skeleton)
 	{
 		return false;
@@ -3080,7 +3084,7 @@ bool UsdToUnreal::ConvertSkeletalImportData(
 	FSkeletalMeshImportData DummyData;
 	DummyData.RefBonesBinary = InSkeletonBones;
 	if (!SkeletalMeshImportUtils::ProcessImportMeshSkeleton(
-			InOutSkeletalMesh->GetSkeleton(),
+			EngineData.GetSkeleton(),
 			InOutSkeletalMesh->GetRefSkeleton(),
 			SkeletalDepth,
 			DummyData
@@ -3130,7 +3134,7 @@ bool UsdToUnreal::ConvertSkeletalImportData(
 		FSkeletalMeshLODModel& LODModel = ImportedResource->LODModels.Last();
 
 		// Process bones influence (normalization and optimization) (optional)
-		SkeletalMeshImportUtils::ProcessImportMeshInfluences(LODImportData, InOutSkeletalMesh->GetPathName());
+		SkeletalMeshImportData::ProcessImportMeshInfluences(LODImportData.Points.Num(), LODImportData.Influences, InOutSkeletalMesh->GetPathName());
 
 		FSkeletalMeshLODInfo& NewLODInfo = InOutSkeletalMesh->AddLODInfo();
 		NewLODInfo.ReductionSettings.NumOfTrianglesPercentage = 1.0f;
@@ -3990,7 +3994,7 @@ bool UnrealToUsd::ConvertSkeletalMesh(
 )
 {
 	pxr::UsdSkelRoot SkelRoot{SkelRootPrim};
-	if (!SkeletalMesh || !SkeletalMesh->GetSkeleton() || !SkelRoot)
+	if (!SkeletalMesh || !SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() || !SkelRoot)
 	{
 		return false;
 	}

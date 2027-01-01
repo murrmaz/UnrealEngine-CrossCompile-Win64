@@ -41,6 +41,7 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "Editor/AssetGuideline.h"
+#include "SkeletalMeshEngineData.h"
 #include "SkinnedAssetCompiler.h"
 #include "StaticMeshCompiler.h"
 #include "Misc/UObjectToken.h"
@@ -366,7 +367,7 @@ void UMetaHumanDefaultEditorPipelineUEFN::SaveObjectForUEFNProject(TNotNull<UObj
 	else if (USkeletalMesh* SkeletalMesh = Cast<USkeletalMesh>(TargetObject))
 	{
 		// AnimBPs are not supported in UEFN
-		SkeletalMesh->SetPostProcessAnimBlueprint(nullptr);
+		SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetPostProcessAnimBlueprint(nullptr);
 
 		FSkinnedAssetCompilingManager::Get().FinishCompilation({ SkeletalMesh });
 	}

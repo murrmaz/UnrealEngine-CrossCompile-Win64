@@ -38,7 +38,7 @@ Outside an engine on Mac, pass `-NoVFS`. With the virtual file system the UBA lo
 
 Targets: UbaAgent, UbaCli, UbaDetours, UbaHost, UbaCacheService, UbaVisualizer, UbaObjTool, UbaNinja, UbaTest, UbaTestApp, UbaCommon, UbaCore, UbaCoordinatorHorde.
 
-`Build-StaticAnalysis.bat` runs the clang static analyzer over the Windows targets. `Build-StaticAnalysis2.bat` runs the default analyzer without PCHs or unity files.
+`Build-StaticAnalysis.bat` runs the Clang static analyzer with EpicClang over the Windows targets. `Build-StaticAnalysis2.bat` runs the MSVC analyzer without PCHs or unity files. `Build-StaticAnalysis.sh` runs the Clang static analyzer over the targets of the Mac or Linux host.
 
 ## Tests
 

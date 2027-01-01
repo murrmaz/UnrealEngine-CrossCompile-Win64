@@ -74,7 +74,9 @@ unreal.SystemLibrary.execute_console_command with the PIE world.
   appear or disappear instead of polling.
 - Drive input with WidgetExecutor: Click, PressKey (gamepad keys such as Gamepad_DPad_Down,
   Gamepad_FaceButton_Bottom), AnalogInput, Type, touch. For spam-click bugs, call Click or
-  PressKey several times in a row; RepeatCount simulates holding a key, not separate presses.
+  PressKey several times in a row. To hold a key as on a keyboard, give PressKey repeat.intervalSeconds
+  and a durationSeconds longer than repeat.delaySeconds (0.5 by default): its repeats are not
+  separate presses.
   Read each call's Result: Refused means nothing was sent, and its ErrorMessage says why.
 - CommonUI switches to gamepad mode only on a gamepad key press. Stick input alone never switches
   it, and focus outlines only draw in gamepad mode. Press one gamepad key before testing

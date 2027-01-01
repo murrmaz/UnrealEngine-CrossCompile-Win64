@@ -29,7 +29,7 @@ if not exist "%EngineRoot%\Engine\Build\BatchFiles\RunUBT.bat" (
 
 echo.
 echo === Building Targets ===
-call "%EngineRoot%\Engine\Build\BatchFiles\RunUBT.bat" %ProjectArgument% -NoUba -NoUbaLocal -NoSNDBS -NoXGE -NoVFS -Architectures=x64 ^
+call "%EngineRoot%\Engine\Build\BatchFiles\RunUBT.bat" %ProjectArgument% -NoUba -NoUbaLocal -NoSNDBS -NoXGE -NoVFS -Architectures=x64 -Compiler=EpicClang ^
 	-Target="UbaAgent Win64 %config%" ^
 	-Target="UbaCli Win64 %config%" ^
 	-Target="UbaDetours Win64 %config%" ^

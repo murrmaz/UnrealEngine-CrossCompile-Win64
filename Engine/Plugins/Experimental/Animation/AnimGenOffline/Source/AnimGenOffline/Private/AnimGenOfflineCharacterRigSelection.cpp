@@ -21,6 +21,7 @@
 #include "ControlRigEditorAsset.h"
 #include "ControlRigRuntimeAsset.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "Engine/AssetManager.h"
 #include "Engine/StreamableManager.h"
 #include "UObject/StrongObjectPtr.h"
@@ -102,7 +103,7 @@ namespace UE::AnimGenOffline
 			return;
 		}
 		IAssetRegistry& Registry = FModuleManager::LoadModuleChecked<FAssetRegistryModule>("AssetRegistry").Get();
-		const USkeleton* Skeleton = Mesh ? Mesh->GetSkeleton() : nullptr;
+		const USkeleton* Skeleton = Mesh ? Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr;
 		const FString SkeletonPath = Skeleton ? Skeleton->GetPathName() : GetRegisteredSkeletonPath(Registry, MeshPath);
 		UClass* GeneratorClass = Settings.PoseGeneratorClass.ResolveClass();
 		const UAnimGenOfflinePoseGenerator* Generator = GeneratorClass ? Cast<UAnimGenOfflinePoseGenerator>(GeneratorClass->GetDefaultObject(false)) : nullptr;
@@ -113,7 +114,7 @@ namespace UE::AnimGenOffline
 			if (!GeneratorRig.IsNull() && !GenerationMeshPath.IsNull())
 			{
 				const USkeletalMesh* GenerationMesh = Cast<USkeletalMesh>(GenerationMeshPath.ResolveObject());
-				const USkeleton* GenerationSkeleton = GenerationMesh ? GenerationMesh->GetSkeleton() : nullptr;
+				const USkeleton* GenerationSkeleton = GenerationMesh ? GenerationMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr;
 				const FString GenerationSkeletonPath = GenerationSkeleton ? GenerationSkeleton->GetPathName() : GetRegisteredSkeletonPath(Registry, GenerationMeshPath);
 				if (GenerationMeshPath == MeshPath || (!SkeletonPath.IsEmpty() && GenerationSkeletonPath == SkeletonPath))
 				{
@@ -169,15 +170,16 @@ namespace UE::AnimGenOffline
 		const FSoftObjectPath GeneratorRig = Generator ? Generator->GetControlRigAssetPath() : FSoftObjectPath();
 		const FSoftObjectPath GenerationMeshPath = Generator ? Generator->GetGenerationSkeletalMeshPath() : FSoftObjectPath();
 		const USkeletalMesh* GenerationMesh = GeneratorRig.IsNull() ? nullptr : Cast<USkeletalMesh>(bAllowSynchronousLoads ? GenerationMeshPath.TryLoad() : GenerationMeshPath.ResolveObject());
+		FSkeletalMeshEngineData& EngineData = Mesh->GetPartial<FSkeletalMeshEngineData>();
 		const bool bMatchesGeneratorMesh = GenerationMesh && (GenerationMesh == Mesh ||
-			(GenerationMesh->GetSkeleton() && GenerationMesh->GetSkeleton() == Mesh->GetSkeleton()));
+			(GenerationMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() && GenerationMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() == EngineData.GetSkeleton()));
 		FText ValidationError;
 		if (bMatchesGeneratorMesh && !GeneratorRig.IsNull() && (bAllowSynchronousLoads || GeneratorRig.ResolveObject()) && FAnimGenOfflineControlRigAuthoring::ValidateRigForMesh(GeneratorRig, *Mesh, ValidationError))
 		{
 			OutRig = GeneratorRig;
 			return true;
 		}
-		USkeleton* Skeleton = Mesh->GetSkeleton();
+		USkeleton* Skeleton = EngineData.GetSkeleton();
 		if (!Skeleton)
 		{
 			return true;
@@ -367,7 +369,7 @@ namespace UE::AnimGenOffline
 				return;
 			}
 			const FSoftObjectPath MeshPath(TargetMesh);
-			const USkeleton* Skeleton = TargetMesh->GetSkeleton();
+			const USkeleton* Skeleton = TargetMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 			const FString SkeletonPath = Skeleton ? Skeleton->GetPathName() : FString();
 			UClass* GeneratorClass = Settings.PoseGeneratorClass.ResolveClass();
 			const UAnimGenOfflinePoseGenerator* Generator = GeneratorClass ? Cast<UAnimGenOfflinePoseGenerator>(GeneratorClass->GetDefaultObject(false)) : nullptr;
@@ -378,7 +380,7 @@ namespace UE::AnimGenOffline
 				if (!GeneratorRig.IsNull() && !GenerationMeshPath.IsNull())
 				{
 					const USkeletalMesh* GenerationMesh = Cast<USkeletalMesh>(GenerationMeshPath.ResolveObject());
-					const USkeleton* GenerationSkeleton = GenerationMesh && !GenerationMesh->IsCompiling() ? GenerationMesh->GetSkeleton() : nullptr;
+					const USkeleton* GenerationSkeleton = GenerationMesh && !GenerationMesh->IsCompiling() ? GenerationMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr;
 					const FString GenerationSkeletonPath = GenerationSkeleton ? GenerationSkeleton->GetPathName() : GetRegisteredSkeletonPath(Registry, GenerationMeshPath);
 					if (GenerationMeshPath == MeshPath || (!SkeletonPath.IsEmpty() && GenerationSkeletonPath == SkeletonPath))
 					{
@@ -401,7 +403,7 @@ namespace UE::AnimGenOffline
 			{
 				return;
 			}
-			const USkeleton* Skeleton = TargetMesh->GetSkeleton();
+			const USkeleton* Skeleton = TargetMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 			TArray<FCharacterRigMetadataCandidate> MetadataCandidates;
 			GatherMetadataRigCandidates(Registry, TargetMesh->GetPathName(), Skeleton ? Skeleton->GetPathName() : FString(), MetadataCandidates);
 			TierCandidates[static_cast<int32>(ETier::ExactMesh)].Reserve(MetadataCandidates.Num());

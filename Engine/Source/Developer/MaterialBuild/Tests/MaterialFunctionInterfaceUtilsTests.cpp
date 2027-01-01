@@ -2,8 +2,6 @@
 // Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
 
 // Tests for GetAllExpressionsOfType and UpdateParameterSet, which search a material function and the functions it calls.
-//
-// Not run here: a function instance, whose base function is its parent; the instance class is Engine's.
 
 #if WITH_LOW_LEVEL_TESTS && UE_LLT_WITH_OWN_TEST_INITIALIZATION && WITH_EDITOR
 
@@ -12,7 +10,8 @@
 #include "Materials/MaterialExpressionVectorParameter.h"
 #include "Materials/MaterialFunction.h"
 #include "Materials/MaterialFunctionEditorOnlyData.h"
-#include "Materials/MaterialFunctionInterfaceEditorEvents.h"
+#include "Materials/MaterialFunctionInstance.h"
+#include "Materials/MaterialFunctionInterfaceEditorFunctions.h"
 #include "Materials/MaterialFunctionInterfaceUtils.h"
 #include "Materials/MaterialInstance.h"
 #include "TestHarness.h"
@@ -67,7 +66,7 @@ TEST_CASE("MaterialBuild::FunctionInterfaceUtils::Expression searches cover a fu
 	// Collect each function's call expressions, which the walk over the called functions reads.
 	for (UMaterialFunction* Function : { Inner.Get(), Middle.Get(), Outer.Get(), Unrelated.Get() })
 	{
-		Function->GetPartial<FMaterialFunctionInterfaceEditorEvents>().UpdateDependentFunctionCandidates();
+		Function->GetPartial<FMaterialFunctionInterfaceEditorFunctions>().UpdateDependentFunctionCandidates();
 	}
 
 	SECTION("The expressions of a type come from the called functions, then the function itself; without recursion only from it")
@@ -100,6 +99,24 @@ TEST_CASE("MaterialBuild::FunctionInterfaceUtils::Expression searches cover a fu
 		TArray<UMaterialExpressionScalarParameter*> InnerScalars;
 		GetAllExpressionsOfType(*Inner, InnerScalars);
 		CHECK(InnerScalars == TArray<UMaterialExpressionScalarParameter*>{ InnerScalar });
+	}
+
+	SECTION("The searched functions are the called functions, then the base function, which a function instance takes from its parent")
+	{
+		const TArray<UMaterialFunctionInterface*> Functions = GetDependenciesAndBaseFunction(*Outer);
+		REQUIRE(Functions.Num() == 3);
+		CHECK(Functions.Contains(Middle.Get()));
+		CHECK(Functions.Contains(Inner.Get()));
+		CHECK(Functions.Last() == Outer.Get());
+
+		TStrongObjectPtr<UMaterialFunctionInstance> Instance(NewObject<UMaterialFunctionInstance>(GetTransientPackage(), NAME_None, RF_Transient));
+		CHECK(GetDependenciesAndBaseFunction(*Instance).IsEmpty());
+		Instance->SetParent(Outer.Get());
+		CHECK(GetDependenciesAndBaseFunction(*Instance) == Functions);
+
+		TArray<UMaterialExpressionScalarParameter*> OwnScalars;
+		GetAllExpressionsOfType(*Instance, OwnScalars, false);
+		CHECK(OwnScalars == TArray<UMaterialExpressionScalarParameter*>{ OuterScalar });
 	}
 
 	SECTION("A parameter takes the GUID of the first expression of its type and name, the called functions searched first")

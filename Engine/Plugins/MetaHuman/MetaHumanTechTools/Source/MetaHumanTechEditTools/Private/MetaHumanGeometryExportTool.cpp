@@ -15,6 +15,7 @@
 #include "Materials/Material.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Misc/PackageName.h"
+#include "SkeletalMeshEngineData.h"
 #include "SkinnedAssetCompiler.h"
 #include "SkelMeshDNAUtils.h"
 #include "MetaHumanSkeletalMeshEditTool.h"
@@ -135,7 +136,7 @@ namespace
 				}
 			};
 			MakeOwnedObjectPersistent(ExportDNA);
-			for (USkeletalMeshSocket* Socket : Result->GetMeshOnlySocketList())
+			for (USkeletalMeshSocket* Socket : Result->GetPartial<FSkeletalMeshEngineData>().GetMeshOnlySocketList())
 			{
 				MakeOwnedObjectPersistent(Socket);
 			}

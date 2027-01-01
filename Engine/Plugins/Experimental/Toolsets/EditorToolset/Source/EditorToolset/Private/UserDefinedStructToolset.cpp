@@ -12,6 +12,8 @@
 #include "Kismet2/StructureEditorUtils.h"
 #include "StructUtils/UserDefinedStruct.h"
 #include "ToolsetRegistry/AssetHelpers.h"
+#include "ToolsetRegistry/SoftObjectPathSafe.h"
+#include "UObject/UObjectGlobals.h"
 #include "UserDefinedStructure/UserDefinedStructEditorData.h"
 
 UUserDefinedStruct* UUserDefinedStructToolset::Create(
@@ -68,7 +70,27 @@ TArray<FUserDefinedStructVariableInfo> UUserDefinedStructToolset::ListVariables(
 	Out.Reserve(VarDescs.Num());
 	for (const FStructVariableDescription& Var : VarDescs)
 	{
-		const FEdGraphPinType PinType = Var.ToPinType();
+		FEdGraphPinType PinType;
+		if (UE::IsFindObjectAllowed())
+		{
+			PinType = Var.ToPinType();
+		}
+		else
+		{
+			// ToPinType loads the variable's type object; during a save only an already loaded one is used.
+			UObject* SubCategoryObject = nullptr;
+			if (!Var.SubCategoryObject.IsNull())
+			{
+				TValueOrError<UObject*, FString> Resolved = UE::ToolsetRegistry::TryLoadSafe(Var.SubCategoryObject.ToSoftObjectPath());
+				if (Resolved.HasError())
+				{
+					UKismetSystemLibrary::RaiseScriptError(Resolved.StealError());
+					return {};
+				}
+				SubCategoryObject = Resolved.GetValue();
+			}
+			PinType = FEdGraphPinType(Var.Category, Var.SubCategory, SubCategoryObject, Var.ContainerType, false, Var.PinValueType);
+		}
 		FUserDefinedStructVariableInfo Info;
 		Info.Name = Var.FriendlyName;
 		Info.PropertyName = Var.VarName.ToString();

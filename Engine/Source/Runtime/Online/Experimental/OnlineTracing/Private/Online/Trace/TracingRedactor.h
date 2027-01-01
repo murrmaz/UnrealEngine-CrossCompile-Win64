@@ -28,12 +28,19 @@ enum class ETracingRedactionCause : uint8
 	Unresolved,
 	/** No schema is registered yet, and the key is not one of OnlineTracing's own Resource keys. */
 	DenyAll,
-	/** The shape's default: a FreeText key with no override that keeps it, or an error code that is not code text. */
+	/** The shape's default: a FreeText key with no override that keeps it, or an error code that was not code text. */
 	Shape,
 	/** A schema override for the key and the sink. */
 	Schema,
 
 	Count
+};
+
+/** Whether a Pii value may reach the Log sink; the Shipping rule drops it. */
+enum class ELogPii : uint8
+{
+	Keep,
+	Drop,
 };
 
 /** What one redaction dropped, by cause. */
@@ -48,7 +55,10 @@ struct FTracingRedactionCounts
 };
 
 /** OnlineTracing's own key for a span's error code, disposed as any other key. */
-inline constexpr TAttributeKey<EAttributeType::String> ErrorTypeKey("error.type", EAttributeSensitivity::None, EAttributeShape::Identifier, 128);
+inline constexpr TAttributeKey<EAttributeType::String> ErrorTypeKey(Private::ReservedErrorTypeKey, EAttributeSensitivity::None, EAttributeShape::Identifier, 128);
+
+/** A code, not a message: letters, digits and _ . : - only. */
+bool IsErrorCodeText(FAnsiStringView Code);
 
 /**
  * The one redaction model: each key's disposition per sink, cached per key id and sink and tagged with the schema
@@ -57,8 +67,7 @@ inline constexpr TAttributeKey<EAttributeType::String> ErrorTypeKey("error.type"
 class FTracingRedactor
 {
 public:
-	/** bInDropPiiFromLog: Pii is dropped from the Log sink (the Shipping rule). */
-	FTracingRedactor(const FTraceNameRegistry& InRegistry, bool bInDropPiiFromLog);
+	FTracingRedactor(const FTraceNameRegistry& InRegistry, ELogPii InLogPii);
 	~FTracingRedactor();
 
 	FTracingRedactor(const FTracingRedactor&) = delete;
@@ -135,7 +144,7 @@ private:
 	static bool FindOverride(const FSchemaState& State, FAnsiStringView Name, ETracingSink Sink, ETracingDisposition& OutDisposition);
 
 	const FTraceNameRegistry& Registry;
-	const bool bDropPiiFromLog;
+	const ELogPii LogPii;
 	/** Null until a schema is published; never freed in production. */
 	std::atomic<FSchemaState*> Schema = nullptr;
 	/**

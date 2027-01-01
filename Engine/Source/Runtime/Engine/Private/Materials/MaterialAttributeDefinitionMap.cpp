@@ -8,19 +8,9 @@
 #include "MaterialCompiler.h"
 #include "MaterialDomain.h"
 #include "Materials/Material.h"
-#include "Materials/MaterialExpressionBentNormalCustomOutput.h"
-#include "Materials/MaterialExpressionClearCoatNormalCustomOutput.h"
-#include "Materials/MaterialExpressionFirstPersonOutput.h"
-#include "Materials/MaterialExpressionMakeMaterialAttributes.h"
+#include "Materials/MaterialExpressionCustomOutput.h"
 #include "Materials/MaterialExpressionMaterialCache.h"
-#include "Materials/MaterialExpressionMaterialFunctionCall.h"
-#include "Materials/MaterialExpressionMotionVectorWorldOffsetOutput.h"
-#include "Materials/MaterialExpressionSetMaterialAttributes.h"
 #include "Materials/MaterialExpressionShadingModel.h"
-#include "Materials/MaterialExpressionTangentOutput.h"
-#include "Materials/MaterialExpressionTemporalResponsivenessOutput.h"
-#include "Materials/MaterialExpressionThinTranslucentMaterialOutput.h"
-#include "Materials/MaterialFunctionInterface.h"
 #include "Misc/DelayedAutoRegister.h"
 #include "Misc/ScopeRWLock.h"
 #include "RenderUtils.h"
@@ -110,25 +100,11 @@ void FMaterialAttributeDefinitionMap::RegisterEngineParts()
 
 	GMaterialPropertyAttributesMap.Find(MP_ShadingModel)->BlendFunction = &CompileShadingModelBlendFunction;
 
-	auto SetClass = [](const FGuid& AttributeID, UClass* ExpressionClass)
-	{
-		for (FMaterialCustomOutputAttributeDefinition& Attribute : GMaterialPropertyAttributesMap.CustomAttributes)
-		{
-			if (Attribute.AttributeID == AttributeID)
-			{
-				Attribute.CustomOutputExpressionStaticClass = ExpressionClass;
-			}
-		}
-	};
-	SetClass(FGuid(0xfbd7b46e, 0xb1234824, 0xbde76b23, 0x609f984c), UMaterialExpressionBentNormalCustomOutput::StaticClass());
-	SetClass(FGuid(0xAA3D5C04, 0x16294716, 0xBBDEC869, 0x6A27DD72), UMaterialExpressionClearCoatNormalCustomOutput::StaticClass());
-	SetClass(FGuid(0x8EAB2CB2, 0x73634A24, 0x8CD14F47, 0x3F9C8E55), UMaterialExpressionTangentOutput::StaticClass());
-	SetClass(FGuid(0xF2D8C70E, 0x42ECA0D1, 0x4652D0AD, 0xB785A065), UMaterialExpressionThinTranslucentMaterialOutput::StaticClass());
-	SetClass(FGuid(0xAAA1D0E0, 0xE312458E, 0xF3556BAD, 0xA01277CD), UMaterialExpressionThinTranslucentMaterialOutput::StaticClass());
-	SetClass(FGuid(0xDB380E51, 0xBDED47B6, 0xB185A8BE, 0x8EACBFA4), UMaterialExpressionFirstPersonOutput::StaticClass());
-	SetClass(FGuid(0x6B1237CA, 0x1B8C43C2, 0xA9C8A020, 0x430F1258), UMaterialExpressionMaterialCache::StaticClass());
-	SetClass(FGuid(0xB58CD3FB, 0x8CB4411D, 0x83C4C11E, 0xF89953AD), UMaterialExpressionTemporalResponsivenessOutput::StaticClass());
-	SetClass(FGuid(0x48A2CEAB, 0x8E63473F, 0x821345BC, 0x6FA907F7), UMaterialExpressionMotionVectorWorldOffsetOutput::StaticClass());
+	const FGuid MaterialCacheID(0x6B1237CA, 0x1B8C43C2, 0xA9C8A020, 0x430F1258);
+	FMaterialCustomOutputAttributeDefinition* MaterialCache = GMaterialPropertyAttributesMap.CustomAttributes.FindByPredicate(
+		[&MaterialCacheID](const FMaterialCustomOutputAttributeDefinition& Attribute) { return Attribute.AttributeID == MaterialCacheID; });
+	check(MaterialCache);
+	MaterialCache->ExpressionClass = UMaterialExpressionMaterialCache::StaticClass();
 }
 
 static FDelayedAutoRegisterHelper GRegisterMaterialAttributeEngineParts(EDelayedRegisterRunPhase::StartOfEnginePreInit, &FMaterialAttributeDefinitionMap::RegisterEngineParts);
@@ -149,47 +125,6 @@ int32 FMaterialAttributeDefinitionMap::CompileDefaultExpression(FMaterialCompile
 
 	FMaterialAttributeDefinition* Attribute = GMaterialPropertyAttributesMap.Find(AttributeID);
 	return CompileDefaultValue(*Attribute, Compiler);
-}
-
-uint64 FMaterialAttributeDefinitionMap::GetConnectedMaterialAttributesBitmask(TConstArrayView<TObjectPtr<UMaterialExpression>> Expressions)
-{
-	return GetConnectedMaterialAttributesBitmask_Internal(Expressions);
-}
-
-uint64 FMaterialAttributeDefinitionMap::GetConnectedMaterialAttributesBitmask(TConstArrayView<UMaterialExpression*> Expressions)
-{
-	return GetConnectedMaterialAttributesBitmask_Internal(Expressions);
-}
-
-template<typename ExpressionsArrayType>
-inline uint64 FMaterialAttributeDefinitionMap::GetConnectedMaterialAttributesBitmask_Internal(const ExpressionsArrayType& Expressions)
-{
-	uint64 Out = 0ull;
-	for (const UMaterialExpression* Expression : Expressions)
-	{
-		if (Expression)
-		{
-			if (Expression->IsA(UMaterialExpressionSetMaterialAttributes::StaticClass()))
-			{
-				const UMaterialExpressionSetMaterialAttributes* Attr = Cast<UMaterialExpressionSetMaterialAttributes>(Expression);
-				Out |= Attr->GetConnectedInputs();
-			}
-			else if (Expression->IsA(UMaterialExpressionMakeMaterialAttributes::StaticClass()))
-			{
-				const UMaterialExpressionMakeMaterialAttributes* Attr = Cast<UMaterialExpressionMakeMaterialAttributes>(Expression);
-				Out |= Attr->GetConnectedInputs();
-			}
-			else if (Expression->IsA(UMaterialExpressionMaterialFunctionCall::StaticClass()))
-			{
-				const UMaterialExpressionMaterialFunctionCall* Attr = Cast<UMaterialExpressionMaterialFunctionCall>(Expression);
-				if (Attr->MaterialFunction)
-				{
-					Out |= GetConnectedMaterialAttributesBitmask(Attr->MaterialFunction->GetExpressions());
-				}
-			}
-		}
-	}
-	return Out;
 }
 
 uint64 FMaterialAttributeDefinitionMap::GetCustomOutputNodesBitmask(TConstArrayView<UMaterialExpressionCustomOutput*> Expressions)
@@ -221,7 +156,7 @@ uint64 FMaterialAttributeDefinitionMap::GetCustomOutputNodesBitmask(TConstArrayV
 
 			for (auto& Attribute : GMaterialPropertyAttributesMap.CustomAttributes)
 			{
-				if (Expression->IsA(Attribute.CustomOutputExpressionStaticClass))
+				if (Expression->IsA(Attribute.GetExpressionClass()))
 				{
 					Out |= GetBitmaskInLock(Attribute.AttributeID);
 				}

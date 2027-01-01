@@ -106,6 +106,7 @@ UnrealEngine.cpp: Implements the UEngine class and helpers.
 #include "Engine/Console.h"
 #include "UObject/Stack.h"
 #include "VisualLogger/VisualLogger.h"
+#include "SkeletalMeshEngineData.h"
 #include "SkeletalMeshMerge.h"
 #include "SkeletalMeshUpdater.h"
 #include "ShaderCompiler.h"
@@ -7686,9 +7687,10 @@ bool UEngine::HandleListSkeletalMeshesCommand(const TCHAR* Cmd, FOutputDevice& A
 
 		int32 VertexCountCollision = 0;
 		const USkeletalMesh* MeshConst = Mesh;
-		if (MeshConst->GetBodySetup())
+		const FSkeletalMeshEngineData& MeshConstData = MeshConst->GetPartial<FSkeletalMeshEngineData>();
+		if (MeshConstData.GetBodySetup())
 		{
-			for (auto& TriMesh : MeshConst->GetBodySetup()->TriMeshGeometries)
+			for (auto& TriMesh : MeshConstData.GetBodySetup()->TriMeshGeometries)
 			{
 				VertexCountCollision += TriMesh->Particles().Size();
 			}
@@ -8336,7 +8338,7 @@ bool UEngine::HandleSkeletalMeshReportCommand(const TCHAR* Cmd, FOutputDevice& A
 				}
 
 				const int32 MaxBoneInfluences = RenderData.SkinWeightVertexBuffer.GetMaxBoneInfluences();
-				const bool bUseUnlimitedBoneInfluences = FGPUBaseSkinVertexFactory::UseUnlimitedBoneInfluences(MaxBoneInfluences);
+				const bool bUseUnlimitedBoneInfluences = FUnlimitedBoneInfluencesSettings::GetForRunningProcess().UsesUnlimitedBoneInfluences(MaxBoneInfluences);
 
 				Ar.Logf(TEXT("  [LOD%d]: RefSkeletonBones=%3d, RequiredBones=%3d, ActiveBones=%3d, NumMorphTargets=%4d, MaxBoneInfluences=%2d, 16BitBoneIndex=%s, UnlimitedBoneInfluence=%s, TotalResource=%5dKB, IndexBuffer=%4dKB, PositionVB=%4dKB, TangentVB=%4dKB, TexCoordVB=%4dKB, ColorVB=%4dKB, SkinWeightDataVB=%4dKB, SkinWeightLookupVB=%4dKB, MorphData=%4dKB, ClothVB=%4dKB, SkinCache=%s, RecomputeTangent=%s, SupportRayTracing=%s, RayTracingMinLOD=%d"), LODIdx,
 					Mesh->GetRefSkeleton().GetNum(),

@@ -80,7 +80,6 @@
 #include "CoreGlobals.h"
 #include "DerivedDataCache.h"
 #include "Dom/JsonObject.h"
-#include "FileServerMessages.h"
 #include "GenericPlatform/GenericPlatformCrashContext.h"
 #include "HAL/FileManager.h"
 #include "HAL/IConsoleManager.h"
@@ -92,7 +91,6 @@
 #include "HAL/Runnable.h"
 #include "HAL/RunnableThread.h"
 #include "Hash/xxhash.h"
-#include "IMessageContext.h"
 #include "INetworkFileServer.h"
 #include "INetworkFileSystemModule.h"
 #include "Interfaces/IPluginManager.h"
@@ -109,8 +107,6 @@
 #include "Logging/MessageLog.h"
 #include "Logging/TokenizedMessage.h"
 #include "LooseFilesCookArtifactView.h"
-#include "MessageEndpoint.h"
-#include "MessageEndpointBuilder.h"
 #include "Misc/App.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/CommandLine.h"
@@ -789,42 +785,6 @@ void FCookDirector::OnTargetPlatformsInvalidated()
 			PlatformManager->CreatePlatformData(*this, TargetPlatform);
 		}
 	}
-}
-
-bool FCookDirector::BroadcastFileserverPresence( const FGuid &InstanceId )
-{
-	
-	TArray<FString> AddressStringList;
-
-	for ( int i = 0; i < NetworkFileServers.Num(); ++i )
-	{
-		TArray<TSharedPtr<FInternetAddr> > AddressList;
-		INetworkFileServer *NetworkFileServer = NetworkFileServers[i];
-		if ((NetworkFileServer == NULL || !NetworkFileServer->IsItReadyToAcceptConnections() || !NetworkFileServer->GetAddressList(AddressList)))
-		{
-			LogCookerMessage( FString(TEXT("Failed to create network file server")), EMessageSeverity::Error );
-			continue;
-		}
-
-		// broadcast our presence
-		if (InstanceId.IsValid())
-		{
-			for (int32 AddressIndex = 0; AddressIndex < AddressList.Num(); ++AddressIndex)
-			{
-				AddressStringList.Add(FString::Printf( TEXT("%s://%s"), *NetworkFileServer->GetSupportedProtocol(),  *AddressList[AddressIndex]->ToString(true)));
-			}
-
-		}
-	}
-
-	TSharedPtr<FMessageEndpoint> MessageEndpoint = FMessageEndpoint::Builder("FCookDirector").Build();
-
-	if (MessageEndpoint.IsValid())
-	{
-		MessageEndpoint->Publish(FMessageEndpoint::MakeMessage<FFileServerReady>(AddressStringList, InstanceId), EMessageScope::Network);
-	}		
-	
-	return true;
 }
 
 } // namespace UE::Cook

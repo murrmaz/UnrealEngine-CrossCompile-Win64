@@ -29,7 +29,6 @@ public class VisionOSTargetPlatformControls : ModuleRules
 		PrivateIncludePathModuleNames.AddRange(
 			new string[] {
 			"Messaging",
-			"TargetDeviceServices",
 		}
 		);
 

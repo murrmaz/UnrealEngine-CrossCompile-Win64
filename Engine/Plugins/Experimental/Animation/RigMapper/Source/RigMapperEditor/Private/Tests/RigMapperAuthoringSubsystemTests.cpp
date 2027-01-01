@@ -17,6 +17,7 @@
 #include "Editor/TransBuffer.h"
 #include "EdGraph/EdGraphPin.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/Guid.h"
 #include "Misc/ScopeExit.h"
@@ -327,7 +328,7 @@ bool FRigMapperAuthoringSubsystemClearDraftTest::RunTest(const FString& Paramete
 	{
 		return false;
 	}
-	USkeleton* NativeSkeleton = NativeMesh->GetSkeleton();
+	USkeleton* NativeSkeleton = NativeMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	if (!TestNotNull(TEXT("SkeletalCube has a skeleton for raw-curve metadata"), NativeSkeleton))
 	{
 		return false;
@@ -1066,8 +1067,9 @@ bool FRigMapperAuthoringSubsystemRigSetupTest::RunTest(const FString& Parameters
 
 	USkeleton* Skeleton = NewObject<USkeleton>((UObject*)GetTransientPackage(), NAME_None, RF_Transient);
 	USkeletalMesh* Mesh = NewObject<USkeletalMesh>((UObject*)GetTransientPackage(), NAME_None, RF_Transient);
-	Mesh->SetSkeleton(Skeleton);
-	Mesh->SetPostProcessAnimBlueprint(UAnimInstance::StaticClass());
+	FSkeletalMeshEngineData& EngineData = Mesh->GetPartial<FSkeletalMeshEngineData>();
+	EngineData.SetSkeleton(Skeleton);
+	EngineData.SetPostProcessAnimBlueprint(UAnimInstance::StaticClass());
 	const FSoftObjectPath MeshPath(Mesh);
 	ON_SCOPE_EXIT
 	{
@@ -1105,14 +1107,14 @@ bool FRigMapperAuthoringSubsystemEndToEndTest::RunTest(const FString& Parameters
 	USkeletalMesh* TargetMesh = LoadObject<USkeletalMesh>(nullptr,
 		TEXT("/Engine/Tutorial/SubEditors/TutorialAssets/Character/TutorialTPP.TutorialTPP"));
 	if (!TestNotNull(TEXT("Authoring subsystem exists in the editor"), Subsystem)
-		|| !TestTrue(TEXT("Engine source mesh loads with a skeleton"), SourceMesh && SourceMesh->GetSkeleton())
-		|| !TestTrue(TEXT("Engine target mesh loads with a skeleton"), TargetMesh && TargetMesh->GetSkeleton()))
+		|| !TestTrue(TEXT("Engine source mesh loads with a skeleton"), SourceMesh && SourceMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())
+		|| !TestTrue(TEXT("Engine target mesh loads with a skeleton"), TargetMesh && TargetMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()))
 	{
 		return false;
 	}
 
-	USkeleton* SourceSkeleton = SourceMesh->GetSkeleton();
-	USkeleton* TargetSkeleton = TargetMesh->GetSkeleton();
+	USkeleton* SourceSkeleton = SourceMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
+	USkeleton* TargetSkeleton = TargetMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	// A loaded mirror data table for either skeleton can add rows for the test curves that removing the curves
 	// does not take out again, so the test would leave that table changed.
 	for (TObjectIterator<UMirrorDataTable> It; It; ++It)

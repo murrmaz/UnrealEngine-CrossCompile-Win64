@@ -7,6 +7,7 @@
 
 #include "ProceduralVegetationModule.h"
 #include "SkeletalMeshAttributes.h"
+#include "SkeletalMeshEngineData.h"
 #include "SkinnedAssetCompiler.h"
 #include "SkinWeightsAttributesRef.h"
 #include "StaticMeshCompiler.h"
@@ -114,7 +115,7 @@ bool FPVNaniteAssemblyBuilder::Build()
 
 		if (const TObjectPtr<USkeletalMesh> SkeletalClone = Cast<USkeletalMesh>(ClonedPart))
 		{
-			if (!SkeletalClone->GetSkeleton() && !SetupSkeleton(SkeletalClone, ClonePath))
+			if (!SkeletalClone->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() && !SetupSkeleton(SkeletalClone, ClonePath))
 			{
 				DeleteClonedMeshes();
 				return false;
@@ -262,7 +263,7 @@ TObjectPtr<UObject> FPVNaniteAssemblyBuilder::CachePartMesh(const FSoftObjectPat
 		TObjectPtr<USkeletalMesh> SkeletalClone = LoadObject<USkeletalMesh>(nullptr, *CloneObjectPath, nullptr, LOAD_NoWarn | LOAD_Quiet);
 		// An existing clone is only reusable when it still holds everything a freshly built clone would
 		const bool bCloneUsable = SkeletalClone
-			&& SkeletalClone->GetSkeleton()
+			&& SkeletalClone->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()
 			&& SkeletalClone->GetLODNum() > 0
 			&& SkeletalClone->HasMeshDescription(0)
 			&& SkeletalClone->GetNaniteSettings().bEnabled;
@@ -396,7 +397,7 @@ bool FPVNaniteAssemblyBuilder::SetupSkeleton(const TObjectPtr<USkeletalMesh> InM
 	{
 		return false;
 	}
-	InMesh->SetSkeleton(Skeleton);
+	InMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 	return true;
 }
 

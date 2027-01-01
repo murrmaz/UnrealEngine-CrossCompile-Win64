@@ -6,6 +6,7 @@
 #include "Animation/Skeleton.h"
 #include "Animation/AnimSequence.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(MLDeformerTrainingDataProcessorSettings)
 
@@ -68,7 +69,7 @@ USkeleton* UMLDeformerTrainingDataProcessorSettings::FindSkeleton() const
 	UMLDeformerModel* Model = Cast<UMLDeformerModel>(GetOuter());
 	if (Model)
 	{
-		return Model->GetSkeletalMesh() ? Model->GetSkeletalMesh()->GetSkeleton() : nullptr;
+		return Model->GetSkeletalMesh() ? Model->GetSkeletalMesh()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr;
 	}
 	return nullptr;
 }

@@ -14,12 +14,14 @@
 #include "DNAReader.h"
 #include "DNAUtils.h"
 #include "Animation/AnimInstance.h"
+#include "Animation/ReferenceSkeletonModifier.h"
 #include "Engine/SkeletalMesh.h"
 #include "MetaHumanRigEvaluatedState.h"
 #include "Misc/FileHelper.h"
 #include "ReferenceSkeleton.h"
 #include "Serialization/MemoryReader.h"
 #include "Serialization/MemoryWriter.h"
+#include "SkeletalMeshEngineData.h"
 #include "SkelMeshDNAUtils.h"
 #include "UObject/Package.h"
 #include "UObject/StrongObjectPtr.h"
@@ -968,8 +970,8 @@ void FMetaHumanSkeletalMeshEditToolSpec::Define()
 					}
 
 					UMetaHumanSkeletalMeshEditTool::DisableSkeletalPostProcessing(Meshes.FaceMesh.Get(), Meshes.BodyMesh.Get());
-					TestNull(TEXT("The face post-process ABP is cleared"), Meshes.FaceMesh->GetPostProcessAnimBlueprint().Get());
-					TestNull(TEXT("The body post-process ABP is cleared"), Meshes.BodyMesh->GetPostProcessAnimBlueprint().Get());
+					TestNull(TEXT("The face post-process ABP is cleared"), Meshes.FaceMesh->GetPartial<FSkeletalMeshEngineData>().GetPostProcessAnimBlueprint().Get());
+					TestNull(TEXT("The body post-process ABP is cleared"), Meshes.BodyMesh->GetPartial<FSkeletalMeshEngineData>().GetPostProcessAnimBlueprint().Get());
 				});
 		});
 
@@ -2687,7 +2689,7 @@ void FMetaHumanSkeletalMeshEditToolSpec::Define()
 					// Move every face-only joint off the state's pose, the way an archetype bind pose or a stored face DNA leaves it.
 					const FVector Offset(0.0, 0.0, 1.0);
 					{
-						FReferenceSkeletonModifier Modifier(FaceMesh->GetRefSkeleton(), FaceMesh->GetSkeleton());
+						FReferenceSkeletonModifier Modifier(FaceMesh->GetRefSkeleton(), FaceMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton());
 						for (const TPair<int32, FTransform>& Entry : StatePoses)
 						{
 							FTransform Moved = Entry.Value;
@@ -2745,7 +2747,7 @@ void FMetaHumanSkeletalMeshEditToolSpec::Define()
 				const FVector SharedJointOffset(0.0, 0.0, 1.0);
 				TStrongObjectPtr<USkeletalMesh> RaisedBody(DuplicateObject<USkeletalMesh>(CatalogBody, GetTransientPackage()));
 				{
-					FReferenceSkeletonModifier Modifier(RaisedBody->GetRefSkeleton(), RaisedBody->GetSkeleton());
+					FReferenceSkeletonModifier Modifier(RaisedBody->GetRefSkeleton(), RaisedBody->GetPartial<FSkeletalMeshEngineData>().GetSkeleton());
 					const FReferenceSkeleton& RaisedSkeleton = RaisedBody->GetRefSkeleton();
 					for (int32 BoneIndex = 0; BoneIndex < RaisedSkeleton.GetRawBoneNum(); ++BoneIndex)
 					{

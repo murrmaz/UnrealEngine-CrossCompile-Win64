@@ -69,6 +69,7 @@
 #include "Animation/Skeleton.h"
 #include "Channels/MovieSceneChannelData.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "ISequencer.h"
 #include "KimodoPoseGenerator.h"
 #include "KimodoPoseGeneratorEditor.h"
@@ -1388,6 +1389,7 @@ bool FKimodoKellanGenerationSmokeTest::RunTest(const FString& Parameters)
 				AddError(TEXT("Kellan requires a live body mesh."));
 				return false;
 			}
+			const FSkeletalMeshEngineData& EngineData = BodyMesh->GetPartial<FSkeletalMeshEngineData>();
 			TInlineComponentArray<USkeletalMeshComponent*> Components(Actor);
 			TestTrue(TEXT("Kellan retains secondary skeletal components"), Components.Num() > 1);
 			TArray<FKellanComponentRelationship> Relationships;
@@ -1436,7 +1438,7 @@ bool FKimodoKellanGenerationSmokeTest::RunTest(const FString& Parameters)
 					AddError(TEXT("Kellan generation must publish body animation."));
 					return false;
 				}
-				TestTrue(TEXT("Generated body uses the selected skeleton"), Animation->GetSkeleton() == BodyMesh->GetSkeleton());
+				TestTrue(TEXT("Generated body uses the selected skeleton"), Animation->GetSkeleton() == EngineData.GetSkeleton());
 				if (!ValidateKellanRelationships(*this, *Actor, *Body, Relationships, TEXT("Generated Kellan")))
 				{
 					return false;
@@ -1543,7 +1545,7 @@ bool FKimodoKellanGenerationSmokeTest::RunTest(const FString& Parameters)
 				AddError(TEXT("The Kellan exported animation could not be resolved."));
 				return false;
 			}
-			TestTrue(TEXT("Kellan export uses its body skeleton"), ExportedAnimation->GetSkeleton() == BodyMesh->GetSkeleton());
+			TestTrue(TEXT("Kellan export uses its body skeleton"), ExportedAnimation->GetSkeleton() == EngineData.GetSkeleton());
 			FAssetRegistryModule::AssetDeleted(ExportedAnimation);
 			ExportedAnimation->ClearFlags(RF_Public | RF_Standalone);
 			ExportedAnimation->GetPackage()->SetDirtyFlag(false);

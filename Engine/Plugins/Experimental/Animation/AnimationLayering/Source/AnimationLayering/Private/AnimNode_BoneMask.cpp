@@ -654,7 +654,7 @@ void FAnimNode_BoneMask::UpdateCachedBoneData(const FBoneContainer& RequiredBone
 			{
 				for (const FBoneReference& LinkedBone : InMetaData.LinkedBones)
 				{
-					FCompactPoseBoneIndex CompactPoseIndex = LinkedBone.GetCompactPoseIndex(RequiredBones);
+					FCompactPoseBoneIndex CompactPoseIndex = RequiredBones.GetCompactPoseIndexFromBoneReference(LinkedBone);
 					if (CompactPoseIndex != INDEX_NONE)
 					{
 						if (CurrentBoneBlendWeightsForAttributes[CompactPoseIndex.GetInt()].BlendWeight > 0.f)
@@ -743,7 +743,7 @@ void FAnimNode_BoneMask::UpdateCachedBoneData(const FBoneContainer& RequiredBone
 				UE::Anim::BoneMask::FCachedCurveLink* Link = nullptr;
 				for (const FBoneReference& LinkedBone : InMetaData.LinkedBones)
 				{
-					const FCompactPoseBoneIndex CompactPoseIndex = LinkedBone.GetCompactPoseIndex(RequiredBones);
+					const FCompactPoseBoneIndex CompactPoseIndex = RequiredBones.GetCompactPoseIndexFromBoneReference(LinkedBone);
 					if ((CompactPoseIndex != INDEX_NONE) && MaskableBones[CompactPoseIndex.GetInt()])
 					{
 						if (Link == nullptr)

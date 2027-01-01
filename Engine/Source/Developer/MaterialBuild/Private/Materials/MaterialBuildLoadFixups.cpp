@@ -12,8 +12,6 @@
 #include "Materials/MaterialExpressionBreakMaterialAttributes.h"
 #include "Materials/MaterialExpressionFeatureLevelSwitch.h"
 #include "Materials/MaterialExpressionMakeMaterialAttributes.h"
-#include "Materials/MaterialExpressionMaterialFunctionCall.h"
-#include "Materials/MaterialFunctionInterface.h"
 #include "UObject/ObjectVersion.h"
 #include "UObject/RenderingObjectVersion.h"
 #include "UObject/UE5MainStreamObjectVersion.h"
@@ -152,38 +150,6 @@ bool FixFeatureLevelNodesForSM6(TConstArrayView<TObjectPtr<UMaterialExpression>>
 	}
 
 	return bRequiredChange;
-}
-
-bool ForEachExpressionInMaterialAndFunctionCalls(const UMaterial& Material, TFunctionRef<bool(UMaterialExpression*)> Predicate)
-{
-	for (UMaterialExpression* Expression : Material.GetPartial<FMaterialBuildData>().GetExpressions())
-	{
-		if (!Predicate(Expression))
-		{
-			return false;
-		}
-
-		const UMaterialExpressionMaterialFunctionCall* FunctionCall = Cast<UMaterialExpressionMaterialFunctionCall>(Expression);
-		UMaterialFunctionInterface* BaseFunction = FunctionCall && FunctionCall->MaterialFunction ? FunctionCall->MaterialFunction->GetBaseFunctionInterface() : nullptr;
-		if (BaseFunction)
-		{
-			TArray<UMaterialFunctionInterface*> Functions;
-			BaseFunction->GetDependentFunctions(Functions);
-			Functions.AddUnique(BaseFunction);
-
-			for (UMaterialFunctionInterface* Function : Functions)
-			{
-				for (UMaterialExpression* FunctionExpression : Function->GetExpressions())
-				{
-					if (!Predicate(FunctionExpression))
-					{
-						return false;
-					}
-				}
-			}
-		}
-	}
-	return true;
 }
 
 bool IsRefractionPinPluggedIn(const UMaterialEditorOnlyData& EditorOnly, TFunctionRef<void(TFunctionRef<bool(UMaterialExpression*)>)> ForEachExpression)

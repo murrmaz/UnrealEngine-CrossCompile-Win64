@@ -783,7 +783,9 @@ namespace EpicGames.UHT.Exporters.CodeGen
 		}
 
 		/// <summary>
-		/// Append an #if line that is true when the define scope of at least one of the instances is active
+		/// Append an #if line that is true when the define scope of at least one of the instances is active. Each instance's
+		/// whole scope is one term, so an instance under WITH_EDITOR and WITH_TESTS gives (WITH_EDITOR &amp;&amp; WITH_TESTS),
+		/// not either of them alone.
 		/// </summary>
 		/// <param name="builder">Destination builder</param>
 		/// <param name="instances">Defined scope instances, none of them without a scope</param>
@@ -792,7 +794,7 @@ namespace EpicGames.UHT.Exporters.CodeGen
 		{
 			builder.Append("#if ");
 			UhtFirstCheck firstCheck = new();
-			foreach (UhtDefineScope defineScope in instances.EnumerateDefinedScopes())
+			foreach (UhtDefineScope defineScope in instances.Instances.Select(x => x.DefineScope).Distinct())
 			{
 				builder.Append($"{(firstCheck.CheckNotFirst() ? " || " : null)}({defineScope.Expression})");
 			}

@@ -12,6 +12,7 @@
 #include "Materials/MaterialFunction.h"
 #include "Materials/MaterialFunctionInstance.h"
 #include "Materials/MaterialFunctionInterface.h"
+#include "Materials/MaterialFunctionInterfaceEditorFunctions.h"
 #include "Materials/MaterialExpressionTextureSampleParameter.h"
 #include "MaterialShared.h"
 #include "Materials/Translation/MaterialTranslationQueries.h"
@@ -458,11 +459,12 @@ void FVirtualTextureConversionWorker::FindAllTexturesAndMaterials_Iteration(TSet
 	for (UMaterialFunctionInterface *If : FunctionInferfaces)
 	{
 		UMaterialFunctionInterface *Func = If->GetBaseFunction();
+		const FMaterialFunctionInterfaceEditorFunctions& EditorFunctions = If->GetPartial<FMaterialFunctionInterfaceEditorFunctions>();
 		for (const FMaterialParameterInfo &Parameter : FunctionParametersToVtIze.FindOrAdd(Func))
 		{
 			UTexture *Tex = nullptr;
 			FMaterialParameterMetadata Override;
-			if (If->GetParameterOverrideValue(EMaterialParameterType::Texture, Parameter.Name, Override))
+			if (EditorFunctions.GetParameterOverrideValue(EMaterialParameterType::Texture, Parameter.Name, Override))
 			{
 				Tex = Override.Value.Texture;
 			}

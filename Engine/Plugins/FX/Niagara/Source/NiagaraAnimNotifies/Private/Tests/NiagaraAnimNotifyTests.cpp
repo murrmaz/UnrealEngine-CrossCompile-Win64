@@ -22,6 +22,7 @@
 #include "Serialization/MemoryReader.h"
 #include "Serialization/MemoryWriter.h"
 #include "Serialization/ObjectAndNameAsStringProxyArchive.h"
+#include "SkeletalMeshEngineData.h"
 #include "Stateless/NiagaraStatelessEmitter.h"
 #include "UObject/FortniteMainBranchObjectVersion.h"
 #include "UObject/StrongObjectPtr.h"
@@ -88,7 +89,8 @@ namespace NiagaraAnimNotifyTests
 		}
 
 		USkeletalMesh* Mesh = NewObject<USkeletalMesh>(GetTransientPackage(), NAME_None, RF_Transient);
-		Mesh->SetSkeleton(Skeleton);
+		FSkeletalMeshEngineData& MeshEngineData = Mesh->GetPartial<FSkeletalMeshEngineData>();
+		MeshEngineData.SetSkeleton(Skeleton);
 		Mesh->SetRefSkeleton(RefSkeleton);
 		Mesh->CalculateInvRefMatrices();
 
@@ -98,7 +100,7 @@ namespace NiagaraAnimNotifyTests
 		Socket->RelativeLocation = SocketRelativeLocation;
 		Socket->RelativeRotation = FRotator::ZeroRotator;
 		Socket->RelativeScale = FVector::OneVector;
-		Mesh->AddSocket(Socket);
+		MeshEngineData.AddSocket(Socket);
 
 		return Mesh;
 	}

@@ -25,6 +25,7 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/AssetManager.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "Engine/StreamableManager.h"
 #include "GameFramework/Actor.h"
 #include "HAL/PlatformTime.h"
@@ -53,7 +54,7 @@ namespace UE::AnimGenOffline
 				FMeshSnapshot Snapshot;
 				Snapshot.MeshName = Mesh.GetFName();
 				Snapshot.MeshBones = Mesh.GetRefSkeleton();
-				const USkeleton* Skeleton = Mesh.GetSkeleton();
+				const USkeleton* Skeleton = Mesh.GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 				if (Skeleton)
 				{
 					Snapshot.SkeletonPath = FSoftObjectPath(Skeleton);
@@ -587,7 +588,7 @@ namespace UE::AnimGenOffline
 		{
 			return false;
 		}
-		if (!IsValid(GenerationMesh->GetSkeleton()) || !IsValid(CharacterMesh->GetSkeleton()) ||
+		if (!IsValid(GenerationMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()) || !IsValid(CharacterMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()) ||
 			GenerationMesh->GetRefSkeleton().GetNum() == 0 || CharacterMesh->GetRefSkeleton().GetNum() == 0)
 		{
 			return Finish(ECharacterValidationState::Failed, LOCTEXT("RetargetMeshSkeletonMissing", "Retargeting requires a valid skeleton and bones on both the generation and character meshes."));

@@ -24,11 +24,10 @@
 #include "Materials/MaterialExpressionGraphData.h"
 #if WITH_EDITOR
 #include "Materials/MaterialExpressionMakeMaterialAttributes.h"
-#include "Materials/MaterialExpressionSubstrate.h"
-#endif
 #include "Materials/MaterialExpressionMaterialAttributeLayers.h"
-#include "Materials/MaterialExpressionSubstrateEngineTypes.h"
+#include "Materials/MaterialExpressionSubstrate.h"
 #include "Materials/MaterialExpressionVertexInterpolator.h"
+#endif
 #include "Materials/MaterialInstance.h"
 #include "Materials/MaterialInterfaceBuildData.h"
 #include "Materials/MaterialInterfaceEngineData.h"
@@ -87,6 +86,8 @@
 #include "Materials/MaterialExpressionStaticSwitchParameter.h"
 #include "Materials/MaterialExpressionTextureBase.h"
 #include "Materials/MaterialExpressionTextureSampleParameter.h"
+#include "Materials/MaterialFunctionInterfaceEditorFunctions.h"
+#include "Materials/MaterialFunctionInterfaceUtils.h"
 #include "Materials/MaterialStaticSwitchBranchOverrideRegistry.h"
 #include "Materials/MaterialUpdateScope.h"
 #include "Materials/Translation/MaterialCompatibility.h"
@@ -148,7 +149,7 @@ bool FMaterialBuildEngineData::SetParameterValueEditorOnly(const FName& Paramete
 			{
 				TArray<UMaterialFunctionInterface*> Functions;
 				Functions.Add(FunctionCall->MaterialFunction);
-				FunctionCall->MaterialFunction->GetDependentFunctions(Functions);
+				UE::MaterialBuild::GetDependentFunctions(*FunctionCall->MaterialFunction, Functions);
 
 				for (UMaterialFunctionInterface* Function : Functions)
 				{
@@ -341,66 +342,6 @@ TOptional<UE::MaterialBuild::FLayersInterfaces> UE::MaterialBuild::GetExpression
 		return Interfaces;
 	}
 	return {};
-}
-
-static bool ForEachExpressionInFunction(UMaterialFunctionInterface* MaterialFunction, TFunctionRef<bool(UMaterialExpression*)> Predicate)
-{
-	if (UMaterialFunctionInterface* ParameterFunction = MaterialFunction ? MaterialFunction->GetBaseFunctionInterface() : nullptr)
-	{
-		TArray<UMaterialFunctionInterface*> Functions;
-		ParameterFunction->GetDependentFunctions(Functions);
-		Functions.AddUnique(ParameterFunction);
-
-		for (UMaterialFunctionInterface* Function : Functions)
-		{
-			for (UMaterialExpression* FunctionExpression : Function->GetExpressions())
-			{
-				if (!Predicate(FunctionExpression))
-				{
-					return false;
-				}
-			}
-		}
-	}
-	return true;
-}
-
-bool FMaterialBuildEngineData::ForEachExpressionInMaterialAndFunctions(TFunctionRef<bool(UMaterialExpression*)> Predicate) const
-{
-	for (UMaterialExpression* Expression : GetBuildData().GetExpressions())
-	{
-		if (!Predicate(Expression))
-		{
-			return false;
-		}
-
-		if (UMaterialFunctionInterface* MaterialFunction = UE::MaterialBuild::GetExpressionFunctionPointer(Expression))
-		{
-			if (!ForEachExpressionInFunction(MaterialFunction, Predicate))
-			{
-				return false;
-			}
-		}
-		else if (TOptional<UE::MaterialBuild::FLayersInterfaces> LayersInterfaces = UE::MaterialBuild::GetExpressionLayers(Expression))
-		{
-			for (UMaterialFunctionInterface* Layer : LayersInterfaces->Layers)
-			{
-				if (Layer && !ForEachExpressionInFunction(Layer, Predicate))
-				{
-					return false;
-				}
-			}
-
-			for (UMaterialFunctionInterface* Blend : LayersInterfaces->Blends)
-			{
-				if (Blend && !ForEachExpressionInFunction(Blend, Predicate))
-				{
-					return false;
-				}
-			}
-		}
-	}
-	return true;
 }
 
 static UMaterialExpression* FindExpressionByGUIDRecursiveInternal(const FGuid& InGUID, TConstArrayView<TObjectPtr<UMaterialExpression>> InMaterialExpression, const UClass* ExpectedClass)
@@ -792,18 +733,6 @@ void FMaterialBuildEngineData::GetAllFunctionOutputExpressions(TArray<class UMat
 	}
 }
 
-void FMaterialBuildEngineData::GetAllCustomOutputExpressions(TArray<class UMaterialExpressionCustomOutput*>& OutCustomOutputs) const
-{
-	for (UMaterialExpression* Expression : GetBuildData().GetExpressions())
-	{
-		UMaterialExpressionCustomOutput* CustomOutput = Cast<UMaterialExpressionCustomOutput>(Expression);
-		if (CustomOutput)
-		{
-			OutCustomOutputs.Add(CustomOutput);
-		}
-	}
-}
-
 void FMaterialBuildEngineData::GetAllExpressionsForCustomInterpolators(TArray<class UMaterialExpression*>& OutExpressions) const
 {
 	for (UMaterialExpression* Expression : GetBuildData().GetExpressions())
@@ -888,7 +817,7 @@ bool FMaterialBuildEngineData::GetAllReferencedExpressions(TArray<UMaterialExpre
 		if (bMobileUseVirtualTexturing || (InMobileCustomOutputExpressionTypesToQuery && InMobileCustomOutputExpressionTypesToQuery->Num() > 0))
 		{
 			TArray<class UMaterialExpressionCustomOutput*> CustomOutputExpressions;
-			GetAllCustomOutputExpressions(CustomOutputExpressions);
+			GetBuildData().GetAllCustomOutputExpressions(CustomOutputExpressions);
 			for (UMaterialExpressionCustomOutput* Expression : CustomOutputExpressions)
 			{
 				if ((bMobileUseVirtualTexturing && Expression->IsA<UMaterialExpressionRuntimeVirtualTextureOutput>()) ||
@@ -916,7 +845,7 @@ bool FMaterialBuildEngineData::GetAllReferencedExpressions(TArray<UMaterialExpre
 	    }
     
 	    TArray<class UMaterialExpressionCustomOutput*> CustomOutputExpressions;
-	    GetAllCustomOutputExpressions(CustomOutputExpressions);
+	    GetBuildData().GetAllCustomOutputExpressions(CustomOutputExpressions);
 	    for (UMaterialExpressionCustomOutput* Expression : CustomOutputExpressions)
 	    {
 			TSet<FExpressionInput*> ProcessedInputs;
@@ -1166,7 +1095,7 @@ bool FMaterialBuildEngineData::RecursiveGetExpressionChain(
 		{
 			TArray<FFunctionExpressionInput> FuncInputs;
 			TArray<FFunctionExpressionOutput> FuncOutputs;
-			MFI->GetInputsAndOutputs(FuncInputs, FuncOutputs);
+			MFI->GetPartial<FMaterialFunctionInterfaceEditorFunctions>().GetInputsAndOutputs(FuncInputs, FuncOutputs);
 
 			// here we assume ALL outputs of the MaterialFunctionCall are active
 			for (FFunctionExpressionOutput& Out : FuncOutputs)
@@ -1310,11 +1239,6 @@ namespace UE::Materials::Private
 struct FMaterialBuildAccess
 {
 #if WITH_EDITOR
-	static void GatherCustomOutputExpressions(const FMaterialResource& Resource, TArray<UMaterialExpressionCustomOutput*>& OutCustomOutputs)
-	{
-		Resource.Material->GetPartial<FMaterialBuildEngineData>().GetAllCustomOutputExpressions(OutCustomOutputs);
-	}
-
 	static void GatherExpressionsForCustomInterpolators(const FMaterialResource& Resource, TArray<UMaterialExpression*>& OutExpressions)
 	{
 		Resource.Material->GetPartial<FMaterialBuildEngineData>().GetAllExpressionsForCustomInterpolators(OutExpressions);
@@ -1455,7 +1379,7 @@ struct FMaterialBuildAccess
 
 		// Reads the material's expressions, so it runs after they are cached and converted above. The walk includes the layers
 		// and blends of material attribute layers nodes.
-		FMaterialBuildEngineData& BuildData = Material.GetPartial<FMaterialBuildEngineData>();
+		const FMaterialBuildData& BuildData = Material.GetPartial<FMaterialBuildData>();
 		Material.GetPartial<FMaterialEditorEvents>().UpdateUsedWithVolumetricCloud(Material.GetLinkerCustomVersion(FUE5MainStreamObjectVersion::GUID),
 			[&BuildData](TFunctionRef<bool(UMaterialExpression*)> Predicate)
 			{
@@ -1647,11 +1571,6 @@ void FMaterialBuildEngineFixups::ApplyPostPropagateFixups(UMaterial& Material)
 
 #if WITH_EDITORONLY_DATA
 #if WITH_EDITOR
-void FMaterialResource_GatherCustomOutputExpressionsImpl(const FMaterialResource& Resource, TArray<UMaterialExpressionCustomOutput*>& OutCustomOutputs)
-{
-	FMaterialBuildAccess::GatherCustomOutputExpressions(Resource, OutCustomOutputs);
-}
-
 void FMaterialResource_GatherExpressionsForCustomInterpolatorsImpl(const FMaterialResource& Resource, TArray<UMaterialExpression*>& OutExpressions)
 {
 	FMaterialBuildAccess::GatherExpressionsForCustomInterpolators(Resource, OutExpressions);

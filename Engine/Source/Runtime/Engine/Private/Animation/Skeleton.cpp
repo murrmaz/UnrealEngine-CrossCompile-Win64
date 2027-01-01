@@ -22,10 +22,13 @@
 #include "AssetRegistry/ARFilter.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "Animation/BlendProfile.h"
+#include "Animation/BoneReference.h"
 #include "Engine/SkinnedAsset.h"
 #include "Logging/MessageLog.h"
 #include "ComponentReregisterContext.h"
 #include "Engine/SkeletalMeshSocket.h"
+#include "SkeletalMeshEngineData.h"
+#include "SkinnedAssetEngineFunctions.h"
 #include "Misc/ScopeRWLock.h"
 #include "Misc/ScopedSlowTask.h"
 #include "Animation/AnimBlueprint.h"
@@ -124,6 +127,59 @@ namespace VirtualBoneNameHelpers
 	{
 		return InName.StartsWith(VirtualBonePrefix);
 	}
+}
+
+TArray<FDerivedBoneInfo, TInlineAllocator<8>> USkeleton::GetDerivedBones(const USkeleton* Skeleton)
+{
+	TArray<FDerivedBoneInfo, TInlineAllocator<8>> DerivedBones;
+	if (Skeleton)
+	{
+		DerivedBones.Reserve(Skeleton->VirtualBones.Num());
+		for (const FVirtualBone& VirtualBone : Skeleton->VirtualBones)
+		{
+			DerivedBones.Add({
+				.Name = VirtualBone.VirtualBoneName,
+				.SourceName = VirtualBone.SourceBoneName,
+				.TargetName = VirtualBone.TargetBoneName });
+		}
+	}
+	return DerivedBones;
+}
+
+bool USkeleton::InitializeBoneReference(FBoneReference& BoneReference, const USkeleton* Skeleton)
+{
+	BoneReference.InvalidateCachedBoneIndex();
+
+	if (Skeleton && BoneReference.BoneName != NAME_None)
+	{
+#if WITH_EDITOR
+		BoneReference.BoneName = *BoneReference.BoneName.ToString().TrimStartAndEnd();
+#endif
+		BoneReference.BoneIndex = Skeleton->GetReferenceSkeleton().FindBoneIndex(BoneReference.BoneName);
+		BoneReference.bUseSkeletonIndex = true;
+	}
+
+	return BoneReference.HasValidSetup();
+}
+
+void USkeleton::RebuildRefSkeleton(FReferenceSkeleton& RefSkeleton, const USkeleton* Skeleton, bool bRebuildNameMap)
+{
+	RefSkeleton.RebuildRefSkeleton(GetDerivedBones(Skeleton), bRebuildNameMap);
+
+	if (Skeleton && (&RefSkeleton == &Skeleton->ReferenceSkeleton))
+	{
+		Skeleton->HandleReferenceSkeletonRebuilt();
+	}
+}
+
+void USkeleton::HandleReferenceSkeletonRebuilt() const
+{
+	// Full rebuild of all compatible with this and with ones we are compatible with.
+	UE::Anim::FSkeletonRemappingRegistry::Get().RefreshMappings(this);
+
+#if WITH_EDITOR
+	HandleReferenceSkeletonChange();
+#endif
 }
 
 #if WITH_EDITORONLY_DATA
@@ -544,7 +600,7 @@ void USkeleton::Serialize( FArchive& Ar )
 	if (Ar.IsLoading())
 	{
 		const bool bRebuildNameMap = false;
-		ReferenceSkeleton.RebuildRefSkeleton(this, bRebuildNameMap);
+		RebuildRefSkeleton(ReferenceSkeleton, this, bRebuildNameMap);
 	}
 }
 
@@ -1229,7 +1285,7 @@ USkeletalMesh* USkeleton::GetPreviewMesh(bool bFindIfNotSet/*=false*/)
 #if WITH_EDITORONLY_DATA
 	USkeletalMesh* PreviewMesh = PreviewSkeletalMesh.LoadSynchronous();
 
-	if(PreviewMesh && !IsCompatibleForEditor(PreviewMesh->GetSkeleton())) // fix mismatched skeleton
+	if(PreviewMesh && !IsCompatibleForEditor(PreviewMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())) // fix mismatched skeleton
 	{
 		PreviewSkeletalMesh.Reset();
 		PreviewMesh = nullptr;
@@ -1401,7 +1457,7 @@ USkeletalMesh* USkeleton::FindCompatibleMesh() const
 
 	FString SkeletonString = FAssetData(this).GetExportTextName();
 	
-	Filter.TagsAndValues.Add(USkeletalMesh::GetSkeletonMemberName(), SkeletonString);
+	Filter.TagsAndValues.Add(FSkeletalMeshEngineData::GetSkeletonMemberName(), SkeletonString);
 
 	TArray<FAssetData> AssetList;
 	FAssetRegistryModule& AssetRegistryModule = FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry"));
@@ -1477,7 +1533,8 @@ int32 USkeleton::ValidatePreviewAttachedObjects()
 
 void USkeleton::RemoveBonesFromSkeleton( const TArray<FName>& BonesToRemove, bool bRemoveChildBones )
 {
-	TArray<int32> BonesRemoved = ReferenceSkeleton.RemoveBonesByName(this, BonesToRemove);
+	TArray<int32> BonesRemoved = ReferenceSkeleton.RemoveBonesByName(GetDerivedBones(this), BonesToRemove);
+	HandleReferenceSkeletonRebuilt();
 	if(BonesRemoved.Num() > 0)
 	{
 		BonesRemoved.Sort();
@@ -2072,7 +2129,7 @@ void USkeleton::RenameVirtualBone(const FName OriginalBoneName, const FName NewB
 void USkeleton::HandleVirtualBoneChanges()
 {
 	constexpr bool bRebuildNameMap = false;
-	ReferenceSkeleton.RebuildRefSkeleton(this, bRebuildNameMap);
+	RebuildRefSkeleton(ReferenceSkeleton, this, bRebuildNameMap);
 
 	// store skeletal meshes that are also transacting to avoid re-registering the component here
 	// as it will be done later in USkeletalMesh::PostEditUndo()
@@ -2081,10 +2138,10 @@ void USkeleton::HandleVirtualBoneChanges()
 	for (TObjectIterator<USkeletalMesh> ItMesh; ItMesh; ++ItMesh)
 	{
 		USkeletalMesh* SkelMesh = *ItMesh;
-		if (SkelMesh->GetSkeleton() == this)
+		if (SkelMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() == this)
 		{
 			// also have to update retarget base pose
-			SkelMesh->GetRefSkeleton().RebuildRefSkeleton(this, bRebuildNameMap);
+			RebuildRefSkeleton(SkelMesh->GetRefSkeleton(), this, bRebuildNameMap);
 			RebuildLinkup(SkelMesh);
 
 #if WITH_EDITOR
@@ -2107,7 +2164,7 @@ void USkeleton::HandleVirtualBoneChanges()
 		}
 
 		USkinnedAsset* SkinnedAsset = InMeshComponent->GetSkinnedAsset();
-		if (!SkinnedAsset || SkinnedAsset->GetSkeleton() != this)
+		if (!SkinnedAsset || SkinnedAsset->GetPartial<FSkinnedAssetEngineFunctions>().GetSkeleton() != this)
 		{
 			return false;
 		}

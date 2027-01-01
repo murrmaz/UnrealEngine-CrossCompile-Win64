@@ -437,6 +437,7 @@ namespace UnrealBuildTool
 
 		public virtual void FinalizeOutput(ReadOnlyTargetRules target, TargetMakefileBuilder makefileBuilder, DirectoryReference exeDir)
 		{
+			makefileBuilder.Makefile.PGOProfiles.AddRange(target.PGOProfiles);
 		}
 
 		public virtual void PrepareRuntimeDependencies(List<RuntimeDependency> runtimeDependencies, Dictionary<FileReference, FileReference> targetFileToSourceFile, DirectoryReference exeDir)

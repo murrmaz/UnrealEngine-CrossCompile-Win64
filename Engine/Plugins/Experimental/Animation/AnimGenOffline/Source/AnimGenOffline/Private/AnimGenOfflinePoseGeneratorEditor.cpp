@@ -23,6 +23,7 @@
 #include "Animation/Skeleton.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "UObject/StrongObjectPtr.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 
@@ -463,7 +464,7 @@ bool UAnimGenOfflinePoseGeneratorEditor::Generate(ISequencer& Sequencer)
 
 	// Build the frame data buffer. Subclasses return 0 on success or a plugin-defined failure code.
 	// PostGenerate is then called with that code so subclasses can react.
-	const FReferenceSkeleton& RefSkeleton = GenerationMesh->GetSkeleton()->GetReferenceSkeleton();
+	const FReferenceSkeleton& RefSkeleton = GenerationMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()->GetReferenceSkeleton();
 	const int32 GenerateResult = GenerateFrameData(*Section, RefSkeleton, Sequencer, Section->GetFrameData());
 	PostGenerate(GenerateResult);
 	if (GenerateResult != 0 || !Section->GetFrameData().IsValid() ||
@@ -537,7 +538,7 @@ USkeletalMesh* UAnimGenOfflinePoseGeneratorEditor::ResolveGenerationMesh(ISequen
 		GenerationMesh = SkeletalMesh;
 	}
 
-	if (!GenerationMesh->GetSkeleton())
+	if (!GenerationMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())
 	{
 		UE_LOGFMT(LogAnimGenOffline, Error,
 			"UAnimGenOfflinePoseGeneratorEditor::ResolveGenerationMesh() - Failed to find skeleton to use during generation.");

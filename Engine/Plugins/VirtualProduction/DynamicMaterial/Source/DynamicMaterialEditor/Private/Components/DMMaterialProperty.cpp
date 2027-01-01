@@ -29,6 +29,7 @@
 #include "Materials/MaterialExpressionMax.h"
 #include "Materials/MaterialExpressionMultiply.h"
 #include "Materials/MaterialFunctionInterface.h"
+#include "Materials/MaterialFunctionInterfaceEditorFunctions.h"
 #include "Math/Vector.h"
 #include "Math/Vector2D.h"
 #include "Math/Vector4.h"
@@ -787,7 +788,7 @@ void UDMMaterialProperty::OnOutputProcessorUpdated()
 		TArray<FFunctionExpressionInput> Inputs;
 		TArray<FFunctionExpressionOutput> Outputs;
 
-		OutputProcessor->GetInputsAndOutputs(Inputs, Outputs);
+		OutputProcessor->GetPartial<FMaterialFunctionInterfaceEditorFunctions>().GetInputsAndOutputs(Inputs, Outputs);
 
 		if (Inputs.IsEmpty() || Outputs.IsEmpty())
 		{

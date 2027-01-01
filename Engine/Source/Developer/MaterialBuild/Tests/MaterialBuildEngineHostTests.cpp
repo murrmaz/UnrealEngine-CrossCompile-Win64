@@ -46,9 +46,6 @@ TEST_CASE("MaterialBuild::EngineHost::RoutesUpdatesAndServices", "[MaterialBuild
 	CHECK_FALSE(NoHost.IsPlayingSessionInEditor());
 	CHECK_FALSE(NoHost.CanGetReachableMaterialParameters());
 	CHECK_FALSE(NoHost.IsUserModulePackage(Material->GetPackage()).IsSet());
-	CHECK_FALSE(NoHost.HasMaterialOutputExpression(*Material, EMaterialOutputExpression::SingleLayerWater));
-	CHECK_FALSE(NoHost.HasMaterialOutputExpression(*Material, EMaterialOutputExpression::ThinTranslucent));
-	CHECK_FALSE(NoHost.HasMaterialOutputExpression(*Material, EMaterialOutputExpression::AbsorptionMedium));
 	CHECK(NoHost.GetDefaultTexture() == nullptr);
 	NoHost.OnMaterialAggregateCycleCleared(*NewObject<UMaterialAggregate>(GetTransientPackage()), TEXT("Attribute"));
 
@@ -100,8 +97,6 @@ TEST_CASE("MaterialBuild::EngineHost::RoutesUpdatesAndServices", "[MaterialBuild
 
 	CHECK(GetEngineHost().IsPlayingSessionInEditor());
 	CHECK(GetEngineHost().IsUserModulePackage(Material->GetPackage()) == TOptional<bool>(false));
-	CHECK(GetEngineHost().HasMaterialOutputExpression(*Material, EMaterialOutputExpression::ThinTranslucent));
-	CHECK_FALSE(GetEngineHost().HasMaterialOutputExpression(*Material, EMaterialOutputExpression::AbsorptionMedium));
 	GetEngineHost().OnMaterialUsageFlagsChanged(*Material, 0);
 	CHECK(Recording.NumUsageChanges == 1);
 	GetEngineHost().PublishToRenderState(Owners);

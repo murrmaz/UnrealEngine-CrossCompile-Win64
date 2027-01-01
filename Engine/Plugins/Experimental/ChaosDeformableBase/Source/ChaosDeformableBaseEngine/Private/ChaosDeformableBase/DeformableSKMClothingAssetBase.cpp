@@ -7,10 +7,13 @@
 #include "UObject/FortniteMainBranchObjectVersion.h"
 
 #if WITH_EDITOR
+#include "ComponentReregisterContext.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkinnedAssetAsyncCompileUtils.h"
 #include "Rendering/SkeletalMeshModel.h"
 #include "Rendering/SkeletalMeshRenderData.h"
+#include "SkeletalMeshEngineData.h"
+#include "SkinnedMeshComponentScopes.h"
 #include "Utils/ClothingMeshUtils.h"
 #include "ClothingAsset.h"
 #include "Framework/Notifications/NotificationManager.h"
@@ -51,7 +54,7 @@ namespace UE::Chaos::Deformable::Private
 						for (int32 SectionIndex = 0; SectionIndex < LODModel.Sections.Num(); ++SectionIndex)
 						{
 							FSkelMeshSection& Section = LODModel.Sections[SectionIndex];
-							UClothingAssetBase* const SectionAsset = SkeletalMesh.GetClothingAsset(Section.ClothingData.AssetGuid);
+							UClothingAssetBase* const SectionAsset = SkeletalMesh.GetPartial<FSkeletalMeshEngineData>().GetClothingAsset(Section.ClothingData.AssetGuid);
 							if (SectionAsset == &ClothingAsset)
 							{
 								ClothingAssetUtils::FClothingAssetMeshBinding& Binding = ClothingLODBindings.AddDefaulted_GetRef();
@@ -1046,7 +1049,7 @@ bool UDeformableSKMClothingAssetBase::BindToSkeletalMesh(USkeletalMesh* Skeletal
 
 	// Set the asset index, used during rendering to pick the correct sim mesh buffer
 	int32 AssetIndex = INDEX_NONE;
-	verify(SkeletalMesh->GetMeshClothingAssets().Find(this, AssetIndex));
+	verify(SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetMeshClothingAssets().Find(this, AssetIndex));
 	SkelMeshSection.CorrespondClothAssetIndex = (int16)AssetIndex;
 
 	// Gather the valid asset models in bind order. This is the order the runtime recomposes the group's data in.

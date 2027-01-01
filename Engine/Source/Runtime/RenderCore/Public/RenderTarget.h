@@ -95,8 +95,9 @@ public:
 	* Reads the render target's displayed pixels into a preallocated color buffer.
 	* @param OutImageData - RGBA8 values will be stored in this buffer
 	* @param InFlags - Additional information about how to to read the surface data (cube face, slice index, etc.)
-	* @param InSrcRect - InSrcRect not specified means the whole rect
-	* @return True if the read succeeded.
+	* @param InSrcRect - Rect in texels of the selected mip; an unspecified rect uses GetSizeXY().
+	* @return True if the read succeeded; otherwise false with empty OutImageData when the rect
+	* does not fit the texture at read time, such as a minimized window back buffer.
 	*
 	* This will convert whatever the pixel format is to FColor
 	* Prefer using FImageUtils::GetRenderTargetImage rather than calling this directly.
@@ -113,8 +114,9 @@ public:
 	* Reads the render target's displayed pixels into a preallocated color buffer.
 	* @param OutImageBytes - RGBA8 values will be stored in this buffer.  Buffer must be preallocated with the correct size!
 	* @param InFlags - Additional information about how to to read the surface data (cube face, slice index, etc.)
-	* @param InSrcRect - InSrcRect not specified means the whole rect
-	* @return True if the read succeeded.
+	* @param InSrcRect - Rect in texels of the selected mip; an unspecified rect uses GetSizeXY().
+	* @return True if the read succeeded; otherwise false with unchanged OutImageBytes when the rect
+	* does not fit the texture at read time.
 	*
 	* Ptr variant of this API just does an extra memcpy; prefer the TArray variant.
 	* Prefer using FImageUtils::GetRenderTargetImage rather than calling this directly.
@@ -134,8 +136,9 @@ public:
 	 * Reads the render target's displayed pixels into the given color buffer.
 	 * @param OutImageData - RGBA16F values will be stored in this buffer
 	 * @param InFlags - Additional information about how to to read the surface data (cube face, slice index, etc.)
-	 * @param InSrcRect - InSrcRect not specified means the whole rect
-	 * @return True if the read succeeded.
+	 * @param InSrcRect - Rect in texels of the selected mip; an unspecified rect uses GetSizeXY().
+	 * @return True if the read succeeded; otherwise false with empty OutImageData when the rect
+	 * does not fit the texture at read time, such as a minimized window back buffer.
 	 *
 	 * The default value for InFlags specifies RCM_UNorm which will cause values to be scaled into [0,1] ; use RCM_MinMax to retrieve values without change.
 	 *
@@ -148,8 +151,9 @@ public:
 	 * Reads the render target's displayed pixels into the given color buffer.
 	 * @param OutImageData - Linear color array to store the value
 	 * @param InFlags - Additional information about how to to read the surface data (cube face, slice index, etc.)
-	 * @param InSrcRect - InSrcRect not specified means the whole rect
-	 * @return True if the read succeeded.
+	 * @param InSrcRect - Rect in texels of the selected mip; an unspecified rect uses GetSizeXY().
+	 * @return True if the read succeeded; otherwise false with empty OutImageData when the rect
+	 * does not fit the texture at read time, such as a minimized window back buffer.
 	 *
 	 * The default value for InFlags specifies RCM_UNorm which will cause values to be scaled into [0,1] ; use RCM_MinMax to retrieve values without change.
 	 *
@@ -162,8 +166,9 @@ public:
 	 * Reads the render target's displayed pixels into the given color buffer.
 	 * @param OutImageBytes - Linear color array will be stored in this buffer.  Buffer must be preallocated with the correct size!
 	 * @param InFlags - Additional information about how to to read the surface data (cube face, slice index, etc.)
-	 * @param InSrcRect - InSrcRect not specified means the whole rect
-	 * @return True if the read succeeded.
+	 * @param InSrcRect - Rect in texels of the selected mip; an unspecified rect uses GetSizeXY().
+	 * @return True if the read succeeded; otherwise false with unchanged OutImageBytes when the rect
+	 * does not fit the texture at read time.
 	 *
 	 * Ptr variant of this API just does an extra memcpy; prefer the TArray variant.
 	 * Prefer using FImageUtils::GetRenderTargetImage rather than calling this directly.

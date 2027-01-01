@@ -5,6 +5,7 @@
 
 #if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
 
+#include "Animation/ReferenceSkeletonModifier.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/World.h"
 #include "InstanceDataTypes.h"

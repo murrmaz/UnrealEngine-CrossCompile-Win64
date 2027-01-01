@@ -56,6 +56,7 @@
 #include "Param/ParamType.h"
 #include "RigVMModel/RigVMClient.h"
 #include "RigVMModel/RigVMController.h"
+#include "SkeletalMeshEngineData.h"
 #include "UncookedOnlyUtils.h"
 
 #include "UAFCoverageCommon.h"
@@ -366,7 +367,7 @@ TEST_CLASS(FUAFControlRigTests, "Animation.UAF.Coverage.ControlRig")
 
 		// Controls are read from a template rig built against a skeleton, so the node needs one
 		FUAFControlRigDesc Desc;
-		Desc.SetSkeleton(Mesh->GetSkeleton());
+		Desc.SetSkeleton(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton());
 		Desc.SetControlRigReference(FControlRigAssetStrongReference(TObjectPtr<UControlRigRuntimeAsset>(Asset.Get())));
 
 		const FInstancedPropertyBag* Bindings = GetInputBindings(Desc);
@@ -482,7 +483,7 @@ TEST_CLASS(FUAFControlRigTests, "Animation.UAF.Coverage.ControlRig")
 
 		USkeletalMesh* Mesh = LoadCubeMesh();
 		ASSERT_THAT(IsNotNull(Mesh, TEXT("SkeletalCube must load")));
-		TStrongObjectPtr<UAnimSequence> Sequence(MakeAnimatedSequence(Mesh->GetSkeleton(), TEXT("UAFCovCRClockDeltaTime")));
+		TStrongObjectPtr<UAnimSequence> Sequence(MakeAnimatedSequence(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), TEXT("UAFCovCRClockDeltaTime")));
 
 		UControlRigBlueprint* RigBlueprint = MakeLegacyRig(TEXT("CR_ClockDeltaTimeInASystem"));
 		ASSERT_THAT(IsNotNull(RigBlueprint, TEXT("Legacy Control Rig blueprint created")));
@@ -606,7 +607,7 @@ TEST_CLASS(FUAFControlRigTests, "Animation.UAF.Coverage.ControlRig")
 
 		USkeletalMesh* Mesh = LoadCubeMesh();
 		ASSERT_THAT(IsNotNull(Mesh, TEXT("SkeletalCube must load")));
-		TStrongObjectPtr<UAnimSequence> Sequence(MakeAnimatedSequence(Mesh->GetSkeleton(), TEXT("UAFCovCRPassThrough")));
+		TStrongObjectPtr<UAnimSequence> Sequence(MakeAnimatedSequence(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), TEXT("UAFCovCRPassThrough")));
 
 		const TInstancedStruct<FUAFAnimNodeDesc> Player = MakeSequencePlayer(Sequence.Get(), 0.4f);
 

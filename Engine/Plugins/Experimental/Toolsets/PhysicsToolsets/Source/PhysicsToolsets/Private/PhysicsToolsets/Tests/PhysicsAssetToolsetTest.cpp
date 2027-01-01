@@ -10,6 +10,7 @@
 #include "PhysicsEngine/PhysicsAsset.h"
 #include "PhysicsEngine/PhysicsConstraintTemplate.h"
 #include "PhysicsEngine/SkeletalBodySetup.h"
+#include "SkeletalMeshEngineData.h"
 #include "Subsystems/EditorAssetSubsystem.h"
 #include "ToolsetRegistry/Tests/TestAssetSandbox.h"
 #include "UObject/Package.h"
@@ -48,7 +49,7 @@ BEGIN_DEFINE_SPEC(FPhysicsAssetToolsetSpec, "AIAssistant.Toolsets.PhysicsToolset
 		// dirties it. Clear that before deleting the duplicate.
 		if (USkeletalMesh* Mesh = Cast<USkeletalMesh>(UEditorAssetLibrary::LoadAsset(TestMeshPath)))
 		{
-			if (USkeleton* Skeleton = Mesh->GetSkeleton())
+			if (USkeleton* Skeleton = Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())
 			{
 				if (UEditorAssetSubsystem* EditorAssetSubsystem =
 						GEditor->GetEditorSubsystem<UEditorAssetSubsystem>())

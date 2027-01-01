@@ -109,6 +109,7 @@
 #include "RigVMModel/Nodes/RigVMVariableNode.h"
 #include "Script/UAFAssetContextData.h"
 #include "Script/UAFRigVMComponent.h"
+#include "SkeletalMeshEngineData.h"
 #include "Subsystems/EditorActorSubsystem.h"
 #include "UAF/AbstractSkeleton/AbstractSkeletonLabelBinding.h"
 #include "UAF/AbstractSkeleton/AbstractSkeletonSetBinding.h"
@@ -978,7 +979,7 @@ TEST_CLASS(FUAFNotifyHandlerPipelineTests, "Animation.UAF.NotifyHandler.Pipeline
 		{
 			return Result;
 		}
-		USkeleton* Skeleton = SkeletalMesh->GetSkeleton();
+		USkeleton* Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 		UAnimSequence* FalseSeq = CreateTransientAnimSequence(Skeleton, /*Duration=*/ 1.0f, /*Fps=*/ 30);
 		UAnimSequence* TrueSeq  = CreateTransientAnimSequence(Skeleton, /*Duration=*/ 1.0f, /*Fps=*/ 30);
 		if (FalseSeq == nullptr || TrueSeq == nullptr)
@@ -1102,7 +1103,7 @@ TEST_CLASS(FUAFNotifyHandlerPipelineTests, "Animation.UAF.NotifyHandler.Pipeline
 		{
 			return Result;
 		}
-		USkeleton* Skeleton = SkeletalMesh->GetSkeleton();
+		USkeleton* Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 		UAnimSequence* FalseSeq = CreateTransientAnimSequence(Skeleton, /*Duration=*/ 1.0f, /*Fps=*/ 30);
 		UAnimSequence* TrueSeq  = CreateTransientAnimSequence(Skeleton, /*Duration=*/ 1.0f, /*Fps=*/ 30);
 		if (FalseSeq == nullptr || TrueSeq == nullptr)
@@ -1231,7 +1232,7 @@ TEST_CLASS(FUAFNotifyHandlerPipelineTests, "Animation.UAF.NotifyHandler.Pipeline
 
 				USkeletalMesh* SkeletalMesh = LoadEngineSkeletalCube();
 				ASSERT_THAT(IsNotNull(SkeletalMesh));
-				USkeleton* Skeleton = SkeletalMesh->GetSkeleton();
+				USkeleton* Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 				ASSERT_THAT(IsNotNull(Skeleton));
 
 				UAnimSequence* FalseSeq = CreateTransientAnimSequence(Skeleton, 1.0f, 30);
@@ -1331,7 +1332,7 @@ TEST_CLASS(FUAFNotifyHandlerPipelineTests, "Animation.UAF.NotifyHandler.Pipeline
 
 				USkeletalMesh* SkeletalMesh = LoadEngineSkeletalCube();
 				ASSERT_THAT(IsNotNull(SkeletalMesh));
-				USkeleton* Skeleton = SkeletalMesh->GetSkeleton();
+				USkeleton* Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 				ASSERT_THAT(IsNotNull(Skeleton));
 
 				UAnimSequence* FalseSeq = CreateTransientAnimSequence(Skeleton, 1.0f, 30);
@@ -1429,7 +1430,7 @@ TEST_CLASS(FUAFNotifyHandlerPipelineTests, "Animation.UAF.NotifyHandler.Pipeline
 
 				USkeletalMesh* SkeletalMesh = LoadEngineSkeletalCube();
 				ASSERT_THAT(IsNotNull(SkeletalMesh));
-				USkeleton* Skeleton = SkeletalMesh->GetSkeleton();
+				USkeleton* Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 				ASSERT_THAT(IsNotNull(Skeleton));
 
 				UAnimSequence* FalseSeq = CreateTransientAnimSequence(Skeleton, 1.0f, 30);
@@ -1503,7 +1504,7 @@ TEST_CLASS(FUAFNotifyHandlerPipelineTests, "Animation.UAF.NotifyHandler.Pipeline
 
 				USkeletalMesh* SkeletalMesh = LoadEngineSkeletalCube();
 				ASSERT_THAT(IsNotNull(SkeletalMesh));
-				USkeleton* Skeleton = SkeletalMesh->GetSkeleton();
+				USkeleton* Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 				ASSERT_THAT(IsNotNull(Skeleton));
 				UAnimSequence* Sequence = CreateTransientAnimSequence(Skeleton, /*Duration=*/ 1.0f, /*Fps=*/ 30);
 				ASSERT_THAT(IsNotNull(Sequence));
@@ -1678,7 +1679,7 @@ TEST_CLASS(FUAFNotifyHandlerPipelineTests, "Animation.UAF.NotifyHandler.Pipeline
 
 				USkeletalMesh* SkeletalMesh = LoadEngineSkeletalCube();
 				ASSERT_THAT(IsNotNull(SkeletalMesh));
-				USkeleton* Skeleton = SkeletalMesh->GetSkeleton();
+				USkeleton* Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 				ASSERT_THAT(IsNotNull(Skeleton));
 				UAnimSequence* Sequence = CreateTransientAnimSequence(Skeleton, /*Duration=*/ 1.0f, /*Fps=*/ 30);
 				ASSERT_THAT(IsNotNull(Sequence));
@@ -1779,7 +1780,7 @@ TEST_CLASS(FUAFNotifyHandlerPipelineTests, "Animation.UAF.NotifyHandler.Pipeline
 
 				USkeletalMesh* SkeletalMesh = LoadEngineSkeletalCube();
 				ASSERT_THAT(IsNotNull(SkeletalMesh));
-				USkeleton* Skeleton = SkeletalMesh->GetSkeleton();
+				USkeleton* Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 				ASSERT_THAT(IsNotNull(Skeleton));
 
 				UAbstractSkeletonLabelCollection* LabelCollection = LoadObject<UAbstractSkeletonLabelCollection>(
@@ -1917,7 +1918,7 @@ TEST_CLASS(FUAFNotifyHandlerPipelineTests, "Animation.UAF.NotifyHandler.Pipeline
 
 				USkeletalMesh* SkeletalMesh = LoadEngineSkeletalCube();
 				ASSERT_THAT(IsNotNull(SkeletalMesh));
-				USkeleton* Skeleton = SkeletalMesh->GetSkeleton();
+				USkeleton* Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 				ASSERT_THAT(IsNotNull(Skeleton));
 
 				UAbstractSkeletonLabelCollection* LabelCollection = LoadObject<UAbstractSkeletonLabelCollection>(
@@ -2047,7 +2048,7 @@ TEST_CLASS(FUAFNotifyHandlerPipelineTests, "Animation.UAF.NotifyHandler.Pipeline
 
 				USkeletalMesh* SkeletalMesh = LoadEngineSkeletalCube();
 				ASSERT_THAT(IsNotNull(SkeletalMesh));
-				USkeleton* Skeleton = SkeletalMesh->GetSkeleton();
+				USkeleton* Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 				ASSERT_THAT(IsNotNull(Skeleton));
 
 				UAbstractSkeletonLabelCollection* LabelCollection = LoadObject<UAbstractSkeletonLabelCollection>(
@@ -2193,7 +2194,7 @@ TEST_CLASS(FUAFNotifyHandlerPipelineTests, "Animation.UAF.NotifyHandler.Pipeline
 
 				USkeletalMesh* SkeletalMesh = LoadEngineSkeletalCube();
 				ASSERT_THAT(IsNotNull(SkeletalMesh));
-				USkeleton* Skeleton = SkeletalMesh->GetSkeleton();
+				USkeleton* Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 				ASSERT_THAT(IsNotNull(Skeleton));
 
 				UAbstractSkeletonLabelCollection* LabelCollection = LoadObject<UAbstractSkeletonLabelCollection>(
@@ -2345,7 +2346,7 @@ TEST_CLASS(FUAFNotifyHandlerPipelineTests, "Animation.UAF.NotifyHandler.Pipeline
 
 				USkeletalMesh* SkeletalMesh = LoadEngineSkeletalCube();
 				ASSERT_THAT(IsNotNull(SkeletalMesh));
-				USkeleton* Skeleton = SkeletalMesh->GetSkeleton();
+				USkeleton* Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 				ASSERT_THAT(IsNotNull(Skeleton));
 
 				UAbstractSkeletonLabelCollection* LabelCollection = LoadObject<UAbstractSkeletonLabelCollection>(
@@ -2516,7 +2517,7 @@ TEST_CLASS(FUAFNotifyHandlerPipelineTests, "Animation.UAF.NotifyHandler.Pipeline
 
 				USkeletalMesh* SkeletalMesh = LoadEngineSkeletalCube();
 				ASSERT_THAT(IsNotNull(SkeletalMesh));
-				USkeleton* Skeleton = SkeletalMesh->GetSkeleton();
+				USkeleton* Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 				ASSERT_THAT(IsNotNull(Skeleton));
 				UAnimSequence* Sequence = CreateTransientAnimSequence(Skeleton, /*Duration=*/ 1.0f, /*Fps=*/ 30);
 				ASSERT_THAT(IsNotNull(Sequence));
@@ -2785,7 +2786,7 @@ TEST_CLASS(FUAFNotifyHandlerPipelineTests, "Animation.UAF.NotifyHandler.Pipeline
 
 				USkeletalMesh* SkeletalMesh = LoadEngineSkeletalCube();
 				ASSERT_THAT(IsNotNull(SkeletalMesh));
-				USkeleton* Skeleton = SkeletalMesh->GetSkeleton();
+				USkeleton* Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 				UAnimSequence* Sequence = CreateTransientAnimSequence(Skeleton, /*Duration=*/ 1.0f, /*Fps=*/ 30);
 				ASSERT_THAT(IsNotNull(Sequence));
 
@@ -2949,7 +2950,7 @@ TEST_CLASS(FUAFNotifyHandlerPipelineTests, "Animation.UAF.NotifyHandler.Pipeline
 
 				USkeletalMesh* SkeletalMesh = LoadEngineSkeletalCube();
 				ASSERT_THAT(IsNotNull(SkeletalMesh));
-				USkeleton* Skeleton = SkeletalMesh->GetSkeleton();
+				USkeleton* Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 				UAnimSequence* Sequence = CreateTransientAnimSequence(Skeleton, /*Duration=*/ 1.0f, /*Fps=*/ 30);
 				ASSERT_THAT(IsNotNull(Sequence));
 
@@ -3111,7 +3112,7 @@ TEST_CLASS(FUAFNotifyHandlerPipelineTests, "Animation.UAF.NotifyHandler.Pipeline
 
 				USkeletalMesh* SkeletalMesh = LoadEngineSkeletalCube();
 				ASSERT_THAT(IsNotNull(SkeletalMesh));
-				USkeleton* Skeleton = SkeletalMesh->GetSkeleton();
+				USkeleton* Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 				UAnimSequence* Sequence = CreateTransientAnimSequence(Skeleton, /*Duration=*/ 1.0f, /*Fps=*/ 30);
 				ASSERT_THAT(IsNotNull(Sequence));
 
@@ -3253,7 +3254,7 @@ TEST_CLASS(FUAFNotifyHandlerPipelineTests, "Animation.UAF.NotifyHandler.Pipeline
 
 				USkeletalMesh* SkeletalMesh = LoadEngineSkeletalCube();
 				ASSERT_THAT(IsNotNull(SkeletalMesh));
-				USkeleton* Skeleton = SkeletalMesh->GetSkeleton();
+				USkeleton* Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 				UAnimSequence* Sequence = CreateTransientAnimSequence(Skeleton, /*Duration=*/ 1.0f, /*Fps=*/ 30);
 				ASSERT_THAT(IsNotNull(Sequence));
 
@@ -3585,7 +3586,7 @@ TEST_CLASS(FUAFNotifyHandlerPipelineTests, "Animation.UAF.NotifyHandler.Pipeline
 
 				USkeletalMesh* SkeletalMesh = LoadEngineSkeletalCube();
 				ASSERT_THAT(IsNotNull(SkeletalMesh));
-				USkeleton* Skeleton = SkeletalMesh->GetSkeleton();
+				USkeleton* Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 				UAnimSequence* Sequence = CreateTransientAnimSequence(Skeleton, /*Duration=*/ 1.0f, /*Fps=*/ 30);
 				ASSERT_THAT(IsNotNull(Sequence));
 
@@ -3721,7 +3722,7 @@ TEST_CLASS(FUAFNotifyHandlerPipelineTests, "Animation.UAF.NotifyHandler.Pipeline
 
 				USkeletalMesh* SkeletalMesh = LoadEngineSkeletalCube();
 				ASSERT_THAT(IsNotNull(SkeletalMesh));
-				USkeleton* Skeleton = SkeletalMesh->GetSkeleton();
+				USkeleton* Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 				UAnimSequence* Sequence = CreateTransientAnimSequence(Skeleton, /*Duration=*/ 1.0f, /*Fps=*/ 30);
 				ASSERT_THAT(IsNotNull(Sequence));
 
@@ -3877,7 +3878,7 @@ TEST_CLASS(FUAFNotifyHandlerPipelineTests, "Animation.UAF.NotifyHandler.Pipeline
 
 				USkeletalMesh* SkeletalMesh = LoadEngineSkeletalCube();
 				ASSERT_THAT(IsNotNull(SkeletalMesh));
-				USkeleton* Skeleton = SkeletalMesh->GetSkeleton();
+				USkeleton* Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 				UAnimSequence* Sequence = CreateTransientAnimSequence(Skeleton, /*Duration=*/ 1.0f, /*Fps=*/ 30);
 				ASSERT_THAT(IsNotNull(Sequence));
 
@@ -4019,7 +4020,7 @@ TEST_CLASS(FUAFNotifyHandlerPipelineTests, "Animation.UAF.NotifyHandler.Pipeline
 
 				USkeletalMesh* SkeletalMesh = LoadEngineSkeletalCube();
 				ASSERT_THAT(IsNotNull(SkeletalMesh));
-				USkeleton* Skeleton = SkeletalMesh->GetSkeleton();
+				USkeleton* Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 				UAnimSequence* FalseSeq = CreateTransientAnimSequence(Skeleton, /*Duration=*/ 1.0f, /*Fps=*/ 30);
 				UAnimSequence* TrueSeq  = CreateTransientAnimSequence(Skeleton, /*Duration=*/ 1.0f, /*Fps=*/ 30);
 				ASSERT_THAT(IsNotNull(FalseSeq));
@@ -4128,7 +4129,7 @@ TEST_CLASS(FUAFNotifyHandlerPipelineTests, "Animation.UAF.NotifyHandler.Pipeline
 
 				USkeletalMesh* SkeletalMesh = LoadEngineSkeletalCube();
 				ASSERT_THAT(IsNotNull(SkeletalMesh));
-				USkeleton* Skeleton = SkeletalMesh->GetSkeleton();
+				USkeleton* Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 				UAnimSequence* FalseSeq = CreateTransientAnimSequence(Skeleton, /*Duration=*/ 1.0f, /*Fps=*/ 30);
 				UAnimSequence* TrueSeq  = CreateTransientAnimSequence(Skeleton, /*Duration=*/ 1.0f, /*Fps=*/ 30);
 				ASSERT_THAT(IsNotNull(FalseSeq));
@@ -4237,7 +4238,7 @@ TEST_CLASS(FUAFNotifyHandlerPipelineTests, "Animation.UAF.NotifyHandler.Pipeline
 				// SHORT looping sequence so the notify fires every 0.1s tick.
 				USkeletalMesh* SkeletalMesh = LoadEngineSkeletalCube();
 				ASSERT_THAT(IsNotNull(SkeletalMesh));
-				USkeleton* Skeleton = SkeletalMesh->GetSkeleton();
+				USkeleton* Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 				UAnimSequence* Sequence = CreateTransientAnimSequence(Skeleton, /*Duration=*/ 0.1f, /*Fps=*/ 30);
 				ASSERT_THAT(IsNotNull(Sequence));
 
@@ -4590,7 +4591,7 @@ TEST_CLASS(FUAFImmediateNotifyTests, "Animation.UAF.NotifyHandler.Immediate")
 
 				USkeletalMesh* SkeletalMesh = LoadEngineSkeletalCube();
 				ASSERT_THAT(IsNotNull(SkeletalMesh));
-				UAnimSequence* Sequence = CreateTransientAnimSequence(SkeletalMesh->GetSkeleton(), /*Duration=*/ 2.0f, /*Fps=*/ 30);
+				UAnimSequence* Sequence = CreateTransientAnimSequence(SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), /*Duration=*/ 2.0f, /*Fps=*/ 30);
 				ASSERT_THAT(IsNotNull(Sequence));
 
 				UUAFSharedVariables* SV = CastChecked<UUAFSharedVariables>(
@@ -4649,7 +4650,7 @@ TEST_CLASS(FUAFImmediateNotifyTests, "Animation.UAF.NotifyHandler.Immediate")
 
 				USkeletalMesh* SkeletalMesh = LoadEngineSkeletalCube();
 				ASSERT_THAT(IsNotNull(SkeletalMesh));
-				UAnimSequence* Sequence = CreateTransientAnimSequence(SkeletalMesh->GetSkeleton(), /*Duration=*/ 2.0f, /*Fps=*/ 30);
+				UAnimSequence* Sequence = CreateTransientAnimSequence(SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), /*Duration=*/ 2.0f, /*Fps=*/ 30);
 				ASSERT_THAT(IsNotNull(Sequence));
 
 				UUAFSharedVariables* SV = CastChecked<UUAFSharedVariables>(
@@ -4688,7 +4689,7 @@ TEST_CLASS(FUAFImmediateNotifyTests, "Animation.UAF.NotifyHandler.Immediate")
 
 				USkeletalMesh* SkeletalMesh = LoadEngineSkeletalCube();
 				ASSERT_THAT(IsNotNull(SkeletalMesh));
-				UAnimSequence* Sequence = CreateTransientAnimSequence(SkeletalMesh->GetSkeleton(), /*Duration=*/ 2.0f, /*Fps=*/ 30);
+				UAnimSequence* Sequence = CreateTransientAnimSequence(SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), /*Duration=*/ 2.0f, /*Fps=*/ 30);
 				ASSERT_THAT(IsNotNull(Sequence));
 
 				UUAFSharedVariables* SV = CastChecked<UUAFSharedVariables>(
@@ -4754,7 +4755,7 @@ TEST_CLASS(FUAFImmediateNotifyTests, "Animation.UAF.NotifyHandler.Immediate")
 				// The modifier of the tree at child index I has the tag I + 1.
 				auto MakeTree = [SkeletalMesh](int32 ModifierTag) -> UE::UAF::FUAFAnimNodeDescEx
 				{
-					UAnimSequence* Sequence = CreateTransientAnimSequence(SkeletalMesh->GetSkeleton(), /*Duration=*/ 2.0f, /*Fps=*/ 30);
+					UAnimSequence* Sequence = CreateTransientAnimSequence(SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), /*Duration=*/ 2.0f, /*Fps=*/ 30);
 					UUAFTestSpawnModifierNotifyState* NotifyState = NewObject<UUAFTestSpawnModifierNotifyState>(Sequence);
 					NotifyState->SiteTag = GetUAFTestInjectionSiteTag();
 					NotifyState->ModifierTag = ModifierTag;
@@ -4845,7 +4846,7 @@ TEST_CLASS(FUAFImmediateNotifyTests, "Animation.UAF.NotifyHandler.Immediate")
 	{
 		using namespace UE::UAF::Tests::NotifyHandler::Pipeline;
 
-		UAnimSequence* Sequence = CreateTransientAnimSequence(InSkeletalMesh->GetSkeleton(), /*Duration=*/ 2.0f, /*Fps=*/ 30);
+		UAnimSequence* Sequence = CreateTransientAnimSequence(InSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), /*Duration=*/ 2.0f, /*Fps=*/ 30);
 		if (Sequence == nullptr)
 		{
 			return nullptr;
@@ -5209,7 +5210,7 @@ TEST_CLASS(FUAFImmediateNotifyTests, "Animation.UAF.NotifyHandler.Immediate")
 
 				USkeletalMesh* SkeletalMesh = LoadEngineSkeletalCube();
 				ASSERT_THAT(IsNotNull(SkeletalMesh));
-				UAnimSequence* Sequence = CreateTransientAnimSequence(SkeletalMesh->GetSkeleton(), /*Duration=*/ 2.0f, /*Fps=*/ 30);
+				UAnimSequence* Sequence = CreateTransientAnimSequence(SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), /*Duration=*/ 2.0f, /*Fps=*/ 30);
 				ASSERT_THAT(IsNotNull(Sequence));
 				Sequence->bEnableRootMotion = true;
 
@@ -5278,7 +5279,8 @@ TEST_CLASS(FUAFImmediateNotifyTests, "Animation.UAF.NotifyHandler.Immediate")
 
 				// Root travels from time zero, so by the last fulfillment (source time 1.0) 100 units of pre-request travel exist to leak.
 				const FVector RootVelocity(100.0, 0.0, 0.0);
-				UAnimSequence* Sequence = CreateTransientRootMotionAnimSequence(SkeletalMesh->GetSkeleton(), /*Duration=*/ 2.0f, /*Fps=*/ 30, RootVelocity);
+				FSkeletalMeshEngineData& EngineData = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
+				UAnimSequence* Sequence = CreateTransientRootMotionAnimSequence(EngineData.GetSkeleton(), /*Duration=*/ 2.0f, /*Fps=*/ 30, RootVelocity);
 				ASSERT_THAT(IsNotNull(Sequence));
 
 				UUAFSharedVariables* SV = CastChecked<UUAFSharedVariables>(
@@ -5324,7 +5326,7 @@ TEST_CLASS(FUAFImmediateNotifyTests, "Animation.UAF.NotifyHandler.Immediate")
 				// Raw anim-space sampling would instead leak the full 150 units of travel from time zero for a root-adjacent bone.
 				const TOptional<FAbstractSkeleton_LabelBinding> Bound = LabelBinding->FindBinding(BoneBinding.LabelReference);
 				ASSERT_THAT(IsTrue(Bound.IsSet()));
-				const FReferenceSkeleton& RefSkeleton = SkeletalMesh->GetSkeleton()->GetReferenceSkeleton();
+				const FReferenceSkeleton& RefSkeleton = EngineData.GetSkeleton()->GetReferenceSkeleton();
 				const int32 LabeledBoneIndex = RefSkeleton.FindBoneIndex(Bound->AttributeName);
 				ASSERT_THAT(IsTrue(LabeledBoneIndex != INDEX_NONE));
 				FTransform ExpectedBone = RefSkeleton.GetRefBonePose()[LabeledBoneIndex];
@@ -5354,7 +5356,7 @@ TEST_CLASS(FUAFImmediateNotifyTests, "Animation.UAF.NotifyHandler.Immediate")
 
 				USkeletalMesh* SkeletalMesh = LoadEngineSkeletalCube();
 				ASSERT_THAT(IsNotNull(SkeletalMesh));
-				UAnimSequence* Sequence = CreateTransientAnimSequence(SkeletalMesh->GetSkeleton(), /*Duration=*/ 2.0f, /*Fps=*/ 30);
+				UAnimSequence* Sequence = CreateTransientAnimSequence(SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), /*Duration=*/ 2.0f, /*Fps=*/ 30);
 				ASSERT_THAT(IsNotNull(Sequence));
 
 				UUAFSharedVariables* SV = CastChecked<UUAFSharedVariables>(
@@ -5407,7 +5409,8 @@ TEST_CLASS(FUAFImmediateNotifyTests, "Animation.UAF.NotifyHandler.Immediate")
 
 				USkeletalMesh* SkeletalMesh = LoadEngineSkeletalCube();
 				ASSERT_THAT(IsNotNull(SkeletalMesh));
-				UAnimSequence* Sequence = CreateTransientAnimSequence(SkeletalMesh->GetSkeleton(), /*Duration=*/ 2.0f, /*Fps=*/ 30);
+				FSkeletalMeshEngineData& EngineData = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
+				UAnimSequence* Sequence = CreateTransientAnimSequence(EngineData.GetSkeleton(), /*Duration=*/ 2.0f, /*Fps=*/ 30);
 				ASSERT_THAT(IsNotNull(Sequence));
 
 				UUAFSharedVariables* SV = CastChecked<UUAFSharedVariables>(
@@ -5420,9 +5423,9 @@ TEST_CLASS(FUAFImmediateNotifyTests, "Animation.UAF.NotifyHandler.Immediate")
 				// A mirror table for the cube: every bone mirrors onto itself across X
 				UMirrorDataTable* MirrorDataTable = NewObject<UMirrorDataTable>(GetTransientPackage(), NAME_None, RF_Transient);
 				MirrorDataTable->RowStruct = FMirrorTableRow::StaticStruct();
-				MirrorDataTable->Skeleton = SkeletalMesh->GetSkeleton();
+				MirrorDataTable->Skeleton = EngineData.GetSkeleton();
 				MirrorDataTable->MirrorAxis = EAxis::X;
-				const FReferenceSkeleton& RefSkeleton = SkeletalMesh->GetSkeleton()->GetReferenceSkeleton();
+				const FReferenceSkeleton& RefSkeleton = EngineData.GetSkeleton()->GetReferenceSkeleton();
 				for (int32 BoneIndex = 0; BoneIndex < RefSkeleton.GetNum(); ++BoneIndex)
 				{
 					FMirrorTableRow Row;
@@ -5499,7 +5502,7 @@ TEST_CLASS(FUAFImmediateNotifyTests, "Animation.UAF.NotifyHandler.Immediate")
 
 				USkeletalMesh* SkeletalMesh = LoadEngineSkeletalCube();
 				ASSERT_THAT(IsNotNull(SkeletalMesh));
-				UAnimSequence* Sequence = CreateTransientAnimSequence(SkeletalMesh->GetSkeleton(), /*Duration=*/ 2.0f, /*Fps=*/ 30);
+				UAnimSequence* Sequence = CreateTransientAnimSequence(SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), /*Duration=*/ 2.0f, /*Fps=*/ 30);
 				ASSERT_THAT(IsNotNull(Sequence));
 
 				UUAFSharedVariables* SV = CastChecked<UUAFSharedVariables>(
@@ -5570,7 +5573,7 @@ TEST_CLASS(FUAFImmediateNotifyTests, "Animation.UAF.NotifyHandler.Immediate")
 
 				USkeletalMesh* SkeletalMesh = LoadEngineSkeletalCube();
 				ASSERT_THAT(IsNotNull(SkeletalMesh));
-				UAnimSequence* Sequence = CreateTransientAnimSequence(SkeletalMesh->GetSkeleton(), /*Duration=*/ 2.0f, /*Fps=*/ 30);
+				UAnimSequence* Sequence = CreateTransientAnimSequence(SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), /*Duration=*/ 2.0f, /*Fps=*/ 30);
 				ASSERT_THAT(IsNotNull(Sequence));
 
 				UUAFSharedVariables* SV = CastChecked<UUAFSharedVariables>(
@@ -6547,7 +6550,7 @@ TEST_CLASS(FUAFNotifyInjectionSiteScopeTests, "Animation.UAF.NotifyHandler.Injec
 
 				USkeletalMesh* SkeletalMesh = LoadEngineSkeletalCube();
 				ASSERT_THAT(IsNotNull(SkeletalMesh));
-				UAnimSequence* Sequence = CreateTransientAnimSequence(SkeletalMesh->GetSkeleton(), /*Duration=*/ 2.0f, /*Fps=*/ 30);
+				UAnimSequence* Sequence = CreateTransientAnimSequence(SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), /*Duration=*/ 2.0f, /*Fps=*/ 30);
 				ASSERT_THAT(IsNotNull(Sequence));
 
 				// Tagged, so that no implicit site wraps the player and the authored site is the nearest one.
@@ -6739,7 +6742,7 @@ TEST_CLASS(FUAFImplicitInjectionSiteTests, "Animation.UAF.NotifyHandler.Implicit
 	{
 		using namespace UE::UAF::Tests::NotifyHandler::Pipeline;
 
-		UAnimSequence* Sequence = CreateTransientAnimSequence(InSkeletalMesh->GetSkeleton(), /*Duration=*/ 2.0f, /*Fps=*/ 30);
+		UAnimSequence* Sequence = CreateTransientAnimSequence(InSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), /*Duration=*/ 2.0f, /*Fps=*/ 30);
 		for (const FGameplayTag& SiteTag : InSpawnSiteTags)
 		{
 			UUAFTestSpawnModifierNotifyState* NotifyState = NewObject<UUAFTestSpawnModifierNotifyState>(Sequence);
@@ -6799,7 +6802,7 @@ TEST_CLASS(FUAFImplicitInjectionSiteTests, "Animation.UAF.NotifyHandler.Implicit
 	static UAnimComposite* MakeComposite(USkeletalMesh* InSkeletalMesh, UAnimSequenceBase* Segment)
 	{
 		UAnimComposite* Composite = NewObject<UAnimComposite>(GetTransientPackage(), NAME_None, RF_Transient);
-		Composite->SetSkeleton(InSkeletalMesh->GetSkeleton());
+		Composite->SetSkeleton(InSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton());
 		IAnimationDataController& Controller = Composite->GetController();
 		Controller.OpenBracket(NSLOCTEXT("UAFImplicitSiteTest", "Composite", "Setup composite"), false);
 		Controller.InitializeModel();
@@ -7222,8 +7225,9 @@ TEST_CLASS(FUAFImplicitInjectionSiteTests, "Animation.UAF.NotifyHandler.Implicit
 				UAnimSequence* Sequence = MakeSequence(SkeletalMesh, { FGameplayTag() });
 
 				// Both samples play the sequence, so any sample point plays it
+				FSkeletalMeshEngineData& EngineData = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
 				UBlendSpace1D* BlendSpace = NewObject<UBlendSpace1D>(GetTransientPackage(), NAME_None, RF_Transient);
-				BlendSpace->SetSkeleton(SkeletalMesh->GetSkeleton());
+				BlendSpace->SetSkeleton(EngineData.GetSkeleton());
 				UBlendSpaceController* Controller = UBlendSpaceScriptingLibrary::GetController(BlendSpace);
 				Controller->AddAnimationSample(Sequence, FVector(0.0, 0.0, 0.0), false);
 				Controller->AddAnimationSample(Sequence, FVector(100.0, 0.0, 0.0), false);
@@ -7269,7 +7273,7 @@ TEST_CLASS(FUAFImplicitInjectionSiteTests, "Animation.UAF.NotifyHandler.Implicit
 				// A sample with no site: the mirror stays over the sample. Each is Mirror > PlayRate > Player.
 				UAnimSequence* PlainSequence = MakeSequence(SkeletalMesh, {});
 				UBlendSpace1D* PlainBlendSpace = NewObject<UBlendSpace1D>(GetTransientPackage(), NAME_None, RF_Transient);
-				PlainBlendSpace->SetSkeleton(SkeletalMesh->GetSkeleton());
+				PlainBlendSpace->SetSkeleton(EngineData.GetSkeleton());
 				UBlendSpaceController* PlainController = UBlendSpaceScriptingLibrary::GetController(PlainBlendSpace);
 				PlainController->AddAnimationSample(PlainSequence, FVector(0.0, 0.0, 0.0), false);
 				PlainController->AddAnimationSample(PlainSequence, FVector(100.0, 0.0, 0.0), false);
@@ -7317,7 +7321,7 @@ TEST_CLASS(FUAFImplicitInjectionSiteTests, "Animation.UAF.NotifyHandler.Implicit
 				UAnimSequence* Sequence = MakeSequence(SkeletalMesh, { FGameplayTag() });
 
 				UBlendSpace1D* BlendSpace = NewObject<UBlendSpace1D>(GetTransientPackage(), NAME_None, RF_Transient);
-				BlendSpace->SetSkeleton(SkeletalMesh->GetSkeleton());
+				BlendSpace->SetSkeleton(SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton());
 				UBlendSpaceController* Controller = UBlendSpaceScriptingLibrary::GetController(BlendSpace);
 				Controller->AddAnimationSample(Sequence, FVector(0.0, 0.0, 0.0), false);
 				Controller->AddAnimationSample(Sequence, FVector(100.0, 0.0, 0.0), false);

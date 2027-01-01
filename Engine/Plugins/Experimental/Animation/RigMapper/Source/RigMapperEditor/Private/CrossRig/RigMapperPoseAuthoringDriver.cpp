@@ -19,6 +19,7 @@
 #include "CrossRig/RigMapperPoseCapture.h"
 #include "CrossRig/RigMapperRigDescriptorBuilder.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "RigMapperAssetAccess.h"
 #include "Rigs/RigHierarchy.h"
 #include "Rigs/RigHierarchyElements.h"
@@ -504,11 +505,12 @@ bool FRigMapperPoseAuthoringDriver::Initialize(FAdvancedPreviewScene& InScene,
 	check(IsInGameThread());
 	// The settings can come from a script or a session file, so each asset is loaded only if the user can see it.
 	USkeletalMesh* Mesh = UE::RigMapper::AssetAccess::LoadVisibleAsset<USkeletalMesh>(InSettings.Mesh);
-	if (!Mesh || !Mesh->GetSkeleton() || Mesh->GetRefSkeleton().GetNum() == 0)
+	if (!Mesh || !Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() || Mesh->GetRefSkeleton().GetNum() == 0)
 	{
 		OutError = TEXT("Choose a skeletal mesh with a skeleton and at least one bone.");
 		return false;
 	}
+	FSkeletalMeshEngineData& EngineData = Mesh->GetPartial<FSkeletalMeshEngineData>();
 	if (!FMath::IsFinite(InSettings.TimeSeconds))
 	{
 		OutError = TEXT("Animation sample time must be finite.");
@@ -519,7 +521,7 @@ bool FRigMapperPoseAuthoringDriver::Initialize(FAdvancedPreviewScene& InScene,
 	{
 		DeformationPoseAsset = UE::RigMapper::AssetAccess::LoadVisibleAsset<UPoseAsset>(InSettings.PoseAsset);
 		if (!DeformationPoseAsset || !DeformationPoseAsset->GetSkeleton()
-			|| !Mesh->GetSkeleton()->IsCompatibleForEditor(DeformationPoseAsset->GetSkeleton()))
+			|| !EngineData.GetSkeleton()->IsCompatibleForEditor(DeformationPoseAsset->GetSkeleton()))
 		{
 			OutError = TEXT("Choose a deformation PoseAsset compatible with the mesh skeleton.");
 			return false;
@@ -586,7 +588,7 @@ bool FRigMapperPoseAuthoringDriver::Initialize(FAdvancedPreviewScene& InScene,
 	}
 	else if (InSettings.Provider != ERigMapperAuthoringProvider::AnimationFrame)
 	{
-		RigAsset = FControlRigAssetStrongReference(Mesh->GetDefaultAnimatingRig().LoadSynchronous());
+		RigAsset = FControlRigAssetStrongReference(EngineData.GetDefaultAnimatingRig().LoadSynchronous());
 	}
 
 	if (InSettings.Provider == ERigMapperAuthoringProvider::ControlCurves)
@@ -673,7 +675,7 @@ bool FRigMapperPoseAuthoringDriver::Initialize(FAdvancedPreviewScene& InScene,
 	{
 		NewState.Animation = UE::RigMapper::AssetAccess::LoadVisibleAsset<UAnimSequence>(InSettings.Animation);
 		if (!NewState.Animation || !NewState.Animation->GetSkeleton()
-			|| !Mesh->GetSkeleton()->IsCompatibleForEditor(NewState.Animation->GetSkeleton()))
+			|| !EngineData.GetSkeleton()->IsCompatibleForEditor(NewState.Animation->GetSkeleton()))
 		{
 			OutError = TEXT("Choose an Animation Sequence compatible with the selected mesh skeleton.");
 			return false;

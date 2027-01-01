@@ -41,6 +41,7 @@
 #include "UAFGraphFactoryAsset_Chooser.h"
 #include "UAF/AnimNodeCore/UAFMemoryArchive.h"
 #include "Serialization/CustomVersion.h"
+#include "SkeletalMeshEngineData.h"
 #include "StructUtils/InstancedStruct.h"
 #include "UAF/AnimNodeCore/UAFAnimNodeFactory.h"
 #include "UAF/AnimNodes/UAFBlendSpacePlayerNode.h"
@@ -689,8 +690,9 @@ TEST_CLASS(FUAFChooserTests, "Animation.UAF.Coverage.Chooser")
 	{
 		USkeletalMesh* Mesh = LoadCube();
 		ASSERT_THAT(IsNotNull(Mesh));
-		UAnimSequence* Low = MakeMarkerSequence(Mesh->GetSkeleton(), 1.0f, 1.0f, true);
-		UAnimSequence* High = MakeMarkerSequence(Mesh->GetSkeleton(), 1.0f, 2.0f, true);
+		FSkeletalMeshEngineData& EngineData = Mesh->GetPartial<FSkeletalMeshEngineData>();
+		UAnimSequence* Low = MakeMarkerSequence(EngineData.GetSkeleton(), 1.0f, 1.0f, true);
+		UAnimSequence* High = MakeMarkerSequence(EngineData.GetSkeleton(), 1.0f, 2.0f, true);
 
 		// Picked once at creation; later variable changes do not re-pick
 		{
@@ -736,8 +738,9 @@ TEST_CLASS(FUAFChooserTests, "Animation.UAF.Coverage.Chooser")
 	{
 		USkeletalMesh* Mesh = LoadCube();
 		ASSERT_THAT(IsNotNull(Mesh));
-		UAnimSequence* Low = MakeMarkerSequence(Mesh->GetSkeleton(), 0.5f, 1.0f, true);
-		UAnimSequence* High = MakeMarkerSequence(Mesh->GetSkeleton(), 0.5f, 2.0f, true);
+		FSkeletalMeshEngineData& EngineData = Mesh->GetPartial<FSkeletalMeshEngineData>();
+		UAnimSequence* Low = MakeMarkerSequence(EngineData.GetSkeleton(), 0.5f, 1.0f, true);
+		UAnimSequence* High = MakeMarkerSequence(EngineData.GetSkeleton(), 0.5f, 2.0f, true);
 		UUAFSharedVariables* SV = MakeChooserVariables(TEXT("SV_CovChooser_OnLoop"));
 		ASSERT_THAT(IsNotNull(SV));
 
@@ -768,8 +771,9 @@ TEST_CLASS(FUAFChooserTests, "Animation.UAF.Coverage.Chooser")
 	{
 		USkeletalMesh* Mesh = LoadCube();
 		ASSERT_THAT(IsNotNull(Mesh));
-		UAnimSequence* Low = MakeMarkerSequence(Mesh->GetSkeleton(), 1.0f, 1.0f, true);
-		UAnimSequence* High = MakeMarkerSequence(Mesh->GetSkeleton(), 1.0f, 2.0f, true);
+		FSkeletalMeshEngineData& EngineData = Mesh->GetPartial<FSkeletalMeshEngineData>();
+		UAnimSequence* Low = MakeMarkerSequence(EngineData.GetSkeleton(), 1.0f, 1.0f, true);
+		UAnimSequence* High = MakeMarkerSequence(EngineData.GetSkeleton(), 1.0f, 2.0f, true);
 
 		// Picks the Low row, moves Speed onto the High row, and checks which row plays afterwards.
 		auto CheckPickAfterSpeedChange = [this, Mesh, Low, High](const TCHAR* InName, EUAFChooserEvaluationFrequency InAssetFrequency, float InExpectedMarker)
@@ -796,8 +800,9 @@ TEST_CLASS(FUAFChooserTests, "Animation.UAF.Coverage.Chooser")
 	{
 		USkeletalMesh* Mesh = LoadCube();
 		ASSERT_THAT(IsNotNull(Mesh));
-		UAnimSequence* Low = MakeMarkerSequence(Mesh->GetSkeleton(), 0.5f, 1.0f, true);
-		UAnimSequence* High = MakeMarkerSequence(Mesh->GetSkeleton(), 0.5f, 2.0f, true);
+		FSkeletalMeshEngineData& EngineData = Mesh->GetPartial<FSkeletalMeshEngineData>();
+		UAnimSequence* Low = MakeMarkerSequence(EngineData.GetSkeleton(), 0.5f, 1.0f, true);
+		UAnimSequence* High = MakeMarkerSequence(EngineData.GetSkeleton(), 0.5f, 2.0f, true);
 		UUAFSharedVariables* SV = MakeChooserVariables(TEXT("SV_CovChooser_AutoOnLoop"));
 		ASSERT_THAT(IsNotNull(SV));
 		UUAFAnimChooserTable* Table = MakeSpeedTable(SV, Low, High);
@@ -829,8 +834,9 @@ TEST_CLASS(FUAFChooserTests, "Animation.UAF.Coverage.Chooser")
 	{
 		USkeletalMesh* Mesh = LoadCube();
 		ASSERT_THAT(IsNotNull(Mesh));
-		UAnimSequence* Low = MakeMarkerSequence(Mesh->GetSkeleton(), 1.0f, 1.0f, true);
-		UAnimSequence* High = MakeMarkerSequence(Mesh->GetSkeleton(), 1.0f, 2.0f, true);
+		FSkeletalMeshEngineData& EngineData = Mesh->GetPartial<FSkeletalMeshEngineData>();
+		UAnimSequence* Low = MakeMarkerSequence(EngineData.GetSkeleton(), 1.0f, 1.0f, true);
+		UAnimSequence* High = MakeMarkerSequence(EngineData.GetSkeleton(), 1.0f, 2.0f, true);
 		UUAFSharedVariables* SV = MakeChooserVariables(TEXT("SV_CovChooser_Nested"));
 		ASSERT_THAT(IsNotNull(SV));
 		UUAFAnimChooserTable* Inner = MakeSpeedTable(SV, Low, High);
@@ -1059,8 +1065,9 @@ TEST_CLASS(FUAFChooserTests, "Animation.UAF.Coverage.Chooser")
 	{
 		USkeletalMesh* Mesh = LoadCube();
 		ASSERT_THAT(IsNotNull(Mesh));
-		UAnimSequence* A = MakeMarkerSequence(Mesh->GetSkeleton(), 2.0f, 1.0f, true);
-		UAnimSequence* B = MakeMarkerSequence(Mesh->GetSkeleton(), 2.0f, 2.0f, true);
+		FSkeletalMeshEngineData& EngineData = Mesh->GetPartial<FSkeletalMeshEngineData>();
+		UAnimSequence* A = MakeMarkerSequence(EngineData.GetSkeleton(), 2.0f, 1.0f, true);
+		UAnimSequence* B = MakeMarkerSequence(EngineData.GetSkeleton(), 2.0f, 2.0f, true);
 		UUAFSharedVariables* SV = MakeChooserVariables(TEXT("SV_CovChooser_OnUpdateRandom"));
 		ASSERT_THAT(IsNotNull(SV));
 
@@ -1090,7 +1097,7 @@ TEST_CLASS(FUAFChooserTests, "Animation.UAF.Coverage.Chooser")
 	{
 		USkeletalMesh* Mesh = LoadCube();
 		ASSERT_THAT(IsNotNull(Mesh));
-		UAnimSequence* Clip = MakeMarkerSequence(Mesh->GetSkeleton(), 2.0f, 1.0f, true);
+		UAnimSequence* Clip = MakeMarkerSequence(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), 2.0f, 1.0f, true);
 
 		auto MakeOutputTable = [&](FName InSettingsProperty, double InValue)
 		{
@@ -1133,7 +1140,8 @@ TEST_CLASS(FUAFChooserTests, "Animation.UAF.Coverage.Chooser")
 	{
 		USkeletalMesh* Mesh = LoadCube();
 		ASSERT_THAT(IsNotNull(Mesh));
-		UAnimSequence* Clip = MakeMarkerSequence(Mesh->GetSkeleton(), 2.0f, 1.0f, true);
+		FSkeletalMeshEngineData& EngineData = Mesh->GetPartial<FSkeletalMeshEngineData>();
+		UAnimSequence* Clip = MakeMarkerSequence(EngineData.GetSkeleton(), 2.0f, 1.0f, true);
 
 		FAnimNotifyEvent NotifyEvent;
 		NotifyEvent.NotifyName = TEXT("TestUAFSpawnState");
@@ -1147,7 +1155,7 @@ TEST_CLASS(FUAFChooserTests, "Animation.UAF.Coverage.Chooser")
 
 		UMirrorDataTable* MirrorDataTable = NewObject<UMirrorDataTable>(GetTransientPackage(), NAME_None, RF_Transient);
 		MirrorDataTable->RowStruct = FMirrorTableRow::StaticStruct();
-		MirrorDataTable->Skeleton = Mesh->GetSkeleton();
+		MirrorDataTable->Skeleton = EngineData.GetSkeleton();
 		MirrorDataTable->MirrorAxis = EAxis::X;
 
 		UUAFAnimChooserTable* Table = NewChooserTable();
@@ -1200,8 +1208,9 @@ TEST_CLASS(FUAFChooserTests, "Animation.UAF.Coverage.Chooser")
 	{
 		USkeletalMesh* Mesh = LoadCube();
 		ASSERT_THAT(IsNotNull(Mesh));
-		UAnimSequence* Low = MakeMarkerSequence(Mesh->GetSkeleton(), 2.0f, 0.0f, true);
-		UAnimSequence* High = MakeMarkerSequence(Mesh->GetSkeleton(), 2.0f, 1.0f, true);
+		FSkeletalMeshEngineData& EngineData = Mesh->GetPartial<FSkeletalMeshEngineData>();
+		UAnimSequence* Low = MakeMarkerSequence(EngineData.GetSkeleton(), 2.0f, 0.0f, true);
+		UAnimSequence* High = MakeMarkerSequence(EngineData.GetSkeleton(), 2.0f, 1.0f, true);
 		UUAFSharedVariables* SV = MakeChooserVariables(TEXT("SV_CovChooser_BlendOutputs"));
 		ASSERT_THAT(IsNotNull(SV));
 		ASSERT_THAT(IsTrue(AddVar(SV, TEXT("BlendSeen"), FAnimNextParamType::GetType<float>(), TEXT("0.0"))));
@@ -1239,7 +1248,7 @@ TEST_CLASS(FUAFChooserTests, "Animation.UAF.Coverage.Chooser")
 		ASSERT_THAT(IsTrue(Weights[5] > 0.99f, *FString::Printf(TEXT("Blend done after 0.3 s, Blend Time 2.0 ignored (%.3f)"), Weights[5])));
 
 		// Force Looping output on a non-looping clip: the clip still stops at its end
-		UAnimSequence* OneShot = MakeMarkerSequence(Mesh->GetSkeleton(), 0.3f, 1.0f, /*bLoop=*/false);
+		UAnimSequence* OneShot = MakeMarkerSequence(EngineData.GetSkeleton(), 0.3f, 1.0f, /*bLoop=*/false);
 		UUAFAnimChooserTable* LoopTable = NewChooserTable();
 		AddAssetRow(LoopTable, OneShot);
 		FOutputBoolColumn& ForceLoop = AddColumn<FOutputBoolColumn>(LoopTable);
@@ -1276,8 +1285,9 @@ TEST_CLASS(FUAFChooserTests, "Animation.UAF.Coverage.Chooser")
 		// Supported rows play: a clip row and a nested chooser-asset row
 		USkeletalMesh* Mesh = LoadCube();
 		ASSERT_THAT(IsNotNull(Mesh));
-		UAnimSequence* Clip = MakeMarkerSequence(Mesh->GetSkeleton(), 1.0f, 4.0f, true);
-		UAnimSequence* InnerClip = MakeMarkerSequence(Mesh->GetSkeleton(), 1.0f, 5.0f, true);
+		FSkeletalMeshEngineData& EngineData = Mesh->GetPartial<FSkeletalMeshEngineData>();
+		UAnimSequence* Clip = MakeMarkerSequence(EngineData.GetSkeleton(), 1.0f, 4.0f, true);
+		UAnimSequence* InnerClip = MakeMarkerSequence(EngineData.GetSkeleton(), 1.0f, 5.0f, true);
 		UUAFAnimChooserTable* InnerTable = NewChooserTable();
 		AddAssetRow(InnerTable, InnerClip);
 
@@ -1299,8 +1309,9 @@ TEST_CLASS(FUAFChooserTests, "Animation.UAF.Coverage.Chooser")
 	{
 		USkeletalMesh* Mesh = LoadCube();
 		ASSERT_THAT(IsNotNull(Mesh));
-		UAnimSequence* Clip = MakeMarkerSequence(Mesh->GetSkeleton(), 1.0f, 3.0f, true);
-		UBlendSpace* BlendSpace = MakeTestBlendSpace(Mesh->GetSkeleton(), Clip);
+		FSkeletalMeshEngineData& EngineData = Mesh->GetPartial<FSkeletalMeshEngineData>();
+		UAnimSequence* Clip = MakeMarkerSequence(EngineData.GetSkeleton(), 1.0f, 3.0f, true);
+		UBlendSpace* BlendSpace = MakeTestBlendSpace(EngineData.GetSkeleton(), Clip);
 		ASSERT_THAT(IsNotNull(BlendSpace));
 
 		// Bare asset row: no factory -> ensure, nothing plays, the player keeps retrying
@@ -1404,7 +1415,7 @@ TEST_CLASS(FUAFChooserTests, "Animation.UAF.Coverage.Chooser")
 	{
 		USkeletalMesh* Mesh = LoadCube();
 		ASSERT_THAT(IsNotNull(Mesh));
-		UAnimSequence* Clip = MakeMarkerSequence(Mesh->GetSkeleton(), 1.0f, 7.0f, true);
+		UAnimSequence* Clip = MakeMarkerSequence(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), 1.0f, 7.0f, true);
 		UProxyAsset* Proxy = NewProxyAsset(TEXT("PA_CovIdle"));
 		UProxyTable* Table = NewProxyTable(TEXT("PT_CovWeapon"));
 		AddProxyEntry(Table, Proxy, Clip);
@@ -1433,8 +1444,9 @@ TEST_CLASS(FUAFChooserTests, "Animation.UAF.Coverage.Chooser")
 	{
 		USkeletalMesh* Mesh = LoadCube();
 		ASSERT_THAT(IsNotNull(Mesh));
-		UAnimSequence* FirstClip = MakeMarkerSequence(Mesh->GetSkeleton(), 1.0f, 7.0f, true);
-		UAnimSequence* SecondClip = MakeMarkerSequence(Mesh->GetSkeleton(), 1.0f, 8.0f, true);
+		FSkeletalMeshEngineData& EngineData = Mesh->GetPartial<FSkeletalMeshEngineData>();
+		UAnimSequence* FirstClip = MakeMarkerSequence(EngineData.GetSkeleton(), 1.0f, 7.0f, true);
+		UAnimSequence* SecondClip = MakeMarkerSequence(EngineData.GetSkeleton(), 1.0f, 8.0f, true);
 		UProxyAsset* Proxy = NewProxyAsset(TEXT("PA_CovFrequency"));
 		UProxyTable* FirstTable = NewProxyTable(TEXT("PT_CovFrequencyFirst"));
 		AddProxyEntry(FirstTable, Proxy, FirstClip);
@@ -1491,8 +1503,9 @@ TEST_CLASS(FUAFChooserTests, "Animation.UAF.Coverage.Chooser")
 	{
 		USkeletalMesh* Mesh = LoadCube();
 		ASSERT_THAT(IsNotNull(Mesh));
-		UAnimSequence* Clip = MakeMarkerSequence(Mesh->GetSkeleton(), 1.0f, 3.0f, true);
-		UBlendSpace* BlendSpace = MakeTestBlendSpace(Mesh->GetSkeleton(), Clip);
+		FSkeletalMeshEngineData& EngineData = Mesh->GetPartial<FSkeletalMeshEngineData>();
+		UAnimSequence* Clip = MakeMarkerSequence(EngineData.GetSkeleton(), 1.0f, 3.0f, true);
+		UBlendSpace* BlendSpace = MakeTestBlendSpace(EngineData.GetSkeleton(), Clip);
 		ASSERT_THAT(IsNotNull(BlendSpace));
 
 		// Bare blend space value

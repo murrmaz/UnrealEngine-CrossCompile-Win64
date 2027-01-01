@@ -49,6 +49,7 @@
 #include "EditorModeManager.h"
 #include "MVVM/Selection/Selection.h"
 #include "MVVM/Selection/SequencerOutlinerSelection.h"
+#include "SkeletalMeshEngineData.h"
 #include "TrackEditors/CommonAnimationTrackEditor.h"
 
 #define LOCTEXT_NAMESPACE "AnimationMixerLayerModel"
@@ -1163,7 +1164,7 @@ void FAnimationMixerLayerModel::BuildContextMenu(FMenuBuilder& MenuBuilder)
 		if (MovieScene && MovieScene->FindTrackBinding(*MixerTrack, ObjectBinding))
 		{
 			USkeletalMeshComponent* SkelMeshComp = FCommonAnimationTrackEditor::AcquireSkeletalMeshFromObjectGuid(ObjectBinding, Sequencer);
-			USkeleton* Skeleton = (SkelMeshComp && SkelMeshComp->GetSkeletalMeshAsset()) ? SkelMeshComp->GetSkeletalMeshAsset()->GetSkeleton() : nullptr;
+			USkeleton* Skeleton = (SkelMeshComp && SkelMeshComp->GetSkeletalMeshAsset()) ? SkelMeshComp->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr;
 			UObject* BoundObject = Sequencer->FindSpawnedObjectOrTemplate(ObjectBinding);
 
 			if (SkelMeshComp && Skeleton)

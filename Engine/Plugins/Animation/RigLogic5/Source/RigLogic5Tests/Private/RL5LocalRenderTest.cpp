@@ -37,6 +37,7 @@
 #include "Misc/Paths.h"
 #include "RenderingThread.h"
 #include "ShaderCompiler.h"
+#include "SkeletalMeshEngineData.h"
 #include "Templates/Casts.h"
 #include "TextureResource.h"
 #include "UObject/StrongObjectPtr.h"
@@ -267,7 +268,7 @@ bool FRL5ALocalMeshIsRenderedUnderBothRigNodes::RunTest(const FString& Parameter
 		bShot = bShot && Shoot(Linear[Node * 2 + 1]);
 	}
 	const URL5AnimInstance* AnimInstance = Cast<URL5AnimInstance>(Component->GetAnimInstance());
-	TestTrue(TEXT("the mesh has a post process anim blueprint to compare with"), Mesh->GetPostProcessAnimBlueprint() != nullptr);
+	TestTrue(TEXT("the mesh has a post process anim blueprint to compare with"), Mesh->GetPartial<FSkeletalMeshEngineData>().GetPostProcessAnimBlueprint() != nullptr);
 	TestTrue(TEXT("the component runs the RigLogic 5 anim instance on the mesh's rig"), AnimInstance != nullptr && AnimInstance->GetRigInstance() != nullptr);
 	TestTrue(TEXT("four frames are rendered and read back"), bShot);
 

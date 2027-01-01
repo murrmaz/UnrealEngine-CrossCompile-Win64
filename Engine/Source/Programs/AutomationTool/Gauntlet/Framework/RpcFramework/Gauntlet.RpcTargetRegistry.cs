@@ -457,7 +457,7 @@ namespace Gauntlet
 
 		public void RegisterForUpdates()
 		{
-			RpcExecutor.Instance.RegisterHttpRoute(new RouteMapping("/updateip"), UpdateTargetIp, true);
+			RpcExecutor.Instance.RegisterHttpRoute(RpcExecutor.UpdateIpRoute, UpdateTargetIp, bOverrideIfExists: true);
 			RpcExecutor.Instance.DeregisterMessageDelegate(ReceivedRpcListUpdateMessage, "", "", RpcUpdateMessage);
 			RpcExecutor.Instance.RegisterMessageDelegate(ReceivedRpcListUpdateMessage, "", "", RpcUpdateMessage);
 		}
@@ -538,27 +538,51 @@ namespace Gauntlet
 			return GetAllTargetsOfType(UnrealTargetRole.Server);
 		}
 
-		public virtual void UpdateTargetIp(string MessageBody, ResponseData CallResponse)
+		/// <summary>
+		/// JSON key naming the target in an IP update body.
+		/// </summary>
+		internal const string UpdateIpTargetKey = "target";
+
+		/// <summary>
+		/// JSON key holding the new IP address in an IP update body.
+		/// </summary>
+		internal const string UpdateIpNewIpKey = "newip";
+
+		/// <summary>
+		/// Handles an unscoped IP update received on the HTTP route. Scoped-sender updates call <see cref="ApplyTargetIpUpdate"/>
+		/// directly, so subclasses that need to observe every IP update should override <see cref="ApplyTargetIpUpdate"/>.
+		/// </summary>
+		/// <param name="MessageBody">JSON body with the target and new IP values.</param>
+		/// <param name="CallResponse">Receives the result of the update.</param>
+		public virtual void UpdateTargetIp(string MessageBody, ResponseData CallResponse) =>
+			ApplyTargetIpUpdate(JsonConvert.DeserializeObject<Dictionary<string, string>>(MessageBody), CallResponse);
+
+		/// <summary>
+		/// Override point for IP updates from both routes: unscoped updates arrive through <see cref="UpdateTargetIp"/>,
+		/// and scoped updates arrive with their logical target.
+		/// </summary>
+		/// <param name="Message">Parsed IP update body with the target and new IP values.</param>
+		/// <param name="CallResponse">Receives the result of the update, or HTTP 400 if the request is invalid.</param>
+		public virtual void ApplyTargetIpUpdate(IReadOnlyDictionary<string, string> Message, ResponseData CallResponse)
 		{
 			ConsoleColor PrevForegroundColor = Console.ForegroundColor;
 			Console.ForegroundColor = ConsoleColor.Magenta;
 			CallResponse.ResponseCode = (int)HttpStatusCode.OK;
-			Dictionary<string, string> IncomingMessage = JsonConvert.DeserializeObject<Dictionary<string, string>>(MessageBody);
-			if (!IncomingMessage.ContainsKey("newip") || !IncomingMessage.ContainsKey("target"))
+			if (!Message.ContainsKey(UpdateIpNewIpKey) || !Message.ContainsKey(UpdateIpTargetKey))
 			{
 				CallResponse.ResponseCode = (int)HttpStatusCode.BadRequest;
 				CallResponse.ResponseBody = "UpdateTargetIp: Request requires both newip and target values in body";
 				return;
 			}
 			
-			if (!IPAddress.TryParse(IncomingMessage["newip"], out IPAddress NewIp))
+			if (!IPAddress.TryParse(Message[UpdateIpNewIpKey], out IPAddress NewIp))
 			{
 				CallResponse.ResponseCode = (int)HttpStatusCode.BadRequest;
 				CallResponse.ResponseBody = "UpdateTargetIp: newip is invalid";
 				return;
 			}
 
-			RpcTarget DesiredTarget = GetTarget(IncomingMessage["target"]);
+			RpcTarget DesiredTarget = GetTarget(Message[UpdateIpTargetKey]);
 			if (DesiredTarget == null)
 			{
 				CallResponse.ResponseCode = (int)HttpStatusCode.BadRequest;
@@ -739,9 +763,9 @@ namespace Gauntlet
 				// Override HTTPServer.Listeners .ini settings
 				TestRole.CommandLineParams.AddRawCommandline(string.Format("-ini:Engine:[HTTPServer.Listeners]:DefaultBindAddress={0},[HTTPServer.Listeners]:DefaultReuseAddressAndPort=true -logcmds=\"LogSockets VeryVerbose\"", CurrentTarget.IpAddress));
 				// tells process what its sender ID is
-				TestRole.CommandLineParams.Add("rpcsenderid", CurrentTarget.TargetName);
+				TestRole.CommandLineParams.Add(RpcExecutor.RpcSenderIdParam, CurrentTarget.TargetName);
 				// setup gauntlet ip and port so messages can be sent from process
-				TestRole.CommandLineParams.Add("externalrpclistenaddress", RpcExecutor.GetListenAddressAndPort());
+				TestRole.CommandLineParams.Add(RpcExecutor.ExternalRpcListenAddressParam, RpcExecutor.GetListenAddressAndPort());
 			}
 			catch (TestException)
 			{
@@ -797,7 +821,7 @@ namespace Gauntlet
 				if ((ReservedDevice is not TargetDeviceDesktopCommon) || (!IsLocalDevice))
 				{
 					UnrealSessionRole TargetRole = UnrealApp.RolesToDevices.FirstOrDefault(x => x.Value == ReservedDevice).Key;
-					string RpcTargetName = TargetRole.CommandLineParams.GetParamValue("rpcsenderid").ToString();
+					string RpcTargetName = TargetRole.CommandLineParams.GetParamValue(RpcExecutor.RpcSenderIdParam).ToString();
 
 					try
 					{

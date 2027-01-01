@@ -5,6 +5,8 @@
 #include "BaseGizmos/TransformProxy.h"
 #include "ISequencer.h"
 #include "BaseGizmos/CombinedTransformGizmo.h"
+#include "Containers/Array.h"
+#include "Containers/Map.h"
 #include "IControlRigObjectBinding.h"
 #include "InteractiveGizmoManager.h"
 #include "BaseBehaviors/SingleClickBehavior.h"
@@ -43,6 +45,13 @@
 #include "Constraints/MovieSceneConstraintChannelHelper.h"
 #include "EditorGizmos/TransformGizmo.h"
 #include "EditMode/ControlRigEditMode.h"
+#include "EditMode/ControlRigSelectionTimes.h"
+#include "Ghosts/SequencerGhostManager.h"
+#include "Ghosts/SequencerGhostTracker.h"
+#include "SequencerAnimToolsModule.h"
+#include "SequencerFrameKeying.h"
+#include "SequencerPivotFrameItems.h"
+#include "TimePosing/TimePosingOffFrameEdit.h"
 
 #define LOCTEXT_NAMESPACE "SequencerAnimTools"
 
@@ -55,6 +64,23 @@ void FEditPivotCommands::RegisterCommands()
 
 FSavedMappings USequencerPivotTool::SavedPivotLocations;
 FLastSelectedObjects USequencerPivotTool::LastSelectedObjects;
+TWeakObjectPtr<USequencerPivotTool> USequencerPivotTool::ActiveTool;
+int32 FPivotToolSelectionScope::Depth = 0;
+
+FPivotToolSelectionScope::FPivotToolSelectionScope()
+{
+	++Depth;
+}
+
+FPivotToolSelectionScope::~FPivotToolSelectionScope()
+{
+	--Depth;
+}
+
+bool FPivotToolSelectionScope::IsActive()
+{
+	return Depth > 0;
+}
 
 namespace UE::AIE::PivotTool
 {
@@ -72,12 +98,14 @@ namespace UE::AIE::PivotTool
 			}
 			*/
 
+			// Controls selected at ghost frames are not moved at the current time.
+			const UE::ControlRigEditor::FControlRigSelectionTimes& SelectionTimes = UE::ControlRigEditor::FControlRigSelectionTimes::Get();
 			TArray<FName> SelectedControls = InControlRig->CurrentControlSelection();
 			for (const FName& Name : SelectedControls)
 			{
 				if (FRigControlElement* Element = InControlRig->FindControl(Name))
 				{
-					if (Element->IsAnimationChannel() == false)
+					if (Element->IsAnimationChannel() == false && !SelectionTimes.HasTimes(InControlRig, Name))
 					{
 						Names.Add(Name);
 					}
@@ -115,6 +143,31 @@ namespace UE::AIE::PivotTool
 			}
 		}
 		return WorldTransform;
+	}
+
+	UE::SequencerAnimTools::FSequencerGhostManager* GetGhostManager()
+	{
+		const UE::SequencerAnimTools::FSequencerAnimToolsModule* Module =
+			FModuleManager::GetModulePtr<UE::SequencerAnimTools::FSequencerAnimToolsModule>(TEXT("SequencerAnimTools"));
+		return Module ? Module->GetGhostManager() : nullptr;
+	}
+
+	// Ends the Edit Pivot tool when it is the level editor's active tool.
+	void DeactivatePivotTool()
+	{
+		if (FLevelEditorModule* LevelEditorModule = FModuleManager::GetModulePtr<FLevelEditorModule>(TEXT("LevelEditor")))
+		{
+			TSharedPtr<ILevelEditor> LevelEditorPtr = LevelEditorModule->GetLevelEditorInstance().Pin();
+
+			if (LevelEditorPtr.IsValid())
+			{
+				FString ActiveToolName = LevelEditorPtr->GetEditorModeManager().GetInteractiveToolsContext()->ToolManager->GetActiveToolName(EToolSide::Left);
+				if (ActiveToolName == TEXT("SequencerPivotTool"))
+				{
+					LevelEditorPtr->GetEditorModeManager().GetInteractiveToolsContext()->ToolManager->DeactivateTool(EToolSide::Left, EToolShutdownType::Completed);
+				}
+			}
+		}
 	}
 }
 
@@ -171,8 +224,9 @@ bool USequencerPivotToolBuilder::CanBuildTool(const FToolBuilderState& SceneStat
 	{
 		return true;
 	}
-	
-	return false;
+
+	// Ghost-selected controls or selected trail keys.
+	return UE::SequencerAnimTools::HasPivotFrameSelection(SequencerPtr.Pin(), ControlRigs);
 }
 
 UInteractiveTool* USequencerPivotToolBuilder::BuildTool(const FToolBuilderState& SceneState) const
@@ -219,6 +273,21 @@ void FControlRigMappings::SetFromWorldTransform(const FName& Name, const FTransf
 			PivotTransforms.Add(Name, LocalTransform);
 		}
 	}
+}
+
+TOptional<FTransform> FControlRigMappings::GetWorldTransform(const FName& Name, const FTransform& ControlWorld) const
+{
+	TOptional<FTransform> WorldTransform;
+	if (const FTransform* LocalTransform = PivotTransforms.Find(Name))
+	{
+		WorldTransform = (*LocalTransform) * ControlWorld;
+	}
+	return WorldTransform;
+}
+
+void FControlRigMappings::SetFromWorldTransform(const FName& Name, const FTransform& ControlWorld, const FTransform& WorldTransform)
+{
+	PivotTransforms.Add(Name, WorldTransform.GetRelativeTransform(ControlWorld));
 }
 
 TArray<FName> FControlRigMappings::GetAllControls() const
@@ -279,6 +348,21 @@ void FActorMappings::SetFromWorldTransform( const FTransform& WorldTransform)
 	}
 
 }
+TOptional<FTransform> FActorMappings::GetWorldTransform(const FTransform& ActorWorld) const
+{
+	TOptional<FTransform> Transform;
+	if (Actor.IsValid())
+	{
+		Transform = PivotTransform * ActorWorld;
+	}
+	return Transform;
+}
+
+void FActorMappings::SetFromWorldTransform(const FTransform& ActorWorld, const FTransform& WorldTransform)
+{
+	PivotTransform = WorldTransform.GetRelativeTransform(ActorWorld);
+}
+
 void FActorMappings::SelectActors()
 {
 	if (Actor.IsValid())
@@ -358,15 +442,12 @@ void USequencerPivotTool::Setup()
 
 	GetControlRigsAndSequencer(ControlRigs, SequencerPtr, &LevelSequence);
 
+	ActiveTool = this;
+	UpdateFrameItems();
+
 	UpdateTransformAndSelectionOnEntering();
 
-	TArray<AActor*> SelectedActors;
-	GEditor->GetSelectedActors()->GetSelectedObjects(SelectedActors);
-	Actors.SetNum(0);
-	for (AActor* Actor : SelectedActors)
-	{
-		Actors.Add(Actor);
-	}
+	UpdateLiveActors();
 
 	UpdateGizmoTransform();
 	UpdateGizmoVisibility();
@@ -380,6 +461,10 @@ void USequencerPivotTool::Setup()
 	}
 
 	OnEditorSelectionChangedHandle = USelection::SelectionChangedEvent.AddUObject(this, &USequencerPivotTool::OnEditorSelectionChanged);
+	if (const TSharedPtr<ISequencer> Sequencer = SequencerPtr.Pin())
+	{
+		OnMovieSceneDataChangedHandle = Sequencer->OnMovieSceneDataChanged().AddUObject(this, &USequencerPivotTool::OnMovieSceneDataChanged);
+	}
 
 	SaveLastSelected();
 	SavePivotTransforms();
@@ -418,9 +503,228 @@ void USequencerPivotTool::OnTick(float DeltaTime)
 {
 	if (bGizmoBeingDragged == false)
 	{
-		SetGizmoBasedOnSelection(true);
+		UpdateFrameItems();
+		if (SetGizmoBasedOnSelection(true) == false)
+		{
+			// Nothing is left to pivot.
+			UE::AIE::PivotTool::DeactivatePivotTool();
+			return;
+		}
 		UpdateGizmoTransform();
 	}
+}
+
+bool USequencerPivotTool::IsActive()
+{
+	return ActiveTool.IsValid();
+}
+
+bool USequencerPivotTool::IsDragging()
+{
+	const USequencerPivotTool* Tool = ActiveTool.Get();
+	return Tool && Tool->bGizmoBeingDragged;
+}
+
+void USequencerPivotTool::OnMovieSceneDataChanged(EMovieSceneDataChangeType DataChangeType)
+{
+	bFrameItemsDirty = true;
+}
+
+void USequencerPivotTool::UpdateFrameItems(bool bEvaluateGhostItems)
+{
+	using namespace UE::SequencerAnimTools;
+
+	// Selection changes raised while the sequence is evaluated do not end the tool.
+	const FPivotToolSelectionScope SelectionScope;
+
+	const TSharedPtr<ISequencer> Sequencer = SequencerPtr.Pin();
+	TArray<FPivotFrameItem> NewItems;
+	GatherPivotFrameTargets(Sequencer, ControlRigs, NewItems);
+	if (!HaveSamePivotFrameTargets(NewItems, FrameItems))
+	{
+		FrameItems = MoveTemp(NewItems);
+		ReadPivotFrameTransforms(Sequencer, LevelSequence, FrameItems, /*bEvaluateGhostItems*/ true, /*bEvaluateOtherItems*/ true);
+	}
+	else
+	{
+		// Ghost items follow the ghost cache; the others are evaluated again after the sequence changed.
+		ReadPivotFrameTransforms(Sequencer, LevelSequence, FrameItems, bEvaluateGhostItems, /*bEvaluateOtherItems*/ bFrameItemsDirty);
+	}
+	bFrameItemsDirty = false;
+}
+
+TArray<FName> USequencerPivotTool::GetLiveControls(UControlRig* InControlRig) const
+{
+	TArray<FName> Names = UE::AIE::PivotTool::CurrentControlSelection(InControlRig);
+	Names.RemoveAll([this, InControlRig](const FName& Name)
+	{
+		return FrameItems.ContainsByPredicate([InControlRig, &Name](const UE::SequencerAnimTools::FPivotFrameItem& Item)
+		{
+			return Item.ControlRig.Get() == InControlRig && Item.ControlName == Name;
+		});
+	});
+	return Names;
+}
+
+bool USequencerPivotTool::IsLiveActor(const AActor* InActor) const
+{
+	return InActor && !FrameItems.ContainsByPredicate([InActor](const UE::SequencerAnimTools::FPivotFrameItem& Item)
+	{
+		return Item.Actor.Get() == InActor;
+	});
+}
+
+void USequencerPivotTool::UpdateLiveActors()
+{
+	TArray<AActor*> SelectedActors;
+	GEditor->GetSelectedActors()->GetSelectedObjects(SelectedActors);
+	Actors.SetNum(0);
+	for (AActor* Actor : SelectedActors)
+	{
+		if (IsLiveActor(Actor))
+		{
+			Actors.Add(Actor);
+		}
+	}
+}
+
+void USequencerPivotTool::MoveFrameItems(const FTransform& PivotNow, bool bKeepOrientation)
+{
+	using namespace UE::SequencerAnimTools;
+
+	// The pivot moves and turns the items; its scale is left out.
+	const FTransform PivotStartNoScale(DragStartGizmoTransform.GetRotation(), DragStartGizmoTransform.GetLocation());
+	const FTransform PivotNowNoScale(PivotNow.GetRotation(), PivotNow.GetLocation());
+
+	// The moved ghosts of each tracker.
+	TMap<FSequencerGhostTracker*, TArray<FGhostControlEdit>> PreviewsByTracker;
+	const FSequencerGhostManager* GhostManager = UE::AIE::PivotTool::GetGhostManager();
+	for (FPivotFrameItem& Item : FrameItems)
+	{
+		if (!Item.bHasTransform)
+		{
+			continue;
+		}
+		Item.CurrentWorld = TransformAboutPivot(Item.StartWorld, PivotStartNoScale, PivotNowNoScale, bKeepOrientation);
+		bFrameItemsMoved = true;
+		if (FSequencerGhostTracker* Tracker = (GhostManager && Item.GhostItem.IsValid()) ? GhostManager->FindTrackerForItem(Item.GhostItem) : nullptr)
+		{
+			PreviewsByTracker.FindOrAdd(Tracker).Add(FGhostControlEdit{ FGhostKey{ Item.GhostItem, Item.Frame }, Item.CurrentWorld });
+		}
+	}
+	for (const TPair<FSequencerGhostTracker*, TArray<FGhostControlEdit>>& Previews : PreviewsByTracker)
+	{
+		Previews.Key->PreviewGhostControlTransforms(Previews.Value);
+	}
+}
+
+bool USequencerPivotTool::KeyFrameItems()
+{
+	using namespace UE::SequencerAnimTools;
+
+	// Selection changes raised while the sequence is evaluated do not end the tool.
+	const FPivotToolSelectionScope SelectionScope;
+
+	const TSharedPtr<ISequencer> Sequencer = SequencerPtr.Pin();
+	if (!Sequencer || !LevelSequence)
+	{
+		return false;
+	}
+
+	// Controls are keyed in one call; an actor's frames are keyed together.
+	const FSequencerGhostManager* GhostManager = UE::AIE::PivotTool::GetGhostManager();
+	TArray<FControlFrameEdit> ControlEdits;
+	TArray<AActor*> EditedActors;
+	TArray<TArray<FFrameNumber>> ActorFrames;
+	TArray<TArray<FTransform>> ActorTransforms;
+	for (FPivotFrameItem& Item : FrameItems)
+	{
+		if (!Item.bHasTransform || Item.CurrentWorld.Equals(Item.StartWorld))
+		{
+			continue;
+		}
+		if (UControlRig* ControlRig = Item.ControlRig.Get())
+		{
+			FControlFrameEdit& Edit = ControlEdits.AddDefaulted_GetRef();
+			Edit.ControlRig = ControlRig;
+			Edit.ControlName = Item.ControlName;
+			Edit.Frame = Item.Frame;
+			Edit.NewControlWorld = Item.CurrentWorld;
+		}
+		else if (AActor* Actor = Item.Actor.Get())
+		{
+			int32 ActorIndex = EditedActors.Find(Actor);
+			if (ActorIndex == INDEX_NONE)
+			{
+				ActorIndex = EditedActors.Add(Actor);
+				ActorFrames.AddDefaulted();
+				ActorTransforms.AddDefaulted();
+			}
+			ActorFrames[ActorIndex].Add(Item.Frame);
+			ActorTransforms[ActorIndex].Add(Item.CurrentWorld);
+		}
+
+		// The item now sits where it was dragged to; a previewed ghost is composed again.
+		Item.StartWorld = Item.CurrentWorld;
+		if (FSequencerGhostTracker* Tracker = (GhostManager && Item.GhostItem.IsValid()) ? GhostManager->FindTrackerForItem(Item.GhostItem) : nullptr)
+		{
+			Tracker->MarkFramesDirty();
+		}
+	}
+
+	bFrameItemsDirty = true;
+	if (ControlEdits.Num() == 0 && EditedActors.Num() == 0)
+	{
+		return false;
+	}
+
+	// An actor that carries an edited rig is keyed before the controls, the other actors after them.
+	TArray<bool> ActorCarriesRig;
+	ActorCarriesRig.Reserve(EditedActors.Num());
+	for (const AActor* Actor : EditedActors)
+	{
+		ActorCarriesRig.Add(ControlEdits.ContainsByPredicate([Actor](const FControlFrameEdit& Edit)
+		{
+			UControlRig* ControlRig = Edit.ControlRig.Get();
+			const TSharedPtr<IControlRigObjectBinding> ObjectBinding = ControlRig ? ControlRig->GetObjectBinding() : nullptr;
+			const USceneComponent* BoundComponent = ObjectBinding.IsValid() ? Cast<USceneComponent>(ObjectBinding->GetBoundObject()) : nullptr;
+			const AActor* RigActor = BoundComponent ? BoundComponent->GetOwner() : nullptr;
+			return RigActor && (RigActor == Actor || RigActor->IsAttachedTo(Actor));
+		}));
+	}
+	const auto KeyActors = [this, &EditedActors, &ActorFrames, &ActorTransforms, &ActorCarriesRig](bool bCarriesRig)
+	{
+		for (int32 ActorIndex = 0; ActorIndex < EditedActors.Num(); ++ActorIndex)
+		{
+			if (ActorCarriesRig[ActorIndex] == bCarriesRig)
+			{
+				UControlRigSequencerEditorLibrary::SetActorWorldTransforms(LevelSequence, EditedActors[ActorIndex], ActorFrames[ActorIndex], ActorTransforms[ActorIndex],
+					EMovieSceneTimeUnit::TickResolution);
+			}
+		}
+	};
+
+	{
+		// Time Posing takes the control and actor keys as one edit.
+		TArray<FFrameNumber> EditFrames;
+		for (const FControlFrameEdit& Edit : ControlEdits)
+		{
+			EditFrames.Add(Edit.Frame);
+		}
+		for (const TArray<FFrameNumber>& Frames : ActorFrames)
+		{
+			EditFrames.Append(Frames);
+		}
+		const UE::AIE::TimePosing::FTimePosingOffFrameEditScope TimePosingScope(Sequencer, EditFrames);
+
+		KeyActors(/*bCarriesRig*/ true);
+		KeyControlsAtFrames(Sequencer, ControlEdits);
+		KeyActors(/*bCarriesRig*/ false);
+	}
+
+	// Back to the current time.
+	Sequencer->ForceEvaluate();
+	return true;
 }
 
 void USequencerPivotTool::ResetPivot()
@@ -441,7 +745,7 @@ void USequencerPivotTool::SaveLastSelected()
 	{
 		if (ControlRig.IsValid())
 		{
-			TArray<FName> SelectedControls = UE::AIE::PivotTool::CurrentControlSelection(ControlRig.Get());
+			TArray<FName> SelectedControls = GetLiveControls(ControlRig.Get());
 			for (const FName& Name : SelectedControls)
 			{
 				FControlRigMappings Mapping;
@@ -518,7 +822,7 @@ bool USequencerPivotTool::SetGizmoBasedOnSelection(bool bUseSaved)
 			continue;
 		}
 		FControlRigMappings* Mappings = SavedPivotLocations.ControlRigMappings.Find(ControlRig);
-		TArray<FName> SelectedControls = UE::AIE::PivotTool::CurrentControlSelection(ControlRig.Get());
+		TArray<FName> SelectedControls = GetLiveControls(ControlRig.Get());
 
 		for (const FName& Name : SelectedControls)
 		{
@@ -549,6 +853,10 @@ bool USequencerPivotTool::SetGizmoBasedOnSelection(bool bUseSaved)
 	GEditor->GetSelectedActors()->GetSelectedObjects(SelectedActors);
 	for (AActor* SelectedActor : SelectedActors)
 	{
+		if (!IsLiveActor(SelectedActor))
+		{
+			continue;
+		}
 		bHaveSomethingSelected = true;
 		FActorMappings* Mappings = SavedPivotLocations.ActorMappings.Find(SelectedActor);
 		if (bUseSaved && Mappings)
@@ -573,6 +881,37 @@ bool USequencerPivotTool::SetGizmoBasedOnSelection(bool bUseSaved)
 			NumLocations++;
 		}
 	}
+	// Frame items: the saved pivot placed from the item's transform at its frame, else that transform.
+	for (const UE::SequencerAnimTools::FPivotFrameItem& Item : FrameItems)
+	{
+		bHaveSomethingSelected = true;
+		if (!Item.bHasTransform)
+		{
+			continue;
+		}
+		TOptional<FTransform> SavedPivot;
+		if (bUseSaved)
+		{
+			if (const FControlRigMappings* Mappings = Item.ControlRig.IsValid() ? SavedPivotLocations.ControlRigMappings.Find(Item.ControlRig) : nullptr)
+			{
+				SavedPivot = Mappings->GetWorldTransform(Item.ControlName, Item.StartWorld);
+			}
+			else if (const FActorMappings* ActorMappings = Item.Actor.IsValid() ? SavedPivotLocations.ActorMappings.Find(Item.Actor) : nullptr)
+			{
+				SavedPivot = ActorMappings->GetWorldTransform(Item.StartWorld);
+			}
+		}
+		if (SavedPivot.IsSet())
+		{
+			GizmoTransform = SavedPivot.GetValue();
+		}
+		else
+		{
+			GizmoTransform = Item.StartWorld;
+			AverageLocation += GizmoTransform.GetLocation();
+			NumLocations++;
+		}
+	}
 	if (bCtrlPressedWhenStarted && NumLocations > 1)
 	{
 		AverageLocation /= (float)(NumLocations);
@@ -588,7 +927,17 @@ void USequencerPivotTool::Shutdown(EToolShutdownType ShutdownType)
 		GLevelEditorModeTools().SetShowWidget(true); //turn widget back on
 	}
 	GizmoManager->DestroyAllGizmosByOwner(this);
+	// A drag still open is cancelled.
+	if (Transaction)
+	{
+		Transaction->Cancel();
+		Transaction.Reset();
+	}
 	RemoveDelegates();
+	if (ActiveTool.Get() == this)
+	{
+		ActiveTool.Reset();
+	}
 	RemoveAndDestroyPivotOverlay();
 	
 	InteractionDependencies.Reset();
@@ -598,6 +947,18 @@ void USequencerPivotTool::Shutdown(EToolShutdownType ShutdownType)
 
 void USequencerPivotTool::DeactivateMe()
 {
+	// A ghost or trail key click changes what the tool moves; it does not end the tool.
+	if (FPivotToolSelectionScope::IsActive())
+	{
+		return;
+	}
+
+	// During undo a tool with frame items stays on; the tick ends it once nothing is left.
+	if (GIsTransacting && FrameItems.Num() > 0)
+	{
+		return;
+	}
+
 	//if in undo make sure we have lost selection else leave alone
 	bool bDeactivate = true;
 	if (GIsTransacting)
@@ -642,19 +1003,7 @@ void USequencerPivotTool::DeactivateMe()
 	}
 	if (bDeactivate)
 	{
-		if (FLevelEditorModule* LevelEditorModule = FModuleManager::GetModulePtr<FLevelEditorModule>(TEXT("LevelEditor")))
-		{
-			TSharedPtr<ILevelEditor> LevelEditorPtr = LevelEditorModule->GetLevelEditorInstance().Pin();
-
-			if (LevelEditorPtr.IsValid())
-			{
-				FString ActiveToolName = LevelEditorPtr->GetEditorModeManager().GetInteractiveToolsContext()->ToolManager->GetActiveToolName(EToolSide::Left);
-				if (ActiveToolName == TEXT("SequencerPivotTool"))
-				{
-					LevelEditorPtr->GetEditorModeManager().GetInteractiveToolsContext()->ToolManager->DeactivateTool(EToolSide::Left, EToolShutdownType::Completed);
-				}
-			}
-		}
+		UE::AIE::PivotTool::DeactivatePivotTool();
 	}
 
 }
@@ -691,6 +1040,12 @@ void USequencerPivotTool::RemoveDelegates()
 
 	USelection::SelectionChangedEvent.Remove(OnEditorSelectionChangedHandle);
 	OnEditorSelectionChangedHandle.Reset();
+
+	if (const TSharedPtr<ISequencer> Sequencer = SequencerPtr.Pin())
+	{
+		Sequencer->OnMovieSceneDataChanged().Remove(OnMovieSceneDataChangedHandle);
+	}
+	OnMovieSceneDataChangedHandle.Reset();
 }
 
 void USequencerPivotTool::GizmoTransformStarted(UTransformProxy* Proxy)
@@ -702,6 +1057,14 @@ void USequencerPivotTool::GizmoTransformStarted(UTransformProxy* Proxy)
 	TransformContext = FControlRigInteractionTransformContext();
 	
 	ControlRigDrags.SetNum(0);
+	ActorDrags.SetNum(0);
+
+	// Frame items and live actors follow the selection as it is now.
+	UpdateFrameItems(/*bEvaluateGhostItems*/ true);
+	UpdateLiveActors();
+	bFrameItemsMoved = false;
+	bFrameItemsKeepOrientation = FSlateApplication::Get().GetModifierKeys().IsShiftDown();
+	DragStartGizmoTransform = Proxy->GetTransform();
 	
 	ISequencer* Sequencer = SequencerPtr.Pin().Get();
 	if (Sequencer && LevelSequence)
@@ -1000,9 +1363,46 @@ void USequencerPivotTool::GizmoTransformChanged(UTransformProxy* Proxy, FTransfo
 		}
 	}
 	
+	if (bInPivotMode)
+	{
+		MoveFrameItems(Transform, bFrameItemsKeepOrientation);
+	}
+
 	StartDragTransform = Transform;
 	
 	UpdateBoundComponents();
+}
+
+void USequencerPivotTool::ApplyLiveDrags()
+{
+	// Each rig is posed at the current time before its controls are set.
+	TArray<UControlRig*> PosedRigs;
+	for (const FControlRigSelectionDuringDrag& ControlDrag : ControlRigDrags)
+	{
+		UControlRig* ControlRig = ControlDrag.ControlRig;
+		if (!ControlRig)
+		{
+			continue;
+		}
+		if (!PosedRigs.Contains(ControlRig))
+		{
+			PosedRigs.Add(ControlRig);
+			if (ControlRig->IsAdditive())
+			{
+				ControlRig->EvaluateSkeletalMeshComponent(0.0);
+			}
+			else
+			{
+				ControlRig->Evaluate_AnyThread();
+			}
+		}
+		SetControlTransform(ControlDrag);
+	}
+
+	for (const FActorSelectonDuringDrag& ActorDrag : ActorDrags)
+	{
+		SetLocation(ActorDrag.Actor, ActorDrag.CurrentTransform.GetLocation(), TOptional<FQuat>(ActorDrag.CurrentTransform.GetRotation()));
+	}
 }
 
 void USequencerPivotTool::GizmoTransformEnded(UTransformProxy* Proxy)
@@ -1012,6 +1412,16 @@ void USequencerPivotTool::GizmoTransformEnded(UTransformProxy* Proxy)
 	bGizmoBeingDragged = false;
 	bManipulatorMadeChange = false;
 	
+	// Frame items are keyed first; the live items then take their dragged transforms again.
+	if (bFrameItemsMoved)
+	{
+		bFrameItemsMoved = false;
+		if (KeyFrameItems())
+		{
+			ApplyLiveDrags();
+		}
+	}
+
 	// autokey on release
 	{
 		for (const TSharedPtr<FControlRigInteractionScope>& InteractionScope: InteractionScopes)
@@ -1021,7 +1431,7 @@ void USequencerPivotTool::GizmoTransformEnded(UTransformProxy* Proxy)
 		Keyframer.Finalize(TargetWorld);
 		Keyframer.Reset();
 	}
-	
+
 	if (Transaction)
 	{
 		if (!bFinalizeTransaction)
@@ -1039,22 +1449,56 @@ void USequencerPivotTool::GizmoTransformEnded(UTransformProxy* Proxy)
 
 void USequencerPivotTool::SavePivotTransforms()
 {
+	// The pivot is saved for the controls and actors that are still moved at the current time.
 	for (FControlRigMappings& LastObject : LastSelectedObjects.LastSelectedControlRigs)
 	{
-		FControlRigMappings& Mappings = SavedPivotLocations.ControlRigMappings.FindOrAdd(LastObject.ControlRig);
-		Mappings.ControlRig = LastObject.ControlRig;
-		TArray<FName> LastNames = LastObject.GetAllControls();
-		for (const FName& Name : LastNames)
+		UControlRig* ControlRig = LastObject.ControlRig.Get();
+		if (!ControlRig)
 		{
-			Mappings.SetFromWorldTransform(Name,GizmoTransform);
+			continue;
+		}
+		const TArray<FName> LiveNames = GetLiveControls(ControlRig);
+		for (const FName& Name : LastObject.GetAllControls())
+		{
+			if (LiveNames.Contains(Name))
+			{
+				FControlRigMappings& Mappings = SavedPivotLocations.ControlRigMappings.FindOrAdd(LastObject.ControlRig);
+				Mappings.ControlRig = LastObject.ControlRig;
+				Mappings.SetFromWorldTransform(Name, GizmoTransform);
+			}
 		}
 	}
 
 	for (FActorMappings& LastObject : LastSelectedObjects.LastSelectedActors)
 	{
-		FActorMappings& Mappings = SavedPivotLocations.ActorMappings.FindOrAdd(LastObject.Actor);
-		Mappings.Actor = LastObject.Actor;
-		Mappings.SetFromWorldTransform(GizmoTransform);
+		const AActor* Actor = LastObject.Actor.Get();
+		if (Actor && Actor->IsSelected() && IsLiveActor(Actor))
+		{
+			FActorMappings& Mappings = SavedPivotLocations.ActorMappings.FindOrAdd(LastObject.Actor);
+			Mappings.Actor = LastObject.Actor;
+			Mappings.SetFromWorldTransform(GizmoTransform);
+		}
+	}
+
+	// Frame items save the pivot relative to their transform at their frame.
+	for (const UE::SequencerAnimTools::FPivotFrameItem& Item : FrameItems)
+	{
+		if (!Item.bHasTransform)
+		{
+			continue;
+		}
+		if (Item.ControlRig.IsValid())
+		{
+			FControlRigMappings& Mappings = SavedPivotLocations.ControlRigMappings.FindOrAdd(Item.ControlRig);
+			Mappings.ControlRig = Item.ControlRig;
+			Mappings.SetFromWorldTransform(Item.ControlName, Item.StartWorld, GizmoTransform);
+		}
+		else if (Item.Actor.IsValid())
+		{
+			FActorMappings& Mappings = SavedPivotLocations.ActorMappings.FindOrAdd(Item.Actor);
+			Mappings.Actor = Item.Actor;
+			Mappings.SetFromWorldTransform(Item.StartWorld, GizmoTransform);
+		}
 	}
 }
 
@@ -1200,6 +1644,21 @@ void USequencerPivotTool::Render(IToolsContextRenderAPI* RenderAPI)
 		if (bHitTesting)
 		{
 			PDI->SetHitProxy(nullptr);
+		}
+	}
+
+	// While dragging, a line from where each frame item started to a point where it is now.
+	FPrimitiveDrawInterface* PreviewPDI = RenderAPI->GetPrimitiveDrawInterface();
+	if (PreviewPDI && bGizmoBeingDragged && bFrameItemsMoved)
+	{
+		const FLinearColor PreviewColor = FLinearColor(1.0f, 0.5f, 0.0f);
+		for (const UE::SequencerAnimTools::FPivotFrameItem& Item : FrameItems)
+		{
+			if (Item.bHasTransform)
+			{
+				PreviewPDI->DrawLine(Item.StartWorld.GetLocation(), Item.CurrentWorld.GetLocation(), PreviewColor, SDPG_Foreground);
+				PreviewPDI->DrawPoint(Item.CurrentWorld.GetLocation(), PreviewColor, 8.0f, SDPG_Foreground);
+			}
 		}
 	}
 }
@@ -1492,7 +1951,7 @@ void USequencerPivotTool::PrepareRigForManipulation(UControlRig* InControlRig)
 		return;
 	}
 		
-	const TArray<FName> SelectedControls = CurrentControlSelection(InControlRig);
+	const TArray<FName> SelectedControls = GetLiveControls(InControlRig);
 	if (SelectedControls.IsEmpty())
 	{
 		return;

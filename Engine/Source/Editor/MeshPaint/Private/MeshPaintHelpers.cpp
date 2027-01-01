@@ -21,6 +21,8 @@
 #include "Engine/SkinnedAssetCommon.h"
 #include "Engine/Texture2D.h"
 #include "SceneView.h"
+#include "SkeletalMeshEngineData.h"
+#include "SkinnedMeshComponentScopes.h"
 #include "StaticMeshComponentLODInfo.h"
 #include "StaticMeshEditorData.h"
 #include "StaticMeshResources.h"
@@ -1544,9 +1546,9 @@ void MeshPaintHelpers::ImportVertexColorsToSkeletalMesh(USkeletalMesh* SkeletalM
 	}
 
 	//Make sure we change the import data so the re-import do not replace the new data
-	if (SkeletalMesh->GetAssetImportData())
+	if (SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetAssetImportData())
 	{
-		UFbxSkeletalMeshImportData* ImportData = Cast<UFbxSkeletalMeshImportData>(SkeletalMesh->GetAssetImportData());
+		UFbxSkeletalMeshImportData* ImportData = Cast<UFbxSkeletalMeshImportData>(SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetAssetImportData());
 		if (ImportData && ImportData->VertexColorImportOption != EVertexColorImportOption::Ignore)
 		{
 			ImportData->SetFlags(RF_Transactional);

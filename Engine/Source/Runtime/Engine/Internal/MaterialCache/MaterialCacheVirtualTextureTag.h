@@ -4,7 +4,7 @@
 #pragma once
 
 #include "UObject/Object.h"
-#include "MaterialCacheAttribute.h"
+#include "Runtime/RenderAssets/Internal/MaterialCache/MaterialCacheAttribute.h"
 #include "MaterialCacheVirtualTextureTag.generated.h"
 
 #define UE_API ENGINE_API

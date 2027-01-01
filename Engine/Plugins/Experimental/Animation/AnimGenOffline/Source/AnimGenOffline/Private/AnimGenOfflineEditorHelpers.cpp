@@ -55,6 +55,7 @@
 #include "ComponentReregisterContext.h"
 #include "GameFramework/Actor.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "Engine/World.h"
 #include "Animation/Skeleton.h"
 #include "Animation/AnimSequence.h"
@@ -898,7 +899,7 @@ namespace UE::AnimGenOffline
 	USkeleton* FAnimGenOfflineEditorHelpers::GetGenerationSkeleton(UAnimGenOfflineGeneratorSection& Section)
 	{
 		USkeletalMesh* GenerationMesh = GetGenerationSkeletalMesh(Section);
-		return GenerationMesh ? GenerationMesh->GetSkeleton() : nullptr;
+		return GenerationMesh ? GenerationMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr;
 	}
 
 	bool FAnimGenOfflineEditorHelpers::DoesRetargeterSupportGenerationSkeleton(UAnimGenOfflineGeneratorSection& Section,
@@ -917,7 +918,7 @@ namespace UE::AnimGenOffline
 
 		const UIKRigDefinition* SourceIKRig = Retargeter->GetIKRig(ERetargetSourceOrTarget::Source);
 		const USkeletalMesh* SourceMesh = SourceIKRig ? SourceIKRig->GetPreviewMesh() : nullptr;
-		const USkeleton* SourceSkeleton = SourceMesh ? SourceMesh->GetSkeleton() : nullptr;
+		const USkeleton* SourceSkeleton = SourceMesh ? SourceMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr;
 		return AreSkeletonsCompatible(SourceSkeleton, GenerationSkeleton);
 	}
 
@@ -939,13 +940,13 @@ namespace UE::AnimGenOffline
 
 		const USkeletalMeshComponent* LiveComponent = FindSkeletalMeshComponent(&Section, Sequencer);
 		const USkeletalMesh* CurrentMesh = LiveComponent ? LiveComponent->GetSkeletalMeshAsset() : nullptr;
-		if (!CurrentMesh || !CurrentMesh->GetSkeleton())
+		if (!CurrentMesh || !CurrentMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())
 		{
 			// Nothing bound to judge. Don't warn about a missing mesh here.
 			return true;
 		}
 
-		if (AreSkeletonsCompatible(CurrentMesh->GetSkeleton(), GenerationSkeleton))
+		if (AreSkeletonsCompatible(CurrentMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), GenerationSkeleton))
 		{
 			return true;
 		}
@@ -964,14 +965,16 @@ namespace UE::AnimGenOffline
 		}
 
 		USkeletalMesh* NewMesh = GetGenerationSkeletalMesh(Section);
-		if (!NewMesh || !NewMesh->GetSkeleton())
+		if (!NewMesh || !NewMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())
 		{
 			return nullptr;
 		}
 
+		FSkeletalMeshEngineData& EngineData = NewMesh->GetPartial<FSkeletalMeshEngineData>();
+
 		// A retargeter whose source skeleton matches the generation skeleton bridges
 		// the mismatch, so there is no need to swap the mesh.
-		if (DoesRetargeterSupportGenerationSkeleton(Section, NewMesh->GetSkeleton()))
+		if (DoesRetargeterSupportGenerationSkeleton(Section, EngineData.GetSkeleton()))
 		{
 			return nullptr;
 		}
@@ -985,7 +988,7 @@ namespace UE::AnimGenOffline
 		// Only offer a swap when the skeletons are incompatible, so mesh variants
 		// the user picked on a compatible skeleton are left alone.
 		const USkeletalMesh* CurrentMesh = LiveComponent->GetSkeletalMeshAsset();
-		if (CurrentMesh && AreSkeletonsCompatible(CurrentMesh->GetSkeleton(), NewMesh->GetSkeleton()))
+		if (CurrentMesh && AreSkeletonsCompatible(CurrentMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), EngineData.GetSkeleton()))
 		{
 			return nullptr;
 		}
@@ -1171,7 +1174,7 @@ namespace UE::AnimGenOffline
 			return false;
 		}
 
-		const USkeleton* PreviousSkeleton = PreviousMesh ? PreviousMesh->GetSkeleton() : nullptr;
+		const USkeleton* PreviousSkeleton = PreviousMesh ? PreviousMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr;
 
 		UE_LOGFMT(LogAnimGenOffline, Display,
 			"RefreshForCharacterMeshChange() - Character mesh changed from '{Previous}' to '{Current}', redoing the retarget.",
@@ -1226,7 +1229,7 @@ namespace UE::AnimGenOffline
 		if (FindPoseControlRigTrack(Section, Sequencer) != nullptr)
 		{
 			// The rig's control hierarchy must match the character skeleton.
-			bLayeredRigNeedsSetup = PreviousSkeleton != nullptr && PreviousSkeleton != CharacterMesh->GetSkeleton();
+			bLayeredRigNeedsSetup = PreviousSkeleton != nullptr && PreviousSkeleton != CharacterMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 		}
 
 		if (bReapplied)
@@ -5871,13 +5874,13 @@ namespace UE::AnimGenOffline
 			return false;
 		}
 
-		USkeleton* SourceSkeleton = SourceMesh->GetSkeleton();
+		USkeleton* SourceSkeleton = SourceMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 		if (!SourceSkeleton)
 		{
 			return false;
 		}
 
-		USkeleton* TargetSkeleton = TargetMesh->GetSkeleton();
+		USkeleton* TargetSkeleton = TargetMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 		if (!TargetSkeleton)
 		{
 			return false;

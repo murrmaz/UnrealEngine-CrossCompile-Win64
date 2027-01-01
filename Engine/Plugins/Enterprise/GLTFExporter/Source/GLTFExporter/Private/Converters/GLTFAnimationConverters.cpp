@@ -7,6 +7,7 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
 #include "LevelSequenceActor.h"
+#include "SkeletalMeshEngineData.h"
 
 FGLTFJsonAnimation* FGLTFAnimationConverter::Convert(FGLTFJsonNode* RootNode, const USkeletalMesh* SkeletalMesh, const UAnimSequence* AnimSequence)
 {
@@ -23,7 +24,7 @@ FGLTFJsonAnimation* FGLTFAnimationConverter::Convert(FGLTFJsonNode* RootNode, co
 		return nullptr;
 	}
 
-	const USkeleton* MeshSkeleton = SkeletalMesh->GetSkeleton();
+	const USkeleton* MeshSkeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	if (AnimSkeleton != MeshSkeleton)
 	{
 		// TODO: report error

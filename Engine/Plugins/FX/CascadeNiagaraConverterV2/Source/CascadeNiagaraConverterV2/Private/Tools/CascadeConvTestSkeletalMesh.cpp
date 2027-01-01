@@ -12,6 +12,7 @@
 #include "Rendering/SkeletalMeshLODModel.h"
 #include "Rendering/SkeletalMeshModel.h"
 #include "SkeletalMeshAttributes.h"
+#include "SkeletalMeshEngineData.h"
 #include "SkinnedAssetCompiler.h"
 #include "UObject/Package.h"
 
@@ -121,7 +122,8 @@ USkeletalMesh* CascadeConvTestSkeletalMesh::Create(TConstArrayView<FName> BoneNa
 
 	USkeletalMesh* Mesh = NewObject<USkeletalMesh>(GetTransientPackage(), NAME_None, RF_Transient);
 	Mesh->PreEditChange(nullptr);
-	Mesh->SetSkeleton(Skeleton);
+	FSkeletalMeshEngineData& MeshEngineData = Mesh->GetPartial<FSkeletalMeshEngineData>();
+	MeshEngineData.SetSkeleton(Skeleton);
 	Mesh->SetRefSkeleton(RefSkeleton);
 	Mesh->CalculateInvRefMatrices();
 
@@ -152,8 +154,8 @@ USkeletalMesh* CascadeConvTestSkeletalMesh::Create(TConstArrayView<FName> BoneNa
 		Socket->BoneName = Bones[Index % Bones.Num()];
 		Socket->RelativeLocation = FVector(5.0 * (Index + 1), -3.0 * (Index + 1), 8.0);
 		Socket->RelativeRotation = FRotator(0.0, -45.0 * (Index + 1), 0.0);
-		Mesh->GetMeshOnlySocketList().Add(Socket);
+		MeshEngineData.GetMeshOnlySocketList().Add(Socket);
 	}
-	Mesh->RebuildSocketMap();
+	MeshEngineData.RebuildSocketMap();
 	return Mesh;
 }

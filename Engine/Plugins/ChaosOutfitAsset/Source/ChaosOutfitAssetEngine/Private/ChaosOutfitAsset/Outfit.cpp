@@ -2,6 +2,7 @@
 // Use of this file is governed by the Unreal Engine End User License Agreement in LICENSE.txt (https://www.unrealengine.com/eula), unless a custom license from Epic governs your use.
 
 #include "ChaosOutfitAsset/Outfit.h"
+#include "Animation/ReferenceSkeletonModifier.h"
 #include "Chaos/CollectionPropertyFacade.h"
 #include "Chaos/PBDSphericalConstraint.h"
 #include "ChaosClothAsset/ClothAsset.h"
@@ -21,6 +22,7 @@
 #include "Misc/ScopedSlowTask.h"
 #include "Rendering/SkeletalMeshLODRenderData.h"
 #include "Rendering/SkeletalMeshRenderData.h"
+#include "Rendering/SkeletalMeshRenderDataInputs.h"
 #include "StaticMeshResources.h"
 #include "UObject/FortniteReleaseBranchCustomObjectVersion.h"
 
@@ -43,7 +45,7 @@ struct UChaosOutfit::FLODRenderData
 		{
 			bHasHalfEdges = false;
 		}
-		void Init(UChaosOutfit::FLODRenderData&)
+		void Init(const FRawStaticIndexBuffer16or32Interface&, const FPositionVertexBuffer&)
 		{
 			bHasHalfEdges = true;
 		}
@@ -87,7 +89,7 @@ struct UChaosOutfit::FLODRenderData
 
 		constexpr bool bNeedsCPUAccess = true;
 
-		Ar << LODRenderData.RenderSections;
+		FSkelMeshRenderSection::SerializeArray(Ar, LODRenderData.RenderSections, UE::SkeletalMeshRenderData::GetSectionSerializeParams(Ar));
 
 		LODRenderData.MultiSizeIndexContainer.Serialize(Ar, bNeedsCPUAccess);
 		LODRenderData.MultiSizeIndexContainer.GetIndexBuffer()->SetResourceName(MultiSizeIndexContainerName);

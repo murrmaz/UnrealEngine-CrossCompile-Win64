@@ -102,6 +102,11 @@ public:
 	virtual void GetDefaultTextureFormatNamePerLayer(const UTexture& Texture, TArray<FName>& OutFormatNames, const ITargetPlatformSettings* TargetPlatformSettings, const ITargetPlatformControls* TargetPlatformControls, bool bSupportCompressedVolumeTexture, bool bSupportFilteredFloat32Textures) = 0;
 	virtual void GetSourceDiskAndMemorySize(const UTexture& Texture, int64& OutDiskSize, int64& OutMemorySize) = 0;
 	virtual FString GetSourceIdString(const UTexture& Texture) = 0;
+	/**
+	 * The unique id of the texture's source art, which the derived data keys of assets that read the texture record. Invalid in a
+	 * program without RenderCooker, where those keys don't change with the source art.
+	 */
+	virtual FGuid GetSourceId(const UTexture& Texture) = 0;
 	virtual bool ComputeTextureSourceChannelMinMax(const UTexture& Texture, FLinearColor& OutColorMin, FLinearColor& OutColorMax) = 0;
 	virtual bool RequiresVirtualTexturing(const UTexture& Texture) = 0;
 	virtual ETextureEncodeSpeed GetDesiredEncodeSpeed(const UTexture& Texture) = 0;

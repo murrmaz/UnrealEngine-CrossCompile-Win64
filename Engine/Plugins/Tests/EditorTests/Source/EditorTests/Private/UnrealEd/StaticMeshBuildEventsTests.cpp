@@ -539,7 +539,7 @@ bool FStaticMeshCookedPlatformDataTest::RunTest(const FString& Parameters)
 	}
 
 	// PrepareDerivedDataForActiveTargetPlatforms caches render data for every active platform.
-	StaticMesh->GetPartial<FStaticMeshBuildEvents>().PrepareDerivedDataForActiveTargetPlatforms();
+	StaticMesh->GetPartial<FStaticMeshDerivedData>().PrepareDerivedDataForActiveTargetPlatforms();
 	for (const ITargetPlatform* Platform : TargetPlatformManager.GetActiveTargetPlatforms())
 	{
 		UTEST_TRUE(*FString::Printf(TEXT("Active platform %s has render data"), *Platform->PlatformName()),
@@ -548,7 +548,7 @@ bool FStaticMeshCookedPlatformDataTest::RunTest(const FString& Parameters)
 
 	// CacheDerivedData rebuilds the editor render data with the same key.
 	const FString KeyBefore = GetRenderDataKey(StaticMesh);
-	StaticMesh->GetPartial<FStaticMeshBuildEvents>().CacheDerivedData();
+	StaticMesh->GetPartial<FStaticMeshDerivedData>().CacheDerivedData();
 	FStaticMeshCompilingManager::Get().FinishCompilation({ StaticMesh });
 	UTEST_TRUE(TEXT("CacheDerivedData: render data was built"), HasBuiltRenderData(StaticMesh));
 	UTEST_EQUAL(TEXT("CacheDerivedData: same key"), GetRenderDataKey(StaticMesh), KeyBefore);
@@ -631,7 +631,7 @@ bool FStaticMeshRenderDataBuildDataTest::RunTest(const FString& Parameters)
 	UTEST_TRUE(TEXT("Another running render data: its build data is empty"), EmptyBuildData->DerivedDataKey.IsEmpty() && EmptyBuildData->SupportedPlatforms.IsEmpty() && EmptyBuildData->NumCacheAttempts == 0);
 
 	// Caching the running render data brings its build data back, with the same key.
-	StaticMesh->GetPartial<FStaticMeshBuildEvents>().CacheRunningRenderData(RunningPlatform, RunningPlatform->GetStaticMeshLODSettings());
+	StaticMesh->GetPartial<FStaticMeshDerivedData>().CacheRunningRenderData(RunningPlatform, RunningPlatform->GetStaticMeshLODSettings());
 	FinishDistanceFieldAndMeshCardWork(StaticMesh);
 	UTEST_EQUAL(TEXT("CacheRunningRenderData: the same key"), Events.GetRenderDataDerivedDataKey(), Key);
 	UTEST_NOT_NULL(TEXT("CacheRunningRenderData: the running render data has build data"), Events.FindBuildData(*StaticMesh->GetRenderData()));
@@ -1228,14 +1228,16 @@ bool FStaticMeshDefaultBuildHostTest::RunTest(const FString& Parameters)
 	// Without an owner, no build partial is available even in the editor.
 	IStaticMeshBuildEditorEvents& Defaults = IStaticMeshBuildEditorEvents::Get(static_cast<UStaticMesh*>(nullptr));
 	UTEST_NULL(TEXT("No build data without the partial"), IStaticMeshDerivedDataEvents::Get(static_cast<UStaticMesh*>(nullptr)).FindBuildData(Data));
-	UTEST_NULL(TEXT("Use the running render data"), Defaults.BuildPlatformRenderData(GetTargetPlatformManagerRef().GetRunningTargetPlatform()));
+	UTEST_NULL(TEXT("Use the running render data"), IStaticMeshDerivedDataEvents::Get(static_cast<UStaticMesh*>(nullptr)).BuildPlatformRenderData(GetTargetPlatformManagerRef().GetRunningTargetPlatform()));
 	UTEST_TRUE(TEXT("The mesh has Nanite data"), StaticMesh->HasValidNaniteData());
 	UTEST_EQUAL(TEXT("No build data to emulate a fallback from"), Defaults.HasNaniteFallbackMesh(Data, GMaxRHIShaderPlatform),
 		UE::StaticMesh::FRenderDataEngine::HasNaniteFallbackMesh(Data, GMaxRHIShaderPlatform, nullptr));
 	Defaults.BeginPostLoad(*Context);
 	UTEST_TRUE(TEXT("The default partial never cancels post load"), Defaults.ExecutePostLoad(*Context));
 	Defaults.FinishExecutePostLoad(*Context);
-	Defaults.BeginBuildFromMeshDescriptions();
+	Defaults.CancelDistanceFieldAndCardBuilds();
+	UTEST_FALSE(TEXT("The default has no distance field or card build"), Defaults.HasOutstandingDistanceFieldOrCardBuilds());
+	Defaults.BeginDistanceFieldAndCardBuilds(Data, GetTargetPlatformManagerRef().GetRunningTargetPlatform());
 	UTEST_TRUE(TEXT("The default build leaves the render data"), HasBuiltRenderData(StaticMesh));
 
 	IStaticMeshBuildHost::Set(&EngineHost);
@@ -1311,7 +1313,7 @@ bool FStaticMeshBuildDispatchTest::RunTest(const FString& Parameters)
 }
 
 /**
- * A cook's PlatformCookDependencies event on a static mesh records, through its build partial, the two platform settings its
+ * A cook's PlatformCookDependencies event on a static mesh records, through its partials, the two platform settings its
  * cooked data depends on: ray tracing support and card representation, each as a function dependency with its version and
  * the platform name. A save that isn't a cook and the interface's defaults record nothing.
  */

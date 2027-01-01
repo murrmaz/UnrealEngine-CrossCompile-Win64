@@ -675,6 +675,15 @@ void UStaticMesh::UpdateUVChannelData(bool bRebuildAll)
 #if WITH_EDITORONLY_DATA
 	TRACE_CPUPROFILER_EVENT_SCOPE(UStaticMesh::UpdateUVChannelData);
 
+#if WITH_EDITOR
+	// Without a build partial, the running render data can be empty while the cook builds the render data of its platforms.
+	// It would give densities of zero that count as valid.
+	if (GetRenderData() && GetRenderData()->LODResources.IsEmpty() && !Cast<IStaticMeshBuildEditorEvents>(this))
+	{
+		return;
+	}
+#endif
+
 	// Once cooked, the data required to compute the scales will not be CPU accessible.
 	if (FPlatformProperties::HasEditorOnlyData() && GetRenderData())
 	{
@@ -1368,12 +1377,12 @@ void UStaticMesh::RegisterMeshAttributes(FMeshDescription& MeshDescription)
 #if WITH_EDITOR
 FStaticMeshRenderData& UStaticMesh::GetPlatformStaticMeshRenderData(UStaticMesh* Mesh, const ITargetPlatform* Platform)
 {
-	if (FStaticMeshRenderData* Data = IStaticMeshBuildEditorEvents::Get(Mesh).BuildPlatformRenderData(Platform))
+	if (FStaticMeshRenderData* Data = IStaticMeshDerivedDataEvents::Get(Mesh).BuildPlatformRenderData(Platform))
 	{
 		return *Data;
 	}
 	FStaticMeshRenderData* RunningData = Mesh->GetRenderData();
-	checkf(RunningData, TEXT("%s has no render data and no editor build partial to build it."), *Mesh->GetPathName());
+	checkf(RunningData, TEXT("%s has no render data and no derived data partial to build it."), *Mesh->GetPathName());
 	return *RunningData;
 }
 
@@ -1620,8 +1629,19 @@ void UStaticMesh::Serialize(FArchive& Ar)
 #if WITH_EDITOR
 		else if (Ar.IsSaving())
 		{
-			FStaticMeshRenderData& PlatformRenderData = GetPlatformStaticMeshRenderData(this, Ar.CookingTarget());
-			PlatformRenderData.Serialize(Ar, this, bCooked);
+			if (GetRenderData())
+			{
+				FStaticMeshRenderData& PlatformRenderData = GetPlatformStaticMeshRenderData(this, Ar.CookingTarget());
+				PlatformRenderData.Serialize(Ar, this, bCooked);
+			}
+			else
+			{
+				if (!Ar.IsObjectReferenceCollector()) // The save collects the references first, then writes the mesh
+				{
+					UE_LOGF(LogStaticMesh, Error, "%ls can't be cooked: it has no render data, and nothing in this process builds it.", *GetPathName());
+				}
+				Ar.SetError();
+			}
 		}
 #endif
 	}
@@ -1786,6 +1806,7 @@ void UStaticMesh::AppendToClassSchema(FAppendToClassSchemaContext& Context)
 void UStaticMesh::OnCookEvent(UE::Cook::ECookEvent CookEvent, UE::Cook::FCookEventContext& CookContext)
 {
 	Super::OnCookEvent(CookEvent, CookContext);
+	UE::CoreUObject::Partials::OnCookEvent(*StaticClass(), *this, CookEvent, CookContext);
 	if (CookEvent == UE::Cook::ECookEvent::PlatformCookDependencies && CookContext.IsCooking())
 	{
 		IStaticMeshBuildEditorEvents::Get(this).RecordPlatformCookDependencies(CookContext);
@@ -1943,6 +1964,12 @@ void UStaticMesh::ExecutePostLoadInternal(FStaticMeshPostLoadContext& Context)
 	{
 		return;
 	}
+
+	// A build partial has prepared and built the mesh in the call above
+	if (!IsLoadedFromCookedPackage() && !Cast<IStaticMeshBuildEditorEvents>(this))
+	{
+		IStaticMeshDerivedDataEvents::Get(this).PrepareLoadedMeshForCook();
+	}
 #endif // #if WITH_EDITOR
 
 #if WITH_EDITORONLY_DATA
@@ -2021,7 +2048,7 @@ void UStaticMesh::FinishPostLoadInternal(FStaticMeshPostLoadContext& Context)
 #if WITH_EDITOR
 		if (GetRenderData())
 		{
-			IStaticMeshBuildEditorEvents::Get(this).ResolveSectionInfo(*GetRenderData());
+			IStaticMeshDerivedDataEvents::Get(this).ResolveSectionInfo(*GetRenderData());
 		}
 #endif
 		ReleaseAsyncProperty(EStaticMeshAsyncProperties::RenderData);
@@ -2408,7 +2435,7 @@ bool UStaticMesh::BuildFromMeshDescriptions(const TArray<const FMeshDescription*
 			IStaticMeshBuildHost::Get().FinishCompilation(*this);
 		}
 
-		IStaticMeshBuildEditorEvents::Get(this).BeginBuildFromMeshDescriptions();
+		IStaticMeshBuildEditorEvents::Get(this).CancelDistanceFieldAndCardBuilds();
 	}
 #endif
 

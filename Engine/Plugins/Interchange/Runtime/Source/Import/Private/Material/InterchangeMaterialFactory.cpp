@@ -20,7 +20,6 @@
 #include "Materials/MaterialInstanceConstant.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInstanceDynamicEngineData.h"
-#include "Materials/MaterialInstanceEngineData.h"
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialInterfaceEngineData.h"
@@ -53,13 +52,13 @@
 #include "Materials/MaterialExpressionMaterialFunctionCall.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
 #include "Materials/MaterialExpressionSubstrate.h"
-#include "Materials/MaterialExpressionSubstrateEngineTypes.h"
 #include "Materials/MaterialExpressionSwitch.h"
 #include "Materials/MaterialExpressionTextureCoordinate.h"
 #include "Materials/MaterialExpressionTextureSample.h"
 #include "Materials/MaterialExpressionThinTranslucentMaterialOutput.h"
 #include "Materials/MaterialExpressionVectorParameter.h"
 #include "Materials/MaterialFunctionBuildData.h"
+#include "Materials/MaterialFunctionInterfaceEditorFunctions.h"
 #endif //WITH_EDITOR
 
 #define LOCTEXT_NAMESPACE "InterchangeMaterialFactory"
@@ -798,7 +797,7 @@ namespace UE::Interchange::MaterialFactory::Internal
 					{
 						if (UMaterialInstance* MaterialInstance = Cast<UMaterialInstance>(MaterialInstanceOrSlabBSDFExpression))
 						{
-							MaterialInstance->GetPartial<FMaterialInstanceEngineProperties>().SpecularProfileOverride = SpecularProfile;
+							MaterialInstance->SpecularProfileOverride = SpecularProfile;
 							MaterialInstance->bOverrideSpecularProfile = true;
 						}
 #if WITH_EDITOR
@@ -2493,7 +2492,7 @@ void FInterchangeImportMaterialAsyncHelper::UpdateFromFunctionResource(UMaterial
 {
 	FScopeLock Lock(&UpdatedMaterialFunctionsLock);
 	{
-		MaterialFunction->UpdateFromFunctionResource();
+		MaterialFunction->GetPartial<FMaterialFunctionInterfaceEditorFunctions>().UpdateFromFunctionResource();
 	}
 }
 #endif // #if WITH_EDITOR

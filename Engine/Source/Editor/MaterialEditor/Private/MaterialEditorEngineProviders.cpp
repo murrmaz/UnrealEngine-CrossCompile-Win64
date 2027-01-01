@@ -23,7 +23,7 @@ namespace UE::Editor::Private
 
 // ---------------------------------------------------------------------------
 // MaterialGraph (UMaterialGraph / UMaterialGraphSchema / UMaterialGraphNode /
-// _Comment / _Composite / FMaterialGraphSchemaAction_NewNode)
+// _Comment / _Composite)
 // ---------------------------------------------------------------------------
 class FEditorMaterialGraphProviderImpl final : public IEditorMaterialGraphProvider
 {
@@ -140,27 +140,6 @@ public:
 		{
 			MaterialGraph->NotifyGraphChanged();
 		}
-	}
-
-	virtual void AddMaterialNewNodeAction(
-		FGraphActionMenuBuilder& ActionMenuBuilder,
-		const FText& Category,
-		const FText& MenuDesc,
-		const FText& Tooltip,
-		const FText& Keywords,
-		UClass* MaterialExpressionClass,
-		TDelegate<void(UMaterialExpression*)> PostCreationDelegate) const override
-	{
-		TSharedPtr<FMaterialGraphSchemaAction_NewNode> Action(new FMaterialGraphSchemaAction_NewNode(
-			Category, MenuDesc, Tooltip, 0, Keywords));
-		Action->MaterialExpressionClass = MaterialExpressionClass;
-		Action->PostCreationDelegate = MoveTemp(PostCreationDelegate);
-		ActionMenuBuilder.AddAction(Action);
-	}
-
-	virtual EMaterialValueType GetMaterialPinValueType(UEdGraphPin const* MaterialPin) const override
-	{
-		return UMaterialGraphSchema::GetMaterialIOValueType(MaterialPin);
 	}
 };
 

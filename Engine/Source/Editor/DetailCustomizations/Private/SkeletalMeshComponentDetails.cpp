@@ -35,6 +35,7 @@
 #include "PropertyHandle.h"
 #include "Selection.h"
 #include "SingleAnimationPlayData.h"
+#include "SkeletalMeshEngineData.h"
 #include "SlotBase.h"
 #include "Styling/AppStyle.h"
 #include "Styling/SlateColor.h"
@@ -440,14 +441,14 @@ USkeleton* FSkeletalMeshComponentDetails::GetValidSkeletonFromRegisteredMeshes()
 		// If we've not come across a valid skeleton yet, store this one.
 		if (!ResultSkeleton)
 		{
-			ResultSkeleton = Mesh->GetSkeletalMeshAsset()->GetSkeleton();
+			ResultSkeleton = Mesh->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 			continue;
 		}
 
 		// We've encountered a valid skeleton before.
 		// If this skeleton is not the same one, that means there are multiple
 		// skeletons selected, so we don't want to take any action.
-		if (Mesh->GetSkeletalMeshAsset()->GetSkeleton() != ResultSkeleton)
+		if (Mesh->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() != ResultSkeleton)
 		{
 			return NULL;
 		}

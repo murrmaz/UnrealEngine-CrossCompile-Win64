@@ -13,6 +13,7 @@
 #include "Module/AnimNextModuleInstance.h"
 #include "Module/UAFMeshTransformComponent.h"
 #include "RigVMCore/RigVMWorldTransformDataSource.h"
+#include "SkeletalMeshEngineData.h"
 #include "UAFAssetInstance.h"
 #include "UAF/AnimNodeCore/UAFAnimNodeUpdate.h"
 
@@ -68,7 +69,7 @@ namespace UE::UAF::ControlRig::Utils
 			return nullptr;
 		}
 		USkeletalMesh* Mesh = OutputComponent->GetSkeletalMesh();
-		return Mesh != nullptr ? Mesh->GetSkeleton() : nullptr;
+		return Mesh != nullptr ? Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr;
 	}
 
 	bool TryRegisterFallbackOwnerSkeleton(UControlRig* ControlRig, FAnimNextModuleInstance* ModuleInstance, USkeleton* PreferredSkeleton)

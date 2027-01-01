@@ -16,6 +16,7 @@
 #include "MuR/SkeletalMeshConversionUtils.h"
 #include "Engine/SkeletalMesh.h"
 #include "MuCO/CustomizableObject.h"
+#include "SkeletalMeshEngineData.h"
 #include "UObject/Package.h"
 
 class UMaterialInterface;
@@ -310,7 +311,7 @@ namespace MutableMeshPreviewUtils
 				RefSkeletonModifier.Add(FMeshBoneInfo(FName("Root"), FString("Root"), INDEX_NONE), FTransform::Identity);
 			}
 
-			OutSkeletalMesh->SetSkeleton(Skeleton);
+			OutSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 			OutSkeletalMesh->SetRefSkeleton(Skeleton->GetReferenceSkeleton());
 			OutSkeletalMesh->GetRefBasesInvMatrix().Empty(1);
 			OutSkeletalMesh->CalculateInvRefMatrices();

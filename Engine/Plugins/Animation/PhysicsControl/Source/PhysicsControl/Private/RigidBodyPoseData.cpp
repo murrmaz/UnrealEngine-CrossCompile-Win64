@@ -25,7 +25,7 @@ void FRigidBodyPoseData::Update(
 	const FTransform CompWorldSpaceTM = ComponentSpacePoseContext.AnimInstanceProxy->GetComponentTransform();
 	const FBoneContainer& BoneContainer = ComponentSpacePoseContext.Pose.GetPose().GetBoneContainer();
 	const FTransform BaseBoneTM = ComponentSpacePoseContext.Pose.GetComponentSpaceTransform(
-		BaseBoneRef.GetCompactPoseIndex(BoneContainer));
+		BoneContainer.GetCompactPoseIndexFromBoneReference(BaseBoneRef));
 
 	for (const FOutputBoneData& OutputData : OutputBoneData)
 	{

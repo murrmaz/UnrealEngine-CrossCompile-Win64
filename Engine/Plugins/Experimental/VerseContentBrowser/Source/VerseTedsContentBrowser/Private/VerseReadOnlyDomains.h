@@ -20,6 +20,9 @@ namespace VerseContentBrowser
 		FString VersePath;
 		bool bIsReadOnly = false;
 		FString DirPath;
+
+		/** The name of the package or of the plugin, such as MyGame */
+		FString Name;
 	};
 
 	/**
@@ -42,6 +45,12 @@ namespace VerseContentBrowser
 	 * The first Verse file of such a plugin goes to its content folder, and the next Verse build makes its package
 	 */
 	TArray<FVersePackagePath> FindVersePluginsWithNoPackage(TConstArrayView<FVersePackagePath> Packages, TConstArrayView<FVersePackagePath> Plugins);
+
+	/**
+	 * Whether Plugin is read-only: Epic made it (an API scope), its package in Packages is read-only, or its domain is read-only by Packages,
+	 * as for a plugin of Epic with no Verse scope at /Fortnite.com/Season44_BRLobby
+	 */
+	bool IsReadOnlyVersePlugin(const FVersePackagePath& Plugin, TConstArrayView<FVersePackagePath> Packages);
 
 	/**
 	 * Whether the domain at VersePath is read-only: it has packages at, above or below it, and none of them can be edited. A domain

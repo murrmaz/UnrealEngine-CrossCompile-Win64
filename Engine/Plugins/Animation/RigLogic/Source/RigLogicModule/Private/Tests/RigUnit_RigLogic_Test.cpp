@@ -26,6 +26,7 @@
 #include "DNAReader.h"
 #include "DNAUtils.h"
 #include "RigUnit_RigLogic.h"
+#include "SkeletalMeshEngineData.h"
 #include "Units/RigUnitContext.h"
 
 // Test-only accessor: FRigUnit_RigLogic declares "friend TestAccessor", giving us
@@ -82,7 +83,7 @@ namespace UE::RigLogic::Tests::RigUnit
 	static USkeletalMesh* BuildSkeletalMeshForDNA(USkeleton* Skeleton, const IDNAReader& DNAReader)
 	{
 		USkeletalMesh* Mesh = NewObject<USkeletalMesh>(GetTransientPackage(), NAME_None, RF_Transient);
-		Mesh->SetSkeleton(Skeleton);
+		Mesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton);
 		Mesh->SetRefSkeleton(Skeleton->GetReferenceSkeleton());
 
 		const uint16 LODCount = DNAReader.GetLODCount();

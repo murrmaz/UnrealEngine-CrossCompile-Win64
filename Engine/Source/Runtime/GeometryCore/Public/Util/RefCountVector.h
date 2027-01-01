@@ -372,7 +372,7 @@ public:
 		}
 
 	protected:
-		inline void goto_next()
+		FORCEINLINE void goto_next()
 		{
 			Index++;
 			while (Index < LastIndex && Vector->IsValidUnsafe(Index) == false)

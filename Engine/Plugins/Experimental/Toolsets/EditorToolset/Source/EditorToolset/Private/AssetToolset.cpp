@@ -11,6 +11,7 @@
 #include "AsyncFunctionResult/AsyncFunctionResultUtils.h"
 #include "Containers/Ticker.h"
 #include "Editor.h"
+#include "EditorToolsetHelpers.h"
 #include "EditorValidatorSubsystem.h"
 #include "Engine/Blueprint.h"
 #include "FileHelpers.h"
@@ -23,7 +24,9 @@
 #include "Subsystems/EditorAssetSubsystem.h"
 #include "Tasks/Task.h"
 #include "ToolsetRegistry/AssetHelpers.h"
+#include "ToolsetRegistry/ObjectAccess.h"
 #include "ToolsetRegistry/ToolsetLibrary.h"
+#include "UObject/IsSavingPackageIgnoreScope.h"
 #include "UObject/Package.h"
 #include "UObject/UObjectGlobals.h"
 #include "UserAssetTagsEditorSubsystem.h"
@@ -49,7 +52,12 @@ TArray<FString> UAssetToolset::ListFolders(const FString& RootPath, bool bRecurs
 		return {};
 	}
 	UEditorAssetSubsystem* Assets = UE::ToolsetRegistry::GetEditorAssetSubsystem();
-	const TArray<FString> FoundItems = Assets->ListAssets(RootPath, bRecursive, /*bIncludeFolder=*/true);
+	TArray<FString> FoundItems;
+	{
+		// The registry also reports in-memory assets, which it finds by object.
+		UE::FIsSavingPackageIgnoreScope IsSavingPackageIgnoreScope;
+		FoundItems = Assets->ListAssets(RootPath, bRecursive, /*bIncludeFolder=*/true);
+	}
 	TArray<FString> Folders;
 	for (const FString& Item : FoundItems)
 	{
@@ -63,6 +71,10 @@ TArray<FString> UAssetToolset::ListFolders(const FString& RootPath, bool bRecurs
 
 bool UAssetToolset::Exists(const FString& Path)
 {
+	if (UE::EditorToolset::RefuseWhileObjectHashLocked(Path, TEXT("checked")))
+	{
+		return false;
+	}
 	return AssetScriptingUtils::DoesPathExist(Path);
 }
 
@@ -417,6 +429,11 @@ UToolCallAsyncResultAssetPaths* UAssetToolset::FindAssets(const FAssetSearchFilt
 		{
 			bMissingIfNothingVisible = true;
 		}
+		// The error result below would report the folder as missing, so return none and let the raised error reach the caller.
+		else if (UE::EditorToolset::RefuseWhileRegistryUnready(Filter.FolderPath, TEXT("searched")))
+		{
+			return nullptr;
+		}
 		else if (!RequireValidPath(FolderPath, EAssetPathExistence::Folder))
 		{
 			return MakeErrorResult<UToolCallAsyncResultAssetPaths>(
@@ -428,6 +445,13 @@ UToolCallAsyncResultAssetPaths* UAssetToolset::FindAssets(const FAssetSearchFilt
 
 FAssetValidationResult UAssetToolset::ValidateAssets(const TArray<FString>& AssetPaths)
 {
+	// Validation loads the assets.
+	if (!UE::IsFindObjectAllowed())
+	{
+		UKismetSystemLibrary::RaiseScriptError(UE::ToolsetRegistry::MakeUnsafeReadError(TEXT("Assets"), TEXT("validated")));
+		return FAssetValidationResult();
+	}
+
 	if (AssetPaths.IsEmpty())
 	{
 		UKismetSystemLibrary::RaiseScriptError(TEXT("At least one asset path is required."));
@@ -533,7 +557,11 @@ TMap<FString, FString> UAssetToolset::GetAssetTags(const FString& AssetPath)
 	{
 		return {};
 	}
-	const TMap<FName, FString> Raw = UE::ToolsetRegistry::GetEditorAssetSubsystem()->GetTagValues(PackagePath);
+	TMap<FName, FString> Raw;
+	{
+		UE::FIsSavingPackageIgnoreScope IsSavingPackageIgnoreScope;
+		Raw = UE::ToolsetRegistry::GetEditorAssetSubsystem()->GetTagValues(PackagePath);
+	}
 	TMap<FString, FString> Result;
 	Result.Reserve(Raw.Num());
 	for (const TPair<FName, FString>& Pair : Raw)
@@ -552,13 +580,19 @@ FString UAssetToolset::GetAssetClass(const FString& AssetPath)
 	}
 	IAssetRegistry& Registry = *IAssetRegistry::Get();
 	TArray<FAssetData> AssetDataList;
-	Registry.GetAssetsByPackageName(FName(*PackagePath), AssetDataList);
+	{
+		UE::FIsSavingPackageIgnoreScope IsSavingPackageIgnoreScope;
+		Registry.GetAssetsByPackageName(FName(*PackagePath), AssetDataList);
+	}
 	check(!AssetDataList.IsEmpty());  // Path already confirmed to exist as an asset above.
 	const FAssetData& Data = AssetDataList[0];
 
 	const FTopLevelAssetPath BlueprintClassPath = UBlueprint::StaticClass()->GetClassPathName();
 	TSet<FTopLevelAssetPath> DerivedBlueprintClasses;
-	Registry.GetDerivedClassNames({BlueprintClassPath}, {}, DerivedBlueprintClasses);
+	{
+		UE::FIsSavingPackageIgnoreScope IsSavingPackageIgnoreScope;
+		Registry.GetDerivedClassNames({BlueprintClassPath}, {}, DerivedBlueprintClasses);
+	}
 	if (Data.AssetClassPath == BlueprintClassPath || DerivedBlueprintClasses.Contains(Data.AssetClassPath))
 	{
 		return Data.AssetName.ToString() + TEXT("_C");
@@ -664,6 +698,11 @@ void UAssetToolset::RemoveUserAssetTags(const FString& AssetPath, const TArray<F
 
 UObject* UAssetToolset::LoadAsset(const FString& AssetPath)
 {
+	if (!UE::IsFindObjectAllowed())
+	{
+		UKismetSystemLibrary::RaiseScriptError(UE::ToolsetRegistry::MakeUnsafeReadError(AssetPath, TEXT("loaded")));
+		return nullptr;
+	}
 	const FString PackagePath = UE::ToolsetRegistry::ToPackagePath(AssetPath);
 	if (!RequireValidPath(PackagePath, EAssetPathExistence::Asset))
 	{
@@ -706,6 +745,10 @@ void UAssetToolset::SaveAsset(const FString& AssetPath)
 
 bool UAssetToolset::IsDirty(const FString& AssetPath)
 {
+	if (UE::EditorToolset::RefuseWhileObjectHashLocked(AssetPath, TEXT("checked")))
+	{
+		return false;
+	}
 	return UE::ToolsetRegistry::AssetIsDirty(AssetPath);
 }
 
@@ -797,15 +840,22 @@ TArray<FString> UAssetToolset::GetVirtualPaths(const TArray<FString>& Paths)
 
 bool UAssetToolset::RequireValidPath(const FString& Path, EAssetPathExistence Existence, bool bRequireWritable)
 {
+	if (UE::EditorToolset::RefuseWhileRegistryUnready(Path, TEXT("checked")))
+	{
+		return false;
+	}
 	if (Existence != EAssetPathExistence::None)
 	{
 		UEditorAssetSubsystem* Assets = UE::ToolsetRegistry::GetEditorAssetSubsystem();
 		// A trailing slash leaves no asset name for DoesAssetExist to check, which makes it log an
 		// engine error rather than just returning false.
 		const bool bHasAssetName = !Path.EndsWith(TEXT("/"));
-		const bool bPathExists =
-			(EnumHasAnyFlags(Existence, EAssetPathExistence::Folder) && Assets->DoesDirectoryExist(Path)) ||
-			(EnumHasAnyFlags(Existence, EAssetPathExistence::Asset) && bHasAssetName && Assets->DoesAssetExist(Path));
+		bool bPathExists = EnumHasAnyFlags(Existence, EAssetPathExistence::Folder) && Assets->DoesDirectoryExist(Path);
+		if (!bPathExists && EnumHasAnyFlags(Existence, EAssetPathExistence::Asset) && bHasAssetName)
+		{
+			UE::FIsSavingPackageIgnoreScope IsSavingPackageIgnoreScope;
+			bPathExists = Assets->DoesAssetExist(Path);
+		}
 		if (!bPathExists)
 		{
 			UKismetSystemLibrary::RaiseScriptError(
@@ -837,7 +887,10 @@ TArray<FString> UAssetToolset::PackageNamesToObjectPaths(const TArray<FName>& Pa
 	for (const FName& PackageName : PackageNames)
 	{
 		TArray<FAssetData> Found;
-		Registry.GetAssetsByPackageName(PackageName, Found);
+		{
+			UE::FIsSavingPackageIgnoreScope IsSavingPackageIgnoreScope;
+			Registry.GetAssetsByPackageName(PackageName, Found);
+		}
 		for (const FAssetData& AssetDataItem : Found)
 		{
 			if (UToolsetLibrary::IsPathVisible(AssetDataItem.PackageName.ToString()))

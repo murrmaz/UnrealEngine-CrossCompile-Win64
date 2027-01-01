@@ -21,6 +21,7 @@
 #include "Rendering/SkeletalMeshLODModel.h"
 #include "Rendering/SkeletalMeshModel.h"
 #include "SkeletalMeshAttributes.h"
+#include "SkeletalMeshEngineData.h"
 #include "MeshDescription.h"
 #include "StaticMeshAttributes.h"
 #include "StaticMeshEditorData.h"
@@ -100,8 +101,10 @@ namespace UE::MetaHuman::MeshOps
 		TArray<FTransform> RawBonePose;
 		const EMetaHumanCharacterOrientation InCharacterOrientation = EMetaHumanCharacterOrientation::Y_UP;
 
+		FSkeletalMeshEngineData& MeshEngineData = InSkelMesh->GetPartial<FSkeletalMeshEngineData>();
+
 		{	// Scoping of RefSkelModifier
-			FReferenceSkeletonModifier RefSkelModifier(InSkelMesh->GetRefSkeleton(), InSkelMesh->GetSkeleton());
+			FReferenceSkeletonModifier RefSkelModifier(InSkelMesh->GetRefSkeleton(), MeshEngineData.GetSkeleton());
 
 			RawBonePose = InSkelMesh->GetRefSkeleton().GetRawRefBonePose();
 
@@ -194,7 +197,7 @@ namespace UE::MetaHuman::MeshOps
 
 		// Restore the body because only the head needs the joint update for grooms.
 		{
-			FReferenceSkeletonModifier RefSkelModifier(InSkelMesh->GetRefSkeleton(), InSkelMesh->GetSkeleton());
+			FReferenceSkeletonModifier RefSkelModifier(InSkelMesh->GetRefSkeleton(), MeshEngineData.GetSkeleton());
 			for (int32 BoneIndex = 0; BoneIndex < RawBonePose.Num(); BoneIndex++)
 			{
 				RefSkelModifier.UpdateRefPoseTransform(BoneIndex, RawBonePose[BoneIndex]);
@@ -308,7 +311,7 @@ namespace UE::MetaHuman::MeshOps
 		int32 NumRebound = 0;
 		double MaxTranslationChange = 0.0;
 		{	// Scoping of RefSkelModifier
-			FReferenceSkeletonModifier RefSkelModifier(InFaceMesh->GetRefSkeleton(), InFaceMesh->GetSkeleton());
+			FReferenceSkeletonModifier RefSkelModifier(InFaceMesh->GetRefSkeleton(), InFaceMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton());
 			const FReferenceSkeleton& RefSkeleton = InFaceMesh->GetRefSkeleton();
 			for (uint16 JointIndex = 0; JointIndex < InStateDna->GetJointCount(); ++JointIndex)
 			{

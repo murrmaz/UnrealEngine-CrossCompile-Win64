@@ -274,7 +274,7 @@ namespace UE::ControlRigEditor
 		{
 			if (UAnimDetailsProxyBase* Proxy = Cast<UAnimDetailsProxyBase>(OuterObject))
 			{
-				Proxy->PropagateValues();
+				Proxy->PropagateValues(Proxy->GetChannelToKeyFromPropertyName(PropertyName));
 			}
 		}
 	}

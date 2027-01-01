@@ -5,6 +5,7 @@
 
 #include "QueryStack/ChangedRowsNode.h"
 
+#include "Algo/AllOf.h"
 #include "Algo/AnyOf.h"
 #include "Algo/Compare.h"
 #include "CollectionManagerModule.h"
@@ -16,6 +17,7 @@
 #include "ContentSourceItemEdits.h"
 #include "ContentSources/Columns/ContentSourcesColumns.h"
 #include "DataStorage/Features.h"
+#include "DragAndDrop/TedsDragDropOp.h"
 #include "DragAndDrop/Widgets/WidgetDropHandler.h"
 #include "Elements/Columns/TypedElementMiscColumns.h"
 #include "Elements/Framework/TypedElementQueryBuilder.h"
@@ -565,6 +567,12 @@ namespace TedsContentBrowser::Private
 	void SContentSourceNavigationTree::Tick(const FGeometry& AllottedGeometry, const double InCurrentTime, const float InDeltaTime)
 	{
 		SCompoundWidget::Tick(AllottedGeometry, InCurrentTime, InDeltaTime);
+		// A row of NavigationTree takes the release which ends a press with no drag, also outside the tree, so the tree sees the release only
+		// in the pressed buttons
+		if (bCanStartTreeDrag && !FSlateApplication::Get().GetPressedMouseButtons().Contains(EKeys::LeftMouseButton))
+		{
+			bCanStartTreeDrag = false;
+		}
 		UpdatePinnedHeadings();
 		if (bCollectionRowsUpdateQueued)
 		{
@@ -979,7 +987,12 @@ namespace TedsContentBrowser::Private
 			.GenerateRowToolTip(true)
 			.OnSelectionChanged(this, &SContentSourceNavigationTree::OnNavigationTreeSelectionChanged)
 			.OnModelChanged(this, &SContentSourceNavigationTree::OnNavigableRowsChanged);
-		NavigationTree->SetDropHandler(MakeCollectionDropHandler(SectionRows[static_cast<int32>(ESourcesSection::Collections)], NavigationTree));
+		NavigationTree->SetDropHandler(MakeCollectionDropHandler(SectionRows[static_cast<int32>(ESourcesSection::Collections)], NavigationTree,
+			[WeakThis = TWeakPtr<SContentSourceNavigationTree>(SharedThis(this))]()
+			{
+				const TSharedPtr<SContentSourceNavigationTree> PinnedThis = WeakThis.Pin();
+				return PinnedThis ? PinnedThis->FindSelectedRowsHiddenBySearch() : TSet<UE::Editor::DataStorage::RowHandle>();
+			}));
 		// Expand or collapse the folder on a double click, as in SPathView. The expansion toggle of STableRow runs only for an
 		// unhandled double click, and STedsTreeView handles each one through this column
 		if (FWidgetDoubleClickedColumn* DoubleClickedColumn = Storage->GetColumn<FWidgetDoubleClickedColumn>(NavigationTree->GetWidgetRowHandle()))
@@ -1793,26 +1806,133 @@ namespace TedsContentBrowser::Private
 		return SCompoundWidget::OnKeyDown(MyGeometry, InKeyEvent);
 	}
 
+	FReply SContentSourceNavigationTree::OnPreviewMouseButtonDown(const FGeometry& MyGeometry, const FPointerEvent& MouseEvent)
+	{
+		// A row of NavigationTree starts its drag itself, so the tree knows its own drag only by the press which starts it
+		bCanStartTreeDrag = MouseEvent.GetEffectingButton() == EKeys::LeftMouseButton;
+		return SCompoundWidget::OnPreviewMouseButtonDown(MyGeometry, MouseEvent);
+	}
+
+	void SContentSourceNavigationTree::OnDragEnter(const FGeometry& MyGeometry, const FDragDropEvent& DragDropEvent)
+	{
+		// Slate sends OnDragEnter to the widgets which start a drag before it sends any other drag event, wherever the cursor is, so the drag
+		// of the tree leaves out the rows which the user cannot see before a drop target outside the tree reads it
+		const TSharedPtr<UE::Editor::DataStorage::Widgets::FTedsDragDropOp> Operation = DragDropEvent.GetOperationAs<UE::Editor::DataStorage::Widgets::FTedsDragDropOp>();
+		if (bCanStartTreeDrag && Operation)
+		{
+			RemoveRowsHiddenBySearch(*Operation);
+		}
+		bCanStartTreeDrag = false;
+	}
+
+	FReply SContentSourceNavigationTree::OnDragOver(const FGeometry& MyGeometry, const FDragDropEvent& DragDropEvent)
+	{
+		const TSharedPtr<SNavigableContentView> PinnedView = View.Pin();
+		return PinnedView
+			? ItemDropTarget.DragOver(*PinnedView, DragDropEvent, [this, &DragDropEvent]() { return FindDropLocation(DragDropEvent); })
+			: FReply::Unhandled();
+	}
+
+	FReply SContentSourceNavigationTree::OnDrop(const FGeometry& MyGeometry, const FDragDropEvent& DragDropEvent)
+	{
+		const TSharedPtr<SNavigableContentView> PinnedView = View.Pin();
+		return PinnedView
+			? ItemDropTarget.Drop(SharedThis(this), *PinnedView, DragDropEvent, [this, &DragDropEvent]() { return FindDropLocation(DragDropEvent); })
+			: FReply::Unhandled();
+	}
+
+	void SContentSourceNavigationTree::OnDragLeave(const FDragDropEvent& DragDropEvent)
+	{
+		ItemDropTarget.DragLeave(DragDropEvent);
+	}
+
+	UE::Editor::DataStorage::RowHandle SContentSourceNavigationTree::FindDropLocation(const FDragDropEvent& DragDropEvent)
+	{
+		if (!NavigationTree)
+		{
+			return UE::Editor::DataStorage::InvalidRowHandle;
+		}
+		const UE::Editor::DataStorage::RowHandle Target = GetTargetRow(ItemDropTarget.FindRowUnderDrag(*Storage, NavigationTree->GetWidgetRowHandle(), DragDropEvent));
+		return IsSourcesRow(Target) ? UE::Editor::DataStorage::InvalidRowHandle : Target;
+	}
+
 	TArray<UE::Editor::DataStorage::RowHandle> SContentSourceNavigationTree::GetSelectedItemRows() const
 	{
 		TArray<UE::Editor::DataStorage::RowHandle> ItemRows;
 		if (NavigationTree)
 		{
-			NavigationTree->ForEachSelectedRow([this, &ItemRows](UE::Editor::DataStorage::RowHandle Row)
+			// The tree keeps the selection of a row which its search hides, and a key press or a menu must not edit an item which the user cannot see
+			const TSet<UE::Editor::DataStorage::RowHandle> HiddenRows = FindSelectedRowsHiddenBySearch();
+			TSet<UE::Editor::DataStorage::RowHandle> AddedRows;
+			NavigationTree->ForEachSelectedRow([this, &ItemRows, &HiddenRows, &AddedRows](UE::Editor::DataStorage::RowHandle Row)
 			{
-				// The tree keeps the selection of a row which its search hides, and a key press or a menu must not edit an item which the user cannot see
-				if (!NavigationTreeRows || !NavigationTreeRows->GetRows().Contains(Row))
+				if (!NavigationTreeRows || HiddenRows.Contains(Row))
 				{
 					return;
 				}
 				const UE::Editor::DataStorage::RowHandle Target = GetTargetRow(Row);
-				if (!IsSourcesRow(Target) && Storage->IsRowAvailable(Target))
+				if (IsSourcesRow(Target) || !Storage->IsRowAvailable(Target))
 				{
-					ItemRows.AddUnique(Target);
+					return;
+				}
+				bool bIsAdded = false;
+				AddedRows.Add(Target, &bIsAdded);
+				if (!bIsAdded)
+				{
+					ItemRows.Add(Target);
 				}
 			});
 		}
 		return ItemRows;
+	}
+
+	void SContentSourceNavigationTree::RemoveRowsHiddenBySearch(UE::Editor::DataStorage::Widgets::FTedsDragDropOp& Operation) const
+	{
+		using namespace UE::Editor::DataStorage;
+
+		if (!NavigationTree || !NavigationTreeRows)
+		{
+			return;
+		}
+		// A row of NavigationTree drags each selected tree row once. A press in the tree can start no drag, and a later drag from another
+		// widget, such as the item list, then holds other rows
+		TSet<RowHandle> SelectedRows;
+		NavigationTree->ForEachSelectedRow([&SelectedRows](RowHandle Row)
+		{
+			SelectedRows.Add(Row);
+		});
+		const FRowHandleArrayView DraggedRows = Operation.GetRows();
+		if (DraggedRows.Num() != SelectedRows.Num() || !Algo::AllOf(DraggedRows, [&SelectedRows](RowHandle Row) { return SelectedRows.Contains(Row); }))
+		{
+			return;
+		}
+		Operation.GetRowArray().Remove(FindSelectedRowsHiddenBySearch().Array());
+	}
+
+	TSet<UE::Editor::DataStorage::RowHandle> SContentSourceNavigationTree::FindSelectedRowsHiddenBySearch() const
+	{
+		using namespace UE::Editor::DataStorage;
+
+		TSet<RowHandle> HiddenRows;
+		if (!NavigationTree || !NavigationTreeRows)
+		{
+			return HiddenRows;
+		}
+		NavigationTree->ForEachSelectedRow([&HiddenRows](RowHandle Row)
+		{
+			HiddenRows.Add(Row);
+		});
+		// The rows of the tree are in no order of their handles, so one walk over them takes out the shown rows, which is faster than a search
+		// of the rows for each selected row
+		for (const RowHandle ShownRow : NavigationTreeRows->GetRows())
+		{
+			if (HiddenRows.IsEmpty())
+			{
+				break;
+			}
+			HiddenRows.Remove(ShownRow);
+		}
+		return HiddenRows;
 	}
 
 	void SContentSourceNavigationTree::BeginItemRename(UE::Editor::DataStorage::RowHandle ItemRow)

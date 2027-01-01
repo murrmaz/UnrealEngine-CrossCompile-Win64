@@ -19,6 +19,7 @@ class UClass;
 class UMaterial;
 class UMaterialEditorOnlyData;
 class UMaterialExpression;
+class UMaterialExpressionCustomOutput;
 class UMaterialFunction;
 class UMaterialFunctionEditorOnlyData;
 class UMaterialFunctionInterface;
@@ -65,6 +66,8 @@ public:
 	virtual FStaticParameterSetEditorOnlyData* GetMaterialInstanceStaticParameters(const UMaterialInstance& Owner) = 0;
 	virtual void SetCachedExpressionData(UMaterialInterface& Owner, const TSharedPtr<FMaterialCachedExpressionEditorOnlyData>& CachedExpressionData) = 0;
 	virtual TConstArrayView<TObjectPtr<UMaterialExpression>> GetMaterialFunctionExpressions(const UMaterialFunctionEditorOnlyData& EditorOnlyData) = 0;
+	// Adds the custom output expressions of the material's own graph. They are not connected to it, so translation must be given them.
+	virtual void GatherCustomOutputExpressions(const UMaterial& Owner, TArray<UMaterialExpressionCustomOutput*>& OutCustomOutputs) = 0;
 
 protected:
 	~IMaterialEditorOnlyDataHost() = default;

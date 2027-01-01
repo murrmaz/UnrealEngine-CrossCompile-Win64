@@ -14,6 +14,7 @@
 #include "Animation/AnimationPoseData.h"
 #include "Animation/BlendSpaceHelpers.h"
 #include "Animation/BlendSpace1DHelpers.h"
+#include "Animation/Skeleton.h"
 #include "Animation/SkeletonRemapping.h"
 #include "Animation/SkeletonRemappingRegistry.h"
 #include "Math/UnrealMathUtility.h"
@@ -43,6 +44,12 @@ struct FBlendSpaceScratchData : public TThreadSingleton<FBlendSpaceScratchData>
 	TArray<FBlendSampleData> NewSampleDataList;
 	TArray<FGridBlendSample, TInlineAllocator<4> > RawGridSamples;
 };
+
+//======================================================================================================================
+void FPerBoneInterpolation::Initialize(const USkeleton* Skeleton)
+{
+	USkeleton::InitializeBoneReference(BoneReference, Skeleton);
+}
 
 //======================================================================================================================
 UBlendSpace::UBlendSpace(const FObjectInitializer& ObjectInitializer)
@@ -1148,7 +1155,7 @@ TSharedPtr<IInterpolationIndexProvider::FPerBoneInterpolationData> UBlendSpace::
 			FBoneReference& Bone = Data->Data[Iter].PerBoneBlend.BoneReference;
 			// Note that for blendspace graphs, the bone index won't have been set since the skeleton wasn't known at
 			// creation time. In that case, look it up (but note that it could be slow).
-			Bone.Initialize(RuntimeSkeleton);
+			USkeleton::InitializeBoneReference(Bone, RuntimeSkeleton);
 		}
 	}
 
@@ -1179,7 +1186,7 @@ int32 UBlendSpace::GetPerBoneInterpolationIndex(
 		const int32 OriginalIndex = SortedData[Iter].OriginalIndex;
 		const FBoneReference& SmoothedBone = PerBoneInterpolation.BoneReference;
 
-		FSkeletonPoseBoneIndex SkelBoneIndex = SmoothedBone.GetSkeletonPoseIndex(RequiredBones);
+		FSkeletonPoseBoneIndex SkelBoneIndex = RequiredBones.GetSkeletonPoseIndexFromBoneReference(SmoothedBone);
 
 		// Remap to the target skeleton, using skeleton remapping, as we might be applying this blend space onto another skeleton than the asset was created for.
 		if (SkeletonRemapping.IsValid())
@@ -1232,7 +1239,7 @@ int32 UBlendSpace::GetPerBoneInterpolationIndex(
 		const FBoneReference& SmoothedBone = PerBoneInterpolation.BoneReference;
 
 		// Bone references are stored as skeleton bones, we can use a dummy bone container as it isn't required
-		FSkeletonPoseBoneIndex SmoothedSkelBoneIndex = SmoothedBone.GetSkeletonPoseIndex(UE::Anim::Private::DummyContainer);
+		FSkeletonPoseBoneIndex SmoothedSkelBoneIndex = UE::Anim::Private::DummyContainer.GetSkeletonPoseIndexFromBoneReference(SmoothedBone);
 
 		// Remap to the target skeleton, using skeleton remapping, as we might be applying this blend space onto another skeleton than the asset was created for.
 		if (SkeletonRemapping.IsValid())
@@ -2333,12 +2340,6 @@ bool UBlendSpace::DoesAnimationMatchExistingSamples(const UAnimSequence* Animati
 	return bMatchesExistingAnimations;
 }
 
-bool UBlendSpace::ShouldAnimationBeAdditive() const
-{
-	const bool bShouldBeAdditive = !ContainsNonAdditiveSamples();
-	return bShouldBeAdditive;
-}
-
 bool UBlendSpace::IsAnimationCompatibleWithSkeleton(const UAnimSequence* AnimationSequence) const
 {
 	// Check if the animation sequences skeleton is compatible with the blendspace one
@@ -2863,11 +2864,6 @@ bool UBlendSpace::IsSameSamplePoint(const FVector& SamplePointA, const FVector& 
 
 
 #if WITH_EDITOR
-bool UBlendSpace::ContainsNonAdditiveSamples() const
-{
-	return ContainsMatchingSamples(AAT_None);
-}
-
 void UBlendSpace::UpdatePreviewBasePose()
 {
 #if WITH_EDITORONLY_DATA

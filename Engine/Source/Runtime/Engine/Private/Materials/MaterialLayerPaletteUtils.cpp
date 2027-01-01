@@ -18,6 +18,7 @@
 #include "Materials/MaterialFunction.h"
 #include "Materials/MaterialFunctionInstance.h"
 #include "Materials/MaterialFunctionInterface.h"
+#include "Materials/MaterialFunctionInterfaceEditorFunctions.h"
 #include "Materials/MaterialFunctionMaterialLayerBlendInstance.h"
 #include "Materials/MaterialFunctionMaterialLayerInstance.h"
 #include "Materials/MaterialInstance.h"
@@ -219,7 +220,7 @@ namespace UE::MaterialLayers::PaletteUtilsPrivate
 
 		// Sorted, the order functions are visited in says nothing about the code.
 		TArray<FGuid, TInlineAllocator<16>> DependencyIds;
-		BaseFunction->IterateDependentFunctions([&DependencyIds](UMaterialFunctionInterface* InDependency)
+		BaseFunction->GetPartial<FMaterialFunctionInterfaceEditorFunctions>().IterateDependentFunctions([&DependencyIds](UMaterialFunctionInterface* InDependency)
 		{
 			if (InDependency)
 			{
@@ -311,7 +312,7 @@ namespace UE::MaterialLayers::PaletteUtilsPrivate
 			}
 			return true;
 		};
-		InFunction->IterateDependentFunctions(AddOverrides);
+		InFunction->GetPartial<FMaterialFunctionInterfaceEditorFunctions>().IterateDependentFunctions(AddOverrides);
 		AddOverrides(InFunction);
 	}
 }

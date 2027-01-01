@@ -33,15 +33,6 @@ namespace Nanite
 	struct FResources;
 }
 
-namespace UE::StaticMesh
-{
-	/**
-	 * Engine's half of the render data and ray tracing proxy types below: the editor functions that need Engine's mesh build
-	 * settings or the static mesh's source models. Defined in Engine (StaticMeshEngineRenderData.h); a friend of these types.
-	 */
-	struct FRenderDataEngine;
-}
-
 struct FStaticMeshSectionOpacityMicromapLink
 {
 	// Used to mark the link as disabled
@@ -145,8 +136,8 @@ struct FStaticMeshRayTracingProxy
  * FStaticMeshRenderData - All data needed to render a static mesh.
  *
  * It serializes itself and initializes and releases its resources. The vertex factories and Nanite resources are the renderer's: the
- * mesh's IStaticMeshRenderResources makes and releases them. The editor work that needs Engine (the section info, the UV densities
- * and the per-LOD cook settings) is in UE::StaticMesh::FRenderDataEngine, reached through IStaticMeshBuildEditorEvents.
+ * mesh's IStaticMeshRenderResources makes and releases them. The mesh's derived data partial resolves the section info and makes the
+ * per-LOD cook decisions, reached through IStaticMeshDerivedDataEvents.
  */
 class FStaticMeshRenderData
 {
@@ -209,7 +200,7 @@ public:
 	UE_API bool HasValidNaniteData() const;
 
 #if !WITH_EDITOR
-	/** The editor version, which emulates the platform's value, is FRenderDataEngine::HasNaniteFallbackMesh. */
+	/** The editor version, which emulates the platform's value, is in Engine: UE::StaticMesh::FRenderDataEngine::HasNaniteFallbackMesh. */
 	UE_API bool HasNaniteFallbackMesh(EShaderPlatform ShaderPlatform) const;
 #endif
 
@@ -276,8 +267,8 @@ public:
 
 	/**
 	 * Serializes the render data of Owner: the LODs, the ray tracing proxy, and for cooked data the Nanite resources and the inlined
-	 * distance field and card data. bCooked: the archive holds cooked data. The editor's cook decisions come from the mesh's build
-	 * partial (IStaticMeshBuildEditorEvents); without it the render data serializes as in a cooked game.
+	 * distance field and card data. bCooked: the archive holds cooked data. The editor's cook decisions come from the mesh's
+	 * derived data partial (IStaticMeshDerivedDataEvents); without it the render data serializes as in a cooked game.
 	 */
 	UE_API void Serialize(FArchive& Ar, UStaticMesh* Owner, bool bCooked);
 
@@ -296,7 +287,6 @@ public:
 #endif
 
 private:
-	friend struct UE::StaticMesh::FRenderDataEngine;
 #if WITH_EDITOR
 	friend bool UE::StaticMesh::Private::CacheRenderDataBuild(FStaticMeshRenderData&, FStaticMeshRenderDataBuildData&, const ITargetPlatform*, UStaticMesh*, const FStaticMeshLODSettings&);
 #endif

@@ -3,21 +3,38 @@
 
 #include "ContentSourceItemEdits.h"
 
+#include "Algo/AllOf.h"
 #include "Algo/AnyOf.h"
+#include "Algo/Count.h"
 #include "Containers/Map.h"
 #include "Containers/Set.h"
+#include "ContentSourceFavorites.h"
 #include "ContentSourceSync.h"
 #include "ContentSources/ContentSourceAddNewMenuContext.h"
 #include "ContentSources/IContentSource.h"
+#include "DragAndDrop/DecoratedDragDropOp.h"
+#include "DragAndDrop/TedsDragDropOp.h"
+#include "Elements/Columns/TypedElementMiscColumns.h"
+#include "Elements/Columns/TypedElementSlateWidgetColumns.h"
+#include "Elements/Columns/TypedElementUIColumns.h"
 #include "Elements/Interfaces/TypedElementDataStorageInterface.h"
+#include "Framework/Application/SlateApplication.h"
 #include "Framework/Commands/GenericCommands.h"
 #include "Framework/Commands/UICommandList.h"
+#include "Framework/MultiBox/MultiBoxBuilder.h"
 #include "Framework/Notifications/NotificationManager.h"
 #include "HAL/PlatformApplicationMisc.h"
+#include "HAL/PlatformTime.h"
+#include "Input/DragAndDrop.h"
+#include "Input/Events.h"
 #include "Internationalization/LocKeyFuncs.h"
+#include "Layout/WidgetPath.h"
 #include "Misc/Optional.h"
+#include "Palettes/ContentSourcePalettes.h"
 #include "SNavigableContentView.h"
 #include "Styling/AppStyle.h"
+#include "TedsTableViewerUtils.h"
+#include "TedsTableViewerWidgetColumns.h"
 #include "Textures/SlateIcon.h"
 #include "Widgets/Notifications/SNotificationList.h"
 
@@ -132,6 +149,52 @@ namespace TedsContentBrowser::Private
 		}
 
 		/**
+		 * Returns true if Source can move the item of Row into TargetLocation, or copy it there when bIsMove is false. Otherwise, returns false
+		 * with the reason in OutReason
+		 */
+		static bool CanMoveOrCopyItem(const UE::Editor::ContentBrowser::IContentSource& Source, UE::Editor::DataStorage::RowHandle Row,
+			UE::Editor::DataStorage::RowHandle TargetLocation, bool bIsMove, FText* OutReason)
+		{
+			return bIsMove ? Source.CanMoveItem(Row, TargetLocation, OutReason) : Source.CanCopyItem(Row, TargetLocation, OutReason);
+		}
+
+		/** Returns the rows of Rows which Source can move into TargetLocation, or copy there when bIsMove is false, and the reasons of the others */
+		static FCheckedRows CheckMoveOrCopyRows(const UE::Editor::ContentBrowser::IContentSource& Source, TConstArrayView<UE::Editor::DataStorage::RowHandle> Rows,
+			UE::Editor::DataStorage::RowHandle TargetLocation, bool bIsMove)
+		{
+			return CheckEachRow(Rows, [&Source, TargetLocation, bIsMove](UE::Editor::DataStorage::RowHandle Row, FText* OutReason)
+			{
+				return CanMoveOrCopyItem(Source, Row, TargetLocation, bIsMove, OutReason);
+			});
+		}
+
+		/**
+		 * Returns true if the content source of View can move one of Rows into TargetLocation, or copy one there when bIsMove is false.
+		 * Otherwise, returns false with the first reason in OutReason
+		 */
+		static bool CanMoveOrCopyAnyRow(const SNavigableContentView& View, TConstArrayView<UE::Editor::DataStorage::RowHandle> Rows,
+			UE::Editor::DataStorage::RowHandle TargetLocation, bool bIsMove, FText& OutReason)
+		{
+			const UE::Editor::ContentBrowser::IContentSource& Source = *View.GetContentSource();
+			OutReason = FText();
+			// The entries of the menu need one row only, and each entry checks every row again when it runs
+			for (const UE::Editor::DataStorage::RowHandle Row : Rows)
+			{
+				FText Reason;
+				if (CanMoveOrCopyItem(Source, Row, TargetLocation, bIsMove, &Reason))
+				{
+					OutReason = FText();
+					return true;
+				}
+				if (OutReason.IsEmpty())
+				{
+					OutReason = MoveTemp(Reason);
+				}
+			}
+			return false;
+		}
+
+		/**
 		 * Calls OnSourceChanged once when the edit of Result has changed the data of its items, and OnEnded when the edit ends. Notifies the user
 		 * of the reason of each failure. OnSourceChanged and OnEnded can be empty
 		 */
@@ -208,13 +271,16 @@ namespace TedsContentBrowser::Private
 		}
 
 		/**
-		 * Shows a notification of a copy of NumItems items into TargetLocation.
-		 * NumItems counts each item given to the edit, even when the edit copies only some of them
+		 * Shows a notification of a move of NumItems items into TargetLocation, or of a copy when bIsMove is false.
+		 * NumItems counts each item given to the edit, as the drop of the old Content Browser does, even when the edit moves or copies only
+		 * some of them
 		 */
-		static void NotifyItemsCopied(const SNavigableContentView& View, int32 NumItems, UE::Editor::DataStorage::RowHandle TargetLocation)
+		static void NotifyItemsMovedOrCopied(const SNavigableContentView& View, bool bIsMove, int32 NumItems, UE::Editor::DataStorage::RowHandle TargetLocation)
 		{
-			FNotificationInfo Info(FText::Format(LOCTEXT("ItemsCopied", "{0} {0}|plural(one=item,other=items) copied to '.../{1}'"), NumItems,
-				FText::FromString(View.GetItemName(TargetLocation))));
+			const FText Format = bIsMove
+				? LOCTEXT("ItemsMoved", "{0} {0}|plural(one=item,other=items) moved to '.../{1}'")
+				: LOCTEXT("ItemsCopied", "{0} {0}|plural(one=item,other=items) copied to '.../{1}'");
+			FNotificationInfo Info(FText::Format(Format, NumItems, View.GetCrumbLabel(TargetLocation)));
 			Info.ExpireDuration = 3.0f;
 			FSlateNotificationManager::Get().AddNotification(Info);
 		}
@@ -234,6 +300,130 @@ namespace TedsContentBrowser::Private
 				return false;
 			}
 			return true;
+		}
+
+		/** Returns the innermost widget under the cursor of Event, else null */
+		static TSharedPtr<SWidget> FindHoveredWidget(const FDragDropEvent& Event)
+		{
+			const FWidgetPath* EventPath = Event.GetEventPath();
+			return EventPath && EventPath->Widgets.Num() > 0 ? EventPath->Widgets.Last().Widget.ToSharedPtr() : nullptr;
+		}
+
+		/** The rows of a drag of a content source, with the path key of each row when the drag carries them */
+		struct FDraggedRows
+		{
+			TArray<UE::Editor::DataStorage::RowHandle> Rows;
+			TArray<FString> PathKeys;
+		};
+
+		/** Returns the rows which Operation drags, with their path keys when Operation carries them, else no row */
+		static FDraggedRows ReadDraggedRows(const SNavigableContentView& View, const FDragDropOperation& Operation)
+		{
+			using namespace UE::Editor::DataStorage;
+
+			FDraggedRows Dragged;
+			// A palette drags the rows of its base content source, so a view of that content source takes them
+			auto ReadSourceRows = [&View, &Dragged](FName BaseSource, const FContentSourceDraggedRows& DraggedRows)
+			{
+				if (BaseSource == View.GetFavoritesSourceName())
+				{
+					Dragged.Rows = DraggedRows.Rows;
+					Dragged.PathKeys = DraggedRows.PathKeys;
+				}
+			};
+			if (Operation.IsOfType<FContentSourceAssetDragDropOp>())
+			{
+				const FContentSourceAssetDragDropOp& SourceOperation = static_cast<const FContentSourceAssetDragDropOp&>(Operation);
+				ReadSourceRows(SourceOperation.GetBaseSource(), SourceOperation.GetDraggedRows());
+			}
+			else if (Operation.IsOfType<FContentSourceRowDragDropOp>())
+			{
+				const FContentSourceRowDragDropOp& SourceOperation = static_cast<const FContentSourceRowDragDropOp&>(Operation);
+				ReadSourceRows(SourceOperation.GetBaseSource(), SourceOperation.GetDraggedRows());
+			}
+			else if (Operation.IsOfType<Widgets::FTedsDragDropOp>())
+			{
+				// The navigation tree drags a favorite as its favorite row, which FTypedElementRowReferenceColumn links to the location row. A
+				// selection of a favorite and of its location drags that location once
+				const ICoreProvider& Storage = View.GetStorage();
+				TSet<RowHandle> AddedRows;
+				for (const RowHandle Row : static_cast<const Widgets::FTedsDragDropOp&>(Operation).GetRows())
+				{
+					const FTypedElementRowReferenceColumn* Reference = Storage.HasColumns<FContentSourceFavoriteColumn>(Row)
+						? Storage.GetColumn<FTypedElementRowReferenceColumn>(Row) : nullptr;
+					const RowHandle DraggedRow = Reference ? Reference->Row : Row;
+					bool bIsAdded = false;
+					AddedRows.Add(DraggedRow, &bIsAdded);
+					if (!bIsAdded)
+					{
+						Dragged.Rows.Add(DraggedRow);
+					}
+				}
+			}
+			return Dragged;
+		}
+
+		/** The path keys of the rows of the last drag which entered a view and carries no path key */
+		struct FKnownDragPathKeys
+		{
+			TWeakPtr<FDragDropOperation> Operation;
+			/** The base content source of the view which listed the rows, else NAME_None */
+			FName SourceName;
+			TArray<FString> PathKeys;
+			/** The base content sources of the views which list not all the rows, so their next entries read no row */
+			TArray<FName> RefusedSourceNames;
+		};
+
+		/** Returns the path keys of RecordDragPathKeys. The views of all content sources share them, as a drag can go from one view to another */
+		static FKnownDragPathKeys& GetKnownDragPathKeys()
+		{
+			static FKnownDragPathKeys KnownDragPathKeys;
+			return KnownDragPathKeys;
+		}
+
+		/** Returns the path keys of Dragged, else the path keys which RecordDragPathKeys recorded for Operation in a view of the content source of View */
+		static TConstArrayView<FString> FindDragPathKeys(const SNavigableContentView& View, const FDragDropOperation& Operation, const FDraggedRows& Dragged)
+		{
+			if (!Dragged.PathKeys.IsEmpty())
+			{
+				return Dragged.PathKeys;
+			}
+			const FKnownDragPathKeys& Known = GetKnownDragPathKeys();
+			const bool bIsKnown = Known.Operation.HasSameObject(&Operation) && !Known.SourceName.IsNone() && Known.SourceName == View.GetFavoritesSourceName();
+			return bIsKnown ? TConstArrayView<FString>(Known.PathKeys) : TConstArrayView<FString>();
+		}
+
+		/**
+		 * Returns the rows of Dragged if each is listed in a location of View, else no row. A refresh of the content source can replace the
+		 * dragged rows during the drag, and PathKeys, the path key of each row of Dragged, find the rows again
+		 */
+		static TArray<UE::Editor::DataStorage::RowHandle> FindDraggedItemRows(const SNavigableContentView& View, const FDraggedRows& Dragged,
+			TConstArrayView<FString> PathKeys)
+		{
+			using namespace UE::Editor::DataStorage;
+
+			TArray<RowHandle> Rows = Dragged.Rows;
+			// ResolveRows also refuses a row which a rename or a move gave another path key, as the menu of the drop does. It also refuses an extra
+			// item given by the content source before the OnItemsChanged of its refresh, as View knows no path key of that item until then. That
+			// OnItemsChanged makes FItemDropTarget check the drag again
+			if (PathKeys.Num() == Rows.Num())
+			{
+				Rows = View.ResolveRows(Rows, PathKeys);
+			}
+			// A TEDS list or tree drags its rows with FTedsDragDropOp, and the rows of another viewer, such as the actors of the outliner, are in no
+			// location of the view. IsListedInFolder walks up through the extra items of the view, so a hidden location above an extra item hides
+			// it too. A row which ResolveRows found in place of a gone row passed its own listed check, which reads the new extra items before
+			// GetExtraItemLocations holds them
+			const TSet<RowHandle> DraggedRows(Dragged.Rows);
+			const bool bAreItemRows = !Rows.IsEmpty() && Algo::AllOf(Rows, [&View, &DraggedRows](RowHandle Row)
+			{
+				return View.GetStorage().IsRowAvailable(Row) && (!DraggedRows.Contains(Row) || View.IsListedInFolder(Row));
+			});
+			if (!bAreItemRows)
+			{
+				Rows.Reset();
+			}
+			return Rows;
 		}
 	}
 
@@ -366,7 +556,7 @@ namespace TedsContentBrowser::Private
 		{
 			if (const TSharedPtr<const SNavigableContentView> PinnedView = WeakView.Pin())
 			{
-				ItemEdits::NotifyItemsCopied(*PinnedView, NumItems, TargetLocation);
+				ItemEdits::NotifyItemsMovedOrCopied(*PinnedView, /*bIsMove=*/ false, NumItems, TargetLocation);
 			}
 		}, /*OnEnded=*/ nullptr);
 	}
@@ -592,6 +782,382 @@ namespace TedsContentBrowser::Private
 			ItemEdits::NotifyEditError(FText::Format(LOCTEXT("NoDuplicateName", "No copy of {0}: each name tried for the copy is taken."),
 				FText::FromString(FString::Join(NamesWithNoCopy, TEXT(", ")))));
 		}
+	}
+
+	bool AddMoveCopyEntries(FMenuBuilder& MenuBuilder, const SNavigableContentView& View, TConstArrayView<UE::Editor::DataStorage::RowHandle> Rows,
+		UE::Editor::DataStorage::RowHandle TargetLocation, TConstArrayView<FString> PathKeys)
+	{
+		TArray<UE::Editor::DataStorage::RowHandle> MenuRows(Rows);
+		const TArray<FString> MenuPathKeys = PathKeys.Num() == MenuRows.Num() ? TArray<FString>(PathKeys) : View.GetPathKeysToResolve(MenuRows);
+		const TArray<UE::Editor::DataStorage::RowHandle> CurrentRows = View.ResolveRows(MenuRows, MenuPathKeys);
+		FText MoveReason;
+		FText CopyReason;
+		const bool bCanMove = ItemEdits::CanMoveOrCopyAnyRow(View, CurrentRows, TargetLocation, /*bIsMove=*/ true, MoveReason);
+		const bool bCanCopy = ItemEdits::CanMoveOrCopyAnyRow(View, CurrentRows, TargetLocation, /*bIsMove=*/ false, CopyReason);
+		if (!bCanMove && !bCanCopy)
+		{
+			return false;
+		}
+		// The tooltip of a disabled entry gives the reason of the content source, else a fixed text, as a content source can refuse with no reason
+		if (MoveReason.IsEmpty())
+		{
+			MoveReason = LOCTEXT("DragDropMoveRefused", "The dragged items cannot move to this location.");
+		}
+		if (CopyReason.IsEmpty())
+		{
+			CopyReason = LOCTEXT("DragDropCopyRefused", "The dragged items cannot be copied to this location.");
+		}
+		MenuBuilder.BeginSection("MoveCopy", FText::Format(LOCTEXT("MoveCopyMenuHeading_Fmt", "Move/Copy to {0}"), View.GetCrumbLabel(TargetLocation)));
+		const TWeakPtr<const SNavigableContentView> WeakView = StaticCastSharedRef<const SNavigableContentView>(View.AsShared());
+		// A refresh of the content source can replace the rows while the menu is open, so each entry finds the rows again with ResolveRows, as
+		// the right-click menu does. The target resolves alone, as ResolveRows gives each row once and the target can be a dragged row too
+		const FString TargetPathKey = View.GetPathKeysToResolve({ TargetLocation })[0];
+		auto AddEntry = [&MenuBuilder, &WeakView, &MenuRows, &MenuPathKeys, TargetLocation, &TargetPathKey](FName Name, const FText& Label, const FText& ToolTip,
+			bool bIsMove, bool bCanRun, const FText& Reason)
+		{
+			MenuBuilder.AddMenuEntry(Label, bCanRun ? ToolTip : Reason, FSlateIcon(), FUIAction(
+				FExecuteAction::CreateLambda([WeakView, bIsMove, MenuRows, MenuPathKeys, TargetLocation, TargetPathKey]()
+				{
+					const TSharedPtr<const SNavigableContentView> PinnedView = WeakView.Pin();
+					if (!PinnedView)
+					{
+						return;
+					}
+					const TArray<UE::Editor::DataStorage::RowHandle> Rows = PinnedView->ResolveRows(MenuRows, MenuPathKeys);
+					const TArray<UE::Editor::DataStorage::RowHandle> Targets = PinnedView->ResolveRows({ TargetLocation }, { TargetPathKey });
+					// The items can change while the menu is open, so the entry checks each item again
+					const UE::Editor::ContentBrowser::IContentSource& RunSource = *PinnedView->GetContentSource();
+					const ItemEdits::FCheckedRows Checked = Targets.Num() == 1
+						? ItemEdits::CheckMoveOrCopyRows(RunSource, Rows, Targets[0], bIsMove) : ItemEdits::FCheckedRows();
+					ItemEdits::NotifyEditErrors(Checked.Reasons);
+					if (Checked.Accepted.IsEmpty())
+					{
+						// ResolveRows returns no row when a dragged item or the target is gone, so the check gives no reason and the
+						// notification shows a fixed text
+						if (Checked.Reasons.IsEmpty())
+						{
+							ItemEdits::NotifyEditError(LOCTEXT("DropChanged", "The dragged items or the target changed while the menu was open."));
+						}
+						return;
+					}
+					const UE::Editor::DataStorage::RowHandle RunTarget = Targets[0];
+					const TSharedRef<UE::Editor::ContentBrowser::FItemEditResult> Result = bIsMove
+						? RunSource.BulkMoveItems(Checked.Accepted, RunTarget) : RunSource.BulkCopyItems(Checked.Accepted, RunTarget);
+					ItemEdits::FollowItemEdit(Result, [WeakView, bIsMove, NumItems = Checked.Accepted.Num(), RunTarget]()
+					{
+						if (const TSharedPtr<const SNavigableContentView> ChangedView = WeakView.Pin())
+						{
+							ItemEdits::NotifyItemsMovedOrCopied(*ChangedView, bIsMove, NumItems, RunTarget);
+						}
+					}, /*OnEnded=*/ nullptr);
+				}),
+				FCanExecuteAction::CreateLambda([bCanRun]() { return bCanRun; })), Name);
+		};
+		AddEntry("MoveHere", LOCTEXT("DragDropMove", "Move Here"),
+			LOCTEXT("DragDropMoveTooltip", "Move the dragged items to this location."),
+			/*bIsMove=*/ true, bCanMove, MoveReason);
+		AddEntry("CopyHere", LOCTEXT("DragDropCopy", "Copy Here"),
+			LOCTEXT("DragDropCopyTooltip", "Copy the dragged items to this location."),
+			/*bIsMove=*/ false, bCanCopy, CopyReason);
+		MenuBuilder.EndSection();
+		return true;
+	}
+
+	UE::Editor::DataStorage::RowHandle FItemDropTarget::FindRowUnderDrag(const UE::Editor::DataStorage::ICoreProvider& Storage,
+		UE::Editor::DataStorage::RowHandle ViewerWidgetRow, const FDragDropEvent& Event)
+	{
+		using namespace UE::Editor::DataStorage;
+
+		const TSharedPtr<SWidget> HoveredWidget = ItemEdits::FindHoveredWidget(Event);
+		// A row of a list or a tree sets the drop target of its viewer as the drag enters it
+		if (const FTableViewerDropInfoColumn* DropInfo = Storage.GetColumn<FTableViewerDropInfoColumn>(ViewerWidgetRow))
+		{
+			LastHoveredWidget = HoveredWidget;
+			LastViewerWidgetRow = ViewerWidgetRow;
+			LastRowUnderDrag = DropInfo->DropTarget;
+			return DropInfo->DropTarget;
+		}
+		if (!HoveredWidget)
+		{
+			return InvalidRowHandle;
+		}
+		// The table viewer removes its drop target in its own OnDrop, before the OnDrop of the widgets around it, so a drop reads the row of
+		// the last drag over the same widget. The same widget shows the same row, as a list or a tile view gives no row widget to another item
+		// (SListView::GenerateWidgetForItem)
+		if (LastHoveredWidget.Pin() == HoveredWidget && LastViewerWidgetRow == ViewerWidgetRow)
+		{
+			return LastRowUnderDrag;
+		}
+		// A tile sets no drop target, so FindRowUnderDrag searches the widgets of the tiles, once for each widget which the cursor enters
+		const FWidgetPath* EventPath = Event.GetEventPath();
+		TSet<const SWidget*> WidgetsUnderDrag;
+		for (int32 Index = 0; Index < EventPath->Widgets.Num(); ++Index)
+		{
+			WidgetsUnderDrag.Add(&EventPath->Widgets[Index].Widget.Get());
+		}
+		auto IsUnderDrag = [&WidgetsUnderDrag](const ICoreProvider& Context, RowHandle WidgetRow)
+		{
+			const FTypedElementSlateWidgetReferenceColumn* WidgetColumn = Context.GetColumn<FTypedElementSlateWidgetReferenceColumn>(WidgetRow);
+			const TSharedPtr<SWidget> Widget = WidgetColumn ? WidgetColumn->Widget.Pin() : nullptr;
+			return Widget && WidgetsUnderDrag.Contains(Widget.Get());
+		};
+		const FHierarchyHandle WidgetHierarchy = Storage.FindHierarchyByName(TableViewerUtils::GetWidgetHierarchyName());
+		RowHandle Found = InvalidRowHandle;
+		Storage.IterateChildren(WidgetHierarchy, ViewerWidgetRow, [&IsUnderDrag, &Found](const ICoreProvider& Context, RowHandle TileWidgetRow)
+		{
+			if (!IsUnderDrag(Context, TileWidgetRow))
+			{
+				return true;
+			}
+			const FTypedElementRowReferenceColumn* Reference = Context.GetColumn<FTypedElementRowReferenceColumn>(TileWidgetRow);
+			Found = Reference ? Reference->Row : InvalidRowHandle;
+			return false;
+		});
+		LastHoveredWidget = HoveredWidget;
+		LastViewerWidgetRow = ViewerWidgetRow;
+		LastRowUnderDrag = Found;
+		return Found;
+	}
+
+	namespace ItemEdits
+	{
+		/** The text and the icon of the decorator of a drag over a location */
+		struct FDropToolTip
+		{
+			FText Text;
+			const FSlateBrush* Icon = nullptr;
+		};
+
+		/**
+		 * Returns the decorator of a drag of DraggedRows over TargetLocation, with the texts of the old Content Browser
+		 * (DragDropHandler.cpp ValidateGenericDragEvent): what a drop does with the items of Moves and Copies, else why no item can go there.
+		 * Returns an empty text when no item can go there and the content source gives no reason, as a content source with no move and no
+		 * copy, so the drag keeps its own decorator, such as for a drop in a viewport
+		 */
+		static FDropToolTip MakeDropToolTip(const SNavigableContentView& View, TConstArrayView<UE::Editor::DataStorage::RowHandle> DraggedRows,
+			UE::Editor::DataStorage::RowHandle TargetLocation, const FCheckedRows& Moves, const FCheckedRows& Copies)
+		{
+			const bool bCanMove = !Moves.Accepted.IsEmpty();
+			const bool bCanCopy = !Copies.Accepted.IsEmpty();
+			if (!bCanMove && !bCanCopy)
+			{
+				FText Reason;
+				if (DraggedRows.Num() == 1 && DraggedRows[0] == TargetLocation)
+				{
+					Reason = LOCTEXT("OnDragLocationOverItself", "Cannot move or copy a location onto itself");
+				}
+				else if (!Moves.Reasons.IsEmpty() || !Copies.Reasons.IsEmpty())
+				{
+					Reason = !Moves.Reasons.IsEmpty() ? Moves.Reasons[0] : Copies.Reasons[0];
+				}
+				else
+				{
+					return {};
+				}
+				return { .Text = MoveTemp(Reason), .Icon = FAppStyle::GetBrush("Graph.ConnectorFeedback.Error") };
+			}
+			auto MakeMoveOrCopyText = [&View](const FText& Verb, TConstArrayView<UE::Editor::DataStorage::RowHandle> Rows)
+			{
+				const FText FirstItemName = FText::FromString(View.GetItemName(Rows[0]));
+				return Rows.Num() > 1
+					? FText::Format(LOCTEXT("OnDragItemsOverLocation_MultipleItems", "{0} '{1}' and {2} {2}|plural(one=other,other=others)"), Verb, FirstItemName, Rows.Num() - 1)
+					: FText::Format(LOCTEXT("OnDragItemsOverLocation_SingularItems", "{0} '{1}'"), Verb, FirstItemName);
+			};
+			const FText MoveVerb = LOCTEXT("DragAndDropMove", "Move");
+			const FText CopyVerb = LOCTEXT("DragAndDropCopy", "Copy");
+			FText MoveOrCopyText;
+			if (bCanMove && bCanCopy && Moves.Accepted != Copies.Accepted)
+			{
+				// Move Here and Copy Here take different items, so the text names the items of each, where the old Content Browser names the
+				// items of both as one
+				MoveOrCopyText = FText::Format(LOCTEXT("OnDragItemsOverLocation_MoveAndCopy", "{0}\n{1}"),
+					MakeMoveOrCopyText(MoveVerb, Moves.Accepted), MakeMoveOrCopyText(CopyVerb, Copies.Accepted));
+			}
+			else if (bCanMove && bCanCopy)
+			{
+				MoveOrCopyText = MakeMoveOrCopyText(LOCTEXT("DragAndDropMoveOrCopy", "Move or copy"), Moves.Accepted);
+			}
+			else
+			{
+				MoveOrCopyText = bCanMove ? MakeMoveOrCopyText(MoveVerb, Moves.Accepted) : MakeMoveOrCopyText(CopyVerb, Copies.Accepted);
+			}
+			TSet<UE::Editor::DataStorage::RowHandle> MovedOrCopiedRows(Moves.Accepted);
+			MovedOrCopiedRows.Append(Copies.Accepted);
+			const int32 NumIgnoredRows = IntCastChecked<int32>(Algo::CountIf(DraggedRows, [&MovedOrCopiedRows](UE::Editor::DataStorage::RowHandle Row)
+			{
+				return !MovedOrCopiedRows.Contains(Row);
+			}));
+			if (NumIgnoredRows > 0)
+			{
+				return { .Text = FText::Format(LOCTEXT("OnDragItemsOverLocation_SomeInvalidItems", "{0}\n\n{1} {1}|plural(one=item,other=items) will be ignored as they cannot be moved or copied"),
+					MoveOrCopyText, NumIgnoredRows), .Icon = FAppStyle::GetBrush("Graph.ConnectorFeedback.OKWarn") };
+			}
+			return { .Text = MoveTemp(MoveOrCopyText), .Icon = FAppStyle::GetBrush("Graph.ConnectorFeedback.OK") };
+		}
+	}
+
+	void RecordDragPathKeys(const SNavigableContentView& View, const FDragDropEvent& Event)
+	{
+		const TSharedPtr<FDragDropOperation> Operation = Event.GetOperation();
+		if (!Operation)
+		{
+			return;
+		}
+		ItemEdits::FKnownDragPathKeys& Known = ItemEdits::GetKnownDragPathKeys();
+		if (!Known.Operation.HasSameObject(Operation.Get()))
+		{
+			Known = { .Operation = Operation };
+		}
+		// A drag can enter a view many times, and the rows of a large drag, such as the actors of the outliner, are read once for each content
+		// source
+		const FName SourceName = View.GetFavoritesSourceName();
+		if (!Known.SourceName.IsNone() || Known.RefusedSourceNames.Contains(SourceName))
+		{
+			return;
+		}
+		const ItemEdits::FDraggedRows Dragged = ItemEdits::ReadDraggedRows(View, *Operation);
+		// Only the view of the content source of the rows lists them, and gives their path keys
+		const bool bListsRows = Dragged.PathKeys.IsEmpty() && !Dragged.Rows.IsEmpty() && Algo::AllOf(Dragged.Rows, [&View](UE::Editor::DataStorage::RowHandle Row)
+		{
+			return View.GetStorage().IsRowAvailable(Row) && View.IsListedInFolder(Row);
+		});
+		if (!bListsRows)
+		{
+			Known.RefusedSourceNames.Add(SourceName);
+			return;
+		}
+		Known.SourceName = SourceName;
+		Known.PathKeys = View.GetPathKeysToResolve(Dragged.Rows);
+	}
+
+	FReply FItemDropTarget::DragOver(const SNavigableContentView& View, const FDragDropEvent& Event, TFunctionRef<UE::Editor::DataStorage::RowHandle()> FindTargetLocation)
+	{
+		const TSharedPtr<FDecoratedDragDropOp> Operation = Event.GetOperationAs<FDecoratedDragDropOp>();
+		const FItemDrop* ItemDrop = FindDrop(View, Event, FindTargetLocation, /*bIsDrop=*/ false);
+		if (LastDrop)
+		{
+			LastDrop->HoveredWidget = ItemEdits::FindHoveredWidget(Event);
+		}
+		if (!Operation || !ItemDrop)
+		{
+			ResetToolTip(Event);
+			return FReply::Unhandled();
+		}
+		// Another drop target, such as the sources tree inside the view, can set or reset the tooltip between two calls, so each call sets it
+		Operation->SetToolTip(ItemDrop->ToolTip, ItemDrop->ToolTipIcon);
+		bShowsToolTip = true;
+		return FReply::Handled();
+	}
+
+	FReply FItemDropTarget::Drop(const TSharedRef<SWidget>& MenuParent, const SNavigableContentView& View, const FDragDropEvent& Event,
+		TFunctionRef<UE::Editor::DataStorage::RowHandle()> FindTargetLocation)
+	{
+		const bool bHasLastDrop = LastDrop && LastDrop->Operation.HasSameObject(Event.GetOperation().Get());
+		// A refresh can put another row under a cursor which does not move, and Slate sends the next DragOver only after it draws that row. The
+		// same widget shows the same row, as a list or a tile view makes a new row widget for each new item and gives no row widget to another
+		// item (SListView::GenerateWidgetForItem)
+		if (bHasLastDrop && LastDrop->HoveredWidget.Pin() != ItemEdits::FindHoveredWidget(Event))
+		{
+			DragLeave(Event);
+			return FReply::Unhandled();
+		}
+		// FindTargetLocation runs again, as the view can go to another location after the last DragOver, which changes the location of a drop
+		// on the empty item list
+		const FItemDrop* ItemDrop = FindDrop(View, Event, FindTargetLocation, /*bIsDrop=*/ true);
+		if (!ItemDrop)
+		{
+			DragLeave(Event);
+			return FReply::Unhandled();
+		}
+		// ClearPathKeys keeps the dragged items out of Recent, as a move or a copy inside the content source is not a use of the items
+		if (const TSharedPtr<FContentSourceAssetDragDropOp> SourceOperation = Event.GetOperationAs<FContentSourceAssetDragDropOp>())
+		{
+			SourceOperation->ClearPathKeys();
+		}
+		// When neither a move nor a copy can run, Drop opens no menu, as the decorator of the drag already shows the reason
+		FMenuBuilder MenuBuilder(/*bInShouldCloseWindowAfterMenuSelection=*/ true, /*InCommandList=*/ nullptr);
+		// The menu finds the rows again from the rows and the path keys of the drag, as the path key of a row which the content source gave
+		// before its OnItemsChanged is unknown to View
+		const bool bHasOperationPathKeys = !ItemDrop->OperationPathKeys.IsEmpty();
+		if (AddMoveCopyEntries(MenuBuilder, View, bHasOperationPathKeys ? ItemDrop->OperationRows : ItemDrop->DraggedRows, ItemDrop->TargetLocation,
+			bHasOperationPathKeys ? ItemDrop->OperationPathKeys : TArray<FString>()))
+		{
+			FSlateApplication::Get().PushMenu(MenuParent, FWidgetPath(), MenuBuilder.MakeWidget(), FSlateApplication::Get().GetCursorPos(),
+				FPopupTransitionEffect(FPopupTransitionEffect::ContextMenu));
+		}
+		ResetToolTip(Event);
+		LastDrop.Reset();
+		return FReply::Handled();
+	}
+
+	void FItemDropTarget::DragLeave(const FDragDropEvent& Event)
+	{
+		ResetToolTip(Event);
+		LastDrop.Reset();
+	}
+
+	void FItemDropTarget::ResetToolTip(const FDragDropEvent& Event)
+	{
+		if (bShowsToolTip)
+		{
+			if (const TSharedPtr<FDecoratedDragDropOp> Operation = Event.GetOperationAs<FDecoratedDragDropOp>())
+			{
+				Operation->ResetToDefaultToolTip();
+			}
+			bShowsToolTip = false;
+		}
+	}
+
+	FItemDropTarget::FItemDrop* FItemDropTarget::FindDrop(const SNavigableContentView& View, const FDragDropEvent& Event,
+		TFunctionRef<UE::Editor::DataStorage::RowHandle()> FindTargetLocation, bool bIsDrop)
+	{
+		const TSharedPtr<FDragDropOperation> Operation = Event.GetOperation();
+		if (!Operation)
+		{
+			return nullptr;
+		}
+		const uint32 ItemEditRevision = View.GetItemEditRevision();
+		// A refresh can remove a row with no OnItemsChanged after it, which keeps the same ItemEditRevision, so the rows are checked too. A
+		// search which found no row for a gone row with a path key runs again, as the new rows of the refresh can come later. A drop searches
+		// at once, as the user waits on the drop and a later search cannot open the menu
+		const double Seconds = FPlatformTime::Seconds();
+		const bool bIsDropOutOfDate = !LastDrop || !LastDrop->Operation.HasSameObject(Operation.Get()) || LastDrop->ItemEditRevision != ItemEditRevision
+			|| !Algo::AllOf(LastDrop->DraggedRows, [&View](UE::Editor::DataStorage::RowHandle Row) { return View.GetStorage().IsRowAvailable(Row); })
+			|| (LastDrop->DraggedRows.IsEmpty() && LastDrop->bCanFindRowsAgain && (bIsDrop || Seconds >= LastDrop->SearchSeconds + 0.5));
+		if (bIsDropOutOfDate)
+		{
+			const ItemEdits::FDraggedRows Dragged = ItemEdits::ReadDraggedRows(View, *Operation);
+			const TConstArrayView<FString> PathKeys = ItemEdits::FindDragPathKeys(View, *Operation, Dragged);
+			bool bHasGoneRowWithPathKey = false;
+			if (PathKeys.Num() == Dragged.Rows.Num())
+			{
+				for (int32 Index = 0; Index < Dragged.Rows.Num(); ++Index)
+				{
+					bHasGoneRowWithPathKey |= !View.GetStorage().IsRowAvailable(Dragged.Rows[Index]) && !PathKeys[Index].IsEmpty();
+				}
+			}
+			LastDrop = FItemDrop{ .Operation = Operation, .ItemEditRevision = ItemEditRevision, .DraggedRows = ItemEdits::FindDraggedItemRows(View, Dragged, PathKeys),
+				.OperationRows = Dragged.Rows, .OperationPathKeys = PathKeys.Num() == Dragged.Rows.Num() ? TArray<FString>(PathKeys) : TArray<FString>(),
+				.bCanFindRowsAgain = bHasGoneRowWithPathKey, .SearchSeconds = Seconds };
+		}
+		const UE::Editor::DataStorage::RowHandle TargetLocation = LastDrop->DraggedRows.IsEmpty() ? UE::Editor::DataStorage::InvalidRowHandle : FindTargetLocation();
+		// The root can list items with no navigable columns on it, as FContentSourceRowTree lists the children of the root
+		const bool bIsLocation = View.IsNavigableRow(TargetLocation) || (TargetLocation != UE::Editor::DataStorage::InvalidRowHandle && TargetLocation == View.GetRootLocation());
+		if (!bIsLocation)
+		{
+			LastDrop->TargetLocation = UE::Editor::DataStorage::InvalidRowHandle;
+			return nullptr;
+		}
+		if (LastDrop->TargetLocation != TargetLocation)
+		{
+			LastDrop->TargetLocation = TargetLocation;
+			const ItemEdits::FCheckedRows Moves = ItemEdits::CheckMoveOrCopyRows(*View.GetContentSource(), LastDrop->DraggedRows, TargetLocation, /*bIsMove=*/ true);
+			const ItemEdits::FCheckedRows Copies = ItemEdits::CheckMoveOrCopyRows(*View.GetContentSource(), LastDrop->DraggedRows, TargetLocation, /*bIsMove=*/ false);
+			const ItemEdits::FDropToolTip ToolTip = ItemEdits::MakeDropToolTip(View, LastDrop->DraggedRows, TargetLocation, Moves, Copies);
+			LastDrop->ToolTip = ToolTip.Text;
+			LastDrop->ToolTipIcon = ToolTip.Icon;
+		}
+		return LastDrop->ToolTip.IsEmpty() ? nullptr : &LastDrop.GetValue();
 	}
 }
 

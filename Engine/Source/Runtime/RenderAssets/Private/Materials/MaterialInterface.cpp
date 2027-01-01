@@ -13,6 +13,8 @@
 #include "Cooker/CookCommandLine.h"
 #include "DataDrivenShaderPlatformInfo.h"
 #include "Engine/AssetUserData.h"
+#include "Engine/SpecularProfile.h"
+#include "Engine/SubsurfaceProfile.h"
 #include "Engine/Texture2D.h"
 #include "Engine/TextureCollection.h"
 #include "Interfaces/ITargetPlatform.h"
@@ -1799,6 +1801,159 @@ void UMaterialInterface::UpdateMaterialRenderProxy(FMaterialRenderProxy& Proxy)
 {
 	// no 0 pointer
 	check(&Proxy);
+
+	// The render commands get copies of the profile settings, because the profiles can change on the game thread while the commands run.
+	FMaterialRenderProxy* InProxy = &Proxy;
+
+	// For better performance we only update SubsurfaceProfileRT if the feature is used and substrate is not enabled
+	// When Substrate is enabled, this is ONLY used as an override for Subsurface Profile on material instance (override all Subsurface Profiles at once for now)
+	if (UseSubsurfaceProfile(GetShadingModels()) && !Substrate::IsSubstrateEnabled())
+	{
+		USubsurfaceProfile* LocalSubsurfaceProfile = GetSubsurfaceProfile_Internal();
+
+		FSubsurfaceProfileStruct Settings;
+		if (LocalSubsurfaceProfile)
+		{
+			Settings = LocalSubsurfaceProfile->Settings;
+		}
+
+		const UE::Materials::FMaterialProfileType* SubsurfaceType = SubsurfaceProfile::GetMaterialProfileType();
+		ENQUEUE_RENDER_COMMAND(UpdateMaterialRenderProxySubsurface)(
+		[Settings, LocalSubsurfaceProfile, SubsurfaceType, InProxy](FRHICommandListImmediate& RHICmdList)
+		{
+			if (LocalSubsurfaceProfile)
+			{
+				const uint32 AllocationId = GSubsurfaceProfileTextureObject.AddOrUpdateProfile(Settings, LocalSubsurfaceProfile);
+				check(AllocationId >= 0 && AllocationId < MAX_SUBSURFACE_PROFILE_COUNT);
+			}
+			InProxy->SetSubsurfaceProfileRT({ SubsurfaceType, LocalSubsurfaceProfile });
+		});
+	}
+
+	if (Substrate::IsSubstrateEnabled())
+	{
+		// Specular profiles
+		{
+			struct FEntry
+			{
+				USpecularProfile* Profile = nullptr;
+				FSpecularProfileStruct Settings;
+				const FTextureReference* Texture = nullptr;
+				FGuid Guid;
+
+				explicit FEntry(USpecularProfile* InProfile)
+					: Profile(InProfile)
+				{
+					if (Profile)
+					{
+						Settings = Profile->Settings;
+						Guid = Profile->Guid;
+						if (!Settings.IsProcedural())
+						{
+							Texture = &Settings.Texture->TextureReference;
+						}
+					}
+				}
+			};
+			TArray<FEntry> Entries;
+			for (int32 It = 0, Count = NumSpecularProfile_Internal(); It < Count; ++It)
+			{
+				Entries.Emplace(GetSpecularProfile_Internal(It));
+			}
+
+			USpecularProfile* OverrideProfile = GetSpecularProfileOverride_Internal();
+			if (Entries.Num() > 0 || OverrideProfile)
+			{
+				const FEntry Override(OverrideProfile);
+				const UE::Materials::FMaterialProfileType* SpecularType = SpecularProfile::GetMaterialProfileType();
+				ENQUEUE_RENDER_COMMAND(UpdateMaterialRenderProxySpecular)(
+				[InProxy, Entries, Override, SpecularType](FRHICommandListImmediate& RHICmdList)
+				{
+					InProxy->ClearSpecularProfileRT();
+					for (const FEntry& Entry : Entries)
+					{
+						// The parameter name exists only once the profile is registered, so resolve it here on the render thread.
+						FName ParameterName;
+						if (Entry.Profile)
+						{
+							const uint32 AllocationId = SpecularProfile::AddOrUpdateProfile(Entry.Profile, Entry.Guid, Entry.Settings, Entry.Texture);
+							check(AllocationId >= 0 && AllocationId < MAX_SPECULAR_PROFILE_COUNT);
+							ParameterName = SpecularProfile::GetSpecularProfileParameterName(Entry.Profile);
+						}
+						InProxy->AddSpecularProfileRT({ SpecularType, Entry.Profile }, ParameterName);
+					}
+
+					if (Override.Profile)
+					{
+						SpecularProfile::AddOrUpdateProfile(Override.Profile, Override.Guid, Override.Settings, Override.Texture);
+					}
+
+					InProxy->SetSpecularProfileOverrideRT({ SpecularType, Override.Profile });
+				});
+			}
+		}
+
+		// Subsurface profiles
+		{
+			struct FEntry
+			{
+				USubsurfaceProfile* Profile = nullptr;
+				FSubsurfaceProfileStruct Settings;
+				FName ParameterName;
+			};
+			TArray<FEntry> Entries;
+			for (int32 It = 0, Count = NumSubsurfaceProfileRoot_Internal(); It < Count; ++It)
+			{
+				FEntry& Entry = Entries.AddDefaulted_GetRef();
+				Entry.Profile = GetSubsurfaceProfileRoot_Internal(It);
+				if (Entry.Profile)
+				{
+					Entry.Settings = Entry.Profile->Settings;
+					Entry.ParameterName = SubsurfaceProfile::CreateSubsurfaceProfileParameterName(Entry.Profile);
+				}
+			}
+			// The shader's parameter is named after the root material's profile, so an instance's own profile is only sent as the override below.
+			const UMaterial* RootMaterial = Entries.IsEmpty() ? GetMaterial_Concurrent() : nullptr;
+			if (RootMaterial && RootMaterial->SubsurfaceProfile)
+			{
+				FEntry& Entry = Entries.AddDefaulted_GetRef();
+				Entry.Profile = RootMaterial->SubsurfaceProfile;
+				Entry.Settings = Entry.Profile->Settings;
+				Entry.ParameterName = SubsurfaceProfile::CreateSubsurfaceProfileParameterName(Entry.Profile);
+			}
+
+			USubsurfaceProfile* SubsurfaceProfileOverride = GetSubsurfaceProfileOverride_Internal();
+			FSubsurfaceProfileStruct SubsurfaceProfileOverrideSettings;
+			if (SubsurfaceProfileOverride)
+			{
+				SubsurfaceProfileOverrideSettings = SubsurfaceProfileOverride->Settings;
+			}
+
+			const UE::Materials::FMaterialProfileType* SubsurfaceType = SubsurfaceProfile::GetMaterialProfileType();
+			ENQUEUE_RENDER_COMMAND(UpdateMaterialRenderProxySubsurfaceProfiles)(
+			[InProxy, Entries, SubsurfaceProfileOverride, SubsurfaceProfileOverrideSettings, SubsurfaceType](FRHICommandListImmediate& RHICmdList)
+			{
+				InProxy->ClearSubsurfaceProfileRT();
+				for (const FEntry& Entry : Entries)
+				{
+					if (Entry.Profile)
+					{
+						const uint32 AllocationId = GSubsurfaceProfileTextureObject.AddOrUpdateProfile(Entry.Settings, Entry.Profile);
+						check(AllocationId >= 0 && AllocationId < MAX_SUBSURFACE_PROFILE_COUNT);
+					}
+					InProxy->AddSubsurfaceProfileRT({ SubsurfaceType, Entry.Profile }, Entry.ParameterName);
+				}
+
+				if (SubsurfaceProfileOverride)
+				{
+					GSubsurfaceProfileTextureObject.AddOrUpdateProfile(SubsurfaceProfileOverrideSettings, SubsurfaceProfileOverride);
+				}
+
+				InProxy->SetSubsurfaceProfileRT({ SubsurfaceType, SubsurfaceProfileOverride });
+			});
+		}
+	}
+
 	GetPartial<FMaterialInterfaceExtension>().SyncRenderProxyProfiles(Proxy);
 }
 

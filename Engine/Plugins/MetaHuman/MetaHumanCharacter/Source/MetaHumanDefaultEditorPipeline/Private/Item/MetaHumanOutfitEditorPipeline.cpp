@@ -15,6 +15,7 @@
 #include "Engine/Texture2D.h"
 
 #include "Logging/StructuredLog.h"
+#include "SkeletalMeshEngineData.h"
 
 #if WITH_EDITORONLY_DATA
 #include "RenderCooker/TextureBuildData.h"
@@ -150,7 +151,7 @@ UE::Tasks::TTask<FMetaHumanPaletteBuiltData> UMetaHumanOutfitEditorPipeline::Bui
 			// For Production quality, we bake to meshes, because Outfits can't yet be cooked
 			if (ClothForCharacter->ExportToSkeletalMesh(*SkeletalMesh))
 			{
-				SkeletalMesh->SetSkeleton(Pair.Value.SkeletonForOutputMesh);
+				SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Pair.Value.SkeletonForOutputMesh);
 
 				OutfitGeneratedAssets = &OutfitBuildOutput.CharacterAssets.Add(Pair.Key);
 				OutfitGeneratedAssets->OutfitMesh = SkeletalMesh;

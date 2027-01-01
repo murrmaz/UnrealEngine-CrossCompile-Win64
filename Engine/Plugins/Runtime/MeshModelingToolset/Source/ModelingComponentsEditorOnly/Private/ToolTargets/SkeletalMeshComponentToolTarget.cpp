@@ -3,6 +3,7 @@
 
 #include "ToolTargets/SkeletalMeshComponentToolTarget.h"
 
+#include "ComponentReregisterContext.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "ConversionUtils/DynamicMeshViaMeshDescriptionUtil.h"
 #include "DynamicMeshToMeshDescription.h"

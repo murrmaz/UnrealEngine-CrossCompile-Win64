@@ -5,6 +5,7 @@
 
 #include "Engine/SkeletalMesh.h"
 #include "Framework/Application/SlateApplication.h"
+#include "SkeletalMeshBuildData.h"
 #include "Styling/AppStyle.h"
 #include "UObject/UObjectGlobals.h"
 #include "Widgets/Input/SButton.h"
@@ -164,7 +165,7 @@ void SRenameMorphTargetDialog::RenameAndClose()
 	}
 
 	const FName NewMorphAttributeName(*NewMorphTargetName);
-	if (!SkeletalMesh->RenameMorphTarget(MorphTargetName, NewMorphAttributeName))
+	if (!SkeletalMesh->GetPartial<FSkeletalMeshBuildData>().RenameMorphTarget(MorphTargetName, NewMorphAttributeName))
 	{
 		NewMorphTargetNameTextBox->SetError(LOCTEXT("VerifyBadName", "Bad name"));
 		return;

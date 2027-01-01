@@ -14,6 +14,7 @@
 
 #include "AssetRegistry/AssetData.h"
 #include "AssetRegistry/AssetRegistryModule.h"
+#include "ComponentReregisterContext.h"
 #include "ContentBrowserModule.h"
 #include "EngineAnalytics.h"
 #include "Editor/EditorEngine.h"

@@ -6,4 +6,5 @@
 
 IMPLEMENT_MODULE(FDefaultModuleImpl, RenderAssets);
 
+DEFINE_LOG_CATEGORY(LogSkeletalMesh);
 DEFINE_LOG_CATEGORY(LogStaticMesh);

@@ -8,15 +8,16 @@
 #include "Animation/Skeleton.h"
 #include "MaterialDomain.h"
 #include "Materials/Material.h"
-#include "Rendering/SkeletalMeshLODModel.h"
-#include "Rendering/SkeletalMeshModel.h"
 #include "PhysicsEngine/PhysicsAsset.h"
 #include "PhysicsEngine/PhysicsConstraintTemplate.h"
 #include "PhysicsEngine/SkeletalBodySetup.h"
 #include "GroomAsset.h"
+#include "SkeletalMeshEngineData.h"
 #include "UObject/Package.h"
 
 #if WITH_EDITOR
+#include "Rendering/SkeletalMeshLODModel.h"
+#include "Rendering/SkeletalMeshModel.h"
 
 static void AddGuideBones(UGroomAsset* GroomAsset, USkeletalMesh* SkeletalMesh, const FString& NameSkeleton, FSkeletalMeshLODModel* LodRenderData,
 	const FVector& RootPosition, TArray<FVector>& BonesPositions, TArray<int32>& BonesOffsets, TArray<int32>& GroupsOffsets, const TArray<FHairStrandsDatas>& GuidesDatas)
@@ -135,7 +136,8 @@ static void BuildSkeletonBones(UGroomAsset* GroomAsset, USkeletalMesh* SkeletalM
 	
 	// Create packages for skeleton and skelmesh
 	UPackage* PackageSkeleton = CreatePackage(*PackageNameSkeleton);
-	USkeleton* Skeleton = SkeletalMesh->GetSkeleton() ? SkeletalMesh->GetSkeleton() :
+	FSkeletalMeshEngineData& MeshEngineData = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
+	USkeleton* Skeleton = MeshEngineData.GetSkeleton() ? MeshEngineData.GetSkeleton() :
     			NewObject<USkeleton>( PackageSkeleton, *NameSkeleton, RF_Public | RF_Standalone | RF_Transactional );
 
 	TArray<FName> SkeletonBones;
@@ -152,7 +154,7 @@ static void BuildSkeletonBones(UGroomAsset* GroomAsset, USkeletalMesh* SkeletalM
 	const FVector RootPosition = AddRootBone(GroomAsset, SkeletalMesh, NameSkeleton, LodRenderData, BonesPositions, GuidesDatas);
 	AddGuideBones(GroomAsset, SkeletalMesh, NameSkeleton, LodRenderData, RootPosition, BonesPositions, BonesOffsets, GroupsOffsets, GuidesDatas);
 	
-	SkeletalMesh->SetSkeleton(Skeleton);
+	MeshEngineData.SetSkeleton(Skeleton);
 	Skeleton->SetPreviewMesh(SkeletalMesh);
 	Skeleton->RecreateBoneTree(SkeletalMesh);
 	
@@ -325,7 +327,8 @@ static void BuildPhysicsAsset(UGroomAsset* GroomAsset, USkeletalMesh* SkeletalMe
 	
 	// Create packages for skeleton and skelmesh
 	UPackage* PackagePhysicsAsset = CreatePackage(*PackageNamePhysicsAsset);
-	UPhysicsAsset* PhysicsAsset = SkeletalMesh->GetPhysicsAsset() ? SkeletalMesh->GetPhysicsAsset() :
+	FSkeletalMeshEngineData& MeshEngineData = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
+	UPhysicsAsset* PhysicsAsset = MeshEngineData.GetPhysicsAsset() ? MeshEngineData.GetPhysicsAsset() :
 			NewObject<UPhysicsAsset>( PackagePhysicsAsset, *NamePhysicsAsset, RF_Public | RF_Standalone | RF_Transactional );
 
 	PhysicsAsset->SkeletalBodySetups.Empty();
@@ -351,7 +354,7 @@ static void BuildPhysicsAsset(UGroomAsset* GroomAsset, USkeletalMesh* SkeletalMe
 			BuildConstraintSetup(PhysicsAsset, BoneTransform * ParentTransform.Inverse(), BoneIndex, BoneName, ParentName);
 		}
 	}
-	SkeletalMesh->SetPhysicsAsset(PhysicsAsset);
+	MeshEngineData.SetPhysicsAsset(PhysicsAsset);
 	PhysicsAsset->SetPreviewMesh(SkeletalMesh);
 }
 
@@ -395,18 +398,19 @@ static USkeletalMesh* BuildSkeletalMesh(UGroomAsset* GroomAsset)
 		FHairStrandsCore::SaveAsset(SkeletalMesh);
 	}
 	
-	SkeletalMesh->GetSkeleton()->PostEditChange();
-	if(SkeletalMesh->GetSkeleton()->MarkPackageDirty())
+	FSkeletalMeshEngineData& MeshEngineData = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
+	MeshEngineData.GetSkeleton()->PostEditChange();
+	if(MeshEngineData.GetSkeleton()->MarkPackageDirty())
 	{
-		FHairStrandsCore::AssetHelper().RegisterAsset(SkeletalMesh->GetSkeleton());
-		FHairStrandsCore::SaveAsset(SkeletalMesh->GetSkeleton());
+		FHairStrandsCore::AssetHelper().RegisterAsset(MeshEngineData.GetSkeleton());
+		FHairStrandsCore::SaveAsset(MeshEngineData.GetSkeleton());
 	}
 
-	SkeletalMesh->GetPhysicsAsset()->PostEditChange();
-	if(SkeletalMesh->GetPhysicsAsset()->MarkPackageDirty())
+	MeshEngineData.GetPhysicsAsset()->PostEditChange();
+	if(MeshEngineData.GetPhysicsAsset()->MarkPackageDirty())
 	{
-		FHairStrandsCore::AssetHelper().RegisterAsset(SkeletalMesh->GetPhysicsAsset());
-		FHairStrandsCore::SaveAsset(SkeletalMesh->GetPhysicsAsset());
+		FHairStrandsCore::AssetHelper().RegisterAsset(MeshEngineData.GetPhysicsAsset());
+		FHairStrandsCore::SaveAsset(MeshEngineData.GetPhysicsAsset());
 	}
 	
 	return SkeletalMesh;

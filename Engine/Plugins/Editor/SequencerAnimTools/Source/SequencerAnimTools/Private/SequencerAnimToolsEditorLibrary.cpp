@@ -7,9 +7,11 @@
 #include "Channels/MovieSceneDoubleChannel.h"
 #include "Components/SceneComponent.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "EditorModeManager.h"
 #include "ControlRig.h"
 #include "ControlRigSequencerEditorLibrary.h"
 #include "GameFramework/Actor.h"
+#include "ILevelEditor.h"
 #include "Ghosts/SequencerGhostManager.h"
 #include "Ghosts/SequencerGhostOptions.h"
 #include "Ghosts/SequencerGhostPins.h"
@@ -17,13 +19,14 @@
 #include "InteractiveToolManager.h"
 #include "Internationalization/Internationalization.h"
 #include "ISequencer.h"
+#include "LevelEditor.h"
 #include "LevelEditorSequencerIntegration.h"
 #include "LevelSequence.h"
 #include "Logging/LogMacros.h"
 #include "Math/UnrealMathUtility.h"
 #include "Misc/FrameRate.h"
 #include "Modules/ModuleManager.h"
-#include "MotionTrailTool.h"
+#include "MotionTrailInteraction.h"
 #include "MovieScene.h"
 #include "Rigs/RigHierarchy.h"
 #include "ScopedTransaction.h"
@@ -38,6 +41,7 @@
 #include "TimePosing/TimePosingOffFrameEdit.h"
 #include "TimePosing/TimePosingSettings.h"
 #include "TimePosing/TimePosingTool.h"
+#include "Tools/EdModeInteractiveToolsContext.h"
 #include "Tools/MotionTrailMenuHelpers.h"
 #include "Tools/MotionTrailOptions.h"
 #include "Tools/TrailCategory.h"
@@ -89,27 +93,44 @@ namespace UE::SequencerAnimTools::LibraryScripting
 		return nullptr;
 	}
 
-	/** Returns the running motion trail tool; raises and returns null when trails are hidden. */
-	static UMotionTrailTool* RequireTrailTool(const TCHAR* InFunctionName)
+	/** Returns the motion trails when they are hooked to the level editor, or null. */
+	static UMotionTrailInteraction* GetRunningTrailInteraction()
 	{
-		UMotionTrailTool* Tool = UMotionTrailTool::GetActiveTool();
-		if (!Tool)
+		UMotionTrailInteraction* Trails = UMotionTrailInteraction::Get();
+		return (Trails && Trails->IsRunning()) ? Trails : nullptr;
+	}
+
+	/** Returns the running motion trails; raises and returns null when trails are hidden. */
+	static UMotionTrailInteraction* RequireTrailInteraction(const TCHAR* InFunctionName)
+	{
+		// The trails also run for the trail categories of other plugins.
+		UMotionTrailInteraction* Trails = EnumHasAnyFlags(FTrailCategoryRegistry::GetVisibleCategories(), SequencerTrailCategories) ? GetRunningTrailInteraction() : nullptr;
+		if (!Trails)
 		{
 			RaiseError(InFunctionName, TEXT("Motion trails are hidden; call SetMotionTrailsVisible(True) first"));
 		}
-		return Tool;
+		return Trails;
+	}
+
+	/** Returns the level editor's tool manager, or null when there is no level editor. */
+	static UInteractiveToolManager* GetLevelEditorToolManager()
+	{
+		FLevelEditorModule* LevelEditorModule = FModuleManager::GetModulePtr<FLevelEditorModule>(TEXT("LevelEditor"));
+		const TSharedPtr<ILevelEditor> LevelEditor = LevelEditorModule ? LevelEditorModule->GetLevelEditorInstance().Pin() : nullptr;
+		const UEditorInteractiveToolsContext* ToolsContext = LevelEditor.IsValid() ? LevelEditor->GetEditorModeManager().GetInteractiveToolsContext() : nullptr;
+		return ToolsContext ? ToolsContext->ToolManager.Get() : nullptr;
 	}
 
 	/** Returns the trail hierarchy of the Sequencer focused on the sequence; raises and returns null when there is none. */
 	static FSequencerTrailHierarchy* RequireTrailHierarchy(ULevelSequence* InLevelSequence, const TCHAR* InFunctionName, TSharedPtr<ISequencer>& OutSequencer)
 	{
 		OutSequencer = RequireFocusedSequencer(InLevelSequence, InFunctionName);
-		UMotionTrailTool* Tool = OutSequencer.IsValid() ? RequireTrailTool(InFunctionName) : nullptr;
-		if (!Tool)
+		UMotionTrailInteraction* Trails = OutSequencer.IsValid() ? RequireTrailInteraction(InFunctionName) : nullptr;
+		if (!Trails)
 		{
 			return nullptr;
 		}
-		FSequencerTrailHierarchy* Hierarchy = static_cast<FSequencerTrailHierarchy*>(Tool->GetHierarchyForSequencer(OutSequencer.Get()));
+		FSequencerTrailHierarchy* Hierarchy = static_cast<FSequencerTrailHierarchy*>(Trails->GetHierarchyForSequencer(OutSequencer.Get()));
 		if (!Hierarchy)
 		{
 			RaiseError(InFunctionName, TEXT("Motion trails are not running for this Sequencer; call SetMotionTrailsVisible(True) again"));
@@ -120,15 +141,15 @@ namespace UE::SequencerAnimTools::LibraryScripting
 	/** Returns the live trail with the id in any level editor Sequencer's hierarchy, or null. */
 	static FTrail* FindSequencerTrail(const FGuid& InTrailId)
 	{
-		UMotionTrailTool* Tool = UMotionTrailTool::GetActiveTool();
-		if (!Tool)
+		UMotionTrailInteraction* Trails = GetRunningTrailInteraction();
+		if (!Trails)
 		{
 			return nullptr;
 		}
 		for (const TWeakPtr<ISequencer>& WeakSequencer : FLevelEditorSequencerIntegration::Get().GetSequencers())
 		{
 			const TSharedPtr<ISequencer> Sequencer = WeakSequencer.Pin();
-			const FTrailHierarchy* Hierarchy = Sequencer.IsValid() ? Tool->GetHierarchyForSequencer(Sequencer.Get()) : nullptr;
+			const FTrailHierarchy* Hierarchy = Sequencer.IsValid() ? Trails->GetHierarchyForSequencer(Sequencer.Get()) : nullptr;
 			const TUniquePtr<FTrail>* Trail = Hierarchy ? Hierarchy->GetAllTrails().Find(InTrailId) : nullptr;
 			if (Trail && Trail->IsValid())
 			{
@@ -363,14 +384,14 @@ void USequencerAnimToolsEditorLibrary::SetMotionTrailsVisible(bool bVisible)
 		UE::Sequencer::MotionTrailMenu::ToggleMotionTrailCategory(SequencerTrailCategories, /*bApplyModifierKeys*/ false);
 	}
 
-	if (bVisible && !UMotionTrailTool::GetActiveTool())
+	if (bVisible && !GetRunningTrailInteraction())
 	{
-		// The categories were visible but the tool had stopped (another tool took its slot, or a Sequencer was reopened).
+		// The categories were visible but the trails had stopped (a Sequencer was reopened).
 		UMotionTrailToolOptions* Options = UMotionTrailToolOptions::GetTrailOptions();
 		Options->bShowTrails = true;
 		FPropertyChangedEvent ChangedEvent(FindFProperty<FProperty>(UMotionTrailToolOptions::StaticClass(), GET_MEMBER_NAME_CHECKED(UMotionTrailToolOptions, bShowTrails)));
 		Options->PostEditChangeProperty(ChangedEvent);
-		if (!UMotionTrailTool::GetActiveTool())
+		if (!GetRunningTrailInteraction())
 		{
 			RaiseError(FunctionName, TEXT("Motion trails could not start in the level editor"));
 		}
@@ -380,7 +401,7 @@ void USequencerAnimToolsEditorLibrary::SetMotionTrailsVisible(bool bVisible)
 bool USequencerAnimToolsEditorLibrary::AreMotionTrailsVisible()
 {
 	using namespace UE::SequencerAnimTools::LibraryScripting;
-	return EnumHasAllFlags(FTrailCategoryRegistry::GetVisibleCategories(), SequencerTrailCategories) && UMotionTrailTool::GetActiveTool() != nullptr;
+	return EnumHasAllFlags(FTrailCategoryRegistry::GetVisibleCategories(), SequencerTrailCategories) && GetRunningTrailInteraction() != nullptr;
 }
 
 FSequencerMotionTrailSettings USequencerAnimToolsEditorLibrary::GetMotionTrailSettings()
@@ -615,7 +636,7 @@ FGuid USequencerAnimToolsEditorLibrary::PinSocketMotionTrail(ULevelSequence* Lev
 void USequencerAnimToolsEditorLibrary::PinSelectedMotionTrails()
 {
 	using namespace UE::SequencerAnimTools::LibraryScripting;
-	if (RequireTrailTool(TEXT("PinSelectedMotionTrails")))
+	if (RequireTrailInteraction(TEXT("PinSelectedMotionTrails")))
 	{
 		UMotionTrailToolOptions::GetTrailOptions()->PinSelection(SequencerTrailCategories);
 	}
@@ -669,7 +690,7 @@ void USequencerAnimToolsEditorLibrary::UnpinMotionTrail(FGuid TrailId)
 void USequencerAnimToolsEditorLibrary::UnpinSelectedMotionTrails()
 {
 	using namespace UE::SequencerAnimTools::LibraryScripting;
-	if (RequireTrailTool(TEXT("UnpinSelectedMotionTrails")))
+	if (RequireTrailInteraction(TEXT("UnpinSelectedMotionTrails")))
 	{
 		UMotionTrailToolOptions::GetTrailOptions()->UnPinSelection(SequencerTrailCategories);
 	}
@@ -710,7 +731,7 @@ void USequencerAnimToolsEditorLibrary::SetMotionTrailOffset(FGuid TrailId, FVect
 	static const TCHAR* FunctionName = TEXT("SetMotionTrailOffset");
 
 	const int32 Index = RequirePinnedIndex(TrailId, FunctionName);
-	if (Index == INDEX_NONE || !RequireTrailTool(FunctionName))
+	if (Index == INDEX_NONE || !RequireTrailInteraction(FunctionName))
 	{
 		return;
 	}
@@ -1276,7 +1297,7 @@ void USequencerAnimToolsEditorLibrary::SetEditPivotToolActive(bool bActive)
 	using namespace UE::SequencerAnimTools::LibraryScripting;
 	static const TCHAR* FunctionName = TEXT("SetEditPivotToolActive");
 
-	UInteractiveToolManager* ToolManager = UMotionTrailTool::GetLevelEditorToolManager();
+	UInteractiveToolManager* ToolManager = GetLevelEditorToolManager();
 	const bool bIsActive = ToolManager && ToolManager->GetActiveToolName(EToolSide::Left) == EditPivotToolName;
 	if (bActive == bIsActive)
 	{
@@ -1306,6 +1327,6 @@ void USequencerAnimToolsEditorLibrary::SetEditPivotToolActive(bool bActive)
 bool USequencerAnimToolsEditorLibrary::IsEditPivotToolActive()
 {
 	using namespace UE::SequencerAnimTools::LibraryScripting;
-	UInteractiveToolManager* ToolManager = UMotionTrailTool::GetLevelEditorToolManager();
+	UInteractiveToolManager* ToolManager = GetLevelEditorToolManager();
 	return ToolManager && ToolManager->GetActiveToolName(EToolSide::Left) == EditPivotToolName;
 }

@@ -34,6 +34,7 @@
 #include "Materials/MaterialExpressionCustom.h"
 #include "Materials/MaterialExpressionCustomOutput.h"
 #include "Materials/MaterialExpressionMaterialFunctionCall.h"
+#include "Materials/MaterialFunctionInterfaceEditorFunctions.h"
 #endif // WITH_EDITOR
 
 
@@ -533,8 +534,9 @@ namespace UE::DatasmithInterchange::MaterialUtils
 			TArray<FFunctionExpressionInput> FunctionInputs;
 			TArray<FFunctionExpressionOutput> FunctionOutputs;
 
-			MaterialFunction->UpdateFromFunctionResource();
-			MaterialFunction->GetInputsAndOutputs(FunctionInputs, FunctionOutputs);
+			FMaterialFunctionInterfaceEditorFunctions& EditorFunctions = MaterialFunction->GetPartial<FMaterialFunctionInterfaceEditorFunctions>();
+			EditorFunctions.UpdateFromFunctionResource();
+			EditorFunctions.GetInputsAndOutputs(FunctionInputs, FunctionOutputs);
 
 			const bool bCanProceed = FunctionInputs.Num() < DatasmithExpression.GetInputCount() || FunctionOutputs.IsValidIndex(OutputIndex);
 			if (!ensure(bCanProceed))

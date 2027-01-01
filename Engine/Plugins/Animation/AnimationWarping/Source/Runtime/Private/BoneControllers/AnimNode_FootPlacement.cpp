@@ -1416,13 +1416,13 @@ void FAnimNode_FootPlacement::InitializeBoneReferences(const FBoneContainer& Req
 	{
 		FFootPlacemenLegDefinition& LegDef = LegDefinitions[FootIndex];
 		UE::Anim::FootPlacement::FLegRuntimeData& LegData = LegsData[FootIndex];
-		LegDef.IKFootBone.Initialize(RequiredBones);
-		LegDef.FKFootBone.Initialize(RequiredBones);
-		LegDef.BallBone.Initialize(RequiredBones);
+		RequiredBones.InitializeBoneReference(LegDef.IKFootBone);
+		RequiredBones.InitializeBoneReference(LegDef.FKFootBone);
+		RequiredBones.InitializeBoneReference(LegDef.BallBone);
 
-		LegData.Bones.IKIndex = LegDef.IKFootBone.GetCompactPoseIndex(RequiredBones);
-		LegData.Bones.FKIndex = LegDef.FKFootBone.GetCompactPoseIndex(RequiredBones);
-		LegData.Bones.BallIndex = LegDef.BallBone.GetCompactPoseIndex(RequiredBones);
+		LegData.Bones.IKIndex = RequiredBones.GetCompactPoseIndexFromBoneReference(LegDef.IKFootBone);
+		LegData.Bones.FKIndex = RequiredBones.GetCompactPoseIndexFromBoneReference(LegDef.FKFootBone);
+		LegData.Bones.BallIndex = RequiredBones.GetCompactPoseIndexFromBoneReference(LegDef.BallBone);
 
 		if ((!LegData.Bones.IKIndex.IsValid()) ||
 			(!LegData.Bones.FKIndex.IsValid()) ||
@@ -1461,11 +1461,11 @@ void FAnimNode_FootPlacement::InitializeBoneReferences(const FBoneContainer& Req
 		LegData.DisableLegCurveName = LegDef.DisableLegCurveName;
 	}
 
-	PelvisBone.Initialize(RequiredBones);
-	IKFootRootBone.Initialize(RequiredBones);
+	RequiredBones.InitializeBoneReference(PelvisBone);
+	RequiredBones.InitializeBoneReference(IKFootRootBone);
 
-	PelvisData.Bones.FkBoneIndex = PelvisBone.GetCompactPoseIndex(RequiredBones);
-	PelvisData.Bones.IkBoneIndex = IKFootRootBone.GetCompactPoseIndex(RequiredBones);
+	PelvisData.Bones.FkBoneIndex = RequiredBones.GetCompactPoseIndexFromBoneReference(PelvisBone);
+	PelvisData.Bones.IkBoneIndex = RequiredBones.GetCompactPoseIndexFromBoneReference(IKFootRootBone);
 }
 
 void FAnimNode_FootPlacement::GatherPelvisDataFromInputs(const UE::Anim::FootPlacement::FEvaluationContext& Context)

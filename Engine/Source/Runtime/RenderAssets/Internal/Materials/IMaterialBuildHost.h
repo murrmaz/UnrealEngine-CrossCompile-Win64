@@ -37,7 +37,6 @@ class FTransactionObjectEvent;
 class UClass;
 class UMaterial;
 class UMaterialExpression;
-class UMaterialExpressionCustomOutput;
 class UMaterialFunction;
 class UMaterialFunctionInterface;
 class UMaterialFunctionInterfaceEditorOnlyData;
@@ -50,7 +49,6 @@ enum class EMaterialTranslateValidationFlags : uint32;
 enum EMaterialProperty : int;
 
 struct FExpressionInput;
-struct FFunctionExpressionOutput;
 struct FMaterialAttributesInput;
 struct FMaterialLayerPalette;
 struct FMaterialParameterInfo;
@@ -79,21 +77,15 @@ public:
 #if WITH_EDITORONLY_DATA
 	// UMaterial / UMaterialInstance editor-only data hooks
 	virtual void Material_AddBuildDataReferencedObjects(UMaterial& Material, FReferenceCollector& Collector) = 0;
-
-	virtual bool MaterialInstance_ConsumeLegacySavedCachedDataFlag(UMaterialInstance& Instance) = 0;
-	virtual void MaterialInstance_SerializeLegacyOverrideFlag(UMaterialInstance& Instance, FArchive& Ar) = 0;
 #endif // WITH_EDITORONLY_DATA
 
 #if WITH_EDITOR
-	virtual void FMaterialResource_GatherCustomOutputExpressions(const FMaterialResource& Resource, TArray<UMaterialExpressionCustomOutput*>& OutCustomOutputs) = 0;
 	virtual void FMaterialResource_GatherExpressionsForCustomInterpolators(const FMaterialResource& Resource, TArray<UMaterialExpression*>& OutExpressions) = 0;
 
-	// UMaterialFunction hooks that need Engine: the preview material, the editor's graph and the legacy compile. MaterialBuild's
-	// FMaterialFunctionEditorEvents reads the rest of the function's graph.
+	// UMaterialFunction hooks that need Engine: the preview material and the editor's graph. MaterialBuild's
+	// FMaterialFunctionEditorFunctions reads the function's expressions.
 	virtual void MaterialFunction_PostEditChangeProperty(UMaterialFunction& Function, FPropertyChangedEvent& PropertyChangedEvent) = 0;
 	virtual UMaterialInterface* MaterialFunction_GetPreviewMaterial(UMaterialFunction& Function) = 0;
-	virtual bool MaterialFunction_ValidateFunctionUsage(UMaterialFunction& Function, FMaterialCompiler* Compiler, const FFunctionExpressionOutput& Output) = 0;
-	virtual int32 MaterialFunction_Compile(UMaterialFunction& Function, FMaterialCompiler* Compiler, const FFunctionExpressionOutput& Output) = 0;
 
 	// FMaterial & FMaterialResource bodies that need Engine code: the HLSL material translator, the preshader debug printer or
 	// UMaterial's Engine build data. Translation (MaterialTranslation::TranslateMaterial) and the cache and compile path are in
@@ -130,8 +122,6 @@ public:
 	virtual void Material_PostEditChangeProperty(UMaterial& Material, FPropertyChangedEvent& PropertyChangedEvent) = 0;
 	virtual void Material_PreSaveEditor(UMaterial& Material, FObjectPreSaveContext ObjectSaveContext) = 0;
 
-	virtual void MaterialInstance_SerializeEditor(UMaterialInstance& Instance, FArchive& Ar) = 0;
-	virtual void MaterialInstance_SerializeLegacyStaticParameters(UMaterialInstance& Instance, FArchive& Ar) = 0;
 	virtual bool MaterialInstance_CanEditChange(const UMaterialInstance& Instance, const FProperty* InProperty) = 0;
 	virtual void MaterialInstance_PostEditChangeProperty(UMaterialInstance& Instance, FPropertyChangedEvent& PropertyChangedEvent) = 0;
 	virtual void MaterialInstance_PreEditUndo(UMaterialInstance& Instance) = 0;

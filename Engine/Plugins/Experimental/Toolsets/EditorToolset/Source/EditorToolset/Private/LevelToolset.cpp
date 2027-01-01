@@ -48,12 +48,15 @@
 #include "Subsystems/EditorActorSubsystem.h"
 #include "Subsystems/UnrealEditorSubsystem.h"
 #include "ToolsetRegistry/AssetHelpers.h"
+#include "ToolsetRegistry/ObjectAccess.h"
 #include "ToolsetRegistry/ToolsetLibrary.h"
 #include "UObject/Interface.h"
+#include "UObject/IsSavingPackageIgnoreScope.h"
 #include "UObject/Package.h"
 #include "ToolsetRegistry/SoftObjectPathSafe.h"
 #include "UObject/SoftObjectPath.h"
 #include "UObject/StrongObjectPtr.h"
+#include "UObject/UObjectGlobals.h"
 #include "WorldPartition/ActorDescContainer.h"
 #include "WorldPartition/ActorDescContainerInstance.h"
 #include "WorldPartition/ActorDescContainerInstanceCollection.h"
@@ -614,6 +617,12 @@ TArray<FActorDesc> ULevelToolset::FindActors(const FActorSearchFilter& Filter)
 		{
 			UKismetSystemLibrary::RaiseScriptError(
 				TEXT("LevelPackage can't be combined with Root, Tag, CollisionChannels or bLoadedOnly, which need loaded actors."));
+			return {};
+		}
+		// The checks below scan the level into the asset registry, and reading its descriptors finds classes by name.
+		if (!UE::IsFindObjectAllowed())
+		{
+			UKismetSystemLibrary::RaiseScriptError(UE::ToolsetRegistry::MakeUnsafeReadError(Filter.LevelPackage, TEXT("read")));
 			return {};
 		}
 		// The path is resolved as LoadLevel resolves it, so object paths and content browser virtual paths name the
@@ -1464,6 +1473,12 @@ FActorDesc ULevelToolset::GetParentLevelInstance(const FActorDesc& Actor)
 	// The descriptor leads straight to the parent, whether or not it is loaded.
 	if (const FWorldPartitionActorDescInstance* ParentDesc = FindLevelInstanceDesc(ParentInstanceGuid))
 	{
+		// GetActor flushes asynchronous loading and finds the actor by path.
+		if (!UE::IsFindObjectAllowed())
+		{
+			UKismetSystemLibrary::RaiseScriptError(UE::ToolsetRegistry::MakeUnsafeReadError(Actor.Label.ToString(), TEXT("resolved to its parent")));
+			return FActorDesc();
+		}
 		// A repeated level's descriptors share an actor path, so this can find another placement's actor.
 		AActor* LoadedParent = ParentDesc->GetActor();
 		return LoadedParent && LoadedParent->GetActorInstanceGuid() == ParentInstanceGuid
@@ -1699,8 +1714,19 @@ TArray<FActorDesc> ULevelToolset::GetActorsInDataLayer(const FString& AssetPath)
 	{
 		return {};
 	}
+	if (UE::EditorToolset::RefuseWhileObjectHashLocked(AssetPath, TEXT("read")))
+	{
+		return {};
+	}
+	TArray<AActor*> Actors;
+	{
+		// Data layer membership resolves soft references to data layer assets, which resolve to nothing during a package save;
+		// the assets are only read.
+		UE::FIsSavingPackageIgnoreScope IsSavingPackageIgnoreScope;
+		Actors = Dls()->GetActorsFromDataLayer(Instance);
+	}
 	TArray<FActorDesc> Result;
-	for (AActor* Actor : Dls()->GetActorsFromDataLayer(Instance))
+	for (AActor* Actor : Actors)
 	{
 		if (Actor)
 		{
@@ -1787,6 +1813,11 @@ UWorld* ULevelToolset::GetActiveWorld()
 
 UDataLayerAsset* ULevelToolset::ResolveDataLayerAsset(const FString& AssetPath)
 {
+	if (!UE::IsFindObjectAllowed())
+	{
+		UKismetSystemLibrary::RaiseScriptError(UE::ToolsetRegistry::MakeUnsafeReadError(AssetPath, TEXT("loaded")));
+		return nullptr;
+	}
 	UDataLayerAsset* Asset = AssetScriptingUtils::LoadAccessibleObject<UDataLayerAsset>(FSoftObjectPath(AssetPath));
 	if (!Asset)
 	{
@@ -1844,6 +1875,12 @@ UDataLayerInstance* ULevelToolset::ResolveOrCreateInstance(const FString& AssetP
 TSet<FString> ULevelToolset::ActorDataLayerPaths(AActor* Actor)
 {
 	TSet<FString> Paths;
+	if (UE::EditorToolset::RefuseWhileObjectHashLocked(Actor->GetPathName(), TEXT("checked for data layers")))
+	{
+		return Paths;
+	}
+	// The data layer assets are soft references, which resolve to nothing during a package save; the assets are only read.
+	UE::FIsSavingPackageIgnoreScope IsSavingPackageIgnoreScope;
 	for (const UDataLayerAsset* Asset : Actor->GetDataLayerAssets(false))
 	{
 		if (Asset)
@@ -2066,7 +2103,7 @@ FActorDesc ULevelToolset::ActorToDesc(AActor* Actor)
 	Desc.NativeClass = NativeClass;
 	Desc.Class = FSoftObjectPath(Actor->GetClass()->GetPathName());
 	Desc.Name = FName(*Actor->GetName());
-	Desc.Label = FName(*Actor->GetActorLabel());
+	Desc.Label = FName(*UE::EditorToolset::GetActorLabel(*Actor));
 	Desc.Bounds = UE::EditorToolset::GetActorBounds(Actor);
 	Desc.RuntimeGrid = Actor->GetRuntimeGrid();
 	Desc.bIsSpatiallyLoaded = Actor->GetIsSpatiallyLoaded();
@@ -2186,7 +2223,7 @@ TArray<FActorDesc> ULevelToolset::QueryLoadedActors(
 		{
 			continue;
 		}
-		if (!Name.IsEmpty() && !Actor->GetActorLabel().Contains(Name, ESearchCase::IgnoreCase))
+		if (!Name.IsEmpty() && !UE::EditorToolset::GetActorLabel(*Actor).Contains(Name, ESearchCase::IgnoreCase))
 		{
 			continue;
 		}
@@ -2352,6 +2389,11 @@ bool ULevelToolset::SnapToGround(AActor* Actor)
 
 AActor* ULevelToolset::LoadSceneActor(const FString& Path)
 {
+	if (!UE::IsFindObjectAllowed())
+	{
+		UKismetSystemLibrary::RaiseScriptError(UE::ToolsetRegistry::MakeUnsafeReadError(Path, TEXT("loaded")));
+		return nullptr;
+	}
 	UObject* Asset = AssetScriptingUtils::LoadAccessibleObject<UObject>(FSoftObjectPath(Path));
 	if (!Asset)
 	{

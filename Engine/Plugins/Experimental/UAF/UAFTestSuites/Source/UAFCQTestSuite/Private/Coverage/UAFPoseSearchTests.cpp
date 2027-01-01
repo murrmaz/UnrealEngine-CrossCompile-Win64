@@ -30,6 +30,7 @@
 #include "Animation/TrajectoryTypes.h"
 #include "Interfaces/IPluginManager.h"
 #include "Misc/MemStack.h"
+#include "SkeletalMeshEngineData.h"
 
 namespace UE::UAF::Coverage::PoseSearch
 {
@@ -110,7 +111,7 @@ TEST_CLASS(FUAFPoseSearchIndexTests, "Animation.UAF.Coverage.PoseSearch.Index")
 		using namespace UE::UAF::Coverage::PoseSearchHarness;
 		Mesh = LoadCubeMesh();
 		ASSERT_THAT(IsNotNull(Mesh));
-		Skeleton = Mesh->GetSkeleton();
+		Skeleton = Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 		ASSERT_THAT(IsNotNull(Skeleton));
 		ChildBone = ChildBoneName(Skeleton);
 		ASSERT_THAT(IsTrue(ChildBone != NAME_None));
@@ -654,7 +655,7 @@ TEST_CLASS(FUAFPoseSearchMotionMatchingTests, "Animation.UAF.Coverage.PoseSearch
 		using namespace UE::UAF::Coverage::PoseSearchHarness;
 		Mesh = LoadCubeMesh();
 		ASSERT_THAT(IsNotNull(Mesh));
-		Skeleton = Mesh->GetSkeleton();
+		Skeleton = Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 		ASSERT_THAT(IsNotNull(Skeleton));
 		ChildBone = ChildBoneName(Skeleton);
 		ASSERT_THAT(IsTrue(ChildBone != NAME_None));

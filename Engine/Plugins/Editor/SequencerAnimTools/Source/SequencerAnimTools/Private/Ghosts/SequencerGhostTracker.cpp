@@ -35,7 +35,9 @@
 #include "MovieSceneToolHelpers.h"
 #include "ReferenceSkeleton.h"
 #include "Rigs/RigHierarchy.h"
+#include "Rigs/RigHierarchyElements.h"
 #include "SceneView.h"
+#include "SequencerFrameKeying.h"
 #include "Sequencer/ControlRigSequencerHelpers.h"
 #include "Sequencer/MovieSceneControlRigParameterTrack.h"
 #include "HAL/IConsoleManager.h"
@@ -245,37 +247,6 @@ static TArray<TWeakObjectPtr<UMaterialInterface>> GetComponentMaterials(const UM
 	return Materials;
 }
 
-// EControlRigContextChannelToKey bits for the translation/rotation/scale axes that differ between two local values.
-static uint32 GetChangedChannels(const FEulerTransform& OldLocal, const FEulerTransform& NewLocal)
-{
-	constexpr double LocationTolerance = 1.e-3;
-	constexpr double RotationTolerance = 1.e-2;
-	constexpr double ScaleTolerance = 1.e-4;
-
-	uint32 Mask = 0;
-	auto AddIfChanged = [&Mask](double Difference, double Tolerance, EControlRigContextChannelToKey Channel)
-	{
-		if (FMath::Abs(Difference) > Tolerance)
-		{
-			Mask |= static_cast<uint32>(Channel);
-		}
-	};
-
-	AddIfChanged(NewLocal.Location.X - OldLocal.Location.X, LocationTolerance, EControlRigContextChannelToKey::TranslationX);
-	AddIfChanged(NewLocal.Location.Y - OldLocal.Location.Y, LocationTolerance, EControlRigContextChannelToKey::TranslationY);
-	AddIfChanged(NewLocal.Location.Z - OldLocal.Location.Z, LocationTolerance, EControlRigContextChannelToKey::TranslationZ);
-
-	// Rotation channels X/Y/Z are roll/pitch/yaw; compare the shortest angular difference.
-	AddIfChanged(FRotator::NormalizeAxis(NewLocal.Rotation.Roll - OldLocal.Rotation.Roll), RotationTolerance, EControlRigContextChannelToKey::RotationX);
-	AddIfChanged(FRotator::NormalizeAxis(NewLocal.Rotation.Pitch - OldLocal.Rotation.Pitch), RotationTolerance, EControlRigContextChannelToKey::RotationY);
-	AddIfChanged(FRotator::NormalizeAxis(NewLocal.Rotation.Yaw - OldLocal.Rotation.Yaw), RotationTolerance, EControlRigContextChannelToKey::RotationZ);
-
-	AddIfChanged(NewLocal.Scale.X - OldLocal.Scale.X, ScaleTolerance, EControlRigContextChannelToKey::ScaleX);
-	AddIfChanged(NewLocal.Scale.Y - OldLocal.Scale.Y, ScaleTolerance, EControlRigContextChannelToKey::ScaleY);
-	AddIfChanged(NewLocal.Scale.Z - OldLocal.Scale.Z, ScaleTolerance, EControlRigContextChannelToKey::ScaleZ);
-	return Mask;
-}
-
 // True if the control's shape is visible: the live shape actor's state, else the rig's visibility settings.
 static bool IsControlVisible(UControlRig* ControlRig, const FName& ControlName)
 {
@@ -316,6 +287,8 @@ FSequencerGhostTracker::FSequencerGhostTracker(TWeakPtr<ISequencer> InWeakSequen
 		OnMovieSceneDataChangedHandle = Sequencer->OnMovieSceneDataChanged().AddRaw(this, &FSequencerGhostTracker::OnMovieSceneDataChanged);
 		OnSelectionChangedHandle = Sequencer->GetSelectionChangedObjectGuids().AddRaw(this, &FSequencerGhostTracker::OnSequencerSelectionChanged);
 		OnActivateSequenceHandle = Sequencer->OnActivateSequence().AddRaw(this, &FSequencerGhostTracker::OnActivateSequence);
+		ActivatedSequence = Sequencer->GetFocusedMovieSceneSequence();
+		ActivatedSequenceId = Sequencer->GetFocusedTemplateID();
 	}
 
 	OnObjectsReplacedHandle = FCoreUObjectDelegates::OnObjectsReplaced.AddRaw(this, &FSequencerGhostTracker::OnObjectsReplaced);
@@ -907,13 +880,71 @@ bool FSequencerGhostTracker::GetGhostControlWorldTransform(const FGhostKey& Ghos
 	return true;
 }
 
+bool FSequencerGhostTracker::IsFrameCacheCurrent() const
+{
+	const TSharedPtr<ISequencer> Sequencer = WeakSequencer.Pin();
+	const UMovieSceneSequence* FocusedSequence = Sequencer ? Sequencer->GetFocusedMovieSceneSequence() : nullptr;
+	const UMovieScene* MovieScene = FocusedSequence ? FocusedSequence->GetMovieScene() : nullptr;
+	return MovieScene && !bFramesDirty && !bItemsDirty && MovieScene->GetSignature() == FrameCacheSignature;
+}
+
 FVector FSequencerGhostTracker::GetGhostExpandOffset(const FGhostKey& Ghost) const
 {
 	const FVector* Offset = GhostExpandOffsets.Find(Ghost);
 	return Offset ? *Offset : FVector::ZeroVector;
 }
 
+bool FSequencerGhostTracker::GetGhostBounds(const FGhostKey& Ghost, FBox& OutBounds) const
+{
+	const FVector ExpandOffset = GetGhostExpandOffset(Ghost);
+	bool bFound = false;
+	for (const UE::AnimationGhosting::FGhostInstanceDesc& Desc : CachedGhosts)
+	{
+		if (Desc.OwnerId != Ghost.ItemGuid || Desc.Frame != Ghost.Frame)
+		{
+			continue;
+		}
+
+		FBox MeshBounds(ForceInit);
+		if (const UStaticMesh* StaticMesh = Desc.StaticMesh.Get())
+		{
+			MeshBounds = StaticMesh->GetBounds().GetBox();
+		}
+		else if (const USkeletalMesh* SkeletalMesh = Desc.SkeletalMesh.Get())
+		{
+			MeshBounds = SkeletalMesh->GetBounds().GetBox();
+		}
+		if (MeshBounds.IsValid)
+		{
+			OutBounds += MeshBounds.TransformBy(Desc.WorldTransform).ShiftBy(ExpandOffset);
+			bFound = true;
+		}
+	}
+	return bFound;
+}
+
 void FSequencerGhostTracker::PreviewGhostControlTransform(const FGhostKey& Ghost, const FTransform& NewControlWorld)
+{
+	if (SetGhostPreviewTransform(Ghost, NewControlWorld))
+	{
+		SubmitGhosts();
+	}
+}
+
+void FSequencerGhostTracker::PreviewGhostControlTransforms(TArrayView<const FGhostControlEdit> Edits)
+{
+	bool bMovedGhost = false;
+	for (const FGhostControlEdit& Edit : Edits)
+	{
+		bMovedGhost |= SetGhostPreviewTransform(Edit.Ghost, Edit.NewControlWorld);
+	}
+	if (bMovedGhost)
+	{
+		SubmitGhosts();
+	}
+}
+
+bool FSequencerGhostTracker::SetGhostPreviewTransform(const FGhostKey& Ghost, const FTransform& NewControlWorld)
 {
 	const FGhostedControl* Item = GhostedControls.Find(Ghost.ItemGuid);
 	UStaticMesh* ShapeStaticMesh = nullptr;
@@ -922,7 +953,7 @@ void FSequencerGhostTracker::PreviewGhostControlTransform(const FGhostKey& Ghost
 	FTransform LocalShapeTransform;
 	if (!Item || !GetControlShape(*Item, ShapeStaticMesh, ShapeSkeletalMesh, LocalShapeTransform, ShapePoseSource))
 	{
-		return;
+		return false;
 	}
 
 	FTransform GhostWorld = LocalShapeTransform * NewControlWorld;
@@ -934,7 +965,7 @@ void FSequencerGhostTracker::PreviewGhostControlTransform(const FGhostKey& Ghost
 		const FTransform* SourceWorld = Data ? Data->SourceTransforms.Find(TObjectKey<USkeletalMeshComponent>(ShapePoseSource)) : nullptr;
 		if (!ControlWorld || !SourceWorld)
 		{
-			return;
+			return false;
 		}
 		GhostWorld = (*SourceWorld) * ControlWorld->Inverse() * NewControlWorld;
 	}
@@ -946,118 +977,32 @@ void FSequencerGhostTracker::PreviewGhostControlTransform(const FGhostKey& Ghost
 			Desc.WorldTransform = GhostWorld;
 		}
 	}
-	SubmitGhosts();
+	return true;
 }
 
 void FSequencerGhostTracker::KeyGhostControls(TArrayView<const FGhostControlEdit> Edits)
 {
-	TSharedPtr<ISequencer> Sequencer = WeakSequencer.Pin();
+	const TSharedPtr<ISequencer> Sequencer = WeakSequencer.Pin();
 	if (!Sequencer || Edits.Num() == 0)
 	{
 		return;
 	}
 
-	// Parent depth of an edit's control, so parents are keyed before children at the same frame.
-	auto GetControlDepth = [this](const FGhostControlEdit& Edit) -> int32
+	TArray<FControlFrameEdit> FrameEdits;
+	FrameEdits.Reserve(Edits.Num());
+	for (const FGhostControlEdit& Edit : Edits)
 	{
-		const FGhostedControl* Item = GhostedControls.Find(Edit.Ghost.ItemGuid);
-		const UControlRig* ControlRig = Item ? Item->ControlRig.Get() : nullptr;
-		const URigHierarchy* Hierarchy = ControlRig ? ControlRig->GetHierarchy() : nullptr;
-		return Hierarchy ? Hierarchy->GetParents(FRigElementKey(Item->ControlName, ERigElementType::Control), true).Num() : 0;
-	};
-
-	TArray<FGhostControlEdit> SortedEdits(Edits.GetData(), Edits.Num());
-	SortedEdits.Sort([&GetControlDepth](const FGhostControlEdit& A, const FGhostControlEdit& B)
+		if (const FGhostedControl* Item = GhostedControls.Find(Edit.Ghost.ItemGuid))
 		{
-			if (A.Ghost.Frame != B.Ghost.Frame)
-			{
-				return A.Ghost.Frame < B.Ghost.Frame;
-			}
-			return GetControlDepth(A) < GetControlDepth(B);
-		});
-
-	const FFrameRate TickResolution = Sequencer->GetFocusedTickResolution();
-	{
-		// Time Posing opt-in: spreads a single-frame ghost edit when this block closes, before ForceEvaluate.
-		TArray<FFrameNumber> EditFrames;
-		for (const FGhostControlEdit& Edit : SortedEdits)
-		{
-			EditFrames.Add(Edit.Ghost.Frame);
-		}
-		const UE::AIE::TimePosing::FTimePosingOffFrameEditScope TimePosingScope(Sequencer, EditFrames);
-
-		const FControlRigEditMode::FTurnOffPosePoseUpdate TurnOff;
-		const FAllSpawnableRestoreState SpawnableRestoreState(Sequencer->GetSharedPlaybackState().ToSharedPtr());
-
-		// Rigs already evaluated at the frame being keyed; later edits re-run the rig so parent changes apply.
-		TSet<UControlRig*> RigsAtFrame;
-		bool bHasEditFrame = false;
-		FFrameNumber CurrentEditFrame;
-
-		for (const FGhostControlEdit& Edit : SortedEdits)
-		{
-			const FGhostedControl* Item = GhostedControls.Find(Edit.Ghost.ItemGuid);
-			UControlRig* ControlRig = Item ? Item->ControlRig.Get() : nullptr;
-			FRigControlElement* ControlElement = ControlRig ? ControlRig->FindControl(Item->ControlName) : nullptr;
-			URigHierarchy* Hierarchy = ControlRig ? ControlRig->GetHierarchy() : nullptr;
-			if (!ControlElement || !Hierarchy)
-			{
-				continue;
-			}
-
-			// Pose the rig (and the world) at the ghost's frame.
-			if (!bHasEditFrame || CurrentEditFrame != Edit.Ghost.Frame)
-			{
-				bHasEditFrame = true;
-				CurrentEditFrame = Edit.Ghost.Frame;
-				RigsAtFrame.Reset();
-			}
-			if (!RigsAtFrame.Contains(ControlRig))
-			{
-				UE::AIE::FEvalHelpers::EvaluateControlRigAtFrame(Sequencer.Get(), ControlRig, Edit.Ghost.Frame, /*bDoubleEvaluate*/ true);
-				RigsAtFrame.Add(ControlRig);
-			}
-			else
-			{
-				ControlRig->Evaluate_AnyThread();
-			}
-
-			// World -> rig global, relative to the bound component at this frame.
-			const TSharedPtr<IControlRigObjectBinding> ObjectBinding = ControlRig->GetObjectBinding();
-			const USceneComponent* BoundComponent = ObjectBinding.IsValid() ? Cast<USceneComponent>(ObjectBinding->GetBoundObject()) : nullptr;
-			const FTransform ComponentWorld = BoundComponent ? BoundComponent->GetComponentTransform() : FTransform::Identity;
-			const FTransform NewGlobal = Edit.NewControlWorld.GetRelativeTransform(ComponentWorld);
-
-			// Key only the channels whose local value changes.
-			const FControlSettingsTopology& ControlSettings = Hierarchy->GetControlSettingsTopology(ControlElement);
-			const FEulerTransform OldLocal(ControlRig->GetControlValue(Item->ControlName).GetAsTransform(ControlSettings.ControlType, ControlSettings.PrimaryAxis));
-			const FEulerTransform NewLocal(ControlRig->GetControlValueFromGlobalTransform(Item->ControlName, NewGlobal, ERigTransformType::CurrentGlobal)
-				.GetAsTransform(ControlSettings.ControlType, ControlSettings.PrimaryAxis));
-			const uint32 KeyMask = GhostTrackerPrivate::GetChangedChannels(OldLocal, NewLocal);
-			if (KeyMask == 0)
-			{
-				continue;
-			}
-
-			if (UMovieSceneControlRigParameterTrack* Track = Item->Track.Get())
-			{
-				if (UMovieSceneSection* Section = Track->GetSectionToKey(Item->ControlName))
-				{
-					Section->Modify();
-				}
-			}
-			ControlRig->Modify();
-
-			FRigControlModifiedContext Context;
-			Context.SetKey = EControlRigSetKey::Always;
-			Context.LocalTime = TickResolution.AsSeconds(FFrameTime(Edit.Ghost.Frame));
-			Context.KeyMask = KeyMask;
-			UE::AIE::FSetTransformHelpers::SetControlGlobalTransform(NewGlobal, ControlRig, ControlElement, Context);
+			FControlFrameEdit& FrameEdit = FrameEdits.AddDefaulted_GetRef();
+			FrameEdit.ControlRig = Item->ControlRig;
+			FrameEdit.ControlName = Item->ControlName;
+			FrameEdit.Frame = Edit.Ghost.Frame;
+			FrameEdit.NewControlWorld = Edit.NewControlWorld;
+			FrameEdit.Track = Item->Track;
 		}
 	}
-
-	// Back to the current time; the key edits invalidate the frame cache and refresh the ghosts.
-	Sequencer->ForceEvaluate();
+	KeyControlsAtFrames(Sequencer, FrameEdits);
 
 	// The ghosts are composed again, which puts back a previewed ghost that got no key.
 	MarkFramesDirty();
@@ -1299,6 +1244,7 @@ void FSequencerGhostTracker::SubmitGhosts()
 
 void FSequencerGhostTracker::ClearGhosts()
 {
+	bGhostsChanged |= CachedGhosts.Num() > 0;
 	CachedGhosts.Reset();
 	CachedGhostExpands.Reset();
 	bHasExpandedGhosts = false;
@@ -2436,6 +2382,7 @@ void FSequencerGhostTracker::ComposeAndSubmit(const FFrameNumber& CurrentFrame)
 {
 	using namespace UE::AnimationGhosting;
 
+	bGhostsChanged = true;
 	CachedGhosts.Reset();
 	CachedGhostExpands.Reset();
 	bHasExpandedGhosts = false;
@@ -2972,6 +2919,15 @@ void FSequencerGhostTracker::OnSequencerSelectionChanged(TArray<FGuid> ObjectGui
 
 void FSequencerGhostTracker::OnActivateSequence(FMovieSceneSequenceIDRef ActiveInstanceId)
 {
+	// An activation that keeps the focused sequence, as after an undo or redo, only refreshes the tracked items.
+	const TSharedPtr<ISequencer> Sequencer = WeakSequencer.Pin();
+	const UMovieSceneSequence* Sequence = Sequencer ? Sequencer->GetFocusedMovieSceneSequence() : nullptr;
+	const bool bSameSequence = ActiveInstanceId == ActivatedSequenceId && Sequence == ActivatedSequence.Get();
+	if (bSameSequence)
+	{
+		MarkItemsDirty();
+		return;
+	}
 	bSequenceActivated = true;
 }
 
@@ -2982,8 +2938,16 @@ bool FSequencerGhostTracker::ConsumeSequenceActivated()
 	return bWasActivated;
 }
 
+bool FSequencerGhostTracker::ConsumeGhostsChanged()
+{
+	const bool bWasChanged = bGhostsChanged;
+	bGhostsChanged = false;
+	return bWasChanged;
+}
+
 void FSequencerGhostTracker::OnControlSelected(UControlRig* InControlRig, FRigControlElement* InControlElement, bool bSelected)
 {
+	bGhostsChanged = true;
 	MarkItemsDirty();
 }
 

@@ -590,9 +590,8 @@ public:
 
 	/**
 	 * Turn the Edit Pivot tool on or off in the level editor, as the Animation Mode "Temporary Pivot" button does. It works on the
-	 * selected actors and Control Rig controls, so select them first; it turns itself off when the selection changes. It shares the
-	 * level editor's tool slot with motion trails: turning it on stops motion trails, and SetMotionTrailsVisible(true) turns it off.
-	 * Raises when no level sequence is open in Sequencer, or the tool does not start.
+	 * selected actors and Control Rig controls, so select them first; it turns itself off when the selection changes. Motion trails
+	 * stay on beside it. Raises when no level sequence is open in Sequencer, or the tool does not start.
 	 * @param bActive Whether the tool is on
 	 */
 	UFUNCTION(meta = (PythonCallable, AICallable, AIAccessMode = "Write"))

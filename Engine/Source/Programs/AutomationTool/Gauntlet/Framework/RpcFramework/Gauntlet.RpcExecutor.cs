@@ -129,6 +129,108 @@ namespace Gauntlet
 		protected RpcTargetRegistry ActiveTargetRegistry = null;
 
 		/// <summary>
+		/// Marks wire IDs when followed by an N-format execution GUID and an underscore.
+		/// </summary>
+		private const string ScopedRpcSenderPrefix = "GauntletRpc_";
+
+		/// <summary>Command line parameter that carries the sender ID a target uses for RPC messages and IP updates.</summary>
+		public const string RpcSenderIdParam = "rpcsenderid";
+
+		/// <summary>Command line parameter that carries the local RPC relay address and port.</summary>
+		public const string ExternalRpcListenAddressParam = "externalrpclistenaddress";
+
+		/// <summary>Finds every -rpcsenderid=value argument in a command line.</summary>
+		private static readonly Regex RpcSenderIdArgumentRegex = new($@"-{RpcSenderIdParam}=(\S+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+		/// <summary>
+		/// Number of hexadecimal digits in an N-format GUID, which is the length of the execution GUID in a wire ID.
+		/// </summary>
+		private const int ScopedRpcSenderGuidLength = 32;
+
+		/// <summary>Milliseconds in one second, used to convert stopwatch ticks into a wait time.</summary>
+		private const double MillisecondsPerSecond = 1000.0;
+
+		/// <summary>Grace added on top of finite <see cref="ExecutorClient"/> timeouts when waiting for a replaced inbound RPC phase to drain.</summary>
+		private static readonly TimeSpan InboundRpcRetireGrace = TimeSpan.FromSeconds(5);
+
+		/// <summary>
+		/// IP update route. The listener resolves scoped targets on it before calling the handler RpcTargetRegistry registers.
+		/// </summary>
+		internal static readonly RouteMapping UpdateIpRoute = new("/updateip");
+
+		/// <summary>Response body for a message whose phase was abandoned while it was dispatching.</summary>
+		internal const string AbandonedRpcMessageResponseBody = "RPC message dropped: its test execution stopped waiting for it.";
+
+		/// <summary>Response body for an IP update whose phase was abandoned before its handler ran.</summary>
+		internal const string AbandonedRpcIpUpdateResponseBody = "RPC IP update dropped: its test execution stopped waiting for it.";
+
+		/// <summary>
+		/// How long a replaced phase's requests are waited for, from the moment it is replaced. Null uses
+		/// <see cref="ExecutorClient"/>'s timeout plus 5 s grace (or infinite under -NoRPCHttpTimeout), matching the
+		/// budget of the /listrpcs call an IP update handler makes. Read when a phase is replaced.
+		/// </summary>
+		internal TimeSpan? InboundRpcRetireTimeout { get; set; }
+
+		/// <summary>Source of Stopwatch timestamps for retired phase deadlines. Tests replace it to control expiry.</summary>
+		internal Func<long> InboundRpcTimestamp { get; set; } = Stopwatch.GetTimestamp;
+
+		/// <summary>Called on the request thread after a request is accepted into its phase and before it is dispatched. Tests set it to hold a request between the two.</summary>
+		internal Action InboundRpcRequestAccepted { get; set; }
+
+		/// <summary>Test hook called each time a transition is about to wait for requests of a replaced phase. Called under the inbound RPC lock, so it must not block.</summary>
+		internal Action InboundRpcWaitStarting { get; set; }
+
+		/// <summary>Test that may activate a session mapping, or null. Guarded by the inbound RPC lock.</summary>
+		private object InboundRpcReservationOwner;
+
+		/// <summary>
+		/// Inbound requests resolved against one execution value. A request stays counted from sender resolution until its
+		/// delegates, queueing and IP update handler have returned.
+		/// </summary>
+		/// <param name="InExecution">Execution the requests were resolved against, or null for unscoped routing.</param>
+		private sealed class InboundRpcPhase(InboundRpcExecution InExecution)
+		{
+			/// <summary>Execution the requests were resolved against, or null for unscoped routing.</summary>
+			internal InboundRpcExecution Execution { get; } = InExecution;
+
+			/// <summary>Requests still dispatching. Guarded by <see cref="InboundRpcLock"/>.</summary>
+			internal int ActiveRequests { get; set; }
+
+			/// <summary>True once the phase has been replaced. Guarded by <see cref="InboundRpcLock"/>.</summary>
+			internal bool bRetired { get; set; }
+
+			/// <summary>Stopwatch timestamp after which a wait stops waiting for this phase; <see cref="long.MaxValue"/> when unbounded. Set when retired. Guarded by <see cref="InboundRpcLock"/>.</summary>
+			internal long RetireDeadline { get; set; }
+
+			/// <summary>
+			/// True once its deadline passed with requests still dispatching. Its messages are not queued, and its requests that
+			/// have not yet run their delegates or IP update handler do not run them. Guarded by <see cref="InboundRpcLock"/>.
+			/// </summary>
+			internal bool bAbandoned { get; set; }
+		}
+
+		/// <summary>Serializes sender resolution with changes to the active execution and its wire IDs. Never held while a delegate or handler runs.</summary>
+		private readonly object InboundRpcLock = new();
+
+		/// <summary>Phase new requests resolve against. Guarded by <see cref="InboundRpcLock"/>.</summary>
+		private InboundRpcPhase CurrentInboundRpcPhase = new(null);
+
+		/// <summary>Replaced phases with requests still dispatching, in retirement order. Guarded by <see cref="InboundRpcLock"/>.</summary>
+		private readonly List<InboundRpcPhase> RetiredInboundRpcPhases = [];
+
+		/// <summary>Count of replaced phases still dispatching. Exposed for deterministic test synchronization.</summary>
+		internal int RetiredInboundRpcPhaseCount
+		{
+			get
+			{
+				lock (InboundRpcLock)
+				{
+					return RetiredInboundRpcPhases.Count;
+				}
+			}
+		}
+
+		/// <summary>
 		/// Command line value added to the relay port, to the RPC port of every target that runs on this machine, and to the
 		/// default game and beacon ports of a local server, so several tests can run on one machine when each uses a different
 		/// offset. Targets on consoles and other machines keep their fixed ports: devkits only allow fixed inbound ports, and
@@ -411,30 +513,463 @@ namespace Gauntlet
 			}
 		}
 
+		/// <summary>
+		/// Scopes logical client IDs on the wire for a test session. Each new client app config gets its own wire ID; a pass
+		/// that reuses an installed command line keeps the ID that command line carries.
+		/// </summary>
+		/// <param name="InSenderIds">Logical IDs to scope using ordinal comparison.</param>
+		/// <param name="InUpdateIp">Handler for IP updates from enrolled clients.</param>
+		public sealed class InboundRpcExecution(IEnumerable<string> InSenderIds, GauntletTargetIpUpdateDelegate InUpdateIp)
+		{
+			/// <summary>
+			/// Logical client IDs enrolled in this execution.
+			/// </summary>
+			internal IReadOnlySet<string> SenderIds { get; } = new HashSet<string>(InSenderIds, StringComparer.Ordinal);
+
+			/// <summary>
+			/// Handles IP updates after the target has been restored to its logical ID.
+			/// </summary>
+			internal GauntletTargetIpUpdateDelegate UpdateIp { get; } = InUpdateIp;
+
+			/// <summary>Wire ID currently accepted for each enrolled logical ID. Guarded by the owning executor's inbound RPC lock.</summary>
+			private readonly Dictionary<string, string> CurrentWireSenderIds = new(StringComparer.Ordinal);
+
+			/// <summary>Creates a wire ID for an enrolled sender and stops accepting its previous one.</summary>
+			/// <param name="LogicalSenderId">Enrolled logical sender ID.</param>
+			/// <returns>The new wire ID.</returns>
+			internal string IssueWireSenderId(string LogicalSenderId)
+			{
+				string WireSenderId = $"{ScopedRpcSenderPrefix}{Guid.NewGuid():N}_{LogicalSenderId}";
+				CurrentWireSenderIds[LogicalSenderId] = WireSenderId;
+				return WireSenderId;
+			}
+
+			/// <summary>Maps a scoped wire ID to its logical ID if it is the sender's current wire ID.</summary>
+			/// <param name="WireSenderId">ID that passed <see cref="IsScopedRpcSender"/>.</param>
+			/// <param name="LogicalSenderId">Logical ID encoded in the wire ID.</param>
+			/// <returns>True if the wire ID is current for an enrolled sender.</returns>
+			internal bool TryGetLogicalSenderId(string WireSenderId, out string LogicalSenderId)
+			{
+				LogicalSenderId = GetScopedLogicalSenderId(WireSenderId);
+				return CurrentWireSenderIds.TryGetValue(LogicalSenderId, out string CurrentWireSenderId)
+					&& string.Equals(CurrentWireSenderId, WireSenderId, StringComparison.Ordinal);
+			}
+		}
+
+		/// <summary>
+		/// Activates the session mapping before launch, including when starting from a cached install. Returns after every
+		/// request of a replaced phase has finished, or, for a phase that is still dispatching when its retire deadline has
+		/// passed, after that phase is abandoned; its messages are not queued and get HTTP 409 with
+		/// <see cref="AbandonedRpcMessageResponseBody"/>. Must not be called from a message delegate or an IP update handler.
+		/// </summary>
+		/// <remarks>
+		/// One mapping is active at a time, like the target registry, the message delegates and the relay itself, which all tests in the
+		/// process share. Two overlapping sessions would also receive each other's messages, because delegates match the logical sender ID
+		/// that both use. Tests that can run in parallel take turns with <see cref="TryReserveInboundRpcExecution"/>.
+		/// </remarks>
+		/// <param name="Execution">Session mapping that replaces any previously active mapping.</param>
+		public void ActivateInboundRpcExecution(InboundRpcExecution Execution)
+		{
+			lock (InboundRpcLock)
+			{
+				if (CurrentInboundRpcPhase.Execution is not null && CurrentInboundRpcPhase.Execution != Execution)
+				{
+					Log.Info("Replacing the client RPC mapping of another test. If that test is still running, its clients' messages are rejected from now on.");
+				}
+				RetireInboundRpcPhase(Execution);
+				WaitForRetiredInboundRpcRequests();
+			}
+		}
+
+		/// <summary>
+		/// Reserves the single session mapping for a test, so a test that would replace it waits until the owner releases it.
+		/// </summary>
+		/// <param name="Owner">Test that wants to activate a mapping. Reserving again with the same owner succeeds.</param>
+		/// <returns>False while another test holds the reservation.</returns>
+		public bool TryReserveInboundRpcExecution(object Owner)
+		{
+			ArgumentNullException.ThrowIfNull(Owner);
+			lock (InboundRpcLock)
+			{
+				InboundRpcReservationOwner ??= Owner;
+				return ReferenceEquals(InboundRpcReservationOwner, Owner);
+			}
+		}
+
+		/// <summary>Releases a reservation made with <see cref="TryReserveInboundRpcExecution"/>. Does nothing if another test holds it.</summary>
+		/// <param name="Owner">Test that made the reservation.</param>
+		public void ReleaseInboundRpcReservation(object Owner)
+		{
+			lock (InboundRpcLock)
+			{
+				if (ReferenceEquals(InboundRpcReservationOwner, Owner))
+				{
+					InboundRpcReservationOwner = null;
+				}
+			}
+		}
+
+		/// <summary>
+		/// Deactivates the mapping if this session still owns it. Returns after every request of a replaced phase has
+		/// finished, or, for a phase that is still dispatching when its retire deadline has passed, after that phase is
+		/// abandoned; its messages are not queued and get HTTP 409 with <see cref="AbandonedRpcMessageResponseBody"/>.
+		/// Must not be called from a message delegate or an IP update handler.
+		/// </summary>
+		/// <param name="Execution">Only this exact execution reference can clear its active mapping.</param>
+		public void DeactivateInboundRpcExecution(InboundRpcExecution Execution)
+		{
+			lock (InboundRpcLock)
+			{
+				if (CurrentInboundRpcPhase.Execution == Execution)
+				{
+					RetireInboundRpcPhase(NextExecution: null);
+				}
+				WaitForRetiredInboundRpcRequests();
+			}
+		}
+
+		/// <summary>
+		/// Gives an enrolled sender a new wire ID for a new install command line. Messages and IP updates using its previous
+		/// wire ID are rejected once this returns. Waits for any retired phases (even when <paramref name="Execution"/> is not
+		/// current) until they finish or their retire deadline passes, at which point an expired phase is abandoned and its
+		/// messages are not queued and get HTTP 409 with <see cref="AbandonedRpcMessageResponseBody"/>.
+		/// Must not be called from a message delegate or IP update handler.
+		/// </summary>
+		/// <param name="Execution">Execution the sender is enrolled in.</param>
+		/// <param name="LogicalSenderId">Logical sender ID from the client role.</param>
+		/// <returns>The new wire ID, or <paramref name="LogicalSenderId"/> unchanged if it is not enrolled.</returns>
+		public string IssueInboundRpcSenderId(InboundRpcExecution Execution, string LogicalSenderId)
+		{
+			if (!Execution.SenderIds.Contains(LogicalSenderId))
+			{
+				return LogicalSenderId;
+			}
+			lock (InboundRpcLock)
+			{
+				string WireSenderId = Execution.IssueWireSenderId(LogicalSenderId);
+				if (CurrentInboundRpcPhase.Execution == Execution)
+				{
+					RetireInboundRpcPhase(Execution);
+				}
+				WaitForRetiredInboundRpcRequests();
+				return WireSenderId;
+			}
+		}
+
+		/// <summary>Replaces the current phase and schedules any in-flight requests with their per-phase deadline. The caller holds <see cref="InboundRpcLock"/>.</summary>
+		/// <param name="NextExecution">Execution for the new phase, or null.</param>
+		private void RetireInboundRpcPhase(InboundRpcExecution NextExecution)
+		{
+			CurrentInboundRpcPhase.bRetired = true;
+			if (CurrentInboundRpcPhase.ActiveRequests > 0)
+			{
+				TimeSpan RetireTimeout = InboundRpcRetireTimeout ?? (ExecutorClient.Timeout == Timeout.InfiniteTimeSpan
+					? Timeout.InfiniteTimeSpan
+					: ExecutorClient.Timeout + InboundRpcRetireGrace);
+				CurrentInboundRpcPhase.RetireDeadline = RetireTimeout == Timeout.InfiniteTimeSpan
+					? long.MaxValue
+					: InboundRpcTimestamp() + (long)(RetireTimeout.TotalSeconds * Stopwatch.Frequency);
+				RetiredInboundRpcPhases.Add(CurrentInboundRpcPhase);
+			}
+			CurrentInboundRpcPhase = new InboundRpcPhase(NextExecution);
+		}
+
+		/// <summary>
+		/// Waits until no replaced phase has requests left. A phase whose own deadline passes first is abandoned; phases still
+		/// within their deadline are always waited for. The caller holds <see cref="InboundRpcLock"/>, which the wait releases.
+		/// </summary>
+		private void WaitForRetiredInboundRpcRequests()
+		{
+			while (RetiredInboundRpcPhases.Count > 0)
+			{
+				AbandonExpiredInboundRpcPhases();
+				if (RetiredInboundRpcPhases.Count == 0)
+				{
+					return;
+				}
+				InboundRpcWaitStarting?.Invoke();
+				long NextDeadline = RetiredInboundRpcPhases.Min(Phase => Phase.RetireDeadline);
+				if (NextDeadline == long.MaxValue)
+				{
+					Monitor.Wait(InboundRpcLock);
+				}
+				else
+				{
+					double RemainingMs = Math.Max(0, NextDeadline - InboundRpcTimestamp()) * MillisecondsPerSecond / Stopwatch.Frequency;
+					int WaitMs = RemainingMs >= int.MaxValue ? int.MaxValue : (int)Math.Ceiling(RemainingMs);
+					Monitor.Wait(InboundRpcLock, WaitMs);
+				}
+			}
+		}
+
+		/// <summary>
+		/// Abandons every replaced phase whose deadline has passed: its messages are not queued and its later end changes nothing.
+		/// Wakes waiters when a phase is abandoned. The caller holds <see cref="InboundRpcLock"/>.
+		/// </summary>
+		private void AbandonExpiredInboundRpcPhases()
+		{
+			long Now = InboundRpcTimestamp();
+			int StuckRequests = 0;
+			int AbandonedPhases = RetiredInboundRpcPhases.RemoveAll(Phase =>
+			{
+				if (Now < Phase.RetireDeadline)
+				{
+					return false;
+				}
+				Phase.bAbandoned = true;
+				StuckRequests += Phase.ActiveRequests;
+				return true;
+			});
+			if (AbandonedPhases > 0)
+			{
+				Log.Warning(KnownLogEvents.Gauntlet, "{StuckRequests} inbound RPC request(s) of {AbandonedPhases} replaced test execution phase(s) did not finish within their timeout; continuing without them. Their messages are not queued.", StuckRequests, AbandonedPhases);
+				Monitor.PulseAll(InboundRpcLock);
+			}
+		}
+
+		/// <summary>Resolves a sender against the current phase and counts the request until <see cref="EndInboundRpc"/>.</summary>
+		/// <param name="SenderId">Rewritten to the logical ID for a valid scoped sender.</param>
+		/// <param name="Response">Receives HTTP 409 on a sender conflict.</param>
+		/// <param name="Phase">Phase to pass to <see cref="EndInboundRpc"/>; null when rejected.</param>
+		/// <param name="ScopedExecution">Owning execution for a valid scoped ID, otherwise null.</param>
+		/// <returns>True if the request was accepted and must be ended.</returns>
+		private bool TryBeginInboundRpc(ref string SenderId, ResponseData Response, out InboundRpcPhase Phase, out InboundRpcExecution ScopedExecution)
+		{
+			lock (InboundRpcLock)
+			{
+				Phase = CurrentInboundRpcPhase;
+				if (!TryResolveInboundRpcSender(Phase.Execution, ref SenderId, Response, out ScopedExecution))
+				{
+					Phase = null;
+					return false;
+				}
+				Phase.ActiveRequests++;
+				return true;
+			}
+		}
+
+		/// <summary>Ends a request started by <see cref="TryBeginInboundRpc"/> and wakes waiters when the last request of a retired phase finishes.</summary>
+		/// <param name="Phase">Phase returned by <see cref="TryBeginInboundRpc"/>.</param>
+		private void EndInboundRpc(InboundRpcPhase Phase)
+		{
+			lock (InboundRpcLock)
+			{
+				Phase.ActiveRequests--;
+				if (Phase.bRetired && Phase.ActiveRequests == 0 && RetiredInboundRpcPhases.Remove(Phase))
+				{
+					Monitor.PulseAll(InboundRpcLock);
+				}
+			}
+		}
+
+		/// <summary>
+		/// Reserves the complete execution prefix even when no execution is active.
+		/// </summary>
+		/// <param name="SenderId">Sender ID received on the wire.</param>
+		/// <returns>True if the marker is followed by an N-format GUID and an underscore.</returns>
+		private static bool IsScopedRpcSender(string SenderId) =>
+			SenderId is not null && SenderId.Length > ScopedRpcSenderPrefix.Length + ScopedRpcSenderGuidLength
+				&& SenderId.StartsWith(ScopedRpcSenderPrefix, StringComparison.Ordinal)
+				&& SenderId[ScopedRpcSenderPrefix.Length + ScopedRpcSenderGuidLength] == '_'
+				&& Guid.TryParseExact(SenderId.AsSpan(ScopedRpcSenderPrefix.Length, ScopedRpcSenderGuidLength), "N", out _);
+
+		/// <summary>Returns the logical ID encoded after the execution prefix of a wire ID.</summary>
+		/// <param name="WireSenderId">ID that passed <see cref="IsScopedRpcSender"/>.</param>
+		/// <returns>The logical sender ID.</returns>
+		private static string GetScopedLogicalSenderId(string WireSenderId) => WireSenderId[(ScopedRpcSenderPrefix.Length + ScopedRpcSenderGuidLength + 1)..];
+
+		/// <summary>
+		/// Returns the logical sender ID for a raw or scoped sender ID, unwrapping the execution prefix if present.
+		/// </summary>
+		/// <param name="SenderId">Raw or wire sender ID, or null.</param>
+		/// <returns>The logical sender ID, or null when <paramref name="SenderId"/> is null.</returns>
+		public static string GetLogicalRpcSenderId(string SenderId) =>
+			IsScopedRpcSender(SenderId) ? GetScopedLogicalSenderId(SenderId) : SenderId;
+
+		/// <summary>
+		/// Tells whether a sender ID belongs to a logical sender, either as the raw logical ID or as a wire ID issued for it
+		/// (prefix, N-format GUID, underscore, logical ID). The logical part is compared ignoring case, like command line values.
+		/// </summary>
+		/// <param name="SenderId">Raw or wire sender ID.</param>
+		/// <param name="LogicalSenderId">Logical sender ID, for example an RPC target name.</param>
+		/// <returns>True if the ID is the logical sender in raw or scoped form; false for null or empty input.</returns>
+		public static bool IsRpcSenderOf(string SenderId, string LogicalSenderId) =>
+			SenderId is not null && !string.IsNullOrEmpty(LogicalSenderId)
+				&& string.Equals(GetLogicalRpcSenderId(SenderId), LogicalSenderId, StringComparison.OrdinalIgnoreCase);
+
+		/// <summary>Tells whether a launch command line carries -rpcsenderid for a logical sender, in raw or scoped form.</summary>
+		/// <param name="CommandLine">Full command line of a launched app.</param>
+		/// <param name="LogicalSenderId">Logical sender ID, for example an RPC target name.</param>
+		/// <returns>True if any -rpcsenderid argument passes <see cref="IsRpcSenderOf"/>.</returns>
+		public static bool CommandLineHasRpcSender(string CommandLine, string LogicalSenderId) =>
+			CommandLine is not null && RpcSenderIdArgumentRegex.Matches(CommandLine).Any(Argument => IsRpcSenderOf(Argument.Groups[1].Value, LogicalSenderId));
+
+		/// <summary>
+		/// Resolves an inbound sender against the execution of the phase it is being counted in.
+		/// </summary>
+		/// <param name="Execution">Execution of the current phase, or null for unscoped routing.</param>
+		/// <param name="SenderId">Rewritten to the logical ID for a valid scoped sender. Legacy IDs remain unchanged.</param>
+		/// <param name="Response">Receives HTTP 409 for an invalid scoped ID or a raw ID enrolled in the active execution.</param>
+		/// <param name="ScopedExecution">The owning execution for a valid scoped ID, otherwise null.</param>
+		/// <returns>True for an accepted scoped or legacy sender; false on conflict.</returns>
+		private static bool TryResolveInboundRpcSender(InboundRpcExecution Execution, ref string SenderId, ResponseData Response, out InboundRpcExecution ScopedExecution)
+		{
+			ScopedExecution = null;
+			if (IsScopedRpcSender(SenderId))
+			{
+				if (Execution is not null && Execution.TryGetLogicalSenderId(SenderId, out string LogicalId))
+				{
+					SenderId = LogicalId;
+					ScopedExecution = Execution;
+					return true;
+				}
+			}
+			else if (Execution is null || !Execution.SenderIds.Contains(SenderId))
+			{
+				return true;
+			}
+
+			Response.ResponseCode = (int)HttpStatusCode.Conflict;
+			Response.ResponseBody = "RPC sender does not belong to the current test execution.";
+			return false;
+		}
+
+		/// <summary>
+		/// Routes scoped updates to their execution using the logical target ID and rejects conflicts before dispatch.
+		/// </summary>
+		/// <remarks>The abandoned check and the handler are not one locked step, for the reason given on <see cref="DispatchIncomingMessage"/>.</remarks>
+		/// <param name="Body">Incoming JSON IP update.</param>
+		/// <param name="Response">Receives the handler response or HTTP 409 on a sender conflict.</param>
+		/// <param name="LegacyUpdateIp">Handler that receives the unchanged body for unscoped updates.</param>
+		private void DispatchTargetIpUpdate(string Body, ResponseData Response, GauntletHttpRouteDelegate LegacyUpdateIp)
+		{
+			Dictionary<string, string> Message = JsonConvert.DeserializeObject<Dictionary<string, string>>(Body);
+			if (Message is null || !Message.TryGetValue(RpcTargetRegistry.UpdateIpTargetKey, out string SenderId))
+			{
+				LegacyUpdateIp(Body, Response);
+				return;
+			}
+			if (!TryBeginInboundRpc(ref SenderId, Response, out InboundRpcPhase Phase, out InboundRpcExecution ScopedExecution))
+			{
+				return;
+			}
+			try
+			{
+				InboundRpcRequestAccepted?.Invoke();
+				if (IsInboundRpcPhaseAbandoned(Phase))
+				{
+					Log.Warning(KnownLogEvents.Gauntlet, "Dropped RPC IP update for '{SenderId}': its test execution stopped waiting for it.", SenderId);
+					Response.ResponseCode = (int)HttpStatusCode.Conflict;
+					Response.ResponseBody = AbandonedRpcIpUpdateResponseBody;
+					return;
+				}
+
+				if (ScopedExecution is null)
+				{
+					LegacyUpdateIp(Body, Response);
+				}
+				else
+				{
+					Message[RpcTargetRegistry.UpdateIpTargetKey] = SenderId;
+					ScopedExecution.UpdateIp(Message, Response);
+				}
+			}
+			finally
+			{
+				EndInboundRpc(Phase);
+			}
+		}
+
+		/// <summary>
+		/// Fires the message delegates and queues the message on its target (or the central queue if no target is registered).
+		/// If the message's phase was abandoned before dispatch, no delegate runs. If it is abandoned while a delegate runs,
+		/// that delegate cannot be stopped, but the message is not queued.
+		/// </summary>
+		/// <remarks>
+		/// The check and the dispatch are not one locked step, because a delegate that blocks would then stop every other RPC. A delegate can
+		/// only start after its phase was abandoned if the request's thread stalls just before dispatch until the retire deadline passes.
+		/// </remarks>
+		/// <param name="IncomingMessage">Message whose sender has already been resolved to its logical ID.</param>
+		/// <param name="Phase">Phase the request was accepted into.</param>
+		/// <returns>True if the message was queued; false if its phase was abandoned.</returns>
+		private bool DispatchIncomingMessage(GauntletIncomingRpcMessage IncomingMessage, InboundRpcPhase Phase)
+		{
+			if (IsInboundRpcPhaseAbandoned(Phase))
+			{
+				LogDroppedRpcMessage(IncomingMessage);
+				return false;
+			}
+
+			FireRelevantMessageDelegates(IncomingMessage);
+
+			RpcTargetRegistry Registry = ActiveTargetRegistry;
+			RpcTarget Target = Registry?.GetTarget(IncomingMessage.SenderId);
+			bool bAbandoned;
+			lock (InboundRpcLock)
+			{
+				AbandonExpiredInboundRpcPhases();
+				bAbandoned = Phase.bAbandoned;
+				if (!bAbandoned)
+				{
+					(Target?.IncomingMessageQueue ?? IncomingMessageQueue).Enqueue(IncomingMessage);
+				}
+			}
+
+			if (bAbandoned)
+			{
+				LogDroppedRpcMessage(IncomingMessage);
+				return false;
+			}
+
+			if (Registry is not null && Target is null)
+			{
+				Log.Warning(KnownLogEvents.Gauntlet, "No RPC target registered for '{SenderId}' in active registry; routing to central queue to prevent message loss (Category: '{Category}').", IncomingMessage.SenderId, IncomingMessage.Category);
+			}
+			return true;
+		}
+
+		/// <summary>Abandons every expired replaced phase and returns whether <paramref name="Phase"/> is abandoned.</summary>
+		/// <param name="Phase">Phase the request was accepted into.</param>
+		/// <returns>True if the phase was abandoned.</returns>
+		private bool IsInboundRpcPhaseAbandoned(InboundRpcPhase Phase)
+		{
+			lock (InboundRpcLock)
+			{
+				AbandonExpiredInboundRpcPhases();
+				return Phase.bAbandoned;
+			}
+		}
+
+		/// <summary>Logs a message dropped because its phase was abandoned.</summary>
+		/// <param name="IncomingMessage">Message that was dropped.</param>
+		private static void LogDroppedRpcMessage(GauntletIncomingRpcMessage IncomingMessage) =>
+			Log.Warning(KnownLogEvents.Gauntlet, "Dropped RPC message from '{SenderId}' (Category: '{Category}'): its test execution stopped waiting for it.", IncomingMessage.SenderId, IncomingMessage.Category);
+
 		public virtual void HandleIncomingMessage(string MessageBody, ResponseData CallResponse)
 		{
 			CallResponse.ResponseCode = (int)HttpStatusCode.OK;
 			GauntletIncomingRpcMessage IncomingMessage = JsonConvert.DeserializeObject<GauntletIncomingRpcMessage>(MessageBody);
 			if (IncomingMessage != null)
 			{
-				FireRelevantMessageDelegates(IncomingMessage);
-
-				if (null == ActiveTargetRegistry)
+				if (!TryBeginInboundRpc(ref IncomingMessage.SenderId, CallResponse, out InboundRpcPhase Phase, out _))
 				{
-					IncomingMessageQueue.Enqueue(IncomingMessage);
+					return;
 				}
-				else
+				bool bQueued;
+				try
 				{
-					RpcTarget Target = ActiveTargetRegistry.GetTarget(IncomingMessage.SenderId);
-					if( null == Target )
-					{
-						Log.Warning($"No RPC target registered for '{IncomingMessage.SenderId}' in active registry; routing to central queue to prevent message loss (Category: '{IncomingMessage.Category}').");
-						IncomingMessageQueue.Enqueue(IncomingMessage);
-					}
-					else
-					{
-						Target.IncomingMessageQueue.Enqueue(IncomingMessage);
-					}
+					InboundRpcRequestAccepted?.Invoke();
+					bQueued = DispatchIncomingMessage(IncomingMessage, Phase);
+				}
+				finally
+				{
+					EndInboundRpc(Phase);
+				}
+				if (!bQueued)
+				{
+					CallResponse.ResponseCode = (int)HttpStatusCode.Conflict;
+					CallResponse.ResponseBody = AbandonedRpcMessageResponseBody;
+					return;
 				}
 				CallResponse.ResponseBody = String.Format("New message enqueued! Source: {0} \n Category: {1} \n Payload: {2} \n", IncomingMessage.SenderId, IncomingMessage.Category, IncomingMessage.Payload);
 			}
@@ -1010,6 +1545,11 @@ namespace Gauntlet
 		/// </summary>
 		public delegate void GauntletHttpRouteDelegate(string MessageBody, ResponseData CallResponse);
 
+		/// <summary>
+		/// Delegate type for an IP update whose JSON body has already been parsed.
+		/// </summary>
+		public delegate void GauntletTargetIpUpdateDelegate(IReadOnlyDictionary<string, string> Message, ResponseData CallResponse);
+
 		public void RegisterHttpRoute(RouteMapping Path, GauntletHttpRouteDelegate RouteDelegate, bool bOverrideIfExists = false)
 		{
 			if (HttpRoutes.ContainsKey(Path))
@@ -1356,7 +1896,14 @@ namespace Gauntlet
 							bInConnectionIo = false;
 						}
 
-						MatchedDelegate.Invoke(RequestBody, CallResponse);
+						if (CallPath.Equals(UpdateIpRoute))
+						{
+							Owner.DispatchTargetIpUpdate(RequestBody, CallResponse, MatchedDelegate);
+						}
+						else
+						{
+							MatchedDelegate.Invoke(RequestBody, CallResponse);
+						}
 						Context.Response.StatusCode = CallResponse.ResponseCode;
 					}
 					else

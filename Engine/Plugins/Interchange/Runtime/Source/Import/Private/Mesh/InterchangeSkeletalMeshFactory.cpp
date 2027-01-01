@@ -37,14 +37,15 @@
 #include "Nodes/InterchangeBaseNodeContainer.h"
 #include "Nodes/InterchangeSourceNode.h"
 #include "PhysicsEngine/PhysicsAsset.h"
-#include "Rendering/SkeletalMeshLODImporterData.h"
-#include "Rendering/SkeletalMeshLODModel.h"
-#include "Rendering/SkeletalMeshModel.h"
 #include "SkeletalMeshAttributes.h"
+#include "SkeletalMeshEngineData.h"
 #include "SkeletalMeshOperations.h"
 
 #if WITH_EDITOR
 #include "LODUtilities.h"
+#include "Rendering/SkeletalMeshLODImporterData.h"
+#include "Rendering/SkeletalMeshLODModel.h"
+#include "Rendering/SkeletalMeshModel.h"
 #include "SkinWeightsUtilities.h"
 #endif
 
@@ -1393,7 +1394,7 @@ UInterchangeFactoryBase::FImportAssetResult UInterchangeSkeletalMeshFactory::Imp
 	else
 	{
 		//When we re-import, we force the current skeletalmesh skeleton, to be specified and to be the reference
-		FSoftObjectPath SpecifiedSkeleton = SkeletalMesh->GetSkeleton();
+		FSoftObjectPath SpecifiedSkeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 		SkeletalMeshFactoryNode->SetCustomSkeletonSoftObjectPath(SpecifiedSkeleton);
 	}
 			
@@ -1789,6 +1790,8 @@ UInterchangeFactoryBase::FImportAssetResult UInterchangeSkeletalMeshFactory::End
 		return ImportAssetResult;
 	}
 
+	FSkeletalMeshEngineData& MeshEngineData = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
+
 	//Make sure we can modify the skeletalmesh properties
 	FSkinnedAssetAsyncBuildScope AsyncBuildScope(SkeletalMesh);
 
@@ -1842,9 +1845,9 @@ UInterchangeFactoryBase::FImportAssetResult UInterchangeSkeletalMeshFactory::End
 
 	if (USkeleton* SkeletonReference = ImportAssetObjectData.SkeletonReference)
 	{
-		if (SkeletalMesh->GetSkeleton() != SkeletonReference)
+		if (MeshEngineData.GetSkeleton() != SkeletonReference)
 		{
-			SkeletalMesh->SetSkeleton(SkeletonReference);
+			MeshEngineData.SetSkeleton(SkeletonReference);
 		}
 
 		constexpr bool bShowProgress = false;
@@ -1940,7 +1943,7 @@ UInterchangeFactoryBase::FImportAssetResult UInterchangeSkeletalMeshFactory::End
 		}
 
 		//Cleanup the reference skeleton sockets that doesn't fit anymmore a bone name.
-		TArray<TObjectPtr<USkeletalMeshSocket>>& Sockets = SkeletalMesh->GetMeshOnlySocketList();
+		TArray<TObjectPtr<USkeletalMeshSocket>>& Sockets = MeshEngineData.GetMeshOnlySocketList();
 
 		for (int32 SocketIndex = Sockets.Num()-1; SocketIndex >= 0; SocketIndex--)
 		{
@@ -2011,7 +2014,7 @@ UInterchangeFactoryBase::FImportAssetResult UInterchangeSkeletalMeshFactory::End
 							//Remove the SOCKET_ prefix from the socket node name
 							const int32 SocketPrefixLength = UInterchangeMeshFactoryNode::GetMeshSocketPrefix().Len();
 							FName SocketName = (SocketNameString.Len() > SocketPrefixLength) ? *FString(SocketNameString.RightChop(SocketPrefixLength)) : *SocketNameString;
-							USkeletalMeshSocket* Socket = SkeletalMesh->FindSocket(SocketName);
+							USkeletalMeshSocket* Socket = MeshEngineData.FindSocket(SocketName);
 							if (!Socket)
 							{
 								//Create the socket
@@ -2067,14 +2070,14 @@ UInterchangeFactoryBase::FImportAssetResult UInterchangeSkeletalMeshFactory::End
 			if (SpecifiedPhysicAsset.IsValid())
 			{
 				UPhysicsAsset* PhysicsAsset = Cast<UPhysicsAsset>(SpecifiedPhysicAsset.TryLoad());
-				SkeletalMesh->SetPhysicsAsset(PhysicsAsset);
+				MeshEngineData.SetPhysicsAsset(PhysicsAsset);
 			}
 		}
 	}
 	else
 	{
 		//Apply the re import strategy 
-		UInterchangeAssetImportData* InterchangeAssetImportData = Cast<UInterchangeAssetImportData>(SkeletalMesh->GetAssetImportData());
+		UInterchangeAssetImportData* InterchangeAssetImportData = Cast<UInterchangeAssetImportData>(MeshEngineData.GetAssetImportData());
 		UInterchangeFactoryBaseNode* PreviousNode = nullptr;
 		if (InterchangeAssetImportData)
 		{
@@ -2136,7 +2139,8 @@ void UInterchangeSkeletalMeshFactory::SetupObject_GameThread(const FSetupObjectP
 		{
 			//We must call the Update of the asset source file in the main thread because UAssetImportData::Update execute some delegate we do not control
 
-			UAssetImportData* ImportDataPtr = SkeletalMesh->GetAssetImportData();
+			FSkeletalMeshEngineData& MeshEngineData = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
+			UAssetImportData* ImportDataPtr = MeshEngineData.GetAssetImportData();
 			UE::Interchange::FFactoryCommon::FUpdateImportAssetDataParameters UpdateImportAssetDataParameters(SkeletalMesh
 				, ImportDataPtr
 				, Arguments.SourceData
@@ -2206,7 +2210,7 @@ void UInterchangeSkeletalMeshFactory::SetupObject_GameThread(const FSetupObjectP
 				});
 
 
-			SkeletalMesh->SetAssetImportData(ImportDataPtr);
+			MeshEngineData.SetAssetImportData(ImportDataPtr);
 
 			//Ensure we have curve meta data for every morph target
 			if (SkeletalMeshFactoryNode)
@@ -2535,7 +2539,7 @@ bool UInterchangeSkeletalMeshFactory::GetSourceFilenames(const UObject* Object, 
 #if WITH_EDITORONLY_DATA
 	if (const USkeletalMesh* SkeletalMesh = Cast<USkeletalMesh>(Object))
 	{
-		return UE::Interchange::FFactoryCommon::GetSourceFilenames(SkeletalMesh->GetAssetImportData(), OutSourceFilenames);
+		return UE::Interchange::FFactoryCommon::GetSourceFilenames(SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetAssetImportData(), OutSourceFilenames);
 	}
 #endif
 
@@ -2549,7 +2553,7 @@ bool UInterchangeSkeletalMeshFactory::SetSourceFilename(const UObject* Object, c
 	if (const USkeletalMesh* SkeletalMesh = Cast<USkeletalMesh>(Object))
 	{
 		const FString SourceLabel = USkeletalMesh::GetSourceFileLabelFromIndex(SourceIndex).ToString();
-		return UE::Interchange::FFactoryCommon::SetSourceFilename(SkeletalMesh->GetAssetImportData(), SourceFilename, SourceIndex, SourceLabel);
+		return UE::Interchange::FFactoryCommon::SetSourceFilename(SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetAssetImportData(), SourceFilename, SourceIndex, SourceLabel);
 	}
 #endif
 
@@ -2562,7 +2566,7 @@ void UInterchangeSkeletalMeshFactory::BackupSourceData(const UObject* Object) co
 #if WITH_EDITORONLY_DATA
 	if (const USkeletalMesh* SkeletalMesh = Cast<USkeletalMesh>(Object))
 	{
-		UE::Interchange::FFactoryCommon::BackupSourceData(SkeletalMesh->GetAssetImportData());
+		UE::Interchange::FFactoryCommon::BackupSourceData(SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetAssetImportData());
 	}
 #endif
 }
@@ -2573,7 +2577,7 @@ void UInterchangeSkeletalMeshFactory::ReinstateSourceData(const UObject* Object)
 #if WITH_EDITORONLY_DATA
 		if (const USkeletalMesh* SkeletalMesh = Cast<USkeletalMesh>(Object))
 		{
-			UE::Interchange::FFactoryCommon::ReinstateSourceData(SkeletalMesh->GetAssetImportData());
+			UE::Interchange::FFactoryCommon::ReinstateSourceData(SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetAssetImportData());
 		}
 #endif
 }
@@ -2583,7 +2587,7 @@ void UInterchangeSkeletalMeshFactory::ClearBackupSourceData(const UObject* Objec
 #if WITH_EDITORONLY_DATA
 		if (const USkeletalMesh* SkeletalMesh = Cast<USkeletalMesh>(Object))
 		{
-			UE::Interchange::FFactoryCommon::ClearBackupSourceData(SkeletalMesh->GetAssetImportData());
+			UE::Interchange::FFactoryCommon::ClearBackupSourceData(SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetAssetImportData());
 		}
 #endif
 }
@@ -2594,7 +2598,7 @@ bool UInterchangeSkeletalMeshFactory::SetReimportSourceIndex(const UObject* Obje
 #if WITH_EDITORONLY_DATA
 	if (const USkeletalMesh* SkeletalMesh = Cast<USkeletalMesh>(Object))
 	{
-		return UE::Interchange::FFactoryCommon::SetReimportSourceIndex(SkeletalMesh, SkeletalMesh->GetAssetImportData(), SourceIndex);
+		return UE::Interchange::FFactoryCommon::SetReimportSourceIndex(SkeletalMesh, SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetAssetImportData(), SourceIndex);
 	}
 #endif
 

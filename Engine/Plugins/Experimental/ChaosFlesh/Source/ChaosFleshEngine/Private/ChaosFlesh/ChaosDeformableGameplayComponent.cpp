@@ -20,6 +20,7 @@
 #include "Engine/World.h"
 #include "Animation/Skeleton.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(ChaosDeformableGameplayComponent)
 #define LOCTEXT_NAMESPACE "DeformableGameplayComponent"
@@ -137,7 +138,7 @@ void UDeformableGameplayComponent::DetectEnvironmentCollisions(const int32 MaxNu
 
 	// Get the current animated bone transforms and then their positions.
 	const TArray<FTransform>& AnimationInComponentSpaceTransforms = SkeletalMeshComponent->GetComponentSpaceTransforms();
-	const TArray<FTransform>& RestInLocalSpaceTransforms = SkeletalMeshComponent->GetSkeletalMeshAsset()->GetSkeleton()->GetReferenceSkeleton().GetRefBonePose(); // Local Space
+	const TArray<FTransform>& RestInLocalSpaceTransforms = SkeletalMeshComponent->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()->GetReferenceSkeleton().GetRefBonePose(); // Local Space
 
 	TMap<int32, FVector> WorldBoneLocations;
 	WorldBoneLocations.Reserve(16);

@@ -43,6 +43,7 @@
 #include "Sections/MovieSceneSubSection.h"
 #include "Sections/MovieSceneSkeletalAnimationSection.h"
 #include "Sections/MovieScene3DTransformSection.h"
+#include "SkeletalMeshEngineData.h"
 #include "Systems/MovieSceneAnimMixerSystem.h"
 #include "Systems/MovieSceneRootMotionSystem.h"
 #include "Tests/AnimMixerSequenceParityFixture.h"
@@ -243,7 +244,7 @@ struct FRootMotionSubSequenceFixture
 	bool SetupInner(int32 InnerTickRes = InnerTickResolution)
 	{
 		USkeletalMesh* Mesh = LoadObject<USkeletalMesh>(nullptr, TEXT("/Engine/EngineMeshes/SkeletalCube.SkeletalCube"));
-		if (!Mesh || !Mesh->GetSkeleton())
+		if (!Mesh || !Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())
 		{
 			FailureReason = TEXT("No engine skeletal mesh with a skeleton was available.");
 			return false;
@@ -297,7 +298,7 @@ struct FRootMotionSubSequenceFixture
 		}
 
 		UAnimSequence* Anim = MakeRootMotionAnimSequence(
-			Actor->GetSkeletalMeshComponent()->GetSkeletalMeshAsset()->GetSkeleton(),
+			Actor->GetSkeletalMeshComponent()->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(),
 			1.0f,
 			TravelDistance,
 			FQuat::Identity,
@@ -499,7 +500,7 @@ struct FRootMotionSubSequenceFixture
 		const FQuat& FirstBoneRotation = FQuat::Identity)
 	{
 		UAnimSequence* Anim = MakeRootMotionAnimSequence(
-			Actor->GetSkeletalMeshComponent()->GetSkeletalMeshAsset()->GetSkeleton(), 1.0f, TravelDistance, FirstBoneRotation);
+			Actor->GetSkeletalMeshComponent()->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), 1.0f, TravelDistance, FirstBoneRotation);
 
 		const int32 FirstEnd = TicksPerLoop * NumLoops;
 		const int32 Start = bOverlapFirstSection ? FirstEnd - TicksPerLoop * 2 : FirstEnd;
@@ -1431,7 +1432,7 @@ bool FRootMotionSubSequenceEditorBakeTest::RunTest(const FString&)
 		}
 
 		UAnimSequence* Baked = NewObject<UAnimSequence>(GetTransientPackage(), NAME_None, RF_Transient);
-		Baked->SetSkeleton(Fixture.Actor->GetSkeletalMeshComponent()->GetSkeletalMeshAsset()->GetSkeleton());
+		Baked->SetSkeleton(Fixture.Actor->GetSkeletalMeshComponent()->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton());
 
 		UAnimSeqExportOption* Options = NewObject<UAnimSeqExportOption>(GetTransientPackage(), NAME_None, RF_Transient);
 		Options->bTransactRecording = false;
@@ -2481,7 +2482,7 @@ bool FRootMotionSubSequenceBoneMatchTest::RunTest(const FString&)
 		}
 
 		const FReferenceSkeleton& RefSkeleton =
-			Fixture.Actor->GetSkeletalMeshComponent()->GetSkeletalMeshAsset()->GetSkeleton()->GetReferenceSkeleton();
+			Fixture.Actor->GetSkeletalMeshComponent()->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()->GetReferenceSkeleton();
 		if (RefSkeleton.GetNum() == 0)
 		{
 			return false;
@@ -2586,7 +2587,7 @@ bool FRootMotionSubSequenceBoneMatchRotationReferenceTest::RunTest(const FString
 	Fixture.RebuildCache();
 
 	const FReferenceSkeleton& RefSkeleton =
-		Fixture.Actor->GetSkeletalMeshComponent()->GetSkeletalMeshAsset()->GetSkeleton()->GetReferenceSkeleton();
+		Fixture.Actor->GetSkeletalMeshComponent()->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()->GetReferenceSkeleton();
 	if (RefSkeleton.GetNum() < 2)
 	{
 		AddError(TEXT("The test mesh needs a bone below the root."));

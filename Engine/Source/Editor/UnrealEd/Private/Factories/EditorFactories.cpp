@@ -265,6 +265,7 @@
 #include "Curves/CurveAtlasEditorData.h"
 #include "Curves/CurveLinearColorAtlas.h"
 #include "Rendering/SkeletalMeshModel.h"
+#include "SkinnedMeshComponentScopes.h"
 
 #include "Misc/App.h"
 #include "Subsystems/ImportSubsystem.h"
@@ -277,6 +278,7 @@
 #include "AssetImportTask.h"
 #include "ObjectTools.h"
 
+#include "SkeletalMeshEngineData.h"
 #include "SkinWeightsUtilities.h"
 #include "TextureImportUtils.h"
 #include "TextureReferenceResolver.h"
@@ -6020,7 +6022,7 @@ bool UReimportFbxSkeletalMeshFactory::CanReimport( UObject* Obj, TArray<FString>
 
 	if (SkeletalMesh && !SkeletalMesh->HasCustomActorReimportFactory())
 	{
-		if (UAssetImportData* AssetImportData = SkeletalMesh->GetAssetImportData())
+		if (UAssetImportData* AssetImportData = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetAssetImportData())
 		{
 			UFbxAssetImportData *FbxAssetImportData = Cast<UFbxAssetImportData>(AssetImportData);
 			if (FbxAssetImportData != nullptr && FbxAssetImportData->bImportAsScene)
@@ -6100,7 +6102,7 @@ EReimportResult::Type UReimportFbxSkeletalMeshFactory::Reimport( UObject* Obj, i
 	//Clean up the options
 	UnFbx::FBXImportOptions::ResetOptions(ImportOptions);
 
-	UFbxSkeletalMeshImportData* ImportData = Cast<UFbxSkeletalMeshImportData>(SkeletalMesh->GetAssetImportData());
+	UFbxSkeletalMeshImportData* ImportData = Cast<UFbxSkeletalMeshImportData>(SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetAssetImportData());
 	
 	// Prepare the import options
 	UFbxImportUI* ReimportUI;
@@ -6119,9 +6121,9 @@ EReimportResult::Type UReimportFbxSkeletalMeshFactory::Reimport( UObject* Obj, i
 	}
 
 	ReimportUI->MeshTypeToImport = FBXIT_SkeletalMesh;
-	ReimportUI->Skeleton = SkeletalMesh->GetSkeleton();
+	ReimportUI->Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	ReimportUI->bCreatePhysicsAsset = false;
-	ReimportUI->PhysicsAsset = SkeletalMesh->GetPhysicsAsset();
+	ReimportUI->PhysicsAsset = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetPhysicsAsset();
 	ReimportUI->bImportAnimations = false;
 	ReimportUI->OverrideAnimationName = TEXT("");
 	ReimportUI->bImportRigidMesh = false;
@@ -6140,7 +6142,7 @@ EReimportResult::Type UReimportFbxSkeletalMeshFactory::Reimport( UObject* Obj, i
 	{
 		// An existing import data object was not found, make one here and show the options dialog
 		ImportData = UFbxSkeletalMeshImportData::GetImportDataForSkeletalMesh(SkeletalMesh, ImportUI->SkeletalMeshImportData);
-		SkeletalMesh->SetAssetImportData(ImportData);
+		SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().SetAssetImportData(ImportData);
 	}
 	check(ImportData != nullptr);
 
@@ -6296,9 +6298,9 @@ EReimportResult::Type UReimportFbxSkeletalMeshFactory::Reimport( UObject* Obj, i
 		bool bIsObjFormat = false;
 		bool bIsAutomated = false;
 		// @hack to make sure skeleton is set before opening the dialog
-		ImportOptions->SkeletonForAnimation = SkeletalMesh->GetSkeleton();
+		ImportOptions->SkeletonForAnimation = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 		ImportOptions->bCreatePhysicsAsset = false;
-		ImportOptions->PhysicsAsset = SkeletalMesh->GetPhysicsAsset();
+		ImportOptions->PhysicsAsset = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetPhysicsAsset();
 		
 		EFBXImportContentType BeforeUIContentType = ReimportUI->SkeletalMeshImportData->ImportContentType;
 		ImportOptions = GetImportOptions( FFbxImporter, ReimportUI, bShowOptionDialog, bIsAutomated, Obj->GetPathName(), bOperationCanceled, bOutImportAll, bIsObjFormat, Filename, bForceImportType, FBXIT_SkeletalMesh);
@@ -6307,15 +6309,16 @@ EReimportResult::Type UReimportFbxSkeletalMeshFactory::Reimport( UObject* Obj, i
 		if (bShowOptionDialog && ReimportUI->SkeletalMeshImportData->ImportContentType != BeforeUIContentType && ReimportUI->SkeletalMeshImportData->ImportContentType != EFBXImportContentType::FBXICT_All)
 		{
 			TArray<FString> ExtractedFilenames;
-			SkeletalMesh->GetAssetImportData()->ExtractFilenames(ExtractedFilenames);
+			UAssetImportData* MeshImportData = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetAssetImportData();
+			MeshImportData->ExtractFilenames(ExtractedFilenames);
 			//By default add the original file
 			if (!ExtractedFilenames.IsValidIndex(1))
 			{
-				SkeletalMesh->GetAssetImportData()->AddFileName(ExtractedFilenames[0], 1, NSSkeletalMeshSourceFileLabels::GeometryText().ToString());
+				MeshImportData->AddFileName(ExtractedFilenames[0], 1, NSSkeletalMeshSourceFileLabels::GeometryText().ToString());
 			}
 			if (!ExtractedFilenames.IsValidIndex(2))
 			{
-				SkeletalMesh->GetAssetImportData()->AddFileName(ExtractedFilenames[0], 2, NSSkeletalMeshSourceFileLabels::SkinningText().ToString());
+				MeshImportData->AddFileName(ExtractedFilenames[0], 2, NSSkeletalMeshSourceFileLabels::SkinningText().ToString());
 			}
 		}
 
@@ -6356,7 +6359,7 @@ EReimportResult::Type UReimportFbxSkeletalMeshFactory::Reimport( UObject* Obj, i
 	if (!bOperationCanceled)
 	{
 		// Replacing the skeleton requires setting up a fresh editor
-		const bool bReplacingSkeleton = ImportOptions->SkeletonForAnimation != SkeletalMesh->GetSkeleton();
+		const bool bReplacingSkeleton = ImportOptions->SkeletonForAnimation != SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 		bool bShouldReopenAsset = false;
 		if (bReplacingSkeleton)
 		{

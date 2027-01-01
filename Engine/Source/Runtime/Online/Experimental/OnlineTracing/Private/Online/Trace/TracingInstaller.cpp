@@ -29,6 +29,7 @@
 #include "Online/Trace/TraceProvider.h"
 #include "Online/Trace/TracingProvider.h"
 #include "Online/Trace/TracingVisibility.h"
+#include "Templates/UniquePtr.h"
 
 #include <atomic>
 #include <type_traits>
@@ -80,7 +81,7 @@ namespace
 		{
 			FTracingBootConfig Candidate = Config;
 			Candidate.MaxLiveSpans = MaxLiveSpans;
-			return FTracingProvider::GetFixedBytes(Candidate, bLogExport) + RegistryBytes <= MaxBytes;
+			return FTracingProvider::GetCappedBytes(Candidate, bLogExport) + RegistryBytes <= MaxBytes;
 		};
 		const int32 Given = Config.MaxLiveSpans;
 		if (Fits(Given))
@@ -429,7 +430,7 @@ void FTracingInstaller::WriteStatus(FOutputDevice& Out) const
 
 	Line.Reset();
 	Line.Appendf(TEXT("OnlineTracing memory: PoolBytes=[%llu], FixedBytes=[%llu], RingBytes=[%llu], LogExporterBytes=[%llu], DrainerStackBytes=[%u], CounterBytes=[%llu], StatsBytes=[%llu], RedactorBytes=[%llu]"),
-		static_cast<uint64>(Provider->GetPoolBytes()), static_cast<uint64>(Provider->GetFixedBytes()), static_cast<uint64>(Provider->GetRingBytes()),
+		static_cast<uint64>(Provider->GetPoolBytes()), static_cast<uint64>(Provider->GetCappedBytes()), static_cast<uint64>(Provider->GetRingBytes()),
 		static_cast<uint64>(Provider->GetLogExporterBytes()), Host.GetDrainerStackBytes(), static_cast<uint64>(Provider->GetCounterBytes()),
 		static_cast<uint64>(Provider->GetStatsBytes()), static_cast<uint64>(Provider->GetRedactorBytes()));
 	Out.Log(Line.ToString());
@@ -602,30 +603,22 @@ bool FTracingInstaller::Install()
 	ProviderConfig.Boot = BootConfig;
 	ProviderConfig.EnabledScopes = Host.ReadEnabledScopes();
 	ProviderConfig.Registry = &Host.GetRegistry();
-	FTracingProvider* const Made = new FTracingProvider(MoveTemp(ProviderConfig));
+	TUniquePtr<FTracingProvider> Made = MakeUnique<FTracingProvider>(MoveTemp(ProviderConfig));
 	// Before installing, so no span or replay sees the provider without it.
 	PublishFallbackResource(*Made);
 	// Before installing, so a scope is never enabled while the kill switch is off.
 	const bool bTracingEnabled = Host.ReadTracingEnabled();
 	Made->SetTracingEnabled(bTracingEnabled);
 	bAppliedTracingEnabled.store(bTracingEnabled, std::memory_order_relaxed);
-	// An install on another thread between the check above and this call is replaced, then put back below; closing that
-	// window needs an install-only-if-empty call in the interface.
-	ITraceProvider* const Replaced = SetTraceProvider(Made);
-	const bool bMadeInstalled = GetTraceProvider() == Made;
-	if (Replaced != nullptr || !bMadeInstalled)
+	// One installed on another thread since the check above stays.
+	if (!TrySetTraceProvider(Made.Get()))
 	{
-		// Never free this one: a span may have reached it while it was installed.
-		if (bMadeInstalled)
-		{
-			SetTraceProvider(Replaced);
-		}
-		RefusedProvider = Made;
 		UE_ONLINE_TRACE_INSTALLER_LOGFMT_EVENT(Warning, "other_provider_installed");
 		return false;
 	}
-	Provider = Made;
-	ReplayEntry.Provider.store(Made, std::memory_order_release);
+	// Never freed: a handle may reach it at any time from now on.
+	Provider = Made.Release();
+	ReplayEntry.Provider.store(Provider, std::memory_order_release);
 
 	ConfigSectionsChangedHandle = FCoreDelegates::TSOnConfigSectionsChanged().AddRaw(this, &FTracingInstaller::HandleConfigSectionsChanged);
 	// Again, now that it listens, so a change between the first read and the binding is not lost.
@@ -651,7 +644,7 @@ bool FTracingInstaller::Install()
 #endif
 	// Reported outside the fixed bytes and their cap.
 	UE_ONLINE_TRACE_INSTALLER_LOGFMT(Log, "installed", "MaxLiveSpans=[{max_live_spans}], PoolBytes=[{pool_bytes}], FixedBytes=[{fixed_bytes}], RingBytes=[{ring_bytes}], LogExporterBytes=[{log_exporter_bytes}], DrainerStackBytes=[{drainer_stack_bytes}], CounterBytes=[{counter_bytes}], StatsBytes=[{stats_bytes}], RedactorBytes=[{redactor_bytes}], TracingEnabled=[{tracing_enabled}], EnabledScopes=[{enabled_scopes}], RegistryCapsApplied=[{registry_caps_applied}]",
-		BootConfig.MaxLiveSpans, static_cast<uint64>(Provider->GetPoolBytes()), static_cast<uint64>(Provider->GetFixedBytes()), static_cast<uint64>(Provider->GetRingBytes()),
+		BootConfig.MaxLiveSpans, static_cast<uint64>(Provider->GetPoolBytes()), static_cast<uint64>(Provider->GetCappedBytes()), static_cast<uint64>(Provider->GetRingBytes()),
 		static_cast<uint64>(Provider->GetLogExporterBytes()), Host.GetDrainerStackBytes(),
 		static_cast<uint64>(Provider->GetCounterBytes()), static_cast<uint64>(Provider->GetStatsBytes()), static_cast<uint64>(Provider->GetRedactorBytes()), Provider->IsTracingEnabled(), Provider->GetNumEnabledScopeNames(), bRegistryCapsApplied);
 	return true;
@@ -694,9 +687,7 @@ void FTracingInstaller::Shutdown()
 	{
 		return;
 	}
-	// One-way, apart from the kill switch. Waits a bounded time for a running replay, then keeps the busy flag. Past
-	// that wait, a caller that read the provider earlier may replay the ring alone once that replay ends, which the
-	// ring's mutex keeps safe.
+	// One-way, apart from the kill switch. Waits a bounded time for a running replay, and none starts after.
 	ReplayEntry.bShutDown.store(true, std::memory_order_release);
 	ReplayEntry.Provider.store(nullptr, std::memory_order_release);
 	Provider->LatchShutdown();
@@ -724,7 +715,7 @@ void FTracingInstaller::Shutdown()
 	// Summed once here: nothing is added to any start or write for it.
 	const FTracingCounterTotals Totals = Provider->GetCounterTotals();
 	TStringBuilder<1024> Others;
-	AppendUnwarnedTracingCounters(Others, Totals);
+	AppendTracingCountersWithoutOwnFields(Others, Totals);
 	UE_ONLINE_TRACE_INSTALLER_LOGFMT(Log, "shut_down", "PoolFull=[{pool_full}], SampledRootsCap=[{sampled_roots_cap}], RemoteSampledCap=[{remote_sampled_cap}], Quota=[{quota}], Reserve=[{reserve}], SpanRoomCut=[{span_room_cut}], ByteCapCut=[{byte_cap_cut}], BacklogFreed=[{backlog_freed}], DroppedAttributes=[{dropped_attributes}], DroppedEvents=[{dropped_events}], {counters}, LiveSpans=[{live_spans}], PendingSpans=[{pending_spans}], SkippedShutdownDrains=[{skipped_shutdown_drains}]",
 		Totals.Get(ETracingCounter::PoolFull), Totals.Get(ETracingCounter::SampledRootsCap), Totals.Get(ETracingCounter::RemoteSampledCap), Totals.Get(ETracingCounter::Quota),
 		Totals.Get(ETracingCounter::Reserve), Totals.Get(ETracingCounter::SpanRoomCut), Totals.Get(ETracingCounter::ByteCapCut), Totals.Get(ETracingDrainCounter::BacklogFreed),

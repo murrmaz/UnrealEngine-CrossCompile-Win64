@@ -8,6 +8,7 @@
 #include "DestructibleMesh.h"
 #include "Async/TaskGraphInterfaces.h"
 #include "DestructibleFractureSettings.h"
+#include "SkeletalMeshEngineData.h"
 #include "StaticMeshEngineData.h"
 #include "UObject/FrameworkObjectVersion.h"
 #include "Engine/StaticMesh.h"
@@ -35,7 +36,7 @@ void UDestructibleMesh::PostLoad()
 #endif
 
 	// BodySetup is used for uniform lookup of PhysicalMaterials.
-	CreateBodySetup();
+	GetPartial<FSkeletalMeshEngineData>().CreateBodySetup();
 }
 
 #if WITH_EDITOR
@@ -43,7 +44,7 @@ void UDestructibleMesh::PreEditChange(FProperty* PropertyAboutToChange)
 {
 	Super::PreEditChange(PropertyAboutToChange);
 
-	CreateBodySetup();
+	GetPartial<FSkeletalMeshEngineData>().CreateBodySetup();
 }
 #endif
 

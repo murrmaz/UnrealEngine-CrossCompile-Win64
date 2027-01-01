@@ -20,13 +20,14 @@
 #include "PhysicsEngine/PhysicsAsset.h"
 #include "PhysicsEngine/SkeletalBodySetup.h"
 #include "ReferenceSkeleton.h"
+#include "SkinnedAssetEngineFunctions.h"
 #include "AnimationRuntime.h"
 
 bool FAnimSequenceMirrorSnapshot::CanResolve(
 	const UMirrorDataTable* MirrorDataTable,
 	const USkinnedAsset* SkinnedAsset)
 {
-	const USkeleton* Skeleton = SkinnedAsset ? SkinnedAsset->GetSkeleton() : nullptr;
+	const USkeleton* Skeleton = SkinnedAsset ? SkinnedAsset->GetPartial<FSkinnedAssetEngineFunctions>().GetSkeleton() : nullptr;
 	return MirrorDataTable && MirrorDataTable->MirrorAxis != EAxis::None && Skeleton && Skeleton->GetReferenceSkeleton().GetNum() > 0;
 }
 
@@ -40,7 +41,7 @@ FAnimSequenceMirrorSnapshot FAnimSequenceMirrorSnapshot::Build(
 		return Snapshot;
 	}
 
-	const USkeleton* Skeleton = SkinnedAsset->GetSkeleton();
+	const USkeleton* Skeleton = SkinnedAsset->GetPartial<FSkinnedAssetEngineFunctions>().GetSkeleton();
 
 	TCustomBoneIndexArray<FSkeletonPoseBoneIndex, FSkeletonPoseBoneIndex> MirrorBoneIndices;
 	MirrorDataTable->FillMirrorBoneIndexes(Skeleton, MirrorBoneIndices);
@@ -104,7 +105,8 @@ bool BuildAnimSequencePhysicsBounds(
 	FVector3f BoundsMin(TNumericLimits<float>::Max());
 	FVector3f BoundsMax(TNumericLimits<float>::Lowest());
 
-	const UPhysicsAsset* PhysicsAsset = SkinnedAsset.GetPhysicsAsset();
+	FSkinnedAssetEngineFunctions& SkinnedAssetFunctions = SkinnedAsset.GetPartial<FSkinnedAssetEngineFunctions>();
+	const UPhysicsAsset* PhysicsAsset = SkinnedAssetFunctions.GetPhysicsAsset();
 	const bool bHasPhysicsAsset = PhysicsAsset != nullptr;
 
 	// Resolve the bounds bodies to mesh bones once, rather than per sampled pose.
@@ -171,7 +173,7 @@ bool BuildAnimSequencePhysicsBounds(
 			AddWithAncestors(Body.MeshBoneIndex);
 		}
 
-		const USkeleton* Skeleton = SkinnedAsset.GetSkeleton();
+		const USkeleton* Skeleton = SkinnedAssetFunctions.GetSkeleton();
 		if (bMirrored && Skeleton)
 		{
 			// Mirroring a bone reads its partner's pose. Closure bones grow while iterating so partner chains close.
@@ -255,7 +257,7 @@ bool BuildAnimSequencePhysicsBounds(
 		{
 			FTransform AnimatedRoot = Sequence.ExtractRootTrackTransform(ExtractionContext, &BoneContainer);
 			const USkeleton* SourceSkeleton = Sequence.GetSkeleton();
-			const USkeleton* TargetSkeleton = SkinnedAsset.GetSkeleton();
+			const USkeleton* TargetSkeleton = SkinnedAssetFunctions.GetSkeleton();
 			const FSkeletonRemapping& SkeletonRemapping = UE::Anim::FSkeletonRemappingRegistry::Get().GetRemapping(SourceSkeleton, TargetSkeleton);
 			if (SkeletonRemapping.IsValid() && SkeletonRemapping.RequiresReferencePoseRetarget())
 			{

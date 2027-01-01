@@ -16,6 +16,7 @@
 #include "Engine/BlueprintGeneratedClass.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/World.h"
+#include "SkeletalMeshEngineData.h"
 #include "BonePose.h"
 #include "AnimationRuntime.h"
 #include "Dataflow/Interfaces/DataflowInterfaceGeometryCachable.h"
@@ -200,18 +201,19 @@ namespace UE::Dataflow
 		{
 			TArray<FTransform> ComponentSpaceTransforms = SkeletalMeshComponent->GetComponentSpaceTransforms();
 			const int32 NumBones = ReferenceSkeleton->GetNum();
+			const FSkeletalMeshEngineData& MeshEngineData = InSkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
 
 			TArray<FBoneIndexType> BoneIndices;
 			BoneIndices.SetNumUninitialized(NumBones);
 			for (int32 Index = 0; Index < NumBones; ++Index)
 			{
-				int32 SkeletonBoneIndex = InSkeletalMesh->GetSkeleton()->GetReferenceSkeleton().FindBoneIndex(ReferenceSkeleton->GetBoneName(Index));
+				int32 SkeletonBoneIndex = MeshEngineData.GetSkeleton()->GetReferenceSkeleton().FindBoneIndex(ReferenceSkeleton->GetBoneName(Index));
 				BoneIndices[Index] = StaticCast<FBoneIndexType>(SkeletonBoneIndex);
 			}
 
 			FBoneContainer BoneContainer;
 			BoneContainer.SetUseRAWData(true);
-			BoneContainer.InitializeTo(BoneIndices, UE::Anim::FCurveFilterSettings(), *InSkeletalMesh->GetSkeleton());
+			BoneContainer.InitializeTo(BoneIndices, UE::Anim::FCurveFilterSettings(), *MeshEngineData.GetSkeleton());
 		
 			FCompactPose CompactPose;
 			CompactPose.SetBoneContainer(&BoneContainer);

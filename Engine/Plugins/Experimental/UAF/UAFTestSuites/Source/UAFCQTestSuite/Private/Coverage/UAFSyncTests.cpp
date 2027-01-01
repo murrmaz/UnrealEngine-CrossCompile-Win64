@@ -11,6 +11,7 @@
 
 #include "AnimNextTest.h"
 #include "AnimationModifier.h"
+#include "SkeletalMeshEngineData.h"
 #include "UAF/AnimNodes/UAFTwoWayBlendNode.h"
 #include "UAF/Synchronization/UAFSynchronizationData.h"
 
@@ -156,8 +157,9 @@ TEST_CLASS(FUAFSyncTests, "Animation.UAF.Coverage.Sync")
 		constexpr float WalkLength = 1.0f;
 		constexpr float RunLength = 0.7f;
 		constexpr int32 NumFrames = 120;
-		UAnimSequence* Walk = MakePhaseProbe(Mesh->GetSkeleton(), BoneA, WalkLength);
-		UAnimSequence* Run = MakePhaseProbe(Mesh->GetSkeleton(), BoneB, RunLength);
+		FSkeletalMeshEngineData& EngineData = Mesh->GetPartial<FSkeletalMeshEngineData>();
+		UAnimSequence* Walk = MakePhaseProbe(EngineData.GetSkeleton(), BoneA, WalkLength);
+		UAnimSequence* Run = MakePhaseProbe(EngineData.GetSkeleton(), BoneB, RunLength);
 		const TArray<TPair<FName, float>> Probes = { { BoneA, 0.5f }, { BoneB, 0.5f } };
 
 		TArray<TArray<double>> Synced;
@@ -190,9 +192,10 @@ TEST_CLASS(FUAFSyncTests, "Animation.UAF.Coverage.Sync")
 		constexpr float LengthB = 0.7f;
 		constexpr float LengthC = 1.3f;
 		constexpr int32 NumFrames = 150;
-		UAnimSequence* ClipA = MakePhaseProbe(Mesh->GetSkeleton(), BoneA, LengthA);
-		UAnimSequence* ClipB = MakePhaseProbe(Mesh->GetSkeleton(), BoneB, LengthB);
-		UAnimSequence* ClipC = MakePhaseProbe(Mesh->GetSkeleton(), BoneC, LengthC);
+		FSkeletalMeshEngineData& EngineData = Mesh->GetPartial<FSkeletalMeshEngineData>();
+		UAnimSequence* ClipA = MakePhaseProbe(EngineData.GetSkeleton(), BoneA, LengthA);
+		UAnimSequence* ClipB = MakePhaseProbe(EngineData.GetSkeleton(), BoneB, LengthB);
+		UAnimSequence* ClipC = MakePhaseProbe(EngineData.GetSkeleton(), BoneC, LengthC);
 
 		// The outer blend weighs A and the inner blend 0.5 each, and the inner blend weighs B and C 0.5 each, so B and C each carry 0.25 of the final pose.
 		const FDesc Inner = MakeTwoWayBlend(MakeSequencePlayer(ClipB), MakeSequencePlayer(ClipC), 0.5f, true);
@@ -256,8 +259,9 @@ TEST_CLASS(FUAFSyncTests, "Animation.UAF.Coverage.Sync")
 		static constexpr float RunLength = 0.7f;
 		static constexpr float RunFootR = 0.2f;
 		constexpr int32 NumFrames = 50;
-		UAnimSequence* Walk = MakePhaseProbe(Mesh->GetSkeleton(), BoneA, WalkLength);
-		UAnimSequence* Run = MakePhaseProbe(Mesh->GetSkeleton(), BoneB, RunLength);
+		FSkeletalMeshEngineData& EngineData = Mesh->GetPartial<FSkeletalMeshEngineData>();
+		UAnimSequence* Walk = MakePhaseProbe(EngineData.GetSkeleton(), BoneA, WalkLength);
+		UAnimSequence* Run = MakePhaseProbe(EngineData.GetSkeleton(), BoneB, RunLength);
 		AddMarkers(Walk, 0.5f);
 		AddMarkers(Run, RunFootR);
 

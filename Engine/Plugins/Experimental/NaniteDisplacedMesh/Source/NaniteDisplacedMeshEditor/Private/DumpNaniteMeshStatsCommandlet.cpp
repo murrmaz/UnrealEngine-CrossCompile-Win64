@@ -36,7 +36,6 @@
 #include "Rendering/SkeletalMeshLODRenderData.h"
 #include "Rendering/SkeletalMeshRenderData.h"
 #include "SkinnedAssetCompiler.h"
-#include "StaticMeshBuild/StaticMeshBuildEvents.h"
 #include "StaticMeshDerivedData.h"
 #include "StaticMeshEditorData.h"
 #include "StaticMeshEngineRenderData.h"
@@ -984,14 +983,14 @@ namespace UE::NaniteDisplacedMesh::Private::DumpMeshStats
 			FStaticMeshRenderData* RenderData = nullptr;
 			if (bRunningPlatform)
 			{
-				StaticMesh->GetPartial<FStaticMeshBuildEvents>().CacheDerivedData();
+				StaticMesh->GetPartial<FStaticMeshDerivedData>().CacheDerivedData();
 				RenderData = StaticMesh->GetRenderData();
 			}
 			else
 			{
 				if (!StaticMesh->GetRenderData())
 				{
-					StaticMesh->GetPartial<FStaticMeshBuildEvents>().CacheDerivedData();
+					StaticMesh->GetPartial<FStaticMeshDerivedData>().CacheDerivedData();
 				}
 				StaticMesh->ClearAllCachedCookedPlatformData();
 				RenderData = &UStaticMesh::GetPlatformStaticMeshRenderData(StaticMesh, &TargetPlatform);

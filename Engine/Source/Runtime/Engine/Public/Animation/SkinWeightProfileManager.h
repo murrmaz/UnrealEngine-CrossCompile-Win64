@@ -16,6 +16,8 @@
 
 #include "SkinWeightProfileManager.generated.h"
 
+#define UE_API ENGINE_API
+
 class FSkinWeightProfileManager;
 class USkinnedAsset;
 class UWorld;
@@ -110,20 +112,18 @@ protected:
 public: 
 	static void OnStartup();
 	static void OnShutdown();
-	static ENGINE_API FSkinWeightProfileManager* Get(UWorld* World);
-	static bool AllowCPU();
-	static bool HandleDelayedLoads();
+	static UE_API FSkinWeightProfileManager* Get(UWorld* World);
 
 	FSkinWeightProfileManager(UWorld* InWorld);
 
-	void ENGINE_API RequestSkinWeightProfileStack(FSkinWeightProfileStack InProfileStack, USkinnedAsset* SkinnedAsset, UObject* Requester, FRequestFinished& Callback, int32 LODIndex = INDEX_NONE);
+	UE_API void RequestSkinWeightProfileStack(FSkinWeightProfileStack InProfileStack, USkinnedAsset* SkinnedAsset, UObject* Requester, FRequestFinished& Callback, int32 LODIndex = INDEX_NONE);
 	void CancelSkinWeightProfileRequest(UObject* Requester);
 	
 	void DoTick(float DeltaTime, ENamedThreads::Type CurrentThread, const FGraphEventRef& MyCompletionGraphEvent);
 
 	/** Track an asset for which TryRegisterStreamOutProtectedAsset succeeded.
 	 *  Safe to call from the async task */
-	void ENGINE_API RegisterStreamOutProtection_AsyncSafe(USkinnedAsset* SkinnedAsset);
+	UE_API void RegisterStreamOutProtection_AsyncSafe(USkinnedAsset* SkinnedAsset);
 protected:
 	void CleanupRequest(const FSetProfileRequest& Request);
 	bool ShouldIgnoreLOD(const FSkinWeightProfilesData& SkinWeightProfilesData, const USkeletalMesh& SkeletalMesh, int32 NumResidentLODsRequired) const;
@@ -155,3 +155,5 @@ public:
 	virtual TStatId GetStatId() const override;
 
 };
+
+#undef UE_API

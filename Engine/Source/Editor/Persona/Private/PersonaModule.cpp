@@ -90,6 +90,7 @@
 #include "ScopedTransaction.h"
 #include "AnimPreviewInstance.h"
 #include "ISequenceRecorder.h"
+#include "SkeletalMeshEngineData.h"
 #include "SkinWeightProfileCustomization.h"
 #include "SAnimationBlendSpaceGridWidget.h"
 #include "SAnimSequenceCurveEditor.h"
@@ -551,9 +552,9 @@ void FPersonaModule::TestSkeletonCurveMetaDataForUse(const TSharedRef<IEditableS
 	const FString SkeletonString = FAssetData(&Skeleton).GetExportTextName();
 
 	TArray<FAssetData> SkeletalMeshes;
-	PopulateWithAssets(USkeletalMesh::StaticClass()->GetClassPathName(), USkeletalMesh::GetSkeletonMemberName(), SkeletonString, SkeletalMeshes);
+	PopulateWithAssets(USkeletalMesh::StaticClass()->GetClassPathName(), FSkeletalMeshEngineData::GetSkeletonMemberName(), SkeletonString, SkeletalMeshes);
 	TArray<FAssetData> Animations;
-	PopulateWithAssets(UAnimSequence::StaticClass()->GetClassPathName(), USkeletalMesh::GetSkeletonMemberName(), SkeletonString, Animations);
+	PopulateWithAssets(UAnimSequence::StaticClass()->GetClassPathName(), FSkeletalMeshEngineData::GetSkeletonMemberName(), SkeletonString, Animations);
 
 	FText TimeTakenMessage = FText::Format(LOCTEXT("TimeTakenWarning", "In order to verify curve usage all Skeletal Meshes and Animations that use this skeleton will be loaded, this may take some time.\n\nProceed?\n\nNumber of Meshes: {0}\nNumber of Animations: {1}"), FText::AsNumber(SkeletalMeshes.Num()), FText::AsNumber(Animations.Num()));
 

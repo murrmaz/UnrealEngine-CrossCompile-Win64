@@ -34,6 +34,7 @@
 #endif //WITH_EDITOR
 #include "PhysicsEngine/PhysicsAsset.h"
 #include "ReferenceSkeleton.h"
+#include "SkeletalMeshEngineData.h"
 #include "Tasks/Task.h"
 #include "UObject/Object.h"
 #include "UObject/ObjectMacros.h"
@@ -632,9 +633,10 @@ void UInterchangeGenericMeshPipeline::PostImportSkeletalMesh(UObject* CreatedAss
 							? CommonSkeletalMeshesAndAnimationsProperties->Skeleton.LoadSynchronous() 
 							: nullptr;
 
-	if (!bImportGeometryOnlyContent && bUpdateSkeletonReferencePose && Skeleton && SkeletalMesh->GetSkeleton() == Skeleton)
+	FSkeletalMeshEngineData& MeshEngineData = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
+	if (!bImportGeometryOnlyContent && bUpdateSkeletonReferencePose && Skeleton && MeshEngineData.GetSkeleton() == Skeleton)
 	{
-		SkeletalMesh->GetSkeleton()->UpdateReferencePoseFromMesh(SkeletalMesh);
+		MeshEngineData.GetSkeleton()->UpdateReferencePoseFromMesh(SkeletalMesh);
 		//TODO: notify editor the skeleton has change
 	}
 }

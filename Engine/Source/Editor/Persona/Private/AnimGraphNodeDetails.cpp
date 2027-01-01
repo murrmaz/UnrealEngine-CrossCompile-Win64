@@ -8,6 +8,7 @@
 #include "Widgets/Text/STextBlock.h"
 #include "BoneContainer.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "Animation/AnimationAsset.h"
 #include "DetailWidgetRow.h"
 #include "IDetailPropertyRow.h"
@@ -657,7 +658,7 @@ USkeleton* FBoneReferenceCustomization::GetSkeleton() const
 
 			if (USkeletalMesh* SkeletalMesh = Cast<USkeletalMesh>(InObject))
 			{
-				return SkeletalMesh->GetSkeleton();
+				return SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 			}
 
 			if (const ULODInfoUILayout* LODInfoUILayout = Cast<ULODInfoUILayout>(InObject))
@@ -665,7 +666,7 @@ USkeleton* FBoneReferenceCustomization::GetSkeleton() const
 				USkeletalMesh* SkeletalMesh = LODInfoUILayout->GetPersonaToolkit()->GetPreviewMesh();
 				if (ensure(SkeletalMesh))
 				{
-					return SkeletalMesh->GetSkeleton();
+					return SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 				}
 
 				return nullptr;
@@ -701,7 +702,7 @@ USkeleton* FBoneReferenceCustomization::GetSkeleton() const
 				}
 				if(USkeletalMesh* SkeletalMesh = Cast<USkeletalMesh>(AnimCurveObj->AnimCurveMetaData->GetOuter()))
 				{
-					return SkeletalMesh->GetSkeleton();
+					return SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 				}
 			}
 

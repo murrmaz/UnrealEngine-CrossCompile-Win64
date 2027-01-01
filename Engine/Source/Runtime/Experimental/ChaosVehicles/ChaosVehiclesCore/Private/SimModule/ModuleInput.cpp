@@ -4,7 +4,6 @@
 #include "SimModule/ModuleInput.h"
 
 #include "HAL/IConsoleManager.h"
-#include "Net/Core/NetBitArray.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(ModuleInput)
 
@@ -705,8 +704,6 @@ void FModuleInputContainer::ZeroValues()
 
 void FModuleInputContainer::Serialize(FArchive& Ar, UPackageMap* Map, bool& bOutSuccess, EModuleInputQuantizationType InInputQuantizationType)
 {
-	using namespace UE::Net;
-
 	bOutSuccess = true;
 
 	uint32 Number = InputValues.Num();

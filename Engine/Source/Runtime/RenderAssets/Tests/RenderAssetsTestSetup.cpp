@@ -6,6 +6,7 @@
 
 #if WITH_LOW_LEVEL_TESTS && UE_LLT_WITH_OWN_TEST_INITIALIZATION
 
+#include "DataDrivenShaderPlatformInfo.h"
 #include "Misc/Optional.h"
 #include "TestRunner.h"
 
@@ -33,6 +34,9 @@ GROUP_BEFORE_GLOBAL(Catch::DefaultGroup)
 	GLoop->Add(GetCoreUObjectSteps());
 	GLoop->Require({ Steps::Config, Steps::Threads, Steps::ConsoleVariables, Steps::UObjectRegistration });
 	verify(GLoop->Init());
+
+	// What RHIInit reads before the first shader platform query
+	FGenericDataDrivenShaderPlatformInfo::Initialize();
 }
 
 GROUP_AFTER_GLOBAL(Catch::DefaultGroup)

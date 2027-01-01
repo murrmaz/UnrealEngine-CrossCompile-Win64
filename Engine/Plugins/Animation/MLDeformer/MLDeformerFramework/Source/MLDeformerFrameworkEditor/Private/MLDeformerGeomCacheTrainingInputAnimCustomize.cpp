@@ -18,6 +18,7 @@
 #include "SWarningOrErrorBox.h"
 #include "DetailWidgetRow.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 
 #define LOCTEXT_NAMESPACE "MLDeformerGeomCacheTrainingInputAnimCustomize"
 
@@ -111,7 +112,7 @@ namespace UE::MLDeformer
 		FMLDeformerEditorModel* EditorModel = nullptr;
 		if (Model->GetSkeletalMesh())
 		{
-			Skeleton = Model->GetSkeletalMesh()->GetSkeleton();
+			Skeleton = Model->GetSkeletalMesh()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 		}
 
 		// Get the editor model for this runtime model.

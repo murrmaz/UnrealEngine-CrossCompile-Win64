@@ -40,6 +40,8 @@
 #include "ObjectTools.h"
 #include "PackageTools.h"
 #include "PhysicsEngine/PhysicsAsset.h"
+#include "SkeletalMeshEngineData.h"
+#include "SkinnedMeshComponentScopes.h"
 #include "StaticMeshEditorData.h"
 #include "StaticMeshResources.h"
 #include "UObject/UnrealType.h"
@@ -1835,7 +1837,7 @@ namespace ImportCompareHelper
 		if (!bImportGeoOnly)
 		{
 			//Fill the currrent asset data
-			if (ImportUI->Skeleton && SkeletalMesh->GetSkeleton() != ImportUI->Skeleton)
+			if (ImportUI->Skeleton && SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() != ImportUI->Skeleton)
 			{
 				//In this case we can't use 
 				const FReferenceSkeleton& ReferenceSkeleton = ImportUI->Skeleton->GetReferenceSkeleton();

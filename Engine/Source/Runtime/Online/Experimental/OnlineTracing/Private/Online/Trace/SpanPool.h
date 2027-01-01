@@ -60,6 +60,8 @@ enum class ESpanRecordFlags : uint8
 	RemoteParent = 1 << 2,
 	/** Its context has ESpanLocalFlags::Watched. */
 	Watched = 1 << 3,
+	/** Its last error code was not code text, so it has none; the redactor counts the drop. */
+	ErrorCodeNotText = 1 << 4,
 };
 ENUM_CLASS_FLAGS(ESpanRecordFlags);
 
@@ -387,7 +389,7 @@ public:
 
 	/**
 	 * Drains every ended span in end order, handing the snapshots to the sinks outside the record locks (no sink: freed
-	 * unseen). From code under the drain lock, such as a sink, it ensures and does nothing.
+	 * unseen). Does nothing while a TryPump waits, and ensures and does nothing from code under the drain lock.
 	 */
 	int32 Pump()
 	{
@@ -398,11 +400,15 @@ public:
 	int32 Pump(const int32 MaxSpans)
 	{
 		int32 NumTaken = 0;
-		return Pump(MaxSpans, NumTaken);
+		bool bSteppedAside = false;
+		return Pump(MaxSpans, NumTaken, bSteppedAside);
 	}
 
-	/** As Pump(MaxSpans); OutNumTaken counts the entries taken, those discarded included, but not those freed unseen. */
-	int32 Pump(int32 MaxSpans, int32& OutNumTaken);
+	/**
+	 * As Pump(MaxSpans); OutNumTaken counts the entries taken, those discarded included, but not those freed unseen.
+	 * bOutSteppedAside: it did nothing because a TryPump waits.
+	 */
+	int32 Pump(int32 MaxSpans, int32& OutNumTaken, bool& bOutSteppedAside);
 
 	/**
 	 * As Pump(), waiting at most MaxWaitSeconds for the drain lock; false, draining nothing, when the wait runs out.
@@ -414,13 +420,24 @@ public:
 	 */
 	bool TryRunUnderDrainLock(double MaxWaitSeconds, TFunctionRef<void()> Run);
 
+	/** A watched span still in its slot, listed before any is copied. */
+	struct FReplaySpan
+	{
+		FTraceId TraceId;
+		uint64 Generation = 0;
+		/** Its start while it is open, its end once it has ended. */
+		int64 LastActiveUnixNanoseconds = 0;
+		uint32 SlotIndex = FSpanRecord::NoSlot;
+		/** Left for Choose to fill. */
+		int32 NumRingEntries = 0;
+	};
+
 	/**
-	 * Under one bounded hold of the drain lock: drains pending spans into the sinks without the after-drain hook, then
-	 * gives Consume each watched span still in its slot of a trace IsFailedOrOpenTrace accepts, redacted for Log. False
-	 * when the wait runs out, or from drain code.
+	 * Under one bounded hold of the drain lock: drains pending spans into the sinks without the after-drain hook, lists
+	 * the watched spans still in their slots, then gives Consume each one Choose leaves in the list, redacted for Log.
+	 * Spans has room for every slot. False, calling neither, when the wait runs out, or from drain code.
 	 */
-	bool ReplayView(double MaxWaitSeconds, TFunctionRef<bool(const FTraceId& TraceId)> IsFailedOrOpenTrace, TFunctionRef<void(const FSpanSnapshot& Snapshot, bool bOpen)> Consume,
-		TFunctionRef<void()> UnderDrainLock);
+	bool ReplayView(double MaxWaitSeconds, TArray<FReplaySpan>& Spans, TFunctionRef<void(TArray<FReplaySpan>& Spans)> Choose, TFunctionRef<void(const FSpanSnapshot& Snapshot, bool bOpen)> Consume);
 
 	/** A sink, the drain, or a stats listener. */
 	bool IsDrainingThread() const;
@@ -537,8 +554,12 @@ public:
 		BeforeFreePop,
 		/** In Start, after the identity is written, before the span is published. */
 		BeforePublish,
-		/** In Pump, after its nested-drain refusal, before the drain lock; with NoSlot. */
+		/** In Pump and TryPump, after the nested-drain refusal, before the drain lock; with NoSlot. */
 		BeforeDrainLock,
+		/** In Pump and TryPump, holding the drain lock, before anything is drained; with NoSlot. */
+		AfterDrainLock,
+		/** In TryRunUnderDrainLock, after Run, before the drain lock is let go; with NoSlot. */
+		BeforeRunUnlock,
 		/** In AddSnapshotSink, when another thread holds the drain lock, before waiting for it; with NoSlot. */
 		BeforeSinkLockWait,
 		/**
@@ -557,7 +578,7 @@ public:
 #endif
 
 	virtual bool IsRecording(FSpanRecordId Id) const override;
-	/** An error code the registry refuses leaves the status Error with no code. */
+	/** An error code that is not code text, or that the registry refuses, leaves the status Error with no code. */
 	virtual void SetStatus(FSpanRecordId Id, ESpanStatus Status, FAnsiStringView ErrorCode) override;
 	virtual void End(FSpanRecordId Id) override;
 
@@ -683,6 +704,9 @@ private:
 	 */
 	void StampTimes(FSpanSnapshot& Snapshot);
 
+	/** The anchor in force at Cycles: the one from before the last suspend up to its end. Under the drain lock. */
+	FTracingTimeAnchor& GetAnchorAt(uint64 Cycles);
+
 	/** Keeps their storage. */
 	static void ScrubSnapshot(FSpanSnapshot& Snapshot);
 
@@ -729,6 +753,8 @@ private:
 	UE::FMutex DrainLock;
 	/** 0 when none. */
 	std::atomic<uint32> DrainThreadId = 0;
+	/** While above 0 Pump steps aside: the lock is not fair, and a tight loop of pumps could outlast TryPump's wait. */
+	std::atomic<int32> NumBoundedDrainsWaiting = 0;
 	/** One entry per slot at most; allocated once. */
 	TArray<uint32> Batch;
 	/** The entries from it on carry over to the next drain. */

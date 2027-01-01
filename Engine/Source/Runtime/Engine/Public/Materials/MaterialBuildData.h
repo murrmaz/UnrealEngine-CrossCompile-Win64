@@ -140,14 +140,11 @@ struct FMaterialBuildEngineData
 		return nullptr;
 	}
 
-	/** Visits all expressions in this material and recursively in any referenced material functions/layers. Stops early if Predicate returns false. */
-	UE_API bool ForEachExpressionInMaterialAndFunctions(TFunctionRef<bool(UMaterialExpression*)> Predicate) const;
-
 	/** Get all expressions of the requested type, recursing through any function expressions in the material */
 	template<typename ExpressionType>
 	void GetAllExpressionsInMaterialAndFunctionsOfType(TArray<ExpressionType*>& OutExpressions) const
 	{
-		ForEachExpressionInMaterialAndFunctions([&OutExpressions](UMaterialExpression* Expression)
+		GetOwner().GetPartial<FMaterialBuildData>().ForEachExpressionInMaterialAndFunctions([&OutExpressions](UMaterialExpression* Expression)
 		{
 			if (ExpressionType* ExpressionOfType = Cast<ExpressionType>(Expression))
 			{
@@ -157,27 +154,8 @@ struct FMaterialBuildEngineData
 		});
 	}
 
-	/** Checks if the material contains an expression of the requested type, recursing through any function expressions in the material */
-	template<typename ExpressionType>
-	bool HasAnyExpressionsInMaterialAndFunctionsOfType() const
-	{
-		bool bFound = false;
-		ForEachExpressionInMaterialAndFunctions([&bFound](UMaterialExpression* Expression)
-		{
-			if (Cast<ExpressionType>(Expression) != nullptr)
-			{
-				bFound = true;
-				return false;
-			}
-			return true;
-		});
-		return bFound;
-	}
-
 	/* Returns any UMaterialExpressionFunctionOutput expressions */
 	UE_API void GetAllFunctionOutputExpressions(TArray<class UMaterialExpressionFunctionOutput*>& OutFunctionOutputs) const;
-	/* Returns any UMaterialExpressionCustomOutput expressions */
-	UE_API void GetAllCustomOutputExpressions(TArray<class UMaterialExpressionCustomOutput*>& OutCustomOutputs) const;
 	UE_API void GetAllExpressionsForCustomInterpolators(TArray<class UMaterialExpression*>& OutExpressions) const;
 
 	/**

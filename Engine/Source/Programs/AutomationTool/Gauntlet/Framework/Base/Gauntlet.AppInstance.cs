@@ -73,7 +73,8 @@ namespace Gauntlet
 		void Kill(bool GenerateDumpOnKill = false);
 
 		/// <summary>
-		/// Waits for the process to exit normally
+		/// Waits for the process to exit normally. After the process exits, an implementation may also release
+		/// device-side resources for the run, such as stopping an app that is still running on the device.
 		/// </summary>
 		/// <returns></returns>
 		int WaitForExit();

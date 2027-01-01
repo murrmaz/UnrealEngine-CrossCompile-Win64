@@ -9,6 +9,7 @@
 #include "EditorModeManager.h"
 #include "IContentBrowserSingleton.h"
 #include "SkeletalDebugRendering.h"
+#include "SkeletalMeshEngineData.h"
 #include "Widgets/Input/SButton.h"
 #include "Animation/DebugSkelMeshComponent.h"
 #include "Animation/PoseAsset.h"
@@ -714,7 +715,7 @@ const USkeleton* FIKRetargetEditorController::GetSkeleton(const ERetargetSourceO
 {
 	if (const USkeletalMesh* Mesh = GetSkeletalMesh(SourceOrTarget))
 	{
-		return Mesh->GetSkeleton();
+		return Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	}
 	
 	return nullptr;

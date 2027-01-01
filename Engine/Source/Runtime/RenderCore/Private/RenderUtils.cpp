@@ -52,6 +52,14 @@ FAutoConsoleVariableRef CVarAllowTranslucencyShadowsInProject(
 	ECVF_ReadOnly | ECVF_RenderThreadSafe
 );
 
+static TAutoConsoleVariable<int32> CVarRayTracing(
+	TEXT("r.RayTracing"),
+	0,
+	TEXT("0 to disable ray tracing.\n")
+	TEXT(" 0: off\n")
+	TEXT(" 1: on"),
+	ECVF_RenderThreadSafe | ECVF_ReadOnly);
+
 static bool GRayTracingProxiesProjectEnabled = false;
 static FAutoConsoleVariableRef CVarRayTracingProxiesProjectEnabled(
 	TEXT("r.RayTracing.RayTracingProxies.ProjectEnabled"),
@@ -1099,7 +1107,7 @@ RENDERCORE_API void RenderUtilsInit()
 	static IConsoleVariable* DistanceFieldsCVar = IConsoleManager::Get().FindConsoleVariable(TEXT("r.DistanceFields")); 
 	GDistanceFieldsPlatformMask.Fill(DistanceFieldsCVar && DistanceFieldsCVar->GetInt());
 
-	static IConsoleVariable* RayTracingCVar = IConsoleManager::Get().FindConsoleVariable(TEXT("r.RayTracing"));
+	const bool bRayTracingProjectEnabled = CVarRayTracing.GetValueOnAnyThread() != 0;
 
 	GSimpleSkyDiffusePlatformMask.Fill(false);
 	GVelocityEncodeDepthPlatformMask.Fill(false);
@@ -1200,7 +1208,7 @@ RENDERCORE_API void RenderUtilsInit()
 
 	// Static platform capability is applied by RHISupportsRayTracing*(ShaderPlatform) in the accessors in IsRayTracingEnabledForProject(...)
 	// and ShouldCompileRayTracingShadersForProject(...).
-	if (RayTracingCVar && RayTracingCVar->GetInt())
+	if (bRayTracingProjectEnabled)
 	{
 		// This can be overridden below based on project platform settings.
 		GRayTracingPlatformMask.Fill(true);
@@ -1310,7 +1318,7 @@ PRAGMA_ENABLE_DEPRECATION_WARNINGS
 		return TEXT("disabled");
 	};
 
-	const ERayTracingMode DesiredRayTracingMode = RayTracingCVar && RayTracingCVar->GetInt() ? ERayTracingMode::Enabled : ERayTracingMode::Disabled;
+	const ERayTracingMode DesiredRayTracingMode = bRayTracingProjectEnabled ? ERayTracingMode::Enabled : ERayTracingMode::Disabled;
 
 	if (DesiredRayTracingMode >= ERayTracingMode::Enabled)
 	{
@@ -1705,6 +1713,31 @@ bool NaniteTranslucencySupported()
 	static const bool bAllowTranslucency = (AllowTranslucency && AllowTranslucency->GetValueOnAnyThread() != 0);
 	return bAllowTranslucency;
 }
+
+// The next four change built mesh data, so programs that build meshes without Engine need them too.
+static TAutoConsoleVariable<int32> CVarNaniteFoliageEnabled(
+	TEXT("r.Nanite.Foliage"),
+	0,
+	TEXT("Whether to enable support for Nanite Foliage"),
+	ECVF_RenderThreadSafe | ECVF_ReadOnly);
+
+static TAutoConsoleVariable<int32> CVarNaniteAllowAssemblies(
+	TEXT("r.Nanite.AllowAssemblies"),
+	0,
+	TEXT("Whether to enable support for Nanite Assemblies"),
+	ECVF_RenderThreadSafe | ECVF_ReadOnly);
+
+static TAutoConsoleVariable<int32> CVarNaniteAllowVoxels(
+	TEXT("r.Nanite.AllowVoxels"),
+	0,
+	TEXT("Whether to enable support for Nanite voxel rasterization"),
+	ECVF_RenderThreadSafe | ECVF_ReadOnly);
+
+static TAutoConsoleVariable<int32> CVarNaniteAllowCurves(
+	TEXT("r.Nanite.AllowCurves"),
+	0,
+	TEXT("Whether to enable support for Nanite curve rasterization"),
+	ECVF_RenderThreadSafe | ECVF_ReadOnly);
 
 bool NaniteAssembliesSupported()
 {

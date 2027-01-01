@@ -48,8 +48,8 @@ void FAnimNode_CopyBone::EvaluateSkeletalControl_AnyThread(FComponentSpacePoseCo
 
 	// Get component space transform for source and current bone.
 	const FBoneContainer& BoneContainer = Output.Pose.GetPose().GetBoneContainer();
-	FCompactPoseBoneIndex SourceBoneIndex = SourceBone.GetCompactPoseIndex(BoneContainer);
-	FCompactPoseBoneIndex TargetBoneIndex = TargetBone.GetCompactPoseIndex(BoneContainer);
+	FCompactPoseBoneIndex SourceBoneIndex = BoneContainer.GetCompactPoseIndexFromBoneReference(SourceBone);
+	FCompactPoseBoneIndex TargetBoneIndex = BoneContainer.GetCompactPoseIndexFromBoneReference(TargetBone);
 
 	FTransform SourceBoneTM = Output.Pose.GetComponentSpaceTransform(SourceBoneIndex);
 	FTransform CurrentBoneTM = Output.Pose.GetComponentSpaceTransform(TargetBoneIndex);
@@ -93,13 +93,13 @@ void FAnimNode_CopyBone::EvaluateSkeletalControl_AnyThread(FComponentSpacePoseCo
 bool FAnimNode_CopyBone::IsValidToEvaluate(const USkeleton* Skeleton, const FBoneContainer& RequiredBones) 
 {
 	// if both bones are valid
-	return (TargetBone.IsValidToEvaluate(RequiredBones) && (TargetBone==SourceBone || SourceBone.IsValidToEvaluate(RequiredBones)));
+	return (RequiredBones.ContainsBoneReference(TargetBone) && (TargetBone==SourceBone || RequiredBones.ContainsBoneReference(SourceBone)));
 }
 
 void FAnimNode_CopyBone::InitializeBoneReferences(const FBoneContainer& RequiredBones) 
 {
 	DECLARE_SCOPE_HIERARCHICAL_COUNTER_ANIMNODE(InitializeBoneReferences)
-	SourceBone.Initialize(RequiredBones);
-	TargetBone.Initialize(RequiredBones);
+	RequiredBones.InitializeBoneReference(SourceBone);
+	RequiredBones.InitializeBoneReference(TargetBone);
 }
 

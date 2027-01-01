@@ -324,14 +324,6 @@ static TAutoConsoleVariable<bool> CVarDebugDrawOnlyRTFarField(
 
 #endif
 
-static TAutoConsoleVariable<int32> CVarRayTracing(
-	TEXT("r.RayTracing"),
-	0,
-	TEXT("0 to disable ray tracing.\n")
-	TEXT(" 0: off\n")
-	TEXT(" 1: on"),
-	ECVF_RenderThreadSafe | ECVF_ReadOnly);
-
 static TAutoConsoleVariable<int32> CVarRayTracingTextureLod(
 	TEXT("r.RayTracing.UseTextureLod"),
 	0,

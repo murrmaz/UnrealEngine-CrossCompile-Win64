@@ -35,6 +35,7 @@
 #include "CachedGeometry.h"
 #include "SkeletalRenderPublic.h"
 #include "SkinningSceneExtensionInterface.h"
+#include "SkinnedAssetEngineFunctions.h"
 #include "SkinnedGeometryShaderParameters.h"
 
 #if WITH_EDITOR
@@ -2019,7 +2020,7 @@ bool FNDISkeletalMesh_InstanceData::Init(UNiagaraDataInterfaceSkeletalMesh* Inte
 				{
 					SkeletalMesh->GetOnMeshChanged().AddUObject(NiagaraComponent, &UNiagaraComponent::ReinitializeSystem);
 				}
-				if (USkeleton* Skeleton = SkinnedMesh->GetSkeleton())
+				if (USkeleton* Skeleton = SkinnedMesh->GetPartial<FSkinnedAssetEngineFunctions>().GetSkeleton())
 				{
 					Skeleton->RegisterOnSkeletonHierarchyChanged(USkeleton::FOnSkeletonHierarchyChanged::CreateUObject(NiagaraComponent, &UNiagaraComponent::ReinitializeSystem));
 				}
@@ -3007,7 +3008,7 @@ void UNiagaraDataInterfaceSkeletalMesh::DestroyPerInstanceData(void* PerInstance
 			{
 				SkeletalMesh->GetOnMeshChanged().RemoveAll(NiagaraComponent);
 			}
-			if (USkeleton* Skeleton = SkinnedMesh->GetSkeleton())
+			if (USkeleton* Skeleton = SkinnedMesh->GetPartial<FSkinnedAssetEngineFunctions>().GetSkeleton())
 			{
 				Skeleton->UnregisterOnSkeletonHierarchyChanged(NiagaraComponent);
 			}

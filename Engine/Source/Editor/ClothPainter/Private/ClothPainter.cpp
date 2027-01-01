@@ -34,6 +34,7 @@
 #include "Misc/Guid.h"
 #include "PointWeightMap.h"
 #include "SClothPaintWidget.h"
+#include "SkeletalMeshEngineData.h"
 #include "Stats/Stats.h"
 #include "Templates/Casts.h"
 #include "Templates/Tuple.h"
@@ -208,7 +209,7 @@ void FClothPainter::RefreshClothingAssets()
 
 	if(USkeletalMesh* Mesh = SkeletalMeshComponent->GetSkeletalMeshAsset())
 	{
-		for(UClothingAssetBase* BaseClothingAsset : Mesh->GetMeshClothingAssets())
+		for(UClothingAssetBase* BaseClothingAsset : Mesh->GetPartial<FSkeletalMeshEngineData>().GetMeshClothingAssets())
 		{
 			if(UClothingAssetCommon* ActualAsset = Cast<UClothingAssetCommon>(BaseClothingAsset))
 			{

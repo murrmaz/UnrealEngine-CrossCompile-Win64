@@ -30,6 +30,7 @@
 #include "Materials/MaterialInstanceEngineData.h"
 #include "Materials/MaterialInterfaceEditorOnlyData.h"
 #include "Materials/MaterialFunctionInstance.h"
+#include "Materials/MaterialFunctionInstanceBuildData.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
 #include "Materials/MaterialExpressionVectorParameter.h"
 #include "Materials/MaterialExpressionTextureSampleParameter.h"
@@ -1032,7 +1033,7 @@ void UMaterialEditorInstanceConstant::CopyToSourceInstance(const bool bForceStat
 		}
 
 		SourceInstance->bOverrideSubsurfaceProfile = bOverrideSubsurfaceProfile;
-		SourceInstance->GetPartial<FMaterialInterfaceEngineData>().SubsurfaceProfile = SubsurfaceProfile;
+		SourceInstance->SubsurfaceProfile = SubsurfaceProfile;
 
 		// Also reached from undo and redo, where no property change event follows. The source's own update comes from the
 		// editor instance's PostEditChangeProperty, only the descendants need refreshing here.
@@ -1045,7 +1046,7 @@ void UMaterialEditorInstanceConstant::CopyToSourceInstance(const bool bForceStat
 		}
 
 		SourceInstance->bOverrideSpecularProfile = bOverrideSpecularProfile;
-		SourceInstance->GetPartial<FMaterialInstanceEngineProperties>().SpecularProfileOverride = SpecularProfile;
+		SourceInstance->SpecularProfileOverride = SpecularProfile;
 
 		SourceInstance->GetPartial<FMaterialInterfaceEngineData>().ToonProfiles = ToonProfiles;
 
@@ -1097,10 +1098,11 @@ void UMaterialEditorInstanceConstant::ApplySourceFunctionChanges()
 		SourceFunction->bFinal = bFinal;
 
 		// The static overrides copied above went past the row locks, such as by pasting parameters
-		SourceFunction->EnforceFinal();
+		FMaterialFunctionInstanceBuildData& FunctionBuildData = SourceFunction->GetPartial<FMaterialFunctionInstanceBuildData>();
+		FunctionBuildData.EnforceFinal();
 		if (bFinalChanged)
 		{
-			SourceFunction->EnforceFinalOnDescendants();
+			FunctionBuildData.EnforceFinalOnDescendants();
 		}
 
 		SourceFunction->MarkPackageDirty();
@@ -1297,14 +1299,14 @@ void UMaterialEditorInstanceConstant::CopyBasePropertiesFromParent()
 
 	bOverrideSubsurfaceProfile = SourceInstance->bOverrideSubsurfaceProfile;
 	// Copy the subsurface profile. GetSubsurfaceProfile_Internal() will return either the overridden profile or one from a parent
-	SubsurfaceProfile = SourceInstance->GetPartial<FMaterialInterfaceEngineData>().GetSubsurfaceProfile_Internal();
+	SubsurfaceProfile = SourceInstance->GetSubsurfaceProfile_Internal();
 
 	if (Substrate::IsSubstrateEnabled())
 	{
 		bOverrideSpecularProfile = SourceInstance->bOverrideSpecularProfile;
-		if (SourceInstance->GetPartial<FMaterialInterfaceEngineData>().NumSpecularProfile_Internal() > 0)
+		if (SourceInstance->NumSpecularProfile_Internal() > 0)
 		{
-			SpecularProfile = SourceInstance->GetPartial<FMaterialInterfaceEngineData>().GetSpecularProfileOverride_Internal();
+			SpecularProfile = SourceInstance->GetSpecularProfileOverride_Internal();
 		}
 
 		ToonProfiles = SourceInstance->GetPartial<FMaterialInterfaceEngineData>().ToonProfiles;

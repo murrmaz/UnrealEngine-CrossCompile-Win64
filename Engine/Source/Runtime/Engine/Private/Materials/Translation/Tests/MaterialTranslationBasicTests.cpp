@@ -5,17 +5,22 @@
 
 #if WITH_DEV_AUTOMATION_TESTS && WITH_EDITOR
 
+#include "Curves/CurveLinearColor.h"
+#include "Curves/CurveLinearColorAtlas.h"
 #include "Engine/Engine.h"
 #include "Engine/Font.h"
 #include "Engine/Texture2D.h"
+#include "Materials/MaterialAttributeDefinitions.h"
 #include "Materials/MaterialExpressionAdd.h"
 #include "Materials/MaterialExpressionAppendVector.h"
 #include "Materials/MaterialExpressionComponentMask.h"
 #include "Materials/MaterialExpressionConstant2Vector.h"
 #include "Materials/MaterialExpressionConstant3Vector.h"
+#include "Materials/MaterialExpressionCurveAtlasRowParameter.h"
 #include "Materials/MaterialExpressionCustom.h"
 #include "Materials/MaterialExpressionFontSampleParameter.h"
 #include "Materials/MaterialExpressionFunctionOutput.h"
+#include "Materials/MaterialExpressionMaterialCache.h"
 #include "Materials/MaterialExpressionMaterialFunctionCall.h"
 #include "Materials/MaterialExpressionRecordTextureStreamingInfo.h"
 #include "Materials/MaterialExpressionTextureCoordinate.h"
@@ -290,7 +295,7 @@ bool FMaterialTranslationCustomSceneTextureTest::RunTest(const FString& Paramete
 }
 
 // A texture parameter of a material function takes the texture a function instance overrides it with and keeps its own
-// when the override has none. A font parameter takes no override, like the legacy translator.
+// when the override has none. A curve atlas row takes the row it is overridden with. A font parameter takes no override, like the legacy translator.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMaterialTranslationFunctionParameterOverridesTest,
 	"System.Engine.Materials.Translation.Basic.FunctionParameterOverrides",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -375,6 +380,68 @@ bool FMaterialTranslationFunctionParameterOverridesTest::RunTest(const FString& 
 		}
 	}
 
+	// The row of a curve atlas is a scalar parameter.
+	{
+		const TStrongObjectPtr<UCurveLinearColorAtlas> Atlas(NewObject<UCurveLinearColorAtlas>(GetTransientPackage(), NAME_None, RF_Transient));
+		UCurveLinearColor* Curve = NewObject<UCurveLinearColor>(Atlas.Get());
+		Atlas->GetGradientCurves() = { NewObject<UCurveLinearColor>(Atlas.Get()), NewObject<UCurveLinearColor>(Atlas.Get()), Curve };
+		const TStrongObjectPtr<UMaterialFunction> Function = MakeFunction([&Atlas, Curve](UMaterialFunction& InFunction) -> UMaterialExpression*
+		{
+			UMaterialExpressionCurveAtlasRowParameter* Row = AddExpression<UMaterialExpressionCurveAtlasRowParameter>(InFunction);
+			Row->ParameterName = TEXT("Row");
+			Row->Atlas = Atlas.Get();
+			Row->Curve = Curve;
+			return Row;
+		});
+
+		// Returns the default values of the parameter in a material calling InFunction.
+		auto TranslateRows = [this](UMaterialFunctionInterface& InFunction, EMaterialTranslatorProfile Profile = EMaterialTranslatorProfile::Standard)
+		{
+			const TStrongObjectPtr<UMaterial> Material = NewTestMaterial(Profile);
+			UMaterialExpressionMaterialFunctionCall* Call = AddExpression<UMaterialExpressionMaterialFunctionCall>(*Material);
+			Call->SetMaterialFunction(&InFunction);
+			Material->GetEditorOnlyData()->EmissiveColor.Connect(0, Call);
+			Material->UpdateCachedExpressionData();
+
+			TArray<float> Rows;
+			FTranslation Translation;
+			if (Translation.TranslateOrError(*this, *Material))
+			{
+				Translation.TranslateToHLSL();
+				const FMaterialUniformTable& Uniforms = Translation.CompilationOutput.UniformTable;
+				for (const FMaterialNumericParameterInfo& Parameter : Uniforms.NumericParameters)
+				{
+					if (Parameter.ParameterType == EMaterialParameterType::Scalar && Parameter.ParameterInfo.GetName() == TEXT("Row"))
+					{
+						Rows.Add(Uniforms.GetDefaultParameterValue(Parameter.ParameterType, Parameter.DefaultValueOffset).AsFloatScalar());
+					}
+				}
+			}
+			return Rows;
+		};
+
+		TestTrue(TEXT("Without override, the row is the one of the curve"), TranslateRows(*Function) == TArray<float>{ 2.0f });
+
+		const TStrongObjectPtr<UMaterialFunctionInstance> Overriding = MakeInstance(*Function);
+		Overriding->ScalarParameterValues.Emplace(FMaterialParameterInfo(TEXT("Row")), 1.0f);
+		TestTrue(TEXT("The row is the one the function instance overrides it with"), TranslateRows(*Overriding) == TArray<float>{ 1.0f });
+
+		// The compatibility profile reads the saved row of a curve that isn't in the atlas.
+		const TStrongObjectPtr<UMaterialFunction> StrayFunction = MakeFunction([&Atlas](UMaterialFunction& InFunction) -> UMaterialExpression*
+		{
+			UMaterialExpressionCurveAtlasRowParameter* Row = AddExpression<UMaterialExpressionCurveAtlasRowParameter>(InFunction);
+			Row->ParameterName = TEXT("Row");
+			Row->Atlas = Atlas.Get();
+			Row->Curve = NewObject<UCurveLinearColor>(Atlas.Get());
+			Row->DefaultValue = 2.0f;
+			return Row;
+		});
+		TestTrue(TEXT("Without override, the row of a curve outside the atlas is the saved one"), TranslateRows(*StrayFunction, EMaterialTranslatorProfile::Compatibility) == TArray<float>{ 2.0f });
+		const TStrongObjectPtr<UMaterialFunctionInstance> OverridingStray = MakeInstance(*StrayFunction);
+		OverridingStray->ScalarParameterValues.Emplace(FMaterialParameterInfo(TEXT("Row")), 1.0f);
+		TestTrue(TEXT("The function instance overrides the row of a curve outside the atlas"), TranslateRows(*OverridingStray, EMaterialTranslatorProfile::Compatibility) == TArray<float>{ 1.0f });
+	}
+
 	// Font parameter, of fonts with one page each.
 	auto MakeFont = []()
 	{
@@ -398,6 +465,20 @@ bool FMaterialTranslationFunctionParameterOverridesTest::RunTest(const FString& 
 	if (TranslateTextures(*OverridingFont, FontTextures))
 	{
 		TestTrue(TEXT("A font parameter keeps its font whatever the function instance says"), FontTextures.Num() == 1 && FontTextures[0] == DefaultFont->Textures[0].Get());
+	}
+	return true;
+}
+
+// The material cache output, whose expression is Engine's, has its class when Engine is there. Without it, SetMaterialAttributes can't write the output.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMaterialTranslationMaterialCacheOutputClassTest,
+	"System.Engine.Materials.Translation.Basic.MaterialCacheOutputClass",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FMaterialTranslationMaterialCacheOutputClassTest::RunTest(const FString& Parameters)
+{
+	const TOptional<FMaterialCustomOutputAttributeDefinition> Attribute = FMaterialAttributeDefinitions::GetCustomAttributeCopy(TEXT("MaterialCache"));
+	if (TestTrue(TEXT("The material cache attribute is defined"), Attribute.IsSet()))
+	{
+		TestTrue(TEXT("The class of the material cache attribute"), Attribute->GetExpressionClass() == UMaterialExpressionMaterialCache::StaticClass());
 	}
 	return true;
 }

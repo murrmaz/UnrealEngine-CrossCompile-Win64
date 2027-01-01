@@ -16,6 +16,7 @@
 #define UE_API MATERIALBUILD_API
 
 class FMaterialEmitter;
+class UMaterialExpressionCustom;
 enum EDBufferTextureId : int;
 enum EPathTracingBufferTextureId : int;
 
@@ -88,6 +89,16 @@ struct FCustomHLSLSceneTextureRef
 			: SceneTextureId == Other.SceneTextureId;
 	}
 };
+
+// Replaces the scene texture shorthand in the custom HLSL Code ("Input.ID" and "Input.Fetch(...)") for the inputs of Custom
+// that are scene textures. Returns an empty string if there is nothing to replace. OutSceneTextureInfo is empty if no input
+// is a scene texture, else it has a value per input: 1 for a scene texture whose value the code reads, -1 for one whose value
+// it doesn't, 0 for other inputs. OutScannedSceneTextureRefs receives the scene texture helper calls found in Code.
+UE_API FString CustomExpressionSceneTextureInputFixup(
+	const UMaterialExpressionCustom* Custom,
+	const TCHAR* Code,
+	TArray<int8>& OutSceneTextureInfo,
+	TArray<FCustomHLSLSceneTextureRef>& OutScannedSceneTextureRefs);
 
 // Converts a scene texture identifier to its corresponding HLSL string representation.
 UE_API FString SceneTextureIdToHLSLString(ESceneTextureId TexId);

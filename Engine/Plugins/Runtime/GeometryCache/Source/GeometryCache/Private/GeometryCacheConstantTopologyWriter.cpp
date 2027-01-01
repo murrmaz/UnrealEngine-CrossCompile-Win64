@@ -11,10 +11,12 @@
 #include "GeometryCacheMeshData.h"
 #include "GeometryCacheTrackStreamable.h"
 #include "Rendering/SkeletalMeshRenderData.h"
-#include "Rendering/SkeletalMeshModel.h"
 #include "MeshDescription.h"
 #include "MeshDescriptionToDynamicMesh.h"
 
+#if WITH_EDITOR
+#include "Rendering/SkeletalMeshModel.h"
+#endif
 #if WITH_EDITORONLY_DATA
 #include "StaticMeshEditorData.h"
 #endif

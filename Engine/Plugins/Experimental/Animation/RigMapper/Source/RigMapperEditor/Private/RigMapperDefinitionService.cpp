@@ -14,6 +14,7 @@
 #include "RigMapperEditorGraphUtils.h"
 #include "RigMapperGraph/RigMapperDefinitionEditorGraph.h"
 #include "RigMapperGraph/RigMapperDefinitionEditorGraphNode.h"
+#include "SkeletalMeshEngineData.h"
 #include "UObject/Package.h"
 
 
@@ -618,7 +619,7 @@ FRigMapperScriptRigChannelList URigMapperDefinitionService::ListRigChannels(USke
 	const FRigMapperRigDescriptor Descriptor = FRigMapperRigDescriptorBuilder::BuildDescriptor(Mesh, Options);
 	// The builder skips a default rig that fails to load or has no hierarchy, which would make an incomplete list look
 	// complete. The builder has loaded the rig by now, so this lookup does not load it again.
-	const TSoftObjectPtr<UObject> DefaultAnimatingRig = Mesh->GetDefaultAnimatingRig();
+	const TSoftObjectPtr<UObject> DefaultAnimatingRig = Mesh->GetPartial<FSkeletalMeshEngineData>().GetDefaultAnimatingRig();
 	if (Options.bIncludeControlRigElements && !DefaultAnimatingRig.IsNull()
 		&& !FRigMapperRigDescriptorBuilder::GetDefaultRigHierarchy(*Mesh))
 	{

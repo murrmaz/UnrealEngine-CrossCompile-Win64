@@ -9,6 +9,7 @@
 #include "InterchangeGenericAssetsPipeline.h"
 #include "InterchangeGenericMeshPipeline.h"
 
+#include "SkeletalMeshEngineData.h"
 #include "SkelMeshDNAUtils.h"
 #include "DNAToSkelMeshMap.h"
 #include "SkelMeshDNAReader.h"
@@ -82,7 +83,7 @@ static void RegenerateSkeletonFromScratch(USkeletalMesh* InSkelMesh)
 		return;
 	}
 
-	USkeleton* Skeleton = InSkelMesh->GetSkeleton();
+	USkeleton* Skeleton = InSkelMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	if (!Skeleton)
 	{
 		return;
@@ -134,7 +135,7 @@ static void RegeneratePhysicsAssetFromScratch(USkeletalMesh* InSkelMesh)
 		return;
 	}
 
-	UPhysicsAsset* PhysicsAsset = InSkelMesh->GetPhysicsAsset();
+	UPhysicsAsset* PhysicsAsset = InSkelMesh->GetPartial<FSkeletalMeshEngineData>().GetPhysicsAsset();
 	if (!PhysicsAsset)
 	{
 		return;

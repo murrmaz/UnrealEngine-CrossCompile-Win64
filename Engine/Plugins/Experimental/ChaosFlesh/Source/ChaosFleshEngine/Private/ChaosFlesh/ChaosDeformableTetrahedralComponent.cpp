@@ -25,6 +25,7 @@
 #include "GeometryCollection/TransformCollection.h"
 #include "ProceduralMeshComponent.h"
 #include "Rendering/SkeletalMeshRenderData.h"
+#include "SkeletalMeshEngineData.h"
 
 #if WITH_EDITOR
 #include "Rendering/SkeletalMeshModel.h"
@@ -185,7 +186,7 @@ UDeformablePhysicsComponent::FDataMapValue UDeformableTetrahedralComponent::NewD
 						{
 							if (const USkeletalMesh* SkeletalMesh = SkeletalMeshComponent->GetSkeletalMeshAsset())
 							{
-								if (const USkeleton* Skeleton = SkeletalMesh->GetSkeleton())
+								if (const USkeleton* Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())
 								{
 									TSet<int32> Roots = TransformSource.GetTransformSource(Skeleton->GetName(), Skeleton->GetGuid().ToString(), SkeletalMesh->GetName());
 									if (!Roots.IsEmpty() && ensureMsgf(Roots.Num() == 1, TEXT("Error: Only supports a single root per skeleton.(%s)"), *Skeleton->GetName()))
@@ -290,7 +291,7 @@ TArray<FString> UDeformableTetrahedralComponent::GetSimSpaceBoneNameOptions() co
 	{
 		if (RestCollection->SkeletalMesh)
 		{
-			const FReferenceSkeleton& RefSkeleton = RestCollection->SkeletalMesh->GetSkeleton()->GetReferenceSkeleton();
+			const FReferenceSkeleton& RefSkeleton = RestCollection->SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()->GetReferenceSkeleton();
 			Names.SetNum(RefSkeleton.GetNum());
 			for (int32 i = 0; i < RefSkeleton.GetNum(); i++)
 			{
@@ -313,7 +314,7 @@ bool UDeformableTetrahedralComponent::UpdateSimSpaceTransformIndex()
 
 	if (RestCollection && RestCollection->SkeletalMesh)
 	{
-		const FReferenceSkeleton& RefSkeleton = RestCollection->SkeletalMesh->GetSkeleton()->GetReferenceSkeleton();
+		const FReferenceSkeleton& RefSkeleton = RestCollection->SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()->GetReferenceSkeleton();
 		for (int32 i = 0; i < RefSkeleton.GetNum(); i++)
 		{
 			if (RefSkeleton.GetBoneName(i).ToString() == SimulationSpace.SimSpaceBoneName.ToString())
@@ -820,7 +821,7 @@ bool UDeformableTetrahedralComponent::IsSkeletalMeshAnimationCompatible(const US
 				{
 					if (const USkeletalMesh* SkeletalMesh = SkeletalMeshComponent->GetSkeletalMeshAsset())
 					{
-						if (const USkeleton* Skeleton = SkeletalMesh->GetSkeleton())
+						if (const USkeleton* Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())
 						{
 							TSet<int32> Roots = TransformSource.GetTransformSource(Skeleton->GetName(), Skeleton->GetGuid().ToString(), SkeletalMesh->GetName());
 							if (!Roots.IsEmpty() && ensureMsgf(Roots.Num() == 1, TEXT("Error: Only supports a single root per skeleton.(%s)"), *Skeleton->GetName()))

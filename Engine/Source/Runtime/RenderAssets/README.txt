@@ -6,8 +6,11 @@ What belongs here
 Runtime data of the assets that game code and render code share, and that a cooked game needs:
 textures and their streaming, materials, material instances, material functions and parameter
 collections, render proxies, uniform expressions and preshaders, static mesh vertex and index
-buffers, SpeedTree wind data, Nanite resource data, sparse volume textures and distance field data,
-and the RHI pages of the font cache, which the Slate renderer and renderers without Slate share.
+buffers, reference skeletons, skeletal mesh bone maps, skeletal mesh index, skin weight, cloth,
+duplicated vertex, half edge and vertex attribute buffers, skin weight profiles and the render
+command pipe that skeletal mesh rendering uses, morph target deltas and their packed buffers,
+SpeedTree wind data, Nanite resource data, sparse volume textures and distance field data, and the
+RHI pages of the font cache, which the Slate renderer and renderers without Slate share.
 
 Keep each runtime class small: only what a cooked game loads, renders or calls. If neither a type
 nor the code that refers to it is used in a cooked game, it doesn't belong here.

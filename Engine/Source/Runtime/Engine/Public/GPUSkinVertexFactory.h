@@ -11,6 +11,8 @@
 #include "Stats/Stats.h"
 #include "RHI.h"
 #include "RenderResource.h"
+#include "Rendering/SkinBoneInfluences.h"
+#include "Rendering/VertexBufferAndSRV.h"
 #include "BoneIndices.h"
 #include "GPUSkinPublicDefs.h"
 #include "UniformBuffer.h"
@@ -21,6 +23,8 @@
 #include "Matrix3x4.h"
 #include "SkeletalMeshTypes.h"
 #include "SkinningDefinitions.h"
+
+#define UE_API ENGINE_API
 
 template <class T> class TConsoleVariableData;
 
@@ -56,59 +60,6 @@ private:
 	/** The bucket sizes */
 	static uint32 BucketSizes[NumPoolBucketSizes];
 };
-
-/** Struct to pool the vertex buffer & SRV together */
-struct FVertexBufferAndSRV
-{
-	FVertexBufferAndSRV() = default;
-
-	FVertexBufferAndSRV(FVertexBufferAndSRV&& RHS)
-	{
-		*this = MoveTemp(RHS);
-	}
-
-	FVertexBufferAndSRV& operator=(FVertexBufferAndSRV&& RHS)
-	{
-		VertexBufferRHI = MoveTemp(RHS.VertexBufferRHI);
-		VertexBufferSRV = MoveTemp(RHS.VertexBufferSRV);
-		Size = RHS.Size;
-		return *this;
-	}
-
-	FVertexBufferAndSRV(const FVertexBufferAndSRV& RHS)
-	{
-		*this = RHS;
-	}
-
-	FVertexBufferAndSRV& operator=(const FVertexBufferAndSRV& RHS)
-	{
-		VertexBufferRHI = RHS.VertexBufferRHI;
-		VertexBufferSRV = RHS.VertexBufferSRV;
-		Size = RHS.Size;
-		return *this;
-	}
-
-	void SafeRelease()
-	{
-		VertexBufferRHI.SafeRelease();
-		VertexBufferSRV.SafeRelease();
-		Size = 0;
-	}
-
-	FBufferRHIRef VertexBufferRHI;
-	FShaderResourceViewRHIRef VertexBufferSRV;
-	uint32 Size = 0;
-};
-
-/**
- * Helper function to test whether the buffer is valid.
- * @param Buffer Buffer to test
- * @returns True if the buffer is valid otherwise false
- */
-inline bool IsValidRef(const FVertexBufferAndSRV& Buffer)
-{
-	return IsValidRef(Buffer.VertexBufferRHI) && IsValidRef(Buffer.VertexBufferSRV);
-}
 
 /** The policy for pooling bone vertex buffers */
 class FBoneBufferPoolPolicy : public FSharedPoolPolicyData
@@ -218,12 +169,6 @@ public:
 	
 public: // From FTickableObjectRenderThread
 	virtual TStatId GetStatId() const override;
-};
-
-enum GPUSkinBoneInfluenceType : int
-{
-	DefaultBoneInfluence,	// up to 8 bones per vertex
-	UnlimitedBoneInfluence	// unlimited bones per vertex
 };
 
 /** Stream component data bound to GPU skinned vertex factory */
@@ -470,16 +415,16 @@ public:
 		return BaseVertexIndex;
 	}
 
-	/*
-	 * Return the smallest platform MaxGPUSkinBones value.
-	 */
-	ENGINE_API static int32 GetMinimumPerPlatformMaxGPUSkinBonesValue();
-	ENGINE_API static int32 GetMaxGPUSkinBones(const class ITargetPlatform* TargetPlatform = nullptr);
+	UE_API static int32 GetMaxGPUSkinBones(const class ITargetPlatform* TargetPlatform = nullptr);
 
 	static const uint32 GHardwareMaxGPUSkinBones = 65536;
 	
-	ENGINE_API static bool UseUnlimitedBoneInfluences(uint32 MaxBoneInfluences, const ITargetPlatform* TargetPlatform = nullptr);
-	ENGINE_API static bool GetUnlimitedBoneInfluences(const ITargetPlatform* TargetPlatform = nullptr);
+	/**
+	 * Unlimited bone influence settings of the platform that data is built for. A null platform means the running one.
+	 * Code that isn't building data uses FUnlimitedBoneInfluencesSettings::GetForRunningProcess instead.
+	 */
+	UE_API static bool UseUnlimitedBoneInfluences(uint32 MaxBoneInfluences, const ITargetPlatform* TargetPlatform);
+	UE_API static bool GetUnlimitedBoneInfluences(const ITargetPlatform* TargetPlatform);
 
 	/*
 	 * Returns the maximum number of bone influences that should be used for a skeletal mesh, given
@@ -490,13 +435,13 @@ public:
 	 * The return value is guaranteed to be greater than zero, but note that it may be higher than
 	 * the maximum supported bone influences.
 	 */
-	ENGINE_API static int32 GetBoneInfluenceLimitForAsset(int32 AssetProvidedLimit, const ITargetPlatform* TargetPlatform = nullptr);
+	UE_API static int32 GetBoneInfluenceLimitForAsset(int32 AssetProvidedLimit, const ITargetPlatform* TargetPlatform = nullptr);
 
 	/**
 	 * Returns true if mesh LODs with Unlimited Bone Influences must always be rendered using a
 	 * Mesh Deformer for the given shader platform.
 	 */
-	ENGINE_API static bool GetAlwaysUseDeformerForUnlimitedBoneInfluences(EShaderPlatform Platform);
+	UE_API static bool GetAlwaysUseDeformerForUnlimitedBoneInfluences(EShaderPlatform Platform);
 
 	/** Morph vertex factory functions */
 	void UpdateMorphState(FRHICommandListBase& RHICmdList, bool bUseMorphTarget);
@@ -871,3 +816,5 @@ public:
 		: FSkinnedGeometryVertexFactory(InFeatureLevel, "FGPUSkinPassthroughVertexFactory", ESource::Buffers, InVertexAttributeMask, InNumVertices)
 	{}
 };
+
+#undef UE_API

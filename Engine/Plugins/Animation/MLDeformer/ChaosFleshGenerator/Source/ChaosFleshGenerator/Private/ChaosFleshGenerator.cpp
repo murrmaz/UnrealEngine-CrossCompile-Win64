@@ -8,6 +8,7 @@
 #include "Engine/SkeletalMesh.h"
 #include "FleshGeneratorProperties.h"
 #include "Misc/AsyncTaskNotification.h"
+#include "SkinnedAssetEngineFunctions.h"
 #include "Dataflow/DataflowSimulationGeometryCache.h"
 
 DEFINE_LOG_CATEGORY(LogChaosFleshGenerator);
@@ -61,7 +62,7 @@ namespace UE::Chaos::FleshGenerator
 			PendingAction = EFleshGeneratorActions::NoAction;
 			return;
 		}
-		if (Properties->SkeletalMeshAsset->GetSkeleton() == nullptr)
+		if (Properties->SkeletalMeshAsset->GetPartial<FSkinnedAssetEngineFunctions>().GetSkeleton() == nullptr)
 		{
 			UE_LOGF(LogChaosFleshGenerator, Error, "SkeletalMeshAssets skeleton is null.");
 			PendingAction = EFleshGeneratorActions::NoAction;

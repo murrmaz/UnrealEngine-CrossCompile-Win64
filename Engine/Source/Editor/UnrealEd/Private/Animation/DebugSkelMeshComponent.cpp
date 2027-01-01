@@ -31,6 +31,7 @@
 #include "Utils/ClothingMeshUtils.h"
 #include "DynamicMeshBuilder.h"
 #include "SkeletalDebugRendering.h"
+#include "SkeletalMeshEngineData.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Preferences/PersonaOptions.h"
 
@@ -1355,7 +1356,7 @@ void UDebugSkelMeshComponent::RefreshSelectedClothingSkinnedPositions()
 {
 	if (GetSkeletalMeshAsset() && SelectedClothingGuidForPainting.IsValid())
 	{
-		const TObjectPtr<UClothingAssetBase>* const Asset = GetSkeletalMeshAsset()->GetMeshClothingAssets().FindByPredicate(
+		const TObjectPtr<UClothingAssetBase>* const Asset = GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetMeshClothingAssets().FindByPredicate(
 			[this](const TObjectPtr<UClothingAssetBase>& Item) -> bool
 			{
 				return Item && Item->GetAssetGuid() == SelectedClothingGuidForPainting;
@@ -1846,10 +1847,10 @@ FDebugSkelMeshDynamicData::FDebugSkelMeshDynamicData(UDebugSkelMeshComponent* In
 
 		if(USkeletalMesh* Mesh = InComponent->GetSkeletalMeshAsset())
 		{
-			const int32 NumClothingAssets = Mesh->GetMeshClothingAssets().Num();
+			const int32 NumClothingAssets = Mesh->GetPartial<FSkeletalMeshEngineData>().GetMeshClothingAssets().Num();
 			for(int32 ClothingAssetIndex = 0; ClothingAssetIndex < NumClothingAssets; ++ClothingAssetIndex)
 			{
-				UClothingAssetBase* BaseAsset = Mesh->GetMeshClothingAssets()[ClothingAssetIndex];
+				UClothingAssetBase* BaseAsset = Mesh->GetPartial<FSkeletalMeshEngineData>().GetMeshClothingAssets()[ClothingAssetIndex];
 				if(BaseAsset && BaseAsset->GetAssetGuid() == InComponent->SelectedClothingGuidForPainting)
 				{
 					ClothingSimDataIndexWhenPainting = ClothingAssetIndex;

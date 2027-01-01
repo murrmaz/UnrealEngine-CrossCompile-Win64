@@ -43,6 +43,7 @@
 #include "Animation/Skeleton.h"
 #include "Engine/StaticMeshActor.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "Camera/CameraComponent.h"
 #include "CineCameraActor.h"
 #include "CineCameraComponent.h"
@@ -717,7 +718,7 @@ USkeleton* UMetaHumanPerformanceExportAnimationSettings::GetTargetSkeleton() con
 
 	if (USkeletalMesh* SkeletalMesh = Cast<USkeletalMesh>(TargetSkeletonOrSkeletalMesh))
 	{
-		return SkeletalMesh->GetSkeleton();
+		return SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	}
 
 	return nullptr;
@@ -1017,7 +1018,7 @@ UAnimSequence* UMetaHumanPerformanceExportUtils::ExportAnimationSequence(UMetaHu
 		// If we have a skeletal mesh, use the skeleton from it
 		if (TargetSkeletalMesh != nullptr)
 		{
-			TargetSkeleton = TargetSkeletalMesh->GetSkeleton();
+			TargetSkeleton = TargetSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 		}
 
 		if (TargetSkeleton != nullptr)
@@ -2320,7 +2321,7 @@ void UMetaHumanPerformanceExportUtils::BakeControlRigAnimationData(UMetaHumanPer
 			{
 				UE_LOGF(LogMetaHumanPerformance, Error, "Could not find Skeleton. Head Movement export will be disabled.");
 			}
-			else if (GetBoneGlobalTransform(PreviewSkelMesh->GetSkeleton(), HeadBoneName, HeadBoneInitialTransform))
+			else if (GetBoneGlobalTransform(PreviewSkelMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), HeadBoneName,HeadBoneInitialTransform))
 			{
 				const FTransform HeadBoneInitialTransformInverse = HeadBoneInitialTransform.Inverse();
 
@@ -2336,7 +2337,7 @@ void UMetaHumanPerformanceExportUtils::BakeControlRigAnimationData(UMetaHumanPer
 			}
 			else
 			{
-				UE_LOGF(LogMetaHumanPerformance, Error, "Could not find head bone in Skeleton '%ls'. Head Movement export will be disabled.", *PreviewSkelMesh->GetSkeleton()->GetName());
+				UE_LOGF(LogMetaHumanPerformance, Error, "Could not find head bone in Skeleton '%ls'. Head Movement export will be disabled.", *PreviewSkelMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()->GetName());
 			}
 		}
 	}

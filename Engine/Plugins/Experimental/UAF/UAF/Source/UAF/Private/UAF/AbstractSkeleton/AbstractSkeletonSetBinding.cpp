@@ -7,6 +7,7 @@
 #include "Animation/AnimRootMotionProvider.h"
 #include "Engine/SkeletalMesh.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
+#include "SkeletalMeshEngineData.h"
 #include "UAF/AbstractSkeleton/AbstractSkeletonSetCollection.h"
 #include "UAF/Attributes/EngineAttributes.h"
 #include "UAF/Attributes/UAFAttributeSchema.h"
@@ -471,7 +472,7 @@ void UAbstractSkeletonSetBinding::OnBindingsChanged()
 
 UUAFAttributeSchema* UAbstractSkeletonSetBinding::GetOrAddAttributeSchema(const USkeletalMesh* SkeletalMesh) const
 {
-	if (SkeletalMesh != nullptr && SkeletalMesh->GetSkeleton() != Skeleton)
+	if (SkeletalMesh != nullptr && SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() != Skeleton)
 	{
 		UE_LOGF(LogAnimation, Error, "Cannot use set binding %ls with skeletal mesh %ls whose skeleton does not match the set binding's skeleton.", *GetName(), *SkeletalMesh->GetName());
 		return nullptr;

@@ -628,6 +628,7 @@ void USceneCapturer::SetPositionAndRotation( int32 CurrentHorizontalStep, int32 
 void USceneCapturer::ValidateParameters()
 {
 	ErrorFound = false;
+	bStripReadFailureReported = false;
 
 	FFormatNamedArguments Args;
 	Args.Add(TEXT("CaptureWidth"), CaptureWidth);
@@ -1005,13 +1006,17 @@ void USceneCapturer::CaptureComponent(int32 CurrentHorizontalStep, int32 Current
 		int32 CenterX = CaptureWidth / 2;
 		int32 CenterY = CaptureHeight / 2;
 
-		SurfaceData.AddUninitialized(StripWidth * StripHeight);
+		SurfaceData.AddZeroed(StripWidth * StripHeight);
 
 		// Read pixels
 		FIntRect Area(CenterX - (StripWidth / 2), CenterY - (StripHeight / 2), CenterX + (StripWidth / 2), CenterY + (StripHeight / 2));
 		FReadSurfaceDataFlags readSurfaceDataFlags = FReadSurfaceDataFlags();
 
-		RenderTarget->ReadLinearColorPixelsPtr(SurfaceData.GetData(), readSurfaceDataFlags, Area);
+		if (!RenderTarget->ReadLinearColorPixelsPtr(SurfaceData.GetData(), readSurfaceDataFlags, Area) && !bStripReadFailureReported)
+		{
+			bStripReadFailureReported = true;
+			FMessageLog(StereoPanoramaLogName).Message(EMessageSeverity::Warning, FText::Format(LOCTEXT("StripReadFailed", "Failed to read strip {0},{1}. Strips that cannot be read are blank in the output; later failures in this capture are not reported."), CurrentHorizontalStep, CurrentVerticalStep));
+		}
 	}
 
 	// SceneDepth pass only
@@ -1047,12 +1052,15 @@ void USceneCapturer::CaptureComponent(int32 CurrentHorizontalStep, int32 Current
 			TSharedPtr<IImageWrapper> ImageWrapper = ImageWrapperModule.CreateImageWrapper(EImageFormat::PNG);
 
 			TArray<FLinearColor> SurfaceDataWhole;
-			SurfaceDataWhole.AddUninitialized(CaptureWidth * CaptureHeight);
+			SurfaceDataWhole.AddZeroed(CaptureWidth * CaptureHeight);
 			
 			// Read pixels
 			FTextureRenderTargetResource* RenderTarget = CaptureComponent->TextureTarget->GameThread_GetRenderTargetResource();
 			//RenderTarget->ReadPixelsPtr(SurfaceDataWhole, FReadSurfaceDataFlags());
-			RenderTarget->ReadLinearColorPixelsPtr(SurfaceData.GetData(), FReadSurfaceDataFlags());
+			if (!RenderTarget->ReadLinearColorPixelsPtr(SurfaceDataWhole.GetData(), FReadSurfaceDataFlags()))
+			{
+				FMessageLog(StereoPanoramaLogName).Message(EMessageSeverity::Warning, FText::Format(LOCTEXT("DebugCaptureReadFailed", "Failed to read the whole capture for debug image {0}. It will be blank."), FText::FromString(CaptureName)));
+			}
 
 			// Force alpha value
 			if (bForceAlpha)

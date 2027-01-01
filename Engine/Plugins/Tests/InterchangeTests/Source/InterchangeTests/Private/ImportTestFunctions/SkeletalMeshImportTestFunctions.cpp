@@ -16,6 +16,7 @@
 #include "Rendering/SkeletalMeshLODModel.h"
 #include "Rendering/SkeletalMeshLODImporterData.h"
 #include "SkeletalMeshAttributes.h"
+#include "SkeletalMeshEngineData.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(SkeletalMeshImportTestFunctions)
 
@@ -476,7 +477,7 @@ FInterchangeTestFunctionResult USkeletalMeshImportTestFunctions::CheckBoneCount(
 {
 	FInterchangeTestFunctionResult Result;
 
-	USkeleton* Skeleton = Mesh->GetSkeleton();
+	USkeleton* Skeleton = Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	if (Skeleton == nullptr)
 	{
 		if (ExpectedNumberOfBones != 0)
@@ -501,7 +502,7 @@ FInterchangeTestFunctionResult USkeletalMeshImportTestFunctions::CheckBonePositi
 {
 	FInterchangeTestFunctionResult Result;
 
-	USkeleton* Skeleton = Mesh->GetSkeleton();
+	USkeleton* Skeleton = Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	if (Skeleton == nullptr)
 	{
 		Result.AddError(TEXT("No skeleton found."));
@@ -531,9 +532,10 @@ FInterchangeTestFunctionResult USkeletalMeshImportTestFunctions::CheckBonePositi
 FInterchangeTestFunctionResult USkeletalMeshImportTestFunctions::CheckSocketCount(USkeletalMesh* Mesh, int32 ExpectedSocketCount)
 {
 	FInterchangeTestFunctionResult Result;
-	if (Mesh->NumSockets() != ExpectedSocketCount)
+	const FSkeletalMeshEngineData& MeshEngineData = Mesh->GetPartial<FSkeletalMeshEngineData>();
+	if (MeshEngineData.NumSockets() != ExpectedSocketCount)
 	{
-		Result.AddError(FString::Printf(TEXT("Expected %d sockets on the skeletal mesh, found %d"), ExpectedSocketCount, Mesh->NumSockets()));
+		Result.AddError(FString::Printf(TEXT("Expected %d sockets on the skeletal mesh, found %d"), ExpectedSocketCount, MeshEngineData.NumSockets()));
 	}
 	return Result;
 }
@@ -541,7 +543,7 @@ FInterchangeTestFunctionResult USkeletalMeshImportTestFunctions::CheckSocketCoun
 FInterchangeTestFunctionResult USkeletalMeshImportTestFunctions::CheckSocketName(USkeletalMesh* Mesh, int32 SocketIndex, const FString& ExpectedSocketName)
 {
 	FInterchangeTestFunctionResult Result;
-	if (USkeletalMeshSocket* Socket = Mesh->GetSocketByIndex(SocketIndex))
+	if (USkeletalMeshSocket* Socket = Mesh->GetPartial<FSkeletalMeshEngineData>().GetSocketByIndex(SocketIndex))
 	{
 		if (!ExpectedSocketName.Equals(Socket->SocketName.ToString()))
 		{
@@ -558,7 +560,7 @@ FInterchangeTestFunctionResult USkeletalMeshImportTestFunctions::CheckSocketName
 FInterchangeTestFunctionResult USkeletalMeshImportTestFunctions::CheckSocketLocation(USkeletalMesh* Mesh, int32 SocketIndex, const FVector& ExpectedSocketLocation)
 {
 	FInterchangeTestFunctionResult Result;
-	if (USkeletalMeshSocket* Socket = Mesh->GetSocketByIndex(SocketIndex))
+	if (USkeletalMeshSocket* Socket = Mesh->GetPartial<FSkeletalMeshEngineData>().GetSocketByIndex(SocketIndex))
 	{
 		using namespace InterchangeTestsMathUtilities;
 		const FVector RoundedSocketLocation = RoundVectorToDecimalPlaces(Socket->RelativeLocation);

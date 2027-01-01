@@ -49,15 +49,17 @@ public:
 #endif
 	//~ End UObject interface
 
-	//~ Begin USkinnedAsset interface
+	//~ Begin UChaosDeformableAssetBase interface
 	virtual UPhysicsAsset* GetPhysicsAsset() const override						{ return PhysicsAsset; }
 	virtual USkeleton* GetSkeleton() override									{ return Skeleton; }  // Note: The USkeleton isn't a reliable source of reference skeleton
 	virtual const USkeleton* GetSkeleton() const override						{ return Skeleton; }
 	virtual void SetSkeleton(USkeleton* InSkeleton) override					{ Skeleton = InSkeleton; }
+	//~ End UChaosDeformableAssetBase interface
 
+	//~ Begin USkinnedAsset interface
 #if WITH_EDITOR
 	/* Build a LOD model for the targeted platform. */
-	UE_API virtual void BuildLODModel(FSkeletalMeshRenderData& RenderData, const ITargetPlatform* TargetPlatform, int32 LODIndex) override;
+	UE_API virtual bool BuildLODModel(FSkeletalMeshRenderData& RenderData, const ITargetPlatform* TargetPlatform, int32 LODIndex) override;
 	UE_API virtual FString BuildDerivedDataKey(const ITargetPlatform* TargetPlatform) override;
 	virtual const TCHAR* GetDerivedDataPrefix() const override
 	{

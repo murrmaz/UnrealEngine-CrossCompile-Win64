@@ -24,6 +24,7 @@
 #include "AnimGenOfflineFrameData.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "GameFramework/Actor.h"
 #include "ISequencer.h"
 
@@ -327,7 +328,7 @@ namespace UE::AnimGenOffline
 			OutContext.Actor = Owner;
 			OutContext.MainMesh = Component;
 			OutContext.Mesh = MeshAsset;
-			OutContext.Skeleton = MeshAsset->GetSkeleton();
+			OutContext.Skeleton = MeshAsset->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 			OutContext.ComponentToActor = Component->GetComponentTransform().GetRelativeTransform(Owner->GetActorTransform());
 			return true;
 		}

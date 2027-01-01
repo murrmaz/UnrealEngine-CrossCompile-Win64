@@ -9,6 +9,8 @@
 #include "Curves/CurveLinearColorAtlas.h"
 #include "DataDrivenShaderPlatformInfo.h"
 #include "Engine/Font.h"
+#include "Engine/SpecularProfile.h"
+#include "Engine/SubsurfaceProfile.h"
 #include "Engine/Texture.h"
 #include "Engine/TextureCollection.h"
 #include "Engine/ToonProfile.h"
@@ -24,9 +26,12 @@
 #include "Materials/IMaterialHost.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialFunctionInterface.h"
+#include "Materials/MaterialFunctionInterfaceEditorFunctions.h"
 #include "Materials/MaterialInstanceConstant.h"
 #include "Materials/MaterialInstanceDynamic.h"
+#include "Materials/MaterialInstanceLegacyCachedData.h"
 #include "Materials/MaterialInstanceSupport.h"
+#include "Materials/MaterialInterfaceEditorEvents.h"
 #include "Materials/MaterialInterfaceExtension.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "Materials/MaterialRenderProxyDeferredWork.h"
@@ -519,57 +524,13 @@ bool FMaterialInstanceRenderProxy::GetParameterValue(EMaterialParameterType Type
 	bool bResult = false;
 
 	// Check for hard-coded parameters
-	static const FName NameSubsurfaceProfile = UE::Materials::GetSubsurfaceProfileParameterName();
-	if (Type == EMaterialParameterType::Scalar && ParameterInfo.Name == NameSubsurfaceProfile)
+	if (Type == EMaterialParameterType::Scalar)
 	{
-		check(ParameterInfo.Association == EMaterialParameterAssociation::GlobalParameter);
-
-		// When using Substrate with hidden conversion, this path can still be used. Since GetSubsurfaceProfileRT() won't be correct 
-		// (it will retrieve the SSS profile override instead of the actual SSS Profile), we retrieve the SSS profile through the 
-		// array version at index 0
-		if (Substrate::IsSubstrateEnabled())
+		float ProfileId = 0.0f;
+		bResult = GetProfileIdByParameterName(ParameterInfo, ProfileId);
+		if (bResult)
 		{
-			const UE::Materials::FMaterialProfileRef SSProfileOverrideRT = GetSubsurfaceProfileRT();
-			const UE::Materials::FMaterialProfileRef SSProfileRT = NumSubsurfaceProfileRT() > 0 ? GetSubsurfaceProfileRT(0) : UE::Materials::FMaterialProfileRef();
-			// Set the root material Profile, or the profile overriden by any instances.
-			OutValue = (SSProfileOverrideRT.Profile ? SSProfileOverrideRT : SSProfileRT).GetProfileId();
-			bResult = true;
-		}
-		else
-		{
-			OutValue = GetSubsurfaceProfileRT().GetProfileId();
-			bResult = true;
-		}
-	}
-	else if (Type == EMaterialParameterType::Scalar && NumSubsurfaceProfileRT() > 0)
-	{
-		const UE::Materials::FMaterialProfileRef SSProfileOverrideRT = GetSubsurfaceProfileRT();
-		// Substrate general SubsurfaceProfile
-		for (uint32 It = 0, Count = NumSubsurfaceProfileRT(); It < Count; ++It)
-		{
-			if (ParameterInfo.Name == GetSubsurfaceProfileParameterNameRT(It))
-			{
-				check(ParameterInfo.Association == EMaterialParameterAssociation::GlobalParameter);
-
-				// Set the root material Profile, or the profile overriden by any instances.
-				OutValue = (SSProfileOverrideRT.Profile ? SSProfileOverrideRT : GetSubsurfaceProfileRT(It)).GetProfileId();
-				bResult = true;
-				break;
-			}
-		}
-	}
-	else if (Type == EMaterialParameterType::Scalar && NumSpecularProfileRT() > 0)
-	{
-		const UE::Materials::FMaterialProfileRef SPOverrideRT = GetSpecularProfileOverrideRT();
-		for (uint32 It=0,Count=NumSpecularProfileRT();It<Count;++It)
-		{
-			if (ParameterInfo.Name == GetSpecularProfileParameterNameRT(It))
-			{
-				check(ParameterInfo.Association == EMaterialParameterAssociation::GlobalParameter);
-				OutValue = (SPOverrideRT.Profile ? SPOverrideRT : GetSpecularProfileRT(It)).GetProfileId();
-				bResult = true;
-				break;
-			}
+			OutValue = ProfileId;
 		}
 	}
 
@@ -2943,6 +2904,61 @@ UMaterialInterface* UMaterialInstance::GetNaniteOverride(TMicRecursionGuard Recu
 	}
 }
 
+USubsurfaceProfile* UMaterialInstance::GetSubsurfaceProfile_Internal() const
+{
+	checkSlow(IsInGameThread());
+	if (bOverrideSubsurfaceProfile)
+	{
+		return SubsurfaceProfile;
+	}
+
+	return Parent ? Parent->GetSubsurfaceProfile_Internal() : nullptr;
+}
+
+uint32 UMaterialInstance::NumSubsurfaceProfileRoot_Internal() const
+{
+	checkSlow(IsInGameThread());
+	return Parent ? Parent->NumSubsurfaceProfileRoot_Internal() : 0u;
+}
+
+USubsurfaceProfile* UMaterialInstance::GetSubsurfaceProfileRoot_Internal(uint32 Index) const
+{
+	checkSlow(IsInGameThread());
+	return Parent ? Parent->GetSubsurfaceProfileRoot_Internal(Index) : nullptr;
+}
+
+USubsurfaceProfile* UMaterialInstance::GetSubsurfaceProfileOverride_Internal() const
+{
+	// Null when no instance in the chain has an override, as the material's own profiles apply then. An override replaces all of them.
+	checkSlow(IsInGameThread());
+	if (bOverrideSubsurfaceProfile)
+	{
+		return SubsurfaceProfile;
+	}
+	return Parent ? Parent->GetSubsurfaceProfileOverride_Internal() : nullptr;
+}
+
+uint32 UMaterialInstance::NumSpecularProfile_Internal() const
+{
+	checkSlow(IsInGameThread());
+	return Parent ? Parent->NumSpecularProfile_Internal() : 0u;
+}
+
+USpecularProfile* UMaterialInstance::GetSpecularProfile_Internal(uint32 Index) const
+{
+	checkSlow(IsInGameThread());
+	return Parent ? Parent->GetSpecularProfile_Internal(Index) : nullptr;
+}
+
+USpecularProfile* UMaterialInstance::GetSpecularProfileOverride_Internal() const
+{
+	if (bOverrideSpecularProfile && SpecularProfileOverride)
+	{
+		return SpecularProfileOverride;
+	}
+	return Parent ? Parent->GetSpecularProfileOverride_Internal() : nullptr;
+}
+
 #if WITH_EDITORONLY_DATA
 
 void UMaterialInterface::GetStaticParameterValues(FStaticParameterSet& OutStaticParameters)
@@ -3068,7 +3084,7 @@ bool UMaterialInstance::IterateDependentFunctions(TFunctionRef<bool(UMaterialFun
 		{
 			if (Layer)
 			{
-				if (!Layer->IterateDependentFunctions(Predicate))
+				if (!Layer->GetPartial<FMaterialFunctionInterfaceEditorFunctions>().IterateDependentFunctions(Predicate))
 				{
 					return false;
 				}
@@ -3083,7 +3099,7 @@ bool UMaterialInstance::IterateDependentFunctions(TFunctionRef<bool(UMaterialFun
 		{
 			if (Blend)
 			{
-				if (!Blend->IterateDependentFunctions(Predicate))
+				if (!Blend->GetPartial<FMaterialFunctionInterfaceEditorFunctions>().IterateDependentFunctions(Predicate))
 				{
 					return false;
 				}
@@ -4092,7 +4108,7 @@ void UMaterialInstance::Serialize(FArchive& Ar)
 		}
 	}
 
-	UE::Materials::GetMaterialBuildHost().MaterialInstance_SerializeEditor(*this, Ar);
+	GetPartial<FMaterialInterfaceEditorEvents>().SerializeEditor(Ar);
 #endif // WITH_EDITOR
 
 	bool bAllowMissingCachedData = false;
@@ -4133,8 +4149,10 @@ void UMaterialInstance::Serialize(FArchive& Ar)
 		Ar << bSavedCachedData;
 	}
 #if WITH_EDITORONLY_DATA
-	if (Ar.IsLoading() && UE::Materials::GetMaterialBuildHost().MaterialInstance_ConsumeLegacySavedCachedDataFlag(*this))
+	bool& bLegacySavedCachedData = GetPartial<FMaterialInstanceLegacyCachedData>().bSavedCachedData_DEPRECATED;
+	if (Ar.IsLoading() && bLegacySavedCachedData)
 	{
+		bLegacySavedCachedData = false;
 		bSavedCachedData = true;
 	}
 #endif // WITH_EDITORONLY_DATA
@@ -4163,7 +4181,7 @@ void UMaterialInstance::Serialize(FArchive& Ar)
 #if WITH_EDITOR
 			if (Ar.CustomVer(FRenderingObjectVersion::GUID) < FRenderingObjectVersion::MaterialAttributeLayerParameters)
 			{
-				UE::Materials::GetMaterialBuildHost().MaterialInstance_SerializeLegacyStaticParameters(*this, Ar);
+				GetPartial<FMaterialInterfaceEditorEvents>().SerializeLegacyStaticParameters(Ar);
 			}
 			UE::Materials::GetMaterialCookHost().SerializeInlineShaderMapsForCook(*this, Ar, LoadedMaterialResources);
 #else
@@ -4200,7 +4218,8 @@ void UMaterialInstance::Serialize(FArchive& Ar)
 		if (Ar.UEVer() < VER_UE4_FIX_MATERIAL_PROPERTY_OVERRIDE_SERIALIZE)
 		{
 			// awful old native serialize of FMaterialInstanceBasePropertyOverrides UStruct
-			UE::Materials::GetMaterialBuildHost().MaterialInstance_SerializeLegacyOverrideFlag(*this, Ar);
+			bool bUnusedOverrideBaseProperties = false;
+			Ar << bUnusedOverrideBaseProperties;
 			bool bHasPropertyOverrides = false;
 			Ar << bHasPropertyOverrides;
 			if (bHasPropertyOverrides)
@@ -6368,6 +6387,23 @@ bool UMaterialInstance::AreRenderRelevantNonParameterOverridesRedundant() const
 	}
 
 	if (HasStaticParameters())
+	{
+		return false;
+	}
+
+	if (GetSubsurfaceProfile_Internal() != Parent->GetSubsurfaceProfile_Internal())
+	{
+		return false;
+	}
+
+	// With Substrate an override replaces every subsurface profile of the material, so it matters even when it is the profile compared above.
+	if (Substrate::IsSubstrateEnabled() && GetSubsurfaceProfileOverride_Internal() != Parent->GetSubsurfaceProfileOverride_Internal())
+	{
+		return false;
+	}
+
+	// GetSpecularProfile_Internal only reports the root material's profiles; the instance override lives in GetSpecularProfileOverride_Internal, which is what the proxy reads.
+	if (Substrate::IsSubstrateEnabled() && NumSpecularProfile_Internal() > 0 && GetSpecularProfileOverride_Internal() != Parent->GetSpecularProfileOverride_Internal())
 	{
 		return false;
 	}

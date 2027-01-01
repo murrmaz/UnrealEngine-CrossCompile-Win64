@@ -20,6 +20,7 @@
 #include "AnimNextControlRigVariableProvider.h"
 #include "RigVMRuntimeAsset.h"
 #include "RigVMCore/RigVMMemoryStorageStruct.h"
+#include "SkeletalMeshEngineData.h"
 #include "TraitCore/NodeInstance.h"
 #if WITH_EDITOR
 #include "RigVMDeveloperTypeUtils.h"
@@ -204,7 +205,7 @@ USkeleton* FControlRigTraitSharedData::GetPreviewSkeleton() const
 		{
 			if (USkeletalMesh* SkeletalMesh = RigVMBlueprint->GetPreviewMesh())
 			{
-				PreviewSkeleton = SkeletalMesh->GetSkeleton();
+				PreviewSkeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 			}
 		}
 	}
@@ -225,7 +226,7 @@ USkeleton* FControlRigTraitSharedData_v2::GetPreviewSkeleton() const
 		{
 			if (USkeletalMesh* SkeletalMesh = RigVMBlueprint->GetPreviewMesh())
 			{
-				PreviewSkeleton = SkeletalMesh->GetSkeleton();
+				PreviewSkeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 			}
 		}
 	}

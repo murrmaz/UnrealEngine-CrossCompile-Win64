@@ -10,18 +10,26 @@
 #include "Framework/Commands/Commands.h"
 #include "BaseSequencerAnimTool.h"
 #include "EditMode/ControlRigEditModeUtil.h"
+#include "Math/Transform.h"
+#include "Misc/FrameNumber.h"
+#include "Misc/Guid.h"
 #include "ScopedTransaction.h"
 #include "Sequencer/EditModeAnimationUtil.h"
 #include "Styling/AppStyle.h"
 #include "Transform/TransformConstraintUtil.h"
+#include "UObject/NameTypes.h"
+#include "UObject/WeakObjectPtr.h"
+#include "UObject/WeakObjectPtrTemplates.h"
 
 #include "SequencerAnimEditPivotTool.generated.h"
 
+class AActor;
 class FControlRigInteractionScope;
 class SWidget;
 class UControlRig;
 class UInteractiveGizmoManager;
 class UTransformProxy;
+enum class EMovieSceneDataChangeType;
 enum class EToolShutdownType : uint8;
 struct FKey;
 
@@ -34,6 +42,35 @@ class ISequencer;
 class FUICommandList;
 class IAssetViewport;
 class UTransformGizmo;
+
+namespace UE::SequencerAnimTools
+{
+
+/** A control or actor the pivot tool moves at a frame other than the current time. */
+struct FPivotFrameItem
+{
+	/** The control, when the item is a control. */
+	TWeakObjectPtr<UControlRig> ControlRig;
+	FName ControlName;
+
+	/** The actor, when the item is an actor. */
+	TWeakObjectPtr<AActor> Actor;
+
+	/** The frame, in the tick resolution of the focused sequence. */
+	FFrameNumber Frame;
+
+	/** World transform at the frame, before a drag and during it. */
+	FTransform StartWorld = FTransform::Identity;
+	FTransform CurrentWorld = FTransform::Identity;
+
+	/** False until the world transform at the frame has been read. */
+	bool bHasTransform = false;
+
+	/** The ghost item drawn for the control at the frame; invalid when there is none. */
+	FGuid GhostItem;
+};
+
+} // namespace UE::SequencerAnimTools
 
 /*
 *  The way this sequencer pivot tool works is that
@@ -78,6 +115,12 @@ struct FControlRigMappings
 
 	TOptional<FTransform> GetWorldTransform(const FName& Name) const;
 	void SetFromWorldTransform(const FName& Name, const FTransform& WorldTransform);
+
+	/** The saved pivot of a control, placed from the control's world transform at another frame. */
+	TOptional<FTransform> GetWorldTransform(const FName& Name, const FTransform& ControlWorld) const;
+
+	/** Saves a control's pivot relative to the control's world transform at another frame. */
+	void SetFromWorldTransform(const FName& Name, const FTransform& ControlWorld, const FTransform& WorldTransform);
 	TArray<FName> GetAllControls() const;
 	void SelectControls();
 	bool IsAnyControlDeselected() const;
@@ -91,6 +134,12 @@ struct FActorMappings
 
 	TOptional<FTransform> GetWorldTransform() const;
 	void SetFromWorldTransform(const FTransform& WorldTransform);
+
+	/** The saved pivot, placed from the actor's world transform at another frame. */
+	TOptional<FTransform> GetWorldTransform(const FTransform& ActorWorld) const;
+
+	/** Saves the pivot relative to the actor's world transform at another frame. */
+	void SetFromWorldTransform(const FTransform& ActorWorld, const FTransform& WorldTransform);
 	void SelectActors();
 private:
 	FTransform PivotTransform;
@@ -137,6 +186,21 @@ public:
 };
 
 
+/** While one is alive, selection changes do not end the Edit Pivot tool; the tool gathers its frame items again. */
+struct FPivotToolSelectionScope
+{
+	FPivotToolSelectionScope();
+	~FPivotToolSelectionScope();
+	FPivotToolSelectionScope(const FPivotToolSelectionScope&) = delete;
+	FPivotToolSelectionScope& operator=(const FPivotToolSelectionScope&) = delete;
+
+	/** True while a scope is alive. */
+	static bool IsActive();
+
+private:
+	static int32 Depth;
+};
+
 /**
 Pivot tool class
  */
@@ -173,6 +237,18 @@ public:
 	void TogglePivotMode() { SetPivotMode(!bInPivotMode); }
 	//Set Pivot Mode
 	void SetPivotMode(bool bVal);
+
+	/** True while the Edit Pivot tool is the active tool. */
+	static bool IsActive();
+
+	/** True while the active Edit Pivot tool's gizmo is dragged. */
+	static bool IsDragging();
+
+	/** The proxy the pivot gizmo moves. */
+	UTransformProxy* GetTransformProxy() const { return TransformProxy; }
+
+	/** The controls and actors the tool moves at frames other than the current time. */
+	const TArray<UE::SequencerAnimTools::FPivotFrameItem>& GetFrameItems() const { return FrameItems; }
 protected:
 
 	UPROPERTY()
@@ -208,6 +284,42 @@ protected:
 	TWeakPtr<ISequencer> SequencerPtr;
 	TArray<TWeakObjectPtr<AActor>> Actors;
 
+	/** Ghost-selected controls and selected trail keys, each moved and keyed at its own frame. */
+	TArray<UE::SequencerAnimTools::FPivotFrameItem> FrameItems;
+
+	/** Set when the sequence changed, so frame items without a ghost are evaluated again. */
+	bool bFrameItemsDirty = true;
+
+	/** Set when a drag moved a frame item. */
+	bool bFrameItemsMoved = false;
+
+	/** Set when Shift was held as the drag started; the frame items then keep their orientation. */
+	bool bFrameItemsKeepOrientation = false;
+
+	/** The gizmo transform when the drag started. */
+	FTransform DragStartGizmoTransform = FTransform::Identity;
+
+	/** Gathers the frame items again when the selection changed, and reads their transforms; ghost items off a current cache are evaluated on request. */
+	void UpdateFrameItems(bool bEvaluateGhostItems = false);
+
+	/** Moves the frame items with the pivot and previews their ghosts. */
+	void MoveFrameItems(const FTransform& PivotNow, bool bKeepOrientation);
+
+	/** Keys the moved frame items at their frames. @return true when an item was keyed. */
+	bool KeyFrameItems();
+
+	/** Sets the dragged controls and actors to their dragged transforms again. */
+	void ApplyLiveDrags();
+
+	/** The selected controls of a rig the tool moves at the current time; controls that are frame items are left out. */
+	TArray<FName> GetLiveControls(UControlRig* InControlRig) const;
+
+	/** True for an actor the tool moves at the current time; false when it is a frame item. */
+	bool IsLiveActor(const AActor* InActor) const;
+
+	/** The selected actors the tool moves at the current time. */
+	void UpdateLiveActors();
+
 	FTransform GizmoTransform = FTransform::Identity;
 	bool bPickingPivotLocation = false; //mauy remove
 	void UpdateGizmoVisibility();
@@ -232,6 +344,8 @@ protected:
 	void HandleControlSelected(UControlRig* Subject, FRigControlElement* InControl, bool bSelected);
 	void OnEditorSelectionChanged(UObject* NewSelection);
 	FDelegateHandle OnEditorSelectionChangedHandle;
+	void OnMovieSceneDataChanged(EMovieSceneDataChangeType DataChangeType);
+	FDelegateHandle OnMovieSceneDataChangedHandle;
 
 	// Functions and variables for handling the overlay for switching between free and pivot mode
 	void CreateAndShowPivotOverlay();
@@ -274,6 +388,9 @@ private:
 	
 	// Updates the components bound to the control rigs for a responsive feedback
 	void UpdateBoundComponents();
+
+	/** The tool between Setup and Shutdown. */
+	static TWeakObjectPtr<USequencerPivotTool> ActiveTool;
 
 public:
 	static FSavedMappings SavedPivotLocations;

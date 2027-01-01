@@ -4,6 +4,7 @@
 #include "Containers/UnrealString.h"
 #include "CoreTypes.h"
 #include "HAL/PlatformProcess.h"
+#include "HAL/UnrealMemory.h"
 #include "Misc/EngineVersion.h"
 #include "Misc/StringOutputDevice.h"
 #include "Online/Trace/OnlineTracingLog.h"
@@ -102,6 +103,24 @@ namespace
 		REQUIRE(Value != nullptr);
 		return *Value;
 	}
+}
+
+TEST_CASE("Resource - an entry keeps its own copy of its name", "[OnlineTracing][Resource]")
+{
+	ANSICHAR Name[] = "app.unloaded";
+	FTracingResource Resource;
+	{
+		FTracingResource::FEntry Entry;
+		Entry.Name = FAnsiStringView(Name);
+		Entry.Value = TEXT("kept");
+		FTracingResourceTestAccess::SetEntry(Resource, MoveTemp(Entry));
+	}
+	const FTracingResource Copy = Resource;
+	// As when the module that declared the key unloads.
+	FMemory::Memset(Name, 'x', sizeof(Name) - 1);
+	CHECK(RequireValue(Resource, "app.unloaded") == TEXT("kept"));
+	CHECK(RequireValue(Copy, "app.unloaded") == TEXT("kept"));
+	CHECK(Resource.Find(FAnsiStringView(Name)) == nullptr);
 }
 
 TEST_CASE("Resource - the install publishes the fallback: the project and target, the sdk keys and a fresh instance id per process", "[OnlineTracing][Resource][Install]")

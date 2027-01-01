@@ -22,6 +22,7 @@
 #include "EditorFramework/AssetImportData.h"
 #include "PhysicsEngine/PhysicsAsset.h"
 #include "PhysicsEngine/SkeletalBodySetup.h"
+#include "SkeletalMeshEngineData.h"
 #include "Components/SceneComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/LODSyncComponent.h"
@@ -1203,12 +1204,13 @@ bool FValidateMetaHumanCommand::Update()
 			FString BodyTypeName;
 			TEST_TRUE(GetTestName(TEXT("Body type name")), TestUtils::GetBodyTypeNameFromMeshName(BodySkeletalMesh->GetName(), BodyTypeName));
 
-			TEST_NOT_NULL(GetTestName(TEXT("Body Skeleton")), BodySkeletalMesh->GetSkeleton());
-			TEST_EQUAL(GetTestName(TEXT("Body Skeleton Name")), BodySkeletalMesh->GetSkeleton()->GetName(), TEXT("metahuman_base_skel"));
-			TEST_FALSE(GetTestName(TEXT("Body Default Animating Rig")), BodySkeletalMesh->GetDefaultAnimatingRig().IsNull());
-			TEST_EQUAL(GetTestName(TEXT("Body Default Animating Rig Name")), BodySkeletalMesh->GetDefaultAnimatingRig().GetAssetName(), TEXT("MetaHuman_ControlRig"));
+			FSkeletalMeshEngineData& BodyMeshEngineData = BodySkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
+			TEST_NOT_NULL(GetTestName(TEXT("Body Skeleton")), BodyMeshEngineData.GetSkeleton());
+			TEST_EQUAL(GetTestName(TEXT("Body Skeleton Name")), BodyMeshEngineData.GetSkeleton()->GetName(), TEXT("metahuman_base_skel"));
+			TEST_FALSE(GetTestName(TEXT("Body Default Animating Rig")), BodyMeshEngineData.GetDefaultAnimatingRig().IsNull());
+			TEST_EQUAL(GetTestName(TEXT("Body Default Animating Rig Name")), BodyMeshEngineData.GetDefaultAnimatingRig().GetAssetName(), TEXT("MetaHuman_ControlRig"));
 
-			UPhysicsAsset* BodyPhysicsAsset = BodySkeletalMesh->GetPhysicsAsset();
+			UPhysicsAsset* BodyPhysicsAsset = BodyMeshEngineData.GetPhysicsAsset();
 			TEST_NOT_NULL(GetTestName(TEXT("Body Physics Asset")), BodyPhysicsAsset);
 			TEST_TRUE(GetTestName(TEXT("Body Physics Asset name")), BodyPhysicsAsset->GetName().StartsWith(BodySkeletalMesh->GetName()));
 
@@ -1267,7 +1269,7 @@ bool FValidateMetaHumanCommand::Update()
 
 			const TestUtils::FBodyPostProcessAnimBPSettings& BodyPostProcessAnimBPSettings = TestUtils::GetBodyPostProcessAnimBPSettings(ExportQuality);
 
-			TEST_EQUAL(GetTestName(TEXT("Body Post Process Anim Graph LOD Threshold")), BodySkeletalMesh->GetPostProcessAnimGraphLODThreshold(), BodyPostProcessAnimBPSettings.LODThreshold);
+			TEST_EQUAL(GetTestName(TEXT("Body Post Process Anim Graph LOD Threshold")), BodyMeshEngineData.GetPostProcessAnimGraphLODThreshold(), BodyPostProcessAnimBPSettings.LODThreshold);
 
 			USkeletalMeshLODSettings* BodyLODSettings = BodySkeletalMesh->GetLODSettings();
 			TEST_NOT_NULL(GetTestName(TEXT("Body LOD Settings")), BodyLODSettings);
@@ -1277,16 +1279,16 @@ bool FValidateMetaHumanCommand::Update()
 			TEST_TRUE(GetTestName(TEXT("Body LOD Settings Has Valid Settings")), BodyLODSettings->HasValidSettings());
 			TEST_EQUAL(GetTestName(TEXT("Body LOD Settings Num Settings")), BodyLODSettings->GetNumberOfSettings(), BodySkeletalMesh->GetLODNum());
 
-			TEST_TRUE("Body Asset Import Data is Empty", BodySkeletalMesh->GetAssetImportData()->SourceData.SourceFiles.IsEmpty());
+			TEST_TRUE("Body Asset Import Data is Empty", BodyMeshEngineData.GetAssetImportData()->SourceData.SourceFiles.IsEmpty());
 
-			TSubclassOf<UAnimInstance> BodyPostProcessAnimBPClass = BodySkeletalMesh->GetPostProcessAnimBlueprint();
+			TSubclassOf<UAnimInstance> BodyPostProcessAnimBPClass = BodyMeshEngineData.GetPostProcessAnimBlueprint();
 			TEST_NOT_NULL(GetTestName(TEXT("Body Post Process AnimBP Class")), BodyPostProcessAnimBPClass.Get());
 
 			UAnimBlueprint* BodyPostProcessAnimBP = Cast<UAnimBlueprint>(BodyPostProcessAnimBPClass->ClassGeneratedBy);
 			TEST_NOT_NULL(GetTestName(TEXT("Body Post Process AnimBP")), BodyPostProcessAnimBP);
 			TEST_EQUAL(GetTestName(TEXT("Body Post Process AnimBP name")), BodyPostProcessAnimBP->GetName(), FString::Format(TEXT("{0}_animbp_{1}"), { BodyTypeName, ExportQuality }));
 			TEST_NOT_NULL(GetTestName(TEXT("Body Post Process AnimBP Target Skeleton")), BodyPostProcessAnimBP->TargetSkeleton.Get());
-			TEST_SAME_PTR(GetTestName(TEXT("Body Post Process AnimBP Target Skeleton is same as Body Skeleton")), BodyPostProcessAnimBP->TargetSkeleton.Get(), BodySkeletalMesh->GetSkeleton());
+			TEST_SAME_PTR(GetTestName(TEXT("Body Post Process AnimBP Target Skeleton is same as Body Skeleton")), BodyPostProcessAnimBP->TargetSkeleton.Get(), BodyMeshEngineData.GetSkeleton());
 
 			UAnimInstance* BodyPostProcessAnimInstance = BodyPostProcessAnimBPClass->GetDefaultObject<UAnimInstance>();
 			TEST_NOT_NULL(GetTestName(TEXT("Body Post Process Anim Instance")), BodyPostProcessAnimInstance);
@@ -1334,19 +1336,20 @@ bool FValidateMetaHumanCommand::Update()
 			USkeletalMesh* FaceSkelMesh = FaceComponent->GetSkeletalMeshAsset();
 			TEST_NOT_NULL(GetTestName(TEXT("Face Skeletal Mesh is valid")), FaceSkelMesh);
 
-			USkeleton* FaceSkeleton = FaceSkelMesh->GetSkeleton();
+			FSkeletalMeshEngineData& FaceMeshEngineData = FaceSkelMesh->GetPartial<FSkeletalMeshEngineData>();
+			USkeleton* FaceSkeleton = FaceMeshEngineData.GetSkeleton();
 			TEST_NOT_NULL(GetTestName(TEXT("Face Skeleton")), FaceSkeleton);
 			TEST_EQUAL(GetTestName(TEXT("Face Skeleton Name")), FaceSkeleton->GetName(), TEXT("Face_Archetype_Skeleton"));
 
-			TEST_FALSE(GetTestName(TEXT("Face Default Animating Rig")), FaceSkelMesh->GetDefaultAnimatingRig().IsNull());
+			TEST_FALSE(GetTestName(TEXT("Face Default Animating Rig")), FaceMeshEngineData.GetDefaultAnimatingRig().IsNull());
 
-			UControlRigBlueprint* FaceBoardControlRigBlueprint = Cast<UControlRigBlueprint>(FaceSkelMesh->GetDefaultAnimatingRig().LoadSynchronous());
+			UControlRigBlueprint* FaceBoardControlRigBlueprint = Cast<UControlRigBlueprint>(FaceMeshEngineData.GetDefaultAnimatingRig().LoadSynchronous());
 			TEST_NOT_NULL(GetTestName("Face Default Animating Rig is a ControlRig Blueprint"), FaceBoardControlRigBlueprint);
 			TEST_EQUAL(GetTestName(TEXT("Face Default Animating Rig name")), FaceBoardControlRigBlueprint->GetName(), TEXT("Face_ControlBoard_CtrlRig"));
 
-			TEST_NOT_NULL(GetTestName(TEXT("Face Physics Asset")), FaceSkelMesh->GetPhysicsAsset());
-			TEST_EQUAL(GetTestName(TEXT("Face Physics Asset Name")), FaceSkelMesh->GetPhysicsAsset()->GetName(), TEXT("Face_Archetype_Physics"));
-			TEST_TRUE(GetTestName(TEXT("Face Asset Import Data is Empty")), FaceSkelMesh->GetAssetImportData()->SourceData.SourceFiles.IsEmpty());
+			TEST_NOT_NULL(GetTestName(TEXT("Face Physics Asset")), FaceMeshEngineData.GetPhysicsAsset());
+			TEST_EQUAL(GetTestName(TEXT("Face Physics Asset Name")), FaceMeshEngineData.GetPhysicsAsset()->GetName(), TEXT("Face_Archetype_Physics"));
+			TEST_TRUE(GetTestName(TEXT("Face Asset Import Data is Empty")), FaceMeshEngineData.GetAssetImportData()->SourceData.SourceFiles.IsEmpty());
 			TEST_EQUAL(GetTestName(TEXT("Face Num LODs")), FaceSkelMesh->GetLODNum(), TestUtils::GetNumLODsForQuality(ExportQuality, FaceComponent->GetName()));
 
 			// Basic DNA Asset tests
@@ -1543,9 +1546,9 @@ bool FValidateMetaHumanCommand::Update()
 
 			const TestUtils::FFacePostProcessAnimBPSettings& FacePostProcessAnimBPSettings = TestUtils::GetFacePostProcessAnimBPSettings(ExportQuality);
 
-			TEST_EQUAL(GetTestName(TEXT("Face Post Process Anim Graph LOD Threshold")), FaceSkelMesh->GetPostProcessAnimGraphLODThreshold(), FacePostProcessAnimBPSettings.LODThreshold);
+			TEST_EQUAL(GetTestName(TEXT("Face Post Process Anim Graph LOD Threshold")), FaceMeshEngineData.GetPostProcessAnimGraphLODThreshold(), FacePostProcessAnimBPSettings.LODThreshold);
 
-			TSubclassOf<UAnimInstance> FacePostProcessAnimBPClass = FaceSkelMesh->GetPostProcessAnimBlueprint();
+			TSubclassOf<UAnimInstance> FacePostProcessAnimBPClass = FaceMeshEngineData.GetPostProcessAnimBlueprint();
 			TEST_NOT_NULL(GetTestName(TEXT("Face Post Process AnimBP Class")), FacePostProcessAnimBPClass.Get());
 
 			UAnimBlueprint* FacePostProcessAnimBP = Cast<UAnimBlueprint>(FacePostProcessAnimBPClass->ClassGeneratedBy);
@@ -1553,7 +1556,7 @@ bool FValidateMetaHumanCommand::Update()
 			TEST_EQUAL(GetTestName(TEXT("Face Post Process Anim name")), FacePostProcessAnimBP->GetName(), FString::Format(TEXT("ABP_{0}_FaceMesh_PostProcess"), { MetaHumanName }));
 			TEST_EQUAL(GetTestName(TEXT("Face Post Process AnimBP Parent Class")), UAnimBlueprint::GetParentAnimBlueprint(FacePostProcessAnimBP)->GetName(), TEXT("Face_PostProcess_AnimBP"));
 			TEST_NOT_NULL(GetTestName(TEXT("Face Post Process AnimBP Target Skeleton")), FacePostProcessAnimBP->TargetSkeleton.Get());
-			TEST_SAME_PTR(GetTestName(TEXT("Face Post Process AnimBP Target Skeleton is same as Face Skeleton")), FacePostProcessAnimBP->TargetSkeleton.Get(), FaceSkelMesh->GetSkeleton());
+			TEST_SAME_PTR(GetTestName(TEXT("Face Post Process AnimBP Target Skeleton is same as Face Skeleton")), FacePostProcessAnimBP->TargetSkeleton.Get(), FaceMeshEngineData.GetSkeleton());
 
 			UAnimInstance* FacePostProcessAnimInstance = FacePostProcessAnimBPClass->GetDefaultObject<UAnimInstance>();
 			TEST_NOT_NULL(GetTestName(TEXT("Face Post Process Anim Instance")), FacePostProcessAnimInstance);
@@ -1881,9 +1884,10 @@ bool FValidateMetaHumanCommand::Update()
 				return GetTestName(FString::Format(TEXT("{0} Post Process AnimBP {1}"), {InPartName, InTest}));
 			};
 
-			TEST_EQUAL(GetPostProcessTestName(TEXT("LOD Threshold")), InSkeletalMesh->GetPostProcessAnimGraphLODThreshold(), PostProcessAnimBPSettings.LODThreshold);
+			FSkeletalMeshEngineData& MeshEngineData = InSkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
+			TEST_EQUAL(GetPostProcessTestName(TEXT("LOD Threshold")), MeshEngineData.GetPostProcessAnimGraphLODThreshold(), PostProcessAnimBPSettings.LODThreshold);
 
-			if (TSubclassOf<UAnimInstance> PostProcessAnimBPClass = InSkeletalMesh->GetPostProcessAnimBlueprint())
+			if (TSubclassOf<UAnimInstance> PostProcessAnimBPClass = MeshEngineData.GetPostProcessAnimBlueprint())
 			{
 				// This is an optional asset so only test if its set
 				UAnimBlueprint* PostProcessAnimBP = Cast<UAnimBlueprint>(PostProcessAnimBPClass->ClassGeneratedBy);
@@ -1895,7 +1899,7 @@ bool FValidateMetaHumanCommand::Update()
 				TEST_EQUAL(GetPostProcessTestName(TEXT("Parent Class")), UAnimBlueprint::GetParentAnimBlueprint(PostProcessAnimBP)->GetName(), TEXT("ABP_Clothing_PostProcess"));
 
 				TEST_NOT_NULL(GetPostProcessTestName(TEXT("Target Skeleton ")), PostProcessAnimBP->TargetSkeleton.Get());
-				TEST_SAME_PTR(GetPostProcessTestName(TEXT("Target Skeleton is same as Skeleton")), PostProcessAnimBP->TargetSkeleton.Get(), InSkeletalMesh->GetSkeleton());
+				TEST_SAME_PTR(GetPostProcessTestName(TEXT("Target Skeleton is same as Skeleton")), PostProcessAnimBP->TargetSkeleton.Get(), MeshEngineData.GetSkeleton());
 
 				UAnimInstance* PostProcessAnimInstance = PostProcessAnimBPClass->GetDefaultObject<UAnimInstance>();
 				TEST_NOT_NULL(GetPostProcessTestName(TEXT("Instance")), PostProcessAnimInstance);
@@ -1949,11 +1953,12 @@ bool FValidateMetaHumanCommand::Update()
 			{
 				// Torso mesh is optional
 				TEST_EQUAL(GetTestName(TEXT("Torso Skeletal Mesh Num LODs")), TorsoSkelMesh->GetLODNum(), TestUtils::GetNumLODsForQuality(ExportQuality, TorsoComponent->GetName()));
-				TEST_NULL(GetTestName(TEXT("Torso Skeletal Mesh Default Animating Rig")), TorsoSkelMesh->GetDefaultAnimatingRig().Get());
+				FSkeletalMeshEngineData& TorsoMeshEngineData = TorsoSkelMesh->GetPartial<FSkeletalMeshEngineData>();
+				TEST_NULL(GetTestName(TEXT("Torso Skeletal Mesh Default Animating Rig")), TorsoMeshEngineData.GetDefaultAnimatingRig().Get());
 
 				TEST_TRUE(GetTestName(TEXT("Torso Post Process AnimBP")), TestClothingPostProcessAnimBP(TorsoSkelMesh, TEXTVIEW("Torso"), TestUtils::GetClothingPostProcessAnimBPSettings(TEXTVIEW("Torso"), ExportQuality)));
 
-				if (TorsoSkelMesh->GetPostProcessAnimBlueprint() == nullptr && TorsoComponent->GetAnimClass() == nullptr)
+				if (TorsoMeshEngineData.GetPostProcessAnimBlueprint() == nullptr && TorsoComponent->GetAnimClass() == nullptr)
 				{
 					// TODO: MH The Construction script only set the leader pose component in this condition. Figure out if this is really expected
 					TEST_VALID(GetTestName(TEXT("Torso Leader Pose Component is valid")), TorsoComponent->LeaderPoseComponent);
@@ -1992,11 +1997,12 @@ bool FValidateMetaHumanCommand::Update()
 			{
 				// Legs mesh is optional
 				TEST_EQUAL(GetTestName(TEXT("Legs Skeletal Mesh Num LODs")), LegsSkelMesh->GetLODNum(), TestUtils::GetNumLODsForQuality(ExportQuality, LegsComponent->GetName()));
-				TEST_NULL(GetTestName(TEXT("Legs Skeletal Mesh Default Animating Rig")), LegsSkelMesh->GetDefaultAnimatingRig().Get());
+				FSkeletalMeshEngineData& LegsMeshEngineData = LegsSkelMesh->GetPartial<FSkeletalMeshEngineData>();
+				TEST_NULL(GetTestName(TEXT("Legs Skeletal Mesh Default Animating Rig")), LegsMeshEngineData.GetDefaultAnimatingRig().Get());
 
 				TEST_TRUE(GetTestName(TEXT("Legs Post Process AnimBP")), TestClothingPostProcessAnimBP(LegsSkelMesh, TEXTVIEW("Legs"), TestUtils::GetClothingPostProcessAnimBPSettings(TEXTVIEW("Legs"), ExportQuality)));
 
-				if (LegsSkelMesh->GetPostProcessAnimBlueprint() == nullptr && LegsComponent->GetAnimClass() == nullptr)
+				if (LegsMeshEngineData.GetPostProcessAnimBlueprint() == nullptr && LegsComponent->GetAnimClass() == nullptr)
 				{
 					// TODO: MH The Construction script only set the leader pose component in this condition. Figure out if this is really expected
 					TEST_VALID(GetTestName(TEXT("Legs Leader Pose Component is valid")), LegsComponent->LeaderPoseComponent);
@@ -2045,11 +2051,12 @@ bool FValidateMetaHumanCommand::Update()
 			{
 				// Feet mesh is optional
 				TEST_EQUAL(GetTestName(TEXT("Feet Num LODs")), FeetSkelMesh->GetLODNum(), TestUtils::GetNumLODsForQuality(ExportQuality, FeetComponent->GetName()));
-				TEST_NULL(GetTestName(TEXT("Feet Skeletal Mesh Default Animating Rig")), FeetSkelMesh->GetDefaultAnimatingRig().Get());
+				FSkeletalMeshEngineData& FeetMeshEngineData = FeetSkelMesh->GetPartial<FSkeletalMeshEngineData>();
+				TEST_NULL(GetTestName(TEXT("Feet Skeletal Mesh Default Animating Rig")), FeetMeshEngineData.GetDefaultAnimatingRig().Get());
 
 				TEST_TRUE(GetTestName(TEXT("Feet Post Process AnimBP")), TestClothingPostProcessAnimBP(FeetSkelMesh, TEXTVIEW("Feet"), TestUtils::GetClothingPostProcessAnimBPSettings(TEXTVIEW("Feet"), ExportQuality)));
 
-				if (FeetSkelMesh->GetPostProcessAnimBlueprint() == nullptr && FeetComponent->GetAnimClass() == nullptr)
+				if (FeetMeshEngineData.GetPostProcessAnimBlueprint() == nullptr && FeetComponent->GetAnimClass() == nullptr)
 				{
 					// TODO: MH The Construction script only set the leader pose component in this condition. Figure out if this is really expected
 					TEST_VALID(GetTestName(TEXT("Feet Leader Pose Component is valid")), FeetComponent->LeaderPoseComponent);
@@ -2247,7 +2254,7 @@ bool FValidateMetaHumanCommand::Update()
 				// The Body Part Skeletal Meshes are optional, so only test assets if the mesh is set
 				if (USkeletalMesh* SkelMesh = SkelMeshComp->GetSkeletalMeshAsset())
 				{
-					if (TSubclassOf<UAnimInstance> PostProcessAnimBPClass = SkelMesh->GetPostProcessAnimBlueprint())
+					if (TSubclassOf<UAnimInstance> PostProcessAnimBPClass = SkelMesh->GetPartial<FSkeletalMeshEngineData>().GetPostProcessAnimBlueprint())
 					{
 						UAnimInstance* PostProcessAnimInstance = PostProcessAnimBPClass->GetDefaultObject<UAnimInstance>();
 						TEST_NOT_NULL(GetComponentPropertyTestName(PropertyName, TEXTVIEW("Post Process AnimBP")), PostProcessAnimInstance);

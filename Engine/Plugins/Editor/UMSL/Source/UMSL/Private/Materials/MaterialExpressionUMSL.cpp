@@ -16,6 +16,7 @@
 #include "Engine/UserDefinedEnum.h"
 #include "Engine/VolumeTexture.h"
 #include "MaterialCache/MaterialCacheAttribute.h"
+#include "MaterialCache/MaterialCacheCodeGen.h"
 #include "MaterialCache/MaterialCacheField.h"
 #include "MaterialCache/MaterialCacheVirtualTextureTag.h"
 #include "Materials/MaterialExpressionGraphData.h"
@@ -1666,14 +1667,14 @@ EMaterialValueType UMaterialExpressionUMSL::GetOutputValueType(int32 OutputIndex
 	return MCT_Unknown;
 }
 
-bool UMaterialExpressionUMSL::CanDeletePin(EEdGraphPinDirection PinDirection, int32 PinIndex) const
+bool UMaterialExpressionUMSL::CanDeletePin(bool bInputPin, int32 PinIndex) const
 {
-	return PinDirection == EEdGraphPinDirection::EGPD_Input ? Inputs.IsValidIndex(PinIndex) : NumOutputs > 1;
+	return bInputPin ? Inputs.IsValidIndex(PinIndex) : NumOutputs > 1;
 }
 
-void UMaterialExpressionUMSL::DeletePin(EEdGraphPinDirection PinDirection, int32 PinIndex)
+void UMaterialExpressionUMSL::DeletePin(bool bInputPin, int32 PinIndex)
 {
-	if (PinDirection == EEdGraphPinDirection::EGPD_Input)
+	if (bInputPin)
 	{
 		RemoveInput(PinIndex);
 	}

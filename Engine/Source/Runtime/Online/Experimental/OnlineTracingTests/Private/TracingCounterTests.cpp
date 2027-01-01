@@ -165,9 +165,9 @@ TEST_CASE("Counters - a sampled root counts started, recorded, sampled and kept,
 	CHECK(Totals.Get(ETracingCounter::Sampled) == 1);
 	CHECK(Totals.Get(ETracingCounter::Kept) == 1);
 	CheckOthersZero(Totals, { ETracingCounter::Started, ETracingCounter::Recorded, ETracingCounter::Sampled, ETracingCounter::Kept });
-	CHECK(Totals.GetHeldSlots() == 1);
+	CHECK(Totals.GetRecordedLessFreed() == 1);
 	Provider.Pump();
-	CHECK(Provider.Get().GetCounterTotals().GetHeldSlots() == 0);
+	CHECK(Provider.Get().GetCounterTotals().GetRecordedLessFreed() == 0);
 }
 
 TEST_CASE("Counters - a sampled start counts as kept, and so does its scope's drained kept count", "[OnlineTracing][Counters]")
@@ -383,7 +383,7 @@ TEST_CASE("Counters - the drain counts what it drains to sinks, frees with no si
 	Totals = Provider.Get().GetCounterTotals();
 	CHECK(Totals.Get(ETracingDrainCounter::ForkDiscarded) == 1);
 	CHECK(Totals.Get(ETracingCounter::Recorded) == 6);
-	CHECK(Totals.GetHeldSlots() == 0);
+	CHECK(Totals.GetRecordedLessFreed() == 0);
 }
 
 TEST_CASE("Counters - 65 threads claim the 64 blocks and one counts in the shared overflow block, and every start is summed", "[OnlineTracing][Counters][Threads]")
@@ -409,7 +409,7 @@ TEST_CASE("Counters - 65 threads claim the 64 blocks and one counts in the share
 	CHECK(Totals.NumOverflowThreads == 1);
 	// A thread that exits leaves its counts: draining them frees what each recorded.
 	Provider.Pump();
-	CHECK(Provider.Get().GetCounterTotals().GetHeldSlots() == 0);
+	CHECK(Provider.Get().GetCounterTotals().GetRecordedLessFreed() == 0);
 	CHECK(Provider.Get().GetCounterBytes() >= 65 * sizeof(uint64) * NumTracingCounters);
 }
 
@@ -477,7 +477,7 @@ TEST_CASE("Counters - the counter blocks are whole cache lines, and their bytes 
 	CHECK(RedactorBytes == NumKeyIds * NumTracingSinks * sizeof(uint32));
 	UE_ONLINE_TRACE_BENCHMARK_LOGFMT(Display, "sizes_at_default_caps", "StatsBytes=[{stats_bytes}], RedactorBytes=[{redactor_bytes}]", static_cast<uint64>(StatsBytes), static_cast<uint64>(RedactorBytes));
 	UE_ONLINE_TRACE_BENCHMARK_LOGFMT(Display, "sizes_at_default_caps", "CounterBytes=[{counter_bytes}], CounterBlockBytes=[{block_bytes}], Blocks=[{blocks}], FixedBytes=[{fixed_bytes}], SpanRecordBytes=[{record_bytes}], SpanContextBytes=[{context_bytes}], AttributeKeyBytes=[{key_bytes}]",
-		static_cast<uint64>(CounterBytes), static_cast<uint64>(sizeof(FTracingCounterBlock)), FTracingCounters::NumBlocks + 1, static_cast<uint64>(Provider.Get().GetFixedBytes()),
+		static_cast<uint64>(CounterBytes), static_cast<uint64>(sizeof(FTracingCounterBlock)), FTracingCounters::NumBlocks + 1, static_cast<uint64>(Provider.Get().GetCappedBytes()),
 		static_cast<uint64>(sizeof(FSpanRecord)), static_cast<uint64>(sizeof(FSpanContext)), static_cast<uint64>(sizeof(FAttributeKey)));
 }
 

@@ -178,7 +178,6 @@
 #include "Materials/MaterialExpressionNamedReroute.h"
 #include "Materials/MaterialExpressionReroute.h"
 #include "Materials/MaterialExpressionSubstrate.h"
-#include "Materials/MaterialExpressionSubstrateEngineTypes.h"
 #include "Materials/MaterialExpressionUtils.h"
 
 #include "MaterialStats.h"
@@ -5757,7 +5756,7 @@ bool FMaterialEditor::OnCanDeletePin(const FToolMenuContext& InMenuContext) cons
 			UMaterialGraphNode* MaterialGraphNode = Cast<UMaterialGraphNode>(TargetPin->GetOwningNode());
 			if (MaterialGraphNode && MaterialGraphNode->MaterialExpression)
 			{
-				return MaterialGraphNode->MaterialExpression->CanDeletePin(TargetPin->Direction, TargetPin->SourceIndex);
+				return MaterialGraphNode->MaterialExpression->CanDeletePin(TargetPin->Direction == EGPD_Input, TargetPin->SourceIndex);
 			}
 		}
 	}
@@ -5776,7 +5775,7 @@ void FMaterialEditor::OnDeletePin(const FToolMenuContext& InMenuContext) const
 			{
 				const FScopedTransaction Transaction(LOCTEXT("DeletePin", "Delete Pin"));
 				MaterialGraphNode->MaterialExpression->Modify();
-				MaterialGraphNode->MaterialExpression->DeletePin(TargetPin->Direction, TargetPin->SourceIndex);
+				MaterialGraphNode->MaterialExpression->DeletePin(TargetPin->Direction == EGPD_Input, TargetPin->SourceIndex);
 			}
 		}
 	}

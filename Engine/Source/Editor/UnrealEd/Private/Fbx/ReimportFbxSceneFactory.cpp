@@ -34,6 +34,7 @@
 #include "Components/DirectionalLightComponent.h"
 #include "Engine/AssetUserData.h"
 #include "FileHelpers.h"
+#include "SkeletalMeshEngineData.h"
 #include "StaticMeshEngineData.h"
 
 #include "Logging/TokenizedMessage.h"
@@ -94,9 +95,9 @@ UFbxSceneImportData *GetFbxSceneImportData(UObject *Obj)
 		{
 			//Reimport from one of the static mesh
 			USkeletalMesh* SkeletalMesh = Cast<USkeletalMesh>(Obj);
-			if (SkeletalMesh != nullptr && SkeletalMesh->GetAssetImportData() != nullptr)
+			if (SkeletalMesh != nullptr && SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetAssetImportData() != nullptr)
 			{
-				ImportData = Cast<UFbxAssetImportData>(SkeletalMesh->GetAssetImportData());
+				ImportData = Cast<UFbxAssetImportData>(SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetAssetImportData());
 			}
 		}
 		else if (Obj->IsA(UAnimSequence::StaticClass()))
@@ -1304,7 +1305,7 @@ EReimportResult::Type UReimportFbxSceneFactory::ReimportSkeletalMesh(void* VoidF
 	EReimportResult::Type ReimportResult = EReimportResult::Succeeded;
 	if (FbxImporter->ReimportSkeletalMesh(Mesh, SkeletalMeshImportData, MeshInfo->UniqueId, &OutSkeletalMeshArray))
 	{
-		Mesh->GetAssetImportData()->Update(FbxImportFileName);
+		Mesh->GetPartial<FSkeletalMeshEngineData>().GetAssetImportData()->Update(FbxImportFileName);
 
 		// Copy user data to newly created mesh
 		for (auto Kvp : UserDataCopy)
@@ -1335,10 +1336,10 @@ EReimportResult::Type UReimportFbxSceneFactory::ReimportSkeletalMesh(void* VoidF
 		//1. Store all anim sequence reference that was originally import, for every skeletal mesh
 		//2. On reimport match the existing one
 		//3. Reimport matching animation
-		if (GlobalImportSettings->bImportAnimations && ensure(Mesh->GetSkeleton()))
+		if (GlobalImportSettings->bImportAnimations && ensure(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()))
 		{
 			TArray<FbxNode*> FBXMeshNodeArray;
-			FbxNode* SkeletonRoot = FbxImporter->FindFBXMeshesByBone(Mesh->GetSkeleton()->GetReferenceSkeleton().GetBoneName(0), true, FBXMeshNodeArray);
+			FbxNode* SkeletonRoot = FbxImporter->FindFBXMeshesByBone(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()->GetReferenceSkeleton().GetBoneName(0), true, FBXMeshNodeArray);
 
 			FString AnimName = FbxImporter->MakeNameForMesh(FBXMeshNodeArray[0]->GetName(), FBXMeshNodeArray[0]).ToString();
 			AnimName = (GlobalImportSettings->AnimationName != "") ? GlobalImportSettings->AnimationName : AnimName + TEXT("_Anim");
@@ -1455,18 +1456,18 @@ EReimportResult::Type UReimportFbxSceneFactory::ReimportSkeletalMesh(void* VoidF
 								// Notify the asset registry
 								FAssetRegistryModule::AssetCreated(DestSeq);
 							}
-							DestSeq->SetSkeleton(Mesh->GetSkeleton());
+							DestSeq->SetSkeleton(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton());
 							// since to know full path, reimport will need to do same
 							UFbxAnimSequenceImportData* ImportData = UFbxAnimSequenceImportData::GetImportDataForAnimSequence(DestSeq, AnimSequenceImportData);
 							ImportData->Update(UFactory::CurrentFilename);
-							FbxImporter->ImportAnimation(Mesh->GetSkeleton(), DestSeq, CurrentFilename, SortedLinks, FBXMeshNodeArray, CurAnimStack, ResampleRate, AnimTimeSpan, false);
+							FbxImporter->ImportAnimation(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), DestSeq, CurrentFilename, SortedLinks, FBXMeshNodeArray, CurAnimStack, ResampleRate, AnimTimeSpan, false);
 						}
 						else
 						{
 							//Reimport in a existing sequence
 							if (FbxImporter->ValidateAnimStack(SortedLinks, FBXMeshNodeArray, CurAnimStack, ResampleRate, true, FbxImporter->ImportOptions->bSnapToClosestFrameBoundary, AnimTimeSpan))
 							{
-								FbxImporter->ImportAnimation(Mesh->GetSkeleton(), DestSeq, CurrentFilename, SortedLinks, FBXMeshNodeArray, CurAnimStack, ResampleRate, AnimTimeSpan, true);
+								FbxImporter->ImportAnimation(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), DestSeq, CurrentFilename, SortedLinks, FBXMeshNodeArray, CurAnimStack, ResampleRate, AnimTimeSpan, true);
 							}
 						}
 					}

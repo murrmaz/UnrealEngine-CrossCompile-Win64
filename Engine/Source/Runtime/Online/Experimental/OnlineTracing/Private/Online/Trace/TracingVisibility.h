@@ -30,7 +30,7 @@ void AppendTracingBootSettings(FStringBuilderBase& Out, const FTracingBootConfig
 void AppendTracingCounters(FStringBuilderBase& Out, const FTracingCounterTotals& Totals);
 
 /** Leaves out the warned causes and the cuts, which the shutdown line passes as fields of their own. */
-void AppendUnwarnedTracingCounters(FStringBuilderBase& Out, const FTracingCounterTotals& Totals);
+void AppendTracingCountersWithoutOwnFields(FStringBuilderBase& Out, const FTracingCounterTotals& Totals);
 
 /** A switch of the state the fingerprint hashes. */
 enum class ETracingSwitch : uint8

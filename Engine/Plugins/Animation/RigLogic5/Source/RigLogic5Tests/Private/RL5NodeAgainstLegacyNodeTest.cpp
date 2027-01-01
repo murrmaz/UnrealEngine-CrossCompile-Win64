@@ -47,6 +47,7 @@
 #include "ReferenceSkeleton.h"
 #include "RigLogic.h"
 #include "SharedRigRuntimeContext.h"
+#include "SkeletalMeshEngineData.h"
 #include "UObject/Package.h"
 #include "UObject/StrongObjectPtr.h"
 #include "UObject/UObjectGlobals.h"
@@ -458,7 +459,7 @@ namespace UE::DNA3Editor::LegacyNodeTests
 		FLegacyDrivers Drivers;
 		const TSharedPtr<IDNAReader> Reader = LegacyAsset->GetDNAReader();
 		const TSharedPtr<FSharedRigRuntimeContext> Context = LegacyAsset->GetRigRuntimeContext();
-		const TSharedPtr<FDNAIndexMapping> Mapping = LegacyAsset->GetDNAIndexMapping(Mesh.GetSkeleton(), &Mesh);
+		const TSharedPtr<FDNAIndexMapping> Mapping = LegacyAsset->GetDNAIndexMapping(Mesh.GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), &Mesh);
 		if (!Reader.IsValid() || !Context.IsValid() || !Mapping.IsValid() || Reader->GetLODCount() == 0)
 		{
 			return Drivers;
@@ -1416,7 +1417,7 @@ namespace UE::DNA3Editor::LegacyNodeTests
 		}
 
 		const TStrongObjectPtr<USkeletalMesh> Mesh(NewObject<USkeletalMesh>(GetTransientPackage(), NAME_None, RF_Transient));
-		Mesh->SetSkeleton(Skeleton.Get());
+		Mesh->GetPartial<FSkeletalMeshEngineData>().SetSkeleton(Skeleton.Get());
 		Mesh->SetRefSkeleton(Skeleton->GetReferenceSkeleton());
 		{
 			// Empty morph targets, kept: only their names matter to either node.

@@ -42,6 +42,7 @@
 #include "UObject/UnrealType.h"
 #include "ControlRigSequencerEditorLibrary.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "ReferenceSkeleton.h"
 #include "Rendering/SkeletalMeshRenderData.h"
 #include "ISequencer.h"
@@ -1588,7 +1589,7 @@ namespace UE::AnimGenOffline
 				return;
 			}
 			const FReferenceSkeleton& ReferenceSkeleton = TargetMesh->GetRefSkeleton();
-			USkeleton* CurrentSkeleton = TargetMesh->GetSkeleton();
+			USkeleton* CurrentSkeleton = TargetMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 			if (!bInitialized)
 			{
 				Hierarchy.Reset(CurrentHierarchy);

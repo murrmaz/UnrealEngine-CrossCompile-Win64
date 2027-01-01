@@ -9,6 +9,7 @@
 #include "Rendering/SkeletalMeshLODRenderData.h"
 #include "Rendering/SkeletalMeshModel.h"
 #include "Rendering/SkeletalMeshRenderData.h"
+#include "SkeletalMeshEngineData.h"
 #include "UObject/Package.h"
 
 FAttachSkeletonToMeshBoneDataflowNode::FAttachSkeletonToMeshBoneDataflowNode(const UE::Dataflow::FNodeParameters& InParam, FGuid InGuid)
@@ -119,7 +120,7 @@ void FAttachSkeletonToMeshBoneDataflowNode::Evaluate(UE::Dataflow::FContext& Con
 
 	FReferenceSkeleton NewRefSkel;
 	{
-		FReferenceSkeletonModifier Mod(NewRefSkel, OutMesh->GetSkeleton());
+		FReferenceSkeletonModifier Mod(NewRefSkel, OutMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton());
 
 		// Mesh bones keep their indices, so the sections' bone maps stay valid.
 		for (int32 i = 0; i < MeshBoneCount; ++i)

@@ -17,8 +17,10 @@
 #include "Misc/Paths.h"
 #include "RHIStrings.h"
 #include "RenderCooker/IShaderCookHost.h"
+#include "RenderCooker/ShaderLibraryCooker.h"
 #include "RenderCooker/ShaderLibraryCooking.h"
 #include "RenderCookerTestShaders.h"
+#include "ShaderCodeLibrary.h"
 #include "ShaderCompileJobManager.h"
 #include "Templates/UnrealTemplate.h"
 #include "TestHarness.h"
@@ -250,12 +252,17 @@ TEST_CASE("RenderCooker::ShaderCook::RestoresShaderCompilation", "[RenderCooker]
 	}
 }
 
+// Catches: a cancelled cook that leaves its shader library collection on, with a pointer into a cooker that is gone.
 TEST_CASE("RenderCooker::ShaderCook::CooksAfterACancelledCook", "[RenderCooker]")
 {
 	{
 		FTestCook Cancelled;
+		CHECK(FShaderLibraryCooker::IsShaderLibraryEnabled());
+		CHECK(FShaderCodeLibrary::IsEnabled());
 		Cancelled.Cooker.CancelCookByTheBook();
 		CHECK(!Cancelled.Cooker.IsCookByTheBookRunning());
+		CHECK(!FShaderLibraryCooker::IsShaderLibraryEnabled());
+		CHECK(!FShaderCodeLibrary::IsEnabled());
 	}
 	FTestCook Cook;
 	Cook.Finish();

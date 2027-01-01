@@ -8,6 +8,7 @@
 #include "ModularRig.h"
 #include "HelperUtil.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "Math/Axis.h"
 #include "Misc/ScopeLock.h"
 #include "Units/Execution/RigUnit_PrepareForExecution.h"
@@ -1538,7 +1539,7 @@ TArray<FRigElementKey> URigHierarchyController::ImportBones(
 		return TArray<FRigElementKey>();
 	}
 
-	USkeleton* MeshSkeleton = InSkeletalMesh->GetSkeleton();
+	USkeleton* MeshSkeleton = InSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	if (MeshSkeleton == nullptr)
 	{
 		// there is no skeleton to restrict the bone list against, so the mesh's own
@@ -1873,6 +1874,7 @@ TArray<FRigElementKey> URigHierarchyController::ImportSocketsFromSkeletalMesh(US
 		UE_RIGVM_RAISE_SCRIPT_ERROR_OR_ENSURE(TEXT("Cannot import sockets. InSkeletalMesh is invalid."));
 		return TArray<FRigElementKey>();
 	}
+	const FSkeletalMeshEngineData& EngineData = InSkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
 
 	const TGuardValue<bool> CycleCheckGuard(bSuspendParentCycleCheck, true);
 	
@@ -1880,9 +1882,9 @@ TArray<FRigElementKey> URigHierarchyController::ImportSocketsFromSkeletalMesh(US
 	
 	if(URigHierarchy* Hierarchy = GetHierarchy())
 	{
-		for(int32 SocketIndex = 0; SocketIndex < InSkeletalMesh->NumSockets(); SocketIndex++)
+		for(int32 SocketIndex = 0; SocketIndex < EngineData.NumSockets(); SocketIndex++)
 		{
-			if(const USkeletalMeshSocket* Socket = InSkeletalMesh->GetSocketByIndex(SocketIndex))
+			if(const USkeletalMeshSocket* Socket = EngineData.GetSocketByIndex(SocketIndex))
 			{
 				const FRigElementKey ParentKey(Hierarchy->GetSanitizedName(Socket->BoneName, true).GetFName(), ERigElementType::Bone);
 				if(Hierarchy->Contains(ParentKey))
@@ -1918,7 +1920,7 @@ TArray<FRigElementKey> URigHierarchyController::ImportSocketsFromSkeletalMesh(US
 			{
 				if(Hierarchy->HasTag(NullKey, TEXT("MeshSocket")))
 				{
-					if(InSkeletalMesh->FindSocket(NullKey.Name) == nullptr)
+					if(EngineData.FindSocket(NullKey.Name) == nullptr)
 					{
 						RemoveElement(NullKey, bSetupUndo, false);
 					}
@@ -2063,7 +2065,7 @@ USkeleton* URigHierarchyController::GetSkeletonFromAssetPath(const FString& InAs
 
 	if(USkeletalMesh* SkeletalMesh = Cast<USkeletalMesh>(AssetObject))
 	{
-		return SkeletalMesh->GetSkeleton();
+		return SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	}
 
 	if(USkeleton* Skeleton = Cast<USkeleton>(AssetObject))
@@ -2194,7 +2196,7 @@ TArray<FRigElementKey> URigHierarchyController::ImportCurvesFromSkeletalMesh(USk
 	}
 #endif
 
-	Keys.Append(ImportCurves(InSkeletalMesh->GetSkeleton(), InNameSpace, false, bSetupUndo, false));
+	Keys.Append(ImportCurves(InSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), InNameSpace, false, bSetupUndo, false));
 	Keys.Append(ImportCurves(InSkeletalMesh->GetAssetUserData<UAnimCurveMetaData>(), InNameSpace, bSetupUndo));
 	
 	if(bSelectCurves)

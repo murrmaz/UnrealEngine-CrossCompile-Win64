@@ -38,10 +38,14 @@
 #include "Misc/MessageDialog.h"
 #include "Modules/ModuleManager.h"
 #include "OverlappingCorners.h"
+#include "Rendering/MorphTargetBuild.h"
 #include "Rendering/SkeletalMeshLODImporterData.h"
 #include "Rendering/SkeletalMeshLODModel.h"
 #include "Rendering/SkeletalMeshModel.h"
 #include "SkeletalMeshAttributes.h"
+#include "SkeletalMeshBuildData.h"
+#include "SkeletalMeshEngineData.h"
+#include "SkinnedMeshComponentScopes.h"
 #include "Tasks/Task.h"
 #include "UObject/GarbageCollection.h"
 #include "UObject/UObjectIterator.h"
@@ -54,165 +58,6 @@ IMPLEMENT_MODULE(FDefaultModuleImpl, SkeletalMeshUtilitiesCommon)
 #define LOCTEXT_NAMESPACE "LODUtilities"
 
 DEFINE_LOG_CATEGORY_STATIC(LogLODUtilities, Log, All);
-
-/**
-* Process and update the vertex Influences using the predefined wedges
-*
-* @param VertexCount - The number of vertices in the corresponding mesh.
-* @param Influences - BoneWeights and Ids for the corresponding vertices.
-*/
-void FLODUtilities::ProcessImportMeshInfluences(const int32 VertexCount, TArray<SkeletalMeshImportData::FRawBoneInfluence>& Influences, const FString& MeshName)
-{
-
-	// Sort influences by vertex index.
-	struct FCompareVertexIndex
-	{
-		bool operator()(const SkeletalMeshImportData::FRawBoneInfluence& A, const SkeletalMeshImportData::FRawBoneInfluence& B) const
-		{
-			if (A.VertexIndex > B.VertexIndex) return false;
-			else if (A.VertexIndex < B.VertexIndex) return true;
-			else if (A.Weight < B.Weight) return false;
-			else if (A.Weight > B.Weight) return true;
-			else if (A.BoneIndex > B.BoneIndex) return false;
-			else if (A.BoneIndex < B.BoneIndex) return true;
-			else									  return  false;
-		}
-	};
-	Influences.Sort(FCompareVertexIndex());
-
-	TArray <SkeletalMeshImportData::FRawBoneInfluence> NewInfluences;
-	int32	LastNewInfluenceIndex = 0;
-	int32	LastVertexIndex = INDEX_NONE;
-	int32	InfluenceCount = 0;
-
-	float TotalWeight = 0.f;
-
-	int MaxVertexInfluence = 0;
-	float MaxIgnoredWeight = 0.0f;
-
-	//We have to normalize the data before filtering influences
-	//Because influence filtering is base on the normalize value.
-	//Some DCC like Daz studio don't have normalized weight
-	for (int32 i = 0; i < Influences.Num(); i++)
-	{
-		// if less than min weight, or it's more than 8, then we clear it to use weight
-		InfluenceCount++;
-		TotalWeight += Influences[i].Weight;
-		// we have all influence for the same vertex, normalize it now
-		if (i + 1 >= Influences.Num() || Influences[i].VertexIndex != Influences[i + 1].VertexIndex)
-		{
-			// Normalize the last set of influences.
-			if (InfluenceCount && (TotalWeight != 1.0f))
-			{
-				float OneOverTotalWeight = 1.f / TotalWeight;
-				for (int r = 0; r < InfluenceCount; r++)
-				{
-					Influences[i - r].Weight *= OneOverTotalWeight;
-				}
-			}
-
-			if (MaxVertexInfluence < InfluenceCount)
-			{
-				MaxVertexInfluence = InfluenceCount;
-			}
-
-			// clear to count next one
-			InfluenceCount = 0;
-			TotalWeight = 0.f;
-		}
-
-		if (InfluenceCount > MAX_TOTAL_INFLUENCES &&  Influences[i].Weight > MaxIgnoredWeight)
-		{
-			MaxIgnoredWeight = Influences[i].Weight;
-		}
-	}
-
-	// warn about too many influences
-	if (MaxVertexInfluence > MAX_TOTAL_INFLUENCES)
-	{
-		UE_LOGF(LogLODUtilities, Display, "Skeletal mesh (%ls) influence count of %d exceeds max count of %d. Influence truncation will occur. Maximum Ignored Weight %f", *MeshName, MaxVertexInfluence, MAX_TOTAL_INFLUENCES, MaxIgnoredWeight);
-	}
-
-	for (int32 i = 0; i < Influences.Num(); i++)
-	{
-		// we found next verts, normalize it now
-		if (LastVertexIndex != Influences[i].VertexIndex)
-		{
-			// Normalize the last set of influences.
-			if (InfluenceCount && (TotalWeight != 1.0f))
-			{
-				float OneOverTotalWeight = 1.f / TotalWeight;
-				for (int r = 0; r < InfluenceCount; r++)
-				{
-					NewInfluences[LastNewInfluenceIndex - r].Weight *= OneOverTotalWeight;
-				}
-			}
-
-			// now we insert missing verts
-			if (LastVertexIndex != INDEX_NONE)
-			{
-				int32 CurrentVertexIndex = Influences[i].VertexIndex;
-				for (int32 j = LastVertexIndex + 1; j < CurrentVertexIndex; j++)
-				{
-					// Add a 0-bone weight if none other present (known to happen with certain MAX skeletal setups).
-					LastNewInfluenceIndex = NewInfluences.AddUninitialized();
-					NewInfluences[LastNewInfluenceIndex].VertexIndex = j;
-					NewInfluences[LastNewInfluenceIndex].BoneIndex = 0;
-					NewInfluences[LastNewInfluenceIndex].Weight = 1.f;
-				}
-			}
-
-			// clear to count next one
-			InfluenceCount = 0;
-			TotalWeight = 0.f;
-			LastVertexIndex = Influences[i].VertexIndex;
-		}
-
-		// if less than min weight, or it's more than 8, then we clear it to use weight
-		if (Influences[i].Weight >= UE::AnimationCore::BoneWeightThreshold &&
-			InfluenceCount < MAX_TOTAL_INFLUENCES)
-		{
-			LastNewInfluenceIndex = NewInfluences.Add(Influences[i]);
-			InfluenceCount++;
-			TotalWeight += Influences[i].Weight;
-		}
-	}
-
-	Influences = NewInfluences;
-
-	// Ensure that each vertex has at least one influence as e.g. CreateSkinningStream relies on it.
-	// The below code relies on influences being sorted by vertex index.
-	if (Influences.Num() == 0)
-	{
-		// warn about no influences
-		UE_LOGF(LogLODUtilities, Display, "Warning skeletal mesh (%ls) has no vertex influences", *MeshName);
-		// add one for each wedge entry
-		Influences.AddUninitialized(VertexCount);
-		for (int32 VertexIdx = 0; VertexIdx < VertexCount; VertexIdx++)
-		{
-			Influences[VertexIdx].VertexIndex = VertexIdx;
-			Influences[VertexIdx].BoneIndex = 0;
-			Influences[VertexIdx].Weight = 1.0f;
-		}
-		for (int32 i = 0; i < Influences.Num(); i++)
-		{
-			int32 CurrentVertexIndex = Influences[i].VertexIndex;
-
-			if (LastVertexIndex != CurrentVertexIndex)
-			{
-				for (int32 j = LastVertexIndex + 1; j < CurrentVertexIndex; j++)
-				{
-					// Add a 0-bone weight if none other present (known to happen with certain MAX skeletal setups).
-					Influences.InsertUninitialized(i, 1);
-					Influences[i].VertexIndex = j;
-					Influences[i].BoneIndex = 0;
-					Influences[i].Weight = 1.f;
-				}
-				LastVertexIndex = CurrentVertexIndex;
-			}
-		}
-	}
-}
 
 
 bool FLODUtilities::RegenerateLOD(USkeletalMesh* SkeletalMesh, const ITargetPlatform* TargetPlatform, int32 NewLODCount /*= 0*/, bool bRegenerateEvenIfImported /*= false*/, bool bGenerateBaseLOD /*= false*/)
@@ -414,7 +259,7 @@ void FLODUtilities::RemoveLOD(FSkeletalMeshUpdateContext& UpdateContext, int32 D
 
 		SkelMeshModel->LODModels.RemoveAt(DesiredLOD);
 		SkeletalMesh->RemoveSourceModel(DesiredLOD);
-		SkeletalMesh->RebuildMorphTargetNamesFromLODModels();
+		SkeletalMesh->GetPartial<FSkeletalMeshBuildData>().RebuildMorphTargetNamesFromLODModels();
 		RefreshLODChange(SkeletalMesh);
 
 		// Adjust the force LOD to point on the same one, if we are forcing a LOD greater then the one we delete, we want to continue pointing on it
@@ -728,7 +573,7 @@ bool FLODUtilities::SetCustomLOD(USkeletalMesh* DestinationSkeletalMesh, USkelet
 	// If this LOD is not the base LOD, we check all bones we have sockets on are present in it.
 	if (LodIndex > 0)
 	{
-		const TArray<USkeletalMeshSocket*>& Sockets = DestinationSkeletalMesh->GetMeshOnlySocketList();
+		const TArray<USkeletalMeshSocket*>& Sockets = DestinationSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetMeshOnlySocketList();
 
 		for (int32 i = 0; i < Sockets.Num(); i++)
 		{
@@ -1454,7 +1299,7 @@ void CreateLODMorphTarget(
 			}
 		}
 
-		TargetMorphModel.PopulateDeltas(NewMorphTargetDeltas, TargetLODModel.Sections, false, true);
+		UE::MorphTargetBuild::PopulateDeltas(TargetMorphModel, NewMorphTargetDeltas, TargetLODModel.Sections, false, true);
 		if (!TargetMorphModel.Vertices.IsEmpty() || !TargetMorphModel.SourceFilename.IsEmpty())
 		{
 			TargetLODModel.MorphTargets.Add(MorphName, MoveTemp(TargetMorphModel));
@@ -1469,7 +1314,7 @@ void CreateLODMorphTarget(
 
 	if (bModifiedMorphData)
 	{
-		SkeletalMesh->RebuildMorphTargetNamesFromLODModels(SkeletalMesh->IsCompiling());
+		SkeletalMesh->GetPartial<FSkeletalMeshBuildData>().RebuildMorphTargetNamesFromLODModels(SkeletalMesh->IsCompiling());
 		if (IsInGameThread() && !SkeletalMesh->IsCompiling())
 		{
 			SkeletalMesh->InitMorphTargetsAndRebuildRenderData();
@@ -1489,7 +1334,7 @@ void FLODUtilities::ClearGeneratedMorphTarget(USkeletalMesh* SkeletalMesh, int32
 
 	FSkeletalMeshLODModel& TargetLODModel = SkeletalMeshResource->LODModels[TargetLOD];
 	TargetLODModel.MorphTargets.Empty();
-	SkeletalMesh->RebuildMorphTargetNamesFromLODModels(SkeletalMesh->IsCompiling());
+	SkeletalMesh->GetPartial<FSkeletalMeshBuildData>().RebuildMorphTargetNamesFromLODModels(SkeletalMesh->IsCompiling());
 }
 
 void FLODUtilities::ApplyMorphTargetsToLOD(USkeletalMesh* SkeletalMesh, int32 SourceLOD, int32 DestinationLOD, const FInlineReductionDataParameter& InlineReductionDataParameter)
@@ -1673,7 +1518,8 @@ void FLODUtilities::SimplifySkeletalMeshLOD(
 	const ITargetPlatform* TargetPlatform,
 	bool bRestoreClothing, 
 	TArray<FMorphTargetUpdateRequest>& OutMorphRequests,
-	std::atomic<bool>* OutNeedsPackageDirtied
+	std::atomic<bool>* OutNeedsPackageDirtied,
+	const TFunction<void(FSkeletalMeshLODModel*)>& OnLODModelReplaced
 	)
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(FLODUtilities::SimplifySkeletalMeshLOD);
@@ -1773,13 +1619,13 @@ void FLODUtilities::SimplifySkeletalMeshLOD(
 
 			if (DesiredLOD == 0)
 			{
-				const UAssetImportData* AssetImportData = SkeletalMesh->GetAssetImportData();
+				const UAssetImportData* AssetImportData = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetAssetImportData();
 				SkeletalMesh->GetLODInfo(DesiredLOD)->SourceImportFilename = AssetImportData ? AssetImportData->GetFirstFilename() : FString();
 			}
 		}
 	}
 
-	if (MeshReduction->ReduceSkeletalMesh(SkeletalMesh, DesiredLOD, TargetPlatform))
+	if (MeshReduction->ReduceSkeletalMesh(SkeletalMesh, DesiredLOD, TargetPlatform, OnLODModelReplaced))
 	{
 		check(SkeletalMesh->GetLODNum() >= 1);
 
@@ -2331,7 +2177,7 @@ bool FLODUtilities::UpdateAlternateSkinWeights(
 	//Sort and normalize weights for alternate influences
 	TArray<SkeletalMeshImportData::FRawBoneInfluence> AlternateInfluences{ImportDataSrc.Influences};
 	
-	ProcessImportMeshInfluences(ImportDataDest.Wedges.Num(), AlternateInfluences, SkeletalMeshDest->GetPathName());
+	SkeletalMeshImportData::ProcessImportMeshInfluences(ImportDataDest.Wedges.Num(), AlternateInfluences, SkeletalMeshDest->GetPathName());
 
 	//Store the remapped influence into the profile, the function SkeletalMeshTools::ChunkSkinnedVertices will use all profiles including this one to chunk the sections
 	FImportedSkinWeightProfileData& ImportedProfileData = LODModelDest.SkinWeightProfiles.Add(ProfileNameDest);
@@ -2756,7 +2602,7 @@ static void GatherUnmappedClothingBindings(const USkeletalMesh* SkeletalMesh, TA
 			continue;
 		}
 
-		if (UClothingAssetBase* const ClothingAsset = SkeletalMesh->GetClothingAsset(Section.ClothingData.AssetGuid))
+		if (UClothingAssetBase* const ClothingAsset = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetClothingAsset(Section.ClothingData.AssetGuid))
 		{
 			ClothingAssetUtils::FClothingAssetMeshBinding& ClothingBinding = ClothingBindings.AddDefaulted_GetRef();
 			ClothingBinding.Asset = ClothingAsset;
@@ -2812,11 +2658,11 @@ void FLODUtilities::RegenerateDependentLODs(USkeletalMesh* SkeletalMesh, int32 L
 		for (const auto& Kvp : Dependencies)
 		{
 			int32 MaxDependentLODIndex = 0;
-			//Use a TQueue which is thread safe, this Queue will be fill by some delegate call from other threads
-			TQueue<FSkeletalMeshLODModel*> LODModelReplaceByReduction;
+			//The reductions below add to this queue from several threads at once, so it needs to allow more than one producer
+			TQueue<FSkeletalMeshLODModel*, EQueueMode::Mpsc> LODModelReplaceByReduction;
 
 			const TArray<int32>& DependentLODs = Kvp.Value;
-			//Clothing do not play well with multithread, backup it here. Also bind the LODModel delete delegates
+			//Clothing do not play well with multithread, backup it here
 			TMap<int32, TArray<ClothingAssetUtils::FClothingAssetMeshBinding>> PerLODClothingBindings;
 			for (int32 DependentLODIndex : DependentLODs)
 			{
@@ -2824,15 +2670,12 @@ void FLODUtilities::RegenerateDependentLODs(USkeletalMesh* SkeletalMesh, int32 L
 				TArray<ClothingAssetUtils::FClothingAssetMeshBinding>& ClothingBindings = PerLODClothingBindings.FindOrAdd(DependentLODIndex);
 				constexpr bool bBackupUnmappedBindings = true;  // Repair the partially bound sections during the regeneration
 				FLODUtilities::UnbindClothingAndBackup(SkeletalMesh, ClothingBindings, DependentLODIndex, bBackupUnmappedBindings);
-
-				const FSkeletalMeshLODInfo* LODInfo = SkeletalMesh->GetLODInfo(DependentLODIndex);
-				check(LODInfo);
-				
-				LODInfo->ReductionSettings.OnDeleteLODModelDelegate.BindLambda([&LODModelReplaceByReduction](FSkeletalMeshLODModel* ReplacedLODModel)
-				{
-					LODModelReplaceByReduction.Enqueue(ReplacedLODModel);
-				});
 			}
+
+			const TFunction<void(FSkeletalMeshLODModel*)> OnLODModelReplaced = [&LODModelReplaceByReduction](FSkeletalMeshLODModel* ReplacedLODModel)
+			{
+				LODModelReplaceByReduction.Enqueue(ReplacedLODModel);
+			};
 
 			//Reduce all dependent LODs
 			std::atomic<bool> bNeedsPackageDirtied{false};
@@ -2857,14 +2700,14 @@ void FLODUtilities::RegenerateDependentLODs(USkeletalMesh* SkeletalMesh, int32 L
 			const bool bHasAccessToLockedProperties = !FSkinnedAssetAsyncBuildScope::ShouldWaitOnLockedProperties(SkeletalMesh);
 			TArray<FSimplifyThreadContext> SimplifyThreadContexts;
 			ParallelForWithTaskContext(SimplifyThreadContexts, DependentLODs.Num(),
-				[&DependentLODs, &SkeletalMesh, &bNeedsPackageDirtied, bHasAccessToLockedProperties, &TargetPlatform](FSimplifyThreadContext& Context, int32 IterationIndex)
+				[&DependentLODs, &SkeletalMesh, &bNeedsPackageDirtied, bHasAccessToLockedProperties, &TargetPlatform, &OnLODModelReplaced](FSimplifyThreadContext& Context, int32 IterationIndex)
 			{
 				TUniquePtr<FSkinnedAssetAsyncBuildScope> AsyncBuildScope(bHasAccessToLockedProperties ? MakeUnique<FSkinnedAssetAsyncBuildScope>(SkeletalMesh) : nullptr);
 
 				check(DependentLODs.IsValidIndex(IterationIndex));
 				int32 DependentLODIndex = DependentLODs[IterationIndex];
 				check(SkeletalMesh->GetLODInfo(DependentLODIndex)); //We cannot add a LOD when reducing with multi thread, so check we already have one
-				FLODUtilities::SimplifySkeletalMeshLOD(SkeletalMesh, DependentLODIndex, TargetPlatform, false, Context.MorphTargetUpdateRequests, &bNeedsPackageDirtied);
+				FLODUtilities::SimplifySkeletalMeshLOD(SkeletalMesh, DependentLODIndex, TargetPlatform, false, Context.MorphTargetUpdateRequests, &bNeedsPackageDirtied, OnLODModelReplaced);
 			});
 
 			// Perform the morph target updates that we cannot do in a separate thread.
@@ -2881,15 +2724,11 @@ void FLODUtilities::RegenerateDependentLODs(USkeletalMesh* SkeletalMesh, int32 L
 				SkeletalMesh->MarkPackageDirty();
 			}
 
-			//Restore the clothings and unbind the delegates
+			//Restore the clothings
 			for (int32 DependentLODIndex : DependentLODs)
 			{
 				TArray<ClothingAssetUtils::FClothingAssetMeshBinding>& ClothingBindings = PerLODClothingBindings.FindChecked(DependentLODIndex);
 				FLODUtilities::RestoreClothingFromBackup(SkeletalMesh, ClothingBindings);
-
-				FSkeletalMeshLODInfo* LODInfo = SkeletalMesh->GetLODInfo(DependentLODIndex);
-				check(LODInfo);
-				LODInfo->ReductionSettings.OnDeleteLODModelDelegate.Unbind();
 			}
 
 			while (!LODModelReplaceByReduction.IsEmpty())
@@ -3691,7 +3530,7 @@ static void BuildMorphTargetsInternal(
 		constexpr bool bGeneratedByReduction = false;
 
 		FMorphTargetLODModel BuiltModel;
-		BuiltModel.PopulateDeltas(*Results[Index], BaseLODModel.Sections, bCompareNormals, bGeneratedByReduction, Thresholds.MorphThresholdPosition);
+		UE::MorphTargetBuild::PopulateDeltas(BuiltModel, *Results[Index], BaseLODModel.Sections, bCompareNormals, bGeneratedByReduction, Thresholds.MorphThresholdPosition);
 
 		delete Results[Index];
 		Results[Index] = nullptr;
@@ -3724,7 +3563,7 @@ static void BuildMorphTargetsInternal(
 	if (bModifiedMorphData)
 	{
 		// Keep existing morph names registered on other LODs or source models during per-LOD import/build.
-		BaseSkelMesh->RebuildMorphTargetNamesFromLODModels(true);
+		BaseSkelMesh->GetPartial<FSkeletalMeshBuildData>().RebuildMorphTargetNamesFromLODModels(true);
 		if (IsInGameThread() && !BaseSkelMesh->IsCompiling())
 		{
 			BaseSkelMesh->InitMorphTargetsAndRebuildRenderData();
@@ -3940,7 +3779,7 @@ bool FLODUtilities::RestoreCustomImportedMorphTargetData(USkeletalMesh* Skeletal
 					}
 				}
 
-				SkeletalMesh->RebuildMorphTargetNamesFromLODModels();
+				SkeletalMesh->GetPartial<FSkeletalMeshBuildData>().RebuildMorphTargetNamesFromLODModels();
 			}
 			if (FSkeletalMeshLODInfo* LodInfo = SkeletalMesh->GetLODInfo(LodIndex))
 			{

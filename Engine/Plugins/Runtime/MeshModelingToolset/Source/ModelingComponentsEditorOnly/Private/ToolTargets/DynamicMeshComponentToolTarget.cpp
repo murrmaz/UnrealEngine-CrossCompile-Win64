@@ -3,6 +3,7 @@
 
 #include "ToolTargets/DynamicMeshComponentToolTarget.h"
 
+#include "Animation/ReferenceSkeletonModifier.h"
 #include "Components/DynamicMeshComponent.h"
 #include "DynamicMeshToMeshDescription.h"
 #include "MeshDescriptionToDynamicMesh.h"

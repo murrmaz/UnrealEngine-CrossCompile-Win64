@@ -1036,7 +1036,7 @@ namespace UE::MetaHuman::CrowdBodyMerge
 		BodyMeshAttributes.Register();
 
 		FSkeletalMeshBuildSettings DefaultBuildSettings;
-		if (!FilteredData.GetMeshDescription(nullptr, &DefaultBuildSettings, BodyGeometryMD))
+		if (!FilteredData.GetMeshDescription(nullptr, {}, &DefaultBuildSettings, BodyGeometryMD))
 		{
 			return;
 		}

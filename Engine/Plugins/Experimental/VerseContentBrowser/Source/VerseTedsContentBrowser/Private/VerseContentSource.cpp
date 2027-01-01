@@ -7,6 +7,7 @@
 #include "VerseContextMenu.h"
 #include "VerseExtraItems.h"
 #include "VerseFilterMenu.h"
+#include "VerseItemActions.h"
 #include "VerseNewFileMenu.h"
 #include "VersePathKinds.h"
 #include "VerseReadOnlyDomains.h"
@@ -475,7 +476,7 @@ namespace VerseContentBrowser::Private
 	UClass* FindRowClass(const UE::Editor::DataStorage::ICoreProvider& Storage, UE::Editor::DataStorage::RowHandle Row)
 	{
 		using namespace UE::Editor::DataStorage;
-		if (GetVersePathKind(Storage, Row).GetValueOr(EVersePathKind::Undetermined) != EVersePathKind::Class)
+		if (GetVersePathKind(Storage, Row).GetValueOr(UE::Editor::DataStorage::EVersePathKind::Undetermined) != UE::Editor::DataStorage::EVersePathKind::Class)
 		{
 			return nullptr;
 		}
@@ -809,11 +810,11 @@ TOptional<UE::Editor::DataStorage::Queries::FConditions> FVerseContentSource::Ma
 	{
 	case VerseContentBrowser::Syntax::EShownKind::Module:
 		// A virtual module shows as a module of the Verse path of its assets
-		return MatchVersePathKind(EVersePathKind::Module) || Queries::TColumn<FVerseVirtualModuleTag>();
+		return MatchVersePathKind(UE::Editor::DataStorage::EVersePathKind::Module) || Queries::TColumn<FVerseVirtualModuleTag>();
 	case VerseContentBrowser::Syntax::EShownKind::Class:
-		return MatchVersePathKind(EVersePathKind::Class);
+		return MatchVersePathKind(UE::Editor::DataStorage::EVersePathKind::Class);
 	case VerseContentBrowser::Syntax::EShownKind::Interface:
-		return MatchVersePathKind(EVersePathKind::Interface);
+		return MatchVersePathKind(UE::Editor::DataStorage::EVersePathKind::Interface);
 	default:
 		// The Var flag of a field is a private column of the registry, so MakeQueryTest tests the constant and the variable
 		return {};
@@ -899,7 +900,7 @@ TFunction<bool(UE::Editor::DataStorage::RowHandle Row)> FVerseContentSource::Mak
 			{
 				TypeRow = KnownTypeRow;
 			}
-			else if (GetVersePathKind(*Storage, Row).GetValueOr(EVersePathKind::Undetermined) == EVersePathKind::Field)
+			else if (GetVersePathKind(*Storage, Row).GetValueOr(UE::Editor::DataStorage::EVersePathKind::Undetermined) == UE::Editor::DataStorage::EVersePathKind::Field)
 			{
 				// The fields of the assets of one class share its type, which the walk to the type finds through a mapped path, so each
 				// type info row is walked once. The field keeps no entry in TypeRows: its value can change to another class. The type is
@@ -1001,8 +1002,8 @@ namespace VerseContentBrowser::Private
 	{
 		using namespace UE::Editor::DataStorage;
 
-		const EVersePathKind Kind = GetVersePathKind(Storage, Row).GetValueOr(EVersePathKind::Undetermined);
-		return Kind == EVersePathKind::Domain || Kind == EVersePathKind::Module;
+		const UE::Editor::DataStorage::EVersePathKind Kind = GetVersePathKind(Storage, Row).GetValueOr(UE::Editor::DataStorage::EVersePathKind::Undetermined);
+		return Kind == UE::Editor::DataStorage::EVersePathKind::Domain || Kind == UE::Editor::DataStorage::EVersePathKind::Module;
 	}
 
 	/** Returns the Verse path of each of the given rows which a collection can hold. Sets OutError when none of the rows has one */
@@ -1072,7 +1073,7 @@ TArray<FVerseContentSource::FVerseAssetType> FVerseContentSource::FindVerseAsset
 		}
 		FRowType& RowType = RowTypes[Index];
 		RowType.AssetClassPath = AssetDataColumn->AssetData.AssetClassPath;
-		if (GetVersePathKind(*Storage, Row).GetValueOr(EVersePathKind::Undetermined) == EVersePathKind::Field)
+		if (GetVersePathKind(*Storage, Row).GetValueOr(UE::Editor::DataStorage::EVersePathKind::Undetermined) == UE::Editor::DataStorage::EVersePathKind::Field)
 		{
 			RowType.TypeInfoRow = VerseContentBrowser::FindFieldValueTypeInfoRow(*Storage, Row);
 		}
@@ -1184,6 +1185,76 @@ bool FVerseContentSource::FillItemContextMenu(FMenuBuilder& MenuBuilder, TConstA
 	UE::Editor::DataStorage::ICoreProvider* CurrentStorage =
 		UE::Editor::DataStorage::GetMutableDataStorageFeature<UE::Editor::DataStorage::ICoreProvider>(UE::Editor::DataStorage::StorageFeatureName);
 	return CurrentStorage && VerseContentBrowser::FillContextMenu(MenuBuilder, *CurrentStorage, SelectedRows);
+}
+
+VerseContentBrowser::FVerseEditRun FVerseContentSource::MakeEdit(const VerseContentBrowser::FVerseEdit& Edit, FText* OutError) const
+{
+	// Looked up again, as the data storage can shut down before the content source
+	const UE::Editor::DataStorage::ICoreProvider* CurrentStorage =
+		UE::Editor::DataStorage::GetDataStorageFeature<UE::Editor::DataStorage::ICoreProvider>(UE::Editor::DataStorage::StorageFeatureName);
+	if (!CurrentStorage)
+	{
+		if (OutError)
+		{
+			*OutError = FText::Format(LOCTEXT("NoDataStorage", "Cannot {0} items while the editor shuts down."), VerseContentBrowser::GetVerseEditVerb(Edit.Kind));
+		}
+		return VerseContentBrowser::FVerseEditRun();
+	}
+	return VerseContentBrowser::MakeVerseItemEdit(*CurrentStorage, Edit, OutError);
+}
+
+TSharedRef<UE::Editor::ContentBrowser::FItemEditResult> FVerseContentSource::RunEdit(const VerseContentBrowser::FVerseEdit& Edit) const
+{
+	const TSharedRef<UE::Editor::ContentBrowser::FItemEditResult> Result = MakeShared<UE::Editor::ContentBrowser::FItemEditResult>();
+	FText Reason;
+	if (const VerseContentBrowser::FVerseEditRun Run = MakeEdit(Edit, &Reason))
+	{
+		Run(Result);
+	}
+	else
+	{
+		Result->SetFailed(MoveTemp(Reason));
+	}
+	return Result;
+}
+
+bool FVerseContentSource::CanRenameItem(UE::Editor::DataStorage::RowHandle InRow, const FString* InNewName, FText* OutError) const
+{
+	// The inline rename checks each new name as the user types it, after a check of the item with no name. The checks of the item read the
+	// .verse files and the declarations on disk, so a name check reads only the folders of the item and of the new name, and RenameItem
+	// checks the item again
+	if (!InNewName)
+	{
+		return static_cast<bool>(MakeEdit({ .Kind = VerseContentBrowser::EVerseEditKind::Rename, .Rows = MakeArrayView(&InRow, 1) }, OutError));
+	}
+	const UE::Editor::DataStorage::ICoreProvider* CurrentStorage =
+		UE::Editor::DataStorage::GetDataStorageFeature<UE::Editor::DataStorage::ICoreProvider>(UE::Editor::DataStorage::StorageFeatureName);
+	TOptional<FText> Error = CurrentStorage ? VerseContentBrowser::FindRenameNameError(*CurrentStorage, InRow, *InNewName)
+		: TOptional<FText>(FText::Format(LOCTEXT("NoDataStorage", "Cannot {0} items while the editor shuts down."), VerseContentBrowser::GetVerseEditVerb(VerseContentBrowser::EVerseEditKind::Rename)));
+	if (Error.IsSet() && OutError)
+	{
+		*OutError = MoveTemp(*Error);
+	}
+	return !Error.IsSet();
+}
+
+TSharedRef<UE::Editor::ContentBrowser::FItemEditResult> FVerseContentSource::RenameItem(UE::Editor::DataStorage::RowHandle InRow, const FString& InNewName) const
+{
+	return RunEdit({ .Kind = VerseContentBrowser::EVerseEditKind::Rename, .Rows = MakeArrayView(&InRow, 1), .NewName = InNewName });
+}
+
+bool FVerseContentSource::CanDeleteItem(UE::Editor::DataStorage::RowHandle InRow, FText* OutError) const
+{
+	// The full check of the delete gives the reason of a refused row, as the view deletes the rows which pass and shows the reason of each
+	// other row, as the old Content Browser does. The checks keep their reads for the frame, such as the sources, the unsaved edits, the
+	// links above the packages and the declaration files, so the rows of one view read them once. The check of a module folder reads the
+	// .verse files below it once, as each file can hold an unsaved edit which stops the delete
+	return static_cast<bool>(MakeEdit({ .Kind = VerseContentBrowser::EVerseEditKind::Delete, .Rows = MakeArrayView(&InRow, 1) }, OutError));
+}
+
+TSharedRef<UE::Editor::ContentBrowser::FItemEditResult> FVerseContentSource::BulkDeleteItems(TConstArrayView<UE::Editor::DataStorage::RowHandle> InRows) const
+{
+	return RunEdit({ .Kind = VerseContentBrowser::EVerseEditKind::Delete, .Rows = InRows });
 }
 
 FName FVerseContentSource::GetAddNewMenuName() const

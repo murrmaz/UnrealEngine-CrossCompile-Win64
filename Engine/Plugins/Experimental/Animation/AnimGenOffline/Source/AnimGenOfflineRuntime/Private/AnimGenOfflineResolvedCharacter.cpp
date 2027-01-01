@@ -12,6 +12,7 @@
 #include "Animation/Skeleton.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "GameFramework/Actor.h"
 #include "Misc/SecureHash.h"
 #include "Misc/StringBuilder.h"
@@ -171,7 +172,7 @@ namespace UE::AnimGenOffline
 			return false;
 		}
 		USkeletalMesh* MeshAsset = Component->GetSkeletalMeshAsset();
-		USkeleton* SkeletonAsset = MeshAsset ? MeshAsset->GetSkeleton() : nullptr;
+		USkeleton* SkeletonAsset = MeshAsset ? MeshAsset->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr;
 		if (!MeshAsset || !SkeletonAsset || MeshAsset->GetRefSkeleton().GetNum() == 0)
 		{
 			OutError = LOCTEXT("MissingMesh", "Main Mesh needs a skeletal mesh with a skeleton after editor construction has completed.");

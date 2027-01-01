@@ -4,6 +4,7 @@
 #include "NaniteAssemblySkeletalMeshBuilder.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Animation/Skeleton.h"
+#include "SkeletalMeshEngineData.h"
 
 static bool ValidateValidMeshAndSkeleton(const TCHAR* Label, const USkeletalMesh* Mesh)
 {
@@ -14,7 +15,7 @@ static bool ValidateValidMeshAndSkeleton(const TCHAR* Label, const USkeletalMesh
 			Label);
 		return false;
 	}
-	else if (Mesh->GetSkeleton() == nullptr)
+	else if (Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() == nullptr)
 	{
 		UE_LOGF(LogNaniteAssemblyBuilder, Error,
 			"[%ls] Target Skeletal Mesh has no valid skeleton: %ls",
@@ -188,7 +189,7 @@ bool UNaniteAssemblySkeletalMeshBuilder::CreateBindingBySocketName(
 
 	FTransform SocketTransform;
 	int32 BoneIndex, SocketIndex;
-	if (TargetMesh->FindSocketInfo(SocketName, SocketTransform, BoneIndex, SocketIndex))
+	if (TargetMesh->GetPartial<FSkeletalMeshEngineData>().FindSocketInfo(SocketName, SocketTransform, BoneIndex, SocketIndex))
 	{
 		OutBinding.BoneInfluences.Add({ BoneIndex, 1.0f });
 		OutBinding.Transform = Transform;
@@ -215,9 +216,10 @@ bool UNaniteAssemblySkeletalMeshBuilder::AddBoneInfluenceByName(
 		return false;
 	}
 
-	check(TargetMesh->GetSkeleton() != nullptr);
+	FSkeletalMeshEngineData& EngineData = TargetMesh->GetPartial<FSkeletalMeshEngineData>();
+	check(EngineData.GetSkeleton() != nullptr);
 
-	const FReferenceSkeleton& RefSkel = TargetMesh->GetSkeleton()->GetReferenceSkeleton();
+	const FReferenceSkeleton& RefSkel = EngineData.GetSkeleton()->GetReferenceSkeleton();
 
 	int32 BoneIndex = RefSkel.FindBoneIndex(BoneName);
 	if (BoneIndex == INDEX_NONE)
@@ -232,9 +234,10 @@ bool UNaniteAssemblySkeletalMeshBuilder::AddBoneInfluenceByName(
 bool UNaniteAssemblySkeletalMeshBuilder::ValidateBindings(TArrayView<const FNaniteAssemblySkeletalMeshPartBinding> Bindings) const
 {
 	check(TargetMesh != nullptr);
-	check(TargetMesh->GetSkeleton() != nullptr);
+	FSkeletalMeshEngineData& EngineData = TargetMesh->GetPartial<FSkeletalMeshEngineData>();
+	check(EngineData.GetSkeleton() != nullptr);
 
-	const FReferenceSkeleton& RefSkel = TargetMesh->GetSkeleton()->GetReferenceSkeleton();
+	const FReferenceSkeleton& RefSkel = EngineData.GetSkeleton()->GetReferenceSkeleton();
 
 	for (const auto& Binding : Bindings)
 	{

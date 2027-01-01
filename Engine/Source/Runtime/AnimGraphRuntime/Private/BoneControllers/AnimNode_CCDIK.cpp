@@ -63,8 +63,8 @@ void FAnimNode_CCDIK::EvaluateSkeletalControl_AnyThread(FComponentSpacePoseConte
 	TArray<FCompactPoseBoneIndex> BoneIndices;
 	
 	{
-		const FCompactPoseBoneIndex RootIndex = RootBone.GetCompactPoseIndex(BoneContainer);
-		FCompactPoseBoneIndex BoneIndex = TipBone.GetCompactPoseIndex(BoneContainer);
+		const FCompactPoseBoneIndex RootIndex = BoneContainer.GetCompactPoseIndexFromBoneReference(RootBone);
+		FCompactPoseBoneIndex BoneIndex = BoneContainer.GetCompactPoseIndexFromBoneReference(TipBone);
 		do
 		{
 			BoneIndices.Insert(BoneIndex, 0);
@@ -164,8 +164,8 @@ bool FAnimNode_CCDIK::IsValidToEvaluate(const USkeleton* Skeleton, const FBoneCo
 	// Allow evaluation if all parameters are initialized and TipBone is child of RootBone
 	return
 		(
-		TipBone.IsValidToEvaluate(RequiredBones)
-		&& RootBone.IsValidToEvaluate(RequiredBones)
+		RequiredBones.ContainsBoneReference(TipBone)
+		&& RequiredBones.ContainsBoneReference(RootBone)
 		&& Precision > 0
 		&& RequiredBones.BoneIsChildOf(TipBone.BoneIndex, RootBone.BoneIndex)
 		);
@@ -193,8 +193,8 @@ void FAnimNode_CCDIK::ResizeRotationLimitPerJoints(int32 NewSize)
 void FAnimNode_CCDIK::InitializeBoneReferences(const FBoneContainer& RequiredBones)
 {
 	DECLARE_SCOPE_HIERARCHICAL_COUNTER_ANIMNODE(InitializeBoneReferences)
-	TipBone.Initialize(RequiredBones);
-	RootBone.Initialize(RequiredBones);
+	RequiredBones.InitializeBoneReference(TipBone);
+	RequiredBones.InitializeBoneReference(RootBone);
 	EffectorTarget.InitializeBoneReferences(RequiredBones);
 }
 

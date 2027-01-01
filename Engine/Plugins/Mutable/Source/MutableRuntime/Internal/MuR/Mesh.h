@@ -5,6 +5,7 @@
 
 #include "Containers/Array.h"
 #include "Containers/Map.h"
+#include "Engine/AssetUserData.h"
 #include "HAL/PlatformMath.h"
 #include "Math/Transform.h"
 #include "Math/VectorRegister.h"
@@ -216,14 +217,14 @@ namespace UE::Mutable::Private
 	
 	/** Fill an array with the indices of all triangles belonging to the same UV island as InFirstTriangle.
 	*/
-	MUTABLERUNTIME_API void GetUVIsland(TArray<FTriangleInfo>& InTriangles,
+	UE_API void GetUVIsland(TArray<FTriangleInfo>& InTriangles,
 		const uint32 InFirstTriangle,
 		TArray<uint32>& OutTriangleIndices,
 		const TArray<FVector2f>& InUVs,
 		const TMultiMap<int32, uint32>& InVertexToTriangleMap);
 
 	/** Create a map from vertices into vertices, collapsing vertices that have the same position. */
-	MUTABLERUNTIME_API void MeshCreateCollapsedVertexMap(const FMesh* Mesh, TArray<int32>& CollapsedVertices);
+	UE_API void MeshCreateCollapsedVertexMap(const FMesh* Mesh, TArray<int32>& CollapsedVertices);
 
 
 	enum class EBoneUsageFlags : uint32

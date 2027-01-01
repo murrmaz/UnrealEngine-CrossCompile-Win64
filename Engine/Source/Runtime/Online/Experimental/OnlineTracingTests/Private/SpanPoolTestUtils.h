@@ -273,9 +273,13 @@ struct FTracingProviderTestAccess
 	}
 };
 
-/** Reads where the decision state keeps what starts read and what refusals and drains write. */
+/**
+ * Reads where the decision state keeps what starts read and what refusals and drains write, and sets a stored answer.
+ */
 struct FTracingDecisionStateTestAccess
 {
+	using EFailureWatch = FTracingDecisionState::EFailureWatch;
+
 	/** The fields every start that consults the state reads, and only construction writes. */
 	static TArray<const void*> GetReadFields(const FTracingDecisionState& State)
 	{
@@ -285,13 +289,26 @@ struct FTracingDecisionStateTestAccess
 	/** The fields drains write. */
 	static TArray<const void*> GetWrittenFields(const FTracingDecisionState& State)
 	{
-		return { &State.bReserveOnly };
+		return { &State.bReserveOnlyAtLastDrain };
 	}
 
 	/** Whether the scope with ScopeId is on the failure watch, as its scope state has it: unset while unresolved. */
 	static TOptional<bool> GetFailureWatch(const FTracingDecisionState& State, const FScopeNameId ScopeId)
 	{
 		return State.GetResolvedFailureWatch(ScopeId);
+	}
+
+	/** Replaces the stored answer, which a start then reads instead of the scope's name. */
+	static void SetFailureWatch(const FTracingDecisionState& State, const FScopeNameId ScopeId, const EFailureWatch Answer)
+	{
+		REQUIRE(State.ScopeStates);
+		REQUIRE(static_cast<int32>(ScopeId.GetValue()) < State.NumScopeStates);
+		State.ScopeStates[ScopeId.GetValue()].FailureWatch.store(Answer);
+	}
+
+	static int32 GetNumQuotas(const FTracingDecisionState& State)
+	{
+		return State.ScopeQuotas.Num();
 	}
 };
 
@@ -366,6 +383,12 @@ struct FTracingDrainerTestAccess
 /** Reads the span pool's lists, which only tests do, while no other thread changes them. */
 struct FSpanPoolTestAccess
 {
+	/** Whether a suspend ended that no drain has taken. */
+	static bool HasEndedSuspendToTake(const FSpanPool& Pool)
+	{
+		return Pool.bReturnedToForeground.load();
+	}
+
 	/** Whether some thread holds the suspend hand-off lock: a TryLock, released at once when it succeeds. */
 	static bool IsSuspendHandOffLockHeld(FSpanPool& Pool)
 	{

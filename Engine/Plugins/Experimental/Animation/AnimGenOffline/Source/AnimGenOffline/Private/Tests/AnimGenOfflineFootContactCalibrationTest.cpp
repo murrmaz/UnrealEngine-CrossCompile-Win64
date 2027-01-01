@@ -16,6 +16,7 @@
 #include "AnimationRuntime.h"
 #include "DrawDebugLibrary.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "ISequencer.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
@@ -287,7 +288,7 @@ bool FAnimGenOfflineFootCalibrationMeshTest::RunTest(const FString& Parameters)
 	{
 		return false;
 	}
-	USkeleton* Skeleton = CharacterMesh->GetSkeleton();
+	USkeleton* Skeleton = CharacterMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	TestNotNull(TEXT("Character skeleton"), Skeleton);
 	if (Skeleton == nullptr)
 	{

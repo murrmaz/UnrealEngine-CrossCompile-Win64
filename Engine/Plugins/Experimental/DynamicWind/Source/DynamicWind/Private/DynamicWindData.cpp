@@ -13,6 +13,7 @@
 #include "Rendering/SkeletalMeshRenderData.h"
 #include "RenderingThread.h"
 #include "SceneInterface.h"
+#include "SkeletalMeshEngineData.h"
 #include "SkeletalRenderPublic.h"
 #include "SkinningDefinitions.h"
 #include "SkinningSceneExtensionProxy.h"
@@ -111,7 +112,7 @@ FTransformProviderRenderProxy* UDynamicWindData::CreateRenderProxy(FInstancedSki
 	}
 
 	const USkeletalMesh* SkeletalMesh = Cast<USkeletalMesh>(SceneExtensionProxy->GetSkinnedAsset());
-	if (!SkeletalMesh || !SkeletalMesh->GetSkeleton())
+	if (!SkeletalMesh || !SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())
 	{
 		return nullptr;
 	}

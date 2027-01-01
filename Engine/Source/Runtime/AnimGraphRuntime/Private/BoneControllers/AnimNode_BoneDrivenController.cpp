@@ -76,13 +76,13 @@ void FAnimNode_BoneDrivenController::EvaluateSkeletalControl_AnyThread(FComponen
 	// Get the Local space transform and the ref pose transform to see how the transform for the source bone has changed
 	const FBoneContainer& BoneContainer = Output.Pose.GetPose().GetBoneContainer();
 	const FTransform& SourceRefPoseBoneTransform = BoneContainer.GetRefPoseArray()[SourceBone.BoneIndex];
-	const FTransform SourceCurrentBoneTransform = Output.Pose.GetLocalSpaceTransform(SourceBone.GetCompactPoseIndex(BoneContainer));
+	const FTransform SourceCurrentBoneTransform = Output.Pose.GetLocalSpaceTransform(BoneContainer.GetCompactPoseIndexFromBoneReference(SourceBone));
 
 	const double FinalDriverValue = ExtractSourceValue(SourceCurrentBoneTransform, SourceRefPoseBoneTransform);
 	
 	
 	// Calculate a new local-space bone position by adding or replacing target components in the current local space position
-	const FCompactPoseBoneIndex TargetBoneIndex = TargetBone.GetCompactPoseIndex(BoneContainer);
+	const FCompactPoseBoneIndex TargetBoneIndex = BoneContainer.GetCompactPoseIndexFromBoneReference(TargetBone);
 
 	const FTransform OriginalLocalTM = Output.Pose.GetLocalSpaceTransform(TargetBoneIndex);
 	FVector NewTrans(OriginalLocalTM.GetTranslation());
@@ -203,7 +203,7 @@ void FAnimNode_BoneDrivenController::EvaluateComponentSpaceInternal(FComponentSp
 	// Get the Local space transform and the ref pose transform to see how the transform for the source bone has changed
 	const FBoneContainer& BoneContainer = Context.Pose.GetPose().GetBoneContainer();
 	const FTransform& SourceRefPoseBoneTransform = BoneContainer.GetRefPoseArray()[SourceBone.BoneIndex];
-	const FTransform SourceCurrentBoneTransform = Context.Pose.GetLocalSpaceTransform(SourceBone.GetCompactPoseIndex(BoneContainer));
+	const FTransform SourceCurrentBoneTransform = Context.Pose.GetLocalSpaceTransform(BoneContainer.GetCompactPoseIndexFromBoneReference(SourceBone));
 
 	if (DestinationMode == EDrivenDestinationMode::MorphTarget || DestinationMode == EDrivenDestinationMode::MaterialParameter)
 	{
@@ -265,7 +265,7 @@ const double FAnimNode_BoneDrivenController::ExtractSourceValue(const FTransform
 
 bool FAnimNode_BoneDrivenController::IsValidToEvaluate(const USkeleton* Skeleton, const FBoneContainer& RequiredBones)
 {
-	return SourceBone.IsValidToEvaluate(RequiredBones) && ( TargetBone.IsValidToEvaluate(RequiredBones) || DestinationMode != EDrivenDestinationMode::Bone );
+	return RequiredBones.ContainsBoneReference(SourceBone) && ( RequiredBones.ContainsBoneReference(TargetBone) || DestinationMode != EDrivenDestinationMode::Bone );
 }
 
 #if WITH_EDITORONLY_DATA
@@ -305,7 +305,7 @@ void FAnimNode_BoneDrivenController::ConvertTargetComponentToBits()
 void FAnimNode_BoneDrivenController::InitializeBoneReferences(const FBoneContainer& RequiredBones)
 {
 	DECLARE_SCOPE_HIERARCHICAL_COUNTER_ANIMNODE(InitializeBoneReferences)
-	SourceBone.Initialize(RequiredBones);
-	TargetBone.Initialize(RequiredBones);
+	RequiredBones.InitializeBoneReference(SourceBone);
+	RequiredBones.InitializeBoneReference(TargetBone);
 }
 

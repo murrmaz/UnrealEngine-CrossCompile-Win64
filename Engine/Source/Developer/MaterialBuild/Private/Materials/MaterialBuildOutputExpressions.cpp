@@ -638,7 +638,6 @@ void UMaterialExpressionFirstPersonOutput::Build(FMaterialEmitter& Em)
 {
 	FValueRef InputValue = Em.CastToFloat(Em.InputDefaultFloat(&FirstPersonInterpolationAlpha, ConstFirstPersonInterpolationAlpha), 1);
 	Em.SetCustomOutputs(TEXTVIEW("FirstPersonOutput"), { &InputValue, 1 }, EMaterialOutputFrequency::PerVertex);
-	FMaterialModuleData::Get(Em.GetModule()).CompilationOutput.bModifiesMeshPosition = true;
 }
 
 ///////////////////////////////////////////////////////////////////////////////

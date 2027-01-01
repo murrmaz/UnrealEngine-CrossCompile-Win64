@@ -48,6 +48,7 @@ public class EditorTests : ModuleRules
 			"AudioEditor",
 			"AnimGraph",
 			"AnimGraphRuntime",
+			"ClothingSystemRuntimeInterface", // UClothingAssetBase (SkeletalMeshEngineDataTests.cpp)
 			"PhysicsCore",
 			"PhysicsUtilities",
 			"MeshMergeUtilities",

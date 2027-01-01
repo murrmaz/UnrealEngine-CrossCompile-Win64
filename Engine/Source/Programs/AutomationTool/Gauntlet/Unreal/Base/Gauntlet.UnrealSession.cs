@@ -2081,10 +2081,11 @@ namespace Gauntlet
 			}
 			ShutdownInstance();
 			// RPC messages the killed roles posted must not be read as the relaunch's, which reuses their sender ids; other senders' stay
+			// Queued messages carry the logical sender id, while an isolated client's config holds its scoped one
 			List<RpcExecutor.GauntletRpcDelegateRegistryFilter> KilledSenders = RolesToConfigs.Values
 				.Select(Config => Config.CommandLineParams.GetParamValue("rpcsenderid")?.ToString())
 				.Where(Id => Id != null)
-				.Select(Id => new RpcExecutor.GauntletRpcDelegateRegistryFilter(Id, null, null, false))
+				.Select(Id => new RpcExecutor.GauntletRpcDelegateRegistryFilter(RpcExecutor.GetLogicalRpcSenderId(Id), null, null, false))
 				.ToList();
 			if (KilledSenders.Count > 0)
 			{

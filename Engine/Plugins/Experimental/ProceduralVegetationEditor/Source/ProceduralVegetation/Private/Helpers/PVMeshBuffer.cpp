@@ -6,6 +6,7 @@
 #include "MeshDescriptionBuilder.h"
 #include "ProceduralVegetationModule.h"
 #include "SkeletalMeshAttributes.h"
+#include "SkeletalMeshEngineData.h"
 #include "ToDynamicMesh.h"
 #include "VectorUtil.h"
 
@@ -28,6 +29,8 @@
 
 #include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMesh.h"
+
+#include "Materials/MaterialInterface.h"
 
 #include "Rendering/SkeletalMeshModel.h"
 #include "Rendering/SkinWeightProfile.h"
@@ -394,7 +397,7 @@ namespace PV::Export
 			FReferenceSkeleton RefSkeleton;
 			if (bHasBones)
 			{
-				FReferenceSkeletonModifier Modifier(RefSkeleton, InSkeletalMesh->GetSkeleton());
+				FReferenceSkeletonModifier Modifier(RefSkeleton, InSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton());
 				for (const FPVMeshBone& Bone : Bones)
 				{
 					Modifier.Add(FMeshBoneInfo(Bone.BoneName, Bone.BoneName.ToString(), Bone.BoneParent),

@@ -33,7 +33,6 @@ public class IOSTargetPlatformControls : ModuleRules
 		PrivateIncludePathModuleNames.AddRange(
 			new string[] {
 				"MessagingCommon",
-				"TargetDeviceServices",
 			}
 		);
 

@@ -50,7 +50,7 @@ void UAnimDetailsProxyFloat::AdoptValues(const ERigControlValueType RigControlVa
 			FRigControlElement* ControlElement = GetControlElement();
 			if (ControlRig && ControlElement)
 			{
-				const FRigControlValue ControlValue = ControlRig->GetControlValue(ControlElement, RigControlValueType);
+				const FRigControlValue ControlValue = GetControlValueToAdopt(ControlRig, ControlElement, RigControlValueType);
 				return ControlValue.Get<float>();
 			}
 			else if (SequencerItem.IsValid())

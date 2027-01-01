@@ -4,17 +4,20 @@
 #include "Containers/Set.h"
 #include "CQTest.h"
 #include "Framework/Application/SlateApplication.h"
+#include "Framework/Application/SlateUser.h"
 #include "GenericPlatform/GenericApplication.h"
 #include "HAL/PlatformTime.h"
 #include "Input/Events.h"
 #include "InputCoreTypes.h"
 #include "Internationalization/Text.h"
 #include "Layout/Visibility.h"
+#include "Misc/Attribute.h"
 #include "Misc/Optional.h"
 #include "Misc/Paths.h"
 #include "Shared/WFTestScope.h"
 #include "Styling/SlateBrush.h"
 #include "Templates/Function.h"
+#include "Templates/SharedPointer.h"
 #include "WFCoreRecord.h"
 #include "WFSubsystem.h"
 #include "Widgets/SWFTestPanel.h"
@@ -28,8 +31,18 @@ namespace UE::WidgetFinderTests::Query
 	{
 		FTestScope Scope;
 
+		/** What Field_TypedTextBecomesTheBoundOne binds the editable box's text to. */
+		FString BoundValue;
+
+		/** Keeps the user of Field_TextTypedByAVirtualUser registered. */
+		TSharedPtr<FSlateVirtualUserHandle> VirtualUser;
+
 		BEFORE_EACH() { Scope.Setup(); }
-		AFTER_EACH() { Scope.TearDown(); }
+		AFTER_EACH()
+		{
+			VirtualUser.Reset();
+			Scope.TearDown();
+		}
 
 		/** Many cache flushes' worth, they run on a 0.4s ticker, so only a change that never lands reaches it. */
 		static constexpr double SettleTimeoutSeconds = 5.0;
@@ -105,6 +118,16 @@ namespace UE::WidgetFinderTests::Query
 			Slate.ProcessKeyUpEvent(FKeyEvent(Key, Modifiers, FSlateApplication::CursorUserIndex, false, 0, 0));
 		}
 
+		/** Types Text into the widget the user has focused, one character event at a time as a keyboard sends it. */
+		static void TypeText(const FString& Text, int32 UserIndex = FSlateApplication::CursorUserIndex)
+		{
+			for (const TCHAR Character : Text)
+			{
+				FSlateApplication::Get().ProcessKeyCharEvent(
+					FCharacterEvent(Character, FModifierKeysState(), UserIndex, false));
+			}
+		}
+
 		/**
 		 * SEditableTextBox hands keyboard focus to the SEditableText it wraps, so the focused widget is a
 		 * descendant of the tagged one.
@@ -112,6 +135,14 @@ namespace UE::WidgetFinderTests::Query
 		static int32 FocusedInEditableCount()
 		{
 			return ScopedCount(TEXT("and(focused(true), or(tag(WFTestEditable), under(tag(WFTestEditable))))"));
+		}
+
+		/** The editable box and the text inside it, counted when both of their text values are a mask of Length characters. */
+		static int32 MaskedInEditableCount(int32 Length)
+		{
+			const FString Mask = FString::ChrN(Length, TEXT('\u2022'));
+			return ScopedCount(*FString::Printf(
+				TEXT("and(or(tag(WFTestEditable), and(type(SEditableText), under(tag(WFTestEditable)))), displaytext(%s), sourcetext(%s))"), *Mask, *Mask));
 		}
 
 		// -- Fields ------------------------------------------------------
@@ -223,6 +254,232 @@ namespace UE::WidgetFinderTests::Query
 					ASSERT_THAT(AreEqual(1,
 						TaggedCount(TEXT("WFTestEditable"), TEXT("text(WFTestEditableText)")),
 						TEXT("The editable box's text is stored")));
+				});
+		}
+
+		/** Typing in a bound box invalidates nothing, so the focus change has to be stored before typing for this to test the refresh. */
+		TEST_METHOD(Field_TextTypedInABoundBox)
+		{
+			if (SkipWithoutPainting(*TestRunner))
+			{
+				return;
+			}
+
+			TestCommandBuilder
+				.StartWhen([]() { return IsPanelStored(); })
+				.Then([this]()
+				{
+					Scope.Panel->SetEditableText(TAttribute<FText>::CreateLambda([]() { return FText::FromString(TEXT("WFTestBoundText")); }));
+					Scope.Panel->FocusEditableText();
+				})
+				.Until(TEXT("The bound text and the focus are stored"), []()
+				{
+					TickSlate();
+					return TaggedCount(TEXT("WFTestEditable"), TEXT("displaytext(WFTestBoundText)")) == 1 && FocusedInEditableCount() == 1;
+				})
+				.Then([this]()
+				{
+					TypeText(TEXT("Typed"));
+				})
+				.Until(TEXT("The typed text is stored on the box and on the text inside it"), []()
+				{
+					TickSlate();
+					return TaggedCount(TEXT("WFTestEditable"), TEXT("displaytext(*Typed*)")) == 1
+						&& ScopedCount(TEXT("and(type(SEditableText), under(tag(WFTestEditable)), displaytext(*Typed*))")) == 1;
+				})
+				.Then([this]()
+				{
+					ASSERT_THAT(AreEqual(1, TaggedCount(TEXT("WFTestEditable"), TEXT("displaytext(*WFTestBoundText*)")),
+						TEXT("The displayed text still has the bound one, which was typed into")));
+					ASSERT_THAT(AreEqual(1, TaggedCount(TEXT("WFTestEditable"), TEXT("sourcetext([WFTestBoundText])")),
+						TEXT("The source text is still the bound one")));
+					ASSERT_THAT(AreEqual(FString(TEXT("WFTestBoundText")), Scope.Panel->GetEditableText().ToString(),
+						TEXT("Reading the typed text leaves the bound one as it was")));
+
+					FSlateApplication::Get().ClearKeyboardFocus();
+				})
+				.Until(TEXT("The bound text is stored again once the box drops the typed one"), []()
+				{
+					TickSlate();
+					return TaggedCount(TEXT("WFTestEditable"), TEXT("displaytext(WFTestBoundText)")) == 1
+						&& ScopedCount(TEXT("and(type(SEditableText), under(tag(WFTestEditable)), displaytext(WFTestBoundText))")) == 1;
+				});
+		}
+
+		/** A second player's user, or the one a widget in the world gets its input from, has a focus of its own. */
+		TEST_METHOD(Field_TextTypedByAVirtualUser)
+		{
+			if (SkipWithoutPainting(*TestRunner))
+			{
+				return;
+			}
+
+			TestCommandBuilder
+				.StartWhen([]() { return IsPanelStored(); })
+				.Then([this]()
+				{
+					FSlateApplication::Get().ClearKeyboardFocus();
+					VirtualUser = FSlateApplication::Get().FindOrCreateVirtualUser(6);
+					Scope.Panel->SetEditableText(TAttribute<FText>::CreateLambda([]() { return FText::FromString(TEXT("WFTestBoundText")); }));
+					Scope.Panel->FocusEditableText(VirtualUser->GetUserIndex());
+				})
+				.Until(TEXT("The bound text and the focus are stored"), []()
+				{
+					TickSlate();
+					return TaggedCount(TEXT("WFTestEditable"), TEXT("displaytext(WFTestBoundText)")) == 1 && FocusedInEditableCount() == 1;
+				})
+				.Then([this]()
+				{
+					TypeText(TEXT("Typed"), VirtualUser->GetUserIndex());
+				})
+				.Until(TEXT("The typed text is stored on the box and on the text inside it"), []()
+				{
+					TickSlate();
+					return ScopedCount(TEXT("and(displaytext(*Typed*), or(tag(WFTestEditable), under(tag(WFTestEditable))))")) == 2;
+				});
+		}
+
+		/** Committing the typed text while the box keeps focus changes the bound text and not the shown one, and invalidates only the text inside the box. */
+		TEST_METHOD(Field_TypedTextBecomesTheBoundOne)
+		{
+			if (SkipWithoutPainting(*TestRunner))
+			{
+				return;
+			}
+
+			TestCommandBuilder
+				.StartWhen([]() { return IsPanelStored(); })
+				.Then([this]()
+				{
+					Scope.Panel->SetEditableText(TAttribute<FText>::CreateLambda([this]() { return FText::FromString(BoundValue); }));
+					Scope.Panel->FocusEditableText();
+				})
+				.Until(TEXT("The empty bound text and the focus are stored"), []()
+				{
+					TickSlate();
+					return TaggedCount(TEXT("WFTestEditable"), TEXT("displaytext()")) == 1 && FocusedInEditableCount() == 1;
+				})
+				.Then([]()
+				{
+					TypeText(TEXT("Typed"));
+				})
+				.Until(TEXT("The typed text is stored"), []()
+				{
+					TickSlate();
+					return TaggedCount(TEXT("WFTestEditable"), TEXT("displaytext(Typed)")) == 1;
+				})
+				.Then([this]()
+				{
+					BoundValue = TEXT("Typed");
+				})
+				.Until(TEXT("The box's source text is the new bound one while it keeps focus"), []()
+				{
+					TickSlate();
+					return TaggedCount(TEXT("WFTestEditable"), TEXT("sourcetext(Typed)")) == 1 && FocusedInEditableCount() == 1;
+				});
+		}
+
+		/**
+		 * The mask follows the typed length, and neither the typed nor the bound password is stored on the box or the text inside it.
+		 * Both follow password mode being turned off and on again while the box keeps focus.
+		 */
+		TEST_METHOD(Field_PasswordTypedInABoundBox)
+		{
+			if (SkipWithoutPainting(*TestRunner))
+			{
+				return;
+			}
+
+			TestCommandBuilder
+				.StartWhen([]() { return IsPanelStored(); })
+				.Then([this]()
+				{
+					Scope.Panel->SetEditableIsPassword(true);
+					Scope.Panel->SetEditableText(TAttribute<FText>::CreateLambda([]() { return FText::FromString(TEXT("Bound")); }));
+					Scope.Panel->FocusEditableText();
+				})
+				.Until(TEXT("The masked bound password and the focus are stored"), []()
+				{
+					TickSlate();
+					return MaskedInEditableCount(5) == 2 && FocusedInEditableCount() == 1;
+				})
+				.Then([]()
+				{
+					TypeText(TEXT("Typed"));
+				})
+				.Until(TEXT("The mask has grown by the typed length on the box and on the text inside it"), []()
+				{
+					TickSlate();
+					return MaskedInEditableCount(10) == 2;
+				})
+				.Then([this]()
+				{
+					ASSERT_THAT(AreEqual(0, ScopedCount(TEXT("or(text(*Typed*), text(*Bound*))")),
+						TEXT("No widget stores the typed or the bound password")));
+
+					Scope.Panel->SetEditableIsPassword(false);
+				})
+				.Until(TEXT("Both store the readable text once it is shown, which the query above then finds"), []()
+				{
+					TickSlate();
+					return ScopedCount(TEXT("or(text(*Typed*), text(*Bound*))")) == 2;
+				})
+				.Then([this]()
+				{
+					Scope.Panel->SetEditableIsPassword(true);
+				})
+				.Until(TEXT("Both are masked again while the box keeps focus"), []()
+				{
+					TickSlate();
+					return MaskedInEditableCount(10) == 2 && FocusedInEditableCount() == 1;
+				});
+		}
+
+		TEST_METHOD(Field_TextTypedInABoundMultiLineBox)
+		{
+			if (SkipWithoutPainting(*TestRunner))
+			{
+				return;
+			}
+
+			TestCommandBuilder
+				.StartWhen([]() { return IsPanelStored(); })
+				.Then([this]()
+				{
+					Scope.Panel->SetMultiLineEditableText(TAttribute<FText>::CreateLambda([]() { return FText::FromString(TEXT("WFTestLineOne\n<NormalText>WFTestLineTwo</>")); }));
+					Scope.Panel->FocusMultiLineEditableText();
+				})
+				.Until(TEXT("Both bound lines and the focus are stored"), []()
+				{
+					TickSlate();
+					return TaggedCount(TEXT("WFTestMultiLineEditable"), TEXT("displaytext(WFTestLineOne*WFTestLineTwo)")) == 1
+						&& ScopedCount(TEXT("and(focused(true), under(tag(WFTestMultiLineEditable)))")) == 1;
+				})
+				.Then([this]()
+				{
+					const FWidgetFinderQueryResponse Response = RunQueryWithFields(Scoped(TEXT("tag(WFTestMultiLineEditable)")), { Meta::DisplayText, Meta::SourceText });
+					ASSERT_THAT(AreEqual(1, Response.Results.Num(), TEXT("The multi-line box is found")));
+					ASSERT_THAT(AreEqual(FString(TEXT("WFTestLineOne\nWFTestLineTwo")), FieldString(Response.Results[0], TEXT("displaytext")),
+						TEXT("The displayed text keeps the line ending of the bound one and drops its markup")));
+					ASSERT_THAT(AreEqual(FString(TEXT("WFTestLineOne\n<NormalText>WFTestLineTwo</>")), FieldString(Response.Results[0], TEXT("sourcetext")),
+						TEXT("The source text keeps the markup")));
+
+					TypeText(TEXT("Typed"));
+				})
+				.Until(TEXT("The typed text is stored on the box and on the text inside it"), []()
+				{
+					TickSlate();
+					return TaggedCount(TEXT("WFTestMultiLineEditable"), TEXT("displaytext(*Typed*)")) == 1
+						&& ScopedCount(TEXT("and(type(SMultiLineEditableText), under(tag(WFTestMultiLineEditable)), displaytext(*Typed*))")) == 1;
+				})
+				.Then([this]()
+				{
+					const FWidgetFinderQueryResponse Response = RunQueryWithFields(Scoped(TEXT("tag(WFTestMultiLineEditable)")), { Meta::DisplayText, Meta::SourceText });
+					ASSERT_THAT(AreEqual(1, Response.Results.Num(), TEXT("The multi-line box is found again")));
+					ASSERT_THAT(AreEqual(FString(TEXT("WFTestLineOne\nWFTestLineTwo")), FieldString(Response.Results[0], TEXT("displaytext")).Replace(TEXT("Typed"), TEXT("")),
+						TEXT("The displayed text is both lines without markup, apart from what was typed")));
+					ASSERT_THAT(AreEqual(FString(TEXT("WFTestLineOne\n<NormalText>WFTestLineTwo</>")), FieldString(Response.Results[0], TEXT("sourcetext")),
+						TEXT("The source text is still the bound one")));
 				});
 		}
 

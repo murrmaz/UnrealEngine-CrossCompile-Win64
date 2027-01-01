@@ -30,6 +30,8 @@
 #include "SkinningCacheRayTracingInstances.h"
 #include "SkeletalDebugRendering.h"
 #include "SkeletalRenderPublic.h"
+#include "SkinnedAssetEngineFunctions.h"
+#include "SkinnedMeshComponentScopes.h"
 #include "SkinnedMeshSceneProxyDesc.h"
 #include "UnrealEngine.h"
 #include "MeshCardRepresentation.h"
@@ -388,7 +390,7 @@ FSkeletalMeshSceneProxy::FSkeletalMeshSceneProxy(const FSkinnedMeshSceneProxyDes
 	bCastDynamicShadow = bCastDynamicShadow && bAnySectionCastsShadow;
 
 	// Copy out shadow physics asset data
-	if (UPhysicsAsset* ShadowPhysicsAsset = InMeshDesc.GetSkinnedAsset()->GetShadowPhysicsAsset())
+	if (UPhysicsAsset* ShadowPhysicsAsset = InMeshDesc.GetSkinnedAsset()->GetPartial<FSkinnedAssetEngineFunctions>().GetShadowPhysicsAsset())
 	{
 		if (InMeshDesc.CastShadow && (InMeshDesc.bCastCapsuleDirectShadow || InMeshDesc.bCastCapsuleIndirectShadow))
 		{

@@ -25,8 +25,10 @@
 #include "Elements/Interfaces/TypedElementDataStorageUiInterface.h"
 #include "Engine/World.h"
 #include "Framework/Application/SlateApplication.h"
+#include "HAL/PlatformTime.h"
 #include "IContentBrowserSingleton.h"
 #include "ILevelEditor.h"
+#include "Internationalization/LocKeyFuncs.h"
 #include "LevelEditor.h"
 #include "LevelEditorViewport.h"
 #include "Modules/ModuleManager.h"
@@ -67,6 +69,24 @@ namespace TedsContentBrowser::Private::Palettes
 
 		// A menu of a few dozen entries, as the menus of the placement categories
 		constexpr int32 MaxMenuItems = 50;
+
+		/** The item rows of one path key: the rows which the palette can show, and the number of all its item rows */
+		struct FPathKeyRows
+		{
+			TArray<RowHandle> ShownRows;
+			int32 NumRows = 0;
+		};
+
+		/** The item rows of each path key, with the case of the key, as the names of a content source can differ by case only */
+		using FRowsByPathKey = TMap<FString, FPathKeyRows, FDefaultSetAllocator, FLocKeyMapFuncs<FPathKeyRows>>;
+
+		/** The items which a palette lists, whether it lists more, and the item rows of the path key of each item when asked */
+		struct FPaletteItems
+		{
+			TArray<FPaletteItem> Items;
+			bool bHasMore = false;
+			FRowsByPathKey RowsByPathKey;
+		};
 
 		/** Makes the content source of the bar named ContentSourceName, or null */
 		TSharedPtr<IContentSource> MakeContentSource(FName ContentSourceName)
@@ -151,32 +171,44 @@ namespace TedsContentBrowser::Private::Palettes
 				return AssetData;
 			}
 
-			TArray<FPaletteItem> ReadItems(int32 MaxItems, bool& bOutHasMore) const
+			/** Returns the item rows of each of PathKeys, with no location, and which of them the palette can show, as ReadItems finds them */
+			FRowsByPathKey FindItemRowsByPathKey(TConstArrayView<FString> PathKeys) const
 			{
-				bOutHasMore = false;
+				FRowsByPathKey RowsByPathKey;
+				const TOptional<FPaletteContents> Contents = GetContents(PaletteId);
+				if (!bIsValid || PathKeys.IsEmpty() || !Contents.IsSet())
+				{
+					return RowsByPathKey;
+				}
+				const FContentSourceRowTree Tree = GetRowTree(&FindExtraItemLocations(Contents.GetValue()));
+				return GroupRowsByPathKey(Tree, Contents.GetValue(), Tree.FindItemsByPathKey(PathKeys));
+			}
+
+			/**
+			 * Returns the items of the palette in the order of its view, at most MaxItems. With bFindPathKeyRows, also returns the item rows of
+			 * the path key of each item, as FindItemRowsByPathKey
+			 */
+			FPaletteItems ReadItems(int32 MaxItems, bool bFindPathKeyRows) const
+			{
+				FPaletteItems Read;
 				const TOptional<FPaletteContents> Contents = GetContents(PaletteId);
 				if (!bIsValid || !Contents.IsSet())
 				{
-					return {};
+					return Read;
 				}
-				// The path key of an extra item reads its location. A picked palette finds the locations on the paths of its items, and the
-				// search of a palette can find a row anywhere, so it walks each location below the root, as a view does when it opens
-				const TMap<RowHandle, RowHandle> ExtraItemLocations = Contents->PathKeys.IsSet()
-					? GetRowTree(nullptr).FindExtraItemLocationsOnPaths(Contents->PathKeys.GetValue())
-					: GetRowTree(nullptr).FindExtraItemLocations(RootLocation);
-				const FContentSourceRowTree Tree = GetRowTree(&ExtraItemLocations);
+				const FContentSourceRowTree Tree = GetRowTree(&FindExtraItemLocations(Contents.GetValue()));
 				TArray<RowHandle> Rows;
 				if (Contents->PathKeys.IsSet())
 				{
 					// The picked items in the order of the palette, which ignores its search. The key of a picked item also gives each other
 					// row of its path, so the rows which the view hides everywhere go, as SNavigableContentView::MakeItemListQueryStack
 					Rows = Tree.FindItemsByPathKey(Contents->PathKeys.GetValue());
-					Rows.RemoveAll([this, &Tree](RowHandle Row)
+					// The walk of the picked items gives each row of their path keys, also the hidden rows
+					if (bFindPathKeyRows)
 					{
-						return (Params.ExcludedItems && Params.ExcludedItems(Row))
-							|| !Tree.IsShownByQuery(Row, Params.QueryDescription)
-							|| Storage->HasColumns<FHideRowFromUITag>(Row);
-					});
+						Read.RowsByPathKey = GroupRowsByPathKey(Tree, Contents.GetValue(), Rows);
+					}
+					Rows.RemoveAll([this, &Tree](RowHandle Row) { return IsHiddenEverywhere(Tree, Row); });
 				}
 				else
 				{
@@ -185,7 +217,7 @@ namespace TedsContentBrowser::Private::Palettes
 				// A folder places nothing
 				Rows.RemoveAll([&Tree](RowHandle Row) { return Tree.IsNavigableRow(Row); });
 
-				TArray<FPaletteItem> Items;
+				TArray<FPaletteItem>& Items = Read.Items;
 				Items.Reserve(FMath::Min(Rows.Num(), MaxItems));
 				for (const RowHandle Row : Rows)
 				{
@@ -203,12 +235,72 @@ namespace TedsContentBrowser::Private::Palettes
 				if (Items.Num() > MaxItems)
 				{
 					Items.SetNum(MaxItems);
-					bOutHasMore = true;
+					Read.bHasMore = true;
 				}
-				return Items;
+				// A search lists no row which the palette hides, so the rows of the path keys of the items come from one walk down these keys. The
+				// menu needs every row of each key at its open, as a hidden row of the key can take the place of the item of an entry after a
+				// refresh. The walk lists each location on these paths once (FContentSourceRowTree::FindItemsByPathKey), which costs little next
+				// to the search and to FindExtraItemLocations, which walks every location below the root for a search palette
+				if (bFindPathKeyRows && !Contents->PathKeys.IsSet())
+				{
+					TSet<FString, FLocKeySetFuncs> ItemPathKeys;
+					for (const FPaletteItem& Item : Items)
+					{
+						if (!Item.PathKey.IsEmpty())
+						{
+							ItemPathKeys.Add(Item.PathKey);
+						}
+					}
+					Read.RowsByPathKey = GroupRowsByPathKey(Tree, Contents.GetValue(), Tree.FindItemsByPathKey(ItemPathKeys.Array()));
+				}
+				return Read;
 			}
 
 		private:
+			/**
+			 * Returns the location of each extra item which the palette can show. The path key of an extra item reads its location. A picked
+			 * palette finds the locations on the paths of its items, and the search of a palette can find a row anywhere, so it walks each
+			 * location below the root, as a view does when it opens. The first call finds them, so the reads of one menu walk the rows once
+			 */
+			const TMap<RowHandle, RowHandle>& FindExtraItemLocations(const FPaletteContents& Contents) const
+			{
+				if (!FoundExtraItemLocations.IsSet())
+				{
+					FoundExtraItemLocations = Contents.PathKeys.IsSet()
+						? GetRowTree(nullptr).FindExtraItemLocationsOnPaths(Contents.PathKeys.GetValue())
+						: GetRowTree(nullptr).FindExtraItemLocations(RootLocation);
+				}
+				return FoundExtraItemLocations.GetValue();
+			}
+
+			/** Returns the item rows of Rows by path key, and which of them the palette can show */
+			FRowsByPathKey GroupRowsByPathKey(const FContentSourceRowTree& Tree, const FPaletteContents& Contents, TConstArrayView<RowHandle> Rows) const
+			{
+				FRowsByPathKey RowsByPathKey;
+				for (const RowHandle Row : Rows)
+				{
+					if (Tree.IsNavigableRow(Row))
+					{
+						continue;
+					}
+					FPathKeyRows& KeyRows = RowsByPathKey.FindOrAdd(Tree.GetItemPathKey(Row));
+					++KeyRows.NumRows;
+					// The search of a palette lists only the rows below shown locations, as FindSearchedRows
+					if (!IsHiddenEverywhere(Tree, Row) && (Contents.PathKeys.IsSet() || Tree.IsListedInFolder(Row)))
+					{
+						KeyRows.ShownRows.Add(Row);
+					}
+				}
+				return RowsByPathKey;
+			}
+
+			/** Returns true for a row which the view of the palette hides everywhere, as SNavigableContentView::MakeItemListQueryStack */
+			bool IsHiddenEverywhere(const FContentSourceRowTree& Tree, RowHandle Row) const
+			{
+				return (Params.ExcludedItems && Params.ExcludedItems(Row)) || !Tree.IsShownByQuery(Row, Params.QueryDescription)
+					|| Storage->HasColumns<FHideRowFromUITag>(Row);
+			}
+
 			/** The items of all the levels which the saved search of the palette lists, as SNavigableContentView::MakeTableViewerQueryStack */
 			TArray<RowHandle> FindSearchedRows(const FContentSourceRowTree& Tree, const FPaletteContents& Contents) const
 			{
@@ -343,6 +435,8 @@ namespace TedsContentBrowser::Private::Palettes
 			TArray<TSharedPtr<const FColumnSearcherInterface>> NameSearchers;
 			// The searchers of each column, by the display name of the column, which a key of the search text names
 			TMap<FName, TArray<TArray<TSharedPtr<const FColumnSearcherInterface>>>> ColumnSearchersByKey;
+			// The location of each extra item which the palette can show, from the first FindExtraItemLocations
+			mutable TOptional<TMap<RowHandle, RowHandle>> FoundExtraItemLocations;
 			bool bIsValid = false;
 		};
 
@@ -425,6 +519,86 @@ namespace TedsContentBrowser::Private::Palettes
 			return NumPlaced > 0;
 		}
 
+		/** The row of the item of a palette menu entry, and the asset which a drag of the row carries */
+		struct FPaletteMenuItem
+		{
+			RowHandle Row = InvalidRowHandle;
+			FAssetData Asset;
+		};
+
+		/**
+		 * The items of the entries of one palette menu, found again by their path keys after a refresh replaced their rows. One search
+		 * serves all the entries, as each search makes the content source of the palette. The entries search again at most every half second,
+		 * and every five seconds while the last search found no row for them, so a deleted item adds few searches while the menu is open
+		 */
+		class FPaletteMenuRows final
+		{
+		public:
+			/** RowsAtOpen holds the rows of each of EntryPathKeys, the path keys of the entries, when the menu opens */
+			FPaletteMenuRows(FName InPaletteId, TArray<FString> EntryPathKeys, const FRowsByPathKey& RowsAtOpen)
+				: PaletteId(InPaletteId)
+				, PathKeys(MoveTemp(EntryPathKeys))
+			{
+				for (const FString& PathKey : PathKeys)
+				{
+					const FPathKeyRows* KeyRows = RowsAtOpen.Find(PathKey);
+					if (KeyRows && KeyRows->NumRows == 1)
+					{
+						PathKeysOfOneRow.Add(PathKey);
+					}
+				}
+			}
+
+			/**
+			 * Returns the item of the entry of PathKey at the last search, else null. Searches again first when bSearchNow is true, or when the
+			 * last search is old enough
+			 */
+			const FPaletteMenuItem* FindItem(const FString& PathKey, bool bSearchNow)
+			{
+				const FPaletteMenuItem* Item = FoundItems.Find(PathKey);
+				const double Seconds = FPlatformTime::Seconds();
+				const double SearchInterval = (Item || LastSearchSeconds < 0.0) ? 0.5 : 5.0;
+				if (bSearchNow || Seconds >= LastSearchSeconds + SearchInterval)
+				{
+					LastSearchSeconds = Seconds;
+					FoundItems = SearchItems();
+					Item = FoundItems.Find(PathKey);
+				}
+				return Item;
+			}
+
+		private:
+			using FItemsByPathKey = TMap<FString, FPaletteMenuItem, FDefaultSetAllocator, FLocKeyMapFuncs<FPaletteMenuItem>>;
+
+			/**
+			 * Returns the item of each path key of one row, when the menu opened and now, which the palette can show. With two rows of one path
+			 * key, no data of an entry tells which row is its row once a refresh replaced them, and a deleted item leaves the other row, also a
+			 * row which the menu leaves out, such as a row which the palette hides
+			 */
+			FItemsByPathKey SearchItems() const
+			{
+				FItemsByPathKey Items;
+				const FPaletteReader Reader(PaletteId);
+				for (const TPair<FString, FPathKeyRows>& PathKeyRows : Reader.FindItemRowsByPathKey(PathKeys))
+				{
+					const FPathKeyRows& KeyRows = PathKeyRows.Value;
+					if (KeyRows.NumRows == 1 && KeyRows.ShownRows.Num() == 1 && PathKeysOfOneRow.Contains(PathKeyRows.Key))
+					{
+						// A refresh can give the path another asset, such as after a delete and a new item of the same name
+						Items.Add(PathKeyRows.Key, { .Row = KeyRows.ShownRows[0], .Asset = Reader.GetDragAssetData(KeyRows.ShownRows[0]) });
+					}
+				}
+				return Items;
+			}
+
+			FName PaletteId;
+			TArray<FString> PathKeys;
+			/** The path keys of one item row when the menu opened, with their case */
+			TSet<FString, FLocKeySetFuncs> PathKeysOfOneRow;
+			FItemsByPathKey FoundItems;
+			double LastSearchSeconds = -1.0;
+		};
+
 		/** An item of a palette in the +Add menu: a click places it, a drag carries it as a drag out of the palette's view */
 		class SPaletteMenuEntry final : public SCompoundWidget
 		{
@@ -434,15 +608,20 @@ namespace TedsContentBrowser::Private::Palettes
 				SLATE_ARGUMENT(FText, ToolTipText)
 				SLATE_ARGUMENT(const FSlateBrush*, Icon)
 				SLATE_ARGUMENT(FAssetData, Asset)
+				SLATE_ARGUMENT(UE::Editor::DataStorage::RowHandle, Row)
 				SLATE_ARGUMENT(FName, BaseSource)
 				SLATE_ARGUMENT(FString, PathKey)
+				SLATE_ARGUMENT(TSharedPtr<FPaletteMenuRows>, MenuRows)
 			SLATE_END_ARGS()
 
 			void Construct(const FArguments& InArgs)
 			{
+				Label = InArgs._Label;
 				Asset = InArgs._Asset;
+				Row = InArgs._Row;
 				BaseSource = InArgs._BaseSource;
 				PathKey = InArgs._PathKey;
+				MenuRows = InArgs._MenuRows;
 				Style = &FAppStyle::Get().GetWidgetStyle<FButtonStyle>("Menu.Button");
 				const float MenuIconSize = FAppStyle::Get().GetFloat("Menu.MenuIconSize");
 				// The layout of an entry of the menus of the placement categories
@@ -487,6 +666,8 @@ namespace TedsContentBrowser::Private::Palettes
 						]
 					]
 				];
+				// An entry with no asset to place and no row to drag does nothing, so the entry is disabled
+				SetEnabled(TAttribute<bool>::CreateSPLambda(this, [this]() { return HasAssetOrRow(); }));
 			}
 
 			virtual FReply OnMouseButtonDown(const FGeometry& MyGeometry, const FPointerEvent& MouseEvent) override
@@ -506,7 +687,7 @@ namespace TedsContentBrowser::Private::Palettes
 					return FReply::Unhandled();
 				}
 				bIsPressed = false;
-				if (PlaceAsset(Asset) && !PathKey.IsEmpty())
+				if (PlaceAsset(FindCurrentItem(/*bSearchNow=*/ true).Asset) && !PathKey.IsEmpty())
 				{
 					AddRecent(BaseSource, { PathKey });
 				}
@@ -521,16 +702,35 @@ namespace TedsContentBrowser::Private::Palettes
 			virtual FReply OnDragDetected(const FGeometry& MyGeometry, const FPointerEvent& MouseEvent) override
 			{
 				bIsPressed = false;
-				if (!Asset.IsValid())
+				// An item with no asset still drags its row, which a view can move or copy
+				const FPaletteMenuItem Item = FindCurrentItem(/*bSearchNow=*/ true);
+				if (!Item.Asset.IsValid() && Item.Row == UE::Editor::DataStorage::InvalidRowHandle)
 				{
 					return FReply::Unhandled();
 				}
+				// A drop target can take a drag with no asset and do nothing with it, so only a drag of the asset adds the item to Recent, as a
+				// drag of the item list
 				TArray<FString> PathKeys;
-				if (!PathKey.IsEmpty())
+				TArray<FAssetData> Assets;
+				if (Item.Asset.IsValid())
 				{
-					PathKeys.Add(PathKey);
+					Assets.Add(Item.Asset);
+					if (!PathKey.IsEmpty())
+					{
+						PathKeys.Add(PathKey);
+					}
 				}
-				return FReply::Handled().BeginDragDrop(FContentSourceDragDropOp::New({ Asset }, BaseSource, MoveTemp(PathKeys)));
+				FContentSourceDraggedRows DraggedRows;
+				if (Item.Row != UE::Editor::DataStorage::InvalidRowHandle)
+				{
+					DraggedRows.Rows.Add(Item.Row);
+					DraggedRows.PathKeys.Add(PathKey);
+					if (!Item.Asset.IsValid())
+					{
+						DraggedRows.ItemNames.Add(Label);
+					}
+				}
+				return FReply::Handled().BeginDragDrop(MakeContentSourceDragDropOp(MoveTemp(Assets), BaseSource, MoveTemp(PathKeys), MoveTemp(DraggedRows)));
 			}
 
 			virtual FSlateColor GetForegroundColor() const override
@@ -558,9 +758,38 @@ namespace TedsContentBrowser::Private::Palettes
 				return IsHovered() ? &Style->Hovered : &Style->Normal;
 			}
 
+			/**
+			 * Returns Row and Asset while Row lives. A refresh of the content source can replace Row while the menu is open, so then returns the
+			 * item found by PathKey, and keeps it in Row and Asset. Else returns Asset with no row
+			 */
+			FPaletteMenuItem FindCurrentItem(bool bSearchNow)
+			{
+				using namespace UE::Editor::DataStorage;
+				const ICoreProvider* Storage = GetDataStorageFeature<ICoreProvider>(StorageFeatureName);
+				if (Storage && Storage->IsRowAvailable(Row))
+				{
+					return { .Row = Row, .Asset = Asset };
+				}
+				if (const FPaletteMenuItem* FoundItem = (MenuRows && !PathKey.IsEmpty()) ? MenuRows->FindItem(PathKey, bSearchNow) : nullptr)
+				{
+					Row = FoundItem->Row;
+					Asset = FoundItem->Asset;
+					return *FoundItem;
+				}
+				return { .Row = InvalidRowHandle, .Asset = Asset };
+			}
+
+			bool HasAssetOrRow()
+			{
+				return Asset.IsValid() || FindCurrentItem(/*bSearchNow=*/ false).Row != UE::Editor::DataStorage::InvalidRowHandle;
+			}
+
+			FText Label;
 			FAssetData Asset;
+			UE::Editor::DataStorage::RowHandle Row = UE::Editor::DataStorage::InvalidRowHandle;
 			FName BaseSource;
 			FString PathKey;
+			TSharedPtr<FPaletteMenuRows> MenuRows;
 			const FButtonStyle* Style = nullptr;
 			bool bIsPressed = false;
 		};
@@ -654,12 +883,23 @@ namespace TedsContentBrowser::Private::Palettes
 		using namespace PlaceMenuLocal;
 
 		const FPaletteReader Reader(PaletteId);
-		bool bHasMore = false;
-		const TArray<FPaletteItem> Items = Reader.ReadItems(MaxMenuItems, bHasMore);
+		const FPaletteItems Read = Reader.ReadItems(MaxMenuItems, /*bFindPathKeyRows=*/ true);
+		const TArray<FPaletteItem>& Items = Read.Items;
+		const bool bHasMore = Read.bHasMore;
 		FToolMenuSection& Section = Menu->AddSection(TEXT("PaletteItems"));
 		const FSlateBrush* PaletteIcon = Reader.IsValid() ? Reader.GetPalette().GetIcon().GetIcon() : nullptr;
 		const FName BaseSource = Reader.IsValid() ? Reader.GetPalette().GetBaseSourceName() : NAME_None;
 		const TArray<FName> EntryNames = MakePaletteEntryNames(Items);
+		// The path keys of the entries, each once with its case
+		TSet<FString, FLocKeySetFuncs> EntryPathKeys;
+		for (const FPaletteItem& Item : Items)
+		{
+			if (!Item.PathKey.IsEmpty())
+			{
+				EntryPathKeys.Add(Item.PathKey);
+			}
+		}
+		const TSharedRef<FPaletteMenuRows> MenuRows = MakeShared<FPaletteMenuRows>(PaletteId, EntryPathKeys.Array(), Read.RowsByPathKey);
 		for (int32 Index = 0; Index < Items.Num(); ++Index)
 		{
 			const FPaletteItem& Item = Items[Index];
@@ -673,8 +913,10 @@ namespace TedsContentBrowser::Private::Palettes
 					FText::FromString(Key)))
 				.Icon(Icon ? Icon : PaletteIcon)
 				.Asset(Asset)
+				.Row(Item.Row)
 				.BaseSource(BaseSource)
-				.PathKey(Item.PathKey),
+				.PathKey(Item.PathKey)
+				.MenuRows(MenuRows),
 				FText(), /*bNoIndent*/ true, /*bSearchable*/ true));
 		}
 		if (Items.IsEmpty())
@@ -692,7 +934,9 @@ namespace TedsContentBrowser::Private::Palettes
 
 	TArray<FPaletteItem> GetPaletteItems(FName PaletteId, int32 MaxItems, bool& bOutHasMore)
 	{
-		return PlaceMenuLocal::FPaletteReader(PaletteId).ReadItems(MaxItems, bOutHasMore);
+		PlaceMenuLocal::FPaletteItems Read = PlaceMenuLocal::FPaletteReader(PaletteId).ReadItems(MaxItems, /*bFindPathKeyRows=*/ false);
+		bOutHasMore = Read.bHasMore;
+		return MoveTemp(Read.Items);
 	}
 
 	void RegisterPlaceMenu()

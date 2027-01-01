@@ -30,6 +30,7 @@
 #include "SkeletalRenderNanite.h"
 #include "SkeletalRenderGPUSkin.h"
 #include "SkinningDefinitions.h"
+#include "SkinnedAssetEngineFunctions.h"
 #include "SkinnedMeshSceneProxyDesc.h"
 #include "InstanceData/InstanceUpdateChangeSet.h"
 #include "InstanceData/InstanceDataUpdateUtils.h"
@@ -774,7 +775,7 @@ bool UInstancedSkinnedMeshComponent::ResolveBoneAttachmentSocket(FBoneAttachment
 
 	Socket.Resolved.ParentComponentId = Parent->GetPrimitiveSceneId();
 
-	const USkeletalMeshSocket* MeshSocket = ParentAsset->FindSocket(Socket.SocketName);
+	const USkeletalMeshSocket* MeshSocket = ParentAsset->GetPartial<FSkinnedAssetEngineFunctions>().FindSocket(Socket.SocketName);
 	const FName BoneName = MeshSocket ? MeshSocket->BoneName : Socket.SocketName;
 	const int32 BoneIndex = ParentAsset->GetRefSkeleton().FindBoneIndex(BoneName);
 

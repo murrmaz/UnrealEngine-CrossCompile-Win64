@@ -26,6 +26,7 @@
 #include "Engine/ObjectLibrary.h"
 #include "Engine/PrimaryAssetLabel.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "Framework/Docking/TabManager.h"
 #include "HAL/FileManager.h"
 #include "IContentBrowserSingleton.h"
@@ -1016,7 +1017,7 @@ bool FRigMapperAssetLifecycleFailedConversionTest::RunTest(const FString& Parame
 
 	// A real skeleton: if the asset survived, its async compression would assert on a boneless one.
 	USkeletalMesh* Mesh = LoadObject<USkeletalMesh>(nullptr, TEXT("/Engine/EngineMeshes/SkeletalCube.SkeletalCube"));
-	if (!TestNotNull(TEXT("Engine skeletal cube loads"), Mesh) || !TestNotNull(TEXT("Engine skeletal cube has a skeleton"), Mesh->GetSkeleton()))
+	if (!TestNotNull(TEXT("Engine skeletal cube loads"), Mesh) || !TestNotNull(TEXT("Engine skeletal cube has a skeleton"), Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()))
 	{
 		return false;
 	}
@@ -1458,7 +1459,8 @@ bool FRigMapperAssetLifecycleScriptDiagnosticsTest::RunTest(const FString& Param
 	TestTrue(*FString::Printf(TEXT("ListRigChannels succeeds: %s"), *All.Status), All.bSucceeded);
 	// Otherwise the filter checks below would be skipped by a discovery that lost every channel.
 	// Curve metadata, which discovery lists; morph targets alone are not channels.
-	const bool bMeshHasCurves = Mesh->GetSkeleton() && Mesh->GetSkeleton()->GetNumCurveMetaData() > 0;
+	FSkeletalMeshEngineData& EngineData = Mesh->GetPartial<FSkeletalMeshEngineData>();
+	const bool bMeshHasCurves = EngineData.GetSkeleton() && EngineData.GetSkeleton()->GetNumCurveMetaData() > 0;
 	if (bMeshHasCurves)
 	{
 		TestTrue(TEXT("A mesh with curves lists channels"), All.Channels.Num() > 0);
@@ -1495,13 +1497,13 @@ bool FRigMapperAssetLifecycleScriptDiagnosticsTest::RunTest(const FString& Param
 	}
 
 	// A default rig that loads but provides no hierarchy lists no Control Rig channels, so discovery must not succeed.
-	const TSoftObjectPtr<UObject> OriginalRig = Mesh->GetDefaultAnimatingRig();
-	Mesh->SetDefaultAnimatingRig(TSoftObjectPtr<UObject>(Mesh->GetSkeleton()));
+	const TSoftObjectPtr<UObject> OriginalRig = EngineData.GetDefaultAnimatingRig();
+	EngineData.SetDefaultAnimatingRig(TSoftObjectPtr<UObject>(EngineData.GetSkeleton()));
 	const FRigMapperScriptRigChannelList NoHierarchy = URigMapperDefinitionService::ListRigChannels(Mesh,
 		{ ERigMapperRigElementSource::ControlRigControl }, FString());
 	const FRigMapperScriptRigChannelList CurvesOnly = URigMapperDefinitionService::ListRigChannels(Mesh,
 		{ ERigMapperRigElementSource::SkeletonCurve }, FString());
-	Mesh->SetDefaultAnimatingRig(OriginalRig);
+	EngineData.SetDefaultAnimatingRig(OriginalRig);
 	TestFalse(TEXT("A default rig without a hierarchy fails Control Rig discovery"), NoHierarchy.bSucceeded);
 	TestTrue(*FString::Printf(TEXT("Discovery that skips the Control Rig still succeeds: %s"), *CurvesOnly.Status),
 		CurvesOnly.bSucceeded);
@@ -1653,12 +1655,12 @@ bool FRigMapperAssetLifecycleControlRigSectionUndoTest::RunTest(const FString& P
 
 	USkeletalMesh* FixtureMesh = LoadObject<USkeletalMesh>(nullptr, TEXT("/Engine/EngineMeshes/SkeletalCube.SkeletalCube"));
 	if (!TestNotNull(TEXT("Animation fixture mesh is available"), FixtureMesh)
-		|| !TestNotNull(TEXT("Animation fixture has a skeleton"), FixtureMesh->GetSkeleton()))
+		|| !TestNotNull(TEXT("Animation fixture has a skeleton"), FixtureMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton()))
 	{
 		return false;
 	}
 	TStrongObjectPtr<UAnimSequence> Animation(NewObject<UAnimSequence>(GetTransientPackage(), NAME_None, RF_Transient));
-	Animation->SetSkeleton(DuplicateObject<USkeleton>(FixtureMesh->GetSkeleton(), Animation.Get()));
+	Animation->SetSkeleton(DuplicateObject<USkeleton>(FixtureMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), Animation.Get()));
 	IAnimationDataController& Controller = Animation->GetController();
 	Controller.InitializeModel();
 	Controller.SetFrameRate(FFrameRate(30, 1), false);

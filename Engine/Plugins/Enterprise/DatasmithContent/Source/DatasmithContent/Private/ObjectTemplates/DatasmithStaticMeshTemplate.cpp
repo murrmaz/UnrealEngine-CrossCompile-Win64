@@ -18,6 +18,7 @@
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(DatasmithStaticMeshTemplate)
 
+#if WITH_EDITORONLY_DATA
 FDatasmithMeshBuildSettingsTemplate::FDatasmithMeshBuildSettingsTemplate()
 {
 	Load ( FMeshBuildSettings() ); // Initialize from default object
@@ -77,6 +78,7 @@ bool FDatasmithMeshBuildSettingsTemplate::Equals( const FDatasmithMeshBuildSetti
 
 	return bEquals;
 }
+#endif
 
 FDatasmithStaticMaterialTemplate::FDatasmithStaticMaterialTemplate()
 {
@@ -360,6 +362,7 @@ bool UDatasmithStaticMeshTemplate::Equals( const UDatasmithObjectTemplate* Other
 
 	bEquals = bEquals && SectionInfoMap.Equals( TypedOther->SectionInfoMap );
 
+#if WITH_EDITORONLY_DATA
 	// Build settings
 	bEquals = bEquals && ( BuildSettings.Num() == TypedOther->BuildSettings.Num() );
 
@@ -375,6 +378,7 @@ bool UDatasmithStaticMeshTemplate::Equals( const UDatasmithObjectTemplate* Other
 			}
 		}
 	}
+#endif
 
 	// Materials
 	bEquals = bEquals && ( StaticMaterials.Num() == TypedOther->StaticMaterials.Num() );

@@ -34,6 +34,8 @@
 #include "Misc/MessageDialog.h"
 #include "Misc/Paths.h"
 #include "Rendering/SkeletalMeshModel.h"
+#include "SkeletalMeshEngineData.h"
+#include "SkinnedMeshComponentScopes.h"
 #include "SkinWeightsUtilities.h"
 #include "StaticMeshEditorData.h"
 #include "StaticMeshEngineData.h"
@@ -645,11 +647,11 @@ namespace FbxMeshUtils
 			UnFbx::FBXImportOptions* ImportOptions = FFbxImporter->GetImportOptions();
 
 			//Set the skeletal mesh import data from the base mesh, this make sure the import rotation transform is use when importing a LOD
-			UFbxSkeletalMeshImportData* FbxImportData = Cast<UFbxSkeletalMeshImportData>(SelectedSkelMesh->GetAssetImportData());
+			UFbxSkeletalMeshImportData* FbxImportData = Cast<UFbxSkeletalMeshImportData>(SelectedSkelMesh->GetPartial<FSkeletalMeshEngineData>().GetAssetImportData());
 			if (!FbxImportData)
 			{
 				//Convert the data if its Interchange import data
-				if (UInterchangeAssetImportData* InterchangeAssetImportData = Cast<UInterchangeAssetImportData>(SelectedSkelMesh->GetAssetImportData()))
+				if (UInterchangeAssetImportData* InterchangeAssetImportData = Cast<UInterchangeAssetImportData>(SelectedSkelMesh->GetPartial<FSkeletalMeshEngineData>().GetAssetImportData()))
 				{
 					InterchangeManager.ConvertImportData(InterchangeAssetImportData, UFbxSkeletalMeshImportData::StaticClass(), reinterpret_cast<UObject**>(&FbxImportData));
 				}
@@ -661,8 +663,8 @@ namespace FbxMeshUtils
 				// Prepare the import options
 				UFbxImportUI* ReimportUI = NewObject<UFbxImportUI>();
 				ReimportUI->MeshTypeToImport = FBXIT_SkeletalMesh;
-				ReimportUI->Skeleton = SelectedSkelMesh->GetSkeleton();
-				ReimportUI->PhysicsAsset = SelectedSkelMesh->GetPhysicsAsset();
+				ReimportUI->Skeleton = SelectedSkelMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
+				ReimportUI->PhysicsAsset = SelectedSkelMesh->GetPartial<FSkeletalMeshEngineData>().GetPhysicsAsset();
 				// Import data already exists, apply it to the fbx import options
 				ReimportUI->SkeletalMeshImportData = FbxImportData;
 				//Some options not supported with skeletal mesh
@@ -1085,7 +1087,7 @@ namespace FbxMeshUtils
 		{
 			if (SkeletalMesh->IsValidLODIndex(LODLevel))
 			{
-				SelectedInterchangeAssetImportData = Cast<UInterchangeAssetImportData>(SkeletalMesh->GetAssetImportData());
+				SelectedInterchangeAssetImportData = Cast<UInterchangeAssetImportData>(SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetAssetImportData());
 			}
 		}
 		else if (StaticMesh)

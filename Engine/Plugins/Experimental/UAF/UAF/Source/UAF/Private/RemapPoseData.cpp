@@ -5,6 +5,7 @@
 #include "AnimNextStats.h"
 #include "Animation/Skeleton.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(RemapPoseData)
 
@@ -54,7 +55,7 @@ void FRemapPoseData::Reinit(const UE::UAF::FReferencePose& InSourceRefPose,
 
 	const USkeletalMesh* SourceSkeletalMesh = InSourceRefPose.SkeletalMesh.Get();
 	const USkeletalMesh* TargetSkeletalMesh = InTargetRefPose.SkeletalMesh.Get();
-	const USkeleton* SourceSkeleton = SourceSkeletalMesh != nullptr ? SourceSkeletalMesh->GetSkeleton() : nullptr;
+	const USkeleton* SourceSkeleton = SourceSkeletalMesh != nullptr ? SourceSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton() : nullptr;
 	if (!ensureMsgf(SourceSkeletalMesh != nullptr && TargetSkeletalMesh != nullptr && SourceSkeleton != nullptr,
 		TEXT("Cannot build pose remapping with an invalid skeletal mesh or source skeleton.")))
 	{

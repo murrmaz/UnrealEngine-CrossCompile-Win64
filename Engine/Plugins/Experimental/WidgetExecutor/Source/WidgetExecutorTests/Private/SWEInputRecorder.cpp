@@ -138,6 +138,10 @@ FReply SWEInputRecorder::OnKeyDown(const FGeometry& MyGeometry, const FKeyEvent&
 	{
 		++Recorded.RepeatKeyDownCount;
 	}
+	if (OnKeyPressed)
+	{
+		OnKeyPressed();
+	}
 	return FReply::Handled();
 }
 

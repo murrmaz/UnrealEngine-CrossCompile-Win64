@@ -12,6 +12,7 @@
 #include "Misc/ITransaction.h"
 #include "ReferenceSkeleton.h"
 #include "SkeletalMeshAttributes.h"
+#include "SkeletalMeshEngineData.h"
 #include "Animation/AnimSequence.h"
 #include "Animation/PoseAsset.h"
 #include "Animation/AnimMontage.h"
@@ -384,7 +385,7 @@ bool USkeletonModifier::SetSkeletalMesh(USkeletalMesh* InSkeletalMesh)
 		return false;
 	}
 
-	const USkeleton* Skeleton = InSkeletalMesh->GetSkeleton();
+	const USkeleton* Skeleton = InSkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	if (!Skeleton)
 	{
 		UE_LOGF(LogAnimation, Error, "Skeleton Modifier: Skeletal Mesh supplied has no skeleton.");
@@ -753,7 +754,7 @@ ESkeletonModificationType USkeletonModifier::PreCommitSkeleton(const ESkeletalMe
 		return ESkeletonModificationType::None;
 	}
 
-	USkeleton* Skeleton = SkeletalMesh->GetSkeleton();
+	USkeleton* Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	USkeletonModifierLocals::FReferenceSkeletonCompatibilityChecker Checker(Skeleton->GetReferenceSkeleton());
 	if (Checker.IsCompatibleReferenceSkeleton(*ReferenceSkeleton))
 	{
@@ -855,11 +856,13 @@ bool USkeletonModifier::CommitSkeletonToSkeletalMesh()
 		return false;
 	}
 
+	FSkeletalMeshEngineData& MeshEngineData = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>();
+
 	// duplicate the skeleton if needed
 	if (SkeletonModifications == ESkeletonModificationType::DuplicateAndMerge)
 	{
 		TArray<UObject*> SavedObjects;
-		FEditorFileUtils::SaveAssetsAs({SkeletalMesh->GetSkeleton()}, SavedObjects);
+		FEditorFileUtils::SaveAssetsAs({MeshEngineData.GetSkeleton()}, SavedObjects);
 
 		USkeleton* NewSkeleton = SavedObjects.IsEmpty() ? nullptr : Cast<USkeleton>(SavedObjects[0]);
 		if (!NewSkeleton)
@@ -868,7 +871,7 @@ bool USkeletonModifier::CommitSkeletonToSkeletalMesh()
 			return false;
 		}
 
-		SkeletalMesh->SetSkeleton(NewSkeleton);
+		MeshEngineData.SetSkeleton(NewSkeleton);
 		SkeletalMesh->MarkPackageDirty();
 
 		if (NewSkeleton->GetPreviewMesh() != SkeletalMesh)
@@ -881,7 +884,7 @@ bool USkeletonModifier::CommitSkeletonToSkeletalMesh()
 	{
 		if (SkeletonModifications == ESkeletonModificationType::SimpleMerge && Modifications == ESkeletalMeshModificationType::BonesAdded)
 		{
-			USkeletonModifierLocals::FSkeletonOnlyBones SkeletonOnlyBones(SkeletalMeshPtr->GetSkeleton());
+			USkeletonModifierLocals::FSkeletonOnlyBones SkeletonOnlyBones(SkeletalMeshPtr->GetPartial<FSkeletalMeshEngineData>().GetSkeleton());
 			SkeletonOnlyBones.Remove(SkeletalMeshPtr->GetRefSkeleton());
 			return SkeletonOnlyBones.NumBones() > 0;
 		}
@@ -894,7 +897,7 @@ bool USkeletonModifier::CommitSkeletonToSkeletalMesh()
 	CommitChangesToMeshDescription(Modifications, *MeshDescription);
 
 	// store retargeting modes
-	USkeleton* Skeleton = SkeletalMesh->GetSkeleton();
+	USkeleton* Skeleton = MeshEngineData.GetSkeleton();
 	
 	TArray<EBoneTranslationRetargetingMode::Type> RetargetingModes;
 	RetargetingModes.Init(EBoneTranslationRetargetingMode::Animation, BoneInfos.Num());
@@ -937,7 +940,7 @@ bool USkeletonModifier::CommitSkeletonToSkeletalMesh()
 		
 		auto UpdateSkeleton = [this, &SkeletonModifications, &RetargetingModes, bHasSkeletonOnlyBones]()
 		{
-			USkeleton* Skeleton = SkeletalMesh->GetSkeleton();
+			USkeleton* Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 			if (SkeletonModifications == ESkeletonModificationType::SimpleMerge)
 			{
 				constexpr bool bSkeletalMeshReferencesOnly = true;
@@ -1097,8 +1100,8 @@ void USkeletonModifier::PostCommitSkeleton(const ESkeletonModificationType InSke
 		return;
 	}
 
-	USkeleton* Skeleton = SkeletalMesh->GetSkeleton();
-	
+	USkeleton* Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
+
 	TArray<const USkeletalMesh*> OtherSkeletalMeshUsingSkeleton;
 
 	const IAssetRegistry& AssetRegistry = FModuleManager::LoadModuleChecked<FAssetRegistryModule>("AssetRegistry").Get();
@@ -1161,7 +1164,7 @@ void USkeletonModifier::EnsureSingleRoot()
 
 bool USkeletonModifier::HasAnyOtherReferences(const bool bSkeletalMeshOnly) const
 {
-	USkeleton* Skeleton = SkeletalMesh->GetSkeleton();
+	USkeleton* Skeleton = SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	UPackage* SkeletonPackage = Skeleton->GetPackage();
 	UPackage* SkeletalMeshPackage = SkeletalMesh->GetPackage();
 
@@ -1219,7 +1222,7 @@ void USkeletonModifier::NotifyFromSkeletonChanges() const
 		const IAssetRegistry& AssetRegistry = FModuleManager::LoadModuleChecked<FAssetRegistryModule>("AssetRegistry").Get();
 		TArray<FAssetData> Assets; AssetRegistry.GetAssets(Filter, Assets);
 	
-		const FAssetData SkeletonAssetData(SkeletalMesh->GetSkeleton());
+		const FAssetData SkeletonAssetData(SkeletalMesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton());
 		const FString SkeletonPath = SkeletonAssetData.GetExportTextName();
 	
 		static const FName Tag("Skeleton");

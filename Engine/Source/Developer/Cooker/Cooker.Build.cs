@@ -43,7 +43,6 @@ public class Cooker : ModuleRules
 			"TargetPlatform",
 			"TextureFormat",
 			"TraceLog",
-			"UnrealEdMessages",
 			"Zen",
 		]);
 

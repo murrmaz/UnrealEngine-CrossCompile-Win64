@@ -20,6 +20,7 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/World.h"
 #include "Engine/SkeletalMesh.h"
+#include "SkeletalMeshEngineData.h"
 #include "PreviewScene.h"
 #include "Tests/AnimGenOfflineCharacterPlaybackFixtures.h"
 #include "AnimGenOfflineEditorSettings.h"
@@ -290,7 +291,8 @@ namespace UE::AnimGenOffline
 			AddError(TEXT("Character source UI requires skeletal fixtures."));
 			return false;
 		}
-		SourceMesh->SetSkeleton(Skeleton);
+		FSkeletalMeshEngineData& EngineData = SourceMesh->GetPartial<FSkeletalMeshEngineData>();
+		EngineData.SetSkeleton(Skeleton);
 		{
 			FReferenceSkeletonModifier Modifier(SourceMesh->GetRefSkeleton(), Skeleton);
 			Modifier.Add(FMeshBoneInfo("RootJoint", TEXT("RootJoint"), INDEX_NONE), FTransform::Identity);
@@ -516,9 +518,9 @@ namespace UE::AnimGenOffline
 		PreparedBody->SetSkeletalMeshAsset(nullptr);
 		TestTrue(TEXT("A removed live mesh does not gate the Add request"), Dialog->IsOkEnabled());
 		PreparedBody->SetSkeletalMeshAsset(SourceMesh);
-		SourceMesh->SetSkeleton(nullptr);
+		EngineData.SetSkeleton(nullptr);
 		TestTrue(TEXT("Missing skeleton diagnostics do not gate the Add request"), Dialog->IsOkEnabled());
-		SourceMesh->SetSkeleton(Skeleton);
+		EngineData.SetSkeleton(Skeleton);
 		Dialog->Options.MainMesh = FAnimGenOfflineComponentLocator();
 		TestTrue(TEXT("An unselected animation target does not gate the Add request"), Dialog->IsOkEnabled());
 		DefaultBody->SetRelativeScale3D(FVector::OneVector);

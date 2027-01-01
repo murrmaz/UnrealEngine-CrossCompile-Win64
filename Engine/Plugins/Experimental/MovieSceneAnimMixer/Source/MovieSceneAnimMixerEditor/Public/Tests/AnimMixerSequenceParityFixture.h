@@ -33,6 +33,7 @@
 #include "MovieSceneAnimCrossfadeTransitionSection.h"
 #include "MovieSceneAnimInertialDeadBlendTransitionSection.h"
 #include "Sections/MovieSceneSkeletalAnimationSection.h"
+#include "SkeletalMeshEngineData.h"
 #include "Systems/MovieSceneAnimMixerSystem.h"
 
 /**
@@ -210,7 +211,7 @@ struct FMixerSequenceFixture
 	{
 		// Defaults to a mesh shipped with the engine, so the test does not depend on project content.
 		USkeletalMesh* Mesh = LoadObject<USkeletalMesh>(nullptr, MeshPath);
-		if (!Mesh || !Mesh->GetSkeleton())
+		if (!Mesh || !Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton())
 		{
 			FailureReason = TEXT("No engine skeletal mesh with a skeleton was available.");
 			return false;
@@ -256,7 +257,7 @@ struct FMixerSequenceFixture
 
 	USkeleton* GetSkeleton() const
 	{
-		return Actor->GetSkeletalMeshComponent()->GetSkeletalMeshAsset()->GetSkeleton();
+		return Actor->GetSkeletalMeshComponent()->GetSkeletalMeshAsset()->GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 	}
 
 	/** Adds an animation section on its own layer, which is what makes the mixer blend rather than replace. */

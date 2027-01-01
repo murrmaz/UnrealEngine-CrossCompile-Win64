@@ -7,8 +7,10 @@
 #include "Misc/ScopeExit.h"
 #include "HAL/PlatformProcess.h"
 #include "HAL/PlatformTime.h"
+#include "HAL/PlatformTLS.h"
 #include "Misc/AssertionMacros.h"
 #include "Misc/Optional.h"
+#include "Misc/OutputDeviceRedirector.h"
 #include "Online/Trace/OnlineTracingMacros.h"
 #include "Online/Trace/Span.h"
 #include "Online/Trace/SpanContext.h"
@@ -261,6 +263,7 @@ TEST_CASE("Pump - after a drain the next end wakes again: the detached list leav
 
 TEST_CASE("Pump - called from a sink, under the drain lock, it fails an ensure and drains nothing", "[OnlineTracing][SpanPool][Pump]")
 {
+	const TestUtils::FScopedIgnoreDebugger IgnoreDebugger;
 	if (!FPlatformProcess::SupportsMultithreading())
 	{
 		SKIP("The outer drain runs on a thread of its own.");
@@ -315,6 +318,7 @@ TEST_CASE("Pump - called from a sink, under the drain lock, it fails an ensure a
 TEST_CASE("Pump - a sink that adds or removes a sink while it receives is refused by an ensure, and the sinks stay as they were", "[OnlineTracing][SpanPool][Pump]")
 {
 #if DO_ENSURE
+	const TestUtils::FScopedIgnoreDebugger IgnoreDebugger;
 	FPumpedProvider Provider;
 	FTestSnapshotSink Other;
 	int32 NumEnsures = 0;
@@ -449,17 +453,26 @@ TEST_CASE("Pump - an export entry whose slot has not ended fails an ensure namin
 {
 #if DO_ENSURE
 	FPumpedProvider Provider(/*MaxLiveSpans*/ 2);
+	FOwnedSpan First = StartSpan(OnlineTracingTestScope, "Pump.NotEnded", { .Parent = FSpanParent::Root() });
 	FOwnedSpan Live = StartSpan(OnlineTracingTestScope, "Pump.NotEnded", { .Parent = FSpanParent::Root() });
 	const FSpanSnapshot Slot = Provider.RequireSlot(Live.GetContext());
 	FSpanPoolTestAccess::PushExport(Provider.GetPool(), Slot.SlotIndex);
 	int32 NumEnsures = 0;
+	FString Message;
 	{
+		const TestUtils::FScopedIgnoreDebugger IgnoreDebugger;
 		ResetEnsureState();
-		FEnsureScope Ensures([](const FEnsureHandlerArgs&) { return true; });
+		FEnsureScope Ensures([&Message](const FEnsureHandlerArgs& Args)
+		{
+			Message = Args.Message;
+			return true;
+		});
 		CHECK(Provider.Pump() == 0);
 		NumEnsures = Ensures.GetCount();
 	}
 	CHECK(NumEnsures == 1);
+	CHECK(Message.Contains(FString::Printf(TEXT("Slot=[%u]"), Slot.SlotIndex)));
+	CHECK(Message.Contains(FString::Printf(TEXT("State=[%d]"), static_cast<int32>(ESpanSlotState::Building))));
 	CHECK(Live.IsRecording());
 	Live.End();
 	CHECK(Provider.Pump() == 1);
@@ -512,6 +525,7 @@ TEST_CASE("Pump - an export list longer than the slots, a corrupted link, is dra
 
 TEST_CASE("Pump - an export link past the slots ends the list there: the entries before it drain, and an Error counts the bad link as left", "[OnlineTracing][SpanPool][Pump]")
 {
+	const TestUtils::FScopedIgnoreDebugger IgnoreDebugger;
 	FPumpedProvider Provider(/*MaxLiveSpans*/ 2);
 	{
 		FOwnedSpan Only = StartSpan(OnlineTracingTestScope, "Pump.BadLink", { .Parent = FSpanParent::Root() });
@@ -545,10 +559,11 @@ TEST_CASE("Pump - an export link past the slots ends the list there: the entries
 TEST_CASE("Pump - a pool freed with a live or pending span fails an ensure and logs how many spans it held", "[OnlineTracing][SpanPool][Pump]")
 {
 #if DO_ENSURE
+	const TestUtils::FScopedIgnoreDebugger IgnoreDebugger;
 	FTraceNameRegistryHolder Registry;
 	FTracingBootConfig Boot;
 	Boot.MaxLiveSpans = 2;
-	const FTracingRedactor Redactor(Registry.Get(), /*bInDropPiiFromLog*/ false);
+	const FTracingRedactor Redactor(Registry.Get(), ELogPii::Keep);
 	TUniquePtr<FSpanPool> Pool = MakeUnique<FSpanPool>(Boot, Registry.Get(), Redactor);
 	// The name is built first: a consteval constructor inside an aggregate that also takes a run-time value does not
 	// compile on every supported toolchain.
@@ -597,9 +612,11 @@ TEST_CASE("Pump - a Pump on another thread waits for the drain lock while a drai
 #if UE_ONLINE_TRACING_TEST_SEAMS
 	FPumpedProvider Provider;
 	std::atomic<int32> NumAtDrainLock = 0;
+	std::atomic<bool> bInDrain = false;
+	std::atomic<bool> bLockedDuringDrain = false;
+	std::atomic<int32> NumLocked = 0;
 	std::atomic<bool> bOtherReturned = false;
 	bool bOtherAtDrainLock = false;
-	bool bReturnedDuringDrain = true;
 	// Cleared on any exit, once the other thread is joined and before the locals they capture go, so the provider's
 	// last drain calls neither.
 	ON_SCOPE_EXIT
@@ -608,19 +625,32 @@ TEST_CASE("Pump - a Pump on another thread waits for the drain lock while a drai
 		Provider.GetPool().SetFaultHook(nullptr);
 	};
 	TOptional<TestUtils::FJoinedThread> Other;
-	Provider.GetPool().SetFaultHook([&NumAtDrainLock](const FSpanPool::EFaultPoint Point, uint32)
+	Provider.GetPool().SetFaultHook([&NumAtDrainLock, &bInDrain, &bLockedDuringDrain, &NumLocked](const FSpanPool::EFaultPoint Point, uint32)
 	{
 		if (Point == FSpanPool::EFaultPoint::BeforeDrainLock)
 		{
 			NumAtDrainLock.fetch_add(1);
 		}
+		else if (Point == FSpanPool::EFaultPoint::AfterDrainLock)
+		{
+			NumLocked.fetch_add(1);
+			if (bInDrain.load())
+			{
+				bLockedDuringDrain.store(true);
+			}
+		}
 	});
-	Provider.Sink.OnReceive = [&Provider, &Other, &NumAtDrainLock, &bOtherReturned, &bOtherAtDrainLock, &bReturnedDuringDrain]()
+	Provider.Sink.OnReceive = [&Provider, &Other, &NumAtDrainLock, &bInDrain, &bLockedDuringDrain, &bOtherReturned, &bOtherAtDrainLock]()
 	{
 		if (Other.IsSet())
 		{
 			return;
 		}
+		bInDrain.store(true);
+		ON_SCOPE_EXIT
+		{
+			bInDrain.store(false);
+		};
 		Other.Emplace([&Provider, &bOtherReturned]()
 		{
 			Provider.Pump();
@@ -637,13 +667,12 @@ TEST_CASE("Pump - a Pump on another thread waits for the drain lock while a drai
 		{
 			return;
 		}
-		// Given time to take the lock if it could, the other Pump can return only once this drain lets go of it.
+		// Time for the other Pump to take the lock if it could.
 		const double Until = FPlatformTime::Seconds() + 0.05;
-		while (!bOtherReturned.load() && FPlatformTime::Seconds() < Until)
+		while (!bLockedDuringDrain.load() && FPlatformTime::Seconds() < Until)
 		{
 			FPlatformProcess::Yield();
 		}
-		bReturnedDuringDrain = bOtherReturned.load();
 	};
 	{
 		FOwnedSpan Span = StartSpan(OnlineTracingTestScope, "Pump.Held", { .Parent = FSpanParent::Root() });
@@ -654,8 +683,101 @@ TEST_CASE("Pump - a Pump on another thread waits for the drain lock while a drai
 	Provider.Sink.OnReceive = nullptr;
 	Provider.GetPool().SetFaultHook(nullptr);
 	REQUIRE(bOtherAtDrainLock);
-	CHECK_FALSE(bReturnedDuringDrain);
+	CHECK_FALSE(bLockedDuringDrain.load());
 	CHECK(bOtherReturned.load());
+	// The other Pump took the lock once the drain let it go, rather than returning without it.
+	CHECK(NumLocked.load() == 2);
+#else
+	SKIP("Only test targets have the fault seam.");
+#endif
+}
+
+TEST_CASE("Pump - a thread pumping in a tight loop steps aside for a shutdown's drains, and neither is skipped", "[OnlineTracing][SpanPool][Pump][Threads]")
+{
+	if (!FPlatformProcess::SupportsMultithreading())
+	{
+		SKIP("This platform runs no other threads.");
+	}
+#if UE_ONLINE_TRACING_TEST_SEAMS
+	TestUtils::FScopedTracingInstall Install;
+	Install.StartupWithTestScope();
+	FTracingProvider& Provider = Install.GetInstalledProvider();
+	FSpanPool& Pool = FTracingProviderTestAccess::GetPool(Provider);
+	std::atomic<uint32> PumperId = 0;
+	std::atomic<bool> bPumperLocking = false;
+	std::atomic<bool> bPumperHolds = false;
+	std::atomic<int32> NumShutdownWaits = 0;
+	std::atomic<int32> NumShutdownDrains = 0;
+	std::atomic<int32> NumTakenFromShutdown = 0;
+	std::atomic<bool> bInStep = true;
+	std::atomic<bool> bStop = false;
+	const auto IsWaitedFor = [&NumShutdownWaits, &NumShutdownDrains]()
+	{
+		return NumShutdownWaits.load() > NumShutdownDrains.load();
+	};
+	Pool.SetFaultHook([&PumperId, &bPumperLocking, &bPumperHolds, &NumShutdownWaits, &NumShutdownDrains, &NumTakenFromShutdown, &bInStep, &bStop, &IsWaitedFor](const FSpanPool::EFaultPoint Point, uint32)
+	{
+		const bool bPumper = FPlatformTLS::GetCurrentThreadId() == PumperId.load();
+		bool bDone = true;
+		if (bPumper && Point == FSpanPool::EFaultPoint::BeforeDrainLock)
+		{
+			bPumperLocking.store(true);
+		}
+		else if (bPumper && Point == FSpanPool::EFaultPoint::AfterDrainLock)
+		{
+			bPumperLocking.store(false);
+			NumTakenFromShutdown.fetch_add(IsWaitedFor() ? 1 : 0);
+			// Held until a shutdown drain waits, so every Pump after it checks once the wait has begun.
+			bPumperHolds.store(true);
+			bDone = TestUtils::WaitUntil([&IsWaitedFor, &bStop]() { return IsWaitedFor() || bStop.load(); });
+			bPumperHolds.store(false);
+			if (IsWaitedFor())
+			{
+				// Longer than the shutdown's polls of the lock, so a pumper that took it again would starve them.
+				FPlatformProcess::SleepNoStats(0.01f);
+			}
+		}
+		else if (Point == FSpanPool::EFaultPoint::BeforeDrainLock)
+		{
+			// So no wait begins while a Pump that passed its check is on its way to the lock.
+			bDone = TestUtils::WaitUntil([&bPumperHolds]() { return bPumperHolds.load(); });
+			NumShutdownWaits.fetch_add(1);
+		}
+		else if (Point == FSpanPool::EFaultPoint::AfterDrainLock)
+		{
+			NumShutdownDrains.fetch_add(1);
+			// So the pumper takes the lock when this drain lets it go, and holds it when the next one begins.
+			bDone = TestUtils::WaitUntil([&bPumperLocking]() { return bPumperLocking.load(); });
+		}
+		if (!bDone)
+		{
+			bInStep.store(false);
+		}
+	});
+	{
+		TestUtils::FJoinedThread Pumper([&Provider, &PumperId, &bStop]()
+		{
+			PumperId.store(FPlatformTLS::GetCurrentThreadId());
+			const double GiveUpAt = FPlatformTime::Seconds() + 2 * TestUtils::MaxWait.GetTotalSeconds();
+			while (!bStop.load() && FPlatformTime::Seconds() < GiveUpAt)
+			{
+				FTracingProviderTestAccess::Pump(Provider);
+			}
+		});
+		CHECK(TestUtils::WaitUntil([&bPumperHolds]() { return bPumperHolds.load(); }));
+		TestUtils::FScopedWarningCapture Warnings;
+		Install.Installer.Shutdown();
+		bStop.store(true);
+		Pumper.Join();
+		GLog->Flush();
+		CHECK(Warnings.CountLinesWith(TEXT("[Installer][shutdown_drain_skipped]")) == 0);
+	}
+	Pool.SetFaultHook(nullptr);
+	REQUIRE(bInStep.load());
+	CHECK(FTracingInstallerTestAccess::GetNumSkippedShutdownDrains(Install.Installer) == 0);
+	CHECK(NumShutdownWaits.load() >= 2);
+	CHECK(NumShutdownDrains.load() == NumShutdownWaits.load());
+	CHECK(NumTakenFromShutdown.load() == 0);
 #else
 	SKIP("Only test targets have the fault seam.");
 #endif

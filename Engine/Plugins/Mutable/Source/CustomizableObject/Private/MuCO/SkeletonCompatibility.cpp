@@ -11,6 +11,7 @@
 #include "Misc/Optional.h"
 #include "MuR/MutableTrace.h"
 #include "ReferenceSkeleton.h"
+#include "SkeletalMeshEngineData.h"
 
 namespace UE::Mutable::Private
 {
@@ -135,8 +136,8 @@ namespace UE::Mutable::Private
 		};
 
 		// MergeSkeletons fails if any skeleton is null.
-		const USkeleton* SkeletonA = MeshA.GetSkeleton();
-		const USkeleton* SkeletonB = MeshB.GetSkeleton();
+		const USkeleton* SkeletonA = MeshA.GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
+		const USkeleton* SkeletonB = MeshB.GetPartial<FSkeletalMeshEngineData>().GetSkeleton();
 		if (!SkeletonA || !SkeletonB)
 		{
 			return false;

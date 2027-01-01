@@ -109,7 +109,7 @@ void FAnimNode_SpringBone::EvaluateSkeletalControl_AnyThread(FComponentSpacePose
 	// Location of our bone in world space
 	const FBoneContainer& BoneContainer = Output.Pose.GetPose().GetBoneContainer();
 
-	const FCompactPoseBoneIndex SpringBoneIndex = SpringBone.GetCompactPoseIndex(BoneContainer);
+	const FCompactPoseBoneIndex SpringBoneIndex = BoneContainer.GetCompactPoseIndexFromBoneReference(SpringBone);
 	const FTransform& SpaceBase = Output.Pose.GetComponentSpaceTransform(SpringBoneIndex);
 	FTransform BoneTransformInWorldSpace = SpaceBase * Output.AnimInstanceProxy->GetComponentTransform();
 
@@ -231,13 +231,13 @@ void FAnimNode_SpringBone::EvaluateSkeletalControl_AnyThread(FComponentSpacePose
 
 bool FAnimNode_SpringBone::IsValidToEvaluate(const USkeleton* Skeleton, const FBoneContainer& RequiredBones) 
 {
-	return (SpringBone.IsValidToEvaluate(RequiredBones));
+	return (RequiredBones.ContainsBoneReference(SpringBone));
 }
 
 void FAnimNode_SpringBone::InitializeBoneReferences(const FBoneContainer& RequiredBones) 
 {
 	DECLARE_SCOPE_HIERARCHICAL_COUNTER_ANIMNODE(InitializeBoneReferences)
-	SpringBone.Initialize(RequiredBones);
+	RequiredBones.InitializeBoneReference(SpringBone);
 }
 
 void FAnimNode_SpringBone::PreUpdate(const UAnimInstance* InAnimInstance)

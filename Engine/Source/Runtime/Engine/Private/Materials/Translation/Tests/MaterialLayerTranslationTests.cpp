@@ -9,7 +9,6 @@
 #include "Engine/Texture.h"
 #include "Engine/Texture2D.h"
 #include "Engine/TextureCollection.h"
-#include "Engine/VirtualTextureCollection.h"
 #include "MaterialShared.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialExpressionConstant.h"
@@ -19,7 +18,6 @@
 #include "Materials/MaterialExpressionFunctionOutput.h"
 #include "Materials/MaterialExpressionHairAttributes.h"
 #include "Materials/MaterialExpressionMakeMaterialAttributes.h"
-#include "Materials/MaterialExpressionMaterialCacheFieldParameter.h"
 #include "Materials/MaterialExpressionMeshPaintTextureObject.h"
 #include "Materials/MaterialExpressionMultiply.h"
 #include "Materials/MaterialExpressionCollectionParameter.h"
@@ -40,7 +38,6 @@
 #include "Materials/MaterialFunction.h"
 #include "Materials/MaterialFunctionInstance.h"
 #include "Materials/MaterialParameterCollection.h"
-#include "Materials/Translation/MaterialTextureKindTranslation.h"
 #include "Materials/Translation/MaterialEmitter.h"
 #include "Materials/Translation/MaterialLayerTranslation.h"
 #include "Materials/Translation/MaterialModuleData.h"
@@ -549,120 +546,6 @@ bool FMaterialLayerTranslationNoSubstrateTranslatorTest::RunTest(const FString& 
 	FMaterialLayerTest Test;
 	UTEST_FALSE(TEXT("The translation fails"), Test.Translate(*Function));
 	UTEST_TRUE(TEXT("The missing translator is reported"), Test.HasError(TEXT("Substrate is not available: no Substrate translator is installed.")));
-
-	return true;
-}
-
-// Without a texture kind translator, as in a process without Engine, a layer sampling a virtual texture, reading a virtual
-// texture collection or reading a material cache field parameter, and a material emitting the mesh paint texture
-// declaration, report that virtual textures and material caches are not available. Regular textures still translate.
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMaterialLayerTranslationNoTextureKindTranslatorTest, "System.Engine.Materials.LayerTranslation.NoTextureKindTranslator", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
-
-bool FMaterialLayerTranslationNoTextureKindTranslatorTest::RunTest(const FString& Parameters)
-{
-	using namespace UE::MaterialLayerTranslationTests;
-
-	const TCHAR* const UnavailableError = TEXT("Virtual textures and material caches are not available: no texture kind translator is installed.");
-
-	// Swapped on the game thread for the length of these synchronous translations. A translation on another thread at the
-	// same time would see the default translator too.
-	const MaterialTranslation::ITextureKindTranslator* const EngineTranslator = &MaterialTranslation::GetTextureKindTranslator();
-	MaterialTranslation::SetTextureKindTranslator(nullptr);
-	ON_SCOPE_EXIT { MaterialTranslation::SetTextureKindTranslator(EngineTranslator); };
-
-	// A regular texture needs no texture kind translator: a layer sampling one translates, and so does the size of one.
-	{
-		const TStrongObjectPtr<UTexture2D> Texture(NewObject<UTexture2D>(GetTransientPackage(), NAME_None, RF_Transient));
-
-		const TStrongObjectPtr<UMaterialFunction> Function = NewLayerFunction();
-		UMaterialExpressionTextureSampleParameter2D* Albedo = AddTextureParameter(*Function, TEXT("Albedo"), Texture.Get());
-		UMaterialExpressionMakeMaterialAttributes* Make = AddExpression<UMaterialExpressionMakeMaterialAttributes>(*Function);
-		Make->BaseColor.Connect(0, Albedo);
-		AddLayerOutput(*Function, Make);
-
-		FMaterialLayerTest Test;
-		UTEST_TRUE(TEXT("The regular texture layer translates"), Test.TranslateOrError(*this, *Function));
-
-		TStrongObjectPtr<UMaterial> Material = UE::MaterialTranslationTests::NewTestMaterial(EMaterialTranslatorProfile::Standard);
-		UTexture2D* const TexturePtr = Texture.Get();
-		UE::MaterialTranslationTests::FTranslationTestHarness::AddTestOutput(*Material, [TexturePtr](FMaterialEmitter& Em)
-		{
-			const MIR::FValueRef Size = Em.TextureSize(Em.TextureUniform(TEXT("Sized"), TexturePtr, SAMPLERTYPE_Color));
-			(void)Size;
-		});
-		UE::MaterialTranslationTests::FTranslation Translation{ LayerTestShaderPlatform };
-		UTEST_TRUE(TEXT("The size of a regular texture translates"), Translation.TranslateOrError(*this, *Material));
-	}
-
-	// Only a virtual texture is handed to the texture kind translator; other textures are regular MIR textures.
-	if (UseVirtualTexturing(GMaxRHIShaderPlatform))
-	{
-		const TStrongObjectPtr<UTexture2D> Texture(NewObject<UTexture2D>(GetTransientPackage(), NAME_None, RF_Transient));
-		Texture->VirtualTextureStreaming = true;
-
-		const TStrongObjectPtr<UMaterialFunction> Function = NewLayerFunction();
-		UMaterialExpressionTextureSampleParameter2D* Albedo = AddTextureParameter(*Function, TEXT("VirtualAlbedo"), Texture.Get());
-		Albedo->SamplerType = SAMPLERTYPE_VirtualColor;
-		UMaterialExpressionMakeMaterialAttributes* Make = AddExpression<UMaterialExpressionMakeMaterialAttributes>(*Function);
-		Make->BaseColor.Connect(0, Albedo);
-		AddLayerOutput(*Function, Make);
-
-		FMaterialLayerTest Test;
-		UTEST_FALSE(TEXT("The virtual texture layer fails"), Test.Translate(*Function));
-		UTEST_TRUE(TEXT("The virtual texture reports the missing translator"), Test.HasError(UnavailableError));
-	}
-	else
-	{
-		AddInfo(TEXT("Virtual texture case skipped, virtual texturing is disabled."));
-	}
-
-	// Only a virtual texture collection is handed to the texture kind translator; other collections are regular MIR ones.
-	if (UseVirtualTexturing(GMaxRHIShaderPlatform))
-	{
-		const TStrongObjectPtr<UVirtualTextureCollection> Collection(NewObject<UVirtualTextureCollection>(GetTransientPackage(), NAME_None, RF_Transient));
-
-		const TStrongObjectPtr<UMaterialFunction> Function = NewLayerFunction();
-		UMaterialExpressionTextureCollectionParameter* CollectionParameter = AddExpression<UMaterialExpressionTextureCollectionParameter>(*Function);
-		CollectionParameter->ParameterName = TEXT("Collection");
-		CollectionParameter->TextureCollection = Collection.Get();
-		UMaterialExpressionMakeMaterialAttributes* Make = AddExpression<UMaterialExpressionMakeMaterialAttributes>(*Function);
-		Make->Metallic.Connect(1, CollectionParameter);
-		AddLayerOutput(*Function, Make);
-
-		FMaterialLayerTest Test;
-		UTEST_FALSE(TEXT("The virtual texture collection layer fails"), Test.Translate(*Function));
-		UTEST_TRUE(TEXT("The virtual texture collection reports the missing translator"), Test.HasError(UnavailableError));
-	}
-	else
-	{
-		AddInfo(TEXT("Virtual texture collection case skipped, virtual texturing is disabled."));
-	}
-
-	{
-		FMaterialLayerTest Test;
-		const bool bTranslated = TranslateReadLayer<UMaterialExpressionMaterialCacheFieldParameter>(Test, [](UMaterialFunction&, UMaterialExpressionMaterialCacheFieldParameter& InOutRead)
-		{
-			InOutRead.ParameterName = TEXT("Field");
-		});
-		UTEST_FALSE(TEXT("The material cache field layer fails"), bTranslated);
-		UTEST_TRUE(TEXT("The material cache field parameter reports the missing translator"), Test.HasError(UnavailableError));
-	}
-
-	// Only a material declaration of the mesh paint texture type reaches the translator. No material expression names one,
-	// so the test output expression emits it.
-	{
-		TStrongObjectPtr<UMaterial> Material = UE::MaterialTranslationTests::NewTestMaterial(EMaterialTranslatorProfile::Standard);
-		UE::MaterialTranslationTests::FTranslationTestHarness::AddTestOutput(*Material, [](FMaterialEmitter& Em)
-		{
-			// The error is reported when the declaration is emitted, so the value is not used.
-			const MIR::FValueRef Descriptor = Em.Builtin(TEXT("MeshPaintTextureDescriptor"));
-			(void)Descriptor;
-		});
-
-		UE::MaterialTranslationTests::FTranslation Translation{ LayerTestShaderPlatform };
-		UTEST_FALSE(TEXT("The mesh paint material fails"), Translation.Translate(*Material));
-		UTEST_TRUE(TEXT("The mesh paint texture reports the missing translator"), Translation.HasError(UnavailableError));
-	}
 
 	return true;
 }

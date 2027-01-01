@@ -9,7 +9,7 @@
 #include "Widgets/DeclarativeSyntaxSupport.h"
 #include "Widgets/SLeafWidget.h"
 #include "Framework/SlateDelegates.h"
-#include "VisualizerEvents.h"
+#include "ProfileVisualizerEvents.h"
 
 #define UE_API PROFILEVISUALIZER_API
 

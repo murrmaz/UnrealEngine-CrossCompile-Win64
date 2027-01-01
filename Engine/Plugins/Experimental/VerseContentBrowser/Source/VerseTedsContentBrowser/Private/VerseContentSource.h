@@ -16,6 +16,7 @@
 #include "Templates/Function.h"
 #include "Templates/SharedPointer.h"
 #include "UObject/TopLevelAssetPath.h"
+#include "VerseItemActions.h"
 
 namespace UE::Editor::DataStorage { class ICoreProvider; }
 namespace VerseContentBrowser { class FVerseExtraItems; }
@@ -66,6 +67,14 @@ public:
 	virtual void OnContentSourceDisabled() override;
 	virtual bool OnItemDoubleClicked(UE::Editor::DataStorage::RowHandle Row) override;
 	virtual bool FillItemContextMenu(FMenuBuilder& MenuBuilder, TConstArrayView<UE::Editor::DataStorage::RowHandle> SelectedRows) override;
+	/**
+	 * Renames or deletes an asset or a module folder as the old Content Browser does, and a Verse definition or an inline module through the
+	 * Verse Code Model when it can, else by an edit of its .verse files
+	 */
+	virtual bool CanRenameItem(UE::Editor::DataStorage::RowHandle InRow, const FString* InNewName, FText* OutError = nullptr) const override;
+	virtual TSharedRef<UE::Editor::ContentBrowser::FItemEditResult> RenameItem(UE::Editor::DataStorage::RowHandle InRow, const FString& InNewName) const override;
+	virtual bool CanDeleteItem(UE::Editor::DataStorage::RowHandle InRow, FText* OutError = nullptr) const override;
+	virtual TSharedRef<UE::Editor::ContentBrowser::FItemEditResult> BulkDeleteItems(TConstArrayView<UE::Editor::DataStorage::RowHandle> InRows) const override;
 	/** VerseContentBrowser.AddNewMenu, with the Create entries of the Verse script templates */
 	virtual FName GetAddNewMenuName() const override;
 	/** The Verse asset of the row, else the loaded class of a class row */
@@ -99,6 +108,12 @@ public:
 	FString ConvertContentBrowserSearch(FStringView SearchText) const;
 
 private:
+	/** Returns the edit of MakeVerseItemEdit for Edit, or an empty function with the reason in OutError */
+	VerseContentBrowser::FVerseEditRun MakeEdit(const VerseContentBrowser::FVerseEdit& Edit, FText* OutError = nullptr) const;
+
+	/** Runs the edit of MakeEdit for Edit, and returns its result. The result fails with the reason of MakeEdit when MakeEdit gives no edit */
+	TSharedRef<UE::Editor::ContentBrowser::FItemEditResult> RunEdit(const VerseContentBrowser::FVerseEdit& Edit) const;
+
 	/** A value of a query key, such as "mesh" for the key "type", which the filter menu and the suggestions list */
 	struct FVerseQueryValue
 	{

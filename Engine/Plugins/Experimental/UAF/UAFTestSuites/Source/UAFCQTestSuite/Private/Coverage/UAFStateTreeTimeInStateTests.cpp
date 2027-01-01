@@ -18,6 +18,7 @@
 #include "AnimNode/UAFStateTreeNode.h"
 #include "Editor.h"
 #include "ObjectTools.h"
+#include "SkeletalMeshEngineData.h"
 #include "StateTree.h"
 #include "StateTreeCompilerLog.h"
 #include "StateTreeEditingSubsystem.h"
@@ -211,7 +212,7 @@ TEST_CLASS(FUAFStateTreeTimeInStateTests, "Animation.UAF.Coverage.StateTree.Time
 
 		USkeletalMesh* Mesh = LoadCube();
 		ASSERT_THAT(IsNotNull(Mesh));
-		UAnimSequence* IdleSeq = MakeMarkerSequence(Mesh->GetSkeleton(), 1.0f, 1.0f, true);
+		UAnimSequence* IdleSeq = MakeMarkerSequence(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), 1.0f, 1.0f, true);
 
 		auto RunVariant = [&](bool bDelay) -> int32
 		{
@@ -253,7 +254,7 @@ TEST_CLASS(FUAFStateTreeTimeInStateTests, "Animation.UAF.Coverage.StateTree.Time
 
 		USkeletalMesh* Mesh = LoadCube();
 		ASSERT_THAT(IsNotNull(Mesh));
-		UAnimSequence* IdleSeq = MakeMarkerSequence(Mesh->GetSkeleton(), 1.0f, 1.0f, true);
+		UAnimSequence* IdleSeq = MakeMarkerSequence(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), 1.0f, 1.0f, true);
 
 		auto RunVariant = [&](float InStartTime) -> int32
 		{
@@ -289,7 +290,7 @@ TEST_CLASS(FUAFStateTreeTimeInStateTests, "Animation.UAF.Coverage.StateTree.Time
 
 		USkeletalMesh* Mesh = LoadCube();
 		ASSERT_THAT(IsNotNull(Mesh));
-		UAnimSequence* Seq = MakeMarkerSequence(Mesh->GetSkeleton(), 1.0f, 1.0f, true);
+		UAnimSequence* Seq = MakeMarkerSequence(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), 1.0f, 1.0f, true);
 
 		auto RunVariant = [&](bool bParentHasTask) -> int32
 		{
@@ -335,7 +336,7 @@ TEST_CLASS(FUAFStateTreeTimeInStateTests, "Animation.UAF.Coverage.StateTree.Time
 
 		USkeletalMesh* Mesh = LoadCube();
 		ASSERT_THAT(IsNotNull(Mesh));
-		UAnimSequence* Seq = MakeMarkerSequence(Mesh->GetSkeleton(), 1.0f, 1.0f, true);
+		UAnimSequence* Seq = MakeMarkerSequence(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), 1.0f, 1.0f, true);
 
 		auto RunVariant = [&](bool bIgnoreReentry, EStateTreeTransitionChangeTypeRules InReactivation, bool bThroughParent) -> int32
 		{
@@ -386,7 +387,7 @@ TEST_CLASS(FUAFStateTreeTimeInStateTests, "Animation.UAF.Coverage.StateTree.Time
 
 		USkeletalMesh* Mesh = LoadCube();
 		ASSERT_THAT(IsNotNull(Mesh));
-		UAnimSequence* Seq = MakeMarkerSequence(Mesh->GetSkeleton(), 1.0f, 1.0f, true);
+		UAnimSequence* Seq = MakeMarkerSequence(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), 1.0f, 1.0f, true);
 
 		UUAFSharedVariables* SV = MakeStateIdSV(TEXT("SV_CovST_TISFromOther"));
 		FTimeInStateTree Tree = CreateStateTree(SV);
@@ -420,7 +421,7 @@ TEST_CLASS(FUAFStateTreeTimeInStateTests, "Animation.UAF.Coverage.StateTree.Time
 
 		USkeletalMesh* Mesh = LoadCube();
 		ASSERT_THAT(IsNotNull(Mesh));
-		UAnimSequence* Seq = MakeMarkerSequence(Mesh->GetSkeleton(), 1.0f, 1.0f, true);
+		UAnimSequence* Seq = MakeMarkerSequence(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), 1.0f, 1.0f, true);
 
 		UUAFSharedVariables* SV = MakeStateIdSV(TEXT("SV_CovST_TISOldAsset"));
 		FTimeInStateTree Tree = CreateStateTree(SV);
@@ -455,7 +456,7 @@ TEST_CLASS(FUAFStateTreeTimeInStateTests, "Animation.UAF.Coverage.StateTree.Time
 
 		USkeletalMesh* Mesh = LoadCube();
 		ASSERT_THAT(IsNotNull(Mesh));
-		UAnimSequence* Seq = MakeMarkerSequence(Mesh->GetSkeleton(), 1.0f, 1.0f, true);
+		UAnimSequence* Seq = MakeMarkerSequence(Mesh->GetPartial<FSkeletalMeshEngineData>().GetSkeleton(), 1.0f, 1.0f, true);
 
 		for (const bool bDisabledTask : { false, true })
 		{

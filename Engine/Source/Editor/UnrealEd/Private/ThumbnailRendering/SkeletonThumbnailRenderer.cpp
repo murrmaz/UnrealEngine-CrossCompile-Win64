@@ -32,7 +32,7 @@ bool USkeletonThumbnailRenderer::CanVisualizeAsset(UObject* Object)
 	{
 		USkeleton* Skeleton = Cast<USkeleton>(Object);
 		//This case can stall this thread (GameThread) since it will verify this skeleton compatibility with the preview skeletal mesh.
-		//If the skeletal mesh is compiling a wait until compile will happen when doing USkeletalMesh::GetSkeleton()
+		//If the skeletal mesh is compiling a wait until compile will happen when doing FSkeletalMeshEngineData::GetSkeleton()
 		constexpr bool bFindIfNotSet = true;
 		SkeletalMesh = Skeleton->GetPreviewMesh(bFindIfNotSet);
 	}
