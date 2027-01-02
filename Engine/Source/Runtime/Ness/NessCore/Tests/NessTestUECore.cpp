@@ -33,6 +33,12 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogNessUeCoreTests, Log, All);
 
+#if PLATFORM_COMPILER_CLANG
+// Use the instantiation that NessBindUECore.cpp exports. In unity builds this file can see NessIdSet.inl, and would
+// make a hidden one. The linker then hides the exported one too, and the Linux editor fails to start.
+namespace Ness { extern template class NESSCORE_API TIdSet<UE::FSensitiveName>; }
+#endif
+
 namespace Ness::Test
 {
 using Ness::UE::FSensitiveName;
